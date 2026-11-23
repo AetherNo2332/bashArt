@@ -175,6 +175,46 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /admin/api-logs/{id}/supplier-bills:
+    get:
+      tags: [admin]
+      summary: 管理员读取某次上游调用下已登记的供应商账单对账记录
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200": { description: data 为对账记录数组，含 channelId、providerRequestId、billReference、evidenceSha256、currency、actualCostMicros、estimatedCostMicros、estimateAvailable、note、actorId 与 createdAt }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [admin]
+      summary: 管理员登记一条供应商账单对账；同一渠道、请求号与账单号重复登记返回 409，历史不可覆盖
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currency]
+              properties:
+                providerRequestId: { type: string, maxLength: 160, description: 留空时取调用日志的 requestId }
+                billReference: { type: string, maxLength: 120 }
+                evidenceSha256: { type: string, description: 原始文件 SHA-256，64 位十六进制，可选 }
+                currency: { type: string, description: 3 位字母代码，例如 CNY }
+                actualCostMicros: { type: integer, minimum: 0 }
+                estimatedCostMicros: { type: integer, minimum: 0 }
+                estimateAvailable: { type: boolean }
+                note: { type: string, maxLength: 500 }
+      responses:
+        "200": { description: data 为已登记的对账记录 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /agent/quote:
     post:
       tags: [ecommerce-agent]
