@@ -12,7 +12,7 @@
 | P3 商业/认证/审核/账务 | 进行中 | 供应商账单对账已落地（表 v115 + 服务 + 2 个接口 + 测试）；邀请/计价/会员/审核未开始 |
 | P4 画布特色/插件/技能 | 未开始 | |
 | P5 世界预演融合与编排 | 未开始 | |
-| P6 真实数据迁移与演练 | 副本已获得，未恢复 | 账本与表清单已只读核对；未恢复、未核行数与账务 |
+| P6 真实数据迁移与演练 | 副本已恢复并对照结构 | 172 张表与目标 193 张的差异已核对；仍缺引用完整性、账务对齐与中断续跑演练 |
 | P7 发布候选验收 | 未开始 | |
 
 ## P0
@@ -190,6 +190,27 @@
 - **真实数据纠正了一处代码错误**：`studiomigration` 里 yingce v4 原本按代码推断写成 `official_asset_recommendation_authorization`，实际是 `official_recommendation_consent`。按旧值，真实 Studio 源会被自己的安全探测拒绝。已改为真实名字并重跑 7 个测试。
 - 「同号不同历史」现在是实测结论：把目标程序接到这个副本，v72 期望 `referral_center`、实际 `studio_membership`，`MigrateSchema` 会以名称不一致拒绝——正是要的行为。
 - 尚未恢复副本，因此**没有**行数、引用完整性、账务对齐和资源可读性结论；P6 仍未完成。恢复必须进隔离 PostgreSQL 实例，且不能写回原库。
+
+### 副本恢复与结构对照（本轮完成）
+
+隔离方式：容器 `studio-dump-verify`，`--network none`、不发布端口、独立卷 `studio-dump-verify-data`、dump 目录只读挂载；未触碰同机已有的 production-smoke 与 worker-queue 容器。
+
+| 检查 | 命令 | 退出码 | 结果 |
+| --- | --- | --- | --- |
+| 恢复 | `pg_restore --no-owner --no-privileges --exit-on-error` | 0 | 172 张基础表、主账本 max 110、yingce 4 行 |
+| 规模统计 | `ANALYZE` + `pg_stat_user_tables` | 0 | 用户 18、邀请 23/使用 13、资源 1274、素材 1457、任务 1151、订单 1089、积分流水 2497、API 日志 2759、Agent 事件 4371、电商知识 79475 |
+| 关键表精确计数 | `select count(*) from ...` | 0 | `projects` 0、`membership_grants` 0、`moderation_cases` 0、`supplier_bill_reconciliations` 0 |
+| 目标结构生成 | `CANVAS_DATABASE_DRIVER=sqlite go run ./cmd/migrate-schema up` | 0 | `{"current":115,"expected":115,"ready":true}`，193 张表 |
+| 表清单差异 | 两侧 `information_schema` / `sqlite_master` 对比 | 0 | Studio 独有 17 张、目标独有 38 张，明细见 `source-baseline.md` §9.2 |
+
+结论：
+
+- 邀请是**真实在用**的功能（23 张码、13 次使用），迁移必须带数据；会员、审核、供应商对账为 0 行但结构与代码仍要保留。
+- Studio 独有的 17 张表与上游缺口一一对应，并且暴露出 `channel_catalog_snapshots`、`channel_protocol_selections` 两张**没有迁移创建记录**的表——移植时并入渠道站点迁移，不要照抄运行时建表。
+- `projects` 为 0 说明这个部署的画布主要集中在 `canvas_projects`（另有 `project_*` 短剧表），迁移取样要按真实表而不是按路由名猜。
+- 清理（下一轮或交接时执行）：`docker rm -f studio-dump-verify; docker volume rm studio-dump-verify-data`。容器内是生产数据副本，不得导出、不得挂到网络。
+
+P6 仍未完成：没有跑 `inspect/plan/import/verify`，没有做引用完整性、账务对齐、资源可读性与中断续跑演练。
 
 ## P3
 

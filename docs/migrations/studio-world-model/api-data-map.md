@@ -82,6 +82,25 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 
 独立账本 `yingce_schema_migrations`（官方 v1.8.6 已有 4 项，最大 v4；Studio 同官方 4 项；**world-model 完全没有这张表**）：真实名字已由生产副本核对，依次为 `official_assets`、`official_asset_recommendations`、`official_character_snapshots`、`official_recommendation_consent`（最后一项此前按代码推断误写为 `official_asset_recommendation_authorization`）。P1 必须为它设计显式归属——不能把 4 项塞进主账本冒充同一个 `schema_migrations`，也不能覆盖目标同名表。
 
+### 2.1 字段级缺口（真实副本实测，2026-11-24）
+
+把恢复后的 Studio 库与目标 v115 结构逐表比对：155 张同名表里有 12 张带 Studio 独有列，共 28 列。这些列不是"代码里有但没用"，而是真实库已经存在的结构：
+
+| 表 | Studio 独有列 | 归属 | 处理 |
+| --- | --- | --- | --- |
+| `payment_orders`、`topup_products` | `membership_days`、`membership_tier` | 会员购买（S06/S27） | **v111 漏了**：Studio 的 v72 迁移顺带 AutoMigrate 这两张表，本仓库按"表已存在"跳过，因此没带上这两列。需追加迁移补列 |
+| `billing_orders` | `image_pricing`、`cost_image_pricing`、`image_usage`、`image_input_images`、`image_max_output_images` | 图片用量计费（v105） | 随 U06/计费移植补列 |
+| `channel_model_price_tiers`、`logical_models` | `image_pricing`（价目表） | 同上 | 同上 |
+| `api_call_logs` | `generation_content_json` | API 日志内容留档（v98，U06） | 随 U06 补列 |
+| `model_channels` | `website_id` | 渠道站点（v97，U05） | 随 U05 补列 |
+| `drama_casts` | `image_style_id`、`image_style_name`、`image_style_prompt`、`source_cast_id`、`source_project_id` | 剧集造型导入（v94，U07） | 随 U07 补列 |
+| `o_auth_states` | `client_id`、`profile_json`、`purpose` | 微信登录 / OAuth 状态（v102，U03） | 随 U03 补列 |
+| `agent_lessons` | `evidence_json`、`origin_run_id` | 二开 Agent 教训 | 随 P3 Agent 移植补列 |
+| `agent_memory_settings` | `compact_cursor`、`compact_proposal_id` | 二开 Agent 记忆压缩 | 同上 |
+| `cloud_agent_pi_sessions` | `run_id`、`session_jsonl` | 上游旧 Pi 会话表 | **预期差异**：fork 用 `cloud_agent_pi_entries` 替代，旧表只保留为 `cloud_agent_pi_sessions_upstream_legacy`；不补列 |
+
+结论：`v111` 的注释说"只建会员两表、不重复迁移既有表"是对的，但**不足以覆盖 Studio 对既有表的列扩展**。会员购买要真正可用，必须补 `membership_days`/`membership_tier`；其余列按上表随对应上游缺口一起补。追加迁移从 v116 起，不改写 v111。
+
 ## 3. 配置差异
 
 `.env.example` 变量名对比：Studio 19 项，目标 35 项。

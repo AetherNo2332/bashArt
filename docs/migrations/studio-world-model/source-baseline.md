@@ -139,7 +139,7 @@
 | 大小 | 36,613,790 字节（约 34.9 MiB） |
 | 库名 | `open_ai_canvas` |
 | 导出时间 | 2026-11-23 23:38:10 UTC（= 2026-11-24 07:38 +08:00） |
-| 表数量 | 344（TOC 中 `TABLE public.*`） |
+| 表数量 | 172 张基础表（`information_schema` 实测；TOC 里 344 条 = 172 张表 + 172 条 TABLE DATA） |
 | 主账本 | `schema_migrations` 109 行，版本 1–110，**只缺 v44**（保留号），无重复版本 |
 | 独立账本 | `yingce_schema_migrations` 4 行 |
 
@@ -169,7 +169,30 @@
 
 - P6 的「拿不到副本」前置条件**已解除**：引擎为 PostgreSQL 17，副本大小 34.9 MiB，位置在本机归档目录。仍缺：这份副本对应哪个环境（`zaojing`）、是否为脱敏副本、切换窗口。
 - 「同 schema 号不同历史」从推断变成实测：目标库若直接连这个副本，v72 的期望名是 `referral_center`，实际是 `studio_membership`，`MigrateSchema` 会以「名称不一致」拒绝——这正是我们要的行为。
-- 344 张表是物理结构清点的新基线，P6 的 inspect/plan 应以它为对照，而不是只看迁移号。
+- 172 张表是物理结构清点的新基线，P6 的 inspect/plan 应以它为对照，而不是只看迁移号。
+
+### 9.1 已恢复并核对（隔离容器，未写回源）
+
+副本已被恢复到一个**隔离 PostgreSQL 容器**（`--network none`、无发布端口、独立数据卷、dump 目录只读挂载），`pg_restore --exit-on-error` 退出码 0。恢复后核对：
+
+| 项 | 实测 |
+| --- | --- |
+| 基础表 | 172 |
+| 主账本 | 110（`max(version)`） |
+| yingce 账本 | 4 行 |
+| 规模（约） | 用户 18、邀请 23/使用记录 13、画布 `canvas_projects`（见下）、资源 1274、素材 1457、任务 1151、订单 1089、积分流水 2497、API 调用日志 2759、任务日志 3266、Agent 事件 4371、电商知识条目 79475、技能文件 6817 |
+
+规模结论：这是一个**小体量但真实在用**的库。邀请功能确实在用（23 张码、13 次使用），会员授权、审核案子、供应商对账都是 0 行——功能上线了但没被使用，迁移时仍要保留结构与代码。
+
+### 9.2 表清单差异（Studio 172 张 vs 目标 v115 193 张）
+
+只出现在 Studio（17 张）——全部落在已知的上游缺口：
+
+`official_assets`、`official_asset_imports`、`official_asset_recommendations`、`yingce_schema_migrations`（U01）；`mcp_connections`、`mcp_connection_grants`、`mcp_server_templates`、`mcp_storage_usages`、`mcp_tool_executions`（U02）；`channel_websites`（U05）；`site_traffic_events`（U04）；`creation_conversations`、`creation_conversation_messages`、`creation_conversation_resources`（U08）；`agent_storage_usages`（U08）；`channel_catalog_snapshots`、`channel_protocol_selections`。
+
+最后两张表在 Studio 里**不由迁移创建**：模型定义在 `model/channel_website.go`，`migrations.go` 里没有任何 AutoMigrate 引用，只有测试直接建表。移植时应把它们并入「渠道站点」迁移（v116+ 一侧），而不是照抄 Studio 的运行时建表方式——否则账本与实际结构会再次脱节。
+
+只出现在目标（38 张）：fork 的 Agent 运行时（`agent_*` 20 张）、画布命令与任务回写（`canvas_command_*`、`canvas_entity_versions`、`canvas_media_versions`、`canvas_task_*` 等 13 张）、创作平台（`platform_*` 3 张）、`cloud_agent_pi_entries`、`user_agent_shared_preferences`。这些是 world-model 自有能力，Studio 侧没有，**必须保留**。
 - 本轮**没有**恢复这份副本，也没有读用户/订单等业务行；只提取了账本与表清单。任何恢复必须进隔离 PostgreSQL 实例并确认不会写回原库。
 
 ## 10. 未验证项与需要的外部事实
