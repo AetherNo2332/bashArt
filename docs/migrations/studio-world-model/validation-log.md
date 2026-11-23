@@ -9,10 +9,10 @@
 | P0 来源与基线冻结 | 完成（含 2 项继承失败登记） | 见下 |
 | P1 数据模型与迁移 | 部分完成 | 二开 5 项已落地并验证；上游 12 项、yingce 账本、PostgreSQL 与 v110 升级路径未完成 |
 | P2 最小完整链路 | 进行中 | 后端三类失败已有用例并通过；页面/路由对照已产出；前端页面壳与主题未开始 |
-| P3 商业/认证/审核/账务 | 未开始 | |
+| P3 商业/认证/审核/账务 | 进行中 | 供应商账单对账已落地（表 v115 + 服务 + 2 个接口 + 测试）；邀请/计价/会员/审核未开始 |
 | P4 画布特色/插件/技能 | 未开始 | |
 | P5 世界预演融合与编排 | 未开始 | |
-| P6 真实数据迁移与演练 | 阻塞（无数据副本） | |
+| P6 真实数据迁移与演练 | 副本已获得，未恢复 | 账本与表清单已只读核对；未恢复、未核行数与账务 |
 | P7 发布候选验收 | 未开始 | |
 
 ## P0
@@ -172,6 +172,50 @@
 - 真实页面流程：创建→生成→回写→刷新→作品查看；世界场景打开→保存→刷新→恢复→导出
 - 浏览器验收（未授权启动 dev server，且无渠道凭据）
 
+
+## P6（数据副本已获得，未恢复）
+
+用户 2026-11-24 提供真实库副本 `D:/open-ai-canvas/.local/archive/zaojing-open_ai_canvas-20261124T073810.dump`。本轮只做只读检查，未恢复、未读业务行、未写任何库。
+
+| 检查 | 命令 | 退出码 | 结果 |
+| --- | --- | --- | --- |
+| 格式识别 | 读前 2 KB 魔数 | 0 | `PGDMP`（PostgreSQL 自定义格式），pg_dump 17.11，gzip |
+| 归档目录 | `docker run --rm -v <archive>:/dump:ro postgres:17-alpine pg_restore -l` | 0 | 1227 个 TOC 项、344 张表；库名 `open_ai_canvas`；导出时间 2026-11-23T23:38Z |
+| 主账本 | `pg_restore -a -t schema_migrations -f -` | 0 | 109 行，v1–v110，只缺 v44（保留号），无重复 |
+| 独立账本 | `pg_restore -a -t yingce_schema_migrations -f -` | 0 | 4 行：`official_assets`、`official_asset_recommendations`、`official_character_snapshots`、`official_recommendation_consent` |
+
+结论与影响：
+
+- 副本是 **Studio 库**，不是 world-model 库：v72–v75 为 `studio_*`、v82 为 `supplier_bill_reconciliation`、v105/v110 为官方后移项，与 `source-baseline.md` §9 的实测表一致。
+- **真实数据纠正了一处代码错误**：`studiomigration` 里 yingce v4 原本按代码推断写成 `official_asset_recommendation_authorization`，实际是 `official_recommendation_consent`。按旧值，真实 Studio 源会被自己的安全探测拒绝。已改为真实名字并重跑 7 个测试。
+- 「同号不同历史」现在是实测结论：把目标程序接到这个副本，v72 期望 `referral_center`、实际 `studio_membership`，`MigrateSchema` 会以名称不一致拒绝——正是要的行为。
+- 尚未恢复副本，因此**没有**行数、引用完整性、账务对齐和资源可读性结论；P6 仍未完成。恢复必须进隔离 PostgreSQL 实例，且不能写回原库。
+
+## P3
+
+### 供应商账单对账（S31，本轮落地）
+
+新增后端完整链路（表已在 v115）：
+
+| 层 | 文件 | 内容 |
+| --- | --- | --- |
+| repository | `backend/internal/repository/supplier_bill.go` | 按调用日志列账、按业务身份查重、插入 |
+| app | `backend/internal/app/supplier_bill.go` | 管理员校验、调用日志存在性与渠道归属、币种/金额/SHA-256/长度校验、身份判重与并发兜底、审计 |
+| service | `backend/internal/service/aliases_supplier_bill.go` | 类型别名 |
+| handler | `backend/internal/handler/admin_api_log_supplier_bills.go` | `GET/POST /admin/api-logs/:id/supplier-bills`，请求体 8 KiB 上限 |
+| 规范 | `backend/internal/handler/openapi.yaml` | 两个操作写入 OpenAPI（不往 route baseline 加） |
+
+| 检查 | 命令 | 退出码 | 结果 |
+| --- | --- | --- | --- |
+| 对账用例 | `go test -run "TestCreateSupplierBill|TestSupplierBills" ./internal/app` | 0 | 4 个用例通过 |
+| OpenAPI 门禁 | `go test -run "OpenAPI" ./internal/handler` | 0 | 通过（新路由已入规范） |
+| 架构守卫 | `go test ./internal/architecture` | 1 | 仍为 22 处，与基线一致 |
+
+行为边界：同一（渠道 + 上游请求号 + 账单号）重复登记返回 409 且不覆盖历史；币种归一为大写 3 位字母；金额负数拒绝；SHA-256 必须是 64 位十六进制；普通用户 403；日志不存在 404；渠道归属由服务端从调用日志取，前端不能指定。
+
+守卫过程中的一次修正：把路由注册调用直接加到 `registerAdminAPILogRoutes` 末尾会让该函数从 154 行涨到 155 行、超过冻结上限，改为在 `RegisterAdminRoutes` 里单独注册一个函数后回到基线。
+
+P3 未完成：邀请注册与特邀计价、登录注册流程接线、会员/支付草稿、审核与资源隔离的业务层。
 
 ## 后端全量测试结果（P0 基线）
 

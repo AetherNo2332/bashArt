@@ -56,7 +56,7 @@ func studioYingceLedger() map[int64]string {
 		1: "official_assets",
 		2: "official_asset_recommendations",
 		3: "official_character_snapshots",
-		4: "official_asset_recommendation_authorization",
+		4: "official_recommendation_consent",
 	}
 }
 

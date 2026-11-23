@@ -129,15 +129,59 @@
 
 `bun scripts/verify-before-push.mjs --base 0fa00589e --mode full --plan-only` 已执行，输出的检查计划包含 `web`（格式/typecheck/lint/test/E2E）、后端四片 app + rest + gofmt + vet + 架构基线 + 工具合同、`agent`、`docs`、部署命令与真实 Agent smoke。本机缺少 Chrome E2E、PostgreSQL/Redis、真实渠道等条件，逐项取舍写进 `validation-log.md`，不把未跑写成通过。
 
-## 9. 未验证项与需要的外部事实
+## 9. 真实数据库副本（用户 2026-11-24 提供）
 
-- 真实 Studio 库的引擎、规模、存储位置、可用副本、切换窗口：**未知**。不据「schema 同为 110」推断兼容。
+用户提供的副本：`D:/open-ai-canvas/.local/archive/zaojing-open_ai_canvas-20261124T073810.dump`（不在本工作区，未提交，未修改）。只做了只读检查：
+
+| 项 | 实测 |
+| --- | --- |
+| 格式 | PostgreSQL 自定义格式（`PGDMP`），gzip 压缩，pg_dump 17.11 |
+| 大小 | 36,613,790 字节（约 34.9 MiB） |
+| 库名 | `open_ai_canvas` |
+| 导出时间 | 2026-11-23 23:38:10 UTC（= 2026-11-24 07:38 +08:00） |
+| 表数量 | 344（TOC 中 `TABLE public.*`） |
+| 主账本 | `schema_migrations` 109 行，版本 1–110，**只缺 v44**（保留号），无重复版本 |
+| 独立账本 | `yingce_schema_migrations` 4 行 |
+
+主账本指纹（与 Studio 交付完全一致，证明这是 Studio 库而不是 world-model 库）：
+
+| 版本 | name | checksum |
+| --- | --- | --- |
+| 72 | `studio_membership` | `sha256:studio-membership-v72-20261027` |
+| 73 | `studio_invitations` | `sha256:studio-invitations-v73-20261028` |
+| 74 | `studio_special_invited_pricing` | `sha256:studio-special-invited-pricing-v74-20261030` |
+| 75 | `studio_content_moderation` | `sha256:studio-content-moderation-v75-20261030` |
+| 76 | `referral_center` | `sha256:referral-center-studio-v76-20261027` |
+| 82 | `supplier_bill_reconciliation` | `sha256:supplier-bill-reconciliation-studio-v82-20261103` |
+| 105 | `agent_mcp_connections` | `sha256:agent-mcp-connections-v100` |
+| 110 | `image_usage_billing` | `sha256:image-usage-billing-v105` |
+
+独立素材账本的真实名字（此前是按代码推断的，**已被真实数据纠正**）：
+
+| 版本 | name |
+| --- | --- |
+| 1 | `official_assets` |
+| 2 | `official_asset_recommendations` |
+| 3 | `official_character_snapshots` |
+| 4 | `official_recommendation_consent`（原先误写为 `official_asset_recommendation_authorization`） |
+
+对计划的影响：
+
+- P6 的「拿不到副本」前置条件**已解除**：引擎为 PostgreSQL 17，副本大小 34.9 MiB，位置在本机归档目录。仍缺：这份副本对应哪个环境（`zaojing`）、是否为脱敏副本、切换窗口。
+- 「同 schema 号不同历史」从推断变成实测：目标库若直接连这个副本，v72 的期望名是 `referral_center`，实际是 `studio_membership`，`MigrateSchema` 会以「名称不一致」拒绝——这正是我们要的行为。
+- 344 张表是物理结构清点的新基线，P6 的 inspect/plan 应以它为对照，而不是只看迁移号。
+- 本轮**没有**恢复这份副本，也没有读用户/订单等业务行；只提取了账本与表清单。任何恢复必须进隔离 PostgreSQL 实例并确认不会写回原库。
+
+## 10. 未验证项与需要的外部事实
+
+- 真实 Studio 库：引擎（PostgreSQL 17.11）、副本（2026-11-24 提供，34.9 MiB）、存放位置（本机归档目录）已确认，见 §9；**仍未知**：这份副本对应哪个环境、是否脱敏、行级规模、切换窗口。不据「schema 同为 110」推断兼容——副本已证明其账本与目标完全不同。
+- 副本尚未恢复、未做行数/引用/账务核验；P6 的 inspect→plan→import→verify 与中断续跑演练仍未执行。
 - 真实支付、短信、支付宝、微信登录外发：未授权，未执行。
 - 真实模型渠道验收：未执行（无渠道凭据）。
 - Real-ESRGAN 引擎、抖音解析服务、`.taste-skill` 素材的可用性与许可：仅核对路径存在，未运行、未做法务判断。
 - Studio 的 `web/public` 大资源（1654 个）内容未与官方比对（只在 `asset_unverified` 中登记路径存在）。
 
-## 10. 复现命令
+## 11. 复现命令
 
 ```bash
 # 基线事实

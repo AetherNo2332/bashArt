@@ -87,7 +87,7 @@ var yingceExpected = map[int64]string{
 	1: "official_assets",
 	2: "official_asset_recommendations",
 	3: "official_character_snapshots",
-	4: "official_asset_recommendation_authorization",
+	4: "official_recommendation_consent",
 }
 
 // Inspect 只读检查来源库。它不改任何表，也不依赖调用方先做迁移。

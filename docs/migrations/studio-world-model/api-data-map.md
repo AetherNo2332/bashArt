@@ -40,8 +40,8 @@
 | POST | `/admin/provider-balances/:id/refresh` | `provider_balance_routes.go` | 余额刷新 |
 | GET | `/image/super-resolution/capabilities` | `routes.go` | 图片超分（能力探测） |
 | POST | `/image/super-resolution` | `routes.go` | 图片超分（提交） |
-| GET | `/admin/api-logs/:id/supplier-bills` | `admin_api_log_routes.go` | 供应商对账 |
-| POST | `/admin/api-logs/:id/supplier-bills` | `admin_api_log_routes.go` | 供应商对账 |
+| GET | `/admin/api-logs/:id/supplier-bills` | `admin_api_log_supplier_bills.go` | 供应商对账（**已实现**） |
+| POST | `/admin/api-logs/:id/supplier-bills` | `admin_api_log_supplier_bills.go` | 供应商对账（**已实现**，重复身份 409） |
 
 落地要求（计划 §4、AGENTS §4/§5）：
 
@@ -80,7 +80,7 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 | v104 | `agent_storage_limits` | Agent 存储限额 |
 | v105 | `image_usage_billing` | 图片用量计费 |
 
-独立账本 `yingce_schema_migrations`（官方 v1.8.6 已有 4 项，最大 v4；Studio 同官方 4 项；**world-model 完全没有这张表**）：官方素材、素材推荐、角色快照、推荐授权。P1 必须为它设计显式归属——不能把 4 项塞进主账本冒充同一个 `schema_migrations`，也不能覆盖目标同名表。
+独立账本 `yingce_schema_migrations`（官方 v1.8.6 已有 4 项，最大 v4；Studio 同官方 4 项；**world-model 完全没有这张表**）：真实名字已由生产副本核对，依次为 `official_assets`、`official_asset_recommendations`、`official_character_snapshots`、`official_recommendation_consent`（最后一项此前按代码推断误写为 `official_asset_recommendation_authorization`）。P1 必须为它设计显式归属——不能把 4 项塞进主账本冒充同一个 `schema_migrations`，也不能覆盖目标同名表。
 
 ## 3. 配置差异
 
