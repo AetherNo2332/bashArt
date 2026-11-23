@@ -257,6 +257,30 @@ P3 未完成：邀请注册与特邀计价、登录注册流程接线、会员/�
 
 一次自纠：新增 v116 后，先前 `TestStudioPort*` 里用 `len(studioPortMigrations)` 断言「升级只新增 5 条」失效（变成 6 条）。改为按 `studioMembershipPurchaseColumnsVersion - studioMembershipMigrationVersion + 1` 计算，避免以后每加一条迁移都要改断言。
 
+## P6 补充：把真实账本变成可复现夹具
+
+上一节只证明了「能读副本」，这一节把副本里**唯一可以安全入库的部分**（迁移号、迁移名、checksum）固化成测试夹具，让来源识别的验证跑在真实形态上，而不是我们推测的形态，并且不依赖容器、能在 CI 复跑。
+
+| 文件 | 内容 |
+| --- | --- |
+| `backend/internal/studiomigration/fixture_real_ledger_test.go` | 真实副本主账本 109 行 + 独立素材账本 4 行，逐行照抄；只含 version/name/checksum |
+| `backend/internal/studiomigration/inspect_real_ledger_test.go` | 4 个基于真实账本的用例 |
+
+用例与结论：
+
+| 用例 | 断言 | 结果 |
+| --- | --- | --- |
+| `TestInspectAcceptsRealProductionLedger` | 真实账本被判为 Studio 来源、0 阻断问题、`MaxVersion=110`、素材账本 4 行；`RequireStudioSource` 放行 | 通过 |
+| `TestRealLedgerMatchesSignature` | 代码里 `studioSignature` 的 6 个版本与 `yingceExpected` 的 4 个名字，逐项与真实账本对齐 | 通过 |
+| `TestInspectRejectsRealLedgerWithMissingYingce` | 主账本完全正确但缺素材账本时仍拒绝 | 通过 |
+| `TestInspectRejectsRealLedgerTransplantedOntoTarget` | 把真实账本改写成目标名字（v72→`referral_center`、v110→`agent_wake_notification`）后必须拒绝 | 通过 |
+
+`go test -count=1 -v ./internal/studiomigration` 共 11 个用例全部通过（7 个原有 + 4 个真实账本）。
+
+为什么只入库账本：迁移名与 checksum 是结构元数据，不含用户、订单、资源或对话内容；表清单与行数留在 `.local` 证据目录。这样夹具既能证明识别逻辑，又不把生产数据带进仓库。
+
+这条夹具把「同 schema 号不同历史」从文档结论变成了**可回归的门禁**：以后任何人改动 `studioSignature` 或 `yingceExpected` 而没同步真实形态，`TestRealLedgerMatchesSignature` 会直接失败。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
