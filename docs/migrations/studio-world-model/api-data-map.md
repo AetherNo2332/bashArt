@@ -134,7 +134,7 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 
 ## 7. P1 迁移编号分配（已实现部分）
 
-- 主账本原最大版本 v110，二开一律**追加**，不挪用、不改写 v1–v110。已落地：
+- 主账本原最大版本 v110，二开一律**追加**，不挪用、不改写 v1–v110。注意 fork 账本 **v102–v107 未使用**（没有对应迁移条目），所以版本号间距不能用来推断缺口，上游缺口按名称比对。已落地：
   - v111 `studio_membership` → `membership_grants`、`membership_contents`
   - v112 `studio_invitations` → `invitations`、`invitation_uses`
   - v113 `studio_special_invited_pricing` → `users`/`billing_orders`/`invitations`/`invitation_uses` 的 `pricing_tier` + 历史行归一到 `standard`

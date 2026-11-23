@@ -109,11 +109,23 @@
 
 一次 flake：首次并行运行 `./internal/auth` 时报 FAIL（日志中只有 GORM 的 record not found，没有 `--- FAIL` 行），单独重跑与四包重跑均通过。按「同一失败三次才停」的规则继续，未做代码改动。
 
+### 已有库升级与账本校验（补齐 P1 剩余验收）
+
+| 检查 | 命令 | 退出码 | 结果 |
+| --- | --- | --- | --- |
+| 升级与篡改专项 | `go test -count=1 -run "TestStudioPort" ./internal/database` | 0 | 6 个用例通过 |
+| database 全包 | `go test -count=1 ./internal/database` | 0 | ok 25.3s |
+
+- `TestStudioPortUpgradesExistingV110Database`：先把库推到 v110（复用生产迁移函数与账本记录，不伪造结构），再跑完整 `MigrateSchema`。断言只新增 5 条记录、每条 name/checksum 与计划一致、`pricing_tier=''` 的历史用户被归一到 `standard`、历史资源行保留。
+- `TestStudioPortRejectsTamperedLedger`：把已应用迁移的 checksum 改掉后升级必须失败（错误含「校验和不一致」），整条事务回滚，库停在 v110，且不留下任何 v111–v115 记录。
+- 过程中发现：fork 账本 **v102–v107 未使用**（没有对应迁移条目），所以「最大版本 110」不等于 110 条迁移，也不能用版本号间距推断缺口。这也是上游缺口按名字比对、而不是按版本号比对的原因之一。
+- `ReadSchemaStatus` 只在当前版本等于程序期望时逐项校验；版本落后时它只报告差异。因此「账本被改但版本落后」这类情况由 `MigrateSchema` 拦截，不能只依赖状态查询。
+
 ### P1 未覆盖
 
 - `go test ./...` 单进程跑 `internal/app` 会在 10 分钟默认超时被 panic 中断（CI 用 4 片 shard）；本轮用 `scripts/go-test-shard.mjs 1..4` 另行取证，结果见下。
 - PostgreSQL 路径未验证：本机无 DSN，迁移在 PostgreSQL 上的 `ALTER TABLE`/唯一索引行为留到有依赖的环境。
-- 「已有 world-model v110 库升级到 v115」未用真实库样本验证：当前只覆盖空库建库与重复执行；升级路径需在 P6 的真实副本或一个 v110 快照上补测。
+- 「已有 world-model v110 库升级到 v115」只用程序自建的 v110 状态验证（见上节），未用真实 v110 库快照；真实快照升级留到 P6 或拿到备份时补测。
 - 上游缺口 12 个迁移与 yingce 独立账本未实现。
 
 ### 迁移工具：只读来源探测（inspect）
