@@ -91,7 +91,7 @@ func TestStudioPortMigrationsReentry(t *testing.T) {
 		Count(&recorded).Error; err != nil {
 		t.Fatalf("count migrations: %v", err)
 	}
-	want := int64(len(studioPortMigrations))
+	want := int64(int(studioMembershipPurchaseColumnsVersion - studioMembershipMigrationVersion + 1))
 	if recorded != want {
 		t.Fatalf("recorded studio port migrations = %d, want %d", recorded, want)
 	}
@@ -248,8 +248,8 @@ func TestStudioPortUpgradesExistingV110Database(t *testing.T) {
 	if err := db.Model(&schemaMigration{}).Count(&recordedAfter).Error; err != nil {
 		t.Fatalf("count migrations after upgrade: %v", err)
 	}
-	if recordedAfter-recordedBefore != int64(len(studioPortMigrations)) {
-		t.Fatalf("upgrade recorded %d migrations, want %d", recordedAfter-recordedBefore, len(studioPortMigrations))
+	if recordedAfter-recordedBefore != int64(int(studioMembershipPurchaseColumnsVersion-studioMembershipMigrationVersion+1)) {
+		t.Fatalf("upgrade recorded %d migrations, want %d", recordedAfter-recordedBefore, int(studioMembershipPurchaseColumnsVersion-studioMembershipMigrationVersion+1))
 	}
 	for _, item := range studioPortMigrations {
 		var applied schemaMigration

@@ -238,6 +238,25 @@ P6 仍未完成：没有跑 `inspect/plan/import/verify`，没有做引用完整
 
 P3 未完成：邀请注册与特邀计价、登录注册流程接线、会员/支付草稿、审核与资源隔离的业务层。
 
+## P1 补充：v116 会员购买列（真实副本驱动的修复）
+
+上一轮从恢复的副本发现：`topup_products` 与 `payment_orders` 在真实 Studio 库里有 `membership_tier`、`membership_days`，而本仓库的目标结构没有——因为 Studio 的 v72 顺带 AutoMigrate 这两张表，而 v111 按「表已存在」跳过，把列扩展也跳过了。
+
+| 项 | 内容 |
+| --- | --- |
+| 迁移 | v116 `studio_membership_purchase_columns`（`migrations_zzzzz_studio_port_columns.go`） |
+| 模型 | `TopupProduct.MembershipTier/MembershipDays`、`PaymentOrder.MembershipTier/MembershipDays` |
+| `CurrentSchemaVersion` | 115 → 116 |
+
+| 检查 | 命令 | 退出码 | 结果 |
+| --- | --- | --- | --- |
+| 升级用例 | `go test -count=1 -run "TestStudioMembershipPurchaseColumns" ./internal/database` | 0 | 通过：先跑到 v115、手动 DROP 四列、插入历史商品行，再升级；四列恢复、历史行为空串与 0、重复执行幂等 |
+| database 全包 | `go test -count=1 ./internal/database` | 0 | ok 40.4s |
+| 支付相关 app | `go test -run "TestTopup|TestPayment|TestMembership|TestRedeem" ./internal/app` | 0 | 通过，新列不影响既有下单/商品逻辑 |
+| 架构守卫 | `go test ./internal/architecture` | 1 | 22 处，与基线一致、无新增 |
+
+一次自纠：新增 v116 后，先前 `TestStudioPort*` 里用 `len(studioPortMigrations)` 断言「升级只新增 5 条」失效（变成 6 条）。改为按 `studioMembershipPurchaseColumnsVersion - studioMembershipMigrationVersion + 1` 计算，避免以后每加一条迁移都要改断言。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

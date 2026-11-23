@@ -88,7 +88,7 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 
 | 表 | Studio 独有列 | 归属 | 处理 |
 | --- | --- | --- | --- |
-| `payment_orders`、`topup_products` | `membership_days`、`membership_tier` | 会员购买（S06/S27） | **v111 漏了**：Studio 的 v72 迁移顺带 AutoMigrate 这两张表，本仓库按"表已存在"跳过，因此没带上这两列。需追加迁移补列 |
+| `payment_orders`、`topup_products` | `membership_days`、`membership_tier` | 会员购买（S06/S27） | **已补（v116）**：v111 按「表已存在」跳过导致漏列，v116 用单独迁移补回 |
 | `billing_orders` | `image_pricing`、`cost_image_pricing`、`image_usage`、`image_input_images`、`image_max_output_images` | 图片用量计费（v105） | 随 U06/计费移植补列 |
 | `channel_model_price_tiers`、`logical_models` | `image_pricing`（价目表） | 同上 | 同上 |
 | `api_call_logs` | `generation_content_json` | API 日志内容留档（v98，U06） | 随 U06 补列 |
@@ -99,7 +99,7 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 | `agent_memory_settings` | `compact_cursor`、`compact_proposal_id` | 二开 Agent 记忆压缩 | 同上 |
 | `cloud_agent_pi_sessions` | `run_id`、`session_jsonl` | 上游旧 Pi 会话表 | **预期差异**：fork 用 `cloud_agent_pi_entries` 替代，旧表只保留为 `cloud_agent_pi_sessions_upstream_legacy`；不补列 |
 
-结论：`v111` 的注释说"只建会员两表、不重复迁移既有表"是对的，但**不足以覆盖 Studio 对既有表的列扩展**。会员购买要真正可用，必须补 `membership_days`/`membership_tier`；其余列按上表随对应上游缺口一起补。追加迁移从 v116 起，不改写 v111。
+结论：`v111` 的注释说"只建会员两表、不重复迁移既有表"是对的，但**不足以覆盖 Studio 对既有表的列扩展**。会员购买要真正可用，必须补 `membership_days`/`membership_tier`；其余列按上表随对应上游缺口一起补。追加迁移已从 v116 起，不改写 v111。
 
 ## 3. 配置差异
 
