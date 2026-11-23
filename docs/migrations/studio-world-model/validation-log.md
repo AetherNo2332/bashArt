@@ -131,9 +131,24 @@
 
 ## 后端全量测试结果（P0 基线）
 
-`cd backend && go test ./...`（单个进程，2026-11-24）退出码 **1**：
+`cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
 
 - 51 个包 ok，26 个包无测试文件。
 - `internal/architecture` FAIL：`TestWorkspaceArchitecture`，22 处超基线（见 P0-14）。
-- `internal/app` FAIL：`panic: test timed out after 10m0s`。这是单进程跑全量 app 测试的超时，不是断言失败；CI 用 `scripts/go-test-shard.mjs` 分 4 片。本机分片结果见下。
+- `internal/app` FAIL：`panic: test timed out after 10m0s`。这是单进程跑全量 app 测试的超时，不是断言失败；CI 用 `scripts/go-test-shard.mjs` 分 4 片。
+
+### app 分片结果（按 CI 方式）
+
+在包含 P1 schema 增量与 inspect 包的工作区上执行 `node ../scripts/go-test-shard.mjs 1..4`：
+
+| 分片 | 退出码 | 失败用例 |
+| --- | --- | --- |
+| 1 | 0 | 无 |
+| 2 | 1 | `TestSettingsEncryptionKeyPublication` |
+| 3 | 1 | `TestSettingsEncryptionKeyConcurrentFirstUse` |
+| 4 | 1 | `TestSettingsEncryptionKeyLinkFallback`（含两个子用例） |
+
+这 4 个失败全部在 `settings_key_concurrency_test.go`，断言的是 Unix 文件权限（期望 chmod/link 失败，Windows 上成功）。为此在 `0fa00589e` 的**干净工作树**上单独复验：`go test -count=1 -run TestSettingsEncryptionKey ./internal/app` 同样 3 组失败、报错文本一致（`temporary permissions: <nil>`、`permissions: <nil>`、`key permissions = 666`）。
+
+结论：属**继承的平台相关失败**，与本轮改动无关；分片运行证明了除这 3 个用例外的 app 测试可通过。CI 在 Linux 上不受影响。临时复验工作树已删除，主工作区未改动。
 
