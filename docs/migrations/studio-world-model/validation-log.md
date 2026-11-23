@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | P0 来源与基线冻结 | 完成（含 2 项继承失败登记） | 见下 |
 | P1 数据模型与迁移 | 部分完成 | 二开 5 项已落地并验证；上游 12 项、yingce 账本、PostgreSQL 与 v110 升级路径未完成 |
-| P2 最小完整链路 | 未开始 | |
+| P2 最小完整链路 | 进行中 | 后端三类失败已有用例并通过；页面/路由对照已产出；前端页面壳与主题未开始 |
 | P3 商业/认证/审核/账务 | 未开始 | |
 | P4 画布特色/插件/技能 | 未开始 | |
 | P5 世界预演融合与编排 | 未开始 | |
@@ -140,6 +140,38 @@
 用例覆盖：Studio 指纹 + 完整素材账本通过；world-model 指纹拒绝；**最大版本同为 110 但历史不同**必须判为未知并拒绝；素材账本缺失拒绝；主账本缺失拒绝；Studio 某一项名字不符给出 `unexpected_migration`；Studio 版本不全给出 `incomplete_ledger`。
 
 判定规则用指纹而不是版本号，理由见 `api-data-map.md` §8。
+
+## P2
+
+### 后端门禁：三类失败的现有覆盖（先测后改）
+
+执行补充要求「先写任务结果、重复请求和跨用户拒绝的现有服务集成测试，运行确认新场景的失败原因」。核对后确认目标分支**已有**这些用例，因此不重复造测试，改为按失败类别取证：
+
+| 类别 | 用例 | 结果 |
+| --- | --- | --- |
+| 迟到结果不覆盖新版本 | `TestTextResultDoesNotOverwriteNewerManualText`、`TestReferenceLateResultDoesNotRebind`、`TestDeleteThenLateEditRejected` | 通过 |
+| 重复请求幂等 | `TestReferenceResultDeliveryIsIdempotent`、`TestUnknownSubmissionCannotBeClaimedOrResubmitted`、`TestConcurrentRetriesCommitOneEvent`、`TestMediaVersionSaveRecoveryReusesOriginalTaskAndReceipt` | 通过 |
+| 跨用户 / 归属拒绝 | `TestTaskReferenceOwnershipCheckedBeforePreparation`、`TestResourcesRequireOwnership`、`TestMediaOwnerRecreationAndLegacyABARejectLateAdoption` | 通过 |
+| 并发与陈旧写 | `TestAgentWriteStaleRevisionConflicts`、`TestReferenceConcurrentStaleWriterKeepsDeclaredInputs` | 通过 |
+
+命令：`go test -count=1 -run "<上列用例>" ./internal/canvas/tasks` 与 `./internal/canvas/commands`，两个包均 ok（1.5s / 1.1s）。
+
+结论：P2 的「最小完整链路」在后端侧已有可回归的行为合同；待补的是前端页面壳与事件接线，以及一次真实页面流程。
+
+### 页面与路由对照
+
+已产出：`api-data-map.md` §9。Studio 93 条路由、目标 81 条；Studio-only 13 条，目标-only 1 条（`settings/agent`，必须保留）。其中 11 条是真实页面缺口（contact、safety、membership、后台 membership/moderation/provider-balances/official-assets/official-asset-recommendations/mcp/traffic/settings-sms），1 条是 `/welcome`（目标已在 `main.tsx` 入口实现，不在 router），1 条是开发预览页。
+
+### 方法教训（已避免一次错误结论）
+
+最初用 PowerShell `Select-String -Path "web/src/**/*.ts"` 搜索目标前端，`**` 没有被当作递归通配符，导致「目标没有 welcome 接口」这类假阴性。改用 ripgrep（`grep` 工具）后确认：目标**已有** `web/src/services/api/welcome.ts`、`web/src/welcome-application.tsx`，且 `main.tsx` 已经把 `/welcome` 分流到独立入口。文档结论已按修正后的事实写；后续前端检索一律用 ripgrep。
+
+### P2 未完成
+
+- Studio 首页 / 创作台 / 画布主题 / Agent 面板的实际移植（`/` 落地页语义需先定，见 §9）
+- 真实页面流程：创建→生成→回写→刷新→作品查看；世界场景打开→保存→刷新→恢复→导出
+- 浏览器验收（未授权启动 dev server，且无渠道凭据）
+
 
 ## 后端全量测试结果（P0 基线）
 

@@ -165,7 +165,37 @@ migrate-studio inspect|plan|import|verify --source-config <path> --target-config
 
 报告字段按执行补充要求保留：`sourceKind`、`sourceSchema`、`targetSchema`、`phase`、`status`、`counts`、`referenceErrors`、`financialErrors`、`unsupportedItems`；当前实现只产出 `sourceKind` 与问题列表，其余随 plan/import/verify 补齐。
 
-## 9. 待核实（不推断）
+## 9. 页面与路由对照（P2/P4 的入口清单）
+
+取证：直接读两侧 `web/src/router.tsx` 的 `path:` 声明（Studio 93 条、目标 81 条），再逐条确认页面文件是否存在于对方树。**不能只按路由字符串判断能力**——见下面 `/welcome` 的反例。
+
+Studio 有、目标 `router.tsx` 没有的 13 条：
+
+| Studio 路由 | 页面模块 | 后端依赖 | 目标现状 | 归属 |
+| --- | --- | --- | --- | --- |
+| `/welcome` | `@/pages/home/studio-video-home` | `GET /public/welcome`（目标已有） | **已实现但不在 router**：`main.tsx` 用 `/^\/welcome\/?$/` 分流到 `welcome-application.tsx`，渲染 `@/pages/welcome` | 已在目标，改造而非新建 |
+| `/` | `@/pages/home/studio-video-home` | 同上 | 目标 `/` 是 `CreatePage` | 需产品决策：把 `/` 换成 Studio 首页会改变现有用户落地页 |
+| `/contact` | `@/pages/contact` | 外观合同 `contactQrUrl`/`contactQrResourceId`（**目标无**，`contactQr` 全仓无匹配） | 无页面 | S04，需新增后端设置与上传 |
+| `/safety` | `@/pages/safety/safety-page` | `GET /abuse/my`、`POST /abuse/reports`、`POST /abuse/evidence`（二开） | 无页面 | S05 + 二开 v114 |
+| `/membership` | `@/pages/membership` | `GET /membership`、`GET /membership/contents/:id`（二开） | 无页面 | S06 + v111 |
+| `membership`（后台） | `@/pages/admin/membership-page` | `POST/PUT /admin/membership/contents`（二开） | 无页面 | S26 + v111 |
+| `moderation`（后台） | `@/pages/admin/moderation/moderation-page` | `/admin/moderation/*`（二开） | 无页面 | S35 + v114 |
+| `provider-balances`（后台） | `@/pages/admin/provider-balances/provider-balances-page` | `/admin/provider-balances*`（二开） | 无页面 | S33 |
+| `official-assets`（后台） | `@/pages/admin/official-assets-page` | `/api/admin/official-assets`（上游缺口 + yingce 账本） | 无页面 | U01 |
+| `official-asset-recommendations`（后台） | `@/pages/admin/official-asset-recommendations-page` | 推荐审核（上游缺口） | 无页面 | U01 |
+| `mcp`（后台） | `@/pages/admin/mcp/mcp-page` | `/admin/mcp/*`（上游缺口 v100/v103） | 无页面 | U02 |
+| `traffic`（后台） | `@/pages/admin/traffic/traffic-page` | 站点流量（上游缺口 v99） | 无页面 | U04 |
+| `settings/sms`（后台） | `@/pages/admin/settings/sms-settings-page` | 短信启用向导（二开/上游） | 无页面 | S29 |
+| `/dev/studio-cover` | 开发预览页 | 无 | 无 | 不是产品路由，可不迁 |
+
+目标有、Studio 没有：**只有 `settings/agent`**（目标 Agent 设置页）→ 必须保留，不能被 Studio 的后台导航覆盖。
+
+两个必须先定的落地问题（本轮只记录，不擅自决定）：
+
+1. **`/` 落地页**：Studio 的 `/` 是视频首页，目标是创作台。方案要求保留 Studio 页面与品牌，倾向把 `/` 换成 Studio 首页；但这会改变所有现有用户的默认落地页，需在 P2 实现时明确并在发布说明里登记。`/welcome` 的可用性开关（`welcomeEnabled`）目标已具备，不需要新增接口。
+2. **`/welcome` 不在 router 的既有实现**：目标用独立入口渲染欢迎页，避免未登录时加载工作区依赖。迁 Studio 首页时要么沿用这个入口，要么把它挪进 router；两种都要保证 `welcomeEnabled=false` 时回落到创作台，且不加载工作区 chunk。
+
+## 10. 待核实（不推断）
 
 - 真实 Studio 库的实际账本（主 + yingce）逐项 (version, name, checksum)。
 - 二开 5 张表的最终表名与真实列（当前只有模型结构推断）。
