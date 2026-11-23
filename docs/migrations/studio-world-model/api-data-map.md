@@ -1,0 +1,151 @@
+# API、数据与配置差异地图
+
+本文件把「Studio 二开 + 官方 v1.8.6 上游缺口」两侧的接口、表、配置、插件与技能整理成可执行清单。取证方式与数字来源见 `source-baseline.md`；本文件只记录可从代码里点出来的事实，不把推测写成结论。
+
+三个来源代词：
+
+- **Studio**：交付 ZIP（`Studio/` 前缀）与文本提取树。
+- **官方**：ddcat tag `v1.8.6`（`bce8afb6`）。
+- **目标**：world-model 分支 `0fa00589e`（本工作区基线）。
+
+## 1. 二开 API（28 条）
+
+取证方法：`openapi.yaml` 三方比对证明 Studio 从未改动规范（官方 218 个操作与 Studio 完全相同，0 差异），因此二开接口只能从路由代码取。对 `backend/internal/handler` 的路由片段做差集，得到官方没有、Studio 有的 28 条。路径是片段，真实前缀由所属 router 文件拼装。
+
+| 方法 | 路径 | 归属文件 | 功能组 |
+| --- | --- | --- | --- |
+| GET | `/abuse/contact` | `moderation.go` | 举报申诉 |
+| GET | `/abuse/my` | `moderation.go` | 举报申诉 |
+| POST | `/abuse/reports` | `moderation.go` | 举报申诉 |
+| POST | `/abuse/evidence` | `moderation.go` | 举报申诉 |
+| GET | `/admin/moderation/cases` | `moderation.go` | 审核后台 |
+| GET | `/admin/moderation/cases/:id` | `moderation.go` | 审核后台 |
+| GET | `/admin/moderation/cases/:id/resources/:resourceId` | `moderation.go` | 审核后台（隔离资源） |
+| POST | `/admin/moderation/cases/:id/actions` | `moderation.go` | 审核后台（结案/隔离） |
+| POST | `/admin/moderation/cases/:id/export` | `moderation.go` | 审核台账导出 |
+| GET | `/admin/moderation/patrols` | `moderation.go` | 巡查 |
+| POST | `/admin/moderation/patrols` | `moderation.go` | 巡查 |
+| GET | `/admin/moderation/settings` | `moderation.go` | 审核设置 |
+| PUT | `/admin/moderation/settings` | `moderation.go` | 审核设置 |
+| GET | `/admin/invitations` | `invitations.go` | 邀请内测 |
+| POST | `/admin/invitations` | `invitations.go` | 邀请内测 |
+| POST | `/admin/invitations/:id/revoke` | `invitations.go` | 邀请内测（撤销） |
+| GET | `/admin/invitations/:id/uses` | `invitations.go` | 邀请内测（使用记录） |
+| GET | `/membership` | `membership.go` | 会员 |
+| GET | `/membership/contents/:id` | `membership.go` | 会员内容 |
+| POST | `/admin/membership/contents` | `membership.go` | 会员内容（草稿） |
+| PUT | `/admin/membership/contents/:id` | `membership.go` | 会员内容（发布） |
+| GET | `/admin/provider-balances` | `provider_balance_routes.go` | 上游余额看板 |
+| PATCH | `/admin/provider-balances/:id` | `provider_balance_routes.go` | 手工余额记录 |
+| POST | `/admin/provider-balances/:id/refresh` | `provider_balance_routes.go` | 余额刷新 |
+| GET | `/image/super-resolution/capabilities` | `routes.go` | 图片超分（能力探测） |
+| POST | `/image/super-resolution` | `routes.go` | 图片超分（提交） |
+| GET | `/admin/api-logs/:id/supplier-bills` | `admin_api_log_routes.go` | 供应商对账 |
+| POST | `/admin/api-logs/:id/supplier-bills` | `admin_api_log_routes.go` | 供应商对账 |
+
+落地要求（计划 §4、AGENTS §4/§5）：
+
+- 新路由必须写进 `backend/internal/handler/openapi.yaml`，不得往 `openapi-route-baseline.txt` 加条目。
+- 前端一律经 `web/src/services/api/request.ts` 的 `http`，返回类型由 API 模块导出。
+- 权限与计价全部在 service/app 判定，前端只做展示。
+
+## 2. 二开数据表
+
+Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被整体后移为 v76–v81、v83–v110）：
+
+| 账本版本 | 迁移名 | 主要模型（推断表名） | 用途 |
+| --- | --- | --- | --- |
+| v72 | `studio_membership` | `MembershipGrant`、`MembershipContent` | 会员等级与付费内容 |
+| v73 | `studio_invitations` | `Invitation`、`InvitationUse` | 邀请码与使用记录 |
+| v74 | `studio_special_invited_pricing` | 计价策略字段 | 特邀成本 × 1.25、向上 3 位小数 |
+| v75 | `studio_content_moderation` | `ModerationCase`、`ModerationEvent` | 举报、巡查、隔离、结案 |
+| v82 | `supplier_bill_reconciliation` | `SupplierBillReconciliation` | 供应商账单台账 |
+
+`models_membership.go`、`invitation.go`、`moderation.go`、`models_supplier_bill.go` **没有** `TableName()` 方法，表名走 GORM 默认命名；P1 落表时必须显式确认最终表名，不能照抄本表的推断列。
+
+上游缺口一侧的 12 个官方迁移（world-model 缺）：
+
+| 官方版本 | 迁移名 | 影响的域 |
+| --- | --- | --- |
+| v94 | `drama_cast_styles_import` | 剧集演员造型导入 |
+| v95 | `ark_private_asset_binding_identity` | 方舟私有资产绑定 |
+| v96 | `canvas_unified_text_nodes` | 画布统一文本节点 |
+| v97 | `channel_websites` | 渠道站点登记 |
+| v98 | `api_log_generation_content` | API 日志内容留档 |
+| v99 | `site_traffic_events` | 站点流量事件 |
+| v100 | `agent_mcp_connections` | MCP 连接 |
+| v101 | `creation_conversation_history` | 创作会话历史 |
+| v102 | `wechat_oauth` | 微信登录 |
+| v103 | `mcp_tenant_boundaries` | MCP 租户边界 |
+| v104 | `agent_storage_limits` | Agent 存储限额 |
+| v105 | `image_usage_billing` | 图片用量计费 |
+
+独立账本 `yingce_schema_migrations`（官方 v1.8.6 已有 4 项，最大 v4；Studio 同官方 4 项；**world-model 完全没有这张表**）：官方素材、素材推荐、角色快照、推荐授权。P1 必须为它设计显式归属——不能把 4 项塞进主账本冒充同一个 `schema_migrations`，也不能覆盖目标同名表。
+
+## 3. 配置差异
+
+`.env.example` 变量名对比：Studio 19 项，目标 35 项。
+
+| 只在 Studio | 含义 | 处理 |
+| --- | --- | --- |
+| `CANVAS_INVITATION_REQUIRED` | 注册是否强制邀请码 | 迁移；默认值按现网事实确认，不擅自放开 |
+| `CANVAS_PUBLIC_SHARING_ENABLED` | 公开分享总开关 | 迁移；保持默认关闭 |
+| `STUDIO_REALESRGAN_BINARY` | 超分可执行文件 | 迁移；缺引擎时禁止提交并显示真实状态 |
+| `STUDIO_REALESRGAN_MODELS` | 超分模型目录 | 同上 |
+
+| 只在目标（Studio 删掉了示例但代码仍在） | 含义 |
+| --- | --- |
+| `CANVAS_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_REDIRECT_URL` / `_ALLOWED_GROUP` | OIDC 登录 |
+| `CANVAS_AGENT_CONCURRENCY`、`_INTERNAL_TOKEN`、`_WORKER_ID`、`_WORKER_TOKEN`、`_WORKER_USER_ID`、`_BUILD_COMMIT`、`_MAX_SESSIONS`、`_RESIDENT_LIMIT`、`_MEMORY_BUDGET_MB`、`_EVENT_LOOP_LIMIT_MS`、`_CONTAINER_MEMORY_LIMIT`、`_MAX_SESSIONS_PER_CANVAS`、`_MAX_SESSIONS_PER_USER` | 目标 Agent Worker 身份与容量 |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | 追踪导出 |
+
+结论：**不采用** Studio 的 `.env.example`。Studio 的编排削掉了 `read_only`/`tmpfs`/`cap_drop`/`mem_limit`/`cpus`/`pids_limit`/`logging`，并把 agent 并发从 8 提到 30（计划 §功能矩阵与交付方自述一致）。目标编排是基线，容量按目标环境实测，不照搬 30。
+
+## 4. 插件包
+
+- Studio 自有 7 个：`studio-erchun-seedance-series`、`studio-erchun-video-upscale`、`studio-lxmone-midjourney`、`studio-lxmone-reviewed`、`studio-mj-proxy`、`studio-xc-seedance25`、`studio-xctokens-prepared`。
+- Studio 引入但非 `studio-*` 命名的 7 个：`minimax-h3-image`、`muse2api-video`、`seedance-mini1`、`uberllm-chat`、`volcengine-ark-seedance-25`、`volcengine-mediakit-depth`、`wenew-h3-video`。
+- 相对官方 v1.8.6，`plugin-packages` 新增 28 个文件、修改 11 个。
+- 规则（计划 §4）：逐个登记包名/版本/依赖，**不覆盖目标同名官方包**；改工具合同后重导 `agent/harness`。
+
+## 5. 技能
+
+- `backend/builtin/` 下 Studio 新增 16 个技能目录：15 个 `studio-film-*`（adr、animatic、breakdown、card-design、cut-audit、foley、fountain、match-action、mouth-sheet、paper-edit、plate-track、reframe、shot-grade、subtitle、timeline）+ `Studio逐镜分镜`（`skillId: studio-panel-storyboards`）。
+- 目标另有 4 个 Studio 没有的技能目录：`ai-short-film-order`、`canvas-tools-guide`、`previs-world-guide`、`storyboard-md` → **必须保留**，不得被同名覆盖。
+- `.agents/skills/` 在交付里只有一个 `testskill` 夹具，计划/差异清单里“20 个 studio-film-*”与交付事实不符：实际可数的是 15 个。差异清单的“20 个”未复现，按证据记为 15。
+
+## 6. 必须按行为融合的高度冲突文件
+
+三方分类里 199 个文件双方都改过且内容不同。以下是与主链路直接相关、必须逐行读再改的（不是“选一边”）：
+
+| 文件 | 冲突原因 |
+| --- | --- |
+| `backend/internal/database/migrations.go` | 双方都在官方 v72+ 之后插了自己的迁移，且 Studio 整体后移了官方编号 |
+| `backend/internal/app/provider_*.go`（`provider_agent_protocol`、`provider_errors`、`provider_media_hydration`、`provider_protocol_request`、`provider_text_agent`） | Studio 改渠道兼容与错误分类，world-model 有声明式引用与协议重构 |
+| `nginx.conf` | Studio 收紧 SPA 白名单/分享 503；目标有文档站与 SSE 代理规则 |
+| `docker-compose.deploy.yml` | Studio 削掉安全选项与容量限制；目标有 Agent 服务与迁移服务 |
+| `web/src/router.tsx` | Studio 新增路由（contact/safety/membership 等）；目标有预演、插件、电商等路由 |
+| `web/src/pages/canvas/project.tsx` | 双方都改画布主壳；目标含世界层与时间线 |
+| `web/src/styles/globals.css`、`web/src/lib/app-theme.ts` | 主题体系不同源 |
+| `.env.example`、`.gitignore`、`Dockerfile` | 双方各自增删条目 |
+| `web/src/i18n/messages/*`（12 个） | Studio 新增文案，目标也有新增文案 |
+
+`web/src/components/canvas`（19）、`web/src/pages/canvas`（9）、`web/src/services/api`（8）、`web/src/lib/canvas`（5）是冲突最密集的目录，P5 需按行为而不是按文件胜负处理。
+
+## 7. P1 迁移编号分配（本轮结论）
+
+- 主账本当前最大版本 v110（目标），二开与上游缺口一律**追加**到 v111 起，绝不挪用或改写 v1–v110。
+- 二开 5 项建议映射到 v111–v115（顺序：membership、invitations、special_invited_pricing、content_moderation、supplier_bill_reconciliation）。
+- 上游缺口 12 项按官方顺序映射到 v116–v127，保留官方迁移语义，`name` 使用 `<官方名>_studio_port` 之类的显式后缀以便与官方账本对照，并在文档里登记三元组对照表。
+- `yingce_schema_migrations` 作为**独立账本**新建（表名沿用官方），4 项按官方 v1–v4 原样落地；不写入主账本。
+- 迁移必须可重入：重复执行不报错、不改写已应用记录；未知账本形态拒绝写入并给出诊断。
+
+以上编号是计划，落在 P1 实现与测试里才算完成；本文件不宣称已实现。
+
+## 8. 待核实（不推断）
+
+- 真实 Studio 库的实际账本（主 + yingce）逐项 (version, name, checksum)。
+- 二开 5 张表的最终表名与真实列（当前只有模型结构推断）。
+- 官方 78 个“规范有、目标规范没有”的操作里，哪些是真实实现缺口、哪些只是规范未同步。
+- 14 个 Studio 引入插件的许可与运行依赖。
+- `web/public` 1654 个静态资源的来源与许可（只核对了路径存在）。
