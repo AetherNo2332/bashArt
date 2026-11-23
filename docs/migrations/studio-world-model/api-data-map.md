@@ -145,7 +145,27 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 - 上游缺口 12 项（v116–v127）与 `yingce_schema_migrations` **尚未实现**。上游 12 项依赖官方 v94–v105 的功能代码，需与 P3/P4/P5 的能力移植一起落，避免只建空表；yingce 账本需要独立建表与显式归属。
 - 迁移可重入：重复执行不重复登记、不改写已应用记录；缺失表跳过（部分升级库）。空库建库与重入已有测试覆盖。
 
-## 8. 待核实（不推断）
+## 8. 迁移工具现状
+
+CLI 合同（执行补充任务 2 固定）：
+
+```
+migrate-studio inspect|plan|import|verify --source-config <path> --target-config <path> --report-dir <path>
+```
+
+| 子命令 | 状态 | 说明 |
+| --- | --- | --- |
+| `inspect` | 已实现核心（库层） | `backend/internal/studiomigration/inspect.go`：识别来源形态、主账本指纹、独立素材账本、版本完整性；未知或不完整来源返回 `ErrUnsupportedSource`，不写任何数据 |
+| `plan` | 未实现 | 只读迁移计划 |
+| `import` | 未实现 | 批次编排与恢复；默认拒绝非空目标业务库 |
+| `verify` | 未实现 | 核验报告（行数、引用、账务、资源可读） |
+| `cmd/migrate-studio` | 未实现 | 参数解析与脱敏退出码 |
+
+来源识别只认指纹、不认版本号：Studio 的 v72–v75/v82/v110 与 world-model 的 v72/v86/v110 名字完全不同，因此「最大版本同为 110」不会被当成同一形态。`yingce_schema_migrations` 缺失时 Studio 来源直接判为不可转换（官方素材与角色数据无法归属）。
+
+报告字段按执行补充要求保留：`sourceKind`、`sourceSchema`、`targetSchema`、`phase`、`status`、`counts`、`referenceErrors`、`financialErrors`、`unsupportedItems`；当前实现只产出 `sourceKind` 与问题列表，其余随 plan/import/verify 补齐。
+
+## 9. 待核实（不推断）
 
 - 真实 Studio 库的实际账本（主 + yingce）逐项 (version, name, checksum)。
 - 二开 5 张表的最终表名与真实列（当前只有模型结构推断）。

@@ -116,6 +116,19 @@
 - 「已有 world-model v110 库升级到 v115」未用真实库样本验证：当前只覆盖空库建库与重复执行；升级路径需在 P6 的真实副本或一个 v110 快照上补测。
 - 上游缺口 12 个迁移与 yingce 独立账本未实现。
 
+### 迁移工具：只读来源探测（inspect）
+
+新增包 `backend/internal/studiomigration`（架构角色登记为 `domain`）。只实现 inspect；plan/import/verify 与 `cmd/migrate-studio` 未实现。
+
+| 检查 | 命令 | 退出码 | 结果 |
+| --- | --- | --- | --- |
+| inspect 专项 | `go test -count=1 ./internal/studiomigration` | 0 | 7 个用例通过 |
+| 架构守卫 | `go test -count=1 ./internal/architecture` | 1 | 仍为 22 处，与基线一致；新包分类通过 |
+
+用例覆盖：Studio 指纹 + 完整素材账本通过；world-model 指纹拒绝；**最大版本同为 110 但历史不同**必须判为未知并拒绝；素材账本缺失拒绝；主账本缺失拒绝；Studio 某一项名字不符给出 `unexpected_migration`；Studio 版本不全给出 `incomplete_ledger`。
+
+判定规则用指纹而不是版本号，理由见 `api-data-map.md` §8。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24）退出码 **1**：

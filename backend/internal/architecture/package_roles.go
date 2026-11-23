@@ -18,6 +18,8 @@ var packageRoles = map[string]string{
 	"providercatalog": "domain", "skills": "domain", "sms": "domain",
 	"storage": "domain", "taskruntime": "domain", "tools": "domain",
 	"updaterclient": "domain", "workbench": "domain",
+	// studiomigration 只做旧 Studio 库的只读探测与转换编排，不参与运行时请求。
+	"studiomigration": "domain",
 }
 
 func (s *scanner) packageClassificationFindings() []Finding {
