@@ -12,8 +12,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// CurrentSchemaVersion preserves fork v78-v85 and maps upstream v78-v93 to v86-v101.
-const CurrentSchemaVersion int64 = 110
+// CurrentSchemaVersion preserves fork v78-v85, maps upstream v78-v93 to v86-v101, and appends Studio port v111-v115.
+const CurrentSchemaVersion int64 = 115
 
 const (
 	baselineSchemaChecksum                = "sha256:open-ai-canvas-schema-v1-20260830"

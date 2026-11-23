@@ -3,6 +3,14 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## Studio 二开数据模型（Schema 111–115）
+
+- 已实现：追加会员授权与内容、邀请码与使用记录、特邀计费档位、内容审核与资源隔离、供应商账单对账五组表与列；`CurrentSchemaVersion` 为 115。功能本身（页面、接口、计费裁决）尚未接入，会员与支付仍保持关闭。
+- 自动化：`TestStudioPortMigrationsCreateTables` 覆盖空库建表/列/唯一索引，`TestStudioPortMigrationsReentry` 覆盖重复执行不重复登记，`TestStudioSpecialInvitedPricingBackfillsStandard` 覆盖历史行归一到标准档且不覆盖已有档位，`TestStudioContentModerationKeepsExistingResources` 覆盖历史资源默认不隔离。
+- [ ] 用一个 v110 的现有库副本升级到 v115，确认 `pricing_tier` 回填为 standard、资源两列默认 false，且没有重建或丢行。
+- [ ] 在 PostgreSQL 上重复上述升级，确认 `ALTER TABLE` 与唯一索引创建成功。
+- [ ] 确认旧代码回滚到 v110 后，新表与新列不影响登录、画布、任务与计费。
+
 ## 画布换图或删节点后的 Agent 续聊
 
 - 自动化：`TestPiContinuesAfterHistoricalCanvasImageLosesBinding` 覆盖切换媒体版本、删除节点、仍有效的图片、原会话记录保留，以及本轮和无法证明来源的未授权引用继续被拒绝。

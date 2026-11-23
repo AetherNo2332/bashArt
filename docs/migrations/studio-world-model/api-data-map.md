@@ -132,15 +132,18 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 
 `web/src/components/canvas`（19）、`web/src/pages/canvas`（9）、`web/src/services/api`（8）、`web/src/lib/canvas`（5）是冲突最密集的目录，P5 需按行为而不是按文件胜负处理。
 
-## 7. P1 迁移编号分配（本轮结论）
+## 7. P1 迁移编号分配（已实现部分）
 
-- 主账本当前最大版本 v110（目标），二开与上游缺口一律**追加**到 v111 起，绝不挪用或改写 v1–v110。
-- 二开 5 项建议映射到 v111–v115（顺序：membership、invitations、special_invited_pricing、content_moderation、supplier_bill_reconciliation）。
-- 上游缺口 12 项按官方顺序映射到 v116–v127，保留官方迁移语义，`name` 使用 `<官方名>_studio_port` 之类的显式后缀以便与官方账本对照，并在文档里登记三元组对照表。
-- `yingce_schema_migrations` 作为**独立账本**新建（表名沿用官方），4 项按官方 v1–v4 原样落地；不写入主账本。
-- 迁移必须可重入：重复执行不报错、不改写已应用记录；未知账本形态拒绝写入并给出诊断。
-
-以上编号是计划，落在 P1 实现与测试里才算完成；本文件不宣称已实现。
+- 主账本原最大版本 v110，二开一律**追加**，不挪用、不改写 v1–v110。已落地：
+  - v111 `studio_membership` → `membership_grants`、`membership_contents`
+  - v112 `studio_invitations` → `invitations`、`invitation_uses`
+  - v113 `studio_special_invited_pricing` → `users`/`billing_orders`/`invitations`/`invitation_uses` 的 `pricing_tier` + 历史行归一到 `standard`
+  - v114 `studio_content_moderation` → `resources` 的 `moderation_blocked`/`evidence_held` + `moderation_cases`/`moderation_events`
+  - v115 `supplier_bill_reconciliation` → `supplier_bill_reconciliations`
+- `CurrentSchemaVersion` 110 → 115；迁移声明在 `backend/internal/database/migrations_zzzz_studio_port.go`（文件名决定 append 顺序，必须排在 `migrations_zzz_agent_wake.go` 之后）。
+- Studio v72 的同名迁移顺带 AutoMigrate 了 `TopupProduct`/`PaymentOrder`；这两张表在本仓库由 v5 建立，v111 不重复迁移。
+- 上游缺口 12 项（v116–v127）与 `yingce_schema_migrations` **尚未实现**。上游 12 项依赖官方 v94–v105 的功能代码，需与 P3/P4/P5 的能力移植一起落，避免只建空表；yingce 账本需要独立建表与显式归属。
+- 迁移可重入：重复执行不重复登记、不改写已应用记录；缺失表跳过（部分升级库）。空库建库与重入已有测试覆盖。
 
 ## 8. 待核实（不推断）
 

@@ -17,7 +17,9 @@ type User struct {
 	Status          UserStatus `json:"status" gorm:"index;size:24"`
 	IsPromoter      bool       `json:"isPromoter" gorm:"not null;default:false;index"`
 	// UserGroup 是用户分组编码；空串归入 default 分组。
-	UserGroup    string     `json:"userGroup" gorm:"size:40;not null;default:'';index"`
+	UserGroup string `json:"userGroup" gorm:"size:40;not null;default:'';index"`
+	// PricingTier 是特邀计费档位（standard|special_invited），由邀请码或后台设置写入。
+	PricingTier  string     `json:"pricingTier" gorm:"size:32;not null;default:standard;index"`
 	PasswordHash string     `json:"-"`
 	LastLoginAt  *time.Time `json:"lastLoginAt"`
 	CreatedAt    time.Time  `json:"createdAt"`

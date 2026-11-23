@@ -43,6 +43,8 @@ type BillingOrder struct {
 	TaskID          string `json:"taskId,omitempty" gorm:"index;size:36"`
 	ChannelID       string `json:"channelId" gorm:"index;size:36"`
 	ChannelModelID  string `json:"channelModelId" gorm:"index;size:36"`
+	// PricingTier 记录下单时用户的计费档位；金额字段仍是不可变结算快照。
+	PricingTier string `json:"pricingTier" gorm:"size:32;not null;default:standard"`
 	// PriceTierID/Version 记录任务实际命中的规格档；金额字段仍是不可变结算快照。
 	PriceTierID           string `json:"priceTierId,omitempty" gorm:"index;size:36"`
 	PriceTierVersion      int64  `json:"priceTierVersion"`

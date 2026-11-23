@@ -1,0 +1,125 @@
+package model
+
+import "time"
+
+// Studio 二开业务模型。字段与 Studio 交付一一对应，只去掉指向不存在表的依赖；
+// 迁移落在 database 包的 v111–v115，接在 fork v110 之后，不挪用历史版本。
+
+const (
+	UserPricingTierStandard       = "standard"
+	UserPricingTierSpecialInvited = "special_invited"
+)
+
+// NormalizeUserPricingTier 把未知或空档位归一为标准档；计费只认这两个值。
+func NormalizeUserPricingTier(tier string) string {
+	if tier == UserPricingTierSpecialInvited {
+		return UserPricingTierSpecialInvited
+	}
+	return UserPricingTierStandard
+}
+
+// MembershipRank 给出会员等级序，未知等级为 0。
+func MembershipRank(tier string) int {
+	switch tier {
+	case "creator":
+		return 1
+	case "pro":
+		return 2
+	}
+	return 0
+}
+
+type MembershipGrant struct {
+	ID             string    `json:"id" gorm:"primaryKey;size:36"`
+	UserID         string    `json:"userId" gorm:"size:36;index"`
+	PaymentOrderID string    `json:"paymentOrderId" gorm:"size:36;uniqueIndex"`
+	ProductName    string    `json:"productName" gorm:"size:120"`
+	Tier           string    `json:"tier" gorm:"size:24"`
+	StartsAt       time.Time `json:"startsAt" gorm:"index"`
+	ExpiresAt      time.Time `json:"expiresAt" gorm:"index"`
+	CreatedAt      time.Time `json:"createdAt"`
+}
+
+// MembershipContent 的正文不对任何目录接口序列化，管理员接口也一样。
+type MembershipContent struct {
+	ID        string    `json:"id" gorm:"primaryKey;size:36"`
+	Title     string    `json:"title" gorm:"size:120"`
+	Summary   string    `json:"summary" gorm:"size:500"`
+	Tier      string    `json:"tier" gorm:"size:24"`
+	Body      string    `json:"-" gorm:"type:text"`
+	Enabled   bool      `json:"enabled" gorm:"index"`
+	CreatedBy string    `json:"-" gorm:"size:36"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// Invitation 只保存摘要，原文只在创建时返回一次。
+type Invitation struct {
+	ID          string     `gorm:"primaryKey;size:64" json:"id"`
+	CodeHash    string     `gorm:"size:64;not null;uniqueIndex" json:"-"`
+	Label       string     `gorm:"size:120;not null" json:"label"`
+	PricingTier string     `gorm:"size:32;not null;default:standard" json:"pricingTier"`
+	MaxUses     int        `gorm:"not null" json:"maxUses"`
+	UsedCount   int        `gorm:"not null;default:0" json:"usedCount"`
+	ExpiresAt   time.Time  `gorm:"not null;index" json:"expiresAt"`
+	RevokedAt   *time.Time `json:"revokedAt,omitempty"`
+	CreatedBy   string     `gorm:"size:64;not null" json:"createdBy"`
+	CreatedAt   time.Time  `json:"createdAt"`
+}
+
+type InvitationUse struct {
+	ID           string    `gorm:"primaryKey;size:64" json:"id"`
+	InvitationID string    `gorm:"size:64;not null;index" json:"invitationId"`
+	UserID       string    `gorm:"size:64;not null;uniqueIndex" json:"userId"`
+	PricingTier  string    `gorm:"size:32;not null;default:standard" json:"pricingTier"`
+	CreatedAt    time.Time `json:"createdAt"`
+}
+
+// ModerationCase 保留原始举报，处置是只追加的事件。
+type ModerationCase struct {
+	ID               string    `json:"id" gorm:"primaryKey;size:36"`
+	ReporterID       string    `json:"reporterId" gorm:"size:36;index"`
+	Category         string    `json:"category" gorm:"size:32;index"`
+	Source           string    `json:"source" gorm:"size:16"`
+	Description      string    `json:"description" gorm:"type:text"`
+	Location         string    `json:"location" gorm:"size:1000"`
+	Contact          string    `json:"contact" gorm:"size:200"`
+	Status           string    `json:"status" gorm:"size:20;index"`
+	ResourceID       string    `json:"resourceId" gorm:"size:36;index"`
+	Quarantined      bool      `json:"quarantined" gorm:"not null;default:false"`
+	ResourceSnapshot string    `json:"resourceSnapshot" gorm:"type:text"`
+	EvidenceJSON     string    `json:"evidenceJson" gorm:"type:text"`
+	PublicReply      string    `json:"publicReply" gorm:"size:2000"`
+	Version          int       `json:"version" gorm:"not null;default:1"`
+	CreatedAt        time.Time `json:"createdAt" gorm:"index"`
+	UpdatedAt        time.Time `json:"updatedAt"`
+}
+
+type ModerationEvent struct {
+	ID          string    `json:"id" gorm:"primaryKey;size:36"`
+	CaseID      string    `json:"caseId" gorm:"size:36;index"`
+	ActorID     string    `json:"actorId" gorm:"size:36"`
+	ActorName   string    `json:"actorName" gorm:"size:120"`
+	Action      string    `json:"action" gorm:"size:32;index"`
+	Note        string    `json:"note" gorm:"type:text"`
+	Destination string    `json:"destination" gorm:"size:200"`
+	Reference   string    `json:"reference" gorm:"size:200"`
+	CreatedAt   time.Time `json:"createdAt" gorm:"index"`
+}
+
+// SupplierBillReconciliation 是独立于用户钱包的人工对账记录，历史不可覆盖。
+type SupplierBillReconciliation struct {
+	ID                  string    `json:"id" gorm:"primaryKey;size:36"`
+	APICallLogID        string    `json:"apiCallLogId" gorm:"size:36;index"`
+	ChannelID           string    `json:"channelId" gorm:"size:36;uniqueIndex:idx_supplier_bill_identity,priority:1"`
+	ProviderRequestID   string    `json:"providerRequestId" gorm:"size:160;uniqueIndex:idx_supplier_bill_identity,priority:2"`
+	BillReference       string    `json:"billReference" gorm:"size:120;uniqueIndex:idx_supplier_bill_identity,priority:3"`
+	EvidenceSHA256      string    `json:"evidenceSha256" gorm:"size:64"`
+	Currency            string    `json:"currency" gorm:"size:12"`
+	ActualCostMicros    int64     `json:"actualCostMicros"`
+	EstimatedCostMicros int64     `json:"estimatedCostMicros"`
+	EstimateAvailable   bool      `json:"estimateAvailable"`
+	Note                string    `json:"note" gorm:"size:500"`
+	ActorID             string    `json:"actorId" gorm:"size:36"`
+	CreatedAt           time.Time `json:"createdAt"`
+}

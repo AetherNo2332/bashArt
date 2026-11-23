@@ -46,6 +46,10 @@ type Resource struct {
 	Height           int    `json:"height"`
 	DurationMs       int64  `json:"durationMs"`
 	ETag             string `json:"etag" gorm:"size:160"`
+	// ModerationBlocked 为真时该资源受隔离保护：新引用被拒绝，已有引用保留；
+	// EvidenceHeld 表示证据原件延后清理，两者都不对外序列化。
+	ModerationBlocked bool `json:"moderationBlocked" gorm:"not null;default:false;index"`
+	EvidenceHeld      bool `json:"-" gorm:"not null;default:false"`
 	// 浏览器兼容播放副本（HEVC/H.265 原片在 Chrome 等无法解码，由 ffmpeg 转 H.264）：
 	// PlaybackStatus: none|processing|ready|failed；PlaybackObjectKey 为本地播放目录下的文件名。
 	PlaybackStatus    string `json:"playbackStatus" gorm:"index;size:24"`

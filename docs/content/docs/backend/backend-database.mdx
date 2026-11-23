@@ -704,3 +704,20 @@ Schema 85 新增 `platform_task_events` 与 `platform_event_counters`，以及 `
 ### 参考素材发送策略
 
 渠道默认策略保存于 `system_settings` 的 `channel_media_transport:<channelId>`，与渠道编辑在同一事务提交；未提交字段保持已有值。模型覆盖保存在已有 `capability_config_json.mediaTransport`。字段 `image`、`audio`、`video` 分别支持 `inherit`、`protocol`、`url`、`base64`；不新增数据表、列或迁移版本。渠道复制、导入导出保留策略，不包含素材签名或凭证。执行时由后端重新读取管理员配置，客户端任务不能覆盖系统渠道策略。
+## Studio 二开扩展（Schema 111–115）
+
+世界预演分支把 Studio 二开的 5 项迁移接在 fork v110 之后，版本号只追加，不改写 v1–v110。迁移声明在 `backend/internal/database/migrations_zzzz_studio_port.go`，模型在 `backend/internal/model/models_studio_port.go`。
+
+| 版本 | 迁移 | 内容 |
+| --- | --- | --- |
+| 111 | `studio_membership` | 新建 `membership_grants`、`membership_contents`；会员授权按订单唯一定位，内容正文不序列化 |
+| 112 | `studio_invitations` | 新建 `invitations`、`invitation_uses`；只存邀请码摘要，一个用户只能使用一次邀请码 |
+| 113 | `studio_special_invited_pricing` | 给 `users`、`billing_orders`、`invitations`、`invitation_uses` 补 `pricing_tier`，历史行归一到 `standard` |
+| 114 | `studio_content_moderation` | 给 `resources` 补 `moderation_blocked`、`evidence_held`（默认 false），新建 `moderation_cases`、`moderation_events` |
+| 115 | `supplier_bill_reconciliation` | 新建 `supplier_bill_reconciliations`，`(channel_id, provider_request_id, bill_reference)` 唯一 |
+
+- Studio 的同名 v72 迁移顺带建了 `topup_products`、`payment_orders`；这两张表在本仓库由 v5 建立，因此 v111 只建会员两表，不重复迁移既有表。
+- `pricing_tier` 只有 `standard` 与 `special_invited` 两个合法值；空值或未知值按标准档处理，不改变任何历史金额。计费与报价仍由服务端判定。
+- `moderation_blocked` 为真表示资源受隔离保护：拒绝新引用，保留已有引用；`evidence_held` 只影响证据清理时机，不对外序列化。
+- 迁移对缺失表跳过（部分升级库），重复执行不重复登记；`CurrentSchemaVersion` 随之为 115。
+- 回退旧代码不会删除这些表与列；旧代码不读取它们，行为保持原样。需要移除时先备份，再按 v115→v111 逆序删除，并同步回退 `CurrentSchemaVersion`。
