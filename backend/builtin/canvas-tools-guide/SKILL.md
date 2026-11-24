@@ -1,21 +1,29 @@
 ---
 name: canvas-tools-guide
-description: "画布工具操作指南：用户要求读取或修改画布、创建节点、维护分镜和批量创作表、声明素材引用与产物归属、绑定角色卡与媒体资产、选择模型或提交生成时使用。指导 Agent 从真实状态选择专用工具，正确填写 ID、引用字段、快照和分镜行身份，核对回执并修正参数错误。"
+description: "画布工具操作指南：用户要求整理、对齐或分组画布节点，读取或修改画布，创建节点，维护分镜和批量创作表，声明素材引用与产物归属，绑定角色卡与媒体资产，选择模型或提交生成时使用。"
 metadata:
   skillId: yingce-canvas-tools-guide
-  version: "1.5.0"
+  version: "1.6.0"
   author: "影策"
   owner: yingce-system
   tag: others
   sortWeight: 1000
   source: 3
   createdAt: "2026-10-07T00:00:00Z"
-  updatedAt: "2026-11-03T00:00:00Z"
+  updatedAt: "2026-11-25T00:00:00+08:00"
 ---
 
 # 画布工具操作指南
 
 把用户的目标落到真实画布操作。只在操作画布时使用；创作方法、风格和提示词质量交给相应创作技能。
+
+## 快速路径：整理画布
+
+用户说「整理画布」「排整齐」且没有指定分组时，把任务理解为整理节点位置。`canvas_get_state {}` 取 `snapshotHash`，直接调用 `canvas_arrange_nodes`，参数仅传 `{"snapshotHash":"<刚读到的快照>"}`。默认由服务端根据依赖或媒体类型布置节点。范围和意图已明确时，省略单独的计划、追问和预演，写入仍走本轮权限与审批。
+
+只整理选区时传真实 `nodeIds`；按项目、场景或阶段分带时传 `groups`。普通整理只读目录，无需精读正文、查看图片或逐个计算坐标。以回执的 `moved` 和可用的 `skipped` 收尾；`moved=0` 表示没有移动。只有明确要求预览时才传 `dryRun:true`。分批、对齐和快照冲突见[工具使用最佳实践](references/best-practices.md)。
+
+## 分镜与媒体任务
 
 拆镜与媒体生成都异步执行：工具当前步骤只返回 submitted/taskId；写回结果在同一运行的下一模型步骤通知，不另起用户轮次。依赖结果时 wait_generations，恢复后 read。split 和 resplit 都是文本任务：模型选择凭证可以完全省略，服务端回退本轮运行的文本模型（回执 modelFallback:true）；需要指定时 selectionId、logicalModelId、channelId+channelModelKey 三选一互斥且必须是文本模型，`model_list` 只返回生成媒体的模型目录，不要拿图像模型凭证调用拆镜。用户只对某一段不满意时，用 storyboard 的 resplit 并带真实连续 rowIds 和用户原话；满意且资产绑定完成的镜头可 lock。所有写 action 拒绝锁定目标，只有 unlock 例外。一对一重拆保留 ID 和媒体并标待复核，拆分/合并保留旧媒体节点而只解绑。
 
@@ -33,7 +41,7 @@ metadata:
 | 生成或编辑媒体 | 读节点 → `model_list` → `generate_media` |
 | 识字、理解画面 | `canvas_inspect_image` → 用模型多模态能力分析 |
 | 拆透明图层、标注、修改画面 | 读原图 → 写明目标与保留项 → `model_list` → `generate_media`（图片模式、真实参考 ID） |
-| 整理节点位置 | 读快照 → 本轮提供的 `canvas_arrange_nodes`；替代操作仍须具备写权限 |
+| 整理节点位置 | 按上方快速路径使用 `canvas_arrange_nodes` |
 
 工具名和参数以本轮提供的 schema 为准。`agent_tools_*` 是分类名，不能当工具调用；连线由服务端按引用字段派生，`canvas_apply_ops.ops` 没有 `connect_nodes`／`update_connection`／`delete_connection`，也不要传 `fromNodeId`／`toNodeId`／端口字段。不要调用不存在的 `canvas_node_types`，节点能力工具叫 `canvas_list_node_types`。工具未提供时说明当前能力缺口，不猜替代 API。
 
@@ -48,7 +56,7 @@ metadata:
 
 ## 按需读取参考
 
-- 每次开始读写画布或提交生成前，先读 [工具使用最佳实践](references/best-practices.md)：读取够用就停、写入一步一个、生成异步提交不轮询、把连续分镜合成一个视频请求，以及剧本和分镜定稿后先出人物、道具、场景三视图。
+- 遇到分组整理、批量修改、复用素材或连续镜头生成时，按对应场景读取[工具使用最佳实践](references/best-practices.md)。普通整理可直接用上方快速路径。
 - 引用字段、分镜归属、角色卡绑定、批量表：先读 [结构与引用](references/structure-and-connections.md)。
 - 模型、引用、媒体编辑、收费任务：先读 [媒体生成](references/generation.md)。
 - 参数错误、快照冲突、重复提交或卡住：读 [错误修正](references/recovery.md)。
