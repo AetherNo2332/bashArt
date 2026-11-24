@@ -25,18 +25,20 @@ const (
 
 // Report 是所有阶段共用的 JSON 报告外壳。
 type Report struct {
-	SourceKind      SourceKind    `json:"sourceKind"`
-	SourceSchema    int64         `json:"sourceSchema"`
-	TargetSchema    int64         `json:"targetSchema"`
-	Phase           Phase         `json:"phase"`
-	Status          Status        `json:"status"`
-	Counts          Counts        `json:"counts"`
-	ReferenceErrors []string      `json:"referenceErrors"`
-	FinancialErrors []string      `json:"financialErrors"`
-	Unsupported     []Unsupported `json:"unsupportedItems"`
-	Tables          []TablePlan   `json:"tables,omitempty"`
-	Issues          []Issue       `json:"issues,omitempty"`
-	GeneratedAt     time.Time     `json:"generatedAt"`
+	SourceKind      SourceKind `json:"sourceKind"`
+	SourceSchema    int64      `json:"sourceSchema"`
+	TargetSchema    int64      `json:"targetSchema"`
+	Phase           Phase      `json:"phase"`
+	Status          Status     `json:"status"`
+	Counts          Counts     `json:"counts"`
+	ReferenceErrors []string   `json:"referenceErrors"`
+	FinancialErrors []string   `json:"financialErrors"`
+	// CountErrors 记录行数或主键身份不一致；verify 判定失败时会同时有内容。
+	CountErrors []string      `json:"countErrors"`
+	Unsupported []Unsupported `json:"unsupportedItems"`
+	Tables      []TablePlan   `json:"tables,omitempty"`
+	Issues      []Issue       `json:"issues,omitempty"`
+	GeneratedAt time.Time     `json:"generatedAt"`
 }
 
 // Counts 汇总各阶段的规模。未测的字段保持 0，不填估算值。
@@ -63,6 +65,7 @@ const (
 type TablePlan struct {
 	Table       string      `json:"table"`
 	Rows        int64       `json:"rows"`
+	TargetRows  int64       `json:"targetRows,omitempty"`
 	Disposition Disposition `json:"disposition"`
 	Detail      string      `json:"detail,omitempty"`
 }

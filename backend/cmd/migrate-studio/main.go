@@ -5,11 +5,12 @@
 //	migrate-studio inspect --source-config <path> --report-dir <path>
 //	migrate-studio plan    --source-config <path> --target-config <path> --report-dir <path>
 //	migrate-studio import  --source-config <path> --target-config <path> --report-dir <path> --import-id <id>
+//	migrate-studio verify  --source-config <path> --target-config <path> --report-dir <path>
 //
 // 配置文件是 JSON：{"driver":"sqlite|postgres","dsn":"...","dataDir":"..."}。
 // 连接串与凭据只存在于配置文件，不出现在命令行、日志或报告里。
 //
-// inspect / plan / import 对源库只读。verify 未实现，
+// 四个子命令对源库都只读；只有 import 写目标库。
 // 调用方不得把 plan 通过当成迁移完成。
 package main
 
@@ -75,8 +76,13 @@ func main() {
 			BatchSize:            *batchSize,
 			ExpectedTargetSchema: *expectedSchema,
 		})
+	case string(studiomigration.PhaseVerify):
+		if *targetConfig == "" {
+			fail("verify 需要 --target-config")
+		}
+		report, runErr = runVerify(*sourceConfig, *targetConfig)
 	default:
-		fail("未知子命令；当前支持 inspect、plan、import")
+		fail("未知子命令；当前支持 inspect、plan、import、verify")
 	}
 
 	// 失败也要落报告，便于排查；报告不含连接串。
@@ -85,6 +91,11 @@ func main() {
 	}
 	if runErr != nil {
 		fail(runErr.Error())
+	}
+	// 阶段结论为 failed 时用退出码表达，让自动化能直接按状态门禁。
+	if report.Status != studiomigration.StatusPassed {
+		fmt.Printf("%s: %s\n", phase, report.Status)
+		fail("阶段结论为 " + string(report.Status) + "，详见报告")
 	}
 	fmt.Printf("%s: %s\n", phase, report.Status)
 }
@@ -130,6 +141,19 @@ func runImport(sourcePath, targetPath string, options studiomigration.ImportOpti
 		return failed, err
 	}
 	return studiomigration.Import(source, target, options)
+}
+
+func runVerify(sourcePath, targetPath string) (studiomigration.Report, error) {
+	failed := studiomigration.Report{Phase: studiomigration.PhaseVerify, Status: studiomigration.StatusFailed}
+	source, err := open(sourcePath)
+	if err != nil {
+		return failed, err
+	}
+	target, err := open(targetPath)
+	if err != nil {
+		return failed, err
+	}
+	return studiomigration.Verify(source, target)
 }
 
 // open 按配置文件打开数据库。错误信息只描述动作，不回显 DSN。

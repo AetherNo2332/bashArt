@@ -356,6 +356,36 @@ CLI 端到端（源为真实账本 + 2 张业务表，目标为 v117 真实结�
 
 规则：手工编辑的格式化只对本次改动的具体文件执行，绝不传目录；改完用「CRLF 归一后再 gofmt -l」判断，而不是在 CRLF 检出上直接看结果。
 
+## P6 补充：verify 阶段（本轮落地）
+
+新增 `verify.go`，CLI 增加 `verify` 子命令。核验三项可以通用判断的一致性，全部只读：
+
+| 检查项 | 做法 | 能发现什么 |
+| --- | --- | --- |
+| 行数 | 逐表比对源/目标 `COUNT(*)` | 漏行、多行 |
+| 主键身份集合 | 两侧按主键排序后对主键值做 SHA-256 滚动哈希比较 | **行数相同但内容换了**——只比行数会漏掉的情况 |
+| 财务金额 | 对声明的财务表与金额列比对 `SUM(...)` 整数合计 | 金额被改写、精度丢失 |
+
+明确不覆盖、也不在报告里冒充通过：外键级引用完整性（需要逐表映射）与资源文件真实可读性（需要对象存储访问）。`referenceErrors` 字段因此恒为空。
+
+| 检查 | 命令/方式 | 结果 |
+| --- | --- | --- |
+| verify 用例 | `go test -count=1 ./internal/studiomigration` | 27 个用例全通过（11 inspect + 4 plan + 7 import + 5 verify） |
+| 正常导入后核验 | `TestVerifyPassesAfterSuccessfulImport` | `passed`，`countErrors`/`financialErrors` 均为空，`targetRows == rows` |
+| 漏行 | `TestVerifyDetectsMissingRows`（删 1 行） | `failed`，报 `users: source 6 rows, target 5 rows` |
+| 换内容 | `TestVerifyDetectsIdentityDrift`（删 1 行又插 1 行） | `failed`，报 `canvas_projects: primary key set differs` |
+| 金额被改 | `TestVerifyDetectsFinancialDrift`（金额 +1） | `failed`，报 `billing_orders.reserved_microcredits` |
+| 只读 | `TestVerifyDoesNotWrite` | 两侧每表行数前后一致 |
+
+CLI 端到端：
+
+| 场景 | 结果 |
+| --- | --- |
+| import 后 verify | `verify: passed`，退出码 0；报告含 `tables: [(system_settings,4,4),(users,6,6)]` |
+| 删 1 行后 verify | `verify: failed`，退出码 **1**，`countErrors: ["users: source 6 rows, target 5 rows"]` |
+
+一处修正：最初 `verify` 即使结论是 `failed` 也返回退出码 0（函数返回 nil error），自动化没法按状态门禁。改为「状态不是 passed 就退出码 1」，并保留报告文件供排查。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
