@@ -1561,6 +1561,50 @@ official_assets, official_asset_imports, official_asset_recommendations
 
 `studiomigration` 的用例数此前记为 27，实测 35 个测试函数；已更正 `release-readiness.md` 中的引用。
 
+## P4 续：nginx 网关收口（S37）
+
+目标原来的 `nginx.conf` 对所有未知路径执行 `try_files $uri $uri/ /index.html`——**任何拼错的文件路径都会返回 200 的 HTML**，
+部署文件若被误拷进静态根也会照原样服务出去。本轮按 Studio 的形态收口。
+
+### 四项改动
+
+| 改动 | 作用 |
+| --- | --- |
+| `map $uri $canvas_spa_route` 白名单 | 只有 `web/src/router.tsx` 里真实存在的路由才回退到 SPA |
+| `map $uri $canvas_blocked_static_path` | 点文件（`.well-known` 除外）、`/src`、`/node_modules`、`/backend`、`.git`、锁文件、compose 文件、Dockerfile、nginx.conf、`backup|dump` 一律 404 |
+| `server_tokens off` + `X-Robots-Tag: noindex, nofollow` + `robots.txt` 整体禁抓 | 内部工作台不应被收录 |
+| 统一 404 出口 `@not_found` | `text/plain` + `Cache-Control: no-store`，不再返回 HTML 错误页 |
+
+白名单按**目标仓库自己的**路由表重建（`/dev/folders`、`/dev/previs-repro` 等 world-model 独有路由），
+不是照抄 Studio 的列表——两边路由已经分叉，抄错了会把真实页面打成 404。
+
+### 验证：用真实 nginx 跑行为断言，不是只看语法
+
+`nginx -t` 只能证明语法。本轮在一次性容器里用真实的 `nginx:alpine` 加载该配置，配一个临时静态根，
+逐条探测（容器已删除，端口只用 `127.0.0.1`）：
+
+| 请求 | 期望 | 实测 |
+| --- | --- | --- |
+| `/`、`/create`、`/canvas/abc`、`/admin/settings/storage`、`/share/canvas/tok`、`/dev/folders` | 200 HTML | 200 `text/html` |
+| `/toolbox/image`、`/skills/x/edit`、`/projects/p1/e/e2` | 200 HTML | 200 `text/html` |
+| `/assets`、`/assets/`、`/inspirations(/)`、`/welcome/`、`/canvas/`、`/admin` | 200 HTML | 200 `text/html` |
+| `/not-a-route`、`/admin/nope` | 404 非 HTML | 404 `text/plain` |
+| `/assets/missing.js` | 404 非 HTML | 404 `text/plain` |
+| `/package.json`、`/.env`、`/src/main.tsx`、`/Dockerfile` | 404 | 404 `text/plain` |
+| `/robots.txt` | 全站 Disallow | 200 `User-agent: *` / `Disallow: /` |
+| `/assets/app.js`（真实文件） | 200 JS | 200 `application/javascript` |
+| `/api/health` | 转发到后端 | 502（容器内无后端，证明仍走代理而非 SPA） |
+
+所有响应都带 `X-Robots-Tag: noindex, nofollow`。
+
+### 过程中修掉的一个自己引入的问题
+
+首版给 `/assets/` 单独留了 `@missing_asset` 命名位置，结果缺失资源返回的是 **nginx 默认 HTML 错误页**
+且丢了 `X-Robots-Tag`（该位置自己的 `add_header` 会终止继承）。改成让资源 404 统一走 `@not_found`，
+并把 `X-Robots-Tag` 补到资源位置后，实测变为 `text/plain` + 头齐全。
+
+这类问题 `nginx -t` 完全发现不了——只有真的发请求看响应才会暴露。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
