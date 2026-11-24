@@ -28,10 +28,13 @@ type ModelChannel struct {
 	RetiredModelsJSON string `json:"-" gorm:"type:text"`
 	HeadersJSON       string `json:"-" gorm:"type:text"`
 	// CatalogProviderID 记录渠道由哪个目录服务商一键接入；空表示自定义渠道。只用于来源展示。
-	CatalogProviderID string         `json:"catalogProviderId" gorm:"size:64;not null;default:'';index"`
-	CreatedAt         time.Time      `json:"createdAt"`
-	UpdatedAt         time.Time      `json:"updatedAt"`
-	DeletedAt         gorm.DeletedAt `json:"-" gorm:"index"`
+	CatalogProviderID string `json:"catalogProviderId" gorm:"size:64;not null;default:'';index"`
+	// WebsiteID 指向渠道所属站点（ChannelWebsite）；同一站点的渠道共享 BaseURL 与公共 Headers。
+	// 空串表示尚未归属站点，v118 迁移会为系统渠道回填。
+	WebsiteID string         `json:"websiteId,omitempty" gorm:"size:36;index"`
+	CreatedAt time.Time      `json:"createdAt"`
+	UpdatedAt time.Time      `json:"updatedAt"`
+	DeletedAt gorm.DeletedAt `json:"-" gorm:"index"`
 }
 
 type ChannelModelTag struct {
@@ -172,7 +175,10 @@ type ApiCallLog struct {
 	RequestContentType  string    `json:"requestContentType,omitempty" gorm:"size:160"`
 	RequestBody         string    `json:"requestBody,omitempty" gorm:"type:text"`
 	ResponseBody        string    `json:"responseBody,omitempty" gorm:"type:text"`
-	StartedAt           time.Time `json:"startedAt"`
+	// GenerationContentJSON 是生成内容的留档（上游 v98），空值表示当时没有留档。
+	// 留档受后台开关控制，不含密钥；历史行保持 NULL，不伪造内容。
+	GenerationContentJSON string    `json:"-" gorm:"type:text"`
+	StartedAt             time.Time `json:"startedAt"`
 	CreatedAt           time.Time `json:"createdAt" gorm:"index;index:idx_api_logs_user_created,priority:2;index:idx_api_logs_channel_created,priority:2;index:idx_api_logs_model_created,priority:2;index:idx_api_logs_status_created,priority:2;index:idx_api_logs_kind_status_created,priority:3"`
 	CreatedAtEpoch      int64     `json:"-" gorm:"index:idx_api_logs_created_epoch"`
 }

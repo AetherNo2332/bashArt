@@ -70,8 +70,8 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 | v94 | `drama_cast_styles_import` | 剧集演员造型导入 |
 | v95 | `ark_private_asset_binding_identity` | 方舟私有资产绑定 |
 | v96 | `canvas_unified_text_nodes` | 画布统一文本节点 |
-| v97 | `channel_websites` | 渠道站点登记 |
-| v98 | `api_log_generation_content` | API 日志内容留档 |
+| v97 | `channel_websites` | 渠道站点登记 | 已落地（本仓库 v118） |
+| v98 | `api_log_generation_content` | API 日志内容留档 | 已落地（本仓库 v119） |
 | v99 | `site_traffic_events` | 站点流量事件 |
 | v100 | `agent_mcp_connections` | MCP 连接 |
 | v101 | `creation_conversation_history` | 创作会话历史 |
@@ -91,8 +91,8 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 | `payment_orders`、`topup_products` | `membership_days`、`membership_tier` | 会员购买（S06/S27） | **已补（v116）**：v111 按「表已存在」跳过导致漏列，v116 用单独迁移补回 |
 | `billing_orders` | `image_pricing`、`cost_image_pricing`、`image_usage`、`image_input_images`、`image_max_output_images` | 图片用量计费（v105） | 随 U06/计费移植补列 |
 | `channel_model_price_tiers`、`logical_models` | `image_pricing`（价目表） | 同上 | 同上 |
-| `api_call_logs` | `generation_content_json` | API 日志内容留档（v98，U06） | 随 U06 补列 |
-| `model_channels` | `website_id` | 渠道站点（v97，U05） | 随 U05 补列 |
+| `api_call_logs` | `generation_content_json` | API 日志内容留档（v98，U06） | **已补（v119）** |
+| `model_channels` | `website_id` | 渠道站点（v97，U05） | **已补（v118）** |
 | `drama_casts` | `image_style_id`、`image_style_name`、`image_style_prompt`、`source_cast_id`、`source_project_id` | 剧集造型导入（v94，U07） | 随 U07 补列 |
 | `o_auth_states` | `client_id`、`profile_json`、`purpose` | 微信登录 / OAuth 状态（v102，U03） | 随 U03 补列 |
 | `agent_lessons` | `evidence_json`、`origin_run_id` | 二开 Agent 教训 | 随 P3 Agent 移植补列 |
@@ -163,7 +163,7 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
   - v117 studio_migration_progress → studio_migration_runs/studio_migration_batches（导入进度，非业务表）
 - `CurrentSchemaVersion` 110 → 115；迁移声明在 `backend/internal/database/migrations_zzzz_studio_port.go`（文件名决定 append 顺序，必须排在 `migrations_zzz_agent_wake.go` 之后）。
 - Studio v72 的同名迁移顺带 AutoMigrate 了 `TopupProduct`/`PaymentOrder`；这两张表在本仓库由 v5 建立，v111 不重复迁移。
-- 上游缺口 12 项（v116–v127）与 `yingce_schema_migrations` **尚未实现**。上游 12 项依赖官方 v94–v105 的功能代码，需与 P3/P4/P5 的能力移植一起落，避免只建空表；yingce 账本需要独立建表与显式归属。
+- `yingce_schema_migrations` **已落地**（4 项，见 §8）与官方 v97/v98 两项上游迁移（本仓库 v118/v119）。剩余 10 项上游缺口仍未实现，依赖官方 v94–v105 的功能代码，需与 P3/P4/P5 的能力移植一起落，避免只建空表。
 - 迁移可重入：重复执行不重复登记、不改写已应用记录；缺失表跳过（部分升级库）。空库建库与重入已有测试覆盖。
 
 ## 8. 迁移工具现状

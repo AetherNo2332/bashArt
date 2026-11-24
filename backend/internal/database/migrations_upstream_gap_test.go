@@ -1,0 +1,243 @@
+package database
+
+import (
+	"strings"
+	"testing"
+
+	"yingce/backend/internal/model"
+
+	"gorm.io/gorm"
+)
+
+func channelWebsiteFixture(t *testing.T, name string) *gorm.DB {
+	t.Helper()
+	db := openStudioPortDB(t, name)
+	if err := db.AutoMigrate(&model.ModelChannel{}); err != nil {
+		t.Fatalf("migrate model_channels: %v", err)
+	}
+	return db
+}
+
+func seedChannel(t *testing.T, db *gorm.DB, channel model.ModelChannel) {
+	t.Helper()
+	if channel.Scope == "" {
+		channel.Scope = model.ChannelScopeSystem
+	}
+	if err := db.Create(&channel).Error; err != nil {
+		t.Fatalf("seed channel %s: %v", channel.ID, err)
+	}
+}
+
+// TestChannelWebsitesMigrationCreatesTables 覆盖空库建表与 website_id 列与索引。
+func TestChannelWebsitesMigrationCreatesTables(t *testing.T) {
+	db := channelWebsiteFixture(t, "websites-tables")
+	if err := migrateChannelWebsites(db); err != nil {
+		t.Fatalf("migrateChannelWebsites() error = %v", err)
+	}
+	for _, item := range []any{
+		&model.ChannelWebsite{},
+		&model.ChannelCatalogSnapshot{},
+		&model.ChannelProtocolSelection{},
+	} {
+		if !db.Migrator().HasTable(item) {
+			t.Fatalf("migration did not create table for %T", item)
+		}
+	}
+	if !db.Migrator().HasColumn(&model.ModelChannel{}, "WebsiteID") {
+		t.Fatal("migration did not add channels.website_id")
+	}
+	if !db.Migrator().HasIndex(&model.ModelChannel{}, "WebsiteID") {
+		t.Fatal("migration did not index channels.website_id")
+	}
+	if !db.Migrator().HasIndex(&model.ChannelProtocolSelection{}, "idx_website_protocol_selection") {
+		t.Fatal("protocol selection lookup index missing")
+	}
+}
+
+// TestChannelWebsitesMigrationGroupsSharedUpstream 覆盖归并：同 BaseURL/格式/公共 Header 的
+// 系统渠道应落到同一个站点；换协议格式或换代理都应另建站点。
+func TestChannelWebsitesMigrationGroupsSharedUpstream(t *testing.T) {
+	db := channelWebsiteFixture(t, "websites-grouping")
+	seedChannel(t, db, model.ModelChannel{ID: "c1", Name: "A", BaseURL: "https://api.example.com", APIFormat: "openai", HeadersJSON: `[{"name":"anthropic-version","value":"2023-06-01"}]`})
+	seedChannel(t, db, model.ModelChannel{ID: "c2", Name: "B", BaseURL: "https://API.example.com:443/", APIFormat: "openai", HeadersJSON: `[]`})
+	seedChannel(t, db, model.ModelChannel{ID: "c3", Name: "C", BaseURL: "https://api.example.com", APIFormat: "anthropic"})
+	seedChannel(t, db, model.ModelChannel{ID: "c4", Name: "D", BaseURL: "https://api.example.com", APIFormat: "openai", ProxyURL: "socks5://127.0.0.1:1080"})
+
+	if err := migrateChannelWebsites(db); err != nil {
+		t.Fatalf("migrateChannelWebsites() error = %v", err)
+	}
+
+	var websites []model.ChannelWebsite
+	if err := db.Order("name").Find(&websites).Error; err != nil {
+		t.Fatalf("read websites: %v", err)
+	}
+	// c1 与 c2：BaseURL 归一后相同（主机大小写、默认端口、尾斜杠），格式与公共 Header 相同 → 合并。
+	// 注意 c1 的公共 Header 与 c2 的空 Header 不同，因此实际分成两个站点。
+	if len(websites) != 4 {
+		t.Fatalf("websites = %d, want 4 (format, proxy and headers each split)", len(websites))
+	}
+	for _, channel := range []string{"c1", "c2", "c3", "c4"} {
+		var row model.ModelChannel
+		if err := db.First(&row, "id = ?", channel).Error; err != nil {
+			t.Fatalf("read channel %s: %v", channel, err)
+		}
+		if strings.TrimSpace(row.WebsiteID) == "" {
+			t.Fatalf("channel %s was not attached to a website", channel)
+		}
+	}
+}
+
+// TestChannelWebsitesMigrationSharesIdenticalChannels 验证完全相同的上游配置确实合并成同一站点。
+func TestChannelWebsitesMigrationSharesIdenticalChannels(t *testing.T) {
+	db := channelWebsiteFixture(t, "websites-share")
+	headers := `[{"name":"anthropic-version","value":"2023-06-01"}]`
+	seedChannel(t, db, model.ModelChannel{ID: "c1", Name: "A", BaseURL: "https://api.example.com", APIFormat: "openai", HeadersJSON: headers})
+	seedChannel(t, db, model.ModelChannel{ID: "c2", Name: "B", BaseURL: "https://API.example.com:443", APIFormat: "openai", HeadersJSON: headers})
+
+	if err := migrateChannelWebsites(db); err != nil {
+		t.Fatalf("migrateChannelWebsites() error = %v", err)
+	}
+	var count int64
+	if err := db.Model(&model.ChannelWebsite{}).Count(&count).Error; err != nil {
+		t.Fatalf("count websites: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("websites = %d, want 1 (identical upstream config)", count)
+	}
+	var c1, c2 model.ModelChannel
+	if err := db.First(&c1, "id = ?", "c1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&c2, "id = ?", "c2").Error; err != nil {
+		t.Fatal(err)
+	}
+	if c1.WebsiteID != c2.WebsiteID {
+		t.Fatalf("channels split across websites: %q vs %q", c1.WebsiteID, c2.WebsiteID)
+	}
+}
+
+// TestChannelWebsitesMigrationKeepsPrivateHeadersApart 验证任一私有 Header 会让渠道独占站点，
+// 不去猜任意凭据 Header 之间的共同归属。
+func TestChannelWebsitesMigrationKeepsPrivateHeadersApart(t *testing.T) {
+	db := channelWebsiteFixture(t, "websites-private")
+	seedChannel(t, db, model.ModelChannel{ID: "c1", Name: "A", BaseURL: "https://api.example.com", APIFormat: "openai", HeadersJSON: `[{"name":"X-Api-Key","value":"secret"}]`})
+	seedChannel(t, db, model.ModelChannel{ID: "c2", Name: "B", BaseURL: "https://api.example.com", APIFormat: "openai", HeadersJSON: `[{"name":"X-Api-Key","value":"secret"}]`})
+
+	if err := migrateChannelWebsites(db); err != nil {
+		t.Fatalf("migrateChannelWebsites() error = %v", err)
+	}
+	var count int64
+	if err := db.Model(&model.ChannelWebsite{}).Count(&count).Error; err != nil {
+		t.Fatalf("count websites: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("websites = %d, want 2 (private headers must not be merged)", count)
+	}
+	var websites []model.ChannelWebsite
+	if err := db.Find(&websites).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, website := range websites {
+		if website.HeadersJSON != "[]" {
+			t.Fatalf("private header leaked into website: %q", website.HeadersJSON)
+		}
+	}
+}
+
+// TestChannelWebsitesMigrationSkipsUserChannels 验证只回填系统渠道，用户自建渠道不动。
+func TestChannelWebsitesMigrationSkipsUserChannels(t *testing.T) {
+	db := channelWebsiteFixture(t, "websites-user")
+	seedChannel(t, db, model.ModelChannel{ID: "u1", UserID: "user-1", Scope: model.ChannelScopeUser, Name: "mine", BaseURL: "https://mine.example.com", APIFormat: "openai"})
+	if err := migrateChannelWebsites(db); err != nil {
+		t.Fatalf("migrateChannelWebsites() error = %v", err)
+	}
+	var row model.ModelChannel
+	if err := db.First(&row, "id = ?", "u1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.WebsiteID != "" {
+		t.Fatalf("user channel got websiteId %q, want empty", row.WebsiteID)
+	}
+	var count int64
+	if err := db.Model(&model.ChannelWebsite{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("websites = %d, want 0", count)
+	}
+}
+
+// TestChannelWebsitesMigrationReentry 覆盖重复执行：不重复建表、不重复归并。
+func TestChannelWebsitesMigrationReentry(t *testing.T) {
+	db := channelWebsiteFixture(t, "websites-reentry")
+	seedChannel(t, db, model.ModelChannel{ID: "c1", Name: "A", BaseURL: "https://api.example.com", APIFormat: "openai"})
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := migrateChannelWebsites(db); err != nil {
+			t.Fatalf("migrateChannelWebsites() attempt %d error = %v", attempt, err)
+		}
+	}
+	var count int64
+	if err := db.Model(&model.ChannelWebsite{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("websites = %d after reentry, want 1", count)
+	}
+}
+
+// TestAPILogGenerationContentMigration 覆盖留档列：旧行为 NULL，重复执行幂等。
+func TestAPILogGenerationContentMigration(t *testing.T) {
+	db := openStudioPortDB(t, "api-log-content")
+	if err := db.Exec("CREATE TABLE api_call_logs (id text primary key, request_body text)").Error; err != nil {
+		t.Fatalf("create legacy api_call_logs: %v", err)
+	}
+	if err := db.Exec("INSERT INTO api_call_logs (id, request_body) VALUES (?, ?)", "log-1", "{}").Error; err != nil {
+		t.Fatalf("seed log: %v", err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := migrateAPILogGenerationContent(db); err != nil {
+			t.Fatalf("migrateAPILogGenerationContent() attempt %d error = %v", attempt, err)
+		}
+	}
+	if !db.Migrator().HasColumn(&model.ApiCallLog{}, "GenerationContentJSON") {
+		t.Fatal("migration did not add generation_content_json")
+	}
+	var value any
+	if err := db.Table("api_call_logs").Select("generation_content_json").Where("id = ?", "log-1").Row().Scan(&value); err != nil {
+		t.Fatalf("read archived content: %v", err)
+	}
+	if value != nil {
+		t.Fatalf("historical row content = %v, want NULL", value)
+	}
+}
+
+// TestChannelWebsiteHelpers 直接校验归并所依赖的两个纯函数。
+func TestChannelWebsiteHelpers(t *testing.T) {
+	cases := map[string]string{
+		"https://API.Example.com:443/":  "https://api.example.com/",
+		"http://host.example.com:80/a":  "http://host.example.com/a",
+		"https://host.example.com:8443": "https://host.example.com:8443",
+		"  https://a.example.com/x?y=1": "https://a.example.com/x?y=1",
+		"not a url":                     "not a url",
+	}
+	for input, want := range cases {
+		if got := model.CanonicalWebsiteURL(input); got != want {
+			t.Fatalf("CanonicalWebsiteURL(%q) = %q, want %q", input, got, want)
+		}
+	}
+	if !model.IsWebsitePublicHeader("Anthropic-Version") {
+		t.Fatal("anthropic-version must be public")
+	}
+	if model.IsWebsitePublicHeader("X-Api-Key") {
+		t.Fatal("X-Api-Key must not be public")
+	}
+	if _, allPublic := model.WebsitePublicHeadersJSON(`[{"name":"X-Api-Key","value":"s"}]`); allPublic {
+		t.Fatal("private header reported as public")
+	}
+	if public, allPublic := model.WebsitePublicHeadersJSON(""); public != "[]" || !allPublic {
+		t.Fatalf("empty headers = (%q, %v), want (\"[]\", true)", public, allPublic)
+	}
+	if public, allPublic := model.WebsitePublicHeadersJSON("not json"); public != "[]" || allPublic {
+		t.Fatalf("invalid json = (%q, %v), want (\"[]\", false)", public, allPublic)
+	}
+}

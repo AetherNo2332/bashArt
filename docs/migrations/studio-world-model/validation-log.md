@@ -428,6 +428,37 @@ CLI 端到端：
 
 架构守卫的一处连带处理：`migrations.go` 因移出 `RequireSchemaVersion` 从 964 行降到 951 行，`check-architecture-baseline` 报 `stale_baseline: lower the existing baseline to the improved value`。按规则把 `baseline.json` 的 `internal/database/migrations.go:file_lines` 从 964 下调到 950（只下调，不新增）。下调后该条不再报告；其余 22 处 `cloud_agent_previs_*` 等是分支原有债务，未动。
 
+## P1 补充：上游缺口 v118–v119 本轮落地
+
+上游缺口共 12 项（官方 v94–v105），本轮按官方顺序落地最靠前的两项，版本接在 v117 之后。
+
+| 本仓库版本 | 官方版本 | 迁移 | 内容 |
+| --- | --- | --- | --- |
+| v118 | v97 | `channel_websites` | 新建站点三表；`model_channels` 补 `website_id` 与索引；系统渠道按上游规则归并到站点 |
+| v119 | v98 | `api_log_generation_content` | `api_call_logs` 补 `generation_content_json`；历史行为 NULL |
+
+结构对齐（与真实生产库逐表比列数）：`channel_websites` 10 列、`channel_catalog_snapshots` 4 列、`channel_protocol_selections` 8 列，三者与真实库完全一致；`model_channels.website_id`、`api_call_logs.generation_content_json` 均已存在。
+
+归并规则沿用上游，不自行简化：
+
+- 分组键是「作用域 + 规范化 BaseURL + 协议格式 + 代理 + 可公开 Header」。
+- 任一 Header 不可公开时，该渠道**独占**一个站点——不去猜任意凭据 Header 之间的共同归属。
+- 只回填 `scope=system` 且 `website_id` 为空的渠道；用户自建渠道不动。
+- 回填用 `UpdateColumn` 只写归属，保留渠道配置版本与 ID。
+
+| 检查 | 命令/方式 | 结果 |
+| --- | --- | --- |
+| 建表/列/索引 | `TestChannelWebsitesMigrationCreatesTables` | 三表 + `website_id` + 两处索引齐备 |
+| 归并分组 | `TestChannelWebsitesMigrationGroupsSharedUpstream` | 格式、代理、Header 各自导致拆分，4 个渠道 → 4 个站点 |
+| 相同上游合并 | `TestChannelWebsitesMigrationSharesIdenticalChannels` | 主机大小写与默认端口归一后合并为 1 个站点 |
+| 私有 Header | `TestChannelWebsitesMigrationKeepsPrivateHeadersApart` | 同 Header 的两个渠道仍各自成站，且站点 `headers_json` 为 `[]`（不泄露） |
+| 只动系统渠道 | `TestChannelWebsitesMigrationSkipsUserChannels` | 用户渠道 `website_id` 保持空，不建站点 |
+| 重入 | `TestChannelWebsitesMigrationReentry` | 重复执行不重复归并 |
+| 留档列 | `TestAPILogGenerationContentMigration` | 补列、重复执行幂等、历史行 NULL |
+| 纯函数 | `TestChannelWebsiteHelpers` | URL 归一与公共 Header 判定用例 |
+| database 全包 | `go test -count=1 ./internal/database` | ok 120.0s |
+| 工具链端到端 | CLI `plan` / `import` / `verify` | 四张上游表全部 `carry`、`needModelTables=0`、verify `passed` |
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
