@@ -62,26 +62,6 @@ type UpdatePaymentProviderConfigRequest struct {
 	Values            map[string]string `json:"values"`
 }
 
-type TopupProductRequest struct {
-	Name        string                 `json:"name"`
-	Description string                 `json:"description"`
-	Kind        model.TopupProductKind `json:"kind"`
-	AmountFen   int64                  `json:"amountFen"`
-	// Currency 为空时使用后台默认充值货币。
-	Currency            string                  `json:"currency"`
-	CreditsMicrocredits int64                   `json:"creditsMicrocredits"`
-	StorageBytes        int64                   `json:"storageBytes"`
-	StorageDurationDays int                     `json:"storageDurationDays"`
-	Enabled             bool                    `json:"enabled"`
-	SortOrder           int                     `json:"sortOrder"`
-	SaleStrategy        model.TopupSaleStrategy `json:"saleStrategy"`
-	PeriodDays          int                     `json:"periodDays"`
-	PeriodPurchaseLimit int                     `json:"periodPurchaseLimit"`
-	StockTotal          int64                   `json:"stockTotal"`
-	SaleStartAt         *time.Time              `json:"saleStartAt"`
-	SaleEndAt           *time.Time              `json:"saleEndAt"`
-}
-
 type CreatePaymentOrderRequest struct {
 	ProductID  string `json:"productId"`
 	ProviderID string `json:"providerId"`
@@ -114,6 +94,8 @@ type PaymentOrderView struct {
 	CreditsMicrocredits int64                    `json:"creditsMicrocredits"`
 	StorageBytes        int64                    `json:"storageBytes,omitempty"`
 	StorageDurationDays int                      `json:"storageDurationDays,omitempty"`
+	MembershipTier      string                   `json:"membershipTier,omitempty"`
+	MembershipDays      int                      `json:"membershipDays,omitempty"`
 	Status              model.PaymentOrderStatus `json:"status"`
 	ProviderStatus      string                   `json:"providerStatus,omitempty"`
 	ProviderTradeNo     string                   `json:"providerTradeNo,omitempty"`
@@ -522,13 +504,6 @@ func (s *Service) paymentRuntimeForOrder(order *model.PaymentOrder) (payment.Pro
 }
 
 // topupProductKind 把迁移前或未填写的类型视为积分商品。
-func topupProductKind(kind model.TopupProductKind) model.TopupProductKind {
-	if kind == model.TopupProductKindStorage {
-		return kind
-	}
-	return model.TopupProductKindCredits
-}
-
 func paymentOrderView(order model.PaymentOrder) PaymentOrderView {
 	providerTradeNo := ""
 	if order.ProviderTradeNo != nil {

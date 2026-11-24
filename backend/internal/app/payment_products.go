@@ -154,24 +154,14 @@ func topupProductFromRequest(id, actorID string, request TopupProductRequest, st
 		return nil, BadAuthRequest("充值金额必须为 0.01 至 1,000,000 " + currency)
 	}
 	kind := topupProductKind(request.Kind)
-	if request.Kind != "" && request.Kind != model.TopupProductKindCredits && request.Kind != model.TopupProductKindStorage {
+	if request.Kind != "" && request.Kind != model.TopupProductKindCredits && request.Kind != model.TopupProductKindStorage && request.Kind != model.TopupProductKindMembership {
 		return nil, BadAuthRequest("商品类型无效")
 	}
-	switch kind {
-	case model.TopupProductKindStorage:
-		if request.CreditsMicrocredits != 0 {
-			return nil, BadAuthRequest("存储空间商品不能同时发放积分")
-		}
-		if err := validStorageGrantSize(request.StorageBytes, request.StorageDurationDays); err != nil {
-			return nil, err
-		}
-	default:
-		if request.StorageBytes != 0 || request.StorageDurationDays != 0 {
-			return nil, BadAuthRequest("积分商品不能设置存储空间")
-		}
-		if request.CreditsMicrocredits <= 0 || request.CreditsMicrocredits > maxTopupCreditsMicrocredits {
-			return nil, BadAuthRequest("充值积分必须为 0.000001 至 10 亿积分")
-		}
+	if err := validateTopupProductKind(kind, request); err != nil {
+		return nil, err
+	}
+	if kind != model.TopupProductKindMembership && (request.MembershipDays != 0 || request.MembershipTier != "") {
+		return nil, BadAuthRequest("普通充值商品不能设置会员权益")
 	}
 	strategy := request.SaleStrategy
 	if strategy == "" {
@@ -203,10 +193,78 @@ func topupProductFromRequest(id, actorID string, request TopupProductRequest, st
 		ID: id, Name: name, Description: truncateRunes(strings.TrimSpace(request.Description), 500),
 		Kind: kind, AmountFen: request.AmountFen, Currency: currency, CreditsMicrocredits: request.CreditsMicrocredits,
 		StorageBytes: request.StorageBytes, StorageDurationDays: request.StorageDurationDays,
+		MembershipTier: request.MembershipTier, MembershipDays: request.MembershipDays,
 		Enabled: request.Enabled, SortOrder: request.SortOrder, SaleStrategy: strategy,
 		PeriodDays: request.PeriodDays, PeriodPurchaseLimit: request.PeriodPurchaseLimit,
 		StockTotal: request.StockTotal, StockRemaining: stockRemaining,
 		SaleStartAt: request.SaleStartAt, SaleEndAt: request.SaleEndAt,
 		CreatedBy: actorID, UpdatedBy: actorID,
 	}, nil
+}
+
+type TopupProductRequest struct {
+	Name        string                 `json:"name"`
+	Description string                 `json:"description"`
+	Kind        model.TopupProductKind `json:"kind"`
+	AmountFen   int64                  `json:"amountFen"`
+	// Currency 为空时使用后台默认充值货币。
+	Currency            string `json:"currency"`
+	CreditsMicrocredits int64  `json:"creditsMicrocredits"`
+	StorageBytes        int64  `json:"storageBytes"`
+	StorageDurationDays int    `json:"storageDurationDays"`
+	// 会员商品：tier 取 creator/pro，days 为发放天数（1..366）；非会员商品必须留空。
+	MembershipTier      string                  `json:"membershipTier"`
+	MembershipDays      int                     `json:"membershipDays"`
+	Enabled             bool                    `json:"enabled"`
+	SortOrder           int                     `json:"sortOrder"`
+	SaleStrategy        model.TopupSaleStrategy `json:"saleStrategy"`
+	PeriodDays          int                     `json:"periodDays"`
+	PeriodPurchaseLimit int                     `json:"periodPurchaseLimit"`
+	StockTotal          int64                   `json:"stockTotal"`
+	SaleStartAt         *time.Time              `json:"saleStartAt"`
+	SaleEndAt           *time.Time              `json:"saleEndAt"`
+}
+
+// validateTopupProductKind 按商品类型校验字段组合。抽出来是为了把
+// topupProductFromRequest 的圈复杂度留在上限内：三种类型的字段规则彼此独立，
+// 混在一个函数里会让复杂度随类型数量线性上升。
+func validateTopupProductKind(kind model.TopupProductKind, request TopupProductRequest) error {
+	switch kind {
+	case model.TopupProductKindMembership:
+		if model.MembershipRank(request.MembershipTier) == 0 || request.MembershipDays < 1 || request.MembershipDays > 366 {
+			return BadAuthRequest("请选择有效的会员等级；时长应为 1 到 366 天")
+		}
+		if request.CreditsMicrocredits < 0 || request.CreditsMicrocredits > maxTopupCreditsMicrocredits {
+			return BadAuthRequest("会员赠送积分超出范围")
+		}
+		if request.StorageDurationDays != 0 || request.StorageBytes < 0 || request.StorageBytes > 10000*(1<<30) || request.StorageBytes%(1<<30) != 0 {
+			return BadAuthRequest("会员的存储只支持整 GB（0 到 10000 GB）")
+		}
+	case model.TopupProductKindStorage:
+		if request.CreditsMicrocredits != 0 {
+			return BadAuthRequest("存储空间商品不能同时发放积分")
+		}
+		if err := validStorageGrantSize(request.StorageBytes, request.StorageDurationDays); err != nil {
+			return err
+		}
+	default:
+		if request.StorageBytes != 0 || request.StorageDurationDays != 0 {
+			return BadAuthRequest("积分商品不能设置存储空间")
+		}
+		if request.CreditsMicrocredits <= 0 || request.CreditsMicrocredits > maxTopupCreditsMicrocredits {
+			return BadAuthRequest("充值积分必须为 0.000001 至 10 亿积分")
+		}
+	}
+	return nil
+}
+
+func topupProductKind(kind model.TopupProductKind) model.TopupProductKind {
+	// 只放行显式支持的商品类型；其余（含空值）一律按积分充值处理，
+	// 这样历史商品在没有 kind 列时仍然可读。
+	switch kind {
+	case model.TopupProductKindStorage, model.TopupProductKindMembership:
+		return kind
+	default:
+		return model.TopupProductKindCredits
+	}
 }

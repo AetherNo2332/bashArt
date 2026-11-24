@@ -421,3 +421,92 @@ func openPaymentTestDB(t *testing.T) *gorm.DB {
 	}
 	return db
 }
+
+// 会员订单结算：发放会员时长；同等级续费从原到期时间顺延；重复回调不再发放。
+func TestCompletePaymentOrderGrantsMembershipExactlyOnce(t *testing.T) {
+	db := openPaymentTestDB(t)
+	repo := New(db)
+	// 会员结算涉及用户行锁与会员/存储发放表，按需建表，避免改动共享的支付测试 schema。
+	if err := db.AutoMigrate(&model.User{}, &model.MembershipGrant{}, &model.UserStorageGrant{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{ID: "member-1", Username: "member", Role: "user", Status: "active"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 已有未过期的同名会员：续费应顺延而不是覆盖。
+	now := time.Now()
+	existingExpiry := now.Add(10 * 24 * time.Hour)
+	if err := db.Create(&model.MembershipGrant{
+		ID: "grant-existing", UserID: "member-1", PaymentOrderID: "order-previous", ProductName: "old",
+		Tier: "creator", StartsAt: now.Add(-20 * 24 * time.Hour), ExpiresAt: existingExpiry, CreatedAt: now.Add(-20 * 24 * time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	order := model.PaymentOrder{
+		ID: "membership-order-1", UserID: "member-1", IdempotencyKey: "idem-member-1", MerchantOrderNo: "merchant-member-1",
+		ProductID: "product-member", ProductName: "Creator 30 days", ProductKind: model.TopupProductKindMembership,
+		ProviderID: "wechat-native", PluginID: "plugin-1", ProviderConfigID: "config-1", ProviderConfigVersion: 1,
+		AmountFen: 3000, Currency: "CNY", ChargeAmountFen: 3000, ChargeCurrency: "CNY",
+		MembershipTier: "creator", MembershipDays: 30, Status: model.PaymentOrderPending, ExpiresAt: now.Add(time.Hour),
+	}
+	if err := db.Create(&order).Error; err != nil {
+		t.Fatal(err)
+	}
+	evidence := PaymentEvidence{ProviderTradeNo: "wechat-member-1", ProviderStatus: "SUCCESS", AmountFen: 3000, Currency: "CNY", PaidAt: now}
+	if _, granted, err := repo.CompletePaymentOrder("wechat-native", "merchant-member-1", evidence); err != nil || !granted {
+		t.Fatalf("first completion granted=%v err=%v", granted, err)
+	}
+
+	var grants []model.MembershipGrant
+	if err := db.Where("user_id = ? AND payment_order_id = ?", "member-1", order.ID).Find(&grants).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(grants) != 1 {
+		t.Fatalf("membership grants = %d, want 1", len(grants))
+	}
+	grant := grants[0]
+	if grant.Tier != "creator" {
+		t.Fatalf("grant tier = %q", grant.Tier)
+	}
+	if !grant.StartsAt.Equal(existingExpiry) {
+		t.Fatalf("grant start = %v, want renewal at %v", grant.StartsAt, existingExpiry)
+	}
+	if want := existingExpiry.Add(30 * 24 * time.Hour); !grant.ExpiresAt.Equal(want) {
+		t.Fatalf("grant expires = %v, want %v", grant.ExpiresAt, want)
+	}
+
+	// 重复回调不能重复发放。
+	if _, granted, err := repo.CompletePaymentOrder("wechat-native", "merchant-member-1", evidence); err != nil || granted {
+		t.Fatalf("duplicate completion granted=%v err=%v", granted, err)
+	}
+	var count int64
+	if err := db.Model(&model.MembershipGrant{}).Where("payment_order_id = ?", order.ID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("grants after duplicate callback = %d", count)
+	}
+}
+
+// 会员订单缺少等级/天数时必须在结算阶段拒绝，不能发放零时长会员。
+func TestCompletePaymentOrderRejectsIncompleteMembershipOrder(t *testing.T) {
+	db := openPaymentTestDB(t)
+	repo := New(db)
+	if err := db.AutoMigrate(&model.User{}, &model.MembershipGrant{}, &model.UserStorageGrant{}); err != nil {
+		t.Fatal(err)
+	}
+	order := model.PaymentOrder{
+		ID: "membership-order-bad", UserID: "member-2", IdempotencyKey: "idem-member-2", MerchantOrderNo: "merchant-member-2",
+		ProductID: "product-member", ProductName: "bad", ProductKind: model.TopupProductKindMembership,
+		ProviderID: "wechat-native", PluginID: "plugin-1", ProviderConfigID: "config-1", ProviderConfigVersion: 1,
+		AmountFen: 100, Currency: "CNY", ChargeAmountFen: 100, ChargeCurrency: "CNY",
+		MembershipTier: "", MembershipDays: 0, Status: model.PaymentOrderPending, ExpiresAt: time.Now().Add(time.Hour),
+	}
+	if err := db.Create(&order).Error; err != nil {
+		t.Fatal(err)
+	}
+	evidence := PaymentEvidence{ProviderTradeNo: "wechat-member-bad", ProviderStatus: "SUCCESS", AmountFen: 100, Currency: "CNY", PaidAt: time.Now()}
+	if _, _, err := repo.CompletePaymentOrder("wechat-native", "merchant-member-2", evidence); err != ErrPaymentOrderStateConflict {
+		t.Fatalf("err = %v, want ErrPaymentOrderStateConflict", err)
+	}
+}

@@ -703,7 +703,7 @@
     },
     {
       "id": "internal/app/payment.go:file_lines",
-      "max": 633,
+      "max": 608,
       "reason": "存量超大文件：按职责拆分，行数下降后同步下调或删除本条"
     },
     {
@@ -713,7 +713,7 @@
     },
     {
       "id": "internal/app/payment_products.go:func:topupProductFromRequest:complexity",
-      "max": 36,
+      "max": 34,
       "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
     },
     {
@@ -2169,11 +2169,6 @@
     {
       "id": "internal/repository/logical_models.go:func:Repository.SwitchTaskLogicalRoute.func1:complexity",
       "max": 22,
-      "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
-    },
-    {
-      "id": "internal/repository/payment.go:func:Repository.CompletePaymentOrder.func1:complexity",
-      "max": 21,
       "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
     },
     {

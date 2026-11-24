@@ -300,7 +300,8 @@ func (r *Repository) CompletePaymentOrder(providerID, merchantOrderNo string, ev
 			return ErrPaymentEvidenceMismatch
 		}
 		storageOrder := order.ProductKind == model.TopupProductKindStorage
-		if order.AmountFen <= 0 || (storageOrder && order.StorageBytes <= 0) || (!storageOrder && order.CreditsMicrocredits <= 0) {
+		membershipOrder := order.ProductKind == model.TopupProductKindMembership
+		if !paymentOrderGrantPayloadValid(&order) {
 			return ErrPaymentOrderStateConflict
 		}
 		if order.Status == model.PaymentOrderCredited {
@@ -318,7 +319,11 @@ func (r *Repository) CompletePaymentOrder(providerID, merchantOrderNo string, ev
 		}
 		referenceKey := "payment:" + providerID + ":" + merchantOrderNo
 		now := time.Now()
-		if storageOrder {
+		if membershipOrder {
+			if err := grantPaymentMembership(tx, &order, referenceKey, now); err != nil {
+				return err
+			}
+		} else if storageOrder {
 			if err := grantPaymentStorage(tx, &order, referenceKey, now); err != nil {
 				return err
 			}
@@ -542,3 +547,20 @@ func (r *Repository) paymentOrderQuery(filter PaymentOrderFilter) *gorm.DB {
 // BeginPaymentReconciliation creates or safely reuses the single daily run
 // for a provider. A recently running job is left alone so two workers cannot
 // reconcile and grant the same missing credit concurrently.
+
+// paymentOrderGrantPayloadValid 校验订单快照是否足以发放对应权益。
+// 抽成包级函数：CompletePaymentOrder 的事务闭包已经有证据校验、去重和状态机，
+// 再塞三种商品的字段判断会把闭包复杂度顶过上限。
+func paymentOrderGrantPayloadValid(order *model.PaymentOrder) bool {
+	if order.AmountFen <= 0 {
+		return false
+	}
+	switch order.ProductKind {
+	case model.TopupProductKindStorage:
+		return order.StorageBytes > 0
+	case model.TopupProductKindMembership:
+		return model.MembershipRank(order.MembershipTier) > 0 && order.MembershipDays >= 1 && order.CreditsMicrocredits >= 0
+	default:
+		return order.CreditsMicrocredits > 0
+	}
+}

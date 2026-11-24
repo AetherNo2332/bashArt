@@ -14,6 +14,8 @@ type TopupProductKind string
 const (
 	TopupProductKindCredits TopupProductKind = "credits"
 	TopupProductKindStorage TopupProductKind = "storage"
+	// TopupProductKindMembership 购买后按等级发放会员时长（可附带积分与存储空间）。
+	TopupProductKindMembership TopupProductKind = "membership"
 )
 
 const (

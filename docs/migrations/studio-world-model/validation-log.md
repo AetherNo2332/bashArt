@@ -2046,6 +2046,47 @@ Studio 的 `contactQrUrl` 走的是通用外观资产槽位；目标分支已有
 `appearance.go` 原来已贴着基线冻结值（835 行），再往里加槽位逻辑必然顶破基线。
 把「槽位 → 资源 → 地址」这一组函数抽成 `appearance_assets.go` 才是正解：文件回到 723 行，基线只能下调。
 
+## P3 续：会员购买发放（grantPaymentMembership）
+
+之前判断「Studio 的会员购买闭环没移植」，查证后是**一半对**：Studio 的支付结算里确实有会员发放，
+只是分散在三个文件里，而且默认 `MEMBERSHIP_OPEN=false` 把购买入口关着。本轮把后端链路补齐。
+
+### 改动
+
+| 位置 | 内容 |
+| --- | --- |
+| `internal/model/models_payment.go` | 新增 `TopupProductKindMembership` |
+| `internal/app/payment_products.go` | 会员商品校验（等级必须有效、时长 1–366 天、可附带积分与整 GB 存储；普通充值商品禁止夹带会员字段）；`TopupProductRequest` 增加 `membershipTier` / `membershipDays`；`topupProductKind` 放行 membership |
+| `internal/app/payment_order_create.go` | 下单时快照 `MembershipTier` / `MembershipDays`（回调按快照发放，不受商品后续改价影响） |
+| `internal/repository/payment.go` | 结算分支：会员订单走 `grantPaymentMembership`；新增 `paymentOrderGrantPayloadValid` 做发放入参校验 |
+| `internal/repository/membership.go` | `grantPaymentMembership`：用户行加锁串行化，同等级续费从原到期时间**顺延**，附带的积分/存储分别复用既有发放函数 |
+| `internal/app/payment.go` | 订单视图补 `membershipTier` / `membershipDays` |
+
+### 验证
+
+| 用例 | 覆盖 |
+| --- | --- |
+| `TestCompletePaymentOrderGrantsMembershipExactlyOnce` | 首付发放一条 grant；续费起点等于旧到期时间、终点 = 旧到期 + 30 天；重复回调不再发放 |
+| `TestCompletePaymentOrderRejectsIncompleteMembershipOrder` | 缺等级/天数的会员订单在结算阶段被拒（`ErrPaymentOrderStateConflict`） |
+| `TestTopupProductMembershipFieldsAreValidated` | 合法会员商品落库；缺等级、未知等级、0 天、367 天、普通商品夹带会员字段全部拒绝 |
+
+`go test ./internal/app -run 'Payment|Topup|Membership'` 与 `./internal/repository -run 'Payment|Membership'` 均通过。
+
+### 架构守卫
+
+这次有三处自查发现的自造违规，都按「拆而不是压」处理：
+
+- `payment.go` 行数超冻结值 → 把 `TopupProductRequest`、`topupProductKind` 移到 `payment_products.go`（608 行，基线同步下调）；
+- `topupProductFromRequest` 复杂度超基线 → 抽出 `validateTopupProductKind`；
+- `CompletePaymentOrder` 闭包复杂度超基线 → 抽出 `paymentOrderGrantPayloadValid`，并删除该条已有基线（问题已被消除）。
+
+守卫最终仍只有 22 条继承项，我改的文件零新增。
+
+### 仍未做
+
+前端购买入口：Studio 用 `MEMBERSHIP_OPEN=false` 常量控制，本分支保持一致（会员页显示「敬请期待」）。
+真要开放购买，需要连同支付渠道配置一起验证真实回调，属于需要授权的动作。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

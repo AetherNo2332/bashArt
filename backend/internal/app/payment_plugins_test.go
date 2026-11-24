@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/protocol"
 )
@@ -225,5 +226,33 @@ func TestEpayOfficialPackageIsPaymentPlugin(t *testing.T) {
 	}
 	if err := provider.ValidateConfig(payment.Config{"pid": "test-merchant", "key": "test-key", "gateway": "https://pay.example"}); err != nil {
 		t.Fatalf("packaged epay executable rejected explicit configuration: %v", err)
+	}
+}
+
+// 会员商品必须带有效等级与 1..366 天；普通充值商品不能夹带会员字段。
+func TestTopupProductMembershipFieldsAreValidated(t *testing.T) {
+	valid := TopupProductRequest{
+		Name: "创作会员月卡", Kind: model.TopupProductKindMembership, AmountFen: 3900,
+		MembershipTier: "creator", MembershipDays: 30,
+	}
+	product, err := topupProductFromRequest("product-member", "admin", valid)
+	if err != nil {
+		t.Fatalf("valid membership product: %v", err)
+	}
+	if product.Kind != model.TopupProductKindMembership || product.MembershipTier != "creator" || product.MembershipDays != 30 {
+		t.Fatalf("membership product = %#v", product)
+	}
+
+	bad := []TopupProductRequest{
+		{Name: "no-tier", Kind: model.TopupProductKindMembership, AmountFen: 100, MembershipDays: 30},
+		{Name: "unknown-tier", Kind: model.TopupProductKindMembership, AmountFen: 100, MembershipTier: "vip", MembershipDays: 30},
+		{Name: "zero-days", Kind: model.TopupProductKindMembership, AmountFen: 100, MembershipTier: "creator"},
+		{Name: "too-long", Kind: model.TopupProductKindMembership, AmountFen: 100, MembershipTier: "creator", MembershipDays: 367},
+		{Name: "credits-with-membership", Kind: model.TopupProductKindCredits, AmountFen: 100, CreditsMicrocredits: 1_000_000, MembershipTier: "creator", MembershipDays: 30},
+	}
+	for _, request := range bad {
+		if _, err := topupProductFromRequest("product", "admin", request); err == nil {
+			t.Fatalf("expected %q to be rejected", request.Name)
+		}
 	}
 }
