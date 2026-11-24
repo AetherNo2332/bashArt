@@ -123,3 +123,40 @@ type SupplierBillReconciliation struct {
 	ActorID             string    `json:"actorId" gorm:"size:36"`
 	CreatedAt           time.Time `json:"createdAt"`
 }
+
+// StudioMigrationRun 是一次旧 Studio 数据导入的运行记录，用来判定目标库是否已被
+// 某次导入占用，以及是否允许同一运行续跑。它不属于业务数据，只由 migrate-studio 维护。
+type StudioMigrationRun struct {
+	ImportID string `json:"importId" gorm:"primaryKey;size:64"`
+	// SourceKind/SourceSchema 记录来源形态，防止换一份来源续跑同一个 importId。
+	SourceKind   string    `json:"sourceKind" gorm:"size:32;not null"`
+	SourceSchema int64     `json:"sourceSchema;not null"`
+	TargetSchema int64     `json:"targetSchema;not null"`
+	Status       string    `json:"status" gorm:"size:24;not null;index"`
+	RowsImported int64     `json:"rowsImported;not null;default:0"`
+	StartedAt    time.Time `json:"startedAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+	LastError    string    `json:"lastError,omitempty" gorm:"type:text"`
+}
+
+func (StudioMigrationRun) TableName() string { return "studio_migration_runs" }
+
+// 运行状态取值。
+const (
+	StudioMigrationRunning   = "running"
+	StudioMigrationCompleted = "completed"
+	StudioMigrationFailed    = "failed"
+)
+
+// StudioMigrationBatch 是按表记录的导入进度。每批数据与它的进度记录在同一事务提交，
+// 因此中断后可以从这张表判断哪些表已导入完、哪些要重跑。
+type StudioMigrationBatch struct {
+	ID           string    `json:"id" gorm:"primaryKey;size:36"`
+	ImportID     string    `json:"importId" gorm:"size:64;not null;uniqueIndex:idx_studio_migration_batch,priority:1"`
+	SourceTable  string    `json:"tableName" gorm:"column:table_name;size:96;not null;uniqueIndex:idx_studio_migration_batch,priority:2"`
+	RowsImported int64     `json:"rowsImported;not null;default:0"`
+	Status       string    `json:"status" gorm:"size:24;not null"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+func (StudioMigrationBatch) TableName() string { return "studio_migration_batches" }

@@ -91,7 +91,7 @@ func TestStudioPortMigrationsReentry(t *testing.T) {
 		Count(&recorded).Error; err != nil {
 		t.Fatalf("count migrations: %v", err)
 	}
-	want := int64(int(studioMembershipPurchaseColumnsVersion - studioMembershipMigrationVersion + 1))
+	want := studioPortMigrationCount()
 	if recorded != want {
 		t.Fatalf("recorded studio port migrations = %d, want %d", recorded, want)
 	}
@@ -248,8 +248,8 @@ func TestStudioPortUpgradesExistingV110Database(t *testing.T) {
 	if err := db.Model(&schemaMigration{}).Count(&recordedAfter).Error; err != nil {
 		t.Fatalf("count migrations after upgrade: %v", err)
 	}
-	if recordedAfter-recordedBefore != int64(int(studioMembershipPurchaseColumnsVersion-studioMembershipMigrationVersion+1)) {
-		t.Fatalf("upgrade recorded %d migrations, want %d", recordedAfter-recordedBefore, int(studioMembershipPurchaseColumnsVersion-studioMembershipMigrationVersion+1))
+	if want := studioPortMigrationCount(); recordedAfter-recordedBefore != want {
+		t.Fatalf("upgrade recorded %d migrations, want %d", recordedAfter-recordedBefore, want)
 	}
 	for _, item := range studioPortMigrations {
 		var applied schemaMigration
@@ -309,4 +309,15 @@ func TestStudioPortRejectsTamperedLedger(t *testing.T) {
 	if recorded != 0 {
 		t.Fatalf("rejected upgrade left %d studio port migration record(s)", recorded)
 	}
+}
+
+// studioPortMigrationCount 数出二开扩展段的迁移条数，避免每加一条迁移就要改断言。
+func studioPortMigrationCount() int64 {
+	var count int64
+	for _, item := range schemaMigrations {
+		if item.version >= studioMembershipMigrationVersion {
+			count++
+		}
+	}
+	return count
 }

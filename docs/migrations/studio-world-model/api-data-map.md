@@ -159,6 +159,8 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
   - v113 `studio_special_invited_pricing` → `users`/`billing_orders`/`invitations`/`invitation_uses` 的 `pricing_tier` + 历史行归一到 `standard`
   - v114 `studio_content_moderation` → `resources` 的 `moderation_blocked`/`evidence_held` + `moderation_cases`/`moderation_events`
   - v115 `supplier_bill_reconciliation` → `supplier_bill_reconciliations`
+  - v116 studio_membership_purchase_columns → 	opup_products/payment_orders 的会员权益列
+  - v117 studio_migration_progress → studio_migration_runs/studio_migration_batches（导入进度，非业务表）
 - `CurrentSchemaVersion` 110 → 115；迁移声明在 `backend/internal/database/migrations_zzzz_studio_port.go`（文件名决定 append 顺序，必须排在 `migrations_zzz_agent_wake.go` 之后）。
 - Studio v72 的同名迁移顺带 AutoMigrate 了 `TopupProduct`/`PaymentOrder`；这两张表在本仓库由 v5 建立，v111 不重复迁移。
 - 上游缺口 12 项（v116–v127）与 `yingce_schema_migrations` **尚未实现**。上游 12 项依赖官方 v94–v105 的功能代码，需与 P3/P4/P5 的能力移植一起落，避免只建空表；yingce 账本需要独立建表与显式归属。
@@ -176,13 +178,13 @@ migrate-studio inspect|plan|import|verify --source-config <path> --target-config
 | --- | --- | --- |
 | `inspect` | 已实现 | `inspect.go`：识别来源形态、主账本指纹、独立素材账本、版本完整性；未知或不完整来源返回 `ErrUnsupportedSource`，不写任何数据 |
 | `plan` | 已实现 | `plan.go`：对照源库与目标库表清单，逐表给出 `carry` / `need_model`，统计行数，明确列出不导入的表与原因 |
-| `import` | 未实现 | 批次编排与恢复；默认拒绝非空目标业务库 |
+| `import` | 已实现 | `import.go`/`copy.go`：按批提交数据与进度、同 id 幂等续跑、拒绝非空目标与外部 id、缺表有数据整体失败 |
 | `verify` | 未实现 | 核验报告（行数、引用、账务、资源可读） |
-| `cmd/migrate-studio` | 已实现（inspect/plan） | 配置文件提供连接，连接串不进命令行/日志/报告；失败用退出码 1 表达 |
+| `cmd/migrate-studio` | 已实现（inspect/plan/import） | 配置文件提供连接，连接串不进命令行/日志/报告；失败用退出码 1 表达 |
 
 来源识别只认指纹、不认版本号：Studio 的 v72–v75/v82/v110 与 world-model 的 v72/v86/v110 名字完全不同，因此「最大版本同为 110」不会被当成同一形态。`yingce_schema_migrations` 缺失时 Studio 来源直接判为不可转换（官方素材与角色数据无法归属）。
 
-报告字段按执行补充要求保留：`sourceKind`、`sourceSchema`、`targetSchema`、`phase`、`status`、`counts`、`referenceErrors`、`financialErrors`、`unsupportedItems`。inspect 与 plan 都产出完整外壳；`referenceErrors` / `financialErrors` 由 verify 填充，import/verify 未实现前恒为空。
+报告字段按执行补充要求保留：`sourceKind`、`sourceSchema`、`targetSchema`、`phase`、`status`、`counts`、`referenceErrors`、`financialErrors`、`unsupportedItems`。inspect 与 plan 都产出完整外壳；`referenceErrors` / `financialErrors` 由 verify 填充；verify 未实现前恒为空。
 
 ## 9. 页面与路由对照（P2/P4 的入口清单）
 

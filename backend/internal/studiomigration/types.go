@@ -46,6 +46,7 @@ type Counts struct {
 	CarryTables  int   `json:"carryTables"`
 	NeedModel    int   `json:"needModelTables"`
 	SourceRows   int64 `json:"sourceRows"`
+	ImportedRows int64 `json:"importedRows"`
 }
 
 // Disposition 说明一张源表在目标库里的处理方式。

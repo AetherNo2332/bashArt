@@ -65,11 +65,12 @@ func Plan(source, target *gorm.DB) (Report, error) {
 
 	for _, name := range names {
 		rows := sourceTables[name]
-		report.Counts.SourceRows += rows
 		if reason, skip := notPreserved[name]; skip {
 			report.Unsupported = append(report.Unsupported, Unsupported{Item: name, Reason: reason})
 			continue
 		}
+		// SourceRows 只统计要迁移的表，不含账本等不导入的结构。
+		report.Counts.SourceRows += rows
 		plan := TablePlan{Table: name, Rows: rows}
 		if _, ok := targetTables[name]; ok {
 			plan.Disposition = DispositionCarry

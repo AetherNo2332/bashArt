@@ -4,11 +4,12 @@
 //
 //	migrate-studio inspect --source-config <path> --report-dir <path>
 //	migrate-studio plan    --source-config <path> --target-config <path> --report-dir <path>
+//	migrate-studio import  --source-config <path> --target-config <path> --report-dir <path> --import-id <id>
 //
 // 配置文件是 JSON：{"driver":"sqlite|postgres","dsn":"...","dataDir":"..."}。
 // 连接串与凭据只存在于配置文件，不出现在命令行、日志或报告里。
 //
-// 当前只实现 inspect 与 plan；二者对源库只读。import / verify 未实现，
+// inspect / plan / import 对源库只读。verify 未实现，
 // 调用方不得把 plan 通过当成迁移完成。
 package main
 
@@ -43,6 +44,9 @@ func main() {
 	sourceConfig := flags.String("source-config", "", "源库连接配置 JSON 路径")
 	targetConfig := flags.String("target-config", "", "目标库连接配置 JSON 路径")
 	reportDir := flags.String("report-dir", "", "报告输出目录")
+	importID := flags.String("import-id", "", "导入运行标识；同一标识可续跑")
+	batchSize := flags.Int("batch-size", 0, "每批行数；0 表示使用默认值")
+	expectedSchema := flags.Int64("expected-target-schema", 0, "目标程序支持的结构版本；不匹配则拒绝导入")
 	if err := flags.Parse(os.Args[2:]); err != nil {
 		fail("参数解析失败")
 	}
@@ -62,8 +66,17 @@ func main() {
 			fail("plan 需要 --target-config")
 		}
 		report, runErr = runPlan(*sourceConfig, *targetConfig)
+	case string(studiomigration.PhaseImport):
+		if *targetConfig == "" {
+			fail("import 需要 --target-config")
+		}
+		report, runErr = runImport(*sourceConfig, *targetConfig, studiomigration.ImportOptions{
+			ImportID:             *importID,
+			BatchSize:            *batchSize,
+			ExpectedTargetSchema: *expectedSchema,
+		})
 	default:
-		fail("未知子命令；当前支持 inspect、plan")
+		fail("未知子命令；当前支持 inspect、plan、import")
 	}
 
 	// 失败也要落报告，便于排查；报告不含连接串。
@@ -104,6 +117,19 @@ func runPlan(sourcePath, targetPath string) (studiomigration.Report, error) {
 		return studiomigration.Report{Phase: studiomigration.PhasePlan, Status: studiomigration.StatusFailed}, err
 	}
 	return studiomigration.Plan(source, target)
+}
+
+func runImport(sourcePath, targetPath string, options studiomigration.ImportOptions) (studiomigration.Report, error) {
+	failed := studiomigration.Report{Phase: studiomigration.PhaseImport, Status: studiomigration.StatusFailed}
+	source, err := open(sourcePath)
+	if err != nil {
+		return failed, err
+	}
+	target, err := open(targetPath)
+	if err != nil {
+		return failed, err
+	}
+	return studiomigration.Import(source, target, options)
 }
 
 // open 按配置文件打开数据库。错误信息只描述动作，不回显 DSN。

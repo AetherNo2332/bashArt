@@ -38,8 +38,11 @@ func TestStudioMembershipPurchaseColumnsUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadSchemaStatus() error = %v", err)
 	}
-	if !status.Ready || status.Current != studioMembershipPurchaseColumnsVersion {
+	if !status.Ready || status.Current != CurrentSchemaVersion {
 		t.Fatalf("unexpected status after upgrade: %#v", status)
+	}
+	if status.Current < studioMembershipPurchaseColumnsVersion {
+		t.Fatalf("schema %d is below the membership column migration %d", status.Current, studioMembershipPurchaseColumnsVersion)
 	}
 	for _, item := range []struct {
 		model  any

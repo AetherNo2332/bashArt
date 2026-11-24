@@ -307,6 +307,55 @@ CLI 实测报告（源为「真实账本 + 5 张业务表」夹具，目标为 v
 
 未做且未宣称：`import`、`verify` 未实现；plan 未对真实 PostgreSQL 副本执行过（隔离容器是 `--network none`，Go 侧拿不到连接），真实报告仍需一个只读 DSN。
 
+## P6 补充：import 阶段（本轮落地）
+
+新增 v117（`studio_migration_runs` / `studio_migration_batches` 持久进度表）、`copy.go`、`import.go`，以及 CLI 的 `import` 子命令。
+
+设计边界：
+
+- 只导入 plan 判为 `carry` 的表。任何 `need_model` 表**只要有数据就整体失败**，不做「先导一部分」的静默降级。
+- 每批数据与它的进度记录在同一个事务里提交；`ON CONFLICT DO NOTHING` 让同一个 `import-id` 重跑不产生重复行。
+- 目标库已被别的 `import-id` 占用时拒绝；非空目标库拒绝第一次导入。
+- `--expected-target-schema` 与目标实际版本不符时拒绝，避免往半迁移的库写数据。
+- 只拷两侧都存在的列，源表独有列跳过（目标列保持 NULL），不静默丢字段。
+
+| 检查 | 命令/方式 | 结果 |
+| --- | --- | --- |
+| import 用例 | `go test -count=1 ./internal/studiomigration` | 22 个用例全通过（11 inspect + 4 plan + 7 import） |
+| 只导入 carry 表 | `TestImportCopiesCarryTables` | users 7 行、canvas_projects 3 行；源表独有列在目标为 NULL |
+| 重跑幂等 | `TestImportIsIdempotentOnRerun` | 同一 import-id 跑两次，行数不变 |
+| 拒绝外部 id | `TestImportRefusesForeignImportID` | 换 import-id 返回 `ErrTargetNotEmpty` |
+| 拒绝非空目标 | `TestImportRefusesNonEmptyTarget` | 原有 1 行不被覆盖 |
+| 缺表有数据 | `TestImportRefusesTableNeedingModel` | 整体失败且目标 0 行 |
+| 版本不符 | `TestImportRejectsSchemaMismatch` | 拒绝且 0 写入 |
+| 来源不符 | `TestImportRejectsNonStudioSource` | 返回 `ErrUnsupportedSource` |
+
+CLI 端到端（源为真实账本 + 2 张业务表，目标为 v117 真实结构）：
+
+| 步骤 | 结果 |
+| --- | --- |
+| `import --import-id run-a` | 退出码 0，`importedRows: 10`（6 users + 4 system_settings） |
+| 同 id 重跑 | 退出码 0，目标仍 6 + 4，无重复 |
+| 换 `run-b` | 退出码 1，`target is owned by import run-a` |
+| 运行记录 | `studio_migration_runs` 1 行、`status=completed`、`rows_imported=10` |
+
+过程中修正的两处真实问题：
+
+1. `Counts.SourceRows` 原本把账本行也算进去（123），与 `importedRows`（10）并列时容易误读。改为只统计要迁移的表。
+2. `TestStudioMembershipPurchaseColumnsUpgrade` 把 `status.Current` 钉死在 116，加 v117 后失败。改为断言等于 `CurrentSchemaVersion` 且不低于引入该列的版本。
+
+未做且未宣称：`verify` 未实现；import 未在真实 PostgreSQL 副本上跑过（隔离容器 `--network none`，Go 侧无连接）；没有中断续跑的实机演练（只有幂等重跑）。
+
+## 过程教训：不要对目录跑 gofmt -w
+
+本轮对 `./internal/database` 与 `./internal/model` 两个目录直接执行 `gofmt -w`，把 141 个无关文件的换行从 CRLF 改成 LF。
+
+- 内容损失为零：`git hash-object` 与 `git rev-parse HEAD:` 对这些文件逐一相等，`git diff` 只报 0 处内容差异；`core.autocrlf=true` 下，纯换行变化在规范化后与 HEAD 完全一致。
+- 但 `git status` 仍把它们全部标成 ` M`，会让 diff 审阅完全不可用。
+- 处理：用 `git restore` 精确还原这 141 个文件（还原前先断言「不在本次 11 个真实改动文件里」且「全部位于 database/model 两个目录下」），工作树随即回到只有 11 个改动 + 4 个新文件的状态。
+
+规则：手工编辑的格式化只对本次改动的具体文件执行，绝不传目录；改完用「CRLF 归一后再 gofmt -l」判断，而不是在 CRLF 检出上直接看结果。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
