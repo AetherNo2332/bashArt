@@ -2,6 +2,9 @@ package app
 
 import (
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -287,5 +290,82 @@ func TestQuarantinedResourceCannotReachProvider(t *testing.T) {
 	}
 	if _, err := svc.providerResourceURL(&resource, time.Now().Add(time.Hour)); err == nil {
 		t.Fatal("隔离资源仍能签发上游地址")
+	}
+}
+
+// 管理员查看证据是唯一对隔离的有意旁路：必须能读到字节，但只能读本记录关联的资源。
+func TestPrepareModerationEvidenceAllowsOnlyLinkedResources(t *testing.T) {
+	svc, db := newModerationTestService(t)
+	svc.dataDir = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(svc.dataDir, "resources"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(svc.dataDir, "resources", "evidence.bin"), []byte("evidence-bytes"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	evidence := model.Resource{
+		ID: "res-1", UserID: "user-1", Kind: "image", MimeType: "image/png",
+		Size: 14, Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "evidence.bin",
+	}
+	other := model.Resource{
+		ID: "res-2", UserID: "user-1", Kind: "image", MimeType: "image/png",
+		Size: 14, Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "evidence.bin",
+	}
+	if err := db.Create(&evidence).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	row, err := svc.SubmitModerationReport(reporterUser(), ModerationReportRequest{
+		Category: "fraud", Description: "这里有欺诈内容", Location: "位置", ResourceID: "res-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 先隔离，证明审核读取是刻意旁路。
+	if _, err := svc.ActOnModeration(adminUser(), row.ID, ModerationActionRequest{
+		Version: row.Version, Action: "quarantine", Note: "确认隔离",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	delivery, err := svc.PrepareModerationEvidence(adminUser(), row.ID, "res-1", "")
+	if err != nil {
+		t.Fatalf("管理员读取证据失败：%v", err)
+	}
+	if delivery.Stream == nil {
+		t.Fatal("证据流为空")
+	}
+	payload, err := io.ReadAll(delivery.Stream.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(payload) != "evidence-bytes" {
+		t.Fatalf("证据内容 = %q", payload)
+	}
+	_ = delivery.Stream.Body.Close()
+
+	// 同一次上传的另一个资源不在这条记录里，不能读。
+	if _, err := svc.PrepareModerationEvidence(adminUser(), row.ID, "res-2", ""); err == nil {
+		t.Fatal("未关联资源被读取")
+	}
+	// 普通用户不能读取证据。
+	if _, err := svc.PrepareModerationEvidence(reporterUser(), row.ID, "res-1", ""); err == nil {
+		t.Fatal("普通用户读取了证据")
+	}
+	// 每次读取都留下事件。
+	events, err := svc.repo.ModerationEvents(row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewed := 0
+	for _, event := range events {
+		if event.Action == "evidence_view" {
+			viewed++
+		}
+	}
+	if viewed == 0 {
+		t.Fatal("没有记录 evidence_view 事件")
 	}
 }

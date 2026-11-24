@@ -219,4 +219,21 @@ func registerAdminModerationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, result)
 	})
+	registerModerationEvidenceRoute(r, svc)
+}
+
+// 证据读取单独注册：它是唯一对隔离的**有意旁路**，与普通后台接口分开更好审。
+func registerModerationEvidenceRoute(r *gin.RouterGroup, svc *service.Service) {
+	r.GET("/admin/moderation/cases/:id/resources/:resourceId", func(c *gin.Context) {
+		user := moderationActor(c, svc, true)
+		if user == nil {
+			return
+		}
+		result, err := svc.PrepareModerationEvidence(user, c.Param("id"), c.Param("resourceId"), c.GetHeader("Range"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		serveResourceDelivery(c, result, "private, no-store", "attachment")
+	})
 }

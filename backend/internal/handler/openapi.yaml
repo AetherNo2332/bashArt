@@ -428,6 +428,21 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /admin/moderation/cases/{id}/resources/{resourceId}:
+    get:
+      tags: [admin, moderation]
+      summary: 管理员读取举报证据文件；仅限该审核记录关联的资源，且每次读取都记事件
+      description: 这是对隔离的有意旁路，不重定向到公共 CDN 或签名地址，不做缓存。
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: path, name: resourceId, required: true, schema: { type: string } }
+        - { in: header, name: Range, schema: { type: string } }
+      responses:
+        "200": { description: 证据文件字节流 }
+        "206": { description: 分段响应 }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /admin/moderation/cases/{id}/export:
     post:
       tags: [admin, moderation]

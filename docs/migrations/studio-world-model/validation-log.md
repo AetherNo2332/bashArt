@@ -1203,6 +1203,46 @@ S36 标为 `passed`，但**证据里明确写了「未做真实 HTTP 上传端�
 
 - **证据私有读取** `GET /admin/moderation/cases/{id}/resources/{resourceId}` 没有接：它依赖 `PrepareModerationEvidence`，需要复用资源分段读取与 `assets.ResourceAccess` 的私有旁路，属于资源投递链路改动，单独一轮做更安全。**当前管理员无法在后台直接查看举报证据文件**，只能看到证据资源的编号与元数据。
 
+## P3 完成：证据私有读取
+
+上一轮标注的最后一个审核缺口——管理员看不到证据文件——本轮补上。
+
+### 做法
+
+`app/moderation.go` 新增 `PrepareModerationEvidence`，`handler/moderation.go` 新增
+`GET /api/admin/moderation/cases/{id}/resources/{resourceId}`。
+
+授权链严格三步：
+
+1. 先走 `AdminModerationDetail`（含 `RequireAdmin`），拿不到案件直接失败；
+2. `resourceId` 必须**等于案件关联资源**或**在证据清单里**，否则 404「证据不属于此审核记录」；
+3. 读取前追加 `evidence_view` 事件，事后可审计谁看过哪份证据。
+
+这是对整个隔离机制的**有意旁路**：只有被某条审核记录授权过的管理员能读到字节。这里不做公共 CDN 重定向、不签发对外地址、响应头是 `private, no-store`——证据不经过第三方。
+
+读取复用既有的 `openResourceRange`（它内部没有隔离校验），所以不需要像上游那样另造一个 `openResourceRangeForReview`。
+
+### 顺带修的一处守卫
+
+把证据路由塞进 `registerAdminModerationRoutes` 后该函数涨到 **128 行**（上限 120），触发违规。把证据路由抽成独立的 `registerModerationEvidenceRoute` 并单独调用——顺带让这条「刻意旁路」在代码结构上就与普通后台接口分开，更好审。
+
+### 验证
+
+`TestPrepareModerationEvidenceAllowsOnlyLinkedResources`：先把证据资源隔离（证明读取确实是旁路），管理员能读到真实字节且内容一致；同一次上传但未关联的资源被拒；普通用户被拒；读取后事件表里存在 `evidence_view`。
+
+`internal/handler` 全包 114.2s 通过，审核相关 7 个用例全绿，架构守卫无新增、无 stale，OpenAPI 契约通过（新路由已写入规范）。
+
+### 审核功能到此闭环
+
+| 能力 | 状态 |
+| --- | --- |
+| 举报提交 / 每日上限 / 用户列表 | ✅ |
+| 管理员列表、详情、处置、巡查、导出 | ✅ |
+| 留证、删除保护 | ✅ |
+| 隔离拦截读取与上游交付 | ✅ |
+| 证据私有读取 | ✅ 本轮 |
+| 举报 HTTP 接口 | ✅ |
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

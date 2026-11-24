@@ -17,6 +17,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -432,4 +433,48 @@ func (s *Service) requireResourceNotQuarantined(resource *model.Resource) error 
 		return Forbidden("该内容已被隔离审核，暂不可访问；如有异议请通过举报与申诉入口联系")
 	}
 	return nil
+}
+
+// PrepareModerationEvidence 是管理员查看举报证据的唯一入口。
+//
+// 这是对隔离的**有意旁路**：只有通过某条审核记录（案件资源或证据清单）授权过的
+// 管理员才能读到字节，且每次读取都会追加 evidence_view 事件。不做任何公共 CDN
+// 或签名地址重定向——证据不经过第三方。
+func (s *Service) PrepareModerationEvidence(actor *model.User, id, resourceID, rangeHeader string) (*ResourceDelivery, error) {
+	detail, err := s.AdminModerationDetail(actor, id)
+	if err != nil {
+		return nil, err
+	}
+	allowed := detail.Case.ResourceID == resourceID
+	if !allowed {
+		var evidence []ModerationEvidence
+		if err := json.Unmarshal([]byte(detail.Case.EvidenceJSON), &evidence); err != nil {
+			return nil, err
+		}
+		for _, item := range evidence {
+			if item.ResourceID == resourceID {
+				allowed = true
+				break
+			}
+		}
+	}
+	if !allowed {
+		return nil, NotFound("证据不属于此审核记录")
+	}
+	resource, err := s.repo.Resource(resourceID)
+	if err != nil {
+		return nil, NotFound("证据文件不存在")
+	}
+	if err := s.repo.AppendModerationEvent(s.moderationEvent(actor, id, "evidence_view", "查看证据资源 "+resourceID)); err != nil {
+		return nil, err
+	}
+	stream, err := s.openResourceRange(resource.UserID, resource, rangeHeader)
+	if err != nil {
+		return nil, err
+	}
+	return &ResourceDelivery{
+		Resource: resource,
+		Stream:   stream,
+		Access:   &assets.ResourceAccess{Delivery: assets.DeliveryLocal},
+	}, nil
 }
