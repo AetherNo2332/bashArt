@@ -2,6 +2,7 @@ package database
 
 import (
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -564,5 +565,84 @@ func TestAgentStorageLimitsMigration(t *testing.T) {
 	}
 	if stored != 2048 {
 		t.Fatalf("stored bytes = %d, want 2048", stored)
+	}
+}
+
+// TestImageUsageBillingMigration 覆盖图片用量计价列：三张表补列、历史行保持空/0、
+// 重复执行幂等。
+func TestImageUsageBillingMigration(t *testing.T) {
+	db := openStudioPortDB(t, "image-usage-billing")
+	for _, ddl := range []string{
+		"CREATE TABLE channel_model_price_tiers (id text primary key)",
+		"CREATE TABLE logical_models (id text primary key)",
+		"CREATE TABLE billing_orders (id text primary key, amount_microcredits integer)",
+	} {
+		if err := db.Exec(ddl).Error; err != nil {
+			t.Fatalf("create legacy table: %v", err)
+		}
+	}
+	if err := db.Exec("INSERT INTO billing_orders (id, amount_microcredits) VALUES (?, ?)", "order-1", 1_000_000).Error; err != nil {
+		t.Fatalf("seed order: %v", err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := migrateImageUsageBilling(db); err != nil {
+			t.Fatalf("migrateImageUsageBilling() attempt %d error = %v", attempt, err)
+		}
+	}
+	checks := []struct {
+		entity  any
+		columns []string
+	}{
+		{&model.ChannelModelPriceTier{}, []string{"ImagePricing", "CostImagePricing"}},
+		{&model.BillingOrder{}, []string{"ImagePricing", "CostImagePricing", "ImageUsage", "ImageInputImages", "ImageMaxOutputImages"}},
+		{&model.LogicalModel{}, []string{"ImagePricing"}},
+	}
+	for _, check := range checks {
+		for _, column := range check.columns {
+			if !db.Migrator().HasColumn(check.entity, column) {
+				t.Fatalf("column %s missing on %T", column, check.entity)
+			}
+		}
+	}
+	// 历史订单：金额不变，图片口径为空/0，不做任何猜测性回填。
+	var amount int64
+	var imagePricing, costImagePricing, imageUsage any
+	var inputImages, maxOutput int64
+	if err := db.Table("billing_orders").
+		Select("amount_microcredits, image_pricing, cost_image_pricing, image_usage, image_input_images, image_max_output_images").
+		Where("id = ?", "order-1").
+		Row().Scan(&amount, &imagePricing, &costImagePricing, &imageUsage, &inputImages, &maxOutput); err != nil {
+		t.Fatalf("read order: %v", err)
+	}
+	if amount != 1_000_000 {
+		t.Fatalf("amount changed to %d", amount)
+	}
+	if imagePricing != nil || costImagePricing != nil || imageUsage != nil {
+		t.Fatalf("historical order got pricing values: (%v,%v,%v)", imagePricing, costImagePricing, imageUsage)
+	}
+	if inputImages != 0 || maxOutput != 0 {
+		t.Fatalf("historical counts = (%d,%d), want 0", inputImages, maxOutput)
+	}
+}
+
+// TestImagePricingRejectsMissingFields 覆盖严格解析：缺字段必须报错，
+// 不能把缺失价格静默解析成 0（那等于明确免费）。
+func TestImagePricingRejectsMissingFields(t *testing.T) {
+	var pricing model.ImagePricing
+	if err := json.Unmarshal([]byte(`{"freeInputImages":0,"outputTiers":[{"maxPixels":0,"unitPriceMicrocredits":10}]}`), &pricing); err == nil {
+		t.Fatal("missing inputPriceMicrocredits was accepted")
+	}
+	if err := json.Unmarshal([]byte(`{"inputPriceMicrocredits":5,"freeInputImages":0,"outputTiers":[]}`), &pricing); err == nil {
+		t.Fatal("empty output tiers were accepted")
+	}
+	if err := json.Unmarshal([]byte(`{"inputPriceMicrocredits":5,"freeInputImages":0,"outputTiers":[{"maxPixels":0}]}`), &pricing); err == nil {
+		t.Fatal("tier missing unit price was accepted")
+	}
+	valid := `{"inputPriceMicrocredits":5,"freeInputImages":1,"outputTiers":[{"maxPixels":1048576,"unitPriceMicrocredits":10},{"maxPixels":0,"unitPriceMicrocredits":20}]}`
+	if err := json.Unmarshal([]byte(valid), &pricing); err != nil {
+		t.Fatalf("valid pricing rejected: %v", err)
+	}
+	if pricing.InputPriceMicrocredits != 5 || len(pricing.OutputTiers) != 2 {
+		t.Fatalf("decoded pricing = %#v", pricing)
 	}
 }

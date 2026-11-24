@@ -720,7 +720,7 @@ Schema 85 新增 `platform_task_events` 与 `platform_event_counters`，以及 `
 - 官方素材只存元数据与 esource_id，文件继续走现有 Resource 与对象存储，不复制媒体、不给 ssets 加 scope。
 - OfficialAsset.DeletedAt 是普通 *time.Time，GORM 不会自动过滤；用户侧查询必须显式写 deleted_at IS NULL，管理侧按状态显式处理。
 
-## Studio 二开扩展与上游缺口（Schema 111–127）
+## Studio 二开扩展与上游缺口（Schema 111–128）
 
 世界预演分支把 Studio 二开的 5 项迁移接在 fork v110 之后，版本号只追加，不改写 v1–v110。迁移声明在 `backend/internal/database/migrations_zzzz_studio_port.go`，模型在 `backend/internal/model/models_studio_port.go`。
 
@@ -743,9 +743,10 @@ Schema 85 新增 `platform_task_events` 与 `platform_event_counters`，以及 `
 | 125 | `drama_cast_styles_import` | 给 `drama_casts` 补画风三列与来源关联两列；历史 NULL 归一为空串；建「同一来源角色只能对应一行」的部分唯一索引 |
 | 126 | `ark_private_asset_binding_identity` | 保证 `ark_private_asset_bindings` 上的唯一索引是「两列 + unique」的正确形态；形态不对就删掉重建 |
 | 127 | `agent_storage_limits` | 新建 `agent_storage_usages`，按用户聚合 Agent 存储字节 |
+| 128 | `image_usage_billing` | 给 `channel_model_price_tiers`（2 列）、`billing_orders`（5 列）、`logical_models`（1 列）补图片用量计价列；历史订单保持空/0，不回填猜测价格 |
 
 - Studio 的同名 v72 迁移顺带建了 `topup_products`、`payment_orders`；这两张表在本仓库由 v5 建立，因此 v111 只建会员两表，不重复迁移既有表。
 - `pricing_tier` 只有 `standard` 与 `special_invited` 两个合法值；空值或未知值按标准档处理，不改变任何历史金额。计费与报价仍由服务端判定。
 - `moderation_blocked` 为真表示资源受隔离保护：拒绝新引用，保留已有引用；`evidence_held` 只影响证据清理时机，不对外序列化。
-- 迁移对缺失表跳过（部分升级库），重复执行不重复登记；`CurrentSchemaVersion` 随之为 127。
-- 回退旧代码不会删除这些表与列；旧代码不读取它们，行为保持原样。需要移除时先备份，再按 v127→v111 逆序删除，并同步回退 `CurrentSchemaVersion`。
+- 迁移对缺失表跳过（部分升级库），重复执行不重复登记；`CurrentSchemaVersion` 随之为 128。
+- 回退旧代码不会删除这些表与列；旧代码不读取它们，行为保持原样。需要移除时先备份，再按 v128→v111 逆序删除，并同步回退 `CurrentSchemaVersion`。

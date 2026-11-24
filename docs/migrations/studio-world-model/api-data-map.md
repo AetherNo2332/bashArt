@@ -78,7 +78,7 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 | v102 | `wechat_oauth` | 微信登录 | 已落地（本仓库 v122） |
 | v103 | `mcp_tenant_boundaries` | MCP 租户边界 | 已落地（本仓库 v124） |
 | v104 | `agent_storage_limits` | Agent 存储限额 | 已落地（本仓库 v127） |
-| v105 | `image_usage_billing` | 图片用量计费 |
+| v105 | `image_usage_billing` | 图片用量计费 | 已落地（本仓库 v128） |
 
 独立账本 `yingce_schema_migrations`（官方 v1.8.6 已有 4 项，最大 v4；Studio 同官方 4 项；**world-model 完全没有这张表**）：真实名字已由生产副本核对，依次为 `official_assets`、`official_asset_recommendations`、`official_character_snapshots`、`official_recommendation_consent`（最后一项此前按代码推断误写为 `official_asset_recommendation_authorization`）。P1 必须为它设计显式归属——不能把 4 项塞进主账本冒充同一个 `schema_migrations`，也不能覆盖目标同名表。
 
@@ -89,14 +89,14 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 | 表 | Studio 独有列 | 归属 | 处理 |
 | --- | --- | --- | --- |
 | `payment_orders`、`topup_products` | `membership_days`、`membership_tier` | 会员购买（S06/S27） | **已补（v116）**：v111 按「表已存在」跳过导致漏列，v116 用单独迁移补回 |
-| `billing_orders` | `image_pricing`、`cost_image_pricing`、`image_usage`、`image_input_images`、`image_max_output_images` | 图片用量计费（v105） | 随 U06/计费移植补列 |
-| `channel_model_price_tiers`、`logical_models` | `image_pricing`（价目表） | 同上 | 同上 |
+| `billing_orders` | `image_pricing`、`cost_image_pricing`、`image_usage`、`image_input_images`、`image_max_output_images` | 图片用量计费（v105） | **已补（v128）** |
+| `channel_model_price_tiers`、`logical_models` | `image_pricing`（价目表） | 图片用量计费（v105） | **已补（v128）** |
 | `api_call_logs` | `generation_content_json` | API 日志内容留档（v98，U06） | **已补（v119）** |
 | `model_channels` | `website_id` | 渠道站点（v97，U05） | **已补（v118）** |
 | `drama_casts` | `image_style_id`、`image_style_name`、`image_style_prompt`、`source_cast_id`、`source_project_id` | 剧集造型导入（v94，U07） | **已补（v125）** |
 | `o_auth_states` | `client_id`、`profile_json`、`purpose` | 微信登录 / OAuth 状态（v102，U03） | **已补（v122）** |
 | `agent_lessons` | `evidence_json`、`origin_run_id` | 二开 Agent 教训 | 随 P3 Agent 移植补列 |
-| `agent_memory_settings` | `compact_cursor`、`compact_proposal_id` | 二开 Agent 记忆压缩 | 同上 |
+| `agent_memory_settings` | `compact_cursor`、`compact_proposal_id` | 二开 Agent 记忆压缩 | 随 P3 Agent 移植补列 |
 | `cloud_agent_pi_sessions` | `run_id`、`session_jsonl` | 上游旧 Pi 会话表 | **预期差异**：fork 用 `cloud_agent_pi_entries` 替代，旧表只保留为 `cloud_agent_pi_sessions_upstream_legacy`；不补列 |
 
 结论：`v111` 的注释说"只建会员两表、不重复迁移既有表"是对的，但**不足以覆盖 Studio 对既有表的列扩展**。会员购买要真正可用，必须补 `membership_days`/`membership_tier`；其余列按上表随对应上游缺口一起补。追加迁移已从 v116 起，不改写 v111。
@@ -110,7 +110,7 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 | `CANVAS_INVITATION_REQUIRED` | 注册是否强制邀请码 | 迁移；默认值按现网事实确认，不擅自放开 |
 | `CANVAS_PUBLIC_SHARING_ENABLED` | 公开分享总开关 | 迁移；保持默认关闭 |
 | `STUDIO_REALESRGAN_BINARY` | 超分可执行文件 | 迁移；缺引擎时禁止提交并显示真实状态 |
-| `STUDIO_REALESRGAN_MODELS` | 超分模型目录 | 同上 |
+| `STUDIO_REALESRGAN_MODELS` | 超分模型目录 | 迁移；与二进制同源，缺目录时明确报错 |
 
 | 只在目标（Studio 删掉了示例但代码仍在） | 含义 |
 | --- | --- |
@@ -163,7 +163,7 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
   - v117 studio_migration_progress → studio_migration_runs/studio_migration_batches（导入进度，非业务表）
 - `CurrentSchemaVersion` 110 → 115；迁移声明在 `backend/internal/database/migrations_zzzz_studio_port.go`（文件名决定 append 顺序，必须排在 `migrations_zzz_agent_wake.go` 之后）。
 - Studio v72 的同名迁移顺带 AutoMigrate 了 `TopupProduct`/`PaymentOrder`；这两张表在本仓库由 v5 建立，v111 不重复迁移。
-- `yingce_schema_migrations` **已落地**（4 项，见 §8）与官方 v94/v95/v97/v98/v99/v100/v101/v102/v103/v104 十项上游迁移（本仓库 v118–v127）。剩余 2 项上游缺口（`canvas_unified_text_nodes`、`image_usage_billing`）仍未实现，依赖官方 v94–v105 的功能代码，需与 P3/P4/P5 的能力移植一起落，避免只建空表。
+- `yingce_schema_migrations` **已落地**（4 项，见 §8）与官方 v94/v95/v97/v98/v99/v100/v101/v102/v103/v104/v105 十一项上游迁移（本仓库 v118–v128）。剩余 1 项上游缺口（`canvas_unified_text_nodes`）仍未实现，依赖官方 v94–v105 的功能代码，需与 P3/P4/P5 的能力移植一起落，避免只建空表。
 - 迁移可重入：重复执行不重复登记、不改写已应用记录；缺失表跳过（部分升级库）。空库建库与重入已有测试覆盖。
 
 ## 8. 迁移工具现状
@@ -197,7 +197,7 @@ Studio 有、目标 `router.tsx` 没有的 13 条：
 | Studio 路由 | 页面模块 | 后端依赖 | 目标现状 | 归属 |
 | --- | --- | --- | --- | --- |
 | `/welcome` | `@/pages/home/studio-video-home` | `GET /public/welcome`（目标已有） | **已实现但不在 router**：`main.tsx` 用 `/^\/welcome\/?$/` 分流到 `welcome-application.tsx`，渲染 `@/pages/welcome` | 已在目标，改造而非新建 |
-| `/` | `@/pages/home/studio-video-home` | 同上 | 目标 `/` 是 `CreatePage` | 需产品决策：把 `/` 换成 Studio 首页会改变现有用户落地页 |
+| `/` | `@/pages/home/studio-video-home` | 同上（`GET /public/welcome`） | 目标 `/` 是 `CreatePage` | 需产品决策：把 `/` 换成 Studio 首页会改变现有用户落地页 |
 | `/contact` | `@/pages/contact` | 外观合同 `contactQrUrl`/`contactQrResourceId`（**目标无**，`contactQr` 全仓无匹配） | 无页面 | S04，需新增后端设置与上传 |
 | `/safety` | `@/pages/safety/safety-page` | `GET /abuse/my`、`POST /abuse/reports`、`POST /abuse/evidence`（二开） | 无页面 | S05 + 二开 v114 |
 | `/membership` | `@/pages/membership` | `GET /membership`、`GET /membership/contents/:id`（二开） | 无页面 | S06 + v111 |

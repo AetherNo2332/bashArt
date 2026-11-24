@@ -90,7 +90,10 @@ type ChannelModel struct {
 // SelectorKey 是规范化 JSON，用于 PostgreSQL 的活动规格唯一约束。旧的 Resolution / VideoSeconds
 // 仅保留给历史 API 与升级回填，不能再作为 SKU 唯一性依据。
 type ChannelModelPriceTier struct {
-	CostPricing                      CreditCostPricing `json:"-" gorm:"embedded;embeddedPrefix:cost_"`
+	CostPricing CreditCostPricing `json:"-" gorm:"embedded;embeddedPrefix:cost_"`
+	// 图片用量计价的成本价与售价快照（上游 v105）；其它能力下为空。
+	CostImagePricing                 *ImagePricing     `json:"costImagePricing,omitempty" gorm:"serializer:json;type:text"`
+	ImagePricing                     *ImagePricing     `json:"imagePricing,omitempty" gorm:"serializer:json;type:text"`
 	ID                               string            `json:"id" gorm:"primaryKey;size:36"`
 	ChannelModelID                   string            `json:"channelModelId" gorm:"size:36;index;uniqueIndex:idx_channel_model_price_tier_active,priority:1,where:deleted_at IS NULL"`
 	SelectorKey                      string            `json:"selectorKey" gorm:"size:500;not null;default:{};uniqueIndex:idx_channel_model_price_tier_active,priority:2,where:deleted_at IS NULL"`
@@ -158,29 +161,29 @@ type ApiCallLog struct {
 	OutputTokens           int64         `json:"outputTokens"`
 	CachedTokens           int64         `json:"cachedTokens"`
 	// CacheWriteTokens 是本次写入提示词缓存的输入 Token，已计入 InputTokens。
-	CacheWriteTokens    int64     `json:"cacheWriteTokens" gorm:"not null;default:0"`
-	UsageAvailable      bool      `json:"usageAvailable"`
-	MediaCount          int       `json:"mediaCount"`
-	MediaPreviewURL     string    `json:"mediaPreviewUrl,omitempty" gorm:"-"`
-	MediaPreviewKind    string    `json:"mediaPreviewKind,omitempty" gorm:"-"`
-	VideoSeconds        int       `json:"videoSeconds"`
-	ProviderRequestID   string    `json:"providerRequestId" gorm:"size:160"`
-	EstimatedCostMicros int64     `json:"estimatedCostMicros"`
-	CostAvailable       bool      `json:"costAvailable"`
-	Currency            string    `json:"currency" gorm:"size:12"`
-	ErrorCode           string    `json:"errorCode,omitempty" gorm:"index;size:80"`
-	Error               string    `json:"error"`
-	ConcurrencyLimit    int       `json:"concurrencyLimit"`
-	UpstreamURL         string    `json:"upstreamUrl"`
-	RequestContentType  string    `json:"requestContentType,omitempty" gorm:"size:160"`
-	RequestBody         string    `json:"requestBody,omitempty" gorm:"type:text"`
-	ResponseBody        string    `json:"responseBody,omitempty" gorm:"type:text"`
+	CacheWriteTokens    int64  `json:"cacheWriteTokens" gorm:"not null;default:0"`
+	UsageAvailable      bool   `json:"usageAvailable"`
+	MediaCount          int    `json:"mediaCount"`
+	MediaPreviewURL     string `json:"mediaPreviewUrl,omitempty" gorm:"-"`
+	MediaPreviewKind    string `json:"mediaPreviewKind,omitempty" gorm:"-"`
+	VideoSeconds        int    `json:"videoSeconds"`
+	ProviderRequestID   string `json:"providerRequestId" gorm:"size:160"`
+	EstimatedCostMicros int64  `json:"estimatedCostMicros"`
+	CostAvailable       bool   `json:"costAvailable"`
+	Currency            string `json:"currency" gorm:"size:12"`
+	ErrorCode           string `json:"errorCode,omitempty" gorm:"index;size:80"`
+	Error               string `json:"error"`
+	ConcurrencyLimit    int    `json:"concurrencyLimit"`
+	UpstreamURL         string `json:"upstreamUrl"`
+	RequestContentType  string `json:"requestContentType,omitempty" gorm:"size:160"`
+	RequestBody         string `json:"requestBody,omitempty" gorm:"type:text"`
+	ResponseBody        string `json:"responseBody,omitempty" gorm:"type:text"`
 	// GenerationContentJSON 是生成内容的留档（上游 v98），空值表示当时没有留档。
 	// 留档受后台开关控制，不含密钥；历史行保持 NULL，不伪造内容。
 	GenerationContentJSON string    `json:"-" gorm:"type:text"`
 	StartedAt             time.Time `json:"startedAt"`
-	CreatedAt           time.Time `json:"createdAt" gorm:"index;index:idx_api_logs_user_created,priority:2;index:idx_api_logs_channel_created,priority:2;index:idx_api_logs_model_created,priority:2;index:idx_api_logs_status_created,priority:2;index:idx_api_logs_kind_status_created,priority:3"`
-	CreatedAtEpoch      int64     `json:"-" gorm:"index:idx_api_logs_created_epoch"`
+	CreatedAt             time.Time `json:"createdAt" gorm:"index;index:idx_api_logs_user_created,priority:2;index:idx_api_logs_channel_created,priority:2;index:idx_api_logs_model_created,priority:2;index:idx_api_logs_status_created,priority:2;index:idx_api_logs_kind_status_created,priority:3"`
+	CreatedAtEpoch        int64     `json:"-" gorm:"index:idx_api_logs_created_epoch"`
 }
 
 func (a *ApiCallLog) BeforeCreate(tx *gorm.DB) error {

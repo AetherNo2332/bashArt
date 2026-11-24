@@ -17,8 +17,10 @@ type LogicalModel struct {
 	Icon        string `json:"icon" gorm:"size:80"`
 	Description string `json:"description" gorm:"size:500"`
 	Capability  string `json:"capability" gorm:"size:32;index"`
-	Enabled     bool   `json:"enabled" gorm:"index"`
-	SortOrder   int    `json:"sortOrder" gorm:"index"`
+	// ImagePricing 是图片能力按用量计价的定义（上游 v105）；非图片能力为空。
+	ImagePricing *ImagePricing `json:"imagePricing,omitempty" gorm:"serializer:json;type:text"`
+	Enabled      bool          `json:"enabled" gorm:"index"`
+	SortOrder    int           `json:"sortOrder" gorm:"index"`
 	// RevisionSequence 记录已经分配的 revision 版本号，由数据库原子递增。
 	RevisionSequence int    `json:"-" gorm:"not null;default:0"`
 	ActiveRevisionID string `json:"activeRevisionId" gorm:"size:36;index"`

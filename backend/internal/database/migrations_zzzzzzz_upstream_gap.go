@@ -24,6 +24,7 @@ import (
 //	官方 v94  drama_cast_styles_import      -> 本仓库 v125
 //	官方 v95  ark_private_asset_binding_identity -> 本仓库 v126
 //	官方 v104 agent_storage_limits          -> 本仓库 v127
+//	官方 v105 image_usage_billing           -> 本仓库 v128
 //
 // 版本号只追加、不改写；checksum 沿用官方值，便于与官方账本做三元组对照。
 
@@ -38,6 +39,7 @@ const (
 	dramaCastStylesVersion         int64 = 125
 	arkPrivateAssetIdentityVersion int64 = 126
 	agentStorageLimitsVersion      int64 = 127
+	imageUsageBillingVersion       int64 = 128
 )
 
 func init() {
@@ -61,6 +63,33 @@ var upstreamGapMigrations = []migration{
 	{version: agentStorageLimitsVersion, name: "agent_storage_limits", checksum: "sha256:agent-storage-limits-v104", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.AgentStorageUsage{})
 	}},
+	{version: imageUsageBillingVersion, name: "image_usage_billing", checksum: "sha256:image-usage-billing-v105", apply: migrateImageUsageBilling},
+}
+
+// migrateImageUsageBilling 给价目档、逻辑模型与账单补图片用量计价列（上游 v105）。
+// 只加列不回填：历史订单保持空/0，表示当时没有这套口径；不猜价格，也不改任何金额。
+func migrateImageUsageBilling(tx *gorm.DB) error {
+	for _, change := range []struct {
+		entity  any
+		columns []string
+	}{
+		{&model.ChannelModelPriceTier{}, []string{"ImagePricing", "CostImagePricing"}},
+		{&model.BillingOrder{}, []string{"ImagePricing", "CostImagePricing", "ImageUsage", "ImageInputImages", "ImageMaxOutputImages"}},
+		{&model.LogicalModel{}, []string{"ImagePricing"}},
+	} {
+		if !tx.Migrator().HasTable(change.entity) {
+			continue
+		}
+		for _, column := range change.columns {
+			if tx.Migrator().HasColumn(change.entity, column) {
+				continue
+			}
+			if err := tx.Migrator().AddColumn(change.entity, column); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // migrateDramaCastStylesImport 给角色补画风与来源关联五列，把历史 NULL 归一为空串，

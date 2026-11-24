@@ -561,6 +561,46 @@ CLI 端到端：
 | 结构复核 | 13 张已迁移表与真实库列数比对 | 0 处不一致 |
 | 架构守卫 | `check-architecture-baseline --base 0fa00589e` | 无 stale、无新增 |
 
+## P1 补充：上游缺口 v128（图片用量计费）与列级全量收口
+
+官方 v105 对应本仓库 v128。这一项属于计费口径，处理原则是「只加列、不回填、不动金额」。
+
+| 表 | 补的列 | 列数 |
+| --- | --- | --- |
+| `channel_model_price_tiers` | `image_pricing`、`cost_image_pricing` | 2 |
+| `billing_orders` | `image_pricing`、`cost_image_pricing`、`image_usage`、`image_input_images`、`image_max_output_images` | 5 |
+| `logical_models` | `image_pricing` | 1 |
+
+同时落 `ImagePricing` 的**严格解析**：缺字段直接报错，不把缺失价格静默解析成 0——在写路径上，静默的 0 就是「明确免费」，属于真金白银的错误。
+
+### 列级全量对比（本轮新增证据）
+
+把目标全库结构与真实 Studio 副本逐表逐列比对，差异收敛到 5 处，全部可解释：
+
+| 表 | 差异 | 性质 |
+| --- | --- | --- |
+| `agent_lessons` | 缺 `evidence_json`、`origin_run_id` | **二开缺口**（Agent 教训），随 P3 移植补列 |
+| `agent_memory_settings` | 缺 `compact_cursor`、`compact_proposal_id` | **二开缺口**（记忆压缩），随 P3 移植补列 |
+| `cloud_agent_canvas_mutations` | 目标多 `after_json` | fork 自有扩展，预期差异 |
+| `cloud_agent_executions` | 目标 45 列 / 真实 18 列 | fork 替换了上游运行时的恢复与租约字段，预期差异 |
+| `cloud_agent_pi_sessions` | 目标用 `cloud_agent_pi_entries` 替代 | 计划已记录的替代关系，旧表保留为 legacy，不补列 |
+
+结论：**上游缺口只剩 `canvas_unified_text_nodes`（官方 v96）一项**；其余列级差异要么是二开功能（未移植功能前不建空列），要么是 fork 的有意替代。
+
+### 一次文档误改（已修复，记下来避免复发）
+
+批量替换把「已补」标签错误地打进了 `agent_memory_settings`、`STUDIO_REALESRGAN_MODELS`、`/` 路由行，还让一行出现重复标签。已逐行读回并修复，同时对整份文档做 `v128` 关键字扫描确认只剩正确位置。
+
+教训：**多行的表格不能用「同上」压缩**——它让批量替换失去唯一锚点，也会在后续编辑时被误伤。已把相关行的「同上」展开成明确内容。
+
+| 检查 | 命令/方式 | 结果 |
+| --- | --- | --- |
+| 三表补列 | `TestImageUsageBillingMigration` | 8 列齐备、重入幂等、历史订单金额不变且图片口径为 NULL/0 |
+| 严格解析 | `TestImagePricingRejectsMissingFields` | 缺输入价、空档位、缺档位价都被拒绝；合法定义解析正确 |
+| database 全包 | `go test -count=1 ./internal/database` | ok 42.7s |
+| studiomigration / model | `go test -count=1 ./internal/studiomigration ./internal/model` | 均 ok |
+| 列级对比 | 全库逐表逐列与真实副本比对 | 差异 5 处，全部可解释 |
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

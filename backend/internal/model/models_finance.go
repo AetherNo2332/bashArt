@@ -45,6 +45,13 @@ type BillingOrder struct {
 	ChannelModelID  string `json:"channelModelId" gorm:"index;size:36"`
 	// PricingTier 记录下单时用户的计费档位；金额字段仍是不可变结算快照。
 	PricingTier string `json:"pricingTier" gorm:"size:32;not null;default:standard"`
+	// 图片用量结算快照（上游 v105）：定价、实际用量与输入输出张数。
+	// 历史订单这些字段为空/0，表示当时没有图片用量口径，不回填猜测值。
+	ImagePricing         *ImagePricing      `json:"imagePricing,omitempty" gorm:"serializer:json;type:text"`
+	CostImagePricing     *ImagePricing      `json:"costImagePricing,omitempty" gorm:"serializer:json;type:text"`
+	ImageUsage           *ImageBillingUsage `json:"imageUsage,omitempty" gorm:"serializer:json;type:text"`
+	ImageInputImages     int64              `json:"imageInputImages" gorm:"not null;default:0"`
+	ImageMaxOutputImages int64              `json:"imageMaxOutputImages" gorm:"not null;default:0"`
 	// PriceTierID/Version 记录任务实际命中的规格档；金额字段仍是不可变结算快照。
 	PriceTierID           string `json:"priceTierId,omitempty" gorm:"index;size:36"`
 	PriceTierVersion      int64  `json:"priceTierVersion"`
