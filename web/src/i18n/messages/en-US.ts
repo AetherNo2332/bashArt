@@ -67,6 +67,7 @@ export const enUS: Messages = {
             settings: "Settings",
             toolboxImage: "Image generation",
             toolboxVideo: "Video generation",
+            membership: "Membership",
         },
     },
     shell: {

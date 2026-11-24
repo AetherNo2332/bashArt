@@ -54,19 +54,20 @@ describe("workspace route loading", () => {
         expect((Page({}) as { type: unknown }).type).toBe(Loaded);
     });
 
-    test("keeps the creation page at root and preserves the create compatibility route", () => {
+    test("serves the Studio landing at root and keeps the creation page at its own route", () => {
         const router = source("../src/router.tsx");
         const navigation = source("../src/components/layout/workspace-sidebar-nav.tsx");
 
-        expect(router).toContain('{ path: "/", element: deferred(<CreatePage />) }');
+        // "/" 是 Studio 落地页（整屏、不在工作台外壳里），创作页固定在 /create。
+        expect(router).toContain('{ path: "/", element: fullScreenDeferred(<StudioVideoHomePage />)');
         expect(router).toContain('{ path: "/create", element: deferred(<CreatePage />) }');
         expect(router).toContain("<RequireAuth allowAnonymous={isGuestWorkspacePath(pathname)}>");
         expect(router).toContain('{ path: "/assets", element: <RequireAuth>{deferred(<AssetsPage />)}</RequireAuth> }');
         expect(router).toMatch(/path: "\/canvas\/:id",\s+element: \(\s+<RequireAuth>\s+<CanvasProjectPage \/>\s+<\/RequireAuth>\s+\),/);
         expect(router).not.toContain('path: "/home"');
-        expect(router).not.toContain("HomePage");
-        expect(navigation).toContain('{ ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") }');
-        expect(navigation).not.toContain('to: "/create"');
+        // 只禁止遗留的 HomePage 组件；StudioVideoHomePage 是新的落地页，允许存在。
+        expect(router).not.toMatch(/\bHomePage\b/);
+        expect(navigation).toContain('{ ...toolItem("create", "/create", t), id: "home", title: t("nav.sidebar.home") }');
         expect(navigation).not.toContain('to: "/home"');
     });
 

@@ -68,6 +68,7 @@ export const jaJP: Messages = {
             settings: "設定",
             toolboxImage: "画像生成",
             toolboxVideo: "動画生成",
+            membership: "メンバーシップ",
         },
     },
     shell: {

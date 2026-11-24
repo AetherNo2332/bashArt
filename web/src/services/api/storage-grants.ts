@@ -1,6 +1,8 @@
 import { http } from "@/services/api/request";
 import type { AccountFileStorageUsage } from "@/services/api/resources";
 
+export const storageGrantsQueryKey = ["storage-grants"] as const;
+
 export type UserStorageGrant = {
     id: string;
     userId: string;

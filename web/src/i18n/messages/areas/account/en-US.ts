@@ -267,6 +267,11 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
                     empty: "No storage plans available yet",
                 },
             },
+            membership: {
+                description: "Membership plans: unlock member-only content and benefits by tier",
+                group: "Membership plans",
+                empty: "No membership plans available yet",
+            },
             tbd: "TBD",
             startsAt: "On sale {{time}}",
             ended: "Ended",

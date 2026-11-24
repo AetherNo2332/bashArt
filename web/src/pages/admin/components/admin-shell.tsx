@@ -129,6 +129,7 @@ const adminNavigation: AdminNavigationGroup[] = [
             { path: "/admin/skills", keywords: "技能 skill", label: "技能管理", shortLabel: "技能", icon: <Wand2 className="size-4" /> },
             { path: "/admin/skill-curation", keywords: "技能 分类 推荐", label: "技能分类", shortLabel: "分类", icon: <Sparkles className="size-4" /> },
             { path: "/admin/resources", keywords: "资源 文件 素材 存储 清理", label: "存储资源", shortLabel: "资源", icon: <Database className="size-4" /> },
+            { path: "/admin/membership", keywords: "会员 权益 内容 付费", label: "会员内容", shortLabel: "会员", icon: <Crown className="size-4" /> },
         ],
     },
     {
@@ -253,7 +254,7 @@ function AdminShellLayout() {
                         <div className={cn("admin-sidebar-footer shrink-0", collapsed && "is-collapsed")}>
                             <div className="admin-sidebar-footer-row">
                                 <AdminTooltip title={collapsed ? "返回创作台" : undefined} placement="right">
-                                    <NavLink to="/" aria-label={collapsed ? "返回创作台" : undefined} className={cn("admin-nav-link", collapsed && "is-collapsed")}>
+                                    <NavLink to="/create" aria-label={collapsed ? "返回创作台" : undefined} className={cn("admin-nav-link", collapsed && "is-collapsed")}>
                                         <Home className="size-4" strokeWidth={1.6} />
                                         {collapsed ? <span className="admin-nav-short-label">返回</span> : <span>返回创作台</span>}
                                     </NavLink>
@@ -403,7 +404,7 @@ function MobileAdminNavigation() {
             </Dropdown>
             <div className="flex shrink-0 items-center gap-1">
                 <AdminTooltip title="返回创作台">
-                    <Link to="/" className="admin-mobile-navigation-action" aria-label="返回创作台">
+                    <Link to="/create" className="admin-mobile-navigation-action" aria-label="返回创作台">
                         <Home className="size-4" aria-hidden="true" />
                     </Link>
                 </AdminTooltip>

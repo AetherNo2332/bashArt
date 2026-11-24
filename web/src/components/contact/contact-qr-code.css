@@ -1,0 +1,19 @@
+.studio-contact-qr {
+    --contact-qr-paper: #fff;
+    --contact-qr-ink: #534b3e;
+    --contact-qr-muted: #7a7267;
+    --contact-qr-line: #d7cbb6;
+    box-sizing: border-box;
+    width: min(280px, 100%);
+    aspect-ratio: 1;
+    padding: 20px;
+    background: var(--contact-qr-paper);
+    border: 1px solid var(--contact-qr-line);
+    border-radius: 12px;
+    overflow: hidden;
+    color: var(--contact-qr-ink);
+}
+.studio-contact-qr img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.studio-contact-qr-placeholder { display: flex; height: 100%; align-items: center; justify-content: center; flex-direction: column; gap: 12px; text-align: center; border: 1px dashed var(--contact-qr-line); border-radius: 4px; }
+.studio-contact-qr-placeholder strong { font-size: 14px; font-weight: 500; }
+.studio-contact-qr-placeholder span { color: var(--contact-qr-muted); font-size: 11px; line-height: 1.6; }

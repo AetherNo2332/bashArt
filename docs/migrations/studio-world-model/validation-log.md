@@ -1966,6 +1966,60 @@ function studioRuntimeSkin(skin, mode) {
 `icons/` 等目录齐全。也就是说 P2 的素材阻塞可以解除，落地页（`pages/home`，11 文件 2445 行）
 具备移植条件。
 
+## P2/P3 前端移植：Studio 落地页 + 会员 / 安全 / 联系
+
+用户要求把 Studio 缺少的页面补上（「黑金配色大部分功能找不到」的第二半）。
+Studio 参考源码（`web/src`，1684 文件）与素材都可用，P2 的素材阻塞实际可以解除。
+
+### 移植内容
+
+| 页面 | 来源文件 | 说明 |
+| --- | --- | --- |
+| `/`、`/welcome` | `pages/home/studio-video-home.tsx` + css + `use-cover-film-enabled.ts` | Studio 电影感落地页：双片循环背景（龙焰城堡 / 云海鲸游）、`让想象，自成一幕`、观看影片弹窗、减少动效与省流量时自动停播 |
+| `/membership` | `pages/membership/index.tsx` + css | 会员服务页；`MEMBERSHIP_OPEN=false` 时展示「敬请期待」，与 Studio 默认一致 |
+| `/safety` | `pages/safety/safety-page.tsx` + css | 举报与申诉：真实举报邮箱、七类问题、证据上传、我的举报记录 |
+| `/contact` | `pages/contact/index.tsx` + css | 「让好想法，有新的回响」联系页 + 二维码卡片（未配置时占位） |
+| `/admin/membership` | `pages/admin/membership-page.tsx` | 会员内容后台：列表、新增/编辑、发布开关 |
+
+配套补齐（Studio 有、目标分支没有）：
+
+- `services/api/membership.ts`、`services/api/moderation.ts`、`lib/membership-availability.ts`
+- `components/contact/contact-qr-code.tsx` + css
+- `TopupProductKind` 增加 `membership`，`TopupProduct` 增加 `membershipTier` / `membershipDays`；钱包充值分类补 `membership`（含六语文案）
+- `storageGrantsQueryKey`、`PublicAppearance.contactQrUrl`、`nav.pageTitles.membership`
+- 素材：`web/public/studio-cover/premiere/`（龙焰城堡/云海鲸游 mp4+jpg、`studio-cinema-title.ttf`、OFL 许可）
+  从克隆站 `/srv/zaojing-clone/web/studio-cover/` 取回，共 38.7 MB
+
+### 路由调整（行为变更，已写进测试）
+
+Studio 的 `/` 是落地页、工作台在 `/create`；目标分支原来 `/` 就是工作台。按 Studio 对齐后：
+
+- `/` 与 `/welcome` → 落地页（整屏，不入工作区外壳）；`/welcome` 带 `welcomeEnabled` 守卫
+- `/create` → 工作台首页；侧栏「创作」、品牌按钮、顶栏面包屑、画布「主页」、后台「返回创作台」统一改到 `/create`
+- `isGuestWorkspacePath` 收窄为只看 `/create`（`/` 已是公开落地页）
+- nginx 白名单补 `/membership`、`/safety`、`/contact`、`/admin/membership`
+
+### 验证
+
+| 项 | 结果 |
+| --- | --- |
+| 构建 | `bun run build` 通过（9.8s），`dist/studio-cover/premiere/` 6 个素材齐全 |
+| 类型 | `bun run typecheck` 通过 |
+| 测试 | web 全量 **3539 pass / 13 fail**，与移植前基线完全一致（13 个是此前记录的 CRLF 产物 + 继承文案漂移） |
+| 落地页 | VM3 实测：`/` 200，双片背景与文案渲染，`/studio-cover/premiere/dragon-orbit.jpg` 200 image/jpeg |
+| 会员页 | `/membership` 渲染「会员服务 敬请期待」，黑金渐变主按钮 |
+| 安全页 | `/safety` 渲染，举报邮箱为迁移过来的真实值 `943892416@qq.com`，问题类型下拉来自审核接口 |
+| 联系页 | `/contact` 渲染，二维码卡片显示「二维码即将上线」占位 |
+| 后台 | `/admin/membership` 渲染，新增内容成功入库（`id 2dba48d7…`，tier=creator）；用户侧列表仍为 0（草稿不外露），管理员可预览 |
+
+### 仍未完成（如实）
+
+- **联系二维码图片**：Studio 的 `contactQrUrl` 由外观资产上传链路（`AppearanceAssetContactQR` + 上传/读取路由 + 后台输入）产生，
+  本分支只有 logo/头像/live2d 的资产机制，没有联系二维码这一种；页面因此只能显示占位。
+- **会员购买闭环**：Studio 的套餐价格/有效期/支付渠道在「支付充值」里配置，对应后端发放会员的逻辑（`grantPaymentMembership`）尚未移植，
+  所以 `MEMBERSHIP_OPEN` 保持 `false`，只展示已购权益与会员内容。
+- 落地页为中文硬编码（与 Studio 原文一致），未接入目标分支的六语 i18n。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

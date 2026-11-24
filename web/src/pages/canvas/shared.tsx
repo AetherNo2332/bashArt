@@ -295,7 +295,7 @@ export default function SharedCanvasPage() {
                     title="分享链接不可用"
                     description={loadError}
                     action={
-                        <Link to="/">
+                        <Link to="/create">
                             <Button>返回首页</Button>
                         </Link>
                     }

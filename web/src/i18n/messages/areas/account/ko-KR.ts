@@ -266,6 +266,11 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
                     empty: "아직 판매 중인 저장 공간 요금제가 없습니다",
                 },
             },
+            membership: {
+                description: "멤버십 플랜: 가입하면 등급별 회원 전용 콘텐츠와 혜택이 열립니다",
+                group: "멤버십 플랜",
+                empty: "아직 등록된 멤버십 플랜이 없습니다",
+            },
             tbd: "미정",
             startsAt: "{{time}} 판매 시작",
             ended: "종료",

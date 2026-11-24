@@ -68,6 +68,7 @@ export const koKR: Messages = {
             settings: "설정",
             toolboxImage: "이미지 생성",
             toolboxVideo: "동영상 생성",
+            membership: "멤버십",
         },
     },
     shell: {

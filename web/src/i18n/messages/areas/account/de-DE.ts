@@ -268,6 +268,11 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
                     empty: "Noch keine Speicherpakete verfügbar",
                 },
             },
+            membership: {
+                description: "Mitgliedschaftspakete: schalten je nach Stufe Mitgliederinhalte und Vorteile frei",
+                group: "Mitgliedschaftspakete",
+                empty: "Noch keine Mitgliedschaftspakete verfügbar",
+            },
             tbd: "Offen",
             startsAt: "Verkaufsstart {{time}}",
             ended: "Beendet",

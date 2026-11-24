@@ -1,5 +1,5 @@
 import { Button, Skeleton } from "antd";
-import { Check, CircleAlert, Coins, FolderOpen, HardDrive } from "lucide-react";
+import { Check, CircleAlert, Coins, Crown, FolderOpen, HardDrive } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
@@ -21,6 +21,7 @@ export type TopupCategory = "all" | TopupProductKind;
 const KIND_META: Record<TopupProductKind, { key: string; icon: typeof Coins }> = {
     credits: { key: "account.wallet.topup.kinds.credits", icon: Coins },
     storage: { key: "account.wallet.topup.kinds.storage", icon: HardDrive },
+    membership: { key: "account.wallet.topup.kinds.membership", icon: Crown },
 };
 
 const SALE_TIME_FORMAT: Intl.DateTimeFormatOptions = { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" };
@@ -210,11 +211,12 @@ export function WalletTopupPanel({
     }
 
     const byKind: Record<TopupProductKind, TopupProduct[]> = {
-        credits: products.filter((item) => item.kind !== "storage"),
+        credits: products.filter((item) => item.kind === "credits"),
         storage: products.filter((item) => item.kind === "storage"),
+        membership: products.filter((item) => item.kind === "membership"),
     };
     // 只展示有商品的分类；存储分类即使没有商品也展示容量信息，便于用户先清理。
-    const kinds = (["credits", "storage"] as const).filter((kind) => byKind[kind].length || kind === "storage");
+    const kinds = (["credits", "storage", "membership"] as const).filter((kind) => byKind[kind].length || kind === "storage");
     const selectedKind = selectedProduct ? KIND_META[selectedProduct.kind] : null;
     const SelectedIcon = selectedKind?.icon;
     const selectedOption = paymentOptions.find((option) => option.key === selectedOptionKey);

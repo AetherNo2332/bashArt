@@ -68,6 +68,7 @@ export const deDE: Messages = {
             settings: "Einstellungen",
             toolboxImage: "Bildgenerierung",
             toolboxVideo: "Videogenerierung",
+            membership: "Mitgliedschaft",
         },
     },
     shell: {

@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { createBrowserRouter, Navigate, Outlet, useLocation } from "react-router";
+import { createBrowserRouter, Navigate, Outlet, redirect, useLocation } from "react-router";
 import { lazyAdminPage } from "@/pages/admin/admin-page-loader";
 
 import { RequireAuth } from "@/components/auth/require-auth";
@@ -11,7 +11,15 @@ import { CanvasRefreshShell } from "@/pages/canvas/canvas-refresh-shell";
 import { AuthScene } from "@/pages/auth/auth-scene";
 import RouteErrorPage from "@/pages/route-error";
 import { isGuestWorkspacePath } from "@/lib/guest-workspace";
+import { getWelcomeAvailability } from "@/services/api/welcome";
 
+// Studio 电影感落地页（黑金视觉的第一屏），与工作台分开：/ 与 /welcome 都是它，
+// 工作台在 /create。
+const StudioVideoHomePage = lazy(() => import("@/pages/home/studio-video-home"));
+const MembershipPage = lazy(() => import("@/pages/membership"));
+const AdminMembershipPage = lazyAdminPage(() => import("@/pages/admin/membership-page"));
+const SafetyPage = lazy(() => import("@/pages/safety/safety-page"));
+const ContactPage = lazy(() => import("@/pages/contact"));
 const AdminPage = lazy(() => import("@/pages/admin"));
 const EcommerceManagementPage = lazyAdminPage(() => import("@/pages/admin/ecommerce-management-page"));
 const EcommerceAgentConfigPage = lazyAdminPage(() => import("@/pages/admin/ecommerce-agent-config-page"));
@@ -129,6 +137,16 @@ export const router = createBrowserRouter([
             { path: "/forgot-password", element: fullScreenDeferred(<ForgotPasswordPage />) },
         ],
     },
+    { path: "/safety", element: fullScreenDeferred(<SafetyPage />), errorElement: <RouteErrorPage /> },
+    { path: "/contact", element: fullScreenDeferred(<ContactPage />), errorElement: <RouteErrorPage /> },
+    // 落地页不进入工作区外壳：它是整屏影像，没有侧栏与顶栏。
+    { path: "/", element: fullScreenDeferred(<StudioVideoHomePage />), errorElement: <RouteErrorPage /> },
+    {
+        path: "/welcome",
+        loader: async () => ((await getWelcomeAvailability()).welcomeEnabled === true ? null : redirect("/create")),
+        element: fullScreenDeferred(<StudioVideoHomePage />),
+        errorElement: <RouteErrorPage />,
+    },
     { path: "/share/canvas/:token", element: fullScreenDeferred(<SharedCanvasPage />), errorElement: <RouteErrorPage /> },
     // H5 真人认证回跳页：多在未登录的手机上打开，不进入工作区登录守卫。
     { path: "/ark-portrait/result", element: fullScreenDeferred(<ArkPortraitResultPage />), errorElement: <RouteErrorPage /> },
@@ -137,7 +155,6 @@ export const router = createBrowserRouter([
         element: <AuthenticatedWorkspaceLayout />,
         errorElement: <RouteErrorPage />,
         children: [
-            { path: "/", element: deferred(<CreatePage />) },
             { path: "/create", element: deferred(<CreatePage />) },
             { path: "/ecommerce", element: <RequireAuth>{deferred(<EcommercePage />)}</RequireAuth> },
             {
@@ -189,6 +206,7 @@ export const router = createBrowserRouter([
             },
             { path: "/settings", element: <RequireAuth>{deferred(<SettingsPage />)}</RequireAuth> },
             { path: "/referral", element: <RequireAuth>{deferred(<ReferralPage />)}</RequireAuth> },
+            { path: "/membership", element: <RequireAuth>{deferred(<MembershipPage />)}</RequireAuth> },
             { path: "/test-voice-recording", element: <RequireAuth>{deferred(<TestVoiceRecording />)}</RequireAuth> },
             {
                 path: "/projects",
@@ -280,6 +298,7 @@ export const router = createBrowserRouter([
                     { path: "settings/runtime-policy", element: <RuntimePolicySettingsPage /> },
                     { path: "settings/features", element: <FeatureAvailabilityPage /> },
                     { path: "settings/agent", element: <AgentSettingsPage /> },
+                    { path: "membership", element: <AdminMembershipPage /> },
                     { path: "settings/access", element: <AccessSettingsPage /> },
                     { path: "settings/email", element: <EmailSettingsPage /> },
                     { path: "settings/storage", element: <StorageSettingsPage /> },

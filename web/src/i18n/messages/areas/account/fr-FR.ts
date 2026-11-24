@@ -268,6 +268,11 @@ export const frFR: DeepStringRecord<typeof zhCN> = {
                     empty: "Aucune offre de stockage disponible",
                 },
             },
+            membership: {
+                description: "Formules d abonnement : débloquez les contenus et avantages réservés aux membres selon le niveau",
+                group: "Formules d abonnement",
+                empty: "Aucune formule d abonnement disponible",
+            },
             tbd: "À définir",
             startsAt: "En vente le {{time}}",
             ended: "Terminé",

@@ -69,6 +69,7 @@ export const zhCN = {
             settings: "设置",
             toolboxImage: "图片生成",
             toolboxVideo: "视频生成",
+            membership: "会员服务",
         },
     },
     shell: {

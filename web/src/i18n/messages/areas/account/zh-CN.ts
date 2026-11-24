@@ -261,6 +261,11 @@ export const zhCN = {
                     empty: "暂未上架存储空间套餐",
                 },
             },
+            membership: {
+                description: "会员套餐：购买后按等级开放会员内容与对应权益",
+                group: "会员套餐",
+                empty: "暂未上架会员套餐",
+            },
             tbd: "待定",
             startsAt: "{{time}} 开售",
             ended: "已结束",

@@ -34,6 +34,8 @@ export type PublicAppearance = {
     configured: boolean;
     revision: string;
     updatedAt?: string;
+    /** 联系页二维码图片地址；未配置时联系页展示占位说明。 */
+    contactQrUrl: string;
 };
 
 export type AdminAppearance = {

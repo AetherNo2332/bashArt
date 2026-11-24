@@ -268,6 +268,11 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
                     empty: "ストレージプランはまだありません",
                 },
             },
+            membership: {
+                description: "メンバーシッププラン：加入すると会員限定コンテンツと特典が利用できます",
+                group: "メンバーシッププラン",
+                empty: "メンバーシッププランはまだありません",
+            },
             tbd: "未定",
             startsAt: "{{time}} 販売開始",
             ended: "終了",

@@ -9,6 +9,7 @@ const PAGE_TITLE_KEYS: Record<string, string> = {
     settings: "nav.pageTitles.settings",
     ecommerce: "nav.sidebar.ecommerce",
     referral: "shell.account.referral",
+    membership: "nav.pageTitles.membership",
 };
 const TOOLBOX_TITLE_KEYS: Record<string, string> = {
     image: "nav.pageTitles.toolboxImage",

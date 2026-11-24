@@ -68,6 +68,7 @@ export const frFR: Messages = {
             settings: "Paramètres",
             toolboxImage: "Génération d'images",
             toolboxVideo: "Génération de vidéos",
+            membership: "Adhésion",
         },
     },
     shell: {
