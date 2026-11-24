@@ -464,3 +464,105 @@ func TestMCPStorageUsageBackfillIsIdempotent(t *testing.T) {
 		t.Fatalf("platform connection base overhead missing: %d", first.Bytes)
 	}
 }
+
+// TestDramaCastStylesImportMigration 覆盖画风与来源关联五列：
+// 历史行归一到空串，同一来源角色只能对应一行。
+func TestDramaCastStylesImportMigration(t *testing.T) {
+	db := openStudioPortDB(t, "drama-cast-styles")
+	if err := db.Exec("CREATE TABLE drama_casts (id text primary key, project_id text, name text)").Error; err != nil {
+		t.Fatalf("create legacy drama_casts: %v", err)
+	}
+	if err := db.Exec("INSERT INTO drama_casts (id, project_id, name) VALUES (?, ?, ?)", "cast-1", "proj-1", "A").Error; err != nil {
+		t.Fatalf("seed cast: %v", err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := migrateDramaCastStylesImport(db); err != nil {
+			t.Fatalf("migrateDramaCastStylesImport() attempt %d error = %v", attempt, err)
+		}
+	}
+	for _, column := range []string{"ImageStyleID", "ImageStyleName", "ImageStylePrompt", "SourceProjectID", "SourceCastID"} {
+		if !db.Migrator().HasColumn(&model.DramaCast{}, column) {
+			t.Fatalf("column %s missing", column)
+		}
+	}
+	if !db.Migrator().HasIndex(&model.DramaCast{}, "idx_drama_cast_source") {
+		t.Fatal("source cast uniqueness index missing")
+	}
+	var styleID, sourceCast string
+	if err := db.Table("drama_casts").Select("image_style_id, source_cast_id").Where("id = ?", "cast-1").
+		Row().Scan(&styleID, &sourceCast); err != nil {
+		t.Fatalf("read backfilled columns: %v", err)
+	}
+	if styleID != "" || sourceCast != "" {
+		t.Fatalf("legacy row columns = (%q,%q), want empty", styleID, sourceCast)
+	}
+	// 同一项目下重复导入同一来源角色必须被唯一索引挡住。
+	if err := db.Exec("INSERT INTO drama_casts (id, project_id, name, source_project_id, source_cast_id) VALUES (?,?,?,?,?)",
+		"cast-2", "proj-1", "B", "src-proj", "src-cast").Error; err != nil {
+		t.Fatalf("insert first imported cast: %v", err)
+	}
+	if err := db.Exec("INSERT INTO drama_casts (id, project_id, name, source_project_id, source_cast_id) VALUES (?,?,?,?,?)",
+		"cast-3", "proj-1", "C", "src-proj", "src-cast").Error; err == nil {
+		t.Fatal("duplicate source cast was accepted")
+	}
+}
+
+// TestArkPrivateAssetBindingIdentityRebuildsWrongIndex 覆盖索引形态修正：
+// 同名但非唯一的索引无法仲裁 ON CONFLICT，必须删掉重建。
+func TestArkPrivateAssetBindingIdentityRebuildsWrongIndex(t *testing.T) {
+	db := openStudioPortDB(t, "ark-binding-identity")
+	// 旧形态：同名索引但只有一列且非唯一。
+	if err := db.Exec("CREATE TABLE ark_private_asset_bindings (id text primary key, user_id text, resource_id text, project_name text)").Error; err != nil {
+		t.Fatalf("create legacy table: %v", err)
+	}
+	if err := db.Exec("CREATE INDEX idx_ark_private_asset_binding_resource_project ON ark_private_asset_bindings (resource_id)").Error; err != nil {
+		t.Fatalf("create legacy index: %v", err)
+	}
+
+	if err := migrateArkPrivateAssetBindingIdentity(db); err != nil {
+		t.Fatalf("migrateArkPrivateAssetBindingIdentity() error = %v", err)
+	}
+	indexes, err := db.Migrator().GetIndexes(&model.ArkPrivateAssetBinding{})
+	if err != nil {
+		t.Fatalf("read indexes: %v", err)
+	}
+	var found bool
+	for _, index := range indexes {
+		if index.Name() != "idx_ark_private_asset_binding_resource_project" {
+			continue
+		}
+		found = true
+		unique, known := index.Unique()
+		columns := index.Columns()
+		if !known || !unique || len(columns) != 2 {
+			t.Fatalf("index shape = (%v, %v, %v), want unique two-column", known, unique, columns)
+		}
+	}
+	if !found {
+		t.Fatal("binding identity index missing after migration")
+	}
+	// 重复执行稳定。
+	if err := migrateArkPrivateAssetBindingIdentity(db); err != nil {
+		t.Fatalf("second migrateArkPrivateAssetBindingIdentity() error = %v", err)
+	}
+}
+
+// TestAgentStorageLimitsMigration 覆盖 Agent 存储用量表。
+func TestAgentStorageLimitsMigration(t *testing.T) {
+	db := openStudioPortDB(t, "agent-storage-limits")
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := db.AutoMigrate(&model.AgentStorageUsage{}); err != nil {
+			t.Fatalf("migrate AgentStorageUsage attempt %d error: %v", attempt, err)
+		}
+	}
+	if err := db.Create(&model.AgentStorageUsage{UserID: "u-1", StoredBytes: 2048}).Error; err != nil {
+		t.Fatalf("insert usage: %v", err)
+	}
+	var stored int64
+	if err := db.Table("agent_storage_usages").Select("stored_bytes").Where("user_id = ?", "u-1").Scan(&stored).Error; err != nil {
+		t.Fatalf("read usage: %v", err)
+	}
+	if stored != 2048 {
+		t.Fatalf("stored bytes = %d, want 2048", stored)
+	}
+}

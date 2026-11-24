@@ -95,6 +95,14 @@ type DramaCast struct {
 	Description string `json:"description" gorm:"type:text"`
 	Appearance  string `json:"appearance" gorm:"type:text"`
 	ImagePrompt string `json:"imagePrompt" gorm:"type:text"`
+	// 三个画风字段全空时继承作品画风；造型与基础设定分别选择（上游 v94）。
+	ImageStyleID     string `json:"imageStyleId" gorm:"size:64"`
+	ImageStyleName   string `json:"imageStyleName" gorm:"size:120"`
+	ImageStylePrompt string `json:"imageStylePrompt" gorm:"type:text"`
+	// 导入只保留来源关联，编辑目标记录不会回写来源作品。SourceCastID 非空时
+	// 同一来源角色在库里只能对应一行，避免重复导入产生多份副本。
+	SourceProjectID string `json:"sourceProjectId,omitempty" gorm:"size:36"`
+	SourceCastID    string `json:"sourceCastId,omitempty" gorm:"size:36;index:idx_drama_cast_source,unique,priority:2,where:source_cast_id <> ''"`
 	// VoiceInstructions 是声线描述（音色、语速、情绪），写进视频提示词，由视频模型同步生成对白。
 	VoiceInstructions string `json:"voiceInstructions" gorm:"type:text"`
 	// VoiceProfileID 是用户为角色指定的声音（声音库条目）；VoiceSampleResourceID 是它的样本音频，

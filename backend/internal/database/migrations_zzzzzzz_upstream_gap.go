@@ -21,6 +21,9 @@ import (
 //	官方 v102 wechat_oauth                  -> 本仓库 v122
 //	官方 v100 agent_mcp_connections         -> 本仓库 v123
 //	官方 v103 mcp_tenant_boundaries         -> 本仓库 v124
+//	官方 v94  drama_cast_styles_import      -> 本仓库 v125
+//	官方 v95  ark_private_asset_binding_identity -> 本仓库 v126
+//	官方 v104 agent_storage_limits          -> 本仓库 v127
 //
 // 版本号只追加、不改写；checksum 沿用官方值，便于与官方账本做三元组对照。
 
@@ -32,6 +35,9 @@ const (
 	wechatOAuthVersion             int64 = 122
 	agentMCPConnectionsVersion     int64 = 123
 	mcpTenantBoundariesVersion     int64 = 124
+	dramaCastStylesVersion         int64 = 125
+	arkPrivateAssetIdentityVersion int64 = 126
+	agentStorageLimitsVersion      int64 = 127
 )
 
 func init() {
@@ -50,6 +56,71 @@ var upstreamGapMigrations = []migration{
 	{version: wechatOAuthVersion, name: "wechat_oauth", checksum: "sha256:wechat-oauth-v102", apply: migrateWechatOAuth},
 	{version: agentMCPConnectionsVersion, name: "agent_mcp_connections", checksum: "sha256:agent-mcp-connections-v100", apply: migrateAgentMCP},
 	{version: mcpTenantBoundariesVersion, name: "mcp_tenant_boundaries", checksum: "sha256:mcp-tenant-boundaries-v103", apply: migrateMCPTenantBoundaries},
+	{version: dramaCastStylesVersion, name: "drama_cast_styles_import", checksum: "sha256:drama-cast-styles-import-v94", apply: migrateDramaCastStylesImport},
+	{version: arkPrivateAssetIdentityVersion, name: "ark_private_asset_binding_identity", checksum: "sha256:ark-private-asset-binding-identity-v95", apply: migrateArkPrivateAssetBindingIdentity},
+	{version: agentStorageLimitsVersion, name: "agent_storage_limits", checksum: "sha256:agent-storage-limits-v104", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.AgentStorageUsage{})
+	}},
+}
+
+// migrateDramaCastStylesImport 给角色补画风与来源关联五列，把历史 NULL 归一为空串，
+// 并建「同一来源角色只能对应一行」的唯一索引（部分索引，非空来源才参与）。
+func migrateDramaCastStylesImport(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable(&model.DramaCast{}) {
+		return nil
+	}
+	for _, field := range []string{"ImageStyleID", "ImageStyleName", "ImageStylePrompt", "SourceProjectID", "SourceCastID"} {
+		if !tx.Migrator().HasColumn(&model.DramaCast{}, field) {
+			if err := tx.Migrator().AddColumn(&model.DramaCast{}, field); err != nil {
+				return err
+			}
+		}
+	}
+	for _, column := range []string{"image_style_id", "image_style_name", "image_style_prompt", "source_project_id", "source_cast_id"} {
+		if err := tx.Model(&model.DramaCast{}).Where(column+" IS NULL").UpdateColumn(column, "").Error; err != nil {
+			return err
+		}
+	}
+	if !tx.Migrator().HasIndex(&model.DramaCast{}, "idx_drama_cast_source") {
+		return tx.Migrator().CreateIndex(&model.DramaCast{}, "idx_drama_cast_source")
+	}
+	return nil
+}
+
+// migrateArkPrivateAssetBindingIdentity 保证方舟可信素材绑定上的唯一索引是
+// 「两列 + unique」的正确形态。历史安装可能存在同名的非唯一或列数不对的索引，
+// 这种索引无法仲裁 ON CONFLICT；发现形态不对就删除后按当前定义重建。
+func migrateArkPrivateAssetBindingIdentity(tx *gorm.DB) error {
+	binding := &model.ArkPrivateAssetBinding{}
+	if !tx.Migrator().HasTable(binding) {
+		return tx.AutoMigrate(binding)
+	}
+	const indexName = "idx_ark_private_asset_binding_resource_project"
+	if !tx.Migrator().HasIndex(binding, indexName) {
+		return tx.AutoMigrate(binding)
+	}
+	indexes, err := tx.Migrator().GetIndexes(binding)
+	if err != nil {
+		return fmt.Errorf("读取方舟可信素材绑定索引：%w", err)
+	}
+	for _, existing := range indexes {
+		if existing.Name() != indexName {
+			continue
+		}
+		unique, known := existing.Unique()
+		columns := existing.Columns()
+		correct := known && unique && len(columns) == 2 &&
+			((columns[0] == "resource_id" && columns[1] == "project_name") ||
+				(columns[0] == "project_name" && columns[1] == "resource_id"))
+		if correct {
+			return nil
+		}
+		if err := tx.Migrator().DropIndex(binding, indexName); err != nil {
+			return fmt.Errorf("删除形态不合规的绑定索引：%w", err)
+		}
+		return tx.AutoMigrate(binding)
+	}
+	return tx.AutoMigrate(binding)
 }
 
 // migrateWechatOAuth 给 OAuth 状态补发起方与回调资料三列。表不存在时跳过；

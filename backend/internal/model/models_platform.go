@@ -281,3 +281,12 @@ type ToolFavorite struct {
 	ToolID    int64     `json:"toolId" gorm:"index;uniqueIndex:idx_tool_favorite_user_tool,priority:2"`
 	CreatedAt time.Time `json:"createdAt" gorm:"index"`
 }
+
+// AgentStorageUsage 记录 Agent 运行占用的存储字节数（上游 v104），按用户聚合。
+type AgentStorageUsage struct {
+	UserID      string `gorm:"primaryKey;size:36"`
+	StoredBytes int64  `gorm:"not null;default:0"`
+	UpdatedAt   time.Time
+}
+
+func (AgentStorageUsage) TableName() string { return "agent_storage_usages" }

@@ -534,6 +534,33 @@ CLI 端到端：
 | 工具链端到端 | CLI `import` + `verify` | 两者 `passed`；`mcp_server_templates` 源 2 / 目标 4 仍判通过（种子表允许更多） |
 | 架构守卫 | `check-architecture-baseline --base 0fa00589e` | 无 stale、无新增 |
 
+## P1 补充：上游缺口 v125–v127（造型导入、绑定索引、Agent 存储限额）
+
+官方 v94/v95/v104 对应本仓库 v125/v126/v127。这三项都是「既有表加固」，不是新建业务域。
+
+| 本仓库版本 | 官方版本 | 迁移 | 内容 |
+| --- | --- | --- | --- |
+| v125 | v94 | `drama_cast_styles_import` | `drama_casts` 补画风三列与来源关联两列；历史 NULL 归一为空串；建部分唯一索引 |
+| v126 | v95 | `ark_private_asset_binding_identity` | 保证绑定表上的唯一索引是「两列 + unique」正确形态，形态不对则删除重建 |
+| v127 | v104 | `agent_storage_limits` | 新建 `agent_storage_usages` |
+
+结构对齐：`drama_casts` 30 列、`ark_private_asset_bindings` 10 列、`agent_storage_usages` 3 列，与真实生产库一致；连同此前迁移，本轮复核的 13 张表全部 `OK`。
+
+几个刻意的实现取舍：
+
+- **部分唯一索引**：`(project_id, source_cast_id) WHERE source_cast_id <> ''`。空来源不参与唯一约束，否则所有未导入的角色都会互相冲突。
+- **索引形态修正而不是无脑重建**：先读现有索引，确认是「两列 + unique」就直接返回；只有形态不对才删除重建。避免每次启动都重建索引。
+- **历史 NULL 归一为空串**：五列在旧库里是 NULL，服务端读字符串会踩错，按上游做法写成空串。
+
+| 检查 | 命令/方式 | 结果 |
+| --- | --- | --- |
+| 造型五列与索引 | `TestDramaCastStylesImportMigration` | 五列齐备、历史行归一空串、重入幂等、**同一来源角色重复导入被唯一索引挡住** |
+| 绑定索引形态 | `TestArkPrivateAssetBindingIdentityRebuildsWrongIndex` | 旧的非唯一单列同名索引被删除并重建为两列 unique，重复执行稳定 |
+| 存储限额表 | `TestAgentStorageLimitsMigration` | 建表幂等、可写入与回读 |
+| database 全包 | `go test -count=1 ./internal/database` | ok 35.2s |
+| 结构复核 | 13 张已迁移表与真实库列数比对 | 0 处不一致 |
+| 架构守卫 | `check-architecture-baseline --base 0fa00589e` | 无 stale、无新增 |
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
