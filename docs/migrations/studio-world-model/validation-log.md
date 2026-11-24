@@ -356,6 +356,10 @@ CLI 端到端（源为真实账本 + 2 张业务表，目标为 v117 真实结�
 
 规则：手工编辑的格式化只对本次改动的具体文件执行，绝不传目录；改完用「CRLF 归一后再 gofmt -l」判断，而不是在 CRLF 检出上直接看结果。
 
+同类教训（本轮再犯一次，已固化为自检）：本仓库文档 blob 存 LF，工作区检出是 CRLF。用 PowerShell `Get-Content -Raw` + `Set-Content` 改文档会把整份文件写成 CRLF 并原样提交，diff 变成整文件重写——`backend-database.mdx` 曾因此出现 1418 行变更，实际只加了 16 行。
+
+自检：对 `git diff --name-only <基线> HEAD` 的每个文件跑一遍 `git show HEAD:<file>`，检查是否含 `\r\n`；有就说明被写成 CRLF，归一为 LF 后 amend。本轮修正后 51 个改动文件的 blob 全部为 LF。
+
 ## P6 补充：verify 阶段（本轮落地）
 
 新增 `verify.go`，CLI 增加 `verify` 子命令。核验三项可以通用判断的一致性，全部只读：
