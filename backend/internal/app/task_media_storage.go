@@ -119,6 +119,10 @@ func (s *Service) newMediaTemp(limit int64) (*os.File, error) {
 	if used > mediaStagingBudget-limit {
 		return nil, errMediaStagingFull
 	}
+	// 落盘前先做磁盘准入：空间不足或暂不可写就返回 503，不要让用户提交后才失败。
+	if err := requireLocalDiskCapacity(dir, limit); err != nil {
+		return nil, err
+	}
 	file, err := os.CreateTemp(dir, "result-*")
 	if err != nil {
 		return nil, err
