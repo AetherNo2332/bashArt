@@ -1879,6 +1879,40 @@ key 为 `studio-assets/users/qa-probe-01-id/image/2026/11/24/c1cd8fbc4c8bb260b56
 - 文档站容器未部署，`/docs` 只验证到「代理已发生」。
 - 只在 SQLite 与 PostgreSQL 各验证了 schema 129；未做真实阈值/并发压力测试。
 
+## P7 VM3 演练：Agent Worker 部署
+
+在演练栈里补上 Pi Agent Worker（`agent/`，Node 22），目标是「后端能派活、Worker 能领活」。
+
+### 部署
+
+| 项 | 值 |
+| --- | --- |
+| 镜像 | VM3 自建 `wmp-agent:rehearsal`（558 MB，`agent/Dockerfile` 多阶段构建） |
+| 后端令牌 | `CANVAS_AGENT_INTERNAL_TOKEN`（48 hex，VM3 上 `openssl rand` 生成，只写进 compose 文件，`chmod 600`） |
+| Worker 身份 | `CANVAS_AGENT_WORKER_ID=vm3-rehearsal-1` + `CANVAS_AGENT_WORKER_TOKEN`（48 hex） |
+| 引导方式 | 后端启动时 `SeedAgentWorker()` 用同一组 ID/令牌写入 `agent_workers`（存哈希） |
+| 依赖 | `depends_on: backend healthy`，同 `default` + `zaojing-clone_default` 网络 |
+
+### 验证（实测）
+
+| 项 | 结果 |
+| --- | --- |
+| 容器 | `agent` Up，healthy（镜像自带 `dist/src/health-probe.js` 健康检查） |
+| 后端挂载 | 日志出现 `agent wake listener ready mode=notify listeners=1`（Redis 唤醒通道就绪） |
+| 领活循环 | 后端访问日志每 5s 出现 `POST /internal-agent/claim status=200`，来源为 agent 容器 IP |
+| Worker 注册 | `agent_workers` 有 `vm3-rehearsal-1` 记录，`secret_hash` 已落库；`GET /api/admin/agent/workers` 200 返回该 Worker |
+| Worker 状态 | 后台「创作与扩展 → Agent (beta)」显示 **`vm3-rehearsal-1:9a4709-1-events · 就绪 · 0/4 会话`** |
+| 内网隔离 | 从浏览器（经 nginx）打 `POST /internal-agent/claim` → **404 text/plain**，内网接口未被网关暴露 |
+| 资源占用 | agent 0.44% CPU / 61.8 MiB（限额 1 GiB）；backend 0.37% / 205 MiB |
+
+### 刻意没有做的事
+
+**没有触发任何一次 Agent 运行。** 迁移过来的渠道密钥可用（`.settings-key` 已同步），
+一旦创建 Agent 会话并发送消息，Worker 就会用真实渠道调用真实模型、产生真实费用。
+本轮只验证到「派活/领活链路打通」，运行态留给有授权的环境。
+
+同样没有验证：多 Worker 并发、记忆文档写入、子代理、联网搜索工具。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

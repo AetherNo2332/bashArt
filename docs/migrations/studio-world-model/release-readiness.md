@@ -43,6 +43,7 @@
 | 生产形态对照 | zaojing 原站克隆 `192.168.90.200:6070` 只读探测 | 通过：未知路径/缺失资源均 404 `text/plain`、整站 noindex、401 信封逐字节一致 |
 | 目标服务实跑 | 空库 SQLite 启动 `cmd/server` | 通过：自动建库到 129、挂载 697 条 `/api` 路由、`/api/health` 双账本字段齐全 |
 | VM3 端到端部署 | 本地源码 → 内网 VM 世界模型栈（6071）→ 迁移真实生产库 | 通过：镜像两枚自建、导入 plan/import/verify 全 passed、浏览器 7 条路由 0 error、画布写路径落库 |
+| Agent Worker | VM3 自建 agent 镜像 + 后端内网令牌 | 通过：Worker 注册为「就绪 · 0/4 会话」、`/internal-agent/claim` 200 循环领活、网关不外泄内网接口 |
 | 更新日志 | `node scripts/changelog.mjs --check` | 通过 |
 | 权威门禁 | `bun scripts/verify-before-push.mjs --only backend --mode full` | **10 项检查，3 通过 / 7 失败**，401.3s（逐项归因见 §3） |
 | 真实副本迁移 | `migrate-studio inspect / plan / import / verify` | 全 passed：172 表、114,594 行；169 张搬迁表逐行比对 **0 差异**；`id_sequences` 对齐 |
