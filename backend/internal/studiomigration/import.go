@@ -36,6 +36,16 @@ var targetSeededTables = map[string]string{
 	"skill_curation_settings": "目标迁移预置了技能库单例设置",
 }
 
+// archiveOnImport 是「历史数据」表：导入后统一标记为已归档。
+//
+// cloud_agent_executions 在 fork 里是运行时表，所有调度/恢复/准入查询都带 engine = 'pi'，
+// 导入行的 engine 为 NULL 所以不会被重新领取——这一点是安全的。但 Agent 会话列表查询
+// 不带 engine 过滤，如果不归档，Studio 时代的 114 条运行会混进当前会话历史。
+// 归档后它们仍然可查（审计用途），但不会被当成当前工作。
+var archiveOnImport = map[string]string{
+	"cloud_agent_executions": "archived_at",
+}
+
 // counterTables 是自增序列表：同名行必须取「较大值」，不能因为目标已有种子行就丢弃源值。
 // 否则迁移后计数回退，新建记录会与既有 ID 冲突。
 var counterTables = map[string]struct {
@@ -107,6 +117,10 @@ func Import(source, target *gorm.DB, options ImportOptions) (Report, error) {
 			return report, copyErr
 		}
 		if err := reconcileCounters(source, target, item.Table); err != nil {
+			markRunFailed(target, importID, err)
+			return report, err
+		}
+		if err := archiveImportedRows(target, item.Table); err != nil {
 			markRunFailed(target, importID, err)
 			return report, err
 		}
@@ -293,6 +307,21 @@ func reconcileCounters(source, target *gorm.DB, table string) error {
 			UpdateColumn(policy.value, item.value).Error; err != nil {
 			return fmt.Errorf("reconcile %s counter %q: %w", table, item.key, err)
 		}
+	}
+	return nil
+}
+
+// archiveImportedRows 把历史运行时表里导入的行标记为已归档。
+// 只更新尚未归档的行，重复执行不会改动归档时间。
+func archiveImportedRows(target *gorm.DB, table string) error {
+	column, ok := archiveOnImport[table]
+	if !ok {
+		return nil
+	}
+	if err := target.Table(quoteIdentifier(target, table)).
+		Where(quoteIdentifier(target, column)+" IS NULL").
+		UpdateColumn(column, time.Now().UTC()).Error; err != nil {
+		return fmt.Errorf("archive imported rows of %s: %w", table, err)
 	}
 	return nil
 }

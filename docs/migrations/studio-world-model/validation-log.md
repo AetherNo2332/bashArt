@@ -792,6 +792,41 @@ v129 只在建库时重写「已存在」的画布；导入发生在建库之后
 - Studio 的 114 行 `cloud_agent_executions` 被导入到 fork 的 45 列运行时表里，**运行期是否安全未验证**（该表在 fork 有恢复/租约等 27 个额外列）。这是下一步要单独判断的设计问题。
 - 前端、P3 业务闭环、P4/P5 能力移植未开始。
 
+## P6 补充：Studio 运行记录导入 fork 运行时表的设计判定
+
+上一轮遗留的问题是：Studio 的 114 行 `cloud_agent_executions` 被导进 fork 的 45 列运行时表，**运行期是否安全**。本轮把它判清楚了，结论是「可以导入，但必须归档」。
+
+### 取证过程
+
+1. **列层面**：18 个 Studio 列全部在 fork 表里共享；fork 独有的 27 列**没有一个**是「NOT NULL 且无默认值」，所以插入本身不会失败（这也解释了 `plan` 为何判 `blockedTables=0`）。
+2. **运行时查询**：调度、准入、恢复、兼容清理**全部带 `engine = 'pi'`**（`agent_scheduler.go`、`agent_admission.go`、`agent_worker_recovery.go`、`agent_compat.go`、`cloud_agent.go`）。
+3. **关键属性**：`engine` 在 fork 表里可空且**无默认值**，导入行的 `engine` 为 NULL → 上述所有查询都不会选中它们，**不会被重新领取或恢复**。
+4. **但有一处漏洞**：`repository/cloud_agent_conversations.go` 的会话列表查询 `FROM cloud_agent_executions e WHERE e.user_id = ?` **不带 engine 过滤**。不处理的话，Studio 时代的 114 条运行会直接混进当前 Agent 会话历史。
+
+### 采用的方案：导入即归档
+
+新增 `archiveOnImport` 策略：`cloud_agent_executions` 导入后把所有 `archived_at IS NULL` 的行标记为归档。
+
+- 历史仍然可查（审计、对账）。
+- 不会被当成当前工作出现在会话历史里。
+- **不改写任何状态字段**——归档不是篡改历史，测试专门断言 `status` 保持 `completed` 原值。
+- 重复执行只更新尚未归档的行，归档时间不被覆盖。
+
+真实数据复核：目标 `cloud_agent_executions` 114 行、`archived_at` 114 个、`engine` 0 个非空；`cloud_agent_event_records` 4371 行完整保留；`import` 与 `verify` 均 passed。
+
+### 为什么不是更简单的做法
+
+- **不导入**：会丢掉 Studio 时代的运行审计线索，与「保留真实数据」的要求冲突。
+- **改写状态为 failed**：等于伪造历史结论，比不导入更糟。
+- **只在 UI 过滤**：把运行时安全问题推给前端，任何新的查询路径都会重新踩坑。归档是数据层的保证。
+
+| 检查 | 结果 |
+| --- | --- |
+| 归档用例 | `TestImportArchivesRuntimeRows`：3 行全部归档、`status` 未被改写 |
+| studiomigration 全量 | 35 个用例通过 |
+| 真实数据 import / verify | 均 passed，114594 行 |
+| 真实数据归档复核 | 114 行全归档、engine 全 NULL、4371 条事件保留 |
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

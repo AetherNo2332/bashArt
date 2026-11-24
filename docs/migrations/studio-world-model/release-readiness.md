@@ -56,6 +56,7 @@
 2. 真实副本上跑通四段工具并留存报告。
    - **已完成**：34.9 MiB 生产 dump 恢复到 PG 17 后，`inspect/plan/import/verify` 全 passed；169 张 carry 表逐表行数 0 处不一致，114594 行。
    - 已演练中断续跑（30000 行杀进程）与备份恢复。
+   - Import 会把 Studio 的 `cloud_agent_executions` **统一归档**（`archived_at`），因为 fork 的会话列表查询不带 engine 过滤；归档保证历史可查但不会被当成当前工作。
    - **仍缺**：真实服务进程（HTTP/Agent Worker/Redis）未验证。
 3. 前端页面与主题移植（P2/P5）。
 4. P3 的邀请、计价、会员、审核业务闭环。

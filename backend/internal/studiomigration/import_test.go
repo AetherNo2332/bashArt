@@ -474,3 +474,43 @@ func TestOrderByDependenciesKeepsAlphabeticalWithoutEdges(t *testing.T) {
 		t.Fatalf("order = %v, want alphabetical", []string{ordered[0].Table, ordered[1].Table})
 	}
 }
+
+// TestImportArchivesRuntimeRows 验证历史运行时表在导入后被归档：
+// 保留可查（审计），但不会被当成当前工作。
+func TestImportArchivesRuntimeRows(t *testing.T) {
+	source := importSourceFixture(t, "archive-source")
+	target := importTargetFixture(t, "archive-target")
+	for _, db := range []*gorm.DB{source, target} {
+		if err := db.Exec("CREATE TABLE cloud_agent_executions (id text primary key, user_id text, status text, archived_at datetime)").Error; err != nil {
+			t.Fatalf("create executions: %v", err)
+		}
+	}
+	for index := 0; index < 3; index++ {
+		if err := source.Exec("INSERT INTO cloud_agent_executions (id, user_id, status) VALUES (?, ?, ?)",
+			"run-"+string(rune('a'+index)), "u-1", "completed").Error; err != nil {
+			t.Fatalf("seed source execution: %v", err)
+		}
+	}
+
+	if _, err := Import(source, target, ImportOptions{ImportID: "run-archive", ExpectedTargetSchema: 117}); err != nil {
+		t.Fatalf("Import() error = %v", err)
+	}
+	var total, archived int64
+	if err := target.Table("cloud_agent_executions").Count(&total).Error; err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if err := target.Table("cloud_agent_executions").Where("archived_at IS NOT NULL").Count(&archived).Error; err != nil {
+		t.Fatalf("count archived: %v", err)
+	}
+	if total != 3 || archived != 3 {
+		t.Fatalf("rows = %d, archived = %d, want 3 and 3", total, archived)
+	}
+	// 状态本身不能被改写。
+	var status string
+	if err := target.Table("cloud_agent_executions").Select("status").Where("id = ?", "run-a").Scan(&status).Error; err != nil {
+		t.Fatalf("read status: %v", err)
+	}
+	if status != "completed" {
+		t.Fatalf("status = %q, want completed (archive must not rewrite history)", status)
+	}
+}

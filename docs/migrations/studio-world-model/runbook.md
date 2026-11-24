@@ -64,6 +64,8 @@ migrate-studio import \
 - 退出码 0 且 `status=passed` → 进入第 5 步。
 - 退出码 1 且报 `target already holds business data: target is owned by import <别的 id>` → 目标已被另一次导入占用，**不要换 id 重来**，先确认该目标的来历。
 - 中断（进程被杀、断连）→ 用**同一个** `--import-id` 重跑；每批与进度在同一事务提交，重跑靠 `ON CONFLICT DO NOTHING` 不产生重复行。
+- 导入会把 Studio 的运行记录（`cloud_agent_executions`）统一标记为归档：保留审计，但不出现在当前 Agent 会话历史里。
+  不要事后手工取消归档——fork 运行时表与 Studio 的列语义不同，取消归档会让这些行有可能被重新领取。
 - 报 `table(s) need a model before import` → 回到第 2 步，不要强行导入。
 
 ## 5. 核验
