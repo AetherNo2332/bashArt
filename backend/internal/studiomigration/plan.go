@@ -168,7 +168,9 @@ func requiredMissingColumns(source, target *gorm.DB, table string) ([]string, er
 			continue
 		}
 		// 有默认值的必填列可以由数据库补，不算阻塞。
-		if value, ok := column.DefaultValue(); ok && strings.TrimSpace(value) != "" {
+		// 只认 ok 标志：「默认值是空串」也是真默认值（如 NOT NULL DEFAULT ''），
+		// 不能因为值是空串就当成没有默认值。
+		if _, hasDefault := column.DefaultValue(); hasDefault {
 			continue
 		}
 		missing = append(missing, column.Name())

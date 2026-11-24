@@ -647,6 +647,74 @@ CLI 端到端：
 
 上游 12 项缺口（官方 v94–v105）**全部落地**，`CurrentSchemaVersion = 129`。P1 的数据模型与迁移工作到此完整；剩下面的是 P6 的真实 PostgreSQL 与真实副本演练，以及 P2/P3/P4/P5 的功能移植。
 
+## P6 实测：真实 PostgreSQL 路径（本轮突破）
+
+此前所有迁移只在 SQLite 上验证过，这是最大的未验证面。本轮起了一个隔离的 `postgres:17-alpine`（`127.0.0.1` 端口映射、独立库、用完即删），把整条链路跑通。
+
+### 1. 迁移链在真实 PG 上建库
+
+`migrate-schema up` 一次跑到 v129：212 张表、主账本 122 行（v1–v129，7 个保留号跳过）、yingce 账本 4 行。第二次执行是干净的 no-op，启动门禁 `{"current":129,"expected":129,"ready":true}`。
+
+**25 张关键表与真实 Studio 副本逐表比列数，0 处不一致**（含 `billing_orders` 69、`channel_model_price_tiers` 33、`logical_models` 23、`model_channels` 21、`api_call_logs` 43）。
+
+PG 专属形态也确认了：
+
+- `drama_casts` 的部分唯一索引在 PG 上确实是 `UNIQUE (project_id, source_cast_id) WHERE source_cast_id <> ''`。
+- `ark_private_asset_bindings` 的唯一索引是两列 unique。
+
+### 2. 跨驱动工具链
+
+SQLite 源 → 真实 PG 目标，`inspect` / `plan` / `import` / `verify` 全部 `passed`：7 张源表、5 张 carry、`needModelTables=0`、导入 17 行、verify 无计数错误。
+
+### 3. 中断续跑演练（真实杀进程）
+
+- 源库 30000 行、`--batch-size 200`，导入跑到 3 秒时**强制结束进程**。
+- 中断后状态：`studio_migration_runs` 为 `running`，目标表已有 1800 行。
+- 用**同一 `--import-id`** 重跑：`completed`，目标 30000 行，`count(*) = count(distinct id)`，无重复无丢失，`verify` 通过。
+
+结论：续跑机制成立——`claimTarget` 遇到同一 import-id 会放行，`copyTable` 的 `ON CONFLICT DO NOTHING` 保证重放幂等。
+
+### 4. 回滚单元演练（备份 → 恢复）
+
+`pg_dump -Fc` → 删库 → 建库 → `pg_restore`：恢复后版本 v129、账本 122 行、业务行数与原状一致；恢复后的库能通过启动门禁，`verify` 也通过。
+
+这证明「切换失败就恢复备份」这条回滚路径本身是可靠的，而且恢复出来的库不会卡在门禁外。
+
+### 本轮实测抓到的两个真缺陷
+
+**缺陷一：`drama_casts` 唯一索引少了 `project_id`。**
+PG 上实测发现索引是 `UNIQUE (source_cast_id)` 单列。上游契约是「**按作品**唯一」——同一来源角色导入到另一个作品必须允许。单列唯一会把这种正常导入挡掉，属于功能回归。
+
+根因是我上一轮加索引标签时，把复合标签写在了 `ProjectID` 上，但插入逻辑按「遇到 `ImagePrompt` 之后」才生效，而 `ProjectID` 在它之前，于是只改了 `SourceCastID` 一侧。
+
+修法：补上 `ProjectID` 的复合标签；同时把 v125 从「索引不存在才建」改成**校验索引形态、形态不对就删掉重建**（否则已迁移的库会一直留着错索引），并把这段逻辑抽成 `ensureIndexShape` 供 v125/v126 共用。测试补了「同来源角色导入另一个作品必须成功」与「索引必须两列 unique」。
+
+**缺陷二：必填列预检把「默认值是空串」当成「没有默认值」。**
+PG 上 `users.user_group` 是 `NOT NULL DEFAULT ''`，GORM 的 `DefaultValue()` 返回 `("", true)`——值恰好是空串。我原来的判断是 `ok && strings.TrimSpace(value) != ""`，于是空串默认值被判成无默认值，导入被误拒。
+
+修法：只认 `ok` 标志。默认值是空串也是真默认值，数据库能补，不该阻塞导入。
+
+这两个缺陷都只有在**真实 PG + 真实数据形状**下才会暴露，SQLite 单测全部通过——这正是 P6 必须单独做的理由。
+
+### 验证汇总
+
+| 检查 | 结果 |
+| --- | --- |
+| PG 建库与版本 | v129，212 表，幂等 |
+| 列级对齐 | 25 张关键表 0 处不一致 |
+| PG 索引形态 | `drama_casts` 复合部分唯一、`ark_private_asset_bindings` 两列 unique |
+| 跨驱动工具链 | inspect/plan/import/verify 全 passed |
+| 中断续跑 | 30000 行无重复，verify passed |
+| 备份恢复 | 恢复后通过门禁与 verify |
+| SQLite 全量测试 | `go test -count=1 ./internal/database` ok 34.4s；`studiomigration` ok |
+
+### 仍未验证的部分（如实保留）
+
+- **真实 Studio 副本本身没有在 PG 上跑过**：本轮用的是自建夹具，不是那份 34.9 MiB 的生产 dump。真实副本导入需要单独一轮（要先在 PG 里恢复 dump）。
+- **没有跑起真实服务进程**：`inspect/plan/import/verify` 是 CLI 直连，未经 HTTP 层与 Agent Worker。
+- **回滚只演练了数据库单元**，没有演练「切换后应用起不来再切回」的完整编排。
+- `canvas_unified_text_nodes` 在真实副本上的影响面仍未测量。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

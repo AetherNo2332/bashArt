@@ -504,7 +504,27 @@ func TestDramaCastStylesImportMigration(t *testing.T) {
 	}
 	if err := db.Exec("INSERT INTO drama_casts (id, project_id, name, source_project_id, source_cast_id) VALUES (?,?,?,?,?)",
 		"cast-3", "proj-1", "C", "src-proj", "src-cast").Error; err == nil {
-		t.Fatal("duplicate source cast was accepted")
+		t.Fatal("duplicate source cast was accepted in the same project")
+	}
+	// 同一来源角色导入到**另一个作品**必须允许：唯一性是「按作品」的。
+	if err := db.Exec("INSERT INTO drama_casts (id, project_id, name, source_project_id, source_cast_id) VALUES (?,?,?,?,?)",
+		"cast-4", "proj-2", "D", "src-proj", "src-cast").Error; err != nil {
+		t.Fatalf("same source cast rejected in a different project: %v", err)
+	}
+	// 索引必须是复合而非只按来源角色。
+	indexes, err := db.Migrator().GetIndexes(&model.DramaCast{})
+	if err != nil {
+		t.Fatalf("read indexes: %v", err)
+	}
+	for _, index := range indexes {
+		if index.Name() != "idx_drama_cast_source" {
+			continue
+		}
+		unique, known := index.Unique()
+		if !known || !unique || !sameColumnSet(index.Columns(), []string{"project_id", "source_cast_id"}) {
+			t.Fatalf("index shape = (%v, %v, %v), want unique (project_id, source_cast_id)",
+				known, unique, index.Columns())
+		}
 	}
 }
 

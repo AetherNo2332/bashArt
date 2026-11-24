@@ -111,46 +111,61 @@ func migrateDramaCastStylesImport(tx *gorm.DB) error {
 			return err
 		}
 	}
-	if !tx.Migrator().HasIndex(&model.DramaCast{}, "idx_drama_cast_source") {
-		return tx.Migrator().CreateIndex(&model.DramaCast{}, "idx_drama_cast_source")
-	}
-	return nil
+	// 唯一约束必须是「项目 + 来源角色」复合索引：只按来源角色唯一会把
+	// 「同一来源角色导入到另一个作品」也挡掉，属于功能回归。
+	return ensureIndexShape(tx, &model.DramaCast{}, "idx_drama_cast_source", []string{"project_id", "source_cast_id"})
 }
 
-// migrateArkPrivateAssetBindingIdentity 保证方舟可信素材绑定上的唯一索引是
-// 「两列 + unique」的正确形态。历史安装可能存在同名的非唯一或列数不对的索引，
-// 这种索引无法仲裁 ON CONFLICT；发现形态不对就删除后按当前定义重建。
-func migrateArkPrivateAssetBindingIdentity(tx *gorm.DB) error {
-	binding := &model.ArkPrivateAssetBinding{}
-	if !tx.Migrator().HasTable(binding) {
-		return tx.AutoMigrate(binding)
+// ensureIndexShape 保证索引存在且形态正确：唯一、列集合与期望一致（顺序不限）。
+// 形态不对时删除重建，因为错形态的索引无法承担它要仲裁的约束。
+func ensureIndexShape(tx *gorm.DB, entity any, indexName string, expected []string) error {
+	if !tx.Migrator().HasIndex(entity, indexName) {
+		return tx.AutoMigrate(entity)
 	}
-	const indexName = "idx_ark_private_asset_binding_resource_project"
-	if !tx.Migrator().HasIndex(binding, indexName) {
-		return tx.AutoMigrate(binding)
-	}
-	indexes, err := tx.Migrator().GetIndexes(binding)
+	indexes, err := tx.Migrator().GetIndexes(entity)
 	if err != nil {
-		return fmt.Errorf("读取方舟可信素材绑定索引：%w", err)
+		return fmt.Errorf("读取索引 %s：%w", indexName, err)
 	}
 	for _, existing := range indexes {
 		if existing.Name() != indexName {
 			continue
 		}
 		unique, known := existing.Unique()
-		columns := existing.Columns()
-		correct := known && unique && len(columns) == 2 &&
-			((columns[0] == "resource_id" && columns[1] == "project_name") ||
-				(columns[0] == "project_name" && columns[1] == "resource_id"))
-		if correct {
+		if known && unique && sameColumnSet(existing.Columns(), expected) {
 			return nil
 		}
-		if err := tx.Migrator().DropIndex(binding, indexName); err != nil {
-			return fmt.Errorf("删除形态不合规的绑定索引：%w", err)
+		if err := tx.Migrator().DropIndex(entity, indexName); err != nil {
+			return fmt.Errorf("删除形态不合规的索引 %s：%w", indexName, err)
 		}
-		return tx.AutoMigrate(binding)
+		return tx.AutoMigrate(entity)
 	}
-	return tx.AutoMigrate(binding)
+	return tx.AutoMigrate(entity)
+}
+
+func sameColumnSet(actual, expected []string) bool {
+	if len(actual) != len(expected) {
+		return false
+	}
+	remaining := make(map[string]int, len(expected))
+	for _, name := range expected {
+		remaining[name]++
+	}
+	for _, name := range actual {
+		if remaining[name] == 0 {
+			return false
+		}
+		remaining[name]--
+	}
+	return true
+}
+
+// migrateArkPrivateAssetBindingIdentity 保证方舟可信素材绑定上的唯一索引是
+// 「两列 + unique」的正确形态。历史安装可能存在同名的非唯一或列数不对的索引，
+// 这种索引无法仲裁 ON CONFLICT；发现形态不对就删除后按当前定义重建。
+func migrateArkPrivateAssetBindingIdentity(tx *gorm.DB) error {
+	// 同名但非唯一或列数不对的索引无法仲裁 ON CONFLICT；形态不对就删除重建。
+	return ensureIndexShape(tx, &model.ArkPrivateAssetBinding{},
+		"idx_ark_private_asset_binding_resource_project", []string{"resource_id", "project_name"})
 }
 
 // migrateWechatOAuth 给 OAuth 状态补发起方与回调资料三列。表不存在时跳过；
