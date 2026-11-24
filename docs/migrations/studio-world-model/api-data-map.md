@@ -184,6 +184,8 @@ migrate-studio inspect|plan|import|verify --source-config <path> --target-config
 
 来源识别只认指纹、不认版本号：Studio 的 v72–v75/v82/v110 与 world-model 的 v72/v86/v110 名字完全不同，因此「最大版本同为 110」不会被当成同一形态。`yingce_schema_migrations` 缺失时 Studio 来源直接判为不可转换（官方素材与角色数据无法归属）。
 
+配套文档：source-baseline.md（来源与基线）、unbook.md（执行与回退手册）、elease-readiness.md（就绪状态）、alidation-log.md（逐阶段验证）。
+
 报告字段按执行补充要求保留：`sourceKind`、`sourceSchema`、`targetSchema`、`phase`、`status`、`counts`、`referenceErrors`、`financialErrors`、`unsupportedItems`。inspect 与 plan 都产出完整外壳；verify 填充 `countErrors`（行数/主键身份）、`financialErrors`（金额合计）；`referenceErrors` 留给外键级引用检查，当前未实现、恒为空。
 
 ## 9. 页面与路由对照（P2/P4 的入口清单）
@@ -217,7 +219,6 @@ Studio 有、目标 `router.tsx` 没有的 13 条：
 2. **`/welcome` 不在 router 的既有实现**：目标用独立入口渲染欢迎页，避免未登录时加载工作区依赖。迁 Studio 首页时要么沿用这个入口，要么把它挪进 router；两种都要保证 `welcomeEnabled=false` 时回落到创作台，且不加载工作区 chunk。
 
 ## 10. 待核实（不推断）
-
 - 真实 Studio 库的实际账本（主 + yingce）逐项 (version, name, checksum)。
 - 二开 5 张表的最终表名与真实列（当前只有模型结构推断）。
 - 官方 78 个“规范有、目标规范没有”的操作里，哪些是真实实现缺口、哪些只是规范未同步。
