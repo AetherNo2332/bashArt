@@ -57,7 +57,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build set -eu; \
     ldflags="-s -w -X yingce/backend/internal/buildinfo.Version=${version} -X yingce/backend/internal/buildinfo.Commit=${BUILD_COMMIT} -X yingce/backend/internal/buildinfo.BuildTime=${BUILD_TIME}"; \
     CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/yingce-backend ./cmd/server; \
     CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/migrate-schema ./cmd/migrate-schema; \
-    CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/migrate-sqlite-postgres ./cmd/migrate-sqlite-postgres
+    CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/migrate-sqlite-postgres ./cmd/migrate-sqlite-postgres; \
+    CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="$ldflags" -o /out/migrate-studio ./cmd/migrate-studio
 
 # 云端 Agent 由独立的 agent 服务（agent/Dockerfile）运行，backend 镜像不再携带 Node 运行时。
 FROM alpine:3.22
@@ -76,6 +77,8 @@ RUN mkdir -p /data && chown -R app:app /data
 COPY --from=backend-build /out/yingce-backend /usr/local/bin/yingce-backend
 COPY --from=backend-build /out/migrate-schema /usr/local/bin/migrate-schema
 COPY --from=backend-build /out/migrate-sqlite-postgres /usr/local/bin/migrate-sqlite-postgres
+# 运维镜像同时带迁移工具：切库演练要在同一网络里对源库只读、向目标库写入。
+COPY --from=backend-build /out/migrate-studio /usr/local/bin/migrate-studio
 COPY --from=payment-package-smoke /app/plugin-packages /app/plugin-packages
 RUN chmod -R a+rX /app/plugin-packages
 

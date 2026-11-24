@@ -1808,6 +1808,63 @@ official_assets, official_asset_imports, official_asset_recommendations
 - 资源文件本体未随库迁移（工具只搬数据库），画布内媒体的可读性仍属人工补验项。
 - Agent Worker 未接入，`/internal-agent` 未挂载。
 
+## P7 VM3 部署演练（本地源码 → 内网克隆站 → 浏览器功能验收）
+
+用户要求「把本地源码更新到 VM3 后对网站做完整功能测试」。本轮在同一台 VM 上并排起了一套
+**世界模型栈**（端口 6071），不碰原来的 Studio 克隆（6070），用克隆的真实生产库做数据源。
+
+### 部署链路（实测）
+
+| 步骤 | 结果 |
+| --- | --- |
+| 源码传输 | `git archive` 只打包跟踪文件（545 MB）→ 压缩 328 MB → 两跳 scp 到 VM3 |
+| 镜像构建 | VM3 上构建 `wmp-web`(368 MB) / `wmp-backend`(589 MB)；镜像内含 `yingce-backend`、`migrate-schema`、`migrate-sqlite-postgres`、`migrate-studio` 四个二进制 |
+| 目标库 | 独立 PG 实例，`migrate-schema up` → 129/129 |
+| 数据导入 | 容器内 `migrate-studio plan → import → verify` 全部 passed（源 = 克隆站 PG，目标 = 新 PG） |
+| 密钥同步 | 复制克隆的 `.settings-key`，加密配置可解密 |
+| 服务 | `backend` healthy，`web` 在 6071 提供页面 |
+
+访问路径：Windows → `.200` → `192.168.122.170:6071`，用 SSH 本地转发 `127.0.0.1:16071` 做浏览器验收。
+
+### 浏览器功能验收（真实数据）
+
+| 项 | 结果 |
+| --- | --- |
+| 游客首页 | 渲染正常，灵感大厅读到 **1,540 条**真实记录（图片 753 / 视频 778 / 文本 9），分页 52 页 |
+| 登录/注册弹窗 | 正常；未注册账号走「确认密码 + 邮箱验证码」注册分支（验证码会走真实 SMTP，**未触发**） |
+| CORS 闸门 | 用不在白名单的 Origin 请求 `/api/auth/login` → **403 不允许的跨域来源**（策略生效） |
+| 登录 | 200，会话返回完整 feature flags 与运行限额；`role=admin` |
+| 页面走查 | `/`、`/projects`、`/tasks`、`/assets`、`/skills`、`/plugins`、`/admin` 全部渲染，无错误边界，控制台 0 error |
+| 画布写路径 | `/canvas` → 新建画布 → 添加文本节点 → 状态显示「已同步」，服务端 `nodes=1`、`revision=3`；**刷新后节点仍在**；库内 `canvas_projects` 由 39 变 40 |
+| 后台 | 运营总览读到真实指标：生成任务 **1,151**、用户总余额 **11,099,571**、已结算 **758** 笔订单、异常 **357** 次，趋势图有 10-27→11-24 的真实分布 |
+| 移植后的二开接口 | `/api/membership` 200；`/api/admin/invitations` 200 带真实邀请码行；`/api/admin/moderation/settings` 200（真实举报邮箱）；`/api/admin/moderation/cases`、`/api/abuse/my` 200；`/api/referral/invitees` 403（未开放，符合预期） |
+| 网关 | `/robots.txt` 200 `text/plain` + `Disallow: /`；未知路由、`/package.json`、`/.env`、`/Dockerfile` 全部 **404 text/plain**；`X-Robots-Tag` 全站存在；`Server: nginx`（无版本号） |
+
+### 部署中暴露并修掉的三个问题
+
+1. **`/docs` 反代被我自己的 nginx 重写弄丢了（真实回归）**
+   基线 `nginx.conf` 有 `resolver` + `set $canvas_docs_upstream http://docs:3001` 与
+   `location = /docs` / `location ^~ /docs/`。我重写时漏了这两段，部署环境里侧栏「文档」入口返回 404。
+   已恢复（变量上游保证文档容器缺失时工作台仍能启动）。修复后用真实 `nginx:1.27-alpine` 验证：
+   `/docs`、`/docs/` → 502（代理已发生，上游缺失），其余 404 语义不变。
+
+2. **Windows 打包把 shell 脚本变成 CRLF，镜像启动即崩**
+   `git archive` 在 `core.autocrlf=true` 的 Windows 工作区导出时按工作树转换，`docker/canvas-web-entrypoint.sh`
+   变成 CRLF，容器报 `exec /usr/local/bin/canvas-web-entrypoint: no such file or directory`（`#!/bin/sh\r`）。
+   **仓库里的 blob 本身是 LF**，问题出在导出路径。已给 `.gitattributes` 加
+   `docker/*.sh` 与 `scripts/*.sh` 的 `text eol=lf`，让任何平台的导出都稳定为 LF。
+
+3. **运维镜像缺 `migrate-studio`**
+   backend 镜像原先只带 `migrate-schema` / `migrate-sqlite-postgres`，切库演练必须在同一网络里跑
+   `migrate-studio`。已在 `backend/Dockerfile` 里补上编译与 COPY。
+
+### 明确未验证的部分
+
+- 邮箱验证码注册、支付下单、短信、微信登录：都会触达真实外部通道，**本轮一次都没有触发**。
+- Agent Worker 未部署（无 `/internal-agent`，Agent 运行会停在 queued）。
+- 文档站容器未部署，`/docs` 只验证到「代理已发生」。
+- 只在 SQLite 与 PostgreSQL 各验证了 schema 129；未做真实阈值/并发压力测试。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
