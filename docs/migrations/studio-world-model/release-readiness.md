@@ -128,4 +128,17 @@ could not load export data: internal error in importing "unicode/utf8"
 - `backend:gofmt` 失败（`gofmt -l .` 列出 2140 个文件，全部是 CRLF）。按 LF 归一化后，本分支改动的 93 个 Go 文件全部干净。
 - 前端 13 个「源码断言」用例失败（断言里写死 `\n`，文件里是 `\r\n`）。
 
-这两项在 LF 检出的 CI 上不会出现，但在本机无法证明它们会通过。
+这两项已用 LF 检出验证（见 §8），不是推测。
+
+## 8. LF 会话验证：把两类失败彻底分开
+
+用 `git -c core.autocrlf=false worktree add --detach` 建了全 LF 的同 HEAD 临时工作区重跑：
+
+| 检查 | CRLF 工作区 | LF 工作区 | 归因 |
+| --- | --- | --- | --- |
+| `gofmt -l .` | 2140 | **0** | 纯换行伪影 |
+| 前端全量测试 | 3539 pass / 13 fail | **3549 pass / 3 fail** | 10 换行 + 3 继承 |
+| 架构基线门禁 | 22 处，退出 1 | 22 处，退出 1 | 继承代码 |
+| `TestSettingsEncryptionKey*` | 失败 | 失败 | Windows 权限语义 |
+
+剩下 3 个前端失败是继承的文案漂移：world-model 分支把「预演台」改成「世界引擎」，测试仍断言旧文案；`git diff` 证明这两个文件本分支未改动。修它属于 world-model 分支自己的事务。

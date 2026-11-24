@@ -1437,6 +1437,45 @@ official_assets, official_asset_imports, official_asset_recommendations
 按仓库约定，`VERSION` 里的 commit 取 bump 之前的 HEAD：本轮设为 `v1.8.3(17a773c)`。
 `node scripts/changelog.mjs --check` 通过。
 
+## P7 续：用 LF 会话分辨「环境伪影」与「真实失败」
+
+### 方法
+
+`git -c core.autocrlf=false worktree add --detach .local/worktrees/lf-verify HEAD` 建了一个
+全 LF 检出的临时工作区（同一个 HEAD、同一份代码），把 `web/node_modules` 用 junction 挂进去，
+然后在那里重跑同样的检查。这样能把「换行导致的失败」和「代码/环境的失败」彻底分开。
+
+### 结果矩阵
+
+| 检查 | CRLF 工作区 | LF 工作区 | 归因 |
+| --- | --- | --- | --- |
+| `gofmt -l .` | 2140 个文件 | **0 个** | 换行伪影 |
+| 前端全量测试 | 3539 pass / 13 fail | **3549 pass / 3 fail** | 10 项换行伪影 + 3 项继承 |
+| 架构基线门禁 | 22 处，退出 1 | 22 处，退出 1 | 继承代码，与换行无关 |
+| `TestSettingsEncryptionKey*` | 失败 | 失败 | Windows 文件权限语义 |
+
+三个结论因此从「推测」变成「已验证」：
+
+1. **gofmt 门禁失败 100% 是换行**：LF 检出下 0 发现，而不是我改的文件有问题。
+2. **13 个前端失败里有 10 个是换行**：断言里写死 `\n`、文件里是 `\r\n`；LF 检出后自然通过。
+3. **剩下 3 个不是换行，也不是本次移植**：world-model 分支把错误文案从「预演台」改成了「世界引擎」，
+   但测试仍断言旧文案：
+
+   ```
+   Expected substring: "缺少预演台引导的用户 scope"
+   Received message:  "缺少世界引擎引导的用户 scope"
+   ```
+
+   在 `0fa00589e`（本分支起点）上核对：源码已是「世界引擎」，测试仍是「预演台」，
+   而 `git diff --name-only <base> HEAD` 对这两个文件为空——**这是继承的测试/代码漂移**，
+   修它属于 world-model 分支自己的事务，移植方不应顺手改它的文案或断言。
+
+### 顺带确认的两件事
+
+- 架构基线门禁在 LF 检出下**同样失败**，所以上一轮记录的「继承的 22 处」结论成立，不掺换行因素。
+- `TestSettingsEncryptionKey*` 在 LF 下同样失败（`key permissions = 666`），确认是 Windows
+  文件权限语义，不是换行。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
