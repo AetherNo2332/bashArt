@@ -34,6 +34,8 @@ export type CloudAgentConversation = {
     messages: CloudAgentConversationMessage[];
     run: AgentRun | null;
     contextUsage?: AgentContextUsage;
+    /** Latest event covered by the server history projection for this run. */
+    contextUsageSnapshotSeq?: number;
     model?: string;
     permissionMode: AgentPermissionMode;
     storyboardDisabled?: boolean;

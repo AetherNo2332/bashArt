@@ -279,6 +279,80 @@ type SendOutcome = Awaited<ReturnType<typeof sendExternal>>;
 
 const externalPrompt = { canvasId: "canvas", userScope: "sync-user", prompt: "为目标分镜表提出拆镜方案，先询问确认", focusNodeIds: ["storyboard-target"] };
 
+test("same-run history restores context usage and preserves newer live readings", async () => {
+    const current = conversation("desktop", "local");
+    current.run = { ...current.run!, status: "running" };
+    const pressure = (seq: number, tokens: number): AgentEvent => ({
+        eventId: `desktop:${seq}`,
+        runId: "desktop",
+        seq,
+        type: "context_pressure",
+        payload: { estimatedInputTokens: tokens, inputBudgetTokens: 100_000, modelLimitConfigured: true },
+        createdAt: current.updatedAt,
+    });
+    const snapshot = history.projectCloudAgentConversation("shared", [{ ...current.run, latestSeq: 5, events: [pressure(5, 27_321)] }]);
+    let available = false;
+    const mounted = await mount([current], null, async () => (available ? [snapshot] : []));
+    try {
+        expect(composer.submitAccessory.props.view.inputTokens).toBeUndefined();
+        available = true;
+        await focus();
+        expect(composer.submitAccessory.props.view.inputTokens).toBe(27_321);
+        await act(async () => {
+            subscriptions.at(-1)!.receive(pressure(5, 9_999));
+            subscriptions.at(-1)!.receive(pressure(6, 33_000));
+            await settle();
+        });
+        expect(composer.submitAccessory.props.view.inputTokens).toBe(33_000);
+        await focus();
+        expect(composer.submitAccessory.props.view.inputTokens).toBe(33_000);
+    } finally {
+        await mounted.close();
+    }
+});
+
+test("a continuation with inherited model settings shows the previous reading until its first reading arrives", async () => {
+    const parent = { ...conversation("desktop").run!, model: "text", channelId: "test", channelModelKey: "text" };
+    const reading = (runId: string, tokens: number): AgentEvent => ({
+        eventId: `${runId}:1`,
+        runId,
+        seq: 1,
+        type: "context_pressure",
+        payload: { estimatedInputTokens: tokens, inputBudgetTokens: 100_000, modelLimitConfigured: true },
+        createdAt: parent.updatedAt,
+    });
+    const cached = history.projectCloudAgentConversation("shared", [{ ...parent, events: [reading(parent.id, 27_321)] }]);
+    const child: AgentRun = { ...parent, id: "child", parentId: parent.id, status: "queued" };
+    const mounted = await mount([cached], null, async () => []);
+    try {
+        expect(composer.submitAccessory.props.view.inputTokens).toBe(27_321);
+        sendMessageOverride = () => child;
+        await act(async () => {
+            expect(
+                await requestAgentPrefill({
+                    canvasId: "canvas",
+                    userScope: "sync-user",
+                    text: "沿用前文",
+                    autoSubmit: true,
+                    currentConversation: { prepare: async () => {} },
+                }),
+            ).toBe("sent");
+            await settle();
+        });
+        expect(conversationRequests[0]).toMatchObject({ inheritRunConfiguration: true, expectedRunId: parent.id });
+        expect(conversationRequests[0].request).not.toHaveProperty("model");
+        expect(subscriptions.at(-1)?.id).toBe(child.id);
+        expect(composer.submitAccessory.props.view.inputTokens).toBe(27_321);
+        await act(async () => {
+            subscriptions.at(-1)!.receive(reading(child.id, 33_000));
+            await settle();
+        });
+        expect(composer.submitAccessory.props.view.inputTokens).toBe(33_000);
+    } finally {
+        await mounted.close();
+    }
+});
+
 test("canvas composer sends a manually selected skill on the first request", async () => {
     const mounted = await mount([], null, async () => []);
     try {

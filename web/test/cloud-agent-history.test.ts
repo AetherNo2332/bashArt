@@ -343,6 +343,31 @@ describe("Agent cloud conversation history", () => {
         ).rejects.toMatchObject({ name: "AbortError" });
     });
 
+    test("a queued continuation inherits its parent's reading until a fresh reading or route transition", () => {
+        const model = { model: "text", channelId: "test", channelModelKey: "text" };
+        const parent = run("parent", { ...model, events: [event("parent", 1, "context_pressure", { estimatedInputTokens: 27_321 })] });
+        const child = run("child", { ...model, parentId: parent.id, status: "queued" });
+        const restore = (next: AgentRun) => projectCloudAgentConversation(conversationId, [parent, next]).contextUsage;
+
+        expect(restore(child)).toMatchObject({ runId: child.id, reading: { estimatedInputTokens: 27_321 } });
+        expect(restore({ ...child, channelId: "other" })?.reading).toBeNull();
+        expect(restore({ ...child, events: [event(child.id, 1, "context_transition", { kind: "route_changed" })] })?.reading).toBeNull();
+        expect(restore({ ...child, events: [event(child.id, 1, "context_pressure", { estimatedInputTokens: 33_000 })] })?.reading).toEqual({ estimatedInputTokens: 33_000 });
+    });
+
+    test("a matching directory entry restores a legacy cache that skipped context events", async () => {
+        const events = [event("first", 1, "context_pressure", { estimatedInputTokens: 27_321 })];
+        const cached: CloudAgentConversation = {
+            ...projectCloudAgentConversation(conversationId, [run("first")]),
+            lastEventSeq: 1,
+            contextUsage: { runId: "first", reading: null, readingSeq: 0, readingStale: false, compactionPending: null, lastCompaction: null },
+        };
+        delete cached.contextUsageSnapshotSeq;
+        const api = client({ getRun: async () => ({ run: run("first", { eventCount: 1, events }) }) });
+        const [restored] = await refreshCloudAgentConversations({ canvasId: "canvas-1", existing: [cached], client: api });
+        expect(restored.contextUsage?.reading).toEqual(events[0].payload);
+    });
+
     test("directory pagination reads every conversation with public limits and reuses unchanged cache", async () => {
         const cached = projectCloudAgentConversation(conversationId, [run("first")]);
         const seen: Array<string | undefined> = [];

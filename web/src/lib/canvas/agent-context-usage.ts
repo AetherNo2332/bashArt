@@ -59,12 +59,19 @@ export function continueAgentContextUsage(current: AgentContextUsage, runId: str
 }
 
 type AgentContextSelection = { model?: string; channelId?: string; channelModelKey?: string; logicalModelId?: string };
+type AgentContextRun = AgentContextSelection & { id: string; parentId?: string };
 
 /** A continuation may reuse a reading only for the same known model selector. */
 export function sameAgentContextSelection(previous: AgentContextSelection | null, next: AgentContextSelection): boolean {
     if (!previous || !(previous.model || previous.channelId || previous.logicalModelId)) return false;
-    return (["model", "channelId", "channelModelKey", "logicalModelId"] as const)
-        .every((key) => (previous[key] || "") === (next[key] || ""));
+    return (["model", "channelId", "channelModelKey", "logicalModelId"] as const).every((key) => (previous[key] || "") === (next[key] || ""));
+}
+
+export function startAgentContextUsage(next: AgentContextRun, parent?: { run: AgentContextRun; usage: AgentContextUsage }): AgentContextUsage {
+    if (parent && next.parentId === parent.run.id && parent.usage.runId === parent.run.id && sameAgentContextSelection(parent.run, next)) {
+        return continueAgentContextUsage(parent.usage, next.id);
+    }
+    return emptyAgentContextUsage(next.id);
 }
 
 /** Reduces durable Agent events without mixing readings from different runs. */
@@ -86,7 +93,7 @@ export function reduceAgentContextUsage(current: AgentContextUsage, event: Agent
     if (event.type === "run_status") {
         const terminal = ["completed", "failed", "cancelled", "rejected"].includes(String(payload.status || ""));
         const compaction = terminal ? null : Object.hasOwn(payload, "contextCompaction") ? payload.contextCompaction : scoped.compactionPending;
-        return { ...scoped, compactionPending: compaction && typeof compaction === "object" ? compaction as Record<string, unknown> : null };
+        return { ...scoped, compactionPending: compaction && typeof compaction === "object" ? (compaction as Record<string, unknown>) : null };
     }
     return scoped;
 }
@@ -109,8 +116,7 @@ export function contextInputTokens(reading: Record<string, unknown> | null): num
     if (!reading) return undefined;
     if (reading.tokenSource === "provider") {
         const usage = reading.providerUsage;
-        return finiteContextNumber(usage && typeof usage === "object" ? (usage as Record<string, unknown>).inputTokens : undefined)
-            ?? finiteContextNumber(reading.normalizedInputTokens) ?? finiteContextNumber(reading.pressureTokens);
+        return finiteContextNumber(usage && typeof usage === "object" ? (usage as Record<string, unknown>).inputTokens : undefined) ?? finiteContextNumber(reading.normalizedInputTokens) ?? finiteContextNumber(reading.pressureTokens);
     }
     return finiteContextNumber(reading.estimatedInputTokens);
 }

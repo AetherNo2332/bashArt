@@ -12,7 +12,7 @@ import { appendAgentPromptPrefill } from "@/lib/canvas/agent-prompt-prefill";
 import { selectImageInspectionModel } from "@/lib/canvas/image-to-previs-agent";
 import { refreshCloudAgentConversations, mergeCloudAgentConversations } from "@/services/cloud-agent-history";
 import { agentPlanVisible, latestAgentPlanItems, latestAgentPlanTerminal, pendingAgentQuestion } from "@/lib/canvas/cloud-agent-plan";
-import { continueAgentContextUsage, emptyAgentContextUsage, presentAgentContextUsage, reduceAgentContextUsage, sameAgentContextSelection, type AgentContextPhase, type AgentContextUsage, type AgentContextUsageView } from "@/lib/canvas/agent-context-usage";
+import { emptyAgentContextUsage, presentAgentContextUsage, reduceAgentContextUsage, startAgentContextUsage, type AgentContextPhase, type AgentContextUsage, type AgentContextUsageView } from "@/lib/canvas/agent-context-usage";
 import { nanoid } from "nanoid";
 
 import { ModelPicker } from "@/components/model-picker";
@@ -433,8 +433,8 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
         onPromptChange: setPrompt,
         onWarning: (text) => void appMessage.warning(text),
     });
-    const historyStateRef = useRef({ activeConversationId, messages, run, prompt, busy });
-    historyStateRef.current = { activeConversationId, messages, run, prompt, busy };
+    const historyStateRef = useRef({ activeConversationId, messages, run, prompt, busy, contextUsage });
+    historyStateRef.current = { activeConversationId, messages, run, prompt, busy, contextUsage };
     const running = Boolean(run?.cleanupPending) || run?.status === "running" || run?.status === "queued" || run?.status === "waiting_approval";
     const selectedModel = useMemo(() => {
         const textModels = selectableModelsByCapability(config, "text");
@@ -698,6 +698,7 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
                 id: activeConversationId,
                 serverConversationId: run?.conversationId || existing?.serverConversationId,
                 lastEventSeq: run?.id === lastSeqRunIdRef.current ? lastSeqRef.current : existing?.lastEventSeq,
+                contextUsageSnapshotSeq: run?.id === existing?.run?.id ? existing?.contextUsageSnapshotSeq : undefined,
                 draft: prompt,
                 title: cloudAgentConversationTitle(messages),
                 messages,
@@ -742,7 +743,19 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
                 // 同步已恢复：撤下当前对话里的同步失败提示，否则合并会把它当作本地消息保留下来。
                 const liveMessages = state.messages.some((message) => message.id === CLOUD_AGENT_SYNC_ERROR_MESSAGE_ID) ? state.messages.filter((message) => message.id !== CLOUD_AGENT_SYNC_ERROR_MESSAGE_ID) : state.messages;
                 if (liveMessages !== state.messages) setMessages(liveMessages);
-                const local = conversationsRef.current.map((conversation) => (conversation.id === state.activeConversationId ? { ...conversation, messages: liveMessages, run: state.run, draft: state.prompt } : conversation));
+                const local = conversationsRef.current.map((conversation) =>
+                    conversation.id === state.activeConversationId
+                        ? {
+                              ...conversation,
+                              messages: liveMessages,
+                              run: state.run,
+                              draft: state.prompt,
+                              lastEventSeq: state.run?.id === lastSeqRunIdRef.current ? lastSeqRef.current : conversation.lastEventSeq,
+                              contextUsage: state.contextUsage,
+                              contextUsageSnapshotSeq: state.run?.id === conversation.run?.id ? conversation.contextUsageSnapshotSeq : undefined,
+                          }
+                        : conversation,
+                );
                 const merged = mergeCloudAgentConversations(local, remote);
                 // An unknown POST keeps both its request identity and local view
                 // until the original key is explicitly reconciled.
@@ -769,7 +782,11 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
                         setSelectedSkillIds(selected.skillIds || []);
                     }
                     const changedRun = state.run?.id !== selected.run?.id;
-                    if (changedRun) setContextUsage(selected.contextUsage || emptyAgentContextUsage(selected.run?.id || ""));
+                    // 历史同步会推进 SSE 游标，游标覆盖的上下文读数也要随快照一起应用。
+                    if (changedRun || (selected.contextUsageSnapshotSeq ?? -1) >= lastSeqRef.current) {
+                        const usage = selected.contextUsage || emptyAgentContextUsage(selected.run?.id || "");
+                        setContextUsage((current) => (sameJsonData(current, usage) ? current : usage));
+                    }
                     lastSeqRunIdRef.current = selected.run?.id || "";
                     lastSeqRef.current = Math.max(changedRun ? 0 : lastSeqRef.current, selected.lastEventSeq || 0);
                     setRun((current) => (sameJsonData(current, selected.run) ? current : selected.run));
@@ -1039,9 +1056,10 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
             }
             if (currentScope.current === scope) {
                 if (nextRun) {
-                    currentRunIdRef.current = nextRun.id;
-                    setContextUsage((current) => (submission.parentRunId && sameAgentContextSelection(run, request) ? continueAgentContextUsage(current, nextRun!.id) : emptyAgentContextUsage(nextRun!.id)));
-                    setRun(nextRun);
+                    const acceptedRun = nextRun;
+                    currentRunIdRef.current = acceptedRun.id;
+                    setContextUsage((current) => startAgentContextUsage(acceptedRun, run ? { run, usage: current } : undefined));
+                    setRun(acceptedRun);
                 }
                 await messageQueue.refresh();
             }

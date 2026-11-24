@@ -1,4 +1,5 @@
 import { applyAgentEvent } from "@/lib/canvas/cloud-agent-events";
+import { reduceAgentContextUsage, startAgentContextUsage, type AgentContextUsage } from "@/lib/canvas/agent-context-usage";
 import type { CloudAgentChatMessage } from "@/components/canvas/canvas-cloud-agent-chat-ui";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { getAgentRun, listAgentConversations, listAgentConversationRuns, type AgentEvent, type AgentRun, type AgentConversationSummary } from "@/services/api/agent";
@@ -50,13 +51,16 @@ export function projectCloudAgentConversation(conversationId: string, sourceRuns
     assertConversation(conversationId, sourceRuns);
     const runs = orderRuns(sourceRuns);
     let messages: CloudAgentChatMessage[] = [];
+    const contextByRun = new Map<string, { run: AgentRun; usage: AgentContextUsage }>();
     for (const source of runs) {
+        let contextUsage = startAgentContextUsage(source, source.parentId ? contextByRun.get(source.parentId) : undefined);
         let run: AgentRun | null = source;
         if (source.userPrompt) messages.push({ id: `user-${source.id}`, role: "user", text: source.userPrompt });
         const seen = new Set<number>();
         for (const event of [...(source.events || [])].sort((a, b) => a.seq - b.seq)) {
             if (event.runId !== source.id || !Number.isSafeInteger(event.seq) || event.seq <= 0 || seen.has(event.seq)) continue;
             seen.add(event.seq);
+            contextUsage = reduceAgentContextUsage(contextUsage, event);
             applyAgentEvent(
                 event,
                 (update) => {
@@ -77,14 +81,17 @@ export function projectCloudAgentConversation(conversationId: string, sourceRuns
                 () => {},
                 () => {},
             );
+        const statusEvent: AgentEvent = { eventId: `${source.id}:history-status`, runId: source.id, seq: 0, type: "run_status", payload: { ...source }, createdAt: source.updatedAt };
+        contextUsage = reduceAgentContextUsage(contextUsage, statusEvent);
         applyAgentEvent(
-            { eventId: `${source.id}:history-status`, runId: source.id, seq: 0, type: "run_status", payload: { ...source }, createdAt: source.updatedAt },
+            statusEvent,
             (update) => {
                 messages = typeof update === "function" ? update(messages) : update;
             },
             () => {},
             () => {},
         );
+        contextByRun.set(source.id, { run: source, usage: contextUsage });
         if (terminal.has(source.status)) messages = messages.map((message) => ({ ...message, streaming: false }));
     }
     const run = runs.at(-1) || null;
@@ -99,6 +106,7 @@ export function projectCloudAgentConversation(conversationId: string, sourceRuns
         run,
         model: run?.model,
         permissionMode: run?.permissionMode || "request_approval",
+        ...(run ? { contextUsage: contextByRun.get(run.id)?.usage, contextUsageSnapshotSeq: lastEventSeq } : {}),
         skillIds: run?.skills?.map((skill) => skill.id),
         createdAt: runs[0]?.createdAt || "",
         updatedAt: run?.updatedAt || "",
@@ -190,14 +198,21 @@ export function mergeCloudAgentConversation(local: CloudAgentConversation, remot
     const newerLocalRun =
         ancestorSnapshot ||
         (local.run && remote.run?.id === local.run.id && ((local.run.revision || 0) > (remote.run.revision || 0) || (local.lastEventSeq || 0) > (remote.lastEventSeq || 0) || (terminal.has(local.run.status) && !terminal.has(remote.run.status))));
+    const keepLocalUsage = newerLocalRun && (ancestorSnapshot || (remote.contextUsageSnapshotSeq ?? -1) < (local.lastEventSeq || 0));
     return {
         ...local,
         ...remote,
         id: local.id,
         messages,
         ...(newerLocalRun
-            ? { run: local.run, runs: orderRuns([...(remote.runs || []), ...(local.runs || []), local.run!]), messages: local.messages, lastEventSeq: ancestorSnapshot ? local.lastEventSeq : Math.max(local.lastEventSeq || 0, remote.lastEventSeq || 0) }
+            ? {
+                  run: local.run,
+                  runs: orderRuns([...(remote.runs || []), ...(local.runs || []), local.run!]),
+                  messages: local.messages,
+                  lastEventSeq: ancestorSnapshot ? local.lastEventSeq : Math.max(local.lastEventSeq || 0, remote.lastEventSeq || 0),
+              }
             : {}),
+        ...(keepLocalUsage ? { contextUsage: local.contextUsage, contextUsageSnapshotSeq: local.contextUsageSnapshotSeq } : {}),
         historyState: remote.historyState,
         draft: local.draft,
         permissionMode: local.permissionMode,
@@ -233,7 +248,14 @@ export function mergeCloudAgentConversations(local: CloudAgentConversation[], re
 
 function unchanged(summary: AgentConversationSummary, cached: CloudAgentConversation | undefined) {
     const run = cached?.run;
-    return cached?.historyState?.status !== "unavailable" && run?.id === summary.latestRunId && (run.revision || 0) === summary.revision && run.status === summary.status && Boolean(run.cleanupPending) === Boolean(summary.cleanupPending);
+    return (
+        cached?.historyState?.status !== "unavailable" &&
+        cached?.contextUsageSnapshotSeq !== undefined &&
+        run?.id === summary.latestRunId &&
+        (run.revision || 0) === summary.revision &&
+        run.status === summary.status &&
+        Boolean(run.cleanupPending) === Boolean(summary.cleanupPending)
+    );
 }
 
 export async function refreshCloudAgentConversations(options: HistoryOptions & { existing?: CloudAgentConversation[]; observedConversationIds?: string[] } = {}): Promise<CloudAgentConversation[]> {

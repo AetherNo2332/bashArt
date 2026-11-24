@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"strings"
 
 	"yingce/backend/internal/model"
@@ -106,24 +107,22 @@ func applyAgentOutputLimit(body map[string]interface{}, limit int, protocol stri
 	applyTextOutputLimit(body, limit, field)
 }
 
-// isAgentParallelToolCallsCompatibilityError 识别上游不认识 parallel_tool_calls 的报错。
-func isAgentParallelToolCallsCompatibilityError(err error) bool {
-	if err == nil {
-		return false
+// 二春的 Chat Completions 拒绝这两个可选字段，并限制单次输出上限。
+func normalizeErchunAgentParameters(body map[string]any, baseURL, wire string) {
+	const maxOutputTokens = 8192
+	endpoint, err := url.Parse(baseURL)
+	if err != nil || !strings.EqualFold(endpoint.Hostname(), "ec.tk66.cn") || wire != protocol.TextWireChatCompletion {
+		return
 	}
-	message := strings.ToLower(err.Error())
-	var payloadErr providerPayloadError
-	if errors.As(err, &payloadErr) {
-		message += " " + strings.ToLower(payloadErr.raw)
+	delete(body, "parallel_tool_calls")
+	delete(body, "prompt_cache_key")
+	if limit, ok := cloudAgentInteger(body["max_tokens"]); ok && limit > maxOutputTokens {
+		body["max_tokens"] = maxOutputTokens
 	}
-	var httpErr providerHTTPError
-	if errors.As(err, &httpErr) {
-		message += " " + strings.ToLower(httpErr.Body)
-	}
-	return strings.Contains(message, "parallel_tool_calls") || strings.Contains(message, "parallel tool calls") || strings.Contains(message, "parallel_tool_call")
 }
 
 func postAgentRequest(ctx context.Context, input canvasGenerationInput, path string, body map[string]interface{}, protocol string) (map[string]interface{}, error) {
+	normalizeErchunAgentParameters(body, input.Config.BaseURL, protocol)
 	if input.StreamText {
 		return postStreamingAgent(ctx, input.Config, path, body, protocol, input.OnTextDelta, input.OnReasoningDelta)
 	}
@@ -171,6 +170,7 @@ func runDeclarativeAgentTask(ctx context.Context, input canvasGenerationInput, a
 		applyAgentStrictTools(body, input.TextOptions.StrictTools)
 		thinking := applyAgentThinking(body, input, wire)
 		normalizeAgentToolChoice(body, thinking, wire)
+		normalizeErchunAgentParameters(body, input.Config.BaseURL, wire)
 		spec.Body = body
 		if input.StreamText {
 			body["stream"] = true
