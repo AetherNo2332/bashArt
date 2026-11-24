@@ -386,6 +386,44 @@ CLI 端到端：
 
 一处修正：最初 `verify` 即使结论是 `failed` 也返回退出码 0（函数返回 nil error），自动化没法按状态门禁。改为「状态不是 passed 就退出码 1」，并保留报告文件供排查。
 
+## P1 补充：独立素材账本（yingce_schema_migrations）本轮落地
+
+上游 v1.8.6 用一张独立账本维护官方素材、素材推荐与角色快照。此前目标完全没有这张表，导致 `plan` 必然把官方素材相关表判为 `need_model`，P6 走不下去。
+
+新增：
+
+| 文件 | 内容 |
+| --- | --- |
+| `backend/internal/model/models_official_asset.go` | `OfficialAsset`、`OfficialAssetImport`、`OfficialAssetRecommendation` 与状态常量、标签编解码 |
+| `backend/internal/database/migrations_yingce.go` | 独立账本 4 项（版本号、名称、校验和与真实库逐项一致） |
+| `backend/internal/database/schema_version.go` | `RequireSchemaVersion` 移出 `migrations.go` 并扩展为同时校验两个账本 |
+| `backend/internal/database/migrations_creation_platform_triggers.go` | `finishSchemaMigration` 在同一事务里推进素材账本 |
+
+真实值对齐（2026-11-24 副本实测，已固化为测试常量）：
+
+| 版本 | name | checksum |
+| --- | --- | --- |
+| 1 | `official_assets` | `sha256:official-assets-v61-20261026` |
+| 2 | `official_asset_recommendations` | `sha256:official-asset-recommendations-v62-20261027` |
+| 3 | `official_character_snapshots` | `sha256:official-character-snapshots-v63-20261029` |
+| 4 | `official_recommendation_consent` | `sha256:official-recommendation-consent-v64-20261031` |
+
+结构对齐：生成的 `official_assets` 19 列、`official_asset_imports` 6 列、`official_asset_recommendations` 15 列，与真实生产库的列数**完全一致**。
+
+| 检查 | 命令/方式 | 结果 |
+| --- | --- | --- |
+| 账本对齐 | `TestYingceLedgerMatchesRealStudioLedger` | 4 项版本/名称/校验和与真实库逐项一致 |
+| 空库建库 | `TestMigrateSchemaCreatesYingceLedger` | 4 张表 + 去重索引 + 4 条记录 |
+| 重入 | `TestMigrateSchemaYingceReentry` | 重复执行不重复登记 |
+| 缺账本拒绝 | `TestRequireSchemaVersionRejectsMissingYingceLedger` | 错误信息点明 `yingce_schema_migrations` |
+| 篡改校验和拒绝 | `TestRequireSchemaVersionRejectsTamperedYingceChecksum` | 报「校验和不一致」 |
+| 旧库补列 | `TestYingceMigrationAddsColumnsToLegacyTables` | 只跑过 v1 的库补上快照与同意列 |
+| database 全包 | `go test -count=1 ./internal/database` | ok 42.8s |
+| plan 不再阻挡 | CLI `plan` 对含 `official_assets` 的源库 | `official_assets` 由 `need_model` 变为 **`carry`**，`needModelTables: 0` |
+| 端到端 | CLI `import` + `verify` | 两者 `passed`，目标 `official_assets` 3 行，`countErrors` 为空 |
+
+架构守卫的一处连带处理：`migrations.go` 因移出 `RequireSchemaVersion` 从 964 行降到 951 行，`check-architecture-baseline` 报 `stale_baseline: lower the existing baseline to the improved value`。按规则把 `baseline.json` 的 `internal/database/migrations.go:file_lines` 从 964 下调到 950（只下调，不新增）。下调后该条不再报告；其余 22 处 `cloud_agent_previs_*` 等是分支原有债务，未动。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

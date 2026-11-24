@@ -704,6 +704,22 @@ Schema 85 新增 `platform_task_events` 与 `platform_event_counters`，以及 `
 ### 参考素材发送策略
 
 渠道默认策略保存于 `system_settings` 的 `channel_media_transport:<channelId>`，与渠道编辑在同一事务提交；未提交字段保持已有值。模型覆盖保存在已有 `capability_config_json.mediaTransport`。字段 `image`、`audio`、`video` 分别支持 `inherit`、`protocol`、`url`、`base64`；不新增数据表、列或迁移版本。渠道复制、导入导出保留策略，不包含素材签名或凭证。执行时由后端重新读取管理员配置，客户端任务不能覆盖系统渠道策略。
+## 独立素材账本（yingce_schema_migrations）
+
+官方素材库、素材推荐与角色快照走一张独立账本，不占用主 schema_migrations 版本号；表名与 4 步语义与上游 v1.8.6 一致，已应用的 Studio 库可原样对应。迁移声明在 ackend/internal/database/migrations_yingce.go，模型在 ackend/internal/model/models_official_asset.go。
+
+| 版本 | 迁移 | 内容 |
+| --- | --- | --- |
+| 1 | official_assets | 新建 official_assets、official_asset_imports；导入去重键 (scope, owner_id, official_asset_id) |
+| 2 | official_asset_recommendations | 新建 official_asset_recommendations |
+| 3 | official_character_snapshots | 素材与推荐侧的角色快照列 |
+| 4 | official_recommendation_consent | 推荐的授权版本与时间列 |
+
+- 与主账本**在同一个事务里推进**（inishSchemaMigration），失败一起回滚。
+- RequireSchemaVersion 同时校验两个账本：缺账本、版本落后或领先、名称/校验和不一致都拒绝启动。
+- 官方素材只存元数据与 esource_id，文件继续走现有 Resource 与对象存储，不复制媒体、不给 ssets 加 scope。
+- OfficialAsset.DeletedAt 是普通 *time.Time，GORM 不会自动过滤；用户侧查询必须显式写 deleted_at IS NULL，管理侧按状态显式处理。
+
 ## Studio 二开扩展（Schema 111–117）
 
 世界预演分支把 Studio 二开的 5 项迁移接在 fork v110 之后，版本号只追加，不改写 v1–v110。迁移声明在 `backend/internal/database/migrations_zzzz_studio_port.go`，模型在 `backend/internal/model/models_studio_port.go`。

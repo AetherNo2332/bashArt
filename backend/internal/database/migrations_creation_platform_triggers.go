@@ -145,8 +145,12 @@ func ensurePlatformEventTriggers(tx *gorm.DB) error {
 	return nil
 }
 
-// finishSchemaMigration 是 MigrateSchema 的最后一步：重建平台事件触发器后再校验版本。
+// finishSchemaMigration 是 MigrateSchema 的最后一步：推进素材账本、重建平台事件触发器，再校验版本。
 func finishSchemaMigration(tx *gorm.DB) error {
+	// 独立素材账本与主账本在同一个事务里推进；RequireSchemaVersion 会一并校验两者。
+	if err := migrateYingceSchema(tx); err != nil {
+		return fmt.Errorf("执行素材账本迁移：%w", err)
+	}
 	if err := ensurePlatformEventTriggers(tx); err != nil {
 		return fmt.Errorf("重建平台事件触发器：%w", err)
 	}

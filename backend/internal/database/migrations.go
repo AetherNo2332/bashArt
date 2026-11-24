@@ -845,20 +845,6 @@ func validateMigrationRecord(applied schemaMigration, expected migration) error 
 	return nil
 }
 
-func RequireSchemaVersion(db *gorm.DB) error {
-	status, err := ReadSchemaStatus(db)
-	if err != nil {
-		return err
-	}
-	if status.Current < status.Expected {
-		return fmt.Errorf("数据库结构版本过旧：当前 %d，程序要求 %d，请先执行 migrate-schema up", status.Current, status.Expected)
-	}
-	if status.Current > status.Expected {
-		return fmt.Errorf("数据库结构版本 %d 高于程序支持的 %d，拒绝使用旧程序连接新数据库", status.Current, status.Expected)
-	}
-	return nil
-}
-
 // migrateDramaSegmentProduction 把短剧制作从“每镜配音 + 首帧 + 单镜视频”改为“每个剧情段生成一个带对白的视频”：
 // 先把旧媒体槽位归档到版本库，暂停旧工作，然后删除逐镜媒体列。
 func migrateDramaSegmentProduction(tx *gorm.DB) error {
