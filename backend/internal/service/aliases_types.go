@@ -189,6 +189,9 @@ type (
 	ModerationActionRequest                = app.ModerationActionRequest
 	ModerationPage                         = app.ModerationPage
 	ModerationDetail                       = app.ModerationDetail
+	MembershipStatus                       = app.MembershipStatus
+	MembershipContentView                  = app.MembershipContentView
+	MembershipContentRequest               = app.MembershipContentRequest
 	EmailSettingRequest                    = app.EmailSettingRequest
 	ErrorReason                            = app.ErrorReason
 	FeatureAvailability                    = app.FeatureAvailability

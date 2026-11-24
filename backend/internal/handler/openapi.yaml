@@ -454,6 +454,85 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /membership:
+    get:
+      tags: [membership]
+      summary: 读取当前用户会员等级、到期时间与全部授权记录
+      responses:
+        "200": { description: "data 为 tier、expiresAt、grants、serverTime" }
+        "401": { $ref: "#/components/responses/Error" }
+  /membership/contents:
+    get:
+      tags: [membership]
+      summary: 读取已启用的会员内容目录；不返回正文
+      responses:
+        "200": { description: "data 为 contents 数组" }
+        "401": { $ref: "#/components/responses/Error" }
+  /membership/contents/{id}:
+    get:
+      tags: [membership]
+      summary: 读取会员内容正文；未启用或等级不足时拒绝
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "data 为内容元数据与 content 正文" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/membership/contents:
+    get:
+      tags: [admin, membership]
+      summary: 管理员读取全部会员内容目录（含未启用，仍不含正文）
+      responses:
+        "200": { description: "data 为 contents 数组" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [admin, membership]
+      summary: 管理员新建会员内容；正文最大 200 KB
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, tier, content]
+              properties:
+                title: { type: string, maxLength: 120 }
+                summary: { type: string, maxLength: 500 }
+                tier: { type: string, enum: [creator, pro] }
+                content: { type: string, maxLength: 200000 }
+                enabled: { type: boolean }
+      responses:
+        "200": { description: "data 为保存后的内容元数据" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/membership/contents/{id}:
+    put:
+      tags: [admin, membership]
+      summary: 管理员更新会员内容；不存在返回 404
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, tier, content]
+              properties:
+                title: { type: string, maxLength: 120 }
+                summary: { type: string, maxLength: 500 }
+                tier: { type: string, enum: [creator, pro] }
+                content: { type: string, maxLength: 200000 }
+                enabled: { type: boolean }
+      responses:
+        "200": { description: "data 为保存后的内容元数据" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /agent/quote:
     post:
       tags: [ecommerce-agent]
