@@ -1858,6 +1858,20 @@ official_assets, official_asset_imports, official_asset_recommendations
    backend 镜像原先只带 `migrate-schema` / `migrate-sqlite-postgres`，切库演练必须在同一网络里跑
    `migrate-studio`。已在 `backend/Dockerfile` 里补上编译与 COPY。
 
+### 一次必须记录的越界（存储写入）
+
+做上传路径验收时（`POST /api/resources` 上传 77 字节测试 PNG），后端按**迁移过来的** `oss` 设置
+把文件写进了生产对象存储桶 `studiobb`（`https://cn-nb2.rains3.com`），
+key 为 `studio-assets/users/qa-probe-01-id/image/2026/11/24/c1cd8fbc4c8bb260b56b45eeafe5974a.png`。
+
+处置与结论：
+
+- 演练库里的资源记录已删除（`resources` 归零），生产库未受影响；
+- 生产桶里的这 77 字节对象仍在，清理需要生产存储凭据，**没有擅自操作**；
+- 这条经验已写进 `runbook.md` 第 4.5 节：存储设置随迁移走，上线前必须先决定是否切到目标环境自己的桶。
+
+教训：在本环境里任何"上传/生成"类验收都会真实出网，验收前必须先确认存储与出站配置指向测试目标。
+
 ### 明确未验证的部分
 
 - 邮箱验证码注册、支付下单、短信、微信登录：都会触达真实外部通道，**本轮一次都没有触发**。
