@@ -2087,6 +2087,46 @@ Studio 的 `contactQrUrl` 走的是通用外观资产槽位；目标分支已有
 前端购买入口：Studio 用 `MEMBERSHIP_OPEN=false` 常量控制，本分支保持一致（会员页显示「敬请期待」）。
 真要开放购买，需要连同支付渠道配置一起验证真实回调，属于需要授权的动作。
 
+## P2 续：落地页接入多语言
+
+Studio 的落地页文案是中文硬编码（它的 i18n 只覆盖工作台）。目标分支有完整六语 i18n，本轮把落地页接进去。
+
+### 实现
+
+| 位置 | 内容 |
+| --- | --- |
+| `web/src/i18n/messages/areas/home/` | 新增 `home` 区域，六种语言（zh-CN 为源语言）+ `index.ts` 聚合 |
+| `web/src/i18n/areas.ts` | 注册 `home` 区域，键以 `home.*` 命名空间合并 |
+| `web/src/pages/home/studio-video-home.tsx` | 全部文案改走 `t()`：品牌 aria、导航、标题（含标点分片）、描述、按钮、播放失败提示、影片名称、播放器 aria |
+| 落地页头部 | 复用工作台的 `LanguageMenu`（auth 外观）+ 落地页玻璃胶囊样式 `.svh-language` |
+| `studio-video-home.css` | 语言切换按钮样式，与「我的账户」按钮同高同质感 |
+
+键结构（源语言 zh-CN 约束其他语言）：
+
+```
+home.brand.aria / home.nav.{label,canvas,account,signIn}
+home.hero.{titleAria,titleLine1,titlePause,titleLine2,descriptionLine1,descriptionLine2,sectionLabel}
+home.actions.{start,watch} / home.status.playbackFailed
+home.films.{dragon,whale} / home.player.{label,previous,next,close}
+```
+
+标题保留原来的 `svh-pause` 标点分片（中文用「，」、英法德用「,」、日文用「、」），所以排版与动画不变。
+
+### 验证
+
+| 项 | 结果 |
+| --- | --- |
+| `bun run typecheck` | 通过（六语键结构由 `DeepStringRecord` 强制一致，漏译会直接编译失败） |
+| `bun run build` | 通过 |
+| VM3 实测（中文） | `让想象，自成一幕` / `从剧本、分镜到影像，在同一张画布里完成。` / `开始创作` `观看影片`，头部显示「中文」切换器 |
+| VM3 实测（英文） | `Let imagination, become a scene` / `From script and storyboard to picture — all inside one canvas.` / `Start creating` `Watch the film`，头部显示 `EN`，`<html lang>` 同步为 `en-US` |
+| 切换机制 | 选中语言后整页刷新（沿用仓库 `switchLocale` 的既有约定，避免新旧语言混排） |
+
+### 说明
+
+- 页尾版权与 ICP 备案号来自后台「外观设置」的服务端文案，不随界面语言变化（与工作台一致）。
+- 落地页语言偏好与工作台共用 `useLocaleStore`（本设备级），不是每次访问都要重选。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

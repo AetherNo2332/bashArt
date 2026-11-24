@@ -107,6 +107,29 @@
     background: rgba(247, 241, 228, 0.24);
     color: var(--svh-ivory);
 }
+/* 语言切换沿用落地页的玻璃胶囊外观，与「我的账户」按钮同高。 */
+.svh-header nav .svh-language {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid var(--svh-frame);
+    border-radius: 14px;
+    padding: 10px 14px;
+    color: var(--svh-ivory);
+    background: rgba(10, 17, 22, 0.28);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.svh-header nav .svh-language:hover {
+    background: rgba(247, 241, 228, 0.24);
+}
+
+.svh-header nav .svh-language svg {
+    width: 16px;
+    height: 16px;
+}
 .svh-hero {
     position: absolute;
     left: 24px;

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Play, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { LanguageMenu } from "@/components/layout/language-menu";
 import { useAuthEntry } from "@/hooks/use-auth-entry";
 import { useAuthDialogStore } from "@/stores/use-auth-dialog-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -9,11 +11,12 @@ import { useCoverFilmEnabled } from "./use-cover-film-enabled";
 import "./studio-video-home.css";
 
 const films = [
-    { name: "龙焰城堡", src: "/studio-cover/premiere/dragon-orbit.mp4", poster: "/studio-cover/premiere/dragon-orbit.jpg" },
-    { name: "云海鲸游", src: "/studio-cover/premiere/whale.mp4", poster: "/studio-cover/premiere/whale.jpg" },
+    { nameKey: "home.films.dragon", src: "/studio-cover/premiere/dragon-orbit.mp4", poster: "/studio-cover/premiere/dragon-orbit.jpg" },
+    { nameKey: "home.films.whale", src: "/studio-cover/premiere/whale.mp4", poster: "/studio-cover/premiere/whale.jpg" },
 ] as const;
 
 export default function StudioVideoHome() {
+    const { t } = useTranslation();
     const user = useUserStore((state) => state.user);
     const authOpen = useAuthDialogStore((state) => state.open);
     const { openAuth } = useAuthEntry();
@@ -139,46 +142,48 @@ export default function StudioVideoHome() {
             ))}
             <div className="svh-scrim" aria-hidden="true" />
             <header className="svh-header">
-                <Link className="svh-brand" to="/" aria-label="Studio 首页">
+                <Link className="svh-brand" to="/" aria-label={t("home.brand.aria")}>
                     Studio
                 </Link>
-                <nav aria-label="主导航">
-                    <Link to="/canvas">创作画布</Link>
+                <nav aria-label={t("home.nav.label")}>
+                    <Link to="/canvas">{t("home.nav.canvas")}</Link>
+                    <LanguageMenu variant="auth" className="svh-language" />
                     {user ? (
                         <Link className="svh-account" to="/settings">
-                            我的账户 <ArrowUpRight size={16} aria-hidden="true" />
+                            {t("home.nav.account")} <ArrowUpRight size={16} aria-hidden="true" />
                         </Link>
                     ) : (
                         <button className="svh-account" onClick={begin}>
-                            登录 / 注册 <ArrowUpRight size={16} aria-hidden="true" />
+                            {t("home.nav.signIn")} <ArrowUpRight size={16} aria-hidden="true" />
                         </button>
                     )}
                 </nav>
             </header>
-            <section className="svh-hero" aria-label="Studio 影像创作平台">
-                <h1 aria-label="让想象，自成一幕">
+            <section className="svh-hero" aria-label={t("home.hero.sectionLabel")}>
+                <h1 aria-label={t("home.hero.titleAria")}>
                     <span>
-                        让想象<span className="svh-pause">，</span>
+                        {t("home.hero.titleLine1")}
+                        <span className="svh-pause">{t("home.hero.titlePause")}</span>
                     </span>
-                    <span>自成一幕</span>
+                    <span>{t("home.hero.titleLine2")}</span>
                 </h1>
                 <p className="svh-description">
-                    从剧本、分镜到影像，
+                    {t("home.hero.descriptionLine1")}
                     <br className="svh-mobile-break" />
-                    在同一张画布里完成。
+                    {t("home.hero.descriptionLine2")}
                 </p>
                 <div className="svh-actions">
                     <button className="svh-primary" onClick={begin}>
-                        开始创作 <ArrowUpRight size={19} aria-hidden="true" />
+                        {t("home.actions.start")} <ArrowUpRight size={19} aria-hidden="true" />
                     </button>
                     <button className="svh-secondary" ref={watchButton} onClick={watch}>
                         <Play size={15} aria-hidden="true" />
-                        观看影片
+                        {t("home.actions.watch")}
                     </button>
                 </div>
                 {playbackError && (
                     <p className="svh-status" role="status">
-                        背景影片暂时无法播放，可点击观看影片重试。
+                        {t("home.status.playbackFailed")}
                     </p>
                 )}
             </section>
@@ -186,7 +191,7 @@ export default function StudioVideoHome() {
             <dialog
                 className="svh-player"
                 ref={dialog}
-                aria-label="观看影片"
+                aria-label={t("home.player.label")}
                 onClose={closeFilm}
                 onClick={(event) => {
                     if (event.target !== event.currentTarget) return;
@@ -195,15 +200,15 @@ export default function StudioVideoHome() {
                 }}
             >
                 <header>
-                    <p>{films[modalIndex].name}</p>
+                    <p>{t(films[modalIndex].nameKey)}</p>
                     <div>
-                        <button aria-label="上一支影片" onClick={() => setModalIndex((modalIndex + films.length - 1) % films.length)}>
+                        <button aria-label={t("home.player.previous")} onClick={() => setModalIndex((modalIndex + films.length - 1) % films.length)}>
                             <ArrowLeft size={20} />
                         </button>
-                        <button aria-label="下一支影片" onClick={() => setModalIndex((modalIndex + 1) % films.length)}>
+                        <button aria-label={t("home.player.next")} onClick={() => setModalIndex((modalIndex + 1) % films.length)}>
                             <ArrowRight size={20} />
                         </button>
-                        <button aria-label="关闭影片" onClick={() => dialog.current?.close()}>
+                        <button aria-label={t("home.player.close")} onClick={() => dialog.current?.close()}>
                             <X size={20} />
                         </button>
                     </div>
