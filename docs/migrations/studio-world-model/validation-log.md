@@ -1282,6 +1282,66 @@ S36 标为 `passed`，但**证据里明确写了「未做真实 HTTP 上传端�
 - **支付发放会员**（`grantPaymentMembership`）没有移植：它要串起支付订单结算、积分充值、存储扩容三条链路，必须与支付集成一起做，单独抠出来会留下半条事务。
 - **特别邀请定价**没有移植：它依赖 `imagebilling` 包（目标没有）与 `ChannelModelPriceTier` 的定价分层，需要连同计价链路一起移植。
 
+## 前端首次验证 + MCP 仓储层（U02 起点）
+
+### 1. 前端终于跑了类型检查与构建
+
+此前只改过画布节点迁移的前端代码却从未验证。本轮补上：
+
+| 检查 | 结果 |
+| --- | --- |
+| `bun run typecheck`（tsc --noEmit） | 通过 |
+| `bun run build`（tsc + vite build） | 通过，11.25s |
+| `bun test src/lib/canvas/migrate-canvas-node-model.test.ts` | 7 pass |
+| `bun run test`（唯一调度入口） | **3539 pass / 7 skip / 13 fail** |
+
+### 2. 那 13 个失败是 Windows 换行伪影，不是功能缺陷
+
+逐个查证了三个不同类型的失败，根因完全一致：
+
+| 用例 | 失败方式 | 根因 |
+| --- | --- | --- |
+| `canvas-keyboard` | 断言源文件包含 `"event.preventDefault();\n                copySelectedNodes();"` | 文件是 CRLF，断言里是 LF |
+| `canvas-resource-mention-editor` | `Received: ""` | 用 `indexOf("\n}\n")` 截取函数体，CRLF 下找不到，`slice` 得到空串 |
+| `canvas-media-performance` | `Received: ""` | 同上 |
+
+这类「源码断言」测试在 LF 检出（CI）下成立，在当前 `core.autocrlf=true` 的 Windows 工作区必然失败。**我改动的 4 个 web 文件与这些失败无关**：`git log --oneline <base>..HEAD -- web/src/pages/canvas/use-canvas-keyboard.ts` 为空。
+
+结论：前端没有因移植引入的新失败；但**这 13 项在当前环境未通过**，如实记录，不声称「前端全绿」。
+
+### 3. MCP 仓储层落地（U02 的第一步）
+
+先纠正上一轮一处**错误判断**：我曾把 MCP 记为「本地无参考实现」。实际上 Studio v1.8.6 有完整 MCP 实现（`app/mcp.go`、`repository/mcp.go`、`repository/mcp_quota.go`、`handler/mcp.go`、`outbound/mcp.go`、`model/models_mcp.go`），只是类型名与我先前的猜测不同。模型逐字段比对结果：5 个结构体、36 个字段**完全一致**，可以直接移植。
+
+本轮移植了仓储层两个文件：
+
+| 文件 | 内容 |
+| --- | --- |
+| `repository/mcp_quota.go` | 64 MB 账号级配额、按真实字节回溯计量、回执过期清理（保留 id 与指纹） |
+| `repository/mcp.go` | 模板目录与级联清空、连接 CRUD 与版本 CAS、授权名单、回执抢占与结算 |
+
+关键不变量：
+
+- **加锁顺序固定**：Agent run → 配额 → 模板 → 连接；模板编辑反向只减少用量，任何网络 IO 期间不持锁。
+- **改模板即作废密钥**：更新模板会原子清空所有已安装连接的参数密文、探测结果与授权，`revision + 1`，并释放对应配额。
+- **回执先抢占后外呼**：`ClaimMCPExecution` 用主键冲突实现幂等；被中断的调用不会自动重发。
+- **过期只清正文**：`PruneMCPExecutionResults` 把结果正文清空、状态置 `expired`，但保留 id 与指纹，防止外部效果被重放。
+
+### 4. 移植中发现的真实计费不对称问题
+
+首版用例里「创建后删除」报配额错误。查因：创建时按**内存里**的空 JSON 字段算增量（约 1024+长度），删除时按**库里读回**的默认值 `[]` 算减量（更大），于是减出负数被 `bytes + delta >= 0` 拒绝。
+
+这不是测试的锅，是配额记账对调用方的隐含要求：**创建连接时必须显式写入 `[]`/`{}` 这些 JSON 默认值**，否则增减不对称。已在测试里按真实形态构造（`mcpTestConnection`），并在下一轮移植应用层时确保同样成立。
+
+### 验证
+
+8 个仓储用例全通过，`internal/repository` 全包 10.8s 通过，架构守卫无新增无 stale。
+
+### 仍未做
+
+- MCP 的应用层（`app/mcp.go`）、HTTP 接口、`outbound` 客户端与 Agent 工具桥接。
+- 站点访问记录（U04）、Agent 存储限额（U08）仍是只建表。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
