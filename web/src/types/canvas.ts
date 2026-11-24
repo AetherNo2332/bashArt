@@ -335,6 +335,8 @@ export type CanvasNodeMetadata = {
         mimeType?: string;
     };
     richText?: Record<string, unknown>;
+    /** 统一文本节点的格式；退役的 markdown 节点迁过来时是 markdown，其余是 plain。 */
+    textFormat?: "plain" | "markdown";
     composerContent?: string;
     prompt?: string;
     /** 文本节点是否处于列表模式；用于触发多模态分析并创建多维表格。 */

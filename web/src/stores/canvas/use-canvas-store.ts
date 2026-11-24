@@ -5,6 +5,7 @@ import { nanoid } from "nanoid";
 import { sameCanvasContent } from "@/lib/canvas/canvas-content";
 import { canvasAppearanceForPreset, DEFAULT_CANVAS_BACKGROUND_MODE, NEW_CANVAS_BACKGROUND_MODE, normalizeCanvasAppearance, readCanvasAppearanceDefault, type CanvasAppearance } from "@/lib/canvas/canvas-appearance";
 import { parseCanvasStorageDocument, rebaseCanvasProjects, serializeCanvasStorageDocument, type CanvasStorageDocument } from "@/lib/canvas/canvas-storage-revision";
+import { migrateCanvasNodeModel } from "@/lib/canvas/migrate-canvas-node-model";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { DEFAULT_CANVAS_COLOR_THEME, type CanvasBackgroundMode } from "@/lib/canvas-theme";
@@ -573,6 +574,12 @@ async function recoverCanvasPersistenceJournalLocked(scope: string, name: string
         recordCanvasNodePersistenceCounts(durable.state.projects, saved.state.projects);
         durable = saved;
     }
+    // 本地缓存里可能还留着退役节点：恢复边界统一成文本节点，变化时写回并推进存储版本。
+    const projects = durable.state.projects.map(migrateCanvasNodeModel);
+    if (projects.some((project, index) => project !== durable.state.projects[index])) {
+        durable = { ...durable, state: { projects }, storageRevision: durable.storageRevision + 1, savedAt: new Date().toISOString() };
+        await storage.setItem(name, serializeCanvasStorageDocument(durable));
+    }
     failedCanvasJournalRecoveries.delete(scope);
     return durable;
 }
@@ -589,7 +596,7 @@ async function recoverCanvasPersistenceJournal(scope: string, name: string, init
             if ((initial.journalTokens?.[journal.writerId] ?? -1) >= journal.token) continue;
             for (const project of journal.projects) projects.set(project.id, project);
         }
-        const recoveredProjects = [...projects.values()];
+        const recoveredProjects = [...projects.values()].map(migrateCanvasNodeModel);
         if (getActiveUserScope() === scope) markCanvasLocalPersistencePending(recoveredProjects, error instanceof Error ? error.message : "本地恢复记录写入失败");
         return { ...initial, state: { projects: recoveredProjects } };
     }
@@ -696,6 +703,7 @@ export const useCanvasStore = create<CanvasStore>()(
                 return id;
             },
             importProject: (source) => {
+                source = migrateCanvasNodeModel({ ...source, nodes: source.nodes || [], connections: source.connections || [] });
                 const now = new Date().toISOString();
                 const project: CanvasProject = {
                     id: nanoid(),

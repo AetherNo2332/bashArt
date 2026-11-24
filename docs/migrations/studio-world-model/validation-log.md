@@ -860,6 +860,57 @@ PostgreSQL 模式下服务**强制要求 `REDIS_URL`**，缺了会直接退出�
 - 没有演练「切换过程中有并发写入」的竞争场景。
 - 回滚只到「指回原库」这个粒度，没有演练 Host Updater 之类的镜像级回滚。
 
+## 又一类「格式化越界」（本轮新增教训）
+
+对 `web/src/stores/canvas/use-canvas-store.ts` 跑 `prettier --write` 时，它顺带重排了 **51 行与我无关的代码**（该文件在 HEAD 上本来就不是 prettier-clean）。这和之前 gofmt 传目录是同一类错误。
+
+规则：**只对新增文件跑格式化工具**。修改既有文件时先确认它在 HEAD 上是否已经符合格式——用 `git show HEAD:<path>` 导出后单独检查；本来就不合规的文件不要顺手格式化，否则 diff 会混入大量无关改动。
+
+本轮的实际处理：撤回重做，只保留 4 处功能补丁（1 处 import + 3 处边界），diff 收敛到 9 增 1 删。
+
+## P2 起步：前端节点归一 + Studio 主题资源缺口的实测结论
+
+P2（前端移植）开始。本轮做了一件可独立完成且与已有后端工作直接互补的事，同时把「主题包能不能移植」这个问题判清楚了。
+
+### 1. 前端节点归一（补齐 v129 的另一半边界）
+
+后端 v129 只改写**库里已存在**的画布。浏览器 localforage 里缓存的旧画布、以及工程导入进来的旧数据，都绕过它——这是 Studio 在前端另写一份 `migrateCanvasNodeModel` 的原因。
+
+| 文件 | 内容 |
+| --- | --- |
+| `web/src/lib/canvas/migrate-canvas-node-model.ts` | 纯函数：退役节点（markdown/svg/html/compare/chart）合并为文本节点，语义与后端 `Canonicalize` 对齐 |
+| `web/src/types/canvas.ts` | `CanvasNodeMetadata` 补 `textFormat?: "plain" \| "markdown"` —— 统一文本节点的类型契约，目标原先缺失 |
+| `web/src/stores/canvas/use-canvas-store.ts` | 三处边界接入：日志回放的持久化恢复、恢复失败分支、`importProject` |
+
+接入点与上游一致：只在**本地文档恢复**与**工程导入**两个边界调用，运行时只应有统一后的节点模型。恢复路径改动了文档时会写回本地存储并推进 `storageRevision`，避免每次启动重复迁移。
+
+验证：新增 7 个用例（无退役节点返回同一对象、markdown→markdown 格式、svg/html/chart→plain、空对比合成参考正文并用节点 ID 回落、无连线写占位文案、清理 `remoteContentHash`、范围外节点保持同一引用）；`bun test src/lib/canvas` 27 个用例通过；`bun run typecheck` 通过；`bun run build`（tsc + vite）**构建成功**。
+
+### 2. 如实结论：Studio 主题包当前不可完整移植
+
+Studio 的签名主题（`themes/longying-ink` 龙影水墨、`themes/yunhe-xianguan` 云鹤仙馆）共 15 个文件、约 330 KB。逐个看依赖后确认**不能移植**：
+
+| 依赖 | 实际情况 |
+| --- | --- |
+| `fonts.css`（每个主题 111–112 KB，各 101 条 `@font-face`） | 指向 `public/themes/<id>/fonts/` 下的 woff2，**文件不在本地快照** |
+| `theme.css` 里的 `hero.webp` | 指向 `public/themes/longying-ink/hero.webp`，**不存在** |
+| `index.ts` 的 `assetsEmptyFrames` | 三张 `public/themes/longying-ink/assets-empty-*.webp`，**不存在** |
+
+实测证据：Studio 快照里 `web/public` 整个目录缺失，全树 `*.webp`/`*.woff2` 计数为 **0**；而三向对比记录显示 Studio 新增了 `web/public` **1783 项**（含 198 个 woff2）。也就是说这些二进制资源在 Studio 仓库里存在，但没有被复制进本地分析快照。
+
+如果只把 CSS 和 TS 搬过来，结果是首页 hero 与字体全部 404、主题的视觉签名丢失——这比不做更糟，因为它看起来「移植了」。因此本轮**不移植主题包**，并把 S01/S11 的阻塞原因写进功能矩阵，避免后续重复踩。
+
+好消息是：主题系统的**代码层**可以原样移植，因为目标已有全部前置件——`lib/skin-themes.ts` 的 `SkinDefinition`/`SkinTokens` 与 Studio **结构完全一致**，`lib/canvas-theme.ts`（`canvasThemes`）、`lib/canvas/canvas-appearance.ts`（`CANVAS_APPEARANCE_PRESETS`）、`skin-themes.ts:709` 的 `root.dataset.skin = skin.id` 都在。缺的只是那批二进制资源。
+
+### P2 后续判据
+
+| 部分 | 状态 |
+| --- | --- |
+| 画布统一文本节点（前端边界） | **已完成** |
+| 主题包（龙影水墨 / 云鹤仙馆） | **阻塞**：需先取回 Studio 的 `web/public`（1783 项） |
+| `/welcome` 双影片首页 | **阻塞**：同上（视频与海报资源） |
+| 其余 Studio 页面/组件 | 多数依赖未移植的后端接口（P3），或同样依赖 `web/public` |
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
