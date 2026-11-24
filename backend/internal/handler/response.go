@@ -33,6 +33,13 @@ func failService(c *gin.Context, err error) {
 		failPlatform(c, err)
 		return
 	}
+	var rateLimit *service.EmailRateLimitError
+	if errors.As(err, &rateLimit) {
+		// 配额耗尽：带上 Retry-After，让客户端知道什么时候能重试。
+		c.Header("Retry-After", strconv.Itoa(rateLimit.RetryAfterSeconds()))
+		writeFailure(c, http.StatusTooManyRequests, service.CodeRateLimited, service.ReasonRateLimited, rateLimit.Error())
+		return
+	}
 	var cooldown *service.EmailCodeCooldownError
 	if errors.As(err, &cooldown) {
 		c.Header("Retry-After", strconv.Itoa(cooldown.Seconds))

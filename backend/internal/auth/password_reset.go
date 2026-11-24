@@ -36,6 +36,10 @@ func (s *Service) SendPasswordResetEmailCode(rawEmail string) error {
 	if !emailDeliveryConfigured(setting) {
 		return kernel.Forbidden("管理员尚未启用密码找回，请联系管理员")
 	}
+	// 同一账号一分钟一次：未知地址与已知地址消耗同样的预算，枚举不出去。
+	if err := s.reservePasswordResetRequest(email); err != nil {
+		return err
+	}
 
 	s.emailCodeMu.Lock()
 	defer s.emailCodeMu.Unlock()

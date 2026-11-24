@@ -911,6 +911,48 @@ Studio 的签名主题（`themes/longying-ink` 龙影水墨、`themes/yunhe-xian
 | `/welcome` 双影片首页 | **阻塞**：同上（视频与海报资源） |
 | 其余 Studio 页面/组件 | 多数依赖未移植的后端接口（P3），或同样依赖 `web/public` |
 
+## P3 起步：认证邮件限流（S30）与一次守卫违规的自查
+
+### 认证邮件限流
+
+Studio 的 `auth/email_rate_limit.go` 是纯后端逻辑，目标已有全部前置件（`Host.AllowRequest` / `Host.RequestRetryAfter` 早已在接口里），因此可以直接落地。
+
+| 位置 | 内容 |
+| --- | --- |
+| `backend/internal/auth/email_rate_limit.go` | 全站双窗口（小时 100 / 24 小时 1000）+ 重置邮件按账号每分钟 1 次 |
+| `backend/internal/auth/email.go` | `deliverEmail` 在**真正投递前**扣配额——所有认证邮件共用同一预算 |
+| `backend/internal/auth/password_reset.go` | 重置邮件先按账号扣一次，再走原有逻辑 |
+| `backend/internal/handler/response.go` | 新增分支：配额耗尽返回 429 + `Retry-After` |
+| `service`/`app` 别名 | `EmailRateLimitError` 透出到 handler 可见层 |
+
+刻意保留的语义：
+
+- **先扣后发**：投递失败也保留扣减，避免上游故障被无限重试放大。
+- **防枚举**：配额键只含邮箱的 SHA-256 散列，日志里不出现收件人；未知地址消耗同样预算，所以「账号是否存在」不会从限流响应里漏出去。
+- **协调服务不可用就 fail-closed**（返回 503），不因为拿不到计数就放行。
+
+验证：5 个用例——小时窗口耗尽后拒绝且 `Retry-After` 正确、两个窗口都被扣减、重置邮件按账号每分钟 1 次且不影响其他账号、配额键不含明文邮箱、协调失败不放行；`internal/auth` 全包通过，`internal/handler`/`internal/app` 相关用例无回归。
+
+### 一次必须记录的自查：我先前引入的两处守卫违规
+
+本轮跑架构守卫时发现 `go test ./internal/architecture` 的报错数是 **24**，而分支既有债务是 **22**。多出来的两条正是**我在前面几轮新增的代码**：
+
+| 文件 | 规则 | 实测 |
+| --- | --- | --- |
+| `internal/canvas/document/canonical.go` | 圈复杂度 ≤ 20 | `Canonicalize` = 33 |
+| `internal/studiomigration/order.go` | 圈复杂度 ≤ 20 | `orderByDependencies` = 21 |
+
+为什么之前没发现：这个测试在基线上本来就 FAIL（22 处旧债务），我在前几轮是「数条数、看有没有我的文件名」，而不是逐条比对集合；条数从 22 变成 24 时我按「仍是 22」放过了。**这种按数量粗筛的做法本身就是错的。**
+
+两处都已按规矩重构（不加基线条目）：
+
+- `Canonicalize` 拆成「解析/提前返回」「节点归一」「metadata 校验」「对比参考合成」四个函数；
+- `orderByDependencies` 改成 `dependencyGraph` 结构体 + 逐层取就绪表。
+
+重构后条数回到 **22**，且过滤我的文件名时无任何命中；两个包的功能测试（document 7 个、studiomigration 35 个、database 全包）全部通过。
+
+规则补记：**判据是「我的文件是否出现在违规列表里」，不是「总数是否没变」**。基线 FAIL 的包更要逐条 grep，不能靠计数。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

@@ -467,6 +467,10 @@ type EmailDelivery struct {
 }
 
 func (s *Service) deliverEmail(setting EmailSettingValue, delivery EmailDelivery) error {
+	// 先扣配额再投递：所有认证邮件共用这两个窗口，超限直接返回 429 + Retry-After。
+	if err := s.reserveEmailDelivery(); err != nil {
+		return err
+	}
 	started := time.Now()
 	var err error
 	if s.mailSender != nil {

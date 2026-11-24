@@ -16,74 +16,109 @@ func orderByDependencies(target *gorm.DB, tables []TablePlan) []TablePlan {
 	if len(tables) < 2 {
 		return tables
 	}
-	edges := foreignKeyEdges(target, tables)
-	if len(edges) == 0 {
+	graph := newDependencyGraph(tables, foreignKeyEdges(target, tables))
+	if len(graph.parents) == 0 {
 		return tables
 	}
-	present := make(map[string]int, len(tables))
-	for index, table := range tables {
-		present[table.Table] = index
+	return graph.order()
+}
+
+// dependencyGraph 是「子表 → 父表」的依赖图，按字母序稳定地逐层取出可导入的表。
+type dependencyGraph struct {
+	tables   []TablePlan
+	index    map[string]int
+	parents  map[string][]string
+	waiting  map[string]int
+	finished map[string]struct{}
+}
+
+func newDependencyGraph(tables []TablePlan, edges []fkEdge) *dependencyGraph {
+	graph := &dependencyGraph{
+		tables:   tables,
+		index:    make(map[string]int, len(tables)),
+		parents:  make(map[string][]string, len(tables)),
+		waiting:  make(map[string]int, len(tables)),
+		finished: make(map[string]struct{}, len(tables)),
 	}
-	parents := make(map[string][]string, len(tables))
-	indegree := make(map[string]int, len(tables))
-	for _, table := range tables {
-		indegree[table.Table] = 0
+	for position, table := range tables {
+		graph.index[table.Table] = position
 	}
 	seen := make(map[string]struct{}, len(edges))
 	for _, edge := range edges {
-		if edge.child == edge.parent {
-			continue
-		}
-		if _, ok := present[edge.child]; !ok {
-			continue
-		}
-		if _, ok := present[edge.parent]; !ok {
-			continue
-		}
-		key := edge.child + "\x00" + edge.parent
-		if _, duplicate := seen[key]; duplicate {
-			continue
-		}
-		seen[key] = struct{}{}
-		parents[edge.child] = append(parents[edge.child], edge.parent)
-		indegree[edge.child]++
+		graph.addEdge(edge, seen)
 	}
+	return graph
+}
 
-	ordered := make([]TablePlan, 0, len(tables))
-	done := make(map[string]struct{}, len(tables))
-	for len(ordered) < len(tables) {
-		ready := make([]string, 0, len(tables))
-		for _, table := range tables {
-			if _, finished := done[table.Table]; finished {
-				continue
-			}
-			if indegree[table.Table] != 0 {
-				continue
-			}
-			ready = append(ready, table.Table)
-		}
+// addEdge 只接受两端都在本次导入范围内的边，同一对表只计一次。
+func (g *dependencyGraph) addEdge(edge fkEdge, seen map[string]struct{}) {
+	if edge.child == edge.parent {
+		return
+	}
+	if _, ok := g.index[edge.child]; !ok {
+		return
+	}
+	if _, ok := g.index[edge.parent]; !ok {
+		return
+	}
+	key := edge.child + "\x00" + edge.parent
+	if _, duplicate := seen[key]; duplicate {
+		return
+	}
+	seen[key] = struct{}{}
+	g.parents[edge.child] = append(g.parents[edge.child], edge.parent)
+	g.waiting[edge.child]++
+}
+
+// order 逐层取出「没有未完成父表」的表，同层按字母序。
+// 出现环时把剩余表按原顺序追加，让导入照常尝试而不是卡死在排序上。
+func (g *dependencyGraph) order() []TablePlan {
+	ordered := make([]TablePlan, 0, len(g.tables))
+	for len(ordered) < len(g.tables) {
+		ready := g.readyNames()
 		if len(ready) == 0 {
-			// 环：按原顺序收尾，不阻塞导入。
-			for _, table := range tables {
-				if _, finished := done[table.Table]; !finished {
-					ordered = append(ordered, table)
-					done[table.Table] = struct{}{}
-				}
-			}
-			break
+			return g.appendRemaining(ordered)
 		}
 		sort.Strings(ready)
-		for _, name := range ready {
-			ordered = append(ordered, tables[present[name]])
-			done[name] = struct{}{}
-			for child, list := range parents {
-				for _, parent := range list {
-					if parent != name {
-						continue
-					}
-					indegree[child]--
+		ordered = g.release(ordered, ready)
+	}
+	return ordered
+}
+
+func (g *dependencyGraph) readyNames() []string {
+	ready := make([]string, 0, len(g.tables))
+	for _, table := range g.tables {
+		if _, done := g.finished[table.Table]; done {
+			continue
+		}
+		if g.waiting[table.Table] == 0 {
+			ready = append(ready, table.Table)
+		}
+	}
+	return ready
+}
+
+// release 把这一层标记完成，并解除依赖它们的子表。
+func (g *dependencyGraph) release(ordered []TablePlan, ready []string) []TablePlan {
+	for _, name := range ready {
+		ordered = append(ordered, g.tables[g.index[name]])
+		g.finished[name] = struct{}{}
+		for child, list := range g.parents {
+			for _, parent := range list {
+				if parent == name {
+					g.waiting[child]--
 				}
 			}
+		}
+	}
+	return ordered
+}
+
+func (g *dependencyGraph) appendRemaining(ordered []TablePlan) []TablePlan {
+	for _, table := range g.tables {
+		if _, done := g.finished[table.Table]; !done {
+			ordered = append(ordered, table)
+			g.finished[table.Table] = struct{}{}
 		}
 	}
 	return ordered

@@ -180,6 +180,7 @@ type (
 	EagleItemQuery                         = app.EagleItemQuery
 	EagleLibrary                           = app.EagleLibrary
 	EmailCodeCooldownError                 = app.EmailCodeCooldownError
+	EmailRateLimitError                    = app.EmailRateLimitError
 	EmailSettingRequest                    = app.EmailSettingRequest
 	ErrorReason                            = app.ErrorReason
 	FeatureAvailability                    = app.FeatureAvailability

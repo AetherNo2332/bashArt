@@ -20,88 +20,20 @@ const EmptyComparisonText = "图片对比已移到预览：选中两张图片后
 // Canonicalize 把退役的展示类节点（markdown/html/svg/chart/compare）改成统一文本节点。
 // 返回新文档与是否发生变化；未变化时原样返回输入。
 func Canonicalize(raw []byte) ([]byte, bool, error) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return raw, false, nil
+	doc, nodes, done, err := decodeCanonicalNodes(raw)
+	if err != nil || done {
+		return raw, false, err
 	}
-	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
-		return nil, false, fmt.Errorf("画布文档不是有效的 JSON 对象")
-	}
-	if len(doc["nodes"]) == 0 || bytes.Equal(bytes.TrimSpace(doc["nodes"]), []byte("null")) {
-		return raw, false, nil
-	}
-	var nodes []map[string]json.RawMessage
-	if err := json.Unmarshal(doc["nodes"], &nodes); err != nil {
-		return nil, false, fmt.Errorf("画布 nodes 格式无效：%w", err)
-	}
-	titles := make(map[string]string, len(nodes))
-	for _, node := range nodes {
-		if node == nil {
-			return nil, false, fmt.Errorf("画布 nodes 包含无效节点")
-		}
-		if id := stringField(node["id"]); id != "" {
-			titles[id] = stringField(node["title"])
-		}
-	}
+	titles := collectNodeTitles(nodes)
 	var connections []map[string]json.RawMessage
 	connectionsRead := false
 	changed := false
 	for _, node := range nodes {
-		kind := stringField(node["type"])
-		format := "plain"
-		switch kind {
-		case "markdown":
-			format = "markdown"
-		case "html", "svg", "chart", "compare":
-		default:
-			continue
+		migrated, err := canonicalizeNode(node, titles, doc, &connections, &connectionsRead)
+		if err != nil {
+			return nil, false, err
 		}
-		metadata := map[string]json.RawMessage{}
-		if value := bytes.TrimSpace(node["metadata"]); len(value) != 0 && !bytes.Equal(value, []byte("null")) {
-			if err := json.Unmarshal(value, &metadata); err != nil || metadata == nil {
-				return nil, false, fmt.Errorf("待迁移节点 %q 的 metadata 格式无效", stringField(node["id"]))
-			}
-		}
-		// content 必须是字符串；不是就报错，而不是把原文覆盖掉。
-		if value := bytes.TrimSpace(metadata["content"]); len(value) != 0 && !bytes.Equal(value, []byte("null")) {
-			var content string
-			if err := json.Unmarshal(value, &content); err != nil {
-				return nil, false, fmt.Errorf("待迁移节点 %q 的 content 不是字符串，未覆盖原文", stringField(node["id"]))
-			}
-		}
-		if kind == "compare" && emptyContent(metadata["content"]) {
-			if !connectionsRead {
-				if value := bytes.TrimSpace(doc["connections"]); len(value) != 0 && !bytes.Equal(value, []byte("null")) {
-					if err := json.Unmarshal(value, &connections); err != nil {
-						return nil, false, fmt.Errorf("画布 connections 格式无效：%w", err)
-					}
-				}
-				connectionsRead = true
-			}
-			lines := []string{}
-			id := stringField(node["id"])
-			for _, edge := range connections {
-				from := stringField(edge["fromNodeId"])
-				if id == "" || stringField(edge["toNodeId"]) != id || from == "" {
-					continue
-				}
-				title := titles[from]
-				if title == "" {
-					title = from
-				}
-				lines = append(lines, title+" @[node:"+from+"]")
-			}
-			content := EmptyComparisonText
-			if len(lines) > 0 {
-				content = "对比参考：\n" + strings.Join(lines, "\n")
-			}
-			metadata["content"], _ = json.Marshal(content)
-		}
-		delete(metadata, "chartKind")
-		metadata["textFormat"], _ = json.Marshal(format)
-		node["metadata"], _ = json.Marshal(metadata)
-		node["type"] = json.RawMessage(`"text"`)
-		changed = true
+		changed = changed || migrated
 	}
 	if !changed {
 		return raw, false, nil
@@ -111,6 +43,141 @@ func Canonicalize(raw []byte) ([]byte, bool, error) {
 	delete(doc, "remoteContentHash")
 	encoded, err := json.Marshal(doc)
 	return encoded, true, err
+}
+
+// decodeCanonicalNodes 做解析与提前返回判断。done 为 true 表示文档不需要处理。
+func decodeCanonicalNodes(raw []byte) (map[string]json.RawMessage, []map[string]json.RawMessage, bool, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, nil, true, nil
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return nil, nil, false, fmt.Errorf("画布文档不是有效的 JSON 对象")
+	}
+	if len(doc["nodes"]) == 0 || bytes.Equal(bytes.TrimSpace(doc["nodes"]), []byte("null")) {
+		return doc, nil, true, nil
+	}
+	var nodes []map[string]json.RawMessage
+	if err := json.Unmarshal(doc["nodes"], &nodes); err != nil {
+		return nil, nil, false, fmt.Errorf("画布 nodes 格式无效：%w", err)
+	}
+	for _, node := range nodes {
+		if node == nil {
+			return nil, nil, false, fmt.Errorf("画布 nodes 包含无效节点")
+		}
+	}
+	return doc, nodes, false, nil
+}
+
+// collectNodeTitles 建立 id → 标题映射，供对比节点合成引用文案使用。
+func collectNodeTitles(nodes []map[string]json.RawMessage) map[string]string {
+	titles := make(map[string]string, len(nodes))
+	for _, node := range nodes {
+		if id := stringField(node["id"]); id != "" {
+			titles[id] = stringField(node["title"])
+		}
+	}
+	return titles
+}
+
+// textFormatFor 返回退役节点合并后的文本格式；ok 为 false 表示该节点不在迁移范围内。
+func textFormatFor(kind string) (string, bool) {
+	switch kind {
+	case "markdown":
+		return "markdown", true
+	case "html", "svg", "chart", "compare":
+		return "plain", true
+	default:
+		return "", false
+	}
+}
+
+// canonicalizeNode 就地改写单个节点，返回是否发生了变化。
+func canonicalizeNode(
+	node map[string]json.RawMessage,
+	titles map[string]string,
+	doc map[string]json.RawMessage,
+	connections *[]map[string]json.RawMessage,
+	connectionsRead *bool,
+) (bool, error) {
+	kind := stringField(node["type"])
+	format, retired := textFormatFor(kind)
+	if !retired {
+		return false, nil
+	}
+	metadata, err := decodeMetadata(node)
+	if err != nil {
+		return false, err
+	}
+	if kind == "compare" && emptyContent(metadata["content"]) {
+		if !*connectionsRead {
+			if err := readConnections(doc, connections); err != nil {
+				return false, err
+			}
+			*connectionsRead = true
+		}
+		metadata["content"], _ = json.Marshal(compareReferenceContent(node, titles, *connections))
+	}
+	delete(metadata, "chartKind")
+	metadata["textFormat"], _ = json.Marshal(format)
+	node["metadata"], _ = json.Marshal(metadata)
+	node["type"] = json.RawMessage(`"text"`)
+	return true, nil
+}
+
+// decodeMetadata 读取节点的 metadata 对象，并校验 content 必须是字符串。
+// content 不是字符串时报错而不是覆盖原文。
+func decodeMetadata(node map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	metadata := map[string]json.RawMessage{}
+	if value := bytes.TrimSpace(node["metadata"]); len(value) != 0 && !bytes.Equal(value, []byte("null")) {
+		if err := json.Unmarshal(value, &metadata); err != nil || metadata == nil {
+			return nil, fmt.Errorf("待迁移节点 %q 的 metadata 格式无效", stringField(node["id"]))
+		}
+	}
+	if value := bytes.TrimSpace(metadata["content"]); len(value) != 0 && !bytes.Equal(value, []byte("null")) {
+		var content string
+		if err := json.Unmarshal(value, &content); err != nil {
+			return nil, fmt.Errorf("待迁移节点 %q 的 content 不是字符串，未覆盖原文", stringField(node["id"]))
+		}
+	}
+	return metadata, nil
+}
+
+func readConnections(doc map[string]json.RawMessage, connections *[]map[string]json.RawMessage) error {
+	value := bytes.TrimSpace(doc["connections"])
+	if len(value) == 0 || bytes.Equal(value, []byte("null")) {
+		return nil
+	}
+	if err := json.Unmarshal(value, connections); err != nil {
+		return fmt.Errorf("画布 connections 格式无效：%w", err)
+	}
+	return nil
+}
+
+// compareReferenceContent 把指向该对比节点的连线合成为「对比参考」正文。
+// 有标题用标题，没有标题回落到节点 ID。
+func compareReferenceContent(
+	node map[string]json.RawMessage,
+	titles map[string]string,
+	connections []map[string]json.RawMessage,
+) string {
+	id := stringField(node["id"])
+	lines := []string{}
+	for _, edge := range connections {
+		from := stringField(edge["fromNodeId"])
+		if id == "" || stringField(edge["toNodeId"]) != id || from == "" {
+			continue
+		}
+		title := titles[from]
+		if title == "" {
+			title = from
+		}
+		lines = append(lines, title+" @[node:"+from+"]")
+	}
+	if len(lines) == 0 {
+		return EmptyComparisonText
+	}
+	return "对比参考：\n" + strings.Join(lines, "\n")
 }
 
 func stringField(raw json.RawMessage) string {

@@ -12,6 +12,7 @@ const SessionCookieName = auth.SessionCookieName
 
 type (
 	EmailCodeCooldownError     = auth.EmailCodeCooldownError
+	EmailRateLimitError        = auth.EmailRateLimitError
 	RegisterRequest            = auth.RegisterRequest
 	LoginRequest               = auth.LoginRequest
 	LoginContext               = auth.LoginContext
