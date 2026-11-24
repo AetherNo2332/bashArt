@@ -1030,6 +1030,47 @@ S36 标为 `passed`，但**证据里明确写了「未做真实 HTTP 上传端�
 
 这也印证上一轮的教训：判据是「我的文件是否出现在违规列表里」——这次正是靠它发现的。
 
+## P3 续：邀请码注册闭环（数据 → 服务 → 注册网关）
+
+目标此前有邀请码的**表**（v112）但没有任何逻辑。本轮把整条闭环接上：仓库层 → 服务层 → 注册网关。
+
+| 文件 | 内容 |
+| --- | --- |
+| `backend/internal/repository/invitations.go` | `ErrInvitationInvalid`、`ActiveInvitation`、`Invitations`、`InvitationUses`、`CreateInvitation`、`RevokeInvitation`、`CreateInvitedUser` |
+| `backend/internal/auth/invitations.go` | `InvitationRequired()`、`registrationInvitation()`、管理员创建/列表/明细/撤销 |
+| `backend/internal/auth/auth.go` | `RegisterRequest.InviteCode`；注册网关按开关校验邀请码并传给落库 |
+| `backend/internal/auth/auth_registration_persist.go` | 从 `auth.go` 抽出的落库逻辑 + 邀请码分支 |
+
+几条关键语义（与上游一致）：
+
+- **只存摘要**：邀请码原文只在创建时返回一次，库里存 HMAC 摘要；校验一律按摘要比对。
+- **并发不超发**：兑换用条件 `UPDATE … SET used_count = used_count + 1 WHERE … used_count < max_uses`，只有把计数从「未满」推到「已满」的那一次拿到 `RowsAffected=1`；扣用量、建用户、写使用明细在同一事务里。
+- **档位由邀请码决定**：兑换时用邀请码上的计价档位覆盖用户自带值——邀请码是这个档位唯一的公开来源。
+- **不泄露码空间**：「没填」「长度不对」「已过期」「已撤销」「已用完」对外都是同一句「邀请码无效、已过期或已用完」。
+- **不强制时仍校验**：`CANVAS_INVITATION_REQUIRED` 关闭时允许不填，但填了就必须有效。
+
+### 验证
+
+7 个用例：形状与状态校验（含大小写不敏感、摘要一致）、过期与撤销拒绝、可选模式、创建时只存摘要且写审计事件、创建参数边界（次数/有效期/档位/非管理员）、兑换扣用量并套用档位且**失败兑换不建用户**、以及端到端「无码被拒 → 有码注册成功 → 用户拿到特别邀请档位 + 邀请码用量 +1」。
+
+`internal/auth` 3.3s、`internal/repository` 11.5s、`internal/app` 注册相关 22.3s、`internal/handler` 认证相关 6.9s 全通过。
+
+### 撞到三处守卫，都靠拆分解决
+
+接完注册网关后 `internal/auth/auth.go` 触发三个违规：
+
+| 规则 | 实测 | 处理 |
+| --- | --- | --- |
+| `auth.go:file_lines` | 619 行（上限 600，无基线） | 把 `persistRegisteredUser` 与新的邮箱校验抽到 `auth_registration_persist.go`，降到 **562 行** |
+| `Service.Register:complexity` | 39（冻结值 38） | 把「邮箱必填 + 域名校验」两段合成一次调用，降到 **36**，并按规定把基线从 38 **下调**到 36 |
+| `Service.Register:lines` | 133（冻结值 128） | 同上拆分后回到基线以内 |
+
+一个值得记的点：**拆分不是为了让数字好看，而是这次拆出来的两个函数本身就该独立**——`persistRegisteredUser` 是「把用户写进库」的完整职责，放在 600 行的 `auth.go` 里本来就该搬走。
+
+### 仍未做
+
+邀请码的**管理员 HTTP 接口**（列表/创建/撤销/使用明细的路由与 OpenAPI）本轮没有接，只在服务层可用。功能矩阵里 S02/S03 保持 `in_progress`。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

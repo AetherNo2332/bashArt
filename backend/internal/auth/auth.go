@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/kernel"
-	"yingce/backend/internal/repository"
 
 	"yingce/backend/internal/model"
 
@@ -42,6 +41,8 @@ type RegisterRequest struct {
 	Password      string       `json:"password"`
 	AcceptedTerms bool         `json:"acceptedTerms"`
 	ReferralCode  string       `json:"referralCode"`
+	// InviteCode 只在需要邀请码的站点上必填；不强制时也接受，填了就必须有效。
+	InviteCode string `json:"inviteCode"`
 }
 
 type LoginRequest struct {
@@ -179,6 +180,7 @@ func (s *Service) Register(req RegisterRequest) (*AuthSessionResult, error) {
 	var verifiedCode *model.EmailVerificationCode
 	var verification *model.AuthVerification
 	phone := ""
+	invitationHash := ""
 	if count > 0 {
 		_, registration, err := s.readRegistrationSetting()
 		if err != nil {
@@ -187,13 +189,12 @@ func (s *Service) Register(req RegisterRequest) (*AuthSessionResult, error) {
 		if !registration.Enabled {
 			return nil, kernel.Forbidden("管理员未开放新用户注册")
 		}
-		if registration.emailRequired() && email == "" {
-			return nil, kernel.BadAuthRequest("请输入邮箱")
+		invitationHash, err = s.registrationInvitation(req.InviteCode)
+		if err != nil {
+			return nil, err
 		}
-		if email != "" {
-			if err := s.validateRegistrationEmailDomain(email); err != nil {
-				return nil, err
-			}
+		if err := s.validateRegistrationEmail(registration, email); err != nil {
+			return nil, err
 		}
 		if req.Ticket != "" {
 			verification, err = s.verifyTicket("register", VerificationConfirm{Ticket: req.Ticket, EmailCode: req.EmailCode, SMSCode: req.SMSCode})
@@ -261,7 +262,7 @@ func (s *Service) Register(req RegisterRequest) (*AuthSessionResult, error) {
 	if count == 0 {
 		user.Role = model.UserRoleAdmin
 	}
-	if err := s.persistRegisteredUser(&user, verification, verifiedCode, phone, now); err != nil {
+	if err := s.persistRegisteredUser(&user, verification, verifiedCode, phone, invitationHash, now); err != nil {
 		return nil, err
 	}
 	if err := s.host.EnsureSignupBonus(user.ID); err != nil {
@@ -542,31 +543,6 @@ func NormalizeDisplayName(value string, fallback string) string {
 func ValidateUsername(value string) error {
 	if !usernamePattern.MatchString(value) {
 		return kernel.BadAuthRequest("用户名需为 3-32 位字母、数字、下划线或连字符")
-	}
-	return nil
-}
-
-func (s *Service) persistRegisteredUser(user *model.User, verification *model.AuthVerification, verifiedCode *model.EmailVerificationCode, phone string, now time.Time) error {
-	if verification != nil {
-		if verification.Email != "" {
-			user.EmailVerifiedAt = &now
-		}
-		if phone != "" {
-			user.PhoneVerifiedAt = &now
-		}
-		if err := s.repo.CreateUserWithVerification(user, verification.ID); err != nil {
-			if errors.Is(err, repository.ErrVerificationInvalid) {
-				return invalidVerification()
-			}
-			return err
-		}
-	} else if verifiedCode != nil {
-		user.EmailVerifiedAt = &now
-		if err := s.repo.CreateUserWithEmailVerification(user, verifiedCode.ID, time.Now()); err != nil {
-			return err
-		}
-	} else if err := s.repo.CreateRegisteredUser(user); err != nil {
-		return err
 	}
 	return nil
 }
