@@ -281,6 +281,32 @@ P3 未完成：邀请注册与特邀计价、登录注册流程接线、会员/�
 
 这条夹具把「同 schema 号不同历史」从文档结论变成了**可回归的门禁**：以后任何人改动 `studioSignature` 或 `yingceExpected` 而没同步真实形态，`TestRealLedgerMatchesSignature` 会直接失败。
 
+## P6 补充：plan 阶段与 CLI（本轮落地）
+
+新增 `backend/internal/studiomigration/plan.go`、`types.go` 与 `backend/cmd/migrate-studio/main.go`。
+
+`Plan(source, target)` 先对源库跑 `Inspect` 并 `RequireStudioSource`，再对照两库表清单，逐表给出 `carry`（目标已有同名表）或 `need_model`（目标缺表，先移植模型与迁移），统计源行数，并把不导入的表连同原因写入 `unsupportedItems`。全程只读。
+
+| 检查 | 命令/方式 | 结果 |
+| --- | --- | --- |
+| plan 用例 | `go test -count=1 ./internal/studiomigration` | 15 个用例全通过（11 inspect + 4 plan） |
+| plan 只读 | `TestPlanIsReadOnly` 比较 plan 前后两库的表清单与每表行数 | 一致 |
+| 拒绝非 Studio 源 | world-model 指纹、未知指纹两例 | 均返回 `ErrUnsupportedSource` |
+| 目标缺账本 | 目标库无 `schema_migrations` | 直接失败，不给出「全部 need_model」的假成功 |
+| CLI 端到端 | `go run ./cmd/migrate-studio inspect|plan --source-config ... --target-config ...` | 两个子命令退出码 0，产出 `inspect-report.json` / `plan-report.json` |
+| CLI 负例 | 缺配置文件 / plan 缺 `--target-config` / 未知子命令 | 三者均退出码 1，错误信息不含连接串 |
+
+CLI 实测报告（源为「真实账本 + 5 张业务表」夹具，目标为 v116 真实结构）：
+
+```json
+{"sourceKind":"studio","sourceSchema":110,"targetSchema":116,"phase":"plan","status":"passed",
+ "counts":{"sourceTables":7,"targetTables":194,"carryTables":2,"needModelTables":2,"sourceRows":129}}
+```
+
+`official_assets`、`mcp_connections` 被判为 `need_model`，`cloud_agent_pi_sessions` 与两张账本进入 `unsupportedItems` 并带原因——与 `api-data-map.md` 的上游缺口结论一致。
+
+未做且未宣称：`import`、`verify` 未实现；plan 未对真实 PostgreSQL 副本执行过（隔离容器是 `--network none`，Go 侧拿不到连接），真实报告仍需一个只读 DSN。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

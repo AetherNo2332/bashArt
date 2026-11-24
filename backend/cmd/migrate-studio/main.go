@@ -1,0 +1,148 @@
+// migrate-studio 是 Studio → world-model 的数据迁移工具入口。
+//
+// 用法：
+//
+//	migrate-studio inspect --source-config <path> --report-dir <path>
+//	migrate-studio plan    --source-config <path> --target-config <path> --report-dir <path>
+//
+// 配置文件是 JSON：{"driver":"sqlite|postgres","dsn":"...","dataDir":"..."}。
+// 连接串与凭据只存在于配置文件，不出现在命令行、日志或报告里。
+//
+// 当前只实现 inspect 与 plan；二者对源库只读。import / verify 未实现，
+// 调用方不得把 plan 通过当成迁移完成。
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"yingce/backend/internal/database"
+	"yingce/backend/internal/studiomigration"
+
+	"gorm.io/gorm"
+)
+
+type connectionConfig struct {
+	Driver  string `json:"driver"`
+	DSN     string `json:"dsn"`
+	DataDir string `json:"dataDir"`
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		fail("用法：migrate-studio inspect|plan --source-config <path> [--target-config <path>] --report-dir <path>")
+	}
+	phase := strings.ToLower(strings.TrimSpace(os.Args[1]))
+	flags := flag.NewFlagSet(phase, flag.ContinueOnError)
+	sourceConfig := flags.String("source-config", "", "源库连接配置 JSON 路径")
+	targetConfig := flags.String("target-config", "", "目标库连接配置 JSON 路径")
+	reportDir := flags.String("report-dir", "", "报告输出目录")
+	if err := flags.Parse(os.Args[2:]); err != nil {
+		fail("参数解析失败")
+	}
+	if *sourceConfig == "" || *reportDir == "" {
+		fail("必须提供 --source-config 与 --report-dir")
+	}
+
+	var (
+		report studiomigration.Report
+		runErr error
+	)
+	switch phase {
+	case string(studiomigration.PhaseInspect):
+		report, runErr = runInspect(*sourceConfig)
+	case string(studiomigration.PhasePlan):
+		if *targetConfig == "" {
+			fail("plan 需要 --target-config")
+		}
+		report, runErr = runPlan(*sourceConfig, *targetConfig)
+	default:
+		fail("未知子命令；当前支持 inspect、plan")
+	}
+
+	// 失败也要落报告，便于排查；报告不含连接串。
+	if err := writeReport(*reportDir, phase, report); err != nil {
+		fail("写报告失败：" + err.Error())
+	}
+	if runErr != nil {
+		fail(runErr.Error())
+	}
+	fmt.Printf("%s: %s\n", phase, report.Status)
+}
+
+func runInspect(sourcePath string) (studiomigration.Report, error) {
+	report := studiomigration.Report{Phase: studiomigration.PhaseInspect, Status: studiomigration.StatusFailed}
+	source, err := open(sourcePath)
+	if err != nil {
+		return report, err
+	}
+	inspection, inspectErr := studiomigration.Inspect(source)
+	report.SourceKind = inspection.Kind
+	report.SourceSchema = inspection.MaxVersion
+	report.Issues = inspection.Issues
+	report.Counts.SourceTables = inspection.EntryCount
+	if inspectErr != nil {
+		return report, inspectErr
+	}
+	report.Status = studiomigration.StatusPassed
+	return report, nil
+}
+
+func runPlan(sourcePath, targetPath string) (studiomigration.Report, error) {
+	source, err := open(sourcePath)
+	if err != nil {
+		return studiomigration.Report{Phase: studiomigration.PhasePlan, Status: studiomigration.StatusFailed}, err
+	}
+	target, err := open(targetPath)
+	if err != nil {
+		return studiomigration.Report{Phase: studiomigration.PhasePlan, Status: studiomigration.StatusFailed}, err
+	}
+	return studiomigration.Plan(source, target)
+}
+
+// open 按配置文件打开数据库。错误信息只描述动作，不回显 DSN。
+func open(configPath string) (*gorm.DB, error) {
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, fmt.Errorf("读取连接配置失败：%w", err)
+	}
+	var cfg connectionConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return nil, errors.New("连接配置不是合法 JSON")
+	}
+	if strings.TrimSpace(cfg.Driver) == "" {
+		return nil, errors.New("连接配置缺少 driver")
+	}
+	db, err := database.Open(database.Config{Driver: cfg.Driver, DSN: cfg.DSN, DataDir: cfg.DataDir})
+	if err != nil {
+		return nil, fmt.Errorf("连接 %s 失败", cfg.Driver)
+	}
+	return db, nil
+}
+
+func writeReport(dir, phase string, report studiomigration.Report) error {
+	if report.GeneratedAt.IsZero() {
+		report.GeneratedAt = time.Now().UTC()
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	encoded = append(encoded, '\n')
+	return os.WriteFile(filepath.Join(dir, phase+"-report.json"), encoded, 0o644)
+}
+
+// fail 用退出码表达失败，不打印堆栈：调用方靠报告文件获取细节。
+func fail(message string) {
+	fmt.Fprintln(os.Stderr, "migrate-studio: "+message)
+	os.Exit(1)
+}

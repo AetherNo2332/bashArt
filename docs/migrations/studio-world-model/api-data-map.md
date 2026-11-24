@@ -174,15 +174,15 @@ migrate-studio inspect|plan|import|verify --source-config <path> --target-config
 
 | 子命令 | 状态 | 说明 |
 | --- | --- | --- |
-| `inspect` | 已实现核心（库层） | `backend/internal/studiomigration/inspect.go`：识别来源形态、主账本指纹、独立素材账本、版本完整性；未知或不完整来源返回 `ErrUnsupportedSource`，不写任何数据 |
-| `plan` | 未实现 | 只读迁移计划 |
+| `inspect` | 已实现 | `inspect.go`：识别来源形态、主账本指纹、独立素材账本、版本完整性；未知或不完整来源返回 `ErrUnsupportedSource`，不写任何数据 |
+| `plan` | 已实现 | `plan.go`：对照源库与目标库表清单，逐表给出 `carry` / `need_model`，统计行数，明确列出不导入的表与原因 |
 | `import` | 未实现 | 批次编排与恢复；默认拒绝非空目标业务库 |
 | `verify` | 未实现 | 核验报告（行数、引用、账务、资源可读） |
-| `cmd/migrate-studio` | 未实现 | 参数解析与脱敏退出码 |
+| `cmd/migrate-studio` | 已实现（inspect/plan） | 配置文件提供连接，连接串不进命令行/日志/报告；失败用退出码 1 表达 |
 
 来源识别只认指纹、不认版本号：Studio 的 v72–v75/v82/v110 与 world-model 的 v72/v86/v110 名字完全不同，因此「最大版本同为 110」不会被当成同一形态。`yingce_schema_migrations` 缺失时 Studio 来源直接判为不可转换（官方素材与角色数据无法归属）。
 
-报告字段按执行补充要求保留：`sourceKind`、`sourceSchema`、`targetSchema`、`phase`、`status`、`counts`、`referenceErrors`、`financialErrors`、`unsupportedItems`；当前实现只产出 `sourceKind` 与问题列表，其余随 plan/import/verify 补齐。
+报告字段按执行补充要求保留：`sourceKind`、`sourceSchema`、`targetSchema`、`phase`、`status`、`counts`、`referenceErrors`、`financialErrors`、`unsupportedItems`。inspect 与 plan 都产出完整外壳；`referenceErrors` / `financialErrors` 由 verify 填充，import/verify 未实现前恒为空。
 
 ## 9. 页面与路由对照（P2/P4 的入口清单）
 
