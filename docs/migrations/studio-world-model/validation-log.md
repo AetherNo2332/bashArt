@@ -1476,6 +1476,54 @@ official_assets, official_asset_imports, official_asset_recommendations
 - `TestSettingsEncryptionKey*` 在 LF 下同样失败（`key permissions = 666`），确认是 Windows
   文件权限语义，不是换行。
 
+## P3 尾：imagebilling 计价库移植 + 功能矩阵按实况重算
+
+### 1. `imagebilling` 计价库
+
+图片按用量计费是 v128 三张表（`channel_model_price_tiers` / `billing_orders` / `logical_models` 的图片用量列）
+所服务的能力，但目标此前只有列、没有算法。本轮移植 `backend/internal/imagebilling`（上游 v105 `image_usage` 模式）：
+
+| 函数 | 语义 |
+| --- | --- |
+| `Validate` / `ValidateUsage` | 价格定义与用量快照的边界校验；缺失或越界一律报错 |
+| `Amount` | 免费张数只抵输入图，输出按像素落档逐张相加，最后**只舍入一次** |
+| `Reserve` | 预留按「最贵档位 × 最大张数」计算，因为预留时还不知道实际像素 |
+| `MapPrices` | 对整份价格定义套用换算（例如特邀价固定加价），返回副本不改原对象 |
+
+关键取舍：全程整数微积分 + `big.Int`，不经过浮点；`Reserve` 取最高档而不是平均档，宁可多留不可少留；
+价格缺失不兜底成 0——**兜底成 0 就等于免费**。
+
+6 个用例覆盖：像素边界（含恰好等于上界）、混合档位、预留取最高档、缺少尺寸/越界像素/重复边界/
+负数张数拒绝、只舍入一次、`MapPrices` 不改原对象、缺失价格不被当成免费、非法倍率拒绝。
+包角色已登记为 `domain`（纯计算，不碰数据库与外部服务）。
+
+### 2. 为什么没有接线特邀计价
+
+`special_invited_pricing.go`（122 行）在 Studio 里挂在四处：`finance.go` 两处计价、`model_catalog.go`
+目录展示、`model_router_attempts.go` 路由尝试。它同时影响**展示价格**与**实际扣费**。
+
+只接展示会让特邀用户看到特邀价却被扣标准价；只接扣费会让用户看不到自己应付的价。**必须一起接**，
+而这属于每一笔生成都走的结算链路。剩余轮次不足以在有真实扣费影响的链路上做完并验证，因此：
+
+- 已移植：纯计算库 `imagebilling`（本轮）。
+- 未移植：`special_invited_pricing.go` 及其四处接线。
+
+这条在功能矩阵里保持未完成，不写成「已支持特邀计价」。
+
+### 3. 功能矩阵按实况重算
+
+矩阵由 `feature_matrix.py` 生成，路径会逐条校验存在性。本轮按已有证据更新 5 行：
+
+| 行 | 旧状态 | 新状态 | 依据 |
+| --- | --- | --- | --- |
+| M01 真实数据迁移 | in_progress | **passed** | 真实副本 172 表 / 114,594 行跑通 inspect→plan→import→verify；169 表逐行比对 0 差异；中断续跑、备份恢复、版本门禁均演练 |
+| S35 举报与人工审核 | in_progress | **passed** | 12 条路由 + 服务/仓储层 + 8 个用例；隔离同时阻断读取与上游交付；证据读取记事件 |
+| S05 举报申诉页 /safety | pending | in_progress | 后端三条接口完成，页面未移植 |
+| U02 MCP | pending | in_progress | 仓储层与配额完成，领域包 1759 行未移植 |
+| U08 统一文本节点/会话历史/存储限额 | pending | in_progress | 文本节点后端 v129 + 前端边界完成，另两项仍只有表 |
+
+当前分布：passed 4、in_progress 6、pending 30、retained_disabled 4、blocked_external 9。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
