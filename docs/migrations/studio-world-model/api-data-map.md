@@ -69,7 +69,7 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 | --- | --- | --- |
 | v94 | `drama_cast_styles_import` | 剧集演员造型导入 | 已落地（本仓库 v125） |
 | v95 | `ark_private_asset_binding_identity` | 方舟私有资产绑定 | 已落地（本仓库 v126） |
-| v96 | `canvas_unified_text_nodes` | 画布统一文本节点 |
+| v96 | `canvas_unified_text_nodes` | 画布统一文本节点 | 已落地（本仓库 v129） |
 | v97 | `channel_websites` | 渠道站点登记 | 已落地（本仓库 v118） |
 | v98 | `api_log_generation_content` | API 日志内容留档 | 已落地（本仓库 v119） |
 | v99 | `site_traffic_events` | 站点流量事件 | 已落地（本仓库 v120） |
@@ -163,7 +163,7 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
   - v117 studio_migration_progress → studio_migration_runs/studio_migration_batches（导入进度，非业务表）
 - `CurrentSchemaVersion` 110 → 115；迁移声明在 `backend/internal/database/migrations_zzzz_studio_port.go`（文件名决定 append 顺序，必须排在 `migrations_zzz_agent_wake.go` 之后）。
 - Studio v72 的同名迁移顺带 AutoMigrate 了 `TopupProduct`/`PaymentOrder`；这两张表在本仓库由 v5 建立，v111 不重复迁移。
-- `yingce_schema_migrations` **已落地**（4 项，见 §8）与官方 v94/v95/v97/v98/v99/v100/v101/v102/v103/v104/v105 十一项上游迁移（本仓库 v118–v128）。剩余 1 项上游缺口（`canvas_unified_text_nodes`）仍未实现，依赖官方 v94–v105 的功能代码，需与 P3/P4/P5 的能力移植一起落，避免只建空表。
+- `yingce_schema_migrations` **已落地**（4 项，见 §8）与官方 v94–v105 十二项上游迁移（本仓库 v118–v129）**全覆盖**。上游 12 项缺口**全部落地**（v118–v129），依赖官方 v94–v105 的功能代码，需与 P3/P4/P5 的能力移植一起落，避免只建空表。
 - 迁移可重入：重复执行不重复登记、不改写已应用记录；缺失表跳过（部分升级库）。空库建库与重入已有测试覆盖。
 
 ## 8. 迁移工具现状

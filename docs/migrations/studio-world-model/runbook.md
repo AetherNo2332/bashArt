@@ -12,7 +12,7 @@
 | 源库规模 | 172 张表；用户 18、邀请 23/使用 13、资源 1274、素材 1457、任务 1151、订单 1089、积分流水 2497、API 日志 2759、Agent 事件 4371 |
 | 源库账本 | 主 109 项（v1–v110，缺保留号 v44）+ `yingce_schema_migrations` 4 项 |
 | 副本 | 已确认可 `pg_restore` 成功（`--exit-on-error` 退出码 0） |
-| 目标结构 | v128（`CurrentSchemaVersion`） |
+| 目标结构 | v129（`CurrentSchemaVersion`） |
 | **未知项** | 该副本对应哪个环境、是否脱敏、切换窗口、是否有持续写入 |
 
 未知项未落实前，**不得**对生产执行第 3 步及之后的动作。
@@ -98,7 +98,7 @@ migrate-studio verify --source-config source.json --target-config target.json --
 
 切换动作：
 
-1. 部署目标版本（v128），指向新库。
+1. 部署目标版本（v129），指向新库。
 2. 保持旧应用与旧库**只读可达**，不删除、不改写。
 3. 冒烟：登录、画布打开/保存、任务提交、资源访问、Agent 事件流。
 4. 恢复写入口。

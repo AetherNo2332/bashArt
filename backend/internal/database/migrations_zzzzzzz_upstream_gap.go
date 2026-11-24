@@ -25,6 +25,7 @@ import (
 //	官方 v95  ark_private_asset_binding_identity -> 本仓库 v126
 //	官方 v104 agent_storage_limits          -> 本仓库 v127
 //	官方 v105 image_usage_billing           -> 本仓库 v128
+//	官方 v96  canvas_unified_text_nodes     -> 本仓库 v129（独立文件 migrations_zzzzzzzz_canvas_nodes.go）
 //
 // 版本号只追加、不改写；checksum 沿用官方值，便于与官方账本做三元组对照。
 

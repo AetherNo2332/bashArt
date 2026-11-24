@@ -601,6 +601,52 @@ CLI 端到端：
 | studiomigration / model | `go test -count=1 ./internal/studiomigration ./internal/model` | 均 ok |
 | 列级对比 | 全库逐表逐列与真实副本比对 | 差异 5 处，全部可解释 |
 
+## P1 收口：上游缺口最后一项 v129（画布统一文本节点）
+
+官方 v96 与前面所有迁移都不同：它**不改表结构**，而是按画布作用域重写节点 JSON。因此单独成文件、单独一轮处理，并先把纯变换包移植进来。
+
+| 文件 | 内容 |
+| --- | --- |
+| `backend/internal/canvas/document/canonical.go` | 纯变换包：`Canonicalize`（退役节点归一）与 `SnapshotHash`（撤销哈希契约） |
+| `backend/internal/database/migrations_zzzzzzzz_canvas_nodes.go` | v129：按作用域重写画布本体、快照、Agent 前快照与创作批准基线 |
+
+### 迁移处理范围与安全约束
+
+- **只改写文档列**：`canvas_projects.payload_json`、`canvas_snapshots.payload_json`、`cloud_agent_canvas_mutations.before_json`、`creation_runs.approved_canvas_json`。事件日志与被计费的请求标识是审计记录，绝不当作任意 JSON 递归改写。
+- **作用域独立**：按 `(user_id, canvas_id)` 游标分页（批 100），哈希映射只在本作用域内有效，撤销授权不能借用其它用户或其它文档的证明。
+- **画布本体用乐观锁**：带 `revision` 做条件更新，`RowsAffected != 1` 就报「迁移期间发生并发写入」，宁可失败也不覆盖别人的修改；同时从 payload 里删掉 `revision`（行是权威来源）。
+- **版本号上限**：超过 9007199254740990 或为负直接失败，不写出无法安全递增的版本。
+- **撤销授权不凭空发明**：Agent 变更记录必须能用旧哈希契约自证原文；没有 after 文档可证明新哈希时，保留快照供审计但把状态改成 `not_undoable`。
+- **同一原始哈希不能映射到两个结果**：出现即拒绝推断。
+
+### 真实源的影响面（如实标注）
+
+真实副本 `canvas_projects` 此前实测为 0 行，因此该项在真实源上**预计接近空操作**；但 `canvas_snapshots` 与 `cloud_agent_canvas_mutations` 的行数没有记录，**实际影响面未测量**。这是 P6 真实副本演练的必查项，不能用「预计为空」代替实测。
+
+| 检查 | 命令/方式 | 结果 |
+| --- | --- | --- |
+| 节点归一 | `TestCanonicalizeRetiredNodeTypes` | markdown→markdown、html/svg/chart→plain，`chartKind` 移除、正文保留 |
+| 非目标节点 | `TestCanonicalizeKeepsOtherNodes` | 未变化文档逐字节不变，嵌套的同名字段不被递归处理 |
+| 对比节点 | `TestCanonicalizeCompareBuildsReference` / `...WithoutConnections` | 连线合成为「对比参考」，有标题用标题、无标题回落 ID，无关连线不串入；空对比写入占位文案 |
+| 缓存值清理 | `TestCanonicalizeDropsRemoteContentHash` | `remoteContentHash` 被删除 |
+| 错误输入 | `TestCanonicalizeRejectsBrokenInput` | 非 JSON、nodes 非数组、null 节点、content 非字符串、metadata 非对象都报错，不覆盖原文 |
+| 哈希契约 | `TestSnapshotHashIgnoresPresentationFields` | 视口/修订/时间戳不参与，业务字段参与，空 title 与缺失等价 |
+| 画布本体 | `TestCanvasNodeModelMigrationRewritesProject` | 节点归一、版本 7→8、payload 去掉 revision、时间戳刷新 |
+| 历史快照 | `TestCanvasNodeModelMigrationRewritesSnapshot` | 表示与字节数更新，修订号与创建时间保留 |
+| 重入 | `TestCanvasNodeModelMigrationIsIdempotent` | 第二次执行不改版本、不改 payload |
+| 版本越界 | `TestCanvasNodeModelMigrationRejectsRevisionOverflow` | 报「安全递增范围」 |
+| Agent 哈希映射 | `TestCanvasNodeModelMigrationMapsMutationHashes` | 前/后哈希都被映射；无 after 证明的记录转 `not_undoable` |
+| 哈希不匹配 | `TestCanvasNodeModelMigrationRejectsHashMismatch` | 报「原始哈希不匹配」，内容未被修改 |
+| 创作基线 | `TestCanvasNodeModelMigrationRewritesCreationBaseline` | 内容归一、版本 4→5 |
+| 空库 | `TestCanvasNodeModelMigrationSkipsEmptyDatabase` | 无数据时直接返回 |
+| 包测试 | `go test -count=1 ./internal/canvas/document` | 7 个用例全通过 |
+| database 全包 | `go test -count=1 ./internal/database` | ok 34.9s（含 8 个新迁移用例） |
+| 架构守卫 | `check-architecture-baseline --base 0fa00589e` | 无 stale、无新增；`canvas/document` 继承 `canvas` 的 domain 角色 |
+
+### 结论
+
+上游 12 项缺口（官方 v94–v105）**全部落地**，`CurrentSchemaVersion = 129`。P1 的数据模型与迁移工作到此完整；剩下面的是 P6 的真实 PostgreSQL 与真实副本演练，以及 P2/P3/P4/P5 的功能移植。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
