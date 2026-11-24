@@ -715,6 +715,83 @@ PG 上 `users.user_group` 是 `NOT NULL DEFAULT ''`，GORM 的 `DefaultValue()` 
 - **回滚只演练了数据库单元**，没有演练「切换后应用起不来再切回」的完整编排。
 - `canvas_unified_text_nodes` 在真实副本上的影响面仍未测量。
 
+## P6 突破：真实生产 dump 跑通四段工具
+
+上一轮用的是自建夹具；本轮把那份 34.9 MiB 的生产 dump 恢复进 PG 17，跑真实数据。
+
+### 1. 恢复真实副本（先核对已知事实）
+
+| 项 | 实际 | 已知记录 | 一致 |
+| --- | --- | --- | --- |
+| 基础表 | 172 | 172 | 是 |
+| 主账本 | `max=110`、109 行 | 110 / 109 | 是 |
+| yingce 账本 | 4 行 | 4 | 是 |
+| users / invitations / resources / assets / tasks / billing_orders | 18 / 23 / 1274 / 1457 / 1151 / 1089 | 同 | 是 |
+
+**一处事实更正**：真实副本 `canvas_projects` 是 **39 行**，不是此前记录的 0。混来源是另一张表 `projects` 为 0。这个更正直接影响 v129 的影响面判断，已同步到相关文档。
+
+### 2. v129 在真实数据上的影响面（实测，不再是推测）
+
+39 个真实画布的节点类型分布：`image 289`、`video 272`、`text 68`、`script 13`、`audio 6`、`frame 6`——**没有任何退役类型**（markdown/html/svg/chart/compare）。所以 v129 对真实数据是**空操作**，不会改写任何画布。
+
+这一点用两条独立证据确认：直接查源库节点类型；导入后由新增的 verify 画布格式检查复核，`countErrors` 为空。
+
+### 3. 原地升级在真实库上被正确拒绝
+
+对真实副本执行 `migrate-schema up` 会在 v72 停下：`数据库迁移 72 名称不一致：记录为 studio_membership，程序期望 referral_center`。
+
+这不是缺陷，而是**设计边界**：Studio 在 v72–v75 与 v82 插入了 5 个二开迁移，官方 v72+ 整体后移，两套账本号段冲突。迁移器在名称不一致时 fail-closed 拒绝执行，而不是继续跑坏数据。这正是「新建目标库 + 数据导入」这条路线成立的原因，runbook 不会走原地升级。
+
+### 4. 真实数据四段工具
+
+| 阶段 | 结果 |
+| --- | --- |
+| `inspect` | 指纹判定 `studio` |
+| `plan` | 172 张源表、**169 张 carry**、`needModelTables=0`、`blockedTables=0`、114594 行待导入 |
+| `import` | **passed**，150 秒，114594 行 |
+| `verify` | **passed**，`countErrors` 为空 |
+
+补充核对：169 张 carry 表**逐表行数比对，0 处不一致**；`id_sequences` 计数已合并到真实值（ATTEMPT 1029、MODEL 966、PTIER 1226）；导入后画布节点类型与源库完全一致。
+
+### 5. 真实数据上暴露的四个缺陷（SQLite 全部测不出来）
+
+**① 序列计数会被种子行吃掉（最危险）**
+目标迁移把 7 个 `id_sequences` 行预置为 0，而真实库是 1029/966/1226。导入用 `ON CONFLICT DO NOTHING` 时目标行赢，计数回退到 0 → 切流后新建记录会与既有 ID 冲突。
+修法：新增 `counterTables` 策略，拷贝后按「取较大值」合并（`WHERE value < 源值`），绝不把计数改小。
+
+**② 其余三张目标种子表会直接挡住导入**
+`skill_curation_roots`（5 行）、`skill_curation_settings`（1 行）、`id_sequences`（7 行）都是目标迁移预置的。实测这三张表在真实 Studio 库与目标种子**内容完全一致**，因此并入 `targetSeededTables`，用 `DO NOTHING` 合并（`id_sequences` 另行做①的取大值）。
+
+**③ 进度表主键短于实际要写入的 ID**
+`studio_migration_batches.id` 是 `varchar(36)`，而 ID 是 `导入ID:表名`，实测可达 38+ 字符。SQLite 不校验 varchar 长度，PostgreSQL 直接报 `value too long`。已加宽到 200 并注释原因。
+
+**④ 导入顺序没有尊重外键**
+表按字母序导入，`cloud_agent_event_records` 排在 `cloud_agent_executions` 前面，触发 `fk_cloud_agent_executions_journal` 外键失败。SQLite 默认不校验外键，所以一直没暴露。
+修法：新增 `orderByDependencies`，读目标库外键关系做拓扑排序（同层字母序、遇环按原序收尾），PostgreSQL 与 SQLite 各一套读取实现。
+
+**⑤ 附带发现：导入绕过了 v129**
+v129 只在建库时重写「已存在」的画布；导入发生在建库之后，旧格式画布会原样搬进目标且不会被任何后续迁移处理。为此给 `verify` 增加画布格式检查：扫描目标 `canvas_projects` / `canvas_snapshots`，发现仍含退役节点就报错并提示补跑归一。真实数据上该项为空（39 个画布都是统一格式），但这是沉默缺口，必须可发现。
+
+### 验证汇总
+
+| 检查 | 结果 |
+| --- | --- |
+| 真实副本恢复一致性 | 172 表、账本 110/109、yingce 4、业务行数全对 |
+| 真实数据 plan | 169 carry、needModel 0、blocked 0 |
+| 真实数据 import / verify | 均 passed，114594 行 |
+| carry 表逐表行数 | 169 张，0 处不一致 |
+| 序列计数 | 合并为真实值 |
+| 画布格式 | 导入后 39 个画布节点类型与源一致 |
+| studiomigration 全量 | 34 个用例通过（新增计数合并、拓扑排序、画布格式检查用例） |
+| 架构守卫 | 无 stale、无新增 |
+
+### 仍未验证（如实保留）
+
+- 只跑了 CLI 直连，**没有起真实服务进程**（HTTP 层、Agent Worker、Redis 协调均未涉及）。
+- **没有演练「切换后应用起不来再切回」的完整编排**；上一轮只验证了备份/恢复这一单元的可靠性。
+- Studio 的 114 行 `cloud_agent_executions` 被导入到 fork 的 45 列运行时表里，**运行期是否安全未验证**（该表在 fork 有恢复/租约等 27 个额外列）。这是下一步要单独判断的设计问题。
+- 前端、P3 业务闭环、P4/P5 能力移植未开始。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

@@ -52,10 +52,11 @@
 
 1. 上游 12 个官方迁移与 `yingce_schema_migrations` 独立账本落地，否则 `plan` 永远把上游表判为 `need_model`，导入无法完成。
    - 12 项已全部落地（v118–v129），`CurrentSchemaVersion = 129`。
-   - **`canvas_unified_text_nodes`（v129）的真实影响面未测量**：真实副本 `canvas_projects` 为 0 行，但 `canvas_snapshots` 与 `cloud_agent_canvas_mutations` 的行数没有记录。P6 演练必须先统计这两张表，并做迁移前后的画布快照对比与单画布回放。
+   - `canvas_unified_text_nodes`（v129）**影响面已实测**：真实副本 `canvas_projects` 为 **39 行**（此前误记为 0，实为另一张 `projects` 表为 0），39 个画布的节点类型全是 image/video/text/script/audio/frame，**无退役类型**，v129 对真实数据是空操作。导入后由 verify 的画布格式检查复核通过。
 2. 真实副本上跑通四段工具并留存报告。
-   - 已在自建 PG 17 库上跑通 `inspect/plan/import/verify`，并演练中断续跑与备份恢复（见验证日志「P6 实测」）。
-   - **仍缺**：把那份 34.9 MiB 的生产 dump 恢复到 PG 后跑同一套工具；本轮用的是自建夹具。
+   - **已完成**：34.9 MiB 生产 dump 恢复到 PG 17 后，`inspect/plan/import/verify` 全 passed；169 张 carry 表逐表行数 0 处不一致，114594 行。
+   - 已演练中断续跑（30000 行杀进程）与备份恢复。
+   - **仍缺**：真实服务进程（HTTP/Agent Worker/Redis）未验证。
 3. 前端页面与主题移植（P2/P5）。
 4. P3 的邀请、计价、会员、审核业务闭环。
 5. P7 全量验证：`bun scripts/verify-before-push.mjs --mode full`，以及真实 PostgreSQL/Redis 路径。

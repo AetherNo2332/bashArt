@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	canvasdoc "yingce/backend/internal/canvas/document"
 
 	"gorm.io/gorm"
 )
@@ -57,6 +58,13 @@ func Verify(source, target *gorm.DB) (Report, error) {
 
 	sort.Strings(report.CountErrors)
 	sort.Strings(report.FinancialErrors)
+	if err := checkCanvasNodeFormat(target, &report); err != nil {
+		return report, err
+	}
+	if len(report.CountErrors) > 0 {
+		report.Status = StatusFailed
+		return report, nil
+	}
 	report.Status = StatusPassed
 	if len(report.CountErrors) > 0 || len(report.FinancialErrors) > 0 {
 		report.Status = StatusFailed
@@ -265,4 +273,42 @@ func columnSum(db *gorm.DB, table, column string) (int64, error) {
 		return 0, fmt.Errorf("sum %s.%s: %w", table, column, err)
 	}
 	return total, nil
+}
+
+// checkCanvasNodeFormat 核对目标库里的画布是否还有退役节点类型。
+//
+// 为什么需要这一步：v129 只在「建库时」重写已存在的画布；导入发生在建库之后，
+// 旧格式画布会原样搬进目标且不会再被任何迁移处理。这里把它变成可见的核验项，
+// 而不是留一个沉默的格式不一致。
+func checkCanvasNodeFormat(target *gorm.DB, report *Report) error {
+	for _, table := range []string{"canvas_projects", "canvas_snapshots"} {
+		if !target.Migrator().HasTable(table) {
+			continue
+		}
+		column := "payload_json"
+		if !target.Migrator().HasColumn(table, column) {
+			continue
+		}
+		var payloads []string
+		if err := target.Table(table).Select(column).Where(column + " IS NOT NULL AND " + column + " <> ''").Scan(&payloads).Error; err != nil {
+			return fmt.Errorf("read %s payloads: %w", table, err)
+		}
+		stale := 0
+		for _, payload := range payloads {
+			_, changed, err := canvasdoc.Canonicalize([]byte(payload))
+			if err != nil {
+				report.CountErrors = append(report.CountErrors, fmt.Sprintf("%s: 画布内容无法解析：%v", table, err))
+				continue
+			}
+			if changed {
+				stale++
+			}
+		}
+		if stale > 0 {
+			report.CountErrors = append(report.CountErrors, fmt.Sprintf(
+				"%s: %d 个画布仍含退役节点类型，需在导入后补跑节点归一", table, stale,
+			))
+		}
+	}
+	return nil
 }

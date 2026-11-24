@@ -29,6 +29,20 @@ const defaultImportBatchSize = 500
 var targetSeededTables = map[string]string{
 	// v123 写入 builtin-github / builtin-feishu 两个模板，源库可能已有同名或自定义模板。
 	"mcp_server_templates": "目标迁移内置 MCP 目录模板",
+	// 目标迁移预置了 7 个来源前缀的序列行（值全为 0），源库同名行的值才是真实计数。
+	"id_sequences": "目标迁移预置了 ID 序列行",
+	// 技能库默认分类与单例设置；实测真实 Studio 库与目标种子内容完全一致。
+	"skill_curation_roots":    "目标迁移预置了技能库默认分类",
+	"skill_curation_settings": "目标迁移预置了技能库单例设置",
+}
+
+// counterTables 是自增序列表：同名行必须取「较大值」，不能因为目标已有种子行就丢弃源值。
+// 否则迁移后计数回退，新建记录会与既有 ID 冲突。
+var counterTables = map[string]struct {
+	key   string
+	value string
+}{
+	"id_sequences": {key: "name", value: "value"},
 }
 
 // ErrTargetNotEmpty 表示目标库已有业务数据且不是同一次导入，import 拒绝执行。
@@ -85,11 +99,16 @@ func Import(source, target *gorm.DB, options ImportOptions) (Report, error) {
 		return report, err
 	}
 
-	for _, item := range carry {
+	// 目标库的外键要求父表先导入；按字母序会把子表排到父表前面。
+	for _, item := range orderByDependencies(target, carry) {
 		written, copyErr := copyTable(source, target, importID, item.Table, batchSize)
 		if copyErr != nil {
 			markRunFailed(target, importID, copyErr)
 			return report, copyErr
+		}
+		if err := reconcileCounters(source, target, item.Table); err != nil {
+			markRunFailed(target, importID, err)
+			return report, err
 		}
 		if err := updateBatchProgress(target, importID, item.Table, written); err != nil {
 			markRunFailed(target, importID, err)
@@ -234,4 +253,46 @@ func plural(count int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// reconcileCounters 合并自增序列：拷贝用的是 ON CONFLICT DO NOTHING，
+// 目标迁移预置的种子行（值 0）会赢过源库真实计数。这里改成「取较大值」，
+// 否则迁移后计数回退，新建记录会与既有 ID 冲突。
+func reconcileCounters(source, target *gorm.DB, table string) error {
+	policy, ok := counterTables[table]
+	if !ok {
+		return nil
+	}
+	sourceRows, err := source.Table(quoteIdentifier(source, table)).
+		Select(quotedList(source, []string{policy.key, policy.value})).Rows()
+	if err != nil {
+		return fmt.Errorf("read source %s counters: %w", table, err)
+	}
+	type counter struct {
+		key   string
+		value int64
+	}
+	var counters []counter
+	for sourceRows.Next() {
+		var key string
+		var value int64
+		if err := sourceRows.Scan(&key, &value); err != nil {
+			sourceRows.Close()
+			return fmt.Errorf("scan source %s counters: %w", table, err)
+		}
+		counters = append(counters, counter{key: key, value: value})
+	}
+	sourceRows.Close()
+	if err := sourceRows.Err(); err != nil {
+		return err
+	}
+	for _, item := range counters {
+		// 只在源值更大时上调，绝不把计数改小。
+		if err := target.Table(quoteIdentifier(target, table)).
+			Where(quoteIdentifier(target, policy.key)+" = ? AND "+quoteIdentifier(target, policy.value)+" < ?", item.key, item.value).
+			UpdateColumn(policy.value, item.value).Error; err != nil {
+			return fmt.Errorf("reconcile %s counter %q: %w", table, item.key, err)
+		}
+	}
+	return nil
 }

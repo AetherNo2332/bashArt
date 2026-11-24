@@ -383,3 +383,94 @@ func TestVerifyFlagsSourceKeysMissingFromSeededTarget(t *testing.T) {
 		t.Fatalf("countErrors = %v, want a missing-key finding for mcp_server_templates", report.CountErrors)
 	}
 }
+
+// TestImportReconcilesCounters 验证自增序列表取较大值：
+// 目标迁移预置的种子行（值 0）不能把源库真实计数盖掉，否则迁移后 ID 会冲突。
+func TestImportReconcilesCounters(t *testing.T) {
+	source := importSourceFixture(t, "counter-source")
+	target := importTargetFixture(t, "counter-target")
+	for _, db := range []*gorm.DB{source, target} {
+		if err := db.Exec("CREATE TABLE id_sequences (name text primary key, value integer not null default 0)").Error; err != nil {
+			t.Fatalf("create id_sequences: %v", err)
+		}
+	}
+	// 目标种子：全为 0；另有一条比源库更大的值，必须保留。
+	seed := []struct {
+		name  string
+		value int
+	}{{"id:ATTEMPT", 0}, {"id:CHANNEL", 0}, {"id:BIGGER", 500}}
+	for _, row := range seed {
+		if err := target.Exec("INSERT INTO id_sequences (name, value) VALUES (?, ?)", row.name, row.value).Error; err != nil {
+			t.Fatalf("seed target: %v", err)
+		}
+	}
+	sourceRows := []struct {
+		name  string
+		value int
+	}{{"id:ATTEMPT", 1029}, {"id:CHANNEL", 19}, {"id:BIGGER", 7}}
+	for _, row := range sourceRows {
+		if err := source.Exec("INSERT INTO id_sequences (name, value) VALUES (?, ?)", row.name, row.value).Error; err != nil {
+			t.Fatalf("seed source: %v", err)
+		}
+	}
+
+	if _, err := Import(source, target, ImportOptions{ImportID: "run-counter", ExpectedTargetSchema: 117}); err != nil {
+		t.Fatalf("Import() error = %v", err)
+	}
+	want := map[string]int64{"id:ATTEMPT": 1029, "id:CHANNEL": 19, "id:BIGGER": 500}
+	for name, expected := range want {
+		var got int64
+		if err := target.Table("id_sequences").Select("value").Where("name = ?", name).Scan(&got).Error; err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if got != expected {
+			t.Fatalf("%s = %d, want %d", name, got, expected)
+		}
+	}
+	report, err := Verify(source, target)
+	if err != nil {
+		t.Fatalf("Verify() error = %v", err)
+	}
+	if report.Status != StatusPassed {
+		t.Fatalf("verify status = %q, errors = %v", report.Status, report.CountErrors)
+	}
+}
+
+// TestOrderByDependenciesPutsParentsFirst 验证外键排序：子表不能排在父表前面。
+func TestOrderByDependenciesPutsParentsFirst(t *testing.T) {
+	db := newSourceDB(t, "order-dependencies")
+	for _, ddl := range []string{
+		"CREATE TABLE z_parent (id text primary key)",
+		"CREATE TABLE a_child (id text primary key, parent_id text references z_parent(id))",
+	} {
+		if err := db.Exec(ddl).Error; err != nil {
+			t.Fatalf("create table: %v", err)
+		}
+	}
+	tables := []TablePlan{{Table: "a_child"}, {Table: "z_parent"}}
+	ordered := orderByDependencies(db, tables)
+	if len(ordered) != 2 {
+		t.Fatalf("ordered length = %d, want 2", len(ordered))
+	}
+	if ordered[0].Table != "z_parent" {
+		t.Fatalf("first table = %q, want z_parent (parent before child)", ordered[0].Table)
+	}
+}
+
+// TestOrderByDependenciesKeepsAlphabeticalWithoutEdges 验证无外键时保持字母序。
+func TestOrderByDependenciesKeepsAlphabeticalWithoutEdges(t *testing.T) {
+	db := newSourceDB(t, "order-no-edges")
+	for _, ddl := range []string{
+		"CREATE TABLE alpha (id text primary key)",
+		"CREATE TABLE beta (id text primary key)",
+	} {
+		if err := db.Exec(ddl).Error; err != nil {
+			t.Fatalf("create table: %v", err)
+		}
+	}
+	tables := []TablePlan{{Table: "alpha"}, {Table: "beta"}}
+	ordered := orderByDependencies(db, tables)
+	if ordered[0].Table != "alpha" || ordered[1].Table != "beta" {
+		t.Fatalf("order = %v, want alphabetical", []string{ordered[0].Table, ordered[1].Table})
+	}
+}

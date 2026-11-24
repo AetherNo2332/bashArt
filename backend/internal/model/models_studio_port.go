@@ -151,7 +151,9 @@ const (
 // StudioMigrationBatch 是按表记录的导入进度。每批数据与它的进度记录在同一事务提交，
 // 因此中断后可以从这张表判断哪些表已导入完、哪些要重跑。
 type StudioMigrationBatch struct {
-	ID           string    `json:"id" gorm:"primaryKey;size:36"`
+	// ID 是「导入 ID + 表名」拼出来的自然键；表名可达 96 字符、导入 ID 可达 64，
+	// 所以必须留够长度——PostgreSQL 会真的按 varchar 长度拒绝（SQLite 不校验）。
+	ID           string    `json:"id" gorm:"primaryKey;size:200"`
 	ImportID     string    `json:"importId" gorm:"size:64;not null;uniqueIndex:idx_studio_migration_batch,priority:1"`
 	SourceTable  string    `json:"tableName" gorm:"column:table_name;size:96;not null;uniqueIndex:idx_studio_migration_batch,priority:2"`
 	RowsImported int64     `json:"rowsImported;not null;default:0"`
