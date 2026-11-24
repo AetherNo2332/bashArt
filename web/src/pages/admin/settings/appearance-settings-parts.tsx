@@ -17,6 +17,7 @@ export const FILE_RULES: Record<AppearanceAssetSlot, { accept: string; maxBytes:
     "logo-dark": { accept: "image/png,image/jpeg,image/webp", maxBytes: 5 << 20, label: "深色模式 Logo" },
     poster: { accept: "image/png,image/jpeg,image/webp", maxBytes: 10 << 20, label: "视频封面" },
     video: { accept: "video/mp4,video/webm", maxBytes: 256 << 20, label: "品牌视频" },
+    "contact-qr": { accept: "image/png,image/jpeg,image/webp", maxBytes: 5 << 20, label: "联系二维码" },
 };
 
 export function AssetPicker({

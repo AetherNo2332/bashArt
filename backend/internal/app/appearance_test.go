@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"math"
 	"mime/multipart"
 	"net/http"
@@ -568,4 +569,64 @@ func newAppearanceTestService(t *testing.T) (*Service, *gorm.DB, string, *model.
 	}
 	dataDir := t.TempDir()
 	return New(repository.New(db), dataDir), db, dataDir, admin
+}
+
+// 联系页二维码是安装级本地资源：上传后公开外观要给出 contactQrUrl，
+// 未配置或资源缺失时要降级成占位（不能把坏链接发给前端）。
+func TestContactQRAppearanceAssetRoundTrip(t *testing.T) {
+	svc, db, dataDir, admin := newAppearanceTestService(t)
+	pngBytes := append([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}, bytes.Repeat([]byte{0}, 32)...)
+
+	resource, err := svc.UploadAppearanceAsset(admin, AppearanceAssetContactQR, multipartFileHeader(t, "contact.png", "image/png", pngBytes))
+	if err != nil {
+		t.Fatalf("UploadAppearanceAsset(contact-qr): %v", err)
+	}
+	if resource.Provider != "local" {
+		t.Fatalf("contact QR storage = %#v, want local", resource)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "resources", filepath.FromSlash(resource.ObjectKey))); err != nil {
+		t.Fatalf("contact QR local file: %v", err)
+	}
+
+	setting, err := svc.UpdateAppearance(admin, AppearanceSetting{
+		BrandName: "HIMA Studio", BrandSlug: "hima-studio", AuthHeroTitle: defaultAppearanceHeroTitle,
+		LogoFrameEnabled: true, SkinID: defaultAppearanceSkinID,
+		ContactQRResourceID: resource.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !setting.Public.ContactQRConfigured || !strings.Contains(setting.Public.ContactQRURL, AppearanceAssetContactQR) {
+		t.Fatalf("public contact QR = %q configured=%v", setting.Public.ContactQRURL, setting.Public.ContactQRConfigured)
+	}
+
+	delivery, err := svc.PrepareAppearanceAssetDelivery(AppearanceAssetContactQR, ResourceAccessOptions{}, "")
+	if err != nil {
+		t.Fatalf("PrepareAppearanceAssetDelivery: %v", err)
+	}
+	if delivery == nil || delivery.Stream == nil {
+		t.Fatal("contact QR delivery is nil")
+	}
+	// 读一段确认拿到的是本地文件，然后立刻关闭，避免 Windows 上临时目录被占用无法清理。
+	buffer := make([]byte, 8)
+	read, readErr := io.ReadFull(delivery.Stream.Body, buffer)
+	closeErr := delivery.Stream.Body.Close()
+	if readErr != nil || read != len(buffer) || closeErr != nil {
+		t.Fatalf("read contact QR bytes: read=%d err=%v close=%v", read, readErr, closeErr)
+	}
+	if !bytes.Equal(buffer[:4], pngBytes[:4]) {
+		t.Fatalf("contact QR bytes = % x", buffer[:4])
+	}
+
+	// 资源被删掉后必须回落到未配置状态。
+	if err := db.Delete(&model.Resource{}, "id = ?", resource.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	appearance, err := svc.Appearance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if appearance.ContactQRConfigured || appearance.ContactQRURL != "" {
+		t.Fatalf("missing contact QR should fall back, got %q configured=%v", appearance.ContactQRURL, appearance.ContactQRConfigured)
+	}
 }

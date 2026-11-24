@@ -1,12 +1,10 @@
 package app
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"mime/multipart"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,19 +23,22 @@ import (
 const appearanceSettingKey = "appearance"
 
 const (
-	AppearanceAssetLogo        = "logo"
-	AppearanceAssetDarkLogo    = "logo-dark"
-	AppearanceAssetVideo       = "video"
-	AppearanceAssetPoster      = "poster"
+	AppearanceAssetLogo     = "logo"
+	AppearanceAssetDarkLogo = "logo-dark"
+	AppearanceAssetVideo    = "video"
+	AppearanceAssetPoster   = "poster"
+	// 联系页二维码：安装级小图片，与 Logo 一样存放在本地资源目录。
+	AppearanceAssetContactQR   = "contact-qr"
 	AppearanceAssetUpdateImage = "update-image"
 	AppearanceAssetUpdateVideo = "update-video"
 )
 
 const (
-	appearanceSchemaVersion        = 11
-	appearanceLogoMaxBytes   int64 = 5 << 20
-	appearancePosterMaxBytes int64 = 10 << 20
-	appearanceVideoMaxBytes  int64 = 256 << 20
+	appearanceSchemaVersion           = 11
+	appearanceLogoMaxBytes      int64 = 5 << 20
+	appearancePosterMaxBytes    int64 = 10 << 20
+	appearanceVideoMaxBytes     int64 = 256 << 20
+	appearanceContactQRMaxBytes int64 = 5 << 20
 )
 
 const (
@@ -64,6 +65,7 @@ type AppearanceSetting struct {
 	LogoFrameEnabled          bool                  `json:"logoFrameEnabled"`
 	AuthVideoResourceID       string                `json:"authVideoResourceId"`
 	AuthVideoPosterResourceID string                `json:"authVideoPosterResourceId"`
+	ContactQRResourceID       string                `json:"contactQrResourceId"`
 	AuthVideoAutoplay         bool                  `json:"authVideoAutoplay"`
 	SkinID                    string                `json:"skinId"`
 	SkinThemes                []AppearanceSkinTheme `json:"skinThemes"`
@@ -89,6 +91,7 @@ type PublicAppearanceSetting struct {
 	LogoFrameEnabled          bool                `json:"logoFrameEnabled"`
 	AuthVideoURL              string              `json:"authVideoUrl"`
 	AuthVideoPosterURL        string              `json:"authVideoPosterUrl"`
+	ContactQRURL              string              `json:"contactQrUrl"`
 	AuthVideoAutoplay         bool                `json:"authVideoAutoplay"`
 	SkinID                    string              `json:"skinId"`
 	ActiveSkin                AppearanceSkinTheme `json:"activeSkin"`
@@ -103,6 +106,7 @@ type PublicAppearanceSetting struct {
 	DarkLogoConfigured        bool                `json:"darkLogoConfigured"`
 	AuthVideoConfigured       bool                `json:"authVideoConfigured"`
 	AuthVideoPosterConfigured bool                `json:"authVideoPosterConfigured"`
+	ContactQRConfigured       bool                `json:"contactQrConfigured"`
 	Configured                bool                `json:"configured"`
 	Revision                  string              `json:"revision"`
 	UpdatedAt                 time.Time           `json:"updatedAt,omitempty"`
@@ -130,28 +134,6 @@ func defaultAppearanceSetting() AppearanceSetting {
 		SkinThemes:        defaultAppearanceSkinThemes(),
 		RedeemPurchaseURL: defaultRedeemPurchaseURL,
 	}
-}
-
-func AppearanceAssetMaxBytes(slot string) (int64, error) {
-	slot = strings.TrimSpace(slot)
-	switch strings.TrimSpace(slot) {
-	case AppearanceAssetLogo, AppearanceAssetDarkLogo:
-		return appearanceLogoMaxBytes, nil
-	case AppearanceAssetPoster, AppearanceAssetUpdateImage:
-		return appearancePosterMaxBytes, nil
-	case AppearanceAssetVideo, AppearanceAssetUpdateVideo:
-		return appearanceVideoMaxBytes, nil
-	default:
-		return 0, BadAuthRequest("外观资源类型无效")
-	}
-}
-
-func appearanceSlotIsVideo(slot string) bool {
-	return slot == AppearanceAssetVideo || slot == AppearanceAssetUpdateVideo
-}
-
-func appearanceAssetSlots() []string {
-	return []string{AppearanceAssetLogo, AppearanceAssetDarkLogo, AppearanceAssetVideo, AppearanceAssetPoster}
 }
 
 func (s *Service) Appearance() (*PublicAppearanceSetting, error) {
@@ -209,6 +191,7 @@ func (s *Service) UpdateAppearance(actor *model.User, value AppearanceSetting) (
 	value.DarkLogoResourceID = strings.TrimSpace(value.DarkLogoResourceID)
 	value.AuthVideoResourceID = strings.TrimSpace(value.AuthVideoResourceID)
 	value.AuthVideoPosterResourceID = strings.TrimSpace(value.AuthVideoPosterResourceID)
+	value.ContactQRResourceID = strings.TrimSpace(value.ContactQRResourceID)
 	value.SkinID = strings.TrimSpace(value.SkinID)
 	if len(value.SkinThemes) == 0 {
 		value.SkinThemes = defaultAppearanceSkinThemes()
@@ -322,7 +305,7 @@ func (s *Service) UploadAppearanceAsset(actor *model.User, slot string, header *
 	// Logos are tiny, installation-owned assets. Keep them in the server's
 	// persistent resource directory so their availability and cost do not
 	// depend on the administrator's currently selected object storage.
-	if slot == AppearanceAssetLogo || slot == AppearanceAssetDarkLogo {
+	if slot == AppearanceAssetLogo || slot == AppearanceAssetDarkLogo || slot == AppearanceAssetContactQR {
 		resource, err = s.uploadLocalResource(actor.ID, header, kind, 0, 0, 0)
 	} else {
 		resource, err = s.UploadResource(actor.ID, header, kind, 0, 0, 0)
@@ -400,6 +383,7 @@ func (s *Service) appearanceResourceReferences(resourceIDs []string) map[string]
 		{resourceID: value.DarkLogoResourceID, title: "深色模式品牌 Logo"},
 		{resourceID: value.AuthVideoResourceID, title: "登录页品牌视频"},
 		{resourceID: value.AuthVideoPosterResourceID, title: "登录页视频封面"},
+		{resourceID: value.ContactQRResourceID, title: "联系二维码"},
 		{resourceID: value.Canvas.Live2DResourceID, title: "画布 Agent Live2D 形象"},
 		{resourceID: value.Canvas.AvatarBundleResourceID, title: "画布 Agent 动画包"},
 	}
@@ -493,6 +477,8 @@ func (s *Service) resolveAvailableAppearanceAssets(value AppearanceSetting) Appe
 			value.AuthVideoResourceID = ""
 		case AppearanceAssetPoster:
 			value.AuthVideoPosterResourceID = ""
+		case AppearanceAssetContactQR:
+			value.ContactQRResourceID = ""
 		}
 	}
 	if value.Canvas.AvatarBundleResourceID != "" && !s.agentAvatarBundleAvailable(value.Canvas.AvatarBundleResourceID) {
@@ -618,105 +604,6 @@ func (s *Service) validateAppearanceResource(actor *model.User, slot string, res
 	return validateAppearanceResourceType(slot, resource)
 }
 
-func validateAppearanceResourceType(slot string, resource *model.Resource) error {
-	if resource == nil || resource.Status != model.ResourceStatusReady {
-		return BadAuthRequest("外观资源尚未上传完成")
-	}
-	mimeType := strings.ToLower(strings.TrimSpace(strings.Split(resource.MimeType, ";")[0]))
-	allowed := appearanceAllowedMIMETypes(slot)
-	if _, exists := allowed[mimeType]; !exists {
-		return BadAuthRequest("外观资源文件类型不受支持")
-	}
-	if appearanceSlotIsVideo(slot) && resource.Kind != "video" {
-		return BadAuthRequest("该外观资源必须是视频")
-	}
-	if !appearanceSlotIsVideo(slot) && resource.Kind != "image" {
-		return BadAuthRequest("Logo 和视频封面必须是图片资源")
-	}
-	return nil
-}
-
-func validateAppearanceUpload(slot string, header *multipart.FileHeader) (string, error) {
-	maxBytes, err := AppearanceAssetMaxBytes(slot)
-	if err != nil {
-		return "", err
-	}
-	if header == nil || header.Size <= 0 || header.Size > maxBytes {
-		return "", BadAuthRequest(fmt.Sprintf("%s大小必须在 %dMB 以内", appearanceAssetLabel(slot), maxBytes>>20))
-	}
-	file, err := header.Open()
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	buffer := make([]byte, 512)
-	read, readErr := file.Read(buffer)
-	if readErr != nil && read == 0 {
-		return "", BadAuthRequest("外观资源内容无法读取")
-	}
-	mimeType := detectAppearanceMIME(slot, buffer[:read], header.Size)
-	if _, exists := appearanceAllowedMIMETypes(slot)[mimeType]; !exists {
-		return "", BadAuthRequest(appearanceAssetLabel(slot) + "文件类型不受支持")
-	}
-	return mimeType, nil
-}
-
-func detectAppearanceMIME(slot string, data []byte, fileSize int64) string {
-	mimeType := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0]))
-	if !appearanceSlotIsVideo(slot) || mimeType == "video/mp4" || len(data) < 12 {
-		return mimeType
-	}
-	// Go's generic sniffer only recognises a subset of MP4 compatible brands.
-	// Accept a structurally valid ISO Base Media File Format `ftyp` first box,
-	// which covers common `isom`, `iso2`, `avc1`, `M4V ` and similar MP4 files.
-	boxSize := int64(binary.BigEndian.Uint32(data[:4]))
-	if string(data[4:8]) == "ftyp" && boxSize >= 12 && boxSize%4 == 0 && boxSize <= fileSize {
-		return "video/mp4"
-	}
-	return mimeType
-}
-
-func appearanceAllowedMIMETypes(slot string) map[string]struct{} {
-	if appearanceSlotIsVideo(slot) {
-		return map[string]struct{}{"video/mp4": {}, "video/webm": {}}
-	}
-	return map[string]struct{}{"image/png": {}, "image/jpeg": {}, "image/webp": {}}
-}
-
-func appearanceAssetLabel(slot string) string {
-	switch slot {
-	case AppearanceAssetLogo:
-		return "浅色模式品牌 Logo"
-	case AppearanceAssetDarkLogo:
-		return "深色模式品牌 Logo"
-	case AppearanceAssetPoster:
-		return "视频封面"
-	case AppearanceAssetVideo:
-		return "品牌视频"
-	case AppearanceAssetUpdateImage:
-		return "公告图片"
-	case AppearanceAssetUpdateVideo:
-		return "公告视频"
-	default:
-		return "外观资源"
-	}
-}
-
-func appearanceResourceID(value AppearanceSetting, slot string) string {
-	switch slot {
-	case AppearanceAssetLogo:
-		return value.LogoResourceID
-	case AppearanceAssetDarkLogo:
-		return value.DarkLogoResourceID
-	case AppearanceAssetVideo:
-		return value.AuthVideoResourceID
-	case AppearanceAssetPoster:
-		return value.AuthVideoPosterResourceID
-	default:
-		return ""
-	}
-}
-
 func publicAppearanceSetting(setting *model.SystemSetting, value AppearanceSetting) *PublicAppearanceSetting {
 	revision := "builtin"
 	if setting != nil {
@@ -781,6 +668,11 @@ func publicAppearanceSetting(setting *model.SystemSetting, value AppearanceSetti
 		result.AuthVideoPosterConfigured = true
 		result.AuthVideoPosterURL = appearanceAssetURL(AppearanceAssetPoster, revision)
 	}
+	// 联系页二维码独立于品牌视频：只配二维码、不配视频也要生效。
+	if value.ContactQRResourceID != "" {
+		result.ContactQRConfigured = true
+		result.ContactQRURL = appearanceAssetURL(AppearanceAssetContactQR, revision)
+	}
 	return result
 }
 
@@ -828,8 +720,4 @@ func (s *Service) appearanceIdentity() (string, string) {
 		return defaultAppearanceBrandName, defaultAppearanceBrandSlug
 	}
 	return value.BrandName, value.BrandSlug
-}
-
-func appearanceAssetURL(slot string, revision string) string {
-	return "/api/public/appearance/assets/" + url.PathEscape(slot) + "?v=" + url.QueryEscape(revision)
 }

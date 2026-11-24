@@ -51,6 +51,8 @@ export type AdminAppearance = {
     logoFrameEnabled: boolean;
     authVideoResourceId: string;
     authVideoPosterResourceId: string;
+    /** 联系页二维码图片资源（安装级本地资源）。 */
+    contactQrResourceId: string;
     authVideoAutoplay: boolean;
     skinId: string;
     skinThemes: SkinDefinition[];
@@ -68,7 +70,7 @@ export type AdminAppearance = {
     updatedAt?: string;
 };
 
-export type AppearanceAssetSlot = "logo" | "logo-dark" | "video" | "poster";
+export type AppearanceAssetSlot = "logo" | "logo-dark" | "video" | "poster" | "contact-qr";
 export type AppearanceAssetUploadSlot = AppearanceAssetSlot;
 
 export type AppearanceResource = {
@@ -108,6 +110,7 @@ export async function updateAdminAppearance(
         | "logoFrameEnabled"
         | "authVideoResourceId"
         | "authVideoPosterResourceId"
+        | "contactQrResourceId"
         | "authVideoAutoplay"
         | "skinId"
         | "skinThemes"

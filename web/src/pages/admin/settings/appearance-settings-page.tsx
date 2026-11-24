@@ -21,8 +21,8 @@ import { type DraftFiles, FILE_RULES, type ResetState } from "./appearance-setti
 
 export { type DraftFiles, FILE_RULES, type ResetState } from "./appearance-settings-parts";
 
-const EMPTY_FILES: DraftFiles = { logo: null, "logo-dark": null, video: null, poster: null };
-const EMPTY_RESETS: ResetState = { logo: false, "logo-dark": false, video: false, poster: false };
+const EMPTY_FILES: DraftFiles = { logo: null, "logo-dark": null, video: null, poster: null, "contact-qr": null };
+const EMPTY_RESETS: ResetState = { logo: false, "logo-dark": false, video: false, poster: false, "contact-qr": false };
 
 export default function AppearanceSettingsPage() {
     const { message, modal } = App.useApp();
@@ -59,6 +59,7 @@ export default function AppearanceSettingsPage() {
         "logo-dark": useRef<HTMLInputElement>(null),
         video: useRef<HTMLInputElement>(null),
         poster: useRef<HTMLInputElement>(null),
+        "contact-qr": useRef<HTMLInputElement>(null),
     };
 
     const dirty =
@@ -356,8 +357,9 @@ export default function AppearanceSettingsPage() {
                 "logo-dark": resets["logo-dark"] ? "" : setting.darkLogoResourceId,
                 video: resets.video ? "" : setting.authVideoResourceId,
                 poster: resets.poster ? "" : setting.authVideoPosterResourceId,
+                "contact-qr": resets["contact-qr"] ? "" : setting.contactQrResourceId,
             };
-            for (const slot of ["logo", "logo-dark", "video", "poster"] as AppearanceAssetSlot[]) {
+            for (const slot of ["logo", "logo-dark", "video", "poster", "contact-qr"] as AppearanceAssetSlot[]) {
                 const file = files[slot];
                 if (!file) continue;
                 const resource = await uploadAppearanceAsset(slot, file);
@@ -376,6 +378,7 @@ export default function AppearanceSettingsPage() {
                 logoFrameEnabled,
                 authVideoResourceId: ids.video,
                 authVideoPosterResourceId: ids.poster,
+                contactQrResourceId: ids["contact-qr"],
                 authVideoAutoplay,
                 skinId,
                 skinThemes,
@@ -636,6 +639,17 @@ export default function AppearanceSettingsPage() {
                                                         configured={Boolean(setting.authVideoResourceId) && !resets.video}
                                                         file={files.video}
                                                         inputRef={inputRefs.video}
+                                                        onSelect={selectFile}
+                                                        onReset={resetAsset}
+                                                        disabled={saving || refreshing || restoring}
+                                                    />
+                                                    <AssetPicker
+                                                        slot="contact-qr"
+                                                        title="联系二维码（可选）"
+                                                        description="展示在 /contact 联系页；支持 PNG / JPEG / WebP，不超过 5MB。未上传时联系页显示占位说明。"
+                                                        configured={Boolean(setting.contactQrResourceId) && !resets["contact-qr"]}
+                                                        file={files["contact-qr"]}
+                                                        inputRef={inputRefs["contact-qr"]}
                                                         onSelect={selectFile}
                                                         onReset={resetAsset}
                                                         disabled={saving || refreshing || restoring}

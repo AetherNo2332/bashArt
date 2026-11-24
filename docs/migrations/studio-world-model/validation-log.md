@@ -2020,6 +2020,32 @@ Studio 的 `/` 是落地页、工作台在 `/create`；目标分支原来 `/` �
   所以 `MEMBERSHIP_OPEN` 保持 `false`，只展示已购权益与会员内容。
 - 落地页为中文硬编码（与 Studio 原文一致），未接入目标分支的六语 i18n。
 
+## P2 续：联系二维码资产链路
+
+上一轮记录「联系页二维码只能显示占位」，因为目标分支的外观资产机制里没有二维码这一种。本轮补上了。
+
+### 实现
+
+Studio 的 `contactQrUrl` 走的是通用外观资产槽位；目标分支已有同一套机制（`slot → resourceId → /api/public/appearance/assets/:slot`），
+所以只需要新增一个槽位，不需要新路由：
+
+| 位置 | 改动 |
+| --- | --- |
+| `backend/internal/app/appearance_assets.go`（新文件） | 从 `appearance.go` 抽出槽位解析/校验（`AppearanceAssetMaxBytes`、`appearanceAssetSlots`、`validateAppearanceResourceType`、`appearanceAllowedMIMETypes`、`appearanceAssetLabel`、`appearanceResourceID`、`appearanceAssetURL` 等），并新增 `AppearanceAssetContactQR = "contact-qr"`（5MB，PNG/JPEG/WebP） |
+| `appearance.go` | 存储字段 `ContactQRResourceID`、公开字段 `ContactQRURL` / `ContactQRConfigured`；上传走本地资源目录（与 Logo 一致，不依赖对象存储）；公开 payload 独立于品牌视频，只配二维码也生效；资源引用登记，删文件前会拦 |
+| 前端 | `AppearanceAssetSlot` 增加 `contact-qr`、`FILE_RULES` 增加 5MB 图片规则、后台外观设置新增「联系二维码（可选）」上传器、保存时提交 `contactQrResourceId` |
+
+### 验证
+
+- 新增后端用例 `TestContactQRAppearanceAssetRoundTrip`：上传 → 公开 payload 给出 `contactQrUrl` → 能读到本地文件字节 → 删资源后自动回落为未配置；
+- `go test ./internal/app -run Appearance` 通过，`go vet` 通过；
+- 架构守卫：`appearance.go` 行数从 835 降到 723，基线同步下调；守卫剩余输出只有此前记录的 22 条继承项。
+
+### 顺带修掉的架构问题
+
+`appearance.go` 原来已贴着基线冻结值（835 行），再往里加槽位逻辑必然顶破基线。
+把「槽位 → 资源 → 地址」这一组函数抽成 `appearance_assets.go` 才是正解：文件回到 723 行，基线只能下调。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
