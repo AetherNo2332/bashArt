@@ -1342,6 +1342,50 @@ S36 标为 `passed`，但**证据里明确写了「未做真实 HTTP 上传端�
 - MCP 的应用层（`app/mcp.go`）、HTTP 接口、`outbound` 客户端与 Agent 工具桥接。
 - 站点访问记录（U04）、Agent 存储限额（U08）仍是只建表。
 
+## P7 起点：后端全量分片验证，发现并修复迁移工具漏表
+
+### 为什么现在做
+
+此前各阶段只跑受影响包的测试。这一轮按项目自己的分片方式跑完整后端：
+
+| 检查 | 结果 |
+| --- | --- |
+| `go-test-shard.mjs rest` | 通过，仅 `TestWorkspaceArchitecture`（继承的 22 处 baseline）失败 |
+| shard 1 | 全绿 |
+| shard 2 / 3 / 4 | 仅 `TestSettingsEncryptionKey*`（Windows 权限语义）失败 |
+| `go vet ./...` | 通过 |
+| `check-architecture-baseline` | 通过（无新增、无 stale） |
+| `go test ./internal/app -run TestAgentToolSchemaArtifactMatchesRuntime` | 通过 |
+
+### 发现：迁移工具漏登记 22 张表
+
+`cmd/migrate-sqlite-postgres` 第一次跑就红了，逐张列出「initialized schema table missing from copy list」：
+
+```
+moderation_cases, moderation_events, supplier_bill_reconciliations,
+studio_migration_runs, studio_migration_batches,
+channel_websites, channel_catalog_snapshots, channel_protocol_selections,
+site_traffic_events, creation_conversations, creation_conversation_messages,
+creation_conversation_resources, mcp_server_templates, mcp_connections,
+mcp_tool_executions, mcp_connection_grants, mcp_storage_usages,
+agent_storage_usages, yingce_schema_migrations,
+official_assets, official_asset_imports, official_asset_recommendations
+```
+
+这是我这几轮新增表时的真实疏漏：只写了迁移，没同步搬迁清单。后果不是「测试红」这么轻——**用这个工具把 SQLite 搬到 PostgreSQL 时，这 22 张表会被静默跳过**，会员、邀请码、审核、MCP、官方素材全部丢数据。
+
+修复：
+
+1. 新增 `database/studioPortModels()`，把 26 个模型登记进 `Models()`。它们仍由各自迁移 AutoMigrate，**不参与 v1 初始化**，升级边界不变。
+2. 二开独立账本类型从 `yingceSchemaMigration` 导出为 `YingceSchemaMigration`，一并登记，账本本身也能搬。
+3. 搬迁清单按父表在前补齐；`mcp_server_templates` 用 `migrateSeededTable` 覆盖目标端内置模板，避免主键冲突或重复。
+
+修复后 `cmd/migrate-sqlite-postgres` 与 `internal/database` 全通过。
+
+### 教训
+
+这个缺陷 `go build`、`go vet`、单包测试全都发现不了，只有跑全量分片才会暴露。此前的「跑受影响包」策略在**跨包契约**（迁移清单 ↔ 模型注册表）上是盲的。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

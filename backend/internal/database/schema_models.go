@@ -6,6 +6,7 @@ import "yingce/backend/internal/model"
 func Models() []any {
 	models := append(baselineModels(), &model.SkillCurationSetting{}, &model.SkillCurationCategory{},
 		&model.SkillCurationAssignment{}, &model.SkillCurationRoot{}, &model.SkillCurationRootAssignment{})
+	models = append(models, studioPortModels()...)
 	return append(models, &model.UserAgentSharedPreferences{}, &model.AgentScopeMemory{}, &model.AgentScopeMemoryWrite{})
 }
 

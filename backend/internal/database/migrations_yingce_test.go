@@ -46,7 +46,7 @@ func TestMigrateSchemaCreatesYingceLedger(t *testing.T) {
 		t.Fatalf("MigrateSchema() error = %v", err)
 	}
 	for _, item := range []any{
-		&yingceSchemaMigration{},
+		&YingceSchemaMigration{},
 		&model.OfficialAsset{},
 		&model.OfficialAssetImport{},
 		&model.OfficialAssetRecommendation{},
@@ -63,7 +63,7 @@ func TestMigrateSchemaCreatesYingceLedger(t *testing.T) {
 		t.Fatalf("yingce status = (%d, %v), want (%d, true)", current, present, yingceSchemaExpectedVersion())
 	}
 	for _, want := range realYingceLedger {
-		var row yingceSchemaMigration
+		var row YingceSchemaMigration
 		if err := db.First(&row, "version = ?", want.version).Error; err != nil {
 			t.Fatalf("yingce v%d not recorded: %v", want.version, err)
 		}
@@ -86,7 +86,7 @@ func TestMigrateSchemaYingceReentry(t *testing.T) {
 		t.Fatalf("second MigrateSchema() error = %v", err)
 	}
 	var count int64
-	if err := db.Model(&yingceSchemaMigration{}).Count(&count).Error; err != nil {
+	if err := db.Model(&YingceSchemaMigration{}).Count(&count).Error; err != nil {
 		t.Fatalf("count yingce migrations: %v", err)
 	}
 	if count != yingceSchemaExpectedVersion() {
@@ -101,7 +101,7 @@ func TestRequireSchemaVersionRejectsMissingYingceLedger(t *testing.T) {
 	if err := MigrateSchema(db); err != nil {
 		t.Fatalf("MigrateSchema() error = %v", err)
 	}
-	if err := db.Migrator().DropTable(&yingceSchemaMigration{}); err != nil {
+	if err := db.Migrator().DropTable(&YingceSchemaMigration{}); err != nil {
 		t.Fatalf("drop yingce ledger: %v", err)
 	}
 	err := RequireSchemaVersion(db)

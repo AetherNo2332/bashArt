@@ -537,4 +537,35 @@ var baseTableMigrations = []tableMigration{
 	migrateTable[model.TaskTextDelta]("task_text_delta"),
 	migrateTable[model.TaskLog]("task_logs"),
 	migrateTable[model.Result]("results"),
+
+	// Studio 二开与上游缺口新增的表（v111–v129）。
+	// 顺序按外键父表在前：迁移工具有依赖排序兜底，这里保持可读的自洽顺序。
+	migrateTable[model.MembershipGrant]("membership_grants"),
+	migrateTable[model.MembershipContent]("membership_contents"),
+	migrateTable[model.Invitation]("invitations"),
+	migrateTable[model.InvitationUse]("invitation_uses"),
+	migrateTable[model.ModerationCase]("moderation_cases"),
+	migrateTable[model.ModerationEvent]("moderation_events"),
+	migrateTable[model.SupplierBillReconciliation]("supplier_bill_reconciliations"),
+	migrateTable[model.StudioMigrationRun]("studio_migration_runs"),
+	migrateTable[model.StudioMigrationBatch]("studio_migration_batches"),
+	migrateTable[model.ChannelWebsite]("channel_websites"),
+	migrateTable[model.ChannelCatalogSnapshot]("channel_catalog_snapshots"),
+	migrateTable[model.ChannelProtocolSelection]("channel_protocol_selections"),
+	migrateTable[model.SiteTrafficEvent]("site_traffic_events"),
+	migrateTable[model.CreationConversation]("creation_conversations"),
+	migrateTable[model.CreationConversationMessage]("creation_conversation_messages"),
+	migrateTable[model.CreationConversationResource]("creation_conversation_resources"),
+	// 模板表有迁移内置的 2 个目录模板，必须用 seeded 版本覆盖目标端种子而不是重复插入。
+	migrateSeededTable[model.MCPServerTemplate]("mcp_server_templates"),
+	migrateTable[model.MCPConnection]("mcp_connections"),
+	migrateTable[model.MCPToolExecution]("mcp_tool_executions"),
+	migrateTable[model.MCPConnectionGrant]("mcp_connection_grants"),
+	migrateTable[model.MCPStorageUsage]("mcp_storage_usages"),
+	migrateTable[model.AgentStorageUsage]("agent_storage_usages"),
+	migrateTable[model.OfficialAsset]("official_assets"),
+	migrateTable[model.OfficialAssetImport]("official_asset_imports"),
+	migrateTable[model.OfficialAssetRecommendation]("official_asset_recommendations"),
+	// 独立账本也要一起搬，否则目标端会丢失二开迁移记录。
+	migrateTable[database.YingceSchemaMigration]("yingce_schema_migrations"),
 }

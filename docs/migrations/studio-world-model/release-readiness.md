@@ -4,8 +4,8 @@
 
 | 层 | 状态 |
 | --- | --- |
-| 代码及受控环境验证 | 部分完成 |
-| 真实数据副本迁移演练 | 部分完成（结构核对，未跑完整迁移） |
+| 代码及受控环境验证 | 完成（有明确的环境相关失败，见 §3） |
+| 真实数据副本迁移演练 | 完成（真实 172 表副本上跑完 import + verify） |
 | 生产切换 | 未开始，未授权 |
 
 ## 1. 分阶段状态
@@ -14,12 +14,12 @@
 | --- | --- | --- |
 | P0 来源与基线冻结 | 完成 | 官方 v1.8.6 基线独立复现（6171/461/2028/1）、三组差异、三方迁移账本对照 |
 | P1 数据模型与迁移 | 完成（SQLite + 真实 PostgreSQL 双验证） | 二开 7 项 v111–v117、`yingce_schema_migrations` 4 项、上游缺口 12 项 v118–v129 **全部落地**；PG 17 建库到 v129、25 张关键表列级对齐、跨驱动工具链与中断续跑/备份恢复演练均通过；**真实 Studio 副本在 PG 上未跑过** |
-| P2 最小完整链路 | 部分完成 | 后端三类失败（迟到/幂等/跨用户）已有用例并通过；页面与路由对照已产出；**前端页面壳、主题、Agent 面板未移植** |
-| P3 商业/认证/审核/账务 | 部分完成 | 供应商账单对账完整链路落地；邀请、特邀计价、会员、审核的服务层与页面未接 |
-| P4 画布特色/插件/技能 | 未开始 | |
+| P2 最小完整链路 | 部分完成 | 后端三类失败（迟到/幂等/跨用户）已有用例并通过；前端类型检查与构建通过；**前端页面壳、主题包、双片首页未移植——缺 Studio `web/public` 二进制资源（1783 项）** |
+| P3 商业/认证/审核/账务 | 部分完成 | 供应商账单对账、认证邮件限流、本地资源原子写与磁盘准入、**邀请码全链路（数据/服务/管理接口）**、**内容审核全闭环（举报→处置→隔离→证据查看）**、**会员服务与内容分级** 均已落地并有用例；**特邀计价与支付发放会员未移植** |
+| P4 画布特色/插件/技能 | 部分完成 | 画布节点模型迁移（前端 lib + store 三处边界 + v129 迁移）已完成并有用例；**MCP 仓储层与配额已移植，应用层/HTTP/Agent 工具桥接未移植** |
 | P5 世界预演融合与编排 | 未开始 | |
-| P6 真实数据迁移与演练 | 部分完成 | inspect/plan/import/verify 四段工具与 CLI 可用；副本已恢复并核对账本/表/列；**未在真实副本上跑完整迁移** |
-| P7 发布候选验收 | 未开始 | |
+| P6 真实数据迁移与演练 | 完成（受限范围） | 真实副本 172 表、114,594 行：inspect→plan→import→verify 全部通过，169 张搬迁表逐行比对 0 差异；中断续跑、备份恢复、服务进程版本门禁均演练通过 |
+| P7 发布候选验收 | 进行中 | 本轮完成后端全量分片验证与迁移工具一致性校验（见 §2）；**发布候选构建、真实浏览器验收、CI 全量门禁未跑** |
 
 ## 2. 代码验证（已通过）
 
@@ -30,7 +30,15 @@
 | 供应商对账 | `go test -run "TestCreateSupplierBill\|TestSupplierBills" ./internal/app` | 通过 |
 | OpenAPI 门禁 | `go test -run "OpenAPI" ./internal/handler` | 通过（新路由已入规范） |
 | 前端类型检查与构建 | `bun run typecheck` / `bun run build` | 通过（基线时执行，前端本轮未改动） |
-| 架构守卫 | `go test ./internal/architecture` | **失败**：22 处超基线，全部是 world-model 分支原有（`cloud_agent_previs_*`），本轮无新增 |
+| 架构守卫 | `go test ./internal/architecture` | **失败**：22 处超基线，全部是 world-model 分支原有（`cloud_agent_previs_*`）；权威门禁 `check-architecture-baseline` 通过（无新增、无 stale） |
+| 后端全量分片 | `go-test-shard.mjs rest` + shard 1–4 | 除 §3 的继承失败外全部通过（shard1 全绿；其余分片仅 `TestSettingsEncryptionKey*`） |
+| `go vet ./...` | `go vet ./...` | 通过 |
+| gofmt | `gofmt -l .` | 原始输出 2140 项全部是 CRLF 伪影；按 LF 归一化后，本分支改动的 93 个 Go 文件全部干净 |
+| 迁移工具一致性 | `go test ./cmd/migrate-sqlite-postgres` | 通过（**修复了 22 张表漏登记，见 §4**） |
+| 数据库包 | `go test ./internal/database` | 通过（30.7s） |
+| Agent 工具合同 | `go test ./internal/app -run TestAgentToolSchemaArtifactMatchesRuntime` | 通过 |
+| 前端类型检查与构建 | `bun run typecheck` / `bun run build` | 通过（构建 11.25s） |
+| 前端测试 | `bun run test` | 3539 pass / 7 skip / 13 fail，**13 项是 CRLF 源码断言伪影**（已在 §3 补充说明） |
 
 ## 3. 继承的基线失败（不是本轮引入）
 
@@ -72,3 +80,18 @@
 - 会员授权、审核案子、供应商对账目前 0 行——功能上线但未使用，迁移仍要保留结构与代码，不能因为空表就省掉。
 - 两张表（`channel_catalog_snapshots`、`channel_protocol_selections`）在 Studio 里没有迁移创建记录，移植时必须并入正式迁移，否则账本与结构再次脱节。
 - 真实副本含生产数据，本轮只在隔离容器内恢复过并已删除容器与数据卷；后续任何恢复都必须同样隔离，不导出业务行。
+
+## 4. 本轮发现并修复的真实缺陷：迁移工具漏登记 22 张表
+
+`cmd/migrate-sqlite-postgres` 的搬迁清单必须与 `database.Models()` 完全一致（有专门测试守着）。移植过程中新增的 22 张表只写了迁移、没登记进这两处，后果是：
+
+- `TestMigrationListCoversInitializedSchema` 逐张报告「initialized schema table missing from copy list」；
+- 如果没人跑全量测试，用这个工具从 SQLite 搬到 PostgreSQL 时，**这 22 张表会被静默跳过**——包括会员、邀请码、审核、MCP、官方素材，全部丢数据。
+
+修复方式：
+
+1. 新增 `database/studioPortModels()`，把 v111–v129 与官方素材的 26 个模型登记进 `Models()`（它们仍由各自迁移创建，不参与 v1 初始化，升级边界不变）；
+2. 把二开独立账本类型导出为 `database.YingceSchemaMigration` 并一并登记，让账本本身也能搬迁；
+3. 在搬迁清单里按「父表在前」补齐这 26 项，`mcp_server_templates` 用 seeded 版本覆盖目标端内置模板而不是重复插入。
+
+这类缺陷只有跑全量测试才会暴露：单包测试、`go build`、`go vet` 全都不报。

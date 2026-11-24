@@ -17,9 +17,10 @@ import (
 // 迁移内容用 AutoMigrate 表达「当前结构」，因此新库由 v1 一次建全，v3/v4 对旧库补列、
 // 对新库是空操作——这与上游行为一致，重复执行稳定。
 
-type yingceSchemaMigration schemaMigration
+// YingceSchemaMigration 是二开独立账本的迁移（与主账本同形但互不干扰）。
+type YingceSchemaMigration schemaMigration
 
-func (yingceSchemaMigration) TableName() string { return "yingce_schema_migrations" }
+func (YingceSchemaMigration) TableName() string { return "yingce_schema_migrations" }
 
 var yingceSchemaMigrations = []migration{
 	{
@@ -60,11 +61,11 @@ var yingceSchemaMigrations = []migration{
 // migrateYingceSchema 在同一个事务里推进独立素材账本，并校验已应用记录的名称与校验和。
 // 它假定主账本事务已经开始；失败会让整个迁移回滚。
 func migrateYingceSchema(tx *gorm.DB) error {
-	if err := tx.AutoMigrate(&yingceSchemaMigration{}); err != nil {
+	if err := tx.AutoMigrate(&YingceSchemaMigration{}); err != nil {
 		return fmt.Errorf("初始化素材账本：%w", err)
 	}
 	for _, item := range yingceSchemaMigrations {
-		var applied yingceSchemaMigration
+		var applied YingceSchemaMigration
 		err := tx.First(&applied, "version = ?", item.version).Error
 		if err == nil {
 			if err := validateMigrationRecord(schemaMigration(applied), item); err != nil {
@@ -78,7 +79,7 @@ func migrateYingceSchema(tx *gorm.DB) error {
 		if err := item.apply(tx); err != nil {
 			return fmt.Errorf("执行素材迁移 %d（%s）：%w", item.version, item.name, err)
 		}
-		record := yingceSchemaMigration{
+		record := YingceSchemaMigration{
 			Version:   item.version,
 			Name:      item.name,
 			Checksum:  item.checksum,
@@ -93,11 +94,11 @@ func migrateYingceSchema(tx *gorm.DB) error {
 
 // readYingceStatus 汇总独立素材账本的当前版本；账本不存在时返回 0 与 false。
 func readYingceStatus(db *gorm.DB) (int64, bool, error) {
-	if !db.Migrator().HasTable(&yingceSchemaMigration{}) {
+	if !db.Migrator().HasTable(&YingceSchemaMigration{}) {
 		return 0, false, nil
 	}
 	var current int64
-	if err := db.Model(&yingceSchemaMigration{}).
+	if err := db.Model(&YingceSchemaMigration{}).
 		Select("COALESCE(MAX(version), 0)").
 		Scan(&current).Error; err != nil {
 		return 0, true, fmt.Errorf("读取素材账本版本：%w", err)
@@ -107,11 +108,11 @@ func readYingceStatus(db *gorm.DB) (int64, bool, error) {
 
 // validateYingceRecords 逐项校验素材账本；记录缺失或对不上都返回错误。
 func validateYingceRecords(db *gorm.DB) error {
-	if !db.Migrator().HasTable(&yingceSchemaMigration{}) {
+	if !db.Migrator().HasTable(&YingceSchemaMigration{}) {
 		return errors.New("数据库缺少素材账本 yingce_schema_migrations，请先执行 migrate-schema up")
 	}
 	for _, item := range yingceSchemaMigrations {
-		var applied yingceSchemaMigration
+		var applied YingceSchemaMigration
 		if err := db.First(&applied, "version = ?", item.version).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return fmt.Errorf("数据库缺少素材迁移记录 %d（%s）", item.version, item.name)
