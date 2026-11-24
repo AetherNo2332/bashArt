@@ -1077,6 +1077,40 @@ S36 标为 `passed`，但**证据里明确写了「未做真实 HTTP 上传端�
 
 邀请码的**管理员 HTTP 接口**（列表/创建/撤销/使用明细的路由与 OpenAPI）本轮没有接，只在服务层可用。功能矩阵里 S02/S03 保持 `in_progress`。
 
+## P3 收口：邀请码管理员接口与 OpenAPI
+
+上一轮邀请码只在服务层可用；本轮把四条管理接口接到 HTTP 并写进规范。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/admin/invitations` | 分页列表，`Cache-Control: no-store` |
+| POST | `/api/admin/invitations` | 创建；**明文邀请码只在本响应返回一次** |
+| GET | `/api/admin/invitations/{id}/uses` | 使用明细 |
+| POST | `/api/admin/invitations/{id}/revoke` | 撤销；重复撤销返回 404 |
+
+分层按仓库既有约定走：`handler/invitations.go` → `service` 别名 → `app/auth_bridge.go` 单 return 透传 → `auth` 域实现。新路由写进了 `openapi.yaml`，**没有**往 `openapi-route-baseline.txt` 里加条目。
+
+### 撞到的问题与处理
+
+**1. 不能把注册调用塞进已冻结的函数。** `registerAdminUserRoutes` 基线是 168 行，加一行就超。改为像之前的供应商账单那样，在 `RegisterAdminRoutes` 里单独加一行 `registerInvitationRoutes(r, svc)`。
+
+**2. OpenAPI 契约测试把问题暴露得很准。** 加完路由后 `TestOpenAPIRouteContract` 直接列出四条未登记路由——这正是「新增路由应写进规范，不往基线里加」的护栏在起作用。
+
+**3. 第一次写规范把 YAML 写坏了。** 响应描述里写了 `data 为 { items, total }`，内层花括号破坏了流式映射，YAML 解析在第 226 行报 `',' or '}' must be specified`，连带 `TestAgentRunReadQueryMatchesOpenAPI` 一起失败。改成加引号的完整描述后两个测试都通过。
+
+这次失败很有价值：**它证明测试真的会读规范文件**，不是摆设。
+
+### 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| 路由注册 | `TestInvitationAdminRoutesAreRegistered` 四条全在 |
+| OpenAPI 契约 | `TestOpenAPIRouteContract`、`TestAgentRunReadQueryMatchesOpenAPI` 通过 |
+| handler 全包 | `go test ./internal/handler` ok 113.0s |
+| 架构守卫 | 无 stale、无新增，`invitations.go` / `auth.go` 零命中 |
+
+邀请码闭环到这里**从数据库到 HTTP 全部可用**。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

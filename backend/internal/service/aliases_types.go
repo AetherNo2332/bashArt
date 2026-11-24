@@ -181,6 +181,9 @@ type (
 	EagleLibrary                           = app.EagleLibrary
 	EmailCodeCooldownError                 = app.EmailCodeCooldownError
 	EmailRateLimitError                    = app.EmailRateLimitError
+	CreateInvitationRequest                = app.CreateInvitationRequest
+	CreatedInvitation                      = app.CreatedInvitation
+	InvitationPage                         = app.InvitationPage
 	EmailSettingRequest                    = app.EmailSettingRequest
 	ErrorReason                            = app.ErrorReason
 	FeatureAvailability                    = app.FeatureAvailability

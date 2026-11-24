@@ -13,6 +13,9 @@ const SessionCookieName = auth.SessionCookieName
 type (
 	EmailCodeCooldownError     = auth.EmailCodeCooldownError
 	EmailRateLimitError        = auth.EmailRateLimitError
+	CreateInvitationRequest    = auth.CreateInvitationRequest
+	CreatedInvitation          = auth.CreatedInvitation
+	InvitationPage             = auth.InvitationPage
 	RegisterRequest            = auth.RegisterRequest
 	LoginRequest               = auth.LoginRequest
 	LoginContext               = auth.LoginContext
@@ -166,6 +169,23 @@ func (s *Service) AdminRegistrationSetting(actor *model.User) (*PublicRegistrati
 
 func (s *Service) UpdateRegistrationSetting(actor *model.User, req RegistrationSettingRequest) (*PublicRegistrationSetting, error) {
 	return s.authDomain().UpdateRegistrationSetting(actor, req)
+}
+
+// 邀请码管理：行为都在 auth 域，这里只做透传。
+func (s *Service) AdminInvitations(actor *model.User, page, limit int) (*InvitationPage, error) {
+	return s.authDomain().AdminInvitations(actor, page, limit)
+}
+
+func (s *Service) AdminInvitationUses(actor *model.User, id string) ([]model.InvitationUse, error) {
+	return s.authDomain().AdminInvitationUses(actor, id)
+}
+
+func (s *Service) CreateInvitation(actor *model.User, req CreateInvitationRequest) (*CreatedInvitation, error) {
+	return s.authDomain().CreateInvitation(actor, req)
+}
+
+func (s *Service) RevokeInvitation(actor *model.User, id string) error {
+	return s.authDomain().RevokeInvitation(actor, id)
 }
 
 func (s *Service) RegistrationEnabled() (bool, error) {

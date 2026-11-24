@@ -215,6 +215,59 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /admin/invitations:
+    get:
+      tags: [admin]
+      summary: 管理员分页读取注册邀请码列表（只返回摘要，原文不落库）
+      parameters:
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: "data 为 items 与 total；items 含 label、pricingTier、maxUses、usedCount、expiresAt、revokedAt" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [admin]
+      summary: 管理员创建注册邀请码；明文邀请码只在本响应返回一次
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label, maxUses, expiresInDays]
+              properties:
+                label: { type: string, maxLength: 120 }
+                pricingTier: { type: string, enum: [standard, special_invited], description: 留空为 standard }
+                maxUses: { type: integer, minimum: 1, maximum: 1000 }
+                expiresInDays: { type: integer, minimum: 1, maximum: 365 }
+      responses:
+        "200": { description: "data 为 invitation 与 code；code 形如 ST- 加 48 位十六进制，之后无法再取回" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/invitations/{id}/uses:
+    get:
+      tags: [admin]
+      summary: 管理员读取某个邀请码的使用明细
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200": { description: data 为使用明细数组，含 userId、pricingTier、createdAt }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/invitations/{id}/revoke:
+    post:
+      tags: [admin]
+      summary: 管理员撤销邀请码；已撤销的邀请码再次撤销返回 404
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "data 为 revoked 布尔值" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /agent/quote:
     post:
       tags: [ecommerce-agent]
