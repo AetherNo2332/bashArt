@@ -38,6 +38,10 @@
 | 前端构建 | `cd web && bun run build` | 通过（11.25s） |
 | 前端测试 | `cd web && bun run test` | CRLF 工作区 3539 pass / 13 fail；LF 工作区 **3549 pass / 3 fail**（见 §4） |
 | 文档站 | `cd docs && bun run types:check && bun run build` | 通过（57 条静态路径预渲染） |
+| 功能矩阵一致性 | `python audit_matrix.py` | 通过：53 行声明的目标路径全部存在，7 个 `passed` 行均有具体产物登记 |
+| nginx 网关 | 真实 `nginx:alpine` 容器 + 20 条请求探测 | 通过：路由 200、未知路径与敏感文件 404 `text/plain`、`/api` 仍走代理 |
+| 生产形态对照 | zaojing 原站克隆 `192.168.90.200:6070` 只读探测 | 通过：未知路径/缺失资源均 404 `text/plain`、整站 noindex、401 信封逐字节一致 |
+| 目标服务实跑 | 空库 SQLite 启动 `cmd/server` | 通过：自动建库到 129、挂载 697 条 `/api` 路由、`/api/health` 双账本字段齐全 |
 | 更新日志 | `node scripts/changelog.mjs --check` | 通过 |
 | 权威门禁 | `bun scripts/verify-before-push.mjs --only backend --mode full` | **10 项检查，3 通过 / 7 失败**，401.3s（逐项归因见 §3） |
 | 真实副本迁移 | `migrate-studio inspect / plan / import / verify` | 全 passed：172 表、114,594 行；169 张搬迁表逐行比对 **0 差异**；`id_sequences` 对齐 |

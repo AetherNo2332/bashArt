@@ -1605,6 +1605,151 @@ official_assets, official_asset_imports, official_asset_recommendations
 
 这类问题 `nginx -t` 完全发现不了——只有真的发请求看响应才会暴露。
 
+## P7 续：功能矩阵一致性审计
+
+矩阵由脚本生成，路径会逐条校验存在性，但**状态字段**一直是人手维护的，容易被忘掉。本轮补了一个审计脚本
+（`.local/studio-world-model-evidence/tools/audit_matrix.py`），对生成结果做四项检查：
+
+1. 每行声明的 `target_paths` 必须真实存在；
+2. 标为 `passed` 的行必须至少有一个存在的目标文件——否则就是「声称完成却拿不出产物」；
+3. 标为 `pending`/`in_progress` 但目标路径全部存在的行单独列出，供人工复核（不判失败，因为目标仓库常有同名但未移植的文件）；
+4. 生成器本身的路径校验（源侧对照 Studio 树）继续生效。
+
+### 审计发现并修正的三处
+
+| 行 | 问题 | 修正 |
+| --- | --- | --- |
+| S35 举报与人工审核 | 标 `passed`，但 `target_paths` 是 `["none"]`——声称完成却没有任何产物登记 | 填上实际落地的 4 个文件，并按现状重写证据 |
+| S24 邀请内测 | 标 `in_progress`，证据停留在「schema 已落地 + 4 条路由」，而服务层/网关强制校验/13 个用例早已完成 | 改为 `passed` |
+| S31 供应商账单对账 | 同上，证据停留在「schema 已落地 + 2 条路由」 | 改为 `passed` |
+
+**低估进度和夸大进度都算记录失真**，S24/S31 属于前者：文档写得像没做完，接手者会重复劳动。
+
+### 修 S35 时踩到的一个自造错误
+
+改 `target_paths` 时把 `source_paths` 一起改了，而生成器会用 Studio 树校验源侧路径，
+于是报 `S24 source: missing paths ['backend/internal/model/models_studio_port.go']` 并拒绝写盘——
+**生成器的校验拦住了我的错误**。同时正则替换留下了两处 `,,`，把生成器写成了语法错误；
+用 `ast.parse` 做语法自检才发现。
+
+这两个都是「改生成器」而非「改产物」带来的风险，记在这里提醒后续：改生成器后先跑 `ast.parse` 再跑生成。
+
+### 当前矩阵分布
+
+`passed` 7、`in_progress` 4、`pending` 29、`retained_disabled` 4、`blocked_external` 9。
+
+## P7 生产环境模拟测试（对 zaojing 原站克隆）
+
+用户提供了 zaojing 原站（Studio v1.8.6 生产形态）在 VM3 上的完整克隆：`http://192.168.90.200:6070`，
+生产 `pg_dump` 恢复、数据卷完整复制、健康检查一致。本轮对它做只读探测，并与移植后的目标做对照。
+
+**边界**：只发只读 GET；不使用任何真实账号或密码；不改动克隆数据；探测结束后停掉本地起的目标进程并清理临时数据。
+
+### 1. 克隆站实测行为（只读）
+
+| 请求 | 克隆站响应 |
+| --- | --- |
+| `/`、`/create`、`/welcome`、`/canvas`、`/admin`、`/membership`、`/safety`、`/contact`、`/referral`、`/admin/moderation` | 200 `text/html` |
+| `/not-a-route-xyz`、`/assets/missing-xyz.js`、`/package.json` | **404 `text/plain`** |
+| `/robots.txt` | 200，内容 `User-agent: *` / `Disallow: /` |
+| 所有响应 | 带 `X-Robots-Tag: noindex, nofollow` |
+| `/api/health` | `schema.current=110, expected=110, yingceCurrent=4, yingceExpected=4, ready=true`，`go1.25.14` |
+| `/api/openapi.yaml` | 200，约 246 KB |
+
+**这组结果反过来验证了上一轮的 nginx 收口**：原站对未知路径和缺失资源返回的就是 `404 text/plain` + 整站 noindex，
+而我移植前目标仓库的 `nginx.conf` 会把它们回退成 200 的 HTML。也就是说 S37 不是「照文档抄」，是**对齐了真实生产行为**。
+
+（差异：原站 `Server: nginx/1.18.0`，即未关闭版本号；目标配置按 Studio 的做法加了 `server_tokens off`，属于收紧而非偏离。）
+
+### 2. 把移植后的目标真正跑起来
+
+此前各轮只验证过单包测试与迁移工具，**没有在最终状态下启动过目标服务**。本轮补上：
+
+- 空目录 + SQLite，`go build ./cmd/server` 后启动：自动建库到 `current=129, expected=129, ready=true`；
+- 挂载 `/api` 路由 **697 条**，`/api/openapi.yaml` 正常产出（276 KB）；
+- 未登录错误信封与源站**逐字节一致**：
+
+  ```
+  源站：{"code":401,"data":null,"msg":"请先登录","reason":"unauthorized"}
+  目标：{"code":401,"data":null,"msg":"请先登录","reason":"unauthorized"}
+  ```
+
+### 3. 发现：健康检查少两个字段
+
+源站 `/api/health` 的 `schema` 里有 `yingceCurrent` / `yingceExpected`（二开独立账本），
+目标只报主账本的 `current` / `expected`。目标启动时**确实校验**两套账本（不一致会 fail-closed），
+但没有把它们暴露到健康检查——运维看监控时会以为只有一个账本。这是真实的一致性缺口，已记入待办。
+
+### 4. API 覆盖面量化（附方法论更正）
+
+用两边 OpenAPI 做集合差分（路径参数归一化后）：
+
+| 指标 | 数量 |
+| --- | --- |
+| 源站文档化操作 | 217 |
+| 目标文档化操作 | 292 |
+| 交集 | 140 |
+| 源站有、目标没有 | **77** |
+| 目标有、源站没有 | 152 |
+
+77 项按区域分布：`agent` 24、`admin/mcp` 9、`auth` 9、`dramas` 5、`admin/channel-websites` 4、`admin/channels` 4、
+`admin/settings` 4、`appearance` 4、`admin/integrations` 3、`admin/system-update` 3，其余零星。
+
+**但这个数字被高估了，必须用运行态校正**。对目标实例逐个探测：
+
+| 端点 | 规范差分 | 目标运行态 | 结论 |
+| --- | --- | --- | --- |
+| `/api/admin/mcp/connections` | 缺 | **404** | 真缺 |
+| `/api/admin/channel-websites` | 缺 | **404** | 真缺 |
+| `/api/agent/memories` | 缺 | **404** | 真缺 |
+| `/api/creation-conversations` | 缺 | **404** | 真缺 |
+| `/api/payments/orders` | 缺 | **401** | 假阳性：路由存在 |
+| `/api/auth/settings` | 缺 | **200** | 假阳性：路由存在 |
+
+所以：**OpenAPI 差分只能当上界，判断缺口要看运行态**。这条方法结论已写进 handoff，避免接手者照着一张差分表去补已经存在的接口。
+
+### 结论
+
+- 生产形态下的 HTTP 行为、错误信封、启动迁移与目标一致或更严；本次未发现移植引入的回归。
+- 真实缺口集中在 MCP、渠道站点、Agent 记忆、创作会话、外观资源、微信登录、系统更新等已在矩阵中标注未完成的区域；
+  差分数字与功能矩阵的 pending 区域吻合，互为交叉验证。
+- 健康检查缺 `yingce*` 字段：小修，已列入待办。
+
+## P7 修：健康检查补齐二开账本（模拟测试发现的第一处缺口）
+
+上一节记录的一致性缺口已修复。
+
+改动：
+
+| 位置 | 内容 |
+| --- | --- |
+| `database/migrations_yingce.go` | 新增 `YingceSchemaStatus` 与 `ReadYingceSchemaStatus`，账本缺失时返回 `Ready=false` 而不是报错；导出 `YingceSchemaExpectedVersion()` |
+| `cmd/server/system_status.go` | `schema` 字段改为内嵌主账本状态的 `systemStatusSchema`，追加 `yingceCurrent` / `yingceExpected` / `yingceReady` |
+
+判定规则：`checks.schema` = 主账本就绪 **且** 素材账本就绪。启动时本来就会在账本不一致时 fail-closed，
+运行时把它反映到健康检查里，监控才能看到「主账本升级了、素材账本还落后」这种半升级状态。
+
+### 实测对照
+
+```
+源站：{"schema":{"current":110,"expected":110,"yingceCurrent":4,"yingceExpected":4,"ready":true}, ...}
+目标：{"schema":{"current":129,"expected":129,"ready":true,"yingceCurrent":4,"yingceExpected":4,"yingceReady":true}, ...}
+```
+
+字段集合与源站一致，额外多一个 `yingceReady`（增量字段，不破坏兼容）。
+
+### 验证
+
+两个新用例：`TestSystemHealthReportsBothLedgers`（迁移后 `/api/health` 同时给出两套账本且素材账本就绪）、
+`TestYingceSchemaStatusReportsMissingLedger`（账本缺失时如实报不 ready）。`cmd/server` 包通过。
+
+### 一处需要如实记录的偶发失败
+
+跑 `./cmd/server` 整包时 `TestServerDrainClosesRealSSERoutesAndFinishesOrdinaryWrite` 偶发失败
+（约 10 次整包中出现 2 次）；单独跑该用例 6 次未复现，最后连续 8 次整包也未复现。
+`git log` 确认该测试与本分支改动无关（drain 路径未改动），判断为 Windows 上的时序敏感用例。
+**没有改测试去迁就它**；若后续稳定复现，需要按 SSE 超时断言重新审。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

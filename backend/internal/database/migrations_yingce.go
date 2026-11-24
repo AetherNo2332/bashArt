@@ -127,3 +127,31 @@ func validateYingceRecords(db *gorm.DB) error {
 }
 
 func yingceSchemaExpectedVersion() int64 { return int64(len(yingceSchemaMigrations)) }
+
+// YingceSchemaExpectedVersion 是对外可读的素材账本期望项数，供健康检查与监控展示。
+func YingceSchemaExpectedVersion() int64 { return yingceSchemaExpectedVersion() }
+
+// YingceSchemaStatus 是独立素材账本对外可见的状态，供健康检查与监控使用。
+//
+// 与主账本分开上报：主账本就绪不代表素材账本就绪，反之亦然；运维需要能分别看到两边。
+type YingceSchemaStatus struct {
+	Current  int64 `json:"current"`
+	Expected int64 `json:"expected"`
+	Ready    bool  `json:"ready"`
+}
+
+// ReadYingceSchemaStatus 读取素材账本状态。账本缺失时返回 present=false 且 Ready=false，
+// 而不是报错——健康检查要能回答「现在什么状态」，不是「为什么读不到」。
+func ReadYingceSchemaStatus(db *gorm.DB) (YingceSchemaStatus, error) {
+	status := YingceSchemaStatus{Expected: yingceSchemaExpectedVersion()}
+	current, present, err := readYingceStatus(db)
+	if err != nil {
+		return status, err
+	}
+	if !present {
+		return status, nil
+	}
+	status.Current = current
+	status.Ready = current == status.Expected
+	return status, nil
+}

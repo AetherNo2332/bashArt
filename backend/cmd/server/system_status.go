@@ -23,14 +23,24 @@ type systemStatus struct {
 }
 
 type systemStatusSnapshot struct {
-	Status            string                `json:"status"`
-	Ready             bool                  `json:"ready"`
-	Started           bool                  `json:"started"`
-	Draining          bool                  `json:"draining"`
-	ActiveWorkerTasks int64                 `json:"activeWorkerTasks"`
-	Build             buildinfo.Info        `json:"build"`
-	Schema            database.SchemaStatus `json:"schema"`
-	Checks            systemStatusChecks    `json:"checks"`
+	Status            string             `json:"status"`
+	Ready             bool               `json:"ready"`
+	Started           bool               `json:"started"`
+	Draining          bool               `json:"draining"`
+	ActiveWorkerTasks int64              `json:"activeWorkerTasks"`
+	Build             buildinfo.Info     `json:"build"`
+	Schema            systemStatusSchema `json:"schema"`
+	Checks            systemStatusChecks `json:"checks"`
+}
+
+// systemStatusSchema 在主账本状态上并上报独立素材账本。
+// 源站（Studio 生产形态）的 /api/health 同时给出 current/expected 与 yingceCurrent/yingceExpected，
+// 只报主账本会让运维以为只有一个账本。
+type systemStatusSchema struct {
+	database.SchemaStatus
+	YingceCurrent  int64 `json:"yingceCurrent"`
+	YingceExpected int64 `json:"yingceExpected"`
+	YingceReady    bool  `json:"yingceReady"`
 }
 
 type systemStatusChecks struct {
@@ -75,7 +85,10 @@ func (s *systemStatus) snapshot(ctx context.Context) systemStatusSnapshot {
 		Started:  s.started.Load(),
 		Draining: s.draining.Load(),
 		Build:    buildinfo.Current(),
-		Schema:   database.SchemaStatus{Expected: database.CurrentSchemaVersion},
+		Schema: systemStatusSchema{
+			SchemaStatus:   database.SchemaStatus{Expected: database.CurrentSchemaVersion},
+			YingceExpected: database.YingceSchemaExpectedVersion(),
+		},
 	}
 	if s.service != nil {
 		snapshot.ActiveWorkerTasks = s.service.ActiveWorkerTasks()
@@ -84,8 +97,8 @@ func (s *systemStatus) snapshot(ctx context.Context) systemStatusSnapshot {
 	if s.db != nil {
 		snapshot.Checks.Database = s.db.WithContext(ctx).Exec("SELECT 1").Error == nil
 		if schema, err := database.ReadSchemaStatus(s.db); err == nil {
-			snapshot.Schema = schema
-			snapshot.Checks.Schema = schema.Ready
+			snapshot.Schema.SchemaStatus = schema
+			snapshot.Checks.Schema = schema.Ready && yingceReady(s.db, &snapshot.Schema)
 		}
 	}
 	snapshot.Ready = snapshot.Started && !snapshot.Draining && snapshot.Checks.Database && snapshot.Checks.Runtime && snapshot.Checks.Schema
@@ -129,4 +142,16 @@ func registerSystemStatusRoutes(api *gin.RouterGroup, status *systemStatus) {
 		snapshot := status.snapshot(c.Request.Context())
 		c.JSON(http.StatusOK, gin.H{"code": 0, "data": gin.H{"build": snapshot.Build, "schema": snapshot.Schema}, "msg": "ok"})
 	})
+}
+
+// yingceReady 读素材账本并写回快照；读不到时不改变就绪判定（主账本已单独判定过）。
+func yingceReady(db *gorm.DB, target *systemStatusSchema) bool {
+	status, err := database.ReadYingceSchemaStatus(db)
+	if err != nil {
+		return true
+	}
+	target.YingceCurrent = status.Current
+	target.YingceExpected = status.Expected
+	target.YingceReady = status.Ready
+	return status.Ready
 }
