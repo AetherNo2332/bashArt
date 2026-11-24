@@ -1,6 +1,7 @@
 package database
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
 
@@ -239,5 +240,92 @@ func TestChannelWebsiteHelpers(t *testing.T) {
 	}
 	if public, allPublic := model.WebsitePublicHeadersJSON("not json"); public != "[]" || allPublic {
 		t.Fatalf("invalid json = (%q, %v), want (\"[]\", false)", public, allPublic)
+	}
+}
+
+// TestSiteTrafficEventsMigration 覆盖站点流量表：只存匿名摘要，索引按服务端接收时刻。
+func TestSiteTrafficEventsMigration(t *testing.T) {
+	db := openStudioPortDB(t, "site-traffic")
+	if err := db.AutoMigrate(&model.SiteTrafficEvent{}); err != nil {
+		t.Fatalf("migrate site traffic: %v", err)
+	}
+	if !db.Migrator().HasIndex(&model.SiteTrafficEvent{}, "idx_site_traffic_received_at") {
+		t.Fatal("received_at index missing")
+	}
+	if !db.Migrator().HasIndex(&model.SiteTrafficEvent{}, "idx_site_traffic_type_received_at") {
+		t.Fatal("type+received_at index missing")
+	}
+	event := model.SiteTrafficEvent{
+		ID: "evt-1", VisitorHash: "v", SessionHash: "s", ReceivedAtEpoch: 1_700_000_000,
+		Type: "pageview", Page: "home", Action: "view",
+	}
+	if err := db.Create(&event).Error; err != nil {
+		t.Fatalf("insert site traffic event: %v", err)
+	}
+}
+
+// TestCreationConversationMigration 覆盖创作会话三表：主键都包含 user_id，
+// 跨用户读取不能靠换参数绕过。
+func TestCreationConversationMigration(t *testing.T) {
+	db := openStudioPortDB(t, "creation-conversation")
+	if err := txAutoMigrate(db); err != nil {
+		t.Fatalf("migrate creation conversations: %v", err)
+	}
+	for _, item := range []any{
+		&model.CreationConversation{},
+		&model.CreationConversationMessage{},
+		&model.CreationConversationResource{},
+	} {
+		if !db.Migrator().HasTable(item) {
+			t.Fatalf("table missing for %T", item)
+		}
+	}
+	if !db.Migrator().HasIndex(&model.CreationConversationResource{}, "idx_creation_conversation_resources_resource_id") {
+		t.Fatal("resource lookup index missing")
+	}
+	conversation := model.CreationConversation{UserID: "u-1", ID: "conv-1", Title: "t"}
+	if err := db.Create(&conversation).Error; err != nil {
+		t.Fatalf("insert conversation: %v", err)
+	}
+	// 同一会话 ID 换个用户必须能共存，否则归属就被对话 ID 覆盖了。
+	other := model.CreationConversation{UserID: "u-2", ID: "conv-1", Title: "t"}
+	if err := db.Create(&other).Error; err != nil {
+		t.Fatalf("second user conversation: %v", err)
+	}
+}
+
+func txAutoMigrate(db *gorm.DB) error {
+	return db.AutoMigrate(&model.CreationConversation{}, &model.CreationConversationMessage{}, &model.CreationConversationResource{})
+}
+
+// TestWechatOAuthColumns 覆盖三列补齐：历史行为空串。
+func TestWechatOAuthColumns(t *testing.T) {
+	db := openStudioPortDB(t, "wechat-oauth")
+	if err := db.Exec("CREATE TABLE o_auth_states (id text primary key, provider text, accepted_terms integer)").Error; err != nil {
+		t.Fatalf("create legacy o_auth_states: %v", err)
+	}
+	if err := db.Exec("INSERT INTO o_auth_states (id, provider) VALUES (?, ?)", "state-1", "wechat").Error; err != nil {
+		t.Fatalf("seed state: %v", err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := migrateWechatOAuth(db); err != nil {
+			t.Fatalf("migrateWechatOAuth() attempt %d error = %v", attempt, err)
+		}
+	}
+	for _, column := range []string{"Purpose", "ClientID", "ProfileJSON"} {
+		if !db.Migrator().HasColumn(&model.OAuthState{}, column) {
+			t.Fatalf("column %s missing", column)
+		}
+	}
+	var purpose, clientID, profile sql.NullString
+	if err := db.Table("o_auth_states").
+		Select("purpose, client_id, profile_json").
+		Where("id = ?", "state-1").
+		Row().Scan(&purpose, &clientID, &profile); err != nil {
+		t.Fatalf("read new columns: %v", err)
+	}
+	// 上游只加列不回填，历史行保持 NULL。
+	if purpose.Valid || clientID.Valid || profile.Valid {
+		t.Fatalf("historical row columns = (%v,%v,%v), want NULL", purpose, clientID, profile)
 	}
 }

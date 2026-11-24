@@ -49,6 +49,8 @@ type Counts struct {
 	NeedModel    int   `json:"needModelTables"`
 	SourceRows   int64 `json:"sourceRows"`
 	ImportedRows int64 `json:"importedRows"`
+	// BlockedTables 统计有必填列源库给不出的表数；非 0 时 import 在写任何数据前拒绝。
+	BlockedTables int `json:"blockedTables"`
 }
 
 // Disposition 说明一张源表在目标库里的处理方式。
@@ -67,7 +69,9 @@ type TablePlan struct {
 	Rows        int64       `json:"rows"`
 	TargetRows  int64       `json:"targetRows,omitempty"`
 	Disposition Disposition `json:"disposition"`
-	Detail      string      `json:"detail,omitempty"`
+	// RequiredMissing 列出目标要求必填、但源表给不出的列；非空时 import 会直接拒绝。
+	RequiredMissing []string `json:"requiredMissing,omitempty"`
+	Detail          string   `json:"detail,omitempty"`
 }
 
 // Unsupported 描述一项无法自动迁移的内容；必须有明确原因，不能静默跳过。

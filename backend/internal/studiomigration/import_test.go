@@ -3,6 +3,7 @@ package studiomigration
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"yingce/backend/internal/model"
@@ -218,5 +219,82 @@ func TestImportRejectsNonStudioSource(t *testing.T) {
 	target := importTargetFixture(t, "import-wm-target")
 	if _, err := Import(worldModel, target, ImportOptions{ImportID: "run-1", ExpectedTargetSchema: 117}); !errors.Is(err, ErrUnsupportedSource) {
 		t.Fatalf("Import() error = %v, want ErrUnsupportedSource", err)
+	}
+}
+
+// TestPlanReportsRequiredColumnsSourceLacks 验证 plan 在 dry run 阶段就暴露
+// 「目标必填列源库给不出」，而不是等 import 写到一半才失败。
+func TestPlanReportsRequiredColumnsSourceLacks(t *testing.T) {
+	source := importSourceFixture(t, "required-source")
+	target := importTargetFixture(t, "required-target")
+	// 目标多出两个必填列，源库没有：一个 NOT NULL 无默认值，一个 NOT NULL 有默认值。
+	if err := target.Exec("ALTER TABLE users ADD COLUMN must_fill text NOT NULL DEFAULT ''").Error; err != nil {
+		t.Fatalf("add defaulted column: %v", err)
+	}
+	if err := target.Exec("CREATE TABLE required_only (id text primary key, must_fill text NOT NULL)").Error; err != nil {
+		t.Fatalf("create required table: %v", err)
+	}
+	if err := source.Exec("CREATE TABLE required_only (id text primary key)").Error; err != nil {
+		t.Fatalf("create source table: %v", err)
+	}
+	if err := source.Exec("INSERT INTO required_only (id) VALUES (?)", "r-1").Error; err != nil {
+		t.Fatalf("seed required_only: %v", err)
+	}
+
+	report, err := Plan(source, target)
+	if err != nil {
+		t.Fatalf("Plan() error = %v", err)
+	}
+	entry, ok := planEntry(report, "required_only")
+	if !ok {
+		t.Fatal("required_only missing from plan")
+	}
+	if len(entry.RequiredMissing) != 1 || entry.RequiredMissing[0] != "must_fill" {
+		t.Fatalf("requiredMissing = %v, want [must_fill]", entry.RequiredMissing)
+	}
+	if report.Counts.BlockedTables != 1 {
+		t.Fatalf("blockedTables = %d, want 1", report.Counts.BlockedTables)
+	}
+	// 有默认值的必填列不算阻塞。
+	users, ok := planEntry(report, "users")
+	if !ok {
+		t.Fatal("users missing from plan")
+	}
+	if len(users.RequiredMissing) != 0 {
+		t.Fatalf("users requiredMissing = %v, want empty (column has a default)", users.RequiredMissing)
+	}
+}
+
+// TestImportRefusesBeforeWritingWhenRequiredMissing 验证 import 在写任何数据前拒绝，
+// 且目标库不被占用、不留部分数据。
+func TestImportRefusesBeforeWritingWhenRequiredMissing(t *testing.T) {
+	source := importSourceFixture(t, "required-import-source")
+	target := importTargetFixture(t, "required-import-target")
+	if err := target.Exec("CREATE TABLE required_only (id text primary key, must_fill text NOT NULL)").Error; err != nil {
+		t.Fatalf("create required table: %v", err)
+	}
+	if err := source.Exec("CREATE TABLE required_only (id text primary key)").Error; err != nil {
+		t.Fatalf("create source table: %v", err)
+	}
+	if err := source.Exec("INSERT INTO required_only (id) VALUES (?)", "r-1").Error; err != nil {
+		t.Fatalf("seed required_only: %v", err)
+	}
+
+	_, err := Import(source, target, ImportOptions{ImportID: "run-required", ExpectedTargetSchema: 117})
+	if err == nil {
+		t.Fatal("Import() accepted a table whose required columns the source lacks")
+	}
+	if !strings.Contains(err.Error(), "required_only") || !strings.Contains(err.Error(), "must_fill") {
+		t.Fatalf("error = %v, want it to name the table and column", err)
+	}
+	if got := countRows(t, target, "users"); got != 0 {
+		t.Fatalf("target users rows = %d, want 0 (no partial write)", got)
+	}
+	var runs int64
+	if err := target.Model(&model.StudioMigrationRun{}).Count(&runs).Error; err != nil {
+		t.Fatalf("count runs: %v", err)
+	}
+	if runs != 0 {
+		t.Fatalf("run records = %d, want 0 (target must stay unclaimed)", runs)
 	}
 }

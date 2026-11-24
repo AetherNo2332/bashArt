@@ -33,6 +33,8 @@ func Verify(source, target *gorm.DB) (Report, error) {
 	report = plan
 	report.Phase = PhaseVerify
 	report.GeneratedAt = time.Now().UTC()
+	// plan 通过时它的 Status 是 passed；verify 尚未核验，先复位，避免早退时报假通过。
+	report.Status = StatusFailed
 	if err != nil {
 		return report, err
 	}

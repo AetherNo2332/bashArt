@@ -459,6 +459,40 @@ CLI 端到端：
 | database 全包 | `go test -count=1 ./internal/database` | ok 120.0s |
 | 工具链端到端 | CLI `plan` / `import` / `verify` | 四张上游表全部 `carry`、`needModelTables=0`、verify `passed` |
 
+## P1/P6 补充：上游缺口 v120–v122 与 plan 必填列预检
+
+本轮落地上游缺口三项（官方 v99/v101/v102），并修掉两个在工具链实测中暴露的真实问题。
+
+### 迁移
+
+| 本仓库版本 | 官方版本 | 迁移 | 内容 |
+| --- | --- | --- | --- |
+| v120 | v99 | `site_traffic_events` | 新建站点流量表；只存匿名摘要与服务端接收时刻 |
+| v121 | v101 | `creation_conversation_history` | 新建创作会话三表；主键均含 `user_id` |
+| v122 | v102 | `wechat_oauth` | `o_auth_states` 补 `purpose`/`client_id`/`profile_json`；历史行 NULL |
+
+结构对齐（与真实生产库列数逐表一致）：`site_traffic_events` 7、`creation_conversations` 8、`creation_conversation_messages` 8、`creation_conversation_resources` 4、`channel_websites` 10。
+
+### 发现并修掉的两个真实问题
+
+1. **早退时报告误报 passed**：`Import`/`Verify` 先把 `report = plan`（此时 `Status=passed`），若随后在 claim、版本校验等早期分支返回错误，报告仍写 `passed`。实测表现为：import 退出码 1 但报告文件写 `status: passed`。修法是在接管 plan 结果后立刻复位 `Status = StatusFailed`，只有跑到最后才置 `passed`。
+
+2. **目标必填列源库给不出时，import 会写到一半才失败**：实测 `site_traffic_events` 在目标有 5 个 NOT NULL 无默认值列，源夹具只给了 2 列，第一条插入就报 `NOT NULL constraint failed`，此时目标已被 import 占用、留下部分数据。改为 **plan 阶段预检**：新增 `TablePlan.RequiredMissing` 与 `Counts.BlockedTables`，列出「目标 NOT NULL 且无默认值、源表没有」的列；`Import` 在写任何数据、占用目标之前就拒绝，错误信息点名表与列。
+
+### 验证
+
+| 检查 | 命令/方式 | 结果 |
+| --- | --- | --- |
+| 站点流量表 | `TestSiteTrafficEventsMigration` | 两处索引齐备、可写入 |
+| 创作会话三表 | `TestCreationConversationMigration` | 三表建成、资源反查索引存在、同一会话 ID 换用户可共存（归属由主键保证） |
+| OAuth 三列 | `TestWechatOAuthColumns` | 补列、重入幂等、历史行为 NULL |
+| 必填列预检 | `TestPlanReportsRequiredColumnsSourceLacks` | 无默认值的列进 `RequiredMissing`，有默认值的不算阻塞 |
+| 写前拒绝 | `TestImportRefusesBeforeWritingWhenRequiredMissing` | import 拒绝且目标 0 行、0 条运行记录 |
+| studiomigration 全包 | `go test -count=1 ./internal/studiomigration` | 29 个用例全通过 |
+| database 全包 | `go test -count=1 ./internal/database` | ok 33.2s |
+| 工具链端到端 | CLI `plan`/`import`/`verify`（源列与真实库一致） | 6 张表全 `carry`、`needModelTables=0`、`blockedTables=0`、verify `passed` |
+| 架构守卫 | `check-architecture-baseline --base 0fa00589e` | 无 stale、无新增；22 处为分支原有债务 |
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

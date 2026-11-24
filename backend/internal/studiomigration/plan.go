@@ -3,6 +3,7 @@ package studiomigration
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -75,6 +76,14 @@ func Plan(source, target *gorm.DB) (Report, error) {
 		if _, ok := targetTables[name]; ok {
 			plan.Disposition = DispositionCarry
 			report.Counts.CarryTables++
+			missing, err := requiredMissingColumns(source, target, name)
+			if err != nil {
+				return report, err
+			}
+			if len(missing) > 0 {
+				plan.RequiredMissing = missing
+				report.Counts.BlockedTables++
+			}
 		} else {
 			plan.Disposition = DispositionNeedModel
 			report.Counts.NeedModel++
@@ -132,4 +141,38 @@ func tableRows(db *gorm.DB) (map[string]int64, error) {
 func quoteIdentifier(db *gorm.DB, name string) string {
 	quoted := db.Statement.Quote(name)
 	return quoted
+}
+
+// requiredMissingColumns 找出目标要求必填（NOT NULL 且无默认值）、但源表没有的列。
+// 这类表无法直接搬运，必须在 plan 阶段暴露，而不是等 import 写到一半才失败。
+func requiredMissingColumns(source, target *gorm.DB, table string) ([]string, error) {
+	shared, err := sharedColumns(source, target, table)
+	if err != nil {
+		return nil, err
+	}
+	available := make(map[string]struct{}, len(shared))
+	for _, name := range shared {
+		available[strings.ToLower(name)] = struct{}{}
+	}
+	targetTypes, err := target.Migrator().ColumnTypes(table)
+	if err != nil {
+		return nil, fmt.Errorf("read target columns for %s: %w", table, err)
+	}
+	var missing []string
+	for _, column := range targetTypes {
+		if _, ok := available[strings.ToLower(column.Name())]; ok {
+			continue
+		}
+		nullable, _ := column.Nullable()
+		if nullable {
+			continue
+		}
+		// 有默认值的必填列可以由数据库补，不算阻塞。
+		if value, ok := column.DefaultValue(); ok && strings.TrimSpace(value) != "" {
+			continue
+		}
+		missing = append(missing, column.Name())
+	}
+	sort.Strings(missing)
+	return missing, nil
 }

@@ -48,6 +48,11 @@ type UserIdentity struct {
 }
 
 type OAuthState struct {
+	// Purpose 区分登录、绑定与再认证；ClientID/ProfileJSON 记录发起方与回调资料，
+	// 三者都是上游 v102 加的列，历史行为 NULL（当时没有这些信息），不回填空串。
+	Purpose         string     `json:"-" gorm:"size:16"`
+	ClientID        string     `json:"-" gorm:"size:80"`
+	ProfileJSON     string     `json:"-"`
 	ReauthUserID    string     `json:"-" gorm:"size:36"`
 	ReauthSessionID string     `json:"-" gorm:"size:36"`
 	ID              string     `json:"id" gorm:"primaryKey;size:36"`

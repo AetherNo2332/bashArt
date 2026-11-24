@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"yingce/backend/internal/model"
@@ -50,6 +51,8 @@ func Import(source, target *gorm.DB, options ImportOptions) (Report, error) {
 	report = plan
 	report.Phase = PhaseImport
 	report.GeneratedAt = time.Now().UTC()
+	// plan 通过时它的 Status 是 passed；import 尚未执行，先复位，避免早退时报假通过。
+	report.Status = StatusFailed
 	if err != nil {
 		return report, err
 	}
@@ -61,6 +64,9 @@ func Import(source, target *gorm.DB, options ImportOptions) (Report, error) {
 	}
 
 	if err := refuseUnimportableRows(plan); err != nil {
+		return report, err
+	}
+	if err := refuseMissingRequired(plan); err != nil {
 		return report, err
 	}
 
@@ -195,4 +201,27 @@ func updateBatchProgress(target *gorm.DB, importID, table string, rows int64) er
 		Status:       model.StudioMigrationCompleted,
 		UpdatedAt:    time.Now().UTC(),
 	}).Error
+}
+
+// refuseMissingRequired 在写任何数据前拦下「目标必填列源库给不出」的表。
+// 这些表即使强行写也会在第一条记录上失败，提前拒绝能保证目标库不被写一半。
+func refuseMissingRequired(plan Report) error {
+	for _, table := range plan.Tables {
+		if len(table.RequiredMissing) == 0 {
+			continue
+		}
+		return fmt.Errorf(
+			"%w: %s requires %s but the source does not provide %s",
+			ErrTargetNotEmpty, table.Table, strings.Join(table.RequiredMissing, ", "),
+			plural(len(table.RequiredMissing), "it", "them"),
+		)
+	}
+	return nil
+}
+
+func plural(count int, one, many string) string {
+	if count == 1 {
+		return one
+	}
+	return many
 }

@@ -14,14 +14,20 @@ import (
 // 上游缺口迁移：world-model 已映射官方 v78–v93，但缺 v94–v105 共 12 项。
 // 这些迁移接在二开扩展段之后，按官方顺序逐项落地，编号与名称一一可对照：
 //
-//	官方 v97 channel_websites              -> 本仓库 v118
-//	官方 v98 api_log_generation_content    -> 本仓库 v119
+//	官方 v97  channel_websites              -> 本仓库 v118
+//	官方 v98  api_log_generation_content    -> 本仓库 v119
+//	官方 v99  site_traffic_events           -> 本仓库 v120
+//	官方 v101 creation_conversation_history -> 本仓库 v121
+//	官方 v102 wechat_oauth                  -> 本仓库 v122
 //
 // 版本号只追加、不改写；checksum 沿用官方值，便于与官方账本做三元组对照。
 
 const (
 	channelWebsitesVersion         int64 = 118
 	apiLogGenerationContentVersion int64 = 119
+	siteTrafficEventsVersion       int64 = 120
+	creationConversationVersion    int64 = 121
+	wechatOAuthVersion             int64 = 122
 )
 
 func init() {
@@ -31,6 +37,30 @@ func init() {
 var upstreamGapMigrations = []migration{
 	{version: channelWebsitesVersion, name: "channel_websites", checksum: "sha256:channel-websites-v97-20261110", apply: migrateChannelWebsites},
 	{version: apiLogGenerationContentVersion, name: "api_log_generation_content", checksum: "sha256:api-log-generation-content-v98", apply: migrateAPILogGenerationContent},
+	{version: siteTrafficEventsVersion, name: "site_traffic_events", checksum: "sha256:site-traffic-events-v99-20261111", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.SiteTrafficEvent{})
+	}},
+	{version: creationConversationVersion, name: "creation_conversation_history", checksum: "sha256:creation-conversation-history-v101", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.CreationConversation{}, &model.CreationConversationMessage{}, &model.CreationConversationResource{})
+	}},
+	{version: wechatOAuthVersion, name: "wechat_oauth", checksum: "sha256:wechat-oauth-v102", apply: migrateWechatOAuth},
+}
+
+// migrateWechatOAuth 给 OAuth 状态补发起方与回调资料三列。表不存在时跳过；
+// 历史行三列为 NULL，与「当时没有这些信息」一致；不做回填，不改写任何已有状态。
+func migrateWechatOAuth(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable(&model.OAuthState{}) {
+		return nil
+	}
+	for _, column := range []string{"Purpose", "ClientID", "ProfileJSON"} {
+		if tx.Migrator().HasColumn(&model.OAuthState{}, column) {
+			continue
+		}
+		if err := tx.Migrator().AddColumn(&model.OAuthState{}, column); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // migrateChannelWebsites 建立渠道站点、站点目录快照与协议选择三张表，给渠道补 website_id，
