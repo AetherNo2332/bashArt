@@ -268,6 +268,177 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /abuse/contact:
+    get:
+      tags: [moderation]
+      summary: 读取公示的举报邮箱与电话（无需登录）
+      responses:
+        "200": { description: "data 为 reportEmail 与 reportPhone 两个字符串" }
+  /abuse/reports:
+    post:
+      tags: [moderation]
+      summary: 提交举报；同一举报人 24 小时内最多 20 条，超出返回 429
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category, description]
+              properties:
+                category: { type: string, enum: [illegal, sexual, violence, fraud, privacy, copyright, other] }
+                description: { type: string, description: 5-4000 字 }
+                location: { type: string, maxLength: 1000, description: 与 resourceId 至少要填一个 }
+                contact: { type: string, maxLength: 200 }
+                resourceId: { type: string, maxLength: 36 }
+                evidenceIds: { type: array, maxItems: 6, items: { type: string } }
+      responses:
+        "200": { description: "data 为新建的举报记录" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /abuse/my:
+    get:
+      tags: [moderation]
+      summary: 读取本人提交的举报；列表不含证据、快照与举报人字段
+      parameters:
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: "data 为 items、total、page、limit" }
+        "401": { $ref: "#/components/responses/Error" }
+  /abuse/evidence:
+    post:
+      tags: [moderation]
+      summary: 上传举报证据（multipart，20MB 以内），返回的资源编号可填入 evidenceIds
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200": { description: "data 为上传后的资源" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /admin/moderation/settings:
+    get:
+      tags: [admin, moderation]
+      summary: 读取举报联系方式与巡查设置
+      responses:
+        "200": { description: "data 为 reportEmail、reportPhone、responsiblePerson、patrolIntervalHours" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [admin, moderation]
+      summary: 保存举报联系方式与巡查设置；巡查间隔 1-168 小时
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reportEmail: { type: string, maxLength: 200 }
+                reportPhone: { type: string, maxLength: 50 }
+                responsiblePerson: { type: string, maxLength: 80 }
+                patrolIntervalHours: { type: integer, minimum: 1, maximum: 168 }
+      responses:
+        "200": { description: "data 为保存后的设置" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/moderation/patrols:
+    get:
+      tags: [admin, moderation]
+      summary: 读取最近 30 条巡查记录
+      responses:
+        "200": { description: "data 为巡查事件数组" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [admin, moderation]
+      summary: 记录一次巡查（5-4000 字）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string, description: 巡查范围、发现与处理情况 }
+      responses:
+        "200": { description: "data 为 saved 布尔值" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/moderation/cases:
+    get:
+      tags: [admin, moderation]
+      summary: 分页读取全部举报；可按状态筛选
+      parameters:
+        - { in: query, name: status, schema: { type: string, enum: [pending, processing, resolved, dismissed] } }
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: "data 为 items、total、page、limit" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/moderation/cases/{id}:
+    get:
+      tags: [admin, moderation]
+      summary: 读取举报详情、处置事件与资源隔离状态
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "data 为 case、events、blocked" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/moderation/cases/{id}/actions:
+    post:
+      tags: [admin, moderation]
+      summary: 处置举报；version 必须与当前记录一致，否则返回 409
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, action, note]
+              properties:
+                version: { type: integer, minimum: 1 }
+                action: { type: string, enum: [processing, resolve, dismiss, note, bind, quarantine, release, reported] }
+                note: { type: string, description: 至少 3 字 }
+                publicReply: { type: string, maxLength: 2000, description: 结案时必填 }
+                resourceId: { type: string, maxLength: 36 }
+                destination: { type: string, maxLength: 200 }
+                reference: { type: string, maxLength: 200 }
+      responses:
+        "200": { description: "data 为处置后的详情" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /admin/moderation/cases/{id}/export:
+    post:
+      tags: [admin, moderation]
+      summary: 导出举报记录用于人工核查，并追加导出的处置事件
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "data 为举报详情" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /agent/quote:
     post:
       tags: [ecommerce-agent]

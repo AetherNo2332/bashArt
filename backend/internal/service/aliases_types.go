@@ -184,6 +184,11 @@ type (
 	CreateInvitationRequest                = app.CreateInvitationRequest
 	CreatedInvitation                      = app.CreatedInvitation
 	InvitationPage                         = app.InvitationPage
+	ModerationSettings                     = app.ModerationSettings
+	ModerationReportRequest                = app.ModerationReportRequest
+	ModerationActionRequest                = app.ModerationActionRequest
+	ModerationPage                         = app.ModerationPage
+	ModerationDetail                       = app.ModerationDetail
 	EmailSettingRequest                    = app.EmailSettingRequest
 	ErrorReason                            = app.ErrorReason
 	FeatureAvailability                    = app.FeatureAvailability

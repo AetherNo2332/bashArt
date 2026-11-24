@@ -179,6 +179,7 @@ func RegisterAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
 	registerAdminAPILogRoutes(r, svc)
 	registerAdminAPILogSupplierBillRoutes(r, svc)
 	registerInvitationRoutes(r, svc)
+	registerAdminModerationRoutes(r, svc)
 	registerAdminLoginLogRoutes(r, svc)
 	registerEmailRoutes(r, svc)
 }

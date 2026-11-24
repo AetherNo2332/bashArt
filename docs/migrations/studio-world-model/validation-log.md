@@ -1174,6 +1174,35 @@ S36 标为 `passed`，但**证据里明确写了「未做真实 HTTP 上传端�
 - 举报的 HTTP 接口（`/abuse/*`、`/admin/moderation/*`）仍未接。
 - 证据私有读取（`PrepareModerationEvidence`）未移植。
 
+## P3 收口：举报与审核的 HTTP 接口
+
+上一轮审核只有服务层。本轮把 12 条接口接到 HTTP 并写进规范。
+
+| 分组 | 路由 |
+| --- | --- |
+| 用户侧 | `GET /api/abuse/contact`、`POST /api/abuse/reports`、`GET /api/abuse/my`、`POST /api/abuse/evidence` |
+| 后台 | `GET/PUT /api/admin/moderation/settings`、`GET/POST /api/admin/moderation/patrols`、`GET /api/admin/moderation/cases`、`GET /api/admin/moderation/cases/{id}`、`POST …/actions`、`POST …/export` |
+
+实现要点：
+
+- 所有审核响应带 `Cache-Control: private, no-store`——举报与处置记录不进任何共享缓存。
+- `moderationActor` 把「登录」与「管理员」两类校验收在一处，避免每个处理器各写一遍。
+- JSON 请求体统一 `MaxBytesReader` 32 KiB；证据上传 21 MiB 上限（业务侧再卡 20 MiB）。
+- 公开组与后后台组拆成两个注册函数：`RegisterModerationRoutes` 放在 `api.go`，`registerAdminModerationRoutes` 放在 `RegisterAdminRoutes`，与仓库既有约定一致（Studio 原本是一个函数）。
+
+### 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| 路由注册 | `TestModerationRoutesAreRegistered` 十二条全在 |
+| OpenAPI 契约 | `TestOpenAPIRouteContract` 通过（12 条已写入规范，未加基线条目） |
+| handler 全包 | `go test ./internal/handler` ok 115.0s |
+| 架构守卫 | 无 stale、无新增 |
+
+### 仍未做（如实保留）
+
+- **证据私有读取** `GET /admin/moderation/cases/{id}/resources/{resourceId}` 没有接：它依赖 `PrepareModerationEvidence`，需要复用资源分段读取与 `assets.ResourceAccess` 的私有旁路，属于资源投递链路改动，单独一轮做更安全。**当前管理员无法在后台直接查看举报证据文件**，只能看到证据资源的编号与元数据。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
