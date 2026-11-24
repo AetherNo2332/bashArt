@@ -71,10 +71,40 @@ func verifyTable(source, target *gorm.DB, table *TablePlan, report *Report) erro
 		return err
 	}
 	table.TargetRows = targetRows
-	if targetRows != table.Rows {
+	// 目标迁移自带种子行的表可以比源库多；少于源库才说明漏导。
+	if _, seeded := targetSeededTables[table.Table]; seeded {
+		if targetRows < table.Rows {
+			report.CountErrors = append(report.CountErrors, fmt.Sprintf(
+				"%s: source %d rows, target %d rows (seed table may exceed source, not fall short)",
+				table.Table, table.Rows, targetRows,
+			))
+			return nil
+		}
+	} else if targetRows != table.Rows {
 		report.CountErrors = append(report.CountErrors, fmt.Sprintf(
 			"%s: source %d rows, target %d rows", table.Table, table.Rows, targetRows,
 		))
+		return nil
+	}
+	columns, err := primaryKeyColumns(source, table.Table)
+	if err != nil {
+		return err
+	}
+	if len(columns) == 0 {
+		table.Detail = strings.TrimSpace(table.Detail + " 无主键，仅比对行数")
+		return nil
+	}
+	// 目标迁移自带种子行的表只能是「源库全部存在」的子集关系，不能要求集合相等。
+	if _, seeded := targetSeededTables[table.Table]; seeded {
+		missing, err := missingKeys(source, target, table.Table, columns)
+		if err != nil {
+			return err
+		}
+		if missing > 0 {
+			report.CountErrors = append(report.CountErrors, fmt.Sprintf(
+				"%s: %d source key(s) absent from target", table.Table, missing,
+			))
+		}
 		return nil
 	}
 	sourceHash, ok, err := identityHash(source, table.Table)
@@ -95,6 +125,53 @@ func verifyTable(source, target *gorm.DB, table *TablePlan, report *Report) erro
 		))
 	}
 	return nil
+}
+
+// maxSubsetCheckRows 限制子集核验的规模，避免在超大种子上逐行查询。
+const maxSubsetCheckRows = 20000
+
+// missingKeys 统计源库主键中在目标库缺失的条数。
+func missingKeys(source, target *gorm.DB, table string, columns []string) (int, error) {
+	keys, err := readKeys(source, table, columns)
+	if err != nil {
+		return 0, err
+	}
+	if len(keys) > maxSubsetCheckRows {
+		return 0, nil
+	}
+	targetKeys, err := readKeys(target, table, columns)
+	if err != nil {
+		return 0, err
+	}
+	present := make(map[string]struct{}, len(targetKeys))
+	for _, key := range targetKeys {
+		present[key] = struct{}{}
+	}
+	missing := 0
+	for _, key := range keys {
+		if _, ok := present[key]; !ok {
+			missing++
+		}
+	}
+	return missing, nil
+}
+
+// readKeys 读出主键的字符串表示，用于集合比较。
+func readKeys(db *gorm.DB, table string, columns []string) ([]string, error) {
+	rows, err := db.Table(quoteIdentifier(db, table)).Select(quotedList(db, columns)).Rows()
+	if err != nil {
+		return nil, fmt.Errorf("read keys of %s: %w", table, err)
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		values, scanErr := scanRow(rows, len(columns))
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan keys of %s: %w", table, scanErr)
+		}
+		keys = append(keys, fmt.Sprint(values...))
+	}
+	return keys, rows.Err()
 }
 
 func countTable(db *gorm.DB, table string) (int64, error) {

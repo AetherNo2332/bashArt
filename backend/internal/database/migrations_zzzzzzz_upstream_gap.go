@@ -19,6 +19,8 @@ import (
 //	官方 v99  site_traffic_events           -> 本仓库 v120
 //	官方 v101 creation_conversation_history -> 本仓库 v121
 //	官方 v102 wechat_oauth                  -> 本仓库 v122
+//	官方 v100 agent_mcp_connections         -> 本仓库 v123
+//	官方 v103 mcp_tenant_boundaries         -> 本仓库 v124
 //
 // 版本号只追加、不改写；checksum 沿用官方值，便于与官方账本做三元组对照。
 
@@ -28,6 +30,8 @@ const (
 	siteTrafficEventsVersion       int64 = 120
 	creationConversationVersion    int64 = 121
 	wechatOAuthVersion             int64 = 122
+	agentMCPConnectionsVersion     int64 = 123
+	mcpTenantBoundariesVersion     int64 = 124
 )
 
 func init() {
@@ -44,6 +48,8 @@ var upstreamGapMigrations = []migration{
 		return tx.AutoMigrate(&model.CreationConversation{}, &model.CreationConversationMessage{}, &model.CreationConversationResource{})
 	}},
 	{version: wechatOAuthVersion, name: "wechat_oauth", checksum: "sha256:wechat-oauth-v102", apply: migrateWechatOAuth},
+	{version: agentMCPConnectionsVersion, name: "agent_mcp_connections", checksum: "sha256:agent-mcp-connections-v100", apply: migrateAgentMCP},
+	{version: mcpTenantBoundariesVersion, name: "mcp_tenant_boundaries", checksum: "sha256:mcp-tenant-boundaries-v103", apply: migrateMCPTenantBoundaries},
 }
 
 // migrateWechatOAuth 给 OAuth 状态补发起方与回调资料三列。表不存在时跳过；

@@ -720,7 +720,7 @@ Schema 85 新增 `platform_task_events` 与 `platform_event_counters`，以及 `
 - 官方素材只存元数据与 esource_id，文件继续走现有 Resource 与对象存储，不复制媒体、不给 ssets 加 scope。
 - OfficialAsset.DeletedAt 是普通 *time.Time，GORM 不会自动过滤；用户侧查询必须显式写 deleted_at IS NULL，管理侧按状态显式处理。
 
-## Studio 二开扩展与上游缺口（Schema 111–122）
+## Studio 二开扩展与上游缺口（Schema 111–124）
 
 世界预演分支把 Studio 二开的 5 项迁移接在 fork v110 之后，版本号只追加，不改写 v1–v110。迁移声明在 `backend/internal/database/migrations_zzzz_studio_port.go`，模型在 `backend/internal/model/models_studio_port.go`。
 
@@ -738,9 +738,11 @@ Schema 85 新增 `platform_task_events` 与 `platform_event_counters`，以及 `
 | 120 | `site_traffic_events` | 新建 `site_traffic_events`；只存匿名摘要与服务端接收时刻，无 IP/UA/完整 URL |
 | 121 | `creation_conversation_history` | 新建 `creation_conversations`、`creation_conversation_messages`、`creation_conversation_resources`；主键均含 `user_id` |
 | 122 | `wechat_oauth` | 给 `o_auth_states` 补 `purpose`、`client_id`、`profile_json`；历史行为 NULL，不回填 |
+| 123 | `agent_mcp_connections` | 新建 `mcp_server_templates`、`mcp_connections`、`mcp_tool_executions`；写入 2 个内置目录模板（只含参数定义，不含凭据） |
+| 124 | `mcp_tenant_boundaries` | 新建 `mcp_connection_grants`、`mcp_storage_usages`；**重置全部已有连接**（禁用、清空工具与策略、revision+1），保留凭据与回执，并按字节口径初始化各用户用量 |
 
 - Studio 的同名 v72 迁移顺带建了 `topup_products`、`payment_orders`；这两张表在本仓库由 v5 建立，因此 v111 只建会员两表，不重复迁移既有表。
 - `pricing_tier` 只有 `standard` 与 `special_invited` 两个合法值；空值或未知值按标准档处理，不改变任何历史金额。计费与报价仍由服务端判定。
 - `moderation_blocked` 为真表示资源受隔离保护：拒绝新引用，保留已有引用；`evidence_held` 只影响证据清理时机，不对外序列化。
-- 迁移对缺失表跳过（部分升级库），重复执行不重复登记；`CurrentSchemaVersion` 随之为 122。
-- 回退旧代码不会删除这些表与列；旧代码不读取它们，行为保持原样。需要移除时先备份，再按 v122→v111 逆序删除，并同步回退 `CurrentSchemaVersion`。
+- 迁移对缺失表跳过（部分升级库），重复执行不重复登记；`CurrentSchemaVersion` 随之为 124。
+- 回退旧代码不会删除这些表与列；旧代码不读取它们，行为保持原样。需要移除时先备份，再按 v124→v111 逆序删除，并同步回退 `CurrentSchemaVersion`。

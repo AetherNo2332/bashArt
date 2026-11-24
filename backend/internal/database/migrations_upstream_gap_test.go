@@ -329,3 +329,138 @@ func TestWechatOAuthColumns(t *testing.T) {
 		t.Fatalf("historical row columns = (%v,%v,%v), want NULL", purpose, clientID, profile)
 	}
 }
+
+// TestAgentMCPMigration 覆盖 MCP 三表与两个内置模板：模板可重复安装且不覆盖已有定义。
+func TestAgentMCPMigration(t *testing.T) {
+	db := openStudioPortDB(t, "mcp-tables")
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := migrateAgentMCP(db); err != nil {
+			t.Fatalf("migrateAgentMCP() attempt %d error = %v", attempt, err)
+		}
+	}
+	for _, item := range []any{
+		&model.MCPServerTemplate{},
+		&model.MCPConnection{},
+		&model.MCPToolExecution{},
+	} {
+		if !db.Migrator().HasTable(item) {
+			t.Fatalf("table missing for %T", item)
+		}
+	}
+	var count int64
+	if err := db.Model(&model.MCPServerTemplate{}).Count(&count).Error; err != nil {
+		t.Fatalf("count templates: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("templates = %d after reentry, want 2", count)
+	}
+	var github model.MCPServerTemplate
+	if err := db.First(&github, "id = ?", "builtin-github").Error; err != nil {
+		t.Fatalf("read github template: %v", err)
+	}
+	if !github.Published {
+		t.Fatal("builtin template must be published")
+	}
+	// 定义里只能出现参数占位符，不能内置真实令牌。
+	if strings.Contains(github.Definition, "ghp_") || !strings.Contains(github.Definition, "{{token}}") {
+		t.Fatalf("template definition = %q", github.Definition)
+	}
+}
+
+// TestMCPTenantBoundariesResetsConnections 覆盖 v103 的重置语义：租户边界上线时
+// 所有已有连接必须重新发现与授权，凭据与回执保留。
+func TestMCPTenantBoundariesResetsConnections(t *testing.T) {
+	db := openStudioPortDB(t, "mcp-boundaries")
+	if err := migrateAgentMCP(db); err != nil {
+		t.Fatalf("migrateAgentMCP() error = %v", err)
+	}
+	connection := model.MCPConnection{
+		ID: "conn-1", UserID: "u-1", Scope: "personal", Name: "srv", Transport: "streamable_http",
+		ServerURL: "https://mcp.example.com", ParametersCiphertext: "cipher",
+		Enabled: true, ToolsJSON: `[{"name":"t"}]`, AllowedToolsJSON: `["t"]`,
+		ToolPoliciesJSON: `{"t":"allow"}`, Revision: 1,
+	}
+	if err := db.Create(&connection).Error; err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+	if err := db.Create(&model.MCPToolExecution{
+		ID: "ex-1", UserID: "u-1", RunID: "run-1", ConnectionID: "conn-1",
+		Fingerprint: "f", Status: "completed", ResultJSON: `{"ok":true}`,
+	}).Error; err != nil {
+		t.Fatalf("seed execution: %v", err)
+	}
+
+	if err := migrateMCPTenantBoundaries(db); err != nil {
+		t.Fatalf("migrateMCPTenantBoundaries() error = %v", err)
+	}
+
+	var after model.MCPConnection
+	if err := db.First(&after, "id = ?", "conn-1").Error; err != nil {
+		t.Fatalf("read connection: %v", err)
+	}
+	if after.Enabled {
+		t.Fatal("connection must be disabled until re-discovered")
+	}
+	if after.ToolsJSON != "[]" || after.AllowedToolsJSON != "[]" || after.ToolPoliciesJSON != "{}" {
+		t.Fatalf("connection tools not cleared: %+v", after)
+	}
+	if after.Revision != 2 {
+		t.Fatalf("revision = %d, want 2", after.Revision)
+	}
+	if after.ParametersCiphertext != "cipher" {
+		t.Fatal("credentials must be preserved for reconciliation")
+	}
+	var executions int64
+	if err := db.Model(&model.MCPToolExecution{}).Count(&executions).Error; err != nil {
+		t.Fatal(err)
+	}
+	if executions != 1 {
+		t.Fatalf("execution receipts = %d, want 1 (preserved)", executions)
+	}
+	var usage model.MCPStorageUsage
+	if err := db.First(&usage, "user_id = ?", "u-1").Error; err != nil {
+		t.Fatalf("read storage usage: %v", err)
+	}
+	if usage.Bytes <= 0 {
+		t.Fatalf("storage usage = %d, want a positive byte estimate", usage.Bytes)
+	}
+}
+
+// TestMCPStorageUsageBackfillIsIdempotent 验证用量回填不覆盖已有值。
+func TestMCPStorageUsageBackfillIsIdempotent(t *testing.T) {
+	db := openStudioPortDB(t, "mcp-usage")
+	if err := migrateAgentMCP(db); err != nil {
+		t.Fatalf("migrateAgentMCP() error = %v", err)
+	}
+	if err := db.Create(&model.MCPConnection{
+		ID: "conn-1", UserID: "u-1", Scope: "platform", Name: "srv", Transport: "streamable_http",
+		ServerURL: "https://mcp.example.com", ParametersCiphertext: "cipher",
+	}).Error; err != nil {
+		t.Fatalf("seed connection: %v", err)
+	}
+	if err := migrateMCPTenantBoundaries(db); err != nil {
+		t.Fatalf("first migrate error = %v", err)
+	}
+	var first model.MCPStorageUsage
+	if err := db.First(&first, "user_id = ?", "u-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	// 模拟真实用量被后续写入调整过；回填不得覆盖。
+	if err := db.Model(&model.MCPStorageUsage{}).Where("user_id = ?", "u-1").Update("bytes", 999).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateMCPTenantBoundaries(db); err != nil {
+		t.Fatalf("second migrate error = %v", err)
+	}
+	var second model.MCPStorageUsage
+	if err := db.First(&second, "user_id = ?", "u-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if second.Bytes != 999 {
+		t.Fatalf("reentry overwrote usage to %d, want 999", second.Bytes)
+	}
+	// 平台连接固定开销 32 KiB，加各文本列字节数，必然不低于 32768。
+	if first.Bytes < 32768 {
+		t.Fatalf("platform connection base overhead missing: %d", first.Bytes)
+	}
+}

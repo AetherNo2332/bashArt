@@ -73,10 +73,10 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
 | v97 | `channel_websites` | 渠道站点登记 | 已落地（本仓库 v118） |
 | v98 | `api_log_generation_content` | API 日志内容留档 | 已落地（本仓库 v119） |
 | v99 | `site_traffic_events` | 站点流量事件 | 已落地（本仓库 v120） |
-| v100 | `agent_mcp_connections` | MCP 连接 |
+| v100 | `agent_mcp_connections` | MCP 连接 | 已落地（本仓库 v123） |
 | v101 | `creation_conversation_history` | 创作会话历史 | 已落地（本仓库 v121） |
 | v102 | `wechat_oauth` | 微信登录 | 已落地（本仓库 v122） |
-| v103 | `mcp_tenant_boundaries` | MCP 租户边界 |
+| v103 | `mcp_tenant_boundaries` | MCP 租户边界 | 已落地（本仓库 v124） |
 | v104 | `agent_storage_limits` | Agent 存储限额 |
 | v105 | `image_usage_billing` | 图片用量计费 |
 
@@ -163,7 +163,7 @@ Studio 为二开插入 5 个迁移（相对官方 v1.8.6，官方 v72–v105 被
   - v117 studio_migration_progress → studio_migration_runs/studio_migration_batches（导入进度，非业务表）
 - `CurrentSchemaVersion` 110 → 115；迁移声明在 `backend/internal/database/migrations_zzzz_studio_port.go`（文件名决定 append 顺序，必须排在 `migrations_zzz_agent_wake.go` 之后）。
 - Studio v72 的同名迁移顺带 AutoMigrate 了 `TopupProduct`/`PaymentOrder`；这两张表在本仓库由 v5 建立，v111 不重复迁移。
-- `yingce_schema_migrations` **已落地**（4 项，见 §8）与官方 v97/v98/v99/v101/v102 五项上游迁移（本仓库 v118–v122）。剩余 7 项上游缺口仍未实现，依赖官方 v94–v105 的功能代码，需与 P3/P4/P5 的能力移植一起落，避免只建空表。
+- `yingce_schema_migrations` **已落地**（4 项，见 §8）与官方 v97/v98/v99/v100/v101/v102/v103 七项上游迁移（本仓库 v118–v124）。剩余 5 项上游缺口仍未实现，依赖官方 v94–v105 的功能代码，需与 P3/P4/P5 的能力移植一起落，避免只建空表。
 - 迁移可重入：重复执行不重复登记、不改写已应用记录；缺失表跳过（部分升级库）。空库建库与重入已有测试覆盖。
 
 ## 8. 迁移工具现状

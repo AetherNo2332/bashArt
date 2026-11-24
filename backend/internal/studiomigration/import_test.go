@@ -298,3 +298,88 @@ func TestImportRefusesBeforeWritingWhenRequiredMissing(t *testing.T) {
 		t.Fatalf("run records = %d, want 0 (target must stay unclaimed)", runs)
 	}
 }
+
+// TestImportMergesTargetSeededTable 验证目标迁移自带种子行的表不按「必须为空」处理：
+// 导入与种子行合并，靠 ON CONFLICT DO NOTHING 不产生重复。
+func TestImportMergesTargetSeededTable(t *testing.T) {
+	source := importSourceFixture(t, "seeded-source")
+	target := importTargetFixture(t, "seeded-target")
+	if err := target.Exec("CREATE TABLE mcp_server_templates (id text primary key, definition text not null, published integer not null default 0)").Error; err != nil {
+		t.Fatalf("create target templates: %v", err)
+	}
+	// 目标迁移自带的种子行。
+	if err := target.Exec("INSERT INTO mcp_server_templates (id, definition, published) VALUES (?, ?, ?)", "builtin-github", "{}", 1).Error; err != nil {
+		t.Fatalf("seed target template: %v", err)
+	}
+	if err := source.Exec("CREATE TABLE mcp_server_templates (id text primary key, definition text not null)").Error; err != nil {
+		t.Fatalf("create source templates: %v", err)
+	}
+	// 源库既有同名种子行，也有自定义模板。
+	for _, id := range []string{"builtin-github", "custom-1"} {
+		if err := source.Exec("INSERT INTO mcp_server_templates (id, definition) VALUES (?, ?)", id, "{}").Error; err != nil {
+			t.Fatalf("seed source template %s: %v", id, err)
+		}
+	}
+
+	if _, err := Import(source, target, ImportOptions{ImportID: "run-seeded", ExpectedTargetSchema: 117}); err != nil {
+		t.Fatalf("Import() error = %v", err)
+	}
+	var count int64
+	if err := target.Model(&model.SiteTrafficEvent{}).Count(&count).Error; err != nil {
+		_ = count
+	}
+	var templates int64
+	if err := target.Table("mcp_server_templates").Count(&templates).Error; err != nil {
+		t.Fatalf("count templates: %v", err)
+	}
+	if templates != 2 {
+		t.Fatalf("templates = %d, want 2 (seed row kept once + custom row)", templates)
+	}
+	report, err := Verify(source, target)
+	if err != nil {
+		t.Fatalf("Verify() error = %v", err)
+	}
+	if report.Status != StatusPassed {
+		t.Fatalf("verify status = %q, errors = %v", report.Status, report.CountErrors)
+	}
+}
+
+// TestVerifyFlagsSourceKeysMissingFromSeededTarget 验证子集判定仍能发现缺失：
+// 源库有、目标没有的主键必须报出来，而不是因为「目标有种子行」就放过。
+func TestVerifyFlagsSourceKeysMissingFromSeededTarget(t *testing.T) {
+	source := importSourceFixture(t, "seeded-miss-source")
+	target := importTargetFixture(t, "seeded-miss-target")
+	if err := target.Exec("CREATE TABLE mcp_server_templates (id text primary key, definition text not null)").Error; err != nil {
+		t.Fatalf("create target templates: %v", err)
+	}
+	// 目标行数与源库相同，但键集合不同：只有子集判定能发现，单看行数会漏。
+	for _, id := range []string{"builtin-github", "custom-2"} {
+		if err := target.Exec("INSERT INTO mcp_server_templates (id, definition) VALUES (?, ?)", id, "{}").Error; err != nil {
+			t.Fatalf("seed target template %s: %v", id, err)
+		}
+	}
+	if err := source.Exec("CREATE TABLE mcp_server_templates (id text primary key, definition text not null)").Error; err != nil {
+		t.Fatalf("create source templates: %v", err)
+	}
+	for _, id := range []string{"builtin-github", "custom-1"} {
+		if err := source.Exec("INSERT INTO mcp_server_templates (id, definition) VALUES (?, ?)", id, "{}").Error; err != nil {
+			t.Fatalf("seed source template %s: %v", id, err)
+		}
+	}
+	report, err := Verify(source, target)
+	if err != nil {
+		t.Fatalf("Verify() error = %v", err)
+	}
+	if report.Status != StatusFailed {
+		t.Fatalf("status = %q, want failed", report.Status)
+	}
+	found := false
+	for _, message := range report.CountErrors {
+		if strings.Contains(message, "mcp_server_templates") && strings.Contains(message, "absent from target") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("countErrors = %v, want a missing-key finding for mcp_server_templates", report.CountErrors)
+	}
+}

@@ -493,6 +493,47 @@ CLI 端到端：
 | 工具链端到端 | CLI `plan`/`import`/`verify`（源列与真实库一致） | 6 张表全 `carry`、`needModelTables=0`、`blockedTables=0`、verify `passed` |
 | 架构守卫 | `check-architecture-baseline --base 0fa00589e` | 无 stale、无新增；22 处为分支原有债务 |
 
+## P1 补充：上游缺口 v123–v124（MCP 接入与租户边界）
+
+官方 v100/v103 对应本仓库 v123/v124。这两项不是纯建表，带两类**破坏性语义**，已在实现和测试里显式处理。
+
+| 本仓库版本 | 官方版本 | 迁移 | 内容 |
+| --- | --- | --- | --- |
+| v123 | v100 | `agent_mcp_connections` | 新建目录模板、连接、调用回执三表；写入 2 个内置模板 |
+| v124 | v103 | `mcp_tenant_boundaries` | 新建租户授权与存储用量表；**重置全部已有连接**；按字节口径回填用量 |
+
+结构对齐：`mcp_connections` 18、`mcp_connection_grants` 2、`mcp_server_templates` 5、`mcp_tool_executions` 9、`mcp_storage_usages` 2，与真实生产库逐表一致；15 张已迁移表全部 `OK`。
+
+沿用上游的语义，不自行放宽：
+
+- 内置模板只是「可安装的配置」，不含任何真实令牌；定义里只有 `{{token}}` 占位符。
+- v124 会**禁用所有已有连接**并清空工具发现结果与策略（revision+1），要求重新发现与授权；凭据密文与调用回执保留，供对账。
+- 存储用量按上游口径：平台连接固定 32 KiB、个人 1 KiB，加各文本列字节数；回执 1 KiB 固定开销，运行中的回执至少预留 48 KiB。回填用 `ON CONFLICT DO NOTHING`，不覆盖真实用量。
+
+### 实测中发现并修掉的工具缺陷：种子表被当成「目标非空」
+
+`mcp_server_templates` 由目标迁移自己写入种子行，导入时 `requireEmptyTables` 判它「已有 2 行业务数据」直接拒绝，导入根本走不下去。
+
+修法（窄口径，不放松其他表）：
+
+- 新增 `targetSeededTables` 声明目标迁移会写种子行的表（目前只有 `mcp_server_templates`）。这类表不要求目标为空，靠 `ON CONFLICT DO NOTHING` 与种子行合并。
+- `verify` 对这类表改为**子集判定**：行数允许目标多于源库（少则报错），主键要求「源库全部存在于目标」。单看行数会漏掉的「同数不同键」也能发现。
+- 子集核验有 20000 行上限，超限跳过并按行数判定，避免在超大种子上逐行查询。
+
+### 验证
+
+| 检查 | 命令/方式 | 结果 |
+| --- | --- | --- |
+| MCP 建表与模板 | `TestAgentMCPMigration` | 三表建成、重入后仍为 2 个模板、定义只含占位符 |
+| 连接重置 | `TestMCPTenantBoundariesResetsConnections` | 连接被禁用、工具/策略清空、revision=2、凭据与回执保留、用量为正 |
+| 用量回填幂等 | `TestMCPStorageUsageBackfillIsIdempotent` | 重复执行不覆盖真实用量；平台连接不低于 32 KiB 基数 |
+| 种子表合并 | `TestImportMergesTargetSeededTable` | 导入成功、模板 2 条不重复、verify 通过 |
+| 子集判定 | `TestVerifyFlagsSourceKeysMissingFromSeededTarget` | 行数相同但键不同时报「source key(s) absent from target」 |
+| studiomigration 全包 | `go test -count=1 ./internal/studiomigration` | 31 个用例全通过 |
+| database 全包 | `go test -count=1 ./internal/database` | ok 51.3s |
+| 工具链端到端 | CLI `import` + `verify` | 两者 `passed`；`mcp_server_templates` 源 2 / 目标 4 仍判通过（种子表允许更多） |
+| 架构守卫 | `check-architecture-baseline --base 0fa00589e` | 无 stale、无新增 |
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

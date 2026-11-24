@@ -24,6 +24,13 @@ type ImportOptions struct {
 
 const defaultImportBatchSize = 500
 
+// targetSeededTables 是目标迁移自己会写入种子行的表。它们在新库上必然非空，
+// 不能按「目标必须为空」处理；导入改为靠 ON CONFLICT DO NOTHING 与种子行合并。
+var targetSeededTables = map[string]string{
+	// v123 写入 builtin-github / builtin-feishu 两个模板，源库可能已有同名或自定义模板。
+	"mcp_server_templates": "目标迁移内置 MCP 目录模板",
+}
+
 // ErrTargetNotEmpty 表示目标库已有业务数据且不是同一次导入，import 拒绝执行。
 var ErrTargetNotEmpty = errors.New("studiomigration: target already holds business data")
 
@@ -160,6 +167,9 @@ func claimTarget(target *gorm.DB, importID string, plan Report, carry []TablePla
 // requireEmptyTables 保证非空目标库不会被第二次导入覆盖。
 func requireEmptyTables(target *gorm.DB, carry []TablePlan) error {
 	for _, table := range carry {
+		if _, seeded := targetSeededTables[table.Table]; seeded {
+			continue
+		}
 		var rows int64
 		if err := target.Table(quoteIdentifier(target, table.Table)).Count(&rows).Error; err != nil {
 			return fmt.Errorf("count target %s: %w", table.Table, err)
