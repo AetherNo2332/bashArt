@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -128,74 +129,102 @@ func dropChunkSession(id string) {
 	}
 }
 
+// resolveUploadIdempotencyKey 统一分片上传的幂等标识来源。
+//
+// 普通上传一直用 X-Idempotency-Key 头；分片会话原先只认 JSON 字段，浏览器在
+// 「响应丢失后整段重试」时会因此失去幂等性、重复创建资源。两个来源同时出现时
+// 必须一致，否则说明这不是同一次重试，应当拒绝而不是二选一。
+// startChunkedUpload 处理「开始分片上传」：校验请求、占用会话配额、创建暂存目录。
+func startChunkedUpload(c *gin.Context, svc *service.Service) {
+	user, err := currentUser(c, svc)
+	if err != nil {
+		failService(c, err)
+		return
+	}
+	policy, available := loadRuntimePolicy(c, svc)
+	if !available || !enforceRateLimit(c, "resources-upload:"+user.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, chunkUploadBodyCapJSON)
+	var req struct {
+		FileName       string `json:"fileName"`
+		Kind           string `json:"kind"`
+		Size           int64  `json:"size"`
+		Width          int    `json:"width"`
+		Height         int    `json:"height"`
+		DurationMs     int64  `json:"durationMs"`
+		IdempotencyKey string `json:"idempotencyKey"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, err)
+		return
+	}
+	idempotencyKey, keyErr := resolveUploadIdempotencyKey(req.IdempotencyKey, c.GetHeader("X-Idempotency-Key"))
+	if keyErr != nil {
+		fail(c, http.StatusBadRequest, keyErr)
+		return
+	}
+	req.IdempotencyKey = idempotencyKey
+	if req.FileName == "" || len(req.FileName) > 255 {
+		fail(c, http.StatusBadRequest, fmt.Errorf("文件名不能为空且不能超过 255 个字符"))
+		return
+	}
+	if req.Size <= 0 {
+		fail(c, http.StatusBadRequest, fmt.Errorf("文件大小必须大于 0"))
+		return
+	}
+	removeExpiredChunkSessions()
+	id, createdAt := newUploadSessionID(), time.Now()
+	if err := svc.ReserveChunkUploadSession(user.ID, id, req.Size, createdAt.Add(chunkUploadTTL), chunkUploadMaxPerUser); err != nil {
+		failService(c, err)
+		return
+	}
+	release := func() error { return svc.ReleaseChunkUploadSession(user.ID, id) }
+	dir, err := os.MkdirTemp("", "canvas-chunk-upload-*")
+	if err != nil {
+		if releaseErr := release(); releaseErr != nil {
+			log.Printf("release upload session failed: %v", releaseErr)
+		}
+		failService(c, err)
+		return
+	}
+	session := &chunkedUploadSession{
+		ID:             id,
+		release:        release,
+		UserID:         user.ID,
+		FileName:       req.FileName,
+		Kind:           req.Kind,
+		Size:           req.Size,
+		Width:          req.Width,
+		Height:         req.Height,
+		DurationMs:     req.DurationMs,
+		IdempotencyKey: req.IdempotencyKey,
+		ChunkCount:     int((req.Size + chunkUploadChunkSize - 1) / chunkUploadChunkSize),
+		Dir:            dir,
+		CreatedAt:      createdAt,
+	}
+	chunkUploadSessions.Lock()
+	chunkUploadSessions.m[session.ID] = session
+	chunkUploadSessions.Unlock()
+	ok(c, gin.H{"uploadId": session.ID, "chunkSize": chunkUploadChunkSize, "chunkCount": session.ChunkCount})
+}
+
+func resolveUploadIdempotencyKey(jsonKey, headerKey string) (string, error) {
+	jsonKey = strings.TrimSpace(jsonKey)
+	headerKey = strings.TrimSpace(headerKey)
+	if jsonKey != "" && headerKey != "" && jsonKey != headerKey {
+		return "", fmt.Errorf("上传幂等标识不一致")
+	}
+	if jsonKey != "" {
+		return jsonKey, nil
+	}
+	return headerKey, nil
+}
+
 // RegisterChunkedUploadRoutes 注册本地媒体分片上传三条接口（POST 开始 / PUT 上传片 / POST 合并）。
 func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 	r.POST("/resources/uploads", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "resources-upload:"+user.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, chunkUploadBodyCapJSON)
-		var req struct {
-			FileName       string `json:"fileName"`
-			Kind           string `json:"kind"`
-			Size           int64  `json:"size"`
-			Width          int    `json:"width"`
-			Height         int    `json:"height"`
-			DurationMs     int64  `json:"durationMs"`
-			IdempotencyKey string `json:"idempotencyKey"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		if req.FileName == "" || len(req.FileName) > 255 {
-			fail(c, http.StatusBadRequest, fmt.Errorf("文件名不能为空且不能超过 255 个字符"))
-			return
-		}
-		if req.Size <= 0 {
-			fail(c, http.StatusBadRequest, fmt.Errorf("文件大小必须大于 0"))
-			return
-		}
-		removeExpiredChunkSessions()
-		id, createdAt := newUploadSessionID(), time.Now()
-		if err := svc.ReserveChunkUploadSession(user.ID, id, req.Size, createdAt.Add(chunkUploadTTL), chunkUploadMaxPerUser); err != nil {
-			failService(c, err)
-			return
-		}
-		release := func() error { return svc.ReleaseChunkUploadSession(user.ID, id) }
-		dir, err := os.MkdirTemp("", "canvas-chunk-upload-*")
-		if err != nil {
-			if releaseErr := release(); releaseErr != nil {
-				log.Printf("release upload session failed: %v", releaseErr)
-			}
-			failService(c, err)
-			return
-		}
-		session := &chunkedUploadSession{
-			ID:             id,
-			release:        release,
-			UserID:         user.ID,
-			FileName:       req.FileName,
-			Kind:           req.Kind,
-			Size:           req.Size,
-			Width:          req.Width,
-			Height:         req.Height,
-			DurationMs:     req.DurationMs,
-			IdempotencyKey: req.IdempotencyKey,
-			ChunkCount:     int((req.Size + chunkUploadChunkSize - 1) / chunkUploadChunkSize),
-			Dir:            dir,
-			CreatedAt:      createdAt,
-		}
-		chunkUploadSessions.Lock()
-		chunkUploadSessions.m[session.ID] = session
-		chunkUploadSessions.Unlock()
-		ok(c, gin.H{"uploadId": session.ID, "chunkSize": chunkUploadChunkSize, "chunkCount": session.ChunkCount})
+		startChunkedUpload(c, svc)
 	})
 
 	r.PUT("/resources/uploads/:id/chunks/:index", func(c *gin.Context) {

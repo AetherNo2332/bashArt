@@ -136,7 +136,7 @@ func (s *Service) fallbackTaskMediaToLocal(task *model.Task, resource *model.Res
 	if err != nil {
 		return err
 	}
-	err = writeLocalResourceObject(localPath, source)
+	err = writeLocalResourceObject(localPath, source, resource.Size)
 	_ = source.Close()
 	if err == nil {
 		var info os.FileInfo
@@ -171,7 +171,7 @@ func (s *Service) fallbackTaskMediaToLocal(task *model.Task, resource *model.Res
 func (s *Service) taskMediaObjectWriter(task *model.Task, stagedPath string, fallbackCause *error) func(*model.Resource, string, io.Reader) (string, error) {
 	return func(resource *model.Resource, _ string, body io.Reader) (string, error) {
 		if resource.Provider == "local" {
-			return "", writeLocalResourceObject(filepath.Join(s.dataDir, "resources", filepath.FromSlash(resource.ObjectKey)), body)
+			return "", writeLocalResourceObject(filepath.Join(s.dataDir, "resources", filepath.FromSlash(resource.ObjectKey)), body, resource.Size)
 		}
 		refusal := s.localFallbackRefusal(resource)
 		key := storageBreakerKey(resource)

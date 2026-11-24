@@ -138,12 +138,10 @@ func TestBatch4ResourceStoreCancellationLeavesFailedRowPartialObjectAndReleasedQ
 	if stored.Status != model.ResourceStatusFailed || stored.Error == "" {
 		t.Fatalf("stored resource = %#v", stored)
 	}
-	payload, err := os.ReadFile(filepath.Join(svc.dataDir, "resources", filepath.FromSlash(stored.ObjectKey)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(payload) != partial {
-		t.Fatalf("partial object bytes = %d, want %d", len(payload), partial)
+	// 原子写之后，中断的上传只会在临时文件里留下碎片；目标对象必须不存在，
+	// 否则就是把半份媒体当成作品发布了。
+	if _, statErr := os.Stat(filepath.Join(svc.dataDir, "resources", filepath.FromSlash(stored.ObjectKey))); !os.IsNotExist(statErr) {
+		t.Fatalf("partial object published: %v", statErr)
 	}
 	if got := svc.pendingStorage[userID]; got != 0 {
 		t.Fatalf("pending storage = %d, want 0", got)

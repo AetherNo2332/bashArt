@@ -974,6 +974,62 @@ S36 其余部分（校验和、分片 `X-Idempotency-Key`）**本轮未做**，�
 
 `internal/app` 的媒体/存储相关用例（58.9s）无回归；架构守卫仍为 22 处既有债务，我新增的两个文件零命中。
 
+## P3 续：本地资源原子写与分片幂等（S36 收口）
+
+上一轮只做了磁盘准入。本轮补齐 S36 的剩余两段，并**改掉两个断言了旧的不安全行为的旧测试**。
+
+### 1. 本地资源原子写
+
+目标原来的 `writeLocalResourceObject` 直接 `os.OpenFile(dest, O_CREATE|O_WRONLY|O_TRUNC)` 再 `io.Copy`，后果有三条：
+
+- 传输中断会把**已有的完好文件毁掉**（已被 truncate）；
+- 声明大小与实际内容不符时静默接受；
+- 没有 fsync，断电可能留下半份文件。
+
+改为上游的实现：
+
+| 要求 | 做法 |
+| --- | --- |
+| 同目录临时文件 | `os.CreateTemp(filepath.Dir(filePath), ".upload-*")`，避免跨卷 rename 失败 |
+| 严格大小 | `io.CopyN(…, expectedSize)` 少传报「传输不完整」；再读 1 字节，多传报「实际大小与声明大小不一致」 |
+| 持久化 | `file.Sync()` 后再 `Close()` |
+| 原子替换 | `os.Rename(tempPath, filePath)`；失败路径 `defer os.Remove(tempPath)` 清理 |
+| 准入 | 写入前调用上一轮落地的 `requireLocalDiskCapacity` |
+
+三个调用点（`storeResourceObject`、媒体兜底两处）都传入 `resource.Size`。
+
+### 2. 分片会话识别 X-Idempotency-Key
+
+普通上传一直读 `X-Idempotency-Key` 头，分片会话原先只认 JSON `idempotencyKey`。浏览器在「响应丢失后整段重试」时会因此失去幂等性、重复创建资源。抽出 `resolveUploadIdempotencyKey(jsonKey, headerKey)`：两个来源都为空返回空、只给一个就用它、两个都给且不一致直接 400（说明这不是同一次重试）。
+
+### 3. 两个旧测试的期望被改正（这是行为改善，不是迁就测试）
+
+| 测试 | 原断言 | 问题 | 现在 |
+| --- | --- | --- | --- |
+| `TestStoreResourceLocalPathUnaffectedByOSS` | 声明 size=512，实际只写 11 字节，且断言成功 | 依赖「不校验大小」的旧行为 | 声明值改为真实长度 |
+| `TestBatch4ResourceStoreCancellation…` | 取消后断言目标对象**存在且长度=8** | 等于断言「半份媒体被当成作品发布」 | 改为断言目标对象**不存在**，只有临时碎片被清理 |
+
+第二处尤其重要：旧断言把数据损坏当成正确行为固定了下来。修复后与上游 `TestResourceShortUploadCannotBecomeReadyAndRetryReusesIdentity` 的契约一致。
+
+### 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| 原子写黄金用例 | `TestLocalResourceAtomicWrite*`：短传 / 多传 / 断连都失败且原文件不变、目录里只剩原文件、随后完整传输能正常替换；非法大小不创建目标文件；成功路径不留临时文件 |
+| 幂等标识 | `TestResolveUploadIdempotencyKey` 7 个子用例 |
+| 资源与上传回归 | `go test ./internal/app -run "Resource|Upload|Media|Storage"` ok 100.9s |
+| handler 全包 | `go test ./internal/handler` ok 113.9s |
+
+S36 标为 `passed`，但**证据里明确写了「未做真实 HTTP 上传端到端」**——单测覆盖的是契约，不是浏览器行为。
+
+### 顺带处理的一处守卫问题
+
+加上幂等标识处理后，`RegisterChunkedUploadRoutes` 从 191 行涨到 197 行，超过了它在 `baseline.json` 里的冻结值 191 —— 这正是「不得增长」的规则要挡的情况。
+
+处理方式不是压缩新增代码，而是**把「开始分片上传」的处理器抽成 `startChunkedUpload`**：注册函数从 197 行降到 **127 行**，随后按规则把基线条目从 191 下调到 127（只能下调或删除）。基线检查随之不再报 `stale_baseline`，我的文件在违规列表里零命中。
+
+这也印证上一轮的教训：判据是「我的文件是否出现在违规列表里」——这次正是靠它发现的。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

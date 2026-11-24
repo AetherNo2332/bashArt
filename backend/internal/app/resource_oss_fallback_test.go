@@ -76,7 +76,7 @@ func TestStoreResourceLocalPathUnaffectedByOSS(t *testing.T) {
 	seedOSSEnabled(t, db, "user-other", "http://127.0.0.1:1")
 
 	resource, created, err := service.storeResource(
-		"user-2", "video", "local.mp4", "video/mp4", 512,
+		"user-2", "video", "local.mp4", "video/mp4", int64(len("local-bytes")),
 		1280, 720, 0, bytes.NewReader([]byte("local-bytes")), nil, false,
 	)
 	if err != nil {

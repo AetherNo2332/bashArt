@@ -388,20 +388,46 @@ func (s *Service) storeResourceWithWriter(userID string, kind string, fileName s
 	return &resource, true, nil
 }
 
-func writeLocalResourceObject(filePath string, body io.Reader) error {
+// writeLocalResourceObject 把上传体原子写入本地资源文件。
+//
+// 四条要求合起来才是「原子」：写入同目录临时文件（不同卷 rename 会失败）、严格按声明
+// 大小收发（少传和多传都要拒绝）、fsync 后再 rename（断电不会留下半份文件）、失败时
+// 清理临时文件。直接用 O_TRUNC 写目标文件的后果是：传输中断会把已有的完好文件毁掉。
+func writeLocalResourceObject(filePath string, body io.Reader, expectedSize int64) error {
+	if expectedSize <= 0 {
+		return errors.New("资源文件大小无效")
+	}
 	if err := os.MkdirAll(filepath.Dir(filePath), 0o750); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(filePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	if err := requireLocalDiskCapacity(filepath.Dir(filePath), expectedSize); err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(filePath), ".upload-*")
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(file, body)
-	closeErr := file.Close()
-	if copyErr != nil {
-		return copyErr
+	tempPath := file.Name()
+	defer os.Remove(tempPath)
+	defer file.Close()
+	if err := file.Chmod(0o640); err != nil {
+		return err
 	}
-	return closeErr
+	if _, err := io.CopyN(file, body, expectedSize); err != nil {
+		return fmt.Errorf("资源传输不完整：%w", err)
+	}
+	// 多传一个字节也算失败：声明大小与内容不符时不能把多余部分静默截断。
+	var extra [1]byte
+	if n, err := io.ReadFull(body, extra[:]); n != 0 || err != io.EOF {
+		return errors.New("资源实际大小与声明大小不一致")
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tempPath, filePath)
 }
 
 // storeResourceObject writes to the configured origin. When object storage is
@@ -412,7 +438,7 @@ func (s *Service) storeResourceObject(resource *model.Resource, fileName string,
 		return "", errors.New("资源不存在")
 	}
 	if resource.Provider == "local" {
-		return "", writeLocalResourceObject(filepath.Join(s.dataDir, "resources", filepath.FromSlash(resource.ObjectKey)), body)
+		return "", writeLocalResourceObject(filepath.Join(s.dataDir, "resources", filepath.FromSlash(resource.ObjectKey)), body, resource.Size)
 	}
 	setting, settingErr := s.ossSettingForResource(resource.UserID, resource)
 	if settingErr != nil {
