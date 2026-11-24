@@ -1183,3 +1183,43 @@ install 的 Base URL、协议、能力和成本全部从服务端快照读取，
 ### 系统渠道参考素材发送方式
 
 管理端创建/更新渠道的现有 JSON 请求及渠道响应支持可选 `mediaTransport`，包括独立的 `image`、`audio`、`video` 字段。渠道未提交此对象时保留原设置，提交空对象恢复协议默认。模型的同名配置位于 `capabilityConfig.mediaTransport`，支持 `inherit`（跟随渠道）、`protocol`（使用协议默认并取消渠道强制值）、`url`、`base64`。后端执行任务时重新读取管理员配置，不接受客户端任务覆盖系统渠道策略。此字段只影响参考素材输入，不改变结果 `response_format`。
+
+## 注册邀请码
+
+`POST /auth/register` 支持可选 `inviteCode`。服务端用 `CANVAS_INVITATION_REQUIRED` 控制是否强制：
+
+- 强制开启时缺码与错码返回同一句「邀请码无效、已过期或已用完，请联系管理员」，不区分「没填」和「填错」，避免把有效码空间暴露给试探者。
+- 未强制时允许不填；**填了就必须有效**。
+- 码形如 `ST-` 加 48 位十六进制，大小写不敏感。库里只存 HMAC 摘要，原文只在创建响应里返回一次。
+- 兑换在同一事务里完成：条件 UPDATE 扣减用量、创建用户、写使用明细；并发兑换不会超发，失败兑换不会建出半个用户。
+- 邀请码上的 `pricingTier`（`standard` / `special_invited`）在兑换时覆盖用户自带值——这是该档位唯一的公开来源。
+
+管理接口：`GET/POST /admin/invitations`、`GET /admin/invitations/{id}/uses`、`POST /admin/invitations/{id}/revoke`。重复撤销返回 404。
+
+## 举报与内容审核
+
+用户侧：`GET /abuse/contact`、`POST /abuse/reports`、`GET /abuse/my`、`POST /abuse/evidence`。
+后台：`GET/PUT /admin/moderation/settings`、`GET/POST /admin/moderation/patrols`、`GET /admin/moderation/cases`、`GET /admin/moderation/cases/{id}`、`POST …/actions`、`POST …/export`、`GET …/resources/{resourceId}`。
+
+几条必须知道的语义：
+
+- **举报不可改写**：处置只追加事件，案件行用 `version` 做乐观锁，过期返回 409「请刷新后重新处理」。
+- **每日上限**：同一举报人 24 小时内最多 20 条，超出返回 429；创建前对举报人行加锁，并发标签页绕不过去。
+- **隔离是真的拦截**：被隔离的资源对用户侧投递返回 403，也无法拿到上游模型地址——所有交给上游的路径都经过同一处签名函数，在那里兜底。
+- **证据读取是有意旁路**：`GET …/resources/{resourceId}` 只允许读取该审核记录关联的资源或证据清单内的资源，每次读取追加 `evidence_view` 事件；响应 `private, no-store`，不经 CDN。
+- 所有审核响应带 `Cache-Control: private, no-store`；用户侧列表会清掉证据、资源快照与举报人字段。
+
+## 会员与内容分级
+
+`GET /membership` 返回当前有效等级、到期时间与全部授权记录；`GET /membership/contents` 返回已启用内容目录，**目录永远不含正文**；`GET /membership/contents/{id}` 在通过启用状态与等级校验后才返回正文。
+
+- 等级取当前有效的最高档：过期与未开始的授权都不算，`pro` 高于 `creator`。
+- 同档位首尾相接的预付费续期会合并成真正的到期时间。
+- 未启用内容对普通用户返回 404 而不是 403，不暴露草稿存在性。
+- 管理员接口：`GET/POST /admin/membership/contents`、`PUT /admin/membership/contents/{id}`，正文上限 200 KB。
+
+## 上传与本地资源写入
+
+- 分片上传（`POST /resources/uploads`、`PUT …/chunks/{index}`、`POST …/complete`）除 JSON `idempotencyKey` 外也接受 `X-Idempotency-Key` 请求头；两个来源都给且不一致时返回 400。
+- 本地存储写入先在同目录建临时文件，按声明大小严格收发（少传、多传都失败），`fsync` 后再原子替换；失败不影响已有文件，也不留临时文件。
+- 写入前校验可用磁盘：保留 1 GiB 余量，不足或不可写返回 503。

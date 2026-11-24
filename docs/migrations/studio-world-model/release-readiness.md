@@ -30,7 +30,7 @@
 | 供应商对账 | `go test -run "TestCreateSupplierBill\|TestSupplierBills" ./internal/app` | 通过 |
 | OpenAPI 门禁 | `go test -run "OpenAPI" ./internal/handler` | 通过（新路由已入规范） |
 | 前端类型检查与构建 | `bun run typecheck` / `bun run build` | 通过（基线时执行，前端本轮未改动） |
-| 架构守卫 | `go test ./internal/architecture` | **失败**：22 处超基线，全部是 world-model 分支原有（`cloud_agent_previs_*`）；权威门禁 `check-architecture-baseline` 通过（无新增、无 stale） |
+| 架构守卫 | `go test ./internal/architecture` / `go run ./cmd/check-architecture-baseline` | **两者都失败**：22 处超基线，全部落在 8 个 `cloud_agent_*` 文件（本分支未改动）。详见 §5 的更正 |
 | 后端全量分片 | `go-test-shard.mjs rest` + shard 1–4 | 除 §3 的继承失败外全部通过（shard1 全绿；其余分片仅 `TestSettingsEncryptionKey*`） |
 | `go vet ./...` | `go vet ./...` | 通过 |
 | gofmt | `gofmt -l .` | 原始输出 2140 项全部是 CRLF 伪影；按 LF 归一化后，本分支改动的 93 个 Go 文件全部干净 |
@@ -95,3 +95,37 @@
 3. 在搬迁清单里按「父表在前」补齐这 26 项，`mcp_server_templates` 用 seeded 版本覆盖目标端内置模板而不是重复插入。
 
 这类缺陷只有跑全量测试才会暴露：单包测试、`go build`、`go vet` 全都不报。
+
+## 5. 更正：架构基线门禁一直是红的，此前记录有误
+
+本轮跑 `verify-before-push` 才发现，`go run ./cmd/check-architecture-baseline` **退出码一直是 1**。此前若干轮我在日志里写「权威门禁通过（无新增、无 stale）」，依据是 `grep stale_baseline|new_violation` 没有输出——但该工具的输出里根本没有这两个词，grep 空输出被我误读成通过。**这是我的自检方法错了，不是工具的问题。**
+
+实际状态：
+
+- 22 处超限，全部落在 8 个 `cloud_agent_*` 文件：`cloud_agent_pi_checkpoint.go`、`cloud_agent_previs_{array,camera,camera_recipes,mutation,path,review,travel}.go`。
+- `git diff --name-only <base> HEAD` 对这批文件**为空**，即本分支没有改动它们，属于继承问题。
+- 部分基线条目本身就对不上：例如 `cloudAgentPrevisApplyObjectPatch:complexity` 基线冻结 61，实测 91，说明 world-model 分支的 `baseline.json` 在这批代码增长后没有同步上调。冻结值低于实测值时，规则按「增长」判定，于是即使不改代码也必然失败。
+
+因此**不能**声称架构门禁通过。正确的表述是：本分支新增代码没有带来任何新违规（8 个受影响文件均非本分支改动），但仓库级门禁在干净基线上就是红的。
+
+要让它变绿，需要 world-model 分支自己把基线补齐或把这些函数拆小——**这不在本次移植范围内，也不应由移植方随手调高基线掩盖**。
+
+## 6. 环境限制：golangci-lint 无法在本机运行
+
+`backend:agent-lint` 检查失败，原因是本机 `golangci-lint` 二进制由更早的 Go 构建，无法读取 Go 1.25 的导出数据：
+
+```
+could not load export data: internal error in importing "unicode/utf8"
+(cannot decode "unicode/utf8", export data version 4 is greater than maximum supported version 2)
+```
+
+这是工具版本不匹配，不是代码问题；`go vet ./...` 通过。CI 使用与 Go 版本匹配的 lint 镜像，本机无法复现该项。
+
+## 7. CRLF 伪影影响的两类门禁
+
+本机 `core.autocrlf=true`，导致：
+
+- `backend:gofmt` 失败（`gofmt -l .` 列出 2140 个文件，全部是 CRLF）。按 LF 归一化后，本分支改动的 93 个 Go 文件全部干净。
+- 前端 13 个「源码断言」用例失败（断言里写死 `\n`，文件里是 `\r\n`）。
+
+这两项在 LF 检出的 CI 上不会出现，但在本机无法证明它们会通过。

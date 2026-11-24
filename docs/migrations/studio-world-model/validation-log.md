@@ -1386,6 +1386,57 @@ official_assets, official_asset_imports, official_asset_recommendations
 
 这个缺陷 `go build`、`go vet`、单包测试全都发现不了，只有跑全量分片才会暴露。此前的「跑受影响包」策略在**跨包契约**（迁移清单 ↔ 模型注册表）上是盲的。
 
+## P7 续：跑通项目权威门禁，并更正一处错误的「通过」记录
+
+### 先说更正
+
+本轮执行 `bun scripts/verify-before-push.mjs --only backend --mode full`，才发现
+`go run ./cmd/check-architecture-baseline` **退出码一直是 1**。
+
+此前若干轮我写「权威门禁通过（无新增、无 stale）」，依据是 `grep stale_baseline|new_violation`
+没有输出——但该工具输出里根本没有这两个词。**空输出被我当成了通过**，这是自检方法错误。
+
+实际情况：22 处超限全部落在 8 个 `cloud_agent_*` 文件，`git diff --name-only <base> HEAD`
+对这批文件为空，属继承问题；且部分基线条目冻结值（如 61）低于实测值（91），即使不改代码也必然判为增长。
+
+结论改为：**本分支新增代码零违规，但仓库级门禁在干净基线上就是红的。**
+
+### 权威门禁执行结果
+
+10 项检查，3 项通过、7 项失败，总用时 401.3s。
+
+| 检查 | 结果 | 原因 |
+| --- | --- | --- |
+| backend:app-shard-1 | PASS | — |
+| backend:vet | PASS | — |
+| backend:tool-contract | PASS | — |
+| backend:app-shard-2/3/4 | FAIL | 仅 `TestSettingsEncryptionKey*`（Windows 权限语义） |
+| backend:full（rest） | FAIL | 仅 `TestWorkspaceArchitecture`（继承的 22 处） |
+| backend:baseline | FAIL | 同上，继承问题 |
+| backend:gofmt | FAIL | 2140 个文件全是 CRLF 伪影 |
+| backend:agent-lint | FAIL | golangci-lint 二进制版本过旧，读不了 Go 1.25 导出数据 |
+
+**没有任何一项失败可归因于本分支改动的代码。** 但也不能因此声称门禁通过——脚本明确写了
+「A plan is not an execution result」，而这里是执行结果不通过。
+
+### 文档同步
+
+`docs/content/docs/backend/http-api.mdx` 补了四节：注册邀请码、举报与内容审核、会员与内容分级、
+上传与本地资源写入。前三者此前只存在于 OpenAPI，缺行为说明；第四节把原子写与幂等头的规则写进了专题文档。
+
+文档站验证：
+
+| 检查 | 结果 |
+| --- | --- |
+| `cd docs && bun install --frozen-lockfile` | 286 包，16.3s（未改 `bun.lock`） |
+| `bun run types:check` | 通过 |
+| `bun run build` | 通过（57 条静态路径预渲染） |
+
+### 版本号
+
+按仓库约定，`VERSION` 里的 commit 取 bump 之前的 HEAD：本轮设为 `v1.8.3(17a773c)`。
+`node scripts/changelog.mjs --check` 通过。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
