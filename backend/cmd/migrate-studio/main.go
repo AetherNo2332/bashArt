@@ -111,8 +111,14 @@ func runInspect(sourcePath string) (studiomigration.Report, error) {
 	report.SourceSchema = inspection.MaxVersion
 	report.Issues = inspection.Issues
 	report.Counts.SourceTables = inspection.EntryCount
+	report.Secrets = &inspection.Secrets
 	if inspectErr != nil {
 		return report, inspectErr
+	}
+	if inspection.Secrets.Settings > 0 || inspection.Secrets.Channels > 0 {
+		fmt.Printf("WARN 源库有 %d 项配置与 %d 个渠道使用设置密钥加密；迁移不搬运 .settings-key，"+
+			"上线前必须手动同步源密钥，否则邮件/渠道/OAuth 等能力在目标端不可用\n",
+			inspection.Secrets.Settings, inspection.Secrets.Channels)
 	}
 	report.Status = studiomigration.StatusPassed
 	return report, nil

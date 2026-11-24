@@ -1750,6 +1750,64 @@ official_assets, official_asset_imports, official_asset_recommendations
 `git log` 确认该测试与本分支改动无关（drain 路径未改动），判断为 Windows 上的时序敏感用例。
 **没有改测试去迁就它**；若后续稳定复现，需要按 SSE 超时断言重新审。
 
+## P6/P7 完整模拟迁移演练（一次性跑完四段工具）
+
+用户要求「完成一次模拟迁移」。用生产 dump 在隔离环境完整跑了一遍，并把踩到的问题当场修进工具与手册。
+
+### 演练环境（全部隔离，结束后删除）
+
+| 角色 | 配置 |
+| --- | --- |
+| 源库 | `postgres:17-alpine`，恢复 `zaojing-open_ai_canvas-20261124T073810.dump`（34.9 MiB），`--exit-on-error` 退出 0，**172 张表** |
+| 目标库 | 另一只 `postgres:17-alpine`，`migrate-schema up` → `{"current":129,"expected":129,"ready":true}`，212 张表，账本 122 行，`yingce` 4 行 |
+| Redis | 独立容器，供目标后端启动用（PG 模式强制要求 `REDIS_URL`） |
+| 配置 | `source.json` / `target.json` 单独文件，凭据不进命令行 |
+
+### 四段工具结果
+
+| 阶段 | 结论 | 关键数字 |
+| --- | --- | --- |
+| `inspect` | passed | 来源判定 `studio`；账本 109 项；`yingce` 4 项 |
+| `plan` | passed | 源 172 表 / 目标 212 表 / **carry 169** / needModel 0 / blocked 0 / 源数据 114,594 行 |
+| `import` | passed（160.9s） | 写入 114,594 行 |
+| `verify` | passed | countErrors 0、referenceErrors 0、financialErrors 0 |
+
+上一轮修掉的「22 张表漏登记」在本轮**得到实证**：这些表现在出现在 plan 里并带真实行数——
+`channel_websites` 9、`site_traffic_events` 767、`agent_storage_usages` 3、`mcp_server_templates` 2、`moderation_events` 1。
+
+### 独立核对（不依赖工具自己的结论）
+
+1. **逐表行数**：对 169 张 carry 表在源库与目标库分别 `count(*)` 比对，**0 处不一致**。
+2. **业务口径**：用户 18、邀请码 23、邀请使用 13、资源 1274、画布 39、订单 1089、积分流水 2497、
+   `channel_websites` 9、`site_traffic_events` 767、`cloud_agent_executions` 114 —— 两边完全一致。
+3. **ID 序列**：`id_sequences` 七项取值两边一致（ATTEMPT 1029 / CHANNEL 19 / MODEL 966 / PTIER 1226，其余 0）。
+4. **Studio 运行记录归档**：目标端 114/114 `archived_at` 非空（源表没有这一列，属预期差异）。
+5. **幂等**：用**同一个** `--import-id` 再跑一次 import（138.6s，passed），行数不变。
+6. **目标服务实跑**：把这套目标库接到移植后的后端（PG + Redis），`/api/health` 返回
+   `current=129, expected=129, yingceCurrent=4, yingceExpected=4, ready=true`；未登录 401 信封与源站一致；
+   用不存在的账号探测登录返回 401「用户名、邮箱或密码不正确」——说明迁移后的数据可被子系统正常查询。
+
+### 演练抓到的问题：设置密钥不随迁移走
+
+目标端 `/api/auth/settings` 返回 **500**。追查结果：源库 `system_settings.email` 的 SMTP 密码以 `enc:v1:` 加密，
+目标端用的是自己新生成的 `.settings-key`，解不出来 → 错误一路上抛 → 公开设置接口 500 → **登录页打不开**。
+
+因果验证（在隔离目标库上做，未触碰源库）：把这一个字段的密文去掉后，同一进程立刻恢复 200。
+
+两处改动：
+
+1. **工具**：`inspect` 增加 `secrets` 段与命令行告警，统计依赖设置密钥的字段数（真实数据：5 项配置 + 18 个渠道），
+   并明确 `keyFileCopied=false`——工具不搬运密钥是刻意的安全边界。
+2. **手册**：`runbook.md` 的准备步骤新增「复制 `.settings-key`」为硬前置，并新增第 9 节记录症状、因果验证与处置方式。
+
+**没有**把"解密失败"改成静默降级：那会把密钥被换掉/被篡改伪装成"功能未开启"，是更坏的结果。
+
+### 仍未覆盖
+
+- 目标端只验证了公开接口与鉴权拒绝路径；登录成功后的业务闭环需要真实账号，本轮未使用任何真实凭据。
+- 资源文件本体未随库迁移（工具只搬数据库），画布内媒体的可读性仍属人工补验项。
+- Agent Worker 未接入，`/internal-agent` 未挂载。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：

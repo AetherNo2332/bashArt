@@ -36,9 +36,12 @@ type Report struct {
 	// CountErrors 记录行数或主键身份不一致；verify 判定失败时会同时有内容。
 	CountErrors []string      `json:"countErrors"`
 	Unsupported []Unsupported `json:"unsupportedItems"`
-	Tables      []TablePlan   `json:"tables,omitempty"`
-	Issues      []Issue       `json:"issues,omitempty"`
-	GeneratedAt time.Time     `json:"generatedAt"`
+	// Secrets 汇总源库里用设置密钥加密的字段数量。迁移**不**搬运 `.settings-key`，
+	// 执行者必须自己同步该密钥；否则目标端读到密文会把相关能力判定为不可用。
+	Secrets     *SecretScan `json:"secrets,omitempty"`
+	Tables      []TablePlan `json:"tables,omitempty"`
+	Issues      []Issue     `json:"issues,omitempty"`
+	GeneratedAt time.Time   `json:"generatedAt"`
 }
 
 // Counts 汇总各阶段的规模。未测的字段保持 0，不填估算值。
@@ -78,4 +81,14 @@ type TablePlan struct {
 type Unsupported struct {
 	Item   string `json:"item"`
 	Reason string `json:"reason"`
+}
+
+// SecretScan 统计需要源设置密钥才能解密的字段。
+// 只统计"有没有、有多少"，不读取、不导出任何明文或密文内容。
+type SecretScan struct {
+	Settings int `json:"settings"`
+	Channels int `json:"channels"`
+	// KeyFileCopied 恒为 false：工具不搬运密钥文件，这是刻意的安全边界。
+	KeyFileCopied bool   `json:"keyFileCopied"`
+	Note          string `json:"note"`
 }

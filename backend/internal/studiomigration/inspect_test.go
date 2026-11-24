@@ -204,3 +204,46 @@ func hasIssue(report SourceReport, code string) bool {
 	}
 	return false
 }
+
+// 迁移不搬运设置密钥，必须让执行者在 inspect 阶段就看到有多少字段依赖它。
+func TestInspectCountsEncryptedSecrets(t *testing.T) {
+	db := newSourceDB(t, "inspect-secrets")
+	createLedger(t, db, "schema_migrations")
+	insertEntries(t, db, "schema_migrations", studioLedger())
+	createLedger(t, db, "yingce_schema_migrations")
+	insertEntries(t, db, "yingce_schema_migrations", studioYingceLedger())
+	if err := db.Exec("CREATE TABLE IF NOT EXISTS system_settings (key text primary key, value_json text)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE IF NOT EXISTS model_channels (id text primary key, api_key text, secret_key text, deleted_at timestamp)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO system_settings (key, value_json) VALUES ('email', '{\"password\":\"enc:v1:abc\"}')").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO system_settings (key, value_json) VALUES ('oss', '{\"secret\":\"plain\"}')").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO model_channels (id, api_key, secret_key) VALUES ('c1', 'enc:v1:x', 'enc:v1:y')").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO model_channels (id, api_key, secret_key) VALUES ('c2', 'plain', '')").Error; err != nil {
+		t.Fatal(err)
+	}
+	report, err := Inspect(db)
+	if err != nil {
+		t.Fatalf("inspect: %v", err)
+	}
+	if report.Secrets.Settings != 1 {
+		t.Fatalf("settings secrets = %d, want 1", report.Secrets.Settings)
+	}
+	if report.Secrets.Channels != 1 {
+		t.Fatalf("channel secrets = %d, want 1", report.Secrets.Channels)
+	}
+	if report.Secrets.KeyFileCopied {
+		t.Fatal("工具不应声称搬运了密钥文件")
+	}
+	if report.Secrets.Note == "" {
+		t.Fatal("缺少处置说明")
+	}
+}

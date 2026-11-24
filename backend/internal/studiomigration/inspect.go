@@ -54,6 +54,7 @@ type SourceReport struct {
 	YingceMax     int64
 	YingceCount   int
 	Issues        []Issue
+	Secrets       SecretScan
 }
 
 // OK 表示来源形态被识别且没有阻断问题。
@@ -145,10 +146,48 @@ func Inspect(db *gorm.DB) (SourceReport, error) {
 		}
 	}
 
+	// 密钥不随迁移走：这里只统计有多少字段依赖它，让执行者在上线前发现缺口。
+	// 统计失败不影响 inspect 结论（它是提示而不是阻断），但会在报告里留空。
+	if secrets, err := scanEncryptedSecrets(db); err == nil {
+		report.Secrets = secrets
+	}
+
 	if len(report.Issues) > 0 {
 		return report, fmt.Errorf("%w: %d issue(s)", ErrUnsupportedSource, len(report.Issues))
 	}
 	return report, nil
+}
+
+// scanEncryptedSecrets 统计以 enc:v1: 前缀保存的配置与渠道密钥数量。
+//
+// 只做 count，不读取内容：迁移工具不搬运 `.settings-key`，因此这些值在目标端
+// 只能用新密钥解出噪声。执行者必须自行复制源密钥文件，否则邮件、渠道、OAuth
+// 等依赖密钥的能力会在目标端报"不可用"。
+func scanEncryptedSecrets(db *gorm.DB) (SecretScan, error) {
+	scan := SecretScan{
+		KeyFileCopied: false,
+		Note:          "加密字段需要源站的 .settings-key 才能在目标端解密；工具不搬运密钥，请手动同步",
+	}
+	if db.Migrator().HasTable("system_settings") {
+		var count int64
+		if err := db.Table("system_settings").
+			Where("value_json LIKE ?", "%enc:v1:%").
+			Count(&count).Error; err != nil {
+			return scan, err
+		}
+		scan.Settings = int(count)
+	}
+	if db.Migrator().HasTable("model_channels") {
+		var count int64
+		if err := db.Table("model_channels").
+			Where("api_key LIKE ? OR secret_key LIKE ?", "enc:v1:%", "enc:v1:%").
+			Where("deleted_at IS NULL").
+			Count(&count).Error; err != nil {
+			return scan, err
+		}
+		scan.Channels = int(count)
+	}
+	return scan, nil
 }
 
 // RequireStudioSource 是 import 阶段的前置断言：只有带完整二开指纹的来源才可写入。
