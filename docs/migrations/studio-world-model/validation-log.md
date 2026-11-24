@@ -1142,7 +1142,37 @@ S36 标为 `passed`，但**证据里明确写了「未做真实 HTTP 上传端�
 
 - **举报的 HTTP 接口**（`/abuse/*`、`/admin/moderation/*`）未接。
 - **证据私有读取**（`PrepareModerationEvidence`）未移植：它要复用资源分段读取与 `assets.ResourceAccess` 的私有旁路，属于资源投递链路的改动，单独一轮做更安全。
-- **隔离对用户侧资源访问的拦截**（`requireResourceNotQuarantined`）未接到投递路径，所以目前隔离只保护删除、还不阻止读取。这条必须在受理审核前完成，否则「隔离」名不副实。
+- ~~**隔离对用户侧资源访问的拦截**未接到投递路径~~ —— **下一轮已补齐，见下节。**
+
+## P3 补齐：隔离对读取与生成链路的拦截
+
+上一轮我自己写下的缺口是「隔离只保护删除、不阻止读取」。本轮把它补掉，否则这套审核名不副实。
+
+### 三处闸门
+
+| 位置 | 作用 |
+| --- | --- |
+| `app/resource_access.go` `prepareResourceDelivery` | 用户侧投递前拒绝受隔离资源（403） |
+| `app/provider_resource_helpers.go` `providerResourceURL` | **所有把资源交给上游模型的路径都经过这里签名**，在此兜底 |
+| `app/provider_resource_helpers.go` `ResourceForUser` | Provider worker 读取资源的 service 层入口 |
+
+为什么把主要闸门放在 `providerResourceURL`：目标里有大量直接调用 `s.repo.ResourceForUser(...)` 的路径，逐个加校验既容易漏又难维护；而资源要进入生成链路**必须**经过 `providerResourceURL` 签名，在那里拦截一次就覆盖全部上游交付。
+
+管理员查看证据走 `PrepareResourceDeliveryAsAdmin`，**不经过**这些闸门——审核必须能读到被隔离的内容，否则没法工作。
+
+### 验证
+
+两个新用例：
+
+- `TestQuarantinedResourceIsNotDeliverableToOwner`：未隔离时投递描述正常返回；隔离后返回 403 且提示提到「隔离审核」。
+- `TestQuarantinedResourceCannotReachProvider`：隔离后 `ResourceForUser` 与 `providerResourceURL` 都拒绝。
+
+`internal/app` 审核/资源/Provider 相关 66.9s 通过，架构守卫无新增。
+
+### 仍未做
+
+- 举报的 HTTP 接口（`/abuse/*`、`/admin/moderation/*`）仍未接。
+- 证据私有读取（`PrepareModerationEvidence`）未移植。
 
 ## 后端全量测试结果（P0 基线）
 

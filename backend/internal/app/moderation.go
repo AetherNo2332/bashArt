@@ -415,3 +415,21 @@ func (s *Service) ExportModerationCase(actor *model.User, id string) (*Moderatio
 	}
 	return detail, nil
 }
+
+// requireResourceNotQuarantined 是隔离对**读取**的拦截。
+//
+// 只在用户侧投递路径调用：管理员查看证据走 PrepareResourceDeliveryAsAdmin，
+// 那条路径必须能读到被隔离的资源，否则审核没法工作。
+func (s *Service) requireResourceNotQuarantined(resource *model.Resource) error {
+	if resource == nil {
+		return NotFound("资源不存在")
+	}
+	blocked, _, err := s.repo.ModerationResourceFlags(resource.ID)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		return Forbidden("该内容已被隔离审核，暂不可访问；如有异议请通过举报与申诉入口联系")
+	}
+	return nil
+}

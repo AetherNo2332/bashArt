@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -226,5 +227,65 @@ func TestModerationPatrolAndSettings(t *testing.T) {
 	// 非管理员不能改设置。
 	if _, err := svc.SaveModerationSettings(reporterUser(), ModerationSettings{PatrolIntervalHours: 24}); err == nil {
 		t.Fatal("非管理员修改了设置")
+	}
+}
+
+// 隔离必须真正阻止读取：用户侧投递要拒绝，管理员证据查看必须仍然可以读到。
+func TestQuarantinedResourceIsNotDeliverableToOwner(t *testing.T) {
+	svc, db := newModerationTestService(t)
+	// 本地资源的投递描述需要数据目录，否则解析存储路径会失败。
+	svc.dataDir = t.TempDir()
+	resource := model.Resource{
+		ID: "res-1", UserID: "user-1", Kind: "image", MimeType: "image/png",
+		Size: 1024, Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "resources/res-1",
+	}
+	if err := db.Create(&resource).Error; err != nil {
+		t.Fatal(err)
+	}
+	options := ResourceAccessOptions{DescribeOnly: true}
+
+	// 未隔离时可以拿到投递描述。
+	if _, err := svc.PrepareResourceDelivery("user-1", "res-1", options, ""); err != nil {
+		t.Fatalf("clean resource rejected: %v", err)
+	}
+
+	if err := db.Model(&model.Resource{}).Where("id = ?", "res-1").
+		Update("moderation_blocked", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.PrepareResourceDelivery("user-1", "res-1", options, "")
+	if err == nil {
+		t.Fatal("隔离资源仍可投递")
+	}
+	var appErr *AppError
+	if !errors.As(err, &appErr) || appErr.Status != 403 {
+		t.Fatalf("error = %v, want 403 forbidden", err)
+	}
+	if !strings.Contains(appErr.Message, "隔离审核") {
+		t.Fatalf("message = %q, want it to mention quarantine", appErr.Message)
+	}
+}
+
+// 隔离还必须挡住「把资源交给上游模型」这条链路：否则被隔离的图片照样能被拿去生成。
+func TestQuarantinedResourceCannotReachProvider(t *testing.T) {
+	svc, db := newModerationTestService(t)
+	svc.dataDir = t.TempDir()
+	resource := model.Resource{
+		ID: "res-2", UserID: "user-1", Kind: "image", MimeType: "image/png",
+		Size: 2048, Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "resources/res-2",
+	}
+	if err := db.Create(&resource).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Resource{}).Where("id = ?", "res-2").
+		Update("moderation_blocked", true).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.ResourceForUser(reporterUser(), "res-2"); err == nil {
+		t.Fatal("隔离资源仍可被 Provider worker 读取")
+	}
+	if _, err := svc.providerResourceURL(&resource, time.Now().Add(time.Hour)); err == nil {
+		t.Fatal("隔离资源仍能签发上游地址")
 	}
 }

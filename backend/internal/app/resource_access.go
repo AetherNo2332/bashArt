@@ -106,6 +106,10 @@ func (s *Service) prepareResourceDelivery(userID string, resource *model.Resourc
 	if resource == nil || resource.UserID != userID {
 		return nil, Forbidden("资源不可访问")
 	}
+	// 隔离中的资源对用户侧不可读；管理员证据查看走 PrepareResourceDeliveryAsAdmin。
+	if err := s.requireResourceNotQuarantined(resource); err != nil {
+		return nil, err
+	}
 	access, err := s.resolveResourceAccess(resource, options)
 	if err != nil {
 		return nil, err
