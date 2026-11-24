@@ -9,7 +9,8 @@ describe("shared action colors and focus feedback", () => {
         test(`classic solid tokens remain monochrome beneath the button fill adapter in ${dark ? "dark" : "light"} mode`, () => {
             const product = getAntThemeConfig(dark, DEFAULT_CLASSIC_SKIN);
             const admin = getIsolatedAdminAntTheme(dark, DEFAULT_CLASSIC_SKIN);
-            expect(product.components?.Button?.colorPrimary).toBe(dark ? "#f5f5f5" : "#171717");
+            // 深色经典皮肤跟随 Studio 黑金：主操作色是香槟金 #dfc294，不是灰阶。
+            expect(product.components?.Button?.colorPrimary).toBe(dark ? "#dfc294" : "#171717");
             expect(admin.components?.Button?.colorPrimary).toBe(product.components?.Button?.colorPrimary);
             expect(admin.components?.Button?.primaryColor).toBe(product.components?.Button?.primaryColor);
         });

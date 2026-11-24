@@ -17,23 +17,36 @@ export type SkinButtonFill = {
 // 把自定义皮肤切到“渐变”后才生效，默认给同色系的上亮下暗，不再预置紫蓝渐变。
 export const DEFAULT_BUTTON_FILLS: Record<SkinThemeMode, SkinButtonFill> = {
     light: {
-        mode: "solid", angle: 180,
-        start: "#3f3f46", end: "#18181b",
-        hoverStart: "#52525b", hoverEnd: "#27272a",
-        activeStart: "#27272a", activeEnd: "#09090b", foreground: "#fafafa",
+        mode: "solid",
+        angle: 180,
+        start: "#3f3f46",
+        end: "#18181b",
+        hoverStart: "#52525b",
+        hoverEnd: "#27272a",
+        activeStart: "#27272a",
+        activeEnd: "#09090b",
+        foreground: "#fafafa",
     },
     dark: {
-        mode: "solid", angle: 180,
-        start: "#ffffff", end: "#e4e4e7",
-        hoverStart: "#ffffff", hoverEnd: "#f4f4f5",
-        activeStart: "#e4e4e7", activeEnd: "#d4d4d8", foreground: "#18181b",
+        mode: "solid",
+        angle: 180,
+        start: "#ffffff",
+        end: "#e4e4e7",
+        hoverStart: "#ffffff",
+        hoverEnd: "#f4f4f5",
+        activeStart: "#e4e4e7",
+        activeEnd: "#d4d4d8",
+        foreground: "#18181b",
     },
 };
 
 export const SKIN_BUTTON_COLOR_FIELDS = [
-    { key: "start", label: "渐变起色" }, { key: "end", label: "渐变终色" },
-    { key: "hoverStart", label: "悬停起色" }, { key: "hoverEnd", label: "悬停终色" },
-    { key: "activeStart", label: "按下起色" }, { key: "activeEnd", label: "按下终色" },
+    { key: "start", label: "渐变起色" },
+    { key: "end", label: "渐变终色" },
+    { key: "hoverStart", label: "悬停起色" },
+    { key: "hoverEnd", label: "悬停终色" },
+    { key: "activeStart", label: "按下起色" },
+    { key: "activeEnd", label: "按下终色" },
     { key: "foreground", label: "渐变按钮文字" },
 ] as const;
 
@@ -433,7 +446,10 @@ export const DEFAULT_CLASSIC_SKIN: SkinDefinition = {
 
 const HEX_COLOR = /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i;
 const MANAGED_VARIABLES = [
-    "--button-primary-bg", "--button-primary-hover-bg", "--button-primary-active-bg", "--button-primary-fg",
+    "--button-primary-bg",
+    "--button-primary-hover-bg",
+    "--button-primary-active-bg",
+    "--button-primary-fg",
     "--background",
     "--foreground",
     "--card",
@@ -543,10 +559,15 @@ export function normalizeSkinDefinition(value: unknown, fallback: SkinDefinition
         name: typeof candidate.name === "string" && candidate.name.trim() ? candidate.name.trim().slice(0, 40) : fallback.name,
         description: typeof candidate.description === "string" ? candidate.description.trim().slice(0, 100) : fallback.description,
         locked: id === "classic",
-        tokens: { light, dark, components: { ...modes.components }, buttons: {
-            light: normalizeButtonFill(modes.buttons?.light, "light"),
-            dark: normalizeButtonFill(modes.buttons?.dark, "dark"),
-        } },
+        tokens: {
+            light,
+            dark,
+            components: { ...modes.components },
+            buttons: {
+                light: normalizeButtonFill(modes.buttons?.light, "light"),
+                dark: normalizeButtonFill(modes.buttons?.dark, "dark"),
+            },
+        },
     };
 }
 
@@ -633,9 +654,75 @@ export function normalizeSkinID(value: unknown) {
     return normalizeSkinDefinition(value).id;
 }
 
+// 经典皮肤在服务端被锁定；这里在运行时套用 Studio 的深色黑金调色板，
+// 不改写管理员保存的自定义皮肤，也不影响浅色模式。
+// 说明：这是 Studio 生产形态里「黑金」外观的唯一来源——它不在 globals.css，
+// 而是运行时写入 --primary / --surface / --text 等变量（primary #dfc294 香槟金）。
+function studioRuntimeSkin(skin: SkinDefinition, mode: SkinThemeMode): SkinDefinition {
+    if (skin.id !== "classic" || mode !== "dark") return skin;
+    return {
+        ...skin,
+        tokens: {
+            ...skin.tokens,
+            dark: {
+                ...skin.tokens.dark,
+                canvas: "#101011",
+                surface: "#19191a",
+                surfaceSubtle: "#222120",
+                surfaceRaised: "#2d2b28",
+                overlay: "#232220",
+                text: "#f4f0e9",
+                textMuted: "#b7b1a7",
+                border: "#413b32",
+                control: "#242320",
+                controlHover: "#302d28",
+                controlActive: "#3c362d",
+                controlBorder: "#5b5041",
+                controlFocus: "#d9be8c",
+                primary: "#dfc294",
+                primaryHover: "#f0d8ae",
+                primaryActive: "#c5a574",
+                primaryForeground: "#20180f",
+                selected: "#3b3227",
+                selectedHover: "#4a3e30",
+                selectedActive: "#584835",
+                selectedForeground: "#f3deb9",
+                icon: "#ddd4c6",
+                iconMuted: "#a59a8b",
+                iconActive: "#ecd2a4",
+                workspace: "#181819",
+                workspaceGrid: "#292722",
+                adminBackground: "#111112",
+                adminSurface: "#1b1a19",
+                adminSubtle: "#25231f",
+                adminStrong: "#302b25",
+                authBackground: "#0d0d0e",
+                authPanel: "#171615",
+                authCard: "#22201d",
+                authAccent: "#dfc294",
+                authMuted: "#b3a99a",
+            },
+            buttons: {
+                ...skin.tokens.buttons,
+                dark: {
+                    mode: "gradient",
+                    angle: 115,
+                    start: "#eed3a3",
+                    end: "#caa875",
+                    hoverStart: "#f7e3bf",
+                    hoverEnd: "#dfbf8d",
+                    activeStart: "#d6b785",
+                    activeEnd: "#b5915f",
+                    foreground: "#20180f",
+                },
+            },
+        },
+    };
+}
+
 export function getSkinAntOverrides(value: unknown, mode: SkinThemeMode): Partial<SkinAntOverrides> {
-    const skin = normalizeSkinDefinition(value);
-    if (skin.id === "classic") return {};
+    const skin = studioRuntimeSkin(normalizeSkinDefinition(value), mode);
+    if (skin.id === "classic" && mode === "light") return {};
     const color = skin.tokens[mode];
     const component = skin.tokens.components;
     return {
@@ -697,12 +784,12 @@ export function getSkinAntOverrides(value: unknown, mode: SkinThemeMode): Partia
 
 export function applySkinTheme(skinValue: unknown, mode: SkinThemeMode, targetDocument: Document | undefined = typeof document === "undefined" ? undefined : document) {
     if (!targetDocument) return;
-    const skin = normalizeSkinDefinition(skinValue);
+    const skin = studioRuntimeSkin(normalizeSkinDefinition(skinValue), mode);
     const root = targetDocument.documentElement;
     for (const property of MANAGED_VARIABLES) root.style.removeProperty(property);
-    // 经典皮肤的全部 token（包括主按钮）都由 globals.css 定义；只有自定义皮肤写入行内变量，
-    // 这样首屏 JS 执行前主按钮也有颜色，旧后端返回的历史填充也不会改变经典外观。
-    if (skin.id !== "classic") {
+    // 经典皮肤浅色模式的 token（包括主按钮）由 globals.css 定义，不写行内变量，避免旧后端返回的
+    // 历史填充改变经典浅色外观；深色模式要落 Studio 的黑金调色板，所以 classic + dark 也要写。
+    if (skin.id !== "classic" || mode === "dark") {
         const values = { ...skinCSSVariables(skin, mode), ...skinButtonCSSVariables(skin, mode) };
         for (const [property, value] of Object.entries(values)) root.style.setProperty(property, value);
     }
@@ -712,8 +799,7 @@ export function applySkinTheme(skinValue: unknown, mode: SkinThemeMode, targetDo
 export function isSkinButtonFill(value: unknown): value is SkinButtonFill {
     if (!value || typeof value !== "object") return false;
     const fill = value as SkinButtonFill;
-    return ["solid", "gradient"].includes(fill.mode) && Number.isInteger(fill.angle) && fill.angle >= 0 && fill.angle <= 360
-        && SKIN_BUTTON_COLOR_FIELDS.every(({ key }) => typeof fill[key] === "string" && HEX_COLOR.test(fill[key]));
+    return ["solid", "gradient"].includes(fill.mode) && Number.isInteger(fill.angle) && fill.angle >= 0 && fill.angle <= 360 && SKIN_BUTTON_COLOR_FIELDS.every(({ key }) => typeof fill[key] === "string" && HEX_COLOR.test(fill[key]));
 }
 
 function normalizeButtonFill(value: unknown, mode: SkinThemeMode): SkinButtonFill {
@@ -721,19 +807,23 @@ function normalizeButtonFill(value: unknown, mode: SkinThemeMode): SkinButtonFil
 }
 
 export function getSkinButtonAppearance(skin: SkinDefinition, mode: SkinThemeMode) {
+    skin = studioRuntimeSkin(skin, mode);
     const fill = normalizeButtonFill(skin.tokens.buttons?.[mode], mode);
     const color = skin.tokens[mode];
     const gradient = (start: string, end: string) => `linear-gradient(${fill.angle}deg, ${start}, ${end})`;
-    return fill.mode === "gradient" ? {
-        background: gradient(fill.start, fill.end), hover: gradient(fill.hoverStart, fill.hoverEnd),
-        active: gradient(fill.activeStart, fill.activeEnd), foreground: fill.foreground,
-    } : { background: color.primary, hover: color.primaryHover, active: color.primaryActive, foreground: color.primaryForeground };
+    return fill.mode === "gradient"
+        ? {
+              background: gradient(fill.start, fill.end),
+              hover: gradient(fill.hoverStart, fill.hoverEnd),
+              active: gradient(fill.activeStart, fill.activeEnd),
+              foreground: fill.foreground,
+          }
+        : { background: color.primary, hover: color.primaryHover, active: color.primaryActive, foreground: color.primaryForeground };
 }
 
 function skinButtonCSSVariables(skin: SkinDefinition, mode: SkinThemeMode) {
     const button = getSkinButtonAppearance(skin, mode);
-    return { "--button-primary-bg": button.background, "--button-primary-hover-bg": button.hover,
-        "--button-primary-active-bg": button.active, "--button-primary-fg": button.foreground };
+    return { "--button-primary-bg": button.background, "--button-primary-hover-bg": button.hover, "--button-primary-active-bg": button.active, "--button-primary-fg": button.foreground };
 }
 
 export function skinCSSVariables(skin: SkinDefinition, mode: SkinThemeMode): Record<string, string> {
@@ -840,17 +930,36 @@ function skinShadowVariables(style: SkinShadowStyle, mode: SkinThemeMode) {
     // 每档阴影两层：贴边、清晰的小阴影交代边缘，大而淡的阴影交代悬浮高度。
     if (style === "strong") {
         return mode === "dark"
-            ? { "--elevation-card": "0 1px 2px #00000080, 0 6px 16px #00000066", "--elevation-card-hover": "0 1px 3px #00000080, 0 18px 44px #0000008c", "--elevation-overlay": "0 2px 6px #00000080, 0 30px 90px #000000a6", "--theme-admin-card-shadow": "0 1px 2px #00000070, 0 6px 16px #00000052" }
-            : { "--elevation-card": "0 1px 2px #0f172a1f, 0 6px 16px #0f172a1f", "--elevation-card-hover": "0 1px 3px #0f172a24, 0 18px 44px #0f172a33", "--elevation-overlay": "0 2px 6px #0f172a29, 0 30px 90px #0f172a42", "--theme-admin-card-shadow": "0 1px 2px #1118271f, 0 6px 16px #1118271a" };
+            ? {
+                  "--elevation-card": "0 1px 2px #00000080, 0 6px 16px #00000066",
+                  "--elevation-card-hover": "0 1px 3px #00000080, 0 18px 44px #0000008c",
+                  "--elevation-overlay": "0 2px 6px #00000080, 0 30px 90px #000000a6",
+                  "--theme-admin-card-shadow": "0 1px 2px #00000070, 0 6px 16px #00000052",
+              }
+            : {
+                  "--elevation-card": "0 1px 2px #0f172a1f, 0 6px 16px #0f172a1f",
+                  "--elevation-card-hover": "0 1px 3px #0f172a24, 0 18px 44px #0f172a33",
+                  "--elevation-overlay": "0 2px 6px #0f172a29, 0 30px 90px #0f172a42",
+                  "--theme-admin-card-shadow": "0 1px 2px #1118271f, 0 6px 16px #1118271a",
+              };
     }
     return mode === "dark"
-        ? { "--elevation-card": "0 1px 2px #00000052, 0 4px 12px #00000047", "--elevation-card-hover": "0 1px 3px #00000061, 0 12px 30px #00000066", "--elevation-overlay": "0 2px 6px #00000066, 0 26px 72px #00000085", "--theme-admin-card-shadow": "0 1px 2px #00000047, 0 4px 12px #0000003d" }
-        : { "--elevation-card": "0 1px 2px #0f172a14, 0 4px 12px #0f172a0d", "--elevation-card-hover": "0 1px 3px #0f172a1a, 0 12px 30px #0f172a1f", "--elevation-overlay": "0 2px 6px #0f172a1a, 0 26px 72px #0f172a2b", "--theme-admin-card-shadow": "0 1px 2px #1118270f, 0 4px 12px #1118270a" };
+        ? {
+              "--elevation-card": "0 1px 2px #00000052, 0 4px 12px #00000047",
+              "--elevation-card-hover": "0 1px 3px #00000061, 0 12px 30px #00000066",
+              "--elevation-overlay": "0 2px 6px #00000066, 0 26px 72px #00000085",
+              "--theme-admin-card-shadow": "0 1px 2px #00000047, 0 4px 12px #0000003d",
+          }
+        : {
+              "--elevation-card": "0 1px 2px #0f172a14, 0 4px 12px #0f172a0d",
+              "--elevation-card-hover": "0 1px 3px #0f172a1a, 0 12px 30px #0f172a1f",
+              "--elevation-overlay": "0 2px 6px #0f172a1a, 0 26px 72px #0f172a2b",
+              "--theme-admin-card-shadow": "0 1px 2px #1118270f, 0 4px 12px #1118270a",
+          };
 }
 
 function cloneSkinTokens(tokens: SkinTokens): SkinTokens {
-    return { light: { ...tokens.light }, dark: { ...tokens.dark }, components: { ...tokens.components },
-        buttons: { light: { ...tokens.buttons.light }, dark: { ...tokens.buttons.dark } } };
+    return { light: { ...tokens.light }, dark: { ...tokens.dark }, components: { ...tokens.components }, buttons: { light: { ...tokens.buttons.light }, dark: { ...tokens.buttons.dark } } };
 }
 
 function isSkinMode(value: unknown): value is SkinModeTokens {

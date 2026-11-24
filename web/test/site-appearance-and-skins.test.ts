@@ -5,27 +5,42 @@ import { normalizePublicAppearance } from "../src/stores/use-appearance-store";
 import { moduleGroupSource } from "./helpers/module-group-source";
 
 describe("site appearance and editable skin library", () => {
-    test("classic keeps every token in globals.css and writes no inline variables", () => {
+    test("classic keeps light tokens in globals.css but writes Studio's dark palette at runtime", () => {
         expect(DEFAULT_CLASSIC_SKIN.locked).toBe(true);
+        // 浅色仍是 globals.css 的默认灰阶，不产生行内覆盖。
         expect(getSkinAntOverrides(DEFAULT_CLASSIC_SKIN, "light")).toEqual({});
-        expect(getSkinAntOverrides(DEFAULT_CLASSIC_SKIN, "dark")).toEqual({});
+        // 深色是 Studio 的黑金调色板：主色香槟金 #dfc294，不是灰阶。
+        expect(getSkinAntOverrides(DEFAULT_CLASSIC_SKIN, "dark").primary).toBe("#dfc294");
 
-        const removed: string[] = [];
-        const assigned = new Map<string, string>();
-        const target = {
-            documentElement: {
-                dataset: {} as Record<string, string>,
-                style: {
-                    removeProperty: (key: string) => removed.push(key),
-                    setProperty: (key: string, value: string) => assigned.set(key, value),
+        const buildTarget = () => {
+            const removed: string[] = [];
+            const assigned = new Map<string, string>();
+            const target = {
+                documentElement: {
+                    dataset: {} as Record<string, string>,
+                    style: {
+                        removeProperty: (key: string) => removed.push(key),
+                        setProperty: (key: string, value: string) => assigned.set(key, value),
+                    },
                 },
-            },
-        } as unknown as Document;
-        applySkinTheme(DEFAULT_CLASSIC_SKIN, "light", target);
-        expect(removed.length).toBeGreaterThan(60);
-        expect(removed).toContain("--button-primary-bg");
-        expect(assigned.size).toBe(0);
-        expect(target.documentElement.dataset.skin).toBe("classic");
+            } as unknown as Document;
+            return { target, removed, assigned };
+        };
+
+        const light = buildTarget();
+        applySkinTheme(DEFAULT_CLASSIC_SKIN, "light", light.target);
+        expect(light.removed.length).toBeGreaterThan(60);
+        expect(light.assigned.size).toBe(0);
+        expect(light.target.documentElement.dataset.skin).toBe("classic");
+
+        const dark = buildTarget();
+        applySkinTheme(DEFAULT_CLASSIC_SKIN, "dark", dark.target);
+        expect(dark.assigned.get("--primary")).toBe("#dfc294");
+        expect(dark.assigned.get("--background")).toBe("#101011");
+        expect(dark.assigned.get("--surface")).toBe("#19191a");
+        expect(dark.assigned.get("--border")).toBe("#413b32");
+        expect(dark.assigned.get("--button-primary-bg")).toContain("#eed3a3");
+        expect(dark.target.documentElement.dataset.skin).toBe("classic");
     });
 
     test("duplicating classic materializes a complete editable theme", () => {

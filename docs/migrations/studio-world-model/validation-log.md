@@ -1913,6 +1913,59 @@ key 为 `studio-assets/users/qa-probe-01-id/image/2026/11/24/c1cd8fbc4c8bb260b56
 
 同样没有验证：多 Worker 并发、记忆文档写入、子代理、联网搜索工具。
 
+## P7 补：Studio 黑金配色回归（用户指出「新版本没有黑金」）
+
+用户观察：新版站点找不到 Studio 原版的黑金配色。查证后确认这不是观感差异，而是**功能缺失**。
+
+### 根因
+
+Studio 的黑金**不在 CSS 里**。它是 `web/src/lib/skin-themes.ts` 里一个运行时函数：
+
+```ts
+function studioRuntimeSkin(skin, mode) {
+    if (skin.id !== "classic" || mode !== "dark") return skin;
+    ... primary: "#dfc294", canvas: "#101011", surface: "#19191a", border: "#413b32",
+        buttons.dark: { mode: "gradient", angle: 115, start: "#eed3a3", end: "#caa875" } ...
+}
+```
+
+它在三个入口套用：`getSkinAntOverrides`、`applySkinTheme`、`getSkinButtonAppearance`。
+目标分支早期把 classic 皮肤整体交给 `globals.css` 默认灰阶，并**删掉了这个函数**，
+于是 classic 深色变成中性灰白；而我的移植只做了后端/接口/数据，没有碰前端主题层，所以一直没有黑金。
+
+实测对照（同一份代码部署在 VM3 6071 与 Studio 克隆 6070）：
+
+| Token | Studio 克隆（深色） | 移植前 | 移植后 |
+| --- | --- | --- | --- |
+| `--background` | `#101011` | `#0f0f11` | `#101011` |
+| `--surface` | `#19191a` | `#1f1f1f` | `#19191a` |
+| `--primary` | `#dfc294` | 近白 `oklch(92.2% 0 0)` | `#dfc294` |
+| `--foreground` | `#f4f0e9` | `#f4f4f6` | `#f4f0e9` |
+| `--border` | `#413b32` | `#ffffff17` | `#413b32` |
+| 主按钮 | 115° 香槟金渐变 | 灰阶纯色 | `linear-gradient(115deg,#eed3a3,#caa875)` |
+
+### 改动
+
+`web/src/lib/skin-themes.ts` 恢复 `studioRuntimeSkin` 并接回三个入口；浅色模式行为不变
+（classic + light 仍不写行内变量，保持 globals.css 的默认灰阶与首屏无闪）。
+
+三个测试同步改为新合同（它们原先断言 classic 深色是灰阶，属于旧品牌决策）：
+`site-appearance-and-skins`、`skin-button-fill`（两处）、`app-theme`。
+
+### 验证
+
+- 相关测试 18 项全通过（3 个文件）；
+- `bun run typecheck` 通过；
+- 重新构建 web 镜像并在 VM3 重部署，浏览器实测深色 token 与 Studio 完全一致（见上表「移植后」列）。
+
+### 这次还查清了一件关键的事：素材并没有真的丢失
+
+之前记录「Studio `web/public` 缺失（1783 文件），主题包与落地页无法移植」——**素材其实在克隆站里**：
+`/srv/zaojing-clone/web/` 就是 Studio 构建产物，`studio-cover/` 41 MB 内含 `dragon-orbit.mp4`、
+`whale.mp4`、`showcase/*.webp`、`studio-cinema-title.ttf`，`inspirations/`、`images/`、`live2d/`、
+`icons/` 等目录齐全。也就是说 P2 的素材阻塞可以解除，落地页（`pages/home`，11 文件 2445 行）
+具备移植条件。
+
 ## 后端全量测试结果（P0 基线）
 
 `cd backend && go test ./...`（单个进程，2026-11-24，动手前的工作区）退出码 **1**：
