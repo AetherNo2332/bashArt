@@ -57,7 +57,8 @@
    - **已完成**：34.9 MiB 生产 dump 恢复到 PG 17 后，`inspect/plan/import/verify` 全 passed；169 张 carry 表逐表行数 0 处不一致，114594 行。
    - 已演练中断续跑（30000 行杀进程）与备份恢复。
    - Import 会把 Studio 的 `cloud_agent_executions` **统一归档**（`archived_at`），因为 fork 的会话列表查询不带 engine 过滤；归档保证历史可查但不会被当成当前工作。
-   - **仍缺**：真实服务进程（HTTP/Agent Worker/Redis）未验证。
+   - **已完成**：真实后端进程（PostgreSQL + Redis）演练通过——版本匹配时服务 200；新库版本过高/过旧都 fail-closed 拒绝启动；落后库开自动迁移会自动升级；切回原库可恢复服务。
+   - **仍缺**：前端与 Agent Worker 未参与，画布打开/Agent 运行等端到端功能未验证；切换期间并发写入的竞争场景未演练。
 3. 前端页面与主题移植（P2/P5）。
 4. P3 的邀请、计价、会员、审核业务闭环。
 5. P7 全量验证：`bun scripts/verify-before-push.mjs --mode full`，以及真实 PostgreSQL/Redis 路径。
