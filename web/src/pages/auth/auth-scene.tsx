@@ -17,6 +17,7 @@ import { useAuthDialogStore } from "@/stores/use-auth-dialog-store";
 import { brandStudioLabel, useAppearanceStore } from "@/stores/use-appearance-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { studioThemeAssets } from "@/themes/studio-theme-assets";
 
 /**
  * /login、/register、/forgot-password 的路由外壳。后台选择弹窗模式时，
@@ -52,6 +53,7 @@ function AuthDialogRedirect() {
 function AuthPageScene() {
     const appearance = useAppearanceStore((state) => state.appearance);
     const theme = useThemeStore((state) => state.theme);
+    const studioArt = studioThemeAssets(appearance.activeSkin?.id, theme);
     const reducedMotion = useReducedMotion();
     const { t } = useTranslation();
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -93,6 +95,8 @@ function AuthPageScene() {
                         />
                     ) : appearance.authVideoPosterUrl && failedPosterURL !== appearance.authVideoPosterUrl ? (
                         <img className="absolute inset-0 size-full object-cover" src={appearance.authVideoPosterUrl} alt="" decoding="async" onError={() => setFailedPosterURL(appearance.authVideoPosterUrl)} />
+                    ) : studioArt ? (
+                        <img className="absolute inset-0 size-full object-cover" src={studioArt.hero} alt="" decoding="async" />
                     ) : null}
                     <div aria-hidden className="auth-scene-hero-overlay absolute inset-0" />
                     <div aria-hidden className="auth-scene-video-blend absolute inset-y-0 right-0 hidden w-[clamp(120px,14vw,240px)] lg:block" />
@@ -121,6 +125,9 @@ function AuthPageScene() {
                         <p className="auth-scene-hero-muted text-xs font-semibold tracking-[0.18em]">{brandStudioLabel(appearance)}</p>
                         <h1 className="auth-scene-hero-title mt-3 max-w-xl whitespace-pre-line text-3xl font-semibold leading-tight sm:text-4xl lg:text-5xl">{appearance.authHeroTitle}</h1>
                         {appearance.authHeroDescription ? <p className="auth-scene-hero-muted mt-4 max-w-xl whitespace-pre-line text-sm leading-6 sm:text-base sm:leading-7">{appearance.authHeroDescription}</p> : null}
+                        {studioArt && !(videoActive && appearance.authVideoUrl) && (!appearance.authVideoPosterUrl || failedPosterURL === appearance.authVideoPosterUrl) && (
+                            <small className="auth-scene-hero-muted">主题插图 · Ryuu</small>
+                        )}
                     </motion.div>
                 </section>
 

@@ -1,5 +1,6 @@
 import { useUserStore } from "@/stores/use-user-store";
 import { FEED_TABS, SUB_TAB_TAGS, toAbsoluteUrl } from "@/lib/canvas/canvas-tool-presentation";
+import { resolveStudioToolMedia } from "@/lib/canvas/studio-motion-previews";
 type FeedTab = ToolScope;
 import { memo, useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -52,28 +53,32 @@ type CreateToolFormValues = {
 
 export type CanvasWorkspaceToolPanelProps = {
     onInsert?: (tool: ToolSummary) => void;
+    initialTab?: ToolSubTab;
 };
 
 // 种子数据的 mediaUrl 多为相对路径（如 "period_idol/cover.webp"），无法直接预览；
 // 绝对 http(s) URL 原样保留，站内资源路径（/api/resources/…）按当前 origin 绝对化。
 
-function resolveToolPreview(tool: ToolSummary): { kind: "video" | "image"; src: string } | null {
-    const media = toAbsoluteUrl(tool.mediaUrl);
-    if (media && isVideoUrl(media)) return { kind: "video", src: media };
-    const cover = toAbsoluteUrl(tool.cover) || media;
+function resolveToolPreview(tool: ToolSummary): { kind: "video" | "image"; src: string; poster?: string } | null {
+    const resolved = resolveStudioToolMedia(tool);
+    const media = toAbsoluteUrl(resolved.mediaUrl);
+    const poster = toAbsoluteUrl(resolved.cover);
+    if (media && isVideoUrl(media)) return { kind: "video", src: media, poster };
+    const cover = poster || media;
     return cover ? { kind: "image", src: cover } : null;
 }
 
-export function CanvasWorkspaceToolPanel({ onInsert }: CanvasWorkspaceToolPanelProps) {
+export function CanvasWorkspaceToolPanel({ onInsert, initialTab = "style" }: CanvasWorkspaceToolPanelProps) {
     const userId = useUserStore((s) => s.user?.id);
     const { message, modal } = App.useApp();
     const queryClient = useQueryClient();
-    const [subTab, setSubTab] = useState<ToolSubTab>("style");
+    const [subTab, setSubTab] = useState<ToolSubTab>(initialTab);
     const [feedTab, setFeedTab] = useState<FeedTab>("public");
     const [tagFilter, setTagFilter] = useState("");
     const [searchInput, setSearchInput] = useState("");
     const [searchText, setSearchText] = useState("");
     const [previewTool, setPreviewTool] = useState<ToolSummary | null>(null);
+    const [failedPreview, setFailedPreview] = useState<string>();
     const [createOpen, setCreateOpen] = useState(false);
     const [createForm] = Form.useForm<CreateToolFormValues>();
     const [coverUploading, setCoverUploading] = useState(false);
@@ -303,7 +308,15 @@ export function CanvasWorkspaceToolPanel({ onInsert }: CanvasWorkspaceToolPanelP
             {previewTool && preview ? (
                 preview.kind === "video" ? (
                     <AppModal flush open title={previewTool.label} onCancel={() => setPreviewTool(null)} footer={null} width="min(1200px, calc(100vw - 32px))">
-                        <VideoPlayer src={preview.src} title={previewTool.label || "视频预览"} className="max-h-[84vh] max-w-full bg-black" />
+                        {failedPreview === preview.src ? (
+                            <div className="grid gap-3 p-4" role="status">
+                                {preview.poster && <img src={preview.poster} alt="" className="mx-auto max-h-[65vh] max-w-full" />}
+                                <span>视频预览暂不可用，仍可将工具插入画布。</span>
+                                <Button onClick={() => setFailedPreview(undefined)}>重试</Button>
+                            </div>
+                        ) : (
+                            <VideoPlayer key={preview.src} src={preview.src} title={previewTool.label || "视频预览"} className="max-h-[84vh] max-w-full bg-black" onError={() => setFailedPreview(preview.src)} />
+                        )}
                     </AppModal>
                 ) : (
                     <CanvasImagePreview src={preview.src} alt={previewTool.label} onClose={() => setPreviewTool(null)} />
@@ -439,9 +452,10 @@ const ToolPresetCard = memo(function ToolPresetCard({
     const rootRef = useRef<HTMLDivElement>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
     const commonStyle = { borderColor: "color-mix(in srgb, var(--foreground) 9%, transparent)", background: "color-mix(in srgb, var(--foreground) 5%, transparent)" };
-    const coverUrl = toAbsoluteUrl(tool.cover);
+    const resolved = resolveStudioToolMedia(tool);
+    const coverUrl = toAbsoluteUrl(resolved.cover);
     const reduceMotion = useMemo(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches, []);
-    const mediaAbsoluteUrl = toAbsoluteUrl(tool.mediaUrl);
+    const mediaAbsoluteUrl = toAbsoluteUrl(resolved.mediaUrl);
     const hoverVideoUrl = mediaAbsoluteUrl && isVideoUrl(mediaAbsoluteUrl) ? mediaAbsoluteUrl : "";
     const showHoverVideo = !reduceMotion && HOVER_VIDEO_TYPES.has(tool.type) && Boolean(hoverVideoUrl) && !videoFailed;
 

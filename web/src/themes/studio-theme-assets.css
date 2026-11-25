@@ -1,0 +1,11 @@
+:root[data-skin="longying-ink"] {
+    --studio-heading-font: "Longying Serif", serif;
+}
+
+:root[data-skin="yunhe-xianguan"] {
+    --studio-heading-font: "Yunhe Display", serif;
+}
+
+:root:is([data-skin="longying-ink"], [data-skin="yunhe-xianguan"]) :is(.app-page-header-title, .auth-scene-hero-title, .auth-dialog-stage-title) {
+    font-family: var(--studio-heading-font);
+}

@@ -11,6 +11,7 @@ import { currentLocale } from "@/i18n";
 import { arkAssetStatusTone, arkCertificationBadgeKey, arkCertificationExpired, formatArkDate, type ArkLibraryProgress } from "@/lib/ark-assets";
 import { cn } from "@/lib/utils";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
+import { studioThemeAssets } from "@/themes/studio-theme-assets";
 import { assetCategoryLabel } from "@/lib/asset-category";
 import { formatBytes } from "@/lib/image-utils";
 import { audioAverageBitrateKbps, formatAudioSampleRate, imageResolutionTierLabel, isLosslessAudioMimeType, mediaAspectRatioLabel, mediaFormatLabel, RECOMMENDED_MIN_AUDIO_SAMPLE_RATE, videoResolutionTierLabel } from "@/lib/media-spec";
@@ -92,20 +93,22 @@ export const assetsEmptyBannerFrames = [
 ];
 
 export function AssetsEmptyState({ onNew, onImport, onGoCanvas }: { onNew: () => void; onImport: () => void; onGoCanvas: () => void }) {
-    const brandName = useAppearanceStore((state) => state.appearance.brandName);
+    const { brandName, activeSkin } = useAppearanceStore((state) => state.appearance);
+    const theme = studioThemeAssets(activeSkin?.id);
     return (
         <div className="assets-empty">
             <div className="assets-empty-banner" aria-hidden="true">
                 {assetsEmptyBannerFrames.map((frame, index) => (
                     <figure key={frame.caption} className={`assets-empty-banner-frame ${index === 1 ? "is-main" : index === 0 ? "is-back" : "is-front"}`}>
-                        <img src={frame.src} alt="" loading="lazy" decoding="async" />
-                        <span>{frame.caption}</span>
+                        <img src={theme ? `${theme.directory}/assets-empty-${index + 1}.webp` : frame.src} alt="" loading="lazy" decoding="async" />
+                        {!theme && <span>{frame.caption}</span>}
                     </figure>
                 ))}
                 <span className="assets-empty-banner-caption">
                     <span>{brandName}素材库</span>把每次创作的结果，留档成可复用的资产
                 </span>
             </div>
+            {theme && <small className="text-foreground/65">主题插图 · Ryuu</small>}
             <div className="assets-empty-cards">
                 <button type="button" className="assets-empty-card" onClick={onNew}>
                     <span className="assets-empty-card-icon">

@@ -22,6 +22,7 @@ import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { translate } from "@/i18n";
 import { ArkCertifyModal } from "./ark-certify-modal";
+import { StudioPortraitsModal } from "./studio-portraits-modal";
 import { arkPortraitOverviewQueryKey, getArkPortraitOverview } from "@/services/api/ark-portraits";
 import { useArkLibraryReconcile } from "@/hooks/use-ark-library-reconcile";
 import { useCopyText } from "@/hooks/use-copy-text";
@@ -131,10 +132,11 @@ export default function AssetsPage() {
 
     const updateAsset = useAssetStore((state) => state.updateAsset);
     const userId = useUserStore((state) => state.user?.id || "");
+    const [portraitOwner, setPortraitOwner] = useState("");
     const retentionDays = useUserStore((state) => state.runtimeLimits.recycleBinRetentionDays ?? 30);
     // 方舟审核由服务端定时刷新；有审核中的素材时降频轮询概览，让认证角标跟上结果。
     const arkQuery = useQuery({
-        queryKey: arkPortraitOverviewQueryKey,
+        queryKey: [...arkPortraitOverviewQueryKey, userId],
         queryFn: ({ signal }) => getArkPortraitOverview(signal),
         enabled: Boolean(userId),
         staleTime: 60_000,
@@ -711,6 +713,7 @@ export default function AssetsPage() {
                                                     {t("library.assets.page.ark")}
                                                 </Button>
                                             ) : null}
+                                            {userId && <Button icon={<Images />} onClick={() => setPortraitOwner(userId)}>火山人物</Button>}
                                             <Dropdown
                                                 trigger={["click"]}
                                                 menu={{
@@ -992,6 +995,14 @@ export default function AssetsPage() {
             </WorkspacePage>
 
             <ArkCertifyModal asset={certifyingAsset} onClose={() => setCertifyingAsset(null)} />
+            {userId && portraitOwner === userId && (
+                <StudioPortraitsModal key={userId} owner={userId} close={() => setPortraitOwner("")} onAdded={async (id) => {
+                    const results = await Promise.allSettled([invalidateAssetLibrary(), loadAssetsForUse([id], { refresh: true })]);
+                    if (results.some((result) => result.status === "rejected") && useUserStore.getState().user?.id === userId) {
+                        message.warning("已加入素材库，列表刷新失败，请重新打开素材库查看。");
+                    }
+                }} />
+            )}
             <Modal
                 className="workspace-modal workspace-modal-wide library-modal"
                 title={editingAsset ? t("library.assets.form.editTitle") : t("library.assets.page.create")}

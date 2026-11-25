@@ -1,4 +1,5 @@
 import { CanvasWorkspacePanel } from "@/components/canvas/canvas-workspace-panel";
+import { CanvasStudioAssets } from "./canvas-studio-assets";
 import { CanvasNodeResizeMotionProvider } from "@/components/canvas/canvas-node-resize-motion";
 import "@/lib/plugins/builtin/ai-art-critique";
 import "@/lib/plugins/builtin/media-conversion";
@@ -309,6 +310,8 @@ function CanvasViewportPage() {
     const [arkPrivateAssetUploadNodeId, setArkPrivateAssetUploadNodeId] = useState<string | null>(null);
     const [nodeImageSettingsOpen, setNodeImageSettingsOpen] = useState(false);
     const [dialogNodeId, setDialogNodeId] = useState<string | null>(null);
+    const [studioAssets, setStudioAssets] = useState<{ kind: "cards" | "motion"; scope: string }>();
+    const studioAssetsScope = JSON.stringify([previsOnboardingScope, projectId]);
     const [textEditorNodeId, setTextEditorNodeId] = useState<string | null>(null);
     const [characterReferenceNodeId, setCharacterReferenceNodeId] = useState<string | null>(null);
     const [characterLibraryOpen, setCharacterLibraryOpen] = useState(false);
@@ -3162,11 +3165,33 @@ function CanvasViewportPage() {
                                             }}
                                             onOpenProjectCharacters={() => openCharacterLibrary()}
                                             onOpenPoseLibrary={() => openPoseLibrary()}
+                                            onOpenFilmCards={projectLoaded && previsOnboardingScope ? () => setStudioAssets({ kind: "cards", scope: studioAssetsScope }) : undefined}
+                                            onOpenMotionPreviews={projectLoaded && previsOnboardingScope ? () => setStudioAssets({ kind: "motion", scope: studioAssetsScope }) : undefined}
                                             compact={dramaCanvas}
                                         />
                                     ) : null}
                                 </div>
                             </div>
+
+                            {studioAssets?.scope === studioAssetsScope && projectLoaded && previsOnboardingScope && (
+                                <CanvasStudioAssets
+                                    key={studioAssetsScope}
+                                    kind={studioAssets.kind}
+                                    owner={previsOnboardingScope}
+                                    close={() => setStudioAssets(undefined)}
+                                    insert={(title, prompt, type) => {
+                                        const metadata = type === CanvasNodeType.Image
+                                            ? { prompt, composerContent: prompt, model: effectiveConfig.imageModel || effectiveConfig.model }
+                                            : { content: prompt, prompt, status: NODE_STATUS_SUCCESS };
+                                        const node = { ...createCanvasNode(type, getCanvasCenter(), metadata), title };
+                                        setNodes((current) => [...current, node]);
+                                        setSelectedNodeIds(new Set([node.id]));
+                                        setSelectedConnectionId(null);
+                                        setDialogNodeId(type === CanvasNodeType.Image ? node.id : null);
+                                        setStudioAssets(undefined);
+                                    }}
+                                />
+                            )}
 
                             {angleNode?.metadata?.content ? (
                                 <CanvasNodePanelOverlay

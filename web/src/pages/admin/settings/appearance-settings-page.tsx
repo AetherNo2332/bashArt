@@ -14,6 +14,7 @@ import { App, Button, Tabs, Form, Input } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBlocker } from "react-router";
 import { cloneSkinDefinition, DEFAULT_CLASSIC_SKIN, normalizeSkinDefinition, type SkinDefinition, duplicateSkinDefinition } from "@/lib/skin-themes";
+import studioPresets from "@/themes/studio-theme-presets.json";
 import { DEFAULT_CANVAS_APPEARANCE, type CanvasAppearance } from "@/lib/canvas/agent-appearance";
 import { getAdminAppearance, type AdminAppearance, type AppearanceAssetSlot, resetAdminAppearance, uploadAppearanceAsset, updateAdminAppearance } from "@/services/api/appearance";
 import { normalizeDraftCopy, normalizeSingleLine, hasUnsupportedControlCharacter, validateSkinDrafts, useAppearancePreviews, AppearanceSkeleton, AssetPicker, LogoThemePreview } from "./appearance-settings-parts";
@@ -424,6 +425,15 @@ export default function AppearanceSettingsPage() {
         setSkinThemes((current) => current.map((theme) => (theme.id === next.id ? next : theme)));
     };
 
+    const selectStudioSkin = (preset: unknown) => {
+        const skin = normalizeSkinDefinition(preset);
+        if (!skinThemes.some((theme) => theme.id === skin.id)) {
+            if (skinThemes.length >= 16) return;
+            setSkinThemes((current) => [...current, skin]);
+        }
+        setSkinId(skin.id);
+    };
+
     const duplicateSkin = (sourceID: string) => {
         if (skinThemes.length >= 16) return;
         const source = skinThemes.find((theme) => theme.id === sourceID) || DEFAULT_CLASSIC_SKIN;
@@ -791,6 +801,13 @@ export default function AppearanceSettingsPage() {
                                         description="经典黑白采用黑白底色与紫蓝渐变主按钮；复制后可调整浅色、深色、按钮填充及控件参数，所有修改统一保存。"
                                         status={<AdminStatusBadge label={selectedSkin.name} tone="info" />}
                                     >
+                                        <div className="mb-4 flex flex-wrap items-center gap-2">
+                                            {Object.values(studioPresets).map((preset) => (
+                                                <Button key={preset.id} disabled={saving || refreshing || restoring || (skinThemes.length >= 16 && !skinThemes.some((skin) => skin.id === preset.id))}
+                                                    aria-pressed={skinId === preset.id} onClick={() => selectStudioSkin(preset)}>{preset.name}</Button>
+                                            ))}
+                                            <a href="/themes/README.md" target="_blank" rel="noreferrer">插图 · Ryuu / 资源许可</a>
+                                        </div>
                                         <SkinThemeEditor
                                             themes={skinThemes}
                                             selectedID={skinId}

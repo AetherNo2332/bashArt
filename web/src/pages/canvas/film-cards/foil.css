@@ -1,0 +1,64 @@
+.fc-face .fc-film { position:absolute; inset:0; pointer-events:none; opacity:.68; border-radius:inherit; background-size:210% 190%; background-position:var(--fx,48%) var(--fy,48%); mix-blend-mode:screen; }
+.fc-face .fc-face-head,.fc-face .fc-face-foot { z-index:2; }
+.fc-face.is-foil::before { content:none; }
+.fc-film { --rainbow:linear-gradient(118deg,transparent 13%,#43aeff 25%,#70f7b4 34%,#fce378 41%,#d278ee 48%,#558ffa 54%,transparent 66%); --beam:linear-gradient(118deg,transparent 32%,#ffecb4 50%,transparent 64%); }
+.fc-film[data-finish=holo],.fc-film[data-finish=whiteink],.fc-film[data-finish=spot] { background-image:var(--rainbow),repeating-linear-gradient(111deg,#fff7 0 1px,transparent 1px 4px); }
+.fc-film[data-finish=shards] { background-image:conic-gradient(from 25deg at 23% 34%,transparent 0 45deg,#f4d9ff 46deg 67deg,transparent 68deg),conic-gradient(from 55deg at 77% 61%,transparent 0 45deg,#a4e7ff 48deg 95deg,transparent 97deg),var(--beam); background-size:21px 29px,31px 23px,200% 180%; }
+.fc-film[data-finish=stars] { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='46' height='41' viewBox='0 0 46 41'%3E%3Cpath fill='%23fff6d4' d='M12 3l1.6 7L20 12l-6.4 1.8L12 21l-1.8-7.2L4 12l6.2-2zm21 22l1 4 4 1-4 1-1 5-1-5-4-1 4-1z'/%3E%3C/svg%3E"),var(--beam); background-size:46px 41px,205% 180%; }
+.fc-film[data-finish=dust] { background-image:radial-gradient(circle,#fff3b7 0 1px,transparent 1.6px),radial-gradient(circle,#9adeff 0 .8px,transparent 1.4px),var(--beam); background-size:9px 13px,17px 11px,200% 180%; }
+.fc-film[data-finish=diagonal] { background-image:repeating-linear-gradient(128deg,transparent 0 5px,#e8d4ae 6px,transparent 8px),var(--beam); }
+.fc-film[data-finish=grid] { background-image:repeating-linear-gradient(0deg,transparent 0 12px,#bff8ff 13px,transparent 14px),repeating-linear-gradient(90deg,transparent 0 12px,#f1d39c 13px,transparent 14px),var(--beam); }
+.fc-film[data-finish=ripple] { background-image:repeating-radial-gradient(ellipse at var(--fx,48%) var(--fy,48%),transparent 0 7px,#a7dce9 9px,transparent 11px),var(--beam); }
+.fc-film[data-finish=gold],.fc-film[data-finish=silver],.fc-film[data-finish=spectrum] { background-image:repeating-linear-gradient(35deg,transparent 0 14px,var(--metal) 15px,transparent 17px),linear-gradient(115deg,transparent 22%,var(--metal) 44%,#fff6cc 50%,var(--metal) 54%,transparent 73%); --metal:#df9627; box-shadow:inset 0 0 0 3px var(--metal); }
+.fc-film[data-finish=silver] { --metal:#afc7e0; }
+.fc-film[data-finish=spectrum] { --metal:#e78ac6; background-image:var(--rainbow),repeating-linear-gradient(30deg,transparent 0 10px,#e9b46a 11px,transparent 12px); }
+.fc-film[data-finish=duplex] { background-image:var(--rainbow); }
+.fc-film[data-finish=duplex]::after { content:""; position:absolute; inset:0; background:repeating-conic-gradient(from 45deg at 50% 50%,#f8e8ae88 0 20deg,transparent 20deg 90deg) calc(100% - var(--fx,48%)) var(--fy,48%)/15px 15px; }
+.fc-film[data-finish=whiteink],.fc-film[data-finish=reverse] { mask:var(--protect) center/cover no-repeat; }
+.fc-film[data-finish=reverse] { background-image:repeating-linear-gradient(45deg,#73a4e5bb 0 2px,transparent 3px 8px),var(--beam); }
+.fc-film[data-finish=spot] { inset:auto 8% 19% auto; width:19%; aspect-ratio:1; height:auto; clip-path:polygon(50% 0,64% 33%,100% 50%,64% 65%,50% 100%,35% 65%,0 50%,35% 33%); background-color:#b89858; opacity:.95; }
+.fc-film[data-finish=brushed] { background-image:repeating-linear-gradient(177deg,#fff9 0 .5px,transparent 1.3px 3px),linear-gradient(90deg,transparent,#b4bfce,transparent); }
+.fc-film[data-finish=catseye] { background-image:radial-gradient(ellipse 7% 76% at var(--fx,48%) var(--fy,48%),#fffbd4 0%,#a1e998 18%,#388e7166 51%,transparent 90%); background-size:100% 100%; }
+.fc-film[data-finish=uv] { background-image:repeating-linear-gradient(132deg,transparent 0 11px,#fff9 12px,#18171bcc 14px,transparent 15px),var(--beam); box-shadow:inset 2px 2px 3px #fff8,inset -3px -2px 3px #16131b; mix-blend-mode:hard-light; }
+.fc-movie { background:linear-gradient(130deg,#28251f,#0d0e11); }
+.fc-movie-window { position:absolute; inset:13% 4% 19%; display:grid; place-items:center; }
+.fc-movie-window img { width:100%; height:100%; min-height:0; object-fit:contain; }
+.fc-movie-window .fc-film:is([data-finish=whiteink],[data-finish=reverse]) { mask-size:contain; }
+.fc-pet .fc-film:is([data-finish=whiteink],[data-finish=reverse]) { inset:19% 8% 24%; mask-size:contain; }
+.fc-movie .fc-face-foot strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+.fc-viewer-print .fc-movie .fc-face-foot strong { font-size:clamp(15px,2vw,22px); }
+.fc-viewer-print:has(.fc-film) { touch-action:pan-y; }
+.fc-finish-picker { display:block; margin:10px 0; }
+.fc-finish-picker select { max-width:100%; background:#24221f; color:#f7dfb2; border:1px solid #776747; padding:5px; }
+.fc-angle { display:flex; align-items:center; gap:8px; font-size:12px; margin-top:9px; }
+.fc-angle input { max-width:110px; accent-color:#dbb779; }
+.fc-credit { display:block; margin-block:9px; font-size:12px; overflow-wrap:anywhere; }
+.fc-credit a { color:#ead19c; text-decoration:underline; }
+@media (prefers-reduced-motion:reduce) { .fc-film { transition:none!important; } }
+
+@media(min-width:760px){ .fc-pack-grid:has(> :nth-child(5)) { grid-template-columns:repeat(5,minmax(0,1fr)); } .fc-pack-print strong {font-size:clamp(18px,2vw,26px);} }
+.fc-viewer-print:has(.is-foil) { transform:perspective(900px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg)); }
+.fc-movie-window:has([data-finish=uv]) img { filter:url(#fc-print-relief); }
+.fc-pet:has([data-finish=uv]) .fc-pet-portrait { filter:drop-shadow(1px 1px 0 #fff9) drop-shadow(-1px -1px 0 #1512178c); }
+.fc-face:has([data-finish=uv]) .fc-face-foot strong { text-shadow:0 1px 1px #fff7,0 -1px 1px #15141a; }
+@media(prefers-reduced-motion:reduce) { .fc-viewer-print:has(.is-foil) {transform:none;} }
+.fc-orbit { min-width:0; }
+.fc-orbit-stage { width:min(91%,40dvh); aspect-ratio:.69; margin:12px auto 22px; position:relative; perspective:950px; touch-action:none; cursor:grab; user-select:none; -webkit-user-select:none; outline-offset:8px; }
+.fc-orbit-stage:active { cursor:grabbing; }
+.fc-orbit-stage:focus-visible { outline:2px solid #ebc685; }
+.fc-orbit-object { position:absolute; inset:0; transform-style:preserve-3d; }
+.fc-orbit-front,.fc-orbit-back { position:absolute; inset:0; overflow:hidden; backface-visibility:hidden; -webkit-backface-visibility:hidden; border:1px solid #c4ac76; border-radius:10px; }
+.fc-orbit-front { transform:translateZ(2px); background:#171713; pointer-events:none; }
+.fc-orbit-back { transform:rotateY(180deg) translateZ(2px); display:flex; flex-direction:column; justify-content:space-around; align-items:center; color:#e2c996; background:radial-gradient(ellipse at var(--fx,50%) var(--fy,45%),#94774755,transparent 60%),repeating-radial-gradient(ellipse at center,#263530 0 5px,#415047 6px,#24352e 7px 11px); }
+.fc-orbit-back::after { content:""; position:absolute; inset:7px; border:3px double #c3a16c; border-radius:6px; }
+.fc-orbit-back svg { width:32%; height:auto; padding:4%; background:#18271f; border:1px solid currentColor; border-radius:50%; }
+.fc-orbit-back span { font:600 16px Georgia,serif; letter-spacing:.24em; }
+.fc-orbit-back strong { font-family:"Songti SC",serif; }
+.fc-orbit-object > i { position:absolute; background:linear-gradient(90deg,#827358,#ead9a8 45%,#766749); }
+.fc-edge-left,.fc-edge-right { top:4px; bottom:4px; width:4px; transform:translateX(-50%) rotateY(90deg); }
+.fc-edge-left {left:0;} .fc-edge-right {left:100%;}
+.fc-edge-top,.fc-edge-bottom { left:4px;right:4px;height:4px;transform:translateY(-50%) rotateX(90deg); }
+.fc-edge-top {top:0;} .fc-edge-bottom {top:100%;}
+.fc-orbit-tools { display:flex; justify-content:center; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; color:#d1bd98; }
+.fc-orbit-tools button { display:inline-flex; align-items:center; gap:4px; color:var(--fc-gold); border:1px solid #655c49; padding:6px 9px; border-radius:6px; }
+@media(max-width:600px){.fc-orbit-stage{width:min(64vw,31dvh);margin:8px auto 12px;}}

@@ -56,6 +56,8 @@ export function CanvasToolbar({
     onOpenMyAssets,
     onOpenProjectCharacters,
     onOpenPoseLibrary,
+    onOpenFilmCards,
+    onOpenMotionPreviews,
     compact = false,
 }: {
     selectedCount: number;
@@ -94,6 +96,8 @@ export function CanvasToolbar({
     onOpenMyAssets: () => void;
     onOpenProjectCharacters: () => void;
     onOpenPoseLibrary?: () => void;
+    onOpenFilmCards?: () => void;
+    onOpenMotionPreviews?: () => void;
     /** 紧凑尺寸：短剧精修画布把视野留给节点。 */
     compact?: boolean;
 }) {
@@ -163,6 +167,8 @@ export function CanvasToolbar({
         onOpenMyAssets,
         onOpenProjectCharacters,
         onOpenPoseLibrary,
+        onOpenFilmCards,
+        onOpenMotionPreviews,
         onBackgroundModeChange,
         onShowImageInfoChange,
         onToggleAddPanel: (event: ReactMouseEvent<HTMLElement>) => {
