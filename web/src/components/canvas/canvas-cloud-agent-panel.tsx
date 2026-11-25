@@ -1678,10 +1678,11 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
 
 function AgentLauncher({ theme, statusColor, approvalPending, reducedMotion, status, onOpen }: { theme: CanvasTheme; statusColor: string; approvalPending: boolean; reducedMotion: boolean; status: string; onOpen: () => void }) {
     const appearance = useAppearanceStore((state) => state.appearance.canvas) || DEFAULT_CANVAS_APPEARANCE;
+    const onCanvasRoute = useGlobalAgentStore((state) => state.canvasRoute);
     const appearanceResolved = useAppearanceStore((state) => state.resolved);
     const appearanceRevision = useAppearanceStore((state) => state.appearance.revision);
     const live = appearance.avatarType === "live2d" && Boolean(appearance.live2dResourceId && appearance.live2dEntry);
-    const studioAvatar = usesBuiltInStudioAvatar(appearance);
+    const studioAvatar = !onCanvasRoute && usesBuiltInStudioAvatar(appearance);
     // 动画包形象（avatar.json + 各状态 MP4）由后台「站点外观」配置，按 Agent 运行状态切换片段。
     const avatarState = agentAvatarStateForRunStatus(status);
     const bundleManifestURL = appearance.avatarBundleResourceId ? agentAvatarBundleFileURL(appearance.avatarBundleResourceId, "avatar.json", false, appearanceRevision) : "";

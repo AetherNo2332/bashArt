@@ -1,5 +1,6 @@
 import { CanvasWorkspacePanel } from "@/components/canvas/canvas-workspace-panel";
-import { CanvasStudioAssets } from "./canvas-studio-assets";
+import { CanvasStudioAssets, type CanvasStudioAssetView } from "./canvas-studio-assets";
+import type { CSSProperties } from "react";
 import { CanvasNodeResizeMotionProvider } from "@/components/canvas/canvas-node-resize-motion";
 import "@/lib/plugins/builtin/ai-art-critique";
 import "@/lib/plugins/builtin/media-conversion";
@@ -196,6 +197,7 @@ import { useCanvasUpload } from "./use-canvas-upload";
 import { useCanvasTimelineAssetInsert } from "./use-canvas-timeline-asset-insert";
 import { useCanvasViewportController } from "./use-canvas-viewport-controller";
 import "./canvas-agent-focus.css";
+import "./studio-canvas-material.css";
 import {
     CanvasNodeType,
     type CanvasAssistantSession,
@@ -310,7 +312,7 @@ function CanvasViewportPage() {
     const [arkPrivateAssetUploadNodeId, setArkPrivateAssetUploadNodeId] = useState<string | null>(null);
     const [nodeImageSettingsOpen, setNodeImageSettingsOpen] = useState(false);
     const [dialogNodeId, setDialogNodeId] = useState<string | null>(null);
-    const [studioAssets, setStudioAssets] = useState<{ kind: "cards" | "motion"; scope: string }>();
+    const [studioAssets, setStudioAssets] = useState<{ kind: CanvasStudioAssetView; scope: string }>();
     const studioAssetsScope = JSON.stringify([previsOnboardingScope, projectId]);
     const [textEditorNodeId, setTextEditorNodeId] = useState<string | null>(null);
     const [characterReferenceNodeId, setCharacterReferenceNodeId] = useState<string | null>(null);
@@ -2863,7 +2865,17 @@ function CanvasViewportPage() {
                 id="canvas-main"
                 tabIndex={-1}
                 className={`relative flex h-full min-h-0 overflow-clip outline-none ${!focusMode && !dramaCanvas ? `canvas-main-with-workspace ${workspaceOpen ? "canvas-workspace-expanded" : ""}` : ""}`}
-                style={{ background: resolvedCanvasAppearance.background, color: theme.node.text }}
+                data-studio-canvas-theme={colorTheme}
+                style={{
+                    background: resolvedCanvasAppearance.background,
+                    color: theme.node.text,
+                    "--studio-canvas-material": theme.toolbar.panel,
+                    "--studio-canvas-line": theme.toolbar.border,
+                    "--studio-canvas-muted": theme.node.muted,
+                    "--studio-canvas-recessed": theme.node.panel,
+                    "--studio-canvas-accent": theme.accent.primary,
+                    "--studio-canvas-shadow": `0 2px 4px ${theme.spatial.shadow}`,
+                } as CSSProperties}
             >
                 {!focusMode && !dramaCanvas ? (
                     <CanvasWorkspacePanel
@@ -2928,6 +2940,7 @@ function CanvasViewportPage() {
                                     onImportImage={() => handleUploadRequest()}
                                     onImportLibTV={() => setLibTVImportOpen(true)}
                                     onImportTapNow={() => setTapNowImportOpen(true)}
+                                    onOpenFilmCards={previsOnboardingScope ? (tab) => setStudioAssets({ kind: tab === "album" ? "album" : "cards", scope: studioAssetsScope }) : undefined}
                                     onUndo={undoCanvas}
                                     onRedo={redoCanvas}
                                     onShare={() => setShareModalOpen(true)}

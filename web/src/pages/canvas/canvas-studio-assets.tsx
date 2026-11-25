@@ -10,8 +10,10 @@ const CanvasWorkspaceToolPanel = lazy(() => import("@/components/canvas/canvas-w
 
 const PET_PROMPT = "一张片场萌友卡。一只戴着迷你导演帽的可爱小动物，手绘线稿与轻柔的彩色铅笔质感，轮廓清晰，干净的背景，无文字。";
 
+export type CanvasStudioAssetView = "cards" | "album" | "motion";
+
 export function CanvasStudioAssets({ kind, owner, close, insert }: {
-    kind: "cards" | "motion";
+    kind: CanvasStudioAssetView;
     owner: string;
     close: () => void;
     insert: (title: string, prompt: string, type: typeof CanvasNodeType.Text | typeof CanvasNodeType.Image) => void;
@@ -44,8 +46,8 @@ export function CanvasStudioAssets({ kind, owner, close, insert }: {
     };
     return (
         <Suspense fallback={<AppModal open title="正在加载" footer={null} onCancel={dismiss}><p role="status">请稍候…</p></AppModal>}>
-            {kind === "cards" ? (
-                <FilmCardDesk initialTab="packs" owner={owner} close={dismiss}
+            {kind !== "motion" ? (
+                <FilmCardDesk initialTab={kind === "album" ? "album" : "packs"} owner={owner} close={dismiss}
                     onInsert={(card) => insert(card.title, card.prompt, CanvasNodeType.Text)}
                     onCreatePet={() => insert("片场萌友", PET_PROMPT, CanvasNodeType.Image)} />
             ) : (

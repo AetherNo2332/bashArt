@@ -35,6 +35,7 @@ type CanvasTopBarProps = {
     onImportImage: () => void;
     onImportLibTV: () => void;
     onImportTapNow: () => void;
+    onOpenFilmCards?: (tab: "packs" | "album") => void;
     onUndo: () => void;
     onRedo: () => void;
     onShare: () => void;
@@ -65,6 +66,7 @@ export function CanvasTopBar({
     onImportImage,
     onImportLibTV,
     onImportTapNow,
+    onOpenFilmCards,
     onUndo,
     onRedo,
     onShare,
@@ -125,6 +127,10 @@ export function CanvasTopBar({
                                     { key: "save", icon: <Save className="size-4" />, label: <MenuLabel text="保存" shortcut="⌘ S" />, onClick: () => void onSave() },
                                     { type: "divider" },
                                     { key: "import", icon: <Upload className="size-4" />, label: "导入素材", onClick: onImportImage },
+                                    ...(onOpenFilmCards ? [
+                                        { key: "film-packs", icon: <Clapperboard className="size-4" />, label: "开灵感卡包", onClick: () => onOpenFilmCards("packs") },
+                                        { key: "film-album", icon: <Clapperboard className="size-4" />, label: "我的灵感卡册", onClick: () => onOpenFilmCards("album") },
+                                    ] : []),
                                     { key: "search", icon: <Search className="size-4" />, label: <MenuLabel text="搜索节点" shortcut="⌘ F" />, onClick: onOpenSearch },
                                     { type: "divider" },
                                     { key: "undo", disabled: !canUndo, icon: <Undo2 className="size-4" />, label: <MenuLabel text="撤销" shortcut="⌘ Z" />, onClick: onUndo },

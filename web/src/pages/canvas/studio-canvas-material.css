@@ -1,0 +1,60 @@
+/* Studio's floating controls share a solid editor surface. The canvas grid,
+   node geometry and viewport remain owned by the existing canvas preferences. */
+[data-studio-canvas-theme] :is(.canvas-topbar-cluster, .canvas-workspace-shell, .canvas-floating-dock:not(.shadow-none)) {
+    background: var(--studio-canvas-material) !important;
+    border-color: var(--studio-canvas-line);
+    box-shadow: var(--studio-canvas-shadow);
+    border-radius: var(--r-xl);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
+[data-studio-canvas-theme] .canvas-topbar-cluster.canvas-topbar-view-switch {
+    border-radius: var(--r-full);
+}
+
+[data-studio-canvas-theme] .canvas-topbar-title-row {
+    letter-spacing: -0.015em;
+}
+
+[data-studio-canvas-theme] .canvas-workspace-rail-button {
+    border-radius: var(--r-md);
+    color: var(--studio-canvas-muted);
+}
+
+[data-studio-canvas-theme] .canvas-workspace-rail-button[aria-pressed="true"],
+[data-studio-canvas-theme] .canvas-floating-dock .aceternity-dock-command.is-active:not(.is-danger) {
+    background: var(--dock-command-active);
+    color: var(--dock-command-active-text);
+    box-shadow: inset 0 0 0 1px var(--studio-canvas-line);
+}
+
+[data-studio-canvas-theme] .canvas-node-shell[data-node-state="idle"] {
+    outline: 1px solid var(--studio-canvas-line);
+    outline-offset: -1px;
+}
+
+[data-studio-canvas-theme] .canvas-node-external-header {
+    gap: var(--space-2);
+}
+
+[data-studio-canvas-theme] .canvas-node-composer-editor {
+    background: var(--studio-canvas-recessed);
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 0 0 1px var(--studio-canvas-line);
+}
+
+[data-studio-canvas-theme] .canvas-node-composer-editor:focus-within {
+    box-shadow: inset 0 0 0 1px var(--studio-canvas-accent);
+}
+
+[data-studio-canvas-theme] .canvas-node-composer-footer {
+    border-top: 1px solid var(--studio-canvas-line);
+    padding-top: var(--space-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    [data-studio-canvas-theme] :is(.canvas-topbar-action, .canvas-workspace-rail-button, .aceternity-dock-command) {
+        transition: none;
+    }
+}
