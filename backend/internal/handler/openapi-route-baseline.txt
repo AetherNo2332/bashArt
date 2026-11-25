@@ -104,7 +104,6 @@ GET /api/asset-folders
 GET /api/assets/{id}
 GET /api/auth/linuxdo/callback
 GET /api/auth/linuxdo/start
-GET /api/auth/settings
 GET /api/banner-announcements
 GET /api/canvas-projects
 GET /api/canvas-projects/{id}/share

@@ -1,12 +1,44 @@
 package auth
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"yingce/backend/internal/model"
 )
+
+func TestPublicAuthSettingsReportsInvitationPolicy(t *testing.T) {
+	svc, db := newRegistrationTestService(t)
+	t.Setenv("CANVAS_INVITATION_REQUIRED", "true")
+	check := func(want bool) {
+		t.Helper()
+		settings, err := svc.PublicAuthSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var response map[string]any
+		if err := json.Unmarshal(raw, &response); err != nil {
+			t.Fatal(err)
+		}
+		if got := response["invitationRequired"]; got != want {
+			t.Fatalf("invitationRequired = %v, want %t", got, want)
+		}
+	}
+
+	check(false)
+	if err := db.Create(&model.User{ID: "admin-invite-policy", Username: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	t.Setenv("CANVAS_INVITATION_REQUIRED", "false")
+	check(false)
+}
 
 // 邀请码闭环：注册时校验、扣用量、把邀请码上的计费档位落到用户身上。
 func TestRegisterWithInvitationAppliesTierAndConsumesUse(t *testing.T) {

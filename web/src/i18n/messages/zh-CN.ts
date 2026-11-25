@@ -180,6 +180,8 @@ export const zhCN = {
             displayName: "显示名称",
             displayNamePlaceholder: "显示名称（选填）",
             emailOptional: "邮箱（可选）",
+            inviteCode: "邀请码",
+            inviteCodeOptional: "邀请码（可选）",
             emailPlaceholder: "邮箱（选填），用于登录与安全验证",
             method: "注册验证方式",
             password: "密码",

@@ -179,6 +179,8 @@ export const jaJP: Messages = {
             displayName: "表示名",
             displayNamePlaceholder: "表示名（任意）",
             emailOptional: "メール（任意）",
+            inviteCode: "招待コード",
+            inviteCodeOptional: "招待コード（任意）",
             emailPlaceholder: "メール（任意）ログインと本人確認に使用",
             method: "認証方法",
             password: "パスワード",

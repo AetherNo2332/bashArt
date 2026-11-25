@@ -179,6 +179,8 @@ export const frFR: Messages = {
             displayName: "Nom affiché",
             displayNamePlaceholder: "Nom affiché (facultatif)",
             emailOptional: "E-mail (facultatif)",
+            inviteCode: "Code d’invitation",
+            inviteCodeOptional: "Code d’invitation (facultatif)",
             emailPlaceholder: "E-mail (facultatif), pour la connexion et la sécurité",
             method: "Méthode de vérification",
             password: "Mot de passe",

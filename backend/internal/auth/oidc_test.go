@@ -9,6 +9,7 @@ import (
 )
 
 func TestOIDCPrivateSignupEnforcesAgreementAndIdentityOwnership(t *testing.T) {
+	t.Setenv("CANVAS_INVITATION_REQUIRED", "false")
 	for _, tc := range []struct {
 		name               string
 		accepted, admitted bool
@@ -51,5 +52,31 @@ func TestOIDCPrivateSignupEnforcesAgreementAndIdentityOwnership(t *testing.T) {
 				t.Fatalf("unexpected OIDC user: user=%+v error=%v", user, err)
 			}
 		})
+	}
+}
+
+func TestOAuthInvitationPolicyOnlyBlocksUnboundSignup(t *testing.T) {
+	t.Setenv("CANVAS_INVITATION_REQUIRED", "true")
+	svc, db := newRegistrationTestService(t)
+	owner := model.User{ID: "oauth-owner", Username: "oauth-owner", Role: model.UserRoleUser, Status: model.UserStatusActive}
+	if err := db.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	profile := oauthProfile{provider: oidcProvider, subject: "invite-policy-subject", username: "oauth-user", name: "OAuth User"}
+	state := &model.OAuthState{AcceptedTerms: true}
+	_, err := svc.finishOAuthLogin(state, NewLoginLog(oidcProvider, "login", LoginContext{}), profile, true)
+	var authErr *AuthError
+	if !errors.As(err, &authErr) || authErr.Status != http.StatusForbidden {
+		t.Fatalf("unbound OAuth signup error=%v, want forbidden", err)
+	}
+	if count, err := svc.repo.UserCount(); err != nil || count != 1 {
+		t.Fatalf("rejected signup user count=%d error=%v", count, err)
+	}
+	if err := db.Create(&model.UserIdentity{ID: "oauth-identity", UserID: owner.ID, Provider: profile.provider, Subject: profile.subject}).Error; err != nil {
+		t.Fatal(err)
+	}
+	result, err := svc.finishOAuthLogin(state, NewLoginLog(oidcProvider, "login", LoginContext{}), profile, false)
+	if err != nil || result == nil || result.Session.Session == "" {
+		t.Fatalf("bound identity login result=%+v error=%v", result, err)
 	}
 }

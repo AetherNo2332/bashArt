@@ -130,6 +130,7 @@ const adminNavigation: AdminNavigationGroup[] = [
             { path: "/admin/skill-curation", keywords: "技能 分类 推荐", label: "技能分类", shortLabel: "分类", icon: <Sparkles className="size-4" /> },
             { path: "/admin/resources", keywords: "资源 文件 素材 存储 清理", label: "存储资源", shortLabel: "资源", icon: <Database className="size-4" /> },
             { path: "/admin/membership", keywords: "会员 权益 内容 付费", label: "会员内容", shortLabel: "会员", icon: <Crown className="size-4" /> },
+            { path: "/admin/moderation", keywords: "内容审核 举报 巡查 证据 隔离", label: "内容审核", shortLabel: "审核", icon: <ShieldCheck className="size-4" /> },
         ],
     },
     {

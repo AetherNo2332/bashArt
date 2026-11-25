@@ -35,6 +35,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
     const [password, setPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
     const [email, setEmail] = useState("");
+    const [inviteCode, setInviteCode] = useState("");
     const [submitting, setSubmitting] = useState(false);
     const [chosenMethod, setChosenMethod] = useState<LoginMethod | null>(null);
     const [verification, setVerification] = useState({ ...emptyVerification });
@@ -62,6 +63,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
     // 验证方式自带邮箱输入时不再重复显示；短信验证时邮箱作为可选或必填的附加信息。
     const showEmailField = Boolean(pending && pending.accountKind === "username" && registerMethod !== "email" && registerMethod !== "sms_email" && !settings?.firstUser);
     const emailRequired = Boolean(settings?.emailRequired);
+    const invitationRequired = Boolean(settings?.invitationRequired && !settings.firstUser);
     const methodLabel = (value: LoginMethod) => (value === "password" ? t("auth.login.password") : value === "sms" ? t("auth.login.smsTab") : t("auth.login.emailTab"));
 
     useEffect(() => {
@@ -81,6 +83,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
         const account = username.trim();
         setPending({ accountKind });
         setConfirmPassword("");
+        setInviteCode("");
         setEmail(accountKind === "email" ? account : "");
         // 邮箱账号直接带入验证码表单，用户只需获取验证码。
         setRegisterVerification({ ...emptyVerification, email: accountKind === "email" ? account : "" });
@@ -89,6 +92,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
     const cancelRegistration = () => {
         setPending(null);
         setConfirmPassword("");
+        setInviteCode("");
         setRegisterVerification({ ...emptyVerification });
     };
 
@@ -115,6 +119,8 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
             return;
         }
         if (password !== confirmPassword) throw new Error(t("auth.register.mismatch"));
+        const code = settings?.firstUser ? "" : inviteCode.trim();
+        if (invitationRequired && !code) throw new Error(t("auth.register.inviteCode"));
         if (verificationRequired && !registerVerification.ticket) throw new Error(t("auth.register.needCode"));
         const account = username.trim();
         const contactEmail = current.accountKind === "email" ? account : email.trim();
@@ -126,6 +132,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                 ...contact,
                 password,
                 acceptedTerms: agreementAccepted,
+                ...(code ? { inviteCode: code } : {}),
                 ...(referralCode ? { referralCode } : {}),
             });
         } catch (error) {
@@ -230,6 +237,20 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                                     required
                                     autoFocus
                                 />
+                                {!settings?.firstUser ? (
+                                    <Input
+                                        size="large"
+                                        value={inviteCode}
+                                        onChange={(event) => setInviteCode(event.target.value)}
+                                        aria-label={t(invitationRequired ? "auth.register.inviteCode" : "auth.register.inviteCodeOptional")}
+                                        placeholder={t(invitationRequired ? "auth.register.inviteCode" : "auth.register.inviteCodeOptional")}
+                                        autoComplete="off"
+                                        spellCheck={false}
+                                        maxLength={51}
+                                        disabled={submitting}
+                                        required={invitationRequired}
+                                    />
+                                ) : null}
                                 {showEmailField ? (
                                     <Input
                                         size="large"

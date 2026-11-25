@@ -178,6 +178,8 @@ export const enUS: Messages = {
             displayName: "Display name",
             displayNamePlaceholder: "Display name (optional)",
             emailOptional: "Email (optional)",
+            inviteCode: "Invitation code",
+            inviteCodeOptional: "Invitation code (optional)",
             emailPlaceholder: "Email (optional), for sign-in and security",
             method: "Verification method",
             password: "Password",

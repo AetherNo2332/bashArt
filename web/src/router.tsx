@@ -18,6 +18,7 @@ import { getWelcomeAvailability } from "@/services/api/welcome";
 const StudioVideoHomePage = lazy(() => import("@/pages/home/studio-video-home"));
 const MembershipPage = lazy(() => import("@/pages/membership"));
 const AdminMembershipPage = lazyAdminPage(() => import("@/pages/admin/membership-page"));
+const ModerationPage = lazyAdminPage(() => import("@/pages/admin/moderation/moderation-page"));
 const SafetyPage = lazy(() => import("@/pages/safety/safety-page"));
 const ContactPage = lazy(() => import("@/pages/contact"));
 const AdminPage = lazy(() => import("@/pages/admin"));
@@ -299,6 +300,7 @@ export const router = createBrowserRouter([
                     { path: "settings/features", element: <FeatureAvailabilityPage /> },
                     { path: "settings/agent", element: <AgentSettingsPage /> },
                     { path: "membership", element: <AdminMembershipPage /> },
+                    { path: "moderation", element: <ModerationPage /> },
                     { path: "settings/access", element: <AccessSettingsPage /> },
                     { path: "settings/email", element: <EmailSettingsPage /> },
                     { path: "settings/storage", element: <StorageSettingsPage /> },

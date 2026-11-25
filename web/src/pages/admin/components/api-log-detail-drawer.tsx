@@ -6,6 +6,7 @@ import { Activity, Clipboard, HardDriveUpload, Link2, RefreshCw, Save, Video } f
 import { formatCredits } from "@/constant/credits";
 import { getAdminApiLog, queryAdminApiLogTask, recoverAdminApiLogTaskMedia, recoverAdminApiLogVideoByURL, type ApiCallLog } from "@/services/api/auth";
 import { videoRecoveryAvailable } from "../logs/log-view";
+import { SupplierBillPanel } from "./supplier-bill-panel";
 
 export function ApiLogDetailDrawer({ logId, onClose, onLogUpdated }: { logId: string | null; onClose: () => void; onLogUpdated?: (log: ApiCallLog) => void }) {
     const { message, modal } = App.useApp();
@@ -190,6 +191,8 @@ function LogDetail({ log, providerRequestId, videoURL, resultText, querying, onP
                     </div>
                 ) : null}
             </section>
+
+            {log.channelId ? <SupplierBillPanel key={log.id} log={log} /> : null}
 
             {mediaRecoverable ? (
                 <section className="api-log-detail-section api-log-recovery-section">

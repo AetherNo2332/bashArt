@@ -60,6 +60,7 @@ type PublicAuthSettings struct {
 	EmailBindingAvailable bool `json:"emailBindingAvailable"`
 	FirstUser             bool `json:"firstUser"`
 	RegistrationEnabled   bool `json:"registrationEnabled"`
+	InvitationRequired    bool `json:"invitationRequired"`
 	LinuxDOEnabled        bool `json:"linuxdoEnabled"`
 	OIDCEnabled           bool `json:"oidcEnabled"`
 	EmailEnabled          bool `json:"emailEnabled"`
@@ -138,6 +139,7 @@ func (s *Service) PublicAuthSettings() (*PublicAuthSettings, error) {
 		EmailBindingAvailable:     emailEnabled,
 		FirstUser:                 false,
 		RegistrationEnabled:       registration.Enabled,
+		InvitationRequired:        InvitationRequired(),
 		LinuxDOEnabled:            s.LinuxDOEnabled(),
 		OIDCEnabled:               readOIDCConfig().enabled(),
 		EmailEnabled:              emailEnabled,

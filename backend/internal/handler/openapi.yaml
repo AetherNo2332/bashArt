@@ -218,10 +218,10 @@ paths:
   /admin/invitations:
     get:
       tags: [admin]
-      summary: 管理员分页读取注册邀请码列表（只返回摘要，原文不落库）
+      summary: 管理员分页读取注册邀请码列表（列表仅返回管理信息）
       parameters:
         - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
-        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
       responses:
         "200": { description: "data 为 items 与 total；items 含 label、pricingTier、maxUses、usedCount、expiresAt、revokedAt" }
         "400": { $ref: "#/components/responses/Error" }
@@ -3090,6 +3090,15 @@ paths:
           $ref: "#/components/responses/Envelope"
         "403":
           $ref: "#/components/responses/Error"
+  /auth/settings:
+    get:
+      tags: [auth]
+      security: []
+      summary: 获取公开登录与注册设置
+      description: data.invitationRequired 表示普通账号注册是否要求邀请码。首个管理员初始化时返回 false。
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
   /auth/session:
     get:
       tags: [auth]

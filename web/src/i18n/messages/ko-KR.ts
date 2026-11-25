@@ -179,6 +179,8 @@ export const koKR: Messages = {
             displayName: "표시 이름",
             displayNamePlaceholder: "표시 이름 (선택)",
             emailOptional: "이메일 (선택)",
+            inviteCode: "초대 코드",
+            inviteCodeOptional: "초대 코드 (선택)",
             emailPlaceholder: "이메일 (선택), 로그인 및 보안 확인용",
             method: "인증 방식",
             password: "비밀번호",

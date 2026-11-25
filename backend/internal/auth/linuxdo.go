@@ -311,6 +311,9 @@ func (s *Service) finishOAuthLogin(state *model.OAuthState, event *model.LoginLo
 		}
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {
 		event.Source = "registration"
+		if InvitationRequired() {
+			return nil, kernel.Forbidden("新账号注册需要邀请码，请先通过注册页面创建账号")
+		}
 		policy, policyErr := s.verificationPolicy()
 		if policyErr != nil {
 			return nil, policyErr
