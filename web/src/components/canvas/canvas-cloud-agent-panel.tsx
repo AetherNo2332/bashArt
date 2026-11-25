@@ -95,7 +95,6 @@ import { useAgentComposerAttachments } from "./use-agent-composer-attachments";
 import { AgentWelcome } from "./canvas-agent-welcome";
 import { DEFAULT_CANVAS_APPEARANCE, agentAvatarClipForState, agentAvatarStateForRunStatus, agentCopy, isAgentAvatarBundleManifest, studioAgentName, usesBuiltInStudioAvatar, type AgentAvatarBundleManifest } from "@/lib/canvas/agent-appearance";
 import { useTranslation } from "react-i18next";
-import studioCameraAssistant from "@/assets/studio-agent/camera-assistant.webp";
 import { agentAvatarBundleFileURL, live2DModelURL } from "@/services/api/appearance";
 import { AgentAvatarVideo } from "./agent-avatar-video";
 import { Live2DAvatar } from "./live2d-avatar";
@@ -1739,7 +1738,7 @@ function AgentLauncher({ theme, statusColor, approvalPending, reducedMotion, sta
             transition={{ duration: reducedMotion ? 0 : 0.18 }}
         >
             {studioAvatar && appearanceResolved ? (
-                <img className="size-full select-none object-contain" src={studioCameraAssistant} alt="" draggable={false} />
+                <img className="size-full select-none object-contain" src={new URL("../../assets/studio-agent/camera-assistant.webp", import.meta.url).href} alt="" draggable={false} />
             ) : live ? (
                 <Live2DAvatar url={live2DModelURL(appearance.live2dResourceId, appearance.live2dEntry)} width={width} height={height} reducedMotion={reducedMotion} fallback={<FluidOrb size={60} color="#7164f6" />} />
             ) : media ? (
