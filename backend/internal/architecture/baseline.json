@@ -448,12 +448,12 @@
     },
     {
       "id": "internal/app/cloud_agent_vision.go:file_lines",
-      "max": 1107,
+      "max": 1097,
       "reason": "存量超大文件：按职责拆分，行数下降后同步下调或删除本条"
     },
     {
       "id": "internal/app/cloud_agent_vision.go:func:Service.prepareCloudAgentImageInspection:complexity",
-      "max": 44,
+      "max": 43,
       "reason": "存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"
     },
     {
