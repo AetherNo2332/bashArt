@@ -1,0 +1,58 @@
+[data-studio-canvas-theme] {
+    --studio-card-launch-top: max(78px, var(--canvas-topbar-offset));
+    --studio-canvas-task-offset: calc(var(--studio-card-launch-top) + 66px);
+}
+
+.canvas-pet-launch {
+    position: absolute;
+    z-index: var(--z-toolbar);
+    inset-block-start: var(--studio-card-launch-top);
+    inset-inline-end: 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 15px 6px 10px;
+    border: 1px solid #9c8151;
+    border-radius: var(--r-lg);
+    background: linear-gradient(105deg, #252722, #171815);
+    box-shadow: 0 3px 12px #0005;
+    color: #ffe4ab;
+    cursor: pointer;
+}
+
+.canvas-pet-launch strong {
+    font: 600 15px/1.3 "Songti SC", "SimSun", serif;
+    letter-spacing: .05em;
+}
+
+.canvas-pet-launch small {
+    display: block;
+    color: #d0bc95;
+    font-size: 11px;
+    text-align: left;
+}
+
+.canvas-pet-stack {
+    width: 31px;
+    height: 42px;
+    margin-inline: 3px;
+    border: 1px solid #d8b676;
+    border-radius: 3px;
+    background: #192421 url(/film-cards/pet-cover.jpg) center 35% / cover;
+    box-shadow: -4px 1px 0 -1px #655234, -5px 1px #aa8f61;
+    transform: rotate(5deg);
+}
+
+.canvas-pet-launch:hover,
+.canvas-pet-launch:focus-visible {
+    outline: 2px solid #c7a773;
+    outline-offset: 2px;
+}
+
+@media (max-width: 600px) {
+    [data-studio-canvas-theme] { --studio-card-launch-top: max(66px, var(--canvas-topbar-offset)); }
+    .canvas-pet-launch { inset-inline-end: 10px; padding: 4px 8px; gap: 5px; }
+    .canvas-pet-stack { width: 22px; height: 31px; }
+    .canvas-pet-launch strong { font-size: 13px; }
+    .canvas-pet-launch small { display: none; }
+}

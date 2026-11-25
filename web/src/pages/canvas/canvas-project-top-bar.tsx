@@ -272,8 +272,7 @@ export function CanvasTopBar({
     );
 }
 
-// 居中的视图切换：胶囊轨道里两个圆形图标按钮，当前视图用反色圆形标出；两项都是持久状态，用 aria-pressed 表达。
-// 文字收进提示与 aria-label。窄屏两侧命令组占满时隐藏，入口保留在画布菜单里。
+// 桌面显示图标与标签。窄屏入口保留在画布菜单里。
 function CanvasViewSwitch({ view, onChange, dockStyle, theme }: { view: CanvasProjectView; onChange: (view: CanvasProjectView) => void; dockStyle: CSSProperties; theme: CanvasTheme }) {
     const items: Array<{ value: CanvasProjectView; label: string; icon: ReactNode }> = [
         { value: "canvas", label: "画布", icon: <Workflow /> },
@@ -283,8 +282,8 @@ function CanvasViewSwitch({ view, onChange, dockStyle, theme }: { view: CanvasPr
         ...dockStyle,
         "--view-switch-idle": theme.node.muted,
         "--view-switch-hover": theme.node.text,
-        "--view-switch-active-bg": theme.node.text,
-        "--view-switch-active-fg": theme.canvas.background,
+        "--view-switch-active-bg": theme.toolbar.activeBg,
+        "--view-switch-active-fg": theme.toolbar.activeText,
     } as CSSProperties;
     return (
         <div role="group" aria-label="画布视图" className="canvas-topbar-cluster canvas-topbar-view-switch pointer-events-auto hidden items-center justify-self-center xl:flex" style={style}>
@@ -293,6 +292,7 @@ function CanvasViewSwitch({ view, onChange, dockStyle, theme }: { view: CanvasPr
                     {/* 未分层的 `button { color: inherit }` 会压过 @layer 里的颜色规则，颜色走行内变量，由样式表按状态切换。 */}
                     <button type="button" className="canvas-topbar-view-option" style={{ color: "var(--view-switch-color)" }} aria-label={`${item.label}视图`} aria-pressed={view === item.value} onClick={() => onChange(item.value)}>
                         {item.icon}
+                        <span>{item.label}</span>
                     </button>
                 </CanvasTopBarTooltip>
             ))}

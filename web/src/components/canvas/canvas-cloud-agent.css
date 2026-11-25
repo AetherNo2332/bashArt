@@ -55,6 +55,62 @@
     box-shadow: none;
 }
 
+:is(:root, :root.dark) .canvas-agent-panel[data-studio-canvas-agent] {
+    --agent-material-solid: var(--agent-surface-base);
+    --agent-welcome-accent: var(--agent-accent);
+}
+
+.canvas-agent-panel[data-studio-canvas-agent].is-docked {
+    border-radius: 0;
+    border-left-color: color-mix(in srgb, var(--agent-accent) 19%, transparent);
+}
+
+[data-studio-canvas-agent] :is(.agent-welcome-actions button, .agent-composer-surface) {
+    background: var(--agent-material-solid);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent-accent) 16%, transparent);
+}
+
+[data-studio-canvas-agent] .agent-context-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    border-radius: var(--r-full);
+    color: var(--agent-caption);
+    background: var(--agent-surface-soft);
+    font-size: var(--fs-label);
+}
+
+.agent-composer-model-label {
+    flex-shrink: 0;
+    color: var(--agent-caption);
+    font-size: var(--fs-label);
+}
+
+[data-studio-canvas-agent] .agent-composer-permission,
+.agent-composer-skill-trigger {
+    font-size: var(--fs-label);
+}
+
+.agent-composer-skill-trigger {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 6px;
+    border-radius: var(--r-md);
+    color: var(--agent-caption);
+}
+
+.agent-composer-skill-trigger:hover,
+.agent-composer-skill-trigger:focus-visible {
+    background: var(--agent-surface-hover);
+}
+
+@container (max-width: 380px) {
+    [data-studio-canvas-agent] :is(.agent-composer-model-label, .agent-composer-compact-label) { display: none; }
+}
+
 .canvas-agent-panel[data-agent-compact] {
     border-end-start-radius: 0;
     border-end-end-radius: 0;

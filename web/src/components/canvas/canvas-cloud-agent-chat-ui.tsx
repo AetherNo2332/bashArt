@@ -1194,6 +1194,7 @@ export function AgentChatComposer({
     queuedMessages,
     blockReason,
     addMenu,
+    contextBar,
 }: {
     visible?: boolean;
     prompt: string;
@@ -1225,6 +1226,7 @@ export function AgentChatComposer({
     queuedMessages?: ReactNode;
     blockReason?: string;
     addMenu?: { selectionCount?: number; onReferenceSelection?: () => void };
+    contextBar?: ReactNode;
 }) {
     return (
         <UpstreamAgentChatComposer
@@ -1237,6 +1239,7 @@ export function AgentChatComposer({
             running={running}
             blockReason={blockReason}
             addMenu={addMenu}
+            contextBar={contextBar}
             submitMode={running ? (sendMode === "queue" ? "queue" : "interject") : "send"}
             placeholder={placeholder}
             theme={theme}

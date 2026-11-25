@@ -1,6 +1,6 @@
 /* Studio's floating controls share a solid editor surface. The canvas grid,
    node geometry and viewport remain owned by the existing canvas preferences. */
-[data-studio-canvas-theme] :is(.canvas-topbar-cluster, .canvas-workspace-shell, .canvas-floating-dock:not(.shadow-none)) {
+[data-studio-canvas-theme] :is(.canvas-topbar-cluster, .canvas-workspace-shell, .canvas-floating-dock:not(:where(.shadow-none))) {
     background: var(--studio-canvas-material) !important;
     border-color: var(--studio-canvas-line);
     box-shadow: var(--studio-canvas-shadow);
@@ -56,5 +56,49 @@
 @media (prefers-reduced-motion: reduce) {
     [data-studio-canvas-theme] :is(.canvas-topbar-action, .canvas-workspace-rail-button, .aceternity-dock-command) {
         transition: none;
+    }
+}
+
+@media (min-width: 992px) {
+    [data-studio-canvas-theme] .canvas-topbar {
+        height: 56px;
+        padding-inline: 16px;
+        background: var(--studio-canvas-material);
+        border-bottom: 1px solid var(--studio-canvas-line);
+    }
+
+    [data-studio-canvas-theme] .canvas-topbar .canvas-topbar-cluster {
+        --canvas-topbar-cluster-background: transparent;
+        min-height: 40px;
+        padding: 0;
+        border: 0;
+        box-shadow: none !important;
+    }
+
+    [data-studio-canvas-theme] .canvas-topbar-view-option {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        width: auto;
+        padding-inline: 12px;
+        border-radius: 7px;
+    }
+
+    [data-studio-canvas-theme] .canvas-workspace-shell {
+        margin: 0;
+        border: 0;
+        border-right: 1px solid var(--studio-canvas-line);
+        border-radius: 0;
+        box-shadow: none !important;
+    }
+
+    [data-studio-canvas-theme] .canvas-workspace-shell:not(.is-expanded) {
+        bottom: 0;
+        max-height: 100%;
+    }
+
+    [data-studio-canvas-theme] .canvas-workspace-rail {
+        width: calc(var(--space-16) - 1px);
     }
 }

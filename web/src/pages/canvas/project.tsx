@@ -198,6 +198,7 @@ import { useCanvasTimelineAssetInsert } from "./use-canvas-timeline-asset-insert
 import { useCanvasViewportController } from "./use-canvas-viewport-controller";
 import "./canvas-agent-focus.css";
 import "./studio-canvas-material.css";
+import "./film-cards/launcher.css";
 import {
     CanvasNodeType,
     type CanvasAssistantSession,
@@ -2961,6 +2962,18 @@ function CanvasViewportPage() {
                                     shortDramaGuide={shortDramaGuide}
                                 />
                             ) : null}
+                            {!focusMode && canvasView === "canvas" && previsOnboardingScope ? (
+                                <button
+                                    type="button"
+                                    className="canvas-pet-launch"
+                                    aria-label="片场灵感卡，打开卡包"
+                                    data-canvas-no-zoom
+                                    onClick={() => setStudioAssets({ kind: "cards", scope: studioAssetsScope })}
+                                >
+                                    <span aria-hidden="true" className="canvas-pet-stack" />
+                                    <span><strong>片场灵感卡</strong><small>开包 · 我的卡册</small></span>
+                                </button>
+                            ) : null}
                             {referenceMigration.required ? <CanvasReferenceMigrationBanner onOpen={() => referenceMigration.setOpen(true)} /> : null}
                             <CanvasReferenceMigrationPanel
                                 open={referenceMigration.open}
@@ -3119,7 +3132,7 @@ function CanvasViewportPage() {
 
                                     <CanvasCollaborationLayer key={`${canvasStorageScope}:${projectId}`} canvasId={projectId} enabled={projectLoaded} containerRef={containerRef} nodesRef={nodesRef} viewportRef={viewportRef} />
 
-                                    <CanvasActiveTaskPanel tasks={activeTasks} onCancelTask={cancelCanvasTask} topInset={focusMode ? "var(--space-3)" : "var(--canvas-topbar-offset)"} />
+                                    <CanvasActiveTaskPanel tasks={activeTasks} onCancelTask={cancelCanvasTask} topInset={focusMode ? "var(--space-3)" : "var(--studio-canvas-task-offset, var(--canvas-topbar-offset))"} />
 
                                     {focusMode ? (
                                         <CanvasFocusModeBar

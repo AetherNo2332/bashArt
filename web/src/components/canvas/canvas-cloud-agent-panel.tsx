@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { App, Button, Dropdown, Input, Popover } from "antd";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ArrowLeft, Check, ChevronDown, Clock3, Download, Ellipsis, History, LoaderCircle, MessageSquarePlus, MoveDiagonal2, PanelRight, PictureInPicture2, RotateCcw, Settings2, ShieldCheck, Trash2, Sparkles, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Clock3, Download, Ellipsis, History, LoaderCircle, MessageSquarePlus, MoveDiagonal2, PanelRight, PictureInPicture2, RotateCcw, Scan, Settings2, ShieldCheck, Trash2, Sparkles, X } from "lucide-react";
 import { saveAs } from "file-saver";
 import { buildAgentDebugExport } from "@/lib/canvas/agent-debug-export";
 import { markdownPlainText } from "@/lib/markdown-plain-text";
@@ -93,6 +93,7 @@ import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-refer
 import { appendAgentNodeReferences } from "@/lib/canvas/agent-composer-attachments";
 import { useAgentComposerAttachments } from "./use-agent-composer-attachments";
 import { AgentWelcome } from "./canvas-agent-welcome";
+import { AgentContextChip } from "./canvas-cloud-agent-composer";
 import { DEFAULT_CANVAS_APPEARANCE, agentAvatarClipForState, agentAvatarStateForRunStatus, agentCopy, isAgentAvatarBundleManifest, studioAgentName, usesBuiltInStudioAvatar, type AgentAvatarBundleManifest } from "@/lib/canvas/agent-appearance";
 import { useTranslation } from "react-i18next";
 import { agentAvatarBundleFileURL, live2DModelURL } from "@/services/api/appearance";
@@ -1329,6 +1330,7 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
                 inert={!open}
                 data-agent-open={open}
                 data-agent-theme={activeTheme}
+                data-studio-canvas-agent={onCanvas || undefined}
                 data-agent-docked={dock.shell || undefined}
                 data-agent-compact={panelLayout.compact || undefined}
                 data-popover-anchor-container
@@ -1606,6 +1608,11 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
                                     onRetryAttachment={composerAttachments.retry}
                                     blockReason={composerAttachments.blockReason}
                                     addMenu={{ selectionCount: selectedNodeIds.length, onReferenceSelection: () => setPrompt((value) => appendAgentNodeReferences(value, selectedNodeIds)) }}
+                                    contextBar={onCanvas ? (
+                                        <AgentContextChip icon={<Scan className="size-3.5" aria-hidden="true" />} tone={selectedNodeIds.length ? "default" : "off"}>
+                                            {selectedNodeIds.length ? `已选 ${selectedNodeIds.length} 个节点` : "未选中节点"}
+                                        </AgentContextChip>
+                                    ) : undefined}
                                     disabled={!onCanvas || activeHistoryState?.status === "unavailable" || !historyHydrated || !pendingHydrated}
                                     sending={busy}
                                     running={running}
@@ -1635,6 +1642,7 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
                                             theme={theme}
                                             onModelChange={setModel}
                                             onPermissionChange={changePermission}
+                                            onOpenSkills={onCanvas ? () => setSkillsOpen(true) : undefined}
                                         />
                                     }
                                 />
@@ -2130,6 +2138,7 @@ export function ComposerControls({
     onPermissionChange,
     reasoningMode,
     onReasoningModeChange,
+    onOpenSkills,
 }: {
     config: ReturnType<typeof useEffectiveConfig>;
     selectedModel: string;
@@ -2139,6 +2148,7 @@ export function ComposerControls({
     onPermissionChange: (mode: AgentPermissionMode) => void;
     reasoningMode: AgentReasoningMode;
     onReasoningModeChange: (mode: AgentReasoningMode) => void;
+    onOpenSkills?: () => void;
 }) {
     const permissionVisual = agentPermissionVisual(permissionMode);
     const PermissionIcon = permissionVisual.icon;
@@ -2149,6 +2159,7 @@ export function ComposerControls({
     const thinkingLabel = reasoningMode === "auto" ? "默认" : reasoningMode === "deep" ? "深入" : THINKING_LEVEL_LABELS[reasoningMode];
     return (
         <div className="agent-composer-selection flex min-w-0 flex-1 flex-nowrap items-center gap-0.5">
+            {onOpenSkills && <span className="agent-composer-model-label">对话模型</span>}
             <ModelPicker
                 config={config}
                 value={selectedModel}
@@ -2185,14 +2196,16 @@ export function ComposerControls({
             <Dropdown trigger={["click"]} placement="topLeft" menu={{ items: agentPermissionMenuItems(permissionMode, onPermissionChange) }}>
                 <button
                     type="button"
-                    className="grid size-8 shrink-0 place-items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/25"
+                    className="agent-composer-permission inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/25"
                     style={{ color: theme.node.muted, background: "transparent" }}
                     aria-label={`执行权限：${agentPermissionLabel(permissionMode)}，点击切换`}
                     title={`执行权限：${agentPermissionLabel(permissionMode)}，点击切换`}
                 >
                     <PermissionIcon className="size-3.5" style={{ color: permissionVisual.color }} aria-hidden="true" />
+                    {onOpenSkills && <span className="agent-composer-compact-label">{permissionMode === "request_approval" ? "审批" : agentPermissionLabel(permissionMode)}</span>}
                 </button>
             </Dropdown>
+            {onOpenSkills && <button type="button" className="agent-composer-skill-trigger" aria-label="打开 Skills 技能库" onClick={onOpenSkills}><Sparkles className="size-3.5" aria-hidden="true" /><span className="agent-composer-compact-label">技能</span></button>}
         </div>
     );
 }

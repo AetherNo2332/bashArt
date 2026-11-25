@@ -24,7 +24,7 @@ export function clampAgentDockWidth(width: number, viewportWidth: number) {
 }
 
 export function restoreAgentPanelDock(raw: string | null): AgentPanelDockPreference {
-    const fallback = { docked: false, width: AGENT_DOCK_DEFAULT_WIDTH };
+    const fallback = { docked: true, width: AGENT_DOCK_DEFAULT_WIDTH };
     if (!raw) return fallback;
     try {
         const parsed: unknown = JSON.parse(raw);
@@ -33,7 +33,7 @@ export function restoreAgentPanelDock(raw: string | null): AgentPanelDockPrefere
             if (typeof docked === "boolean" && typeof width === "number" && Number.isFinite(width)) return { docked, width };
         }
     } catch {
-        // UI 偏好损坏不影响对话，回到默认浮动窗口。
+        // UI 偏好损坏时恢复 Studio 默认布局。
     }
     return fallback;
 }
@@ -42,7 +42,7 @@ export function restoreAgentPanelDock(raw: string | null): AgentPanelDockPrefere
 export const LEGACY_AGENT_PANEL_WIDTH_KEY = "canvas-agent-panel-width";
 
 /**
- * 读取停靠偏好：已有新偏好时原样使用；没有时与上游一致默认浮动，
+ * 读取停靠偏好：已有新偏好时原样使用；没有时采用 Studio 默认停靠，
  * 并把旧版保存的宽度作为初始停靠宽度。宽度在使用时再按视口夹取。
  */
 export function migrateAgentPanelDock(raw: string | null, legacyWidth: string | null): { preference: AgentPanelDockPreference; migrated: boolean } {
@@ -52,5 +52,5 @@ export function migrateAgentPanelDock(raw: string | null, legacyWidth: string | 
         return { preference: restored, migrated: false };
     }
     const width = legacyWidth === null ? Number.NaN : Number(legacyWidth);
-    return { preference: { docked: false, width: Number.isFinite(width) && width > 0 ? width : AGENT_DOCK_DEFAULT_WIDTH }, migrated: true };
+    return { preference: { docked: true, width: Number.isFinite(width) && width > 0 ? width : AGENT_DOCK_DEFAULT_WIDTH }, migrated: true };
 }
