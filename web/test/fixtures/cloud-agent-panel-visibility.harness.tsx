@@ -693,6 +693,32 @@ test("new conversation still replaces the keyed conversation subtree", async () 
     }
 });
 
+test("Studio welcome uses the canvas count and drafts a review without starting a run", async () => {
+    const mounted = await mount();
+    try {
+        await act(async () => {
+            mounted.aside().querySelector<HTMLButtonElement>('[aria-label="新建对话"]')!.click();
+            await settle();
+        });
+        const review = mounted.aside().querySelector<HTMLButtonElement>('[data-agent-welcome-action="review"]')!;
+        expect(review.disabled).toBe(false);
+        expect(review.textContent).toContain("1 个节点");
+        await act(async () => review.click());
+        const input = mounted.aside().querySelector<HTMLTextAreaElement>('[aria-label="Agent 输入"]')!;
+        expect(input.value ?? input.textContent).toContain("请先阅读当前画布");
+        expect(mounted.aside().querySelector(".agent-welcome")).not.toBeNull();
+        await act(async () => useGlobalAgentStore.setState((state) => ({ canvas: { ...state.canvas!, nodeCount: 0 } })));
+        expect(review.disabled).toBe(true);
+        await act(async () => {
+            mounted.aside().querySelector<HTMLButtonElement>('[data-agent-welcome-action="skill"]')!.click();
+            await settle();
+        });
+        expect(document.body.querySelector(".canvas-agent-skill-library-modal")).not.toBeNull();
+    } finally {
+        await mounted.close();
+    }
+});
+
 test("floating reduced-motion panel retains content and uses the window layout instead of the dock", async () => {
     const mounted = await mount({ docked: false, reduced: true });
     try {

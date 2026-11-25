@@ -108,3 +108,11 @@ export const DEFAULT_CANVAS_APPEARANCE: CanvasAppearance = {
 export function agentCopy(template: string, name: string) {
     return template.replaceAll("{agentName}", () => name);
 }
+
+export function studioAgentName(appearance: CanvasAppearance) {
+    return appearance.agentName === DEFAULT_CANVAS_APPEARANCE.agentName ? "Studio" : appearance.agentName;
+}
+
+export function usesBuiltInStudioAvatar(appearance: CanvasAppearance) {
+    return appearance.avatarType === "bundle" && !appearance.avatarBundleResourceId;
+}

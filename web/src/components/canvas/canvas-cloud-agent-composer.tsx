@@ -46,6 +46,8 @@ import { buildSkillMentionReferences } from "@/services/skill-runtime";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
 import { agentAttachmentReferences, type CloudAgentChatAttachment } from "./canvas-cloud-agent-attachments";
+import { useAgentSendPreference } from "./use-agent-send-preference";
+import { useTranslation } from "react-i18next";
 
 export const MIN_AGENT_PROMPT_HEIGHT = 60;
 
@@ -298,6 +300,8 @@ export function AgentChatComposer({
     /** 是否在「@」候选里包含素材库资源 */
     includeAssetLibrary?: boolean;
 }) {
+    const { t } = useTranslation();
+    const [sendKey, setSendKey] = useAgentSendPreference();
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [slash, setSlash] = useState<{ start: number; query: string } | null>(null);
     const [slashIndex, setSlashIndex] = useState(0);
@@ -345,7 +349,9 @@ export function AgentChatComposer({
                   : `排队：本轮结束后依次发送 · Enter；${modifierEnter} 直接插话`
               : submitMode === "interject"
                 ? `插队：Agent 下一次开口时看到；${modifierEnter} 加入队列`
-                : "发送：Enter 或 ⌘/Ctrl+Enter 发送，Shift+Enter 换行");
+                : sendKey === "modifier"
+                  ? t("canvasA.welcome.sendWithModifier", { shortcut: modifierEnter })
+                  : t("canvasA.welcome.sendWithEnter"));
     const activeSlashIndex = Math.min(Math.max(slashIndex, 0), Math.max(slashCandidates.length - 1, 0));
 
     const handlePromptContentSizeChange = useCallback((naturalHeight: number) => {
@@ -614,12 +620,10 @@ export function AgentChatComposer({
                                 value={prompt}
                                 references={composerReferences}
                                 includeAssetLibrary={includeAssetLibrary}
-                                sendOnEnter={canSubmit ? "both" : false}
+                                sendOnEnter={submitMode === "send" && sendKey === "modifier" ? false : "both"}
                                 disabled={disabled}
                                 onChange={handlePromptChange}
-                                onSubmit={(event) => {
-                                    if (canSubmit) onSubmit({ alternate: Boolean(event?.modifier) });
-                                }}
+                                onSubmit={canSubmit ? (event) => onSubmit({ alternate: submitMode !== "send" && Boolean(event?.modifier) }) : undefined}
                                 onKeyDown={(event) => {
                                     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || !onEscape) return;
                                     event.preventDefault();
@@ -657,6 +661,7 @@ export function AgentChatComposer({
                             </div>
                         ) : null}
                     </div>
+                    {left ? <div className="agent-composer-model-controls flex min-w-0 items-center">{left}</div> : null}
                     <div className="agent-composer-toolbar mt-2">
                         <div className="agent-composer-controls flex min-w-0 items-center gap-1">
                             {onAddFiles ? (
@@ -680,7 +685,15 @@ export function AgentChatComposer({
                                     </Dropdown>
                                 </>
                             ) : null}
-                            {left}
+                            {submitMode === "send" ? (
+                                <div className="agent-composer-shortcuts">
+                                    <select aria-label={t("canvasA.welcome.sendShortcut")} value={sendKey} onChange={(event) => setSendKey(event.target.value === "modifier" ? "modifier" : "enter")}>
+                                        <option value="enter">{t("canvasA.welcome.sendWithEnter")}</option>
+                                        <option value="modifier">{t("canvasA.welcome.sendWithModifier", { shortcut: modifierEnter })}</option>
+                                    </select>
+                                    <span>{t(sendKey === "modifier" ? "canvasA.welcome.newlineWithEnter" : "canvasA.welcome.newlineWithShiftEnter")}</span>
+                                </div>
+                            ) : null}
                         </div>
                         <div className="agent-composer-submit flex items-center gap-2">
                             {showCount ? (

@@ -29,6 +29,7 @@ const { AgentChatMessage, AgentMessageList, AgentChatComposer, agentChatRenderPr
 const { sendAgentReplyOption } = await import("@/components/canvas/canvas-agent-reply-options");
 const { requestAgentPrefill, takeAgentPrefill, settleAgentPrefill, useGlobalAgentStore } = await import("@/stores/use-global-agent-store");
 const { canvasThemes } = await import("@/lib/canvas-theme");
+const { useUserStore } = await import("@/stores/use-user-store");
 type Message = import("@/components/canvas/canvas-cloud-agent-chat-ui").CloudAgentChatMessage;
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
@@ -98,6 +99,58 @@ test("upstream composer keeps server queue and attachment controls on the real c
     expect(send.disabled).toBe(true);
     await act(async () => root.unmount());
     host.remove();
+});
+
+test("new-turn shortcut is account scoped and leaves IME and active-run shortcuts intact", async () => {
+    const { host, root } = mount();
+    const previousUser = useUserStore.getState().user;
+    const sent: boolean[] = [];
+    const render = (running = false) => root.render(<AgentChatComposer prompt="草稿" running={running} sendMode="queue" placeholder="输入" theme={canvasThemes.dark} onPromptChange={() => {}} onSubmit={(alternate) => sent.push(Boolean(alternate))} />);
+    const select = () => host.querySelector<HTMLSelectElement>(".agent-composer-shortcuts select")!;
+    const enter = async (keys: { ctrlKey?: boolean; shiftKey?: boolean; isComposing?: boolean } = {}) => {
+        const input = host.querySelector('[aria-label="Agent 输入"]')!;
+        await act(async () => input.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...keys }) as unknown as Event));
+    };
+    const setUser = (id: string) => useUserStore.setState({ user: { id, username: id, displayName: id, role: "user", status: "active" } });
+    try {
+        await act(async () => {
+            setUser("shortcut-test-a");
+            render();
+        });
+        expect(select().value).toBe("enter");
+        await enter({ ctrlKey: true });
+        expect(sent).toEqual([false]);
+        await enter();
+        await act(async () => {
+            select().value = "modifier";
+            select().dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        expect(dom.localStorage.getItem("canvas.agent.send-key:user:shortcut-test-a")).toBe("modifier");
+        await enter();
+        await enter({ shiftKey: true, ctrlKey: true });
+        await enter({ isComposing: true, ctrlKey: true });
+        expect(sent).toEqual([false, false]);
+        await enter({ ctrlKey: true });
+        await act(async () => render(true));
+        expect(select()).toBeNull();
+        await enter();
+        await enter({ ctrlKey: true });
+        expect(sent).toEqual([false, false, false, false, true]);
+        await act(async () => {
+            setUser("shortcut-test-b");
+            render();
+        });
+        expect(select().value).toBe("enter");
+        await act(async () => setUser("shortcut-test-a"));
+        expect(select().value).toBe("modifier");
+    } finally {
+        await act(async () => {
+            root.unmount();
+            useUserStore.setState({ user: previousUser });
+        });
+        dom.localStorage.removeItem("canvas.agent.send-key:user:shortcut-test-a");
+        host.remove();
+    }
 });
 
 test("clicking a node chip focuses that node through the store callback", async () => {

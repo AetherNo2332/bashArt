@@ -1,37 +1,54 @@
-import { ArrowUpRight, Clapperboard, Film, NotebookPen } from "lucide-react";
-import { BrandLogo } from "@/components/brand/brand-logo";
-import { agentCopy, type CanvasAppearance } from "@/lib/canvas/agent-appearance";
+import { Clapperboard, FileText, Layers3, Orbit, WandSparkles } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { DEFAULT_CANVAS_APPEARANCE, agentCopy, studioAgentName, type CanvasAppearance } from "@/lib/canvas/agent-appearance";
 
 type AgentWelcomeProps = {
     appearance: CanvasAppearance;
+    nodeCount: number | null;
+    onChooseSkill?: () => void;
     onDraftPrompt: (prompt: string) => void;
     disabled?: boolean;
 };
 
-const startingPoints = [
-    { icon: NotebookPen, title: "构思故事", subtitle: "主题、人物与冲突", prompt: "我想创作一段短片。请先询问我的想法，再一起梳理故事的主题、人物和核心冲突。" },
-    { icon: Clapperboard, title: "规划一组镜头", subtitle: "景别、动作与节奏", prompt: "请先问我这场戏的内容，再给出一组分镜草案，包含景别、动作和节奏。只出文字建议，不修改画布或提交生成任务。" },
-    { icon: Film, title: "探索视觉风格", subtitle: "色彩、光线与影调", prompt: "请先问我想呈现的情绪，再给出两种视觉风格方向，并比较它们的色彩、光线和影调。暂不生成素材。" },
-];
+const draftCards = [
+    { id: "story", icon: Clapperboard },
+    { id: "review", icon: Layers3 },
+    { id: "polish", icon: WandSparkles },
+    { id: "storyboard", icon: FileText },
+] as const;
 
-export function AgentWelcome({ appearance, onDraftPrompt, disabled = false }: AgentWelcomeProps) {
+export function AgentWelcome({ appearance, nodeCount, onChooseSkill, onDraftPrompt, disabled = false }: AgentWelcomeProps) {
+    const { t } = useTranslation();
+    const name = studioAgentName(appearance);
+    const title = appearance.welcomeTitle === DEFAULT_CANVAS_APPEARANCE.welcomeTitle ? t("canvasA.welcome.studioTitle", { name }) : agentCopy(appearance.welcomeTitle, name);
+    const description = appearance.welcomeDescription === DEFAULT_CANVAS_APPEARANCE.welcomeDescription ? t("canvasA.welcome.studioDescription", { name }) : agentCopy(appearance.welcomeDescription, name);
+    const reviewHint = nodeCount === null ? t("canvasA.welcome.reviewNoCanvas") : nodeCount > 0 ? t("canvasA.welcome.reviewNodes", { count: nodeCount }) : t("canvasA.welcome.reviewEmpty");
+
     return (
-        <section className="agent-welcome" aria-label="开始 Agent 创作">
+        <section className="agent-welcome" aria-label={t("canvasA.welcome.label")}>
             <div className="agent-welcome-intro">
-                {/* 品牌 logo 由后台外观配置（logoUrl / darkLogoUrl）下发；未配置时回退内置品牌标。 */}
-                <BrandLogo className="agent-welcome-logo" fallback={<img src="/logo.svg" alt="" aria-hidden="true" className="agent-welcome-logo" draggable={false} />} />
-                <h2>{agentCopy(appearance.welcomeTitle, appearance.agentName)}</h2>
-                <p>{agentCopy(appearance.welcomeDescription, appearance.agentName)}</p>
+                <span className="agent-welcome-orb" aria-hidden="true" />
+                <span className="agent-welcome-kicker">{t("canvasA.welcome.kicker")}</span>
+                <h2>{title}</h2>
+                <p>{description}</p>
             </div>
             <div className="agent-welcome-actions">
-                {startingPoints.map(({ icon: Icon, title, subtitle, prompt }) => (
-                    <button key={title} type="button" disabled={disabled} onClick={() => onDraftPrompt(prompt)}>
+                {onChooseSkill ? (
+                    <button type="button" data-agent-welcome-action="skill" onClick={onChooseSkill}>
+                        <Orbit aria-hidden="true" />
+                        <span>
+                            <strong>{t("canvasA.welcome.chooseSkillTitle")}</strong>
+                            <small>{t("canvasA.welcome.chooseSkillHint")}</small>
+                        </span>
+                    </button>
+                ) : null}
+                {draftCards.map(({ id, icon: Icon }) => (
+                    <button type="button" key={id} data-agent-welcome-action={id} disabled={disabled || (id === "review" && !nodeCount)} onClick={() => onDraftPrompt(t(`canvasA.welcome.${id}Draft`))}>
                         <Icon aria-hidden="true" />
                         <span>
-                            <strong>{title}</strong>
-                            <small>{subtitle}</small>
+                            <strong>{t(`canvasA.welcome.${id}Title`)}</strong>
+                            <small>{id === "review" ? reviewHint : t(`canvasA.welcome.${id}Hint`)}</small>
                         </span>
-                        <ArrowUpRight className="agent-welcome-arrow" aria-hidden="true" />
                     </button>
                 ))}
             </div>

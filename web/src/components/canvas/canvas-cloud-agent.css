@@ -28,6 +28,25 @@
     pointer-events: none;
 }
 
+.canvas-agent-panel[data-agent-theme="dark"] {
+    color-scheme: dark;
+    --agent-welcome-accent: #dfc294;
+}
+
+.canvas-agent-panel[data-agent-theme="light"] {
+    color-scheme: light;
+}
+
+:root.dark .canvas-agent-panel[data-agent-theme="dark"] {
+    --agent-material-solid: var(--surface, var(--agent-surface-base));
+    --agent-surface-soft: color-mix(in srgb, var(--foreground) 2%, var(--agent-material-solid));
+    --agent-surface-hover: color-mix(in srgb, var(--foreground) 8%, var(--agent-material-solid));
+    --agent-surface-raised: color-mix(in srgb, var(--foreground) 3%, var(--agent-material-solid));
+    --agent-caption: var(--muted-foreground);
+    --agent-focus-ring: var(--ring);
+    --agent-welcome-accent: var(--primary);
+}
+
 /* 停靠在画布右侧：与画布并排，不压在画布上，只留一条 1px 栏间分隔线。 */
 .canvas-agent-panel.is-docked {
     border-width: 0 0 0 1px;
@@ -168,16 +187,39 @@
 .agent-panel-chat-header {
     min-height: 64px;
     padding-block: var(--space-3);
+    border-bottom: 1px solid var(--agent-surface-hover);
 }
 
 .agent-panel-title {
-    font-size: var(--fs-heading);
-    font-weight: 600;
-    letter-spacing: -0.02em;
+    color: var(--agent-caption);
+    font-size: var(--fs-label);
 }
 
 .agent-panel-status {
     font-size: var(--fs-label);
+}
+
+.agent-panel-status-label {
+    max-width: 7ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.agent-panel-session {
+    display: inline-flex;
+    max-width: 100%;
+    align-items: center;
+    gap: 4px;
+    padding-block: 2px;
+    color: var(--agent-ink);
+    font-size: var(--fs-body);
+    font-weight: 600;
+}
+
+.agent-panel-session:focus-visible {
+    outline: 2px solid var(--agent-focus-ring);
+    outline-offset: 2px;
 }
 
 .agent-context-ring {
@@ -499,32 +541,38 @@
 
 .agent-welcome {
     display: flex;
-    min-height: 100%;
     flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    padding-block: var(--space-6);
+    align-items: stretch;
+    padding-block: var(--space-5);
 }
 
 .agent-welcome-intro {
     max-width: 100%;
     overflow-wrap: anywhere;
-    text-align: center;
+    text-align: left;
 }
 
-.agent-welcome-logo {
+.agent-welcome-orb {
     display: block;
-    width: 52px;
-    height: 52px;
-    margin: 0 auto var(--space-5);
-    object-fit: contain;
+    width: 32px;
+    height: 32px;
+    margin-bottom: var(--space-4);
+    border-radius: 50%;
+    background: radial-gradient(circle at 30% 18%, #fff9e7, transparent 59%), radial-gradient(circle at 76% 80%, #65a8ae, transparent 72%), #c6a57a;
+}
+
+.agent-welcome-kicker {
+    display: block;
+    margin-bottom: var(--space-2);
+    color: var(--agent-caption);
+    font-size: var(--fs-label);
 }
 
 .agent-welcome-intro h2 {
     margin: 0;
     color: var(--agent-ink);
     font-size: var(--fs-title);
-    font-weight: 500;
+    font-weight: 600;
     letter-spacing: -0.03em;
     line-height: 1.5;
     text-wrap: balance;
@@ -540,20 +588,21 @@
 .agent-welcome-actions {
     display: grid;
     width: 100%;
-    max-width: 360px;
-    gap: var(--space-1);
-    margin-top: var(--space-8);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin-top: var(--space-5);
 }
 
 .agent-welcome-actions button {
     display: flex;
     min-width: 0;
-    align-items: center;
-    gap: var(--space-4);
-    padding: var(--space-3) var(--space-4);
-    border: 0;
-    border-radius: var(--space-4);
-    background: transparent;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--agent-surface-hover);
+    border-radius: var(--r-xl);
+    background: var(--agent-surface-soft);
     color: var(--agent-caption);
     text-align: left;
     cursor: pointer;
@@ -563,7 +612,7 @@
 }
 
 .agent-welcome-actions button:hover:not(:disabled) {
-    background: var(--agent-surface-soft);
+    background: var(--agent-surface-hover);
     color: var(--agent-ink);
 }
 
@@ -582,6 +631,7 @@
     height: var(--space-5);
     flex: 0 0 auto;
     stroke-width: 1.5;
+    color: var(--agent-welcome-accent, var(--agent-accent));
 }
 
 .agent-welcome-actions button > span {
@@ -599,6 +649,7 @@
 .agent-welcome-actions strong {
     color: var(--agent-ink);
     font-size: var(--fs-body);
+    font-weight: 600;
 }
 
 .agent-welcome-actions small {
@@ -606,16 +657,10 @@
     font-size: var(--fs-label);
 }
 
-.agent-welcome-actions .agent-welcome-arrow {
-    width: var(--space-4);
-    height: var(--space-4);
-    opacity: 0.6;
-}
-
-.agent-welcome-footnote {
-    margin: var(--space-6) 0 0;
-    color: var(--agent-caption);
-    font-size: var(--fs-label);
+@container (max-width: 300px) {
+    .agent-welcome-actions {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 /* 插话状态标签：等待送达 / 已送达 / 未送达 / 已撤回。 */
@@ -736,6 +781,15 @@
 
     .agent-welcome-actions button {
         padding-inline: var(--space-2);
+    }
+}
+
+@container (max-width: 340px) {
+    .agent-panel-chat-header {
+        flex-wrap: wrap;
+    }
+    .agent-header-actions {
+        flex-wrap: wrap;
     }
 }
 
@@ -3007,6 +3061,7 @@
 }
 .agent-composer-surface {
     padding: var(--space-3) var(--space-3) var(--space-2);
+    border: 1px solid var(--agent-surface-hover);
     border-radius: var(--agent-radius-surface, var(--radius-xl));
     background: var(--agent-surface-raised, var(--background));
 }
@@ -3077,6 +3132,30 @@
     min-width: 0;
     align-items: center;
     gap: 8px;
+}
+.agent-composer-model-controls {
+    margin-block-start: var(--space-2);
+}
+.agent-composer-shortcuts {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: 2px;
+    color: var(--agent-caption);
+    font-size: var(--fs-label);
+}
+.agent-composer-shortcuts select {
+    max-width: 100%;
+    border-radius: 4px;
+    background: var(--agent-material-solid);
+    color: var(--agent-ink);
+}
+.agent-composer-shortcuts > span {
+    line-height: 1.25;
+}
+.agent-composer-shortcuts select:focus-visible {
+    outline: 2px solid var(--agent-focus-ring);
 }
 .agent-composer-controls {
     min-width: 0;

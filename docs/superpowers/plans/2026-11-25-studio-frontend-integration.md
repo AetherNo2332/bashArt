@@ -13,7 +13,7 @@
 | 批次 | 可交付成果 | 依赖 |
 | --- | --- | --- |
 | 1 | 内容审核台、供应商账单面板、邀请码管理与注册 | 已有后端。邀请策略需随注册设置公开给表单 |
-| 2 | 手机导航、项目转场、作品查看器、画布任务恢复、Agent 发送偏好、比例选择及品牌细节 | 当前工作区、主题和任务状态 |
+| 2 | 手机导航、项目转场、作品查看器、画布任务恢复、右侧 Studio Agent 面板、发送偏好与视频比例图示 | 当前工作区、主题和任务状态，Studio 源码包的 Agent 组件与样式 |
 | 3 | 片场灵感卡桌、运镜预览、火山人物入口 | ZIP 中的资源及许可清单、当前画布插入和资源引用入口 |
 | 4 | 图片 AI 超分、抖音同款拆条 | 各自的服务、运行环境与任务边界，可独立交付 |
 | 5 | 直充与特邀计费、短信启用向导、供应商余额、二春渠道差异 | 当前支付／模型合同及可用的沙箱、渠道或引擎 |
@@ -57,8 +57,13 @@
 - [ ] **作品查看器和创作台。** 在 `web/src/pages/tasks/index.tsx` 接 `TaskWorkViewer`。保留当前任务诊断、重试、查上游、下载和回画布入口。积分展示取当前接口的实际、冻结、退款或待核对字段。创作台复用已有最近作品、灵感和历史抽屉，仅接入 Studio 的浏览布局与页内登录。验收从作品打开、下载、转到画布，以及失败任务回详情重试。
 - [ ] **画布工程下载。** 在现有分享弹窗内复用 Studio 的 ZIP 下载交互，导出继续走目标画布打包服务，分享与撤销依据当前分享策略展示。验收在分享可用和关闭两种配置下下载并重新导入画布，核对节点、素材和引用关系。
 - [ ] **视频比例和任务恢复。** 在 `web/src/components/video-settings-panel.tsx` 与 `web/src/pages/create/creation-workspace.tsx` 接图示选择，比例、默认值和校正使用目标 `model-capabilities`。在 `web/src/components/canvas/canvas-node-status-content.tsx` 和画布已有恢复逻辑接「同步中／待确认／重新查询」。覆盖切模型后的旧比例、刷新中的异步任务、查询超时、旧回执在新版本之后抵达。
-- [ ] **Agent 发送偏好与品牌细节。** 在 `web/src/components/canvas/canvas-cloud-agent-composer.tsx` 接 Enter／Ctrl／⌘ 选择，作用于开始新轮时的发送习惯，运行中仍使用当前排队、插话和停止规则。Studio 头像挂在当前外观扩展点。验证输入法组合输入、运行中插话、子代理、续轮上下文读数及分镜确认后写回。
+- [x] **画布右侧 Studio Agent 面板。** 以用户提供的 `Studio-source-4b9b4930.zip` 和截图为准。从源码包 `Studio/web/src` 下的 `components/canvas/canvas-agent-welcome.tsx`、`canvas-cloud-agent-panel-parts.tsx`、`canvas-cloud-agent-chat-ui.tsx`、`canvas-cloud-agent.css`、`pages/canvas/studio-canvas-material.css` 和 `lib/canvas/agent-appearance.ts` 提取面板结构、主题样式和品牌配置，适配当前分支的 `web/src/components/canvas/canvas-cloud-agent-panel.tsx`、`canvas-agent-welcome.tsx`、`canvas-cloud-agent-composer.tsx` 和 `canvas-cloud-agent.css`。范围包括面板顶部会话栏、Studio 头像和品牌文案、黑金双列欢迎卡片、底部输入区与工具布局。头像与文案接入现有后台外观配置，新增界面文案走现有翻译体系。
+- [x] **欢迎卡片接线。** 「选择技能」打开现有技能入口。「从灵感构想故事」「一起梳理当前画布」「打磨提示词」「拆解剧本分镜」复用输入草稿入口，由用户确认后发送。梳理卡展示实际节点数，空画布时禁用。
+- [x] **Agent 发送偏好。** 从 Studio 同名组件迁移快捷键选择，在 `web/src/components/canvas/canvas-cloud-agent-composer.tsx` 接 `Enter` 或 `Ctrl/⌘ + Enter`，作用于开始新轮时的发送。运行中的排队、插话和停止沿用当前规则。
+- [ ] **Agent 面板浏览器验收。** 桌面按截图核对会话栏、卡片与输入区，窄面板验证卡片可读、内容可滚动、输入和发送可达，键盘可操作全部入口。覆盖空会话、历史会话和运行中的面板状态。联调输入法组合输入、换行、运行中插话、子代理、开启新一轮时上下文读数连续性及分镜确认后写回。
 - [ ] **界面细节。** 以当前设计系统承接 Studio 的导航、工具搜索、模型来源展示及作品卡交互。核对后台和普通用户的模型来源信息。真实设备验收记录挂到 `web/src/pages/settings/diagnostics-panel.tsx`，区分用户手工记录与浏览器能力检测。每项可单独提交。
+
+Agent 面板的本地构建和 45 项专项测试已通过。组件测试覆盖欢迎卡填入草稿、技能入口、账号隔离的发送偏好、输入法组合事件、运行中键盘语义和上下文读数回归。真实浏览器布局及 Worker 联调待验。源码包输入区的连接器入口依赖目标分支尚未接入的连接器功能。
 
 ## 批次 3　创作资产与灵感
 

@@ -7,7 +7,8 @@ import type { AgentMessageQueue } from "@/services/api/agent";
 import { AgentHeader } from "@/components/canvas/canvas-cloud-agent-panel";
 import { agentPermissionVisual } from "@/components/canvas/canvas-cloud-agent-settings";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { DEFAULT_CANVAS_APPEARANCE, agentCopy } from "@/lib/canvas/agent-appearance";
+import { DEFAULT_CANVAS_APPEARANCE, agentCopy, usesBuiltInStudioAvatar } from "@/lib/canvas/agent-appearance";
+import { i18n } from "@/i18n";
 
 const noop = () => {};
 
@@ -47,25 +48,39 @@ test("Skills uses only an icon and active color while retaining its accessible c
     expect(html).not.toContain('aria-label="导出 Agent 调试记录"');
 });
 
-test("welcome uses the independent assistant name without making canvas inventory the starting point", () => {
-    const html = renderToStaticMarkup(<AgentWelcome appearance={{ ...DEFAULT_CANVAS_APPEARANCE, agentName: "我的<工作室>" }} onDraftPrompt={noop} />);
-    expect(html).toContain("在这里，和我的&lt;工作室&gt;让灵感，慢慢成形");
-    expect(html).not.toContain("2 个节点");
-    expect(html).not.toContain("一起梳理当前画布");
-    expect(html.match(/type="button"/g)).toHaveLength(3);
-    expect(html).not.toContain('disabled=""');
+test("Studio welcome uses the configured name and the current canvas inventory", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const html = renderToStaticMarkup(<AgentWelcome appearance={{ ...DEFAULT_CANVAS_APPEARANCE, agentName: "我的<工作室>" }} nodeCount={2} onChooseSkill={noop} onDraftPrompt={noop} />);
+    expect(html).toContain("和 我的&lt;工作室&gt;，让灵感成为作品");
+    expect(html).toContain("2 个节点");
+    expect(html).toContain("一起梳理当前画布");
+    expect(html.match(/type="button"/g)).toHaveLength(5);
 });
 
-test("all creative starting points are available in an empty canvas", () => {
-    const html = renderToStaticMarkup(<AgentWelcome appearance={DEFAULT_CANVAS_APPEARANCE} onDraftPrompt={noop} />);
-    expect(html).not.toContain('disabled=""');
-    expect(html).toContain("规划一组镜头");
-    expect(html).toContain("规划一组镜头");
-    expect(html).not.toContain("生成前由你确认");
+test("only canvas review is disabled on an empty canvas and custom copy takes precedence", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const html = renderToStaticMarkup(<AgentWelcome appearance={{ ...DEFAULT_CANVAS_APPEARANCE, welcomeTitle: "自定义 {agentName}" }} nodeCount={0} onChooseSkill={noop} onDraftPrompt={noop} />);
+    expect(html).toContain("自定义 Studio");
+    expect(html.match(/disabled=""/g)).toHaveLength(1);
+    expect(html).toContain("拆解剧本分镜");
+    expect(html).toContain("打磨提示词");
+});
+
+test("the keyboard preference appears for new turns and yields to queue controls during a run", () => {
+    const render = (running: boolean) => renderToStaticMarkup(<AgentChatComposer prompt="草稿" running={running} sendMode="queue" placeholder="聊聊想法" theme={canvasThemes.dark} onPromptChange={noop} onSubmit={noop} />);
+    expect(render(false)).toContain('aria-label="发送快捷键"');
+    expect(render(true)).not.toContain('aria-label="发送快捷键"');
 });
 
 test("assistant template replacement treats names literally", () => {
     expect(agentCopy("{agentName} / {agentName}", "$&小鱼")).toBe("$&小鱼 / $&小鱼");
+});
+
+test("the built-in Studio avatar applies only when the bundle has no uploaded resource", () => {
+    expect(usesBuiltInStudioAvatar(DEFAULT_CANVAS_APPEARANCE)).toBe(true);
+    expect(usesBuiltInStudioAvatar({ ...DEFAULT_CANVAS_APPEARANCE, avatarBundleResourceId: "custom-bundle" })).toBe(false);
+    expect(usesBuiltInStudioAvatar({ ...DEFAULT_CANVAS_APPEARANCE, avatarType: "live2d" })).toBe(false);
+    expect(usesBuiltInStudioAvatar({ ...DEFAULT_CANVAS_APPEARANCE, avatarType: "orb" })).toBe(false);
 });
 
 test("permission modes have distinct icons, not just distinct colors", () => {
