@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { agentOperationCategory, agentOperationFailed, agentOperationLabel, agentOperationSegmentLabel, buildAgentFeedSegments, isAgentCarrierRecord, isAgentOperationRecord } from "@/lib/canvas/agent-operation-feed";
+import { agentOperationCategory, agentOperationFailed, agentOperationLabel, agentOperationSegmentLabel, buildAgentFeedSegments, isAgentCarrierRecord, isAgentOperationRecord } from "@/lib/agent/agent-operation-feed";
 
 type Row = { id: string; role: string; title?: string; text: string; reasoning?: boolean; detail?: unknown; planItems?: { id: string }[]; question?: unknown };
 

@@ -1,0 +1,90 @@
+# P3 接线前核对
+schemaVersion: agent-profile/v1
+id: platform.default
+version: 2
+businessType: platform
+isDefault: true
+authorizer: platform_self
+
+tools:
+  readOnly: true
+  businessTools: []
+  systemTools:
+    planUpdate: true
+    finishRun: true
+    askUser: true
+    skillRead: false
+  features:
+    visionFromModel: false
+    webSearch: false
+    shortplayFromCanvas: false
+    storyboard:
+      supported: false
+      defaultEnabled: false
+      toggleScope: ""
+    subagents:
+      supported: false
+      allowWrite: false
+
+prompts:
+  compilerVersion: profile-compiler/v1
+  systemFragments:
+    - id: core
+      label: 通用运行策略
+      path: core-runtime.md
+    - id: platform_boundary
+      label: 普通平台对话边界
+      path: platform-general.md
+  dynamicContext:
+    builders: []
+    includeSharedPreferences: true
+    includeExecutionSnapshot: true
+
+permissions:
+  modes:
+    - read_only
+  defaultMode: read_only
+  memoryPolicy: "off"
+  interactionPolicy: ask_user
+
+budgets:
+  credits:
+    defaultMax: 20
+    min: 1
+    max: 100
+  steps:
+    defaultMax: 12
+    max: 24
+  generation:
+    maxTasksDefault: 0
+    maxTasksCeiling: 0
+    maxVideoSecondsDefault: 0
+    maxVideoSecondsCeiling: 0
+
+skills:
+  allowUserSkills: false
+  defaultScopes: []
+  pinnedSkillIds: []
+
+modelRequirements:
+  text: true
+  toolCalling: true
+  vision: false
+  streamOutput: true
+  minContextWindowTokens: 0
+
+panelCapabilities:
+  title: 平台对话
+  placeholder: 说明你想完成的工作…
+  welcome: 这里提供当前账号已授权的平台对话能力。
+  docking: floating
+  controls:
+    model: true
+    reasoning: true
+    skills: true
+    contextUsage: true
+    sendMode: true
+    permissionMode: false
+    budget: false
+  slots: []
+  contextScopes: []

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AgentChatMessage, AgentReasoningFeed, rewriteAgentNodeLinks, type CloudAgentChatMessage } from "@/components/canvas/canvas-cloud-agent-chat-ui";
 import { AgentCreateGlyph, AgentDocumentGlyph, AgentEditGlyph, AgentInventoryGlyph, AgentOtherGlyph, AgentRetryGlyph, AgentVisionGlyph, agentActivityGlyph } from "@/components/canvas/agent-activity-icons";
 import { agentReplyOptionsTarget } from "@/components/canvas/canvas-agent-reply-options";
-import { extractAgentReplyOptions } from "@/lib/canvas/agent-reply-options";
+import { extractAgentReplyOptions } from "@/lib/agent/agent-reply-options";
 import { agentErrorContent } from "@/lib/canvas/agent-error-presentation";
 import { canvasThemes } from "@/lib/canvas-theme";
 

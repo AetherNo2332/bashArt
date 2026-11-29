@@ -11,16 +11,16 @@ test("home thinking is directly draggable without opening a menu", () => {
 });
 
 test("Agent chat composer exposes the same thinking control as settings", () => {
-    const parts = readFileSync(new URL("../src/components/canvas/canvas-cloud-agent-panel.tsx", import.meta.url), "utf8");
-    const composer = parts.slice(parts.indexOf("export function ComposerControls("), parts.indexOf("export function ApprovalCard("));
+    const parts = readFileSync(new URL("../src/components/agent/agent-panel-controls.tsx", import.meta.url), "utf8");
+    const composer = parts.slice(parts.indexOf("export function AgentComposerControls("), parts.indexOf("export function AgentContextRing("));
     expect(composer).toContain("<ThinkingLevelSlider");
     expect(composer).toContain("onChange={onReasoningModeChange}");
     expect(composer).toContain('className="agent-thinking-popover"');
     expect(composer).toContain('className="agent-thinking-trigger"');
     expect(composer).toContain("aria-expanded={thinkingOpen}");
     expect(composer).not.toContain('className="agent-composer-thinking"');
-    const panel = readFileSync(new URL("../src/components/canvas/canvas-cloud-agent-panel.tsx", import.meta.url), "utf8");
-    const wiring = panel.slice(panel.indexOf("<ComposerControls"));
-    expect(wiring).toContain('reasoningMode={reasoningSupported ? reasoningMode : "off"}');
-    expect(wiring).toContain("if (reasoningSupported) setReasoningMode(value)");
+    const panel = readFileSync(new URL("../src/components/agent/agent-panel.tsx", import.meta.url), "utf8");
+    const wiring = panel.slice(panel.indexOf("<AgentComposerControls"));
+    expect(wiring).toContain("reasoningMode={state.reasoningMode as ThinkingRequest}");
+    expect(wiring).toContain("onReasoningModeChange={(value) => controller?.setReasoningMode(value)}");
 });

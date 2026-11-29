@@ -1,6 +1,6 @@
 import { ArrowUpRight, Clapperboard, Film, NotebookPen } from "lucide-react";
 import { BrandLogo } from "@/components/brand/brand-logo";
-import { agentCopy, type CanvasAppearance } from "@/lib/canvas/agent-appearance";
+import { agentCopy, type CanvasAppearance } from "@/lib/agent/agent-appearance";
 
 type AgentWelcomeProps = {
     appearance: CanvasAppearance;

@@ -6,7 +6,7 @@ import { agentToolRetry, mergeAgentToolRetry } from "@/lib/canvas/agent-tool-ret
 import { nativeSkillEventPresentation } from "@/lib/canvas/agent-tool-presentation";
 import { agentRunUndoneMessageId } from "@/lib/canvas/agent-run-undo";
 import { agentPermissionChangedText, agentPermissionModeValue } from "@/lib/canvas/agent-permission-switch";
-import { mergeAgentMediaBatchProgress } from "@/lib/canvas/cloud-agent-media-batch";
+import { mergeAgentMediaBatchProgress } from "@/lib/agent/cloud-agent-media-batch";
 import { agentAssistantFinality, agentControlMessage, type CloudAgentChatMessage, type CloudAgentPlanItem } from "@/components/canvas/canvas-cloud-agent-chat-ui";
 
 type ApprovalState = { approvalId: string; detail: Record<string, unknown>; reason: string };

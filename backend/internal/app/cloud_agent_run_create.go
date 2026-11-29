@@ -357,19 +357,23 @@ func (s *Service) buildCloudAgentRunPrompt(draft *cloudAgentRunDraft) error {
 		draft.state.Workspace = &draft.workspace
 		draft.state.Rules = append(draft.state.Rules, AgentRuleSnapshot{Source: "canvas", Revision: draft.workspace.Revision, Text: draft.workspace.AgentsMD})
 	} else if businessType == "drama" {
-		businessPolicy := "\n本轮是短剧项目的只读顾问。使用 drama_read_episode（episodeId 为本项目分集 ID）读取分集剧情与镜头。输出均为待用户采用的提议；不能宣称已修改剧本、已提交生成或已采用。现有短剧后端调度器是作业与采用的唯一权威。\n"
-		system += businessPolicy
-		draft.state.Rules = []AgentRuleSnapshot{{Source: "drama", Revision: 1, Text: businessPolicy}}
-		draft.system = system
-		cloudAgentRecordSystemSegment(&policy, "business", "短剧顾问边界", businessPolicy)
-		draft.policy, draft.state.Policy = policy, policy
+		if !agentProfilePromptsEnabled() {
+			businessPolicy := "\n本轮是短剧项目的只读顾问。使用 drama_read_episode（episodeId 为本项目分集 ID）读取分集剧情与镜头。输出均为待用户采用的提议；不能宣称已修改剧本、已提交生成或已采用。现有短剧后端调度器是作业与采用的唯一权威。\n"
+			system += businessPolicy
+			draft.state.Rules = []AgentRuleSnapshot{{Source: "drama", Revision: 1, Text: businessPolicy}}
+			draft.system = system
+			cloudAgentRecordSystemSegment(&policy, "business", "短剧顾问边界", businessPolicy)
+			draft.policy, draft.state.Policy = policy, policy
+		}
 	} else if businessType == AgentPlatformBusinessType {
-		businessPolicy := "\n本轮是普通创作平台对话。只使用已披露的运行控制工具；没有画布、短剧、文件、媒体生成或业务读写权限。不要把普通聊天描述成已修改作品或已提交任务。\n"
-		system += businessPolicy
-		draft.state.Rules = []AgentRuleSnapshot{{Source: AgentPlatformBusinessType, Revision: 1, Text: businessPolicy}}
-		draft.system = system
-		cloudAgentRecordSystemSegment(&policy, "business", "普通平台对话边界", businessPolicy)
-		draft.policy, draft.state.Policy = policy, policy
+		if !agentProfilePromptsEnabled() {
+			businessPolicy := "\n本轮是普通创作平台对话。只使用已披露的运行控制工具；没有画布、短剧、文件、媒体生成或业务读写权限。不要把普通聊天描述成已修改作品或已提交任务。\n"
+			system += businessPolicy
+			draft.state.Rules = []AgentRuleSnapshot{{Source: AgentPlatformBusinessType, Revision: 1, Text: businessPolicy}}
+			draft.system = system
+			cloudAgentRecordSystemSegment(&policy, "business", "普通平台对话边界", businessPolicy)
+			draft.policy, draft.state.Policy = policy, policy
+		}
 	}
 	canonical := cloudAgentCanonicalWithTools(system, draft.history, req.Prompt, req, draft.tools)
 	if req.DramaEpisodeID != "" {
