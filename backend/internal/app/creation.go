@@ -337,7 +337,7 @@ func (s *Service) prepareCreationTask(userID string, req CreateTaskRequest) (*mo
 	if req.LogicalModelID == "" && strings.TrimSpace(stringValue(config["channelId"])) == "" {
 		return nil, nil, "", BadAuthRequest("智能创作目前仅支持后端受管模型，请在原入口使用其他渠道")
 	}
-	if taskInputUsesWorkflowProvider(req.Input) || isTextReplayTaskRequest(req.Input) {
+	if isUnsupportedCreationRouteRequest(req) {
 		return nil, nil, "", BadAuthRequest("智能创作不支持本机、工作流或文本回放任务")
 	}
 	// System selectors are the only authority; discard frontend sentinel credentials.

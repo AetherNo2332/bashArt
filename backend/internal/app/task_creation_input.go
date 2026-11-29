@@ -74,7 +74,7 @@ func capabilityOptionsFromConfig(capability string, config map[string]any, decla
 }
 
 func taskInputUsesCustomChannel(input map[string]any) bool {
-	if taskInputUsesWorkflowProvider(input) {
+	if hasWorkflowProviderInterface(input) {
 		return false
 	}
 	config, ok := input["config"].(map[string]any)
@@ -99,17 +99,98 @@ func taskInputUsesSystemChannel(input map[string]any) bool {
 	return strings.TrimSpace(channelID) != ""
 }
 
-func taskInputUsesWorkflowProvider(input map[string]any) bool {
+func taskInputConfigInterfaceType(input map[string]any) string {
 	config, ok := input["config"].(map[string]any)
 	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(stringValue(config["interfaceType"]))
+}
+
+func hasWorkflowProviderInterface(input map[string]any) bool {
+	if taskInputUsesSystemChannel(input) {
 		return false
 	}
-	// 系统渠道的 interfaceType 是客户端缓存，不是授权事实；必须先走系统模型 admission，
-	// 不能通过伪造工作流协议绕开渠道模型、能力和价格校验。
-	if strings.TrimSpace(stringValue(config["channelId"])) != "" {
-		return false
+	return isWorkflowProviderInterface(taskInputConfigInterfaceType(input))
+}
+
+func isUnsupportedCreationRouteRequest(req CreateTaskRequest) bool {
+	if strings.EqualFold(strings.TrimSpace(req.RouteKind), TaskRouteWorkflow) {
+		return true
 	}
-	return isWorkflowProviderInterface(strings.TrimSpace(fmt.Sprint(config["interfaceType"])))
+	return hasWorkflowProviderInterface(req.Input) || isTextReplayTaskRequest(req.Input)
+}
+
+type taskRouteSignals struct {
+	logicalModelID    string
+	systemChannel     bool
+	customChannel     bool
+	workflowInterface bool
+}
+
+// resolveExplicitTaskRouteKind enforces explicit routeKind declarations for workflow
+// tasks instead of inferring workflow mode implicitly from config.interfaceType.
+func resolveExplicitTaskRouteKind(req CreateTaskRequest, input map[string]any) (string, error) {
+	routeKind := strings.ToLower(strings.TrimSpace(req.RouteKind))
+	signals := taskRouteSignals{
+		logicalModelID:    strings.TrimSpace(req.LogicalModelID),
+		systemChannel:     taskInputUsesSystemChannel(input),
+		customChannel:     taskInputUsesCustomChannel(input),
+		workflowInterface: isWorkflowProviderInterface(taskInputConfigInterfaceType(input)),
+	}
+	if routeKind == "" {
+		if !signals.systemChannel && signals.workflowInterface {
+			return "", InvalidModelSelection("工作流任务必须显式声明 routeKind=workflow")
+		}
+		return "", nil
+	}
+	return validateDeclaredTaskRouteKind(routeKind, signals)
+}
+
+func validateDeclaredTaskRouteKind(routeKind string, s taskRouteSignals) (string, error) {
+	switch routeKind {
+	case TaskRouteWorkflow:
+		if s.logicalModelID != "" || s.systemChannel || !s.workflowInterface {
+			return "", BadAuthRequest("工作流任务必须指定有效的工作流协议，且不能混用逻辑模型或系统渠道")
+		}
+		return TaskRouteWorkflow, nil
+	case TaskRouteLogicalModel:
+		if s.logicalModelID == "" || s.systemChannel || s.customChannel || s.workflowInterface {
+			return "", InvalidModelSelection("逻辑模型路由声明与请求参数不匹配")
+		}
+		return TaskRouteLogicalModel, nil
+	case TaskRouteSystemChannel:
+		if s.logicalModelID != "" || !s.systemChannel {
+			return "", InvalidModelSelection("系统渠道路由声明与请求参数不匹配")
+		}
+		return TaskRouteSystemChannel, nil
+	case TaskRouteCustomChannel:
+		if s.logicalModelID != "" || s.systemChannel || s.workflowInterface || !s.customChannel {
+			return "", InvalidModelSelection("自定义渠道路由声明与请求参数不匹配")
+		}
+		return TaskRouteCustomChannel, nil
+	default:
+		return "", BadAuthRequest("不支持的任务路由类型：" + routeKind)
+	}
+}
+
+func (s *Service) prepareTaskModelRoute(userID string, req CreateTaskRequest, taskType string, normalizedInput map[string]any) (*RoutedModel, map[string]any, error) {
+	routeKind, err := resolveExplicitTaskRouteKind(req, normalizedInput)
+	if err != nil {
+		return nil, normalizedInput, err
+	}
+	if routeKind == TaskRouteWorkflow {
+		if err := s.RequireWorkflowPluginForUser(userID, taskInputConfigInterfaceType(normalizedInput)); err != nil {
+			return nil, normalizedInput, err
+		}
+		return nil, normalizedInput, nil
+	}
+	// 工作流是独立执行器；普通模型仍严格使用主线的目录、FeatureFrontendModels 与路由校验。
+	frontendEnabled, err := s.FeatureEnabled(FeatureFrontendModels)
+	if err != nil {
+		return nil, normalizedInput, err
+	}
+	return s.resolveTaskModelSelection(userID, normalizedInput, strings.TrimSpace(req.LogicalModelID), taskType, req.Operation, frontendEnabled, req.creationPrepare)
 }
 
 func compactPersistedValue(value interface{}) interface{} {

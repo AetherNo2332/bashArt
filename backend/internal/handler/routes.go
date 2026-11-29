@@ -37,7 +37,7 @@ func handleCreateTaskRoute(svc *service.Service) gin.HandlerFunc {
 		if strings.TrimSpace(req.IdempotencyKey) == "" {
 			req.IdempotencyKey = strings.TrimSpace(c.GetHeader("Idempotency-Key"))
 		}
-		task, err := svc.CreateTask(user.ID, req)
+		task, err := svc.SubmitTask(user.ID, req)
 		if err != nil {
 			var appErr *service.AppError
 			var modelErr *service.ModelError

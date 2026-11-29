@@ -105,31 +105,42 @@ func TestCreateWorkbenchVideoTaskUsesReferenceModeAndPrice(t *testing.T) {
 	}
 }
 
-func TestBuildWorkbenchProviderConfigMapsWorkbenchParameters(t *testing.T) {
-	image, err := buildWorkbenchProviderConfig(WorkbenchKindImage, "image-model", "logical-image", "", map[string]any{
-		"size": "1024x1024", "quality": "high", "imageResolution": "2k", "count": 2,
-	})
+func TestWorkbenchPlatformTaskRequestMapsParametersAndRouteKind(t *testing.T) {
+	s, _, _, _ := creationTestService(t)
+	imageReq, err := workbenchTaskRequest(s, "user", "", WorkbenchTaskInput{Kind: WorkbenchKindImage}, &workbench.TaskResolution{
+		TaskType: "canvas_image", Operation: "image", Prompt: "draw", Model: "image-model", LogicalModelID: "logical-image",
+		Parameters: map[string]any{"size": "1024x1024", "quality": "high", "imageResolution": "2k", "count": 2},
+	}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, want := range map[string]any{"model": "image-model", "size": "1024x1024", "quality": "high", "imageResolution": "2k", "count": "2"} {
-		if image[key] != want {
-			t.Errorf("image config[%q] = %#v, want %#v", key, image[key], want)
+	if imageReq.RouteKind != TaskRouteLogicalModel || imageReq.workbenchKind != WorkbenchKindImage {
+		t.Fatalf("unexpected image taskReq routeKind=%q workbenchKind=%q", imageReq.RouteKind, imageReq.workbenchKind)
+	}
+	imageCfg, _ := imageReq.Input["config"].(map[string]any)
+	for key, want := range map[string]any{"size": "1024x1024", "quality": "high", "imageResolution": "2k", "count": "2"} {
+		if imageCfg[key] != want {
+			t.Errorf("image config[%q] = %#v, want %#v", key, imageCfg[key], want)
 		}
 	}
 
-	video, err := buildWorkbenchProviderConfig(WorkbenchKindVideo, "video-model", "logical-video", "", map[string]any{
-		"seconds": 8, "ratio": "9:16", "resolution": "1080P", "generateAudio": true, "watermark": false,
-	})
+	videoReq, err := workbenchTaskRequest(s, "user", "", WorkbenchTaskInput{Kind: WorkbenchKindVideo}, &workbench.TaskResolution{
+		TaskType: "canvas_video", Operation: "text_to_video", Prompt: "animate", Model: "video-model", LogicalModelID: "logical-video",
+		Parameters: map[string]any{"seconds": 8, "ratio": "9:16", "resolution": "1080P", "generateAudio": true, "watermark": false},
+	}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	if videoReq.RouteKind != TaskRouteLogicalModel || videoReq.workbenchKind != WorkbenchKindVideo {
+		t.Fatalf("unexpected video taskReq routeKind=%q workbenchKind=%q", videoReq.RouteKind, videoReq.workbenchKind)
+	}
+	videoCfg, _ := videoReq.Input["config"].(map[string]any)
 	for key, want := range map[string]any{
-		"model": "video-model", "videoSeconds": "8", "size": "9:16", "vquality": "1080P",
+		"videoSeconds": "8", "size": "9:16", "vquality": "1080P",
 		"videoGenerateAudio": "true", "videoWatermark": "false",
 	} {
-		if video[key] != want {
-			t.Errorf("video config[%q] = %#v, want %#v", key, video[key], want)
+		if videoCfg[key] != want {
+			t.Errorf("video config[%q] = %#v, want %#v", key, videoCfg[key], want)
 		}
 	}
 }

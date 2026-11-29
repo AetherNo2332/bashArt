@@ -167,4 +167,58 @@ describe("generation task idempotency", () => {
         );
         expect(await resolveNodeRetryContext(reset)).toEqual({});
     });
+
+    test("emits explicit routeKind and omits client protocol fields on system channels", async () => {
+        const logicalPrepared = await prepareBackendGenerationTask({ mode: "image", prompt: "hello", config: logicalImageConfig() });
+        expect(logicalPrepared.routeKind).toBe("logical_model");
+
+        const systemConfig: AiConfig = {
+            ...defaultConfig,
+            model: "sys-image-1",
+            imageModel: "sys-image-1",
+            channels: [
+                {
+                    id: "sys-ch-1",
+                    name: "system",
+                    scope: "system",
+                    apiFormat: "openai",
+                    interfaceType: "openai-image",
+                    baseUrl: "https://internal.invalid/v1",
+                    apiKey: "should-not-send",
+                    model: "sys-image-1",
+                    models: ["sys-image-1"],
+                },
+            ],
+        };
+        const systemPrepared = await prepareBackendGenerationTask({ mode: "image", prompt: "hello", config: systemConfig });
+        expect(systemPrepared.routeKind).toBe("system_channel");
+        const cfg = (systemPrepared.input?.config as Record<string, unknown>) ?? {};
+        expect(cfg.channelId).toBe("sys-ch-1");
+        expect(cfg.model).toBe("sys-image-1");
+        expect(cfg.capabilityConfig).toBeUndefined();
+        expect(cfg.interfaceType).toBeUndefined();
+        expect(cfg.apiFormat).toBeUndefined();
+        expect(cfg.baseUrl).toBeUndefined();
+        expect(cfg.apiKey).toBeUndefined();
+
+        const customConfig: AiConfig = {
+            ...defaultConfig,
+            model: "custom-image-1",
+            imageModel: "custom-image-1",
+            channels: [
+                {
+                    id: "",
+                    name: "custom",
+                    apiFormat: "openai",
+                    interfaceType: "openai-image",
+                    baseUrl: "https://custom.example.com/v1",
+                    apiKey: "user-key",
+                    model: "custom-image-1",
+                    models: ["custom-image-1"],
+                },
+            ],
+        };
+        const customPrepared = await prepareBackendGenerationTask({ mode: "image", prompt: "hello", config: customConfig });
+        expect(customPrepared.routeKind).toBe("custom_channel");
+    });
 });

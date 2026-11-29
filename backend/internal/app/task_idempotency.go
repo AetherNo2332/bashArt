@@ -11,8 +11,6 @@ import (
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -42,8 +40,18 @@ func recordPreparedSystemChannel(channel model.ModelChannel, channelModel model.
 	prep[0].ModelUpdatedAt = channelModel.UpdatedAt
 }
 
+// SubmitTask 是普通画布与 HTTP /tasks 入口的统一提交门面：全部通过 creationPlatform 提交并记录平台事件，
+// 携带幂等键时自动回放同键请求或拦截异内容冲突。
+func (s *Service) SubmitTask(userID string, req CreateTaskRequest) (*model.Task, error) {
+	key, err := taskSubmissionIdempotencyKey(req)
+	if err != nil {
+		return nil, err
+	}
+	return s.submitTaskThroughPlatform(userID, req, key)
+}
+
 func (s *Service) tryIdempotentTaskCreation(userID string, req CreateTaskRequest) (bool, *model.Task, error) {
-	if req.creationPrepare != nil || req.admission != nil || req.idempotencySubmission != nil {
+	if req.creationPrepare != nil || req.admission != nil {
 		return false, nil, nil
 	}
 	key, err := taskSubmissionIdempotencyKey(req)
@@ -53,8 +61,32 @@ func (s *Service) tryIdempotentTaskCreation(userID string, req CreateTaskRequest
 	if key == "" {
 		return false, nil, nil
 	}
-	task, err := s.createTaskIdempotent(userID, req, key)
+	task, err := s.submitTaskThroughPlatform(userID, req, key)
 	return true, task, err
+}
+
+func (s *Service) submitTaskThroughPlatform(userID string, req CreateTaskRequest, key string) (*model.Task, error) {
+	if s.IsDraining() {
+		return nil, &AppError{Status: 503, Code: 503, Message: "服务正在维护，暂不接受新的生成任务", Retryable: true}
+	}
+	if req.admission == nil && (strings.HasPrefix(req.Operation, "cloud_agent") || req.Input["cloudAgent"] != nil) {
+		return nil, BadAuthRequest("Agent 任务必须通过 Agent 接口创建")
+	}
+	metadata, _ := req.Input["metadata"].(map[string]any)
+	nodeID := stringValue(metadata["nodeId"])
+	task, _, err := (&creationPlatform{s: s}).submitResolved(adapterSubmission{
+		UserID:  userID,
+		Key:     key,
+		TaskReq: req,
+		Business: cp.BusinessRef{
+			Application: taskIdempotencyApplication,
+			ProjectID:   strings.TrimSpace(req.ProjectID),
+			ObjectType:  "task",
+			ObjectID:    nodeID,
+			OperationID: key,
+		},
+	})
+	return task, err
 }
 
 func taskSubmissionIdempotencyKey(req CreateTaskRequest) (string, error) {
@@ -86,6 +118,7 @@ func taskSubmissionFingerprint(req CreateTaskRequest) (string, error) {
 		strings.TrimSpace(req.Provider),
 		strings.TrimSpace(req.Model),
 		strings.TrimSpace(req.LogicalModelID),
+		strings.ToLower(strings.TrimSpace(req.RouteKind)),
 		normalizedInput,
 	})
 	if err != nil {
@@ -93,65 +126,6 @@ func taskSubmissionFingerprint(req CreateTaskRequest) (string, error) {
 	}
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:]), nil
-}
-
-func (s *Service) existingTaskIdempotentReplay(userID, key, fingerprint string) (*model.Task, error) {
-	existing, err := s.repo.PlatformSubmissionByKey(userID, taskIdempotencyApplication, key)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if existing.Fingerprint != fingerprint {
-		return nil, cp.NewError(cp.CodeIdempotencyConflict, "同一幂等键已用于不同内容的请求")
-	}
-	task, err := s.repo.TaskForUser(userID, existing.TaskID)
-	if err != nil {
-		return nil, err
-	}
-	return taskForOutput(*task), nil
-}
-
-func (s *Service) createTaskIdempotent(userID string, req CreateTaskRequest, key string) (*model.Task, error) {
-	fingerprint, err := taskSubmissionFingerprint(req)
-	if err != nil {
-		return nil, err
-	}
-	if replay, err := s.existingTaskIdempotentReplay(userID, key, fingerprint); replay != nil || err != nil {
-		return replay, err
-	}
-	metadata, _ := req.Input["metadata"].(map[string]any)
-	nodeID := stringValue(metadata["nodeId"])
-	business, _ := json.Marshal(cp.BusinessRef{
-		Application: taskIdempotencyApplication,
-		ProjectID:   strings.TrimSpace(req.ProjectID),
-		ObjectType:  "task",
-		ObjectID:    nodeID,
-		OperationID: key,
-	})
-	submission := &model.PlatformSubmission{
-		UserID:         userID,
-		Application:    taskIdempotencyApplication,
-		IdempotencyKey: key,
-		Fingerprint:    fingerprint,
-		Capability:     capabilityFromTaskType(strings.TrimSpace(req.Type)),
-		BusinessJSON:   string(business),
-		ProjectRef:     strings.TrimSpace(req.ProjectID),
-		ObjectType:     "task",
-		ObjectID:       nodeID,
-		OperationID:    key,
-	}
-	nextReq := req
-	nextReq.idempotencySubmission = submission
-	task, err := s.CreateTask(userID, nextReq)
-	if err != nil {
-		if replay, lookupErr := s.existingTaskIdempotentReplay(userID, key, fingerprint); replay != nil || lookupErr != nil {
-			return replay, lookupErr
-		}
-		return nil, err
-	}
-	return task, nil
 }
 
 func ensureTaskInputClientOperationID(normalizedInput map[string]any, clientOperationID string) {
@@ -190,11 +164,7 @@ func (s *Service) persistAdmittedTask(userID string, req CreateTaskRequest, task
 	if billingOrder != nil {
 		task.BillingOrderID = billingOrder.ID
 	}
-	var submissions []*model.PlatformSubmission
-	if req.idempotencySubmission != nil {
-		submissions = append(submissions, req.idempotencySubmission)
-	}
-	err = s.createTaskWithinStorageQuota(task, billingOrder, policy, req.afterTaskCreate, submissions...)
+	err = s.createTaskWithinStorageQuota(task, billingOrder, policy, req.afterTaskCreate)
 	if errors.Is(err, repository.ErrActiveTaskLimit) {
 		return nil, BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", policy.Task.ActiveTaskLimit))
 	}
@@ -216,13 +186,6 @@ func (s *Service) persistAdmittedTask(userID string, req CreateTaskRequest, task
 	s.recordActivity(userID, "task", 1)
 	_ = s.log(userID, task.ID, "info", "任务已进入队列", "")
 	return taskForOutput(*task), nil
-}
-
-func optionalSubmissionSlice(submission *model.PlatformSubmission) []*model.PlatformSubmission {
-	if submission == nil {
-		return nil
-	}
-	return []*model.PlatformSubmission{submission}
 }
 
 func taskInputClientOperationID(raw string) string {

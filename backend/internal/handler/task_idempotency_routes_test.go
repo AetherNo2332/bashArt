@@ -191,4 +191,51 @@ func TestCreateWorkbenchTaskRouteIdempotencyHeaderAndConflict(t *testing.T) {
 	if w3.Code != http.StatusConflict {
 		t.Fatalf("workbench conflict = %d, want 409: %s", w3.Code, w3.Body.String())
 	}
+
+	// 普通画布 /tasks 不带幂等键也经过 creationPlatform 落入 platform_submissions。
+	plainPayload, _ := json.Marshal(map[string]any{
+		"type":      "canvas_image",
+		"routeKind": "system_channel",
+		"prompt":    "普通画布提交",
+		"input": map[string]any{
+			"mode":   "image",
+			"prompt": "普通画布提交",
+			"config": map[string]any{"channelId": "ch-1", "model": "gpt-image-2", "size": "1024x1024"},
+		},
+	})
+	plainReq := httptest.NewRequest(http.MethodPost, "/api/tasks", bytes.NewReader(plainPayload))
+	plainReq.Header.Set("Content-Type", "application/json")
+	plainReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "s-1.tok-1"})
+	plainRes := httptest.NewRecorder()
+	router.ServeHTTP(plainRes, plainReq)
+	if plainRes.Code != http.StatusOK {
+		t.Fatalf("plain POST /api/tasks = %d: %s", plainRes.Code, plainRes.Body.String())
+	}
+	var plainEnv platformEnvelope[model.Task]
+	if err := json.Unmarshal(plainRes.Body.Bytes(), &plainEnv); err != nil {
+		t.Fatal(err)
+	}
+	var sub model.PlatformSubmission
+	if err := db.Where("task_id = ?", plainEnv.Data.ID).First(&sub).Error; err != nil {
+		t.Fatalf("expected PlatformSubmission for POST /api/tasks task %q: %v", plainEnv.Data.ID, err)
+	}
+
+	// 未显式声明 routeKind=workflow 时拒绝通过 interfaceType 隐式走工作流。
+	implicitWorkflow, _ := json.Marshal(map[string]any{
+		"type":   "canvas_image",
+		"prompt": "隐式工作流",
+		"input": map[string]any{
+			"mode":   "image",
+			"prompt": "隐式工作流",
+			"config": map[string]any{"interfaceType": "runninghub-workflow-image", "baseUrl": "https://api.example.com", "apiKey": "rh-key", "workflowId": "wf-1"},
+		},
+	})
+	wfReq := httptest.NewRequest(http.MethodPost, "/api/tasks", bytes.NewReader(implicitWorkflow))
+	wfReq.Header.Set("Content-Type", "application/json")
+	wfReq.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "s-1.tok-1"})
+	wfRes := httptest.NewRecorder()
+	router.ServeHTTP(wfRes, wfReq)
+	if wfRes.Code != http.StatusBadRequest {
+		t.Fatalf("implicit workflow POST /api/tasks = %d, want 400: %s", wfRes.Code, wfRes.Body.String())
+	}
 }

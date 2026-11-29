@@ -119,20 +119,10 @@ func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, tra
 	if err != nil {
 		return nil, err
 	}
-	providerConfig, err := buildWorkbenchProviderConfig(req.Kind, resolved.Model, resolved.LogicalModelID, resolved.ChannelID, resolved.Parameters)
+	taskReq, err := workbenchTaskRequest(s, userID, projectID, req, resolved, traceID, requestID)
 	if err != nil {
 		return nil, err
 	}
-	resolved.Input["config"] = providerConfig
-	if projectID != "" {
-		resolved.Input["metadata"].(map[string]any)["ecommerceProjectId"] = projectID
-	}
-	modelName, ok := providerConfig["model"].(string)
-	if !ok || strings.TrimSpace(modelName) == "" {
-		return nil, BadAuthRequest("所选系统模型不可用")
-	}
-	resolved.Model = modelName
-	taskReq := CreateTaskRequest{ProjectID: projectID, Type: resolved.TaskType, Operation: resolved.Operation, Prompt: resolved.Prompt, Model: resolved.Model, LogicalModelID: resolved.LogicalModelID, Input: resolved.Input, TraceID: traceID, RequestID: requestID, workbenchKind: req.Kind}
 	submission := adapterSubmission{UserID: userID, TaskReq: taskReq, Business: cp.BusinessRef{Application: "ecommerce", ProjectID: projectID, ObjectType: "workbench_" + req.Kind, ObjectID: req.ToolID}}
 	// 批次项按“批次 + 序号”幂等：整批重提时已接受的项回放原任务，不重新建任务或冻结费用；
 	// 非批次单次提交在调用方提供 idempotencyKey 时同样支持重试回放。
@@ -153,36 +143,136 @@ func (s *Service) WorkbenchTasks(userID, kind string, activeOnly bool, limit int
 	return s.TasksWithOptions(userID, TaskListOptions{Limit: limit, ActiveOnly: activeOnly, WorkbenchKind: kind})
 }
 
-func buildWorkbenchProviderConfig(kind, modelName, logicalModelID, channelID string, parameters map[string]any) (map[string]any, error) {
-	config := map[string]any{"mode": kind}
+func workbenchPlatformParameters(kind string, parameters map[string]any) (map[string]any, error) {
+	if kind != WorkbenchKindImage && kind != WorkbenchKindVideo {
+		return nil, BadAuthRequest("工作台类型无效")
+	}
+	out := map[string]any{}
 	if kind == WorkbenchKindImage {
 		for _, key := range []string{"size", "quality", "imageResolution", "count"} {
 			if value, exists := parameters[key]; exists {
-				config[key] = providerConfigOptionValue(value)
+				out[key] = value
 			}
 		}
-	} else if kind == WorkbenchKindVideo {
-		for inputKey, configKey := range map[string]string{
-			"seconds": "videoSeconds", "ratio": "size", "resolution": "vquality",
-			"generateAudio": "videoGenerateAudio", "watermark": "videoWatermark",
-		} {
-			if value, exists := parameters[inputKey]; exists {
-				config[configKey] = providerConfigOptionValue(value)
-			}
+		return out, nil
+	}
+	aliases := map[string]string{
+		"seconds": "videoSeconds", "ratio": "size", "resolution": "vquality",
+		"generateAudio": "videoGenerateAudio", "watermark": "videoWatermark",
+	}
+	for inputKey, targetKey := range aliases {
+		if value, exists := parameters[inputKey]; exists {
+			out[targetKey] = value
 		}
+	}
+	return out, nil
+}
+
+func workbenchPlatformRequest(projectID string, req WorkbenchTaskInput, resolved *workbench.TaskResolution) (cp.GenerationRequest, string, error) {
+	if resolved == nil {
+		return cp.GenerationRequest{}, "", BadAuthRequest("工作台任务解析失败")
+	}
+	params, err := workbenchPlatformParameters(req.Kind, resolved.Parameters)
+	if err != nil {
+		return cp.GenerationRequest{}, "", err
+	}
+	refs := make([]cp.ReferenceResource, 0, len(req.References))
+	for _, ref := range req.References {
+		refs = append(refs, cp.ReferenceResource{
+			ResourceID: strings.TrimSpace(ref.ResourceID),
+			Kind:       strings.TrimSpace(ref.Kind),
+			Role:       strings.TrimSpace(ref.Role),
+		})
+	}
+	var selection cp.ModelSelection
+	routeKind := TaskRouteLogicalModel
+	if strings.TrimSpace(resolved.LogicalModelID) != "" {
+		selection = cp.ModelSelection{LogicalModelID: strings.TrimSpace(resolved.LogicalModelID)}
 	} else {
-		return nil, BadAuthRequest("工作台类型无效")
+		channelID := strings.TrimSpace(resolved.ChannelID)
+		modelName := strings.TrimSpace(resolved.Model)
+		if channelID == "" || modelName == "" {
+			return cp.GenerationRequest{}, "", BadAuthRequest("所选系统模型不可用")
+		}
+		selection = cp.ModelSelection{ChannelID: channelID, ModelKey: modelName}
+		routeKind = TaskRouteSystemChannel
 	}
-	if logicalModelID != "" {
-		config["model"] = modelName
-		return config, nil
+	return cp.GenerationRequest{
+		ContractVersion: cp.ContractVersion,
+		Capability:      cp.Capability(req.Kind),
+		Operation:       resolved.Operation,
+		Model:           selection,
+		Prompt:          resolved.Prompt,
+		Parameters:      params,
+		References:      refs,
+		Business: cp.BusinessRef{
+			Application: "ecommerce",
+			ProjectID:   projectID,
+			ObjectType:  "workbench_" + req.Kind,
+			ObjectID:    req.ToolID,
+		},
+	}, routeKind, nil
+}
+
+func workbenchTaskRequest(s *Service, userID, projectID string, req WorkbenchTaskInput, resolved *workbench.TaskResolution, traceID, requestID string) (CreateTaskRequest, error) {
+	platformReq, routeKind, err := workbenchPlatformRequest(projectID, req, resolved)
+	if err != nil {
+		return CreateTaskRequest{}, err
 	}
-	channelID = strings.TrimSpace(channelID)
-	modelName = strings.TrimSpace(modelName)
-	if channelID == "" || modelName == "" {
-		return nil, BadAuthRequest("所选系统模型不可用")
+	platformReq.TraceID = traceID
+	taskReq, err := (&creationPlatform{s: s}).platformTaskRequest(userID, platformReq)
+	if err != nil {
+		return CreateTaskRequest{}, err
 	}
-	config["channelId"] = channelID
-	config["model"] = modelName
-	return config, nil
+	applyWorkbenchMetadataAndSlots(taskReq.Input, projectID, req, resolved)
+	taskReq.ProjectID = projectID
+	taskReq.RequestID = requestID
+	taskReq.RouteKind = routeKind
+	taskReq.workbenchKind = req.Kind
+	if strings.TrimSpace(taskReq.Model) == "" {
+		taskReq.Model = strings.TrimSpace(resolved.Model)
+	}
+	return taskReq, nil
+}
+
+func applyWorkbenchMetadataAndSlots(input map[string]any, projectID string, req WorkbenchTaskInput, resolved *workbench.TaskResolution) {
+	if input == nil {
+		return
+	}
+	metadata, _ := input["metadata"].(map[string]any)
+	if metadata == nil {
+		metadata = map[string]any{}
+		input["metadata"] = metadata
+	}
+	if resolved != nil && resolved.Input != nil {
+		if resolvedMeta, ok := resolved.Input["metadata"].(map[string]any); ok {
+			for k, v := range resolvedMeta {
+				metadata[k] = v
+			}
+		}
+	}
+	if projectID != "" {
+		metadata["ecommerceProjectId"] = projectID
+	}
+	slotByResource := map[string]string{}
+	for _, ref := range req.References {
+		if key := strings.TrimSpace(ref.SlotKey); key != "" {
+			slotByResource[strings.TrimSpace(ref.ResourceID)] = key
+		}
+	}
+	if len(slotByResource) == 0 {
+		return
+	}
+	for _, field := range []string{"referenceImages", "referenceVideos", "referenceAudios"} {
+		list, _ := input[field].([]any)
+		for _, raw := range list {
+			entry, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if slot := slotByResource[stringValue(entry["resourceId"])]; slot != "" {
+				entry["slotKey"] = slot
+			}
+		}
+	}
 }

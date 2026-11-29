@@ -76,28 +76,9 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		return nil, err
 	}
 
-	var routed *RoutedModel
-	logicalModelID := strings.TrimSpace(req.LogicalModelID)
-	workflowProviderTask := taskInputUsesWorkflowProvider(normalizedInput)
-	frontendEnabled := false
-	if workflowProviderTask {
-		config, _ := normalizedInput["config"].(map[string]any)
-		if err := s.RequireWorkflowPluginForUser(userID, strings.TrimSpace(fmt.Sprint(config["interfaceType"]))); err != nil {
-			return nil, err
-		}
-	} else {
-		// 工作流是独立执行器；普通模型仍严格使用主线的目录和路由校验。
-		frontendEnabled, err = s.FeatureEnabled(FeatureFrontendModels)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if !workflowProviderTask {
-		routed, normalizedInput, err = s.resolveTaskModelSelection(userID, normalizedInput, logicalModelID, taskType, req.Operation, frontendEnabled, req.creationPrepare)
-		if err != nil {
-			return nil, err
-		}
+	routed, normalizedInput, err := s.prepareTaskModelRoute(userID, req, taskType, normalizedInput)
+	if err != nil {
+		return nil, err
 	}
 
 	if strings.HasPrefix(taskType, "video_") && !hasExecutableProviderVideoConfig(normalizedInput) {
@@ -188,6 +169,7 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		}
 	}
 	if req.creationPrepare != nil {
+		ensureTaskInputClientOperationID(normalizedInput, req.ClientOperationID)
 		encoded, encodeErr := json.Marshal(normalizedInput)
 		if encodeErr != nil {
 			return nil, encodeErr
@@ -457,6 +439,16 @@ func (s *Service) createTextReplayTask(userID string, req CreateTaskRequest, nor
 		Type: taskType, Status: model.TaskStatusTextReplay, Stage: "文本持久化（前端自管）", Progress: 5,
 		Prompt: prompt, Operation: req.Operation, Provider: req.Provider, Model: strings.TrimSpace(req.Model),
 	}
+	if req.creationPrepare != nil {
+		ensureTaskInputClientOperationID(normalizedInput, req.ClientOperationID)
+		encoded, encodeErr := json.Marshal(normalizedInput)
+		if encodeErr != nil {
+			return nil, encodeErr
+		}
+		task.InputJSON = string(encoded)
+		req.creationPrepare.Order = nil
+		return &task, nil
+	}
 	inputJSON, err := s.serializeAdmittedTaskInput(req, normalizedInput)
 	if err != nil {
 		return nil, err
@@ -466,7 +458,7 @@ func (s *Service) createTextReplayTask(userID string, req CreateTaskRequest, nor
 	if err != nil {
 		return nil, err
 	}
-	if err := s.createTaskWithinStorageQuota(&task, nil, policy, nil, optionalSubmissionSlice(req.idempotencySubmission)...); err != nil {
+	if err := s.createTaskWithinStorageQuota(&task, nil, policy, nil); err != nil {
 		return nil, err
 	}
 	_ = s.log(userID, task.ID, "info", "文本持久化任务已创建（前端自管）", "")

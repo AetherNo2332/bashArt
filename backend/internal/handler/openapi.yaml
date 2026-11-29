@@ -6436,6 +6436,10 @@ components:
         provider: { type: string }
         model: { type: string }
         logicalModelId: { type: string }
+        routeKind:
+          type: string
+          enum: [logical_model, system_channel, custom_channel, workflow]
+          description: 显式声明任务路由类型；工作流任务必须显式传 workflow，不再仅靠 interfaceType 隐式推断。
         idempotencyKey: { type: string, maxLength: 160 }
         clientOperationId: { type: string, maxLength: 160 }
         input:
