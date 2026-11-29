@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvas/mediaversions"
+	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -67,37 +68,6 @@ var cloudAgentReferenceAdapters = map[string]cloudAgentReferenceAdapter{
 // operation must have an implemented adapter before it is exposed to Agent.
 var cloudAgentGenerationAdapters = map[string]struct{}{
 	"image": {}, "video": {}, "audio": {},
-}
-
-func (s *Service) cloudAgentMediaModelName(a cloudAgentMediaArgs) (string, error) {
-	if !cloudAgentGenerationModeSupported(a.Mode) {
-		return "", BadAuthRequest("生成模式当前不受 Agent 支持")
-	}
-	// 只把模型标识翻译成展示名，不做授权；授权在任务准入和账单预留中按用户分组完成。
-	access, err := s.systemGroupAccess()
-	if err != nil {
-		return "", err
-	}
-	catalog, err := s.ModelCatalog(access, nil)
-	if err != nil {
-		return "", err
-	}
-	for _, m := range catalog.Models {
-		if a.LogicalModelID != "" && m.ID == a.LogicalModelID && m.Available && normalizeCapability(m.Capability) == normalizeCapability(a.Mode) {
-			return m.Name, nil
-		}
-	}
-	for _, channel := range catalog.Channels {
-		if channel.ID != a.ChannelID {
-			continue
-		}
-		for _, m := range channel.Models {
-			if m.ModelKey == a.ChannelModelKey && m.Available && normalizeCapability(m.Capability) == normalizeCapability(a.Mode) {
-				return m.DisplayName, nil
-			}
-		}
-	}
-	return "", BadAuthRequest("模型目录已变化，请重新读取目录并询问用户选择模型")
 }
 
 func cloudAgentReferenceDescriptor(node map[string]any) (cloudAgentNodeCapability, cloudAgentReferenceAdapter, error) {
@@ -452,26 +422,7 @@ func lenAnySlice(value any) int {
 }
 
 func cloudAgentMediaOperation(mode string, refs map[string]any) string {
-	switch mode {
-	case "video":
-		if lenAnySlice(refs["referenceVideos"]) > 0 {
-			return "reference_to_video"
-		}
-		if lenAnySlice(refs["referenceAudios"]) > 0 {
-			return "audio_to_video"
-		}
-		if lenAnySlice(refs["referenceImages"]) > 0 {
-			return "image_to_video"
-		}
-	case "image":
-		if lenAnySlice(refs["referenceImages"]) > 0 {
-			return "image_to_image"
-		}
-	}
-	if mode == "image" || mode == "video" || mode == "audio" {
-		return "text_to_" + mode
-	}
-	return ""
+	return cp.DeriveOperation(cp.Capability(mode), "", referencesFromTaskInput(refs))
 }
 
 func (s *Service) fillCloudAgentMediaSnapshotHash(userID, canvasID string, a *cloudAgentMediaArgs) error {
@@ -602,14 +553,7 @@ func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *
 	metadata := map[string]any{"nodeId": a.NodeID, "source": "cloud_agent"}
 	if a.StoryboardNodeID != "" {
 		metadata["storyboardNodeId"], metadata["storyboardRowId"] = a.StoryboardNodeID, a.StoryboardRowID
-		for _, b := range a.ResolvedBindings {
-			if b.Role == "first-frame" {
-				metadata["videoStartFrameNodeId"] = b.NodeID
-			}
-			if b.Role == "last-frame" {
-				metadata["videoEndFrameNodeId"] = b.NodeID
-			}
-		}
+		applyStoryboardBindingMetadata(metadata, refs, a.ResolvedBindings)
 	}
 	if len(a.CharacterVersions) > 0 {
 		resolvedVersions := make([]string, 0, len(a.CharacterVersions))

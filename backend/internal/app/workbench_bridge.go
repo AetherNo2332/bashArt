@@ -119,7 +119,7 @@ func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, tra
 	if err != nil {
 		return nil, err
 	}
-	providerConfig, err := s.resolveWorkbenchProviderConfig(userID, req.Kind, resolved.Operation, resolved.Model, resolved.LogicalModelID, resolved.ChannelID, resolved.Parameters, resolved.Input)
+	providerConfig, err := buildWorkbenchProviderConfig(req.Kind, resolved.Model, resolved.LogicalModelID, resolved.ChannelID, resolved.Parameters)
 	if err != nil {
 		return nil, err
 	}
@@ -134,10 +134,13 @@ func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, tra
 	resolved.Model = modelName
 	taskReq := CreateTaskRequest{ProjectID: projectID, Type: resolved.TaskType, Operation: resolved.Operation, Prompt: resolved.Prompt, Model: resolved.Model, LogicalModelID: resolved.LogicalModelID, Input: resolved.Input, TraceID: traceID, RequestID: requestID, workbenchKind: req.Kind}
 	submission := adapterSubmission{UserID: userID, TaskReq: taskReq, Business: cp.BusinessRef{Application: "ecommerce", ProjectID: projectID, ObjectType: "workbench_" + req.Kind, ObjectID: req.ToolID}}
-	// 批次项按“批次 + 序号”幂等：整批重提时已接受的项回放原任务，不重新建任务或冻结费用。
+	// 批次项按“批次 + 序号”幂等：整批重提时已接受的项回放原任务，不重新建任务或冻结费用；
+	// 非批次单次提交在调用方提供 idempotencyKey 时同样支持重试回放。
 	if req.Batch != nil && workbench.ValidTaskBatch(req.Batch.ID, req.Batch.Index, req.Batch.Count) {
 		operation := fmt.Sprintf("%s:%d", req.Batch.ID, req.Batch.Index)
 		submission.Key, submission.Business.ProjectID, submission.Business.OperationID = "workbench:"+operation, req.Batch.ID, operation
+	} else if key := strings.TrimSpace(req.IdempotencyKey); key != "" {
+		submission.Key, submission.Business.OperationID = "workbench:req:"+key, key
 	}
 	task, _, err := (&creationPlatform{s: s}).submitResolved(submission)
 	return task, err
@@ -150,7 +153,7 @@ func (s *Service) WorkbenchTasks(userID, kind string, activeOnly bool, limit int
 	return s.TasksWithOptions(userID, TaskListOptions{Limit: limit, ActiveOnly: activeOnly, WorkbenchKind: kind})
 }
 
-func (s *Service) resolveWorkbenchProviderConfig(userID, kind, operation, modelName, logicalModelID, channelID string, parameters map[string]any, input map[string]any) (map[string]any, error) {
+func buildWorkbenchProviderConfig(kind, modelName, logicalModelID, channelID string, parameters map[string]any) (map[string]any, error) {
 	config := map[string]any{"mode": kind}
 	if kind == WorkbenchKindImage {
 		for _, key := range []string{"size", "quality", "imageResolution", "count"} {
@@ -181,23 +184,5 @@ func (s *Service) resolveWorkbenchProviderConfig(userID, kind, operation, modelN
 	}
 	config["channelId"] = channelID
 	config["model"] = modelName
-	input["config"] = config
-	// Match CreateTask's JSON shape so reference counts affect admission and pricing.
-	normalizedInput, err := normalizeTaskInput(input)
-	if err != nil {
-		return nil, err
-	}
-	access, err := s.userGroupAccess(userID)
-	if err != nil {
-		return nil, err
-	}
-	resolved, err := s.resolveSystemChannelModelSelection(access, normalizedInput, "canvas_"+kind, operation)
-	if err != nil {
-		return nil, err
-	}
-	providerConfig, _ := resolved["config"].(map[string]any)
-	if len(providerConfig) == 0 {
-		return nil, BadAuthRequest("所选系统模型不可用")
-	}
-	return providerConfig, nil
+	return config, nil
 }

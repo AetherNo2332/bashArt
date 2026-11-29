@@ -8,7 +8,6 @@ import (
 	"maps"
 	"strings"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 )
 
 // Internal admission constraints are not JSON fields. Callers cannot select a
@@ -32,6 +31,9 @@ type taskAdmission struct {
 // 这是常规模型生成任务的写入口：客户端只提交创作意图，模型、渠道、协议和计价信息必须由服务端目录重新解析，
 // 以保证“可展示的模型”与“实际执行及扣费的模型”来自同一份有效配置。
 func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task, error) {
+	if handled, task, err := s.tryIdempotentTaskCreation(userID, req); handled {
+		return task, err
+	}
 	if req.admission == nil && (strings.HasPrefix(req.Operation, "cloud_agent") || req.Input["cloudAgent"] != nil) {
 		return nil, BadAuthRequest("Agent 任务必须通过 Agent 接口创建")
 	}
@@ -92,7 +94,7 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	}
 
 	if !workflowProviderTask {
-		routed, normalizedInput, err = s.resolveTaskModelSelection(userID, normalizedInput, logicalModelID, taskType, req.Operation, frontendEnabled)
+		routed, normalizedInput, err = s.resolveTaskModelSelection(userID, normalizedInput, logicalModelID, taskType, req.Operation, frontendEnabled, req.creationPrepare)
 		if err != nil {
 			return nil, err
 		}
@@ -194,39 +196,7 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		req.creationPrepare.Order = billingOrder
 		return &task, nil
 	}
-	if err := s.protectTaskSecrets(normalizedInput); err != nil {
-		return nil, err
-	}
-	inputJSON, err := json.Marshal(normalizedInput)
-	if err != nil {
-		return nil, fmt.Errorf("序列化任务输入失败：%w", err)
-	}
-	task.InputJSON = string(inputJSON)
-	if billingOrder != nil {
-		task.BillingOrderID = billingOrder.ID
-	}
-	err = s.createTaskWithinStorageQuota(&task, billingOrder, policy, req.afterTaskCreate)
-	if errors.Is(err, repository.ErrActiveTaskLimit) {
-		return nil, BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", policy.Task.ActiveTaskLimit))
-	}
-	if errors.Is(err, repository.ErrInsufficientCredits) {
-		return nil, BadAuthRequest("积分不足，请先使用兑换码充值")
-	}
-	if errors.Is(err, repository.ErrLogicalModelUnavailable) {
-		return nil, BadAuthRequest("所选模型已停用、归档或配置已更新，请重新选择")
-	}
-	if err != nil {
-		// 幂等准入：Agent 的 admission ID 是确定性任务 ID，worker 在"任务已落库、
-		// 但运行检查点未落库"之间崩溃后必然用同一 ID 重投。此时任务与计费都已存在，
-		// 必须返回既有任务，而不是把它当成准入失败再回写一条假失败工具结果。
-		if existing := s.cloudAgentTaskForAdmissionID(userID, req); existing != nil {
-			return taskForOutput(*existing), nil
-		}
-		return nil, err
-	}
-	s.recordActivity(userID, "task", 1)
-	_ = s.log(userID, task.ID, "info", "任务已进入队列", "")
-	return taskForOutput(task), nil
+	return s.persistAdmittedTask(userID, req, &task, normalizedInput, billingOrder, policy)
 }
 
 // Admission uses server-owned workbench identity and an owned ecommerce project.
@@ -310,7 +280,7 @@ func (s *Service) taskEcommerceProjectOwned(userID, projectID, ecommerceID strin
 // resolveTaskModelSelection 根据请求实际携带的模型选择决定路由方式。
 // 显式系统渠道和用户自定义渠道请求不能被全局前台模型开关误判；
 // 它们仍分别进入系统目录校验或自定义渠道的功能、能力与安全校验。
-func (s *Service) resolveTaskModelSelection(userID string, input map[string]any, logicalModelID string, taskType string, operation string, frontendEnabled bool) (*RoutedModel, map[string]any, error) {
+func (s *Service) resolveTaskModelSelection(userID string, input map[string]any, logicalModelID string, taskType string, operation string, frontendEnabled bool, prep ...*creationTaskPreparation) (*RoutedModel, map[string]any, error) {
 	customChannelTask := taskInputUsesCustomChannel(input)
 	if frontendEnabled && !taskInputUsesSystemChannel(input) && !customChannelTask {
 		if logicalModelID == "" {
@@ -322,13 +292,14 @@ func (s *Service) resolveTaskModelSelection(userID string, input map[string]any,
 			return nil, input, err
 		}
 		intent := ModelRequestIntentFromTaskInput(input, taskType, operation)
-		routed, err := s.ResolveLogicalModel(access, logicalModelID, intent)
+		routed, err := s.resolveTaskLogicalModel(access, logicalModelID, intent, prep...)
 		if err != nil {
 			return nil, input, err
 		}
 		if normalizeCapability(routed.Intent.Capability) == "image" && routed.Intent.Options != nil {
 			input["capabilityOptions"] = maps.Clone(routed.Intent.Options)
 		}
+		recordPreparedRoutedModel(routed, prep...)
 		return routed, applyRoutedProviderSelection(input, routed), nil
 	}
 
@@ -342,7 +313,7 @@ func (s *Service) resolveTaskModelSelection(userID string, input map[string]any,
 		if err != nil {
 			return nil, input, err
 		}
-		resolvedInput, err := s.resolveSystemChannelModelSelection(access, input, taskType, operation)
+		resolvedInput, err := s.resolveSystemChannelModelSelection(access, input, taskType, operation, prep...)
 		if err != nil {
 			return nil, input, err
 		}
@@ -486,16 +457,16 @@ func (s *Service) createTextReplayTask(userID string, req CreateTaskRequest, nor
 		Type: taskType, Status: model.TaskStatusTextReplay, Stage: "文本持久化（前端自管）", Progress: 5,
 		Prompt: prompt, Operation: req.Operation, Provider: req.Provider, Model: strings.TrimSpace(req.Model),
 	}
-	if err := s.protectTaskSecrets(normalizedInput); err != nil {
+	inputJSON, err := s.serializeAdmittedTaskInput(req, normalizedInput)
+	if err != nil {
 		return nil, err
 	}
-	inputJSON, _ := json.Marshal(normalizedInput)
-	task.InputJSON = string(inputJSON)
+	task.InputJSON = inputJSON
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
-	if err := s.createTaskWithinStorageQuota(&task, nil, policy, nil); err != nil {
+	if err := s.createTaskWithinStorageQuota(&task, nil, policy, nil, optionalSubmissionSlice(req.idempotencySubmission)...); err != nil {
 		return nil, err
 	}
 	_ = s.log(userID, task.ID, "info", "文本持久化任务已创建（前端自管）", "")
@@ -528,7 +499,7 @@ func (s *Service) requireCustomChannelsForTaskInput(input map[string]any) error 
 // resolveSystemChannelModelSelection 是系统渠道任务的 admission 边界。
 // 客户端只负责表达创作参数；模型协议、能力合同、价格档和上游模型标识必须从服务端记录重建，
 // 避免出现“按一个规格校验/计费，却按另一个规格执行”的跨阶段漂移。
-func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, input map[string]any, taskType string, operation string) (map[string]any, error) {
+func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, input map[string]any, taskType string, operation string, prep ...*creationTaskPreparation) (map[string]any, error) {
 	config, ok := input["config"].(map[string]any)
 	if !ok {
 		return input, InvalidModelSelection("缺少模型配置")
@@ -712,8 +683,8 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 	nextConfig["channelModelKey"] = channelModel.ModelKey
 	nextConfig["priceTierId"] = priceTier.ID
 	nextConfig["providerModelKey"] = firstNonEmpty(priceTier.ProviderModelKey, channelModel.ProviderModelKey, channelModel.ModelKey)
-	nextConfig["interfaceType"] = string(channelModel.Protocol)
-	nextConfig["apiFormat"] = channelAPIFormatForProtocol(channel.APIFormat, channelModel.Protocol)
+	nextConfig["interfaceType"], nextConfig["apiFormat"] = string(channelModel.Protocol), channelAPIFormatForProtocol(channel.APIFormat, channelModel.Protocol)
+	recordPreparedSystemChannel(*channel, *channelModel, prep...)
 	return input, nil
 }
 

@@ -3410,7 +3410,12 @@ paths:
     post:
       tags: [workbench]
       summary: 创建工作台生成任务
-      description: 仅接受模型选择意图、资源 ID、提示词和允许的生成参数；toolId 可选，服务端校验开关、所选工具、资源、模型能力和账单，不接受客户端 providerConfig、密钥或上游 URL。
+      description: 仅接受模型选择意图、资源 ID、提示词和允许的生成参数；toolId 可选，服务端校验开关、所选工具、资源、模型能力和账单，不接受客户端 providerConfig、密钥或上游 URL。支持通过 Idempotency-Key 请求头或 body.idempotencyKey 对单次提交做幂等重放。
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema: { type: string, maxLength: 160 }
       requestBody:
         required: true
         content:
@@ -3426,6 +3431,10 @@ paths:
                   description: 电商工作台提交时关联当前用户的电商项目；服务端校验归属，并对新生成应用电商总开关，图片还需生图开关，视频还需电商视频与原视频开关。
                 toolId: { type: string }
                 presetId: { type: string }
+                idempotencyKey:
+                  type: string
+                  maxLength: 160
+                  description: 单次提交幂等键；省略且请求头也未传 Idempotency-Key 时保留“主动再生成”新建语义。
                 prompt: { type: string, minLength: 1, maxLength: 32000 }
                 model: { type: string }
                 logicalModelId: { type: string }
@@ -3494,6 +3503,8 @@ paths:
           $ref: "#/components/responses/Error"
         "403":
           $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
   /admin/workbench/tools:
     get:
       tags: [workbench, admin]
@@ -3511,6 +3522,11 @@ paths:
     post:
       tags: [tasks]
       summary: 创建生成任务
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: false
+          schema: { type: string, maxLength: 160 }
       requestBody:
         required: true
         content:
@@ -3521,6 +3537,8 @@ paths:
         "200":
           $ref: "#/components/responses/Envelope"
         "400":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
   /tasks/{id}/recover-media:
     post:
@@ -6418,6 +6436,8 @@ components:
         provider: { type: string }
         model: { type: string }
         logicalModelId: { type: string }
+        idempotencyKey: { type: string, maxLength: 160 }
+        clientOperationId: { type: string, maxLength: 160 }
         input:
           type: object
           description: 按任务模式传入参数；模型、渠道、协议与计价由服务端重新校验。电商文本阶段的思考意图由后台阶段配置覆盖。

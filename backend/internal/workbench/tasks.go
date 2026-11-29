@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -25,6 +26,7 @@ type TaskInput struct {
 	Parameters         map[string]any  `json:"parameters,omitempty"`
 	References         []TaskReference `json:"references,omitempty"`
 	Batch              *TaskBatch      `json:"batch,omitempty"`
+	IdempotencyKey     string          `json:"idempotencyKey,omitempty"`
 }
 
 // TaskBatch 关联同一次提交拆出的多个任务（例如一次生成 3 条视频），
@@ -120,6 +122,9 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 	if containsSensitiveURL(providerConfig) {
 		return nil, kernel.BadAuthRequest("浏览器不能直接提交模型配置、URL 或凭据")
 	}
+	if len(strings.TrimSpace(req.IdempotencyKey)) > 160 {
+		return nil, kernel.BadAuthRequest("幂等键不能超过 160 个字符")
+	}
 	if len(req.References) > 20 {
 		return nil, kernel.BadAuthRequest("参考素材数量超出限制")
 	}
@@ -203,7 +208,7 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 	metadata["workbench"] = workbenchSnapshot
 	input := map[string]any{"mode": req.Kind, "prompt": strings.TrimSpace(req.Prompt), "config": providerConfig, "metadata": metadata}
 	if len(refs) > 0 {
-		imageRefs, videoRefs, audioRefs := []map[string]any{}, []map[string]any{}, []map[string]any{}
+		groups := map[string][]map[string]any{}
 		for _, ref := range refs {
 			value := map[string]any{"id": ref.ResourceID, "resourceId": ref.ResourceID, "storageKey": "resource:" + ref.ResourceID}
 			if ref.Role != "" {
@@ -212,23 +217,12 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 			if ref.SlotKey != "" {
 				value["slotKey"] = ref.SlotKey
 			}
-			switch ref.Kind {
-			case "image":
-				imageRefs = append(imageRefs, value)
-			case "video":
-				videoRefs = append(videoRefs, value)
-			case "audio":
-				audioRefs = append(audioRefs, value)
+			if key := cp.ReferenceGroupKey(ref.Kind); key != "" {
+				groups[key] = append(groups[key], value)
 			}
 		}
-		if len(imageRefs) > 0 {
-			input["referenceImages"] = imageRefs
-		}
-		if len(videoRefs) > 0 {
-			input["referenceVideos"] = videoRefs
-		}
-		if len(audioRefs) > 0 {
-			input["referenceAudios"] = audioRefs
+		for key, list := range groups {
+			input[key] = list
 		}
 	}
 	if preset != nil {
@@ -239,31 +233,15 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 		workbenchSnapshot["presetId"], workbenchSnapshot["presetName"], workbenchSnapshot["presetVersion"] = preset.ID, preset.Name, preset.Version
 		workbenchSnapshot["presetPrompt"] = preset.PromptTemplate
 	}
-	return &TaskResolution{TaskType: map[string]string{KindImage: "canvas_image", KindVideo: "canvas_video"}[req.Kind], Operation: operation, Input: input, Parameters: parameters, Prompt: strings.TrimSpace(req.Prompt), Model: modelName, LogicalModelID: logicalModelID, ChannelID: channelID, Tool: tool, Preset: preset}, nil
+	return &TaskResolution{TaskType: cp.TaskType(cp.Capability(req.Kind)), Operation: operation, Input: input, Parameters: parameters, Prompt: strings.TrimSpace(req.Prompt), Model: modelName, LogicalModelID: logicalModelID, ChannelID: channelID, Tool: tool, Preset: preset}, nil
 }
 
 func videoOperation(refs []TaskReference) string {
-	hasFrame, hasAudio := false, false
+	converted := make([]cp.ReferenceResource, 0, len(refs))
 	for _, ref := range refs {
-		switch ref.Kind {
-		case "video":
-			return "reference_to_video"
-		case "image":
-			if ref.Role != "first_frame" && ref.Role != "last_frame" {
-				return "reference_to_video"
-			}
-			hasFrame = true
-		case "audio":
-			hasAudio = true
-		}
+		converted = append(converted, cp.ReferenceResource{ResourceID: ref.ResourceID, Kind: ref.Kind, Role: ref.Role})
 	}
-	if hasFrame {
-		return "image_to_video"
-	}
-	if hasAudio {
-		return "audio_to_video"
-	}
-	return "text_to_video"
+	return cp.DeriveVideoOperation(converted)
 }
 
 func normalizeTaskParameters(kind string, params map[string]any) (map[string]any, error) {

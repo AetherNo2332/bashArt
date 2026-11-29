@@ -135,9 +135,10 @@ const taskWorkerConcurrency = 3
 const taskLogPayloadLimit = 4000
 
 type CreateTaskRequest struct {
-	creationPrepare *creationTaskPreparation
-	admission       *taskAdmission
-	workbenchKind   string
+	creationPrepare       *creationTaskPreparation
+	admission             *taskAdmission
+	idempotencySubmission *model.PlatformSubmission
+	workbenchKind         string
 	// afterTaskCreate 只给内部调用方使用：在同一条任务创建事务内绑定业务记录。
 	afterTaskCreate repository.TaskCreateHook
 	// callerHoldsStorageMu 只给已经持有 Service.storageMu 的内部调用设置。
@@ -150,6 +151,8 @@ type CreateTaskRequest struct {
 	Provider             string         `json:"provider"`
 	Model                string         `json:"model"`
 	LogicalModelID       string         `json:"logicalModelId"`
+	IdempotencyKey       string         `json:"idempotencyKey,omitempty"`
+	ClientOperationID    string         `json:"clientOperationId,omitempty"`
 	Input                map[string]any `json:"input"`
 	TraceID              string         `json:"-"`
 	RequestID            string         `json:"-"`

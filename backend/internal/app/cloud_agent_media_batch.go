@@ -62,20 +62,21 @@ type cloudAgentMediaBatch struct {
 }
 
 type cloudAgentMediaBatchItem struct {
-	NodeID          string   `json:"nodeId"`
-	Title           string   `json:"title,omitempty"`
-	Arguments       string   `json:"arguments"`
-	ResolvedHash    string   `json:"resolvedHash"`
-	SpecHash        string   `json:"specHash"`
-	Amount          int64    `json:"amountMicrocredits"`
-	Duration        int      `json:"durationSeconds,omitempty"`
-	ResourceIDs     []string `json:"resourceIds,omitempty"`
-	Status          string   `json:"status"`
-	TaskIDs         []string `json:"taskIds,omitempty"`
-	Attempts        int      `json:"attempts,omitempty"`
-	PromptChanged   bool     `json:"promptChanged,omitempty"`
-	PreviousNodeIDs []string `json:"previousNodeIds,omitempty"`
-	Error           string   `json:"error,omitempty"`
+	NodeID          string              `json:"nodeId"`
+	Title           string              `json:"title,omitempty"`
+	Arguments       string              `json:"arguments"`
+	ResolvedHash    string              `json:"resolvedHash"`
+	SpecHash        string              `json:"specHash"`
+	Amount          int64               `json:"amountMicrocredits"`
+	Duration        int                 `json:"durationSeconds,omitempty"`
+	PinnedRoute     *pinnedLogicalRoute `json:"pinnedRoute,omitempty"`
+	ResourceIDs     []string            `json:"resourceIds,omitempty"`
+	Status          string              `json:"status"`
+	TaskIDs         []string            `json:"taskIds,omitempty"`
+	Attempts        int                 `json:"attempts,omitempty"`
+	PromptChanged   bool                `json:"promptChanged,omitempty"`
+	PreviousNodeIDs []string            `json:"previousNodeIds,omitempty"`
+	Error           string              `json:"error,omitempty"`
 }
 
 func (b *cloudAgentMediaBatch) active() bool {

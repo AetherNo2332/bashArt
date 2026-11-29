@@ -418,21 +418,15 @@ func normalizeImageSizeIntent(spec CapabilitySpec, intent ModelRequestIntent) Mo
 	} else if spec.ImageParameters == nil {
 		tier = stringValue(intent.Options["quality"])
 	}
-	preset, ok := declaredImageSizePreset(spec.ImageSize.Presets, value, tier, "")
-	if !ok {
+	normalized := NewCapabilityView(spec, nil).SizeOf(value, tier, spec.ImageSize.Parameter == "size")
+	if normalized == "" || normalized == strings.TrimSpace(value) {
 		return intent
 	}
 	options := make(map[string]any, len(intent.Options))
 	for key, option := range intent.Options {
 		options[key] = option
 	}
-	if spec.ImageSize.Parameter == "size" {
-		options["size"] = strings.TrimSpace(preset.Size)
-	} else {
-		// Equivalent ratios may match, but providers validate declared enum text
-		// (for example 21:9, not its reduced numeric representation 7:3).
-		options["size"] = strings.TrimSpace(preset.Ratio)
-	}
+	options["size"] = normalized
 	intent.Options = options
 	return intent
 }

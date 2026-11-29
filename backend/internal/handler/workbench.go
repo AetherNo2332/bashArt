@@ -5,12 +5,42 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
+
+func handleCreateWorkbenchTaskRoute(svc *service.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, svc)
+		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<20)
+		var req service.WorkbenchTaskInput
+		if err := decodeWorkbenchJSON(c, &req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		if strings.TrimSpace(req.IdempotencyKey) == "" {
+			req.IdempotencyKey = strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+		}
+		task, err := svc.CreateWorkbenchTask(user.ID, req, TraceID(c), RequestID(c))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, task)
+	}
+}
 
 func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
 	r.GET("/workbench/tools", func(c *gin.Context) {
@@ -44,29 +74,7 @@ func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, tasks)
 	})
-	r.POST("/workbench/tasks", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<20)
-		var req service.WorkbenchTaskInput
-		if err := decodeWorkbenchJSON(c, &req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		task, err := svc.CreateWorkbenchTask(user.ID, req, TraceID(c), RequestID(c))
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, task)
-	})
+	r.POST("/workbench/tasks", handleCreateWorkbenchTaskRoute(svc))
 	admin := r.Group("/admin/workbench/tools")
 	admin.GET("", func(c *gin.Context) {
 		user, err := currentUser(c, svc)

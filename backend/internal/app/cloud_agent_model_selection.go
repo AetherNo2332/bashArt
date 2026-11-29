@@ -93,6 +93,44 @@ func (s *Service) matchCloudAgentDefaultLogicalModel(access *userGroupAccess, de
 	return false, fmt.Errorf("项目默认%s模型不可用或能力不匹配，请在项目设置中重新选择模型", cloudAgentModeLabel(a.Mode))
 }
 
+func (s *Service) cloudAgentMediaModelName(a cloudAgentMediaArgs) (string, error) {
+	if !cloudAgentGenerationModeSupported(a.Mode) {
+		return "", BadAuthRequest("生成模式当前不受 Agent 支持")
+	}
+	// 只把模型标识翻译成展示名，不做授权；授权在任务准入和账单预留中按用户分组完成。
+	access, err := s.systemGroupAccess()
+	if err != nil {
+		return "", err
+	}
+	if a.LogicalModelID != "" {
+		models, err := s.PublicLogicalModels(access, nil)
+		if err != nil {
+			return "", err
+		}
+		for _, m := range models {
+			if m.ID == a.LogicalModelID && m.Available && normalizeCapability(m.Capability) == normalizeCapability(a.Mode) {
+				return m.Name, nil
+			}
+		}
+		return "", BadAuthRequest("模型目录已变化，请重新读取目录并询问用户选择模型")
+	}
+	catalog, err := s.ModelCatalog(access, nil)
+	if err != nil {
+		return "", err
+	}
+	for _, channel := range catalog.Channels {
+		if channel.ID != a.ChannelID {
+			continue
+		}
+		for _, m := range channel.Models {
+			if m.ModelKey == a.ChannelModelKey && m.Available && normalizeCapability(m.Capability) == normalizeCapability(a.Mode) {
+				return m.DisplayName, nil
+			}
+		}
+	}
+	return "", BadAuthRequest("模型目录已变化，请重新读取目录并询问用户选择模型")
+}
+
 func cloudAgentModelSelectionProvided(raw string) bool {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(raw), &fields); err != nil || fields == nil {

@@ -175,7 +175,8 @@ export function prepareBackendToolGenerationTask(options: BackendToolGenerationO
 }
 
 export async function runBackendToolGenerationTask(options: BackendToolGenerationOptions): Promise<ToolResponseResult> {
-    const task = await createGenerationTask(prepareBackendToolGenerationTask(options));
+    const taskInput = prepareBackendToolGenerationTask(options);
+    const task = await createGenerationTask({ ...taskInput, idempotencyKey: `tool:${createClientUUID()}` });
     options.onTaskCreated?.(task);
     const completed = await waitForGenerationTask(task.id, { signal: options.signal, initialTask: task, onTextDelta: options.onDelta });
     const result = parseBackendGenerationResult(completed);
@@ -193,17 +194,22 @@ export async function runBackendGenerationTaskBatch(options: BackendGenerationTa
     if (options.retryContextsByBatchIndex && options.retryContextsByBatchIndex.length !== count) throw new Error("生成重试批次任务数量不匹配");
     const prepared = await prepareGenerationReferences(options);
     throwIfAborted(options.signal);
+    const batchOperationId = options.clientOperationId || `gen:${dependencies.createId()}`;
     return Promise.allSettled(
-        Array.from({ length: count }, (_, batchIndex) =>
-            createAndWaitGenerationTask(
+        Array.from({ length: count }, (_, batchIndex) => {
+            const retryContext = options.retryContextsByBatchIndex?.[batchIndex];
+            return createAndWaitGenerationTask(
                 {
                     ...options,
+                    clientOperationId: retryContext?.clientOperationId || `${batchOperationId}:${batchIndex}`,
+                    retryOf: retryContext?.retryOf ?? options.retryOf,
+                    attemptGroupId: retryContext?.attemptGroupId ?? options.attemptGroupId,
                     metadata: { ...options.metadata, batchIndex, batchCount: count },
                 },
                 prepared,
                 dependencies,
-            ),
-        ),
+            );
+        }),
     );
 }
 
@@ -277,7 +283,8 @@ async function createAndWaitGenerationTask(options: BackendGenerationTaskOptions
 }
 
 async function createBackendGenerationTask(options: BackendGenerationTaskOptions, prepared: PreparedGenerationReferences, dependencies: GenerationTaskDependencies) {
-    const task = await dependencies.createTask(backendGenerationTaskInput(options, prepared));
+    const clientOperationId = options.clientOperationId || `gen:${dependencies.createId()}`;
+    const task = await dependencies.createTask(backendGenerationTaskInput({ ...options, clientOperationId }, prepared));
     options.onTaskUpdate?.(task);
     return task;
 }
@@ -304,6 +311,7 @@ function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepa
         ...(workflow ? { provider: workflow.provider } : {}),
         model: workflow?.taskModel || config.model,
         ...(logicalModelId ? { logicalModelId } : {}),
+        ...(options.clientOperationId ? { idempotencyKey: options.clientOperationId, clientOperationId: options.clientOperationId } : {}),
         input: {
             mode,
             prompt,

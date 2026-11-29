@@ -6,28 +6,17 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
+	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
-	r.GET("/admin/text-replay-stats", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		stats, err := svc.AdminTextReplayStats(user)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, stats)
-	})
-	r.POST("/tasks", func(c *gin.Context) {
+func handleCreateTaskRoute(svc *service.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
@@ -45,13 +34,39 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		req.TraceID = TraceID(c)
 		req.RequestID = RequestID(c)
+		if strings.TrimSpace(req.IdempotencyKey) == "" {
+			req.IdempotencyKey = strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+		}
 		task, err := svc.CreateTask(user.ID, req)
 		if err != nil {
+			var appErr *service.AppError
+			var modelErr *service.ModelError
+			if _, isPlatform := cp.AsError(err); isPlatform || errors.As(err, &appErr) || errors.As(err, &modelErr) {
+				failService(c, err)
+				return
+			}
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
 		ok(c, task)
+	}
+}
+
+func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
+	r.GET("/admin/text-replay-stats", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		stats, err := svc.AdminTextReplayStats(user)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, stats)
 	})
+	r.POST("/tasks", handleCreateTaskRoute(svc))
 	r.POST("/timeline/transcriptions", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {

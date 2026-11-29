@@ -66,9 +66,10 @@ func (p *creationPlatform) platformTaskRequest(userID string, req cp.GenerationR
 			return CreateTaskRequest{}, cp.NewError(cp.CodeInvalidRequest, "不支持的生成参数："+key)
 		}
 	}
+	metadata := map[string]any{"source": "creation_platform", "application": req.Business.Application}
 	input := map[string]any{
 		"mode": capability, "prompt": strings.TrimSpace(req.Prompt), "config": config,
-		"metadata": map[string]any{"source": "creation_platform", "application": req.Business.Application},
+		"metadata": metadata,
 	}
 	if req.Model.LogicalModelID != "" && len(options) > 0 {
 		input["capabilityOptions"] = options
@@ -76,47 +77,20 @@ func (p *creationPlatform) platformTaskRequest(userID string, req cp.GenerationR
 	if capability == "text" {
 		input["textOptions"] = textOptions
 	}
-	if err := p.attachPlatformReferences(userID, req.References, input); err != nil {
+	if err := p.s.materializePlatformReferences(userID, req.Capability, req.References, input, metadata); err != nil {
 		return CreateTaskRequest{}, err
 	}
-	// 未指定 operation 时留空，由模型能力声明的默认操作决定（例如视频的 text_to_video），不拿能力名充当操作名。
+	// 未指定 operation 时留空，由模型能力声明的默认操作决定（例如视频的 text_to_video），不拿能力名充当操作名；
+	// 视频任务在元数据里补充统一的 videoEditOperation，供声明式协议解析首尾帧与参考角色。
 	operation := strings.TrimSpace(req.Operation)
+	if req.Capability == cp.CapabilityVideo {
+		metadata["videoEditOperation"] = cp.DeriveOperation(cp.CapabilityVideo, operation, req.References)
+	}
 	return CreateTaskRequest{
-		Type: "canvas_" + capability, Operation: operation, Prompt: strings.TrimSpace(req.Prompt),
+		Type: cp.TaskType(req.Capability), Operation: operation, Prompt: strings.TrimSpace(req.Prompt),
 		Model: strings.TrimSpace(req.Model.ModelKey), LogicalModelID: strings.TrimSpace(req.Model.LogicalModelID),
 		Input: input, TraceID: req.TraceID,
 	}, nil
-}
-
-// attachPlatformReferences 只接受调用者本人、已就绪且类型一致的资源，并按既有任务输入的分组写入。
-func (p *creationPlatform) attachPlatformReferences(userID string, references []cp.ReferenceResource, input map[string]any) error {
-	groups := map[string][]any{}
-	for _, ref := range references {
-		resource, err := p.s.repo.ResourceForUser(userID, strings.TrimSpace(ref.ResourceID))
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return cp.NewError(cp.CodeReferenceUnavailable, "参考素材不存在或不属于当前账号")
-		}
-		if err != nil {
-			return err
-		}
-		if resource.Status != model.ResourceStatusReady || resource.Kind != ref.Kind {
-			return cp.NewError(cp.CodeReferenceUnavailable, "参考素材尚未就绪或类型不符")
-		}
-		media := map[string]any{"id": resource.ID, "type": resource.Kind, "storageKey": "resource:" + resource.ID, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs}
-		if ref.Role != "" {
-			media["role"] = ref.Role
-		}
-		if ref.Role == "mask" {
-			input["mask"] = media
-			continue
-		}
-		key := map[string]string{"image": "referenceImages", "video": "referenceVideos", "audio": "referenceAudios"}[ref.Kind]
-		groups[key] = append(groups[key], media)
-	}
-	for key, list := range groups {
-		input[key] = list
-	}
-	return nil
 }
 
 func (p *creationPlatform) Submit(_ context.Context, caller cp.Caller, req cp.GenerationRequest) (cp.SubmitReceipt, error) {

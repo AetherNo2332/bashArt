@@ -212,13 +212,19 @@ export async function executeImageGeneration(
     let failureCount = 0;
     let representativeFailure: GenerationFailureMetadata | undefined;
     await Promise.all(
-        targetIds.map(async (targetId) => {
+        targetIds.map(async (targetId, targetIndex) => {
+            const targetRetryContext = retryContext
+                ? {
+                      ...retryContext,
+                      clientOperationId: targetIds.length > 1 ? `${retryContext.clientOperationId}:${targetIndex}` : retryContext.clientOperationId,
+                  }
+                : undefined;
             try {
                 await runCanvasGenerationTaskToConsumer(
                     {
                         projectId,
                         nodeId: targetId,
-                        ...retryContext,
+                        ...targetRetryContext,
                         mode: "image",
                         prompt: effectivePrompt,
                         config: { ...generationConfig, count: "1" },

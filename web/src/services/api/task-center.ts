@@ -137,6 +137,8 @@ export type CreateTaskInput = {
     provider?: string;
     model?: string;
     logicalModelId?: string;
+    idempotencyKey?: string;
+    clientOperationId?: string;
     input?: Record<string, unknown>;
 };
 export function createGenerationTask(input: CreateTaskInput) {
