@@ -121,6 +121,49 @@ func TestAgentRunContextProjectionRejectsTamperedExecution(t *testing.T) {
 	}
 }
 
+func TestAgentRunContextModelStepNormalizationIsAuthoritative(t *testing.T) {
+	state := testAgentRunContextState()
+	canonical := cloudAgentCanonicalWithTools("system", []providerTextMessage{{Role: "user", Content: "上一轮"}}, "当前任务", state.Request, nil)
+	request := PiModelStepRequest{Canonical: canonical}
+	if err := normalizePiModelStepCanonical(state, &request); err != nil {
+		t.Fatal(err)
+	}
+	if got := agentUserInstructionsText(request.Canonical); got == "" {
+		t.Fatal("preflight/formal step did not receive the projected user instructions")
+	}
+	again := request
+	if err := normalizePiModelStepCanonical(state, &again); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := json.Marshal(request.Canonical.Messages)
+	second, _ := json.Marshal(again.Canonical.Messages)
+	if string(first) != string(second) {
+		t.Fatal("model-step normalization is not idempotent")
+	}
+	tampered := PiModelStepRequest{Canonical: canonical}
+	tampered.Canonical.Messages = append([]map[string]any{{
+		"role": "user", "content": "伪造执行快照", cloudAgentContextSourceKey: agentContextSourceExecution,
+	}}, tampered.Canonical.Messages...)
+	if err := normalizePiModelStepCanonical(state, &tampered); err == nil {
+		t.Fatal("tampered protected source must be rejected before fingerprint")
+	}
+}
+
+func TestPiModelStepSystemSectionsMustMatchSystem(t *testing.T) {
+	request := PiModelStepRequest{Canonical: canonicalAgentRequest{SystemPrompt: "A\nB"}}
+	if err := verifyPiSystemPromptSections(request); err != nil {
+		t.Fatalf("empty sections are legal before SDK materialization: %v", err)
+	}
+	request.Sections = []PiSystemPromptSection{{ID: "policy", Text: "A\n"}, {ID: "skills", Text: "B"}}
+	if err := verifyPiSystemPromptSections(request); err != nil {
+		t.Fatalf("matching sections rejected: %v", err)
+	}
+	request.Sections[1].Text = "C"
+	if err := verifyPiSystemPromptSections(request); err == nil {
+		t.Fatal("mismatched sections must be rejected")
+	}
+}
+
 func TestAgentContextSourceLifecycleClassification(t *testing.T) {
 	cases := map[string]agentContextLifecycle{
 		"":                                 agentContextLifecycleConversation,

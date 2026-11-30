@@ -59,13 +59,18 @@ func TestPiVisionOriginalsAreRequestOnly(t *testing.T) {
 	if len(cloudAgentCanonicalImageKeys(&next)) != 0 || !strings.Contains(cloudAgentJSON(next.Messages), `summarySaved`) {
 		t.Fatal("after saving an observation, the next step must use the text receipt without replaying pixels")
 	}
-	for idx, message := range projected.Messages[:indexes[0]] {
-		if stringField(message, cloudAgentContextSourceKey) == "runtime" {
-			break
+	nextIndex := 0
+	for _, message := range projected.Messages[:indexes[0]] {
+		if stringField(message, cloudAgentContextSourceKey) != "" {
+			continue
 		}
-		if cloudAgentJSON(message) != cloudAgentJSON(next.Messages[idx]) {
-			t.Fatalf("conversation prefix changed at message %d", idx)
+		for nextIndex < len(next.Messages) && stringField(next.Messages[nextIndex], cloudAgentContextSourceKey) != "" {
+			nextIndex++
 		}
+		if nextIndex >= len(next.Messages) || cloudAgentJSON(message) != cloudAgentJSON(next.Messages[nextIndex]) {
+			t.Fatalf("conversation prefix changed at message %d", nextIndex)
+		}
+		nextIndex++
 	}
 }
 

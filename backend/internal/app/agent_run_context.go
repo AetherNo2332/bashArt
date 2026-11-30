@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"yingce/backend/internal/kernel"
 )
 
 const (
@@ -209,6 +211,35 @@ func agentUserInstructionsText(canonical canonicalAgentRequest) string {
 	return ""
 }
 
+// piRunContextMessages 输出 Go 已渲染的投影消息位置，供 Node 原样搬运。
+func piRunContextMessages(canonical canonicalAgentRequest) []PiRunContextMessage {
+	messages := make([]PiRunContextMessage, 0, len(canonical.Messages))
+	for index, message := range canonical.Messages {
+		source := stringField(message, cloudAgentContextSourceKey)
+		if source == "" {
+			continue
+		}
+		messages = append(messages, PiRunContextMessage{Source: source, Content: stringField(message, "content"), Index: index})
+	}
+	return messages
+}
+
+// verifyPiSystemPromptSections 校验 SDK 自报的系统提示分段与实际 system 字符串一致；
+// 空 sections 是首步尚未物化的合法情形。
+func verifyPiSystemPromptSections(request PiModelStepRequest) error {
+	if len(request.Sections) == 0 {
+		return nil
+	}
+	var builder strings.Builder
+	for _, section := range request.Sections {
+		builder.WriteString(section.Text)
+	}
+	if strings.TrimSpace(builder.String()) != strings.TrimSpace(request.Canonical.SystemPrompt) {
+		return kernel.Forbidden("Agent 系统提示分段与 system 不一致")
+	}
+	return nil
+}
+
 // projectCloudAgentRunContext 从 Run 冻结快照确定性重建受保护来源：
 // 缺失补齐、重复规整、内容不一致拒绝；无来源标记的用户/助理正文原样保留。
 func projectCloudAgentRunContext(state *cloudAgentRuntime, canonical canonicalAgentRequest) (canonicalAgentRequest, error) {
@@ -253,7 +284,9 @@ func projectCloudAgentRunContext(state *cloudAgentRuntime, canonical canonicalAg
 		}
 	}
 	if len(facts) > 0 {
-		if len(filtered) > 0 {
+		// 只在最后一条是当前用户任务时插到它前面；若 transcript 以 tool 回执结束，
+		// 追加到末尾，绝不能把 Run 事实插进 assistant 工具调用与结果之间。
+		if len(filtered) > 0 && stringField(filtered[len(filtered)-1], "role") == "user" {
 			last := filtered[len(filtered)-1]
 			filtered = append(append(filtered[:len(filtered)-1], facts...), last)
 		} else {
