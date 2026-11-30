@@ -195,3 +195,23 @@ describe("Agent context usage events", () => {
         expect(state.lastCompaction).toBeNull();
     });
 });
+
+it("breakdown exposes native system and run message segments", () => {
+    const usage = emptyAgentContextUsage("run-segments");
+    usage.reading = {
+        breakdown: {
+            buckets: [{ key: "system", label: "system", tokens: 1000, bytes: 4000 }],
+            systemSegments: [
+                { key: "skills", label: "技能索引", tokens: 120, bytes: 480 },
+                { key: "cwd", label: "运行目录", tokens: 4, bytes: 16 },
+            ],
+            messageSegments: [{ key: "agent_user_instructions", label: "用户指令", tokens: 30, bytes: 120 }],
+        },
+    };
+    const view = presentAgentContextUsage(usage);
+    const keys = view.breakdown.map((item) => item.key);
+    expect(keys).toContain("system:skills");
+    expect(keys).toContain("system:cwd");
+    expect(keys).toContain("message:agent_user_instructions");
+    expect(view.breakdown.find((item) => item.key === "system:skills")?.label).toBe("系统 · 技能索引 <skills>");
+});

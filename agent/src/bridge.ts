@@ -32,6 +32,13 @@ export interface PiCanonical {
   promptCacheKey?: string;
 }
 
+/** SDK 实际物化的系统提示分段（含 preamble/skills/cwd），Go 只做结构与计量校验。 */
+export interface PiSystemPromptSection {
+  id: string;
+  label?: string;
+  text: string;
+}
+
 export interface PiSkillFile {
   path: string;
   sha256: string;
@@ -348,18 +355,21 @@ export class CanvasBridge {
   }
 
   async modelPreflight(run: PiSnapshot, canonical: PiCanonical, signal?: AbortSignal, harnessHash?: string,
-    harness?: PromptParts): Promise<PiModelStepView> {
-    return this.request("POST", `/runs/${encodeURIComponent(run.runId)}/model-preflight`, { canonical, harnessHash, harness }, run, signal);
+    harness?: PromptParts, sections?: PiSystemPromptSection[]): Promise<PiModelStepView> {
+    const body: Record<string, unknown> = { canonical, harnessHash, harness };
+    if (sections?.length) body.sections = sections;
+    return this.request("POST", `/runs/${encodeURIComponent(run.runId)}/model-preflight`, body, run, signal);
   }
 
   async modelStep(run: PiSnapshot, canonical: PiCanonical, signal?: AbortSignal,
     onTextDelta?: (delta: string) => void, harnessHash?: string,
-    harness?: PromptParts): Promise<{ taskId: string; result: CanvasModelResult }> {
+    harness?: PromptParts, sections?: PiSystemPromptSection[]): Promise<{ taskId: string; result: CanvasModelResult }> {
     const path = `/runs/${encodeURIComponent(run.runId)}/model-steps`;
     // harnessHash 让服务端在首个模型步固化提示合同、之后拒绝漂移（见 harnessHash 的注释）。
     // 服务端路由用 DisallowUnknownFields 解码，所以这两个字段必须在 Go 侧已声明。
     const body: Record<string, unknown> = { canonical };
     if (harnessHash) body.harnessHash = harnessHash;
+    if (sections?.length) body.sections = sections;
     // 正文只在首个模型步被固化（Go 存快照）；之后每一步重发同一份用于校验，
     // 这样"哪一份 Harness 参与了这个运行"在服务端是可核对的事实，而不是 Node 的内存。
     if (harness) body.harness = harness;

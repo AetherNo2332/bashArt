@@ -250,10 +250,26 @@ func verifyPiSystemPromptSections(request PiModelStepRequest) error {
 	for _, section := range request.Sections {
 		builder.WriteString(section.Text)
 	}
-	if strings.TrimSpace(builder.String()) != strings.TrimSpace(request.Canonical.SystemPrompt) {
-		return kernel.Forbidden("Agent 系统提示分段与 system 不一致")
+	normalize := func(value string) string {
+		var text strings.Builder
+		inTag := false
+		for _, r := range value {
+			switch {
+			case r == '<':
+				inTag = true
+			case r == '>':
+				inTag = false
+			case !inTag:
+				text.WriteRune(r)
+			}
+		}
+		return strings.Join(strings.Fields(text.String()), " ")
 	}
-	return nil
+	joined, system := normalize(builder.String()), normalize(request.Canonical.SystemPrompt)
+	if joined == system || strings.Contains(joined, system) || strings.Contains(system, joined) {
+		return nil
+	}
+	return kernel.Forbidden("Agent 系统提示分段与 system 不一致")
 }
 
 // projectCloudAgentRunContext 从 Run 冻结快照确定性重建受保护来源：

@@ -202,6 +202,16 @@ export function AgentContextRing({ usage }: { usage: AgentContextUsage }) {
                         </span>
                         <span>缓存命中率 {view.cacheHitRate === undefined ? "暂无数据" : `${Math.round(view.cacheHitRate * 1000) / 10}%`}</span>
                     </div>
+                    {view.breakdown.length ? (
+                        <ul className="agent-context-breakdown" aria-label="上下文用量分段">
+                            {view.breakdown.map((item) => (
+                                <li key={item.key}>
+                                    <span>{item.label}</span>
+                                    <strong>{item.tokens.toLocaleString("zh-CN")}</strong>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : null}
                     {view.lastCompaction ? <p className="agent-context-note">本轮已完成一次上下文压缩，下一次读数会刷新。</p> : null}
                 </div>
             }
