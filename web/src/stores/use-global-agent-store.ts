@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { AGENT_PANEL_DOCK_KEY, LEGACY_AGENT_PANEL_WIDTH_KEY, migrateAgentPanelDock, restoreAgentPanelDock, type AgentPanelDockPreference } from "@/lib/canvas/agent-panel-dock";
+import { AGENT_PANEL_DOCK_KEY, LEGACY_AGENT_PANEL_WIDTH_KEY, migrateAgentPanelDock, restoreAgentPanelDock, type AgentPanelDockPreference } from "@/lib/agent/agent-panel-dock";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { CanvasNodeData } from "@/types/canvas";
 import { closeAgentPanelSurface, isAgentPanelSurfaceOpen, openAgentPanelSurface, subscribeAgentPanelSurface } from "@/stores/use-agent-panel-surface";

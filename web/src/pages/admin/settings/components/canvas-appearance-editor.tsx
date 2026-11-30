@@ -14,7 +14,7 @@ import {
     type AgentAvatarBundleManifest,
     type AgentAvatarState,
     type CanvasAppearance,
-} from "@/lib/canvas/agent-appearance";
+} from "@/lib/agent/agent-appearance";
 import { agentAvatarBundleFileURL, live2DModelURL, uploadAgentAvatarBundle, uploadLive2D } from "@/services/api/appearance";
 import { AgentAvatarVideo } from "@/components/canvas/agent-avatar-video";
 

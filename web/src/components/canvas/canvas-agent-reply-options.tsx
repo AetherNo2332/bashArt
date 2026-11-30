@@ -1,7 +1,7 @@
 import { ArrowRight } from "lucide-react";
 import type { CSSProperties, SyntheticEvent } from "react";
 
-import { extractAgentReplyOptions, type AgentReplyOption, type AgentReplyOptions } from "@/lib/canvas/agent-reply-options";
+import { extractAgentReplyOptions, type AgentReplyOption, type AgentReplyOptions } from "@/lib/agent/agent-reply-options";
 import { requestAgentPrefill, type AgentPrefillOutcome } from "@/stores/use-global-agent-store";
 
 type AgentReplyOptionCardsProps = {

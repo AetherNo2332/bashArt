@@ -18,6 +18,9 @@ export type AgentPanelSelection = {
     episodeId?: string;
     maxCredits?: number;
     focusNodeIds?: string[];
+    subagentEnabled?: boolean;
+    subagentWriteEnabled?: boolean;
+    storyboardDisabled?: boolean;
 };
 
 export type AgentPanelBuildRequestInput = {
@@ -50,6 +53,8 @@ export type AgentPanelBindings = {
     attachmentBlockReason?: string;
     addFiles?: (files: FileList | File[] | null) => void | string[] | Promise<void | string[]>;
     prepareSubmission?: () => Promise<void>;
+    /** Current per-canvas subagent consent; only the canvas adapter supplies it today. */
+    subagent?: { enabled: boolean; writeEnabled: boolean };
     /** Canvas adapter only: undo the changes belonging to one terminal run. */
     undoRun?: (runId: string) => Promise<void>;
     onEvent?: (event: AgentEvent) => void;
@@ -76,7 +81,7 @@ export type AgentPanelAdapter = {
     configId: string;
     owner: string;
     buildRequest: (input: AgentPanelBuildRequestInput) => AgentRunRequest;
-    useBindings?: () => AgentPanelBindings;
+    useBindings?: (input: { capabilities: AgentCapabilities; busy: boolean; runId?: string }) => AgentPanelBindings;
 };
 
 const adapters = new Map<string, AgentPanelAdapter>();

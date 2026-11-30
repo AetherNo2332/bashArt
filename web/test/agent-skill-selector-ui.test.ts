@@ -9,8 +9,8 @@ test("skill library removes count limits and shows global provenance", async () 
     expect(modal).not.toContain("selectedCount < 8");
     expect(modal).toContain("全局默认");
     expect(modal).toContain("globalDefaultSkillIds");
-    const panel = await Bun.file(new URL("../src/components/canvas/canvas-cloud-agent-panel.tsx", import.meta.url)).text();
-    expect(panel).toContain("globalDefaultSkillIds={globalDefaultSkillIds}");
+    const panel = await Bun.file(new URL("../src/components/agent/agent-panel.tsx", import.meta.url)).text();
+    expect(panel).toContain("globalDefaultSkillIds={defaultSkills.map((skill) => skill.skillId)}");
 });
 
 test("budget refusal presents the backend message", () => {

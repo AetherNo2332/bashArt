@@ -297,7 +297,9 @@ func validateCloudAgentPolicySnapshot(snapshot cloudAgentPolicySnapshot) error {
 	systemMatches := snapshot.SystemPolicyID == system.ID && snapshot.SystemPolicyVersion == system.Version && snapshot.SystemPolicyHash == system.Hash
 	generalMatches := snapshot.CompilerVersion == cloudAgentCompilerVersion &&
 		snapshot.SystemPolicyID == general.ID && snapshot.SystemPolicyVersion == general.Version && snapshot.SystemPolicyHash == general.Hash
-	if (!systemMatches && !generalMatches) || snapshot.MediaPolicyID != media.ID || snapshot.MediaPolicyVersion != media.Version {
+	// P3 兼容窗口：允许已开启 Profile 提示的词合同恢复运行；默认部署不会产生这类快照。
+	profileMatches := cloudAgentPolicySnapshotMatchesProfile(snapshot)
+	if (!systemMatches && !generalMatches && !profileMatches) || snapshot.MediaPolicyID != media.ID || snapshot.MediaPolicyVersion != media.Version {
 		return errors.New("Agent runtime policy version is unsupported")
 	}
 	// An existing run keeps its admitted prompt and tool schema. Never resume it
@@ -312,6 +314,21 @@ func validateCloudAgentPolicySnapshot(snapshot cloudAgentPolicySnapshot) error {
 // record without treating the current binary as its authorization source.
 // Version/hash equality with the current runtime is checked separately, only
 // when an old run is about to execute again.
+// cloudAgentPolicySnapshotMatchesProfile 识别 P3 Profile 合同，单独成函数以守住复杂度上限。
+func cloudAgentPolicySnapshotMatchesProfile(snapshot cloudAgentPolicySnapshot) bool {
+	registry := defaultAgentProfiles()
+	if registry == nil {
+		return false
+	}
+	for _, compiled := range registry.All() {
+		if snapshot.SystemPolicyID == compiled.Profile.ID && snapshot.SystemPolicyVersion == compiled.Profile.Version &&
+			snapshot.SystemPolicyHash == compiled.ProfileHash {
+			return true
+		}
+	}
+	return false
+}
+
 func validateCloudAgentPolicySnapshotStructure(snapshot cloudAgentPolicySnapshot) error {
 	for _, field := range []struct {
 		name  string

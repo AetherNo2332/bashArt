@@ -1,0 +1,96 @@
+# P3 接线前核对
+schemaVersion: agent-profile/v1
+id: drama.analysis
+version: 4
+businessType: drama
+isDefault: true
+authorizer: drama_project
+
+tools:
+  readOnly: true
+  businessTools:
+    - task_get
+    - drama_read_episode
+  systemTools:
+    planUpdate: true
+    finishRun: true
+    askUser: true
+    skillRead: true
+  features:
+    visionFromModel: false
+    webSearch: false
+    shortplayFromCanvas: false
+    storyboard:
+      supported: false
+      defaultEnabled: false
+      toggleScope: ""
+    subagents:
+      supported: false
+      allowWrite: false
+
+prompts:
+  compilerVersion: profile-compiler/v1
+  systemFragments:
+    - id: core
+      label: 通用运行策略
+      path: core-runtime.md
+    - id: drama_boundary
+      label: 短剧顾问边界
+      path: drama-advisor.md
+  dynamicContext:
+    builders:
+      - drama_episode
+    includeSharedPreferences: true
+    includeExecutionSnapshot: true
+
+permissions:
+  modes:
+    - read_only
+  defaultMode: read_only
+  memoryPolicy: "off"
+  interactionPolicy: ask_user
+
+budgets:
+  credits:
+    defaultMax: 20
+    min: 1
+    max: 200
+  steps:
+    defaultMax: 12
+    max: 24
+  generation:
+    maxTasksDefault: 0
+    maxTasksCeiling: 0
+    maxVideoSecondsDefault: 0
+    maxVideoSecondsCeiling: 0
+
+skills:
+  allowUserSkills: false
+  defaultScopes:
+    - global
+    - drama
+  pinnedSkillIds: []
+
+modelRequirements:
+  text: true
+  toolCalling: true
+  vision: false
+  streamOutput: true
+  minContextWindowTokens: 0
+
+panelCapabilities:
+  title: 短剧 Agent
+  placeholder: 讨论剧情、人物与镜头；正式拆分仍在工作台触发
+  welcome: 先讨论本集内容。每轮发送时会冻结当前剧集作为分析目标。
+  docking: floating
+  controls:
+    model: true
+    reasoning: true
+    skills: true
+    contextUsage: true
+    sendMode: true
+    permissionMode: false
+    budget: false
+  slots:
+    - episode-target
+  contextScopes: []

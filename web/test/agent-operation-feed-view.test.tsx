@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AgentOperationFeed, AgentReasoningFeed, type CloudAgentChatMessage } from "@/components/canvas/canvas-cloud-agent-chat-ui";
-import { buildAgentFeedSegments } from "@/lib/canvas/agent-operation-feed";
+import { buildAgentFeedSegments } from "@/lib/agent/agent-operation-feed";
 import { canvasThemes } from "@/lib/canvas-theme";
 
 const step = (id: string, title: string, text: string, detail: unknown = { eventType: "tool_completed" }): CloudAgentChatMessage => ({ id, role: "tool", title, text, detail });

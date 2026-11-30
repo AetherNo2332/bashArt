@@ -4080,6 +4080,45 @@ paths:
         "200": {$ref: "#/components/responses/Envelope"}
         "403": {$ref: "#/components/responses/Error"}
         "409": {$ref: "#/components/responses/Error"}
+  /agent/scopes/{type}/{id}/features/{key}:
+    parameters:
+      - {in: path, name: type, required: true, schema: {type: string, enum: [canvas]}}
+      - {in: path, name: id, required: true, schema: {type: string}}
+      - {in: path, name: key, required: true, schema: {type: string, enum: [subagents]}}
+    get:
+      tags: [agent]
+      summary: 读取业务范围特性授权（首批 canvas + subagents）
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {description: "reason=agent_scope_unsupported 或 agent_feature_unsupported"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    put:
+      tags: [agent]
+      summary: CAS 更新业务范围特性授权（与 /agent/subagent-policy 共用 revision）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedRevision, state]
+              properties:
+                expectedRevision: {type: integer, format: int64, minimum: 0}
+                state:
+                  type: object
+                  additionalProperties: false
+                  required: [enabled, writeEnabled]
+                  properties:
+                    enabled: {type: boolean}
+                    writeEnabled: {type: boolean}
+      responses:
+        "200": {$ref: "#/components/responses/Envelope"}
+        "400": {description: "非法 JSON 或 writeEnabled 未先开启 enabled"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {description: "agent_feature_consent_conflict，重新读取 revision"}
   /agent/workspaces/{canvasId}:
     parameters:
       - {in: path, name: canvasId, required: true, schema: {type: string}}

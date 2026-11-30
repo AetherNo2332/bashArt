@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"yingce/backend/internal/prompts"
@@ -12,6 +13,10 @@ const (
 	cloudAgentCompilerVersion  = "cloud-agent-policy-compiler/v8"
 	cloudAgentDefaultReasoning = "off"
 )
+
+func agentProfilePromptsEnabled() bool {
+	return os.Getenv("CANVAS_AGENT_PROFILE_PROMPTS") == "1"
+}
 
 type cloudAgentPolicySnapshot struct {
 	SystemPolicyID       string `json:"systemPolicyId"`
@@ -155,6 +160,14 @@ func compileCloudAgentPoliciesForRuntime(req CloudAgentRequest, skills []cloudAg
 	system, media, err := prompts.LoadAgentPoliciesForBusiness(businessType)
 	if err != nil {
 		return "", cloudAgentPolicySnapshot{}, err
+	}
+	// P3 兼容窗口：Profile 提示片段默认不生效，部署方逐环境开启后再切换合同哈希。
+	if agentProfilePromptsEnabled() {
+		if source, ok := profilePromptSource(businessType, req); ok {
+			system = prompts.Policy{ID: source.ID, Version: source.Version, Text: source.Text, Hash: source.Hash}
+			// 结构校验要求媒体策略身份非空；片段已包含媒体规则，这里只保留身份与哈希。
+			media = prompts.Policy{ID: media.ID, Version: media.Version, Hash: media.Hash}
+		}
 	}
 	mode := cloudAgentReasoningMode(req)
 	snapshot := cloudAgentPolicySnapshot{

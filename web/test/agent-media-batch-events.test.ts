@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { applyAgentEvent } from "@/lib/canvas/cloud-agent-events";
-import { isAgentCarrierRecord } from "@/lib/canvas/agent-operation-feed";
-import { latestAgentMediaBatch } from "@/lib/canvas/cloud-agent-media-batch";
+import { isAgentCarrierRecord } from "@/lib/agent/agent-operation-feed";
+import { latestAgentMediaBatch } from "@/lib/agent/cloud-agent-media-batch";
 import type { CloudAgentChatMessage } from "@/components/canvas/canvas-cloud-agent-chat-ui";
 import type { AgentEvent } from "@/services/api/agent";
 

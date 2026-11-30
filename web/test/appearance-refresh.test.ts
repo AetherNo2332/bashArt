@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { refreshPublicAppearance } from "../src/services/appearance-bootstrap";
-import { DEFAULT_CANVAS_APPEARANCE } from "../src/lib/canvas/agent-appearance";
+import { DEFAULT_CANVAS_APPEARANCE } from "../src/lib/agent/agent-appearance";
 import { commitPublicAppearance, normalizePublicAppearance, useAppearanceStore } from "../src/stores/use-appearance-store";
 
 test("appearance refresh synchronizes a changed Agent name", async () => {
