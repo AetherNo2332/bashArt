@@ -200,43 +200,12 @@ func compileCloudAgentPoliciesForRuntime(req CloudAgentRequest, skills []cloudAg
 	}
 	recorder.mark(&b, "capabilities", "节点能力与选型")
 	if agentBusinessScope(req).Type == "canvas" {
-		b.WriteString("\n【运行状态】中的 canvas_references 提供服务端观察到的画布素材候选。observationStatus 只描述已有观察；关系梳理无需识图，判断外观或一致性时再看图。cached_needs_validation 须由识图工具核对当前资源。\n")
+		b.WriteString("\n【运行状态】中的 canvas_references 提供服务端观察到的画布素材候选。observationStatus 只描述已有观察；关系梳理无需识图，判断外观或一致性时再看图。cached_needs_validation 须由识图工具核对当前资源。")
 		recorder.mark(&b, "canvasReferences", "画布素材引用规则")
 	}
-	// Behavior belongs to versioned policies; the compiler only projects facts.
-	context := map[string]any{
-		"source": "server_snapshot", "permissionMode": req.PermissionMode,
-		"reasoningMode": mode, "businessType": businessType,
-		"budget": map[string]any{
-			"maxCredits":         req.Budget.MaxCredits,
-			"maxGenerationTasks": req.Budget.MaxGenerationTasks, "maxVideoSeconds": req.Budget.MaxVideoSeconds,
-		},
-		"maxOutputBytes": cloudAgentMaxOutputBytes,
-	}
-	if strings.TrimSpace(canvasSummary) != "" {
-		// Callers may provide a catalog for policy-contract tests or other
-		// isolated compilation paths. The production run path deliberately
-		// passes an empty value and places the catalog in canonical messages so
-		// the stable system prefix remains cacheable.
-		context["canvasSummary"] = canvasSummary
-	}
-	if businessType == "drama" && req.DramaEpisodeID != "" {
-		// A continued Pi session keeps earlier episode snapshots in its transcript.
-		// The current run's target must remain an authoritative system fact so a
-		// newly selected episode is not shadowed by the previous turn.
-		context["drama"] = map[string]string{
-			"episodeId": req.DramaEpisodeID,
-			"readPath":  "drama:episode/" + req.DramaEpisodeID,
-		}
-	}
-	context["skillRuntimeMode"] = skillMode
-	encoded, err := json.Marshal(context)
-	if err != nil {
-		return "", cloudAgentPolicySnapshot{}, fmt.Errorf("encode Agent execution context: %w", err)
-	}
-	b.WriteString("\n\n本轮执行上下文：\n")
-	b.Write(encoded)
-	recorder.mark(&b, "execution", "本轮执行上下文（事实快照）")
+	// 执行上下文（权限/预算/短剧目标/技能模式/输出上限）属于 Run 事实，由 Go 在
+	// projectCloudAgentRunContext 中权威生成 execution_snapshot，不再拼进 system。
+	_ = canvasSummary // 仅为隔离编译测试保留参数；生产目录走 canvas_catalog。
 	snapshot.SystemSegments = recorder.segments
 	text := strings.TrimSpace(b.String())
 	if text == "" {

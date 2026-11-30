@@ -218,7 +218,7 @@ func TestCloudAgentPolicyUsesNativeSkillsWithoutInliningSkillBody(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(text, skill.Instruction) || !strings.Contains(text, `"skillRuntimeMode":"pi-native"`) || strings.Contains(text, `"skills":[`) {
+	if strings.Contains(text, skill.Instruction) || strings.Contains(text, `"skillRuntimeMode"`) || strings.Contains(text, `"skills":[`) {
 		t.Fatalf("compiled policy did not publish a safe on-demand skill manifest: %s", text)
 	}
 }
