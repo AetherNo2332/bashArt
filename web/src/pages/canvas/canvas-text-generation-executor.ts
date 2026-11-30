@@ -55,19 +55,28 @@ export async function executeTextGeneration({
             height: textConfig.height,
             metadata: { ...canvasGenerationPromptMetadata(prompt, effectivePrompt), status: NODE_STATUS_LOADING, fontSize: 14, ...skillMetadata },
         }));
-        setNodes((current) => [...current.map((node) => (node.id === nodeId && isConfigNode ? { ...node, metadata: { ...node.metadata, ...canvasGenerationPromptMetadata(prompt, effectivePrompt), status: NODE_STATUS_LOADING, errorDetails: undefined } } : node)), ...childNodes]);
+        setNodes((current) => [
+            ...current.map((node) => (node.id === nodeId && isConfigNode ? { ...node, metadata: { ...node.metadata, ...canvasGenerationPromptMetadata(prompt, effectivePrompt), status: NODE_STATUS_LOADING, errorDetails: undefined } } : node)),
+            ...childNodes,
+        ]);
         setConnections((current) => [...current, ...childIds.map((childId) => ({ id: nanoid(), fromNodeId: nodeId, toNodeId: childId }))]);
     }
 
     const textTargetIds = generateInPlace ? [nodeId, ...childIds] : childIds;
     textTargetIds.forEach((targetNodeId) => startGenerationRequest(targetNodeId, nodeId, nodeId, controller));
     const answers = await Promise.all(
-        textTargetIds.map((targetNodeId) =>
-            runCanvasGenerationTaskToConsumer(
+        textTargetIds.map((targetNodeId, targetIndex) => {
+            const targetRetryContext = retryContext
+                ? {
+                      ...retryContext,
+                      clientOperationId: textTargetIds.length > 1 ? `${retryContext.clientOperationId}:${targetIndex}` : retryContext.clientOperationId,
+                  }
+                : undefined;
+            return runCanvasGenerationTaskToConsumer(
                 {
                     projectId,
                     nodeId: targetNodeId,
-                    ...retryContext,
+                    ...targetRetryContext,
                     mode: "text",
                     prompt: effectivePrompt,
                     config: generationConfig,
@@ -82,12 +91,16 @@ export async function executeTextGeneration({
                 },
             )
                 .then(() => ({ nodeId: targetNodeId }))
-                .finally(() => finishGenerationRequest(targetNodeId, controller)),
-        ),
+                .finally(() => finishGenerationRequest(targetNodeId, controller));
+        }),
     );
     if (controller.signal.aborted) return;
     void answers;
     if (isConfigNode) {
-        setNodes((current) => current.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_SUCCESS, errorDetails: undefined, generationErrorCode: undefined, resourceReloadAvailable: undefined, failedPromptFingerprint: undefined } } : node)));
+        setNodes((current) =>
+            current.map((node) =>
+                node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_SUCCESS, errorDetails: undefined, generationErrorCode: undefined, resourceReloadAvailable: undefined, failedPromptFingerprint: undefined } } : node,
+            ),
+        );
     }
 }

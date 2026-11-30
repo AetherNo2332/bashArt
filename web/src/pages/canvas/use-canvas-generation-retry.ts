@@ -28,6 +28,7 @@ import {
     canvasImageReferenceLimitError,
     resetGenerationTaskMetadata,
     resolveMetadataReferences,
+    resolveNodeRetryContext,
     resolveStoredReferenceImages,
     runBackendCanvasGenerationTask,
     runCanvasGenerationTaskToConsumer,
@@ -204,6 +205,7 @@ export function useCanvasGenerationRetry({
                         return;
                     }
                     retryTaskId = undefined;
+                    const retryContext = sourceTask ? await createGenerationRetryContext(sourceTask.id, node.metadata.attemptGroupId) : await resolveNodeRetryContext(node.metadata);
                     setNodes((current) =>
                         current.map((item) =>
                             item.id === node.id
@@ -212,6 +214,7 @@ export function useCanvasGenerationRetry({
                                       metadata: {
                                           ...item.metadata,
                                           ...buildImageGenerationMetadata("edit", config, 1, [reference]),
+                                          ...(retryContext.clientOperationId ? { retryOf: retryContext.retryOf, attemptGroupId: retryContext.attemptGroupId, taskClientOperationId: retryContext.clientOperationId } : {}),
                                           prompt,
                                           status: "loading",
                                           errorDetails: undefined,
@@ -222,7 +225,6 @@ export function useCanvasGenerationRetry({
                                 : item,
                         ),
                     );
-                    const retryContext = sourceTask ? await createGenerationRetryContext(sourceTask.id, node.metadata.attemptGroupId) : {};
                     await runCanvasGenerationTaskToConsumer(
                         {
                             projectId,
@@ -297,10 +299,23 @@ export function useCanvasGenerationRetry({
                     return;
                 }
                 const params: VideoEnhanceParams = { model: videoEnhance.model, resolution: videoEnhance.resolution, fps: videoEnhance.fps, bitrateLevel: videoEnhance.bitrateLevel, bitrate: videoEnhance.bitrate };
-                const retryContext = node.metadata?.taskId ? await createGenerationRetryContext(node.metadata.taskId, node.metadata.attemptGroupId) : {};
+                const retryContext = await resolveNodeRetryContext(node.metadata);
                 const controller = startGenerationRequest(node.id, sourceVideoNode.id, node.id);
                 setRunningNodeId(node.id);
-                setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...resetGenerationTaskMetadata(item.metadata, "loading"), errorDetails: undefined } } : item)));
+                setNodes((current) =>
+                    current.map((item) =>
+                        item.id === node.id
+                            ? {
+                                  ...item,
+                                  metadata: {
+                                      ...resetGenerationTaskMetadata(item.metadata, "loading"),
+                                      ...(retryContext.clientOperationId ? { retryOf: retryContext.retryOf, attemptGroupId: retryContext.attemptGroupId, taskClientOperationId: retryContext.clientOperationId } : {}),
+                                      errorDetails: undefined,
+                                  },
+                              }
+                            : item,
+                    ),
+                );
                 let retryTaskId: string | undefined;
                 try {
                     await runCanvasGenerationTaskToConsumer(
@@ -475,8 +490,10 @@ export function useCanvasGenerationRetry({
                       }
                     : undefined;
 
+            const retryContext = await resolveNodeRetryContext(node.metadata);
             setRunningNodeId(node.id);
-            // 新尝试必须清掉上一次的任务字段，否则卡片会沿用旧 taskCreatedAt 继续计时。
+            // 新尝试必须清掉上一次的任务字段，否则卡片会沿用旧 taskCreatedAt 继续计时；
+            // 但保留本次派生的 retryContext 字段，避免提交未到达服务端时二次重试丢失同一 clientOperationId。
             setNodes((current) =>
                 current.map((item) =>
                     item.id === node.id
@@ -484,6 +501,7 @@ export function useCanvasGenerationRetry({
                               ...item,
                               metadata: {
                                   ...resetGenerationTaskMetadata(item.metadata, NODE_STATUS_LOADING),
+                                  ...(retryContext.clientOperationId ? { retryOf: retryContext.retryOf, attemptGroupId: retryContext.attemptGroupId, taskClientOperationId: retryContext.clientOperationId } : {}),
                                   taskCreatedAt: new Date().toISOString(),
                                   errorDetails: undefined,
                                   generationErrorCode: undefined,
@@ -495,7 +513,6 @@ export function useCanvasGenerationRetry({
                 ),
             );
             const controller = startGenerationRequest(node.id, sourceNode.id, node.id);
-            const retryContext = node.metadata?.taskId ? await createGenerationRetryContext(node.metadata.taskId, node.metadata.attemptGroupId) : {};
             const runAndConsumeRetry = async (input: Parameters<typeof runBackendCanvasGenerationTask>[0]) => {
                 await runCanvasGenerationTaskToConsumer(
                     { ...input, ...retryContext },

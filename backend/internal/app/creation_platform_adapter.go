@@ -1,14 +1,19 @@
 package app
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"strings"
 
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
 )
+
+func adapterApplication(value string) (string, error) {
+	if strings.TrimSpace(value) == taskIdempotencyApplication {
+		return taskIdempotencyApplication, nil
+	}
+	return platformApplication(value)
+}
 
 // adapterSubmission 是业务适配器（工作台、短剧、画布）经平台提交一条已解析任务的入参。
 // 适配器在自己的解析器里完成业务校验（工具、模板、剧情段），平台负责幂等、准入、冻结、事件与快照。
@@ -23,7 +28,7 @@ type adapterSubmission struct {
 
 // submitResolved 走与 Submit 相同的准备、提交与回放流程；返回落库后的任务行。
 func (p *creationPlatform) submitResolved(in adapterSubmission) (*model.Task, bool, error) {
-	application, err := platformApplication(in.Business.Application)
+	application, err := adapterApplication(in.Business.Application)
 	if err != nil {
 		return nil, false, err
 	}
@@ -31,7 +36,7 @@ func (p *creationPlatform) submitResolved(in adapterSubmission) (*model.Task, bo
 	if key == "" {
 		key = "auto:" + newID()
 	}
-	fingerprint, err := resolvedTaskFingerprint(in.TaskReq)
+	fingerprint, err := taskSubmissionFingerprint(in.TaskReq)
 	if err != nil {
 		return nil, false, err
 	}
@@ -64,16 +69,6 @@ func (p *creationPlatform) replayedTask(userID string, replay *cp.SubmitReceipt,
 		return nil, false, err
 	}
 	return taskForOutput(*task), true, nil
-}
-
-// resolvedTaskFingerprint 摘要已解析请求的生成内容；追踪 ID 不参与，map 键序列化有序。
-func resolvedTaskFingerprint(req CreateTaskRequest) (string, error) {
-	encoded, err := json.Marshal([]any{req.Type, req.Operation, strings.TrimSpace(req.Prompt), req.Model, req.LogicalModelID, req.Input})
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:]), nil
 }
 
 func adapterSubmissionRecord(in adapterSubmission, application, key, fingerprint string) *model.PlatformSubmission {

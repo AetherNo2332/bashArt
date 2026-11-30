@@ -404,18 +404,14 @@ func prepareCanvasStoryboardInput(_ context.Context, repo *repository.Repository
 		config["videoSeconds"] = strconv.Itoa(a.Duration)
 	}
 	metadata := map[string]any{"storyboardNodeId": a.StoryboardNodeID, "storyboardRowId": a.StoryboardRowID}
-	for _, b := range a.ResolvedBindings {
-		if b.Role == "first-frame" {
-			metadata["videoStartFrameNodeId"] = b.NodeID
-		}
-		if b.Role == "last-frame" {
-			metadata["videoEndFrameNodeId"] = b.NodeID
-		}
-	}
+	applyStoryboardBindingMetadata(metadata, refs, a.ResolvedBindings)
 	refs["mode"], refs["prompt"], refs["config"], refs["metadata"] = a.Mode, prompt, config, metadata
 	resolved := req.Task
 	resolved.Input = refs
 	resolved.Prompt = prompt
 	resolved.Operation = cloudAgentMediaOperation(a.Mode, refs)
+	if a.Mode == "video" {
+		metadata["videoEditOperation"] = resolved.Operation
+	}
 	return resolved, nil
 }

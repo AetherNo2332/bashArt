@@ -1,3 +1,4 @@
+import { createClientUUID } from "@/lib/client-id";
 import { CollectionToolbar } from "@/components/layout/collection-toolbar";
 import { App, Button, Form, Input } from "antd";
 import { Switch } from "@/components/ui/base/switch";
@@ -375,6 +376,7 @@ export default function TasksPage() {
                     return;
                 }
                 const requestConfig = resolveModelRequestConfig(effectiveConfig, videoModel);
+                const clientOperationId = `tasks:${createClientUUID()}`;
                 const task = await createGenerationTask({
                     projectId: values.projectId,
                     type: `video_${values.operation}`,
@@ -383,12 +385,14 @@ export default function TasksPage() {
                     provider: values.operation === "compare_versions" ? "internal-agent" : "openai-compatible",
                     model: values.operation === "compare_versions" ? "version-router" : requestConfig.model,
                     ...(values.operation !== "compare_versions" && logicalModelIDForConfig(requestConfig) ? { logicalModelId: logicalModelIDForConfig(requestConfig) } : {}),
+                    idempotencyKey: clientOperationId,
+                    clientOperationId,
                     input: {
                         source: "tasks-page",
                         mode: values.operation === "compare_versions" ? "workflow" : "video",
                         prompt: buildVideoOperationPrompt(values.operation, values.prompt, operationOptions.find((item) => item.value === values.operation)?.label || "其他视频操作"),
                         config: values.operation === "compare_versions" ? undefined : backendProviderConfig(requestConfig),
-                        metadata: { videoEditOperation: values.operation },
+                        metadata: { videoEditOperation: values.operation, clientOperationId },
                     },
                 });
                 setTasks((items) => [task, ...items]);

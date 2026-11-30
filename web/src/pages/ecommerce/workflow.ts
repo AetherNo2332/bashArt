@@ -1,3 +1,4 @@
+import { createClientUUID } from "@/lib/client-id";
 import { modelCapabilityConfigFor, normalizeImageValue, type ImageCapabilityConfig } from "@/lib/model-capabilities";
 import { systemModelQuoteRequest } from "@/lib/model-pricing";
 import { createGenerationTask, queryGenerationTask, type GenerationTask } from "@/services/api/task-center";
@@ -315,6 +316,7 @@ export async function submitCommercePlan(config: Config, draft: EcommerceDraft, 
     const input = await prepareBackendGenerationTask({
         projectId: project.id,
         mode: "text",
+        clientOperationId: `ecommerce-plan:${project.id}:${createClientUUID()}`,
         prompt: payload.prompt,
         config: { ...config, model: draft.agentModel },
         referenceImages: payload.referenceImages,
@@ -378,16 +380,19 @@ export async function submitCommerceImages(config: Config, draft: EcommerceDraft
                 const { image, index, refs, parameters, receiptKey } = item;
                 try {
                     const priorTaskId = sessionStorage.getItem(receiptKey);
-                    const task = priorTaskId
-                        ? await queryGenerationTask(priorTaskId)
-                        : await createWorkbenchTask({
-                              kind: "image",
-                              prompt: commerceImagePrompt(draft, image, plan.productSummary, plan.visualStrategy, parameters),
-                              model: modelOptionName(image.imageModel),
-                              ...(logicalModelIDForConfig({ ...config, model: image.imageModel }) ? { logicalModelId: logicalModelIDForConfig({ ...config, model: image.imageModel }) } : { channelId: resolveModelChannel(config, image.imageModel).id }),
-                              parameters,
-                              references: refs.map((ref) => ({ resourceId: ref.resourceId, kind: "image" as const, role: "reference" as const })),
-                          });
+                    const opKeyStorage = `${receiptKey}:op`;
+                    const imagePrompt = commerceImagePrompt(draft, image, plan.productSummary, plan.visualStrategy, parameters);
+                    const logicalModelId = logicalModelIDForConfig({ ...config, model: image.imageModel });
+                    const taskPayload = {
+                        kind: "image" as const,
+                        prompt: imagePrompt,
+                        model: modelOptionName(image.imageModel),
+                        ...(logicalModelId ? { logicalModelId } : { channelId: resolveModelChannel(config, image.imageModel).id }),
+                        parameters,
+                        references: refs.map((ref) => ({ resourceId: ref.resourceId, kind: "image" as const, role: "reference" as const })),
+                    };
+                    const idempotencyKey = priorTaskId ? "" : resolveCommerceTaskIdempotencyKey(sessionStorage, opKeyStorage, taskPayload);
+                    const task = priorTaskId ? await queryGenerationTask(priorTaskId) : await createWorkbenchTask({ ...taskPayload, idempotencyKey });
                     sessionStorage.setItem(receiptKey, task.id);
                     outcomes[index] = { task, receiptKey };
                 } catch (error) {
@@ -410,8 +415,82 @@ export async function submitCommerceImages(config: Config, draft: EcommerceDraft
         };
         current = await saveEcommerceProject(current, draft, nextPlan);
         onSaved(current, nextPlan);
-        for (const item of completed) sessionStorage.removeItem(item.receiptKey);
+        for (const item of completed) {
+            sessionStorage.removeItem(item.receiptKey);
+            sessionStorage.removeItem(`${item.receiptKey}:op`);
+        }
     }
     if (failure) throw failure.error;
     return { project: current, plan: nextPlan };
+}
+
+function canonicalizeCommerceValue(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(canonicalizeCommerceValue);
+    if (value && typeof value === "object") {
+        const record = value as Record<string, unknown>;
+        const sorted: Record<string, unknown> = {};
+        for (const key of Object.keys(record).sort()) {
+            const entry = record[key];
+            if (entry !== undefined) sorted[key] = canonicalizeCommerceValue(entry);
+        }
+        return sorted;
+    }
+    return value;
+}
+
+export function canonicalCommerceSubmissionSignature(payload: unknown): string {
+    return JSON.stringify(canonicalizeCommerceValue(payload));
+}
+
+export function resolveCommerceTaskIdempotencyKey(storage: Pick<Storage, "getItem" | "setItem">, storageKey: string, payload: unknown, createId: () => string = createClientUUID): string {
+    const signature = canonicalCommerceSubmissionSignature(payload);
+    let storedKey = "";
+    try {
+        const raw = storage.getItem(storageKey);
+        if (raw) {
+            const parsed: unknown = JSON.parse(raw);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                const record = parsed as Record<string, unknown>;
+                if (typeof record.key === "string" && record.key && typeof record.signature === "string" && record.signature === signature) {
+                    storedKey = record.key;
+                }
+            }
+        }
+    } catch {
+        // Ignore corrupted sessionStorage values and allocate a fresh idempotency key.
+    }
+    const idempotencyKey = storedKey || `ecommerce:${createId()}`;
+    try {
+        storage.setItem(storageKey, JSON.stringify({ key: idempotencyKey, signature }));
+    } catch {
+        // Ignore storage write errors (e.g. quota exceeded or restricted storage).
+    }
+    return idempotencyKey;
+}
+
+export type CommerceEditReceipt = {
+    projectId: string;
+    signature: string;
+    idempotencyKey?: string;
+    taskId?: string;
+    submitting?: boolean;
+};
+
+export function parseCommerceEditReceipt(raw: string | null): CommerceEditReceipt | null {
+    if (!raw) return null;
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+        const record = parsed as Record<string, unknown>;
+        if (typeof record.projectId !== "string" || typeof record.signature !== "string") return null;
+        return {
+            projectId: record.projectId,
+            signature: record.signature,
+            ...(typeof record.idempotencyKey === "string" ? { idempotencyKey: record.idempotencyKey } : {}),
+            ...(typeof record.taskId === "string" ? { taskId: record.taskId } : {}),
+            ...(typeof record.submitting === "boolean" ? { submitting: record.submitting } : {}),
+        };
+    } catch {
+        return null;
+    }
 }

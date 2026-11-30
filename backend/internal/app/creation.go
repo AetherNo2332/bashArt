@@ -57,7 +57,6 @@ type CreationDetail struct {
 	Run         CreationRunOutput          `json:"run"`
 	Submissions []CreationSubmissionOutput `json:"submissions"`
 }
-type creationTaskPreparation struct{ Order *model.BillingOrder }
 
 func creationConflict(message string) error {
 	return &AppError{Status: 409, Code: 409, Message: message}
@@ -338,7 +337,7 @@ func (s *Service) prepareCreationTask(userID string, req CreateTaskRequest) (*mo
 	if req.LogicalModelID == "" && strings.TrimSpace(stringValue(config["channelId"])) == "" {
 		return nil, nil, "", BadAuthRequest("智能创作目前仅支持后端受管模型，请在原入口使用其他渠道")
 	}
-	if taskInputUsesWorkflowProvider(req.Input) || isTextReplayTaskRequest(req.Input) {
+	if isUnsupportedCreationRouteRequest(req) {
 		return nil, nil, "", BadAuthRequest("智能创作不支持本机、工作流或文本回放任务")
 	}
 	// System selectors are the only authority; discard frontend sentinel credentials.
@@ -388,30 +387,8 @@ func (s *Service) prepareCreationTask(userID string, req CreateTaskRequest) (*mo
 			}
 		}
 	}
-	for _, name := range []string{"referenceImages", "referenceVideos", "referenceAudios"} {
-		if list, ok := req.Input[name].([]any); ok {
-			for _, raw := range list {
-				media, ok := raw.(map[string]any)
-				if !ok {
-					return nil, nil, "", BadAuthRequest("素材引用格式无效")
-				}
-				key := stringValue(media["storageKey"])
-				if !strings.HasPrefix(key, "resource:") {
-					return nil, nil, "", BadAuthRequest("请先将参考素材保存到当前账号资源库")
-				}
-				resource, err := s.repo.ResourceForUser(userID, strings.TrimPrefix(key, "resource:"))
-				if err != nil {
-					return nil, nil, "", creationError(err)
-				}
-				if resource.Status != "ready" {
-					return nil, nil, "", BadAuthRequest("参考素材尚未就绪")
-				}
-				delete(media, "url")
-				delete(media, "dataUrl")
-				media["bytes"] = resource.Size
-				media["durationMs"] = resource.DurationMs
-			}
-		}
+	if err := s.hydrateTaskMediaReferences(userID, req.Input); err != nil {
+		return nil, nil, "", err
 	}
 	prepared := &creationTaskPreparation{}
 	req.creationPrepare = prepared
@@ -427,30 +404,18 @@ func (s *Service) prepareCreationTask(userID string, req CreateTaskRequest) (*mo
 			return nil, nil, "", creationConflict("模型解析后的生成规格与请求不同，请调整方案后重新报价")
 		}
 	}
-	channel, channelErr := s.repo.SystemChannel(stringValue(resolved["channelId"]))
-	if channelErr != nil {
-		return nil, nil, "", channelErr
+	channelID := firstNonEmpty(prepared.ChannelID, stringValue(resolved["channelId"]))
+	if prepared.ChannelID == "" {
+		if _, channelErr := s.repo.SystemChannel(channelID); channelErr != nil {
+			return nil, nil, "", channelErr
+		}
 	}
 	if expectedMode == "text" {
-		var typed canvasGenerationInput
-		if err = json.Unmarshal([]byte(task.InputJSON), &typed); err != nil {
-			return nil, nil, "", err
-		}
-		if len(typed.ReferenceImages) > 0 {
-			cm, e := s.repo.ChannelModelByKey(channel.ID, stringValue(resolved["model"]))
-			if e != nil {
-				return nil, nil, "", e
-			}
-			profile, e := DecodeModelCapabilityConfig(cm.CapabilityConfigJSON)
-			if e != nil || profile == nil || profile.Text == nil || profile.Text.References.MaxImages < len(typed.ReferenceImages) {
-				return nil, nil, "", BadAuthRequest("当前文本模型未配置足够的图片理解能力")
-			}
-		}
-		if err = validateAgentResourcePlaceholders(typed); err != nil {
+		if err = s.validateCreationTextReferences(channelID, resolved, task, prepared); err != nil {
 			return nil, nil, "", err
 		}
 	}
-	sig, err := s.repo.CreationPriceSignature(task, stringValue(resolved["channelId"]), stringValue(resolved["model"]))
+	sig, err := s.repo.CreationPriceSignature(task, channelID, stringValue(resolved["model"]))
 	return task, prepared.Order, sig, err
 }
 func creationQuoteFor(task *model.Task, order *model.BillingOrder, signature string, expires time.Time) CreationQuote {

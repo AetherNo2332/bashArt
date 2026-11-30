@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/canvas/tasks"
+	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
@@ -19,32 +20,44 @@ type canvasTaskSubmitter struct {
 }
 
 func (s *Service) CanvasTaskSubmitter() tasks.TaskSubmitter { return &canvasTaskSubmitter{s: s} }
-func (d *canvasTaskSubmitter) Prepare(ctx context.Context, p identity.Principal, req tasks.TaskRequest) (tasks.PreparedTask, error) {
-	if !d.s.canvasCommandMode || !p.HasScope("generation.submit") || p.Role == "viewer" {
-		return tasks.PreparedTask{}, Forbidden("没有生成权限")
+
+func prepareCanvasTaskInput(s *Service, p identity.Principal, req tasks.TaskRequest) (string, map[string]any, error) {
+	if !s.canvasCommandMode || !p.HasScope("generation.submit") || p.Role == "viewer" {
+		return "", nil, Forbidden("没有生成权限")
 	}
 	if req.Mode == "previs" {
 		// 服务端白模渲染器已下线；预演由浏览器导演台视口录制。
-		return tasks.PreparedTask{}, BadAuthRequest("服务端预演渲染已下线，请在导演台中预览")
+		return "", nil, BadAuthRequest("服务端预演渲染已下线，请在导演台中预览")
 	}
 	input, err := normalizeTaskInput(req.Input)
 	if err != nil {
-		return tasks.PreparedTask{}, err
+		return "", nil, err
 	}
 	if unsafeCanvasTaskInput(input) || isTextReplayTaskRequest(input) {
-		return tasks.PreparedTask{}, BadAuthRequest("任务只能使用主机已配置的执行渠道")
+		return "", nil, BadAuthRequest("任务只能使用主机已配置的执行渠道")
 	}
 	config, _ := input["config"].(map[string]any)
 	if req.LogicalModelID == "" && (config == nil || strValue(config["channelId"]) == "" || strValue(config["model"]) == "") {
-		return tasks.PreparedTask{}, InvalidModelSelection("请先选择主机配置的模型")
+		return "", nil, InvalidModelSelection("请先选择主机配置的模型")
 	}
 	input["mode"], input["prompt"] = req.Mode, req.Prompt
-	typ := "canvas_" + req.Mode
+	typ := cp.TaskType(cp.Capability(req.Mode))
+	if typ == "" {
+		return "", nil, BadAuthRequest("不支持的任务类型")
+	}
 	if req.Type != "" && req.Type != typ {
-		return tasks.PreparedTask{}, BadAuthRequest("任务类型与生成模式不符")
+		return "", nil, BadAuthRequest("任务类型与生成模式不符")
 	}
 	if strings.HasPrefix(req.Operation, "cloud_agent") {
-		return tasks.PreparedTask{}, BadAuthRequest("不支持内置 Agent 任务")
+		return "", nil, BadAuthRequest("不支持内置 Agent 任务")
+	}
+	return typ, input, nil
+}
+
+func (d *canvasTaskSubmitter) Prepare(ctx context.Context, p identity.Principal, req tasks.TaskRequest) (tasks.PreparedTask, error) {
+	typ, input, err := prepareCanvasTaskInput(d.s, p, req)
+	if err != nil {
+		return tasks.PreparedTask{}, err
 	}
 	preparation := &creationTaskPreparation{}
 	task, err := d.s.CreateTask(p.OwnerID, CreateTaskRequest{Type: typ, Operation: req.Operation, Prompt: req.Prompt, LogicalModelID: req.LogicalModelID, Input: input, admission: d.admission, creationPrepare: preparation})
@@ -59,17 +72,9 @@ func (d *canvasTaskSubmitter) Prepare(ctx context.Context, p identity.Principal,
 	}
 	selection := tasks.PreparedTask{}
 	if task.LogicalModelID == "" {
-		cfg, _ := normalized["config"].(map[string]any)
-		channel, err := d.s.repo.SystemChannel(strValue(cfg["channelId"]))
-		if err != nil || !channel.Enabled || channel.Scope != model.ChannelScopeSystem {
-			return tasks.PreparedTask{}, InvalidModelSelection("所选渠道已停用")
+		if err = prepareCanvasSystemChannelSelection(d.s, task, normalized, preparation, &selection); err != nil {
+			return tasks.PreparedTask{}, err
 		}
-		item, err := d.s.repo.ChannelModelByKey(channel.ID, strValue(cfg["model"]))
-		if err != nil || !item.Enabled {
-			return tasks.PreparedTask{}, InvalidModelSelection("所选模型已停用")
-		}
-		task.ChannelModelID, task.Model, task.Provider = item.ID, item.ModelKey, "managed"
-		selection.ChannelID, selection.ChannelUpdatedAt, selection.ModelUpdatedAt = channel.ID, channel.UpdatedAt, item.UpdatedAt
 	}
 	if err = d.s.protectTaskSecrets(normalized); err != nil {
 		return tasks.PreparedTask{}, err
@@ -125,6 +130,30 @@ func (d *canvasTaskSubmitter) Commit(ctx context.Context, tx *repository.Reposit
 	// 画布任务同时登记为平台任务：与任务、冻结和画布绑定同一事务，结果放置与版本仍由画布任务服务负责。
 	return tx.InsertPlatformSubmission(canvasPlatformSubmission(prepared.Task))
 }
+func prepareCanvasSystemChannelSelection(s *Service, task *model.Task, normalized map[string]any, preparation *creationTaskPreparation, selection *tasks.PreparedTask) error {
+	cfg, _ := normalized["config"].(map[string]any)
+	task.ChannelModelID = preparation.ChannelModelID
+	task.Model = strValue(cfg["model"])
+	task.Provider = "managed"
+	selection.ChannelID = preparation.ChannelID
+	selection.ChannelUpdatedAt = preparation.ChannelUpdatedAt
+	selection.ModelUpdatedAt = preparation.ModelUpdatedAt
+	if selection.ChannelID != "" {
+		return nil
+	}
+	channel, err := s.repo.SystemChannel(strValue(cfg["channelId"]))
+	if err != nil || !channel.Enabled || channel.Scope != model.ChannelScopeSystem {
+		return InvalidModelSelection("所选渠道已停用")
+	}
+	item, err := s.repo.ChannelModelByKey(channel.ID, strValue(cfg["model"]))
+	if err != nil || !item.Enabled {
+		return InvalidModelSelection("所选模型已停用")
+	}
+	task.ChannelModelID, task.Model, task.Provider = item.ID, item.ModelKey, "managed"
+	selection.ChannelID, selection.ChannelUpdatedAt, selection.ModelUpdatedAt = channel.ID, channel.UpdatedAt, item.UpdatedAt
+	return nil
+}
+
 func (d *canvasTaskSubmitter) Wake() { d.s.wakeTaskDispatcher() }
 func strValue(v any) string          { s, _ := v.(string); return strings.TrimSpace(s) }
 func unsafeCanvasTaskInput(v any) bool {

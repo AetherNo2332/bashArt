@@ -231,7 +231,8 @@ func (s *Service) prepareCloudAgentBatchItems(run *model.CloudAgentExecution, st
 		videoSeconds += plan.Args.Duration
 		prepared = append(prepared, cloudAgentMediaBatchPrepared{plan: plan, model: modelName, item: cloudAgentMediaBatchItem{
 			NodeID: plan.Args.NodeID, Title: plan.Args.Title, Arguments: string(raw), ResolvedHash: resolvedHash, SpecHash: specHash,
-			Amount: amount, Duration: plan.Args.Duration, ResourceIDs: cloudAgentMediaBatchResourceIDs(req.Input), Status: cloudAgentMediaBatchItemPending,
+			Amount: amount, Duration: plan.Args.Duration, PinnedRoute: pinnedRouteFromPreparedTask(task, preparation.Order),
+			ResourceIDs: cloudAgentMediaBatchResourceIDs(req.Input), Status: cloudAgentMediaBatchItemPending,
 		}})
 	}
 	return prepared, total, videoSeconds, nil

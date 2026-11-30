@@ -5,7 +5,7 @@ import { App } from "antd";
 
 import { buildNodeGenerationContext, hydrateNodeGenerationContext } from "@/components/canvas/canvas-node-generation";
 import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
-import { buildGenerationConfig, isGenerationCanceled } from "@/lib/canvas/canvas-project-generation";
+import { buildGenerationConfig, isGenerationCanceled, resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
 import { canvasReferenceImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { canvasGenerationPromptMetadata, canvasGenerationRequestFingerprint, runCanvasGenerationSubmissionOnce } from "@/lib/canvas/canvas-generation-submission";
 import { isGenerationTaskCapacityError } from "@/lib/canvas/canvas-generation-batch";
@@ -155,7 +155,14 @@ export function useCanvasGenerationExecutor({
                                     ? {
                                           ...node,
                                           metadata: {
-                                              ...node.metadata,
+                                              ...(options?.retryContext
+                                                  ? {
+                                                        ...node.metadata,
+                                                        retryOf: options.retryContext.retryOf,
+                                                        attemptGroupId: options.retryContext.attemptGroupId,
+                                                        taskClientOperationId: options.retryContext.clientOperationId,
+                                                    }
+                                                  : resetGenerationTaskMetadata(node.metadata, NODE_STATUS_LOADING)),
                                               ...canvasGenerationPromptMetadata(prompt, prompt),
                                               status: NODE_STATUS_LOADING,
                                               taskStage: "正在准备参考素材",

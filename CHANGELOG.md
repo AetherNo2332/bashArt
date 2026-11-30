@@ -1,4 +1,10 @@
 # CHANGELOG
+## v1.8.3(8e5d3e4)
+
+- 创作平台与生成提交收敛：新增 `CapabilityView` 能力视图，后端统一管理模型能力衍生、固定路由鉴权与幂等键生成；托管系统渠道由后端绑定实际渠道与上下文并按平台链路提交。
+- 显式化生成路由并统一提交入口：`workflow` 路由通过显式 `routeKind` 与路由配置触发，保留 `FeatureFrontendModels` 模型能力分支；普通画布、工作台短剧与 `POST /api/tasks` 统一收口到创作平台提交与预扣计费链路，系统渠道请求不再从前端透传敏感密钥与协议配置。
+- 同步更新 `openapi.yaml` 任务幂等字段与显式路由契约、补充后端架构基线与前后端回归测试，无新增数据库迁移。
+
 ## v1.8.3(ab91229)
 
 - Agent 能力协议升级到 v4（下发面板能力、特性开关、预算边界与子代理授权快照），并新增通用范围授权接口 `GET/PUT /api/agent/scopes/:type/:id/features/:key`（与旧 `/api/agent/subagent-policy` 同表同 revision 兼容）。

@@ -129,6 +129,8 @@ export type TaskLog = {
     createdAt: string;
 };
 
+export type TaskRouteKind = "logical_model" | "system_channel" | "custom_channel" | "workflow";
+
 export type CreateTaskInput = {
     projectId?: string;
     type?: string;
@@ -137,6 +139,9 @@ export type CreateTaskInput = {
     provider?: string;
     model?: string;
     logicalModelId?: string;
+    routeKind?: TaskRouteKind;
+    idempotencyKey?: string;
+    clientOperationId?: string;
     input?: Record<string, unknown>;
 };
 export function createGenerationTask(input: CreateTaskInput) {

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
 	"yingce/backend/internal/repository"
@@ -268,7 +269,7 @@ func (s *Service) shortplayImagePrompt(owner *model.Shortplay, asset *model.Shor
 	appearance := firstNonEmpty(asset.Appearance, asset.DisplayDescription(), asset.Name)
 	prompt := production.CastImagePrompt(settings.Settings.Assets, asset.Kind, asset.Name, appearance, settings.Settings.StylePrompt, "")
 	if asset.DerivedFrom == 0 {
-		return prompt, appearance, "text_to_image", nil, nil
+		return prompt, appearance, cp.DeriveImageOperation(0), nil, nil
 	}
 	parent, err := s.repo.ShortplayAssetByID(owner.ID, asset.DerivedFrom)
 	if errors.Is(err, repository.ErrShortplayAssetNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
@@ -295,7 +296,7 @@ func (s *Service) shortplayImagePrompt(owner *model.Shortplay, asset *model.Shor
 			parts = append(parts, trimmed)
 		}
 	}
-	return strings.Join(parts, "\n"), appearance, "image_to_image", parent, nil
+	return strings.Join(parts, "\n"), appearance, cp.DeriveImageOperation(1), parent, nil
 }
 
 func (s *Service) applyShortplayAssetImage(project *model.Project, owner *model.Shortplay, job *model.ShortplayJob, asset *model.ShortplayAsset) shortplayImageJobRun {
@@ -373,18 +374,12 @@ func (s *Service) shortplayRecordAssetImageFailure(shortplayID string, assetID i
 
 // shortplayAssetImageReference 把父资产当前图构造成任务输入里的参考图对象。
 func (s *Service) shortplayAssetImageReference(userID, resourceID string) (map[string]any, error) {
-	resource, err := s.repo.ResourceForUser(userID, resourceID)
+	resource, err := s.loadOwnedReadyResource(userID, resourceID, "image")
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, errors.New("父资产参考图不可用：资源不存在或不属于当前账号")
-		}
-		return nil, err
+		return nil, errors.New("父资产参考图不可用：" + err.Error())
 	}
-	if resource.Kind != "image" || !strings.HasPrefix(resource.MimeType, "image/") {
+	if !strings.HasPrefix(resource.MimeType, "image/") {
 		return nil, errors.New("父资产参考图不可用：不是图片资源")
-	}
-	if resource.Status != model.ResourceStatusReady {
-		return nil, errors.New("父资产参考图不可用：资源尚未就绪")
 	}
 	return map[string]any{
 		"id": "参考图1", "name": "参考图1", "type": resource.MimeType, "mimeType": resource.MimeType,

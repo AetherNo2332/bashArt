@@ -30,24 +30,94 @@ func TestWorkbenchKindFromTaskInputRequiresWorkbenchMetadataAndMatchingTaskType(
 	}
 }
 
-func TestTaskInputUsesWorkflowProvider(t *testing.T) {
+func TestResolveExplicitTaskRouteKind(t *testing.T) {
 	tests := []struct {
-		name  string
-		input map[string]any
-		want  bool
+		name     string
+		req      CreateTaskRequest
+		wantKind string
+		wantErr  bool
 	}{
-		{name: "runninghub workflow", input: map[string]any{"config": map[string]any{"interfaceType": "runninghub-workflow-video"}}, want: true},
-		{name: "case insensitive", input: map[string]any{"config": map[string]any{"interfaceType": "RunningHub-Workflow-Audio"}}, want: true},
-		{name: "ordinary model", input: map[string]any{"config": map[string]any{"interfaceType": "openai-image", "channelId": "system-1", "model": "image-model"}}, want: false},
-		{name: "missing config", input: map[string]any{}, want: false},
+		{
+			name: "explicit workflow",
+			req: CreateTaskRequest{
+				RouteKind: TaskRouteWorkflow,
+				Input:     map[string]any{"config": map[string]any{"interfaceType": "runninghub-workflow-video"}},
+			},
+			wantKind: TaskRouteWorkflow,
+		},
+		{
+			name: "workflow interface without explicit routeKind rejected",
+			req: CreateTaskRequest{
+				Input: map[string]any{"config": map[string]any{"interfaceType": "RunningHub-Workflow-Audio"}},
+			},
+			wantErr: true,
+		},
+		{
+			name: "workflow routeKind cannot mix with logical model",
+			req: CreateTaskRequest{
+				RouteKind:      TaskRouteWorkflow,
+				LogicalModelID: "logical-1",
+				Input:          map[string]any{"config": map[string]any{"interfaceType": "runninghub-workflow-image"}},
+			},
+			wantErr: true,
+		},
+		{
+			name: "workflow routeKind requires workflow interface",
+			req: CreateTaskRequest{
+				RouteKind: TaskRouteWorkflow,
+				Input:     map[string]any{"config": map[string]any{"interfaceType": "openai-image"}},
+			},
+			wantErr: true,
+		},
+		{
+			name: "system channel with spoofed workflow interface resolves cleanly",
+			req: CreateTaskRequest{
+				Input: map[string]any{"config": map[string]any{"interfaceType": "runninghub-workflow-image", "channelId": "system-1", "model": "image-model"}},
+			},
+			wantKind: "",
+		},
+		{
+			name: "explicit logical model route",
+			req: CreateTaskRequest{
+				RouteKind:      TaskRouteLogicalModel,
+				LogicalModelID: "logical-1",
+				Input:          map[string]any{"config": map[string]any{"size": "1024x1024"}},
+			},
+			wantKind: TaskRouteLogicalModel,
+		},
+		{
+			name: "explicit system channel route",
+			req: CreateTaskRequest{
+				RouteKind: TaskRouteSystemChannel,
+				Input:     map[string]any{"config": map[string]any{"channelId": "system-1", "model": "image-model"}},
+			},
+			wantKind: TaskRouteSystemChannel,
+		},
+		{
+			name: "explicit custom channel route",
+			req: CreateTaskRequest{
+				RouteKind: TaskRouteCustomChannel,
+				Input:     map[string]any{"config": map[string]any{"baseUrl": "https://example.com/v1", "apiKey": "sk-1", "model": "image-model"}},
+			},
+			wantKind: TaskRouteCustomChannel,
+		},
+		{
+			name:    "unknown routeKind rejected",
+			req:     CreateTaskRequest{RouteKind: "unknown"},
+			wantErr: true,
+		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := taskInputUsesWorkflowProvider(test.input); got != test.want {
-				t.Fatalf("taskInputUsesWorkflowProvider() = %v, want %v", got, test.want)
+			got, err := resolveExplicitTaskRouteKind(test.req, test.req.Input)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("resolveExplicitTaskRouteKind() error = %v, wantErr %v", err, test.wantErr)
 			}
-			if test.want && taskInputUsesCustomChannel(test.input) {
+			if !test.wantErr && got != test.wantKind {
+				t.Fatalf("resolveExplicitTaskRouteKind() = %q, want %q", got, test.wantKind)
+			}
+			if test.wantKind == TaskRouteWorkflow && taskInputUsesCustomChannel(test.req.Input) {
 				t.Fatal("workflow input must not be classified as a custom channel")
 			}
 		})

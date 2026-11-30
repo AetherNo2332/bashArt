@@ -146,6 +146,14 @@ export async function createGenerationRetryContext(retryOf: string, attemptGroup
     return { retryOf, attemptGroupId, clientOperationId: `retry:${hex}` };
 }
 
+export async function resolveNodeRetryContext(metadata?: Pick<CanvasNodeMetadata, "taskId" | "retryOf" | "attemptGroupId" | "taskClientOperationId">): Promise<Partial<GenerationRetryContext>> {
+    if (metadata?.taskId) return createGenerationRetryContext(metadata.taskId, metadata.attemptGroupId);
+    if (metadata?.retryOf && metadata.attemptGroupId && metadata.taskClientOperationId) {
+        return { retryOf: metadata.retryOf, attemptGroupId: metadata.attemptGroupId, clientOperationId: metadata.taskClientOperationId };
+    }
+    return {};
+}
+
 export function createGenerationBatchRetryContexts(taskIds: readonly string[], attemptGroupId: string) {
     return Promise.all(taskIds.map((taskId) => createGenerationRetryContext(taskId, attemptGroupId)));
 }

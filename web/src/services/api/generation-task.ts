@@ -5,7 +5,7 @@ import { imageParameterRequest } from "@/lib/image-parameters";
 import { getMediaBlob } from "@/services/file-storage";
 import { getImageBlob } from "@/services/image-storage";
 import { resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
-import { createGenerationTask, waitForGenerationTask, type GenerationTask, type CreateTaskInput } from "@/services/api/task-center";
+import { createGenerationTask, waitForGenerationTask, type GenerationTask, type CreateTaskInput, type TaskRouteKind } from "@/services/api/task-center";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { grokImagePromptLimitError } from "@/lib/grok-image-prompt-limit";
 import { resolveGenerationWorkflowExecution, type GenerationWorkflowExecution } from "@/lib/generation-workflow-execution";
@@ -152,12 +152,14 @@ export function prepareBackendToolGenerationTask(options: BackendToolGenerationO
         }
     }
     if (!logicalModelId && !requestConfig.channelId && !requestConfig.interfaceType) throw new Error("当前模型未选择可用请求协议");
+    const routeKind = taskRouteKind(null, logicalModelId, requestConfig);
     const task: CreateTaskInput = {
         type: "canvas_text",
         operation: "text",
         prompt: options.prompt,
         model: options.config.model,
         ...(logicalModelId ? { logicalModelId } : {}),
+        ...(routeKind ? { routeKind } : {}),
         input: {
             mode: "text",
             prompt: options.prompt,
@@ -175,7 +177,8 @@ export function prepareBackendToolGenerationTask(options: BackendToolGenerationO
 }
 
 export async function runBackendToolGenerationTask(options: BackendToolGenerationOptions): Promise<ToolResponseResult> {
-    const task = await createGenerationTask(prepareBackendToolGenerationTask(options));
+    const taskInput = prepareBackendToolGenerationTask(options);
+    const task = await createGenerationTask({ ...taskInput, idempotencyKey: `tool:${createClientUUID()}` });
     options.onTaskCreated?.(task);
     const completed = await waitForGenerationTask(task.id, { signal: options.signal, initialTask: task, onTextDelta: options.onDelta });
     const result = parseBackendGenerationResult(completed);
@@ -193,17 +196,22 @@ export async function runBackendGenerationTaskBatch(options: BackendGenerationTa
     if (options.retryContextsByBatchIndex && options.retryContextsByBatchIndex.length !== count) throw new Error("生成重试批次任务数量不匹配");
     const prepared = await prepareGenerationReferences(options);
     throwIfAborted(options.signal);
+    const batchOperationId = options.clientOperationId || `gen:${dependencies.createId()}`;
     return Promise.allSettled(
-        Array.from({ length: count }, (_, batchIndex) =>
-            createAndWaitGenerationTask(
+        Array.from({ length: count }, (_, batchIndex) => {
+            const retryContext = options.retryContextsByBatchIndex?.[batchIndex];
+            return createAndWaitGenerationTask(
                 {
                     ...options,
+                    clientOperationId: retryContext?.clientOperationId || `${batchOperationId}:${batchIndex}`,
+                    retryOf: retryContext?.retryOf ?? options.retryOf,
+                    attemptGroupId: retryContext?.attemptGroupId ?? options.attemptGroupId,
                     metadata: { ...options.metadata, batchIndex, batchCount: count },
                 },
                 prepared,
                 dependencies,
-            ),
-        ),
+            );
+        }),
     );
 }
 
@@ -277,7 +285,8 @@ async function createAndWaitGenerationTask(options: BackendGenerationTaskOptions
 }
 
 async function createBackendGenerationTask(options: BackendGenerationTaskOptions, prepared: PreparedGenerationReferences, dependencies: GenerationTaskDependencies) {
-    const task = await dependencies.createTask(backendGenerationTaskInput(options, prepared));
+    const clientOperationId = options.clientOperationId || `gen:${dependencies.createId()}`;
+    const task = await dependencies.createTask(backendGenerationTaskInput({ ...options, clientOperationId }, prepared));
     options.onTaskUpdate?.(task);
     return task;
 }
@@ -291,11 +300,21 @@ export async function prepareBackendGenerationTask(options: BackendGenerationTas
     return backendGenerationTaskInput(options, prepared);
 }
 
+function taskRouteKind(workflow: GenerationWorkflowExecution | null, logicalModelId: string, requestConfig: ReturnType<typeof resolveModelRequestConfig>): TaskRouteKind | undefined {
+    if (workflow) return "workflow";
+    if (logicalModelId) return "logical_model";
+    if (requestConfig.channelId) return "system_channel";
+    if (requestConfig.baseUrl && requestConfig.apiKey) return "custom_channel";
+    return undefined;
+}
+
 function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepared: PreparedGenerationReferences): CreateTaskInput {
     const { projectId, mode, prompt, config, metadata } = options;
     const videoOperation = generationOperation(options);
     const workflow = resolveGenerationWorkflowExecution(config, mode);
     const logicalModelId = workflow ? "" : logicalModelIDForConfig(config);
+    const requestConfig = resolveModelRequestConfig(config, config.model);
+    const routeKind = taskRouteKind(workflow, logicalModelId, requestConfig);
     return {
         ...(projectId ? { projectId } : {}),
         type: `canvas_${mode}`,
@@ -304,6 +323,8 @@ function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepa
         ...(workflow ? { provider: workflow.provider } : {}),
         model: workflow?.taskModel || config.model,
         ...(logicalModelId ? { logicalModelId } : {}),
+        ...(routeKind ? { routeKind } : {}),
+        ...(options.clientOperationId ? { idempotencyKey: options.clientOperationId, clientOperationId: options.clientOperationId } : {}),
         input: {
             mode,
             prompt,
@@ -433,6 +454,15 @@ export function backendProviderConfig(config: AiConfig, mode: BackendGenerationM
         systemPrompt: config.systemPrompt,
     };
     if (logicalModelIDForConfig(config)) return generationOptions;
+    if (requestConfig.channelId) {
+        // 系统渠道的协议、能力与上游凭据均由服务端目录重建，前端只表达选择意图与创作参数。
+        return {
+            channelId: requestConfig.channelId,
+            model: requestConfig.model,
+            ...generationOptions,
+            systemPrompt: config.systemPrompt,
+        };
+    }
     return {
         channelId: requestConfig.channelId,
         apiFormat: requestConfig.apiFormat,

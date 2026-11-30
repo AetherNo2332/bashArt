@@ -15,6 +15,7 @@ import (
 // 渠道模型、供应线路和受保护输入泄露到普通用户接口。
 type TaskSummary struct {
 	ID                        string                     `json:"id"`
+	ClientOperationID         string                     `json:"clientOperationId,omitempty"`
 	ProjectID                 string                     `json:"projectId,omitempty"`
 	Type                      string                     `json:"type"`
 	Status                    model.TaskStatus           `json:"status"`
@@ -127,6 +128,7 @@ func taskSummaryForOutput(task model.Task) TaskSummary {
 	previewURL, previewKind, previewPosterURL := taskMediaPreviewWithPoster(task.ResultJSON, task.Type)
 	return TaskSummary{
 		ID:                        task.ID,
+		ClientOperationID:         taskInputClientOperationID(task.InputJSON),
 		ProjectID:                 task.ProjectID,
 		Type:                      task.Type,
 		Status:                    task.Status,
@@ -325,6 +327,7 @@ func truncateRunes(value string, limit int) string {
 }
 
 func taskForOutput(task model.Task) *model.Task {
+	task.ClientOperationID = taskInputClientOperationID(task.InputJSON)
 	task.CanRecoverMedia = task.MediaRecoveryJSON != "" && task.Status == model.TaskStatusFailed
 	task.Diagnostic = taskExecutionDiagnostic(&task)
 	task.InputJSON = publicTaskInputJSON(task.InputJSON)

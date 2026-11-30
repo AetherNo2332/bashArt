@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
 )
 
@@ -370,11 +371,7 @@ func skuSelectorForIntent(intent ModelRequestIntent) map[string]string {
 				selector[name] = fmt.Sprint(value)
 			}
 		}
-		if intent.Inputs["image"] > 0 {
-			selector["operation"] = "image_to_image"
-		} else {
-			selector["operation"] = "text_to_image"
-		}
+		selector["operation"] = cp.DeriveImageOperation(intent.Inputs["image"])
 		rawQuality, _ := intent.Options["quality"].(string)
 		rawSize, _ := intent.Options["size"].(string)
 		quality := normalizeImagePriceQuality(rawQuality, "")

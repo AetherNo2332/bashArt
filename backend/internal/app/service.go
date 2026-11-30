@@ -134,6 +134,13 @@ type Service struct {
 const taskWorkerConcurrency = 3
 const taskLogPayloadLimit = 4000
 
+const (
+	TaskRouteLogicalModel  = "logical_model"
+	TaskRouteSystemChannel = "system_channel"
+	TaskRouteCustomChannel = "custom_channel"
+	TaskRouteWorkflow      = "workflow"
+)
+
 type CreateTaskRequest struct {
 	creationPrepare *creationTaskPreparation
 	admission       *taskAdmission
@@ -150,6 +157,9 @@ type CreateTaskRequest struct {
 	Provider             string         `json:"provider"`
 	Model                string         `json:"model"`
 	LogicalModelID       string         `json:"logicalModelId"`
+	RouteKind            string         `json:"routeKind,omitempty"`
+	IdempotencyKey       string         `json:"idempotencyKey,omitempty"`
+	ClientOperationID    string         `json:"clientOperationId,omitempty"`
 	Input                map[string]any `json:"input"`
 	TraceID              string         `json:"-"`
 	RequestID            string         `json:"-"`

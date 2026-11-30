@@ -983,6 +983,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         const taskInput = await prepareBackendGenerationTask({
             mode: request.kind,
             prompt: request.prompt,
+            clientOperationId: `workbench:${batchId}:${index}`,
             config: request.kind === "image" ? { ...request.generationConfig, count: String(outputs) } : request.generationConfig,
             referenceImages: request.references.filter((reference) => reference.kind === "image").map((reference) => ({ ...mediaReference(reference, "image/*"), dataUrl: "" })),
             referenceVideos: request.references.filter((reference) => reference.kind === "video").map((reference) => ({ ...mediaReference(reference, "video/*"), url: "" })),

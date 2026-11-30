@@ -56,7 +56,7 @@ func (s *Service) submitCloudAgentMediaBatchItem(run *model.CloudAgentExecution,
 	if err != nil {
 		return s.markCloudAgentMediaBatchItemFailed(run, state, index, "提交前校验未通过："+cloudAgentSafeToolError(err))
 	}
-	preparation := &creationTaskPreparation{}
+	preparation := &creationTaskPreparation{PinnedRoute: item.PinnedRoute}
 	req.creationPrepare = preparation
 	req.admission = &taskAdmission{
 		ID:        cloudAgentID(run.UserID, fmt.Sprintf("%s:batch:%s:%d:%d", run.ID, batch.ID, index, item.Attempts)),

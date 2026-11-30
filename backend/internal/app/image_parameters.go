@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 )
@@ -440,10 +441,7 @@ func applyImageParameterValues(config *providerConfig, profile *ImageCapabilityC
 }
 
 func imagePriceSelectorForParameters(parameters []protocol.ImageParameter, intent ModelRequestIntent) map[string]string {
-	selector := map[string]string{"operation": "text_to_image"}
-	if intent.Inputs["image"] > 0 {
-		selector["operation"] = "image_to_image"
-	}
+	selector := map[string]string{"operation": cp.DeriveImageOperation(intent.Inputs["image"])}
 	for _, p := range parameters {
 		if value, ok := intent.Options[p.Name]; ok && p.IsEnabled() && p.Pricing && value != nil {
 			selector[p.Name] = fmt.Sprint(value)

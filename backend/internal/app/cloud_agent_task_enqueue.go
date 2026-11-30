@@ -117,7 +117,11 @@ func (s *Service) prepareCloudAgentTaskEnqueueMedia(enqueue *cloudAgentTaskEnque
 // protects its secrets and computes the model step's context pressure.
 func (s *Service) admitCloudAgentTaskEnqueue(enqueue *cloudAgentTaskEnqueue, remaining int64) (bool, error) {
 	run, state, media := enqueue.run, enqueue.state, enqueue.media
-	enqueue.prepare = &creationTaskPreparation{}
+	var pinnedRoute *pinnedLogicalRoute
+	if enqueue.prepared != nil {
+		pinnedRoute = enqueue.prepared.PinnedRoute
+	}
+	enqueue.prepare = &creationTaskPreparation{PinnedRoute: pinnedRoute}
 	enqueue.req.admission = &taskAdmission{ID: cloudAgentID(run.UserID, fmt.Sprintf("%s:task:%d", run.ID, len(state.TaskIDs))), MaxCharge: remaining, AgentRunID: run.ID, GenerationID: enqueue.generationID, ApprovalID: enqueue.approvalID}
 	enqueue.req.creationPrepare = enqueue.prepare
 	task, err := s.CreateTask(run.UserID, enqueue.req)

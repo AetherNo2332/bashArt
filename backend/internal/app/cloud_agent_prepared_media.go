@@ -34,6 +34,7 @@ type cloudAgentPreparedMedia struct {
 	ResolvedHash       string               `json:"resolvedHash"`
 	QuoteHash          string               `json:"quoteHash"`
 	Quote              cloudAgentMediaQuote `json:"quote"`
+	PinnedRoute        *pinnedLogicalRoute  `json:"pinnedRoute,omitempty"`
 	Input              map[string]any       `json:"input,omitempty"`
 	ResourceSignatures map[string]string    `json:"resourceSignatures,omitempty"`
 	CharacterVersions  map[string]string    `json:"characterVersions,omitempty"`
@@ -44,7 +45,7 @@ func (p *cloudAgentPreparedMedia) publicView() *cloudAgentPreparedMedia {
 		return nil
 	}
 	copy := *p
-	copy.Input, copy.ResourceSignatures = nil, nil
+	copy.Input, copy.ResourceSignatures, copy.PinnedRoute = nil, nil, nil
 	return &copy
 }
 
@@ -211,7 +212,7 @@ func prepareCloudAgentMediaApproval(repo *repository.Repository, userID string, 
 	if err != nil {
 		return nil, err
 	}
-	prepared := &cloudAgentPreparedMedia{Version: 1, GenerationID: newID(), DependencyHash: dependency, ResolvedHash: resolved, QuoteHash: cloudAgentQuoteHash(order), Input: request.Input, ResourceSignatures: map[string]string{}, Quote: cloudAgentMediaQuote{ID: newID(), ExpiresAt: time.Now().UTC().Add(cloudAgentMediaQuoteLifetime)}}
+	prepared := &cloudAgentPreparedMedia{Version: 1, GenerationID: newID(), DependencyHash: dependency, ResolvedHash: resolved, QuoteHash: cloudAgentQuoteHash(order), PinnedRoute: pinnedRouteFromPreparedTask(task, order), Input: request.Input, ResourceSignatures: map[string]string{}, Quote: cloudAgentMediaQuote{ID: newID(), ExpiresAt: time.Now().UTC().Add(cloudAgentMediaQuoteLifetime)}}
 	prepared.CharacterVersions = plan.Args.CharacterVersions
 	if order != nil {
 		prepared.Quote.AmountMicrocredits, prepared.Quote.BillingMode = order.AmountMicrocredits, order.BillingMode

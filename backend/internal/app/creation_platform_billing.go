@@ -143,8 +143,16 @@ func (p *creationPlatform) commitPlatformTask(task *model.Task, order *model.Bil
 		return err
 	}
 	p.s.recordActivity(task.UserID, "task", 1)
-	_ = p.s.log(task.UserID, task.ID, "info", "任务已进入队列", "")
+	if task.Status == model.TaskStatusTextReplay {
+		_ = sLogTextReplay(p.s, task.UserID, task.ID)
+	} else {
+		_ = p.s.log(task.UserID, task.ID, "info", "任务已进入队列", "")
+	}
 	return nil
+}
+
+func sLogTextReplay(s *Service, userID, taskID string) error {
+	return s.log(userID, taskID, "info", "文本持久化任务已创建（前端自管）", "")
 }
 
 func platformSubmissionRecord(userID, application string, req cp.GenerationRequest) *model.PlatformSubmission {

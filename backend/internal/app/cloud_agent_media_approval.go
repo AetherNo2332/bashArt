@@ -318,6 +318,7 @@ func (s *Service) prepareCloudAgentBatchApprovalEdit(run *model.CloudAgentExecut
 	if preparation.Order != nil {
 		item.Amount = preparation.Order.AmountMicrocredits
 	}
+	item.PinnedRoute = pinnedRouteFromPreparedTask(task, preparation.Order)
 	item.ResourceIDs = cloudAgentMediaBatchResourceIDs(req.Input)
 	return cloudAgentMediaBatchPrepared{plan: plan, item: item, model: name}, stored, nil
 }

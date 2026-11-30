@@ -91,6 +91,8 @@ import {
     manuallyEditedCommerceImage,
     assertCommerceImageReferenceCapacity,
     commerceRegenerationVariation,
+    parseCommerceEditReceipt,
+    resolveCommerceTaskIdempotencyKey,
 } from "./workflow";
 import { normalizeCreativeOptions } from "./creative-controls";
 import { EcommerceProjectHistory } from "./project-history";
@@ -1161,6 +1163,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             const input = await prepareBackendGenerationTask({
                 projectId: destination.id,
                 mode: "text",
+                clientOperationId: `ecommerce-directions:${destination.id}:${createClientUUID()}`,
                 prompt: "分析真实商品，并推荐四套完整视觉风格。",
                 config: { ...config, model: directionsModel },
                 streamText: false,
@@ -1366,6 +1369,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             const taskInput = await prepareBackendGenerationTask({
                 projectId: destination.id,
                 mode: "text",
+                clientOperationId: `ecommerce-plan:${destination.id}:${createClientUUID()}`,
                 prompt: payload.prompt,
                 config: { ...config, model: resolvedDraft.agentModel },
                 referenceImages: payload.referenceImages,
@@ -1480,7 +1484,19 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 const channel = resolveModelChannel(config, image.imageModel);
                 const logicalModelId = logicalModelIDForConfig({ ...config, model: image.imageModel });
                 const receiptKey = `ecommerce-task:${scope}:${destination.id}:${image.id}`;
+                const opKeyStorage = `ecommerce-task-op:${scope}:${destination.id}:${image.id}`;
                 const previousTaskId = sessionStorage.getItem(receiptKey);
+                const imagePrompt = commerceImagePrompt(selectedDraft, image, selectedPlan.productSummary, selectedPlan.visualStrategy, parameters);
+                const taskPayload = {
+                    ecommerceProjectId: destination.id,
+                    kind: "image" as const,
+                    prompt: imagePrompt,
+                    model: modelOptionName(image.imageModel),
+                    ...(logicalModelId ? { logicalModelId } : { channelId: channel.id }),
+                    parameters,
+                    references: refs.map((ref) => ({ resourceId: ref.resourceId, kind: "image" as const, role: "reference" as const })),
+                };
+                const idempotencyKey = previousTaskId ? "" : resolveCommerceTaskIdempotencyKey(sessionStorage, opKeyStorage, taskPayload);
                 const task = previousTaskId
                     ? await queryGenerationTask(previousTaskId)
                     : await submitCommerceTaskWhenSlotAvailable({
@@ -1503,13 +1519,8 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                           submit: () => {
                               if (isCurrent(owner)) setStage(`正在提交第 ${index + 1} / ${currentPlan.images.length} 张图片任务`);
                               return createWorkbenchTask({
-                                  ecommerceProjectId: destination.id,
-                                  kind: "image",
-                                  prompt: commerceImagePrompt(selectedDraft, image, selectedPlan.productSummary, selectedPlan.visualStrategy, parameters),
-                                  model: modelOptionName(image.imageModel),
-                                  ...(logicalModelId ? { logicalModelId } : { channelId: channel.id }),
-                                  parameters,
-                                  references: refs.map((ref) => ({ resourceId: ref.resourceId, kind: "image" as const, role: "reference" as const })),
+                                  ...taskPayload,
+                                  idempotencyKey,
                               });
                           },
                       });
@@ -1519,6 +1530,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 currentPlan = { ...currentPlan, images: currentPlan.images.map((entry, entryIndex) => (entryIndex === index ? { ...entry, taskId: task.id } : entry)) };
                 await save(selectedDraft, currentPlan, owner);
                 sessionStorage.removeItem(receiptKey);
+                sessionStorage.removeItem(opKeyStorage);
                 if (isCurrent(owner)) {
                     setPlan(currentPlan);
                     setTasks((existing) => ({ ...existing, [task.id]: task }));
@@ -1616,8 +1628,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         const parameters = commerceImageParameters(profile, generated.ratio, generated.resolution);
         const receiptKey = `ecommerce-edit:${originalProject.id}:${edited.id}`;
         const signature = JSON.stringify([edited.prompt, edited.copy, edited.negativePrompt, edited.imageModel, edited.ratio, edited.resolution]);
-        type EditReceipt = { projectId: string; signature: string; taskId?: string; submitting?: boolean };
-        let receipt: EditReceipt | null = JSON.parse(sessionStorage.getItem(receiptKey) || "null");
+        let receipt = parseCommerceEditReceipt(sessionStorage.getItem(receiptKey));
         if (receipt && (receipt.signature !== signature || (receipt.submitting && !receipt.taskId))) throw new Error("上次提交的回执尚未确认，请先查看创作历史，避免重复扣费");
         if (!session.beginSubmission()) throw new Error("上一项操作仍在提交，请稍候");
         submissionLock.current = true;
@@ -1630,6 +1641,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             const activePlan = target ? null : projectPlan(destination);
             if (!target && (!activePlan || !commerceCanvasImages(activePlan).some((image) => image.id === edited.id))) throw new Error("当前图片已从画布移除，请刷新后查看任务历史");
             receipt ||= { projectId: destination.id, signature };
+            receipt.idempotencyKey ||= `ecommerce-edit:${createClientUUID()}`;
             receipt.submitting = true;
             sessionStorage.setItem(receiptKey, JSON.stringify(receipt));
             const logicalModelId = logicalModelIDForConfig({ ...config, model: edited.imageModel });
@@ -1645,6 +1657,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                       ...(logicalModelId ? { logicalModelId } : { channelId: resolveModelChannel(config, edited.imageModel).id }),
                       parameters,
                       references: refs.map((ref) => ({ resourceId: ref.resourceId, kind: "image" as const, role: "reference" as const })),
+                      idempotencyKey: receipt.idempotencyKey,
                   });
             receipt.taskId = task.id;
             sessionStorage.setItem(receiptKey, JSON.stringify(receipt));
