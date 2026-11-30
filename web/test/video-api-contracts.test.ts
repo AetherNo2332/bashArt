@@ -28,6 +28,8 @@ describe("video request normalization", () => {
         expect(normalizeVideoSize("auto")).toBeNull();
         expect(normalizeVideoResolution("low")).toBe("480p");
         expect(normalizeVideoResolution("2k")).toBe("1440p");
+        expect(normalizeVideoResolution("768p竖")).toBe("768p竖");
+        expect(normalizeVideoResolution("16:9 · 2.0MP")).toBe("16:9 · 2.0MP");
     });
 
     test("只把 HTTP(S) 地址视为公网媒体地址", () => {

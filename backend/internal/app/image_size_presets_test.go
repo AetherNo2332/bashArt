@@ -310,3 +310,26 @@ func TestValidateImageTaskAcceptsResolvedPresetPixelSize(t *testing.T) {
 		t.Fatalf("other-tier pixel size should stay rejected, got %v", err)
 	}
 }
+
+func TestImageSizeParameterWithTierAndGeminiResolution(t *testing.T) {
+	profile := DefaultImageCapabilityConfig("openai-image", "gpt-image-2.5")
+	profile.Size = ImageSizeConfig{
+		Parameter: "size",
+		Values:    []string{"1024x1024", "1360x1024", "2304x1728"},
+		Default:   "1360x1024",
+		Presets: []ImageSizePreset{
+			{Tier: "1k", Ratio: "1:1", Size: "1024x1024", Width: 1024, Height: 1024},
+			{Tier: "1k", Ratio: "4:3", Size: "1360x1024", Width: 1360, Height: 1024},
+			{Tier: "2k", Ratio: "4:3", Size: "2304x1728", Width: 2304, Height: 1728},
+		},
+	}
+	if key, value := imageSizeParameterWithTier(profile, "auto", "2K"); key != "size" || value != "2304x1728" {
+		t.Fatalf("auto + 2K = %q:%q; want size:2304x1728", key, value)
+	}
+	if key, value := imageSizeParameterWithTier(profile, "1024x1024", "2K"); key != "size" || value != "1024x1024" {
+		t.Fatalf("explicit size must win = %q:%q", key, value)
+	}
+	if cfg := geminiImageConfigFor(providerConfig{Size: "9:16", ImageResolution: "4K", Quality: "low"}); cfg == nil || cfg.AspectRatio != "9:16" || cfg.ImageSize != "4K" {
+		t.Fatalf("geminiImageConfigFor = %+v", cfg)
+	}
+}

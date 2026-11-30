@@ -90,3 +90,54 @@ func TestBinaryPayloadCreateResultRejectsEmpty(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestEvaluateManifestRefExpandsPlaceholdersInPath(t *testing.T) {
+	env := map[string]any{
+		"taskId": "abc-123",
+		"response": map[string]any{
+			"abc-123": map[string]any{"status": map[string]any{"completed": true}},
+		},
+	}
+	value, err := evaluateManifestValue(map[string]any{"$ref": "response.{{taskId}}.status.completed"}, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value != true {
+		t.Fatalf("dynamic ref = %#v", value)
+	}
+	missing, err := evaluateManifestValue(map[string]any{"$ref": "response.{{taskId}}.status.status_str"}, env)
+	if err != nil || missing != nil {
+		t.Fatalf("missing dynamic ref = %#v, err = %v", missing, err)
+	}
+}
+
+func TestEvaluateManifestURLEscape(t *testing.T) {
+	value, err := evaluateManifestValue(map[string]any{"$urlEncode": "成片 01.mp4"}, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value != "%E6%88%90%E7%89%87+01.mp4" {
+		t.Fatalf("escaped = %#v", value)
+	}
+}
+
+func TestEvaluateManifestRandomIntStaysInRange(t *testing.T) {
+	seen := map[int64]struct{}{}
+	for i := 0; i < 8; i++ {
+		value, err := evaluateManifestValue(map[string]any{"$randomInt": []any{1, 9007199254740991}}, map[string]any{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		seed, ok := value.(int64)
+		if !ok || seed < 1 || seed > 9007199254740991 {
+			t.Fatalf("random int = %#v (%T)", value, value)
+		}
+		seen[seed] = struct{}{}
+	}
+	if len(seen) != 8 {
+		t.Fatalf("random int repeated: %#v", seen)
+	}
+	if _, err := evaluateManifestValue(map[string]any{"$randomInt": []any{1}}, map[string]any{}); err == nil {
+		t.Fatal("$randomInt must reject a single bound")
+	}
+}

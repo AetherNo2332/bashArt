@@ -222,6 +222,9 @@ func (s *Service) pauseAgentMessagesForStop(userID string, run *model.CloudAgent
 		q.Paused = true
 		q.PauseReason = "用户停止"
 		q.LastSettledRunID = latest.ID
+		// A stopped run can never answer its own question; leaving the gate set
+		// would block every ordinary continuation after the stop.
+		repository.ClearStaleAwaitingQuestionForRun(q, run)
 		if err := tx.InvalidateAgentMessageClaims(userID, conversationID); err != nil {
 			return err
 		}

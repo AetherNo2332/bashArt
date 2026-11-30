@@ -67,7 +67,7 @@ func runImageTask(ctx context.Context, input canvasGenerationInput) (map[string]
 		if imageQualitySupported(input.ImageCapability) && input.Config.Quality != "" && !strings.EqualFold(strings.TrimSpace(input.Config.Quality), "auto") {
 			writeField(writer, "quality", normalizeImageQuality(input.Config.Quality))
 		}
-		if key, value := imageSizeParameter(input.ImageCapability, input.Config.Size); value != "" {
+		if key, value := imageSizeParameterWithTier(input.ImageCapability, input.Config.Size, input.Config.ImageResolution); value != "" {
 			writeField(writer, key, value)
 		}
 		for _, image := range input.ReferenceImages {
@@ -104,7 +104,7 @@ func runImageTask(ctx context.Context, input canvasGenerationInput) (map[string]
 		if imageQualitySupported(input.ImageCapability) && input.Config.Quality != "" && !strings.EqualFold(strings.TrimSpace(input.Config.Quality), "auto") {
 			body["quality"] = normalizeImageQuality(input.Config.Quality)
 		}
-		if key, value := imageSizeParameter(input.ImageCapability, input.Config.Size); value != "" {
+		if key, value := imageSizeParameterWithTier(input.ImageCapability, input.Config.Size, input.Config.ImageResolution); value != "" {
 			body[key] = value
 		}
 		if err := postJSON(ctx, input.Config, "/images/generations", body, &payload); err != nil {
@@ -193,7 +193,7 @@ func geminiImageConfigFor(config providerConfig) *geminiImageConfig {
 	if size != "" && size != "auto" && strings.Count(size, ":") == 1 {
 		imageConfig.AspectRatio = size
 	}
-	switch strings.ToLower(strings.TrimSpace(config.Quality)) {
+	switch strings.ToLower(strings.TrimSpace(firstNonEmpty(config.ImageResolution, config.Quality))) {
 	case "low", "1k":
 		imageConfig.ImageSize = "1K"
 	case "medium", "2k":

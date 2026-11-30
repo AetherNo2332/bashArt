@@ -137,3 +137,112 @@ func TestAgentMessageQueueTracksCompletedQuestionAndBlocksOldAdmission(t *testin
 		t.Fatalf("old admission bypassed question: %v", err)
 	}
 }
+
+func TestAgentMessageQueueClearsIdlePauseOnlyWhenEmpty(t *testing.T) {
+	r := messageQueueRepository(t)
+	if err := r.WithAgentConversation("user", "root", func(tx *Repository, q *model.AgentConversationQueue, _ *model.CloudAgentExecution) error {
+		q.Paused = true
+		q.PauseReason = "用户停止"
+		return tx.SaveAgentConversationQueue(q)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := r.AgentConversationQueue("user", "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := r.ClearIdlePausedQueueIfEmpty("user", "root", queue)
+	if err != nil || !changed || queue.Paused || queue.PauseReason != "" {
+		t.Fatalf("idle pause survived: changed=%v queue=%+v err=%v", changed, queue, err)
+	}
+	if err := r.WithAgentConversation("user", "root", func(tx *Repository, q *model.AgentConversationQueue, latest *model.CloudAgentExecution) error {
+		if err := tx.InsertAgentQueuedMessage(&model.AgentQueuedMessage{ID: "pending", UserID: "user", CanvasID: latest.CanvasID, ConversationID: "root", IdempotencyKey: "pending", Fingerprint: "pending", RequestJSON: `{"prompt":"hi"}`, Prompt: "hi", Mode: "queue"}, q, 20, 100); err != nil {
+			return err
+		}
+		q.Paused = true
+		q.PauseReason = "用户停止"
+		return tx.SaveAgentConversationQueue(q)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	queue, err = r.AgentConversationQueue("user", "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err = r.ClearIdlePausedQueueIfEmpty("user", "root", queue)
+	if err != nil || changed || !queue.Paused {
+		t.Fatalf("pending work lost its pause: changed=%v queue=%+v err=%v", changed, queue, err)
+	}
+}
+
+func TestAgentMessageQueueFailedRunClearsStaleQuestion(t *testing.T) {
+	r := messageQueueRepository(t)
+	if err := r.WithAgentConversation("user", "root", func(tx *Repository, q *model.AgentConversationQueue, _ *model.CloudAgentExecution) error {
+		q.AwaitingQuestionID = "root:3"
+		q.QuestionRunID = "root"
+		return tx.SaveAgentConversationQueue(q)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.MutateCloudAgent("user", "root", 1, func(run *model.CloudAgentExecution, _ *Repository) error {
+		run.Status = "failed"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := r.AgentConversationQueue("user", "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queue.AwaitingQuestionID != "" || queue.QuestionRunID != "" {
+		t.Fatalf("stale question survived a failed run: %+v", queue)
+	}
+	if !queue.Paused || queue.PauseReason != "上一轮未完成" {
+		t.Fatalf("failed run lost its pause: %+v", queue)
+	}
+}
+
+func TestAgentMessageQueueEditAndPromotionResetRetryBudget(t *testing.T) {
+	r := messageQueueRepository(t)
+	if err := r.WithAgentConversation("user", "root", func(tx *Repository, q *model.AgentConversationQueue, latest *model.CloudAgentExecution) error {
+		return tx.InsertAgentQueuedMessage(&model.AgentQueuedMessage{ID: "retry", UserID: "user", CanvasID: latest.CanvasID, ConversationID: "root", IdempotencyKey: "retry", Fingerprint: "retry", RequestJSON: `{"prompt":"old"}`, Prompt: "old", Mode: "queue"}, q, 20, 100)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	exhaust := func() {
+		t.Helper()
+		if err := r.db.Model(&model.AgentQueuedMessage{}).Where("id = ?", "retry").Updates(map[string]any{"attempts": 6, "next_attempt_at": time.Now().UTC().Add(time.Hour), "last_error": "boom"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	exhaust()
+	row, err := r.AgentQueuedMessage("user", "root", "retry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UpdateAgentQueuedMessageBody(row, `{"prompt":"fixed"}`, "fixed"); err != nil {
+		t.Fatal(err)
+	}
+	edited, err := r.AgentQueuedMessage("user", "root", "retry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.Attempts != 0 || edited.NextAttemptAt != nil || edited.LastError != "" {
+		t.Fatalf("edit kept the retry budget: %+v", edited)
+	}
+	exhaust()
+	row, err = r.AgentQueuedMessage("user", "root", "retry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.PromoteAgentQueuedMessage(row); err != nil {
+		t.Fatal(err)
+	}
+	promoted, err := r.AgentQueuedMessage("user", "root", "retry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if promoted.Attempts != 0 || promoted.NextAttemptAt != nil || promoted.Mode != "interject" || !promoted.DispatchRequested || promoted.LastError != "" {
+		t.Fatalf("promotion kept the retry budget: %+v", promoted)
+	}
+}

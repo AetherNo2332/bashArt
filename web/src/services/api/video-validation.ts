@@ -58,8 +58,12 @@ export function normalizeVideoResolution(value: string) {
     if (value === "auto" || value === "high" || value === "medium") return "720p";
     if (value.toLowerCase() === "2k") return "1440p";
     if (value.toLowerCase() === "4k") return "2160p";
-    const resolution = value.replace(/p$/i, "") || "720";
-    return `${resolution}p`;
+    // 渠道声明的枚举（`768p竖`、`16:9 · 2.0MP`）是完整标签，不能拼 `p` 后缀；
+    // 只有数字档（`720` / `720p`）才补成能力配置里的写法。
+    const raw = String(value || "").trim();
+    if (!raw) return "720p";
+    const pixelTier = raw.match(/^(\d+)p?$/i);
+    return pixelTier ? `${pixelTier[1]}p` : raw;
 }
 
 export function isPublicMediaUrl(value: string) {

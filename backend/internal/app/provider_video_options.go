@@ -102,6 +102,34 @@ func imageSizeParameter(profile *ImageCapabilityConfig, value string) (string, s
 	}
 }
 
+// imageSizeParameterWithTier 在尺寸未指定（auto/空）而用户选择了 1K/2K/4K 档位时，
+// 用该档位同比例的像素预设出网。只发 auto 会让上游按默认 1K 处理，分辨率选择失效。
+func imageSizeParameterWithTier(profile *ImageCapabilityConfig, size string, resolution string) (string, string) {
+	value := strings.TrimSpace(size)
+	tier := declaredImageResolutionTier(resolution)
+	if profile != nil && tier != "" && profile.Size.Parameter == "size" && (value == "" || strings.EqualFold(value, "auto")) {
+		ratio := ""
+		defaultValue := strings.TrimSpace(profile.Size.Default)
+		for _, preset := range profile.Size.Presets {
+			if preset.Size == defaultValue || normalizeDeclaredImageRatio(preset.Ratio) == normalizeDeclaredImageRatio(defaultValue) {
+				ratio = normalizeDeclaredImageRatio(preset.Ratio)
+				break
+			}
+		}
+		for _, preset := range profile.Size.Presets {
+			if strings.EqualFold(strings.TrimSpace(preset.Tier), tier) && ratio != "" && normalizeDeclaredImageRatio(preset.Ratio) == ratio {
+				return "size", preset.Size
+			}
+		}
+		for _, preset := range profile.Size.Presets {
+			if strings.EqualFold(strings.TrimSpace(preset.Tier), tier) {
+				return "size", preset.Size
+			}
+		}
+	}
+	return imageSizeParameter(profile, size)
+}
+
 func normalizeImageAspectRatio(value string) string {
 	value = strings.TrimSpace(strings.ToLower(strings.ReplaceAll(value, "×", "x")))
 	if strings.Contains(value, ":") {

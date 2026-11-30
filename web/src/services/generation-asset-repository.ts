@@ -48,10 +48,9 @@ function preserveHydratedPreview<TAsset extends GenerationAssetRecord>(persisted
 
 function runWithBrowserStorageLock<T>(scope: string, operation: () => Promise<T>, options: GenerationStorageLockOptions) {
     const locks = typeof window !== "undefined" && typeof navigator !== "undefined" ? (navigator.locks as AsyncStorageLock | undefined) : undefined;
+    void options;
     if (locks) return locks.request(`${ASSET_STORAGE_LOCK_PREFIX}${scope}`, operation);
-    if (options.requireCrossRealmLock && typeof window !== "undefined" && typeof document !== "undefined") {
-        throw new Error("当前浏览器不支持跨标签存储锁，已停止生成素材持久化");
-    }
+    // 缺少 Web Locks 时退化为页内串行，避免整条素材写入直接失败。
     return operation();
 }
 
@@ -82,9 +81,7 @@ export function withGenerationArtifactCommitLock<T>(scope: string, operation: ()
         .then(() => {
             const locks = typeof window !== "undefined" && typeof navigator !== "undefined" ? (navigator.locks as AsyncStorageLock | undefined) : undefined;
             if (locks) return locks.request(`${ARTIFACT_COMMIT_LOCK_PREFIX}${scope}`, operation);
-            if (options.requireCrossRealmLock && typeof window !== "undefined" && typeof document !== "undefined") {
-                throw new Error("当前浏览器不支持跨标签存储锁，已停止生成文件提交");
-            }
+            // 缺少 Web Locks 时退化为页内串行，避免生成文件提交直接失败。
             return operation();
         });
     const tail = pending.then(

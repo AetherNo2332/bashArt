@@ -123,13 +123,17 @@ describe("生成副作用跨标签租约", () => {
         }
     });
 
-    test("生产要求跨标签锁而浏览器未提供时，在读取和改写租约前终止", async () => {
+    test("浏览器未提供跨标签锁时退化为进程内串行并完成租约落库", async () => {
         const harness = sharedBrowserHarness();
         try {
             const realm = harness.createRealm();
             await realm.invoke("initialize", { browserLocks: false, required: true });
-            await expect(realm.invoke("claim", "materialize:no-lock:0", "no-lock")).rejects.toThrow("跨页面生成副作用互斥");
-            expect(harness.storageReads).toBe(0);
+            const owner = await realm.invoke<GenerationTaskEffectClaim>("claim", "materialize:no-lock:0", "no-lock");
+            expect(owner.status).toBe("claimed");
+            if (owner.status !== "claimed") throw new Error("Expected a claimed lease");
+            await realm.invoke("complete", "materialize:no-lock:0", "no-lock", {}, owner.binding);
+            await expect(realm.invoke("claim", "materialize:no-lock:0", "no-lock")).resolves.toEqual({ status: "completed", result: {} });
+            expect(harness.lockRequests).toBe(0);
         } finally {
             harness.dispose();
         }

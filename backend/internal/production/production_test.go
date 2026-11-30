@@ -409,3 +409,17 @@ func TestSegmentWriterUsesSkill(t *testing.T) {
 		}
 	}
 }
+
+func TestScriptPromptRespectsLanguageAuto(t *testing.T) {
+	bible := BiblePrompt("Test", Settings{Language: LanguageAuto}, []Chapter{{Index: 1, Title: "Ch1", Text: "Hello"}}, 1000, nil)
+	if !strings.Contains(bible, "跟随原文（不翻译素材台词）") {
+		t.Fatalf("bible prompt missing LanguageAuto label: %s", bible)
+	}
+	script := ScriptPrompt(ScriptContext{
+		Title:    "Test",
+		Settings: Settings{Language: LanguageAuto},
+	})
+	if !strings.Contains(script, "跟随原文：台词保持素材原有语种逐字照录") {
+		t.Fatalf("script prompt missing LanguageAuto rule: %s", script)
+	}
+}

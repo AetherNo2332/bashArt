@@ -28,7 +28,7 @@ import {
     type DramaVideoContinuity,
 } from "@/services/api/drama";
 
-import { aspectRatioValue, CAST_KIND_LABEL, EpisodeGroupField, formatCredits, MEDIA_MODE_LABEL, mediaBusy, MediaThumb, parseList, VIDEO_CONTINUITY_LABEL } from "../drama-shared";
+import { aspectRatioValue, CAST_KIND_LABEL, DRAMA_LANGUAGES, EpisodeGroupField, formatCredits, MEDIA_MODE_LABEL, mediaBusy, MediaThumb, parseList, VIDEO_CONTINUITY_LABEL } from "../drama-shared";
 import { AssetSchemePicker } from "../asset-scheme";
 import { DramaModelPicker, useDramaModelCatalog } from "../drama-model-picker";
 import { DramaAssetImageModels, DramaTextSteps, VideoResolutionField } from "../step-settings";
@@ -819,7 +819,7 @@ export function SettingsPanel({ projectId, summary, cast, onChanged }: { project
                         </div>
                         <aside className="drama-cfg-side">
                             <section className="drama-cfg-card">
-                                <SettingsTitle title="作品" detail="开工时确定" />
+                                <SettingsTitle title="作品" detail="画幅与视觉风格开工时确定；对白语言可改，只影响之后改编的集" />
                                 <dl className="drama-cfg-kv">
                                     <div>
                                         <dt>画幅</dt>
@@ -831,7 +831,16 @@ export function SettingsPanel({ projectId, summary, cast, onChanged }: { project
                                     </div>
                                     <div>
                                         <dt>对白语言</dt>
-                                        <dd>{current.language}</dd>
+                                        <dd>
+                                            <Select
+                                                size="small"
+                                                className="w-full"
+                                                value={settings.language}
+                                                onChange={(language) => setSettings({ ...settings, language })}
+                                                options={DRAMA_LANGUAGES.map((value) => ({ value, label: value }))}
+                                                aria-label="对白语言"
+                                            />
+                                        </dd>
                                     </div>
                                 </dl>
                             </section>
