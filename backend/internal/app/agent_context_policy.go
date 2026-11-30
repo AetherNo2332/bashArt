@@ -7,7 +7,7 @@ import (
 	"yingce/backend/internal/model"
 )
 
-const agentContextVersion = 1
+const agentContextVersion = 2
 
 type AgentContextScope struct {
 	UserID   string             `json:"userId"`

@@ -202,6 +202,18 @@ func TestCloudAgentContextBreakdownReportsSectionsAndMessageSegments(t *testing.
 	}
 }
 
+func TestCloudAgentRejectsPreviousCompilerSnapshot(t *testing.T) {
+	prompt, policy, err := compileCloudAgentPolicies(agentTestRequest(), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.CompilerVersion = "cloud-agent-policy-compiler/v8"
+	state := cloudAgentRuntime{Request: agentTestRequest(), Policy: policy, Canonical: canonicalAgentRequest{SystemPrompt: prompt}}
+	if err := validateCloudAgentExecutionPolicy(&state); err == nil {
+		t.Fatal("previous compiler snapshot must not resume under the v9 contract")
+	}
+}
+
 func TestAgentContextSourceLifecycleClassification(t *testing.T) {
 	cases := map[string]agentContextLifecycle{
 		"":                                 agentContextLifecycleConversation,

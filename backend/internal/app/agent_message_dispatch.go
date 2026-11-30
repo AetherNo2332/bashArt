@@ -144,8 +144,14 @@ func (s *Service) dispatchAgentConversation(userID, conversationID string) (bool
 func (s *Service) recoverAgentMessageClaim(message model.AgentQueuedMessage, cause error) error {
 	transient := errors.Is(cause, repository.ErrCreationConflict) || errors.Is(cause, repository.ErrCloudAgentStaleParent) || errors.Is(cause, repository.ErrActiveTaskLimit)
 	var appErr *kernel.AppError
+	requiresNewConversation := false
 	if errors.As(cause, &appErr) {
-		transient = appErr.Retryable || appErr.Status == 409 || appErr.Status == 429 || appErr.Status >= 500
+		requiresNewConversation = appErr.Reason == "agent_context_new_conversation_required"
+		transient = !requiresNewConversation && (appErr.Retryable || appErr.Status == 409 || appErr.Status == 429 || appErr.Status >= 500)
+	}
+	if requiresNewConversation {
+		// 旧上下文/旧 compiler 无法续跑：继续按 409 退避只会重复失败；直接终态化队列项。
+		transient = false
 	}
 	if !errors.As(cause, &appErr) && !errors.Is(cause, repository.ErrInsufficientCredits) && !errors.Is(cause, repository.ErrLogicalModelUnavailable) && !errors.Is(cause, repository.ErrAgentMessageStorageLimit) {
 		// Infrastructure failures have no admission receipt. Keep the original
@@ -168,7 +174,7 @@ func (s *Service) recoverAgentMessageClaim(message model.AgentQueuedMessage, cau
 			delay := time.Duration(1<<min(row.Attempts, 6)) * time.Second
 			at := time.Now().UTC().Add(delay)
 			next = &at
-		} else if row.Kind != model.AgentQueuedMessageGenerationContinuation {
+		} else if row.Kind != model.AgentQueuedMessageGenerationContinuation || requiresNewConversation {
 			q.Paused = true
 			q.PauseReason = agentMessageFailureText(cause)
 		}

@@ -1,12 +1,19 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
 
 	"yingce/backend/internal/kernel"
 )
+
+func agentContentHash(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
 
 const (
 	agentRunContextVersion = 1
@@ -31,6 +38,7 @@ type cloudAgentRunContextSnapshot struct {
 	UserInstructions *agentUserInstructionSnapshot `json:"userInstructions,omitempty"`
 	CanvasCatalog    string                        `json:"canvasCatalog,omitempty"`
 	DramaEpisodeID   string                        `json:"dramaEpisodeId,omitempty"`
+	Memory           cloudAgentMemorySnapshot      `json:"memory,omitempty"`
 }
 
 type agentUserInstructionScope struct {
@@ -91,6 +99,7 @@ func cloudAgentRunContextForDraft(draft *cloudAgentRunDraft) *cloudAgentRunConte
 	}
 	snapshot := &cloudAgentRunContextSnapshot{
 		Version: agentRunContextVersion, CanvasCatalog: strings.TrimSpace(draft.canvasSummary), DramaEpisodeID: draft.req.DramaEpisodeID,
+		Memory: draft.contextSnapshot.Memory,
 	}
 	preferences := draft.contextSnapshot.Preferences
 	preferences.Revision = 0
@@ -266,8 +275,12 @@ func projectCloudAgentRunContext(state *cloudAgentRuntime, canonical canonicalAg
 	if episode := strings.TrimSpace(state.RunContext.DramaEpisodeID); episode != "" {
 		expected["drama_episode"] = renderCloudAgentDramaEpisode(episode)
 	}
-	if memory := strings.TrimSpace(state.Memory.Text); memory != "" {
-		expected["agent_memory_doc"] = memory
+	memory := state.RunContext.Memory
+	if strings.TrimSpace(memory.Text) == "" {
+		memory = state.Memory
+	}
+	if text := strings.TrimSpace(memory.Text); text != "" {
+		expected["agent_memory_doc"] = text
 	}
 	filtered := make([]map[string]any, 0, len(canonical.Messages)+len(expected))
 	for _, message := range canonical.Messages {

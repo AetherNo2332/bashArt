@@ -56,7 +56,7 @@ func TestAgentRulesWorkspaceDocumentIsScopedAndEscaped(t *testing.T) {
 
 func TestAgentRulesRunUsesOnlyCurrentCanvasRules(t *testing.T) {
 	s, db, _, canvasID := cloudAgentRulesFixtureDB(t)
-	if _, err := s.UpdateUserAgentSystemPrompt("user", AgentSystemPromptRequest{SystemPrompt: "ACCOUNT_RULE_MARKER"}); err != nil {
+	if err := db.Create(&model.AgentProfile{ID: "legacy-account", UserID: "user", Scope: model.AgentProfileScopeSystemPrompt, Content: "ACCOUNT_RULE_MARKER", Revision: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	workspace, err := s.UpdateAgentWorkspace("user", canvasID, 0, "CANVAS_RULE_MARKER")

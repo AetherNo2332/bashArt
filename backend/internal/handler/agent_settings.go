@@ -11,48 +11,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// RegisterAgentMemoryRoutes 注册用户级 Agent 设置：全局自定义系统提示词与长期记忆文件。
+// RegisterAgentMemoryRoutes 注册用户级 Agent 设置：账户共享偏好与长期记忆文件。
+// 旧账户自由文本系统提示词已退役：历史行保留，但不再提供读写路由，也不进入运行提示。
 func RegisterAgentMemoryRoutes(r *gin.RouterGroup, svc *service.Service) {
 	registerAgentMemoryDocumentRoutes(r, svc)
 	registerAgentSharedPreferences(r, svc)
-	r.GET("/agent/settings", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		view, err := svc.UserAgentSystemPrompt(user.ID)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, view)
-	})
-	r.PATCH("/agent/settings", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		var req struct {
-			SystemPrompt *string `json:"systemPrompt"`
-			Revision     *int64  `json:"revision"`
-		}
-		if err := decodeAgentJSON(c, &req, 80<<10); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		if req.SystemPrompt == nil || req.Revision == nil {
-			fail(c, http.StatusBadRequest, errors.New("缺少 systemPrompt 或 revision"))
-			return
-		}
-		view, err := svc.UpdateUserAgentSystemPrompt(user.ID, service.AgentSystemPromptRequest{SystemPrompt: *req.SystemPrompt, Revision: *req.Revision})
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, view)
-	})
 }
 
 func registerAgentSharedPreferences(r *gin.RouterGroup, svc *service.Service) {

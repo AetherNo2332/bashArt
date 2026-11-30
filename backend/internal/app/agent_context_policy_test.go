@@ -20,7 +20,7 @@ func TestAgentContextIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.UpdateUserAgentSystemPrompt("user", AgentSystemPromptRequest{SystemPrompt: "LEGACY_ACCOUNT_PROMPT_MARKER"}); err != nil {
+	if err := db.Create(&model.AgentProfile{ID: "legacy-account", UserID: "user", Scope: model.AgentProfileScopeSystemPrompt, Content: "LEGACY_ACCOUNT_PROMPT_MARKER", Revision: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	doc, err := s.AgentMemoryDocument("user")

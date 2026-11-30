@@ -15,13 +15,6 @@ function rethrowAgentApiError(error: unknown): never {
 }
 
 export type AgentPermissionMode = import("@/sdk/agent/contract").AgentPermissionMode;
-export type AgentSystemPromptSettings = { systemPrompt: string; revision: number };
-export function getAgentSystemPrompt() {
-    return http.get<AgentSystemPromptSettings>("/agent/settings", { timeout: 15_000 });
-}
-export function updateAgentSystemPrompt(input: AgentSystemPromptSettings) {
-    return http.patch<AgentSystemPromptSettings>("/agent/settings", input, { timeout: 15_000 });
-}
 export type AgentSkillDefaultsSummary = { count: number; skills: Array<{ skillId: string; skillName: string }> };
 export function listAgentSkillDefaults(scopeType: "canvas" | "drama", signal?: AbortSignal) {
     return http.get<AgentSkillDefaultsSummary>("/agent/skill-defaults", { params: { scopeType }, signal });

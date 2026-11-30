@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	cloudAgentCompilerVersion  = "cloud-agent-policy-compiler/v8"
+	cloudAgentCompilerVersion  = "cloud-agent-policy-compiler/v9"
 	cloudAgentDefaultReasoning = "off"
 )
 

@@ -54,7 +54,7 @@ export function WorkspaceSettingsForm(props: FormProps) {
         <div className="agent-workspace-settings thin-scrollbar">
             <section>
                 <h3>当前画布规则 · Workspace</h3>
-                <p>仅用于当前画布的新运行。与全局自定义系统提示词冲突时，以当前画布规则为准；运行中的任务保持原有设置。</p>
+                <p>仅作用于当前画布的新运行；本次明确要求优先于画布规则，画布规则优先于账户默认偏好。运行中的任务保持原有设置。</p>
                 <label htmlFor="agent-workspace-document">Agents.md</label>
                 <Input.TextArea id="agent-workspace-document" aria-label="Workspace Agents.md" value={document} onChange={(event) => setDocument(event.target.value)} autoSize={{ minRows: 8, maxRows: 20 }} disabled={disabled} placeholder="例如：本画布统一使用横屏；保留已有角色设定；分镜先完成资产绑定再生成。" />
                 <div className="agent-workspace-actions">

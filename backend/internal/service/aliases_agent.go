@@ -12,7 +12,6 @@ type (
 	AgentSubagentPolicyRequest     = app.AgentSubagentPolicyRequest
 	AgentSubagentPolicyView        = app.AgentSubagentPolicyView
 	AgentSubagentView              = app.AgentSubagentView
-	AgentSystemPromptRequest       = app.AgentSystemPromptRequest
 	AgentSharedPreferences         = app.AgentSharedPreferences
 	AgentWebSearchSettingRequest   = app.AgentWebSearchSettingRequest
 	AgentWorkspaceView             = app.AgentWorkspaceView

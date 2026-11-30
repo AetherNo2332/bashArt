@@ -5,11 +5,11 @@ import { CanvasAgentRulesSettings } from "../src/components/canvas/canvas-agent-
 import { WorkspaceSettingsForm, workspaceDocumentBytes } from "../src/components/canvas/canvas-agent-workspace-settings";
 import type { AgentWorkspaceView } from "../src/services/api/agent-workspace";
 
-test("rules menu groups account defaults and current canvas without preference or skill configuration", () => {
+test("rules panel keeps only current canvas settings and no global prompt entry", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const html = renderToStaticMarkup(<QueryClientProvider client={client}><CanvasAgentRulesSettings canvasId="canvas" /></QueryClientProvider>);
-    expect(html).toContain("全局");
-    expect(html).toContain("当前画布");
+    expect(html).not.toContain("全局");
+    expect(html).not.toContain("系统提示词");
     expect(html).not.toContain("长期偏好");
     expect(html).not.toContain("技能来源与版本");
     client.clear();
@@ -28,8 +28,8 @@ test("Workspace editor exposes canvas rules without a second skill configuration
     );
     expect(html).toContain('aria-label="Workspace Agents.md"');
     expect(html).toContain("项目规则");
-    expect(html).toContain("仅用于当前画布的新运行");
-    expect(html).toContain("与全局自定义系统提示词冲突时");
+    expect(html).toContain("仅作用于当前画布的新运行");
+    expect(html).toContain("画布规则优先于账户默认偏好");
     expect(html).toContain("Workspace");
     expect(html).not.toContain("技能来源与版本");
     expect(html).not.toContain("保存技能");

@@ -3982,38 +3982,6 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
-  /agent/settings:
-    get:
-      tags: [agent]
-      summary: 读取当前账户的 Agent 自定义系统提示词与 revision
-      responses:
-        "200": {$ref: "#/components/responses/Envelope"}
-        "401": {$ref: "#/components/responses/Error"}
-    patch:
-      tags: [agent]
-      summary: 保存账户级 Agent 系统提示词，空字符串恢复默认
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [systemPrompt, revision]
-              properties:
-                systemPrompt:
-                  type: string
-                  maxLength: 12000
-                  description: 保存历史账户设置。新隔离运行不自动注入这段正文
-                revision:
-                  type: integer
-                  minimum: 0
-                  description: 首次保存为 0，后续使用读取结果中的 revision
-      responses:
-        "200": {$ref: "#/components/responses/Envelope"}
-        "400": {$ref: "#/components/responses/Error"}
-        "401": {$ref: "#/components/responses/Error"}
-        "409": {$ref: "#/components/responses/Error"}
   /agent/settings/shared-preferences:
     get:
       tags: [agent]
@@ -6991,25 +6959,6 @@ components:
           allOf:
             - $ref: "#/components/schemas/AgentCanvasUndoReceipt"
           description: 仅有完整快照的未提交收费普通写入携带；不能替代服务端最新变更和完整哈希校验
-    AgentProfileRequest:
-      type: object
-      additionalProperties: false
-      required: [scope, content, revision]
-      properties:
-        scope:
-          type: string
-          enum: [user, project, canvas]
-        projectId:
-          type: string
-        canvasId:
-          type: string
-        content:
-          type: string
-          description: 常驻偏好文档，最多 12000 个 Unicode 字符；不能授权节点、工具、预算或绕过审批
-        revision:
-          type: integer
-          minimum: 0
-          description: 待更新层的数字 revision；首次创建为 0
     CloudAgentRequest:
       type: object
       additionalProperties: false

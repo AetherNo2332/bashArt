@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	internalAgentWireVersion      = "canvas-pi-wire/v8"
+	internalAgentWireVersion      = "canvas-pi-wire/v9"
 	internalAgentPiSDKVersion     = "0.87.1"
 	internalAgentSessionFormat    = "3"
 	internalAgentProtocolMismatch = "Pi Agent worker protocol version mismatch"

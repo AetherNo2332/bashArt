@@ -154,6 +154,12 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 				t.Logf("SDK run %s failed: %s", run.ID, run.FailureMessage)
 			}
 		}
+		var failedTasks []model.Task
+		if readErr := db.Select("id", "status", "stage", "error").Where("status = ?", "failed").Find(&failedTasks).Error; readErr == nil {
+			for _, task := range failedTasks {
+				t.Logf("SDK task %s stage=%s error=%s", task.ID, task.Stage, task.Error)
+			}
+		}
 		t.Fatalf("SDK cross-process client: %v\n%s", err, output.String())
 	}
 	if err := svc.RenewPiAgentLease(leased.UserID, leased.ID, oldOwner); err == nil {
@@ -321,9 +327,7 @@ func agentSDKSeedIsolation(t *testing.T, db *gorm.DB, svc *service.Service) {
 		if _, err := svc.UpdateAgentSharedPreferences(userID, service.AgentSharedPreferences{Language: preference, Tone: "professional"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.UpdateUserAgentSystemPrompt(userID, service.AgentSystemPromptRequest{SystemPrompt: "SDK_PRIVATE_LEGACY"}); err != nil {
-			t.Fatal(err)
-		}
+		// 旧账户自由文本提示词已退役；历史行仍保留但不进入运行提示。
 		for objectIndex := range 2 {
 			canvas := fmt.Sprintf("isolation-%d-canvas-%d", userIndex, objectIndex)
 			drama := fmt.Sprintf("isolation-%d-drama-%d", userIndex, objectIndex)
