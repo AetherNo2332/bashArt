@@ -1,9 +1,9 @@
 # CHANGELOG
-## v1.8.3(5faa664)
+## v1.8.3(acf6a68)
 
-- Agent 上下文分层：平台策略只进入 Pi `preamble`，技能索引只由 Pi 原生 `<skills>` 生成；账户共享偏好与当前画布 Agents.md 冻结为单条用户指令消息，权限/预算/短剧目标等执行事实由 Go 重建 `execution_snapshot`，历史、压缩材料与 provider 视图分离，工具调用与结果配对保持完整。
-- 协议与设置升级：上下文合同升至 2、策略编译器 `cloud-agent-policy-compiler/v9`、内部协议 `canvas-pi-wire/v9`；旧 compiler/context 在途或排队运行不再续跑，队列遇到 `agent_context_new_conversation_required` 不退避重试。移除旧账户自由文本系统提示词 UI、API 与运行期 CRUD，保留 `agent_profiles` 表、migration 15 与历史行。
-- 上下文计量与文档：`systemSegments` 单列 `<skills>`/`<cwd>`，`messageSegments` 单列用户指令与 Run 事实；公共面板与画布面板共用同一用量模块；同步更新提示词策略、压缩、HTTP API、数据库、代码地图与待验收记录。无新增数据库迁移。
+- Agent 将账户共享偏好与当前画布的 Agents.md 按运行冻结为用户指令。平台策略留在 Pi `preamble`，技能索引由 Pi 原生 `<skills>` 提供，Go 在模型请求前校验并补齐当前运行的执行事实。续聊、压缩和 Worker 恢复保持历史与运行快照分离。
+- 画布 Agent 设置支持保存当前画布规则。上下文用量展示技能索引、运行目录、用户指令及运行事实，分项与总桶采用同一计量口径。旧账户自由文本系统提示词入口和读写接口已移除，历史表与已有迁移保留。
+- 上下文合同升至 2，策略编译器与 Worker wire 升至 v9。发布前排空在途运行，再同步更新 backend 与 Agent Worker。旧会话可查看历史，后续工作需新建会话。本次无需新增数据库迁移。
 
 ## v1.8.3(8e5d3e4)
 
