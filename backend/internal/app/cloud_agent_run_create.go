@@ -513,6 +513,7 @@ func (draft *cloudAgentRunDraft) firstStepRuntime(stepLimits cloudAgentStepLimit
 		ToolSchemaVersion: cloudAgentToolSchemaVersion,
 		Subagent:          req.subagent,
 		Workspace:         workspace,
+		RunContext:        cloudAgentRunContextForDraft(draft),
 		Rules:             draft.state.Rules,
 		RuntimeRunID:      draft.id, Request: req, Policy: draft.policy, ParentID: draft.linkedParentID, Fingerprint: draft.fingerprint,
 		SkillRuntimeMode: cloudAgentSkillRuntimeNative, CreativeAnchor: draft.creativeAnchor, TextHistory: draft.history, Skills: draft.skillSnapshots,
