@@ -132,7 +132,7 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		}
 		return
 	}
-	server := httptest.NewServer(router)
+	server := agentContextHTTPServer(router, agentContextServeEnabled())
 	defer server.Close()
 	workerTimeout := 480 * time.Second
 	if agentContextServeEnabled() {

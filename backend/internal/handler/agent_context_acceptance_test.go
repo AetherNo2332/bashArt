@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,24 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
+
+// agentContextHTTPServer 在浏览器验收模式使用固定端口，避免 Qwen 连接已停止的旧 origin。
+func agentContextHTTPServer(router *gin.Engine, fixed bool) *httptest.Server {
+	if !fixed {
+		return httptest.NewServer(router)
+	}
+	port := os.Getenv("AGENT_SDK_SERVE_PORT")
+	if port == "" {
+		port = "18080"
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		panic(err)
+	}
+	server := &httptest.Server{Listener: listener, Config: &http.Server{Handler: router}}
+	server.Start()
+	return server
+}
 
 type agentContextCapture struct {
 	Path string
