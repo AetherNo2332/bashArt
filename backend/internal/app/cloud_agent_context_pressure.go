@@ -310,9 +310,20 @@ func cloudAgentContextBreakdownPayload(state *cloudAgentRuntime, actual ...canon
 		"scaledTotalTokens": scaled(estimateCloudAgentTokens(whole)),
 	}
 	if len(systemSegments) > 0 {
+		// 父子同一口径：父桶的校准值取子段校准值之和，避免出现"父 9 / 子 144"。
+		scaledSystem := 0
+		for index := range systemSegments {
+			systemSegments[index].ScaledTokens = scaled(systemSegments[index].Tokens)
+			scaledSystem += systemSegments[index].ScaledTokens
+		}
+		buckets[0]["scaledTokens"] = scaledSystem
 		breakdown["systemSegments"] = systemSegments
 	}
-	breakdown["messageSegments"] = cloudAgentContextMessageSegments(canonical.Messages)
+	messageSegments := cloudAgentContextMessageSegments(canonical.Messages)
+	for index := range messageSegments {
+		messageSegments[index].ScaledTokens = scaled(messageSegments[index].Tokens)
+	}
+	breakdown["messageSegments"] = messageSegments
 	return breakdown
 }
 
