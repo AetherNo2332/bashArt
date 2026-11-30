@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -54,6 +55,9 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedFourCapabilityChannels(t, db, upstream.URL)
+	if agentContextCaptureEnabled() {
+		seedAgentContextResponsesChannel(t, db, upstream.URL)
+	}
 	profile := service.DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceChatCompletion), "text-e2e")
 	profile.Text.References.MaxImages, profile.Text.References.MaxImageBytes = 2, 1024*1024
 	raw, _ := json.Marshal(profile)
@@ -79,6 +83,14 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 	agentSDKSeedImage(t, db, dataDir)
 	svc := service.New(repository.New(db), dataDir)
 	agentSDKSeedIsolation(t, db, svc)
+	if agentContextCaptureEnabled() || agentContextServeEnabled() {
+		if _, err := svc.UpdateAgentWorkspace("sdk-user", "sdk-canvas", 0, "CAPTURE_CANVAS_RULE_MARKER"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if agentContextCaptureEnabled() || agentContextServeEnabled() {
+		seedAgentSDKScopedSkills(t, svc)
+	}
 	previous := runtimeService
 	ConfigureRuntime(svc)
 	t.Cleanup(func() { runtimeService = previous })
@@ -92,6 +104,9 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		_ = svc.Close()
 	})
 	router := gin.New()
+	if agentContextServeEnabled() {
+		agentContextServeRoutes(router)
+	}
 	var splitRequests atomic.Int32
 	router.Use(func(c *gin.Context) {
 		if c.Request.Method == http.MethodPost && strings.HasSuffix(c.Request.URL.Path, "/storyboard/split") {
@@ -116,8 +131,16 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 480*time.Second)
 	defer cancel()
-	worker, lines := agentSDKStartWorker(t, ctx, node, agentDir, server.URL, "old", true)
+	worker, lines := agentSDKStartWorker(t, ctx, node, agentDir, server.URL, "old", !(agentContextCaptureEnabled() || agentContextServeEnabled()))
 	agentSDKAwaitLine(t, lines, "READY")
+	if agentContextCaptureEnabled() {
+		agentContextCaptureAcceptance(t, db, server)
+		return
+	}
+	if agentContextServeEnabled() {
+		agentContextServeWait(t, server)
+		return
+	}
 	webDir, _ := filepath.Abs(filepath.Join(agentDir, "..", "web"))
 	client := exec.CommandContext(ctx, bun, "test", "test/agent-sdk.e2e.test.ts")
 	client.Dir = webDir
@@ -358,8 +381,15 @@ func agentSDKToolDelta(name, arguments string) map[string]any {
 func agentSDKUpstream(requests, pixels, isolated, leaks *atomic.Int32) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		raw, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		agentContextRecordRequest(r.URL.Path, raw)
 		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.Unmarshal(raw, &body)
+		if strings.HasSuffix(r.URL.Path, "/responses") {
+			agentSDKResponsesReply(w, raw)
+			return
+		}
 		encoded, _ := json.Marshal(body["messages"])
 		text := string(encoded)
 		delta, finish := map[string]any{"content": "SDK_RESULT: 待审阅分析建议"}, "stop"
@@ -386,6 +416,10 @@ func agentSDKUpstream(requests, pixels, isolated, leaks *atomic.Int32) http.Hand
 				arguments, _ := json.Marshal(map[string]string{"nodeId": "source"})
 				delta, finish = agentSDKToolDelta("canvas_read_content", string(arguments)), "tool_calls"
 			}
+		case strings.Contains(text, "CAPTURE_CHAT") && !strings.Contains(text, `"role":"tool"`):
+			delta, finish = agentSDKToolDelta("canvas_read_content", `{"nodeId":"cat"}`), "tool_calls"
+		case strings.Contains(text, "CAPTURE_CHAT"):
+			delta = map[string]any{"content": "CAPTURE_CHAT_DONE"}
 		case strings.Contains(text, "SDK_ANSWER"):
 			delta = map[string]any{"content": "SDK_ANSWERED_RESULT"}
 		case strings.Contains(text, "SDK_QUESTION"):
