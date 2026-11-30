@@ -127,7 +127,7 @@ export function listTopupProducts() {
     return http.get<{ products: TopupProduct[] }>("/payments/products");
 }
 
-export function createPaymentOrder(input: { productId: string; providerId: string; method?: string; idempotencyKey: string }) {
+export function createPaymentOrder(input: { productId: string; providerId: string; method?: string; idempotencyKey: string; amountFen?: number }) {
     return http.post<{ order: PaymentOrder }>("/payments/orders", input);
 }
 

@@ -60,11 +60,11 @@ export function usePaymentOrderFlow({ onGranted }: { onGranted: (order: PaymentO
         idempotencyKey.current = "";
     };
 
-    const start = async (productId: string, providerId: string, method?: string) => {
+    const start = async (productId: string, providerId: string, method?: string, amountFen?: number) => {
         setCreating(true);
         try {
             if (!idempotencyKey.current) idempotencyKey.current = createClientUUID();
-            const result = await createPaymentOrder({ productId, providerId, ...(method ? { method } : {}), idempotencyKey: idempotencyKey.current });
+            const result = await createPaymentOrder({ productId, providerId, ...(method ? { method } : {}), ...(amountFen !== undefined ? { amountFen } : {}), idempotencyKey: idempotencyKey.current });
             idempotencyKey.current = "";
             setOrder(result.order);
             await settle(result.order);

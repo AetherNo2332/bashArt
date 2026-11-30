@@ -1,16 +1,17 @@
 import type { ComponentProps } from "react";
-import { Coins } from "lucide-react";
+import { CircleStar } from "lucide-react";
 
 export { requestCreditCost } from "@/lib/model-pricing";
+export { formatPlatformTokens as formatCredits } from "@/lib/platform-tokens";
 
 export function CreditSymbol({ className, ...props }: ComponentProps<"span">) {
     return (
         <span {...props} className={`inline-flex items-center justify-center ${className || ""}`}>
-            <Coins className="size-[1em]" strokeWidth={2.2} />
+            <CircleStar className="size-[1em] shrink-0" strokeWidth={1.8} aria-hidden="true" />
         </span>
     );
 }
 
-export function formatCredits(value: number, maximumFractionDigits = 6) {
+export function formatAccountingCredits(value: number, maximumFractionDigits = 6) {
     return (value / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits });
 }

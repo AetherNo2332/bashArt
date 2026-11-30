@@ -703,7 +703,7 @@
     },
     {
       "id": "internal/app/payment.go:file_lines",
-      "max": 608,
+      "max": 606,
       "reason": "存量超大文件：按职责拆分，行数下降后同步下调或删除本条"
     },
     {

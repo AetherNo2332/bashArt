@@ -482,3 +482,17 @@
         transition: none;
     }
 }
+.wallet-topup-custom {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 4px 0 18px;
+}
+.wallet-topup-custom .ant-input-affix-wrapper {
+    width: 220px;
+}
+.wallet-topup-custom > span:last-child {
+    color: var(--muted-foreground);
+    font-size: 13px;
+}

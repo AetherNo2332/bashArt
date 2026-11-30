@@ -13,6 +13,7 @@ import { currentLocale } from "@/i18n";
 import { useAccountFileStorageUsage } from "@/hooks/use-account-file-storage-usage";
 import { accountFileStorageUsageQueryKey, accountStorageMeter } from "@/lib/account-storage-usage";
 import { generationErrorMessage } from "@/lib/generation-error";
+import { DIRECT_CREDIT_PRODUCT_ID, directCreditProduct, parseTopupAmount } from "@/lib/direct-credit-topup";
 import { estimatePaymentCharge, paymentOptionsFromProviders, type PaymentOption } from "@/lib/payment-options";
 import { getPaymentSettings, listPaymentProviders, listTopupProducts, type PaymentOrder, type TopupProduct, type TopupProductKind } from "@/services/api/payments";
 import { listMyStorageGrants } from "@/services/api/storage-grants";
@@ -34,7 +35,7 @@ export function WorkspaceWalletHost() {
     const [open, setOpen] = useState(false);
     const [openDetail, setOpenDetail] = useState<WorkspaceWalletOpenDetail>({});
 
-    // 积分关闭时仍要能打开充值页购买存储空间，只是隐藏积分余额、兑换和积分记录。
+    // 平台 Token关闭时仍要能打开充值页购买存储空间，只是隐藏平台 Token余额、兑换和平台 Token记录。
     const applyOpen = (detail: WorkspaceWalletOpenDetail = {}) => {
         setOpenDetail(detail);
         setOpen(true);
@@ -109,6 +110,8 @@ export function WorkspaceWalletModal({
     const [usdCnyRate, setUsdCnyRate] = useState("");
     const [paymentsLoading, setPaymentsLoading] = useState(false);
     const [selectedProductId, setSelectedProductId] = useState("");
+    const [customAmount, setCustomAmount] = useState("");
+    const customFen = parseTopupAmount(customAmount);
     const [selectedOptionKey, setSelectedOptionKey] = useState("");
     const [code, setCode] = useState("");
     const [redeeming, setRedeeming] = useState(false);
@@ -117,7 +120,10 @@ export function WorkspaceWalletModal({
     const grantsQuery = useQuery({ queryKey: storageGrantsQueryKey, queryFn: listMyStorageGrants, enabled: open });
     const storageMeter = accountStorageMeter(storageQuery.data);
 
-    const selectedProduct = useMemo(() => products.find((item) => item.id === selectedProductId), [products, selectedProductId]);
+    const selectedProduct = useMemo(
+        () => (selectedProductId === DIRECT_CREDIT_PRODUCT_ID ? (creditsEnabled && customFen !== null ? directCreditProduct(customFen) : undefined) : products.find((item) => item.id === selectedProductId)),
+        [products, selectedProductId, creditsEnabled, customFen],
+    );
     const selectedOption = useMemo(() => paymentOptions.find((item) => item.key === selectedOptionKey), [paymentOptions, selectedOptionKey]);
     const activeTab: WalletModalTab = creditsEnabled ? tab : "topup";
 
@@ -143,6 +149,7 @@ export function WorkspaceWalletModal({
         setPage(1);
         void reloadWallet(1);
         setPaymentsLoading(true);
+        setCustomAmount("");
         Promise.all([listTopupProducts(), listPaymentProviders(), getPaymentSettings()])
             .then(([productResult, providerResult, settingsResult]) => {
                 const enabledProducts = productResult.products.filter((item) => item.enabled);
@@ -185,7 +192,7 @@ export function WorkspaceWalletModal({
 
     useEffect(() => {
         payment.resetIdempotency();
-    }, [selectedProductId, selectedOptionKey]);
+    }, [selectedProductId, selectedOptionKey, customFen]);
 
     // 换了套餐后，当前支付入口可能因币种无法换算而不可用，改选第一个可用入口。
     useEffect(() => {
@@ -229,7 +236,7 @@ export function WorkspaceWalletModal({
             message.error(t("account.wallet.productUnavailable"));
             return;
         }
-        await payment.start(selectedProduct.id, selectedOption.providerId, selectedOption.method);
+        await payment.start(selectedProduct.id, selectedOption.providerId, selectedOption.method, selectedProduct.id === DIRECT_CREDIT_PRODUCT_ID ? selectedProduct.amountFen : undefined);
     };
 
     // 定位到某类套餐：滚动到分组，并在当前选中项不属于该类时改选该类第一个可买套餐。
@@ -308,12 +315,20 @@ export function WorkspaceWalletModal({
                         <WalletTopupPanel
                             loading={paymentsLoading}
                             products={products}
+                            customAmount={creditsEnabled ? customAmount : undefined}
+                            onCustomAmountChange={(value) => {
+                                setCustomAmount(value);
+                                setSelectedProductId(DIRECT_CREDIT_PRODUCT_ID);
+                            }}
                             paymentOptions={paymentOptions}
                             usdCnyRate={usdCnyRate}
                             focusKind={focusKind}
                             focusToken={focusToken}
                             selectedProduct={selectedProduct}
-                            onSelectProduct={setSelectedProductId}
+                            onSelectProduct={(id) => {
+                                setCustomAmount("");
+                                setSelectedProductId(id);
+                            }}
                             selectedOptionKey={selectedOptionKey}
                             onSelectOption={setSelectedOptionKey}
                             creating={payment.creating}
