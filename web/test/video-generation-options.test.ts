@@ -1,7 +1,15 @@
 import { describe, expect, test } from "bun:test";
 
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
-import { formatVideoResolutionLabel, normalizeVideoResolution, videoDimensionsForRatioAndResolution, videoResolutionComparisonKey, videoResolutionStorageValue, VIDEO_RESOLUTION_CAPABILITY_OPTIONS, VIDEO_RESOLUTION_OPTIONS } from "../src/lib/video-generation-options";
+import {
+    formatVideoResolutionLabel,
+    normalizeVideoResolution,
+    videoDimensionsForRatioAndResolution,
+    videoResolutionComparisonKey,
+    videoResolutionStorageValue,
+    VIDEO_RESOLUTION_CAPABILITY_OPTIONS,
+    VIDEO_RESOLUTION_OPTIONS,
+} from "../src/lib/video-generation-options";
 
 describe("video generation resolution options", () => {
     test("统一档位包含 1440P 与 4K，并识别常见别名", () => {

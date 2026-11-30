@@ -832,7 +832,14 @@ export function SettingsPanel({ projectId, summary, cast, onChanged }: { project
                                     <div>
                                         <dt>对白语言</dt>
                                         <dd>
-                                            <Select size="small" className="w-full" value={settings.language} onChange={(language) => setSettings({ ...settings, language })} options={DRAMA_LANGUAGES.map((value) => ({ value, label: value }))} aria-label="对白语言" />
+                                            <Select
+                                                size="small"
+                                                className="w-full"
+                                                value={settings.language}
+                                                onChange={(language) => setSettings({ ...settings, language })}
+                                                options={DRAMA_LANGUAGES.map((value) => ({ value, label: value }))}
+                                                aria-label="对白语言"
+                                            />
                                         </dd>
                                     </div>
                                 </dl>

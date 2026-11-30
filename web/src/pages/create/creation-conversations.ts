@@ -103,7 +103,11 @@ export async function materializeCreationTaskResults(runtime: CreationRuntime, t
                 // 必须先按结果投影才能拿到 providerArtifactRef。
                 let fallbackStorageKeys: string[] = [];
                 try {
-                    fallbackStorageKeys = runtime.projectGenerationTaskResult(task).outputs?.map((output) => output.providerArtifactRef).filter((key): key is string => Boolean(key)) || [];
+                    fallbackStorageKeys =
+                        runtime
+                            .projectGenerationTaskResult(task)
+                            .outputs?.map((output) => output.providerArtifactRef)
+                            .filter((key): key is string => Boolean(key)) || [];
                 } catch {
                     fallbackStorageKeys = [];
                 }
