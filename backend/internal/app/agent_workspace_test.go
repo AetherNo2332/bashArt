@@ -129,7 +129,7 @@ func TestAgentWorkspaceRunInheritsDocumentAndNativeSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Workspace == nil || state.Workspace.Revision != 1 || !strings.Contains(state.Canonical.SystemPrompt, "FROZEN_PROJECT_MARKER") {
+	if state.Workspace == nil || state.Workspace.Revision != 1 || !strings.Contains(agentUserInstructionsText(state.Canonical), "FROZEN_PROJECT_MARKER") {
 		t.Fatal("workspace not frozen in real run")
 	}
 	if len(state.Skills) != 1 || state.Skills[0].Source != "global" {
@@ -142,7 +142,7 @@ func TestAgentWorkspaceRunInheritsDocumentAndNativeSkills(t *testing.T) {
 	if err != nil || snapshot == nil {
 		t.Fatalf("Pi claim: %v", err)
 	}
-	if !strings.Contains(snapshot.Canonical.SystemPrompt, "FROZEN_PROJECT_MARKER") || strings.Contains(snapshot.Canonical.SystemPrompt, "CHANGED_PROJECT_MARKER") {
+	if !strings.Contains(agentUserInstructionsText(snapshot.Canonical), "FROZEN_PROJECT_MARKER") || strings.Contains(agentUserInstructionsText(snapshot.Canonical), "CHANGED_PROJECT_MARKER") {
 		t.Fatal("workspace prompt drifted")
 	}
 	page, err := s.PiSkillFile("user", run.ID, "worker-workspace", PiSkillFileRequest{NativeName: snapshot.Skills[0].NativeName, Path: "SKILL.md"})

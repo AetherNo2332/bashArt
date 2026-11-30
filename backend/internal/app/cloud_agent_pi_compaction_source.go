@@ -339,7 +339,8 @@ func cloudAgentPiRetentionIndex(messages []cloudAgentPiContextMessage, start, ke
 	boundary := func(index int) bool {
 		message := messages[index].Value
 		role := stringField(message, "role")
-		return role == "assistant" || (role == "user" && stringField(message, cloudAgentContextSourceKey) != "checkpoint")
+		source := stringField(message, cloudAgentContextSourceKey)
+		return role == "assistant" || (role == "user" && source != "checkpoint" && !isTransientAgentContextSource(source))
 	}
 	first, last := -1, -1
 	for index := start; index < len(messages); index++ {

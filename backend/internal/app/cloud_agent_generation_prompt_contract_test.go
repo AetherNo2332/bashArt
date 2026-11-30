@@ -87,7 +87,7 @@ func TestCloudAgentGenerationContinuationPrompts(t *testing.T) {
 	}
 
 	wire := read(filepath.Join(filepath.Dir(agentToolSchemaArtifactPath(t)), "PI_WIRE_IDENTITY.json"))
-	if !strings.Contains(wire, `"protocolVersion": "canvas-pi-wire/v8"`) {
+	if !strings.Contains(wire, `"protocolVersion": "canvas-pi-wire/v9"`) {
 		t.Fatalf("wire identity was not bumped to v8: %s", wire)
 	}
 	if cloudAgentToolSchemaVersion != "cloud-agent-tools/v30" {

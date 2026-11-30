@@ -30,6 +30,11 @@ func (s *Service) piModelStep(userID, runID, owner string, request PiModelStepRe
 	if err != nil {
 		return nil, err
 	}
+	// 在 fingerprint/resume、预算与准入之前，先从 Run 冻结快照权威重建受保护来源；
+	// 客户端发来的保留来源消息只在内容一致时被替换为规范投影，不一致则拒绝。
+	if err := normalizePiModelStepCanonical(&state, &request); err != nil {
+		return nil, err
+	}
 	fingerprint, err := piModelStepFingerprint(request)
 	if err != nil {
 		return nil, err
@@ -51,6 +56,9 @@ func (s *Service) piModelStep(userID, runID, owner string, request PiModelStepRe
 	if err := piModelStepVerifyContract(&state, request, preflight); err != nil {
 		return nil, err
 	}
+	if len(request.Sections) > 0 {
+		state.SystemPromptSections = request.Sections
+	}
 	pressure := s.cloudAgentContextPressure(request.Canonical, state.Request.Prompt, state.Request)
 	cloudAgentExpireTokenAnchorForSelection(run.ID, &state)
 	projected, _ := cloudAgentProjectedInputTokens(pressure, &state)
@@ -65,6 +73,17 @@ func (s *Service) piModelStep(userID, runID, owner string, request PiModelStepRe
 		return view, nil
 	}
 	return s.piModelStepEnqueue(userID, runID, owner, run, &state, input)
+}
+
+// normalizePiModelStepCanonical 让 preflight 与正式步共用同一份 Go 权威投影：
+// 缺失补齐、重复规整、内容不一致拒绝，避免 Worker 自报的临时消息进入 fingerprint。
+func normalizePiModelStepCanonical(state *cloudAgentRuntime, request *PiModelStepRequest) error {
+	canonical, err := projectCloudAgentRunContext(state, request.Canonical)
+	if err != nil {
+		return kernel.Forbidden(err.Error())
+	}
+	request.Canonical = canonical
+	return nil
 }
 
 // piModelStepLeasedRun returns the leased run, or a terminal view (with a nil
@@ -299,6 +318,9 @@ func (s *Service) piModelStepTaskInput(run *model.CloudAgentExecution, state *cl
 // 三条分支的区别只在合同版本：版本 2 的运行按冻结快照核验（首步连正文一起冻结），
 // 迁移前的运行保持原有"首个哈希胜出"的语义 —— 旧运行没有快照，不能因为升级被拒绝。
 func piModelStepVerifyContract(state *cloudAgentRuntime, request PiModelStepRequest, preflight bool) error {
+	if err := verifyPiSystemPromptSections(request); err != nil {
+		return err
+	}
 	originalSnapshot, originalPromptContract := state.Snapshot, state.PromptContract
 	if preflight && state.Snapshot != nil {
 		copy := *state.Snapshot

@@ -122,9 +122,10 @@ const BREAKDOWN_LABELS: Record<string, string> = {
 function contextBreakdown(reading: Record<string, unknown> | null): AgentContextBreakdownItem[] {
     const breakdown = reading?.breakdown;
     if (!breakdown || typeof breakdown !== "object") return [];
-    const buckets = (breakdown as { buckets?: unknown }).buckets;
+    const source = breakdown as { buckets?: unknown; systemSegments?: unknown; messageSegments?: unknown };
+    const buckets = source.buckets;
     if (!Array.isArray(buckets)) return [];
-    return buckets.flatMap((bucket) => {
+    const items = buckets.flatMap((bucket) => {
         if (!bucket || typeof bucket !== "object") return [];
         const item = bucket as { key?: unknown; label?: unknown; scaledTokens?: unknown; tokens?: unknown; bytes?: unknown };
         const key = typeof item.key === "string" ? item.key : "";
@@ -134,6 +135,22 @@ function contextBreakdown(reading: Record<string, unknown> | null): AgentContext
         const bytes = finiteContextNumber(item.bytes);
         return [{ key, label, tokens, bytes, unit: "tokens" as const }];
     });
+    const segmentItems = (segments: unknown, prefix: string, labels: Record<string, string>): AgentContextBreakdownItem[] => {
+        if (!Array.isArray(segments)) return [];
+        return segments.flatMap((segment) => {
+            if (!segment || typeof segment !== "object") return [];
+            const item = segment as { key?: unknown; label?: unknown; scaledTokens?: unknown; tokens?: unknown; bytes?: unknown };
+            const key = typeof item.key === "string" ? item.key : "";
+            const tokens = finiteContextNumber(item.scaledTokens) ?? finiteContextNumber(item.tokens);
+            if (!key || tokens === undefined) return [];
+            return [{ key: `${prefix}:${key}`, label: labels[key] || (typeof item.label === "string" ? item.label : key), tokens, bytes: finiteContextNumber(item.bytes), unit: "tokens" as const }];
+        });
+    };
+    return [
+        ...items,
+        ...segmentItems(source.systemSegments, "system", { skills: "系统 · 技能索引 <skills>", cwd: "系统 · 运行目录 <cwd>" }),
+        ...segmentItems(source.messageSegments, "message", { agent_user_instructions: "用户指令", execution_snapshot: "执行快照", canvas_catalog: "画布目录", drama_episode: "短剧目标", agent_memory_doc: "长期记忆" }),
+    ];
 }
 
 function contextProtocolBytes(reading: Record<string, unknown> | null): number | undefined {

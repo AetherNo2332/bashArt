@@ -56,7 +56,7 @@ func TestAgentRulesWorkspaceDocumentIsScopedAndEscaped(t *testing.T) {
 
 func TestAgentRulesRunUsesOnlyCurrentCanvasRules(t *testing.T) {
 	s, db, _, canvasID := cloudAgentRulesFixtureDB(t)
-	if _, err := s.UpdateUserAgentSystemPrompt("user", AgentSystemPromptRequest{SystemPrompt: "ACCOUNT_RULE_MARKER"}); err != nil {
+	if err := db.Create(&model.AgentProfile{ID: "legacy-account", UserID: "user", Scope: model.AgentProfileScopeSystemPrompt, Content: "ACCOUNT_RULE_MARKER", Revision: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	workspace, err := s.UpdateAgentWorkspace("user", canvasID, 0, "CANVAS_RULE_MARKER")
@@ -91,8 +91,15 @@ func TestAgentRulesRunUsesOnlyCurrentCanvasRules(t *testing.T) {
 			t.Fatal(err)
 		}
 		system := state.Canonical.SystemPrompt
-		if strings.Contains(system, "ACCOUNT_RULE_MARKER") || strings.Contains(system, "RETIRED_PREFERENCE_MARKER") || strings.Contains(system, "CANVAS_RULE_MARKER") != target.canvasRule {
-			t.Fatalf("scope or retired data isolation failed for %s", target.canvasID)
+		instructions := agentUserInstructionsText(state.Canonical)
+		if strings.Contains(system, "ACCOUNT_RULE_MARKER") || strings.Contains(system, "RETIRED_PREFERENCE_MARKER") || strings.Contains(system, "CANVAS_RULE_MARKER") {
+			t.Fatalf("用户指令泄漏进 system for %s", target.canvasID)
+		}
+		if strings.Contains(instructions, "ACCOUNT_RULE_MARKER") || strings.Contains(instructions, "RETIRED_PREFERENCE_MARKER") {
+			t.Fatalf("旧账户数据泄漏进用户指令 for %s", target.canvasID)
+		}
+		if strings.Contains(instructions, "CANVAS_RULE_MARKER") != target.canvasRule {
+			t.Fatalf("画布规则 scope 失败 for %s", target.canvasID)
 		}
 		if len(state.Skills) != 0 {
 			t.Fatalf("retired workspace skills leaked into run: %+v", state.Skills)

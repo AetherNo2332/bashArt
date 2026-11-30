@@ -174,10 +174,10 @@ func TestAgentSDKCorruptLegacyAccountRuleDoesNotBlockIsolatedRun(t *testing.T) {
 	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UpdateUserAgentSystemPrompt("user", AgentSystemPromptRequest{SystemPrompt: "valid rule"}); err != nil {
+	if err := db.Create(&model.AgentProfile{ID: "legacy-account", UserID: "user", Scope: model.AgentProfileScopeSystemPrompt, Content: "valid rule", Revision: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&model.AgentProfile{}).Where("user_id = ?", "user").Update("content", strings.Repeat("x", agentSystemPromptMaxRunes+1)).Error; err != nil {
+	if err := db.Model(&model.AgentProfile{}).Where("user_id = ?", "user").Update("content", strings.Repeat("x", 12001)).Error; err != nil {
 		t.Fatal(err)
 	}
 	run, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")

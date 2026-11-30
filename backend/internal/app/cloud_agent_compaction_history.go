@@ -20,7 +20,7 @@ func cloudAgentCompleteTurnTail(messages []map[string]any, pairs int) []provider
 	var pending *providerTextMessage
 	for _, message := range messages {
 		role, content := stringField(message, "role"), strings.TrimSpace(stringField(message, "content"))
-		if (role != "user" && role != "assistant") || content == "" || stringField(message, cloudAgentContextSourceKey) == "runtime" || stringField(message, cloudAgentContextSourceKey) == "continuation" {
+		if (role != "user" && role != "assistant") || content == "" || isTransientAgentContextSource(stringField(message, cloudAgentContextSourceKey)) {
 			continue
 		}
 		if stringField(message, cloudAgentContextSourceKey) == "checkpoint" {

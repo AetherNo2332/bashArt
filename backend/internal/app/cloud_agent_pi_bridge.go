@@ -61,6 +61,7 @@ type PiAgentSnapshot struct {
 	Request                  CloudAgentRequest            `json:"request"`
 	ModelLimits              PiAgentModelLimits           `json:"modelLimits"`
 	Canonical                canonicalAgentRequest        `json:"canonical"`
+	RunContext               []PiRunContextMessage        `json:"runContext,omitempty"`
 	ActiveTask               string                       `json:"activeTaskId,omitempty"`
 	LastTaskID               string                       `json:"lastTaskId,omitempty"`
 	PendingToolBatch         *PiToolBatchRequest          `json:"pendingToolBatch,omitempty"`
@@ -106,6 +107,23 @@ type PiModelStepRequest struct {
 	// 它同时受 HarnessHash 校验（Go 复算内容身份，见 cloudAgentHarnessBodyDigest），
 	// 因此"报一个哈希、发另一份正文"会被拒绝。
 	Harness *cloudAgentHarnessSnapshot `json:"harness,omitempty"`
+	// Sections 是 SDK 实际物化的系统提示分段；空表示首步尚未物化。非空时必须与
+	// canonical.systemPrompt 拼合一致，sections 自报不能替代实际请求校验。
+	Sections []PiSystemPromptSection `json:"sections,omitempty"`
+}
+
+type PiSystemPromptSection struct {
+	ID    string `json:"id,omitempty"`
+	Label string `json:"label,omitempty"`
+	Text  string `json:"text"`
+}
+
+// PiRunContextMessage 是 Go 已渲染的 Run 上下文消息及其在 canonical 中的位置；
+// Node 原样传递，省去两端独立渲染 JSON 的字节差异。
+type PiRunContextMessage struct {
+	Source  string `json:"source"`
+	Content string `json:"content"`
+	Index   int    `json:"index"`
 }
 
 type PiModelStepView struct {
@@ -325,7 +343,7 @@ func (s *Service) piAgentSnapshotSettled(run *model.CloudAgentExecution) (*PiAge
 		Subagent:    state.Subagent,
 		PiSessionID: session.ID, PiSessionRevision: session.Revision, PiSessionLeaseEpoch: session.LeaseEpoch, PiSessionHeader: json.RawMessage(session.HeaderJSON),
 		PiSessionEntries: entryViews, HistoricalToolReceipts: historicalReceipts, PiActiveLeafID: session.ActiveLeafID,
-		Request: state.Request, ModelLimits: budget, Canonical: state.Canonical, ActiveTask: state.ActiveTaskID, LastTaskID: state.LastStepTaskID, NoToolTaskID: state.PiNoToolTaskID, NoToolNudge: state.PiNoToolNudge, ModelFailureTaskID: state.PiModelFailureTaskID, ModelFailureNudge: state.PiModelFailureNudge, PendingInterjections: pendingInterjections, PendingContextCompaction: pendingCompaction, Tools: tools, ToolCatalog: cloudAgentToolNames(state.Canonical.Tools),
+		Request: state.Request, ModelLimits: budget, Canonical: state.Canonical, RunContext: piRunContextMessages(&state), ActiveTask: state.ActiveTaskID, LastTaskID: state.LastStepTaskID, NoToolTaskID: state.PiNoToolTaskID, NoToolNudge: state.PiNoToolNudge, ModelFailureTaskID: state.PiModelFailureTaskID, ModelFailureNudge: state.PiModelFailureNudge, PendingInterjections: pendingInterjections, PendingContextCompaction: pendingCompaction, Tools: tools, ToolCatalog: cloudAgentToolNames(state.Canonical.Tools),
 		CapabilityDirectory: piAgentCapabilityDirectory(&state),
 		Opened:              state.ActivatedToolCategories, PiMessages: piAgentMessages(run),
 		PendingToolBatch: pendingBatch,

@@ -350,6 +350,15 @@ func TestCloudAgentPermissionCatalogDoesNotExpand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var execution string
+	for _, message := range snapshot.RunContext {
+		if message.Source == agentContextSourceExecution {
+			execution = message.Content
+		}
+	}
+	if !strings.Contains(execution, `"permissionMode":"auto"`) {
+		t.Fatalf("Worker snapshot does not reflect the changed permission: %q", execution)
+	}
 	for _, name := range []string{"canvas_apply_ops", "generate_media", "spawn_subagent", "send_parent_message"} {
 		if cloudAgentContainsString(snapshot.ToolCatalog, name) {
 			t.Fatalf("worker lifetime catalog inherited %s", name)

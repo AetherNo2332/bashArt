@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -54,6 +55,9 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedFourCapabilityChannels(t, db, upstream.URL)
+	if agentContextCaptureEnabled() {
+		seedAgentContextResponsesChannel(t, db, upstream.URL)
+	}
 	profile := service.DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceChatCompletion), "text-e2e")
 	profile.Text.References.MaxImages, profile.Text.References.MaxImageBytes = 2, 1024*1024
 	raw, _ := json.Marshal(profile)
@@ -79,6 +83,19 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 	agentSDKSeedImage(t, db, dataDir)
 	svc := service.New(repository.New(db), dataDir)
 	agentSDKSeedIsolation(t, db, svc)
+	if agentContextCaptureEnabled() || agentContextServeEnabled() {
+		if _, err := svc.UpdateAgentWorkspace("sdk-user", "sdk-canvas", 0, "CAPTURE_CANVAS_RULE_MARKER"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if agentContextCaptureEnabled() || agentContextServeEnabled() {
+		seedAgentSDKScopedSkills(t, svc)
+	}
+	if agentContextServeEnabled() {
+		if err := db.Create(&model.CanvasProject{ID: "sdk-canvas-two", UserID: "sdk-user", Title: "SDK canvas two", PayloadJSON: `{"referenceFieldsVersion":1,"nodes":[{"id":"two-text","type":"text","title":"第二张画布","metadata":{"content":"SECOND_CANVAS"}}],"connections":[],"chatSessions":[],"activeChatId":null,"previsScenes":[],"viewport":{"x":0,"y":0,"k":1}}`}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	previous := runtimeService
 	ConfigureRuntime(svc)
 	t.Cleanup(func() { runtimeService = previous })
@@ -92,6 +109,9 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		_ = svc.Close()
 	})
 	router := gin.New()
+	if agentContextServeEnabled() {
+		agentContextServeRoutes(router)
+	}
 	var splitRequests atomic.Int32
 	router.Use(func(c *gin.Context) {
 		if c.Request.Method == http.MethodPost && strings.HasSuffix(c.Request.URL.Path, "/storyboard/split") {
@@ -112,12 +132,40 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		}
 		return
 	}
-	server := httptest.NewServer(router)
+	server := agentContextHTTPServer(router, agentContextServeEnabled())
 	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 480*time.Second)
+	workerTimeout := 480 * time.Second
+	if agentContextServeEnabled() {
+		workerTimeout = 30 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), workerTimeout)
 	defer cancel()
-	worker, lines := agentSDKStartWorker(t, ctx, node, agentDir, server.URL, "old", true)
+	worker, lines := agentSDKStartWorker(t, ctx, node, agentDir, server.URL, "old", !(agentContextCaptureEnabled() || agentContextServeEnabled()))
 	agentSDKAwaitLine(t, lines, "READY")
+	if agentContextCaptureEnabled() {
+		agentContextCaptureAcceptance(t, db, server)
+		return
+	}
+	if agentContextServeEnabled() {
+		oldRun := agentContextCreateRun(t, server, "sdk-text", "text-e2e", "OLD_V1_HISTORY")
+		agentContextWaitRun(t, db, oldRun)
+		var legacy model.CloudAgentExecution
+		if err := db.Select("id", "state_json").Where("id = ?", oldRun).First(&legacy).Error; err == nil {
+			var state map[string]any
+			if json.Unmarshal([]byte(legacy.StateJSON), &state) == nil {
+				if context, ok := state["context"].(map[string]any); ok {
+					context["version"] = 1
+				}
+				if raw, marshalErr := json.Marshal(state); marshalErr == nil {
+					db.Model(&model.CloudAgentExecution{}).Where("id = ?", oldRun).Update("state_json", string(raw))
+				}
+			}
+		}
+		_ = db.Model(&model.CloudAgentExecution{}).Where("id = ?", oldRun).Update("agent_context_version", 1).Error
+		_ = db.Model(&model.AgentConversationBinding{}).Where("scope_type = ? AND scope_id = ?", "canvas", "sdk-canvas").Update("agent_context_version", 1).Error
+		agentContextServeWait(t, server)
+		return
+	}
 	webDir, _ := filepath.Abs(filepath.Join(agentDir, "..", "web"))
 	client := exec.CommandContext(ctx, bun, "test", "test/agent-sdk.e2e.test.ts")
 	client.Dir = webDir
@@ -152,6 +200,12 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		if readErr := db.Select("id", "failure_message").Where("status = ?", "failed").Find(&failed).Error; readErr == nil {
 			for _, run := range failed {
 				t.Logf("SDK run %s failed: %s", run.ID, run.FailureMessage)
+			}
+		}
+		var failedTasks []model.Task
+		if readErr := db.Select("id", "status", "stage", "error").Where("status = ?", "failed").Find(&failedTasks).Error; readErr == nil {
+			for _, task := range failedTasks {
+				t.Logf("SDK task %s stage=%s error=%s", task.ID, task.Stage, task.Error)
 			}
 		}
 		t.Fatalf("SDK cross-process client: %v\n%s", err, output.String())
@@ -321,9 +375,7 @@ func agentSDKSeedIsolation(t *testing.T, db *gorm.DB, svc *service.Service) {
 		if _, err := svc.UpdateAgentSharedPreferences(userID, service.AgentSharedPreferences{Language: preference, Tone: "professional"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.UpdateUserAgentSystemPrompt(userID, service.AgentSystemPromptRequest{SystemPrompt: "SDK_PRIVATE_LEGACY"}); err != nil {
-			t.Fatal(err)
-		}
+		// 旧账户自由文本提示词已退役；历史行仍保留但不进入运行提示。
 		for objectIndex := range 2 {
 			canvas := fmt.Sprintf("isolation-%d-canvas-%d", userIndex, objectIndex)
 			drama := fmt.Sprintf("isolation-%d-drama-%d", userIndex, objectIndex)
@@ -354,8 +406,15 @@ func agentSDKToolDelta(name, arguments string) map[string]any {
 func agentSDKUpstream(requests, pixels, isolated, leaks *atomic.Int32) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		raw, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		agentContextRecordRequest(r.URL.Path, raw)
 		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.Unmarshal(raw, &body)
+		if strings.HasSuffix(r.URL.Path, "/responses") {
+			agentSDKResponsesReply(w, raw)
+			return
+		}
 		encoded, _ := json.Marshal(body["messages"])
 		text := string(encoded)
 		delta, finish := map[string]any{"content": "SDK_RESULT: 待审阅分析建议"}, "stop"
@@ -382,6 +441,14 @@ func agentSDKUpstream(requests, pixels, isolated, leaks *atomic.Int32) http.Hand
 				arguments, _ := json.Marshal(map[string]string{"nodeId": "source"})
 				delta, finish = agentSDKToolDelta("canvas_read_content", string(arguments)), "tool_calls"
 			}
+		case strings.Contains(text, "BROWSER_CONTEXT_RUN"):
+			delta = map[string]any{"content": "BROWSER_FINAL_OK"}
+		case strings.Contains(text, "OLD_V1_HISTORY"):
+			delta = map[string]any{"content": "OLD_V1_HISTORY_DONE"}
+		case strings.Contains(text, "CAPTURE_CHAT") && !strings.Contains(text, `"role":"tool"`):
+			delta, finish = agentSDKToolDelta("canvas_read_content", `{"nodeId":"cat"}`), "tool_calls"
+		case strings.Contains(text, "CAPTURE_CHAT"):
+			delta = map[string]any{"content": "CAPTURE_CHAT_DONE"}
 		case strings.Contains(text, "SDK_ANSWER"):
 			delta = map[string]any{"content": "SDK_ANSWERED_RESULT"}
 		case strings.Contains(text, "SDK_QUESTION"):

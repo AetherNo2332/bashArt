@@ -433,8 +433,12 @@ test("native Skill read checkpoints without a canvas tool batch", async () => {
   assert.equal(state.steps, 2);
   assert.deepEqual(state.batches, []);
   assert.ok(state.ops.indexOf("checkpoint:assistant") < state.ops.indexOf("checkpoint:toolResult"));
-  assert.match(state.canonical[0]!.systemPrompt, /available_skills/);
-  assert.match(state.canonical[0]!.systemPrompt, /Use the read tool/);
+  const firstSystem = state.canonical[0]!.systemPrompt;
+  assert.equal((firstSystem.match(/<skills>/g) || []).length, 1, "Skill index must appear exactly once");
+  assert.equal((firstSystem.match(/<available_skills>/g) || []).length, 1, "Skill index must be inside the native <skills> section");
+  assert.ok(firstSystem.indexOf("<available_skills>") > firstSystem.indexOf("<skills>"));
+  assert.match(firstSystem, /<cwd>\ncanvas-agent-run\n<\/cwd>/);
+  assert.match(firstSystem, /Use the read tool/);
   assert.ok(state.canonical[0]!.tools.some((tool) => (tool.function as { name: string }).name === "read"));
 });
 

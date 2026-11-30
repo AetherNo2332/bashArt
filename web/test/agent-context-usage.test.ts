@@ -142,7 +142,7 @@ describe("Agent context usage events", () => {
         expect(view.inputTokens).toBe(42_500);
         expect(view.remainingTokens).toBe(57_500);
         expect(view.protocolBytes).toBe(558);
-        expect(view.breakdown.map((item) => item.label)).toEqual(["系统提示（含画布摘要）", "工具 schema", "会话消息（含工具结果）"]);
+        expect(view.breakdown.map((item) => item.label)).toEqual(["系统提示（含业务摘要）", "工具 schema", "会话消息（含工具结果）"]);
         expect(view.breakdown[0]?.tokens).toBe(9_000);
         expect(view.breakdown[0]?.bytes).toBe(12_000);
     });
@@ -194,4 +194,24 @@ describe("Agent context usage events", () => {
         expect(state.reading).toBeNull();
         expect(state.lastCompaction).toBeNull();
     });
+});
+
+it("breakdown exposes native system and run message segments", () => {
+    const usage = emptyAgentContextUsage("run-segments");
+    usage.reading = {
+        breakdown: {
+            buckets: [{ key: "system", label: "system", tokens: 1000, bytes: 4000 }],
+            systemSegments: [
+                { key: "skills", label: "技能索引", tokens: 120, bytes: 480 },
+                { key: "cwd", label: "运行目录", tokens: 4, bytes: 16 },
+            ],
+            messageSegments: [{ key: "agent_user_instructions", label: "用户指令", tokens: 30, bytes: 120 }],
+        },
+    };
+    const view = presentAgentContextUsage(usage);
+    const keys = view.breakdown.map((item) => item.key);
+    expect(keys).toContain("system:skills");
+    expect(keys).toContain("system:cwd");
+    expect(keys).toContain("message:agent_user_instructions");
+    expect(view.breakdown.find((item) => item.key === "system:skills")?.label).toBe("系统 · 技能索引 <skills>");
 });

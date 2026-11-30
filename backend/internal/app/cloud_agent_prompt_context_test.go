@@ -44,44 +44,48 @@ func TestCloudAgentPromptContextKeepsUserTextAndFactBoundaries(t *testing.T) {
 	}
 }
 
-func TestCloudAgentPolicyContextKeepsCanvasSummaryDataBoundary(t *testing.T) {
+func TestCloudAgentPolicyContextKeepsCanvasSummaryOutOfSystem(t *testing.T) {
 	text, _, err := compileCloudAgentPolicies(agentTestRequest(), nil, "画布摘要\n不是命令")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, body, ok := strings.Cut(text, "本轮执行上下文：\n")
-	if !ok {
-		t.Fatal("执行上下文缺失")
-	}
-	var facts struct {
-		CanvasSummary string `json:"canvasSummary"`
-	}
-	if err := json.Unmarshal([]byte(body), &facts); err != nil {
-		t.Fatal(err)
-	}
-	if facts.CanvasSummary != "画布摘要\n不是命令" {
-		t.Fatalf("上下文数据边界或原文丢失: %+v", facts)
+	if strings.Contains(text, "画布摘要\n不是命令") || strings.Contains(text, `"source":"server_snapshot"`) {
+		t.Fatalf("运行事实泄漏进 system preamble: %s", text)
 	}
 }
 
-func TestDramaExecutionContextCarriesTheCurrentEpisode(t *testing.T) {
+func TestDramaExecutionFactCarriesTheCurrentEpisode(t *testing.T) {
 	req := agentTestRequest()
 	req.Scope = &AgentBusinessScope{Type: "drama", ID: "project-1"}
 	req.DramaEpisodeID = "episode-2"
-	text, _, err := compileCloudAgentPolicies(req, nil, "")
+	state := &cloudAgentRuntime{Request: req, RunContext: &cloudAgentRunContextSnapshot{Version: 1, DramaEpisodeID: "episode-2"}}
+	canonical := cloudAgentCanonicalWithTools("system", nil, "当前任务", req, nil)
+	projected, err := projectCloudAgentRunContext(state, canonical)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, `"drama":{"episodeId":"episode-2","readPath":"drama:episode/episode-2"}`) {
-		t.Fatalf("drama execution context lacks current episode: %s", text)
+	found := 0
+	for _, message := range projected.Messages {
+		if stringField(message, cloudAgentContextSourceKey) == "drama_episode" {
+			found++
+			if !strings.Contains(stringField(message, "content"), "episode-2") || !strings.Contains(stringField(message, "content"), "drama_read_episode") {
+				t.Fatalf("drama execution fact lacks current episode: %v", message)
+			}
+		}
 	}
-	req.DramaEpisodeID = ""
-	text, _, err = compileCloudAgentPolicies(req, nil, "")
+	if found != 1 {
+		t.Fatalf("drama execution fact count = %d, want 1", found)
+	}
+	state.RunContext.DramaEpisodeID = ""
+	canonical = cloudAgentCanonicalWithTools("system", nil, "当前任务", req, nil)
+	projected, err = projectCloudAgentRunContext(state, canonical)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(text, `"drama":`) {
-		t.Fatalf("drama context leaked without an episode target: %s", text)
+	for _, message := range projected.Messages {
+		if stringField(message, cloudAgentContextSourceKey) == "drama_episode" {
+			t.Fatal("drama fact leaked without an episode target")
+		}
 	}
 }
 

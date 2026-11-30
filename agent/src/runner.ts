@@ -20,7 +20,7 @@ import {
   type SessionCompactFailedEvent,
   type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import { CanvasBridge, CanvasCompactionNeeded, CanvasContextOverflow, CanvasModelRetry, CanvasRunSuspended, CanvasRunTerminated, type PiCanonical, type PiSnapshot, type PiToolCall, type PiTurnDecision } from "./bridge.js";
+import { CanvasBridge, CanvasCompactionNeeded, CanvasContextOverflow, CanvasModelRetry, CanvasRunSuspended, CanvasRunTerminated, type PiCanonical, type PiSnapshot, type PiSystemPromptSection, type PiToolCall, type PiTurnDecision } from "./bridge.js";
 import { createCanvasStreamFn } from "./pi-stream.js";
 import { CanvasToolArgumentsRejected, canvasToolCallToRaw, createCanvasToolCall, decodeCanvasToolArguments, prepareCanvasToolArguments } from "./raw-tool-calls.js";
 import { compactionSettings, serializePreparation, runNativeCompaction, prepareNativeCompaction } from "./native-compaction.js";
@@ -30,6 +30,7 @@ import { createCanvasToolsExtension, SessionToolDisclosure, sessionEntriesFromMe
 import { createStableSkillPromptExtension, materializeNativeSkills, readNativeSkill, rebaseNativeSkillPath, verifyNativeSkillDiscovery, NativeSkillReadRejected } from "./native-skills.js";
 import { Unsafe, type TSchema } from "typebox";
 import { createImageContextExtension, createTerminalHistoryExtension, missingImageContent } from "./session-history.js";
+import { createRunContextExtension, isProtectedRunContextSource, runContextSourceOf } from "./user-instructions.js";
 import { harnessHash, loadPromptParts, renderSystemPrompt, type PromptParts } from "./system-prompt.js";
 
 /**
@@ -113,6 +114,7 @@ export function fromCanonical(snapshot: PiSnapshot, model: Model<any>): AgentMes
   for (const source of snapshot.canonical.messages) {
     const role = source.role;
     if (role === "system") continue;
+    if (typeof source.agentContextSource === "string" && isProtectedRunContextSource(source.agentContextSource)) continue;
     if (role === "user") messages.push(canvasUserMessage(source.content));
     if (role === "assistant") {
       const blocks: AssistantMessage["content"] = [];
@@ -139,6 +141,15 @@ export function fromCanonical(snapshot: PiSnapshot, model: Model<any>): AgentMes
 }
 
 /**
+ * SDK 的 system message 以结构化 sections 承载 preamble/skills/cwd；把它们原样交给 Go
+ * 做计量与一致性校验。没有 system 消息时返回空，Go 回退到编译期策略分段。
+ */
+export function systemPromptSections(messages: readonly Message[]): PiSystemPromptSection[] {
+  const system = messages.find(message => message.role === "system") as unknown as { sections?: Record<string, string> } | undefined;
+  return Object.entries(system?.sections ?? {}).map(([id, text]) => ({ id, label: id, text }));
+}
+
+/**
  * 把 Pi 会话里的消息翻成 Go 的 canonical 信封（服务端模型步骤的输入）。
  *
  * 系统提示与工具声明由 Pi 自己的上下文携带，所以这里从消息里读回来
@@ -152,8 +163,10 @@ export function toCanonical(messagesIn: readonly Message[], cacheKey?: string): 
   const messages: Record<string, unknown>[] = [];
   for (const message of messagesIn) {
     if (message.role === "system") continue;
+    const runContextSource = runContextSourceOf(message);
+    const withSource = runContextSource ? { agentContextSource: runContextSource } : {};
     if (message.role === "user") messages.push({ role: "user",
-      content: (message as unknown as Record<string, unknown>).canvasContent || textContent(message.content) });
+      content: (message as unknown as Record<string, unknown>).canvasContent || textContent(message.content), ...withSource });
     if (message.role === "assistant") {
       const calls = message.content.filter((block) => block.type === "toolCall").map(canvasToolCallToRaw);
       const reasoning: Record<string, unknown> = {};
@@ -922,7 +935,8 @@ export async function runCanvasAgent(
       snapshot.canonical.systemPrompt, systemPrompt);
     try {
       if (pendingContextCompaction) throw new CanvasCompactionNeeded(snapshot.modelLimits);
-      const step = await bridge.modelStep(snapshot, canonical, signal, onTextDelta, promptContract, parts);
+      const sectionPayload = systemPromptSections(messages as Message[]);
+      const step = await bridge.modelStep(snapshot, canonical, signal, onTextDelta, promptContract, parts, sectionPayload);
       consecutiveCompactions = 0;
       if (nativeMode && snapshot.activeTaskId === step.taskId) {
         for (const call of step.result.toolCalls || []) {
@@ -1052,7 +1066,7 @@ export async function runCanvasAgent(
     return undefined;
   }, nativeRead);
   const boot = await bootstrapSession(snapshot, systemPrompt, resume.entries, streamSimple, disclosure,
-    [compactionExtension, toolExtension, createStableSkillPromptExtension(snapshot.skills || []), createTerminalHistoryExtension(snapshot), createImageContextExtension(() => snapshot.visionBatchBudget?.maxImages ?? 1, snapshot.visionRequestTail)],
+    [compactionExtension, toolExtension, createStableSkillPromptExtension(snapshot.skills || []), createTerminalHistoryExtension(snapshot), createImageContextExtension(() => snapshot.visionBatchBudget?.maxImages ?? 1, snapshot.visionRequestTail), createRunContextExtension(() => snapshot.runContext)],
     workspace);
   session = boot.session;
   sessionManager = boot.sessionManager;
@@ -1073,7 +1087,7 @@ export async function runCanvasAgent(
       current.tools = modelPreflightTools(snapshot);
       const canonical = withServerPolicy(current,
         snapshot.canonical.systemPrompt, systemPrompt);
-      const decision = await bridge.modelPreflight(snapshot, canonical, signal, promptContract, parts);
+      const decision = await bridge.modelPreflight(snapshot, canonical, signal, promptContract, parts, systemPromptSections(turn.context.messages as Message[]));
       if (decision.modelLimits) snapshot = { ...snapshot, modelLimits: decision.modelLimits };
       syncCompaction();
       if (decision.decision === "compact") {
@@ -1232,7 +1246,7 @@ export async function runCanvasAgent(
           // 否则服务端会以"缺少服务端策略"拒绝（真实 3000 部署验收发现的缺口）。
           planned.tools = modelPreflightTools(snapshot);
           planned.messages.push({ role: "user", content: prompt });
-          const decision = await bridge.modelPreflight(snapshot, planned, shutdown, promptContract, parts);
+          const decision = await bridge.modelPreflight(snapshot, planned, shutdown, promptContract, parts, systemPromptSections(session.agent.state.messages as Message[]));
           if (decision.modelLimits) snapshot = { ...snapshot, modelLimits: decision.modelLimits };
           syncCompaction();
           if (decision.decision === "compact") {
