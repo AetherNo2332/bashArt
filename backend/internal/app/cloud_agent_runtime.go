@@ -116,16 +116,18 @@ type cloudAgentRuntime struct {
 	SubagentBudgetSpent map[string]float64 `json:"subagentBudgetSpent,omitempty"`
 	Workspace           *WorkspaceSnapshot `json:"workspace,omitempty"`
 	// RunContext 是 Run 级不可变事实快照（用户指令、画布目录、短剧目标）；Pi 与 Go 每步从这里重建。
-	RunContext       *cloudAgentRunContextSnapshot `json:"runContext,omitempty"`
-	RuntimeRunID     string                        `json:"-"`
-	SkillRuntimeMode string                        `json:"skillRuntimeMode,omitempty"`
-	Request          CloudAgentRequest             `json:"request"`
-	Policy           cloudAgentPolicySnapshot      `json:"policy"`
-	ParentID         string                        `json:"parentId,omitempty"`
-	Fingerprint      string                        `json:"fingerprint,omitempty"`
-	CreativeAnchor   cloudAgentCreativeAnchor      `json:"creativeAnchor,omitempty"`
-	TextHistory      []providerTextMessage         `json:"textHistory,omitempty"`
-	Skills           []cloudAgentSkill             `json:"skills"`
+	RunContext *cloudAgentRunContextSnapshot `json:"runContext,omitempty"`
+	// SystemPromptSections 是上一步 SDK 实际物化的系统提示分段（含 <skills>/<cwd>），仅用于计量。
+	SystemPromptSections []PiSystemPromptSection  `json:"systemPromptSections,omitempty"`
+	RuntimeRunID         string                   `json:"-"`
+	SkillRuntimeMode     string                   `json:"skillRuntimeMode,omitempty"`
+	Request              CloudAgentRequest        `json:"request"`
+	Policy               cloudAgentPolicySnapshot `json:"policy"`
+	ParentID             string                   `json:"parentId,omitempty"`
+	Fingerprint          string                   `json:"fingerprint,omitempty"`
+	CreativeAnchor       cloudAgentCreativeAnchor `json:"creativeAnchor,omitempty"`
+	TextHistory          []providerTextMessage    `json:"textHistory,omitempty"`
+	Skills               []cloudAgentSkill        `json:"skills"`
 	// Memory 是建 run 时冻结的长期记忆快照（只读参考数据）；本轮内的修改只体现在工具回执里。
 	Memory            cloudAgentMemorySnapshot `json:"memory,omitempty"`
 	SkillReads        map[string]bool          `json:"skillReads,omitempty"`

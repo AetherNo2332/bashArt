@@ -164,6 +164,44 @@ func TestPiModelStepSystemSectionsMustMatchSystem(t *testing.T) {
 	}
 }
 
+func TestCloudAgentContextBreakdownReportsSectionsAndMessageSegments(t *testing.T) {
+	state := testAgentRunContextState()
+	canonical, err := projectCloudAgentRunContext(state, cloudAgentCanonicalWithTools("system", nil, "当前任务", state.Request, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Canonical = canonical
+	state.Policy.SystemSegments = nil
+	state.SystemPromptSections = []PiSystemPromptSection{
+		{ID: "policy", Label: "平台策略", Text: "system"},
+		{ID: "skills", Label: "技能索引", Text: "<skills>index</skills>"},
+		{ID: "cwd", Label: "运行目录", Text: "/workspace"},
+	}
+	breakdown := cloudAgentContextBreakdownPayload(state)
+	segments, ok := breakdown["systemSegments"].([]cloudAgentContextSegment)
+	if !ok {
+		t.Fatalf("missing systemSegments: %+v", breakdown)
+	}
+	keys := map[string]bool{}
+	for _, segment := range segments {
+		keys[segment.Key] = true
+	}
+	if !keys["skills"] || !keys["cwd"] {
+		t.Fatalf("skills/cwd sections not separated: %+v", segments)
+	}
+	messageSegments, ok := breakdown["messageSegments"].([]cloudAgentContextSegment)
+	if !ok || len(messageSegments) == 0 {
+		t.Fatalf("missing messageSegments: %+v", breakdown["messageSegments"])
+	}
+	found := map[string]bool{}
+	for _, segment := range messageSegments {
+		found[segment.Key] = true
+	}
+	if !found[agentContextSourceUserInstructions] {
+		t.Fatalf("user instructions not reported in messageSegments: %+v", messageSegments)
+	}
+}
+
 func TestAgentContextSourceLifecycleClassification(t *testing.T) {
 	cases := map[string]agentContextLifecycle{
 		"":                                 agentContextLifecycleConversation,

@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -244,7 +245,32 @@ func cloudAgentContextBreakdownPayload(state *cloudAgentRuntime, actual ...canon
 	}
 	scaled := func(tokens int) int { return int(math.Round(float64(tokens) * scale)) }
 	var systemSegments []cloudAgentContextSegment
-	if segments := state.Policy.SystemSegments; len(segments) > 0 {
+	if sections := state.SystemPromptSections; len(sections) > 0 {
+		// SDK 实际 sections 含 <skills>/<cwd>，优先按它分解 system 桶；服务端策略是其中一段。
+		systemSegments = make([]cloudAgentContextSegment, 0, len(sections)+1)
+		accountedBytes, accountedTokens := 0, 0
+		for _, section := range sections {
+			label := section.Label
+			if label == "" {
+				label = section.ID
+			}
+			if label == "" {
+				label = "system"
+			}
+			segment := cloudAgentContextSegment{Key: systemSegmentKey(section), Label: label, Bytes: len(section.Text), Tokens: estimateCloudAgentTokens([]byte(section.Text))}
+			systemSegments = append(systemSegments, segment)
+			accountedBytes += segment.Bytes
+			accountedTokens += segment.Tokens
+		}
+		if remainder := len(system) - accountedBytes; remainder > 0 {
+			systemSegments = append(systemSegments, cloudAgentContextSegment{Key: "other", Label: "其它（标题与拼接）", Bytes: remainder, Tokens: max(0, estimateCloudAgentTokens(system)-accountedTokens)})
+		}
+		systemTokens = 0
+		for index := range systemSegments {
+			systemSegments[index].ScaledTokens = scaled(systemSegments[index].Tokens)
+			systemTokens += systemSegments[index].Tokens
+		}
+	} else if segments := state.Policy.SystemSegments; len(segments) > 0 {
 		// 分段必须把 system 桶填满：编译之外拼接的块（Harness 工作区文件）由
 		// cloudAgentRecordHarnessSegments 登记，剩余零头（标题、分隔与拼接文本）
 		// 归入"其它"，否则弹窗里的分段合计会小于 system 桶，看起来像少算。
@@ -286,7 +312,40 @@ func cloudAgentContextBreakdownPayload(state *cloudAgentRuntime, actual ...canon
 	if len(systemSegments) > 0 {
 		breakdown["systemSegments"] = systemSegments
 	}
+	breakdown["messageSegments"] = cloudAgentContextMessageSegments(canonical.Messages)
 	return breakdown
+}
+
+// systemSegmentKey 把 SDK section 身份收敛成稳定 key；<skills>/<cwd> 单独展示。
+func systemSegmentKey(section PiSystemPromptSection) string {
+	identity := strings.ToLower(section.ID + " " + section.Label)
+	switch {
+	case strings.Contains(identity, "skill"):
+		return "skills"
+	case strings.Contains(identity, "cwd") || strings.Contains(identity, "directory"):
+		return "cwd"
+	case identity == "":
+		return "system"
+	default:
+		return "section"
+	}
+}
+
+// cloudAgentContextMessageSegments 只记带来源的当前 Run 消息，便于 UI 把用户指令/
+// 运行事实与普通会话正文分开显示；没有来源的消息仍留在整个 message 桶里。
+func cloudAgentContextMessageSegments(messages []map[string]any) []cloudAgentContextSegment {
+	segments := make([]cloudAgentContextSegment, 0)
+	for _, message := range messages {
+		source := stringField(message, cloudAgentContextSourceKey)
+		if source == "" {
+			continue
+		}
+		content := stringField(message, "content")
+		segments = append(segments, cloudAgentContextSegment{
+			Key: source, Label: source, Bytes: len(source) + len(content), Tokens: estimateCloudAgentTokens([]byte(content)),
+		})
+	}
+	return segments
 }
 
 // estimateCloudAgentTokens 是计量用的本地估算：ASCII 按 4 字节 1 token（向上取整），

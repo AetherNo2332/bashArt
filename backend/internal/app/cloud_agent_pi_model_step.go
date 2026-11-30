@@ -56,6 +56,9 @@ func (s *Service) piModelStep(userID, runID, owner string, request PiModelStepRe
 	if err := piModelStepVerifyContract(&state, request, preflight); err != nil {
 		return nil, err
 	}
+	if len(request.Sections) > 0 {
+		state.SystemPromptSections = request.Sections
+	}
 	pressure := s.cloudAgentContextPressure(request.Canonical, state.Request.Prompt, state.Request)
 	cloudAgentExpireTokenAnchorForSelection(run.ID, &state)
 	projected, _ := cloudAgentProjectedInputTokens(pressure, &state)

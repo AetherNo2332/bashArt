@@ -142,7 +142,7 @@ describe("Agent context usage events", () => {
         expect(view.inputTokens).toBe(42_500);
         expect(view.remainingTokens).toBe(57_500);
         expect(view.protocolBytes).toBe(558);
-        expect(view.breakdown.map((item) => item.label)).toEqual(["系统提示（含画布摘要）", "工具 schema", "会话消息（含工具结果）"]);
+        expect(view.breakdown.map((item) => item.label)).toEqual(["系统提示（含业务摘要）", "工具 schema", "会话消息（含工具结果）"]);
         expect(view.breakdown[0]?.tokens).toBe(9_000);
         expect(view.breakdown[0]?.bytes).toBe(12_000);
     });
