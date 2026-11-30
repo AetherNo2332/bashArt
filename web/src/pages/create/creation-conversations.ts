@@ -98,6 +98,16 @@ export async function materializeCreationTaskResults(runtime: CreationRuntime, t
                     ? { ...materialized, ...(creationResultUrls.length ? { creationResultUrls } : {}), ...(creationResultStorageKeys.length ? { creationResultStorageKeys } : {}) }
                     : materialized;
             } catch (error) {
+                // 素材化失败但结果已由后端持久化为 resource:<id>：直接用稳定资源定位符展示，
+                // 不再把已经生成成功的作品判成“无法读取”。注意后端任务视图里 outputs 为空，
+                // 必须先按结果投影才能拿到 providerArtifactRef。
+                let fallbackStorageKeys: string[] = [];
+                try {
+                    fallbackStorageKeys = runtime.projectGenerationTaskResult(task).outputs?.map((output) => output.providerArtifactRef).filter((key): key is string => Boolean(key)) || [];
+                } catch {
+                    fallbackStorageKeys = [];
+                }
+                if (fallbackStorageKeys.length) return { ...task, creationResultStorageKeys: Array.from(new Set(fallbackStorageKeys)) };
                 return { ...task, creationError: error instanceof Error ? error.message : translate("create.conversation.materializeFailed") };
             }
         }),

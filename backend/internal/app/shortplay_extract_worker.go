@@ -250,6 +250,13 @@ func (s *Service) applyShortplayExtract(owner *model.Shortplay, job *model.Short
 	if err != nil {
 		return shortplayExtractRun{Status: shortplay.JobFailed, LastError: err.Error()}
 	}
+	if next == 0 {
+		// 提取完成就把还没有参考图的资产排上出图：锁定的、已有图或有在途状态的由 QueueShortplayAssetImages 跳过；
+		// 出图排队失败不能反过来卡住提资产，仅记录日志。
+		if _, queueErr := s.QueueShortplayAssetImages(owner.UserID, owner.ID, shortplay.QueueAssetImagesRequest{OnlyMissing: true}); queueErr != nil {
+			slog.Warn("shortplay queue extracted asset images failed", "shortplayId", owner.ID, "error", queueErr)
+		}
+	}
 	return shortplayExtractRun{Status: shortplay.JobSucceeded, Payload: shortplay.ExtractCursorPayload(next)}
 }
 

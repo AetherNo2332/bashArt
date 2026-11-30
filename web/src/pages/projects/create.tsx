@@ -33,7 +33,7 @@ import {
     type DramaVideoContinuity,
 } from "@/services/api/drama";
 
-import { EpisodeGroupField, formatCount, formatCredits, MEDIA_MODE_LABEL, SOURCE_FORMAT_LABEL, SourceFormatPicker, VIDEO_CONTINUITY_LABEL } from "./drama-shared";
+import { DRAMA_LANGUAGES, EpisodeGroupField, formatCount, formatCredits, MEDIA_MODE_LABEL, SOURCE_FORMAT_LABEL, SourceFormatPicker, VIDEO_CONTINUITY_LABEL } from "./drama-shared";
 import { AssetSchemePicker, defaultAssetSettings, useAssetSchemes } from "./asset-scheme";
 import { DramaModelPicker, useDramaModelCatalog } from "./drama-model-picker";
 import { DramaAssetImageModels, DramaTextSteps, VideoResolutionField } from "./step-settings";
@@ -51,7 +51,6 @@ const RATIOS = [
     { value: "16:9", label: "横屏 16:9", w: 16, h: 9 },
     { value: "1:1", label: "方形 1:1", w: 12, h: 12 },
 ];
-const LANGUAGES = ["中文普通话", "粤语", "英语", "日语"];
 const REVIEW_MODES: Array<{ value: DramaReviewMode; title: string; detail: string }> = [
     { value: "sample", title: "先看样片，满意后全剧自动", detail: "先做完第 1 集成片，请你确认一次画风、角色和声线，之后所有集自动跑到成片。" },
     { value: "every", title: "每集确认提示词", detail: "每集生成视频前停下来，等你审阅各剧情段的视频提示词与参考图。" },
@@ -108,7 +107,7 @@ export default function DramaCreatePage() {
     const [aspectRatio, setAspectRatio] = useState("9:16");
     const [episodeSeconds, setEpisodeSeconds] = useState(90);
     const [styleId, setStyleId] = useState(DEFAULT_DRAMA_STYLE_ID);
-    const [language, setLanguage] = useState(LANGUAGES[0]);
+    const [language, setLanguage] = useState(DRAMA_LANGUAGES[0]);
     const [reviewMode, setReviewMode] = useState<DramaReviewMode>("sample");
     // 默认先只跑文本：先看剧情、镜头、设定和段提示词对不对，再决定花钱生成参考图与视频。
     const [mediaMode, setMediaMode] = useState<DramaMediaMode>("manual");
@@ -623,7 +622,7 @@ export default function DramaCreatePage() {
                             </div>
                             <label className="block">
                                 <div className="drama-option-label">对白语言</div>
-                                <Select className="w-full" value={language} onChange={setLanguage} options={LANGUAGES.map((value) => ({ value, label: value }))} />
+                                <Select className="w-full" value={language} onChange={setLanguage} options={DRAMA_LANGUAGES.map((value) => ({ value, label: value }))} />
                             </label>
                         </div>
                         <div>

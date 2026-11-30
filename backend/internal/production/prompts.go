@@ -33,6 +33,10 @@ type Settings struct {
 // MaxEpisodeSeconds 是单集时长上限（20 分钟）；更长的内容应拆成多集。
 const MaxEpisodeSeconds = 1200
 
+// LanguageAuto 表示对白语言跟随素材原文：台词逐字保留原语种，不做翻译。
+// 英语剧本被本地化成中文，就是这里被写成了固定语种导致的；需要翻译时用户显式选择目标语种。
+const LanguageAuto = "跟随原文"
+
 // AspectRatios 是作品可选的画幅，第一个是未填写时的默认值。
 var AspectRatios = []string{"9:16", "16:9", "1:1", "3:4", "4:3"}
 
@@ -91,7 +95,7 @@ func structuredSkillBlock(step string, skill *WritingSkill) string {
 func BiblePrompt(title string, settings Settings, chapters []Chapter, maxChars int, skill *WritingSkill) string {
 	settings = settings.Normalized()
 	var b strings.Builder
-	fmt.Fprintf(&b, "作品：%s\n画幅：%s\n视觉风格：%s\n对白语言：%s\n章节总数：%d\n\n", title, settings.AspectRatio, firstNonEmpty(settings.StylePrompt, "写实电影感"), settings.Language, len(chapters))
+	fmt.Fprintf(&b, "作品：%s\n画幅：%s\n视觉风格：%s\n对白语言：%s\n章节总数：%d\n\n", title, settings.AspectRatio, firstNonEmpty(settings.StylePrompt, "写实电影感"), languageLabel(settings.Language), len(chapters))
 	b.WriteString(structuredSkillBlock("提取角色、道具与场景", skill))
 	b.WriteString("请输出：\n")
 	b.WriteString(`{"logline":"一句话卖点","tone":"整体基调","visualRules":"统一的画面规则（色调/光线/服化道年代）",` +
@@ -200,7 +204,8 @@ const ScriptSourceChapterRunes = 12000
 
 func ScriptSystemPrompt() string {
 	return "你是竖屏短剧导演兼分镜师。你把单集素材拆成可直接写成视频提示词的镜头表，只写镜头能拍到的动作。" +
-		"台词是作者的原创内容：原文里的每一句台词都必须逐字保留并按原顺序出现，不得改写、润色、缩写、合并或删除，也不得编造原文没有的台词。" + jsonOnly
+		"台词是作者的原创内容：原文里的每一句台词都必须按原顺序完整出现，不得增删、合并或编造；" +
+		"对白语种按用户设定处理：跟随原文时逐字保留原语种，指定其他语种时只做语言转换，不改内容、语气与顺序。" + jsonOnly
 }
 
 // sourceFormatRules 说明素材类型对拆镜方式的约束。
@@ -211,7 +216,31 @@ func sourceFormatRules(format string) string {
 	case SourceStoryboard:
 		return "【素材类型】用户已做好的分镜。原文的每个镜头对应输出一个镜头，顺序和数量保持一致，不合并、不删除、不新增；台词、说话人、动作、景别、运镜、时长、转场按原文转录，原文没写的字段再按画面补全。\n"
 	}
-	return "【素材类型】小说原文。引号内的对白逐字照搬为台词；叙述和心理描写改成可拍到的动作与表情，确需旁白时用“旁白”逐字摘取原文叙述句，不要自己写旁白。\n"
+	return "【素材类型】小说原文。引号内的对白按【对白语言】规则处理；叙述和心理描写改成可拍到的动作与表情，确需旁白时用“旁白”逐字摘取原文叙述句，不要自己写旁白。\n"
+}
+
+// languageRules 把对白语言落成可执行的写作约束：剧本/分镜永远保留原语种，避免把英语剧本
+// 自动翻译成中文；小说在显式选择其他语种时才做语言转换。
+func languageRules(format, language string) string {
+	language = strings.TrimSpace(language)
+	if language == "" || language == LanguageAuto {
+		return "【对白语言】跟随原文：台词保持素材原有语种逐字照录，不翻译成其他语言。\n"
+	}
+	if NormalizeSourceFormat(format) != SourceNovel {
+		return "【对白语言】" + language + "；素材台词保持原有语种逐字照录，不翻译。\n"
+	}
+	return "【对白语言】" + language + "：台词用" + language + "书写；原文台词是其他语种时只做语言转换，不改内容、语气与顺序。\n"
+}
+
+// languageLabel 是提示词里展示的对白语言；跟随原文时补充说明，避免模型把它当成一种具体语言。
+func languageLabel(language string) string {
+	if strings.TrimSpace(language) == LanguageAuto {
+		return LanguageAuto + "（不翻译素材台词）"
+	}
+	if strings.TrimSpace(language) == "" {
+		return "中文普通话"
+	}
+	return language
 }
 
 type ScriptContext struct {
@@ -241,10 +270,11 @@ func ScriptPrompt(ctx ScriptContext) string {
 	shotTarget := settings.Storyboard.ShotTarget(settings.EpisodeSeconds)
 	maxLine := settings.Storyboard.MaxLineRunes()
 	var b strings.Builder
-	fmt.Fprintf(&b, "作品：%s\n第 %d 集《%s》\n画幅：%s · 单集约 %d 秒 · 对白语言：%s\n视觉风格：%s\n画面规则：%s\n\n", ctx.Title, ctx.EpisodeNumber, ctx.EpisodeTitle, settings.AspectRatio, settings.EpisodeSeconds, settings.Language, firstNonEmpty(settings.StylePrompt, "写实电影感"), firstNonEmpty(ctx.VisualRules, "保持全剧统一"))
+	fmt.Fprintf(&b, "作品：%s\n第 %d 集《%s》\n画幅：%s · 单集约 %d 秒 · 对白语言：%s\n视觉风格：%s\n画面规则：%s\n\n", ctx.Title, ctx.EpisodeNumber, ctx.EpisodeTitle, settings.AspectRatio, settings.EpisodeSeconds, languageLabel(settings.Language), firstNonEmpty(settings.StylePrompt, "写实电影感"), firstNonEmpty(ctx.VisualRules, "保持全剧统一"))
 	fmt.Fprintf(&b, "本集大纲：%s\n开场钩子：%s\n结尾悬念：%s\n\n", firstNonEmpty(ctx.Synopsis, "以原文为准"), firstNonEmpty(ctx.Hook, "以原文为准"), firstNonEmpty(ctx.Cliffhanger, "以原文为准"))
 	b.WriteString(structuredSkillBlock("拆分镜头", ctx.Skill))
 	b.WriteString(sourceFormatRules(format))
+	b.WriteString(languageRules(format, settings.Language))
 	b.WriteString("【角色表】（name 必须从这里选；新出现的人物用其原文称呼）\n" + firstNonEmpty(ctx.CastSummary, "无") + "\n")
 	b.WriteString("【道具表】（props 从这里选；新出现的关键道具用原文称呼）\n" + firstNonEmpty(ctx.PropSummary, "无") + "\n")
 	b.WriteString("【场景表】\n" + firstNonEmpty(ctx.SceneSummary, "无") + "\n\n")
