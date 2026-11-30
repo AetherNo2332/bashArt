@@ -1,4 +1,10 @@
 # CHANGELOG
+## v1.8.3(5faa664)
+
+- Agent 上下文分层：平台策略只进入 Pi `preamble`，技能索引只由 Pi 原生 `<skills>` 生成；账户共享偏好与当前画布 Agents.md 冻结为单条用户指令消息，权限/预算/短剧目标等执行事实由 Go 重建 `execution_snapshot`，历史、压缩材料与 provider 视图分离，工具调用与结果配对保持完整。
+- 协议与设置升级：上下文合同升至 2、策略编译器 `cloud-agent-policy-compiler/v9`、内部协议 `canvas-pi-wire/v9`；旧 compiler/context 在途或排队运行不再续跑，队列遇到 `agent_context_new_conversation_required` 不退避重试。移除旧账户自由文本系统提示词 UI、API 与运行期 CRUD，保留 `agent_profiles` 表、migration 15 与历史行。
+- 上下文计量与文档：`systemSegments` 单列 `<skills>`/`<cwd>`，`messageSegments` 单列用户指令与 Run 事实；公共面板与画布面板共用同一用量模块；同步更新提示词策略、压缩、HTTP API、数据库、代码地图与待验收记录。无新增数据库迁移。
+
 ## v1.8.3(8e5d3e4)
 
 - 创作平台与生成提交收敛：新增 `CapabilityView` 能力视图，后端统一管理模型能力衍生、固定路由鉴权与幂等键生成；托管系统渠道由后端绑定实际渠道与上下文并按平台链路提交。
