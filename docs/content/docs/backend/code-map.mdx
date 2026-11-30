@@ -138,10 +138,10 @@ description: 从产品功能快速定位主要代码入口
 
 ## Agent 提示词与规则
 
-- `web/src/components/agent/agent-system-prompt-settings.tsx`：账户全局提示词的共享加载与编辑组件，设置页及画布面板复用。
-- `canvas-agent-rules-settings.tsx`：全局/当前画布统一菜单；`canvas-agent-workspace-settings.tsx`：仅编辑画布文档，不读取或保存 Workspace 技能。
-- `app/cloud_agent_system_prompt.go` 与 `repository/agent_profile.go`：保留账户提示词校验、存储和 revision CAS；旧三级偏好停止读写和运行注入。
-- `app/agent_workspace.go` 与 `repository/agent_workspace.go`：仅冻结和保存画布文档；`cloud_agent_skill_selection.go` 仅解析全局默认与用户选择，新轮次跳过旧 Workspace 来源。
+- `web/src/components/canvas/canvas-agent-rules-settings.tsx`：只保留当前画布规则入口；`canvas-agent-workspace-settings.tsx` 仅编辑画布文档，不读取或保存 Workspace 技能。
+- `app/agent_run_context.go`：Run 用户指令/执行快照的冻结、来源生命周期分类与权威投影；`app/agent_workspace.go` 与 `repository/agent_workspace.go` 仅冻结和保存画布文档。
+- 账户级自由文本提示词已退役：`app/cloud_agent_system_prompt.go`、`repository/agent_profile.go` 与对应 HTTP 路由删除；`model.AgentProfile`、migration 15 与历史行保留。
+- `cloud_agent_skill_selection.go` 仅解析全局默认与用户选择，新轮次跳过旧 Workspace 来源。
 
 ## Agent 工具反馈
 

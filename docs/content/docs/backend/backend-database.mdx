@@ -109,7 +109,7 @@ description: 影策后端核心持久化表与状态边界
 
 ## Agent 共享偏好、业务会话与唤醒（Schema 108–110）
 
-版本 108 `agent_shared_preferences_scope_memory` 为隔离 Agent 运行增加三张表。SQLite 与 PostgreSQL 均按同一迁移记录执行，保留旧账户提示词和记忆，旧正文无需回填。
+版本 108 `agent_shared_preferences_scope_memory` 为隔离 Agent 运行增加三张表。SQLite 与 PostgreSQL 均按同一迁移记录执行，保留旧账户提示词和记忆历史。旧账户自由文本提示词的产品功能与运行期 CRUD 已移除，`agent_profiles` 表、migration 15 和行数据继续保留用于历史核对；旧正文无需回填，也不进入运行提示。
 
 | 表 | 归属和用途 |
 | --- | --- |

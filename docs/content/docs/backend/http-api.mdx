@@ -588,7 +588,7 @@ operations 的结构化配额在提交事务内实时统计账号的素材/画�
 
 账户设置中的 Agent 共享输出偏好由 `GET /agent/settings/shared-preferences` 读取，`PUT` 以同一接口保存。提交读取到的 `revision`，并提交希望保留的字段。`language` 接受 `zh-CN` 一类语言标签，`tone` 支持 `neutral`、`professional` 和 `casual`，`verbosity` 支持 `concise`、`balanced` 和 `detailed`，`format` 支持 `auto`、`prose` 和 `bullets`。省略字段可清空该项。HTTP 409 `agent_preferences_conflict` 表示设置已变化，请重新读取后再保存。
 
-画布和短剧在新建 Run 时冻结输出偏好及 revision，后续重试和 Worker 接管继续使用该快照。新会话使用当前业务规则，业务长期记忆默认关闭。启用业务记忆时按用户、业务类型和对象 ID 隔离。同一对象的会话可共享该记忆文件，各自保有独立历史。旧账户记忆与自由文本系统提示词保留在设置中。旧会话历史仍可读取，续聊收到 `agent_context_new_conversation_required` 时请创建新会话。
+画布和短剧在新建 Run 时冻结输出偏好及 revision，后续重试和 Worker 接管继续使用该快照。新会话使用当前业务规则，业务长期记忆默认关闭。启用业务记忆时按用户、业务类型和对象 ID 隔离。同一对象的会话可共享该记忆文件，各自保有独立历史。旧账户记忆与自由文本系统提示词的历史行保留在库中，但不再提供读写接口，也不进入运行提示。旧会话历史仍可读取，续聊收到 `agent_context_new_conversation_required` 时请创建新会话。
 
 云端目录支持跨设备发现当前账号画布的会话：`GET /api/agent/conversations?canvasId=...&before=...&limit=...` 返回items和可选nextCursor，`GET /api/agent/conversations/:id/runs?after=...&limit=...` 分页读取轮次。游标是不透明值，直接使用响应值续读；动态子代理不作为独立父会话重复列出。接续已过期父轮会在计费前拒绝，重复已确认请求仍先回放回执。
 
@@ -599,7 +599,7 @@ operations 的结构化配额在提交事务内实时统计账号的素材/画�
 文本模型能力合同包含 `contextWindowTokens`（模型总上下文窗口）、`reservedOutputTokens`（为输出预留的窗口）、`maxOutputTokens`（单次调用输出上限）与 `thinking`（该模型是否暴露用户可选的推理/思考模式；缺省表示未声明，面板隐藏推理选项且不发送 reasoning 参数）。Agent 每轮根据实际执行的渠道模型计算输入预算，并预留工具 schema、协议包装与兜底轮空间；逻辑模型按候选文本线路取安全交集。窗口未声明（0）时不猜默认窗口，判据退回字节口径，不做 128K / 16K 之类的猜测回退。1M 模型可通过后台能力配置使用更大输入预算。前后端的 Token 估算用于提前压缩和拒绝病态请求，最终仍以上游 tokenizer 和响应为准。运行 checkpoint 的 512KB 持久化上限只约束恢复状态，不限制模型上下文窗口。
 
 - `POST /agent/runs` 创建一轮；`POST /agent/runs/:id/messages` 以上一轮为父节点创建新的不可变轮次，两者返回 `{ run }`，追加后必须使用新的 `run.id` 订阅。
-- `POST /agent/runs/:id/permission` 在运行中切换执行权限，请求 `{ permissionMode, requestId }`（`read_only` / `request_approval` / `auto`，`requestId` 最多 160 字符），返回 `{ permissionMode, changed }`。放宽和收紧都从**下一次工具调用**生效；正在等待的审批卡保持原样，仍需用户批准或拒绝，之后的写入按新权限处理；收紧到不允许该写入后再批准，返回 409 `reason=agent_approval_not_permitted`。该接口按画布写入频率限流。同一 `requestId` 幂等，与当前权限相同时直接成功（`changed=false`）。生成预算不随权限改变：从只读放宽时生成预算保持原值，生成仍受本轮积分上限约束。成功时追加运行事件 `permission_changed`（`{ from, to, requestId }`），并在下一次模型调用前把一条「[系统通知] 用户已把执行权限从…改为…」消息按插话通路送达（送达事件 `permission_notice_delivered`）；下一步前多次切换只送一条，切回模型已知的权限则不送。系统提示、执行上下文里的 `permissionMode` 与 prompt cache 键保持开局值，工具列表按新权限变化（工具段缓存失效一次）。运行已结束返回 409 `reason=agent_run_finished`，子代理运行返回 409 `reason=agent_subagent_permission_fixed`，别人的运行返回 404。
+- `POST /agent/runs/:id/permission` 在运行中切换执行权限，请求 `{ permissionMode, requestId }`（`read_only` / `request_approval` / `auto`，`requestId` 最多 160 字符），返回 `{ permissionMode, changed }`。放宽和收紧都从**下一次工具调用**生效；正在等待的审批卡保持原样，仍需用户批准或拒绝，之后的写入按新权限处理；收紧到不允许该写入后再批准，返回 409 `reason=agent_approval_not_permitted`。该接口按画布写入频率限流。同一 `requestId` 幂等，与当前权限相同时直接成功（`changed=false`）。生成预算不随权限改变：从只读放宽时生成预算保持原值，生成仍受本轮积分上限约束。成功时追加运行事件 `permission_changed`（`{ from, to, requestId }`），并在下一次模型调用前把一条「[系统通知] 用户已把执行权限从…改为…」消息按插话通路送达（送达事件 `permission_notice_delivered`）；下一步前多次切换只送一条，切回模型已知的权限则不送。系统提示、执行快照里的 `permissionMode` 与 prompt cache 键保持开局值，工具列表按新权限变化（工具段缓存失效一次）。运行已结束返回 409 `reason=agent_run_finished`，子代理运行返回 409 `reason=agent_subagent_permission_fixed`，别人的运行返回 404。
 - `POST /agent/runs/:id/interjections` 向**正在运行**的轮次插入一句话，不新建轮次、不产生新的扣费身份。请求 `{ text, messageId }`，`text` 最多 4000 字符；同一 `messageId` 幂等。插话在下一次模型调用前注入；运行已结束返回 409，前端应回落为新一轮发送。步数耗尽或运行失败时发出 `user_interjection_dropped`，不会静默吞掉，也不会自动替用户开新一轮。
 - 请求字段：`canvasId`、`prompt`、受管 `logicalModelId` 或 `channelId` + `channelModelKey`、`permissionMode: "read_only" | "request_approval" | "auto"`、`reasoningMode: "off" | "auto" | "deep"`、`profileRevision`、`skillIds`、`contextScope: [] | ["canvas"]`、`subagentEnabled`、`budget: { maxCredits, maxGenerationTasks, maxVideoSeconds }`、`idempotencyKey`。不接受密钥、自定义 URL、客户端历史或未知字段。
 - `GET /agent/subagent-policy?canvasId=...` 读取持续生效的画布子代理授权，返回 `{ canvasId, enabled, revision }`；`PUT /agent/subagent-policy` 接受 `{ canvasId, enabled, expectedRevision }`，revision 冲突返回 409。授权默认关闭，开启后直到用户关闭都有效；运行准入冻结当时策略，客户端 `subagentEnabled: true` 不能绕过服务端授权或平台 `agentSubagentsEnabled` 开关。
@@ -628,7 +628,7 @@ operations 的结构化配额在提交事务内实时统计账号的素材/画�
 - 审批拒绝是独立终态 `rejected`，表示本次操作未执行；不会生成 `tool_failed`、继续调用模型、写入画布、提交生成任务或扣费。拒绝后的草稿按既有草稿策略保留，用户可在下一轮说明修改方向。
 - 创建和追加消息可选择 `reasoningMode`，默认 `off`；`auto`/`deep` 为服务端行为策略与模型推理配置的选择，不等于允许暴露内部思维链。供应商能力由后端校验；声明式 Agent 渠道不支持时明确报错。推理可能增加耗时和费用。
 - Cloud Agent 与首页创造的规划请求使用自动工具选择。OpenAI Chat Completion 兼容协议会把显式 `auto` 归一化为省略 `tool_choice`，沿用协议默认的自动选择语义；显式开启思考模式时还会在首个上游请求前移除 `required` 或指定函数对象。非思考模式仍保留艺术点评、提示词优化等结构化任务的强制函数选择。若上游隐式开启思考而本地未声明，仍按 `required` → `auto` → 省略字段做兼容重试。
-- 长期偏好接口 `/agent/profile`、请求字段 `profileRevision` 和工具 `agent_profile_read` 已移除。账户默认工作方式使用 `/agent/settings`；当前画布规则使用 `GET/PATCH /agent/workspaces/:canvasId`，保存正文传 `{ revision, agentsMd }`，正文最多 65536 UTF-8 字节，revision 冲突返回 409。Workspace 返回文档信息，不含技能；其 `/skills` 配置接口停用。
+- 长期偏好接口 `/agent/profile`、请求字段 `profileRevision` 和工具 `agent_profile_read` 已移除。账户默认工作方式使用共享偏好接口 `/agent/settings/shared-preferences`；旧 `/agent/settings` 已退役，历史行保留但不再提供读写路由。当前画布规则使用 `GET/PATCH /agent/workspaces/:canvasId`，保存正文传 `{ revision, agentsMd }`，正文最多 65536 UTF-8 字节，revision 冲突返回 409。Workspace 返回文档信息，不含技能；其 `/skills` 配置接口停用。
 - 系统行为策略与媒体默认策略是版本化、编译进后端发布物的资源，修改它们仍需发布后端，不是后台热更新；工具、校验、扣费和审批在代码侧强制执行。系统行为策略当前版本为 10：`canvasSummary` 被定义为节点目录，模型不得把它当成完整画布。画布节点能力由服务端 registry 定义，工具 schema、创建、连线与画布目录读取共同消费；新生成模式还必须接入媒体任务适配器，不能仅凭 md 或注册节点启用收费操作。
 - 新画布 Cloud Agent 运行使用 `skillRuntimeMode: "pi-native"`，前端只提交 `skillIds`。Go 固定 `versionId`、内容哈希、原生名称和文件白名单；Pi 0.87.1 发现运行隔离目录中的标准化 `SKILL.md`，用受限 `read` 按需读取入口和引用。更新技能不会改变在途运行的冻结版本，停用或移除安装则阻止后续读取和恢复。传统技能工具已从可调用合同移除；携带旧工具的在途运行须在升级前排空或通过正常终结流程结束。技能是不可信数据，不能创造工具、改变权限或覆盖系统规则；其他生成链路继续使用 `linked-context`。
 - 快照冲突是可恢复的工具失败：审批前准备发现画布已变化时，服务端把冲突作为工具结果交回模型（并提示重新读取、重新申请审批），而不是终止整轮；参数、权限、模型与预算类准入失败仍然终止本轮。
@@ -759,7 +759,7 @@ worker 仅在传输边界分类暂时故障。恢复前读取 Go 的权威快照
 
 ## Canary Agent 调度协议
 
-运行视图增加 `runtimePhase` 与 `waitReason`，区分模型、工具、审批和容量等待。当前内部协议为 `canvas-pi-wire/v8`，Pi SDK 为 `0.87.1`，不匹配的协议返回 426。领取和恢复的快照携带 `capabilityDirectory`，用于验证本轮冻结的工具版本及 hash。预算及协议升级见 [Agent SDK 业务接入](./agent-sdk.mdx)。`GET /internal-agent/events` 为内部 Token 鉴权 SSE，支持递增全局游标续传。`POST /internal-agent/capacity` 保存实例容量，运行 `/phase`、`/control`、`/release` 分别提交阶段、读取轻量控制和按 epoch 释放租约。工具 `/advance` 保存幂等操作后返回 pending 与 operationId。公开请求确认在持久化成功后返回，继续使用已有的幂等键及 SSE 游标。
+运行视图增加 `runtimePhase` 与 `waitReason`，区分模型、工具、审批和容量等待。当前内部协议为 `canvas-pi-wire/v9`，Pi SDK 为 `0.87.1`，不匹配的协议返回 426。领取和恢复的快照携带 `capabilityDirectory`，用于验证本轮冻结的工具版本及 hash。预算及协议升级见 [Agent SDK 业务接入](./agent-sdk.mdx)。`GET /internal-agent/events` 为内部 Token 鉴权 SSE，支持递增全局游标续传。`POST /internal-agent/capacity` 保存实例容量，运行 `/phase`、`/control`、`/release` 分别提交阶段、读取轻量控制和按 epoch 释放租约。工具 `/advance` 保存幂等操作后返回 pending 与 operationId。公开请求确认在持久化成功后返回，继续使用已有的幂等键及 SSE 游标。
 
 路径前缀是 `/api`。前后端一起发布，不按 `/api/v1`、`/api/v2` 做路径版本。不兼容变更随版本一起改接口和调用方。
 
@@ -793,9 +793,9 @@ revision 保存在 `system_settings.agent_skill_defaults_revision` 对应设置�
 
 ## 用户 Agent 设置
 
-账户设置中的「Agent（beta）」提供自定义系统提示词和长期记忆文件管理。`GET /api/agent/settings` 返回 `{ systemPrompt, revision }`，仅读取当前登录账户；无设置时返回空提示词与 revision 0。`PATCH /api/agent/settings` 接收同样结构，最多 12000 个 Unicode 字符，拒绝非法 UTF-8 和除换行、回车、Tab 外的控制字符；保存时裁去首尾空白。revision 不匹配返回 409，重新读取后再保存；空字符串恢复默认行为。
+账户设置中的「Agent（beta）」只保留长期记忆与共享输出偏好。旧账户级自定义系统提示词已退役：`GET/PATCH /api/agent/settings` 不再注册，`AgentProfileRequest` 从 OpenAPI 移除；数据库中的历史行与 migration 15 保留，仅用于历史核对，不参与任何运行提示。
 
-自定义正文直接追加到创建运行时的系统上下文，包含在已有运行快照、上下文计量和上游缓存标识中；修改仅影响后续新运行（含后续对话轮次），运行中的任务保持原快照。该设置适用于本账户所有画布；当前画布的 Workspace 文档在其后注入并声明画布规则冲突时优先。本次用户明确要求优先，两者都不能扩展平台权限、预算或绕过审批；旧 user/project/canvas 偏好文档不再参与运行。
+用户指令（账户共享偏好与当前画布规则）由服务端冻结为 Run 快照，并作为独立的 user 指令消息投影；它们不再追加到系统提示，修改仅影响后续新运行，运行中的任务保持原快照。执行事实（权限、预算、短剧目标、技能模式、输出上限）由 Go 从 Run 状态生成 `execution_snapshot`，也不进入系统提示。本次用户明确要求优先于画布规则，画布规则优先于账户默认偏好；这些内容都不能扩展平台权限、预算或绕过审批。
 
 ## 用户 Agent 记忆
 

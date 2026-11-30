@@ -5776,3 +5776,13 @@ URL 使用归属校验后的资源访问地址，本地存储也可签发厂商�
 - [ ] 在正式页面把资产卡投送进集画布、拖动后重跑提取确认位置不变、在集画布上出单项图并回写资产表；再用浏览器刷新与重开画布核对节点与资产投影一致。
 - [ ] 用真实 PostgreSQL 部署核对媒体 job 的 `cost_microcredits` 落库口径与失败不重复扣费；当前只在隔离 schema 验证领取与 CAS。
 
+
+## 2026-11-30 4AI Agent 上下文分层（待验收）
+
+- 已实现：上下文合同 `agentContextVersion=2`、编译器 `cloud-agent-policy-compiler/v9`、内部协议 `canvas-pi-wire/v9`；平台策略只进 Pi preamble，技能索引只在 Pi 原生 `<skills>`，账户偏好与当前画布规则投影为单条 `agent_user_instructions`，权限/预算/短剧目标/技能模式由 Go 生成 `execution_snapshot`。
+- 已实现：旧账户自由文本提示词 UI/API/运行期 CRUD 删除，`agent_profiles` 表、migration 15 与历史行保留；旧 compiler v6/v8 与 context v1 运行不再续跑，队列遇到 `agent_context_new_conversation_required` 不退避重试。
+- 已通过：`go test ./internal/app -run 'Test(AgentRunContext|AgentUserInstruction|PiModelStepSystemSections|CloudAgentRejectsPreviousCompiler)'`；`go test ./internal/handler -run 'Test(OpenAPIRouteContract|InternalAgentProtocol|AgentSDKCorruptLegacy)'`；`agent` 的 user-instructions/runner/native-compaction/system-prompt 定向测试；`web` 的上下文用量与设置测试；`bun run build`；架构守卫。
+- 已通过一次真实跨进程：`TestAgentSDKRealHTTPWorkerRestart`（确定性 provider，含 worker 重建、双用户/双业务隔离、38 次模型调用与结算）。
+- [ ] 未执行：真实 Chat Completions 与 Responses 两个协议的逐字节 provider payload 抓取；当前只有确定性跨进程链路与 Go/Node 投影单测。
+- [ ] 未执行：浏览器中逐项人工验收旧入口消失、共享偏好/画布规则保存与上下文分段展示。
+- [ ] 未执行：`CANVAS_AGENT_PROFILE_PROMPTS=1` 与关闭两种模式的真实模型运行对比。
