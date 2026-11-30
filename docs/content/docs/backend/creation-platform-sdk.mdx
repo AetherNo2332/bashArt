@@ -397,7 +397,7 @@ const { snapshot } = await platform.submit({
     capability: "audio",
     operation: "text_to_speech",
     model: { logicalModelId: "lm-voice" },
-    prompt: "欢迎来到影策。",
+    prompt: "欢迎来到造境文档。",
     parameters: { audioVoice: "female-warm", audioFormat: "mp3" },
     business: { application: "canvas", objectType: "node", objectId: audioNodeId },
     idempotencyKey: `canvas:${audioNodeId}:1`,

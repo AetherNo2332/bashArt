@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import { Button, Input, Popconfirm, Popover, Select } from "antd";
 import { ArrowDownToLine, Crop, Images, Languages, Layers3, Maximize2, Paintbrush2, RotateCcw, RotateCw, Scissors, Sparkles, Trash2, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
@@ -81,7 +82,7 @@ export function SingleImageEditor({
         if (request)
             void quoteModel(request, controller.signal)
                 .then((value) => {
-                    if (!controller.signal.aborted) setCost(value.quote.amountMicrocredits / 1_000_000);
+                    if (!controller.signal.aborted) setCost(value.quote.amountMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN);
                 })
                 .catch((cause) => {
                     if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "报价失败");
@@ -137,9 +138,9 @@ export function SingleImageEditor({
             {error ? <p role="alert">{error}</p> : null}
             <footer>
                 <span>
-                    1 张 · {cost == null ? "正在计算积分" : "预计 "}
+                    1 张 · {cost == null ? "正在计算平台 Token" : "预计 "}
                     <RollingCreditAmount value={cost ?? null} />
-                    {cost == null ? null : " 积分"}
+                    {cost == null ? null : " 平台 Token"}
                 </span>
                 <Button
                     type="primary"
@@ -381,7 +382,7 @@ export function EcommerceResultGallery({
                                             <button type="button" key={label} disabled title={`${label}功能将在 API 接入后开放`}>
                                                 <Icon size={15} strokeWidth={1.8} />
                                                 <span>{label}</span>
-                                                <small>99 积分</small>
+                                                <small>99 平台 Token</small>
                                             </button>
                                         ))}
                                         <div className="commerce-selected-tools-divider" />

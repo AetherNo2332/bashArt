@@ -3,7 +3,7 @@
 import { App, Button, Form, Input, InputNumber, Popconfirm, Space } from "antd";
 import { AdminDrawer, AdminModal } from "@/pages/admin/ui/overlays";
 import { Ban, Copy, KeyRound, TicketCheck } from "lucide-react";
-import { formatCredits } from "@/constant/credits";
+import { formatAccountingCredits as formatCredits } from "@/constant/credits";
 import { type AdminRedeemCode, disableAdminRedeemCode, listAdminRedeemBatchCodes, type RedeemBatch } from "@/services/api/wallet";
 import { AdminDataTable, AdminExportButton, AdminStatusBadge, AdminTableEmpty } from "./admin-ui";
 import { useEffect, useRef, useState } from "react";

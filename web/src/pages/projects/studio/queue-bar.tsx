@@ -58,7 +58,7 @@ export function QueueBar({ projectId, summary, retrying, onRetry, onJump }: { pr
                     ) : null}
                     已用 <b>{formatCredits(production.spentMicrocredits)}</b>
                     {held > 0 ? <> · 冻结 {formatCredits(held)}</> : null}
-                    {budget ? <> / {formatCredits(budget)} 积分</> : " 积分 · 不限预算"}
+                    {budget ? <> / {formatCredits(budget)} 平台 Token</> : " 平台 Token · 不限预算"}
                 </span>
                 <button type="button" className="drama-queue-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
                     {open ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
@@ -100,7 +100,7 @@ export function QueueBar({ projectId, summary, retrying, onRetry, onJump }: { pr
                                     </span>
                                 )}
                                 <span className="drama-job-time">{formatJobTime(job.finishedAt || job.startedAt || job.createdAt)}</span>
-                                <span className="drama-job-cost">{job.costMicrocredits ? `${formatCredits(job.costMicrocredits)} 积分` : ""}</span>
+                                <span className="drama-job-cost">{job.costMicrocredits ? `${formatCredits(job.costMicrocredits)} 平台 Token` : ""}</span>
                                 <ChevronRight className="drama-job-chevron size-3.5" />
                             </button>
                         ))}

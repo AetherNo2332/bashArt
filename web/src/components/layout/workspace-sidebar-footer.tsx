@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import { App, Popover } from "antd";
 import { Switch } from "@/components/ui/base/switch";
 import { ChevronRight, LogIn, LogOut, Moon, ShieldCheck, Sun } from "lucide-react";
@@ -38,7 +39,7 @@ export function WorkspaceSidebarFooter({ expandedClassName, collapsedClassName, 
     const [menuOpen, setMenuOpen] = useState(false);
     const { t } = useTranslation();
     const { availableMicrocredits } = useWalletBalance(user?.id, creditsEnabled);
-    const balance = availableMicrocredits === null ? "--" : (availableMicrocredits / 1_000_000).toLocaleString(currentLocale(), { maximumFractionDigits: 2 });
+    const balance = availableMicrocredits === null ? "--" : (availableMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN).toLocaleString(currentLocale(), { maximumFractionDigits: 2 });
 
     const handleLogout = async () => {
         try {

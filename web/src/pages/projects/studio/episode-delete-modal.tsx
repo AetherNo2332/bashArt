@@ -78,7 +78,7 @@ function DeleteEpisodeDialog({ projectId, episode, blockedReason, onClose, onDel
                             <AlertTriangle className="size-4 shrink-0" />
                             <span>
                                 本集已生成过分镜视频{videos > 0 ? `（${videos} 段）` : ""}
-                                {episode.finalResourceId ? "和成片" : ""}。删除后这些视频、成片与历史版本都无法恢复，已花费的积分不会退回。
+                                {episode.finalResourceId ? "和成片" : ""}。删除后这些视频、成片与历史版本都无法恢复，已花费的平台 Token不会退回。
                             </span>
                         </div>
                         <label className="drama-episode-delete-field">

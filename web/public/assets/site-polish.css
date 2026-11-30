@@ -1,0 +1,297 @@
+﻿/* ============================================================
+   造境 studio · 全站界面一致性（site polish）v1
+   作用范围：登录后的工作台外壳 + 主要页面
+   原则：统一圆角/描边/阴影/间距与交互反馈，不改变布局结构
+   ============================================================ */
+
+/* ---------- 1. 基础尺度：圆角与描边 ---------- */
+:root {
+    --radius: 0.625rem; /* 8px → 10px */
+}
+
+body .ant-btn {
+    border-radius: 10px !important;
+}
+
+body .ant-input,
+body .ant-input-affix-wrapper,
+body .ant-select-selector,
+body .ant-picker {
+    border-radius: 10px !important;
+}
+
+body .ant-modal-content,
+body .ant-drawer-content {
+    border-radius: 16px !important;
+}
+
+/* 细滚动条，画布之外的页面也统一 */
+body * {
+    scrollbar-width: thin;
+}
+
+body ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+body ::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, currentColor 16%, transparent);
+    border: 3px solid transparent;
+    background-clip: content-box;
+    border-radius: 999px;
+}
+
+/* ---------- 2. 左侧导航 ---------- */
+body .app-workspace-sidebar {
+    background: color-mix(in srgb, var(--foreground) 2%, var(--background));
+    border-right: 1px solid color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+
+body .app-workspace-nav-link {
+    position: relative;
+    min-height: 40px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 500;
+    color: color-mix(in srgb, var(--foreground) 66%, transparent);
+    transition:
+        background-color 0.16s ease,
+        color 0.16s ease;
+}
+
+body .app-workspace-nav-link svg {
+    width: 17px;
+    height: 17px;
+    stroke-width: 1.7px;
+    opacity: 0.9;
+}
+
+body .app-workspace-nav-link:hover {
+    background: color-mix(in srgb, var(--foreground) 5%, transparent);
+    color: var(--foreground);
+}
+
+body .app-workspace-nav-link[aria-current="page"] {
+    color: var(--foreground);
+    font-weight: 600;
+}
+
+body .app-workspace-nav-link[aria-current="page"] .app-workspace-nav-active-pill {
+    background: var(--card);
+    border-radius: 10px;
+    box-shadow:
+        0 1px 2px color-mix(in srgb, var(--foreground) 6%, transparent),
+        inset 0 0 0 1px color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+
+body .app-workspace-nav-link[aria-current="page"]::before {
+    content: "";
+    z-index: 2;
+    pointer-events: none;
+    position: absolute;
+    left: 6px;
+    top: 50%;
+    width: 3px;
+    height: 16px;
+    border-radius: 2px;
+    background: #b08a4a;
+    transform: translateY(-50%);
+}
+
+body .app-workspace-nav-group-toggle {
+    margin: 14px 0 4px;
+    padding: 0 10px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: color-mix(in srgb, var(--foreground) 42%, transparent);
+}
+
+/* ---------- 3. 顶部栏 ---------- */
+body .app-workspace-topbar-feedback-pill,
+body .app-workspace-topbar-credit-pill {
+    height: 34px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
+    background: var(--card);
+    font-size: 12.5px;
+    font-weight: 500;
+    color: color-mix(in srgb, var(--foreground) 78%, transparent);
+    transition:
+        background-color 0.16s ease,
+        border-color 0.16s ease,
+        color 0.16s ease;
+}
+
+body .app-workspace-topbar-feedback-pill:hover,
+body .app-workspace-topbar-credit-pill:hover {
+    background: color-mix(in srgb, var(--foreground) 4%, var(--card));
+    border-color: color-mix(in srgb, var(--foreground) 16%, transparent);
+    color: var(--foreground);
+}
+
+body .app-workspace-topbar-icon-button {
+    height: 34px;
+    width: 34px;
+    border-radius: 10px;
+    transition:
+        background-color 0.16s ease,
+        color 0.16s ease;
+}
+
+body .app-workspace-topbar-icon-button:hover {
+    background: color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+
+/* ---------- 4. 创作首页 ---------- */
+body .creation-mode-folder {
+    border-radius: 16px 16px 0 0;
+    background: color-mix(in srgb, var(--foreground) 4%, var(--background));
+    border-color: color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+
+body .creation-mode-folder-button {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: color-mix(in srgb, var(--foreground) 62%, transparent);
+    transition: color 0.16s ease;
+}
+
+body .creation-mode-folder-button[aria-selected="true"],
+body .creation-mode-folder-button.is-active {
+    color: var(--foreground);
+    font-weight: 600;
+}
+
+body .creation-mode-card-inner {
+    border-radius: 16px;
+    border-color: color-mix(in srgb, var(--foreground) 9%, transparent);
+    box-shadow:
+        0 1px 2px color-mix(in srgb, var(--foreground) 4%, transparent),
+        0 12px 32px color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+
+body .creation-submit {
+    height: 36px !important;
+    border-radius: 10px !important;
+    padding-inline: 16px !important;
+    font-size: 13px !important;
+    font-weight: 500;
+}
+
+body .creation-submit:disabled {
+    opacity: 0.55 !important;
+}
+
+body .suggest-card {
+    min-height: 64px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
+    background: var(--card);
+    transition:
+        transform 0.16s ease,
+        box-shadow 0.16s ease,
+        border-color 0.16s ease;
+}
+
+body .suggest-card:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--foreground) 16%, transparent);
+    box-shadow: 0 8px 22px color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+
+body .creation-history-entry {
+    border-radius: 10px;
+    font-size: 12.5px;
+    color: color-mix(in srgb, var(--foreground) 62%, transparent);
+    transition:
+        background-color 0.16s ease,
+        color 0.16s ease;
+}
+
+body .creation-history-entry:hover {
+    background: color-mix(in srgb, var(--foreground) 6%, transparent);
+    color: var(--foreground);
+}
+
+/* ---------- 5. 素材库 / 资产 ---------- */
+body .assets-empty-cards {
+    gap: 12px;
+}
+
+body .assets-empty-cards > * {
+    border-radius: 14px !important;
+    border: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent) !important;
+    background: var(--card) !important;
+    transition:
+        transform 0.16s ease,
+        box-shadow 0.16s ease,
+        border-color 0.16s ease;
+}
+
+body .assets-empty-cards > *:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--foreground) 16%, transparent) !important;
+    box-shadow: 0 10px 26px color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+
+body .collection-toolbar-controls {
+    gap: 8px;
+}
+
+/* ---------- 6. 创作历史 ---------- */
+body .ant-segmented,
+body .ant-tabs-nav::before {
+    border-color: color-mix(in srgb, var(--foreground) 8%, transparent) !important;
+}
+
+body .ant-segmented-item {
+    border-radius: 8px !important;
+    font-size: 12.5px !important;
+}
+
+/* ---------- 7. 通用卡片 / 空状态 ---------- */
+body .ant-card {
+    border-radius: 14px;
+    border-color: color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+
+body .ant-empty-description {
+    color: color-mix(in srgb, var(--foreground) 48%, transparent);
+    font-size: 12.5px;
+}
+
+/* ---------- 8. 焦点可见性 ---------- */
+body .ant-btn:focus-visible,
+body .app-workspace-nav-link:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--foreground) 35%, transparent);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body .suggest-card:hover,
+    body .assets-empty-cards > *:hover {
+        transform: none;
+    }
+}
+/* ---------- 9. 创作首页：仅调整「新建画布」入口，不覆盖 studio-desk 的紧凑布局 ---------- */
+body .creation-canvas-tile.is-create .creation-canvas-thumbnail {
+    border-radius: 14px;
+    border: 1px dashed color-mix(in srgb, var(--foreground) 18%, transparent);
+    background: color-mix(in srgb, var(--foreground) 3%, transparent);
+    transition:
+        border-color 0.16s ease,
+        background-color 0.16s ease;
+}
+
+body .creation-canvas-tile.is-create:hover .creation-canvas-thumbnail {
+    border-color: color-mix(in srgb, var(--foreground) 30%, transparent);
+    background: color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+
+body .creation-canvas-strip-state {
+    border-radius: 12px !important;
+    border: 1px dashed color-mix(in srgb, var(--foreground) 14%, transparent) !important;
+    background: transparent !important;
+}

@@ -76,11 +76,11 @@ test("assistant template replacement treats names literally", () => {
     expect(agentCopy("{agentName} / {agentName}", "$&小鱼")).toBe("$&小鱼 / $&小鱼");
 });
 
-test("the built-in Studio avatar applies only when the bundle has no uploaded resource", () => {
+test("the built-in Studio mascot replaces the default orb and empty bundle while preserving uploaded avatars", () => {
     expect(usesBuiltInStudioAvatar(DEFAULT_CANVAS_APPEARANCE)).toBe(true);
     expect(usesBuiltInStudioAvatar({ ...DEFAULT_CANVAS_APPEARANCE, avatarBundleResourceId: "custom-bundle" })).toBe(false);
     expect(usesBuiltInStudioAvatar({ ...DEFAULT_CANVAS_APPEARANCE, avatarType: "live2d" })).toBe(false);
-    expect(usesBuiltInStudioAvatar({ ...DEFAULT_CANVAS_APPEARANCE, avatarType: "orb" })).toBe(false);
+    expect(usesBuiltInStudioAvatar({ ...DEFAULT_CANVAS_APPEARANCE, avatarType: "orb" })).toBe(true);
 });
 
 test("permission modes have distinct icons, not just distinct colors", () => {
@@ -91,7 +91,7 @@ test("permission modes have distinct icons, not just distinct colors", () => {
     expect(new Set(icons).size).toBe(3);
     expect(icons[0]).toContain("lucide-lock-keyhole");
     expect(icons[1]).toContain("lucide-shield-check");
-    expect(icons[2]).toContain("lucide-sparkles");
+    expect(icons[2]).toContain("lucide-play");
 });
 
 test("cloud Agent starts in automatic approval mode", async () => {

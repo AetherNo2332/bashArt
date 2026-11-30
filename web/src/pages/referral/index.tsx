@@ -50,7 +50,7 @@ export default function ReferralPage() {
         <WorkspacePage className="referral-page">
             <PageHeader
                 title="推广中心"
-                description="分享专属链接邀请新用户注册。被邀请用户在线充值积分后，你将按比例获得积分返佣。"
+                description="分享专属链接邀请新用户注册。被邀请用户在线充值平台 Token后，你将按比例获得平台 Token返佣。"
                 actions={
                     <Button icon={<RefreshCw className="size-3.5" />} loading={overview.isFetching} onClick={refresh}>
                         刷新
@@ -82,14 +82,14 @@ export default function ReferralPage() {
                                 <Button type="link" size="small" onClick={() => void copy(data.code, "推广码")}>
                                     复制
                                 </Button>
-                                · 当前返佣比例 {formatReferralRate(data.commissionRateBasisPoints)}，按被邀请用户每笔积分充值到账数量计算，返佣以积分发放到你的账户。
+                                · 当前返佣比例 {formatReferralRate(data.commissionRateBasisPoints)}，按被邀请用户每笔平台 Token充值到账数量计算，返佣以平台 Token发放到你的账户。
                             </p>
                         </section>
                         <section className="referral-page-stats" aria-label="推广收益">
                             <Stat label="邀请注册" value={`${data.stats.inviteeCount} 人`} />
                             <Stat label="已充值用户" value={`${data.stats.paidInviteeCount} 人`} />
                             <Stat label="邀请充值金额" value={formatReferralYuan(data.stats.orderAmountFen)} />
-                            <Stat label="累计返佣积分" value={formatReferralCredits(data.stats.commissionMicrocredits)} />
+                            <Stat label="累计返佣平台 Token" value={formatReferralCredits(data.stats.commissionMicrocredits)} />
                         </section>
                     </>
                 ) : null}
@@ -129,7 +129,7 @@ export default function ReferralPage() {
                             commissions.data.commissions.map((item) => (
                                 <div key={item.id} className="referral-page-record-row">
                                     <div>
-                                        {item.inviteeName} 充值 {formatReferralYuan(item.orderAmountFen)}（{formatReferralCredits(item.orderCreditsMicrocredits)} 积分）
+                                        {item.inviteeName} 充值 {formatReferralYuan(item.orderAmountFen)}（{formatReferralCredits(item.orderCreditsMicrocredits)} 平台 Token）
                                         <small>
                                             {formatTime(item.createdAt)} · 返佣比例 {formatReferralRate(item.rateBasisPoints)}
                                         </small>

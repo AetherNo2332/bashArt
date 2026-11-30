@@ -598,7 +598,7 @@ function CanvasViewportPage() {
             }
             modal.confirm({
                 title: "取消生成任务？",
-                content: "任务会立即停止本地执行；如果已经提交到上游，系统会继续核对取消结果和积分状态。",
+                content: "任务会立即停止本地执行；如果已经提交到上游，系统会继续核对取消结果和平台 Token状态。",
                 okText: "取消任务",
                 okButtonProps: { danger: true },
                 cancelText: "继续等待",
@@ -2867,16 +2867,18 @@ function CanvasViewportPage() {
                 tabIndex={-1}
                 className={`relative flex h-full min-h-0 overflow-clip outline-none ${!focusMode && !dramaCanvas ? `canvas-main-with-workspace ${workspaceOpen ? "canvas-workspace-expanded" : ""}` : ""}`}
                 data-studio-canvas-theme={colorTheme}
-                style={{
-                    background: resolvedCanvasAppearance.background,
-                    color: theme.node.text,
-                    "--studio-canvas-material": theme.toolbar.panel,
-                    "--studio-canvas-line": theme.toolbar.border,
-                    "--studio-canvas-muted": theme.node.muted,
-                    "--studio-canvas-recessed": theme.node.panel,
-                    "--studio-canvas-accent": theme.accent.primary,
-                    "--studio-canvas-shadow": `0 2px 4px ${theme.spatial.shadow}`,
-                } as CSSProperties}
+                style={
+                    {
+                        background: resolvedCanvasAppearance.background,
+                        color: theme.node.text,
+                        "--studio-canvas-material": theme.toolbar.panel,
+                        "--studio-canvas-line": theme.toolbar.border,
+                        "--studio-canvas-muted": theme.node.muted,
+                        "--studio-canvas-recessed": theme.node.panel,
+                        "--studio-canvas-accent": theme.accent.primary,
+                        "--studio-canvas-shadow": `0 2px 4px ${theme.spatial.shadow}`,
+                    } as CSSProperties
+                }
             >
                 {!focusMode && !dramaCanvas ? (
                     <CanvasWorkspacePanel
@@ -2963,15 +2965,12 @@ function CanvasViewportPage() {
                                 />
                             ) : null}
                             {!focusMode && canvasView === "canvas" && previsOnboardingScope ? (
-                                <button
-                                    type="button"
-                                    className="canvas-pet-launch"
-                                    aria-label="片场灵感卡，打开卡包"
-                                    data-canvas-no-zoom
-                                    onClick={() => setStudioAssets({ kind: "cards", scope: studioAssetsScope })}
-                                >
+                                <button type="button" className="canvas-pet-launch" aria-label="片场灵感卡，打开卡包" data-canvas-no-zoom onClick={() => setStudioAssets({ kind: "cards", scope: studioAssetsScope })}>
                                     <span aria-hidden="true" className="canvas-pet-stack" />
-                                    <span><strong>片场灵感卡</strong><small>开包 · 我的卡册</small></span>
+                                    <span>
+                                        <strong>片场灵感卡</strong>
+                                        <small>开包 · 我的卡册</small>
+                                    </span>
                                 </button>
                             ) : null}
                             {referenceMigration.required ? <CanvasReferenceMigrationBanner onOpen={() => referenceMigration.setOpen(true)} /> : null}
@@ -3206,9 +3205,7 @@ function CanvasViewportPage() {
                                     owner={previsOnboardingScope}
                                     close={() => setStudioAssets(undefined)}
                                     insert={(title, prompt, type) => {
-                                        const metadata = type === CanvasNodeType.Image
-                                            ? { prompt, composerContent: prompt, model: effectiveConfig.imageModel || effectiveConfig.model }
-                                            : { content: prompt, prompt, status: NODE_STATUS_SUCCESS };
+                                        const metadata = type === CanvasNodeType.Image ? { prompt, composerContent: prompt, model: effectiveConfig.imageModel || effectiveConfig.model } : { content: prompt, prompt, status: NODE_STATUS_SUCCESS };
                                         const node = { ...createCanvasNode(type, getCanvasCenter(), metadata), title };
                                         setNodes((current) => [...current, node]);
                                         setSelectedNodeIds(new Set([node.id]));

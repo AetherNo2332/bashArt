@@ -21,7 +21,7 @@ const REASON_MESSAGES: Record<string, string> = {
     provider_request_failed: MODEL_SERVICE_ERROR_MESSAGE,
     model_catalog_mismatch: "模型配置已更新，请重新选择模型后再试。",
     invalid_model_selection: "模型选择无效，请重新选择模型后再试。",
-    quota_exceeded: "积分或额度不足，请充值后再试。",
+    quota_exceeded: "平台 Token或额度不足，请充值后再试。",
     storage_capacity_exceeded: "账号存储空间不足，请清理素材或购买存储空间后再试。",
     storage_read_only: "账号已超出存储容量且宽限期已结束，当前为只读状态。请删除素材或购买存储空间。",
     drama_budget_exhausted: "这部短剧已达到预算上限（含画布精修花费），请在短剧设置里提高预算后再生成。",
@@ -37,7 +37,7 @@ const REASON_MESSAGES: Record<string, string> = {
     internal: "系统暂时无法完成生成，请稍后再试。",
 };
 
-// 用户可见文案（画布失败原因、积分流水备注）不能出现上游地址；
+// 用户可见文案（画布失败原因、平台 Token流水备注）不能出现上游地址；
 // 与后端 redactUpstreamAddress 保持同一套占位符。
 export function redactUpstreamAddress(value: string) {
     if (!value.trim()) return value;

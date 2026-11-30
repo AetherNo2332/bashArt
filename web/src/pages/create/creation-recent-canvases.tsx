@@ -69,7 +69,7 @@ export function CreationRecentCanvases({ onRequireLogin }: { onRequireLogin: () 
     };
 
     return (
-        <section className="creation-recent-canvases" aria-labelledby="creation-recent-title">
+        <section className="creation-recent-canvases studio-project-gallery" aria-labelledby="creation-recent-title">
             <header className="creation-section-heading">
                 <h2 id="creation-recent-title">
                     <Clock3 aria-hidden="true" />

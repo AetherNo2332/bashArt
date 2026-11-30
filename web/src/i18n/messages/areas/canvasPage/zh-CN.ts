@@ -176,7 +176,7 @@ export const zhCN = {
         someImagesFailed: "部分图片生成失败",
         allImagesFailed: "全部图片生成失败",
         duplicateTitle: "再次生成相同内容？",
-        duplicateContent: "当前节点已使用相同提示词、模型、参数和参考素材提交过任务。再次生成会新建任务，并可能再次消耗积分。",
+        duplicateContent: "当前节点已使用相同提示词、模型、参数和参考素材提交过任务。再次生成会新建任务，并可能再次消耗平台 Token。",
         duplicateOk: "仍然生成",
         stillRunning: "该节点的生成任务仍在进行中，请等待完成后再生成",
         mergedNodeNoRegenerate: "合并成片节点不直接重新生成，请重新选择源视频合并",

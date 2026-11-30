@@ -1,7 +1,7 @@
 import { App, Button, Form, Input, InputNumber } from "antd";
 import { useEffect, useState } from "react";
 
-import { formatCredits } from "@/constant/credits";
+import { formatAccountingCredits as formatCredits } from "@/constant/credits";
 import type { AdminUser } from "@/services/api/auth";
 import { adjustAdminUserCredits } from "@/services/api/wallet";
 import { AdminModal } from "@/pages/admin/ui/overlays";

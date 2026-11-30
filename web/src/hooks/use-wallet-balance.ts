@@ -22,7 +22,7 @@ export function useWalletBalance(userId?: string, enabled = true) {
         enabled: Boolean(activeUserId),
         queryFn: async (): Promise<WalletSnapshot> => {
             const wallet = await getWallet(1, 1);
-            if (wallet.account.userId !== activeUserId) throw new Error("积分账户与当前用户不一致");
+            if (wallet.account.userId !== activeUserId) throw new Error("平台 Token账户与当前用户不一致");
             return { availableMicrocredits: wallet.account.availableMicrocredits, policy: wallet.policy };
         },
         staleTime: WALLET_STALE_TIME_MS,
@@ -39,7 +39,7 @@ export function useWalletBalance(userId?: string, enabled = true) {
     }, [activeUserId, queryClient]);
 
     useEffect(() => {
-        if (query.error) console.warn("积分余额刷新失败", query.error);
+        if (query.error) console.warn("平台 Token余额刷新失败", query.error);
     }, [query.error]);
 
     return {

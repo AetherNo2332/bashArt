@@ -4,10 +4,18 @@ export const frFR = {
         aria: "Accueil Studio",
     },
     nav: {
+        myCanvas: "Mes canevas",
         label: "Navigation principale",
         canvas: "Canevas",
         account: "Mon compte",
         signIn: "Connexion / Inscription",
+    },
+    features: {
+        label: "Outils du canevas",
+        script: { name: "Storyboard", description: "Découpez le scénario en plans et préparez cadrage, mouvements de caméra et dialogues." },
+        image: { name: "Images", description: "Créez personnages, décors et plans à partir de descriptions et de références." },
+        video: { name: "Vidéo", description: "Transformez descriptions, images initiales ou références en plans vidéo." },
+        assets: { name: "Médiathèque", description: "Organisez vos images, vidéos et sons pour les ajouter au canevas." },
     },
     hero: {
         titleAria: "Laissez l’imaginaire devenir une scène",
@@ -23,7 +31,7 @@ export const frFR = {
         watch: "Voir le film",
     },
     status: {
-        playbackFailed: "Le film d’arrière-plan ne peut pas être lu pour le moment. Réessayez via Voir le film.",
+        playbackFailed: "Le film de fond est temporairement indisponible.",
     },
     films: {
         dragon: "Château de flamme",

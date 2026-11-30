@@ -1,6 +1,7 @@
 import { Clapperboard, FileText, Layers3, Orbit, WandSparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { DEFAULT_CANVAS_APPEARANCE, agentCopy, studioAgentName, type CanvasAppearance } from "@/lib/canvas/agent-appearance";
+import { DEFAULT_CANVAS_APPEARANCE, agentCopy, studioAgentName, usesBuiltInStudioAvatar, type CanvasAppearance } from "@/lib/canvas/agent-appearance";
+import { StudioMascot } from "./studio-mascot";
 
 type AgentWelcomeProps = {
     appearance: CanvasAppearance;
@@ -27,7 +28,7 @@ export function AgentWelcome({ appearance, nodeCount, onChooseSkill, onDraftProm
     return (
         <section className="agent-welcome" aria-label={t("canvasA.welcome.label")}>
             <div className="agent-welcome-intro">
-                <span className="agent-welcome-orb" aria-hidden="true" />
+                {usesBuiltInStudioAvatar(appearance) ? <StudioMascot size={112} decorative /> : <span className="agent-welcome-orb" aria-hidden="true" />}
                 <span className="agent-welcome-kicker">{t("canvasA.welcome.kicker")}</span>
                 <h2>{title}</h2>
                 <p>{description}</p>

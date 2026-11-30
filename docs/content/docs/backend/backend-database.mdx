@@ -1,6 +1,6 @@
 ---
 title: 后端数据库
-description: 影策后端核心持久化表与状态边界
+description: 造境文档后端核心持久化表与状态边界
 ---
 
 ## 邮件发送记录与消费日报订阅（Schema 99）
@@ -717,7 +717,8 @@ Schema 85 新增 `platform_task_events` 与 `platform_event_counters`，以及 `
 
 - 与主账本**在同一个事务里推进**（inishSchemaMigration），失败一起回滚。
 - RequireSchemaVersion 同时校验两个账本：缺账本、版本落后或领先、名称/校验和不一致都拒绝启动。
-- 官方素材只存元数据与 esource_id，文件继续走现有 Resource 与对象存储，不复制媒体、不给 ssets 加 scope。
+- 官方素材只存元数据与
+esource_id，文件继续走现有 Resource 与对象存储，不复制媒体、不给 ssets 加 scope。
 - OfficialAsset.DeletedAt 是普通 *time.Time，GORM 不会自动过滤；用户侧查询必须显式写 deleted_at IS NULL，管理侧按状态显式处理。
 
 ## Studio 二开扩展与上游缺口（Schema 111–129）

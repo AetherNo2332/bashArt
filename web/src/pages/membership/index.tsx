@@ -128,7 +128,7 @@ function MembershipAvailablePage() {
                         <Crown size={24} />
                     </span>
                     <h1>给创作，更多可能。</h1>
-                    <p>选择适合你的创作节奏。会员权益与生成积分，清晰分开。</p>
+                    <p>选择适合你的创作节奏。会员权益与生成平台 Token，清晰分开。</p>
                 </div>
                 <Button icon={<RefreshCw size={15} />} loading={loading} onClick={() => void load()}>
                     刷新权益
@@ -173,7 +173,7 @@ function MembershipAvailablePage() {
                                         </li>
                                         <li>
                                             <Check size={15} />
-                                            {formatCredits(p.creditsMicrocredits)} 积分，购买后一次性到账
+                                            {formatCredits(p.creditsMicrocredits)} 平台 Token，购买后一次性到账
                                         </li>
                                         <li>
                                             <Check size={15} />
@@ -200,7 +200,8 @@ function MembershipAvailablePage() {
                     <details className="studio-membership-rules">
                         <summary>购买与到期说明</summary>
                         <p>
-                            同等级续费从原到期时间顺延；不同等级独立计时、不折抵，重叠时享受较高等级的内容权限。每次购买的积分一次性到账，续费积分也立即到账，已到账积分不随会员到期清零。额外存储仅在对应会员时段生效，到期不自动删除作品；超额后按平台存储规则限制新增。模型生成仍按积分计费。退款需联系平台人工核对，本站暂不支持自动原路退款。
+                            同等级续费从原到期时间顺延；不同等级独立计时、不折抵，重叠时享受较高等级的内容权限。每次购买的平台 Token一次性到账，续费平台 Token也立即到账，已到账平台
+                            Token不随会员到期清零。额外存储仅在对应会员时段生效，到期不自动删除作品；超额后按平台存储规则限制新增。模型生成仍按平台 Token计费。退款需联系平台人工核对，本站暂不支持自动原路退款。
                         </p>
                     </details>
                     <div className="studio-membership-section-title">

@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PaginationBar } from "@/pages/admin/components/admin-ui";
 import { paymentOrderGrantLabel } from "@/lib/payment-order-grant";
-import { formatCredits } from "@/constant/credits";
+import { formatAccountingCredits as formatCredits } from "@/constant/credits";
 import { formatStorageCapacity, formatStorageDuration } from "@/lib/account-storage-usage";
 import {
     closeAdminPaymentOrder,

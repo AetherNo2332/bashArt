@@ -39,7 +39,7 @@ export function DramaAgentAnalysis({ projectId, episodeId, model }: { projectId:
     const [awaitingRun, setAwaitingRun] = useState("");
     const [directoryRevision, refreshDirectory] = useState(0);
     const [prompt, setPrompt] = useState("分析本集的剧情连贯性、人物动机与镜头节奏，给出可供我审阅的具体修改建议。");
-    const [credits, setCredits] = useState<number | null>(20);
+    const [credits, setCredits] = useState<number | null>(20000);
     const [text, setText] = useState("");
     const [error, setError] = useState("");
     const [pending, setPending] = useState(false);
@@ -200,7 +200,7 @@ export function DramaAgentAnalysis({ projectId, episodeId, model }: { projectId:
         try {
             if (mode !== "new" && (!current || !canContinue)) return;
             const targetEpisode = mode === "new" ? episodeId : current?.dramaEpisodeId || episodeId;
-            const draft = dramaAgentAnalysisRequest({ projectId, episodeId: targetEpisode, model, prompt: answer, maxCredits: credits ?? 0, idempotencyKey: crypto.randomUUID() });
+            const draft = dramaAgentAnalysisRequest({ projectId, episodeId: targetEpisode, model, prompt: answer, maxCredits: (credits ?? 0) / 1000, idempotencyKey: crypto.randomUUID() });
             if (submission.current?.prompt !== draft.prompt || submission.current?.dramaEpisodeId !== targetEpisode) submission.current = draft;
             const request = submission.current!;
             let nextRunId: string | undefined;
@@ -308,7 +308,7 @@ export function DramaAgentAnalysis({ projectId, episodeId, model }: { projectId:
                 {current && (
                     <div className="drama-agent-progress">
                         {active && current.status !== "waiting_approval" && !text ? <ThinkingLoader phases={[statusLabels[current.status]]} phase={0} size="sm" variant="plain" /> : <span role="status">{statusLabels[current.status]}</span>}
-                        {current.spentCredits !== undefined && <span>已用 {current.spentCredits} 积分</span>}
+                        {current.spentCredits !== undefined && <span>已用 {(current.spentCredits * 1000).toLocaleString("zh-CN", { maximumFractionDigits: 3 })} 平台 Token</span>}
                     </div>
                 )}
                 {current?.failureMessage && <Alert type="error" message={current.failureMessage} showIcon />}
@@ -354,12 +354,12 @@ export function DramaAgentAnalysis({ projectId, episodeId, model }: { projectId:
                 />
                 <div className="drama-agent-composer-actions">
                     <label className="drama-agent-budget">
-                        <span>积分上限</span>
+                        <span>平台 Token 上限</span>
                         <InputNumber
-                            aria-label="分析积分上限"
+                            aria-label="分析平台 Token 上限"
                             size="small"
                             min={0.01}
-                            max={1000000}
+                            max={1000000000}
                             value={credits}
                             disabled={pending || Boolean(active)}
                             onChange={(value) => {

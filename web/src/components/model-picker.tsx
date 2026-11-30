@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Check, ChevronDown, Coins } from "lucide-react";
 import { Popover } from "antd";
@@ -278,7 +279,7 @@ export function ModelPicker({
                                                   : modelDisabledReason?.(modelGroup.models[0]) || "该模型不可用";
                                             return (
                                                 <button
-                                                    key={modelGroup.key}
+                                                    key={group.key}
                                                     type="button"
                                                     data-model-picker-item
                                                     role="option"
@@ -547,10 +548,10 @@ function modelMenuPrice(config: AiConfig, model: string, capability?: ModelCapab
     if (cost.billingMode === "token") {
         const rate = cost.outputTokenPriceMicrocredits;
         return capability === "video" && typeof rate === "number" && Number.isFinite(rate) && rate >= 0
-            ? { kind: "estimate", label: formatPriceRange([rate / 1_000_000], "积分/百万视频 Token"), title: "按视频 Token 单价预估，优先按有效上游用量结算；未返回用量时按视频公式结算" }
+            ? { kind: "estimate", label: formatPriceRange([rate / MICROCREDITS_PER_PLATFORM_TOKEN], "平台 Token/百万视频 Token"), title: "按视频 Token 单价预估，优先按有效上游用量结算；未返回用量时按视频公式结算" }
             : { kind: "estimate" };
     }
-    return { kind: "fixed", value: cost.unitPriceMicrocredits / 1_000_000, unit: cost.billingMode === "per_second" ? "秒" : "次" };
+    return { kind: "fixed", value: cost.unitPriceMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN, unit: cost.billingMode === "per_second" ? "秒" : "次" };
 }
 
 function pickerModelDisplayName(config: AiConfig, model: string, showConfiguredModelName: boolean) {
@@ -607,12 +608,12 @@ function tierSpecificationLabel(tier: NonNullable<NonNullable<AiConfig["channels
 
 function ModelPrice({ price, quote, compact = false }: { price: ModelMenuPrice | null | undefined; quote?: LogicalModelQuote; compact?: boolean }) {
     if (quote) {
-        const amount = (quote.amountMicrocredits / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 6 });
+        const amount = (quote.amountMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN).toLocaleString("zh-CN", { maximumFractionDigits: 6 });
         const label = quote.estimated ? `预估:${amount}` : `${amount}`;
         return (
             <span className="model-picker-price inline-flex shrink-0 items-center gap-1 text-[var(--fs-tiny)] font-semibold tabular-nums" aria-label={modelQuoteDescription(quote)}>
                 <Coins className="model-picker-price-icon" aria-hidden="true" />
-                {compact ? label : `${label} 积分`}
+                {compact ? label : `${label} 平台 Token`}
             </span>
         );
     }
@@ -638,7 +639,7 @@ function ModelPrice({ price, quote, compact = false }: { price: ModelMenuPrice |
         <span className="model-picker-price inline-flex shrink-0 items-center gap-1 text-[var(--fs-tiny)] font-semibold tabular-nums">
             <Coins className="model-picker-price-icon" aria-hidden="true" />
             {price.value.toLocaleString("zh-CN", { maximumFractionDigits: compact ? 3 : 6 })}
-            {compact ? "/" : " 积分/"}
+            {compact ? "/" : " 平台 Token/"}
             {price.unit}
         </span>
     );

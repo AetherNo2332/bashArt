@@ -1,0 +1,796 @@
+/* Calm Studio workbench. Scoped to the empty /create state. */
+.creation-home.is-studio-desk {
+    color: var(--user-ink);
+    background: var(--user-page-bg);
+}
+.is-studio-desk .creation-home-scroll {
+    padding: 42px 48px 72px;
+}
+.is-studio-desk .creation-home-scroll > * {
+    max-width: 1120px;
+    margin-inline: auto;
+}
+.studio-desk-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    margin-bottom: 28px;
+}
+.studio-desk-eyebrow {
+    display: none;
+}
+.studio-desk-heading h1 {
+    margin: 0;
+    color: var(--user-ink);
+    font-size: 28px;
+    font-weight: 550;
+    letter-spacing: -0.04em;
+    line-height: 1.45;
+}
+.studio-desk-heading p {
+    margin: 7px 0 0;
+    color: var(--user-ink-muted);
+    font-size: 14px;
+    line-height: 1.8;
+}
+.studio-desk-heading .creation-history-entry {
+    min-height: 44px;
+    padding: 0 10px;
+    gap: 8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--user-ink-muted);
+    font-size: 13px;
+}
+.studio-desk-heading .creation-history-entry:hover {
+    color: var(--user-ink);
+    background: var(--user-surface-muted);
+}
+.studio-creation-desk {
+    display: block;
+    min-width: 0;
+}
+.studio-create-panel {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+.studio-desk-composer {
+    min-width: 0;
+}
+.is-studio-desk .studio-desk-composer .creation-mode-tabs {
+    width: 420px;
+    max-width: 100%;
+    margin: 0 0 14px;
+    padding: 3px;
+    gap: 2px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    box-shadow: none;
+}
+.is-studio-desk .studio-desk-composer .creation-mode-button {
+    height: 40px;
+    min-height: 40px;
+    padding-inline: 16px;
+    gap: 8px;
+    border-radius: 7px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--user-ink-muted);
+}
+.is-studio-desk .studio-desk-composer .creation-mode-indicator {
+    border-radius: 6px;
+    background: var(--user-surface-muted);
+    box-shadow: none;
+}
+.is-studio-desk .studio-desk-composer .creation-mode-button[aria-pressed="true"] {
+    color: var(--user-accent);
+}
+.is-studio-desk .creation-mode-spark {
+    display: none;
+    animation: none;
+}
+.is-studio-desk .creation-empty-composer {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+}
+.is-studio-desk .studio-desk-composer :is(.creation-composer-shell, .creation-composer-shell-inner) {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    box-shadow: none;
+}
+.is-studio-desk .studio-desk-composer .creation-chat-composer {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 210px;
+    margin: 0;
+    padding: 0;
+}
+.is-studio-desk .studio-desk-composer .creation-chat-writing-surface {
+    flex: 1;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+}
+.is-studio-desk .studio-desk-composer .creation-chat-editor {
+    min-width: 0;
+    padding: 0;
+}
+.is-studio-desk .studio-desk-composer .creation-chat-mention-editor {
+    max-height: 300px;
+    padding: 0;
+}
+.is-studio-desk .studio-desk-composer .creation-chat-dock {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    background: transparent;
+}
+.is-studio-desk .studio-desk-composer .creation-chat-controls {
+    display: flex;
+    flex: 1 1 560px;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+}
+.is-studio-desk .studio-desk-composer :is(.creation-chat-control, .creation-voice-trigger) {
+    background: var(--user-surface-muted);
+    font-size: 12px;
+}
+.is-studio-desk .studio-desk-composer .creation-model-picker {
+    min-width: 0;
+    max-width: min(248px, 100%);
+}
+.is-studio-desk .studio-desk-composer .creation-submit {
+    margin-left: auto;
+}
+.is-studio-desk .studio-desk-composer .creation-submit-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    box-shadow: none;
+    font-size: 13px;
+}
+.is-studio-desk .studio-desk-composer .creation-submit-action > span {
+    display: inline;
+}
+.is-studio-desk .studio-desk-composer .creation-submit-cost {
+    margin-right: 12px;
+    color: var(--user-ink-muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Tool strip: no duplicate large cards competing with the work. */
+.studio-desk-starters {
+    margin-top: 12px;
+    margin-bottom: 42px;
+}
+.is-studio-desk .creation-empty-suggest {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+}
+.is-studio-desk .suggest-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    box-shadow: none;
+    cursor: pointer;
+    transition: background 160ms ease;
+}
+.is-studio-desk .suggest-icon {
+    flex: 0 0 20px;
+    padding: 0;
+    border: 0;
+    color: var(--user-ink-muted);
+    box-shadow: none;
+}
+.is-studio-desk .suggest-copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 4px;
+}
+.is-studio-desk .suggest-copy strong {
+    color: var(--user-ink-muted);
+    font-weight: 400;
+}
+.is-studio-desk .suggest-card:hover .suggest-copy strong {
+    color: var(--user-ink);
+}
+.is-studio-desk .suggest-copy > span {
+    display: none;
+}
+.studio-starter-arrow {
+    display: none;
+}
+
+/* Actual projects: full covers, titles and real update times. */
+.is-studio-desk .studio-project-gallery {
+    margin-top: 0;
+    margin-bottom: 0;
+}
+.studio-project-gallery .creation-section-heading {
+    margin-bottom: 20px;
+    gap: 12px;
+}
+.studio-project-gallery .creation-section-heading h2 {
+    font-size: 20px;
+    font-weight: 550;
+    letter-spacing: -0.025em;
+}
+.studio-project-gallery .creation-section-heading h2 > svg {
+    display: none;
+}
+.studio-project-heading-actions {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+.studio-project-gallery .creation-section-link {
+    min-height: 40px;
+    font-size: 12px;
+}
+.studio-new-project {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--user-border-strong);
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--user-ink);
+    cursor: pointer;
+}
+.studio-new-project svg {
+    width: 14px;
+    height: 14px;
+}
+.studio-new-project:hover {
+    background: var(--user-surface-muted);
+}
+.studio-project-gallery .creation-canvas-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 22px;
+    overflow: visible;
+    padding: 0;
+    margin: 0;
+}
+.studio-project-gallery .creation-canvas-strip-item {
+    flex: none;
+    width: 100%;
+    min-width: 0;
+}
+.studio-project-gallery .creation-canvas-tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    width: 100%;
+    height: auto;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+.studio-project-gallery .creation-canvas-thumbnail {
+    display: block;
+    width: 100%;
+    height: auto;
+    flex: none;
+    aspect-ratio: 16 / 10;
+    border-radius: 9px;
+    overflow: hidden;
+    background: var(--user-surface-muted);
+}
+.studio-project-gallery .creation-canvas-thumbnail img {
+    transition: transform 350ms ease;
+}
+.studio-project-gallery .creation-canvas-tile:hover .creation-canvas-thumbnail img {
+    transform: scale(1.025);
+}
+.studio-project-gallery .creation-canvas-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+    width: 100%;
+    padding: 14px 22px 0 2px;
+}
+.studio-project-gallery .creation-canvas-copy strong {
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.5;
+}
+.studio-project-gallery .creation-canvas-copy small {
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--user-ink-soft);
+}
+.studio-project-gallery .studio-project-open {
+    position: absolute;
+    right: 0;
+    bottom: 29px;
+    width: 14px;
+    height: 14px;
+    color: var(--user-ink-soft);
+    opacity: 0;
+    transition: opacity 160ms ease;
+}
+.studio-project-gallery .creation-canvas-tile:is(:hover, :focus-visible) .studio-project-open {
+    opacity: 1;
+}
+.studio-project-gallery .creation-canvas-strip-state {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    min-height: 110px;
+    padding: 24px;
+    border: 1px dashed var(--user-border-strong);
+    border-radius: 8px;
+    font-size: 13px;
+    line-height: 1.8;
+}
+.studio-project-gallery .creation-canvas-skeleton {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    padding: 0;
+    background: transparent;
+}
+.studio-project-gallery .creation-canvas-skeleton > span:first-child {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 10;
+    flex: none;
+    border-radius: 9px;
+}
+.studio-project-gallery .creation-canvas-skeleton > span:last-child {
+    min-height: 12px;
+    width: 55%;
+    margin-top: 14px;
+}
+
+.is-studio-desk .creation-agent-entry {
+    min-height: 210px;
+    grid-template-columns: 36px minmax(0, 1fr);
+    gap: 12px;
+    padding: 18px 14px;
+    margin: 0;
+    border: 1px solid var(--user-border-strong);
+    border-radius: 8px;
+    background: var(--user-page-bg);
+    animation: none;
+}
+.studio-agent-mark {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    color: var(--user-accent);
+}
+.studio-agent-mark svg {
+    width: 28px;
+    height: 28px;
+    stroke-width: 1.5;
+}
+.is-studio-desk .creation-agent-copy h2 {
+    font-size: 18px;
+    font-weight: 500;
+}
+.is-studio-desk .creation-agent-copy p {
+    margin-top: 8px;
+    font-size: 13px;
+    line-height: 1.8;
+}
+.is-studio-desk .creation-agent-actions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.is-studio-desk .creation-agent-actions button {
+    flex: 0 1 auto;
+    min-height: 44px;
+    height: auto;
+    white-space: normal;
+}
+.is-studio-desk .creation-agent-error {
+    grid-column: 1 / -1;
+}
+
+.studio-desk-discover {
+    margin-top: 44px;
+    padding-top: 32px;
+    border-top: 1px solid var(--user-border);
+}
+.is-studio-desk .studio-desk-discover .inspiration-hall {
+    margin: 0;
+    padding: 0;
+}
+.is-studio-desk .inspiration-hall-header {
+    margin-bottom: 20px;
+}
+.is-studio-desk .inspiration-hall-header h2 {
+    font-size: 20px;
+    font-weight: 550;
+    letter-spacing: -0.025em;
+}
+.is-studio-desk .inspiration-hall-header p {
+    margin-top: 7px;
+    font-size: 13px;
+    color: var(--user-ink-muted);
+}
+.is-studio-desk .inspiration-hall-toolbar {
+    gap: 12px;
+    margin-bottom: 22px;
+}
+.is-studio-desk .inspiration-gallery {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 22px;
+}
+.is-studio-desk .inspiration-card {
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    box-shadow: none;
+}
+.is-studio-desk .inspiration-card-cover {
+    aspect-ratio: 4 / 3;
+    border-radius: 8px;
+}
+.is-studio-desk .inspiration-card-body {
+    padding: 12px 0;
+}
+.is-studio-desk .inspiration-card-title {
+    font-size: 14px;
+    font-weight: 500;
+}
+.is-studio-desk .inspiration-card-desc {
+    font-size: 12px;
+}
+.is-studio-desk .creation-floating-prompt {
+    top: auto;
+    bottom: 24px;
+    width: min(680px, calc(100% - 48px));
+    min-height: 56px;
+    gap: 12px;
+    padding: 8px 10px 8px 18px;
+    border-radius: 10px;
+}
+.is-studio-desk .creation-floating-prompt input {
+    font-size: 13px;
+}
+.is-studio-desk .creation-floating-prompt button {
+    width: 40px;
+    height: 40px;
+    flex-basis: 40px;
+    border-radius: 6px;
+}
+
+@media (max-width: 1100px) and (min-width: 721px) {
+    .is-studio-desk .creation-home-scroll {
+        padding: 30px 28px 56px;
+    }
+    .studio-project-gallery .creation-canvas-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .is-studio-desk .inspiration-gallery {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+@media (max-width: 720px) {
+    .is-studio-desk .creation-home-scroll {
+        padding: 24px 18px 40px;
+    }
+    .studio-desk-heading {
+        gap: 12px;
+        margin-bottom: 18px;
+    }
+    .studio-desk-eyebrow {
+        margin-bottom: 6px;
+    }
+    .studio-desk-heading h1 {
+        font-size: 24px;
+        line-height: 1.5;
+    }
+    .studio-desk-heading p {
+        font-size: 13px;
+    }
+    .studio-desk-heading .creation-history-entry {
+        width: 44px;
+        flex: 0 0 44px;
+        justify-content: center;
+        padding: 0;
+    }
+    .studio-desk-heading .creation-history-entry > span {
+        display: none;
+    }
+    .is-studio-desk .studio-desk-composer .creation-mode-tabs {
+        width: 100%;
+        margin-bottom: 10px;
+    }
+    .is-studio-desk .studio-desk-composer .creation-mode-button {
+        padding: 0 6px;
+        gap: 6px;
+        height: 44px;
+    }
+    .is-studio-desk .studio-desk-composer .creation-model-picker {
+        max-width: 100%;
+        flex-basis: 100%;
+    }
+    .studio-desk-starters {
+        margin-top: 10px;
+        margin-bottom: 28px;
+    }
+    .is-studio-desk .suggest-copy > span {
+        display: none;
+    }
+    .studio-starter-arrow {
+        display: none;
+    }
+    .studio-project-gallery .creation-section-heading {
+        align-items: center;
+        margin-bottom: 12px;
+    }
+    .studio-project-gallery .creation-section-heading h2 {
+        font-size: 20px;
+    }
+    .studio-project-heading-actions {
+        gap: 10px;
+    }
+    .studio-project-gallery .creation-section-link {
+        font-size: 12px;
+        min-height: 44px;
+    }
+    .studio-new-project {
+        min-height: 44px;
+        padding: 0 9px;
+    }
+    .studio-project-gallery .creation-canvas-strip {
+        display: flex;
+        gap: 14px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding-bottom: 10px;
+        scroll-snap-type: x proximity;
+    }
+    .studio-project-gallery .creation-canvas-strip-item {
+        flex: 0 0 82%;
+        scroll-snap-align: start;
+    }
+    .studio-project-gallery .creation-canvas-strip-state {
+        min-width: 100%;
+    }
+    .studio-project-gallery .creation-canvas-copy strong {
+        font-size: 14px;
+    }
+    .studio-project-gallery .creation-canvas-copy small {
+        font-size: 12px;
+    }
+    .studio-desk-discover {
+        margin-top: 22px;
+        padding-top: 22px;
+    }
+    .is-studio-desk .inspiration-hall-header {
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+    .is-studio-desk .inspiration-hall-header h2 {
+        font-size: 20px;
+    }
+    .is-studio-desk .inspiration-hall-actions button {
+        min-height: 44px;
+    }
+    .is-studio-desk .inspiration-gallery {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+    }
+    .is-studio-desk .creation-agent-entry {
+        grid-template-columns: minmax(0, 1fr);
+        padding: 16px 14px;
+    }
+    .is-studio-desk .creation-agent-actions {
+        grid-column: 1;
+    }
+}
+
+/* Legacy workspace skins use important geometry in the utilities layer. */
+@layer utilities {
+    .creation-home.is-studio-desk :is(button, a, [role="button"]):focus-visible {
+        outline: 2px solid var(--user-accent) !important;
+        outline-offset: 3px !important;
+    }
+    .creation-home.is-studio-desk .studio-desk-composer .creation-chat-composer {
+        border: 1px solid var(--user-border) !important;
+        border-radius: 14px !important;
+        background: var(--user-surface) !important;
+        box-shadow: none !important;
+        transition: border-color 160ms ease !important;
+    }
+    .creation-home.is-studio-desk .studio-desk-composer .creation-chat-composer:focus-within {
+        border-color: var(--user-border-strong) !important;
+    }
+    .creation-home.is-studio-desk .studio-desk-composer .creation-chat-writing-surface {
+        min-height: 138px !important;
+        padding: 24px !important;
+        gap: 0 !important;
+    }
+    .creation-home.is-studio-desk .studio-desk-composer .creation-chat-mention-editor {
+        min-height: 90px !important;
+        font-size: 16px !important;
+        line-height: 1.85 !important;
+    }
+    .creation-home.is-studio-desk .studio-desk-composer .creation-chat-dock {
+        min-height: 0 !important;
+        padding: 0 16px 16px !important;
+        border: 0 !important;
+    }
+    .creation-home.is-studio-desk .studio-desk-composer .creation-chat-controls {
+        gap: 8px !important;
+    }
+    .creation-home.is-studio-desk .studio-desk-composer :is(.creation-chat-control, .creation-voice-trigger) {
+        height: 36px !important;
+        min-height: 36px !important;
+        border-radius: 7px !important;
+    }
+    .creation-home.is-studio-desk .studio-desk-composer .creation-submit.ant-btn {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        height: 38px !important;
+        padding: 0 !important;
+        border: 0 !important;
+        border-radius: 6px !important;
+        background: transparent !important;
+        box-shadow: none !important;
+    }
+    .creation-home.is-studio-desk .studio-desk-composer .creation-submit-action {
+        width: auto !important;
+        height: 38px !important;
+        min-width: 116px !important;
+        border-radius: 6px !important;
+        padding: 0 14px !important;
+        background: var(--user-accent) !important;
+        color: var(--primary-foreground) !important;
+    }
+    .creation-home.is-studio-desk .studio-desk-composer .creation-submit:disabled .creation-submit-action {
+        background: var(--user-surface-muted) !important;
+        color: var(--user-ink-soft) !important;
+    }
+    .creation-home.is-studio-desk .creation-empty-suggest {
+        display: flex !important;
+        gap: 6px 20px !important;
+    }
+    .creation-home.is-studio-desk .suggest-card {
+        flex: 0 1 auto !important;
+        min-height: 40px !important;
+        padding: 8px 10px !important;
+        border-radius: 7px !important;
+        gap: 8px !important;
+    }
+    .creation-home.is-studio-desk .suggest-card:hover {
+        background: var(--user-surface-muted) !important;
+    }
+    .creation-home.is-studio-desk .suggest-icon {
+        width: 17px !important;
+        height: 20px !important;
+        background: transparent !important;
+        border-radius: 0 !important;
+    }
+    .creation-home.is-studio-desk .suggest-copy strong {
+        font-size: 13px !important;
+    }
+    .creation-home.is-studio-desk .suggest-copy > span {
+        font-size: 12px !important;
+    }
+    @media (max-width: 720px) {
+        .creation-home.is-studio-desk .creation-empty-suggest {
+            display: grid !important;
+            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+            gap: 0 8px !important;
+        }
+        .creation-home.is-studio-desk .studio-desk-composer .creation-chat-writing-surface {
+            min-height: 138px !important;
+            padding: 18px !important;
+        }
+        .creation-home.is-studio-desk .studio-desk-composer .creation-chat-mention-editor {
+            font-size: 16px !important;
+        }
+        .creation-home.is-studio-desk .studio-desk-composer .creation-chat-dock {
+            padding: 0 12px 12px !important;
+        }
+        .creation-home.is-studio-desk .studio-desk-composer :is(.creation-chat-control, .creation-voice-trigger, .creation-submit.ant-btn, .creation-submit-action) {
+            height: 44px !important;
+            min-height: 44px !important;
+        }
+        .creation-home.is-studio-desk .suggest-card {
+            min-height: 44px !important;
+            padding: 8px 6px !important;
+            gap: 8px !important;
+        }
+        .creation-home.is-studio-desk .suggest-copy strong {
+            font-size: 12px !important;
+        }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .creation-home.is-studio-desk .studio-desk-composer .creation-chat-composer {
+            transition: none !important;
+        }
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .is-studio-desk :is(.suggest-card, .creation-canvas-tile, .creation-canvas-thumbnail img, .studio-project-open) {
+        transition: none;
+    }
+}
+
+/* Adapt the Studio desk to the migrated launchpad without changing its controls. */
+.creation-home.is-studio-desk .creation-empty-suggest {
+    margin: 12px 0 42px;
+}
+.creation-home.is-studio-desk .creation-launchpad {
+    width: 100%;
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 0;
+}
+.creation-home.is-studio-desk .creation-start-heading {
+    max-width: none;
+    width: 100%;
+    text-align: left;
+}
+.creation-home.is-studio-desk .creation-start-heading > div {
+    text-align: left;
+}
+.creation-home.is-studio-desk .creation-agent-orb {
+    width: 36px;
+    height: 36px;
+    background: transparent;
+    box-shadow: none;
+}
+.creation-home.is-studio-desk .creation-agent-orb img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+.creation-home.is-studio-desk .suggest-card-hover {
+    display: none;
+}
+.creation-home.is-studio-desk .suggest-card {
+    transform: none !important;
+}
+.creation-home.is-studio-desk .creation-agent-eyebrow {
+    display: none;
+}
+.creation-home.is-studio-desk .creation-mode-tabs {
+    animation: none;
+}
+.creation-home.is-studio-desk .creation-mode-tabs::before {
+    display: none;
+}

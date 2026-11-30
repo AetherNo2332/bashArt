@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import { createClientUUID } from "@/lib/client-id";
 import { App, Button, Input, Select } from "antd";
 import { AlertCircle, ArrowDownToLine, ArrowUp, ChevronDown, Clapperboard, Image as ImageIcon, LoaderCircle, Minus, Plus, RotateCcw, Save, Sparkles } from "lucide-react";
@@ -967,11 +968,11 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             creationMode === "ai" && visionRequest ? quoteModel(visionRequest, controller.signal).catch(() => null) : Promise.resolve(null),
         ]).then(([images, agent, vision]) => {
             if (controller.signal.aborted) return;
-            const costs = images.map((result) => (result.status === "fulfilled" ? result.value.quote.amountMicrocredits / 1_000_000 : null));
+            const costs = images.map((result) => (result.status === "fulfilled" ? result.value.quote.amountMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN : null));
             const imageTotal = costs.length && costs.every((cost): cost is number => cost !== null) ? costs.reduce((sum, cost) => sum + cost, 0) * (usingPlan || draft.imageType === "sku" || draft.imageType === "marketing" ? 1 : requestedCount) : null;
-            const agentCost = agent ? agent.quote.amountMicrocredits / 1_000_000 : null;
+            const agentCost = agent ? agent.quote.amountMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN : null;
             // One recognition call plus one planning call, each priced on its own model.
-            const visionCost = !directionsModel ? null : separateVision ? (vision ? vision.quote.amountMicrocredits / 1_000_000 : null) : agentCost;
+            const visionCost = !directionsModel ? null : separateVision ? (vision ? vision.quote.amountMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN : null) : agentCost;
             setQuote({ image: costs.length === 1 ? costs[0] : imageTotal === null ? null : imageTotal / costs.length, imageTotal, agent: agentCost, vision: visionCost });
         });
         return () => controller.abort();
@@ -2688,10 +2689,10 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                             {estimate === null ? (
                                 <strong className="is-pending">待报价</strong>
                             ) : (
-                                <strong title={`预估消耗 ${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(estimate)} 积分`}>
+                                <strong title={`预估消耗 ${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(estimate)} 平台 Token`}>
                                     <CreditStar />
                                     <RollingCreditAmount value={estimate} maximumFractionDigits={3} />
-                                    <span>积分</span>
+                                    <span>平台 Token</span>
                                 </strong>
                             )}
                             <span>
@@ -2783,7 +2784,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 </label>
                 <div className="commerce-confirm-footer">
                     <span>
-                        预估消耗 <strong>{estimate === null ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(agentEstimate) : new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(estimate)}</strong> 积分
+                        预估消耗 <strong>{estimate === null ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(agentEstimate) : new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(estimate)}</strong> 平台 Token
                         {estimate === null ? "起 · 图片费用按识别屏数另行报价" : ""}
                     </span>
                     <Button onClick={() => setConfirmOpen(false)}>取消</Button>

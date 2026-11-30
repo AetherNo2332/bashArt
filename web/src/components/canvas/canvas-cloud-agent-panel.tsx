@@ -98,6 +98,8 @@ import { DEFAULT_CANVAS_APPEARANCE, agentAvatarClipForState, agentAvatarStateFor
 import { useTranslation } from "react-i18next";
 import { agentAvatarBundleFileURL, live2DModelURL } from "@/services/api/appearance";
 import { AgentAvatarVideo } from "./agent-avatar-video";
+import { StudioMascot, StudioMascotActivity } from "./studio-mascot";
+import { studioMascotState, type StudioMascotState } from "@/lib/canvas/studio-mascot-state";
 import { Live2DAvatar } from "./live2d-avatar";
 import "./canvas-cloud-agent.css";
 import { createClientUUID } from "@/lib/client-id";
@@ -328,7 +330,7 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
     const [permissionMode, setPermissionMode] = useState<AgentPermissionMode>("auto");
     const [storyboardDisabled, setStoryboardDisabled] = useState(false);
     const [contextScope, setContextScope] = useState<AgentContextKey[]>(["canvas"]);
-    const [maxCredits, setMaxCredits] = useState("200");
+    const [maxCredits, setMaxCredits] = useState("200000");
     const [maxGenerationTasks, setMaxGenerationTasks] = useState("0");
     const [maxVideoSeconds, setMaxVideoSeconds] = useState("0");
     const [conversations, setConversations] = useState<CloudAgentConversation[]>([]);
@@ -462,6 +464,7 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
     const installedSkills = useMemo(() => skills.filter((skill) => skill.isAdded), [skills]);
     const enabledSkills = useMemo(() => installedSkills.filter((skill) => selectedSkillIds.includes(skill.skillId)), [installedSkills, selectedSkillIds]);
     const status = run?.status || "idle";
+    const mascotState = studioMascotState({ run, messages, approvalPending: Boolean(approval), questionPending: Boolean(pendingQuestion), sending: busy, connectionStatus });
     const compacting = Boolean(run?.contextCompaction);
     const statusLabel = compacting
         ? "压缩上下文"
@@ -971,7 +974,11 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
                               storyboardDisabled,
                               contextScope,
                               focusNodeIds: options.focusNodeIds?.slice(0, 8) ?? (selectedNodeIds.length <= 8 ? selectedNodeIds : []),
-                              budget: { maxCredits: positiveNumber(maxCredits), maxGenerationTasks: permissionMode === "read_only" ? 0 : Number(maxGenerationTasks), maxVideoSeconds: permissionMode === "read_only" ? 0 : Number(maxVideoSeconds) },
+                              budget: {
+                                  maxCredits: (positiveNumber(maxCredits) ?? 0) / 1000,
+                                  maxGenerationTasks: permissionMode === "read_only" ? 0 : Number(maxGenerationTasks),
+                                  maxVideoSeconds: permissionMode === "read_only" ? 0 : Number(maxVideoSeconds),
+                              },
                           };
                 const conversationMessage = run
                     ? { conversationId: run.conversationId || run.id, mode, expectedRunId: run.id, ...(inheritRunConfiguration ? { inheritRunConfiguration: true } : {}), ...(replyToQuestionId ? { replyToQuestionId } : {}) }
@@ -1313,7 +1320,7 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
 
     const panel = (
         <>
-            {!open && launcher ? <AgentLauncher theme={theme} statusColor={statusColor} approvalPending={Boolean(approval)} reducedMotion={Boolean(reducedMotion)} status={status} onOpen={onOpen} /> : null}
+            {!open && launcher ? <AgentLauncher theme={theme} statusColor={statusColor} approvalPending={Boolean(approval)} reducedMotion={Boolean(reducedMotion)} status={status} mascotState={mascotState} onOpen={onOpen} /> : null}
             {/* 上游外壳：画布内且视口够宽时停靠为右侧全高栏（工作区让出同样宽度），否则是可移动、可调大小的浮动窗口。
                 收起时保留 DOM 并置为 inert，草稿、阅读位置与浮层状态都不丢。 */}
             <motion.aside
@@ -1484,6 +1491,7 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
                                     selectedSkillCount={selectedSkillIds.length}
                                     onSkills={() => setSkillsOpen(true)}
                                 />
+                                {usesBuiltInStudioAvatar(appearance) && (run || busy) ? <StudioMascotActivity state={mascotState} paused={!open || Boolean(reducedMotion)} /> : null}
                                 {run && connectionStatus !== "connected" ? (
                                     <div role="status" className="flex items-center justify-between gap-2 px-5 py-2 text-xs" style={{ color: theme.node.muted }}>
                                         <span>{connectionStatus === "disconnected" ? "连接已断开，服务端任务可能仍在执行；运行记录已保留" : "正在连接并校准运行状态…"}</span>
@@ -1608,11 +1616,13 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
                                     onRetryAttachment={composerAttachments.retry}
                                     blockReason={composerAttachments.blockReason}
                                     addMenu={{ selectionCount: selectedNodeIds.length, onReferenceSelection: () => setPrompt((value) => appendAgentNodeReferences(value, selectedNodeIds)) }}
-                                    contextBar={onCanvas ? (
-                                        <AgentContextChip icon={<Scan className="size-3.5" aria-hidden="true" />} tone={selectedNodeIds.length ? "default" : "off"}>
-                                            {selectedNodeIds.length ? `已选 ${selectedNodeIds.length} 个节点` : "未选中节点"}
-                                        </AgentContextChip>
-                                    ) : undefined}
+                                    contextBar={
+                                        onCanvas ? (
+                                            <AgentContextChip icon={<Scan className="size-3.5" aria-hidden="true" />} tone={selectedNodeIds.length ? "default" : "off"}>
+                                                {selectedNodeIds.length ? `已选 ${selectedNodeIds.length} 个节点` : "未选中节点"}
+                                            </AgentContextChip>
+                                        ) : undefined
+                                    }
                                     disabled={!onCanvas || activeHistoryState?.status === "unavailable" || !historyHydrated || !pendingHydrated}
                                     sending={busy}
                                     running={running}
@@ -1642,7 +1652,7 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
                                             theme={theme}
                                             onModelChange={setModel}
                                             onPermissionChange={changePermission}
-                                            onOpenSkills={onCanvas ? () => setSkillsOpen(true) : undefined}
+                                            showLabels={onCanvas}
                                         />
                                     }
                                 />
@@ -1684,13 +1694,28 @@ export function CanvasCloudAgentPanel({ launcher = true }: { launcher?: boolean 
     return <AgentPanelVisibilityContext value={open}>{panel}</AgentPanelVisibilityContext>;
 }
 
-function AgentLauncher({ theme, statusColor, approvalPending, reducedMotion, status, onOpen }: { theme: CanvasTheme; statusColor: string; approvalPending: boolean; reducedMotion: boolean; status: string; onOpen: () => void }) {
+function AgentLauncher({
+    theme,
+    statusColor,
+    approvalPending,
+    reducedMotion,
+    status,
+    mascotState,
+    onOpen,
+}: {
+    theme: CanvasTheme;
+    statusColor: string;
+    approvalPending: boolean;
+    reducedMotion: boolean;
+    status: string;
+    mascotState: StudioMascotState;
+    onOpen: () => void;
+}) {
     const appearance = useAppearanceStore((state) => state.appearance.canvas) || DEFAULT_CANVAS_APPEARANCE;
-    const onCanvasRoute = useGlobalAgentStore((state) => state.canvasRoute);
     const appearanceResolved = useAppearanceStore((state) => state.resolved);
     const appearanceRevision = useAppearanceStore((state) => state.appearance.revision);
     const live = appearance.avatarType === "live2d" && Boolean(appearance.live2dResourceId && appearance.live2dEntry);
-    const studioAvatar = !onCanvasRoute && usesBuiltInStudioAvatar(appearance);
+    const studioAvatar = usesBuiltInStudioAvatar(appearance);
     // 动画包形象（avatar.json + 各状态 MP4）由后台「站点外观」配置，按 Agent 运行状态切换片段。
     const avatarState = agentAvatarStateForRunStatus(status);
     const bundleManifestURL = appearance.avatarBundleResourceId ? agentAvatarBundleFileURL(appearance.avatarBundleResourceId, "avatar.json", false, appearanceRevision) : "";
@@ -1731,14 +1756,18 @@ function AgentLauncher({ theme, statusColor, approvalPending, reducedMotion, sta
     const media = Boolean(mediaURL && !mediaError);
     const aspectRatio = live ? 0.75 : bundleManifest ? bundleManifest.width / bundleManifest.height : 1;
     const largeAvatar = live || media || bundleManifestLoading || studioAvatar;
-    const height = largeAvatar ? Math.max(40, Math.min(appearance.avatarHeight, viewport.height - 60, (viewport.width - 40) / aspectRatio)) : 64;
+    const height = largeAvatar ? Math.max(40, Math.min(studioAvatar ? Math.min(appearance.avatarHeight, viewport.width < 640 ? 104 : 144) : appearance.avatarHeight, viewport.height - 60, (viewport.width - 40) / aspectRatio)) : 64;
     const width = largeAvatar ? Math.round(height * aspectRatio) : 64;
     return (
         <motion.button
             type="button"
             aria-label={`打开${studioAgentName(appearance)}`}
             title={approvalPending ? "Agent 等待你的审批" : "打开 Agent 助手"}
-            className={cn("canvas-agent-launcher fixed z-[var(--z-agent-panel)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/35", live && "canvas-agent-launcher-live2d", (media || studioAvatar) && "canvas-agent-launcher-media")}
+            className={cn(
+                "canvas-agent-launcher fixed z-[var(--z-agent-panel)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/35",
+                live && "canvas-agent-launcher-live2d",
+                (media || studioAvatar) && "canvas-agent-launcher-media",
+            )}
             style={{ right: "var(--canvas-inset-x)", bottom: "var(--canvas-inset-y)", width, height, color: theme.node.text, "--canvas-agent-launcher-shadow": theme.spatial.shadow } as CSSProperties}
             data-canvas-no-zoom
             onClick={onOpen}
@@ -1747,7 +1776,7 @@ function AgentLauncher({ theme, statusColor, approvalPending, reducedMotion, sta
             transition={{ duration: reducedMotion ? 0 : 0.18 }}
         >
             {studioAvatar && appearanceResolved ? (
-                <img className="size-full select-none object-contain" src={new URL("../../assets/studio-agent/camera-assistant.webp", import.meta.url).href} alt="" draggable={false} />
+                <StudioMascot state={mascotState} size="100%" paused={reducedMotion} decorative />
             ) : live ? (
                 <Live2DAvatar url={live2DModelURL(appearance.live2dResourceId, appearance.live2dEntry)} width={width} height={height} reducedMotion={reducedMotion} fallback={<FluidOrb size={60} color="#7164f6" />} />
             ) : media ? (
@@ -1760,7 +1789,9 @@ function AgentLauncher({ theme, statusColor, approvalPending, reducedMotion, sta
             ) : (
                 <FluidOrb size={60} color="#7164f6" />
             )}
-            {appearance.launcherLabel ? <span className="canvas-agent-launcher-label">{appearance.launcherLabel === DEFAULT_CANVAS_APPEARANCE.launcherLabel ? studioAgentName(appearance) : appearance.launcherLabel}</span> : null}
+            {appearance.launcherLabel ? (
+                <span className="canvas-agent-launcher-label">{studioAvatar ? "小造 · Studio" : appearance.launcherLabel === DEFAULT_CANVAS_APPEARANCE.launcherLabel ? studioAgentName(appearance) : appearance.launcherLabel}</span>
+            ) : null}
             <span className={cn("canvas-agent-launcher-status", approvalPending && "is-pending")} style={{ "--canvas-agent-status-color": statusColor } as CSSProperties} />
             {approvalPending ? <span className="canvas-agent-launcher-badge">待审批</span> : null}
         </motion.button>
@@ -1818,7 +1849,9 @@ export function AgentHeader({
                 </button>
             </div>
             <div className="agent-header-actions ml-auto flex shrink-0 items-center gap-0.5" style={{ color: theme.node.muted }}>
-                <span className="agent-panel-status agent-panel-status-label" title={statusLabel} style={{ color: statusColor }}>{statusLabel}</span>
+                <span className="agent-panel-status agent-panel-status-label" title={statusLabel} style={{ color: statusColor }}>
+                    {statusLabel}
+                </span>
                 {onToggleDock ? (
                     <Button
                         type="text"
@@ -2138,7 +2171,7 @@ export function ComposerControls({
     onPermissionChange,
     reasoningMode,
     onReasoningModeChange,
-    onOpenSkills,
+    showLabels,
 }: {
     config: ReturnType<typeof useEffectiveConfig>;
     selectedModel: string;
@@ -2148,7 +2181,7 @@ export function ComposerControls({
     onPermissionChange: (mode: AgentPermissionMode) => void;
     reasoningMode: AgentReasoningMode;
     onReasoningModeChange: (mode: AgentReasoningMode) => void;
-    onOpenSkills?: () => void;
+    showLabels: boolean;
 }) {
     const permissionVisual = agentPermissionVisual(permissionMode);
     const PermissionIcon = permissionVisual.icon;
@@ -2159,7 +2192,7 @@ export function ComposerControls({
     const thinkingLabel = reasoningMode === "auto" ? "默认" : reasoningMode === "deep" ? "深入" : THINKING_LEVEL_LABELS[reasoningMode];
     return (
         <div className="agent-composer-selection flex min-w-0 flex-1 flex-nowrap items-center gap-0.5">
-            {onOpenSkills && <span className="agent-composer-model-label">对话模型</span>}
+            {showLabels && <span className="agent-composer-model-label">对话模型</span>}
             <ModelPicker
                 config={config}
                 value={selectedModel}
@@ -2202,10 +2235,9 @@ export function ComposerControls({
                     title={`执行权限：${agentPermissionLabel(permissionMode)}，点击切换`}
                 >
                     <PermissionIcon className="size-3.5" style={{ color: permissionVisual.color }} aria-hidden="true" />
-                    {onOpenSkills && <span className="agent-composer-compact-label">{permissionMode === "request_approval" ? "审批" : agentPermissionLabel(permissionMode)}</span>}
+                    {showLabels && <span className="agent-composer-compact-label">{permissionMode === "request_approval" ? "审批" : agentPermissionLabel(permissionMode)}</span>}
                 </button>
             </Dropdown>
-            {onOpenSkills && <button type="button" className="agent-composer-skill-trigger" aria-label="打开 Skills 技能库" onClick={onOpenSkills}><Sparkles className="size-3.5" aria-hidden="true" /><span className="agent-composer-compact-label">技能</span></button>}
         </div>
     );
 }

@@ -116,13 +116,13 @@ describe("workspace route loading", () => {
         expect(announcements).toContain('lazy(() => import("@/components/ui/aceternity/announcement-timeline-modal")');
     });
 
-    test("uses a quiet swiss loading surface for initial hydration", () => {
+    test("uses the Studio loading identity for initial hydration", () => {
         const loader = source("../src/components/ui/aceternity/full-screen-loader.tsx");
         const css = source("../src/styles/globals.css");
 
         expect(loader).toContain("full-screen-loader-panel");
         expect(loader).toContain("LoadingRule");
-        expect(loader).not.toContain("full-screen-loader-scene");
+        expect(loader).toContain("studio-mark.png");
         expect(loader).not.toContain("full-screen-loader-orbit");
         expect(loader).not.toContain("YINGCE STUDIO");
         expect(loader).not.toContain("loading-cue");

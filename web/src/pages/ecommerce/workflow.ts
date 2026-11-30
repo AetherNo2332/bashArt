@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import { modelCapabilityConfigFor, normalizeImageValue, type ImageCapabilityConfig } from "@/lib/model-capabilities";
 import { systemModelQuoteRequest } from "@/lib/model-pricing";
 import { createGenerationTask, queryGenerationTask, type GenerationTask } from "@/services/api/task-center";
@@ -302,7 +303,7 @@ export async function quoteCommerce(config: Config, draft: EcommerceDraft, count
     if (!imageRequest || (planning && !agentRequest)) throw new Error("当前模型无法报价，请更换模型");
     const [image, agent] = await Promise.all([quoteModel(imageRequest), planning && agentRequest ? quoteModel(agentRequest) : Promise.resolve(null)]);
     const agentCost = agent?.quote.amountMicrocredits || 0;
-    return { image: image.quote.amountMicrocredits / 1_000_000, agent: agentCost / 1_000_000, total: (image.quote.amountMicrocredits * count + agentCost) / 1_000_000 };
+    return { image: image.quote.amountMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN, agent: agentCost / MICROCREDITS_PER_PLATFORM_TOKEN, total: (image.quote.amountMicrocredits * count + agentCost) / MICROCREDITS_PER_PLATFORM_TOKEN };
 }
 
 export async function submitCommercePlan(config: Config, draft: EcommerceDraft, existing?: EcommerceProject | null) {

@@ -139,7 +139,7 @@ describe("model request pricing", () => {
                     requirements: { capability: "image", options: { quality: "auto", size } },
                     count: 1,
                 }),
-            ).toBe(price);
+            ).toBe(price * 1000);
         }
     });
 
@@ -164,7 +164,7 @@ describe("model request pricing", () => {
                     input: { textCount: 1, imageCount, characterCount: 0, videoCount: 0, audioCount: 0 },
                     options: { quality: quality.toUpperCase(), size: "16:9" },
                 };
-                expect(requestCreditCost({ channelMode: "remote", modelCosts: channel.modelCosts, model: "image-model", capability: "image", config, requirements, count: 1 })).toBe(index + 1 + imageCount * 3);
+                expect(requestCreditCost({ channelMode: "remote", modelCosts: channel.modelCosts, model: "image-model", capability: "image", config, requirements, count: 1 })).toBe((index + 1 + imageCount * 3) * 1000);
                 expect(modelQuoteRequest(config, config.model, "image", requirements)?.intent).toMatchObject({
                     operation: imageCount ? "image_to_image" : "text_to_image",
                     inputs: { image: imageCount },
@@ -174,7 +174,7 @@ describe("model request pricing", () => {
         }
         const characterRequirements: ModelRequirements = { capability: "image", input: { textCount: 1, imageCount: 0, characterCount: 1, videoCount: 0, audioCount: 0 }, options: { quality: "2k" } };
         expect(modelQuoteRequest(config, config.model, "image", characterRequirements)?.intent).toMatchObject({ operation: "image_to_image", inputs: { image: 1 } });
-        expect(requestCreditCost({ channelMode: "remote", modelCosts: channel.modelCosts, model: "image-model", capability: "image", config, requirements: characterRequirements, count: 1 })).toBe(5);
+        expect(requestCreditCost({ channelMode: "remote", modelCosts: channel.modelCosts, model: "image-model", capability: "image", config, requirements: characterRequirements, count: 1 })).toBe(5000);
         expect(priceTiersForCurrentSelection(channel.modelCosts![0]!.logicalPriceTiers!, "image", { ...config, quality: "8k" })).toHaveLength(0);
     });
 
@@ -200,7 +200,7 @@ describe("model request pricing", () => {
             ],
         });
         const requirements: ModelRequirements = { capability: "image", options: { quality: "medium", size: "2048x2048" } };
-        expect(requestCreditCost({ channelMode: "remote", modelCosts: resolveModelChannel(config, config.model).modelCosts, model: "image-model", capability: "image", config, requirements, count: 1 })).toBe(3);
+        expect(requestCreditCost({ channelMode: "remote", modelCosts: resolveModelChannel(config, config.model).modelCosts, model: "image-model", capability: "image", config, requirements, count: 1 })).toBe(3000);
         expect(priceTiersForCurrentSelection(resolveModelChannel(config, config.model).modelCosts![0]!.logicalPriceTiers!, "image", config, requirements)[0]?.unitPriceMicrocredits).toBe(3_000_000);
     });
     test("preserves provider-specific resolution enums when matching price tiers", () => {
@@ -228,7 +228,7 @@ describe("model request pricing", () => {
                 requirements: textVideoRequirements,
                 seconds: "5",
             }),
-        ).toBe(0.125);
+        ).toBe(125);
     });
 
     test("displays zero-price system tiers as configured free pricing", () => {
@@ -240,8 +240,8 @@ describe("model request pricing", () => {
             tiers: [{ selector: {}, billingMode: "per_second", unitPriceMicrocredits: 0 }],
         });
 
-        expect(priceTierSummaryLabel(resolveModelChannel(fixedConfig, fixedConfig.model).modelCosts![0]!.logicalPriceTiers!)).toBe("0 积分");
-        expect(priceTierSummaryLabel(resolveModelChannel(perSecondConfig, perSecondConfig.model).modelCosts![0]!.logicalPriceTiers!)).toBe("0 积分/秒");
+        expect(priceTierSummaryLabel(resolveModelChannel(fixedConfig, fixedConfig.model).modelCosts![0]!.logicalPriceTiers!)).toBe("0 平台 Token");
+        expect(priceTierSummaryLabel(resolveModelChannel(perSecondConfig, perSecondConfig.model).modelCosts![0]!.logicalPriceTiers!)).toBe("0 平台 Token/秒");
     });
 
     test("uses reference count and operation to avoid a text-video price tier", () => {
@@ -278,7 +278,7 @@ describe("model request pricing", () => {
                 requirements: { capability: "image" },
                 count: 3,
             }),
-        ).toBe(0.03);
+        ).toBe(30);
     });
 
     test("builds a logical-model quote using the normalized current request", () => {
@@ -325,8 +325,8 @@ describe("model request pricing", () => {
             ],
         });
         const tiers = resolveModelChannel(config, config.model).modelCosts![0]!.logicalPriceTiers!;
-        expect(priceTierSummaryLabel(tiers, "video")).toBe("0-0.000001 积分/百万视频 Token");
-        expect(priceTierSummaryLabel(tiers.slice(0, 1), "video")).toBe("0 积分/百万视频 Token");
+        expect(priceTierSummaryLabel(tiers, "video")).toBe("0-0.001 平台 Token/百万视频 Token");
+        expect(priceTierSummaryLabel(tiers.slice(0, 1), "video")).toBe("0 平台 Token/百万视频 Token");
     });
 
     test("builds a direct system-video quote without inventing a logical model ID", () => {

@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { App, Button } from "antd";
 import { ArrowUpRight, FolderOpen, ArrowRight } from "lucide-react";
 import { useNavigate } from "react-router";
-import { FluidOrb } from "@/components/ui/fluid-orb";
+import cameraAssistant from "@/assets/studio-agent/camera-assistant.webp";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { createCanvasProjectWithRemoteSync, hasRemoteUserDataSyncSession, saveRemoteUserDataNow } from "@/services/user-data-sync";
@@ -52,7 +52,7 @@ export function CreationAgentEntry() {
     return (
         <section className="creation-agent-entry" aria-label={t("create.agentEntry.region")}>
             <div className="creation-agent-orb" aria-hidden>
-                <FluidOrb size={88} />
+                <img src={cameraAssistant} alt="" width={36} height={36} decoding="async" draggable={false} />
             </div>
             <div className="creation-agent-copy">
                 <span className="creation-agent-eyebrow">CANVAS AGENT</span>

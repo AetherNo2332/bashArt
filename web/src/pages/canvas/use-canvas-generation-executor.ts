@@ -235,7 +235,7 @@ export function useCanvasGenerationExecutor({
                     }
                     const generationContext = { ...rawGenerationContext, prompt: effectivePrompt };
                     // 图生视频模型（references.minImages > 0）没有连线参考图时提前拦截：
-                    // 否则任务进入队列后才被上游拒绝，积分冻结再退回，用户只看到笼统报错。
+                    // 否则任务进入队列后才被上游拒绝，平台 Token冻结再退回，用户只看到笼统报错。
                     if (mode === "video") {
                         const minReferenceImages = modelCapabilityConfigFor(generationConfig, generationConfig.model).video?.references.minImages ?? 0;
                         const referenceImageCount = generationContext.referenceImages?.length ?? 0;

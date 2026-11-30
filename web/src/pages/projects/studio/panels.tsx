@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { App, Button, Checkbox, Input, InputNumber, Select, Switch } from "antd";
@@ -644,14 +645,14 @@ export function SettingsPanel({ projectId, summary, cast, onChanged }: { project
     const { message, modal } = App.useApp();
     const current = summary.production.settings;
     const [settings, setSettings] = useState(current);
-    const [budget, setBudget] = useState(summary.production.budgetMicrocredits / 1_000_000);
+    const [budget, setBudget] = useState(summary.production.budgetMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN);
     useEffect(() => {
         setSettings(summary.production.settings);
-        setBudget(summary.production.budgetMicrocredits / 1_000_000);
+        setBudget(summary.production.budgetMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN);
     }, [summary.production.settings, summary.production.budgetMicrocredits]);
-    const dirty = useMemo(() => JSON.stringify(settings) !== JSON.stringify(current) || Math.round(budget * 1_000_000) !== summary.production.budgetMicrocredits, [budget, current, settings, summary.production.budgetMicrocredits]);
+    const dirty = useMemo(() => JSON.stringify(settings) !== JSON.stringify(current) || Math.round(budget * MICROCREDITS_PER_PLATFORM_TOKEN) !== summary.production.budgetMicrocredits, [budget, current, settings, summary.production.budgetMicrocredits]);
     const save = useMutation({
-        mutationFn: () => updateDramaSettings(projectId, { settings, budgetMicrocredits: Math.max(0, Math.round((budget || 0) * 1_000_000)) }),
+        mutationFn: () => updateDramaSettings(projectId, { settings, budgetMicrocredits: Math.max(0, Math.round((budget || 0) * MICROCREDITS_PER_PLATFORM_TOKEN)) }),
         onSuccess: () => {
             message.success("设置已保存，新任务会使用新配置");
             onChanged();
@@ -691,7 +692,7 @@ export function SettingsPanel({ projectId, summary, cast, onChanged }: { project
     const countOf = (kind: DramaCastKind) => cast.filter((item) => item.kind === kind).length;
     const spent = summary.production.spentMicrocredits;
     const held = summary.production.heldMicrocredits || 0;
-    const budgetMicro = Math.round((budget || 0) * 1_000_000);
+    const budgetMicro = Math.round((budget || 0) * MICROCREDITS_PER_PLATFORM_TOKEN);
     // 预算占用与后端判断同一口径：已扣费加冻结中的订单。
     const usage = budgetMicro > 0 ? Math.min(1, (spent + held) / budgetMicro) : 0;
     return (
@@ -705,7 +706,7 @@ export function SettingsPanel({ projectId, summary, cast, onChanged }: { project
                             disabled={!dirty}
                             onClick={() => {
                                 setSettings(current);
-                                setBudget(summary.production.budgetMicrocredits / 1_000_000);
+                                setBudget(summary.production.budgetMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN);
                             }}
                         >
                             还原
@@ -882,7 +883,7 @@ export function SettingsPanel({ projectId, summary, cast, onChanged }: { project
                             </section>
                             <section className="drama-cfg-card">
                                 <SettingsTitle title="预算上限" detail="0 表示不限，含精修画布花费；达到后暂停，画布上也不能再生成" />
-                                <InputNumber className="!w-full" min={0} precision={0} value={budget} onChange={(value) => setBudget(value || 0)} suffix="积分" aria-label="预算上限" />
+                                <InputNumber className="!w-full" min={0} precision={0} value={budget} onChange={(value) => setBudget(value || 0)} suffix="平台 Token" aria-label="预算上限" />
                                 <div className="drama-budget-meter">
                                     <div className="drama-budget-track">
                                         <span className={usage >= 0.9 ? "is-warn" : ""} style={progressFillStyle(budgetMicro ? Math.max(usage * 100, spent + held ? 2 : 0) : 0)} />

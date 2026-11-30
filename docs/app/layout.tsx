@@ -5,10 +5,10 @@ import './global.css';
 
 export const metadata: Metadata = {
   title: {
-    default: '影策文档',
-    template: '%s | 影策文档',
+    default: '造境文档文档',
+    template: '%s | 造境文档文档',
   },
-  description: '影策（4AI）开发、运维与验收文档',
+  description: '造境文档（4AI）开发、运维与验收文档',
 };
 
 export default function Layout({ children }: LayoutProps<'/'>) {

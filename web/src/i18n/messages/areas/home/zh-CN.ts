@@ -4,10 +4,18 @@ export const zhCN = {
         aria: "Studio 首页",
     },
     nav: {
+        myCanvas: "我的画布",
         label: "主导航",
         canvas: "创作画布",
         account: "我的账户",
         signIn: "登录 / 注册",
+    },
+    features: {
+        label: "画布功能",
+        script: { name: "分镜脚本", description: "把剧本拆成镜头，逐镜编排景别、运镜和台词。" },
+        image: { name: "图片生成", description: "结合提示词与参考图，生成角色、场景和分镜画面。" },
+        video: { name: "视频生成", description: "将提示词、首帧或参考素材转成视频镜头。" },
+        assets: { name: "素材库", description: "管理图片、视频和音频，随时插入画布。" },
     },
     hero: {
         titleAria: "让想象，自成一幕",
@@ -23,7 +31,7 @@ export const zhCN = {
         watch: "观看影片",
     },
     status: {
-        playbackFailed: "背景影片暂时无法播放，可点击观看影片重试。",
+        playbackFailed: "背景影片暂时无法播放。",
     },
     films: {
         dragon: "龙焰城堡",

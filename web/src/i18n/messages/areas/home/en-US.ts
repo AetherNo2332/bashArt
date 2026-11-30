@@ -4,10 +4,18 @@ export const enUS = {
         aria: "Studio home",
     },
     nav: {
+        myCanvas: "My canvases",
         label: "Main navigation",
         canvas: "Canvas",
         account: "My account",
         signIn: "Sign in / Sign up",
+    },
+    features: {
+        label: "Canvas tools",
+        script: { name: "Storyboard", description: "Break a script into shots and plan framing, camera movement and dialogue." },
+        image: { name: "Images", description: "Create characters, locations and storyboard frames from prompts and references." },
+        video: { name: "Video", description: "Turn prompts, first frames or references into video shots." },
+        assets: { name: "Library", description: "Organize images, video and audio for use on your canvas." },
     },
     hero: {
         titleAria: "Let imagination become a scene",
@@ -23,7 +31,7 @@ export const enUS = {
         watch: "Watch the film",
     },
     status: {
-        playbackFailed: "The background film can't play right now. Try again from Watch the film.",
+        playbackFailed: "The background film is temporarily unavailable.",
     },
     films: {
         dragon: "Dragonfire Castle",

@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { App, Button, Input, InputNumber, Select } from "antd";
@@ -195,7 +196,7 @@ export default function DramaCreatePage() {
     });
     const estimate = estimateQuery.data;
     useEffect(() => {
-        if (estimate && budgetCredits === null && estimate.maxMicrocredits > 0) setBudgetCredits(Math.ceil(estimate.maxMicrocredits / 1_000_000));
+        if (estimate && budgetCredits === null && estimate.maxMicrocredits > 0) setBudgetCredits(Math.ceil(estimate.maxMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN));
     }, [estimate, budgetCredits]);
 
     const loadText = (text: string, fileName?: string) => {
@@ -268,7 +269,7 @@ export default function DramaCreatePage() {
         setVideoResolution(saved.videoResolution || undefined);
         if (saved.models) setModels(saved.models);
         if (saved.assets) setAssetDraft(saved.assets);
-        setBudgetCredits(Math.ceil(draft.budgetMicrocredits / 1_000_000));
+        setBudgetCredits(Math.ceil(draft.budgetMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN));
         pendingSelectionRef.current = { indexes: draft.selectedChapters, count: draft.chapterCount };
         setSourceText(draft.form.sourceText);
     }, [draftQuery.data]);
@@ -293,7 +294,7 @@ export default function DramaCreatePage() {
                 name: name.trim(),
                 chapters: analysis!.chapters.map((chapter) => ({ title: chapter.title, text: chapter.text })),
                 settings: { ...settings, models: resolvedModels },
-                budgetMicrocredits: Math.max(0, Math.round((budgetCredits || 0) * 1_000_000)),
+                budgetMicrocredits: Math.max(0, Math.round((budgetCredits || 0) * MICROCREDITS_PER_PLATFORM_TOKEN)),
                 start,
                 sourceFormat,
                 episodeMode,
@@ -710,7 +711,7 @@ export default function DramaCreatePage() {
                                 <span>预算上限</span>
                                 <small>留空或 0 为不限，达到后自动暂停</small>
                             </div>
-                            <InputNumber className="!w-full" min={0} precision={0} value={budgetCredits} onChange={(value) => setBudgetCredits(value ?? 0)} suffix="积分" aria-label="预算上限" />
+                            <InputNumber className="!w-full" min={0} precision={0} value={budgetCredits} onChange={(value) => setBudgetCredits(value ?? 0)} suffix="平台 Token" aria-label="预算上限" />
                         </div>
                         {unavailableCapabilities.length ? (
                             <p className="flex items-start gap-2 text-[var(--fs-tiny)] leading-5 text-[var(--status-error)]">
@@ -735,15 +736,15 @@ export default function DramaCreatePage() {
                                 <b>{estimate ? formatCount(estimate.shots) : "—"}</b>
                                 <span>镜头</span>
                             </div>
-                            <div title={estimate?.priced ? `预计积分 ${formatCredits(estimate.minMicrocredits)}–${formatCredits(estimate.maxMicrocredits)}` : undefined}>
+                            <div title={estimate?.priced ? `预计平台 Token ${formatCredits(estimate.minMicrocredits)}–${formatCredits(estimate.maxMicrocredits)}` : undefined}>
                                 <b className="is-wrap">{estimate?.priced ? `${formatCredits(estimate.minMicrocredits)}–${formatCredits(estimate.maxMicrocredits)}` : "—"}</b>
-                                <span>预计积分</span>
+                                <span>预计平台 Token</span>
                             </div>
                         </div>
                         {mediaMode === "manual" ? (
                             <div className="text-[var(--fs-tiny)] text-foreground/50">开工只消耗文本模型费用；剧本、设定与段提示词确认后，再逐集生成参考图与视频</div>
                         ) : reviewMode === "sample" && estimate?.priced ? (
-                            <div className="text-[var(--fs-tiny)] text-foreground/50">先做第 1 集样片，约 {formatCredits(estimate.sampleMicrocredits)} 积分，确认后再跑全剧</div>
+                            <div className="text-[var(--fs-tiny)] text-foreground/50">先做第 1 集样片，约 {formatCredits(estimate.sampleMicrocredits)} 平台 Token，确认后再跑全剧</div>
                         ) : null}
                         {estimate?.note ? <div className="text-[var(--fs-micro)] text-foreground/40">{estimate.note}</div> : null}
                         {!selectedIndexes.length ? <div className="text-[var(--fs-tiny)] text-[var(--status-error)]">请至少选择 1 章</div> : null}

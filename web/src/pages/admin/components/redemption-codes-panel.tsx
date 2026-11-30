@@ -4,7 +4,7 @@ import type { ColumnsType } from "antd/es/table";
 import { Ban, Eye, RefreshCw, Search, TicketCheck } from "lucide-react";
 
 import { PaginationBar } from "@/pages/admin/components/admin-ui";
-import { formatCredits } from "@/constant/credits";
+import { formatAccountingCredits as formatCredits } from "@/constant/credits";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { ApiError } from "@/services/api/request";
 import { createAdminRedeemBatch, disableAdminRedeemBatch, listAdminRedeemBatches, type AdminRedeemCode, type RedeemBatch } from "@/services/api/wallet";

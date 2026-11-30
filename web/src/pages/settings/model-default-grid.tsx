@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import { AudioLines, Check, Film, Image, MessageSquareText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -109,5 +110,5 @@ export function ModelDefaultGrid({ config, onChange }: { config: AiConfig; onCha
 }
 
 function formatPrice(microcredits: number) {
-    return (microcredits / 1_000_000).toLocaleString(currentLocale(), { maximumFractionDigits: 6 });
+    return (microcredits / MICROCREDITS_PER_PLATFORM_TOKEN).toLocaleString(currentLocale(), { maximumFractionDigits: 6 });
 }

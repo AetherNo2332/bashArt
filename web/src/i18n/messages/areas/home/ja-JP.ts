@@ -4,10 +4,18 @@ export const jaJP = {
         aria: "Studio ホーム",
     },
     nav: {
+        myCanvas: "マイキャンバス",
         label: "メインナビゲーション",
         canvas: "キャンバス",
         account: "マイアカウント",
         signIn: "ログイン / 登録",
+    },
+    features: {
+        label: "キャンバス機能",
+        script: { name: "絵コンテ", description: "脚本をカットに分け、構図・カメラワーク・台詞を組み立てます。" },
+        image: { name: "画像生成", description: "プロンプトと参考画像からキャラクター・背景・絵コンテを生成します。" },
+        video: { name: "動画生成", description: "プロンプト・開始フレーム・参考素材から動画を生成します。" },
+        assets: { name: "素材ライブラリ", description: "画像・動画・音声を管理し、キャンバスに追加します。" },
     },
     hero: {
         titleAria: "想像を、ひとつの映像へ",
@@ -23,7 +31,7 @@ export const jaJP = {
         watch: "映像を見る",
     },
     status: {
-        playbackFailed: "背景の映像を再生できません。映像を見るから再試行してください。",
+        playbackFailed: "背景動画を一時的に再生できません。",
     },
     films: {
         dragon: "竜炎の城",

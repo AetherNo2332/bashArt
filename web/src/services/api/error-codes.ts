@@ -49,6 +49,7 @@ const LOCALIZED_REASONS = new Set<string>(["unauthorized", "forbidden", "not_fou
 
 /** 返回面向用户的错误文案：中文界面保留后端原文，其他语言对明确的 reason 使用本地化文案。 */
 export function localizedApiErrorMessage(reason: string | undefined, fallback: string): string {
+    if (reason === "quota_exceeded") return translate("errors.reason.quota_exceeded");
     if (!reason || currentLocale() === DEFAULT_LOCALE || !LOCALIZED_REASONS.has(reason)) return fallback;
     return translate(`errors.reason.${reason}`);
 }

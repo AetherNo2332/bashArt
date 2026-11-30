@@ -5,7 +5,7 @@ import type { ArkCertification, Asset } from "@/stores/use-asset-store";
 
 export const ARK_GROUP_KINDS: readonly ArkGroupKind[] = ["real", "virtual", "ip"];
 
-/** 用户自建素材组的单组费用（积分功能关闭或未开启收费时为 0）。 */
+/** 用户自建素材组的单组费用（平台 Token功能关闭或未开启收费时为 0）。 */
 export function arkGroupPrice(config: ArkAssetConfig | undefined, kind: ArkGroupKind) {
     if (!config?.billingEnabled) return 0;
     if (kind === "real") return config.realGroupPriceMicrocredits;

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useUserFeedbackEnabled } from "@/lib/plugins/builtin/user-feedback";
 import { FeedbackModal } from "./feedback-modal";
 
-/** 顶栏固定反馈入口：与积分胶囊同一行，不再悬浮遮挡页面内容。 */
+/** 顶栏固定反馈入口：与平台 Token胶囊同一行，不再悬浮遮挡页面内容。 */
 export function TopbarFeedbackButton() {
     const { t } = useTranslation();
     const enabled = useUserFeedbackEnabled();

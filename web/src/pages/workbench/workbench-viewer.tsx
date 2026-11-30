@@ -196,7 +196,7 @@ export function WorkbenchViewer({
                                 ) : null}
                                 {billing ? (
                                     <div>
-                                        <dt>积分</dt>
+                                        <dt>平台 Token</dt>
                                         <dd>{taskBillingLabel(billing)}</dd>
                                     </div>
                                 ) : null}

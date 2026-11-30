@@ -1,7 +1,7 @@
 import type { ColumnsType } from "antd/es/table";
 import { Coins, Eye, Pencil, Power } from "lucide-react";
 
-import { formatCredits } from "@/constant/credits";
+import { formatAccountingCredits as formatCredits } from "@/constant/credits";
 import { IdentityProviderBadge } from "@/components/layout/identity-provider-badge";
 import { AdminRowActions, AdminStatusBadge } from "../components/admin-ui";
 import type { AdminUser } from "@/services/api/auth";

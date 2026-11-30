@@ -4,10 +4,18 @@ export const deDE = {
         aria: "Studio-Startseite",
     },
     nav: {
+        myCanvas: "Meine Leinwände",
         label: "Hauptnavigation",
         canvas: "Leinwand",
         account: "Mein Konto",
         signIn: "Anmelden / Registrieren",
+    },
+    features: {
+        label: "Leinwand-Werkzeuge",
+        script: { name: "Storyboard", description: "Teile das Drehbuch in Einstellungen auf und plane Bildausschnitt, Kamera und Dialog." },
+        image: { name: "Bilder", description: "Erstelle Figuren, Schauplätze und Storyboards aus Prompts und Vorlagen." },
+        video: { name: "Video", description: "Erstelle Videosequenzen aus Prompts, Startbildern oder Referenzmaterial." },
+        assets: { name: "Mediathek", description: "Verwalte Bilder, Videos und Audio für deine Leinwand." },
     },
     hero: {
         titleAria: "Lass Fantasie zur Szene werden",
@@ -23,7 +31,7 @@ export const deDE = {
         watch: "Film ansehen",
     },
     status: {
-        playbackFailed: "Der Hintergrundfilm kann gerade nicht abgespielt werden. Bitte über Film ansehen erneut versuchen.",
+        playbackFailed: "Der Hintergrundfilm ist vorübergehend nicht verfügbar.",
     },
     films: {
         dragon: "Drachenfeuer-Schloss",

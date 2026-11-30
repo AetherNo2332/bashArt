@@ -632,7 +632,7 @@ function CreationMediaFailure({ item, refreshing, onRefresh, onRecoverMedia, onR
                 tone="warning"
                 icon={AlertTriangle}
                 title="上游超时，费用待核对"
-                description="这次请求可能仍在上游执行并产生费用。使用平台积分时，冻结的积分会保留到核对完成后再结算或退回；重新生成会提交新任务并再次计费。"
+                description="这次请求可能仍在上游执行并产生费用。使用平台平台 Token时，冻结的平台 Token会保留到核对完成后再结算或退回；重新生成会提交新任务并再次计费。"
                 detail={reason ? `原因：${reason}` : undefined}
                 actions={
                     <CreationNoticeButton icon={RotateCcw} onClick={onRetry}>

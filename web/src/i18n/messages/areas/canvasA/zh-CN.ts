@@ -150,7 +150,7 @@ export const zhCN = {
     batchSettings: {
         title: "批量生成设置",
         summary: "共 {{count}} 个任务（每行 1 张） · 并发上限 {{concurrency}}",
-        costNote: "确认后将提交生成任务，可能消耗积分或产生外部模型费用。",
+        costNote: "确认后将提交生成任务，可能消耗平台 Token或产生外部模型费用。",
         cameraHint: "为本批次统一应用镜头、焦段和光圈设置",
         start: "开始生成 {{count}} 个任务",
     },
@@ -680,7 +680,7 @@ export const zhCN = {
         allLoaded: "已加载全部",
         pinLimit: "最多固定 {{limit}} 个",
         other: "其他",
-        defaultAuthor: "影策创作者",
+        defaultAuthor: "造境studio创作者",
         pinnedHere: "本对话已固定",
         pinLimitTitle: "每个对话最多固定 {{limit}} 个 Skills",
         pinHint: "固定后本对话优先使用；不固定 Agent 也会按任务自动查找",

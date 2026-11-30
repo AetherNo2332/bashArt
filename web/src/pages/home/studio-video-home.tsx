@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Play, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { LanguageMenu } from "@/components/layout/language-menu";
+import { useEffect, useId, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router";
+import { ArrowUpRight, Clapperboard, FolderOpen, Image, Video } from "lucide-react";
 import { useAuthEntry } from "@/hooks/use-auth-entry";
 import { useAuthDialogStore } from "@/stores/use-auth-dialog-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -11,29 +11,34 @@ import { useCoverFilmEnabled } from "./use-cover-film-enabled";
 import "./studio-video-home.css";
 
 const films = [
-    { nameKey: "home.films.dragon", src: "/studio-cover/premiere/dragon-orbit.mp4", poster: "/studio-cover/premiere/dragon-orbit.jpg" },
-    { nameKey: "home.films.whale", src: "/studio-cover/premiere/whale.mp4", poster: "/studio-cover/premiere/whale.jpg" },
+    { src: "/assets/cover-film/dragon-orbit-96590bed103a.mp4", poster: "/studio-cover/premiere/dragon-orbit.jpg" },
+    { src: "/assets/cover-film/whale-327bf544ab86.mp4", poster: "/studio-cover/premiere/whale.jpg" },
+] as const;
+
+const canvasFeatures = [
+    { key: "script", name: "分镜脚本", icon: Clapperboard, description: "把剧本拆成镜头，逐镜编排景别、运镜和台词。", path: "/canvas" },
+    { key: "image", name: "图片生成", icon: Image, description: "结合提示词与参考图，生成角色、场景和分镜画面。", path: "/toolbox/image", flag: "imageWorkbenchEnabled" },
+    { key: "video", name: "视频生成", icon: Video, description: "将提示词、首帧或参考素材转成视频镜头。", path: "/toolbox/video", flag: "videoWorkbenchEnabled" },
+    { key: "assets", name: "素材库", icon: FolderOpen, description: "管理图片、视频和音频，随时插入画布。", path: "/assets" },
 ] as const;
 
 export default function StudioVideoHome() {
     const { t } = useTranslation();
     const user = useUserStore((state) => state.user);
+    const featureAvailability = useUserStore((state) => state.features);
+    const featureDescriptionId = useId();
     const authOpen = useAuthDialogStore((state) => state.open);
     const { openAuth } = useAuthEntry();
     const navigate = useNavigate();
     const motionEnabled = useCoverFilmEnabled();
     const [index, setIndex] = useState(0);
     const [visibleIndex, setVisibleIndex] = useState(0);
-    const [modalIndex, setModalIndex] = useState(0);
-    const [viewing, setViewing] = useState(false);
     const [pageVisible, setPageVisible] = useState(!document.hidden);
     const [playbackError, setPlaybackError] = useState(false);
     const failedFilms = useRef(new Set<number>());
+    const warmedFilms = useRef(new Set<number>());
     const videos = useRef<Array<HTMLVideoElement | null>>([]);
-    const dialog = useRef<HTMLDialogElement>(null);
-    const fullVideo = useRef<HTMLVideoElement>(null);
-    const watchButton = useRef<HTMLButtonElement>(null);
-    const blocked = viewing || authOpen || !pageVisible;
+    const blocked = authOpen || !pageVisible;
 
     useEffect(() => {
         const update = () => setPageVisible(!document.hidden);
@@ -68,18 +73,6 @@ export default function StudioVideoHome() {
         };
     }, [index, blocked, motionEnabled]);
 
-    useEffect(() => {
-        const video = fullVideo.current;
-        if (!video) return;
-        if (!viewing || !pageVisible) {
-            video.pause();
-            return;
-        }
-        void video.play().catch(() => {
-            /* Native controls remain available if autoplay is denied. */
-        });
-    }, [viewing, modalIndex, pageVisible]);
-
     const begin = () => {
         if (user) void navigate("/canvas");
         else openAuth({ next: "/canvas", preferDialog: true });
@@ -98,6 +91,20 @@ export default function StudioVideoHome() {
             setIndex(next);
         }
     };
+    const filmPlaying = (playingIndex: number) => {
+        if (playingIndex !== index || blocked || !motionEnabled) return;
+        // Keep the previous frame visible until the new video actually plays.
+        setVisibleIndex(playingIndex);
+        setPlaybackError(false);
+        const next = (playingIndex + 1) % films.length;
+        const upcoming = videos.current[next];
+        // Start the next download only after first playback; never reload a warm clip.
+        if (upcoming && !warmedFilms.current.has(next) && !failedFilms.current.has(next)) {
+            warmedFilms.current.add(next);
+            upcoming.preload = "auto";
+            upcoming.load();
+        }
+    };
     const failFilm = (failedIndex: number) => {
         failedFilms.current.add(failedIndex);
         if (failedFilms.current.size === films.length) {
@@ -105,17 +112,6 @@ export default function StudioVideoHome() {
             return;
         }
         if (failedIndex === index) setIndex((index + 1) % films.length);
-    };
-    const watch = () => {
-        videos.current.forEach((video) => video?.pause());
-        setModalIndex(index);
-        setViewing(true);
-        dialog.current?.showModal();
-    };
-    const closeFilm = () => {
-        fullVideo.current?.pause();
-        setViewing(false);
-        watchButton.current?.focus();
     };
 
     return (
@@ -132,8 +128,9 @@ export default function StudioVideoHome() {
                     poster={film.poster}
                     muted
                     playsInline
-                    preload={motionEnabled ? (i === 0 ? "auto" : "metadata") : "none"}
+                    preload={motionEnabled ? (i === index || warmedFilms.current.has(i) ? "auto" : "none") : "none"}
                     aria-hidden="true"
+                    onPlaying={() => filmPlaying(i)}
                     onEnded={() => {
                         if (i === index) advance();
                     }}
@@ -145,17 +142,48 @@ export default function StudioVideoHome() {
                 <Link className="svh-brand" to="/" aria-label={t("home.brand.aria")}>
                     Studio
                 </Link>
-                <nav aria-label={t("home.nav.label")}>
-                    <Link to="/canvas">{t("home.nav.canvas")}</Link>
+                <nav className="svh-features" aria-label={t("home.features.label", "画布功能")}>
+                    {canvasFeatures.map((feature, i) => {
+                        const useCanvas = "flag" in feature && !featureAvailability[feature.flag];
+                        const path = useCanvas ? "/canvas" : feature.path;
+                        const descriptionId = featureDescriptionId + i;
+                        const label = (
+                            <>
+                                <feature.icon size={16} aria-hidden="true" />
+                                {t(`home.features.${feature.key}.name`, feature.name)}
+                            </>
+                        );
+                        return (
+                            <div className="svh-feature" key={feature.key}>
+                                {user ? (
+                                    <Link className="svh-feature-control" to={path} aria-describedby={descriptionId}>
+                                        {label}
+                                    </Link>
+                                ) : (
+                                    <button className="svh-feature-control" type="button" aria-describedby={descriptionId} onClick={() => openAuth({ next: path, preferDialog: true })}>
+                                        {label}
+                                    </button>
+                                )}
+                                <div className="svh-feature-panel" id={descriptionId} role="tooltip">
+                                    {t(`home.features.${feature.key}.description`, feature.description)}
+                                </div>
+                            </div>
+                        );
+                    })}
+                </nav>
+                <nav className="svh-navigation" aria-label={t("home.nav.label")}>
                     <LanguageMenu variant="auth" className="svh-language" />
                     {user ? (
-                        <Link className="svh-account" to="/settings">
-                            {t("home.nav.account")} <ArrowUpRight size={16} aria-hidden="true" />
+                        <Link className="svh-account" to="/canvas">
+                            {t("home.nav.myCanvas", "我的画布")} <ArrowUpRight size={16} aria-hidden="true" />
                         </Link>
                     ) : (
-                        <button className="svh-account" onClick={begin}>
-                            {t("home.nav.signIn")} <ArrowUpRight size={16} aria-hidden="true" />
-                        </button>
+                        <>
+                            <Link to="/canvas">{t("home.nav.canvas")}</Link>
+                            <button className="svh-account" onClick={begin}>
+                                {t("home.nav.signIn")} <ArrowUpRight size={16} aria-hidden="true" />
+                            </button>
+                        </>
                     )}
                 </nav>
             </header>
@@ -176,10 +204,6 @@ export default function StudioVideoHome() {
                     <button className="svh-primary" onClick={begin}>
                         {t("home.actions.start")} <ArrowUpRight size={19} aria-hidden="true" />
                     </button>
-                    <button className="svh-secondary" ref={watchButton} onClick={watch}>
-                        <Play size={15} aria-hidden="true" />
-                        {t("home.actions.watch")}
-                    </button>
                 </div>
                 {playbackError && (
                     <p className="svh-status" role="status">
@@ -188,33 +212,6 @@ export default function StudioVideoHome() {
                 )}
             </section>
             <SiteComplianceFooter className="svh-footer" />
-            <dialog
-                className="svh-player"
-                ref={dialog}
-                aria-label={t("home.player.label")}
-                onClose={closeFilm}
-                onClick={(event) => {
-                    if (event.target !== event.currentTarget) return;
-                    const box = event.currentTarget.getBoundingClientRect();
-                    if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) event.currentTarget.close();
-                }}
-            >
-                <header>
-                    <p>{t(films[modalIndex].nameKey)}</p>
-                    <div>
-                        <button aria-label={t("home.player.previous")} onClick={() => setModalIndex((modalIndex + films.length - 1) % films.length)}>
-                            <ArrowLeft size={20} />
-                        </button>
-                        <button aria-label={t("home.player.next")} onClick={() => setModalIndex((modalIndex + 1) % films.length)}>
-                            <ArrowRight size={20} />
-                        </button>
-                        <button aria-label={t("home.player.close")} onClick={() => dialog.current?.close()}>
-                            <X size={20} />
-                        </button>
-                    </div>
-                </header>
-                <video ref={fullVideo} src={viewing ? films[modalIndex].src : undefined} poster={films[modalIndex].poster} controls playsInline preload="none" onEnded={() => setModalIndex((modalIndex + 1) % films.length)} />
-            </dialog>
         </main>
     );
 }

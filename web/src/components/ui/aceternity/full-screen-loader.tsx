@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { BrandLogoFrame } from "@/components/brand/brand-logo";
+import studioMark from "@/assets/studio-agent/studio-mark.png";
 import { translate } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -12,14 +13,22 @@ type FullScreenLoaderProps = {
 
 export function FullScreenLoader({ label = translate("account.ui.loader.label"), detail = translate("account.ui.loader.detail"), className }: FullScreenLoaderProps) {
     return (
-        <div data-full-screen-loader role="status" aria-live="polite" aria-label={`${label}，${detail}`} className={cn("full-screen-loader", className)}>
+        <div data-full-screen-loader role="status" aria-live="polite" aria-busy="true" aria-label={`${label}，${detail}`} className={cn("full-screen-loader", className)}>
             <div className="full-screen-loader-panel">
-                <div className="full-screen-loader-head">
-                    <span className="full-screen-loader-mark">
-                        <BrandLogoFrame className="full-screen-loader-mark-image" logoClassName="size-full" alt="" fallback={<span className="full-screen-loader-mark-fallback" />} />
+                <div className="full-screen-loader-scene" aria-hidden="true">
+                    <span className="full-screen-loader-viewfinder">
+                        <i />
+                        <i />
+                        <i />
+                        <i />
                     </span>
-                    <span className="full-screen-loader-eyebrow">Loading</span>
+                    <span className="full-screen-loader-mark">
+                        <img src={studioMark} className="full-screen-loader-mark-image" alt="" width={104} height={104} draggable={false} fetchPriority="high" />
+                    </span>
                 </div>
+                <span className="full-screen-loader-wordmark" aria-hidden="true">
+                    Studio
+                </span>
                 <p className="full-screen-loader-copy">
                     <strong>{label}</strong>
                     <span>{detail}</span>

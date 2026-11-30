@@ -17,10 +17,14 @@ import {
 } from "@/lib/canvas/agent-appearance";
 import { agentAvatarBundleFileURL, live2DModelURL, uploadAgentAvatarBundle, uploadLive2D } from "@/services/api/appearance";
 import { AgentAvatarVideo } from "@/components/canvas/agent-avatar-video";
+import { StudioMascot } from "@/components/canvas/studio-mascot";
+import { usesBuiltInStudioAvatar } from "@/lib/canvas/agent-appearance";
+import { STUDIO_MASCOT_LABELS, type StudioMascotState } from "@/lib/canvas/studio-mascot-state";
 
 export function CanvasAppearanceEditor({ value, onChange, disabled, onUploading }: { value: CanvasAppearance; onChange: (value: CanvasAppearance) => void; disabled: boolean; onUploading: (value: boolean) => void }) {
     const { message } = App.useApp();
     const reducedMotion = useReducedMotion() ?? false;
+    const [mascotPreview, setMascotPreview] = useState<StudioMascotState>("idle");
     const input = useRef<HTMLInputElement>(null);
     const bundleInput = useRef<HTMLInputElement>(null);
     const [uploading, setUploading] = useState(false);
@@ -39,7 +43,7 @@ export function CanvasAppearanceEditor({ value, onChange, disabled, onUploading 
     const previewBundleURL = previewFile ? (bundleID ? agentAvatarBundleFileURL(bundleID, previewFile, true) : `/doll/${encodeURIComponent(previewFile)}`) : "";
     const change = (patch: Partial<CanvasAppearance>) => onChange({ ...value, ...patch });
     useEffect(() => {
-        if (value.avatarType !== "bundle") return;
+        if (value.avatarType !== "bundle" || !value.avatarBundleResourceId) return;
         const controller = new AbortController();
         setBundleLoading(true);
         setBundleError("");
@@ -134,7 +138,7 @@ export function CanvasAppearanceEditor({ value, onChange, disabled, onUploading 
                     value={value.avatarType}
                     disabled={disabled || uploading}
                     options={[
-                        { label: "默认动态球", value: "orb" },
+                        { label: "小造 · Studio 吉祥物", value: "orb" },
                         { label: "Live2D", value: "live2d", disabled: !url || readyURL !== url },
                         { label: "状态动画包", value: "bundle" },
                     ]}
@@ -273,7 +277,18 @@ export function CanvasAppearanceEditor({ value, onChange, disabled, onUploading 
                     px
                 </label>
                 <div className="grid justify-items-center gap-3 rounded-xl border border-border bg-background p-5" aria-label="Agent 形象预览">
-                    {url ? (
+                    {usesBuiltInStudioAvatar(value) ? (
+                        <Select
+                            aria-label="预览小造工作动作"
+                            value={mascotPreview}
+                            style={{ minWidth: 180 }}
+                            options={Object.entries(STUDIO_MASCOT_LABELS).map(([id, label]) => ({ value: id, label }))}
+                            onChange={(state: StudioMascotState) => setMascotPreview(state)}
+                        />
+                    ) : null}
+                    {usesBuiltInStudioAvatar(value) ? (
+                        <StudioMascot size={144} state={mascotPreview} paused={reducedMotion} />
+                    ) : url ? (
                         <Live2DAvatar
                             key={`${url}-${attempt}`}
                             url={url}

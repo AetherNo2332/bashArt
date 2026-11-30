@@ -232,7 +232,7 @@ export function applyAgentEvent(
     }
     if (event.type === "director_preview_requested") {
         // director preview 挂起等待浏览器录制；回执 tool_completed/tool_failed 稍后另起一条。
-        setMessages((current) => appendUniqueMessage(current, { id: event.eventId, role: "tool", title: "director", text: "等待导演台录制预演", detail: { ...payload, eventType: event.type } }));
+        setMessages((current) => appendUniqueMessage(current, { id: event.eventId, role: "tool", runId: event.runId, title: "director", text: "等待导演台录制预演", detail: { ...payload, eventType: event.type } }));
         return;
     }
     if (event.type === "tool_completed" && payload.toolName === "canvas_apply_ops" && payload.callId) {
@@ -257,7 +257,7 @@ export function applyAgentEvent(
     // 记忆写入成功时已有专门的记忆卡，不再重复渲染通用工具行；失败仍按工具行展示。
     if (event.type === "tool_completed" && payload.toolName === "memory_update") return;
     if (event.type === "generation_task_created") {
-        const message: CloudAgentChatMessage = { id: event.eventId, role: "tool", title: "generate_media", text: text || event.type, detail: { ...payload, eventType: event.type } };
+        const message: CloudAgentChatMessage = { id: event.eventId, role: "tool", runId: event.runId, title: "generate_media", text: text || event.type, detail: { ...payload, eventType: event.type } };
         setMessages((current) => upsertMediaToolTrace(current, message));
         return;
     }
@@ -269,6 +269,7 @@ export function applyAgentEvent(
             upsertContextCompactionNotice(current, {
                 id,
                 role: "tool",
+                runId: event.runId,
                 title: String(payload.toolName || "工具执行"),
                 text: text || "工具已接单，正在后台执行",
                 detail: { ...payload, eventType: event.type },
@@ -280,6 +281,7 @@ export function applyAgentEvent(
         const message: CloudAgentChatMessage = {
             id: event.eventId,
             role: "tool",
+            runId: event.runId,
             title: String(payload.toolName || payload.title || "工具执行"),
             text: text || event.type,
             detail: { ...payload, eventType: event.type },

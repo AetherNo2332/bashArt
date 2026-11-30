@@ -16,7 +16,7 @@ export function canvasTextDetectionSupportError(config: AiConfig, model: string)
     return model && !modelSupportsImageInspection(config, model) ? CANVAS_TEXT_DETECTION_UNSUPPORTED : "";
 }
 
-/** 平台按次计价时给出单次积分；Token 计费、个人渠道等无法在前端确定金额时返回空串。 */
+/** 平台按次计价时给出单次平台 Token；Token 计费、个人渠道等无法在前端确定金额时返回空串。 */
 export function canvasTextDetectionPriceLabel(config: AiConfig, model: string) {
     if (!model) return "";
     const channel = resolveModelChannel(config, model);

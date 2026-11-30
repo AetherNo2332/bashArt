@@ -120,7 +120,7 @@ export function JobDetailModal({ projectId, job, onClose, onLocate }: { projectI
                         <div>
                             <dt>花费</dt>
                             <dd>
-                                {current.costMicrocredits ? `${formatCredits(current.costMicrocredits)} 积分` : "0"}
+                                {current.costMicrocredits ? `${formatCredits(current.costMicrocredits)} 平台 Token` : "0"}
                                 <small>重试 {current.attempt} 次</small>
                             </dd>
                         </div>
@@ -164,7 +164,7 @@ function AttemptCard({ attempt, index, latest }: { attempt: DramaJobAttempt; ind
                     <dd title={task?.model}>{task?.modelLabel || "—"}</dd>
                 </div>
                 <div>
-                    <dt>积分</dt>
+                    <dt>平台 Token</dt>
                     <dd>{attempt.costMicrocredits ? formatCredits(attempt.costMicrocredits) : "0"}</dd>
                 </div>
                 {task

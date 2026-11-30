@@ -85,6 +85,7 @@ import { CreationRecentCanvases } from "./creation-recent-canvases";
 import { CreationAgentEntry } from "./creation-agent-entry";
 import { createCreationSubmitGate } from "./creation-submit-gate";
 import { creationVideoConfig } from "./creation-generation-config";
+import "./creation-studio.css";
 
 const AssetLibraryPickerModal = lazy(() => import("@/components/assets/asset-library-picker-modal").then((module) => ({ default: module.AssetLibraryPickerModal })));
 const InspirationHall = lazy(() => import("@/pages/inspirations"));
@@ -1446,7 +1447,7 @@ export default function CreatePage() {
 
     return (
         <>
-            <div className="creation-home relative flex h-full min-h-0 flex-col overflow-hidden">
+            <div className={cn("creation-home relative flex h-full min-h-0 flex-col overflow-hidden", isEmpty && "is-studio-desk")}>
                 {conversationStorageError ? (
                     <p role="status" className="mx-auto mb-3 max-w-3xl px-4 text-xs text-foreground/55">
                         本地历史读取失败，当前会话仍保留。 {conversationStorageError}{" "}
@@ -1494,7 +1495,7 @@ export default function CreatePage() {
                         </AnimatePresence>
                         <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-home-scroll creation-scrollbar">
                             <section ref={launchpadRef} className="creation-launchpad" aria-label={t("create.page.launchpadLabel")}>
-                                <header className="creation-start-heading">
+                                <header className="creation-start-heading studio-desk-heading">
                                     <div>
                                         <h1>{t("create.page.heading", { brand: brandName })}</h1>
                                         <p>{t("create.page.subheading")}</p>
@@ -1504,7 +1505,7 @@ export default function CreatePage() {
                                         <span>{t("create.history.title")}</span>
                                     </button>
                                 </header>
-                                <div className={cn("creation-composer-stage is-home-mode", agentMode && "is-agent-mode")}>
+                                <div className={cn("creation-composer-stage is-home-mode studio-desk-composer", agentMode && "is-agent-mode")}>
                                     <CreationModeCard
                                         mode={mode}
                                         agentActive={agentMode}

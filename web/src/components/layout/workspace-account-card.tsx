@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import { Button } from "antd";
 import { ArrowUpRight, Coins, Gift, LogOut, RefreshCw, Settings, ShieldCheck } from "lucide-react";
 import { Link } from "react-router";
@@ -41,7 +42,7 @@ export function WorkspaceAccountCard({ onWallet, onNavigate }: { onWallet: () =>
                             <Coins />
                             {t("shell.account.availableCredits")}
                         </span>
-                        <strong>{availableMicrocredits === null ? "—" : (availableMicrocredits / 1_000_000).toLocaleString(currentLocale(), { maximumFractionDigits: 2 })}</strong>
+                        <strong>{availableMicrocredits === null ? "—" : (availableMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN).toLocaleString(currentLocale(), { maximumFractionDigits: 2 })}</strong>
                     </div>
                     {availableMicrocredits === null ? (
                         <Button size="small" loading={refreshing} icon={<RefreshCw />} onClick={() => void refresh()}>

@@ -3,6 +3,14 @@ title: 代码功能地图
 description: 从产品功能快速定位主要代码入口
 ---
 
+## Studio 计费显示
+
+- `web/src/lib/platform-tokens.ts`：平台消费单位与账本微积分换算。
+- `web/src/constant/credits.tsx`：用户 Token 格式化与管理端原账务单位格式化分离。
+- `web/src/lib/model-pricing.ts`、`generation-task-billing.ts`：模型报价和冻结、退款展示。
+- `workspace-wallet-topup.tsx`、`workspace-wallet-modal.tsx`：真实商品读取与支付入口；人民币订单金额不变。
+- `platform-tokens.test.ts`、`wallet-token-display.test.tsx`：购买力、退款、报价与充值卡片回归。
+
 ## 文档交付
 
 - 文档交付：`docs/Dockerfile`、`docs/components/providers.tsx`、`docs/app/api/health/route.ts`；工作流 `docs-images.yml` / `docs-deploy.yml`。

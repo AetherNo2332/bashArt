@@ -1,6 +1,6 @@
 ---
 title: 转换与安装 Native 技能
-description: 用 Codex 等编程助手将已有技能适配为影策云端 Agent 可用的技能包
+description: 用 Codex 等编程助手将已有技能适配为造境文档云端 Agent 可用的技能包
 ---
 
 技能库工具栏的「技能转换指南」和「安装技能」弹窗中的「查看 Native 技能转换指南」共用一份界面内文档，包含可复制给 Codex、Claude Code 等编程助手的转换提示词。阅读指南和复制提示词不会上传文件或提交生成任务。
@@ -8,13 +8,13 @@ description: 用 Codex 等编程助手将已有技能适配为影策云端 Agent
 ## 转换流程
 
 1. 把原技能包解压到单独的工作目录，让编程助手读取入口、参考资料和脚本。保留原包，输出到新目录。
-2. 在影策指南中复制转换提示词，附上原包位置。要求助手分别处理标准包结构、引用路径、项目保存方式和外部工具依赖。
+2. 在造境文档指南中复制转换提示词，附上原包位置。要求助手分别处理标准包结构、引用路径、项目保存方式和外部工具依赖。
 3. 查看转换说明，确认保留的专业方法、被替换的本地操作、尚未接入的能力，以及需要实际运行验证的部分。
 4. 多个技能保留各自目录后整体压为一个 ZIP，从「安装技能 → ZIP 技能包」一次上传；预览识别到的技能名称和数量后统一安装。单技能 ZIP 与 Markdown 导入仍可使用。
 
 ## 标准结构与云端能力
 
-一个技能目录以 `SKILL.md` 为入口，YAML frontmatter 至少包含 `name` 和 `description`。`references/` 保存按需读取的方法资料，`assets/` 保存必要资源。影策可读取 `metadata.version` 作为版本标签。标准结构可参考 [OpenAI 官方技能文档](https://learn.chatgpt.com/docs/build-skills)。
+一个技能目录以 `SKILL.md` 为入口，YAML frontmatter 至少包含 `name` 和 `description`。`references/` 保存按需读取的方法资料，`assets/` 保存必要资源。造境文档可读取 `metadata.version` 作为版本标签。标准结构可参考 [OpenAI 官方技能文档](https://learn.chatgpt.com/docs/build-skills)。
 
 ```text
 my-skill.zip
@@ -45,7 +45,7 @@ metadata:
 ---
 ```
 
-包格式校验通过后，还需要核对执行步骤是否适合影策云端：
+包格式校验通过后，还需要核对执行步骤是否适合造境文档云端：
 
 | 原技能依赖 | 适配方式 |
 | --- | --- |

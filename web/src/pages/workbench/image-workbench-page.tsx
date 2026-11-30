@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import { App, Button } from "antd";
 import { Clapperboard, Image as ImageIcon, RotateCcw } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
@@ -385,7 +386,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         Promise.all(requests.map(async (item) => ({ outputs: item.outputs, quote: (await quoteModel(item.request!, controller.signal)).quote })))
             .then((quotes) => {
                 const byOutputs = new Map(quotes.map((item) => [item.outputs, item.quote]));
-                const total = plan.reduce((sum, outputs) => sum + (byOutputs.get(outputs)?.amountMicrocredits || 0), 0) / 1_000_000;
+                const total = plan.reduce((sum, outputs) => sum + (byOutputs.get(outputs)?.amountMicrocredits || 0), 0) / MICROCREDITS_PER_PLATFORM_TOKEN;
                 setEstimate({ credits: total, estimated: quotes.some((item) => item.quote.estimated === true), tone: "quote" });
             })
             .catch(() => {
@@ -1019,7 +1020,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                     created += 1;
                     updateLocalBatch(batchId, (batch) => ({ ...batch, states: batch.states.map((state, itemIndex) => (itemIndex === index ? "created" : state)), receipts: { ...batch.receipts, [index]: task } }));
                 } catch (error) {
-                    // 一个任务失败（并发上限、积分不足、参数被拒）时后面的大概率同样失败：停下来，交给用户决定是否继续提交。
+                    // 一个任务失败（并发上限、平台 Token不足、参数被拒）时后面的大概率同样失败：停下来，交给用户决定是否继续提交。
                     failure = errorMessage(error, "任务提交失败");
                     const remaining = new Set(indices.slice(position));
                     updateLocalBatch(batchId, (batch) => ({ ...batch, error: failure, states: batch.states.map((state, itemIndex) => (remaining.has(itemIndex) ? "failed" : state)) }));
@@ -1330,9 +1331,9 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const estimateLabel = !creditsEnabled
         ? ""
         : estimate.credits !== null
-          ? `${estimate.estimated || estimate.tone !== "quote" ? "预估" : "预计"} ${estimate.credits.toLocaleString("zh-CN", { maximumFractionDigits: 6 })} 积分`
+          ? `${estimate.estimated || estimate.tone !== "quote" ? "预估" : "预计"} ${estimate.credits.toLocaleString("zh-CN", { maximumFractionDigits: 6 })} 平台 Token`
           : estimate.tone === "loading"
-            ? "正在计算积分"
+            ? "正在计算平台 Token"
             : estimate.tone === "usage"
               ? "按实际用量结算"
               : "报价暂不可用";

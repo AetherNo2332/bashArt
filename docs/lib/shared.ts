@@ -1,4 +1,4 @@
-export const appName = '影策文档';
+export const appName = '造境文档文档';
 
 export const gitConfig = {
   user: 'AetherNo2332',

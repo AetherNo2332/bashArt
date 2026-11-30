@@ -33,6 +33,7 @@ import (
 )
 
 type Service struct {
+	providerBalanceLocks     [len(balanceProviders)]sync.Mutex
 	agentDefinitions         *agentDefinitionRegistry
 	repo                     *repository.Repository
 	dataDir                  string

@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import type { DramaCast, DramaCastKind, DramaStatus } from "@/services/api/drama";
 
 // 短剧文案与数字格式：制作台和精修画布共用，避免两边各写一份。
@@ -11,7 +12,7 @@ export function dramaCastDisplayName(cast: Pick<DramaCast, "name" | "lookName">)
 }
 
 export function formatDramaCredits(microcredits: number) {
-    const credits = microcredits / 1_000_000;
+    const credits = microcredits / MICROCREDITS_PER_PLATFORM_TOKEN;
     if (credits >= 10_000) return `${(credits / 10_000).toFixed(credits >= 100_000 ? 0 : 1)}万`;
     return credits.toLocaleString("zh-CN", { maximumFractionDigits: credits >= 100 ? 0 : 2 });
 }

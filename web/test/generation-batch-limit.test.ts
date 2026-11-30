@@ -49,11 +49,11 @@ describe("currentGenerationBatchLimit", () => {
 
 describe("batchQuoteTotal", () => {
     test("单单报价按实际提交单数累加，至少按 1 单", () => {
-        expect(batchQuoteTotal(500_000, 1)).toBe(0.5);
-        expect(batchQuoteTotal(500_000, 5)).toBe(2.5);
+        expect(batchQuoteTotal(500_000, 1)).toBe(500);
+        expect(batchQuoteTotal(500_000, 5)).toBe(2500);
         expect(batchQuoteTotal(0, 5)).toBe(0);
-        expect(batchQuoteTotal(1_000_000, 0)).toBe(1);
-        expect(batchQuoteTotal(1_000_000, Number.NaN)).toBe(1);
+        expect(batchQuoteTotal(1_000_000, 0)).toBe(1000);
+        expect(batchQuoteTotal(1_000_000, Number.NaN)).toBe(1000);
     });
 });
 

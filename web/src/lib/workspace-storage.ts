@@ -1,6 +1,6 @@
 import { openWorkspaceWallet } from "@/lib/workspace-wallet";
 
-/** 打开积分中心 · 充值，并定位到存储空间套餐。 */
+/** 打开平台 Token中心 · 充值，并定位到存储空间套餐。 */
 export function openStoragePurchase() {
     openWorkspaceWallet({ tab: "topup", category: "storage" });
 }

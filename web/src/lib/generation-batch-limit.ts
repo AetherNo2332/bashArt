@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 // 画布与创作页每张图都拆成独立任务提交，一次可选张数按账号同时任务数取上限。
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -18,9 +19,9 @@ export function useGenerationBatchLimit(): number {
 
 /**
  * 服务端按单任务报价，一次提交多单时按「单单价格 × 实际单数」显示。
- * @param perTaskMicrocredits 单单报价（微积分）
+ * @param perTaskMicrocredits 单单报价（微平台 Token）
  * @param taskCount 实际提交单数
  */
 export function batchQuoteTotal(perTaskMicrocredits: number, taskCount: number): number {
-    return (perTaskMicrocredits * Math.max(1, Math.floor(taskCount) || 1)) / 1_000_000;
+    return (perTaskMicrocredits * Math.max(1, Math.floor(taskCount) || 1)) / MICROCREDITS_PER_PLATFORM_TOKEN;
 }

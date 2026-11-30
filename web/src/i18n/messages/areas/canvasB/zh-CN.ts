@@ -302,7 +302,7 @@ export const zhCN = {
     },
     textDetection: {
         unsupported: "当前文字模型不支持图片输入，请在设置中选择支持看图的文字模型",
-        price: "约 {{credits}} 积分/次",
+        price: "约 {{credits}} 平台 Token/次",
     },
     portraitTexture: {
         title: "质感调整",

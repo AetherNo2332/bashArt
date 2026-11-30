@@ -41,6 +41,65 @@ tags:
   - name: drama
     description: 短剧自动制作与精修画布
 paths:
+  /admin/provider-balances:
+    get:
+      tags: [admin]
+      summary: 读取上游余额监控（仅管理员）
+      description: 返回已保存的余额快照及配置状态，不返回密钥或令牌。
+      responses:
+        "200":
+          description: 业务信封 data 为上游余额视图数组。
+        "401":
+          description: 未登录。
+        "403":
+          description: 需要管理员权限。
+  /admin/provider-balances/{id}:
+    patch:
+      tags: [admin]
+      summary: 更新上游余额监控配置（仅管理员）
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                channelId: { type: string }
+                mode: { type: string, enum: [auto, manual] }
+                threshold: { type: number, minimum: 0 }
+                thresholdUnit: { type: string }
+                accountToken: { type: string, writeOnly: true, maxLength: 4096 }
+                accountUserId: { type: string, maxLength: 20 }
+                clearAccountToken: { type: boolean }
+                manualAmount: { type: number, nullable: true }
+                manualUnit: { type: string }
+      responses:
+        "200":
+          description: 业务信封 data 为更新后的上游余额视图。
+        "400":
+          description: 参数或渠道关联无效。
+        "403":
+          description: 需要管理员权限。
+  /admin/provider-balances/{id}/refresh:
+    post:
+      tags: [admin]
+      summary: 刷新上游余额（仅管理员）
+      description: 查询固定的上游只读接口，使用 60 秒缓存，不调用生成模型。
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 业务信封 data 为余额视图，包含同步状态和失败说明。
+        "403":
+          description: 需要管理员权限。
   /admin/ecommerce/skills/install:
     post:
       tags: [admin]

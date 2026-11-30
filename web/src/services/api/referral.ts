@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import { http } from "./request";
 
 export type ReferralMode = "all" | "assigned";
@@ -76,7 +77,7 @@ export function formatReferralRate(basisPoints: number) {
 }
 
 export function formatReferralCredits(microcredits: number) {
-    return (microcredits / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+    return (microcredits / MICROCREDITS_PER_PLATFORM_TOKEN).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
 }
 
 export function formatReferralYuan(fen: number) {

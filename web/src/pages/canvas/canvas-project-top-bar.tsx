@@ -1,3 +1,4 @@
+import { MICROCREDITS_PER_PLATFORM_TOKEN } from "@/lib/platform-tokens";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Clapperboard, CloudDownload, CopyPlus, Focus, FolderKanban, Home, LayoutGrid, Workflow, LoaderCircle, Menu, PanelsLeftBottom, Pencil, Plus, Redo2, Save, Search, Share2, Trash2, Undo2, Upload } from "lucide-react";
@@ -127,10 +128,12 @@ export function CanvasTopBar({
                                     { key: "save", icon: <Save className="size-4" />, label: <MenuLabel text="保存" shortcut="⌘ S" />, onClick: () => void onSave() },
                                     { type: "divider" },
                                     { key: "import", icon: <Upload className="size-4" />, label: "导入素材", onClick: onImportImage },
-                                    ...(onOpenFilmCards ? [
-                                        { key: "film-packs", icon: <Clapperboard className="size-4" />, label: "开灵感卡包", onClick: () => onOpenFilmCards("packs") },
-                                        { key: "film-album", icon: <Clapperboard className="size-4" />, label: "我的灵感卡册", onClick: () => onOpenFilmCards("album") },
-                                    ] : []),
+                                    ...(onOpenFilmCards
+                                        ? [
+                                              { key: "film-packs", icon: <Clapperboard className="size-4" />, label: "开灵感卡包", onClick: () => onOpenFilmCards("packs") },
+                                              { key: "film-album", icon: <Clapperboard className="size-4" />, label: "我的灵感卡册", onClick: () => onOpenFilmCards("album") },
+                                          ]
+                                        : []),
                                     { key: "search", icon: <Search className="size-4" />, label: <MenuLabel text="搜索节点" shortcut="⌘ F" />, onClick: onOpenSearch },
                                     { type: "divider" },
                                     { key: "undo", disabled: !canUndo, icon: <Undo2 className="size-4" />, label: <MenuLabel text="撤销" shortcut="⌘ Z" />, onClick: onUndo },
@@ -231,16 +234,16 @@ export function CanvasTopBar({
                         </Dropdown>
                     </CanvasTopBarTooltip>
                     {user && creditsEnabled ? (
-                        <CanvasTopBarTooltip label="打开积分中心">
+                        <CanvasTopBarTooltip label="打开平台 Token中心">
                             <button
                                 type="button"
                                 className="canvas-topbar-action inline-flex h-9 min-w-[5.5rem] items-center justify-center gap-2 rounded-lg px-2 text-xs font-medium tabular-nums"
                                 style={{ color: theme.node.text }}
-                                aria-label="打开积分中心"
+                                aria-label="打开平台 Token中心"
                                 onClick={() => openWorkspaceWallet()}
                             >
                                 {refreshing && availableMicrocredits === null ? <LoaderCircle className="size-3.5 animate-spin opacity-60" style={{ color: theme.accent.primary }} /> : <WorkspaceCreditGiftMark className="is-compact" />}
-                                <span>{availableMicrocredits === null ? "--" : (availableMicrocredits / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 3 })}</span>
+                                <span>{availableMicrocredits === null ? "--" : (availableMicrocredits / MICROCREDITS_PER_PLATFORM_TOKEN).toLocaleString("zh-CN", { maximumFractionDigits: 3 })}</span>
                             </button>
                         </CanvasTopBarTooltip>
                     ) : null}
