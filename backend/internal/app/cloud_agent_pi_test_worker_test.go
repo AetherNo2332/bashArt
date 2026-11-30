@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +67,10 @@ func agentStartPiModelStep(t *testing.T, s *Service, runID string) (*model.Cloud
 		}
 	}
 	request.Canonical.Tools = cloudAgentToolsNamed(state.Canonical.Tools, names)
+	// Match the Worker bridge: Go supplies live execution facts at admission.
+	request.Canonical.Messages = slices.DeleteFunc(slices.Clone(request.Canonical.Messages), func(message map[string]any) bool {
+		return stringField(message, cloudAgentContextSourceKey) == agentContextSourceExecution
+	})
 	for _, raw := range snapshot.PiMessages {
 		var message map[string]any
 		if json.Unmarshal(raw, &message) == nil && stringField(message, "role") == "user" {

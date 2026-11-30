@@ -228,7 +228,11 @@ func agentUserInstructionsText(canonical canonicalAgentRequest) string {
 }
 
 // piRunContextMessages 输出 Go 已渲染的投影消息位置，供 Node 原样搬运。
-func piRunContextMessages(canonical canonicalAgentRequest) []PiRunContextMessage {
+func piRunContextMessages(state *cloudAgentRuntime) []PiRunContextMessage {
+	canonical := state.Canonical
+	if state.RunContext != nil {
+		canonical = assembleCloudAgentRunContext(canonical, cloudAgentRunContextContents(state))
+	}
 	messages := make([]PiRunContextMessage, 0, len(canonical.Messages))
 	for index, message := range canonical.Messages {
 		source := stringField(message, cloudAgentContextSourceKey)
@@ -278,44 +282,51 @@ func projectCloudAgentRunContext(state *cloudAgentRuntime, canonical canonicalAg
 	if state == nil || state.RunContext == nil {
 		return canonical, nil
 	}
-	expected := map[string]string{}
-	if content, ok := renderAgentUserInstructions(state.RunContext.UserInstructions); ok {
-		expected[agentContextSourceUserInstructions] = content
+	expected := cloudAgentRunContextContents(state)
+	for _, message := range canonical.Messages {
+		source := stringField(message, cloudAgentContextSourceKey)
+		if want, ok := expected[source]; ok && strings.TrimSpace(stringField(message, "content")) != strings.TrimSpace(want) {
+			return canonical, fmt.Errorf("Agent Run 上下文来源 %s 与冻结快照不一致", source)
+		}
 	}
-	if content := renderCloudAgentExecutionSnapshot(state); content != "" {
-		expected[agentContextSourceExecution] = content
+	return assembleCloudAgentRunContext(canonical, expected), nil
+}
+
+func cloudAgentRunContextContents(state *cloudAgentRuntime) map[string]string {
+	contents := map[string]string{agentContextSourceExecution: renderCloudAgentExecutionSnapshot(state)}
+	if content, ok := renderAgentUserInstructions(state.RunContext.UserInstructions); ok {
+		contents[agentContextSourceUserInstructions] = content
 	}
 	if catalog := strings.TrimSpace(state.RunContext.CanvasCatalog); catalog != "" {
-		expected["canvas_catalog"] = renderCloudAgentCanvasCatalog(catalog)
+		contents["canvas_catalog"] = renderCloudAgentCanvasCatalog(catalog)
 	}
 	if episode := strings.TrimSpace(state.RunContext.DramaEpisodeID); episode != "" {
-		expected["drama_episode"] = renderCloudAgentDramaEpisode(episode)
+		contents["drama_episode"] = renderCloudAgentDramaEpisode(episode)
 	}
 	memory := state.RunContext.Memory
 	if strings.TrimSpace(memory.Text) == "" {
 		memory = state.Memory
 	}
 	if text := strings.TrimSpace(memory.Text); text != "" {
-		expected["agent_memory_doc"] = text
+		contents["agent_memory_doc"] = text
 	}
-	filtered := make([]map[string]any, 0, len(canonical.Messages)+len(expected))
+	return contents
+}
+
+func assembleCloudAgentRunContext(canonical canonicalAgentRequest, contents map[string]string) canonicalAgentRequest {
+	filtered := make([]map[string]any, 0, len(canonical.Messages)+len(contents))
 	for _, message := range canonical.Messages {
-		source := stringField(message, cloudAgentContextSourceKey)
-		if !isAgentRunContextProtectedSource(source) {
+		if !isAgentRunContextProtectedSource(stringField(message, cloudAgentContextSourceKey)) {
 			filtered = append(filtered, message)
-			continue
-		}
-		if want, ok := expected[source]; ok && strings.TrimSpace(stringField(message, "content")) != strings.TrimSpace(want) {
-			return canonical, fmt.Errorf("Agent Run 上下文来源 %s 与冻结快照不一致", source)
 		}
 	}
-	instructions := expected[agentContextSourceUserInstructions]
+	instructions := contents[agentContextSourceUserInstructions]
 	if instructions != "" {
 		filtered = append([]map[string]any{{"role": "user", "content": instructions, cloudAgentContextSourceKey: agentContextSourceUserInstructions}}, filtered...)
 	}
 	facts := make([]map[string]any, 0, 4)
 	for _, source := range []string{"canvas_catalog", "drama_episode", "agent_memory_doc", agentContextSourceExecution} {
-		if content := expected[source]; content != "" {
+		if content := contents[source]; content != "" {
 			facts = append(facts, map[string]any{"role": "user", "content": content, cloudAgentContextSourceKey: source})
 		}
 	}
@@ -330,5 +341,5 @@ func projectCloudAgentRunContext(state *cloudAgentRuntime, canonical canonicalAg
 		}
 	}
 	canonical.Messages = filtered
-	return canonical, nil
+	return canonical
 }

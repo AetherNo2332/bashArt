@@ -104,6 +104,20 @@ test("native restart resumes its in-flight model task without reposting changed 
   assert.equal(request.headers["X-Agent-Session-Epoch"], "7");
 });
 
+test("preflight and admission leave live execution facts for Go to project", async () => {
+  const user = { role: "user", content: "user task" };
+  const instructions = { role: "user", content: "preferences", agentContextSource: "agent_user_instructions" };
+  const execution = { role: "user", content: "permission before toggle", agentContextSource: "execution_snapshot" };
+  const canonical = { ...run.canonical, messages: [instructions, execution, user] };
+  const preflight = await captureBody(bridge => bridge.modelPreflight(run, canonical));
+  const admission = await captureBody(bridge => bridge.modelStep(run, canonical), {
+    taskId: "new-task", status: "succeeded", result: { text: "done" },
+  });
+  for (const request of [preflight, admission]) {
+    assert.deepEqual((request.body as { canonical: typeof canonical }).canonical.messages, [instructions, user]);
+  }
+});
+
 test("a Go-finalized model failure is a terminal control signal", async () => {
   const original = globalThis.fetch;
   const routes: string[] = [];

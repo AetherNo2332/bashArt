@@ -169,8 +169,22 @@ func TestAgentPreferenceSnapshot(t *testing.T) {
 		if state.Context.Preferences != test.want {
 			t.Fatalf("persisted revision drifted for %s: %+v", test.runID, state.Context.Preferences)
 		}
-		if test.want.Language != "" && !strings.Contains(state.Canonical.SystemPrompt, test.want.Language) {
-			t.Fatal("frozen preference not in the actual model system prompt")
+		var input struct {
+			Requests struct {
+				Canonical canonicalAgentRequest `json:"canonical"`
+			} `json:"agentRequests"`
+		}
+		if err := json.Unmarshal([]byte(agentContextModelInput(t, s, test.runID)), &input); err != nil {
+			t.Fatal(err)
+		}
+		canonical := input.Requests.Canonical
+		instructions := agentUserInstructionsText(canonical)
+		if test.want.Language == "" {
+			if instructions != "" {
+				t.Fatal("run created before preferences were saved received user instructions")
+			}
+		} else if !strings.Contains(instructions, test.want.Language) || strings.Contains(canonical.SystemPrompt, test.want.Language) {
+			t.Fatal("frozen preference must appear only in the model's user instructions")
 		}
 	}
 	// An old run can be read and replayed, but its potentially contaminated

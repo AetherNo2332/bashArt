@@ -32,6 +32,12 @@ export interface PiCanonical {
   promptCacheKey?: string;
 }
 
+function modelRequestCanonical(canonical: PiCanonical): PiCanonical {
+  // Permission and budget can change after the Worker reads its snapshot.
+  // Go supplies the current execution facts at both request boundaries.
+  return { ...canonical, messages: canonical.messages.filter(message => message.agentContextSource !== "execution_snapshot") };
+}
+
 /** SDK 实际物化的系统提示分段（含 preamble/skills/cwd），Go 只做结构与计量校验。 */
 export interface PiSystemPromptSection {
   id: string;
@@ -356,7 +362,7 @@ export class CanvasBridge {
 
   async modelPreflight(run: PiSnapshot, canonical: PiCanonical, signal?: AbortSignal, harnessHash?: string,
     harness?: PromptParts, sections?: PiSystemPromptSection[]): Promise<PiModelStepView> {
-    const body: Record<string, unknown> = { canonical, harnessHash, harness };
+    const body: Record<string, unknown> = { canonical: modelRequestCanonical(canonical), harnessHash, harness };
     if (sections?.length) body.sections = sections;
     return this.request("POST", `/runs/${encodeURIComponent(run.runId)}/model-preflight`, body, run, signal);
   }
@@ -367,7 +373,7 @@ export class CanvasBridge {
     const path = `/runs/${encodeURIComponent(run.runId)}/model-steps`;
     // harnessHash 让服务端在首个模型步固化提示合同、之后拒绝漂移（见 harnessHash 的注释）。
     // 服务端路由用 DisallowUnknownFields 解码，所以这两个字段必须在 Go 侧已声明。
-    const body: Record<string, unknown> = { canonical };
+    const body: Record<string, unknown> = { canonical: modelRequestCanonical(canonical) };
     if (harnessHash) body.harnessHash = harnessHash;
     if (sections?.length) body.sections = sections;
     // 正文只在首个模型步被固化（Go 存快照）；之后每一步重发同一份用于校验，
