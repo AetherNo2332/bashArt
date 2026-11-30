@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Alert, App, Button, Dropdown, Input, InputNumber, Popover, Select, Tag } from "antd";
+import { Alert, App, Button, Dropdown, InputNumber, Popover, Select, Tag } from "antd";
 import { Archive, ChevronDown, ChevronRight, CircleStop, History, LoaderCircle, MessageSquarePlus, Paperclip, RotateCcw, Send, Settings2, Sparkles, X } from "lucide-react";
 import { AIMessageMarkdown } from "@/components/ai/ai-message-markdown";
 import { ModelPicker } from "@/components/model-picker";
@@ -218,74 +218,6 @@ function PlanBar({ messages }: { messages: AgentConversationMessage[] }) {
                     </li>
                 ))}
             </ol>
-        </div>
-    );
-}
-
-function QueuePanel({
-    queue,
-    busy,
-    onEdit,
-    onPromote,
-    onRemove,
-    onResume,
-    onPause,
-}: {
-    queue: ReturnType<typeof useAgentConversation>["state"]["queue"];
-    busy: boolean;
-    onEdit: (item: NonNullable<typeof queue>["items"][number], prompt: string) => Promise<boolean>;
-    onPromote: (item: NonNullable<typeof queue>["items"][number]) => Promise<boolean>;
-    onRemove: (item: NonNullable<typeof queue>["items"][number]) => Promise<boolean>;
-    onResume: () => Promise<boolean>;
-    onPause: () => Promise<boolean>;
-}) {
-    const [editing, setEditing] = useState<{ id: string; value: string } | null>(null);
-    if (!queue?.items.length && !queue?.paused) return null;
-    return (
-        <div className="rounded-xl border border-black/10 bg-white/75 px-3 py-2 text-xs">
-            <div className="flex items-center justify-between gap-2">
-                <strong>待发消息 {queue.items.length}</strong>
-                <div className="flex items-center gap-2 text-neutral-500">
-                    {queue.awaitingQuestionId ? <span>等待回答</span> : null}
-                    {queue.paused ? (
-                        <Button size="small" type="text" disabled={busy} onClick={() => void onResume()}>
-                            继续
-                        </Button>
-                    ) : (
-                        <Button size="small" type="text" disabled={busy} onClick={() => void onPause()}>
-                            暂停
-                        </Button>
-                    )}
-                </div>
-            </div>
-            {queue.pauseReason ? <p className="mt-1 text-neutral-500">{queue.pauseReason}</p> : null}
-            <div className="mt-2 space-y-1.5">
-                {queue.items.map((item) => (
-                    <div key={item.id} className="rounded-lg bg-black/[0.035] px-2 py-1.5">
-                        {editing?.id === item.id ? (
-                            <div className="flex gap-1">
-                                <Input size="small" value={editing.value} onChange={(event) => setEditing({ ...editing, value: event.target.value })} />
-                                <Button size="small" type="text" disabled={busy || !editing.value.trim()} onClick={() => void onEdit(item, editing.value).then((ok) => ok && setEditing(null))}>
-                                    保存
-                                </Button>
-                            </div>
-                        ) : (
-                            <p className="line-clamp-2 whitespace-pre-wrap break-words">{item.prompt}</p>
-                        )}
-                        <div className="mt-1 flex gap-1">
-                            <Button size="small" type="text" disabled={busy} onClick={() => setEditing({ id: item.id, value: item.prompt })}>
-                                编辑
-                            </Button>
-                            <Button size="small" type="text" disabled={busy} onClick={() => void onPromote(item)}>
-                                插话
-                            </Button>
-                            <Button size="small" type="text" danger disabled={busy} onClick={() => void onRemove(item)}>
-                                移除
-                            </Button>
-                        </div>
-                    </div>
-                ))}
-            </div>
         </div>
     );
 }
@@ -936,7 +868,7 @@ export function AgentPanel({
                 <AgentMessageQueueList
                     key={state.activeConversationId}
                     queue={state.queue}
-                    error={state.error}
+                    error={state.queueError}
                     busy={sending || state.busy}
                     onEdit={(item, prompt) => controller?.editQueued(item, prompt) || Promise.resolve(false)}
                     onPromote={(item) => controller?.interjectQueued(item) || Promise.resolve(false)}
