@@ -28,6 +28,17 @@ export function normalizeVideoResolutionValue(value: string | number | undefined
     return normalizeVideoResolution(value) || "720";
 }
 
+/**
+ * 像素档在平台内部统一保存成「数字」形态（720p → 720、1080P → 1080），但渠道声明的枚举是
+ * 不透明标签，必须原样保留：`768p竖`、`16:9 · 2.0MP`。只剥「整串就是 数字+p」的情况，
+ * 否则 `2.0MP` 的尾字母会被当成像素档后缀吃掉，标签再也匹配不上渠道声明。
+ */
+export function videoResolutionStorageValue(value: string | number | undefined) {
+    const raw = String(value ?? "");
+    const pixelTier = raw.match(/^(\d+)p$/i);
+    return pixelTier ? pixelTier[1] : raw;
+}
+
 export function isVideoResolutionMatch(selected: string | undefined, target: string | undefined) {
     const s = String(selected || "").trim().toLowerCase().replace(/p$/i, "");
     const t = String(target || "").trim().toLowerCase().replace(/p$/i, "");

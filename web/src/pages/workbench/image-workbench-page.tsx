@@ -17,6 +17,7 @@ import { imageQualityLabel } from "@/lib/image-quality";
 import { imageResolutionUsesQuality } from "@/lib/image-size-presets";
 import { modelCapabilityConfigFor, normalizeImageValue, normalizeVideoValue } from "@/lib/model-capabilities";
 import { modelQuoteRequest, requestCreditCost } from "@/lib/model-pricing";
+import { videoResolutionStorageValue } from "@/lib/video-generation-options";
 import { creationVideoConfig } from "@/pages/create/creation-generation-config";
 import { resolveBrowserMediaDownloadHref, startBrowserDownload } from "@/services/browser-download";
 import { prepareBackendGenerationTask } from "@/services/api/generation-task";
@@ -302,7 +303,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             });
             setSeconds(normalized.seconds);
             setRatio(normalized.ratio);
-            setVideoQuality(normalized.resolution.replace(/p$/i, ""));
+            setVideoQuality(videoResolutionStorageValue(normalized.resolution));
         }
         setSettingsReady(true);
     }, [imageProfile, kind, preferencesHydrated, settingsReady, videoProfile]);
@@ -332,7 +333,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         });
         setSeconds(normalized.seconds);
         setRatio(normalized.ratio);
-        setVideoQuality(normalized.resolution.replace(/p$/i, ""));
+        setVideoQuality(videoResolutionStorageValue(normalized.resolution));
     }, [kind, selectedModel, settingsReady, videoProfile]);
 
     // ---------- 报价：按拆分后的每个任务分别报价再求和 ----------
@@ -888,7 +889,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         setQuality(imageProfile?.quality.default || "auto");
         setImageResolution(imageProfile?.resolution.default || "auto");
         setSeconds(String(videoProfile?.duration.default || 6));
-        setVideoQuality((videoProfile?.defaultResolution || "720p").replace(/p$/i, ""));
+        setVideoQuality(videoResolutionStorageValue(videoProfile?.defaultResolution || "720p"));
         const params = new URLSearchParams(searchParams);
         params.delete("tool");
         params.delete("preset");
@@ -935,7 +936,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             ...composerConfig,
             model: selectedModel,
             ...(imageRequest ? { imageModel: selectedModel, size: imageRequest.size, quality: imageRequest.quality, imageResolution: imageRequest.imageResolution } : {}),
-            ...(videoRequest ? { videoModel: selectedModel, size: videoRequest.ratio, videoSeconds: videoRequest.seconds, vquality: videoRequest.resolution.replace(/p$/i, "") } : {}),
+            ...(videoRequest ? { videoModel: selectedModel, size: videoRequest.ratio, videoSeconds: videoRequest.seconds, vquality: videoResolutionStorageValue(videoRequest.resolution) } : {}),
         };
         const readyReferences = references.filter((reference) => reference.resourceId);
         return {
@@ -1149,7 +1150,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         } else {
             const restoredSeconds = parameters.seconds != null ? String(parameters.seconds) : seconds;
             const restoredRatio = typeof parameters.ratio === "string" ? parameters.ratio : ratio;
-            const restoredQuality = typeof parameters.resolution === "string" ? parameters.resolution.replace(/p$/i, "") : videoQuality;
+            const restoredQuality = typeof parameters.resolution === "string" ? videoResolutionStorageValue(parameters.resolution) : videoQuality;
             setSeconds(restoredSeconds);
             setRatio(restoredRatio);
             setVideoQuality(restoredQuality);
@@ -1402,7 +1403,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                     <ChoiceChips
                         label="清晰度"
                         value={videoQuality}
-                        options={videoProfile.resolutions.map((value) => ({ value: value.replace(/p$/i, ""), label: value }))}
+                        options={videoProfile.resolutions.map((value) => ({ value: videoResolutionStorageValue(value), label: value }))}
                         onChange={(value) => {
                             setVideoQuality(value);
                             rememberVideoSettings({ videoQuality: value });

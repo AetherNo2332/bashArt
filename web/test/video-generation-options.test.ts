@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
-import { formatVideoResolutionLabel, normalizeVideoResolution, videoDimensionsForRatioAndResolution, videoResolutionComparisonKey, VIDEO_RESOLUTION_CAPABILITY_OPTIONS, VIDEO_RESOLUTION_OPTIONS } from "../src/lib/video-generation-options";
+import { formatVideoResolutionLabel, normalizeVideoResolution, videoDimensionsForRatioAndResolution, videoResolutionComparisonKey, videoResolutionStorageValue, VIDEO_RESOLUTION_CAPABILITY_OPTIONS, VIDEO_RESOLUTION_OPTIONS } from "../src/lib/video-generation-options";
 
 describe("video generation resolution options", () => {
     test("统一档位包含 1440P 与 4K，并识别常见别名", () => {
@@ -18,6 +18,10 @@ describe("video generation resolution options", () => {
         expect(normalizeVideoResolution("HD_Portrait")).toBe("HD_Portrait");
         expect(videoResolutionComparisonKey("768P竖")).toBe("768p竖");
         expect(formatVideoResolutionLabel("768p竖")).toBe("768P竖");
+        expect(videoResolutionStorageValue("720p")).toBe("720");
+        expect(videoResolutionStorageValue("1080P")).toBe("1080");
+        expect(videoResolutionStorageValue("16:9 · 2.0MP")).toBe("16:9 · 2.0MP");
+        expect(videoResolutionStorageValue("768p竖")).toBe("768p竖");
     });
 
     test("根据当前比例和分辨率推导视频尺寸", () => {

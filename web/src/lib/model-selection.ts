@@ -1,5 +1,5 @@
 import { defaultImageCapabilityConfig, modelCapabilityConfigFor, normalizeImageValue, normalizeVideoValue, STANDARD_IMAGE_SIZE_VALUES, videoDurationAllowed, type ImageCapabilityConfig } from "@/lib/model-capabilities";
-import { videoResolutionComparisonKey } from "@/lib/video-generation-options";
+import { videoResolutionComparisonKey, videoResolutionStorageValue } from "@/lib/video-generation-options";
 import { imageParameterRequest, imageParameterDefaults, imageParameterAccepts } from "./image-parameters";
 import { imageSizePresets } from "@/lib/image-size-presets";
 import { currentGenerationBatchLimit } from "./generation-batch-limit";
@@ -401,7 +401,7 @@ export function resolveModelGenerationDefaults(
         return {
             videoSeconds: normalized.seconds,
             size: normalized.ratio,
-            vquality: normalized.resolution.replace(/p$/i, ""),
+            vquality: videoResolutionStorageValue(normalized.resolution),
             videoGenerateAudio: source("videoGenerateAudio") ?? String(profile.video.generateAudio.default),
             videoWatermark: source("videoWatermark") ?? String(profile.video.watermark.default),
         };
