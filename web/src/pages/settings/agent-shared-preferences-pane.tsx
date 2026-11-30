@@ -71,7 +71,7 @@ export function AgentSharedPreferencesPane() {
         <section className="settings-section">
             <h3>Agent 共享输出偏好</h3>
             <p>画布和短剧的新运行共用这里设置的偏好。原有运行保留开始时的偏好。</p>
-            <p>新运行只读取这里设置的输出偏好。旧版自由文本提示词和账户记忆仍可查看。</p>
+            <p>新运行只读取这里设置的输出偏好。旧版自由文本提示词已退役，历史数据仅保留用于核对，不再提供设置入口。</p>
             <p>业务记忆默认关闭，启用后仅同一业务对象的会话共享记忆。</p>
             <PreferenceForm key={`${userID}:${query.data.revision}`} preferences={query.data} onSave={save} onReload={() => void query.refetch()} />
         </section>
