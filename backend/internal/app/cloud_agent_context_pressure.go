@@ -265,11 +265,6 @@ func cloudAgentContextBreakdownPayload(state *cloudAgentRuntime, actual ...canon
 		if remainder := len(system) - accountedBytes; remainder > 0 {
 			systemSegments = append(systemSegments, cloudAgentContextSegment{Key: "other", Label: "其它（标题与拼接）", Bytes: remainder, Tokens: max(0, estimateCloudAgentTokens(system)-accountedTokens)})
 		}
-		systemTokens = 0
-		for index := range systemSegments {
-			systemSegments[index].ScaledTokens = scaled(systemSegments[index].Tokens)
-			systemTokens += systemSegments[index].Tokens
-		}
 	} else if segments := state.Policy.SystemSegments; len(segments) > 0 {
 		// 分段必须把 system 桶填满：编译之外拼接的块（Harness 工作区文件）由
 		// cloudAgentRecordHarnessSegments 登记，剩余零头（标题、分隔与拼接文本）
@@ -286,17 +281,20 @@ func cloudAgentContextBreakdownPayload(state *cloudAgentRuntime, actual ...canon
 				Tokens: max(0, estimateCloudAgentTokens(system)-accountedTokens),
 			})
 		}
-		// 逐段向上取整不满足可加性（Σ⌈ascii/4⌉ ≥ ⌈Σascii/4⌉），所以 system 桶的 token
-		// 口径直接取分段合计（上游 #601）：桶与分段是同一份分解，消费方会拿分段算占比，
-		// 两边差几 token 就会显示成"分段占了 101%"。
+	}
+	scaledSystemTokens := scaled(systemTokens)
+	if len(systemSegments) > 0 {
+		// 逐段取整后，系统桶的估算值和校准值都用对应的分段合计。
 		systemTokens = 0
+		scaledSystemTokens = 0
 		for index := range systemSegments {
 			systemSegments[index].ScaledTokens = scaled(systemSegments[index].Tokens)
 			systemTokens += systemSegments[index].Tokens
+			scaledSystemTokens += systemSegments[index].ScaledTokens
 		}
 	}
 	buckets := []map[string]any{
-		{"key": "system", "label": "系统提示（含画布摘要）", "bytes": len(system), "tokens": systemTokens, "scaledTokens": scaled(systemTokens)},
+		{"key": "system", "label": "系统提示（含画布摘要）", "bytes": len(system), "tokens": systemTokens, "scaledTokens": scaledSystemTokens},
 		{"key": "tools", "label": "工具 schema", "bytes": len(tools), "tokens": toolTokens, "scaledTokens": scaled(toolTokens)},
 		{"key": "messages", "label": "会话消息（含工具结果）", "bytes": len(messages), "tokens": messageTokens, "scaledTokens": scaled(messageTokens)},
 	}
@@ -310,13 +308,6 @@ func cloudAgentContextBreakdownPayload(state *cloudAgentRuntime, actual ...canon
 		"scaledTotalTokens": scaled(estimateCloudAgentTokens(whole)),
 	}
 	if len(systemSegments) > 0 {
-		// 父子同一口径：父桶的校准值取子段校准值之和，避免出现"父 9 / 子 144"。
-		scaledSystem := 0
-		for index := range systemSegments {
-			systemSegments[index].ScaledTokens = scaled(systemSegments[index].Tokens)
-			scaledSystem += systemSegments[index].ScaledTokens
-		}
-		buckets[0]["scaledTokens"] = scaledSystem
 		breakdown["systemSegments"] = systemSegments
 	}
 	messageSegments := cloudAgentContextMessageSegments(canonical.Messages)
