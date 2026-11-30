@@ -340,7 +340,44 @@ func (d *Discovery) getExtendedModels() []provider.Model {
 		},
 	}
 
-	return models
+	return append(models, wan3ExtendedModels()...)
+}
+
+func wan3ExtendedModels() []provider.Model {
+	return []provider.Model{
+		{
+			ID:                     "wan3.0-video-prime",
+			DisplayName:            "万相 3.0 视频 Prime",
+			Provider:               "bailian",
+			Capability:             []string{"video"},
+			SupportedEndpointTypes: []string{"video"},
+			APIPath:                "/api/v1/services/aigc/video-generation/video-synthesis",
+			Metadata: map[string]any{
+				"source":           "extended",
+				"model_type":       "video_generation",
+				"resolution":       "480P-1080P",
+				"duration":         "2-30s",
+				"generation_modes": []string{"text_to_video", "image_to_video", "reference_to_video"},
+				"audio":            "auto",
+			},
+		},
+		{
+			ID:                     "wan3.0-video",
+			DisplayName:            "万相 3.0 视频",
+			Provider:               "bailian",
+			Capability:             []string{"video"},
+			SupportedEndpointTypes: []string{"video"},
+			APIPath:                "/api/v1/services/aigc/video-generation/video-synthesis",
+			Metadata: map[string]any{
+				"source":           "extended",
+				"model_type":       "video_generation",
+				"resolution":       "480P-1080P",
+				"duration":         "2-30s",
+				"generation_modes": []string{"text_to_video", "image_to_video", "reference_to_video"},
+				"audio":            "auto",
+			},
+		},
+	}
 }
 
 // deduplicate 去重模型列表
