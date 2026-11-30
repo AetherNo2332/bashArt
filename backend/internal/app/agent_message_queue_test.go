@@ -660,3 +660,199 @@ func TestAgentMessageQueueEditingPromotionStopAndSettings(t *testing.T) {
 		t.Fatal("ownership leaked as conflict")
 	}
 }
+
+// 停止/失败后若队列已空，新消息成功准入应清掉旧的暂停状态。
+func TestAgentMessageQueueAdmissionClearsIdlePause(t *testing.T) {
+	s, db, root := reliableAgentRoot(t)
+	finishConversationTestRun(t, db, root.ID)
+	if err := s.repo.WithAgentConversation("user", root.ID, func(tx *repository.Repository, q *model.AgentConversationQueue, _ *model.CloudAgentExecution) error {
+		q.Paused = true
+		q.PauseReason = "用户停止"
+		return tx.SaveAgentConversationQueue(q)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.AgentMessageQueue("user", root.ID)
+	if err != nil || !view.Paused || len(view.Items) != 0 {
+		t.Fatalf("idle stop not paused: %+v %v", view, err)
+	}
+	if _, err := s.SendAgentConversationMessage("user", root.ID, queueTestInput(root.ID, "after-stop-interject", "interject")); err != nil {
+		t.Fatal(err)
+	}
+	view, err = s.AgentMessageQueue("user", root.ID)
+	if err != nil || view.Paused {
+		t.Fatalf("admission kept a stale pause: %+v %v", view, err)
+	}
+}
+
+// 只要还有未派发的普通排队项，插队准入不得连带解除暂停。
+func TestAgentMessageQueueAdmissionKeepsPauseWhileOrdinaryMessagesRemain(t *testing.T) {
+	s, db, root := reliableAgentRoot(t)
+	items := map[string]string{}
+	for _, key := range []string{"ordinary-stays", "promoted-dispatch"} {
+		receipt, err := s.SendAgentConversationMessage("user", root.ID, queueTestInput(root.ID, key, "queue"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		items[key] = receipt.MessageID
+	}
+	finishConversationTestRun(t, db, root.ID)
+	if err := s.repo.WithAgentConversation("user", root.ID, func(tx *repository.Repository, q *model.AgentConversationQueue, _ *model.CloudAgentExecution) error {
+		q.Paused = true
+		q.PauseReason = "用户停止"
+		return tx.SaveAgentConversationQueue(q)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.AgentMessageQueue("user", root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var promoted model.AgentQueuedMessage
+	for _, item := range view.Items {
+		if item.ID == items["promoted-dispatch"] {
+			promoted = item
+		}
+	}
+	if promoted.ID == "" {
+		t.Fatalf("missing promoted candidate: %+v", view.Items)
+	}
+	if _, err := s.UpdateAgentQueuedMessage("user", root.ID, promoted.ID, AgentQueuedMessageUpdate{Revision: promoted.Revision, Action: "interject"}); err != nil {
+		t.Fatal(err)
+	}
+	view, err = s.AgentMessageQueue("user", root.ID)
+	if err != nil || !view.Paused || len(view.Items) != 1 || view.Items[0].ID != items["ordinary-stays"] {
+		t.Fatalf("promotion released the ordinary queue: %+v %v", view, err)
+	}
+}
+
+// 移除最后一条排队消息后不应留下「0 条 · 已暂停」。
+func TestAgentMessageQueueCancelLastMessageClearsIdlePause(t *testing.T) {
+	s, _, root := reliableAgentRoot(t)
+	receipt, err := s.SendAgentConversationMessage("user", root.ID, queueTestInput(root.ID, "cancel-last", "queue"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.AgentMessageQueue("user", root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.UpdateAgentMessageQueue("user", root.ID, AgentMessageQueueUpdate{Revision: view.Revision, Action: "pause"}); err != nil {
+		t.Fatal(err)
+	}
+	view, err = s.AgentMessageQueue("user", root.ID)
+	if err != nil || !view.Paused || len(view.Items) != 1 || view.Items[0].ID != receipt.MessageID {
+		t.Fatalf("pause setup: %+v %v", view, err)
+	}
+	if _, err = s.CancelAgentQueuedMessage("user", root.ID, receipt.MessageID, view.Items[0].Revision); err != nil {
+		t.Fatal(err)
+	}
+	view, err = s.AgentMessageQueue("user", root.ID)
+	if err != nil || view.Paused || len(view.Items) != 0 {
+		t.Fatalf("empty queue stayed paused: %+v %v", view, err)
+	}
+}
+
+// 失败/取消的轮次不能留下永远等不到回答的提问。
+func TestAgentMessageQueueFailedRunClearsStaleQuestion(t *testing.T) {
+	s, _, root := reliableAgentRoot(t)
+	run, state := agentInterjectionState(t, s, root.ID)
+	state.event(root.ID, "user_question", map[string]any{"question": "继续吗", "options": []any{map[string]any{"label": "继续"}}})
+	if err := s.repo.MutateCloudAgent("user", root.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		current.Status = "completed"
+		return cloudAgentSave(current, &state)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.AgentMessageQueue("user", root.ID)
+	if err != nil || view.AwaitingQuestionID == "" {
+		t.Fatalf("completed question not tracked: %+v %v", view, err)
+	}
+	current, err := s.repo.CloudAgent("user", root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.repo.MutateCloudAgent("user", root.ID, current.Revision, func(run *model.CloudAgentExecution, _ *repository.Repository) error {
+		run.Status = "failed"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	view, err = s.AgentMessageQueue("user", root.ID)
+	if err != nil || view.AwaitingQuestionID != "" || view.QuestionRunID != "" {
+		t.Fatalf("stale question survived failure: %+v %v", view, err)
+	}
+}
+
+// 懒追平路径在发现最新轮次已失败时也要清掉孤儿提问。
+func TestAgentMessageQueueLazyRecoveryClearsStaleQuestion(t *testing.T) {
+	s, db, root := reliableAgentRoot(t)
+	if err := s.repo.WithAgentConversation("user", root.ID, func(tx *repository.Repository, q *model.AgentConversationQueue, _ *model.CloudAgentExecution) error {
+		q.AwaitingQuestionID = root.ID + ":5"
+		q.QuestionRunID = root.ID
+		return tx.SaveAgentConversationQueue(q)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.CloudAgentExecution{}).Where("id = ?", root.ID).Update("status", "failed").Error; err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.AgentMessageQueue("user", root.ID)
+	if err != nil || view.AwaitingQuestionID != "" || !view.Paused {
+		t.Fatalf("lazy recovery kept a stale question: %+v %v", view, err)
+	}
+}
+
+// resume 兜底清理：最新轮次不是 completed 时，旧提问不能再拦住队列。
+func TestAgentMessageQueueResumeClearsStaleQuestion(t *testing.T) {
+	s, db, root := reliableAgentRoot(t)
+	if err := db.Model(&model.CloudAgentExecution{}).Where("id = ?", root.ID).Update("status", "running").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repo.WithAgentConversation("user", root.ID, func(tx *repository.Repository, q *model.AgentConversationQueue, _ *model.CloudAgentExecution) error {
+		q.Paused = true
+		q.PauseReason = "用户暂停"
+		q.AwaitingQuestionID = root.ID + ":6"
+		q.QuestionRunID = root.ID
+		return tx.SaveAgentConversationQueue(q)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.AgentMessageQueue("user", root.ID)
+	if err != nil || view.AwaitingQuestionID == "" {
+		t.Fatalf("setup question: %+v %v", view, err)
+	}
+	if _, err = s.UpdateAgentMessageQueue("user", root.ID, AgentMessageQueueUpdate{Revision: view.Revision, Action: "resume"}); err != nil {
+		t.Fatal(err)
+	}
+	view, err = s.AgentMessageQueue("user", root.ID)
+	if err != nil || view.AwaitingQuestionID != "" || view.Paused {
+		t.Fatalf("resume kept a stale question: %+v %v", view, err)
+	}
+}
+
+// 正常 completed 的提问即使 resume 也必须保留，等待显式回答。
+func TestAgentMessageQueueCompletedQuestionSurvivesResume(t *testing.T) {
+	s, db, root := reliableAgentRoot(t)
+	finishConversationTestRun(t, db, root.ID)
+	if err := s.repo.WithAgentConversation("user", root.ID, func(tx *repository.Repository, q *model.AgentConversationQueue, _ *model.CloudAgentExecution) error {
+		q.Paused = true
+		q.PauseReason = "用户暂停"
+		q.AwaitingQuestionID = root.ID + ":7"
+		q.QuestionRunID = root.ID
+		return tx.SaveAgentConversationQueue(q)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.AgentMessageQueue("user", root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.UpdateAgentMessageQueue("user", root.ID, AgentMessageQueueUpdate{Revision: view.Revision, Action: "resume"}); err != nil {
+		t.Fatal(err)
+	}
+	view, err = s.AgentMessageQueue("user", root.ID)
+	if err != nil || view.AwaitingQuestionID == "" || view.QuestionRunID != root.ID {
+		t.Fatalf("completed question was cleared: %+v %v", view, err)
+	}
+}

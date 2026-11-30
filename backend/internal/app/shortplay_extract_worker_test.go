@@ -363,3 +363,32 @@ func TestShortplayExtractSchedulerTickDrainsQueuedJobs(t *testing.T) {
 		t.Fatalf("job changed after empty tick: %#v", again)
 	}
 }
+
+func TestRunShortplayExtractQueuesMissingAssetImages(t *testing.T) {
+	svc, db := newShortplayWorkflowService(t)
+	seedShortplay(t, db, "owner", "p-autoimg", "sp-autoimg")
+	if _, err := svc.UpsertShortplayAsset("owner", "sp-autoimg", shortplay.UpsertAssetRequest{
+		Kind: "character", Name: "沈青禾", Description: "已锁定", Locked: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.QueueShortplayExtract("owner", "sp-autoimg"); err != nil {
+		t.Fatal(err)
+	}
+	useShortplayTextTask(t, svc, db, "task-autoimg")
+	if _, err := svc.RunShortplayExtractOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	completeShortplayTextTask(t, db, "task-autoimg", string(model.TaskStatusSucceeded), "", "")
+	if _, err := svc.RunShortplayExtractOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var imageJobs []model.ShortplayJob
+	if err := db.Where("shortplay_id = ? AND kind = ?", "sp-autoimg", shortplay.JobAssetImage).Find(&imageJobs).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 沈青禾已锁定被跳过；油纸伞未锁定且尚无图，应自动排入 1 条出图 job。
+	if len(imageJobs) != 1 || imageJobs[0].Status != shortplay.JobQueued {
+		t.Fatalf("queued image jobs = %#v, want 1 queued job for unlocked asset", imageJobs)
+	}
+}

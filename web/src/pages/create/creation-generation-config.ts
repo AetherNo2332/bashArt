@@ -1,5 +1,6 @@
 import { modelCapabilityConfigFor, normalizeVideoValue } from "@/lib/model-capabilities";
 import { resolveModelVideoBooleanOptions } from "@/lib/model-selection";
+import { videoResolutionStorageValue } from "@/lib/video-generation-options";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { CreationSettings } from "./creation-types";
 
@@ -17,7 +18,7 @@ export function creationVideoConfig(config: AiConfig, model: string, settings: P
         videoModel: model,
         size: normalized.ratio,
         videoSeconds: normalized.seconds,
-        vquality: normalized.resolution.replace(/p$/i, ""),
+        vquality: videoResolutionStorageValue(normalized.resolution),
         ...resolveModelVideoBooleanOptions(
             config,
             model,

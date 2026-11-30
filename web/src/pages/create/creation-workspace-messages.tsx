@@ -10,6 +10,7 @@ import { MessageReasoning } from "@/components/ai/message-reasoning";
 import { AIMessageMarkdown } from "@/components/ai/ai-message-markdown";
 import { WorkingDots } from "@/components/ai/working-indicator";
 import { UserAvatar } from "@/components/layout/user-avatar";
+import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { isGenerationCostUncertainError } from "@/lib/canvas/canvas-generation-batch";
 import { generationPhaseHint, generationPhaseLabel, generationPhaseStep, generationTaskPhase, generationTaskSavingState, generationTaskShowsProgress, type GenerationPhase } from "@/lib/generation-task-display";
@@ -555,7 +556,7 @@ function creationPendingSpecs(item: CreationMessage) {
     const settings = item.settings;
     if (!settings) return "";
     const ratio = settings.ratio && settings.ratio.toLowerCase() !== "auto" ? settings.ratio : "";
-    if (item.mode === "video") return [ratio, settings.seconds ? `${settings.seconds} 秒` : "", settings.videoQuality ? `${settings.videoQuality.replace(/p$/i, "")}P` : ""].filter(Boolean).join(" · ");
+    if (item.mode === "video") return [ratio, settings.seconds ? `${settings.seconds} 秒` : "", settings.videoQuality ? formatVideoResolutionLabel(settings.videoQuality) : ""].filter(Boolean).join(" · ");
     const count = Number(settings.count) || 1;
     return [ratio, count > 1 ? `${count} 张` : ""].filter(Boolean).join(" · ");
 }

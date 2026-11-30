@@ -69,11 +69,7 @@ func evaluateManifestValue(template any, env map[string]any) (any, error) {
 func evaluateManifestOperator(operator string, operand any, env map[string]any) (any, error) {
 	switch operator {
 	case "$ref":
-		path, ok := operand.(string)
-		if !ok {
-			return nil, fmt.Errorf("$ref requires a string path")
-		}
-		return manifestPathValue(env, path), nil
+		return evaluateManifestRef(operand, env)
 	case "$literal":
 		return operand, nil
 	case "$coalesce", "$default":
@@ -438,7 +434,7 @@ func evaluateManifestOperator(operator string, operand any, env map[string]any) 
 		value, err := evaluateManifestValue(operand, env)
 		return !manifestTruthy(value), err
 	default:
-		return nil, fmt.Errorf("unsupported manifest operator %q", operator)
+		return evaluateManifestExtraOperator(operator, operand, env)
 	}
 }
 

@@ -50,12 +50,11 @@ function effectStorage(scope: string): EffectStorage {
     };
 }
 
-function effectLock(requireCrossRealmLock: boolean): AsyncLock {
+// 浏览器没有 Web Locks 时降级为页内串行：跨标签无法互斥，但结果仍然应该落库，
+// 不能因为环境缺这个 API 就把整条素材化链路判为失败。
+function effectLock(): AsyncLock {
     const locks = typeof window !== "undefined" && typeof navigator !== "undefined" ? navigator.locks : undefined;
     if (locks) return locks;
-    if (requireCrossRealmLock && typeof window !== "undefined" && typeof document !== "undefined") {
-        throw new Error("当前浏览器不支持跨页面生成副作用互斥");
-    }
     return {
         async request<T>(name: string, callback: () => Promise<T>) {
             const prior = inProcessLockTails.get(name) ?? Promise.resolve();
@@ -161,7 +160,8 @@ export function createProviderNeutralGenerationTaskEffectStore(
     }
 
     async function withRecord<T>(scope: string, taskId: string, effectKey: string, action: (record: EffectRecord | undefined, storage: EffectStorage, key: string) => Promise<T>) {
-        return effectLock(dependencies.requireCrossRealmLock === true).request(lockKey(scope, effectKey), async () => {
+        void dependencies.requireCrossRealmLock;
+        return effectLock().request(lockKey(scope, effectKey), async () => {
             const storage = effectStorage(scope);
             const key = recordKey(scope, effectKey);
             return action(parseRecord(await storage.getItem(key), taskId, effectKey), storage, key);

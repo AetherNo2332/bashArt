@@ -27,6 +27,12 @@ export const STAGE_LABEL: Record<DramaEpisodeStage, string> = {
 
 export { DRAMA_CAST_KIND_LABEL as CAST_KIND_LABEL, DRAMA_STATUS_LABEL as STATUS_LABEL, formatDramaCredits as formatCredits } from "@/lib/drama/drama-format";
 
+/** 跟随原文：台词保持素材原语种，不翻译。英语剧本被自动翻成中文就是选了具体语种导致的。 */
+export const DRAMA_LANGUAGE_AUTO = "跟随原文";
+
+/** 对白语言选项：第一个是新建时的默认值。设置页也用它，开工后仍可改。 */
+export const DRAMA_LANGUAGES = [DRAMA_LANGUAGE_AUTO, "中文普通话", "粤语", "英语", "日语", "韩语", "泰语", "越南语", "印尼语", "西班牙语", "葡萄牙语", "法语", "德语", "俄语", "阿拉伯语", "印地语"];
+
 /** 段落衔接方式的文案：新建页与设置页共用。 */
 export const VIDEO_CONTINUITY_LABEL: Record<DramaVideoContinuity, { title: string; detail: string }> = {
     tail_frame: { title: "尾帧续接", detail: "第 2 段起用上一段最后一帧做首帧，同集按顺序逐段生成，画面衔接更稳" },

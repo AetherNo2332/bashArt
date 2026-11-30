@@ -110,7 +110,11 @@ export function AgentMessageQueueList({
                                                 </button>
                                             </div>
                                         )}
-                                        {item.error ? <span className="agent-message-queue-status agent-message-queue-item-error">暂时无法发送</span> : null}
+                                        {item.error ? (
+                                            <span className="agent-message-queue-status agent-message-queue-item-error" title={item.error}>
+                                                {item.error}
+                                            </span>
+                                        ) : null}
                                     </>
                                 )}
                             </div>

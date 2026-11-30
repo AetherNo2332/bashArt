@@ -30,6 +30,21 @@ test("pending messages expose their first preview and accessible actions without
     for (const label of ["编辑待发消息", "插队发送", "移除待发消息"]) expect(html).toContain(`aria-label="${label}"`);
 });
 
+test("queue items show the real failure reason instead of a generic placeholder", () => {
+    const queue: AgentMessageQueue = {
+        conversationId: "test",
+        canvasId: "test",
+        revision: 2,
+        paused: false,
+        latestRunId: "test",
+        items: [{ id: "1", conversationId: "test", canvasId: "test", sequence: 1, revision: 2, mode: "queue", status: "queued", prompt: "先补充第二场", error: "积分不足，请补充额度", createdAt: "", updatedAt: "" }],
+    };
+    const html = renderToStaticMarkup(<AgentMessageQueueList queue={queue} onEdit={async () => true} onPromote={async () => true} onRemove={async () => true} onResume={async () => true} onRetry={noop} />);
+    expect(html).toContain("积分不足，请补充额度");
+    expect(html).toContain('title="积分不足，请补充额度"');
+    expect(html).not.toContain("暂时无法发送");
+});
+
 test("Skills uses only an icon and active color while retaining its accessible count and dialog state", () => {
     const html = renderToStaticMarkup(
         <AgentPanelHeader
