@@ -23,6 +23,7 @@ export type AgentConversationControllerState = {
     contextUsage: AgentContextUsage;
     model: string;
     reasoningMode: NonNullable<AgentRunRequest["reasoningMode"]>;
+    storyboardDisabled: boolean;
     skillIds: string[];
     sendMode: AgentMessageInput["mode"];
 };
@@ -106,6 +107,7 @@ export class AgentConversationController {
             contextUsage: emptyAgentContextUsage(""),
             model: initial.model || "",
             reasoningMode: initial.reasoningMode || "off",
+            storyboardDisabled: false,
             skillIds: initial.skillIds || [],
             sendMode: initial.sendMode || "queue",
         };
@@ -248,6 +250,7 @@ export class AgentConversationController {
             contextUsage: record.contextUsage || emptyAgentContextUsage(record.run?.id || ""),
             model: record.model || record.run?.model || "",
             reasoningMode: record.reasoningMode || "off",
+            storyboardDisabled: record.storyboardDisabled === true,
             skillIds: record.skillIds || [],
             sendMode: record.sendMode || this.stateValue.sendMode,
         });
@@ -303,6 +306,7 @@ export class AgentConversationController {
             contextUsage: record.contextUsage || emptyAgentContextUsage(run.id),
             model: record.model || run.model || "",
             reasoningMode: record.reasoningMode || "off",
+            storyboardDisabled: record.storyboardDisabled === true,
             skillIds: record.skillIds || run.skills?.map((skill) => skill.id) || [],
             sendMode: record.sendMode || this.stateValue.sendMode,
         });
@@ -324,6 +328,7 @@ export class AgentConversationController {
             permissionMode: "read_only",
             model: this.stateValue.model || undefined,
             reasoningMode: this.stateValue.reasoningMode,
+            storyboardDisabled: this.stateValue.storyboardDisabled,
             skillIds: [],
             contextUsage: emptyAgentContextUsage(""),
             sendMode: this.stateValue.sendMode,
@@ -345,6 +350,7 @@ export class AgentConversationController {
             contextUsage: emptyAgentContextUsage(""),
             model: this.stateValue.model,
             reasoningMode: this.stateValue.reasoningMode,
+            storyboardDisabled: false,
             skillIds: [],
             sendMode: this.stateValue.sendMode,
         });
@@ -371,6 +377,13 @@ export class AgentConversationController {
         if (this.stateValue.reasoningMode === reasoningMode) return;
         this.set({ reasoningMode });
         this.updateRecord({ reasoningMode });
+        this.schedulePersist();
+    }
+
+    setStoryboardDisabled(storyboardDisabled: boolean) {
+        if (this.stateValue.storyboardDisabled === storyboardDisabled) return;
+        this.set({ storyboardDisabled });
+        this.updateRecord({ storyboardDisabled });
         this.schedulePersist();
     }
 
@@ -671,6 +684,7 @@ export class AgentConversationController {
                   permissionMode: "read_only",
                   model: this.stateValue.model || undefined,
                   reasoningMode: this.stateValue.reasoningMode,
+                  storyboardDisabled: this.stateValue.storyboardDisabled,
                   skillIds: this.stateValue.skillIds,
                   contextUsage: this.stateValue.contextUsage,
                   sendMode: this.stateValue.sendMode,

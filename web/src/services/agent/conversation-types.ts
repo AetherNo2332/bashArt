@@ -24,6 +24,7 @@ export type AgentConversationRecord = {
     permissionMode: AgentPermissionMode;
     model?: string;
     reasoningMode?: NonNullable<AgentRunRequest["reasoningMode"]>;
+    storyboardDisabled?: boolean;
     skillIds?: string[];
     contextUsage?: AgentContextUsage;
     sendMode?: AgentMessageInput["mode"];

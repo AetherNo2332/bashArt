@@ -1,0 +1,135 @@
+# P3 接线前核对
+schemaVersion: agent-profile/v1
+id: canvas.default
+version: 3
+businessType: canvas
+isDefault: true
+authorizer: canvas_project
+
+tools:
+  readOnly: false
+  businessTools:
+    - director
+    - canvas_list_node_types
+    - canvas_list_assets
+    - shortplay_list_assets
+    - canvas_read_content
+    - canvas_search_nodes
+    - canvas_get_state
+    - canvas_read_batch_table
+    - task_get
+    - canvas_inspect_image
+    - canvas_undo
+    - canvas
+    - canvas_redo
+    - canvas_bind_asset
+    - shortplay_asset
+    - model_list
+    - storyboard
+    - canvas_create_character
+    - canvas_edit_batch_table
+    - canvas_apply_ops
+    - canvas_arrange_nodes
+    - generate_media
+    - generate_media_batch
+    - media_batch_control
+    - canvas_build_board
+    - canvas_preflight
+    - web_search
+    - spawn_subagent
+    - wait_subagents
+    - message_subagent
+    - subagent_status
+    - send_parent_message
+    - finish_subagent
+  systemTools:
+    planUpdate: true
+    finishRun: true
+    askUser: true
+    skillRead: true
+  features:
+    visionFromModel: true
+    webSearch: true
+    shortplayFromCanvas: true
+    storyboard:
+      supported: true
+      defaultEnabled: true
+      toggleScope: conversation
+    subagents:
+      supported: true
+      allowWrite: true
+
+prompts:
+  compilerVersion: profile-compiler/v1
+  systemFragments:
+    - id: core
+      label: 通用运行策略
+      path: core-runtime.md
+    - id: media_policy
+      label: 画布媒体生成策略
+      path: canvas-media.md
+  dynamicContext:
+    builders:
+      - canvas_catalog
+      - scope_memory
+    includeSharedPreferences: true
+    includeExecutionSnapshot: true
+
+permissions:
+  modes:
+    - read_only
+    - request_approval
+    - auto
+  defaultMode: auto
+  memoryPolicy: "off"
+  interactionPolicy: ask_user
+
+budgets:
+  credits:
+    defaultMax: 200
+    min: 1
+    max: 2000
+  steps:
+    defaultMax: 0
+    max: 60
+  generation:
+    maxTasksDefault: 4
+    maxTasksCeiling: 20
+    maxVideoSecondsDefault: 60
+    maxVideoSecondsCeiling: 300
+
+skills:
+  allowUserSkills: true
+  defaultScopes:
+    - global
+    - canvas
+  pinnedSkillIds: []
+
+modelRequirements:
+  text: true
+  toolCalling: true
+  vision: true
+  streamOutput: true
+  minContextWindowTokens: 0
+
+panelCapabilities:
+  title: 画布助手
+  placeholder: 输入消息，用 @ 引用节点，用 / 引用技能
+  welcome: 从一个想法开始，和助手一起完成画布创作。
+  docking: floating-and-docked
+  controls:
+    model: true
+    reasoning: true
+    skills: true
+    contextUsage: true
+    sendMode: true
+    permissionMode: true
+    budget: true
+  slots:
+    - canvas-context
+    - canvas-undo
+    - subagent-list
+    - subagent-settings
+    - storyboard-toggle
+  contextScopes:
+    - canvas

@@ -5,6 +5,7 @@ import { agentWebTransport } from "@/sdk/agent/http-transport";
 import { useAgentPageContext, type AgentPageContext } from "@/services/agent/business-context";
 import { useAgentPanelAdapter } from "@/services/agent/panel-adapters";
 import { resolveAgentPanelConfig } from "@/services/agent/panel-config";
+import { agentPanelConfigWithCapabilities } from "@/services/agent/panel-capabilities";
 import { platformAgentPanelAdapter } from "@/services/agent/adapters/platform";
 import { dramaAgentPanelAdapter } from "@/services/agent/adapters/drama";
 import { closeAgentPanelSurface, openAgentPanelSurface, useAgentPanelSurfaceOpen } from "@/stores/use-agent-panel-surface";
@@ -100,6 +101,7 @@ function DeclaredAgentPanel({ userId, transport, context, scope, open, onOpen, o
     const definitionId = context.agentDefinitionId || config?.agentDefinitionId || "";
     const client = useMemo(() => createAgentClient({ transport, scope, agentDefinitionId: definitionId || undefined }), [definitionId, scope.type, scope.id, transport]);
     const capability = useAgentCapabilities({ active: Boolean(userId), client, scope, agentDefinitionId: definitionId });
+    const effectiveConfig = config ? agentPanelConfigWithCapabilities(config, capability.capabilities) : null;
     if (!config) {
         return (
             <>
@@ -132,7 +134,7 @@ function DeclaredAgentPanel({ userId, transport, context, scope, open, onOpen, o
             key={`${config.id}:${scope.type}:${scope.id}:${definitionId}`}
             userId={userId}
             context={context}
-            config={config}
+            config={effectiveConfig ?? config}
             adapter={adapter}
             client={client}
             capabilities={capability.capabilities}

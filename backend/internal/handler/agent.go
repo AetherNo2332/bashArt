@@ -20,6 +20,7 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 	RegisterAgentMessageQueueRoutes(scoped, svc)
 	registerAgentConversationRoutes(scoped, svc)
 	registerAgentSettingsRoutes(r, svc)
+	registerAgentScopeFeatureRoutes(r, svc)
 	registerAgentRunRoutes(scoped, svc)
 	registerAgentApprovalRoutes(scoped, svc)
 	registerAgentEventStreamRoute(scoped, svc)

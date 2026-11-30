@@ -194,6 +194,53 @@ export type AgentModelRequirements = {
     vision: boolean;
     streamOutput: boolean;
 };
+export type AgentPanelControls = {
+    model: boolean;
+    reasoning: boolean;
+    skills: boolean;
+    contextUsage: boolean;
+    sendMode: boolean;
+    permissionMode?: boolean;
+};
+/** v4: server-declared panel surface. Older servers omit it and the client falls back to configs/*. */
+export type AgentPanelCapabilities = {
+    title: string;
+    placeholder: string;
+    welcome: string;
+    docking: "floating" | "floating-and-docked";
+    controls: AgentPanelControls;
+    slots: string[];
+    contextScopes: string[];
+};
+export type AgentSubagentFeature = {
+    supported: boolean;
+    available: boolean;
+    allowWrite: boolean;
+    reason?: string;
+};
+export type AgentStoryboardFeature = {
+    supported: boolean;
+    defaultEnabled: boolean;
+    toggleScope: "conversation";
+};
+export type AgentWebSearchFeature = {
+    supported: boolean;
+    available: boolean;
+};
+export type AgentFeatures = {
+    subagents: AgentSubagentFeature;
+    storyboard: AgentStoryboardFeature;
+    webSearch: AgentWebSearchFeature;
+};
+export type AgentBudgets = {
+    defaultPermissionMode: AgentPermissionMode;
+    credits: { defaultMax: number; min: number; max: number };
+    steps: { defaultMax: number; max: number };
+    generation: { maxTasksDefault: number; maxTasksCeiling: number; maxVideoSecondsDefault: number; maxVideoSecondsCeiling: number };
+};
+export type AgentConsent = {
+    subagents?: { enabled: boolean; writeEnabled: boolean; revision: number; endpoint: string };
+};
 export type AgentCapabilities = {
     version: number;
     scope?: AgentBusinessScope;
@@ -217,9 +264,10 @@ export type AgentCapabilities = {
     nodeTypes?: string[];
     historyPolicy?: "server_compacted";
     contextCompaction?: { enabled: boolean; strategy: "structured_checkpoint"; thresholdBytes: number; thresholdHistoryMessages: number; retainedRecentPairs: number };
-    maxHistoryPairs?: number;
-    maxHistoryBytes?: number;
-    maxSteps?: number;
+    panel?: AgentPanelCapabilities;
+    features?: AgentFeatures;
+    budgets?: AgentBudgets;
+    consent?: AgentConsent;
 };
 export type AgentRunQuery = {
     sinceSeq?: number;

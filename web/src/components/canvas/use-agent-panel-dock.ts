@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import { AGENT_DOCK_MIN_VIEWPORT, agentDockWidthBounds, clampAgentDockWidth } from "@/lib/canvas/agent-panel-dock";
+import { AGENT_DOCK_MIN_VIEWPORT, agentDockWidthBounds, clampAgentDockWidth } from "@/lib/agent/agent-panel-dock";
 import { selectAgentOnCanvas, useGlobalAgentStore } from "@/stores/use-global-agent-store";
 
 function subscribeViewport(onChange: () => void) {

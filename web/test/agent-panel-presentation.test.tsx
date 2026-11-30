@@ -4,10 +4,10 @@ import { AgentWelcome } from "@/components/canvas/canvas-agent-welcome";
 import { AgentChatComposer } from "@/components/canvas/canvas-cloud-agent-chat-ui";
 import { AgentMessageQueueList } from "@/components/canvas/canvas-agent-message-queue";
 import type { AgentMessageQueue } from "@/services/api/agent";
-import { AgentHeader } from "@/components/canvas/canvas-cloud-agent-panel";
-import { agentPermissionVisual } from "@/components/canvas/canvas-cloud-agent-settings";
+import { AgentPanelHeader } from "@/components/agent/agent-panel-chrome";
+import { agentPermissionVisual } from "@/components/agent/agent-panel-controls";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { DEFAULT_CANVAS_APPEARANCE, agentCopy } from "@/lib/canvas/agent-appearance";
+import { DEFAULT_CANVAS_APPEARANCE, agentCopy } from "@/lib/agent/agent-appearance";
 
 const noop = () => {};
 
@@ -32,7 +32,21 @@ test("pending messages expose their first preview and accessible actions without
 
 test("Skills uses only an icon and active color while retaining its accessible count and dialog state", () => {
     const html = renderToStaticMarkup(
-        <AgentHeader theme={canvasThemes.dark} hasMessages statusLabel="运行中" statusColor="green" onNew={noop} onHistory={noop} onSettings={noop} onCollapse={noop} onExport={noop} exporting={false} skillsOpen selectedSkillCount={3} onSkills={noop} />,
+        <AgentPanelHeader
+            theme={canvasThemes.dark}
+            hasMessages
+            statusLabel="运行中"
+            statusColor="green"
+            onNew={noop}
+            onHistory={noop}
+            onSettings={noop}
+            onCollapse={noop}
+            onExport={noop}
+            exporting={false}
+            skillsOpen
+            selectedSkillCount={3}
+            onSkills={noop}
+        />,
     );
     const skillsButton = html.match(/<button\b[^>]*class="[^"]*\bagent-header-skills\b[^"]*"[^>]*>[\s\S]*?<\/button>/)?.[0];
     expect(skillsButton).toBeDefined();
@@ -80,8 +94,8 @@ test("permission modes have distinct icons, not just distinct colors", () => {
 });
 
 test("cloud Agent starts in automatic approval mode", async () => {
-    const source = await Bun.file(new URL("../src/components/canvas/canvas-cloud-agent-panel.tsx", import.meta.url)).text();
-    expect(source).toContain('useState<AgentPermissionMode>("auto")');
+    const source = await Bun.file(new URL("../src/components/agent/agent-panel.tsx", import.meta.url)).text();
+    expect(source).toContain('useState<AgentPermissionMode>(capabilities.permissionModes.includes("auto") ? "auto"');
 });
 
 test("compact send button preserves empty-draft and sending guards", () => {

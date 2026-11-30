@@ -13,7 +13,6 @@ test("memory settings pane uses the memory document API only", async () => {
     const api = await Bun.file(new URL("../src/services/api/agent-memory.ts", import.meta.url)).text();
     expect(api).toContain('"/agent/memory"');
     expect(api).not.toContain("/agent/memories");
-    for (const owner of ["../src/pages/settings/index.tsx", "../src/components/canvas/canvas-cloud-agent-settings.tsx"]) {
-        expect(await Bun.file(new URL(owner, import.meta.url)).text()).toContain('import AgentMemoryPane from "@/pages/settings/agent-memory-pane"'.replace("@/pages/settings/", owner.includes("settings/index") ? "./" : "@/pages/settings/"));
-    }
+    // 公共 Agent 设置面板已不再挂接旧记忆面板；长期记忆统一由账户设置页承载。
+    expect(await Bun.file(new URL("../src/pages/settings/index.tsx", import.meta.url)).text()).toContain('import AgentMemoryPane from "./agent-memory-pane"');
 });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { AGENT_DOCK_DEFAULT_WIDTH, AGENT_DOCK_MIN_VIEWPORT, AGENT_PANEL_DOCK_KEY, LEGACY_AGENT_PANEL_WIDTH_KEY, agentDockWidthBounds, clampAgentDockWidth, migrateAgentPanelDock } from "@/lib/canvas/agent-panel-dock";
+import { AGENT_DOCK_DEFAULT_WIDTH, AGENT_DOCK_MIN_VIEWPORT, AGENT_PANEL_DOCK_KEY, LEGACY_AGENT_PANEL_WIDTH_KEY, agentDockWidthBounds, clampAgentDockWidth, migrateAgentPanelDock } from "@/lib/agent/agent-panel-dock";
 import {
     markAgentPanelUnavailable,
     readAgentPanelDockPreference,
