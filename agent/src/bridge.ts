@@ -95,6 +95,8 @@ export interface PiSnapshot {
     overheadTokens?: number; inputBudgetTokens?: number; compactAtTokens?: number; configured: boolean; source: string;
     version?: string; digest?: string; compactionReserveTokens?: number; keepRecentTokens?: number; summaryOutputTokens?: number };
   canonical: PiCanonical;
+  /** Go 已渲染的 Run 上下文投影（用户指令 + 当前 Run 事实）；为空表示旧合同。 */
+  runContext?: import("./user-instructions.js").RunContextMessage[];
   activeTaskId?: string;
   lastTaskId?: string;
   pendingToolBatch?: { taskId: string; calls: PiToolCall[] };

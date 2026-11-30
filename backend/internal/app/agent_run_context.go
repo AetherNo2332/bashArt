@@ -201,6 +201,13 @@ func isAgentRunContextProtectedSource(source string) bool {
 	return false
 }
 
+// isTransientAgentContextSource 判定来源是否属于"每步重建/Run 快照"，不得进入
+// 跨 Run TextHistory、压缩材料或保底摘要；未知来源保持原样（不按前缀猜测）。
+func isTransientAgentContextSource(source string) bool {
+	lifecycle, ok := classifyAgentContextSource(source)
+	return ok && (lifecycle == agentContextLifecycleRunSnapshot || lifecycle == agentContextLifecyclePerStepSnapshot)
+}
+
 // agentUserInstructionsText 返回 canonical 中那条唯一用户指令消息的正文（没有则为空）。
 func agentUserInstructionsText(canonical canonicalAgentRequest) string {
 	for _, message := range canonical.Messages {

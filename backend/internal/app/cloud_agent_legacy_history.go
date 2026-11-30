@@ -2,6 +2,14 @@ package app
 
 // 旧运行记录没有单独保存历史；只从模型请求中当前用户消息之前的严格交替前缀恢复。
 func cloudAgentLegacyHistory(messages []map[string]interface{}, currentPrompt string) []providerTextMessage {
+	filtered := make([]map[string]interface{}, 0, len(messages))
+	for _, message := range messages {
+		if source, ok := message[cloudAgentContextSourceKey].(string); ok && isTransientAgentContextSource(source) {
+			continue
+		}
+		filtered = append(filtered, message)
+	}
+	messages = filtered
 	currentIndex := -1
 	for index, message := range messages {
 		role, _ := message["role"].(string)

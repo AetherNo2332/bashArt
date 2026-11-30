@@ -30,6 +30,7 @@ import { createCanvasToolsExtension, SessionToolDisclosure, sessionEntriesFromMe
 import { createStableSkillPromptExtension, materializeNativeSkills, readNativeSkill, rebaseNativeSkillPath, verifyNativeSkillDiscovery, NativeSkillReadRejected } from "./native-skills.js";
 import { Unsafe, type TSchema } from "typebox";
 import { createImageContextExtension, createTerminalHistoryExtension, missingImageContent } from "./session-history.js";
+import { createRunContextExtension, isProtectedRunContextSource, runContextSourceOf } from "./user-instructions.js";
 import { harnessHash, loadPromptParts, renderSystemPrompt, type PromptParts } from "./system-prompt.js";
 
 /**
@@ -113,6 +114,7 @@ export function fromCanonical(snapshot: PiSnapshot, model: Model<any>): AgentMes
   for (const source of snapshot.canonical.messages) {
     const role = source.role;
     if (role === "system") continue;
+    if (typeof source.agentContextSource === "string" && isProtectedRunContextSource(source.agentContextSource)) continue;
     if (role === "user") messages.push(canvasUserMessage(source.content));
     if (role === "assistant") {
       const blocks: AssistantMessage["content"] = [];
@@ -152,8 +154,10 @@ export function toCanonical(messagesIn: readonly Message[], cacheKey?: string): 
   const messages: Record<string, unknown>[] = [];
   for (const message of messagesIn) {
     if (message.role === "system") continue;
+    const runContextSource = runContextSourceOf(message);
+    const withSource = runContextSource ? { agentContextSource: runContextSource } : {};
     if (message.role === "user") messages.push({ role: "user",
-      content: (message as unknown as Record<string, unknown>).canvasContent || textContent(message.content) });
+      content: (message as unknown as Record<string, unknown>).canvasContent || textContent(message.content), ...withSource });
     if (message.role === "assistant") {
       const calls = message.content.filter((block) => block.type === "toolCall").map(canvasToolCallToRaw);
       const reasoning: Record<string, unknown> = {};
@@ -1052,7 +1056,7 @@ export async function runCanvasAgent(
     return undefined;
   }, nativeRead);
   const boot = await bootstrapSession(snapshot, systemPrompt, resume.entries, streamSimple, disclosure,
-    [compactionExtension, toolExtension, createStableSkillPromptExtension(snapshot.skills || []), createTerminalHistoryExtension(snapshot), createImageContextExtension(() => snapshot.visionBatchBudget?.maxImages ?? 1, snapshot.visionRequestTail)],
+    [compactionExtension, toolExtension, createStableSkillPromptExtension(snapshot.skills || []), createTerminalHistoryExtension(snapshot), createImageContextExtension(() => snapshot.visionBatchBudget?.maxImages ?? 1, snapshot.visionRequestTail), createRunContextExtension(() => snapshot.runContext)],
     workspace);
   session = boot.session;
   sessionManager = boot.sessionManager;

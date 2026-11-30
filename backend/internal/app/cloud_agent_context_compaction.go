@@ -206,7 +206,7 @@ func (s *Service) cloudAgentRequestCompaction(run *model.CloudAgentExecution, st
 func cloudAgentConversationTurnCount(messages []map[string]any) int {
 	count := 0
 	for _, message := range messages {
-		if stringField(message, "role") != "user" {
+		if stringField(message, "role") != "user" || isTransientAgentContextSource(stringField(message, cloudAgentContextSourceKey)) {
 			continue
 		}
 		content := stringField(message, "content")
@@ -309,6 +309,9 @@ func cloudAgentFallbackCheckpoint(state *cloudAgentRuntime) agentcontext.Checkpo
 	for _, message := range state.Canonical.Messages {
 		role := stringField(message, "role")
 		content := strings.TrimSpace(stringField(message, "content"))
+		if isTransientAgentContextSource(stringField(message, cloudAgentContextSourceKey)) {
+			continue
+		}
 		if stringField(message, cloudAgentContextSourceKey) == "checkpoint" {
 			if previous, err := agentcontext.ParseFrame(content); err == nil {
 				checkpoint = previous
