@@ -331,7 +331,10 @@ func (a manifestAdapter) BuildResult(_ context.Context, c PollContext) (RequestS
 
 func (a manifestAdapter) parse(payload map[string]any, c PollContext) CreateResult {
 	response := a.manifest.Response
-	env := map[string]any{"response": payload, "taskId": c.TaskID, "request": manifestRequestValues(c.Request)}
+	// baseUrl 让响应模板能拼出绝对媒体地址：宿主下载临时结果时不解析相对路径，
+	// 而自建上游（如局域网 ComfyUI 的 /view?filename=...）只返回文件相对位置。
+	// 渠道地址末尾常带斜杠，先裁掉，避免拼出 //view 这种上游不认的路径。
+	env := map[string]any{"response": payload, "taskId": c.TaskID, "baseUrl": strings.TrimRight(strings.TrimSpace(c.BaseURL), "/"), "request": manifestRequestValues(c.Request)}
 	id := manifestResponseString(response.TaskID, env)
 	if id == "" {
 		id = firstPathValue(payload, response.TaskIDPaths...)
