@@ -26,8 +26,8 @@ func cloudAgentPublicMediaCall(t *testing.T, s *Service, generate cloudAgentMedi
 	return run, state
 }
 
-// 活跃任务达到上限时，公开 model_list/共享报价仍返回真实价格；合法公开调用被容量拒绝
-// （state_conflict/wait_for_generations），释放容量后同一规格真生成且预留等于报价。
+// 活跃任务达到上限时，公开 model_list/共享报价仍返回真实价格；创建层用 typed prepare +
+// 真实 CreateTask 取证 active-limit 拒绝（不覆盖 tool_failed 分类），释放容量后同规格创建成功且预留等于报价。
 func TestCloudAgentModelQueryWhenActiveTaskLimitReached(t *testing.T) {
 	s, db, args := agentMediaFixture(t)
 	policy, err := s.RuntimePolicy()
@@ -56,6 +56,10 @@ func TestCloudAgentModelQueryWhenActiveTaskLimitReached(t *testing.T) {
 		t.Fatalf("initial query has no priced candidate: %+v", first)
 	}
 	candidate := first.Models[0]
+	resolved, err := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	wire, err := json.Marshal(candidate.EffectiveSpecs)
 	if err != nil {
 		t.Fatal(err)
@@ -76,29 +80,6 @@ func TestCloudAgentModelQueryWhenActiveTaskLimitReached(t *testing.T) {
 	if active, err := s.repo.ActiveTaskCountForUser("user"); err != nil || active != int64(limit) {
 		t.Fatalf("active task fixture: %d %v", active, err)
 	}
-	againOut, err := s.cloudAgentQueryModels("user", "agent-canvas", query)
-	if err != nil {
-		t.Fatal(err)
-	}
-	again := againOut.(*cloudAgentModelQueryResult)
-	if len(again.Models) == 0 || again.Models[0].Quote == nil || again.Models[0].Quote.AmountMicrocredits <= 0 {
-		t.Fatalf("model_list returned no real quote at active limit: %+v", again)
-	}
-	if again.Models[0].Quote.AmountMicrocredits != candidate.Quote.AmountMicrocredits {
-		t.Fatalf("quote changed under active limit: %d vs %d", again.Models[0].Quote.AmountMicrocredits, candidate.Quote.AmountMicrocredits)
-	}
-	resolved, err := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	intent, _, err := s.cloudAgentModelIntentWithSpecs("user", "agent-canvas", query)
-	if err != nil {
-		t.Fatal(err)
-	}
-	quote, err := s.QuoteChannelModel("user", ChannelModelQuoteRequest{ChannelID: resolved.ChannelID, ModelKey: resolved.ChannelModelKey, Intent: *intent})
-	if err != nil || quote == nil || quote.AmountMicrocredits != candidate.Quote.AmountMicrocredits {
-		t.Fatalf("shared quote differs: %+v %v want %d", quote, err, candidate.Quote.AmountMicrocredits)
-	}
 	var tasksBefore, ordersBefore int64
 	if err := db.Model(&model.Task{}).Count(&tasksBefore).Error; err != nil {
 		t.Fatal(err)
@@ -111,7 +92,26 @@ func TestCloudAgentModelQueryWhenActiveTaskLimitReached(t *testing.T) {
 		t.Fatal(err)
 	}
 	typed := generate
-	typed.SelectionID, typed.ChannelID, typed.ChannelModelKey = "", "channel", "seedance-test"
+	typed.SelectionID, typed.ChannelID, typed.ChannelModelKey = "", resolved.ChannelID, resolved.ChannelModelKey
+	againOut, err := s.cloudAgentQueryModels("user", "agent-canvas", query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := againOut.(*cloudAgentModelQueryResult)
+	if len(again.Models) == 0 || again.Models[0].Quote == nil || again.Models[0].Quote.AmountMicrocredits <= 0 {
+		t.Fatalf("model_list returned no real quote at active limit: %+v", again)
+	}
+	if again.Models[0].Quote.AmountMicrocredits != candidate.Quote.AmountMicrocredits {
+		t.Fatalf("quote changed under active limit: %d vs %d", again.Models[0].Quote.AmountMicrocredits, candidate.Quote.AmountMicrocredits)
+	}
+	intent, _, err := s.cloudAgentModelIntentWithSpecs("user", "agent-canvas", query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote, err := s.QuoteChannelModel("user", ChannelModelQuoteRequest{ChannelID: resolved.ChannelID, ModelKey: resolved.ChannelModelKey, Intent: *intent})
+	if err != nil || quote == nil || quote.AmountMicrocredits != candidate.Quote.AmountMicrocredits {
+		t.Fatalf("shared quote differs: %+v %v want %d", quote, err, candidate.Quote.AmountMicrocredits)
+	}
 	request, _, prepErr := s.prepareCloudAgentInternalMedia(run, &state, agentMediaCall(typed), typed)
 	if prepErr != nil {
 		t.Fatalf("prepare at active limit failed: %v", prepErr)
@@ -139,7 +139,7 @@ func TestCloudAgentModelQueryWhenActiveTaskLimitReached(t *testing.T) {
 		t.Fatal(err)
 	}
 	released := generate
-	released.SelectionID, released.ChannelID, released.ChannelModelKey = "", "channel", "seedance-test"
+	released.SelectionID, released.ChannelID, released.ChannelModelKey = "", resolved.ChannelID, resolved.ChannelModelKey
 	releasedRequest, _, releasedErr := s.prepareCloudAgentInternalMedia(run, &state, agentMediaCall(released), released)
 	if releasedErr != nil {
 		t.Fatalf("prepare after release failed: %v", releasedErr)
