@@ -27,6 +27,13 @@ func (s *Service) cloudAgentQueryModels(userID, canvasID, arguments string) (any
 		}
 		return s.cloudAgentModelQuery(userID, *intent, cloudAgentModelIntentSpecs(modelArgs), options)
 	}
+	var rawFields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(arguments), &rawFields); err != nil {
+		return nil, cloudAgentJSONArgumentError(err)
+	}
+	if _, exists := rawFields["durationSeconds"]; exists {
+		return nil, cloudAgentFieldError("durationSeconds", "mutually_exclusive", "分镜行时长由行内容决定；多行查询请移除 durationSeconds，单行查询也按行时长核价")
+	}
 	return s.cloudAgentQueryStoryboardModels(userID, canvasID, args, options)
 }
 
@@ -58,12 +65,14 @@ func (s *Service) cloudAgentQueryStoryboardModels(userID, canvasID string, args 
 		return nil, err
 	}
 	requested := cloudAgentModelIntentSpecs(args)
+	failedRows := 0
 	groups := []map[string]any{}
 	indexes := map[string]int{}
 	rows := []any{}
 	for _, rowID := range args.StoryboardRowIDs {
 		intent, raw, resolveErr := s.cloudAgentStoryboardRowIntent(userID, canvas.ProjectID, args, rowID, doc)
 		if resolveErr != nil {
+			failedRows++
 			rows = append(rows, map[string]any{"rowId": rowID, "issue": cloudAgentSafeToolError(resolveErr)})
 			continue
 		}
@@ -79,7 +88,7 @@ func (s *Service) cloudAgentQueryStoryboardModels(userID, canvasID string, args 
 			}
 			index = len(groups)
 			indexes[string(key)] = index
-			groups = append(groups, map[string]any{"group": index + 1, "rowCount": 0, "rowIds": []string{}, "catalog": catalog})
+			groups = append(groups, map[string]any{"group": index + 1, "rowCount": 0, "rowIds": []string{}, "catalog": catalog, "resolvedSpecs": cloudAgentStoryboardResolvedSpecs(intent)})
 		}
 		_ = raw
 		group := groups[index]
@@ -90,7 +99,7 @@ func (s *Service) cloudAgentQueryStoryboardModels(userID, canvasID string, args 
 		}
 		rows = append(rows, map[string]any{"rowId": rowID, "group": index + 1})
 	}
-	result := map[string]any{"groups": groups, "rows": rows, "totalRows": len(args.StoryboardRowIDs), "snapshotHash": cloudAgentCanvasHash(doc), "storyboardNodeId": args.StoryboardNodeID}
+	result := map[string]any{"groups": groups, "rows": rows, "totalRows": len(args.StoryboardRowIDs), "requestedRows": len(args.StoryboardRowIDs), "failedRows": failedRows, "complete": failedRows == 0, "snapshotHash": cloudAgentCanvasHash(doc), "storyboardNodeId": args.StoryboardNodeID}
 	return result, nil
 }
 
@@ -130,4 +139,16 @@ func cloudAgentStoryboardRowArguments(args cloudAgentModelIntentArgs, rowID stri
 	}
 	raw, _ := json.Marshal(fields)
 	return raw
+}
+
+// cloudAgentStoryboardResolvedSpecs 记录该组由分镜行内容解析出的规格（行时长属于行事实，
+// 不进入模型默认字段）；组内行共享同一意图。
+func cloudAgentStoryboardResolvedSpecs(intent *ModelRequestIntent) map[string]any {
+	specs := map[string]any{}
+	if intent != nil {
+		if seconds, ok := modelSpecInt(intent.Options["videoSeconds"]); ok && seconds > 0 {
+			specs["durationSeconds"] = seconds
+		}
+	}
+	return specs
 }

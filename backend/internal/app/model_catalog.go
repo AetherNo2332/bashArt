@@ -71,6 +71,7 @@ type PublicChannelModel struct {
 	// ExplicitChannelLabel 只保留管理员明确填写的公开线路名（不落 ProviderModelKey/ModelKey
 	// 兜底）。它用于 Agent 的 routeLabel 投影，不作为 JSON 字段发布。
 	ExplicitChannelLabel string                        `json:"-"`
+	CapabilitySpec       *CapabilitySpec               `json:"-"`
 	Tags                 []model.ChannelModelTag       `json:"tags"`
 	Description          string                        `json:"description"`
 	DisplayName          string                        `json:"displayName"`
@@ -262,11 +263,13 @@ func (s *Service) sanitizeChannelModel(cm *model.ChannelModel) (PublicChannelMod
 		}
 	}
 	var defaultOptions map[string]any
+	var capabilitySpec *CapabilitySpec
 	if normalized != nil {
 		spec, specErr := CapabilitySpecFromModelCapabilityConfig(normalized, cm.Capability)
 		if specErr != nil {
 			return PublicChannelModel{}, fmt.Errorf("投影渠道模型默认参数失败：%w", specErr)
 		}
+		capabilitySpec = &spec
 		defaultOptions, err = channelModelDefaultOptions(*cm, spec, s.protocolRegistry())
 		if err != nil {
 			return PublicChannelModel{}, err
@@ -287,6 +290,7 @@ func (s *Service) sanitizeChannelModel(cm *model.ChannelModel) (PublicChannelMod
 		Protocol:             cm.Protocol,
 		TextWire:             s.textModelWire(cm.Capability, cm.Protocol),
 		CapabilityConfig:     capabilityConfig,
+		CapabilitySpec:       capabilitySpec,
 		DefaultOptions:       defaultOptions,
 		PriceTiers:           publicTiers,
 		PricingMode:          pricingMode,

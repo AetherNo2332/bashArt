@@ -62,9 +62,9 @@ type cloudAgentModelDetail struct {
 	ParameterContract     string           `json:"parameterContract,omitempty"`
 	ParameterContractNote string           `json:"parameterContractNote,omitempty"`
 	SubmittableFields     []string         `json:"submittableFields"`
-	InputConstraints      map[string]any   `json:"inputConstraints,omitempty"`
-	OptionConstraints     map[string]any   `json:"optionConstraints,omitempty"`
-	ImageSize             map[string]any   `json:"imageSize,omitempty"`
+	InputConstraints      any              `json:"inputConstraints,omitempty"`
+	OptionConstraints     any              `json:"optionConstraints,omitempty"`
+	ImageSize             any              `json:"imageSize,omitempty"`
 	ImageParameters       any              `json:"imageParameters,omitempty"`
 	BillableCombinations  []map[string]any `json:"billableCombinations,omitempty"`
 }
@@ -215,14 +215,18 @@ func cloudAgentModelDetails(model PublicChannelModel) *cloudAgentModelDetail {
 		detail.ParameterContract = "not_structured"
 		detail.ParameterContractNote = "当前目录未结构化音频可选参数；提交仍按所用协议校验音色、格式与输入约束"
 	}
-	if section, ok := model.CapabilityConfig[capability].(map[string]any); ok && section != nil {
-		detail.InputConstraints = cloudAgentModelConstraintMap(section["inputs"])
-		detail.OptionConstraints = cloudAgentModelConstraintMap(section["options"])
-		if imageSize, ok := section["imageSize"].(map[string]any); ok {
-			detail.ImageSize = imageSize
+	if spec := model.CapabilitySpec; spec != nil {
+		if len(spec.Inputs) > 0 {
+			detail.InputConstraints = spec.Inputs
 		}
-		if parameters, ok := section["parameters"]; ok {
-			detail.ImageParameters = parameters
+		if len(spec.Options) > 0 {
+			detail.OptionConstraints = spec.Options
+		}
+		if spec.ImageSize != nil {
+			detail.ImageSize = spec.ImageSize
+		}
+		if len(spec.ImageParameters) > 0 {
+			detail.ImageParameters = spec.ImageParameters
 		}
 	}
 	for _, tier := range model.PriceTiers {
