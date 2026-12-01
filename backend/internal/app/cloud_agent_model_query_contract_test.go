@@ -447,12 +447,17 @@ func TestCloudAgentStoryboardSingleRowProvenanceAndQuoteStates(t *testing.T) {
 	storyboard, _ := metadata["storyboard"].(map[string]any)
 	rows, _ := storyboard["rows"].([]any)
 	base, _ := rows[0].(map[string]any)
-	clone := map[string]any{}
-	for key, value := range base {
-		clone[key] = value
+	clone := func(id string, seconds float64) {
+		item := map[string]any{}
+		for key, value := range base {
+			item[key] = value
+		}
+		item["id"], item["durationSeconds"] = id, seconds
+		rows = append(rows, item)
 	}
-	clone["id"], clone["durationSeconds"] = "row-10b", 10
-	storyboard["rows"] = append(rows, clone)
+	clone("row-5b", 5)
+	clone("row-10b", 10)
+	storyboard["rows"] = rows
 	rawDoc, _ := json.Marshal(doc)
 	if err := db.Model(canvas).Update("payload_json", string(rawDoc)).Error; err != nil {
 		t.Fatal(err)
@@ -460,7 +465,7 @@ func TestCloudAgentStoryboardSingleRowProvenanceAndQuoteStates(t *testing.T) {
 	if err := db.Create(&model.ChannelModelPriceTier{ID: "tier-10", ChannelModelID: "video-cm", SelectorKey: `{"videoSeconds":"10"}`, SelectorJSON: `{"videoSeconds":"10"}`, BillingMode: "per_second", UnitPriceMicrocredits: 1, PriceConfigured: true, Enabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	out, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowId":"row","size":"9:16","quality":"720p","videoGenerateAudio":false}`)
+	out, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowId":"row-5b","size":"9:16","quality":"720p","videoGenerateAudio":false}`)
 	if err != nil {
 		t.Fatalf("true single-row query failed: %v", err)
 	}
@@ -468,43 +473,35 @@ func TestCloudAgentStoryboardSingleRowProvenanceAndQuoteStates(t *testing.T) {
 	if single == nil || len(single.Models) == 0 {
 		t.Fatalf("true single-row query returned no candidate: %#v", out)
 	}
-	for _, candidate := range single.Models {
-		for _, field := range candidate.DefaultedFields {
+	singleJSON, err := json.Marshal(single)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Models []struct {
+			DefaultedFields []string `json:"defaultedFields"`
+			Quote           struct {
+				Basis string `json:"basis"`
+			} `json:"quote"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(singleJSON, &decoded); err != nil {
+		t.Fatalf("serialized single-row result is not valid JSON: %v", err)
+	}
+	for _, item := range decoded.Models {
+		for _, field := range item.DefaultedFields {
 			if field == "durationSeconds" {
-				t.Fatalf("row duration leaked into model defaults: %+v", candidate)
+				t.Fatalf("serialized defaultedFields contains row duration: %s", singleJSON)
 			}
 		}
-		if len(candidate.DefaultedFields) != 0 {
-			t.Fatalf("fully explicit single-row request still defaulted fields: %+v", candidate.DefaultedFields)
+		if len(item.DefaultedFields) != 0 {
+			t.Fatalf("fully explicit request still reports defaults: %s", singleJSON)
 		}
-		if candidate.Quote == nil || candidate.Quote.Basis != "explicit_intent" {
-			t.Fatalf("fully explicit request must keep explicit_intent basis: %+v", candidate.Quote)
-		}
-	}
-	singleJSON, _ := json.Marshal(single)
-	if strings.Contains(string(singleJSON), `"durationSeconds"`) && strings.Contains(string(singleJSON), `"defaultedFields":["`) && strings.Contains(string(singleJSON), `"durationSeconds"`) {
-		var decoded struct {
-			Models []struct {
-				DefaultedFields []string `json:"defaultedFields"`
-				Quote           struct {
-					Basis string `json:"basis"`
-				} `json:"quote"`
-			} `json:"models"`
-		}
-		if json.Unmarshal(singleJSON, &decoded) == nil {
-			for _, model := range decoded.Models {
-				for _, field := range model.DefaultedFields {
-					if field == "durationSeconds" {
-						t.Fatalf("serialized defaultedFields contains row duration: %s", singleJSON)
-					}
-				}
-				if model.Quote.Basis != "explicit_intent" {
-					t.Fatalf("serialized basis = %q, want explicit_intent", model.Quote.Basis)
-				}
-			}
+		if item.Quote.Basis != "explicit_intent" {
+			t.Fatalf("serialized basis = %q, want explicit_intent", item.Quote.Basis)
 		}
 	}
-	detailsOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","view":"details","detailSelectionIds":["`+single.Models[0].SelectionID+`"],"storyboardNodeId":"board","storyboardRowId":"row","size":"9:16","quality":"720p","videoGenerateAudio":false}`)
+	detailsOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","view":"details","detailSelectionIds":["`+single.Models[0].SelectionID+`"],"storyboardNodeId":"board","storyboardRowId":"row-5b","size":"9:16","quality":"720p","videoGenerateAudio":false}`)
 	if err != nil {
 		t.Fatalf("single-row details failed: %v", err)
 	}
@@ -512,22 +509,86 @@ func TestCloudAgentStoryboardSingleRowProvenanceAndQuoteStates(t *testing.T) {
 	if details == nil || len(details.Models) != 1 || details.Models[0].Details == nil {
 		t.Fatalf("single-row details shape: %#v", detailsOut)
 	}
-	detailJSON, _ := json.Marshal(details.Models[0].Details)
-	for _, internal := range []string{`"videoSeconds"`, `"vquality"`} {
-		if strings.Contains(string(detailJSON), internal) {
-			t.Fatalf("details leaked internal key %s: %s", internal, detailJSON)
+	detailsJSON, err := json.Marshal(details.Models)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(detailsJSON), `"videoSeconds"`) || strings.Contains(string(detailsJSON), `"vquality"`) {
+		t.Fatalf("details leaked internal keys: %s", detailsJSON)
+	}
+	var detailDecoded []struct {
+		DefaultedFields []string `json:"defaultedFields"`
+		Quote           struct {
+			Basis string `json:"basis"`
+		} `json:"quote"`
+	}
+	if err := json.Unmarshal(detailsJSON, &detailDecoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range detailDecoded {
+		for _, field := range item.DefaultedFields {
+			if field == "durationSeconds" {
+				t.Fatalf("details defaultedFields contains row duration: %s", detailsJSON)
+			}
+		}
+		if item.Quote.Basis != "explicit_intent" {
+			t.Fatalf("details basis = %q, want explicit_intent", item.Quote.Basis)
 		}
 	}
-	tenOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowIds":["row-10b"]}`)
+	outAll, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowIds":["row","row-5b","row-10b"]}`)
 	if err != nil {
-		t.Fatalf("10s row query failed: %v", err)
+		t.Fatalf("multi-row query failed: %v", err)
 	}
-	tenGroups, _ := tenOut.(map[string]any)["groups"].([]map[string]any)
-	tenCatalog, _ := tenGroups[0]["catalog"].(*cloudAgentModelQueryResult)
-	if tenGroups[0]["quoteStatus"] != "priced" || tenGroups[0]["quote"] == nil || len(tenCatalog.Models) == 0 {
-		t.Fatalf("10s row has no deterministic positive quote: %+v", tenGroups[0])
+	groups, _ := outAll.(map[string]any)["groups"].([]map[string]any)
+	if len(groups) != 2 {
+		t.Fatalf("expected 5s/10s groups, got %d: %+v", len(groups), groups)
 	}
-	emptyOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","offset":999,"storyboardNodeId":"board","storyboardRowIds":["row"]}`)
+	singleQuote := func(rowID string) int64 {
+		singleOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowId":"`+rowID+`"}`)
+		if err != nil {
+			t.Fatalf("single %s quote failed: %v", rowID, err)
+		}
+		models := singleOut.(*cloudAgentModelQueryResult).Models
+		if len(models) == 0 || models[0].Quote == nil {
+			t.Fatalf("single %s has no quote", rowID)
+		}
+		return models[0].Quote.AmountMicrocredits
+	}
+	base5, base10 := singleQuote("row-5b"), singleQuote("row-10b")
+	for _, group := range groups {
+		rowCount := group["rowCount"].(int)
+		ids, _ := group["rowIds"].([]string)
+		resolved, _ := group["resolvedSpecs"].(map[string]any)
+		seconds, _ := resolved["durationSeconds"].(int)
+		quote, _ := group["quote"].(map[string]any)
+		if quote == nil {
+			t.Fatalf("group without quote: %+v", group)
+		}
+		quotes := quote["quotes"].([]map[string]any)
+		if len(quotes) != 1 {
+			t.Fatalf("unexpected candidates: %+v", quotes)
+		}
+		amount := quotes[0]["amountMicrocredits"].(int64)
+		switch {
+		case rowCount == 2 && seconds == 5:
+			if len(ids) != 2 || ids[0] != "row" || ids[1] != "row-5b" {
+				t.Fatalf("two-row ids: %+v", ids)
+			}
+			if amount != base5*2 {
+				t.Fatalf("two-row amount = %d, want %d", amount, base5*2)
+			}
+		case rowCount == 1 && seconds == 10:
+			if len(ids) != 1 || ids[0] != "row-10b" {
+				t.Fatalf("10s row ids: %+v", ids)
+			}
+			if amount != base10 {
+				t.Fatalf("10s amount = %d, want %d", amount, base10)
+			}
+		default:
+			t.Fatalf("unexpected group: %+v", group)
+		}
+	}
+	emptyOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","offset":999,"storyboardNodeId":"board","storyboardRowIds":["row-5b"]}`)
 	if err != nil {
 		t.Fatalf("empty page query failed: %v", err)
 	}
