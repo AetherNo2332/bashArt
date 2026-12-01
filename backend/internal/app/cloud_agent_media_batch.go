@@ -127,7 +127,6 @@ func (b *cloudAgentMediaBatch) nextPending() int {
 type cloudAgentMediaBatchArgs struct {
 	Mode                       string `json:"mode"`
 	SelectionID                string `json:"selectionId,omitempty"`
-	ServerResolved             bool   `json:"_selectionResolved,omitempty"`
 	LogicalModelID             string `json:"logicalModelId"`
 	ChannelID                  string `json:"channelId"`
 	ChannelModelKey            string `json:"channelModelKey"`
@@ -160,7 +159,6 @@ func (s *Service) decodeCloudAgentBatchSelection(userID, raw string) (cloudAgent
 	}
 	args.SelectionID = ""
 	args.LogicalModelID, args.ChannelID, args.ChannelModelKey = selection.LogicalModelID, selection.ChannelID, selection.ChannelModelKey
-	args.ServerResolved = true
 	return args, nil
 }
 
@@ -247,8 +245,7 @@ func cloudAgentMediaBatchItemArgs(doc map[string]any, args cloudAgentMediaBatchA
 	}
 	a := cloudAgentMediaArgs{
 		Mode: args.Mode, Prompt: prompt, LogicalModelID: args.LogicalModelID, ChannelID: args.ChannelID, ChannelModelKey: args.ChannelModelKey,
-		ServerResolved: len(args.LogicalModelID) > 0 || len(args.ChannelID) > 0,
-		Size:           args.Size, Quality: args.Quality, ImageResolution: args.ImageResolution, ImageParameters: args.ImageParameters, NodeID: item.NodeID,
+		Size: args.Size, Quality: args.Quality, ImageResolution: args.ImageResolution, ImageParameters: args.ImageParameters, NodeID: item.NodeID,
 		Title: strings.TrimSpace(stringValue(node["title"])), ReferenceNodeIDs: []string{},
 	}
 	if a.Title == "" {

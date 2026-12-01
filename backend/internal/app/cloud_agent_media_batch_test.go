@@ -81,7 +81,7 @@ func agentMediaBatchArgs(items ...string) map[string]any {
 	for _, id := range items {
 		entries = append(entries, map[string]any{"nodeId": id})
 	}
-	return map[string]any{"_selectionResolved": true, "mode": "video", "channelId": "channel", "channelModelKey": "seedance-test", "durationSeconds": 12, "size": "9:16", "videoGenerateAudio": true, "concurrency": 2, "maxRetriesPerItem": 0, "items": entries}
+	return map[string]any{"mode": "video", "channelId": "channel", "channelModelKey": "seedance-test", "durationSeconds": 12, "size": "9:16", "videoGenerateAudio": true, "concurrency": 2, "maxRetriesPerItem": 0, "items": entries}
 }
 
 func agentMediaBatchState(t *testing.T, s *Service, runID string) (*model.CloudAgentExecution, cloudAgentRuntime) {
@@ -460,7 +460,7 @@ func TestCloudAgentMediaBatchImageApprovalEditsApplyToEveryTask(t *testing.T) {
 			}
 		}
 	}
-	args := map[string]any{"mode": "image", "_selectionResolved": true, "channelId": "channel", "channelModelKey": "grok-image", "size": "1:1", "imageResolution": "2k", "items": []map[string]any{{"nodeId": "i1"}, {"nodeId": "i2"}}}
+	args := map[string]any{"mode": "image", "channelId": "channel", "channelModelKey": "grok-image", "size": "1:1", "imageResolution": "2k", "items": []map[string]any{{"nodeId": "i1"}, {"nodeId": "i2"}}}
 	run, state := agentMediaBatchRun(t, s, args, 4)
 	if err := s.executeCloudAgentToolCall(run, &state); err != nil {
 		t.Fatal(err)

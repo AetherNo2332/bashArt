@@ -54,9 +54,6 @@ func validateCloudAgentToolArguments(parameters map[string]any, raw string) erro
 	if !ok {
 		return cloudAgentFieldError("arguments", "type_mismatch", "工具参数必须是 JSON 对象，不能是数组、字符串或 null")
 	}
-	// 服务端内部重放用它标记“选择字段已解析”，Schema 不对外声明该键。
-	// 这里在校验前剥掉：模型输出仍受 additionalProperties=false 约束，内部重放不必伪造可见字段。
-	delete(object, "_selectionResolved")
 	return validateCloudAgentSchemaValue("", parameters, object, 0)
 }
 

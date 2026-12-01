@@ -71,7 +71,7 @@ func (s *Service) matchCloudAgentDefaultChannelModel(access *userGroupAccess, ch
 		}
 		for _, channelModel := range channel.Models {
 			if channelModel.ModelKey == channelModelKey && channelModel.Available && normalizeCapability(channelModel.Capability) == a.Mode {
-				a.ChannelID, a.ChannelModelKey, a.ServerResolved = channelID, channelModelKey, true
+				a.ChannelID, a.ChannelModelKey = channelID, channelModelKey
 				return true, nil
 			}
 		}
@@ -86,7 +86,7 @@ func (s *Service) matchCloudAgentDefaultLogicalModel(access *userGroupAccess, de
 	}
 	for _, logicalModel := range logicalModels {
 		if logicalModel.ID == defaultModel && logicalModel.Available && normalizeCapability(logicalModel.Capability) == a.Mode {
-			a.LogicalModelID, a.ServerResolved = defaultModel, true
+			a.LogicalModelID = defaultModel
 			return true, nil
 		}
 	}
@@ -168,7 +168,7 @@ func (s *Service) validateCloudAgentModelSelection(userID, raw string, a *cloudA
 	if err := validateCloudAgentModelSelectionFields(raw); err != nil {
 		return err
 	}
-	if serverDefault || cloudAgentSelectionServerResolved(raw) {
+	if serverDefault {
 		return validateCloudAgentResolvedSelection(a)
 	}
 	if a.SelectionID == "" {
@@ -206,21 +206,6 @@ func firstCloudAgentLegacySelectionField(raw string) string {
 		}
 	}
 	return ""
-}
-
-// cloudAgentSelectionServerResolved 识别服务端自己回填选择字段的内部重放参数。
-// 它不是模型可见合同：工具 Schema 不声明，模型传入会被拒绝为未知字段。
-func cloudAgentSelectionServerResolved(raw string) bool {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
-		return false
-	}
-	value, exists := fields["_selectionResolved"]
-	if !exists {
-		return false
-	}
-	var resolved bool
-	return json.Unmarshal(value, &resolved) == nil && resolved
 }
 
 // firstCloudAgentLegacySelectionFieldIn 是 map 版本的旧字段探测，供分镜等非媒体入参使用。

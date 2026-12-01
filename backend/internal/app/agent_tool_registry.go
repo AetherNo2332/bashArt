@@ -265,12 +265,6 @@ func (s *Service) checkRegisteredAgentToolBeforeDispatch(run *model.CloudAgentEx
 	if err := s.authorizeAgentRunTool(run, state, name); err != nil {
 		return err
 	}
-	// 服务端内部重放（审批续跑、批次条目、分镜转交）携带已解析的选择标记：
-	// 它不是模型可见契约，按内部重放跳过 Schema 字段校验，仍走上面的权限判定。
-	// 过渡说明：理想形态是内部重放也改为回填 selectionId；该收敛见交付报告。
-	if cloudAgentSelectionServerResolved(call.Function.Arguments) {
-		return nil
-	}
 	return validateCloudAgentToolArguments(parameters, call.Function.Arguments)
 }
 

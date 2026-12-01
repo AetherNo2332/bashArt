@@ -61,9 +61,6 @@ func agentMediaFixtureWithReferenceVersion(t *testing.T, version int) (*Service,
 }
 
 func agentMediaCall(a cloudAgentMediaArgs) cloudAgentCall {
-	if a.LogicalModelID != "" || a.ChannelID != "" {
-		a.ServerResolved = true
-	}
 	raw, _ := json.Marshal(a)
 	call := cloudAgentCall{ID: "media-call"}
 	call.Function.Name, call.Function.Arguments = "generate_media", string(raw)

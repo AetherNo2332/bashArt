@@ -138,9 +138,6 @@ func cloudAgentStoryboardEffectivePrompt(row map[string]any, mode string) (strin
 }
 
 func cloudAgentMediaCallArguments(a cloudAgentMediaArgs) ([]byte, error) {
-	if len(a.LogicalModelID) > 0 || len(a.ChannelID) > 0 {
-		a.ServerResolved = true
-	}
 	raw, err := json.Marshal(a)
 	if err != nil || a.StoryboardNodeID == "" {
 		return raw, err

@@ -24,7 +24,6 @@ type cloudAgentMediaArgs struct {
 	Mode                       string                      `json:"mode"`
 	Prompt                     string                      `json:"prompt"`
 	SelectionID                string                      `json:"selectionId"`
-	ServerResolved             bool                        `json:"_selectionResolved,omitempty"`
 	LogicalModelID             string                      `json:"logicalModelId"`
 	ChannelID                  string                      `json:"channelId"`
 	ChannelModelKey            string                      `json:"channelModelKey"`

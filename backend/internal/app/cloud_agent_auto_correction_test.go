@@ -17,7 +17,6 @@ func TestCloudAgentBatchSelectionCredential(t *testing.T) {
 	args := agentMediaBatchArgs("v1")
 	delete(args, "channelId")
 	delete(args, "channelModelKey")
-	delete(args, "_selectionResolved")
 	args["selectionId"] = token
 	run, state := agentMediaBatchRun(t, s, args, 4)
 	call := state.Calls[0]
