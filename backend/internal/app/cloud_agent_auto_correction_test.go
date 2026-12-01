@@ -10,13 +10,14 @@ import (
 
 func TestCloudAgentBatchSelectionCredential(t *testing.T) {
 	s, _ := agentMediaBatchFixture(t)
-	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelID: "channel", ChannelModelKey: "seedance-test"})
+	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: agentSelectionRecordID(t, s, "channel", "seedance-test")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	args := agentMediaBatchArgs("v1")
 	delete(args, "channelId")
 	delete(args, "channelModelKey")
+	delete(args, "_selectionResolved")
 	args["selectionId"] = token
 	run, state := agentMediaBatchRun(t, s, args, 4)
 	call := state.Calls[0]
@@ -48,15 +49,15 @@ func TestCloudAgentBatchSelectionCredential(t *testing.T) {
 
 func TestCloudAgentBatchSelectionRejectsInvalidCredentials(t *testing.T) {
 	s, _ := agentMediaBatchFixture(t)
-	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelID: "channel", ChannelModelKey: "seedance-test"})
+	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: agentSelectionRecordID(t, s, "channel", "seedance-test")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, test := range []struct{ user, credential, legacy, issue string }{
 		{"user", token, "model", "mutually_exclusive"},
 		{"other-user", token, "", "invalid_value"},
-		{"user", token + "x", "", "invalid_value"},
-		{"user", "invalid", "", "invalid_value"},
+		{"user", token + "x", "", "model_query_required"},
+		{"user", "invalid", "", "model_query_required"},
 	} {
 		args := map[string]any{"mode": "video", "items": []map[string]string{{"nodeId": "v1"}}, "selectionId": test.credential}
 		if test.legacy != "" {

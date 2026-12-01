@@ -2,60 +2,128 @@ package app
 
 import (
 	"strconv"
+	"strings"
 
 	"yingce/backend/internal/repository"
 )
 
-// Resolve actual canvas resources before filtering the shared catalog. Counts
-// supplied by the model must not replace resource ownership/readiness checks.
-func (s *Service) cloudAgentModelIntent(userID, canvasID, arguments string) (*ModelRequestIntent, error) {
-	var a struct {
-		Mode             string   `json:"mode"`
-		ReferenceNodeIDs []string `json:"referenceNodeIds"`
-		StoryboardNodeID string   `json:"storyboardNodeId"`
-		StoryboardRowID  string   `json:"storyboardRowId"`
+// cloudAgentModelIntentArgs 是 model_list 的单意图入参。规格字段与生成入口同名同义：
+// 查询只把用户意图归一成与提交相同的 ModelRequestIntent，不另造一套映射。
+type cloudAgentModelIntentArgs struct {
+	Mode               string   `json:"mode"`
+	ReferenceNodeIDs   []string `json:"referenceNodeIds"`
+	StoryboardNodeID   string   `json:"storyboardNodeId"`
+	StoryboardRowID    string   `json:"storyboardRowId"`
+	StoryboardRowIDs   []string `json:"storyboardRowIds"`
+	Size               string   `json:"size"`
+	Quality            string   `json:"quality"`
+	ImageResolution    string   `json:"imageResolution"`
+	ImageParameters    string   `json:"imageParameters"`
+	DurationSeconds    int      `json:"durationSeconds"`
+	VideoGenerateAudio *bool    `json:"videoGenerateAudio"`
+	View               string   `json:"view"`
+	Offset             int      `json:"offset"`
+	Limit              int      `json:"limit"`
+	DetailSelectionIDs []string `json:"detailSelectionIds"`
+}
+
+// cloudAgentModelIntentSpecs 是只由调用方显式给出的规格，用于区分显式意图与模型默认值。
+func cloudAgentModelIntentSpecs(a cloudAgentModelIntentArgs) map[string]any {
+	specs := map[string]any{}
+	if value := strings.TrimSpace(a.Size); value != "" {
+		specs["size"] = value
 	}
+	if value := strings.TrimSpace(a.Quality); value != "" {
+		specs["quality"] = value
+	}
+	if value := strings.TrimSpace(a.ImageResolution); value != "" {
+		specs["imageResolution"] = value
+	}
+	if value := strings.TrimSpace(a.ImageParameters); value != "" {
+		specs["imageParameters"] = value
+	}
+	if a.DurationSeconds > 0 {
+		specs["durationSeconds"] = a.DurationSeconds
+	}
+	if a.VideoGenerateAudio != nil {
+		specs["videoGenerateAudio"] = *a.VideoGenerateAudio
+	}
+	return specs
+}
+
+// cloudAgentModelIntent 保留两返回值的既有调用面；新查询用 cloudAgentModelIntentWithSpecs
+// 同时拿到显式规格，以区分“用户明确选择”和“模型默认值”。
+func (s *Service) cloudAgentModelIntent(userID, canvasID, arguments string) (*ModelRequestIntent, error) {
+	intent, _, err := s.cloudAgentModelIntentWithSpecs(userID, canvasID, arguments)
+	return intent, err
+}
+
+// cloudAgentModelIntentWithSpecs 把入参归一成路由意图；真实引用、规格与真实时长都在
+// 这里解析，模型给的数量不能替代画布事实。
+func (s *Service) cloudAgentModelIntentWithSpecs(userID, canvasID, arguments string) (*ModelRequestIntent, cloudAgentModelIntentArgs, error) {
+	var a cloudAgentModelIntentArgs
 	if err := decodeCloudAgentJSONObject(arguments, &a); err != nil {
-		return nil, BadAuthRequest("模型查询参数无效")
+		return nil, a, cloudAgentJSONArgumentError(err)
 	}
 	if a.Mode == "" && len(a.ReferenceNodeIDs) == 0 && a.StoryboardNodeID == "" && a.StoryboardRowID == "" {
-		return nil, nil
+		return nil, a, nil
 	}
-	if !cloudAgentGenerationModeSupported(a.Mode) || len(a.ReferenceNodeIDs) > 16 {
-		return nil, BadAuthRequest("请指定支持的生成模式，参考节点最多16个")
+	if err := validateCloudAgentModelIntentArgs(a); err != nil {
+		return nil, a, err
 	}
 	canvas, err := s.repo.CanvasProjectForUser(userID, canvasID)
 	if err != nil {
-		return nil, err
+		return nil, a, err
 	}
 	doc, err := creationDocument(canvas.PayloadJSON)
 	if err != nil {
-		return nil, err
+		return nil, a, err
 	}
-	return s.cloudAgentModelIntentFromDocument(userID, canvas.ProjectID, arguments, doc)
+	intent, err := s.cloudAgentModelIntentFromDocumentWithArgs(userID, canvas.ProjectID, arguments, a, doc)
+	if err != nil {
+		return nil, a, err
+	}
+	return intent, a, nil
 }
 
-func (s *Service) cloudAgentModelIntentFromDocument(userID, projectID, arguments string, doc map[string]any) (*ModelRequestIntent, error) {
+// validateCloudAgentModelIntentArgs 只校验与单据形状有关的冲突；能力与规格匹配由
+// 每个候选的准入判断给出，不能在这里猜某条线路支持什么。
+func validateCloudAgentModelIntentArgs(a cloudAgentModelIntentArgs) error {
+	if !cloudAgentGenerationModeSupported(a.Mode) {
+		return cloudAgentModelQueryRequired("mode", "请指定支持的生成模式（image、video 或 audio）")
+	}
+	if len(a.ReferenceNodeIDs) > 16 {
+		return cloudAgentFieldError("referenceNodeIds", "item_count", "参考节点最多16个")
+	}
+	if a.StoryboardNodeID != "" && a.StoryboardRowID == "" {
+		return cloudAgentFieldError("storyboardRowId", "required", "使用分镜时必须提供分镜行 ID")
+	}
+	if a.StoryboardNodeID == "" && a.StoryboardRowID != "" {
+		return cloudAgentFieldError("storyboardNodeId", "required", "分镜行必须与分镜表节点同时传入")
+	}
+	if (a.StoryboardNodeID != "") && len(a.ReferenceNodeIDs) > 0 {
+		return cloudAgentFieldError("referenceNodeIds", "mutually_exclusive", "分镜查询从行读取输入，不能另传参考节点")
+	}
+	if a.Mode != "video" {
+		if a.DurationSeconds > 0 {
+			return cloudAgentFieldError("durationSeconds", "invalid_value", "只有视频查询需要时长")
+		}
+		if a.VideoGenerateAudio != nil {
+			return cloudAgentFieldError("videoGenerateAudio", "invalid_value", "只有视频查询需要同步音频开关")
+		}
+	}
+	return nil
+}
+
+func (s *Service) cloudAgentModelIntentFromDocumentWithArgs(userID, projectID, arguments string, a cloudAgentModelIntentArgs, doc map[string]any) (*ModelRequestIntent, error) {
 	rowDuration := 0
-	var a struct {
-		Mode             string   `json:"mode"`
-		ReferenceNodeIDs []string `json:"referenceNodeIds"`
-		StoryboardNodeID string   `json:"storyboardNodeId"`
-		StoryboardRowID  string   `json:"storyboardRowId"`
-	}
-	if err := decodeCloudAgentJSONObject(arguments, &a); err != nil {
-		return nil, BadAuthRequest("模型查询参数无效")
-	}
-	if a.Mode == "" && len(a.ReferenceNodeIDs) == 0 && a.StoryboardNodeID == "" && a.StoryboardRowID == "" {
-		return nil, nil
-	}
-	if !cloudAgentGenerationModeSupported(a.Mode) || len(a.ReferenceNodeIDs) > 16 {
-		return nil, BadAuthRequest("请指定支持的生成模式，参考节点最多16个")
-	}
-	if a.StoryboardNodeID != "" || a.StoryboardRowID != "" {
+	if a.StoryboardNodeID != "" {
 		referenceNodeIDs, duration, err := cloudAgentResolveModelIntentStoryboard(doc, arguments, a.Mode, a.StoryboardNodeID, a.StoryboardRowID)
 		if err != nil {
 			return nil, err
+		}
+		if duration > 0 && a.DurationSeconds > 0 && a.DurationSeconds != duration {
+			return nil, cloudAgentFieldError("durationSeconds", "mutually_exclusive", "显式时长与分镜行时长不一致；请省略 durationSeconds 以使用行时长，或先修改分镜行")
 		}
 		a.ReferenceNodeIDs = referenceNodeIDs
 		rowDuration = duration
@@ -68,8 +136,8 @@ func (s *Service) cloudAgentModelIntentFromDocument(userID, projectID, arguments
 		return nil, err
 	}
 	refs["mode"] = a.Mode
-	if a.Mode == "video" && rowDuration > 0 {
-		refs["config"] = map[string]any{"videoSeconds": strconv.Itoa(rowDuration)}
+	if config := cloudAgentModelIntentConfig(a, rowDuration); config != nil {
+		refs["config"] = config
 	}
 	operation := cloudAgentMediaOperation(a.Mode, refs)
 	if a.Mode == "video" {
@@ -77,6 +145,45 @@ func (s *Service) cloudAgentModelIntentFromDocument(userID, projectID, arguments
 	}
 	intent := ModelRequestIntentFromTaskInput(refs, "canvas_"+a.Mode, operation)
 	return &intent, nil
+}
+
+// cloudAgentModelIntentConfig 把公开规格转成与生成入口同名的任务配置键：
+// 视频时长沿用 videoSeconds，视频质量沿用 vquality，图片参数保持 JSON 合同。
+func cloudAgentModelIntentConfig(a cloudAgentModelIntentArgs, rowDuration int) map[string]any {
+	config := map[string]any{}
+	if value := strings.TrimSpace(a.Size); value != "" {
+		config["size"] = value
+	}
+	switch a.Mode {
+	case "image":
+		if value := strings.TrimSpace(a.Quality); value != "" {
+			config["quality"] = value
+		}
+		if value := strings.TrimSpace(a.ImageResolution); value != "" {
+			config["imageResolution"] = value
+		}
+		if value := strings.TrimSpace(a.ImageParameters); value != "" {
+			config["imageParameters"] = value
+		}
+	case "video":
+		if value := strings.TrimSpace(a.Quality); value != "" {
+			config["vquality"] = value
+		}
+		seconds := a.DurationSeconds
+		if rowDuration > 0 {
+			seconds = rowDuration
+		}
+		if seconds > 0 {
+			config["videoSeconds"] = strconv.Itoa(seconds)
+		}
+		if a.VideoGenerateAudio != nil {
+			config["videoGenerateAudio"] = strconv.FormatBool(*a.VideoGenerateAudio)
+		}
+	}
+	if len(config) == 0 {
+		return nil
+	}
+	return config
 }
 
 // cloudAgentResolveModelIntentStoryboard 解析分镜行输入：校验参数冲突并解析出

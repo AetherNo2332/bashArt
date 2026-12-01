@@ -460,21 +460,7 @@ func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *
 	if run != nil {
 		userID = run.UserID
 	}
-	selectionArguments := call.Function.Arguments
-	if defaultedModel {
-		selectionFields := map[string]string{}
-		if a.LogicalModelID != "" {
-			selectionFields["logicalModelId"] = a.LogicalModelID
-		} else {
-			selectionFields["channelId"], selectionFields["channelModelKey"] = a.ChannelID, a.ChannelModelKey
-		}
-		encoded, encodeErr := json.Marshal(selectionFields)
-		if encodeErr != nil {
-			return CreateTaskRequest{}, nil, encodeErr
-		}
-		selectionArguments = string(encoded)
-	}
-	if err := s.validateCloudAgentModelSelection(userID, selectionArguments, &a); err != nil {
+	if err := s.validateCloudAgentModelSelection(userID, call.Function.Arguments, &a, defaultedModel); err != nil {
 		return CreateTaskRequest{}, nil, err
 	}
 	a.Mode = strings.ToLower(strings.TrimSpace(a.Mode))
@@ -827,20 +813,6 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 		return stringValue(node["id"]), saveCloudAgentDocument(repo, canvas, doc, policy)
 	}
 	return "", &cloudAgentMediaWritebackError{error: creationConflict("目标生成节点不存在，未重建节点；任务记录仍保留在任务中心"), reason: "target_node_missing"}
-}
-
-// cloudAgentModelListItem 给目录项补一个服务端签发的 selectionId。
-// 签发失败（例如密钥不可读）时只省略该字段：目录本身仍可用，模型退回旧的三字段契约。
-func (s *Service) cloudAgentModelListItem(userID string, item map[string]any, selection cloudAgentSelection) map[string]any {
-	if s == nil || userID == "" {
-		return item
-	}
-	token, err := s.issueCloudAgentSelectionID(userID, selection)
-	if err != nil || token == "" {
-		return item
-	}
-	item["selectionId"] = token
-	return item
 }
 
 // cloudAgentMediaVersionWriteback 报告节点版本任务的写回结果：由画布任务写回器完成，这里只读状态。

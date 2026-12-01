@@ -289,18 +289,18 @@ func cloudAgentSplitRowAndBudgetGate(state *cloudAgentRuntime, action string, ro
 // 模型（cloud_agent_pi_model_step 的 config），必然存在且是文本模型；没有它的
 // 运行连模型步都走不了，所以不给第三层兜底，缺渠道对时明确报错。
 func (s *Service) cloudAgentResolveSplitModelSelection(run *model.CloudAgentExecution, state *cloudAgentRuntime, fields map[string]any) (string, string, string, bool, error) {
-	logical, channel, key := stringValue(fields["logicalModelId"]), stringValue(fields["channelId"]), stringValue(fields["channelModelKey"])
+	logical, channel, key := "", "", ""
 	fallback := false
+	if legacy := firstCloudAgentLegacySelectionFieldIn(fields); legacy != "" {
+		return "", "", "", fallback, cloudAgentModelQueryRequired(legacy, "该字段已不再是模型选择方式；请先调用 model_list，再把返回的 selectionId 原样传入，或省略选择使用本轮文本模型")
+	}
 	if token := stringValue(fields["selectionId"]); token != "" {
-		if logical != "" || channel != "" || key != "" {
-			return "", "", "", fallback, cloudAgentFieldError("selectionId", "mutually_exclusive", "selectionId 与其他模型选择不能并用")
-		}
 		selected, err := s.resolveCloudAgentSelectionID(run.UserID, token)
 		if err != nil {
 			return "", "", "", fallback, err
 		}
 		logical, channel, key = selected.LogicalModelID, selected.ChannelID, selected.ChannelModelKey
-	} else if logical == "" && channel == "" && key == "" {
+	} else {
 		fallback = true
 		channel, key = state.Request.ChannelID, state.Request.ChannelModelKey
 		if channel == "" || key == "" {

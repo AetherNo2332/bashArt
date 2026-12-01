@@ -155,8 +155,10 @@ func cloudAgentAdmitCall(state *cloudAgentRuntime, call cloudAgentCall, schema m
 	default:
 		if err := cloudAgentStrictArgumentObjectError(call.Function.Arguments); err != nil {
 			admission = cloudAgentRejectArgumentError(call, err)
-		} else if err := validateCloudAgentToolArguments(schema, call.Function.Arguments); err != nil {
-			admission = cloudAgentRejectArgumentError(call, err)
+		} else if !cloudAgentSelectionServerResolved(call.Function.Arguments) {
+			if err := validateCloudAgentToolArguments(schema, call.Function.Arguments); err != nil {
+				admission = cloudAgentRejectArgumentError(call, err)
+			}
 		}
 	}
 	return admission

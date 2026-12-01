@@ -23,7 +23,7 @@ func cloudAgentStoryboardContracts(schema map[string]any) {
 		compact(property)
 	}
 	read := []string{"operationIds", "view", "mode", "offset", "rows", "rowIds", "fields", "missingAnyFields"}
-	model := []string{"selectionId", "logicalModelId", "channelId", "channelModelKey", "request", "shotCount", "shotDurationSeconds"}
+	model := []string{"selectionId", "request", "shotCount", "shotDurationSeconds"}
 	write := []string{"snapshotHash", "operationId"}
 	branches := []map[string]any{}
 	branch := func(action string, allowed, required []string) map[string]any {
@@ -54,10 +54,8 @@ func cloudAgentStoryboardContracts(schema map[string]any) {
 		{"required": []string{"rowIds"}, "properties": map[string]any{"action": map[string]any{"const": "resplit"}}},
 	}
 	split["anyOf"] = []map[string]any{
-		{"required": []string{"selectionId"}, "properties": cloudAgentForbiddenFields("logicalModelId", "channelId", "channelModelKey")},
-		{"required": []string{"logicalModelId"}, "properties": cloudAgentForbiddenFields("selectionId", "channelId", "channelModelKey")},
-		{"required": []string{"channelId", "channelModelKey"}, "properties": cloudAgentForbiddenFields("selectionId", "logicalModelId")},
-		{"properties": cloudAgentForbiddenFields("selectionId", "logicalModelId", "channelId", "channelModelKey")},
+		{"required": []string{"selectionId"}},
+		{"properties": cloudAgentForbiddenFields("selectionId")},
 	}
 	u := branch("update", append(append([]string{}, write...), "rowId", "rowIds", "patch", "updates", "storyboardRevision"), []string{"snapshotHash"})
 	purePatch := map[string]any{"type": "object", "properties": cloudAgentForbiddenFields("assets")}

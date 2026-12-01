@@ -1,0 +1,139 @@
+package app
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"yingce/backend/internal/model"
+)
+
+// 单意图查询只暴露选择句柄、公开线路、有效规格与报价；渠道键、供应商键和原始能力树
+// 都不进入模型可见结果。
+func TestCloudAgentModelQueryContract(t *testing.T) {
+	s, _, _ := agentMediaFixture(t)
+	result, err := s.cloudAgentModelQuery("user", ModelRequestIntent{Capability: "video"}, map[string]any{}, cloudAgentModelQueryOptions{View: cloudAgentModelViewCandidates, Limit: cloudAgentModelQueryDefaultLimit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "ok" || len(result.Models) == 0 {
+		t.Fatalf("no candidates: %+v", result)
+	}
+	encoded, _ := json.Marshal(result)
+	for _, forbidden := range []string{`"logicalModelId"`, `"channelId"`, `"channelModelKey"`, `"modelKey"`, `"providerModelKey"`, `"priceTiers"`, `"options"`, `"selection":`} {
+		if strings.Contains(string(encoded), forbidden) {
+			t.Fatalf("public result leaked %s: %s", forbidden, encoded)
+		}
+	}
+	candidate := result.Models[0]
+	if candidate.SelectionID == "" || candidate.DisplayName == "" || candidate.Quote == nil || candidate.Quote.Status != "available" {
+		t.Fatalf("incomplete candidate: %+v", candidate)
+	}
+	if candidate.RouteLabel != "未命名线路" {
+		t.Fatalf("route label must stay neutral without an explicit label: %q", candidate.RouteLabel)
+	}
+	for key := range candidate.EffectiveSpecs {
+		switch key {
+		case "size", "quality", "durationSeconds", "videoGenerateAudio", "imageResolution", "imageParameters":
+		default:
+			t.Fatalf("unexpected public spec key %q", key)
+		}
+	}
+	selection, err := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+	if err != nil || selection.ChannelModelKey != "seedance-test" {
+		t.Fatalf("selection does not resolve to the quoted record: %+v %v", selection, err)
+	}
+}
+
+// 缺价格档的模型进入淘汰集合，不能伪装成"没有模型"；未授权记录不进入淘汰项。
+func TestCloudAgentModelQueryExcludedAndNoMatch(t *testing.T) {
+	s, db, _ := agentMediaFixture(t)
+	var template model.ChannelModel
+	if err := db.First(&template, "id = ?", "video-cm").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ChannelModel{ID: "no-tier", ChannelID: "channel", ModelKey: "no-tier", DisplayName: "无价格档", Capability: "video", Protocol: model.ChannelInterfaceVolcengineArkVideo, CapabilityConfigJSON: template.CapabilityConfigJSON, BillingMode: "", PriceConfigured: false, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.cloudAgentModelQuery("user", ModelRequestIntent{Capability: "video"}, map[string]any{}, cloudAgentModelQueryOptions{View: cloudAgentModelViewExcluded, Limit: cloudAgentModelQueryDefaultLimit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Models) != 0 || len(result.ExcludedModels) == 0 {
+		t.Fatalf("excluded view shape: %+v", result)
+	}
+	foundPriceTier := false
+	for _, summary := range result.ExcludedSummary {
+		if summary.Kind == "pricing_tier" && summary.Count > 0 {
+			foundPriceTier = true
+		}
+	}
+	if !foundPriceTier {
+		t.Fatalf("missing pricing_tier summary: %+v", result.ExcludedSummary)
+	}
+	for _, item := range result.ExcludedModels {
+		if item.DisplayName == "" || item.RouteLabel == "" || len(item.Reasons) == 0 {
+			t.Fatalf("excluded item without public identity/reason: %+v", item)
+		}
+	}
+	noMatch, err := s.cloudAgentModelQuery("user", ModelRequestIntent{Capability: "audio"}, map[string]any{}, cloudAgentModelQueryOptions{View: cloudAgentModelViewCandidates, Limit: cloudAgentModelQueryDefaultLimit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noMatch.Status != "no_match" || len(noMatch.Models) != 0 || noMatch.ResolvedIntent.Mode != "audio" {
+		t.Fatalf("audio no-match contract: %+v", noMatch)
+	}
+}
+
+// 只读规划能看到纯查询，但不能借此拿到生成或写工具；模型查询不再跨调用缓存。
+func TestCloudAgentModelQueryReadOnly(t *testing.T) {
+	req := agentTestRequest()
+	req.PermissionMode = "read_only"
+	names := map[string]bool{}
+	for _, tool := range compileCloudAgentTools(req) {
+		function := tool["function"].(map[string]any)
+		names[function["name"].(string)] = true
+	}
+	if !names["model_list"] {
+		t.Fatal("read_only lost model_list")
+	}
+	for _, write := range []string{"generate_media", "generate_media_batch", "canvas_apply_ops", "canvas_undo", "canvas_bind_asset"} {
+		if names[write] {
+			t.Fatalf("read_only exposed write tool %s", write)
+		}
+	}
+	if cloudAgentReadToolCacheable("model_list") {
+		t.Fatal("model_list must query fresh instead of replaying a cached result")
+	}
+	if !cloudAgentReadToolCacheable("canvas_get_state") || !cloudAgentReadToolCacheable("storyboard") {
+		t.Fatal("unrelated read caches must keep their existing behavior")
+	}
+}
+
+// 详情按句柄展开，且不接受分页参数（视图组合在入口处拒绝）。
+func TestCloudAgentModelQueryDetailsAndViewValidation(t *testing.T) {
+	s, _, _ := agentMediaFixture(t)
+	list, err := s.cloudAgentModelQuery("user", ModelRequestIntent{Capability: "video"}, map[string]any{}, cloudAgentModelQueryOptions{View: cloudAgentModelViewCandidates, Limit: cloudAgentModelQueryDefaultLimit})
+	if err != nil || len(list.Models) == 0 {
+		t.Fatalf("no candidates: %v %+v", err, list)
+	}
+	details, err := s.cloudAgentModelQuery("user", ModelRequestIntent{Capability: "video"}, map[string]any{}, cloudAgentModelQueryOptions{View: cloudAgentModelViewDetails, DetailIDs: []string{list.Models[0].SelectionID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(details.Models) != 1 || details.Models[0].Details == nil {
+		t.Fatalf("details missing: %+v", details.Models)
+	}
+	if _, err := parseCloudAgentModelQueryOptions("details", 0, 20, []string{"x"}); err == nil {
+		t.Fatal("details view accepted pagination parameters")
+	}
+	if _, err := parseCloudAgentModelQueryOptions("candidates", 0, 0, []string{"x"}); err == nil {
+		t.Fatal("candidates view accepted detail handles")
+	}
+	if _, err := parseCloudAgentModelQueryOptions("bogus", 0, 0, nil); err == nil {
+		t.Fatal("unknown view accepted")
+	}
+	if _, err := parseCloudAgentModelQueryOptions("candidates", 0, cloudAgentModelQueryMaxLimit+1, nil); err == nil {
+		t.Fatal("limit above the documented maximum accepted")
+	}
+}

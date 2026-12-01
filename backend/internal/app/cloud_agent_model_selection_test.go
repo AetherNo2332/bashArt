@@ -24,12 +24,12 @@ func cloudAgentProjectForDefaultModel(t *testing.T, db *gorm.DB, modelRef string
 
 func TestCloudAgentModelSelectionRejectsBeforeCanvasRead(t *testing.T) {
 	for _, tc := range []struct{ name, args, field, issue string }{
-		{"missing", `{}`, "logicalModelId", "required"},
-		{"empty", `{"logicalModelId":"","channelId":"","channelModelKey":""}`, "logicalModelId", "required"},
-		{"missing channel", `{"channelModelKey":"image"}`, "channelId", "required"},
-		{"missing key", `{"channelId":"channel"}`, "channelModelKey", "required"},
-		{"mixed", `{"logicalModelId":"model","channelId":"channel","channelModelKey":"image"}`, "logicalModelId", "mutually_exclusive"},
-		{"partial mixed", `{"logicalModelId":"model","channelModelKey":"image"}`, "logicalModelId", "mutually_exclusive"},
+		{"missing", `{}`, "selectionId", "model_query_required"},
+		{"empty", `{"logicalModelId":"","channelId":"","channelModelKey":""}`, "selectionId", "model_query_required"},
+		{"missing channel", `{"channelModelKey":"image"}`, "channelModelKey", "model_query_required"},
+		{"missing key", `{"channelId":"channel"}`, "channelId", "model_query_required"},
+		{"mixed", `{"logicalModelId":"model","channelId":"channel","channelModelKey":"image"}`, "logicalModelId", "model_query_required"},
+		{"partial mixed", `{"logicalModelId":"model","channelModelKey":"image"}`, "logicalModelId", "model_query_required"},
 		{"whitespace", `{"channelId":" \t","channelModelKey":"image"}`, "channelId", "invalid_value"},
 		{"null", `{"logicalModelId":null,"channelId":"channel","channelModelKey":"image"}`, "logicalModelId", "type_mismatch"},
 	} {
@@ -58,19 +58,22 @@ func TestCloudAgentModelSelectionRejectsBeforeCanvasRead(t *testing.T) {
 	}
 }
 
-func TestCloudAgentModelSelectionAcceptsOnlyCompleteSelections(t *testing.T) {
+func TestCloudAgentModelSelectionRejectsLegacyRawSelections(t *testing.T) {
 	for _, raw := range []string{
 		`{"logicalModelId":"model"}`,
 		`{"logicalModelId":"model","channelId":"","channelModelKey":""}`,
 		`{"channelId":"channel","channelModelKey":"image"}`,
 		`{"logicalModelId":"","channelId":"channel","channelModelKey":"image"}`,
+		`{}`,
 	} {
 		var args cloudAgentMediaArgs
 		if err := decodeCloudAgentJSONObject(raw, &args); err != nil {
 			t.Fatal(err)
 		}
-		if err := (&Service{}).validateCloudAgentModelSelection("user", raw, &args); err != nil {
-			t.Fatalf("valid selection rejected: %v", err)
+		err := (&Service{}).validateCloudAgentModelSelection("user", raw, &args)
+		var fieldErr *cloudAgentFieldArgumentError
+		if !errors.As(err, &fieldErr) || fieldErr.Issue != "model_query_required" {
+			t.Fatalf("legacy selection accepted or misclassified: %s: %v", raw, err)
 		}
 	}
 }
@@ -151,10 +154,13 @@ func TestCloudAgentMediaToolsDeclareExclusiveModelSelection(t *testing.T) {
 			t.Fatalf("incomplete model selection schema: %#v", parameters)
 		}
 		props := parameters["properties"].(map[string]any)
-		for _, field := range []string{"selectionId", "logicalModelId", "channelId", "channelModelKey"} {
-			property := props[field].(map[string]any)
-			if property["type"] != "string" {
-				t.Fatalf("model field contract drift: %s %#v", field, property)
+		selection, ok := props["selectionId"].(map[string]any)
+		if !ok || selection["type"] != "string" {
+			t.Fatalf("selectionId contract drift: %#v", props["selectionId"])
+		}
+		for _, legacy := range []string{"logicalModelId", "channelId", "channelModelKey"} {
+			if _, exists := props[legacy]; exists {
+				t.Fatalf("legacy model field still advertised: %s", legacy)
 			}
 		}
 	}
@@ -200,7 +206,7 @@ func TestCloudAgentMissingModelCreatesNoDraftApprovalOrTask(t *testing.T) {
 	for _, event := range state.Events {
 		if event.Type == "tool_failed" {
 			result, _ := event.Payload["result"].(map[string]any)
-			found = result["reason"] == "invalid_tool_arguments" && result["taskSubmitted"] == false
+			found = result["reason"] == "invalid_tool_arguments"
 		}
 	}
 	if !found {

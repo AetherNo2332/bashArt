@@ -1,0 +1,281 @@
+package app
+
+import (
+	"errors"
+	"sort"
+	"strconv"
+	"strings"
+
+	"yingce/backend/internal/model"
+)
+
+// cloudAgentModelQueryResult 是 model_list 的紧凑公开返回。列表项只承载选择句柄、
+// 展示名、公开线路、有效规格与当前报价；渠道编号、模型键、供应商键与原始能力树
+// 都不出现在这里。
+type cloudAgentModelQueryResult struct {
+	Status          string                        `json:"status"`
+	ResolvedIntent  cloudAgentResolvedIntent      `json:"resolvedIntent"`
+	Models          []cloudAgentModelCandidate    `json:"models"`
+	Page            *cloudAgentModelPage          `json:"page,omitempty"`
+	ExcludedSummary []cloudAgentModelExclusionSum `json:"excludedSummary"`
+	ExcludedModels  []cloudAgentModelExclusion    `json:"excludedModels,omitempty"`
+}
+
+type cloudAgentResolvedIntent struct {
+	Mode           string         `json:"mode"`
+	RequestedSpecs map[string]any `json:"requestedSpecs"`
+}
+
+type cloudAgentModelPage struct {
+	Offset     int  `json:"offset"`
+	Limit      int  `json:"limit"`
+	Total      int  `json:"total"`
+	HasMore    bool `json:"hasMore"`
+	NextOffset *int `json:"nextOffset,omitempty"`
+}
+
+type cloudAgentModelCandidate struct {
+	SelectionID     string                  `json:"selectionId"`
+	DisplayName     string                  `json:"displayName"`
+	RouteLabel      string                  `json:"routeLabel"`
+	Capability      string                  `json:"capability"`
+	Tags            []model.ChannelModelTag `json:"tags"`
+	Description     string                  `json:"description"`
+	EffectiveSpecs  map[string]any          `json:"effectiveSpecs"`
+	DefaultedFields []string                `json:"defaultedFields"`
+	Quote           *cloudAgentModelQuote   `json:"quote"`
+	Details         *cloudAgentModelDetail  `json:"details,omitempty"`
+}
+
+type cloudAgentModelQuote struct {
+	Status             string               `json:"status"`
+	Basis              string               `json:"basis"`
+	Estimated          bool                 `json:"estimated"`
+	BillingMode        string               `json:"billingMode"`
+	Quantity           int64                `json:"quantity"`
+	AmountMicrocredits int64                `json:"amountMicrocredits"`
+	ReferenceVideo     *QuoteReferenceVideo `json:"referenceVideo,omitempty"`
+}
+
+type cloudAgentModelDetail struct {
+	ParameterContract     string         `json:"parameterContract,omitempty"`
+	ParameterContractNote string         `json:"parameterContractNote,omitempty"`
+	SubmittableFields     []string       `json:"submittableFields"`
+	InputConstraints      map[string]any `json:"inputConstraints,omitempty"`
+	OptionConstraints     map[string]any `json:"optionConstraints,omitempty"`
+	ImageSize             map[string]any `json:"imageSize,omitempty"`
+}
+
+type cloudAgentModelExclusionSum struct {
+	Kind  string `json:"kind"`
+	Field string `json:"field,omitempty"`
+	Count int    `json:"count"`
+}
+
+type cloudAgentModelExclusion struct {
+	DisplayName string                           `json:"displayName"`
+	RouteLabel  string                           `json:"routeLabel"`
+	Reasons     []cloudAgentModelExclusionReason `json:"reasons"`
+}
+
+type cloudAgentModelExclusionReason struct {
+	Kind    string `json:"kind"`
+	Field   string `json:"field,omitempty"`
+	Message string `json:"message"`
+}
+
+// cloudAgentRouteLabel 只使用管理员明确填写的公开线路名；否则把规范的 CHANNEL_数字
+// 显示为「线路 数字」，其他历史 ID 显示中性名。绝不回退供应商模型键或渠道内部名称。
+func cloudAgentRouteLabel(channelID, channelLabel string) string {
+	if label := strings.TrimSpace(channelLabel); label != "" {
+		return label
+	}
+	if strings.HasPrefix(channelID, "CHANNEL_") {
+		digits := strings.TrimPrefix(channelID, "CHANNEL_")
+		if digits != "" && isASCIIDigits(digits) {
+			return "线路 " + digits
+		}
+	}
+	return "未命名线路"
+}
+
+func isASCIIDigits(value string) bool {
+	for _, char := range value {
+		if char < '0' || char > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// cloudAgentModelEffectiveSpecs 把归一后的内部意图投影成公开规格：同名参数可按
+// 返回的 effectiveSpecs 原样提交。
+func cloudAgentModelEffectiveSpecs(intent ModelRequestIntent) map[string]any {
+	specs := map[string]any{}
+	options := intent.Options
+	switch intent.Capability {
+	case "image":
+		copyModelSpec(specs, options, "size", "size")
+		copyModelSpec(specs, options, "quality", "quality")
+		copyModelSpec(specs, options, "imageResolution", "imageResolution")
+		copyModelSpec(specs, options, "imageParameters", "imageParameters")
+	case "video":
+		copyModelSpec(specs, options, "size", "size")
+		copyModelSpec(specs, options, "vquality", "quality")
+		copyModelSpec(specs, options, "videoSeconds", "durationSeconds")
+		if value, exists := options["videoGenerateAudio"]; exists {
+			if flag, ok := modelSpecBool(value); ok {
+				specs["videoGenerateAudio"] = flag
+			}
+		}
+	}
+	return specs
+}
+
+func copyModelSpec(target map[string]any, source map[string]any, key, publicKey string) {
+	value, exists := source[key]
+	if !exists || value == nil || strings.TrimSpace(toStringValue(value)) == "" {
+		return
+	}
+	target[publicKey] = value
+}
+
+func toStringValue(value any) string {
+	if text, ok := value.(string); ok {
+		return text
+	}
+	return ""
+}
+
+func modelSpecBool(value any) (bool, bool) {
+	switch typed := value.(type) {
+	case bool:
+		return typed, true
+	case string:
+		parsed, err := strconv.ParseBool(strings.TrimSpace(typed))
+		return parsed, err == nil
+	default:
+		return false, false
+	}
+}
+
+// cloudAgentModelDefaultedFields 返回采用模型默认值的公开字段，按名称排序。
+func cloudAgentModelDefaultedFields(effective, requested map[string]any) []string {
+	defaulted := []string{}
+	for key := range effective {
+		if _, explicit := requested[key]; explicit {
+			continue
+		}
+		defaulted = append(defaulted, key)
+	}
+	sort.Strings(defaulted)
+	return defaulted
+}
+
+func cloudAgentModelQuoteView(quote *LogicalModelQuote, requested map[string]any, effective map[string]any) *cloudAgentModelQuote {
+	if quote == nil {
+		return nil
+	}
+	basis := "explicit_intent"
+	if len(cloudAgentModelDefaultedFields(effective, requested)) > 0 {
+		basis = "model_defaults"
+	}
+	return &cloudAgentModelQuote{
+		Status: "available", Basis: basis, Estimated: quote.Estimated, BillingMode: quote.BillingMode,
+		Quantity: quote.Quantity, AmountMicrocredits: quote.AmountMicrocredits, ReferenceVideo: quote.ReferenceVideo,
+	}
+}
+
+// cloudAgentModelDetails 展开当前模式可提交的紧凑合同；图像参数与选项只发布
+// 校验值、范围与默认值，不发布供应商键或原始能力对象。
+func cloudAgentModelDetails(capability string, config map[string]any) *cloudAgentModelDetail {
+	detail := &cloudAgentModelDetail{SubmittableFields: cloudAgentModelSubmittableFields(capability)}
+	if capability == "audio" {
+		detail.ParameterContract = "not_structured"
+		detail.ParameterContractNote = "当前目录未结构化音频可选参数；提交仍按所用协议校验音色、格式与输入约束"
+	}
+	if config == nil {
+		return detail
+	}
+	detail.InputConstraints = cloudAgentModelConstraintMap(config["inputs"])
+	detail.OptionConstraints = cloudAgentModelConstraintMap(config["options"])
+	if imageSize, ok := config["imageSize"].(map[string]any); ok {
+		detail.ImageSize = imageSize
+	}
+	return detail
+}
+
+func cloudAgentModelSubmittableFields(capability string) []string {
+	switch capability {
+	case "image":
+		return []string{"size", "quality", "imageResolution", "imageParameters"}
+	case "video":
+		return []string{"size", "quality", "durationSeconds", "videoGenerateAudio"}
+	default:
+		return []string{"prompt"}
+	}
+}
+
+func cloudAgentModelConstraintMap(value any) map[string]any {
+	constraints, ok := value.(map[string]any)
+	if !ok || len(constraints) == 0 {
+		return nil
+	}
+	copied := make(map[string]any, len(constraints))
+	for key, item := range constraints {
+		copied[key] = item
+	}
+	return copied
+}
+
+// cloudAgentModelExclusionReasonFor 把候选准入失败归类成淘汰原因；未知基础设施
+// 错误返回 ok=false，由调用方按真实工具错误上报，不能伪装成「没有匹配」。
+func cloudAgentModelExclusionReasonFor(err error) ([]cloudAgentModelExclusionReason, bool) {
+	var modelErr *ModelError
+	if !errors.As(err, &modelErr) || modelErr == nil {
+		return nil, false
+	}
+	switch modelErr.ErrorCode {
+	case ErrCodeModelPriceNotConfigured:
+		return []cloudAgentModelExclusionReason{{Kind: "pricing_tier", Message: modelErr.Error()}}, true
+	case ErrCodeModelCapabilityNotSupported:
+		return cloudAgentCapabilityExclusionReasons(modelErr), true
+	case ErrCodeInvalidModelSelection, ErrCodeModelCatalogMismatch:
+		return []cloudAgentModelExclusionReason{{Kind: "input", Message: modelErr.Error()}}, true
+	case ErrCodeModelRouteUnavailable:
+		return []cloudAgentModelExclusionReason{{Kind: "pricing_tier", Message: modelErr.Error()}}, true
+	default:
+		return nil, false
+	}
+}
+
+func cloudAgentCapabilityExclusionReasons(modelErr *ModelError) []cloudAgentModelExclusionReason {
+	if field, _ := modelErr.Details["field"].(string); field != "" {
+		message, _ := modelErr.Details["message"].(string)
+		if message == "" {
+			message = modelErr.Error()
+		}
+		return []cloudAgentModelExclusionReason{{Kind: "option", Field: field, Message: message}}
+	}
+	if issues, ok := modelErr.Details["capabilityIssues"].([]CapabilityIssue); ok {
+		reasons := make([]cloudAgentModelExclusionReason, 0, len(issues))
+		for _, issue := range issues {
+			reasons = append(reasons, cloudAgentModelExclusionReason{Kind: cloudAgentExclusionKind(issue.Kind), Field: issue.Name, Message: issue.Reason})
+		}
+		if len(reasons) > 0 {
+			return reasons
+		}
+	}
+	return []cloudAgentModelExclusionReason{{Kind: "option", Message: modelErr.Error()}}
+}
+
+func cloudAgentExclusionKind(issueKind string) string {
+	switch issueKind {
+	case "input":
+		return "input"
+	case "capability":
+		return "input"
+	default:
+		return "option"
+	}
+}

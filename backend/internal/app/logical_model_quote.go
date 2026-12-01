@@ -25,9 +25,17 @@ type ChannelModelQuoteRequest struct {
 	Intent    ModelRequestIntent `json:"intent"`
 }
 
-// QuoteChannelModel uses the same admission/defaults/SKU selection as task
+// preparedChannelModelQuote 是一次无副作用准入+报价的结果：Intent 是经渠道能力
+// 默认值、规格归一和价格档选择后的有效意图；Quote 是同一批规则算出的报价。
+// 公开报价与 Agent 候选共用它，不复制计价或规格归一公式。
+type preparedChannelModelQuote struct {
+	Intent ModelRequestIntent
+	Quote  *LogicalModelQuote
+}
+
+// prepareChannelModelQuote uses the same admission/defaults/SKU selection as task
 // creation, without reserving credits or submitting a provider request.
-func (s *Service) QuoteChannelModel(userID string, req ChannelModelQuoteRequest) (*LogicalModelQuote, error) {
+func (s *Service) prepareChannelModelQuote(userID string, req ChannelModelQuoteRequest) (*preparedChannelModelQuote, error) {
 	if strings.TrimSpace(req.ChannelID) == "" || strings.TrimSpace(req.ModelKey) == "" {
 		return nil, InvalidModelSelection("报价必须指定系统渠道和模型")
 	}
@@ -52,7 +60,16 @@ func (s *Service) QuoteChannelModel(userID string, req ChannelModelQuoteRequest)
 	if err != nil {
 		return nil, err
 	}
-	return quoteFromOrder("", order, estimate), nil
+	return &preparedChannelModelQuote{Intent: intent, Quote: quoteFromOrder("", order, estimate)}, nil
+}
+
+// QuoteChannelModel 保留既有创作端报价入口，行为与 prepareChannelModelQuote 一致。
+func (s *Service) QuoteChannelModel(userID string, req ChannelModelQuoteRequest) (*LogicalModelQuote, error) {
+	prepared, err := s.prepareChannelModelQuote(userID, req)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.Quote, nil
 }
 
 func validateQuoteIntent(intent ModelRequestIntent) error {

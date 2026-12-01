@@ -1,68 +1,52 @@
 package app
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
-// Group by actual catalog intent, never by names or model-supplied input counts.
-func cloudAgentGroupStoryboardModels(rowIDs []string, resolve func(string) (*ModelRequestIntent, error), list func(*ModelRequestIntent) (any, error)) (map[string]any, error) {
-	if len(rowIDs) < 1 || len(rowIDs) > 100 {
-		return nil, BadAuthRequest("请选择1到100个分镜行")
-	}
-	seen := map[string]bool{}
-	for _, id := range rowIDs {
-		if id == "" || seen[id] {
-			return nil, BadAuthRequest("分镜行 ID 不能为空或重复")
-		}
-		seen[id] = true
-	}
-	groups := []map[string]any{}
-	indexes := map[string]int{}
-	rows := []any{}
-	for _, id := range rowIDs {
-		intent, err := resolve(id)
-		if err != nil {
-			rows = append(rows, map[string]any{"rowId": id, "issue": cloudAgentSafeToolError(err)})
-			continue
-		}
-		key, err := json.Marshal(intent)
-		if err != nil {
-			return nil, err
-		}
-		index, exists := indexes[string(key)]
-		if !exists {
-			models, err := list(intent)
-			if err != nil {
-				return nil, err
-			}
-			index = len(groups)
-			indexes[string(key)] = index
-			groups = append(groups, map[string]any{"group": index + 1, "catalog": models, "rowIds": []string{}})
-		}
-		groups[index]["rowIds"] = append(groups[index]["rowIds"].([]string), id)
-		rows = append(rows, map[string]any{"rowId": id, "group": index + 1})
-	}
-	return map[string]any{"groups": groups, "rows": rows, "totalRows": len(rowIDs)}, nil
-}
-
+// cloudAgentQueryModels 是 model_list 的入口：单意图查询与分镜多行查询共用一套结果
+// 合同与分页校验；多行查询只按真实行意图分组，不丢行也不吞掉行级问题。
 func (s *Service) cloudAgentQueryModels(userID, canvasID, arguments string) (any, error) {
-	var args struct {
-		Mode             string   `json:"mode"`
-		ReferenceNodeIDs []string `json:"referenceNodeIds"`
-		StoryboardNodeID string   `json:"storyboardNodeId"`
-		StoryboardRowID  string   `json:"storyboardRowId"`
-		StoryboardRowIDs []string `json:"storyboardRowIds"`
-	}
+	var args cloudAgentModelIntentArgs
 	if err := decodeCloudAgentJSONObject(arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
+	options, err := parseCloudAgentModelQueryOptions(args.View, args.Offset, args.Limit, args.DetailSelectionIDs)
+	if err != nil {
+		return nil, err
+	}
 	if args.StoryboardRowIDs == nil {
-		intent, err := s.cloudAgentModelIntent(userID, canvasID, arguments)
+		intent, modelArgs, err := s.cloudAgentModelIntentWithSpecs(userID, canvasID, arguments)
 		if err != nil {
 			return nil, err
 		}
-		return s.cloudAgentModelList(userID, intent)
+		if intent == nil {
+			return nil, cloudAgentModelQueryRequired("mode", "请指定生成模式后再查询模型")
+		}
+		return s.cloudAgentModelQuery(userID, *intent, cloudAgentModelIntentSpecs(modelArgs), options)
 	}
+	return s.cloudAgentQueryStoryboardModels(userID, canvasID, args, options)
+}
+
+// cloudAgentQueryStoryboardModels 把每一行解析成真实意图后分组；相同意图共用一份
+// 候选目录，行级错误单独返回，不隐藏整行的失败。
+func (s *Service) cloudAgentQueryStoryboardModels(userID, canvasID string, args cloudAgentModelIntentArgs, options cloudAgentModelQueryOptions) (any, error) {
 	if args.StoryboardNodeID == "" || args.StoryboardRowID != "" || args.ReferenceNodeIDs != nil || (args.Mode != "image" && args.Mode != "video") {
-		return nil, BadAuthRequest("多镜头选模需要分镜表、行 ID 列表及 image/video 模式，不能另传引用")
+		return nil, cloudAgentFieldError("storyboardNodeId", "invalid_value", "多镜头查询需要分镜表、行 ID 列表及 image/video 模式，不能另传单行或引用")
+	}
+	if options.View == cloudAgentModelViewDetails {
+		return nil, cloudAgentFieldError("view", "mutually_exclusive", "分镜多行查询不支持详情视图；请按单行或句柄查询")
+	}
+	if len(args.StoryboardRowIDs) < 1 || len(args.StoryboardRowIDs) > 100 {
+		return nil, cloudAgentFieldError("storyboardRowIds", "item_count", "请选择1到100个分镜行")
+	}
+	seen := map[string]bool{}
+	for _, id := range args.StoryboardRowIDs {
+		if id == "" || seen[id] {
+			return nil, cloudAgentFieldError("storyboardRowIds", "invalid_value", "分镜行 ID 不能为空或重复")
+		}
+		seen[id] = true
 	}
 	canvas, err := s.repo.CanvasProjectForUser(userID, canvasID)
 	if err != nil {
@@ -72,13 +56,54 @@ func (s *Service) cloudAgentQueryModels(userID, canvasID, arguments string) (any
 	if err != nil {
 		return nil, err
 	}
-	result, err := cloudAgentGroupStoryboardModels(args.StoryboardRowIDs, func(id string) (*ModelRequestIntent, error) {
-		input, _ := json.Marshal(map[string]any{"mode": args.Mode, "storyboardNodeId": args.StoryboardNodeID, "storyboardRowId": id})
-		return s.cloudAgentModelIntentFromDocument(userID, canvas.ProjectID, string(input), doc)
-	}, func(intent *ModelRequestIntent) (any, error) { return s.cloudAgentModelList(userID, intent) })
-	if err == nil {
-		result["snapshotHash"] = cloudAgentCanvasHash(doc)
-		result["storyboardNodeId"] = args.StoryboardNodeID
+	requested := cloudAgentModelIntentSpecs(args)
+	groups := []map[string]any{}
+	indexes := map[string]int{}
+	rows := []any{}
+	for _, rowID := range args.StoryboardRowIDs {
+		intent, raw, resolveErr := s.cloudAgentStoryboardRowIntent(userID, canvas.ProjectID, args, rowID, doc)
+		if resolveErr != nil {
+			rows = append(rows, map[string]any{"rowId": rowID, "issue": cloudAgentSafeToolError(resolveErr)})
+			continue
+		}
+		key, keyErr := json.Marshal(intent)
+		if keyErr != nil {
+			return nil, keyErr
+		}
+		index, exists := indexes[string(key)]
+		if !exists {
+			catalog, listErr := s.cloudAgentModelQuery(userID, *intent, requested, options)
+			if listErr != nil {
+				return nil, listErr
+			}
+			index = len(groups)
+			indexes[string(key)] = index
+			groups = append(groups, map[string]any{"group": index + 1, "rowCount": 0, "rowIds": []string{}, "catalog": catalog})
+		}
+		_ = raw
+		group := groups[index]
+		group["rowIds"] = append(group["rowIds"].([]string), rowID)
+		group["rowCount"] = len(group["rowIds"].([]string))
+		rows = append(rows, map[string]any{"rowId": rowID, "group": index + 1})
 	}
-	return result, err
+	result := map[string]any{"groups": groups, "rows": rows, "totalRows": len(args.StoryboardRowIDs), "snapshotHash": cloudAgentCanvasHash(doc), "storyboardNodeId": args.StoryboardNodeID}
+	return result, nil
+}
+
+func (s *Service) cloudAgentStoryboardRowIntent(userID, projectID string, args cloudAgentModelIntentArgs, rowID string, doc map[string]any) (*ModelRequestIntent, string, error) {
+	rowArgs := args
+	rowArgs.StoryboardRowIDs = nil
+	rowArgs.StoryboardRowID = rowID
+	rowArgs.View, rowArgs.Offset, rowArgs.Limit, rowArgs.DetailSelectionIDs = "", 0, 0, nil
+	rowArgs.DurationSeconds = 0
+	rowArgs.VideoGenerateAudio = args.VideoGenerateAudio
+	raw, err := json.Marshal(rowArgs)
+	if err != nil {
+		return nil, "", err
+	}
+	intent, err := s.cloudAgentModelIntentFromDocumentWithArgs(userID, projectID, string(raw), rowArgs, doc)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w", err)
+	}
+	return intent, string(raw), nil
 }

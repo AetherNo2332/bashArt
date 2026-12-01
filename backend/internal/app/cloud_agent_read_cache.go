@@ -17,8 +17,12 @@ const cloudAgentMaxReadToolCallsPerRun = platform.DefaultRuntimeAgentReadCallsPe
 
 func cloudAgentReadToolCacheable(name string) bool {
 	switch name {
-	case "canvas_get_state", "storyboard", "model_list", "canvas":
+	case "canvas_get_state", "storyboard", "canvas":
 		return true
+	// model_list 不再跨调用缓存：授权目录、价格档与分组权限都可能在同轮变化，
+	// 复用旧结果会让“可发现候选”与“提交时准入”看到两套事实。预算照常计入。
+	case "model_list":
+		return false
 	default:
 		return false
 	}
