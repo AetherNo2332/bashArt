@@ -71,7 +71,7 @@ type cloudAgentCatalogEntry struct {
 }
 
 func cloudAgentModelListDescription() string {
-	return cloudAgentToolText("model_list") + " 先传 mode 与本次真实输入（referenceNodeIds 或 storyboardNodeId+行），可同时给 size/quality/imageResolution/imageParameters/durationSeconds/videoGenerateAudio；返回的 effectiveSpecs 可按同名参数提交。view=candidates 分页看可计费候选，excluded 看未命中原因，details 用 detailSelectionIds 展开最多 10 项。"
+	return cloudAgentToolText("model_list")
 }
 
 func cloudAgentModelListSchema() map[string]any {

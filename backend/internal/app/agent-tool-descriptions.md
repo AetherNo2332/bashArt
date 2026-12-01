@@ -65,7 +65,7 @@ nodeId 读取当前画布图片或角色卡图，以真实字节附图。摘要�
 
 ## model_list
 
-生成前按 mode 与本次真实输入（referenceNodeIds 或 storyboardNodeId+行）查可用且可计费的模型；素材、规格或模式变化须重查。可同时给 size/quality/imageResolution/imageParameters/durationSeconds/videoGenerateAudio，返回的 effectiveSpecs 可按同名参数提交。复制 selectionId 字符串；不要传模型名、渠道编号、模型键或旧的三字段。候选按 view/offset/limit 分页，no_match 时按 excludedSummary 如实说明；view=details 用 detailSelectionIds 展开最多 10 项。
+按真实输入与目标规格查可计费模型，变化后重查。生成时复制 selectionId 和 effectiveSpecs，禁传名称或裸模型字段。view：candidates 分页候选，excluded 淘汰原因，details 按 detailSelectionIds 展开；no_match 按 excludedSummary 说明。
 
 ## director
 
@@ -340,7 +340,7 @@ create 续用未提交草稿；new_version 使用已有媒体节点ID；分镜�
 
 ## model_selection_id
 
-直接复制 model_list 返回的 selectionId；不要再传模型名、渠道编号或模型键。旧字段与旧句柄返回 model_query_required，需要重新调用 model_list。
+复制 model_list 的 selectionId，禁传名称/渠道/模型键；model_query_required 时重查。
 
 ## parameter_083
 

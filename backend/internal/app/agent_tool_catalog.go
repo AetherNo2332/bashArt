@@ -76,6 +76,12 @@ func builtinAgentToolRegistry() map[string]agentToolRegistration {
 		name, _ := cloudAgentToolSchemaIdentity(schema)
 		tool := builtinAgentToolPolicy(name)
 		tool.name, tool.order, tool.version, tool.schema = name, index, 1, schema
+		// These executors now require record-bound selectionId handles. A sealed
+		// directory from the old bare-selection contract must not resume them.
+		switch name {
+		case "model_list", "generate_media", "generate_media_batch", "storyboard", "canvas_preflight":
+			tool.version = 2
+		}
 		tool.readOnlySchema, tool.noStoryboardSchema = readOnly[name], noStoryboard[name]
 		if err := registerAgentTool(registrations, tool); err != nil {
 			panic(err)
@@ -124,10 +130,10 @@ func builtinAgentToolPolicy(name string) agentToolRegistration {
 		tool.allowed = func(req CloudAgentRequest) bool { return canvas(req) && req.ShortplayEnabled }
 	case "shortplay_asset":
 		tool.allowed, tool.writeOnly = func(req CloudAgentRequest) bool { return canvas(req) && req.ShortplayEnabled }, true
-	case "director", "canvas_list_node_types", "canvas_list_assets", "canvas_read_content",
+	case "model_list", "director", "canvas_list_node_types", "canvas_list_assets", "canvas_read_content",
 		"canvas_search_nodes", "canvas_get_state", "canvas_read_batch_table", "canvas":
 		tool.allowed = canvas
-	case "canvas_undo", "canvas_redo", "canvas_bind_asset", "model_list", "canvas_create_character",
+	case "canvas_undo", "canvas_redo", "canvas_bind_asset", "canvas_create_character",
 		"canvas_edit_batch_table", "canvas_apply_ops", "canvas_arrange_nodes", "generate_media",
 		"generate_media_batch", "media_batch_control", "canvas_build_board", "canvas_preflight":
 		tool.allowed, tool.writeOnly = canvas, true

@@ -221,6 +221,9 @@ func (s *Service) PiToolAdvance(userID, runID, owner, taskID, callID string) (*P
 		return &PiToolReceipt{CallID: callID, Pending: true}, nil
 	}
 	if batch := state.MediaBatch; batch.active() && batch.CallID == callID {
+		if err := s.verifyAgentCapabilityDirectory(&state); err != nil {
+			return nil, s.stopIncompatibleAgentDirectory(run, &state, err)
+		}
 		s.startCloudAgentMediaBatchRunner(userID, runID)
 		return &PiToolReceipt{CallID: callID, Pending: true}, nil
 	}

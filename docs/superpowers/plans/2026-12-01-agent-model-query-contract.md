@@ -267,3 +267,17 @@ git diff --check
 2. 详情价档深度断言、分镜多行组总价、图片/音频/分镜查询到预留、参考视频和用户组计费、并发已满的纯查询验收仍未完成。
 3. 当前工作区 `agent/node_modules` 缺失，未运行 Worker 构建/测试或跨进程 smoke。已读到 `agent/test/tool-contracts.test.ts` 仍把 storyboard 旧渠道字段示例期望为 true，应迁到新合同并实际验证，不能仅生成 JSON 后宣称 Worker 合同通过。
 4. 完善专题文档与 pending-test；如准备 dev PR，再按仓库规则更新 VERSION/CHANGELOG 并执行推送门禁。此阶段未推送、合并、部署或进行真实付费生成。
+
+## 恢复验收接手记录
+
+以 `d7cffc7d4` 为起点完成 A/B/C 恢复合同实施，保留此前已通过的图片、音频、分镜、撤销、计费和审批编辑证据，不将本节视为全部原始复选框的机械完成声明。
+
+- A：从原基线 `fd5ed04cce20b5ff2ac9e6defb4a78832426739d` 提取真实旧 `model_list` / `generate_media` Schema；完整封存后，旧活动和待审批目录在新 Service 恢复时先实测失败（错误地继续），再将五个不兼容选模工具执行器升级到 2，使现有目录校验明确拒绝。旧终态历史仍可被新轮继承，父状态保持不变；新轮拒绝裸字段，可查询新句柄并提交。
+- B：通过真实 Pi 压缩 begin/query/commit 与持久分支恢复后，经工具 dispatch 重查完整候选，改价反映新金额、停用反映 no_match，查询不创建媒体任务/订单；随后按公开规格与句柄创建，预留等于新报价。读预算通过真实 RuntimePolicy 设置验证，不靠改运行态伪造。
+- C：Service 重建覆盖单条/批次 × 渠道/逻辑选择 × 有效/停用八格；校验持久模型/固定线路、价档归属、任务与订单数、可用/预留变化，重复推进不重复预留。隔离 Compose smoke 增加持久审批后重建 Worker 的有效/停用两场景，再重建一次核对无重复任务/订单；不是生产部署。
+- 目录预算：扩大回归发现重复工具描述导致超过 64,000 字节，删除查询帮助方法中的重复附加段并精简权威文案，同步 Schema/harness；未提高上限或扩 baseline。
+- 独立审查补修：实际注册表仍将 `model_list` 设为 writeOnly，旧的只读测试仅走直接 Schema 编译；补真实只读 Run 冻结目录与 dispatch 红态后修注册。活动批次 `/advance` 和后端 runner 绕过快照版本检查的两条路径也先复现再补新提交前校验，保留已提交项结算及终态清理。测试为 `TestCloudAgentModelSelectionReadOnlyFrozenDispatch` 与 `TestCloudAgentModelSelectionLegacyActiveBatch`。
+
+恢复合同测试：`TestCloudAgentModelSelectionLegacyFrozenExecution`、`LegacyHistoryContinues`、`CompactionRequery`、`QueryDispatchBudget`、`ServiceRestart`（均带 `TestCloudAgentModelSelection` 前缀）。命令与最终结果由本阶段提交说明和本地 ledger 记录。
+
+剩余交付阶段：全量 app、统一 verify-before-push 与必要依赖集成；准备 dev PR 时才更新 VERSION/CHANGELOG。真实供应商、正式页面和多实例权限传播仍待获准环境复验，不以本阶段确定性测试冒充。

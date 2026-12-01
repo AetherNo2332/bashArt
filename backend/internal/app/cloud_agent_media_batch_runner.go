@@ -183,6 +183,11 @@ func (s *Service) stepCloudAgentMediaBatch(ctx context.Context, userID, runID st
 	if next < 0 || batch.inFlight() >= batch.Concurrency {
 		return false, nil
 	}
+	// Finished items and terminal cleanup remain available for old directories;
+	// only new submissions require a compatible executor contract.
+	if err := s.verifyAgentCapabilityDirectory(&state); err != nil {
+		return false, s.stopIncompatibleAgentDirectory(run, &state, err)
+	}
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		return false, err

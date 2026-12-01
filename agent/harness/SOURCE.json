@@ -17,7 +17,7 @@
       "file": "TOOL_DESCRIPTIONS.md",
       "source": "backend/internal/app/agent-tool-descriptions.md",
       "stripFrontmatter": false,
-      "sha256": "fcfc1ce0cd39f5c8a23d557434c7e9241eba5c95638f77f38ab91ddf731bc4a9"
+      "sha256": "cbce1ab10dbeef4261eec10175f1be9626b087cf539e2ab7420160db27e76fea"
     }
   ]
 }

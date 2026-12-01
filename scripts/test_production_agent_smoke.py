@@ -17,6 +17,28 @@ spec.loader.exec_module(smoke)
 
 
 class ProductionSmokeTests(unittest.TestCase):
+    def test_recovery_evidence_rejects_unscoped_run_before_query(self):
+        with tempfile.TemporaryDirectory() as directory:
+            harness = smoke.Smoke(directory, Path(directory) / "report.json")
+            with patch.object(harness, "compose") as compose:
+                with self.assertRaisesRegex(AssertionError, "run identity"):
+                    harness.media_recovery_evidence("'; SELECT * FROM tasks; --")
+                compose.assert_not_called()
+
+    def test_recovery_evidence_reads_only_selected_run_and_media_orders(self):
+        with tempfile.TemporaryDirectory() as directory:
+            harness = smoke.Smoke(directory, Path(directory) / "report.json")
+            run_id = "12345678-1234-4234-8234-123456789abc"
+            with patch.object(harness, "compose", return_value=SimpleNamespace(stdout='{"tasks":[],"selection":{"channelModelId":"record-1"}}')) as compose:
+                evidence = harness.media_recovery_evidence(run_id)
+            self.assertEqual(evidence["selection"]["channelModelId"], "record-1")
+            sql = compose.call_args.args[-1]
+            self.assertIn(run_id, sql)
+            self.assertIn("agent_run_id", sql)
+            self.assertIn("billing_orders", sql)
+            self.assertIn("canvas_image", sql)
+            self.assertNotIn("api_key", sql.lower())
+
     def test_container_scope_matches_started_services_and_rejects_leaks(self):
         with tempfile.TemporaryDirectory() as directory:
             harness = smoke.Smoke(directory, Path(directory) / "report.json")
