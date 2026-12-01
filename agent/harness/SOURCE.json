@@ -5,7 +5,7 @@
       "file": "SYSTEM_POLICY.md",
       "source": "backend/internal/prompts/agent-system-policy.md",
       "stripFrontmatter": true,
-      "sha256": "60e816decb4988b179deeaed9aa91690b942690f20a90cb72aa358d90a32539a"
+      "sha256": "eb9cb910bdebb3765705744829cbb638f6a48e61d740962c79bf2589063ac6c4"
     },
     {
       "file": "MEDIA_POLICY.md",
@@ -17,7 +17,7 @@
       "file": "TOOL_DESCRIPTIONS.md",
       "source": "backend/internal/app/agent-tool-descriptions.md",
       "stripFrontmatter": false,
-      "sha256": "9da035f119fecb7386fede48c86828c023d9046b36aaab1e93e311e9df596f20"
+      "sha256": "a9bada8d46c7514a40f2f8d636184d6fabaf806e81b01d5a480fb2700daff2d4"
     }
   ]
 }
