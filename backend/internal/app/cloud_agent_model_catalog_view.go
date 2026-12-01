@@ -242,7 +242,11 @@ func cloudAgentModelDetails(model PublicChannelModel) *cloudAgentModelDetail {
 		}
 		combination := map[string]any{"billingMode": tier.BillingMode}
 		if len(tier.Selector) > 0 {
-			combination["selector"] = tier.Selector
+			selector := make(map[string]string, len(tier.Selector))
+			for name, value := range tier.Selector {
+				selector[cloudAgentPublicSpecName(name)] = value
+			}
+			combination["selector"] = selector
 		}
 		if tier.Resolution != "" {
 			combination["resolution"] = tier.Resolution

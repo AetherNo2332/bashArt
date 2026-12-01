@@ -431,3 +431,109 @@ func TestCloudAgentModelQueryStoryboardRealEntry(t *testing.T) {
 		t.Fatalf("no-match contract: %#v", noMatchOut)
 	}
 }
+
+// 真正 storyboardRowId 入口：行时长属于行事实，不是模型默认；显式给全其余规格时
+// basis 必须仍是 explicit_intent；details 与 billableCombinations 只出现公开键。
+func TestCloudAgentStoryboardSingleRowProvenanceAndQuoteStates(t *testing.T) {
+	s, db, _, _ := storyboardMediaFixture(t)
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := creationDocument(canvas.PayloadJSON)
+	nodes, _ := creationObjects(doc["nodes"])
+	board := nodes["board"]
+	metadata, _ := board["metadata"].(map[string]any)
+	storyboard, _ := metadata["storyboard"].(map[string]any)
+	rows, _ := storyboard["rows"].([]any)
+	base, _ := rows[0].(map[string]any)
+	clone := map[string]any{}
+	for key, value := range base {
+		clone[key] = value
+	}
+	clone["id"], clone["durationSeconds"] = "row-10b", 10
+	storyboard["rows"] = append(rows, clone)
+	rawDoc, _ := json.Marshal(doc)
+	if err := db.Model(canvas).Update("payload_json", string(rawDoc)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ChannelModelPriceTier{ID: "tier-10", ChannelModelID: "video-cm", SelectorKey: `{"videoSeconds":"10"}`, SelectorJSON: `{"videoSeconds":"10"}`, BillingMode: "per_second", UnitPriceMicrocredits: 1, PriceConfigured: true, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowId":"row","size":"9:16","quality":"720p","videoGenerateAudio":false}`)
+	if err != nil {
+		t.Fatalf("true single-row query failed: %v", err)
+	}
+	single, _ := out.(*cloudAgentModelQueryResult)
+	if single == nil || len(single.Models) == 0 {
+		t.Fatalf("true single-row query returned no candidate: %#v", out)
+	}
+	for _, candidate := range single.Models {
+		for _, field := range candidate.DefaultedFields {
+			if field == "durationSeconds" {
+				t.Fatalf("row duration leaked into model defaults: %+v", candidate)
+			}
+		}
+		if len(candidate.DefaultedFields) != 0 {
+			t.Fatalf("fully explicit single-row request still defaulted fields: %+v", candidate.DefaultedFields)
+		}
+		if candidate.Quote == nil || candidate.Quote.Basis != "explicit_intent" {
+			t.Fatalf("fully explicit request must keep explicit_intent basis: %+v", candidate.Quote)
+		}
+	}
+	singleJSON, _ := json.Marshal(single)
+	if strings.Contains(string(singleJSON), `"durationSeconds"`) && strings.Contains(string(singleJSON), `"defaultedFields":["`) && strings.Contains(string(singleJSON), `"durationSeconds"`) {
+		var decoded struct {
+			Models []struct {
+				DefaultedFields []string `json:"defaultedFields"`
+				Quote           struct {
+					Basis string `json:"basis"`
+				} `json:"quote"`
+			} `json:"models"`
+		}
+		if json.Unmarshal(singleJSON, &decoded) == nil {
+			for _, model := range decoded.Models {
+				for _, field := range model.DefaultedFields {
+					if field == "durationSeconds" {
+						t.Fatalf("serialized defaultedFields contains row duration: %s", singleJSON)
+					}
+				}
+				if model.Quote.Basis != "explicit_intent" {
+					t.Fatalf("serialized basis = %q, want explicit_intent", model.Quote.Basis)
+				}
+			}
+		}
+	}
+	detailsOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","view":"details","detailSelectionIds":["`+single.Models[0].SelectionID+`"],"storyboardNodeId":"board","storyboardRowId":"row","size":"9:16","quality":"720p","videoGenerateAudio":false}`)
+	if err != nil {
+		t.Fatalf("single-row details failed: %v", err)
+	}
+	details, _ := detailsOut.(*cloudAgentModelQueryResult)
+	if details == nil || len(details.Models) != 1 || details.Models[0].Details == nil {
+		t.Fatalf("single-row details shape: %#v", detailsOut)
+	}
+	detailJSON, _ := json.Marshal(details.Models[0].Details)
+	for _, internal := range []string{`"videoSeconds"`, `"vquality"`} {
+		if strings.Contains(string(detailJSON), internal) {
+			t.Fatalf("details leaked internal key %s: %s", internal, detailJSON)
+		}
+	}
+	tenOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowIds":["row-10b"]}`)
+	if err != nil {
+		t.Fatalf("10s row query failed: %v", err)
+	}
+	tenGroups, _ := tenOut.(map[string]any)["groups"].([]map[string]any)
+	tenCatalog, _ := tenGroups[0]["catalog"].(*cloudAgentModelQueryResult)
+	if tenGroups[0]["quoteStatus"] != "priced" || tenGroups[0]["quote"] == nil || len(tenCatalog.Models) == 0 {
+		t.Fatalf("10s row has no deterministic positive quote: %+v", tenGroups[0])
+	}
+	emptyOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","offset":999,"storyboardNodeId":"board","storyboardRowIds":["row"]}`)
+	if err != nil {
+		t.Fatalf("empty page query failed: %v", err)
+	}
+	for _, group := range emptyOut.(map[string]any)["groups"].([]map[string]any) {
+		if group["quote"] != nil || group["quoteStatus"] != "empty_page" {
+			t.Fatalf("empty page must not report a quote: %+v", group)
+		}
+	}
+}

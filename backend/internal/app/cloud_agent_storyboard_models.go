@@ -25,7 +25,11 @@ func (s *Service) cloudAgentQueryModels(userID, canvasID, arguments string) (any
 		if intent == nil {
 			return nil, cloudAgentModelQueryRequired("mode", "请指定生成模式后再查询模型")
 		}
-		return s.cloudAgentModelQuery(userID, *intent, cloudAgentModelIntentSpecs(modelArgs), options)
+		requested := cloudAgentModelIntentSpecs(modelArgs)
+		if args.StoryboardRowID != "" {
+			return s.cloudAgentModelQueryWithKnown(userID, *intent, requested, cloudAgentStoryboardKnownSpecs(intent), options)
+		}
+		return s.cloudAgentModelQuery(userID, *intent, requested, options)
 	}
 	var rawFields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(arguments), &rawFields); err != nil {
