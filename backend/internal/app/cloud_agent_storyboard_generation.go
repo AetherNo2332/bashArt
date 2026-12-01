@@ -139,15 +139,18 @@ func cloudAgentStoryboardEffectivePrompt(row map[string]any, mode string) (strin
 
 func cloudAgentMediaCallArguments(a cloudAgentMediaArgs) ([]byte, error) {
 	raw, err := json.Marshal(a)
-	if err != nil || a.StoryboardNodeID == "" {
-		return raw, err
+	if err != nil {
+		return nil, err
 	}
 	var fields map[string]json.RawMessage
 	if err = json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
-	for _, key := range []string{"prompt", "sourceNodeId", "referenceNodeIds", "referenceTransientIds", "durationSeconds"} {
-		delete(fields, key)
+	cloudAgentStripInternalSelection(fields)
+	if a.StoryboardNodeID != "" {
+		for _, key := range []string{"prompt", "sourceNodeId", "referenceNodeIds", "referenceTransientIds", "durationSeconds"} {
+			delete(fields, key)
+		}
 	}
 	return json.Marshal(fields)
 }

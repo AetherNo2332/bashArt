@@ -8,6 +8,24 @@ import (
 	"yingce/backend/internal/repository"
 )
 
+func storyboardSplitSelectionCall(t *testing.T, s *Service, id, arguments string) cloudAgentCall {
+	t.Helper()
+	selection := cloudAgentMediaArgs{ChannelID: "channel", ChannelModelKey: "text-test"}
+	if err := s.bindCloudAgentInternalSelection("user", &selection); err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(arguments), &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["selectionId"] = selection.SelectionID
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return piAgentTestCall(id, "storyboard", string(raw))
+}
+
 func TestCloudAgentStoryboardWritesConfirmedRowsWithoutSplitTask(t *testing.T) {
 	s, db := storyboardSplitTestService(t)
 	req := agentTestRequest()
@@ -85,7 +103,7 @@ func TestCloudAgentStoryboardAsyncSubmitContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := piAgentTestCall("split-call", "storyboard", `{"action":"resplit","nodeId":"board","rowIds":["b"],"request":"延长对视","channelId":"channel","channelModelKey":"text-test"}`)
+	call := storyboardSplitSelectionCall(t, s, "split-call", `{"action":"resplit","nodeId":"board","rowIds":["b"],"request":"延长对视"}`)
 	finish := piAgentTestCall("finish-call", "finish_run", `{"summary":"已提交拆镜，全部任务终态后继续。","continuation":{"when":"all_generations_terminal","instruction":"检查拆镜结果并写回，失败项只报告原因。"}}`)
 	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{call, finish})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, call.ID); err != nil {
@@ -226,7 +244,7 @@ func TestCloudAgentStoryboardApprovalAndBudget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			call := piAgentTestCall("split-call", "storyboard", `{"action":"split","nodeId":"board","channelId":"channel","channelModelKey":"text-test"}`)
+			call := storyboardSplitSelectionCall(t, s, "split-call", `{"action":"split","nodeId":"board"}`)
 			run, state := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{call})
 			if !approved {
 				orders, err := s.repo.BillingOrdersByTaskIDs("user", state.TaskIDs)

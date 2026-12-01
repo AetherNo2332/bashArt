@@ -285,8 +285,13 @@ func (c *cloudAgentToolCompiler) addGenerationTools() {
 		"intent":           map[string]any{"type": "string", "enum": []string{"create", "new_version"}, "description": "默认 create；已有媒体须明确 new_version，在原节点生成新版本，期间旧版可用；成功自动采用，期间用户手动换过版本时只进历史，回执给 versionId 与 adopted。原任务未完成、接单未知或待保存时先恢复原任务，不重付生成"},
 		"storyboardNodeId": str("分镜表节点 ID；分镜模式不传 prompt、引用和时长，由服务端读取行字段"), "storyboardRowId": str("分镜行 ID，与 storyboardNodeId 同时传入"),
 		"mode": map[string]any{"type": "string", "enum": cloudAgentGenerationModeNames()}, "prompt": str(cloudAgentToolText("parameter_070")),
-		"selectionId":     str(cloudAgentToolText("model_selection_id")),
-		"durationSeconds": map[string]any{"type": "integer", "minimum": 0}, "size": str(cloudAgentToolText("parameter_074")), "quality": str(cloudAgentToolText("parameter_075")), "imageResolution": str("图片模型的分辨率档位，与模型目录一致"), "videoGenerateAudio": map[string]any{"type": "boolean", "description": cloudAgentToolText("parameter_076")},
+		"selectionId":                str(cloudAgentToolText("model_selection_id")),
+		"imageParameters":            str("自定义图片参数 JSON 字符串；原样使用 model_list 的 effectiveSpecs.imageParameters"),
+		"videoWatermark":             map[string]any{"type": "boolean", "description": "视频水印选项，须符合所选模型能力"},
+		"videoArkPrivateAssetUpload": map[string]any{"type": "boolean", "description": "视频私有素材上传选项，须符合所选模型能力"},
+		"videoStartFrameNodeId":      str("首帧图片节点 ID"),
+		"videoEndFrameNodeId":        str("尾帧图片节点 ID"),
+		"durationSeconds":            map[string]any{"type": "integer", "minimum": 0}, "size": str(cloudAgentToolText("parameter_074")), "quality": str(cloudAgentToolText("parameter_075")), "imageResolution": str("图片模型的分辨率档位，与模型目录一致"), "videoGenerateAudio": map[string]any{"type": "boolean", "description": cloudAgentToolText("parameter_076")},
 		"snapshotHash": str(cloudAgentToolText("parameter_077")), "nodeId": str(cloudAgentToolText("parameter_078")), "title": str(cloudAgentToolText("parameter_079")), "sourceNodeId": str(cloudAgentToolText("parameter_080")), "referenceNodeIds": map[string]any{"type": "array", "maxItems": 16, "items": str(cloudAgentToolText("parameter_081"))}, "referenceTransientIds": map[string]any{"type": "array", "maxItems": 4, "items": str(cloudAgentToolText("parameter_082"))},
 	}, "mode")
 }

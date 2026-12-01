@@ -252,7 +252,7 @@ func TestCloudAgentPreflightAllowsConcurrentReads(t *testing.T) {
 
 	run, state = writeBatch(t, s, run, &state, []cloudAgentCall{
 		readOnlyCall("call-1", "canvas_get_state"),
-		readOnlyCall("call-2", "model_list"),
+		piAgentTestCall("call-2", "model_list", `{"mode":"video","size":"9:16"}`),
 	})
 	for index, admission := range state.CallAdmissions {
 		if !admission.Allowed {

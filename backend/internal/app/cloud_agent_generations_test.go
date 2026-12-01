@@ -20,7 +20,7 @@ func TestCloudAgentGenerationReturnsImmediatelyAndNotifiesOnCompletion(t *testin
 		t.Fatal(err)
 	}
 	read := piAgentTestCall("read-after", "canvas_get_state", `{}`)
-	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaCall(args), read})
+	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, args), read})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestCloudAgentGenerationActiveTaskLimitReturnsToAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaCall(args)})
+	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, args)})
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)

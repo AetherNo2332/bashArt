@@ -46,7 +46,7 @@ func TestLegacyGenerationWaitCheckpointIsRepairedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaCall(args)})
+	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, args)})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
 		t.Fatal(err)
 	}

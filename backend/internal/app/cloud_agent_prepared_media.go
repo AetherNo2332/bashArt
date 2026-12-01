@@ -27,17 +27,18 @@ type cloudAgentMediaQuote struct {
 // Prepared inputs contain public resource selectors, never resolved credentials.
 // Re-admission must reproduce the same execution and quote before committing.
 type cloudAgentPreparedMedia struct {
-	Version            int                  `json:"version"`
-	Hash               string               `json:"hash"`
-	GenerationID       string               `json:"generationId"`
-	DependencyHash     string               `json:"dependencyHash"`
-	ResolvedHash       string               `json:"resolvedHash"`
-	QuoteHash          string               `json:"quoteHash"`
-	Quote              cloudAgentMediaQuote `json:"quote"`
-	PinnedRoute        *pinnedLogicalRoute  `json:"pinnedRoute,omitempty"`
-	Input              map[string]any       `json:"input,omitempty"`
-	ResourceSignatures map[string]string    `json:"resourceSignatures,omitempty"`
-	CharacterVersions  map[string]string    `json:"characterVersions,omitempty"`
+	Version            int                       `json:"version"`
+	Hash               string                    `json:"hash"`
+	GenerationID       string                    `json:"generationId"`
+	DependencyHash     string                    `json:"dependencyHash"`
+	ResolvedHash       string                    `json:"resolvedHash"`
+	QuoteHash          string                    `json:"quoteHash"`
+	Quote              cloudAgentMediaQuote      `json:"quote"`
+	PinnedRoute        *pinnedLogicalRoute       `json:"pinnedRoute,omitempty"`
+	Selection          *cloudAgentMediaSelection `json:"selection,omitempty"`
+	Input              map[string]any            `json:"input,omitempty"`
+	ResourceSignatures map[string]string         `json:"resourceSignatures,omitempty"`
+	CharacterVersions  map[string]string         `json:"characterVersions,omitempty"`
 }
 
 func (p *cloudAgentPreparedMedia) publicView() *cloudAgentPreparedMedia {
@@ -46,6 +47,7 @@ func (p *cloudAgentPreparedMedia) publicView() *cloudAgentPreparedMedia {
 	}
 	copy := *p
 	copy.Input, copy.ResourceSignatures, copy.PinnedRoute = nil, nil, nil
+	copy.Selection = nil
 	return &copy
 }
 
@@ -213,6 +215,7 @@ func prepareCloudAgentMediaApproval(repo *repository.Repository, userID string, 
 		return nil, err
 	}
 	prepared := &cloudAgentPreparedMedia{Version: 1, GenerationID: newID(), DependencyHash: dependency, ResolvedHash: resolved, QuoteHash: cloudAgentQuoteHash(order), PinnedRoute: pinnedRouteFromPreparedTask(task, order), Input: request.Input, ResourceSignatures: map[string]string{}, Quote: cloudAgentMediaQuote{ID: newID(), ExpiresAt: time.Now().UTC().Add(cloudAgentMediaQuoteLifetime)}}
+	prepared.Selection = &cloudAgentMediaSelection{LogicalModelID: plan.Args.LogicalModelID, ChannelModelID: plan.Args.ChannelModelID}
 	prepared.CharacterVersions = plan.Args.CharacterVersions
 	if order != nil {
 		prepared.Quote.AmountMicrocredits, prepared.Quote.BillingMode = order.AmountMicrocredits, order.BillingMode

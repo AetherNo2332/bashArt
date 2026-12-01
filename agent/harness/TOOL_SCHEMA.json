@@ -4150,6 +4150,10 @@
               "minimum": 0,
               "type": "integer"
             },
+            "imageParameters": {
+              "description": "自定义图片参数 JSON 字符串；原样使用 model_list 的 effectiveSpecs.imageParameters",
+              "type": "string"
+            },
             "imageResolution": {
               "description": "图片模型的分辨率档位，与模型目录一致",
               "type": "string"
@@ -4226,8 +4230,24 @@
               "description": "媒体节点名称",
               "type": "string"
             },
+            "videoArkPrivateAssetUpload": {
+              "description": "视频私有素材上传选项，须符合所选模型能力",
+              "type": "boolean"
+            },
+            "videoEndFrameNodeId": {
+              "description": "尾帧图片节点 ID",
+              "type": "string"
+            },
             "videoGenerateAudio": {
               "description": "是否生成音频，仅视频可用",
+              "type": "boolean"
+            },
+            "videoStartFrameNodeId": {
+              "description": "首帧图片节点 ID",
+              "type": "string"
+            },
+            "videoWatermark": {
+              "description": "视频水印选项，须符合所选模型能力",
               "type": "boolean"
             }
           },
@@ -4259,6 +4279,10 @@
             "durationSeconds": {
               "minimum": 0,
               "type": "integer"
+            },
+            "imageParameters": {
+              "description": "自定义图片参数 JSON 字符串，与 generate_media 相同口径",
+              "type": "string"
             },
             "imageResolution": {
               "description": "同 generate_media",
@@ -4316,7 +4340,13 @@
               "description": "同 generate_media",
               "type": "string"
             },
+            "videoArkPrivateAssetUpload": {
+              "type": "boolean"
+            },
             "videoGenerateAudio": {
+              "type": "boolean"
+            },
+            "videoWatermark": {
               "type": "boolean"
             }
           },
@@ -4495,6 +4525,10 @@
               "minimum": 0,
               "type": "integer"
             },
+            "imageParameters": {
+              "description": "自定义图片参数 JSON 字符串，与 generate_media 相同口径",
+              "type": "string"
+            },
             "imageResolution": {
               "description": "同 generate_media",
               "type": "string"
@@ -4545,7 +4579,13 @@
               "description": "同 generate_media",
               "type": "string"
             },
+            "videoArkPrivateAssetUpload": {
+              "type": "boolean"
+            },
             "videoGenerateAudio": {
+              "type": "boolean"
+            },
+            "videoWatermark": {
               "type": "boolean"
             }
           },

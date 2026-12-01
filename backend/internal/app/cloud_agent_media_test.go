@@ -67,6 +67,22 @@ func agentMediaCall(a cloudAgentMediaArgs) cloudAgentCall {
 	return call
 }
 
+func agentMediaPublicCall(t *testing.T, s *Service, a cloudAgentMediaArgs) cloudAgentCall {
+	t.Helper()
+	if a.SelectionID == "" && a.ChannelID != "" {
+		if err := s.bindCloudAgentInternalSelection("user", &a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := cloudAgentMediaCallArguments(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := cloudAgentCall{ID: "media-call"}
+	call.Function.Name, call.Function.Arguments = "generate_media", string(raw)
+	return call
+}
+
 // Legacy fixtures remain for unrelated business unit tests that are still
 // being migrated; new Pi acceptance tests use agentMediaPiRun below.
 func agentMediaRun(t *testing.T, s *Service, a cloudAgentMediaArgs, permission string, idempotencyKeys ...string) (*model.CloudAgentExecution, cloudAgentRuntime) {
@@ -84,7 +100,7 @@ func agentMediaRun(t *testing.T, s *Service, a cloudAgentMediaArgs, permission s
 	run, decoded := startPiAgentFirstStep(t, s, root.ID)
 	state := *decoded
 	state.ActiveTaskID = ""
-	state.Calls = []cloudAgentCall{agentMediaCall(a)}
+	state.Calls = []cloudAgentCall{agentMediaPublicCall(t, s, a)}
 	state.CallIndex = 0
 	state.PiToolBatchTaskID = state.LastStepTaskID
 	state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "assistant", "content": "", "tool_calls": state.Calls})
@@ -112,7 +128,7 @@ func agentMediaPiRun(t *testing.T, s *Service, db *gorm.DB, a cloudAgentMediaArg
 	if err != nil {
 		t.Fatal(err)
 	}
-	return agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaCall(a)})
+	return agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, a)})
 }
 
 func approveAgentMediaDraft(t *testing.T, s *Service, runID string) {
@@ -252,7 +268,7 @@ func TestCloudAgentMediaReferenceAndSnapshotGuards(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			bad := a
 			test.change(&bad)
-			if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaCall(bad)); err == nil {
+			if _, _, err := s.prepareCloudAgentInternalMedia(run, &state, agentMediaCall(bad), bad); err == nil {
 				t.Fatal("invalid request accepted")
 			}
 		})
@@ -260,13 +276,13 @@ func TestCloudAgentMediaReferenceAndSnapshotGuards(t *testing.T) {
 	if err := db.Model(&model.Resource{}).Where("id = ?", "ref-one").Update("status", "uploading").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaCall(a)); err == nil {
+	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, a)); err == nil {
 		t.Fatal("unready asset accepted")
 	}
 	if err := db.Model(&model.Resource{}).Where("id = ?", "ref-one").Update("user_id", "other").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaCall(a)); err == nil {
+	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, a)); err == nil {
 		t.Fatal("cross-user asset accepted")
 	}
 }
@@ -338,7 +354,10 @@ func TestCloudAgentMediaRejectAndInvalidModelDoNotCreateTasks(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			s, db, a := agentMediaFixture(t)
 			if scenario == "invalid-model" {
-				a.ChannelModelKey = "removed-model"
+				a.SelectionID, _ = s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm"})
+				if err := db.Delete(&model.ChannelModel{}, "id = ?", "video-cm").Error; err != nil {
+					t.Fatal(err)
+				}
 			}
 			run, _ := agentMediaPiRun(t, s, db, a, "request_approval")
 			if err := agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
@@ -411,7 +430,7 @@ func TestCloudAgentMediaRejectAndInvalidModelDoNotCreateTasks(t *testing.T) {
 func TestCloudAgentMediaChangedCanvasRollsBackAdmission(t *testing.T) {
 	s, db, a := agentMediaFixture(t)
 	run, state := agentMediaPiRun(t, s, db, a, "auto")
-	req, plan, err := s.prepareCloudAgentMedia(run, &state, agentMediaCall(a))
+	req, plan, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, a))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +468,7 @@ func TestCloudAgentMediaFillsMissingSnapshotHash(t *testing.T) {
 	want := a.SnapshotHash
 	a.SnapshotHash = ""
 	run, state := agentMediaPiRun(t, s, db, a, "auto", "fill-missing-snapshot")
-	_, plan, err := s.prepareCloudAgentMedia(run, &state, agentMediaCall(a))
+	_, plan, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, a))
 	if err != nil {
 		t.Fatalf("missing snapshotHash should be filled from current canvas: %v", err)
 	}
@@ -751,7 +770,10 @@ func TestCloudAgentAutoMediaSubmitsWithoutApproval(t *testing.T) {
 	// Admission failures are still non-billed tool failures and do not create an
 	// approval or a draft task.
 	invalidService, invalidDB, invalidArgs := agentMediaFixture(t)
-	invalidArgs.ChannelModelKey = "removed-model"
+	invalidArgs.SelectionID, _ = invalidService.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm"})
+	if err := invalidDB.Delete(&model.ChannelModel{}, "id = ?", "video-cm").Error; err != nil {
+		t.Fatal(err)
+	}
 	invalidRun, _ := agentMediaPiRun(t, invalidService, invalidDB, invalidArgs, "auto")
 	var invalidOrdersBefore int64
 	if err := invalidDB.Model(&model.BillingOrder{}).Count(&invalidOrdersBefore).Error; err != nil {
@@ -810,11 +832,11 @@ func TestCloudAgentMediaPromptCountsUnicodeCharacters(t *testing.T) {
 	run, state := agentMediaPiRun(t, s, db, a, "auto")
 	const mentions = "@图片1 @图片2"
 	a.Prompt = strings.Repeat("镜", 16000-len([]rune(mentions))) + mentions
-	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaCall(a)); err != nil {
+	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, a)); err != nil {
 		t.Fatal(err)
 	}
 	a.Prompt += "头"
-	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaCall(a)); err == nil || !strings.Contains(err.Error(), "16001") {
+	if _, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, a)); err == nil || !strings.Contains(err.Error(), "16001") {
 		t.Fatal("missing exact character count")
 	}
 }

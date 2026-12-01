@@ -44,9 +44,10 @@ func setupMultiRouteLogicalAgentFixture(t *testing.T) (*Service, *gorm.DB, cloud
 		}
 	}
 	s.invalidateRouteCatalog()
+	cloudAgentProjectForDefaultModel(t, db, "logical-multi-image")
 	args := baseArgs
 	args.Mode = "image"
-	args.LogicalModelID = "logical-multi-image"
+	args.LogicalModelID = ""
 	args.ChannelID, args.ChannelModelKey = "", ""
 	args.Duration, args.VideoGenerateAudio = 0, nil
 	args.Size, args.ImageResolution, args.Quality = "1024x1024", "", ""
@@ -258,7 +259,7 @@ func setupMultiRouteLogicalBatchFixture(t *testing.T, count int) (*Service, *gor
 		t.Fatal(err)
 	}
 	args := map[string]any{
-		"mode": "image", "logicalModelId": "logical-multi-image", "size": "1024x1024",
+		"mode": "image", "size": "1024x1024",
 		"concurrency": 2, "maxRetriesPerItem": 0, "items": items,
 	}
 	return s, db, args

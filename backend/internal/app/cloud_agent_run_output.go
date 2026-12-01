@@ -51,7 +51,7 @@ func (s *Service) cloudAgentExecutionOutput(userID string, identity cloudAgentRu
 	if view.SinceSeq == 0 && !view.FromStart && len(out.Events) < out.EventCount {
 		out.EventsTruncated = true
 	}
-	out.Approval = state.Approval
+	out.Approval = cloudAgentApprovalOutput(state.Approval)
 	if cloudAgentRunTerminal(run.Status) {
 		out.Approval = nil
 	}

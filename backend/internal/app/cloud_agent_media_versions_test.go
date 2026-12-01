@@ -31,7 +31,7 @@ func TestCloudAgentNewMediaVersionKeepsCurrentUntilApprovedAndFinished(t *testin
 			args.ReferenceNodeIDs = []string{"hero"}
 			args.Intent = "new_version"
 			run, staged := agentMediaPiRun(t, s, db, args, "request_approval")
-			if _, _, err := s.prepareCloudAgentMedia(run, &staged, agentMediaCall(args)); err != nil {
+			if _, _, err := s.prepareCloudAgentMedia(run, &staged, agentMediaPublicCall(t, s, args)); err != nil {
 				t.Fatalf("prepare version: %v", err)
 			}
 			if err := agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {

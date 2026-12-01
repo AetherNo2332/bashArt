@@ -127,6 +127,7 @@ func (b *cloudAgentMediaBatch) nextPending() int {
 type cloudAgentMediaBatchArgs struct {
 	Mode                       string `json:"mode"`
 	SelectionID                string `json:"selectionId,omitempty"`
+	ChannelModelID             string `json:"channelModelId,omitempty"`
 	LogicalModelID             string `json:"logicalModelId"`
 	ChannelID                  string `json:"channelId"`
 	ChannelModelKey            string `json:"channelModelKey"`
@@ -150,6 +151,7 @@ type cloudAgentMediaBatchArgs struct {
 
 func (s *Service) decodeCloudAgentBatchSelection(userID, raw string) (cloudAgentMediaBatchArgs, error) {
 	args, err := decodeCloudAgentMediaBatchArgs(raw)
+	args.ChannelModelID = ""
 	if err != nil || !cloudAgentModelSelectionProvided(raw) {
 		return args, err
 	}
@@ -157,7 +159,7 @@ func (s *Service) decodeCloudAgentBatchSelection(userID, raw string) (cloudAgent
 	if err := s.validateCloudAgentModelSelection(userID, raw, &selection, false); err != nil {
 		return args, err
 	}
-	args.SelectionID = ""
+	args.ChannelModelID = selection.ChannelModelID
 	args.LogicalModelID, args.ChannelID, args.ChannelModelKey = selection.LogicalModelID, selection.ChannelID, selection.ChannelModelKey
 	return args, nil
 }
@@ -245,6 +247,7 @@ func cloudAgentMediaBatchItemArgs(doc map[string]any, args cloudAgentMediaBatchA
 	}
 	a := cloudAgentMediaArgs{
 		Mode: args.Mode, Prompt: prompt, LogicalModelID: args.LogicalModelID, ChannelID: args.ChannelID, ChannelModelKey: args.ChannelModelKey,
+		SelectionID: args.SelectionID, ChannelModelID: args.ChannelModelID,
 		Size: args.Size, Quality: args.Quality, ImageResolution: args.ImageResolution, ImageParameters: args.ImageParameters, NodeID: item.NodeID,
 		Title: strings.TrimSpace(stringValue(node["title"])), ReferenceNodeIDs: []string{},
 	}
@@ -284,7 +287,7 @@ func cloudAgentMediaBatchItemArgs(doc map[string]any, args cloudAgentMediaBatchA
 }
 
 func cloudAgentMediaBatchItemCall(callID string, index int, a cloudAgentMediaArgs) (cloudAgentCall, error) {
-	raw, err := json.Marshal(a)
+	raw, err := cloudAgentMediaCallArguments(a)
 	if err != nil {
 		return cloudAgentCall{}, err
 	}

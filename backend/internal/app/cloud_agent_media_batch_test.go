@@ -59,6 +59,21 @@ func agentMediaBatchRun(t *testing.T, s *Service, args map[string]any, maxGenera
 	run, decoded := startPiAgentFirstStep(t, s, root.ID)
 	state := *decoded
 	raw, _ := json.Marshal(args)
+	var fixture cloudAgentMediaBatchArgs
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.SelectionID == "" && fixture.ChannelID != "" {
+		selection := cloudAgentMediaArgs{ChannelID: fixture.ChannelID, ChannelModelKey: fixture.ChannelModelKey}
+		if err := s.bindCloudAgentInternalSelection("user", &selection); err != nil {
+			t.Fatal(err)
+		}
+		fixture.SelectionID = selection.SelectionID
+	}
+	raw, err = cloudAgentMediaBatchCallArguments(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
 	call := cloudAgentCall{ID: "batch-call"}
 	call.Function.Name, call.Function.Arguments = "generate_media_batch", string(raw)
 	state.ActiveTaskID = ""

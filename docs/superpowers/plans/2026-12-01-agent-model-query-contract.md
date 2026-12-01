@@ -237,3 +237,33 @@
 ## 接收与执行说明
 
 本计划交给 DSH 主会话。先读取计划与两份调查材料，在隔离分支完成实施和最小充分验证；自行解决局部实现选择。发现会改变上述用户可见合同、权限边界或导致生产/数据风险的阻塞时，带具体证据回报。不得先推送后补验证，不得把未实施计划记为完成。
+
+## 核心内部入口修复交接
+
+在 DSH 暂停编辑后，以其 `67457b7f9` 为起点完成集中修复。本节只记录已核验的核心修复，不把原计划其余未完成项改为完成。
+
+- 外部单次生成继续严格解析公开选择；内部批次准备、审批编辑、预检与提交改用 `prepareCloudAgentInternalMedia`，再汇入共享准备流程，不重新把内部选择包装成模型参数，也不恢复任何 JSON 信任标记。
+- 渠道模型内部选择携带记录 ID，并在恢复/提交时现查当前记录与授权；单条审批单独持久化逻辑模型 ID 或渠道模型记录 ID，按调用与审批 hash 匹配后恢复。项目默认在审批后变更不会覆盖原批准选择。
+- 单条与批次的公开调用投影移除内部逻辑/渠道/记录字段，仅显式 `selectionId` 留在公开调用；审批读取接口改用公开 Prepared 投影，内部选择、解析输入、资源签名与固定路线不再经该接口返回。
+- 为公开投影实际包含的自定义图片参数、视频开关与首尾帧字段补齐相应生成 Schema，并重新导出 `agent/harness/TOOL_SCHEMA.json`。服务端业务字段、项目默认和分镜文本默认不作为模型的新选择方式。
+- 将受影响的媒体、分镜、续跑等测试夹具迁到真实公开句柄，保留内部逻辑路线的权重、固定路线、停用及价档漂移断言。原两项批次失败已通过；没有改为跳过或放宽原业务断言。
+
+实际验证：
+
+```powershell
+go test -C backend ./internal/app -run '^(TestCloudAgent(InternalSelection|MultiRoute|PinnedRoute|BatchPinnedRoute|Media|AutoMedia|Storyboard|Selection|ModelSelection|ModelQuery|Permission|Admission|Preflight|Generation|FinishRun|NewMediaVersion|Character|ImageCreatesReferencedNode)|TestGenerationContinuation|TestAgentMedia|TestAgentToolSchema)' -count=1 -timeout 180s
+go test -C backend ./internal/app -run '^TestCloudAgentInternalSelection' -count=1 -timeout 90s
+go test -C backend ./internal/app -run '^(TestCloudAgentInternalSelection|TestCloudAgentEachToolSchemaStaysWithinBudget|TestAgentToolSchemaArtifactMatchesRuntime)$' -count=1 -timeout 90s
+go build -C backend ./...
+go test -C backend ./internal/architecture -count=1
+git diff --check
+```
+
+上述命令实际通过。第三条正则中的 `TestCloudAgentInternalSelection` 带结尾锚，不匹配后缀测试；内部选择用例由第二条及扩大专项实际覆盖，不能重复计数。新增视频链路使用真实画布引用查询，序列化 `effectiveSpecs` 后原样填入生成，经持久化审批恢复创建任务，断言报价等于账单预留。新增批次恢复断言同键重建记录不能替代原记录；新增预检断言公开句柄可核价且不新增任务或订单。
+
+后续仍交由 DSH 按任务 1–6 补齐：
+
+1. 全量审查新合同与内部默认/审批编辑语义，补旧 Run 冻结 Schema、压缩/恢复、动态价格与权限、读预算等原计划用例；现有服务内恢复测试不等于 Worker 跨进程验证。
+2. 详情价档深度断言、分镜多行组总价、图片/音频/分镜查询到预留、参考视频和用户组计费、并发已满的纯查询验收仍未完成。
+3. 当前工作区 `agent/node_modules` 缺失，未运行 Worker 构建/测试或跨进程 smoke。已读到 `agent/test/tool-contracts.test.ts` 仍把 storyboard 旧渠道字段示例期望为 true，应迁到新合同并实际验证，不能仅生成 JSON 后宣称 Worker 合同通过。
+4. 完善专题文档与 pending-test；如准备 dev PR，再按仓库规则更新 VERSION/CHANGELOG 并执行推送门禁。此阶段未推送、合并、部署或进行真实付费生成。

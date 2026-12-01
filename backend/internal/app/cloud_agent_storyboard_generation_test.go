@@ -27,7 +27,10 @@ func storyboardMediaFixture(t *testing.T) (*Service, *gorm.DB, map[string]any, m
 	if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
 		t.Fatal(err)
 	}
-	args := map[string]any{"mode": "video", "storyboardNodeId": "board", "storyboardRowId": "row", "nodeId": a.NodeID, "title": "镜头视频", "channelId": a.ChannelID, "channelModelKey": a.ChannelModelKey, "size": "9:16", "snapshotHash": cloudAgentCanvasHash(doc)}
+	if err := s.bindCloudAgentInternalSelection("user", &a); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"mode": "video", "storyboardNodeId": "board", "storyboardRowId": "row", "nodeId": a.NodeID, "title": "镜头视频", "selectionId": a.SelectionID, "size": "9:16", "snapshotHash": cloudAgentCanvasHash(doc)}
 	doc, _ = creationDocument(string(raw))
 	return s, db, doc, args
 }

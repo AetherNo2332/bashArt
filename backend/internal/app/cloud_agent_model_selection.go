@@ -162,7 +162,7 @@ func cloudAgentModeLabel(mode string) string {
 // Agent 表面只有 selectionId 一种显式选择：它按渠道模型记录身份解析成当前的渠道与
 // 模型键，下游代码只看到归一化后的内部字段。旧三字段入参不再是可选方式：模型发来的
 // 旧入参返回可识别的 model_query_required，要求重新查询；服务端自己解析的默认模型
-// （serverDefault）与内部重放（_serverResolved）不受此限。
+// （serverDefault）与从持久化审批恢复的选择通过服务端类型化入口传入。
 func (s *Service) validateCloudAgentModelSelection(userID, raw string, a *cloudAgentMediaArgs, serverDefaultFlags ...bool) error {
 	serverDefault := len(serverDefaultFlags) > 0 && serverDefaultFlags[0]
 	if err := validateCloudAgentModelSelectionFields(raw); err != nil {
@@ -185,6 +185,7 @@ func (s *Service) validateCloudAgentModelSelection(userID, raw string, a *cloudA
 		return err
 	}
 	a.LogicalModelID, a.ChannelID, a.ChannelModelKey = selection.LogicalModelID, selection.ChannelID, selection.ChannelModelKey
+	a.ChannelModelID = selection.ChannelModelID
 	return nil
 }
 

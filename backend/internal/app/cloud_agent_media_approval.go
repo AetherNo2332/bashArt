@@ -47,12 +47,12 @@ func (s *Service) updateCloudAgentMediaApproval(repo *repository.Repository, run
 	if err := applyCloudAgentMediaApprovalSettings(&args, settings); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(args)
+	raw, err := cloudAgentMediaCallArguments(args)
 	if err != nil {
 		return err
 	}
 	call.Function.Arguments = string(raw)
-	req, plan, err := s.prepareCloudAgentMedia(run, state, call)
+	req, plan, err := s.prepareCloudAgentInternalMedia(run, state, call, args)
 	if err != nil {
 		return err
 	}
@@ -61,7 +61,7 @@ func (s *Service) updateCloudAgentMediaApproval(repo *repository.Repository, run
 		return err
 	}
 	args = plan.Args
-	raw, err = json.Marshal(args)
+	raw, err = cloudAgentMediaCallArguments(args)
 	if err != nil {
 		return err
 	}
@@ -106,6 +106,7 @@ func applyCloudAgentMediaApprovalSettings(args *cloudAgentMediaArgs, settings Cl
 		return BadAuthRequest("仅图片或视频生成审批支持修改模型和规格")
 	}
 	args.LogicalModelID, args.ChannelID, args.ChannelModelKey = settings.LogicalModelID, settings.ChannelID, settings.ChannelModelKey
+	args.SelectionID, args.ChannelModelID = "", ""
 	// These settings now come directly from the user, not the Agent's proposal.
 	args.Size, args.ImageResolution, args.Quality = settings.Size, settings.ImageResolution, settings.Quality
 	args.ImageParameters = settings.ImageParameters
@@ -207,7 +208,7 @@ func (s *Service) updateCloudAgentMediaBatchApproval(repo *repository.Repository
 		prepared = append(prepared, cloudAgentMediaBatchPrepared{plan: plan, item: item, model: name})
 		if index == 0 {
 			batch.ModelName = name
-			args.SelectionID = ""
+			args.SelectionID, args.ChannelModelID = stored.SelectionID, stored.ChannelModelID
 			args.LogicalModelID, args.ChannelID, args.ChannelModelKey = stored.LogicalModelID, stored.ChannelID, stored.ChannelModelKey
 			args.Size, args.Quality, args.ImageResolution, args.ImageParameters = stored.Size, stored.Quality, stored.ImageResolution, stored.ImageParameters
 			args.VideoGenerateAudio, args.VideoWatermark, args.VideoArkPrivateAssetUpload = stored.VideoGenerateAudio, stored.VideoWatermark, stored.VideoArkPrivateAssetUpload
@@ -228,7 +229,7 @@ func (s *Service) updateCloudAgentMediaBatchApproval(repo *repository.Repository
 	} else if len(raw) > cloudAgentMediaBatchStateLimit {
 		return BadAuthRequest("批量生成审批内容过长，请拆分批次")
 	}
-	raw, err := json.Marshal(args)
+	raw, err := cloudAgentMediaBatchCallArguments(args)
 	if err != nil {
 		return err
 	}
@@ -288,7 +289,7 @@ func (s *Service) prepareCloudAgentBatchApprovalEdit(run *model.CloudAgentExecut
 	}
 	// Keep the approval in the state: user-selected settings must not be
 	// replaced by the Agent's configuration inheritance rules.
-	req, plan, err := s.prepareCloudAgentMedia(run, state, itemCall)
+	req, plan, err := s.prepareCloudAgentInternalMedia(run, state, itemCall, itemArgs)
 	if err != nil {
 		return cloudAgentMediaBatchPrepared{}, cloudAgentMediaArgs{}, err
 	}
