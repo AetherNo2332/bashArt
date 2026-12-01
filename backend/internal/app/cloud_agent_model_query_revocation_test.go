@@ -48,6 +48,10 @@ func TestCloudAgentModelDisableRevokesQueryAndGeneration(t *testing.T) {
 	if err := db.Model(&model.BillingOrder{}).Count(&ordersBefore).Error; err != nil {
 		t.Fatal(err)
 	}
+	callID := ""
+	if len(state.Calls) > 0 {
+		callID = state.Calls[0].ID
+	}
 	if err := s.executeCloudAgentToolCall(run, &state); err != nil {
 		t.Fatal(err)
 	}
@@ -65,17 +69,28 @@ func TestCloudAgentModelDisableRevokesQueryAndGeneration(t *testing.T) {
 	if tasksBefore != tasksAfter || ordersBefore != ordersAfter {
 		t.Fatalf("disabled model had side effects: tasks %d→%d orders %d→%d", tasksBefore, tasksAfter, ordersBefore, ordersAfter)
 	}
+	if callID == "" {
+		t.Fatal("media call ID missing")
+	}
 	foundQueryRequired := false
 	for _, event := range state.Events {
-		if event.Type != "tool_failed" {
+		if event.Type != "tool_failed" || event.Payload["callId"] != callID {
 			continue
 		}
 		result, _ := event.Payload["result"].(map[string]any)
-		if result["reason"] == "invalid_tool_arguments" {
+		if result["reason"] == "invalid_tool_arguments" && result["field"] == "selectionId" && result["issue"] == "model_query_required" {
 			foundQueryRequired = true
 		}
 	}
 	if !foundQueryRequired {
-		t.Fatalf("expected recognizable selection rejection, events=%+v", state.Events)
+		t.Fatalf("expected selectionId/model_query_required for the media call, events=%+v", state.Events)
+	}
+	canonical, _ := state.Canonical.Messages[len(state.Canonical.Messages)-1]["content"].(string)
+	var receipt map[string]any
+	if err := json.Unmarshal([]byte(canonical), &receipt); err != nil {
+		t.Fatalf("canonical tool receipt: %v", err)
+	}
+	if receipt["reason"] != "invalid_tool_arguments" || receipt["field"] != "selectionId" || receipt["issue"] != "model_query_required" {
+		t.Fatalf("canonical receipt mismatch: %s", canonical)
 	}
 }
