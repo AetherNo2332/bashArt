@@ -152,6 +152,13 @@ func TestCloudAgentStoryboardRowQueryCreatesReservedTask(t *testing.T) {
 	if fmt.Sprint(config["channelId"]) != resolved.ChannelID || fmt.Sprint(config["channelModelKey"]) != resolved.ChannelModelKey || stringValue(config["priceTierId"]) == "" {
 		t.Fatalf("task selection mismatch: config=%+v resolved=%+v", config, resolved)
 	}
+	var tier model.ChannelModelPriceTier
+	if err := db.First(&tier, "id = ?", stringValue(config["priceTierId"])).Error; err != nil {
+		t.Fatal(err)
+	}
+	if tier.ChannelModelID != resolved.ChannelModelID || !tier.Enabled || !tier.PriceConfigured {
+		t.Fatalf("task tier not an enabled tier of the resolved record: tier=%+v resolved=%+v", tier, resolved)
+	}
 	if fmt.Sprint(config["videoSeconds"]) != fmt.Sprint(duration) {
 		t.Fatalf("task duration %v differs from row fact %d", config["videoSeconds"], duration)
 	}

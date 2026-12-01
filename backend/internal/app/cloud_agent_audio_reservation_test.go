@@ -36,6 +36,17 @@ func TestCloudAgentAudioModelQueryApprovalRoundTrip(t *testing.T) {
 	if err := db.Model(canvas).Update("payload_json", string(rawDoc)).Error; err != nil {
 		t.Fatal(err)
 	}
+	var tasksBefore, ordersBefore int64
+	if err := db.Model(&model.Task{}).Where("type = ?", "canvas_audio").Count(&tasksBefore).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.BillingOrder{}).Where("task_id IN (?)", db.Model(&model.Task{}).Select("id").Where("type = ?", "canvas_audio")).Count(&ordersBefore).Error; err != nil {
+		t.Fatal(err)
+	}
+	var accountBeforeQuery model.CreditAccount
+	if err := db.Where("user_id = ?", "user").First(&accountBeforeQuery).Error; err != nil {
+		t.Fatal(err)
+	}
 	query := `{"mode":"audio","referenceNodeIds":["character-card"]}`
 	out, err := s.cloudAgentQueryModels("user", "agent-canvas", query)
 	if err != nil {
@@ -61,6 +72,20 @@ func TestCloudAgentAudioModelQueryApprovalRoundTrip(t *testing.T) {
 		t.Fatalf("audio query result: %s", rawQuery)
 	}
 	candidate := receipt.Models[0]
+	var afterQueryTasks, afterQueryOrders int64
+	if err := db.Model(&model.Task{}).Where("type = ?", "canvas_audio").Count(&afterQueryTasks).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.BillingOrder{}).Where("task_id IN (?)", db.Model(&model.Task{}).Select("id").Where("type = ?", "canvas_audio")).Count(&afterQueryOrders).Error; err != nil {
+		t.Fatal(err)
+	}
+	var accountAfterQuery model.CreditAccount
+	if err := db.Where("user_id = ?", "user").First(&accountAfterQuery).Error; err != nil {
+		t.Fatal(err)
+	}
+	if afterQueryTasks != tasksBefore || afterQueryOrders != ordersBefore || accountAfterQuery.AvailableMicrocredits != accountBeforeQuery.AvailableMicrocredits || accountAfterQuery.ReservedMicrocredits != accountBeforeQuery.ReservedMicrocredits {
+		t.Fatalf("audio query had side effects: tasks %d→%d orders %d→%d credits %+v→%+v", tasksBefore, afterQueryTasks, ordersBefore, afterQueryOrders, accountBeforeQuery, accountAfterQuery)
+	}
 	detailsOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"audio","view":"details","detailSelectionIds":["`+candidate.SelectionID+`"],"referenceNodeIds":["character-card"]}`)
 	if err != nil {
 		t.Fatalf("audio details failed: %v", err)
@@ -72,17 +97,6 @@ func TestCloudAgentAudioModelQueryApprovalRoundTrip(t *testing.T) {
 	detail := details.Models[0].Details
 	if detail.ParameterContract != "not_structured" || !strings.Contains(detail.ParameterContractNote, "音色") || detail.OptionConstraints != nil {
 		t.Fatalf("audio parameter contract: %+v", detail)
-	}
-	var tasksBefore, ordersBefore int64
-	if err := db.Model(&model.Task{}).Where("type = ?", "canvas_audio").Count(&tasksBefore).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(&model.BillingOrder{}).Where("task_id IN (?)", db.Model(&model.Task{}).Select("id").Where("type = ?", "canvas_audio")).Count(&ordersBefore).Error; err != nil {
-		t.Fatal(err)
-	}
-	var accountBefore model.CreditAccount
-	if err := db.Where("user_id = ?", "user").First(&accountBefore).Error; err != nil {
-		t.Fatal(err)
 	}
 	args := cloudAgentMediaArgs{Mode: "audio", Prompt: "你好，测试音频", SelectionID: candidate.SelectionID, SnapshotHash: cloudAgentCanvasHash(doc), NodeID: "audio-1", Title: "音频", ReferenceNodeIDs: []string{"character-card"}}
 	specs, err := json.Marshal(candidate.EffectiveSpecs)
@@ -126,6 +140,10 @@ func TestCloudAgentAudioModelQueryApprovalRoundTrip(t *testing.T) {
 	}
 	if afterPrepareTasks != tasksBefore || afterPrepareOrders != ordersBefore {
 		t.Fatalf("audio preparation had side effects: tasks %d→%d orders %d→%d", tasksBefore, afterPrepareTasks, ordersBefore, afterPrepareOrders)
+	}
+	var accountBeforeExecute model.CreditAccount
+	if err := db.Where("user_id = ?", "user").First(&accountBeforeExecute).Error; err != nil {
+		t.Fatal(err)
 	}
 	if err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", ""); err != nil {
 		t.Fatal(err)
@@ -177,7 +195,7 @@ func TestCloudAgentAudioModelQueryApprovalRoundTrip(t *testing.T) {
 	if err := db.Where("user_id = ?", "user").First(&accountAfter).Error; err != nil {
 		t.Fatal(err)
 	}
-	if delta := accountAfter.ReservedMicrocredits - accountBefore.ReservedMicrocredits; delta < candidate.Quote.AmountMicrocredits {
-		t.Fatalf("audio reservation below quote: before=%+v after=%+v", accountBefore, accountAfter)
+	if delta := accountAfter.ReservedMicrocredits - accountBeforeExecute.ReservedMicrocredits; delta != candidate.Quote.AmountMicrocredits {
+		t.Fatalf("audio reservation %d differs from quote %d: before=%+v after=%+v", delta, candidate.Quote.AmountMicrocredits, accountBeforeExecute, accountAfter)
 	}
 }

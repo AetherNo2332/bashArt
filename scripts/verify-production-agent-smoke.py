@@ -338,13 +338,15 @@ class Smoke:
 
     def agent_generate_image(self, canvas, node_id, intent):
         scenario = "media_" + uuid.uuid4().hex[:8]
-        args = {"mode": "image", "nodeId": node_id, "title": "Version image", "prompt": "Media version acceptance",
-                "referenceNodeIds": [], "channelId": self.channel, "channelModelKey": "gpt-image-1", "size": "1024x1024",
-                "snapshotHash": "$snapshotHash"}
+        args = {"$mergeEffectiveSpecs": True, "mode": "image", "nodeId": node_id, "title": "Version image",
+                "prompt": "Media version acceptance", "referenceNodeIds": [], "size": "1024x1024",
+                "snapshotHash": "$snapshotHash", "selectionId": "$selectionId"}
         if intent == "new_version":
             args["intent"] = "new_version"
         self.stub("control", {"scenario": scenario, "steps": [
-            {"tool": "canvas_get_state"}, {"tool": "generate_media", "args": args},
+            {"tool": "canvas_get_state"},
+            {"tool": "model_list", "args": {"mode": "image", "size": "1024x1024", "referenceNodeIds": []}},
+            {"tool": "generate_media", "args": args},
             {"tool": "finish_run", "args": {"summary": "Media request submitted"}}]})
         run = self.api("POST", "/agent/runs", {"canvasId": canvas, "prompt": "AGENT_PARITY_SCENARIO:" + scenario,
             "channelId": self.channel, "channelModelKey": "agent-parity-model", "permissionMode": "auto",
