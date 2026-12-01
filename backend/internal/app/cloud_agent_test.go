@@ -414,9 +414,21 @@ func TestPiModelStepUsesGoWorkerAndPersistsProviderResponse(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
 		}
-		encoded, _ := json.Marshal(body["tools"])
-		if strings.Contains(string(encoded), "canvas_apply_ops") || strings.Contains(string(encoded), "generate_media") {
-			t.Error("read-only request exposed write tools")
+		entries, _ := body["tools"].([]any)
+		modelList := false
+		for _, entry := range entries {
+			tool, _ := entry.(map[string]any)
+			function, _ := tool["function"].(map[string]any)
+			name, _ := function["name"].(string)
+			if name == "canvas_apply_ops" || name == "generate_media" {
+				t.Errorf("read-only request exposed write tool %s", name)
+			}
+			if name == "model_list" {
+				modelList = true
+			}
+		}
+		if !modelList {
+			t.Error("read-only request must expose model_list")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"测试回复"}}]}`))
