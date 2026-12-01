@@ -180,7 +180,7 @@ func (s *Service) cloudAgentModelEvaluateEntry(userID string, entry cloudAgentCa
 		Quote: cloudAgentModelQuoteView(prepared.Quote, requested, effective),
 	}
 	if withDetails {
-		candidate.Details = cloudAgentModelDetails(candidate.Capability, entry.model.CapabilityConfig)
+		candidate.Details = cloudAgentModelDetails(entry.model)
 	}
 	return candidate, nil, nil
 }

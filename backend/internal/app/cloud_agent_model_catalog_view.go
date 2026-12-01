@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"sort"
 	"strconv"
@@ -58,12 +59,14 @@ type cloudAgentModelQuote struct {
 }
 
 type cloudAgentModelDetail struct {
-	ParameterContract     string         `json:"parameterContract,omitempty"`
-	ParameterContractNote string         `json:"parameterContractNote,omitempty"`
-	SubmittableFields     []string       `json:"submittableFields"`
-	InputConstraints      map[string]any `json:"inputConstraints,omitempty"`
-	OptionConstraints     map[string]any `json:"optionConstraints,omitempty"`
-	ImageSize             map[string]any `json:"imageSize,omitempty"`
+	ParameterContract     string           `json:"parameterContract,omitempty"`
+	ParameterContractNote string           `json:"parameterContractNote,omitempty"`
+	SubmittableFields     []string         `json:"submittableFields"`
+	InputConstraints      map[string]any   `json:"inputConstraints,omitempty"`
+	OptionConstraints     map[string]any   `json:"optionConstraints,omitempty"`
+	ImageSize             map[string]any   `json:"imageSize,omitempty"`
+	ImageParameters       any              `json:"imageParameters,omitempty"`
+	BillableCombinations  []map[string]any `json:"billableCombinations,omitempty"`
 }
 
 type cloudAgentModelExclusionSum struct {
@@ -108,43 +111,60 @@ func isASCIIDigits(value string) bool {
 	return true
 }
 
-// cloudAgentModelEffectiveSpecs 把归一后的内部意图投影成公开规格：同名参数可按
-// 返回的 effectiveSpecs 原样提交。
+// cloudAgentModelEffectiveSpecs 把归一后的内部意图投影成公开规格：每个公开字段按
+// 生成入口声明的 JSON 类型输出（durationSeconds 为整数、videoGenerateAudio 为布尔、
+// 其余为字符串），保证 effectiveSpecs 可以原样复制回生成参数。
 func cloudAgentModelEffectiveSpecs(intent ModelRequestIntent) map[string]any {
 	specs := map[string]any{}
 	options := intent.Options
 	switch intent.Capability {
 	case "image":
-		copyModelSpec(specs, options, "size", "size")
-		copyModelSpec(specs, options, "quality", "quality")
-		copyModelSpec(specs, options, "imageResolution", "imageResolution")
-		copyModelSpec(specs, options, "imageParameters", "imageParameters")
+		copyModelSpecString(specs, options, "size", "size")
+		copyModelSpecString(specs, options, "quality", "quality")
+		copyModelSpecString(specs, options, "imageResolution", "imageResolution")
+		copyModelSpecString(specs, options, "imageParameters", "imageParameters")
 	case "video":
-		copyModelSpec(specs, options, "size", "size")
-		copyModelSpec(specs, options, "vquality", "quality")
-		copyModelSpec(specs, options, "videoSeconds", "durationSeconds")
-		if value, exists := options["videoGenerateAudio"]; exists {
-			if flag, ok := modelSpecBool(value); ok {
-				specs["videoGenerateAudio"] = flag
-			}
+		copyModelSpecString(specs, options, "size", "size")
+		copyModelSpecString(specs, options, "vquality", "quality")
+		if seconds, ok := modelSpecInt(options["videoSeconds"]); ok && seconds > 0 {
+			specs["durationSeconds"] = seconds
+		}
+		if flag, ok := modelSpecBool(options["videoGenerateAudio"]); ok {
+			specs["videoGenerateAudio"] = flag
 		}
 	}
 	return specs
 }
 
-func copyModelSpec(target map[string]any, source map[string]any, key, publicKey string) {
+func copyModelSpecString(target map[string]any, source map[string]any, key, publicKey string) {
 	value, exists := source[key]
-	if !exists || value == nil || strings.TrimSpace(toStringValue(value)) == "" {
+	if !exists || value == nil {
 		return
 	}
-	target[publicKey] = value
+	text, ok := value.(string)
+	if !ok || strings.TrimSpace(text) == "" {
+		return
+	}
+	target[publicKey] = text
 }
 
-func toStringValue(value any) string {
-	if text, ok := value.(string); ok {
-		return text
+func modelSpecInt(value any) (int, bool) {
+	switch typed := value.(type) {
+	case int:
+		return typed, true
+	case int64:
+		return int(typed), true
+	case float64:
+		return int(typed), typed == float64(int(typed))
+	case json.Number:
+		parsed, err := typed.Int64()
+		return int(parsed), err == nil
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(typed))
+		return parsed, err == nil
+	default:
+		return 0, false
 	}
-	return ""
 }
 
 func modelSpecBool(value any) (bool, bool) {
@@ -186,25 +206,43 @@ func cloudAgentModelQuoteView(quote *LogicalModelQuote, requested map[string]any
 	}
 }
 
-// cloudAgentModelDetails 展开当前模式可提交的紧凑合同；图像参数与选项只发布
-// 校验值、范围与默认值，不发布供应商键或原始能力对象。
-func cloudAgentModelDetails(capability string, config map[string]any) *cloudAgentModelDetail {
-	detail := &cloudAgentModelDetail{SubmittableFields: cloudAgentModelSubmittableFields(capability)}
+// cloudAgentModelDetails 从规范化能力与实际启用价格档投影可提交合同：约束按能力
+// 分段（image/video 各自声明 inputs/options/imageSize），可计费组合只列当前启用的档位选择器。
+func cloudAgentModelDetails(model PublicChannelModel) *cloudAgentModelDetail {
+	capability := normalizeCapability(model.Capability)
+	detail := &cloudAgentModelDetail{SubmittableFields: cloudAgentModelSubmittableFields(capability), BillableCombinations: []map[string]any{}}
 	if capability == "audio" {
 		detail.ParameterContract = "not_structured"
 		detail.ParameterContractNote = "当前目录未结构化音频可选参数；提交仍按所用协议校验音色、格式与输入约束"
 	}
-	if config == nil {
-		return detail
+	if section, ok := model.CapabilityConfig[capability].(map[string]any); ok && section != nil {
+		detail.InputConstraints = cloudAgentModelConstraintMap(section["inputs"])
+		detail.OptionConstraints = cloudAgentModelConstraintMap(section["options"])
+		if imageSize, ok := section["imageSize"].(map[string]any); ok {
+			detail.ImageSize = imageSize
+		}
+		if parameters, ok := section["parameters"]; ok {
+			detail.ImageParameters = parameters
+		}
 	}
-	detail.InputConstraints = cloudAgentModelConstraintMap(config["inputs"])
-	detail.OptionConstraints = cloudAgentModelConstraintMap(config["options"])
-	if imageSize, ok := config["imageSize"].(map[string]any); ok {
-		detail.ImageSize = imageSize
+	for _, tier := range model.PriceTiers {
+		if tier.BillingMode == "" || len(detail.BillableCombinations) >= 20 {
+			continue
+		}
+		combination := map[string]any{"billingMode": tier.BillingMode}
+		if len(tier.Selector) > 0 {
+			combination["selector"] = tier.Selector
+		}
+		if tier.Resolution != "" {
+			combination["resolution"] = tier.Resolution
+		}
+		if tier.VideoSeconds > 0 {
+			combination["durationSeconds"] = tier.VideoSeconds
+		}
+		detail.BillableCombinations = append(detail.BillableCombinations, combination)
 	}
 	return detail
 }
-
 func cloudAgentModelSubmittableFields(capability string) []string {
 	switch capability {
 	case "image":

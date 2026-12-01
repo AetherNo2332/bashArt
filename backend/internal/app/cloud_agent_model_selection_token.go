@@ -102,14 +102,26 @@ func (s *Service) resolveCloudAgentSelectionID(userID, token string) (cloudAgent
 	}
 	channelModelID := strings.TrimSpace(claims.ChannelModelID)
 	channelModel, err := s.repo.ChannelModel(channelModelID)
-	if err != nil || channelModel == nil {
-		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 指向的渠道模型记录已不存在：请重新调用 model_list")
+	if err != nil {
+		if s.repo.IsMissing(err) {
+			return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 指向的渠道模型记录已不存在：请重新调用 model_list")
+		}
+		return cloudAgentSelection{}, err
+	}
+	if channelModel == nil {
+		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 指向的渠道模型记录不存在：请重新调用 model_list")
 	}
 	if !channelModel.Enabled {
 		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 指向的模型已停用：请重新调用 model_list")
 	}
 	channel, err := s.repo.SystemChannel(channelModel.ChannelID)
-	if err != nil || channel == nil || !channel.Enabled {
+	if err != nil {
+		if s.repo.IsMissing(err) {
+			return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 指向的模型线路已不存在：请重新调用 model_list")
+		}
+		return cloudAgentSelection{}, err
+	}
+	if channel == nil || !channel.Enabled {
 		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 指向的模型线路当前不可用：请重新调用 model_list")
 	}
 	access, err := s.userGroupAccess(userID)
