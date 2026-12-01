@@ -84,10 +84,14 @@ class Smoke:
     image: ${CANVAS_BACKEND_IMAGE}
     environment:
       CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS: model-stub,backend
+      NO_PROXY: "localhost,127.0.0.1,::1,backend,agent,web,model-stub,postgres,redis"
+      no_proxy: "localhost,127.0.0.1,::1,backend,agent,web,model-stub,postgres,redis"
   agent:
     image: ${CANVAS_AGENT_IMAGE}
     environment:
       CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS: model-stub,backend
+      NO_PROXY: "localhost,127.0.0.1,::1,backend,agent,web,model-stub"
+      no_proxy: "localhost,127.0.0.1,::1,backend,agent,web,model-stub"
   migrate:
     image: ${CANVAS_BACKEND_IMAGE}
 ''', encoding="utf-8")
