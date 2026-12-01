@@ -100,7 +100,15 @@ func (s *Service) resolveCloudAgentSelectionID(userID, token string) (cloudAgent
 	if strings.TrimSpace(claims.ChannelModelID) == "" {
 		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 缺少渠道模型记录身份：请重新调用 model_list")
 	}
-	channelModelID := strings.TrimSpace(claims.ChannelModelID)
+	return s.resolveCloudAgentSelectionRecord(userID, strings.TrimSpace(claims.ChannelModelID))
+}
+
+// resolveCloudAgentSelectionRecord 按记录身份读取当前记录、所属系统和分组权限；
+// 记录不存在与数据库故障分开返回，不把基础设施错误伪装成“句柄失效”。
+func (s *Service) resolveCloudAgentSelectionRecord(userID, channelModelID string) (cloudAgentSelection, error) {
+	if strings.TrimSpace(channelModelID) == "" {
+		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 缺少渠道模型记录身份：请重新调用 model_list")
+	}
 	channelModel, err := s.repo.ChannelModel(channelModelID)
 	if err != nil {
 		if s.repo.IsMissing(err) {
