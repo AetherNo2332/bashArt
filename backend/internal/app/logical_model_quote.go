@@ -54,6 +54,10 @@ func (s *Service) prepareChannelModelQuote(userID string, req ChannelModelQuoteR
 		return nil, err
 	}
 	config = input["config"].(map[string]any)
+	// 报价与提交共用同一份无副作用能力验证：查询不得为实际提交必然拒绝的组合报价。
+	if err := s.ValidateTaskCapability(input); err != nil {
+		return nil, ModelCapabilityNotSupported(err.Error())
+	}
 	estimate := estimateTaskBillingTokens(input, req.Intent.Capability)
 	intent := ModelRequestIntentFromTaskInput(input, "canvas_"+req.Intent.Capability, req.Intent.Operation)
 	order, err := s.newBillingOrderWithPriceTier(userID, "", "quote", req.ChannelID, req.ModelKey, req.Intent.Capability, "model_quote", requestedBillingQuantity(req.Intent.Capability, config), estimate, stringValue(config["priceTierId"]), intent)

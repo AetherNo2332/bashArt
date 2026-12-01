@@ -767,3 +767,93 @@ func TestCloudAgentFourCombinationOnlyOneBillableTier(t *testing.T) {
 		}
 	}
 }
+
+// 稀疏 preset 配对：查询与提交必须同拒，且查询不产生任务/账单；合法配对正常报价。
+func TestCloudAgentSparseImagePresetQueryMatchesSubmit(t *testing.T) {
+	s, db, _ := agentMediaFixture(t)
+	capability := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceGrokImage), "sparse-image")
+	capability.Image.Size = ImageSizeConfig{Parameter: "size", Values: []string{"16:9", "9:16"}, Default: "16:9", Presets: []ImageSizePreset{
+		{Tier: "1k", Ratio: "16:9", Size: "1024x576", Width: 1024, Height: 576},
+		{Tier: "2k", Ratio: "9:16", Size: "1152x2048", Width: 1152, Height: 2048},
+	}}
+	capability.Image.Resolution = ImageResolutionConfig{Supported: true, Values: []string{"1k", "2k"}, Default: "1k"}
+	for index := range capability.Image.Parameters {
+		if capability.Image.Parameters[index].Name == "imageResolution" {
+			capability.Image.Parameters[index].Pricing = true
+		}
+	}
+	if err := db.Create(&model.ChannelModel{ID: "sparse-image", ChannelID: "channel", ModelKey: "sparse-image", DisplayName: "稀疏图片", Capability: "image", Protocol: model.ChannelInterfaceGrokImage, CapabilityConfigJSON: mustEncodeModelCapabilityConfig(t, capability), BillingMode: "fixed_request", PriceConfigured: true, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range []model.ChannelModelPriceTier{
+		{ID: "sparse-1k", ChannelModelID: "sparse-image", SelectorKey: `{"imageResolution":"1k"}`, SelectorJSON: `{"imageResolution":"1k"}`, BillingMode: "fixed_request", UnitPriceMicrocredits: 2, PriceConfigured: true, Enabled: true},
+		{ID: "sparse-2k", ChannelModelID: "sparse-image", SelectorKey: `{"imageResolution":"2k"}`, SelectorJSON: `{"imageResolution":"2k"}`, BillingMode: "fixed_request", UnitPriceMicrocredits: 4, PriceConfigured: true, Enabled: true},
+	} {
+		item := tier
+		if err := db.Create(&item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	intent := ModelRequestIntent{Capability: "image", Options: map[string]any{"size": "16:9", "imageResolution": "2k"}}
+	input := quoteInput(intent, "sparse-image")
+	input["config"].(map[string]any)["channelId"] = "channel"
+	if err := s.ValidateTaskCapability(input); err == nil {
+		t.Fatal("submit-path capability validation accepted the missing preset pairing")
+	}
+	var tasksBefore, ordersBefore int64
+	db.Model(&model.Task{}).Count(&tasksBefore)
+	db.Model(&model.BillingOrder{}).Count(&ordersBefore)
+	missingOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"image","size":"16:9","imageResolution":"2k"}`)
+	if err != nil {
+		t.Fatalf("missing pairing query failed: %v", err)
+	}
+	missing := missingOut.(*cloudAgentModelQueryResult)
+	for _, candidate := range missing.Models {
+		selection, resolveErr := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+		if resolveErr == nil && selection.ChannelModelID == "sparse-image" {
+			t.Fatalf("missing preset pairing became a candidate: %+v", candidate)
+		}
+	}
+	excludedOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"image","view":"excluded","size":"16:9","imageResolution":"2k"}`)
+	if err != nil {
+		t.Fatalf("excluded view failed: %v", err)
+	}
+	sizeReason := false
+	for _, item := range excludedOut.(*cloudAgentModelQueryResult).ExcludedModels {
+		if item.DisplayName != "稀疏图片" {
+			continue
+		}
+		for _, reason := range item.Reasons {
+			if reason.Kind == "option" || reason.Kind == "input" {
+				sizeReason = true
+			}
+		}
+	}
+	if !sizeReason {
+		t.Fatalf("missing pairing has no capability exclusion: %+v", missing.ExcludedSummary)
+	}
+	var tasksAfter, ordersAfter int64
+	db.Model(&model.Task{}).Count(&tasksAfter)
+	db.Model(&model.BillingOrder{}).Count(&ordersAfter)
+	if tasksBefore != tasksAfter || ordersBefore != ordersAfter {
+		t.Fatalf("query produced side effects: tasks %d→%d orders %d→%d", tasksBefore, tasksAfter, ordersBefore, ordersAfter)
+	}
+	validOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"image","size":"16:9","imageResolution":"1k"}`)
+	if err != nil {
+		t.Fatalf("valid pairing query failed: %v", err)
+	}
+	valid := validOut.(*cloudAgentModelQueryResult)
+	found := false
+	for _, candidate := range valid.Models {
+		selection, resolveErr := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+		if resolveErr == nil && selection.ChannelModelID == "sparse-image" {
+			found = true
+			if candidate.Quote == nil || candidate.Quote.AmountMicrocredits <= 0 {
+				t.Fatalf("valid pairing has no quote: %+v", candidate)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("valid pairing missing from candidates: %+v", valid.Models)
+	}
+}
