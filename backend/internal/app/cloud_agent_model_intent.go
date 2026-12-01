@@ -144,6 +144,21 @@ func (s *Service) cloudAgentModelIntentFromDocumentWithArgs(userID, projectID, a
 		operation = ""
 	}
 	intent := ModelRequestIntentFromTaskInput(refs, "canvas_"+a.Mode, operation)
+	// 路由意图只统计输入数；查询报价还需保留资源库已知时长。
+	// 任一时长未知时沿用报价的 estimated 合同，真实提交仍以后端实测为准。
+	if videos, ok := refs["referenceVideos"].([]any); ok {
+		durations := make([]int64, 0, len(videos))
+		for _, raw := range videos {
+			video, _ := raw.(map[string]any)
+			duration, err := strconv.ParseInt(stringValue(video["durationMs"]), 10, 64)
+			if err != nil || duration <= 0 {
+				durations = nil
+				break
+			}
+			durations = append(durations, duration)
+		}
+		intent.ReferenceVideoDurationsMs = durations
+	}
 	return &intent, nil
 }
 

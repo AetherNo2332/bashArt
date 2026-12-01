@@ -44,6 +44,10 @@ func (s *Service) updateCloudAgentMediaApproval(repo *repository.Repository, run
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
 		return err
 	}
+	pinned, err := s.prepareCloudAgentApprovalEditSelection(run, state, call, &args, settings)
+	if err != nil {
+		return err
+	}
 	if err := applyCloudAgentMediaApprovalSettings(&args, settings); err != nil {
 		return err
 	}
@@ -56,7 +60,7 @@ func (s *Service) updateCloudAgentMediaApproval(repo *repository.Repository, run
 	if err != nil {
 		return err
 	}
-	task, preparation, err := s.prepareCloudAgentEditedMedia(run, state, &req, plan)
+	task, preparation, err := s.prepareCloudAgentEditedMedia(run, state, &req, plan, pinned)
 	if err != nil {
 		return err
 	}
@@ -105,8 +109,10 @@ func applyCloudAgentMediaApprovalSettings(args *cloudAgentMediaArgs, settings Cl
 	if args.Mode != "image" && args.Mode != "video" {
 		return BadAuthRequest("仅图片或视频生成审批支持修改模型和规格")
 	}
-	args.LogicalModelID, args.ChannelID, args.ChannelModelKey = settings.LogicalModelID, settings.ChannelID, settings.ChannelModelKey
-	args.SelectionID, args.ChannelModelID = "", ""
+	if cloudAgentMediaSettingsSelectModel(settings) {
+		args.LogicalModelID, args.ChannelID, args.ChannelModelKey = settings.LogicalModelID, settings.ChannelID, settings.ChannelModelKey
+		args.SelectionID, args.ChannelModelID = "", ""
+	}
 	// These settings now come directly from the user, not the Agent's proposal.
 	args.Size, args.ImageResolution, args.Quality = settings.Size, settings.ImageResolution, settings.Quality
 	args.ImageParameters = settings.ImageParameters
@@ -127,11 +133,37 @@ func applyCloudAgentMediaApprovalSettings(args *cloudAgentMediaArgs, settings Cl
 	return nil
 }
 
-func (s *Service) prepareCloudAgentEditedMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, req *CreateTaskRequest, plan *cloudAgentMediaPlan) (*model.Task, *creationTaskPreparation, error) {
+func cloudAgentMediaSettingsSelectModel(settings CloudAgentMediaSettings) bool {
+	return strings.TrimSpace(settings.LogicalModelID) != "" || strings.TrimSpace(settings.ChannelID) != "" || strings.TrimSpace(settings.ChannelModelKey) != ""
+}
+
+// A spec-only edit retains the durable approved selection; an explicit model
+// change starts a new selection and may choose a new logical route.
+func (s *Service) prepareCloudAgentApprovalEditSelection(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, args *cloudAgentMediaArgs, settings CloudAgentMediaSettings) (*pinnedLogicalRoute, error) {
+	if cloudAgentMediaSettingsSelectModel(settings) {
+		return nil, nil
+	}
+	restored, err := s.restoreCloudAgentPreparedSelection(run, state, call, args)
+	if err != nil {
+		return nil, err
+	}
+	if !restored {
+		return nil, creationConflict("审批缺少原模型选择，请重新准备并批准")
+	}
+	return state.Approval.Prepared.PinnedRoute, nil
+}
+
+func (s *Service) prepareCloudAgentEditedMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, req *CreateTaskRequest, plan *cloudAgentMediaPlan, pinned *pinnedLogicalRoute) (*model.Task, *creationTaskPreparation, error) {
 	// Dry admission uses the same model, ownership and option checks as task
 	// submission, without reserving credits or creating a generation task.
 	// DecideCloudAgentApproval already holds storageMu for this mutation.
 	preparation := &creationTaskPreparation{}
+	if pinned != nil {
+		retained := *pinned
+		// 用户修改规格可重新核价，但不能重抽已选的模型版本和供应线路。
+		retained.PriceTierID = ""
+		preparation.PinnedRoute = &retained
+	}
 	req.creationPrepare = preparation
 	req.callerHoldsStorageMu = true
 	task, err := s.CreateTask(run.UserID, *req)
@@ -293,7 +325,11 @@ func (s *Service) prepareCloudAgentBatchApprovalEdit(run *model.CloudAgentExecut
 	if err != nil {
 		return cloudAgentMediaBatchPrepared{}, cloudAgentMediaArgs{}, err
 	}
-	task, preparation, err := s.prepareCloudAgentEditedMedia(run, state, &req, plan)
+	var pinned *pinnedLogicalRoute
+	if !cloudAgentMediaSettingsSelectModel(settings) {
+		pinned = item.PinnedRoute
+	}
+	task, preparation, err := s.prepareCloudAgentEditedMedia(run, state, &req, plan, pinned)
 	if err != nil {
 		return cloudAgentMediaBatchPrepared{}, cloudAgentMediaArgs{}, err
 	}
