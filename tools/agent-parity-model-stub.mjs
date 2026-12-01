@@ -13,8 +13,9 @@ const messageText = message => typeof message.content === "string" ? message.con
   (message.content ?? []).map(part => part.text ?? "").join("");
 function selectedCandidate(context) {
   const candidate = (context.modelCandidates ?? []).find(item => item && typeof item.selectionId === "string" &&
-    item.selectionId !== "" && (item.quote?.status ?? "available") === "available");
-  if (!candidate) throw new Error("model_list receipt has no available candidate for deterministic selection");
+    item.selectionId !== "" && item.quote && item.quote.status === "available" &&
+    item.effectiveSpecs && typeof item.effectiveSpecs === "object" && !Array.isArray(item.effectiveSpecs));
+  if (!candidate) throw new Error("model_list receipt has no available candidate with selectionId and effectiveSpecs");
   return candidate;
 }
 function expand(value, context) {
@@ -75,7 +76,7 @@ http.createServer(async (req, res) => {
       continue;
     }
     receiptFacts.push({ step: Number(message.tool_call_id.slice(prefix.length)), tool: calls.get(message.tool_call_id), parsed: true, resultKeys: Object.keys(result ?? {}), hasSnapshotHash: typeof result?.snapshotHash === "string" });
-    if (Array.isArray(result.models)) {
+    if (calls.get(message.tool_call_id) === "model_list" && Array.isArray(result.models)) {
       context.modelCandidates = result.models;
     }
     if (result.snapshotHash) {
@@ -103,4 +104,4 @@ http.createServer(async (req, res) => {
   respond(res, 200, { id: `stub_${records.length}`, object: "chat.completion", created: Math.floor(Date.now() / 1000), model: body.model,
     choices: [{ index: 0, message: { role: "assistant", content: toolCalls ? null : "Acceptance scenario completed.", ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: toolCalls ? "tool_calls" : "stop" }],
     usage: { prompt_tokens: 100, completion_tokens: 30, total_tokens: 130 } });
-}).listen(8080, "0.0.0.0");
+}).listen(Number(process.env.PARITY_STUB_PORT) || 8080, "0.0.0.0");
