@@ -955,13 +955,13 @@ func TestCloudAgentImageModelQueryApprovalRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	query := `{"mode":"image","referenceNodeIds":["hero"],"size":"16:9","imageResolution":"1k"}`
-	intent, queryArgs, err := s.cloudAgentModelIntentWithSpecs("user", "agent-canvas", query)
+	out, err := s.cloudAgentQueryModels("user", "agent-canvas", query)
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := s.cloudAgentModelQuery("user", *intent, cloudAgentModelIntentSpecs(queryArgs), cloudAgentModelQueryOptions{View: cloudAgentModelViewCandidates, Limit: 20})
-	if err != nil || len(catalog.Models) != 1 {
-		t.Fatalf("image query failed: %+v %v", catalog, err)
+	catalog, ok := out.(*cloudAgentModelQueryResult)
+	if !ok || len(catalog.Models) != 1 {
+		t.Fatalf("image query failed: %#v %v", out, err)
 	}
 	candidate := catalog.Models[0]
 	wireSpecs, err := json.Marshal(candidate.EffectiveSpecs)
@@ -1077,12 +1077,11 @@ func TestCloudAgentSparsePresetRealPrepareRejects(t *testing.T) {
 		t.Fatal("CreateTask accepted the missing preset pairing")
 	}
 	var argumentErr *modelCapabilityArgumentError
-	if errors.As(err, &argumentErr) {
-		if argumentErr.Field != "size" {
-			t.Fatalf("expected size field error, got %s/%s", argumentErr.Field, argumentErr.Issue)
-		}
-	} else if !strings.Contains(err.Error(), "size") {
-		t.Fatalf("expected size capability error, got %T %v", err, err)
+	if !errors.As(err, &argumentErr) {
+		t.Fatalf("expected typed capability error, got %T %v", err, err)
+	}
+	if argumentErr.Field != "size" {
+		t.Fatalf("expected size field error, got %s/%s", argumentErr.Field, argumentErr.Issue)
 	}
 	var tasksAfter, ordersAfter int64
 	if err := db.Model(&model.Task{}).Count(&tasksAfter).Error; err != nil {
