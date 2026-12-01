@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // cloudAgentQueryModels 是 model_list 的入口：单意图查询与分镜多行查询共用一套结果
@@ -100,13 +101,33 @@ func (s *Service) cloudAgentStoryboardRowIntent(userID, projectID string, args c
 	rowArgs.View, rowArgs.Offset, rowArgs.Limit, rowArgs.DetailSelectionIDs = "", 0, 0, nil
 	rowArgs.DurationSeconds = 0
 	rowArgs.VideoGenerateAudio = args.VideoGenerateAudio
-	raw, err := json.Marshal(rowArgs)
-	if err != nil {
-		return nil, "", err
-	}
+	raw := cloudAgentStoryboardRowArguments(rowArgs, rowID)
 	intent, err := s.cloudAgentModelIntentFromDocumentWithArgs(userID, projectID, string(raw), rowArgs, doc)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w", err)
 	}
 	return intent, string(raw), nil
+}
+
+// cloudAgentStoryboardRowArguments 构造内部合法的公开投影：分镜输入由行决定，
+// 不能把带 null/0 的全量领域结构序列化后送进外部存在性校验。
+func cloudAgentStoryboardRowArguments(args cloudAgentModelIntentArgs, rowID string) []byte {
+	fields := map[string]any{"mode": args.Mode, "storyboardNodeId": args.StoryboardNodeID, "storyboardRowId": rowID}
+	if value := strings.TrimSpace(args.Size); value != "" {
+		fields["size"] = value
+	}
+	if value := strings.TrimSpace(args.Quality); value != "" {
+		fields["quality"] = value
+	}
+	if value := strings.TrimSpace(args.ImageResolution); value != "" {
+		fields["imageResolution"] = value
+	}
+	if value := strings.TrimSpace(args.ImageParameters); value != "" {
+		fields["imageParameters"] = value
+	}
+	if args.VideoGenerateAudio != nil {
+		fields["videoGenerateAudio"] = *args.VideoGenerateAudio
+	}
+	raw, _ := json.Marshal(fields)
+	return raw
 }

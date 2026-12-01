@@ -201,3 +201,91 @@ func TestCloudAgentModelQueryReflectsPriceChange(t *testing.T) {
 		t.Fatalf("price change not reflected: %d", before)
 	}
 }
+
+// 从真实 cloudAgentQueryModels 入口读取分镜多行：相同意图合组、不同时长分组、
+// 缺行单独报告，组价按行数换算而不是把单行价格当整批。
+func TestCloudAgentModelQueryStoryboardRealEntry(t *testing.T) {
+	s, db, _, _ := storyboardMediaFixture(t)
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := creationDocument(canvas.PayloadJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes, _ := creationObjects(doc["nodes"])
+	board := nodes["board"]
+	if board == nil {
+		t.Fatal("storyboard fixture missing board")
+	}
+	metadata, _ := board["metadata"].(map[string]any)
+	storyboard, _ := metadata["storyboard"].(map[string]any)
+	rows, _ := storyboard["rows"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("unexpected fixture rows: %d", len(rows))
+	}
+	base, _ := rows[0].(map[string]any)
+	for _, sample := range []struct {
+		id      string
+		seconds float64
+	}{{"row-5b", 5}, {"row-10", 10}} {
+		clone := map[string]any{}
+		for key, value := range base {
+			clone[key] = value
+		}
+		clone["id"], clone["durationSeconds"] = sample.id, sample.seconds
+		rows = append(rows, clone)
+	}
+	storyboard["rows"] = rows
+	raw, _ := json.Marshal(doc)
+	if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowIds":["row","row-5b","row-10","missing-row"]}`)
+	if err != nil {
+		t.Fatalf("real storyboard query failed: %v", err)
+	}
+	result, _ := out.(map[string]any)
+	groups, _ := result["groups"].([]map[string]any)
+	if len(groups) != 2 {
+		t.Fatalf("expected 5s/10s to form two groups, got %d: %+v", len(groups), groups)
+	}
+	rowResults, _ := result["rows"].([]any)
+	issues, grouped := 0, 0
+	for _, item := range rowResults {
+		entry, _ := item.(map[string]any)
+		if entry["issue"] != nil {
+			issues++
+			continue
+		}
+		grouped++
+	}
+	if issues != 1 || grouped != 3 {
+		t.Fatalf("per-row status wrong: issues=%d grouped=%d rows=%+v", issues, grouped, rowResults)
+	}
+	priced := 0
+	for _, group := range groups {
+		quote, _ := group["quote"].(map[string]any)
+		if quote == nil {
+			continue
+		}
+		priced++
+		rowCount := group["rowCount"].(int)
+		if quote["rowCount"] != rowCount || quote["complete"] != true {
+			t.Fatalf("group quote shape: %+v rowCount=%d", quote, rowCount)
+		}
+		quotes, _ := quote["quotes"].([]map[string]any)
+		if len(quotes) == 0 {
+			t.Fatalf("priced group without candidate quotes: %+v", quote)
+		}
+		for _, item := range quotes {
+			if item["amountMicrocredits"].(int64) <= 0 {
+				t.Fatalf("non-positive group amount: %+v", item)
+			}
+		}
+	}
+	if priced == 0 {
+		t.Fatal("no group reached a real quote")
+	}
+}
