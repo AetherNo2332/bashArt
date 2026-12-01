@@ -137,3 +137,67 @@ func TestCloudAgentModelQueryDetailsAndViewValidation(t *testing.T) {
 		t.Fatal("limit above the documented maximum accepted")
 	}
 }
+
+// 详情必须只投影启用价档与真实能力分段，而不是顶层 inputs/options。
+func TestCloudAgentModelDetailsProjectBillableCombinations(t *testing.T) {
+	s, db, _ := agentMediaFixture(t)
+	if err := db.Create(&model.ChannelModelPriceTier{ID: "disabled-tier", ChannelModelID: "video-cm", SelectorKey: `{"vquality":"disabled-marker"}`, SelectorJSON: `{"vquality":"disabled-marker"}`, BillingMode: "per_second", UnitPriceMicrocredits: 1, PriceConfigured: true, Enabled: false, Resolution: "disabled-marker"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.cloudAgentModelQuery("user", ModelRequestIntent{Capability: "video"}, map[string]any{}, cloudAgentModelQueryOptions{View: cloudAgentModelViewCandidates, Limit: 20})
+	if err != nil || len(list.Models) == 0 {
+		t.Fatalf("candidates: %v %+v", err, list)
+	}
+	details, err := s.cloudAgentModelQuery("user", ModelRequestIntent{Capability: "video"}, map[string]any{}, cloudAgentModelQueryOptions{View: cloudAgentModelViewDetails, DetailIDs: []string{list.Models[0].SelectionID}})
+	if err != nil || len(details.Models) != 1 || details.Models[0].Details == nil {
+		t.Fatalf("details: %v %+v", err, details)
+	}
+	detail := details.Models[0].Details
+	if len(detail.BillableCombinations) == 0 {
+		t.Fatal("billable combinations missing")
+	}
+	for _, combination := range detail.BillableCombinations {
+		if stringValue(combination["billingMode"]) == "" {
+			t.Fatalf("combination without billing mode: %+v", combination)
+		}
+		if stringValue(combination["resolution"]) == "disabled-marker" {
+			t.Fatalf("disabled price tier leaked: %+v", combination)
+		}
+	}
+}
+
+// 组价只按行数换算单行金额，未成功核价的候选使 complete=false，不伪造完整总价。
+func TestCloudAgentGroupQuoteRowCount(t *testing.T) {
+	catalog := &cloudAgentModelQueryResult{Models: []cloudAgentModelCandidate{{SelectionID: "s1", Quote: &cloudAgentModelQuote{Status: "available", AmountMicrocredits: 100, Estimated: true}}, {SelectionID: "s2"}}}
+	group := cloudAgentGroupQuote(catalog, 3)
+	if group == nil || group["rowCount"] != 3 || group["complete"] != false {
+		t.Fatalf("group quote: %+v", group)
+	}
+	quotes := group["quotes"].([]map[string]any)
+	if len(quotes) != 1 || quotes[0]["amountMicrocredits"] != int64(300) || quotes[0]["estimated"] != true {
+		t.Fatalf("row quote: %+v", quotes)
+	}
+	if cloudAgentGroupQuote(catalog, 0) != nil || cloudAgentGroupQuote(nil, 2) != nil {
+		t.Fatal("invalid group quote should be nil")
+	}
+}
+
+// 改价后同参重查必须反映当前价格档，而不是复用旧结果。
+func TestCloudAgentModelQueryReflectsPriceChange(t *testing.T) {
+	s, db, _ := agentMediaFixture(t)
+	first, err := s.cloudAgentModelQuery("user", ModelRequestIntent{Capability: "video"}, map[string]any{}, cloudAgentModelQueryOptions{View: cloudAgentModelViewCandidates, Limit: 20})
+	if err != nil || len(first.Models) == 0 || first.Models[0].Quote == nil {
+		t.Fatalf("first query: %v %+v", err, first)
+	}
+	before := first.Models[0].Quote.AmountMicrocredits
+	if err := db.Model(&model.ChannelModelPriceTier{}).Where("id = ?", "video-tier").Update("unit_price_microcredits", 7).Error; err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.cloudAgentModelQuery("user", ModelRequestIntent{Capability: "video"}, map[string]any{}, cloudAgentModelQueryOptions{View: cloudAgentModelViewCandidates, Limit: 20})
+	if err != nil || len(second.Models) == 0 || second.Models[0].Quote == nil {
+		t.Fatalf("second query: %v %+v", err, second)
+	}
+	if second.Models[0].Quote.AmountMicrocredits == before {
+		t.Fatalf("price change not reflected: %d", before)
+	}
+}

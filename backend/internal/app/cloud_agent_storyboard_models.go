@@ -84,6 +84,9 @@ func (s *Service) cloudAgentQueryStoryboardModels(userID, canvasID string, args 
 		group := groups[index]
 		group["rowIds"] = append(group["rowIds"].([]string), rowID)
 		group["rowCount"] = len(group["rowIds"].([]string))
+		if catalog, ok := group["catalog"].(*cloudAgentModelQueryResult); ok {
+			group["quote"] = cloudAgentGroupQuote(catalog, group["rowCount"].(int))
+		}
 		rows = append(rows, map[string]any{"rowId": rowID, "group": index + 1})
 	}
 	result := map[string]any{"groups": groups, "rows": rows, "totalRows": len(args.StoryboardRowIDs), "snapshotHash": cloudAgentCanvasHash(doc), "storyboardNodeId": args.StoryboardNodeID}

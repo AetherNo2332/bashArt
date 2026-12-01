@@ -304,3 +304,27 @@ func cloudAgentModelDisplayName(value string) string {
 	}
 	return "未命名模型"
 }
+
+// cloudAgentGroupQuote 把同一意图组的单行报价换算成行级合计；只有该组所有行都成功
+// 解析并核价时才给出完整组价，逐行金额仍以单行为准，estimated 原样保留。
+func cloudAgentGroupQuote(catalog *cloudAgentModelQueryResult, rowCount int) map[string]any {
+	if catalog == nil || rowCount <= 0 || len(catalog.Models) == 0 {
+		return nil
+	}
+	quotes := []map[string]any{}
+	complete := true
+	for _, model := range catalog.Models {
+		if model.Quote == nil || model.Quote.Status != "available" {
+			complete = false
+			continue
+		}
+		quotes = append(quotes, map[string]any{
+			"selectionId": model.SelectionID, "rowCount": rowCount,
+			"amountMicrocredits": model.Quote.AmountMicrocredits * int64(rowCount), "estimated": model.Quote.Estimated,
+		})
+	}
+	if len(quotes) == 0 {
+		return nil
+	}
+	return map[string]any{"rowCount": rowCount, "complete": complete, "quotes": quotes}
+}
