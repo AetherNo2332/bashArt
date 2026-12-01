@@ -3,12 +3,13 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"yingce/backend/internal/model"
 )
 
-// 音频公开查询→selectionId→审批持久恢复→真实任务与账单预留。
+// 音频公开查询→effectiveSpecs 回填→审批持久恢复→真实任务与账单预留。
 func TestCloudAgentAudioModelQueryApprovalRoundTrip(t *testing.T) {
 	s, db, _ := agentMediaFixture(t)
 	capability := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceOpenAIAudio), "tts-test")
@@ -18,25 +19,7 @@ func TestCloudAgentAudioModelQueryApprovalRoundTrip(t *testing.T) {
 	if err := db.Create(&model.ChannelModelPriceTier{ID: "audio-tier", ChannelModelID: "audio-cm", SelectorKey: "{}", SelectorJSON: "{}", BillingMode: "fixed_request", UnitPriceMicrocredits: 2, PriceConfigured: true, Enabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	out, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"audio"}`)
-	if err != nil {
-		t.Fatalf("audio query failed: %v", err)
-	}
-	catalog, ok := out.(*cloudAgentModelQueryResult)
-	if !ok || len(catalog.Models) != 1 || catalog.Models[0].Quote == nil || catalog.Models[0].Quote.AmountMicrocredits <= 0 {
-		t.Fatalf("audio query result: %#v %v", out, err)
-	}
-	candidate := catalog.Models[0]
-	if candidate.Capability != "audio" {
-		t.Fatalf("audio candidate capability: %+v", candidate)
-	}
-	detailsOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"audio","view":"details","detailSelectionIds":["`+candidate.SelectionID+`"]}`)
-	if err != nil {
-		t.Fatalf("audio details failed: %v", err)
-	}
-	if details, ok := detailsOut.(*cloudAgentModelQueryResult); !ok || len(details.Models) != 1 || details.Models[0].Details == nil {
-		t.Fatalf("audio details shape: %#v", detailsOut)
-	}
+	character := seedCloudAgentCharacter(t, db, "agent-canvas")
 	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +28,6 @@ func TestCloudAgentAudioModelQueryApprovalRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	character := seedCloudAgentCharacter(t, db, "agent-canvas")
 	doc["nodes"] = append(creationMaps(doc["nodes"]), character)
 	rawDoc, err := json.Marshal(doc)
 	if err != nil {
@@ -54,7 +36,64 @@ func TestCloudAgentAudioModelQueryApprovalRoundTrip(t *testing.T) {
 	if err := db.Model(canvas).Update("payload_json", string(rawDoc)).Error; err != nil {
 		t.Fatal(err)
 	}
+	query := `{"mode":"audio","referenceNodeIds":["character-card"]}`
+	out, err := s.cloudAgentQueryModels("user", "agent-canvas", query)
+	if err != nil {
+		t.Fatalf("audio query failed: %v", err)
+	}
+	rawQuery, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipt struct {
+		Models []struct {
+			SelectionID    string         `json:"selectionId"`
+			EffectiveSpecs map[string]any `json:"effectiveSpecs"`
+			Quote          struct {
+				AmountMicrocredits int64 `json:"amountMicrocredits"`
+			} `json:"quote"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(rawQuery, &receipt); err != nil {
+		t.Fatalf("audio query decode: %v", err)
+	}
+	if len(receipt.Models) != 1 || receipt.Models[0].Quote.AmountMicrocredits <= 0 {
+		t.Fatalf("audio query result: %s", rawQuery)
+	}
+	candidate := receipt.Models[0]
+	detailsOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"audio","view":"details","detailSelectionIds":["`+candidate.SelectionID+`"],"referenceNodeIds":["character-card"]}`)
+	if err != nil {
+		t.Fatalf("audio details failed: %v", err)
+	}
+	details, ok := detailsOut.(*cloudAgentModelQueryResult)
+	if !ok || len(details.Models) != 1 || details.Models[0].Details == nil {
+		t.Fatalf("audio details shape: %#v", detailsOut)
+	}
+	detail := details.Models[0].Details
+	if detail.ParameterContract != "not_structured" || !strings.Contains(detail.ParameterContractNote, "音色") || detail.OptionConstraints != nil {
+		t.Fatalf("audio parameter contract: %+v", detail)
+	}
+	var tasksBefore, ordersBefore int64
+	if err := db.Model(&model.Task{}).Where("type = ?", "canvas_audio").Count(&tasksBefore).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.BillingOrder{}).Where("task_id IN (?)", db.Model(&model.Task{}).Select("id").Where("type = ?", "canvas_audio")).Count(&ordersBefore).Error; err != nil {
+		t.Fatal(err)
+	}
+	var accountBefore model.CreditAccount
+	if err := db.Where("user_id = ?", "user").First(&accountBefore).Error; err != nil {
+		t.Fatal(err)
+	}
 	args := cloudAgentMediaArgs{Mode: "audio", Prompt: "你好，测试音频", SelectionID: candidate.SelectionID, SnapshotHash: cloudAgentCanvasHash(doc), NodeID: "audio-1", Title: "音频", ReferenceNodeIDs: []string{"character-card"}}
+	specs, err := json.Marshal(candidate.EffectiveSpecs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(specs, &args); err != nil {
+		t.Fatal(err)
+	}
+	args.SelectionID, args.Mode, args.Prompt, args.NodeID, args.Title = candidate.SelectionID, "audio", "你好，测试音频", "audio-1", "音频"
+	args.ReferenceNodeIDs, args.SnapshotHash = []string{"character-card"}, cloudAgentCanvasHash(doc)
 	run, state := agentMediaRun(t, s, args, "request_approval")
 	var fields map[string]any
 	if err := json.Unmarshal([]byte(state.Calls[0].Function.Arguments), &fields); err != nil {
@@ -63,17 +102,30 @@ func TestCloudAgentAudioModelQueryApprovalRoundTrip(t *testing.T) {
 	for _, key := range []string{"logicalModelId", "channelId", "channelModelKey", "durationSeconds", "size", "quality", "sourceNodeId"} {
 		delete(fields, key)
 	}
-	raw, err := json.Marshal(fields)
+	rawCall, err := json.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.Calls[0].Function.Arguments = string(raw)
+	state.Calls[0].Function.Arguments = string(rawCall)
 	if err := s.executeCloudAgentToolCall(run, &state); err != nil {
 		t.Fatal(err)
 	}
 	run, state = agentMediaBatchState(t, s, run.ID)
-	if state.Approval == nil || state.Approval.Prepared == nil {
+	if state.Approval == nil || state.Approval.Prepared == nil || state.Approval.Prepared.Selection == nil {
 		t.Fatalf("audio approval missing: %+v", state.Events)
+	}
+	if state.Approval.Prepared.Selection.ChannelModelID != "audio-cm" {
+		t.Fatalf("prepared selection: %+v", state.Approval.Prepared.Selection)
+	}
+	var afterPrepareTasks, afterPrepareOrders int64
+	if err := db.Model(&model.Task{}).Where("type = ?", "canvas_audio").Count(&afterPrepareTasks).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.BillingOrder{}).Where("task_id IN (?)", db.Model(&model.Task{}).Select("id").Where("type = ?", "canvas_audio")).Count(&afterPrepareOrders).Error; err != nil {
+		t.Fatal(err)
+	}
+	if afterPrepareTasks != tasksBefore || afterPrepareOrders != ordersBefore {
+		t.Fatalf("audio preparation had side effects: tasks %d→%d orders %d→%d", tasksBefore, afterPrepareTasks, ordersBefore, afterPrepareOrders)
 	}
 	if err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", ""); err != nil {
 		t.Fatal(err)
@@ -107,8 +159,25 @@ func TestCloudAgentAudioModelQueryApprovalRoundTrip(t *testing.T) {
 	if format := stringValue(config["audioFormat"]); format != "" && format != "mp3" {
 		t.Fatalf("audio format contract: %+v", config)
 	}
+	var tasksAfter, ordersAfter int64
+	if err := db.Model(&model.Task{}).Where("type = ?", "canvas_audio").Count(&tasksAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.BillingOrder{}).Where("task_id IN (?)", db.Model(&model.Task{}).Select("id").Where("type = ?", "canvas_audio")).Count(&ordersAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if tasksAfter != tasksBefore+1 || ordersAfter != ordersBefore+1 {
+		t.Fatalf("expected exactly one audio task/order, tasks %d→%d orders %d→%d", tasksBefore, tasksAfter, ordersBefore, ordersAfter)
+	}
 	orders, err := s.repo.BillingOrdersByTaskIDs("user", []string{task.ID})
 	if err != nil || len(orders) != 1 || orders[task.ID].AmountMicrocredits != candidate.Quote.AmountMicrocredits {
 		t.Fatalf("audio reservation: %+v quote=%d err=%v", orders, candidate.Quote.AmountMicrocredits, err)
+	}
+	var accountAfter model.CreditAccount
+	if err := db.Where("user_id = ?", "user").First(&accountAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if delta := accountAfter.ReservedMicrocredits - accountBefore.ReservedMicrocredits; delta < candidate.Quote.AmountMicrocredits {
+		t.Fatalf("audio reservation below quote: before=%+v after=%+v", accountBefore, accountAfter)
 	}
 }

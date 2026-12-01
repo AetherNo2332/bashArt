@@ -141,8 +141,8 @@ func TestCloudAgentStoryboardRowQueryCreatesReservedTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if task.Type != "canvas_video" {
-		t.Fatalf("task type: %s", task.Type)
+	if task.Type != "canvas_video" || task.Model != resolved.ChannelModelKey {
+		t.Fatalf("task identity: type=%s model=%s want=%s", task.Type, task.Model, resolved.ChannelModelKey)
 	}
 	var input map[string]any
 	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
@@ -179,7 +179,7 @@ func TestCloudAgentStoryboardRowQueryCreatesReservedTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if binding.CanvasID != "agent-canvas" || binding.TargetNodeID == "" {
+	if binding.CanvasID != "agent-canvas" || binding.TargetNodeID != "board" {
 		t.Fatalf("canvas task binding: %+v", binding)
 	}
 	project, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
@@ -201,6 +201,13 @@ func TestCloudAgentStoryboardRowQueryCreatesReservedTask(t *testing.T) {
 	row, _ := rows[0].(map[string]any)
 	if stringValue(row["taskId"]) != task.ID || stringValue(row["videoNodeId"]) == "" {
 		t.Fatalf("storyboard row not bound to task: %+v", row)
+	}
+	var consumer map[string]any
+	if err := json.Unmarshal([]byte(binding.ConsumerJSON), &consumer); err != nil {
+		t.Fatal(err)
+	}
+	if stringValue(consumer["kind"]) != "storyboard" || stringValue(consumer["rowId"]) != "row" || stringValue(consumer["outputNodeId"]) != stringValue(row["videoNodeId"]) {
+		t.Fatalf("binding consumer mismatch: %+v row=%+v", consumer, row)
 	}
 	var tasksAfter, ordersAfter int64
 	if err := db.Model(&model.Task{}).Where("type IN ?", mediaTypes).Count(&tasksAfter).Error; err != nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -1092,5 +1093,22 @@ func TestCloudAgentSparsePresetRealPrepareRejects(t *testing.T) {
 	}
 	if tasksBefore != tasksAfter || ordersBefore != ordersAfter {
 		t.Fatalf("rejected prepare had side effects: tasks %d→%d orders %d→%d", tasksBefore, tasksAfter, ordersBefore, ordersAfter)
+	}
+}
+
+// generate_media 的权威描述不得再推荐旧三字段；旧字段只在拒绝说明中出现。
+func TestGenerateMediaDescriptionsDoNotRecommendLegacySelection(t *testing.T) {
+	raw, err := os.ReadFile("../../../agent/harness/TOOL_SCHEMA.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, forbidden := range []string{"旧式模型选择", "旧式渠道选择", "旧式渠道模型键"} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("tool contract still recommends legacy selection: %s", forbidden)
+		}
+	}
+	if !strings.Contains(text, "selectionId") {
+		t.Fatal("tool contract missing selectionId guidance")
 	}
 }

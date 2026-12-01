@@ -190,11 +190,8 @@ nodeId 读取当前画布图片或角色卡图，以真实字节附图。摘要�
 
 需要拆分的对象与透明背景要求
 
-旧式模型选择：仅未使用 selectionId 时传返回的 logicalModelId 字符串，不传 selection 对象
 
-旧式渠道选择：未使用 selectionId/logicalModelId 时与 channelModelKey 成对传入
 
-旧式渠道模型键：与 channelId 成对传入，与 selectionId/logicalModelId 互斥
 
 ## parameter_040
 
@@ -300,7 +297,6 @@ true 只预演不写入
 
 完整生成提示词；引用素材用 @图片1、@视频1、@音频1，各类型按 referenceNodeIds 顺序独立编号，文本来源不占媒体编号。服务端为遗漏的已选素材补齐引用标签，不推断用途
 
-旧式模型选择：仅未使用 selectionId 时传 logicalModelId 字符串，与渠道选择互斥
 
 ## parameter_074
 
