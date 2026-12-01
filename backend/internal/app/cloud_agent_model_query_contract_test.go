@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -930,5 +931,167 @@ func TestCloudAgentImageCapabilityNormalizationEvidence(t *testing.T) {
 	}
 	if fmt.Sprint(finalConfig["imageResolution"]) != fmt.Sprint(prepared.Intent.Options["imageResolution"]) {
 		t.Fatalf("shared quote used stale resolution: config=%v intent=%v", finalConfig["imageResolution"], prepared.Intent.Options["imageResolution"])
+	}
+}
+
+// 图片公开查询 → 序列化 effectiveSpecs 原样回填 → 审批持久恢复 → 任务与账单预留相等。
+func TestCloudAgentImageModelQueryApprovalRoundTrip(t *testing.T) {
+	s, db, _ := agentMediaFixture(t)
+	capability := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceGrokImage), "roundtrip-image")
+	capability.Image.Size = ImageSizeConfig{Parameter: "size", Values: []string{"16:9", "9:16"}, Default: "16:9", Presets: []ImageSizePreset{
+		{Tier: "1k", Ratio: "16:9", Size: "1024x576", Width: 1024, Height: 576},
+		{Tier: "2k", Ratio: "9:16", Size: "1152x2048", Width: 1152, Height: 2048},
+	}}
+	capability.Image.Resolution = ImageResolutionConfig{Supported: true, Values: []string{"1k", "2k"}, Default: "1k"}
+	for index := range capability.Image.Parameters {
+		if capability.Image.Parameters[index].Name == "imageResolution" {
+			capability.Image.Parameters[index].Pricing = true
+		}
+	}
+	if err := db.Create(&model.ChannelModel{ID: "roundtrip-image", ChannelID: "channel", ModelKey: "roundtrip-image", DisplayName: "往返图片", Capability: "image", Protocol: model.ChannelInterfaceGrokImage, CapabilityConfigJSON: mustEncodeModelCapabilityConfig(t, capability), BillingMode: "fixed_request", PriceConfigured: true, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ChannelModelPriceTier{ID: "roundtrip-1k", ChannelModelID: "roundtrip-image", SelectorKey: `{"imageResolution":"1k"}`, SelectorJSON: `{"imageResolution":"1k"}`, BillingMode: "fixed_request", UnitPriceMicrocredits: 3, PriceConfigured: true, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	query := `{"mode":"image","referenceNodeIds":["hero"],"size":"16:9","imageResolution":"1k"}`
+	intent, queryArgs, err := s.cloudAgentModelIntentWithSpecs("user", "agent-canvas", query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := s.cloudAgentModelQuery("user", *intent, cloudAgentModelIntentSpecs(queryArgs), cloudAgentModelQueryOptions{View: cloudAgentModelViewCandidates, Limit: 20})
+	if err != nil || len(catalog.Models) != 1 {
+		t.Fatalf("image query failed: %+v %v", catalog, err)
+	}
+	candidate := catalog.Models[0]
+	wireSpecs, err := json.Marshal(candidate.EffectiveSpecs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	doc, _ := creationDocument(canvas.PayloadJSON)
+	args := cloudAgentMediaArgs{Mode: "image", Prompt: "静帧", NodeID: "image-roundtrip", Title: "静帧", SnapshotHash: cloudAgentCanvasHash(doc), ReferenceNodeIDs: []string{"hero"}}
+	if err := json.Unmarshal(wireSpecs, &args); err != nil {
+		t.Fatalf("copy effectiveSpecs failed: %v (%s)", err, wireSpecs)
+	}
+	args.SelectionID, args.ChannelID, args.ChannelModelKey = candidate.SelectionID, "", ""
+	run, state := agentMediaRun(t, s, args, "request_approval")
+	var fields map[string]any
+	_ = json.Unmarshal([]byte(state.Calls[0].Function.Arguments), &fields)
+	for _, key := range []string{"logicalModelId", "channelId", "channelModelKey"} {
+		delete(fields, key)
+	}
+	raw, _ := json.Marshal(fields)
+	state.Calls[0].Function.Arguments = string(raw)
+	if err := s.executeCloudAgentToolCall(run, &state); err != nil {
+		t.Fatal(err)
+	}
+	run, state = agentMediaBatchState(t, s, run.ID)
+	if state.Approval == nil || state.Approval.Prepared == nil {
+		t.Fatalf("missing image approval: %+v", state.Events)
+	}
+	if err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", ""); err != nil {
+		t.Fatal(err)
+	}
+	run, state = agentMediaBatchState(t, s, run.ID)
+	if err := s.executeCloudAgentToolCall(run, &state); err != nil {
+		t.Fatal(err)
+	}
+	_, state = agentMediaBatchState(t, s, run.ID)
+	if state.MediaTaskID == "" {
+		t.Fatalf("approved image call did not create a task: %+v", state.Events)
+	}
+	task, err := s.repo.TaskForUser("user", state.MediaTaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Type != "canvas_image" || task.Model != "roundtrip-image" {
+		t.Fatalf("image task changed: type=%s model=%s", task.Type, task.Model)
+	}
+	var input map[string]any
+	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
+		t.Fatal(err)
+	}
+	config := input["config"].(map[string]any)
+	if config["channelId"] != "channel" || config["channelModelKey"] != "roundtrip-image" || config["priceTierId"] != "roundtrip-1k" {
+		t.Fatalf("image route/tier changed: %+v", config)
+	}
+	if fmt.Sprint(config["imageResolution"]) != fmt.Sprint(candidate.EffectiveSpecs["imageResolution"]) {
+		t.Fatalf("image resolution differs: config=%v public=%v", config["imageResolution"], candidate.EffectiveSpecs["imageResolution"])
+	}
+	if fmt.Sprint(config["size"]) != fmt.Sprint(candidate.EffectiveSpecs["size"]) {
+		t.Fatalf("image size differs: config=%v public=%v", config["size"], candidate.EffectiveSpecs["size"])
+	}
+	orders, err := s.repo.BillingOrdersByTaskIDs("user", []string{task.ID})
+	if err != nil || len(orders) != 1 {
+		t.Fatalf("image billing orders: %+v %v", orders, err)
+	}
+	if orders[task.ID].AmountMicrocredits != candidate.Quote.AmountMicrocredits {
+		t.Fatalf("image quote %d differs from reservation %d", candidate.Quote.AmountMicrocredits, orders[task.ID].AmountMicrocredits)
+	}
+}
+
+// 缺 preset 配对经真实准备入口拒绝：字段为 size，任务/账单不增加。
+func TestCloudAgentSparsePresetRealPrepareRejects(t *testing.T) {
+	s, db, _ := agentMediaFixture(t)
+	capability := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceGrokImage), "sparse-image")
+	capability.Image.Size = ImageSizeConfig{Parameter: "size", Values: []string{"16:9", "9:16"}, Default: "16:9", Presets: []ImageSizePreset{
+		{Tier: "1k", Ratio: "16:9", Size: "1024x576", Width: 1024, Height: 576},
+		{Tier: "2k", Ratio: "9:16", Size: "1152x2048", Width: 1152, Height: 2048},
+	}}
+	capability.Image.Resolution = ImageResolutionConfig{Supported: true, Values: []string{"1k", "2k"}, Default: "1k"}
+	for index := range capability.Image.Parameters {
+		if capability.Image.Parameters[index].Name == "imageResolution" {
+			capability.Image.Parameters[index].Pricing = true
+		}
+	}
+	if err := db.Create(&model.ChannelModel{ID: "sparse-image", ChannelID: "channel", ModelKey: "sparse-image", DisplayName: "稀疏图片", Capability: "image", Protocol: model.ChannelInterfaceGrokImage, CapabilityConfigJSON: mustEncodeModelCapabilityConfig(t, capability), BillingMode: "fixed_request", PriceConfigured: true, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range []model.ChannelModelPriceTier{
+		{ID: "sparse-1k", ChannelModelID: "sparse-image", SelectorKey: `{"imageResolution":"1k"}`, SelectorJSON: `{"imageResolution":"1k"}`, BillingMode: "fixed_request", UnitPriceMicrocredits: 2, PriceConfigured: true, Enabled: true},
+		{ID: "sparse-2k", ChannelModelID: "sparse-image", SelectorKey: `{"imageResolution":"2k"}`, SelectorJSON: `{"imageResolution":"2k"}`, BillingMode: "fixed_request", UnitPriceMicrocredits: 4, PriceConfigured: true, Enabled: true},
+	} {
+		item := tier
+		if err := db.Create(&item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	doc, _ := creationDocument(canvas.PayloadJSON)
+	args := cloudAgentMediaArgs{Mode: "image", Prompt: "静帧", NodeID: "image-sparse", Title: "静帧", ChannelID: "channel", ChannelModelKey: "sparse-image", Size: "16:9", ImageResolution: "2k", SnapshotHash: cloudAgentCanvasHash(doc), ReferenceNodeIDs: []string{"hero"}}
+	run, state := agentMediaRun(t, s, args, "auto")
+	var tasksBefore, ordersBefore int64
+	if err := db.Model(&model.Task{}).Count(&tasksBefore).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.BillingOrder{}).Count(&ordersBefore).Error; err != nil {
+		t.Fatal(err)
+	}
+	request, _, prepErr := s.prepareCloudAgentInternalMedia(run, &state, agentMediaCall(args), args)
+	if prepErr != nil {
+		t.Fatalf("prepare failed before create: %v", prepErr)
+	}
+	_, err := s.CreateTask("user", request)
+	if err == nil {
+		t.Fatal("CreateTask accepted the missing preset pairing")
+	}
+	var argumentErr *modelCapabilityArgumentError
+	if errors.As(err, &argumentErr) {
+		if argumentErr.Field != "size" {
+			t.Fatalf("expected size field error, got %s/%s", argumentErr.Field, argumentErr.Issue)
+		}
+	} else if !strings.Contains(err.Error(), "size") {
+		t.Fatalf("expected size capability error, got %T %v", err, err)
+	}
+	var tasksAfter, ordersAfter int64
+	if err := db.Model(&model.Task{}).Count(&tasksAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.BillingOrder{}).Count(&ordersAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if tasksBefore != tasksAfter || ordersBefore != ordersAfter {
+		t.Fatalf("rejected prepare had side effects: tasks %d→%d orders %d→%d", tasksBefore, tasksAfter, ordersBefore, ordersAfter)
 	}
 }
