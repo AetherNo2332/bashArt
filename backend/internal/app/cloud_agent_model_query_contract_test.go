@@ -865,3 +865,70 @@ func TestCloudAgentSparseImagePresetQueryMatchesSubmit(t *testing.T) {
 		t.Fatalf("valid pairing missing from candidates: %+v", valid.Models)
 	}
 }
+
+// 记录图片合法规格在 resolve 与 ValidateTaskCapability 前后的 config/capabilityOptions，
+// 并断言共享报价最终 intent 与归一结果一致；不改变生产合同。
+func TestCloudAgentImageCapabilityNormalizationEvidence(t *testing.T) {
+	s, db, _ := agentMediaFixture(t)
+	capability := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceGrokImage), "evidence-image")
+	capability.Image.Size = ImageSizeConfig{Parameter: "size", Values: []string{"16:9", "9:16"}, Default: "16:9", Presets: []ImageSizePreset{
+		{Tier: "1k", Ratio: "16:9", Size: "1024x576", Width: 1024, Height: 576},
+		{Tier: "2k", Ratio: "9:16", Size: "1152x2048", Width: 1152, Height: 2048},
+	}}
+	capability.Image.Resolution = ImageResolutionConfig{Supported: true, Values: []string{"1k", "2k"}, Default: "1k"}
+	for index := range capability.Image.Parameters {
+		if capability.Image.Parameters[index].Name == "imageResolution" {
+			capability.Image.Parameters[index].Pricing = true
+		}
+	}
+	if err := db.Create(&model.ChannelModel{ID: "evidence-image", ChannelID: "channel", ModelKey: "evidence-image", DisplayName: "归一图片", Capability: "image", Protocol: model.ChannelInterfaceGrokImage, CapabilityConfigJSON: mustEncodeModelCapabilityConfig(t, capability), BillingMode: "fixed_request", PriceConfigured: true, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ChannelModelPriceTier{ID: "evidence-1k", ChannelModelID: "evidence-image", SelectorKey: `{"imageResolution":"1k"}`, SelectorJSON: `{"imageResolution":"1k"}`, BillingMode: "fixed_request", UnitPriceMicrocredits: 2, PriceConfigured: true, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	access, err := s.userGroupAccess("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := ModelRequestIntent{Capability: "image", Options: map[string]any{"size": "16:9", "imageResolution": "1k"}}
+	input := quoteInput(intent, "evidence-image")
+	input["config"].(map[string]any)["channelId"] = "channel"
+	snapshot := func(value map[string]any) (string, string) {
+		config, _ := json.Marshal(value["config"])
+		options, _ := json.Marshal(value["capabilityOptions"])
+		return string(config), string(options)
+	}
+	configBefore, optionsBefore := snapshot(input)
+	resolved, err := s.resolveSystemChannelModelSelection(access, input, "canvas_image", "")
+	if err != nil {
+		t.Fatalf("resolve failed: %v", err)
+	}
+	configAfterResolve, optionsAfterResolve := snapshot(resolved)
+	if err := s.ValidateTaskCapability(resolved); err != nil {
+		t.Fatalf("capability validation failed: %v", err)
+	}
+	configAfterValidate, optionsAfterValidate := snapshot(resolved)
+	prepared, err := s.prepareChannelModelQuote("user", ChannelModelQuoteRequest{ChannelID: "channel", ModelKey: "evidence-image", Intent: intent})
+	if err != nil {
+		t.Fatalf("shared quote failed: %v", err)
+	}
+	effective, _ := json.Marshal(prepared.Intent.Options)
+	t.Logf("config before=%s", configBefore)
+	t.Logf("config after resolve=%s", configAfterResolve)
+	t.Logf("config after validate=%s", configAfterValidate)
+	t.Logf("capabilityOptions before=%s", optionsBefore)
+	t.Logf("capabilityOptions after resolve=%s", optionsAfterResolve)
+	t.Logf("capabilityOptions after validate=%s", optionsAfterValidate)
+	t.Logf("effectiveSpecs=%s quote=%+v", effective, prepared.Quote)
+	if prepared.Quote == nil || prepared.Quote.AmountMicrocredits <= 0 {
+		t.Fatalf("shared quote missing: %+v", prepared.Quote)
+	}
+	var finalConfig map[string]any
+	if err := json.Unmarshal([]byte(configAfterValidate), &finalConfig); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(finalConfig["imageResolution"]) != fmt.Sprint(prepared.Intent.Options["imageResolution"]) {
+		t.Fatalf("shared quote used stale resolution: config=%v intent=%v", finalConfig["imageResolution"], prepared.Intent.Options["imageResolution"])
+	}
+}
