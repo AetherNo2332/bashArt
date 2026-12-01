@@ -180,10 +180,13 @@ func modelSpecBool(value any) (bool, bool) {
 }
 
 // cloudAgentModelDefaultedFields 返回采用模型默认值的公开字段，按名称排序。
-func cloudAgentModelDefaultedFields(effective, requested map[string]any) []string {
+func cloudAgentModelDefaultedFields(effective, requested, known map[string]any) []string {
 	defaulted := []string{}
 	for key := range effective {
 		if _, explicit := requested[key]; explicit {
+			continue
+		}
+		if _, resolved := known[key]; resolved {
 			continue
 		}
 		defaulted = append(defaulted, key)
@@ -192,12 +195,12 @@ func cloudAgentModelDefaultedFields(effective, requested map[string]any) []strin
 	return defaulted
 }
 
-func cloudAgentModelQuoteView(quote *LogicalModelQuote, requested map[string]any, effective map[string]any) *cloudAgentModelQuote {
+func cloudAgentModelQuoteView(quote *LogicalModelQuote, defaulted []string) *cloudAgentModelQuote {
 	if quote == nil {
 		return nil
 	}
 	basis := "explicit_intent"
-	if len(cloudAgentModelDefaultedFields(effective, requested)) > 0 {
+	if len(defaulted) > 0 {
 		basis = "model_defaults"
 	}
 	return &cloudAgentModelQuote{
@@ -220,7 +223,11 @@ func cloudAgentModelDetails(model PublicChannelModel) *cloudAgentModelDetail {
 			detail.InputConstraints = spec.Inputs
 		}
 		if len(spec.Options) > 0 {
-			detail.OptionConstraints = spec.Options
+			options := make(map[string]OptionConstraint, len(spec.Options))
+			for name, constraint := range spec.Options {
+				options[cloudAgentPublicSpecName(name)] = constraint
+			}
+			detail.OptionConstraints = options
 		}
 		if spec.ImageSize != nil {
 			detail.ImageSize = spec.ImageSize
@@ -319,5 +326,17 @@ func cloudAgentExclusionKind(issueKind string) string {
 		return "input"
 	default:
 		return "option"
+	}
+}
+
+// cloudAgentPublicSpecName 把内部路由键映射为可提交的公开规格名。
+func cloudAgentPublicSpecName(name string) string {
+	switch name {
+	case "videoSeconds":
+		return "durationSeconds"
+	case "vquality":
+		return "quality"
+	default:
+		return name
 	}
 }

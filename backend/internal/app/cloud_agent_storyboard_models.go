@@ -40,21 +40,8 @@ func (s *Service) cloudAgentQueryModels(userID, canvasID, arguments string) (any
 // cloudAgentQueryStoryboardModels 把每一行解析成真实意图后分组；相同意图共用一份
 // 候选目录，行级错误单独返回，不隐藏整行的失败。
 func (s *Service) cloudAgentQueryStoryboardModels(userID, canvasID string, args cloudAgentModelIntentArgs, options cloudAgentModelQueryOptions) (any, error) {
-	if args.StoryboardNodeID == "" || args.StoryboardRowID != "" || args.ReferenceNodeIDs != nil || (args.Mode != "image" && args.Mode != "video") {
-		return nil, cloudAgentFieldError("storyboardNodeId", "invalid_value", "多镜头查询需要分镜表、行 ID 列表及 image/video 模式，不能另传单行或引用")
-	}
-	if options.View == cloudAgentModelViewDetails {
-		return nil, cloudAgentFieldError("view", "mutually_exclusive", "分镜多行查询不支持详情视图；请按单行或句柄查询")
-	}
-	if len(args.StoryboardRowIDs) < 1 || len(args.StoryboardRowIDs) > 100 {
-		return nil, cloudAgentFieldError("storyboardRowIds", "item_count", "请选择1到100个分镜行")
-	}
-	seen := map[string]bool{}
-	for _, id := range args.StoryboardRowIDs {
-		if id == "" || seen[id] {
-			return nil, cloudAgentFieldError("storyboardRowIds", "invalid_value", "分镜行 ID 不能为空或重复")
-		}
-		seen[id] = true
+	if err := cloudAgentValidateStoryboardQuery(args, options); err != nil {
+		return nil, err
 	}
 	canvas, err := s.repo.CanvasProjectForUser(userID, canvasID)
 	if err != nil {
@@ -82,7 +69,7 @@ func (s *Service) cloudAgentQueryStoryboardModels(userID, canvasID string, args 
 		}
 		index, exists := indexes[string(key)]
 		if !exists {
-			catalog, listErr := s.cloudAgentModelQuery(userID, *intent, requested, options)
+			catalog, listErr := s.cloudAgentModelQueryWithKnown(userID, *intent, requested, cloudAgentStoryboardKnownSpecs(intent), options)
 			if listErr != nil {
 				return nil, listErr
 			}
@@ -95,11 +82,17 @@ func (s *Service) cloudAgentQueryStoryboardModels(userID, canvasID string, args 
 		group["rowIds"] = append(group["rowIds"].([]string), rowID)
 		group["rowCount"] = len(group["rowIds"].([]string))
 		if catalog, ok := group["catalog"].(*cloudAgentModelQueryResult); ok {
-			group["quote"] = cloudAgentGroupQuote(catalog, group["rowCount"].(int))
+			if quote := cloudAgentGroupQuote(catalog, group["rowCount"].(int)); quote != nil {
+				group["quote"] = quote
+			}
 		}
 		rows = append(rows, map[string]any{"rowId": rowID, "group": index + 1})
 	}
-	result := map[string]any{"groups": groups, "rows": rows, "totalRows": len(args.StoryboardRowIDs), "requestedRows": len(args.StoryboardRowIDs), "failedRows": failedRows, "complete": failedRows == 0, "snapshotHash": cloudAgentCanvasHash(doc), "storyboardNodeId": args.StoryboardNodeID}
+	resolvedRows := len(args.StoryboardRowIDs) - failedRows
+	for _, group := range groups {
+		group["quoteStatus"] = cloudAgentStoryboardQuoteStatus(group["catalog"].(*cloudAgentModelQueryResult), options.View)
+	}
+	result := map[string]any{"groups": groups, "rows": rows, "totalRows": len(args.StoryboardRowIDs), "requestedRows": len(args.StoryboardRowIDs), "resolvedRows": resolvedRows, "failedRows": failedRows, "parsedComplete": failedRows == 0, "snapshotHash": cloudAgentCanvasHash(doc), "storyboardNodeId": args.StoryboardNodeID}
 	return result, nil
 }
 
@@ -151,4 +144,52 @@ func cloudAgentStoryboardResolvedSpecs(intent *ModelRequestIntent) map[string]an
 		}
 	}
 	return specs
+}
+
+// cloudAgentStoryboardQuoteStatus 把行解析覆盖与报价覆盖分开：组解析成功但没有可报价
+// 候选、当前视图不返回报价、当前页为空各有独立原因，不能一律说 complete。
+func cloudAgentStoryboardQuoteStatus(catalog *cloudAgentModelQueryResult, view cloudAgentModelView) string {
+	switch {
+	case catalog == nil:
+		return "unavailable"
+	case catalog.Status == "no_match":
+		return "no_match"
+	case view != cloudAgentModelViewCandidates:
+		return "view_without_quotes"
+	case len(catalog.Models) == 0:
+		return "empty_page"
+	default:
+		return "priced"
+	}
+}
+
+func cloudAgentStoryboardKnownSpecs(intent *ModelRequestIntent) map[string]any {
+	known := map[string]any{}
+	if intent != nil {
+		if seconds, ok := modelSpecInt(intent.Options["videoSeconds"]); ok && seconds > 0 {
+			known["durationSeconds"] = seconds
+		}
+	}
+	return known
+}
+
+// cloudAgentValidateStoryboardQuery 校验多行查询的形态与行 ID 集合，保持主流程只做编排。
+func cloudAgentValidateStoryboardQuery(args cloudAgentModelIntentArgs, options cloudAgentModelQueryOptions) error {
+	if args.StoryboardNodeID == "" || args.StoryboardRowID != "" || args.ReferenceNodeIDs != nil || (args.Mode != "image" && args.Mode != "video") {
+		return cloudAgentFieldError("storyboardNodeId", "invalid_value", "多镜头查询需要分镜表、行 ID 列表及 image/video 模式，不能另传单行或引用")
+	}
+	if options.View == cloudAgentModelViewDetails {
+		return cloudAgentFieldError("view", "mutually_exclusive", "分镜多行查询不支持详情视图；请按单行或句柄查询")
+	}
+	if len(args.StoryboardRowIDs) < 1 || len(args.StoryboardRowIDs) > 100 {
+		return cloudAgentFieldError("storyboardRowIds", "item_count", "请选择1到100个分镜行")
+	}
+	seen := map[string]bool{}
+	for _, id := range args.StoryboardRowIDs {
+		if id == "" || seen[id] {
+			return cloudAgentFieldError("storyboardRowIds", "invalid_value", "分镜行 ID 不能为空或重复")
+		}
+		seen[id] = true
+	}
+	return nil
 }

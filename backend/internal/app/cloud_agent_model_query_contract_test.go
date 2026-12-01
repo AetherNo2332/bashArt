@@ -164,13 +164,17 @@ func TestCloudAgentModelDetailsProjectBillableCombinations(t *testing.T) {
 	if !ok || len(options) == 0 {
 		t.Fatalf("real option constraints missing: %#v", detail.OptionConstraints)
 	}
-	if _, exists := options["videoSeconds"]; !exists {
-		t.Fatalf("video duration constraint missing: %#v", options)
+	if _, exists := options["durationSeconds"]; !exists {
+		t.Fatalf("public duration constraint missing: %#v", options)
 	}
-	if _, exists := options["vquality"]; !exists {
-		if _, sizeExists := options["size"]; !sizeExists {
-			t.Fatalf("resolution/ratio constraint missing: %#v", options)
-		}
+	if _, exists := options["quality"]; !exists {
+		t.Fatalf("public quality constraint missing: %#v", options)
+	}
+	if _, leaked := options["videoSeconds"]; leaked {
+		t.Fatalf("internal duration key leaked: %#v", options)
+	}
+	if _, leaked := options["vquality"]; leaked {
+		t.Fatalf("internal quality key leaked: %#v", options)
 	}
 	for _, combination := range detail.BillableCombinations {
 		if stringValue(combination["billingMode"]) == "" {
@@ -304,48 +308,120 @@ func TestCloudAgentModelQueryStoryboardRealEntry(t *testing.T) {
 	if priced == 0 {
 		t.Fatal("no group reached a real quote")
 	}
-	if result["complete"] != false || result["failedRows"] != 1 || result["requestedRows"] != 4 {
+	if result["parsedComplete"] != false || result["failedRows"] != 1 || result["requestedRows"] != 4 || result["resolvedRows"] != 3 {
 		t.Fatalf("request completeness missing: %+v", result)
 	}
-	singleOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowIds":["row-5b"]}`)
-	if err != nil {
-		t.Fatalf("single-row query failed: %v", err)
-	}
-	singleGroups, _ := singleOut.(map[string]any)["groups"].([]map[string]any)
-	singleCatalog, _ := singleGroups[0]["catalog"].(*cloudAgentModelQueryResult)
-	perRow := map[string]int64{}
-	for _, model := range singleCatalog.Models {
-		if model.Quote != nil {
-			perRow[model.SelectionID] = model.Quote.AmountMicrocredits
+	singlePerRow := func(rowID string) map[string]int64 {
+		out, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowIds":["`+rowID+`"]}`)
+		if err != nil {
+			t.Fatalf("single-row query %s failed: %v", rowID, err)
 		}
+		groups, _ := out.(map[string]any)["groups"].([]map[string]any)
+		catalog, _ := groups[0]["catalog"].(*cloudAgentModelQueryResult)
+		prices := map[string]int64{}
+		for _, model := range catalog.Models {
+			if model.Quote != nil {
+				prices[model.SelectionID] = model.Quote.AmountMicrocredits
+			}
+			for _, field := range model.DefaultedFields {
+				if field == "durationSeconds" {
+					t.Fatalf("row duration must not be a model default field: %+v", model)
+				}
+			}
+		}
+		return prices
 	}
-	twoRows := false
+	base5, base10 := singlePerRow("row-5b"), singlePerRow("row-10")
+	if len(base5) == 0 {
+		t.Fatal("5s single-row quote missing")
+	}
+	twoRows, tenRow := false, false
 	for _, group := range groups {
 		rowCount := group["rowCount"].(int)
 		ids, _ := group["rowIds"].([]string)
 		if len(ids) != rowCount {
 			t.Fatalf("rowIds/rowCount mismatch: %+v", group)
 		}
+		resolved, _ := group["resolvedSpecs"].(map[string]any)
+		seconds, _ := resolved["durationSeconds"].(int)
+		catalog, _ := group["catalog"].(*cloudAgentModelQueryResult)
+		for _, model := range catalog.Models {
+			for _, field := range model.DefaultedFields {
+				if field == "durationSeconds" {
+					t.Fatalf("row duration must not be a model default field: %+v", model)
+				}
+			}
+		}
 		quote, _ := group["quote"].(map[string]any)
-		if rowCount != 2 {
-			continue
-		}
-		twoRows = true
-		if quote == nil || quote["complete"] != true || quote["rowCount"] != 2 {
-			t.Fatalf("two-row group quote: %+v", group)
-		}
-		for _, item := range quote["quotes"].([]map[string]any) {
-			base, known := perRow[item["selectionId"].(string)]
-			if known && item["amountMicrocredits"].(int64) != base*2 {
-				t.Fatalf("group amount is not 2x single-row amount: %+v base=%d", item, base)
+		switch {
+		case rowCount == 2:
+			twoRows = true
+			if seconds != 5 {
+				t.Fatalf("two-row group duration = %d, want 5: %+v", seconds, group)
+			}
+			if quote == nil || quote["complete"] != true || quote["rowCount"] != 2 {
+				t.Fatalf("two-row group quote: %+v", group)
+			}
+			for _, item := range quote["quotes"].([]map[string]any) {
+				base, known := base5[item["selectionId"].(string)]
+				if !known {
+					t.Fatalf("two-row group carries unknown selection: %+v", item)
+				}
+				if item["amountMicrocredits"].(int64) != base*2 {
+					t.Fatalf("group amount is not 2x single-row amount: %+v base=%d", item, base)
+				}
+			}
+		case rowCount == 1 && seconds == 10:
+			tenRow = true
+			if len(base10) == 0 {
+				if quote != nil {
+					t.Fatalf("unsupported 10s row still priced: %+v", quote)
+				}
+				if group["quoteStatus"] == nil || group["quoteStatus"] == "priced" {
+					t.Fatalf("missing reason for unpriced 10s group: %+v", group)
+				}
+				continue
+			}
+			if quote == nil {
+				t.Fatalf("10s group should be priced: %+v", group)
+			}
+			for _, item := range quote["quotes"].([]map[string]any) {
+				base, known := base10[item["selectionId"].(string)]
+				if !known || item["amountMicrocredits"].(int64) != base {
+					t.Fatalf("10s group amount mismatch: %+v base=%d", item, base)
+				}
 			}
 		}
 	}
-	if !twoRows {
-		t.Fatal("missing two-row group")
+	if !twoRows || !tenRow {
+		t.Fatalf("grouping incomplete: twoRows=%v tenRow=%v groups=%+v", twoRows, tenRow, groups)
 	}
 	if _, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowIds":["row-5b"],"durationSeconds":15}`); err == nil {
 		t.Fatal("multi-row query accepted explicit durationSeconds")
+	}
+	if err := db.Model(&model.ChannelModel{}).Where("id = ?", "video-cm").Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	blockedOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowIds":["row","row-5b"]}`)
+	if err != nil {
+		t.Fatalf("blocked storyboard query failed: %v", err)
+	}
+	for _, group := range blockedOut.(map[string]any)["groups"].([]map[string]any) {
+		if group["quote"] != nil || group["quoteStatus"] != "no_match" {
+			t.Fatalf("disabled model group must report no_match: %+v", group)
+		}
+	}
+	if err := db.Model(&model.ChannelModel{}).Where("id = ?", "video-cm").Update("enabled", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	excludedOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","view":"excluded","storyboardNodeId":"board","storyboardRowIds":["row-5b"]}`)
+	if err != nil {
+		t.Fatalf("excluded storyboard query failed: %v", err)
+	}
+	for _, group := range excludedOut.(map[string]any)["groups"].([]map[string]any) {
+		if group["quote"] != nil || group["quoteStatus"] != "view_without_quotes" {
+			t.Fatalf("excluded view must not report quotes: %+v", group)
+		}
 	}
 	noMatchOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"audio"}`)
 	if err != nil {

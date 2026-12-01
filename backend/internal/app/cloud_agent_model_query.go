@@ -96,6 +96,12 @@ func cloudAgentModelListSchema() map[string]any {
 }
 
 func (s *Service) cloudAgentModelQuery(userID string, intent ModelRequestIntent, requested map[string]any, options cloudAgentModelQueryOptions) (*cloudAgentModelQueryResult, error) {
+	return s.cloudAgentModelQueryWithKnown(userID, intent, requested, nil, options)
+}
+
+// cloudAgentModelQueryWithKnown 的 known 是服务端从画布事实解析出的已知规格（如分镜行时长），
+// 它既不是模型默认值，也不是调用方显式入参，只用于默认字段与来源判定。
+func (s *Service) cloudAgentModelQueryWithKnown(userID string, intent ModelRequestIntent, requested, known map[string]any, options cloudAgentModelQueryOptions) (*cloudAgentModelQueryResult, error) {
 	access, err := s.userGroupAccess(userID)
 	if err != nil {
 		return nil, err
@@ -106,9 +112,9 @@ func (s *Service) cloudAgentModelQuery(userID string, intent ModelRequestIntent,
 	}
 	entries := cloudAgentCatalogEntries(catalog)
 	if options.View == cloudAgentModelViewDetails {
-		return s.cloudAgentModelDetailsResult(userID, entries, intent, requested, options.DetailIDs)
+		return s.cloudAgentModelDetailsResult(userID, entries, intent, requested, known, options.DetailIDs)
 	}
-	candidates, excluded, err := s.cloudAgentModelEvaluateCatalog(userID, entries, intent, requested)
+	candidates, excluded, err := s.cloudAgentModelEvaluateCatalog(userID, entries, intent, requested, known)
 	if err != nil {
 		return nil, err
 	}
@@ -132,11 +138,11 @@ func cloudAgentCatalogEntries(catalog *ModelCatalogResponse) []cloudAgentCatalog
 	return entries
 }
 
-func (s *Service) cloudAgentModelEvaluateCatalog(userID string, entries []cloudAgentCatalogEntry, intent ModelRequestIntent, requested map[string]any) ([]cloudAgentModelCandidate, []cloudAgentModelExclusion, error) {
+func (s *Service) cloudAgentModelEvaluateCatalog(userID string, entries []cloudAgentCatalogEntry, intent ModelRequestIntent, requested, known map[string]any) ([]cloudAgentModelCandidate, []cloudAgentModelExclusion, error) {
 	candidates := []cloudAgentModelCandidate{}
 	excluded := []cloudAgentModelExclusion{}
 	for _, entry := range entries {
-		candidate, exclusion, err := s.cloudAgentModelEvaluateEntry(userID, entry, intent, requested, false)
+		candidate, exclusion, err := s.cloudAgentModelEvaluateEntry(userID, entry, intent, requested, known, false)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -151,7 +157,7 @@ func (s *Service) cloudAgentModelEvaluateCatalog(userID string, entries []cloudA
 	return candidates, excluded, nil
 }
 
-func (s *Service) cloudAgentModelEvaluateEntry(userID string, entry cloudAgentCatalogEntry, intent ModelRequestIntent, requested map[string]any, withDetails bool) (*cloudAgentModelCandidate, *cloudAgentModelExclusion, error) {
+func (s *Service) cloudAgentModelEvaluateEntry(userID string, entry cloudAgentCatalogEntry, intent ModelRequestIntent, requested, known map[string]any, withDetails bool) (*cloudAgentModelCandidate, *cloudAgentModelExclusion, error) {
 	routeLabel := cloudAgentRouteLabel(entry.channelID, entry.model.ExplicitChannelLabel)
 	displayName := cloudAgentModelDisplayName(entry.model.DisplayName)
 	if normalizeCapability(entry.model.Capability) != normalizeCapability(intent.Capability) {
@@ -176,8 +182,8 @@ func (s *Service) cloudAgentModelEvaluateEntry(userID string, entry cloudAgentCa
 	candidate := &cloudAgentModelCandidate{
 		SelectionID: selectionID, DisplayName: displayName, RouteLabel: routeLabel,
 		Capability: normalizeCapability(entry.model.Capability), Tags: entry.model.Tags, Description: entry.model.Description,
-		EffectiveSpecs: effective, DefaultedFields: cloudAgentModelDefaultedFields(effective, requested),
-		Quote: cloudAgentModelQuoteView(prepared.Quote, requested, effective),
+		EffectiveSpecs: effective, DefaultedFields: cloudAgentModelDefaultedFields(effective, requested, known),
+		Quote: cloudAgentModelQuoteView(prepared.Quote, cloudAgentModelDefaultedFields(effective, requested, known)),
 	}
 	if withDetails {
 		candidate.Details = cloudAgentModelDetails(entry.model)
@@ -187,7 +193,7 @@ func (s *Service) cloudAgentModelEvaluateEntry(userID string, entry cloudAgentCa
 
 // cloudAgentModelDetailsResult 按句柄展开详情：句柄必须属于本用户、当前仍可解析，
 // 且详情只展开该记录当前的有效报价，不用历史查询结果代替。
-func (s *Service) cloudAgentModelDetailsResult(userID string, entries []cloudAgentCatalogEntry, intent ModelRequestIntent, requested map[string]any, detailIDs []string) (*cloudAgentModelQueryResult, error) {
+func (s *Service) cloudAgentModelDetailsResult(userID string, entries []cloudAgentCatalogEntry, intent ModelRequestIntent, requested, known map[string]any, detailIDs []string) (*cloudAgentModelQueryResult, error) {
 	byID := map[string]cloudAgentCatalogEntry{}
 	for _, entry := range entries {
 		byID[entry.model.ID] = entry
@@ -202,7 +208,7 @@ func (s *Service) cloudAgentModelDetailsResult(userID string, entries []cloudAge
 		if !exists {
 			return nil, cloudAgentModelQueryRequired(fmt.Sprintf("detailSelectionIds[%d]", index), "该 selectionId 已不在当前授权目录中；请重新调用 model_list")
 		}
-		candidate, _, err := s.cloudAgentModelEvaluateEntry(userID, entry, intent, requested, true)
+		candidate, _, err := s.cloudAgentModelEvaluateEntry(userID, entry, intent, requested, known, true)
 		if err != nil {
 			return nil, err
 		}
