@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -662,5 +663,107 @@ func TestCloudAgentImageSizeResolutionLinkage(t *testing.T) {
 	}
 	if !pricingReason {
 		t.Fatalf("disabled resolution missing pricing reason: %+v", blockedOut.ExcludedSummary)
+	}
+}
+
+// 能力四组合（quality×duration）只有一个启用价档：真实公开入口准入与详情一致。
+func TestCloudAgentFourCombinationOnlyOneBillableTier(t *testing.T) {
+	s, db, _ := agentMediaFixture(t)
+	capability := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceVolcengineArkVideo), "combo-video")
+	if err := db.Create(&model.ChannelModel{ID: "combo-video", ChannelID: "channel", ModelKey: "combo-video", DisplayName: "组合视频", Capability: "video", Protocol: model.ChannelInterfaceVolcengineArkVideo, CapabilityConfigJSON: mustEncodeModelCapabilityConfig(t, capability), BillingMode: "per_second", PriceConfigured: true, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range []model.ChannelModelPriceTier{
+		{ID: "video-720-5", ChannelModelID: "combo-video", SelectorKey: `{"vquality":"720p","videoSeconds":"5"}`, SelectorJSON: `{"vquality":"720p","videoSeconds":"5"}`, BillingMode: "per_second", UnitPriceMicrocredits: 1, PriceConfigured: true, Enabled: true},
+		{ID: "video-720-10", ChannelModelID: "combo-video", SelectorKey: `{"vquality":"720p","videoSeconds":"10"}`, SelectorJSON: `{"vquality":"720p","videoSeconds":"10"}`, BillingMode: "per_second", UnitPriceMicrocredits: 1, PriceConfigured: true, Enabled: false},
+		{ID: "video-1080-5", ChannelModelID: "combo-video", SelectorKey: `{"vquality":"1080p","videoSeconds":"5"}`, SelectorJSON: `{"vquality":"1080p","videoSeconds":"5"}`, BillingMode: "per_second", UnitPriceMicrocredits: 1, PriceConfigured: true, Enabled: false},
+		{ID: "video-1080-10", ChannelModelID: "combo-video", SelectorKey: `{"vquality":"1080p","videoSeconds":"10"}`, SelectorJSON: `{"vquality":"1080p","videoSeconds":"10"}`, BillingMode: "per_second", UnitPriceMicrocredits: 1, PriceConfigured: true, Enabled: false},
+	} {
+		item := tier
+		if err := db.Create(&item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	reloaded, err := s.repo.ChannelModel("combo-video")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.PriceTiers) != 4 {
+		t.Fatalf("expected four persisted tiers, got %d: %+v", len(reloaded.PriceTiers), reloaded.PriceTiers)
+	}
+	for _, tier := range reloaded.PriceTiers {
+		if tier.ChannelModelID != "combo-video" || tier.SelectorJSON == "" || tier.SelectorJSON == "{}" {
+			t.Fatalf("tier fixture not persisted with selector: %+v", tier)
+		}
+	}
+	query := func(quality string, seconds int) *cloudAgentModelQueryResult {
+		out, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","quality":"`+quality+`","durationSeconds":`+fmt.Sprint(seconds)+`}`)
+		if err != nil {
+			t.Fatalf("query %s/%ds failed: %v", quality, seconds, err)
+		}
+		return out.(*cloudAgentModelQueryResult)
+	}
+	targetID := func(result *cloudAgentModelQueryResult) string {
+		for _, candidate := range result.Models {
+			selection, err := s.resolveCloudAgentSelectionID("user", candidate.SelectionID)
+			if err == nil && selection.ChannelModelID == "combo-video" {
+				return candidate.SelectionID
+			}
+		}
+		return ""
+	}
+	enabled := query("720p", 5)
+	selectionID := targetID(enabled)
+	if selectionID == "" {
+		t.Fatalf("enabled combination missing for combo-video: %+v", enabled.Models)
+	}
+	detailsOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","view":"details","detailSelectionIds":["`+selectionID+`"],"quality":"720p","durationSeconds":5}`)
+	if err != nil {
+		t.Fatalf("details failed: %v", err)
+	}
+	detail := detailsOut.(*cloudAgentModelQueryResult).Models[0].Details
+	if detail == nil || len(detail.BillableCombinations) != 1 {
+		t.Fatalf("details must expose exactly the enabled combination: %+v", detail)
+	}
+	selector, _ := detail.BillableCombinations[0]["selector"].(map[string]string)
+	if selector["quality"] != "720p" || selector["durationSeconds"] != "5" {
+		t.Fatalf("selector not public/expected: %#v (%T)", detail.BillableCombinations[0]["selector"], detail.BillableCombinations[0]["selector"])
+	}
+	options, ok := detail.OptionConstraints.(map[string]OptionConstraint)
+	if !ok {
+		t.Fatalf("option constraints missing: %#v", detail.OptionConstraints)
+	}
+	if len(options["quality"].Values) < 2 || len(options["durationSeconds"].Values) != 0 && options["durationSeconds"].Min == nil {
+		t.Fatalf("quality/duration constraints missing: %#v", options)
+	}
+	for _, tc := range []struct {
+		quality string
+		seconds int
+	}{
+		{"720p", 10}, {"1080p", 5}, {"1080p", 10},
+	} {
+		result := query(tc.quality, tc.seconds)
+		if targetID(result) != "" {
+			t.Fatalf("disabled combination %s/%ds became a candidate", tc.quality, tc.seconds)
+		}
+		excludedOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","view":"excluded","quality":"`+tc.quality+`","durationSeconds":`+fmt.Sprint(tc.seconds)+`}`)
+		if err != nil {
+			t.Fatalf("excluded query failed: %v", err)
+		}
+		excluded := excludedOut.(*cloudAgentModelQueryResult)
+		found := false
+		for _, item := range excluded.ExcludedModels {
+			if item.DisplayName != "组合视频" {
+				continue
+			}
+			for _, reason := range item.Reasons {
+				if reason.Kind == "pricing_tier" {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("disabled combination %s/%ds missing pricing_tier reason: %+v", tc.quality, tc.seconds, result.ExcludedSummary)
+		}
 	}
 }
