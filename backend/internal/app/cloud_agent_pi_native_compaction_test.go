@@ -12,10 +12,98 @@ import (
 	"yingce/backend/internal/model"
 )
 
-func TestPiNativeCompactionTimeoutTerminatesRun(t *testing.T) {
+func piNativePreparationMetadataJSON(t *testing.T, keptID string, tokensBefore int, split bool, historyCount, prefixCount int, previousSummary string) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(piNativePreparationMetadata{
+		ProtocolVersion: "canvas-pi-preparation/v1", FirstKeptEntryID: keptID, TokensBefore: tokensBefore,
+		IsSplitTurn: split, MessagesToSummarizeCount: historyCount, TurnPrefixMessagesCount: prefixCount,
+		PreviousSummary: previousSummary,
+		FileOps:         piNativePreparationFileOps{Read: []string{}, Written: []string{}, Edited: []string{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestPiNativeCompactionRebuildsLargePreparationFromPersistedEntries(t *testing.T) {
+	s, db, run := piAgentTestLeasedFixture(t)
+	longHistory := strings.Repeat("history", 180_000)
+	revision, leaf := seedPiCompactionMessages(t, db, run, []map[string]any{
+		{"role": "user", "content": longHistory},
+		{"role": "assistant", "content": "history response"},
+		{"role": "user", "content": "current turn prefix"},
+		{"role": "assistant", "content": "retained response"},
+	})
+	preparation := piNativePreparationMetadataJSON(t, "pi-compact-message-4", 24000, true, 2, 1, "")
+	if len(preparation) >= 512 {
+		t.Fatalf("boundary metadata unexpectedly includes session data: %d bytes", len(preparation))
+	}
+
+	operation, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{
+		SessionRevision: revision, ActiveLeafID: leaf, Reason: "threshold", TokensBefore: 24000, Preparation: preparation,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if operation.Status != "prepared" || operation.NativePreparation == nil {
+		t.Fatalf("large persisted history must not disable Pi native compaction: %+v", operation)
+	}
+	var rebuilt struct {
+		Messages []map[string]any `json:"messagesToSummarize"`
+		Prefix   []map[string]any `json:"turnPrefixMessages"`
+	}
+	if err := json.Unmarshal(operation.NativePreparation, &rebuilt); err != nil {
+		t.Fatal(err)
+	}
+	if len(rebuilt.Messages) != 2 || rebuilt.Messages[0]["content"] != longHistory ||
+		len(rebuilt.Prefix) != 1 || rebuilt.Prefix[0]["content"] != "current turn prefix" {
+		t.Fatalf("Go did not reconstruct the authoritative Pi preparation: messages=%d prefix=%+v", len(rebuilt.Messages), rebuilt.Prefix)
+	}
+}
+
+func TestPiCompactionWithoutPreparationUsesFallbackCheckpointDirectly(t *testing.T) {
+	s, db, run := piAgentTestLeasedFixture(t)
+	revision, leaf := seedPiCompactionMessages(t, db, run, []map[string]any{
+		{"role": "user", "content": "preserve this request"},
+		{"role": "assistant", "content": "preserve this reply"},
+		{"role": "user", "content": "continue"},
+	})
+	operation, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{
+		SessionRevision: revision, ActiveLeafID: leaf, Reason: "threshold", TokensBefore: 24000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if operation.Status != "succeeded" || operation.Mode != "fallback" || !operation.Fallback ||
+		!strings.Contains(operation.Summary, "preserve this request") {
+		t.Fatalf("missing preparation should immediately return the deterministic fallback: %+v", operation)
+	}
+	var taskCount int64
+	if err := db.Model(&model.Task{}).Where("operation = ?", cloudAgentContextCompactionOperation).Count(&taskCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if taskCount != 0 {
+		t.Fatalf("fallback unexpectedly created a summary task: %d", taskCount)
+	}
+
+	entry, err := json.Marshal(map[string]any{
+		"type": "compaction", "id": "fallback-entry", "parentId": leaf, "summary": operation.Summary,
+		"firstKeptEntryId": operation.FirstKeptEntryID, "tokensBefore": operation.TokensBefore, "details": operation.Details,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PiCommitContextCompaction("user", run.ID, run.LeaseOwner, operation.OperationID,
+		PiContextCompactionCommit{SessionRevision: revision, Entry: entry}); err != nil {
+		t.Fatalf("fallback checkpoint did not commit: %v", err)
+	}
+}
+
+func TestPiNativeCompactionTimeoutUsesDirectFallback(t *testing.T) {
 	s, db, run := piAgentTestLeasedFixture(t)
 	revision, leaf := seedPiCompactionBranch(t, db, run)
-	preparation := json.RawMessage(`{"firstKeptEntryId":"compact-assistant-1","tokensBefore":24000,"isSplitTurn":false,"messagesToSummarize":[{"role":"user","content":"Keep the first request"}],"turnPrefixMessages":[],"fileOps":{"read":[],"written":[],"edited":[]},"settings":{"enabled":true,"reserveTokens":10000,"keepRecentTokens":1000}}`)
+	preparation := piNativePreparationMetadataJSON(t, "compact-assistant-1", 24000, false, 1, 0, "")
 	op, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{
 		SessionRevision: revision, ActiveLeafID: leaf, Reason: "threshold", TokensBefore: 24000, Preparation: preparation,
 	})
@@ -36,41 +124,42 @@ func TestPiNativeCompactionTimeoutTerminatesRun(t *testing.T) {
 	if err != nil || view.Status != "failed" {
 		t.Fatalf("native timeout response: view=%+v err=%v", view, err)
 	}
-	failed, state := agentInterjectionState(t, s, run.ID)
-	if failed.Status != "failed" || !failed.CleanupPending || !agentHasEventWithReason(state, "run_failed", "model_step_timeout") {
-		t.Fatalf("native summary timeout must terminate Agent: status=%s cleanup=%v", failed.Status, failed.CleanupPending)
+	ready, err := s.PiFinishNativeContextCompaction("user", run.ID, run.LeaseOwner, op.OperationID, PiNativeCompactionComplete{Fallback: true})
+	if err != nil || !ready.Fallback || ready.Mode != "fallback" {
+		t.Fatalf("timed out native summary must use server cutting: %+v %v", ready, err)
 	}
-	if _, err := s.PiNativeContextCompactionModel("user", run.ID, run.LeaseOwner, op.OperationID, input); err == nil {
-		t.Fatal("terminal Agent allowed another compaction call")
+	current, state := agentInterjectionState(t, s, run.ID)
+	if current.Status == "failed" || agentHasEventWithReason(state, "run_failed", "model_step_timeout") {
+		t.Fatal("native summary timeout terminated the parent run")
 	}
 }
 
-func TestPiNativeCompactionInvalidPreparationFallsBackToServerCompaction(t *testing.T) {
+func TestPiNativeCompactionInvalidPreparationUsesDirectFallback(t *testing.T) {
 	s, db, run := piAgentTestLeasedFixture(t)
 	revision, leaf := seedPiCompactionBranch(t, db, run)
-	preparation := json.RawMessage(`{"firstKeptEntryId":"missing-entry","tokensBefore":24000,"isSplitTurn":false,"messagesToSummarize":[],"turnPrefixMessages":[],"fileOps":{"read":[],"written":[],"edited":[]}}`)
+	preparation := piNativePreparationMetadataJSON(t, "missing-entry", 24000, false, 0, 0, "")
 	op, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{
 		SessionRevision: revision, ActiveLeafID: leaf, Reason: "threshold", TokensBefore: 24000, Preparation: preparation,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if op.NativePreparation != nil || op.Status != "queued" {
-		t.Fatalf("invalid Pi preparation should use the server compactor: %+v", op)
+	if op.NativePreparation != nil || op.Status != "succeeded" || op.Mode != "fallback" || !op.Fallback {
+		t.Fatalf("invalid Pi preparation should use deterministic server cutting: %+v", op)
 	}
 	var count int64
 	if err := db.Model(&model.Task{}).Where("operation = ?", cloudAgentContextCompactionOperation).Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
-	if count != 1 {
-		t.Fatalf("server compactor was not queued: %d", count)
+	if count != 0 {
+		t.Fatalf("invalid preparation queued a semantic compaction task: %d", count)
 	}
 }
 
 func TestPiNativeCompactionReusesBilledCallAndAcceptsNativeBoundary(t *testing.T) {
 	s, db, run := piAgentTestLeasedFixture(t)
 	revision, leaf := seedPiCompactionBranch(t, db, run)
-	preparation := json.RawMessage(`{"firstKeptEntryId":"compact-assistant-1","tokensBefore":24000,"isSplitTurn":false,"messagesToSummarize":[{"role":"user","content":"Keep the first request"}],"turnPrefixMessages":[],"fileOps":{"read":[],"written":[],"edited":[]},"settings":{"enabled":true,"reserveTokens":10000,"keepRecentTokens":1000}}`)
+	preparation := piNativePreparationMetadataJSON(t, "compact-assistant-1", 24000, false, 1, 0, "")
 	op, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{
 		SessionRevision: revision, ActiveLeafID: leaf, Reason: "threshold", TokensBefore: 24000, Preparation: preparation,
 	})
@@ -145,19 +234,17 @@ func TestPiNativeCompactionLargePreparationLivesOutsideControlState(t *testing.T
 	firstEntry["message"].(map[string]any)["content"] = strings.Repeat("data", 150000)
 	firstJSON, _ := json.Marshal(firstEntry)
 	db.Model(&model.CloudAgentPiEntry{}).Where("session_id = ? AND entry_id = ?", first.SessionID, first.EntryID).Update("entry_json", string(firstJSON))
-	prep, _ := json.Marshal(map[string]any{"firstKeptEntryId": "compact-assistant-1", "tokensBefore": 24000, "isSplitTurn": false,
-		"messagesToSummarize": []map[string]any{{"role": "user", "content": strings.Repeat("data", 150000)}},
-		"turnPrefixMessages":  []any{}, "fileOps": map[string]any{"read": []string{}, "written": []string{}, "edited": []string{}}})
+	prep := piNativePreparationMetadataJSON(t, "compact-assistant-1", 24000, false, 1, 0, "")
 	op, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{SessionRevision: revision, ActiveLeafID: leaf, Reason: "threshold", TokensBefore: 24000, Preparation: prep})
 	if err != nil {
 		t.Fatal(err)
 	}
 	stored, state := reloadPiRun(t, s, run.ID)
-	if len(stored.StateJSON) >= cloudAgentStateHardLimitBytes || string(state.ContextCompaction.PiNative.Preparation) != string(prep) {
+	if len(stored.StateJSON) >= cloudAgentStateHardLimitBytes || len(state.ContextCompaction.PiNative.Preparation) <= len(prep) {
 		t.Fatal("large preparation leaked into bounded state or could not be restored")
 	}
 	ready, err := s.PiContextCompaction("user", run.ID, run.LeaseOwner, op.OperationID)
-	if err != nil || string(ready.NativePreparation) != string(prep) {
+	if err != nil || len(ready.NativePreparation) <= len(prep) {
 		t.Fatalf("large preparation recovery: %v", err)
 	}
 	db.Model(&model.CloudAgentMessageRecord{}).Where("run_id = ? AND kind = ?", run.ID, cloudAgentMessageKindCompaction).Update("message_json", `{}`)
@@ -176,7 +263,7 @@ func TestPiNativeCompactionRecoveryEditCanRetainAnInvisibleSuffix(t *testing.T) 
 	raw := `{"type":"context_edit","id":"recovery-edit","parentId":"compact-user-current","targetId":"compact-assistant-1","replacement":null}`
 	db.Create(&model.CloudAgentPiEntry{SessionID: session.ID, Sequence: 4, EntryID: "recovery-edit", ParentID: leaf, UserID: run.UserID, RunID: run.ID, EntryJSON: raw})
 	db.Model(&model.CloudAgentPiSession{}).Where("id = ?", session.ID).Updates(map[string]any{"active_leaf_id": "recovery-edit", "revision": revision + 1})
-	prep := json.RawMessage(`{"firstKeptEntryId":"recovery-edit","tokensBefore":24000,"isSplitTurn":false,"messagesToSummarize":[{"role":"user","content":"Keep the first request"},{"role":"user","content":"Current unanswered request"}],"turnPrefixMessages":[],"fileOps":{"read":[],"written":[],"edited":[]}}`)
+	prep := piNativePreparationMetadataJSON(t, "recovery-edit", 24000, false, 2, 0, "")
 	op, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{SessionRevision: revision + 1, ActiveLeafID: "recovery-edit", Reason: "overflow", TokensBefore: 24000, Preparation: prep})
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +323,7 @@ func TestPiNativeCompactionWorkerPreservesPromptAndSettlesOnce(t *testing.T) {
 	revision, leaf := seedPiCompactionMessages(t, db, run, []map[string]any{
 		{"role": "user", "content": "film"}, {"role": "assistant", "content": "first answer"}, {"role": "user", "content": "continue"},
 	})
-	prep := json.RawMessage(`{"firstKeptEntryId":"pi-compact-message-2","tokensBefore":24000,"isSplitTurn":false,"messagesToSummarize":[{"role":"user","content":"film"}],"turnPrefixMessages":[],"fileOps":{"read":[],"written":[],"edited":[]}}`)
+	prep := piNativePreparationMetadataJSON(t, "pi-compact-message-2", 24000, false, 1, 0, "")
 	op, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{SessionRevision: revision, ActiveLeafID: leaf, Reason: "threshold", TokensBefore: 24000, Preparation: prep})
 	if err != nil {
 		t.Fatal(err)
@@ -277,13 +364,13 @@ func TestPiNativeCompactionSplitRestartFallbackAndStaleSource(t *testing.T) {
 		t.Run(stop, func(t *testing.T) {
 			s, db, run := piAgentTestLeasedFixture(t)
 			revision, leaf := seedPiCompactionMessages(t, db, run, []map[string]any{{"role": "user", "content": "history"}, {"role": "assistant", "content": "answer"}, {"role": "user", "content": "prefix"}, {"role": "assistant", "content": "kept"}, {"role": "user", "content": "continue"}})
-			prep := json.RawMessage(`{"firstKeptEntryId":"pi-compact-message-4","tokensBefore":24000,"isSplitTurn":true,"messagesToSummarize":[{"role":"user","content":"history"},{"role":"assistant","content":"answer"}],"turnPrefixMessages":[{"role":"user","content":"prefix"}],"fileOps":{"read":[],"written":[],"edited":[]}}`)
+			prep := piNativePreparationMetadataJSON(t, "pi-compact-message-4", 24000, true, 2, 1, "")
 			op, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{SessionRevision: revision, ActiveLeafID: leaf, Reason: "threshold", TokensBefore: 24000, Preparation: prep})
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, id := range []string{"history", "turnPrefix"} {
-				input := PiNativeCompactionModelRequest{CallID: id, SystemPrompt: "summary", Prompt: id, MaxTokens: 256}
+				input := PiNativeCompactionModelRequest{CallID: id, SystemPrompt: "summary", Prompt: id, MaxTokens: min(256, op.SummaryMaxTokens)}
 				call, err := s.PiNativeContextCompactionModel("user", run.ID, run.LeaseOwner, op.OperationID, input)
 				if err != nil {
 					t.Fatal(err)
@@ -329,9 +416,10 @@ func TestPiNativeCompactionRejectsToolResultCutWithoutBilling(t *testing.T) {
 		{"role": "user", "content": "request"}, {"role": "assistant", "content": []any{map[string]any{"type": "toolCall", "id": "call", "name": "canvas_get_state", "arguments": map[string]any{}}}},
 		{"role": "toolResult", "toolCallId": "call", "toolName": "canvas_get_state", "content": "state"},
 	})
-	prep := json.RawMessage(`{"firstKeptEntryId":"pi-compact-message-3","tokensBefore":24000}`)
-	if _, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{SessionRevision: revision, ActiveLeafID: leaf, Reason: "threshold", TokensBefore: 24000, Preparation: prep}); err == nil {
-		t.Fatal("tool result boundary admitted")
+	prep := piNativePreparationMetadataJSON(t, "pi-compact-message-3", 24000, false, 0, 0, "")
+	op, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{SessionRevision: revision, ActiveLeafID: leaf, Reason: "threshold", TokensBefore: 24000, Preparation: prep})
+	if err != nil || op.NativePreparation != nil || op.Mode != "fallback" {
+		t.Fatalf("tool result boundary did not use deterministic fallback: operation=%+v err=%v", op, err)
 	}
 	var count int64
 	db.Model(&model.Task{}).Where("operation = ?", cloudAgentContextCompactionOperation).Count(&count)

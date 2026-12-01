@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const internalErrorMessage = "系统处理失败，请稍后重试"
@@ -116,6 +118,22 @@ func safeInternalErrorMessage(status int) string {
 	}
 }
 
+// handlerErrorDiagnostic is only populated for tests; production logging stays
+// limited to the error type so request payloads and DSNs never reach logs.
+type handlerErrorDiagnostic struct {
+	Method      string
+	Route       string
+	Path        string
+	Error       string
+	TypeChain   []string
+	SQLState    string
+	ContextErr  error
+	DeadlineSet bool
+	RunID       string
+}
+
+var testHandlerErrorHook func(handlerErrorDiagnostic)
+
 func logHandlerError(c *gin.Context, status int, err error) {
 	if err == nil {
 		return
@@ -129,6 +147,36 @@ func logHandlerError(c *gin.Context, status int, err error) {
 			route = "<unmatched>"
 		}
 	}
+	if testHandlerErrorHook != nil {
+		diagnostic := handlerErrorDiagnostic{Method: method, Route: route, Error: redactHandlerError(err), RunID: c.Param("runId")}
+		if c.Request != nil {
+			diagnostic.Path = c.Request.URL.Path
+			diagnostic.ContextErr = c.Request.Context().Err()
+			_, diagnostic.DeadlineSet = c.Request.Context().Deadline()
+		}
+		for chainErr := err; chainErr != nil; chainErr = errors.Unwrap(chainErr) {
+			diagnostic.TypeChain = append(diagnostic.TypeChain, fmt.Sprintf("%T", chainErr))
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			diagnostic.SQLState = pgErr.Code
+		}
+		testHandlerErrorHook(diagnostic)
+	}
 	// 普通访问日志会输出 Gin error；这里只记录错误类型，避免密钥或上游响应体进入日志。
 	log.Printf("handler request failed: method=%s route=%s status=%d error_type=%T", method, route, status, err)
+}
+
+func redactHandlerError(err error) string {
+	text := err.Error()
+	for _, prefix := range []string{"postgres://", "postgresql://"} {
+		if start := strings.Index(text, prefix); start >= 0 {
+			end := start
+			for end < len(text) && text[end] != ' ' && text[end] != '"' && text[end] != '\'' {
+				end++
+			}
+			text = text[:start] + "[dsn]" + text[end:]
+		}
+	}
+	return text
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -293,10 +294,16 @@ func cloudAgentContextBreakdownPayload(state *cloudAgentRuntime, actual ...canon
 			scaledSystemTokens += systemSegments[index].ScaledTokens
 		}
 	}
+	messageSegments := cloudAgentContextMessageSegments(canonical.Messages, scaled)
+	messageTokens, scaledMessageTokens := 0, 0
+	for _, segment := range messageSegments {
+		messageTokens += segment.Tokens
+		scaledMessageTokens += segment.ScaledTokens
+	}
 	buckets := []map[string]any{
 		{"key": "system", "label": "系统提示（含画布摘要）", "bytes": len(system), "tokens": systemTokens, "scaledTokens": scaledSystemTokens},
 		{"key": "tools", "label": "工具 schema", "bytes": len(tools), "tokens": toolTokens, "scaledTokens": scaled(toolTokens)},
-		{"key": "messages", "label": "会话消息（含工具结果）", "bytes": len(messages), "tokens": messageTokens, "scaledTokens": scaled(messageTokens)},
+		{"key": "messages", "label": "会话消息（含工具结果）", "bytes": len(messages), "tokens": messageTokens, "scaledTokens": scaledMessageTokens},
 	}
 	bucketBytes := len(system) + len(tools) + len(messages)
 	breakdown := map[string]any{
@@ -309,10 +316,6 @@ func cloudAgentContextBreakdownPayload(state *cloudAgentRuntime, actual ...canon
 	}
 	if len(systemSegments) > 0 {
 		breakdown["systemSegments"] = systemSegments
-	}
-	messageSegments := cloudAgentContextMessageSegments(canonical.Messages)
-	for index := range messageSegments {
-		messageSegments[index].ScaledTokens = scaled(messageSegments[index].Tokens)
 	}
 	breakdown["messageSegments"] = messageSegments
 	return breakdown
@@ -333,18 +336,37 @@ func systemSegmentKey(section PiSystemPromptSection) string {
 	}
 }
 
-// cloudAgentContextMessageSegments 只记带来源的当前 Run 消息，便于 UI 把用户指令/
-// 运行事实与普通会话正文分开显示；没有来源的消息仍留在整个 message 桶里。
-func cloudAgentContextMessageSegments(messages []map[string]any) []cloudAgentContextSegment {
-	segments := make([]cloudAgentContextSegment, 0)
-	for _, message := range messages {
-		source := stringField(message, cloudAgentContextSourceKey)
-		if source == "" {
-			continue
+// cloudAgentContextMessageSegments accounts for every serialized message while
+// preserving source identities for current-run instructions and facts.
+func cloudAgentContextMessageSegments(messages []map[string]any, scaled func(int) int) []cloudAgentContextSegment {
+	segments := make([]cloudAgentContextSegment, 0, max(1, len(messages)))
+	if len(messages) == 0 {
+		raw, _ := json.Marshal(messages)
+		tokens := estimateCloudAgentTokens(raw)
+		return append(segments, cloudAgentContextSegment{
+			Key: "message:empty", Label: "空消息容器", Bytes: len(raw), Tokens: tokens, ScaledTokens: scaled(tokens),
+		})
+	}
+	for index, message := range messages {
+		raw, _ := json.Marshal(message)
+		serialized := make([]byte, 0, len(raw)+2)
+		if index == 0 {
+			serialized = append(serialized, '[')
+		} else {
+			serialized = append(serialized, ',')
 		}
-		content := stringField(message, "content")
+		serialized = append(serialized, raw...)
+		if index == len(messages)-1 {
+			serialized = append(serialized, ']')
+		}
+		role := firstNonEmpty(stringField(message, "role"), stringField(message, "type"), "unknown")
+		key, label := fmt.Sprintf("message:%d", index), fmt.Sprintf("第 %d 条 · %s", index+1, role)
+		if source := stringField(message, cloudAgentContextSourceKey); source != "" {
+			key, label = source, source
+		}
+		tokens := estimateCloudAgentTokens(serialized)
 		segments = append(segments, cloudAgentContextSegment{
-			Key: source, Label: source, Bytes: len(source) + len(content), Tokens: estimateCloudAgentTokens([]byte(content)),
+			Key: key, Label: label, Bytes: len(serialized), Tokens: tokens, ScaledTokens: scaled(tokens),
 		})
 	}
 	return segments

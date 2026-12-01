@@ -131,13 +131,16 @@ func TestCloudAgentCompactionRequestsWhenTokenLineReached(t *testing.T) {
 	}
 }
 
-// 压缩结果合法时：历史被换成「检查点 + 回执 + 最近 2 对」，并 Resume 继续本轮的步进。
+// 无原生准备信息时直接用服务端检查点裁切，并 Resume 继续本轮步进。
 func TestCloudAgentCompactionResumesStepLoopWithCheckpoint(t *testing.T) {
-	s, db, run, state, _ := smallWindowCompactionFixture(t)
+	s, _, run, state, _ := smallWindowCompactionFixture(t)
 	state.TokenAnchor = &cloudAgentTokenAnchor{TaskID: "previous-step", Step: state.Step, InputTokens: 10000, EstimatedTokens: 11000, Accepted: true}
 	run = saveCloudAgentCompactionState(t, s, run, &state)
 	stepBefore, pressureBefore := state.Step, len(cloudAgentCompactionEvents(t, s, run, "context_pressure"))
 	operation := beginPiCompactionForTest(t, s, run, "threshold")
+	if operation.Status != "succeeded" || operation.Mode != "fallback" || !operation.Fallback {
+		t.Fatalf("missing preparation did not return the direct fallback: %+v", operation)
+	}
 	_, pending := decodeCloudAgentCompactionState(t, s, run.ID)
 	if pending.Step != stepBefore || pending.TokenAnchor == nil || !pending.TokenAnchor.Accepted {
 		t.Fatalf("compaction changed model-step accounting: %+v", pending)
@@ -145,58 +148,36 @@ func TestCloudAgentCompactionResumesStepLoopWithCheckpoint(t *testing.T) {
 	if got := len(cloudAgentCompactionEvents(t, s, run, "context_pressure")); got != pressureBefore {
 		t.Fatalf("compaction emitted an ordinary model-step pressure event: %d -> %d", pressureBefore, got)
 	}
-	task, err := s.repo.TaskForUser("user", operation.TaskID)
-	if err != nil || task.Operation != cloudAgentContextCompactionOperation || task.Type != "canvas_text" {
-		t.Fatalf("not a Go model compaction task: task=%+v err=%v", task, err)
-	}
-	var taskInput map[string]any
-	if err := json.Unmarshal([]byte(task.InputJSON), &taskInput); err != nil {
-		t.Fatal(err)
-	}
-	options, _ := taskInput["textOptions"].(map[string]any)
-	if options["stream"] != false || options["thinkingLevel"] != ThinkingLevelOff || !strings.Contains(task.Prompt, "scriptDesign") {
-		t.Fatalf("original structured compaction contract was not routed to Go: %+v", taskInput)
-	}
-	checkpoint := agentcontext.Checkpoint{
-		Version: agentcontext.Version, HistorySummary: "用户要求补齐分镜光影", ScriptDesign: "冷色调 + 左手伤口连续性",
-		CurrentWork: "改写第 4 行", NextStep: "写入节点", PendingTasks: []string{"invented-task"},
-		OperationHistory: []string{"invented-write"}, CompactedTurnCount: 999,
-	}
-	body, _ := json.Marshal(checkpoint)
-	result, _ := json.Marshal(map[string]any{"text": string(body)})
-	setPiCompactionTaskResult(t, db, operation.TaskID, model.TaskStatusSucceeded, string(result))
 	ready := queryPiCompactionForTest(t, s, run, operation.OperationID)
-	if ready.Mode != "model" || ready.Fallback {
-		t.Fatalf("valid structured model output was not accepted: %+v", ready)
+	if ready.Mode != "fallback" || !ready.Fallback {
+		t.Fatalf("direct fallback checkpoint was not retained: %+v", ready)
 	}
-	commitPiCompactionForTest(t, s, run, ready, "pi-model-compaction")
+	commitPiCompactionForTest(t, s, run, ready, "pi-direct-compaction")
 	final, persisted := decodeCloudAgentCompactionState(t, s, run.ID)
 	if final.Status != "running" || persisted.ContextCompaction != nil || persisted.ContextCompactionCount != 1 || persisted.ActiveTaskID != "" {
 		t.Fatalf("Pi commit did not resume the run: status=%s state=%+v", final.Status, persisted)
 	}
-	if persisted.ContextCheckpoint == nil || persisted.ContextCheckpoint.HistorySummary != checkpoint.HistorySummary ||
-		persisted.ContextCheckpoint.CompactedTurnCount != 4 || len(persisted.ContextCheckpoint.PendingTasks) != 0 ||
-		len(persisted.ContextCheckpoint.OperationHistory) != 0 {
-		t.Fatalf("model invented execution facts or turn count survived: %+v", persisted.ContextCheckpoint)
+	if persisted.ContextCheckpoint == nil || !strings.Contains(persisted.ContextCheckpoint.HistorySummary, state.Request.Prompt) ||
+		persisted.ContextCheckpoint.CompactedTurnCount != 4 {
+		t.Fatalf("direct fallback lost source history or turn count: %+v", persisted.ContextCheckpoint)
 	}
 	if !persisted.HistoryIncludesCurrent || persisted.TokenAnchor != nil {
 		t.Fatalf("compacted history state is stale: %+v", persisted)
 	}
 	messages := persisted.Canonical.Messages
-	if len(messages) != 7 || !strings.Contains(stringField(messages[0], "content"), "<agent-context-checkpoint>") ||
+	if len(messages) < 3 || !strings.Contains(stringField(messages[0], "content"), "<agent-context-checkpoint>") ||
 		stringField(messages[1], "content") != agentcontext.Acknowledgement ||
 		stringField(messages[len(messages)-1], "content") != state.Request.Prompt {
-		t.Fatalf("checkpoint/recent complete turns/current request were not retained: %+v", messages)
+		t.Fatalf("checkpoint/recent turns/current request were not retained: %+v", messages)
 	}
 	events := cloudAgentCompactionEvents(t, s, final, "context_compacted")
-	if len(events) != 1 || events[0].Payload["mode"] != "model" || events[0].Payload["resume"] != true ||
-		events[0].Payload["droppedTurns"] != float64(1) {
+	if len(events) != 1 || events[0].Payload["mode"] != "fallback" || events[0].Payload["resume"] != true {
 		t.Fatalf("committed compaction event is incorrect: %+v", events)
 	}
 	// Pi, rather than the retired Go loop, explicitly starts the next model step.
 	request := PiModelStepRequest{Canonical: persisted.Canonical}
 	next, err := s.PiModelStep("user", run.ID, run.LeaseOwner, request)
-	if err != nil || next.TaskID == operation.TaskID {
+	if err != nil || next.TaskID == "" {
 		t.Fatalf("next Pi model step was not admitted after commit: next=%+v err=%v", next, err)
 	}
 }
@@ -207,7 +188,6 @@ func TestCloudAgentCompactionStopsAtAttemptLimit(t *testing.T) {
 	state.ContextCompactionCount = cloudAgentMaxCompactionsPerRun - 1
 	run = saveCloudAgentCompactionState(t, s, run, &state)
 	operation := beginPiCompactionForTest(t, s, run, "threshold")
-	setPiCompactionTaskResult(t, db, operation.TaskID, model.TaskStatusFailed, "{}")
 	ready := queryPiCompactionForTest(t, s, run, operation.OperationID)
 	commitPiCompactionForTest(t, s, run, ready, "last-compaction")
 	_, persisted := reloadPiRun(t, s, run.ID)
@@ -232,14 +212,13 @@ func TestCloudAgentCompactionStopsAtAttemptLimit(t *testing.T) {
 	}
 }
 
-// 压缩调用失败时走服务端保底检查点：整轮既不判死，也不会因为压缩失败丢掉上下文。
-func TestCloudAgentCompactionUsesFallbackCheckpointOnModelFailure(t *testing.T) {
-	s, db, run, _, _ := smallWindowCompactionFixture(t)
+// 无有效 Pi 原生准备信息时直接裁切，不创建单独的摘要任务。
+func TestCloudAgentCompactionWithoutPreparationUsesDirectFallback(t *testing.T) {
+	s, _, run, _, _ := smallWindowCompactionFixture(t)
 	operation := beginPiCompactionForTest(t, s, run, "threshold")
-	setPiCompactionTaskResult(t, db, operation.TaskID, model.TaskStatusFailed, "{}")
 	ready := queryPiCompactionForTest(t, s, run, operation.OperationID)
 	if !ready.Fallback || ready.Reason == "" {
-		t.Fatalf("model failure did not retain Go fallback semantics: %+v", ready)
+		t.Fatalf("missing native preparation did not use direct fallback semantics: %+v", ready)
 	}
 	commitPiCompactionForTest(t, s, run, ready, "pi-fallback")
 	final, persisted := decodeCloudAgentCompactionState(t, s, run.ID)
@@ -252,30 +231,25 @@ func TestCloudAgentCompactionUsesFallbackCheckpointOnModelFailure(t *testing.T) 
 	}
 }
 
-// 压缩模型输出不合规（不是 JSON / 版本不对）时同样退到保底检查点。
-func TestCloudAgentCompactionRejectsInvalidModelCheckpoint(t *testing.T) {
-	for _, invalid := range []string{`{"text":"not JSON"}`, `{"text":"{\\"version\\":99,\\"historySummary\\":\\"invented\\"}"}`, "{"} {
-		t.Run(invalid, func(t *testing.T) {
-			s, db, run, _, _ := smallWindowCompactionFixture(t)
-			operation := beginPiCompactionForTest(t, s, run, "threshold")
-			setPiCompactionTaskResult(t, db, operation.TaskID, model.TaskStatusSucceeded, invalid)
-			ready := queryPiCompactionForTest(t, s, run, operation.OperationID)
-			if !ready.Fallback || ready.Reason == "" {
-				t.Fatalf("malformed result bypassed structured fallback: %+v", ready)
-			}
-			commitPiCompactionForTest(t, s, run, ready, "pi-invalid-fallback")
-			final, persisted := decodeCloudAgentCompactionState(t, s, run.ID)
-			if final.Status != "running" || persisted.ContextCheckpoint == nil {
-				t.Fatalf("invalid model checkpoint lost usable history: status=%s state=%+v", final.Status, persisted)
-			}
-		})
-	}
-}
-
-// 压缩期间被取消：收尾要落保底检查点 + context_compacted(mode=fallback)，且终态不被改写。
+// Pi 原生摘要子调用期间被取消：任务取消并退款，收尾落服务端保底检查点且保留终态。
 func TestCloudAgentCancelledRunFinalizesInterruptedCompaction(t *testing.T) {
 	s, db, run, _, _ := smallWindowCompactionFixture(t)
-	operation := beginPiCompactionForTest(t, s, run, "threshold")
+	session, _, err := s.repo.CloudAgentPiSession("user", run.ConversationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{
+		SessionRevision: session.Revision, ActiveLeafID: session.ActiveLeafID, Reason: "threshold", TokensBefore: 24000,
+		Preparation: piNativePreparationMetadataJSON(t, "pi-compact-message-2", 24000, false, 1, 0, ""),
+	})
+	if err != nil || operation.Status != "prepared" {
+		t.Fatalf("native compaction was not prepared: operation=%+v err=%v", operation, err)
+	}
+	call, err := s.PiNativeContextCompactionModel("user", run.ID, run.LeaseOwner, operation.OperationID,
+		PiNativeCompactionModelRequest{CallID: "history", SystemPrompt: "summary policy", Prompt: "summarize history", MaxTokens: min(256, operation.SummaryMaxTokens)})
+	if err != nil {
+		t.Fatalf("native compaction subcall failed to queue: %v", err)
+	}
 	if err := s.CancelCloudAgent(context.Background(), "user", run.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -291,12 +265,12 @@ func TestCloudAgentCancelledRunFinalizesInterruptedCompaction(t *testing.T) {
 		persisted.ContextCheckpoint == nil || persisted.ContextCheckpoint.CompactedTurnCount != 4 {
 		t.Fatalf("cancelled Pi operation did not retain terminal fallback checkpoint: status=%s state=%+v", final.Status, persisted)
 	}
-	task, err := s.repo.TaskForUser("user", operation.TaskID)
+	task, err := s.repo.TaskForUser("user", call.TaskID)
 	if err != nil || task.Status != model.TaskStatusCancelled {
 		t.Fatalf("cancelled compaction task remains claimable: task=%+v err=%v", task, err)
 	}
 	var order model.BillingOrder
-	if err := db.Where("task_id = ?", operation.TaskID).First(&order).Error; err != nil || order.Status != model.BillingStatusRefunded {
+	if err := db.Where("task_id = ?", call.TaskID).First(&order).Error; err != nil || order.Status != model.BillingStatusRefunded {
 		t.Fatalf("cancelled compaction did not release its reservation: order=%+v err=%v", order, err)
 	}
 	var account model.CreditAccount
@@ -394,7 +368,6 @@ func TestCloudAgentModelOperationCoversContextCompaction(t *testing.T) {
 func TestCloudAgentCompactionContinuationIncludesFinalReplyWithoutReplayingPrompt(t *testing.T) {
 	s, db, run, _, _ := smallWindowCompactionFixture(t)
 	operation := beginPiCompactionForTest(t, s, run, "threshold")
-	setPiCompactionTaskResult(t, db, operation.TaskID, model.TaskStatusFailed, "{}")
 	ready := queryPiCompactionForTest(t, s, run, operation.OperationID)
 	commitPiCompactionForTest(t, s, run, ready, "continuation-compaction")
 	if _, err := s.InterjectCloudAgent("user", run.ID, "compacted-interjection", "保持冷色调"); err != nil {
@@ -509,7 +482,6 @@ func TestCloudAgentCompactionCanRecoverContextFrameBudgetFailure(t *testing.T) {
 	}
 	seedPiCompactionMessages(t, db, run, state.Canonical.Messages)
 	operation := beginPiCompactionForTest(t, s, run, "overflow")
-	setPiCompactionTaskResult(t, db, operation.TaskID, model.TaskStatusFailed, "{}")
 	ready := queryPiCompactionForTest(t, s, run, operation.OperationID)
 	commitPiCompactionForTest(t, s, run, ready, "pi-overflow-fallback")
 	final, persisted := decodeCloudAgentCompactionState(t, s, run.ID)

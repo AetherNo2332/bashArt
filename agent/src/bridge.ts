@@ -200,7 +200,6 @@ const TERMINAL_RUN_STATUSES = new Set(["completed", "failed", "cancelled", "reje
 export interface PiContextCompactionView {
   operationId: string;
   status: string;
-  taskId?: string;
   summary?: string;
   firstKeptEntryId?: string;
   tokensBefore?: number;

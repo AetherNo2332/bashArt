@@ -537,8 +537,8 @@ interface CanvasCompactionHookDependencies {
 
 /**
  * Pi owns semantic summarization and cut selection; Go owns billed model tasks,
- * authoritative facts and the atomic checkpoint commit. Old operations resume
- * through their frozen Go compactor until committed.
+ * authoritative facts and the atomic checkpoint commit. Interrupted operations
+ * resume their persisted native preparation or deterministic Go checkpoint.
  */
 export function createCanvasContextCompactionExtension(deps: CanvasCompactionHookDependencies): InlineExtension {
   let activeOperation = deps.pendingCompaction()?.operationId || "";

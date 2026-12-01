@@ -132,9 +132,7 @@ func (s *Service) admitCloudAgentTaskEnqueue(enqueue *cloudAgentTaskEnqueue, rem
 	if done, err := s.protectCloudAgentTaskInput(enqueue); done {
 		return true, err
 	}
-	// 压力读数只对"模型调用"这一步有意义：媒体任务发的是另一份请求（另一套信封），
-	// 把读数挂到那份信封上会误导消费方；压缩任务同理由 enqueueCloudAgentContextCompaction
-	// 自己记账。
+	// 压力读数只对普通模型步有意义：媒体任务和 Pi 原生压缩子调用都使用不同的请求信封。
 	// requestCanonical 是"实际要发出去的那份信封"（上游 #601 新增）：定锚点、算口径指纹与
 	// 占用分布都要对着它，而不是内存里的运行态副本。
 	if media == nil && enqueue.req.Operation != cloudAgentContextCompactionOperation {
@@ -355,7 +353,6 @@ func (enqueue *cloudAgentTaskEnqueue) recordModelTask() {
 	if state.ContextCompaction != nil && enqueue.req.Operation == cloudAgentContextCompactionOperation {
 		state.ContextCompaction.Status = "running"
 		if state.ContextCompaction.PiOperationID != "" {
-			state.ContextCompaction.PiTaskID = task.ID
 			if native := state.ContextCompaction.PiNative; native != nil && native.ActiveCall != "" {
 				call := native.Calls[native.ActiveCall]
 				call.TaskID = task.ID
@@ -392,6 +389,7 @@ func (enqueue *cloudAgentTaskEnqueue) recordContextPressure() {
 	// 哪个数字属于哪一次调用。占用分布对着实际信封（requestCanonical）算。
 	payload := cloudAgentContextPressurePayload(*contextPressure, state, requestCanonical)
 	payload["requestId"] = task.ID
+	payload["step"] = state.Step + 1
 	// 冻结实际信封的占用分布：after_request 没有信封可传，
 	// 只能复用这一步准入时算好的那一份。
 	if breakdown, ok := payload["breakdown"].(map[string]any); ok {

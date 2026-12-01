@@ -15,7 +15,6 @@ const (
 	maxToolNameRunes         = 64
 	maxStaticFragmentBytes   = 64 << 10
 	fragmentDirPrefix        = "fragments"
-	toggleScopeConversation  = "conversation"
 	dockingFloating          = "floating"
 	dockingFloatingAndDocked = "floating-and-docked"
 )
@@ -30,14 +29,13 @@ var (
 	allowedMemoryPolicy  = []string{"", "off", "scope"}
 	allowedInteractions  = []string{"", "ask_user"}
 	allowedContextBuilds = []string{"canvas_catalog", "drama_episode", "scope_memory"}
-	allowedFeatureConds  = []string{"subagents", "storyboard", "webSearch", "visionFromModel", "shortplayFromCanvas"}
+	allowedFeatureConds  = []string{"subagents", "webSearch", "visionFromModel", "shortplayFromCanvas"}
 	allowedPanelSlots    = []string{
 		"episode-target",
 		"canvas-context",
 		"canvas-undo",
 		"subagent-list",
 		"subagent-settings",
-		"storyboard-toggle",
 	}
 )
 
@@ -109,9 +107,6 @@ func validateToolFeatures(profile Profile) error {
 	}
 	if features.Subagents.AllowWrite && !features.Subagents.Supported {
 		return fmt.Errorf("profile %q: subagents.allowWrite requires subagents.supported", profile.ID)
-	}
-	if features.Storyboard.Supported && features.Storyboard.ToggleScope != toggleScopeConversation {
-		return fmt.Errorf("profile %q: invalid storyboard toggleScope %q", profile.ID, features.Storyboard.ToggleScope)
 	}
 	return nil
 }

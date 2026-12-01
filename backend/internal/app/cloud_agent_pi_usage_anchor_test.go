@@ -99,7 +99,7 @@ func TestPiAssistantCheckpointPersistsProviderUsageAnchor(t *testing.T) {
 				for _, event := range persisted.Events {
 					if event.Type == "context_pressure" && event.Payload["phase"] == "after_request" {
 						measuredEvents++
-						if event.Payload["requestId"] != taskID || event.Payload["projectedTokens"] != float64(10000) {
+						if event.Payload["requestId"] != taskID || event.Payload["step"] != float64(2) || event.Payload["projectedTokens"] != float64(10000) {
 							t.Fatalf("completed step must publish its exact usage: %+v", event.Payload)
 						}
 						if event.Payload["pressureRatio"] != 0.1 || event.Payload["compactionPressureRatio"] != 0.1 || event.Payload["readingScope"] != "latest_provider_request" {

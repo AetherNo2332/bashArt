@@ -219,7 +219,7 @@ func (s *Service) recordCloudAgentTokenAnchorWithRepository(repo *repository.Rep
 		pressure = *state.LastStepPressure
 	}
 	payload := cloudAgentContextPressurePayload(pressure, state)
-	payload["phase"], payload["requestId"] = "after_request", anchor.TaskID
+	payload["phase"], payload["requestId"], payload["step"] = "after_request", anchor.TaskID, anchor.Step
 	payload["providerMeasurementScope"] = "completed_request"
 	state.event(state.RuntimeRunID, "context_pressure", payload)
 }

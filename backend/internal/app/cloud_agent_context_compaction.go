@@ -12,9 +12,8 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-// cloudAgentContextCompactionOperation 是"压缩历史"这次独立模型调用的任务操作名。
-// 它必须与步进调用（cloud_agent_step）区分开：压缩不是本轮的一步，不计入步数上限，
-// 失败也不会让整轮判死。
+// cloudAgentContextCompactionOperation 标识 Pi 原生压缩中的单次摘要子调用。
+// 它与普通步进分开计时和记账，但失败后由 Pi 直接提交服务端裁切检查点。
 const cloudAgentContextCompactionOperation = "cloud_agent_context_compaction"
 
 // cloudAgentCompactionRatio 定义在 cloud_agent_usage_anchor.go、cloudAgentCompactionPercent
@@ -37,17 +36,18 @@ type cloudAgentContextCompaction struct {
 	TurnCount   int    `json:"turnCount"`
 	// PiOperationID and the source identity make retries resume the same billed
 	// compaction task instead of enqueueing a second summary request.
-	PiOperationID      string                        `json:"piOperationId,omitempty"`
-	PiTaskID           string                        `json:"piTaskId,omitempty"`
-	PiSourceDigest     string                        `json:"piSourceDigest,omitempty"`
-	PiSessionRevision  int64                         `json:"piSessionRevision,omitempty"`
-	PiSourceLeafID     string                        `json:"piSourceLeafId,omitempty"`
-	PiFirstKeptEntryID string                        `json:"piFirstKeptEntryId,omitempty"`
-	PiFirstKeptIndex   int                           `json:"piFirstKeptIndex,omitempty"`
-	PiReason           string                        `json:"piReason,omitempty"`
-	PiWillRetry        bool                          `json:"piWillRetry,omitempty"`
-	PiTokensBefore     int                           `json:"piTokensBefore,omitempty"`
-	PiNative           *cloudAgentPiNativeCompaction `json:"piNative,omitempty"`
+	PiOperationID        string                        `json:"piOperationId,omitempty"`
+	PiSourceDigest       string                        `json:"piSourceDigest,omitempty"`
+	PiSessionRevision    int64                         `json:"piSessionRevision,omitempty"`
+	PiSourceLeafID       string                        `json:"piSourceLeafId,omitempty"`
+	PiFirstKeptEntryID   string                        `json:"piFirstKeptEntryId,omitempty"`
+	PiFirstKeptIndex     int                           `json:"piFirstKeptIndex,omitempty"`
+	PiReason             string                        `json:"piReason,omitempty"`
+	PiWillRetry          bool                          `json:"piWillRetry,omitempty"`
+	PiTokensBefore       int                           `json:"piTokensBefore,omitempty"`
+	PiNative             *cloudAgentPiNativeCompaction `json:"piNative,omitempty"`
+	PiFallbackCheckpoint *agentcontext.Checkpoint      `json:"piFallbackCheckpoint,omitempty"`
+	PiFallbackReason     string                        `json:"piFallbackReason,omitempty"`
 	// Resume 表示这次是"中途暂停压缩"：压完继续本轮的步进，而不是收尾结束本轮。
 	Resume bool `json:"resume,omitempty"`
 	// 触发读数：下一步预计输入 token ÷ 模型可用输入（上游实测锚点优先）。
@@ -283,20 +283,6 @@ func cloudAgentJSON(value any) string {
 	return string(raw)
 }
 
-func cloudAgentContextCompactionPrompt(state *cloudAgentRuntime) string {
-	turnCount := cloudAgentConversationTurnCount(state.Canonical.Messages)
-	if state.ContextCompaction != nil && state.ContextCompaction.TurnCount > turnCount {
-		turnCount = state.ContextCompaction.TurnCount
-	}
-	return agentcontext.BuildPrompt(agentcontext.Source{
-		ConversationJSON: cloudAgentJSON(state.Canonical.Messages),
-		OperationsJSON:   cloudAgentJSON(cloudAgentContextFacts(state.Events)),
-		CreativeJSON:     cloudAgentJSON(state.CreativeAnchor),
-		DecisionsJSON:    cloudAgentJSON(state.Decisions),
-		TurnCount:        turnCount,
-	})
-}
-
 // cloudAgentFallbackCheckpoint 是压缩失败时的**服务端保底检查点**：不依赖模型输出，
 // 只把服务端已有的事实（用户要求、创作锚点、决策、事件流水）整理成同一份契约。
 // 有它才能保证"压缩调用失败"只是少了一份更好的摘要，而不是整轮没有上下文可用。
@@ -387,47 +373,6 @@ func cloudAgentBoundCheckpoint(checkpoint agentcontext.Checkpoint) agentcontext.
 	return checkpoint
 }
 
-// enqueueCloudAgentContextCompaction 发出一次**独立的模型调用**做压缩：不流式、不带工具、
-// 用同一个渠道（同一份记账口径），但它的结果只用于生成检查点，不进入面向用户的消息流。
-func (s *Service) enqueueCloudAgentContextCompaction(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
-	prompt := cloudAgentContextCompactionPrompt(state)
-	input := map[string]any{
-		"mode": "text", "prompt": prompt,
-		"config":      map[string]any{"channelId": state.Request.ChannelID, "channelModelKey": state.Request.ChannelModelKey, "model": firstNonEmpty(state.Request.ChannelModelKey, state.Request.Model), "systemPrompt": "只执行服务端上下文压缩合同。不要调用工具，不要生成面向用户的回复。"},
-		"textOptions": map[string]any{"stream": false, "thinkingLevel": ThinkingLevelOff},
-	}
-	req := CreateTaskRequest{ProjectID: state.Request.CanvasID, Type: "canvas_text", Operation: cloudAgentContextCompactionOperation, Prompt: prompt, Model: state.Request.Model, LogicalModelID: state.Request.LogicalModelID, Input: input}
-	return s.enqueueCloudAgentTask(run, state, req, nil)
-}
-
-func cloudAgentContextCompactionResult(state *cloudAgentRuntime, task *model.Task) (agentcontext.Checkpoint, string, string) {
-	checkpoint := cloudAgentFallbackCheckpoint(state)
-	mode, reason := "fallback", "压缩模型任务未成功，已使用服务端保底检查点"
-	if task != nil && task.Status == model.TaskStatusSucceeded {
-		var result struct {
-			Text string `json:"text"`
-		}
-		if err := json.Unmarshal([]byte(task.ResultJSON), &result); err == nil {
-			if parsed, parseErr := agentcontext.Parse(result.Text); parseErr == nil {
-				// JSON 合同只能证明形状，不能证明任务 ID、审批和执行结果是真的。
-				// 执行事实只取本轮服务端事件，不采纳模型写的 operation/pending 列表。
-				parsed.OperationHistory = checkpoint.OperationHistory
-				parsed.PendingTasks = checkpoint.PendingTasks
-				checkpoint, mode, reason = parsed, "model", ""
-			} else {
-				reason = "压缩模型输出不符合检查点合同，已使用服务端保底检查点"
-			}
-		} else {
-			reason = "压缩模型结果损坏，已使用服务端保底检查点"
-		}
-	}
-	if state.ContextCompaction != nil {
-		// 检查点里的轮次数以服务端自己的计数为准，模型写的数字不可信。
-		checkpoint.CompactedTurnCount = state.ContextCompaction.TurnCount
-	}
-	return checkpoint, mode, reason
-}
-
 // completeCloudAgentContextFallback 用服务端保底检查点收口一次压缩（不依赖压缩任务的结果）。
 // 它与 finalizeCloudAgentInterruptedCompaction 的区别只是调用场景：这里用于本轮还要继续、
 // 只是这次压缩拿不到模型输出的情形。
@@ -483,7 +428,7 @@ func applyCloudAgentContextCheckpoint(runID string, current *model.CloudAgentExe
 	beforeBytes, beforeTokens := len(beforeRaw), estimateCloudAgentTokens(beforeRaw)
 	recent := cloudAgentCompleteTurnTail(state.Canonical.Messages, cloudAgentContextKeepPairs)
 	var nativeTail []map[string]any
-	// Pi keeps the raw suffix from firstKeptEntryId after either summary engine. Mirror
+	// Pi keeps the raw suffix from firstKeptEntryId after native summarization or fallback. Mirror
 	// exactly that suffix; a text-only tail would report a context Pi never sends.
 	if compaction := state.ContextCompaction; compaction != nil && compaction.PiOperationID != "" &&
 		compaction.PiFirstKeptIndex >= 0 && compaction.PiFirstKeptIndex <= len(state.Canonical.Messages) {

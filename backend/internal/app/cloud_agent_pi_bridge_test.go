@@ -393,7 +393,7 @@ func TestPiAgentSnapshotCarriesPendingContextCompactionForRestart(t *testing.T) 
 			return err
 		}
 		state.ContextCompaction = &cloudAgentContextCompaction{
-			Status: "running", PiOperationID: operationID, PiTaskID: "compact-task",
+			Status: "running", PiOperationID: operationID,
 			PiSessionRevision: 7, PiSourceLeafID: "source-leaf", PiReason: "overflow",
 			PiWillRetry: true, PiTokensBefore: 17_000,
 		}

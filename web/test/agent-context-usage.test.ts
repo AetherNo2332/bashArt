@@ -1,9 +1,62 @@
 import { describe, expect, it } from "bun:test";
 import { continueAgentContextUsage, contextInputTokens, contextPressureRatio, emptyAgentContextUsage, presentAgentContextUsage, reduceAgentContextUsage, sameAgentContextSelection } from "@/lib/canvas/agent-context-usage";
+import { emptyAgentContextUsage as emptyPanelAgentContextUsage, reduceAgentContextUsage as reducePanelAgentContextUsage } from "@/lib/agent/context-usage";
 
 const event = (runId: string, type: string, payload: Record<string, unknown>, seq = 1) => ({ runId, type, payload, seq });
 
 describe("Agent context usage events", () => {
+    it("does not plot the previous anchor as a new request measurement or regress on replay", () => {
+        let state = reducePanelAgentContextUsage(
+            emptyPanelAgentContextUsage("run"),
+            event(
+                "run",
+                "context_pressure",
+                {
+                    requestId: "one",
+                    step: 1,
+                    phase: "after_request",
+                    tokenSource: "provider",
+                    providerUsage: { inputTokens: 1000, cacheReadTokens: 500 },
+                },
+                2,
+            ),
+        );
+        state = reducePanelAgentContextUsage(
+            state,
+            event(
+                "run",
+                "context_pressure",
+                {
+                    requestId: "two",
+                    step: 2,
+                    phase: "before_request",
+                    tokenSource: "provider",
+                    estimatedInputTokens: 1400,
+                    providerUsage: { inputTokens: 1000, cacheReadTokens: 500 },
+                },
+                3,
+            ),
+        );
+        expect(state.trajectory[1]?.cacheHitRate).toBeUndefined();
+        expect(state.trajectory[1]?.inputTokens).toBe(1400);
+        state = reducePanelAgentContextUsage(
+            state,
+            event(
+                "run",
+                "context_pressure",
+                {
+                    requestId: "one",
+                    step: 1,
+                    phase: "before_request",
+                    estimatedInputTokens: 900,
+                },
+                1,
+            ),
+        );
+        expect(state.reading?.requestId).toBe("two");
+        expect(state.trajectory[0]?.phase).toBe("after_request");
+        expect(state.trajectory).toHaveLength(2);
+    });
     it("preserves readings only for the same model selection and clears actual route transitions", () => {
         const selected = { model: "logical", logicalModelId: "l" };
         expect(sameAgentContextSelection(selected, { ...selected })).toBe(true);
@@ -12,32 +65,124 @@ describe("Agent context usage events", () => {
         expect(sameAgentContextSelection(selected, { ...selected, logicalModelId: "other" })).toBe(false);
         expect(sameAgentContextSelection({ model: "m", channelId: "a" }, { model: "m", channelId: "b" })).toBe(false);
         expect(sameAgentContextSelection({ model: "m" }, { model: "m", channelId: "a" })).toBe(false);
-        const state = reduceAgentContextUsage(emptyAgentContextUsage("run"), event("run", "context_pressure", {
-            tokenSource: "provider", normalizedInputTokens: 80000,
-        }));
+        const state = reduceAgentContextUsage(
+            emptyAgentContextUsage("run"),
+            event("run", "context_pressure", {
+                tokenSource: "provider",
+                normalizedInputTokens: 80000,
+            }),
+        );
         for (const kind of ["model_changed", "route_changed"]) {
             expect(reduceAgentContextUsage(state, event("run", "context_transition", { kind })).reading).toBeNull();
         }
     });
     it("uses the same provider input for pressure, remaining budget and cache hit rate", () => {
-        const state = reduceAgentContextUsage(emptyAgentContextUsage("run-1"), event("run-1", "context_pressure", {
-            modelLimitConfigured: true, usableInputTokens: 80_000, projectedTokens: 40_000, tokenSource: "provider",
-            providerUsage: { inputTokens: 10_000, cacheReadTokens: 2_500 },
-        }));
+        const state = reduceAgentContextUsage(
+            emptyAgentContextUsage("run-1"),
+            event("run-1", "context_pressure", {
+                modelLimitConfigured: true,
+                usableInputTokens: 80_000,
+                projectedTokens: 40_000,
+                tokenSource: "provider",
+                providerUsage: { inputTokens: 10_000, cacheReadTokens: 2_500 },
+            }),
+        );
         expect(presentAgentContextUsage(state)).toMatchObject({ inputTokens: 10_000, remainingTokens: 70_000, ratio: 0.125, cacheHitRate: 0.25, estimate: false });
         const continued = continueAgentContextUsage(state, "run-2");
         expect(presentAgentContextUsage(continued).cacheHitRate).toBe(0.25);
     });
 
-    it("distinguishes zero cache hits from missing or invalid provider usage", () => {
-        const view = (providerUsage?: unknown) => presentAgentContextUsage({
-            ...emptyAgentContextUsage("run-1"), reading: { providerUsage },
+    it("merges before and after pressure readings by request id and retains trace details", () => {
+        let state = reducePanelAgentContextUsage(
+            emptyPanelAgentContextUsage("run-1"),
+            event(
+                "run-1",
+                "context_pressure",
+                {
+                    phase: "before_request",
+                    step: 7,
+                    requestId: "task-7",
+                    anchorDeltaTokens: 120,
+                    tokenSource: "estimate",
+                    estimatedInputTokens: 2400,
+                    breakdown: {
+                        buckets: [{ key: "messages", label: "会话消息", scaledTokens: 1200, bytes: 4800 }],
+                        systemSegments: [{ key: "policy", label: "系统策略", tokens: 300, scaledTokens: 300, bytes: 1200 }],
+                        messageSegments: [{ key: "message:0", label: "第 1 条 · user", tokens: 1200, scaledTokens: 1200, bytes: 4800 }],
+                    },
+                },
+                20,
+            ),
+        );
+        expect(state.trajectory).toHaveLength(1);
+        expect(state.trajectory[0]).toMatchObject({
+            runId: "run-1",
+            requestId: "task-7",
+            step: 7,
+            phase: "before_request",
+            anchorDeltaTokens: 120,
+            breakdown: {
+                systemSegments: [{ key: "policy", label: "系统策略", tokens: 300, scaledTokens: 300, bytes: 1200 }],
+                messageSegments: [{ key: "message:0", label: "第 1 条 · user", tokens: 1200, scaledTokens: 1200, bytes: 4800 }],
+            },
         });
+
+        state = reducePanelAgentContextUsage(
+            state,
+            event(
+                "run-1",
+                "context_pressure",
+                {
+                    phase: "after_request",
+                    step: 7,
+                    requestId: "task-7",
+                    anchorDeltaTokens: 180,
+                    tokenSource: "provider",
+                    providerUsage: { inputTokens: 2500, cacheReadTokens: 1750 },
+                    breakdown: {
+                        buckets: [{ key: "messages", label: "会话消息", scaledTokens: 1300, bytes: 5000 }],
+                        systemSegments: [{ key: "policy", label: "系统策略", tokens: 320, scaledTokens: 320, bytes: 1280 }],
+                        messageSegments: [{ key: "message:0", label: "第 1 条 · user", tokens: 1300, scaledTokens: 1300, bytes: 5000 }],
+                    },
+                },
+                21,
+            ),
+        );
+
+        expect(state.trajectory).toHaveLength(1);
+        expect(state.trajectory[0]).toMatchObject({
+            requestId: "task-7",
+            step: 7,
+            phase: "after_request",
+            anchorDeltaTokens: 180,
+            inputTokens: 2500,
+            cacheHitRate: 0.7,
+            breakdown: {
+                systemSegments: [{ key: "policy", scaledTokens: 320 }],
+                messageSegments: [{ key: "message:0", scaledTokens: 1300 }],
+            },
+        });
+    });
+
+    it("distinguishes zero cache hits from missing or invalid provider usage", () => {
+        const view = (providerUsage?: unknown) =>
+            presentAgentContextUsage({
+                ...emptyAgentContextUsage("run-1"),
+                reading: { providerUsage },
+            });
         expect(view({ inputTokens: 10_000, cacheReadTokens: 0 }).cacheHitRate).toBe(0);
         expect(view({ inputTokens: 10_000, cacheReadTokens: 10_000 }).cacheHitRate).toBe(1);
-        for (const usage of [undefined, null, {}, { inputTokens: 10_000 }, { inputTokens: 0, cacheReadTokens: 0 },
-            { inputTokens: 10, cacheReadTokens: 11 }, { inputTokens: 10, cacheReadTokens: -1 },
-            { inputTokens: Infinity, cacheReadTokens: 1 }, { inputTokens: 10, cacheReadTokens: "5" }]) {
+        for (const usage of [
+            undefined,
+            null,
+            {},
+            { inputTokens: 10_000 },
+            { inputTokens: 0, cacheReadTokens: 0 },
+            { inputTokens: 10, cacheReadTokens: 11 },
+            { inputTokens: 10, cacheReadTokens: -1 },
+            { inputTokens: Infinity, cacheReadTokens: 1 },
+            { inputTokens: 10, cacheReadTokens: "5" },
+        ]) {
             expect(view(usage).cacheHitRate).toBeUndefined();
         }
     });
@@ -67,22 +212,47 @@ describe("Agent context usage events", () => {
     });
 
     it("retains provider pressure across continuation and refreshes from the completed final step", () => {
-        let state = reduceAgentContextUsage(emptyAgentContextUsage("run-1"), event("run-1", "context_pressure", {
-            modelLimitConfigured: true, inputBudgetTokens: 100_000, compactAtTokens: 85_000,
-            tokenSource: "provider", normalizedInputTokens: 80_000,
-            providerUsage: { inputTokens: 80_000, cacheReadTokens: 40_000 },
-        }));
+        let state = reduceAgentContextUsage(
+            emptyAgentContextUsage("run-1"),
+            event("run-1", "context_pressure", {
+                modelLimitConfigured: true,
+                inputBudgetTokens: 100_000,
+                compactAtTokens: 85_000,
+                tokenSource: "provider",
+                normalizedInputTokens: 80_000,
+                providerUsage: { inputTokens: 80_000, cacheReadTokens: 40_000 },
+            }),
+        );
         state = continueAgentContextUsage(state, "run-2");
-        state = reduceAgentContextUsage(state, event("run-2", "context_pressure", {
-            modelLimitConfigured: true, inputBudgetTokens: 100_000, compactAtTokens: 85_000,
-            tokenSource: "provider", projectedTokens: 80_000, estimatedInputTokens: 99_000,
-            providerUsage: { inputTokens: 80_000, cacheReadTokens: 40_000 },
-        }));
+        state = reduceAgentContextUsage(
+            state,
+            event("run-2", "context_pressure", {
+                modelLimitConfigured: true,
+                inputBudgetTokens: 100_000,
+                compactAtTokens: 85_000,
+                tokenSource: "provider",
+                projectedTokens: 80_000,
+                estimatedInputTokens: 99_000,
+                providerUsage: { inputTokens: 80_000, cacheReadTokens: 40_000 },
+            }),
+        );
         expect(presentAgentContextUsage(state)).toMatchObject({ inputTokens: 80_000, ratio: 0.8, phase: "watch", estimate: false });
-        state = reduceAgentContextUsage(state, event("run-2", "context_pressure", {
-            phase: "after_request", modelLimitConfigured: true, inputBudgetTokens: 100_000, compactAtTokens: 85_000,
-            tokenSource: "provider", providerUsage: { inputTokens: 85_000, cacheReadTokens: 80_000 },
-        }, 2));
+        state = reduceAgentContextUsage(
+            state,
+            event(
+                "run-2",
+                "context_pressure",
+                {
+                    phase: "after_request",
+                    modelLimitConfigured: true,
+                    inputBudgetTokens: 100_000,
+                    compactAtTokens: 85_000,
+                    tokenSource: "provider",
+                    providerUsage: { inputTokens: 85_000, cacheReadTokens: 80_000 },
+                },
+                2,
+            ),
+        );
         state = reduceAgentContextUsage(state, event("run-2", "run_status", { status: "completed" }, 3));
         expect(presentAgentContextUsage(state)).toMatchObject({ inputTokens: 85_000, ratio: 0.85, phase: "watch", remainingTokens: 15_000 });
         expect(presentAgentContextUsage(state).cacheHitRate).toBeCloseTo(80_000 / 85_000, 5);

@@ -252,7 +252,6 @@ export const canvasAgentPanelAdapter: AgentPanelAdapter = {
         ...(selection.focusNodeIds?.length ? { focusNodeIds: selection.focusNodeIds.slice(0, 8) } : {}),
         ...(selection.subagentEnabled ? { subagentEnabled: true } : {}),
         ...(selection.subagentWriteEnabled ? { subagentWriteEnabled: true } : {}),
-        ...(selection.storyboardDisabled ? { storyboardDisabled: true } : {}),
         budget: {
             maxCredits: selection.maxCredits ?? 200,
             maxGenerationTasks: capabilities.writeTools && selection.permissionMode !== "read_only" ? 4 : 0,

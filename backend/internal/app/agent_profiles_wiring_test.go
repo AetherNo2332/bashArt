@@ -47,7 +47,7 @@ func TestCapabilitiesPanelComesFromBusinessProfile(t *testing.T) {
 		!slices.Contains(view.Panel.Slots, "subagent-settings") || !slices.Contains(view.Panel.ContextScopes, "canvas") {
 		t.Fatalf("profile panel was not projected: %+v", view.Panel)
 	}
-	if !view.Features.Subagents.Supported || !view.Features.Storyboard.Supported {
+	if !view.Features.Subagents.Supported {
 		t.Fatalf("profile features were not projected: %+v", view.Features)
 	}
 	if view.Budgets.Credits.DefaultMax != 200 || view.Budgets.DefaultPermissionMode != "auto" || view.Budgets.Generation.MaxTasksDefault != 4 {
