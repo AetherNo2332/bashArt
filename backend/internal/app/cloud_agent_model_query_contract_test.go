@@ -801,8 +801,12 @@ func TestCloudAgentSparseImagePresetQueryMatchesSubmit(t *testing.T) {
 		t.Fatal("submit-path capability validation accepted the missing preset pairing")
 	}
 	var tasksBefore, ordersBefore int64
-	db.Model(&model.Task{}).Count(&tasksBefore)
-	db.Model(&model.BillingOrder{}).Count(&ordersBefore)
+	if err := db.Model(&model.Task{}).Count(&tasksBefore).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.BillingOrder{}).Count(&ordersBefore).Error; err != nil {
+		t.Fatal(err)
+	}
 	missingOut, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"image","size":"16:9","imageResolution":"2k"}`)
 	if err != nil {
 		t.Fatalf("missing pairing query failed: %v", err)
@@ -824,7 +828,7 @@ func TestCloudAgentSparseImagePresetQueryMatchesSubmit(t *testing.T) {
 			continue
 		}
 		for _, reason := range item.Reasons {
-			if reason.Kind == "option" || reason.Kind == "input" {
+			if reason.Kind == "option" && reason.Field == "size" && strings.TrimSpace(reason.Message) != "" {
 				sizeReason = true
 			}
 		}
@@ -833,8 +837,12 @@ func TestCloudAgentSparseImagePresetQueryMatchesSubmit(t *testing.T) {
 		t.Fatalf("missing pairing has no capability exclusion: %+v", missing.ExcludedSummary)
 	}
 	var tasksAfter, ordersAfter int64
-	db.Model(&model.Task{}).Count(&tasksAfter)
-	db.Model(&model.BillingOrder{}).Count(&ordersAfter)
+	if err := db.Model(&model.Task{}).Count(&tasksAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.BillingOrder{}).Count(&ordersAfter).Error; err != nil {
+		t.Fatal(err)
+	}
 	if tasksBefore != tasksAfter || ordersBefore != ordersAfter {
 		t.Fatalf("query produced side effects: tasks %d→%d orders %d→%d", tasksBefore, tasksAfter, ordersBefore, ordersAfter)
 	}

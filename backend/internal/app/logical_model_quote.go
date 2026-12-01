@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"strings"
 
 	"yingce/backend/internal/model"
@@ -55,9 +56,17 @@ func (s *Service) prepareChannelModelQuote(userID string, req ChannelModelQuoteR
 	}
 	config = input["config"].(map[string]any)
 	// 报价与提交共用同一份无副作用能力验证：查询不得为实际提交必然拒绝的组合报价。
+	// 已知参数能力错误保留既有 field/issue，只有未知错误才按真实故障上抛。
 	if err := s.ValidateTaskCapability(input); err != nil {
-		return nil, ModelCapabilityNotSupported(err.Error())
+		var argumentErr *modelCapabilityArgumentError
+		if errors.As(err, &argumentErr) && argumentErr != nil && argumentErr.Field != "" {
+			return nil, NewModelError(ErrCodeModelCapabilityNotSupported, argumentErr.Error()).WithDetails(map[string]any{
+				"field": argumentErr.Field, "issue": argumentErr.Issue, "message": argumentErr.Error(),
+			})
+		}
+		return nil, err
 	}
+	cloudAgentSyncResolvedCapabilityOptions(input)
 	estimate := estimateTaskBillingTokens(input, req.Intent.Capability)
 	intent := ModelRequestIntentFromTaskInput(input, "canvas_"+req.Intent.Capability, req.Intent.Operation)
 	order, err := s.newBillingOrderWithPriceTier(userID, "", "quote", req.ChannelID, req.ModelKey, req.Intent.Capability, "model_quote", requestedBillingQuantity(req.Intent.Capability, config), estimate, stringValue(config["priceTierId"]), intent)
@@ -250,4 +259,19 @@ func inputConfigValue(input map[string]any, key string) any {
 		return nil
 	}
 	return config[key]
+}
+
+// cloudAgentSyncResolvedCapabilityOptions 让能力校验归一后的 config 覆盖此前生成的
+// capabilityOptions：intent 优先读 capabilityOptions，不同步会拿旧规格核对与计价。
+func cloudAgentSyncResolvedCapabilityOptions(input map[string]any) {
+	config, _ := input["config"].(map[string]any)
+	options, _ := input["capabilityOptions"].(map[string]any)
+	if config == nil || options == nil {
+		return
+	}
+	for _, key := range []string{"size", "quality", "imageResolution", "vquality", "videoSeconds", "videoGenerateAudio"} {
+		if value, exists := config[key]; exists {
+			options[key] = value
+		}
+	}
 }
