@@ -598,3 +598,69 @@ func TestCloudAgentStoryboardSingleRowProvenanceAndQuoteStates(t *testing.T) {
 		}
 	}
 }
+
+// 图片 size preset × resolution：合法默认映射与联动；2k 无启用价档不得成为候选。
+func TestCloudAgentImageSizeResolutionLinkage(t *testing.T) {
+	s, db, _ := agentMediaFixture(t)
+	capability := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceGrokImage), "combo-image")
+	capability.Image.Size = ImageSizeConfig{Parameter: "size", Values: []string{"16:9", "9:16"}, Default: "9:16", Presets: []ImageSizePreset{
+		{Tier: "1k", Ratio: "16:9", Size: "1024x576", Width: 1024, Height: 576},
+		{Tier: "2k", Ratio: "16:9", Size: "2048x1152", Width: 2048, Height: 1152},
+		{Tier: "1k", Ratio: "9:16", Size: "576x1024", Width: 576, Height: 1024},
+		{Tier: "2k", Ratio: "9:16", Size: "1152x2048", Width: 1152, Height: 2048},
+	}}
+	capability.Image.Resolution = ImageResolutionConfig{Supported: true, Values: []string{"1k", "2k"}, Default: "1k"}
+	for index := range capability.Image.Parameters {
+		if capability.Image.Parameters[index].Name == "imageResolution" {
+			capability.Image.Parameters[index].Pricing = true
+		}
+	}
+	if err := db.Create(&model.ChannelModel{ID: "combo-image", ChannelID: "channel", ModelKey: "combo-image", DisplayName: "组合图片", Capability: "image", Protocol: model.ChannelInterfaceGrokImage, CapabilityConfigJSON: mustEncodeModelCapabilityConfig(t, capability), BillingMode: "fixed_request", PriceConfigured: true, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tier := range []model.ChannelModelPriceTier{
+		{ID: "image-1k", ChannelModelID: "combo-image", SelectorKey: `{"imageResolution":"1k"}`, SelectorJSON: `{"imageResolution":"1k"}`, BillingMode: "fixed_request", UnitPriceMicrocredits: 2, PriceConfigured: true, Enabled: true},
+		{ID: "image-2k", ChannelModelID: "combo-image", SelectorKey: `{"imageResolution":"2k"}`, SelectorJSON: `{"imageResolution":"2k"}`, BillingMode: "fixed_request", UnitPriceMicrocredits: 4, PriceConfigured: true, Enabled: false},
+	} {
+		item := tier
+		if err := db.Create(&item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	allowedOut, err := s.cloudAgentModelQuery("user", ModelRequestIntent{Capability: "image", Options: map[string]any{"size": "16:9", "imageResolution": "1k"}}, map[string]any{"size": "16:9", "imageResolution": "1k"}, cloudAgentModelQueryOptions{View: cloudAgentModelViewCandidates, Limit: 20})
+	if err != nil {
+		t.Fatalf("enabled image combination failed: %v", err)
+	}
+	if len(allowedOut.Models) == 0 {
+		t.Fatalf("enabled image combination is not a candidate: %+v", allowedOut)
+	}
+	candidate := allowedOut.Models[0]
+	details, err := s.cloudAgentModelQuery("user", ModelRequestIntent{Capability: "image", Options: map[string]any{"size": "16:9", "imageResolution": "1k"}}, map[string]any{"size": "16:9", "imageResolution": "1k"}, cloudAgentModelQueryOptions{View: cloudAgentModelViewDetails, DetailIDs: []string{candidate.SelectionID}})
+	if err != nil || len(details.Models) != 1 || details.Models[0].Details == nil {
+		t.Fatalf("image details failed: %v %+v", err, details)
+	}
+	detail := details.Models[0].Details
+	size, _ := detail.ImageSize.(*CapabilityImageSize)
+	if size == nil || len(size.Presets) != 4 {
+		t.Fatalf("image size presets missing: %#v", detail.ImageSize)
+	}
+	if len(detail.BillableCombinations) != 1 {
+		t.Fatalf("only the enabled resolution should be billable: %#v", detail.BillableCombinations)
+	}
+	blockedOut, err := s.cloudAgentModelQuery("user", ModelRequestIntent{Capability: "image", Options: map[string]any{"size": "9:16", "imageResolution": "2k"}}, map[string]any{"size": "9:16", "imageResolution": "2k"}, cloudAgentModelQueryOptions{View: cloudAgentModelViewCandidates, Limit: 20})
+	if err != nil {
+		t.Fatalf("disabled image combination failed: %v", err)
+	}
+	if len(blockedOut.Models) != 0 {
+		t.Fatalf("disabled resolution became a candidate: %+v", blockedOut.Models)
+	}
+	pricingReason := false
+	for _, summary := range blockedOut.ExcludedSummary {
+		if summary.Kind == "pricing_tier" && summary.Count > 0 {
+			pricingReason = true
+		}
+	}
+	if !pricingReason {
+		t.Fatalf("disabled resolution missing pricing reason: %+v", blockedOut.ExcludedSummary)
+	}
+}
