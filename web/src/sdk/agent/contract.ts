@@ -18,7 +18,6 @@ export type AgentRunRequestBase = {
     contextScope?: string[];
     subagentEnabled?: boolean;
     subagentWriteEnabled?: boolean;
-    storyboardDisabled?: boolean;
     budget?: { maxCredits?: number; maxGenerationTasks?: number; maxVideoSeconds?: number; maxSteps?: number };
     idempotencyKey: string;
 };
@@ -218,18 +217,12 @@ export type AgentSubagentFeature = {
     allowWrite: boolean;
     reason?: string;
 };
-export type AgentStoryboardFeature = {
-    supported: boolean;
-    defaultEnabled: boolean;
-    toggleScope: "conversation";
-};
 export type AgentWebSearchFeature = {
     supported: boolean;
     available: boolean;
 };
 export type AgentFeatures = {
     subagents: AgentSubagentFeature;
-    storyboard: AgentStoryboardFeature;
     webSearch: AgentWebSearchFeature;
 };
 export type AgentBudgets = {

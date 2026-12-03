@@ -1,6 +1,6 @@
 ---
 name: storyboard-md
-description: "分镜表工具关闭时写分镜的最佳实践：分镜功能关闭后不能创建分镜（脚本）节点，Agent 用文本节点或 Markdown 节点承载镜头卡（字段与分镜表对齐、连续性成链），并衔接普通生成。当分镜表工具未提供、被画布开关关闭，或用户要求在文档里写分镜、拆镜、排镜头时使用。"
+description: "仅在用户明确要求在 Markdown 文档中写分镜、拆镜或排镜头时使用：以镜头卡组织内容、保持连续性，并衔接普通生成。"
 metadata:
   skillId: yingce-storyboard-md
   version: "1.2.0"
@@ -15,14 +15,13 @@ metadata:
 
 # 用文本 / Markdown 节点写分镜
 
-分镜表工具（storyboard）未在本轮提供时——通常是画布 Agent 设置里的"分镜表工具"开关被关闭——此时**不能创建分镜（脚本）节点**，也不能复制已有的分镜节点：节点创建接口会拒绝 script 类型。分镜内容用**文本节点或 Markdown 节点**承载（推荐 Markdown，方便分镜卡排版与阅读）。
+仅在用户明确要求 Markdown 分镜文档时使用本技能，以 Markdown 节点承载镜头卡，便于排版与阅读。结构化分镜表的读写、拆镜和逐镜资产/生成联动使用 script 节点与 storyboard 工具。
 
 ## 边界先讲清
 
-- 开场先告诉用户：当前是 Markdown 分镜文档，只承载内容；镜头级资产绑定、锁定、批量生成回填需要重新开启分镜表工具。
-- 不能创建或复制分镜（脚本）节点——画布写入会直接拒绝；不写 `metadata.storyboard`、不编造 rowId、不声称具备行状态。
-- 画布上**已有的** script 节点（用户存的剧情）照常可读可改正文；分镜稿落到新的文本/Markdown 节点，不要写进 script 节点。
-- 用户明确要"给人看的排版文档"时用 Markdown 节点；普通记录用文本节点即可。
+- 开场说明交付的是 Markdown 分镜文档，只承载内容。
+- 不写 `metadata.storyboard`、不编造 rowId、不声称文档具备镜头级行状态。
+- 保留已有 script 节点及其结构化数据，文档写入用户指定的 Markdown 节点。
 
 ## 落点与结构
 
@@ -48,7 +47,7 @@ metadata:
 - 连续性成链：写每一镜前回看上一镜的**结尾状态**；人物、服装、道具、光线、时间在镜间保持一致，变化必须有剧情原因。
 - 镜头时长 3–8 秒为主；一场戏 5–15 镜常见，超过 20 镜先考虑是不是把两场写成了一场。
 
-## 衔接生成（分镜表工具关闭时）
+## 衔接普通生成
 
 - 生成走 `generate_media` 普通模式：mode+prompt+nodeId+title+referenceNodeIds，模型目录先 `model_list` 按实际输入筛选，`selectionId` 原样复制；以分镜内容为文本来源时，用承载分镜卡的文本/Markdown 节点真实 ID 作 `sourceNodeId`。
 - 反复出现的人物、道具、场景仍先出三视图再做镜头（见 canvas-tools-guide 的"资产"一节）；引用一律用真实节点 ID 或 `generationSpec.referenceBindings` 声明，不写"参考图1"。
@@ -57,4 +56,4 @@ metadata:
 
 ## 迁回分镜表
 
-用户重新开启分镜表工具后：分镜节点需要剧情在 script 节点的 composerContent 里——先把镜头卡誊写/整理进 script 节点正文（`update_node.patch.composerContent`），再调用 `split` 让服务端重建行；镜头小节结构与行字段一一对应，誊写时不要改写事实。
+用户明确要求转为结构化分镜表时：先把镜头卡整理进 script 节点的 composerContent（`update_node.patch.composerContent`），再按确认后的方案写行，或在用户明确要求异步拆镜时调用 `split`；镜头小节与行字段一一对应，转写时保留事实。

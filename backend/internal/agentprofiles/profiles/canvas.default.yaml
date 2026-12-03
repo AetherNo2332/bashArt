@@ -51,10 +51,6 @@ tools:
     visionFromModel: true
     webSearch: true
     shortplayFromCanvas: true
-    storyboard:
-      supported: true
-      defaultEnabled: true
-      toggleScope: conversation
     subagents:
       supported: true
       allowWrite: true
@@ -130,6 +126,5 @@ panelCapabilities:
     - canvas-undo
     - subagent-list
     - subagent-settings
-    - storyboard-toggle
   contextScopes:
     - canvas

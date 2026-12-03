@@ -84,20 +84,20 @@ func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Second)
 	defer cancel()
-	_, lines := agentSDKStartWorker(t, ctx, node, agentDir, server.URL, "skills", false)
+	worker, lines := agentSDKStartWorker(t, ctx, node, agentDir, server.URL, "skills", false)
 	agentSDKAwaitLine(t, lines, "READY")
 
 	canvasReq := agentSDKSkillRunRequest("canvas", "SDK_NATIVE_READ")
 	canvasReq.SkillIDs = []string{manual}
 	canvas := agentSDKStartSkillRun(t, server, canvasReq).Run
-	agentSDKWaitSkillRun(t, server, canvas.ID)
+	agentSDKWaitSkillRun(t, ctx, worker, server, canvas.ID)
 	assertAgentSDKSkillIndex(t, nextAgentSDKSkillModelRequest(t, modelRequests), []string{"SDK_INDEX_CANVAS", "SDK_INDEX_MANUAL"}, []string{"SDK_INDEX_DRAMA", "SDK_BODY_CANVAS", "SDK_BODY_MANUAL"})
 	if next := nextAgentSDKSkillModelRequest(t, modelRequests); !next.ManualRead {
 		t.Fatal("manual skill body did not reach the model as a tool result")
 	}
 
 	drama := agentSDKStartSkillRun(t, server, agentSDKSkillRunRequest("drama", "SDK_DRAMA_SKILLS")).Run
-	agentSDKWaitSkillRun(t, server, drama.ID)
+	agentSDKWaitSkillRun(t, ctx, worker, server, drama.ID)
 	assertAgentSDKSkillIndex(t, nextAgentSDKSkillModelRequest(t, modelRequests), []string{"SDK_INDEX_DRAMA"}, []string{"SDK_INDEX_CANVAS", "SDK_INDEX_MANUAL", "SDK_BODY_DRAMA"})
 
 	if _, err := svc.ReplaceAgentSkillDefaults(admin, 1, nil); err != nil {
@@ -110,7 +110,7 @@ func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
 	if receipt.RunID == "" {
 		t.Fatalf("storyboard delivery did not start: %+v", receipt)
 	}
-	agentSDKWaitSkillRun(t, server, receipt.RunID)
+	agentSDKWaitSkillRun(t, ctx, worker, server, receipt.RunID)
 	assertAgentSDKSkillIndex(t, nextAgentSDKSkillModelRequest(t, modelRequests), []string{"SDK_INDEX_CANVAS", "SDK_INDEX_MANUAL"}, []string{"SDK_INDEX_DRAMA", "SDK_BODY_MANUAL"})
 }
 
@@ -165,9 +165,20 @@ func agentSDKStartSkillRun(t *testing.T, server *httptest.Server, input service.
 	return receipt
 }
 
-func agentSDKWaitSkillRun(t *testing.T, server *httptest.Server, id string) {
+func agentSDKWaitSkillRun(t *testing.T, ctx context.Context, worker *agentSDKWorker, server *httptest.Server, id string) {
 	t.Helper()
-	for deadline := time.Now().Add(25 * time.Second); time.Now().Before(deadline); {
+	deadline := time.Now().Add(90 * time.Second)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	for time.Now().Before(deadline) {
+		select {
+		case <-worker.done:
+			t.Fatalf("skill worker exited while waiting for %s: %v\n%s", id, worker.err, worker.stderr.String())
+		case <-ctx.Done():
+			t.Fatalf("skill run %s stopped by test context: %v", id, ctx.Err())
+		default:
+		}
 		var result agentSDKSkillRunReceipt
 		agentSDKSkillHTTP(t, server, http.MethodGet, "/api/agent/runs/"+id, nil, &result)
 		switch result.Run.Status {
@@ -178,7 +189,13 @@ func agentSDKWaitSkillRun(t *testing.T, server *httptest.Server, id string) {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	t.Fatal("timed out waiting for skill run", id)
+	workerHint := "worker still running"
+	select {
+	case <-worker.done:
+		workerHint = fmt.Sprintf("worker exited: %v\n%s", worker.err, worker.stderr.String())
+	default:
+	}
+	t.Fatalf("timed out waiting for skill run %s (%s)", id, workerHint)
 }
 
 func agentSDKSkillHTTP(t *testing.T, server *httptest.Server, method, path string, input, result any) {

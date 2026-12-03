@@ -20,7 +20,6 @@ export type AgentPanelSelection = {
     focusNodeIds?: string[];
     subagentEnabled?: boolean;
     subagentWriteEnabled?: boolean;
-    storyboardDisabled?: boolean;
 };
 
 export type AgentPanelBuildRequestInput = {

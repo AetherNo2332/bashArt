@@ -15,14 +15,12 @@ import (
 )
 
 var (
-	errPiNativePreparationInvalid = errors.New("Pi 原生压缩准备信息无效")
-	// A preparation over the cap is still advisory; the caller falls back to the server
-	// compactor, so it wraps the invalid sentinel and only refines the diagnostic reason.
-	errPiNativePreparationTooLarge = fmt.Errorf("%w：超过 1 MiB", errPiNativePreparationInvalid)
+	errPiNativePreparationInvalid  = errors.New("Pi 原生压缩准备信息无效")
+	errPiNativePreparationTooLarge = fmt.Errorf("%w：边界元数据超过 64 KiB", errPiNativePreparationInvalid)
 )
 
-// The preparation and model call receipts survive worker loss. SDK summarization
-// runs in Node, but every provider call and checkpoint remains Go-owned.
+// The expanded preparation and model call receipts survive worker loss. Node
+// supplies only boundary metadata; Go rebuilds message bodies from the Pi tree.
 type cloudAgentPiNativeCompaction struct {
 	Preparation       json.RawMessage                   `json:"-"`
 	PreparationDigest string                            `json:"preparationDigest"`
@@ -40,19 +38,39 @@ type cloudAgentPiNativeCall struct {
 	TaskID      string `json:"taskId,omitempty"`
 }
 
+type piNativePreparationFileOps struct {
+	Read    []string `json:"read"`
+	Written []string `json:"written"`
+	Edited  []string `json:"edited"`
+}
+
+type piNativePreparationMetadata struct {
+	ProtocolVersion          string                     `json:"protocolVersion"`
+	FirstKeptEntryID         string                     `json:"firstKeptEntryId"`
+	TokensBefore             int                        `json:"tokensBefore"`
+	IsSplitTurn              bool                       `json:"isSplitTurn"`
+	MessagesToSummarizeCount int                        `json:"messagesToSummarizeCount"`
+	TurnPrefixMessagesCount  int                        `json:"turnPrefixMessagesCount"`
+	PreviousSummary          string                     `json:"previousSummary"`
+	FileOps                  piNativePreparationFileOps `json:"fileOps"`
+}
+
 type piNativePreparation struct {
-	ProtocolVersion  string            `json:"protocolVersion"`
-	FirstKeptEntryID string            `json:"firstKeptEntryId"`
-	TokensBefore     int               `json:"tokensBefore"`
-	IsSplitTurn      bool              `json:"isSplitTurn"`
-	Messages         []json.RawMessage `json:"messagesToSummarize"`
-	Prefix           []json.RawMessage `json:"turnPrefixMessages"`
-	PreviousSummary  string            `json:"previousSummary"`
-	FileOps          struct {
-		Read    []string `json:"read"`
-		Written []string `json:"written"`
-		Edited  []string `json:"edited"`
-	} `json:"fileOps"`
+	ProtocolVersion  string                      `json:"protocolVersion"`
+	FirstKeptEntryID string                      `json:"firstKeptEntryId"`
+	TokensBefore     int                         `json:"tokensBefore"`
+	IsSplitTurn      bool                        `json:"isSplitTurn"`
+	Messages         []json.RawMessage           `json:"messagesToSummarize"`
+	Prefix           []json.RawMessage           `json:"turnPrefixMessages"`
+	PreviousSummary  string                      `json:"previousSummary"`
+	FileOps          piNativePreparationFileOps  `json:"fileOps"`
+	Settings         piNativePreparationSettings `json:"settings"`
+}
+
+type piNativePreparationSettings struct {
+	Enabled          bool `json:"enabled"`
+	ReserveTokens    int  `json:"reserveTokens"`
+	KeepRecentTokens int  `json:"keepRecentTokens"`
 }
 
 func cloudAgentNativeUsageMatches(sent, stored json.RawMessage) bool {
@@ -69,12 +87,9 @@ func cloudAgentNativeUsageMatches(sent, stored json.RawMessage) bool {
 }
 
 func cloudAgentPrepareNativeCompaction(raw json.RawMessage, tokens int, source *cloudAgentPiCompactionSource, branch []cloudAgentPiCompactionEntry) (*cloudAgentPiNativeCompaction, error) {
-	var prep piNativePreparation
-	if len(raw) > 1<<20 {
-		return nil, errPiNativePreparationTooLarge
-	}
-	if json.Unmarshal(raw, &prep) != nil || prep.FirstKeptEntryID == "" || prep.TokensBefore != tokens {
-		return nil, errPiNativePreparationInvalid
+	prep, err := decodePiNativePreparationMetadata(raw, tokens)
+	if err != nil {
+		return nil, err
 	}
 	index, err := cloudAgentNativeCompactionKeptIndex(prep, source, branch)
 	if err != nil {
@@ -87,150 +102,46 @@ func cloudAgentPrepareNativeCompaction(raw json.RawMessage, tokens int, source *
 		}
 	}
 	if prep.PreviousSummary != previous {
-		return nil, fmt.Errorf("Pi 原生压缩旧摘要与活动分支不一致")
-	}
-	if prep.ProtocolVersion != "" && prep.ProtocolVersion != "canvas-pi-preparation/v1" {
-		return nil, fmt.Errorf("Pi 压缩准备协议不匹配")
+		return nil, fmt.Errorf("%w: Pi 原生压缩旧摘要与活动分支不一致", errPiNativePreparationInvalid)
 	}
 	start := 0
 	if previous != "" {
 		start = 2
 	} // Go projects the previous checkpoint as user + acknowledgement.
 	if index < start {
-		return nil, fmt.Errorf("Pi 压缩不能重新切入旧检查点")
+		return nil, fmt.Errorf("%w: Pi 压缩不能重新切入旧检查点", errPiNativePreparationInvalid)
 	}
 	historyEnd, err := cloudAgentNativeCompactionHistoryEnd(prep, source, index, start)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errPiNativePreparationInvalid, err)
 	}
-	if !cloudAgentNativeCompactionMessagesMatch(prep.Messages, source.Messages[start:historyEnd]) || !cloudAgentNativeCompactionMessagesMatch(prep.Prefix, source.Messages[historyEnd:index]) {
-		return nil, fmt.Errorf("Pi 压缩准备材料与持久会话不一致")
+	if prep.MessagesToSummarizeCount != historyEnd-start || prep.TurnPrefixMessagesCount != index-historyEnd {
+		return nil, fmt.Errorf("%w: Pi 压缩边界条数与持久会话不一致", errPiNativePreparationInvalid)
 	}
 	if err := cloudAgentNativeCompactionToolPairs(source.Messages[index:]); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errPiNativePreparationInvalid, err)
+	}
+	messages, err := cloudAgentNativeCompactionPiMessages(source, branch, start, historyEnd)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errPiNativePreparationInvalid, err)
+	}
+	prefix, err := cloudAgentNativeCompactionPiMessages(source, branch, historyEnd, index)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errPiNativePreparationInvalid, err)
 	}
 	source.FirstKeptEntryID, source.FirstKeptIndex = prep.FirstKeptEntryID, index
-	return &cloudAgentPiNativeCompaction{Preparation: append(json.RawMessage(nil), raw...), PreparationDigest: cloudAgentTextDigest(string(raw)), Calls: map[string]cloudAgentPiNativeCall{}}, nil
-}
-
-// cloudAgentNativeCompactionKeptIndex locates Pi's first kept entry among the
-// projected messages; a trailing invisible context_edit maps past the end.
-func cloudAgentNativeCompactionKeptIndex(prep piNativePreparation, source *cloudAgentPiCompactionSource, branch []cloudAgentPiCompactionEntry) (int, error) {
-	index := -1
-	for i, id := range source.MessageEntryIDs {
-		if id == prep.FirstKeptEntryID && (stringField(source.Messages[i], "role") == "user" || stringField(source.Messages[i], "role") == "assistant") {
-			index = i
-			break
-		}
+	expanded := piNativePreparation{
+		ProtocolVersion: prep.ProtocolVersion, FirstKeptEntryID: prep.FirstKeptEntryID, TokensBefore: prep.TokensBefore,
+		IsSplitTurn: prep.IsSplitTurn, Messages: messages, Prefix: prefix, PreviousSummary: prep.PreviousSummary,
+		FileOps: prep.FileOps, Settings: piNativePreparationSettings{Enabled: true, ReserveTokens: 1, KeepRecentTokens: 1},
 	}
-	if index < 0 {
-		index = cloudAgentNativeCompactionVisibleBoundary(prep, source, branch)
+	expandedRaw, err := json.Marshal(expanded)
+	if err != nil {
+		return nil, err
 	}
-	if index < 0 {
-		// 分支里完全不存在的切点意味着 Pi 端边界元数据已过期，按建议性信息
-		// 处理，交由调用方回退服务端语义压缩；已在会话中登记、但不能作为
-		// 保留边界的条目（例如 toolResult）仍按错误拒绝。
-		for _, entry := range branch {
-			if entry.ID == prep.FirstKeptEntryID {
-				return index, fmt.Errorf("Pi 保留切点不在当前可见消息边界")
-			}
-		}
-		return index, errPiNativePreparationInvalid
-	}
-	return index, nil
-}
-
-// cloudAgentNativeCompactionVisibleBoundary 处理 Pi may retain only an invisible recovery
-// context_edit suffix. No context-producing entry may follow that boundary.
-func cloudAgentNativeCompactionVisibleBoundary(prep piNativePreparation, source *cloudAgentPiCompactionSource, branch []cloudAgentPiCompactionEntry) int {
-	index := -1
-	for i, entry := range branch {
-		if entry.ID != prep.FirstKeptEntryID || entry.Type != "context_edit" {
-			continue
-		}
-		visibleAfter := false
-		for _, suffix := range branch[i:] {
-			for _, id := range source.MessageEntryIDs {
-				if suffix.ID == id {
-					visibleAfter = true
-				}
-			}
-		}
-		if !visibleAfter {
-			index = len(source.Messages)
-		}
-	}
-	return index
-}
-
-// cloudAgentNativeCompactionHistoryEnd returns where summarized history stops: the
-// kept index, or for a split turn the start of that turn.
-func cloudAgentNativeCompactionHistoryEnd(prep piNativePreparation, source *cloudAgentPiCompactionSource, index, start int) (int, error) {
-	historyEnd := index
-	if prep.IsSplitTurn {
-		historyEnd = -1
-		for i := index - 1; i >= start; i-- {
-			if stringField(source.Messages[i], "role") == "user" {
-				historyEnd = i
-				break
-			}
-		}
-		if historyEnd < start || len(prep.Prefix) == 0 {
-			return historyEnd, fmt.Errorf("Pi 长轮压缩缺少有效的轮次前缀")
-		}
-	} else if len(prep.Prefix) != 0 {
-		return historyEnd, fmt.Errorf("Pi 普通压缩不能包含轮次前缀")
-	}
-	return historyEnd, nil
-}
-
-func cloudAgentNativeCompactionMessagesMatch(sent []json.RawMessage, expected []map[string]any) bool {
-	if len(sent) != len(expected) {
-		return false
-	}
-	for i, raw := range sent {
-		message, ok, err := cloudAgentPiEntryMessage(cloudAgentPiCompactionEntry{Type: "message", Message: raw})
-		if err != nil || !ok {
-			return false
-		}
-		want := map[string]any{}
-		for k, v := range expected[i] {
-			if k != cloudAgentContextSourceKey {
-				want[k] = v
-			}
-		}
-		a, _ := json.Marshal(message.Value)
-		b, _ := json.Marshal(want)
-		if string(a) != string(b) {
-			return false
-		}
-	}
-	return true
-}
-
-// cloudAgentNativeCompactionToolPairs 校验 A retained result must keep its call, and each retained call must keep its result.
-func cloudAgentNativeCompactionToolPairs(retained []map[string]any) error {
-	pending := map[string]bool{}
-	for _, message := range retained {
-		for _, call := range creationMaps(message["tool_calls"]) {
-			id := stringField(call, "id")
-			if id == "" || pending[id] {
-				return fmt.Errorf("Pi 保留工具调用无效")
-			}
-			pending[id] = true
-		}
-		if stringField(message, "role") == "tool" {
-			id := stringField(message, "tool_call_id")
-			if !pending[id] {
-				return fmt.Errorf("Pi 保留工具结果缺少调用")
-			}
-			delete(pending, id)
-		}
-	}
-	if len(pending) != 0 {
-		return fmt.Errorf("Pi 保留工具调用缺少结果")
-	}
-	return nil
+	return &cloudAgentPiNativeCompaction{
+		Preparation: expandedRaw, PreparationDigest: cloudAgentTextDigest(string(expandedRaw)), Calls: map[string]cloudAgentPiNativeCall{},
+	}, nil
 }
 
 func cloudAgentNativeCompactionView(compaction *cloudAgentContextCompaction) (*PiContextCompactionView, error) {
@@ -334,10 +245,6 @@ func (s *Service) PiNativeContextCompactionModel(userID, runID, owner, operation
 		return nil, err
 	}
 	view := &PiNativeCompactionModelView{Status: string(task.Status), TaskID: task.ID}
-	if cloudAgentStepTimedOut(task) {
-		view.Status = "failed"
-		return view, s.failCloudAgentStepTimeout(run, &state, task)
-	}
 	if task.Status == model.TaskStatusSucceeded {
 		if _, err := nativeSummaryText(task); err != nil {
 			view.Status = "failed"

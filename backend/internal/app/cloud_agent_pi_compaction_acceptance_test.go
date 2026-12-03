@@ -3,15 +3,11 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"gorm.io/gorm"
-	"yingce/backend/internal/agentcontext"
 	"yingce/backend/internal/model"
 )
 
@@ -50,79 +46,6 @@ func seedPiCompactionMessages(t *testing.T, db *gorm.DB, run *model.CloudAgentEx
 	return revision, parentID
 }
 
-func TestPiContextCompactionGoWorkerSettlesOneModelCall(t *testing.T) {
-	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	t.Setenv("REDIS_URL", "")
-	var requests atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Error(err)
-		}
-		if body["stream"] == true || len(creationMaps(body["tools"])) > 0 {
-			t.Error("Go structured compactor exposed tools or used streaming")
-		}
-		checkpoint, _ := json.Marshal(agentcontext.Checkpoint{Version: agentcontext.Version,
-			HistorySummary: "worker-produced structured history", ScriptDesign: "保持伤口连续性",
-			CurrentWork: "推进当前分镜", NextStep: "重新读取画布"})
-		response := map[string]any{"choices": []any{map[string]any{
-			"message": map[string]any{"role": "assistant", "content": string(checkpoint)}, "finish_reason": "stop",
-		}}, "usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(response)
-	}))
-	defer upstream.Close()
-	s, db, run, _, _ := smallWindowCompactionFixture(t)
-	s = New(s.repo, s.dataDir)
-	t.Cleanup(func() { _ = s.Close() })
-	if err := db.Model(&model.ModelChannel{}).Where("id = ?", "channel").
-		Updates(map[string]any{"base_url": upstream.URL, "api_key": "test-only"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	operation := beginPiCompactionForTest(t, s, run, "manual")
-	session, _, _ := s.repo.CloudAgentPiSession("user", run.ConversationID)
-	request := PiContextCompactionStart{SessionRevision: session.Revision, ActiveLeafID: session.ActiveLeafID,
-		Reason: "manual", TokensBefore: 24000}
-	retry, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, request)
-	if err != nil || retry.TaskID != operation.TaskID {
-		t.Fatalf("begin retry was not exactly once: retry=%+v err=%v", retry, err)
-	}
-	if err := s.ProcessNextTask(); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.ProcessNextTask(); err != nil {
-		t.Fatal(err)
-	}
-	ready := queryPiCompactionForTest(t, s, run, operation.OperationID)
-	if ready.Fallback || ready.Mode != "model" || requests.Load() != 1 {
-		t.Fatalf("Go worker did not produce exactly one successful compaction: ready=%+v calls=%d", ready, requests.Load())
-	}
-	input := piCompactionCommitForTest(t, s, run, ready, "worker-compaction")
-	for attempt := 0; attempt < 2; attempt++ {
-		if _, err := s.PiCommitContextCompaction("user", run.ID, run.LeaseOwner, operation.OperationID, input); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var orders []model.BillingOrder
-	if err := db.Where("task_id = ?", operation.TaskID).Find(&orders).Error; err != nil || len(orders) != 1 ||
-		orders[0].Status != model.BillingStatusSettled || orders[0].ActualAmountMicrocredits <= 0 {
-		t.Fatalf("worker compaction was not billed once: orders=%+v err=%v", orders, err)
-	}
-	var account model.CreditAccount
-	if err := db.Where("user_id = ?", "user").First(&account).Error; err != nil || account.ReservedMicrocredits != 0 {
-		t.Fatalf("settled compaction retained reserved balance: account=%+v err=%v", account, err)
-	}
-	var calls int64
-	if err := db.Model(&model.ApiCallLog{}).Where("task_id = ?", operation.TaskID).Count(&calls).Error; err != nil || calls != 1 {
-		t.Fatalf("compaction retry duplicated usage records: calls=%d err=%v", calls, err)
-	}
-	var settled int64
-	if err := db.Model(&model.CreditLedgerEntry{}).Where("billing_order_id = ? AND type = ?", orders[0].ID, model.CreditLedgerConsume).Count(&settled).Error; err != nil || settled != 1 {
-		t.Fatalf("compaction retry duplicated settlement entries: entries=%d err=%v", settled, err)
-	}
-}
-
 func TestPiCompactionRestoresOnlyDurablyDeliveredInterjectionSources(t *testing.T) {
 	s, db, run, state, _ := smallWindowCompactionFixture(t)
 	state.InterjectionIDs = []string{"verified-interjection"}
@@ -151,10 +74,9 @@ func TestPiCompactionRestoresOnlyDurablyDeliveredInterjectionSources(t *testing.
 	}
 }
 
-// Production: an oversized native preparation fell back to the server compactor, whose
-// "latest two complete turns" boundary kept every tool round of the only request. Go
-// reported five remaining messages while Pi sent 168 after the summary (103.87%).
-func TestPiServerCompactionRetainsOnlyTheBoundedSuffixPiSends(t *testing.T) {
+// Oversized legacy preparation metadata is rejected and the deterministic Go cut
+// is returned directly without enqueueing a second summarization model call.
+func TestPiInvalidPreparationUsesDirectBoundedFallback(t *testing.T) {
 	s, db, run := piAgentTestLeasedFixture(t)
 	declareTestChannelWindow(t, db, 64_000, 8_192)
 	messages := []map[string]any{{"role": "user", "content": "把十二个镜头全部补完"}}
@@ -178,8 +100,9 @@ func TestPiServerCompactionRetainsOnlyTheBoundedSuffixPiSends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if operation.NativePreparation != nil || operation.FirstKeptEntryID == "pi-compact-message-1" {
-		t.Fatalf("oversized preparation must use a bounded server boundary: %+v", operation)
+	if operation.NativePreparation != nil || operation.Status != "succeeded" || !operation.Fallback ||
+		operation.FirstKeptEntryID == "pi-compact-message-1" {
+		t.Fatalf("oversized preparation must use a direct bounded fallback: %+v", operation)
 	}
 	_, pending := reloadPiRun(t, s, run.ID)
 	keep := pending.ContextCompaction.PiFirstKeptIndex
@@ -188,16 +111,15 @@ func TestPiServerCompactionRetainsOnlyTheBoundedSuffixPiSends(t *testing.T) {
 		t.Fatalf("retained suffix starts at %d of %d messages: %+v", keep, len(messages), tail[0])
 	}
 	requested := cloudAgentCompactionEvents(t, s, run, "context_compaction_requested")
-	if len(requested) != 1 || requested[0].Payload["engine"] != "go-semantic" ||
+	if len(requested) != 1 || requested[0].Payload["engine"] != "fallback" ||
 		requested[0].Payload["nativeFallback"] != "preparation_too_large" || requested[0].Payload["retainedMessages"] != float64(len(tail)) {
-		t.Fatalf("server fallback was not reported: %+v", requested)
+		t.Fatalf("direct fallback was not reported: %+v", requested)
 	}
-	setPiCompactionTaskResult(t, db, operation.TaskID, model.TaskStatusFailed, "{}")
 	ready := queryPiCompactionForTest(t, s, run, operation.OperationID)
 	if ready.FirstKeptEntryID != operation.FirstKeptEntryID {
 		t.Fatalf("checkpoint boundary drifted: %q != %q", ready.FirstKeptEntryID, operation.FirstKeptEntryID)
 	}
-	commitPiCompactionForTest(t, s, run, ready, "bounded-server-compaction")
+	commitPiCompactionForTest(t, s, run, ready, "bounded-direct-compaction")
 	_, state := reloadPiRun(t, s, run.ID)
 	if len(state.Canonical.Messages) != 2+len(tail) || stringField(state.Canonical.Messages[0], cloudAgentContextSourceKey) != "checkpoint" {
 		t.Fatalf("Go canonical does not match the suffix Pi keeps: %d messages, want %d", len(state.Canonical.Messages), 2+len(tail))
@@ -235,19 +157,11 @@ func beginPiCompactionForTest(t *testing.T, s *Service, run *model.CloudAgentExe
 	return operation
 }
 
-func setPiCompactionTaskResult(t *testing.T, db *gorm.DB, taskID string, status model.TaskStatus, result string) {
-	t.Helper()
-	if err := db.Model(&model.Task{}).Where("id = ?", taskID).
-		Updates(map[string]any{"status": status, "result_json": result}).Error; err != nil {
-		t.Fatal(err)
-	}
-}
-
 func queryPiCompactionForTest(t *testing.T, s *Service, run *model.CloudAgentExecution, operationID string) *PiContextCompactionView {
 	t.Helper()
 	ready, err := s.PiContextCompaction(run.UserID, run.ID, run.LeaseOwner, operationID)
 	if err != nil || ready.Status != "succeeded" || ready.Summary == "" {
-		t.Fatalf("Go compaction did not yield a checkpoint: ready=%+v err=%v", ready, err)
+		t.Fatalf("server compaction fallback did not yield a checkpoint: ready=%+v err=%v", ready, err)
 	}
 	return ready
 }
@@ -283,7 +197,6 @@ func TestPiContextCompactionRejectsSourceIdentityDrift(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			s, db, run, _, _ := smallWindowCompactionFixture(t)
 			operation := beginPiCompactionForTest(t, s, run, "threshold")
-			setPiCompactionTaskResult(t, db, operation.TaskID, model.TaskStatusFailed, "{}")
 			ready := queryPiCompactionForTest(t, s, run, operation.OperationID)
 			input := piCompactionCommitForTest(t, s, run, ready, "conflicted-compaction")
 			var sessionChanges map[string]any
@@ -347,7 +260,7 @@ func TestPiContextCompactionRecoversAfterLeaseTakeoverWithoutNewCharge(t *testin
 	recovered, err := s.ClaimPiAgent("worker-recovered")
 	if err != nil || recovered == nil || recovered.RunID != run.ID || recovered.PendingContextCompaction == nil ||
 		recovered.PendingContextCompaction.OperationID != operation.OperationID {
-		t.Fatalf("lease takeover did not restore pending Go operation: snapshot=%+v err=%v", recovered, err)
+		t.Fatalf("lease takeover did not restore pending compaction: snapshot=%+v err=%v", recovered, err)
 	}
 	if _, err := s.PiContextCompaction(run.UserID, run.ID, run.LeaseOwner, operation.OperationID); err == nil {
 		t.Fatal("old worker retained compaction authority after lease takeover")
@@ -356,8 +269,8 @@ func TestPiContextCompactionRecoversAfterLeaseTakeoverWithoutNewCharge(t *testin
 	resumed, err := s.PiBeginContextCompaction(run.UserID, run.ID, run.LeaseOwner, PiContextCompactionStart{
 		SessionRevision: recovered.PendingContextCompaction.SessionRevision, ActiveLeafID: recovered.PendingContextCompaction.ActiveLeafID,
 		Reason: "overflow", WillRetry: true, TokensBefore: 24000})
-	if err != nil || resumed.OperationID != operation.OperationID || resumed.TaskID != operation.TaskID {
-		t.Fatalf("resume duplicated the task: operation=%+v err=%v", resumed, err)
+	if err != nil || resumed.OperationID != operation.OperationID || resumed.Summary != operation.Summary {
+		t.Fatalf("resume changed the fallback checkpoint: operation=%+v err=%v", resumed, err)
 	}
 	var ordersAfter int64
 	if err := db.Model(&model.BillingOrder{}).Where("user_id = ?", run.UserID).Count(&ordersAfter).Error; err != nil || ordersBefore != ordersAfter {
@@ -381,7 +294,6 @@ func TestPiContextCompactionRecoversAfterLeaseTakeoverWithoutNewCharge(t *testin
 		t.Fatalf("graceful worker release did not preserve pending compaction source: snapshot=%+v err=%v", reclaimed, err)
 	}
 	run.LeaseOwner = "worker-after-release"
-	setPiCompactionTaskResult(t, db, operation.TaskID, model.TaskStatusFailed, "{}")
 	ready := queryPiCompactionForTest(t, s, run, operation.OperationID)
 	input := piCompactionCommitForTest(t, s, run, ready, "recovered-compaction")
 	first, err := s.PiCommitContextCompaction(run.UserID, run.ID, run.LeaseOwner, operation.OperationID, input)

@@ -843,7 +843,6 @@ describe("legacy canvas conversation migration", () => {
                         contextUsage: { runId: "legacy-run", reading: { estimatedInputTokens: 12 }, readingSeq: 3, readingStale: false, compactionPending: null, lastCompaction: null },
                         reasoningMode: "medium",
                         sendMode: "interject",
-                        storyboardDisabled: true,
                     },
                 ],
             }),
@@ -857,7 +856,7 @@ describe("legacy canvas conversation migration", () => {
         expect(migrated.conversations[0].contextUsage?.reading?.estimatedInputTokens).toBe(12);
         expect(migrated.conversations[0].reasoningMode).toBe("medium");
         expect(migrated.conversations[0].sendMode).toBe("interject");
-        expect(migrated.conversations[0].adapterData).toEqual({ storyboardDisabled: true });
+        expect(migrated.conversations[0].adapterData).toBeUndefined();
     });
 
     test("migrates canvas pending identity and rejects another canvas", () => {

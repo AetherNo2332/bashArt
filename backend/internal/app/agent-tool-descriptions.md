@@ -32,7 +32,7 @@ summary 必填，为最终答复全文。可选 continuation 仅限本轮已提�
 
 ## storyboard
 
-统一分镜工具。read 返回原表、快照、分页与素材引用。当前会话的拆镜在 ask_user 获得用户明确确认后使用 write_rows，传原 nodeId、最新 snapshotHash、稳定 operationId，并按需传 updates:[{rowId,patch}]、newRows、removeRowIds，一次写回原表。newRows 提供 durationSeconds 和镜头创作说明；updates 保留已有素材、产物和行 ID。只能按原顺序删除无关联、未锁定、无任务占用的末尾行。局部方案只更新指定行。写失败或冲突时核对最新 read，再报告实际状态。update 和资产/产物 action 继续使用真实行 ID 与快照；lock/unlock 管理锁定。分镜表工具关闭时说明能力缺口。split/resplit 保留给明确要求服务端拆镜的旧流程，回执为 submitted/taskId，生成在后台继续；需要结果后继续时用 finish_run.continuation 声明全终态续接，不等待、不轮询。模型选择可省略，显式选择必须是文本模型。
+统一分镜工具。read 返回原表、快照、分页与素材引用。当前会话的拆镜在 ask_user 获得用户明确确认后使用 write_rows，传原 nodeId、最新 snapshotHash、稳定 operationId，并按需传 updates:[{rowId,patch}]、newRows、removeRowIds，一次写回原表。newRows 提供 durationSeconds 和镜头创作说明；updates 保留已有素材、产物和行 ID。只能按原顺序删除无关联、未锁定、无任务占用的末尾行。局部方案只更新指定行。写失败或冲突时核对最新 read，再报告实际状态。update 和资产/产物 action 继续使用真实行 ID 与快照；lock/unlock 管理锁定。split/resplit 保留给明确要求服务端拆镜的旧流程，回执为 submitted/taskId，生成在后台继续；需要结果后继续时用 finish_run.continuation 声明全终态续接，不等待、不轮询。模型选择可省略，显式选择必须是文本模型。
 
 ## spawn_subagent
 

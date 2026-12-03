@@ -6,7 +6,7 @@ package capability
 func submapDescriptor() Descriptor {
 	return Descriptor{
 		Type: "submap", Version: "1", Label: "子画布", DefaultWidth: 920, DefaultHeight: 360,
-		Purpose:     "画布内的一层作用域容器与路径命名空间：把一组节点收在同一个子作用域里，按 submap-N/type-M 寻址。",
+		Purpose:     "与 script 分镜表并存的子画布容器与工作流节点组：把节点收在同一作用域，按 submap-N/type-M 寻址。结构化分镜表读写、拆镜及逐镜资产/生成联动由 script + storyboard 承担；submap + canvas 负责容器与节点组组织，互不替代。",
 		GoodFor:     []string{"按业务分组组织一组节点（镜头、场景、章节等由使用方定义）", "承载 workflow 模板一次性实例化出来的固定子树", "让 Agent 按路径批量读写一组节点"},
 		NotIdealFor: []string{"承载已经生成的结果（应使用图片、视频或音频节点）", "只需要视觉分区、不需要作用域归属（应使用背板）", "跨作用域共享同一份提示词"},
 		Tradeoffs:   []string{"容器本身不产出媒体，生成仍逐产物节点进行", "子节点在画布顶层存储，靠 scopeId 归属", "workflow 模板只在创建时使用，之后与实例没有活链接", "v1 不支持嵌套 submap"},

@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -566,6 +567,53 @@ func TestCloudAgentContextBreakdownSystemSegmentsFillSystemBucket(t *testing.T) 
 	}
 }
 
+func TestCloudAgentContextBreakdownIncludesMessageSegments(t *testing.T) {
+	canonical := canonicalAgentRequest{
+		Messages: []map[string]interface{}{
+			{"role": "user", "content": "梳理第一场"},
+			{"role": "assistant", "content": "先确定冲突"},
+			{"role": "tool", "tool_call_id": "call-1", "content": "已读取分镜"},
+		},
+	}
+	state := &cloudAgentRuntime{Canonical: canonical}
+	breakdown := cloudAgentContextBreakdownPayload(state)
+	segments, ok := breakdown["messageSegments"].([]cloudAgentContextSegment)
+	if !ok || len(segments) != len(canonical.Messages) {
+		t.Fatalf("每条会话消息都应有对应分段：%+v", breakdown["messageSegments"])
+	}
+	buckets, ok := breakdown["buckets"].([]map[string]any)
+	if !ok || len(buckets) != 3 || buckets[2]["key"] != "messages" {
+		t.Fatalf("缺少 messages 桶：%+v", breakdown["buckets"])
+	}
+	bytes, tokens := 0, 0
+	for index, segment := range segments {
+		if segment.Key != fmt.Sprintf("message:%d", index) || segment.Bytes <= 0 || segment.Tokens <= 0 || segment.ScaledTokens != segment.Tokens {
+			t.Fatalf("消息分段 %d 不完整：%+v", index, segment)
+		}
+		bytes += segment.Bytes
+		tokens += segment.Tokens
+	}
+	if bytes != buckets[2]["bytes"] || tokens != buckets[2]["tokens"] {
+		t.Fatalf("消息分段应精确组成 messages 桶：segments=%d/%d bucket=%v/%v", bytes, tokens, buckets[2]["bytes"], buckets[2]["tokens"])
+	}
+	if segments[0].Label != "第 1 条 · user" || segments[2].Label != "第 3 条 · tool" {
+		t.Fatalf("消息角色没有进入分段明细：%+v", segments)
+	}
+}
+
+func TestCloudAgentContextEmptyMessageSegmentsMatchSerializedContainer(t *testing.T) {
+	for _, messages := range [][]map[string]interface{}{nil, {}} {
+		raw, err := json.Marshal(messages)
+		if err != nil {
+			t.Fatal(err)
+		}
+		segments := cloudAgentContextMessageSegments(messages, func(tokens int) int { return tokens * 2 })
+		if len(segments) != 1 || segments[0].Bytes != len(raw) || segments[0].ScaledTokens != segments[0].Tokens*2 {
+			t.Fatalf("empty container breakdown differs from serialization %s: %+v", raw, segments)
+		}
+	}
+}
+
 // Node 拼接的 Harness 工作区文件（`## Workspace <name>`）单独登记为分段；
 // 装配层跳过的文件不能凭空计量。长期记忆不在系统提示里，不再有 memory 分段。
 func TestCloudAgentHarnessSegmentsRecordOnlyAssembledFiles(t *testing.T) {
@@ -656,7 +704,7 @@ func TestCloudAgentRuntimeEmitsContextPressurePerStep(t *testing.T) {
 	first := pressures()
 	if len(first) != 1 || first[0].Payload["tokenSource"] != "estimate" ||
 		first[0].Payload["measurementSource"] != "estimate" || first[0].Payload["requestId"] != firstTask.TaskID ||
-		first[0].Payload["readingScope"] != "next_request" {
+		first[0].Payload["step"] != float64(1) || first[0].Payload["readingScope"] != "next_request" {
 		t.Fatalf("Pi first request did not persist estimated pressure: %+v", first)
 	}
 	assertMatchesTask := func(taskID string, event CloudAgentEvent) {

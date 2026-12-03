@@ -48,7 +48,7 @@ func seedPiCompactionBranch(t *testing.T, db *gorm.DB, run *model.CloudAgentExec
 	return 2, parentID
 }
 
-func TestPiContextCompactionUsesGoTaskAndCommitsPiEntryAtomically(t *testing.T) {
+func TestPiContextCompactionFallbackCommitsPiEntryAtomically(t *testing.T) {
 	s, db, run := piAgentTestLeasedFixture(t)
 	sessionRevision, activeLeafID := seedPiCompactionBranch(t, db, run)
 	request := PiContextCompactionStart{SessionRevision: sessionRevision, ActiveLeafID: activeLeafID,
@@ -56,29 +56,22 @@ func TestPiContextCompactionUsesGoTaskAndCommitsPiEntryAtomically(t *testing.T) 
 
 	operation, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, request)
 	if err != nil {
-		t.Fatalf("begin Go-backed Pi compaction: %v", err)
+		t.Fatalf("begin direct fallback compaction: %v", err)
 	}
-	if operation.OperationID == "" || operation.TaskID == "" || operation.Status != string(model.TaskStatusQueued) {
+	if operation.OperationID == "" || operation.Status != "succeeded" || !operation.Fallback || operation.Mode != "fallback" {
 		t.Fatalf("invalid initial compaction operation: %+v", operation)
 	}
-	created := operation.TaskID
 	retry, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, request)
-	if err != nil || retry.TaskID != created || retry.OperationID != operation.OperationID {
-		t.Fatalf("retry did not resume the same compaction task: retry=%+v err=%v", retry, err)
+	if err != nil || retry.OperationID != operation.OperationID || retry.Summary != operation.Summary {
+		t.Fatalf("retry did not return the same fallback checkpoint: retry=%+v err=%v", retry, err)
 	}
 	var taskCount int64
-	if err := db.Model(&model.Task{}).Where("user_id = ? AND operation = ?", run.UserID, cloudAgentContextCompactionOperation).Count(&taskCount).Error; err != nil || taskCount != 1 {
-		t.Fatalf("compaction retry created %d billed tasks, error %v", taskCount, err)
-	}
-
-	if err := db.Model(&model.Task{}).Where("id = ?", created).Updates(map[string]any{
-		"status": model.TaskStatusFailed, "result_json": `{}`,
-	}).Error; err != nil {
-		t.Fatal(err)
+	if err := db.Model(&model.Task{}).Where("user_id = ? AND operation = ?", run.UserID, cloudAgentContextCompactionOperation).Count(&taskCount).Error; err != nil || taskCount != 0 {
+		t.Fatalf("direct fallback created %d billed tasks, error %v", taskCount, err)
 	}
 	ready, err := s.PiContextCompaction("user", run.ID, run.LeaseOwner, operation.OperationID)
-	if err != nil || ready.Status != "succeeded" || !ready.Fallback || ready.Summary == "" || ready.FirstKeptEntryID != "compact-user-1" {
-		t.Fatalf("failed model task did not produce the Go fallback checkpoint: ready=%+v err=%v", ready, err)
+	if err != nil || ready.Status != "succeeded" || !ready.Fallback || ready.Summary == "" || ready.FirstKeptEntryID == "" {
+		t.Fatalf("missing Pi preparation did not produce the direct fallback checkpoint: ready=%+v err=%v", ready, err)
 	}
 	if ready.Details["sourceDigest"] != ready.SourceDigest || ready.Details["checkpointDigest"] != cloudAgentTextDigest(ready.Summary) {
 		t.Fatalf("compaction signature details are inconsistent: %+v", ready)
@@ -112,7 +105,7 @@ func TestPiContextCompactionUsesGoTaskAndCommitsPiEntryAtomically(t *testing.T) 
 	}
 	newRevision, err := s.PiCommitContextCompaction("user", run.ID, run.LeaseOwner, operation.OperationID, input)
 	if err != nil || newRevision != sessionRevision+1 {
-		t.Fatalf("commit Go checkpoint with Pi entry: revision=%d err=%v", newRevision, err)
+		t.Fatalf("commit fallback checkpoint with Pi entry: revision=%d err=%v", newRevision, err)
 	}
 	newRevision, err = s.PiCommitContextCompaction("user", run.ID, run.LeaseOwner, operation.OperationID, input)
 	if err != nil || newRevision != sessionRevision+1 {

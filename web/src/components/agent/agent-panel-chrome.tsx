@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { Button, Dropdown } from "antd";
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowLeft, Clock3, Download, Ellipsis, History, LoaderCircle, MessageSquarePlus, PanelRight, PictureInPicture2, RotateCcw, Settings2, Sparkles, Trash2, X } from "lucide-react";
+import { Activity, ArrowLeft, Clock3, Download, Ellipsis, History, LoaderCircle, MessageSquarePlus, PanelRight, PictureInPicture2, RotateCcw, Settings2, Sparkles, Trash2, X } from "lucide-react";
 import { FluidOrb } from "@/components/ui/fluid-orb";
 import { AgentAvatarVideo } from "./agent-avatar-video";
 import { Live2DAvatar } from "./agent-live2d-avatar";
@@ -101,6 +101,7 @@ export function AgentPanelHeader({
     onNew,
     onHistory,
     onSettings,
+    onTrace,
     onResetLayout,
     docked = false,
     onToggleDock,
@@ -120,6 +121,7 @@ export function AgentPanelHeader({
     onNew: () => void;
     onHistory: () => void;
     onSettings: () => void;
+    onTrace?: () => void;
     onResetLayout?: () => void;
     docked?: boolean;
     onToggleDock?: () => void;
@@ -168,6 +170,7 @@ export function AgentPanelHeader({
                 />
                 <Button type="text" shape="circle" icon={<MessageSquarePlus className="size-4" />} onClick={onNew} aria-label="新建对话" title="新建对话" />
                 <Button type="text" shape="circle" icon={<History className="size-4" />} onClick={onHistory} aria-label="历史对话" title="历史对话" />
+                {onTrace ? <Button type="text" shape="circle" icon={<Activity className="size-4" />} onClick={onTrace} aria-label="上下文轨迹" title="上下文轨迹" /> : null}
                 <Dropdown
                     trigger={["click"]}
                     menu={{

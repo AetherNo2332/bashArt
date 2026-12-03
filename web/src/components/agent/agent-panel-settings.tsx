@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Button, Checkbox, Input, Switch } from "antd";
+import { Button, Checkbox, Input } from "antd";
 import { ArrowLeft, BookMarked, Check, Cpu, Gauge, ListOrdered, LockKeyhole, ShieldCheck, Sparkles } from "lucide-react";
 import { ModelPicker } from "@/components/model-picker";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
@@ -37,7 +37,6 @@ export function AgentPanelSettings({
     onBack,
     extension,
     modelFilter,
-    storyboard,
 }: {
     theme: CanvasTheme;
     config: AiConfig;
@@ -62,7 +61,6 @@ export function AgentPanelSettings({
     onBack: () => void;
     extension?: ReactNode;
     modelFilter?: (model: string) => boolean;
-    storyboard?: { supported: boolean; disabled: boolean; onChange: (disabled: boolean) => void };
 }) {
     const thinking = (() => {
         try {
@@ -86,15 +84,6 @@ export function AgentPanelSettings({
                 </span>
             </header>
             <div className="canvas-agent-settings-scroll thin-scrollbar min-h-0 flex-1 space-y-6 overflow-y-auto p-4">
-                {storyboard?.supported ? (
-                    <section aria-label="分镜表工具">
-                        <SettingLabel label="分镜表工具" hint="按会话保存" />
-                        <div className="flex items-center justify-between gap-3 rounded-xl p-3" style={{ background: theme.node.fill }}>
-                            <span className="min-w-0 text-xs leading-5">允许 Agent 读写分镜表</span>
-                            <Switch aria-label="允许 Agent 读写分镜表" checked={!storyboard.disabled} onChange={(checked) => storyboard.onChange(!checked)} />
-                        </div>
-                    </section>
-                ) : null}
                 <section aria-label="默认发送方式">
                     <SettingLabel label="默认发送方式" hint={sendModeSaving ? "保存中…" : "账号同步"} />
                     <div className="grid grid-cols-2 gap-2">
