@@ -1,5 +1,5 @@
-import { AnimatePresence, motion, MotionConfig, useReducedMotion } from "motion/react";
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { AnimatePresence, motion, MotionConfig, useAnimationControls, useReducedMotion } from "motion/react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 
@@ -9,6 +9,7 @@ import { workspaceSidebarTransition } from "@/components/layout/workspace-sideba
 import { WorkspaceSidebarNav } from "@/components/layout/workspace-sidebar-nav";
 import { readWorkspaceSidebarCollapsed, writeWorkspaceSidebarCollapsed } from "@/components/layout/workspace-sidebar-state";
 import { WorkspaceTopBar } from "@/components/layout/workspace-top-bar";
+import { StudioNavigation } from "@/components/layout/studio-navigation";
 import { WorkspaceTopBarExtensionProvider } from "@/components/layout/workspace-top-bar-extension";
 import { WorkspaceStorageLimitNotice } from "@/components/layout/workspace-storage-limit-notice";
 import { WorkspaceWalletHost } from "@/components/layout/workspace-wallet-modal";
@@ -17,6 +18,7 @@ import { useWorkspaceDocumentTitle } from "@/hooks/use-workspace-document-title"
 import { cn } from "@/lib/utils";
 import { isSpatialWorkbenchPath } from "@/lib/workspace-routes";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
+import { useHomeLandingChromeStore } from "@/stores/use-home-landing-chrome-store";
 import "./workspace-sidebar-motion.css";
 
 const mobileQuery = "(max-width: 1023px)";
@@ -39,6 +41,13 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const mobileViewport = useSyncExternalStore(subscribeViewport, getMobileViewport, () => false);
     useWorkspaceDocumentTitle();
     const reducedMotion = useReducedMotion();
+    const pageAnimation = useAnimationControls();
+    // 仅重播内容透明度，不以路由 key 重挂页面，保留编辑器与会话的生命周期。
+    useLayoutEffect(() => {
+        pageAnimation.set({ opacity: reducedMotion ? 1 : 0 });
+        void pageAnimation.start({ opacity: 1, transition: { duration: reducedMotion ? 0 : 0.22, ease: "easeOut" } });
+        return () => pageAnimation.stop();
+    }, [pathname, reducedMotion, pageAnimation]);
     // 侧栏宽度/位移动画时长跟随当前皮肤的常规过渡；减少动态效果时直接到终态。
     const motionNormal = useAppearanceStore((state) => state.appearance.activeSkin.tokens.components.motionNormal);
     const sidebarRef = useRef<HTMLElement>(null);
@@ -62,10 +71,12 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
         return () => window.removeEventListener("keydown", handleEscape);
     }, [mobileViewport, mobileSidebarExpanded]);
 
-    const hideChrome = pathname.startsWith("/admin") || /^\/canvas\/[^/]+/.test(pathname);
+    const homeLandingActive = useHomeLandingChromeStore((state) => state.landingActive);
+    const creationWorkspace = pathname === "/" || pathname === "/create";
+    const studioWorkspace = /^\/(canvas|skills|plugins|assets|tasks|projects|shortplays)(\/|$)/.test(pathname) && !/^\/canvas\/[^/]+/.test(pathname);
+    const hideChrome = studioWorkspace || pathname.startsWith("/admin") || /^\/canvas\/[^/]+/.test(pathname) || (creationWorkspace && homeLandingActive);
     const showGlobalTopBar = !hideChrome;
     const spatialWorkbench = isSpatialWorkbenchPath(pathname);
-    const creationWorkspace = pathname === "/" || pathname === "/create";
 
     const toggleSidebar = () => {
         if (mobileViewport) {
@@ -137,6 +148,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                     </AnimatePresence>
 
                     {showGlobalTopBar ? <BannerAnnouncementsSlider /> : null}
+                    {studioWorkspace ? <StudioNavigation /> : null}
 
                     <div className="app-workspace-main-row flex min-h-0 min-w-0 flex-1 overflow-hidden">
                         {!hideChrome ? (
@@ -167,7 +179,9 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
 
                         <div className="app-workspace-stage relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                             {showGlobalTopBar ? <WorkspaceTopBar sidebarOpen={mobileViewport ? mobileSidebarExpanded : !desktopSidebarCollapsed} onToggleSidebar={toggleSidebar} /> : null}
-                            <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
+                            <motion.div data-workspace-page-transition className="relative min-h-0 min-w-0 flex-1 overflow-hidden" initial={false} animate={pageAnimation}>
+                                {children}
+                            </motion.div>
                         </div>
                     </div>
 

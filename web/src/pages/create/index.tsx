@@ -1,8 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Spin } from "antd";
-import { Tooltip } from "@/components/ui/base/tooltip";
-import { History, Maximize2, PenLine } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 
@@ -30,7 +27,6 @@ import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-s
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
 import { loadAssetsForUse, saveRemoteUserDataNow } from "@/services/user-data-sync";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
-import { cn } from "@/lib/utils";
 import { useUserStore } from "@/stores/use-user-store";
 import type { PromptOptimizerProvider } from "@/lib/plugins/plugin-types";
 import { promptOptimizerPlugin, PROMPT_OPTIMIZER_PLUGIN_ID } from "@/lib/plugins/builtin/prompt-optimizer";
@@ -79,18 +75,15 @@ import {
     reconcileCreationTaskMessages,
     type PersistedCreationTask,
 } from "./creation-conversations";
-import { CreationComposer, CreationEmptySuggest, CreationHistoryDrawer, CreationMessageView, CreationModeCard, CreationWorkspaceToolbar, creationAssetCategoryLabels } from "./creation-workspace";
-import { declaredInspirationSources } from "@/lib/inspirations/catalog";
-import { fillablePrompt } from "@/lib/inspirations/resolve";
-import { CreationRecentCanvases } from "./creation-recent-canvases";
-import { CreationAgentEntry } from "./creation-agent-entry";
+import { CreationComposer, CreationHistoryDrawer, CreationMessageView, CreationWorkspaceToolbar, creationAssetCategoryLabels } from "./creation-workspace";
 import { createCreationSubmitGate } from "./creation-submit-gate";
 import { creationVideoConfig } from "./creation-generation-config";
+import { V0HomeLaunchpad } from "./v0-home-launchpad";
+import { useHomeLandingChromeStore } from "@/stores/use-home-landing-chrome-store";
 import { useAgentPageDeclaration } from "@/services/agent/business-context";
 import { platformAgentPageContext } from "@/services/agent/platform-context";
 
 const AssetLibraryPickerModal = lazy(() => import("@/components/assets/asset-library-picker-modal").then((module) => ({ default: module.AssetLibraryPickerModal })));
-const InspirationHall = lazy(() => import("@/pages/inspirations"));
 const loadCreationRuntime = () => import("./creation-runtime");
 type CreationRuntime = Awaited<ReturnType<typeof loadCreationRuntime>>;
 
@@ -169,7 +162,6 @@ export default function CreatePage() {
     const [conversationStorageReady, setConversationStorageReady] = useState(false);
     const [conversationStorageError, setConversationStorageError] = useState("");
     const [conversationLoadAttempt, setConversationLoadAttempt] = useState(0);
-    const inspirationSourcesVisible = useUserStore((state) => state.features.inspirationSourcesVisible);
     const [conversationScope, setConversationScope] = useState<string | null>(() => (initialConversationSnapshot ? activeConversationScope : null));
     const [mode, setMode] = useState<CreationMode>(() => initialComposerPreferences.mode || defaultCreationMode);
     const [prompt, setPrompt] = useState("");
@@ -197,9 +189,6 @@ export default function CreatePage() {
     const abortRef = useRef<AbortController | null>(null);
     const composerFocusRef = useRef<HTMLTextAreaElement>(null);
     const threadScrollRef = useRef<HTMLElement>(null);
-    const launchpadRef = useRef<HTMLElement>(null);
-    const reducedMotion = useReducedMotion();
-    const [launchpadCondensed, setLaunchpadCondensed] = useState(false);
     const followLatestMessageRef = useRef(true);
     const taskSyncWarningRef = useRef(false);
     const activeGenerationTaskIdsRef = useRef(new Set<string>());
@@ -281,6 +270,11 @@ export default function CreatePage() {
     }, [attachments]);
     const mentionReferences = useMemo(() => buildCreationMentionReferences(addedSkills, attachments, draftReferences), [addedSkills, attachments, draftReferences]);
     const isEmpty = !activeConversation?.messages.length;
+
+    useLayoutEffect(() => {
+        useHomeLandingChromeStore.getState().setLandingActive(isEmpty);
+        return () => useHomeLandingChromeStore.getState().setLandingActive(false);
+    }, [isEmpty]);
 
     // 空首页从顶部开始；有消息的对话由跟随消息逻辑管理滚动。
     useLayoutEffect(() => {
@@ -1373,15 +1367,6 @@ export default function CreatePage() {
         const container = threadScrollRef.current;
         if (!container) return;
         followLatestMessageRef.current = container.scrollHeight - container.scrollTop - container.clientHeight <= 160;
-        if (isEmpty) {
-            // Keep the original editor in flow: changing its height here feeds
-            // scroll anchoring back into this handler and causes flicker.
-            const bottom = launchpadRef.current?.getBoundingClientRect().bottom;
-            if (bottom === undefined) return;
-            const remaining = bottom - container.getBoundingClientRect().top;
-            if (remaining < -16) setLaunchpadCondensed(true);
-            else if (remaining > 24 || container.scrollTop <= 24) setLaunchpadCondensed(false);
-        }
     };
 
     const generationActive = activeConversation.messages.some((message) => message.role === "assistant" && message.status === "pending");
@@ -1389,8 +1374,6 @@ export default function CreatePage() {
         setAgentMode(false);
         selectMode(nextMode);
         setPrompt(nextPrompt);
-        threadScrollRef.current?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
-        window.requestAnimationFrame(() => composerFocusRef.current?.focus({ preventScroll: true }));
     };
 
     const composerProps = {
@@ -1467,107 +1450,30 @@ export default function CreatePage() {
                     </p>
                 ) : null}
                 {isEmpty ? (
-                    <>
-                        <AnimatePresence>
-                            {launchpadCondensed && !agentMode ? (
-                                <motion.div
-                                    className="creation-floating-prompt"
-                                    key="floating-prompt"
-                                    style={{ x: "-50%" }}
-                                    initial={{ opacity: 0, y: -12, scale: 0.97 }}
-                                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                                    exit={{ opacity: 0, y: -8, scale: 0.98 }}
-                                    transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 360, damping: 32, mass: 0.8 }}
-                                >
-                                    <PenLine aria-hidden="true" />
-                                    <input aria-label={t("create.page.quickEditLabel")} placeholder={t("create.page.quickEditPlaceholder")} value={prompt} disabled={busy || referenceReplacementBusy} onChange={(event) => setPrompt(event.target.value)} />
-                                    <Tooltip title={t("create.page.expandComposer")}>
-                                        <button
-                                            type="button"
-                                            aria-label={t("create.page.expandComposer")}
-                                            onClick={() => {
-                                                threadScrollRef.current?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
-                                                composerFocusRef.current?.focus({ preventScroll: true });
-                                            }}
-                                        >
-                                            <Maximize2 />
-                                        </button>
-                                    </Tooltip>
-                                </motion.div>
-                            ) : null}
-                        </AnimatePresence>
-                        <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-home-scroll creation-scrollbar">
-                            <section ref={launchpadRef} className="creation-launchpad" aria-label={t("create.page.launchpadLabel")}>
-                                <header className="creation-start-heading">
-                                    <div>
-                                        <h1>{t("create.page.heading", { brand: brandName })}</h1>
-                                        <p>{t("create.page.subheading")}</p>
-                                    </div>
-                                    <button type="button" className="creation-history-entry" aria-label={t("create.page.viewHistory")} aria-expanded={historyOpen} onClick={() => setHistoryOpen(true)}>
-                                        <History aria-hidden="true" />
-                                        <span>{t("create.history.title")}</span>
-                                    </button>
-                                </header>
-                                <div className={cn("creation-composer-stage is-home-mode", agentMode && "is-agent-mode")}>
-                                    <CreationModeCard
-                                        mode={mode}
-                                        agentActive={agentMode}
-                                        onAgentSelect={() => setAgentMode(true)}
-                                        onModeChange={(next) => {
-                                            setAgentMode(false);
-                                            selectMode(next);
-                                        }}
-                                    >
-                                        {agentMode ? (
-                                            <CreationAgentEntry />
-                                        ) : (
-                                            <div className="creation-empty-composer">
-                                                <CreationComposer {...composerProps} variant="empty" />
-                                            </div>
-                                        )}
-                                    </CreationModeCard>
-                                </div>
-                                <CreationEmptySuggest
-                                    onStartPrompt={startPrompt}
-                                    onOpenLibrary={() => {
-                                        setAgentMode(false);
-                                        selectMode("image");
-                                        setLibraryOpen(true);
-                                    }}
-                                />
-                            </section>
-                            <CreationRecentCanvases onRequireLogin={() => openAuth()} />
-                            <Suspense
-                                fallback={
-                                    <div className="creation-hall-loading" role="status">
-                                        {t("create.page.hallLoading")}
-                                    </div>
-                                }
-                            >
-                                <InspirationHall onUse={(item) => startPrompt(item.mode, fillablePrompt(item))} />
-                            </Suspense>
-                            {inspirationSourcesVisible ? (
-                                <div className="creation-source-notice">
-                                    <details>
-                                        <summary>{t("create.page.sourcesSummary")}</summary>
-                                        {declaredInspirationSources().map((source) => (
-                                            <p key={source.name ?? source.label}>
-                                                {source.notice}
-                                                {source.repository ? (
-                                                    <>
-                                                        {" "}
-                                                        <a href={source.repository} target="_blank" rel="noreferrer">
-                                                            {source.name} · {source.license}
-                                                        </a>
-                                                    </>
-                                                ) : null}
-                                            </p>
-                                        ))}
-                                    </details>
-                                </div>
-                            ) : null}
-                        </main>
-                    </>
+                    <V0HomeLaunchpad
+                        brandName={brandName}
+                        mode={mode}
+                        agentMode={agentMode}
+                        onSelectMode={(next) => {
+                            setAgentMode(false);
+                            selectMode(next);
+                        }}
+                        onToggleAgentMode={setAgentMode}
+                        prompt={prompt}
+                        onPromptChange={setPrompt}
+                        busy={busy || referenceReplacementBusy}
+                        attachments={attachments}
+                        onRemoveAttachment={removeAttachment}
+                        onOpenLibrary={() => setLibraryOpen(true)}
+                        config={generationConfig}
+                        model={selectedModel}
+                        modelRequirements={modelRequirements}
+                        onModelChange={(value) => updateConfig(mode === "text" ? "textModel" : mode === "image" ? "imageModel" : "videoModel", value)}
+                        historyCount={historyConversations.length}
+                        onOpenHistory={() => setHistoryOpen(true)}
+                        onStartPrompt={startPrompt}
+                        onSubmit={() => void submit()}
+                    />
                 ) : (
                     <div className="creation-thread-workbench">
                         <CreationWorkspaceToolbar

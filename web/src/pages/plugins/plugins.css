@@ -25,7 +25,7 @@
 .plugins-page-layout {
     display: grid;
     width: min(var(--product-content-max), calc(100% - 64px));
-    margin: 24px auto 0;
+    margin: 48px auto 0;
     grid-template-columns: minmax(0, 1fr);
     align-items: start;
 }
@@ -68,7 +68,12 @@
 .plugins-sidebar-nav {
     display: flex;
     overflow-x: auto;
+    scrollbar-width: none;
     gap: var(--space-1);
+}
+
+.plugins-sidebar-nav::-webkit-scrollbar {
+    display: none;
 }
 
 .plugins-sidebar-item {
@@ -80,8 +85,8 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
-    border: 1px solid transparent;
-    border-radius: var(--r-sm);
+    border: 1px solid var(--user-border);
+    border-radius: 999px;
     background: transparent;
     padding: 0 var(--space-2);
     color: color-mix(in srgb, var(--foreground) 53%, transparent);
@@ -106,8 +111,8 @@
 }
 
 .plugins-sidebar-item.is-active {
-    border-color: transparent;
-    border-radius: var(--user-radius-control);
+    border-color: var(--user-border-strong);
+    border-radius: 999px;
     background: var(--user-surface-muted);
     color: var(--user-ink);
     box-shadow: none;
@@ -523,7 +528,10 @@
     font-size: var(--fs-label);
     font-weight: 500;
     cursor: pointer;
-    transition: color 180ms var(--motion-ease-out), background-color 180ms var(--motion-ease-out), box-shadow 180ms var(--motion-ease-out);
+    transition:
+        color 180ms var(--motion-ease-out),
+        background-color 180ms var(--motion-ease-out),
+        box-shadow 180ms var(--motion-ease-out);
 }
 
 .plugin-upload-tab-btn:hover {
@@ -555,7 +563,9 @@
     color: color-mix(in srgb, var(--foreground) 75%, transparent);
     font-size: var(--fs-caption);
     cursor: pointer;
-    transition: color 150ms var(--motion-ease-out), border-color 150ms var(--motion-ease-out);
+    transition:
+        color 150ms var(--motion-ease-out),
+        border-color 150ms var(--motion-ease-out);
 }
 
 .plugin-upload-copy-btn:hover {
@@ -1045,7 +1055,10 @@
 }
 
 @media (max-width: 640px) {
-    .plugins-page-layout { width: calc(100% - 24px); }
+    .plugins-page-layout {
+        width: calc(100% - 24px);
+        margin-top: 16px;
+    }
     .plugins-page-content {
         padding-inline: 0;
     }

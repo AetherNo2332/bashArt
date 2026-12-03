@@ -26287,7 +26287,9 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 
 .app-user-workspace .assets-library-page .assets-filter-item {
     color: var(--user-ink-muted);
-    border-radius: 8px;
+    border: 1px solid var(--user-border);
+    border-radius: 999px;
+    padding-inline: 12px;
 }
 
 .app-user-workspace .assets-library-page .assets-filter-item.is-active {
@@ -26440,15 +26442,15 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 
 .dark .app-user-workspace,
 .dark .app-user-overlays {
-    --user-page-bg: #151517;
-    --user-surface: #1c1c1f;
-    --user-surface-raised: #222226;
-    --user-surface-muted: #26262a;
-    --user-surface-hover: #303036;
-    --user-control-pressed: #3a3a40;
+    --user-page-bg: #000000;
+    --user-surface: #0a0a0a;
+    --user-surface-raised: #111111;
+    --user-surface-muted: #18181b;
+    --user-surface-hover: #202023;
+    --user-control-pressed: #27272a;
     --user-border: rgba(255, 255, 255, 0.09);
     --user-border-strong: rgba(255, 255, 255, 0.16);
-    --user-ink: #f3f3f5;
+    --user-ink: #fafafa;
     --user-ink-muted: color-mix(in srgb, var(--user-ink) 72%, transparent);
     --user-ink-soft: color-mix(in srgb, var(--user-ink) 56%, transparent);
     --user-shadow-card: none;

@@ -23,7 +23,16 @@ import { imageMetadata } from "@/lib/canvas/canvas-generation-task-sync";
 import { isCanvasImageSourceNode } from "@/lib/canvas/canvas-image-source";
 import copyToClipboard from "copy-to-clipboard";
 import { nanoid } from "nanoid";
-import { canvasAppearanceBaseTheme, canvasAppearanceForTheme, DEFAULT_CANVAS_BACKGROUND_MODE, normalizeCanvasAppearance, resolveCanvasAppearance, writeCanvasAppearanceDefault, type CanvasAppearance } from "@/lib/canvas/canvas-appearance";
+import {
+    canvasAppearanceBaseTheme,
+    canvasAppearanceForTheme,
+    darkCanvasAppearance,
+    DEFAULT_CANVAS_BACKGROUND_MODE,
+    normalizeCanvasAppearance,
+    resolveCanvasAppearance,
+    writeCanvasAppearanceDefault,
+    type CanvasAppearance,
+} from "@/lib/canvas/canvas-appearance";
 import { canvasThemes, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import { filterCanvasDisplayConnections, persistCanvasHideNodeConnections, readCanvasHideNodeConnections } from "@/lib/canvas/canvas-connection-visibility";
 import { summarizeCanvasContext } from "@/lib/canvas/canvas-context-summary";
@@ -401,11 +410,11 @@ function CanvasViewportPage() {
         });
     }, [canvasStorageScope, projectId]);
 
-    const resolvedCanvasAppearance = useMemo(() => resolveCanvasAppearance(canvasAppearance, colorTheme), [canvasAppearance, colorTheme]);
+    const resolvedCanvasAppearance = useMemo(() => resolveCanvasAppearance(darkCanvasAppearance(canvasAppearance), colorTheme), [canvasAppearance, colorTheme]);
     const applyCanvasAppearance = useCallback(
         (next: CanvasAppearance) => {
             const fallback = canvasAppearanceBaseTheme(next, colorTheme);
-            const normalized = normalizeCanvasAppearance(next, fallback);
+            const normalized = darkCanvasAppearance(normalizeCanvasAppearance(next, fallback));
             setCanvasAppearance(normalized);
             setTheme(canvasAppearanceBaseTheme(normalized, fallback));
         },
