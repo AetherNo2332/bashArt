@@ -12,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// 分镜表工具关闭时的 Markdown 分镜技能：随内置技能目录自动发现并可冻结读取。
+// 用户明确要求的 Markdown 分镜技能随内置技能目录发现并可冻结读取。
 func TestStoryboardMdFrozenPackageReads(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "sb-md.db")), &gorm.Config{})
 	if err != nil {
@@ -61,8 +61,7 @@ func TestStoryboardMdFrozenPackageReads(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// 技能定位声明：触发词覆盖"分镜表关闭不能建分镜节点"、文本/Markdown 承载、不伪装结构化分镜。
-		for _, keyword := range []string{"分镜表工具", "不能创建分镜（脚本）节点", "文本节点或 Markdown 节点", "不能创建或复制分镜（脚本）节点", "continuityOut"} {
+		for _, keyword := range []string{"仅在用户明确要求", "Markdown 分镜文档", "不编造 rowId", "storyboard 工具", "continuityOut"} {
 			if !strings.Contains(string(raw), keyword) {
 				t.Fatalf("skill body missing keyword %s", keyword)
 			}

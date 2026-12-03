@@ -211,7 +211,6 @@ type LegacyConversation = {
     contextUsage?: AgentContextUsage;
     reasoningMode?: AgentConversationRecord["reasoningMode"];
     sendMode?: AgentConversationRecord["sendMode"];
-    storyboardDisabled?: boolean;
     title: string;
     messages: AgentConversationMessage[];
     run: unknown;
@@ -268,7 +267,6 @@ function legacyConversation(value: LegacyConversation): AgentConversationRecord 
         permissionMode: value.permissionMode,
         model: value.model,
         skillIds: value.skillIds,
-        adapterData: value.storyboardDisabled === true ? { storyboardDisabled: true } : undefined,
         archived: value.archived,
         createdAt: value.createdAt,
         updatedAt: value.updatedAt,

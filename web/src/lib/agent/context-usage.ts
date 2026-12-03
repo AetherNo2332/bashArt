@@ -5,6 +5,35 @@ export type AgentContextUsage = {
     readingStale: boolean;
     compactionPending: Record<string, unknown> | null;
     lastCompaction: Record<string, unknown> | null;
+    trajectory: AgentContextTrajectoryPoint[];
+};
+
+export type AgentContextUsageSegment = {
+    key: string;
+    label: string;
+    tokens?: number;
+    scaledTokens?: number;
+    bytes?: number;
+};
+
+export type AgentContextUsageBreakdown = Record<string, unknown> & {
+    buckets: Array<{ key: string; tokens?: number; scaledTokens?: number }>;
+    systemSegments: AgentContextUsageSegment[];
+    messageSegments: AgentContextUsageSegment[];
+};
+
+export type AgentContextTrajectoryPoint = {
+    runId: string;
+    requestId: string;
+    step: number;
+    phase: "before_request" | "after_request";
+    anchorDeltaTokens?: number;
+    inputTokens?: number;
+    cacheHitRate?: number;
+    systemTokens: number;
+    toolsTokens: number;
+    messagesTokens: number;
+    breakdown: AgentContextUsageBreakdown | null;
 };
 
 export type AgentContextUsageEvent = {
@@ -44,12 +73,78 @@ export type AgentContextUsageView = {
     lastCompaction: Record<string, unknown> | null;
 };
 
+const MAX_CONTEXT_TRAJECTORY_POINTS = 120;
+
 export function emptyAgentContextUsage(runId: string): AgentContextUsage {
-    return { runId, reading: null, readingSeq: 0, readingStale: false, compactionPending: null, lastCompaction: null };
+    return { runId, reading: null, readingSeq: 0, readingStale: false, compactionPending: null, lastCompaction: null, trajectory: [] };
 }
 
 export function continueAgentContextUsage(current: AgentContextUsage, runId: string): AgentContextUsage {
-    return { ...current, runId, readingSeq: 0, compactionPending: null };
+    return { ...current, runId, readingSeq: 0, compactionPending: null, trajectory: current.trajectory || [] };
+}
+
+function contextTrajectorySegments(value: unknown): AgentContextUsageSegment[] {
+    if (!Array.isArray(value)) return [];
+    return value.flatMap((segment) => {
+        if (!segment || typeof segment !== "object") return [];
+        const item = segment as Record<string, unknown>;
+        if (typeof item.key !== "string" || typeof item.label !== "string") return [];
+        return [
+            {
+                key: item.key,
+                label: item.label,
+                tokens: finiteContextNumber(item.tokens),
+                scaledTokens: finiteContextNumber(item.scaledTokens),
+                bytes: finiteContextNumber(item.bytes),
+            },
+        ];
+    });
+}
+
+function contextTrajectoryBreakdown(reading: Record<string, unknown> | null): AgentContextUsageBreakdown | null {
+    const value = reading?.breakdown;
+    if (!value || typeof value !== "object") return null;
+    const breakdown = value as Record<string, unknown>;
+    const buckets = Array.isArray(breakdown.buckets)
+        ? breakdown.buckets.flatMap((bucket) => {
+              if (!bucket || typeof bucket !== "object") return [];
+              const item = bucket as Record<string, unknown>;
+              if (typeof item.key !== "string") return [];
+              return [{ key: item.key, tokens: finiteContextNumber(item.tokens), scaledTokens: finiteContextNumber(item.scaledTokens) }];
+          })
+        : [];
+    return {
+        ...breakdown,
+        buckets,
+        systemSegments: contextTrajectorySegments(breakdown.systemSegments),
+        messageSegments: contextTrajectorySegments(breakdown.messageSegments),
+    };
+}
+
+function contextTrajectoryBucketTokens(breakdown: AgentContextUsageBreakdown | null, key: string): number {
+    const bucket = breakdown?.buckets.find((item) => item.key === key);
+    return finiteContextNumber(bucket?.scaledTokens) ?? finiteContextNumber(bucket?.tokens) ?? 0;
+}
+
+function contextTrajectoryPoint(runId: string, seq: number, reading: Record<string, unknown> | null): AgentContextTrajectoryPoint {
+    const phase = reading?.phase === "after_request" ? "after_request" : "before_request";
+    const step = finiteContextNumber(reading?.step) ?? finiteContextNumber(reading?.anchorStep) ?? seq;
+    const requestId = typeof reading?.requestId === "string" && reading.requestId ? reading.requestId : `${runId}:${seq}`;
+    const delta = reading?.anchorDeltaTokens;
+    const breakdown = contextTrajectoryBreakdown(reading);
+    return {
+        runId,
+        requestId,
+        step,
+        phase,
+        anchorDeltaTokens: typeof delta === "number" && Number.isFinite(delta) ? delta : undefined,
+        inputTokens: phase === "after_request" ? contextInputTokens(reading) : finiteContextNumber(reading?.estimatedInputTokens),
+        cacheHitRate: phase === "after_request" ? contextCacheHitRate(reading) : undefined,
+        systemTokens: contextTrajectoryBucketTokens(breakdown, "system"),
+        toolsTokens: contextTrajectoryBucketTokens(breakdown, "tools"),
+        messagesTokens: contextTrajectoryBucketTokens(breakdown, "messages"),
+        breakdown,
+    };
 }
 
 type AgentContextSelection = { model?: string; channelId?: string; channelModelKey?: string; logicalModelId?: string };
@@ -66,7 +161,23 @@ export function reduceAgentContextUsage(current: AgentContextUsage, event: Agent
         return emptyAgentContextUsage(event.runId);
     }
     if (event.type === "context_pressure") {
-        return { ...scoped, reading: payload, readingSeq: event.seq || 0, readingStale: false, compactionPending: null };
+        const seq = event.seq || 0;
+        const point = contextTrajectoryPoint(event.runId, seq, payload);
+        const trajectory = [...(scoped.trajectory || [])];
+        const existingIndex = trajectory.findIndex((item) => item.runId === point.runId && item.requestId === point.requestId);
+        if (existingIndex < 0) {
+            trajectory.push(point);
+        } else if (trajectory[existingIndex]?.phase !== "after_request" || point.phase === "after_request") {
+            trajectory[existingIndex] = point;
+        }
+        return {
+            ...scoped,
+            reading: seq >= scoped.readingSeq ? payload : scoped.reading,
+            readingSeq: Math.max(seq, scoped.readingSeq),
+            readingStale: false,
+            compactionPending: null,
+            trajectory: trajectory.slice(-MAX_CONTEXT_TRAJECTORY_POINTS),
+        };
     }
     if (event.type === "context_compaction_requested") {
         return { ...scoped, compactionPending: payload };

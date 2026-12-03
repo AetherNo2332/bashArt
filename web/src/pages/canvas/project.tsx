@@ -2913,18 +2913,6 @@ function CanvasViewportPage() {
                   },
               ]
             : []),
-        ...(shotMigration.required && shotMigration.preview
-            ? [
-                  {
-                      key: "shot",
-                      title: "旧分镜可升级为镜头子画布",
-                      description: referenceMigration.required ? `检测到 ${shotMigration.preview.rows} 条旧分镜行；建议先完成素材引用迁移，存在冲突时会阻止升级。` : `检测到 ${shotMigration.preview.rows} 条旧分镜行；已出图、素材和任务绑定会保留。`,
-                      action: "升级分镜",
-                      onAction: () => shotMigration.setOpen(true),
-                      icon: <Clapperboard className="size-4" />,
-                  },
-              ]
-            : []),
     ];
     const locateAssetNode = useCallback(
         (nodeId: string) => {

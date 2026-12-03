@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -79,11 +78,18 @@ func TestPiPreflightRejectsSchemaWithoutUsingProviderReadingToTriggerCompaction(
 	}
 }
 
-func TestPiNativePreparationRejectsInventedMaterials(t *testing.T) {
+func TestPiNativePreparationRejectsUploadedMessageBodiesAndCutsDirectly(t *testing.T) {
 	s, db, run := piAgentTestLeasedFixture(t)
 	revision, leaf := seedPiCompactionBranch(t, db, run)
-	raw := json.RawMessage(`{"firstKeptEntryId":"compact-assistant-1","tokensBefore":24000,"isSplitTurn":false,"messagesToSummarize":[{"role":"user","content":"invented"}],"turnPrefixMessages":[],"fileOps":{"read":[],"written":[],"edited":[]}}`)
-	if _, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{SessionRevision: revision, ActiveLeafID: leaf, Reason: "manual", TokensBefore: 24000, Preparation: raw}); err == nil || !strings.Contains(err.Error(), "持久会话") {
-		t.Fatalf("invalid materials accepted: %v", err)
+	raw := json.RawMessage(`{"protocolVersion":"canvas-pi-preparation/v1","firstKeptEntryId":"compact-assistant-1","tokensBefore":24000,"isSplitTurn":false,"messagesToSummarizeCount":1,"turnPrefixMessagesCount":0,"previousSummary":"","fileOps":{"read":[],"written":[],"edited":[]},"messagesToSummarize":[{"role":"user","content":"invented"}]}`)
+	operation, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{
+		SessionRevision: revision, ActiveLeafID: leaf, Reason: "manual", TokensBefore: 24000, Preparation: raw,
+	})
+	if err != nil || operation.NativePreparation != nil || operation.Status != "succeeded" || operation.Mode != "fallback" {
+		t.Fatalf("uploaded message bodies must be rejected in favor of direct cutting: operation=%+v err=%v", operation, err)
+	}
+	var count int64
+	if err := db.Model(&model.Task{}).Where("operation = ?", cloudAgentContextCompactionOperation).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("rejected message bodies created %d summary tasks, error %v", count, err)
 	}
 }

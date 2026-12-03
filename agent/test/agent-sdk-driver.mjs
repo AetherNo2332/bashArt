@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CanvasBridge } from "../dist/src/bridge.js";
 import { runCanvasAgent } from "../dist/src/runner.js";
 import { runLeasedPiSession } from "../dist/src/worker-runtime.js";
+import { claimWithRetry as claimRunWithRetry } from "../dist/test/sdk-claim-retry.js";
 
 const bridge = new CanvasBridge(process.env.AGENT_SDK_INTERNAL_URL, process.env.AGENT_SDK_WORKER_TOKEN,
   process.env.AGENT_SDK_SLOT, undefined, undefined, undefined, "sdk-worker");
@@ -25,13 +26,23 @@ bridge.executeTool = async (...args) => {
   }
   return receipt;
 };
+const claimWithRetry = (signal) => claimRunWithRetry(bridge, signal, {
+  onError: (message) => console.error(message),
+  onRetry: (error) => console.error("claim retry:", error.operation, error.httpStatus ?? ""),
+});
+
 while (!signal.aborted) {
-  const run = await bridge.claim(signal);
-  if (!run) { await delay(100, undefined, { signal }); continue; }
+  const run = await claimWithRetry(signal);
+  if (!run) { await delay(100, undefined, { signal }).catch(() => {}); continue; }
   console.log("CLAIMED " + run.runId);
   active = 1;
-  await runLeasedPiSession(bridge, run, signal, (client, snapshot, shutdown) =>
-    runCanvasAgent(client, snapshot, shutdown, { system: "SDK integration worker", context: [] }));
-  active = 0;
-  console.log("FINISHED " + run.runId);
+  try {
+    await runLeasedPiSession(bridge, run, signal, (client, snapshot, shutdown) =>
+      runCanvasAgent(client, snapshot, shutdown, { system: "SDK integration worker", context: [] }));
+    console.log("FINISHED " + run.runId);
+  } catch (error) {
+    if (!signal.aborted) console.error("run failed:", error?.message ?? String(error));
+  } finally {
+    active = 0;
+  }
 }

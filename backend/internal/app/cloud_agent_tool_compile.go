@@ -51,13 +51,7 @@ func compileCloudAgentTools(req CloudAgentRequest) []map[string]any {
 		c.addMemoryTool()
 	}
 	if len(req.ContextScope) > 0 {
-		if req.StoryboardDisabled {
-			// 分镜表开关关闭：只剔除 storyboard 本体；撤销/绑定/模型目录等
-			// 通用工具照常提供（它们随 addStoryboardTools 注册但与分镜无关）。
-			c.addStoryboardIndependentTools(req)
-		} else {
-			c.addStoryboardTools(req)
-		}
+		c.addStoryboardTools(req)
 	}
 	if req.PermissionMode != "read_only" && len(req.ContextScope) > 0 {
 		c.addCanvasWriteTools(req)
@@ -229,7 +223,7 @@ func (c *cloudAgentToolCompiler) addCanvasWriteTools(req CloudAgentRequest) {
 		"versionId":    str("media_versions 返回的版本 id"),
 		"nodeId":       str("extract_media_version 新节点 ID"),
 		"id":           str(cloudAgentToolText("parameter_057")),
-		"nodeType":     map[string]any{"type": "string", "enum": cloudAgentAddNodeTypeNames(req.StoryboardDisabled)},
+		"nodeType":     map[string]any{"type": "string", "enum": cloudAgentNodeTypeNames()},
 		"title":        str(cloudAgentToolText("parameter_058")),
 		"content":      str(cloudAgentToolText("parameter_059")),
 		"patch":        cloudAgentPatchSchema(),

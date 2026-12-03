@@ -58,7 +58,6 @@ export function useAgentConversation(options: {
             contextUsage: emptyAgentContextUsage(""),
             model: "",
             reasoningMode: "off" as const,
-            storyboardDisabled: false,
             skillIds: [],
             sendMode: "queue" as const,
         }),

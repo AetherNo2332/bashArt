@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 
@@ -240,38 +239,46 @@ func TestCloudAgentStepTimeoutTerminatesRunWithoutRetry(t *testing.T) {
 	}
 }
 
-func TestPiCompactionTimeoutTerminatesRun(t *testing.T) {
+func TestPiCompactionTimeoutFallsBackAndReplaysCheckpoint(t *testing.T) {
 	s, db, run := piAgentTestLeasedFixture(t)
 	revision, leaf := seedPiCompactionBranch(t, db, run)
 	operation, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{
 		SessionRevision: revision, ActiveLeafID: leaf, Reason: "threshold", TokensBefore: 24000,
+		Preparation: piNativePreparationMetadataJSON(t, "compact-assistant-1", 24000, false, 1, 0, ""),
 	})
+	if err != nil || operation.Status != "prepared" {
+		t.Fatalf("native compaction preparation failed: operation=%+v err=%v", operation, err)
+	}
+	input := PiNativeCompactionModelRequest{CallID: "history", SystemPrompt: "summary", Prompt: "summarize history", MaxTokens: min(256, operation.SummaryMaxTokens)}
+	call, err := s.PiNativeContextCompactionModel("user", run.ID, run.LeaseOwner, operation.OperationID, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&model.Task{}).Where("id = ?", operation.TaskID).Updates(map[string]any{
+	if err := db.Model(&model.Task{}).Where("id = ?", call.TaskID).Updates(map[string]any{
 		"status": model.TaskStatusFailed, "error": cloudAgentStepTimeoutError,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	nativeView, err := s.PiNativeContextCompactionModel("user", run.ID, run.LeaseOwner, operation.OperationID, input)
+	if err != nil || nativeView.Status != "failed" {
+		t.Fatalf("压缩子调用应返回失败: view=%+v err=%v", nativeView, err)
+	}
+	ready, err := s.PiFinishNativeContextCompaction("user", run.ID, run.LeaseOwner, operation.OperationID, PiNativeCompactionComplete{Fallback: true})
+	if err != nil || !ready.Fallback {
+		t.Fatalf("压缩超时应直接裁切: view=%+v err=%v", ready, err)
+	}
+	current, state := agentInterjectionState(t, s, run.ID)
+	if current.Status == "failed" || agentHasEventWithReason(state, "run_failed", "model_step_timeout") {
+		t.Fatal("压缩子调用超时不应终止父运行")
+	}
+	eventCount := current.EventCount
 	view, err := s.PiContextCompaction("user", run.ID, run.LeaseOwner, operation.OperationID)
-	if err != nil || view.Status != "failed" || view.Fallback {
-		t.Fatalf("压缩超时不得降级后继续运行: view=%+v err=%v", view, err)
-	}
-	failed, state := agentInterjectionState(t, s, run.ID)
-	if failed.Status != "failed" || !failed.CleanupPending || !agentHasEventWithReason(state, "run_failed", "model_step_timeout") {
-		t.Fatalf("压缩超时没有结束 Agent: status=%s", failed.Status)
-	}
-	eventCount := failed.EventCount
-	view, err = s.PiContextCompaction("user", run.ID, run.LeaseOwner, operation.OperationID)
-	// 终态落库会释放会话租约，原 Worker 的重投必须被拒绝。
-	var leaseErr *kernel.AppError
-	if view != nil || !errors.As(err, &leaseErr) || leaseErr.Reason != kernel.ReasonAgentLeaseLost {
-		t.Fatalf("压缩超时后不得接受已失效 Worker 的查询: view=%+v err=%v", view, err)
+	if err != nil || view.Summary != ready.Summary || !view.Fallback {
+		t.Fatalf("降级检查点查询应幂等: view=%+v err=%v", view, err)
 	}
 	replayed, _ := agentInterjectionState(t, s, run.ID)
-	if replayed.Status != "failed" || replayed.EventCount != eventCount {
-		t.Fatal("压缩查询重投重复记录失败事件")
+	if replayed.EventCount != eventCount {
+		t.Fatal("压缩查询重投重复记录事件")
 	}
 }
 

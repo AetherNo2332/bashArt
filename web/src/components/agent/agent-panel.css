@@ -445,6 +445,22 @@
     font-size: 10px;
 }
 
+.agent-context-trace-link {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--agent-ink) 9%, transparent);
+}
+
+.agent-context-trace-link .ant-btn {
+    color: var(--agent-caption);
+}
+
+.agent-context-trace-link .ant-btn:hover {
+    color: var(--agent-ink);
+}
+
 @media (prefers-reduced-motion: reduce) {
     .agent-context-ring.is-compacting .agent-context-ring-visual {
         animation: none;
@@ -3437,4 +3453,16 @@
     .agent-panel-status-dot[data-live] {
         animation: none;
     }
+}
+
+.agent-trace-segments {
+    border: 1px solid color-mix(in srgb, var(--agent-ink) 12%, transparent);
+}
+
+.agent-trace-segment-row {
+    border-bottom: 1px solid color-mix(in srgb, var(--agent-ink) 8%, transparent);
+}
+
+.agent-trace-segment-row:last-child {
+    border-bottom: 0;
 }

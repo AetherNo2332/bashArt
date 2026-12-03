@@ -456,19 +456,28 @@ func TestCloudAgentHarnessBodyDigestMatchesNodeVector(t *testing.T) {
 	}
 }
 
-// 压缩摘要任务不是"首个模型步"：它不能消耗占位预留，也不能把运行从 awaiting_first_step 推走。
-// 否则压缩后的续跑会走"已冻结合同"分支，而合同从未冻结（AssembledPromptHash 为空），
-// 服务端以 403 "Agent runtime first-step contract snapshot is missing" 拒绝（真实 3000 部署复现）。
-func TestContextCompactionTaskKeepsFirstStepReservation(t *testing.T) {
-	s, db, run, state := piFirstStepFixture(t)
-	// 真实流程里 PiBeginContextCompaction 先登记操作，摘要模型调用再入队；
-	// 这里保持同样的前置状态，避免摘要任务走普通步进记账分支。
-	state.ContextCompaction = &cloudAgentContextCompaction{Status: "requested", PiOperationID: "pi-test-op"}
-	if err := s.enqueueCloudAgentContextCompaction(run, state); err != nil {
-		t.Fatalf("压缩任务入队失败: %v", err)
+// 原生压缩子调用不能消费首步占位，也不能把运行从 awaiting_first_step 推走。
+func TestPiNativeCompactionTaskKeepsFirstStepReservation(t *testing.T) {
+	s, db, run, _ := piFirstStepFixture(t)
+	revision, leaf := seedPiCompactionMessages(t, db, run, []map[string]any{
+		{"role": "user", "content": "保持人物关系连续"},
+		{"role": "assistant", "content": "确认人物关系"},
+		{"role": "user", "content": "继续当前分镜"},
+	})
+	operation, err := s.PiBeginContextCompaction("user", run.ID, run.LeaseOwner, PiContextCompactionStart{
+		SessionRevision: revision, ActiveLeafID: leaf, Reason: "threshold", TokensBefore: 24000,
+		Preparation: piNativePreparationMetadataJSON(t, "pi-compact-message-2", 24000, false, 1, 0, ""),
+	})
+	if err != nil || operation.Status != "prepared" {
+		t.Fatalf("Pi native compaction was not prepared: operation=%+v err=%v", operation, err)
+	}
+	call, err := s.PiNativeContextCompactionModel("user", run.ID, run.LeaseOwner, operation.OperationID,
+		PiNativeCompactionModelRequest{CallID: "history", SystemPrompt: "summary policy", Prompt: "summarize history", MaxTokens: min(256, operation.SummaryMaxTokens)})
+	if err != nil || call.TaskID == "" {
+		t.Fatalf("Pi native summary task was not queued: call=%+v err=%v", call, err)
 	}
 	var summary model.Task
-	if err := db.Where("agent_run_id = ? AND operation = ?", run.ID, cloudAgentContextCompactionOperation).First(&summary).Error; err != nil {
+	if err := db.Where("id = ? AND agent_run_id = ? AND operation = ?", call.TaskID, run.ID, cloudAgentContextCompactionOperation).First(&summary).Error; err != nil {
 		t.Fatalf("压缩摘要任务未创建: %v", err)
 	}
 	_, after := reloadPiRun(t, s, run.ID)

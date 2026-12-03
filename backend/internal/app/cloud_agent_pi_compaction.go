@@ -28,7 +28,6 @@ type PiContextCompactionStart struct {
 type PiContextCompactionView struct {
 	OperationID       string          `json:"operationId"`
 	Status            string          `json:"status"`
-	TaskID            string          `json:"taskId,omitempty"`
 	Summary           string          `json:"summary,omitempty"`
 	FirstKeptEntryID  string          `json:"firstKeptEntryId,omitempty"`
 	TokensBefore      int             `json:"tokensBefore,omitempty"`
@@ -106,15 +105,19 @@ func (s *Service) PiBeginContextCompaction(userID, runID, owner string, input Pi
 		PiReason: input.Reason, PiWillRetry: input.WillRetry, PiTokensBefore: input.TokensBefore,
 		PiNative: native,
 	}
+	if native == nil {
+		checkpoint := cloudAgentFallbackCheckpoint(&state)
+		checkpoint.CompactedTurnCount = state.ContextCompaction.TurnCount
+		state.ContextCompaction.PiFallbackCheckpoint = &checkpoint
+		state.ContextCompaction.PiFallbackReason = "Pi 未提供有效原生压缩边界，已使用服务端裁切检查点"
+	}
 	state.event(runID, "context_compaction_requested", piStartCompactionRequestedPayload(input, source, operationID, native, nativeFallback))
 	if native != nil {
 		native.MaxTokens = budget.SummaryOutputTokens
-		if err := s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-			return cloudAgentSave(current, &state)
-		}); err != nil {
-			return nil, err
-		}
-	} else if err := s.enqueueCloudAgentContextCompaction(run, &state); err != nil {
+	}
+	if err := s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		return cloudAgentSave(current, &state)
+	}); err != nil {
 		return nil, err
 	}
 	return s.PiContextCompaction(userID, runID, owner, operationID)
@@ -170,35 +173,27 @@ func piStartCompactionGate(session *model.CloudAgentPiSession, state *cloudAgent
 }
 
 // piNativeCompactionForStart validates Pi's optional native preparation. An
-// invalid preparation is advisory and falls back to the server compactor.
+// invalid preparation is advisory and falls back to deterministic Go cutting.
 func piNativeCompactionForStart(input PiContextCompactionStart, source *cloudAgentPiCompactionSource, branch []cloudAgentPiCompactionEntry) (*cloudAgentPiNativeCompaction, string, error) {
-	var native *cloudAgentPiNativeCompaction
-	nativeFallback := ""
-	if len(input.Preparation) > 0 {
-		var err error
-		native, err = cloudAgentPrepareNativeCompaction(input.Preparation, input.TokensBefore, source, branch)
-		if err != nil {
-			if errors.Is(err, errPiNativePreparationInvalid) {
-				// Pi's preparation is advisory. If its boundary metadata is stale or
-				// malformed, keep the server-owned source projection and use the
-				// semantic compactor instead of terminating the Agent run.
-				native, nativeFallback = nil, "preparation_invalid"
-				if errors.Is(err, errPiNativePreparationTooLarge) {
-					nativeFallback = "preparation_too_large"
-				}
-			} else {
-				return nil, "", BadAuthRequest(err.Error())
-			}
-		}
+	if len(input.Preparation) == 0 {
+		return nil, "preparation_unavailable", nil
 	}
-	return native, nativeFallback, nil
+	native, err := cloudAgentPrepareNativeCompaction(input.Preparation, input.TokensBefore, source, branch)
+	if err == nil {
+		return native, "", nil
+	}
+	nativeFallback := "preparation_invalid"
+	if errors.Is(err, errPiNativePreparationTooLarge) {
+		nativeFallback = "preparation_too_large"
+	}
+	return nil, nativeFallback, nil
 }
 
 func piStartCompactionRequestedPayload(input PiContextCompactionStart, source cloudAgentPiCompactionSource, operationID string, native *cloudAgentPiNativeCompaction, nativeFallback string) map[string]any {
 	requested := map[string]any{
 		"kind": "semantic_compaction", "reason": input.Reason, "sourceBytes": source.SourceBytes,
 		"turns": source.CompactedTurnCount, "operationId": operationID, "sourceDigest": source.SourceDigest,
-		"piReason": input.Reason, "willRetry": input.WillRetry, "engine": "go-semantic",
+		"piReason": input.Reason, "willRetry": input.WillRetry, "engine": "fallback",
 		"retainedMessages": len(source.Messages) - source.FirstKeptIndex,
 	}
 	if native != nil {
@@ -236,43 +231,28 @@ func (s *Service) PiContextCompaction(userID, runID, owner, operationID string) 
 	if compaction.PiNative != nil {
 		return cloudAgentNativeCompactionView(compaction)
 	}
-	if compaction.PiTaskID == "" {
-		return nil, kernel.NotFound("Pi 压缩任务不存在")
+	if compaction.PiFallbackCheckpoint != nil {
+		return cloudAgentFallbackCompactionView(compaction)
 	}
-	task, err := s.repo.TaskForUser(userID, compaction.PiTaskID)
-	if err != nil {
-		return nil, err
-	}
-	if task.Operation != cloudAgentContextCompactionOperation {
-		return nil, kernel.Forbidden("Pi 压缩任务类型无效")
-	}
-	view := &PiContextCompactionView{
-		OperationID: operationID, TaskID: task.ID, Status: string(task.Status),
-		FirstKeptEntryID: compaction.PiFirstKeptEntryID, TokensBefore: compaction.PiTokensBefore,
-		SourceDigest: compaction.PiSourceDigest, SessionRevision: compaction.PiSessionRevision,
-	}
-	if task.Status == model.TaskStatusQueued || task.Status == model.TaskStatusRunning {
-		return view, nil
-	}
-	if cloudAgentStepTimedOut(task) {
-		view.Status = "failed"
-		return view, s.failCloudAgentStepTimeout(run, &state, task)
-	}
-	checkpoint, mode, reason := cloudAgentContextCompactionResult(&state, task)
-	framed, err := agentcontext.Frame(checkpoint)
+	return nil, kernel.NotFound("Pi 压缩检查点不存在")
+}
+
+func cloudAgentFallbackCompactionView(compaction *cloudAgentContextCompaction) (*PiContextCompactionView, error) {
+	framed, err := agentcontext.Frame(*compaction.PiFallbackCheckpoint)
 	if err != nil {
 		return nil, err
 	}
 	digest := sha256.Sum256([]byte(framed))
-	view.Status = "succeeded"
-	view.Summary = framed
-	view.CheckpointDigest = hex.EncodeToString(digest[:])
-	view.Mode = mode
-	view.Reason = reason
-	view.Fallback = mode != "model"
+	view := &PiContextCompactionView{
+		OperationID: compaction.PiOperationID, Status: "succeeded", Summary: framed,
+		FirstKeptEntryID: compaction.PiFirstKeptEntryID, TokensBefore: compaction.PiTokensBefore,
+		SourceDigest: compaction.PiSourceDigest, CheckpointDigest: hex.EncodeToString(digest[:]),
+		Mode: "fallback", Reason: compaction.PiFallbackReason, Fallback: true,
+		SessionRevision: compaction.PiSessionRevision,
+	}
 	view.Details = map[string]any{
-		"protocolVersion": cloudAgentPiCompactionProtocol, "operationId": operationID,
-		"sourceDigest": compaction.PiSourceDigest, "checkpointDigest": view.CheckpointDigest,
+		"protocolVersion": cloudAgentPiCompactionProtocol, "operationId": view.OperationID,
+		"sourceDigest": view.SourceDigest, "checkpointDigest": view.CheckpointDigest,
 	}
 	return view, nil
 }
@@ -376,7 +356,7 @@ func piCommitCompactionInState(current *model.CloudAgentExecution, repo *reposit
 		commit.details.SourceDigest != compaction.PiSourceDigest {
 		return kernel.Forbidden("Pi 压缩条目与服务端源上下文不一致")
 	}
-	expected, mode, reason, err := piCompactionCommitExpected(repo, commit.userID, &state, entry)
+	expected, mode, reason, err := piCompactionCommitExpected(&state, entry)
 	if err != nil {
 		return err
 	}
@@ -411,9 +391,9 @@ func piCommitCompactionInState(current *model.CloudAgentExecution, repo *reposit
 	return applyCloudAgentContextCheckpoint(commit.runID, current, &state, checkpoint, mode, reason, false)
 }
 
-// piCompactionCommitExpected returns the checkpoint the server expects: the
-// finished native result, or the semantic compaction task's result.
-func piCompactionCommitExpected(repo *repository.Repository, userID string, state *cloudAgentRuntime, entry piCompactionEntry) (agentcontext.Checkpoint, string, string, error) {
+// piCompactionCommitExpected returns the completed native result or the
+// deterministic server fallback checkpoint.
+func piCompactionCommitExpected(state *cloudAgentRuntime, entry piCompactionEntry) (agentcontext.Checkpoint, string, string, error) {
 	compaction := state.ContextCompaction
 	if compaction.PiNative != nil {
 		if compaction.PiNative.Checkpoint == nil {
@@ -424,15 +404,10 @@ func piCompactionCommitExpected(repo *repository.Repository, userID string, stat
 		}
 		return *compaction.PiNative.Checkpoint, compaction.PiNative.Mode, compaction.PiNative.Reason, nil
 	}
-	task, err := repo.TaskForUser(userID, compaction.PiTaskID)
-	if err != nil {
-		return agentcontext.Checkpoint{}, "", "", err
+	if compaction.PiFallbackCheckpoint != nil {
+		return *compaction.PiFallbackCheckpoint, "fallback", compaction.PiFallbackReason, nil
 	}
-	if task.Status == model.TaskStatusQueued || task.Status == model.TaskStatusRunning {
-		return agentcontext.Checkpoint{}, "", "", BadAuthRequest("Pi 压缩任务尚未完成")
-	}
-	expected, mode, reason := cloudAgentContextCompactionResult(state, task)
-	return expected, mode, reason, nil
+	return agentcontext.Checkpoint{}, "", "", kernel.NotFound("Pi 压缩检查点不存在")
 }
 
 type PiContextCompactionCommit struct {

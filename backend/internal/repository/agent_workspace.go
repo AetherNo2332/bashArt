@@ -25,10 +25,14 @@ func (r *Repository) ensureAgentWorkspace(tx *gorm.DB, userID, canvasID string) 
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&workspace).Error; err != nil {
 		return nil, err
 	}
-	if err := tx.Where("user_id = ? AND canvas_id = ?", userID, canvasID).First(&workspace).Error; err != nil {
+	// Re-query into a zero-value destination. Reusing workspace would add the
+	// generated primary key to the WHERE clause and miss the row a concurrent
+	// request inserted with its own ID, which surfaced as "record not found".
+	var stored model.AgentWorkspace
+	if err := tx.Where("user_id = ? AND canvas_id = ?", userID, canvasID).First(&stored).Error; err != nil {
 		return nil, err
 	}
-	return &workspace, nil
+	return &stored, nil
 }
 
 func (r *Repository) AgentWorkspaceSnapshot(userID, canvasID string) (*model.AgentWorkspaceSnapshot, error) {

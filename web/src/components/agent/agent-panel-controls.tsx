@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { Button, Dropdown, Input, Popover } from "antd";
-import { Check, ChevronDown, LoaderCircle, LockKeyhole, ShieldCheck, Sparkles } from "lucide-react";
+import { Activity, Check, ChevronDown, LoaderCircle, LockKeyhole, ShieldCheck, Sparkles } from "lucide-react";
 import { ModelPicker } from "@/components/model-picker";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
@@ -142,7 +142,7 @@ function formatContextCount(tokens: number | undefined) {
     return Math.round(tokens).toLocaleString("zh-CN");
 }
 
-export function AgentContextRing({ usage }: { usage: AgentContextUsage }) {
+export function AgentContextRing({ usage, onTrace }: { usage: AgentContextUsage; onTrace?: () => void }) {
     const view = presentAgentContextUsage(usage);
     const [open, setOpen] = useState(false);
     const theme = useAgentTheme();
@@ -213,6 +213,21 @@ export function AgentContextRing({ usage }: { usage: AgentContextUsage }) {
                         </ul>
                     ) : null}
                     {view.lastCompaction ? <p className="agent-context-note">本轮已完成一次上下文压缩，下一次读数会刷新。</p> : null}
+                    {onTrace ? (
+                        <div className="agent-context-trace-link">
+                            <Button
+                                type="text"
+                                size="small"
+                                icon={<Activity className="size-3.5" />}
+                                onClick={() => {
+                                    setOpen(false);
+                                    onTrace();
+                                }}
+                            >
+                                查看完整轨迹
+                            </Button>
+                        </div>
+                    ) : null}
                 </div>
             }
         >

@@ -3,7 +3,7 @@ title: Agent 上下文压缩
 description: Pi 原生摘要、Go 模型桥及可恢复提交合同
 ---
 
-新压缩使用锁定 Pi SDK 0.87.1 的 `compact()`。Pi 负责历史切点、消息序列化、旧摘要更新、长轮次前缀摘要和合并；Go 负责渠道、凭据、计费、服务端事实、源版本校验及事务提交。Worker 不直接访问模型上游。升级前已登记的旧压缩仍沿冻结的 Go 结构化摘要路径恢复。
+压缩使用锁定 Pi SDK 0.87.1 的 `compact()`。Pi 负责历史切点、消息序列化、旧摘要更新、长轮次前缀摘要和合并；Go 负责渠道、凭据、计费、服务端事实、源版本校验及事务提交。Worker 不直接访问模型上游。压缩只有 Pi 原生摘要与 Go 确定性裁切两级，原生摘要失败后直接裁切。
 
 ## 预算与上下文
 
@@ -23,7 +23,7 @@ Pi 将待摘要消息序列化为文本，每条工具结果最多 2,000 字符�
 
 | 接口 | 内容 |
 | --- | --- |
-| `POST /runs/:id/context-compactions` | 提交源 revision、active leaf、原因、tokensBefore 和序列化 preparation；Go 校验 Pi 切点，冻结操作和摘要预算，返回 `prepared` |
+| `POST /runs/:id/context-compactions` | 提交源 revision、active leaf、原因、tokensBefore 和不超过 64 KiB 的边界元数据；Go 校验切点和条数，从持久会话重建 preparation，冻结操作和摘要预算，有效时返回 `prepared`，否则返回裁切检查点 |
 | `GET /runs/:id/context-compactions/:operationId` | 恢复冻结 preparation，或读取已验收检查点 |
 | `POST /runs/:id/context-compactions/:operationId/model` | 提交 `history` / `turnPrefix` 子调用、systemPrompt、prompt、maxTokens；同身份同请求复用原任务，不同正文拒绝 |
 | `POST /runs/:id/context-compactions/:operationId/complete` | 验收原生合并摘要与各子调用结果的一致性，绑定 Go 操作与待办事实，返回检查点和真实 usage |
@@ -39,11 +39,11 @@ Worker 重启后使用冻结 preparation 和输出预算重新运行原生编排
 
 模型失败、截断、空摘要或工具输出使用 Go 保底检查点；取消及源版本/租约变化不能强行提交。传输错误保持为错误，不伪装成成功摘要。运行最多允许四次压缩，避免无限压缩循环。
 
-## 服务端压缩回退
+## Go 确定性裁切回退
 
-Pi 准备信息超过 1 MiB 或切点元数据失效时，Go 改用服务端语义压缩器，由 Go 决定保留切点。切点与 Pi `findCutPoint` 同口径：从最新消息倒数累计到 `keepRecentTokens`，再取该位置之后最近的 user 或 assistant 消息，不以工具结果为切点，保留的调用与结果成对。保留量取最近两轮完整对话与该后缀中较短者。单个请求驱动几十轮工具调用时只有一轮完整对话，若只按完整轮次切，整个分支都会被保留。
+Pi 准备信息不可用或原生摘要失败时，Go 直接生成确定性裁切检查点。切点与 Pi `findCutPoint` 同口径：从最新消息倒数累计到 `keepRecentTokens`，再取该位置之后最近的 user 或 assistant 消息，不以工具结果为切点，保留的调用与结果成对。保留量取最近两轮完整对话与该后缀中较短者。单个请求驱动几十轮工具调用时只有一轮完整对话，若只按完整轮次切，整个分支都会被保留。
 
-Pi 在摘要后原样发送 `firstKeptEntryId` 起的后缀，Go 运行态 canonical 和 `context_transition.after` 也取同一段后缀，读数与实际请求一致。`context_compaction_requested` 携带 `engine`（`pi-native` / `go-semantic`）和 `retainedMessages`；Pi 提交了准备信息却被拒时另带 `nativeFallback`（`preparation_too_large` / `preparation_invalid`）。Worker 序列化准备信息时去掉工具结果 `details` 中重复的回执，Pi 摘要与 Go 校验都不读取该字段。
+Pi 在摘要后原样发送 `firstKeptEntryId` 起的后缀，Go 运行态 canonical 和 `context_transition.after` 也取同一段后缀，读数与实际请求一致。`context_compaction_requested` 携带 `engine`（`pi-native` / `fallback`）和 `retainedMessages`；Pi 提交了准备信息却被拒时另带 `nativeFallback`（`preparation_too_large` / `preparation_invalid`）。Worker 序列化准备信息时去掉工具结果 `details` 中重复的回执，Pi 摘要与 Go 校验都不读取该字段。
 
 目前已用 SDK 回归、SQLite 事务、本地模拟模型上游和隔离真实模型验证。`qwen3.8-27b` 上普通与拆分轮次都生成了 `pi-native` 摘要：重放不增加上游请求，订单只结清一次，压缩后的真实续跑保留人物、约束与任务身份。浏览器 SSE、PostgreSQL 及生产双 Worker 仍待验收；GPUStack `/v1/models` 未暴露上下文窗口，测试中的 64K/1024 是本地夹具预算，不代表远端容量。Go 与 Pi Worker 需配套升级，不能在有新压缩准备记录时直接回退旧 Go 二进制。
 

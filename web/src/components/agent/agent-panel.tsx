@@ -28,6 +28,7 @@ import { AGENT_ATTACHMENT_MAX, appendAgentNodeReferences, checkAgentAttachmentFi
 import type { CloudAgentChatAttachment } from "./agent-attachments";
 import { AgentContextRing, AgentApprovalCard, AgentComposerControls } from "./agent-panel-controls";
 import { AgentHistoryView, AgentLauncher, AgentPanelHeader } from "./agent-panel-chrome";
+import { AgentContextTraceView } from "./agent-trace-view";
 import { AgentPanelSettings } from "./agent-panel-settings";
 import { AgentImageApprovalSettings } from "./agent-image-approval-settings";
 import { AgentMessageQueueList } from "./agent-message-queue";
@@ -45,7 +46,7 @@ import { useAppearanceStore } from "@/stores/use-appearance-store";
 import "./agent-panel.css";
 
 type ScopedClient = ReturnType<typeof createAgentClient>;
-type PanelView = "chat" | "history" | "settings";
+type PanelView = "chat" | "history" | "settings" | "trace";
 
 const EMPTY_BINDINGS: AgentPanelBindings = {};
 const EMPTY_REFERENCES: NonNullable<AgentPanelBindings["references"]> = [];
@@ -648,7 +649,6 @@ export function AgentPanel({
                         focusNodeIds: options.focusNodeIds?.slice(0, 8) || bindingsRef.current.selectedNodeIds?.slice(0, 8),
                         subagentEnabled: bindingsRef.current.subagent?.enabled === true,
                         subagentWriteEnabled: bindingsRef.current.subagent?.writeEnabled === true,
-                        storyboardDisabled: state.storyboardDisabled,
                     },
                 });
                 const mode = options.mode || (options.oppositeMode ? (state.sendMode === "queue" ? "interject" : "queue") : state.sendMode);
@@ -897,6 +897,7 @@ export function AgentPanel({
                 statusColor={statusColor}
                 onNew={newConversation}
                 onHistory={() => setView("history")}
+                onTrace={contextControl ? () => setView("trace") : undefined}
                 exporting={exporting}
                 onExport={() => void exportDebug()}
                 onSettings={() => setView("settings")}
@@ -1019,7 +1020,7 @@ export function AgentPanel({
                 references={references}
                 slashSkills={activeSkills}
                 includeAssetLibrary={false}
-                submitAccessory={contextControl ? <AgentContextRing usage={state.contextUsage || emptyAgentContextUsage("")} /> : null}
+                submitAccessory={contextControl ? <AgentContextRing usage={state.contextUsage || emptyAgentContextUsage("")} onTrace={() => setView("trace")} /> : null}
                 PromptEditor={bindings.promptEditor}
                 left={
                     <AgentComposerControls
@@ -1042,7 +1043,11 @@ export function AgentPanel({
     );
 
     const content =
-        view === "settings" ? (
+        view === "trace" ? (
+            <motion.div key="trace" className="flex min-h-0 flex-1" initial={{ opacity: 0, x: 18 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 18 }} transition={{ duration: reducedMotion ? 0 : 0.18 }}>
+                <AgentContextTraceView usage={state.contextUsage || emptyAgentContextUsage("")} onBack={() => setView("chat")} />
+            </motion.div>
+        ) : view === "settings" ? (
             <motion.div key="settings" className="flex min-h-0 flex-1" initial={{ opacity: 0, x: 18 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 18 }} transition={{ duration: reducedMotion ? 0 : 0.18 }}>
                 <AgentPanelSettings
                     theme={theme}
@@ -1068,7 +1073,6 @@ export function AgentPanel({
                     onBack={() => setView("chat")}
                     extension={bindings.settingsExtension}
                     modelFilter={modelFilter}
-                    storyboard={capabilities.features?.storyboard?.supported ? { supported: true, disabled: state.storyboardDisabled, onChange: (disabled) => controller?.setStoryboardDisabled(disabled) } : undefined}
                 />
             </motion.div>
         ) : view === "history" ? (

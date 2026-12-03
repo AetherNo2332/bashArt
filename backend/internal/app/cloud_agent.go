@@ -32,9 +32,6 @@ type CloudAgentRequest struct {
 	SubagentEnabled bool `json:"subagentEnabled,omitempty"`
 	// SubagentWriteEnabled 冻结本画布"写型子代理"授权；仍需 spawn 显式申请。
 	SubagentWriteEnabled bool `json:"subagentWriteEnabled,omitempty"`
-	// StoryboardDisabled 冻结 Agent 设置里的分镜表工具开关：关闭时 storyboard
-	// 工具不披露、调用被拒；分镜行仍可经 canvas_get_state / canvas_read_content 读取。
-	StoryboardDisabled bool `json:"storyboardDisabled,omitempty"`
 	// ShortplayEnabled 由服务端在建 run 时按画布反查短剧作品后定格：只有短剧工作台的
 	// 集画布才披露 shortplay_asset / shortplay_list_assets，自由画布不占用工具目录预算。
 	ShortplayEnabled bool   `json:"shortplayEnabled,omitempty"`

@@ -14,17 +14,16 @@ import (
 type agentToolExecutor func(*Service, *model.CloudAgentExecution, *cloudAgentRuntime, cloudAgentCall, bool) error
 
 type agentToolRegistration struct {
-	name               string
-	order              int
-	version            int
-	businesses         []string
-	platform           bool
-	writeOnly          bool
-	allowed            func(CloudAgentRequest) bool
-	schema             map[string]any
-	readOnlySchema     map[string]any
-	noStoryboardSchema map[string]any
-	execute            agentToolExecutor
+	name           string
+	order          int
+	version        int
+	businesses     []string
+	platform       bool
+	writeOnly      bool
+	allowed        func(CloudAgentRequest) bool
+	schema         map[string]any
+	readOnlySchema map[string]any
+	execute        agentToolExecutor
 }
 
 var agentToolRegistry map[string]agentToolRegistration
@@ -44,7 +43,7 @@ func registerAgentTool(tools map[string]agentToolRegistration, tool agentToolReg
 		(!tool.platform && len(tool.businesses) == 0) {
 		return agentCapabilityConfigurationError("工具注册无效或重复", tool.name)
 	}
-	for _, variant := range []map[string]any{tool.readOnlySchema, tool.noStoryboardSchema} {
+	for _, variant := range []map[string]any{tool.readOnlySchema} {
 		if variant != nil && !agentToolRegistrationSchemaValid(tool.name, variant) {
 			return agentCapabilityConfigurationError("工具 Schema 变体无效", tool.name)
 		}
@@ -198,8 +197,6 @@ func (tool agentToolRegistration) modelSchema(req CloudAgentRequest) map[string]
 	switch {
 	case req.PermissionMode == "read_only" && tool.readOnlySchema != nil:
 		return tool.readOnlySchema
-	case req.StoryboardDisabled && tool.noStoryboardSchema != nil:
-		return tool.noStoryboardSchema
 	default:
 		return tool.schema
 	}
