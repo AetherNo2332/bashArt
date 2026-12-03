@@ -48,10 +48,6 @@ tools:
     visionFromModel: true
     webSearch: true
     shortplayFromCanvas: true
-    storyboard:
-      supported: true
-      defaultEnabled: true
-      toggleScope: conversation
 
 prompts:
   compilerVersion: profile-compiler/v1
@@ -121,6 +117,5 @@ panelCapabilities:
   slots:
     - canvas-context
     - canvas-undo
-    - storyboard-toggle
   contextScopes:
     - canvas

@@ -59,7 +59,6 @@ func backendToolArtifact() AgentToolSchemaArtifact {
 func builtinAgentToolRegistry() map[string]agentToolRegistration {
 	catalog := backendToolArtifact().Tools
 	readOnly := agentSchemasByName(compileCloudAgentTools(CloudAgentRequest{PermissionMode: "request_approval", readOnlyProfile: true, ContextScope: []string{"canvas"}}))
-	noStoryboard := agentSchemasByName(compileCloudAgentTools(CloudAgentRequest{PermissionMode: "auto", ContextScope: []string{"canvas"}, StoryboardDisabled: true}))
 	registrations := make(map[string]agentToolRegistration, len(catalog))
 	for index, schema := range catalog {
 		name, _ := cloudAgentToolSchemaIdentity(schema)
@@ -71,7 +70,7 @@ func builtinAgentToolRegistry() map[string]agentToolRegistration {
 		case "model_list", "generate_media", "generate_media_batch", "storyboard", "canvas_preflight":
 			tool.version = 2
 		}
-		tool.readOnlySchema, tool.noStoryboardSchema = readOnly[name], noStoryboard[name]
+		tool.readOnlySchema = readOnly[name]
 		if err := registerAgentTool(registrations, tool); err != nil {
 			panic(err)
 		}
@@ -108,7 +107,7 @@ func builtinAgentToolPolicy(name string) agentToolRegistration {
 	case "canvas_inspect_image":
 		tool.allowed = func(req CloudAgentRequest) bool { return canvas(req) && req.VisionEnabled }
 	case "storyboard":
-		tool.allowed = func(req CloudAgentRequest) bool { return canvas(req) && !req.StoryboardDisabled }
+		tool.allowed = canvas
 	// 短剧资产工具只对短剧工作台的集画布披露：能力目录在画布上限内要给画布、
 	// 生成工具留空间，自由画布上这两个工具也没有可操作对象。
 	case "shortplay_list_assets":

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +33,7 @@ import (
 )
 
 func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
+	installHandlerErrorDiagnostics(t)
 	bun, bunErr := exec.LookPath("bun")
 	node, nodeErr := exec.LookPath("node")
 	if bunErr != nil || nodeErr != nil {
@@ -186,8 +188,8 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 	var session model.CloudAgentPiSession
 	db.Where("user_id = ? AND conversation_id = ?", leased.UserID, leased.ConversationID).First(&session)
 	oldOwner := fmt.Sprintf("%s@%d", leased.LeaseOwner, session.LeaseEpoch)
-	_ = worker.Process.Kill()
-	_ = worker.Wait()
+	_ = worker.cmd.Process.Kill()
+	<-worker.done
 	past := time.Now().UTC().Add(-time.Minute)
 	db.Model(&model.CloudAgentExecution{}).Where("id = ?", leased.ID).Update("lease_expires_at", past)
 	db.Model(&model.CloudAgentPiSession{}).Where("id = ?", session.ID).Update("lease_expires_at", past)
@@ -257,7 +259,7 @@ func agentSDKOpenDatabase(t *testing.T) *gorm.DB {
 	t.Helper()
 	dsn := os.Getenv("TEST_AGENT_POSTGRES_DSN")
 	if dsn == "" {
-		db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "sdk.db")+"?_journal_mode=WAL&_busy_timeout=5000"), &gorm.Config{})
+		db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "sdk.db")+"?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"), &gorm.Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +302,41 @@ func agentSDKOpenDatabase(t *testing.T) *gorm.DB {
 	return db
 }
 
-func agentSDKStartWorker(t *testing.T, ctx context.Context, node, dir, base, slot string, crash bool) (*exec.Cmd, <-chan string) {
+type agentSDKWorker struct {
+	cmd    *exec.Cmd
+	stderr *agentSDKWorkerOutput
+	done   chan struct{}
+	err    error
+}
+
+type agentSDKWorkerOutput struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (o *agentSDKWorkerOutput) Write(data []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.Write(data)
+}
+
+func (o *agentSDKWorkerOutput) String() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.buf.String()
+}
+
+func installHandlerErrorDiagnostics(t *testing.T) {
+	t.Helper()
+	previous := testHandlerErrorHook
+	testHandlerErrorHook = func(diag handlerErrorDiagnostic) {
+		fmt.Printf("HANDLER500 method=%s route=%s path=%s runId=%s sqlstate=%q ctxErr=%v deadline=%v types=%v error=%s\n",
+			diag.Method, diag.Route, diag.Path, diag.RunID, diag.SQLState, diag.ContextErr, diag.DeadlineSet, diag.TypeChain, diag.Error)
+	}
+	t.Cleanup(func() { testHandlerErrorHook = previous })
+}
+
+func agentSDKStartWorker(t *testing.T, ctx context.Context, node, dir, base, slot string, crash bool) (*agentSDKWorker, <-chan string) {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, node, "test/agent-sdk-driver.mjs")
 	cmd.Dir = dir
@@ -312,17 +348,17 @@ func agentSDKStartWorker(t *testing.T, ctx context.Context, node, dir, base, slo
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	worker := &agentSDKWorker{cmd: cmd, stderr: &agentSDKWorkerOutput{}, done: make(chan struct{})}
+	cmd.Stderr = worker.stderr
 	lines := make(chan string, 64)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		if stderr.Len() > 0 {
-			t.Logf("worker %s: %s", slot, stderr.String())
+		<-worker.done
+		if worker.stderr.String() != "" {
+			t.Logf("worker %s: %s", slot, worker.stderr.String())
 		}
 	})
 	go func() {
@@ -332,7 +368,11 @@ func agentSDKStartWorker(t *testing.T, ctx context.Context, node, dir, base, slo
 			lines <- scanner.Text()
 		}
 	}()
-	return cmd, lines
+	go func() {
+		worker.err = cmd.Wait()
+		close(worker.done)
+	}()
+	return worker, lines
 }
 
 func agentSDKAwaitLine(t *testing.T, lines <-chan string, expected string) {

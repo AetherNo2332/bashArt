@@ -36,7 +36,6 @@ export type CloudAgentConversation = {
     contextUsage?: AgentContextUsage;
     model?: string;
     permissionMode: AgentPermissionMode;
-    storyboardDisabled?: boolean;
     skillIds?: string[];
     createdAt: string;
     updatedAt: string;

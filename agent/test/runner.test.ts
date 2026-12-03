@@ -1008,10 +1008,13 @@ test("automatic compaction retries a rejected historical tool boundary with the 
   let attempts = 0;
   bridge.compactContext = async (_run, request) => {
     if (++attempts === 1) throw new FatalWorkerError("Canvas bridge HTTP 400: Pi 保留工具调用缺少结果");
-    const preparation = request.preparation as { firstKeptEntryId: string; settings: { keepRecentTokens: number } };
-    assert.equal(preparation.settings.keepRecentTokens, 1);
+    const preparation = request.preparation as Record<string, unknown>;
+    assert.equal(preparation.protocolVersion, "canvas-pi-preparation/v1");
+    assert.equal(typeof preparation.firstKeptEntryId, "string");
+    assert.equal("messagesToSummarize" in preparation, false);
+    assert.equal(typeof preparation.messagesToSummarizeCount, "number");
     return { operationId: "auto-boundary", status: "succeeded", summary: "<agent-context-checkpoint/>",
-      firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: request.tokensBefore,
+      firstKeptEntryId: String(preparation.firstKeptEntryId), tokensBefore: request.tokensBefore,
       details: { operationId: "auto-boundary" } };
   };
   await runCanvasAgent(bridge, snapshot, undefined, promptParts());
@@ -1095,10 +1098,12 @@ test("compaction retries an unpaired retained historical call once with a smalle
   bridge.modelPreflight = async () => ({ status: "ready", taskId: "", decision: ++checks === 1 ? "compact" : "model" });
   bridge.compactContext = async (_run, request) => {
     if (++attempts === 1) throw new FatalWorkerError("Canvas bridge HTTP 400: Pi 保留工具调用缺少结果");
-    const preparation = request.preparation as { settings: { keepRecentTokens: number } };
-    assert.equal(preparation.settings.keepRecentTokens, 1);
+    const preparation = request.preparation as Record<string, unknown>;
+    assert.equal(preparation.protocolVersion, "canvas-pi-preparation/v1");
+    assert.equal(typeof preparation.firstKeptEntryId, "string");
+    assert.equal("turnPrefixMessages" in preparation, false);
     return { operationId: "boundary-recovery", status: "succeeded", summary: "<agent-context-checkpoint/>",
-      firstKeptEntryId: history.keep, tokensBefore: 40000, details: { operationId: "boundary-recovery" } };
+      firstKeptEntryId: String(preparation.firstKeptEntryId), tokensBefore: 40000, details: { operationId: "boundary-recovery" } };
   };
   await runCanvasAgent(bridge, snapshot, undefined, promptParts());
   assert.equal(attempts, 2);

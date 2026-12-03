@@ -27,6 +27,7 @@ import (
 // Only the provider boundary is deterministic. Real HTTP handlers, Go task
 // execution/billing, Node's Pi runner, tools, checkpoints and dispatch are used.
 func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
+	installHandlerErrorDiagnostics(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal("node required:", err)
@@ -96,7 +97,8 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 	req.Budget.MaxGenerationTasks = n
 	req.Budget.MaxSteps = 24
 	source := agentSDKStartSkillRun(t, server, req).Run
-	awaitContinuation(t, "source finish_run", func() bool {
+	diagnose := func() string { return dumpContinuationDiagnostics(t, db, source.ID, worker) }
+	awaitContinuation(t, ctx, worker, diagnose, "source finish_run", func() bool {
 		run, err := repo.CloudAgent("sdk-user", source.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -125,14 +127,14 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 		}
 	}
 	// Lose the Pi process after source completion, while durable generation work remains.
-	if err := worker.Process.Kill(); err != nil {
+	if err := worker.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	_ = worker.Wait()
-	_, lines = agentSDKStartWorker(t, ctx, node, agentDir, server.URL, "continuation-new", false)
+	<-worker.done
+	worker, lines = agentSDKStartWorker(t, ctx, node, agentDir, server.URL, "continuation-new", false)
 	agentSDKAwaitLine(t, lines, "READY")
 	provider.release(0)
-	awaitContinuation(t, "partial terminal task", func() bool {
+	awaitContinuation(t, ctx, worker, diagnose, "partial terminal task", func() bool {
 		_, err := svc.SettlePendingCloudAgentGenerations()
 		if err != nil {
 			t.Fatal(err)
@@ -162,7 +164,7 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 	for i := 1; i < n; i++ {
 		provider.release(i)
 	}
-	awaitContinuation(t, "queued behind active user", func() bool {
+	awaitContinuation(t, ctx, worker, diagnose, "queued behind active user", func() bool {
 		if _, err := svc.SettlePendingCloudAgentGenerations(); err != nil {
 			t.Fatal(err)
 		}
@@ -182,8 +184,8 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 	}
 	assertContinuationCounts(t, db, source.ConversationID, 2, 1)
 	provider.releaseUser()
-	agentSDKWaitSkillRun(t, server, delivery.RunID)
-	awaitContinuation(t, "one continuation run", func() bool {
+	agentSDKWaitSkillRun(t, ctx, worker, server, delivery.RunID)
+	awaitContinuation(t, ctx, worker, diagnose, "one continuation run", func() bool {
 		b, err := repo.AgentGenerationBatch("sdk-user", batch.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -191,7 +193,7 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 		current = b
 		return b.Status == model.AgentGenerationBatchConsumed
 	})
-	agentSDKWaitSkillRun(t, server, current.ContinuationRunID)
+	agentSDKWaitSkillRun(t, ctx, worker, server, current.ContinuationRunID)
 	if provider.continuations.Load() != 1 {
 		t.Fatalf("continuation model executions=%d", provider.continuations.Load())
 	}
@@ -232,15 +234,73 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 	t.Logf("real Pi dynamic batch: N=%d receipts=%d same batch; source completed; partial terminal blocked; user run first; Pi restarted armed; internal messages=1 runs=3 continuation=1 image calls=%d billing orders=%d unchanged on replay", n, len(receipts), provider.images.Load(), orders)
 }
 
-func awaitContinuation(t *testing.T, label string, check func() bool) {
+func awaitContinuation(t *testing.T, ctx context.Context, worker *agentSDKWorker, diagnose func() string, label string, check func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); {
+	deadline := time.Now().Add(90 * time.Second)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	for time.Now().Before(deadline) {
+		select {
+		case <-worker.done:
+			t.Fatalf("%s: worker exited: %v\n%s", label, worker.err, worker.stderr.String())
+		case <-ctx.Done():
+			t.Fatalf("%s: test context: %v", label, ctx.Err())
+		default:
+		}
 		if check() {
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
+	}
+	if diagnose != nil {
+		t.Logf("%s diagnostics:\n%s", label, diagnose())
 	}
 	t.Fatal("timed out:", label)
+}
+
+func dumpContinuationDiagnostics(t *testing.T, db *gorm.DB, runID string, worker *agentSDKWorker) string {
+	t.Helper()
+	var execution model.CloudAgentExecution
+	if err := db.Select("id,status,runtime_phase,wait_kind,wait_reason,active_task_id,media_task_id,lease_owner,lease_expires_at,revision,failure_message,event_count,updated_at").Where("id = ?", runID).Take(&execution).Error; err != nil {
+		return fmt.Sprintf("load run %s: %v", runID, err)
+	}
+	var tasks []model.Task
+	_ = db.Select("id,type,operation,status,stage,attempts,lease_owner,error,agent_run_id").Where("agent_run_id = ?", runID).Order("created_at").Find(&tasks).Error
+	var operations []model.AgentToolOperation
+	_ = db.Where("run_id = ?", runID).Order("created_at desc").Limit(10).Find(&operations).Error
+	var events []model.CloudAgentEventRecord
+	_ = db.Select("sequence, event_json, created_at").Where("run_id = ?", runID).Order("sequence desc").Limit(10).Find(&events).Error
+	var queued []model.AgentQueuedMessage
+	_ = db.Select("id,kind,status,run_id,attempts,last_error,next_attempt_at,updated_at").Where("conversation_id = ?", execution.ConversationID).Order("sequence desc").Limit(10).Find(&queued).Error
+	workerState := "running"
+	select {
+	case <-worker.done:
+		workerState = fmt.Sprintf("exited err=%v stderr=%s", worker.err, worker.stderr.String())
+	default:
+	}
+	var builder strings.Builder
+	fmt.Fprintf(&builder, "run=%s status=%s phase=%s wait=%s/%s task=%s mediaTask=%s lease=%s expires=%v revision=%d failure=%q events=%d updated=%s",
+		execution.ID, execution.Status, execution.RuntimePhase, execution.WaitKind, execution.WaitReason, execution.ActiveTaskID, execution.MediaTaskID,
+		execution.LeaseOwner, execution.LeaseExpiresAt, execution.Revision, execution.FailureMessage, execution.EventCount, execution.UpdatedAt)
+	fmt.Fprintf(&builder, "\nworker=%s", workerState)
+	for _, task := range tasks {
+		fmt.Fprintf(&builder, "\ntask=%s type=%s op=%s status=%s stage=%s attempts=%d lease=%s err=%q", task.ID, task.Type, task.Operation, task.Status, task.Stage, task.Attempts, task.LeaseOwner, task.Error)
+	}
+	for _, operation := range operations {
+		fmt.Fprintf(&builder, "\noperation=%s task=%s status=%s err=%q", operation.ID, operation.TaskID, operation.Status, operation.Error)
+	}
+	for _, event := range events {
+		summary := event.EventJSON
+		if len(summary) > 160 {
+			summary = summary[:160]
+		}
+		fmt.Fprintf(&builder, "\nevent seq=%d at=%s %s", event.Sequence, event.CreatedAt, summary)
+	}
+	for _, message := range queued {
+		fmt.Fprintf(&builder, "\nqueued=%s kind=%s status=%s run=%s attempts=%d err=%q next=%v", message.ID, message.Kind, message.Status, message.RunID, message.Attempts, message.LastError, message.NextAttemptAt)
+	}
+	return builder.String()
 }
 func assertContinuationCounts(t *testing.T, db *gorm.DB, conversation string, wantRuns, wantMessages int64) {
 	t.Helper()

@@ -91,17 +91,25 @@ test("second summary failure requests Go fallback and transport failure is prese
   assert.equal(fallback, 1);
 });
 
-test("serialized preparations omit tool receipt details that duplicate the result text", () => {
+test("serialized native preparations send boundary metadata without session message bodies", () => {
   const receipt = { nodeId: "shot-1", state: "scene".repeat(200) };
   const result = { role: "toolResult", toolCallId: "call-1", toolName: "canvas_read",
     content: [{ type: "text", text: JSON.stringify(receipt) }], details: receipt, isError: false, timestamp: 2 };
   const serialized = serializePreparation({ ...splitPreparation, fileOps: { read: new Set<string>(), written: new Set<string>(), edited: new Set<string>() },
     messagesToSummarize: [{ role: "user", content: "old scene", timestamp: 1 }, result],
     turnPrefixMessages: [{ ...result, toolCallId: "call-2" }] } as any) as any;
-  for (const message of [serialized.messagesToSummarize[1], serialized.turnPrefixMessages[0]]) {
-    assert.equal("details" in message, false);
-    assert.deepEqual(message.content, result.content);
-  }
+  assert.deepEqual(serialized, {
+    protocolVersion: "canvas-pi-preparation/v1",
+    firstKeptEntryId: "kept",
+    tokensBefore: 30_000,
+    isSplitTurn: true,
+    messagesToSummarizeCount: 2,
+    turnPrefixMessagesCount: 1,
+    previousSummary: "Prior constraints",
+    fileOps: { read: [], written: [], edited: [] },
+  });
+  assert.equal(JSON.stringify(serialized).includes("old scene"), false);
+  assert.equal(JSON.stringify(serialized).includes(JSON.stringify(receipt)), false);
   assert.equal(result.details, receipt, "the live session keeps its receipt");
 });
 
@@ -143,8 +151,10 @@ test("SDK splits a long tool turn and sends its native prompt through an indepen
       return { operationId: "op", status: "succeeded", summary, firstKeptEntryId: preparation.firstKeptEntryId };
     },
   } as unknown as CanvasBridge;
-  const operation = { operationId: "op", status: "prepared", nativePreparation: serializePreparation(preparation),
-    summaryMaxTokens: 4_096 };
+  const operation = { operationId: "op", status: "prepared", nativePreparation: {
+    ...preparation,
+    fileOps: { read: [], written: [], edited: [] },
+  }, summaryMaxTokens: 4_096 };
   await runNativeCompaction(bridge, snapshot, operation, canvasModel(snapshot));
   assert.equal(calls, 1);
   assert.match(summary, /Turn Context \(split turn\)/);

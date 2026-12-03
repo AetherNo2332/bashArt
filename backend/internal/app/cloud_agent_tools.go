@@ -43,7 +43,6 @@ func cloudAgentPromptCacheKey(req CloudAgentRequest) string {
 		cloudAgentCompilerVersion,
 		cloudAgentCapabilitySetVersion,
 		req.PermissionMode,
-		fmt.Sprint(req.StoryboardDisabled),
 		cloudAgentReasoningMode(req),
 		strings.Join(req.ContextScope, ","),
 		strings.Join(sortedCloudAgentIDs(req.SkillIDs), ","),
@@ -359,15 +358,15 @@ type agentCanvasOp struct {
 }
 
 // Explicit node creation and edges only; no generic metadata, media URL or deletion.
-func applyCloudAgentCanvas(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, storyboardDisabled bool, recorder ...cloudAgentMutationRecorder) (any, error) {
-	return applyCloudAgentCanvasWithModels(repo, userID, canvasID, call, policy, storyboardDisabled, nil, recorder...)
+func applyCloudAgentCanvas(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return applyCloudAgentCanvasWithModels(repo, userID, canvasID, call, policy, nil, recorder...)
 }
 
-func applyCloudAgentCanvasWithModels(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, storyboardDisabled bool, models *cloudAgentNodeModels, recorder ...cloudAgentMutationRecorder) (any, error) {
-	return applyCloudAgentCanvasWithContext(repo, userID, canvasID, call, policy, storyboardDisabled, &cloudAgentCanvasWriteContext{Models: models}, recorder...)
+func applyCloudAgentCanvasWithModels(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, models *cloudAgentNodeModels, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return applyCloudAgentCanvasWithContext(repo, userID, canvasID, call, policy, &cloudAgentCanvasWriteContext{Models: models}, recorder...)
 }
 
-func applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, storyboardDisabled bool, context *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
+func applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, context *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
 	// 真实执行入口的独立复核：审批记录可能是关闭连线操作之前留下的，恢复后不能靠旧批准
 	// 把已停用的操作写进画布。预览入口的校验不能替写入路径背书。
 	pending, err := decodeCloudAgentCanvasArgs(call.Function.Arguments)
@@ -377,7 +376,7 @@ func applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canva
 	if err = validateCloudAgentReferenceOperations(pending.Ops); err != nil {
 		return nil, err
 	}
-	plan, err := prepareCloudAgentCanvasMutation(repo, userID, canvasID, call, storyboardDisabled, context)
+	plan, err := prepareCloudAgentCanvasMutation(repo, userID, canvasID, call, context)
 	if err != nil {
 		return nil, err
 	}

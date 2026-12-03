@@ -54,7 +54,7 @@ type cloudAgentCanvasMutationPlan struct {
 // prepareCloudAgentCanvasMutation is the single dry-run and execution planner.
 // Approval previews and the eventual write therefore share the exact same
 // parser, snapshot check and capability validation instead of drifting apart.
-func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, storyboardDisabled bool, contexts ...*cloudAgentCanvasWriteContext) (*cloudAgentCanvasMutationPlan, error) {
+func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, contexts ...*cloudAgentCanvasWriteContext) (*cloudAgentCanvasMutationPlan, error) {
 	context := firstCloudAgentCanvasWriteContext(contexts)
 	models := []*cloudAgentNodeModels{context.Models}
 	args, err := decodeCloudAgentCanvasArgs(call.Function.Arguments)
@@ -75,9 +75,6 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 		return nil, err
 	}
 	beforeHash := cloudAgentCanvasHash(doc)
-	if err := validateCloudAgentStoryboardCreateGate(args.Ops, storyboardDisabled, doc); err != nil {
-		return nil, err
-	}
 	// 服务端换权威：不再比对模型携带的版本令牌，改由读账本按读集判定这次操作依据的
 	// 版本是否仍成立。无账本的调用方（单测等直接规划）跳过新鲜度对账，落库仍由
 	// saveCreationCanvasWithHistory 的 revision CAS 串行化兜底。

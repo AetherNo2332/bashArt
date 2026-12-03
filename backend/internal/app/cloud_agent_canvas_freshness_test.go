@@ -92,7 +92,7 @@ func TestReplayCanvasSanitizedFieldDoesNotAuthorizeReplacement(t *testing.T) {
 		t.Fatal("sanitized field granted a stored-value read")
 	}
 	write := piAgentTestCall("replace", "canvas_apply_ops", `{"ops":[{"type":"update_node","id":"panorama","patch":{"panoramaConfig":{"projection":"spherical","sourceMode":"image","smartBase":false}}}]}`)
-	if _, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", write, false,
+	if _, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", write,
 		&cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true}); err == nil {
 		t.Fatal("sanitized read authorized replacement of undisclosed content")
 	}
@@ -145,7 +145,7 @@ func TestCanvasStateReadAccountsOnlyDeliveredFields(t *testing.T) {
 				t.Fatalf("读取版本不对应快照: %#v", result)
 			}
 			write := piAgentTestCall("write", "canvas_apply_ops", `{"ops":[{"type":"update_node","id":"`+tc.target+`","patch":{"content":"不能覆盖"}}]}`)
-			if _, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", write, false,
+			if _, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", write,
 				&cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true}); err == nil {
 				t.Fatal("未交付/截断的字段被记成完整已读")
 			}

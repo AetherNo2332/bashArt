@@ -19,7 +19,6 @@ export type AgentRunRequestBase = {
     focusNodeIds?: string[];
     permissionMode?: AgentPermissionMode;
     contextScope?: string[];
-    storyboardDisabled?: boolean;
     budget?: { maxCredits?: number; maxGenerationTasks?: number; maxVideoSeconds?: number; maxSteps?: number };
     idempotencyKey: string;
 };
@@ -213,17 +212,11 @@ export type AgentPanelCapabilities = {
     slots: string[];
     contextScopes: string[];
 };
-export type AgentStoryboardFeature = {
-    supported: boolean;
-    defaultEnabled: boolean;
-    toggleScope: "conversation";
-};
 export type AgentWebSearchFeature = {
     supported: boolean;
     available: boolean;
 };
 export type AgentFeatures = {
-    storyboard: AgentStoryboardFeature;
     webSearch: AgentWebSearchFeature;
 };
 export type AgentBudgets = {

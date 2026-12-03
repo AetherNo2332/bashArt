@@ -5,6 +5,14 @@ description: 新业务接入 Agent API 的服务端注册、TypeScript 调用、
 
 需要多轮讨论、工具调用或审批时用 Agent SDK；只需要一次文本、图片、视频或音频生成时，用 [创作平台 SDK](./creation-platform-sdk.mdx)。两者都使用登录用户身份，但 Agent 的 `scope` 用于会话授权，创作平台的 `business` 用于任务归属与汇总，不能互换。
 
+## 上下文压缩与轨迹
+
+Pi 原生压缩准备协议仅提交切点、Token 读数、前次摘要、文件操作和消息条数等元信息。Go 根据持久化 Pi 会话的活动分支重建待摘要消息与长轮前缀，再向 Worker 下发原生 `compact()` 的材料；每次摘要子调用的输出上限受 `SummaryOutputTokens` 约束。无有效准备材料或原生摘要失败时，直接生成 Go 确定性裁切检查点。
+
+`context_pressure` 事件携带 `step`、`phase`、`requestId` 和 `anchorDeltaTokens`。请求前读数可复用旧的 provider 锚点，不能作为该请求的缓存命中率实测。公共面板按运行与请求标识合并轨迹，用 `after_request` 覆盖临时点，保留 `breakdown.systemSegments` 和 `breakdown.messageSegments` 供详情查看。构成分段属于本地估算，缓存命中率来自当次 provider 用量。
+
+画布能力中，`script` + `storyboard` 负责结构化分镜表、拆镜与逐镜资产/生成联动；`submap` + `canvas` 负责容器与工作流节点组组织，两者同时可用。请求、会话设置与能力配置不再包含分镜表开关。
+
 ## 新业务接入步骤
 
 1. **选定会话归属对象。** 例如短剧用 `{ type: "drama", id: projectId }` 绑定项目，将 `dramaEpisodeId` 作为本轮分析目标；普通平台页用 `{ type: "platform", id: "self" }`，由登录态解析为当前账号。整个会话的历史、发送、审批、取消与事件读取都用同一 `scope` 和 Agent 配置 ID。

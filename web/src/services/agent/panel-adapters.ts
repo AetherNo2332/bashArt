@@ -18,7 +18,6 @@ export type AgentPanelSelection = {
     episodeId?: string;
     maxCredits?: number;
     focusNodeIds?: string[];
-    storyboardDisabled?: boolean;
 };
 
 export type AgentPanelBuildRequestInput = {

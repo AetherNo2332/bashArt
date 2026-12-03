@@ -6967,8 +6967,6 @@ components:
           properties:
             added: {type: array, items: {type: string}}
             removed: {type: array, items: {type: string}}
-        storyboardDisabled:
-          type: boolean
         reasoningMode:
           type: string
           enum: [off, auto, deep, minimal, low, medium, high, max]

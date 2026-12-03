@@ -21,7 +21,7 @@ func TestLoadDefaultProfiles(t *testing.T) {
 		wantReadOnly bool
 		wantSlots    int
 	}{
-		{businessType: "canvas", wantID: "canvas.default", wantReadOnly: false, wantSlots: 3},
+		{businessType: "canvas", wantID: "canvas.default", wantReadOnly: false, wantSlots: 2},
 		{businessType: "drama", wantID: "drama.analysis", wantReadOnly: true, wantSlots: 1},
 		{businessType: "platform", wantID: "platform.default", wantReadOnly: true, wantSlots: 0},
 	}
@@ -226,10 +226,6 @@ tools:
     visionFromModel: false
     webSearch: false
     shortplayFromCanvas: false
-    storyboard:
-      supported: false
-      defaultEnabled: false
-      toggleScope: ""
 prompts:
   compilerVersion: profile-compiler/v1
   systemFragments:

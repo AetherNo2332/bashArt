@@ -34,7 +34,8 @@ func cloudAgentStepTimedOut(task *model.Task) bool {
 	return strings.Contains(task.Error, cloudAgentStepTimeoutError)
 }
 
-// 摘要与普通模型步共用终止路径，保留清理标记以收尾子任务与预留额度。
+// 普通模型步超时终止运行，保留清理标记以收尾子任务与预留额度。
+// Pi 原生摘要超时由压缩完成路径提交确定性裁切检查点。
 func (s *Service) failCloudAgentStepTimeout(run *model.CloudAgentExecution, state *cloudAgentRuntime, task *model.Task) error {
 	text, reason := cloudAgentModelFailure(task)
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {

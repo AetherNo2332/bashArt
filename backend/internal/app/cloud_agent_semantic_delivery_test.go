@@ -91,7 +91,7 @@ func TestReplayParamsReadWritePreservesHiddenValues(t *testing.T) {
 				}
 				planned = plan.Document
 			} else {
-				plan, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", piAgentTestCall("params", "canvas_apply_ops", `{"ops":[{"type":"update_node","id":"video-1","patch":{"params":`+value+`}}]}`), false, context)
+				plan, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", piAgentTestCall("params", "canvas_apply_ops", `{"ops":[{"type":"update_node","id":"video-1","patch":{"params":`+value+`}}]}`), context)
 				if stale {
 					if err == nil {
 						t.Fatal("concurrent hidden parameter change was ignored")
@@ -252,7 +252,7 @@ func TestReplayCompleteIDReadAllowsCreationWithoutWholeNodeRead(t *testing.T) {
 				t.Fatal("hidden content granted whole-node access")
 			}
 			call := piAgentTestCall("create", "canvas_apply_ops", `{"ops":[{"type":"add_node","id":"new-node","nodeType":"text","content":"new content"}]}`)
-			if _, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", call, false, &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true}); err != nil {
+			if _, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", call, &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true}); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -306,7 +306,7 @@ func TestReplayModelSwitchUsesSameParameterPolicyAcrossWriteChannels(t *testing.
 					map[string]any{"type": "update_node", "id": "video-1", "patch": map[string]any{"params": map[string]any{"transparentBackground": true}}},
 					map[string]any{"type": "update_node", "id": "video-1", "patch": map[string]any{"model": token}},
 				}})
-				plan, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", piAgentTestCall("switch", "canvas_apply_ops", string(raw)), false, context)
+				plan, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", piAgentTestCall("switch", "canvas_apply_ops", string(raw)), context)
 				if err != nil {
 					t.Fatal(err)
 				}

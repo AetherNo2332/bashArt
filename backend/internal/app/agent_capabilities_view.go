@@ -88,19 +88,12 @@ type AgentPanelCapabilitiesView struct {
 	ContextScopes []string               `json:"contextScopes"`
 }
 
-type AgentStoryboardFeatureView struct {
-	Supported      bool   `json:"supported"`
-	DefaultEnabled bool   `json:"defaultEnabled"`
-	ToggleScope    string `json:"toggleScope"`
-}
-
 type AgentWebSearchFeatureView struct {
 	Supported bool `json:"supported"`
 	Available bool `json:"available"`
 }
 
 type AgentFeaturesView struct {
-	Storyboard AgentStoryboardFeatureView `json:"storyboard"`
 	WebSearch  AgentWebSearchFeatureView  `json:"webSearch"`
 }
 
@@ -261,8 +254,6 @@ func profileFragmentApplies(ref agentprofiles.PromptFragmentRef, req CloudAgentR
 		return req.VisionEnabled
 	case "webSearch":
 		return req.WebSearchEnabled
-	case "storyboard":
-		return !req.StoryboardDisabled
 	default:
 		return false
 	}
@@ -288,12 +279,7 @@ func agentPanelSurfaceFromProfile(s *Service, profile agentprofiles.Profile) (Ag
 		Slots:         slices.Clone(spec.Slots),
 		ContextScopes: slices.Clone(spec.ContextScopes),
 	}
-	features := AgentFeaturesView{
-		Storyboard: AgentStoryboardFeatureView{
-			Supported: profile.Tools.Features.Storyboard.Supported, DefaultEnabled: profile.Tools.Features.Storyboard.DefaultEnabled,
-			ToggleScope: profile.Tools.Features.Storyboard.ToggleScope,
-		},
-	}
+	features := AgentFeaturesView{}
 	features.WebSearch.Supported = profile.Tools.Features.WebSearch
 	if profile.Tools.Features.WebSearch {
 		if enabled, err := s.agentWebSearchEnabled(); err == nil && enabled {
@@ -335,9 +321,7 @@ func agentPanelSurfaceFromDefinition(s *Service, definition AgentDefinition, sco
 		Slots:         []string{},
 		ContextScopes: []string{},
 	}
-	features := AgentFeaturesView{
-		Storyboard: AgentStoryboardFeatureView{ToggleScope: "conversation"},
-	}
+	features := AgentFeaturesView{}
 	budgets := AgentBudgetsView{
 		Credits: AgentCreditsBudgetView{DefaultMax: 20, Min: 1, Max: 200},
 		Steps:   AgentStepsBudgetView{DefaultMax: 12, Max: 24},
@@ -346,9 +330,8 @@ func agentPanelSurfaceFromDefinition(s *Service, definition AgentDefinition, sco
 	case "canvas":
 		panel.Title, panel.Placeholder = "画布助手", "输入消息，用 @ 引用节点，用 / 引用技能"
 		panel.Welcome, panel.Docking = "从一个想法开始，和助手一起完成画布创作。", "floating-and-docked"
-		panel.Slots = []string{"canvas-context", "canvas-undo", "storyboard-toggle"}
+		panel.Slots = []string{"canvas-context", "canvas-undo"}
 		panel.ContextScopes = []string{"canvas"}
-		features.Storyboard = AgentStoryboardFeatureView{Supported: true, DefaultEnabled: true, ToggleScope: "conversation"}
 		features.WebSearch.Supported = true
 		if enabled, err := s.agentWebSearchEnabled(); err == nil && enabled {
 			features.WebSearch.Available = true

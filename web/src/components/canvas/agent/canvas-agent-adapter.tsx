@@ -151,7 +151,6 @@ export const canvasAgentPanelAdapter: AgentPanelAdapter = {
         ...(!selection.logicalModelId && selection.channelId ? { channelId: selection.channelId, channelModelKey: selection.channelModelKey } : {}),
         ...(selection.skillIds.length ? { skillIds: selection.skillIds } : {}),
         ...(selection.focusNodeIds?.length ? { focusNodeIds: selection.focusNodeIds.slice(0, 8) } : {}),
-        ...(selection.storyboardDisabled ? { storyboardDisabled: true } : {}),
         budget: {
             maxCredits: selection.maxCredits ?? 200,
             // 只读性由冻结目录的 writeTools 承载（read_only 权限态已简化掉）。

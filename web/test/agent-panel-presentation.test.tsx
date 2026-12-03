@@ -76,6 +76,28 @@ test("Skills uses only an icon and active color while retaining its accessible c
     expect(html).not.toContain('aria-label="导出 Agent 调试记录"');
 });
 
+test("the shared Agent header exposes the context trace view when context usage is enabled", () => {
+    const html = renderToStaticMarkup(
+        <AgentPanelHeader
+            theme={canvasThemes.dark}
+            hasMessages
+            statusLabel="运行中"
+            statusColor="green"
+            onNew={noop}
+            onHistory={noop}
+            onSettings={noop}
+            onTrace={noop}
+            onCollapse={noop}
+            onExport={noop}
+            exporting={false}
+            skillsOpen={false}
+            selectedSkillCount={0}
+            onSkills={noop}
+        />,
+    );
+    expect(html).toContain('aria-label="上下文轨迹"');
+});
+
 test("welcome uses the independent assistant name without making canvas inventory the starting point", () => {
     const html = renderToStaticMarkup(<AgentWelcome appearance={{ ...DEFAULT_CANVAS_APPEARANCE, agentName: "我的<工作室>" }} onDraftPrompt={noop} />);
     expect(html).toContain("在这里，和我的&lt;工作室&gt;让灵感，慢慢成形");

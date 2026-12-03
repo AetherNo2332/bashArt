@@ -18,10 +18,6 @@ tools:
     visionFromModel: false
     webSearch: false
     shortplayFromCanvas: false
-    storyboard:
-      supported: false
-      defaultEnabled: false
-      toggleScope: ""
 
 prompts:
   compilerVersion: profile-compiler/v1

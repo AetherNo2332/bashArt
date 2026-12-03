@@ -268,7 +268,7 @@ func cloudAgentWriteApprovalPreview(repo *repository.Repository, run *model.Clou
 		}
 		return plan.Preview, nil
 	}
-	canvasPlan, err := prepareCloudAgentCanvasMutation(repo, run.UserID, canvasID, call, state.Request.StoryboardDisabled, &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: firstCloudAgentNodeModels(models)})
+	canvasPlan, err := prepareCloudAgentCanvasMutation(repo, run.UserID, canvasID, call, &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: firstCloudAgentNodeModels(models)})
 	if err != nil {
 		return cloudAgentApprovalPreview{}, err
 	}

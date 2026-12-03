@@ -51,7 +51,14 @@ type cloudAgentRunDraft struct {
 	conversationFacts     *cloudAgentConversationFacts
 }
 
-func (s *Service) createCloudAgentRunScoped(userID string, req CloudAgentRequest, parentID string, scope *cloudAgentRunScope) (*CloudAgentRun, error) {
+func (s *Service) createCloudAgentRunScoped(userID string, req CloudAgentRequest, parentID string, scope *cloudAgentRunScope) (run *CloudAgentRun, err error) {
+	stage := "check"
+	defer func() {
+		var appErr *AppError
+		if err != nil && !errors.As(err, &appErr) {
+			err = fmt.Errorf("create agent run stage=%s: %w", stage, err)
+		}
+	}()
 	draft := &cloudAgentRunDraft{userID: userID, parentID: parentID, scope: scope, req: req}
 	if err := s.checkCloudAgentRunRequest(draft); err != nil {
 		return nil, err
@@ -86,17 +93,21 @@ func (s *Service) createCloudAgentRunScoped(userID string, req CloudAgentRequest
 	if err := agentSDKAdmissionEnabled(draft.req); err != nil {
 		return nil, err
 	}
+	stage = "inherit"
 	if parentID != "" {
 		if err := s.inheritCloudAgentParent(draft); err != nil {
 			return nil, err
 		}
 	}
+	stage = "freeze_inputs"
 	if err := s.freezeCloudAgentRunInputs(draft); err != nil {
 		return nil, err
 	}
+	stage = "build_prompt"
 	if err := s.buildCloudAgentRunPrompt(draft); err != nil {
 		return nil, err
 	}
+	stage = "admit"
 	return s.admitCloudAgentRun(draft)
 }
 
@@ -259,7 +270,7 @@ func (s *Service) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 	if draft.canvas != nil {
 		draft.creativeAnchor, err = cloudAgentCreativeAnchorForCanvas(s.repo, draft.userID, draft.canvas, draft.req.Prompt, inheritedAnchor)
 		if err != nil {
-			return err
+			return fmt.Errorf("freeze anchor: %w", err)
 		}
 	}
 	// 看图能力取决于本轮渠道模型自己的合同，在建 run 时定格，运行期间不再变化。
@@ -280,7 +291,7 @@ func (s *Service) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 	contextPolicy := AgentContextPolicy{MemoryPolicy: draft.definition.MemoryPolicy}
 	draft.contextSnapshot, err = s.LoadAgentContextSnapshot(contextScope, contextPolicy)
 	if err != nil {
-		return err
+		return fmt.Errorf("freeze context snapshot: %w", err)
 	}
 	draft.req.MemoryMode = draft.contextSnapshot.Memory.Mode
 	draft.req.WebSearchEnabled, err = s.agentWebSearchEnabled()
@@ -297,7 +308,7 @@ func (s *Service) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 		return err
 	}
 	if err := s.checkAgentModelToolSupport(draft.req, draft.id); err != nil {
-		return err
+		return fmt.Errorf("freeze model tools: %w", err)
 	}
 	draft.capabilities.DirectoryVersion = agentCapabilityDirectoryVersion
 	draft.capabilities.DirectoryHash, err = agentCapabilityDirectoryHash(draft.capabilities, draft.tools)
@@ -325,15 +336,18 @@ func (s *Service) freezeCloudAgentRunWorkspace(draft *cloudAgentRunDraft) error 
 	if agentBusinessScope(draft.req).Type == "canvas" {
 		draft.workspace, err = s.FreezeWorkspaceSnapshot(draft.userID, draft.req.CanvasID)
 		if err != nil {
-			return err
+			return fmt.Errorf("workspace snapshot: %w", err)
 		}
 	}
 	selected, err := s.isolatedAgentSkillSelection(draft)
 	if err != nil {
-		return err
+		return fmt.Errorf("skill selection: %w", err)
 	}
 	draft.skillSnapshots, err = s.freezeRunSkillSnapshots(draft.userID, selected)
-	return err
+	if err != nil {
+		return fmt.Errorf("skill snapshots: %w", err)
+	}
+	return nil
 }
 
 // buildCloudAgentRunPrompt compiles the system prompt, the canonical request
@@ -464,7 +478,7 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 	runtime := draft.firstStepRuntime(stepLimits)
 	run, err := s.newCloudAgentExecution(userID, id, req.CanvasID, draft.linkedParentID, draft.conversationID, &runtime)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("new agent execution: %w", err)
 	}
 	// 占位任务不执行任何模型调用：它的报价只用于"建 run 就要有预留"这一步，
 	// 真实首步报价由首个 PiModelStep 按 Node 的最终信封重新计算并在同一事务里换单。
@@ -482,7 +496,7 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 			}
 			return s.CloudAgentRun(userID, ref.Identity.ID)
 		}
-		return nil, err
+		return nil, fmt.Errorf("create agent task: %w", err)
 	}
 	// creationPrepare 只做准入计算，不落库；密钥保护与序列化仍由这里负责，
 	// 交给仓储的 InputJSON 必须是最终形态。
@@ -508,7 +522,11 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 	if err = s.createCloudAgentRunWithinStorageQuota(run, task, prepare.Order, runtimePolicy, cloudAgentConversationSkillRows(run.ConversationID, draft.skillSnapshots)); err != nil {
 		return s.cloudAgentRunStoreError(draft, runtimePolicy, err)
 	}
-	return s.CloudAgentRun(userID, task.ID)
+	runOut, readErr := s.CloudAgentRun(userID, task.ID)
+	if readErr != nil {
+		return nil, fmt.Errorf("read created agent run: %w", readErr)
+	}
+	return runOut, nil
 }
 
 // firstStepRuntime 首个模型步之前的运行状态（P1.5）。它与旧运行的差别只有三处，且都显式记账：
@@ -581,7 +599,7 @@ func (s *Service) cloudAgentRunStoreError(draft *cloudAgentRunDraft, runtimePoli
 		}
 		return s.CloudAgentRun(userID, ref.Identity.ID)
 	}
-	return nil, err
+	return nil, fmt.Errorf("cloud agent store: %w", err)
 }
 
 func cloudAgentParentDefinitionMismatch(capabilities *AgentCapabilitySnapshot, id string) bool {

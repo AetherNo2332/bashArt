@@ -15,7 +15,6 @@ const (
 	maxToolNameRunes         = 64
 	maxStaticFragmentBytes   = 64 << 10
 	fragmentDirPrefix        = "fragments"
-	toggleScopeConversation  = "conversation"
 	dockingFloating          = "floating"
 	dockingFloatingAndDocked = "floating-and-docked"
 )
@@ -30,12 +29,11 @@ var (
 	allowedMemoryPolicy  = []string{"", "off", "scope"}
 	allowedInteractions  = []string{"", "ask_user"}
 	allowedContextBuilds = []string{"canvas_catalog", "drama_episode", "scope_memory"}
-	allowedFeatureConds  = []string{"storyboard", "webSearch", "visionFromModel", "shortplayFromCanvas"}
+	allowedFeatureConds  = []string{"webSearch", "visionFromModel", "shortplayFromCanvas"}
 	allowedPanelSlots    = []string{
 		"episode-target",
 		"canvas-context",
 		"canvas-undo",
-		"storyboard-toggle",
 	}
 )
 
@@ -94,17 +92,6 @@ func validateTools(profile Profile) error {
 	}
 	// TODO(P3): cross-check profile.Tools.ReadOnly against agentToolRegistry writeOnly tools
 	// and verify each business tool belongs to profile.BusinessType once wired into internal/app.
-	if err := validateToolFeatures(profile); err != nil {
-		return err
-	}
-	return nil
-}
-
-func validateToolFeatures(profile Profile) error {
-	features := profile.Tools.Features
-	if features.Storyboard.Supported && features.Storyboard.ToggleScope != toggleScopeConversation {
-		return fmt.Errorf("profile %q: invalid storyboard toggleScope %q", profile.ID, features.Storyboard.ToggleScope)
-	}
 	return nil
 }
 
