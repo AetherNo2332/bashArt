@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"yingce/backend/internal/agentcontext"
 	"yingce/backend/internal/model"
 )
 
@@ -43,18 +42,34 @@ func TestCloudAgentModelSelectionCompactionRequery(t *testing.T) {
 		{"role": "assistant", "content": "先重新查询当前模型与价格"},
 		{"role": "user", "content": state.Request.Prompt},
 	}
-	seedPiCompactionMessages(t, db, run, state.Canonical.Messages)
+	revision, leaf := seedPiCompactionMessages(t, db, run, state.Canonical.Messages)
 	run = saveCloudAgentCompactionState(t, s, run, &state)
-	operation := beginPiCompactionForTest(t, s, run, "manual")
-	body, err := json.Marshal(agentcontext.Checkpoint{Version: agentcontext.Version, HistorySummary: "继续镜头，重新查询模型", CurrentWork: "生成视频", NextStep: "model_list"})
+	preparation := piNativePreparationMetadataJSON(t, "pi-compact-message-3", 24000, false, 2, 0, "")
+	operation, err := s.PiBeginContextCompaction(run.UserID, run.ID, run.LeaseOwner, PiContextCompactionStart{
+		SessionRevision: revision, ActiveLeafID: leaf, Reason: "manual", TokensBefore: 24000, Preparation: preparation,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := json.Marshal(map[string]any{"text": string(body)})
+	summary := "继续镜头，重新查询模型与当前价格"
+	callView, err := s.PiNativeContextCompactionModel(run.UserID, run.ID, run.LeaseOwner, operation.OperationID,
+		PiNativeCompactionModelRequest{CallID: "history", SystemPrompt: "Summarize the conversation.", Prompt: "Keep shot continuity.", MaxTokens: 2000})
 	if err != nil {
 		t.Fatal(err)
 	}
-	setPiCompactionTaskResult(t, db, operation.TaskID, model.TaskStatusSucceeded, string(result))
+	result, err := json.Marshal(map[string]any{"text": summary, "stopReasonKind": "stop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Task{}).Where("id = ?", callView.TaskID).Updates(map[string]any{
+		"status": model.TaskStatusSucceeded, "result_json": string(result),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PiFinishNativeContextCompaction(run.UserID, run.ID, run.LeaseOwner, operation.OperationID,
+		PiNativeCompactionComplete{Summary: summary}); err != nil {
+		t.Fatal(err)
+	}
 	ready := queryPiCompactionForTest(t, s, run, operation.OperationID)
 	commitPiCompactionForTest(t, s, run, ready, "selection-contract-compaction")
 	run, state = decodeCloudAgentCompactionState(t, s, run.ID)
