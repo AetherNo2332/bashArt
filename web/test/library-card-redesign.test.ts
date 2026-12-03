@@ -55,10 +55,11 @@ describe("canvas library card", () => {
         expect(page).not.toContain("删除当前已加载画布");
         expect(page).not.toContain("更多画布操作");
     });
-    test("grid caps at five columns and cover uses a 4:3 media mosaic", () => {
+    test("grid uses three columns and 16:9 covers with a single-column mobile layout", () => {
         expect(card).toContain("quiet mosaic");
-        expect(css).toMatch(/\.canvas-collection-grid \{[^}]*calc\(\(100% - 4 \* var\(--canvas-card-gap-x\)\) \/ 5\)/);
-        expect(css).toMatch(/\.canvas-collection-preview \{[^}]*aspect-ratio: 4 \/ 3;/);
+        expect(css).toMatch(/\.canvas-collection-grid \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
+        expect(css).toMatch(/\.canvas-collection-preview \{[^}]*aspect-ratio: 16 \/ 9;/);
+        expect(css).toMatch(/@media \(max-width: 620px\) \{.*?\.canvas-collection-grid,[^{]*\{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
         expect(css).toMatch(/\.canvas-project-mosaic\[data-count="3"\] > :first-child \{ grid-row: span 2; \}/);
     });
     test("secondary actions are revealed on hover/focus and always visible without hover", () => {

@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { moduleGroupSource } from "./helpers/module-group-source";
 
-describe("asset library category sidebar", () => {
-    test("keeps type, business and folder filters in a left-hand nav", () => {
+describe("asset library category filters", () => {
+    test("keeps type, business and folder filters above the unified collection", () => {
         const page = moduleGroupSource("pages/assets/index.tsx");
         const css = readFileSync(resolve(import.meta.dir, "../src/styles/workspace-product.css"), "utf8");
         expect(page).toContain('className="assets-collection-layout"');
@@ -17,7 +17,8 @@ describe("asset library category sidebar", () => {
         expect(libraryZh.assets.page).toMatchObject({ kindFilter: "素材类型", myFolders: "我的分类" });
         expect(libraryZh.assets.batch.category).toBe("业务分类");
         expect(JSON.stringify(libraryZh)).not.toContain("全部自定义分类");
-        expect(css).toMatch(/\.assets-collection-layout\s*\{[^}]*grid-template-columns:\s*220px minmax\(0, 1fr\)/s);
+        expect(css).toMatch(/\.assets-collection-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/s);
+        expect(css).toMatch(/\.assets-collection-filters\s*\{[^}]*position:\s*static/s);
     });
 });
 
