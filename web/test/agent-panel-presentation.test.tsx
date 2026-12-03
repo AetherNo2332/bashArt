@@ -120,14 +120,13 @@ test("assistant template replacement treats names literally", () => {
 });
 
 test("permission modes have distinct icons, not just distinct colors", () => {
-    const icons = (["read_only", "request_approval", "auto"] as const).map((mode) => {
+    const icons = (["request_approval", "auto"] as const).map((mode) => {
         const Icon = agentPermissionVisual(mode).icon;
         return renderToStaticMarkup(<Icon />);
     });
-    expect(new Set(icons).size).toBe(3);
-    expect(icons[0]).toContain("lucide-lock-keyhole");
-    expect(icons[1]).toContain("lucide-shield-check");
-    expect(icons[2]).toContain("lucide-sparkles");
+    expect(new Set(icons).size).toBe(2);
+    expect(icons[0]).toContain("lucide-shield-check");
+    expect(icons[1]).toContain("lucide-sparkles");
 });
 
 test("cloud Agent starts in automatic approval mode", async () => {

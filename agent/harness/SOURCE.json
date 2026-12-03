@@ -5,19 +5,19 @@
       "file": "SYSTEM_POLICY.md",
       "source": "backend/internal/prompts/agent-system-policy.md",
       "stripFrontmatter": true,
-      "sha256": "5bbf3edde62f23cc831d8ce7ca028a5ec43ff2ba7346bbb03c5e56680581e3bf"
+      "sha256": "2db46fe38ee7024b406278e4a1683058dc93e0a9563c743ed86545f359d24689"
     },
     {
       "file": "MEDIA_POLICY.md",
       "source": "backend/internal/prompts/agent-media-policy.md",
       "stripFrontmatter": true,
-      "sha256": "cca7a76fb096c51af8733dc0d8b5a4606a4582cc0da7d20c68fad16b6d52b485"
+      "sha256": "0716cc5eda41e86a109b3932d33d7c5a223c9f7cf788c4bc8e6ece640c9067f5"
     },
     {
       "file": "TOOL_DESCRIPTIONS.md",
       "source": "backend/internal/app/agent-tool-descriptions.md",
       "stripFrontmatter": false,
-      "sha256": "0fb9bcea4890dc8f88713ea1f1c064cd3033aff72a80b4c2e892d7fbff01c15e"
+      "sha256": "11f4c5546725a18e6b51c1f05677cc2fcc85fd3d9cdf91e229c7ff06ef0cecae"
     }
   ]
 }

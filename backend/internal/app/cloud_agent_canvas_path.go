@@ -4,12 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
-	"unicode/utf8"
-
 	"yingce/backend/internal/canvas/capability"
-	"yingce/backend/internal/canvas/document"
 )
 
 type canvasCommandFS struct {
@@ -19,6 +15,9 @@ type canvasCommandFS struct {
 	nodes    []canvasCommandNode
 	byID     map[string]int
 	byPath   map[string]int
+	// projection 是字段级读集投影：nil 时字段索引 fail-open 到类型级声明全集，
+	// 与读账本 ReadLedgerCapture 的 fail-closed 判据在调用侧合成。
+	projection *canvasNodeFieldProjection
 }
 
 type canvasCommandNode struct {
@@ -30,16 +29,22 @@ type canvasCommandNode struct {
 	Path       string
 	Descriptor capability.Descriptor
 	Known      bool
+	Projection *canvasNodeFieldProjection
+	models     *cloudAgentNodeModels
+	readNode   map[string]any
 }
 
-func newCanvasCommandFS(canvasID string, doc map[string]any, revision int64) *canvasCommandFS {
+func newCanvasCommandFS(canvasID string, doc map[string]any, revision int64, projections ...*canvasNodeFieldProjection) *canvasCommandFS {
 	fs := &canvasCommandFS{canvasID: canvasID, revision: revision, doc: doc, byID: map[string]int{}, byPath: map[string]int{}}
+	if len(projections) > 0 {
+		fs.projection = projections[0]
+	}
 	for _, node := range creationMaps(doc["nodes"]) {
 		id := strings.TrimSpace(stringValue(node["id"]))
 		if id == "" {
 			continue
 		}
-		entry := canvasCommandNode{ID: id, Node: node, Type: strings.TrimSpace(stringValue(node["type"]))}
+		entry := canvasCommandNode{ID: id, Node: node, Type: strings.TrimSpace(stringValue(node["type"])), Projection: fs.projection}
 		entry.ScopeID = strings.TrimSpace(stringValue(node["scopeId"]))
 		descriptor, known := cloudAgentNodeCapabilityForNode(node)
 		if known {
@@ -220,15 +225,27 @@ func canvasCommandFields(entry canvasCommandNode) []canvasCommandField {
 	if !entry.Known {
 		return nil
 	}
+	// 字段声明以 capability 为真源，节点级可见性由注入的投影决定；
+	// 读路径与写路径共用这一个索引，不另建字段表。
+	active := canvasShellActiveFields(entry, entry.Projection)
 	fields := make([]canvasCommandField, 0, len(entry.Descriptor.Fields)+len(entry.Descriptor.PatchFields))
 	seen := map[string]bool{}
 	for _, key := range entry.Descriptor.Fields.Ordered() {
+		if _, ok := active[key]; !ok {
+			continue
+		}
 		field := entry.Descriptor.Fields[key]
 		copied := field
 		fields = append(fields, canvasCommandField{
 			Key: key, Kind: canvasCommandFieldKind(field.Kind), Extension: canvasCommandFieldKindExtension(field.Kind), Label: field.Label,
 			Writable: field.Writable || field.Editable, Reference: field.Reference, Field: &copied,
 		})
+		if key == "model" || key == "generationSpec" {
+			if patch, ok := entry.Descriptor.PatchFields[key]; ok {
+				fields[len(fields)-1].Field = nil
+				fields[len(fields)-1].Patch = &patch
+			}
+		}
 		seen[key] = true
 	}
 	keys := make([]string, 0, len(entry.Descriptor.PatchFields))
@@ -252,6 +269,16 @@ func canvasCommandFields(entry canvasCommandNode) []canvasCommandField {
 			Key: key, Kind: canvasCommandPatchKind(patch.Kind), Extension: canvasCommandPatchExtension(patch), Label: patch.Label,
 			Writable: entry.Descriptor.CanUpdate, Patch: &copied,
 		})
+	}
+	if entry.readNode != nil && cloudAgentNodeModelMode(entry.Node, entry.Descriptor, nil) != "" {
+		info := capability.PatchField{Kind: "object", Path: "metadata.modelInfo"}
+		fields = append(fields, canvasCommandField{Key: "modelInfo", Kind: "object", Extension: ".json", Label: "当前模型选择状态", Patch: &info})
+	}
+	for _, file := range canvasShellSyntheticFieldFiles(entry.Descriptor) {
+		fields = append(fields, canvasCommandField{Key: strings.TrimSuffix(file.Name, ".json"), Kind: "object", Extension: ".json", Label: file.Label})
+	}
+	for _, product := range canvasShellProductFiles(entry) {
+		fields = append(fields, canvasCommandField{Key: "result", Kind: "object", Extension: product.Ext, Label: "当前媒体产物"})
 	}
 	return fields
 }
@@ -323,6 +350,11 @@ func canvasCommandPatchKind(kind string) string {
 
 func canvasCommandFieldByName(entry canvasCommandNode, name string) (string, bool) {
 	key := strings.TrimSpace(name)
+	for _, field := range canvasCommandFields(entry) {
+		if key == field.Key+canvasCommandFieldExtension(field) {
+			return field.Key, true
+		}
+	}
 	for _, ext := range []string{".txt", ".md", ".json", ".list", ".num", ".bool"} {
 		if strings.HasSuffix(strings.ToLower(key), ext) {
 			key = key[:len(key)-len(ext)]
@@ -381,6 +413,40 @@ func canvasCommandFieldFileNames(entry canvasCommandNode) []string {
 }
 
 func canvasCommandFieldValue(entry canvasCommandNode, key string) (any, bool) {
+	if entry.Projection != nil {
+		switch key {
+		case "size":
+			value, _ := entry.Projection.aspectRatioRead(entry.Node)
+			return value, true
+		case "params":
+			value, err := entry.Projection.paramRead(entry.Node)
+			return value, err == nil
+		case "params.schema":
+			text, err := entry.Projection.paramSchemaJSON(entry.Node)
+			if err != nil {
+				return map[string]any{"parameters": []any{}}, true
+			}
+			var value any
+			if json.Unmarshal([]byte(text), &value) == nil {
+				return value, true
+			}
+			return nil, false
+		}
+	}
+	if key == "result" {
+		for _, product := range canvasShellProductFiles(entry) {
+			return map[string]any{"kind": product.Kind, "status": product.Status, "width": product.Width, "height": product.Height, "durationMs": product.DurationMs}, true
+		}
+	}
+	if entry.readNode != nil {
+		entry.Node = entry.readNode
+		if field, _ := canvasCommandFieldByName(entry, key); field == "model" {
+			meta, _ := entry.Node["metadata"].(map[string]any)
+			if info, ok := meta["modelInfo"].(map[string]any); ok && info["status"] != "available" && info["status"] != "unset" {
+				return info["message"], true
+			}
+		}
+	}
 	field, ok := canvasCommandFieldByName(entry, key)
 	if !ok {
 		return nil, false
@@ -393,7 +459,7 @@ func canvasCommandFieldValue(entry canvasCommandNode, key string) (any, bool) {
 			return declaration.Field.Value(entry.Node)
 		}
 		if declaration.Patch != nil {
-			return canvasCommandReadDotted(entry.Node, declaration.Patch.Path)
+			return canvasCommandPatchRead(entry, field, declaration.Patch.Path)
 		}
 	}
 	return nil, false
@@ -412,113 +478,4 @@ func canvasCommandReadDotted(node map[string]any, path string) (any, bool) {
 		}
 	}
 	return current, true
-}
-
-func canvasCommandValueText(value any) string {
-	switch typed := value.(type) {
-	case nil:
-		return ""
-	case string:
-		return typed
-	case bool:
-		return strconv.FormatBool(typed)
-	case float64:
-		return strconv.FormatFloat(typed, 'f', -1, 64)
-	case float32:
-		return strconv.FormatFloat(float64(typed), 'f', -1, 32)
-	case int:
-		return strconv.Itoa(typed)
-	case int64:
-		return strconv.FormatInt(typed, 10)
-	default:
-		encoded, err := json.MarshalIndent(value, "", "  ")
-		if err != nil {
-			return fmt.Sprint(value)
-		}
-		return string(encoded)
-	}
-}
-
-func canvasCommandRenderNode(entry canvasCommandNode) (string, error) {
-	if !entry.Known {
-		return "", canvasCommandError("command", "unsupported", fmt.Sprintf("节点 %s 的类型 %q 未注册能力，无法以文档形式读取；改用 canvas_get_state 查看基础信息", entry.ID, entry.Type))
-	}
-	text, err := document.Render(entry.Descriptor, entry.Node)
-	if err != nil {
-		return "", canvasCommandError("command", "invalid_value", fmt.Sprintf("节点 %s 无法渲染成文档：%s", entry.ID, err.Error()))
-	}
-	return text, nil
-}
-
-func canvasCommandSubmapIndex(fs *canvasCommandFS, submapID string) string {
-	children := fs.children(submapID)
-	if len(children) == 0 {
-		return "# 子节点：（空 submap；用 new --in " + submapID + " <type> <title> 创建）\n"
-	}
-	var out strings.Builder
-	out.WriteString("# 子节点（" + strconv.Itoa(len(children)) + " 个）：\n")
-	for _, child := range children {
-		out.WriteString("#   " + child.Path + "	" + strings.TrimSpace(stringValue(child.Node["title"])) + "\n")
-	}
-	return out.String()
-}
-
-func canvasCommandSplitLines(text string) []string {
-	return document.ValueLines(text)
-}
-
-func canvasCommandTruncate(text string, limit int) (string, bool) {
-	if utf8.RuneCountInString(text) <= limit {
-		return text, false
-	}
-	runes := []rune(text)
-	return string(runes[:limit]) + "\n# 输出已截断", true
-}
-
-func canvasCommandGlobMatch(pattern, path string) bool {
-	return canvasCommandGlobSegments(strings.Split(pattern, "/"), strings.Split(path, "/"))
-}
-
-func canvasCommandGlobSegments(pattern, path []string) bool {
-	if len(pattern) == 0 {
-		return len(path) == 0
-	}
-	if pattern[0] == "**" {
-		for index := 0; index <= len(path); index++ {
-			if canvasCommandGlobSegments(pattern[1:], path[index:]) {
-				return true
-			}
-		}
-		return false
-	}
-	if len(path) == 0 || !canvasCommandGlobSegment(pattern[0], path[0]) {
-		return false
-	}
-	return canvasCommandGlobSegments(pattern[1:], path[1:])
-}
-
-func canvasCommandGlobSegment(pattern, text string) bool {
-	p, t := []rune(pattern), []rune(text)
-	pi, ti, star, mark := 0, 0, -1, 0
-	for ti < len(t) {
-		switch {
-		case pi < len(p) && (p[pi] == '?' || p[pi] == t[ti]):
-			pi++
-			ti++
-		case pi < len(p) && p[pi] == '*':
-			star = pi
-			mark = ti
-			pi++
-		case star >= 0:
-			pi = star + 1
-			mark++
-			ti = mark
-		default:
-			return false
-		}
-	}
-	for pi < len(p) && p[pi] == '*' {
-		pi++
-	}
-	return pi == len(p)
 }

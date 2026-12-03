@@ -32,7 +32,7 @@ func newMutationOrderRepository(t *testing.T) *Repository {
 func mutationOrderRecord(id string, createdAt time.Time, hasSubmittedTask bool) *model.CloudAgentCanvasMutation {
 	return &model.CloudAgentCanvasMutation{
 		ID: id, RunID: "run", UserID: "user", CanvasID: "canvas", StepID: "step-" + id,
-		Operation: "canvas_apply_ops", BeforeSnapshotHash: "before-" + id, AfterSnapshotHash: "after-" + id,
+		Operation: "canvas_apply_ops", BeforeRevision: 1, AfterRevision: 2,
 		Status: "applied", CreatedAt: createdAt, HasSubmittedTask: hasSubmittedTask,
 	}
 }

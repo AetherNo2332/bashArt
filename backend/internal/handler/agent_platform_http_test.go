@@ -106,7 +106,7 @@ func TestPlatformAgentHTTPContracts(t *testing.T) {
 	request := map[string]any{
 		"scope": map[string]any{"type": "platform", "id": "self"}, "canvasId": "",
 		"prompt": "你好，平台首句", "channelId": "sdk-text", "channelModelKey": "text-e2e",
-		"permissionMode": "read_only", "idempotencyKey": "platform-http-first",
+		"permissionMode": "request_approval", "idempotencyKey": "platform-http-first",
 		"budget": map[string]any{"maxCredits": 20},
 	}
 	status, envelope = call(cookie, http.MethodPost, "/agent/runs", request)

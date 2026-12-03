@@ -7,11 +7,18 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"yingce/backend/internal/canvas/capability"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
 func canvasCommandHandleRead(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
+	return canvasCommandHandleReadSnapshot(repo, userID, state, call, nil, services...)
+}
+
+// The observer receives the exact immutable document used to render the read.
+// It must never reload the repository when recording delivered fields.
+func canvasCommandHandleReadSnapshot(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, observe func(*canvasCommandFS, string), services ...*Service) (any, error) {
 	var args struct {
 		Command      string `json:"command"`
 		SnapshotHash string `json:"snapshotHash"`
@@ -36,8 +43,15 @@ func canvasCommandHandleRead(repo *repository.Repository, userID string, state *
 	if err != nil {
 		return nil, err
 	}
-	fs := newCanvasCommandFS(state.Request.CanvasID, doc, canvas.Revision)
 	service := firstService(services...)
+	var models *cloudAgentNodeModels
+	if service != nil {
+		models = &cloudAgentNodeModels{service: service, repo: repo, userID: userID}
+	}
+	fs, err := newCanvasCommandModelFS(state.Request.CanvasID, doc, canvas.Revision, models)
+	if err != nil {
+		return nil, err
+	}
 	outputs := make([]map[string]any, 0, len(steps))
 	var combined strings.Builder
 	for _, step := range steps {
@@ -52,6 +66,9 @@ func canvasCommandHandleRead(repo *repository.Repository, userID string, state *
 		combined.WriteString(output)
 	}
 	text, _ := canvasCommandTruncate(combined.String(), 64<<10)
+	if observe != nil {
+		observe(fs, text)
+	}
 	return map[string]any{
 		"canvasId": state.Request.CanvasID, "command": strings.TrimSpace(args.Command),
 		"output": text, "steps": outputs, "snapshotHash": cloudAgentCanvasHash(doc),
@@ -73,6 +90,9 @@ func canvasCommandExecRead(repo *repository.Repository, userID string, state *cl
 	case "ls":
 		return canvasCommandList(fs, step.Args)
 	case "cat":
+		if isCanvasRootReadme(step.Args) {
+			return canvasCommandRootReadme(), nil
+		}
 		return canvasCommandCat(fs, step.Args, step.Number)
 	case "grep":
 		return canvasCommandGrep(fs, step.Args, step.Number)
@@ -114,6 +134,9 @@ func canvasCommandList(fs *canvasCommandFS, args []string) (string, error) {
 			rest = append(rest, arg)
 		}
 	}
+	if isCanvasRootReadme(rest) {
+		return canvasCommandRootReadme(), nil
+	}
 	if len(rest) == 0 {
 		return canvasCommandRootListing(fs, long), nil
 	}
@@ -153,17 +176,76 @@ func canvasCommandList(fs *canvasCommandFS, args []string) (string, error) {
 	return "", canvasCommandError("command", "not_found", canvasCommandPathMissing(fs, path))
 }
 
+// canvasCommandTypes 是模型的类型/字段/引用约束清单：只从 capability 注册表
+// （capability/builtin.go 声明）派生，不在 app 侧另建第二份类型表。
 func canvasCommandTypes() string {
 	var out strings.Builder
 	for _, descriptor := range canvasCapabilityRegistry.AgentList() {
-		out.WriteString(descriptor.Type + "	" + descriptor.Label + "	" + descriptor.Purpose + "\n")
+		out.WriteString(canvasCommandTypeCard(descriptor))
+		out.WriteString("\n")
 	}
+	return strings.TrimRight(out.String(), "\n")
+}
+
+// canvasCommandTypeCard 把一个能力声明渲染成「有哪些类型 / 可写字段 / 引用约束」。
+// 只读投影字段与 result.* 也列出来，但明确标记只读，避免模型误以为可写。
+func canvasCommandTypeCard(descriptor capability.Descriptor) string {
+	var out strings.Builder
+	out.WriteString(descriptor.Type + "	" + descriptor.Label + "	" + descriptor.Purpose + "\n")
+	if len(descriptor.GoodFor) > 0 {
+		out.WriteString("  适合：" + strings.Join(descriptor.GoodFor, "；") + "\n")
+	}
+	if len(descriptor.NotIdealFor) > 0 {
+		out.WriteString("  不适合：" + strings.Join(descriptor.NotIdealFor, "；") + "\n")
+	}
+	for _, key := range descriptor.Fields.Ordered() {
+		field := descriptor.Fields[key]
+		mark := "只读"
+		if field.Writable || field.Editable {
+			mark = "可写"
+		}
+		line := "  " + field.AddressKey(key) + canvasCommandFieldKindExtension(field.Kind) + "	" + mark + "	" + field.Label
+		if field.Reference {
+			line += "	引用字段"
+		}
+		out.WriteString(line + "\n")
+	}
+	connection := descriptor.Connection
+	if connection.CanReference {
+		out.WriteString("  引用：可作为引用输入")
+	} else {
+		out.WriteString("  引用：不可作为引用输入")
+	}
+	if len(connection.AcceptedInputKinds) > 0 {
+		out.WriteString("，接受 " + strings.Join(connection.AcceptedInputKinds, "/"))
+	}
+	if connection.MaxInputCount > 0 {
+		out.WriteString("，最多 " + strconv.Itoa(connection.MaxInputCount) + " 个输入")
+	}
+	out.WriteString("；connections 是服务端按这些字段派生的只读结果\n")
+	return strings.TrimRight(out.String(), "\n")
+}
+
+func isCanvasRootReadme(args []string) bool {
+	return len(args) == 1 && strings.EqualFold(canvasCommandPathKey(args[0]), "README.md")
+}
+
+// canvasCommandRootReadme 是根目录 README 的虚拟文件：把能力卡入口、字段
+// 可写性和引用约束的发现路径放进模型能 cat 到的地方，不另建第二套声明。
+func canvasCommandRootReadme() string {
+	var out strings.Builder
+	out.WriteString("canvas 根 README\n")
+	out.WriteString("节点是目录（./<节点ID>/），字段是文件（./<节点ID>/<字段>.<ext>）；submap 子节点在 ./<submapID>/<localId>/。\n")
+	out.WriteString("能力卡入口：ls --types 列出每种类型的用途、可写字段与引用约束；cat README.md 看本说明；help 看命令表。\n")
+	out.WriteString("字段可写性以 capability 声明为真源：标记「可写」的字段文件可用 edit 或 cat > heredoc 写；「只读」字段与 result.* 只能读。\n")
+	out.WriteString("引用关系由字段表达（referenceNodeIds / referenceTextNodeIds / 首尾帧等）；connections 是服务端派生的只读结果，Agent 不维护边。\n")
 	return strings.TrimRight(out.String(), "\n")
 }
 
 func canvasCommandRootListing(fs *canvasCommandFS, long bool) string {
 	var out strings.Builder
 	out.WriteString("画布 " + fs.canvasID + "（revision " + strconv.FormatInt(fs.revision, 10) + "）\n")
+	out.WriteString("cat README.md 看能力卡入口；ls --types 列类型/可写字段/引用约束\n")
 	byType := map[string][]canvasCommandNode{}
 	for _, entry := range fs.topLevel() {
 		byType[entry.Type] = append(byType[entry.Type], entry)
@@ -388,8 +470,10 @@ func canvasCommandHelp() string {
 		}
 		out.WriteString(spec.Usage + marker + "\n  " + spec.Summary + "\n")
 	}
-	out.WriteString("\n分隔：支持 &&、; 和换行；不支持 ||。管道只支持 cat/head/tail 接 head/tail/grep/wc。\n")
-	out.WriteString("正文写入用 heredoc：cat > ./image-1/prompt.txt <<'EOF'\n文本\nEOF\n")
+	out.WriteString("\n分隔：支持 &&、; 和换行；不支持 ||。管道只支持 cat/head/tail 接 head/tail/grep/wc，过滤段在门面真实执行。\n")
+	out.WriteString("能力卡：cat README.md 看入口，ls --types 列类型/可写字段/引用约束。\n")
+	out.WriteString("多行正文 heredoc：cat > ./image-1/prompt.txt <<'EOF'\n文本\nEOF\n")
+	out.WriteString("也可写 edit <字段文件> <<'EOF' 或 new <type> <标题> --prompt <<'EOF'。\n")
 	return out.String()
 }
 

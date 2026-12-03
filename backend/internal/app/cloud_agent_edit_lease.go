@@ -36,10 +36,9 @@ func (s *Service) executeCloudAgentToolCall(run *model.CloudAgentExecution, stat
 	if decodeErr := json.Unmarshal(encoded, &restored); decodeErr != nil {
 		return decodeErr
 	}
-	restored.Request.subagent = baseline.Request.subagent
 	// Use the original revision. If another call committed after rollback, the
 	// existing CAS reports a conflict and the caller must reread; never overwrite
-	// that call's observations, receipts, or subagent state with our snapshot.
+	// that call's observations or receipts with our snapshot.
 	err = s.persistCloudAgentLeaseRejection(run, &restored, call, lease)
 	if err == nil {
 		*state = restored

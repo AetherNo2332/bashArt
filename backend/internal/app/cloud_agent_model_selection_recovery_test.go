@@ -86,6 +86,7 @@ func TestCloudAgentModelSelectionLegacyHistoryContinues(t *testing.T) {
 	if parameters == nil || validateCloudAgentToolArguments(parameters, legacy.Function.Arguments) == nil {
 		t.Fatal("new round accepted legacy bare selection")
 	}
+	agentMediaReadRun(t, s, child.ID)
 	_, state = agentSettleToolStep(t, s, db, child.ID, "history-models", "model_list", `{"mode":"video","durationSeconds":5,"size":"9:16","referenceNodeIds":["hero","cat"]}`)
 	catalog := selectionQueryReceipt(t, &state, "history-models")
 	wire, err := json.Marshal(catalog.Models[0].EffectiveSpecs)

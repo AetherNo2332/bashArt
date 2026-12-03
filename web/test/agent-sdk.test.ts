@@ -8,7 +8,7 @@ const input = {
     canvasId: "canvas-123",
     scope: { type: "canvas" as const, id: "canvas-123" },
     prompt: "分析剧情",
-    permissionMode: "read_only" as const,
+    permissionMode: "request_approval" as const,
     budget: { maxCredits: 20 },
     channelId: "channel",
     channelModelKey: "text-test",
@@ -229,7 +229,7 @@ test("bound SDK scope is frozen into body and query and conflicts fail before tr
     const explicit = {
         scope: { type: "platform" as const, id: "self" as const },
         prompt: "你好",
-        permissionMode: "read_only" as const,
+        permissionMode: "request_approval" as const,
         idempotencyKey: "platform-key-1",
     };
     await client.startRun(explicit);
@@ -248,7 +248,7 @@ test("SDK exposes scoped capabilities, complete queue and typed run pagination",
                 if (call.path.startsWith("/agent/capabilities")) {
                     return {
                         status: 200,
-                        body: { code: 0, data: { version: 3, permissionModes: ["read_only"], contextScopes: ["platform"], skills: false, writeTools: false, availability: { configured: true, readyWorkers: 1, queueReason: "", reason: "" } } },
+                        body: { code: 0, data: { version: 3, permissionModes: ["request_approval"], contextScopes: ["platform"], skills: false, writeTools: false, availability: { configured: true, readyWorkers: 1, queueReason: "", reason: "" } } },
                     };
                 }
                 if (call.path.includes("/queue/")) return { status: 200, body: { code: 0, data: {} } };
@@ -265,7 +265,7 @@ test("SDK exposes scoped capabilities, complete queue and typed run pagination",
         agentDefinitionId: "platform.default",
     });
     const capabilities = await client.getCapabilities();
-    expect(capabilities.permissionModes).toEqual(["read_only"]);
+    expect(capabilities.permissionModes).toEqual(["request_approval"]);
     await client.updateQueuedMessage("c1", "m1", { revision: 1, prompt: "改" });
     await client.cancelQueuedMessage("c1", "m1", 1);
     await client.updateConversationQueue("c1", { revision: 1, action: "pause" });

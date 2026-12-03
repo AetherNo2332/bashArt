@@ -57,7 +57,12 @@ func BuiltinRegistry() *Registry {
 			},
 		},
 		{
+			// U3 语义级退役（2026-12-01）：行表节点类型退出 Agent 可见面。
+			// 保留 descriptor 本体、Types()/Resolve() 与全部声明字段，兼容既有画布与
+			// 冻结的 tool schema enum；模型不得再通过 canvas new / 发现面创建行表。
+			// 判据见 docs/design/audit/11-storyboard-submap-equivalence.md §6。
 			Type: "batch-table", Version: "1", Label: "批量创作表", DefaultWidth: 1280, DefaultHeight: 560,
+			VisualOnly:  true,
 			Purpose:     "面向电商批量换装和创意生图的结构化任务表；每行绑定最多十组画布图片、可用 @参考图1 等位置引用编写独立提示词，也可设置全局提示词覆盖各行，并追踪生成结果。",
 			GoodFor:     []string{"商品与模特批量换装", "同一商品多场景创意图", "多组参考图组合生成", "批量结果追踪与失败重试"},
 			NotIdealFor: []string{"通用数据库或库存管理", "单张图片快速试验", "多镜头叙事连续性"},
@@ -91,7 +96,10 @@ func BuiltinRegistry() *Registry {
 			},
 		},
 		{
+			// U3 语义级退役（2026-12-01）：script 是行表 storyboard 的上游别名，
+			// 与 batch-table 同批退出 Agent 可见面；保留声明字段与既有画布解析能力。
 			Type: "script", Version: "1", Label: "分镜脚本", DefaultWidth: 920, DefaultHeight: 360,
+			VisualOnly:    true,
 			Purpose:       "维护结构化的多镜头脚本，支持镜头级审查、修改和媒体关联。",
 			GoodFor:       []string{"多镜头规划", "镜头连续性", "逐镜审查和微调", "逐镜生成图片或视频", "需要他人接手维护的内容"},
 			NotIdealFor:   []string{"只有一个画面的快速试验", "一次性临时提示词", "仅需要阅读排版的普通文档"},

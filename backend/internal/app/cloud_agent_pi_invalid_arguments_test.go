@@ -177,15 +177,9 @@ func TestPiMixedMalformedBatchPreservesSuccessfulWriteAcrossRestart(t *testing.T
 	if err := db.FirstOrCreate(&model.User{}, model.User{ID: "user", Status: model.UserStatusActive}).Error; err != nil {
 		t.Fatal(err)
 	}
-	canvas, err := s.repo.CanvasProjectForUser("user", run.CanvasID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
-	write := parityCall("canvas_apply_ops", map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "ops": []any{
+	agentMediaReadRun(t, s, run.ID)
+	run, _ = reloadPiRun(t, s, run.ID)
+	write := parityCall("canvas_apply_ops", map[string]any{"ops": []any{
 		map[string]any{"type": "add_node", "id": "once", "nodeType": "text", "content": "write once"},
 	}})
 	write.ID = "written"

@@ -116,13 +116,11 @@ func TestCloudAgentEmptyCanvasRepairAcrossCheckpoints(t *testing.T) {
 					advance()
 					advance()
 				}
-				doc, _ := creationDocument(canvas.PayloadJSON)
-				hash := cloudAgentCanvasHash(doc)
-				bad := `{"snapshotHash":"` + hash + `","ops":[{"id":"note","nodeType":"text"}]}`
+				bad := `{"ops":[{"id":"note","nodeType":"text"}]}`
 				if scenario == "connection_repaired" {
 					// 连线操作已停用：整批（含合法的两个 add_node）不落地，并按可修复的
 					// 参数错误回给模型一次修复机会（connection_ops_disabled）。
-					bad = `{"snapshotHash":"` + hash + `","ops":[{"type":"add_node","id":"note","nodeType":"text"},{"type":"add_node","id":"doc","nodeType":"markdown"},{"type":"connect_nodes","id":"edge","fromNodeId":"note","toNodeId":"note"}]}`
+					bad = `{"ops":[{"type":"add_node","id":"note","nodeType":"text"},{"type":"add_node","id":"doc","nodeType":"markdown"},{"type":"connect_nodes","id":"edge","fromNodeId":"note","toNodeId":"note"}]}`
 				}
 				attempts := 3
 				if scenario == "connection_repaired" {
@@ -156,7 +154,7 @@ func TestCloudAgentEmptyCanvasRepairAcrossCheckpoints(t *testing.T) {
 					inject(fmt.Sprintf("read-%d", attempt), "canvas_get_state", `{}`)
 					advance()
 				}
-				inject("corrected", "canvas_apply_ops", `{"snapshotHash":"`+hash+`","ops":[{"type":"add_node","id":"note","nodeType":"text"}]}`)
+				inject("corrected", "canvas_apply_ops", `{"ops":[{"type":"add_node","id":"note","nodeType":"text"}]}`)
 				if permission == "request_approval" {
 					run, state := load()
 					stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)

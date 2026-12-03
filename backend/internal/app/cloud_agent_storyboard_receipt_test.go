@@ -70,6 +70,11 @@ func (f *storyboardReceiptFixture) edit(t *testing.T, callID string, args map[st
 	if err != nil {
 		t.Fatal(err)
 	}
+	internal := result.(map[string]any)
+	beforeHash, afterHash := internal["beforeSnapshotHash"], internal["snapshotHash"]
+	if internal["changed"] == false && beforeHash != afterHash || internal["changed"] == true && beforeHash == afterHash {
+		t.Fatalf("server history hashes disagree with actual change: %+v", internal)
+	}
 	return cloudAgentModelToolResult(call.Function.Name, result).(map[string]any)
 }
 
@@ -93,8 +98,8 @@ func TestStoryboardEditReceiptScalesWithChanges(t *testing.T) {
 			if len(changes) != 1 || changes[0]["rowId"] != firstID || !reflect.DeepEqual(changes[0]["changedFields"], []string{"dialogue"}) {
 				t.Fatalf("receipt does not identify actual field changes: %+v", changes)
 			}
-			if receipt["snapshotHash"] == receipt["beforeSnapshotHash"] {
-				t.Fatal("content change did not produce a new snapshot")
+			if receipt["snapshotHash"] != nil || receipt["beforeSnapshotHash"] != nil {
+				t.Fatal("model receipt exposed internal recovery tokens")
 			}
 			body, err := json.Marshal(receipt)
 			if err != nil {
@@ -118,9 +123,8 @@ func TestStoryboardNoopReceipt(t *testing.T) {
 	if receipt["applied"] != true || receipt["changed"] != false || receipt["affectedRows"] != 2 || len(creationMaps(receipt["changedRows"])) != 0 {
 		t.Fatalf("no-op is not explicit: %+v", receipt)
 	}
-	// edit 用写入前的画布哈希作为 snapshotHash 参数；无变化时回执里的新哈希必须与它相同。
-	if receipt["snapshotHash"] != args["snapshotHash"] {
-		t.Fatal("no-op changed content snapshot")
+	if receipt["snapshotHash"] != nil {
+		t.Fatal("model no-op receipt exposed internal recovery token")
 	}
 	if receipt["beforeSnapshotHash"] != nil {
 		t.Fatalf("model receipt should not carry beforeSnapshotHash: %+v", receipt)

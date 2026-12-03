@@ -403,10 +403,14 @@ func (p *continuationProvider) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	lastUser := ""
+	hasCanvasRead := false
 	var receipts []continuationSubmission
 	for _, message := range body.Messages {
 		raw, _ := json.Marshal(message.Content)
 		text := strings.ReplaceAll(string(raw), `\"`, `"`)
+		if message.Role == "tool" && strings.Contains(text, `"nodes"`) && strings.Contains(text, `"totalNodes"`) {
+			hasCanvasRead = true
+		}
 		if message.Role == "user" && (strings.Contains(text, "CONTINUATION_SOURCE") || strings.Contains(text, "CONTINUATION_USER_PRIORITY") || strings.Contains(text, "[系统生成结果]")) {
 			lastUser = text
 		}
@@ -459,6 +463,11 @@ func (p *continuationProvider) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			if selectionID == "" {
 				delta = agentSDKToolDelta("model_list", `{"mode":"image","referenceNodeIds":[]}`)
 				delta["tool_calls"].([]any)[0].(map[string]any)["id"] = "continuation-model-list"
+				break
+			}
+			if !hasCanvasRead {
+				delta = agentSDKToolDelta("canvas_get_state", `{"view":"edit","connections":"incident"}`)
+				delta["tool_calls"].([]any)[0].(map[string]any)["id"] = "continuation-canvas-read"
 				break
 			}
 			args := map[string]any{"mode": "image", "referenceNodeIds": []string{}, "nodeId": fmt.Sprintf("continuation-image-%d", index), "title": fmt.Sprintf("Batch image %d", index), "prompt": fmt.Sprintf("CONTINUATION_IMAGE_%d", index), "selectionId": selectionID, "size": "1024x1024"}

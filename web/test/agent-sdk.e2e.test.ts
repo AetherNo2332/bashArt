@@ -17,7 +17,7 @@ test.skipIf(!baseUrl)(
         const common = {
             channelId: "sdk-text",
             channelModelKey: "text-e2e",
-            permissionMode: "read_only" as const,
+            permissionMode: "request_approval" as const,
             budget: { maxCredits: 20, maxSteps: 12 },
         };
         for (const kind of ["drama", "canvas"] as const) {
@@ -86,7 +86,7 @@ test.skipIf(!baseUrl)(
         const common = {
             channelId: "sdk-text",
             channelModelKey: "text-e2e",
-            permissionMode: "read_only" as const,
+            permissionMode: "request_approval" as const,
             budget: { maxCredits: 20, maxSteps: 12 },
         };
         const complete = async (client: ReturnType<typeof createAgentClient>, id: string) => {

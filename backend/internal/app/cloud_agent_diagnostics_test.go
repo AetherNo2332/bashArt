@@ -11,7 +11,7 @@ import (
 
 func TestCloudAgentCanvasArgumentFeedbackIdentifiesFailingOperation(t *testing.T) {
 	for _, tc := range []struct{ op, field, issue string }{
-		{`{"type":"add_node","id":"note","nodeType":"text","snapshotHash":"misplaced"}`, "ops[0].snapshotHash", "unexpected_field"},
+		{`{"type":"add_node","id":"note","nodeType":"text","snapshotHash":"misplaced"}`, "ops[0]", "unexpected_field"},
 		{`{"type":"add_node","nodeType":"text"}`, "ops[0].id", "required"},
 		{`{"type":"add_node","id":"note"}`, "ops[0].nodeType", "required"},
 		{`{"type":"connect_nodes","id":"edge","toNodeId":"target"}`, "ops[0].type", "connection_ops_disabled"},
@@ -21,7 +21,7 @@ func TestCloudAgentCanvasArgumentFeedbackIdentifiesFailingOperation(t *testing.T
 	} {
 		t.Run(tc.field+tc.issue, func(t *testing.T) {
 			call := cloudAgentCall{ID: "write"}
-			call.Function.Name, call.Function.Arguments = "canvas_apply_ops", `{"snapshotHash":"snapshot","ops":[`+tc.op+`]}`
+			call.Function.Name, call.Function.Arguments = "canvas_apply_ops", `{"ops":[`+tc.op+`]}`
 			// Malformed calls must fail before reading, approving, or writing.
 			_, err := prepareCloudAgentCanvasMutation(nil, "user", "canvas", call)
 			if err == nil {
@@ -44,10 +44,9 @@ func TestCloudAgentCanvasArgumentFeedbackIdentifiesFailingOperation(t *testing.T
 	// Replay the logged failure with only the misplaced field removed.
 	s, _, _ := agentMediaFixture(t)
 	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
 	call := cloudAgentCall{ID: "corrected"}
 	call.Function.Name = "canvas_apply_ops"
-	call.Function.Arguments = `{"snapshotHash":"` + cloudAgentCanvasHash(doc) + `","ops":[{"type":"add_node","id":"note","nodeType":"text"}]}`
+	call.Function.Arguments = `{"ops":[{"type":"add_node","id":"note","nodeType":"text"}]}`
 	plan, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", call)
 	if err != nil || plan == nil {
 		t.Fatalf("corrected call failed: %v", err)

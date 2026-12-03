@@ -140,7 +140,7 @@ func seedAgentSDKScopedSkills(t *testing.T, svc *service.Service) (string, *mode
 
 func agentSDKSkillRunRequest(business, prompt string) service.CloudAgentRequest {
 	req := service.CloudAgentRequest{CanvasID: "sdk-canvas", ChannelID: "sdk-text", ChannelModelKey: "text-e2e",
-		PermissionMode: "read_only", Prompt: prompt, IdempotencyKey: prompt}
+		PermissionMode: "request_approval", Prompt: prompt, IdempotencyKey: prompt}
 	req.Budget.MaxCredits, req.Budget.MaxSteps = 20, 12
 	if business == "drama" {
 		req.CanvasID, req.DramaEpisodeID = "", "sdk-episode"

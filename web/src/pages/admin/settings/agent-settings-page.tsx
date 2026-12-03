@@ -4,7 +4,6 @@ import { Link } from "react-router";
 import { AdminPageFrame } from "../components/admin-shell";
 import { RefreshCw, Save } from "lucide-react";
 import AgentSkillDefaultsSection from "./components/agent-skill-defaults-section";
-import AgentSubagentsAvailabilitySection from "./components/agent-subagents-availability-section";
 import AgentToolCount from "./components/agent-tool-count";
 import AgentWebSearchSection from "./components/agent-web-search-section";
 import "./agent-settings-page.css";
@@ -97,7 +96,6 @@ export default function AgentSettingsPage() {
                 <nav className="agent-settings-nav" aria-label="Agent 配置区域">
                     <a href="#tools">工具总数</a>
                     <a href="#config">调度配置</a>
-                    <a href="#subagents">动态子代理</a>
                     <a href="#web-search">联网搜索</a>
                     <a href="#skill-defaults">默认技能</a>
                 </nav>
@@ -174,9 +172,6 @@ export default function AgentSettingsPage() {
                         </Button>
                         <span className="text-sm text-foreground/60">{setting ? `已保存配置修订号 ${setting.revision}${dirty ? " · 有未保存调整" : ""}` : "配置尚未读取"}</span>
                     </div>
-                </section>
-                <section id="subagents" className="agent-settings-section space-y-4" aria-labelledby="agent-subagents-heading">
-                    <AgentSubagentsAvailabilitySection />
                 </section>
                 <section id="web-search" className="agent-settings-section space-y-4" aria-labelledby="agent-web-search-heading">
                     <AgentWebSearchSection />

@@ -41,6 +41,14 @@ type cloudAgentRunDraft struct {
 	canonical          canonicalAgentRequest
 	tools              []map[string]any
 	advertisedNames    []string
+	// prewarmDeclared 区分「创建方显式声明了 prewarm」与「程序只是服务端自动补位」：
+	// 前者声明了却跑不了要拒绝建 run，后者跳过并写进 PresetNote。
+	prewarmDeclared       bool
+	prewarmCache          map[string]cloudAgentCachedToolResult
+	prewarmLedger         *cloudAgentCanvasReadLedger
+	prewarmSnapshotHashes map[string]string
+	resolvedFingerprint   string
+	conversationFacts     *cloudAgentConversationFacts
 }
 
 func (s *Service) createCloudAgentRunScoped(userID string, req CloudAgentRequest, parentID string, scope *cloudAgentRunScope) (run *CloudAgentRun, err error) {
@@ -53,6 +61,11 @@ func (s *Service) createCloudAgentRunScoped(userID string, req CloudAgentRequest
 	}()
 	draft := &cloudAgentRunDraft{userID: userID, parentID: parentID, scope: scope, req: req}
 	if err := s.checkCloudAgentRunRequest(draft); err != nil {
+		return nil, err
+	}
+	// prewarm 前置步骤：续轮清空、首轮拒绝挂载变更、程序只读校验与技能入口补位。
+	// 必须在指纹计算之前，Prewarm 字段随请求进指纹。
+	if err := s.cloudAgentPrewarmBeforeFingerprint(draft); err != nil {
 		return nil, err
 	}
 	draft.id = cloudAgentID(userID, draft.req.IdempotencyKey)
@@ -101,11 +114,11 @@ func (s *Service) createCloudAgentRunScoped(userID string, req CloudAgentRequest
 // checkCloudAgentRunRequest validates the request, the caller and the canvas,
 // and enforces subagent consent when the run asks for subagents.
 func (s *Service) checkCloudAgentRunRequest(draft *cloudAgentRunDraft) error {
+	// These values are resolved from installed Skills by the server. Clients
+	// cannot declare a pre-frozen preset or inject its derived notes.
+	draft.req.PresetTools, draft.req.PresetSkills, draft.req.PresetNote = nil, nil, ""
 	if draft.req.Workflow == "image_to_director" {
 		return BadAuthRequest("图片转导演台工作流已下线：请在图片工具栏使用「生成预演台」，或让 Agent 调用 director 工具")
-	}
-	if draft.scope != nil {
-		draft.req.subagent = draft.scope.Subagent
 	}
 	if err := validateCloudAgentRequest(&draft.req); err != nil {
 		return err
@@ -118,6 +131,8 @@ func (s *Service) checkCloudAgentRunRequest(draft *cloudAgentRunDraft) error {
 		return err
 	}
 	draft.definition = definition
+	// 只读是 profile 的内部态，不占权限模式枚举；冻结进请求供工具编译与提示词裁剪使用。
+	draft.req.readOnlyProfile = definition.ReadOnly
 	canvas, err := s.authorizeAgentDefinition(definition, draft.userID, draft.req)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -126,26 +141,8 @@ func (s *Service) checkCloudAgentRunRequest(draft *cloudAgentRunDraft) error {
 		return err
 	}
 	draft.canvas = canvas
-	if draft.req.SubagentEnabled || draft.req.SubagentWriteEnabled {
-		if err := s.RequireFeature(FeatureAgentSubagents); err != nil {
-			return err
-		}
-		consent, consentErr := s.repo.AgentSubagentPolicy(draft.userID, draft.req.CanvasID)
-		if consentErr != nil {
-			return consentErr
-		}
-		if draft.req.SubagentEnabled && !consent.Enabled {
-			return kernel.Forbidden("当前画布未开启子代理授权")
-		}
-		if draft.req.SubagentWriteEnabled {
-			if !draft.req.SubagentEnabled || !consent.Enabled {
-				return kernel.Forbidden("子代理写入授权依赖子代理授权，请先开启子代理")
-			}
-			if !consent.WriteEnabled {
-				return kernel.Forbidden("当前画布未开启子代理写入授权")
-			}
-		}
-	}
+	// subagent 已退役：不再校验子代理授权与写入 carve；权限仅由请求自身的
+	// PermissionMode 与注册工具面决定（见 cloud_agent_permission.go）。
 	return nil
 }
 
@@ -165,7 +162,7 @@ func (s *Service) inheritCloudAgentParent(draft *cloudAgentRunDraft) error {
 	if err := agentRequireIsolatedContext(parentRef.State.Context, userID, agentBusinessScope(draft.req)); err != nil {
 		return err
 	}
-	if parentRef.State.Capabilities != nil && parentRef.State.Capabilities.DefinitionID != draft.definition.ID {
+	if cloudAgentParentDefinitionMismatch(parentRef.State.Capabilities, draft.definition.ID) {
 		return kernel.Forbidden("不能更换同一 Agent 会话的配置身份")
 	}
 	if parentRef.Identity.Status == "queued" || parentRef.Identity.Status == "running" {
@@ -194,6 +191,10 @@ func (s *Service) inheritCloudAgentParent(draft *cloudAgentRunDraft) error {
 	parentState, err := cloudAgentDecode(parentExecution)
 	if err != nil {
 		return WrapAppError(409, "上一轮 Agent 历史记录不完整，无法继续对话；请新建对话", err)
+	}
+	inheritCloudAgentConversationFacts(draft, &parentState)
+	if err := s.validateCloudAgentDraftSkillMount(draft, parentExecution, parentState); err != nil {
+		return err
 	}
 	// 跨轮只继承"视觉事实"：已经看过的画面与模型写下的观察（锚点会按当前画布重建）。
 	// 视觉事实跨轮继承：这一轮已经看过的画面与模型自己写下的观察随锚点带过来，
@@ -272,19 +273,22 @@ func (s *Service) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 			return fmt.Errorf("freeze anchor: %w", err)
 		}
 	}
-	if err := s.freezeCloudAgentRunWorkspace(draft); err != nil {
-		return fmt.Errorf("freeze workspace: %w", err)
-	}
 	// 看图能力取决于本轮渠道模型自己的合同，在建 run 时定格，运行期间不再变化。
 	draft.req.VisionEnabled = s.cloudAgentVisionEnabled(draft.req)
 	// 短剧资产工具只在短剧工作台的集画布上有对象可操作，同样在建 run 时按画布定格。
 	draft.req.ShortplayEnabled = s.cloudAgentShortplayCanvas(draft.userID, draft.canvas)
+	// Freeze authorized versions before resolving their recipe metadata.
+	if err := s.freezeCloudAgentRunWorkspace(draft); err != nil {
+		return err
+	}
+	if err := s.cloudAgentPresetFreeze(draft); err != nil {
+		return err
+	}
+	if err := validateCloudAgentPrewarmProgram(string(draft.req.Prewarm)); err != nil {
+		return err
+	}
 	contextScope := AgentContextScope{UserID: draft.userID, Business: agentBusinessScope(draft.req)}
 	contextPolicy := AgentContextPolicy{MemoryPolicy: draft.definition.MemoryPolicy}
-	if draft.req.subagent != nil {
-		contextPolicy.MemoryPolicy = "off"
-		draft.definition.InteractionPolicy = ""
-	}
 	draft.contextSnapshot, err = s.LoadAgentContextSnapshot(contextScope, contextPolicy)
 	if err != nil {
 		return fmt.Errorf("freeze context snapshot: %w", err)
@@ -296,6 +300,11 @@ func (s *Service) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 	}
 	draft.capabilities, draft.tools, err = compileAgentRunCapabilityDirectory(draft.definition, draft.req, len(draft.skillSnapshots) > 0)
 	if err != nil {
+		return err
+	}
+	// 预执行成员资格：程序与内部项用的工具必须在本轮最终工具集内；显式声明的失败，
+	// 服务端自动补位的跳过并写进 PresetNote。
+	if err := s.cloudAgentPrewarmAdmit(draft); err != nil {
 		return err
 	}
 	if err := s.checkAgentModelToolSupport(draft.req, draft.id); err != nil {
@@ -322,9 +331,6 @@ func (s *Service) freezeCloudAgentRunWorkspace(draft *cloudAgentRunDraft) error 
 	if scope != nil && scope.Workspace != nil {
 		draft.workspace, draft.skillSnapshots = *scope.Workspace, scope.Skills
 		return nil
-	}
-	if scope != nil && scope.Subagent != nil {
-		return BadAuthRequest("Agent Workspace snapshot missing")
 	}
 	var err error
 	if agentBusinessScope(draft.req).Type == "canvas" {
@@ -358,11 +364,11 @@ func (s *Service) buildCloudAgentRunPrompt(draft *cloudAgentRunDraft) error {
 	_ = preferences // 用户偏好属于用户指令层，由 projectCloudAgentRunContext 投影，不再拼进 system。
 	businessType := agentBusinessScope(req).Type
 	if businessType == "canvas" {
-		system += subagentSystemPrompt(req.subagent)
-		system += "\n每步最多提交一个写工具调用（可包含多项操作）。等待回执后再写；快照冲突先重读，成功后使用回执中的新快照或重新读取。\n"
+
+		system += "\n每步最多提交一个写工具调用（可包含多项操作）。等待回执后再写；写入依据过期时重新读取目标字段。\n"
 	}
 	draft.system, draft.policy = system, policy
-	draft.state = cloudAgentState{Version: 1, SkillRuntimeMode: cloudAgentSkillRuntimeNative, Request: req, ParentID: draft.linkedParentID, Fingerprint: draft.fingerprint, CreativeAnchor: draft.creativeAnchor, Plan: draft.inheritedPlan, Skills: draft.skillSnapshots, Context: &draft.contextSnapshot, Capabilities: &draft.capabilities, Policy: policy, Subagent: req.subagent}
+	draft.state = cloudAgentState{Version: 1, SkillRuntimeMode: cloudAgentSkillRuntimeNative, Request: req, ParentID: draft.linkedParentID, Fingerprint: draft.fingerprint, CreativeAnchor: draft.creativeAnchor, Plan: draft.inheritedPlan, Skills: draft.skillSnapshots, Context: &draft.contextSnapshot, Capabilities: &draft.capabilities, Policy: policy}
 	if businessType == "canvas" {
 		draft.state.Workspace = &draft.workspace
 		draft.state.Rules = append(draft.state.Rules, AgentRuleSnapshot{Source: "canvas", Revision: draft.workspace.Revision, Text: draft.workspace.AgentsMD})
@@ -417,6 +423,12 @@ func (s *Service) buildCloudAgentRunPrompt(draft *cloudAgentRunDraft) error {
 		return err
 	}
 	draft.canonical = projected
+	if err := s.prepareCloudAgentRunPrewarm(draft); err != nil {
+		return err
+	}
+	// Keep retry identity tied to the submitted request, and freeze a separate
+	// identity for the fully resolved preset, Skills and capability directory.
+	draft.resolvedFingerprint = creationHash(map[string]any{"request": draft.req, "skills": draft.skillSnapshots, "capabilities": draft.capabilities})
 	return s.checkCloudAgentRunContextBudget(draft)
 }
 
@@ -446,9 +458,8 @@ func (s *Service) checkCloudAgentRunContextBudget(draft *cloudAgentRunDraft) err
 	return nil
 }
 
-// admitCloudAgentRun builds the runtime state and the holding task, then
-// either hands both to the scope (subagent creation) or stores them under the
-// storage quota.
+// admitCloudAgentRun builds the runtime state and the holding task, then stores
+// them under the storage quota.
 func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun, error) {
 	req, userID, id := draft.req, draft.userID, draft.id
 	// 根任务就是第一步模型调用：它的输出上限与后续每一步同源（策略解析结果），
@@ -518,37 +529,6 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 	return runOut, nil
 }
 
-// firstStepRuntime 首个模型步之前的运行状态（P1.5）。它与旧运行的差别只有三处，且都显式记账：
-//   - 合同版本与阶段：只有这个阶段允许 TaskIDs 为空，也只有它必须带快照与占位任务；
-//   - 不可变快照：服务端策略身份 + 工具 schema 身份在这里定型；
-//   - 占位任务：承载本轮报价预留，worker 永不领取。
-func (draft *cloudAgentRunDraft) firstStepRuntime(stepLimits cloudAgentStepLimits) cloudAgentRuntime {
-	req := draft.req
-	var workspace *WorkspaceSnapshot
-	if agentBusinessScope(req).Type == "canvas" {
-		workspace = &draft.workspace
-	}
-	return cloudAgentRuntime{
-		Context:           &draft.contextSnapshot,
-		Capabilities:      &draft.capabilities,
-		ToolSchemaVersion: cloudAgentToolSchemaVersion,
-		Subagent:          req.subagent,
-		Workspace:         workspace,
-		RunContext:        cloudAgentRunContextForDraft(draft),
-		Rules:             draft.state.Rules,
-		RuntimeRunID:      draft.id, Request: req, Policy: draft.policy, ParentID: draft.linkedParentID, Fingerprint: draft.fingerprint,
-		SkillRuntimeMode: cloudAgentSkillRuntimeNative, CreativeAnchor: draft.creativeAnchor, TextHistory: draft.history, Skills: draft.skillSnapshots,
-		Canonical: draft.canonical, Decisions: map[string]string{}, Events: []CloudAgentEvent{},
-		Plan: draft.inheritedPlan, StepLimits: stepLimits, CallLimits: stepLimits.CallLimits,
-		VisionRequestTail:   draft.canvas != nil,
-		TokenAnchor:         draft.inheritedUsage,
-		DisclosureVersion:   cloudAgentToolDisclosureVersion,
-		AdvertisedToolNames: draft.advertisedNames,
-		ContractVersion:     cloudAgentContractVersionFirstStep, Phase: cloudAgentPhaseAwaitingFirstStep,
-		Snapshot: cloudAgentContractSnapshotFor(draft.canonical.SystemPrompt, draft.canonical.Tools), PlaceholderTaskID: draft.id,
-	}
-}
-
 // cloudAgentRunStoreError maps a failed store into its user-facing error. A
 // concurrent identical request that already committed still wins.
 func (s *Service) cloudAgentRunStoreError(draft *cloudAgentRunDraft, runtimePolicy RuntimePolicySetting, err error) (*CloudAgentRun, error) {
@@ -587,4 +567,8 @@ func (s *Service) cloudAgentRunStoreError(draft *cloudAgentRunDraft, runtimePoli
 		return s.CloudAgentRun(userID, ref.Identity.ID)
 	}
 	return nil, fmt.Errorf("cloud agent store: %w", err)
+}
+
+func cloudAgentParentDefinitionMismatch(capabilities *AgentCapabilitySnapshot, id string) bool {
+	return capabilities != nil && capabilities.DefinitionID != id
 }

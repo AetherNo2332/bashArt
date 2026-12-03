@@ -89,7 +89,10 @@ func cloudAgentReadToolCached(repo *repository.Repository, userID string, state 
 	if state == nil {
 		return nil, errors.New("Agent 只读工具缺少运行时状态")
 	}
-	if !cloudAgentReadToolCacheable(call.Function.Name) {
+	// Model projections depend on live permissions and channel availability,
+	// neither of which is represented by the canvas revision cache key.
+	liveModels := firstService(services...) != nil && (call.Function.Name == "canvas" || call.Function.Name == "canvas_get_state")
+	if !cloudAgentReadToolCacheable(call.Function.Name) || liveModels {
 		if state.ReadToolCalls >= state.callLimits().ReadCallsPerRun {
 			return nil, &cloudAgentReadLoopError{ToolName: call.Function.Name, Count: state.ReadToolCalls + 1, Budget: true}
 		}

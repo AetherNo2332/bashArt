@@ -76,6 +76,7 @@ func TestCloudAgentStoryboardPlotCreatedThroughToolsCanSplit(t *testing.T) {
 		t.Fatal(err)
 	}
 	split := storyboardSplitSelectionCall(t, s, "split-plot", `{"action":"split","nodeId":"board"}`)
+	agentMediaReadRun(t, s, root.ID)
 	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{split})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, split.ID); err != nil {
 		t.Fatal(err)

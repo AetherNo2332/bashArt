@@ -869,7 +869,7 @@ func TestMigrateSchemaV13AddsCloudAgentCanvasMutation(t *testing.T) {
 	if !db.Migrator().HasTable(&model.CloudAgentCanvasMutation{}) {
 		t.Fatal("migration v13 did not create cloud agent canvas mutation table")
 	}
-	for _, field := range []string{"RunID", "BeforeSnapshotHash", "AfterSnapshotHash", "BeforeJSON", "HasSubmittedTask", "Status"} {
+	for _, field := range []string{"RunID", "BeforeRevision", "AfterRevision", "BeforeJSON", "HasSubmittedTask", "Status"} {
 		if !db.Migrator().HasColumn(&model.CloudAgentCanvasMutation{}, field) {
 			t.Fatalf("migration v13 did not add %s", field)
 		}

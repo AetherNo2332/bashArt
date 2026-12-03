@@ -50,7 +50,7 @@ func TestCloudAgentPreflightUsesFlatAdvertisedConcreteCatalog(t *testing.T) {
 		t.Fatal("eligible concrete read tool rejected at run start")
 	}
 	write := categoryCall("canvas_apply_ops")
-	write.Function.Arguments = `{"snapshotHash":"hash","ops":[]}`
+	write.Function.Arguments = `{"ops":[]}`
 	if !cloudAgentPreflightBatch(state, []cloudAgentCall{write})[0].Allowed {
 		t.Fatal("eligible concrete write tool rejected at run start")
 	}
@@ -96,7 +96,7 @@ func TestCloudAgentPreviousStepCallsDoNotChangeToolDefinitions(t *testing.T) {
 }
 
 func TestCloudAgentToolCategoriesRespectCapabilityAndPermission(t *testing.T) {
-	readOnly := CloudAgentRequest{PermissionMode: "read_only", ContextScope: []string{"canvas"}}
+	readOnly := CloudAgentRequest{PermissionMode: "request_approval", readOnlyProfile: true, ContextScope: []string{"canvas"}}
 	readTools := cloudAgentToolNames(cloudAgentVisibleTools(cloudAgentTools(readOnly), "", nil, nil))
 	if containsToolName(readTools, "canvas_apply_ops") || containsToolName(readTools, "generate_media") {
 		t.Fatalf("read-only run exposed a write tool: %v", readTools)

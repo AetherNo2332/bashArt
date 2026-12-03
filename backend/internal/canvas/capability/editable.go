@@ -195,6 +195,9 @@ func emotionEditField() PatchField {
 }
 
 func addGenerationEditableFields(d *Descriptor, add func(string, string, string, PatchField)) {
+	if d.GenerationMode == "image" {
+		d.PatchFields["params"] = imageParamsPatchField()
+	}
 	for _, key := range []string{"model", "size", "quality", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "audioEmotionControlMethod", "audioEmotionRandom", "audioEmotionHappy", "audioEmotionAngry", "audioEmotionSad", "audioEmotionAfraid", "audioEmotionDisgusted", "audioEmotionMelancholic", "audioEmotionSurprised", "audioEmotionCalm", "videoCameraMoveId", "videoCameraMovePrompt", "promptTemplateOperation"} {
 		add(key, "metadata."+key, key, stringField(maxAgentNodeContentRunes))
 	}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -24,7 +25,7 @@ func TestStoryboardRemainingSchemaContracts(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.args["nodeId"], tc.args["snapshotHash"] = "board", "hash"
+			tc.args["nodeId"] = "board"
 			raw, _ := json.Marshal(tc.args)
 			err := validateCloudAgentToolArguments(workflowTool(t, "storyboard"), string(raw))
 			if (err == nil) != tc.valid {
@@ -63,13 +64,13 @@ func TestStoryboardScopedConflictFeedbackRefreshesBothVersions(t *testing.T) {
 	call := cloudAgentStoryboardCall(t, "storyboard", "conflict", map[string]any{"snapshotHash": "old", "storyboardRevision": "old-revision", "operationId": "fill/chunk-1", "nodeId": "board", "action": "update", "rowId": "row", "patch": map[string]any{"dialogue": "keep"}})
 	detail := map[string]any{}
 	cloudAgentSnapshotFeedback(&state, call, detail)
-	next := detail["nextRead"].(map[string]any)
-	patch := detail["retryArgumentsPatch"].(map[string]any)
-	if next["tool"] != "storyboard" || next["arguments"].(map[string]any)["nodeId"] != "board" || patch["storyboardRevision"] != "<storyboard.storyboardRevision>" {
-		t.Fatalf("scoped conflict kept stale revision: %v", detail)
+	visible := cloudAgentReceiptForAgentWithState(&state, "storyboard", detail, creationConflict("内容已变化")).(map[string]any)
+	raw, _ := json.Marshal(visible)
+	if visible["requiredAction"] != "reread" || visible["retryArgumentsPatch"] != nil || strings.Contains(string(raw), "snapshot") {
+		t.Fatalf("冲突泄漏服务端令牌: %s", raw)
 	}
-	example := detail["exampleArguments"].(map[string]any)
-	if example["operationId"] != "fill/chunk-1" || example["storyboardRevision"] != patch["storyboardRevision"] || example["patch"].(map[string]any)["dialogue"] != "keep" {
-		t.Fatal("repair changed batch identity or intended content")
+	next, ok := visible["nextRead"].(map[string]any)
+	if !ok || next["tool"] != "storyboard" {
+		t.Fatalf("缺少定向重读: %v", visible)
 	}
 }

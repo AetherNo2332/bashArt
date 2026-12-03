@@ -52,10 +52,10 @@ func TestCloudAgentMixedCanvasReadsUnsupportedNodesWithoutGrantingCapabilities(t
 		if err != nil {
 			t.Fatal(err)
 		}
-		result := view.(map[string]any)
+		result := cloudAgentReceiptForAgent("canvas_get_state", view, nil).(map[string]any)
 		encoded, _ := json.Marshal(result)
-		if strings.Contains(string(encoded), "PRIVATE_SENTINEL") || result["snapshotHash"] != cloudAgentCanvasHash(doc) || len(result["connections"].([]any)) != 1 {
-			t.Fatal("unsafe projection or lost snapshot/connection")
+		if strings.Contains(string(encoded), "PRIVATE_SENTINEL") || result["snapshotHash"] != nil || len(result["connections"].([]any)) != 0 {
+			t.Fatal("unsafe projection, exposed token, or authoritative legacy connection")
 		}
 		want := len(nodes)
 		if ids != nil {
@@ -172,6 +172,12 @@ func TestCloudAgentToolsFollowCanvasCapabilityRegistry(t *testing.T) {
 		}
 		for key, field := range descriptor.PatchFields {
 			property, ok := patch[key].(map[string]any)
+			if key == "model" {
+				if !ok || property["type"] != "string" || agentSchemaDeclaresType(property, "null") || !strings.Contains(stringValue(property["description"]), "selectionId") || !strings.Contains(stringValue(property["description"]), "空字符串") {
+					t.Fatalf("Agent model selection must use a string handle with explicit clearing: %+v", property)
+				}
+				continue
+			}
 			if !ok || (field.Kind != "" && !agentSchemaDeclaresType(property, field.Kind)) {
 				t.Fatalf("patch field %s (%s) missing from tool schema", key, descriptor.Type)
 			}
@@ -199,16 +205,27 @@ func TestCloudAgentToolsFollowCanvasCapabilityRegistry(t *testing.T) {
 }
 
 func TestCloudAgentImageWorkUsesSharedMultimodalAndGenerationTools(t *testing.T) {
-	for _, permission := range []string{"auto", "read_only"} {
-		req := tierAutoRequest()
-		req.PermissionMode = permission
-		names := cloudAgentToolNames(cloudAgentTools(req))
-		if !containsToolName(names, "canvas_inspect_image") {
-			t.Fatal("multimodal inspection missing")
-		}
-		if containsToolName(names, "generate_media") != (permission != "read_only") {
-			t.Fatalf("shared image generation bypassed permissions: %v", names)
-		}
+	for _, tc := range []struct {
+		name     string
+		readOnly bool
+		wantGen  bool
+	}{
+		{"auto", false, true},
+		{"request_approval", false, true},
+		{"read-only profile", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := tierAutoRequest()
+			req.PermissionMode = "auto"
+			req.readOnlyProfile = tc.readOnly
+			names := cloudAgentToolNames(cloudAgentTools(req))
+			if !containsToolName(names, "canvas_inspect_image") {
+				t.Fatal("multimodal inspection missing")
+			}
+			if containsToolName(names, "generate_media") != tc.wantGen {
+				t.Fatalf("shared image generation bypassed permissions: %v", names)
+			}
+		})
 	}
 }
 
@@ -243,7 +260,7 @@ func TestCloudAgentPolicyPublishesCapabilityRoutingGuide(t *testing.T) {
 	for _, expected := range []string{
 		"节点能力速查",
 		"由服务端能力注册表生成",
-		"分镜脚本（script）",
+		"canvas_list_node_types",
 		"多镜头",
 		"逐镜审查",
 		"后续维护",
@@ -399,11 +416,12 @@ func TestCloudAgentHarnessChangeBlocksContinuation(t *testing.T) {
 }
 
 func TestCloudAgentCanvasStateIncludesBoundedRelatedComponent(t *testing.T) {
+	s, _, _, _ := creationTestService(t)
 	doc := map[string]any{
 		"nodes": []map[string]any{
 			{"id": "upstream", "type": "text", "title": "上游"},
-			{"id": "focus", "type": "text", "title": "焦点"},
-			{"id": "downstream", "type": "text", "title": "下游"},
+			{"id": "focus", "type": "image", "title": "焦点", "metadata": map[string]any{"referenceNodeIds": []string{"upstream"}}},
+			{"id": "downstream", "type": "image", "title": "下游", "metadata": map[string]any{"referenceNodeIds": []string{"focus"}}},
 			{"id": "unrelated", "type": "text", "title": "无关"},
 		},
 		"connections": []map[string]any{
@@ -411,7 +429,7 @@ func TestCloudAgentCanvasStateIncludesBoundedRelatedComponent(t *testing.T) {
 			{"id": "e2", "fromNodeId": "focus", "toNodeId": "downstream"},
 		},
 	}
-	view, err := cloudAgentCanvasStateWithRelated(nil, "user", "canvas", doc, 0, []string{"focus"}, 0)
+	view, err := cloudAgentCanvasStateWithRelated(s.repo, "user", "canvas", doc, 0, []string{"focus"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,15 +451,16 @@ func TestCloudAgentCanvasStateIncludesBoundedRelatedComponent(t *testing.T) {
 }
 
 func TestCloudAgentCanvasStateRelatedComponentIsBounded(t *testing.T) {
+	s, _, _, _ := creationTestService(t)
 	nodes := make([]map[string]any, 0, cloudAgentRelatedNodeLimit+32)
 	edges := make([]map[string]any, 0, cloudAgentRelatedNodeLimit+32)
 	nodes = append(nodes, map[string]any{"id": "focus", "type": "text", "title": "焦点"})
 	for index := 0; index < cloudAgentRelatedNodeLimit+32; index++ {
 		id := fmt.Sprintf("child-%d", index)
-		nodes = append(nodes, map[string]any{"id": id, "type": "text", "title": id})
+		nodes = append(nodes, map[string]any{"id": id, "type": "image", "title": id, "metadata": map[string]any{"referenceNodeIds": []string{"focus"}}})
 		edges = append(edges, map[string]any{"id": fmt.Sprintf("edge-%d", index), "fromNodeId": "focus", "toNodeId": id})
 	}
-	view, err := cloudAgentCanvasStateWithRelated(nil, "user", "canvas", map[string]any{"nodes": nodes, "connections": edges}, 0, []string{"focus"}, 0)
+	view, err := cloudAgentCanvasStateWithRelated(s.repo, "user", "canvas", map[string]any{"nodes": nodes, "connections": edges}, 0, []string{"focus"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +469,7 @@ func TestCloudAgentCanvasStateRelatedComponentIsBounded(t *testing.T) {
 	if selection["truncated"] != true || selection["selectedNodes"] != float64(cloudAgentRelatedNodeLimit) && selection["selectedNodes"] != cloudAgentRelatedNodeLimit {
 		t.Fatalf("related component should be truncated at %d: %#v", cloudAgentRelatedNodeLimit, selection)
 	}
-	if len(result["nodes"].([]any)) != cloudAgentRelatedNodeLimit {
-		t.Fatalf("related component returned too many nodes: %d", len(result["nodes"].([]any)))
+	if count := len(result["nodes"].([]any)); count == 0 || count > cloudAgentRelatedNodeLimit || count < cloudAgentRelatedNodeLimit && result["hasMore"] != true {
+		t.Fatalf("bounded related selection must respect both node and byte budgets with pagination: %d", count)
 	}
 }

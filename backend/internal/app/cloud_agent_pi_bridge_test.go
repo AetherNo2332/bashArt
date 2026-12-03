@@ -650,6 +650,10 @@ func TestPiToolBatchReplaySafety(t *testing.T) {
 	if err := s.PiToolBatch("user", run.ID, run.LeaseOwner, tampered); err == nil {
 		t.Fatal("与模型结果不一致的批次被接受")
 	}
+	changedArguments := PiToolBatchRequest{TaskID: taskID, Calls: []cloudAgentCall{piAgentTestCall("call-a", "finish_run", `{"summary":"changed"}`)}}
+	if err := s.PiToolBatch("user", run.ID, run.LeaseOwner, changedArguments); err == nil {
+		t.Fatal("相同调用身份改换参数被接受")
+	}
 	if err := s.PiToolBatch("user", run.ID, "worker-b", batch); err == nil {
 		t.Fatal("错误 owner 的批次被接受")
 	}

@@ -39,6 +39,12 @@ func TestCloudAgentPatchSchemaKeepsCommonFieldsAndTypesTheRest(t *testing.T) {
 			continue
 		}
 		field := value.(map[string]any)
+		if name == "model" {
+			if field["type"] != "string" || !strings.Contains(stringValue(field["description"]), "selectionId") {
+				t.Fatalf("model must describe its Agent selectionId protocol: %#v", field)
+			}
+			continue
+		}
 		extra := len(field) - 1
 		if _, ok := field["items"]; ok {
 			extra--
@@ -95,12 +101,6 @@ func TestCloudAgentPatchSchemaPreflightEnforcesTypeUnions(t *testing.T) {
 // 类型之外的约束（枚举、数值范围）不在工具 schema 里，节点描述符在预览时仍会拒绝，回执指出具体字段。
 func TestCloudAgentPatchValuesStillValidatedByNodeDescriptor(t *testing.T) {
 	s, _, _ := agentMediaFixture(t)
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
-	hash := cloudAgentCanvasHash(doc)
 	for _, test := range []struct{ name, patch, want string }{
 		{"enum outside the node contract", `{"workflowKind":"unregistered-role"}`, "workflowKind"},
 		{"number above the node bound", `{"shotIndex":100001}`, "shotIndex"},
@@ -109,7 +109,7 @@ func TestCloudAgentPatchValuesStillValidatedByNodeDescriptor(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			call := cloudAgentCall{ID: "patch-" + test.want}
 			call.Function.Name = "canvas_apply_ops"
-			call.Function.Arguments = `{"snapshotHash":"` + hash + `","ops":[{"type":"update_node","id":"shot-1","patch":` + test.patch + `}]}`
+			call.Function.Arguments = `{"ops":[{"type":"update_node","id":"shot-1","patch":` + test.patch + `}]}`
 			if err := validateCloudAgentToolArguments(cloudAgentToolParameters(t, "canvas_apply_ops"), call.Function.Arguments); err != nil {
 				t.Fatalf("type-valid patch must pass preflight: %v", err)
 			}

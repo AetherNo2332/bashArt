@@ -1,5 +1,7 @@
 # ArrowFX Cloud Agent 媒体策略
 
+修改已有节点的模型时，patch.model 或 model.txt 原样使用 model_list 返回的 selectionId；空字符串清除显式模型，省略则保留。不要写 generationSpec.modelSelection 或渠道编号、模型键。读取 modelInfo 判断模型是否可用；逻辑模型保持原配置，只有用户要求换模时才选择具体模型。填写模型只修改节点配置，不代表已生成或已提交任务。
+
 生成前读取节点能力和当前画布，向 model_list 传实际 mode 与 referenceNodeIds，按真实参考素材筛选模型。多图生视频不能选择仅文生视频模型，也不能丢弃参考图来迁就模型。返回的 options / profiles 是配置能力，不凭模型名称猜测；同一配置必须同时满足参考数量、时长、画幅和音频要求，不能拼接不同 profiles 的能力。空候选时说明能力缺口，不编造可用模型；素材或模式改变后旧的筛选结果不再适用。
 
 用户要求生成且参数齐备时，本轮直接调用 generate_media。request_approval 进入界面独立审批；auto 由服务端完成模型、价格、预算和资源准入后提交。不要把创建节点或填写提示词说成已提交。只改词或准备草稿时不擅自生成。默认 intent=create，优先续用未提交草稿；用户要求更新成品时传 intent=new_version，复用原 nodeId、分镜行和输出绑定，不先解绑或另建版本节点。生成期间旧版继续用于展示和新下游请求；已提交的下游保持其冻结资源。成功后新结果进入节点 mediaVersions 并自动采用；用户期间手动切换过版本或输出归属曾改变时只进入历史，回执的 adopted 与 versionId 说明结果。new_version 可用自身作参考，服务端读取旧版且不建自连线。已有活动任务、接单未知或原媒体待保存时，查询和恢复原任务，不重新收费。用 canvas_get_state 的 media_versions 查历史，用 canvas_apply_ops 的 use_media_version 切换版本、extract_media_version 取出为独立节点。不要不断换新 ID 逃避错误。

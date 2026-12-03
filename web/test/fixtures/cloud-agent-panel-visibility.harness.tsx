@@ -33,7 +33,6 @@ const { act } = React;
 const { createRoot } = await import("react-dom/client");
 const storage = await import("@/services/agent/conversation-storage");
 const skillsApi = await import("@/services/api/skills");
-const subagents = await import("@/services/api/agent-subagent");
 const { setActiveUserScope } = await import("@/lib/user-scope");
 const { useUserStore } = await import("@/stores/use-user-store");
 const { createModelChannel, defaultConfig, normalizeConfigSnapshot, useConfigStore } = await import("@/stores/use-config-store");
@@ -69,7 +68,6 @@ mock.module("file-saver", () => ({ saveAs: silent }));
 mock.module("@/components/ai/ai-message-markdown", () => ({ AIMessageMarkdown: ({ children, content }: any) => <div>{children || content}</div> }));
 mock.module("@/components/agent/agent-live2d-avatar", () => ({ Live2DAvatar: () => null }));
 mock.module("@/components/ui/fluid-orb", () => ({ FluidOrb: () => null }));
-mock.module("@/services/api/agent-subagent", () => ({ ...subagents, listAgentSubagents: async () => [] }));
 mock.module("@/services/api/skills", () => ({ ...skillsApi, listSkillPresets: async () => ({ presets: [] }), listSkills: async () => ({ skills: [] }), listAddedSkills: async () => ({ skills: [] }), addSkill: silent }));
 mock.module("@/services/user-data-sync", () => ({ saveRemoteUserDataNow: async () => {}, applyAgentCanvasPatches: async () => {}, refreshCanvasAfterAgent: async () => {} }));
 
@@ -136,7 +134,7 @@ const capabilities: AgentCapabilities = {
     scope: { type: "canvas", id: "canvas" },
     agentDefinitionId: "canvas.default",
     agentDefinitionVersion: 2,
-    permissionModes: ["read_only", "request_approval", "auto"],
+    permissionModes: ["request_approval", "auto"],
     contextScopes: ["canvas"],
     skills: true,
     allowUserSkills: true,

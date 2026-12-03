@@ -17,6 +17,7 @@ const paths: Record<string, string> = {
     zustand: import.meta.resolve("zustand"),
     "@/services/api/resources": join(dir, "resources.ts"),
     "@/lib/canvas/sync-recovery": fileURLToPath(new URL("lib/canvas/sync-recovery.ts", root)),
+    "@/lib/canvas/canvas-document-normalization": fileURLToPath(new URL("lib/canvas/canvas-document-normalization.ts", root)),
     "@/lib/canvas/canvas-sync-rebase": join(dir, "rebase.ts"),
     "@/lib/canvas/canvas-text-merge": fileURLToPath(new URL("lib/canvas/canvas-text-merge.ts", root)),
     "@/lib/canvas/canvas-node-id": fileURLToPath(new URL("lib/canvas/canvas-node-id.ts", root)),
@@ -178,6 +179,24 @@ function withCdnUrl(project = base()): CanvasProject {
 function live(): CanvasProject {
     return useCanvasStore.getState().openProject("canvas");
 }
+
+test("cloud canvas ingress normalizes absent editor collections before persistence and Agent preparation", async () => {
+    const minimal = { ...base(), nodes: [], revision: 8 } as Partial<CanvasProject>;
+    delete minimal.chatSessions;
+    delete minimal.previsScenes;
+    fixture.remote = minimal;
+    fixture.manualTimers = true;
+    useCanvasStore.setState({ projects: [{ ...base(), nodes: [], revision: 8 }] });
+    await sync.initializeRemoteUserDataSession("sync-test-user");
+    fixture.beforeFlush = () => {
+        expect(live().chatSessions.some(() => true)).toBe(false);
+        expect(live().previsScenes).toEqual([]);
+    };
+    const loaded = await sync.loadCanvasProjectForEditing("canvas");
+    expect(loaded?.chatSessions).toEqual([]);
+    await sync.saveRemoteUserDataNow("canvas");
+    expect(fixture.writes).toHaveLength(0);
+});
 function edit(patch: Partial<CanvasProject>) {
     useCanvasStore.setState({ projects: [{ ...live(), ...patch }] });
 }

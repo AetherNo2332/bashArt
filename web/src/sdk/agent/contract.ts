@@ -1,7 +1,7 @@
 /** Agent wire contracts. No UI state, browser globals or generation requests. */
 export const AGENT_CONTRACT_VERSION = "agent-sdk/v1" as const;
 export type AgentBusinessScope = { type: string; id: string };
-export type AgentPermissionMode = "read_only" | "auto" | "request_approval";
+export type AgentPermissionMode = "auto" | "request_approval";
 export type AgentCanvasScope = { type: "canvas"; id: string };
 export type AgentPlatformScope = { type: "platform"; id: "self" };
 export type AgentRunRequestBase = {
@@ -13,11 +13,12 @@ export type AgentRunRequestBase = {
     channelModelKey?: string;
     reasoningMode?: "off" | "minimal" | "low" | "medium" | "high" | "max" | "auto" | "deep";
     skillIds?: string[];
+    taskProfile?: string;
+    prewarm?: string;
+    skillMountChange?: { added?: string[]; removed?: string[] };
     focusNodeIds?: string[];
     permissionMode?: AgentPermissionMode;
     contextScope?: string[];
-    subagentEnabled?: boolean;
-    subagentWriteEnabled?: boolean;
     budget?: { maxCredits?: number; maxGenerationTasks?: number; maxVideoSeconds?: number; maxSteps?: number };
     idempotencyKey: string;
 };
@@ -73,7 +74,7 @@ export type AgentApprovalSnapshot = {
     reason?: string;
     callHash?: string;
     call?: { id: string; function: { name: string; arguments: string } };
-    preview?: { kind: string; title: string; description: string };
+    preview?: { kind: string; title: string; description: string; items?: Array<{ opId?: string; decision?: "approve" | "reject"; operation: string; summary: string; nodeId?: string; nodeTitle?: string; fields?: string[]; details?: string[] }> };
 };
 export type AgentRunSnapshot = {
     contractVersion?: typeof AGENT_CONTRACT_VERSION;
@@ -211,18 +212,11 @@ export type AgentPanelCapabilities = {
     slots: string[];
     contextScopes: string[];
 };
-export type AgentSubagentFeature = {
-    supported: boolean;
-    available: boolean;
-    allowWrite: boolean;
-    reason?: string;
-};
 export type AgentWebSearchFeature = {
     supported: boolean;
     available: boolean;
 };
 export type AgentFeatures = {
-    subagents: AgentSubagentFeature;
     webSearch: AgentWebSearchFeature;
 };
 export type AgentBudgets = {
@@ -231,9 +225,7 @@ export type AgentBudgets = {
     steps: { defaultMax: number; max: number };
     generation: { maxTasksDefault: number; maxTasksCeiling: number; maxVideoSecondsDefault: number; maxVideoSecondsCeiling: number };
 };
-export type AgentConsent = {
-    subagents?: { enabled: boolean; writeEnabled: boolean; revision: number; endpoint: string };
-};
+export type AgentConsent = {};
 export type AgentCapabilities = {
     version: number;
     scope?: AgentBusinessScope;
@@ -269,6 +261,7 @@ export type AgentRunQuery = {
 };
 export type AgentApprovalDecision = {
     decision: "approve" | "reject";
+    opId?: string;
     reason?: string;
     mediaSettings?: { logicalModelId?: string; channelId?: string; channelModelKey?: string; size: string; quality: string };
 };

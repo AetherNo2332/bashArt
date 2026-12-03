@@ -18,8 +18,8 @@ func (s *Service) startAgentWatchdog() {
 				return
 			}
 			if !s.IsDraining() {
-				if err := s.ReconcileDynamicSubagents(ctx); err != nil {
-					log.Printf("subagent reconciliation: %v", err)
+				if _, err := s.SweepRetiredSubagentRuns(ctx); err != nil {
+					log.Printf("retired subagent cleanup: %v", err)
 				}
 				if _, err := s.SweepWorkerRecoveries(); err != nil {
 					log.Printf("pi recovery sweep: %v", err)

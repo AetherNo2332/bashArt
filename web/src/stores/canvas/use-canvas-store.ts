@@ -3,6 +3,7 @@ import { persist, type PersistStorage, type StorageValue } from "zustand/middlew
 
 import { nanoid } from "nanoid";
 import { sameCanvasContent } from "@/lib/canvas/canvas-content";
+import { normalizeCanvasProject } from "@/lib/canvas/canvas-document-normalization";
 import { canvasAppearanceForPreset, DEFAULT_CANVAS_BACKGROUND_MODE, NEW_CANVAS_BACKGROUND_MODE, normalizeCanvasAppearance, readCanvasAppearanceDefault, type CanvasAppearance } from "@/lib/canvas/canvas-appearance";
 import { parseCanvasStorageDocument, rebaseCanvasProjects, serializeCanvasStorageDocument, type CanvasStorageDocument } from "@/lib/canvas/canvas-storage-revision";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
@@ -742,6 +743,7 @@ export const useCanvasStore = create<CanvasStore>()(
                 return id;
             },
             importProject: (source) => {
+                source = normalizeCanvasProject(source as CanvasProject);
                 const now = new Date().toISOString();
                 const project: CanvasProject = {
                     id: nanoid(),
@@ -782,12 +784,12 @@ export const useCanvasStore = create<CanvasStore>()(
                     const projects = state.projects.filter((project) => !ids.includes(project.id));
                     return { projects };
                 }),
-            replaceProjects: (projects) => set({ projects }),
+            replaceProjects: (projects) => set({ projects: projects.map(normalizeCanvasProject) }),
             updateProject: (id, patch) =>
                 set((state) => {
                     const current = state.projects.find((project) => project.id === id);
                     if (!current) return state;
-                    const next = { ...current, ...patch };
+                    const next = normalizeCanvasProject({ ...current, ...patch });
                     if (Object.keys(patch).every((key) => key === "viewport")) {
                         if (samePersistenceValue(current.viewport, next.viewport)) return state;
                         return { projects: state.projects.map((project) => (project === current ? next : project)) };

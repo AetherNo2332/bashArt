@@ -5,7 +5,12 @@ import (
 	"strings"
 )
 
-type cloudAgentCanvasReadOptions struct{ View, Connections string }
+type cloudAgentCanvasReadOptions struct {
+	View, Connections string
+	models            *cloudAgentNodeModels
+	revision          *int64
+	delivered         func(map[string]any, []string, bool)
+}
 
 func cloudAgentCanvasReadView(view, connections string, precise, focused bool) (cloudAgentCanvasReadOptions, error) {
 	if view == "" {

@@ -150,6 +150,7 @@ Run 准入对发给模型的规范化工具目录检查 **64,000 字节总量**�
 上下文准入先从模型窗口预留输出与协议余量，再扣除工具 JSON 的估算 Token，剩余预算用于初始消息、策略与 Skill 索引。配置了逻辑模型时，输入预算取可用线路的最小值。模型窗口未声明时采用现有安全估算。模型或可用回退线路明确声明 `text.toolCallingSupported: false` 时，Agent 准入拒绝该模型。存量未声明的模型沿用当前调用合同。
 
 - `agent_tool_schema_budget_exceeded` 携带 `tool_bytes` 或 `directory_bytes`、实际值、上限及诊断 ID。单工具超限还包含工具名。
+- 工具目录总量上限为 128 KB（128,000 字节，按序列化后的 JSON 计）；单工具仍限制 12,000 字节。目录放宽不改变模型上下文窗口和 token 预算，初始输入超出当前模型预算时仍拒绝准入。
 - `agent_context_budget_exceeded` 携带估算输入 Token、输入上限、工具 Token 和诊断 ID。
 - `agent_capability_directory_unavailable` 表示检查点目录版本、内容或执行器无法恢复。保留历史，可发起新一轮。
 

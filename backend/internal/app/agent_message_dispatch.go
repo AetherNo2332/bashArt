@@ -76,8 +76,9 @@ func (s *Service) dispatchAgentConversation(userID, conversationID string) (bool
 		return false, nil
 	}
 	var message *model.AgentQueuedMessage
+	interjected := false
 	err := s.repo.WithAgentConversation(userID, conversationID, func(tx *repository.Repository, q *model.AgentConversationQueue, latest *model.CloudAgentExecution) error {
-		if !cloudAgentRunTerminal(latest.Status) || latest.CleanupPending {
+		if latest.CleanupPending {
 			return nil
 		}
 		candidate, err := tx.AgentQueuedMessageForDispatch(userID, conversationID)
@@ -101,6 +102,11 @@ func (s *Service) dispatchAgentConversation(userID, conversationID string) (bool
 		if candidate.Status == "dispatching" && candidate.LeaseUntil != nil && candidate.LeaseUntil.After(time.Now()) {
 			return nil
 		}
+		if !cloudAgentRunTerminal(latest.Status) {
+			var err error
+			interjected, err = dispatchAgentMessageInterjection(tx, q, latest, candidate)
+			return err
+		}
 		if err = tx.ClaimAgentQueuedMessage(candidate, newID(), latest.ID, time.Now().UTC().Add(time.Minute)); err != nil {
 			if errors.Is(err, repository.ErrCreationConflict) {
 				return nil
@@ -117,13 +123,13 @@ func (s *Service) dispatchAgentConversation(userID, conversationID string) (bool
 		return false, agentMessageError(err)
 	}
 	if message == nil {
-		return false, nil
+		return interjected, nil
 	}
-	var request CloudAgentRequest
-	err = json.Unmarshal([]byte(message.RequestJSON), &request)
+	var stored agentMessageStoredRequest
+	err = json.Unmarshal([]byte(message.RequestJSON), &stored)
 	var admission repository.CloudAgentAdmission
 	if err == nil {
-		_, err = s.createCloudAgentRunScoped(userID, request, message.DispatchParentID, &cloudAgentRunScope{Prepared: &admission})
+		_, err = s.createCloudAgentRunScoped(userID, stored.CloudAgentRequest, message.DispatchParentID, &cloudAgentRunScope{Prepared: &admission, SkillMountParentID: stored.SkillMountParentID})
 	}
 	if err == nil && admission.Execution == nil {
 		err = creationConflict("消息身份已被其他请求使用，请核对原运行")
@@ -236,4 +242,29 @@ func (s *Service) pauseAgentMessagesForStop(userID string, run *model.CloudAgent
 		return err
 	})
 	return target, agentMessageError(err)
+}
+
+func dispatchAgentMessageInterjection(tx *repository.Repository, q *model.AgentConversationQueue, latest *model.CloudAgentExecution, candidate *model.AgentQueuedMessage) (bool, error) {
+	userID := latest.UserID
+	if candidate.Mode != "interject" || !cloudAgentAcceptsInterjection(latest.Status) {
+		return false, nil
+	}
+	var request CloudAgentRequest
+	var frozen agentMessageRunConfig
+	if err := json.Unmarshal([]byte(candidate.RequestJSON), &request); err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal([]byte(latest.StateJSON), &frozen); err != nil {
+		return false, err
+	}
+	if frozen.newRunReason(request, false) != "" {
+		return false, nil
+	}
+	if _, err := interjectCloudAgentRepository(tx, userID, latest.ID, candidate.ID, candidate.Prompt); err != nil {
+		return false, err
+	}
+	if err := tx.FinishAgentQueuedMessage(candidate, "interjected", latest.ID); err != nil {
+		return false, err
+	}
+	return true, tx.SaveAgentConversationQueue(q)
 }

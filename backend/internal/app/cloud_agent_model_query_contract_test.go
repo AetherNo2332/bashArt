@@ -91,7 +91,8 @@ func TestCloudAgentModelQueryExcludedAndNoMatch(t *testing.T) {
 // 只读规划能看到纯查询，但不能借此拿到生成或写工具；模型查询不再跨调用缓存。
 func TestCloudAgentModelQueryReadOnly(t *testing.T) {
 	req := agentTestRequest()
-	req.PermissionMode = "read_only"
+	req.PermissionMode = "request_approval"
+	req.readOnlyProfile = true
 	names := map[string]bool{}
 	for _, tool := range compileCloudAgentTools(req) {
 		function := tool["function"].(map[string]any)

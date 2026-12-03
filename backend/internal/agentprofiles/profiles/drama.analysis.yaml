@@ -20,9 +20,6 @@ tools:
     visionFromModel: false
     webSearch: false
     shortplayFromCanvas: false
-    subagents:
-      supported: false
-      allowWrite: false
 
 prompts:
   compilerVersion: profile-compiler/v1
@@ -41,8 +38,8 @@ prompts:
 
 permissions:
   modes:
-    - read_only
-  defaultMode: read_only
+    - request_approval
+  defaultMode: request_approval
   memoryPolicy: "off"
   interactionPolicy: ask_user
 

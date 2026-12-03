@@ -159,7 +159,7 @@ func cloudAgentPrepareMediaBatchRetry(repo *repository.Repository, userID, canva
 		return err
 	}
 	before := canvas.PayloadJSON
-	beforeHash := cloudAgentCanvasHash(doc)
+	beforeRevision := canvas.Revision
 	nodes := creationMaps(doc["nodes"])
 	var original map[string]any
 	for _, node := range nodes {
@@ -208,7 +208,7 @@ func cloudAgentPrepareMediaBatchRetry(repo *repository.Repository, userID, canva
 		return err
 	}
 	if recorder != nil {
-		if err := recorder(repo, cloudAgentMutationInput{RunID: runID, UserID: userID, CanvasID: canvasID, StepID: item.NodeID, Operation: "generate_media_draft", BeforeSnapshotHash: beforeHash, AfterSnapshotHash: cloudAgentCanvasHash(doc), BeforeJSON: before}); err != nil {
+		if err := recorder(repo, cloudAgentMutationInput{RunID: runID, UserID: userID, CanvasID: canvasID, StepID: item.NodeID, Operation: "generate_media_draft", BeforeRevision: beforeRevision, AfterRevision: canvas.Revision, BeforeJSON: before}); err != nil {
 			return err
 		}
 	}

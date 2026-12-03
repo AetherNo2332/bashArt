@@ -40,12 +40,7 @@ func newAgentUndoFixture(t *testing.T, payload string) agentUndoFixture {
 
 func (f agentUndoFixture) apply(t *testing.T, callID string, ops ...map[string]any) {
 	t.Helper()
-	canvas, err := f.s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
-	args, _ := json.Marshal(map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "ops": ops})
+	args, _ := json.Marshal(map[string]any{"ops": ops})
 	call := cloudAgentCall{ID: callID}
 	call.Function.Name = "canvas_apply_ops"
 	call.Function.Arguments = string(args)

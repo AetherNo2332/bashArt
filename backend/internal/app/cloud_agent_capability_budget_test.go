@@ -59,7 +59,7 @@ func TestAgentCapabilityByteBudgetBeforeAdmission(t *testing.T) {
 		limit  int
 	}{
 		{"tool_bytes", 1, 12000, 12000},
-		{"directory_bytes", 7, 10000, 64000},
+		{"directory_bytes", 13, 10000, 128000},
 	} {
 		t.Run(item.budget, func(t *testing.T) {
 			service, db := agentRunFixture(t)
@@ -263,12 +263,12 @@ func TestAgentCapabilityDirectorySizes(t *testing.T) {
 		business string
 		request  CloudAgentRequest
 	}{
-		{"canvas", CloudAgentRequest{PermissionMode: "auto", ContextScope: []string{"canvas"}, VisionEnabled: true, WebSearchEnabled: true, SubagentEnabled: true}},
+		{"canvas", CloudAgentRequest{PermissionMode: "auto", ContextScope: []string{"canvas"}, VisionEnabled: true, WebSearchEnabled: true}},
 		// 短剧集画布：资产工具会额外进入目录，必须仍然落在同一条目录预算内。
 		{"canvas", CloudAgentRequest{PermissionMode: "auto", ContextScope: []string{"canvas"}, ShortplayEnabled: true}},
-		{"canvas", CloudAgentRequest{PermissionMode: "read_only", ContextScope: []string{"canvas"}}},
-		{"drama", CloudAgentRequest{PermissionMode: "read_only"}},
-		{"zero", CloudAgentRequest{PermissionMode: "read_only"}},
+		{"canvas", CloudAgentRequest{PermissionMode: "request_approval", ContextScope: []string{"canvas"}}},
+		{"drama", CloudAgentRequest{PermissionMode: "request_approval"}},
+		{"zero", CloudAgentRequest{PermissionMode: "request_approval"}},
 	} {
 		definition := AgentDefinition{ID: "zero", Version: 1, BusinessType: "canvas", BusinessTools: []string{}}
 		if item.business != "zero" {

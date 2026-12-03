@@ -79,31 +79,37 @@ func TestCloudAgentToolContractRepairConditions(t *testing.T) {
 		{"video_zero_duration", "generate_media", `{"mode":"video","prompt":"cat","nodeId":"n","title":"cat","referenceNodeIds":[],"size":"16:9","durationSeconds":0}`, false},
 		{"audio", "generate_media", `{"mode":"audio","prompt":"cat","nodeId":"n","title":"cat","referenceNodeIds":[]}`, true},
 		{"image_audio_flag", "generate_media", `{"mode":"image","prompt":"cat","nodeId":"n","title":"cat","referenceNodeIds":[],"size":"1:1","videoGenerateAudio":false}`, false},
-		{"storyboard_missing_plot", "canvas_create_storyboard", `{"snapshotHash":"h","nodeId":"n","title":"s","rows":[{"durationSeconds":5}]}`, false},
-		{"storyboard_plot", "canvas_create_storyboard", `{"snapshotHash":"h","nodeId":"n","title":"s","rows":[{"durationSeconds":5,"plotDescription":"cat"}]}`, true},
-		{"append_missing_duration", "canvas_edit_storyboard", `{"snapshotHash":"h","nodeId":"n","action":"append","patch":{"plotDescription":"cat"}}`, false},
-		{"update", "canvas_edit_storyboard", `{"snapshotHash":"h","nodeId":"n","action":"update","rowId":"r","patch":{"dialogue":"hello"}}`, true},
-		{"remove_patch", "canvas_edit_storyboard", `{"snapshotHash":"h","nodeId":"n","action":"remove","rowId":"r","patch":{"dialogue":"hello"}}`, false},
-		{"remove", "canvas_edit_storyboard", `{"snapshotHash":"h","nodeId":"n","action":"remove","rowId":"r"}`, true},
-		{"concurrency_missing", "canvas_edit_batch_table", `{"snapshotHash":"h","nodeId":"n","action":"set_concurrency"}`, false},
-		{"concurrency", "canvas_edit_batch_table", `{"snapshotHash":"h","nodeId":"n","action":"set_concurrency","concurrency":5}`, true},
-		{"concurrency_patch", "canvas_edit_batch_table", `{"snapshotHash":"h","nodeId":"n","action":"set_concurrency","concurrency":5,"patch":{"enabled":true}}`, false},
-		{"column", "canvas_edit_batch_table", `{"snapshotHash":"h","nodeId":"n","action":"add_reference_column"}`, true},
-		{"remove_column", "canvas_edit_batch_table", `{"snapshotHash":"h","nodeId":"n","action":"remove_reference_column"}`, true},
-		{"operation", "canvas_edit_batch_table", `{"snapshotHash":"h","nodeId":"n","action":"set_operation","operation":"creative"}`, true},
-		{"append_table", "canvas_edit_batch_table", `{"snapshotHash":"h","nodeId":"n","action":"append"}`, true},
-		{"update_table", "canvas_edit_batch_table", `{"snapshotHash":"h","nodeId":"n","action":"update","rowId":"r","patch":{"prompt":"cat"}}`, true},
-		{"remove_table", "canvas_edit_batch_table", `{"snapshotHash":"h","nodeId":"n","action":"remove","rowId":"r"}`, true},
-		{"bad_concurrency", "canvas_edit_batch_table", `{"snapshotHash":"h","nodeId":"n","action":"set_concurrency","concurrency":2}`, false},
-		{"clear_global_prompt", "canvas_edit_batch_table", `{"snapshotHash":"h","nodeId":"n","action":"set_global_prompt","globalPrompt":""}`, true},
-		{"global_prompt_missing", "canvas_edit_batch_table", `{"snapshotHash":"h","nodeId":"n","action":"set_global_prompt"}`, false},
+		{"storyboard_missing_plot", "canvas_create_storyboard", `{"nodeId":"n","title":"s","rows":[{"durationSeconds":5}]}`, false},
+		{"storyboard_plot", "canvas_create_storyboard", `{"nodeId":"n","title":"s","rows":[{"durationSeconds":5,"plotDescription":"cat"}]}`, true},
+		{"append_missing_duration", "canvas_edit_storyboard", `{"nodeId":"n","action":"append","patch":{"plotDescription":"cat"}}`, false},
+		{"update", "canvas_edit_storyboard", `{"nodeId":"n","action":"update","rowId":"r","patch":{"dialogue":"hello"}}`, true},
+		{"remove_patch", "canvas_edit_storyboard", `{"nodeId":"n","action":"remove","rowId":"r","patch":{"dialogue":"hello"}}`, false},
+		{"remove", "canvas_edit_storyboard", `{"nodeId":"n","action":"remove","rowId":"r"}`, true},
+		{"concurrency_missing", "canvas_edit_batch_table", `{"nodeId":"n","action":"set_concurrency"}`, false},
+		{"concurrency", "canvas_edit_batch_table", `{"nodeId":"n","action":"set_concurrency","concurrency":5}`, true},
+		{"concurrency_patch", "canvas_edit_batch_table", `{"nodeId":"n","action":"set_concurrency","concurrency":5,"patch":{"enabled":true}}`, false},
+		{"column", "canvas_edit_batch_table", `{"nodeId":"n","action":"add_reference_column"}`, true},
+		{"remove_column", "canvas_edit_batch_table", `{"nodeId":"n","action":"remove_reference_column"}`, true},
+		{"operation", "canvas_edit_batch_table", `{"nodeId":"n","action":"set_operation","operation":"creative"}`, true},
+		{"append_table", "canvas_edit_batch_table", `{"nodeId":"n","action":"append"}`, true},
+		{"update_table", "canvas_edit_batch_table", `{"nodeId":"n","action":"update","rowId":"r","patch":{"prompt":"cat"}}`, true},
+		{"remove_table", "canvas_edit_batch_table", `{"nodeId":"n","action":"remove","rowId":"r"}`, true},
+		{"bad_concurrency", "canvas_edit_batch_table", `{"nodeId":"n","action":"set_concurrency","concurrency":2}`, false},
+		{"clear_global_prompt", "canvas_edit_batch_table", `{"nodeId":"n","action":"set_global_prompt","globalPrompt":""}`, true},
+		{"global_prompt_missing", "canvas_edit_batch_table", `{"nodeId":"n","action":"set_global_prompt"}`, false},
 		{"summary_shape", "canvas_inspect_image", `{"nodeId":"n","sha256":"` + strings.Repeat("a", 64) + `","summary":{"short":"cat","detailed":{"subjects":["cat"]}}}`, true},
 		{"summary_missing_sha", "canvas_inspect_image", `{"nodeId":"n","summary":{"short":"cat","detailed":{}}}`, false},
 		{"summary_bad_subjects", "canvas_inspect_image", `{"nodeId":"n","sha256":"` + strings.Repeat("a", 64) + `","summary":{"short":"cat","detailed":{"subjects":"cat"}}}`, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			err := validateCloudAgentToolArguments(repairToolParameters(t, c.tool), c.raw)
+			raw := c.raw
+			if c.tool == "canvas_create_storyboard" || c.tool == "canvas_edit_storyboard" {
+				// These frozen v17 tools are internal migration fixtures, not
+				// the token-free public storyboard protocol.
+				raw = `{"snapshotHash":"frozen-test-snapshot",` + raw[1:]
+			}
+			err := validateCloudAgentToolArguments(repairToolParameters(t, c.tool), raw)
 			if (err == nil) != c.valid {
 				t.Fatalf("valid=%v, err=%v", c.valid, err)
 			}

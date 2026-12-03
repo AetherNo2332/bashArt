@@ -23,6 +23,7 @@ type AgentConversationMessageRequest struct {
 	ReplyToQuestionID       string            `json:"replyToQuestionId,omitempty"`
 	InheritRunConfiguration bool              `json:"inheritRunConfiguration,omitempty"`
 	Request                 CloudAgentRequest `json:"request"`
+	deferUntilNextTurn      bool
 }
 type AgentMessageReceipt struct {
 	MessageID      string `json:"messageId"`
@@ -109,6 +110,10 @@ func (s *Service) AgentMessageQueue(userID, conversationID string) (*AgentMessag
 	return result, agentMessageError(err)
 }
 func (s *Service) SendAgentConversationMessage(userID, conversationID string, input AgentConversationMessageRequest) (*AgentMessageReceipt, error) {
+	return s.sendAgentConversationMessage(userID, conversationID, input)
+}
+
+func (s *Service) sendAgentConversationMessage(userID, conversationID string, input AgentConversationMessageRequest) (*AgentMessageReceipt, error) {
 	if err := s.requireAgentQueueOwner(userID, conversationID); err != nil {
 		return nil, err
 	}
@@ -146,6 +151,9 @@ func (s *Service) SendAgentConversationMessage(userID, conversationID string, in
 	if err != nil {
 		return nil, err
 	}
+	if input.deferUntilNextTurn {
+		raw = append(raw, []byte("\ndeferUntilNextTurn=true")...)
+	}
 	digest := sha256.Sum256(raw)
 	requestJSON, err := json.Marshal(input.Request)
 	if err != nil {
@@ -179,7 +187,7 @@ func validateAgentMessageRequest(input *AgentConversationMessageRequest) error {
 		CanvasID: incoming.CanvasID, Scope: incoming.Scope, AgentDefinitionID: incoming.AgentDefinitionID,
 		DramaEpisodeID: incoming.DramaEpisodeID,
 		Prompt:         incoming.Prompt, IdempotencyKey: incoming.IdempotencyKey, FocusNodeIDs: incoming.FocusNodeIDs,
-		PermissionMode: "read_only",
+		PermissionMode: "request_approval", readOnlyProfile: true,
 	}
 	for _, validate := range []func(*CloudAgentRequest) error{validateAgentBusinessScope, validateCloudAgentRequestBasics, validateCloudAgentRequestFocus} {
 		if err := validate(&input.Request); err != nil {
@@ -207,6 +215,11 @@ func enqueueAgentConversationMessage(tx *repository.Repository, userID, conversa
 	immediateInterjection, err := prepareAgentMessageDelivery(tx, userID, conversationID, &input, row, q, latest)
 	if err != nil {
 		return err
+	}
+	if input.Request.SkillMountChange != nil && !input.InheritRunConfiguration {
+		if err := storeAgentMessageSkillMountOrigin(row, latest.ID); err != nil {
+			return err
+		}
 	}
 	usage, err := tx.UserStorageUsage(userID)
 	if err != nil {
@@ -245,6 +258,24 @@ type agentMessageRunConfig struct {
 	Skills  []cloudAgentSkill `json:"skills"`
 }
 
+type agentMessageStoredRequest struct {
+	CloudAgentRequest
+	SkillMountParentID string `json:"_skillMountParentId,omitempty"`
+}
+
+func storeAgentMessageSkillMountOrigin(row *model.AgentQueuedMessage, runID string) error {
+	var stored agentMessageStoredRequest
+	if err := json.Unmarshal([]byte(row.RequestJSON), &stored); err != nil {
+		return err
+	}
+	stored.SkillMountParentID = runID
+	raw, err := json.Marshal(stored)
+	if err == nil {
+		row.RequestJSON = string(raw)
+	}
+	return err
+}
+
 func (frozen agentMessageRunConfig) changesEpisode(request CloudAgentRequest) bool {
 	return request.DramaEpisodeID != "" && request.DramaEpisodeID != frozen.Request.DramaEpisodeID
 }
@@ -255,6 +286,9 @@ func (frozen agentMessageRunConfig) newRunReason(request CloudAgentRequest, inhe
 	}
 	if inherit {
 		return ""
+	}
+	if request.SkillMountChange != nil && (len(request.SkillMountChange.Added) > 0 || len(request.SkillMountChange.Removed) > 0) {
+		return "该消息调整了技能挂载，需等待当前轮次完成后发送"
 	}
 	for _, id := range request.SkillIDs {
 		if !slices.ContainsFunc(frozen.Skills, func(skill cloudAgentSkill) bool {
@@ -267,23 +301,9 @@ func (frozen agentMessageRunConfig) newRunReason(request CloudAgentRequest, inhe
 }
 
 func prepareAgentMessageDelivery(tx *repository.Repository, userID, conversationID string, input *AgentConversationMessageRequest, row *model.AgentQueuedMessage, q *model.AgentConversationQueue, latest *model.CloudAgentExecution) (bool, error) {
-	if latest.ID != input.ExpectedRunID {
-		return false, repository.ErrCloudAgentStaleParent
-	}
-	if latest.ScopeType != "" &&
-		(AgentBusinessScope{Type: latest.ScopeType, ID: latest.ScopeID}) != agentBusinessScope(input.Request) {
-		return false, kernel.Forbidden("不能跨业务对象追加 Agent 消息")
-	}
-	// The queue lock loads the checkpoint without its transcript.
-	var frozen agentMessageRunConfig
-	if err := json.Unmarshal([]byte(latest.StateJSON), &frozen); err != nil {
-		return false, kernel.BadAuthRequest("Agent 会话业务范围无法读取")
-	}
-	if agentBusinessScope(frozen.Request) != agentBusinessScope(input.Request) {
-		return false, kernel.Forbidden("不能跨业务对象追加 Agent 消息")
-	}
-	if input.ReplyToQuestionID != "" && frozen.changesEpisode(input.Request) {
-		return false, &kernel.AppError{Status: 409, Code: 409, Reason: "agent_question_stale", Message: "回答问题时不能切换分析剧集"}
+	frozen, err := validateAgentMessageObservedRun(latest, input)
+	if err != nil {
+		return false, err
 	}
 	immediate := input.Mode == "interject" && cloudAgentAcceptsInterjection(latest.Status)
 	if immediate && frozen.newRunReason(input.Request, input.InheritRunConfiguration) != "" {
@@ -294,6 +314,9 @@ func prepareAgentMessageDelivery(tx *repository.Repository, userID, conversation
 	}
 	if err := checkAgentMessageQuestion(tx, userID, conversationID, input, q, latest.ID); err != nil {
 		return false, err
+	}
+	if input.deferUntilNextTurn && !immediate {
+		row.Mode, row.DispatchParentID = "deferred", latest.ID
 	}
 	if input.Mode == "interject" && cloudAgentAcceptsInterjection(latest.Status) && utf8.RuneCountInString(row.Prompt) > cloudAgentInterjectionMaxRunes {
 		return false, BadAuthRequest("插话内容超过 4000 字，请改为排队")
@@ -387,7 +410,7 @@ func (s *Service) UpdateAgentQueuedMessage(userID, conversationID, id string, in
 			return repository.ErrCreationConflict
 		}
 		if input.Prompt != nil {
-			var request CloudAgentRequest
+			var request agentMessageStoredRequest
 			if err = json.Unmarshal([]byte(row.RequestJSON), &request); err != nil {
 				return err
 			}
@@ -528,4 +551,29 @@ func (s *Service) UpdateAgentUISettings(userID string, input model.AgentUISettin
 	input.UserID = userID
 	err := s.repo.SaveAgentUISettings(&input)
 	return &input, agentMessageError(err)
+}
+
+func validateAgentMessageObservedRun(latest *model.CloudAgentExecution, input *AgentConversationMessageRequest) (agentMessageRunConfig, error) {
+	if latest.ID != input.ExpectedRunID {
+		return agentMessageRunConfig{}, repository.ErrCloudAgentStaleParent
+	}
+	if latest.ScopeType != "" &&
+		(AgentBusinessScope{Type: latest.ScopeType, ID: latest.ScopeID}) != agentBusinessScope(input.Request) {
+		return agentMessageRunConfig{}, kernel.Forbidden("不能跨业务对象追加 Agent 消息")
+	}
+	// The queue lock loads the checkpoint without its transcript.
+	var frozen agentMessageRunConfig
+	if err := json.Unmarshal([]byte(latest.StateJSON), &frozen); err != nil {
+		return agentMessageRunConfig{}, kernel.BadAuthRequest("Agent 会话业务范围无法读取")
+	}
+	if agentBusinessScope(frozen.Request) != agentBusinessScope(input.Request) {
+		return agentMessageRunConfig{}, kernel.Forbidden("不能跨业务对象追加 Agent 消息")
+	}
+	if err := validateCloudAgentSkillMount(frozen.Skills, input.Request); err != nil {
+		return agentMessageRunConfig{}, err
+	}
+	if input.ReplyToQuestionID != "" && frozen.changesEpisode(input.Request) {
+		return agentMessageRunConfig{}, &kernel.AppError{Status: 409, Code: 409, Reason: "agent_question_stale", Message: "回答问题时不能切换分析剧集"}
+	}
+	return frozen, nil
 }

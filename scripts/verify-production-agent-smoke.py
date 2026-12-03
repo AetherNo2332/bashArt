@@ -278,7 +278,7 @@ class Smoke:
     def start(self, canvas, permission):
         scenario = "smoke_" + uuid.uuid4().hex[:8]
         self.stub("control", {"scenario": scenario, "steps": [
-            {"tool": "canvas_get_state"}, {"tool": "canvas_apply_ops", "args": {"snapshotHash": "$snapshotHash",
+            {"tool": "canvas_get_state"}, {"tool": "canvas_apply_ops", "args": {
                 "ops": [{"type": "add_node", "id": scenario, "nodeType": "text", "title": "CI node",
                          "content": "persisted by real worker"}]}},
             {"tool": "finish_run", "args": {"summary": "CI smoke done"}}]})
@@ -315,7 +315,7 @@ class Smoke:
             not self.compose("ps", "-q", service).stdout.strip() for service in ("backend", "web", "agent")),
             stage="dependency_gate")
 
-    def configure_channel_model(self):
+    def configure_channel_model(self, streaming=False):
         model_path = f"/admin/channels/{self.channel}/models"
         models = self.api("GET", model_path)["models"]
         existing = next((row for row in models if row["modelKey"] == "agent-parity-model"), None)
@@ -325,7 +325,7 @@ class Smoke:
             "providerModelKey": "agent-parity-model", "displayName": "CI stub", "capability": "text",
             "protocol": "chat-completion", "billingMode": "token", "priceConfigured": True, "enabled": True,
             "inputTokenPriceMicrocredits": 0, "outputTokenPriceMicrocredits": 0,
-            "capabilityConfig": {"version": 1, "text": {"streaming": False,
+            "capabilityConfig": {"version": 1, "text": {"streaming": streaming,
                 "thinking": {"mode": "toggle", "levels": ["off", "medium"], "default": "off",
                     "switch": {"kind": "enable-flag"}, "intensity": {"kind": "none"}},
                 "contextWindowTokens": 128000, "maxOutputTokens": 32000,
@@ -344,7 +344,7 @@ class Smoke:
         scenario = "media_" + uuid.uuid4().hex[:8]
         args = {"$mergeEffectiveSpecs": True, "mode": "image", "nodeId": node_id, "title": "Version image",
                 "prompt": "Media version acceptance", "referenceNodeIds": [], "size": "1024x1024",
-                "snapshotHash": "$snapshotHash", "selectionId": "$selectionId"}
+                "selectionId": "$selectionId"}
         if intent == "new_version":
             args["intent"] = "new_version"
         self.stub("control", {"scenario": scenario, "steps": [
@@ -387,7 +387,7 @@ class Smoke:
                 {"tool": "canvas_get_state"},
                 {"tool": "model_list", "args": {"mode": "image", "size": "1024x1024", "referenceNodeIds": []}},
                 {"tool": "generate_media", "args": {"$mergeEffectiveSpecs": True, "mode": "image",
-                    "selectionId": "$selectionId", "snapshotHash": "$snapshotHash", "nodeId": scenario,
+                    "selectionId": "$selectionId", "nodeId": scenario,
                     "title": "Recovery image", "prompt": "Deterministic recovery", "referenceNodeIds": []}},
                 {"tool": "finish_run", "args": {"summary": "Recovery done"}}]})
             run = self.api("POST", "/agent/runs", {"canvasId": canvas, "prompt": "AGENT_PARITY_SCENARIO:" + scenario,
@@ -479,7 +479,7 @@ class Smoke:
                     event["payload"].get("via") == "finish_run" for event in events) and
                 any(node.get("id") == scenario for node in nodes))
 
-    def execute(self):
+    def initialize(self):
         config = json.loads(self.compose("config", "--format", "json").stdout)
         self.check("production deploy/build plus stub resolves expected services", set(config["services"]) == SERVICES,
                    services=sorted(config["services"]))
@@ -538,6 +538,9 @@ class Smoke:
             "baseUrl": "http://model-stub:8080/v1", "apiKey": model_key,
             "models": ["agent-parity-model"], "enabled": True})["channel"]["id"]
         self.configure_channel_model()
+
+    def execute(self):
+        self.initialize()
         canvas = self.canvas()
         run, scenario = self.start(canvas, "auto")
         view = self.complete(run)

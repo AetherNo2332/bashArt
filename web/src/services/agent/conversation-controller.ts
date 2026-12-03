@@ -58,7 +58,7 @@ function sameScope(left: AgentBusinessScope, right: AgentBusinessScope) {
 }
 
 function recordFromConversation(summary: AgentConversation, existing?: AgentConversationRecord): AgentConversationRecord {
-    const record = existing || { id: summary.id, messages: [], run: null, permissionMode: "read_only" as const, createdAt: summary.createdAt };
+    const record = existing || { id: summary.id, messages: [], run: null, permissionMode: "request_approval" as const, createdAt: summary.createdAt };
     return { ...record, serverConversationId: summary.id, title: summary.title, archived: summary.archived, updatedAt: summary.updatedAt };
 }
 
@@ -249,6 +249,18 @@ export class AgentConversationController {
         this.queuePollRounds = 0;
         this.lastQueueRunId = "";
         this.document = { ...this.document, activeId: id };
+        // Explicit navigation must survive a refresh as soon as the restored
+        // form or approval is shown; the event-feed debounce is too late here.
+        try {
+            await this.store.saveDocument(this.identity, this.document);
+        } catch (cause) {
+            if (!this.disposed && view === this.viewVersion) {
+                this.document = { ...this.document, activeId: this.stateValue.activeConversationId };
+                this.set({ error: cause instanceof Error ? cause.message : "Agent 会话选择保存失败" });
+            }
+            return;
+        }
+        if (this.disposed || view !== this.viewVersion) return;
         this.set({
             activeConversationId: id,
             messages: record.messages,
@@ -323,7 +335,7 @@ export class AgentConversationController {
             contextUsage: record.contextUsage || emptyAgentContextUsage(run.id),
             model: record.model || run.model || "",
             reasoningMode: record.reasoningMode || "off",
-            skillIds: record.skillIds || run.skills?.map((skill) => skill.id) || [],
+            skillIds: record.skillIds || run.skills?.filter((skill) => skill.source === "user").map((skill) => skill.id) || [],
             sendMode: record.sendMode || this.stateValue.sendMode,
         });
         await this.store.saveDocument(this.identity, this.document);
@@ -344,7 +356,7 @@ export class AgentConversationController {
             title: "新对话",
             messages: [],
             run: null,
-            permissionMode: "read_only",
+            permissionMode: "request_approval",
             model: this.stateValue.model || undefined,
             reasoningMode: this.stateValue.reasoningMode,
             skillIds: [],
@@ -673,7 +685,17 @@ export class AgentConversationController {
         const view = this.viewVersion;
         if (!run || !approval) return false;
         await this.client.decideApproval(run.id, approval.approvalId, { decision, ...input }, this.signal());
-        if (!this.disposed && view === this.viewVersion && this.stateValue.run?.id === run.id && this.stateValue.approval?.approvalId === approval.approvalId) this.set({ approval: null });
+        if (!this.disposed && view === this.viewVersion && this.stateValue.run?.id === run.id && this.stateValue.approval?.approvalId === approval.approvalId) {
+            if (input.opId) {
+                const current = this.stateValue.approval;
+                const next = { ...current, preview: current.preview ? { ...current.preview, items: current.preview.items?.map((item) => (item.opId === input.opId ? { ...item, decision } : item)) } : undefined };
+                this.set({ approval: next });
+                this.updateRecord({ run: { ...run, approval: next } });
+                this.schedulePersist();
+            } else {
+                this.set({ approval: null });
+            }
+        }
         return true;
     }
 
@@ -740,11 +762,18 @@ export class AgentConversationController {
             ...request,
             scope,
             ...(request.reasoningMode ? {} : { reasoningMode: this.stateValue.reasoningMode }),
-            ...(request.skillIds?.length || !this.stateValue.skillIds.length ? {} : { skillIds: [...this.stateValue.skillIds] }),
+            ...(request.skillIds !== undefined || !this.stateValue.skillIds.length ? {} : { skillIds: [...this.stateValue.skillIds] }),
             ...(request.model || !this.stateValue.model ? {} : { model: this.stateValue.model }),
         } as AgentRunRequest;
         if (scope.type === "canvas") normalized.canvasId = scope.id;
         else normalized.canvasId = "";
+        if (this.stateValue.run && !normalized.skillMountChange && normalized.skillIds !== undefined) {
+            const previous = (this.stateValue.run.skills || []).filter((skill) => skill.source === "user").map((skill) => skill.id);
+            const selected = new Set(normalized.skillIds);
+            const added = normalized.skillIds.filter((id) => !previous.includes(id));
+            const removed = previous.filter((id) => !selected.has(id));
+            if (added.length || removed.length) normalized.skillMountChange = { added, removed };
+        }
         if (!normalized.idempotencyKey) normalized.idempotencyKey = `${this.identityKey}:${this.now()}`;
         return normalized;
     }
@@ -764,7 +793,7 @@ export class AgentConversationController {
                   title: this.titleFor(messages),
                   messages,
                   run: this.stateValue.run,
-                  permissionMode: "read_only",
+                  permissionMode: "request_approval",
                   model: this.stateValue.model || undefined,
                   reasoningMode: this.stateValue.reasoningMode,
                   skillIds: this.stateValue.skillIds,
@@ -942,7 +971,7 @@ export class AgentConversationController {
             permissionMode: view.run?.permissionMode || local.permissionMode,
             model: view.run?.model || local.model,
             reasoningMode: local.reasoningMode,
-            skillIds: local.skillIds || view.run?.skills?.map((skill) => skill.id),
+            skillIds: local.skillIds || view.run?.skills?.filter((skill) => skill.source === "user").map((skill) => skill.id),
             contextUsage: local.contextUsage,
             sendMode: local.sendMode,
             historyState: runs.some((run) => run.eventsTruncated) ? { status: "partial", message: "旧运行的部分早期事件无法恢复" } : undefined,

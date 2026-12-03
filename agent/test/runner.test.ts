@@ -580,11 +580,10 @@ test("a protocol-blocked finish_run keeps the Pi loop alive", async () => {
 
 test("suspended wait releases residency without a fake tool receipt or another model step", async () => {
   const { bridge, state, snapshot } = fakeBridge([
-    { toolCalls: [{ id: "wait", function: { name: "wait_subagents", arguments: "{}" } }] },
+    { toolCalls: [{ id: "wait", function: { name: "director", arguments: "{}" } }] },
     { text: "must not continue" },
   ]);
-  snapshot.request.subagentEnabled = true;
-  snapshot.tools = [...tools, { name: "wait_subagents", description: "Wait for children", parameters: objectSchema, allowed: true }];
+  snapshot.tools = [...tools, { name: "director", description: "Wait for the director workflow", parameters: objectSchema, allowed: true }];
   let released = 0;
   bridge.release = async () => { released++; };
   bridge.executeTool = async (_run, _taskId, callId) => ({ callId, pending: true, suspended: true });

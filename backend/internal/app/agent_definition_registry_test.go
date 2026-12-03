@@ -89,8 +89,8 @@ func TestAgentToolAdmission(t *testing.T) {
 	if state.Capabilities.DefinitionID != "canvas.default" || state.Capabilities.DefinitionVersion != 2 {
 		t.Fatalf("missing frozen definition identity: %+v", state.Capabilities)
 	}
-	if cloudAgentRunAllowsTool(state, "canvas_apply_ops") || cloudAgentRunAllowsTool(state, "read_foreign_project") {
-		t.Fatal("read-only or unregistered call escaped the frozen catalog")
+	if !cloudAgentRunAllowsTool(state, "canvas_apply_ops") || cloudAgentRunAllowsTool(state, "read_foreign_project") {
+		t.Fatal("approval-mode write or unregistered call did not follow the frozen catalog")
 	}
 	state.Request.Scope = &AgentBusinessScope{Type: "drama", ID: "agent-canvas"}
 	if err := s.authorizeAgentRunTool(execution, state, "task_get"); err == nil {

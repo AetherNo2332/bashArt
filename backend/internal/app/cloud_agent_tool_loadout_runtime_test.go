@@ -76,7 +76,8 @@ func TestCloudAgentPromptCacheKeyFollowsAdvertisedTools(t *testing.T) {
 	eligible := cloudAgentTools(req)
 	full := cloudAgentToolsNamed(eligible, cloudAgentAdvertisedToolNames(req))
 	readOnly := req
-	readOnly.PermissionMode = "read_only"
+	readOnly.PermissionMode = "request_approval"
+	readOnly.readOnlyProfile = true
 	narrowed := cloudAgentToolsNamed(eligible, cloudAgentAdvertisedToolNames(readOnly))
 	identity := "cache-identity"
 	fullKey := cloudAgentPromptCacheKeyForRequest(req.CanvasID, identity, "system", full)

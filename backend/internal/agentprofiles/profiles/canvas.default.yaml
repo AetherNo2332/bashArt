@@ -36,12 +36,9 @@ tools:
     - canvas_build_board
     - canvas_preflight
     - web_search
-    - spawn_subagent
-    - wait_subagents
-    - message_subagent
-    - subagent_status
-    - send_parent_message
-    - finish_subagent
+    - conversation_status
+    - conversation_create
+    - conversation_send
   systemTools:
     planUpdate: true
     finishRun: true
@@ -51,9 +48,6 @@ tools:
     visionFromModel: true
     webSearch: true
     shortplayFromCanvas: true
-    subagents:
-      supported: true
-      allowWrite: true
 
 prompts:
   compilerVersion: profile-compiler/v1
@@ -73,7 +67,6 @@ prompts:
 
 permissions:
   modes:
-    - read_only
     - request_approval
     - auto
   defaultMode: auto
@@ -124,7 +117,5 @@ panelCapabilities:
   slots:
     - canvas-context
     - canvas-undo
-    - subagent-list
-    - subagent-settings
   contextScopes:
     - canvas

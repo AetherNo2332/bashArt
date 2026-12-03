@@ -268,7 +268,7 @@ export function AgentPanel({
     const [skillsOpen, setSkillsOpen] = useState(false);
     const [episodeId, setEpisodeId] = useState(context.target?.dramaEpisodeId || "");
     const [maxCredits, setMaxCredits] = useState(20);
-    const [permissionMode, setPermissionMode] = useState<AgentPermissionMode>(capabilities.permissionModes.includes("auto") ? "auto" : capabilities.permissionModes[0] || "read_only");
+    const [permissionMode, setPermissionMode] = useState<AgentPermissionMode>(capabilities.permissionModes.includes("auto") ? "auto" : capabilities.permissionModes[0] || "request_approval");
     const [approvalReason, setApprovalReason] = useState("");
     const [approvalMediaSettings, setApprovalMediaSettings] = useState<NonNullable<AgentApprovalDecision["mediaSettings"]>>();
     const [approvalBusy, setApprovalBusy] = useState(false);
@@ -364,7 +364,7 @@ export function AgentPanel({
     }, [controller, reasoningSupported, state.reasoningMode]);
 
     useEffect(() => {
-        if (!capabilities.permissionModes.includes(permissionMode)) setPermissionMode(capabilities.permissionModes[0] || "read_only");
+        if (!capabilities.permissionModes.includes(permissionMode)) setPermissionMode(capabilities.permissionModes[0] || "request_approval");
     }, [capabilities.permissionModes, permissionMode]);
 
     useEffect(() => {
@@ -647,8 +647,6 @@ export function AgentPanel({
                         episodeId: episodeId || undefined,
                         maxCredits,
                         focusNodeIds: options.focusNodeIds?.slice(0, 8) || bindingsRef.current.selectedNodeIds?.slice(0, 8),
-                        subagentEnabled: bindingsRef.current.subagent?.enabled === true,
-                        subagentWriteEnabled: bindingsRef.current.subagent?.writeEnabled === true,
                     },
                 });
                 const mode = options.mode || (options.oppositeMode ? (state.sendMode === "queue" ? "interject" : "queue") : state.sendMode);
@@ -770,14 +768,15 @@ export function AgentPanel({
         }
     };
 
-    const decideApproval = async (decision: "approve" | "reject") => {
+    const decideApproval = async (decision: "approve" | "reject", opId?: string) => {
         if (!controller || approvalBusy) return;
         setApprovalBusy(true);
         try {
             if (decision === "approve") await bindingsRef.current.prepareSubmission?.();
             await controller.decideApproval(decision, {
                 ...(approvalReason.trim() ? { reason: approvalReason.trim() } : {}),
-                ...(decision === "approve" && approvalMediaSettings ? { mediaSettings: approvalMediaSettings } : {}),
+                ...(opId ? { opId } : {}),
+                ...(decision === "approve" && !opId && approvalMediaSettings ? { mediaSettings: approvalMediaSettings } : {}),
             });
             setApprovalReason("");
         } catch (cause) {
@@ -925,7 +924,7 @@ export function AgentPanel({
                     {capabilities.availability.reason || capabilities.availability.queueReason}
                 </div>
             ) : null}
-            {state.status === "error" ? <Alert className="mx-4 mt-3" type="error" showIcon message={state.error || "会话加载失败"} /> : null}
+            {state.error || state.status === "error" ? <Alert className="mx-4 mt-3" type="error" showIcon message={state.error || "会话加载失败"} /> : null}
             {activeRecord?.historyState ? <Alert className="mx-4 mt-3" type="warning" showIcon message={activeRecord.historyState.message} /> : null}
             {targetControls ? <div className="shrink-0 px-3 pt-3">{targetControls}</div> : null}
             <div data-agent-conversation className="agent-conversation thin-scrollbar min-h-0 flex-1 overflow-y-auto">
@@ -953,6 +952,7 @@ export function AgentPanel({
                             onReasonChange={setApprovalReason}
                             onApprove={() => void decideApproval("approve")}
                             onReject={() => void decideApproval("reject")}
+                            onDecideOp={(opId, decision) => void decideApproval(decision, opId)}
                             accessory={
                                 <>
                                     {bindings.approvalAccessory}

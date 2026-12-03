@@ -69,7 +69,10 @@ func TestCloudAgentStoryboardApprovalSubmitsItsOwnBindingOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := storyboardMediaCall(t, arguments)
+	delete(arguments, "snapshotHash")
+	call = storyboardMediaCall(t, arguments)
 	call.ID = "media-call"
+	agentMediaReadRun(t, s, view.ID)
 	run, _ := agentStagePiOutputForTest(t, s, db, view.ID, "", []cloudAgentCall{call})
 	if err = agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
 		t.Fatal(err)

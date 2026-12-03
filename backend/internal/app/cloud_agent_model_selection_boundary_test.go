@@ -10,7 +10,24 @@ import (
 func TestCloudAgentModelSelectionReadOnlyFrozenDispatch(t *testing.T) {
 	s, db, _ := agentMediaFixture(t)
 	request := agentTestRequest()
-	request.PermissionMode = "read_only"
+	request.PermissionMode = "request_approval"
+	definition, err := s.ResolveAgentDefinition("canvas", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition.ReadOnly = true
+	var readTools []string
+	for _, name := range definition.BusinessTools {
+		if definition.toolRegistrations()[name].appliesToDefinition(definition) {
+			readTools = append(readTools, name)
+		}
+	}
+	definition.BusinessTools = readTools
+	registry, err := newAgentDefinitionRegistry([]AgentDefinition{definition})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.agentDefinitions = registry
 	run, err := s.CreateCloudAgentRun("user", request, "")
 	if err != nil {
 		t.Fatal(err)

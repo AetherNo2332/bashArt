@@ -6,7 +6,7 @@ import { agentPanelConfigWithCapabilities } from "@/services/agent/panel-capabil
 function capabilities(panel?: AgentCapabilities["panel"]): AgentCapabilities {
     return {
         version: panel ? 4 : 3,
-        permissionModes: ["read_only"],
+        permissionModes: ["request_approval"],
         contextScopes: ["canvas"],
         skills: true,
         writeTools: true,

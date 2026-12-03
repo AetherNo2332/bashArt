@@ -187,7 +187,7 @@ function isConversationDocument(value: unknown): value is CloudAgentConversation
             Array.isArray(candidate.messages) &&
             typeof candidate.createdAt === "string" &&
             typeof candidate.updatedAt === "string" &&
-            ["read_only", "auto", "request_approval"].includes(candidate.permissionMode || "")
+            ["auto", "request_approval"].includes(candidate.permissionMode || "")
         );
     });
 }

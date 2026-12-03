@@ -66,7 +66,7 @@ func (s *Service) executeCloudAgentStoryboard(run *model.CloudAgentExecution, st
 		}
 		return s.recordStoryboardResult(run, state, call, result, err)
 	}
-	if state.Request.PermissionMode == "read_only" || (state.Subagent != nil && !state.Subagent.WriteGranted) {
+	if state.Request.readOnlyProfile {
 		return s.recordStoryboardResult(run, state, call, nil, kernel.Forbidden("当前权限只允许读取分镜"))
 	}
 	if action == "split" || action == "resplit" {
@@ -204,6 +204,10 @@ func normalizedStoryboardWriteCall(call cloudAgentCall, fields map[string]any, a
 	return internal, nil
 }
 func requestStoryboardApproval(current *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, preview cloudAgentApprovalPreview, quoteHash string) {
+	// Execution receives a clone with server freshness tokens injected. Bind
+	// approval to the frozen public call so restart validation and CallHash
+	// compare the same user-visible operation.
+	call = state.Calls[state.CallIndex]
 	state.Approval = &cloudAgentApproval{ID: fmt.Sprintf("%s-%d-%d", current.ID, state.Step, state.CallIndex), Call: call, CallHash: cloudAgentApprovalCallHash(call), Preview: preview, QuoteHash: quoteHash}
 	current.Status = "waiting_approval"
 	state.event(current.ID, "approval_requested", map[string]any{"approvalId": state.Approval.ID, "toolName": "storyboard", "arguments": json.RawMessage(call.Function.Arguments), "preview": preview, "text": preview.Description})
@@ -221,11 +225,6 @@ func (s *Service) executeCloudAgentStoryboardSplit(run *model.CloudAgentExecutio
 	remaining := int64(math.Floor(state.Request.Budget.MaxCredits * float64(CreditScale)))
 	for _, order := range orders {
 		remaining -= order.AmountMicrocredits
-	}
-	if holdbacks, err := s.cloudAgentSubagentBudgetHoldbacks(state); err != nil {
-		return s.recordStoryboardResult(run, state, call, nil, err)
-	} else {
-		remaining -= holdbacks
 	}
 	if remaining < 0 {
 		return s.recordStoryboardResult(run, state, call, nil, BadAuthRequest("Agent 累计预算已耗尽"))

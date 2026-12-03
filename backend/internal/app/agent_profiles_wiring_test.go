@@ -2,6 +2,7 @@ package app
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"yingce/backend/internal/model"
@@ -44,11 +45,14 @@ func TestCapabilitiesPanelComesFromBusinessProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if view.Version != 4 || view.Panel.Title != "画布助手" || view.Panel.Docking != "floating-and-docked" ||
-		!slices.Contains(view.Panel.Slots, "subagent-settings") || !slices.Contains(view.Panel.ContextScopes, "canvas") {
+		!slices.Contains(view.Panel.Slots, "canvas-context") || !slices.Contains(view.Panel.ContextScopes, "canvas") {
 		t.Fatalf("profile panel was not projected: %+v", view.Panel)
 	}
-	if !view.Features.Subagents.Supported {
-		t.Fatalf("profile features were not projected: %+v", view.Features)
+	if slices.ContainsFunc(view.Panel.Slots, func(slot string) bool { return strings.HasPrefix(slot, "subagent-") }) {
+		t.Fatalf("profile panel leaked a subagent slot: %+v", view.Panel.Slots)
+	}
+	if slices.Contains(view.Panel.Slots, "storyboard-toggle") {
+		t.Fatalf("profile panel leaked a storyboard toggle: %+v", view.Panel.Slots)
 	}
 	if view.Budgets.Credits.DefaultMax != 200 || view.Budgets.DefaultPermissionMode != "auto" || view.Budgets.Generation.MaxTasksDefault != 4 {
 		t.Fatalf("profile budgets were not projected: %+v", view.Budgets)

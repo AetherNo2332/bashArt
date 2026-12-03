@@ -25,7 +25,15 @@ func TestStoryboardFill89RowsInChunks(t *testing.T) {
 	if initial["coverage"].(map[string]any)["matchedRows"] != 89 {
 		t.Fatal("fixture must start with 89 incomplete rows")
 	}
-	snapshot := f.created["snapshotHash"]
+	initialCanvas, err := f.service.repo.CanvasProjectForUser("user", f.canvas.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialDoc, err := creationDocument(initialCanvas.PayloadJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := cloudAgentCanvasHash(initialDoc)
 	expected := map[string]int{}
 	for offset := 0; offset < 89; offset += 15 {
 		end := min(offset+15, 89)
@@ -39,11 +47,12 @@ func TestStoryboardFill89RowsInChunks(t *testing.T) {
 			}})
 		}
 		call := cloudAgentStoryboardCall(t, "storyboard", fmt.Sprintf("fill-chunk-%d", offset/15), map[string]any{
-			"snapshotHash": snapshot, "nodeId": "receipt-board", "action": "update", "updates": updates,
+			"nodeId": "receipt-board", "action": "update", "updates": updates,
 		})
 		if err := validateCloudAgentToolArguments(workflowTool(t, call.Function.Name), call.Function.Arguments); err != nil {
 			t.Fatal(err)
 		}
+		call = cloudAgentStoryboardCall(t, "storyboard", call.ID, map[string]any{"snapshotHash": snapshot, "nodeId": "receipt-board", "action": "update", "updates": updates})
 		result, err := applyCloudAgentStoryboardMutation(f.service.repo, "user", f.canvas.ID, call, f.policy)
 		if err != nil {
 			t.Fatal(err)
@@ -55,7 +64,10 @@ func TestStoryboardFill89RowsInChunks(t *testing.T) {
 		if _, fullRoster := receipt["rows"]; fullRoster {
 			t.Fatal("chunk receipt returned full table")
 		}
-		snapshot = receipt["snapshotHash"]
+		if receipt["snapshotHash"] != nil {
+			t.Fatal("model receipt exposed server snapshot")
+		}
+		snapshot = stringValue(result.(map[string]any)["snapshotHash"])
 	}
 	missing := read(map[string]any{"fields": fields, "missingAnyFields": fields})
 	coverage := missing["coverage"].(map[string]any)

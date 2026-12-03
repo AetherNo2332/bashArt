@@ -750,6 +750,9 @@
                 "model": {
                     "path": "metadata.model"
                 },
+                "params": {
+                    "path": "metadata.imageParameters"
+                },
                 "portraitTexture": {
                     "path": "metadata.portraitTexture"
                 },

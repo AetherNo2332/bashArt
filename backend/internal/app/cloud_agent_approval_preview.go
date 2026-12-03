@@ -26,6 +26,8 @@ type cloudAgentApprovalPreview struct {
 }
 
 type cloudAgentApprovalPreviewItem struct {
+	OpID            string   `json:"opId,omitempty"`
+	Decision        string   `json:"decision,omitempty"`
 	Operation       string   `json:"operation"`
 	NodeID          string   `json:"nodeId,omitempty"`
 	NodeTitle       string   `json:"nodeTitle,omitempty"`
@@ -52,7 +54,9 @@ type cloudAgentCanvasMutationPlan struct {
 // prepareCloudAgentCanvasMutation is the single dry-run and execution planner.
 // Approval previews and the eventual write therefore share the exact same
 // parser, snapshot check and capability validation instead of drifting apart.
-func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentCanvasMutationPlan, error) {
+func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, contexts ...*cloudAgentCanvasWriteContext) (*cloudAgentCanvasMutationPlan, error) {
+	context := firstCloudAgentCanvasWriteContext(contexts)
+	models := []*cloudAgentNodeModels{context.Models}
 	args, err := decodeCloudAgentCanvasArgs(call.Function.Arguments)
 	if err != nil {
 		return nil, err
@@ -71,12 +75,12 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 		return nil, err
 	}
 	beforeHash := cloudAgentCanvasHash(doc)
-	if beforeHash != args.SnapshotHash {
-		// 上游按字段/原因归类这个错误（模型据此知道是 snapshotHash 过期），我方运行期还要靠
-		// errCloudAgentSnapshotConflict 走"重新读取画布再申请审批"的可恢复分支，因此两层都保留。
-		return nil, &cloudAgentFieldArgumentError{
-			error: &cloudAgentArgumentError{cloudAgentSnapshotConflictError("画布已变化，本次未写入；请重新读取并重新申请审批")},
-			Field: "snapshotHash", Issue: "stale_snapshot",
+	// 服务端换权威：不再比对模型携带的版本令牌，改由读账本按读集判定这次操作依据的
+	// 版本是否仍成立。无账本的调用方（单测等直接规划）跳过新鲜度对账，落库仍由
+	// saveCreationCanvasWithHistory 的 revision CAS 串行化兜底。
+	if context.RequireRead || context.Ledger != nil {
+		if err := cloudAgentReadLedgerVerifyCanvasOps(context.Ledger, doc, canvas.Revision, args.Ops); err != nil {
+			return nil, err
 		}
 	}
 	// 画布级前置条件：写声明式引用字段前，历史画布必须先完成一次规范化。审批预览与
@@ -84,7 +88,7 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 	if err := validateCloudAgentReferenceDocument(doc, args.Ops); err != nil {
 		return nil, err
 	}
-	items, err := applyCloudAgentCanvasPlan(doc, args.Ops)
+	items, err := applyCloudAgentCanvasPlan(doc, args.Ops, models...)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +102,9 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 	if err := validateCloudAgentOwnedReferences(repo, userID, doc); err != nil {
 		return nil, err
 	}
+	if err := cloudAgentNodeModelPreview(items, doc, canvas.PayloadJSON, firstCloudAgentNodeModels(models)); err != nil {
+		return nil, err
+	}
 	return &cloudAgentCanvasMutationPlan{
 		Args:               args,
 		Canvas:             canvas,
@@ -108,7 +115,7 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 	}, nil
 }
 
-func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp) ([]cloudAgentApprovalPreviewItem, error) {
+func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp, models ...*cloudAgentNodeModels) ([]cloudAgentApprovalPreviewItem, error) {
 	// 计划器自身也守住引用合同：调用方即使绕过预览/执行入口直接规划，也不能把旧的
 	// 连线操作、绕过 patch 或历史画布上的引用字段写入混进候选文档。
 	if err := validateCloudAgentReferenceOperations(ops); err != nil {
@@ -127,7 +134,7 @@ func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp) ([]cloud
 	if err := json.Unmarshal(encoded, &planned); err != nil {
 		return nil, err
 	}
-	items, err := applyCloudAgentCanvasPlanInPlace(planned, ops)
+	items, err := applyCloudAgentCanvasPlanInPlace(planned, ops, firstCloudAgentNodeModels(models))
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +153,7 @@ func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp) ([]cloud
 	return items, nil
 }
 
-func applyCloudAgentCanvasPlanInPlace(doc map[string]any, ops []agentCanvasOp) ([]cloudAgentApprovalPreviewItem, error) {
+func applyCloudAgentCanvasPlanInPlace(doc map[string]any, ops []agentCanvasOp, models *cloudAgentNodeModels) ([]cloudAgentApprovalPreviewItem, error) {
 	nodes := creationMaps(doc["nodes"])
 	edges := creationMaps(doc["connections"])
 	items := make([]cloudAgentApprovalPreviewItem, 0, len(ops))
@@ -184,7 +191,7 @@ func applyCloudAgentCanvasPlanInPlace(doc map[string]any, ops []agentCanvasOp) (
 				nodes = next
 			}
 		case "update_node":
-			item, err = cloudAgentPlanUpdateNode(nodes, index, op)
+			item, err = cloudAgentPlanUpdateNode(nodes, index, op, models)
 		case "delete_node", "duplicate_node", "set_parent", "replace_text", "reorder_nodes", "reorder_rows":
 			nodes, edges, item, err = applyCloudAgentExtendedOp(nodes, edges, op)
 		default:
@@ -256,7 +263,7 @@ func cloudAgentAddNodePosition(doc map[string]any, nodes []map[string]any, op ag
 	return x, y
 }
 
-func cloudAgentPlanUpdateNode(nodes []map[string]any, index int, op agentCanvasOp) (cloudAgentApprovalPreviewItem, error) {
+func cloudAgentPlanUpdateNode(nodes []map[string]any, index int, op agentCanvasOp, models ...*cloudAgentNodeModels) (cloudAgentApprovalPreviewItem, error) {
 	if len(op.Patch) == 0 {
 		// 漏字段是模型照 schema 就能自己修好的参数错误：当成工具结果回给它重试，
 		// 而不是判整轮失败（用户只在失败提示里看到一句"必须提供 patch"）。
@@ -276,8 +283,8 @@ func cloudAgentPlanUpdateNode(nodes []map[string]any, index int, op agentCanvasO
 	}
 	beforeTitle := cloudAgentApprovalNodeTitle(nodes[index], capability.Label)
 	fields := cloudAgentApprovalPatchLabels(capability.PatchFields, op.Patch)
-	if err := capability.ApplyPatch(nodes[index], op.Patch); err != nil {
-		return cloudAgentApprovalPreviewItem{}, BadAuthRequest(err.Error())
+	if err := applyCloudAgentNodePatch(nodes[index], capability, op.Patch, firstCloudAgentNodeModels(models)); err != nil {
+		return cloudAgentApprovalPreviewItem{}, err
 	}
 	if _, changed := op.Patch["content"]; changed && capability.Type == "text" && op.Patch["richText"] == nil {
 		delete(cloudAgentNodeMetadata(nodes[index]), "richText")

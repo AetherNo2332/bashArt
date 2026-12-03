@@ -9,9 +9,6 @@ type (
 	AgentBusinessScope             = app.AgentBusinessScope
 	AgentSchedulerUpdate           = app.AgentSchedulerUpdate
 	AgentSkillDefaultItem          = app.AgentSkillDefaultItem
-	AgentSubagentPolicyRequest     = app.AgentSubagentPolicyRequest
-	AgentSubagentPolicyView        = app.AgentSubagentPolicyView
-	AgentSubagentView              = app.AgentSubagentView
 	AgentSharedPreferences         = app.AgentSharedPreferences
 	AgentWebSearchSettingRequest   = app.AgentWebSearchSettingRequest
 	AgentWorkspaceView             = app.AgentWorkspaceView
@@ -36,6 +33,4 @@ type (
 	PiWorkerRecoveryRequest        = app.PiWorkerRecoveryRequest
 )
 
-const (
-	FeatureAgentSubagents = app.FeatureAgentSubagents
-)
+const ()

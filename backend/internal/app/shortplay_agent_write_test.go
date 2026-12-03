@@ -108,7 +108,7 @@ func TestCloudAgentShortplayAssetRejectsCrossAccountAndFreeCanvas(t *testing.T) 
 }
 
 func TestCloudAgentShortplayAssetHiddenFromReadOnlyRun(t *testing.T) {
-	req := CloudAgentRequest{PermissionMode: "read_only", ContextScope: []string{"canvas"}}
+	req := CloudAgentRequest{PermissionMode: "request_approval", readOnlyProfile: true, ContextScope: []string{"canvas"}}
 	names := cloudAgentToolNames(cloudAgentVisibleTools(cloudAgentTools(req), "", nil, nil))
 	for _, name := range names {
 		if name == "shortplay_asset" {

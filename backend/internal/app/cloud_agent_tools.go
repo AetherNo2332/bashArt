@@ -202,6 +202,7 @@ func cloudAgentPatchSchema() map[string]any {
 			}
 		}
 	}
+	properties["model"] = cloudAgentNodeModelPatchSchema("model", nil)
 	return map[string]any{"type": "object", "minProperties": 1, "properties": properties, "additionalProperties": false,
 		"description": "通过 canvas_list_node_types(nodeType) 读取完整字段合同。带 x-canvas-resettable 的字段可用 null 清除，省略则保留。"}
 }
@@ -326,8 +327,8 @@ func validateCloudAgentID(value, label string, maxRunes int) error {
 }
 
 type agentCanvasArgs struct {
-	SnapshotHash string          `json:"snapshotHash"`
-	Ops          []agentCanvasOp `json:"ops"`
+	// 没有快照令牌：这次修改依据的版本由服务端读账本判定（见 cloud_agent_read_ledger.go）。
+	Ops []agentCanvasOp `json:"ops"`
 }
 
 type agentCanvasOp struct {
@@ -358,6 +359,14 @@ type agentCanvasOp struct {
 
 // Explicit node creation and edges only; no generic metadata, media URL or deletion.
 func applyCloudAgentCanvas(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return applyCloudAgentCanvasWithModels(repo, userID, canvasID, call, policy, nil, recorder...)
+}
+
+func applyCloudAgentCanvasWithModels(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, models *cloudAgentNodeModels, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return applyCloudAgentCanvasWithContext(repo, userID, canvasID, call, policy, &cloudAgentCanvasWriteContext{Models: models}, recorder...)
+}
+
+func applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, context *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
 	// 真实执行入口的独立复核：审批记录可能是关闭连线操作之前留下的，恢复后不能靠旧批准
 	// 把已停用的操作写进画布。预览入口的校验不能替写入路径背书。
 	pending, err := decodeCloudAgentCanvasArgs(call.Function.Arguments)
@@ -367,28 +376,29 @@ func applyCloudAgentCanvas(repo *repository.Repository, userID, canvasID string,
 	if err = validateCloudAgentReferenceOperations(pending.Ops); err != nil {
 		return nil, err
 	}
-	plan, err := prepareCloudAgentCanvasMutation(repo, userID, canvasID, call)
+	plan, err := prepareCloudAgentCanvasMutation(repo, userID, canvasID, call, context)
 	if err != nil {
 		return nil, err
 	}
+	beforeRevision := plan.Canvas.Revision
 	if err = saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
 		return nil, err
 	}
 	if len(recorder) > 0 && recorder[0] != nil {
 		if err := recorder[0](repo, cloudAgentMutationInput{
-			UserID:             userID,
-			CanvasID:           canvasID,
-			StepID:             call.ID,
-			Operation:          "canvas_apply_ops",
-			BeforeSnapshotHash: plan.BeforeSnapshotHash,
-			AfterSnapshotHash:  cloudAgentCanvasHash(plan.Document),
-			BeforeJSON:         plan.BeforeJSON,
-			Preview:            &plan.Preview,
+			UserID:         userID,
+			CanvasID:       canvasID,
+			StepID:         call.ID,
+			Operation:      "canvas_apply_ops",
+			BeforeRevision: beforeRevision,
+			AfterRevision:  plan.Canvas.Revision,
+			BeforeJSON:     plan.BeforeJSON,
+			Preview:        &plan.Preview,
 		}); err != nil {
 			return nil, err
 		}
 	}
-	return map[string]any{"canvasId": canvasID, "snapshotHash": cloudAgentCanvasHash(plan.Document), "beforeSnapshotHash": plan.BeforeSnapshotHash, "summary": fmt.Sprintf("已完成 %d 项画布操作", len(plan.Args.Ops)), "preview": plan.Preview}, nil
+	return map[string]any{"canvasId": canvasID, "summary": fmt.Sprintf("已完成 %d 项画布操作", len(plan.Args.Ops)), "preview": plan.Preview}, nil
 }
 
 func validateCloudAgentConnection(nodes []map[string]any, fromID, toID string, existingConnections ...[]map[string]any) error {
@@ -507,10 +517,11 @@ func cloudAgentNodeTypes() map[string]any {
 			fields := map[string]any{}
 			for key, field := range capability.PatchFields {
 				definition := field.JSONSchema()
-				definition["label"], definition["displayOrder"] = field.Label, field.Order
 				if field.Description != "" {
 					definition["description"] = field.Description
 				}
+				definition = cloudAgentNodeModelPatchSchema(key, definition)
+				definition["label"], definition["displayOrder"] = field.Label, field.Order
 				fields[key] = definition
 			}
 			item["updateFields"] = fields

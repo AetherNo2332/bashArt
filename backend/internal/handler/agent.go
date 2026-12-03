@@ -20,7 +20,6 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 	RegisterAgentMessageQueueRoutes(scoped, svc)
 	registerAgentConversationRoutes(scoped, svc)
 	registerAgentSettingsRoutes(r, svc)
-	registerAgentScopeFeatureRoutes(r, svc)
 	registerAgentRunRoutes(scoped, svc)
 	registerAgentApprovalRoutes(scoped, svc)
 	registerAgentEventStreamRoute(scoped, svc)
@@ -102,56 +101,8 @@ func registerAgentConversationRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 }
 
-// registerAgentSettingsRoutes 子代理策略、技能默认值、能力与技能用量等只读或用户级设置。
+// registerAgentSettingsRoutes 技能默认值、能力与技能用量等只读或用户级设置。
 func registerAgentSettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
-	r.GET("/agent/subagent-policy", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		canvasID := strings.TrimSpace(c.Query("canvasId"))
-		view, err := svc.AgentSubagentPolicy(user.ID, canvasID)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, view)
-	})
-	r.PUT("/agent/subagent-policy", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
-		var req service.AgentSubagentPolicyRequest
-		decoder := json.NewDecoder(c.Request.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		view, err := svc.UpdateAgentSubagentPolicy(user.ID, req)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, view)
-	})
-	r.GET("/agent/runs/:id/subagents", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		view, err := svc.ListAgentSubagents(user.ID, c.Param("id"))
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, view)
-	})
 	r.GET("/agent/skill-defaults", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -191,7 +142,7 @@ func registerAgentSettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"version": 2, "permissionModes": []string{"read_only", "request_approval", "auto"}, "contextScopes": []string{"canvas"}, "skills": true, "writeTools": true, "billing": "fixed_request", "maxHistoryPairs": 10, "maxHistoryBytes": 64000, "maxSteps": 0, "tools": service.CloudAgentSupportedToolNames(), "capabilitySetVersion": capabilities.Version, "capabilitySetHash": capabilities.Hash, "nodeTypes": capabilities.Nodes, "availability": availability})
+		ok(c, gin.H{"version": 2, "permissionModes": []string{"request_approval", "auto"}, "contextScopes": []string{"canvas"}, "skills": true, "writeTools": true, "billing": "fixed_request", "maxHistoryPairs": 10, "maxHistoryBytes": 64000, "maxSteps": 0, "tools": service.CloudAgentSupportedToolNames(), "capabilitySetVersion": capabilities.Version, "capabilitySetHash": capabilities.Hash, "nodeTypes": capabilities.Nodes, "availability": availability})
 	})
 	// Skill usage is derived from the caller's own journal receipts, so it stays
 	// read-only and never exposes another user's runs.
@@ -430,6 +381,7 @@ func registerAgentApprovalRoutes(r *gin.RouterGroup, svc *service.Service) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 		var req struct {
 			Decision      string                           `json:"decision"`
+			OpID          string                           `json:"opId,omitempty"`
 			Reason        string                           `json:"reason"`
 			MediaSettings *service.CloudAgentMediaSettings `json:"mediaSettings,omitempty"`
 		}
@@ -451,7 +403,16 @@ func registerAgentApprovalRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, errors.New("请求必须只包含一个 JSON 对象"))
 			return
 		}
-		if err := svc.DecideCloudAgentApproval(user.ID, c.Param("id"), c.Param("approvalId"), req.Decision, req.Reason, req.MediaSettings); err != nil {
+		if req.OpID != "" && req.MediaSettings != nil {
+			fail(c, http.StatusBadRequest, errors.New("逐项审批不接受媒体设置"))
+			return
+		}
+		if req.OpID != "" {
+			err = svc.DecideCloudAgentOpApproval(user.ID, c.Param("id"), c.Param("approvalId"), req.OpID, req.Decision, req.Reason)
+		} else {
+			err = svc.DecideCloudAgentApproval(user.ID, c.Param("id"), c.Param("approvalId"), req.Decision, req.Reason, req.MediaSettings)
+		}
+		if err != nil {
 			failService(c, err)
 			return
 		}

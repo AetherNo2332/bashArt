@@ -240,7 +240,7 @@ func TestCloudAgentModelToolResultReplacesPreviewWithReceipt(t *testing.T) {
 	if _, hasPreview := modelFacing["preview"]; hasPreview {
 		t.Fatal("preview still injected into model context")
 	}
-	if modelFacing["previewOmitted"] != true || modelFacing["summary"] == nil || modelFacing["nodeId"] != "n1" || modelFacing["snapshotHash"] != "h" {
+	if modelFacing["previewOmitted"] != true || modelFacing["summary"] == nil || modelFacing["nodeId"] != "n1" || modelFacing["snapshotHash"] != nil {
 		t.Fatalf("receipt lost required fields: %+v", modelFacing)
 	}
 	// The SSE/UI copy keeps the full preview object.
@@ -360,10 +360,9 @@ func TestCloudAgentApprovedWriteSurvivesBrowserAutosave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	agentMediaReadRun(t, s, root.ID)
 	call := cloudAgentStoryboardCall(t, "storyboard", "autosave-race-call", map[string]any{
-		"snapshotHash": cloudAgentCanvasHash(doc),
-		"nodeId":       "storyboard-1", "action": "update", "rowId": rows[0]["id"], "patch": map[string]any{"dialogue": "已通过竞态测试"},
+		"nodeId": "storyboard-1", "action": "update", "rowId": rows[0]["id"], "patch": map[string]any{"dialogue": "已通过竞态测试"},
 	})
 	_, _ = agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{call})
 	if err := agentPiExecuteCallForTest(t, s, root.ID, call.ID); err != nil {
@@ -417,10 +416,9 @@ func TestCloudAgentStaleSnapshotIsRecoverableToolFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	agentMediaReadRun(t, s, root.ID)
 	call := cloudAgentStoryboardCall(t, "storyboard", "stale-snapshot-call", map[string]any{
-		"snapshotHash": cloudAgentCanvasHash(doc),
-		"nodeId":       "storyboard-1", "action": "update", "rowId": rows[0]["id"], "patch": map[string]any{"dialogue": "镜头"},
+		"nodeId": "storyboard-1", "action": "update", "rowId": rows[0]["id"], "patch": map[string]any{"dialogue": "镜头"},
 	})
 	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{call})
 	if err := agentPiExecuteCallForTest(t, s, root.ID, call.ID); err != nil {
@@ -433,10 +431,11 @@ func TestCloudAgentStaleSnapshotIsRecoverableToolFailure(t *testing.T) {
 	if waiting.Status != "waiting_approval" || waiting.Approval == nil {
 		t.Fatalf("write did not enter approval: %+v", waiting)
 	}
-	// 真实的并发内容编辑：另一端新增了一个节点（浏览器记的账与画布标题这类行元数据不算，内容算）
+	// 真正冲突必须触及本次写集；其他节点的并发编辑不应阻塞字段级写入。
 	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
 	edited, _ := creationDocument(stored.PayloadJSON)
-	edited["nodes"] = append(creationMaps(edited["nodes"]), map[string]any{"id": "concurrent-note", "type": "text", "title": "并发新增", "position": map[string]any{"x": 900, "y": 900}, "metadata": map[string]any{"content": "另一端写入"}})
+	_, _, editedRows, _ := storyboardNodeFromDocument(edited, "storyboard-1")
+	editedRows[0]["dialogue"] = "用户在审批期间修改"
 	if err := saveCloudAgentDocument(s.repo, stored, edited, mustRuntimePolicy(t, s)); err != nil {
 		t.Fatal(err)
 	}
@@ -455,7 +454,7 @@ func TestCloudAgentStaleSnapshotIsRecoverableToolFailure(t *testing.T) {
 	}
 	failed := false
 	for _, event := range after.Events {
-		if event.Type == "tool_failed" && strings.Contains(stringValue(event.Payload["text"]), "画布已变化") {
+		if event.Type == "tool_failed" && event.Payload["errorClass"] == cloudAgentToolErrorStateConflict {
 			failed = true
 		}
 	}
@@ -477,26 +476,17 @@ func TestCloudAgentSequentialWritesRebaseSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
-	seen := cloudAgentCanvasHash(doc)
+	agentMediaReadRun(t, s, root.ID)
 	firstCall := cloudAgentStoryboardCall(t, "storyboard", "batch-write-1", map[string]any{
-		"snapshotHash": seen, "nodeId": "storyboard-1", "action": "update", "rowId": firstID,
+		"nodeId": "storyboard-1", "action": "update", "rowId": firstID,
 		"patch": map[string]any{"dialogue": "第一批第一处"}})
 	_, _ = agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{firstCall})
 	if err := agentPiExecuteCallForTest(t, s, root.ID, firstCall.ID); err != nil {
 		t.Fatal(err)
 	}
-	// Pi 每步只允许一个写入；第二步读取当前版本，再用新快照提交第二项写入。
-	currentCanvas, err := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	currentDoc, err := creationDocument(currentCanvas.PayloadJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Pi 每步只允许一个写入；自己的成功写入推进服务端新鲜度，无需模型携带令牌。
 	secondCall := cloudAgentStoryboardCall(t, "storyboard", "batch-write-2", map[string]any{
-		"snapshotHash": cloudAgentCanvasHash(currentDoc), "nodeId": "storyboard-1", "action": "update", "rowId": secondID,
+		"nodeId": "storyboard-1", "action": "update", "rowId": secondID,
 		"patch": map[string]any{"dialogue": "第一批第二处"}})
 	_, _ = agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{secondCall})
 	if err := agentPiExecuteCallForTest(t, s, root.ID, secondCall.ID); err != nil {
@@ -532,13 +522,12 @@ func TestCloudAgentSequentialRebaseStillRejectsThirdPartyEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
-	seen := cloudAgentCanvasHash(doc)
+	agentMediaReadRun(t, s, root.ID)
 	firstCall := cloudAgentStoryboardCall(t, "storyboard", "third-party-1", map[string]any{
-		"snapshotHash": seen, "nodeId": "storyboard-1", "action": "update", "rowId": firstID,
+		"nodeId": "storyboard-1", "action": "update", "rowId": firstID,
 		"patch": map[string]any{"dialogue": "Agent 写入"}})
 	secondCall := cloudAgentStoryboardCall(t, "storyboard", "third-party-2", map[string]any{
-		"snapshotHash": seen, "nodeId": "storyboard-1", "action": "update", "rowId": secondID,
+		"nodeId": "storyboard-1", "action": "update", "rowId": secondID,
 		"patch": map[string]any{"dialogue": "Agent 第二处"}})
 	_, _ = agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{firstCall})
 	if err := agentPiExecuteCallForTest(t, s, root.ID, firstCall.ID); err != nil {
@@ -547,7 +536,8 @@ func TestCloudAgentSequentialRebaseStillRejectsThirdPartyEdit(t *testing.T) {
 	// 第三方并发改动：直接覆盖画布（模拟浏览器保存）
 	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
 	edited, _ := creationDocument(stored.PayloadJSON)
-	edited["title"] = "用户在浏览器里改过的标题"
+	_, _, editedRows, _ := storyboardNodeFromDocument(edited, "storyboard-1")
+	editedRows[1]["dialogue"] = "用户在浏览器里修改目标台词"
 	if err := saveCloudAgentDocument(s.repo, stored, edited, mustRuntimePolicy(t, s)); err != nil {
 		t.Fatal(err)
 	}
@@ -561,7 +551,7 @@ func TestCloudAgentSequentialRebaseStillRejectsThirdPartyEdit(t *testing.T) {
 	}
 	conflicted := false
 	for _, event := range final.Events {
-		if event.Type == "tool_failed" && strings.Contains(stringValue(event.Payload["text"]), "画布已变化") {
+		if event.Type == "tool_failed" && event.Payload["errorClass"] == cloudAgentToolErrorStateConflict {
 			conflicted = true
 		}
 	}
@@ -590,8 +580,8 @@ func TestCloudAgentWriteReceiptStatesApplied(t *testing.T) {
 	if receipt["summary"] != "修改分镜脚本《示例》" {
 		t.Fatalf("write receipt should keep the item summary: %+v", receipt)
 	}
-	// 模型只回传新的 snapshotHash；写入前版本留在完整结果里给版本链登记，不进模型回执。
-	if receipt["snapshotHash"] != "after" || receipt["beforeSnapshotHash"] != nil || result["beforeSnapshotHash"] != "before" {
+	// 前后版本仅由服务端保存，模型回执不再传递快照令牌。
+	if receipt["snapshotHash"] != nil || receipt["beforeSnapshotHash"] != nil || result["beforeSnapshotHash"] != "before" || result["snapshotHash"] != "after" {
 		t.Fatalf("write receipt version fields: %+v", receipt)
 	}
 	// 非画布写入（例如 generate_media 的草稿）不得声称已写入画布

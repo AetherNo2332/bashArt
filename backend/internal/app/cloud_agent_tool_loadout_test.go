@@ -49,7 +49,8 @@ func TestCloudAgentLoadoutAdvertisesTheCompleteEligibleCatalog(t *testing.T) {
 
 func TestCloudAgentLoadoutReadOnlyStillHidesWrites(t *testing.T) {
 	req := tierAutoRequest()
-	req.PermissionMode = "read_only"
+	req.PermissionMode = "request_approval"
+	req.readOnlyProfile = true
 	names := cloudAgentAdvertisedToolNames(req)
 	for _, hidden := range []string{"canvas_apply_ops", "canvas_arrange_nodes", "generate_media", "canvas_edit_batch_table"} {
 		if containsToolName(names, hidden) {
@@ -75,7 +76,8 @@ func TestCloudAgentLoadoutRefreshOnlyDropsDisallowedTools(t *testing.T) {
 		t.Fatalf("interjection keywords changed the loadout: %v -> %v", frozen, next)
 	}
 	state.ActiveTaskID = "inflight"
-	state.Request.PermissionMode = "read_only"
+	state.Request.PermissionMode = "request_approval"
+	state.Request.readOnlyProfile = true
 	if got := cloudAgentNextAdvertisedToolNames(state); len(got) != len(frozen) {
 		t.Fatalf("an in-flight model step must keep its admitted loadout: %v", got)
 	}
@@ -88,6 +90,7 @@ func TestCloudAgentLoadoutRefreshOnlyDropsDisallowedTools(t *testing.T) {
 		t.Fatalf("read tools must survive a permission switch: %v", afterPermission)
 	}
 	state.Request.PermissionMode = "auto"
+	state.Request.readOnlyProfile = false
 	if regained := cloudAgentNextAdvertisedToolNames(&cloudAgentRuntime{Request: state.Request, Canonical: state.Canonical, AdvertisedToolNames: afterPermission}); !containsToolName(regained, "canvas_apply_ops") {
 		t.Fatalf("loosening the permission must bring catalog tools back at the next boundary: %v", regained)
 	}

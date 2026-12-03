@@ -8,7 +8,7 @@ import (
 )
 
 func cloudAgentStripInternalSelection(fields map[string]json.RawMessage) {
-	for _, key := range []string{"logicalModelId", "channelId", "channelModelKey", "channelModelId"} {
+	for _, key := range []string{"logicalModelId", "channelId", "channelModelKey", "channelModelId", "snapshotHash"} {
 		delete(fields, key)
 	}
 	if string(fields["selectionId"]) == `""` {

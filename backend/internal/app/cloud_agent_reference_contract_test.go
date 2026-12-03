@@ -355,7 +355,7 @@ func agentAssertConnectionOpsDisabled(t *testing.T, err error) {
 func TestAgentRejectsLegacyConnectionOperations(t *testing.T) {
 	for _, legacy := range agentReferenceContractLegacyOps {
 		t.Run(legacy, func(t *testing.T) {
-			arguments := fmt.Sprintf(`{"snapshotHash":"hash","ops":[{"type":%q,"id":"edge","fromNodeId":"a","toNodeId":"b","fromHandleId":"row:r1"}]}`, legacy)
+			arguments := fmt.Sprintf(`{"ops":[{"type":%q,"id":"edge","fromNodeId":"a","toNodeId":"b","fromHandleId":"row:r1"}]}`, legacy)
 			call := cloudAgentCall{ID: "legacy-call"}
 			call.Function.Name, call.Function.Arguments = "canvas_apply_ops", arguments
 			// 审批预览入口：拒绝发生在读取画布之前（repo 为 nil 也能得到同一结论）。
@@ -367,7 +367,7 @@ func TestAgentRejectsLegacyConnectionOperations(t *testing.T) {
 		})
 	}
 
-	s, _, args := agentMediaFixture(t)
+	s, _, _ := agentMediaFixture(t)
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
@@ -379,7 +379,7 @@ func TestAgentRejectsLegacyConnectionOperations(t *testing.T) {
 	for _, legacy := range agentReferenceContractLegacyOps {
 		call := cloudAgentCall{ID: "legacy-call"}
 		call.Function.Name = "canvas_apply_ops"
-		call.Function.Arguments = fmt.Sprintf(`{"snapshotHash":%q,"ops":[{"type":%q,"id":"edge","fromNodeId":"cat","toNodeId":"blank-video"}]}`, args.SnapshotHash, legacy)
+		call.Function.Arguments = fmt.Sprintf(`{"ops":[{"type":%q,"id":"edge","fromNodeId":"cat","toNodeId":"blank-video"}]}`, legacy)
 		// 真实执行入口。
 		if _, err := applyCloudAgentCanvas(s.repo, "user", "agent-canvas", call, policy); err != nil {
 			agentAssertConnectionOpsDisabled(t, err)
@@ -453,7 +453,7 @@ func TestAgentReferenceContractSnapshotDrift(t *testing.T) {
 	_ = nodes
 
 	// 真实执行入口：同一批不得写入任何字段。
-	s, _, args := agentMediaFixture(t)
+	s, _, _ := agentMediaFixture(t)
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
@@ -464,7 +464,7 @@ func TestAgentReferenceContractSnapshotDrift(t *testing.T) {
 	}
 	call := cloudAgentCall{ID: "mixed-call"}
 	call.Function.Name = "canvas_apply_ops"
-	call.Function.Arguments = fmt.Sprintf(`{"snapshotHash":%q,"ops":[{"type":"update_node","id":"cat","patch":{"title":"改名未生效"}},{"type":"connect_nodes","id":"edge","fromNodeId":"cat","toNodeId":"hero"}]}`, args.SnapshotHash)
+	call.Function.Arguments = `{"ops":[{"type":"update_node","id":"cat","patch":{"title":"改名未生效"}},{"type":"connect_nodes","id":"edge","fromNodeId":"cat","toNodeId":"hero"}]}`
 	if _, err := applyCloudAgentCanvas(s.repo, "user", "agent-canvas", call, policy); err != nil {
 		agentAssertConnectionOpsDisabled(t, err)
 	} else {
@@ -543,7 +543,7 @@ func agentReferenceFieldOps() []map[string]any {
 
 func agentCanvasOpsCall(t *testing.T, callID, snapshotHash string, ops []map[string]any) cloudAgentCall {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{"snapshotHash": snapshotHash, "ops": ops})
+	raw, err := json.Marshal(map[string]any{"ops": ops})
 	if err != nil {
 		t.Fatal(err)
 	}

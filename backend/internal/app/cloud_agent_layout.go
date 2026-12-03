@@ -296,7 +296,7 @@ func applyCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID s
 			"nodeIds": ids, "summary": fmt.Sprintf("预演：将移动 %d 个节点，未写入画布", len(ids)),
 		}, nil
 	}
-	before := plan.Canvas.PayloadJSON
+	before, beforeRevision := plan.Canvas.PayloadJSON, plan.Canvas.Revision
 	if err := cloudAgentApplyArrangePositions(plan); err != nil {
 		return nil, err
 	}
@@ -306,7 +306,7 @@ func applyCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID s
 	if len(recorder) > 0 && recorder[0] != nil {
 		if err := recorder[0](repo, cloudAgentMutationInput{
 			UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: "canvas_arrange_nodes",
-			BeforeSnapshotHash: plan.BeforeHash, AfterSnapshotHash: cloudAgentCanvasHash(plan.Document),
+			BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision,
 			BeforeJSON: before, Preview: &plan.Preview,
 		}); err != nil {
 			return nil, err

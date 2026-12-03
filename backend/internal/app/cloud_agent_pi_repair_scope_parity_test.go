@@ -41,7 +41,7 @@ func TestAgentParityPiRepairScopeKeepsEligibleCatalogAndRestrictsExecution(t *te
 			t.Fatalf("preflight created tasks=%d orders=%d", tasks, orders)
 		}
 	})
-	for _, kind := range []string{"readonly", "child role", "unknown tool", "schema drift"} {
+	for _, kind := range []string{"readonly", "unknown tool", "schema drift"} {
 		t.Run(kind+" remains rejected", func(t *testing.T) {
 			s, db, run := piAgentTestLeasedFixture(t)
 			declareTestChannelWindow(t, db, 64000, 8192)
@@ -50,9 +50,8 @@ func TestAgentParityPiRepairScopeKeepsEligibleCatalogAndRestrictsExecution(t *te
 			request := state.Canonical
 			switch kind {
 			case "readonly":
-				state.Request.PermissionMode = "read_only"
-			case "child role":
-				state.Subagent = &SubagentRuntime{LinkID: "child-link", ParentRunID: "parent", ChildRunID: run.ID, Depth: 1}
+				state.Request.readOnlyProfile = true
+				state.Capabilities.ReadOnly = true
 			case "unknown tool":
 				request.Tools = []map[string]any{{"type": "function", "function": map[string]any{"name": "invented_tool", "parameters": map[string]any{"type": "object"}}}}
 			case "schema drift":

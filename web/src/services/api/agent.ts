@@ -55,6 +55,8 @@ export type AgentApprovalPreviewOperation =
     | "director_preview";
 
 export type AgentApprovalPreviewItem = {
+    opId?: string;
+    decision?: "approve" | "reject";
     operation: AgentApprovalPreviewOperation;
     nodeId?: string;
     nodeTitle?: string;
@@ -214,6 +216,23 @@ export async function decideAgentApproval(runId: string, approvalId: string, dec
     return canvasAgentClient(canvasId)
         .decideApproval(runId, approvalId, { decision, reason: reason?.trim() || undefined, ...(mediaSettings ? { mediaSettings } : {}) }, signal)
         .catch(rethrowAgentApiError);
+}
+
+/** canvas 调试 CLI：直接执行一条命令，回执是 Agent canonical tool message 的原文。 */
+export async function executeCanvasCliCommand(canvasId: string, command: string, sessionId?: string): Promise<{ sessionId: string; receipt: string; status: string; approvalId?: string }> {
+    const { status, body } = await agentWebTransport.request({
+        method: "POST",
+        path: "/agent/canvas-cli/execute",
+        body: { canvasId, command, ...(sessionId ? { sessionId } : {}) },
+    });
+    if (status >= 200 && status < 300 && body.code === 0) return body.data as { sessionId: string; receipt: string; status: string; approvalId?: string };
+    const envelope = body as typeof body & { retryable?: boolean };
+    throw new ApiError(envelope.msg || "CLI request failed", {
+        status,
+        code: envelope.code,
+        reason: envelope.reason,
+        retryable: envelope.retryable ?? (status >= 500 || [408, 425, 429].includes(status)),
+    });
 }
 
 export function subscribeAgentEvents(

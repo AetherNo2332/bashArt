@@ -34,9 +34,37 @@ func directorFixture(t *testing.T, permission string, payload string, call cloud
 	if err != nil {
 		t.Fatal(err)
 	}
+	// "read_only" 在这里是夹具标签，表示内部只读 profile 态（不再是权限模式枚举值）。
 	state.Request.PermissionMode = permission
+	if permission == "read_only" {
+		state.Request.PermissionMode = "request_approval"
+		state.Request.readOnlyProfile = true
+	}
 	// 夹具换了权限模式：冻结目录必须按新模式重编，否则只读/可写工具集会与目录不一致。
 	rebuildFrozenCapabilities(t, s, &state, len(state.Skills) > 0)
+	if permission == "read_only" && state.Capabilities != nil {
+		state.Capabilities.ReadOnly = true
+		resealFrozenDirectoryHash(t, &state)
+	}
+	// Mutation scenarios must start from a real scene read. The server keeps
+	// its token while the canonical receipt contains only the model view.
+	var args map[string]any
+	_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
+	if (stringValue(args["action"]) == "apply_patch" || stringValue(args["action"]) == "preview") && (stringValue(args["sceneId"]) != "" || stringValue(args["nodeId"]) != "") {
+		read := directorTestCall("director-fixture-read", map[string]any{"action": "read", "sceneId": args["sceneId"], "nodeId": args["nodeId"]})
+		result, err := cloudAgentReadDirector(s.repo, run.UserID, &state, read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projected := cloudAgentReceiptForAgentWithState(&state, "director", result, nil)
+		raw, _ := json.Marshal(projected)
+		state.Canonical.Messages = append(state.Canonical.Messages,
+			map[string]any{"role": "assistant", "content": "", "tool_calls": []cloudAgentCall{read}},
+			map[string]any{"role": "tool", "tool_call_id": read.ID, "content": string(raw)})
+	}
+	delete(args, "expectedSceneHash")
+	normalized, _ := json.Marshal(args)
+	call.Function.Arguments = string(normalized)
 	state.Calls = []cloudAgentCall{call}
 	state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "assistant", "content": "", "tool_calls": state.Calls})
 	if err := s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
@@ -190,25 +218,25 @@ func TestDirectorCatalogTravelApprovalAndReadBack(t *testing.T) {
 	}
 
 	sceneReadCall := directorTestCall("director-read-scene", map[string]any{"action": "read", "sceneId": "scene"})
-	sceneRead, err := cloudAgentDirectorRead(s.repo, "user", run.CanvasID, sceneReadCall)
-	if err != nil {
+	run, state = appendDirectorCall(t, s, run, state, sceneReadCall)
+	if err := s.executeCloudAgentToolCall(run, state); err != nil {
 		t.Fatal(err)
 	}
-	sceneReadMap := sceneRead.(map[string]any)
-	snapshotHash := stringValue(sceneReadMap["snapshotHash"])
+	run, state = reloadPiRun(t, s, run.ID)
+	sceneReadMap := directorToolMessage(t, state, sceneReadCall.ID)
+	snapshotHash := state.ServerSnapshotHashes["director:scene"]
 	if snapshotHash == "" {
 		t.Fatal("scene read missing snapshot hash")
 	}
 	catalog, _ := sceneReadMap["catalog"].(map[string]any)
-	props, _ := catalog["props"].(map[string]string)
-	if !strings.Contains(props["古风建筑"], "ancient_house") || !strings.Contains(props["花草树木"], "tree_willow") {
+	props, _ := catalog["props"].(map[string]any)
+	if !strings.Contains(stringValue(props["古风建筑"]), "ancient_house") || !strings.Contains(stringValue(props["花草树木"]), "tree_willow") {
 		t.Fatalf("scene read catalog incomplete: %#v", catalog)
 	}
 
 	patchCall := directorTestCall("director-patch-world", map[string]any{
-		"action":            "apply_patch",
-		"sceneId":           "scene",
-		"expectedSceneHash": snapshotHash,
+		"action":  "apply_patch",
+		"sceneId": "scene",
 		"patch": map[string]any{"operations": []map[string]any{
 			{"type": "world_update", "id": "scene", "weather": "snow", "timeOfDay": 6.0},
 			{"type": "object_add", "id": "willow", "kind": "prop", "propId": "tree_willow", "position": []float64{3, 0, 2}},
@@ -325,9 +353,8 @@ func TestDirectorInvalidPatchKeepsRunRecoverable(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := directorTestCall("director-bad-keyframe-time", map[string]any{
-		"action":            "apply_patch",
-		"sceneId":           "scene",
-		"expectedSceneHash": creationHash(scene),
+		"action":  "apply_patch",
+		"sceneId": "scene",
 		"patch": map[string]any{"operations": []map[string]any{{
 			"type": "object_keyframe_upsert",
 			"id":   actorID,
@@ -366,7 +393,8 @@ func TestDirectorInvalidPatchKeepsRunRecoverable(t *testing.T) {
 
 func TestDirectorReadAllowedReadOnly(t *testing.T) {
 	req := tierAutoRequest()
-	req.PermissionMode = "read_only"
+	req.PermissionMode = "request_approval"
+	req.readOnlyProfile = true
 	if !cloudAgentToolAllowed(req, "director") {
 		t.Fatal("read_only must keep director for action=read")
 	}
@@ -402,7 +430,7 @@ func TestDirectorReadAllowedReadOnly(t *testing.T) {
 		t.Fatalf("read must execute without approval: status=%s index=%d", run.Status, state.CallIndex)
 	}
 	result := directorToolMessage(t, state, "director-read")
-	if result["snapshotHash"] == "" || result["nodeId"] != "shot-node" {
+	if result["snapshotHash"] != nil || state.ServerSnapshotHashes["director:scene"] == "" || result["nodeId"] != "shot-node" {
 		t.Fatalf("read result missing scene hash or node: %v", result)
 	}
 	if len(directorEvents(state, "director_open")) != 0 {
@@ -439,15 +467,14 @@ func TestDirectorPathReadApprovalAndReadBack(t *testing.T) {
 	if len(paths) != 1 || paths[0]["id"] != pathID || paths[0]["label"] != "路径1" {
 		t.Fatalf("director read did not project the sketch path: %#v", projection["paths"])
 	}
-	snapshotHash := stringValue(readResult["snapshotHash"])
+	snapshotHash := state.ServerSnapshotHashes["director:scene"]
 	if snapshotHash == "" {
 		t.Fatal("director read did not return a scene snapshot hash")
 	}
 
 	patchCall := directorTestCall("director-path-patch", map[string]any{
-		"action":            "apply_patch",
-		"sceneId":           "scene",
-		"expectedSceneHash": snapshotHash,
+		"action":  "apply_patch",
+		"sceneId": "scene",
 		"patch": map[string]any{"operations": []map[string]any{{
 			"type": "object_motion_path_set", "id": actorID, "pathId": pathID, "duration": 3.0, "easing": "smooth",
 		}}},
@@ -534,16 +561,14 @@ func TestDirectorInvalidPathKeepsSceneIntact(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, state = reloadPiRun(t, s, run.ID)
-	snapshotHash := stringValue(directorToolMessage(t, state, readCall.ID)["snapshotHash"])
 	before, err := s.repo.CanvasProjectForUser("user", run.CanvasID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	beforeJSON := before.PayloadJSON
 	badPatch := directorTestCall("director-invalid-path-patch", map[string]any{
-		"action":            "apply_patch",
-		"sceneId":           "scene",
-		"expectedSceneHash": snapshotHash,
+		"action":  "apply_patch",
+		"sceneId": "scene",
 		"patch": map[string]any{"operations": []map[string]any{
 			{"type": "object_add", "id": "partial-write", "kind": "prop", "propId": "tree_willow"},
 			{"type": "object_motion_path_set", "id": actorID, "pathId": pathID + "-missing"},
@@ -587,16 +612,14 @@ func TestDirectorPathWriteRejectedReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, state = reloadPiRun(t, s, run.ID)
-	snapshotHash := stringValue(directorToolMessage(t, state, readCall.ID)["snapshotHash"])
 	before, err := s.repo.CanvasProjectForUser("user", run.CanvasID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	beforeJSON := before.PayloadJSON
 	patchCall := directorTestCall("director-readonly-path-patch", map[string]any{
-		"action":            "apply_patch",
-		"sceneId":           "scene",
-		"expectedSceneHash": snapshotHash,
+		"action":  "apply_patch",
+		"sceneId": "scene",
 		"patch": map[string]any{"operations": []map[string]any{{
 			"type": "object_motion_path_set", "id": actorID, "pathId": pathID,
 		}}},
@@ -875,6 +898,12 @@ func TestDirectorPreviewThroughPiToolAdvance(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, state := reloadPiRun(t, s, run.ID)
+	read := directorTestCall("pi-scene-read", map[string]any{"action": "read", "nodeId": "shot-node"})
+	readResult, readErr := cloudAgentReadDirector(s.repo, "user", state, read)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	cloudAgentReceiptForAgentWithState(state, "director", readResult, nil)
 	call := directorTestCall("pi-preview", map[string]any{"action": "preview", "nodeId": "shot-node"})
 	state.Calls = []cloudAgentCall{call}
 	state.PiToolBatchTaskID, state.LastStepTaskID = "batch-task", "batch-task"
@@ -935,8 +964,8 @@ func TestDirectorSchemaRequiresActionFields(t *testing.T) {
 		`{"action":"read"}`:                            true,
 		`{"action":"create_scene","template":"empty"}`: true,
 		`{"action":"create_scene"}`:                    false,
-		`{"action":"apply_patch","sceneId":"s","expectedSceneHash":"h","patch":{"operations":[{"type":"scene_update","id":"s"}]}}`: true,
-		`{"action":"apply_patch","sceneId":"s","patch":{"operations":[{"type":"scene_update","id":"s"}]}}`:                         false,
+		`{"action":"apply_patch","sceneId":"s","expectedSceneHash":"h","patch":{"operations":[{"type":"scene_update","id":"s"}]}}`: false,
+		`{"action":"apply_patch","sceneId":"s","patch":{"operations":[{"type":"scene_update","id":"s"}]}}`:                         true,
 		`{"action":"preview"}`: true,
 	} {
 		if err := validateCloudAgentToolArguments(parameters, raw); (err == nil) != valid {

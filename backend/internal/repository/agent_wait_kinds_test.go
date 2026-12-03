@@ -28,7 +28,7 @@ func agentWaitRepository(t *testing.T) (*Repository, *gorm.DB) {
 // A durable user/browser wait committed by a tool must survive the Node
 // bridge's generic waiting_tool/tool phase report.
 func TestAgentPhaseReportPreservesDurableToolWaits(t *testing.T) {
-	for _, kind := range []string{"subagents", "director_preview"} {
+	for _, kind := range []string{"director_preview"} {
 		t.Run(kind, func(t *testing.T) {
 			r, db := agentWaitRepository(t)
 			expires := time.Now().UTC().Add(time.Minute)
@@ -55,6 +55,9 @@ func TestAgentPhaseReportPreservesDurableToolWaits(t *testing.T) {
 		})
 	}
 	r, _ := agentWaitRepository(t)
+	if protected, err := r.WorkerRecoveryProtectedWait(model.CloudAgentExecution{UserID: "user", RuntimePhase: "waiting_tool", WaitKind: "subagents", WaitID: "retired"}); err != nil || protected {
+		t.Fatalf("retired subagents must not protect a run from recovery: %v %v", protected, err)
+	}
 	if protected, err := r.WorkerRecoveryProtectedWait(model.CloudAgentExecution{UserID: "user", RuntimePhase: "waiting_tool", WaitKind: "tool", WaitID: "op"}); err != nil || protected {
 		t.Fatalf("an ordinary tool wait without live tasks must not be protected: %v %v", protected, err)
 	}

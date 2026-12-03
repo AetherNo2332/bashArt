@@ -125,12 +125,8 @@ func TestStoryboardChunkRecoveryPersistsAndDeduplicates(t *testing.T) {
 }
 
 func TestStoryboardReplayIsNotANewWriteSnapshot(t *testing.T) {
-	state := cloudAgentRuntime{CanvasBatchHashes: []string{"current"}}
-	result := map[string]any{"preview": cloudAgentApprovalPreview{}, "replayed": true, "snapshotHash": "historical", "beforeSnapshotHash": "older", "currentSnapshotHash": "current"}
-	state.recordCanvasBatchHash(result, "storyboard")
-	if !reflect.DeepEqual(state.CanvasBatchHashes, []string{"current"}) {
-		t.Fatalf("replay introduced a historical write version: %v", state.CanvasBatchHashes)
-	}
+	// 版本令牌已退役：重放不被当成新的写版本，新鲜度与撤销锚点均归服务端读账本。
+	result := map[string]any{"preview": cloudAgentApprovalPreview{}, "replayed": true}
 	receipt := cloudAgentModelToolResult("storyboard", result).(map[string]any)
 	if receipt["outcome"] == nil || receipt["outcome"] == "" {
 		t.Fatal("replay needs explicit historical-result guidance")
@@ -159,6 +155,9 @@ func TestStoryboardReplayDoesNotRequestApprovalAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	call.ID = "retry"
+	delete(args, "snapshotHash")
+	call = cloudAgentStoryboardCall(t, "storyboard", call.ID, args)
+	agentMediaReadRun(t, s, root.ID)
 	agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{call})
 	if err := agentPiExecuteCallForTest(t, s, root.ID, call.ID); err != nil {
 		t.Fatal(err)

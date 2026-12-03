@@ -25,17 +25,15 @@ var (
 
 	allowedBusinessTypes = []string{"canvas", "drama", "platform"}
 	allowedAuthorizers   = []string{"canvas_project", "drama_project", "platform_self"}
-	allowedPermissions   = []string{"read_only", "request_approval", "auto"}
+	allowedPermissions   = []string{"request_approval", "auto"}
 	allowedMemoryPolicy  = []string{"", "off", "scope"}
 	allowedInteractions  = []string{"", "ask_user"}
 	allowedContextBuilds = []string{"canvas_catalog", "drama_episode", "scope_memory"}
-	allowedFeatureConds  = []string{"subagents", "webSearch", "visionFromModel", "shortplayFromCanvas"}
+	allowedFeatureConds  = []string{"webSearch", "visionFromModel", "shortplayFromCanvas"}
 	allowedPanelSlots    = []string{
 		"episode-target",
 		"canvas-context",
 		"canvas-undo",
-		"subagent-list",
-		"subagent-settings",
 	}
 )
 
@@ -94,20 +92,6 @@ func validateTools(profile Profile) error {
 	}
 	// TODO(P3): cross-check profile.Tools.ReadOnly against agentToolRegistry writeOnly tools
 	// and verify each business tool belongs to profile.BusinessType once wired into internal/app.
-	if err := validateToolFeatures(profile); err != nil {
-		return err
-	}
-	return nil
-}
-
-func validateToolFeatures(profile Profile) error {
-	features := profile.Tools.Features
-	if profile.Tools.ReadOnly && features.Subagents.AllowWrite {
-		return fmt.Errorf("profile %q: readOnly profile cannot allow subagent writes", profile.ID)
-	}
-	if features.Subagents.AllowWrite && !features.Subagents.Supported {
-		return fmt.Errorf("profile %q: subagents.allowWrite requires subagents.supported", profile.ID)
-	}
 	return nil
 }
 
@@ -213,8 +197,9 @@ func validatePermissions(profile Profile) error {
 	if !slices.Contains(modes, profile.Permissions.DefaultMode) {
 		return fmt.Errorf("profile %q: defaultMode %q not in modes", profile.ID, profile.Permissions.DefaultMode)
 	}
-	if profile.Tools.ReadOnly && (len(modes) != 1 || modes[0] != "read_only") {
-		return fmt.Errorf("profile %q: readOnly profile must only allow read_only mode", profile.ID)
+	// 只读 profile 只有 request_approval 一个对外模式；只读性由 Tools.ReadOnly 的内部态承载。
+	if profile.Tools.ReadOnly && (len(modes) != 1 || modes[0] != "request_approval") {
+		return fmt.Errorf("profile %q: readOnly profile must only allow request_approval mode", profile.ID)
 	}
 	if !slices.Contains(allowedMemoryPolicy, profile.Permissions.MemoryPolicy) {
 		return fmt.Errorf("profile %q: invalid memoryPolicy %q", profile.ID, profile.Permissions.MemoryPolicy)

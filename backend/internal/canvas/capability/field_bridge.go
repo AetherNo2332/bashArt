@@ -341,6 +341,9 @@ func enrichKernelDescriptor(descriptor *Descriptor) {
 			}
 		}
 	}
+	if descriptor.GenerationMode == "image" {
+		fields["params"] = imageParamsField()
+	}
 	// Lock state is a program-owned marker in the kernel surface even though
 	// the legacy patch model still exposes the lock toggle to human/editor
 	// commands.

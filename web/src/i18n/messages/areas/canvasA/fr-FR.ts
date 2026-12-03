@@ -726,4 +726,9 @@ export const frFR: DeepStringRecord<typeof zhCN> = {
         warnDuration: "La vidéo dure {{actual}}, alors que ce segment était prévu pour {{planned}} ; le montage utilisera la durée réelle.",
         warnRunning: "La vidéo de ce segment est en cours de génération ; après l'adoption, ce résultat ira seulement dans l'historique des versions sans remplacer la vidéo adoptée.",
     },
+    canvasCli: {
+        launch: "Ouvrir Canvas CLI",
+        title: "Terminal Canvas CLI",
+        inputHint: "Saisissez une commande canvas ou un appel d'outil (ex. model list), Entrée pour exécuter (haut/bas pour l'historique)",
+    },
 };

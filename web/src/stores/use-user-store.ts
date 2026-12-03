@@ -45,7 +45,6 @@ export type FeatureAvailability = {
     imageWorkbenchEnabled: boolean;
     videoWorkbenchEnabled: boolean;
     // 云端 Agent 动态子代理平台开关，默认关闭。
-    agentSubagentsEnabled: boolean;
     ecommerceEnabled: boolean;
     ecommerceVideoEnabled: boolean;
     configured?: boolean;
@@ -66,7 +65,6 @@ export const defaultFeatureAvailability: FeatureAvailability = {
     inspirationSourcesVisible: true,
     imageWorkbenchEnabled: false,
     videoWorkbenchEnabled: false,
-    agentSubagentsEnabled: false,
     ecommerceEnabled: false,
     ecommerceVideoEnabled: false,
 };
