@@ -263,7 +263,11 @@ func agentSDKOpenDatabase(t *testing.T) *gorm.DB {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if err := database.ConfigurePool(db); err != nil {
+			t.Fatal(err)
+		}
 		conn, _ := db.DB()
+		conn.SetMaxOpenConns(1)
 		t.Cleanup(func() { _ = conn.Close() })
 		return db
 	}

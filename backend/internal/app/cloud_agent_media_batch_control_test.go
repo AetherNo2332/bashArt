@@ -19,6 +19,12 @@ func TestCloudAgentMediaBatchCanaryRetryKeepsRemainingItemsPausedAcrossRestart(t
 		t.Fatal(err)
 	}
 	args := agentMediaBatchArgs("v1", "v2")
+	args["selectionId"], err = s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "video-cm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(args, "channelId")
+	delete(args, "channelModelKey")
 	args["canary"], args["maxRetriesPerItem"] = true, 1
 	raw, _ := json.Marshal(args)
 	call := piAgentTestCall("canary-batch", "generate_media_batch", string(raw))

@@ -19,11 +19,14 @@ func readyGenerationContinuationFixture(t *testing.T) (*Service, *gorm.DB, *mode
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaCall(args)})
+	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, args)})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
 		t.Fatal(err)
 	}
 	_, state := agentInterjectionState(t, s, run.ID)
+	if len(state.PendingGenerations) == 0 {
+		t.Fatalf("fixture submitted no generation; events=%+v calls=%+v", state.Events, state.Calls)
+	}
 	if err := db.Model(&model.Task{}).Where("id = ?", state.PendingGenerations[0].TaskID).Updates(map[string]any{"status": model.TaskStatusFailed, "error": "上游拒绝"}).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -11,11 +11,26 @@ const respond = (res, status, body) => {
 };
 const messageText = message => typeof message.content === "string" ? message.content :
   (message.content ?? []).map(part => part.text ?? "").join("");
+function selectedCandidate(context) {
+  const candidate = (context.modelCandidates ?? []).find(item => item && typeof item.selectionId === "string" &&
+    item.selectionId !== "" && item.quote && item.quote.status === "available" &&
+    item.effectiveSpecs && typeof item.effectiveSpecs === "object" && !Array.isArray(item.effectiveSpecs));
+  if (!candidate) throw new Error("model_list receipt has no available candidate with selectionId and effectiveSpecs");
+  return candidate;
+}
 function expand(value, context) {
   if (value === "$snapshotHash") return context.snapshotHash;
   if (value === "$firstSnapshotHash") return context.firstSnapshotHash;
+  if (value === "$selectionId") return selectedCandidate(context).selectionId;
+  if (value === "$effectiveSpecs") return { ...(selectedCandidate(context).effectiveSpecs ?? {}) };
   if (Array.isArray(value)) return value.map(item => expand(item, context));
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, expand(item, context)]));
+  if (value && typeof value === "object") {
+    if (value.$mergeEffectiveSpecs === true) {
+      const { $mergeEffectiveSpecs, ...rest } = value;
+      return { ...(selectedCandidate(context).effectiveSpecs ?? {}), ...expand(rest, context) };
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, expand(item, context)]));
+  }
   return value;
 }
 http.createServer(async (req, res) => {
@@ -61,6 +76,9 @@ http.createServer(async (req, res) => {
       continue;
     }
     receiptFacts.push({ step: Number(message.tool_call_id.slice(prefix.length)), tool: calls.get(message.tool_call_id), parsed: true, resultKeys: Object.keys(result ?? {}), hasSnapshotHash: typeof result?.snapshotHash === "string" });
+    if (calls.get(message.tool_call_id) === "model_list" && Array.isArray(result.models)) {
+      context.modelCandidates = result.models;
+    }
     if (result.snapshotHash) {
       context.snapshotHash = result.snapshotHash;
       context.sourceStep = Number(message.tool_call_id.slice(prefix.length));
@@ -74,10 +92,16 @@ http.createServer(async (req, res) => {
     if (res.destroyed) return;
   }
   const step = scenario.steps[index];
+  let expandedArgs;
+  try {
+    expandedArgs = step ? expand(step.args ?? {}, context) : {};
+  } catch (error) {
+    return respond(res, 500, { error: { message: `stub argument expansion failed: ${error.message}` } });
+  }
   const record = { scenario: name, step: index, tool: step?.tool ?? null, availableTools: (body.tools ?? []).map(item => item.function?.name), snapshotSourceStep: context.sourceStep, receipts: receiptFacts };
   records.push(record);
-  const toolCalls = step ? [{ id: `parity_${name}_${index}`, type: "function", function: { name: step.tool, arguments: JSON.stringify(expand(step.args ?? {}, context)) } }] : null;
+  const toolCalls = step ? [{ id: `parity_${name}_${index}`, type: "function", function: { name: step.tool, arguments: JSON.stringify(expandedArgs) } }] : null;
   respond(res, 200, { id: `stub_${records.length}`, object: "chat.completion", created: Math.floor(Date.now() / 1000), model: body.model,
     choices: [{ index: 0, message: { role: "assistant", content: toolCalls ? null : "Acceptance scenario completed.", ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: toolCalls ? "tool_calls" : "stop" }],
     usage: { prompt_tokens: 100, completion_tokens: 30, total_tokens: 130 } });
-}).listen(8080, "0.0.0.0");
+}).listen(Number(process.env.PARITY_STUB_PORT) || 8080, "0.0.0.0");

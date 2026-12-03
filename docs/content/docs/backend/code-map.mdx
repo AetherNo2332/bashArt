@@ -22,6 +22,7 @@ description: 从产品功能快速定位主要代码入口
 
 - 服务端范围与能力：`backend/internal/app/agent_definition_registry.go` 注册 `canvas.default`、`drama.analysis`、`platform.default`；`agent_platform_scope.go` 规范化 `platform/self`；`agent_capabilities_view.go` 按对象授权和注册合同生成 scoped capabilities。HTTP 入口在 `handler/agent.go`、`handler/agent_conversation_scope.go`，运行与冻结快照在 `cloud_agent_*.go`。
 - 提示词与工具：`backend/internal/prompts/agent-system-policy.md` 与 `agent-media-policy.md` 只服务画布；`agent-general-policy.md` 服务短剧和平台。业务装配在 `cloud_agent_policy.go`、`cloud_agent_run_create.go`；权威工具目录在 `cloud_agent_tools.go`、`agent_tool_registry.go`。
+- 选模合同：`app/cloud_agent_model_selection_token.go` 按渠道模型记录身份签发/现查句柄；`cloud_agent_model_query.go`、`cloud_agent_model_catalog_view.go`、`cloud_agent_storyboard_models.go` 负责候选、分页、排除、详情与分镜行；`logical_model_quote.go` 的 `prepareChannelModelQuote` 是查询侧报价准备入口，复用提交准入与计价规则；`CreateTask` 不调用它。
 - TypeScript SDK：`web/src/sdk/agent/contract.ts`、`client.ts`、`transport.ts` 保持 UI 无关；业务页面通过 `web/src/sdk/agent/http-transport.ts` 注入浏览器传输。合同样例在 `agent/contracts/agent-sdk-v1.json`。
 - 公共会话与宿主：`web/src/services/agent/conversation-controller.ts`、`conversation-storage.ts`、`business-context.ts` 管理草稿、待确认提交、事件恢复和页面声明；`web/src/components/agent/agent-panel-host.tsx` 是布局层唯一宿主。唯一完整面板在 `web/src/components/agent/agent-panel.tsx`，业务展示配置在 `web/src/services/agent/panel-config.ts` 与 `configs/{canvas,drama,platform}.ts`，受限扩展注册在 `services/agent/panel-adapters.ts`。画布专属交互继续在 `web/src/components/canvas/agent/canvas-agent-adapter.tsx`，平台适配在 `services/agent/adapters/platform.ts`，短剧适配在 `services/agent/adapters/drama.ts`，剧集目标由 `pages/projects/detail.tsx` 声明。跨页画布预演由 `web/src/lib/canvas/agent-director-recovery.ts` 按目录分页定位，运行投影与待录索引在 `backend/internal/app/cloud_agent_run_output.go`、`cloud_agent_director_preview_list.go`，宿主只显示返回原画布入口。
 
@@ -167,6 +168,7 @@ description: 从产品功能快速定位主要代码入口
 ## Agent 工具合同
 
 - Agent 工具目录：`internal/app/agent_tool_catalog.go` 生成当前全集与工具总数，`handler/agent_scheduler.go` 向后台返回数量，`agent-settings-page.tsx` 展示；Worker 使用服务端下发定义，不登记或比对工具快照。参见 [工具目录专题](./agent-tools)。
+- 选模恢复边界：`agent_tool_catalog.go` 为不兼容的选模工具登记执行器版本 2；旧封存目录通过既有能力目录校验拒绝恢复。`cloud_agent_model_selection_recovery_test.go` 覆盖旧历史续聊与 Service 重建后的选择/固定线路，`cloud_agent_model_selection_compaction_test.go` 覆盖真实压缩、实时重查与读取预算；`scripts/verify-production-agent-smoke.py` 用隔离 PostgreSQL 和真实 Worker 容器重建检查审批选择及媒体账单不重复。
 - Agent 按需读取：`cloud_agent_read_views.go` 管理节点视图与正文续读；`cloud_agent_storyboard_read.go`、`cloud_agent_reference_read.go` 使用生成侧引用解析器检查行绑定和可用性；`cloud_agent_asset_usage.go` 处理画布节点归档用途；`cloud_agent_pi_receipt_history.go` 按精确会话条目恢复收尾回执。工具 schema 用 `cmd/export-agent-tool-schema` 导出，协议见 [读取与收尾合同](./agent-tool-reads)。
 
 - 核心画布操作：`internal/canvas/capability/` 注册类型化可编辑字段；`cloud_agent_operations.go` / `cloud_agent_copy.go` 处理节点、引用与复制（连线已改由服务端按引用字段派生，Agent 连线操作停用），`cloud_agent_history_tools.go` 处理逐步撤销/重做（数据库 v58）。原生绘图同步位于 `cloud_agent_drawing.go` / `cloud_agent_tldraw_validation.go`。实现范围、边界与独立 Compose 验收见 [画布 Agent 节点与内容操作](../../../design/canvas-agent-operation-parity.md)。

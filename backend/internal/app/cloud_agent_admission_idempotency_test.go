@@ -9,7 +9,7 @@ import (
 func TestCloudAgentAdmissionIdempotentResubmission(t *testing.T) {
 	s, _, args := agentMediaFixture(t)
 	run, state := agentMediaRun(t, s, args, "auto")
-	req, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaCall(args))
+	req, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, args))
 	if err != nil {
 		t.Fatal(err)
 	}

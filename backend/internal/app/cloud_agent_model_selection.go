@@ -157,24 +157,82 @@ func cloudAgentModeLabel(mode string) string {
 	return "图片"
 }
 
-// validateCloudAgentModelSelection 校验并**归一化**模型选择：优先解开 selectionId，
-// 否则沿用旧的三字段契约。归一化后下游代码只看到三个字段，不需要知道凭证存在。
-func (s *Service) validateCloudAgentModelSelection(userID, raw string, a *cloudAgentMediaArgs) error {
+// validateCloudAgentModelSelection 校验并**归一化**模型选择。
+//
+// Agent 表面只有 selectionId 一种显式选择：它按渠道模型记录身份解析成当前的渠道与
+// 模型键，下游代码只看到归一化后的内部字段。旧三字段入参不再是可选方式：模型发来的
+// 旧入参返回可识别的 model_query_required，要求重新查询；服务端自己解析的默认模型
+// （serverDefault）与从持久化审批恢复的选择通过服务端类型化入口传入。
+func (s *Service) validateCloudAgentModelSelection(userID, raw string, a *cloudAgentMediaArgs, serverDefaultFlags ...bool) error {
+	serverDefault := len(serverDefaultFlags) > 0 && serverDefaultFlags[0]
 	if err := validateCloudAgentModelSelectionFields(raw); err != nil {
 		return err
 	}
-	if a.SelectionID != "" {
-		if a.LogicalModelID != "" || a.ChannelID != "" || a.ChannelModelKey != "" {
-			return cloudAgentFieldError("selectionId", "mutually_exclusive", "模型选择冲突：selectionId 与 logicalModelId/channelId/channelModelKey 不得混用，只能给一种")
+	if serverDefault {
+		return validateCloudAgentResolvedSelection(a)
+	}
+	if a.SelectionID == "" {
+		if legacy := firstCloudAgentLegacySelectionField(raw); legacy != "" {
+			return cloudAgentModelQueryRequired(legacy, "该字段已不再是模型选择方式；请先调用 model_list，再把返回的 selectionId 原样传入")
 		}
-		selection, err := s.resolveCloudAgentSelectionID(userID, a.SelectionID)
-		if err != nil {
-			return err
+		return cloudAgentModelQueryRequired("selectionId", "缺少模型选择：请先调用 model_list，选择返回的 selectionId；仅当调用允许省略模型时才使用项目默认模型")
+	}
+	if a.LogicalModelID != "" || a.ChannelID != "" || a.ChannelModelKey != "" {
+		return cloudAgentFieldError("selectionId", "mutually_exclusive", "模型选择冲突：selectionId 与其他模型选择字段不得混用，只能给 selectionId")
+	}
+	selection, err := s.resolveCloudAgentSelectionID(userID, a.SelectionID)
+	if err != nil {
+		return err
+	}
+	a.LogicalModelID, a.ChannelID, a.ChannelModelKey = selection.LogicalModelID, selection.ChannelID, selection.ChannelModelKey
+	a.ChannelModelID = selection.ChannelModelID
+	return nil
+}
+
+// firstCloudAgentLegacySelectionField 返回旧选择字段中第一个被显式给出的字段名，
+// 用于把旧调用引导到重新查询；null 与空串不算显式选择。
+func firstCloudAgentLegacySelectionField(raw string) string {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+		return ""
+	}
+	for _, field := range []string{"logicalModelId", "channelId", "channelModelKey"} {
+		value, exists := fields[field]
+		if !exists {
+			continue
 		}
-		a.LogicalModelID, a.ChannelID, a.ChannelModelKey = selection.LogicalModelID, selection.ChannelID, selection.ChannelModelKey
+		var text *string
+		if err := json.Unmarshal(value, &text); err == nil && text != nil && strings.TrimSpace(*text) != "" {
+			return field
+		}
+	}
+	return ""
+}
+
+// firstCloudAgentLegacySelectionFieldIn 是 map 版本的旧字段探测，供分镜等非媒体入参使用。
+func firstCloudAgentLegacySelectionFieldIn(fields map[string]any) string {
+	for _, field := range []string{"logicalModelId", "channelId", "channelModelKey"} {
+		if value := strings.TrimSpace(stringValue(fields[field])); value != "" {
+			return field
+		}
+	}
+	return ""
+}
+
+// validateCloudAgentResolvedSelection 校验服务端已解析的选择恰好是一种完整形态。
+func validateCloudAgentResolvedSelection(a *cloudAgentMediaArgs) error {
+	switch {
+	case a.LogicalModelID != "" && (a.ChannelID != "" || a.ChannelModelKey != ""):
+		return cloudAgentFieldError("logicalModelId", "mutually_exclusive", "服务端解析的模型选择同时包含逻辑模型与渠道模型")
+	case a.LogicalModelID != "":
+		return nil
+	case a.ChannelID == "" && a.ChannelModelKey == "":
+		return cloudAgentModelQueryRequired("selectionId", "缺少模型选择：请先调用 model_list 获取 selectionId")
+	case a.ChannelID == "" || a.ChannelModelKey == "":
+		return cloudAgentFieldError("selectionId", "invalid_value", "服务端解析的渠道模型选择不完整")
+	default:
 		return nil
 	}
-	return resolveCloudAgentLegacySelection(a)
 }
 
 // validateCloudAgentModelSelectionFields checks the presence and JSON type of
@@ -204,23 +262,4 @@ func validateCloudAgentModelSelectionFields(raw string) error {
 		}
 	}
 	return nil
-}
-
-// resolveCloudAgentLegacySelection checks the logicalModelId or complete
-// channelId/channelModelKey selection when no selectionId was given.
-func resolveCloudAgentLegacySelection(a *cloudAgentMediaArgs) error {
-	switch {
-	case a.LogicalModelID != "" && (a.ChannelID != "" || a.ChannelModelKey != ""):
-		return cloudAgentFieldError("logicalModelId", "mutually_exclusive", "模型选择冲突：logicalModelId 与 channelId/channelModelKey 不得混用，请复制 model_list 的一种 selection")
-	case a.LogicalModelID != "":
-		return nil
-	case a.ChannelID == "" && a.ChannelModelKey == "":
-		return cloudAgentFieldError("logicalModelId", "required", "缺少模型选择：请复制 model_list 的 logicalModelId 或完整的 channelId/channelModelKey；若项目未配置当前能力的可用默认模型，不能自动猜测")
-	case a.ChannelID == "":
-		return cloudAgentFieldError("channelId", "required", "系统渠道模型选择不完整：缺少 channelId，请复制 model_list 的完整 selection")
-	case a.ChannelModelKey == "":
-		return cloudAgentFieldError("channelModelKey", "required", "系统渠道模型选择不完整：缺少 channelModelKey，请复制 model_list 的完整 selection")
-	default:
-		return nil
-	}
 }

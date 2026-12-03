@@ -19,7 +19,7 @@ func TestCloudAgentGenerationBatchRegistrationFollowsSubmittedTasks(t *testing.T
 	}
 	second := args
 	second.NodeID, second.Title = "video-shot-2", "镜头2视频"
-	callOne, callTwo := agentMediaCall(args), agentMediaCall(second)
+	callOne, callTwo := agentMediaPublicCall(t, s, args), agentMediaPublicCall(t, s, second)
 	callTwo.ID = "media-call-2"
 	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{callOne})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, callOne.ID); err != nil {
@@ -34,7 +34,7 @@ func TestCloudAgentGenerationBatchRegistrationFollowsSubmittedTasks(t *testing.T
 		t.Fatal(err)
 	}
 	second.SnapshotHash = cloudAgentCanvasHash(doc)
-	callTwo = agentMediaCall(second)
+	callTwo = agentMediaPublicCall(t, s, second)
 	callTwo.ID = "media-call-2"
 	run, _ = agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{callTwo})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, callTwo.ID); err != nil {
@@ -70,7 +70,7 @@ func TestCloudAgentGenerationBatchRejectedSubmissionRegistersNothing(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaCall(args)})
+	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, args)})
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestCloudAgentGenerationBatchSettlementPreservesEveryOutcome(t *testing.T) 
 	}
 	second := args
 	second.NodeID, second.Title = "video-shot-2", "镜头2视频"
-	callOne, callTwo := agentMediaCall(args), agentMediaCall(second)
+	callOne, callTwo := agentMediaPublicCall(t, s, args), agentMediaPublicCall(t, s, second)
 	callTwo.ID = "media-call-2"
 	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{callOne})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, callOne.ID); err != nil {
@@ -114,7 +114,7 @@ func TestCloudAgentGenerationBatchSettlementPreservesEveryOutcome(t *testing.T) 
 		t.Fatal(err)
 	}
 	second.SnapshotHash = cloudAgentCanvasHash(doc)
-	callTwo = agentMediaCall(second)
+	callTwo = agentMediaPublicCall(t, s, second)
 	callTwo.ID = "media-call-2"
 	run, _ = agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{callTwo})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, callTwo.ID); err != nil {

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvas/mediaversions"
 	cp "yingce/backend/internal/creationplatform"
-	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -441,173 +439,6 @@ func (s *Service) fillCloudAgentMediaSnapshotHash(userID, canvasID string, a *cl
 	return nil
 }
 
-func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
-	var a cloudAgentMediaArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &a); err != nil {
-		return CreateTaskRequest{}, nil, cloudAgentJSONArgumentError(err)
-	}
-	a.Mode = strings.ToLower(strings.TrimSpace(a.Mode))
-	var resolveErr error
-	a, resolveErr = s.resolveCloudAgentStoryboardArgs(run, state, call.ID, call.Function.Arguments, a)
-	if resolveErr != nil {
-		return CreateTaskRequest{}, nil, resolveErr
-	}
-	defaultedModel, err := s.applyCloudAgentProjectDefaultModel(run, state, call.Function.Arguments, &a)
-	if err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	userID := ""
-	if run != nil {
-		userID = run.UserID
-	}
-	selectionArguments := call.Function.Arguments
-	if defaultedModel {
-		selectionFields := map[string]string{}
-		if a.LogicalModelID != "" {
-			selectionFields["logicalModelId"] = a.LogicalModelID
-		} else {
-			selectionFields["channelId"], selectionFields["channelModelKey"] = a.ChannelID, a.ChannelModelKey
-		}
-		encoded, encodeErr := json.Marshal(selectionFields)
-		if encodeErr != nil {
-			return CreateTaskRequest{}, nil, encodeErr
-		}
-		selectionArguments = string(encoded)
-	}
-	if err := s.validateCloudAgentModelSelection(userID, selectionArguments, &a); err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	a.Mode = strings.ToLower(strings.TrimSpace(a.Mode))
-	if err := s.applyCloudAgentMediaDefaults(userID, &a); err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	a.DraftRunID = run.ID
-	if state.Approval != nil && state.Approval.Prepared != nil &&
-		state.Approval.CallHash == cloudAgentApprovalCallHash(call) {
-		a.Prepared = state.Approval.Prepared
-	} else if state.AutoPreparedMedia != nil &&
-		state.AutoPreparedCallHash == cloudAgentApprovalCallHash(call) &&
-		time.Now().Before(state.AutoPreparedMedia.Quote.ExpiresAt) {
-		a.Prepared = state.AutoPreparedMedia
-	}
-	if err := s.fillCloudAgentMediaSnapshotHash(run.UserID, state.Request.CanvasID, &a); err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	if err := validateCloudAgentMediaArgs(a, state); err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	if a.Intent == "new_version" {
-		cs, _ := s.CanvasCommandServices()
-		if _, err := cs.ReadSnapshot(context.Background(), identity.Principal{ID: run.UserID, OwnerID: run.UserID, Role: "owner", ClientID: "agent:" + run.ID, Scopes: identity.OwnerScopes()}, state.Request.CanvasID); err != nil {
-			return CreateTaskRequest{}, nil, err
-		}
-	}
-	canvas, doc, refs, err := cloudAgentMediaDocument(s.repo, run.UserID, state.Request.CanvasID, a, state.TransientReferences)
-	if err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	characters, err := cloudAgentMediaCharacters(s.repo, run.UserID, canvas.ProjectID, doc, a)
-	if err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	a.CharacterVersions = map[string]string{}
-	for _, id := range append(append([]string{}, a.ReferenceNodeIDs...), a.SourceNodeID) {
-		if character := characters[id]; character != nil {
-			a.CharacterVersions[id] = character.Card.VersionID
-			a.CharacterLabels = append(a.CharacterLabels, fmt.Sprintf("%s（第%d版）", character.Name, character.Card.Version))
-		}
-	}
-	if a.Prepared != nil {
-		a.Prompt = stringValue(a.Prepared.Input["prompt"])
-	} else {
-		for _, id := range append(append([]string{}, a.ReferenceNodeIDs...), a.SourceNodeID) {
-			if character := characters[id]; character != nil {
-				if text := character.prompt(); text != "" {
-					a.Prompt += "\n\n" + text
-				}
-			}
-		}
-		if utf8.RuneCountInString(a.Prompt) > 16000 {
-			return CreateTaskRequest{}, nil, BadAuthRequest("角色卡设定与生成提示词合计超过16000字符，请精简后重新提交")
-		}
-		if a.StoryboardNodeID != "" {
-			a.Prompt, err = cloudAgentStoryboardProviderPrompt(a.Prompt, a.ResolvedBindings, refs)
-			if err != nil {
-				return CreateTaskRequest{}, nil, err
-			}
-		}
-		a.Prompt, err = cloudAgentMediaReferencePrompt(a.Prompt, refs)
-		if err != nil {
-			return CreateTaskRequest{}, nil, err
-		}
-	}
-	spec, err := cloudAgentGenerationSpec(a, refs, nil)
-	if err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	config := spec.Options.TaskConfig()
-	applyCloudAgentExtraMediaOptions(config, a)
-	if a.ChannelID != "" {
-		config["channelId"], config["channelModelKey"], config["model"] = a.ChannelID, a.ChannelModelKey, a.ChannelModelKey
-	}
-	metadata := map[string]any{"nodeId": a.NodeID, "source": "cloud_agent"}
-	if a.StoryboardNodeID != "" {
-		metadata["storyboardNodeId"], metadata["storyboardRowId"] = a.StoryboardNodeID, a.StoryboardRowID
-		applyStoryboardBindingMetadata(metadata, refs, a.ResolvedBindings)
-	}
-	if len(a.CharacterVersions) > 0 {
-		resolvedVersions := make([]string, 0, len(a.CharacterVersions))
-		for id, versionID := range a.CharacterVersions {
-			resolvedVersions = append(resolvedVersions, id+":"+versionID)
-		}
-		metadata["resolvedCharacterVersions"] = resolvedVersions
-	}
-	if a.Mode == "audio" {
-		for _, id := range append(append([]string{}, a.ReferenceNodeIDs...), a.SourceNodeID) {
-			character := characters[id]
-			if character == nil || character.Card.Voice == nil {
-				continue
-			}
-			voice := character.Card.Voice
-			voiceKey := strings.TrimSpace(voice.Profile.VoiceKey)
-			if voiceKey == "" {
-				continue
-			}
-			if strings.TrimSpace(stringValue(config["audioVoice"])) == "" {
-				config["audioVoice"] = voiceKey
-			}
-			if strings.TrimSpace(stringValue(config["audioInstructions"])) == "" && strings.TrimSpace(voice.Instructions) != "" {
-				config["audioInstructions"] = truncateRunes(voice.Instructions, 2000)
-			}
-			metadata["resolvedCharacterVoiceKey"] = voiceKey
-			break
-		}
-	}
-	input := refs
-	input["mode"], input["prompt"], input["config"] = a.Mode, a.Prompt, config
-	if err := validateCloudAgentMediaReferences(a.Mode, refs); err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	operation, err := s.resolveCloudAgentMediaOperation(a, refs)
-	if err != nil {
-		return CreateTaskRequest{}, nil, err
-	}
-	if operation == "" {
-		return CreateTaskRequest{}, nil, BadAuthRequest("生成模式尚未实现媒体任务适配器")
-	}
-	if a.Mode == "video" {
-		metadata["videoEditOperation"] = operation
-	}
-	input["metadata"] = metadata
-	transientSnapshot := map[string]cloudAgentTransientReference{}
-	for id, ref := range state.TransientReferences {
-		transientSnapshot[id] = ref
-	}
-	plan := &cloudAgentMediaPlan{Args: a, CallID: call.ID, TransientReferences: transientSnapshot}
-	cloudAgentMediaPreviewContext(plan, doc)
-	return CreateTaskRequest{ProjectID: state.Request.CanvasID, Type: "canvas_" + a.Mode, Operation: operation, Prompt: a.Prompt, LogicalModelID: a.LogicalModelID, Model: a.ChannelModelKey, Input: input}, plan, nil
-}
-
 func saveCloudAgentDocument(repo *repository.Repository, canvas *model.CanvasProject, doc map[string]any, policy RuntimePolicySetting) error {
 	if err := reconcileCloudAgentReferenceFields(doc, canvas.PayloadJSON); err != nil {
 		return err
@@ -827,20 +658,6 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 		return stringValue(node["id"]), saveCloudAgentDocument(repo, canvas, doc, policy)
 	}
 	return "", &cloudAgentMediaWritebackError{error: creationConflict("目标生成节点不存在，未重建节点；任务记录仍保留在任务中心"), reason: "target_node_missing"}
-}
-
-// cloudAgentModelListItem 给目录项补一个服务端签发的 selectionId。
-// 签发失败（例如密钥不可读）时只省略该字段：目录本身仍可用，模型退回旧的三字段契约。
-func (s *Service) cloudAgentModelListItem(userID string, item map[string]any, selection cloudAgentSelection) map[string]any {
-	if s == nil || userID == "" {
-		return item
-	}
-	token, err := s.issueCloudAgentSelectionID(userID, selection)
-	if err != nil || token == "" {
-		return item
-	}
-	item["selectionId"] = token
-	return item
 }
 
 // cloudAgentMediaVersionWriteback 报告节点版本任务的写回结果：由画布任务写回器完成，这里只读状态。

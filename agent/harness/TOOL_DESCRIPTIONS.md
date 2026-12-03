@@ -65,7 +65,7 @@ nodeId 读取当前画布图片或角色卡图，以真实字节附图。摘要�
 
 ## model_list
 
-生成前按 mode/实际 referenceNodeIds 查模型能力和价格；素材或模式变化须重查，空列表即无匹配。复制 selectionId 字符串，不传 selection 对象或混用选择字段；核对时长、画幅、音频和价格。
+按真实输入与目标规格查可计费模型，变化后重查。生成时复制 selectionId 和 effectiveSpecs，禁传名称或裸模型字段。view：candidates 分页候选，excluded 淘汰原因，details 按 detailSelectionIds 展开；no_match 按 excludedSummary 说明。
 
 ## director
 
@@ -190,17 +190,8 @@ nodeId 读取当前画布图片或角色卡图，以真实字节附图。摘要�
 
 需要拆分的对象与透明背景要求
 
-## parameter_037
 
-旧式模型选择：仅未使用 selectionId 时传返回的 logicalModelId 字符串，不传 selection 对象
 
-## parameter_038
-
-旧式渠道选择：未使用 selectionId/logicalModelId 时与 channelModelKey 成对传入
-
-## parameter_039
-
-旧式渠道模型键：与 channelId 成对传入，与 selectionId/logicalModelId 互斥
 
 ## parameter_040
 
@@ -306,9 +297,6 @@ true 只预演不写入
 
 完整生成提示词；引用素材用 @图片1、@视频1、@音频1，各类型按 referenceNodeIds 顺序独立编号，文本来源不占媒体编号。服务端为遗漏的已选素材补齐引用标签，不推断用途
 
-## parameter_071
-
-旧式模型选择：仅未使用 selectionId 时传 logicalModelId 字符串，与渠道选择互斥
 
 ## parameter_074
 
@@ -348,10 +336,11 @@ create 续用未提交草稿；new_version 使用已有媒体节点ID；分镜�
 
 ## model_selection
 
-原样复制 model_list 的 selectionId；或传 logicalModelId、或成对传 channelId+channelModelKey，三者互斥。全省略只用项目可用默认模型，否则拒绝。未用字段省略或空串，禁止 null/纯空白。
+原样复制 model_list 的 selectionId。它是服务端签发的选择句柄：不锁价、不是一次性授权、也不代表审批；价格、权限和预算在提交时重新校验。全省略只在允许默认模型时使用项目默认模型。旧的三字段与旧句柄会被要求重新查询。
+
 ## model_selection_id
 
-直接复制 model_list 返回的 selectionId；与 logicalModelId、channelId、channelModelKey 互斥。
+复制 model_list 的 selectionId，禁传名称/渠道/模型键；model_query_required 时重查。
 
 ## parameter_083
 

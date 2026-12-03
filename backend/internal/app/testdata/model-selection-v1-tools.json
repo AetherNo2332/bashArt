@@ -1,0 +1,323 @@
+{
+  "sourceCommit": "fd5ed04cce20b5ff2ac9e6defb4a78832426739d",
+  "tools": [
+    {
+      "function": {
+        "description": "生成前按 mode/实际 referenceNodeIds 查模型能力和价格；素材或模式变化须重查，空列表即无匹配。复制 selectionId 字符串，不传 selection 对象或混用选择字段；核对时长、画幅、音频和价格。 分镜可传 storyboardRowIds 批量查询；相同实际输入能力合并为一份模型列表，逐行返回问题。",
+        "name": "model_list",
+        "parameters": {
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "properties": {
+                "storyboardNodeId": {
+                  "not": {}
+                },
+                "storyboardRowId": {
+                  "not": {}
+                },
+                "storyboardRowIds": {
+                  "not": {}
+                }
+              }
+            },
+            {
+              "properties": {
+                "referenceNodeIds": {
+                  "not": {}
+                },
+                "storyboardRowIds": {
+                  "not": {}
+                }
+              },
+              "required": [
+                "mode",
+                "storyboardNodeId",
+                "storyboardRowId"
+              ]
+            },
+            {
+              "properties": {
+                "referenceNodeIds": {
+                  "not": {}
+                },
+                "storyboardRowId": {
+                  "not": {}
+                }
+              },
+              "required": [
+                "mode",
+                "storyboardNodeId",
+                "storyboardRowIds"
+              ]
+            }
+          ],
+          "properties": {
+            "mode": {
+              "enum": [
+                "audio",
+                "image",
+                "video"
+              ],
+              "type": "string"
+            },
+            "referenceNodeIds": {
+              "items": {
+                "description": "本次实际使用的画布媒体参考节点ID；文生媒体传空数组",
+                "type": "string"
+              },
+              "maxItems": 16,
+              "type": "array"
+            },
+            "storyboardNodeId": {
+              "description": "分镜表节点 ID，与 storyboardRowId 或 storyboardRowIds 同时传入，输入从行读取",
+              "type": "string"
+            },
+            "storyboardRowId": {
+              "description": "分镜行 ID",
+              "type": "string"
+            },
+            "storyboardRowIds": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            }
+          },
+          "required": [],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
+        "description": "提交媒体任务，保留审批、计价、预算与资源校验。先查 model_list。intent 默认 create；更新成品用 new_version 复用 nodeId/分镜绑定，旧版仍可用、成功自动采用，期间手选版本则结果只进历史；可引用自身，冻结旧资源、不建自连线。执行中、接单未知或待保存时用 task_get 恢复，不重新收费。分镜传 mode+storyboardNodeId+storyboardRowId，从行读提示词、引用和时长，省略 nodeId 续用原输出；普通任务按 schema 传参。submitted/taskSubmitted 仅表示入队，后台经「[系统通知] 生成结果」回报。先提交完全部生成项再说明下一步，不要等待，也不轮询；需生成完成后继续时，用 finish_run.continuation 声明 all_generations_terminal，全部登记任务终态后只续接一次，否则普通收尾。失败后重新收费须用户明确要求并经审批。 原样复制 model_list 的 selectionId；或传 logicalModelId、或成对传 channelId+channelModelKey，三者互斥。全省略只用项目可用默认模型，否则拒绝。未用字段省略或空串，禁止 null/纯空白。",
+        "name": "generate_media",
+        "parameters": {
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "oneOf": [
+                {
+                  "properties": {
+                    "durationSeconds": {
+                      "minimum": 1
+                    },
+                    "mode": {
+                      "const": "video"
+                    },
+                    "size": {
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "size",
+                    "durationSeconds"
+                  ]
+                },
+                {
+                  "properties": {
+                    "durationSeconds": {
+                      "const": 0
+                    },
+                    "mode": {
+                      "const": "image"
+                    },
+                    "size": {
+                      "minLength": 1
+                    },
+                    "videoGenerateAudio": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "size"
+                  ]
+                },
+                {
+                  "properties": {
+                    "durationSeconds": {
+                      "const": 0
+                    },
+                    "mode": {
+                      "const": "audio"
+                    },
+                    "videoGenerateAudio": {
+                      "not": {}
+                    }
+                  },
+                  "required": [
+                    "mode"
+                  ]
+                }
+              ],
+              "properties": {
+                "storyboardNodeId": {
+                  "not": {}
+                },
+                "storyboardRowId": {
+                  "not": {}
+                }
+              },
+              "required": [
+                "prompt",
+                "referenceNodeIds",
+                "nodeId",
+                "title"
+              ]
+            },
+            {
+              "properties": {
+                "durationSeconds": {
+                  "not": {}
+                },
+                "mode": {
+                  "enum": [
+                    "image",
+                    "video"
+                  ]
+                },
+                "prompt": {
+                  "not": {}
+                },
+                "referenceNodeIds": {
+                  "not": {}
+                },
+                "referenceTransientIds": {
+                  "not": {}
+                },
+                "size": {
+                  "minLength": 1
+                },
+                "sourceNodeId": {
+                  "not": {}
+                },
+                "storyboardNodeId": {
+                  "minLength": 1
+                },
+                "storyboardRowId": {
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "storyboardNodeId",
+                "storyboardRowId"
+              ]
+            }
+          ],
+          "properties": {
+            "channelId": {
+              "description": "旧式渠道选择：未使用 selectionId/logicalModelId 时与 channelModelKey 成对传入",
+              "type": "string"
+            },
+            "channelModelKey": {
+              "description": "旧式渠道模型键：与 channelId 成对传入，与 selectionId/logicalModelId 互斥",
+              "type": "string"
+            },
+            "durationSeconds": {
+              "description": "视频必填且大于0，取 model_list 能力允许的秒数；图片/音频省略或0。",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "imageResolution": {
+              "description": "图片模型的分辨率档位，与模型目录一致",
+              "type": "string"
+            },
+            "intent": {
+              "description": "默认 create；已有媒体须明确 new_version，在原节点生成新版本，期间旧版可用；成功自动采用，期间用户手动换过版本时只进历史，回执给 versionId 与 adopted。原任务未完成、接单未知或待保存时先恢复原任务，不重付生成",
+              "enum": [
+                "create",
+                "new_version"
+              ],
+              "type": "string"
+            },
+            "logicalModelId": {
+              "description": "旧式模型选择：仅未使用 selectionId 时传 logicalModelId 字符串，与渠道选择互斥",
+              "type": "string"
+            },
+            "mode": {
+              "enum": [
+                "audio",
+                "image",
+                "video"
+              ],
+              "type": "string"
+            },
+            "nodeId": {
+              "description": "create 续用未提交草稿；new_version 使用已有媒体节点ID；分镜可省略并沿用原输出",
+              "type": "string"
+            },
+            "prompt": {
+              "description": "完整生成提示词；引用素材用 @图片1、@视频1、@音频1，各类型按 referenceNodeIds 顺序独立编号，文本来源不占媒体编号。服务端为遗漏的已选素材补齐引用标签，不推断用途",
+              "type": "string"
+            },
+            "quality": {
+              "description": "目录支持的分辨率或质量",
+              "type": "string"
+            },
+            "referenceNodeIds": {
+              "items": {
+                "description": "画布媒体参考节点ID，按引用顺序",
+                "type": "string"
+              },
+              "maxItems": 16,
+              "type": "array"
+            },
+            "referenceTransientIds": {
+              "items": {
+                "description": "本轮真实回执中已登记的临时参考资源 ID；没有回执时省略",
+                "type": "string"
+              },
+              "maxItems": 4,
+              "type": "array"
+            },
+            "selectionId": {
+              "description": "直接复制 model_list 返回的 selectionId；与 logicalModelId、channelId、channelModelKey 互斥。",
+              "type": "string"
+            },
+            "size": {
+              "description": "图片、视频模式必填；使用模型目录支持的画幅，如9:16，不是像素尺寸",
+              "type": "string"
+            },
+            "snapshotHash": {
+              "description": "可省略：省略时用当前画布内容快照",
+              "type": "string"
+            },
+            "sourceNodeId": {
+              "description": "仅文本/镜头提示词节点ID；不要填媒体节点",
+              "type": "string"
+            },
+            "storyboardNodeId": {
+              "description": "分镜表节点 ID；分镜模式不传 prompt、引用和时长，由服务端读取行字段",
+              "type": "string"
+            },
+            "storyboardRowId": {
+              "description": "分镜行 ID，与 storyboardNodeId 同时传入",
+              "type": "string"
+            },
+            "title": {
+              "description": "媒体节点名称",
+              "type": "string"
+            },
+            "videoGenerateAudio": {
+              "description": "是否生成音频，仅视频可用",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    }
+  ]
+}

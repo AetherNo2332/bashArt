@@ -1296,6 +1296,153 @@
     },
     {
       "function": {
+        "description": "按真实输入与目标规格查可计费模型，变化后重查。生成时复制 selectionId 和 effectiveSpecs，禁传名称或裸模型字段。view：candidates 分页候选，excluded 淘汰原因，details 按 detailSelectionIds 展开；no_match 按 excludedSummary 说明。",
+        "name": "model_list",
+        "parameters": {
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "properties": {
+                "storyboardNodeId": {
+                  "not": {}
+                },
+                "storyboardRowId": {
+                  "not": {}
+                },
+                "storyboardRowIds": {
+                  "not": {}
+                }
+              }
+            },
+            {
+              "properties": {
+                "referenceNodeIds": {
+                  "not": {}
+                },
+                "storyboardRowIds": {
+                  "not": {}
+                }
+              },
+              "required": [
+                "mode",
+                "storyboardNodeId",
+                "storyboardRowId"
+              ]
+            },
+            {
+              "properties": {
+                "referenceNodeIds": {
+                  "not": {}
+                },
+                "storyboardRowId": {
+                  "not": {}
+                }
+              },
+              "required": [
+                "mode",
+                "storyboardNodeId",
+                "storyboardRowIds"
+              ]
+            }
+          ],
+          "properties": {
+            "detailSelectionIds": {
+              "items": {
+                "description": "model_list 返回的 selectionId",
+                "type": "string"
+              },
+              "maxItems": 10,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "durationSeconds": {
+              "maximum": 60,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "imageParameters": {
+              "description": "自定义图片参数 JSON 字符串，与 generate_media 相同口径",
+              "type": "string"
+            },
+            "imageResolution": {
+              "description": "图片分辨率档位，与模型目录一致",
+              "type": "string"
+            },
+            "limit": {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "mode": {
+              "enum": [
+                "audio",
+                "image",
+                "video"
+              ],
+              "type": "string"
+            },
+            "offset": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "quality": {
+              "description": "生成质量档位；视频表示输出分辨率",
+              "type": "string"
+            },
+            "referenceNodeIds": {
+              "items": {
+                "description": "本次实际使用的画布媒体参考节点ID；文生媒体传空数组",
+                "type": "string"
+              },
+              "maxItems": 16,
+              "type": "array"
+            },
+            "size": {
+              "description": "画幅或比例，与 generate_media 同名；视频必填，图片可选",
+              "type": "string"
+            },
+            "storyboardNodeId": {
+              "description": "分镜表节点 ID；与 storyboardRowId 或 storyboardRowIds 同时传入，输入与时长从行读取",
+              "type": "string"
+            },
+            "storyboardRowId": {
+              "description": "单个分镜行 ID",
+              "type": "string"
+            },
+            "storyboardRowIds": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "videoGenerateAudio": {
+              "type": "boolean"
+            },
+            "view": {
+              "description": "默认 candidates",
+              "enum": [
+                "candidates",
+                "excluded",
+                "details"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    },
+    {
+      "function": {
         "description": "撤销或重做本次运行的最新画布变更；画布有后续修改时返回冲突。已提交生成任务和费用不可撤销。",
         "name": "canvas_undo",
         "parameters": {
@@ -1447,99 +1594,6 @@
     },
     {
       "function": {
-        "description": "生成前按 mode/实际 referenceNodeIds 查模型能力和价格；素材或模式变化须重查，空列表即无匹配。复制 selectionId 字符串，不传 selection 对象或混用选择字段；核对时长、画幅、音频和价格。 分镜可传 storyboardRowIds 批量查询；相同实际输入能力合并为一份模型列表，逐行返回问题。",
-        "name": "model_list",
-        "parameters": {
-          "additionalProperties": false,
-          "oneOf": [
-            {
-              "properties": {
-                "storyboardNodeId": {
-                  "not": {}
-                },
-                "storyboardRowId": {
-                  "not": {}
-                },
-                "storyboardRowIds": {
-                  "not": {}
-                }
-              }
-            },
-            {
-              "properties": {
-                "referenceNodeIds": {
-                  "not": {}
-                },
-                "storyboardRowIds": {
-                  "not": {}
-                }
-              },
-              "required": [
-                "mode",
-                "storyboardNodeId",
-                "storyboardRowId"
-              ]
-            },
-            {
-              "properties": {
-                "referenceNodeIds": {
-                  "not": {}
-                },
-                "storyboardRowId": {
-                  "not": {}
-                }
-              },
-              "required": [
-                "mode",
-                "storyboardNodeId",
-                "storyboardRowIds"
-              ]
-            }
-          ],
-          "properties": {
-            "mode": {
-              "enum": [
-                "audio",
-                "image",
-                "video"
-              ],
-              "type": "string"
-            },
-            "referenceNodeIds": {
-              "items": {
-                "description": "本次实际使用的画布媒体参考节点ID；文生媒体传空数组",
-                "type": "string"
-              },
-              "maxItems": 16,
-              "type": "array"
-            },
-            "storyboardNodeId": {
-              "description": "分镜表节点 ID，与 storyboardRowId 或 storyboardRowIds 同时传入，输入从行读取",
-              "type": "string"
-            },
-            "storyboardRowId": {
-              "description": "分镜行 ID",
-              "type": "string"
-            },
-            "storyboardRowIds": {
-              "items": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "maxItems": 100,
-              "minItems": 1,
-              "type": "array",
-              "uniqueItems": true
-            }
-          },
-          "required": [],
-          "type": "object"
-        }
-      },
-      "type": "function"
-    },
-    {
-      "function": {
         "description": "read 读取原表及快照。先用 ask_user 确认拆镜方案，再用 write_rows 批量写回原表，保留锁定行及产物。split/resplit 供明确要求的旧流程。",
         "name": "storyboard",
         "parameters": {
@@ -1615,62 +1669,12 @@
               "additionalProperties": false,
               "anyOf": [
                 {
-                  "properties": {
-                    "channelId": {
-                      "not": {}
-                    },
-                    "channelModelKey": {
-                      "not": {}
-                    },
-                    "logicalModelId": {
-                      "not": {}
-                    }
-                  },
                   "required": [
                     "selectionId"
                   ]
                 },
                 {
                   "properties": {
-                    "channelId": {
-                      "not": {}
-                    },
-                    "channelModelKey": {
-                      "not": {}
-                    },
-                    "selectionId": {
-                      "not": {}
-                    }
-                  },
-                  "required": [
-                    "logicalModelId"
-                  ]
-                },
-                {
-                  "properties": {
-                    "logicalModelId": {
-                      "not": {}
-                    },
-                    "selectionId": {
-                      "not": {}
-                    }
-                  },
-                  "required": [
-                    "channelId",
-                    "channelModelKey"
-                  ]
-                },
-                {
-                  "properties": {
-                    "channelId": {
-                      "not": {}
-                    },
-                    "channelModelKey": {
-                      "not": {}
-                    },
-                    "logicalModelId": {
-                      "not": {}
-                    },
                     "selectionId": {
                       "not": {}
                     }
@@ -1704,9 +1708,6 @@
                     "resplit"
                   ]
                 },
-                "channelId": {},
-                "channelModelKey": {},
-                "logicalModelId": {},
                 "nodeId": {},
                 "request": {},
                 "rowIds": {},
@@ -2122,12 +2123,6 @@
               "maxItems": 100,
               "type": "array"
             },
-            "channelId": {
-              "type": "string"
-            },
-            "channelModelKey": {
-              "type": "string"
-            },
             "fields": {
               "items": {
                 "enum": [
@@ -2157,9 +2152,6 @@
               "minItems": 1,
               "type": "array",
               "uniqueItems": true
-            },
-            "logicalModelId": {
-              "type": "string"
             },
             "missingAnyFields": {
               "items": {
@@ -4036,7 +4028,7 @@
     },
     {
       "function": {
-        "description": "提交媒体任务，保留审批、计价、预算与资源校验。先查 model_list。intent 默认 create；更新成品用 new_version 复用 nodeId/分镜绑定，旧版仍可用、成功自动采用，期间手选版本则结果只进历史；可引用自身，冻结旧资源、不建自连线。执行中、接单未知或待保存时用 task_get 恢复，不重新收费。分镜传 mode+storyboardNodeId+storyboardRowId，从行读提示词、引用和时长，省略 nodeId 续用原输出；普通任务按 schema 传参。submitted/taskSubmitted 仅表示入队，后台经「[系统通知] 生成结果」回报。先提交完全部生成项再说明下一步，不要等待，也不轮询；需生成完成后继续时，用 finish_run.continuation 声明 all_generations_terminal，全部登记任务终态后只续接一次，否则普通收尾。失败后重新收费须用户明确要求并经审批。 原样复制 model_list 的 selectionId；或传 logicalModelId、或成对传 channelId+channelModelKey，三者互斥。全省略只用项目可用默认模型，否则拒绝。未用字段省略或空串，禁止 null/纯空白。",
+        "description": "提交媒体任务，保留审批、计价、预算与资源校验。先查 model_list。intent 默认 create；更新成品用 new_version 复用 nodeId/分镜绑定，旧版仍可用、成功自动采用，期间手选版本则结果只进历史；可引用自身，冻结旧资源、不建自连线。执行中、接单未知或待保存时用 task_get 恢复，不重新收费。分镜传 mode+storyboardNodeId+storyboardRowId，从行读提示词、引用和时长，省略 nodeId 续用原输出；普通任务按 schema 传参。submitted/taskSubmitted 仅表示入队，后台经「[系统通知] 生成结果」回报。先提交完全部生成项再说明下一步，不要等待，也不轮询；需生成完成后继续时，用 finish_run.continuation 声明 all_generations_terminal，全部登记任务终态后只续接一次，否则普通收尾。失败后重新收费须用户明确要求并经审批。 原样复制 model_list 的 selectionId。它是服务端签发的选择句柄：不锁价、不是一次性授权、也不代表审批；价格、权限和预算在提交时重新校验。全省略只在允许默认模型时使用项目默认模型。旧的三字段与旧句柄会被要求重新查询。",
         "name": "generate_media",
         "parameters": {
           "additionalProperties": false,
@@ -4153,18 +4145,14 @@
             }
           ],
           "properties": {
-            "channelId": {
-              "description": "旧式渠道选择：未使用 selectionId/logicalModelId 时与 channelModelKey 成对传入",
-              "type": "string"
-            },
-            "channelModelKey": {
-              "description": "旧式渠道模型键：与 channelId 成对传入，与 selectionId/logicalModelId 互斥",
-              "type": "string"
-            },
             "durationSeconds": {
               "description": "视频必填且大于0，取 model_list 能力允许的秒数；图片/音频省略或0。",
               "minimum": 0,
               "type": "integer"
+            },
+            "imageParameters": {
+              "description": "自定义图片参数 JSON 字符串；原样使用 model_list 的 effectiveSpecs.imageParameters",
+              "type": "string"
             },
             "imageResolution": {
               "description": "图片模型的分辨率档位，与模型目录一致",
@@ -4176,10 +4164,6 @@
                 "create",
                 "new_version"
               ],
-              "type": "string"
-            },
-            "logicalModelId": {
-              "description": "旧式模型选择：仅未使用 selectionId 时传 logicalModelId 字符串，与渠道选择互斥",
               "type": "string"
             },
             "mode": {
@@ -4219,7 +4203,7 @@
               "type": "array"
             },
             "selectionId": {
-              "description": "直接复制 model_list 返回的 selectionId；与 logicalModelId、channelId、channelModelKey 互斥。",
+              "description": "复制 model_list 的 selectionId，禁传名称/渠道/模型键；model_query_required 时重查。",
               "type": "string"
             },
             "size": {
@@ -4246,8 +4230,24 @@
               "description": "媒体节点名称",
               "type": "string"
             },
+            "videoArkPrivateAssetUpload": {
+              "description": "视频私有素材上传选项，须符合所选模型能力",
+              "type": "boolean"
+            },
+            "videoEndFrameNodeId": {
+              "description": "尾帧图片节点 ID",
+              "type": "string"
+            },
             "videoGenerateAudio": {
               "description": "是否生成音频，仅视频可用",
+              "type": "boolean"
+            },
+            "videoStartFrameNodeId": {
+              "description": "首帧图片节点 ID",
+              "type": "string"
+            },
+            "videoWatermark": {
+              "description": "视频水印选项，须符合所选模型能力",
               "type": "boolean"
             }
           },
@@ -4270,14 +4270,6 @@
               "description": "先试跑第1条，回执后用 media_batch_control 放行",
               "type": "boolean"
             },
-            "channelId": {
-              "description": "同 generate_media",
-              "type": "string"
-            },
-            "channelModelKey": {
-              "description": "同 generate_media",
-              "type": "string"
-            },
             "concurrency": {
               "description": "默认3，受账号同时任务上限约束",
               "maximum": 10,
@@ -4287,6 +4279,10 @@
             "durationSeconds": {
               "minimum": 0,
               "type": "integer"
+            },
+            "imageParameters": {
+              "description": "自定义图片参数 JSON 字符串，与 generate_media 相同口径",
+              "type": "string"
             },
             "imageResolution": {
               "description": "同 generate_media",
@@ -4318,10 +4314,6 @@
               "minItems": 1,
               "type": "array"
             },
-            "logicalModelId": {
-              "description": "同 generate_media",
-              "type": "string"
-            },
             "maxRetriesPerItem": {
               "description": "默认1",
               "maximum": 2,
@@ -4341,14 +4333,20 @@
               "type": "string"
             },
             "selectionId": {
-              "description": "model_list 凭证，不与旧字段混用",
+              "description": "model_list 返回的系统模型选择句柄；显式选择时必填",
               "type": "string"
             },
             "size": {
               "description": "同 generate_media",
               "type": "string"
             },
+            "videoArkPrivateAssetUpload": {
+              "type": "boolean"
+            },
             "videoGenerateAudio": {
+              "type": "boolean"
+            },
+            "videoWatermark": {
               "type": "boolean"
             }
           },
@@ -4523,17 +4521,13 @@
         "parameters": {
           "additionalProperties": false,
           "properties": {
-            "channelId": {
-              "description": "同 generate_media",
-              "type": "string"
-            },
-            "channelModelKey": {
-              "description": "同 generate_media",
-              "type": "string"
-            },
             "durationSeconds": {
               "minimum": 0,
               "type": "integer"
+            },
+            "imageParameters": {
+              "description": "自定义图片参数 JSON 字符串，与 generate_media 相同口径",
+              "type": "string"
             },
             "imageResolution": {
               "description": "同 generate_media",
@@ -4565,10 +4559,6 @@
               "minItems": 1,
               "type": "array"
             },
-            "logicalModelId": {
-              "description": "同 generate_media",
-              "type": "string"
-            },
             "mode": {
               "enum": [
                 "audio",
@@ -4582,14 +4572,20 @@
               "type": "string"
             },
             "selectionId": {
-              "description": "model_list 凭证，不与旧字段混用",
+              "description": "model_list 返回的系统模型选择句柄；显式选择时必填",
               "type": "string"
             },
             "size": {
               "description": "同 generate_media",
               "type": "string"
             },
+            "videoArkPrivateAssetUpload": {
+              "type": "boolean"
+            },
             "videoGenerateAudio": {
+              "type": "boolean"
+            },
+            "videoWatermark": {
               "type": "boolean"
             }
           },

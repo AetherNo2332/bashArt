@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"strings"
 
 	"yingce/backend/internal/model"
@@ -25,9 +26,17 @@ type ChannelModelQuoteRequest struct {
 	Intent    ModelRequestIntent `json:"intent"`
 }
 
-// QuoteChannelModel uses the same admission/defaults/SKU selection as task
+// preparedChannelModelQuote 是一次无副作用准入+报价的结果：Intent 是经渠道能力
+// 默认值、规格归一和价格档选择后的有效意图；Quote 是同一批规则算出的报价。
+// 公开报价与 Agent 候选共用它，不复制计价或规格归一公式。
+type preparedChannelModelQuote struct {
+	Intent ModelRequestIntent
+	Quote  *LogicalModelQuote
+}
+
+// prepareChannelModelQuote uses the same admission/defaults/SKU selection as task
 // creation, without reserving credits or submitting a provider request.
-func (s *Service) QuoteChannelModel(userID string, req ChannelModelQuoteRequest) (*LogicalModelQuote, error) {
+func (s *Service) prepareChannelModelQuote(userID string, req ChannelModelQuoteRequest) (*preparedChannelModelQuote, error) {
 	if strings.TrimSpace(req.ChannelID) == "" || strings.TrimSpace(req.ModelKey) == "" {
 		return nil, InvalidModelSelection("报价必须指定系统渠道和模型")
 	}
@@ -46,13 +55,34 @@ func (s *Service) QuoteChannelModel(userID string, req ChannelModelQuoteRequest)
 		return nil, err
 	}
 	config = input["config"].(map[string]any)
+	// 报价与提交共用同一份无副作用能力验证：查询不得为实际提交必然拒绝的组合报价。
+	// 已知参数能力错误保留既有 field/issue，只有未知错误才按真实故障上抛。
+	if err := s.ValidateTaskCapability(input); err != nil {
+		var argumentErr *modelCapabilityArgumentError
+		if errors.As(err, &argumentErr) && argumentErr != nil && argumentErr.Field != "" {
+			return nil, NewModelError(ErrCodeModelCapabilityNotSupported, argumentErr.Error()).WithDetails(map[string]any{
+				"field": argumentErr.Field, "issue": argumentErr.Issue, "message": argumentErr.Error(),
+			})
+		}
+		return nil, err
+	}
+	cloudAgentSyncResolvedCapabilityOptions(input)
 	estimate := estimateTaskBillingTokens(input, req.Intent.Capability)
 	intent := ModelRequestIntentFromTaskInput(input, "canvas_"+req.Intent.Capability, req.Intent.Operation)
 	order, err := s.newBillingOrderWithPriceTier(userID, "", "quote", req.ChannelID, req.ModelKey, req.Intent.Capability, "model_quote", requestedBillingQuantity(req.Intent.Capability, config), estimate, stringValue(config["priceTierId"]), intent)
 	if err != nil {
 		return nil, err
 	}
-	return quoteFromOrder("", order, estimate), nil
+	return &preparedChannelModelQuote{Intent: intent, Quote: quoteFromOrder("", order, estimate)}, nil
+}
+
+// QuoteChannelModel 保留既有创作端报价入口，行为与 prepareChannelModelQuote 一致。
+func (s *Service) QuoteChannelModel(userID string, req ChannelModelQuoteRequest) (*LogicalModelQuote, error) {
+	prepared, err := s.prepareChannelModelQuote(userID, req)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.Quote, nil
 }
 
 func validateQuoteIntent(intent ModelRequestIntent) error {
@@ -229,4 +259,19 @@ func inputConfigValue(input map[string]any, key string) any {
 		return nil
 	}
 	return config[key]
+}
+
+// cloudAgentSyncResolvedCapabilityOptions 让能力校验归一后的 config 覆盖此前生成的
+// capabilityOptions：intent 优先读 capabilityOptions，不同步会拿旧规格核对与计价。
+func cloudAgentSyncResolvedCapabilityOptions(input map[string]any) {
+	config, _ := input["config"].(map[string]any)
+	options, _ := input["capabilityOptions"].(map[string]any)
+	if config == nil || options == nil {
+		return
+	}
+	for _, key := range []string{"size", "quality", "imageResolution", "vquality", "videoSeconds", "videoGenerateAudio"} {
+		if value, exists := config[key]; exists {
+			options[key] = value
+		}
+	}
 }

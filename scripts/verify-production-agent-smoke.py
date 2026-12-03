@@ -84,10 +84,14 @@ class Smoke:
     image: ${CANVAS_BACKEND_IMAGE}
     environment:
       CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS: model-stub,backend
+      NO_PROXY: "localhost,127.0.0.1,::1,backend,agent,web,model-stub,postgres,redis"
+      no_proxy: "localhost,127.0.0.1,::1,backend,agent,web,model-stub,postgres,redis"
   agent:
     image: ${CANVAS_AGENT_IMAGE}
     environment:
       CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS: model-stub,backend
+      NO_PROXY: "localhost,127.0.0.1,::1,backend,agent,web,model-stub"
+      no_proxy: "localhost,127.0.0.1,::1,backend,agent,web,model-stub"
   migrate:
     image: ${CANVAS_BACKEND_IMAGE}
 ''', encoding="utf-8")
@@ -338,13 +342,15 @@ class Smoke:
 
     def agent_generate_image(self, canvas, node_id, intent):
         scenario = "media_" + uuid.uuid4().hex[:8]
-        args = {"mode": "image", "nodeId": node_id, "title": "Version image", "prompt": "Media version acceptance",
-                "referenceNodeIds": [], "channelId": self.channel, "channelModelKey": "gpt-image-1", "size": "1024x1024",
-                "snapshotHash": "$snapshotHash"}
+        args = {"$mergeEffectiveSpecs": True, "mode": "image", "nodeId": node_id, "title": "Version image",
+                "prompt": "Media version acceptance", "referenceNodeIds": [], "size": "1024x1024",
+                "snapshotHash": "$snapshotHash", "selectionId": "$selectionId"}
         if intent == "new_version":
             args["intent"] = "new_version"
         self.stub("control", {"scenario": scenario, "steps": [
-            {"tool": "canvas_get_state"}, {"tool": "generate_media", "args": args},
+            {"tool": "canvas_get_state"},
+            {"tool": "model_list", "args": {"mode": "image", "size": "1024x1024", "referenceNodeIds": []}},
+            {"tool": "generate_media", "args": args},
             {"tool": "finish_run", "args": {"summary": "Media request submitted"}}]})
         run = self.api("POST", "/agent/runs", {"canvasId": canvas, "prompt": "AGENT_PARITY_SCENARIO:" + scenario,
             "channelId": self.channel, "channelModelKey": "agent-parity-model", "permissionMode": "auto",
@@ -355,6 +361,74 @@ class Smoke:
     def media_node(self, canvas, node_id):
         nodes = self.api("GET", f"/canvas-projects/{canvas}")["project"]["nodes"]
         return next((node for node in nodes if node.get("id") == node_id), None)
+
+    def media_recovery_evidence(self, run_id):
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,160}", run_id):
+            raise AssertionError("invalid recovery run identity")
+        # Read only this isolated run's server-owned identity and media ledger.
+        sql = f"""SELECT json_build_object(
+          'selection', state_json::jsonb #> '{{approval,prepared,selection}}',
+          'quote', state_json::jsonb #> '{{approval,prepared,quote}}',
+          'tasks', COALESCE((SELECT json_agg(json_build_object(
+            'id',t.id,'model',t.model,'type',t.type,'channelModelKey',t.input_json::jsonb #>> '{{config,channelModelKey}}',
+            'priceTierId',t.input_json::jsonb #>> '{{config,priceTierId}}',
+            'orders',(SELECT json_agg(json_build_object('id',b.id,'amount',b.amount_microcredits,'tier',b.price_tier_id))
+              FROM billing_orders b WHERE b.task_id=t.id))) FROM tasks t
+            WHERE t.agent_run_id='{run_id}' AND t.type IN ('canvas_image','canvas_video','canvas_audio')), '[]'::json))
+          FROM cloud_agent_executions WHERE id='{run_id}'"""
+        result = self.compose("exec", "-T", "postgres", "psql", "-U", "canvas_smoke", "-d", "canvas_smoke", "-At", "-c", sql)
+        return json.loads(result.stdout)
+
+    def media_approval_worker_recovery(self):
+        for revoke in (False, True):
+            self.configure_image_model()
+            canvas, scenario = self.canvas(), "recovery_" + uuid.uuid4().hex[:8]
+            self.stub("control", {"scenario": scenario, "steps": [
+                {"tool": "canvas_get_state"},
+                {"tool": "model_list", "args": {"mode": "image", "size": "1024x1024", "referenceNodeIds": []}},
+                {"tool": "generate_media", "args": {"$mergeEffectiveSpecs": True, "mode": "image",
+                    "selectionId": "$selectionId", "snapshotHash": "$snapshotHash", "nodeId": scenario,
+                    "title": "Recovery image", "prompt": "Deterministic recovery", "referenceNodeIds": []}},
+                {"tool": "finish_run", "args": {"summary": "Recovery done"}}]})
+            run = self.api("POST", "/agent/runs", {"canvasId": canvas, "prompt": "AGENT_PARITY_SCENARIO:" + scenario,
+                "channelId": self.channel, "channelModelKey": "agent-parity-model", "permissionMode": "request_approval",
+                "reasoningMode": "off", "contextScope": ["canvas"], "skillIds": [],
+                "budget": {"maxCredits": 1, "maxSteps": 12}, "idempotencyKey": str(uuid.uuid4())})["run"]
+            pending = wait(lambda: (view if (view := self.view(run))["status"] in {"waiting_approval", *TERMINAL} else None))
+            self.check("media approval waits with a durable selection", pending["status"] == "waiting_approval")
+            before = self.media_recovery_evidence(run["id"])
+            selection = before.get("selection") or {}
+            self.check("media preparation is unsubmitted and record-bound", bool(selection.get("channelModelId")) and before["tasks"] == [])
+            approval = next(event["payload"]["approvalId"] for event in pending["events"] if event["type"] == "approval_requested")
+            path = f"/admin/channels/{self.channel}/models"
+            record = next(item for item in self.api("GET", path)["models"] if item["id"] == selection["channelModelId"])
+            self.compose("stop", "agent", timeout=90)
+            if revoke:
+                self.api("PATCH", path + "/" + record["id"], {**record, "enabled": False})
+            self.api("POST", f"/agent/runs/{run['id']}/approvals/{approval}/decision", {"decision": "approve"})
+            # Force a new process/container, retaining only backend/DB state.
+            self.compose("up", "-d", "--force-recreate", "--no-deps", "--wait", "agent", timeout=240)
+            final = wait(lambda: (view if (view := self.view(run))["status"] in TERMINAL else None), 180)
+            after = self.media_recovery_evidence(run["id"])
+            recovery = {"runId": run["id"], "revoked": revoke, "status": final["status"],
+                        "prepared": before, "restored": after}
+            self.report.setdefault("mediaRecovery", []).append(recovery)
+            if revoke:
+                self.check("restarted Worker rejects disabled prepared media", after["tasks"] == [] and
+                    any(event["type"] == "tool_failed" and event.get("payload", {}).get("toolName") == "generate_media" and
+                        event["payload"].get("result", {}).get("field") == "selectionId" and
+                        event["payload"]["result"].get("issue") == "model_query_required" for event in final["events"]))
+                self.configure_image_model()
+            else:
+                tasks = after["tasks"]
+                self.check("restarted Worker restores the prepared media record and quote", final["status"] == "completed" and len(tasks) == 1 and
+                    tasks[0]["model"] == record["modelKey"] and len(tasks[0]["orders"]) == 1 and
+                    tasks[0]["orders"][0]["amount"] == before["quote"]["amountMicrocredits"] and
+                    tasks[0]["orders"][0]["tier"] == before["quote"]["priceTierId"])
+            self.compose("up", "-d", "--force-recreate", "--no-deps", "--wait", "agent", timeout=240)
+            wait(lambda: self.api("GET", "/agent/capabilities")["availability"]["readyWorkers"] > 0)
+            recovery["replayed"] = self.media_recovery_evidence(run["id"])
+            self.check("repeated Worker recovery does not duplicate media or orders", recovery["replayed"]["tasks"] == after["tasks"])
 
     def media_versions(self):
         """Agent in-place generation lands in the node's browser-visible version history."""
@@ -486,6 +560,7 @@ class Smoke:
         self.check("SSE cursor replays later persisted events", initial == sorted(set(initial)) and
                    replay(cursor) == [value for value in initial if value > cursor], eventCount=len(initial))
         self.media_versions()
+        self.media_approval_worker_recovery()
 
 
 def run_smoke(smoke):

@@ -192,7 +192,7 @@ func (s *Service) prepareCloudAgentBatchItems(run *model.CloudAgentExecution, st
 		if err != nil {
 			return nil, 0, 0, err
 		}
-		req, plan, err := s.prepareCloudAgentMedia(run, probe, itemCall)
+		req, plan, err := s.prepareCloudAgentInternalMedia(run, probe, itemCall, itemArgs)
 		if err != nil {
 			return nil, 0, 0, cloudAgentMediaBatchItemAdmissionError(index, err)
 		}

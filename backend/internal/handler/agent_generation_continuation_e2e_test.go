@@ -455,8 +455,22 @@ func (p *continuationProvider) ServeHTTP(w http.ResponseWriter, r *http.Request)
 				return
 			}
 			index := len(receipts)
-			args, _ := json.Marshal(map[string]any{"mode": "image", "referenceNodeIds": []string{}, "nodeId": fmt.Sprintf("continuation-image-%d", index), "title": fmt.Sprintf("Batch image %d", index), "prompt": fmt.Sprintf("CONTINUATION_IMAGE_%d", index), "channelId": "sdk-image", "channelModelKey": "image-e2e", "size": "1024x1024"})
-			delta = agentSDKToolDelta("generate_media", string(args))
+			selectionID, specs := continuationModelSelection(body.Messages)
+			if selectionID == "" {
+				delta = agentSDKToolDelta("model_list", `{"mode":"image","referenceNodeIds":[]}`)
+				delta["tool_calls"].([]any)[0].(map[string]any)["id"] = "continuation-model-list"
+				break
+			}
+			args := map[string]any{"mode": "image", "referenceNodeIds": []string{}, "nodeId": fmt.Sprintf("continuation-image-%d", index), "title": fmt.Sprintf("Batch image %d", index), "prompt": fmt.Sprintf("CONTINUATION_IMAGE_%d", index), "selectionId": selectionID, "size": "1024x1024"}
+			for key, value := range specs {
+				if key == "durationSeconds" || key == "prompt" || key == "referenceNodeIds" || key == "sourceNodeId" {
+					continue
+				}
+				args[key] = value
+			}
+			delete(args, "channelId")
+			delete(args, "channelModelKey")
+			delta = agentSDKToolDelta("generate_media", string(mustJSON(args)))
 			delta["tool_calls"].([]any)[0].(map[string]any)["id"] = fmt.Sprintf("continuation-generate-%d", index)
 		} else {
 			delta = agentSDKToolDelta("finish_run", `{"summary":"全部任务已提交；本批全部终态后检查结果。","continuation":{"when":"all_generations_terminal","instruction":"检查本批结果，失败项报告原因，不自动重新生成。"}}`)
@@ -467,4 +481,62 @@ func (p *continuationProvider) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	fmt.Fprintf(w, "data: %s\n\n", chunk)
 	end, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "tool_calls"}}, "usage": map[string]int{"prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40}})
 	fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", end)
+}
+
+// continuationModelSelection 从真实 model_list 工具回执中取首个可用句柄与公开规格；
+// 没有回执时返回空，让模型下一步先查询，而不是继续使用旧渠道字段。
+func continuationModelSelection(messages any) (string, map[string]any) {
+	raw, err := json.Marshal(messages)
+	if err != nil {
+		return "", nil
+	}
+	var decoded []struct {
+		Role    string `json:"role"`
+		Content any    `json:"content"`
+	}
+	if json.Unmarshal(raw, &decoded) != nil {
+		return "", nil
+	}
+	for _, message := range decoded {
+		if message.Role != "tool" {
+			continue
+		}
+		text := ""
+		switch value := message.Content.(type) {
+		case string:
+			text = value
+		default:
+			encoded, _ := json.Marshal(value)
+			text = string(encoded)
+		}
+		var receipt struct {
+			Models []struct {
+				SelectionID    string         `json:"selectionId"`
+				EffectiveSpecs map[string]any `json:"effectiveSpecs"`
+				Quote          struct {
+					Status string `json:"status"`
+				} `json:"quote"`
+			} `json:"models"`
+		}
+		if json.Unmarshal([]byte(strings.ReplaceAll(strings.ReplaceAll(text, `\"`, `"`), `\\"`, `"`)), &receipt) != nil {
+			continue
+		}
+		if len(receipt.Models) == 0 {
+			continue
+		}
+		candidate := receipt.Models[0]
+		if candidate.SelectionID == "" || candidate.Quote.Status != "available" || candidate.EffectiveSpecs == nil {
+			continue
+		}
+		return candidate.SelectionID, candidate.EffectiveSpecs
+	}
+	return "", nil
+}
+
+func mustJSON(value any) []byte {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return encoded
 }

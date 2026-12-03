@@ -4,12 +4,14 @@ func (c *cloudAgentToolCompiler) addBatchProductionTools() {
 	str := cloudAgentToolStringSchema
 	batchProperties := func() map[string]any {
 		return map[string]any{
-			"mode":           map[string]any{"type": "string", "enum": cloudAgentGenerationModeNames()},
-			"selectionId":    str("model_list 凭证，不与旧字段混用"),
-			"logicalModelId": str("同 generate_media"), "channelId": str("同 generate_media"), "channelModelKey": str("同 generate_media"),
-			"size": str("同 generate_media"), "quality": str("同 generate_media"), "imageResolution": str("同 generate_media"),
-			"durationSeconds":    map[string]any{"type": "integer", "minimum": 0},
-			"videoGenerateAudio": map[string]any{"type": "boolean"},
+			"mode":        map[string]any{"type": "string", "enum": cloudAgentGenerationModeNames()},
+			"selectionId": str("model_list 返回的系统模型选择句柄；显式选择时必填"),
+			"size":        str("同 generate_media"), "quality": str("同 generate_media"), "imageResolution": str("同 generate_media"),
+			"durationSeconds":            map[string]any{"type": "integer", "minimum": 0},
+			"videoGenerateAudio":         map[string]any{"type": "boolean"},
+			"imageParameters":            str("自定义图片参数 JSON 字符串，与 generate_media 相同口径"),
+			"videoWatermark":             map[string]any{"type": "boolean"},
+			"videoArkPrivateAssetUpload": map[string]any{"type": "boolean"},
 			"items": map[string]any{"type": "array", "minItems": 1, "maxItems": cloudAgentMediaBatchMaxItems, "items": map[string]any{
 				"type": "object", "properties": map[string]any{
 					"nodeId": str("空闲占位节点ID"), "prompt": str("可选：覆盖节点提示词"), "durationSeconds": map[string]any{"type": "integer", "minimum": 0},

@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -53,11 +54,11 @@ func TestCloudAgentSplitSelectionCredentialGates(t *testing.T) {
 	if err := db.Create(&model.ChannelModel{ID: "cm-image", ChannelID: "channel", ModelKey: "gpt-image-2", Capability: "image", Protocol: model.ChannelInterfaceChatCompletion, CapabilityConfigJSON: imageCapability, BillingMode: "fixed_request", UnitPriceMicrocredits: 0, PriceConfigured: true, Enabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	imageToken, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelID: "channel", ChannelModelKey: "gpt-image-2"})
+	imageToken, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "cm-image", ChannelID: "channel", ChannelModelKey: "gpt-image-2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	textToken, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelID: "channel", ChannelModelKey: "text-test"})
+	textToken, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "cm", ChannelID: "channel", ChannelModelKey: "text-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,11 +119,16 @@ func TestCloudAgentSplitSelectionMixedCredentialsRejected(t *testing.T) {
 			sqlDB.Close()
 		}
 	}()
+	validToken, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "cm"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	run := &model.CloudAgentExecution{ID: "run-mixed", UserID: "user"}
 	state := &cloudAgentRuntime{Request: CloudAgentRequest{ChannelID: "channel", ChannelModelKey: "text-test"}}
-	_, _, _, _, err := s.cloudAgentResolveSplitModelSelection(run, state, map[string]any{"selectionId": "eyJ1IjoiIn0.sig", "channelId": "channel"})
-	if err == nil || !strings.Contains(err.Error(), "selectionId 与其他模型选择不能并用") {
-		t.Fatalf("mixed credentials must be rejected: %v", err)
+	_, _, _, _, err = s.cloudAgentResolveSplitModelSelection(run, state, map[string]any{"selectionId": validToken, "channelId": "channel"})
+	var fieldErr *cloudAgentFieldArgumentError
+	if !errors.As(err, &fieldErr) || fieldErr.Field != "channelId" || fieldErr.Issue != "model_query_required" {
+		t.Fatalf("mixed credentials must be rejected as channelId/model_query_required: %v", err)
 	}
 }
 

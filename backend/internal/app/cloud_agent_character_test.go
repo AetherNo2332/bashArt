@@ -106,7 +106,7 @@ func TestCloudAgentCharacterDraftUsesCanvasRolesAndProviderImageSlots(t *testing
 	args.Prompt = "Keep the face and clothing consistent with @图片1."
 	args.SnapshotHash = cloudAgentCanvasHash(doc)
 	run, state := agentMediaRun(t, service, args, "request_approval")
-	request, _, err := service.prepareCloudAgentMedia(run, &state, agentMediaCall(args))
+	request, _, err := service.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, service, args))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestCloudAgentCharacterReferenceUsesDefinitionAndTurnaround(t *testing.T) {
 	args.ReferenceNodeIDs = []string{"character-card"}
 	args.SnapshotHash = cloudAgentCanvasHash(doc)
 	run, state := agentMediaRun(t, service, args, "request_approval")
-	request, plan, err := service.prepareCloudAgentMedia(run, &state, agentMediaCall(args))
+	request, plan, err := service.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, service, args))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestCloudAgentCharacterReferenceUsesDefinitionAndTurnaround(t *testing.T) {
 	textOnly := args
 	textOnly.ReferenceNodeIDs = nil
 	textOnly.SourceNodeID = "character-card"
-	textRequest, _, err := service.prepareCloudAgentMedia(run, &state, agentMediaCall(textOnly))
+	textRequest, _, err := service.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, service, textOnly))
 	if err != nil || !strings.Contains(textRequest.Prompt, "三岁幼童，乌黑大眼睛") || len(creationMaps(textRequest.Input["referenceImages"])) != 0 {
 		t.Fatalf("text-only character reference = %q, %v", textRequest.Prompt, err)
 	}

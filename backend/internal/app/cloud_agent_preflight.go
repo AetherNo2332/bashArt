@@ -127,7 +127,7 @@ func (s *Service) preflightCloudAgentModel(run *model.CloudAgentExecution, probe
 	if callErr != nil {
 		return 0, 0, false, callErr
 	}
-	req, plan, prepareErr := s.prepareCloudAgentMedia(run, probe, itemCall)
+	req, plan, prepareErr := s.prepareCloudAgentInternalMedia(run, probe, itemCall, a)
 	if prepareErr != nil {
 		fail("准入未通过：" + cloudAgentSafeToolError(prepareErr))
 	} else {

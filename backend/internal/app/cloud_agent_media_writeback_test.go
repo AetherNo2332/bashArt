@@ -25,7 +25,7 @@ func queuePiMediaToolForTest(t *testing.T, s *Service, db *gorm.DB, args cloudAg
 	if args.ReferenceTransientIDs == nil {
 		args.ReferenceTransientIDs = []string{}
 	}
-	body, err := json.Marshal(map[string]any{"toolCalls": []cloudAgentCall{agentMediaCall(args)}, "stopReasonKind": cloudAgentStopKindStop})
+	body, err := json.Marshal(map[string]any{"toolCalls": []cloudAgentCall{agentMediaPublicCall(t, s, args)}, "stopReasonKind": cloudAgentStopKindStop})
 	if err != nil {
 		t.Fatal(err)
 	}

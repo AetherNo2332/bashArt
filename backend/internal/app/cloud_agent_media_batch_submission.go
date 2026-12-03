@@ -52,7 +52,7 @@ func (s *Service) submitCloudAgentMediaBatchItem(run *model.CloudAgentExecution,
 	// Do not inherit the pre-approval draft configuration again at submission.
 	// The empty approval disables inheritance without reusing a single-item quote.
 	probe.Approval = &cloudAgentApproval{}
-	req, plan, err := s.prepareCloudAgentMedia(run, probe, call)
+	req, plan, err := s.prepareCloudAgentInternalMedia(run, probe, call, a)
 	if err != nil {
 		return s.markCloudAgentMediaBatchItemFailed(run, state, index, "提交前校验未通过："+cloudAgentSafeToolError(err))
 	}
