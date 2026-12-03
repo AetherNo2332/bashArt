@@ -144,8 +144,8 @@ func TestCloudAgentPrevisSceneCreateAndPatchKeepSemanticAndCanvasHashesSeparate(
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mutation.Operation != "previs_apply_patch" || mutation.BeforeSnapshotHash != createdCanvasHash || mutation.AfterSnapshotHash != patchedCanvasHash {
-		t.Fatalf("mutation recorded scene hash instead of canvas hash: %+v", mutation)
+	if mutation.Operation != "previs_apply_patch" || mutation.BeforeRevision <= 0 || mutation.AfterRevision <= mutation.BeforeRevision {
+		t.Fatalf("mutation recorded an invalid canvas revision anchor (before=%s after=%s): %+v", createdCanvasHash, patchedCanvasHash, mutation)
 	}
 	execution, err := s.repo.CloudAgent("user", run.ID)
 	if err != nil {
@@ -554,12 +554,13 @@ func applyCloudAgentPrevisMutation(repo *repository.Repository, userID, canvasID
 	if err != nil {
 		return nil, err
 	}
+	beforeRevision := plan.Canvas.Revision
 	if err = saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
 		return nil, err
 	}
 	if len(recorder) > 0 && recorder[0] != nil {
 		preview := plan.Preview
-		if err := recorder[0](repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: plan.Operation, BeforeSnapshotHash: plan.BeforeSnapshotHash, AfterSnapshotHash: plan.AfterSnapshotHash, BeforeJSON: plan.BeforeJSON, Preview: &preview}); err != nil {
+		if err := recorder[0](repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: plan.Operation, BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision, BeforeJSON: plan.BeforeJSON, Preview: &preview}); err != nil {
 			return nil, err
 		}
 	}

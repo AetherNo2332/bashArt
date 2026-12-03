@@ -726,4 +726,9 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
         warnDuration: "영상 길이는 {{actual}}이고 이 장면의 계획 길이는 {{planned}}입니다. 완성본은 실제 길이로 이어 붙입니다.",
         warnRunning: "이 장면의 영상이 생성 중입니다. 채택 후 진행 중인 생성 결과는 버전 기록에만 들어가며 채택한 영상을 덮어쓰지 않습니다.",
     },
+    canvasCli: {
+        launch: "Canvas CLI 열기",
+        title: "Canvas CLI 터미널",
+        inputHint: "canvas 명령 또는 도구 호출(예: model list)을 입력하고 Enter로 실행 (위/아래로 기록 탐색)",
+    },
 };

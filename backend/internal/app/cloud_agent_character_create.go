@@ -279,7 +279,7 @@ func applyCloudAgentCharacterCreate(repo *repository.Repository, userID, canvasI
 	if err != nil {
 		return nil, err
 	}
-	beforeJSON, beforeHash := canvas.PayloadJSON, cloudAgentCanvasHash(doc)
+	beforeJSON, beforeRevision := canvas.PayloadJSON, canvas.Revision
 	card := created.Character
 	meta := map[string]any{
 		"workflowKind": "character", "characterAssetId": created.Asset.ID, "assetId": created.Asset.ID,
@@ -302,7 +302,7 @@ func applyCloudAgentCharacterCreate(repo *repository.Repository, userID, canvasI
 		return nil, err
 	}
 	if len(recorder) > 0 && recorder[0] != nil {
-		if err := recorder[0](repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeSnapshotHash: beforeHash, AfterSnapshotHash: cloudAgentCanvasHash(doc), BeforeJSON: beforeJSON, Preview: &plan.Preview}); err != nil {
+		if err := recorder[0](repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeRevision: beforeRevision, AfterRevision: canvas.Revision, BeforeJSON: beforeJSON, Preview: &plan.Preview}); err != nil {
 			return nil, err
 		}
 	}

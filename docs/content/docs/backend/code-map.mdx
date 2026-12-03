@@ -3,6 +3,16 @@ title: 代码功能地图
 description: 从产品功能快速定位主要代码入口
 ---
 
+## Replay Agent 移植
+
+- 画布命令入口：`app/cloud_agent_canvas_command.go` 解析命令，`app/cloud_agent_canvas_command_facade_adapter.go` 接入 `internal/canvascommand` 的计划、审批与落地；逐步执行共用现有画布事务及 mutation 记录。
+- 读授权：`app/cloud_agent_read_ledger.go`、`cloud_agent_read_set.go` 保存服务端读集；`cloud_agent_canvas_page_delivery.go` 与 `cloud_agent_canvas_command_delivery.go` 只登记实际交付的字段和完整 ID 集合。模型调用不传快照令牌。
+- 节点选模与参数：`app/cloud_agent_node_model.go` 校验用户绑定的 `selectionId`；`cloud_agent_canvas_projected_write.go` 与 `cloud_agent_node_field_write.go` 在每次节点更新中统一两条写入通道，按当时模型校验画幅和参数。存储仍使用 `generationSpec.options.size` 和 JSON 字符串 `imageParameters`。
+- 会话与预执行：`app/cloud_agent_conversation.go`、`cloud_agent_conversation_request.go` 复用消息队列；`cloud_agent_conversation_identity.go` 在创建事务冻结名称与父关系并随续轮继承，不改写首步系统策略；`cloud_agent_conversation_message.go` 按已验证工具调用身份重放队列回执。`cloud_agent_preset_admission.go`、`cloud_agent_prewarm_admission.go` 负责最终冻结输入、只读预执行和 canonical 消息注入。Skill 正文继续由 Worker 原生 `read` 读取当轮授权快照。
+- 运行退役：`app/cloud_agent_retirement.go` 与 `repository/agent_retirement.go` 停止旧 subagent 运行并清理占用，保留历史表和历史迁移。`database/migrations_zzzzzzz_replay_mutation.go` 的 v114 仅增加 mutation revision anchors。
+- 前端：`web/src/components/agent/agent-question-form.tsx` 渲染结构化问询；Agent 消息卡承接逐操作审批；`web/src/lib/canvas/canvas-document-normalization.ts` 在 store、持久恢复及 `services/user-data-sync.ts` 四个云端入口补齐缺省集合并拒绝畸形集合，支持最小 API 画布保存及刷新。`services/agent/conversation-controller.ts` 的云端历史恢复只把用户来源技能投影到用户选择，默认技能继续由后端冻结；`agent-panel.tsx` 显示提交准备错误并保留输入可重试。`web/src/layouts/user-layout.tsx` 仅在已加载的当前画布挂载 `canvas-cli-terminal-panel.tsx`，会话和命令历史按用户、画布分区。
+- 验收：`scripts/verify-replay-acceptance.py` 复用正式 Compose/Worker 烟测并补双 Worker 竞争；`scripts/verify-replay-browser.mjs` 通过正式认证路由核对最小画布、CLI 回执、问询续轮和逐项审批。结果以执行报告为准。
+
 ## 文档交付
 
 - 文档交付：`docs/Dockerfile`、`docs/components/providers.tsx`、`docs/app/api/health/route.ts`；工作流 `docs-images.yml` / `docs-deploy.yml`。
@@ -23,6 +33,7 @@ description: 从产品功能快速定位主要代码入口
 - 服务端范围与能力：`backend/internal/app/agent_definition_registry.go` 注册 `canvas.default`、`drama.analysis`、`platform.default`；`agent_platform_scope.go` 规范化 `platform/self`；`agent_capabilities_view.go` 按对象授权和注册合同生成 scoped capabilities。HTTP 入口在 `handler/agent.go`、`handler/agent_conversation_scope.go`，运行与冻结快照在 `cloud_agent_*.go`。
 - 提示词与工具：`backend/internal/prompts/agent-system-policy.md` 与 `agent-media-policy.md` 只服务画布；`agent-general-policy.md` 服务短剧和平台。业务装配在 `cloud_agent_policy.go`、`cloud_agent_run_create.go`；权威工具目录在 `cloud_agent_tools.go`、`agent_tool_registry.go`。
 - 选模合同：`app/cloud_agent_model_selection_token.go` 按渠道模型记录身份签发/现查句柄；`cloud_agent_model_query.go`、`cloud_agent_model_catalog_view.go`、`cloud_agent_storyboard_models.go` 负责候选、分页、排除、详情与分镜行；`logical_model_quote.go` 的 `prepareChannelModelQuote` 是查询侧报价准备入口，复用提交准入与计价规则；`CreateTask` 不调用它。
+- 节点选模：`app/cloud_agent_node_model.go` 将 Agent 的 `model` 句柄转换为节点内部选择，两种写入口和审批执行共用；`cloud_agent_selection_access.go` 在当前事务读取分组授权；`cloud_agent_node_model_read.go` 投影可回写句柄与只读 `modelInfo`，不改变存储文档或快照哈希。工具目录总预算在 `cloud_agent_capability_budget.go`，上限 128,000 字节，单工具仍为 12,000 字节。
 - TypeScript SDK：`web/src/sdk/agent/contract.ts`、`client.ts`、`transport.ts` 保持 UI 无关；业务页面通过 `web/src/sdk/agent/http-transport.ts` 注入浏览器传输。合同样例在 `agent/contracts/agent-sdk-v1.json`。
 - 公共会话与宿主：`web/src/services/agent/conversation-controller.ts`、`conversation-storage.ts`、`business-context.ts` 管理草稿、待确认提交、事件恢复和页面声明；`web/src/components/agent/agent-panel-host.tsx` 是布局层唯一宿主。唯一完整面板在 `web/src/components/agent/agent-panel.tsx`，业务展示配置在 `web/src/services/agent/panel-config.ts` 与 `configs/{canvas,drama,platform}.ts`，受限扩展注册在 `services/agent/panel-adapters.ts`。画布专属交互继续在 `web/src/components/canvas/agent/canvas-agent-adapter.tsx`，平台适配在 `services/agent/adapters/platform.ts`，短剧适配在 `services/agent/adapters/drama.ts`，剧集目标由 `pages/projects/detail.tsx` 声明。跨页画布预演由 `web/src/lib/canvas/agent-director-recovery.ts` 按目录分页定位，运行投影与待录索引在 `backend/internal/app/cloud_agent_run_output.go`、`cloud_agent_director_preview_list.go`，宿主只显示返回原画布入口。
 
@@ -188,7 +199,7 @@ description: 从产品功能快速定位主要代码入口
 - 默认技能：`backend/internal/model/agent_skills_config.go`、`backend/internal/repository/agent_skill_defaults.go`、`backend/internal/app/admin_agent_skill_defaults.go`；管理路由 `backend/internal/handler/admin_agent_skill_defaults.go`，用户摘要位于 `backend/internal/handler/agent.go`。
 - 会话解析与容量：`backend/internal/app/cloud_agent_skill_selection.go`、`backend/internal/skills/skill_selection.go`；v51 与 Models 登记位于 `backend/internal/database`。
 - 前端管理：`web/src/services/api/admin-skill-defaults.ts`、`web/src/pages/admin/settings/components/agent-skill-defaults-section.tsx`；页面已移除运行状态及其轮询。
-- 子智能体列表：`web/src/components/canvas/canvas-agent-subagent-list.tsx` 与同目录 CSS（含写权限"写"徽标）；让位算法 `web/src/lib/canvas/agent-subagent-layout.ts`。画布入口由 `canvas-cloud-agent-panel.tsx` 的持续授权开关、写入授权开关和父运行子代理状态列表组成。后端写入授权与预算 carve 在 `internal/app/agent_subagent_write.go`（决策、carve 记账、审批上浮），spawn 映射在 `agent_subagent_runtime.go`。
+- 原 subagent 运行、授权、调度与前端列表已退役；`internal/app/cloud_agent_retirement.go` 和 `internal/repository/agent_retirement.go` 负责历史活动运行的 CAS 停止及资源清理，历史表、关系与迁移保留。新的 `conversation` 工具复用正常会话与消息队列，不恢复旧 subagent 执行器。
 
 - 页面与 API：`web/src/pages/admin/settings/agent-settings-page.tsx`、`web/src/services/api/admin-agent-settings.ts`；用户记忆文件的只读查看在独立入口「Agent 记忆」（`/admin/agent-lessons` → `admin-route-pages.tsx` 的 `AgentMemoryDocumentsPage`，面板 `components/agent-memory-documents-panel.tsx`，接口 `services/api/admin-agent-memory.ts`）。
 - Go 配置和公平领取：`internal/app/agent_scheduler_policy.go`、`internal/platform/agent_scheduler_policy.go`、`internal/repository/agent_admission.go`；管理员路由 `internal/handler/agent_scheduler.go`。

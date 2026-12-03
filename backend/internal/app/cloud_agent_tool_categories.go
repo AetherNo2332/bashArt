@@ -9,7 +9,7 @@ func cloudAgentToolCategory(name string) string {
 	switch name {
 	case "web_search":
 		return "agent_tools_web"
-	case "plan_update", "ask_user", "finish_run", "task_get":
+	case "plan_update", "ask_user", "finish_run", "task_get", "conversation_status", "conversation_create", "conversation_send":
 		return "agent_tools_control"
 	case "memory_update":
 		return "agent_tools_memory"

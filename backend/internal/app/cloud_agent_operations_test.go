@@ -16,7 +16,7 @@ func parityDocument(t *testing.T, raw string) map[string]any {
 }
 func parityOps(t *testing.T, doc map[string]any, ops string) error {
 	t.Helper()
-	args, err := decodeCloudAgentCanvasArgs(`{"snapshotHash":"test","ops":` + ops + `}`)
+	args, err := decodeCloudAgentCanvasArgs(`{"ops":` + ops + `}`)
 	if err != nil {
 		return err
 	}

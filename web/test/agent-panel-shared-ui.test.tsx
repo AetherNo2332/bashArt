@@ -39,7 +39,7 @@ await import("@/services/agent/configs");
 
 const capabilities = {
     version: 3,
-    permissionModes: ["read_only", "request_approval", "auto"] as const,
+    permissionModes: ["request_approval", "auto"] as const,
     contextScopes: ["canvas"],
     skills: true,
     allowUserSkills: true,
@@ -93,7 +93,7 @@ test("all three business configs render the same complete panel controls", async
                             scope: id === "platform" ? { type: "platform", id: "self" } : id === "drama" ? { type: "drama", id: "project" } : { type: "canvas", id: "canvas" },
                             canvasId: id === "canvas" ? "canvas" : "",
                             prompt,
-                            permissionMode: "read_only",
+                            permissionMode: "request_approval",
                             idempotencyKey,
                         }),
                     }}

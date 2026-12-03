@@ -19,6 +19,7 @@ func readyGenerationContinuationFixture(t *testing.T) (*Service, *gorm.DB, *mode
 	if err != nil {
 		t.Fatal(err)
 	}
+	agentMediaReadRun(t, s, root.ID)
 	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, args)})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
 		t.Fatal(err)

@@ -26,7 +26,7 @@ func TestCanvasAgentManualOperationConformance(t *testing.T) {
 	}
 	for _, fixture := range fixtures {
 		t.Run(fixture.Name, func(t *testing.T) {
-			args, err := decodeCloudAgentCanvasArgs(`{"snapshotHash":"conformance","ops":` + string(fixture.Ops) + `}`)
+			args, err := decodeCloudAgentCanvasArgs(`{"ops":` + string(fixture.Ops) + `}`)
 			if err != nil {
 				t.Fatal(err)
 			}

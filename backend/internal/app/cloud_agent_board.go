@@ -540,14 +540,14 @@ func applyCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID str
 	if total == 0 {
 		return map[string]any{"canvasId": canvasID, "snapshotHash": plan.BeforeHash, "summary": cloudAgentBoardSummary(plan), "rows": plan.Rows}, nil
 	}
-	before := plan.Canvas.PayloadJSON
+	before, beforeRevision := plan.Canvas.PayloadJSON, plan.Canvas.Revision
 	if err := saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
 		return nil, err
 	}
 	if len(recorder) > 0 && recorder[0] != nil {
 		if err := recorder[0](repo, cloudAgentMutationInput{
 			UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: "canvas_build_board",
-			BeforeSnapshotHash: plan.BeforeHash, AfterSnapshotHash: cloudAgentCanvasHash(plan.Document),
+			BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision,
 			BeforeJSON: before, Preview: &plan.Preview,
 		}); err != nil {
 			return nil, err

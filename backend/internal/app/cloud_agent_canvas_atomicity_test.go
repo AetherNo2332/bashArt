@@ -70,7 +70,6 @@ func TestCanvasWriteRollsBackWhenRecorderFails(t *testing.T) {
 func addNodeCall(t *testing.T, id, snapshotHash, nodeID, title string) cloudAgentCall {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{
-		"snapshotHash": snapshotHash,
 		"ops": []map[string]any{
 			{"type": "add_node", "id": nodeID, "nodeType": "text", "title": title, "content": title},
 		},

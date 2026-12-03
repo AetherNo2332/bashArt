@@ -67,7 +67,7 @@ func createCloudAgentHoldingTaskGuarded(tx *gorm.DB, task *model.Task, order *mo
 		return err
 	}
 	for _, rows := range skillRows {
-		if err := repo.SaveAgentConversationSkills(rows); err != nil {
+		if err := repo.replaceAgentConversationSkills(run.ConversationID, rows); err != nil {
 			return err
 		}
 	}

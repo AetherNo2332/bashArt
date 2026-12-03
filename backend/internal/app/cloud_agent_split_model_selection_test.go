@@ -21,6 +21,7 @@ func TestCloudAgentSplitSelectionFallsBackToRunChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := piAgentTestCall("split-call", "storyboard", `{"action":"split","nodeId":"board","request":"拆成三个镜头"}`)
+	agentMediaReadRun(t, s, root.ID)
 	run, state := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{call})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, call.ID); err != nil {
 		t.Fatal(err)
@@ -72,6 +73,7 @@ func TestCloudAgentSplitSelectionCredentialGates(t *testing.T) {
 			t.Fatal(err)
 		}
 		call := piAgentTestCall("split-call", "storyboard", `{"action":"split","nodeId":"board","selectionId":"`+imageToken+`"}`)
+		agentMediaReadRun(t, s, root.ID)
 		run, state := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{call})
 		if err := agentPiExecuteCallForTest(t, s, run.ID, call.ID); err != nil {
 			t.Fatal(err)
@@ -97,6 +99,7 @@ func TestCloudAgentSplitSelectionCredentialGates(t *testing.T) {
 			t.Fatal(err)
 		}
 		call := piAgentTestCall("split-call", "storyboard", `{"action":"split","nodeId":"board","selectionId":"`+textToken+`"}`)
+		agentMediaReadRun(t, s, root.ID)
 		run, state := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{call})
 		if err := agentPiExecuteCallForTest(t, s, run.ID, call.ID); err != nil {
 			t.Fatal(err)

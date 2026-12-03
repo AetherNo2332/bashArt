@@ -74,12 +74,7 @@ func TestCloudAgentConversationHistoryRestoresTurnsAndOwnership(t *testing.T) {
 	if err := db.Create(&model.CloudAgentExecution{ID: "dynamic-child", UserID: "user", ConversationID: "dynamic-child", ParentID: child.ID, CanvasID: "agent-canvas", Status: "completed"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.AgentSubagentLink{ID: "dynamic-link", UserID: "user", CanvasID: "agent-canvas", ParentRunID: child.ID, ChildRunID: "dynamic-child", IdempotencyKey: "dynamic-key"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if page, err := s.CloudAgentConversations("user", "agent-canvas", "", 100); err != nil || len(page.Items) != 1 {
-		t.Fatalf("subagent appeared as a separate user conversation: %+v %v", page, err)
-	}
+	// subagent 已退役：动态子代理链接不再产生，会话目录只保留顶层会话。
 	first, err := s.CloudAgentConversationRuns("user", root.ID, "", 1)
 	if err != nil || len(first.Items) != 1 || first.Items[0].ID != root.ID || first.NextCursor == "" {
 		t.Fatalf("first run page: %+v %v", first, err)

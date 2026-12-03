@@ -18,8 +18,6 @@ export type AgentPanelSelection = {
     episodeId?: string;
     maxCredits?: number;
     focusNodeIds?: string[];
-    subagentEnabled?: boolean;
-    subagentWriteEnabled?: boolean;
     storyboardDisabled?: boolean;
 };
 
@@ -53,8 +51,6 @@ export type AgentPanelBindings = {
     attachmentBlockReason?: string;
     addFiles?: (files: FileList | File[] | null) => void | string[] | Promise<void | string[]>;
     prepareSubmission?: () => Promise<void>;
-    /** Current per-canvas subagent consent; only the canvas adapter supplies it today. */
-    subagent?: { enabled: boolean; writeEnabled: boolean };
     /** Canvas adapter only: undo the changes belonging to one terminal run. */
     undoRun?: (runId: string) => Promise<void>;
     onEvent?: (event: AgentEvent) => void;

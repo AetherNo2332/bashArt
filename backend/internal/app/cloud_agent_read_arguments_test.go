@@ -116,7 +116,7 @@ func TestCloudAgentCanvasReadArgumentRepairContinuesRun(t *testing.T) {
 					t.Fatalf("missing advertised field %s: %#v", field, hints)
 				}
 			}
-		} else if result["error"] != nil || result["snapshotHash"] == nil || !strings.Contains(piAssistantText(last["content"]), "saved content") {
+		} else if result["error"] != nil || result["snapshotHash"] != nil || result["canvasRevision"] == nil || !strings.Contains(piAssistantText(last["content"]), "saved content") {
 			t.Fatalf("corrected read did not return saved canvas: %#v", result)
 		}
 	}

@@ -118,9 +118,6 @@ func (s *Service) PiNoToolTurn(userID, runID, owner, taskID string) (*PiTurnDeci
 		}
 		state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "assistant", "content": result.Text})
 		state.PiNoToolTaskID = taskID
-		if err := refreshActiveSubagents(repo, current, &state); err != nil {
-			return err
-		}
 		completion := cloudAgentEvaluateCompletion(&state)
 		completion = cloudAgentBlockTruncatedCompletion(completion, result.StopReasonKind)
 		state.event(runID, "assistant_message", map[string]any{"messageId": taskID, "text": result.Text, "final": completion.Final})

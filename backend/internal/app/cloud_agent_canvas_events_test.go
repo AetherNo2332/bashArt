@@ -216,7 +216,7 @@ func TestCloudAgentCanvasOperationTraceSharesToolCallID(t *testing.T) {
 	run, state := agentMediaRun(t, s, args, "auto")
 	call := cloudAgentCall{ID: "canvas-call"}
 	call.Function.Name = "canvas_apply_ops"
-	raw, _ := json.Marshal(map[string]any{"snapshotHash": args.SnapshotHash, "ops": []map[string]any{
+	raw, _ := json.Marshal(map[string]any{"ops": []map[string]any{
 		{"type": "update_node", "id": "cat", "patch": map[string]any{"title": "叮当猫飞行参考", "content": "下一版参考图提示词"}},
 		{"type": "add_node", "id": "trace-compare", "nodeType": "compare", "title": "对比草稿"},
 		{"type": "update_node", "id": "trace-compare", "patch": map[string]any{"inputBindings": []map[string]any{
@@ -230,6 +230,9 @@ func TestCloudAgentCanvasOperationTraceSharesToolCallID(t *testing.T) {
 	}
 	run, _ = s.repo.CloudAgent("user", run.ID)
 	state, _ = cloudAgentDecode(run)
+	if len(state.Events) == 0 || state.Events[len(state.Events)-1].Type != "tool_completed" {
+		t.Fatalf("canvas batch did not complete: %+v", state.Events)
+	}
 	trace := agentCanvasPatchForOperation(t, state, "canvas_apply_ops")
 	last := state.Events[len(state.Events)-1]
 	if trace["callId"] != call.ID || last.Type != "tool_completed" || last.Payload["callId"] != call.ID {

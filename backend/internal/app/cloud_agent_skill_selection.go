@@ -30,7 +30,62 @@ func (s *Service) isolatedAgentSkillSelection(draft *cloudAgentRunDraft) ([]skil
 		}
 		return len(draft.definition.DefaultSkillScopes) == 0 && !slices.Contains(draft.definition.SkillIDs, item.SkillID)
 	})
+	if change := draft.req.SkillMountChange; change != nil {
+		for _, id := range change.Removed {
+			if slices.Contains(draft.definition.SkillIDs, id) || slices.ContainsFunc(selected, func(item skills.SkillSelectionItem) bool {
+				return item.SkillID == id && item.Source != skills.SkillSourceUser
+			}) {
+				return nil, BadAuthRequest("不能卸载 Agent 配置要求的默认技能：" + id)
+			}
+		}
+		selected = slices.DeleteFunc(selected, func(item skills.SkillSelectionItem) bool {
+			return slices.Contains(change.Removed, item.SkillID)
+		})
+	}
 	return selected, nil
+}
+
+// Validate at the caller's observed turn. A queued message may execute after
+// other accepted turns; its already-validated intent stays unchanged.
+func validateCloudAgentSkillMount(previous []cloudAgentSkill, request CloudAgentRequest) error {
+	if request.SkillMountChange == nil {
+		return nil
+	}
+	var ids []string
+	for _, snapshot := range previous {
+		if snapshot.Source == skills.SkillSourceUser {
+			ids = append(ids, snapshot.ID)
+		}
+	}
+	added, removed := cloudAgentSkillMountDiff(ids, request.SkillIDs)
+	change := request.SkillMountChange
+	if !cloudAgentStringSetContains(added, change.Added) || !cloudAgentStringSetContains(removed, change.Removed) {
+		return BadAuthRequest("挂载变更事件与上一轮的技能选择不一致，请刷新会话后重试")
+	}
+	return nil
+}
+
+// The origin comes only from the persisted queue envelope, never the public
+// request. Re-read it at dispatch so accepting a queue item does not bypass
+// either conversation ownership or the original frozen selection.
+func (s *Service) validateCloudAgentDraftSkillMount(draft *cloudAgentRunDraft, parent *model.CloudAgentExecution, state cloudAgentRuntime) error {
+	if draft.req.SkillMountChange == nil {
+		return nil
+	}
+	if draft.scope != nil && draft.scope.SkillMountParentID != "" && draft.scope.SkillMountParentID != parent.ID {
+		origin, err := s.repo.CloudAgent(draft.userID, draft.scope.SkillMountParentID)
+		if err != nil {
+			return err
+		}
+		if firstNonEmpty(origin.ConversationID, origin.ID) != firstNonEmpty(parent.ConversationID, parent.ID) {
+			return BadAuthRequest("技能挂载变更不属于当前会话")
+		}
+		state, err = cloudAgentDecode(origin)
+		if err != nil {
+			return err
+		}
+	}
+	return validateCloudAgentSkillMount(state.Skills, draft.req)
 }
 
 func (s *Service) agentDefinitionDefaultSkills(definition AgentDefinition) ([]skills.SkillSelectionItem, error) {

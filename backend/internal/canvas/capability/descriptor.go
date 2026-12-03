@@ -197,6 +197,31 @@ func (d Descriptor) ApplyPatch(node map[string]any, patch map[string]any) error 
 	if err != nil {
 		return err
 	}
+	if err := d.applyPatchFields(node, patch); err != nil {
+		return err
+	}
+	if value, exists := patch["richText"]; exists && value != nil {
+		metadata, _ := node["metadata"].(map[string]any)
+		metadata["content"] = richTextPlainText(value.(map[string]any))
+	}
+	if spec != nil {
+		applyGenerationMirrors(node, *spec)
+	}
+	if conversionChanged {
+		metadata, _ := node["metadata"].(map[string]any)
+		state, _ := metadata["mediaConversion"].(map[string]any)
+		state["schemaVersion"] = 1.0
+		state["status"] = "idle"
+		if key, _ := state["resultStorageKey"].(string); key != "" {
+			state["status"] = "stale"
+		}
+		delete(state, "errorCode")
+		delete(state, "errorMessage")
+	}
+	return nil
+}
+
+func (d Descriptor) applyPatchFields(node map[string]any, patch map[string]any) error {
 	for key, value := range patch {
 		field := d.PatchFields[key]
 		parts := strings.Split(field.Path, ".")
@@ -216,26 +241,16 @@ func (d Descriptor) ApplyPatch(node map[string]any, patch map[string]any) error 
 				target[leaf] = ""
 			}
 		} else {
-			target[leaf] = clonePatchValue(value)
+			if key == "params" {
+				encoded, err := json.Marshal(value)
+				if err != nil {
+					return err
+				}
+				target[leaf] = string(encoded)
+			} else {
+				target[leaf] = clonePatchValue(value)
+			}
 		}
-	}
-	if value, exists := patch["richText"]; exists && value != nil {
-		metadata, _ := node["metadata"].(map[string]any)
-		metadata["content"] = richTextPlainText(value.(map[string]any))
-	}
-	if spec != nil {
-		applyGenerationMirrors(node, *spec)
-	}
-	if conversionChanged {
-		metadata, _ := node["metadata"].(map[string]any)
-		state, _ := metadata["mediaConversion"].(map[string]any)
-		state["schemaVersion"] = 1.0
-		state["status"] = "idle"
-		if key, _ := state["resultStorageKey"].(string); key != "" {
-			state["status"] = "stale"
-		}
-		delete(state, "errorCode")
-		delete(state, "errorMessage")
 	}
 	return nil
 }

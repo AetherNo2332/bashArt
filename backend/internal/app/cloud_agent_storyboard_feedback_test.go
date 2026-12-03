@@ -36,13 +36,14 @@ func TestStoryboardWriteContinuationFeedback(t *testing.T) {
 				"changedRows": changedRows, "snapshotHash": "new-snapshot",
 				"preview": cloudAgentApprovalPreview{},
 			}
-			receipt := feedbackResult(t, &cloudAgentRuntime{}, piAgentTestCall("write", "storyboard", `{}`), original, nil)
-			if receipt["applied"] != true || receipt["changed"] != changed || receipt["affectedRows"] != float64(1) || !reflect.DeepEqual(receipt["changedRows"], changedRows) || receipt["snapshotHash"] != "new-snapshot" {
+			state := &cloudAgentRuntime{}
+			receipt := feedbackResult(t, state, piAgentTestCall("write", "storyboard", `{}`), original, nil)
+			if receipt["applied"] != true || receipt["changed"] != changed || receipt["affectedRows"] != float64(1) || !reflect.DeepEqual(receipt["changedRows"], changedRows) || receipt["snapshotHash"] != nil || state.ServerSnapshotHashes["snapshothash"] != "new-snapshot" {
 				t.Fatalf("continuation lost mutation facts: %+v", receipt)
 			}
 			outcome := stringValue(receipt["outcome"])
-			if !strings.Contains(outcome, "下一模型步骤") || !strings.Contains(outcome, "复用") || strings.Contains(outcome, "同一批") {
-				t.Fatalf("successful write must allow snapshot reuse in the next model step: %+v", receipt)
+			if !strings.Contains(outcome, "每个模型步骤最多一个") || !strings.Contains(outcome, "按需读取") {
+				t.Fatalf("successful write must describe the next-step contract: %+v", receipt)
 			}
 			if original["outcome"] != nil || original["preview"] == nil {
 				t.Fatal("model projection mutated the original receipt")
@@ -53,8 +54,8 @@ func TestStoryboardWriteContinuationFeedback(t *testing.T) {
 		req := tierAutoRequest()
 		state := &cloudAgentRuntime{Request: req, Canonical: canonicalAgentRequest{Tools: cloudAgentTools(req)}}
 		calls := []cloudAgentCall{
-			cloudAgentStoryboardCall(t, "storyboard", "first", map[string]any{"snapshotHash": "old", "nodeId": "board", "action": "update", "rowId": "r1", "patch": map[string]any{"dialogue": "one"}}),
-			cloudAgentStoryboardCall(t, "storyboard", "second", map[string]any{"snapshotHash": "old", "nodeId": "board", "action": "update", "rowId": "r2", "patch": map[string]any{"dialogue": "two"}}),
+			cloudAgentStoryboardCall(t, "storyboard", "first", map[string]any{"nodeId": "board", "action": "update", "rowId": "r1", "patch": map[string]any{"dialogue": "one"}}),
+			cloudAgentStoryboardCall(t, "storyboard", "second", map[string]any{"nodeId": "board", "action": "update", "rowId": "r2", "patch": map[string]any{"dialogue": "two"}}),
 		}
 		admissions := cloudAgentPreflightBatch(state, calls)
 		if !admissions[0].Allowed || admissions[1].Allowed || admissions[1].Issue != cloudAgentAdmissionSingleWrite {
@@ -65,8 +66,8 @@ func TestStoryboardWriteContinuationFeedback(t *testing.T) {
 			t.Fatalf("skip must remain an unexecuted call: %+v", receipt)
 		}
 		message := stringValue(receipt["error"])
-		if !strings.Contains(message, "下一模型步骤") || !strings.Contains(message, "复用") || strings.Contains(message, "并先重新读取") {
-			t.Fatalf("skip must point to next-step snapshot reuse without unconditional reread: %+v", receipt)
+		if !strings.Contains(message, "下一模型步骤") || strings.Contains(message, "snapshot") || strings.Contains(message, "并先重新读取") {
+			t.Fatalf("skip must point to next-step resubmission without model tokens: %+v", receipt)
 		}
 		if len(state.ToolRepairs) != 0 {
 			t.Fatalf("skip consumed argument repair budget: %+v", state.ToolRepairs)
@@ -74,7 +75,7 @@ func TestStoryboardWriteContinuationFeedback(t *testing.T) {
 	})
 }
 
-func TestStoryboardReturnedSnapshotContinuesNextModelStep(t *testing.T) {
+func TestStoryboardServerFreshnessContinuesNextModelStep(t *testing.T) {
 	s, db, canvas := cloudAgentStoryboardFixture(t)
 	rows := createCloudAgentStoryboardForTest(t, s, canvas)
 	req := agentTestRequest()
@@ -84,12 +85,9 @@ func TestStoryboardReturnedSnapshotContinuesNextModelStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
+	agentMediaReadRun(t, s, root.ID)
 	first := cloudAgentStoryboardCall(t, "storyboard", "continue-first", map[string]any{
-		"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "storyboard-1", "action": "update", "rowId": stringValue(rows[0]["id"]), "patch": map[string]any{"dialogue": "first step"},
+		"nodeId": "storyboard-1", "action": "update", "rowId": stringValue(rows[0]["id"]), "patch": map[string]any{"dialogue": "first step"},
 	})
 	agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{first})
 	if err := agentPiExecuteCallForTest(t, s, root.ID, first.ID); err != nil {
@@ -101,11 +99,11 @@ func TestStoryboardReturnedSnapshotContinuesNextModelStep(t *testing.T) {
 	if err := json.Unmarshal([]byte(stringField(state.Canonical.Messages[len(state.Canonical.Messages)-1], "content")), &receipt); err != nil {
 		t.Fatal(err)
 	}
-	if stringValue(receipt["snapshotHash"]) == "" {
-		t.Fatalf("first step did not return a usable snapshot: %+v", receipt)
+	if receipt["snapshotHash"] != nil || receipt["applied"] != true || state.ServerSnapshotHashes["snapshothash"] == "" {
+		t.Fatalf("first step must preserve freshness only on the server: %+v", receipt)
 	}
 	second := cloudAgentStoryboardCall(t, "storyboard", "continue-second", map[string]any{
-		"snapshotHash": receipt["snapshotHash"], "nodeId": "storyboard-1", "action": "update", "rowId": stringValue(rows[1]["id"]), "patch": map[string]any{"dialogue": "second step"},
+		"nodeId": "storyboard-1", "action": "update", "rowId": stringValue(rows[1]["id"]), "patch": map[string]any{"dialogue": "second step"},
 	})
 	agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{second})
 	if err := agentPiExecuteCallForTest(t, s, root.ID, second.ID); err != nil {

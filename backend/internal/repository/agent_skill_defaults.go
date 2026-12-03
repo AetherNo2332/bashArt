@@ -3,6 +3,7 @@ package repository
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"yingce/backend/internal/kernel"
@@ -191,4 +192,18 @@ func (r *Repository) SaveAgentConversationSkills(rows []model.AgentConversationS
 		Columns:   []clause.Column{{Name: "conversation_id"}, {Name: "skill_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"skill_version_id", "content_hash", "source", "position"}),
 	}).Create(&rows).Error
+}
+
+// replaceAgentConversationSkills stores the complete admitted selection in the
+// run-creation transaction. Historical runs keep their own immutable snapshots.
+func (r *Repository) replaceAgentConversationSkills(conversationID string, rows []model.AgentConversationSkill) error {
+	for _, row := range rows {
+		if row.ConversationID != conversationID {
+			return errors.New("skill selection belongs to a different conversation")
+		}
+	}
+	if err := r.db.Where("conversation_id = ?", conversationID).Delete(&model.AgentConversationSkill{}).Error; err != nil {
+		return err
+	}
+	return r.SaveAgentConversationSkills(rows)
 }

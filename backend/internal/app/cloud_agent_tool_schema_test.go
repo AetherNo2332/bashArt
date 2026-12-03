@@ -92,26 +92,26 @@ func TestCloudAgentToolArgumentValidationConditionalBranches(t *testing.T) {
 	if parameters == nil {
 		t.Fatal("缺少 canvas_apply_ops schema")
 	}
-	valid := `{"snapshotHash":"h","ops":[{"type":"add_node","id":"n1","nodeType":"text"}]}`
+	valid := `{"ops":[{"type":"add_node","id":"n1","nodeType":"text"}]}`
 	if err := validateCloudAgentToolArguments(parameters, valid); err != nil {
 		t.Fatalf("合法 add_node 应通过：%v", err)
 	}
-	missingNodeType := `{"snapshotHash":"h","ops":[{"type":"add_node","id":"n1"}]}`
+	missingNodeType := `{"ops":[{"type":"add_node","id":"n1"}]}`
 	err := validateCloudAgentToolArguments(parameters, missingNodeType)
 	var fieldErr *cloudAgentFieldArgumentError
 	if !errors.As(err, &fieldErr) || fieldErr.Field != "ops[0].nodeType" || fieldErr.Issue != "required" {
 		t.Fatalf("add_node 缺 nodeType 应被条件必填拒绝：%v", err)
 	}
-	missingPatch := `{"snapshotHash":"h","ops":[{"type":"update_node","id":"n1"}]}`
+	missingPatch := `{"ops":[{"type":"update_node","id":"n1"}]}`
 	if err := validateCloudAgentToolArguments(parameters, missingPatch); err == nil {
 		t.Fatal("update_node 缺 patch 应被拒绝")
 	}
-	unknownType := `{"snapshotHash":"h","ops":[{"type":"unsupported_op","id":"n1"}]}`
+	unknownType := `{"ops":[{"type":"unsupported_op","id":"n1"}]}`
 	if err := validateCloudAgentToolArguments(parameters, unknownType); err == nil {
 		t.Fatal("未定义的 op 类型应被拒绝")
 	}
 	// patch 的键来自能力 registry，未声明的键要走 unknown_field。
-	badPatch := `{"snapshotHash":"h","ops":[{"type":"update_node","id":"n1","patch":{"nonsense":1}}]}`
+	badPatch := `{"ops":[{"type":"update_node","id":"n1","patch":{"nonsense":1}}]}`
 	err = validateCloudAgentToolArguments(parameters, badPatch)
 	if !errors.As(err, &fieldErr) || fieldErr.Issue != "unknown_field" {
 		t.Fatalf("patch 未声明键应被拒绝：%v", err)

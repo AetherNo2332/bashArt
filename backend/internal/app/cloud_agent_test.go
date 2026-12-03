@@ -16,7 +16,7 @@ import (
 )
 
 func agentTestRequest() CloudAgentRequest {
-	req := CloudAgentRequest{CanvasID: "agent-canvas", Prompt: "分析剧情", Model: "text-test", ChannelID: "channel", ChannelModelKey: "text-test", PermissionMode: "read_only", ContextScope: []string{"canvas"}, IdempotencyKey: "agent-test-key"}
+	req := CloudAgentRequest{CanvasID: "agent-canvas", Prompt: "分析剧情", Model: "text-test", ChannelID: "channel", ChannelModelKey: "text-test", PermissionMode: "request_approval", ContextScope: []string{"canvas"}, IdempotencyKey: "agent-test-key"}
 	req.Budget.MaxCredits = 1
 	return req
 }
@@ -250,7 +250,7 @@ func TestCloudAgentValidation(t *testing.T) {
 		func(r *CloudAgentRequest) { r.SkillIDs = []string{"skill", "skill"} },
 		func(r *CloudAgentRequest) { r.ContextScope = []string{"resources"} },
 		func(r *CloudAgentRequest) { r.Budget.MaxCredits = 0 },
-		func(r *CloudAgentRequest) { r.Budget.MaxGenerationTasks = 1 },
+		func(r *CloudAgentRequest) { r.Budget.MaxGenerationTasks = -1 },
 		func(r *CloudAgentRequest) { r.IdempotencyKey = "short" },
 	} {
 		req := agentTestRequest()
@@ -415,20 +415,22 @@ func TestPiModelStepUsesGoWorkerAndPersistsProviderResponse(t *testing.T) {
 			t.Error(err)
 		}
 		entries, _ := body["tools"].([]any)
-		modelList := false
+		modelList, canvasWrite, generation := false, false, false
 		for _, entry := range entries {
 			tool, _ := entry.(map[string]any)
 			function, _ := tool["function"].(map[string]any)
 			name, _ := function["name"].(string)
-			if name == "canvas_apply_ops" || name == "generate_media" {
-				t.Errorf("read-only request exposed write tool %s", name)
-			}
+			canvasWrite = canvasWrite || name == "canvas_apply_ops"
+			generation = generation || name == "generate_media"
 			if name == "model_list" {
 				modelList = true
 			}
 		}
 		if !modelList {
-			t.Error("read-only request must expose model_list")
+			t.Error("canvas request must expose model_list")
+		}
+		if !canvasWrite || !generation {
+			t.Error("canvas.default must advertise approval-gated canvas writes and generation")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"测试回复"}}]}`))
@@ -443,7 +445,8 @@ func TestPiModelStepUsesGoWorkerAndPersistsProviderResponse(t *testing.T) {
 	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
 		t.Fatal(err)
 	}
-	run, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	request := agentTestRequest()
+	run, err := s.CreateCloudAgentRun("user", request, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,13 +525,8 @@ func TestCloudAgentToolLoopPersistsApprovalAndAppliesCanvasWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
 	callArguments, err := json.Marshal(map[string]any{
-		"snapshotHash": cloudAgentCanvasHash(doc),
-		"ops":          []map[string]any{{"type": "add_node", "id": "agent-note", "nodeType": "text", "title": "Agent note", "content": "由 Agent 写入", "x": json.RawMessage("24.0"), "y": json.RawMessage("48.0")}},
+		"ops": []map[string]any{{"type": "add_node", "id": "agent-note", "nodeType": "text", "title": "Agent note", "content": "由 Agent 写入", "x": json.RawMessage("24.0"), "y": json.RawMessage("48.0")}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -654,7 +652,7 @@ func TestCloudAgentNodeTypesExposeExecutableAllowList(t *testing.T) {
 	}
 }
 
-func TestCloudAgentCanvasApprovalAdmissionFailureTerminatesRun(t *testing.T) {
+func TestCloudAgentCanvasMissingTargetIsRecoverableWithoutWrite(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "test", PayloadJSON: `{"nodes":[]}`}
 	if err := db.Create(&canvas).Error; err != nil {
@@ -666,16 +664,10 @@ func TestCloudAgentCanvasApprovalAdmissionFailureTerminatesRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// schema 合法但业务上不可准入：目标节点不存在。未知操作类型和已停用的连线操作在
-	// 预检/解析阶段就被拒（字段级、可自纠），这条用例守的是另一半——真正不可准入的写入
-	// 仍然终止整轮，而不是被当成可重试的参数错误。
+	agentMediaReadRun(t, s, root.ID)
+	// Schema 合法但目标未读到或已删除：读账本应返回可恢复状态冲突，审批前零写入。
 	args, err := json.Marshal(map[string]any{
-		"snapshotHash": cloudAgentCanvasHash(doc),
-		"ops":          []map[string]any{{"type": "update_node", "id": "missing-node", "patch": map[string]any{"title": "不能静默写入"}}},
+		"ops": []map[string]any{{"type": "update_node", "id": "missing-node", "patch": map[string]any{"title": "不能静默写入"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -714,23 +706,15 @@ func TestCloudAgentCanvasApprovalAdmissionFailureTerminatesRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if failed.Status != "failed" || failed.FailureMessage != "只能更新现有且受 Agent 支持的节点" {
-		t.Fatalf("admission failure did not terminate run: status=%q message=%q", failed.Status, failed.FailureMessage)
+	if failed.Status != "running" || failed.FailureMessage != "" || state.Approval != nil {
+		t.Fatalf("missing target must be a recoverable conflict before approval: status=%q message=%q", failed.Status, failed.FailureMessage)
 	}
-	if len(state.Events) == 0 || state.Events[len(state.Events)-1].Type != "run_failed" || state.Events[len(state.Events)-1].Payload["reason"] != "tool_admission_failed" {
-		t.Fatalf("missing admission failure event: %+v", state.Events)
+	if len(state.Events) == 0 || state.Events[len(state.Events)-1].Type != "tool_failed" || state.Events[len(state.Events)-1].Payload["errorClass"] != cloudAgentToolErrorStateConflict {
+		t.Fatalf("missing recoverable state-conflict event: %+v", state.Events)
 	}
-	eventCount := len(state.Events)
-	if err := advancePiAgentForTest(t, s, root.ID); err != nil {
-		t.Fatal(err)
-	}
-	failedAgain, err := s.repo.CloudAgent("user", root.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stateAgain, err := cloudAgentDecode(failedAgain)
-	if err != nil || len(stateAgain.Events) != eventCount {
-		t.Fatalf("terminal run was replayed: err=%v events=%d want=%d", err, len(stateAgain.Events), eventCount)
+	stored, err := s.repo.CanvasProjectForUser("user", canvas.ID)
+	if err != nil || stored.PayloadJSON != canvas.PayloadJSON {
+		t.Fatalf("rejected write changed canvas: %v", err)
 	}
 }
 

@@ -49,7 +49,7 @@ func (f parityHistoryFixture) hash(t *testing.T) string {
 
 func (f parityHistoryFixture) add(t *testing.T, id string) string {
 	t.Helper()
-	call := parityCall("canvas_apply_ops", map[string]any{"snapshotHash": f.hash(t), "ops": []any{map[string]any{"type": "add_node", "id": id, "nodeType": "text", "content": id}}})
+	call := parityCall("canvas_apply_ops", map[string]any{"ops": []any{map[string]any{"type": "add_node", "id": id, "nodeType": "text", "content": id}}})
 	call.ID = "add-" + id
 	if _, err := applyCloudAgentCanvas(f.s.repo, "user", f.canvasID, call, f.policy, false, cloudAgentMutationRecorderForRun(f.runID)); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestAgentParityDatabaseHistoryDoesNotCrossTaskOrUnavailableBarrier(t *testi
 		t.Run(kind, func(t *testing.T) {
 			f := newParityHistoryFixture(t)
 			a := f.add(t, "A")
-			barrier := &model.CloudAgentCanvasMutation{ID: "barrier", UserID: "user", RunID: f.runID, CanvasID: f.canvasID, Status: "applied", Operation: kind, CreatedAt: time.Now().UTC(), BeforeSnapshotHash: a, AfterSnapshotHash: a, HasSubmittedTask: kind == "submitted_task"}
+			barrier := &model.CloudAgentCanvasMutation{ID: "barrier", UserID: "user", RunID: f.runID, CanvasID: f.canvasID, Status: "applied", Operation: kind, CreatedAt: time.Now().UTC(), BeforeRevision: 1, AfterRevision: 2, HasSubmittedTask: kind == "submitted_task"}
 			if kind == "not_undoable" {
 				barrier.Status = "not_undoable"
 			}

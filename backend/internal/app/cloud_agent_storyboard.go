@@ -426,6 +426,7 @@ func applyCloudAgentStoryboardMutationAtomic(repo *repository.Repository, userID
 	if err != nil {
 		return nil, err
 	}
+	beforeRevision := plan.Canvas.Revision
 	if err := saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
 		return nil, err
 	}
@@ -435,7 +436,7 @@ func applyCloudAgentStoryboardMutationAtomic(repo *repository.Repository, userID
 	}
 	receipt["storyboardRevision"] = revision
 	if len(recorder) > 0 && recorder[0] != nil {
-		if err := recorder[0](repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeSnapshotHash: plan.BeforeSnapshotHash, AfterSnapshotHash: cloudAgentCanvasHash(plan.Document), BeforeJSON: plan.BeforeJSON, Preview: &plan.Preview}); err != nil {
+		if err := recorder[0](repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision, BeforeJSON: plan.BeforeJSON, Preview: &plan.Preview}); err != nil {
 			return nil, err
 		}
 	}

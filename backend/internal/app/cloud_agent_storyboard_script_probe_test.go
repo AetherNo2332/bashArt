@@ -20,7 +20,7 @@ func TestStoryboardDisabledRejectsScriptNodeCreation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call := piAgentTestCall("board-call", "canvas_apply_ops", `{"snapshotHash":"h","ops":[{"type":"add_node","id":"st1","nodeType":"script","title":"第1场","content":"镜头卡探针"}]}`)
+	call := piAgentTestCall("board-call", "canvas_apply_ops", `{"ops":[{"type":"add_node","id":"st1","nodeType":"script","title":"第1场","content":"镜头卡探针"}]}`)
 	run, state := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{call})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, call.ID); err != nil {
 		t.Fatalf("script node creation with storyboard disabled errored: %v", err)

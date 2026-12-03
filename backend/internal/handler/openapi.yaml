@@ -175,6 +175,33 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /agent/canvas-cli/execute:
+    post:
+      tags: [agent]
+      summary: 执行一条 canvas 调试 CLI 命令或工具调用（复用 Agent 会话身份与审批闸门）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [canvasId, command]
+              properties:
+                canvasId:
+                  type: string
+                command:
+                  type: string
+                  maxLength: 16000
+                sessionId:
+                  type: string
+                  description: 首次留空由服务端建立轻量 CLI 会话；续接/审批后回传同一 ID
+      responses:
+        "200":
+          description: data 含 sessionId、receipt、status；receipt 为 canonical tool message 原文
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /agent/quote:
     post:
       tags: [ecommerce-agent]
@@ -2196,6 +2223,9 @@ paths:
                 decision:
                   type: string
                   enum: [approve, reject]
+                opId:
+                  type: string
+                  description: 逐项审批的稳定操作 ID；省略时提交整卡决定
                 reason:
                   type: string
                   maxLength: 2000
@@ -4011,82 +4041,6 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
         "409": {description: "agent_preferences_conflict，重新读取当前 revision 后再保存"}
-  /agent/runs/{id}/subagents:
-    get:
-      tags: [agent]
-      summary: 读取父 Agent 运行创建的动态子代理
-      parameters:
-        - {in: path, name: id, required: true, schema: {type: string}}
-      responses:
-        "200": {$ref: "#/components/responses/Envelope"}
-        "404": {$ref: "#/components/responses/Error"}
-  /agent/subagent-policy:
-    get:
-      tags: [agent]
-      summary: 读取当前用户画布的持续子代理授权
-      parameters:
-        - {in: query, name: canvasId, required: true, schema: {type: string}}
-      responses:
-        "200": {$ref: "#/components/responses/Envelope"}
-        "403": {$ref: "#/components/responses/Error"}
-    put:
-      tags: [agent]
-      summary: CAS 更新当前用户画布的持续子代理授权
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [canvasId, enabled, expectedRevision]
-              properties:
-                canvasId: {type: string}
-                enabled: {type: boolean}
-                expectedRevision: {type: integer, format: int64, minimum: 0}
-      responses:
-        "200": {$ref: "#/components/responses/Envelope"}
-        "403": {$ref: "#/components/responses/Error"}
-        "409": {$ref: "#/components/responses/Error"}
-  /agent/scopes/{type}/{id}/features/{key}:
-    parameters:
-      - {in: path, name: type, required: true, schema: {type: string, enum: [canvas]}}
-      - {in: path, name: id, required: true, schema: {type: string}}
-      - {in: path, name: key, required: true, schema: {type: string, enum: [subagents]}}
-    get:
-      tags: [agent]
-      summary: 读取业务范围特性授权（首批 canvas + subagents）
-      responses:
-        "200": {$ref: "#/components/responses/Envelope"}
-        "400": {description: "reason=agent_scope_unsupported 或 agent_feature_unsupported"}
-        "403": {$ref: "#/components/responses/Error"}
-        "404": {$ref: "#/components/responses/Error"}
-    put:
-      tags: [agent]
-      summary: CAS 更新业务范围特性授权（与 /agent/subagent-policy 共用 revision）
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [expectedRevision, state]
-              properties:
-                expectedRevision: {type: integer, format: int64, minimum: 0}
-                state:
-                  type: object
-                  additionalProperties: false
-                  required: [enabled, writeEnabled]
-                  properties:
-                    enabled: {type: boolean}
-                    writeEnabled: {type: boolean}
-      responses:
-        "200": {$ref: "#/components/responses/Envelope"}
-        "400": {description: "非法 JSON 或 writeEnabled 未先开启 enabled"}
-        "403": {$ref: "#/components/responses/Error"}
-        "404": {$ref: "#/components/responses/Error"}
-        "409": {description: "agent_feature_consent_conflict，重新读取 revision"}
   /agent/workspaces/{canvasId}:
     parameters:
       - {in: path, name: canvasId, required: true, schema: {type: string}}
@@ -4671,7 +4625,7 @@ paths:
               properties:
                 permissionMode:
                   type: string
-                  enum: [read_only, request_approval, auto]
+                  enum: [request_approval, auto]
                 requestId:
                   type: string
                   maxLength: 160
@@ -6931,18 +6885,13 @@ components:
           }
     AgentCanvasUndoReceipt:
       type: object
-      required: [runId, canvasId, stepId, expectedSnapshotHash]
+      required: [runId, canvasId, stepId, expectedRevision]
       properties:
         runId: { type: string, description: 产生本次画布变更的原运行ID }
         canvasId: { type: string, description: 产生本次变更的画布 }
         stepId: { type: string }
-        expectedSnapshotHash:
-          {
-            type: string,
-            minLength: 64,
-            maxLength: 64,
-            pattern: "^[0-9a-fA-F]{64}$",
-          }
+        expectedRevision:
+          { type: integer, format: int64, minimum: 1, description: 服务端读取到的当前画布修订号；撤销按此做 CAS }
     AgentCanvasUpdatedPayload:
       type: object
       required: [canvasId, operation, callId]
@@ -6994,11 +6943,30 @@ components:
           type: string
         permissionMode:
           type: string
-          enum: [read_only, request_approval, auto]
-        subagentEnabled:
-          type: boolean
-        subagentWriteEnabled:
-          type: boolean
+          enum: [request_approval, auto]
+        presetTools:
+          type: array
+          items: {type: string}
+          description: 服务端冻结的配方工具列表，客户端传入会被清空
+        presetSkills:
+          type: array
+          items: {type: string}
+          description: 服务端冻结的配方技能列表，客户端传入会被清空
+        presetNote:
+          type: string
+          description: 服务端冻结的配方说明，客户端传入会被清空
+        taskProfile:
+          type: string
+          description: 从本轮授权技能范围解析并冻结的配方名称
+        prewarm:
+          type: string
+          description: 首轮创建前执行的只读画布命令程序；Skill 正文由 Worker 原生 read 读取
+        skillMountChange:
+          type: object
+          additionalProperties: false
+          properties:
+            added: {type: array, items: {type: string}}
+            removed: {type: array, items: {type: string}}
         storyboardDisabled:
           type: boolean
         reasoningMode:

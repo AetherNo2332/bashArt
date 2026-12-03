@@ -11,6 +11,10 @@ func TestCloudAgentRetiredImageToolsAreNotCallable(t *testing.T) {
 	for _, permission := range []string{"auto", "request_approval", "read_only"} {
 		req := tierAutoRequest()
 		req.PermissionMode = permission
+		if permission == "read_only" {
+			req.PermissionMode = "request_approval"
+			req.readOnlyProfile = true
+		}
 		for _, mode := range []string{cloudAgentSkillRuntimeLegacy, cloudAgentSkillRuntimeNative} {
 			names := cloudAgentToolNames(compileCloudAgentToolsForRuntime(req, mode))
 			for _, name := range retired {
@@ -42,6 +46,10 @@ func TestCloudAgentRetiredDirectorToolsAreNotCallable(t *testing.T) {
 	for _, permission := range []string{"auto", "request_approval", "read_only"} {
 		req := tierAutoRequest()
 		req.PermissionMode = permission
+		if permission == "read_only" {
+			req.PermissionMode = "request_approval"
+			req.readOnlyProfile = true
+		}
 		for _, runtimeMode := range []string{cloudAgentSkillRuntimeLegacy, cloudAgentSkillRuntimeNative} {
 			names := cloudAgentToolNames(compileCloudAgentToolsForRuntime(req, runtimeMode))
 			for _, name := range tools {

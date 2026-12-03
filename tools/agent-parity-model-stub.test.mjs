@@ -60,3 +60,34 @@ test("missing or unusable model_list candidate fails explicitly", async () => {
     assert.match((await response.json()).error.message, /no available candidate/);
   }
 });
+
+test("streaming emits tool calls, terminal usage and text as SSE", async () => {
+  await waitReady();
+  const scenario = "streaming_contract";
+  await control({ scenario, steps: [{ tool: "finish_run", args: { summary: "streamed" } }] });
+  for (const terminal of [false, true]) {
+    const messages = [{ role: "user", content: `AGENT_PARITY_SCENARIO:${scenario}` }];
+    if (terminal) messages.push(
+      { role: "assistant", tool_calls: [{ id: `parity_${scenario}_0`, function: { name: "finish_run", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: `parity_${scenario}_0`, content: "{}" },
+    );
+    const response = await fetch(base + "/v1/chat/completions", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "agent-parity-model", stream: true, messages }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "text/event-stream");
+    const frames = (await response.text()).trim().split("\n\n");
+    assert.equal(frames.pop(), "data: [DONE]");
+    const chunks = frames.map(frame => JSON.parse(frame.slice(6)));
+    assert.equal(chunks[1].choices[0].finish_reason, terminal ? "stop" : "tool_calls");
+    assert.equal(chunks[1].usage.total_tokens, 130);
+    if (terminal) assert.equal(chunks[0].choices[0].delta.content, "Acceptance scenario completed.");
+    else {
+      const call = chunks[0].choices[0].delta.tool_calls[0];
+      assert.equal(call.index, 0);
+      assert.equal(call.function.name, "finish_run");
+      assert.deepEqual(JSON.parse(call.function.arguments), { summary: "streamed" });
+    }
+  }
+});

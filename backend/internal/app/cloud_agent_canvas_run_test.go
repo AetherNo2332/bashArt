@@ -58,7 +58,7 @@ func canvasRunFixture(t *testing.T) (*Service, *gorm.DB, string) {
 
 func canvasRunCall(t *testing.T, command, snapshotHash string) cloudAgentCall {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{"command": command, "snapshotHash": snapshotHash})
+	raw, err := json.Marshal(map[string]any{"command": command})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +79,7 @@ func canvasRunStart(t *testing.T, s *Service, call cloudAgentCall, maxGeneration
 	}
 	run, decoded := startPiAgentFirstStep(t, s, root.ID)
 	state := *decoded
+	agentMediaReadCanvas(t, s, &state)
 	state.ActiveTaskID = ""
 	state.Step = 1
 	state.Calls = []cloudAgentCall{call}
@@ -174,9 +175,10 @@ func TestCanvasRunRejectsMixedCommandsAndStaleSnapshot(t *testing.T) {
 	if _, _, err := cloudAgentCanvasRunBatchArgs(s.repo, "user", "agent-canvas", mixed); err == nil || !strings.Contains(err.Error(), "只能有一条 run") {
 		t.Fatalf("mixed run must be rejected: %v", err)
 	}
-	stale := canvasRunCall(t, "run ./submap-1/video-1/", "stale-hash")
-	if _, _, err := cloudAgentCanvasRunBatchArgs(s.repo, "user", "agent-canvas", stale); err == nil || !strings.Contains(err.Error(), "画布已变化") {
-		t.Fatalf("stale run must be rejected: %v", err)
+	stale := canvasRunCall(t, "run ./submap-1/video-1/", "")
+	stale.Function.Arguments = `{"command":"run ./submap-1/video-1/","snapshotHash":"stale-hash"}`
+	if err := validateCloudAgentToolArguments(workflowTool(t, "canvas"), stale.Function.Arguments); err == nil {
+		t.Fatal("模型令牌必须被契约拒绝")
 	}
 }
 

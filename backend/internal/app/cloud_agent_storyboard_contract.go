@@ -24,7 +24,7 @@ func cloudAgentStoryboardContracts(schema map[string]any) {
 	}
 	read := []string{"operationIds", "view", "mode", "offset", "rows", "rowIds", "fields", "missingAnyFields"}
 	model := []string{"selectionId", "request", "shotCount", "shotDurationSeconds"}
-	write := []string{"snapshotHash", "operationId"}
+	write := []string{"operationId"}
 	branches := []map[string]any{}
 	branch := func(action string, allowed, required []string) map[string]any {
 		properties := map[string]any{"action": map[string]any{"const": action}, "nodeId": map[string]any{}}
@@ -57,9 +57,9 @@ func cloudAgentStoryboardContracts(schema map[string]any) {
 		{"required": []string{"selectionId"}},
 		{"properties": cloudAgentForbiddenFields("selectionId")},
 	}
-	u := branch("update", append(append([]string{}, write...), "rowId", "rowIds", "patch", "updates", "storyboardRevision"), []string{"snapshotHash"})
+	u := branch("update", append(append([]string{}, write...), "rowId", "rowIds", "patch", "updates", "storyboardRevision"), nil)
 	purePatch := map[string]any{"type": "object", "properties": cloudAgentForbiddenFields("assets")}
-	direct := branch("write_rows", append(append([]string{}, write...), "updates", "newRows", "removeRowIds"), []string{"snapshotHash", "operationId"})
+	direct := branch("write_rows", append(append([]string{}, write...), "updates", "newRows", "removeRowIds"), []string{"operationId"})
 	direct["anyOf"] = []map[string]any{{"required": []string{"updates"}}, {"required": []string{"newRows"}}, {"required": []string{"removeRowIds"}}}
 	u["anyOf"] = []map[string]any{{"properties": cloudAgentForbiddenFields("storyboardRevision")}, {"properties": map[string]any{"patch": purePatch, "updates": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"patch": purePatch}}}}}}
 	u["oneOf"] = []map[string]any{
@@ -67,20 +67,20 @@ func cloudAgentStoryboardContracts(schema map[string]any) {
 		{"required": []string{"updates"}, "properties": cloudAgentForbiddenFields("rowId", "rowIds", "patch")},
 	}
 	for _, action := range []string{"lock"} {
-		b := branch(action, append(append([]string{}, write...), "rowId", "rowIds"), []string{"snapshotHash"})
+		b := branch(action, append(append([]string{}, write...), "rowId", "rowIds"), nil)
 		b["properties"].(map[string]any)["action"] = map[string]any{"enum": []string{"lock", "unlock"}}
 		b["oneOf"] = selectRows
 	}
-	assets := branch("set_assets", append(append([]string{}, write...), "rowId", "rowIds", "assets"), []string{"snapshotHash", "assets"})
+	assets := branch("set_assets", append(append([]string{}, write...), "rowId", "rowIds", "assets"), []string{"assets"})
 	assets["properties"].(map[string]any)["action"] = map[string]any{"enum": []string{"set_assets", "add_assets", "remove_assets", "upsert_assets"}}
 	assets["oneOf"] = selectRows
 	assets["anyOf"] = storyboardSetOrNonempty("set_assets", "assets")
-	references := branch("set_references", append(append([]string{}, write...), "references", "referenceNodeIds"), []string{"snapshotHash"})
+	references := branch("set_references", append(append([]string{}, write...), "references", "referenceNodeIds"), nil)
 	references["properties"].(map[string]any)["action"] = map[string]any{"enum": []string{"set_references", "add_references", "remove_references"}}
 	references["oneOf"] = []map[string]any{{"required": []string{"references"}, "properties": cloudAgentForbiddenFields("referenceNodeIds")}, {"required": []string{"referenceNodeIds"}, "properties": cloudAgentForbiddenFields("references")}}
 	references["anyOf"] = storyboardSetOrNonempty("set_references", "references", "referenceNodeIds")
-	branch("bind_output", append(append([]string{}, write...), "rowId", "outputMode", "outputNodeId"), []string{"snapshotHash", "rowId", "outputMode", "outputNodeId"})
-	branch("unbind_output", append(append([]string{}, write...), "rowId", "outputMode"), []string{"snapshotHash", "rowId", "outputMode"})
+	branch("bind_output", append(append([]string{}, write...), "rowId", "outputMode", "outputNodeId"), []string{"rowId", "outputMode", "outputNodeId"})
+	branch("unbind_output", append(append([]string{}, write...), "rowId", "outputMode"), []string{"rowId", "outputMode"})
 	schema["oneOf"] = branches
 }
 

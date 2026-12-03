@@ -56,7 +56,7 @@ test("host hides an undeclared page, shows canvas loading/error, and resolves a 
                 code: 0,
                 data: {
                     version: 3,
-                    permissionModes: ["read_only"],
+                    permissionModes: ["request_approval"],
                     contextScopes: ["canvas"],
                     skills: true,
                     allowUserSkills: true,

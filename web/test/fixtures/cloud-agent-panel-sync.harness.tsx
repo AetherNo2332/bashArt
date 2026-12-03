@@ -29,7 +29,6 @@ const { act } = React;
 const { createRoot } = await import("react-dom/client");
 const storage = await import("@/services/agent/conversation-storage");
 const skillsApi = await import("@/services/api/skills");
-const subagentsApi = await import("@/services/api/agent-subagent");
 const agentChatUI = await import("@/components/agent/agent-chat-ui");
 const { setActiveUserScope } = await import("@/lib/user-scope");
 const { useUserStore } = await import("@/stores/use-user-store");
@@ -55,6 +54,7 @@ const subscriptions: Array<{ id: string; closed: boolean; receive: (event: Agent
 let listConversationsOverride: ((signal?: AbortSignal) => Promise<{ items: AgentConversation[] }>) | undefined;
 let queueMessageOverride: ((input: AgentMessageInput) => Promise<AgentMessageReceipt>) | undefined;
 let loadFailure: Error | undefined;
+let preparationFailure: Error | undefined;
 const silent = () => {};
 
 mock.module("file-saver", () => ({ saveAs: silent }));
@@ -67,12 +67,10 @@ mock.module("@/services/api/skills", () => ({
     listAddedSkills: async () => ({ skills: [] }),
     addSkill: silent,
 }));
-mock.module("@/services/api/agent-subagent", () => ({
-    ...subagentsApi,
-    listAgentSubagents: async () => [],
-}));
 mock.module("@/services/user-data-sync", () => ({
-    saveRemoteUserDataNow: async () => {},
+    saveRemoteUserDataNow: async () => {
+        if (preparationFailure) throw preparationFailure;
+    },
     applyAgentCanvasPatches: async () => {},
     refreshCanvasAfterAgent: async () => {},
 }));
@@ -180,7 +178,7 @@ const capabilities: AgentCapabilities = {
     scope: { type: "canvas", id: "canvas" },
     agentDefinitionId: "canvas.default",
     agentDefinitionVersion: 2,
-    permissionModes: ["read_only", "request_approval", "auto"],
+    permissionModes: ["request_approval", "auto"],
     contextScopes: ["canvas"],
     skills: true,
     allowUserSkills: true,
@@ -314,6 +312,7 @@ async function mount(initial: AgentConversationRecord[] = [], remote: AgentRunSn
     queueMessageOverride = undefined;
     questionBar = undefined;
     loadFailure = undefined;
+    preparationFailure = undefined;
     setActiveUserScope("sync-user");
     useUserStore.setState({ hydrated: true, user: { id: "sync-user", username: "test", displayName: "test", role: "user", status: "active" }, features: { agentSubagentsEnabled: false } as any });
     const channel = createModelChannel({ id: "test", scope: "system", models: ["text"] });
@@ -370,6 +369,31 @@ test("canvas composer sends a manually selected skill on the first request", asy
         expect(createdRequests).toHaveLength(1);
         expect(createdRequests[0].skillIds).toEqual(["manual-skill"]);
     } finally {
+        await mounted.close();
+    }
+});
+
+test("submission preparation failure is visible, preserves input and allows retry", async () => {
+    const mounted = await mount([conversation("desktop", "local", "保留输入并重试")], [makeRun("desktop")]);
+    try {
+        preparationFailure = new Error("画布同步失败，请重试");
+        await act(async () => {
+            composer.onSubmit();
+            await settle();
+        });
+        expect(mounted.host.textContent).toContain("画布同步失败，请重试");
+        expect(composer.prompt).toBe("保留输入并重试");
+        expect(conversationRequests).toHaveLength(0);
+        expect(pending).toBeNull();
+        preparationFailure = undefined;
+        await act(async () => {
+            composer.onSubmit();
+            await settle();
+        });
+        expect(conversationRequests).toHaveLength(1);
+        expect(mounted.host.textContent).not.toContain("画布同步失败，请重试");
+    } finally {
+        preparationFailure = undefined;
         await mounted.close();
     }
 });

@@ -22,19 +22,13 @@ func feedbackResult(t *testing.T, state *cloudAgentRuntime, call cloudAgentCall,
 func TestAgentFeedbackSnapshotRepairPreservesOperation(t *testing.T) {
 	req := tierAutoRequest()
 	state := &cloudAgentRuntime{Request: req, Canonical: canonicalAgentRequest{Tools: cloudAgentTools(req)}}
-	call := piAgentTestCall("stale", "canvas_apply_ops", `{"snapshotHash":"old","ops":[{"type":"update_node","id":"existing","patch":{"title":"Keep this change"}}]}`)
+	call := piAgentTestCall("stale", "canvas_apply_ops", `{"ops":[{"type":"update_node","id":"existing","patch":{"title":"Keep this change"}}]}`)
 	receipt := feedbackResult(t, state, call, nil, cloudAgentSnapshotConflictError("画布已变化"))
-	if receipt["parameters"] != nil || receipt["field"] != "snapshotHash" || receipt["requiredAction"] != "reread_canvas" {
+	if receipt["parameters"] != nil || receipt["field"] != nil || receipt["requiredAction"] != "reread" || receipt["exampleArguments"] != nil {
 		t.Fatalf("snapshot repair must be compact and actionable: %+v", receipt)
 	}
-	example, ok := receipt["exampleArguments"].(map[string]any)
-	if !ok {
-		t.Fatalf("missing snapshot example: %+v", receipt)
-	}
-	ops := example["ops"].([]any)
-	op := ops[0].(map[string]any)
-	if op["type"] != "update_node" || op["id"] != "existing" || op["patch"].(map[string]any)["title"] != "Keep this change" || example["snapshotHash"] != "<canvas_get_state.snapshotHash>" {
-		t.Fatalf("repair changed the requested operation: %+v", example)
+	if call.Function.Arguments != `{"ops":[{"type":"update_node","id":"existing","patch":{"title":"Keep this change"}}]}` {
+		t.Fatal("conflict feedback changed the frozen operation")
 	}
 	encoded, _ := json.Marshal(receipt)
 	if len(encoded) > 2500 {
@@ -65,6 +59,20 @@ func TestAgentFeedbackArgumentHintsAndExamples(t *testing.T) {
 				t.Fatalf("repair example violates advertised schema: %s: %v", example, err)
 			}
 		})
+	}
+}
+
+func TestAgentFeedbackRetiredTokenIsArgumentErrorNotConflict(t *testing.T) {
+	req := tierAutoRequest()
+	state := &cloudAgentRuntime{Request: req, Canonical: canonicalAgentRequest{Tools: cloudAgentTools(req)}}
+	call := piAgentTestCall("old-token", "canvas_apply_ops", `{"snapshotHash":"obsolete","ops":[]}`)
+	err := validateCloudAgentToolArguments(workflowTool(t, call.Function.Name), call.Function.Arguments)
+	if err == nil {
+		t.Fatal("retired public token was accepted")
+	}
+	receipt := feedbackResult(t, state, call, nil, err)
+	if receipt["errorClass"] != cloudAgentToolErrorSchemaError || receipt["requiredAction"] != "fix_arguments" {
+		t.Fatalf("an unsupported argument must not request unrelated canvas rereads: %+v", receipt)
 	}
 }
 
@@ -153,7 +161,7 @@ func TestAgentFeedbackReadBudgetIsCurrentAndDoesNotMutateResult(t *testing.T) {
 }
 
 func TestAgentFeedbackNodeStyleErrorNamesPatch(t *testing.T) {
-	raw := `{"snapshotHash":"h","ops":[{"type":"add_node","id":"n","nodeType":"frame","width":600}]}`
+	raw := `{"ops":[{"type":"add_node","id":"n","nodeType":"frame","width":600}]}`
 	for _, check := range []struct {
 		name string
 		run  func() error

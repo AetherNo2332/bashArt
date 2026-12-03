@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/canvascommand/facade"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -39,7 +40,7 @@ func cloudAgentReadTool(repo *repository.Repository, userID string, state *cloud
 	case "canvas_read_content", "canvas_search_nodes":
 		return cloudAgentContentRead(repo, userID, state.Request.CanvasID, call)
 	case "canvas_get_state":
-		return cloudAgentReadCanvasState(repo, userID, state, call)
+		return cloudAgentReadCanvasState(repo, userID, state, call, services...)
 	case "canvas":
 		return cloudAgentReadCanvasCommand(repo, userID, state, call, services...)
 	case "storyboard":
@@ -69,7 +70,16 @@ func cloudAgentReadCanvasCommand(repo *repository.Repository, userID string, sta
 	if cloudAgentWriteCall(call) {
 		return nil, cloudAgentCanvasCommandReadOnlyError(call)
 	}
-	return canvasCommandHandleRead(repo, userID, state, call, services...)
+	adapter := &canvasCommandAdapter{
+		service: firstService(services...), repo: repo, state: state,
+		userID: userID, canvasID: state.Request.CanvasID, services: services,
+	}
+	receipt, err := facade.New(adapter.container()).Read(context.Background(), canvasCommandRuntimeFor(userID, state), toFacadeCall(call))
+	if err != nil {
+		return nil, err
+	}
+	result, _ := receiptToApp(receipt, nil)
+	return result, nil
 }
 
 // cloudAgentReadDramaEpisodeTool 把短剧分集读取接到读工具分派上；服务上下文缺失时
@@ -123,7 +133,7 @@ type cloudAgentCanvasStateReadArgs struct {
 	StoryboardOffset int      `json:"storyboardOffset"`
 }
 
-func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
+func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
 	var args cloudAgentCanvasStateReadArgs
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
@@ -147,10 +157,24 @@ func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state
 	if err != nil {
 		return nil, err
 	}
+	var delivered []cloudAgentDeliveredNode
+	read.revision = &canvas.Revision
+	read.delivered = func(node map[string]any, keys []string, whole bool) {
+		delivered = append(delivered, cloudAgentDeliveredNode{node, keys, whole})
+	}
 	if includeRelated {
 		depth = 0
 	}
-	return cloudAgentCanvasStatePageSelected(repo, userID, state.Request.CanvasID, doc, args.Offset, args.NodeIDs, args.FocusNodeIDs, depth, includeRelated, args.StoryboardOffset, args.ConnectionOffset, 0, read)
+	if service := firstService(services...); service != nil {
+		read.models = &cloudAgentNodeModels{service: service, repo: repo, userID: userID}
+	}
+	result, err := cloudAgentCanvasStatePageSelected(repo, userID, state.Request.CanvasID, doc, args.Offset, args.NodeIDs, args.FocusNodeIDs, depth, includeRelated, args.StoryboardOffset, args.ConnectionOffset, 0, read)
+	if err != nil {
+		return nil, err
+	}
+	cloudAgentRecordCanvasDelivery(state, doc, canvas.Revision, args, read, delivered, result)
+
+	return result, nil
 }
 
 func cloudAgentReadMediaVersions(repo *repository.Repository, userID string, state *cloudAgentRuntime, args cloudAgentCanvasStateReadArgs) (any, error) {
@@ -163,15 +187,7 @@ func cloudAgentReadMediaVersions(repo *repository.Repository, userID string, sta
 	if err != nil {
 		return nil, BadAuthRequest(err.Error())
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, state.Request.CanvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"nodeId": args.NodeIDs[0], "mediaVersions": page, "snapshotHash": cloudAgentCanvasHash(doc)}, nil
+	return map[string]any{"nodeId": args.NodeIDs[0], "mediaVersions": page}, nil
 }
 
 // cloudAgentCanvasStateDepth validates paging and subgraph arguments and
@@ -288,4 +304,62 @@ func cloudAgentTaskHasScope(repo *repository.Repository, userID string, scope Ag
 	}
 	binding, err := repo.CanvasTaskBinding(task.ID)
 	return err == nil && binding.OwnerID == userID && binding.CanvasID == scope.ID
+}
+
+type cloudAgentDeliveredNode struct {
+	node  map[string]any
+	keys  []string
+	whole bool
+}
+
+func cloudAgentRecordCanvasDelivery(state *cloudAgentRuntime, doc map[string]any, revision int64, args cloudAgentCanvasStateReadArgs, read cloudAgentCanvasReadOptions, delivered []cloudAgentDeliveredNode, result any) {
+	for _, item := range delivered {
+		state.CanvasRead = cloudAgentReadLedgerRecordFields(state.CanvasRead, item.node, revision, item.keys)
+		if item.whole {
+			state.CanvasRead = cloudAgentReadLedgerRecordNode(state.CanvasRead, item.node, revision)
+		}
+	}
+	body, _ := result.(map[string]any)
+	if read.Connections == "incident" && body["hasMoreConnections"] != true && args.ConnectionOffset == 0 {
+		ids := map[string]bool{}
+		for _, item := range delivered {
+			ids[stringValue(item.node["id"])] = true
+		}
+		state.CanvasRead = cloudAgentReadLedgerRecordEdges(state.CanvasRead, doc, revision, ids)
+	}
+	// ID uniqueness depends on the complete delivered ID set, independently of
+	// whether authored fields were hidden. An empty canvas is a complete set too.
+	completeIDs := read.View == "edit" && args.Offset == 0 && body["hasMore"] != true &&
+		len(creationMaps(body["nodes"])) == len(creationMaps(doc["nodes"]))
+	if completeIDs {
+		recordCloudAgentCanvasIDs(state, doc, revision)
+	}
+	wholeCanvas := completeIDs && len(delivered) == len(creationMaps(doc["nodes"]))
+	for _, item := range delivered {
+		wholeCanvas = wholeCanvas && item.whole
+	}
+	if wholeCanvas && state.CanvasRead != nil {
+		nodes, parseErr := creationObjects(doc["nodes"])
+		if parseErr == nil {
+			if state.CanvasRead.Globals == nil {
+				state.CanvasRead.Globals = map[string]string{}
+			}
+			state.CanvasRead.Globals[cloudAgentReadSetGlobalLayoutAll], _ = cloudAgentReadSetGlobalHash(doc, cloudAgentReadSetGlobalLayoutAll, nodes)
+			state.CanvasRead.AllEdges = read.Connections == "incident" && body["hasMoreConnections"] != true && args.ConnectionOffset == 0
+		}
+	}
+}
+
+func recordCloudAgentCanvasIDs(state *cloudAgentRuntime, doc map[string]any, revision int64) {
+	nodes, err := creationObjects(doc["nodes"])
+	if err != nil {
+		return
+	}
+	if state.CanvasRead == nil || state.CanvasRead.Version != cloudAgentReadFreshnessVersion {
+		state.CanvasRead = &cloudAgentCanvasReadLedger{Version: cloudAgentReadFreshnessVersion, Revision: revision, Partial: true}
+	}
+	if state.CanvasRead.Globals == nil {
+		state.CanvasRead.Globals = map[string]string{}
+	}
+	state.CanvasRead.Globals[cloudAgentReadSetGlobalIDUniqueness], _ = cloudAgentReadSetGlobalHash(doc, cloudAgentReadSetGlobalIDUniqueness, nodes)
 }

@@ -20,7 +20,7 @@ func prepareCloudAgentDirectorPreview(repo *repository.Repository, userID, canva
 		return nil, err
 	}
 	if args.Template != "" || args.Title != "" || len(args.Patch) > 0 {
-		return nil, cloudAgentFieldError("patch", "unexpected_field", "preview 只接受 nodeId、sceneId、shotId 和 expectedSceneHash")
+		return nil, cloudAgentFieldError("patch", "unexpected_field", "preview 只接受 nodeId、sceneId、shotId")
 	}
 	_, doc, err := cloudAgentPrevisCanvas(repo, userID, canvasID)
 	if err != nil {
@@ -33,8 +33,11 @@ func prepareCloudAgentDirectorPreview(repo *repository.Repository, userID, canva
 	if scene == nil {
 		return nil, cloudAgentFieldError("sceneId", "required", "preview 必须指定 sceneId 或已绑定场景的 nodeId")
 	}
-	if args.ExpectedSceneHash != "" && args.ExpectedSceneHash != creationHash(scene) {
-		return nil, &cloudAgentFieldArgumentError{error: &cloudAgentArgumentError{creationConflict("导演场景已变化，本次未预演；请重新读取")}, Field: "expectedSceneHash", Issue: "stale_snapshot"}
+	if args.ExpectedSceneHash == "" {
+		return nil, cloudAgentFieldError("target", "reread_required", cloudAgentRereadTargetMessage)
+	}
+	if args.ExpectedSceneHash != creationHash(scene) {
+		return nil, cloudAgentStaleReadError("target", "导演场景已变化，请重新读取后再预演")
 	}
 	shotID := args.ShotID
 	if shotID == "" {

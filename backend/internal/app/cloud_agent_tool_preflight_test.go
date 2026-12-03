@@ -68,7 +68,6 @@ func lastAgentToolEvent(t *testing.T, s *Service, runID string) (map[string]any,
 func preflightApplyCall(t *testing.T, id, snapshotHash, nodeID, title string) cloudAgentCall {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{
-		"snapshotHash": snapshotHash,
 		"ops": []map[string]any{
 			{"type": "update_node", "id": nodeID, "patch": map[string]any{"title": title}},
 		},
@@ -152,7 +151,7 @@ func TestCloudAgentPreflightCancelsRemainingWritesAfterSchemaFailure(t *testing.
 	run, state := agentMediaRun(t, s, args, "auto")
 
 	broken := preflightApplyCall(t, "call-1", args.SnapshotHash, "cat", "缺 ops")
-	broken.Function.Arguments = `{"snapshotHash":"` + args.SnapshotHash + `"}`
+	broken.Function.Arguments = `{}`
 	run, state = writeBatch(t, s, run, &state, []cloudAgentCall{
 		broken,
 		preflightApplyCall(t, "call-2", args.SnapshotHash, "hero", "后续写入 2"),
@@ -238,7 +237,8 @@ func TestCloudAgentPreflightExplainsKnownButNotAdvertisedTool(t *testing.T) {
 	if admission.Allowed || admission.Issue != cloudAgentAdmissionInvalidOutput || !strings.Contains(admission.Message, "当前模型步骤的工具表") || strings.Contains(admission.Message, "不存在的工具") {
 		t.Fatalf("known tool should point to the current tool list: %+v", admission)
 	}
-	state.Request.PermissionMode = "read_only"
+	state.Request.PermissionMode = "request_approval"
+	state.Request.readOnlyProfile = true
 	admission = cloudAgentPreflightBatch(state, []cloudAgentCall{categoryCall("canvas_apply_ops")})[0]
 	if admission.Allowed || admission.Issue != cloudAgentAdmissionPermission {
 		t.Fatalf("ineligible child should be a permission error: %+v", admission)

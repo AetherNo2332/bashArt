@@ -6,6 +6,7 @@ import { mergeAgentMediaBatchProgress } from "./cloud-agent-media-batch";
 import { agentToolRetry, mergeAgentToolRetry } from "./agent-tool-retry";
 import { nativeSkillEventPresentation } from "./agent-tool-presentation";
 import { reduceAgentRunState } from "./run-state";
+import { parseAgentQuestionFields } from "./question-fields";
 
 const TERMINAL = new Set<AgentRunSnapshot["status"]>(["completed", "failed", "cancelled", "rejected"]);
 
@@ -36,11 +37,11 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 function permissionLabel(value: unknown) {
-    return { read_only: "只读", request_approval: "请求审批", auto: "自动执行" }[String(value)] || String(value || "未知");
+    return { request_approval: "请求审批", auto: "自动执行" }[String(value)] || String(value || "未知");
 }
 
 function permissionMode(value: unknown) {
-    return value === "read_only" || value === "request_approval" || value === "auto" ? value : null;
+    return value === "request_approval" || value === "auto" ? value : null;
 }
 
 function toolDetailNodeIds(detail: unknown): Set<string> {
@@ -158,6 +159,14 @@ export function applyAgentConversationEvent(view: AgentConversationView, event: 
         return { messages, run, approval };
     }
     if (event.type === "approval_decided") {
+        if (typeof payload.opId === "string") {
+            if (approval && approval.approvalId === payload.parentApprovalId && approval.preview) {
+                const next: AgentApprovalSnapshot = { ...approval, preview: { ...approval.preview, items: approval.preview.items?.map((item) => (item.opId === payload.opId ? { ...item, decision: payload.decision as "approve" | "reject" } : item)) } };
+                approval = next;
+                if (run) run = { ...run, approval: next };
+            }
+            return { messages, run, approval };
+        }
         approval = null;
         if (payload.decision === "reject") messages = appendUnique(messages, { id: event.eventId, role: "system", text: text || "已拒绝本次操作，未写入画布。你可以告诉 Agent 修改方向后重新申请。", runId: event.runId });
         return { messages, run, approval };
@@ -258,16 +267,18 @@ export function applyAgentConversationEvent(view: AgentConversationView, event: 
         return { messages, run, approval };
     }
     if (event.type === "user_question" && typeof payload.question === "string") {
+        if (payload.phase === "defaulted") return { messages, run, approval };
         const options = Array.isArray(payload.options)
             ? (payload.options as Array<{ label?: unknown; detail?: unknown }>).map((option) => ({ label: String(option?.label || "").trim(), detail: option?.detail === undefined ? undefined : String(option.detail) })).filter((option) => option.label)
             : [];
-        if (options.length >= 2) {
+        const fields = parseAgentQuestionFields(payload.fields);
+        if (options.length >= 2 || fields.length) {
             const questionId = `${event.runId}:${event.seq || event.eventId}`;
             messages = upsertMessage(messages, {
                 id: questionId,
                 role: "assistant",
                 text: "",
-                question: { id: questionId, question: payload.question, options, allowFreeform: payload.allowFreeform !== false },
+                question: { id: questionId, questionId: typeof payload.questionId === "string" ? payload.questionId : questionId, question: payload.question, options, ...(fields.length ? { fields } : {}), allowFreeform: payload.allowFreeform !== false },
                 runId: event.runId,
             });
         }

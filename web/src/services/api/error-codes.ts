@@ -9,7 +9,6 @@ export const API_ERROR_REASONS = {
     agentUndoConflict: "agent_undo_conflict",
     directorPreviewNotFound: "director_preview_not_found",
     agentRunFinished: "agent_run_finished",
-    agentSubagentPermissionFixed: "agent_subagent_permission_fixed",
     agentApprovalNotPermitted: "agent_approval_not_permitted",
 } as const;
 

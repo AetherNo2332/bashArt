@@ -12,6 +12,7 @@ import { agentNodeMentionToken as canvasNodeMentionToken, agentResourceMentionTo
 import type { Skill } from "@/services/api/skills";
 import type { AgentSendMode } from "@/services/api/agent";
 import { AgentSendModeButton } from "./agent-message-queue";
+import { AgentQuestionForm } from "./agent-question-form";
 import { agentCopyText } from "@/lib/agent/agent-attachments";
 import { ThinkingLoader } from "@/components/ui/thinking-loader-clean";
 import { AgentChatComposer as UpstreamAgentChatComposer, AgentImagePreview } from "./agent-composer";
@@ -1089,28 +1090,34 @@ export function AgentQuestionBar({ question, theme, onAnswer, disabled = false }
                 <HelpCircle className="mt-[1px] size-3.5 shrink-0" style={{ color: theme.accent.primary }} />
                 <span className="min-w-0 flex-1 text-xs font-semibold leading-5">{question.question}</span>
             </div>
-            <div className="flex flex-wrap gap-2 px-3 pb-2 pt-2">
-                {question.options.map((option) => (
-                    <button
-                        key={option.label}
-                        type="button"
-                        disabled={disabled}
-                        title={option.detail || option.label}
-                        className="max-w-full rounded-md border-0 px-3 py-1.5 text-left text-xs transition focus-visible:outline focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50"
-                        style={{ background: theme.toolbar.itemHover }}
-                        onMouseDown={(event) => event.stopPropagation()}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            onAnswer(option.label);
-                        }}
-                    >
-                        <span className="block break-words font-medium">{option.label}</span>
-                        {option.detail ? <span className="mt-0.5 block break-words text-[10px] leading-4 opacity-60">{option.detail}</span> : null}
-                    </button>
-                ))}
-            </div>
-            <div className="px-3 pb-2 text-[10px] opacity-50">{question.allowFreeform === false ? "请从上面选一项。" : "点一项即可，也可以在下方输入框里自己说明。"}</div>
+            {question.fields?.length ? (
+                <AgentQuestionForm key={question.id} question={question} onAnswer={onAnswer} disabled={disabled} />
+            ) : (
+                <>
+                    <div className="flex flex-wrap gap-2 px-3 pb-2 pt-2">
+                        {question.options.map((option) => (
+                            <button
+                                key={option.label}
+                                type="button"
+                                disabled={disabled}
+                                title={option.detail || option.label}
+                                className="max-w-full rounded-md border-0 px-3 py-1.5 text-left text-xs transition focus-visible:outline focus-visible:outline-2 disabled:cursor-not-allowed disabled:opacity-50"
+                                style={{ background: theme.toolbar.itemHover }}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onPointerDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    onAnswer(option.label);
+                                }}
+                            >
+                                <span className="block break-words font-medium">{option.label}</span>
+                                {option.detail ? <span className="mt-0.5 block break-words text-[10px] leading-4 opacity-60">{option.detail}</span> : null}
+                            </button>
+                        ))}
+                    </div>
+                    <div className="px-3 pb-2 text-[10px] opacity-50">{question.allowFreeform === false ? "请从上面选一项。" : "点一项即可，也可以在下方输入框里自己说明。"}</div>
+                </>
+            )}
         </div>
     );
 }

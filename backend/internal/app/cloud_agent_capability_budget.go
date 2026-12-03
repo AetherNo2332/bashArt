@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	cloudAgentToolSchemaTotalBudget   = 64000
+	cloudAgentToolSchemaTotalBudget   = 128000
 	cloudAgentToolSchemaPerToolBudget = 12000
 	agentCapabilityDirectoryVersion   = 2
 )

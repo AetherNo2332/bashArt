@@ -56,7 +56,7 @@ function run(patch: Partial<AgentRunSnapshot> = {}): AgentRunSnapshot {
         conversationId: "conversation-1",
         canvasId: "",
         status: "completed",
-        permissionMode: "read_only",
+        permissionMode: "request_approval",
         createdAt: "2026-11-23T00:00:00Z",
         updatedAt: "2026-11-23T00:00:01Z",
         ...patch,
@@ -129,19 +129,112 @@ function fakeClient(overrides: Record<string, unknown> = {}): Client {
     return base as unknown as Client;
 }
 
+for (const entry of ["directory", "run"] as const) {
+    test(`restoring through ${entry} keeps global skills out of user selection and next-turn mount changes`, async () => {
+        const memory = memoryStore();
+        const restored = run({
+            skills: [
+                { id: "default-skill", source: "global", name: "默认", version: "v1", hash: "hash" },
+                { id: "user-skill", source: "user", name: "用户", version: "v1", hash: "hash" },
+            ],
+        });
+        let submitted: any;
+        const client = fakeClient({
+            async listConversations() {
+                return { items: [{ id: "conversation-1", latestRunId: "run-1", title: "云端", createdAt: "", updatedAt: "" }] };
+            },
+            async listConversationRuns() {
+                return { items: [restored] };
+            },
+            async getRun() {
+                return { run: restored };
+            },
+            async sendMessage(_id: string, input: unknown) {
+                submitted = input;
+                return { conversationId: "conversation-1", messageId: "answer", delivery: "queued" };
+            },
+        });
+        const controller = new AgentConversationController({ identity, client, store: memory.store });
+        try {
+            await controller.hydrate();
+            if (entry === "run") await controller.openRun("run-1");
+            else {
+                await controller.refreshDirectory();
+                await controller.openConversation("conversation-1");
+            }
+            expect(controller.getSnapshot().skillIds).toEqual(["user-skill"]);
+            expect(await controller.submit({ request: { canvasId: "", prompt: "回答", permissionMode: "request_approval", idempotencyKey: "answer-key", skillIds: controller.getSnapshot().skillIds } })).toBe(true);
+            expect(submitted.request.skillIds).toEqual(["user-skill"]);
+            expect(submitted.request.skillMountChange).toBeUndefined();
+        } finally {
+            controller.dispose();
+        }
+    });
+}
+
 function deferred<T>() {
     return Promise.withResolvers<T>();
 }
 
 function savedConversation(id: string, snapshot: AgentRunSnapshot | null = null) {
-    return { id, title: id, messages: [], run: snapshot, serverConversationId: snapshot?.conversationId, permissionMode: "read_only" as const, createdAt: run().createdAt, updatedAt: run().updatedAt };
+    return { id, title: id, messages: [], run: snapshot, serverConversationId: snapshot?.conversationId, permissionMode: "request_approval" as const, createdAt: run().createdAt, updatedAt: run().updatedAt };
 }
 
 function request(prompt = "继续") {
-    return { canvasId: "" as const, scope: identity.scope, prompt, permissionMode: "read_only" as const, idempotencyKey: "request-123" };
+    return { canvasId: "" as const, scope: identity.scope, prompt, permissionMode: "request_approval" as const, idempotencyKey: "request-123" };
 }
 
 describe("shared conversation lifecycle", () => {
+    test("opening history persists the active conversation before an immediate reload", async () => {
+        const previous = run({ id: "run-a", conversationId: "remote-a" });
+        const memory = memoryStore({ version: 2, activeId: "b", conversations: [savedConversation("a", previous), savedConversation("b")] });
+        const client = fakeClient({
+            listConversationRuns: async () => ({ items: [previous] }),
+            getRun: async () => ({ run: previous }),
+        });
+        const controller = new AgentConversationController({ identity, store: memory.store, client });
+        try {
+            await controller.hydrate();
+            await controller.openConversation("a");
+            expect(memory.documents.get(memory.scopeKey)?.activeId).toBe("a");
+        } finally {
+            controller.dispose();
+        }
+        const restored = new AgentConversationController({ identity, store: memory.store, client });
+        try {
+            await restored.hydrate();
+            expect(restored.getSnapshot().activeConversationId).toBe("a");
+            expect(restored.getSnapshot().run?.id).toBe(previous.id);
+        } finally {
+            restored.dispose();
+        }
+    });
+    test("clearing selected skills emits an explicit mount removal without restoring the old selection", async () => {
+        const previous = run({ skills: [{ id: "old-skill", name: "Old", source: "user", version: "v1", hash: "h" }] });
+        const memory = memoryStore({ version: 2, activeId: "a", conversations: [savedConversation("a", previous)] });
+        let sent: unknown;
+        const controller = new AgentConversationController({
+            identity,
+            store: memory.store,
+            initial: { skillIds: ["old-skill"] },
+            client: fakeClient({
+                getRun: async () => ({ run: previous }),
+                listConversationRuns: async () => ({ items: [previous] }),
+                sendMessage: async (_id: string, input: unknown) => {
+                    sent = input;
+                    return { conversationId: previous.conversationId, messageId: "remove", delivery: "queued" as const };
+                },
+            }),
+        });
+        try {
+            await controller.hydrate();
+            await controller.openConversation("a");
+            expect(await controller.submit({ request: { ...request(), skillIds: [] } })).toBe(true);
+            expect(sent).toMatchObject({ request: { skillIds: [], skillMountChange: { added: [], removed: ["old-skill"] } } });
+        } finally {
+            controller.dispose();
+        }
+    });
     test("a late history response cannot rewrite the conversation opened after it", async () => {
         const first = run({ id: "run-a", conversationId: "remote-a" });
         const memory = memoryStore({ version: 2, activeId: "b", conversations: [savedConversation("a", first), savedConversation("b")] });
@@ -361,8 +454,8 @@ describe("AgentConversationController", () => {
                     serverConversationId: "conversation-1",
                     title: "权限测试",
                     messages: [],
-                    run: run({ id: "run-permission", conversationId: "conversation-1", status: "running", permissionMode: "read_only" }),
-                    permissionMode: "read_only",
+                    run: run({ id: "run-permission", conversationId: "conversation-1", status: "running", permissionMode: "request_approval" }),
+                    permissionMode: "request_approval",
                     createdAt: "2026-11-23T00:00:00Z",
                     updatedAt: "2026-11-23T00:00:01Z",
                 },
@@ -372,10 +465,10 @@ describe("AgentConversationController", () => {
         const calls: Array<{ id: string; mode: string }> = [];
         const client = fakeClient({
             async listConversationRuns() {
-                return { items: [run({ id: "run-permission", conversationId: "conversation-1", status: "running", permissionMode: "read_only" })] };
+                return { items: [run({ id: "run-permission", conversationId: "conversation-1", status: "running", permissionMode: "request_approval" })] };
             },
             async getRun() {
-                return { run: run({ id: "run-permission", conversationId: "conversation-1", status: "running", permissionMode: "read_only" }) };
+                return { run: run({ id: "run-permission", conversationId: "conversation-1", status: "running", permissionMode: "request_approval" }) };
             },
             async changePermission(id: string, input: { permissionMode: AgentRunSnapshot["permissionMode"] }) {
                 calls.push({ id, mode: input.permissionMode });
@@ -412,7 +505,7 @@ describe("AgentConversationController", () => {
             scope: identity.scope,
             canvasId: "" as const,
             prompt: "介绍当前能力",
-            permissionMode: "read_only" as const,
+            permissionMode: "request_approval" as const,
             idempotencyKey: "stable-platform-key",
         };
 
@@ -442,7 +535,7 @@ describe("AgentConversationController", () => {
                     title: "旧会话",
                     messages: [],
                     run: null,
-                    permissionMode: "read_only",
+                    permissionMode: "request_approval",
                     createdAt: "2026-11-23T00:00:00Z",
                     updatedAt: "2026-11-23T00:00:00Z",
                 },
@@ -486,7 +579,7 @@ describe("AgentConversationController", () => {
                     title: "状态",
                     messages: [],
                     run: null,
-                    permissionMode: "read_only",
+                    permissionMode: "request_approval",
                     createdAt: "2026-11-23T00:00:00Z",
                     updatedAt: "2026-11-23T00:00:00Z",
                 },
@@ -522,7 +615,7 @@ describe("AgentConversationController", () => {
                     title: "上下文",
                     messages: [],
                     run: run({ status: "running" }),
-                    permissionMode: "read_only",
+                    permissionMode: "request_approval",
                     createdAt: "2026-11-23T00:00:00Z",
                     updatedAt: "2026-11-23T00:00:00Z",
                 },
@@ -563,7 +656,7 @@ describe("AgentConversationController", () => {
                     title: "队列",
                     messages: [],
                     run: run(),
-                    permissionMode: "read_only",
+                    permissionMode: "request_approval",
                     createdAt: "2026-11-23T00:00:00Z",
                     updatedAt: "2026-11-23T00:00:00Z",
                 },
@@ -835,7 +928,7 @@ describe("legacy canvas conversation migration", () => {
                         serverConversationId: "conversation-1",
                         draft: "未发送草稿",
                         title: "旧画布",
-                        permissionMode: "read_only",
+                        permissionMode: "request_approval",
                         createdAt: "2026-11-20T00:00:00Z",
                         updatedAt: "2026-11-20T00:00:01Z",
                         messages: [{ id: "message-1", role: "user", text: "旧消息" }],
@@ -867,7 +960,7 @@ describe("legacy canvas conversation migration", () => {
             request: {
                 canvasId: "canvas-a",
                 prompt: "原请求",
-                permissionMode: "read_only",
+                permissionMode: "request_approval",
                 idempotencyKey: "pending-key",
             },
         };

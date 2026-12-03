@@ -101,6 +101,14 @@ http.createServer(async (req, res) => {
   const record = { scenario: name, step: index, tool: step?.tool ?? null, availableTools: (body.tools ?? []).map(item => item.function?.name), snapshotSourceStep: context.sourceStep, receipts: receiptFacts };
   records.push(record);
   const toolCalls = step ? [{ id: `parity_${name}_${index}`, type: "function", function: { name: step.tool, arguments: JSON.stringify(expandedArgs) } }] : null;
+  if (body.stream === true) {
+    const chunk = { id: `stub_${records.length}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: body.model };
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+    const emit = value => res.write(`data: ${JSON.stringify({ ...chunk, ...value })}\n\n`);
+    emit({ choices: [{ index: 0, delta: { role: "assistant", ...(toolCalls ? { tool_calls: toolCalls.map((call, index) => ({ index, ...call })) } : { content: "Acceptance scenario completed." }) }, finish_reason: null }] });
+    emit({ choices: [{ index: 0, delta: {}, finish_reason: toolCalls ? "tool_calls" : "stop" }], usage: { prompt_tokens: 100, completion_tokens: 30, total_tokens: 130 } });
+    return res.end("data: [DONE]\n\n");
+  }
   respond(res, 200, { id: `stub_${records.length}`, object: "chat.completion", created: Math.floor(Date.now() / 1000), model: body.model,
     choices: [{ index: 0, message: { role: "assistant", content: toolCalls ? null : "Acceptance scenario completed.", ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: toolCalls ? "tool_calls" : "stop" }],
     usage: { prompt_tokens: 100, completion_tokens: 30, total_tokens: 130 } });

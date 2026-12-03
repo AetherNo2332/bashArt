@@ -13,9 +13,23 @@ export type AgentMemoryUpdate = {
 
 export type AgentUserQuestion = {
     id?: string;
+    questionId?: string;
     question: string;
     options: Array<{ label: string; detail?: string }>;
+    fields?: AgentQuestionField[];
     allowFreeform?: boolean;
+};
+
+export type AgentQuestionField = {
+    id: string;
+    title: string;
+    type: "segmented" | "single_select" | "multi_select" | "textarea" | "text";
+    required: boolean;
+    allowCustom: boolean;
+    section?: string;
+    placeholder?: string;
+    defaultValue?: string | string[];
+    options?: Array<{ label: string; detail?: string; recommended?: boolean }>;
 };
 
 export type AgentChatAttachment = {

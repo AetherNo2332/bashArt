@@ -34,6 +34,13 @@ func agentMediaBatchFixture(t *testing.T, extraNodes ...map[string]any) (*Servic
 		map[string]any{"id": "v2", "type": "video", "title": "S02 视频", "position": map[string]any{"x": 900, "y": 300}, "width": 400, "height": 225, "metadata": video.Metadata("叮当猫飞过屋顶")},
 	)
 	nodes = append(nodes, extraNodes...)
+	for _, pair := range [][2]string{{"v1", "hero"}, {"v2", "cat"}} {
+		for _, node := range nodes {
+			if stringValue(node["id"]) == pair[0] {
+				node["metadata"].(map[string]any)["referenceNodeIds"] = []string{pair[1]}
+			}
+		}
+	}
 	doc["nodes"] = nodes
 	doc["connections"] = []any{
 		map[string]any{"id": "e1", "fromNodeId": "hero", "toNodeId": "v1"},
@@ -58,6 +65,7 @@ func agentMediaBatchRun(t *testing.T, s *Service, args map[string]any, maxGenera
 	}
 	run, decoded := startPiAgentFirstStep(t, s, root.ID)
 	state := *decoded
+	agentMediaReadCanvas(t, s, &state)
 	raw, _ := json.Marshal(args)
 	var fixture cloudAgentMediaBatchArgs
 	if err := json.Unmarshal(raw, &fixture); err != nil {

@@ -726,4 +726,9 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
         warnDuration: "Das Video ist {{actual}} lang, geplant waren {{planned}}; der fertige Film verwendet die tatsächliche Länge.",
         warnRunning: "Das Video dieses Segments wird gerade generiert; nach dem Übernehmen landet das laufende Ergebnis nur im Versionsverlauf und ersetzt das übernommene Video nicht.",
     },
+    canvasCli: {
+        launch: "Canvas CLI öffnen",
+        title: "Canvas CLI-Terminal",
+        inputHint: "Canvas-Befehl oder Tool-Aufruf (z. B. model list) eingeben, mit Enter ausführen (Hoch/Bas für den Verlauf)",
+    },
 };

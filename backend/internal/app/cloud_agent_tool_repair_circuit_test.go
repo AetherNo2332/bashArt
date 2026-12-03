@@ -85,7 +85,7 @@ func TestCloudAgentRepairScopesToolsOnSecondFailure(t *testing.T) {
 	if admissions[0].Allowed || admissions[0].Issue != cloudAgentAdmissionInvalidOutput {
 		t.Fatalf("收紧档期间不在范围内的工具应被拒：%+v", admissions[0])
 	}
-	allowed := cloudAgentPreflightBatch(scoped, []cloudAgentCall{repairCall("call-3", `{"snapshotHash":"h","ops":[{"type":"add_node","id":"n1","nodeType":"text"}]}`)})
+	allowed := cloudAgentPreflightBatch(scoped, []cloudAgentCall{repairCall("call-3", `{"ops":[{"type":"add_node","id":"n1","nodeType":"text"}]}`)})
 	if !allowed[0].Allowed {
 		t.Fatalf("修复所需的工具应被放行：%+v", allowed[0])
 	}

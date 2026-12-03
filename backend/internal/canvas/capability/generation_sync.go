@@ -2,6 +2,7 @@ package capability
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 
@@ -9,6 +10,9 @@ import (
 )
 
 func updatedGenerationSpec(d Descriptor, node, patch map[string]any) (*contract.GenerationSpec, error) {
+	if err := validateGenerationModelPatch(d, patch); err != nil {
+		return nil, err
+	}
 	if raw, exists := patch["generationSpec"]; exists {
 		encoded, _ := json.Marshal(raw)
 		spec, err := contract.Decode(encoded)
@@ -22,22 +26,7 @@ func updatedGenerationSpec(d Descriptor, node, patch map[string]any) (*contract.
 	if !exists {
 		return nil, nil
 	}
-	changed := false
-	for key := range patch {
-		if key == "content" || key == "model" {
-			changed = true
-		}
-		field, ok := d.PatchFields[key]
-		if !ok {
-			continue
-		}
-		for _, nodeKey := range generationOptionNodeFields() {
-			if field.Path == "metadata."+nodeKey {
-				changed = true
-			}
-		}
-	}
-	if !changed {
+	if !generationPatchChangesSpec(d, patch) {
 		return nil, nil
 	}
 	encoded, err := json.Marshal(raw)
@@ -52,13 +41,47 @@ func updatedGenerationSpec(d Descriptor, node, patch map[string]any) (*contract.
 		spec.Prompt, _ = text.(string)
 	}
 	if value, exists := patch["model"]; exists {
-		model, _ := value.(string)
-		spec.ModelSelection = nil
-		if separator := strings.Index(model, "::"); separator >= 0 {
-			spec.ModelSelection = &contract.ModelSelection{Kind: "channel", ChannelID: model[:separator], ModelKey: model[separator+2:]}
+		spec.ModelSelection = generationModelSelection(value)
+	}
+	spec.Options, err = generationPatchedOptions(spec, patch)
+	if err != nil {
+		return nil, err
+	}
+	if err := spec.Validate(); err != nil {
+		return nil, err
+	}
+	return &spec, nil
+}
+
+func generationPatchChangesSpec(d Descriptor, patch map[string]any) bool {
+	for key := range patch {
+		if key == "params" || key == "content" || key == "model" {
+			return true
+		}
+		field, ok := d.PatchFields[key]
+		if !ok {
+			continue
+		}
+		for _, nodeKey := range generationOptionNodeFields() {
+			if field.Path == "metadata."+nodeKey {
+				return true
+			}
 		}
 	}
+	return false
+}
+
+// Convert the editing view into the contract's task-option representation in
+// one place, before updating either the canonical spec or legacy mirrors.
+func generationPatchedOptions(spec contract.GenerationSpec, patch map[string]any) (contract.Options, error) {
 	config := spec.Options.TaskConfig()
+	if value, exists := patch["params"]; exists {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return contract.Options{}, err
+		}
+		config["imageParameters"] = string(encoded)
+	}
 	typ := reflect.TypeOf(contract.Options{})
 	for index := 0; index < typ.NumField(); index++ {
 		field := typ.Field(index)
@@ -73,14 +96,38 @@ func updatedGenerationSpec(d Descriptor, node, patch map[string]any) (*contract.
 			}
 		}
 	}
-	spec.Options, err = contract.OptionsFromTaskConfig(spec.Mode, config)
-	if err != nil {
-		return nil, err
+	return contract.OptionsFromTaskConfig(spec.Mode, config)
+}
+
+func validateGenerationModelPatch(d Descriptor, patch map[string]any) error {
+	if d.GenerationMode == "" {
+		return nil
 	}
-	if err := spec.Validate(); err != nil {
-		return nil, err
+	value, exists := patch["model"]
+	if !exists || value == nil {
+		return nil
 	}
-	return &spec, nil
+	model, ok := value.(string)
+	if !ok {
+		return fmt.Errorf("model 必须为字符串")
+	}
+	if model == "" {
+		return nil
+	}
+	channel, key, found := strings.Cut(model, "::")
+	if !found || strings.TrimSpace(channel) == "" || strings.TrimSpace(key) == "" {
+		return fmt.Errorf("model 不是有效的内部渠道模型选择")
+	}
+	return nil
+}
+
+func generationModelSelection(value any) *contract.ModelSelection {
+	model, _ := value.(string)
+	if model == "" {
+		return nil
+	}
+	channel, key, _ := strings.Cut(model, "::")
+	return &contract.ModelSelection{Kind: "channel", ChannelID: channel, ModelKey: key}
 }
 
 func generationOptionNodeFields() []string {

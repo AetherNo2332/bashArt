@@ -726,4 +726,9 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
         warnDuration: "The video is {{actual}} long, but this segment was planned for {{planned}}. The final cut uses the actual length.",
         warnRunning: "This segment's video is generating. After adopting, the in-flight result only goes to the version history and won't replace the adopted video.",
     },
+    canvasCli: {
+        launch: "Open Canvas CLI",
+        title: "Canvas CLI Terminal",
+        inputHint: "Enter a canvas command or tool call (e.g. model list), press Enter to run (up/down for history)",
+    },
 };

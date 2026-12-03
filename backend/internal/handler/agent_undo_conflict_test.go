@@ -27,14 +27,14 @@ func TestAgentRunUndoHTTPConflictEnvelope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	req := service.CloudAgentRequest{CanvasID: "own", Prompt: "整理画布", Model: "text-test", ChannelID: "channel", ChannelModelKey: "text-test", PermissionMode: "read_only", ContextScope: []string{"canvas"}, IdempotencyKey: "undo-conflict-key"}
+	req := service.CloudAgentRequest{CanvasID: "own", Prompt: "整理画布", Model: "text-test", ChannelID: "channel", ChannelModelKey: "text-test", PermissionMode: "request_approval", ContextScope: []string{"canvas"}, IdempotencyKey: "undo-conflict-key"}
 	req.Budget.MaxCredits = 1
 	run, err := svc.CreateCloudAgentRun("workspace-user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	before := `{"nodes":[{"id":"n1","type":"text","title":"节点","metadata":{"content":"原文"}}],"connections":[]}`
-	after := `{"nodes":[{"id":"n1","type":"text","title":"节点","metadata":{"content":"Agent 改写"}}],"connections":[]}`
+	after := `{"nodes":[{"id":"n1","type":"text","title":"节点","metadata":{"content":"Agent 修改"}}],"connections":[]}`
 	live := `{"nodes":[{"id":"n1","type":"text","title":"节点","metadata":{"content":"用户之后又改"}}],"connections":[]}`
 	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "own").Update("payload_json", live).Error; err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestAgentRunUndoHTTPConflictEnvelope(t *testing.T) {
 	if err := db.Model(&model.CloudAgentExecution{}).Where("id = ?", run.ID).Update("status", "completed").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.CloudAgentCanvasMutation{ID: "m1", RunID: run.ID, UserID: "workspace-user", CanvasID: "own", StepID: "call", Operation: "canvas_apply_ops", BeforeSnapshotHash: "b", AfterSnapshotHash: "a", BeforeJSON: before, AfterJSON: after, Status: "applied", CreatedAt: time.Now().UTC()}).Error; err != nil {
+	if err := db.Create(&model.CloudAgentCanvasMutation{ID: "m1", RunID: run.ID, UserID: "workspace-user", CanvasID: "own", StepID: "call", Operation: "canvas_apply_ops", BeforeRevision: 1, AfterRevision: 2, BeforeJSON: before, AfterJSON: after, Status: "applied", CreatedAt: time.Now().UTC()}).Error; err != nil {
 		t.Fatal(err)
 	}
 

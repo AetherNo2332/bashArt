@@ -480,7 +480,7 @@ func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID str
 		return nil
 	}
 	beforeJSON := canvas.PayloadJSON
-	beforeHash := cloudAgentCanvasHash(doc)
+	beforeRevision := canvas.Revision
 	if err = projectCloudAgentMediaNode(repo, userID, canvasID, doc, refs, plan, task); err != nil {
 		return err
 	}
@@ -494,7 +494,7 @@ func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID str
 			operation = "generate_media_submit"
 		}
 		preview := cloudAgentMediaApprovalPreview(plan, "")
-		return recorder[0](repo, cloudAgentMutationInput{RunID: a.DraftRunID, UserID: userID, CanvasID: canvasID, StepID: stepID, Operation: operation, BeforeSnapshotHash: beforeHash, AfterSnapshotHash: cloudAgentCanvasHash(doc), BeforeJSON: beforeJSON, HasSubmittedTask: task != nil, Preview: &preview})
+		return recorder[0](repo, cloudAgentMutationInput{RunID: a.DraftRunID, UserID: userID, CanvasID: canvasID, StepID: stepID, Operation: operation, BeforeRevision: beforeRevision, AfterRevision: canvas.Revision, BeforeJSON: beforeJSON, HasSubmittedTask: task != nil, Preview: &preview})
 	}
 	return nil
 }

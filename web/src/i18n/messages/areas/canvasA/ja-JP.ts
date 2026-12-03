@@ -726,4 +726,9 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
         warnDuration: "動画の長さは {{actual}} で、このシーンの予定は {{planned}} です。完成版は実際の長さでつなぎます。",
         warnRunning: "このシーンの動画は生成中です。採用後、進行中の生成結果はバージョン履歴にのみ入り、採用した動画を上書きしません。",
     },
+    canvasCli: {
+        launch: "Canvas CLI を開く",
+        title: "Canvas CLI ターミナル",
+        inputHint: "canvas コマンドまたはツール呼び出し（例: model list）を入力し Enter で実行（上下キーで履歴）",
+    },
 };

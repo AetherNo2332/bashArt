@@ -218,11 +218,12 @@ func applyCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID s
 	if err != nil {
 		return nil, err
 	}
+	beforeRevision := plan.Canvas.Revision
 	if err := saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
 		return nil, err
 	}
 	if recorder != nil {
-		if err := recorder(repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeJSON: plan.BeforeJSON, BeforeSnapshotHash: plan.BeforeSnapshotHash, AfterSnapshotHash: cloudAgentCanvasHash(plan.Document), Preview: &plan.Preview}); err != nil {
+		if err := recorder(repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeJSON: plan.BeforeJSON, BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision, Preview: &plan.Preview}); err != nil {
 			return nil, err
 		}
 	}

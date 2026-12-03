@@ -95,10 +95,12 @@ type CloudAgentCanvasMutation struct {
 	CanvasID           string     `json:"canvasId" gorm:"index;size:80"`
 	StepID             string     `json:"stepId" gorm:"index;size:160"`
 	Operation          string     `json:"operation" gorm:"size:64"`
-	BeforeSnapshotHash string     `json:"beforeSnapshotHash" gorm:"size:64"`
-	AfterSnapshotHash  string     `json:"afterSnapshotHash" gorm:"size:64"`
+	BeforeRevision     int64      `json:"beforeRevision" gorm:"not null;default:0"`
+	AfterRevision      int64      `json:"afterRevision" gorm:"not null;default:0"`
 	BeforeJSON         string     `json:"-" gorm:"type:text"`
 	AfterJSON          string     `json:"-" gorm:"type:text"`
+	BeforeSnapshotHash string     `json:"-" gorm:"size:64"`
+	AfterSnapshotHash  string     `json:"-" gorm:"size:64"`
 	HasSubmittedTask   bool       `json:"hasSubmittedTask"`
 	Status             string     `json:"status" gorm:"index;size:24"`
 	CreatedAt          time.Time  `json:"createdAt" gorm:"index"`

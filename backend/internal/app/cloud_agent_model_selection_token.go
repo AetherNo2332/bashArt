@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"strings"
+
+	"yingce/backend/internal/repository"
 )
 
 // selectionId：把「模型选择」收敛成服务端签发的一个不透明句柄。
@@ -71,7 +73,7 @@ func (s *Service) issueCloudAgentSelectionID(userID string, selection cloudAgent
 // resolveCloudAgentSelectionID 校验并解开句柄，再按记录身份解析当前渠道与模型键。
 // 签名不符、被改写、不属于当前用户、记录已删除/停用或渠道不再授权都返回字段错误；
 // 旧版本句柄返回可识别的重新查询原因，不静默降级成别的模型。
-func (s *Service) resolveCloudAgentSelectionID(userID, token string) (cloudAgentSelection, error) {
+func (s *Service) resolveCloudAgentSelectionID(userID, token string, repos ...*repository.Repository) (cloudAgentSelection, error) {
 	payload, signature, ok := strings.Cut(strings.TrimSpace(token), ".")
 	if !ok || payload == "" || signature == "" {
 		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 格式无效：请原样复制 model_list 返回的 selectionId；若句柄来自旧版本，请重新查询")
@@ -100,18 +102,22 @@ func (s *Service) resolveCloudAgentSelectionID(userID, token string) (cloudAgent
 	if strings.TrimSpace(claims.ChannelModelID) == "" {
 		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 缺少渠道模型记录身份：请重新调用 model_list")
 	}
-	return s.resolveCloudAgentSelectionRecord(userID, strings.TrimSpace(claims.ChannelModelID))
+	return s.resolveCloudAgentSelectionRecord(userID, strings.TrimSpace(claims.ChannelModelID), repos...)
 }
 
 // resolveCloudAgentSelectionRecord 按记录身份读取当前记录、所属系统和分组权限；
 // 记录不存在与数据库故障分开返回，不把基础设施错误伪装成“句柄失效”。
-func (s *Service) resolveCloudAgentSelectionRecord(userID, channelModelID string) (cloudAgentSelection, error) {
+func (s *Service) resolveCloudAgentSelectionRecord(userID, channelModelID string, repos ...*repository.Repository) (cloudAgentSelection, error) {
 	if strings.TrimSpace(channelModelID) == "" {
 		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 缺少渠道模型记录身份：请重新调用 model_list")
 	}
-	channelModel, err := s.repo.ChannelModel(channelModelID)
+	repo := s.repo
+	if len(repos) > 0 && repos[0] != nil {
+		repo = repos[0]
+	}
+	channelModel, err := repo.ChannelModel(channelModelID)
 	if err != nil {
-		if s.repo.IsMissing(err) {
+		if repo.IsMissing(err) {
 			return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 指向的渠道模型记录已不存在：请重新调用 model_list")
 		}
 		return cloudAgentSelection{}, err
@@ -122,9 +128,9 @@ func (s *Service) resolveCloudAgentSelectionRecord(userID, channelModelID string
 	if !channelModel.Enabled {
 		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 指向的模型已停用：请重新调用 model_list")
 	}
-	channel, err := s.repo.SystemChannel(channelModel.ChannelID)
+	channel, err := repo.SystemChannel(channelModel.ChannelID)
 	if err != nil {
-		if s.repo.IsMissing(err) {
+		if repo.IsMissing(err) {
 			return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 指向的模型线路已不存在：请重新调用 model_list")
 		}
 		return cloudAgentSelection{}, err
@@ -132,7 +138,7 @@ func (s *Service) resolveCloudAgentSelectionRecord(userID, channelModelID string
 	if channel == nil || !channel.Enabled {
 		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 指向的模型线路当前不可用：请重新调用 model_list")
 	}
-	access, err := s.userGroupAccess(userID)
+	access, err := cloudAgentSelectionAccess(repo, userID)
 	if err != nil {
 		return cloudAgentSelection{}, err
 	}

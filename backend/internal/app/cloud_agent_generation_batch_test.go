@@ -19,6 +19,7 @@ func TestCloudAgentGenerationBatchRegistrationFollowsSubmittedTasks(t *testing.T
 	}
 	second := args
 	second.NodeID, second.Title = "video-shot-2", "镜头2视频"
+	agentMediaReadRun(t, s, root.ID)
 	callOne, callTwo := agentMediaPublicCall(t, s, args), agentMediaPublicCall(t, s, second)
 	callTwo.ID = "media-call-2"
 	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{callOne})
@@ -70,6 +71,7 @@ func TestCloudAgentGenerationBatchRejectedSubmissionRegistersNothing(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	agentMediaReadRun(t, s, root.ID)
 	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, args)})
 	policy, err := s.RuntimePolicy()
 	if err != nil {
@@ -99,6 +101,7 @@ func TestCloudAgentGenerationBatchSettlementPreservesEveryOutcome(t *testing.T) 
 	}
 	second := args
 	second.NodeID, second.Title = "video-shot-2", "镜头2视频"
+	agentMediaReadRun(t, s, root.ID)
 	callOne, callTwo := agentMediaPublicCall(t, s, args), agentMediaPublicCall(t, s, second)
 	callTwo.ID = "media-call-2"
 	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{callOne})

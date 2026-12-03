@@ -15,7 +15,7 @@ func TestLoadAgentPoliciesUsesDocumentMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if system.ID != "cloud-agent-system" || system.Version != 28 || general.ID != "cloud-agent-general" || general.Version != 1 || media.ID != "cloud-agent-media" || media.Version != 7 {
+	if system.ID != "cloud-agent-system" || system.Version != 29 || general.ID != "cloud-agent-general" || general.Version != 2 || media.ID != "cloud-agent-media" || media.Version != 8 {
 		t.Fatalf("unexpected policy metadata: system=%s@%d general=%s@%d media=%s@%d", system.ID, system.Version, general.ID, general.Version, media.ID, media.Version)
 	}
 	if strings.Contains(system.Text, "id: cloud-agent-system") || !strings.HasPrefix(system.Text, "# ArrowFX Cloud Agent") ||
@@ -53,7 +53,7 @@ func TestGeneralPolicyExcludesBusinessSpecificInstructions(t *testing.T) {
 			t.Fatalf("general policy leaked canvas-specific content %q", forbidden)
 		}
 	}
-	for _, expected := range []string{"用户最新消息", "read_only", "plan_update", "ask_user", "finish_run", "安全边界"} {
+	for _, expected := range []string{"用户最新消息", "request_approval", "auto", "plan_update", "ask_user", "finish_run", "安全边界"} {
 		if !strings.Contains(general.Text, expected) {
 			t.Fatalf("general policy omitted required runtime rule %q", expected)
 		}
@@ -114,10 +114,10 @@ func TestSystemPolicyPrefersUserCorrectionsAndCurrentCanvas(t *testing.T) {
 		"优先于你之前读到的画布状态、你自己的结论与计划、上下文检查点和个人记忆",
 		"不要坚持旧判断，也不要要求用户重复已说明的事实",
 		"写入前先重新读取目标节点",
-		"成功后下一步可沿用回执里的新 snapshotHash",
+		"成功后下一步按回执中的当前状态继续",
 		"每个模型步骤最多一个写入/生成调用",
 		"没有成功返回就不能声称完成",
-		"用户可能同时在编辑或刚纠正过时，先重新读取目标并核对",
+		"用户在本轮发过插话、纠正，或用户可能同时在编辑画布时，写入前先重新读取目标节点",
 		"先与最新有效用户要求核对",
 		"不要把取消项标记为已完成",
 		"errorClass 为 state_conflict",
@@ -131,6 +131,7 @@ func TestSystemPolicyPrefersUserCorrectionsAndCurrentCanvas(t *testing.T) {
 		"只有实际冲突或所需状态未知时才重新读取",
 		"实际冲突或缺少所需状态时才重新读取",
 		"由你按最新有效用户要求自行维护",
+		"snapshotHash",
 	} {
 		if strings.Contains(system.Text, stale) {
 			t.Fatalf("system policy still contains stale phrase %q", stale)

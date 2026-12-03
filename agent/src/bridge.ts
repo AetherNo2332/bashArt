@@ -4,7 +4,6 @@ import { FatalWorkerError, type CanvasToolSpec } from "./tool-disclosure.js";
 import type { PromptParts } from "./system-prompt.js";
 import { EventScheduler, RunEvents } from "./event-scheduler.js";
 import { RetryableBridgeError, safeWorkerDetail } from "./worker-errors.js";
-import type { SubagentRuntime } from "./subagent-wire.js";
 import { validateCapabilityDirectory } from "./capability-directory.js";
 
 /**
@@ -86,7 +85,6 @@ export interface PiSkillReadPage {
 
 export interface PiSnapshot {
 	runAuthorization?: string;
-	subagent?: SubagentRuntime;
 
   skillRuntimeMode?: "pi-native" | "legacy-go";
   skills?: PiSkillSnapshot[];
@@ -103,7 +101,7 @@ export interface PiSnapshot {
   userId: string;
   revision: number;
   status: string;
-  request: { prompt: string; canvasId?: string; model?: string; channelModelKey?: string; visionEnabled?: boolean; subagentEnabled?: boolean };
+  request: { prompt: string; canvasId?: string; model?: string; channelModelKey?: string; visionEnabled?: boolean };
   modelLimits: { contextWindowTokens: number; maxOutputTokens: number; reservedOutputTokens?: number;
     overheadTokens?: number; inputBudgetTokens?: number; compactAtTokens?: number; configured: boolean; source: string;
     version?: string; digest?: string; compactionReserveTokens?: number; keepRecentTokens?: number; summaryOutputTokens?: number };

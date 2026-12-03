@@ -40,6 +40,9 @@ func (s *Service) requestCloudAgentMediaBatchApprovalWithArgs(run *model.CloudAg
 	if err != nil {
 		return err
 	}
+	if err := cloudAgentCheckMediaRead(state, doc); err != nil {
+		return s.cloudAgentMediaError(run, state, "admission", false, false, err)
+	}
 	prepared, total, videoSeconds, err := s.prepareCloudAgentBatchItems(run, state, call, args, doc)
 	if err != nil {
 		return s.cloudAgentMediaError(run, state, "admission", false, false, err)
@@ -256,4 +259,15 @@ func cloudAgentBatchConcurrency(policy RuntimePolicySetting, args cloudAgentMedi
 	}
 
 	return limit, concurrency, maxRetries
+}
+
+func cloudAgentCheckMediaRead(state *cloudAgentRuntime, doc map[string]any) error {
+	token := state.ServerSnapshotHashes["mediasnapshothash"]
+	if token == "" {
+		return cloudAgentFieldError("target", "reread_required", cloudAgentRereadTargetMessage)
+	}
+	if token != cloudAgentMediaContentHash(doc) {
+		return creationConflict("目标内容已被其他改动更新，请重新读取后重试")
+	}
+	return nil
 }

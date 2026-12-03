@@ -20,6 +20,7 @@ func queuePiMediaToolForTest(t *testing.T, s *Service, db *gorm.DB, args cloudAg
 	if err != nil {
 		t.Fatal(err)
 	}
+	agentMediaReadRun(t, s, root.ID)
 	_, state := agentStartPiModelStep(t, s, root.ID)
 	// The SDK accepts an omitted optional array or [], never JSON null.
 	if args.ReferenceTransientIDs == nil {

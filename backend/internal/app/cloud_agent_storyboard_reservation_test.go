@@ -112,7 +112,6 @@ func TestCloudAgentStoryboardRowQueryCreatesReservedTask(t *testing.T) {
 	}
 	generate["mode"] = "video"
 	generate["selectionId"] = candidate.SelectionID
-	generate["snapshotHash"] = cloudAgentCanvasHash(doc)
 	generate["title"] = "分镜行"
 	generate["storyboardNodeId"] = "board"
 	generate["storyboardRowId"] = "row"

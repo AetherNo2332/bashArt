@@ -20,6 +20,9 @@ func agentMediaFixture(t *testing.T) (*Service, *gorm.DB, cloudAgentMediaArgs) {
 func agentMediaFixtureWithReferenceVersion(t *testing.T, version int) (*Service, *gorm.DB, cloudAgentMediaArgs) {
 	t.Helper()
 	s, db, _, _ := creationTestService(t)
+	if err := s.EnsureDefaultUserGroup(); err != nil {
+		t.Fatal(err)
+	}
 	// creationTestService 已按用户分组准入建好 "user"；这里只在缺失时补建。
 	if err := db.FirstOrCreate(&model.User{}, model.User{ID: "user", Status: model.UserStatusActive}).Error; err != nil {
 		t.Fatal(err)
@@ -99,6 +102,7 @@ func agentMediaRun(t *testing.T, s *Service, a cloudAgentMediaArgs, permission s
 	}
 	run, decoded := startPiAgentFirstStep(t, s, root.ID)
 	state := *decoded
+	agentMediaReadCanvas(t, s, &state)
 	state.ActiveTaskID = ""
 	state.Calls = []cloudAgentCall{agentMediaPublicCall(t, s, a)}
 	state.CallIndex = 0
@@ -116,6 +120,25 @@ func agentMediaRun(t *testing.T, s *Service, a cloudAgentMediaArgs, permission s
 	return run, state
 }
 
+// Exercise the real read and model-receipt projection before staging a write.
+// Server freshness state must come from delivered content, not a fixture hash.
+func agentMediaReadCanvas(t *testing.T, s *Service, state *cloudAgentRuntime) {
+	t.Helper()
+	call := piAgentTestCall("media-fixture-read", "canvas_get_state", `{"view":"edit","connections":"incident"}`)
+	result, err := cloudAgentReadCanvasState(s.repo, "user", state, call, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projected := cloudAgentReceiptForAgentWithState(state, call.Function.Name, result, nil)
+	body, err := json.Marshal(projected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Canonical.Messages = append(state.Canonical.Messages,
+		map[string]any{"role": "assistant", "content": "", "tool_calls": []cloudAgentCall{call}},
+		map[string]any{"role": "tool", "tool_call_id": call.ID, "content": string(body)})
+}
+
 func agentMediaPiRun(t *testing.T, s *Service, db *gorm.DB, a cloudAgentMediaArgs, permission string, idempotencyKeys ...string) (*model.CloudAgentExecution, cloudAgentRuntime) {
 	t.Helper()
 	req := agentTestRequest()
@@ -128,7 +151,19 @@ func agentMediaPiRun(t *testing.T, s *Service, db *gorm.DB, a cloudAgentMediaArg
 	if err != nil {
 		t.Fatal(err)
 	}
+	agentMediaReadRun(t, s, root.ID)
 	return agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, a)})
+}
+
+func agentMediaReadRun(t *testing.T, s *Service, runID string) {
+	t.Helper()
+	run, state := agentMediaBatchState(t, s, runID)
+	agentMediaReadCanvas(t, s, &state)
+	if err := s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		return cloudAgentSave(current, &state)
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func approveAgentMediaDraft(t *testing.T, s *Service, runID string) {
@@ -909,13 +944,13 @@ func TestCloudAgentStoryboardPrecisionAndPermission(t *testing.T) {
 }
 
 func TestCloudAgentCanvasCreatesTypedNodes(t *testing.T) {
-	s, _, a := agentMediaFixture(t)
+	s, _, _ := agentMediaFixture(t)
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
 	call := cloudAgentCall{}
-	args := map[string]any{"snapshotHash": a.SnapshotHash, "ops": []map[string]any{
+	args := map[string]any{"ops": []map[string]any{
 		{"type": "add_node", "id": "blank-video", "nodeType": "video", "title": "镜头占位", "content": "生成提示词"},
 		{"type": "add_node", "id": "group", "nodeType": "frame", "title": "镜头组"},
 	}}
@@ -968,7 +1003,6 @@ func TestCloudAgentCanvasUpdatesExistingVideoDraftThroughCapabilityContract(t *t
 
 	call := cloudAgentCall{ID: "update-video-draft"}
 	arguments, _ := json.Marshal(map[string]any{
-		"snapshotHash": cloudAgentCanvasHash(doc),
 		"ops": []map[string]any{{
 			"type": "update_node", "id": "video-1789310237935-mmh3-baby-fullmoon",
 			"patch": map[string]any{"title": "满月庆祝视频草稿（舒缓呼吸感）", "content": "下一版舒缓视频提示词"},
@@ -1030,7 +1064,10 @@ func TestCloudAgentMediaDependencyIgnoresNodeMovement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	moved := cloneCreationDocument(doc)
+	moved, err := canvasCommandCloneDocument(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
 	nodes, err := creationObjects(moved["nodes"])
 	if err != nil {
 		t.Fatal(err)

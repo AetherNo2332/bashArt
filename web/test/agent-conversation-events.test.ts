@@ -35,7 +35,7 @@ describe("Agent conversation event projection", () => {
                 id: "run-rich",
                 canvasId: "canvas-1",
                 status: "running" as const,
-                permissionMode: "read_only" as const,
+                permissionMode: "request_approval" as const,
                 createdAt: "2026-11-24T00:00:00Z",
                 updatedAt: "2026-11-24T00:00:00Z",
             },
@@ -64,7 +64,7 @@ describe("Agent conversation event projection", () => {
         view = applyAgentConversationEvent(view, event(6, "context_compacted", { compactedTurnCount: 3, historyMessages: 8 }));
         expect(view.messages.find((item) => item.id === "run-rich:context-compaction:3")?.streaming).toBe(false);
 
-        view = applyAgentConversationEvent(view, event(7, "permission_changed", { from: "read_only", to: "auto" }));
+        view = applyAgentConversationEvent(view, event(7, "permission_changed", { from: "request_approval", to: "auto" }));
         expect(view.messages.some((item) => item.text.includes("执行权限已从"))).toBe(true);
         expect(view.run?.permissionMode).toBe("auto");
 

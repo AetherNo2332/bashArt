@@ -3,11 +3,9 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
 	"yingce/backend/internal/canvas/capability"
 )
 
@@ -57,11 +55,23 @@ func canvasCommandEdit(doc map[string]any, fs *canvasCommandFS, step canvasComma
 	if err != nil {
 		return cloudAgentApprovalPreviewItem{}, "", err
 	}
+	// heredoc 与行内值二选一：多行正文落 step.Body，不参与 token 拼接。
 	value := strings.Join(args[1:], " ")
+	if step.Body != "" {
+		if value != "" {
+			return cloudAgentApprovalPreviewItem{}, "", canvasCommandError("command", "invalid_value", "edit 的 heredoc 正文与行内值二选一，不能同时给")
+		}
+		value = step.Body
+	}
 	if err := canvasCommandWriteField(entry, key, value); err != nil {
 		return cloudAgentApprovalPreviewItem{}, "", err
 	}
-	return cloudAgentApprovalPreviewItem{Operation: "edit", NodeID: entry.ID, NodeTitle: strings.TrimSpace(stringValue(entry.Node["title"])), NodeType: entry.Type, NodeTypeLabel: entry.Descriptor.Label, Fields: []string{key}, Summary: fmt.Sprintf("写入 %s%s", entry.Path, key)}, fmt.Sprintf("已写入 %s%s", entry.Path, key), nil
+	writes := utf8.RuneCountInString(value)
+	suffix := ""
+	if step.Body != "" {
+		suffix = fmt.Sprintf("（%d 字）", writes)
+	}
+	return cloudAgentApprovalPreviewItem{Operation: "edit", NodeID: entry.ID, NodeTitle: strings.TrimSpace(stringValue(entry.Node["title"])), NodeType: entry.Type, NodeTypeLabel: entry.Descriptor.Label, Fields: []string{key}, Summary: fmt.Sprintf("写入 %s%s", entry.Path, key)}, fmt.Sprintf("已写入 %s%s%s", entry.Path, key, suffix), nil
 }
 
 func canvasCommandSed(doc map[string]any, fs *canvasCommandFS, step canvasCommandStep) (cloudAgentApprovalPreviewItem, string, error) {
@@ -123,6 +133,29 @@ func canvasCommandHeredocWrite(doc map[string]any, fs *canvasCommandFS, step can
 }
 
 func canvasCommandWriteField(entry canvasCommandNode, key, raw string) error {
+	encoded, err := json.Marshal(entry.Node)
+	if err != nil {
+		return err
+	}
+	var node map[string]any
+	if err := json.Unmarshal(encoded, &node); err != nil {
+		return err
+	}
+	staged := entry
+	staged.Node = node
+	if err := canvasCommandWriteFieldValue(staged, key, raw); err != nil {
+		return err
+	}
+	for name := range entry.Node {
+		delete(entry.Node, name)
+	}
+	for name, value := range node {
+		entry.Node[name] = value
+	}
+	return nil
+}
+
+func canvasCommandWriteFieldValue(entry canvasCommandNode, key, raw string) error {
 	if err := canvasCommandRequireUnlocked(entry); err != nil {
 		return err
 	}
@@ -142,6 +175,27 @@ func canvasCommandWriteField(entry canvasCommandNode, key, raw string) error {
 			if err != nil {
 				return canvasCommandError("command", "invalid_value", err.Error())
 			}
+			if entry.Projection != nil {
+				switch key {
+				case "size":
+					coerced, err = entry.Projection.aspectRatioWrite(entry.Node, stringValue(coerced))
+				case "params":
+					base, baseErr := readCanvasNodeRawImageParameters(entry.Node)
+					if baseErr != nil {
+						return baseErr
+					}
+					coerced, err = entry.Projection.paramWrite(entry.Node, coerced.(map[string]any), base, false)
+				}
+				if err != nil {
+					return canvasCommandError("command", "invalid_value", err.Error())
+				}
+			}
+			if key == "params" {
+				return canvasNodeStoreImageParams(entry.Node, coerced.(map[string]any))
+			}
+			if _, declared := entry.Descriptor.PatchFields[key]; declared {
+				return applyCloudAgentNodePatch(entry.Node, entry.Descriptor, map[string]any{key: coerced}, entry.models)
+			}
 			field.Field.Write(entry.Node, coerced)
 			return nil
 		}
@@ -149,8 +203,8 @@ func canvasCommandWriteField(entry canvasCommandNode, key, raw string) error {
 		if err != nil {
 			return err
 		}
-		if err := entry.Descriptor.ApplyPatch(entry.Node, map[string]any{key: value}); err != nil {
-			return canvasCommandError("command", "invalid_value", err.Error())
+		if err := applyCloudAgentNodePatch(entry.Node, entry.Descriptor, map[string]any{key: value}, entry.models); err != nil {
+			return err
 		}
 		return nil
 	}
@@ -290,306 +344,4 @@ func canvasCommandRequireUnlocked(entry canvasCommandNode) error {
 func canvasCommandLocked(node map[string]any) bool {
 	meta, _ := node["metadata"].(map[string]any)
 	return meta != nil && meta["locked"] == true
-}
-
-func canvasCommandLockedReferrers(doc map[string]any, removed map[string]bool) []string {
-	blocked := make([]string, 0)
-	for _, node := range creationMaps(doc["nodes"]) {
-		id := stringValue(node["id"])
-		if removed[id] || !canvasCommandLocked(node) {
-			continue
-		}
-		if canvasCommandNodeReferencesAny(node, removed) {
-			title := strings.TrimSpace(stringValue(node["title"]))
-			if title == "" {
-				title = id
-			}
-			blocked = append(blocked, title+"（"+id+"）")
-		}
-	}
-	sort.Strings(blocked)
-	return blocked
-}
-
-func canvasCommandNodeReferencesAny(node map[string]any, removed map[string]bool) bool {
-	meta, _ := node["metadata"].(map[string]any)
-	if meta == nil {
-		return false
-	}
-	return canvasCommandReferenceObjectMatches(meta, removed)
-}
-
-func canvasCommandReferenceObjectMatches(object map[string]any, removed map[string]bool) bool {
-	for key, value := range object {
-		if canvasCommandReferenceValueMatches(key, value, removed) {
-			return true
-		}
-	}
-	return false
-}
-
-func canvasCommandReferenceValueMatches(key string, value any, removed map[string]bool) bool {
-	switch typed := value.(type) {
-	case string:
-		return (strings.HasSuffix(key, "NodeId") || key == "primaryImageId" || key == "batchRootId") && removed[typed]
-	case []any:
-		return canvasCommandReferenceListMatches(key, typed, removed)
-	case map[string]any:
-		return canvasCommandReferenceObjectMatches(typed, removed)
-	default:
-		return false
-	}
-}
-
-func canvasCommandReferenceListMatches(key string, items []any, removed map[string]bool) bool {
-	for _, item := range items {
-		switch entry := item.(type) {
-		case string:
-			if (strings.HasSuffix(key, "NodeIds") || key == "batchChildIds") && removed[entry] {
-				return true
-			}
-		case map[string]any:
-			if (key == "assetBindings" || key == "referenceBindings" || key == "inputBindings") && removed[stringValue(entry["nodeId"])] {
-				return true
-			}
-			if canvasCommandReferenceObjectMatches(entry, removed) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func canvasCommandCloneNode(source map[string]any, id, title string, keepScope, keepReferences bool) (map[string]any, error) {
-	encoded, err := json.Marshal(source)
-	if err != nil {
-		return nil, err
-	}
-	var clone map[string]any
-	if err := json.Unmarshal(encoded, &clone); err != nil {
-		return nil, err
-	}
-	clone["id"] = id
-	clone["title"] = title
-	if position, ok := clone["position"].(map[string]any); ok {
-		if x, ok := position["x"].(float64); ok {
-			position["x"] = x + canvasCommandCopyOffset
-		}
-		if y, ok := position["y"].(float64); ok {
-			position["y"] = y + canvasCommandCopyOffset
-		}
-	}
-	meta, _ := clone["metadata"].(map[string]any)
-	if meta == nil {
-		meta = map[string]any{}
-		clone["metadata"] = meta
-	}
-	remove := []string{
-		"taskId", "generationTaskId", "assetId", "storageKey", "resourceId", "currentMediaVersionId",
-		"mediaVersions", "media", "output", "agentDraftRunId", "batchRootId", "batchChildIds",
-		"locked", "parentId",
-	}
-	if !keepReferences {
-		remove = append(remove,
-			"referenceNodeIds", "referenceTextNodeIds", "videoStartFrameNodeId", "videoEndFrameNodeId",
-			"generationSpec", "inputBindings", "referenceBindings", "assetBindings",
-		)
-	}
-	for _, key := range remove {
-		delete(meta, key)
-	}
-	delete(clone, "parentId")
-	if !keepScope {
-		delete(clone, "scopeId")
-	}
-	return clone, nil
-}
-
-// canvasCommandRemapReferences 在副本子树内重映射引用；指向子树外的引用被删除并计数。
-func canvasCommandRemapReferences(node map[string]any, idMap map[string]string) int {
-	meta, _ := node["metadata"].(map[string]any)
-	if meta == nil {
-		return 0
-	}
-	dropped := 0
-	canvasCommandRemapObject(meta, idMap, &dropped)
-	return dropped
-}
-
-func canvasCommandRemapObject(object map[string]any, idMap map[string]string, dropped *int) {
-	for key, value := range object {
-		switch typed := value.(type) {
-		case string:
-			canvasCommandRemapStringField(object, key, typed, idMap, dropped)
-		case []any:
-			object[key] = canvasCommandRemapList(key, typed, idMap, dropped)
-		case map[string]any:
-			canvasCommandRemapObject(typed, idMap, dropped)
-		}
-	}
-}
-
-func canvasCommandRemapStringField(object map[string]any, key, value string, idMap map[string]string, dropped *int) {
-	if key == "parentId" || key == "scopeId" {
-		return
-	}
-	if !strings.HasSuffix(key, "NodeId") && key != "primaryImageId" && key != "batchRootId" {
-		return
-	}
-	if mapped, ok := idMap[value]; ok {
-		object[key] = mapped
-	} else if value != "" {
-		delete(object, key)
-		*dropped++
-	}
-}
-
-func canvasCommandRemapList(key string, items []any, idMap map[string]string, dropped *int) []any {
-	next := make([]any, 0, len(items))
-	for _, item := range items {
-		switch entry := item.(type) {
-		case string:
-			if strings.HasSuffix(key, "NodeIds") || key == "batchChildIds" {
-				if mapped, ok := idMap[entry]; ok {
-					next = append(next, mapped)
-				} else {
-					*dropped++
-				}
-				continue
-			}
-			next = append(next, entry)
-		case map[string]any:
-			if key == "referenceBindings" || key == "inputBindings" || key == "assetBindings" {
-				nodeID := stringValue(entry["nodeId"])
-				if mapped, ok := idMap[nodeID]; ok {
-					entry["nodeId"] = mapped
-				} else if nodeID != "" {
-					*dropped++
-					continue
-				}
-			}
-			canvasCommandRemapObject(entry, idMap, dropped)
-			next = append(next, entry)
-		default:
-			next = append(next, item)
-		}
-	}
-	return next
-}
-
-func canvasCommandTitleTaken(doc map[string]any, scopeID, title, exceptID string) bool {
-	want := strings.TrimSpace(title)
-	if want == "" {
-		return false
-	}
-	for _, node := range creationMaps(doc["nodes"]) {
-		if stringValue(node["id"]) == exceptID {
-			continue
-		}
-		if strings.TrimSpace(stringValue(node["scopeId"])) != scopeID {
-			continue
-		}
-		if strings.TrimSpace(stringValue(node["title"])) == want {
-			return true
-		}
-	}
-	return false
-}
-
-func canvasCommandLoadCounters(doc map[string]any) map[string]int64 {
-	counters := map[string]int64{}
-	raw, _ := doc["idCounters"].(map[string]any)
-	for key, value := range raw {
-		switch typed := value.(type) {
-		case float64:
-			counters[key] = int64(typed)
-		case int64:
-			counters[key] = typed
-		case int:
-			counters[key] = int64(typed)
-		case json.Number:
-			number, _ := typed.Int64()
-			counters[key] = number
-		}
-	}
-	return counters
-}
-
-func canvasCommandStoreCounters(doc map[string]any, counters map[string]int64) {
-	if len(counters) == 0 {
-		return
-	}
-	raw := make(map[string]any, len(counters))
-	for key, value := range counters {
-		raw[key] = value
-	}
-	doc["idCounters"] = raw
-}
-
-func canvasCommandNextID(doc map[string]any, counters map[string]int64, prefix string) string {
-	return canvasCommandNextIDIn(doc, counters, creationMaps(doc["nodes"]), prefix)
-}
-
-func canvasCommandNextIDIn(doc map[string]any, counters map[string]int64, nodes []map[string]any, prefix string) string {
-	max := counters[prefix]
-	for _, node := range nodes {
-		id := stringValue(node["id"])
-		if !strings.HasPrefix(id, prefix+"-") {
-			continue
-		}
-		rest := strings.TrimPrefix(id, prefix+"-")
-		index, err := strconv.ParseInt(rest, 10, 64)
-		if err == nil && index > max {
-			max = index
-		}
-	}
-	index := max + 1
-	counters[prefix] = index
-	return fmt.Sprintf("%s-%d", prefix, index)
-}
-
-func canvasCommandNextPosition(doc map[string]any, scopeID string) map[string]any {
-	count := 0
-	for _, node := range creationMaps(doc["nodes"]) {
-		if strings.TrimSpace(stringValue(node["scopeId"])) == scopeID {
-			count++
-		}
-	}
-	x := 80.0 + float64(count%4)*320
-	y := 80.0 + float64(count/4)*240
-	if scopeID != "" {
-		x = 40.0 + float64(count%3)*280
-		y = 40.0 + float64(count/3)*200
-	}
-	return map[string]any{"x": x, "y": y}
-}
-
-func canvasCommandCloneDocument(doc map[string]any) (map[string]any, error) {
-	encoded, err := json.Marshal(doc)
-	if err != nil {
-		return nil, err
-	}
-	var clone map[string]any
-	if err := json.Unmarshal(encoded, &clone); err != nil {
-		return nil, err
-	}
-	return clone, nil
-}
-
-func canvasCommandFieldPaths(fs *canvasCommandFS) []string {
-	paths := make([]string, 0, len(fs.nodes)*4)
-	for _, entry := range fs.nodes {
-		promptAlias := false
-		for _, field := range canvasCommandFields(entry) {
-			paths = append(paths, entry.Path+field.Key+canvasCommandFieldExtension(field))
-			if field.Key == "prompt" {
-				promptAlias = true
-			}
-		}
-		if canvasCommandIsMediaNode(entry) && !promptAlias {
-			paths = append(paths, entry.Path+"prompt.txt")
-		}
-	}
-	sort.Strings(paths)
-	return paths
 }

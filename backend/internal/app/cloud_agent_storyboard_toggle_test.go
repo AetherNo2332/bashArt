@@ -12,7 +12,7 @@ import (
 // 提示缓存键区分、执行前强制拒绝；读取类工具不受影响。
 
 func TestStoryboardDisabledRemovesToolFromCatalog(t *testing.T) {
-	enabled := CloudAgentRequest{PermissionMode: "auto", ContextScope: []string{"canvas"}, SubagentEnabled: true, SubagentWriteEnabled: true}
+	enabled := CloudAgentRequest{PermissionMode: "auto", ContextScope: []string{"canvas"}}
 	if !cloudAgentToolAllowed(enabled, "storyboard") {
 		t.Fatal("storyboard tool missing for enabled run")
 	}
@@ -29,7 +29,7 @@ func TestStoryboardDisabledRemovesToolFromCatalog(t *testing.T) {
 }
 
 func TestStoryboardDisabledHidesScriptNodeType(t *testing.T) {
-	req := CloudAgentRequest{PermissionMode: "auto", ContextScope: []string{"canvas"}, SubagentEnabled: true, SubagentWriteEnabled: true}
+	req := CloudAgentRequest{PermissionMode: "auto", ContextScope: []string{"canvas"}}
 	addNodeType := ""
 	for _, tool := range cloudAgentToolsListOf(req) {
 		nt := canvasApplyOpsNodeTypeEnum(tool)

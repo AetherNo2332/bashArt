@@ -20,7 +20,7 @@ func (r *Repository) HasAgentMessageQueue() bool { return r.agentMessageQueueEna
 
 func (r *Repository) AgentMessageConversationOwned(userID, conversationID string) (bool, error) {
 	var count int64
-	err := r.db.Model(&model.CloudAgentExecution{}).Where("user_id = ? AND "+cloudAgentConversationIdentity+" = ?", userID, conversationID).Where("NOT EXISTS (SELECT 1 FROM agent_subagent_links l WHERE l.user_id = ? AND l.child_run_id = ?)", userID, conversationID).Count(&count).Error
+	err := r.db.Model(&model.CloudAgentExecution{}).Where("user_id = ? AND "+cloudAgentConversationIdentity+" = ?", userID, conversationID).Count(&count).Error
 	return count > 0, err
 }
 
@@ -87,6 +87,12 @@ func (r *Repository) observeAgentMessageQueue(run *model.CloudAgentExecution, pr
 		return err
 	}
 	changed := false
+	if !isTerminalCloudAgentRunStatus(run.Status) {
+		changed, err = r.releaseActivatedAgentMessages(run.UserID, identity, run.ID)
+		if err != nil {
+			return err
+		}
+	}
 	for _, event := range run.Journal {
 		if event.Sequence > previousEvents {
 			before := queue.AwaitingQuestionID
@@ -254,23 +260,8 @@ func (r *Repository) WithAgentConversation(userID, conversationID string, fn fun
 		queue, err := writer.AgentConversationQueue(userID, conversationID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			queue = &model.AgentConversationQueue{UserID: userID, ConversationID: conversationID, CanvasID: latest.CanvasID, Revision: 1}
-			// Old ask_user events may lie outside the hydrated journal window.
-			var records []model.CloudAgentEventRecord
-			if err = tx.Where("user_id = ? AND run_id = ?", userID, latest.ID).Order("sequence").Find(&records).Error; err != nil {
+			if err := writer.restoreAgentQueueQuestions(queue, latest); err != nil {
 				return err
-			}
-			for _, record := range records {
-				writer.observeAgentQueueEvent(queue, latest, record.EventJSON)
-			}
-			if len(records) == 0 {
-				var old struct {
-					Events []json.RawMessage `json:"events"`
-				}
-				if json.Unmarshal([]byte(latest.StateJSON), &old) == nil {
-					for _, body := range old.Events {
-						writer.observeAgentQueueEvent(queue, latest, string(body))
-					}
-				}
 			}
 			if err = tx.Create(queue).Error; err != nil {
 				return err
@@ -297,6 +288,15 @@ func (r *Repository) WithAgentConversation(userID, conversationID string, fn fun
 				if err = writer.SaveAgentConversationQueue(queue); err != nil {
 					return err
 				}
+			}
+		}
+		released, err := writer.releaseActivatedAgentMessages(userID, conversationID, latest.ID)
+		if err != nil {
+			return err
+		}
+		if released {
+			if err := writer.SaveAgentConversationQueue(queue); err != nil {
+				return err
 			}
 		}
 		return fn(writer, queue, latest)
@@ -345,6 +345,7 @@ func (r *Repository) agentMessageDispatchCandidateQuery() *gorm.DB {
 	return r.db.Table("agent_queued_messages AS candidate").Select("candidate.id").
 		Joins("JOIN agent_conversation_queues control ON control.user_id = candidate.user_id AND control.conversation_id = candidate.conversation_id").
 		Where("candidate.status IN ?", []string{"queued", "dispatching"}).
+		Where("candidate.mode <> ?", "deferred").
 		Where("NOT (candidate.kind = 'generation_continuation' AND candidate.last_error <> '' AND candidate.next_attempt_at IS NULL)").
 		Where("(control.paused = false OR candidate.dispatch_requested = true)").
 		Where("(control.awaiting_question_id = '' OR candidate.reply_to_question_id = control.awaiting_question_id)").
@@ -498,7 +499,12 @@ func (r *Repository) PendingAgentMessageConversations(limit int) ([]model.AgentC
 	query := r.db.Model(&model.AgentConversationQueue{}).Where(`EXISTS (
 	 SELECT 1 FROM cloud_agent_executions e WHERE e.user_id = agent_conversation_queues.user_id
 	 AND COALESCE(NULLIF(e.conversation_id, ''),e.id) = agent_conversation_queues.conversation_id
-	 AND e.status IN ('completed','failed','cancelled','rejected') AND e.cleanup_pending = false
+	 AND (e.status IN ('completed','failed','cancelled','rejected') OR EXISTS (
+	 SELECT 1 FROM agent_queued_messages active_message WHERE active_message.user_id = e.user_id
+	 AND active_message.conversation_id = agent_conversation_queues.conversation_id
+	 AND active_message.status = 'queued' AND active_message.mode = 'interject'
+	 AND active_message.dispatch_parent_id <> '' AND active_message.dispatch_parent_id <> e.id))
+	 AND e.cleanup_pending = false
 	 AND NOT EXISTS (SELECT 1 FROM cloud_agent_executions n WHERE n.user_id = e.user_id
 	 AND COALESCE(NULLIF(n.conversation_id, ''),n.id) = COALESCE(NULLIF(e.conversation_id, ''),e.id)
 	 AND (n.created_at > e.created_at OR (n.created_at = e.created_at AND n.id > e.id))))`)
@@ -549,4 +555,27 @@ func (r *Repository) observeAgentQueueEvent(queue *model.AgentConversationQueue,
 		queue.AwaitingQuestionID = fmt.Sprintf("%s:%d", run.ID, event.Seq)
 		queue.QuestionRunID = run.ID
 	}
+}
+
+func (r *Repository) restoreAgentQueueQuestions(queue *model.AgentConversationQueue, latest *model.CloudAgentExecution) error {
+	userID := latest.UserID
+	// Old ask_user events may lie outside the hydrated journal window.
+	var records []model.CloudAgentEventRecord
+	if err := r.db.Where("user_id = ? AND run_id = ?", userID, latest.ID).Order("sequence").Find(&records).Error; err != nil {
+		return err
+	}
+	for _, record := range records {
+		r.observeAgentQueueEvent(queue, latest, record.EventJSON)
+	}
+	if len(records) == 0 {
+		var old struct {
+			Events []json.RawMessage `json:"events"`
+		}
+		if json.Unmarshal([]byte(latest.StateJSON), &old) == nil {
+			for _, body := range old.Events {
+				r.observeAgentQueueEvent(queue, latest, string(body))
+			}
+		}
+	}
+	return nil
 }

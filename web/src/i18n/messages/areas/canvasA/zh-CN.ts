@@ -725,4 +725,9 @@ export const zhCN = {
         warnDuration: "视频时长 {{actual}}，本段原计划 {{planned}}，成片会按实际时长拼接。",
         warnRunning: "本段视频正在生成；采用后，在途的生成结果只进入版本记录，不会覆盖采用的视频。",
     },
+    canvasCli: {
+        launch: "打开 Canvas CLI",
+        title: "Canvas CLI 终端",
+        inputHint: "输入 canvas 命令或工具调用（如 model list），回车执行（↑↓ 翻历史）",
+    },
 };

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { ConfigProvider } from "antd";
 
@@ -9,6 +9,7 @@ import { isSpatialWorkbenchPath } from "@/lib/workspace-routes";
 import { getWorkspaceAntThemeConfig } from "@/lib/app-theme";
 import { preloadWorkspaceNavigationPages } from "@/lib/workspace-route-modules";
 import { useGlobalAgentStore } from "@/stores/use-global-agent-store";
+import { useCliTerminalStore } from "@/stores/use-cli-terminal-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { GlobalAgentPanelBoundary } from "./global-agent-panel-boundary";
 import { AgentPanelHost } from "@/components/agent/agent-panel-host";
@@ -17,6 +18,8 @@ import "@/styles/workspace-product.css";
 import "@/styles/workspace-menus.css";
 
 const workspaceTheme = getWorkspaceAntThemeConfig();
+// 画布调试 CLI 与 Agent 面板平行独立：只在画布 workspace 挂载，状态按画布分区。
+const CanvasCliTerminalPanel = lazy(() => import("@/components/canvas/canvas-cli-terminal-panel").then((module) => ({ default: module.CanvasCliTerminalPanel })));
 export default function UserLayout({ children }: { children: ReactNode }) {
     const { pathname } = useLocation();
     const adminWorkspace = pathname === "/admin" || pathname.startsWith("/admin/");
@@ -24,6 +27,8 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const canvasEditor = /^\/canvas\/[^/]+(?:\/|$)/.test(pathname);
     const productWorkspace = !adminWorkspace && !canvasEditor;
     const userId = useUserStore((state) => (state.hydrated ? state.user?.id : undefined));
+    // CLI 使用 Agent 面板同一份画布上下文：画布加载完成后才挂载，归属与 Agent 会话一致。
+    const agentCanvasId = useGlobalAgentStore((state) => state.canvas?.canvasId);
     useLayoutEffect(() => () => closeAgentPanelSurface(), [userId]);
     // Agent 停靠在画布右侧时，工作区让出同样的宽度，画布、顶栏和角落控件都不被遮挡。
     const agentDock = useAgentPanelDock();
@@ -45,6 +50,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     // 登录后空闲预取侧栏页面代码，首次切换页面不再闪出加载提示。
     useEffect(() => {
         if (userId) preloadWorkspaceNavigationPages();
+        else useCliTerminalStore.getState().reset();
     }, [userId]);
 
     useLayoutEffect(() => {
@@ -90,6 +96,11 @@ export default function UserLayout({ children }: { children: ReactNode }) {
                 <AppWorkspaceShell>{children}</AppWorkspaceShell>
             </div>
             {globalAgent}
+            {userId && agentCanvasId && pathname.replace(/\/$/, "") === `/canvas/${encodeURIComponent(agentCanvasId)}` ? (
+                <Suspense fallback={null}>
+                    <CanvasCliTerminalPanel key={`${userId}:${agentCanvasId}`} canvasId={agentCanvasId} workspaceKey={`${userId}:${agentCanvasId}`} />
+                </Suspense>
+            ) : null}
         </ConfigProvider>
     );
 }

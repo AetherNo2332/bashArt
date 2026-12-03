@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -18,7 +19,7 @@ func (s *Service) DecideCloudAgentApproval(userID, id, approvalID, decision, rea
 	// Checkpoints can advance revision while an approval is pending. Re-read
 	// every permission and decision before retrying a failed CAS transaction.
 	for attempt := 0; attempt < cloudAgentInterjectionAttempts; attempt++ {
-		err := s.decideCloudAgentApproval(userID, id, approvalID, decision, reason, mediaSettings...)
+		err := s.decideCloudAgentApproval(userID, id, approvalID, "", decision, reason, mediaSettings...)
 		if !errors.Is(err, repository.ErrCreationConflict) {
 			return err
 		}
@@ -26,7 +27,23 @@ func (s *Service) DecideCloudAgentApproval(userID, id, approvalID, decision, rea
 	return creationConflict("审批状态正在更新，请重试")
 }
 
-func (s *Service) decideCloudAgentApproval(userID, id, approvalID, decision, reason string, mediaSettings ...*CloudAgentMediaSettings) error {
+// Op decisions carry their parent card identity so a stale browser click cannot
+// approve an op-N belonging to a later tool call.
+func (s *Service) DecideCloudAgentOpApproval(userID, id, parentID, opID, decision, reason string) error {
+	defer s.wakeAgentTools()
+	if parentID == "" || !plan.IsOpApprovalID(opID) {
+		return BadAuthRequest("逐项审批必须绑定当前审批卡")
+	}
+	for attempt := 0; attempt < cloudAgentInterjectionAttempts; attempt++ {
+		err := s.decideCloudAgentApproval(userID, id, opID, parentID, decision, reason)
+		if !errors.Is(err, repository.ErrCreationConflict) {
+			return err
+		}
+	}
+	return creationConflict("审批状态正在更新，请重试")
+}
+
+func (s *Service) decideCloudAgentApproval(userID, id, approvalID, parentID, decision, reason string, mediaSettings ...*CloudAgentMediaSettings) error {
 	// Resource leases are a protection mechanism only. Expiry cleanup is safe to
 	// run on the control-plane path and never changes the approval decision.
 	if err := s.repo.ReleaseExpiredCloudAgentResourceLeases(time.Now().UTC()); err != nil {
@@ -49,6 +66,14 @@ func (s *Service) decideCloudAgentApproval(userID, id, approvalID, decision, rea
 	state, err := cloudAgentDecodeForExecution(run)
 	if err != nil {
 		return err
+	}
+	// A2 逐 op 决策：稳定 op-N 型的 approvalID 只写 CanvasPlanState，不进 4AI 单卡片审批状态机。
+	// 拒绝只标该 op，不置 run 终态、不连坐其它 op；整卡 approve 才是一次放行。
+	if plan.IsOpApprovalID(approvalID) {
+		if state.Approval == nil || parentID == "" || state.Approval.ID != parentID {
+			return creationConflict("逐项审批所属卡片已过期")
+		}
+		return s.decideCanvasOpApproval(userID, id, approvalID, decision, reason, run, &state)
 	}
 	if previous, ok := state.Decisions[approvalID]; ok {
 		if previous == decision && (settings == nil || state.DecisionSettings[approvalID] == creationHash(settings)) {
@@ -80,6 +105,12 @@ func (s *Service) decideCloudAgentApproval(userID, id, approvalID, decision, rea
 				state.DecisionSettings = map[string]string{}
 			}
 			state.DecisionSettings[approvalID] = creationHash(settings)
+		}
+		// V2 整批：整卡放行前必须所有需审批 op 都已逐项决策；否则整批零执行。
+		if decision == "approve" && state.CanvasPlanState != nil {
+			if err := requireCanvasPlanOpsDecided(state.CanvasPlanState); err != nil {
+				return err
+			}
 		}
 		if decision == "approve" && state.Approval.Prepared != nil {
 			if state.DecisionPreparedHashes == nil {
@@ -152,10 +183,8 @@ func (s *Service) CancelCloudAgent(ctx context.Context, userID, id string) error
 	if err != nil {
 		return err
 	}
-	// Persist the run stop first so concurrent tool calls cannot enqueue new work.
-	if err := s.cancelDynamicSubagents(ctx, userID, id); err != nil {
-		return err
-	}
+	// subagent 已退役：不再有动态子代理需要取消；运行停止已由上面的
+	// persistCloudAgentCancellation 落库，并发工具调用由检查点 revision CAS 串行化。
 	if err := s.finishCloudAgentCleanup(ctx, latest); err != nil {
 		// A concurrent cleaner may still be finishing. Confirm durable cancellation
 		// intent and acknowledge it; the watchdog retains any pending cleanup.
@@ -165,6 +194,69 @@ func (s *Service) CancelCloudAgent(ctx context.Context, userID, id string) error
 			}
 		}
 		return err
+	}
+	return nil
+}
+
+// decideCanvasOpApproval 记录一条逐 op 决定。它是模块内稳定 op-N 的身份，
+// 只写 PlanState / StateJSON；拒绝不置 run 终态、不清空 state.Approval，
+// 因此同一批里其它 op 仍可继续逐项决策，最后由整卡 approve 一次放行。
+func (s *Service) decideCanvasOpApproval(userID, id, approvalID, decision, reason string, run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	if decision != "approve" && decision != "reject" {
+		return BadAuthRequest("无效审批决定")
+	}
+	planState := state.CanvasPlanState
+	if planState == nil || run.Status != "waiting_approval" || state.Approval == nil ||
+		state.Approval.Call.Function.Name != "canvas" || planState.PlanID != state.Approval.Call.ID {
+		return creationConflict("该 op 审批不存在或已过期")
+	}
+	if decision == "approve" && !cloudAgentCallPermitted(state, state.Approval.Call) {
+		return creationConflict("当前执行权限不允许这次写入")
+	}
+	if previous := planState.DecisionFor(approvalID); previous != "" {
+		if previous == decision {
+			return nil
+		}
+		return creationConflict("该 op 已有不同决定")
+	}
+	found := false
+	for _, entry := range planState.Ops {
+		if entry.ID == approvalID && entry.Status == plan.StatusPending {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return creationConflict("该 op 审批不存在或已过期")
+	}
+	s.storageMu.Lock()
+	defer s.storageMu.Unlock()
+	return s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+		state.CanvasPlanState.Decide(approvalID, decision)
+		for index := range state.Approval.Preview.Items {
+			if state.Approval.Preview.Items[index].OpID == approvalID {
+				state.Approval.Preview.Items[index].Decision = decision
+			}
+		}
+		state.event(id, "approval_decided", map[string]any{
+			"approvalId":       approvalID,
+			"parentApprovalId": state.Approval.ID,
+			"opId":             approvalID,
+			"decision":         decision,
+			"reason":           reason,
+			"text":             "已逐项记录该 op 的审批决定",
+		})
+		return cloudAgentSave(current, state)
+	})
+}
+
+// requireCanvasPlanOpsDecided 实现 V2 整批口径：批内只要有一个需审批 op 还未逐项决策，
+// 整卡 approve 就不得放行（整批零执行）。
+func requireCanvasPlanOpsDecided(state *plan.PlanState) error {
+	for _, entry := range state.Ops {
+		if entry.Status == plan.StatusPending && entry.Decision == "" {
+			return creationConflict("以下 op 尚未逐项决策：" + entry.ID)
+		}
 	}
 	return nil
 }

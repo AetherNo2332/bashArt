@@ -113,7 +113,7 @@ func (s *Service) UndoCloudAgentRun(userID, runID, reason string) (*CloudAgentUn
 }
 
 // cloudAgentUndoMutationChain 读取本次运行的画布修改链，并拒绝提交过生成任务或
-// 快照不完整的链。
+// 前后恢复快照不完整的链。历史运行无需猜测或补写 revision。
 func cloudAgentUndoMutationChain(repo *repository.Repository, userID, runID, canvasID string) ([]model.CloudAgentCanvasMutation, error) {
 	chain, err := repo.CloudAgentCanvasMutationChain(userID, runID, canvasID)
 	if err != nil {
@@ -127,7 +127,7 @@ func cloudAgentUndoMutationChain(repo *repository.Repository, userID, runID, can
 			return nil, BadAuthRequest("本次运行已提交生成任务，不能撤销；任务不会取消或退款")
 		}
 		if mutation.Status != "applied" || mutation.BeforeJSON == "" || mutation.AfterJSON == "" {
-			return nil, BadAuthRequest("本次运行有画布修改未保留完整快照，无法撤销")
+			return nil, BadAuthRequest("本次运行有画布修改未保留完整撤销锚点，无法撤销")
 		}
 	}
 	return chain, nil
@@ -190,10 +190,8 @@ func cloudAgentRunFinished(status string) bool {
 // cloudAgentUndoDocument folds the run's mutations into, per entity, the value
 // before the run first touched it and the value it last left behind, then
 // restores the former wherever the live canvas still holds the latter.
-// Comparison uses the Agent-visible content (the snapshotHash projection), so
-// browser bookkeeping such as node timestamps or measured heights is not a
-// conflict. Mutation rows do not record a revision, and those bookkeeping
-// saves also bump entity versions, so versions alone cannot decide authorship.
+// Persisted before/after documents identify the run's actual write set; live
+// content is compared per entity so unrelated later user edits survive.
 func cloudAgentUndoDocument(chain []model.CloudAgentCanvasMutation, live map[string]any) (map[string]any, []string, error) {
 	entries, order, baseOrder, finalOrder, err := cloudAgentUndoEntriesFromChain(chain)
 	if err != nil {

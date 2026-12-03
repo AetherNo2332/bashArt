@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { Button, Dropdown, Input, Popover } from "antd";
-import { Check, ChevronDown, LoaderCircle, LockKeyhole, ShieldCheck, Sparkles } from "lucide-react";
+import { Check, ChevronDown, LoaderCircle, ShieldCheck, Sparkles } from "lucide-react";
 import { ModelPicker } from "@/components/model-picker";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
@@ -13,7 +13,6 @@ import type { AgentApprovalSnapshot, AgentPermissionMode, AgentRunRequest } from
 import type { useEffectiveConfig } from "@/stores/use-config-store";
 
 const permissionOptions: Array<{ value: AgentPermissionMode; label: string; description: string; icon: typeof ShieldCheck; color: string }> = [
-    { value: "read_only", label: "只读", description: "只分析和建议", icon: LockKeyhole, color: "var(--primary)" },
     { value: "request_approval", label: "请求审批", description: "写入和生成前确认", icon: ShieldCheck, color: "var(--palette-status-warning)" },
     { value: "auto", label: "自动执行", description: "预算内执行已授权工具", icon: Sparkles, color: "var(--palette-status-success)" },
 ];
@@ -251,6 +250,7 @@ export function AgentApprovalCard({
     onReasonChange,
     onApprove,
     onReject,
+    onDecideOp,
     accessory,
     onFocusNode,
 }: {
@@ -261,6 +261,7 @@ export function AgentApprovalCard({
     onReasonChange: (value: string) => void;
     onApprove: () => void;
     onReject: () => void;
+    onDecideOp?: (opId: string, decision: "approve" | "reject") => void;
     accessory?: ReactNode;
     onFocusNode?: (nodeId: string) => void;
 }) {
@@ -270,6 +271,8 @@ export function AgentApprovalCard({
               title?: string;
               description?: string;
               items?: Array<{
+                  opId?: string;
+                  decision?: "approve" | "reject";
                   operation?: string;
                   nodeId?: string;
                   nodeTitle?: string;
@@ -339,6 +342,22 @@ export function AgentApprovalCard({
                                     </div>
                                 ) : null}
                                 {item.summary ? <div className="canvas-agent-approval-summary">{item.summary}</div> : null}
+                                {item.opId ? (
+                                    <div className="flex items-center gap-2" aria-label={`${item.summary || operationLabel}的决定`}>
+                                        {item.decision ? (
+                                            <span>{item.decision === "approve" ? "已允许" : "已跳过"}</span>
+                                        ) : (
+                                            <>
+                                                <Button size="small" disabled={submitting} onClick={() => onDecideOp?.(item.opId!, "approve")}>
+                                                    允许此项
+                                                </Button>
+                                                <Button size="small" disabled={submitting} onClick={() => onDecideOp?.(item.opId!, "reject")}>
+                                                    跳过此项
+                                                </Button>
+                                            </>
+                                        )}
+                                    </div>
+                                ) : null}
                             </article>
                         );
                     })}
@@ -369,9 +388,9 @@ export function AgentApprovalCard({
                 <button type="button" className="canvas-agent-approval-reject" disabled={submitting} onClick={onReject}>
                     暂不执行
                 </button>
-                <button type="button" className="canvas-agent-approval-approve" disabled={submitting} onClick={onApprove}>
+                <button type="button" className="canvas-agent-approval-approve" disabled={submitting || items.some((item) => item.opId && !item.decision)} onClick={onApprove}>
                     {submitting ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
-                    {submitting ? "正在提交" : "同意执行"}
+                    {submitting ? "正在提交" : items.some((item) => item.opId) ? "执行已允许项" : "同意执行"}
                 </button>
             </div>
         </section>

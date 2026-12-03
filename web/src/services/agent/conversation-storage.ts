@@ -265,7 +265,7 @@ function legacyConversation(value: LegacyConversation): AgentConversationRecord 
         title: value.title,
         messages: value.messages,
         run,
-        permissionMode: value.permissionMode,
+        permissionMode: value.permissionMode === "read_only" ? "request_approval" : value.permissionMode,
         model: value.model,
         skillIds: value.skillIds,
         adapterData: value.storyboardDisabled === true ? { storyboardDisabled: true } : undefined,

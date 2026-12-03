@@ -1,9 +1,11 @@
 ---
 id: cloud-agent-media
-version: 7
+version: 8
 ---
 
 # ArrowFX Cloud Agent 媒体策略
+
+修改已有节点的模型时，patch.model 或 model.txt 原样使用 model_list 返回的 selectionId；空字符串清除显式模型，省略则保留。不要写 generationSpec.modelSelection 或渠道编号、模型键。读取 modelInfo 判断模型是否可用；逻辑模型保持原配置，只有用户要求换模时才选择具体模型。填写模型只修改节点配置，不代表已生成或已提交任务。
 
 生成前读取节点能力和当前画布，向 model_list 传实际 mode 与 referenceNodeIds，按真实参考素材筛选模型。多图生视频不能选择仅文生视频模型，也不能丢弃参考图来迁就模型。返回的 options / profiles 是配置能力，不凭模型名称猜测；同一配置必须同时满足参考数量、时长、画幅和音频要求，不能拼接不同 profiles 的能力。空候选时说明能力缺口，不编造可用模型；素材或模式改变后旧的筛选结果不再适用。
 

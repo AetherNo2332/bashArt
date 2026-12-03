@@ -2,6 +2,7 @@ import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData } from "@/types/canvas";
 import { normalizeAssetCategory } from "@/lib/asset-category";
 import { sameCanvasContent } from "@/lib/canvas/canvas-content";
+import { normalizeCanvasProject } from "@/lib/canvas/canvas-document-normalization";
 
 export type CanvasStorageTombstones = {
     projects: Record<string, number>;
@@ -91,7 +92,8 @@ export function parseCanvasStorageDocument(value: string | null, fallback: Canva
 }
 
 function normalizeProjectAssetCategories(projects: CanvasProject[]) {
-    return projects.map((project) => {
+    return projects.map((source) => {
+        const project = normalizeCanvasProject(source);
         let changed = false;
         const nodes = project.nodes.map((node) => {
             const category = node.metadata?.assetCategory;

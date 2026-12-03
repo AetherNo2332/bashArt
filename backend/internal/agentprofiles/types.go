@@ -44,7 +44,6 @@ type FeaturesSpec struct {
 	WebSearch           bool                  `yaml:"webSearch" json:"webSearch"`
 	ShortplayFromCanvas bool                  `yaml:"shortplayFromCanvas" json:"shortplayFromCanvas"`
 	Storyboard          StoryboardFeatureSpec `yaml:"storyboard" json:"storyboard"`
-	Subagents           SubagentsFeatureSpec  `yaml:"subagents" json:"subagents"`
 }
 
 // StoryboardFeatureSpec declares per-conversation storyboard toggle support.
@@ -52,12 +51,6 @@ type StoryboardFeatureSpec struct {
 	Supported      bool   `yaml:"supported" json:"supported"`
 	DefaultEnabled bool   `yaml:"defaultEnabled" json:"defaultEnabled"`
 	ToggleScope    string `yaml:"toggleScope" json:"toggleScope"`
-}
-
-// SubagentsFeatureSpec declares whether a business supports dynamic subagents.
-type SubagentsFeatureSpec struct {
-	Supported  bool `yaml:"supported" json:"supported"`
-	AllowWrite bool `yaml:"allowWrite" json:"allowWrite"`
 }
 
 // PromptsSpec declares ordered cacheable system fragments and dynamic context builders.

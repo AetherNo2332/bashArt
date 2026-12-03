@@ -23,10 +23,11 @@ import (
 func TestCloudAgentToolTableMatchesRuntimeDispatch(t *testing.T) {
 	registered := append(cloudAgentRegisteredToolNames(t), stringField(nativeSkillReadToolSchema()["function"].(map[string]any), "name"))
 	supported := CloudAgentSupportedToolNames()
-	// Include both dynamic parent and child catalogs in the dispatch contract.
+	// 两种公开权限及内部只读 profile 都必须与分派合同一致。
 	for _, req := range []CloudAgentRequest{
-		{SubagentEnabled: true, PermissionMode: "auto", ContextScope: []string{"canvas"}},
-		{PermissionMode: "read_only", ContextScope: []string{"canvas"}, subagent: &SubagentRuntime{Depth: 1}},
+		{PermissionMode: "auto", ContextScope: []string{"canvas"}},
+		{PermissionMode: "request_approval", ContextScope: []string{"canvas"}},
+		{PermissionMode: "request_approval", ContextScope: []string{"canvas"}, readOnlyProfile: true},
 	} {
 		for _, tool := range cloudAgentTools(req) {
 			supported = append(supported, stringField(tool["function"].(map[string]any), "name"))
@@ -179,6 +180,7 @@ func cloudAgentDispatchedToolNames(t *testing.T) []string {
 		fn   string
 	}{
 		{"cloud_agent_read_tool.go", "cloudAgentReadTool"},
+		{"cloud_agent_conversation.go", "dispatchCloudAgentConversationTool"},
 	} {
 		file := parseCloudAgentFile(t, target.file)
 		found := false

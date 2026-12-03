@@ -25,7 +25,7 @@ import { createCanvasStreamFn } from "./pi-stream.js";
 import { CanvasToolArgumentsRejected, canvasToolCallToRaw, createCanvasToolCall, decodeCanvasToolArguments, prepareCanvasToolArguments } from "./raw-tool-calls.js";
 import { compactionSettings, serializePreparation, runNativeCompaction, prepareNativeCompaction } from "./native-compaction.js";
 import { FatalWorkerError } from "./tool-disclosure.js";
-import { formatAgentInterjection, validateSubagentRuntime } from "./subagent-wire.js";
+import { formatAgentInterjection } from "./interjection.js";
 import { createCanvasToolsExtension, SessionToolDisclosure, sessionEntriesFromMessages } from "./session-tools.js";
 import { createStableSkillPromptExtension, materializeNativeSkills, readNativeSkill, rebaseNativeSkillPath, verifyNativeSkillDiscovery, NativeSkillReadRejected } from "./native-skills.js";
 import { Unsafe, type TSchema } from "typebox";
@@ -736,8 +736,6 @@ export async function runCanvasAgent(
   shutdown?.throwIfAborted();
   let snapshot = initial;
   let runSuspended = false;
-  try { validateSubagentRuntime(snapshot.subagent, snapshot.runId, snapshot.request.subagentEnabled, snapshot.tools); }
-  catch (error) { throw new FatalWorkerError(error instanceof Error ? error.message : "Invalid subagent runtime"); }
   const model = canvasModel(snapshot);
   const initialVisualMessages = fromCanonical(snapshot, model);
   // 冻结的 Harness 正文优先：恢复时用原快照，重读磁盘会静默换掉在途运行的系统提示。

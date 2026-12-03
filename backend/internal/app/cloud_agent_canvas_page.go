@@ -37,6 +37,8 @@ type cloudAgentCanvasPage struct {
 	pageBytes               int
 	readAt                  time.Time
 	selectedMode            bool
+	deliveredFields         map[string][]string
+	deliveredWhole          map[string]bool
 }
 
 func cloudAgentCanvasStatePageSelected(repo *repository.Repository, userID, canvasID string, doc map[string]any, offset int, ids, focusNodeIDs []string, depth int, includeRelated bool, storyboardOffset, connectionOffset, readRows int, options ...cloudAgentCanvasReadOptions) (any, error) {
@@ -49,6 +51,8 @@ func cloudAgentCanvasStatePageSelected(repo *repository.Repository, userID, canv
 		return nil, err
 	}
 	page.readAt = time.Now()
+	page.deliveredFields = map[string][]string{}
+	page.deliveredWhole = map[string]bool{}
 	page.all = creationMaps(doc["nodes"])
 	if connectionOffset < 0 {
 		return nil, BadAuthRequest("连线分页参数无效")
@@ -130,7 +134,7 @@ func (page *cloudAgentCanvasPage) selectRelated() {
 		return
 	}
 	adjacency := make(map[string][]string, len(page.all))
-	for _, edge := range creationMaps(page.doc["connections"]) {
+	for _, edge := range cloudAgentReadSetEdgeRows(page.doc) {
 		from, to := stringValue(edge["fromNodeId"]), stringValue(edge["toNodeId"])
 		if page.nodeByID[from] == nil || page.nodeByID[to] == nil {
 			continue
@@ -228,6 +232,9 @@ func (page *cloudAgentCanvasPage) appendNodes() error {
 		page.pageBytes += len(body)
 		page.nodes = append(page.nodes, item)
 		page.included[id] = true
+		if page.read.delivered != nil {
+			page.read.delivered(node, page.deliveredFields[id], page.deliveredWhole[id])
+		}
 	}
 	return nil
 }
@@ -314,6 +321,16 @@ func cloudAgentCanvasPageNodeBase(node, meta map[string]any, id string) map[stri
 }
 
 func (page *cloudAgentCanvasPage) projectFields(item, node, meta map[string]any, capability cloudAgentNodeCapability, precise bool) error {
+	storedNode := node
+	if page.read.models != nil && cloudAgentNodeModelMode(node, capability, nil) != "" {
+		projected, err := page.read.models.project(node)
+		if err != nil {
+			return err
+		}
+		node = projected
+		meta, _ = node["metadata"].(map[string]any)
+		item["modelInfo"] = meta["modelInfo"]
+	}
 	fields := capability.SummaryFields
 	projectMode := page.mode
 	textLimit := cloudAgentPageTextLimit
@@ -323,6 +340,9 @@ func (page *cloudAgentCanvasPage) projectFields(item, node, meta map[string]any,
 		textLimit = cloudAgentDetailTextLimit
 		if page.read.View == "edit" {
 			item["editable"] = cloudAgentEditableNodeProjection(node, capability, textLimit)
+			editable := item["editable"].(map[string]any)
+			page.projectSemanticFields(editable, storedNode, node, capability)
+			page.recordEditableDelivery(item, editable, storedNode, capability, stringValue(node["id"]))
 		}
 	}
 	if page.read.View == "catalog" {
@@ -340,8 +360,21 @@ func (page *cloudAgentCanvasPage) projectFields(item, node, meta map[string]any,
 	for key, value := range projected {
 		item[key] = value
 	}
+	if page.read.models != nil {
+		if _, exists := projected["model"]; exists {
+			item["model"] = meta["model"]
+			delete(item, "modelTruncated")
+		}
+	}
 	cloudAgentContentContinuation(node, item)
 	return nil
+}
+
+// A signed model handle represents the complete stored selection. It is a
+// deliberate semantic projection; unavailable selections do not grant a read.
+func cloudAgentDeliveredModelSelection(item map[string]any) bool {
+	info, _ := item["modelInfo"].(map[string]any)
+	return info["status"] == "available" || info["status"] == "unset"
 }
 
 func (page *cloudAgentCanvasPage) characterView(item, node map[string]any, id string, precise bool) error {
@@ -446,7 +479,9 @@ func (page *cloudAgentCanvasPage) outputReference(item, node map[string]any) {
 // sharing the same byte budget; nextConnection marks the following page.
 func (page *cloudAgentCanvasPage) appendConnections() {
 	page.edges = []any{}
-	for index, edge := range creationMaps(page.doc["connections"]) {
+	// Relations are derived from declared reference fields. Persisted edge
+	// rows may be empty after migration and cannot be the read authority.
+	for index, edge := range cloudAgentReadSetEdgeRows(page.doc) {
 		if page.read.Connections == "none" {
 			break
 		}
@@ -467,7 +502,7 @@ func (page *cloudAgentCanvasPage) appendConnections() {
 		}
 		// 连线只读：没有工具接收连线 ID，模型只需要两端与关系。
 		item := map[string]any{"fromNodeId": edge["fromNodeId"], "toNodeId": edge["toNodeId"]}
-		for _, key := range []string{"fromHandleId", "toHandleId", "relation", "storyboardRowId"} {
+		for _, key := range []string{"field", "source"} {
 			if value := stringValue(edge[key]); value != "" {
 				item[key] = value
 			}
@@ -501,10 +536,8 @@ func (page *cloudAgentCanvasPage) result() map[string]any {
 	result["referenceMigration"] = migration
 	// 读取来源与时间：画布内容是最近一次保存的快照，canvasRevision 用来判断是否已有更新的写入。
 	result["source"], result["readAt"] = "canvas_snapshot", page.readAt.Format(time.RFC3339)
-	if page.repo != nil {
-		if canvas, err := page.repo.CanvasProjectMetadataForUser(page.userID, page.canvasID); err == nil && canvas != nil {
-			result["canvasRevision"] = canvas.Revision
-		}
+	if page.read.revision != nil {
+		result["canvasRevision"] = *page.read.revision
 	}
 	if page.selectedMode {
 		result["totalSelectedNodes"] = len(page.candidates)

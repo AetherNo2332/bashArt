@@ -39,7 +39,7 @@ func (s *Service) requestCloudAgentWriteApproval(run *model.CloudAgentExecution,
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-		return checkpointCloudAgentWriteApproval(current, repo, run, state, call, policy, media)
+		return checkpointCloudAgentWriteApproval(current, repo, run, state, call, policy, media, &cloudAgentNodeModels{service: s, repo: repo, userID: run.UserID})
 	})
 }
 
@@ -145,6 +145,10 @@ func writeCloudAgentMediaDraft(repo *repository.Repository, run *model.CloudAgen
 		return nil, err
 	}
 	plan.Args.SnapshotHash = cloudAgentMediaContentHash(doc)
+	if state.ServerSnapshotHashes == nil {
+		state.ServerSnapshotHashes = map[string]string{}
+	}
+	state.ServerSnapshotHashes["mediasnapshothash"] = plan.Args.SnapshotHash
 	raw, err := cloudAgentMediaCallArguments(plan.Args)
 	if err != nil {
 		return nil, err
@@ -155,7 +159,7 @@ func writeCloudAgentMediaDraft(repo *repository.Repository, run *model.CloudAgen
 }
 
 // checkpointCloudAgentWriteApproval 在检查点事务里准备审批预览（媒体先写草稿和报价），记录审批并挂起运行。
-func checkpointCloudAgentWriteApproval(current *model.CloudAgentExecution, repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, policy RuntimePolicySetting, media *cloudAgentMediaAdmission) error {
+func checkpointCloudAgentWriteApproval(current *model.CloudAgentExecution, repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, policy RuntimePolicySetting, media *cloudAgentMediaAdmission, models ...*cloudAgentNodeModels) error {
 	var preview cloudAgentApprovalPreview
 	var preparedMedia *cloudAgentPreparedMedia
 	modelName := ""
@@ -171,7 +175,7 @@ func checkpointCloudAgentWriteApproval(current *model.CloudAgentExecution, repo 
 			return err
 		}
 	} else if call.Function.Name == "canvas" {
-		resolved, canvasPreview, canvasErr := resolveCloudAgentCanvasCommandApproval(repo, run.UserID, state.Request.CanvasID, call)
+		resolved, canvasPreview, canvasErr := resolveCloudAgentCanvasCommandApproval(repo, run.UserID, state.Request.CanvasID, call, &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: firstCloudAgentNodeModels(models)})
 		if canvasErr != nil {
 			return failCloudAgentApprovalPreview(current, run, state, call, canvasErr)
 		}
@@ -179,14 +183,30 @@ func checkpointCloudAgentWriteApproval(current *model.CloudAgentExecution, repo 
 		preview = canvasPreview
 	} else {
 		var mutationErr error
-		preview, mutationErr = cloudAgentWriteApprovalPreview(repo, run, state, call)
+		preview, mutationErr = cloudAgentWriteApprovalPreview(repo, run, state, call, models...)
 		if mutationErr != nil {
 			return failCloudAgentApprovalPreview(current, run, state, call, mutationErr)
 		}
 	}
-	// 审批与校验使用同一份已解析参考素材、默认规格和读取哈希的最终调用。
-	state.Calls[state.CallIndex] = call
+	// Execution-only tokens must never rewrite the canonical model call or
+	// its approval identity. Media retains its existing resolved draft call.
+	if media == nil && state.CallIndex >= 0 && state.CallIndex < len(state.Calls) &&
+		state.Calls[state.CallIndex].ID == call.ID {
+		call = state.Calls[state.CallIndex]
+	} else if media != nil {
+		state.Calls[state.CallIndex] = call
+	}
 	state.Approval = &cloudAgentApproval{ID: fmt.Sprintf("%s-%d-%d", run.ID, state.Step, state.CallIndex), Call: call, CallHash: cloudAgentApprovalCallHash(call), Preview: preview, ModelName: modelName, Prepared: preparedMedia}
+	if call.Function.Name == "canvas" {
+		modelContext := firstCloudAgentNodeModels(models)
+		if modelContext == nil || modelContext.service == nil {
+			return errors.New("canvas 审批缺少当前服务上下文")
+		}
+		if err := modelContext.service.prepareCanvasOpApproval(run, current, state, call, policy, repo); err != nil {
+			return err
+		}
+		preview = state.Approval.Preview
+	}
 	if preparedMedia != nil {
 		if err := pinCloudAgentPreparedMedia(repo, run.UserID, run.ID, state.Approval.ID, preparedMedia); err != nil {
 			return err
@@ -198,7 +218,7 @@ func checkpointCloudAgentWriteApproval(current *model.CloudAgentExecution, repo 
 }
 
 // cloudAgentWriteApprovalPreview 按工具准备写入审批的预览，只读取画布、不写入。
-func cloudAgentWriteApprovalPreview(repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentApprovalPreview, error) {
+func cloudAgentWriteApprovalPreview(repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, models ...*cloudAgentNodeModels) (cloudAgentApprovalPreview, error) {
 	canvasID := state.Request.CanvasID
 	switch call.Function.Name {
 	case "canvas_build_board":
@@ -242,13 +262,13 @@ func cloudAgentWriteApprovalPreview(repo *repository.Repository, run *model.Clou
 		}
 		return assetPlan.Preview, nil
 	case "canvas":
-		plan, err := prepareCloudAgentCanvasCommandPlan(repo, run.UserID, canvasID, call)
+		plan, err := prepareCloudAgentCanvasCommandPlan(repo, run.UserID, canvasID, call, &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: firstCloudAgentNodeModels(models)})
 		if err != nil {
 			return cloudAgentApprovalPreview{}, err
 		}
 		return plan.Preview, nil
 	}
-	canvasPlan, err := prepareCloudAgentCanvasMutation(repo, run.UserID, canvasID, call, state.Request.StoryboardDisabled)
+	canvasPlan, err := prepareCloudAgentCanvasMutation(repo, run.UserID, canvasID, call, state.Request.StoryboardDisabled, &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: firstCloudAgentNodeModels(models)})
 	if err != nil {
 		return cloudAgentApprovalPreview{}, err
 	}

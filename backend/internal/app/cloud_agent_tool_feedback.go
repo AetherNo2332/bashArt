@@ -151,7 +151,7 @@ func cloudAgentInspectImageExample(args map[string]any, field string) map[string
 }
 
 func cloudAgentStoryboardArgumentExample(args map[string]any) map[string]any {
-	example := map[string]any{"snapshotHash": "<canvas_get_state.snapshotHash>", "nodeId": "<nodeId>", "action": args["action"]}
+	example := map[string]any{"nodeId": "<nodeId>", "action": args["action"]}
 	switch args["action"] {
 	case "read":
 		return map[string]any{"action": "read", "nodeId": "<nodeId>"}
@@ -254,7 +254,7 @@ func cloudAgentApplyOpsArgumentExample(args map[string]any, field string) map[st
 	if op == nil {
 		return nil
 	}
-	return map[string]any{"snapshotHash": "<canvas_get_state.snapshotHash>", "ops": []any{op}}
+	return map[string]any{"ops": []any{op}}
 }
 
 // cloudAgentCanvasOpExample builds one placeholder op of the failing op's type;

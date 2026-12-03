@@ -113,16 +113,16 @@ func TestCloudAgentCompletionPublishesOneFinalReply(t *testing.T) {
 	}
 }
 
-// 子代理结果尚未收集时仍需报告真实阻塞。
+// 图片交付结果尚未收集时仍需报告真实阻塞。
 func TestCloudAgentCompletionReportsProtocolBlockerWithoutPlanNudge(t *testing.T) {
 	state := &cloudAgentRuntime{
-		ActiveSubagents: 1,
-		Plan:            []cloudAgentPlanItem{{ID: "1", Title: "后续工作", Status: "doing"}},
-		Canonical:       canonicalAgentRequest{Messages: []map[string]any{{"role": "user", "content": "先汇总子代理结果"}}},
+		VisionRequestTail: true, VisionQueue: []cloudAgentVisionGroup{{}},
+		Plan:      []cloudAgentPlanItem{{ID: "1", Title: "后续工作", Status: "doing"}},
+		Canonical: canonicalAgentRequest{Messages: []map[string]any{{"role": "user", "content": "先汇总图片交付结果"}}},
 	}
 	block := cloudAgentEvaluateCompletion(state)
-	if block.Final || !cloudAgentCompletionHasBlocker(block, "pending_subagents") {
-		t.Fatalf("应保留子代理结果保护：%+v", block)
+	if block.Final || !cloudAgentCompletionHasBlocker(block, "pending_images") {
+		t.Fatalf("应保留图片交付结果保护：%+v", block)
 	}
 	cloudAgentCompletionBlockedNudge("run", state, block)
 	last := state.Canonical.Messages[len(state.Canonical.Messages)-1]
@@ -130,10 +130,10 @@ func TestCloudAgentCompletionReportsProtocolBlockerWithoutPlanNudge(t *testing.T
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(stringField(last, "content"), cloudAgentRuntimeContextMarker)), &context); err != nil {
 		t.Fatal(err)
 	}
-	if context.Kind != cloudAgentContextCompletionBlocked || !strings.Contains(context.Detail, "wait_subagents") || strings.Contains(context.Detail, "后续工作") {
+	if context.Kind != cloudAgentContextCompletionBlocked || !strings.Contains(context.Detail, "图片批次") || strings.Contains(context.Detail, "后续工作") {
 		t.Fatalf("只应报告实际协议阻塞：%+v", context)
 	}
-	if !isCloudAgentRuntimeContextMessage(last) || cloudAgentLatestUserInstruction(state.Canonical.Messages) != "先汇总子代理结果" {
+	if !isCloudAgentRuntimeContextMessage(last) || cloudAgentLatestUserInstruction(state.Canonical.Messages) != "先汇总图片交付结果" {
 		t.Fatalf("协议状态不得冒充用户要求：%+v", last)
 	}
 	if len(agentEventPayloads(*state, "completion_blocked")) != 1 {
@@ -142,7 +142,7 @@ func TestCloudAgentCompletionReportsProtocolBlockerWithoutPlanNudge(t *testing.T
 }
 
 func TestCloudAgentPlanUpdateDoesNotResetProtocolRetries(t *testing.T) {
-	state := &cloudAgentRuntime{ActiveSubagents: 1}
+	state := &cloudAgentRuntime{VisionRequestTail: true, VisionQueue: []cloudAgentVisionGroup{{}}}
 	block := cloudAgentEvaluateCompletion(state)
 	for i := 0; i < cloudAgentCompletionNudgeLimit; i++ {
 		cloudAgentNoteCompletionBlocked(state, block.Fingerprint)
@@ -225,9 +225,9 @@ func TestCloudAgentFinishRunRequiresSummary(t *testing.T) {
 	}
 }
 
-// 子代理协议阻塞仍保留有限恢复。
+// 图片交付协议阻塞仍保留有限恢复。
 func TestCloudAgentFinishRunProtocolRetriesAreBounded(t *testing.T) {
-	state := &cloudAgentRuntime{ActiveSubagents: 1}
+	state := &cloudAgentRuntime{VisionRequestTail: true, VisionQueue: []cloudAgentVisionGroup{{}}}
 	call := cloudAgentCall{ID: "finish"}
 	call.Function.Arguments = `{"summary":"汇总完成。"}`
 	current := &model.CloudAgentExecution{ID: "run", UserID: "user"}
@@ -238,7 +238,7 @@ func TestCloudAgentFinishRunProtocolRetriesAreBounded(t *testing.T) {
 			t.Fatal(err)
 		}
 		detail := result.(map[string]any)
-		if detail["completionBlocked"] != true || detail["requiredAction"] != "resolve_blockers" || !strings.Contains(fmt.Sprint(detail["blockers"]), "pending_subagents") {
+		if detail["completionBlocked"] != true || detail["requiredAction"] != "resolve_blockers" || !strings.Contains(fmt.Sprint(detail["blockers"]), "pending_images") {
 			t.Fatalf("未返回实际协议阻塞：%+v", detail)
 		}
 		if cloudAgentFinishRunExhausted(result) != (attempt > cloudAgentCompletionNudgeLimit) {
@@ -271,7 +271,7 @@ func TestCloudAgentFinishRunCountsOncePerBatch(t *testing.T) {
 	first, second := cloudAgentCall{ID: "finish-1"}, cloudAgentCall{ID: "finish-2"}
 	first.Function.Name, first.Function.Arguments = "finish_run", `{"summary":"汇总完成。"}`
 	second.Function = first.Function
-	state := &cloudAgentRuntime{ActiveSubagents: 1, Calls: []cloudAgentCall{first, second}}
+	state := &cloudAgentRuntime{VisionRequestTail: true, VisionQueue: []cloudAgentVisionGroup{{}}, Calls: []cloudAgentCall{first, second}}
 	current := &model.CloudAgentExecution{ID: "run", UserID: "user"}
 	tc := &cloudAgentToolCheckpoint{run: current, state: state, call: first}
 	if _, err := cloudAgentFinishRun(tc, current, first); err != nil {
@@ -292,14 +292,14 @@ func TestCloudAgentFinishRunCountsOncePerBatch(t *testing.T) {
 }
 
 func TestCloudAgentCompletionStopMessagesDiffer(t *testing.T) {
-	block := cloudAgentCompletionBlock{Blockers: []cloudAgentCompletionBlocker{{Kind: "pending_subagents", Detail: "使用 wait_subagents 收集结果"}}}
+	block := cloudAgentCompletionBlock{Blockers: []cloudAgentCompletionBlocker{{Kind: "pending_images", Detail: "使用 图片批次 收集结果"}}}
 	budget := cloudAgentCompletionExhaustedMessage(block)
 	if !strings.Contains(budget, "预算") || strings.Contains(budget, "连续") {
 		t.Fatalf("没有步数预算时要说明预算而不是催办次数：%q", budget)
 	}
 	block.Attempt = cloudAgentCompletionNudgeLimit
 	nudged := cloudAgentCompletionExhaustedMessage(block)
-	if !strings.Contains(nudged, fmt.Sprintf("连续 %d 次", cloudAgentCompletionNudgeLimit)) || !strings.Contains(nudged, "wait_subagents") {
+	if !strings.Contains(nudged, fmt.Sprintf("连续 %d 次", cloudAgentCompletionNudgeLimit)) || !strings.Contains(nudged, "图片批次") {
 		t.Fatalf("催办用尽时要说明次数与未完成项：%q", nudged)
 	}
 }

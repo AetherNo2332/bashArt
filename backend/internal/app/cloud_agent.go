@@ -3,15 +3,13 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"gorm.io/gorm"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"gorm.io/gorm"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 )
 
 const cloudAgentOperation = "cloud_agent"
@@ -23,15 +21,12 @@ type CloudAgentRequest struct {
 	AgentDefinitionID string              `json:"agentDefinitionId,omitempty"`
 	DramaEpisodeID    string              `json:"dramaEpisodeId,omitempty"`
 	Scope             *AgentBusinessScope `json:"scope,omitempty"`
-	subagent          *SubagentRuntime
-	ReasoningMode     string `json:"reasoningMode,omitempty"`
-	CanvasID          string `json:"canvasId"`
-	Prompt            string `json:"prompt"`
-	Workflow          string `json:"workflow,omitempty"`
-	// SubagentEnabled is the frozen per-canvas consent for this turn.
-	SubagentEnabled bool `json:"subagentEnabled,omitempty"`
-	// SubagentWriteEnabled 冻结本画布"写型子代理"授权；仍需 spawn 显式申请。
-	SubagentWriteEnabled bool `json:"subagentWriteEnabled,omitempty"`
+
+	ReasoningMode string `json:"reasoningMode,omitempty"`
+	CanvasID      string `json:"canvasId"`
+	Prompt        string `json:"prompt"`
+	Workflow      string `json:"workflow,omitempty"`
+
 	// StoryboardDisabled 冻结 Agent 设置里的分镜表工具开关：关闭时 storyboard
 	// 工具不披露、调用被拒；分镜行仍可经 canvas_get_state / canvas_read_content 读取。
 	StoryboardDisabled bool `json:"storyboardDisabled,omitempty"`
@@ -48,12 +43,32 @@ type CloudAgentRequest struct {
 	// 客户端传入值一律被覆盖；为空或 off 时不暴露 memory_update，也不注入记忆快照。
 	MemoryMode string `json:"memoryMode,omitempty"`
 	// WebSearchEnabled is server-derived; no provider credentials enter the run.
-	WebSearchEnabled bool     `json:"webSearchEnabled,omitempty"`
-	PermissionMode   string   `json:"permissionMode"`
-	SkillIDs         []string `json:"skillIds,omitempty"`
-	ContextScope     []string `json:"contextScope"`
-	FocusNodeIDs     []string `json:"focusNodeIds,omitempty"`
-	Budget           struct {
+	WebSearchEnabled bool   `json:"webSearchEnabled,omitempty"`
+	PermissionMode   string `json:"permissionMode"`
+	// readOnlyProfile 是服务端从 Agent 配置冻结的内部只读态：它不是权限模式枚举值，
+	// 不进 wire / 指纹 / 缓存键；建 run 时由 definition.ReadOnly 写入，
+	// cloudAgentDecode 时从冻结目录重建。只读行为的所有判据都取这一态。
+	readOnlyProfile bool     `json:"-"`
+	SkillIDs        []string `json:"skillIds,omitempty"`
+	ContextScope    []string `json:"contextScope"`
+	FocusNodeIDs    []string `json:"focusNodeIds,omitempty"`
+	// SkillMountChange 显式声明续轮技能挂载变更；正文仍由 Worker 原生 read 按冻结授权读取。
+	// 首轮不承认（建 run 入口会拒绝）。见 cloud_agent_prewarm.go。
+	SkillMountChange *CloudAgentSkillMountChange `json:"skillMountChange,omitempty"`
+	// Prewarm 是创建方指定的首轮预执行程序（一段 canvas 只读命令），结果在首条模型
+	// 请求前由服务端执行并注入首轮上下文；续轮在 CreateCloudAgentRun 入口清空。
+	Prewarm CloudAgentPrewarmProgram `json:"prewarm,omitempty"`
+	// PrewarmItems 是服务端派生的内部只读预执行项（聚焦节点正文、nodeTypes 能力卡），
+	// 不进 wire、不进指纹，由建 run 路径派生。
+	PrewarmItems []CloudAgentPrewarmTool `json:"-"`
+	// TaskProfile / PresetTools / PresetSkills / PresetNote 是技能配方裁剪的冻结面：
+	// TaskProfile 按名在挂载技能里查配方，PresetTools 冻结扩展域工具声明，
+	// 声明随 scope declared 进 registry definitions，裁剪后仅暴露"基础集 ∪ 声明"。
+	TaskProfile  string   `json:"taskProfile,omitempty"`
+	PresetTools  []string `json:"presetTools,omitempty"`
+	PresetSkills []string `json:"presetSkills,omitempty"`
+	PresetNote   string   `json:"presetNote,omitempty"`
+	Budget       struct {
 		MaxCredits         float64 `json:"maxCredits"`
 		MaxGenerationTasks int     `json:"maxGenerationTasks,omitempty"`
 		MaxVideoSeconds    int     `json:"maxVideoSeconds,omitempty"`
@@ -68,10 +83,10 @@ type CloudAgentRequest struct {
 }
 
 type cloudAgentState struct {
-	Capabilities     *AgentCapabilitySnapshot `json:"capabilities,omitempty"`
-	Context          *AgentContextSnapshot    `json:"context,omitempty"`
-	Rules            []AgentRuleSnapshot      `json:"rules,omitempty"`
-	Subagent         *SubagentRuntime         `json:"subagent,omitempty"`
+	Capabilities *AgentCapabilitySnapshot `json:"capabilities,omitempty"`
+	Context      *AgentContextSnapshot    `json:"context,omitempty"`
+	Rules        []AgentRuleSnapshot      `json:"rules,omitempty"`
+
 	Workspace        *WorkspaceSnapshot       `json:"workspace,omitempty"`
 	Version          int                      `json:"version"`
 	SkillRuntimeMode string                   `json:"skillRuntimeMode,omitempty"`
@@ -376,15 +391,6 @@ func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, pare
 	return s.createCloudAgentRunScoped(userID, req, parentID, nil)
 }
 
-type cloudAgentRunScope struct {
-	Workspace      *WorkspaceSnapshot
-	Skills         []cloudAgentSkill
-	ConversationID string
-	ParentID       string
-	Prepared       *repository.CloudAgentAdmission
-	Subagent       *SubagentRuntime
-}
-
 // newCloudAgentExecution 组装新运行的执行记录。
 //
 // 会话归属必须在插入前定好：EnsureCloudAgent 只会在 ConversationID 为空时去查父轮，
@@ -410,6 +416,7 @@ func (s *Service) newCloudAgentExecution(userID, id, canvasID, parentID, convers
 			run.Title = parent.Title
 		}
 	}
+	applyCloudAgentConversationIdentity(run, state)
 	if state.SkillRuntimeMode == cloudAgentSkillRuntimeNative {
 		for _, skill := range state.Skills {
 			state.event(id, "native_skill_enabled", map[string]any{"skillId": skill.ID, "nativeName": skill.NativeName,
@@ -464,136 +471,4 @@ func cloudAgentContinuationHistory(history []providerTextMessage, state cloudAge
 		}
 	}
 	return history
-}
-
-const (
-	// 目录只回答“画布上有哪些节点”。正文、提示词和结构化表留给 canvas_get_state 按页读取，
-	// 否则几千个节点的 JSON 会在每一次模型调用里重复出现。
-	cloudAgentCanvasSummaryMaxNodes = 120
-	// 单条目录约百字节量级；预算只兜住异常长的 id / 标题，不再为正文预留 60KB。
-	cloudAgentCanvasSummaryBudgetBytes = 24 << 10
-)
-
-func cloudAgentCanvasSummary(canvas *model.CanvasProject, focusNodeIDs ...string) (string, error) {
-	var payload struct {
-		Nodes []struct {
-			ID       string `json:"id"`
-			Type     string `json:"type"`
-			Title    string `json:"title"`
-			Metadata struct {
-				WorkflowKind     string `json:"workflowKind"`
-				CharacterAssetID string `json:"characterAssetId"`
-			} `json:"metadata"`
-		} `json:"nodes"`
-		Connections []struct {
-			FromNodeID string `json:"fromNodeId"`
-			ToNodeID   string `json:"toNodeId"`
-		} `json:"connections"`
-	}
-	if err := json.Unmarshal([]byte(canvas.PayloadJSON), &payload); err != nil {
-		return "", BadAuthRequest("服务端画布内容无法解析，请先重新同步")
-	}
-	focus := make(map[string]bool, len(focusNodeIDs))
-	for _, id := range focusNodeIDs {
-		focus[id] = true
-	}
-	known := make(map[string]bool, len(payload.Nodes))
-	for _, node := range payload.Nodes {
-		known[node.ID] = true
-	}
-	selectedFocus := make(map[string]bool, len(focus))
-	for id := range focus {
-		selectedFocus[id] = true
-	}
-	if len(focus) > 0 {
-		for id := range focus {
-			if !known[id] {
-				return "", BadAuthRequest("画布焦点节点已不存在，请重新选择后发送")
-			}
-		}
-		// The initial catalog follows the actual canvas selection instead of
-		// injecting an unrelated global node list. Include one graph hop so the
-		// model can identify the local working set before requesting node bodies.
-		adjacent := make(map[string]bool, len(focus))
-		for _, edge := range payload.Connections {
-			if focus[edge.FromNodeID] && known[edge.ToNodeID] {
-				adjacent[edge.ToNodeID] = true
-			}
-			if focus[edge.ToNodeID] && known[edge.FromNodeID] {
-				adjacent[edge.FromNodeID] = true
-			}
-		}
-		for id := range adjacent {
-			focus[id] = true
-		}
-	}
-	candidates := make([]struct {
-		ID       string `json:"id"`
-		Type     string `json:"type"`
-		Title    string `json:"title"`
-		Metadata struct {
-			WorkflowKind     string `json:"workflowKind"`
-			CharacterAssetID string `json:"characterAssetId"`
-		} `json:"metadata"`
-	}, 0, len(payload.Nodes))
-	if len(focus) > 0 {
-		// Always retain explicitly selected nodes before neighbors when a highly
-		// connected node would otherwise exceed the bounded catalog.
-		for _, node := range payload.Nodes {
-			if selectedFocus[node.ID] {
-				candidates = append(candidates, node)
-			}
-		}
-		for _, node := range payload.Nodes {
-			if focus[node.ID] && !selectedFocus[node.ID] {
-				candidates = append(candidates, node)
-			}
-		}
-	} else {
-		candidates = payload.Nodes
-	}
-	nodes := make([]map[string]any, 0)
-	for index, node := range candidates {
-		if index >= cloudAgentCanvasSummaryMaxNodes {
-			break
-		}
-		item := map[string]any{"id": truncateRunes(node.ID, 100), "type": truncateRunes(node.Type, 40), "title": truncateRunes(node.Title, 80)}
-		if node.Type == "text" && node.Metadata.WorkflowKind == "character" {
-			item["kind"] = "character"
-		}
-		if _, known := canvasCapabilityRegistry.ResolveNode(node.Type, node.Metadata.WorkflowKind); !known {
-			item["agentSupported"] = false
-		}
-		nodes = append(nodes, item)
-		encoded, err := json.Marshal(nodes)
-		if err != nil {
-			return "", err
-		}
-		if len(encoded) > cloudAgentCanvasSummaryBudgetBytes {
-			nodes = nodes[:len(nodes)-1]
-			break
-		}
-	}
-	summary := map[string]any{
-		"kind": "node_catalog", "title": truncateRunes(canvas.Title, 240),
-		"totalNodes": len(payload.Nodes), "includedNodes": len(nodes), "nodes": nodes,
-		"read": "目录不含正文。用 canvas_get_state 按页读取；nodeIds 精读单节点，focusNodeIds+depth 读取关联子图，结构化节点用对应 read 工具。",
-	}
-	if len(focus) > 0 {
-		selected := append([]string(nil), focusNodeIDs...)
-		neighborCount := 0
-		for _, node := range nodes {
-			if !selectedFocus[stringValue(node["id"])] {
-				neighborCount++
-			}
-		}
-		summary["selection"] = map[string]any{"focusNodeIds": selected, "includedNeighbors": neighborCount, "nextReadDepth": 1}
-	} else if omitted := len(payload.Nodes) - len(nodes); omitted > 0 {
-		summary["omittedNodes"] = omitted
-	}
-	data, err := json.Marshal(summary)
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
 }

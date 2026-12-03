@@ -14,7 +14,7 @@ import (
 // handoff 工作项 B 的第一步：把"模型输出问题"与"权限/状态/上游"分开，并且只加标注不改行为。
 func TestCloudAgentToolErrorClass(t *testing.T) {
 	canvasRequest := CloudAgentRequest{PermissionMode: "auto", ContextScope: []string{"canvas"}}
-	readOnlyRequest := CloudAgentRequest{PermissionMode: "read_only", ContextScope: []string{"canvas"}}
+	readOnlyRequest := CloudAgentRequest{PermissionMode: "request_approval", readOnlyProfile: true, ContextScope: []string{"canvas"}}
 	scopedRequest := CloudAgentRequest{PermissionMode: "auto"} // contextScope 为空：只暴露通用工具
 	call := func(name string) cloudAgentCall {
 		var c cloudAgentCall
@@ -114,7 +114,7 @@ func TestCloudAgentToolResultClassifiesMissingRequiredArguments(t *testing.T) {
 			},
 		},
 	}}}
-	state := &cloudAgentRuntime{Request: CloudAgentRequest{PermissionMode: "read_only", ContextScope: []string{"canvas"}}, Canonical: canonicalAgentRequest{Tools: schema}, Events: []CloudAgentEvent{}}
+	state := &cloudAgentRuntime{Request: CloudAgentRequest{PermissionMode: "request_approval", readOnlyProfile: true, ContextScope: []string{"canvas"}}, Canonical: canonicalAgentRequest{Tools: schema}, Events: []CloudAgentEvent{}}
 	var call cloudAgentCall
 	call.ID = "call-1"
 	call.Function.Name = "storyboard"

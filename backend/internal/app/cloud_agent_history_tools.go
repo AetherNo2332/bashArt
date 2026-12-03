@@ -49,6 +49,8 @@ func prepareCloudAgentHistory(repo *repository.Repository, userID, canvasID, run
 	if mutation.CanvasID != canvasID || mutation.HasSubmittedTask {
 		return nil, BadAuthRequest("已提交的生成任务不能通过画布历史撤销或重做")
 	}
+	// Historical content is server-owned. Public tool schemas never require
+	// the model to carry these internal conflict checks or recovery snapshots.
 	target, expected, status, label := mutation.BeforeJSON, mutation.AfterSnapshotHash, "applied", "撤销"
 	if call.Function.Name == "canvas_redo" {
 		target, expected, status, label = mutation.AfterJSON, mutation.BeforeSnapshotHash, "undone", "重做"

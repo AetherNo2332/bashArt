@@ -113,6 +113,11 @@ func emitCloudAgentCanvasChange(repo *repository.Repository, runID string, state
 }
 
 func emitCloudAgentCanvasDocuments(runID string, state *cloudAgentRuntime, input cloudAgentMutationInput, before, after map[string]any, revision int64) error {
+	// Advance only over this run's own committed delta. A concurrent manual
+	// edit makes the previous token differ and must still require a fresh read.
+	if state.ServerSnapshotHashes["mediasnapshothash"] == cloudAgentMediaContentHash(before) {
+		state.ServerSnapshotHashes["mediasnapshothash"] = cloudAgentMediaContentHash(after)
+	}
 	nodes := cloudAgentObjectChanges(before["nodes"], after["nodes"])
 	edges := cloudAgentObjectChanges(before["connections"], after["connections"])
 	if !cloudAgentPatchCoversDocument(before, after) {

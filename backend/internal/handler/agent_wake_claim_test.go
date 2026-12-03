@@ -59,7 +59,7 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 	})
 	const canvasJSON = `{"connections":[],"nodes":[{"id":"source","metadata":{"content":"Wake source"},"type":"text"}]}`
 	var calls, resumes atomic.Int32
-	upstream := httptest.NewServer(wakeClaimModel(&calls, &resumes, fmt.Sprintf("%x", sha256.Sum256([]byte(canvasJSON)))))
+	upstream := httptest.NewServer(wakeClaimModel(&calls, &resumes))
 	defer upstream.Close()
 	seedFourCapabilityChannels(t, db, upstream.URL)
 	for _, row := range []any{
@@ -107,6 +107,9 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 	server := httptest.NewServer(router)
 	defer server.Close()
 	request := service.CloudAgentRequest{CanvasID: "claim-canvas", Prompt: "Add the authorized recovery test note.", Model: "text-e2e", ChannelID: "sdk-text", ChannelModelKey: "text-e2e", PermissionMode: "auto", ContextScope: []string{"canvas"}, IdempotencyKey: "wake-claim-recovery"}
+	// The first model call writes against the server-owned read ledger seeded
+	// by a real prewarm, without carrying a retired snapshot token.
+	request.Prewarm = "ls"
 	request.Budget.MaxCredits = 1
 	run, err := svc.CreateCloudAgentRun("claim-user", request, "")
 	if err != nil {
@@ -182,7 +185,7 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 	t.Logf("same run=%s session=%s checkpoint=%s; old lease rejected; second model request carries original tool result; mutation=%s and canvas revision=%d unchanged", run.ID, winner.snapshot.PiSessionID, receipt.EntryID, mutation.ID, canvas.Revision+1)
 }
 
-func wakeClaimModel(calls, resumes *atomic.Int32, snapshot string) http.Handler {
+func wakeClaimModel(calls, resumes *atomic.Int32) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			Messages []struct {
@@ -197,7 +200,7 @@ func wakeClaimModel(calls, resumes *atomic.Int32, snapshot string) http.Handler 
 		var delta map[string]any
 		finish := "stop"
 		if calls.Add(1) == 1 {
-			delta = agentSDKToolDelta("canvas_apply_ops", fmt.Sprintf(`{"snapshotHash":%q,"ops":[{"type":"add_node","id":"wake-note","nodeType":"text","title":"Wake recovery note","content":"Written once"}]}`, snapshot))
+			delta = agentSDKToolDelta("canvas_apply_ops", `{"ops":[{"type":"add_node","id":"wake-note","nodeType":"text","title":"Wake recovery note","content":"Written once"}]}`)
 			finish = "tool_calls"
 		} else {
 			for _, message := range input.Messages {
@@ -256,11 +259,11 @@ func assertWakeClaimLease(t *testing.T, db *gorm.DB, winner wakeClaim, epoch int
 func wakeClaimToolEntry(t *testing.T, db *gorm.DB, runID string) model.CloudAgentPiEntry {
 	t.Helper()
 	var entries []model.CloudAgentPiEntry
-	if err := db.Where("run_id = ? AND entry_json LIKE ?", runID, `%"role":"toolResult"%`).Find(&entries).Error; err != nil {
+	if err := db.Where("run_id = ? AND entry_json LIKE ? AND entry_json LIKE ?", runID, `%"role":"toolResult"%`, `%"toolName":"canvas_apply_ops"%`).Find(&entries).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 1 {
-		t.Fatalf("expected exactly one durable Pi tool result, got %d", len(entries))
+		t.Fatalf("expected exactly one durable canvas write tool result, got %d", len(entries))
 	}
 	return entries[0]
 }

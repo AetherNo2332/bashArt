@@ -25,6 +25,7 @@ func collectingGenerationContinuationFixture(t *testing.T) (*Service, *gorm.DB, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	agentMediaReadRun(t, s, root.ID)
 	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, args)})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
 		t.Fatal(err)
@@ -105,6 +106,7 @@ func TestGenerationContinuationInstructionSharesPromptBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	agentMediaReadRun(t, s, source.ID)
 	run, _ := agentStagePiOutputForTest(t, s, db, source.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, args)})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
 		t.Fatal(err)
@@ -486,6 +488,7 @@ func queueReadyContinuationForUser(t *testing.T, s *Service, db *gorm.DB, args c
 	if err != nil {
 		t.Fatal(err)
 	}
+	agentMediaReadRun(t, s, source.ID)
 	run, _ := agentStagePiOutputForTest(t, s, db, source.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, args)})
 	if err := agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
 		t.Fatal(err)
