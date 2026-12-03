@@ -40,9 +40,9 @@ type SystemToolsSpec struct {
 
 // FeaturesSpec declares which business features and conditional tools are supported.
 type FeaturesSpec struct {
-	VisionFromModel     bool                  `yaml:"visionFromModel" json:"visionFromModel"`
-	WebSearch           bool                  `yaml:"webSearch" json:"webSearch"`
-	ShortplayFromCanvas bool                  `yaml:"shortplayFromCanvas" json:"shortplayFromCanvas"`
+	VisionFromModel     bool `yaml:"visionFromModel" json:"visionFromModel"`
+	WebSearch           bool `yaml:"webSearch" json:"webSearch"`
+	ShortplayFromCanvas bool `yaml:"shortplayFromCanvas" json:"shortplayFromCanvas"`
 }
 
 // PromptsSpec declares ordered cacheable system fragments and dynamic context builders.

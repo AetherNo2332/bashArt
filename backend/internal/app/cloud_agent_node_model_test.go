@@ -38,7 +38,7 @@ func TestCloudAgentNodeModelRoundTrip(t *testing.T) {
 	call := cloudAgentCall{ID: "select-node-model"}
 	call.Function.Name, call.Function.Arguments = "canvas_apply_ops", string(args)
 	models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
-	plan, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", call, false, &cloudAgentCanvasWriteContext{Models: models})
+	plan, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", call, &cloudAgentCanvasWriteContext{Models: models})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestCloudAgentNodeModelOpsBatchRollback(t *testing.T) {
 	before := canvasPayloadJSON(t, s)
 	policy, _ := s.RuntimePolicy()
 	models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
-	if _, err := applyCloudAgentCanvasWithModels(s.repo, "user", "agent-canvas", call, policy, false, models); err == nil {
+	if _, err := applyCloudAgentCanvasWithModels(s.repo, "user", "agent-canvas", call, policy, models); err == nil {
 		t.Fatal("批次接受了伪造模型选择")
 	}
 	if canvasPayloadJSON(t, s) != before {

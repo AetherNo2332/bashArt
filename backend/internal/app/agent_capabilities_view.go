@@ -94,7 +94,7 @@ type AgentWebSearchFeatureView struct {
 }
 
 type AgentFeaturesView struct {
-	WebSearch  AgentWebSearchFeatureView  `json:"webSearch"`
+	WebSearch AgentWebSearchFeatureView `json:"webSearch"`
 }
 
 type AgentCreditsBudgetView struct {
