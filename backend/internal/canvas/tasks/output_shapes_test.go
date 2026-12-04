@@ -29,6 +29,9 @@ func TestVideoPreviewAndProducedModelSurviveMaterialization(t *testing.T) {
 	m["workflowParameters"] = map[string]any{"old": true}
 	raw, _ := json.Marshal(snap.Document)
 	db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", string(raw))
+	if err := repo.ReplaceCanvasFieldSource(p.OwnerID, snap.CanvasID, snap.Document); err != nil {
+		t.Fatal(err)
+	}
 	req.Task.Mode = "video"
 	h, err := s.Submit(context.Background(), p, req)
 	if err != nil {

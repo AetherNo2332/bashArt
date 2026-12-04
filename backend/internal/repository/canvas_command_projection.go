@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/canvas/fieldsource"
 	"yingce/backend/internal/model"
 )
 
@@ -158,11 +159,16 @@ func (r *Repository) projectCanvasWrite(before, after *model.CanvasProject, rese
 		generations[key] = value.Generation
 	}
 	op := fmt.Sprintf("legacy:%d:%d", after.Revision, epoch.EventSeq)
-	snapshot := map[string]any{"protocolVersion": 1, "canvasId": after.ID, "documentEpoch": epoch.Epoch, "revision": after.Revision, "eventSeq": epoch.EventSeq, "document": next, "entityVersions": values}
-	snapshot["entityGenerations"] = generations
+	return r.finishLegacyCanvasProjection(after, epoch, op, next, rows, newEpoch, values, generations, changedVersions, changedGenerations, changes, entities, agent)
+}
+
+func (r *Repository) finishLegacyCanvasProjection(after *model.CanvasProject, epoch *model.CanvasDocumentEpoch, op string, next map[string]any, rows []model.CanvasEntityVersion, newEpoch bool, values, generations, changedVersions, changedGenerations map[string]int64, changes map[string]any, entities []any, agent *AgentActor) error {
+	if err := r.syncProjectedFieldSource(after, epoch, op, next, rows, newEpoch); err != nil {
+		return err
+	}
+	snapshot := map[string]any{"protocolVersion": 1, "canvasId": after.ID, "documentEpoch": epoch.Epoch, "revision": after.Revision, "eventSeq": epoch.EventSeq, "document": next, "entityVersions": values, "entityGenerations": generations}
 	changes["entities"] = entities
-	event := map[string]any{"protocolVersion": 1, "canvasId": after.ID, "documentEpoch": epoch.Epoch, "operationId": op, "clientId": "legacy", "actorId": after.UserID, "revision": after.Revision, "eventSeq": epoch.EventSeq, "changes": changes, "entityVersions": changedVersions}
-	event["entityGenerations"] = changedGenerations
+	event := map[string]any{"protocolVersion": 1, "canvasId": after.ID, "documentEpoch": epoch.Epoch, "operationId": op, "clientId": "legacy", "actorId": after.UserID, "revision": after.Revision, "eventSeq": epoch.EventSeq, "changes": changes, "entityVersions": changedVersions, "entityGenerations": changedGenerations}
 	if agent != nil {
 		event["actorKind"] = "agent"
 		event["clientId"] = "agent"
@@ -208,4 +214,67 @@ func (r *Repository) releaseOrphanLegacyCommandResources(ownerID, canvasID strin
 		Where("canvas_actor_histories.owner_id = canvas_command_resources.owner_id AND canvas_actor_histories.canvas_id = canvas_command_resources.canvas_id AND canvas_actor_histories.epoch = canvas_command_resources.epoch AND canvas_actor_histories.operation_id = canvas_command_resources.operation_id")
 	return r.db.Where("owner_id = ? AND canvas_id = ? AND kind = ? AND operation_id LIKE ?", ownerID, canvasID, "history", "legacy:%").
 		Where("NOT EXISTS (?)", retained).Delete(&model.CanvasCommandResource{}).Error
+}
+
+func (r *Repository) syncProjectedFieldSource(after *model.CanvasProject, epoch *model.CanvasDocumentEpoch, op string, next map[string]any, rows []model.CanvasEntityVersion, newEpoch bool) error {
+	if !r.db.Migrator().HasTable(&model.CanvasField{}) {
+		return nil
+	}
+	existing, err := r.CanvasEntities(after.ID, epoch.Epoch)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		existing[row.EntityKey] = model.CanvasEntity{
+			CanvasID:       row.CanvasID,
+			Epoch:          row.Epoch,
+			EntityKey:      row.EntityKey,
+			Version:        row.Version,
+			Generation:     row.Generation,
+			Deleted:        row.Deleted,
+			CommitRevision: after.Revision,
+			UpdatedAt:      epoch.UpdatedAt,
+		}
+	}
+	if newEpoch {
+		entities, fields, err := fieldsource.FlattenDocument(after.ID, epoch.Epoch, next, after.Revision, op, epoch.UpdatedAt, existing)
+		if err != nil {
+			return err
+		}
+		mutations := make([]CanvasEntityMutation, 0, len(entities))
+		for _, entity := range entities {
+			mutations = append(mutations, CanvasEntityMutation{EntityKey: entity.EntityKey, Version: entity.Version, Deleted: entity.Deleted, CommitRevision: after.Revision, UpdatedAt: epoch.UpdatedAt})
+		}
+		if _, err := r.UpsertCanvasEntitiesCAS(after.ID, epoch.Epoch, mutations); err != nil {
+			return err
+		}
+		return r.UpsertCanvasFields(fields)
+	}
+	active, err := r.ActiveCanvasFields(after.ID, epoch.Epoch)
+	if err != nil {
+		return err
+	}
+	var oldKeys []string
+	seen := map[string]bool{}
+	for _, f := range active {
+		if !seen[f.EntityKey] {
+			seen[f.EntityKey] = true
+			oldKeys = append(oldKeys, f.EntityKey)
+		}
+	}
+	if err := r.SoftDeleteCanvasEntityFields(after.ID, epoch.Epoch, oldKeys, after.Revision, op); err != nil {
+		return err
+	}
+	entities, fields, err := fieldsource.FlattenDocument(after.ID, epoch.Epoch, next, after.Revision, op, epoch.UpdatedAt, existing)
+	if err != nil {
+		return err
+	}
+	mutations := make([]CanvasEntityMutation, 0, len(entities))
+	for _, entity := range entities {
+		mutations = append(mutations, CanvasEntityMutation{EntityKey: entity.EntityKey, Version: entity.Version, Deleted: entity.Deleted, CommitRevision: after.Revision, UpdatedAt: epoch.UpdatedAt})
+	}
+	if _, err := r.UpsertCanvasEntitiesCAS(after.ID, epoch.Epoch, mutations); err != nil {
+		return err
+	}
+	return r.UpsertCanvasFields(fields)
 }

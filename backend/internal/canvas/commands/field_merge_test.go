@@ -487,6 +487,9 @@ func TestFieldMergeGenerationZeroAndCreateProjection(t *testing.T) {
 	if err := db.Model(&model.CanvasEntityVersion{}).Where("canvas_id = ? AND entity_key = ?", before.CanvasID, "node:a").Update("generation", 0).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Model(&model.CanvasEntity{}).Where("canvas_id = ? AND entity_key = ?", before.CanvasID, "node:a").Update("generation", 0).Error; err != nil {
+		t.Fatal(err)
+	}
 	legacy, _ := svc.ReadSnapshot(context.Background(), ownerContext().Principal, before.CanvasID)
 	if generation, exists := legacy.EntityGenerations["node:a"]; !exists || generation != 0 {
 		t.Fatal("legacy zero generation missing from projection")

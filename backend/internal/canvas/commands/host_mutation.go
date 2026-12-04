@@ -139,9 +139,6 @@ func (s *Service) ExecuteHost(ctx context.Context, p identity.Principal, req Com
 		return err
 	})
 	s.mu.Unlock()
-	if err == nil && fresh && s.options.AfterCommit != nil {
-		s.options.AfterCommit(out)
-	}
 	return out, fresh, err
 }
 func cloneDocument(doc Document) (Document, error) {

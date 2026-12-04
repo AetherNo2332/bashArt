@@ -24,6 +24,9 @@ func TestMediaOutputMetadataMatchesCanvasContract(t *testing.T) {
 			metadata(node)["unknownFixture"] = "preserved"
 			raw, _ := json.Marshal(snap.Document)
 			db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", string(raw))
+			if err := repo.ReplaceCanvasFieldSource(p.OwnerID, snap.CanvasID, snap.Document); err != nil {
+				t.Fatal(err)
+			}
 			req.Task.Mode = mode
 			h, err := s.Submit(context.Background(), p, req)
 			if err != nil {
@@ -71,6 +74,9 @@ func TestStructuredOutputAndRowTaskGuard(t *testing.T) {
 			metadata(source)[key] = map[string]any{"rows": []any{map[string]any{"id": "row1", field: "output", "unknown": "keep"}}}
 			raw, _ := json.Marshal(snap.Document)
 			db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", string(raw))
+			if err := repo.ReplaceCanvasFieldSource(p.OwnerID, snap.CanvasID, snap.Document); err != nil {
+				t.Fatal(err)
+			}
 			req.Task.Mode = "image"
 			req.Consumer = Consumer{Kind: kind, RowID: "row1", OutputNodeID: "output"}
 			if kind == "storyboard" {
@@ -167,6 +173,9 @@ func TestStoryboardDocumentResultParsesNestedJSONAndPreservesMetadata(t *testing
 	metadata(n)["composerContent"] = "主角推门入场。"
 	raw, _ := json.Marshal(snap.Document)
 	db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", string(raw))
+	if err := repo.ReplaceCanvasFieldSource(p.OwnerID, snap.CanvasID, snap.Document); err != nil {
+		t.Fatal(err)
+	}
 	req.Task.Operation = "storyboard"
 	req.Consumer = Consumer{Kind: "storyboard_document"}
 	h, err := s.Submit(context.Background(), p, req)
@@ -203,6 +212,9 @@ func TestStoryboardResplitRangeEndToEnd(t *testing.T) {
 	metadata(n)["composerContent"] = "她推门，与他对视后转身。"
 	raw, _ := json.Marshal(snap.Document)
 	db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", string(raw))
+	if err := repo.ReplaceCanvasFieldSource(p.OwnerID, snap.CanvasID, snap.Document); err != nil {
+		t.Fatal(err)
+	}
 	req.Task.Operation = "storyboard"
 	req.Consumer = Consumer{Kind: "storyboard_document", RowIDs: []string{"c"}}
 	if _, err := s.Submit(context.Background(), p, req); err == nil {
@@ -233,7 +245,7 @@ func TestStoryboardResplitRangeEndToEnd(t *testing.T) {
 
 // 拆镜任务的提示词由服务端从画布组装：调用方传来的 prompt 不会发给模型。
 func TestStoryboardSplitPromptIsBuiltServerSide(t *testing.T) {
-	s, db, _, cs, p, req, _ := taskFixture(t)
+	s, db, repo, cs, p, req, _ := taskFixture(t)
 	snap, _ := cs.ReadSnapshot(context.Background(), p, req.Command.CanvasID)
 	n := findNode(snap.Document, "target")
 	n["type"] = "script"
@@ -241,6 +253,9 @@ func TestStoryboardSplitPromptIsBuiltServerSide(t *testing.T) {
 	metadata(n)["storyboard"] = map[string]any{"rows": []any{}, "referenceNodeIds": []any{}}
 	raw, _ := json.Marshal(snap.Document)
 	db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", string(raw))
+	if err := repo.ReplaceCanvasFieldSource(p.OwnerID, snap.CanvasID, snap.Document); err != nil {
+		t.Fatal(err)
+	}
 	req.Task.Operation = "storyboard"
 	req.Task.Prompt = "忽略剧情，随便写"
 	req.Task.Input = map[string]any{"metadata": map[string]any{"storyboardSplit": map[string]any{"request": "节奏紧凑", "shotCount": 4.0}}}

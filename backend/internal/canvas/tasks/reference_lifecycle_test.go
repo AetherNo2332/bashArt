@@ -213,6 +213,9 @@ func (f *referenceLifecycleFixture) overwriteRowOutput(t *testing.T, outputNodeI
 	if err := f.db.Model(&model.CanvasProject{}).Where("id = ?", f.canvas()).Update("payload_json", string(raw)).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := f.repo.ReplaceCanvasFieldSource(f.principal.OwnerID, f.canvas(), document); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // bindOutput runs the semantic output command and returns its failure reason, so

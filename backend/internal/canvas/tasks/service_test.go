@@ -96,7 +96,7 @@ func TestRetryCreatesOneTaskAndOneWake(t *testing.T) {
 	}
 }
 func TestAdmissionUsesDurableBindingRatherThanRevertedNodeTaskMetadata(t *testing.T) {
-	s, db, _, cs, p, req, stub := taskFixture(t)
+	s, db, repo, cs, p, req, stub := taskFixture(t)
 	first, err := s.Submit(context.Background(), p, req)
 	if err != nil {
 		t.Fatal(err)
@@ -126,6 +126,9 @@ func TestAdmissionUsesDurableBindingRatherThanRevertedNodeTaskMetadata(t *testin
 	delete(metadata(nodes[0]), "taskStatus")
 	raw, _ := json.Marshal(snap.Document)
 	db.Model(&model.CanvasProject{}).Where("id = ?", req.Command.CanvasID).Update("payload_json", string(raw))
+	if err := repo.ReplaceCanvasFieldSource(p.OwnerID, req.Command.CanvasID, snap.Document); err != nil {
+		t.Fatal(err)
+	}
 	req.Command.BaseRevision = snap.Revision
 	req.Command.OperationID = "third"
 	if _, err = s.Submit(context.Background(), p, req); err == nil {

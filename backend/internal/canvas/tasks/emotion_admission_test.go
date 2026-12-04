@@ -10,7 +10,7 @@ import (
 func TestEmotionAdmissionChecksAndGuardsFrozenSource(t *testing.T) {
 	for _, owned := range []bool{false, true} {
 		t.Run(map[bool]string{false: "foreign", true: "owned"}[owned], func(t *testing.T) {
-			s, db, _, cs, p, req, stub := taskFixture(t)
+			s, db, repo, cs, p, req, stub := taskFixture(t)
 			snap, _ := cs.ReadSnapshot(context.Background(), p, req.Command.CanvasID)
 			node := findNode(snap.Document, "target")
 			node["type"] = "image"
@@ -20,6 +20,9 @@ func TestEmotionAdmissionChecksAndGuardsFrozenSource(t *testing.T) {
 			snap.Document["nodes"] = append(snap.Document["nodes"].([]any), source)
 			raw, _ := json.Marshal(snap.Document)
 			db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", string(raw))
+			if err := repo.ReplaceCanvasFieldSource(p.OwnerID, snap.CanvasID, snap.Document); err != nil {
+				t.Fatal(err)
+			}
 			owner := "other"
 			if owned {
 				owner = p.OwnerID

@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+	"time"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"yingce/backend/internal/model"
@@ -70,7 +72,34 @@ func (r *Repository) SaveCommandVersions(rows []model.CanvasEntityVersion, recre
 			row.Generation = row.Version
 		}
 	}
-	return r.db.Clauses(clause.OnConflict{UpdateAll: true}).CreateInBatches(rows, 200).Error
+	if err := r.db.Clauses(clause.OnConflict{UpdateAll: true}).CreateInBatches(rows, 200).Error; err != nil {
+		return err
+	}
+	return r.syncEntityVersionsToEntities(rows)
+}
+
+func (r *Repository) syncEntityVersionsToEntities(rows []model.CanvasEntityVersion) error {
+	if !r.db.Migrator().HasTable(&model.CanvasEntity{}) {
+		return nil
+	}
+	now := time.Now().UTC()
+	entities := make([]model.CanvasEntity, 0, len(rows))
+	for _, row := range rows {
+		entities = append(entities, model.CanvasEntity{
+			CanvasID:       row.CanvasID,
+			Epoch:          row.Epoch,
+			EntityKey:      row.EntityKey,
+			Version:        row.Version,
+			Generation:     row.Generation,
+			Deleted:        row.Deleted,
+			CommitRevision: row.Version,
+			UpdatedAt:      now,
+		})
+	}
+	return r.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "canvas_id"}, {Name: "epoch"}, {Name: "entity_key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"version", "generation", "deleted", "commit_revision", "updated_at"}),
+	}).CreateInBatches(entities, 200).Error
 }
 func (r *Repository) CommandReceipt(key model.CanvasCommandReceipt) (*model.CanvasCommandReceipt, error) {
 	var row model.CanvasCommandReceipt
@@ -115,30 +144,92 @@ func (r *Repository) AbandonRedo(ownerID, canvasID, epoch, actorID, clientID str
 	return r.db.Model(&model.CanvasActorHistory{}).Where("owner_id = ? AND canvas_id = ? AND epoch = ? AND actor_id = ? AND client_id = ? AND state = ?", ownerID, canvasID, epoch, actorID, clientID, "undone").Update("state", "abandoned").Error
 }
 func (r *Repository) SaveCommandResources(ownerID, canvasID, epoch, operationID string, current, history []string) error {
-	if err := r.db.Where("canvas_id = ? AND kind = ?", canvasID, "current").Delete(&model.CanvasCommandResource{}).Error; err != nil {
+	rows, err := r.diffCurrentCommandResources(ownerID, canvasID, epoch, current)
+	if err != nil {
 		return err
 	}
-	rows := []model.CanvasCommandResource{}
-	seen := map[string]bool{}
-	for _, id := range current {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		rows = append(rows, model.CanvasCommandResource{OwnerID: ownerID, CanvasID: canvasID, Epoch: epoch, OperationID: "", Kind: "current", ResourceID: id})
+	historyRows, err := r.diffHistoryCommandResources(ownerID, canvasID, epoch, operationID, history)
+	if err != nil {
+		return err
 	}
-	seen = map[string]bool{}
-	for _, id := range history {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		rows = append(rows, model.CanvasCommandResource{OwnerID: ownerID, CanvasID: canvasID, Epoch: epoch, OperationID: operationID, Kind: "history", ResourceID: id})
-	}
+	rows = append(rows, historyRows...)
 	if len(rows) == 0 {
 		return nil
 	}
 	return r.db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 200).Error
+}
+
+func (r *Repository) diffCurrentCommandResources(ownerID, canvasID, epoch string, current []string) ([]model.CanvasCommandResource, error) {
+	var existing []model.CanvasCommandResource
+	if err := r.db.Where("canvas_id = ? AND kind = ?", canvasID, "current").Find(&existing).Error; err != nil {
+		return nil, err
+	}
+	want := uniqueResourceSet(current)
+	have := make(map[string]bool, len(existing))
+	var removeIDs []string
+	staleEpoch := false
+	for _, row := range existing {
+		if row.Epoch != epoch {
+			staleEpoch = true
+			continue
+		}
+		if !want[row.ResourceID] {
+			removeIDs = append(removeIDs, row.ResourceID)
+			continue
+		}
+		have[row.ResourceID] = true
+	}
+	if staleEpoch {
+		if err := r.db.Where("canvas_id = ? AND kind = ? AND epoch <> ?", canvasID, "current", epoch).Delete(&model.CanvasCommandResource{}).Error; err != nil {
+			return nil, err
+		}
+	}
+	if len(removeIDs) > 0 {
+		if err := r.db.Where("canvas_id = ? AND epoch = ? AND kind = ? AND resource_id IN ?", canvasID, epoch, "current", removeIDs).Delete(&model.CanvasCommandResource{}).Error; err != nil {
+			return nil, err
+		}
+	}
+	var inserts []model.CanvasCommandResource
+	for _, id := range current {
+		if want[id] && !have[id] {
+			have[id] = true
+			inserts = append(inserts, model.CanvasCommandResource{OwnerID: ownerID, CanvasID: canvasID, Epoch: epoch, OperationID: "", Kind: "current", ResourceID: id})
+		}
+	}
+	return inserts, nil
+}
+
+func (r *Repository) diffHistoryCommandResources(ownerID, canvasID, epoch, operationID string, history []string) ([]model.CanvasCommandResource, error) {
+	want := uniqueResourceSet(history)
+	if len(want) == 0 {
+		return nil, nil
+	}
+	var existing []string
+	if err := r.db.Model(&model.CanvasCommandResource{}).
+		Where("canvas_id = ? AND epoch = ? AND operation_id = ? AND kind = ?", canvasID, epoch, operationID, "history").
+		Pluck("resource_id", &existing).Error; err != nil {
+		return nil, err
+	}
+	have := make(map[string]bool, len(existing))
+	for _, id := range existing {
+		have[id] = true
+	}
+	var inserts []model.CanvasCommandResource
+	for _, id := range history {
+		if want[id] && !have[id] {
+			have[id] = true
+			inserts = append(inserts, model.CanvasCommandResource{OwnerID: ownerID, CanvasID: canvasID, Epoch: epoch, OperationID: operationID, Kind: "history", ResourceID: id})
+		}
+	}
+	return inserts, nil
+}
+
+func uniqueResourceSet(ids []string) map[string]bool {
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out
 }
 func (r *Repository) CommandCreateReceipt(key model.CanvasCreateReceipt) (*model.CanvasCreateReceipt, error) {
 	var row model.CanvasCreateReceipt

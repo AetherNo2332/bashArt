@@ -36,8 +36,8 @@ func TestRecoveredSuccessSurvivesPriorMaterializerCompletion(t *testing.T) {
 	f.finish(t, h.TaskID, model.TaskStatusFailed, "")
 	f.readyResource(t, "recovered-result")
 	completed := false
-	cs := commands.NewService(f.repo, commands.ServiceOptions{AfterCommit: func(receipt commands.Receipt) {
-		if completed || receipt.OperationID != "task-result:"+h.TaskID {
+	notifiedRepo := f.repo.WithCanvasChangeNotifier(func(change repository.CanvasChange) {
+		if completed || change.OperationID != "task-result:"+h.TaskID {
 			return
 		}
 		completed = true
@@ -49,8 +49,9 @@ func TestRecoveredSuccessSurvivesPriorMaterializerCompletion(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.finish(t, h.TaskID, model.TaskStatusSucceeded, `{"images":[{"resourceId":"recovered-result"}]}`)
-	}})
-	svc := NewService(f.repo, cs, f.submitter)
+	})
+	cs := commands.NewService(notifiedRepo, commands.ServiceOptions{})
+	svc := NewService(notifiedRepo, cs, f.submitter)
 	if err := svc.Materialize(context.Background(), h.TaskID); err != nil {
 		t.Fatal(err)
 	}

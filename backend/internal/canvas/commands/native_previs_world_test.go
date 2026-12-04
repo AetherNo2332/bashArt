@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 // A persisted Agent scene must remain editable and renderable by the public
@@ -203,6 +204,9 @@ func TestNativePrevisWorldPersistsExistingSceneEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.Model(&model.CanvasProject{}).Where("id = ?", before.CanvasID).Update("payload_json", string(raw)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.New(db).ReplaceCanvasFieldSource(ownerContext().Principal.OwnerID, before.CanvasID, doc); err != nil {
 		t.Fatal(err)
 	}
 	op := nativeConnectionOp(t, `{"type":"edit_previs_scene","id":"scene","previsEntityOperations":[{"type":"settings","patch":{"title":"Persisted world edit"}}]}`)

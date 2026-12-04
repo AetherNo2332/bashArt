@@ -198,3 +198,53 @@ func (r *Repository) SoftDeleteCanvasEntityFields(canvasID, epoch string, entity
 			"operation_id":    operationID,
 		}).Error
 }
+
+// ReplaceCanvasFieldSource replaces active entity/field rows for (userID, canvasID)
+// from a complete document map under the canvas's active epoch.
+func (r *Repository) ReplaceCanvasFieldSource(userID, canvasID string, doc map[string]any) error {
+	project, err := r.CanvasProjectForUser(userID, canvasID)
+	if err != nil {
+		return err
+	}
+	epoch, err := r.CommandEpoch(userID, canvasID)
+	if err != nil {
+		return err
+	}
+	existing, err := r.CanvasEntities(canvasID, epoch.Epoch)
+	if err != nil {
+		return err
+	}
+	active, err := r.ActiveCanvasFields(canvasID, epoch.Epoch)
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]bool)
+	var keys []string
+	for _, row := range active {
+		if !seen[row.EntityKey] {
+			seen[row.EntityKey] = true
+			keys = append(keys, row.EntityKey)
+		}
+	}
+	if err := r.SoftDeleteCanvasEntityFields(canvasID, epoch.Epoch, keys, project.Revision, "seed:replace"); err != nil {
+		return err
+	}
+	entities, fields, err := fieldsource.FlattenDocument(canvasID, epoch.Epoch, doc, project.Revision, "seed:replace", project.UpdatedAt, existing)
+	if err != nil {
+		return err
+	}
+	mutations := make([]CanvasEntityMutation, 0, len(entities))
+	for _, entity := range entities {
+		mutations = append(mutations, CanvasEntityMutation{
+			EntityKey:      entity.EntityKey,
+			Version:        entity.Version,
+			Deleted:        entity.Deleted,
+			CommitRevision: project.Revision,
+			UpdatedAt:      entity.UpdatedAt,
+		})
+	}
+	if _, err := r.UpsertCanvasEntitiesCAS(canvasID, epoch.Epoch, mutations); err != nil {
+		return err
+	}
+	return r.UpsertCanvasFields(fields)
+}

@@ -41,6 +41,7 @@ type Receipt struct {
 	Revision          int64            `json:"revision"`
 	EventSeq          int64            `json:"eventSeq"`
 	Changes           ChangeSet        `json:"changes"`
+	Inverse           *ChangeSet       `json:"inverse,omitempty"`
 	EntityVersions    map[string]int64 `json:"entityVersions"`
 	EntityGenerations map[string]int64 `json:"entityGenerations,omitempty"`
 	Reset             *Snapshot        `json:"reset,omitempty"`
