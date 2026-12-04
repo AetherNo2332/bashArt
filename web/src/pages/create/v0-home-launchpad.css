@@ -1,3 +1,7 @@
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/noto-sans-sc";
+@import "@fontsource-variable/noto-serif-sc";
+
 [data-home-launchpad] {
     color-scheme: dark;
     --background: #000000;
@@ -8,6 +12,12 @@
     --muted-foreground: #a1a1aa;
     --border: #27272a;
     --input: #27272a;
+    --texture-top: #1b1b1e;
+    --texture-bottom: #111113;
+    --home-font-sans: "Geist Variable", "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--home-font-sans);
+    font-optical-sizing: auto;
+    font-synthesis: none;
 }
 
 /* AntD 的未分层 reset 会盖过 Tailwind；首页回到组件声明的颜色、字号和间距。 */
@@ -15,6 +25,81 @@
     color: revert-layer;
     font: revert-layer;
     margin: revert-layer;
+}
+
+[data-home-launchpad] :where(h1, h2, button, textarea, .studio-navigation-brand, .studio-navigation-link) {
+    font-family: var(--home-font-sans);
+}
+
+[data-home-launchpad] .v0-home-texture {
+    background-color: #303034;
+}
+
+/* 保留 Tailwind 的标题省略，避免 AntD 的 button reset 恢复 overflow: visible。 */
+[data-home-launchpad] .v0-home-template-title {
+    overflow: hidden;
+}
+
+[data-home-launchpad] .v0-home-greeting-name {
+    font-family: "Noto Serif SC Variable", "Songti SC", SimSun, "Yu Mincho", "Hiragino Mincho ProN", Batang, ui-serif, Georgia, serif;
+    font-weight: 500;
+}
+
+[data-home-launchpad] .v0-home-prompt {
+    --radius: 16px;
+    --card: var(--texture-top);
+    --secondary: var(--texture-bottom);
+    background-color: var(--texture-bottom);
+}
+
+[data-home-launchpad] .v0-home-texture:hover {
+    --texture-top: #242427;
+    --texture-bottom: #18181b;
+}
+
+[data-home-launchpad] .v0-home-texture[aria-pressed="true"] {
+    --texture-top: #232326;
+    --texture-bottom: #161618;
+    background-color: #52525b;
+}
+
+[data-home-launchpad] .v0-home-texture:active {
+    --texture-top: #111113;
+    --texture-bottom: #18181b;
+}
+
+[data-home-launchpad] .v0-home-texture > span {
+    color: inherit;
+    background-image: linear-gradient(to bottom, var(--texture-top), var(--texture-bottom));
+}
+
+[data-home-launchpad] .v0-home-footer-logo {
+    display: block;
+    width: 36px;
+    height: 36px;
+    background: currentColor;
+    mask: url("/logo.svg") center / contain no-repeat;
+    -webkit-mask: url("/logo.svg") center / contain no-repeat;
+}
+
+[data-home-launchpad] .v0-home-compliance {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    padding: 0;
+    color: #71717a;
+    text-align: left;
+}
+
+[data-home-launchpad] .v0-home-footer a:focus-visible {
+    outline: 2px solid #a1a1aa;
+    outline-offset: 4px;
+    border-radius: 4px;
+}
+
+@media (max-width: 640px) {
+    [data-home-launchpad] .v0-home-compliance {
+        align-items: flex-start;
+    }
 }
 
 @layer utilities {

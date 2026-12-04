@@ -1,6 +1,7 @@
 import { Button } from "antd";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { Mic } from "lucide-react";
 
@@ -22,12 +23,13 @@ type VoiceRecordingButtonProps = {
  * 使用局部状态，多个输入行可独立使用
  */
 export function VoiceRecordingButton({ onTranscribed, disabled, className }: VoiceRecordingButtonProps) {
+    const { t } = useTranslation();
     const theme = canvasThemes[useActiveTheme()];
     const [open, setOpen] = useState(false);
 
     return (
         <>
-            <Tooltip title="实时对话">
+            <Tooltip title={t("home.landing.voice")}>
                 <Button
                     type="text"
                     shape="circle"
@@ -36,7 +38,7 @@ export function VoiceRecordingButton({ onTranscribed, disabled, className }: Voi
                     style={className ? undefined : { color: theme.node.muted }}
                     icon={<Mic className="size-4" />}
                     onClick={() => setOpen(true)}
-                    aria-label="实时对话"
+                    aria-label={t("home.landing.voice")}
                 />
             </Tooltip>
             {open ? (
