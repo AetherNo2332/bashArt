@@ -1,8 +1,9 @@
 # CHANGELOG
-## v1.8.3(2ddf971)
+## v1.8.3(99996ea)
 
-- 新增画布结构化字段真相源地基（S1-1）：落地 `canvas_entities`（实体级版本/生命周期/软删）与 `canvas_fields`（可逆叶路径字段行）双驱动结构表、`fieldsource` 无损展开与装配编解码器，以及 `UpsertCanvasEntitiesCAS` / `UpsertCanvasFields` / `AssembleCanvasDocument` 仓储读写与单调修订更新能力。
-- 数据库升级到 Schema v115，事务内自动把现有 `canvas_projects.payload_json` 无损展开并逐字段对拍校验（缺失世代自动补齐并继承已有 `canvas_entity_versions` 生命周期墓碑，不一致则整批回滚）；本阶段暂保留 `payload_json` 列与既有接口兼容，待后续内核与读写面切换完成后统一物理移除。升级前请按惯例备份数据库并匹配版本运行迁移；旧版本程序拒绝连接 v115 数据库。
+- 完成画布结构化字段真相源与统一写核切换（S1-1 ~ S1-4）：新增 `canvas_entities`（实体级版本/世代/软删）与 `canvas_fields`（可逆叶路径字段行）双驱动结构表、`fieldsource` 无损展开与装配编解码器，`commands` 写核切换为按字段/实体差量提交并直接生成 `Receipt.Inverse` 与差量资源追踪。
+- 浏览器、服务端程序面与 Cloud Agent 子集统一接入 `CanvasDocumentMap` / `CanvasDocumentJSON` 装配读写与 `CommitDocument` 写核，退役前端 `agent-canvas-patch` 补丁生成及旧三路合并逻辑，并新增 AST 架构守卫防止重新引入 `payload_json` 依赖。
+- 数据库连续升级至 Schema v115 → v116：v115 在事务内将存量 `canvas_projects.payload_json` 无损展开并逐字段对拍校验后落入结构表，v116 物理移除 `canvas_projects.payload_json` 列。升级前请按惯例备份数据库并排空在途运行；旧版本程序拒绝连接 v115/v116 数据库。
 
 ## v1.8.3(554bbfb)
 
