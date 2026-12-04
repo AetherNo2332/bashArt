@@ -2,6 +2,7 @@ package assets
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"yingce/backend/internal/kernel"
@@ -63,6 +64,18 @@ func AccessError(status int, reason, message string) *kernel.AppError {
 	return err
 }
 
+// notReadyResourceError 区分仍在等待上传（可重试）和已确认失效（重取只会得到同样结果）的资源。
+func notReadyResourceError(resource *model.Resource) *kernel.AppError {
+	if resource.Status == model.ResourceStatusFailed {
+		message := strings.TrimSpace(resource.Error)
+		if message == "" {
+			message = "资源已失效，无法再获取访问地址"
+		}
+		return AccessError(http.StatusGone, "resource_failed", "资源已失效："+message)
+	}
+	return AccessError(http.StatusConflict, "resource_not_ready", "资源尚未上传完成")
+}
+
 func NormalizeAccessOptions(options AccessOptions, allowProvider bool) (AccessOptions, error) {
 	if options.Purpose == "" {
 		options.Purpose = PurposeDisplay
@@ -103,7 +116,7 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 		return nil, kernel.NotFound("资源不存在")
 	}
 	if resource.Status != model.ResourceStatusReady {
-		return nil, AccessError(http.StatusConflict, "resource_not_ready", "资源尚未上传完成")
+		return nil, notReadyResourceError(resource)
 	}
 	if options.Purpose == PurposeEcommerceExport {
 		if err := validateEcommerceExportResource(resource); err != nil {
@@ -153,15 +166,21 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 		}
 		access.URL, err = storage.SignedOriginObjectDownloadURL(setting, resource.ObjectKey, expires, options.DownloadName)
 		access.Delivery = DeliveryOrigin
+	} else if reason, message, displayable := BrowserDisplaySupported(resource.MimeType, setting); !displayable {
+		// 私有源站只有服务端模型输入可以显式走代理；浏览器展示不得占用服务器带宽。
+		if options.Purpose == PurposeProvider && !setting.Delivery.RequireCDN && setting.Delivery.AllowPrivateProxy {
+			access.Delivery = DeliveryProxy
+			access.FallbackReason = "private_origin"
+		} else {
+			return nil, AccessError(503, reason, message)
+		}
 	} else if storage.CDNEnabled(setting) {
 		access.URL, err = storage.SignCDNURL(setting, resource.ObjectKey, expires)
 		access.Delivery = DeliveryCDN
 		if setting.Delivery.CDNAuthMode == "public" {
 			access.ExpiresAt = nil
 		}
-	} else if setting.Delivery.RequireCDN {
-		return nil, AccessError(503, "resource_cdn_unconfigured", "CDN 访问鉴权未配置，请检查存储分发设置")
-	} else if storage.PublicOrigin(setting) {
+	} else {
 		if signedAt.IsZero() {
 			access.URL, err = storage.SignedOriginObjectURL(setting, resource.ObjectKey, expires)
 		} else {
@@ -171,14 +190,6 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 		if setting.CDNBaseURL != "" {
 			access.FallbackReason = "cdn_auth_unconfigured"
 		}
-	} else if options.Purpose == PurposeProvider && setting.Delivery.AllowPrivateProxy {
-		// Only the server-side provider-input path may opt into a private-origin
-		// proxy. Browser display/copy/process/download traffic for OSS resources
-		// must never relay media bytes through the application server.
-		access.Delivery = DeliveryProxy
-		access.FallbackReason = "private_origin"
-	} else {
-		return nil, AccessError(503, "resource_origin_private", "对象存储源站不可由浏览器直连，请配置公网 OSS 源站或 CDN")
 	}
 	if err != nil {
 		failure := AccessError(503, "resource_signing_failed", "资源访问地址签发失败，请检查存储分发设置")
@@ -192,6 +203,22 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 		}
 	}
 	return access, nil
+}
+
+// BrowserDisplaySupported 报告当前存储配置能否把资源直接交给浏览器展示，而不是回源代理。
+// 非内联媒体永远走受控代理（附件、SVG 等），与源站/CDN 配置无关；其余必须命中 CDN 鉴权
+// 或公网源站。ResolveAccess 与补传 worker 共用这套判断，避免转储到浏览器打不开的位置。
+func BrowserDisplaySupported(mimeType string, setting storage.Settings) (reason, message string, ok bool) {
+	if !InlineMediaType(mimeType) {
+		return "", "", true
+	}
+	if storage.CDNEnabled(setting) || (!setting.Delivery.RequireCDN && storage.PublicOrigin(setting)) {
+		return "", "", true
+	}
+	if setting.Delivery.RequireCDN {
+		return "resource_cdn_unconfigured", "CDN 访问鉴权未配置，请检查存储分发设置", false
+	}
+	return "resource_origin_private", "对象存储源站不可由浏览器直连，请配置公网 OSS 源站或 CDN", false
 }
 
 func validateEcommerceExportResource(resource *model.Resource) error {

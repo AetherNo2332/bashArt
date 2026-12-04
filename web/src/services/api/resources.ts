@@ -133,7 +133,8 @@ export type ResourceAccessFetchOptions = {
     forceRefresh?: boolean;
 };
 
-type ResourceAccessBatchItem = { resourceId: string; access?: ResourceAccess; error?: { msg?: string } };
+type ResourceAccessBatchFailure = { code?: number; reason?: string; msg?: string };
+type ResourceAccessBatchItem = { resourceId: string; access?: ResourceAccess; error?: ResourceAccessBatchFailure };
 type CachedResourceAccess = { value: ResourceAccess; expiresAt: number };
 type ResourceAccessRequestPayload = {
     resourceId: string;
@@ -448,7 +449,16 @@ function enqueueResourceAccess(entry: Omit<PendingResourceAccess, "resolve" | "r
 
 async function completeResourceAccessBatchEntry(entry: PendingResourceAccess, item: ResourceAccessBatchItem | undefined) {
     if (entry.generation !== accessGeneration || entry.scope !== getActiveUserScope()) throw resourceAccessAbortError();
-    if (!item?.access?.url) throw new Error(item?.error?.msg || "后端未返回资源访问地址");
+    if (!item?.access?.url) {
+        // 保留后端错误码与 reason：调用方要靠它区分“稍后重试能好”和“配置/资源已失效”，
+        // 只留 msg 会迫使上层解析文案，最终把终态错误当成可重试错误。
+        const failure = item?.error;
+        throw new ApiError(failure?.msg || "后端未返回资源访问地址", {
+            status: failure?.code,
+            code: failure?.code,
+            reason: failure?.reason,
+        });
+    }
     const value = item.access;
     const cachedEntry = { value, expiresAt: resourceAccessCacheExpiry(value) } satisfies CachedResourceAccess;
     if (cachedEntry.expiresAt > Date.now()) {
@@ -541,15 +551,35 @@ export async function getResourceAccess(storageKey: string | undefined, purpose:
                 generation,
                 payload: { resourceId: id, purpose, variant, ...(downloadName ? { downloadName } : {}) },
             });
-        } catch (error) {
-            if (error instanceof ApiError) throw new Error(error.message || "获取对象存储地址失败");
-            throw error;
         } finally {
             if (accessRequests.get(key) === request) accessRequests.delete(key);
         }
     })();
     accessRequests.set(key, request);
     return request;
+}
+
+/**
+ * 清掉一个资源的展示地址缓存（内存 + `resource-access-v1` 持久缓存）。
+ * “重新获取”必须让后端重新签发：旧签名地址指向的存储位置可能已经换了配置，继续复用只会重复失败。
+ */
+export async function invalidateResourceAccess(storageKey?: string) {
+    const id = resourceIdFromStorageKey(storageKey);
+    if (!id) return;
+    const scope = getActiveUserScope();
+    const prefix = `${scope}:${id}:display:`;
+    for (const key of Array.from(accessCache.keys())) {
+        if (key.startsWith(prefix)) accessCache.delete(key);
+    }
+    await Promise.all(
+        (["original", "playback", "thumbnail"] as ResourceAccessVariant[]).map(async (variant) => {
+            try {
+                await localForageStorageForScope(scope).removeItem(persistedDisplayAccessKey(id, variant));
+            } catch {
+                // 持久缓存只是性能优化；清不掉也不阻断重新签发，后端仍是权威来源。
+            }
+        }),
+    );
 }
 
 /** 模型上游读取资源使用更长 TTL，但仍走统一资源访问合同。 */

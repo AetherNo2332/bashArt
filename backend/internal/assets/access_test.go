@@ -1,6 +1,7 @@
 package assets
 
 import (
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -180,6 +181,77 @@ func TestResolveAccessRejectsPendingResource(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(string(errorReason(err)), "resource_not_ready") {
 		t.Fatalf("ResolveAccess() error = %v, want resource_not_ready", err)
+	}
+}
+
+func TestResolveAccessRejectsFailedResource(t *testing.T) {
+	resource := testReadyResource("local")
+	resource.Status = model.ResourceStatusFailed
+	resource.Error = "本地兜底文件不存在"
+	_, err := ResolveAccess(resource, storage.Settings{}, AccessOptions{Purpose: PurposeDisplay}, time.Now(), func(ResourceVariant, time.Time) (string, error) {
+		return "", nil
+	})
+	appErr, ok := err.(*kernel.AppError)
+	if !ok || appErr.Code != http.StatusGone || string(appErr.Reason) != "resource_failed" {
+		t.Fatalf("ResolveAccess() error = %v, want 410 resource_failed", err)
+	}
+	if !strings.Contains(appErr.Message, "本地兜底文件不存在") {
+		t.Fatalf("ResolveAccess() message = %q, want the resource failure reason", appErr.Message)
+	}
+}
+
+// TestBrowserDisplaySupportedSharesResolveAccessPolicy 转储前的可分发检查必须与展示签发
+// 同源：它决定本地可读作品能否安全切到对象存储。
+func TestBrowserDisplaySupportedSharesResolveAccessPolicy(t *testing.T) {
+	outboundtest.PublicDNS(t, "s3.amazonaws.com")
+	tests := []struct {
+		name       string
+		mimeType   string
+		setting    storage.Settings
+		wantOK     bool
+		wantReason string
+	}{
+		{
+			name:     "public CDN is displayable",
+			mimeType: "image/png",
+			setting:  storage.Settings{CDNBaseURL: "https://media.example.com", Delivery: storage.DeliverySettings{CDNAuthMode: "public"}},
+			wantOK:   true,
+		},
+		{
+			name:     "public HTTPS origin is displayable",
+			mimeType: "video/mp4",
+			setting:  storage.Settings{Provider: "aliyun", Endpoint: "https://s3.amazonaws.com", Bucket: "private-bucket"},
+			wantOK:   true,
+		},
+		{
+			name:       "private origin is rejected",
+			mimeType:   "image/png",
+			setting:    storage.Settings{Provider: "aliyun", Endpoint: "http://storage.internal", Bucket: "private-bucket"},
+			wantReason: "resource_origin_private",
+		},
+		{
+			name:       "required CDN without auth is rejected",
+			mimeType:   "image/png",
+			setting:    storage.Settings{Provider: "aliyun", Endpoint: "https://s3.amazonaws.com", CDNBaseURL: "https://media.example.com", Delivery: storage.DeliverySettings{RequireCDN: true}},
+			wantReason: "resource_cdn_unconfigured",
+		},
+		{
+			name:     "attachment-only media ignores the origin",
+			mimeType: "application/pdf",
+			setting:  storage.Settings{Provider: "aliyun", Endpoint: "http://storage.internal", Delivery: storage.DeliverySettings{RequireCDN: true}},
+			wantOK:   true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reason, message, ok := BrowserDisplaySupported(tt.mimeType, tt.setting)
+			if ok != tt.wantOK || reason != tt.wantReason {
+				t.Fatalf("BrowserDisplaySupported() = %q, %q, %v; want ok=%v reason=%q", reason, message, ok, tt.wantOK, tt.wantReason)
+			}
+			if !ok && message == "" {
+				t.Fatal("refused configuration must explain why to the operator")
+			}
+		})
 	}
 }
 

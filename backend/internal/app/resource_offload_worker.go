@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -81,6 +82,28 @@ func (s *Service) retryResourceOffload(job *model.ResourceOffloadJob, owner, cod
 	}
 }
 
+// openOffloadLocalFile 打开待补传的本地副本。本地唯一副本丢失后无法自动恢复，
+// 必须同时把补传任务和资源行置为失败，否则访问接口会继续签出必然 404 的地址。
+// 返回 ok=false 表示本轮不能继续上传。
+func (s *Service) openOffloadLocalFile(job *model.ResourceOffloadJob, owner string, resource *model.Resource) (*os.File, bool) {
+	file, err := os.Open(filepath.Join(s.dataDir, "resources", filepath.FromSlash(job.LocalObjectKey)))
+	if err == nil {
+		return file, true
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		slog.Error("resource offload local file missing", "jobId", job.ID, "resourceId", job.ResourceID)
+		if markErr := s.repo.MarkLocalResourceMissing(resource.ID, job.UserID, job.LocalObjectKey, "本地兜底文件不存在"); markErr != nil {
+			slog.Warn("resource offload mark local missing failed", "jobId", job.ID, "error", markErr)
+		}
+		if finishErr := s.repo.FinishResourceOffloadJob(job.ID, owner, model.ResourceOffloadStatusFailed, map[string]any{"last_error_code": "local_missing", "last_error": "本地兜底文件不存在"}); finishErr != nil {
+			slog.Warn("resource offload finish failed", "jobId", job.ID, "error", finishErr)
+		}
+		return nil, false
+	}
+	s.retryResourceOffload(job, owner, "local_open_failed", err.Error())
+	return nil, false
+}
+
 func (s *Service) processResourceOffloadJob(ctx context.Context, job *model.ResourceOffloadJob, owner string, blocked map[string]bool) {
 	resource, err := s.repo.Resource(job.ResourceID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -104,17 +127,8 @@ func (s *Service) processResourceOffloadJob(ctx context.Context, job *model.Reso
 		s.retryResourceOffload(job, owner, job.LastErrorCode, job.LastError)
 		return
 	}
-	file, err := os.Open(filepath.Join(s.dataDir, "resources", filepath.FromSlash(job.LocalObjectKey)))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			// 本地唯一副本丢失，无法自动恢复，保留记录供人工处理。
-			slog.Error("resource offload local file missing", "jobId", job.ID, "resourceId", job.ResourceID)
-			if finishErr := s.repo.FinishResourceOffloadJob(job.ID, owner, model.ResourceOffloadStatusFailed, map[string]any{"last_error_code": "local_missing", "last_error": "本地兜底文件不存在"}); finishErr != nil {
-				slog.Warn("resource offload finish failed", "jobId", job.ID, "error", finishErr)
-			}
-			return
-		}
-		s.retryResourceOffload(job, owner, "local_open_failed", err.Error())
+	file, ok := s.openOffloadLocalFile(job, owner, resource)
+	if !ok {
 		return
 	}
 	target := &model.Resource{ID: resource.ID, UserID: resource.UserID, Kind: resource.Kind, Provider: job.TargetProvider, Endpoint: job.TargetEndpoint, Bucket: job.TargetBucket, StorageSettingID: job.TargetStorageSettingID, ObjectKey: job.TargetObjectKey, MimeType: resource.MimeType, Size: resource.Size}
@@ -124,9 +138,17 @@ func (s *Service) processResourceOffloadJob(ctx context.Context, job *model.Reso
 		s.retryResourceOffload(job, owner, "storage_config", err.Error())
 		return
 	}
+	runtimeSetting := s.storageSettingWithRuntimePolicy(setting)
+	// 切换后资源从本地可读变成对象存储直链。目标配置若不能满足浏览器分发，切换只会把
+	// 可用作品换成 503；保留本地副本和 provider=local，等管理员修正后再补传。
+	if reason, message, displayable := assets.BrowserDisplaySupported(resource.MimeType, runtimeSetting); !displayable {
+		_ = file.Close()
+		s.retryResourceOffload(job, owner, reason, message)
+		return
+	}
 	started := time.Now()
 	uploadCtx, cancel := context.WithTimeout(ctx, resourceOffloadUploadTimeout)
-	etag, err := putOSSObjectContext(uploadCtx, s.storageSettingWithRuntimePolicy(setting), job.TargetObjectKey, resource.MimeType, resource.Size, file)
+	etag, err := putOSSObjectContext(uploadCtx, runtimeSetting, job.TargetObjectKey, resource.MimeType, resource.Size, file)
 	cancel()
 	_ = file.Close()
 	mediaStorageBreaker.record(key, err)

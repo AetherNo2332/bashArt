@@ -118,6 +118,14 @@ describe("画布节点失败态按下一步动作分类", () => {
         expect(markup).toContain("重新获取");
     });
 
+    test("分发配置错误或资源已失效：不再诱导重新获取，只展示真实原因并允许重新生成", () => {
+        const markup = renderNode({ status: "error", taskId: "task", taskStatus: "succeeded", errorDetails: "资源的存储源站无法由浏览器访问，请联系管理员配置公网源站或 CDN。" });
+        expect(markup).toContain("生成失败");
+        expect(markup).toContain("资源的存储源站无法由浏览器访问");
+        expect(markup).toContain("重新生成");
+        expect(markup).not.toContain("重新获取");
+    });
+
     test("作品已生成但保存失败：重新保存，不重新生成", () => {
         const markup = renderNode({ status: "error", taskId: "task", taskStatus: "failed", taskMediaStage: "upload", taskCanRecoverMedia: true, errorDetails: "作品已生成，但保存未完成：上传 OSS" });
         expect(markup).toContain("作品保存未完成");
