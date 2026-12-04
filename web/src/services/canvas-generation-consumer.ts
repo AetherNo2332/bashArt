@@ -146,6 +146,7 @@ export async function applyCanvasGenerationTaskNodeEffect(input: {
     output: GenerationTaskOutput;
     effectKey: string;
     signal?: AbortSignal;
+    forceRefresh?: boolean;
     nodesRef: { current: CanvasNodeData[] };
     setNodes: Dispatch<SetStateAction<CanvasNodeData[]>>;
 }) {
@@ -159,7 +160,7 @@ export async function applyCanvasGenerationTaskNodeEffect(input: {
         const group = nodes.find((node) => node.id === input.nodeId)?.metadata?.imageLayerGroup;
         return !group || imageLayerCompositeSignature(group, nodes) !== groupSignature;
     };
-    const applied = await applyMaterializedGenerationTaskResultToNodes(snapshot, input.task, input.output, input.effectKey, input.nodeId);
+    const applied = await applyMaterializedGenerationTaskResultToNodes(snapshot, input.task, input.output, input.effectKey, input.nodeId, { forceRefresh: input.forceRefresh });
     if (!applied.updated || !applied.node) throw new Error("画布中找不到对应任务节点");
     throwIfAborted(input.signal);
     const node = await prepareCanvasMediaNodeAsset(input.projectId, applied.node, input.signal);

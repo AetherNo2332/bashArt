@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import localforage from "localforage";
 
+import { applyGenerationTaskResultToNodes } from "@/lib/canvas/canvas-generation-task-sync";
 import { generationErrorMessage, isResourceDeliveryFailureTerminal } from "@/lib/generation-error";
 import { setActiveUserScope } from "@/lib/user-scope";
 import { apiClient } from "@/services/api/request";
 import { clearResourceAccessCache, getResourceAccess, invalidateResourceAccess } from "@/services/api/resources";
+import type { GenerationTask } from "@/services/api/task-center";
 import { resolveMediaUrl } from "@/services/file-storage";
 import { resolveImageUrl } from "@/services/image-storage";
+import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 const originalAdapter = apiClient.defaults.adapter;
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -150,6 +153,37 @@ describe("资源访问缓存与重新获取", () => {
     test("地址解析失败时不回退调用方传入的旧地址", async () => {
         serveAccessFailure({ code: 503, reason: "resource_cdn_unconfigured", msg: "CDN 访问鉴权未配置，请检查存储分发设置" });
         await expect(resolveImageUrl(storageKey, "/stale.png")).rejects.toMatchObject({ reason: "resource_cdn_unconfigured" });
+    });
+
+    test("applyGenerationTaskResultToNodes 在 forceRefresh 时绕过旧的持久签名缓存", async () => {
+        serveAccessURLs(["https://media.example.test/stale-signed.png", "https://media.example.test/fresh-signed.png"]);
+        await getResourceAccess(storageKey, "display");
+        clearResourceAccessCache();
+
+        const node: CanvasNodeData = {
+            id: "image-node",
+            title: "图片",
+            type: CanvasNodeType.Image,
+            position: { x: 0, y: 0 },
+            width: 320,
+            height: 320,
+            metadata: { taskId: "task-1", status: "error", resourceReloadAvailable: true },
+        };
+        const task: GenerationTask = {
+            id: "task-1",
+            type: "canvas_image",
+            status: "succeeded",
+            prompt: "测试图",
+            attempts: 1,
+            createdAt: "",
+            updatedAt: "",
+            resultJson: JSON.stringify({ images: [{ storageKey, dataUrl: `/api/resources/${resourceId}/file`, width: 1024, height: 1024, bytes: 2048, mimeType: "image/png" }] }),
+        };
+
+        const applied = await applyGenerationTaskResultToNodes([node], task, node.id, { forceRefresh: true });
+        expect(applied.updated).toBe(true);
+        expect(applied.node?.metadata?.content).toBe("https://media.example.test/fresh-signed.png");
+        expect(accessRequests).toBe(2);
     });
 });
 
