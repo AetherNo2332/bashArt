@@ -53,21 +53,7 @@ func newCanvasShotMigrationPostgresService(t *testing.T) (*Service, *gorm.DB) {
 		connection, _ := db.DB()
 		_ = connection.Close()
 	})
-	if err := db.AutoMigrate(
-		&model.CanvasEditLease{},
-		&model.CanvasProject{},
-		&model.CanvasSnapshot{},
-		&model.CanvasSnapshotResource{},
-		&model.CanvasMutationReceipt{},
-		&model.CanvasShare{},
-		&model.CanvasUnitLink{},
-		&model.Task{},
-		&model.CloudAgentExecution{},
-		&model.Resource{},
-		&model.Asset{},
-	); err != nil {
-		t.Fatal(err)
-	}
+	migrateCanvasServiceTestTables(t, db)
 	t.Log("using isolated PostgreSQL schema", schema)
 	return New(repository.New(db), nil), db
 }
