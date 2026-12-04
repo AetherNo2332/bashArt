@@ -83,7 +83,18 @@ export async function resolveImageUrl(storageKey?: string, fallback = "", option
     const resourceId = resourceIdFromStorageKey(storageKey);
     if (resourceId) {
         // 远程资源展示直接使用 OSS/CDN 授权地址，不把媒体内容读进浏览器 Blob。
-        return resolveResourceAccessURL((await getResourceAccess(storageKey, "display")).url);
+        // 修复：后端资源记录缺失 / 授权过期 / 网络抖动导致 getResourceAccess 失败时，
+        // 降级到调用方提供的 fallback（生成任务结果自带的 dataUrl，或节点原有 content）。
+        // 原实现在这里无条件抛错，即使 fallback 可用也直接丢弃，导致任务已 succeeded
+        // 但作品无法物化到画布，节点进入“作品载入失败 / 重新获取”且反复失败的死状态。
+        // 仅在 fallback 为空时才继续抛错，保留“确实无资源可用”时的原语义。
+        try {
+            const access = await getResourceAccess(storageKey, "display");
+            return resolveResourceAccessURL(access.url);
+        } catch (error) {
+            if (fallback) return fallback;
+            throw error;
+        }
     }
     const cached = objectUrls.get(storageKey);
     if (cached) return cached;
