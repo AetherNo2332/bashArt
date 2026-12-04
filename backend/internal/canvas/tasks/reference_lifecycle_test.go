@@ -2,7 +2,6 @@ package tasks
 
 import (
 	"context"
-	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -206,13 +205,6 @@ func (f *referenceLifecycleFixture) overwriteRowOutput(t *testing.T, outputNodeI
 	t.Helper()
 	document := f.snapshot(t).Document
 	boardRow(t, document)["imageNodeId"] = outputNodeID
-	raw, err := json.Marshal(document)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.Model(&model.CanvasProject{}).Where("id = ?", f.canvas()).Update("payload_json", string(raw)).Error; err != nil {
-		t.Fatal(err)
-	}
 	if err := f.repo.ReplaceCanvasFieldSource(f.principal.OwnerID, f.canvas(), document); err != nil {
 		t.Fatal(err)
 	}

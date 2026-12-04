@@ -316,7 +316,7 @@ func (s *Service) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 		return agentCapabilityConfigurationError("无法冻结工具目录", "")
 	}
 	if len(draft.req.ContextScope) != 0 {
-		draft.canvasSummary, err = cloudAgentCanvasSummary(draft.canvas, draft.req.FocusNodeIDs...)
+		draft.canvasSummary, err = cloudAgentCanvasSummaryForRepo(s.repo, draft.canvas, draft.req.FocusNodeIDs...)
 		if err != nil {
 			return err
 		}

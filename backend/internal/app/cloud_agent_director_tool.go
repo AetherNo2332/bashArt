@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -442,34 +443,43 @@ func cloudAgentDirectorApprovalPreview(plan *cloudAgentDirectorPlan) cloudAgentA
 // applyCloudAgentDirectorMutation 在 Agent 检查点事务内落库；saveCloudAgentDocument
 // 经 saveCreationCanvasWithHistory → SaveAgentCanvasWrite，与浏览器共用 revision 序列。
 func applyCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall, policy RuntimePolicySetting, recorder cloudAgentMutationRecorder) (*cloudAgentDirectorPlan, any, error) {
-	plan, err := prepareCloudAgentDirectorMutation(repo, userID, canvasID, runID, call)
+	var committedPlan *cloudAgentDirectorPlan
+	var result map[string]any
+	err := repo.CanvasAtomicWrite(context.Background(), userID, canvasID, func(tx *repository.Repository) error {
+		plan, err := prepareCloudAgentDirectorMutation(tx, userID, canvasID, runID, call)
+		if err != nil {
+			return err
+		}
+		mutation := plan.Mutation
+		beforeRevision := mutation.Canvas.Revision
+		if err := saveCloudAgentDocument(tx, mutation.Canvas, mutation.Document, policy); err != nil {
+			return err
+		}
+		if recorder != nil {
+			preview := cloudAgentDirectorApprovalPreview(plan)
+			if err := recorder(tx, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: mutation.Operation, BeforeRevision: beforeRevision, AfterRevision: mutation.Canvas.Revision, BeforeJSON: mutation.BeforeJSON, Preview: &preview}); err != nil {
+				return err
+			}
+		}
+		result = map[string]any{
+			"action": plan.Args.Action, "canvasId": canvasID, "nodeId": plan.NodeID, "sceneId": plan.SceneID, "shotId": plan.ShotID,
+			"revision":  mutation.Canvas.Revision,
+			"committed": true, "directorOpened": true, "summary": cloudAgentDirectorApprovalPreview(plan).Description,
+		}
+		if scene, ok := findPrevisScene(creationMaps(mutation.Document["previsScenes"]), plan.SceneID); ok {
+			result["sceneHash"] = creationHash(scene)
+			if reviews := cloudAgentPrevisShotReviews(scene); len(reviews) > 0 {
+				result["review"] = reviews
+				result["reviewGuide"] = cloudAgentPrevisReviewGuide
+			}
+		}
+		committedPlan = plan
+		return nil
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	mutation := plan.Mutation
-	beforeRevision := mutation.Canvas.Revision
-	if err := saveCloudAgentDocument(repo, mutation.Canvas, mutation.Document, policy); err != nil {
-		return nil, nil, err
-	}
-	if recorder != nil {
-		preview := cloudAgentDirectorApprovalPreview(plan)
-		if err := recorder(repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: mutation.Operation, BeforeRevision: beforeRevision, AfterRevision: mutation.Canvas.Revision, BeforeJSON: mutation.BeforeJSON, Preview: &preview}); err != nil {
-			return nil, nil, err
-		}
-	}
-	result := map[string]any{
-		"action": plan.Args.Action, "canvasId": canvasID, "nodeId": plan.NodeID, "sceneId": plan.SceneID, "shotId": plan.ShotID,
-		"revision":  mutation.Canvas.Revision,
-		"committed": true, "directorOpened": true, "summary": cloudAgentDirectorApprovalPreview(plan).Description,
-	}
-	if scene, ok := findPrevisScene(creationMaps(mutation.Document["previsScenes"]), plan.SceneID); ok {
-		result["sceneHash"] = creationHash(scene)
-		if reviews := cloudAgentPrevisShotReviews(scene); len(reviews) > 0 {
-			result["review"] = reviews
-			result["reviewGuide"] = cloudAgentPrevisReviewGuide
-		}
-	}
-	return plan, result, nil
+	return committedPlan, result, nil
 }
 
 func cloudAgentDirectorOpenPayload(canvasID, nodeID, sceneID, shotID, action, requestID string) map[string]any {

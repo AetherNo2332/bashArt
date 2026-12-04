@@ -254,12 +254,15 @@ func (s *Service) UnlinkProjectAsset(userID string, projectID string, assetID st
 			return canvasErr
 		}
 		for _, canvas := range canvases {
-			referenced, parseErr := canvasReferencesCharacterAsset(canvas.PayloadJSON, assetID)
-			if parseErr != nil {
-				return BadAuthRequest("画布数据格式错误，无法确认角色引用")
+			rawCanvas, err := s.repo.CanvasDocumentJSON(&canvas)
+			if err == nil {
+				var referenced bool
+				if referenced, err = canvasReferencesCharacterAsset(string(rawCanvas), assetID); err == nil && referenced {
+					return BadAuthRequest("角色仍被项目画布引用，请先删除对应角色卡节点")
+				}
 			}
-			if referenced {
-				return BadAuthRequest("角色仍被项目画布引用，请先删除对应角色卡节点")
+			if err != nil {
+				return BadAuthRequest("画布数据格式错误，无法确认角色引用")
 			}
 		}
 	}
@@ -570,49 +573,4 @@ func assignableAssetCategory(next model.AssetCategory, current model.AssetCatego
 		return BadAuthRequest("方舟认证分类由认证结果自动设置，不能手动选择")
 	}
 	return nil
-}
-
-func (s *Service) projectAssetSummary(userID string, projectID string, asset *model.Asset) (ProjectAssetSummary, error) {
-	versions, err := s.repo.AssetVersions(asset.ID)
-	if err != nil {
-		return ProjectAssetSummary{}, err
-	}
-	usages, err := s.repo.ProjectAssetUsageRoles(projectID, asset.ID)
-	if err != nil {
-		return ProjectAssetSummary{}, err
-	}
-	link, err := s.repo.ProjectAssetLink(projectID, asset.ID)
-	if err != nil {
-		return ProjectAssetSummary{}, err
-	}
-	storageKey, previewText, source, durationMs := projectAssetPreview(asset.PayloadJSON)
-	summary := ProjectAssetSummary{ID: asset.ID, Title: asset.Title, MediaType: asset.Kind, Category: asset.Category, Status: asset.Status, PrimaryVersionID: asset.PrimaryVersionID, VersionCount: len(versions), Usages: usages, FolderID: link.FolderID, Position: link.Position, StorageKey: storageKey, PreviewText: previewText, DurationMs: durationMs, UpdatedAt: asset.UpdatedAt, Source: source}
-	if asset.Category == model.AssetCategoryCharacter && asset.PrimaryVersionID != "" {
-		card, cardErr := s.characterCard(userID, asset)
-		if cardErr != nil {
-			return ProjectAssetSummary{}, cardErr
-		}
-		summary.Character = &card
-	}
-	if projectVisualCategory(asset.Category) && asset.PrimaryVersionID != "" {
-		for _, version := range versions {
-			if version.ID != asset.PrimaryVersionID {
-				continue
-			}
-			var definition map[string]any
-			if err := json.Unmarshal([]byte(version.DefinitionJSON), &definition); err != nil {
-				return ProjectAssetSummary{}, err
-			}
-			// 普通上传图片仍走媒体卡；有提取设定的场景、道具提供出图流程。
-			if asset.Kind == "entity" || definition["prompt"] != nil {
-				status := "missing"
-				if asset.Kind == "image" && storageKey != "" {
-					status = "ready"
-				}
-				summary.Visual = &ProjectAssetVisualSummary{Definition: definition, Status: status}
-			}
-			break
-		}
-	}
-	return summary, nil
 }

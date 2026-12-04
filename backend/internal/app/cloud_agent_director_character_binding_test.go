@@ -5,8 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-
-	"yingce/backend/internal/model"
 )
 
 func directorBindingPatchCall(t *testing.T, payload, id string, operation map[string]any) cloudAgentCall {
@@ -60,9 +58,11 @@ func TestDirectorCharacterBindingAcceptsReadView(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(map[string]any{"nodes": []any{node}, "connections": []any{}, "previsScenes": []any{scene}})
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", run.CanvasID).Update("payload_json", string(raw)).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", run.CanvasID)
+	if err != nil {
 		t.Fatal(err)
 	}
+	updateAppCanvasDoc(t, db, canvas, string(raw))
 	doc := mustCreationDocument(t, string(raw))
 	view, err := cloudAgentCanvasState(s.repo, "user", run.CanvasID, doc, 0, []string{"character-card"}, 0)
 	if err != nil {

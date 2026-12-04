@@ -117,7 +117,8 @@ func TestStoryboardServerFreshnessContinuesNextModelStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stored.PayloadJSON, "first step") || !strings.Contains(stored.PayloadJSON, "second step") {
-		t.Fatalf("next model step did not preserve both writes: %s", stored.PayloadJSON)
+	storedJSON := mustAppCanvasJSON(t, s.repo, stored)
+	if !strings.Contains(storedJSON, "first step") || !strings.Contains(storedJSON, "second step") {
+		t.Fatalf("next model step did not preserve both writes: %s", storedJSON)
 	}
 }

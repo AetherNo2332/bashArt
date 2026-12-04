@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 const (
@@ -13,9 +14,20 @@ const (
 	cloudAgentCanvasSummaryBudgetBytes = 24 << 10
 )
 
-func cloudAgentCanvasSummary(canvas *model.CanvasProject, focusNodeIDs ...string) (string, error) {
+func cloudAgentCanvasSummaryForRepo(repo *repository.Repository, canvas *model.CanvasProject, focusNodeIDs ...string) (string, error) {
+	if canvas == nil {
+		return "", BadAuthRequest("服务端画布内容无法解析，请先重新同步")
+	}
+	raw, err := repo.CanvasDocumentJSON(canvas)
+	if err != nil {
+		return "", BadAuthRequest("服务端画布内容无法解析，请先重新同步")
+	}
+	return cloudAgentCanvasSummaryFromRaw(canvas.Title, raw, focusNodeIDs...)
+}
+
+func cloudAgentCanvasSummaryFromRaw(title string, raw []byte, focusNodeIDs ...string) (string, error) {
 	var payload cloudAgentSummaryPayload
-	if err := json.Unmarshal([]byte(canvas.PayloadJSON), &payload); err != nil {
+	if err := json.Unmarshal(raw, &payload); err != nil {
 		return "", BadAuthRequest("服务端画布内容无法解析，请先重新同步")
 	}
 	focus := make(map[string]bool, len(focusNodeIDs))
@@ -59,7 +71,7 @@ func cloudAgentCanvasSummary(canvas *model.CanvasProject, focusNodeIDs ...string
 		return "", err
 	}
 	summary := map[string]any{
-		"kind": "node_catalog", "title": truncateRunes(canvas.Title, 240),
+		"kind": "node_catalog", "title": truncateRunes(title, 240),
 		"totalNodes": len(payload.Nodes), "includedNodes": len(nodes), "nodes": nodes,
 		"read": "目录不含正文。用 canvas_get_state 按页读取；nodeIds 精读单节点，focusNodeIds+depth 读取关联子图，结构化节点用对应 read 工具。",
 	}

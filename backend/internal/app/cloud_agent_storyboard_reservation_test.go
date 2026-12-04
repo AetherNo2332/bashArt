@@ -95,11 +95,7 @@ func TestCloudAgentStoryboardRowQueryCreatesReservedTask(t *testing.T) {
 	if accountAfterQuery.AvailableMicrocredits != account.AvailableMicrocredits || accountAfterQuery.ReservedMicrocredits != account.ReservedMicrocredits {
 		t.Fatalf("query changed credits: before=%+v after=%+v", account, accountAfterQuery)
 	}
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,11 +184,7 @@ func TestCloudAgentStoryboardRowQueryCreatesReservedTask(t *testing.T) {
 	if binding.CanvasID != "agent-canvas" || binding.TargetNodeID != "board" {
 		t.Fatalf("canvas task binding: %+v", binding)
 	}
-	project, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	afterDoc, err := creationDocument(project.PayloadJSON)
+	_, _, afterDoc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}

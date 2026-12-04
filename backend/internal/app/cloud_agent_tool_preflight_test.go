@@ -19,7 +19,7 @@ func canvasPayloadJSON(t *testing.T, s *Service) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return canvas.PayloadJSON
+	return mustAppCanvasJSON(t, s.repo, canvas)
 }
 
 func reloadAgentRun(t *testing.T, s *Service, runID string) (*model.CloudAgentExecution, cloudAgentRuntime) {

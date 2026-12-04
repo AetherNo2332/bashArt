@@ -124,10 +124,7 @@ func TestStoryboardMessageInheritsFrozenDefaultAndManualSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	project.PayloadJSON = `{"nodes":[{"id":"storyboard","type":"script"}]}`
-	if err := service.repo.UpsertCanvasProject(project); err != nil {
-		t.Fatal(err)
-	}
+	updateAppCanvasDoc(t, db, project, `{"nodes":[{"id":"storyboard","type":"script"}]}`)
 	selectionDataDir = service.dataDir
 	t.Cleanup(func() { selectionDataDir = "" })
 	seedSelectionSkill(t, service, db, "board-default", 1024, false, 1)

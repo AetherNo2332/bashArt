@@ -6,7 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/canvas/references"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -134,12 +136,11 @@ func (s *Service) CreationCanvasSnapshot(userID, id string) (map[string]any, err
 	if err != nil {
 		return nil, creationError(err)
 	}
-	canvas, err := s.repo.CanvasProjectForUser(userID, run.CanvasID)
+	_, _, doc, err := s.repo.CanvasDocumentMap(userID, run.CanvasID)
 	if err != nil {
 		return nil, creationError(err)
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	return map[string]any{"document": doc, "snapshotHash": creationHash(doc)}, err
+	return map[string]any{"document": doc, "snapshotHash": creationHash(doc)}, nil
 }
 func (s *Service) CreateRunCanvas(userID, id string, req CreationRequest) (map[string]any, error) {
 	s.storageMu.Lock()
@@ -165,9 +166,8 @@ func (s *Service) CreateRunCanvas(userID, id string, req CreationRequest) (map[s
 		now := time.Now()
 		cid := newID()
 		// 新画布为空，没有需要规范化的旧连线，直接使用声明式引用。
-		doc := map[string]any{"id": cid, "referenceFieldsVersion": references.Version, "title": "智能创作", "createdAt": now.Format(time.RFC3339Nano), "updatedAt": now.Format(time.RFC3339Nano), "nodes": []any{}, "connections": []any{}, "chatSessions": []any{}, "activeChatId": nil, "backgroundMode": "dots", "showImageInfo": true, "viewport": map[string]any{"x": 0, "y": 0, "k": 1}, "previsScenes": []any{}}
+		doc := commands.Document{"id": cid, "referenceFieldsVersion": references.Version, "title": "智能创作", "createdAt": now.Format(time.RFC3339Nano), "updatedAt": now.Format(time.RFC3339Nano), "nodes": []any{}, "connections": []any{}, "chatSessions": []any{}, "activeChatId": nil, "backgroundMode": "dots", "showImageInfo": true, "viewport": map[string]any{"x": 0, "y": 0, "k": 1}, "previsScenes": []any{}}
 		raw, _ := json.Marshal(doc)
-		canvas := model.CanvasProject{ID: cid, UserID: userID, Title: "智能创作", PayloadJSON: string(raw), CreatedAt: now, UpdatedAt: now}
 		policy, err := s.RuntimePolicy()
 		if err != nil {
 			return err
@@ -179,7 +179,20 @@ func (s *Service) CreateRunCanvas(userID, id string, req CreationRequest) (map[s
 		if err = validateStructuredStorageQuotaWithPolicy(usage, "canvas", true, int64(len(raw)), policy.Resource); err != nil {
 			return err
 		}
-		if err = repo.CreateCreationCanvas(&canvas); err != nil {
+		title := "智能创作"
+		cmds := commands.NewService(repo, commands.ServiceOptions{})
+		if _, err = cmds.CommitDocumentInTx(repo, commands.DocumentCommitRequest{
+			Principal:   identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
+			CanvasID:    cid,
+			ClientID:    "program:creation",
+			Surface:     repository.CanvasChangeSurfaceProgram,
+			Actor:       repository.CanvasChangeActorBrowser,
+			LeaseHolder: repository.LeaseHolder{Kind: repository.LeaseHolderBrowser},
+			AllowCreate: true,
+			Mutate: func(_ *repository.Repository, _ *model.CanvasProject, _ commands.Document, _ time.Time) (commands.DocumentCommitMutation, error) {
+				return commands.DocumentCommitMutation{Document: doc, Title: &title}, nil
+			},
+		}); err != nil {
 			return err
 		}
 		run.CanvasID = cid
@@ -217,11 +230,7 @@ func (s *Service) CommitCreationCanvas(userID, id string, req CreationRequest) (
 		if run.ApprovedAt == nil {
 			return creationConflict("当前方案尚未批准")
 		}
-		canvas, err := repo.CanvasProjectForUser(userID, run.CanvasID)
-		if err != nil {
-			return err
-		}
-		before, err := creationDocument(canvas.PayloadJSON)
+		canvas, _, before, err := repo.CanvasDocumentMap(userID, run.CanvasID)
 		if err != nil {
 			return err
 		}
@@ -235,8 +244,7 @@ func (s *Service) CommitCreationCanvas(userID, id string, req CreationRequest) (
 		if err = validateCreationCanvasDiff(repo, userID, run, before, doc, ops); err != nil {
 			return err
 		}
-		previous := canvas.PayloadJSON
-		canvas.PayloadJSON = string(req.Document)
+		previousRaw, _ := json.Marshal(before)
 		policy, err := s.RuntimePolicy()
 		if err != nil {
 			return err
@@ -245,10 +253,10 @@ func (s *Service) CommitCreationCanvas(userID, id string, req CreationRequest) (
 		if err != nil {
 			return err
 		}
-		if err = validateStructuredStorageQuotaWithPolicy(usage, "canvas", false, int64(len(req.Document)-len(previous)), policy.Resource); err != nil {
+		if err = validateStructuredStorageQuotaWithPolicy(usage, "canvas", false, int64(len(req.Document)-len(previousRaw)), policy.Resource); err != nil {
 			return err
 		}
-		if err = saveCreationCanvasWithHistory(repo, canvas, previous); err != nil {
+		if err = saveCreationCanvasDocumentWithHistory(repo, canvas, before, doc); err != nil {
 			return err
 		}
 		out = map[string]any{"snapshotHash": creationHash(doc)}
@@ -570,4 +578,16 @@ func creationResultContains(value any, keys []string, want any) bool {
 		}
 	}
 	return false
+}
+
+func creationApprovalBaselineForCanvas(repo *repository.Repository, userID, canvasID string, ops []CreationCanvasOp) (string, error) {
+	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	if err != nil {
+		return "", err
+	}
+	raw, err := repo.CanvasDocumentJSON(canvas)
+	if err != nil {
+		return "", err
+	}
+	return creationApprovalBaseline(string(raw), ops)
 }

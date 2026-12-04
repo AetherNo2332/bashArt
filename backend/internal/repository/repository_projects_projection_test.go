@@ -32,7 +32,7 @@ func projectProjectionTestDB(t *testing.T) (*gorm.DB, *Repository) {
 		&model.Project{}, &model.ProjectUnit{}, &model.ProjectAssetLink{}, &model.ProjectAssetFolder{}, &model.ProjectAssetCandidate{},
 		&model.Task{}, &model.Shot{}, &model.ShotArtifact{}, &model.ShotRevision{}, &model.ShotAssetReference{},
 		&model.ProductionTaskLink{}, &model.WorkflowInstance{}, &model.WorkflowStepInstance{}, &model.WorkflowStepTask{},
-		&model.CanvasDocumentEpoch{}, &model.CanvasEntityVersion{}, &model.CanvasCommandReceipt{}, &model.CanvasCommandEvent{},
+		&model.CanvasDocumentEpoch{}, &model.CanvasEntity{}, &model.CanvasField{}, &model.CanvasEntityVersion{}, &model.CanvasCommandReceipt{}, &model.CanvasCommandEvent{},
 		&model.CanvasActorHistory{}, &model.CanvasCommandResource{}, &model.CanvasCreateReceipt{},
 	); err != nil {
 		t.Fatal(err)
@@ -46,10 +46,8 @@ func seedProjectionCanvas(t *testing.T, repo *Repository, projectID string) *mod
 	if projectID != "" {
 		payload = `{"id":"canvas","title":"分镜","projectId":"` + projectID + `","nodes":[{"id":"n1"}]}`
 	}
-	canvas := &model.CanvasProject{ID: "canvas", UserID: "owner", ProjectID: projectID, Title: "分镜", PayloadJSON: payload}
-	if err := repo.UpsertCanvasProject(canvas); err != nil {
-		t.Fatal(err)
-	}
+	canvas := &model.CanvasProject{ID: "canvas", UserID: "owner", ProjectID: projectID, Title: "分镜"}
+	seedCanvasTestDoc(t, repo, canvas, payload)
 	return canvas
 }
 
@@ -85,8 +83,8 @@ func assertProjectionAt(t *testing.T, db *gorm.DB, repo *Repository, wantProject
 	if version.Deleted != (wantProjectID == "") {
 		t.Fatalf("project:projectId deleted = %v, want projectId %q", version.Deleted, wantProjectID)
 	}
-	var payload map[string]any
-	if err := json.Unmarshal([]byte(stored.PayloadJSON), &payload); err != nil {
+	payload, _, err := repo.CanvasDocumentForProject(stored)
+	if err != nil {
 		t.Fatal(err)
 	}
 	got, _ := payload["projectId"].(string)
@@ -111,8 +109,7 @@ func TestUnassignCanvasProjectsWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	payload := `{"id":"canvas","title":"分镜","nodes":[{"id":"n1"}],"updatedAt":"` + now.Format(time.RFC3339Nano) + `"}`
-	if err := repo.UnassignCanvasFromProject("owner", "project", canvas.ID, payload, now, canvas.Revision); err != nil {
+	if err := repo.UnassignCanvasFromProject("owner", "project", canvas.ID, now, canvas.Revision); err != nil {
 		t.Fatal(err)
 	}
 	assertProjectionAt(t, db, repo, "")
@@ -126,7 +123,6 @@ func TestDeleteProjectProjectsCanvasWrite(t *testing.T) {
 	}
 	update := *canvas
 	update.UpdatedAt = time.Now()
-	update.PayloadJSON = `{"id":"canvas","title":"分镜","nodes":[{"id":"n1"}],"updatedAt":"` + update.UpdatedAt.Format(time.RFC3339Nano) + `"}`
 	if err := repo.DeleteProject("owner", "project", []model.CanvasProject{update}); err != nil {
 		t.Fatal(err)
 	}

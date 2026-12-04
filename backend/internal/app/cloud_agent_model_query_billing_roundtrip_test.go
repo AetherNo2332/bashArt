@@ -52,11 +52,7 @@ func TestCloudAgentModelQueryGroupReferenceBillingRoundTrip(t *testing.T) {
 			if err := db.Model(resource).Updates(map[string]any{"duration_ms": info.DurationMs, "width": info.Width, "height": info.Height}).Error; err != nil {
 				t.Fatal(err)
 			}
-			canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-			if err != nil {
-				t.Fatal(err)
-			}
-			doc, err := creationDocument(canvas.PayloadJSON)
+			canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -65,12 +61,7 @@ func TestCloudAgentModelQueryGroupReferenceBillingRoundTrip(t *testing.T) {
 				"position": map[string]any{"x": 800, "y": 300},
 				"metadata": map[string]any{"status": "success", "storageKey": "resource:" + resource.ID, "durationMs": info.DurationMs},
 			})
-			raw, err := json.Marshal(doc)
-			if err != nil {
-				t.Fatal(err)
-			}
-			canvas.PayloadJSON = string(raw)
-			if err := s.repo.UpsertCanvasProject(canvas); err != nil {
+			if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 				t.Fatal(err)
 			}
 			before := cloudAgentRevocationCounts(t, db)

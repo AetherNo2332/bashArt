@@ -21,9 +21,7 @@ func tierRunRequest(prompt, key string) CloudAgentRequest {
 
 func TestCloudAgentRunFreezesAdvertisedL0OnEmptyCanvas(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	run, err := s.CreateCloudAgentRun("user", tierRunRequest("现在画布有几个节点", "tier-empty"), "")
 	if err != nil {
 		t.Fatal(err)
@@ -50,9 +48,7 @@ func TestCloudAgentRunFreezesAdvertisedL0OnEmptyCanvas(t *testing.T) {
 func TestCloudAgentRunAdvertisesStoryboardWhenScriptNodeExists(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	payload := `{"nodes":[{"id":"board","type":"script","title":"分镜","metadata":{"workflowKind":"script"}}],"connections":[]}`
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: payload}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, payload)
 	run, err := s.CreateCloudAgentRun("user", tierRunRequest("继续当前画布工作", "tier-script"), "")
 	if err != nil {
 		t.Fatal(err)
@@ -118,9 +114,7 @@ func TestCloudAgentEmptyAdvertisedNamesFallBackToEligibleCatalog(t *testing.T) {
 // 画布内容变化不再影响工具清单：刷新前后都是同一份冻结清单。
 func TestAgentLoadoutIgnoresCanvasInventoryChanges(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: tierPayload()}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, tierPayload())
 	view, err := s.CreateCloudAgentRun("user", tierRunRequest("节点数量", "workflow-loadout"), "")
 	if err != nil {
 		t.Fatal(err)
@@ -134,9 +128,11 @@ func TestAgentLoadoutIgnoresCanvasInventoryChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, payload := range []string{tierPayload(tierNode("table", "batch-table", nil)), tierPayload()} {
-		if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", payload).Error; err != nil {
+		canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+		if err != nil {
 			t.Fatal(err)
 		}
+		updateAppCanvasDoc(t, db, canvas, payload)
 		if run, err = s.cloudAgentRefreshToolLoadout(run); err != nil {
 			t.Fatal(err)
 		}

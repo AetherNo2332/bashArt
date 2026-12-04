@@ -6899,8 +6899,9 @@ components:
         canvasId: { type: string }
         operation: { type: string }
         callId: { type: string }
+        revision: { type: integer, format: int64 }
         requiresRefresh: { type: boolean }
-        canvasPatch: { type: object, additionalProperties: true }
+        changes: { type: object, additionalProperties: true }
         actions:
           { type: array, items: { type: object, additionalProperties: true } }
         undo:

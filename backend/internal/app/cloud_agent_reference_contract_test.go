@@ -68,14 +68,13 @@ func TestAgentReferencesApplyAfterWebMigration(t *testing.T) {
 	if err := db.FirstOrCreate(&model.User{}, model.User{ID: "user", Status: model.UserStatusActive}).Error; err != nil {
 		t.Fatal(err)
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc["id"] = canvas.ID
 	doc["nodes"] = append(creationMaps(doc["nodes"]), map[string]any{"id": "hero", "type": "image", "metadata": map[string]any{}})
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	principal := identity.Principal{ID: "user", OwnerID: "user", Role: "owner", Scopes: identity.OwnerScopes()}
@@ -376,6 +375,7 @@ func TestAgentRejectsLegacyConnectionOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	beforeJSON := mustAppCanvasJSON(t, s.repo, before)
 	for _, legacy := range agentReferenceContractLegacyOps {
 		call := cloudAgentCall{ID: "legacy-call"}
 		call.Function.Name = "canvas_apply_ops"
@@ -391,7 +391,7 @@ func TestAgentRejectsLegacyConnectionOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.PayloadJSON != before.PayloadJSON {
+	if mustAppCanvasJSON(t, s.repo, after) != beforeJSON {
 		t.Fatal("被拒绝的旧连线操作改写了画布")
 	}
 
@@ -402,7 +402,7 @@ func TestAgentRejectsLegacyConnectionOperations(t *testing.T) {
 		{"referenceOwnerNodeId": "cat"},
 		{"referenceBindingId": "binding-1"},
 	} {
-		doc, err := creationDocument(before.PayloadJSON)
+		doc, err := creationDocument(beforeJSON)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -417,7 +417,7 @@ func TestAgentRejectsLegacyConnectionOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.PayloadJSON != before.PayloadJSON {
+	if mustAppCanvasJSON(t, s.repo, stored) != beforeJSON {
 		t.Fatal("被拒绝的绕过 patch 改写了画布")
 	}
 }
@@ -474,7 +474,7 @@ func TestAgentReferenceContractSnapshotDrift(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if persisted.PayloadJSON != stored.PayloadJSON {
+	if mustAppCanvasJSON(t, s.repo, persisted) != mustAppCanvasJSON(t, s.repo, stored) {
 		t.Fatal("同批合法改名被非法连线带进了已保存画布")
 	}
 }
@@ -573,13 +573,13 @@ func agentCanvasPayload(t *testing.T, s *Service, canvasID string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return stored.PayloadJSON
+	return mustAppCanvasJSON(t, s.repo, stored)
 }
 
 // TestAgentLegacyCanvasRequiresMigration：审批预览与真实执行都拒绝历史画布上的引用字段写入，
 // 文档逐字节不变；同一操作在 v1 画布上正常通过，纯画布编辑在历史画布上仍可用。
 func TestAgentLegacyCanvasRequiresMigration(t *testing.T) {
-	s, db, args := agentMediaFixtureWithReferenceVersion(t, 0)
+	s, _, args := agentMediaFixtureWithReferenceVersion(t, 0)
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
@@ -611,20 +611,12 @@ func TestAgentLegacyCanvasRequiresMigration(t *testing.T) {
 	}
 
 	// v1 反向用例：同一批引用字段操作正常通过，并由服务端派生托管连接。
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc["referenceFieldsVersion"] = 1
-	encoded, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = db.Model(canvas).Update("payload_json", string(encoded)).Error; err != nil {
+	if err = s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	args.SnapshotHash = cloudAgentCanvasHash(doc)
@@ -650,7 +642,7 @@ func TestAgentLegacyCanvasRequiresMigration(t *testing.T) {
 // TestAgentLegacyStoryboardReferencesRequireMigration：分镜共享引用与行素材声明同样受门禁保护；
 // 不含引用声明的分镜创建与改名在历史画布上继续可用。
 func TestAgentLegacyStoryboardReferencesRequireMigration(t *testing.T) {
-	s, db, canvas := cloudAgentStoryboardFixture(t)
+	s, _, canvas := cloudAgentStoryboardFixture(t)
 	// 历史画布上创建不含引用的分镜仍然允许（门禁只拦引用字段）。
 	rows := createCloudAgentStoryboardForTest(t, s, canvas)
 	policy, err := s.RuntimePolicy()
@@ -693,11 +685,7 @@ func TestAgentLegacyStoryboardReferencesRequireMigration(t *testing.T) {
 	// v1 反向用例：同一 set_references 正常通过。
 	doc["referenceFieldsVersion"] = 1
 	doc["nodes"] = append(creationMaps(doc["nodes"]), map[string]any{"id": "asset", "type": "image", "metadata": map[string]any{}})
-	encoded, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = db.Model(canvas).Update("payload_json", string(encoded)).Error; err != nil {
+	if err = s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	migrated := cloudAgentStoryboardCall(t, "storyboard", "v1-refs", map[string]any{

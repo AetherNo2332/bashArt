@@ -14,27 +14,50 @@ import (
 	"yingce/backend/internal/model"
 )
 
-// CurrentSchemaVersion introduces S1 structured canvas entity and field rows
-// (canvas_entities, canvas_fields) and losslessly backfills active projects.
-const CurrentSchemaVersion int64 = 115
+// CurrentSchemaVersion drops legacy canvas_projects.payload_json after v115 backfill,
+// establishing S1 canvas_entities/canvas_fields as the sole durable source of truth.
+const CurrentSchemaVersion int64 = 116
 
-const canvasStructuredFieldSourceChecksum = "sha256:canvas-structured-field-source-v115-20261204"
+const (
+	canvasStructuredFieldSourceVersion  int64 = 115
+	canvasStructuredFieldSourceChecksum       = "sha256:canvas-structured-field-source-v115-20261204"
+	dropCanvasPayloadJSONChecksum             = "sha256:drop-canvas-payload-json-v116-20261205"
+)
+
+type legacyCanvasBackfillRow struct {
+	ID          string    `gorm:"column:id"`
+	UserID      string    `gorm:"column:user_id"`
+	PayloadJSON string    `gorm:"column:payload_json"`
+	Revision    int64     `gorm:"column:revision"`
+	UpdatedAt   time.Time `gorm:"column:updated_at"`
+}
 
 func init() {
-	schemaMigrations = append(schemaMigrations, migration{
-		version:  CurrentSchemaVersion,
-		name:     "canvas_structured_field_source",
-		checksum: canvasStructuredFieldSourceChecksum,
-		apply:    migrateCanvasStructuredSource,
-	})
+	schemaMigrations = append(schemaMigrations,
+		migration{
+			version:  canvasStructuredFieldSourceVersion,
+			name:     "canvas_structured_field_source",
+			checksum: canvasStructuredFieldSourceChecksum,
+			apply:    migrateCanvasStructuredSource,
+		},
+		migration{
+			version:  CurrentSchemaVersion,
+			name:     "drop_canvas_payload_json",
+			checksum: dropCanvasPayloadJSONChecksum,
+			apply:    migrateDropCanvasPayloadJSON,
+		},
+	)
 }
 
 func migrateCanvasStructuredSource(tx *gorm.DB) error {
 	if err := tx.AutoMigrate(&model.CanvasEntity{}, &model.CanvasField{}); err != nil {
 		return fmt.Errorf("create canvas field source tables: %w", err)
 	}
-	var projects []model.CanvasProject
-	return tx.Order("id ASC").FindInBatches(&projects, 100, func(batch *gorm.DB, _ int) error {
+	if !tx.Migrator().HasColumn(&model.CanvasProject{}, "payload_json") {
+		return nil
+	}
+	var projects []legacyCanvasBackfillRow
+	return tx.Table("canvas_projects").Select("id, user_id, payload_json, revision, updated_at").Order("id ASC").FindInBatches(&projects, 100, func(batch *gorm.DB, _ int) error {
 		for i := range projects {
 			if err := backfillCanvasProjectFields(tx, &projects[i]); err != nil {
 				return err
@@ -44,7 +67,24 @@ func migrateCanvasStructuredSource(tx *gorm.DB) error {
 	}).Error
 }
 
-func backfillCanvasProjectFields(tx *gorm.DB, project *model.CanvasProject) error {
+func migrateDropCanvasPayloadJSON(tx *gorm.DB) error {
+	if !tx.Migrator().HasColumn(&model.CanvasProject{}, "payload_json") {
+		return nil
+	}
+	if err := migrateCanvasStructuredSource(tx); err != nil {
+		return err
+	}
+	query := `ALTER TABLE canvas_projects DROP COLUMN payload_json`
+	if tx.Dialector.Name() == "postgres" {
+		query = `ALTER TABLE canvas_projects DROP COLUMN IF EXISTS payload_json`
+	}
+	if err := tx.Exec(query).Error; err != nil {
+		return fmt.Errorf("drop legacy canvas_projects.payload_json column: %w", err)
+	}
+	return nil
+}
+
+func backfillCanvasProjectFields(tx *gorm.DB, project *legacyCanvasBackfillRow) error {
 	var origDoc map[string]any
 	if err := json.Unmarshal([]byte(project.PayloadJSON), &origDoc); err != nil || origDoc == nil {
 		return fmt.Errorf("canvas %q has unreadable payload_json during v115 backfill: %v", project.ID, err)
@@ -74,7 +114,7 @@ func backfillCanvasProjectFields(tx *gorm.DB, project *model.CanvasProject) erro
 	return verifyBackfilledCanvasProject(tx, project.ID, epoch.Epoch, origDoc)
 }
 
-func loadOrCreateCanvasMigrationEpoch(tx *gorm.DB, project *model.CanvasProject, doc map[string]any) (*model.CanvasDocumentEpoch, error) {
+func loadOrCreateCanvasMigrationEpoch(tx *gorm.DB, project *legacyCanvasBackfillRow, doc map[string]any) (*model.CanvasDocumentEpoch, error) {
 	var epoch model.CanvasDocumentEpoch
 	err := tx.Where("owner_id = ? AND canvas_id = ?", project.UserID, project.ID).First(&epoch).Error
 	if err == nil && epoch.Epoch != "" {

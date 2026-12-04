@@ -260,7 +260,7 @@ func settleCloudAgentGeneration(repo *repository.Repository, run *model.CloudAge
 		return outcome, nil
 	}
 	outcome.Status = string(task.Status)
-	before, readErr := repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
+	_, _, beforeJSON, readErr := canvasDocumentMapWithJSON(repo, run.UserID, state.Request.CanvasID)
 	nodeID, writeErr := completeCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, item.NodeID, task, policy)
 	if writeErr != nil {
 		var appErr *AppError
@@ -270,9 +270,8 @@ func settleCloudAgentGeneration(repo *repository.Repository, run *model.CloudAge
 	}
 	if nodeID != "" {
 		outcome.NodeID = nodeID
-		beforeJSON := ""
-		if readErr == nil {
-			beforeJSON = before.PayloadJSON
+		if readErr != nil {
+			beforeJSON = ""
 		}
 		if err := emitCloudAgentMediaCompletion(repo, run, state, task.ID, beforeJSON); err != nil {
 			return outcome, err

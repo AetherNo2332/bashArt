@@ -68,7 +68,7 @@ func TestCloudAgentPrevisApplyPatchReturnsReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

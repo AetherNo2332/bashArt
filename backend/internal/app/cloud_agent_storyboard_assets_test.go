@@ -27,7 +27,7 @@ func TestStoryboardIncrementalAssetsKeepsDomainCapacity(t *testing.T) {
 }
 
 func TestStoryboardAssetReceiptBudget(t *testing.T) {
-	s, db, canvas := cloudAgentStoryboardFixture(t)
+	s, _, canvas := cloudAgentStoryboardFixture(t)
 	policy, _ := s.RuntimePolicy()
 	doc := workflowDocument()
 	doc["nodes"] = []any{}
@@ -47,8 +47,7 @@ func TestStoryboardAssetReceiptBudget(t *testing.T) {
 		rows = append(rows, map[string]any{"id": id, "shotNumber": float64(i + 1), "durationSeconds": 5.0, "plotDescription": "original", "assetBindings": bindings})
 	}
 	doc["nodes"] = append(creationMaps(doc["nodes"]), map[string]any{"id": "board", "type": "script", "metadata": map[string]any{"storyboard": map[string]any{"rows": rows}}})
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	call := cloudAgentStoryboardCall(t, "storyboard", "budget", map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "board", "action": "add_assets", "rowIds": ids, "assets": []map[string]any{{"ref": "image-30", "role": "prop"}}})
@@ -57,7 +56,7 @@ func TestStoryboardAssetReceiptBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	receipt := cloudAgentModelToolResult(call.Function.Name, result).(map[string]any)
-	raw, _ = json.Marshal(receipt)
+	raw, _ := json.Marshal(receipt)
 	if len(raw) > 32<<10 || receipt["assetChangesNextRead"] == nil {
 		t.Fatalf("asset impact response is unbounded: %d bytes", len(raw))
 	}
@@ -102,21 +101,19 @@ func TestStoryboardIncrementalAssets(t *testing.T) {
 }
 
 func TestStoryboardIncrementalSharedReferencesAndReceipt(t *testing.T) {
-	s, db, canvas := cloudAgentStoryboardFixture(t)
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	s, _, canvas := cloudAgentStoryboardFixture(t)
+	canvas, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	doc["referenceFieldsVersion"] = float64(1)
 	doc["nodes"] = append(creationMaps(doc["nodes"]), creationMaps(workflowDocument()["nodes"])...)
 	doc["nodes"] = append(creationMaps(doc["nodes"]), map[string]any{"id": "board", "type": "script", "metadata": map[string]any{"storyboard": map[string]any{"rows": []any{map[string]any{"id": "r1", "durationSeconds": 5.0, "plotDescription": "original", "assetBindings": []any{map[string]any{"nodeId": "hero", "role": "character", "priority": 100.0}}}}}}})
 	_, board, _, _ := storyboardNodeFromDocument(doc, "board")
 	board["referenceNodeIds"] = []any{"hero"}
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	policy, _ := s.RuntimePolicy()
 	for _, action := range []string{"add_references", "remove_references"} {
-		current, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-		doc, _ = creationDocument(current.PayloadJSON)
+		_, _, doc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
 		call := cloudAgentStoryboardCall(t, "storyboard", action, map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "board", "action": action, "references": []string{"scene"}})
 		result, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy)
 		if err != nil {
@@ -126,16 +123,14 @@ func TestStoryboardIncrementalSharedReferencesAndReceipt(t *testing.T) {
 		if receipt["referenceChanges"] == nil {
 			t.Fatal("missing explicit shared reference impact")
 		}
-		current, _ = s.repo.CanvasProjectForUser("user", canvas.ID)
-		doc, _ = creationDocument(current.PayloadJSON)
+		_, _, doc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
 		_, b, rows, _ := storyboardNodeFromDocument(doc, "board")
 		if cloudAgentStrings(b["referenceNodeIds"])[0] != "hero" || len(creationMaps(rows[0]["assetBindings"])) != 1 {
 			t.Fatal("incremental shared references lost original cast")
 		}
 	}
 	for _, action := range []string{"add_assets", "remove_assets"} {
-		current, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-		doc, _ = creationDocument(current.PayloadJSON)
+		_, _, doc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
 		result, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", action, map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "board", "action": action, "rowId": "r1", "assets": []map[string]any{{"ref": "scene", "role": "environment"}}}), policy)
 		if err != nil {
 			t.Fatal(err)

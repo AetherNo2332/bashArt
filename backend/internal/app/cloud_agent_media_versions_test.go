@@ -51,15 +51,22 @@ func TestCloudAgentNewMediaVersionKeepsCurrentUntilApprovedAndFinished(t *testin
 			assertAgentCurrentResource(t, s, args.NodeID, "resource:ref-two")
 			approveAgentMediaDraft(t, s, run.ID)
 			_, state := agentInterjectionState(t, s, run.ID)
-			submitted := agentCanvasPatchForOperation(t, state, "generate_media_submit")["canvasPatch"].(map[string]any)
-			changed := creationMaps(submitted["nodes"])
-			if len(changed) != 1 || changed[0]["after"].(map[string]any)["id"] != args.NodeID {
-				t.Fatalf("version submit lacks the actual pending node: %+v", submitted)
+			submitted := agentCanvasPatchForOperation(t, state, "generate_media_submit")
+			subChanges := agentCanvasEventChangeSet(t, submitted)
+			nodeCount := 0
+			for _, entity := range subChanges.Entities {
+				if strings.HasPrefix(entity.Key, "node:") {
+					nodeCount++
+				}
 			}
-			projection := changed[0]["after"].(map[string]any)["metadata"].(map[string]any)
+			changed, hasChanged := agentChangeSetEntity(subChanges, "node:"+args.NodeID)
+			if nodeCount != 1 || !hasChanged {
+				t.Fatalf("version submit lacks the actual pending node: %+v", subChanges)
+			}
+			projection := cloudAgentNodeMetadata(changed.Value)
 			// 提交把节点当前媒体登记为版本 1（等价浏览器 recordCommittedMediaVersion），
 			// 在途生成单独走 generating，不是版本条目；版本 1 的媒体与来源必须仍是旧媒体。
-			submittedVersions := mediaversions.List(changed[0]["after"].(map[string]any))
+			submittedVersions := mediaversions.List(changed.Value)
 			if projection["taskId"] == nil || projection["storageKey"] != "resource:ref-two" || len(submittedVersions) != 1 {
 				t.Fatalf("version submit must keep old media and register only the current media as version 1: %+v", projection)
 			}
@@ -84,8 +91,7 @@ func TestCloudAgentNewMediaVersionKeepsCurrentUntilApprovedAndFinished(t *testin
 			if len(refs) != 1 || refs[0]["storageKey"] != "resource:ref-two" {
 				t.Fatalf("self-reference not frozen: %+v", refs)
 			}
-			canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-			doc, _ := creationDocument(canvas.PayloadJSON)
+			_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 			for _, edge := range creationMaps(doc["connections"]) {
 				if edge["fromNodeId"] == args.NodeID && edge["toNodeId"] == args.NodeID {
 					t.Fatal("self-reference created self-edge")
@@ -116,16 +122,13 @@ func TestCloudAgentNewMediaVersionKeepsCurrentUntilApprovedAndFinished(t *testin
 					t.Fatalf("read must report generation apart from versions: %s", raw)
 				}
 				// The user adopts an older version in the browser while the task runs.
-				canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-				doc, _ := creationDocument(canvas.PayloadJSON)
+				canvas, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 				nodes, _ := creationObjects(doc["nodes"])
 				meta := cloudAgentNodeMetadata(nodes["hero"])
 				meta["mediaVersions"] = []any{map[string]any{"id": "manual-v1", "number": 1, "createdAt": "2026-10-01T00:00:00.000Z", "source": "upload", "media": map[string]any{"storageKey": "resource:ref-two", "content": "/api/resources/ref-two/file"}}}
 				meta["currentMediaVersionId"] = "manual-v1"
 				delete(meta, "taskId")
-				encoded, _ := json.Marshal(doc)
-				canvas.PayloadJSON = string(encoded)
-				if err := s.repo.UpsertCanvasProject(canvas); err != nil {
+				if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 					t.Fatal(err)
 				}
 				history.SnapshotHash = cloudAgentCanvasHash(doc)
@@ -187,11 +190,7 @@ func TestCloudAgentNewMediaVersionKeepsCurrentUntilApprovedAndFinished(t *testin
 
 func assertAgentCurrentResource(t *testing.T, s *Service, nodeID, key string) {
 	t.Helper()
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,11 +202,7 @@ func assertAgentCurrentResource(t *testing.T, s *Service, nodeID, key string) {
 
 func agentNodeVersions(t *testing.T, s *Service, nodeID string) []map[string]any {
 	t.Helper()
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}

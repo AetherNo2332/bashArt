@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -13,11 +14,7 @@ func cloudAgentListScopedAssets(repo *repository.Repository, userID string, stat
 	if state == nil || state.Context == nil {
 		return cloudAgentListAssets(repo, userID, call)
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, state.Request.CanvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := repo.CanvasDocumentMap(userID, state.Request.CanvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -79,11 +76,7 @@ func prepareCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, doc, beforeJSON, err := canvasDocumentMapWithJSON(repo, userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +119,7 @@ func prepareCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID
 	metadata["assetId"] = asset.ID
 	doc["nodes"] = mapsAsAny(nodes)
 	preview := cloudAgentApprovalPreview{Kind: "canvas_mutation", Title: "替换节点素材", Description: "使用当前用户素材库中的内容替换目标节点。", Items: []cloudAgentApprovalPreviewItem{{Operation: "bind_asset", NodeID: args.NodeID, NodeType: kind, NodeTitle: stringValue(node["title"]), Summary: "绑定素材《" + asset.Title + "》"}}}
-	return &cloudAgentCanvasMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: canvas.PayloadJSON, BeforeSnapshotHash: hash, Preview: preview}, nil
+	return &cloudAgentCanvasMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: beforeJSON, BeforeSnapshotHash: hash, Preview: preview}, nil
 }
 
 // cloudAgentAssetBindingTarget finds the node to replace and returns its media
@@ -214,18 +207,26 @@ func cloudAgentAssetResourceID(data map[string]any) string {
 }
 
 func applyCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder cloudAgentMutationRecorder, isolated ...bool) (any, error) {
-	plan, err := prepareCloudAgentAssetBinding(repo, userID, canvasID, call, isolated...)
+	var out any
+	err := repo.CanvasAtomicWrite(context.Background(), userID, canvasID, func(tx *repository.Repository) error {
+		plan, err := prepareCloudAgentAssetBinding(tx, userID, canvasID, call, isolated...)
+		if err != nil {
+			return err
+		}
+		beforeRevision := plan.Canvas.Revision
+		if err := saveCloudAgentDocument(tx, plan.Canvas, plan.Document, policy); err != nil {
+			return err
+		}
+		if recorder != nil {
+			if err := recorder(tx, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeJSON: plan.BeforeJSON, BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision, Preview: &plan.Preview}); err != nil {
+				return err
+			}
+		}
+		out = map[string]any{"accepted": true, "nodeId": plan.Preview.Items[0].NodeID, "snapshotHash": cloudAgentCanvasHash(plan.Document), "preview": plan.Preview}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	beforeRevision := plan.Canvas.Revision
-	if err := saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
-		return nil, err
-	}
-	if recorder != nil {
-		if err := recorder(repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeJSON: plan.BeforeJSON, BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision, Preview: &plan.Preview}); err != nil {
-			return nil, err
-		}
-	}
-	return map[string]any{"accepted": true, "nodeId": plan.Preview.Items[0].NodeID, "snapshotHash": cloudAgentCanvasHash(plan.Document), "preview": plan.Preview}, nil
+	return out, nil
 }

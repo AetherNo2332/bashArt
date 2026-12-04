@@ -41,7 +41,7 @@ type cloudAgentReferenceAnchor struct {
 func cloudAgentCreativeAnchorForCanvas(repo *repository.Repository, userID string, canvas *model.CanvasProject, prompt string, _ *cloudAgentCreativeAnchor) (cloudAgentCreativeAnchor, error) {
 	anchor := cloudAgentCreativeAnchor{Version: cloudAgentRuntimeReferenceAnchorVersion, UserPrompt: truncateRunes(prompt, 16000)}
 
-	doc, err := creationDocument(canvas.PayloadJSON)
+	doc, _, err := repo.CanvasDocumentForProject(canvas)
 	if err != nil {
 		return cloudAgentCreativeAnchor{}, BadAuthRequest("服务端画布内容无法解析，请先重新同步")
 	}

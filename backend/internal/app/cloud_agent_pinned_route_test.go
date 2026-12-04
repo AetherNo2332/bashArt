@@ -62,8 +62,7 @@ func TestCloudAgentMultiRouteApprovalPinsSelectedRouteOnEnqueue(t *testing.T) {
 	for i := range 12 {
 		iterArgs := args
 		iterArgs.NodeID = fmt.Sprintf("image-shot-%d", i)
-		canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-		doc, _ := creationDocument(canvas.PayloadJSON)
+		_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 		iterArgs.SnapshotHash = cloudAgentCanvasHash(doc)
 
 		run, _ := agentMediaRun(t, s, iterArgs, "request_approval", fmt.Sprintf("multi-route-run-%d", i))
@@ -230,11 +229,7 @@ func setupMultiRouteLogicalBatchFixture(t *testing.T, count int) (*Service, *gor
 	s.mediaBatchMu.Lock()
 	s.mediaBatchClosed = true
 	s.mediaBatchMu.Unlock()
-	project, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(project.PayloadJSON)
+	project, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,8 +249,7 @@ func setupMultiRouteLogicalBatchFixture(t *testing.T, count int) (*Service, *gor
 	}
 	doc["nodes"] = nodes
 	doc["connections"] = connections
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(project, doc); err != nil {
 		t.Fatal(err)
 	}
 	args := map[string]any{

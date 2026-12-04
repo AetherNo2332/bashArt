@@ -263,9 +263,9 @@ func TestShortplayS01LegacyPayloadRoundTrip(t *testing.T) {
 	}
 	project := model.CanvasProject{
 		ID: "legacy-shortplay-001", UserID: resources.Owner,
-		Title: "旧分镜与批量表样本", PayloadJSON: string(raw),
+		Title: "旧分镜与批量表样本",
 	}
-	if err := svc.repo.UpsertCanvasProject(&project); err != nil {
+	if err := svc.repo.UpsertCanvasDocument(&project, decodeCanvasServiceTestDoc(t, string(raw))); err != nil {
 		t.Fatalf("write legacy payload through target repository: %v", err)
 	}
 	stored, err := svc.repo.CanvasProjectForUser(resources.Owner, project.ID)
@@ -273,8 +273,13 @@ func TestShortplayS01LegacyPayloadRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	var restored map[string]any
-	if err := json.Unmarshal([]byte(stored.PayloadJSON), &restored); err != nil {
+	if err := json.Unmarshal([]byte(mustCanvasServiceTestJSON(t, svc.repo, stored)), &restored); err != nil {
 		t.Fatal(err)
+	}
+	for _, metaKey := range []string{"createdAt", "updatedAt", "projectId", "revision", "title"} {
+		if _, exists := payload[metaKey]; !exists {
+			delete(restored, metaKey)
+		}
 	}
 	if !reflect.DeepEqual(payload, restored) {
 		t.Fatalf("target repository changed the legacy payload:\nwant=%#v\ngot=%#v", payload, restored)
@@ -402,8 +407,9 @@ func TestShortplayS01TargetTiming(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	project := &model.CanvasProject{ID: "timing-canvas", UserID: "user", Title: "200 节点基准", PayloadJSON: string(raw)}
-	if err := svc.repo.UpsertCanvasProject(project); err != nil {
+	project := &model.CanvasProject{ID: "timing-canvas", UserID: "user", Title: "200 节点基准"}
+	doc := decodeCanvasServiceTestDoc(t, string(raw))
+	if err := svc.repo.UpsertCanvasDocument(project, doc); err != nil {
 		t.Fatal(err)
 	}
 	openTimes := make([]time.Duration, 0, rounds)
@@ -411,13 +417,15 @@ func TestShortplayS01TargetTiming(t *testing.T) {
 	for round := 0; round < rounds; round++ {
 		start := time.Now()
 		row, err := svc.repo.CanvasProjectForUser("user", project.ID)
+		loadedDoc, _, docErr := svc.repo.CanvasDocumentForProject(row)
 		openTimes = append(openTimes, time.Since(start))
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || docErr != nil {
+			t.Fatalf("open: err=%v docErr=%v", err, docErr)
 		}
 		row.Title = fmt.Sprintf("200 节点基准 %d", round)
+		loadedDoc["title"] = row.Title
 		start = time.Now()
-		if err := svc.repo.UpsertCanvasProject(row); err != nil {
+		if err := svc.repo.UpsertCanvasDocument(row, loadedDoc); err != nil {
 			t.Fatal(err)
 		}
 		saveTimes = append(saveTimes, time.Since(start))

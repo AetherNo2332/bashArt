@@ -21,6 +21,7 @@ func TestCanvasProgramExecutionFailureRollsBackCommittedSteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	beforeJSON := mustAppCanvasJSON(t, s.repo, before)
 	state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "agent-canvas", PermissionMode: "auto"},
 		CanvasPlanState: &plan.PlanState{PlanID: "canvas-command-call"}}
 	stateBefore, _ := json.Marshal(state)
@@ -33,7 +34,7 @@ func TestCanvasProgramExecutionFailureRollsBackCommittedSteps(t *testing.T) {
 			return
 		}
 		fields, ok := tx.Statement.Dest.(map[string]any)
-		if !ok || fields["payload_json"] == nil {
+		if _, isRevisionBump := fields["revision"].(int64); !ok || !isRevisionBump || fields["updated_at"] == nil {
 			return
 		}
 		updates++
@@ -63,7 +64,7 @@ func TestCanvasProgramExecutionFailureRollsBackCommittedSteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.PayloadJSON != before.PayloadJSON || after.Revision != before.Revision {
+	if mustAppCanvasJSON(t, s.repo, after) != beforeJSON || after.Revision != before.Revision {
 		t.Fatal("部分画布写入未回滚")
 	}
 	var count int64
@@ -301,9 +302,11 @@ func TestReplayReadRecordsOnlyDeliveredValuesAndDerivedEdges(t *testing.T) {
 		map[string]any{"id": "down", "type": "video", "title": "下游", "metadata": map[string]any{"referenceNodeIds": []any{"up"}}},
 	}, "connections": []any{}}
 	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
 		t.Fatal(err)
 	}
+	updateAppCanvasDoc(t, db, canvas, string(raw))
 	state := &cloudAgentRuntime{Request: agentTestRequest()}
 	call := piAgentTestCall("read", "canvas_get_state", `{"view":"edit","nodeIds":["p"]}`)
 	result, err := cloudAgentReadCanvasState(s.repo, "user", state, call)
@@ -393,9 +396,11 @@ func TestReplayPrewarmUsesModelReceiptAndSeedsServerTokens(t *testing.T) {
 				Arguments: fmt.Sprintf(`{"view":"edit","nodeIds":[%q]}`, id)})
 		}
 		raw, _ := json.Marshal(map[string]any{"nodes": nodes, "connections": []any{}})
-		if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+		canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+		if err != nil {
 			t.Fatal(err)
 		}
+		updateAppCanvasDoc(t, db, canvas, string(raw))
 		req := CloudAgentRequest{CanvasID: "agent-canvas"}
 		records, _, ledger, err := s.cloudAgentPrewarmExecute("user", req, "", items, true, nil)
 		if err != nil || ledger == nil || len(records) != len(items) {

@@ -66,6 +66,7 @@ func testCloudAgentModelQueryRevocation(t *testing.T, change, permission string)
 	if err != nil {
 		t.Fatal(err)
 	}
+	beforeJSON := mustAppCanvasJSON(t, s.repo, canvasBefore)
 	revoke()
 	againOut, err := s.cloudAgentQueryModels("user", "agent-canvas", query)
 	if err != nil {
@@ -84,7 +85,7 @@ func testCloudAgentModelQueryRevocation(t *testing.T, change, permission string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if canvasAfter.PayloadJSON != canvasBefore.PayloadJSON {
+	if mustAppCanvasJSON(t, s.repo, canvasAfter) != beforeJSON {
 		t.Fatal("canvas changed during revocation query")
 	}
 	if got := cloudAgentRevocationCounts(t, db); got != before {

@@ -230,11 +230,7 @@ func TestCloudAgentModelQueryReflectsPriceChange(t *testing.T) {
 // 缺行单独报告，组价按行数换算而不是把单行价格当整批。
 func TestCloudAgentModelQueryStoryboardRealEntry(t *testing.T) {
 	s, db, _, _ := storyboardMediaFixture(t)
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,8 +258,7 @@ func TestCloudAgentModelQueryStoryboardRealEntry(t *testing.T) {
 		rows = append(rows, clone)
 	}
 	storyboard["rows"] = rows
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	out, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video","storyboardNodeId":"board","storyboardRowIds":["row","row-5b","row-10","missing-row"]}`)
@@ -440,11 +435,10 @@ func TestCloudAgentModelQueryStoryboardRealEntry(t *testing.T) {
 // basis 必须仍是 explicit_intent；details 与 billableCombinations 只出现公开键。
 func TestCloudAgentStoryboardSingleRowProvenanceAndQuoteStates(t *testing.T) {
 	s, db, _, _ := storyboardMediaFixture(t)
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
 	nodes, _ := creationObjects(doc["nodes"])
 	board := nodes["board"]
 	metadata, _ := board["metadata"].(map[string]any)
@@ -462,8 +456,7 @@ func TestCloudAgentStoryboardSingleRowProvenanceAndQuoteStates(t *testing.T) {
 	clone("row-5b", 5)
 	clone("row-10b", 10)
 	storyboard["rows"] = rows
-	rawDoc, _ := json.Marshal(doc)
-	if err := db.Model(canvas).Update("payload_json", string(rawDoc)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.ChannelModelPriceTier{ID: "tier-10", ChannelModelID: "video-cm", SelectorKey: `{"videoSeconds":"10"}`, SelectorJSON: `{"videoSeconds":"10"}`, BillingMode: "per_second", UnitPriceMicrocredits: 1, PriceConfigured: true, Enabled: true}).Error; err != nil {
@@ -970,8 +963,7 @@ func TestCloudAgentImageModelQueryApprovalRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	args := cloudAgentMediaArgs{Mode: "image", Prompt: "静帧", NodeID: "image-roundtrip", Title: "静帧", SnapshotHash: cloudAgentCanvasHash(doc), ReferenceNodeIDs: []string{"hero"}}
 	if err := json.Unmarshal(wireSpecs, &args); err != nil {
 		t.Fatalf("copy effectiveSpecs failed: %v (%s)", err, wireSpecs)
@@ -1059,8 +1051,7 @@ func TestCloudAgentSparsePresetRealPrepareRejects(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	args := cloudAgentMediaArgs{Mode: "image", Prompt: "静帧", NodeID: "image-sparse", Title: "静帧", ChannelID: "channel", ChannelModelKey: "sparse-image", Size: "16:9", ImageResolution: "2k", SnapshotHash: cloudAgentCanvasHash(doc), ReferenceNodeIDs: []string{"hero"}}
 	run, state := agentMediaRun(t, s, args, "auto")
 	var tasksBefore, ordersBefore int64

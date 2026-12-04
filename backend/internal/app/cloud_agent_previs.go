@@ -43,11 +43,7 @@ func cloudAgentPrevisSceneRead(repo *repository.Repository, userID, canvasID str
 		}
 	}
 
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -219,11 +215,7 @@ func cloudAgentPrevisPreview(repo *repository.Repository, userID, canvasID strin
 	if args.FPS != nil && (*args.FPS < 1 || *args.FPS > 60) {
 		return nil, BadAuthRequest("导演预演 fps 必须在1到60之间")
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}

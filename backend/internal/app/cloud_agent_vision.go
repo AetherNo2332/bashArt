@@ -180,13 +180,9 @@ func currentVisionResourceSHA(s *Service, userID, storageKey string) (string, er
 
 func (s *Service) persistCloudAgentVisionCache(repo *repository.Repository, userID, canvasID string, inspection cloudAgentImageInspection, policy RuntimePolicySetting) error {
 	nodeID := stringValue(inspection.Receipt["nodeId"])
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		return BadAuthRequest("服务端画布内容无法解析，请先重新同步")
 	}
 	var target map[string]any
 	for _, node := range creationMaps(doc["nodes"]) {
@@ -427,13 +423,9 @@ func (s *Service) prepareCloudAgentImageInspection(userID, canvasID string, stat
 	if err := validateCloudAgentID(args.NodeID, "图片节点ID", 80); err != nil {
 		return nil, err
 	}
-	canvas, err := s.repo.CanvasProjectForUser(userID, canvasID)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		return nil, BadAuthRequest("服务端画布内容无法解析，请先重新同步")
 	}
 	imageNodes = cloudAgentInspectedImageNodeCount(doc)
 	var node map[string]any

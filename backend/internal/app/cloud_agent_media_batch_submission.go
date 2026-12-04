@@ -90,11 +90,7 @@ func (s *Service) submitCloudAgentMediaBatchItem(run *model.CloudAgentExecution,
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-		canvas, err := repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
-		if err != nil {
-			return err
-		}
-		doc, err := creationDocument(canvas.PayloadJSON)
+		_, _, doc, err := repo.CanvasDocumentMap(run.UserID, state.Request.CanvasID)
 		if err != nil {
 			return err
 		}
@@ -171,7 +167,7 @@ func (s *Service) settleCloudAgentMediaBatchItem(run *model.CloudAgentExecution,
 			s.emitCloudAgentMediaBatchProgress(run.ID, state, index)
 			return cloudAgentSave(current, state)
 		}
-		before, readErr := repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
+		_, _, beforeJSON, readErr := canvasDocumentMapWithJSON(repo, run.UserID, state.Request.CanvasID)
 		nodeID, writeErr := completeCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, item.NodeID, task, policy)
 		if writeErr != nil {
 			var appErr *AppError
@@ -183,7 +179,7 @@ func (s *Service) settleCloudAgentMediaBatchItem(run *model.CloudAgentExecution,
 			if readErr != nil {
 				return readErr
 			}
-			if err := emitCloudAgentCanvasChange(repo, run.ID, state, cloudAgentMutationInput{UserID: run.UserID, CanvasID: state.Request.CanvasID, BeforeJSON: before.PayloadJSON, Operation: "generate_media_complete"}); err != nil {
+			if err := emitCloudAgentCanvasChange(repo, run.ID, state, cloudAgentMutationInput{UserID: run.UserID, CanvasID: state.Request.CanvasID, BeforeJSON: beforeJSON, Operation: "generate_media_complete"}); err != nil {
 				return err
 			}
 		}

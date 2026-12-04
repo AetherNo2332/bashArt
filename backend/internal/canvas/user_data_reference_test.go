@@ -15,9 +15,7 @@ func TestOperationsPreserveReferenceFields(t *testing.T) {
 		`{"id":"img","type":"image","title":"参考图","metadata":{}},` +
 		`{"id":"target","type":"image","title":"旧标题","metadata":{"inputBindings":[{"id":"node:img:reference","nodeId":"img","mediaType":"image","role":"reference","order":0,"resolution":"latest"}]}}` +
 		`],"connections":[{"id":"ref-1","fromNodeId":"img","toNodeId":"target","managedBy":"reference-fields-v1","referenceOwnerNodeId":"target","referenceBindingId":"node:img:reference"}]}`
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: payload}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, payload)
 	request := CanvasOperationsRequest{MutationID: "rename", ClientCapabilities: []string{CanvasClientCapabilityReferenceFields}, Operations: []CanvasOperation{{Type: "patch_node", ID: "target",
 		Patch:  map[string]json.RawMessage{"title": json.RawMessage(`"新标题"`)},
 		Before: map[string]json.RawMessage{"title": json.RawMessage(`"旧标题"`)}}}}
@@ -29,7 +27,7 @@ func TestOperationsPreserveReferenceFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	var saved map[string]any
-	if err := json.Unmarshal([]byte(project.PayloadJSON), &saved); err != nil {
+	if err := json.Unmarshal([]byte(mustCanvasServiceTestJSON(t, svc.repo, project)), &saved); err != nil {
 		t.Fatal(err)
 	}
 	if saved["referenceFieldsVersion"] != float64(1) {
@@ -68,7 +66,7 @@ func TestCreateCanvasOperationAdoptsDeclarativeReferences(t *testing.T) {
 			t.Fatal(err)
 		}
 		var saved map[string]any
-		if err := json.Unmarshal([]byte(project.PayloadJSON), &saved); err != nil {
+		if err := json.Unmarshal([]byte(mustCanvasServiceTestJSON(t, svc.repo, project)), &saved); err != nil {
 			t.Fatal(err)
 		}
 		return saved

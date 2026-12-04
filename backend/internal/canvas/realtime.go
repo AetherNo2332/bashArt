@@ -12,6 +12,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/repository"
 )
 
 type PresencePoint struct {
@@ -49,9 +50,14 @@ type RealtimeEvent struct {
 	Peer   *CanvasPresence `json:"peer,omitempty"`
 	PeerID string          `json:"peerId,omitempty"`
 	Agent  *AgentPresence  `json:"agent,omitempty"`
-	// canvas_changed only: the committed revision and who wrote it.
-	Revision int64  `json:"revision,omitempty"`
-	Actor    string `json:"actor,omitempty"`
+	// canvas_changed only: the committed revision, surface, seq, changes and who wrote it.
+	Revision      int64           `json:"revision,omitempty"`
+	Actor         string          `json:"actor,omitempty"`
+	Surface       string          `json:"surface,omitempty"`
+	OperationID   string          `json:"operationId,omitempty"`
+	DocumentEpoch string          `json:"documentEpoch,omitempty"`
+	EventSeq      int64           `json:"eventSeq,omitempty"`
+	Changes       json.RawMessage `json:"changes,omitempty"`
 }
 
 type realtimeEnvelope struct {
@@ -153,14 +159,38 @@ func (h *RealtimeHub) Changed(userID, canvasID string) {
 // as canvas_changed so clients can catch up incrementally; other changes
 // (leases, deletion, task admission) keep the revision-less invalidate.
 func (h *RealtimeHub) CanvasChanged(userID, canvasID string, revision int64, actor string) {
-	if revision <= 0 {
-		h.Changed(userID, canvasID)
+	h.PublishCanvasChange(repository.CanvasChange{
+		UserID:   userID,
+		CanvasID: canvasID,
+		Revision: revision,
+		Actor:    actor,
+	})
+}
+
+// PublishCanvasChange announces post-commit canvas updates with optional surface/seq/changes metadata.
+func (h *RealtimeHub) PublishCanvasChange(change repository.CanvasChange) {
+	if change.Revision <= 0 {
+		h.Changed(change.UserID, change.CanvasID)
 		return
 	}
+	actor := change.Actor
 	if actor != "agent" {
 		actor = "browser"
 	}
-	h.publish(realtimeRoom(userID, canvasID), RealtimeEvent{Type: "canvas_changed", Revision: revision, Actor: actor})
+	var rawChanges json.RawMessage
+	if change.ChangesJSON != "" {
+		rawChanges = json.RawMessage(change.ChangesJSON)
+	}
+	h.publish(realtimeRoom(change.UserID, change.CanvasID), RealtimeEvent{
+		Type:          "canvas_changed",
+		Revision:      change.Revision,
+		Actor:         actor,
+		Surface:       change.Surface,
+		OperationID:   change.OperationID,
+		DocumentEpoch: change.DocumentEpoch,
+		EventSeq:      change.EventSeq,
+		Changes:       rawChanges,
+	})
 }
 
 // AgentPresence publishes which nodes an Agent run is touching. Callers own

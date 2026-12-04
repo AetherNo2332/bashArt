@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"strings"
+
+	"yingce/backend/internal/repository"
 )
 
 // 本文件是读账本（L1 新鲜度判据的权威来源）：服务端记录「本 run 读取画布时看到了什么」，
@@ -68,11 +70,16 @@ import (
 // v8: stored field values and complex PatchFields replace sanitized hashes.
 // v9: semantic model/size/params reads include canonical generation options,
 // model identity and legacy mirrors. Old ledgers must be re-read.
-const cloudAgentReadFreshnessVersion = 9
+// v10: B1 field-row ledger records S1 entity commit_revision markers alongside
+// field hashes and verifies under LockCanvasWrite; old v9 ledgers fail closed.
+const cloudAgentReadFreshnessVersion = 10
 
 // cloudAgentCanvasReadLedger 是一次画布读取的账本。
 type cloudAgentCanvasReadLedger struct {
 	Version int64 `json:"version"`
+	// SnapshotCommitRevisions records active S1 field commit revisions per entityKey
+	// observed during reads ("node:"+id -> max commit_revision).
+	SnapshotCommitRevisions map[string]int64 `json:"snapshotCommitRevisions,omitempty"`
 	// Revision 是记账时的画布版本号：两者相等即画布一个字节都没动，可直接放行。
 	//
 	// 它的含义是「**所有**档位都来自这一版」，因此只有整份快照读取（canvas_get_state）
@@ -271,6 +278,46 @@ func cloudAgentReadLedgerRecordFields(ledger *cloudAgentCanvasReadLedger, node m
 		}
 	}
 	return ledger
+}
+
+// cloudAgentRecordLedgerEntityRevisions records active S1 commit_revision markers
+// for read entityKeys when the canvas uses field-row storage.
+func cloudAgentRecordLedgerEntityRevisions(repo *repository.Repository, ownerID, canvasID string, ledger *cloudAgentCanvasReadLedger, entityKeys ...string) {
+	if repo == nil || ledger == nil || canvasID == "" || len(entityKeys) == 0 || !repo.HasFieldSourceSchema() {
+		return
+	}
+	epoch, err := repo.CommandEpoch(ownerID, canvasID)
+	if err != nil || epoch == nil || epoch.Epoch == "" {
+		return
+	}
+	if ledger.SnapshotCommitRevisions == nil {
+		ledger.SnapshotCommitRevisions = map[string]int64{}
+	}
+	for _, key := range entityKeys {
+		fields, err := repo.ActiveCanvasEntityFields(canvasID, epoch.Epoch, key)
+		if err != nil || len(fields) == 0 {
+			continue
+		}
+		maxRev := ledger.SnapshotCommitRevisions[key]
+		for _, field := range fields {
+			if field.CommitRevision > maxRev {
+				maxRev = field.CommitRevision
+			}
+		}
+		if maxRev > 0 {
+			ledger.SnapshotCommitRevisions[key] = maxRev
+		}
+	}
+}
+
+func cloudAgentRecordDeliveredRevisions(repo *repository.Repository, ownerID, canvasID string, ledger *cloudAgentCanvasReadLedger, delivered []cloudAgentDeliveredNode) {
+	entityKeys := make([]string, 0, len(delivered))
+	for _, item := range delivered {
+		if id := stringValue(item.node["id"]); id != "" {
+			entityKeys = append(entityKeys, "node:"+id)
+		}
+	}
+	cloudAgentRecordLedgerEntityRevisions(repo, ownerID, canvasID, ledger, entityKeys...)
 }
 
 // cloudAgentReadLedgerVerifyCanvasOps 用账本核对一批画布操作依据的版本是否还成立。

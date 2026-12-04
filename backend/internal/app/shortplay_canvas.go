@@ -1,12 +1,15 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
@@ -47,18 +50,35 @@ func (s *Service) EnsureShortplayEpisodeCanvas(userID, idOrProject, episodeID st
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return shortplay.EnsureCanvasResult{}, err
 	}
-	now := time.Now()
-	canvas := model.CanvasProject{
-		ID:          episode.CanvasID,
-		UserID:      userID,
-		ProjectID:   owner.ProjectID,
-		Title:       episode.Title,
-		PayloadJSON: shortplayCanvasPayloadJSON(newID(), episode.Title, episode.ScriptText, now),
-		CreatedAt:   now,
-		UpdatedAt:   now,
+	cmds, _ := s.CanvasCommandServices()
+	raw := shortplayCanvasPayloadJSON(newID(), episode.Title, episode.ScriptText, time.Now())
+	var doc commands.Document
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return shortplay.EnsureCanvasResult{}, err
 	}
-	if err := s.repo.UpsertCanvasProject(&canvas); err != nil {
-		// 并发建同一张画布：另一路已经建好了，按「已存在」返回而不是报错。
+	projectID, title := owner.ProjectID, episode.Title
+	res, err := cmds.CommitDocument(context.Background(), commands.DocumentCommitRequest{
+		Principal:   identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
+		CanvasID:    episode.CanvasID,
+		ClientID:    "program:shortplay",
+		Surface:     repository.CanvasChangeSurfaceProgram,
+		Actor:       repository.CanvasChangeActorBrowser,
+		LeaseHolder: repository.LeaseHolder{Kind: repository.LeaseHolderBrowser},
+		AllowCreate: true,
+		CreateOnly:  true,
+		Mutate: func(_ *repository.Repository, _ *model.CanvasProject, _ commands.Document, now time.Time) (commands.DocumentCommitMutation, error) {
+			doc["createdAt"] = now.UTC().Format(time.RFC3339Nano)
+			doc["updatedAt"] = now.UTC().Format(time.RFC3339Nano)
+			doc["projectId"] = projectID
+			doc["title"] = title
+			return commands.DocumentCommitMutation{
+				Document:  doc,
+				ProjectID: &projectID,
+				Title:     &title,
+			}, nil
+		},
+	})
+	if err != nil {
 		if errors.Is(err, repository.ErrCanvasRevisionConflict) {
 			if _, findErr := s.repo.CanvasProjectForUser(userID, episode.CanvasID); findErr == nil {
 				return shortplay.EnsureCanvasResult{CanvasID: episode.CanvasID, Created: false}, nil
@@ -66,7 +86,7 @@ func (s *Service) EnsureShortplayEpisodeCanvas(userID, idOrProject, episodeID st
 		}
 		return shortplay.EnsureCanvasResult{}, err
 	}
-	return shortplay.EnsureCanvasResult{CanvasID: episode.CanvasID, Created: true}, nil
+	return shortplay.EnsureCanvasResult{CanvasID: episode.CanvasID, Created: res.Created}, nil
 }
 
 // ShortplayByCanvas 按画布反查集归属；found=false 表示自由画布，调用方按原逻辑处理。

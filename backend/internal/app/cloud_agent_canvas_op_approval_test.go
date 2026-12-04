@@ -22,7 +22,11 @@ func canvasOpApprovalFixture(t *testing.T) (*Service, *model.CloudAgentExecution
 	call := canvasCommandCall(t, "edit ./submap-1/text-1/content.txt 批准后写入 && rm ./image-9/", "")
 	run, stateValue := agentStagePiOutputForTest(t, s, db, created.ID, "", []cloudAgentCall{call})
 	state := &stateValue
-	state.CanvasRead = &cloudAgentCanvasReadLedger{Version: cloudAgentReadFreshnessVersion, Revision: 1}
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.CanvasRead = &cloudAgentCanvasReadLedger{Version: cloudAgentReadFreshnessVersion, Revision: canvas.Revision}
 	callsBefore, err := json.Marshal(state.Calls)
 	if err != nil {
 		t.Fatal(err)

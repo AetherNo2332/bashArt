@@ -35,11 +35,6 @@ func TestCanvasHistoryHTTPContract(t *testing.T) {
 		&model.User{ID: "history-other", Username: "history-other", Role: model.UserRoleUser, Status: model.UserStatusActive},
 		&model.AuthSession{ID: "history-owner-session", UserID: "history-owner", TokenHash: auth.HashToken("owner-token"), ExpiresAt: now.Add(time.Hour)},
 		&model.AuthSession{ID: "history-other-session", UserID: "history-other", TokenHash: auth.HashToken("other-token"), ExpiresAt: now.Add(time.Hour)},
-		&model.CanvasProject{
-			ID: "history-canvas", UserID: "history-owner", Title: "当前版本", Revision: 3,
-			PayloadJSON: `{"id":"history-canvas","title":"当前版本","revision":3,"nodes":[{"id":"current-secret","type":"text"}],"connections":[]}`,
-			CreatedAt:   now.Add(-time.Hour), UpdatedAt: now,
-		},
 		&model.CanvasSnapshot{
 			ID: "history-snapshot", CanvasID: "history-canvas", UserID: "history-owner", Revision: 1,
 			Title: "旧版本", NodeCount: 1, ConnectionCount: 0, PayloadBytes: 120, Reason: "automatic",
@@ -51,6 +46,10 @@ func TestCanvasHistoryHTTPContract(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	seedHandlerCanvasDoc(t, db, &model.CanvasProject{
+		ID: "history-canvas", UserID: "history-owner", Title: "当前版本", Revision: 3,
+		CreatedAt: now.Add(-time.Hour), UpdatedAt: now,
+	}, `{"id":"history-canvas","title":"当前版本","revision":3,"nodes":[{"id":"current-secret","type":"text"}],"connections":[]}`)
 	svc := service.New(repository.New(db), t.TempDir())
 	previous := runtimeService
 	ConfigureRuntime(svc)
@@ -130,8 +129,8 @@ func TestCanvasHistoryHTTPContract(t *testing.T) {
 	if err := db.First(&current, "id = ?", "history-canvas").Error; err != nil {
 		t.Fatal(err)
 	}
-	if current.Revision != 4 || !strings.Contains(current.PayloadJSON, "old-secret") {
-		t.Fatalf("restore was not persisted: revision=%d payload=%s", current.Revision, current.PayloadJSON)
+	if currentJSON := mustHandlerCanvasJSON(t, db, &current); current.Revision != 4 || !strings.Contains(currentJSON, "old-secret") {
+		t.Fatalf("restore was not persisted: revision=%d payload=%s", current.Revision, currentJSON)
 	}
 	var backup model.CanvasSnapshot
 	if err := db.First(&backup, "canvas_id = ? AND reason = ?", "history-canvas", "before_restore").Error; err != nil {

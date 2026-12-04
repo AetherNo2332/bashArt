@@ -150,15 +150,11 @@ func (s *Service) shortplayPlaceCardsOnCanvas(userID, canvasID string, cards []s
 	if err := s.injectShortplayCardsIntoCanvas(userID, canvasID, cards); err != nil {
 		return nil, err
 	}
-	canvas, err := s.repo.CanvasProjectForUser(userID, canvasID)
+	_, _, doc, err := s.repo.CanvasDocumentMap(userID, canvasID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// 调用方本应先按需建画布；这里再兜一层，避免把原始 record not found 变成 500。
 		return nil, NewAppError(http.StatusConflict, "目标集画布尚未建好，请先进入画布后再投送")
 	}
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +243,7 @@ func (s *Service) shortplayAdoptInputs(userID string, owner *model.Shortplay, re
 	} else if linked {
 		return shortplayAdoptSource{}, nil, BadAuthRequest("这张卡已经在集画布上，直接复制粘贴到目标集即可，不需要收录")
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	doc, _, err := s.repo.CanvasDocumentForProject(canvas)
 	if err != nil {
 		return shortplayAdoptSource{}, nil, BadAuthRequest("源画布内容无法解析，无法收录")
 	}

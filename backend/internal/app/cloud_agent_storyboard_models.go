@@ -47,11 +47,7 @@ func (s *Service) cloudAgentQueryStoryboardModels(userID, canvasID string, args 
 	if err := cloudAgentValidateStoryboardQuery(args, options); err != nil {
 		return nil, err
 	}
-	canvas, err := s.repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}

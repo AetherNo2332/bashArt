@@ -2,11 +2,12 @@ package canvas
 
 import (
 	"encoding/json"
+	"yingce/backend/internal/canvas/snapshots"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 
-func canvasOperationsPayload(canvasID string, existing *model.CanvasProject, req CanvasOperationsRequest) (map[string]json.RawMessage, []CanvasOperation, error) {
+func canvasOperationsPayload(canvasID string, existing *model.CanvasProject, beforeDoc map[string]any, req CanvasOperationsRequest) (map[string]json.RawMessage, []CanvasOperation, error) {
 	isCreate := existing == nil
 	if isCreate && (len(req.Operations) == 0 || req.Operations[0].Type != "create_canvas") {
 		return nil, nil, kernel.NotFound("画布不存在或已删除")
@@ -46,7 +47,7 @@ func canvasOperationsPayload(canvasID string, existing *model.CanvasProject, req
 	} else {
 		// 客户端的 beforeValue 来自 GET 返回的投影（title/projectId 等以数据库列为准），
 		// 字段基线校验必须对同一份投影进行，否则 projectId 列为 "" 而 payload 缺省时会误判冲突。
-		base, err := canvasProjectPayload(*existing)
+		base, err := snapshots.MergeRowMetadata(*existing, beforeDoc)
 		if err != nil {
 			return nil, nil, err
 		}

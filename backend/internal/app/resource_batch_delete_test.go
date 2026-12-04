@@ -27,7 +27,6 @@ func TestPurgeAssetsBatchSharedResourcesAndHistory(t *testing.T) {
 		&model.AssetVersion{ID: "unselected-version", AssetID: "unselected", DefinitionJSON: `{}`},
 		&model.AssetRepresentation{ID: "unselected-representation", AssetVersionID: "unselected-version", Role: "video", MetadataJSON: `{"resourceId":"keep-shared"}`},
 		&model.Task{ID: "batch-task", UserID: "user-1", Status: model.TaskStatusRunning, InputJSON: `{"resourceId":"batch-shared"}`},
-		&model.CanvasProject{ID: "batch-canvas", UserID: "user-1", PayloadJSON: `{"resourceId":"batch-shared"}`},
 		&model.CanvasSnapshot{ID: "batch-snapshot", CanvasID: "batch-canvas", UserID: "user-1", Revision: 1, PayloadJSON: `{}`, CreatedAt: time.Now()},
 		&model.CanvasSnapshotResource{SnapshotID: "batch-snapshot", ResourceID: "batch-shared"},
 	} {
@@ -35,6 +34,7 @@ func TestPurgeAssetsBatchSharedResourcesAndHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "batch-canvas", UserID: "user-1"}, `{"resourceId":"batch-shared"}`)
 	assertCount := func(record any, want int64) {
 		t.Helper()
 		var count int64

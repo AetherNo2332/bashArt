@@ -129,11 +129,7 @@ type cloudAgentMediaAdmissionError struct {
 func (e *cloudAgentMediaAdmissionError) Unwrap() error { return e.error }
 
 func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID string, args cloudAgentMediaArgs, transient ...map[string]cloudAgentTransientReference) (*model.CanvasProject, map[string]any, map[string]any, error) {
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -427,43 +423,12 @@ func (s *Service) fillCloudAgentMediaSnapshotHash(userID, canvasID string, a *cl
 	if a == nil || strings.TrimSpace(a.SnapshotHash) != "" {
 		return nil
 	}
-	canvas, err := s.repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return err
 	}
 	a.SnapshotHash = cloudAgentMediaContentHash(doc)
 	return nil
-}
-
-func saveCloudAgentDocument(repo *repository.Repository, canvas *model.CanvasProject, doc map[string]any, policy RuntimePolicySetting) error {
-	if err := reconcileCloudAgentReferenceFields(doc, canvas.PayloadJSON); err != nil {
-		return err
-	}
-	if err := validateCloudAgentOwnedReferences(repo, canvas.UserID, doc); err != nil {
-		return err
-	}
-	doc["updatedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		return err
-	}
-	if len(raw) > 8<<20 {
-		return BadAuthRequest("画布大小超限")
-	}
-	usage, err := repo.UserStorageUsage(canvas.UserID)
-	if err != nil {
-		return err
-	}
-	if err = validateStructuredStorageQuotaWithPolicy(usage, "canvas", false, int64(len(raw)-len(canvas.PayloadJSON)), policy.Resource); err != nil {
-		return err
-	}
-	before := canvas.PayloadJSON
-	canvas.PayloadJSON = string(raw)
-	return saveCreationCanvasWithHistory(repo, canvas, before)
 }
 
 // Called inside the same transaction as the task, charge reservation and Agent checkpoint.
@@ -479,7 +444,11 @@ func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID str
 	if a.Intent == "new_version" {
 		return nil
 	}
-	beforeJSON := canvas.PayloadJSON
+	beforeRaw, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	beforeJSON := string(beforeRaw)
 	beforeRevision := canvas.Revision
 	if err = projectCloudAgentMediaNode(repo, userID, canvasID, doc, refs, plan, task); err != nil {
 		return err
@@ -613,15 +582,11 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 	if validateCloudAgentID(targetNodeID, "生成节点ID", 80) != nil {
 		return "", &cloudAgentMediaWritebackError{error: creationConflict("任务缺少有效的目标节点记录，未回写画布"), reason: "target_node_unknown"}
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", &cloudAgentMediaWritebackError{error: creationConflict("目标画布不存在或已不可访问，未回写任务状态"), reason: "canvas_unavailable"}
 		}
-		return "", err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
 		return "", err
 	}
 	for _, node := range creationMaps(doc["nodes"]) {
@@ -666,13 +631,9 @@ func cloudAgentMediaVersionWriteback(repo *repository.Repository, userID, canvas
 	if err != nil {
 		return "", err
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	_, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return "", &cloudAgentMediaWritebackError{creationConflict("目标画布不可用，作品保留在资源库"), "canvas_unavailable"}
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		return "", err
 	}
 	nodes, _ := creationObjects(doc["nodes"])
 	if nodes[base.NodeID] == nil && job.Outcome != "applied" {

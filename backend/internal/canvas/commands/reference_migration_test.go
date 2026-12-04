@@ -293,9 +293,6 @@ func TestReferenceMigrationCommandSQLite(t *testing.T) {
 	ctx := context.Background()
 	p := ownerContext().Principal
 	legacy := strings.Replace(commandConflictDocument, `"id":"canvas"`, `"id":"`+snap.CanvasID+`"`, 1)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", legacy).Error; err != nil {
-		t.Fatal(err)
-	}
 	var legacyDoc Document
 	if err := json.Unmarshal([]byte(legacy), &legacyDoc); err != nil {
 		t.Fatal(err)

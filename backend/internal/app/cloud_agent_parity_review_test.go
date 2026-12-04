@@ -11,10 +11,8 @@ import (
 
 func TestAgentParityDatabaseDrawingReadDoesNotExposeNativeCredentials(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "review-canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"draw","type":"drawing","metadata":{"drawingDocument":{"engine":"excalidraw","snapshot":{"elements":[{"id":"shape","type":"rectangle","customData":{"apiKey":"PRIVATE_NATIVE_SENTINEL"},"link":"https://example.com/?signature=PRIVATE_NATIVE_SENTINEL"}],"files":{}}}}}],"connections":[]}`}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "review-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"draw","type":"drawing","metadata":{"drawingDocument":{"engine":"excalidraw","snapshot":{"elements":[{"id":"shape","type":"rectangle","customData":{"apiKey":"PRIVATE_NATIVE_SENTINEL"},"link":"https://example.com/?signature=PRIVATE_NATIVE_SENTINEL"}],"files":{}}}}}],"connections":[]}`)
 	result, err := cloudAgentReadDrawing(s.repo, "user", canvas.ID, parityCall("canvas_read_drawing", map[string]any{"nodeId": "draw"}))
 	if err != nil {
 		return // Rejecting an unsafe synced document is also a safe read outcome.
@@ -27,9 +25,9 @@ func TestAgentParityDatabaseDrawingReadDoesNotExposeNativeCredentials(t *testing
 
 func TestAgentParityDatabaseAssetBindingReplacesResultMetadata(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "review-canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"video","type":"video","metadata":{"status":"success","content":"resource:old","previewContent":"old-preview","videoPreview":{"storageKey":"resource:old-preview"},"naturalWidth":20,"naturalHeight":10,"mimeType":"video/old","bytes":99,"durationMs":888,"hasAudio":true,"producedModel":{"name":"old-model"},"taskOfficialStatus":"completed","agentGenerationContinuation":{"status":"completed","taskId":"old-task"},"generationEffectKeys":["old-effect"]}}],"connections":[]}`}
+	canvas := model.CanvasProject{ID: "review-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"video","type":"video","metadata":{"status":"success","content":"resource:old","previewContent":"old-preview","videoPreview":{"storageKey":"resource:old-preview"},"naturalWidth":20,"naturalHeight":10,"mimeType":"video/old","bytes":99,"durationMs":888,"hasAudio":true,"producedModel":{"name":"old-model"},"taskOfficialStatus":"completed","agentGenerationContinuation":{"status":"completed","taskId":"old-task"},"generationEffectKeys":["old-effect"]}}],"connections":[]}`)
 	for _, item := range []any{
-		&canvas,
 		&model.Resource{ID: "replacement", UserID: "user", Kind: "video", MimeType: "video/mp4", Width: 640, Height: 480, Size: 200, DurationMs: 1000, Status: model.ResourceStatusReady},
 		&model.Asset{ID: "replacement-asset", UserID: "user", Kind: "video", PayloadJSON: `{"data":{"storageKey":"resource:replacement"}}`},
 	} {
@@ -37,7 +35,7 @@ func TestAgentParityDatabaseAssetBindingReplacesResultMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	plan, err := prepareCloudAgentAssetBinding(s.repo, "user", canvas.ID, parityCall("canvas_bind_asset", map[string]any{"nodeId": "video", "assetId": "replacement-asset", "snapshotHash": cloudAgentCanvasHash(doc)}))
 	if err != nil {
 		t.Fatal(err)
@@ -59,18 +57,18 @@ func TestAgentParityDatabaseAssetBindingReplacesResultMetadata(t *testing.T) {
 
 func TestAgentParityDatabaseAssetBindingRejectsCharacterCard(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "review-canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"character","type":"text","metadata":{"workflowKind":"character","characterAssetId":"character-asset","content":"original definition"}}],"connections":[]}`}
-	for _, item := range []any{&canvas, &model.Asset{ID: "text-asset", UserID: "user", Kind: "text", PayloadJSON: `{"data":{"content":"ordinary text asset"}}`}} {
-		if err := db.Create(item).Error; err != nil {
-			t.Fatal(err)
-		}
+	canvas := model.CanvasProject{ID: "review-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"character","type":"text","metadata":{"workflowKind":"character","characterAssetId":"character-asset","content":"original definition"}}],"connections":[]}`)
+	beforeJSON := mustAppCanvasJSON(t, s.repo, &canvas)
+	if err := db.Create(&model.Asset{ID: "text-asset", UserID: "user", Kind: "text", PayloadJSON: `{"data":{"content":"ordinary text asset"}}`}).Error; err != nil {
+		t.Fatal(err)
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	doc, _ := creationDocument(beforeJSON)
 	if _, err := prepareCloudAgentAssetBinding(s.repo, "user", canvas.ID, parityCall("canvas_bind_asset", map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "character", "assetId": "text-asset"})); err == nil {
 		t.Fatal("ordinary text asset accepted for a character-card variant")
 	}
 	saved, err := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if err != nil || saved.PayloadJSON != canvas.PayloadJSON {
+	if err != nil || mustAppCanvasJSON(t, s.repo, saved) != beforeJSON {
 		t.Fatal("rejected asset binding changed the character card")
 	}
 }

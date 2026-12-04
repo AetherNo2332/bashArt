@@ -93,8 +93,19 @@ func (r *Repository) NextPrefixedID(prefix string) (string, error) {
 	return database.AllocatePrefixedID(r.db, prefix)
 }
 
+func (r *Repository) canvasBytesSubquery() (string, int) {
+	if r.HasFieldSourceSchema() {
+		return `(SELECT COALESCE(SUM(length(CAST(COALESCE(cf.value_json, '') AS BLOB))), 0) FROM canvas_fields cf JOIN canvas_document_epoches ce ON ce.canvas_id = cf.canvas_id AND ce.epoch = cf.epoch WHERE ce.owner_id = ? AND cf.deleted = false AND ce.deleted = false)`, 1
+	}
+	if r.db.Migrator().HasColumn(&model.CanvasProject{}, "payload_json") {
+		return `(SELECT COALESCE(SUM(length(CAST(COALESCE(payload_json, '') AS BLOB))), 0) FROM canvas_projects WHERE user_id = ?)`, 1
+	}
+	return `0`, 0
+}
+
 func (r *Repository) UserStorageUsage(userID string) (UserStorageUsage, error) {
 	var usage UserStorageUsage
+	canvasBytesSQL, canvasBytesArgs := r.canvasBytesSubquery()
 	// 队列正文与批次正文按表存在性拼接：只读 fixture 和未迁移 Schema 113 的库
 	// 没有这些表，累计计量不能因此整体失败。
 	query := `
@@ -102,7 +113,7 @@ func (r *Repository) UserStorageUsage(userID string) (UserStorageUsage, error) {
 			(SELECT COUNT(*) FROM assets WHERE user_id = ?) AS asset_count,
 			(SELECT COALESCE(SUM(length(CAST(COALESCE(payload_json, '') AS BLOB))), 0) FROM assets WHERE user_id = ?) AS asset_bytes,
 			(SELECT COUNT(*) FROM canvas_projects WHERE user_id = ?) AS canvas_count,
-			(SELECT COALESCE(SUM(length(CAST(COALESCE(payload_json, '') AS BLOB))), 0) FROM canvas_projects WHERE user_id = ?) AS canvas_bytes,
+			` + canvasBytesSQL + ` AS canvas_bytes,
 			(SELECT COUNT(*) FROM tasks WHERE user_id = ?) AS task_count,
 			(SELECT COALESCE(SUM(length(CAST(COALESCE(prompt, '') AS BLOB)) + length(CAST(COALESCE(input_json, '') AS BLOB)) + length(CAST(COALESCE(result_json, '') AS BLOB)) + length(CAST(COALESCE(media_recovery_json, '') AS BLOB)) + length(CAST(COALESCE(text_draft, '') AS BLOB)) + length(CAST(COALESCE(error, '') AS BLOB))), 0) FROM tasks WHERE user_id = ?)
 			+ (SELECT COALESCE(SUM(length(CAST(COALESCE(message, '') AS BLOB)) + length(CAST(COALESCE(payload, '') AS BLOB))), 0) FROM task_logs WHERE user_id = ?)
@@ -110,7 +121,7 @@ func (r *Repository) UserStorageUsage(userID string) (UserStorageUsage, error) {
 			+ (SELECT COALESCE(SUM(byte_count), 0) FROM task_text_delta WHERE user_id = ?)
 			+ (SELECT COALESCE(SUM(length(CAST(COALESCE(path, '') AS BLOB)) + length(CAST(COALESCE(model, '') AS BLOB)) + length(CAST(COALESCE(provider_request_id, '') AS BLOB)) + length(CAST(COALESCE(error_code, '') AS BLOB)) + length(CAST(COALESCE(error, '') AS BLOB)) + length(CAST(COALESCE(upstream_url, '') AS BLOB)) + length(CAST(COALESCE(request_body, '') AS BLOB)) + length(CAST(COALESCE(response_body, '') AS BLOB))), 0) FROM api_call_logs WHERE user_id = ?)`
 	args := make([]any, 0, 13)
-	for range 10 {
+	for range 3 + canvasBytesArgs + 6 {
 		args = append(args, userID)
 	}
 	if r.agentMessageQueueEnabled {
@@ -141,18 +152,23 @@ func (r *Repository) UserStorageUsage(userID string) (UserStorageUsage, error) {
 // this path avoids scanning unrelated large history rows on every canvas write.
 func (r *Repository) UserStructuredStorageUsage(userID string) (UserStorageUsage, error) {
 	var usage UserStorageUsage
+	canvasBytesSQL, canvasBytesArgs := r.canvasBytesSubquery()
 	query := `
 		SELECT
 			(SELECT COUNT(*) FROM assets WHERE user_id = ?) AS asset_count,
 			(SELECT COALESCE(SUM(length(CAST(COALESCE(payload_json, '') AS BLOB))), 0) FROM assets WHERE user_id = ?) AS asset_bytes,
 			(SELECT COUNT(*) FROM canvas_projects WHERE user_id = ?) AS canvas_count,
-			(SELECT COALESCE(SUM(length(CAST(COALESCE(payload_json, '') AS BLOB))), 0) FROM canvas_projects WHERE user_id = ?) AS canvas_bytes
+			` + canvasBytesSQL + ` AS canvas_bytes
 	`
+	args := make([]any, 0, 4)
+	for range 3 + canvasBytesArgs {
+		args = append(args, userID)
+	}
 	if r.Dialect() == "postgres" {
 		query = strings.ReplaceAll(query, "length(CAST(COALESCE(", "octet_length(COALESCE(")
 		query = strings.ReplaceAll(query, ", '') AS BLOB))", ", ''))")
 	}
-	err := r.db.Raw(query, userID, userID, userID, userID).Scan(&usage).Error
+	err := r.db.Raw(query, args...).Scan(&usage).Error
 	return usage, err
 }
 

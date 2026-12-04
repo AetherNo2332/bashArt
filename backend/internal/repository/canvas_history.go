@@ -36,7 +36,7 @@ const canvasSnapshotSummaryColumns = "id, canvas_id, user_id, revision, title, n
 
 func (r *Repository) CanvasProjectMetadata(userID, id string) (*model.CanvasProject, error) {
 	var project model.CanvasProject
-	err := r.db.Omit("payload_json").Where("id = ? AND user_id = ?", id, userID).First(&project).Error
+	err := r.db.Where("id = ? AND user_id = ?", id, userID).First(&project).Error
 	return &project, err
 }
 
@@ -65,10 +65,18 @@ func (r *Repository) LatestCanvasSnapshotWithReason(userID, canvasID, reason str
 // The successful CAS takes the canvas row lock before inspecting the history.
 // Snapshot creation, reference protection and retention commit with the content.
 func (r *Repository) SaveCanvasWithSnapshot(project *model.CanvasProject, snapshot *model.CanvasSnapshot, resourceIDs, currentResourceIDs []string, cutoff time.Time, limit int, force bool) error {
+	doc, _, err := r.CanvasDocumentForProject(project)
+	if err != nil {
+		return err
+	}
+	return r.SaveCanvasDocumentWithSnapshot(project, doc, snapshot, resourceIDs, currentResourceIDs, cutoff, limit, force)
+}
+
+func (r *Repository) SaveCanvasDocumentWithSnapshot(project *model.CanvasProject, doc map[string]any, snapshot *model.CanvasSnapshot, resourceIDs, currentResourceIDs []string, cutoff time.Time, limit int, force bool) error {
 	next := *project
 	err := r.Transaction(func(repo *Repository) error {
 		// 历史恢复整体替换文档，Agent 命令流以新纪元重置，不能和旧纪元的实体版本混用。
-		if err := repo.upsertCanvasProjectProjected(&next, snapshot != nil && snapshot.Reason == "before_restore"); err != nil {
+		if err := repo.upsertCanvasDocumentProjected(&next, doc, snapshot != nil && snapshot.Reason == "before_restore"); err != nil {
 			return err
 		}
 		return repo.CaptureCanvasSnapshot(project, snapshot, resourceIDs, currentResourceIDs, cutoff, limit, force)
@@ -122,33 +130,7 @@ func (r *Repository) CaptureCanvasSnapshot(project *model.CanvasProject, snapsho
 			}
 		}
 		if len(missingIDs) > 0 {
-			missingSet := make(map[string]struct{}, len(missingIDs))
-			for _, id := range missingIDs {
-				missingSet[id] = struct{}{}
-			}
-			missingRefs := make([]assets.DocumentResourceReference, 0)
-			documents := map[string]string{"current": project.PayloadJSON}
-			if capture {
-				documents["history"] = snapshot.PayloadJSON
-			}
-			for _, source := range []string{"current", "history"} {
-				refs, collectErr := assets.CollectDocumentResourceReferences(documents[source])
-				if collectErr != nil {
-					return collectErr
-				}
-				for _, ref := range refs {
-					if _, missing := missingSet[ref.ResourceID]; missing {
-						ref.Source = source
-						missingRefs = append(missingRefs, ref)
-					}
-				}
-			}
-			for _, id := range missingIDs {
-				if !containsResourceReference(missingRefs, id) {
-					missingRefs = append(missingRefs, assets.DocumentResourceReference{ResourceID: id, Path: "history", ReferenceType: "snapshot"})
-				}
-			}
-			return &CanvasHistoryResourceMissingError{ResourceIDs: missingIDs, References: missingRefs}
+			return r.canvasHistoryMissingError(project, snapshot, capture, missingIDs)
 		}
 		if allowDamagedPreimage {
 			resourceIDs = slices.DeleteFunc(slices.Clone(resourceIDs), func(id string) bool {
@@ -177,6 +159,40 @@ func (r *Repository) CaptureCanvasSnapshot(project *model.CanvasProject, snapsho
 		return err
 	}
 	return deleteCanvasSnapshots(tx, expired)
+}
+
+func (r *Repository) canvasHistoryMissingError(project *model.CanvasProject, snapshot *model.CanvasSnapshot, capture bool, missingIDs []string) error {
+	missingSet := make(map[string]struct{}, len(missingIDs))
+	for _, id := range missingIDs {
+		missingSet[id] = struct{}{}
+	}
+	currentJSON, err := r.CanvasDocumentJSON(project)
+	if err != nil {
+		return err
+	}
+	documents := map[string]string{"current": string(currentJSON)}
+	if capture && snapshot != nil {
+		documents["history"] = snapshot.PayloadJSON
+	}
+	missingRefs := make([]assets.DocumentResourceReference, 0)
+	for _, source := range []string{"current", "history"} {
+		refs, collectErr := assets.CollectDocumentResourceReferences(documents[source])
+		if collectErr != nil {
+			return collectErr
+		}
+		for _, ref := range refs {
+			if _, missing := missingSet[ref.ResourceID]; missing {
+				ref.Source = source
+				missingRefs = append(missingRefs, ref)
+			}
+		}
+	}
+	for _, id := range missingIDs {
+		if !containsResourceReference(missingRefs, id) {
+			missingRefs = append(missingRefs, assets.DocumentResourceReference{ResourceID: id, Path: "history", ReferenceType: "snapshot"})
+		}
+	}
+	return &CanvasHistoryResourceMissingError{ResourceIDs: missingIDs, References: missingRefs}
 }
 
 func (r *Repository) CanvasHistoryReferencesObject(resource *model.Resource) (bool, error) {

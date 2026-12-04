@@ -82,12 +82,8 @@ func realtimeAgentTestRepository(t *testing.T, hub *RealtimeHub) *repository.Rep
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(
-		&model.User{}, &model.CanvasEditLease{}, &model.CanvasProject{}, &model.CanvasUnitLink{}, &model.CanvasShare{},
-		&model.Project{}, &model.ProjectUnit{}, &model.Task{},
-		&model.CanvasDocumentEpoch{}, &model.CanvasEntityVersion{}, &model.CanvasCommandReceipt{}, &model.CanvasCommandEvent{},
-		&model.CanvasActorHistory{}, &model.CanvasCommandResource{}, &model.CanvasCreateReceipt{},
-	); err != nil {
+	migrateCanvasServiceTestTables(t, db)
+	if err := db.AutoMigrate(&model.User{}, &model.Project{}, &model.ProjectUnit{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.User{ID: "user", Username: "user"}).Error; err != nil {
@@ -108,10 +104,8 @@ func TestAgentWritePublishesCanvasChanged(t *testing.T) {
 	defer session.Close()
 	changed := func(e RealtimeEvent) bool { return e.Type == "canvas_changed" }
 
-	created := &model.CanvasProject{ID: "canvas", UserID: "user", Title: "画布", PayloadJSON: `{"id":"canvas","nodes":[{"id":"a","type":"text","title":"A"}]}`}
-	if err := repo.UpsertCanvasProject(created); err != nil {
-		t.Fatal(err)
-	}
+	created := &model.CanvasProject{ID: "canvas", UserID: "user", Title: "画布"}
+	seedCanvasServiceTestDoc(t, repo, created, `{"id":"canvas","nodes":[{"id":"a","type":"text","title":"A"}]}`)
 	event := waitPresenceEvent(t, session, changed)
 	if event.Revision != 1 || event.Actor != "browser" {
 		t.Fatalf("browser save event = %+v", event)
@@ -121,12 +115,16 @@ func TestAgentWritePublishesCanvasChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	beforeDoc, _, err := repo.CanvasDocumentForProject(before)
+	if err != nil {
+		t.Fatal(err)
+	}
 	after := *before
-	after.PayloadJSON = `{"id":"canvas","nodes":[{"id":"a","type":"text","title":"Agent A"}]}`
+	afterDoc := decodeCanvasServiceTestDoc(t, `{"id":"canvas","nodes":[{"id":"a","type":"text","title":"Agent A"}]}`)
 	// Agent writes usually join an outer checkpoint transaction; nothing may be
 	// published until that outer transaction commits.
 	err = repo.CommandTransaction(context.Background(), func(tx *repository.Repository) error {
-		if err := tx.SaveAgentCanvasWrite(before, &after, repository.AgentActor{RunID: "run", UserID: "user"}, nil); err != nil {
+		if err := tx.SaveAgentCanvasDocument(before, &after, beforeDoc, afterDoc, repository.AgentActor{RunID: "run", UserID: "user"}, nil); err != nil {
 			return err
 		}
 		noRealtimeEvent(t, session, changed)
@@ -142,10 +140,14 @@ func TestAgentWritePublishesCanvasChanged(t *testing.T) {
 
 	// A rolled-back Agent write is never announced.
 	current, _ := repo.CanvasProjectForUser("user", "canvas")
+	currentDoc, _, err := repo.CanvasDocumentForProject(current)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rolled := *current
-	rolled.PayloadJSON = `{"id":"canvas","nodes":[]}`
+	rolledDoc := decodeCanvasServiceTestDoc(t, `{"id":"canvas","nodes":[]}`)
 	_ = repo.CommandTransaction(context.Background(), func(tx *repository.Repository) error {
-		if err := tx.SaveAgentCanvasWrite(current, &rolled, repository.AgentActor{RunID: "run", UserID: "user"}, nil); err != nil {
+		if err := tx.SaveAgentCanvasDocument(current, &rolled, currentDoc, rolledDoc, repository.AgentActor{RunID: "run", UserID: "user"}, nil); err != nil {
 			return err
 		}
 		return context.Canceled

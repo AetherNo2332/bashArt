@@ -72,7 +72,6 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		&model.Project{ID: "sdk-drama", UserID: "sdk-user", Name: "SDK drama", Status: model.ProjectStatusActive},
 		&model.DramaProduction{ProjectID: "sdk-drama", UserID: "sdk-user", Status: "paused", Stage: "script", SettingsJSON: agentSDKDramaSettings},
 		&model.DramaEpisode{ID: "sdk-episode", ProjectID: "sdk-drama", Synopsis: "SDK_DRAMA_SOURCE"},
-		&model.CanvasProject{ID: "sdk-canvas", UserID: "sdk-user", Title: "SDK canvas", PayloadJSON: `{"referenceFieldsVersion":1,"nodes":[{"id":"cat","type":"image","title":"SDK image","position":{"x":200,"y":200},"width":240,"height":240,"metadata":{"status":"success","storageKey":"resource:sdk-image"}},{"id":"sdk-board","type":"script","title":"SDK storyboard","position":{"x":450,"y":140},"width":650,"height":480,"metadata":{"storyboardShotCount":"3","storyboardShotDuration":"10","storyboard":{"rows":[{"id":"sdk-locked","shotNumber":1,"durationSeconds":10,"plotDescription":"SDK_LOCKED_SHOT","locked":true},{"id":"sdk-media-row","shotNumber":2,"durationSeconds":5,"plotDescription":"SDK_OLD_SHOT","imageNodeId":"cat"}],"referenceNodeIds":[]}}}],"connections":[],"chatSessions":[],"activeChatId":null,"previsScenes":[],"viewport":{"x":0,"y":0,"k":1}}`},
 		&model.User{ID: "sdk-user-two", Username: "sdk-user-two", Role: model.UserRoleUser, Status: model.UserStatusActive},
 		&model.AuthSession{ID: "sdk-second", UserID: "sdk-user-two", TokenHash: auth.HashToken("sdk-second-token"), ExpiresAt: time.Now().Add(time.Hour)},
 		&model.CreditAccount{UserID: "sdk-user-two", AvailableMicrocredits: 500_000_000},
@@ -81,6 +80,7 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "sdk-canvas", UserID: "sdk-user", Title: "SDK canvas"}, `{"referenceFieldsVersion":1,"nodes":[{"id":"cat","type":"image","title":"SDK image","position":{"x":200,"y":200},"width":240,"height":240,"metadata":{"status":"success","storageKey":"resource:sdk-image"}},{"id":"sdk-board","type":"script","title":"SDK storyboard","position":{"x":450,"y":140},"width":650,"height":480,"metadata":{"storyboardShotCount":"3","storyboardShotDuration":"10","storyboard":{"rows":[{"id":"sdk-locked","shotNumber":1,"durationSeconds":10,"plotDescription":"SDK_LOCKED_SHOT","locked":true},{"id":"sdk-media-row","shotNumber":2,"durationSeconds":5,"plotDescription":"SDK_OLD_SHOT","imageNodeId":"cat"}],"referenceNodeIds":[]}}}],"connections":[],"chatSessions":[],"activeChatId":null,"previsScenes":[],"viewport":{"x":0,"y":0,"k":1}}`)
 	dataDir := t.TempDir()
 	agentSDKSeedImage(t, db, dataDir)
 	svc := service.New(repository.New(db), dataDir)
@@ -94,9 +94,7 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		seedAgentSDKScopedSkills(t, svc)
 	}
 	if agentContextServeEnabled() {
-		if err := db.Create(&model.CanvasProject{ID: "sdk-canvas-two", UserID: "sdk-user", Title: "SDK canvas two", PayloadJSON: `{"referenceFieldsVersion":1,"nodes":[{"id":"two-text","type":"text","title":"第二张画布","metadata":{"content":"SECOND_CANVAS"}}],"connections":[],"chatSessions":[],"activeChatId":null,"previsScenes":[],"viewport":{"x":0,"y":0,"k":1}}`}).Error; err != nil {
-			t.Fatal(err)
-		}
+		seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "sdk-canvas-two", UserID: "sdk-user", Title: "SDK canvas two"}, `{"referenceFieldsVersion":1,"nodes":[{"id":"two-text","type":"text","title":"第二张画布","metadata":{"content":"SECOND_CANVAS"}}],"connections":[],"chatSessions":[],"activeChatId":null,"previsScenes":[],"viewport":{"x":0,"y":0,"k":1}}`)
 	}
 	previous := runtimeService
 	ConfigureRuntime(svc)
@@ -424,8 +422,8 @@ func agentSDKSeedIsolation(t *testing.T, db *gorm.DB, svc *service.Service) {
 			canvas := fmt.Sprintf("isolation-%d-canvas-%d", userIndex, objectIndex)
 			drama := fmt.Sprintf("isolation-%d-drama-%d", userIndex, objectIndex)
 			doc := fmt.Sprintf(`{"nodes":[{"id":"source","type":"text","metadata":{"content":"SDK_SOURCE_%d_canvas_%d"}}]}`, userIndex, objectIndex)
+			seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: canvas, UserID: userID}, doc)
 			for _, row := range []any{
-				&model.CanvasProject{ID: canvas, UserID: userID, PayloadJSON: doc},
 				&model.Project{ID: drama, UserID: userID, Name: drama, Status: model.ProjectStatusActive},
 				&model.DramaProduction{ProjectID: drama, UserID: userID, Status: "paused", Stage: "script", SettingsJSON: agentSDKDramaSettings},
 				&model.DramaEpisode{ID: drama + "-ep", ProjectID: drama, Synopsis: fmt.Sprintf("SDK_SOURCE_%d_drama_%d", userIndex, objectIndex)},

@@ -71,7 +71,6 @@ mock.module("@/services/user-data-sync", () => ({
     saveRemoteUserDataNow: async () => {
         if (preparationFailure) throw preparationFailure;
     },
-    applyAgentCanvasPatches: async () => {},
     refreshCanvasAfterAgent: async () => {},
 }));
 const mockedStorage = {

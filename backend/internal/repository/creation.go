@@ -104,9 +104,6 @@ func (r *Repository) SaveCreationSubmission(item *model.CreationSubmission) erro
 func (r *Repository) RevokeCreationSubmissions(runID string) error {
 	return r.db.Model(&model.CreationSubmission{}).Where("run_id = ? AND task_id IS NULL AND revoked_at IS NULL", runID).Update("revoked_at", time.Now()).Error
 }
-func (r *Repository) CreateCreationCanvas(canvas *model.CanvasProject) error {
-	return r.UpsertCanvasProject(canvas)
-}
 
 // Capture server-side configuration versions, never channel credentials.
 func (r *Repository) CreationPriceSignature(task *model.Task, channelID, modelKey string) (string, error) {

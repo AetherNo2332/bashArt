@@ -186,7 +186,9 @@ func (r *Repository) UserCanvasProjectsPage(userID string, page int, pageSize in
 	order := "updated_at desc, id asc"
 	if sort == "name" {
 		order = "title asc, id asc"
-	} else if sort == "nodes" {
+	} else if sort == "nodes" && r.HasFieldSourceSchema() {
+		order = "(SELECT COUNT(*) FROM canvas_entities ce JOIN canvas_document_epoches ep ON ep.canvas_id = ce.canvas_id AND ep.epoch = ce.epoch WHERE ce.canvas_id = canvas_projects.id AND ep.deleted = false AND ce.deleted = false AND ce.entity_key LIKE 'node:%') desc, canvas_projects.id asc"
+	} else if sort == "nodes" && r.db.Migrator().HasColumn(&model.CanvasProject{}, "payload_json") {
 		order = "COALESCE(json_array_length(payload_json, '$.nodes'), 0) desc, id asc"
 		if r.db.Dialector.Name() == "postgres" {
 			order = "COALESCE(jsonb_array_length(payload_json::jsonb->'nodes'), 0) desc, id asc"

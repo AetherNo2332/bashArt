@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -19,9 +20,7 @@ import (
 func TestCanvasOperationFormatRequiresClientCapability(t *testing.T) {
 	svc, _ := newCanvasStorageFormatTestService(t)
 	original := `{"id":"canvas","referenceFieldsVersion":1,"title":"旧标题","nodes":[{"id":"node","title":"旧"}],"connections":[]}`
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Title: "旧标题", Revision: 1, PayloadJSON: original}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Title: "旧标题", Revision: 1}, original)
 	staleRequest := CanvasOperationsRequest{
 		MutationID: "old-client",
 		Operations: []CanvasOperation{{
@@ -81,14 +80,15 @@ func TestCanvasOperationWithoutCapabilityCreatesLegacyDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	var saved map[string]any
-	if err := json.Unmarshal([]byte(project.PayloadJSON), &saved); err != nil {
+	savedJSON := mustCanvasServiceTestJSON(t, svc.repo, project)
+	if err := json.Unmarshal([]byte(savedJSON), &saved); err != nil {
 		t.Fatal(err)
 	}
 	if _, marked := saved["referenceFieldsVersion"]; marked {
-		t.Fatalf("old client was silently upgraded: %s", project.PayloadJSON)
+		t.Fatalf("old client was silently upgraded: %s", savedJSON)
 	}
 	if edges, _ := saved["connections"].([]any); len(edges) != 1 {
-		t.Fatalf("legacy connection was not preserved: %s", project.PayloadJSON)
+		t.Fatalf("legacy connection was not preserved: %s", savedJSON)
 	}
 }
 
@@ -114,11 +114,12 @@ func TestCanvasOperationCreateAcceptsReferenceFieldsVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	var saved map[string]any
-	if err := json.Unmarshal([]byte(project.PayloadJSON), &saved); err != nil {
+	savedJSON := mustCanvasServiceTestJSON(t, svc.repo, project)
+	if err := json.Unmarshal([]byte(savedJSON), &saved); err != nil {
 		t.Fatal(err)
 	}
 	if saved["referenceFieldsVersion"] != float64(1) {
-		t.Fatalf("referenceFieldsVersion = %#v, want 1: %s", saved["referenceFieldsVersion"], project.PayloadJSON)
+		t.Fatalf("referenceFieldsVersion = %#v, want 1: %s", saved["referenceFieldsVersion"], savedJSON)
 	}
 	if edges, _ := saved["connections"].([]any); len(edges) != 0 {
 		t.Fatalf("field-only create persisted %d projected edges", len(edges))
@@ -148,15 +149,16 @@ func TestCanvasOperationCreateNormalizesReferenceFieldsImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	var saved map[string]any
-	if err := json.Unmarshal([]byte(project.PayloadJSON), &saved); err != nil {
+	savedJSON := mustCanvasServiceTestJSON(t, svc.repo, project)
+	if err := json.Unmarshal([]byte(savedJSON), &saved); err != nil {
 		t.Fatal(err)
 	}
 	if saved["referenceFieldsVersion"] != float64(1) {
-		t.Fatalf("referenceFieldsVersion = %#v, want 1: %s", saved["referenceFieldsVersion"], project.PayloadJSON)
+		t.Fatalf("referenceFieldsVersion = %#v, want 1: %s", saved["referenceFieldsVersion"], savedJSON)
 	}
 	edges, _ := saved["connections"].([]any)
 	if len(edges) != 1 {
-		t.Fatalf("normalized connection count = %d, want 1: %s", len(edges), project.PayloadJSON)
+		t.Fatalf("normalized connection count = %d, want 1: %s", len(edges), savedJSON)
 	}
 	edge, _ := edges[0].(map[string]any)
 	if edge["managedBy"] != "reference-fields-v1" || edge["id"] == "legacy" || edge["referenceOwnerNodeId"] != "target" {
@@ -239,9 +241,7 @@ func TestCanvasOperationCreateRejectsUnresolvedReferenceFormat(t *testing.T) {
 func TestCanvasOperationFormatVersionIsCreateOnly(t *testing.T) {
 	svc, _ := newCanvasStorageFormatTestService(t)
 	original := `{"id":"canvas","referenceFieldsVersion":1,"nodes":[],"connections":[]}`
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, PayloadJSON: original}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1}, original)
 	request := CanvasOperationsRequest{
 		MutationID:         "rewrite-version",
 		ClientCapabilities: []string{CanvasClientCapabilityReferenceFields},
@@ -259,9 +259,7 @@ func TestCanvasOperationFormatVersionIsCreateOnly(t *testing.T) {
 func TestCanvasOperationFormatRejectsConnectionWrites(t *testing.T) {
 	svc, _ := newCanvasStorageFormatTestService(t)
 	original := `{"id":"canvas","referenceFieldsVersion":1,"nodes":[{"id":"a"},{"id":"b"}],"connections":[]}`
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, PayloadJSON: original}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1}, original)
 	request := CanvasOperationsRequest{
 		MutationID:         "legacy-connection-write",
 		ClientCapabilities: []string{CanvasClientCapabilityReferenceFields},
@@ -281,9 +279,7 @@ func TestCanvasOperationFormatRejectsConnectionWrites(t *testing.T) {
 func TestCanvasOperationFormatPersistsBookkeepingFields(t *testing.T) {
 	svc, _ := newCanvasStorageFormatTestService(t)
 	original := `{"id":"canvas","referenceFieldsVersion":1,"nodes":[],"connections":[]}`
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, PayloadJSON: original}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1}, original)
 	request := CanvasOperationsRequest{
 		MutationID:         "bookkeeping",
 		ClientCapabilities: []string{CanvasClientCapabilityReferenceFields},
@@ -300,22 +296,21 @@ func TestCanvasOperationFormatPersistsBookkeepingFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	var saved map[string]any
-	if err := json.Unmarshal([]byte(project.PayloadJSON), &saved); err != nil {
+	savedJSON := mustCanvasServiceTestJSON(t, svc.repo, project)
+	if err := json.Unmarshal([]byte(savedJSON), &saved); err != nil {
 		t.Fatal(err)
 	}
 	counters, _ := saved["idCounters"].(map[string]any)
 	presentation, _ := saved["edgePresentation"].(map[string]any)
 	if counters["image"] != float64(2) || presentation["conn:r1:b:a"] == nil {
-		t.Fatalf("bookkeeping fields missing: %s", project.PayloadJSON)
+		t.Fatalf("bookkeeping fields missing: %s", savedJSON)
 	}
 }
 
 func TestCanvasOperationReferenceFormatReplaysReceiptAndRejectsChangedPayload(t *testing.T) {
 	svc, _ := newCanvasStorageFormatTestService(t)
 	original := `{"id":"canvas","referenceFieldsVersion":1,"nodes":[{"id":"node","title":"v1"}],"connections":[]}`
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, PayloadJSON: original}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1}, original)
 	request := CanvasOperationsRequest{
 		MutationID:         "reference-replay",
 		ClientCapabilities: []string{CanvasClientCapabilityReferenceFields},
@@ -353,8 +348,8 @@ func TestCanvasOperationReferenceFormatReplaysReceiptAndRejectsChangedPayload(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if project.Revision != 2 || !strings.Contains(project.PayloadJSON, `"title":"v2"`) {
-		t.Fatalf("changed replay mutated document: revision=%d payload=%s", project.Revision, project.PayloadJSON)
+	if savedJSON := mustCanvasServiceTestJSON(t, svc.repo, project); project.Revision != 2 || !strings.Contains(savedJSON, `"title":"v2"`) {
+		t.Fatalf("changed replay mutated document: revision=%d payload=%s", project.Revision, savedJSON)
 	}
 	receipt, err := svc.repo.CanvasMutationReceiptForUser("user", "canvas", request.MutationID)
 	if err != nil || receipt.Revision != 2 {
@@ -381,8 +376,8 @@ func TestCanvasSaveReferenceFormatRejectsStaleRevisionWithoutChange(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if project.Revision != 2 || !strings.Contains(project.PayloadJSON, `"title":"v2"`) {
-		t.Fatalf("stale save changed document: revision=%d payload=%s", project.Revision, project.PayloadJSON)
+	if savedJSON := mustCanvasServiceTestJSON(t, svc.repo, project); project.Revision != 2 || !strings.Contains(savedJSON, `"title":"v2"`) {
+		t.Fatalf("stale save changed document: revision=%d payload=%s", project.Revision, savedJSON)
 	}
 }
 
@@ -407,9 +402,7 @@ func TestCanvasOperationFormatDiffSkipsProjectedConnections(t *testing.T) {
 func TestCanvasOperationTransactionFailureRollsBackDocumentAndReceipt(t *testing.T) {
 	svc, db := newCanvasStorageFormatTestService(t)
 	original := `{"id":"canvas","referenceFieldsVersion":1,"nodes":[{"id":"node","title":"旧"}],"connections":[]}`
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, PayloadJSON: original}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1}, original)
 	const callbackName = "test:fail-canvas-receipt-finalize"
 	if err := db.Callback().Update().Before("gorm:update").Register(callbackName, func(tx *gorm.DB) {
 		if tx.Statement.Table == "canvas_mutation_receipts" {
@@ -437,9 +430,7 @@ func TestCanvasOperationTransactionFailureRollsBackDocumentAndReceipt(t *testing
 func TestCanvasOperationRejectsOtherUserWithoutSideEffects(t *testing.T) {
 	svc, _ := newCanvasStorageFormatTestService(t)
 	original := `{"id":"canvas","referenceFieldsVersion":1,"nodes":[{"id":"node","title":"旧"}],"connections":[]}`
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "owner", Revision: 1, PayloadJSON: original}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "owner", Revision: 1}, original)
 	request := CanvasOperationsRequest{
 		MutationID:         "intruder",
 		ClientCapabilities: []string{CanvasClientCapabilityReferenceFields},
@@ -461,8 +452,16 @@ func assertCanvasStorageUnchanged(t *testing.T, svc *Service, userID, canvasID, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if project.PayloadJSON != payload || project.Revision != revision {
-		t.Fatalf("canvas changed after rejected write: revision=%d payload=%s", project.Revision, project.PayloadJSON)
+	savedJSON := mustCanvasServiceTestJSON(t, svc.repo, project)
+	wantDoc := decodeCanvasServiceTestDoc(t, payload)
+	savedDoc := decodeCanvasServiceTestDoc(t, savedJSON)
+	for _, metaKey := range []string{"createdAt", "updatedAt", "projectId", "revision", "title"} {
+		if _, exists := wantDoc[metaKey]; !exists {
+			delete(savedDoc, metaKey)
+		}
+	}
+	if !reflect.DeepEqual(savedDoc, wantDoc) || project.Revision != revision {
+		t.Fatalf("canvas changed after rejected write: revision=%d payload=%s", project.Revision, savedJSON)
 	}
 	if _, err := svc.repo.CanvasMutationReceiptForUser(userID, canvasID, mutationID); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("rejected write retained a receipt: %v", err)
@@ -475,9 +474,7 @@ func newCanvasStorageFormatTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.CanvasEditLease{}, &model.CanvasProject{}, &model.CanvasSnapshot{}, &model.CanvasSnapshotResource{}, &model.CanvasMutationReceipt{}, &model.CanvasShare{}, &model.CanvasUnitLink{}, &model.Task{}, &model.CloudAgentExecution{}, &model.Resource{}, &model.Asset{}); err != nil {
-		t.Fatal(err)
-	}
+	migrateCanvasServiceTestTables(t, db)
 	sqlDB, _ := db.DB()
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	return New(repository.New(db), nil), db

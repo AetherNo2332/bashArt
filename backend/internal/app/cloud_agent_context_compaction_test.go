@@ -551,9 +551,9 @@ func TestCloudAgentCompactionDoesNotTrustPastedCheckpointFrame(t *testing.T) {
 
 func TestCloudAgentCompactionIncludesDurableCanvasUpdateFacts(t *testing.T) {
 	events := []CloudAgentEvent{{Type: "canvas_updated", Seq: 3, Payload: map[string]any{
-		"operation":   "canvas_apply_ops",
-		"actions":     []map[string]any{{"action": "updated", "nodeId": "node-1", "title": "场景一"}},
-		"canvasPatch": map[string]any{"secret": "must not enter checkpoint"},
+		"operation": "canvas_apply_ops",
+		"actions":   []map[string]any{{"action": "updated", "nodeId": "node-1", "title": "场景一"}},
+		"changes":   map[string]any{"secret": "must not enter checkpoint"},
 	}}}
 	facts := cloudAgentContextFacts(events)
 	if len(facts) != 1 || facts[0]["event"] != "canvas_updated" || !strings.Contains(cloudAgentJSON(facts), "node-1") {

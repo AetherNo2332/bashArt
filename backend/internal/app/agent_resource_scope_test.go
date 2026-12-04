@@ -45,23 +45,18 @@ func TestAgentResourceScope(t *testing.T) {
 		if err := db.Create(&asset).Error; err != nil {
 			t.Fatal(err)
 		}
-		canvas, err := s.repo.CanvasProjectForUser("user", req.CanvasID)
+		canvasRow, _, docMap, err := s.repo.CanvasDocumentMap("user", req.CanvasID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		doc, err := creationDocument(canvas.PayloadJSON)
-		if err != nil {
-			t.Fatal(err)
-		}
-		nodes := creationMaps(doc["nodes"])
+		nodes := creationMaps(docMap["nodes"])
 		cloudAgentNodeMetadata(nodes[0])["assetId"] = asset.ID
-		doc["nodes"] = mapsAsAny(nodes)
-		raw, _ := json.Marshal(doc)
-		if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+		docMap["nodes"] = mapsAsAny(nodes)
+		if err := s.repo.UpsertCanvasDocument(canvasRow, docMap); err != nil {
 			t.Fatal(err)
 		}
 		visible, err := cloudAgentReadTool(s.repo, "user", &state, piAgentTestCall("assets", "canvas_list_assets", `{}`), s)
-		raw, _ = json.Marshal(visible)
+		raw, _ := json.Marshal(visible)
 		if err != nil || !strings.Contains(string(raw), "BOUND_ASSET") || strings.Contains(string(raw), "PRIVATE_ASSET") {
 			t.Fatalf("bound asset visibility: %s %v", raw, err)
 		}
@@ -101,9 +96,7 @@ func TestAgentResourceScope(t *testing.T) {
 		if refs, err := s.cloudAgentImageReferences("user", req, &history, true); err != nil || len(refs) != 1 {
 			t.Fatalf("model input rejected the authorized image: %v %v", refs, err)
 		}
-		if err := db.Model(canvas).Update("payload_json", `{"nodes":[],"connections":[]}`).Error; err != nil {
-			t.Fatal(err)
-		}
+		updateAppCanvasDoc(t, db, canvas, `{"nodes":[],"connections":[]}`)
 		if _, err := s.cloudAgentImageReferences("user", req, &history, true); err == nil || !strings.Contains(err.Error(), "当前业务未授权图片") {
 			t.Fatalf("replayed image survived revocation: %v", err)
 		}

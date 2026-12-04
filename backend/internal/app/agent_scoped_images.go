@@ -74,11 +74,7 @@ func (s *Service) agentScopedImageKeys(userID string, scope AgentBusinessScope) 
 	if scope.Type != "canvas" {
 		return authorized, nil
 	}
-	canvas, err := s.repo.CanvasProjectForUser(userID, scope.ID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap(userID, scope.ID)
 	if err != nil {
 		return nil, err
 	}

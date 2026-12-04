@@ -25,9 +25,7 @@ func shotMigrationSeed(t *testing.T, svc *Service, id string, revision int64) {
 	if err := svc.repo.Create(&model.Asset{ID: "a1", UserID: "user", Kind: "image", Status: model.AssetVersionStatusConfirmed, PayloadJSON: `{"id":"a1","kind":"image","storageKey":"resource:r1"}`}); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.repo.Create(&model.CanvasProject{ID: id, UserID: "user", Title: "旧分镜", PayloadJSON: payload, Revision: revision}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: id, UserID: "user", Title: "旧分镜", Revision: revision}, payload)
 }
 
 func TestShotMigrationSwitchesRowsAndRestoresPreimage(t *testing.T) {
@@ -61,7 +59,7 @@ func TestShotMigrationSwitchesRowsAndRestoresPreimage(t *testing.T) {
 		t.Fatal(err)
 	}
 	var doc map[string]any
-	if err := json.Unmarshal([]byte(project.PayloadJSON), &doc); err != nil {
+	if err := json.Unmarshal([]byte(mustCanvasServiceTestJSON(t, svc.repo, project)), &doc); err != nil {
 		t.Fatal(err)
 	}
 	if doc["referenceFieldsVersion"] != float64(1) {
@@ -101,7 +99,7 @@ func TestShotMigrationSwitchesRowsAndRestoresPreimage(t *testing.T) {
 		t.Fatal(err)
 	}
 	var restoredDoc map[string]any
-	if err := json.Unmarshal([]byte(restored.PayloadJSON), &restoredDoc); err != nil {
+	if err := json.Unmarshal([]byte(mustCanvasServiceTestJSON(t, svc.repo, restored)), &restoredDoc); err != nil {
 		t.Fatal(err)
 	}
 	restoredBoard := canvasObject(canvasObject(nodeByID(restoredDoc)["board"]["metadata"])["storyboard"])
@@ -193,7 +191,7 @@ func TestShotMigrationBlocksActiveTasksAndPreservesNewerEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	var copyDoc map[string]any
-	if err := json.Unmarshal([]byte(copyProject.PayloadJSON), &copyDoc); err != nil {
+	if err := json.Unmarshal([]byte(mustCanvasServiceTestJSON(t, svc.repo, copyProject)), &copyDoc); err != nil {
 		t.Fatal(err)
 	}
 	copyBoard := canvasObject(canvasObject(nodeByID(copyDoc)["board"]["metadata"])["storyboard"])

@@ -1,4 +1,4 @@
-package commands
+package commands_test
 
 import (
 	"context"
@@ -9,16 +9,17 @@ import (
 	"time"
 
 	canvasdomain "yingce/backend/internal/canvas"
+	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
 func TestCommandVersionSnapshotsCaptureInitialThrottleHostAndRetention(t *testing.T) {
-	svc, db, _, before := parityCommandFixture(t)
+	svc, db, _, before := commands.ParityCommandTestFixture(t)
 	repo := repository.New(db)
 	domain := canvasdomain.New(repo, nil)
-	ctx, p := context.Background(), ownerContext().Principal
-	create := CreateCanvasRequest{ClientID: "client", OperationID: "initial-version", InitialOperations: []Operation{{Type: "add_node", ID: "initial-node", NodeType: "text", X: num(0), Y: num(0)}}}
+	ctx, p := context.Background(), commands.OwnerTestContext().Principal
+	create := commands.CreateCanvasRequest{ClientID: "client", OperationID: "initial-version", InitialOperations: []commands.Operation{{Type: "add_node", ID: "initial-node", NodeType: "text", X: commands.NumTestPtr(0), Y: commands.NumTestPtr(0)}}}
 	created, err := svc.Create(ctx, p, create)
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +39,7 @@ func TestCommandVersionSnapshotsCaptureInitialThrottleHostAndRetention(t *testin
 	if err != nil || len(initial.Snapshots) != 1 || initial.Snapshots[0].Revision != 1 {
 		t.Fatalf("command-only initial history: %+v %v", initial, err)
 	}
-	first, err := svc.Execute(ctx, p, edit(before, "a", "first command save", "history-first"))
+	first, err := svc.Execute(ctx, p, commands.EditTestCommand(before, "a", "first command save", "history-first"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +54,7 @@ func TestCommandVersionSnapshotsCaptureInitialThrottleHostAndRetention(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := edit(current, "a", "after interval", "history-after-interval")
+	req := commands.EditTestCommand(current, "a", "after interval", "history-after-interval")
 	receipt, err := svc.Execute(ctx, p, req)
 	if err != nil {
 		t.Fatal(err)
@@ -72,9 +73,9 @@ func TestCommandVersionSnapshotsCaptureInitialThrottleHostAndRetention(t *testin
 	if err = db.Model(&model.CanvasSnapshot{}).Where("canvas_id = ?", before.CanvasID).Update("created_at", time.Now().Add(-10*time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
-	hostReq := Command{Protocol: 1, CanvasID: before.CanvasID, DocumentEpoch: before.DocumentEpoch, ClientID: "client", OperationID: "history-host", BaseRevision: receipt.Revision}
-	_, fresh, err := svc.ExecuteHost(ctx, p, hostReq, "task_result", nil, false, func(_ *repository.Repository, doc Document) (Document, map[string]bool, error) {
-		maps(doc["nodes"])[0]["metadata"].(map[string]any)["content"] = "host result"
+	hostReq := commands.Command{Protocol: 1, CanvasID: before.CanvasID, DocumentEpoch: before.DocumentEpoch, ClientID: "client", OperationID: "history-host", BaseRevision: receipt.Revision}
+	_, fresh, err := svc.ExecuteHost(ctx, p, hostReq, "task_result", nil, false, func(_ *repository.Repository, doc commands.Document) (commands.Document, map[string]bool, error) {
+		commands.MapsTestValue(doc["nodes"])[0]["metadata"].(map[string]any)["content"] = "host result"
 		return doc, nil, nil
 	})
 	if err != nil || !fresh {
@@ -97,7 +98,7 @@ func TestCommandVersionSnapshotsCaptureInitialThrottleHostAndRetention(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = svc.Execute(ctx, p, edit(current, "a", "retention save", "history-retention")); err != nil {
+	if _, err = svc.Execute(ctx, p, commands.EditTestCommand(current, "a", "retention save", "history-retention")); err != nil {
 		t.Fatal(err)
 	}
 	var count int64
@@ -109,7 +110,7 @@ func TestCommandVersionSnapshotsCaptureInitialThrottleHostAndRetention(t *testin
 func TestCommandRestorePreservesCurrentMetadataAndVisibleBackup(t *testing.T) {
 	for _, association := range []string{"moved", "independent"} {
 		t.Run(association, func(t *testing.T) {
-			svc, db, _, before := parityCommandFixture(t)
+			svc, db, _, before := commands.ParityCommandTestFixture(t)
 			repo := repository.New(db)
 			domain := canvasdomain.New(repo, nil)
 			currentProject := "current-project"
@@ -123,27 +124,23 @@ func TestCommandRestorePreservesCurrentMetadataAndVisibleBackup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			historical, err := cloneDocument(before.Document)
+			historical, err := commands.CloneTestDocument(before.Document)
 			if err != nil {
 				t.Fatal(err)
 			}
 			historical["projectId"], historical["createdAt"] = "old-project", "2000-01-01T00:00:00Z"
-			maps(historical["nodes"])[0]["metadata"].(map[string]any)["content"] = "historical content"
-			ctx, p := context.Background(), ownerContext().Principal
+			commands.MapsTestValue(historical["nodes"])[0]["metadata"].(map[string]any)["content"] = "historical content"
+			ctx, p := context.Background(), commands.OwnerTestContext().Principal
 			restored, err := svc.RestoreVersion(ctx, p, before.CanvasID, before.DocumentEpoch, "client", "restore-current-metadata", before.Revision, historical)
 			if err != nil {
 				t.Fatal(err)
 			}
-			created, parseErr := time.Parse(time.RFC3339Nano, text(restored.Document["createdAt"]))
+			created, parseErr := time.Parse(time.RFC3339Nano, commands.TextTestValue(restored.Document["createdAt"]))
 			if restored.Document["projectId"] != currentProject || parseErr != nil || !created.Equal(row.CreatedAt) {
 				t.Errorf("restored metadata diverges: project=%v created=%v authority=%s/%s", restored.Document["projectId"], restored.Document["createdAt"], currentProject, row.CreatedAt)
 			}
-			stored, err := repo.CanvasProjectForUser("owner", before.CanvasID)
+			stored, _, payload, err := repo.CanvasDocumentMap("owner", before.CanvasID)
 			if err != nil {
-				t.Fatal(err)
-			}
-			var payload Document
-			if err = json.Unmarshal([]byte(stored.PayloadJSON), &payload); err != nil {
 				t.Fatal(err)
 			}
 			if stored.ProjectID != currentProject || !stored.CreatedAt.Equal(row.CreatedAt) || payload["projectId"] != currentProject {
@@ -157,11 +154,11 @@ func TestCommandRestorePreservesCurrentMetadataAndVisibleBackup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var backupDoc Document
+			var backupDoc commands.Document
 			if err = json.Unmarshal([]byte(backup.PayloadJSON), &backupDoc); err != nil {
 				t.Fatal(err)
 			}
-			if backupDoc["projectId"] != currentProject || maps(backupDoc["nodes"])[0]["metadata"].(map[string]any)["content"] != "" {
+			if backupDoc["projectId"] != currentProject || commands.MapsTestValue(backupDoc["nodes"])[0]["metadata"].(map[string]any)["content"] != "" {
 				t.Fatalf("backup is not the authoritative preimage: %+v", backupDoc)
 			}
 			replay, err := svc.RestoreVersion(ctx, p, before.CanvasID, before.DocumentEpoch, "client", "restore-current-metadata", before.Revision, historical)
@@ -177,25 +174,25 @@ func TestCommandRestorePreservesCurrentMetadataAndVisibleBackup(t *testing.T) {
 }
 
 func TestCommandSnapshotFailureRollsBackHostDocumentReceiptAndSideEffects(t *testing.T) {
-	svc, db, _, before := commandFixture(t)
+	svc, db, _, before := commands.CommandTestFixture(t)
 	if err := db.Model(&model.CanvasSnapshot{}).Where("canvas_id = ?", before.CanvasID).Update("created_at", time.Now().Add(-10*time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Exec(`CREATE TRIGGER fail_command_snapshot BEFORE INSERT ON canvas_snapshots BEGIN SELECT RAISE(ABORT, 'snapshot unavailable'); END;`).Error; err != nil {
 		t.Fatal(err)
 	}
-	req := Command{Protocol: 1, CanvasID: before.CanvasID, DocumentEpoch: before.DocumentEpoch, ClientID: "client", OperationID: "snapshot-failure", BaseRevision: before.Revision}
-	_, fresh, err := svc.ExecuteHost(context.Background(), ownerContext().Principal, req, "task_result", nil, false, func(tx *repository.Repository, doc Document) (Document, map[string]bool, error) {
+	req := commands.Command{Protocol: 1, CanvasID: before.CanvasID, DocumentEpoch: before.DocumentEpoch, ClientID: "client", OperationID: "snapshot-failure", BaseRevision: before.Revision}
+	_, fresh, err := svc.ExecuteHost(context.Background(), commands.OwnerTestContext().Principal, req, "task_result", nil, false, func(tx *repository.Repository, doc commands.Document) (commands.Document, map[string]bool, error) {
 		if err := tx.Create(&model.Task{ID: "snapshot-task", UserID: "owner"}); err != nil {
 			return nil, nil, err
 		}
-		maps(doc["nodes"])[0]["metadata"].(map[string]any)["content"] = "must roll back"
+		commands.MapsTestValue(doc["nodes"])[0]["metadata"].(map[string]any)["content"] = "must roll back"
 		return doc, nil, nil
 	})
 	if err == nil || fresh {
 		t.Fatalf("snapshot failure acknowledged: fresh=%v err=%v", fresh, err)
 	}
-	after, readErr := svc.ReadSnapshot(context.Background(), ownerContext().Principal, before.CanvasID)
+	after, readErr := svc.ReadSnapshot(context.Background(), commands.OwnerTestContext().Principal, before.CanvasID)
 	if readErr != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("snapshot failure partially committed document: %+v %v", after, readErr)
 	}

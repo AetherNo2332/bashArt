@@ -13,9 +13,7 @@ import (
 
 func TestAgentSDKCanvasScopeCompatibility(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	legacy := agentTestRequest()
 	first, err := s.CreateCloudAgentRun("user", legacy, "")
 	if err != nil {
@@ -171,9 +169,7 @@ func TestAgentSDKDramaUsesRealProjectWithoutCanvas(t *testing.T) {
 
 func TestAgentSDKCorruptLegacyAccountRuleDoesNotBlockIsolatedRun(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	if err := db.Create(&model.AgentProfile{ID: "legacy-account", UserID: "user", Scope: model.AgentProfileScopeSystemPrompt, Content: "valid rule", Revision: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +188,7 @@ func TestAgentSDKCorruptLegacyAccountRuleDoesNotBlockIsolatedRun(t *testing.T) {
 
 func TestAgentSDKFreezesRuleRevisionAndIsolatesConversations(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`})
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	rules, err := s.UpdateAgentWorkspace("user", "agent-canvas", 0, "FIRST_RULE")
 	if err != nil {
 		t.Fatal(err)

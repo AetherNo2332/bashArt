@@ -298,9 +298,8 @@ export function applyAgentConversationEvent(view: AgentConversationView, event: 
     }
     if (event.type === "canvas_updated" && Array.isArray(payload.actions)) {
         if (payload.operation === "generate_media_submit" || payload.operation === "generate_media_complete") return { messages, run, approval };
-        const { canvasPatch: _patch, ...detail } = payload;
         const id = payload.callId ? `canvas-${event.runId}-${payload.callId}` : event.eventId;
-        messages = appendUnique(messages, { id, role: "tool", title: "canvas_apply_ops", text: "画布操作已完成", detail: { ...detail, eventType: event.type }, runId: event.runId });
+        messages = appendUnique(messages, { id, role: "tool", title: "canvas_apply_ops", text: "画布操作已完成", detail: { ...payload, eventType: event.type }, runId: event.runId });
         return { messages, run, approval };
     }
     if (event.type.startsWith("tool_") && agentToolRetry(payload)) {

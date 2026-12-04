@@ -25,10 +25,11 @@ func commandResourceTestDB(t *testing.T) (*gorm.DB, *Repository) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
+	migrateCanvasTruthTables(t, db)
 	if err := db.AutoMigrate(
 		&model.Resource{}, &model.Asset{}, &model.AssetVersion{}, &model.AssetRepresentation{},
-		&model.CanvasProject{}, &model.CanvasSnapshot{}, &model.CanvasSnapshotResource{},
-		&model.CanvasCommandResource{}, &model.CanvasTaskResource{}, &model.CloudAgentResourceLease{},
+		&model.CanvasSnapshot{}, &model.CanvasSnapshotResource{},
+		&model.CanvasTaskResource{}, &model.CloudAgentResourceLease{},
 		&model.Tool{}, &model.WorkbenchTool{}, &model.Task{}, &model.TaskLog{}, &model.Result{},
 		&model.CreationRun{}, &model.CreationSubmission{}, &model.Project{}, &model.StyleProfile{},
 		&model.EcommerceProject{}, &model.UserFeedback{},
@@ -46,7 +47,7 @@ func commandResourceTestDB(t *testing.T) (*gorm.DB, *Repository) {
 func TestResourceReferenceSnapshotIncludesCommandResources(t *testing.T) {
 	db, repo := commandResourceTestDB(t)
 	for _, row := range []any{
-		&model.CanvasProject{ID: "canvas-1", UserID: "user", Title: "分镜画布", PayloadJSON: `{}`},
+		&model.CanvasProject{ID: "canvas-1", UserID: "user", Title: "分镜画布"},
 		&model.CanvasCommandResource{OwnerID: "user", CanvasID: "canvas-1", Epoch: "e1", OperationID: "op-1", Kind: "history", ResourceID: "r1"},
 		&model.CanvasCommandResource{OwnerID: "user", CanvasID: "canvas-1", Epoch: "e1", OperationID: "", Kind: "current", ResourceID: "r2"},
 	} {
@@ -73,7 +74,7 @@ func TestResourceReferenceSnapshotIncludesCommandResources(t *testing.T) {
 func TestResourceReferenceSnapshotHidesOtherOwnersCanvas(t *testing.T) {
 	db, repo := commandResourceTestDB(t)
 	for _, row := range []any{
-		&model.CanvasProject{ID: "canvas-other", UserID: "other", Title: "别人的画布", PayloadJSON: `{}`},
+		&model.CanvasProject{ID: "canvas-other", UserID: "other", Title: "别人的画布"},
 		&model.CanvasCommandResource{OwnerID: "other", CanvasID: "canvas-other", Epoch: "e1", OperationID: "op-1", Kind: "history", ResourceID: "r1"},
 	} {
 		if err := db.Create(row).Error; err != nil {

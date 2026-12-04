@@ -91,8 +91,8 @@ func TestDramaBillingTotalsGroupPipelineAndCanvasPerProject(t *testing.T) {
 	repo, db := newDramaBillingRepository(t)
 	const user = "user-1"
 	for _, canvas := range []model.CanvasProject{
-		{ID: "canvas-1", UserID: user, ProjectID: "drama-1", Title: "精修", PayloadJSON: "{}"},
-		{ID: "canvas-other-user", UserID: "user-2", ProjectID: "drama-1", Title: "他人", PayloadJSON: "{}"},
+		{ID: "canvas-1", UserID: user, ProjectID: "drama-1", Title: "精修"},
+		{ID: "canvas-other-user", UserID: "user-2", ProjectID: "drama-1", Title: "他人"},
 	} {
 		if err := db.Create(&canvas).Error; err != nil {
 			t.Fatal(err)

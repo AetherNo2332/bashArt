@@ -19,10 +19,8 @@ type parityHistoryFixture struct {
 func newParityHistoryFixture(t *testing.T) parityHistoryFixture {
 	t.Helper()
 	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[],"connections":[]}`}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[],"connections":[]}`)
 	run, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -36,11 +34,7 @@ func newParityHistoryFixture(t *testing.T) parityHistoryFixture {
 
 func (f parityHistoryFixture) hash(t *testing.T) string {
 	t.Helper()
-	canvas, err := f.s.repo.CanvasProjectForUser("user", f.canvasID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := f.s.repo.CanvasDocumentMap("user", f.canvasID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,11 +120,10 @@ func TestAgentParityDatabaseHistoryDoesNotCrossTaskOrUnavailableBarrier(t *testi
 func TestAgentParityDatabaseHistoryDetectsSubsequentManualEdit(t *testing.T) {
 	f := newParityHistoryFixture(t)
 	f.add(t, "A")
-	canvas, err := f.s.repo.CanvasProjectForUser("user", f.canvasID)
+	canvas, _, doc, err := f.s.repo.CanvasDocumentMap("user", f.canvasID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
 	creationMaps(doc["nodes"])[0]["title"] = "manual edit"
 	if err := saveCloudAgentDocument(f.s.repo, canvas, doc, f.policy); err != nil {
 		t.Fatal(err)

@@ -26,9 +26,11 @@ func directorFixture(t *testing.T, permission string, payload string, call cloud
 	t.Helper()
 	s, db, run := piAgentTestFixture(t)
 	if payload != "" {
-		if err := db.Model(&model.CanvasProject{}).Where("id = ?", run.CanvasID).Update("payload_json", payload).Error; err != nil {
+		canvas, err := s.repo.CanvasProjectForUser("user", run.CanvasID)
+		if err != nil {
 			t.Fatal(err)
 		}
+		updateAppCanvasDoc(t, db, canvas, payload)
 	}
 	state, err := cloudAgentDecode(run)
 	if err != nil {
@@ -256,7 +258,7 @@ func TestDirectorCatalogTravelApprovalAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeJSON := before.PayloadJSON
+	beforeJSON := mustAppCanvasJSON(t, s.repo, before)
 	if err := s.executeCloudAgentToolCall(run, state); err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +270,7 @@ func TestDirectorCatalogTravelApprovalAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if unchanged.PayloadJSON != beforeJSON {
+	if mustAppCanvasJSON(t, s.repo, unchanged) != beforeJSON {
 		t.Fatal("canvas changed before approval")
 	}
 	if err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", ""); err != nil {
@@ -287,7 +289,7 @@ func TestDirectorCatalogTravelApprovalAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := mustCreationDocument(t, updated.PayloadJSON)
+	doc := mustCreationDocument(t, mustAppCanvasJSON(t, s.repo, updated))
 	scene, ok := findPrevisScene(creationMaps(doc["previsScenes"]), "scene")
 	if !ok {
 		t.Fatal("patched scene missing")
@@ -386,7 +388,7 @@ func TestDirectorInvalidPatchKeepsRunRecoverable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.PayloadJSON != before.PayloadJSON {
+	if mustAppCanvasJSON(t, s.repo, after) != mustAppCanvasJSON(t, s.repo, before) {
 		t.Fatal("invalid patch changed the canvas")
 	}
 }
@@ -447,7 +449,7 @@ func TestDirectorReadAllowedReadOnly(t *testing.T) {
 		t.Fatal("read_only director write must be rejected as a tool failure")
 	}
 	canvas, _ := s.repo.CanvasProjectForUser("user", run.CanvasID)
-	if strings.Contains(canvas.PayloadJSON, "previsScenes\":[{") {
+	if strings.Contains(mustAppCanvasJSON(t, s.repo, canvas), "previsScenes\":[{") {
 		t.Fatal("read_only director wrote the canvas")
 	}
 }
@@ -484,7 +486,7 @@ func TestDirectorPathReadApprovalAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeJSON := before.PayloadJSON
+	beforeJSON := mustAppCanvasJSON(t, s.repo, before)
 	if err := s.executeCloudAgentToolCall(run, state); err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +498,7 @@ func TestDirectorPathReadApprovalAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if unchanged.PayloadJSON != beforeJSON {
+	if mustAppCanvasJSON(t, s.repo, unchanged) != beforeJSON {
 		t.Fatal("path write changed the canvas before approval")
 	}
 	if err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", ""); err != nil {
@@ -515,7 +517,7 @@ func TestDirectorPathReadApprovalAndReadBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := mustCreationDocument(t, stored.PayloadJSON)
+	doc := mustCreationDocument(t, mustAppCanvasJSON(t, s.repo, stored))
 	scene, ok := findPrevisScene(creationMaps(doc["previsScenes"]), "scene")
 	if !ok {
 		t.Fatal("path scene disappeared after approval")
@@ -565,7 +567,7 @@ func TestDirectorInvalidPathKeepsSceneIntact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeJSON := before.PayloadJSON
+	beforeJSON := mustAppCanvasJSON(t, s.repo, before)
 	badPatch := directorTestCall("director-invalid-path-patch", map[string]any{
 		"action":  "apply_patch",
 		"sceneId": "scene",
@@ -589,10 +591,11 @@ func TestDirectorInvalidPathKeepsSceneIntact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.PayloadJSON != beforeJSON || strings.Contains(after.PayloadJSON, "partial-write") {
+	afterJSON := mustAppCanvasJSON(t, s.repo, after)
+	if afterJSON != beforeJSON || strings.Contains(afterJSON, "partial-write") {
 		t.Fatal("failed path patch partially wrote the canvas")
 	}
-	doc := mustCreationDocument(t, after.PayloadJSON)
+	doc := mustCreationDocument(t, afterJSON)
 	scene, _ := findPrevisScene(creationMaps(doc["previsScenes"]), "scene")
 	actor := cloudAgentPrevisFindByID(creationMaps(scene["objects"]), actorID)
 	if actor == nil {
@@ -616,7 +619,7 @@ func TestDirectorPathWriteRejectedReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeJSON := before.PayloadJSON
+	beforeJSON := mustAppCanvasJSON(t, s.repo, before)
 	patchCall := directorTestCall("director-readonly-path-patch", map[string]any{
 		"action":  "apply_patch",
 		"sceneId": "scene",
@@ -636,10 +639,11 @@ func TestDirectorPathWriteRejectedReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.PayloadJSON != beforeJSON {
+	afterJSON := mustAppCanvasJSON(t, s.repo, after)
+	if afterJSON != beforeJSON {
 		t.Fatal("read-only path write changed the canvas")
 	}
-	doc := mustCreationDocument(t, after.PayloadJSON)
+	doc := mustCreationDocument(t, afterJSON)
 	scene, _ := findPrevisScene(creationMaps(doc["previsScenes"]), "scene")
 	actor := cloudAgentPrevisFindByID(creationMaps(scene["objects"]), actorID)
 	if actor == nil {
@@ -664,7 +668,7 @@ func TestDirectorWriteNeedsApproval(t *testing.T) {
 		t.Fatal("director_open emitted before approval")
 	}
 	canvas, _ := s.repo.CanvasProjectForUser("user", run.CanvasID)
-	if strings.Contains(canvas.PayloadJSON, "new-scene") {
+	if strings.Contains(mustAppCanvasJSON(t, s.repo, canvas), "new-scene") {
 		t.Fatal("canvas written before approval")
 	}
 	if err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", ""); err != nil {
@@ -680,7 +684,7 @@ func TestDirectorWriteNeedsApproval(t *testing.T) {
 		t.Fatalf("approved write must emit one director_open: %+v", opens)
 	}
 	canvas, _ = s.repo.CanvasProjectForUser("user", run.CanvasID)
-	doc := mustCreationDocument(t, canvas.PayloadJSON)
+	doc := mustCreationDocument(t, mustAppCanvasJSON(t, s.repo, canvas))
 	if _, ok := findPrevisScene(creationMaps(doc["previsScenes"]), "new-scene"); !ok {
 		t.Fatal("approved scene not persisted")
 	}
@@ -713,7 +717,7 @@ func TestDirectorAutoEmitsOpenEvent(t *testing.T) {
 	if after.Revision <= before.Revision {
 		t.Fatal("director write did not go through the shared canvas revision")
 	}
-	doc := mustCreationDocument(t, after.PayloadJSON)
+	doc := mustCreationDocument(t, mustAppCanvasJSON(t, s.repo, after))
 	nodeID := stringValue(payload["nodeId"])
 	found := false
 	for _, node := range creationMaps(doc["nodes"]) {
@@ -894,9 +898,11 @@ func TestDirectorPreviewProjectionSupportsCrossPageRecovery(t *testing.T) {
 // pending (no receipt, no duplicate open event) until the browser result lands.
 func TestDirectorPreviewThroughPiToolAdvance(t *testing.T) {
 	s, db, run := piAgentTestLeasedFixture(t)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", run.CanvasID).Update("payload_json", directorSceneDocument(t)).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", run.CanvasID)
+	if err != nil {
 		t.Fatal(err)
 	}
+	updateAppCanvasDoc(t, db, canvas, directorSceneDocument(t))
 	_, state := reloadPiRun(t, s, run.ID)
 	read := directorTestCall("pi-scene-read", map[string]any{"action": "read", "nodeId": "shot-node"})
 	readResult, readErr := cloudAgentReadDirector(s.repo, "user", state, read)

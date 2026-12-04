@@ -11,8 +11,8 @@ import (
 // 写出 Agent 命令事件与实体版本。直接构造只绑定迁移事务的 Repository：不开新事务、
 // 不安装 Agent 事件回调，也没有画布变更通知器。
 func init() {
-	database.RegisterCanvasWriteProjector(func(tx *gorm.DB, before, after *model.CanvasProject) error {
+	database.RegisterCanvasWriteProjector(func(tx *gorm.DB, before *model.CanvasProject, beforeDoc map[string]any, after *model.CanvasProject, afterDoc map[string]any) error {
 		repo := &Repository{db: tx}
-		return repo.syncLegacyCanvasWrite(before, after, false)
+		return repo.syncLegacyCanvasDocWrite(before, beforeDoc, after, afterDoc, false)
 	})
 }

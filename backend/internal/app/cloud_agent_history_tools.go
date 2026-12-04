@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"time"
 	"yingce/backend/internal/model"
@@ -25,11 +27,11 @@ func prepareCloudAgentHistory(repo *repository.Repository, userID, canvasID, run
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	beforeRaw, err := json.Marshal(doc)
 	if err != nil {
 		return nil, err
 	}
@@ -72,26 +74,34 @@ func prepareCloudAgentHistory(repo *repository.Repository, userID, canvasID, run
 	if cloudAgentCanvasHash(targetDoc) != targetHash {
 		return nil, BadAuthRequest("画布历史快照无效")
 	}
-	return &cloudAgentHistoryPlan{Canvas: canvas, Mutation: mutation, Document: targetDoc, BeforeJSON: canvas.PayloadJSON, BeforeHash: hash, Preview: cloudAgentApprovalPreview{Kind: "canvas_history", Title: label + "画布操作", Description: label + "本次运行的最近一项可恢复画布变更，已提交任务和费用保持原状。", Items: []cloudAgentApprovalPreviewItem{{Operation: call.Function.Name, Summary: label + mutation.Operation}}}}, nil
+	return &cloudAgentHistoryPlan{Canvas: canvas, Mutation: mutation, Document: targetDoc, BeforeJSON: string(beforeRaw), BeforeHash: hash, Preview: cloudAgentApprovalPreview{Kind: "canvas_history", Title: label + "画布操作", Description: label + "本次运行的最近一项可恢复画布变更，已提交任务和费用保持原状。", Items: []cloudAgentApprovalPreviewItem{{Operation: call.Function.Name, Summary: label + mutation.Operation}}}}, nil
 }
 func applyCloudAgentHistory(repo *repository.Repository, userID, canvasID, runID string, state *cloudAgentRuntime, call cloudAgentCall, policy RuntimePolicySetting) (any, error) {
-	plan, err := prepareCloudAgentHistory(repo, userID, canvasID, runID, call)
+	var out any
+	err := repo.CanvasAtomicWrite(context.Background(), userID, canvasID, func(tx *repository.Repository) error {
+		plan, err := prepareCloudAgentHistory(tx, userID, canvasID, runID, call)
+		if err != nil {
+			return err
+		}
+		if err := saveCloudAgentDocument(tx, plan.Canvas, plan.Document, policy); err != nil {
+			return err
+		}
+		if call.Function.Name == "canvas_redo" {
+			err = tx.MarkCloudAgentCanvasMutationReapplied(userID, runID, plan.Mutation.ID)
+		} else {
+			err = tx.MarkCloudAgentCanvasMutationUndone(userID, runID, plan.Mutation.ID, time.Now().UTC())
+		}
+		if err != nil {
+			return err
+		}
+		if err := emitCloudAgentCanvasChange(tx, runID, state, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, BeforeJSON: plan.BeforeJSON, Operation: call.Function.Name, Preview: &plan.Preview}); err != nil {
+			return err
+		}
+		out = map[string]any{"accepted": true, "canvasId": canvasID, "snapshotHash": cloudAgentCanvasHash(plan.Document), "operationId": plan.Mutation.ID, "summary": plan.Preview.Description}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if err := saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
-		return nil, err
-	}
-	if call.Function.Name == "canvas_redo" {
-		err = repo.MarkCloudAgentCanvasMutationReapplied(userID, runID, plan.Mutation.ID)
-	} else {
-		err = repo.MarkCloudAgentCanvasMutationUndone(userID, runID, plan.Mutation.ID, time.Now().UTC())
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := emitCloudAgentCanvasChange(repo, runID, state, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, BeforeJSON: plan.BeforeJSON, Operation: call.Function.Name, Preview: &plan.Preview}); err != nil {
-		return nil, err
-	}
-	return map[string]any{"accepted": true, "canvasId": canvasID, "snapshotHash": cloudAgentCanvasHash(plan.Document), "operationId": plan.Mutation.ID, "summary": plan.Preview.Description}, nil
+	return out, nil
 }

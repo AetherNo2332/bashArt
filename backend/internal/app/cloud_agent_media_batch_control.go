@@ -150,15 +150,10 @@ func cloudAgentPrepareMediaBatchRetry(repo *repository.Repository, userID, canva
 	if len([]rune(prompt)) > 16000 {
 		return cloudAgentFieldError("items.prompt", "length_exceeded", "重跑提示词超过 16000 字符")
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	canvas, doc, before, err := canvasDocumentMapWithJSON(repo, userID, canvasID)
 	if err != nil {
 		return err
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		return err
-	}
-	before := canvas.PayloadJSON
 	beforeRevision := canvas.Revision
 	nodes := creationMaps(doc["nodes"])
 	var original map[string]any

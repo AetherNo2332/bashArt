@@ -69,7 +69,7 @@ mock.module("@/components/ai/ai-message-markdown", () => ({ AIMessageMarkdown: (
 mock.module("@/components/agent/agent-live2d-avatar", () => ({ Live2DAvatar: () => null }));
 mock.module("@/components/ui/fluid-orb", () => ({ FluidOrb: () => null }));
 mock.module("@/services/api/skills", () => ({ ...skillsApi, listSkillPresets: async () => ({ presets: [] }), listSkills: async () => ({ skills: [] }), listAddedSkills: async () => ({ skills: [] }), addSkill: silent }));
-mock.module("@/services/user-data-sync", () => ({ saveRemoteUserDataNow: async () => {}, applyAgentCanvasPatches: async () => {}, refreshCanvasAfterAgent: async () => {} }));
+mock.module("@/services/user-data-sync", () => ({ saveRemoteUserDataNow: async () => {}, refreshCanvasAfterAgent: async () => {} }));
 
 const savedConversation: AgentConversationRecord = {
     id: "conversation-one",

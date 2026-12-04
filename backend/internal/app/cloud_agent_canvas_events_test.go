@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/prompts"
 )
@@ -25,6 +26,28 @@ func agentCanvasPatchForOperation(t *testing.T, state cloudAgentRuntime, operati
 		t.Fatalf("missing persisted canvas event for %s", operation)
 	}
 	return found
+}
+
+func agentCanvasEventChangeSet(t *testing.T, payload map[string]any) commands.ChangeSet {
+	t.Helper()
+	raw, err := json.Marshal(payload["changes"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cs commands.ChangeSet
+	if err := json.Unmarshal(raw, &cs); err != nil {
+		t.Fatal(err)
+	}
+	return cs
+}
+
+func agentChangeSetEntity(cs commands.ChangeSet, key string) (commands.EntityChange, bool) {
+	for _, entry := range cs.Entities {
+		if entry.Key == key {
+			return entry, true
+		}
+	}
+	return commands.EntityChange{}, false
 }
 
 func TestCloudAgentCanvasPatchesPersistDraftSubmissionAndAllTerminalStates(t *testing.T) {
@@ -71,10 +94,17 @@ func TestCloudAgentCanvasPatchesPersistDraftSubmissionAndAllTerminalStates(t *te
 			run, _ = s.repo.CloudAgent("user", run.ID)
 			state, _ = cloudAgentDecode(run)
 			draft := agentCanvasPatchForOperation(t, state, "generate_media_draft")
-			patch := draft["canvasPatch"].(map[string]any)
-			changes := creationMaps(patch["nodes"])
-			if patch["canvasId"] != "agent-canvas" || len(changes) != 1 || changes[0]["before"] != nil || len(creationMaps(patch["connections"])) != 3 {
-				t.Fatalf("draft is not a bounded node/edge delta: %+v", patch)
+			draftChanges := agentCanvasEventChangeSet(t, draft)
+			draftNodes, draftEdges := 0, 0
+			for _, entity := range draftChanges.Entities {
+				if strings.HasPrefix(entity.Key, "node:") {
+					draftNodes++
+				} else if strings.HasPrefix(entity.Key, "connection:") {
+					draftEdges++
+				}
+			}
+			if draft["canvasId"] != "agent-canvas" || draftNodes != 1 || draftEdges != 3 {
+				t.Fatalf("draft is not a bounded node/edge changeset: %+v", draft)
 			}
 			referenceTitles := map[string]bool{}
 			for _, action := range creationMaps(draft["actions"]) {
@@ -85,40 +115,48 @@ func TestCloudAgentCanvasPatchesPersistDraftSubmissionAndAllTerminalStates(t *te
 			if !referenceTitles["叮当猫在飞"] || !referenceTitles["古风奥特曼"] {
 				t.Fatalf("persisted trace lost referenced node titles: %+v", draft["actions"])
 			}
-			submission := agentCanvasPatchForOperation(t, state, "generate_media_submit")["canvasPatch"].(map[string]any)
-			submitted := creationMaps(submission["nodes"])[0]["after"].(map[string]any)["metadata"].(map[string]any)
-			if submitted["status"] != "loading" || submitted["taskId"] != taskID || len(creationMaps(submission["connections"])) != 0 {
-				t.Fatalf("submission failed to lock the existing draft: %+v", submission)
+			submission := agentCanvasPatchForOperation(t, state, "generate_media_submit")
+			subChanges := agentCanvasEventChangeSet(t, submission)
+			subNode, ok := agentChangeSetEntity(subChanges, "node:"+args.NodeID)
+			if !ok {
+				t.Fatalf("submission missing target node change: %+v", subChanges)
 			}
-			completion := agentCanvasPatchForOperation(t, state, "generate_media_complete")["canvasPatch"].(map[string]any)
-			previousRevision := patch["baseRevision"]
-			for _, delta := range []map[string]any{patch, submission, completion} {
-				if delta["baseRevision"] != previousRevision {
-					t.Fatalf("discontinuous Agent revision: %+v", delta)
-				}
-				base, ok := delta["baseRevision"].(float64)
-				next, nextOK := delta["revision"].(float64)
-				if !ok || !nextOK || next != base+1 {
-					t.Fatalf("invalid Agent revisions: %+v", delta)
-				}
-				previousRevision = delta["revision"]
+			submitted := cloudAgentNodeMetadata(subNode.Value)
+			if submitted["status"] != "loading" || submitted["taskId"] != taskID {
+				t.Fatalf("submission failed to lock the existing draft: %+v", submitted)
+			}
+			completion := agentCanvasPatchForOperation(t, state, "generate_media_complete")
+			compChanges := agentCanvasEventChangeSet(t, completion)
+			draftRev := int64(numberValue(draft["revision"], 0))
+			subRev := int64(numberValue(submission["revision"], 0))
+			compRev := int64(numberValue(completion["revision"], 0))
+			if draftRev < 1 || subRev != draftRev+1 || compRev != subRev+1 {
+				t.Fatalf("discontinuous Agent revision: draft=%v submit=%v complete=%v", draft["revision"], submission["revision"], completion["revision"])
 			}
 			history, err := s.CanvasHistory("user", "agent-canvas")
-			if err != nil || len(history.Snapshots) == 0 || float64(history.CurrentRevision) != previousRevision {
+			if err != nil || len(history.Snapshots) == 0 || history.CurrentRevision != compRev {
 				t.Fatalf("Agent save did not retain history/revision: %+v %v", history, err)
 			}
-			changes = creationMaps(completion["nodes"])
-			if len(changes) != 1 || len(creationMaps(completion["connections"])) != 0 {
-				t.Fatalf("completion includes unrelated canvas data: %+v", completion)
+			compNodes := 0
+			for _, entity := range compChanges.Entities {
+				if strings.HasPrefix(entity.Key, "connection:") {
+					t.Fatalf("completion includes unrelated edge data: %+v", compChanges)
+				}
+				if strings.HasPrefix(entity.Key, "node:") {
+					compNodes++
+				}
 			}
-			before := changes[0]["before"].(map[string]any)["metadata"].(map[string]any)
-			after := changes[0]["after"].(map[string]any)["metadata"].(map[string]any)
+			compNode, hasCompNode := agentChangeSetEntity(compChanges, "node:"+args.NodeID)
+			if compNodes != 1 || !hasCompNode {
+				t.Fatalf("completion includes unrelated canvas data: %+v", compChanges)
+			}
+			after := cloudAgentNodeMetadata(compNode.Value)
 			want := "error"
 			if status == model.TaskStatusSucceeded {
 				want = "success"
 			}
-			if before["status"] != "loading" || after["status"] != want || after["taskStatus"] != string(status) || after["taskId"] != taskID {
-				t.Fatalf("terminal patch lost task identity/state: %+v", changes[0])
+			if after["status"] != want || after["taskStatus"] != string(status) || after["taskId"] != taskID {
+				t.Fatalf("terminal changeset lost task identity/state: %+v", compNode)
 			}
 			// Replaying a checkpoint must not create another charged task or delta.
 			if err := advancePiAgentForTest(t, s, run.ID); err != nil {
@@ -152,64 +190,51 @@ func TestCloudAgentMediaImageSourceHasActionableCorrection(t *testing.T) {
 
 func TestAgentParityDeletionEmitsCompleteCanvasDelta(t *testing.T) {
 	s, _, _ := agentMediaFixture(t)
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous := canvas.PayloadJSON
-	doc, err := creationDocument(previous)
+	previousDoc, _, err := s.repo.CanvasDocumentForProject(canvas)
 	if err != nil {
 		t.Fatal(err)
 	}
+	previousRaw, _ := json.Marshal(previousDoc)
 	nodes := creationMaps(doc["nodes"])
 	doc["nodes"] = nodes[1:]
 	nodes[1]["title"] = "Also updated"
-	raw, _ := json.Marshal(doc)
-	canvas.PayloadJSON = string(raw)
-	if err := saveCreationCanvasWithHistory(s.repo, canvas, previous); err != nil {
+	if err := saveCreationCanvasDocumentWithHistory(s.repo, canvas, previousDoc, doc); err != nil {
 		t.Fatal(err)
 	}
 	state := cloudAgentRuntime{}
-	if err := emitCloudAgentCanvasChange(s.repo, "run", &state, cloudAgentMutationInput{UserID: "user", CanvasID: canvas.ID, BeforeJSON: previous}); err != nil {
+	if err := emitCloudAgentCanvasChange(s.repo, "run", &state, cloudAgentMutationInput{UserID: "user", CanvasID: canvas.ID, BeforeJSON: string(previousRaw)}); err != nil {
 		t.Fatal(err)
 	}
 	if len(state.Events) != 1 || state.Events[0].Payload["requiresRefresh"] == true {
 		t.Fatalf("complete deletion delta was replaced by a refresh: %+v", state.Events)
 	}
-	patch, ok := state.Events[0].Payload["canvasPatch"].(map[string]any)
-	if !ok {
-		t.Fatal("missing deletion delta")
-	}
+	changes := agentCanvasEventChangeSet(t, state.Events[0].Payload)
 	deleted, updated := false, false
-	for _, change := range creationMaps(patch["nodes"]) {
-		if change["after"] == nil {
-			deleted = stringValue(change["before"].(map[string]any)["id"]) == stringValue(nodes[0]["id"])
-		} else if next, ok := change["after"].(map[string]any); ok && next["title"] == "Also updated" {
+	for _, entity := range changes.Entities {
+		if entity.Delete && entity.Key == "node:"+stringValue(nodes[0]["id"]) {
+			deleted = true
+		} else if !entity.Delete && entity.Value["title"] == "Also updated" {
 			updated = true
 		}
 	}
-	if !deleted || !updated || len(cloudAgentStrings(patch["nodeOrder"])) != len(nodes)-1 {
-		t.Fatalf("deletion/update/order delta is incomplete: %+v", patch)
+	if !deleted || !updated || len(changes.NodeOrder) != len(nodes)-1 {
+		t.Fatalf("deletion/update/order changeset is incomplete: %+v", changes)
 	}
 }
 
 func TestCloudAgentCanvasOperationTraceSharesToolCallID(t *testing.T) {
-	s, db, args := agentMediaFixture(t)
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	s, _, args := agentMediaFixture(t)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 已切换到引用字段合同的文档才会按字段派生连接；这条用例验证派生结果同样进入轨迹。
 	doc["referenceFieldsVersion"] = 1
-	encoded, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = db.Model(canvas).Update("payload_json", string(encoded)).Error; err != nil {
+	if err = s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	args.SnapshotHash = cloudAgentCanvasHash(doc)
@@ -311,9 +336,9 @@ func TestCloudAgentMediaPolicyAllowsDefaultsWithoutBypassingApproval(t *testing.
 			t.Fatalf("media policy lost %q", text)
 		}
 	}
-	// Deltas remain JSON serializable when a newly created node has no before value.
-	raw, err := json.Marshal(cloudAgentObjectChanges([]any{}, []map[string]any{{"id": "new"}}))
-	if err != nil || !strings.Contains(string(raw), `"before":null`) {
-		t.Fatalf("invalid creation delta: %s %v", raw, err)
+	// ChangeSet remains JSON serializable when deleting an entity.
+	raw, err := json.Marshal(commands.Diff(map[string]any{"nodes": []any{map[string]any{"id": "gone"}}}, map[string]any{"nodes": []any{map[string]any{"id": "new"}}}))
+	if err != nil || !strings.Contains(string(raw), `"delete":true`) {
+		t.Fatalf("invalid creation changeset: %s %v", raw, err)
 	}
 }

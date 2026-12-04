@@ -357,6 +357,7 @@ func (a *canvasCommandAdapter) RecordFields(ctx context.Context, userID, canvasI
 	if a.state == nil || userID != a.userID || canvasID != a.canvasID {
 		return nil
 	}
+	entityKeys := make([]string, 0, len(footprints))
 	for nodeID, keys := range footprints {
 		for _, key := range keys {
 			read, ok := a.fields[nodeID][key]
@@ -364,7 +365,11 @@ func (a *canvasCommandAdapter) RecordFields(ctx context.Context, userID, canvasI
 				a.state.CanvasRead = cloudAgentReadLedgerRecordFields(a.state.CanvasRead, read.node, read.fs.revision, []string{key})
 			}
 		}
+		if nodeID != "" {
+			entityKeys = append(entityKeys, "node:"+nodeID)
+		}
 	}
+	cloudAgentRecordLedgerEntityRevisions(a.repo, a.userID, a.canvasID, a.state.CanvasRead, entityKeys...)
 	return nil
 }
 

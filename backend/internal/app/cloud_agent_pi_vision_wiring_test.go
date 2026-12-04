@@ -27,10 +27,12 @@ func bindCanvasImageResources(t *testing.T, db *gorm.DB, canvasID string, keys .
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", canvasID).
-		Update("payload_json", string(raw)).Error; err != nil {
+	repo := repository.New(db)
+	canvas, err := repo.CanvasProjectForUser("user", canvasID)
+	if err != nil {
 		t.Fatal(err)
 	}
+	updateAppCanvasDoc(t, db, canvas, string(raw))
 }
 
 // visionReadyService 让夹具里的渠道模型声明图片输入能力，并造一张就绪的图片资源。

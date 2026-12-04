@@ -142,6 +142,22 @@ func newFieldRow(canvasID, epoch, entityKey, path, valueJSON string, commitRevis
 	}
 }
 
+// ObjectSlice coerces a []any or []map[string]any canvas collection slice to []any.
+func ObjectSlice(raw any) ([]any, bool) {
+	switch list := raw.(type) {
+	case []any:
+		return list, true
+	case []map[string]any:
+		out := make([]any, len(list))
+		for i, item := range list {
+			out[i] = item
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
 // FlattenDocument decomposes a canvas JSON document into S1 entity and field rows.
 // Any existing entity metadata supplies inherited version/generation and preserved tombstones.
 func FlattenDocument(canvasID, epoch string, doc map[string]any, commitRevision int64, operationID string, updatedAt time.Time, existing map[string]model.CanvasEntity) ([]model.CanvasEntity, []model.CanvasField, error) {
@@ -172,7 +188,7 @@ func FlattenDocument(canvasID, epoch string, doc map[string]any, commitRevision 
 		if !exists {
 			continue
 		}
-		items, ok := raw.([]any)
+		items, ok := ObjectSlice(raw)
 		if !ok {
 			if err := appendProjectKey(canvasID, epoch, group.docKey, raw, commitRevision, operationID, addEntity, &fields); err != nil {
 				return nil, nil, err

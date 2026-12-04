@@ -49,7 +49,7 @@ func RepairCanvasResources(db *gorm.DB, apply bool) (CanvasResourceRepairReport,
 			after = project.ID
 			report.Scanned++
 			issue := CanvasResourceRepairIssue{CanvasID: project.ID}
-			raw, err := canvasProjectPayload(project)
+			raw, err := repo.CanvasDocumentJSON(&project)
 			if err != nil {
 				issue.Reason = "画布 JSON 无效，需人工核查"
 				report.Issues = append(report.Issues, issue)

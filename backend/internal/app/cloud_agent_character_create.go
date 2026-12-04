@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -172,11 +173,7 @@ func prepareCloudAgentCharacterCreate(repo *repository.Repository, userID, canva
 	if err != nil {
 		return nil, &cloudAgentArgumentError{err}
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -260,55 +257,59 @@ func cloudAgentCharacterReferencePrompt(name string, definition map[string]any) 
 
 // applyCloudAgentCharacterCreate 在 Agent 检查点事务里建角色资产并放置角色卡节点；任一步失败整体回滚。
 func applyCloudAgentCharacterCreate(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
-	plan, err := prepareCloudAgentCharacterCreate(repo, userID, canvasID, call)
-	if err != nil {
-		return nil, err
-	}
-	created, err := (&Service{repo: repo}).CreateCharacter(userID, CreateCharacterRequest{
-		Name: plan.Args.Name, Definition: plan.Definition, Representations: plan.Representations,
-		AudioResourceID: plan.AudioResourceID, VoiceName: plan.VoiceName,
+	var out any
+	err := repo.CanvasAtomicWrite(context.Background(), userID, canvasID, func(tx *repository.Repository) error {
+		plan, err := prepareCloudAgentCharacterCreate(tx, userID, canvasID, call)
+		if err != nil {
+			return err
+		}
+		created, err := (&Service{repo: tx}).CreateCharacter(userID, CreateCharacterRequest{
+			Name: plan.Args.Name, Definition: plan.Definition, Representations: plan.Representations,
+			AudioResourceID: plan.AudioResourceID, VoiceName: plan.VoiceName,
+		})
+		if err != nil {
+			return err
+		}
+		canvas, doc, beforeJSON, err := canvasDocumentMapWithJSON(tx, userID, canvasID)
+		if err != nil {
+			return err
+		}
+		beforeRevision := canvas.Revision
+		card := created.Character
+		meta := map[string]any{
+			"workflowKind": "character", "characterAssetId": created.Asset.ID, "assetId": created.Asset.ID,
+			"characterVersionId": card.VersionID, "characterVersionPolicy": "current",
+			"characterName": plan.Args.Name, "characterPrompt": cloudAgentCharacterReferencePrompt(plan.Args.Name, plan.Definition),
+			"characterAliases": plan.Definition["aliases"], "characterDefinition": plan.Definition,
+			"characterVisualStatus": card.VisualStatus, "characterVoiceStatus": card.VoiceStatus,
+			"status": "success", "fontSize": float64(14),
+		}
+		if card.Voice != nil {
+			meta["characterVoiceName"] = card.Voice.Profile.Name
+		}
+		node := map[string]any{
+			"id": plan.Args.NodeID, "type": "text", "title": plan.Args.Name,
+			"position": map[string]any{"x": plan.Position.X, "y": plan.Position.Y},
+			"width":    cloudAgentCharacterNodeWidth, "height": cloudAgentCharacterNodeHeight, "metadata": meta,
+		}
+		doc["nodes"] = append(creationMaps(doc["nodes"]), node)
+		if err := saveCloudAgentDocument(tx, canvas, doc, policy); err != nil {
+			return err
+		}
+		if len(recorder) > 0 && recorder[0] != nil {
+			if err := recorder[0](tx, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeRevision: beforeRevision, AfterRevision: canvas.Revision, BeforeJSON: beforeJSON, Preview: &plan.Preview}); err != nil {
+				return err
+			}
+		}
+		out = map[string]any{
+			"canvasId": canvasID, "nodeId": plan.Args.NodeID, "characterAssetId": created.Asset.ID, "versionId": card.VersionID,
+			"visualStatus": card.VisualStatus, "voiceStatus": card.VoiceStatus, "snapshotHash": cloudAgentCanvasHash(doc),
+			"summary": plan.Preview.Items[0].Summary,
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		return nil, err
-	}
-	beforeJSON, beforeRevision := canvas.PayloadJSON, canvas.Revision
-	card := created.Character
-	meta := map[string]any{
-		"workflowKind": "character", "characterAssetId": created.Asset.ID, "assetId": created.Asset.ID,
-		"characterVersionId": card.VersionID, "characterVersionPolicy": "current",
-		"characterName": plan.Args.Name, "characterPrompt": cloudAgentCharacterReferencePrompt(plan.Args.Name, plan.Definition),
-		"characterAliases": plan.Definition["aliases"], "characterDefinition": plan.Definition,
-		"characterVisualStatus": card.VisualStatus, "characterVoiceStatus": card.VoiceStatus,
-		"status": "success", "fontSize": float64(14),
-	}
-	if card.Voice != nil {
-		meta["characterVoiceName"] = card.Voice.Profile.Name
-	}
-	node := map[string]any{
-		"id": plan.Args.NodeID, "type": "text", "title": plan.Args.Name,
-		"position": map[string]any{"x": plan.Position.X, "y": plan.Position.Y},
-		"width":    cloudAgentCharacterNodeWidth, "height": cloudAgentCharacterNodeHeight, "metadata": meta,
-	}
-	doc["nodes"] = append(creationMaps(doc["nodes"]), node)
-	if err := saveCloudAgentDocument(repo, canvas, doc, policy); err != nil {
-		return nil, err
-	}
-	if len(recorder) > 0 && recorder[0] != nil {
-		if err := recorder[0](repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeRevision: beforeRevision, AfterRevision: canvas.Revision, BeforeJSON: beforeJSON, Preview: &plan.Preview}); err != nil {
-			return nil, err
-		}
-	}
-	return map[string]any{
-		"canvasId": canvasID, "nodeId": plan.Args.NodeID, "characterAssetId": created.Asset.ID, "versionId": card.VersionID,
-		"visualStatus": card.VisualStatus, "voiceStatus": card.VoiceStatus, "snapshotHash": cloudAgentCanvasHash(doc),
-		"summary": plan.Preview.Items[0].Summary,
-	}, nil
+	return out, nil
 }

@@ -232,6 +232,7 @@ func TestPiMixedMalformedBatchPreservesSuccessfulWriteAcrossRestart(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	beforeJSON := mustAppCanvasJSON(t, s.repo, before)
 	// Reconstruct the service, then resume only the missing malformed call.
 	restarted := &Service{repo: repository.New(db), dataDir: s.dataDir}
 	if err := restarted.PiToolBatch("user", run.ID, run.LeaseOwner, batch); err != nil {
@@ -256,10 +257,10 @@ func TestPiMixedMalformedBatchPreservesSuccessfulWriteAcrossRestart(t *testing.T
 		}
 	}
 	after, err := restarted.repo.CanvasProjectForUser("user", run.CanvasID)
-	if err != nil || after.Revision != before.Revision || after.PayloadJSON != before.PayloadJSON {
+	if err != nil || after.Revision != before.Revision || mustAppCanvasJSON(t, restarted.repo, after) != beforeJSON {
 		t.Fatalf("restart repeated a successful write: before=%d after=%+v err=%v", before.Revision, after, err)
 	}
-	actual, err := creationDocument(after.PayloadJSON)
+	_, _, actual, err := restarted.repo.CanvasDocumentMap("user", run.CanvasID)
 	if err != nil || len(actual["nodes"].([]any)) != 1 {
 		t.Fatalf("real canvas did not contain exactly one written node: %+v, %v", actual, err)
 	}

@@ -50,10 +50,9 @@ func TestCloudAgentStoryboardPlotCreatedThroughToolsCanSplit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	doc["referenceFieldsVersion"] = 1
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	call := agentCanvasOpsCall(t, "create-plot", cloudAgentCanvasHash(doc), []map[string]any{

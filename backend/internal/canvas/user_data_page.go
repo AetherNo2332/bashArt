@@ -74,14 +74,13 @@ func (s *Service) UserCanvasProjectsPage(userID string, page int, pageSize int, 
 	}
 	result := CanvasLibraryPage{Projects: make([]CanvasLibrarySummary, 0, len(projects)), Page: page, PageSize: pageSize, Total: total, HasMore: int64(page)*int64(pageSize) < total}
 	for _, project := range projects {
-		var document struct {
-			Nodes []map[string]any `json:"nodes"`
-		}
-		if err := json.Unmarshal([]byte(project.PayloadJSON), &document); err != nil {
+		doc, _, err := s.repo.CanvasDocumentForProject(&project)
+		if err != nil {
 			return CanvasLibraryPage{}, err
 		}
+		nodes := docMapSlice(doc["nodes"])
 		preview := make([]map[string]any, 0, 4)
-		for _, node := range document.Nodes {
+		for _, node := range nodes {
 			if len(preview) == 4 {
 				break
 			}
@@ -108,7 +107,18 @@ func (s *Service) UserCanvasProjectsPage(userID string, page int, pageSize int, 
 			item["metadata"] = metadata
 			preview = append(preview, item)
 		}
-		result.Projects = append(result.Projects, CanvasLibrarySummary{ID: project.ID, ProjectID: project.ProjectID, Title: project.Title, Revision: project.Revision, CreatedAt: project.CreatedAt, UpdatedAt: project.UpdatedAt, NodeCount: len(document.Nodes), PreviewNodes: preview})
+		result.Projects = append(result.Projects, CanvasLibrarySummary{ID: project.ID, ProjectID: project.ProjectID, Title: project.Title, Revision: project.Revision, CreatedAt: project.CreatedAt, UpdatedAt: project.UpdatedAt, NodeCount: len(nodes), PreviewNodes: preview})
 	}
 	return result, nil
+}
+
+func docMapSlice(v any) []map[string]any {
+	list, _ := v.([]any)
+	out := make([]map[string]any, 0, len(list))
+	for _, item := range list {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
 }

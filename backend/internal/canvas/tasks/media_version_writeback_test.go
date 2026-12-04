@@ -2,7 +2,6 @@ package tasks
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"yingce/backend/internal/canvas/commands"
@@ -60,9 +59,7 @@ func TestMediaVersionWritebackKeepsManualAdoptionDuringGeneration(t *testing.T) 
 		t.Fatal(err)
 	}
 	replaceNode(snap.Document, adopted)
-	raw, _ := json.Marshal(snap.Document)
-	row.PayloadJSON = string(raw)
-	if err = repo.UpsertCanvasProject(row); err != nil {
+	if err = repo.UpsertCanvasDocument(row, snap.Document); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.Model(&model.Task{}).Where("id = ?", handle.TaskID).Updates(map[string]any{"status": model.TaskStatusSucceeded, "result_json": `{"images":[{"resourceId":"v3"}]}`}).Error; err != nil {

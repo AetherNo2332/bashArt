@@ -522,12 +522,12 @@ func seedAgentContinuationAccount(t *testing.T, db *gorm.DB, userID, canvasID st
 	for _, row := range []any{
 		&model.User{ID: userID, Username: userID, Role: model.UserRoleUser, Status: model.UserStatusActive},
 		&model.CreditAccount{UserID: userID, AvailableMicrocredits: 10_000},
-		&model.CanvasProject{ID: canvasID, UserID: userID, PayloadJSON: `{"nodes":[],"connections":[]}`},
 	} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: canvasID, UserID: userID}, `{"nodes":[],"connections":[]}`)
 }
 
 func seedReadyContinuationBatch(t *testing.T, db *gorm.DB, userID, canvasID, conversationID, sourceRunID string, req CloudAgentRequest, taskID string) *model.AgentGenerationBatch {

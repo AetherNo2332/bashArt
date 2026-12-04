@@ -149,11 +149,7 @@ func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state
 	if err != nil {
 		return nil, err
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, state.Request.CanvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, state.Request.CanvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +168,7 @@ func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state
 	if err != nil {
 		return nil, err
 	}
-	cloudAgentRecordCanvasDelivery(state, doc, canvas.Revision, args, read, delivered, result)
+	cloudAgentRecordCanvasDelivery(repo, userID, state.Request.CanvasID, state, doc, canvas.Revision, args, read, delivered, result)
 
 	return result, nil
 }
@@ -251,11 +247,7 @@ func cloudAgentReadBatchTable(repo *repository.Repository, userID string, state 
 	if err := validateCloudAgentID(args.NodeID, "批量创作表节点ID", 80); err != nil || args.Offset < 0 {
 		return nil, BadAuthRequest("批量创作表节点ID或分页参数无效")
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, state.Request.CanvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := repo.CanvasDocumentMap(userID, state.Request.CanvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -312,13 +304,14 @@ type cloudAgentDeliveredNode struct {
 	whole bool
 }
 
-func cloudAgentRecordCanvasDelivery(state *cloudAgentRuntime, doc map[string]any, revision int64, args cloudAgentCanvasStateReadArgs, read cloudAgentCanvasReadOptions, delivered []cloudAgentDeliveredNode, result any) {
+func cloudAgentRecordCanvasDelivery(repo *repository.Repository, userID, canvasID string, state *cloudAgentRuntime, doc map[string]any, revision int64, args cloudAgentCanvasStateReadArgs, read cloudAgentCanvasReadOptions, delivered []cloudAgentDeliveredNode, result any) {
 	for _, item := range delivered {
 		state.CanvasRead = cloudAgentReadLedgerRecordFields(state.CanvasRead, item.node, revision, item.keys)
 		if item.whole {
 			state.CanvasRead = cloudAgentReadLedgerRecordNode(state.CanvasRead, item.node, revision)
 		}
 	}
+	cloudAgentRecordDeliveredRevisions(repo, userID, canvasID, state.CanvasRead, delivered)
 	body, _ := result.(map[string]any)
 	if read.Connections == "incident" && body["hasMoreConnections"] != true && args.ConnectionOffset == 0 {
 		ids := map[string]bool{}

@@ -107,10 +107,8 @@ func TestPiVisionComparisonDeliversAllOrNone(t *testing.T) {
 					t.Fatal(err)
 				}
 				// The resource stays bound elsewhere, while the compared node changes.
-				payload := strings.Replace(canvas.PayloadJSON, "resource:ref-two", "resource:ref-one", 1)
-				if err := db.Model(canvas).Update("payload_json", payload).Error; err != nil {
-					t.Fatal(err)
-				}
+				payload := strings.Replace(mustAppCanvasJSON(t, s.repo, canvas), "resource:ref-two", "resource:ref-one", 1)
+				updateAppCanvasDoc(t, db, canvas, payload)
 			}
 			run, state := agentStartPiModelStep(t, s, root.ID)
 			projected := piVisionTaskCanonical(t, s, run, state.ActiveTaskID)

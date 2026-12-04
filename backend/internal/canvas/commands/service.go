@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 	"yingce/backend/internal/assets"
-	canvasdomain "yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/references"
+	"yingce/backend/internal/canvas/snapshots"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -173,16 +173,16 @@ func (s *Service) Create(ctx context.Context, p identity.Principal, req CreateCa
 		if err != nil {
 			return err
 		}
-		row := &model.CanvasProject{ID: id, UserID: p.OwnerID, ProjectID: req.ProjectID, Title: title, PayloadJSON: payload, Revision: 1, CreatedAt: now, UpdatedAt: now}
+		row := &model.CanvasProject{ID: id, UserID: p.OwnerID, ProjectID: req.ProjectID, Title: title, Revision: 1, CreatedAt: now, UpdatedAt: now}
 		if s.options.Quota != nil {
 			if err = s.options.Quota(tx, p.OwnerID, true, int64(len(payload))); err != nil {
 				return err
 			}
 		}
-		if err = tx.CreateCommandCanvas(row); err != nil {
+		if err = tx.CreateCanvasCommandRow(row, int64(len(payload))); err != nil {
 			return err
 		}
-		if err = canvasdomain.CaptureDocumentHistory(tx, nil, *row, "initial"); err != nil {
+		if err = snapshots.CaptureDocumentHistory(tx, nil, nil, *row, doc, "initial"); err != nil {
 			return err
 		}
 		epoch := &model.CanvasDocumentEpoch{CanvasID: id, OwnerID: p.OwnerID, Epoch: epochID, UpdatedAt: now}
@@ -590,16 +590,15 @@ func (s *Service) persist(tx *repository.Repository, p identity.Principal, req C
 	epoch.EventSeq++
 	epoch.UpdatedAt = time.Now()
 	row.UpdatedAt = epoch.UpdatedAt
-	payload, err := canonical(plan.Document)
+	deltaBytes, err := computeDocumentByteDelta(before, plan.Document)
 	if err != nil {
 		return Receipt{}, err
 	}
 	if s.options.Quota != nil {
-		if err = s.options.Quota(tx, p.OwnerID, false, int64(len(payload)-len(row.PayloadJSON))); err != nil {
+		if err = s.options.Quota(tx, p.OwnerID, false, deltaBytes); err != nil {
 			return Receipt{}, err
 		}
 	}
-	row.PayloadJSON = payload
 	epoch.Deleted = plan.Document["_deleted"] == true
 	if title, ok := plan.Document["title"].(string); ok {
 		row.Title = title
@@ -608,7 +607,7 @@ func (s *Service) persist(tx *repository.Repository, p identity.Principal, req C
 	if len(snapshotReasons) > 0 {
 		reason = snapshotReasons[0]
 	}
-	if err = canvasdomain.CaptureDocumentHistory(tx, &prior, *row, reason); err != nil {
+	if err = snapshots.CaptureDocumentHistory(tx, &prior, before, *row, plan.Document, reason); err != nil {
 		return Receipt{}, err
 	}
 	savedEntities, err := persistFieldSourcePlan(tx, row, epoch, req.OperationID, plan, false)
@@ -639,13 +638,10 @@ func (s *Service) persist(tx *repository.Repository, p identity.Principal, req C
 	if err = tx.InsertCommandReceipt(&key); err != nil {
 		return Receipt{}, err
 	}
-	// The canvas row is written through the same revision CAS as browser saves;
-	// this layer has already derived the event, entity versions and receipt.
 	event := model.CanvasCommandEvent{CanvasID: row.ID, Sequence: epoch.EventSeq, OwnerID: p.OwnerID, Epoch: epoch.Epoch, OperationID: req.OperationID, EventJSON: encoded, CreatedAt: time.Now()}
-	if err = tx.SaveAgentCanvasWrite(&prior, row, agentActor(p, req.ClientID), []model.CanvasCommandEvent{event}); err != nil {
+	if err = savePersistedCommandRow(tx, &prior, row, epoch, before, plan.Document, req.OperationID, plan.Changes, deltaBytes, event); err != nil {
 		return Receipt{}, err
 	}
-	recordPersistedCanvasChange(tx, p.OwnerID, row.ID, row.Revision, req.OperationID, epoch, plan.Changes)
 	if err = tx.SaveCommandEpoch(epoch); err != nil {
 		return Receipt{}, err
 	}

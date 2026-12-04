@@ -1,16 +1,19 @@
 package canvas
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
 
+	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/canvas/fieldsource"
+	"yingce/backend/internal/canvas/snapshots"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-
-	"gorm.io/gorm"
 )
 
 // 回执只保存重放需要的摘要。每次 operations 都会写一条回执，写入整份画布会让表随编辑次数线性膨胀；
@@ -68,9 +71,8 @@ func (s *Service) ApplyUserCanvasOperations(userID, canvasID string, req CanvasO
 	digest := CanvasOperationsDigest(req)
 	var result UserDataSummary
 	err = s.host.WithStorageLock(func() error {
-		return s.repo.Transaction(func(tx *repository.Repository) error {
-			return s.applyCanvasOperationsInTransaction(tx, userID, canvasID, req, digest, quota, &result)
-		})
+		_, err := s.commandService().CommitDocument(context.Background(), s.browserOperationsCommitRequest(userID, canvasID, req, digest, quota, &result))
+		return err
 	})
 	if err == nil {
 		return result, nil
@@ -91,77 +93,88 @@ func (s *Service) ApplyUserCanvasOperations(userID, canvasID string, req CanvasO
 	}
 }
 
-func (s *Service) applyCanvasOperationsInTransaction(tx *repository.Repository, userID, canvasID string, req CanvasOperationsRequest, digest string, quota func(*repository.Repository, bool, int64) error, result *UserDataSummary) error {
-	tx = tx.WithCanvasEditProofs(req.EditProofs)
-	if err := tx.LockCanvasMutation(userID, canvasID); err != nil {
-		return err
-	}
+func (s *Service) browserOperationsCommitRequest(userID, canvasID string, req CanvasOperationsRequest, digest string, quota func(*repository.Repository, bool, int64) error, result *UserDataSummary) commands.DocumentCommitRequest {
 	candidate := &model.CanvasMutationReceipt{ID: kernel.NewID(), UserID: userID, CanvasID: canvasID, MutationID: req.MutationID, PayloadDigest: digest}
-	created, err := tx.TryCreateCanvasMutationReceipt(candidate)
-	if err != nil {
-		return err
+	return commands.DocumentCommitRequest{
+		Principal:       identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
+		CanvasID:        canvasID,
+		OperationID:     req.MutationID,
+		ClientID:        "browser",
+		Surface:         repository.CanvasChangeSurfaceFrontend,
+		Actor:           repository.CanvasChangeActorBrowser,
+		LeaseHolder:     repository.LeaseHolder{Kind: repository.LeaseHolderBrowser},
+		AllowCreate:     true,
+		PreserveHistory: true,
+		HistoryReason:   "automatic",
+		EditProofs:      req.EditProofs,
+		QuotaCheck:      quota,
+		BeforeMutate: func(tx *repository.Repository) (bool, error) {
+			if err := tx.LockCanvasMutation(userID, canvasID); err != nil {
+				return false, err
+			}
+			created, err := tx.TryCreateCanvasMutationReceipt(candidate)
+			if err != nil {
+				return false, err
+			}
+			if created {
+				return false, nil
+			}
+			receipt, err := tx.CanvasMutationReceiptForUser(userID, canvasID, req.MutationID)
+			if err != nil {
+				return false, err
+			}
+			if receipt.PayloadDigest != digest {
+				return false, canvasMutationError("canvas_mutation_id_reused", "同一画布请求 ID 对应的操作内容不一致")
+			}
+			return true, decodeCanvasMutationReceipt(receipt.ResultJSON, result)
+		},
+		Mutate: func(tx *repository.Repository, existing *model.CanvasProject, beforeDoc commands.Document, now time.Time) (commands.DocumentCommitMutation, error) {
+			raw, err := prepareCanvasOperationDocument(tx, userID, canvasID, existing, beforeDoc, req, now)
+			if err != nil {
+				return commands.DocumentCommitMutation{}, err
+			}
+			project, err := canvasProjectFromJSON(userID, raw)
+			if err != nil {
+				return commands.DocumentCommitMutation{}, err
+			}
+			if project.ID != canvasID {
+				return commands.DocumentCommitMutation{}, kernel.BadAuthRequest("画布 ID 与请求路径不一致")
+			}
+			var nextDoc commands.Document
+			if err := json.Unmarshal(raw, &nextDoc); err != nil {
+				return commands.DocumentCommitMutation{}, err
+			}
+			title, projectID := project.Title, project.ProjectID
+			nodesBefore := len(docObjectList(beforeDoc["nodes"]))
+			nodesAfter := len(docObjectList(nextDoc["nodes"]))
+			return commands.DocumentCommitMutation{
+				Document:  nextDoc,
+				Title:     &title,
+				ProjectID: &projectID,
+				AfterWrite: func(tx *repository.Repository, row *model.CanvasProject, _ commands.Document, _ commands.Document, _ commands.Receipt) error {
+					*result = UserDataSummary{
+						ID: row.ID, Title: row.Title, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, Revision: row.Revision,
+						SaveAudit: &CanvasSaveAudit{NodesBefore: nodesBefore, NodesAfter: nodesAfter},
+					}
+					encoded, err := json.Marshal(canvasMutationReceiptResult{Summary: *result})
+					if err != nil {
+						return err
+					}
+					candidate.ResultJSON, candidate.Revision = string(encoded), row.Revision
+					return tx.FinalizeCanvasMutationReceipt(candidate)
+				},
+			}, nil
+		},
 	}
-	if !created {
-		receipt, err := tx.CanvasMutationReceiptForUser(userID, canvasID, req.MutationID)
-		if err != nil {
-			return err
-		}
-		if receipt.PayloadDigest != digest {
-			return canvasMutationError("canvas_mutation_id_reused", "同一画布请求 ID 对应的操作内容不一致")
-		}
-		return decodeCanvasMutationReceipt(receipt.ResultJSON, result)
-	}
-	existing, err := tx.CanvasProjectForUser(userID, canvasID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		existing = nil
-	}
-	now := time.Now().UTC()
-	raw, err := prepareCanvasOperationDocument(tx, userID, canvasID, existing, req, now)
-	if err != nil {
-		return err
-	}
-	project, err := canvasProjectFromJSON(userID, raw)
-	if err != nil {
-		return err
-	}
-	if project.ID != canvasID {
-		return kernel.BadAuthRequest("画布 ID 与请求路径不一致")
-	}
-	if existing != nil {
-		project.ID, project.CreatedAt, project.Revision, project.UpdatedAt = existing.ID, existing.CreatedAt, existing.Revision, now
-	} else {
-		project.CreatedAt, project.Revision, project.UpdatedAt = now, 0, now
-	}
-	existingPayload := ""
-	if existing != nil {
-		existingPayload = existing.PayloadJSON
-	}
-	if err := quota(tx, existing == nil, int64(len(raw)-len(existingPayload))); err != nil {
-		return err
-	}
-	if err := tx.UpsertCanvasProject(&project); err != nil {
-		return err
-	}
-	if existing != nil {
-		if err := CaptureDocumentHistory(tx, existing, project, "automatic"); err != nil {
-			return err
-		}
-	}
-	*result = UserDataSummary{ID: project.ID, Title: project.Title, CreatedAt: project.CreatedAt, UpdatedAt: project.UpdatedAt, Revision: project.Revision,
-		SaveAudit: &CanvasSaveAudit{NodesBefore: canvasNodeCount(existingPayload), NodesAfter: canvasNodeCount(project.PayloadJSON)}}
-	encoded, err := json.Marshal(canvasMutationReceiptResult{Summary: *result})
-	if err != nil {
-		return err
-	}
-	candidate.ResultJSON, candidate.Revision = string(encoded), project.Revision
-	return tx.FinalizeCanvasMutationReceipt(candidate)
 }
 
-func prepareCanvasOperationDocument(tx *repository.Repository, userID, canvasID string, existing *model.CanvasProject, req CanvasOperationsRequest, now time.Time) ([]byte, error) {
-	payload, operations, err := canvasOperationsPayload(canvasID, existing, req)
+func docObjectList(raw any) []any {
+	list, _ := fieldsource.ObjectSlice(raw)
+	return list
+}
+
+func prepareCanvasOperationDocument(tx *repository.Repository, userID, canvasID string, existing *model.CanvasProject, beforeDoc map[string]any, req CanvasOperationsRequest, now time.Time) ([]byte, error) {
+	payload, operations, err := canvasOperationsPayload(canvasID, existing, beforeDoc, req)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +224,11 @@ func prepareCanvasOperationDocument(tx *repository.Repository, userID, canvasID 
 		return nil, err
 	}
 	if existing != nil {
-		raw, err = New(tx, nil).repairPurgedCanvasMediaReferences(userID, json.RawMessage(existing.PayloadJSON), raw)
+		beforeRaw, mergeErr := snapshots.MergeRowMetadata(*existing, beforeDoc)
+		if mergeErr != nil {
+			return nil, mergeErr
+		}
+		raw, err = New(tx, nil).repairPurgedCanvasMediaReferences(userID, beforeRaw, raw)
 		if err != nil {
 			return nil, err
 		}

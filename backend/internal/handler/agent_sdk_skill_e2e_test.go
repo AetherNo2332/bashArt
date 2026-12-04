@@ -54,7 +54,6 @@ func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
 		&model.User{ID: "sdk-user", Username: "sdk-user", Role: model.UserRoleUser, Status: model.UserStatusActive},
 		&model.AuthSession{ID: "sdk-session", UserID: "sdk-user", TokenHash: auth.HashToken("sdk-token"), ExpiresAt: time.Now().Add(time.Hour)},
 		&model.CreditAccount{UserID: "sdk-user", AvailableMicrocredits: 100_000_000},
-		&model.CanvasProject{ID: "sdk-canvas", UserID: "sdk-user", PayloadJSON: `{"nodes":[{"id":"board","type":"script"}]}`},
 		&model.Project{ID: "sdk-drama", UserID: "sdk-user", Name: "SDK drama", Status: model.ProjectStatusActive},
 		&model.DramaProduction{ProjectID: "sdk-drama", UserID: "sdk-user", Status: "paused", Stage: "script", SettingsJSON: agentSDKDramaSettings},
 		&model.DramaEpisode{ID: "sdk-episode", ProjectID: "sdk-drama", Synopsis: "SDK Drama"},
@@ -63,6 +62,7 @@ func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "sdk-canvas", UserID: "sdk-user"}, `{"nodes":[{"id":"board","type":"script"}]}`)
 	svc := service.New(repository.New(db), t.TempDir())
 	manual, admin := seedAgentSDKScopedSkills(t, svc)
 	previous := runtimeService

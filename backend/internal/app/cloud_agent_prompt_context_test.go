@@ -93,9 +93,11 @@ func TestCloudAgentCanvasReferencesAreProjectedOnlyAtModelStep(t *testing.T) {
 	s, db, root := reliableAgentRoot(t)
 	_, before := agentInterjectionState(t, s, root.ID)
 	completePiRunWithAssistantForTest(t, s, root.ID, "旧回复")
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", before.Request.CanvasID).Update("payload_json", `{"nodes":[{"id":"image-new","type":"image","title":"新画布参考图","metadata":{"prompt":"旧生成提示词"}}]}`).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", before.Request.CanvasID)
+	if err != nil {
 		t.Fatal(err)
 	}
+	updateAppCanvasDoc(t, db, canvas, `{"nodes":[{"id":"image-new","type":"image","title":"新画布参考图","metadata":{"prompt":"旧生成提示词"}}]}`)
 	next := agentTestRequest()
 	next.IdempotencyKey = "canvas-reference-next"
 	next.Prompt = "继续分析画布素材"
@@ -169,9 +171,11 @@ func TestCloudAgentCanvasReferencesAreProjectedOnlyAtModelStep(t *testing.T) {
 }
 
 func TestCloudAgentAnchorDoesNotInferReferenceRequirement(t *testing.T) {
-	canvas := &model.CanvasProject{PayloadJSON: `{"nodes":[{"id":"image-1","type":"image","title":"候选图"}]}`}
+	s, db, _, _ := creationTestService(t)
+	canvas := &model.CanvasProject{ID: "anchor-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, canvas, `{"nodes":[{"id":"image-1","type":"image","title":"候选图"}]}`)
 	for _, prompt := range []string{"不要用参考图，只修正标点", "请解释图生视频是什么意思", "只改台词，不改变风格"} {
-		anchor, err := cloudAgentCreativeAnchorForCanvas(nil, "user", canvas, prompt, nil)
+		anchor, err := cloudAgentCreativeAnchorForCanvas(s.repo, "user", canvas, prompt, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

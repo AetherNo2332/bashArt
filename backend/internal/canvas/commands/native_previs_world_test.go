@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"testing"
 
-	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
@@ -199,13 +198,6 @@ func TestNativePrevisWorldPersistsExistingSceneEdit(t *testing.T) {
 	doc := worldPrevisDocument(t)
 	doc["id"] = before.CanvasID
 	doc["referenceFieldsVersion"] = float64(1)
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", before.CanvasID).Update("payload_json", string(raw)).Error; err != nil {
-		t.Fatal(err)
-	}
 	if err := repository.New(db).ReplaceCanvasFieldSource(ownerContext().Principal.OwnerID, before.CanvasID, doc); err != nil {
 		t.Fatal(err)
 	}

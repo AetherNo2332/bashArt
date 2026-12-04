@@ -4,7 +4,15 @@ export type CanvasPresence = { id: string; number: number; cursor: PresencePoint
 export type AgentCanvasPresencePhase = "reading" | "editing";
 export type AgentCanvasPresence = { runId: string; nodeIds: string[]; phase: AgentCanvasPresencePhase; updatedAt: number };
 /** Latest committed revision announced by canvas_changed; null until one arrives on this connection. */
-export type CanvasRealtimeChange = { revision: number; actor: "agent" | "browser" };
+export type CanvasRealtimeChange = {
+    revision: number;
+    actor: "agent" | "browser";
+    surface?: "frontend" | "agent" | "program";
+    operationId?: string;
+    documentEpoch?: string;
+    eventSeq?: number;
+    changes?: unknown;
+};
 export type CanvasRealtimeSnapshot = { connected: boolean; selfId: string | null; peers: CanvasPresence[]; agents?: AgentCanvasPresence[]; change?: CanvasRealtimeChange | null };
 export type CanvasRealtimeEvent = "connection" | "presence" | "invalidate" | "canvas_changed" | "agent";
 type Listener = (snapshot: CanvasRealtimeSnapshot, event: CanvasRealtimeEvent) => void;
@@ -104,7 +112,21 @@ export function createCanvasRealtimeClient(options: { url: string; socket?: (url
         socket = current;
         current.onmessage = (message) => {
             if (stopped || socket !== current) return;
-            let event: { type: string; selfId?: string; peers?: unknown[]; peer?: unknown; peerId?: string; agent?: unknown; revision?: unknown; actor?: unknown };
+            let event: {
+                type: string;
+                selfId?: string;
+                peers?: unknown[];
+                peer?: unknown;
+                peerId?: string;
+                agent?: unknown;
+                revision?: unknown;
+                actor?: unknown;
+                surface?: unknown;
+                operationId?: unknown;
+                documentEpoch?: unknown;
+                eventSeq?: unknown;
+                changes?: unknown;
+            };
             try {
                 event = JSON.parse(String(message.data));
             } catch {
@@ -133,7 +155,18 @@ export function createCanvasRealtimeClient(options: { url: string; socket?: (url
             else if (event.type === "canvas_changed" && Number.isSafeInteger(event.revision) && (event.revision as number) > 0) {
                 const revision = event.revision as number;
                 // Redis fan-out may reorder; never move the announced revision backwards.
-                if (!state.change || revision > state.change.revision) state = { ...state, change: { revision, actor: event.actor === "agent" ? "agent" : "browser" } };
+                if (!state.change || revision > state.change.revision) {
+                    const nextChange: CanvasRealtimeChange = {
+                        revision,
+                        actor: event.actor === "agent" ? "agent" : "browser",
+                        ...(event.surface === "frontend" || event.surface === "agent" || event.surface === "program" ? { surface: event.surface } : {}),
+                        ...(typeof event.operationId === "string" && event.operationId ? { operationId: event.operationId } : {}),
+                        ...(typeof event.documentEpoch === "string" && event.documentEpoch ? { documentEpoch: event.documentEpoch } : {}),
+                        ...(Number.isSafeInteger(event.eventSeq) && (event.eventSeq as number) > 0 ? { eventSeq: event.eventSeq as number } : {}),
+                        ...(event.changes !== undefined ? { changes: event.changes } : {}),
+                    };
+                    state = { ...state, change: nextChange };
+                }
                 emit("canvas_changed");
             } else if (event.type === "agent_presence" && validAgentPresence(event.agent)) {
                 const agent = event.agent;

@@ -17,23 +17,20 @@ func TestStoryboardChunkRetiredEpochCannotReplay(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
 	createCloudAgentStoryboardForTest(t, s, canvas)
 	policy, _ := s.RuntimePolicy()
-	before, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	doc, _ := creationDocument(before.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	args := map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "storyboard-1", "action": "append_rows", "operationId": "old-epoch/chunk-1", "rows": []map[string]any{{"durationSeconds": 5.0, "plotDescription": "one historical append"}}}
 	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", "old-op", args), policy); err != nil {
 		t.Fatal(err)
 	}
 	current, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	snapshot := &model.CanvasSnapshot{ID: "before-restore-test", CanvasID: canvas.ID, UserID: "user", Revision: current.Revision, PayloadJSON: current.PayloadJSON, Reason: "before_restore", CreatedAt: time.Now()}
-	current.PayloadJSON = before.PayloadJSON
-	if err := s.repo.SaveCanvasWithSnapshot(current, snapshot, nil, nil, time.Now().Add(-time.Hour), 20, true); err != nil {
+	snapshot := &model.CanvasSnapshot{ID: "before-restore-test", CanvasID: canvas.ID, UserID: "user", Revision: current.Revision, PayloadJSON: mustAppCanvasJSON(t, s.repo, current), Reason: "before_restore", CreatedAt: time.Now()}
+	if err := s.repo.SaveCanvasDocumentWithSnapshot(current, doc, snapshot, nil, nil, time.Now().Add(-time.Hour), 20, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", "stale-retry", args), policy); err == nil {
 		t.Fatal("retired epoch operation silently executed again after restore")
 	}
-	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	doc, _ = creationDocument(stored.PayloadJSON)
+	_, _, doc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
 	_, _, rows, _ := storyboardNodeFromDocument(doc, "storyboard-1")
 	if len(rows) != 2 {
 		t.Fatal("retired operation changed restored rows")
@@ -54,8 +51,7 @@ func TestStoryboardChunkRecoveryPersistsAndDeduplicates(t *testing.T) {
 	var lastArgs map[string]any
 	var last map[string]any
 	for chunk := 1; chunk <= 3; chunk++ {
-		current, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-		doc, _ := creationDocument(current.PayloadJSON)
+		_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 		lastArgs = map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "storyboard-1", "action": "append_rows", "operationId": fmt.Sprintf("fill-task/chunk-%d", chunk), "rows": []map[string]any{{"durationSeconds": 5.0, "plotDescription": fmt.Sprintf("chunk %d", chunk)}}}
 		result, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", "reused-provider-id", lastArgs), policy)
 		if err != nil {
@@ -75,8 +71,7 @@ func TestStoryboardChunkRecoveryPersistsAndDeduplicates(t *testing.T) {
 	if replayed["replayed"] != true || string(a) != string(b) {
 		t.Fatalf("lost durable result: %v", replayed)
 	}
-	current, _ := restarted.CanvasProjectForUser("user", canvas.ID)
-	doc, _ := creationDocument(current.PayloadJSON)
+	current, _, doc, _ := restarted.CanvasDocumentMap("user", canvas.ID)
 	_, _, rows, _ := storyboardNodeFromDocument(doc, "storyboard-1")
 	if len(rows) != 5 {
 		t.Fatalf("duplicate append on recovery: %d", len(rows))
@@ -101,8 +96,7 @@ func TestStoryboardChunkRecoveryPersistsAndDeduplicates(t *testing.T) {
 	if _, err := applyCloudAgentStoryboardMutation(restarted, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", "replay-after-human", lastArgs), policy); err != nil {
 		t.Fatal(err)
 	}
-	afterHuman, _ := restarted.CanvasProjectForUser("user", canvas.ID)
-	doc, _ = creationDocument(afterHuman.PayloadJSON)
+	_, _, doc, _ = restarted.CanvasDocumentMap("user", canvas.ID)
 	_, _, rows, _ = storyboardNodeFromDocument(doc, "storyboard-1")
 	if rows[0]["dialogue"] != "human edit after interrupted run" || len(rows) != 5 {
 		t.Fatal("replay overwrote human edit")
@@ -116,8 +110,7 @@ func TestStoryboardChunkRecoveryPersistsAndDeduplicates(t *testing.T) {
 	if _, err := applyCloudAgentStoryboardMutation(restarted, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", "remaining-chunk", lastArgs), policy); err != nil {
 		t.Fatal(err)
 	}
-	finished, _ := restarted.CanvasProjectForUser("user", canvas.ID)
-	doc, _ = creationDocument(finished.PayloadJSON)
+	_, _, doc, _ = restarted.CanvasDocumentMap("user", canvas.ID)
 	_, _, rows, _ = storyboardNodeFromDocument(doc, "storyboard-1")
 	if len(rows) != 6 || rows[5]["plotDescription"] != "chunk 4" || rows[0]["dialogue"] != "human edit after interrupted run" {
 		t.Fatal("remaining chunk did not complete safely")
@@ -140,7 +133,7 @@ func TestStoryboardReplayDoesNotRequestApprovalAgain(t *testing.T) {
 	s, db, canvas := cloudAgentStoryboardFixture(t)
 	createCloudAgentStoryboardForTest(t, s, canvas)
 	policy, _ := s.RuntimePolicy()
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	_, _, existing, _ := storyboardNodeFromDocument(doc, "storyboard-1")
 	args := map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "storyboard-1", "action": "update", "operationId": "approval/chunk-1", "rowId": existing[0]["id"], "patch": map[string]any{"dialogue": "once"}}
 	call := cloudAgentStoryboardCall(t, "storyboard", "first", args)
@@ -179,8 +172,8 @@ func TestStoryboardChunkReceiptFailureRollsBackRows(t *testing.T) {
 	s, db, canvas := cloudAgentStoryboardFixture(t)
 	createCloudAgentStoryboardForTest(t, s, canvas)
 	policy, _ := s.RuntimePolicy()
-	before, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	doc, _ := creationDocument(before.PayloadJSON)
+	before, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
+	beforeJSON := mustAppCanvasJSON(t, s.repo, before)
 	if err := db.Callback().Create().Before("gorm:create").Register("test_receipt_failure", func(tx *gorm.DB) {
 		if tx.Statement.Table == "canvas_command_receipts" {
 			tx.AddError(fmt.Errorf("receipt persistence unavailable"))
@@ -194,7 +187,7 @@ func TestStoryboardChunkReceiptFailureRollsBackRows(t *testing.T) {
 		t.Fatal("receipt failure reported success")
 	}
 	after, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if !reflect.DeepEqual(before.PayloadJSON, after.PayloadJSON) {
+	if !reflect.DeepEqual(beforeJSON, mustAppCanvasJSON(t, s.repo, after)) {
 		t.Fatal("rows saved without their durable receipt")
 	}
 }

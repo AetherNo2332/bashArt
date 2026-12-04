@@ -1,14 +1,19 @@
 package canvas
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
 	"yingce/backend/internal/canvas/capability"
+	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/canvas/fieldsource"
 	"yingce/backend/internal/canvas/references"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
@@ -201,13 +206,11 @@ func (s *Service) UserCanvasProjects(userID string) ([]json.RawMessage, error) {
 	}
 	result := make([]json.RawMessage, 0, len(projects))
 	for _, project := range projects {
-		if strings.TrimSpace(project.PayloadJSON) != "" {
-			payload, err := canvasProjectPayload(project)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, payload)
+		payload, err := s.repo.CanvasDocumentJSON(&project)
+		if err != nil {
+			return nil, err
 		}
+		result = append(result, payload)
 	}
 	return result, nil
 }
@@ -233,7 +236,7 @@ func (s *Service) UserCanvasProject(userID string, id string) (json.RawMessage, 
 	if err != nil {
 		return nil, err
 	}
-	return canvasProjectPayload(*project)
+	return s.repo.CanvasDocumentJSON(project)
 }
 
 func (s *Service) UpsertUserCanvasProject(userID string, raw json.RawMessage) (UserDataSummary, error) {
@@ -257,74 +260,97 @@ func (s *Service) upsertUserCanvasProjectWithHistory(userID string, raw json.Raw
 	if err != nil {
 		return UserDataSummary{}, err
 	}
-	var audit CanvasSaveAudit
+	quota, err := s.host.CanvasQuotaCheck(userID)
+	if err != nil {
+		return UserDataSummary{}, err
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return UserDataSummary{}, err
+	}
+	var summary UserDataSummary
 	err = s.host.WithStorageLock(func() error {
 		if err := s.ValidateCanvasMediaAssets(userID, raw); err != nil {
 			return err
 		}
-		existing, existingErr := s.repo.CanvasProjectForUser(userID, project.ID)
-		if existingErr != nil && !errors.Is(existingErr, gorm.ErrRecordNotFound) {
-			return existingErr
+		var nodesBefore, nodesAfter int
+		var changed bool
+		title, projectID := project.Title, project.ProjectID
+		res, commitErr := s.commandService().CommitDocument(context.Background(), commands.DocumentCommitRequest{
+			Principal:        identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
+			CanvasID:         project.ID,
+			ClientID:         "browser",
+			Surface:          repository.CanvasChangeSurfaceFrontend,
+			Actor:            repository.CanvasChangeActorBrowser,
+			LeaseHolder:      repository.LeaseHolder{Kind: repository.LeaseHolderBrowser},
+			AllowCreate:      true,
+			ExpectedRevision: version.Revision,
+			ResetEpoch:       reason == "before_restore",
+			PreserveHistory:  true,
+			HistoryReason:    reason,
+			QuotaCheck:       quota,
+			Mutate: func(_ *repository.Repository, existing *model.CanvasProject, beforeDoc commands.Document, now time.Time) (commands.DocumentCommitMutation, error) {
+				nextDoc := commands.Document{}
+				for k, v := range payload {
+					nextDoc[k] = v
+				}
+				delete(nextDoc, "revision")
+				delete(nextDoc, "remoteContentHash")
+				nextDoc["viewport"] = map[string]any{"x": float64(0), "y": float64(0), "k": float64(1)}
+				createdAt := now
+				if existing != nil {
+					createdAt = existing.CreatedAt
+					if beforeDoc["viewport"] != nil {
+						nextDoc["viewport"] = beforeDoc["viewport"]
+					}
+					nodesBefore = len(docObjectList(beforeDoc["nodes"]))
+				}
+				nextDoc["createdAt"] = createdAt
+				nextDoc["updatedAt"] = now
+				return commands.DocumentCommitMutation{
+					Document:         nextDoc,
+					Title:            &title,
+					ProjectID:        &projectID,
+					ReconcileRefs:    true,
+					ClearConnections: reason == "before_restore",
+					AfterWrite: func(_ *repository.Repository, row *model.CanvasProject, before commands.Document, after commands.Document, _ commands.Receipt) error {
+						nodesAfter = len(docObjectList(after["nodes"]))
+						changed = existing == nil || existing.Title != row.Title || !reflect.DeepEqual(before, after)
+						return nil
+					},
+				}, nil
+			},
+		})
+		if commitErr != nil {
+			return mapCanvasCommitError(commitErr)
 		}
-		existingBytes := int64(0)
-		project.Revision = *version.Revision
-		project.UpdatedAt = time.Now().UTC()
-		if existing != nil {
-			existingBytes = int64(len([]byte(existing.PayloadJSON)))
-			project.CreatedAt = existing.CreatedAt
-		}
-		if (existing == nil && project.Revision != 0) || (existing != nil && project.Revision != existing.Revision) {
-			return canvasRevisionConflict()
-		}
-		var payload map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return err
-		}
-		delete(payload, "revision")
-		delete(payload, "remoteContentHash")
-		payload["viewport"] = json.RawMessage(`{"x":0,"y":0,"k":1}`)
-		if existing != nil {
-			var previous map[string]json.RawMessage
-			if json.Unmarshal([]byte(existing.PayloadJSON), &previous) == nil && previous["viewport"] != nil {
-				payload["viewport"] = previous["viewport"]
-			}
-		}
-		payload["createdAt"], _ = json.Marshal(project.CreatedAt)
-		payload["updatedAt"], _ = json.Marshal(project.UpdatedAt)
-		cleaned, err := json.Marshal(payload)
-		if err != nil {
-			return err
-		}
-		project.PayloadJSON = string(cleaned)
-		if err := s.host.StructuredQuota(userID, "canvas", errors.Is(existingErr, gorm.ErrRecordNotFound), int64(len(cleaned))-existingBytes); err != nil {
-			return err
-		}
-		if err := SaveDocumentWithHistory(s.repo, existing, &project, reason); err != nil {
-			if errors.Is(err, repository.ErrCanvasEditLease) {
-				return canvasMutationError("canvas_edit_lease_conflict", err.Error())
-			}
-			if errors.Is(err, repository.ErrCanvasRevisionConflict) {
-				return canvasRevisionConflict()
-			}
-			var missing *repository.CanvasHistoryResourceMissingError
-			if errors.As(err, &missing) {
-				return canvasResourcesMissingError(missing.References)
-			}
-			return err
-		}
-		audit.NodesAfter = canvasNodeCount(project.PayloadJSON)
-		if existing != nil {
-			audit.NodesBefore = canvasNodeCount(existing.PayloadJSON)
-		}
-		if existingErr != nil || existing.PayloadJSON != project.PayloadJSON || existing.Title != project.Title {
+		if changed {
 			s.host.RecordActivity(userID, "canvas", 1)
+		}
+		summary = UserDataSummary{
+			ID: res.Row.ID, Title: res.Row.Title, CreatedAt: res.Row.CreatedAt, UpdatedAt: res.Row.UpdatedAt, Revision: res.Row.Revision,
+			SaveAudit: &CanvasSaveAudit{NodesBefore: nodesBefore, NodesAfter: nodesAfter},
 		}
 		return nil
 	})
 	if err != nil {
 		return UserDataSummary{}, err
 	}
-	return UserDataSummary{ID: project.ID, Title: project.Title, CreatedAt: project.CreatedAt, UpdatedAt: project.UpdatedAt, Revision: project.Revision, SaveAudit: &audit}, nil
+	return summary, nil
+}
+
+func mapCanvasCommitError(err error) error {
+	if errors.Is(err, repository.ErrCanvasEditLease) {
+		return canvasMutationError("canvas_edit_lease_conflict", err.Error())
+	}
+	if errors.Is(err, repository.ErrCanvasRevisionConflict) {
+		return canvasRevisionConflict()
+	}
+	var missing *repository.CanvasHistoryResourceMissingError
+	if errors.As(err, &missing) {
+		return canvasResourcesMissingError(missing.References)
+	}
+	return err
 }
 
 func (s *Service) DeleteUserCanvasProject(userID string, id string) error {
@@ -412,13 +438,12 @@ func canvasProjectFromJSON(userID string, raw json.RawMessage) (model.CanvasProj
 		id = kernel.NewID()
 	}
 	return model.CanvasProject{
-		ID:          id,
-		UserID:      userID,
-		ProjectID:   strings.TrimSpace(payload.ProjectID),
-		Title:       strings.TrimSpace(payload.Title),
-		PayloadJSON: string(raw),
-		CreatedAt:   createdAt,
-		UpdatedAt:   updatedAt,
+		ID:        id,
+		UserID:    userID,
+		ProjectID: strings.TrimSpace(payload.ProjectID),
+		Title:     strings.TrimSpace(payload.Title),
+		CreatedAt: createdAt,
+		UpdatedAt: updatedAt,
 	}, nil
 }
 
@@ -521,6 +546,6 @@ func adoptDeclarativeReferences(payload map[string]json.RawMessage, truncated bo
 }
 
 func nodesOf(doc map[string]any) []any {
-	nodes, _ := doc["nodes"].([]any)
+	nodes, _ := fieldsource.ObjectSlice(doc["nodes"])
 	return nodes
 }

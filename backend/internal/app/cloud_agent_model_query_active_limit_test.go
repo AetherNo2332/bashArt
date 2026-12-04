@@ -38,11 +38,7 @@ func TestCloudAgentModelQueryWhenActiveTaskLimitReached(t *testing.T) {
 	if limit < 1 {
 		t.Fatalf("unexpected active task limit: %d", limit)
 	}
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}

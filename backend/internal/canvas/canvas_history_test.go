@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -12,46 +11,6 @@ import (
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
-
-func TestCanvasProjectPayloadReplacesMetadataAndPreservesDocument(t *testing.T) {
-	project := model.CanvasProject{
-		ID:          "canvas-authoritative",
-		Title:       "Current title",
-		ProjectID:   "project-current",
-		Revision:    9,
-		CreatedAt:   time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
-		UpdatedAt:   time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC),
-		PayloadJSON: `{"id":"stale","title":"stale","revision":1,"nodes":[ { "id": "node-1", "metadata": {"content":"large"} } ],"connections":[],"custom":{"preserve":true}}`,
-	}
-	raw, err := canvasProjectPayload(project)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var actual map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &actual); err != nil {
-		t.Fatal(err)
-	}
-	for key, want := range map[string]any{
-		"id": project.ID, "title": project.Title, "projectId": project.ProjectID,
-		"revision": project.Revision, "createdAt": project.CreatedAt, "updatedAt": project.UpdatedAt,
-	} {
-		var got any
-		if err := json.Unmarshal(actual[key], &got); err != nil {
-			t.Fatal(err)
-		}
-		encodedWant, _ := json.Marshal(want)
-		var decodedWant any
-		_ = json.Unmarshal(encodedWant, &decodedWant)
-		if !reflect.DeepEqual(got, decodedWant) {
-			t.Errorf("%s = %#v, want %#v", key, got, decodedWant)
-		}
-	}
-	for _, key := range []string{"nodes", "connections", "custom"} {
-		if len(actual[key]) == 0 || !json.Valid(actual[key]) {
-			t.Errorf("original %s payload was not preserved: %s", key, actual[key])
-		}
-	}
-}
 
 func TestCanvasHistoryRestore(t *testing.T) {
 	svc := newCanvasHistoryTestService(t)
@@ -139,12 +98,9 @@ func TestCanvasHistoryRestore(t *testing.T) {
 
 func TestApplyCanvasOperationsCapturesAndRollsBackDocumentHistory(t *testing.T) {
 	svc, db := newCanvasOperationTestServiceWithDB(t)
-	if err := db.Create(&model.CanvasProject{
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{
 		ID: "canvas", UserID: "user", Title: "原始标题", Revision: 1,
-		PayloadJSON: `{"title":"原始标题","nodes":[{"id":"node-1","type":"text","metadata":{"title":"原始节点"}}],"connections":[]}`,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
+	}, `{"title":"原始标题","nodes":[{"id":"node-1","type":"text","metadata":{"title":"原始节点"}}],"connections":[]}`)
 	rename := func(mutation, before, title string) {
 		t.Helper()
 		_, err := svc.ApplyUserCanvasOperations("user", "canvas", CanvasOperationsRequest{
@@ -172,12 +128,9 @@ func TestApplyCanvasOperationsCapturesAndRollsBackDocumentHistory(t *testing.T) 
 		t.Fatalf("second operations save history = %#v, err = %v", list, err)
 	}
 
-	if err := db.Create(&model.CanvasProject{
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{
 		ID: "rollback", UserID: "user", Title: "回滚前", Revision: 1,
-		PayloadJSON: `{"title":"回滚前","nodes":[],"connections":[]}`,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
+	}, `{"title":"回滚前","nodes":[],"connections":[]}`)
 	if err := db.Exec(`CREATE TRIGGER fail_canvas_snapshot BEFORE INSERT ON canvas_snapshots BEGIN SELECT RAISE(ABORT, 'snapshot unavailable'); END;`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -194,8 +147,9 @@ func TestApplyCanvasOperationsCapturesAndRollsBackDocumentHistory(t *testing.T) 
 	if err := db.First(&stored, "id = ?", "rollback").Error; err != nil {
 		t.Fatal(err)
 	}
-	if stored.Revision != 1 || stored.Title != "回滚前" || strings.Contains(stored.PayloadJSON, "不应落库") {
-		t.Fatalf("failed history write changed canvas: %#v", stored)
+	storedJSON := mustCanvasServiceTestJSON(t, svc.repo, &stored)
+	if stored.Revision != 1 || stored.Title != "回滚前" || strings.Contains(storedJSON, "不应落库") {
+		t.Fatalf("failed history write changed canvas: %#v %s", stored, storedJSON)
 	}
 }
 
@@ -209,11 +163,8 @@ func TestCanvasHistoryRestoreKeepsFieldReferencesWithoutConnectionCache(t *testi
 	}
 	current := model.CanvasProject{
 		ID: "field-references", UserID: "user", Title: "当前", Revision: 2,
-		PayloadJSON: document("当前", "当前内容"),
 	}
-	if err := db.Create(&current).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &current, document("当前", "当前内容"))
 	snapshot := model.CanvasSnapshot{
 		ID: "field-references-v1", CanvasID: current.ID, UserID: current.UserID,
 		Revision: 1, Title: "历史", NodeCount: 2, ConnectionCount: 0,
@@ -232,15 +183,16 @@ func TestCanvasHistoryRestoreKeepsFieldReferencesWithoutConnectionCache(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
+	storedJSON := mustCanvasServiceTestJSON(t, svc.repo, stored)
 	var payload map[string]any
-	if err := json.Unmarshal([]byte(stored.PayloadJSON), &payload); err != nil {
+	if err := json.Unmarshal([]byte(storedJSON), &payload); err != nil {
 		t.Fatal(err)
 	}
 	if payload["referenceFieldsVersion"] != float64(1) || len(payload["connections"].([]any)) != 0 {
-		t.Fatalf("restored field-reference document kept derived connections: %s", stored.PayloadJSON)
+		t.Fatalf("restored field-reference document kept derived connections: %s", storedJSON)
 	}
-	if !strings.Contains(stored.PayloadJSON, "恢复内容") || !strings.Contains(stored.PayloadJSON, `"inputBindings"`) {
-		t.Fatalf("restored field data missing: %s", stored.PayloadJSON)
+	if !strings.Contains(storedJSON, "恢复内容") || !strings.Contains(storedJSON, `"inputBindings"`) {
+		t.Fatalf("restored field data missing: %s", storedJSON)
 	}
 	list, err := svc.CanvasHistory("user", current.ID)
 	if err != nil || len(list.Snapshots) != 2 || list.Snapshots[0].Reason != "before_restore" || list.Snapshots[0].Revision != 2 {

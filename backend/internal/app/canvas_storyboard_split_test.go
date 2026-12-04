@@ -37,19 +37,16 @@ func storyboardSplitTestService(t *testing.T) (*Service, *gorm.DB) {
 		{"id": "img-b", "type": "image", "position": map[string]any{"x": 400, "y": 300}, "metadata": map[string]any{}},
 	}, "connections": []map[string]any{{"id": "e-style", "fromNodeId": "style", "toNodeId": "board"}}}
 	raw, _ := json.Marshal(doc)
-	if err := db.Create(&model.CanvasProject{ID: "split-canvas", UserID: "user", PayloadJSON: string(raw)}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "split-canvas", UserID: "user"}, string(raw))
 	return s, db
 }
 
 func splitCanvasRows(t *testing.T, s *Service) []map[string]any {
 	t.Helper()
-	canvas, err := s.repo.CanvasProjectForUser("user", "split-canvas")
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "split-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
 	_, board, rows, err := storyboardNodeFromDocument(doc, "board")
 	if err != nil || board == nil {
 		t.Fatalf("storyboard missing: %v", err)
@@ -240,12 +237,13 @@ func TestSplitCanvasStoryboardWritebackErrorsAreTerminal(t *testing.T) {
 			output := `{"text":"not JSON"}`
 			expected := "storyboard_apply_failed"
 			if edited {
-				canvas, _ := s.repo.CanvasProjectForUser("user", "split-canvas")
-				doc, _ := creationDocument(canvas.PayloadJSON)
+				canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "split-canvas")
+				if err != nil {
+					t.Fatal(err)
+				}
 				_, _, rows, _ := storyboardNodeFromDocument(doc, "board")
 				rows[1]["dialogue"] = "user edit"
-				encoded, _ := json.Marshal(doc)
-				if err := db.Model(&model.CanvasProject{}).Where("id = ?", "split-canvas").Update("payload_json", string(encoded)).Error; err != nil {
+				if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 					t.Fatal(err)
 				}
 				expected = "storyboard_edited"
@@ -265,8 +263,7 @@ func TestSplitCanvasStoryboardWritebackErrorsAreTerminal(t *testing.T) {
 			if err != nil || job.State != "done" || job.Outcome != expected {
 				t.Fatalf("writeback did not end: %+v %v", job, err)
 			}
-			canvas, _ := s.repo.CanvasProjectForUser("user", "split-canvas")
-			doc, _ := creationDocument(canvas.PayloadJSON)
+			_, _, doc, _ := s.repo.CanvasDocumentMap("user", "split-canvas")
 			node, _, _, _ := storyboardNodeFromDocument(doc, "board")
 			meta := cloudAgentNodeMetadata(node)
 			if meta["status"] != "error" || stringValue(meta["errorDetails"]) == "" {

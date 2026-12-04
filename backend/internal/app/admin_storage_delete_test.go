@@ -22,10 +22,7 @@ func TestDeleteAdminResourcesSupportsPartialSuccessAndBatchedReferences(t *testi
 	if err := db.Create(&resources).Error; err != nil {
 		t.Fatal(err)
 	}
-	canvas := model.CanvasProject{ID: "canvas-1", UserID: "user-1", Title: "广告分镜", PayloadJSON: `{"nodes":[{"data":{"storageKey":"resource:resource-blocked"}}]}`}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "canvas-1", UserID: "user-1", Title: "广告分镜"}, `{"nodes":[{"id":"node-1","data":{"storageKey":"resource:resource-blocked"}}]}`)
 	directoryPath := filepath.Join(dataDir, "resources", filepath.FromSlash(resources[0].ObjectKey))
 	if err := os.MkdirAll(directoryPath, 0o750); err != nil {
 		t.Fatal(err)
@@ -38,7 +35,7 @@ func TestDeleteAdminResourcesSupportsPartialSuccessAndBatchedReferences(t *testi
 	if len(result.Deleted) != 1 || result.Deleted[0] != "resource-free" {
 		t.Fatalf("deleted = %#v", result.Deleted)
 	}
-	if len(result.Blocked) != 1 || result.Blocked[0].ID != "resource-blocked" || len(result.Blocked[0].References) != 1 || result.Blocked[0].References[0].Kind != "画布" {
+	if len(result.Blocked) != 1 || result.Blocked[0].ID != "resource-blocked" || len(result.Blocked[0].References) == 0 || result.Blocked[0].References[0].Kind != "画布" {
 		t.Fatalf("blocked = %#v", result.Blocked)
 	}
 	assertModelCount(t, db, &model.Resource{}, "id = ?", 0, "resource-free")

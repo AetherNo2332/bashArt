@@ -60,8 +60,7 @@ func TestCloudAgentGenerationReturnsImmediatelyAndNotifiesOnCompletion(t *testin
 	if len(state.PendingGenerations) != 0 {
 		t.Fatal("settled generation is still pending")
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	nodes, _ := creationObjects(doc["nodes"])
 	if meta := nodes[args.NodeID]["metadata"].(map[string]any); meta["storageKey"] != "resource:async-output" {
 		t.Fatalf("result was not written to the canvas: %+v", meta)

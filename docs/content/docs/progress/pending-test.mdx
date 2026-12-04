@@ -3,10 +3,14 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
-## 画布结构化字段真相源地基（S1-1 · Schema 115）
+## 画布结构化字段真相源与统一写核切换（S1-1 ~ S1-4 · Schema 115–116）
 
-- 已实现：新增 `canvas_entities` 与 `canvas_fields` 双驱动结构化表与模型、`fieldsource` 无损展开/装配编解码器、`Schema v115` 存量 `canvas_projects.payload_json` 事务内展开对拍迁移（缺世代自动补齐、继承 `canvas_entity_versions` 生命周期墓碑、失败全量回滚），以及双驱动（SQLite/PostgreSQL）仓储 `UpsertCanvasEntitiesCAS` / `UpsertCanvasFields` / `AssembleCanvasDocument` / `SoftDeleteCanvasEntityFields`。
-- 待后续切片接入：`commands` 内核读写切换（S1-2）、浏览器/程序主面与 Agent 子集统一接入及物理移除 `canvas_projects.payload_json` 列（S1-3/4）。
+- 已实现：
+  - **S1-1（Schema 115）**：新增 `canvas_entities` 与 `canvas_fields` 双驱动结构化表、`fieldsource` 无损展开/装配编解码器（支持 `[]any` 与 `[]map[string]any` 集合归并），以及存量 `canvas_projects.payload_json` 事务内展开对拍迁移（缺世代补齐、继承 `canvas_entity_versions` 墓碑、失败全量回滚）。
+  - **S1-2**：`commands` 内核切换至结构化字段行与纪元实体版本原子读写，接入 `Receipt.Inverse` 逆差量与差量命令资源追踪；引入统一 `CommitDocument`（`CanvasRowWrite`）路径，读写面不再依赖整份 JSON 拼装回写。
+  - **S1-3 / S1-4（Schema 116）**：浏览器实时/全量持久化、服务端程序面与 Cloud Agent 子集统一收敛至 S1 真相源与 `CanvasDocumentMap` / `CanvasDocumentJSON` 装配入口，移除前端 `agent-canvas-patch` 补丁生成与三路合并残留，并在 `Schema v116` 物理移除 `canvas_projects.payload_json` 列；补齐 `canvas_s1_contract_test.go` AST 架构合同守卫。
+- [ ] 在测试/预发环境完成一次真实 PostgreSQL v114 → v116 在线升级与画布打开/命令编辑/撤销恢复验收。
+- [ ] 在浏览器实机确认自由画布多端同步、Agent 修改及历史快照恢复链路。
 
 ## 媒体转储与作品载入失败修复
 

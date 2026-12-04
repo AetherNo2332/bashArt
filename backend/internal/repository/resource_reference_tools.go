@@ -40,3 +40,18 @@ func (r *Repository) appendToolResourceReferences(snapshot *ResourceReferenceSna
 
 	return nil
 }
+
+func (r *Repository) appendCanvasReferenceDocuments(snapshot *ResourceReferenceSnapshot, userID string) error {
+	canvases, err := r.CanvasProjects(userID)
+	if err != nil {
+		return err
+	}
+	for _, canvas := range canvases {
+		raw, docErr := r.CanvasDocumentJSON(&canvas)
+		if docErr != nil {
+			return docErr
+		}
+		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "画布", ID: canvas.ID, Title: canvas.Title, PrimaryJSON: string(raw)})
+	}
+	return nil
+}

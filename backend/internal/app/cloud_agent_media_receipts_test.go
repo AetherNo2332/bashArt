@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -28,15 +27,12 @@ func TestCloudAgentMediaCompletionReplaysCommittedResultAfterBackgroundAndCheckp
 				t.Fatal("approved task missing")
 			}
 			if later == "changed-owner" {
-				canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+				canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 				if err != nil {
 					t.Fatal(err)
 				}
-				doc, _ := creationDocument(canvas.PayloadJSON)
 				doc["nodes"] = append(creationMaps(doc["nodes"]), map[string]any{"id": "later-owner", "type": "script", "metadata": map[string]any{"storyboard": map[string]any{"rows": []any{map[string]any{"id": "new-row", "videoNodeId": args.NodeID}}}}})
-				raw, _ := json.Marshal(doc)
-				canvas.PayloadJSON = string(raw)
-				if err = s.repo.UpsertCanvasProject(canvas); err != nil {
+				if err = s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -91,15 +87,21 @@ func TestCloudAgentMediaCompletionReplaysCommittedResultAfterBackgroundAndCheckp
 			}
 			_, state = agentInterjectionState(t, s, run.ID)
 			event := agentCanvasPatchForOperation(t, state, "generate_media_complete")
-			patch := event["canvasPatch"].(map[string]any)
-			if patch["revision"] != float64(resultRevision) || patch["baseRevision"] != float64(resultRevision-1) {
-				t.Fatalf("completion used a later canvas: %+v", patch)
+			if rev := int64(numberValue(event["revision"], 0)); rev != resultRevision {
+				t.Fatalf("completion used a later canvas: %+v (want rev %d)", event, resultRevision)
 			}
-			nodes := creationMaps(patch["nodes"])
-			if len(nodes) != 1 || nodes[0]["after"].(map[string]any)["id"] != args.NodeID {
-				t.Fatalf("completion lost actual result or included a later edit: %+v", nodes)
+			changes := agentCanvasEventChangeSet(t, event)
+			nodeCount := 0
+			for _, entity := range changes.Entities {
+				if strings.HasPrefix(entity.Key, "node:") {
+					nodeCount++
+				}
 			}
-			after := nodes[0]["after"].(map[string]any)["metadata"].(map[string]any)
+			targetNode, hasTarget := agentChangeSetEntity(changes, "node:"+args.NodeID)
+			if nodeCount != 1 || !hasTarget {
+				t.Fatalf("completion lost actual result or included a later edit: %+v", changes)
+			}
+			after := cloudAgentNodeMetadata(targetNode.Value)
 			if later != "changed-owner" && after["storageKey"] != "resource:receipt-output" {
 				t.Fatalf("completion lost result: %+v", after)
 			}
@@ -149,7 +151,7 @@ func TestCloudAgentMediaCompletionReplaysCommittedResultAfterBackgroundAndCheckp
 				t.Fatal(err)
 			}
 			last := probe.Events[len(probe.Events)-1]
-			if last.Payload["requiresRefresh"] != true || last.Payload["canvasPatch"] != nil || last.Payload["resultOperationId"] != "task-result:"+taskID+":resolution:1" {
+			if last.Payload["requiresRefresh"] != true || last.Payload["changes"] != nil || last.Payload["resultOperationId"] != "task-result:"+taskID+":resolution:1" {
 				t.Fatalf("missing current recovery receipt fell back to an old result: %+v", last)
 			}
 		})

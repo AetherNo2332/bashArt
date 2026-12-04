@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -187,11 +188,7 @@ func prepareCloudAgentStoryboardCreate(repo *repository.Repository, userID, canv
 	if utf8.RuneCountInString(args.Title) > 240 {
 		return nil, BadAuthRequest("分镜标题超出限制")
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, doc, beforeJSON, err := canvasDocumentMapWithJSON(repo, userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -253,11 +250,11 @@ func prepareCloudAgentStoryboardCreate(repo *repository.Repository, userID, canv
 	if args.ReferenceNodeIDs != nil {
 		cloudAgentNodeMetadata(node)["storyboard"].(map[string]any)["referenceNodeIds"] = args.ReferenceNodeIDs
 	}
-	if err := reconcileCloudAgentReferenceFields(doc, canvas.PayloadJSON); err != nil {
+	if err := reconcileCloudAgentReferenceFields(doc, beforeJSON); err != nil {
 		return nil, err
 	}
 	return &cloudAgentStoryboardMutationPlan{
-		Canvas: canvas, Document: doc, BeforeJSON: canvas.PayloadJSON, BeforeSnapshotHash: beforeHash,
+		Canvas: canvas, Document: doc, BeforeJSON: beforeJSON, BeforeSnapshotHash: beforeHash,
 		Preview: cloudAgentApprovalPreview{Kind: "canvas_mutation", Title: "确认创建分镜脚本", Description: fmt.Sprintf("Agent 准备创建分镜脚本《%s》，包含 %d 个镜头。批准后才会写入画布。", args.Title, len(rows)), Items: []cloudAgentApprovalPreviewItem{{Operation: "create_storyboard", NodeID: args.NodeID, NodeTitle: args.Title, NodeType: "script", NodeTypeLabel: "分镜脚本", Summary: fmt.Sprintf("创建分镜脚本《%s》（%d个镜头）", args.Title, len(rows))}}},
 	}, nil
 }
@@ -285,11 +282,7 @@ func prepareCloudAgentStoryboardEdit(repo *repository.Repository, userID, canvas
 	if cloudAgentStoryboardUsesReferences(args.Action) {
 		return prepareCloudAgentStoryboardReferenceEdit(repo, userID, canvasID, args)
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -306,6 +299,11 @@ func prepareCloudAgentStoryboardEdit(repo *repository.Repository, userID, canvas
 }
 
 func prepareCloudAgentStoryboardEditFromDocument(repo *repository.Repository, canvas *model.CanvasProject, call cloudAgentCall, args cloudAgentStoryboardEditArgs, doc map[string]any, beforeHash string) (*cloudAgentStoryboardMutationPlan, error) {
+	beforeRaw, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	beforeJSON := string(beforeRaw)
 	node, board, rows, err := storyboardNodeFromDocument(doc, args.NodeID)
 	if err != nil {
 		return nil, err
@@ -318,11 +316,11 @@ func prepareCloudAgentStoryboardEditFromDocument(repo *repository.Repository, ca
 		return nil, err
 	}
 	board["rows"] = mapsAsAny(next)
-	if err := reconcileCloudAgentReferenceFields(doc, canvas.PayloadJSON); err != nil {
+	if err := reconcileCloudAgentReferenceFields(doc, beforeJSON); err != nil {
 		return nil, err
 	}
 	return &cloudAgentStoryboardMutationPlan{
-		Canvas: canvas, Document: doc, BeforeJSON: canvas.PayloadJSON, BeforeSnapshotHash: beforeHash,
+		Canvas: canvas, Document: doc, BeforeJSON: beforeJSON, BeforeSnapshotHash: beforeHash,
 		Preview: cloudAgentStoryboardEditPreview(node, args, rows, fields),
 	}, nil
 }

@@ -63,9 +63,7 @@ func TestAgentWakePostgresWorkerClaimsDuringFallback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := repo.UpsertCanvasProject(&model.CanvasProject{ID: "fallback-canvas", UserID: "fallback-user", PayloadJSON: `{"nodes":[],"connections":[]}`}); err != nil {
-		t.Fatal(err)
-	}
+	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "fallback-canvas", UserID: "fallback-user"}, `{"nodes":[],"connections":[]}`)
 	if err := svc.SeedAgentWorker(); err != nil {
 		t.Fatal(err)
 	}

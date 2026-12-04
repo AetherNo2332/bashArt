@@ -28,7 +28,7 @@ func reopenGenerationContinuationService(t *testing.T, s *Service, db *gorm.DB) 
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := gorm.Open(sqlite.Open(files[0].File+"?_journal_mode=WAL&_busy_timeout=15000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	reopened, err := gorm.Open(sqlite.Open(files[0].File+"?_journal_mode=WAL&_busy_timeout=15000&_txlock=immediate"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestGenerationContinuationRestartExpiredLeaseAndCompetingInstances(t *testi
 	if err := db.Raw("PRAGMA database_list").Scan(&files).Error; err != nil || len(files) == 0 {
 		t.Fatalf("peer database file: %v %v", files, err)
 	}
-	peerDB, err := gorm.Open(sqlite.Open(files[0].File+"?_journal_mode=WAL&_busy_timeout=15000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	peerDB, err := gorm.Open(sqlite.Open(files[0].File+"?_journal_mode=WAL&_busy_timeout=15000&_txlock=immediate"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}

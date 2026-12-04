@@ -220,9 +220,8 @@ export function applyAgentEvent(
     }
     if (event.type === "canvas_updated" && Array.isArray(payload.actions)) {
         if (payload.operation === "generate_media_submit" || payload.operation === "generate_media_complete") return;
-        const { canvasPatch: _patch, ...detail } = payload;
         const id = payload.callId ? `canvas-${event.runId}-${payload.callId}` : event.eventId;
-        setMessages((current) => appendUniqueMessage(current, { id, role: "tool", title: "canvas_apply_ops", text: "画布操作已完成", detail: { ...detail, eventType: event.type } }));
+        setMessages((current) => appendUniqueMessage(current, { id, role: "tool", title: "canvas_apply_ops", text: "画布操作已完成", detail: { ...payload, eventType: event.type } }));
         return;
     }
     if (event.type.startsWith("tool_") && agentToolRetry(payload)) {

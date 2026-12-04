@@ -74,11 +74,15 @@ func (s *Service) PreviewCanvasShotMigration(userID, canvasID string) (CanvasSho
 	if err != nil {
 		return CanvasShotMigrationPreview{}, err
 	}
-	preview, err := legacymigrate.PreviewPayload(project.PayloadJSON, legacymigrate.Options{Source: legacymigrate.SourceDatabase})
+	rawDoc, err := s.repo.CanvasDocumentJSON(project)
 	if err != nil {
 		return CanvasShotMigrationPreview{}, kernel.BadAuthRequest(err.Error())
 	}
-	active, err := s.activeShotMigrationTasks(userID, canvasID, project.PayloadJSON)
+	preview, err := legacymigrate.PreviewPayload(string(rawDoc), legacymigrate.Options{Source: legacymigrate.SourceDatabase})
+	if err != nil {
+		return CanvasShotMigrationPreview{}, kernel.BadAuthRequest(err.Error())
+	}
+	active, err := s.activeShotMigrationTasks(userID, canvasID, string(rawDoc))
 	if err != nil {
 		return CanvasShotMigrationPreview{}, err
 	}
@@ -108,7 +112,11 @@ func (s *Service) MigrateCanvasShots(userID, canvasID string, req CanvasShotMigr
 	if project.Revision != *req.Revision {
 		return CanvasShotMigrationResult{}, canvasRevisionConflict()
 	}
-	active, err := s.activeShotMigrationTasks(userID, canvasID, project.PayloadJSON)
+	rawDoc, err := s.repo.CanvasDocumentJSON(project)
+	if err != nil {
+		return CanvasShotMigrationResult{}, err
+	}
+	active, err := s.activeShotMigrationTasks(userID, canvasID, string(rawDoc))
 	if err != nil {
 		return CanvasShotMigrationResult{}, err
 	}
@@ -116,7 +124,7 @@ func (s *Service) MigrateCanvasShots(userID, canvasID string, req CanvasShotMigr
 		return CanvasShotMigrationResult{}, canvasMutationError("shot_migration_tasks_active",
 			"画布仍有在途生成任务，请等待任务结束或取消后再切换格式："+strings.Join(active, "、"))
 	}
-	doc, err := canvasReferenceDocument(project.PayloadJSON)
+	doc, err := canvasReferenceDocument(string(rawDoc))
 	if err != nil {
 		return CanvasShotMigrationResult{}, err
 	}
@@ -184,7 +192,11 @@ func (s *Service) RollbackCanvasShots(userID, canvasID string, req CanvasShotMig
 	if current.Revision != *req.Revision {
 		return CanvasShotMigrationRollbackResult{}, canvasRevisionConflict()
 	}
-	doc, err := canvasReferenceDocument(current.PayloadJSON)
+	rawCurrent, err := s.repo.CanvasDocumentJSON(current)
+	if err != nil {
+		return CanvasShotMigrationRollbackResult{}, err
+	}
+	doc, err := canvasReferenceDocument(string(rawCurrent))
 	if err != nil {
 		return CanvasShotMigrationRollbackResult{}, err
 	}
@@ -206,7 +218,7 @@ func (s *Service) RollbackCanvasShots(userID, canvasID string, req CanvasShotMig
 			"切换后已有新编辑，不能直接覆盖；请选择 new_canvas 保留当前画布并生成迁移前副本")
 	}
 	if strategy == "restore" {
-		active, err := s.activeShotMigrationTasks(userID, canvasID, current.PayloadJSON)
+		active, err := s.activeShotMigrationTasks(userID, canvasID, string(rawCurrent))
 		if err != nil {
 			return CanvasShotMigrationRollbackResult{}, err
 		}

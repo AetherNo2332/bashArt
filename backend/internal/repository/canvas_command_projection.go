@@ -21,31 +21,14 @@ func canvasEpochID() (string, error) {
 	return hex.EncodeToString(raw[:]), nil
 }
 
-// syncLegacyCanvasWrite 把非命令写入（浏览器整份保存、operations、历史恢复、删除）投影到
-// Agent 画布命令的持久事件流：变化的实体/字段写新版本，新纪元携带完整 reset。
-// 没有这一步，Agent 命令的目标版本 CAS 看不到用户的手工修改，媒体版本等受管字段也可能被
-// 旧保存悄悄改写。必须与画布本身的 revision CAS 处于同一事务。
-func (r *Repository) syncLegacyCanvasWrite(before, after *model.CanvasProject, reset bool) error {
-	return r.projectCanvasWrite(before, after, reset, nil)
+// syncLegacyCanvasDocWrite projects a whole-document mutation onto command events and S1 field rows.
+func (r *Repository) syncLegacyCanvasDocWrite(before *model.CanvasProject, old map[string]any, after *model.CanvasProject, next map[string]any, reset bool) error {
+	return r.projectCanvasWrite(before, old, after, next, reset, nil)
 }
 
-// projectCanvasWrite 是投影本体；agent 非空时事件记为 Agent 写入（Agent 整份写回没有命令层事件）。
-func (r *Repository) projectCanvasWrite(before, after *model.CanvasProject, reset bool, agent *AgentActor) error {
-	// 只迁移局部表的测试夹具没有命令表；一旦纪元表存在，任一命令表失败都要让保存失败。
+func (r *Repository) projectCanvasWrite(before *model.CanvasProject, old map[string]any, after *model.CanvasProject, next map[string]any, reset bool, agent *AgentActor) error {
 	present, err := r.hasCommandSchema()
-	if err != nil {
-		return err
-	}
-	if !present {
-		return nil
-	}
-	var old, next map[string]any
-	if before != nil {
-		if err := json.Unmarshal([]byte(before.PayloadJSON), &old); err != nil {
-			return err
-		}
-	}
-	if err := json.Unmarshal([]byte(after.PayloadJSON), &next); err != nil {
+	if err != nil || !present {
 		return err
 	}
 	if next == nil {
@@ -76,72 +59,7 @@ func (r *Repository) projectCanvasWrite(before, after *model.CanvasProject, rese
 	if err != nil {
 		return err
 	}
-	rows := []model.CanvasEntityVersion{}
-	changedVersions := map[string]int64{}
-	entities := []any{}
-	fields := map[string]any{}
-	changes := map[string]any{"entities": entities, "fields": fields}
-	write := func(key string, deleted bool) {
-		v := model.CanvasEntityVersion{CanvasID: after.ID, Epoch: epoch.Epoch, EntityKey: key, Version: after.Revision, Deleted: deleted}
-		rows = append(rows, v)
-		versions[key] = v
-		changedVersions[key] = v.Version
-	}
-	for _, group := range []struct{ field, prefix string }{{"nodes", "node:"}, {"connections", "connection:"}} {
-		index := func(doc map[string]any) (map[string]map[string]any, []string) {
-			out, order := map[string]map[string]any{}, []string{}
-			list, _ := doc[group.field].([]any)
-			for _, raw := range list {
-				if value, ok := raw.(map[string]any); ok {
-					if id, ok := value["id"].(string); ok {
-						out[id] = value
-						order = append(order, id)
-					}
-				}
-			}
-			return out, order
-		}
-		prior, priorOrder := index(old)
-		current, currentOrder := index(next)
-		for id, value := range current {
-			if newEpoch || !reflect.DeepEqual(prior[id], value) {
-				write(group.prefix+id, false)
-				entities = append(entities, map[string]any{"key": group.prefix + id, "value": value})
-				if group.field == "nodes" && (value["type"] == "drawing" || prior[id]["type"] == "drawing") {
-					write("drawing:"+id, false)
-				}
-			}
-		}
-		for id, value := range prior {
-			if current[id] == nil {
-				write(group.prefix+id, true)
-				entities = append(entities, map[string]any{"key": group.prefix + id, "delete": true})
-				if value["type"] == "drawing" {
-					write("drawing:"+id, true)
-				}
-			}
-		}
-		if newEpoch || !reflect.DeepEqual(priorOrder, currentOrder) {
-			name := "nodeOrder"
-			if group.field == "connections" {
-				name = "connectionOrder"
-			}
-			write("project:"+name, false)
-			changes[name] = currentOrder
-		}
-	}
-	for key, value := range next {
-		if key != "nodes" && key != "connections" && (newEpoch || !reflect.DeepEqual(old[key], value)) {
-			write("project:"+key, false)
-			fields[key] = map[string]any{"value": value}
-		}
-	}
-	for key := range old {
-		if _, ok := next[key]; !ok && key != "nodes" && key != "connections" {
-			write("project:"+key, true)
-			fields[key] = map[string]any{"delete": true}
-		}
-	}
+	rows, changedVersions, entities, changes := diffLegacyProjectionChanges(after.ID, epoch.Epoch, after.Revision, newEpoch, old, next, versions)
 	if err = r.SaveCommandVersions(rows); err != nil {
 		return err
 	}
@@ -160,6 +78,77 @@ func (r *Repository) projectCanvasWrite(before, after *model.CanvasProject, rese
 	}
 	op := fmt.Sprintf("legacy:%d:%d", after.Revision, epoch.EventSeq)
 	return r.finishLegacyCanvasProjection(after, epoch, op, next, rows, newEpoch, values, generations, changedVersions, changedGenerations, changes, entities, agent)
+}
+
+func diffLegacyProjectionChanges(canvasID, epochID string, revision int64, newEpoch bool, old, next map[string]any, versions map[string]model.CanvasEntityVersion) ([]model.CanvasEntityVersion, map[string]int64, []any, map[string]any) {
+	rows := []model.CanvasEntityVersion{}
+	changedVersions := map[string]int64{}
+	entities := []any{}
+	fields := map[string]any{}
+	changes := map[string]any{"entities": entities, "fields": fields}
+	write := func(key string, deleted bool) {
+		v := model.CanvasEntityVersion{CanvasID: canvasID, Epoch: epochID, EntityKey: key, Version: revision, Deleted: deleted}
+		rows = append(rows, v)
+		versions[key] = v
+		changedVersions[key] = v.Version
+	}
+	for _, group := range []struct{ field, prefix, orderKey string }{{"nodes", "node:", "nodeOrder"}, {"connections", "connection:", "connectionOrder"}} {
+		diffLegacyEntityGroup(group.field, group.prefix, group.orderKey, newEpoch, old, next, write, &entities, changes)
+	}
+	for key, value := range next {
+		if key != "nodes" && key != "connections" && (newEpoch || !reflect.DeepEqual(old[key], value)) {
+			write("project:"+key, false)
+			fields[key] = map[string]any{"value": value}
+		}
+	}
+	for key := range old {
+		if _, ok := next[key]; !ok && key != "nodes" && key != "connections" {
+			write("project:"+key, true)
+			fields[key] = map[string]any{"delete": true}
+		}
+	}
+	return rows, changedVersions, entities, changes
+}
+
+func diffLegacyEntityGroup(field, prefix, orderKey string, newEpoch bool, old, next map[string]any, write func(string, bool), entities *[]any, changes map[string]any) {
+	prior, priorOrder := indexLegacyEntities(old, field)
+	current, currentOrder := indexLegacyEntities(next, field)
+	for id, value := range current {
+		if newEpoch || !reflect.DeepEqual(prior[id], value) {
+			write(prefix+id, false)
+			*entities = append(*entities, map[string]any{"key": prefix + id, "value": value})
+			if field == "nodes" && (value["type"] == "drawing" || prior[id]["type"] == "drawing") {
+				write("drawing:"+id, false)
+			}
+		}
+	}
+	for id, value := range prior {
+		if current[id] == nil {
+			write(prefix+id, true)
+			*entities = append(*entities, map[string]any{"key": prefix + id, "delete": true})
+			if value["type"] == "drawing" {
+				write("drawing:"+id, true)
+			}
+		}
+	}
+	if newEpoch || !reflect.DeepEqual(priorOrder, currentOrder) {
+		write("project:"+orderKey, false)
+		changes[orderKey] = currentOrder
+	}
+}
+
+func indexLegacyEntities(doc map[string]any, field string) (map[string]map[string]any, []string) {
+	out, order := map[string]map[string]any{}, []string{}
+	list, _ := fieldsource.ObjectSlice(doc[field])
+	for _, raw := range list {
+		if value, ok := raw.(map[string]any); ok {
+			if id, ok := value["id"].(string); ok {
+				out[id] = value
+				order = append(order, id)
+			}
+		}
+	}
+	return out, order
 }
 
 func (r *Repository) finishLegacyCanvasProjection(after *model.CanvasProject, epoch *model.CanvasDocumentEpoch, op string, next map[string]any, rows []model.CanvasEntityVersion, newEpoch bool, values, generations, changedVersions, changedGenerations map[string]int64, changes map[string]any, entities []any, agent *AgentActor) error {
@@ -192,7 +181,11 @@ func (r *Repository) finishLegacyCanvasProjection(after *model.CanvasProject, ep
 	if err = r.SaveCommandEpoch(epoch); err != nil {
 		return err
 	}
-	refs, err := assets.CollectDocumentResourceReferences(after.PayloadJSON)
+	nextRaw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	refs, err := assets.CollectDocumentResourceReferences(string(nextRaw))
 	if err != nil {
 		return err
 	}

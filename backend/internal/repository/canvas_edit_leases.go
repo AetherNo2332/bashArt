@@ -1,12 +1,12 @@
 package repository
 
 import (
-	"encoding/json"
 	"errors"
 	"reflect"
 	"time"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/canvas/fieldsource"
 	"yingce/backend/internal/model"
 )
 
@@ -73,21 +73,24 @@ var (
 	agentLeaseHolder   = LeaseHolder{Kind: LeaseHolderAgent}
 )
 
-// checkCanvasEditLeasesFor 是浏览器与 Agent 共用的编辑租约判定，必须与 revision CAS 在同一
-// 事务里调用。只比较作者字段（canvasLeaseAuthoredChanged），结果/进度写入不需要租约。
-// after 为 nil 表示删除整张画布。
-//   - 浏览器：凭证只能为自己持有的有效租约作证；有效租约下的作者字段改动必须带匹配凭证，
-//     否则返回 ErrCanvasEditLease。
-//   - Agent：没有凭证，任何有效租约下的作者字段改动或节点删除都返回
-//     CanvasEditLeaseError{Reason: "node_locked"}，保留用户正在编辑的草稿。
-func (r *Repository) checkCanvasEditLeasesFor(before, after *model.CanvasProject, holder LeaseHolder) error {
-	if before == nil {
+// CheckCanvasEditLeasesDocs checks active edit leases using assembled document maps instead of JSON strings.
+func (r *Repository) CheckCanvasEditLeasesDocs(userID, canvasID string, beforeDoc, afterDoc map[string]any, holder LeaseHolder) error {
+	if beforeDoc == nil {
 		return nil
 	}
+	oldNodes := canvasLeaseNodesFromMap(beforeDoc)
+	var newNodes map[string]map[string]any
+	if afterDoc != nil {
+		newNodes = canvasLeaseNodesFromMap(afterDoc)
+	}
+	return r.checkCanvasEditLeaseNodes(userID, canvasID, afterDoc != nil, oldNodes, newNodes, holder)
+}
+
+func (r *Repository) checkCanvasEditLeaseNodes(userID, canvasID string, hasAfter bool, oldNodes, newNodes map[string]map[string]any, holder LeaseHolder) error {
 	if holder.Kind != LeaseHolderBrowser && holder.Kind != LeaseHolderAgent {
 		return errors.New("unknown canvas edit lease holder")
 	}
-	leases, err := r.CanvasEditLeases(before.UserID, before.ID, time.Now().UTC())
+	leases, err := r.CanvasEditLeases(userID, canvasID, time.Now().UTC())
 	if err != nil {
 		return err
 	}
@@ -98,21 +101,17 @@ func (r *Repository) checkCanvasEditLeasesFor(before, after *model.CanvasProject
 	if len(leases) == 0 && len(proofs) == 0 {
 		return nil
 	}
-	oldNodes, err := canvasLeaseNodes(before.PayloadJSON)
-	if err != nil {
-		return err
-	}
-	newNodes := map[string]map[string]any{}
-	if after != nil {
-		newNodes, err = canvasLeaseNodes(after.PayloadJSON)
-		if err != nil {
-			return err
-		}
-	}
 	byNode := map[string]model.CanvasEditLease{}
 	for _, lease := range leases {
 		byNode[lease.NodeID] = lease
 	}
+	if err := verifyCanvasEditProofs(proofs, byNode, oldNodes, newNodes); err != nil {
+		return err
+	}
+	return verifyActiveCanvasEditLeases(canvasID, holder, leases, proofs, hasAfter, oldNodes, newNodes)
+}
+
+func verifyCanvasEditProofs(proofs []model.CanvasEditProof, byNode map[string]model.CanvasEditLease, oldNodes, newNodes map[string]map[string]any) error {
 	for _, proof := range proofs {
 		if !canvasLeaseAuthoredChanged(oldNodes[proof.NodeID], newNodes[proof.NodeID]) {
 			continue
@@ -122,42 +121,47 @@ func (r *Repository) checkCanvasEditLeasesFor(before, after *model.CanvasProject
 			return ErrCanvasEditLease
 		}
 	}
+	return nil
+}
+
+func verifyActiveCanvasEditLeases(canvasID string, holder LeaseHolder, leases []model.CanvasEditLease, proofs []model.CanvasEditProof, hasAfter bool, oldNodes, newNodes map[string]map[string]any) error {
 	for _, lease := range leases {
-		if after != nil && !canvasLeaseAuthoredChanged(oldNodes[lease.NodeID], newNodes[lease.NodeID]) {
+		if hasAfter && !canvasLeaseAuthoredChanged(oldNodes[lease.NodeID], newNodes[lease.NodeID]) {
 			continue
 		}
-		matched := false
-		for _, proof := range proofs {
-			if proof.NodeID == lease.NodeID && proof.SessionID == lease.SessionID && proof.Token == lease.Token {
-				matched = true
-				break
-			}
-		}
-		if matched {
+		if hasMatchingCanvasProof(lease, proofs) {
 			continue
 		}
 		if holder.Kind == LeaseHolderAgent {
-			return &CanvasEditLeaseError{Reason: "node_locked", CanvasID: before.ID, NodeID: lease.NodeID}
+			return &CanvasEditLeaseError{Reason: "node_locked", CanvasID: canvasID, NodeID: lease.NodeID}
 		}
 		return ErrCanvasEditLease
 	}
 	return nil
 }
 
-func canvasLeaseNodes(raw string) (map[string]map[string]any, error) {
-	var document struct {
-		Nodes []map[string]any `json:"nodes"`
+func hasMatchingCanvasProof(lease model.CanvasEditLease, proofs []model.CanvasEditProof) bool {
+	for _, proof := range proofs {
+		if proof.NodeID == lease.NodeID && proof.SessionID == lease.SessionID && proof.Token == lease.Token {
+			return true
+		}
 	}
-	if err := json.Unmarshal([]byte(raw), &document); err != nil {
-		return nil, err
-	}
+	return false
+}
+
+func canvasLeaseNodesFromMap(doc map[string]any) map[string]map[string]any {
 	nodes := map[string]map[string]any{}
-	for _, node := range document.Nodes {
+	rawList, _ := fieldsource.ObjectSlice(doc["nodes"])
+	for _, item := range rawList {
+		node, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
 		if id, ok := node["id"].(string); ok {
 			nodes[id] = node
 		}
 	}
-	return nodes, nil
+	return nodes
 }
 
 // canvasLeaseAuthoredChanged 报告节点的作者字段是否变化（含节点新增或删除）：标题、

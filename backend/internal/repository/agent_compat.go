@@ -151,8 +151,10 @@ func (r *Repository) CloudAgentRunsWithPendingGenerations(limit int) ([]model.Cl
 // LockCanvasWrite 先锁账号，再锁画布行。空 UPDATE 也会在 SQLite WAL 下提前取得写预留，
 // 避免延迟读事务升级失败。Agent 的消息队列与画布命令都依赖这一锁顺序。
 func (r *Repository) LockCanvasWrite(ownerID, canvasID string) error {
-	if err := r.db.Model(&model.User{}).Where("id = ?", ownerID).UpdateColumn("id", gorm.Expr("id")).Error; err != nil {
-		return err
+	if r.db.Migrator().HasTable(&model.User{}) {
+		if err := r.db.Model(&model.User{}).Where("id = ?", ownerID).UpdateColumn("id", gorm.Expr("id")).Error; err != nil {
+			return err
+		}
 	}
 	if canvasID != "" {
 		return r.db.Model(&model.CanvasProject{}).Where("user_id = ? AND id = ?", ownerID, canvasID).UpdateColumn("revision", gorm.Expr("revision")).Error
@@ -169,19 +171,15 @@ func (r *Repository) SetStructuredWriteQuota(check StructuredWriteQuota) {
 	r.structuredWriteQuota = check
 }
 
-func (r *Repository) checkCanvasWriteQuota(before, after *model.CanvasProject) error {
+func (r *Repository) CheckStructuredCanvasQuota(ownerID string, creating bool, delta int64) error {
 	if r.structuredWriteQuota == nil {
 		return nil
 	}
-	delta := int64(len(after.PayloadJSON))
-	if before != nil {
-		delta -= int64(len(before.PayloadJSON))
-	}
 	countDelta := int64(0)
-	if before == nil {
+	if creating {
 		countDelta = 1
 	}
-	return r.structuredWriteQuota(r, after.UserID, "canvas", countDelta, delta)
+	return r.structuredWriteQuota(r, ownerID, "canvas", countDelta, delta)
 }
 
 // CanvasWriteQuota 在账号锁之后、文档写入之前执行；传入的仓储使用调用方事务。
@@ -212,8 +210,16 @@ func (e *CanvasEditLeaseError) Unwrap() error {
 // Is 让按上游租约错误分类的调用方（HTTP 映射等）也能识别 Agent 的租约冲突。
 func (e *CanvasEditLeaseError) Is(target error) bool { return target == ErrCanvasEditLease }
 
-// hasCommandSchema 报告 Agent 画布命令表是否已迁移。只读 fixture 与早于命令表的库
-// 视为没有命令层：软删除投影退化为"全部为活动画布"。
+// HasCommandSchema reports whether the durable command tables are migrated.
+func (r *Repository) HasCommandSchema() (bool, error) {
+	return r.hasCommandSchema()
+}
+
+// HasFieldSourceSchema reports whether S1 field-row source tables are migrated.
+func (r *Repository) HasFieldSourceSchema() bool {
+	return r.db.Migrator().HasTable(&model.CanvasEntity{}) && r.db.Migrator().HasTable(&model.CanvasField{})
+}
+
 func (r *Repository) hasCommandSchema() (bool, error) {
 	var count int64
 	table := r.db.NamingStrategy.TableName("CanvasDocumentEpoch")

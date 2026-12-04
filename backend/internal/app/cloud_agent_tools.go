@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -366,7 +367,7 @@ func applyCloudAgentCanvasWithModels(repo *repository.Repository, userID, canvas
 	return applyCloudAgentCanvasWithContext(repo, userID, canvasID, call, policy, &cloudAgentCanvasWriteContext{Models: models}, recorder...)
 }
 
-func applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, context *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
+func applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, writeCtx *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
 	// 真实执行入口的独立复核：审批记录可能是关闭连线操作之前留下的，恢复后不能靠旧批准
 	// 把已停用的操作写进画布。预览入口的校验不能替写入路径背书。
 	pending, err := decodeCloudAgentCanvasArgs(call.Function.Arguments)
@@ -376,29 +377,37 @@ func applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canva
 	if err = validateCloudAgentReferenceOperations(pending.Ops); err != nil {
 		return nil, err
 	}
-	plan, err := prepareCloudAgentCanvasMutation(repo, userID, canvasID, call, context)
+	var out any
+	err = repo.CanvasAtomicWrite(context.Background(), userID, canvasID, func(tx *repository.Repository) error {
+		plan, err := prepareCloudAgentCanvasMutation(tx, userID, canvasID, call, writeCtx)
+		if err != nil {
+			return err
+		}
+		beforeRevision := plan.Canvas.Revision
+		if err = saveCloudAgentDocument(tx, plan.Canvas, plan.Document, policy); err != nil {
+			return err
+		}
+		if len(recorder) > 0 && recorder[0] != nil {
+			if err := recorder[0](tx, cloudAgentMutationInput{
+				UserID:         userID,
+				CanvasID:       canvasID,
+				StepID:         call.ID,
+				Operation:      "canvas_apply_ops",
+				BeforeRevision: beforeRevision,
+				AfterRevision:  plan.Canvas.Revision,
+				BeforeJSON:     plan.BeforeJSON,
+				Preview:        &plan.Preview,
+			}); err != nil {
+				return err
+			}
+		}
+		out = map[string]any{"canvasId": canvasID, "summary": fmt.Sprintf("已完成 %d 项画布操作", len(plan.Args.Ops)), "preview": plan.Preview}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	beforeRevision := plan.Canvas.Revision
-	if err = saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
-		return nil, err
-	}
-	if len(recorder) > 0 && recorder[0] != nil {
-		if err := recorder[0](repo, cloudAgentMutationInput{
-			UserID:         userID,
-			CanvasID:       canvasID,
-			StepID:         call.ID,
-			Operation:      "canvas_apply_ops",
-			BeforeRevision: beforeRevision,
-			AfterRevision:  plan.Canvas.Revision,
-			BeforeJSON:     plan.BeforeJSON,
-			Preview:        &plan.Preview,
-		}); err != nil {
-			return nil, err
-		}
-	}
-	return map[string]any{"canvasId": canvasID, "summary": fmt.Sprintf("已完成 %d 项画布操作", len(plan.Args.Ops)), "preview": plan.Preview}, nil
+	return out, nil
 }
 
 func validateCloudAgentConnection(nodes []map[string]any, fromID, toID string, existingConnections ...[]map[string]any) error {

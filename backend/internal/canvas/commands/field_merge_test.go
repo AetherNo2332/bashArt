@@ -67,9 +67,7 @@ func TestFieldMergePreservesDifferentFieldsAcrossWriters(t *testing.T) {
 				}
 				doc, _ := cloneDocument(before.Document)
 				entity(doc, "node:a")["title"] = "remote title"
-				raw, _ := json.Marshal(doc)
-				row.PayloadJSON = string(raw)
-				if err := repository.New(db).UpsertCanvasProject(row); err != nil {
+				if err := repository.New(db).UpsertCanvasDocument(row, doc); err != nil {
 					t.Fatal(err)
 				}
 			case "host":
@@ -156,9 +154,7 @@ func TestFieldMergeSameFieldLegacyAndHostRejectAtomically(t *testing.T) {
 				row, _ := repository.New(db).CanvasProjectForUser("owner", before.CanvasID)
 				doc, _ := cloneDocument(before.Document)
 				entity(doc, "node:a")["metadata"].(map[string]any)["content"] = "remote body"
-				raw, _ := json.Marshal(doc)
-				row.PayloadJSON = string(raw)
-				if err := repository.New(db).UpsertCanvasProject(row); err != nil {
+				if err := repository.New(db).UpsertCanvasDocument(row, doc); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -421,9 +417,7 @@ func TestFieldMergeCannotCrossNodeLifecycle(t *testing.T) {
 				repo := repository.New(db)
 				for _, doc := range []Document{remove(mustCloneFieldDocument(t, before.Document)), original} {
 					row, _ := repo.CanvasProjectForUser("owner", before.CanvasID)
-					raw, _ := json.Marshal(doc)
-					row.PayloadJSON = string(raw)
-					if err := repo.UpsertCanvasProject(row); err != nil {
+					if err := repo.UpsertCanvasDocument(row, doc); err != nil {
 						t.Fatal(err)
 					}
 				}

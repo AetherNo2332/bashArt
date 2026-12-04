@@ -20,20 +20,12 @@ func TestCloudAgentAudioModelQueryApprovalRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	character := seedCloudAgentCharacter(t, db, "agent-canvas")
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc["nodes"] = append(creationMaps(doc["nodes"]), character)
-	rawDoc, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(canvas).Update("payload_json", string(rawDoc)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	var tasksBefore, ordersBefore int64

@@ -52,11 +52,7 @@ func cloudAgentTextSource(doc map[string]any, args cloudAgentTextReadArgs) (stri
 
 // cloudAgentContentRead 承接画布搜索与正文精读两条只读工具调用。
 func cloudAgentContentRead(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (any, error) {
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}

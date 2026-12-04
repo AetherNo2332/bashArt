@@ -73,9 +73,7 @@ func TestDramaTaskCostFollowsBillingSettlement(t *testing.T) {
 func TestDramaSpendFollowsBillingOrders(t *testing.T) {
 	svc, fake := newDramaTestService(t)
 	project := createTestDrama(t, svc, DramaReviewAuto).Project.ID
-	if err := fake.db.Create(&model.CanvasProject{ID: "canvas-drama", UserID: "usr-drama", ProjectID: project, Title: "精修", PayloadJSON: `{"nodes":[],"connections":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, fake.db, &model.CanvasProject{ID: "canvas-drama", UserID: "usr-drama", ProjectID: project, Title: "精修"}, `{"nodes":[],"connections":[]}`)
 	seedDramaBillingOrder(t, fake.db, project, "pipeline-settled", model.BillingOrder{AmountMicrocredits: 100, ActualAmountMicrocredits: 60, RefundedAmountMicrocredits: 40, Status: model.BillingStatusSettled})
 	seedDramaBillingOrder(t, fake.db, project, "pipeline-refunded", model.BillingOrder{AmountMicrocredits: 70, RefundedAmountMicrocredits: 70, Status: model.BillingStatusRefunded})
 	seedDramaBillingOrder(t, fake.db, project, "pipeline-uncertain", model.BillingOrder{AmountMicrocredits: 30, Status: model.BillingStatusUncertain})

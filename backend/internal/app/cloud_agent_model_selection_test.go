@@ -174,6 +174,7 @@ func TestCloudAgentMissingModelCreatesNoDraftApprovalOrTask(t *testing.T) {
 	args.ChannelID, args.ChannelModelKey = "", ""
 	run, _ := queuePiMediaToolForTest(t, s, db, args, "auto")
 	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	beforeCanvasJSON := mustAppCanvasJSON(t, s.repo, canvas)
 	var before int64
 	if err := db.Model(&model.Task{}).Count(&before).Error; err != nil {
 		t.Fatal(err)
@@ -199,7 +200,7 @@ func TestCloudAgentMissingModelCreatesNoDraftApprovalOrTask(t *testing.T) {
 	if err := db.Model(&model.BillingOrder{}).Count(&billingAfter).Error; err != nil {
 		t.Fatal(err)
 	}
-	if before != after || billingBefore != billingAfter || canvas.PayloadJSON != afterCanvas.PayloadJSON || state.Approval != nil || state.MediaTaskID != "" {
+	if before != after || billingBefore != billingAfter || beforeCanvasJSON != mustAppCanvasJSON(t, s.repo, afterCanvas) || state.Approval != nil || state.MediaTaskID != "" {
 		t.Fatal("invalid selection created a task, draft, approval or billing order")
 	}
 	found := false

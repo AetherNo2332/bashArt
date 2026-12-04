@@ -3,17 +3,11 @@ package app
 import (
 	"encoding/json"
 	"testing"
-
-	"yingce/backend/internal/model"
 )
 
 func TestCloudAgentBuildBoardUsesExistingKeyframesAndAssetsForNewVideos(t *testing.T) {
-	s, db, _ := agentMediaFixture(t)
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	s, _, _ := agentMediaFixture(t)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,8 +21,7 @@ func TestCloudAgentBuildBoardUsesExistingKeyframesAndAssetsForNewVideos(t *testi
 		}},
 	})
 	doc["nodes"] = nodes
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	args := map[string]any{
@@ -53,14 +46,11 @@ func TestCloudAgentBuildBoardUsesExistingKeyframesAndAssetsForNewVideos(t *testi
 	if videoID == "" {
 		t.Fatal("board did not create missing video")
 	}
-	canvas, err = s.repo.CanvasProjectForUser("user", "agent-canvas")
+	canvas, _, after, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
+	beforeJSON := mustAppCanvasJSON(t, s.repo, canvas)
 	video := agentBatchNodeByID(creationMaps(after["nodes"]), videoID)
 	if metadata, _ := video["metadata"].(map[string]any); metadata["videoStartFrameNodeId"] != "hero" {
 		t.Fatalf("new video lost the existing start frame: %+v", metadata)
@@ -84,7 +74,7 @@ func TestCloudAgentBuildBoardUsesExistingKeyframesAndAssetsForNewVideos(t *testi
 		t.Fatalf("replayed board receipt lost output identities: %+v", repeatedRows)
 	}
 	afterRepeat, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil || afterRepeat.PayloadJSON != canvas.PayloadJSON {
+	if err != nil || mustAppCanvasJSON(t, s.repo, afterRepeat) != beforeJSON {
 		t.Fatalf("repeated board changed the completed graph: %v", err)
 	}
 }

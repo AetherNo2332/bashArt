@@ -27,10 +27,8 @@ func TestPiContinuesAfterHistoricalCanvasImageLosesBinding(t *testing.T) {
 			if err := db.Create(&model.Resource{ID: "original-image", UserID: "user", Kind: "image", Status: "ready", MimeType: "image/png", Size: 512}).Error; err != nil {
 				t.Fatal(err)
 			}
-			canvas := model.CanvasProject{ID: req.CanvasID, UserID: "user", PayloadJSON: initial}
-			if err := db.Create(&canvas).Error; err != nil {
-				t.Fatal(err)
-			}
+			canvas := model.CanvasProject{ID: req.CanvasID, UserID: "user"}
+			seedAppCanvasDoc(t, db, &canvas, initial)
 			root, err := s.CreateCloudAgentRun("user", req, "")
 			if err != nil {
 				t.Fatal(err)
@@ -54,9 +52,7 @@ func TestPiContinuesAfterHistoricalCanvasImageLosesBinding(t *testing.T) {
 			if err := db.Model(session).Update("active_leaf_id", entry.EntryID).Error; err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Model(&canvas).Update("payload_json", payload).Error; err != nil {
-				t.Fatal(err)
-			}
+			updateAppCanvasDoc(t, db, &canvas, payload)
 			req.Prompt, req.IdempotencyKey = "继续分析", "continue-after-image-change"
 			child, err := s.CreateCloudAgentRun("user", req, root.ID)
 			if err != nil {

@@ -41,12 +41,16 @@ func (r *Repository) MediaVersionResourceReferences(owner string, ids []string) 
 		wanted[id] = true
 	}
 	var canvases []model.CanvasProject
-	if err := r.db.Select("id", "title", "payload_json").Where("user_id = ? AND payload_json LIKE ?", owner, "%mediaVersions%").Find(&canvases).Error; err != nil {
+	if err := r.db.Where("user_id = ?", owner).Find(&canvases).Error; err != nil {
 		return nil, err
 	}
 	for _, canvas := range canvases {
+		raw, err := r.CanvasDocumentJSON(&canvas)
+		if err != nil {
+			return nil, err
+		}
 		var doc canvasVersionDocument
-		if err := json.Unmarshal([]byte(canvas.PayloadJSON), &doc); err != nil {
+		if err := json.Unmarshal(raw, &doc); err != nil {
 			return nil, err
 		}
 		for _, node := range doc.Nodes {

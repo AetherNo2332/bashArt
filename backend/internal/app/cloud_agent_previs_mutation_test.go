@@ -14,14 +14,11 @@ func previsMutationFixture(t *testing.T) (*Service, *model.CanvasProject) {
 	t.Helper()
 	s, db, _, _ := creationTestService(t)
 	canvas := &model.CanvasProject{
-		ID:          "previs-canvas",
-		UserID:      "user",
-		Title:       "预演测试画布",
-		PayloadJSON: `{"nodes":[],"connections":[],"previsScenes":[]}`,
+		ID:     "previs-canvas",
+		UserID: "user",
+		Title:  "预演测试画布",
 	}
-	if err := db.Create(canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, canvas, `{"nodes":[],"connections":[],"previsScenes":[]}`)
 	return s, canvas
 }
 
@@ -64,7 +61,7 @@ func TestCloudAgentPrevisSceneCreateAndPatchKeepSemanticAndCanvasHashesSeparate(
 	if err != nil {
 		t.Fatal(err)
 	}
-	beforeDoc, err := creationDocument(canvas.PayloadJSON)
+	_, _, beforeDoc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,11 +82,7 @@ func TestCloudAgentPrevisSceneCreateAndPatchKeepSemanticAndCanvasHashesSeparate(
 		t.Fatalf("scene and canvas hashes were not separated: scene=%s canvas=%s before=%s", createdSceneHash, createdCanvasHash, beforeCanvasHash)
 	}
 
-	stored, err := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	createdDoc, err := creationDocument(stored.PayloadJSON)
+	_, _, createdDoc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,11 +117,7 @@ func TestCloudAgentPrevisSceneCreateAndPatchKeepSemanticAndCanvasHashesSeparate(
 		t.Fatalf("patch did not advance both hashes: scene=%s->%s canvas=%s->%s", createdSceneHash, patchedSceneHash, createdCanvasHash, patchedCanvasHash)
 	}
 
-	stored, err = s.repo.CanvasProjectForUser("user", canvas.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	patchedDoc, err := creationDocument(stored.PayloadJSON)
+	_, _, patchedDoc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,8 +146,7 @@ func TestCloudAgentPrevisSceneCreateAndPatchKeepSemanticAndCanvasHashesSeparate(
 	if _, err := s.UndoCloudAgentRun("user", run.ID, "测试撤销"); err != nil {
 		t.Fatal(err)
 	}
-	undone, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	undoneDoc, _ := creationDocument(undone.PayloadJSON)
+	_, _, undoneDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if cloudAgentCanvasHash(undoneDoc) != beforeCanvasHash {
 		t.Fatalf("run undo did not restore the canvas before the previs run")
 	}
@@ -166,7 +154,7 @@ func TestCloudAgentPrevisSceneCreateAndPatchKeepSemanticAndCanvasHashesSeparate(
 
 func TestCloudAgentPrevisRejectsStaleSnapshotsAndCrossUserCanvas(t *testing.T) {
 	s, canvas := previsMutationFixture(t)
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,11 +183,7 @@ func TestCloudAgentPrevisRejectsStaleSnapshotsAndCrossUserCanvas(t *testing.T) {
 	if _, err = applyCloudAgentPrevisMutation(s.repo, "user", canvas.ID, validCreate, policy); err != nil {
 		t.Fatal(err)
 	}
-	stored, err := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	storedDoc, _ := creationDocument(stored.PayloadJSON)
+	_, _, storedDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	scene, _ := findPrevisScene(creationMaps(storedDoc["previsScenes"]), "scene-stale")
 	patch := previsMutationCall(t, "stale-patch", "previs_apply_patch", map[string]any{
 		"snapshotHash": strings.Repeat("1", 64),
@@ -264,7 +248,7 @@ func TestCloudAgentPrevisHistoricalCatalogRemainsReadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalog, ok := result.(map[string]any)
-	if !ok || catalog["canvasSnapshotHash"] != cloudAgentCanvasHash(mustCreationDocument(t, canvas.PayloadJSON)) {
+	if !ok || catalog["canvasSnapshotHash"] != cloudAgentCanvasHash(mustCreationDocument(t, mustAppCanvasJSON(t, s.repo, canvas))) {
 		t.Fatalf("catalog did not return a usable canvasSnapshotHash: %#v", result)
 	}
 
@@ -295,15 +279,14 @@ func TestCloudAgentPrevisPatchLimitsAndClosedArguments(t *testing.T) {
 
 func TestCloudAgentPrevisCharacterBindingAndAnimationPatch(t *testing.T) {
 	s, canvas := previsMutationFixture(t)
-	canvas.PayloadJSON = `{"nodes":[{"id":"hero-card","type":"text","metadata":{"workflowKind":"character","characterAssetId":"hero-asset","characterVersionId":"hero-v1"}}],"connections":[],"previsScenes":[]}`
-	if err := s.repo.Save(canvas); err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, mustCreationDocument(t, `{"nodes":[{"id":"hero-card","type":"text","metadata":{"workflowKind":"character","characterAssetId":"hero-asset","characterVersionId":"hero-v1"}}],"connections":[],"previsScenes":[]}`)); err != nil {
 		t.Fatal(err)
 	}
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,11 +296,7 @@ func TestCloudAgentPrevisCharacterBindingAndAnimationPatch(t *testing.T) {
 	if _, err := applyCloudAgentPrevisMutation(s.repo, "user", canvas.ID, create, policy); err != nil {
 		t.Fatal(err)
 	}
-	stored, err := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	storedDoc, _ := creationDocument(stored.PayloadJSON)
+	_, _, storedDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	scene, _ := findPrevisScene(creationMaps(storedDoc["previsScenes"]), "binding-scene")
 	sceneHash := creationHash(scene)
 	patch := previsMutationCall(t, "binding-patch", "previs_apply_patch", map[string]any{
@@ -329,11 +308,7 @@ func TestCloudAgentPrevisCharacterBindingAndAnimationPatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err = s.repo.CanvasProjectForUser("user", canvas.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	storedDoc, _ = creationDocument(stored.PayloadJSON)
+	_, _, storedDoc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
 	scene, _ = findPrevisScene(creationMaps(storedDoc["previsScenes"]), "binding-scene")
 	actor := cloudAgentPrevisFindByID(creationMaps(scene["objects"]), "hero-actor")
 	binding, ok := actor["characterBinding"].(map[string]any)
@@ -350,11 +325,7 @@ func TestCloudAgentPrevisCharacterBindingAndAnimationPatch(t *testing.T) {
 	if _, err := applyCloudAgentPrevisMutation(s.repo, "user", canvas.ID, animationPatch, policy); err != nil {
 		t.Fatal(err)
 	}
-	stored, err = s.repo.CanvasProjectForUser("user", canvas.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	storedDoc, _ = creationDocument(stored.PayloadJSON)
+	_, _, storedDoc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
 	scene, _ = findPrevisScene(creationMaps(storedDoc["previsScenes"]), "binding-scene")
 	actor = cloudAgentPrevisFindByID(creationMaps(scene["objects"]), "hero-actor")
 	if len(creationMaps(actor["keyframes"])) != 3 || actor["motionPath"] == nil {
@@ -369,21 +340,19 @@ func TestCloudAgentPrevisCharacterBindingAndAnimationPatch(t *testing.T) {
 
 func TestCloudAgentPrevisRejectsMismatchedCharacterBinding(t *testing.T) {
 	s, canvas := previsMutationFixture(t)
-	canvas.PayloadJSON = `{"nodes":[{"id":"hero-card","type":"text","metadata":{"workflowKind":"character","characterAssetId":"hero-asset","characterVersionId":"hero-v1"}}],"connections":[],"previsScenes":[]}`
-	if err := s.repo.Save(canvas); err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, mustCreationDocument(t, `{"nodes":[{"id":"hero-card","type":"text","metadata":{"workflowKind":"character","characterAssetId":"hero-asset","characterVersionId":"hero-v1"}}],"connections":[],"previsScenes":[]}`)); err != nil {
 		t.Fatal(err)
 	}
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	create := previsMutationCall(t, "mismatch-create", "previs_scene_create", map[string]any{"canvasSnapshotHash": cloudAgentCanvasHash(doc), "sceneId": "mismatch-scene", "title": "错误绑定", "templateId": "empty"})
 	if _, err := applyCloudAgentPrevisMutation(s.repo, "user", canvas.ID, create, policy); err != nil {
 		t.Fatal(err)
 	}
-	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	storedDoc, _ := creationDocument(stored.PayloadJSON)
+	_, _, storedDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	scene, _ := findPrevisScene(creationMaps(storedDoc["previsScenes"]), "mismatch-scene")
 	patch := previsMutationCall(t, "mismatch-patch", "previs_apply_patch", map[string]any{"snapshotHash": creationHash(scene), "sceneId": "mismatch-scene", "operations": []map[string]any{{"type": "object_add", "id": "bad-actor", "kind": "actor", "characterAssetId": "other-asset", "characterVersionId": "hero-v1", "referenceNodeId": "hero-card"}}})
 	if _, err := applyCloudAgentPrevisMutation(s.repo, "user", canvas.ID, patch, policy); err == nil {
@@ -457,10 +426,9 @@ func vec3Ptr(value []float64) *[]float64 { return &value }
 
 func TestCloudAgentRetiredPrevisCallIsRejectedBeforeApproval(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[],"connections":[],"previsScenes":[]}`}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[],"connections":[],"previsScenes":[]}`)
+	beforeJSON := mustAppCanvasJSON(t, s.repo, &canvas)
 	req := agentTestRequest()
 	req.Prompt = "创建并检查导演台预演场景"
 	req.PermissionMode = "request_approval"
@@ -490,7 +458,7 @@ func TestCloudAgentRetiredPrevisCallIsRejectedBeforeApproval(t *testing.T) {
 	if initialState.ActiveTaskID == "" {
 		t.Fatal("missing continuation model task")
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +492,7 @@ func TestCloudAgentRetiredPrevisCallIsRejectedBeforeApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.PayloadJSON != canvas.PayloadJSON {
+	if mustAppCanvasJSON(t, s.repo, stored) != beforeJSON {
 		t.Fatal("rejected Previs call changed stored scene data")
 	}
 }

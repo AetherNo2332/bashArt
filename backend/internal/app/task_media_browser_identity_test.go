@@ -59,10 +59,8 @@ func TestGeneratedAssetBrowserIdentity(t *testing.T) {
 				// 使用真实 Agent 完成写回；成功节点不经过前端 recovery materializer。
 				doc := map[string]any{"id": "image-canvas", "title": "画布", "revision": 1, "createdAt": time.Now(), "updatedAt": time.Now(), "nodes": []any{map[string]any{"id": "image-node", "type": "image", "title": "图片", "position": map[string]int{"x": 0, "y": 0}, "width": 320, "height": 240, "metadata": map[string]any{"taskId": task.ID, "status": "loading"}}}, "connections": []any{}, "chatSessions": []any{}, "activeChatId": nil, "viewport": map[string]int{"x": 0, "y": 0, "k": 1}, "directorScenes": []any{}}
 				raw, _ := json.Marshal(doc)
-				canvas := model.CanvasProject{ID: "image-canvas", UserID: task.UserID, Title: "画布", PayloadJSON: string(raw)}
-				if err := s.repo.UpsertCanvasProject(&canvas); err != nil {
-					t.Fatal(err)
-				}
+				canvas := model.CanvasProject{ID: "image-canvas", UserID: task.UserID, Title: "画布"}
+				seedAppCanvasDoc(t, db, &canvas, string(raw))
 				policy, err := s.RuntimePolicy()
 				if err != nil {
 					t.Fatal(err)
@@ -74,8 +72,12 @@ func TestGeneratedAssetBrowserIdentity(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				project = json.RawMessage(written.PayloadJSON)
-				writtenDoc, err := creationDocument(written.PayloadJSON)
+				writtenRaw, err := s.repo.CanvasDocumentJSON(written)
+				if err != nil {
+					t.Fatal(err)
+				}
+				project = json.RawMessage(writtenRaw)
+				writtenDoc, err := creationDocument(string(writtenRaw))
 				if err != nil {
 					t.Fatal(err)
 				}

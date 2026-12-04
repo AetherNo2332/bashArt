@@ -61,11 +61,7 @@ func TestCloudAgentMediaMentionsPersistAcrossApproval(t *testing.T) {
 	want := args.Prompt + "\n\n【资产参考】\n叮当猫在飞：@图片2"
 	checkNode := func() {
 		t.Helper()
-		canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-		if err != nil {
-			t.Fatal(err)
-		}
-		doc, _ := creationDocument(canvas.PayloadJSON)
+		_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 		nodes, _ := creationObjects(doc["nodes"])
 		meta := nodes[args.NodeID]["metadata"].(map[string]any)
 		if meta["composerContent"] != want || meta["prompt"] != want {

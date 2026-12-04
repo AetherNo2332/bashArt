@@ -53,10 +53,8 @@ func cloudAgentBatchTableFixture(t *testing.T) (*Service, *model.CanvasProject) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	canvas := &model.CanvasProject{ID: "batch-agent-canvas", UserID: "user", Title: "批量表测试", PayloadJSON: string(payload)}
-	if err := db.Create(canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := &model.CanvasProject{ID: "batch-agent-canvas", UserID: "user", Title: "批量表测试"}
+	seedAppCanvasDoc(t, db, canvas, string(payload))
 	return s, canvas
 }
 
@@ -139,7 +137,7 @@ func TestCloudAgentBatchTableToolsAreScopedAndStructured(t *testing.T) {
 
 func TestCloudAgentCanReadAndEditBatchTableRows(t *testing.T) {
 	s, canvas := cloudAgentBatchTableFixture(t)
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +220,7 @@ func TestCloudAgentCanReadAndEditBatchTableRows(t *testing.T) {
 
 func TestCloudAgentCanSetBatchTableGlobalPrompt(t *testing.T) {
 	s, canvas := cloudAgentBatchTableFixture(t)
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +299,7 @@ func TestCloudAgentCanSetBatchTableGlobalPrompt(t *testing.T) {
 
 func TestCloudAgentBatchTableRejectsUnsafeAndStaleEdits(t *testing.T) {
 	s, canvas := cloudAgentBatchTableFixture(t)
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

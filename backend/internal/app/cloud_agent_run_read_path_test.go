@@ -62,9 +62,7 @@ func TestCloudAgentRunReadsRunWithoutRootTask(t *testing.T) {
 // 本来就 404。真正要验证旧路径，必须走 `CreateCloudAgentRun` —— 它才会建根任务。
 func TestCloudAgentRunStillReadsLegacyRunWithRootTask(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	created, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatalf("创建旧路径运行失败: %v", err)

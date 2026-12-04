@@ -42,11 +42,8 @@ func ensureCommandEpoch(tx *repository.Repository, ownerID string, row *model.Ca
 	if !tx.IsMissing(err) {
 		return nil, nil, err
 	}
-	doc, parseErr := parseLegacyProjectDocument(row.PayloadJSON)
-	if parseErr != nil {
-		return nil, nil, parseErr
-	}
-	epoch = &model.CanvasDocumentEpoch{CanvasID: row.ID, OwnerID: ownerID, Epoch: newID(), Deleted: doc["_deleted"] == true, UpdatedAt: time.Now()}
+	doc := Document{"nodes": []any{}, "connections": []any{}}
+	epoch = &model.CanvasDocumentEpoch{CanvasID: row.ID, OwnerID: ownerID, Epoch: newID(), Deleted: false, UpdatedAt: time.Now()}
 	if saveErr := tx.SaveCommandEpoch(epoch); saveErr != nil {
 		return nil, nil, saveErr
 	}
@@ -56,41 +53,43 @@ func ensureCommandEpoch(tx *repository.Repository, ownerID string, row *model.Ca
 	return epoch, doc, nil
 }
 
+func computeDocumentByteDelta(before, after Document) (int64, error) {
+	afterRaw, err := canonical(after)
+	if err != nil {
+		return 0, err
+	}
+	beforeRaw, err := canonical(before)
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(afterRaw) - len(beforeRaw)), nil
+}
+
+func savePersistedCommandRow(tx *repository.Repository, prior, row *model.CanvasProject, epoch *model.CanvasDocumentEpoch, before, after Document, opID string, changes ChangeSet, deltaBytes int64, event model.CanvasCommandEvent) error {
+	changesJSON, _ := canonical(changes)
+	writeRow := *row
+	writeRow.Revision = prior.Revision
+	if err := tx.SaveCanvasCommandRow(repository.CanvasRowWrite{
+		Before: prior, After: &writeRow, BeforeDoc: before, AfterDoc: after,
+		LeaseHolder: repository.LeaseHolder{Kind: repository.LeaseHolderAgent},
+		DeltaBytes:  deltaBytes, Surface: repository.CanvasChangeSurfaceAgent, ChangeActor: repository.CanvasChangeActorAgent,
+		OperationID: opID, Epoch: epoch, ChangesJSON: changesJSON, Events: []model.CanvasCommandEvent{event},
+	}); err != nil {
+		return err
+	}
+	*row = writeRow
+	return nil
+}
+
 func loadFieldSourceDocument(tx *repository.Repository, row *model.CanvasProject, epoch *model.CanvasDocumentEpoch, seeded Document) (Document, error) {
 	if seeded != nil {
 		return seeded, nil
-	}
-	fields, err := tx.ActiveCanvasFields(row.ID, epoch.Epoch)
-	if err != nil {
-		return nil, err
-	}
-	entitiesMap, err := tx.CanvasEntities(row.ID, epoch.Epoch)
-	if err != nil {
-		return nil, err
-	}
-	if len(fields) == 0 && len(entitiesMap) == 0 && strings.TrimSpace(row.PayloadJSON) != "" {
-		doc, parseErr := parseLegacyProjectDocument(row.PayloadJSON)
-		if parseErr != nil {
-			return nil, parseErr
-		}
-		if err := seedFieldSourceFromDocument(tx, row, epoch, doc); err != nil {
-			return nil, err
-		}
-		return doc, nil
 	}
 	assembled, err := tx.AssembleCanvasDocument(row.ID, epoch.Epoch)
 	if err != nil || assembled == nil {
 		return nil, failure("invalid_document", "画布文档不可读取")
 	}
 	return Document(assembled), nil
-}
-
-func parseLegacyProjectDocument(raw string) (Document, error) {
-	var doc Document
-	if err := json.Unmarshal([]byte(raw), &doc); err != nil || doc == nil {
-		return nil, failure("invalid_document", "画布文档不可读取")
-	}
-	return doc, nil
 }
 
 func seedFieldSourceFromDocument(tx *repository.Repository, row *model.CanvasProject, epoch *model.CanvasDocumentEpoch, doc Document) error {

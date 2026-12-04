@@ -24,7 +24,7 @@ func newStoryboardReceiptFixture(t *testing.T, count int) *storyboardReceiptFixt
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,11 +39,7 @@ func newStoryboardReceiptFixture(t *testing.T, count int) *storyboardReceiptFixt
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err = creationDocument(stored.PayloadJSON)
+	stored, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,11 +52,7 @@ func newStoryboardReceiptFixture(t *testing.T, count int) *storyboardReceiptFixt
 
 func (f *storyboardReceiptFixture) edit(t *testing.T, callID string, args map[string]any) map[string]any {
 	t.Helper()
-	stored, err := f.service.repo.CanvasProjectForUser("user", f.canvas.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(stored.PayloadJSON)
+	_, _, doc, err := f.service.repo.CanvasDocumentMap("user", f.canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

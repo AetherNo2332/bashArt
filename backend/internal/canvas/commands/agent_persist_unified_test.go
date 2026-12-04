@@ -1,4 +1,4 @@
-package commands
+package commands_test
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	canvasdomain "yingce/backend/internal/canvas"
+	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
@@ -19,9 +20,9 @@ type persistedEvent struct {
 	ActorKind string `json:"actorKind"`
 }
 
-func unifiedPersistFixture(t *testing.T) (*Service, *gorm.DB, *repository.Repository, Snapshot) {
+func unifiedPersistFixture(t *testing.T) (*commands.Service, *gorm.DB, *repository.Repository, commands.Snapshot) {
 	t.Helper()
-	svc, db, _, snapshot := commandFixture(t)
+	svc, db, _, snapshot := commands.CommandTestFixture(t)
 	if err := db.AutoMigrate(&model.CanvasMutationReceipt{}); err != nil {
 		t.Fatal(err)
 	}
@@ -31,15 +32,11 @@ func unifiedPersistFixture(t *testing.T) (*Service, *gorm.DB, *repository.Reposi
 // browserPatchTitle 走浏览器的 operations 写入路径（上游 ApplyUserCanvasOperations）。
 func browserPatchTitle(t *testing.T, repo *repository.Repository, canvasID, nodeID, title, mutationID string) {
 	t.Helper()
-	row, err := repo.CanvasProjectForUser("owner", canvasID)
+	row, _, doc, err := repo.CanvasDocumentMap("owner", canvasID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc Document
-	if err := json.Unmarshal([]byte(row.PayloadJSON), &doc); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := json.Marshal(entity(doc, "node:"+nodeID)["title"])
+	before, _ := json.Marshal(commands.EntityTestMap(doc, "node:"+nodeID)["title"])
 	value, _ := json.Marshal(title)
 	revision := row.Revision
 	req := canvasdomain.CanvasOperationsRequest{MutationID: mutationID, BaseRevision: &revision, ClientCapabilities: []string{canvasdomain.CanvasClientCapabilityReferenceFields}, Operations: []canvasdomain.CanvasOperation{{
@@ -70,11 +67,11 @@ func decodedEvents(t *testing.T, repo *repository.Repository, canvasID string) [
 func TestAgentAndBrowserShareRevisionSequence(t *testing.T) {
 	svc, _, repo, snapshot := unifiedPersistFixture(t)
 	browserPatchTitle(t, repo, snapshot.CanvasID, "a", "browser one", "browser-1")
-	current, err := svc.ReadSnapshot(context.Background(), ownerContext().Principal, snapshot.CanvasID)
+	current, err := svc.ReadSnapshot(context.Background(), commands.OwnerTestContext().Principal, snapshot.CanvasID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Execute(context.Background(), ownerContext().Principal, edit(current, "b", "agent", "agent-1")); err != nil {
+	if _, err := svc.Execute(context.Background(), commands.OwnerTestContext().Principal, commands.EditTestCommand(current, "b", "agent", "agent-1")); err != nil {
 		t.Fatal(err)
 	}
 	browserPatchTitle(t, repo, snapshot.CanvasID, "a", "browser two", "browser-2")
@@ -109,10 +106,10 @@ func TestAgentAndBrowserShareRevisionSequence(t *testing.T) {
 func TestAgentWriteStaleRevisionConflicts(t *testing.T) {
 	svc, _, repo, snapshot := unifiedPersistFixture(t)
 	browserPatchTitle(t, repo, snapshot.CanvasID, "a", "browser edit", "browser-stale")
-	req := edit(snapshot, "a", "agent", "agent-stale")
+	req := commands.EditTestCommand(snapshot, "a", "agent", "agent-stale")
 	req.ExpectedEntityVersions = snapshot.EntityVersions
-	_, err := svc.Execute(context.Background(), ownerContext().Principal, req)
-	var failure *Error
+	_, err := svc.Execute(context.Background(), commands.OwnerTestContext().Principal, req)
+	var failure *commands.Error
 	if !errors.As(err, &failure) || failure.Reason != "entity_version_conflict" {
 		t.Fatalf("stale agent write err = %v, want entity_version_conflict", err)
 	}
@@ -121,20 +118,18 @@ func TestAgentWriteStaleRevisionConflicts(t *testing.T) {
 // Agent 整份写回（无命令层事件）同样进入共享 revision 序列，并由仓储投影为 Agent 事件。
 func TestAgentFullDocumentWriteSharesRevisionSequence(t *testing.T) {
 	_, _, repo, snapshot := unifiedPersistFixture(t)
-	before, err := repo.CanvasProjectForUser("owner", snapshot.CanvasID)
+	before, _, beforeDoc, err := repo.CanvasDocumentMap("owner", snapshot.CanvasID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc Document
-	if err := json.Unmarshal([]byte(before.PayloadJSON), &doc); err != nil {
+	doc, _, err := repo.CanvasDocumentForProject(before)
+	if err != nil {
 		t.Fatal(err)
 	}
-	entity(doc, "node:a")["title"] = "agent full write"
-	raw, _ := json.Marshal(doc)
+	commands.EntityTestMap(doc, "node:a")["title"] = "agent full write"
 	after := *before
-	after.PayloadJSON = string(raw)
 	err = repo.Transaction(func(tx *repository.Repository) error {
-		return tx.SaveAgentCanvasWrite(before, &after, repository.AgentActor{RunID: "run-1", UserID: "owner"}, nil)
+		return tx.SaveAgentCanvasDocument(before, &after, beforeDoc, doc, repository.AgentActor{RunID: "run-1", UserID: "owner"}, nil)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -148,9 +143,8 @@ func TestAgentFullDocumentWriteSharesRevisionSequence(t *testing.T) {
 		t.Fatalf("projected event = %+v, want revision %d actor agent", last, after.Revision)
 	}
 	stale := *before
-	stale.PayloadJSON = string(raw)
 	err = repo.Transaction(func(tx *repository.Repository) error {
-		return tx.SaveAgentCanvasWrite(before, &stale, repository.AgentActor{UserID: "owner"}, nil)
+		return tx.SaveAgentCanvasDocument(before, &stale, beforeDoc, doc, repository.AgentActor{UserID: "owner"}, nil)
 	})
 	if !errors.Is(err, repository.ErrCanvasRevisionConflict) {
 		t.Fatal(fmt.Errorf("stale full write err = %v, want revision conflict", err))

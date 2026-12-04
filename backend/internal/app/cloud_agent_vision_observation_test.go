@@ -1,13 +1,10 @@
 package app
 
 import (
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
 	"testing"
-
-	"yingce/backend/internal/model"
 )
 
 // TestCloudAgentVisionObservationLedger 覆盖 D2/D3：模型为某个节点写下的观察要入账，
@@ -359,27 +356,28 @@ func TestCloudAgentInspectedImageNodeCount(t *testing.T) {
 // 同一份运行时状态，在只有 2 个图片节点的画布上会用光 16 次额度，
 // 而在 30 个图片节点的画布上仍有余额 —— 证明额度确实跟着画布规模走。
 func TestCloudAgentVisionBudgetFollowsCanvasImageCount(t *testing.T) {
-	s, db, _ := cloudAgentVisionFixture(t)
-	var project model.CanvasProject
-	if err := db.Where("id = ?", "agent-canvas").First(&project).Error; err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(project.PayloadJSON)
+	s, _, _ := cloudAgentVisionFixture(t)
+	project, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 在 fixture 自己的画布上追加图片节点：保留 cat/hero 的资源引用，只把规模撑到 32 张。
 	nodes := creationMaps(doc["nodes"])
-	nodes = append(nodes, map[string]any{"id": "cat", "type": "image", "title": "cat"}, map[string]any{"id": "hero", "type": "image", "title": "hero"})
+	seenIDs := map[string]bool{}
+	for _, n := range nodes {
+		seenIDs[stringValue(n["id"])] = true
+	}
+	if !seenIDs["cat"] {
+		nodes = append(nodes, map[string]any{"id": "cat", "type": "image", "title": "cat"})
+	}
+	if !seenIDs["hero"] {
+		nodes = append(nodes, map[string]any{"id": "hero", "type": "image", "title": "hero"})
+	}
 	for index := 0; index < 30; index++ {
 		nodes = append(nodes, map[string]any{"id": "wide-" + strconv.Itoa(index), "type": "image", "title": "wide"})
 	}
 	doc["nodes"] = nodes
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(project, doc); err != nil {
 		t.Fatal(err)
 	}
 

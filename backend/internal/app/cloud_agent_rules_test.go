@@ -66,12 +66,12 @@ func TestAgentRulesRunUsesOnlyCurrentCanvasRules(t *testing.T) {
 	for _, row := range []any{
 		&model.AgentProfile{ID: "retired-preference", UserID: "user", Scope: "user", Content: "RETIRED_PREFERENCE_MARKER", Revision: 1},
 		&model.AgentWorkspaceSkill{WorkspaceID: workspace.WorkspaceID, SkillID: "retired-skill", SkillVersionID: "missing", Enabled: true},
-		&model.CanvasProject{ID: "rules-other-canvas", UserID: "user", PayloadJSON: `{"nodes":[],"connections":[]}`},
 	} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "rules-other-canvas", UserID: "user"}, `{"nodes":[],"connections":[]}`)
 	for _, target := range []struct {
 		canvasID   string
 		canvasRule bool

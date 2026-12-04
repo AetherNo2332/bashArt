@@ -2,7 +2,6 @@ package commands
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -196,13 +195,11 @@ func TestLegacyPutCannotRewriteExistingVersionRecord(t *testing.T) {
 			version["media"].(map[string]any)["storageKey"] = "resource:new"
 		}
 	}
-	raw, _ := json.Marshal(snap.Document)
 	row, err := repo.CanvasProjectForUser("owner", snap.CanvasID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	row.PayloadJSON = string(raw)
-	if err = repo.UpsertCanvasProject(row); !errors.Is(err, repository.ErrCanvasMediaVersionManaged) {
+	if err = repo.UpsertCanvasDocument(row, snap.Document); !errors.Is(err, repository.ErrCanvasMediaVersionManaged) {
 		t.Fatalf("version record rewrite accepted: %v", err)
 	}
 }

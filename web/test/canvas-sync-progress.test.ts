@@ -29,7 +29,6 @@ const paths: Record<string, string> = {
     "@/lib/canvas/canvas-batch-input-signature": fileURLToPath(new URL("lib/canvas/canvas-batch-input-signature.ts", root)),
     "./user-data-sync-media": join(dir, "media.ts"),
     "./canvas-edit-leases": stubPath,
-    "@/lib/canvas/agent-canvas-patch": fileURLToPath(new URL("lib/canvas/agent-canvas-patch.ts", root)),
     "@/lib/sha256": fileURLToPath(new URL("lib/sha256.ts", root)),
 };
 function copySource(source: string, name: string) {
@@ -128,6 +127,21 @@ export const getRemoteAssetsByIds = async ids => ({ assets: ids.map(id => fixtur
 export const parseAssetRecordList = records => records;
 export const deleteRemoteAssets = unexpected, deleteRemoteCanvasProject = unexpected, getRemoteUserDataSnapshot = unexpected, listRemoteAssetsPage = unexpected;
 export const getImageBlob = unexpected, getMediaBlob = unexpected, rebaseAssetSnapshot = unexpected, canvasNodeToAsset = unexpected;
+export function mergeThreeWayValue(current, before, after) {
+    const eq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    if (eq(before, after) || eq(current, after)) return current;
+    if (eq(current, before)) return after;
+    if (current && before && after && typeof current === "object" && typeof before === "object" && typeof after === "object" && !Array.isArray(current)) {
+        const next = { ...current };
+        for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+            const value = mergeThreeWayValue(current[key], before[key], after[key]);
+            if (value === undefined) delete next[key];
+            else next[key] = value;
+        }
+        return next;
+    }
+    throw new Error("conflict");
+}
 const defaultLeases = { reset() {}, session: () => "test-session", versions: () => ({}), proofs: async () => { if (fixture.proofError) throw fixture.proofError; return []; }, acknowledged() {}, invalidate() {}, async yield() {} };
 export let canvasEditLeases = defaultLeases;
 export const setLeaseClient = client => { canvasEditLeases = client ?? defaultLeases; };
@@ -908,7 +922,7 @@ describe("定向保存与旧 journal 的真实同步集成", () => {
         expect(writes[0].operations[1]).toEqual({ type: "create_node", node: b.nodes[0] });
         expect(fixture.remoteById.get(b.id)).toMatchObject({ id: b.id, title: b.title, revision: 1, nodes: b.nodes });
         expect(useCanvasStore.getState().openProject(b.id)).toMatchObject({ id: b.id, title: b.title, revision: 1 });
-        expect(fixture.readsById.get(b.id)).toBe(1);
+        expect(fixture.readsById.get(b.id) ?? 0).toBe(0);
         expect(fixture.writesById.get("canvas")).toHaveLength(3);
         expect(fixture.remote.title).toBe("Local title");
         expect(journal()).toEqual([]);
@@ -1252,7 +1266,7 @@ describe("定向保存与旧 journal 的真实同步集成", () => {
         expect(journal()).toEqual([]);
     });
 
-    test.each(["persist", "get", "flush"])("会话在 %s 期间切换后不再 POST 或写新会话状态", async (stage) => {
+    test.each(["persist", "flush"])("会话在 %s 期间切换后不再 POST 或写新会话状态", async (stage) => {
         edit({ title: "Old account edit" });
         let switchedState: unknown;
         const switchScope = () => {
@@ -1295,7 +1309,7 @@ describe("画布云端同步状态收尾", () => {
         expect(live().title).toBe("Renamed");
         expect(live().nodes[0].metadata?.content).toBe("/api/resources/image/file");
         expect(fixture.writes).toHaveLength(1);
-        expect(fixture.reads).toBe(1);
+        expect(fixture.reads).toBe(0);
         expect(fixture.flushes).toBe(1);
         expect(useSyncProgressStore.getState().syncingProjects.canvas).toMatchObject({ phase: "done", pendingChanges: 0, cloudRevision: 8 });
     });
@@ -1317,10 +1331,10 @@ describe("画布云端同步状态收尾", () => {
         expect(useSyncProgressStore.getState().syncingProjects.canvas.phase).toBe("done");
     });
 
-    test("云端回读期间的视口更新保留", async () => {
+    test("异步提交收尾期间的视口更新保留", async () => {
         useCanvasStore.setState({ projects: [withCdnUrl({ ...base(), title: "Renamed" })] });
         const viewport = { x: 40, y: 90, k: 2 };
-        fixture.readHook = () => edit({ viewport });
+        fixture.beforeFlush = () => edit({ viewport });
         await sync.saveRemoteUserDataNow("canvas");
         expect(live().viewport).toEqual(viewport);
         expect(fixture.writes).toHaveLength(1);

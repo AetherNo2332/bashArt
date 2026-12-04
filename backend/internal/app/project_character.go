@@ -787,13 +787,9 @@ func (s *Service) characterRepresentationsForInputs(userID string, inputs []Char
 		origin := map[string]any{}
 		_ = json.Unmarshal(metadata, &origin)
 		if sourceID, canvasID := stringValue(origin["sourceNodeId"]), stringValue(origin["sourceCanvasId"]); sourceID != "" || canvasID != "" {
-			canvas, canvasErr := s.repo.CanvasProjectForUser(userID, canvasID)
+			_, _, doc, canvasErr := s.repo.CanvasDocumentMap(userID, canvasID)
 			if canvasErr != nil || sourceID == "" {
 				return nil, BadAuthRequest("角色形象来源画布不可访问或缺少节点标识")
-			}
-			doc, docErr := creationDocument(canvas.PayloadJSON)
-			if docErr != nil {
-				return nil, docErr
 			}
 			index := cloudAgentNodeIndex(creationMaps(doc["nodes"]), sourceID)
 			if index < 0 || stringValue(cloudAgentNodeMetadata(creationMaps(doc["nodes"])[index])["storageKey"]) != "resource:"+resourceID {

@@ -84,7 +84,7 @@ func TestStoryboardBatchRejectsInvalidAndDuplicateRows(t *testing.T) {
 func TestStoryboardBatchAppendAndVersionConflict(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
 	createCloudAgentStoryboardForTest(t, s, canvas)
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	hash := cloudAgentCanvasHash(doc)
 	call := cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "append-batch", map[string]any{"nodeId": "storyboard-1", "snapshotHash": hash, "action": "append_rows", "rows": []map[string]any{{"durationSeconds": 3.0, "plotDescription": "three"}, {"durationSeconds": 4.0, "plotDescription": "four"}}})
 	one, err := prepareCloudAgentStoryboardEdit(s.repo, "user", canvas.ID, call)
@@ -107,8 +107,7 @@ func TestStoryboardBatchAppendAndVersionConflict(t *testing.T) {
 	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy); err == nil {
 		t.Fatal("stale snapshot accepted")
 	}
-	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	storedDoc, _ := creationDocument(stored.PayloadJSON)
+	_, _, storedDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	_, _, persisted, _ := storyboardNodeFromDocument(storedDoc, "storyboard-1")
 	if len(persisted) != 4 {
 		t.Fatalf("stale append changed rows: %d", len(persisted))
@@ -125,7 +124,7 @@ func TestStoryboardBatchAppendAndVersionConflict(t *testing.T) {
 
 func TestStoryboardBatchPersistent89DistinctPrompts(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	input := []map[string]any{}
 	for i := 0; i < 89; i++ {
 		input = append(input, map[string]any{"durationSeconds": 5.0, "plotDescription": fmt.Sprintf("shot %d", i)})
@@ -135,8 +134,7 @@ func TestStoryboardBatchPersistent89DistinctPrompts(t *testing.T) {
 	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, create, policy); err != nil {
 		t.Fatal(err)
 	}
-	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	doc, _ = creationDocument(stored.PayloadJSON)
+	_, _, doc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
 	_, _, rows, _ := storyboardNodeFromDocument(doc, "board-89")
 	updates := []map[string]any{}
 	for i, row := range rows {
@@ -149,8 +147,7 @@ func TestStoryboardBatchPersistent89DistinctPrompts(t *testing.T) {
 	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, edit, policy); err != nil {
 		t.Fatal(err)
 	}
-	stored, _ = s.repo.CanvasProjectForUser("user", canvas.ID)
-	doc, _ = creationDocument(stored.PayloadJSON)
+	_, _, doc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
 	_, _, rows, _ = storyboardNodeFromDocument(doc, "board-89")
 	for i, row := range rows {
 		if row["imageGenerationPrompt"] != fmt.Sprintf("image %d", i) || row["videoMotionPrompt"] != fmt.Sprintf("video %d", i) || row["lightingAndAtmosphere"] != "dawn" {
@@ -206,7 +203,7 @@ func TestStoryboardBatchStrictContractsAndReferenceMigration(t *testing.T) {
 func TestStoryboardBatchPersistentAtomicFailures(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
 	rows := createCloudAgentStoryboardForTest(t, s, canvas)
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	hash := cloudAgentCanvasHash(doc)
 	policy, _ := s.RuntimePolicy()
 	for _, bad := range []map[string]any{
@@ -220,7 +217,7 @@ func TestStoryboardBatchPersistentAtomicFailures(t *testing.T) {
 			t.Fatalf("accepted invalid batch: %v", bad)
 		}
 		stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-		if stored.PayloadJSON != canvas.PayloadJSON {
+		if mustAppCanvasJSON(t, s.repo, stored) != mustAppCanvasJSON(t, s.repo, canvas) {
 			t.Fatal("failed batch persisted partial content")
 		}
 	}
@@ -229,13 +226,13 @@ func TestStoryboardBatchPersistentAtomicFailures(t *testing.T) {
 func TestStoryboardBatchReferenceMigrationBlocksPersistence(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
 	rows := createCloudAgentStoryboardForTest(t, s, canvas)
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	stored, _, beforeDoc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, _, _ := s.repo.CanvasDocumentForProject(stored)
 	delete(doc, "referenceFieldsVersion")
-	raw, _ := json.Marshal(doc)
-	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	before := stored.PayloadJSON
-	stored.PayloadJSON = string(raw)
-	if err := saveCreationCanvasWithHistory(s.repo, stored, before); err != nil {
+	if err := saveCreationCanvasDocumentWithHistory(s.repo, stored, beforeDoc, doc); err != nil {
 		t.Fatal(err)
 	}
 	policy, _ := s.RuntimePolicy()
@@ -249,7 +246,7 @@ func TestStoryboardBatchReferenceMigrationBlocksPersistence(t *testing.T) {
 			t.Fatalf("migration bypass: %v", err)
 		}
 		current, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-		if current.PayloadJSON != stored.PayloadJSON {
+		if mustAppCanvasJSON(t, s.repo, current) != mustAppCanvasJSON(t, s.repo, stored) {
 			t.Fatal("blocked reference write persisted")
 		}
 	}

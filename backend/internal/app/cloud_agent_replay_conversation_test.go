@@ -15,10 +15,11 @@ func replayConversationPresetAdmission(t *testing.T) {
 	t.Cleanup(func() { selectionDataDir = "" })
 	seedSelectionSkillFor(t, s, db, "user", "recipe", 1024, false, 1)
 	seedReplayPresetVersion(t, db, "recipe", "frozen", "canvas_get_state", false)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json",
-		`{"nodes":[{"id":"source","type":"text","title":"正文","metadata":{"content":"子会话输入"}}],"connections":[]}`).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
 		t.Fatal(err)
 	}
+	updateAppCanvasDoc(t, db, canvas, `{"nodes":[{"id":"source","type":"text","title":"正文","metadata":{"content":"子会话输入"}}],"connections":[]}`)
 	req := agentTestRequest()
 	req.SkillIDs = []string{"recipe"}
 	parent, err := s.CreateCloudAgentRun("user", req, "")

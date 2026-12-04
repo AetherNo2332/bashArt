@@ -11,8 +11,8 @@ import (
 
 func TestAgentContextIsolation(t *testing.T) {
 	s, db := agentRunFixture(t)
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "context-canvas-b", UserID: "user"}, `{"nodes":[]}`)
 	for _, row := range []any{
-		&model.CanvasProject{ID: "context-canvas-b", UserID: "user", PayloadJSON: `{"nodes":[]}`},
 		&model.Project{ID: "context-drama", UserID: "user", Name: "Context drama", Status: model.ProjectStatusActive},
 		&model.DramaProduction{ProjectID: "context-drama", UserID: "user", Status: "paused", Stage: "script"},
 	} {

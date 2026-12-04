@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
@@ -43,19 +44,22 @@ func newProjectDeleteTestService(t *testing.T) (*Service, *gorm.DB) {
 	); err != nil {
 		t.Fatal(err)
 	}
+	if err := database.MigrateCanvasCommands(db); err != nil {
+		t.Fatal(err)
+	}
 	return &Service{repo: repository.New(db)}, db
 }
 
 func TestDeleteProjectUnlinksCanvasAndKeepsIndependentRecords(t *testing.T) {
 	service, db := newProjectDeleteTestService(t)
 	project := model.Project{ID: "project-1", UserID: "user-1", Name: "短剧", Status: model.ProjectStatusActive}
-	canvas := model.CanvasProject{ID: "canvas-1", UserID: "user-1", ProjectID: project.ID, Title: "分镜", PayloadJSON: `{"projectId":"project-1","nodes":[]}`}
+	canvas := model.CanvasProject{ID: "canvas-1", UserID: "user-1", ProjectID: project.ID, Title: "分镜"}
+	seedAppCanvasDoc(t, db, &canvas, `{"projectId":"project-1","nodes":[]}`)
 	asset := model.Asset{ID: "asset-1", UserID: "user-1", Title: "角色", Status: model.AssetVersionStatusConfirmed}
 	task := model.Task{ID: "task-1", UserID: "user-1", ProjectID: project.ID, Status: model.TaskStatusSucceeded, Prompt: "已完成"}
 	canvasTask := model.Task{ID: "task-2", UserID: "user-1", ProjectID: canvas.ID, Status: model.TaskStatusSucceeded, Prompt: "画布任务"}
 	seed := []any{
 		&project,
-		&canvas,
 		&model.CanvasShare{ID: "share-1", UserID: "user-1", ProjectID: project.ID},
 		&model.ProjectUnit{ID: "unit-1", ProjectID: project.ID, Title: "第一集"},
 		&model.CanvasUnitLink{ID: "canvas-link-1", ProjectID: project.ID, CanvasID: canvas.ID, UnitID: "unit-1"},
@@ -91,12 +95,16 @@ func TestDeleteProjectUnlinksCanvasAndKeepsIndependentRecords(t *testing.T) {
 	if storedCanvas.ProjectID != "" {
 		t.Fatalf("canvas project id = %q, want empty", storedCanvas.ProjectID)
 	}
-	var payload map[string]any
-	if err := json.Unmarshal([]byte(storedCanvas.PayloadJSON), &payload); err != nil {
+	raw, err := service.repo.CanvasDocumentJSON(&storedCanvas)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := payload["projectId"]; exists {
-		t.Fatalf("canvas payload still contains deleted project id: %s", storedCanvas.PayloadJSON)
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if pid, _ := payload["projectId"].(string); pid != "" {
+		t.Fatalf("canvas payload still contains deleted project id: %s", raw)
 	}
 
 	for _, check := range []struct {
@@ -145,10 +153,11 @@ func TestDeleteProjectUnlinksCanvasAndKeepsIndependentRecords(t *testing.T) {
 
 func TestDeleteUserCanvasProjectDetachesTaskScope(t *testing.T) {
 	service, db := newProjectDeleteTestService(t)
-	canvas := model.CanvasProject{ID: "canvas-delete-1", UserID: "user-1", Title: "待删除画布", PayloadJSON: `{"id":"canvas-delete-1"}`}
+	canvas := model.CanvasProject{ID: "canvas-delete-1", UserID: "user-1", Title: "待删除画布"}
+	seedAppCanvasDoc(t, db, &canvas, `{"id":"canvas-delete-1"}`)
 	task := model.Task{ID: "task-canvas-delete-1", UserID: "user-1", ProjectID: canvas.ID, Status: model.TaskStatusSucceeded, Prompt: "已完成"}
 	canvasLink := model.CanvasUnitLink{ID: "canvas-link-delete-1", ProjectID: "project-1", CanvasID: canvas.ID, UnitID: "unit-1", Role: "primary"}
-	for _, item := range []any{&canvas, &model.CanvasShare{ID: "share-canvas-delete-1", UserID: "user-1", ProjectID: canvas.ID}, &canvasLink, &task} {
+	for _, item := range []any{&model.CanvasShare{ID: "share-canvas-delete-1", UserID: "user-1", ProjectID: canvas.ID}, &canvasLink, &task} {
 		if err := db.Create(item).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -187,9 +196,10 @@ func TestDeleteUserCanvasProjectDetachesTaskScope(t *testing.T) {
 func TestDeleteProjectRejectsActiveProjectOrCanvasTasks(t *testing.T) {
 	service, db := newProjectDeleteTestService(t)
 	project := model.Project{ID: "project-1", UserID: "user-1", Name: "短剧", Status: model.ProjectStatusActive}
-	canvas := model.CanvasProject{ID: "canvas-1", UserID: "user-1", ProjectID: project.ID, Title: "分镜", PayloadJSON: `{"projectId":"project-1"}`}
+	canvas := model.CanvasProject{ID: "canvas-1", UserID: "user-1", ProjectID: project.ID, Title: "分镜"}
+	seedAppCanvasDoc(t, db, &canvas, `{"projectId":"project-1"}`)
 	activeTask := model.Task{ID: "task-1", UserID: "user-1", ProjectID: canvas.ID, Status: model.TaskStatusRunning, Prompt: "生成中"}
-	for _, item := range []any{&project, &canvas, &activeTask} {
+	for _, item := range []any{&project, &activeTask} {
 		if err := db.Create(item).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -215,9 +225,10 @@ func TestDeleteProjectRejectsActiveProjectOrCanvasTasks(t *testing.T) {
 func TestRepositoryDeleteProjectRechecksActiveTasksInsideTransaction(t *testing.T) {
 	service, db := newProjectDeleteTestService(t)
 	project := model.Project{ID: "project-1", UserID: "user-1", Name: "短剧", Status: model.ProjectStatusActive}
-	canvas := model.CanvasProject{ID: "canvas-1", UserID: "user-1", ProjectID: project.ID, Title: "分镜", PayloadJSON: `{"projectId":"project-1"}`}
+	canvas := model.CanvasProject{ID: "canvas-1", UserID: "user-1", ProjectID: project.ID, Title: "分镜"}
+	seedAppCanvasDoc(t, db, &canvas, `{"projectId":"project-1"}`)
 	activeTask := model.Task{ID: "task-1", UserID: "user-1", ProjectID: canvas.ID, Status: model.TaskStatusQueued, Prompt: "排队中"}
-	for _, item := range []any{&project, &canvas, &activeTask} {
+	for _, item := range []any{&project, &activeTask} {
 		if err := db.Create(item).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -243,11 +254,13 @@ func TestRepositoryDeleteProjectRechecksActiveTasksInsideTransaction(t *testing.
 func TestDeleteProjectRejectsCanvasPayloadThatCannotBeUpdated(t *testing.T) {
 	service, db := newProjectDeleteTestService(t)
 	project := model.Project{ID: "project-1", UserID: "user-1", Name: "短剧", Status: model.ProjectStatusActive}
-	canvas := model.CanvasProject{ID: "canvas-1", UserID: "user-1", ProjectID: project.ID, Title: "分镜", PayloadJSON: "{"}
-	for _, item := range []any{&project, &canvas} {
-		if err := db.Create(item).Error; err != nil {
-			t.Fatal(err)
-		}
+	canvas := model.CanvasProject{ID: "canvas-1", UserID: "user-1", ProjectID: project.ID, Title: "分镜"}
+	seedAppCanvasDoc(t, db, &canvas, `{"projectId":"project-1"}`)
+	if err := db.Create(&project).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.CanvasField{}).Where("canvas_id = ?", canvas.ID).Update("value_json", "{").Error; err != nil {
+		t.Fatal(err)
 	}
 
 	if err := service.DeleteProject("user-1", project.ID); err == nil {

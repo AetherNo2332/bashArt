@@ -71,11 +71,7 @@ func (s *Service) cloudAgentModelIntentWithSpecs(userID, canvasID, arguments str
 	if err := validateCloudAgentModelIntentArgs(a); err != nil {
 		return nil, a, err
 	}
-	canvas, err := s.repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, a, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, a, err
 	}

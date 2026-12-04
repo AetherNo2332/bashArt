@@ -12,8 +12,7 @@ import (
 
 func TestCloudAgentMediaReadHashSurvivesMoveBeforeDraft(t *testing.T) {
 	s, db, args := agentMediaFixture(t)
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	view, err := cloudAgentCanvasState(s.repo, "user", "agent-canvas", doc, 0, nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -21,10 +20,10 @@ func TestCloudAgentMediaReadHashSurvivesMoveBeforeDraft(t *testing.T) {
 	args.SnapshotHash = view.(map[string]any)["mediaSnapshotHash"].(string)
 	nodes, _ := creationObjects(doc["nodes"])
 	nodes["cat"]["position"] = map[string]any{"x": 1600, "y": 500}
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
+	_ = db
 	run, _ := agentMediaRun(t, s, args, "request_approval")
 	if _, err := s.PiToolAdvance("user", run.ID, "worker-a", agentPiToolTaskID(t, s, run.ID), "media-call"); err != nil {
 		t.Fatal(err)
@@ -49,8 +48,7 @@ func TestCloudAgentMediaApprovalAllowsMovesButRejectsContentChanges(t *testing.T
 			if err != nil || state.Approval == nil {
 				t.Fatalf("missing approval: %v", err)
 			}
-			canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-			doc, _ := creationDocument(canvas.PayloadJSON)
+			canvas, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 			nodes, _ := creationObjects(doc["nodes"])
 			fullHash := cloudAgentCanvasHash(doc)
 			switch change {
@@ -77,8 +75,7 @@ func TestCloudAgentMediaApprovalAllowsMovesButRejectsContentChanges(t *testing.T
 			if fullHash == cloudAgentCanvasHash(doc) {
 				t.Fatal("full mutation/undo hash must still detect changes")
 			}
-			raw, _ := json.Marshal(doc)
-			if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+			if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 				t.Fatal(err)
 			}
 			if err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", ""); err != nil {
@@ -98,8 +95,7 @@ func TestCloudAgentMediaApprovalAllowsMovesButRejectsContentChanges(t *testing.T
 			if count != 1 {
 				t.Fatal("layout-only change blocked generation")
 			}
-			canvas, _ = s.repo.CanvasProjectForUser("user", "agent-canvas")
-			doc, _ = creationDocument(canvas.PayloadJSON)
+			_, _, doc, _ = s.repo.CanvasDocumentMap("user", "agent-canvas")
 			nodes, _ = creationObjects(doc["nodes"])
 			if change == "move" && (nodes["cat"]["position"].(map[string]any)["x"] != float64(1234) || nodes[a.NodeID]["position"].(map[string]any)["x"] != float64(2000)) {
 				t.Fatal("generation overwrote user's positions")
@@ -112,7 +108,7 @@ func TestCloudAgentMediaApprovalAllowsMovesButRejectsContentChanges(t *testing.T
 }
 
 func TestCloudAgentMediaApprovalReusesPreparedInputsAfterModelRetry(t *testing.T) {
-	s, db, a := agentMediaFixture(t)
+	s, _, a := agentMediaFixture(t)
 	run, _ := agentMediaRun(t, s, a, "request_approval")
 	if _, err := s.PiToolAdvance("user", run.ID, "worker-a", agentPiToolTaskID(t, s, run.ID), "media-call"); err != nil {
 		t.Fatal(err)
@@ -123,11 +119,7 @@ func TestCloudAgentMediaApprovalReusesPreparedInputsAfterModelRetry(t *testing.T
 		t.Fatalf("missing prepared media approval: %v", err)
 	}
 
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,11 +128,7 @@ func TestCloudAgentMediaApprovalReusesPreparedInputsAfterModelRetry(t *testing.T
 		t.Fatal(err)
 	}
 	nodes[a.NodeID]["position"] = map[string]any{"x": 1800.0, "y": 920.0}
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 
@@ -269,9 +257,7 @@ func TestCloudAgentImageApprovalEditsAreValidatedAndIdempotent(t *testing.T) {
 
 func TestCloudAgentConversationKeepsRecentRounds(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	parent := ""
 	activeLeaf := ""
 	for round := 0; round < 15; round++ {

@@ -65,18 +65,23 @@ func testCanvasFieldSourceUpgrade(t *testing.T, db *gorm.DB) {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Where("version = ?", 115).Delete(&schemaMigration{}).Error; err != nil {
+	if err := db.Where("version IN ?", []int64{115, 116}).Delete(&schemaMigration{}).Error; err != nil {
 		t.Fatal(err)
+	}
+	if !db.Migrator().HasColumn(&model.CanvasProject{}, "payload_json") {
+		if err := db.Exec(`ALTER TABLE canvas_projects ADD COLUMN payload_json TEXT NOT NULL DEFAULT ''`).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	withEpochPayload := `{"id":"canvas-with-epoch","title":"已有纪元","nodes":[{"id":"n1","type":"text","metadata":{"content":"你好"}},{"id":"n2","type":"image","metadata":{"model":"seedream"}}],"connections":[{"id":"c1","fromNodeId":"n1","toNodeId":"n2"}]}`
 	legacyPayload := `{"id":"canvas-legacy","title":"纯旧浏览器画布","viewport":{"x":10,"y":20,"zoom":1},"nodes":[{"id":"n3","type":"text","metadata":{"content":"旧节点"}}],"connections":[]}`
 
-	if err := db.Create(&model.CanvasProject{ID: "canvas-with-epoch", UserID: "owner-1", Title: "已有纪元", PayloadJSON: withEpochPayload, Revision: 7, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+	if err := db.Exec(`INSERT INTO canvas_projects (id, user_id, title, payload_json, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, "canvas-with-epoch", "owner-1", "已有纪元", withEpochPayload, 7, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.CanvasProject{ID: "canvas-legacy", UserID: "owner-1", Title: "纯旧浏览器画布", PayloadJSON: legacyPayload, Revision: 3, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+	if err := db.Exec(`INSERT INTO canvas_projects (id, user_id, title, payload_json, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, "canvas-legacy", "owner-1", "纯旧浏览器画布", legacyPayload, 3, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.CanvasDocumentEpoch{CanvasID: "canvas-with-epoch", OwnerID: "owner-1", Epoch: "epoch-existing", EventSeq: 9, Deleted: false, UpdatedAt: now}).Error; err != nil {
@@ -150,6 +155,9 @@ func testCanvasFieldSourceUpgrade(t *testing.T, db *gorm.DB) {
 			t.Fatalf("canvas %s assembled mismatch: equal=%v err=%v", tc.canvasID, equal, err)
 		}
 	}
+	if db.Migrator().HasColumn(&model.CanvasProject{}, "payload_json") {
+		t.Fatal("expected v116 migration to physically drop canvas_projects.payload_json column")
+	}
 }
 
 func TestMigrationV115FailsClosedOnCorruptPayload(t *testing.T) {
@@ -167,10 +175,16 @@ func TestMigrationV115FailsClosedOnCorruptPayload(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Where("version = ?", 115).Delete(&schemaMigration{}).Error; err != nil {
+	if err := db.Where("version IN ?", []int64{115, 116}).Delete(&schemaMigration{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.CanvasProject{ID: "broken-canvas", UserID: "u1", Title: "bad", PayloadJSON: "{not-json", Revision: 1}).Error; err != nil {
+	if !db.Migrator().HasColumn(&model.CanvasProject{}, "payload_json") {
+		if err := db.Exec(`ALTER TABLE canvas_projects ADD COLUMN payload_json TEXT NOT NULL DEFAULT ''`).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	if err := db.Exec(`INSERT INTO canvas_projects (id, user_id, title, payload_json, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, "broken-canvas", "u1", "bad", "{not-json", 1, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := MigrateSchema(db); err == nil {

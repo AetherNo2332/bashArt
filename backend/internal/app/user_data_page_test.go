@@ -12,14 +12,10 @@ import (
 func TestUserCanvasLibraryPageIsBoundedAndScoped(t *testing.T) {
 	service, db := newProjectWorkbenchReadTestService(t)
 	for index := 0; index < 55; index++ {
-		project := model.CanvasProject{ID: fmt.Sprintf("canvas-%02d", index), UserID: "owner", Title: fmt.Sprintf("Title %02d", index), PayloadJSON: `{"nodes":[{"id":"image","type":"image","metadata":{"storageKey":"resource:preview","content":"secret-inline-media","prompt":"secret-prompt"}}],"chatSessions":["secret-chat"]}`}
-		if err := db.Create(&project).Error; err != nil {
-			t.Fatal(err)
-		}
+		project := model.CanvasProject{ID: fmt.Sprintf("canvas-%02d", index), UserID: "owner", Title: fmt.Sprintf("Title %02d", index)}
+		seedAppCanvasDoc(t, db, &project, `{"nodes":[{"id":"image","type":"image","metadata":{"storageKey":"resource:preview","content":"secret-inline-media","prompt":"secret-prompt"}}],"chatSessions":["secret-chat"]}`)
 	}
-	if err := db.Create(&model.CanvasProject{ID: "foreign", UserID: "other", Title: "Foreign", PayloadJSON: `{}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "foreign", UserID: "other", Title: "Foreign"}, `{}`)
 	page, err := service.UserCanvasProjectsPage("owner", 1, 999, "", "", "name")
 	if err != nil {
 		t.Fatal(err)

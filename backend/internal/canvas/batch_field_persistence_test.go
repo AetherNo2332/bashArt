@@ -26,9 +26,7 @@ func TestBatchTableFieldsSurviveFormalSaveAndReopen(t *testing.T) {
 		`"textNodeIds":["text-1"],"prompt":"生成一张图","outputNodeId":"out-1",` +
 		`"generatedInputSignature":"sig-1","inputChanged":true,"cells":{"text-a":"布料"}}]}}}` +
 		`],"connections":[]}`
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Title: "批量", PayloadJSON: payload}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Title: "批量"}, payload)
 	request := CanvasOperationsRequest{MutationID: "rename-batch", ClientCapabilities: []string{CanvasClientCapabilityReferenceFields}, Operations: []CanvasOperation{{
 		Type: "patch_node", ID: "batch",
 		Patch:  map[string]json.RawMessage{"title": json.RawMessage(`"批量表 2"`)},
@@ -42,7 +40,7 @@ func TestBatchTableFieldsSurviveFormalSaveAndReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	var saved map[string]any
-	if err := json.Unmarshal([]byte(project.PayloadJSON), &saved); err != nil {
+	if err := json.Unmarshal([]byte(mustCanvasServiceTestJSON(t, svc.repo, project)), &saved); err != nil {
 		t.Fatal(err)
 	}
 	var table map[string]any

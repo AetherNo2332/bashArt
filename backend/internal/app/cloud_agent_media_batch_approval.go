@@ -32,11 +32,7 @@ func (s *Service) requestCloudAgentMediaBatchApprovalWithArgs(run *model.CloudAg
 			error: BadAuthRequest(fmt.Sprintf("当前已有 %d 个任务在排队或运行，达到同时任务上限；请等它们完成后再申请批次", active)), Reason: "active_task_limit",
 		})
 	}
-	canvas, err := s.repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
-	if err != nil {
-		return err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap(run.UserID, state.Request.CanvasID)
 	if err != nil {
 		return err
 	}
@@ -87,11 +83,7 @@ func (s *Service) requestCloudAgentMediaBatchApprovalWithArgs(run *model.CloudAg
 		resourceIDs := []string{}
 		seen := map[string]bool{}
 		for _, entry := range prepared {
-			latest, err := repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
-			if err != nil {
-				return err
-			}
-			latestDoc, err := creationDocument(latest.PayloadJSON)
+			_, _, latestDoc, err := repo.CanvasDocumentMap(run.UserID, state.Request.CanvasID)
 			if err != nil {
 				return err
 			}
