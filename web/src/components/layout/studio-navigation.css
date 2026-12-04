@@ -1,0 +1,98 @@
+.studio-navigation {
+    z-index: 30;
+    position: sticky;
+    top: 0;
+    flex-shrink: 0;
+    width: 100%;
+    background: rgb(0 0 0 / 90%);
+    color: #fafafa;
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid #18181b;
+}
+.studio-navigation-inner {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    height: 64px;
+    max-width: 1280px;
+    margin-inline: auto;
+    padding-inline: 24px;
+}
+.studio-navigation-brand {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    color: #fafafa;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+}
+.studio-navigation-logo {
+    display: inline-grid;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    border-radius: 6px;
+    border: 1px solid #27272a;
+    background: #111;
+    color: #fafafa;
+}
+.studio-navigation-logo-glyph {
+    width: 20px;
+    height: 20px;
+    background: currentColor;
+    mask: url("/logo.svg") center / contain no-repeat;
+    -webkit-mask: url("/logo.svg") center / contain no-repeat;
+}
+.studio-navigation-links,
+.studio-navigation-account {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+}
+.studio-navigation-account {
+    margin-left: auto;
+    gap: 8px;
+}
+.studio-navigation :where(button, a) {
+    font: revert-layer;
+}
+.studio-navigation .studio-navigation-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: #a1a1aa;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: color 160ms;
+}
+.studio-navigation-brand:hover,
+.studio-navigation .studio-navigation-link:hover,
+.studio-navigation .studio-navigation-link[aria-current="page"] {
+    color: #fafafa;
+}
+.studio-navigation :is(a, button):focus-visible {
+    outline: 2px solid #a1a1aa;
+    outline-offset: 4px;
+    border-radius: 6px;
+}
+.studio-navigation .studio-navigation-mobile {
+    display: none;
+}
+@media (max-width: 1100px) {
+    .studio-navigation-links,
+    .studio-navigation .studio-navigation-history {
+        display: none;
+    }
+    .studio-navigation .studio-navigation-mobile {
+        display: inline-flex;
+    }
+}
+@media (max-width: 620px) {
+    .studio-navigation-inner {
+        height: 56px;
+        padding-inline: 16px;
+    }
+}

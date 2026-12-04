@@ -498,8 +498,8 @@
 /* ---- 网格 ---- */
 .task-center-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 224px), 1fr));
-    gap: var(--space-4);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+    gap: 24px;
 }
 
 .task-center-page .task-center-card {
@@ -519,7 +519,7 @@
 .task-center-card-media {
     position: relative;
     display: grid;
-    aspect-ratio: 4 / 3;
+    aspect-ratio: 16 / 9;
     place-items: center;
     overflow: hidden;
     border-radius: calc(var(--user-radius-card) - 6px);

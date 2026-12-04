@@ -3,8 +3,8 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Preserve the two historical pretest processes. The first eight source/SSR
-// checks precede the large suite; canvas imports React rendering independently.
+// SSR modules cache DOM capability checks on import. Interactive prompt checks
+// need their own process so Happy DOM is installed before React DOM loads.
 export const isolatedGroups = [
     {
         id: "regressions",
@@ -20,6 +20,7 @@ export const isolatedGroups = [
         ],
     },
     { id: "canvas-grid", files: ["test/canvas-grid-viewport.test.tsx"] },
+    { id: "prompt-input", files: ["test/prompt-input.test.tsx"] },
 ];
 
 export function discoverTests(root) {

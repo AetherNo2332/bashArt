@@ -1,14 +1,14 @@
 import { useEffect, useId, useState } from "react";
 import { Button, ColorPicker, Input, Segmented, Slider } from "antd";
-import { ChevronDown, CircleDot, Grid2x2, Moon, Paintbrush, RotateCcw, Square, Sun } from "lucide-react";
+import { ChevronDown, CircleDot, Grid2x2, Moon, Paintbrush, RotateCcw, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
     CANVAS_APPEARANCE_PRESETS,
     canvasAppearanceForPreset,
     canvasAppearanceValues,
+    darkCanvasAppearance,
     normalizeHexColor,
-    switchCanvasAppearanceTheme,
     updateCustomCanvasAppearance,
     type CanvasAppearance,
     type CanvasAppearancePresetId,
@@ -34,12 +34,12 @@ export function CanvasAppearanceControls({
     onBackgroundModeChange: (mode: CanvasBackgroundMode) => void;
 }) {
     const { t } = useTranslation();
-    const [draft, setDraft] = useState(appearance);
+    const [draft, setDraft] = useState(() => darkCanvasAppearance(appearance));
     const [customExpanded, setCustomExpanded] = useState(false);
     const [colorsExpanded, setColorsExpanded] = useState(false);
     const customId = useId();
     const colorsId = useId();
-    useEffect(() => setDraft(appearance), [appearance]);
+    useEffect(() => setDraft(darkCanvasAppearance(appearance)), [appearance]);
     const values = canvasAppearanceValues(draft, colorTheme);
     const presets = CANVAS_APPEARANCE_PRESETS.filter((preset) => preset.values.baseTheme === values.baseTheme);
     const activePreset = draft.mode === "preset" ? draft.preset?.id : draft.mode === "custom" ? undefined : draft.mode;
@@ -54,29 +54,11 @@ export function CanvasAppearanceControls({
 
     return (
         <div className="mt-2 space-y-2 text-[var(--fs-caption)]">
-            <div className="grid grid-cols-3 gap-1 rounded-[var(--dock-item-radius)] border p-1" role="group" aria-label={t("canvasA.appearance.themeMode")} style={{ background: theme.spatial.surface, borderColor: theme.toolbar.border }}>
-                {(
-                    [
-                        { id: "light", label: t("canvasA.appearance.light"), icon: Sun },
-                        { id: "dark", label: t("canvasA.appearance.dark"), icon: Moon },
-                    ] as const
-                ).map(({ id, label, icon: Icon }) => {
-                    const active = values.baseTheme === id;
-                    return (
-                        <button
-                            key={id}
-                            type="button"
-                            aria-label={t("canvasA.appearance.switchTo", { label })}
-                            aria-pressed={active}
-                            className="inline-flex min-h-8 items-center justify-center gap-1 rounded-[var(--dock-item-radius)] px-1 font-medium focus-visible:outline focus-visible:outline-2"
-                            style={{ background: active ? theme.toolbar.itemHover : undefined, color: active ? theme.node.text : theme.toolbar.item }}
-                            onClick={() => apply(switchCanvasAppearanceTheme(draft, id))}
-                        >
-                            <Icon className="size-3.5" />
-                            {label}
-                        </button>
-                    );
-                })}
+            <div className="grid grid-cols-2 gap-1 rounded-[var(--dock-item-radius)] border p-1" role="group" aria-label={t("canvasA.appearance.themeMode")} style={{ background: theme.spatial.surface, borderColor: theme.toolbar.border }}>
+                <span className="inline-flex min-h-8 items-center justify-center gap-1" style={{ color: theme.node.text }}>
+                    <Moon className="size-3.5" />
+                    {t("canvasA.appearance.dark")}
+                </span>
                 <button
                     type="button"
                     aria-label={t("canvasA.appearance.customColors")}

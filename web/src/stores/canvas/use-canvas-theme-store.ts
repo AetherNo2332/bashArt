@@ -9,24 +9,20 @@ type CanvasThemeStore = { theme: ThemeName; active: boolean; setTheme: (theme: T
 
 /** 画布外观是编辑器状态，不能写入用户工作台的全局主题。 */
 export const useCanvasThemeStore = create<CanvasThemeStore>()(
-    persist(
-        (set) => ({ theme: DEFAULT_CANVAS_COLOR_THEME, active: false, setTheme: (theme) => { if (theme === "light" || theme === "dark") set({ theme }); } }),
-        {
-            name: "yingce:canvas-theme",
-            partialize: ({ theme }) => ({ theme }),
-            merge: (persisted, current) => {
-                const theme = (persisted as Partial<CanvasThemeStore> | null)?.theme;
-                return { ...current, theme: theme === "light" || theme === "dark" ? theme : DEFAULT_CANVAS_COLOR_THEME };
-            },
-        },
-    ),
+    persist((set) => ({ theme: DEFAULT_CANVAS_COLOR_THEME, active: false, setTheme: () => set({ theme: "dark" }) }), {
+        name: "yingce:canvas-theme",
+        partialize: ({ theme }) => ({ theme }),
+        merge: (_persisted, current) => ({ ...current, theme: "dark" }),
+    }),
 );
 
 /** 编辑器卸载后自动恢复工作台的主题偏好；包括 body 上的 AntD 浮层。 */
 export function useCanvasThemeScope() {
     useLayoutEffect(() => {
         useCanvasThemeStore.setState({ active: true });
-        return () => { useCanvasThemeStore.setState({ active: false }); };
+        return () => {
+            useCanvasThemeStore.setState({ active: false });
+        };
     }, []);
 }
 

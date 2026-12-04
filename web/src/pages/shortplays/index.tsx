@@ -51,14 +51,14 @@ export default function ShortplayListPage() {
 
     if (query.isLoading) {
         return (
-            <WorkspacePage>
+            <WorkspacePage className="studio-collection-page">
                 <WorkspaceLoadingState label="正在读取短剧作品" />
             </WorkspacePage>
         );
     }
     if (query.isError) {
         return (
-            <WorkspacePage>
+            <WorkspacePage className="studio-collection-page">
                 <WorkspaceErrorState description="短剧列表暂时无法读取。" onRetry={() => void query.refetch()} />
             </WorkspacePage>
         );
@@ -66,7 +66,7 @@ export default function ShortplayListPage() {
 
     const items = query.data?.shortplays ?? [];
     return (
-        <WorkspacePage>
+        <WorkspacePage className="studio-collection-page">
             <PageHeader
                 title="短剧工作台"
                 description="导入分集原文，维护角色、道具与场景，进入每一集的精修画布。"
@@ -78,7 +78,7 @@ export default function ShortplayListPage() {
                 }
             />
             {items.length === 0 ? (
-                <div className="mt-10 flex flex-col items-center gap-3 rounded-xl border border-dashed border-[var(--line-soft)] px-6 py-14 text-center">
+                <div className="mt-10 flex flex-col items-center gap-3 rounded-xl border border-dashed border-[var(--user-border)] px-6 py-14 text-center">
                     <Film className="h-8 w-8 text-foreground/35" />
                     <div className="text-sm font-medium">还没有短剧作品</div>
                     <div className="max-w-md text-xs leading-5 text-foreground/55">把已经切好的分集原文粘进来，建档后再维护资产、出参考图并进入每一集的画布。</div>
@@ -89,7 +89,7 @@ export default function ShortplayListPage() {
             ) : (
                 <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                     {items.map((item) => (
-                        <div key={item.projectId} className="group relative rounded-xl border border-[var(--line-soft)] bg-[var(--surface-1)] p-4 transition hover:border-[var(--line-strong)]">
+                        <div key={item.projectId} className="product-collection-card group relative p-5">
                             <Link to={`/shortplays/${item.projectId}`} className="block">
                                 <div className="flex items-start justify-between gap-3">
                                     <div className="min-w-0">
@@ -98,7 +98,7 @@ export default function ShortplayListPage() {
                                             {item.aspectRatio} · {item.episodeCount} 集
                                         </div>
                                     </div>
-                                    <span className="rounded-full border border-[var(--line-soft)] px-2 py-0.5 text-[11px] text-foreground/60">短剧</span>
+                                    <span className="rounded-full border border-[var(--user-border)] px-2 py-0.5 text-[11px] text-foreground/60">短剧</span>
                                 </div>
                                 <div className="mt-3 text-[11px] text-foreground/45">
                                     更新于 <RelativeTime value={item.updatedAt} />
@@ -108,7 +108,7 @@ export default function ShortplayListPage() {
                                 size="small"
                                 type="text"
                                 danger
-                                className="absolute bottom-2 right-2 opacity-0 transition group-hover:opacity-100"
+                                className="absolute bottom-2 right-2 opacity-0 transition group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
                                 loading={deletingId === item.projectId}
                                 icon={<Trash2 />}
                                 aria-label={`删除 ${item.name}`}

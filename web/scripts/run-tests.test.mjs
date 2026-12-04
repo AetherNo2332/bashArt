@@ -8,9 +8,10 @@ import { discoverTests, buildTestGroups, runGroups, isolatedGroups } from "./run
 test("each discovered test belongs to exactly one group, original process boundaries retained", () => {
     const files = [...isolatedGroups.flatMap((g) => g.files), "src/new.test.ts", "test/a.test.tsx"];
     const groups = buildTestGroups(files);
-    assert.equal(groups.length, 3);
+    assert.equal(groups.length, isolatedGroups.length + 1);
     assert.deepEqual(groups[0].files, isolatedGroups[0].files);
     assert.deepEqual(groups[1].files, isolatedGroups[1].files);
+    assert.deepEqual(groups[2].files, isolatedGroups[2].files);
     const scheduled = groups.flatMap((g) => g.files);
     assert.equal(scheduled.length, new Set(scheduled).size);
     assert.deepEqual([...scheduled].sort(), [...files].sort());

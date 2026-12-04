@@ -1,23 +1,19 @@
 import { Button, InputNumber } from "antd";
-import { Moon, Sun, Volume2 } from "lucide-react";
+import { Moon, Volume2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { LanguageOptionGrid } from "@/components/layout/language-menu";
-import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { Switch } from "@/components/ui/base/switch";
 import { SettingsRow } from "@/components/ui/product/settings-row";
 import { playGenerationSuccessSound } from "@/services/notification-sound";
 import { defaultConfig, useConfigStore } from "@/stores/use-config-store";
 import { useNotificationPreferencesStore } from "@/stores/use-notification-preferences-store";
-import { useThemeStore, type ThemeName } from "@/stores/use-theme-store";
 
 /** 偏好设置：外观与语言、通知、画布生成默认值。前两组只保存在本设备，生成默认值随账号保存。 */
 export function PreferencesPane() {
     const { t } = useTranslation();
     const config = useConfigStore((state) => state.config);
     const updateConfig = useConfigStore((state) => state.updateConfig);
-    const theme = useThemeStore((state) => state.theme);
-    const setTheme = useThemeStore((state) => state.setTheme);
     const generationNotice = useNotificationPreferencesStore((state) => state.generationNotice);
     const generationSound = useNotificationPreferencesStore((state) => state.generationSound);
     const setGenerationNotice = useNotificationPreferencesStore((state) => state.setGenerationNotice);
@@ -40,16 +36,10 @@ export function PreferencesPane() {
                     <SettingsRow
                         label={t("settings.preferences.theme")}
                         control={
-                            <SegmentedControl<ThemeName>
-                                size="sm"
-                                ariaLabel={t("settings.preferences.theme")}
-                                value={theme}
-                                onChange={setTheme}
-                                options={[
-                                    { value: "light", label: t("settings.preferences.themeLight"), icon: <Sun className="size-3.5" aria-hidden /> },
-                                    { value: "dark", label: t("settings.preferences.themeDark"), icon: <Moon className="size-3.5" aria-hidden /> },
-                                ]}
-                            />
+                            <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                                <Moon className="size-3.5" aria-hidden />
+                                {t("settings.preferences.themeDark")}
+                            </span>
                         }
                     />
                     <SettingsRow label={t("language.label")} description={t("language.description")} align="top" control={null} className="border-b-0 pb-3" />
