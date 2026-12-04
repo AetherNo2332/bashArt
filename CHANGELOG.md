@@ -1,4 +1,9 @@
 # CHANGELOG
+## v1.8.3(2ddf971)
+
+- 新增画布结构化字段真相源地基（S1-1）：落地 `canvas_entities`（实体级版本/生命周期/软删）与 `canvas_fields`（可逆叶路径字段行）双驱动结构表、`fieldsource` 无损展开与装配编解码器，以及 `UpsertCanvasEntitiesCAS` / `UpsertCanvasFields` / `AssembleCanvasDocument` 仓储读写与单调修订更新能力。
+- 数据库升级到 Schema v115，事务内自动把现有 `canvas_projects.payload_json` 无损展开并逐字段对拍校验（缺失世代自动补齐并继承已有 `canvas_entity_versions` 生命周期墓碑，不一致则整批回滚）；本阶段暂保留 `payload_json` 列与既有接口兼容，待后续内核与读写面切换完成后统一物理移除。升级前请按惯例备份数据库并匹配版本运行迁移；旧版本程序拒绝连接 v115 数据库。
+
 ## v1.8.3(554bbfb)
 
 - 修复媒体转储与「作品载入失败」死循环：本地兜底作品补传前先确认目标存储能被浏览器分发。私有源站且未配置可用 CDN、或要求 CDN 但鉴权不完整时，不再把本地可读作品切到对象存储，资源保持平台本地可读并等待配置修正后自动补传；对象存储私有源站仍可用于服务端模型输入。
