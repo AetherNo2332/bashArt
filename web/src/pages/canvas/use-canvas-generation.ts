@@ -10,11 +10,13 @@ import { canvasTaskBindingStatus, markCanvasTaskRecoveryUnconfirmed } from "@/li
 import { applyCanvasGenerationTaskNodeEffect, CanvasGenerationDurableAckError, isCanvasGenerationDurableAckError } from "@/services/canvas-generation-consumer";
 import { consumeGenerationTaskNode, ensureCanvasNodeAsset, isGenerationOutputAssetDeletedError, retryCanvasAssetSyncAfterRateLimit, subscribeCanvasProjectAssetLinkFailures } from "@/services/project-asset-sync";
 import { listGenerationTasks, listTaskLogs, queryGenerationTask, subscribeGenerationTasks, type GenerationTask, type TaskLog } from "@/services/api/task-center";
+import { parseBackendGenerationResult } from "@/services/api/generation-task";
+import { invalidateResourceAccess } from "@/services/api/resources";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { generationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
 import { nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
-import { generationFailureMetadata } from "@/lib/generation-error";
+import { generationErrorMessage, generationFailureMetadata, isResourceDeliveryFailureTerminal } from "@/lib/generation-error";
 import { runGenerationConsumer } from "@/services/generation-consumer-lifecycle";
 import { hasRemoteUserDataSyncSession } from "@/services/user-data-sync";
 import { attachNodeEffectKey } from "@/services/generation-task-materializer";
@@ -42,6 +44,29 @@ const NODE_STATUS_ERROR = "error" as const;
 
 export function subscribeCanvasGenerationRecoveryTasks(ids: readonly string[], listener: (task: GenerationTask) => void, subscribe: (ids: readonly string[], listener: (task: GenerationTask) => void) => () => void = subscribeGenerationTasks) {
     return subscribe(Array.from(new Set(ids)), listener);
+}
+
+/** 重新获取前清掉节点与任务输出关联的本地签名地址缓存，强制后端重新签发。 */
+function invalidateTaskResourceAccess(node: CanvasNodeData | undefined, task?: GenerationTask) {
+    const keys = new Set<string>();
+    if (node?.metadata?.storageKey) keys.add(node.metadata.storageKey);
+    if (node?.metadata?.videoPreview?.storageKey) keys.add(node.metadata.videoPreview.storageKey);
+    for (const output of task?.outputs || []) {
+        if (output.providerArtifactRef) keys.add(output.providerArtifactRef);
+    }
+    if (task?.resultJson) {
+        try {
+            const result = parseBackendGenerationResult(task);
+            for (const image of result.images || []) {
+                if (image.storageKey) keys.add(image.storageKey);
+            }
+            if (result.video?.storageKey) keys.add(result.video.storageKey);
+            if (result.audio?.storageKey) keys.add(result.audio.storageKey);
+        } catch {
+            // resultJson 格式异常交给后续结果解析统一报错。
+        }
+    }
+    return Promise.all(Array.from(keys, (key) => invalidateResourceAccess(key)));
 }
 
 export type CanvasGenerationRecoveryContext = {
@@ -300,13 +325,19 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
     );
 
     const applyGenerationTaskResult = useCallback(
-        async (nodeId: string, task: GenerationTask) => {
+        async (nodeId: string, task: GenerationTask, options?: { forceRefresh?: boolean }) => {
             const requestSignal = generationRequestsRef.current.get(nodeId)?.controller.signal;
             const signal = requestSignal ? AbortSignal.any([consumerControllerRef.current.signal, requestSignal]) : consumerControllerRef.current.signal;
+            if (options?.forceRefresh) {
+                await invalidateTaskResourceAccess(
+                    nodesRef.current.find((node) => node.id === nodeId),
+                    task,
+                );
+            }
             const applyStoredTaskResult = async () => {
                 const before = nodesRef.current.find((node) => node.id === nodeId);
                 if (!before) throw new Error(translate("canvasPage.taskRecovery.nodeMissing"));
-                const applied = await applyGenerationTaskResultToNodes(nodesRef.current, task, nodeId);
+                const applied = await applyGenerationTaskResultToNodes(nodesRef.current, task, nodeId, { forceRefresh: options?.forceRefresh });
                 if (signal.aborted) throw new DOMException("The operation was aborted", "AbortError");
                 if (!applied.updated || !applied.node) throw new Error(translate("canvasPage.taskRecovery.nodeMissing"));
                 setNodes((current) => commitCanvasGenerationResult(current, before, applied.node!, task.id, applied.additionalNodes));
@@ -331,6 +362,7 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
                                 output,
                                 effectKey,
                                 signal,
+                                forceRefresh: options?.forceRefresh,
                                 nodesRef,
                                 setNodes,
                             });
@@ -345,7 +377,7 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
                         const output = materialized.outputs?.find((item) => item.outputIndex === 0);
                         if (!output) throw new Error(translate("canvasPage.taskRecovery.noOutput"));
                         applyingResult = true;
-                        await applyCanvasGenerationTaskNodeEffect({ projectId, nodeId, task: materialized, output, effectKey: attachNodeEffectKey(task.id, nodeId, 0), signal, nodesRef, setNodes });
+                        await applyCanvasGenerationTaskNodeEffect({ projectId, nodeId, task: materialized, output, effectKey: attachNodeEffectKey(task.id, nodeId, 0), signal, forceRefresh: options?.forceRefresh, nodesRef, setNodes });
                         applyingResult = false;
                     }
                 });
@@ -354,8 +386,11 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
                 // 物化/确认失败与图片内容校验失败分开，保存失败不能触发付费重生成。
                 const failure = !applyingResult && !isCanvasGenerationDurableAckError(error) ? new CanvasGenerationDurableAckError(error) : error;
                 if (generationTaskCanReloadResource(task)) {
-                    // 素材已被用户删除是终态：重新获取只会得到同样结果，不再展示“作品载入失败”的重新获取入口。
+                    // 素材已被用户删除、存储分发不可用或资源已失活都是终态：重新获取只会得到同样的
+                    // 结果，因此收起重取入口，只如实展示后端原因，把下一步留给“重新生成”。
                     const assetDeleted = isGenerationOutputAssetDeletedError(error);
+                    const terminal = assetDeleted || isResourceDeliveryFailureTerminal(error);
+                    const terminalDetails = assetDeleted ? translate("canvasPage.taskRecovery.assetDeleted") : generationErrorMessage(error);
                     setNodes((current) =>
                         current.map((node) => {
                             if (node.id !== nodeId || node.metadata?.taskId !== task.id) return node;
@@ -365,10 +400,8 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
                                 metadata: {
                                     ...node.metadata,
                                     status: applied ? node.metadata.status : NODE_STATUS_ERROR,
-                                    resourceReloadAvailable: assetDeleted ? undefined : true,
-                                    errorDetails: assetDeleted
-                                        ? translate("canvasPage.taskRecovery.assetDeleted")
-                                        : translate("canvasPage.taskRecovery.applyFailed", { error: error instanceof Error ? error.message : translate("canvasPage.common.unknownError") }),
+                                    resourceReloadAvailable: terminal ? undefined : true,
+                                    errorDetails: terminal ? terminalDetails : translate("canvasPage.taskRecovery.applyFailed", { error: error instanceof Error ? error.message : translate("canvasPage.common.unknownError") }),
                                 },
                             };
                         }),
@@ -524,23 +557,37 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
             const ownsTask = (item: CanvasNodeData) => item.id === node.id && item.metadata?.taskId === taskId;
             setNodes((current) => current.map((item) => (ownsTask(item) ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined, resourceReloadAvailable: undefined } } : item)));
             try {
+                // 旧签名地址可能来自已经换过配置的存储位置；重新获取先清掉本地缓存，让后端重新签发。
+                await invalidateTaskResourceAccess(node);
                 const completed = await observeSubscribedGenerationTask(taskId, signal, (task) => {
                     // 成功结果交给 applyGenerationTaskResult 一次性写入，避免先把旧内容标成完成。
                     if (task.status !== "succeeded" && nodesRef.current.some(ownsTask)) bindGenerationTask(node.id, task);
                 });
                 if (signal.aborted || !nodesRef.current.some(ownsTask)) return;
-                if (completed.status === "succeeded") await applyGenerationTaskResult(node.id, completed);
+                if (completed.status === "succeeded") await applyGenerationTaskResult(node.id, completed, { forceRefresh: true });
             } catch (error) {
                 if (signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
-                // applyGenerationTaskResult 已写入“可重新获取”的失败态时不覆盖，其余情况保留重新获取入口。
+                // applyGenerationTaskResult 已写入“可重新获取”的失败态时不覆盖，其余情况按失败原因
+                // 决定是否保留重新获取入口：终态错误再点一次只会得到同样结果。
+                const assetDeleted = isGenerationOutputAssetDeletedError(error);
+                const terminal = assetDeleted || isResourceDeliveryFailureTerminal(error);
+                const terminalDetails = assetDeleted ? translate("canvasPage.taskRecovery.assetDeleted") : generationErrorMessage(error);
                 setNodes((current) =>
                     current.map((item) =>
                         ownsTask(item) && item.metadata?.status === NODE_STATUS_LOADING
-                            ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails: generationFailureMetadata(error, nodeGenerationPrompt(item)).errorDetails, resourceReloadAvailable: true } }
+                            ? {
+                                  ...item,
+                                  metadata: {
+                                      ...item.metadata,
+                                      status: NODE_STATUS_ERROR,
+                                      errorDetails: terminal ? terminalDetails : generationFailureMetadata(error, nodeGenerationPrompt(item)).errorDetails,
+                                      resourceReloadAvailable: terminal ? undefined : true,
+                                  },
+                              }
                             : item,
                     ),
                 );
-                message.error(translate("canvasPage.taskRecovery.resultUnavailable"));
+                message.error(terminal ? terminalDetails : translate("canvasPage.taskRecovery.resultUnavailable"));
             } finally {
                 recoveringTaskIdsRef.current.delete(taskId);
             }

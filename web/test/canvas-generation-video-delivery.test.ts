@@ -82,6 +82,18 @@ describe("生成视频交付", () => {
         });
     }
 
+    test("分发配置不可用时保留结构化原因，不回退任务旧地址", async () => {
+        apiClient.defaults.adapter = async (config) => ({
+            config,
+            headers: {},
+            status: 200,
+            statusText: "OK",
+            data: { code: 0, data: { items: [{ error: { code: 503, reason: "resource_origin_private", msg: "对象存储源站不可由浏览器直连，请配置公网 OSS 源站或 CDN" } }] } },
+        });
+        await expect(buildGenerationTaskNodeResult(node, task)).rejects.toMatchObject({ status: 503, reason: "resource_origin_private" });
+        expect(cacheRead).not.toHaveBeenCalled();
+    });
+
     test("播放地址解析期间取消后不提交画布或发布成功节点", async () => {
         const controller = new AbortController();
         playbackAdapter(() => controller.abort());

@@ -171,7 +171,7 @@ export async function buildSourceImageLayerNodeResult(node: CanvasNodeData, imag
     };
 }
 
-export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: GenerationTask, nodes: CanvasNodeData[] = [node], outputIndex = 0): Promise<CanvasNodeData> {
+export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: GenerationTask, nodes: CanvasNodeData[] = [node], outputIndex = 0, options?: { forceRefresh?: boolean }): Promise<CanvasNodeData> {
     const mode = generationTaskMode(task, node.type === CanvasNodeType.Text ? "text" : node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : "image");
     const prompt = node.metadata?.prompt || task.prompt;
     const result = parseBackendGenerationResult(task);
@@ -195,7 +195,7 @@ export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: 
         const listed = result.images?.[outputIndex];
         if (!listed?.dataUrl && !listed?.storageKey) throw new Error("后端任务没有返回图片");
         // 已持久化的图片可以只有 storageKey（素材库回传、跨设备同步时 dataUrl 为空），展示地址按资源现取。
-        const image = listed.dataUrl ? listed : { ...listed, dataUrl: await resolveImageUrl(listed.storageKey, "") };
+        const image = listed.dataUrl ? listed : { ...listed, dataUrl: await resolveImageUrl(listed.storageKey, "", { forceRefresh: options?.forceRefresh }) };
         if (!image.dataUrl) throw new Error("图片结果资源不可用");
         let resultDataUrl = image.dataUrl;
         const emotionEdit = node.metadata?.emotionEdit;
@@ -209,7 +209,14 @@ export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: 
         }
         const uploaded =
             image.storageKey && !emotionEdit
-                ? { url: await resolveImageUrl(image.storageKey, image.dataUrl), storageKey: image.storageKey, width: image.width || 0, height: image.height || 0, bytes: image.bytes || 0, mimeType: image.mimeType || "image/png" }
+                ? {
+                      url: await resolveImageUrl(image.storageKey, image.dataUrl, { forceRefresh: options?.forceRefresh }),
+                      storageKey: image.storageKey,
+                      width: image.width || 0,
+                      height: image.height || 0,
+                      bytes: image.bytes || 0,
+                      mimeType: image.mimeType || "image/png",
+                  }
                 : extraction || emotionEdit
                   ? await uploadDerivedImageResult(resultDataUrl)
                   : await uploadImage(resultDataUrl);
@@ -237,7 +244,9 @@ export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: 
 
     if (mode === "video") {
         if (!result.video?.storageKey && !result.video?.dataUrl) throw new Error("后端任务没有返回视频");
-        const video = result.video.storageKey ? await resolveGeneratedStoredVideo({ ...result.video, storageKey: result.video.storageKey }) : await storeGeneratedVideo({ url: result.video.dataUrl, mimeType: result.video.mimeType || "video/mp4" });
+        const video = result.video.storageKey
+            ? await resolveGeneratedStoredVideo({ ...result.video, storageKey: result.video.storageKey }, options)
+            : await storeGeneratedVideo({ url: result.video.dataUrl, mimeType: result.video.mimeType || "video/mp4" });
         const videoSize = fitNodeSize(video.width || node.width || VIDEO_NODE_MAX_SIZE.width, video.height || node.height || VIDEO_NODE_MAX_SIZE.height, VIDEO_NODE_MAX_SIZE.width, VIDEO_NODE_MAX_SIZE.height);
         const geometry = node.metadata?.locked
             ? {}
@@ -257,7 +266,13 @@ export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: 
     if (mode === "audio") {
         if (!result.audio?.dataUrl) throw new Error("后端任务没有返回音频");
         const audio = result.audio.storageKey
-            ? { url: await resolveMediaUrl(result.audio.storageKey, result.audio.dataUrl), storageKey: result.audio.storageKey, durationMs: result.audio.durationMs, bytes: result.audio.bytes || 0, mimeType: result.audio.mimeType || "audio/mpeg" }
+            ? {
+                  url: await resolveMediaUrl(result.audio.storageKey, result.audio.dataUrl, "original", options),
+                  storageKey: result.audio.storageKey,
+                  durationMs: result.audio.durationMs,
+                  bytes: result.audio.bytes || 0,
+                  mimeType: result.audio.mimeType || "audio/mpeg",
+              }
             : await storeGeneratedAudio(await (await fetch(result.audio.dataUrl)).blob(), result.audio.format || "mp3");
         return { ...node, type: CanvasNodeType.Audio, metadata: applyGeneratedMediaResultMetadata(node, audioMetadata(audio), { prompt, ...completedTaskMetadata(task) }, task.model) };
     }
@@ -295,8 +310,8 @@ type GeneratedVideoResult = {
  * 已持久化的视频通过受鉴权的播放地址交付；整段 Blob 缓存不参与成功判定。
  * 地址解析失败仍向上传播，不能用任务里的旧地址掩盖资源失效或访问失败。
  */
-async function resolveGeneratedStoredVideo(result: GeneratedVideoResult & { storageKey: string }): Promise<UploadedFile> {
-    const url = await resolveVideoMediaUrl(result.storageKey, result.dataUrl || "");
+async function resolveGeneratedStoredVideo(result: GeneratedVideoResult & { storageKey: string }, options?: { forceRefresh?: boolean }): Promise<UploadedFile> {
+    const url = await resolveVideoMediaUrl(result.storageKey, result.dataUrl || "", options);
     if (!url) throw new Error("生成视频资源地址为空，未标记为成功");
     return {
         url,
@@ -309,10 +324,10 @@ async function resolveGeneratedStoredVideo(result: GeneratedVideoResult & { stor
     };
 }
 
-export async function applyGenerationTaskResultToNodes(nodes: CanvasNodeData[], task: GenerationTask, targetNodeId?: string) {
+export async function applyGenerationTaskResultToNodes(nodes: CanvasNodeData[], task: GenerationTask, targetNodeId?: string, options?: { forceRefresh?: boolean }) {
     const node = findGenerationTaskNode(nodes, task, targetNodeId);
     if (!node) return { nodes, updated: false, nodeId: "", node: null };
-    const { node: updatedNode, additionalNodes } = await buildGenerationTaskNodeResults(node, task, nodes);
+    const { node: updatedNode, additionalNodes } = await buildGenerationTaskNodeResults(node, task, nodes, options);
     return {
         nodes: commitCanvasGenerationResult(nodes, node, updatedNode, task.id, additionalNodes),
         updated: true,
@@ -322,7 +337,7 @@ export async function applyGenerationTaskResultToNodes(nodes: CanvasNodeData[], 
     };
 }
 
-export async function applyMaterializedGenerationTaskResultToNodes(nodes: CanvasNodeData[], task: GenerationTask, output: GenerationTaskOutput, effectKey: string, targetNodeId?: string) {
+export async function applyMaterializedGenerationTaskResultToNodes(nodes: CanvasNodeData[], task: GenerationTask, output: GenerationTaskOutput, effectKey: string, targetNodeId?: string, options?: { forceRefresh?: boolean }) {
     const node = findGenerationTaskNode(nodes, task, targetNodeId);
     if (!node) return { nodes, updated: false, nodeId: "", node: null };
     if (generationEffectApplied(node.metadata || {}, effectKey) && generationTaskOutputsApplied(node, task, nodes)) {
@@ -354,7 +369,7 @@ export async function applyMaterializedGenerationTaskResultToNodes(nodes: Canvas
     } else {
         throw new Error("生成任务输出素材类型不支持画布节点");
     }
-    const { node: updatedNode, additionalNodes } = await buildGenerationTaskNodeResults(node, { ...task, resultJson: JSON.stringify(result) }, nodes);
+    const { node: updatedNode, additionalNodes } = await buildGenerationTaskNodeResults(node, { ...task, resultJson: JSON.stringify(result) }, nodes, options);
     const stamp = (item: CanvasNodeData) => ({ ...item, metadata: applyGenerationConsumerEffect(item.metadata || {}, effectKey, (metadata) => metadata).value });
     const durableNode = stamp({
         ...updatedNode,
@@ -414,9 +429,9 @@ export function shouldRecoverCanvasImageOutputs(node: CanvasNodeData) {
     );
 }
 
-async function buildGenerationTaskNodeResults(node: CanvasNodeData, task: GenerationTask, nodes: CanvasNodeData[]) {
-    if (generationTaskInput(task)?.metadata?.layerDecomposition) return buildImageLayerTaskResult(node, task, nodes);
-    const resultNode = await buildGenerationTaskNodeResult(node, task, nodes);
+async function buildGenerationTaskNodeResults(node: CanvasNodeData, task: GenerationTask, nodes: CanvasNodeData[], options?: { forceRefresh?: boolean }) {
+    if (generationTaskInput(task)?.metadata?.layerDecomposition) return buildImageLayerTaskResult(node, task, nodes, options);
+    const resultNode = await buildGenerationTaskNodeResult(node, task, nodes, 0, options);
     const images = generationTaskMode(task) === "image" ? parseBackendGenerationResult(task).images || [] : [];
     if (images.length <= 1) return { node: resultNode, additionalNodes: [] as CanvasNodeData[] };
     const children: CanvasNodeData[] = [];
@@ -428,6 +443,7 @@ async function buildGenerationTaskNodeResults(node: CanvasNodeData, task: Genera
             task,
             nodes,
             index,
+            options,
         );
         children.push({
             ...child,
@@ -475,7 +491,7 @@ async function buildGenerationTaskNodeResults(node: CanvasNodeData, task: Genera
     };
 }
 
-export async function buildImageLayerTaskResult(node: CanvasNodeData, task: GenerationTask, nodes: CanvasNodeData[]) {
+export async function buildImageLayerTaskResult(node: CanvasNodeData, task: GenerationTask, nodes: CanvasNodeData[], options?: { forceRefresh?: boolean }) {
     const images = parseBackendGenerationResult(task).images || [];
     if (node.metadata?.taskId === task.id && node.metadata.content && node.metadata.imageLayerGroup && node.metadata.generationOutputCount === images.length)
         return {
@@ -499,7 +515,7 @@ export async function buildImageLayerTaskResult(node: CanvasNodeData, task: Gene
         const image = layerImages[index];
         const stored: UploadedImage = image.storageKey
             ? {
-                  url: await resolveImageUrl(image.storageKey, image.dataUrl),
+                  url: await resolveImageUrl(image.storageKey, image.dataUrl, { forceRefresh: options?.forceRefresh }),
                   storageKey: image.storageKey,
                   width: decoded.width,
                   height: decoded.height,

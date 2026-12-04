@@ -35,6 +35,11 @@ const REASON_MESSAGES: Record<string, string> = {
     failed_precondition: "当前请求条件不满足，请检查输入或换用其他模型。",
     conflict: "请求状态已发生变化，请刷新后再试。",
     internal: "系统暂时无法完成生成，请稍后再试。",
+    // 资源交付失败：文案避开“对象存储/OSS 上传失败”的通用替换，二次归一化后仍保持准确原因。
+    resource_origin_private: "资源的存储源站无法由浏览器访问，请联系管理员配置公网源站或 CDN。",
+    resource_cdn_unconfigured: "资源分发 CDN 尚未配置完成，请联系管理员检查存储分发设置。",
+    resource_failed: "资源已失效，无法再获取访问地址，请重新生成。",
+    resource_deleted: "资源已删除，请重新生成。",
 };
 
 // 用户可见文案（画布失败原因、积分流水备注）不能出现上游地址；
@@ -55,6 +60,31 @@ export type GenerationFailureMetadata = {
     generationErrorCode?: string;
     failedPromptFingerprint?: string;
 };
+
+/** 资源交付里重取也只会得到同样结果的终态原因：分发配置、资源失活或删除。 */
+const TERMINAL_RESOURCE_REASONS = new Set(["resource_origin_private", "resource_cdn_unconfigured", "resource_failed", "resource_deleted"]);
+const TERMINAL_RESOURCE_STATUSES = new Set([401, 403, 404, 410]);
+
+/**
+ * 判断资源交付失败是否无法通过“重新获取”自愈。
+ *
+ * 只有网络中断、超时、瞬时 5xx 和上传中的 `resource_not_ready` 值得再取一次；分发配置错误
+ * （私有源站/未配 CDN）、资源已失效或已删除、鉴权失败重取都是同一结果，必须展示真实原因。
+ * 错误可能被 CanvasGenerationDurableAckError 等包装，沿 cause 链判断结构化字段。
+ */
+export function isResourceDeliveryFailureTerminal(error: unknown): boolean {
+    for (let current: unknown = error, depth = 0; current && depth < 6; depth += 1) {
+        if (typeof current !== "object") return false;
+        const record = current as { reason?: unknown; status?: unknown; code?: unknown; cause?: unknown };
+        const reason = typeof record.reason === "string" ? record.reason.trim().toLowerCase() : "";
+        if (reason && TERMINAL_RESOURCE_REASONS.has(reason)) return true;
+        for (const status of [record.status, record.code]) {
+            if (typeof status === "number" && TERMINAL_RESOURCE_STATUSES.has(status)) return true;
+        }
+        current = record.cause;
+    }
+    return false;
+}
 
 export function generationFailureMetadata(error: unknown, prompt: string): GenerationFailureMetadata {
     const raw = rawGenerationError(error);

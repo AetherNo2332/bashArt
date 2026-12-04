@@ -89,12 +89,12 @@ describe("large canvas media rendering", () => {
     });
 
     test("routes resource-backed video playback through a browser-compatible variant", () => {
-        expect(fileStorageSource).toContain('getResourceAccess(storageKey, "display", variant)');
-        expect(fileStorageSource).toContain('return resolveMediaUrl(storageKey, fallback, "playback");');
+        expect(fileStorageSource).toContain('getResourceAccess(storageKey, "display", variant, "", { forceRefresh: options?.forceRefresh })');
+        expect(fileStorageSource).toContain('return resolveMediaUrl(storageKey, fallback, "playback", options);');
         expect(canvasNodeContentSource).toContain("resolveVideoMediaUrl(node.metadata?.storageKey, fallback)");
         expect(canvasNodeContentSource).toContain("resolveVideoMediaUrl(storageKey, fallback)");
         expect(canvasVideoPreviewSource).toContain('resolveVideoMediaUrl(node.metadata?.storageKey, node.metadata?.content || "")');
-        expect(canvasGenerationTaskSource).toContain('resolveVideoMediaUrl(result.storageKey, result.dataUrl || "")');
+        expect(canvasGenerationTaskSource).toContain('resolveVideoMediaUrl(result.storageKey, result.dataUrl || "", options)');
         expect(canvasProjectGenerationSource).toContain("node.type === CanvasNodeType.Video ? await resolveVideoMediaUrl");
     });
 

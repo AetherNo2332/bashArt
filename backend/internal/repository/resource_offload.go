@@ -95,6 +95,15 @@ func (r *Repository) SwitchResourceToObjectStorage(job *model.ResourceOffloadJob
 	return result.RowsAffected == 1, result.Error
 }
 
+// MarkLocalResourceMissing 把仍声称 ready 的本地资源标记为 failed。补传发现本地唯一
+// 副本已丢失时，资源行不能再让访问接口签出必然 404 的地址；条件限定到这份本地文件，
+// 资源已被替换或切换时不做任何更新。
+func (r *Repository) MarkLocalResourceMissing(id, userID, objectKey, message string) error {
+	return r.db.Model(&model.Resource{}).
+		Where("id = ? AND user_id = ? AND provider = ? AND object_key = ? AND status = ?", id, userID, "local", objectKey, model.ResourceStatusReady).
+		Updates(map[string]any{"status": model.ResourceStatusFailed, "error": message, "updated_at": time.Now()}).Error
+}
+
 // LocalFallbackBytes 统计仍占用本地磁盘的兜底文件，用于限制兜底总量。
 func (r *Repository) LocalFallbackBytes() (int64, error) {
 	var total int64

@@ -296,8 +296,7 @@ func TestCloudAgentUnknownOperationTypeIsRepairable(t *testing.T) {
 	run, state := agentMediaRun(t, s, args, "request_approval")
 
 	raw, err := json.Marshal(map[string]any{
-		"snapshotHash": args.SnapshotHash,
-		"ops":          []map[string]any{{"type": "unsupported_canvas_op", "id": "bad-op"}},
+		"ops": []map[string]any{{"type": "unsupported_canvas_op", "id": "bad-op"}},
 	})
 	if err != nil {
 		t.Fatal(err)

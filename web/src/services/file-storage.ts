@@ -121,12 +121,12 @@ export async function uploadMediaFile(input: Blob, prefix = "file", onProgress?:
     }
 }
 
-export async function resolveMediaUrl(storageKey?: string, fallback = "", variant: ResourceAccessVariant = "original") {
+export async function resolveMediaUrl(storageKey?: string, fallback = "", variant: ResourceAccessVariant = "original", options?: { forceRefresh?: boolean }) {
     if (!storageKey) return fallback;
     const resourceId = resourceIdFromStorageKey(storageKey);
     if (resourceId) {
         // 展示直接命中 OSS/CDN；平台资源文件接口只保留给私有源站代理或本地存储兜底。
-        return resolveResourceAccessURL((await getResourceAccess(storageKey, "display", variant)).url);
+        return resolveResourceAccessURL((await getResourceAccess(storageKey, "display", variant, "", { forceRefresh: options?.forceRefresh })).url);
     }
     const cached = objectUrls.get(storageKey);
     if (cached) return cached;
@@ -138,8 +138,8 @@ export async function resolveMediaUrl(storageKey?: string, fallback = "", varian
 }
 
 /** Resolve a video through the browser-compatible playback variant when one exists. */
-export function resolveVideoMediaUrl(storageKey?: string, fallback = "") {
-    return resolveMediaUrl(storageKey, fallback, "playback");
+export function resolveVideoMediaUrl(storageKey?: string, fallback = "", options?: { forceRefresh?: boolean }) {
+    return resolveMediaUrl(storageKey, fallback, "playback", options);
 }
 
 export async function getMediaBlob(storageKey: string) {
