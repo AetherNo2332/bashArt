@@ -6,19 +6,23 @@ import { useAppearanceStore } from "@/stores/use-appearance-store";
 
 const MIIT_FILING_URL = "https://beian.miit.gov.cn/";
 
-export function SiteComplianceFooter({ className, variant = "default" }: { className?: string; variant?: "default" | "auth" }) {
+export function SiteComplianceFooter({ className, variant = "default" }: { className?: string; variant?: "default" | "auth" | "home" }) {
     const { t } = useTranslation();
     const appearance = useAppearanceStore((state) => state.appearance);
+    const copyright = appearance.footerCopyright.trim();
+    const filing = appearance.icpFilingEnabled ? appearance.icpFilingNumber.trim() : "";
+    if (!copyright && !filing) return null;
+    const Tag = variant === "home" ? "div" : "footer";
 
     return (
-        <footer className={cn("site-compliance-footer", variant === "auth" && "is-auth", className)} aria-label={t("account.layout.footer.label")}>
-            <span>{appearance.footerCopyright}</span>
-            {appearance.icpFilingEnabled && appearance.icpFilingNumber ? (
+        <Tag className={cn("site-compliance-footer", variant === "auth" && "is-auth", className)} aria-label={t("account.layout.footer.label")}>
+            {copyright ? <span>{copyright}</span> : null}
+            {filing ? (
                 <a href={MIIT_FILING_URL} target="_blank" rel="noopener noreferrer" aria-label={t("account.layout.footer.icpLink", { number: appearance.icpFilingNumber })}>
                     {appearance.icpFilingNumber}
                     <ExternalLink aria-hidden="true" />
                 </a>
             ) : null}
-        </footer>
+        </Tag>
     );
 }

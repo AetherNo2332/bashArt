@@ -2,15 +2,16 @@ import { App } from "antd";
 import { motion, useReducedMotion } from "motion/react";
 import { ArrowUp, ChevronDown, ChevronRight, Clapperboard, FileText, Film, Heart, Image as ImageIcon, LayoutGrid, LoaderCircle, MessageSquareText, Orbit, Paperclip, RefreshCw, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { VoiceRecordingButton } from "@/components/conversation/voice-recording-button";
 import { ModelPicker } from "@/components/model-picker";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { StudioNavigation } from "@/components/layout/studio-navigation";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { PromptInput, PromptInputAction, PromptInputActions, PromptInputTextarea } from "@/components/ui/prompt-input";
-import { PromptSuggestion } from "@/components/ui/prompt-suggestion";
+import { TextureButton } from "@/components/ui/texture-button";
+import { TextureCard } from "@/components/ui/texture-card";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { catalogIdOf, curatedInspirations, inspirationSourceOf, type CreationInspiration } from "@/lib/inspirations/catalog";
 import { orderInspirationsForToday, localDayKey } from "@/lib/inspirations/daily-order";
@@ -24,85 +25,73 @@ import type { AiConfig } from "@/stores/use-config-store";
 import { useInspirationStore } from "@/stores/use-inspiration-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { CreationAgentEntry } from "./creation-agent-entry";
+import { HomeFooter } from "./home-footer";
+import { HomeGreeting } from "./home-greeting";
+import { InspirationAuthorAvatar } from "./inspiration-author-avatar";
 import type { CreationAttachment, CreationMode } from "./creation-assets";
-import { modeLabels } from "./creation-types";
 import "./v0-home-launchpad.css";
 
-const HERO_SUGGESTIONS: Array<{ id: string; mode: CreationMode; icon: typeof Clapperboard; label: string; prompt: string }> = [
+const HERO_SUGGESTIONS: Array<{ id: string; mode: CreationMode; icon: typeof Clapperboard; key: string }> = [
     {
         id: "neon-rooftop",
         mode: "video",
         icon: Clapperboard,
-        label: "雨夜霓虹首镜",
-        prompt: "雨夜天台，镜头缓缓推近霓虹灯牌下的主角，她回眸看向镜头，强对比电影感布光",
+        key: "neonRooftop",
     },
     {
         id: "noir-portrait",
         mode: "image",
         icon: ImageIcon,
-        label: "黑色电影定妆",
-        prompt: "昏暗侦探办公室，百叶窗斜射进来的硬光切割人物半张脸，桌上散落旧照片，35mm 胶片质感",
+        key: "noirPortrait",
     },
     {
         id: "cyber-chase",
         mode: "video",
         icon: Sparkles,
-        label: "赛博街头跟拍",
-        prompt: "低机位跟拍雨夜街头奔跑的身影，霓虹灯牌在积水路面折射出青紫色光斑，电影级动态模糊",
+        key: "cyberChase",
     },
     {
         id: "drama-script",
         mode: "text",
         icon: FileText,
-        label: "短剧反转对白",
-        prompt: "续写第三集天台摊牌戏：男主发现录音笔早已掉包，用克制但带压迫感的短句对白推进",
+        key: "dramaScript",
     },
     {
         id: "ink-mountain",
         mode: "image",
         icon: ImageIcon,
-        label: "水墨群山意境",
-        prompt: "水墨写意群山云海，一叶孤舟穿过薄雾，大面积宣纸留白与极克制的朱红印章点缀",
+        key: "inkMountain",
     },
     {
         id: "hk-overpass",
         mode: "video",
         icon: Film,
-        label: "复古港风天桥",
-        prompt: "香港九十年代天桥夜景，暖黄钠灯下女主披风衣回眸，微微摇晃的手持胶片摄影",
+        key: "hkOverpass",
     },
     {
         id: "wuxia-bamboo",
         mode: "video",
         icon: Clapperboard,
-        label: "雨竹拔剑升格",
-        prompt: "竹林细雨中剑客拔剑出鞘，刀锋震落悬停雨珠，120fps 升格慢动作特写",
+        key: "wuxiaBamboo",
     },
     {
         id: "sci-fi-bridge",
         mode: "image",
         icon: LayoutGrid,
-        label: "深空星舰概念图",
-        prompt: "宏大的深空星舰指挥舰桥全景，全息星图投射在舰长脸上，冷暖双色电影级体积光",
+        key: "sciFiBridge",
     },
 ];
 
 type TemplateFilterId = "all" | "video" | "image" | "text" | "cinematic";
 
 const TEMPLATE_FILTERS: Array<{ id: TemplateFilterId; label: string; icon: typeof Clapperboard }> = [
-    { id: "video", label: "影视镜头", icon: Clapperboard },
-    { id: "image", label: "分镜画面", icon: ImageIcon },
-    { id: "cinematic", label: "风格样片", icon: Sparkles },
-    { id: "text", label: "剧本故事", icon: FileText },
+    { id: "video", label: "home.landing.filterVideo", icon: Clapperboard },
+    { id: "image", label: "home.landing.filterImage", icon: ImageIcon },
+    { id: "cinematic", label: "home.landing.filterCinematic", icon: Sparkles },
+    { id: "text", label: "home.landing.filterText", icon: FileText },
 ];
 
-function avatarMonogram(item: CreationInspiration): string {
-    const raw = (item.credit || item.category || modeLabels[item.mode] || "YC").replace(/^@/, "").trim();
-    return raw.slice(0, 2).toUpperCase();
-}
-
 export interface V0HomeLaunchpadProps {
-    brandName: string;
     mode: CreationMode;
     agentMode: boolean;
     onSelectMode: (mode: CreationMode) => void;
@@ -124,7 +113,6 @@ export interface V0HomeLaunchpadProps {
 }
 
 export function V0HomeLaunchpad({
-    brandName,
     mode,
     agentMode,
     onSelectMode,
@@ -144,6 +132,7 @@ export function V0HomeLaunchpad({
     onStartPrompt,
     onSubmit,
 }: V0HomeLaunchpadProps) {
+    const { t } = useTranslation();
     const reducedMotion = useReducedMotion();
     const { message, modal } = App.useApp();
     const showSources = useUserStore((state) => state.features.inspirationSourcesVisible);
@@ -162,6 +151,7 @@ export function V0HomeLaunchpad({
     const [catalog, setCatalog] = useState<InspirationCatalog | null>(null);
     const [detailItem, setDetailItem] = useState<CreationInspiration | null>(null);
     const [editingItem, setEditingItem] = useState<CreationInspiration | null>(null);
+    const [scrolled, setScrolled] = useState(false);
     const launchpadRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -197,14 +187,13 @@ export function V0HomeLaunchpad({
     const visibleSuggestions = useMemo(() => Array.from({ length: 4 }, (_, index) => HERO_SUGGESTIONS[(index + suggestionOffset) % HERO_SUGGESTIONS.length]), [suggestionOffset]);
 
     const canSubmit = Boolean(prompt.trim()) && !busy;
-    const displayBrand = brandName?.trim() || "影策";
 
     const copyPrompt = async (text: string, label: string) => {
         try {
             await navigator.clipboard.writeText(text);
-            message.success(`${label}已复制`);
+            message.success(t("home.feedback.copied", { label }));
         } catch {
-            message.error("复制失败，请允许浏览器访问剪贴板后重试");
+            message.error(t("home.feedback.copyFailed"));
         }
     };
 
@@ -221,15 +210,21 @@ export function V0HomeLaunchpad({
             if (matched) return matched.label;
             return item.category;
         }
-        return modeLabels[item.mode];
+        return t(`create.mode.${item.mode}`);
     };
 
     const ModeIcon = mode === "video" ? Film : mode === "image" ? ImageIcon : MessageSquareText;
 
     return (
         <TooltipProvider delayDuration={150}>
-            <div ref={launchpadRef} data-home-launchpad className="dark flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-black font-sans text-zinc-50 antialiased selection:bg-zinc-800 selection:text-white">
+            <div
+                ref={launchpadRef}
+                data-home-launchpad
+                onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
+                className="dark flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-black text-zinc-50 antialiased selection:bg-zinc-800 selection:text-white"
+            >
                 <StudioNavigation
+                    scrolled={scrolled}
                     onHome={() => {
                         onToggleAgentMode(false);
                         setTemplateFilter("all");
@@ -239,142 +234,135 @@ export function V0HomeLaunchpad({
                 />
 
                 {/* Center Hero Launchpad */}
-                <section aria-label="开始创作" className="mx-auto mt-16 flex w-full max-w-[720px] shrink-0 flex-col items-center px-4 sm:mt-24">
-                    <button
-                        type="button"
-                        aria-pressed={agentMode}
-                        onClick={() => onToggleAgentMode(!agentMode)}
-                        className="mb-5 inline-flex h-8 items-center gap-2 rounded-full border border-zinc-800/90 bg-zinc-950 px-3.5 text-xs text-zinc-300 transition-colors hover:border-zinc-700 hover:bg-zinc-900"
-                    >
-                        <Orbit className="size-3.5 text-zinc-400" />
-                        <span>
-                            在 {displayBrand} 中启用 <strong className="font-semibold text-white">导演 Agent</strong> 协同拆镜
-                        </span>
-                        <ChevronRight className="size-3.5 text-zinc-500" />
-                    </button>
-
-                    <h1 className="mb-6 text-center text-3xl font-bold tracking-tight text-white sm:text-[32px]">您想创建什么？</h1>
+                <section aria-label={t("create.page.launchpadLabel")} className="mx-auto mt-16 flex w-full max-w-[720px] shrink-0 flex-col items-center px-4 sm:mt-24">
+                    <HomeGreeting />
 
                     {agentMode ? (
                         <div className="w-full overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950">
                             <div className="flex items-center justify-between border-b border-zinc-800/80 px-4 py-2">
-                                <span className="font-mono text-xs text-zinc-400">DIRECTOR AGENT</span>
+                                <span className="font-mono text-xs text-zinc-400">{t("home.landing.agent")}</span>
                                 <Button type="button" variant="ghost" size="xs" onClick={() => onToggleAgentMode(false)} className="text-xs text-zinc-400 hover:bg-zinc-900 hover:text-white">
-                                    返回提示词输入
+                                    {t("home.landing.returnToPrompt")}
                                 </Button>
                             </div>
                             <CreationAgentEntry />
                         </div>
                     ) : (
-                        <PromptInput
-                            value={prompt}
-                            onValueChange={onPromptChange}
-                            onSubmit={() => {
-                                if (canSubmit) onSubmit();
-                            }}
-                            isLoading={busy}
-                            disabled={busy}
-                            className="w-full rounded-xl border border-zinc-800/90 bg-[#111111] p-3 shadow-none transition-colors focus-within:border-zinc-700"
-                        >
-                            {attachments.length > 0 ? (
-                                <div className="mb-2 flex flex-wrap items-center gap-2 px-1">
-                                    {attachments.map((item) => (
-                                        <span key={item.id} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-300">
-                                            <span className="max-w-32 truncate">{item.name}</span>
-                                            <button
-                                                type="button"
-                                                aria-label={`移除 ${item.name}`}
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    onRemoveAttachment(item.id);
-                                                }}
-                                                className="text-zinc-500 hover:text-zinc-200"
-                                            >
-                                                <X className="size-3" />
-                                            </button>
-                                        </span>
-                                    ))}
-                                </div>
-                            ) : null}
+                        <TextureCard className="v0-home-prompt w-full transition-shadow focus-within:ring-1 focus-within:ring-zinc-500/50 motion-reduce:transition-none">
+                            <PromptInput
+                                value={prompt}
+                                onValueChange={onPromptChange}
+                                onSubmit={() => {
+                                    if (canSubmit) onSubmit();
+                                }}
+                                isLoading={busy}
+                                disabled={busy}
+                                className="w-full rounded-xl border-0 bg-transparent p-3 shadow-none"
+                            >
+                                {attachments.length > 0 ? (
+                                    <div className="mb-2 flex flex-wrap items-center gap-2 px-1">
+                                        {attachments.map((item) => (
+                                            <span key={item.id} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-xs text-zinc-300">
+                                                <span className="max-w-32 truncate">{item.name}</span>
+                                                <button
+                                                    type="button"
+                                                    aria-label={t("home.landing.removeAttachment", { name: item.name })}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onRemoveAttachment(item.id);
+                                                    }}
+                                                    className="text-zinc-500 hover:text-zinc-200"
+                                                >
+                                                    <X className="size-3" />
+                                                </button>
+                                            </span>
+                                        ))}
+                                    </div>
+                                ) : null}
 
-                            <PromptInputTextarea aria-label="创作提示词" placeholder="描述您想创作的画面、镜头或故事..." className="min-h-14 px-1.5 py-1 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 dark:bg-transparent" />
+                                <PromptInputTextarea
+                                    aria-label={t("home.landing.promptLabel")}
+                                    placeholder={t("home.landing.placeholder")}
+                                    className="min-h-14 px-1.5 py-1 text-base leading-relaxed text-zinc-100 placeholder:text-zinc-500 dark:bg-transparent"
+                                />
 
-                            <PromptInputActions className="mt-2 flex items-center justify-between pt-1">
-                                <div className="flex flex-wrap items-center gap-1">
-                                    <DropdownMenu>
-                                        <DropdownMenuTrigger asChild>
-                                            <Button type="button" variant="ghost" size="sm" onClick={(e) => e.stopPropagation()} className="h-7 gap-1.5 rounded-lg px-2 text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-white">
-                                                <ModeIcon className="size-3.5 text-zinc-400" />
-                                                <span>{modeLabels[mode]}</span>
-                                                <ChevronDown className="size-3 text-zinc-500" />
+                                <PromptInputActions className="mt-2 flex items-center justify-between pt-1">
+                                    <div className="flex flex-wrap items-center gap-1">
+                                        <DropdownMenu>
+                                            <DropdownMenuTrigger asChild>
+                                                <Button type="button" variant="ghost" size="sm" onClick={(e) => e.stopPropagation()} className="h-7 gap-1.5 rounded-lg px-2 text-xs font-medium text-zinc-300 hover:bg-zinc-900 hover:text-white">
+                                                    <ModeIcon className="size-3.5 text-zinc-400" />
+                                                    <span>{t(`create.mode.${mode}`)}</span>
+                                                    <ChevronDown className="size-3 text-zinc-500" />
+                                                </Button>
+                                            </DropdownMenuTrigger>
+                                            <DropdownMenuContent align="start" className="dark w-40 border-zinc-800 bg-zinc-950 text-zinc-200">
+                                                <DropdownMenuItem onClick={() => onSelectMode("image")} className="cursor-pointer gap-2 text-xs focus:bg-zinc-900 focus:text-white">
+                                                    <ImageIcon className="size-3.5 text-zinc-400" />
+                                                    <span>{t("home.landing.image")}</span>
+                                                </DropdownMenuItem>
+                                                <DropdownMenuItem onClick={() => onSelectMode("video")} className="cursor-pointer gap-2 text-xs focus:bg-zinc-900 focus:text-white">
+                                                    <Film className="size-3.5 text-zinc-400" />
+                                                    <span>{t("home.landing.video")}</span>
+                                                </DropdownMenuItem>
+                                                <DropdownMenuItem onClick={() => onSelectMode("text")} className="cursor-pointer gap-2 text-xs focus:bg-zinc-900 focus:text-white">
+                                                    <MessageSquareText className="size-3.5 text-zinc-400" />
+                                                    <span>{t("home.landing.text")}</span>
+                                                </DropdownMenuItem>
+                                                <DropdownMenuSeparator className="bg-zinc-800/80" />
+                                                <DropdownMenuItem onClick={() => onToggleAgentMode(true)} className="cursor-pointer gap-2 text-xs focus:bg-zinc-900 focus:text-white">
+                                                    <Orbit className="size-3.5 text-zinc-400" />
+                                                    <span>{t("home.landing.agent")}</span>
+                                                </DropdownMenuItem>
+                                            </DropdownMenuContent>
+                                        </DropdownMenu>
+
+                                        <div onClick={(e) => e.stopPropagation()}>
+                                            <ModelPicker
+                                                config={config}
+                                                value={model}
+                                                onChange={onModelChange}
+                                                capability={mode}
+                                                requirements={modelRequirements}
+                                                className="v0-home-model-picker"
+                                                placeholder={t("home.landing.model", { mode: t(`create.mode.${mode}`) })}
+                                                showSelectedPrice={false}
+                                                showOptionPrices
+                                                variant="creation"
+                                            />
+                                        </div>
+
+                                        <PromptInputAction tooltip={t("home.landing.library")}>
+                                            <Button type="button" variant="ghost" size="icon-sm" onClick={onOpenLibrary} aria-label={t("home.landing.library")} className="size-7 rounded-lg text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200">
+                                                <Paperclip className="size-3.5" />
                                             </Button>
-                                        </DropdownMenuTrigger>
-                                        <DropdownMenuContent align="start" className="dark w-40 border-zinc-800 bg-zinc-950 text-zinc-200">
-                                            <DropdownMenuItem onClick={() => onSelectMode("image")} className="cursor-pointer gap-2 text-xs focus:bg-zinc-900 focus:text-white">
-                                                <ImageIcon className="size-3.5 text-zinc-400" />
-                                                <span>图片生成</span>
-                                            </DropdownMenuItem>
-                                            <DropdownMenuItem onClick={() => onSelectMode("video")} className="cursor-pointer gap-2 text-xs focus:bg-zinc-900 focus:text-white">
-                                                <Film className="size-3.5 text-zinc-400" />
-                                                <span>视频镜头</span>
-                                            </DropdownMenuItem>
-                                            <DropdownMenuItem onClick={() => onSelectMode("text")} className="cursor-pointer gap-2 text-xs focus:bg-zinc-900 focus:text-white">
-                                                <MessageSquareText className="size-3.5 text-zinc-400" />
-                                                <span>剧本文本</span>
-                                            </DropdownMenuItem>
-                                            <DropdownMenuSeparator className="bg-zinc-800/80" />
-                                            <DropdownMenuItem onClick={() => onToggleAgentMode(true)} className="cursor-pointer gap-2 text-xs focus:bg-zinc-900 focus:text-white">
-                                                <Orbit className="size-3.5 text-zinc-400" />
-                                                <span>导演 Agent</span>
-                                            </DropdownMenuItem>
-                                        </DropdownMenuContent>
-                                    </DropdownMenu>
-
-                                    <div onClick={(e) => e.stopPropagation()}>
-                                        <ModelPicker
-                                            config={config}
-                                            value={model}
-                                            onChange={onModelChange}
-                                            capability={mode}
-                                            requirements={modelRequirements}
-                                            className="v0-home-model-picker"
-                                            placeholder={`${modeLabels[mode]}模型`}
-                                            showSelectedPrice={false}
-                                            showOptionPrices
-                                            variant="creation"
-                                        />
+                                        </PromptInputAction>
                                     </div>
 
-                                    <PromptInputAction tooltip="从素材库添加参考内容">
-                                        <Button type="button" variant="ghost" size="icon-sm" onClick={onOpenLibrary} aria-label="从素材库添加参考内容" className="size-7 rounded-lg text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200">
-                                            <Paperclip className="size-3.5" />
-                                        </Button>
-                                    </PromptInputAction>
-                                </div>
-
-                                <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                                    <VoiceRecordingButton className="v0-home-voice-btn" disabled={busy} onTranscribed={(text) => onPromptChange(prompt.trim() ? `${prompt} ${text}` : text)} />
-                                    <PromptInputAction tooltip={canSubmit ? "开始创作" : "输入提示词后发送"}>
-                                        <Button
-                                            type="button"
-                                            size="icon-sm"
-                                            disabled={busy || !canSubmit}
-                                            aria-label="发送提示词"
-                                            onClick={() => {
-                                                if (canSubmit) onSubmit();
-                                            }}
-                                            className={cn("size-7 rounded-lg transition-colors disabled:opacity-100", canSubmit ? "bg-white text-zinc-950 hover:bg-zinc-200" : "border border-zinc-800 bg-zinc-900 text-zinc-500")}
-                                        >
-                                            {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <ArrowUp className="size-3.5" />}
-                                        </Button>
-                                    </PromptInputAction>
-                                </div>
-                            </PromptInputActions>
-                        </PromptInput>
+                                    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                                        <VoiceRecordingButton className="v0-home-voice-btn" disabled={busy} onTranscribed={(text) => onPromptChange(prompt.trim() ? `${prompt} ${text}` : text)} />
+                                        <PromptInputAction tooltip={canSubmit ? t("create.page.launchpadLabel") : t("home.landing.sendHint")}>
+                                            <Button
+                                                type="button"
+                                                size="icon-sm"
+                                                disabled={busy || !canSubmit}
+                                                aria-label={t("home.landing.send")}
+                                                onClick={() => {
+                                                    if (canSubmit) onSubmit();
+                                                }}
+                                                className={cn("size-7 rounded-lg transition-colors disabled:opacity-100", canSubmit ? "bg-white text-zinc-950 hover:bg-zinc-200" : "border border-zinc-800 bg-zinc-900 text-zinc-500")}
+                                            >
+                                                {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <ArrowUp className="size-3.5" />}
+                                            </Button>
+                                        </PromptInputAction>
+                                    </div>
+                                </PromptInputActions>
+                            </PromptInput>
+                        </TextureCard>
                     )}
 
                     {/* Quick Suggestion Pills + Refresh */}
-                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    <div className="v0-home-suggestions mt-5 flex flex-wrap items-center justify-center gap-2.5">
                         {visibleSuggestions.map((item, index) => {
                             const Icon = item.icon;
                             return (
@@ -385,30 +373,29 @@ export function V0HomeLaunchpad({
                                     animate={{ opacity: 1, y: 0 }}
                                     transition={{ duration: reducedMotion ? 0 : 0.2, delay: reducedMotion ? 0 : index * 0.035, ease: "easeOut" }}
                                 >
-                                    <PromptSuggestion
-                                        variant="outline"
-                                        size="sm"
-                                        onClick={() => startPrompt(item.mode, item.prompt)}
-                                        className="h-7 gap-1.5 rounded-full border-zinc-800/90 bg-zinc-950/70 px-2.5 text-xs font-normal text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900 hover:text-white"
+                                    <TextureButton
+                                        variant="secondary"
+                                        onClick={() => startPrompt(item.mode, t(`home.suggestions.${item.key}.prompt`))}
+                                        className="v0-home-texture v0-home-suggestion h-10 w-auto text-zinc-300 hover:text-white"
+                                        innerClassName="gap-2 px-3.5 text-sm font-medium"
                                     >
-                                        <Icon className="size-3.5 text-zinc-400" />
-                                        <span>{item.label}</span>
-                                    </PromptSuggestion>
+                                        <Icon className="size-4 text-zinc-400" />
+                                        <span>{t(`home.suggestions.${item.key}.label`)}</span>
+                                    </TextureButton>
                                 </motion.span>
                             );
                         })}
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="icon-sm"
-                            aria-label="换一批示例"
+                        <TextureButton
+                            variant="secondary"
+                            aria-label={t("home.landing.refresh")}
                             onClick={() => setSuggestionOffset((prev) => prev + 4)}
-                            className="size-7 rounded-full border-zinc-800/90 bg-zinc-950/70 text-zinc-400 hover:border-zinc-700 hover:bg-zinc-900 hover:text-white"
+                            className="v0-home-texture v0-home-suggestion-refresh size-10 text-zinc-400 hover:text-white"
+                            innerClassName="p-0"
                         >
                             <motion.span className="inline-flex" initial={false} animate={{ rotate: reducedMotion ? 0 : suggestionOffset * 90 }} transition={{ duration: reducedMotion ? 0 : 0.45, ease: "easeInOut" }}>
-                                <RefreshCw className="size-3.5" />
+                                <RefreshCw className="size-[18px]" />
                             </motion.span>
-                        </Button>
+                        </TextureButton>
                     </div>
                 </section>
 
@@ -416,7 +403,7 @@ export function V0HomeLaunchpad({
                 <section aria-labelledby="v0-templates-heading" className="mx-auto mt-24 w-full max-w-[1264px] shrink-0 scroll-mt-20 px-6 pb-20 sm:mt-32">
                     <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
                         <h2 id="v0-templates-heading" className="text-lg font-semibold tracking-tight text-white sm:text-xl">
-                            从模板开始创作
+                            {t("home.landing.templates")}
                         </h2>
 
                         <div className="flex flex-wrap items-center gap-2">
@@ -424,20 +411,17 @@ export function V0HomeLaunchpad({
                                 const Icon = filter.icon;
                                 const active = templateFilter === filter.id;
                                 return (
-                                    <PromptSuggestion
+                                    <TextureButton
                                         key={filter.id}
-                                        variant="outline"
-                                        size="sm"
+                                        variant="secondary"
                                         aria-pressed={active}
                                         onClick={() => setTemplateFilter((current) => (current === filter.id ? "all" : filter.id))}
-                                        className={cn(
-                                            "h-8 gap-1.5 rounded-full px-3.5 text-xs font-normal transition-colors",
-                                            active ? "border-zinc-600 bg-zinc-900 text-white" : "border-zinc-800/90 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900 hover:text-white",
-                                        )}
+                                        className={cn("v0-home-texture h-8 w-auto", active ? "text-white" : "text-zinc-300 hover:text-white")}
+                                        innerClassName="gap-1.5 px-3 text-xs font-normal"
                                     >
                                         <Icon className="size-3.5 text-zinc-400" />
-                                        <span>{filter.label}</span>
-                                    </PromptSuggestion>
+                                        <span>{t(filter.label)}</span>
+                                    </TextureButton>
                                 );
                             })}
                             <button
@@ -449,7 +433,7 @@ export function V0HomeLaunchpad({
                                 }}
                                 className="ml-1 inline-flex items-center gap-1 text-xs font-medium text-zinc-300 transition-colors hover:text-white"
                             >
-                                <span>{showAllTemplates ? "收起列表" : "Browse all"}</span>
+                                <span>{t(showAllTemplates ? "home.landing.collapse" : "home.landing.browse")}</span>
                                 <ChevronRight className="size-3.5" />
                             </button>
                         </div>
@@ -461,31 +445,34 @@ export function V0HomeLaunchpad({
                             const isFav = favorites.includes(id);
                             return (
                                 <article key={id} className="group flex flex-col">
-                                    <button type="button" aria-label={`查看模板：${item.title}`} onClick={() => setDetailItem(item)} className="w-full text-left outline-none focus-visible:ring-2 focus-visible:ring-zinc-600 rounded-xl">
+                                    <button
+                                        type="button"
+                                        aria-label={t("home.landing.viewTemplate", { title: item.title })}
+                                        onClick={() => setDetailItem(item)}
+                                        className="w-full text-left outline-none focus-visible:ring-2 focus-visible:ring-zinc-600 rounded-xl"
+                                    >
                                         <div className="aspect-video w-full overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-950 transition-colors duration-200 group-hover:border-zinc-700 [&_img]:h-full [&_img]:w-full [&_img]:object-cover">
                                             <InspirationCover key={item.image} image={item.image} />
                                         </div>
                                     </button>
 
                                     <div className="mt-3 flex items-center gap-3 px-0.5">
-                                        <Avatar className="size-7 shrink-0 border border-zinc-800 bg-zinc-900">
-                                            <AvatarFallback className="bg-zinc-900 font-mono text-xs font-medium text-zinc-300">{avatarMonogram(item)}</AvatarFallback>
-                                        </Avatar>
+                                        <InspirationAuthorAvatar author={showSources ? item.credit || item.sourceId || "original" : item.mode} />
                                         <div className="min-w-0 flex-1">
-                                            <button type="button" onClick={() => setDetailItem(item)} className="block max-w-full truncate text-left text-xs font-medium text-zinc-100 transition-colors hover:text-white">
+                                            <button type="button" onClick={() => setDetailItem(item)} className="v0-home-template-title block max-w-full truncate text-left text-sm font-medium text-zinc-100 transition-colors hover:text-white">
                                                 {item.title}
                                             </button>
                                             <div className="mt-0.5 flex items-center gap-2.5 text-xs text-zinc-500">
-                                                <span className="truncate">{showSources ? item.credit || inspirationSourceOf(item).label : modeLabels[item.mode]}</span>
+                                                <span className="truncate">{showSources ? item.credit || inspirationSourceOf(item).label : t(`create.mode.${item.mode}`)}</span>
                                                 <button
                                                     type="button"
                                                     aria-pressed={isFav}
-                                                    aria-label={`${isFav ? "取消收藏" : "收藏"}：${item.title}`}
+                                                    aria-label={`${t(isFav ? "home.landing.unfavorite" : "home.landing.favorite")}: ${item.title}`}
                                                     onClick={() => toggleFavorite(id)}
                                                     className="inline-flex shrink-0 items-center gap-1 transition-colors hover:text-zinc-300"
                                                 >
                                                     <Heart className={cn("size-3", isFav && "fill-current text-zinc-200")} />
-                                                    <span>{isFav ? "已收藏" : "收藏"}</span>
+                                                    <span>{t(isFav ? "home.landing.favorited" : "home.landing.favorite")}</span>
                                                 </button>
                                             </div>
                                         </div>
@@ -496,10 +483,12 @@ export function V0HomeLaunchpad({
                     </div>
                     {visibleTemplates.length === 0 ? (
                         <p role="status" className="py-12 text-center text-sm text-zinc-500">
-                            暂无此类模板，试试其他分类。
+                            {t("home.landing.empty")}
                         </p>
                     ) : null}
                 </section>
+
+                <HomeFooter />
 
                 <InspirationDetailModal
                     item={detailItem}
@@ -520,11 +509,11 @@ export function V0HomeLaunchpad({
                         const id = catalogIdOf(item);
                         const custom = isCustomInspiration(id);
                         modal.confirm({
-                            title: custom ? "删除这条灵感？" : "隐藏这条灵感？",
-                            content: custom ? `「${item.title}」会从本地灵感库移除。` : `隐藏「${item.title}」后，可在灵感库的已隐藏视图恢复。`,
-                            okText: custom ? "删除" : "隐藏",
+                            title: t(custom ? "home.feedback.deleteTitle" : "home.feedback.hideTitle"),
+                            content: t(custom ? "home.feedback.deleteContent" : "home.feedback.hideContent", { title: item.title }),
+                            okText: t(custom ? "common.delete" : "home.feedback.hide"),
                             okButtonProps: { danger: true },
-                            cancelText: "保留",
+                            cancelText: t("home.feedback.keep"),
                             onOk: () => {
                                 removeEntry(id);
                                 setDetailItem(null);
@@ -540,7 +529,7 @@ export function V0HomeLaunchpad({
                     onSubmit={(draft) => {
                         if (!editingItem) return;
                         updateEntry(catalogIdOf(editingItem), draft);
-                        message.success("已保存修改");
+                        message.success(t("home.feedback.saved"));
                     }}
                 />
             </div>
