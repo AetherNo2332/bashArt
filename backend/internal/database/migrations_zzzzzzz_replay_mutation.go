@@ -5,9 +5,9 @@ import (
 	"yingce/backend/internal/model"
 )
 
-// CurrentSchemaVersion preserves historical recovery data while adding the
-// server-owned mutation revision anchors in v114.
-const CurrentSchemaVersion int64 = 114
+// v114 preserves historical recovery data while adding the server-owned
+// mutation revision anchors.
+const replayMutationAnchorsVersion int64 = 114
 
 func init() {
 	schemaMigrations = append(schemaMigrations, migration{

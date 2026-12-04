@@ -3,6 +3,11 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## 画布结构化字段真相源地基（S1-1 · Schema 115）
+
+- 已实现：新增 `canvas_entities` 与 `canvas_fields` 双驱动结构化表与模型、`fieldsource` 无损展开/装配编解码器、`Schema v115` 存量 `canvas_projects.payload_json` 事务内展开对拍迁移（缺世代自动补齐、继承 `canvas_entity_versions` 生命周期墓碑、失败全量回滚），以及双驱动（SQLite/PostgreSQL）仓储 `UpsertCanvasEntitiesCAS` / `UpsertCanvasFields` / `AssembleCanvasDocument` / `SoftDeleteCanvasEntityFields`。
+- 待后续切片接入：`commands` 内核读写切换（S1-2）、浏览器/程序主面与 Agent 子集统一接入及物理移除 `canvas_projects.payload_json` 列（S1-3/4）。
+
 ## 媒体转储与作品载入失败修复
 
 - 已实现：本地兜底作品补传前先校验目标存储能否由浏览器分发（CDN 鉴权或公网 HTTPS 源站）。私有源站且未配置可用 CDN、或开启 `requireCDN` 但鉴权不完整时不上传、不切换存储位置，资源保持 `platform-local` 可读；补传任务记录 `last_error_code`，等待配置修正后自动重试。平台主上传流程与 `provider-input` 私有代理能力不变。
