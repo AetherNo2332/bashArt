@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { findPackageJSON } from "node:module";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { validateToolArguments, type ToolCall } from "@earendil-works/pi-ai";
 
 // Exercise Pi's actual validator against the Go-generated schema, rather than
 // recreating a second contract in TypeScript.
-const artifact = JSON.parse(await readFile(new URL("../../harness/TOOL_SCHEMA.json", import.meta.url), "utf8"));
+const packagePath = findPackageJSON(import.meta.url);
+if (!packagePath) throw new Error("Agent package root not found");
+const artifact = JSON.parse(await readFile(join(dirname(packagePath), "harness/TOOL_SCHEMA.json"), "utf8"));
 
 const cases: [string, ToolCall["arguments"], boolean][] = [
   ["storyboard", {action:"split",nodeId:"b",channelId:"c",channelModelKey:"m"}, false],

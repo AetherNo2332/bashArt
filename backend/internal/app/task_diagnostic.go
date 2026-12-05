@@ -8,19 +8,14 @@ import (
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/taskruntime"
+	taskmod "yingce/backend/internal/task"
+	"yingce/backend/internal/task/runtime"
 )
 
 func taskHasAgentOrigin(raw string) bool {
-	var input struct {
-		Metadata struct {
-			Source string `json:"source"`
-		} `json:"metadata"`
-	}
-	return json.Unmarshal([]byte(raw), &input) == nil && input.Metadata.Source == "cloud_agent"
+	return taskmod.HasAgentOrigin(raw)
 }
 
-// 诊断清洗与记录的归属在 internal/taskruntime；writeback 展示与读取仍留 app。
 func safeTaskDiagnosticMessage(message string) string {
 	return taskruntime.SafeTaskDiagnosticMessage(message)
 }
@@ -58,38 +53,19 @@ func recordTaskWritebackDiagnostic(task *model.Task, nodeID, outcome, reason str
 	task.ExecutionDiagnosticJSON, task.Diagnostic = string(raw), diagnostic
 }
 
-// taskExecutionDiagnostic exposes stored execution facts; it never derives a
-// failure category from a node's presentation state or the model's explanation.
+// taskExecutionDiagnostic 读取已持久化的执行事实；分类与清洗归 task 模块。
 func taskExecutionDiagnostic(task *model.Task) *model.TaskExecutionDiagnostic {
-	if task == nil || task.ExecutionDiagnosticJSON == "" {
-		return nil
-	}
-	var diagnostic model.TaskExecutionDiagnostic
-	if json.Unmarshal([]byte(task.ExecutionDiagnosticJSON), &diagnostic) != nil {
-		return nil
-	}
-	// Execution success and writeback failure are separate facts. A successful
-	// task has no execution error; writeback errors remain in WritebackMessage.
-	if task.Status == model.TaskStatusSucceeded {
-		diagnostic.SafeMessage = ""
-	} else if diagnostic.SafeMessage != "" || task.Status == model.TaskStatusFailed || task.Status == model.TaskStatusCancelled {
-		diagnostic.SafeMessage = safeTaskDiagnosticMessage(diagnostic.SafeMessage)
-	}
-	return &diagnostic
+	return taskmod.ExecutionDiagnostic(task)
 }
 
 // providerRejectedSubmission 判断上游是否明确拒收了这次提交。408/425/429 与 5xx、524
 // 不算：前者可能在排队或已部分处理，后者网关超时时上游可能仍在执行并计费。
 func providerRejectedSubmission(err error) bool {
 	status := 0
-	var upstream providerHTTPError
-	var protocol generation.HTTPError
-	switch {
-	case errors.As(err, &upstream):
+	var upstream generation.HTTPError
+	if errors.As(err, &upstream) {
 		status = upstream.StatusCode
-	case errors.As(err, &protocol):
-		status = protocol.StatusCode
-	default:
+	} else {
 		return false
 	}
 	switch status {
@@ -97,8 +73,4 @@ func providerRejectedSubmission(err error) bool {
 		return false
 	}
 	return status >= 400 && status < 500
-}
-
-func taskSubmissionOutcome(task *model.Task, notSent bool) string {
-	return taskruntime.TaskSubmissionOutcome(task, notSent)
 }
