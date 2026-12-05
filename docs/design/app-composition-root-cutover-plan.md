@@ -4,7 +4,8 @@
 > 证据基线：主工作区 `replay-4ai-base` / HEAD `6a461bdfd`；4AI `origin/main = 54d3f9f6`；codegraph `4,788 files / 81,897 nodes / 291,783 edges`，`[OK] Index is up to date`。
 > 输入边界：只读引用 `docs/design/` 下的在途文档，**不修改它们**，尤其不碰并发的 `local-first-agent-product-plan.md`。用户裁决见 `composition-root-and-capability-placement.md` §0/§1；本文是该裁决的施工细化，不重开裁决。
 > 修订一（同 PR 追加 commit，不撤回重发）：分层从「业务域包 / 模块门面域包」二元改为**三层**——业务编排 / 特例中间层（消费者侧）/ 基础能力（单调）；generation、billing 归位基础能力；编排留业务模块、不新设 usecase 层；补 capability 门面化对 canvas 前端的跨端契约影响。
-> 修订二（本次，同 PR 再追加 commit）：按后续 11 份侦察/洞察报告把**特例中间层从「正式一层」更正为「拆解归位、不设顶层包」**（判别式 D/S/M；见 `special-case-layer-cutover-implementation.md`）；统一 service 双口径；去重表补施工文档；补 P5 门面形态原则（跨包必过门面 / 越窄越好 / 业务语义互不透明）、B2/B4a 细化引用与上游同型结论。本文与同 PR 施工文档冲突时，**以施工文档为准**。
+> 修订二（同 PR 追加 commit）：按后续 11 份侦察/洞察报告把**特例中间层从「正式一层」更正为「拆解归位、不设顶层包」**（判别式 D/S/M；见 `special-case-layer-cutover-implementation.md`）；统一 service 双口径；去重表补施工文档；补 P5 门面形态原则（跨包必过门面 / 越窄越好 / 业务语义互不透明）、B2/B4a 细化引用与上游同型结论。本文与同 PR 施工文档冲突时，**以施工文档为准**。
+> 修订三（本次，同 PR 第 5 个 commit）：两份文档统一 service 数字口径——施工文档旧稿「21 文件」订正为实测 **22 文件 / 827 行 / 0 func / 679 别名 / 686 处 `app.` 引用**，本文随之移除「以本口径为准」的旧对照注记。仅数字订正，裁决、边界与分批路线不变。
 
 ## 0. 结论先行
 
@@ -42,7 +43,7 @@ service（纯别名门面：handler 入口不变，目标由 app.X 改为域包.
 | 层 | 职责 | 现状锚点 | 拆空后的变化 |
 | --- | --- | --- | --- |
 | cmd | 组合根 | `backend/cmd/server/main.go:78` | 不变；`service.New` 内部改为组装域包实例并注入端口，app 退出装配链。 |
-| service | handler 稳定导入面 | `backend/internal/service/*.go`，0 func / 679 别名 | 文件与导出名不变；别名目标从 `app.X` 换成域包符号。21 个 service 文件当前 import app，逐批清零。 |
+| service | handler 稳定导入面 | `backend/internal/service/*.go`，22 文件 / 0 func / 679 别名 | 文件与导出名不变；别名目标从 `app.X` 换成域包符号。22 个 service 文件当前 import app，逐批清零。 |
 | 业务编排域包 | 业务编排、规则、状态机、runtime 循环 | app 内 drama/ecommerce/shortplay/cloud_agent 簇 | 迁入 `internal/<domain>`；编排**留在本业务模块**，不新设 usecase 层；只经门面读 task/canvas/generation/billing/media。 |
 | 业务域私有子包（原特例层，修订二更正） | 拆解归位后的状态机载体，**不是顶层独立层**；靠 Port 注入 | `task/runtime`（终态机）、`task/canvasbinding`（37 处直连原样平移 11 生产+19 测试）、`dramaruntime`、cloudagent 内部 runtime | 判别式 D/S/M：两层 D=1 不配叫层。`BillingFailureRequiresReview(taskID)` 留 task/runtime 走 Port，不进 billing；纯规则下沉 kernel/generation；逐处表见施工文档 §3/§4。 |
 | 基础能力域包（单调） | 单一入口 + 单一真相 + 契约测试；**无业务编排、不记消费者** | `internal/generation`、`internal/billing`（8 个订单级方法）、`internal/task`(Facade)、`internal/canvas`(Read/Mutate)、`provider`、`assets` | 门面进生产，禁止 app/业务包绕过；generation、billing 归此层，只出单调能力；**跨包必过窄门面、签名不带对方领域概念**（billing 永不见 taskID）；新顶层包先登记 `package_roles.go`。 |
@@ -67,7 +68,7 @@ service（纯别名门面：handler 入口不变，目标由 app.X 改为域包.
 | --- | ---: | --- |
 | app 生产文件 / 行数 | 628 / 154,533 | `git ls-files 'backend/internal/app/*.go'` 排除 `_test.go`，`xargs -0 cat \| wc -l`。 |
 | app 测试文件 / 行数 | 508 / 103,234 | 同上，仅 `*_test.go`。 |
-| service 规模 | 22 文件 / 827 行 / 0 func | `git ls-files 'backend/internal/service/*.go'` = 22（施工文档记 21 为笔误，以本口径为准）；`git grep '^func'` 零命中；`responsibilities.go:21-24` 把 service 全包当 facade 守卫。 |
+| service 规模 | 22 文件 / 827 行 / 0 func | `git ls-files 'backend/internal/service/*.go'` = 22；`git grep '^func'` 零命中；`responsibilities.go:21-24` 把 service 全包当 facade 守卫。同 PR 施工文档口径已同步为 22。 |
 | service 再导出别名 | **679 条别名 / 686 处 `app.` 引用**（54 条 `type X = app.Y` + 625 条 `X = app.Y`；引用总量含非别名处） | 别名口径 `git grep -E '(^type .* = app\.|^\s*[A-Za-z0-9_]+\s*=\s*app\.)'`；引用口径 `git grep -ho 'app\.' ... \| wc -l`。两口径都对，统计对象不同。 |
 | handler 入口 | 203 文件；187 import service；2 import app（测试） | `git grep -l`。 |
 | app 直连底座 | 192 个生产文件 import repository/database | `git grep -l -E 'yingce/backend/internal/(repository\|database)'`，排除测试。 |
@@ -196,7 +197,7 @@ service（纯别名门面：handler 入口不变，目标由 app.X 改为域包.
 | `independent-process-opportunities-assessment.md` | ecommerce 是最强进程候选、E0–E4 前置条件 | B4d 只做包边界与端口注入，为进程化留 seam | 不提前拆进程，不重复进程范式判据 |
 | `partial-consolidation-bypass-audit.md` | A/B/C 分类、`generation` 幻影同源扩展、baseline 口径 | 本文按 B 类把 `Input/Config/WorkflowField` 等并入 B1 验收项 | 不重报 A/B/C 明细，不新开旁路任务 |
 | `architecture-overview-facade-narrow-testing-roadmap.md` | 全貌图、N0–N4、`policy.packages` 机制、`backendShared` 现状 | §6 把 N0–N4 映射到每批具体目录与 pattern | 不重画全貌图，不重述窄测试框架原理 |
-| `special-case-layer-cutover-implementation.md`（同 PR 追加） | 拆包哲学 P0–P7、判别式 D/S/M、特例层拆解归位的**权威口径**、计费解法2、canvas/tasks 37 处逐处表、死代码三分、构建 DAG | §0/§1/§3 引用其结论定批次落点；service 双口径以此校正（其 21 文件为笔误、实测 22） | 不重述哲学总纲、逐处表与构建 DAG；**冲突时以该施工文档为准** |
+| `special-case-layer-cutover-implementation.md`（同 PR 追加） | 拆包哲学 P0–P7、判别式 D/S/M、特例层拆解归位的**权威口径**、计费解法2、canvas/tasks 37 处逐处表、死代码三分、构建 DAG | §0/§1/§3 引用其结论定批次落点；service 双口径与本文一致（22 文件 / 827 行 / 0 func / 679 别名 / 686 处 `app.` 引用） | 不重述哲学总纲、逐处表与构建 DAG；**冲突时以该施工文档为准** |
 
 **去重纪律**：能力契约问题由在途 PR #180 覆盖，本文只冻结消费面；媒体裁决由 PR #179 覆盖，本文只接组合根与守卫；**特例层的判别式、逐处归位、构建 DAG 由同 PR 的 `special-case-layer-cutover-implementation.md` 覆盖，本文只做批次落点**；任何「同名函数」先按单 return 门面链排除，再决定是否算重复实现。
 
@@ -240,7 +241,7 @@ service（纯别名门面：handler 入口不变，目标由 app.X 改为域包.
 
 | 风险 | 证据 / 影响 | 处置 |
 | --- | --- | --- |
-| app 体量大、别名目标切换面广 | 628 生产文件 / 154,533 行；679 条 service 别名；21 个 service 文件 import app | 每批只改本批别名，逐域编译 + 相关测试；handler 文件零改动作为硬验收 |
+| app 体量大、别名目标切换面广 | 628 生产文件 / 154,533 行；679 条 service 别名；22 个 service 文件 import app | 每批只改本批别名，逐域编译 + 相关测试；handler 文件零改动作为硬验收 |
 | baseline 必然变化 | 能力 9 条、计费 18 条、task 51/31、canvas 30/22 | 迁移与删除/下调同一提交；stale-baseline 不允许扩额 |
 | codegraph 已知盲区 | 漏 `task_billing → taskruntime` 9 条转发边；误报 `taskruntime → app` 10 条接口注入 | 以 grep / 源码为准，单一来源不下结论；「同名 ≠ 重复」先排除单 return 门面 |
 | 测试搬迁导致窄测失配 | app 测试 508 文件，cloud_agent 220；pattern 按测试名命中 | 测试随包搬且更名；未更名前不移除 `backendShared` 对应项 |

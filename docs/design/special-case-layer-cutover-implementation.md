@@ -4,6 +4,7 @@
 
 > 状态：**规划方案，未实施**。本文只新增文档，不改生产代码、不改配置/测试、不在主工作区 `git add/commit/push`。
 > 定位：是 `app-composition-root-cutover-plan.md`（PR #185，已追加三层裁决 commit）的**施工细分**，只覆盖 B1–B4a 里「特例中间层处置」这一条主线；cutover 文档的其余批次（ark/drama/ecommerce/cloud_agent/capability 跨端契约）不在本文范围。
+> 订正（同 PR 第 5 个 commit）：本文旧稿「service 21 文件」为笔误，已订正为实测 **22 文件 / 827 行 / 0 func / 679 别名 / 686 处 `app.` 引用**，与 cutover 主体文档口径统一；仅数字订正，裁决与施工细节不变。
 > 证据基线：`replay-4ai-base` / HEAD `6a461bdfd`；4AI `origin/main = 54d3f9f6`；codegraph `4,788 files / 81,897 nodes / 291,783 edges`。四份只读洞察报告在 `request-logs/2026-12-05/`（gitignore），本文收敛其结论并统一数字口径。
 > 输入报告：`container-minimal-shape.md`（容器形态）、`billing-ownership-paradox.md`（计费悖论）、`canvastasks-split-check.md`（canvas 逐处切分）、`previs-emotion-deadcode-check.md`（死代码核实），以及更早的 `taskruntime-elimination-check.md` / `canvas-tasks-elimination-check.md` / `intermediate-layer-genesis-and-upstream.md`。
 
@@ -131,7 +132,7 @@ P2 的分类要靠客观判据落地，避免「我觉得该拆」的主观争�
 | canvas/tasks 文件数 | **30**（11 生产 + 19 测试） | `canvastasks-split-check.md` 用 `git ls-files` + `git ls-tree origin/main` 双源实测；`container-minimal-shape.md` 的 32 为旧稿口径。 |
 | repository 直连数 | **37**（严格词边界，含漏计的 `materializer.go:280`/`previs.go:79`） | `canvastasks-split-check.md` 逐处表可复算；早期报告 36 漏 2 处，`container` 报告 39 含 `tx.Err`/`IsMissing` 等非持久化助手。 |
 | 计费方法计数 | 10 函数口径 A=7/B=2/C=1；9 个 `BillingCoordinator` 方法口径 **8.5/9 可进 billing** | 两口径都对，取决于是否把纯函数 `BillingFailureUncertain` 与 `CheckRetryEligibility` 分开计。 |
-| service 别名 | 21 文件 / 686 处 `app.` | `container` 报告实测（任务书 679，差 7 来自统计口径），以 grep 为准。 |
+| service 别名 | 22 文件 / 827 行 / 0 func / 679 别名 / 686 处 `app.` | git 实测：`git ls-files 'backend/internal/service/*.go'` = 22、`git grep '^func'` 零命中、别名 679（`= app.X` 定义）、引用 686（`app.` 总量）。两口径都对，统计对象不同；旧稿 21 为笔误。 |
 
 ## 1. 判别式（将来判断任何新特例层）· 演示 P3
 
@@ -300,7 +301,7 @@ codegraph 单源对 `CompositeEmotion`、`PreparePrevisRender` 均漏报真实�
 
 ## 7. service 别名改指向与窄测试映射 · 演示 P6
 
-**service 别名**（21 文件 / 686 处 `app.`）：纯 DTO（`TaskSummary`/`BillingOrderPage`/`Canvas*` 等）可 1:1 改指新包，按 B2/B3/B4a 分批；`Service = app.Service`、`New = app.New` 必须等 B5 app 生产清零；`ModelRequestIntentFromTaskInput`（`aliases_funcs.go:39`）名字带 task 但语义是模型路由，归 generation（B1）。
+**service 别名**（22 文件 / 827 行 / 0 func / 679 别名 / 686 处 `app.`）：纯 DTO（`TaskSummary`/`BillingOrderPage`/`Canvas*` 等）可 1:1 改指新包，按 B2/B3/B4a 分批；`Service = app.Service`、`New = app.New` 必须等 B5 app 生产清零；`ModelRequestIntentFromTaskInput`（`aliases_funcs.go:39`）名字带 task 但语义是模型路由，归 generation（B1）。
 
 **窄测试映射**（`scripts/verification-policy.mjs`）：
 
