@@ -1647,6 +1647,50 @@ paths:
           description: 未登录
         "404":
           description: 画布不存在或不属于当前用户
+  /canvas-projects/{id}/events:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: string }
+    get:
+      tags: [canvas]
+      summary: 读取当前用户画布命令事件投影页与权威水位
+      description: |
+        需要登录并拥有画布（canvas.read）。单响应合并权威水位四要素（canvasId、documentEpoch、revision、eventSeq）、按 sequence 升序的事件页、追赶分类 catchUpState 与可选 reset。
+        after 为 eventSeq 游标（默认 0，0 表示自序列起点全量投影，允许跨历史世代页，逐事件 documentEpoch 为标签）；limit 取值 1..200，默认 200，越界返回 invalid_argument。
+        epoch 参数规则：after>0 续传时必须携带客户端确认水位的文档世代，缺失返回 400 reason=canvas_events_epoch_required；epoch 与权威世代不一致时返回 catchUpState=epochMismatch、events 为空并必含 reset，不允许跨世代比较游标后续传。
+        nextCursor 为不透明续传游标（当前编码为十进制 eventSeq 字符串，客户端不得解析内容），为 null 表示已到权威 eventSeq 水位。
+        返回零行不代表同步完成，客户端必须核对响应中的权威 eventSeq 水位（零行≠完成）。
+        事件元素为白名单可见投影，不含 inverse、clientId、actorId、entityVersions、entityGenerations、expectedVersions、protocolVersion 等内部字段；事件内嵌 reset（墓碑/换代）由服务端剥离内部字段后投影。
+        响应级 reset（epochMismatch/missingOrStale/resetRequired 时必含）的 document 与 GET /canvas-projects/{id} 返回的原始画布文档 JSON 一致。
+      parameters:
+        - { in: query, name: after, schema: { type: integer, format: int64, minimum: 0, default: 0 } }
+        - in: query
+          name: epoch
+          schema:
+            type: string
+            description: 客户端确认水位的文档世代；after>0 续传时必带
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 200, default: 200 } }
+      responses:
+        "200":
+          description: 成功信封，data 为 CanvasEventPage
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Envelope"
+                  - type: object
+                    properties:
+                      data: { $ref: "#/components/schemas/CanvasEventPage" }
+        "400":
+          description: 参数无效（reason=invalid_argument），或 after>0 缺少 epoch（reason=canvas_events_epoch_required）
+        "401":
+          description: 未登录
+        "403":
+          description: 没有画布权限
+        "404":
+          description: 画布不存在或不属于当前用户
   /canvas-projects/{id}/realtime:
     parameters:
       - in: path
@@ -7011,6 +7055,87 @@ components:
           type: string
           minLength: 8
           maxLength: 128
+    CanvasEventPage:
+      type: object
+      description: |
+        画布命令事件公共读面 data：权威水位四要素+事件页+追赶分类+可选 reset。
+        零行≠同步完成：客户端必须核对权威 eventSeq 水位；nextCursor 为不透明游标，null 表示已到权威水位。
+      required: [canvasId, documentEpoch, revision, eventSeq, events, nextCursor, catchUpState]
+      properties:
+        canvasId: { type: string }
+        documentEpoch: { type: string, description: 权威文档世代 }
+        revision: { type: integer, format: int64, description: 权威画布 revision }
+        eventSeq: { type: integer, format: int64, description: 权威 seq 水位 }
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/CanvasEvent" }
+        nextCursor:
+          type: string
+          nullable: true
+          description: 不透明续传游标（当前编码为十进制 eventSeq 字符串，客户端不得解析内容）；null 表示已到权威 eventSeq 水位
+        catchUpState:
+          type: string
+          enum: [contiguous, epochMismatch, missingOrStale, resetRequired]
+          description: 追赶分类，每响应必含
+        reset:
+          description: 仅 epochMismatch/missingOrStale/resetRequired 时必含；其余省略
+          allOf:
+            - $ref: "#/components/schemas/CanvasEventReset"
+    CanvasEvent:
+      type: object
+      description: |
+        单条命令事件可见投影（白名单）。明确排除内部字段：inverse、clientId、actorId、entityVersions、
+        entityGenerations、expectedVersions、protocolVersion；事件行与 legacy 内嵌载荷中的这些字段由服务端剥离。
+      required: [eventSeq, documentEpoch, revision, operationId, changes, occurredAt]
+      properties:
+        eventSeq: { type: integer, format: int64, description: 单事件序号 }
+        documentEpoch: { type: string, description: 事件所属世代；历史页可含跨代标签 }
+        revision: { type: integer, format: int64, description: 事件产生时画布 revision }
+        operationId: { type: string, description: 服务端幂等键；与 WebSocket canvas_changed 同键做 ACK 去重 }
+        actorKind: { type: string, description: agent 表示 Agent 写；省略表示浏览器/程序投影写 }
+        changes: { $ref: "#/components/schemas/CanvasEventChanges" }
+        reset: { $ref: "#/components/schemas/CanvasEventReset" }
+        occurredAt: { type: string, format: date-time }
+    CanvasEventChanges:
+      type: object
+      description: 写核产出的实际受影响范围（服务端合并/衍生覆盖后；本端点不重新 diff/shrink/covers）
+      required: [entities]
+      properties:
+        entities:
+          type: array
+          items:
+            type: object
+            required: [key]
+            properties:
+              key: { type: string }
+              value: { type: object, description: 实体新值；删除或无值时省略 }
+              delete: { type: boolean, description: 实体删除时为 true }
+        fields:
+          type: object
+          description: 项目级字段变更；key 为文档字段名
+          additionalProperties:
+            type: object
+            properties:
+              value: {}
+              delete: { type: boolean }
+        nodeOrder: { type: array, items: { type: string } }
+        connectionOrder: { type: array, items: { type: string } }
+        recreatedEntities:
+          type: object
+          additionalProperties: { type: boolean }
+    CanvasEventReset:
+      type: object
+      description: |
+        公共 reset 参照 DTO（内部 Snapshot 的写面字段不出域包）。document 与 GET /canvas-projects/{id}
+        返回的原始画布文档 JSON 一致。出现条件：顶层 reset 在 epochMismatch/missingOrStale/resetRequired 时必含；
+        事件级 reset 仅墓碑/换代等自带全量参照的事件携带。
+      required: [canvasId, documentEpoch, revision, eventSeq, document]
+      properties:
+        canvasId: { type: string }
+        documentEpoch: { type: string }
+        revision: { type: integer, format: int64 }
+        eventSeq: { type: integer, format: int64 }
+        document: { type: object, description: 画布全量文档原始 JSON }
     Envelope:
       type: object
       required: [code, msg]
