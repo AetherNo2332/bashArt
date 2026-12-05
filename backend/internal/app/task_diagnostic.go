@@ -78,7 +78,3 @@ func providerRejectedSubmission(err error) bool {
 	}
 	return status >= 400 && status < 500
 }
-
-func taskSubmissionOutcome(task *model.Task, notSent bool) string {
-	return taskruntime.TaskSubmissionOutcome(task, notSent)
-}

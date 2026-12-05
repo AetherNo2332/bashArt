@@ -208,25 +208,15 @@ func taskRuleError(err error) error {
 }
 
 func (s *Service) validateTaskPromptMentions(userID, taskType, prompt string, input map[string]any) error {
-	// Fail admission before queueing or charging; the worker validates again in
-	// case a tool is deleted or its visibility changes while queued.
-	mode, _ := input["mode"].(string)
-	if mode == "" {
-		if strings.HasPrefix(taskType, "video_") || taskType == "canvas_video" {
-			mode = "video"
-		} else if taskType == "canvas_image" {
-			mode = "image"
-		}
-	}
-	if _, err := s.ResolveToolMentionTokens(userID, mode, prompt); err != nil {
-		return err
-	}
-	if inputPrompt, ok := input["prompt"].(string); ok && inputPrompt != prompt {
-		if _, err := s.ResolveToolMentionTokens(userID, mode, inputPrompt); err != nil {
-			return err
-		}
-	}
-	return nil
+	return taskmod.ValidatePromptMentions(mentionHost{service: s}, userID, taskType, prompt, input)
+}
+
+// mentionHost 把工具引用解析接到 task 的窄端口；准入只消费是否可解析。
+type mentionHost struct{ service *Service }
+
+func (h mentionHost) ResolveToolMentionTokens(userID, mode, prompt string) error {
+	_, err := h.service.ResolveToolMentionTokens(userID, mode, prompt)
+	return err
 }
 
 func (s *Service) taskEcommerceProjectOwned(userID, projectID, ecommerceID string) (bool, error) {
