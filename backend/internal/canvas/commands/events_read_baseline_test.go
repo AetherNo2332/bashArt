@@ -19,6 +19,19 @@ package commands
 // 不查删除标记""restore 轮换点直接特征化"三项。其中 rotate/复活类轮换路径的批次 2 运行场景
 // （跨进程一致性/缺口/分页/epoch/事务合并/越权六类）归属设计文档 §7 的隔离 VM 跨进程批次，
 // 本文件只钉进程内存储/读面现状，不承担该批次义务。
+//
+// SA-9c 修正登记（首跑失败根因，全集/restore 两处同根——测试的事件数假设错误，非生产漂移）：
+// commandFixture 的 Create+add 两步只产生 1 条命令事件。证据链：Service.Create
+// （service.go:110-208）是独立路径——CreateCanvasCommandRow 建画布行、另行保存 epoch 行
+// （:188-191，EventSeq 取零值）、persistCreateFieldSource/SaveCommandResources、最后写
+// CanvasCreateReceipt（:205，另一张表）；全程没有任何 InsertCommandEvent 调用（基线树
+// 95d23e933 同，git 历史核实非 D1 改动）。fixture 唯一事件来自 add 的 Execute：
+// operationId="op"（planner_test.go:22 command() 助手，normalizedCommitOperationID 原样透传
+// document_commit_plan.go:111-116），epoch 零起 + EventSeq++（document_commit.go:429-430）→
+// seq=1、revision=2（隔离环境首跑中公共读面测试的事件 dump 与此吻合）。修正方式：全集测试
+// 与 restore 测试在 fixture 后显式补发一条 update_node（沿用本包 edit() 助手既有风格，
+// service_test.go:63-67；"edit 恰好产生 1 条事件"的既有佐证 service_test.go:105-109），
+// 事件数假设与首行身份按真实行序钉住；断言目标（Receipt 全集字段存在性、旧行留存）不变。
 
 import (
 	"context"
@@ -82,7 +95,7 @@ func TestBaseline_ReadEventsAcceptsBoundaryCursorAndLimit(t *testing.T) {
 		t.Fatalf("after=0/limit=1000 rejected: %v", err)
 	}
 	if len(all) == 0 {
-		t.Fatal("fixture create+add should have produced events")
+		t.Fatal("fixture should have produced events (the add execution; Create writes no command event)")
 	}
 	tail, err := svc.ReadEvents(context.Background(), ownerContext().Principal, snapshot.CanvasID, all[len(all)-1].EventSeq, 1)
 	if err != nil {
@@ -118,23 +131,41 @@ func TestBaseline_ReadEventsAuthorizeRejectsMissingScopeAndNonOwner(t *testing.T
 // TestBaseline_ReadEventsReturnsFullInternalReceiptSurface 锁定返回面现状：成功读取按行
 // 反序列化并返回内部 Receipt 全集——protocolVersion=1、clientId/actorId 归属字段、
 // inverse 与 entityVersions 均未被剥离（entityVersions 至少一条非空），事件按
-// sequence 升序且首条为 create（seq 1）。这是"D1 内部面未变"的锚点：公共读面白名单
+// sequence 升序；首行固定为 fixture 的 add 事件（seq 1、revision 2、operationId "op"，
+// Service.Create 不写命令事件——证据见文件头 SA-9c 修正登记），次行为测试内显式补发的
+// update_node 事件（seq 2、revision 3）。这是"D1 内部面未变"的锚点：公共读面白名单
 // 投影走新增 DTO（inverse/clientId/actorId/entityVersions/entityGenerations/
 // protocolVersion 只在新公共面排除），ReadEvents 本体不得因此变化。
 // 来源：service.go:709-732（逐行 Unmarshal 进 Receipt 并追加 :722-728）、contracts.go:33-48
-// （内部字段全集）、document_commit.go:360-364/466-472（receipt 字段生产）；
+// （内部字段全集，inverse/entityVersions 指针与无 omitempty 的 map 均随事件 JSON 落库）、
+// document_commit.go:416-483（update 事件生产，每次 commit 恰 1 条）、
+// service.go:110-208（Create 全程无事件写入）；
 // 本地稿 d1-design-recon.md §1.1（Receipt 全集即泄露面清单）。
 func TestBaseline_ReadEventsReturnsFullInternalReceiptSurface(t *testing.T) {
 	svc, _, _, snapshot := commandFixture(t)
+	// 首跑失败根因修正（"fixture should produce at least 2 events (create+add), got 1"）：
+	// Create 不发命令事件（service.go:110-208），fixture 只留下 add 的 1 条事件；为凑足
+	// "至少 2 行 + 逐行全集"的断言强度，这里显式补发一条 update_node（edit() 为包内既有
+	// 助手 service_test.go:63-67，其事件行数的既有佐证 service_test.go:105-109）。
+	if _, err := svc.Execute(context.Background(), ownerContext().Principal, edit(snapshot, "a", "全集特征化", "update-baseline")); err != nil {
+		t.Fatal(err)
+	}
 	receipts, err := svc.ReadEvents(context.Background(), ownerContext().Principal, snapshot.CanvasID, 0, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(receipts) < 2 {
-		t.Fatalf("fixture should produce at least 2 events (create+add), got %d", len(receipts))
+		t.Fatalf("fixture add + explicit update should produce at least 2 events, got %d", len(receipts))
 	}
-	if receipts[0].EventSeq != 1 || receipts[0].OperationID != "create1" {
-		t.Fatalf("first receipt = seq %d op %q, want seq 1 op create1 (升序首条为 create)", receipts[0].EventSeq, receipts[0].OperationID)
+	// 首行钉住 fixture add 事件：Create 无事件 → seq 从首条命令起 1（epoch 零起
+	// service.go:188 + document_commit.go:429-430），revision = 建画布 rev1 + 1。
+	if receipts[0].EventSeq != 1 || receipts[0].Revision != 2 || receipts[0].OperationID != "op" {
+		t.Fatalf("first receipt = seq %d rev %d op %q, want seq 1 rev 2 op \"op\" (fixture add; Create writes no command event)", receipts[0].EventSeq, receipts[0].Revision, receipts[0].OperationID)
+	}
+	// 次行钉住显式 update 事件：同一 epoch 不轮换，eventSeq/revision 各 +1（每 commit 恰 1 条，
+	// document_commit.go:429-430/477-483）。
+	if receipts[1].EventSeq != 2 || receipts[1].Revision != 3 || receipts[1].OperationID != "update-baseline" {
+		t.Fatalf("second receipt = seq %d rev %d op %q, want seq 2 rev 3 op \"update-baseline\" (explicit update_node)", receipts[1].EventSeq, receipts[1].Revision, receipts[1].OperationID)
 	}
 	seenEntityVersions := false
 	for i, receipt := range receipts {
@@ -278,7 +309,7 @@ func TestBaseline_ReadEventsAfterDeleteCanvasKeepsServingEvents(t *testing.T) {
 		t.Fatalf("ReadEvents on a command-deleted canvas returned err = %v, current internal surface does not check the delete flag", err)
 	}
 	if len(events) < 2 {
-		t.Fatalf("ReadEvents after delete_canvas returned %d receipts, want the retained rows (create+add+delete)", len(events))
+		t.Fatalf("ReadEvents after delete_canvas returned %d receipts, want the retained rows (fixture add + delete_canvas; Create writes no command event)", len(events))
 	}
 }
 
@@ -287,8 +318,8 @@ func TestBaseline_ReadEventsAfterDeleteCanvasKeepsServingEvents(t *testing.T) {
 // eventSeq 跨代恒增不归零（document_commit.go:430，单次 restore 恰好 +1）、restore 事件行
 // 被回填内嵌 reset 快照（history.go:377-384：emitted.Reset + UpdateCommandReceiptEvent 按
 // (canvas_id, sequence) 写回）、旧世代事件行原样留存且 epoch 标签不改写。
-// 调用形态沿用 TestRestoreChangesEpoch（service_test.go:194-205：同 fixture 原
-// revision+document 直接恢复）。
+// 调用形态沿用 TestRestoreChangesEpoch（service_test.go:194-205：原 revision+document
+// 直接恢复），差别仅在先按 SA-9c 修正补发一条 update_node 凑足旧代行（见内联说明）。
 // 来源：history.go:298-306（epoch/expectedRevision 前置校验）、:362（轮换）、:376-384
 // （reset 回填）、document_commit.go:424-431（fullReset 与 EventSeq++）。
 // 旧世代续传的拒绝先例 document_epoch_mismatch（service.go:491-493、history.go:302-303）
@@ -298,6 +329,18 @@ func TestBaseline_RestoreVersionRotatesEpochKeepingEventSequenceMonotonic(t *tes
 	svc, db, _, snapshot := commandFixture(t)
 	ctx := context.Background()
 	p := ownerContext().Principal
+	// 与全集测试同根因修正（文件头 SA-9c 登记）：fixture 只产生 1 条命令事件（Create 不发
+	// 事件，service.go:110-208），"旧代行留存且标签不改写"的特征化需要至少 2 条旧代行——
+	// 这里显式补发一条 update_node（edit() 既有风格），再重读快照作为 restore 基线
+	// （与 fixture 自身 add 后重读同形态，service_test.go:56-59）。
+	if _, err := svc.Execute(ctx, p, edit(snapshot, "a", "预置旧代第二行", "pre-restore-baseline")); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := svc.ReadSnapshot(ctx, p, snapshot.CanvasID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot = fresh
 	var preEpoch model.CanvasDocumentEpoch
 	if err := db.Where("canvas_id = ?", snapshot.CanvasID).First(&preEpoch).Error; err != nil {
 		t.Fatal(err)
@@ -307,7 +350,7 @@ func TestBaseline_RestoreVersionRotatesEpochKeepingEventSequenceMonotonic(t *tes
 		t.Fatal(err)
 	}
 	if len(preRows) < 2 {
-		t.Fatalf("fixture pre-restore events = %d, want create+add", len(preRows))
+		t.Fatalf("fixture pre-restore events = %d, want fixture add + explicit update (Create writes no command event)", len(preRows))
 	}
 	restored, err := svc.RestoreVersion(ctx, p, snapshot.CanvasID, snapshot.DocumentEpoch, "client", "restore-baseline", snapshot.Revision, snapshot.Document)
 	if err != nil {

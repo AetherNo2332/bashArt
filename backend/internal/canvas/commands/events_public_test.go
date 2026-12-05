@@ -78,7 +78,10 @@ func TestCanvasEventsPublicReadContiguousPagination(t *testing.T) {
 	if first.NextCursor == nil || *first.NextCursor != "2" {
 		t.Fatalf("nextCursor = %v, want \"2\"", first.NextCursor)
 	}
-	if first.DocumentEpoch != snapshot.DocumentEpoch || first.EventSeq != 4 {
+	// fixture 语义：Create 不产生命令事件，commandFixture 完成后只有 1 条
+	// 事件（seq=1，OperationID=op，见 service_test.go 的 Create+Execute）；
+	// 上面 pub-ev3/pub-ev4 两条之后权威水位 eventSeq=3。
+	if first.DocumentEpoch != snapshot.DocumentEpoch || first.EventSeq != 3 {
 		t.Fatalf("watermark = %+v", first)
 	}
 
@@ -86,10 +89,11 @@ func TestCanvasEventsPublicReadContiguousPagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.CatchUpState != CanvasEventCatchUpContiguous || len(second.Events) != 2 {
+	// 第一页已含 seq1/seq2；第二页（after=2）只剩 seq3=pub-ev4 一条。
+	if second.CatchUpState != CanvasEventCatchUpContiguous || len(second.Events) != 1 {
 		t.Fatalf("second page = %+v", second)
 	}
-	if second.Events[0].OperationID != "pub-ev3" || second.Events[1].OperationID != "pub-ev4" {
+	if second.Events[0].OperationID != "pub-ev4" {
 		t.Fatalf("second page operations = %+v", second.Events)
 	}
 	if second.NextCursor != nil {
@@ -122,7 +126,7 @@ func TestCanvasEventsPublicReadContiguousPagination(t *testing.T) {
 	if mismatch.NextCursor != nil || mismatch.Reset == nil {
 		t.Fatalf("mismatch page must carry reset and null cursor: %+v", mismatch)
 	}
-	if mismatch.DocumentEpoch != first.DocumentEpoch || mismatch.EventSeq != 4 || mismatch.Revision != row.Revision {
+	if mismatch.DocumentEpoch != first.DocumentEpoch || mismatch.EventSeq != 3 || mismatch.Revision != row.Revision {
 		t.Fatalf("mismatch watermark = %+v", mismatch)
 	}
 	want, err := repo.CanvasDocumentJSON(row)
@@ -132,19 +136,19 @@ func TestCanvasEventsPublicReadContiguousPagination(t *testing.T) {
 	if string(mismatch.Reset.Document) != string(want) {
 		t.Fatalf("reset document differs from GET /canvas-projects/:id raw JSON:\n%s\n%s", mismatch.Reset.Document, want)
 	}
-	if mismatch.Reset.CanvasID != snapshot.CanvasID || mismatch.Reset.DocumentEpoch != first.DocumentEpoch || mismatch.Reset.EventSeq != 4 {
+	if mismatch.Reset.CanvasID != snapshot.CanvasID || mismatch.Reset.DocumentEpoch != first.DocumentEpoch || mismatch.Reset.EventSeq != 3 {
 		t.Fatalf("reset reference = %+v", mismatch.Reset)
 	}
 
 	// 零行且已到权威水位：contiguous、nextCursor=null、响应仍含权威水位（零行≠完成由客户端核对）。
-	atWatermark, err := svc.ReadCanvasEventPage(ctx, p, snapshot.CanvasID, CanvasEventQuery{After: 4, Epoch: first.DocumentEpoch})
+	atWatermark, err := svc.ReadCanvasEventPage(ctx, p, snapshot.CanvasID, CanvasEventQuery{After: 3, Epoch: first.DocumentEpoch})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if atWatermark.CatchUpState != CanvasEventCatchUpContiguous || len(atWatermark.Events) != 0 || atWatermark.NextCursor != nil {
 		t.Fatalf("at-watermark page = %+v", atWatermark)
 	}
-	if atWatermark.EventSeq != 4 {
+	if atWatermark.EventSeq != 3 {
 		t.Fatalf("authoritative watermark missing: %+v", atWatermark)
 	}
 }
@@ -200,8 +204,13 @@ func TestCanvasEventsPublicReadStripsInternalFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Events) != 3 {
-		t.Fatalf("expected three events, got %+v", page.Events)
+	// fixture 只产生 1 条事件（seq=1，Create 不产生命令事件，见
+	// service_test.go）；上面注入的 legacy 事件用 seq=3，seq=2 从未写入，
+	// 故页内实为 2 条。读面按行序透传（CommandEvents），追赶判定只比较
+	// 本页首行 sequence 与游标（events_public.go 的 canvasEventCatchUpState），
+	// 中段空洞不影响 contiguous 分类。
+	if len(page.Events) != 2 {
+		t.Fatalf("expected two events, got %+v", page.Events)
 	}
 	body, err := json.Marshal(page)
 	if err != nil {
@@ -213,7 +222,7 @@ func TestCanvasEventsPublicReadStripsInternalFields(t *testing.T) {
 			t.Fatalf("public JSON leaks %q: %s", excluded, text)
 		}
 	}
-	last := page.Events[2]
+	last := page.Events[1]
 	if last.EventSeq != 3 || last.DocumentEpoch != "legacy-label" || last.Revision != 9 || last.OperationID != "legacy:3:3" {
 		t.Fatalf("legacy event projection = %+v", last)
 	}

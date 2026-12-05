@@ -652,12 +652,20 @@ func TestBaseline_DeleteCanvasProjectZeroCleanup(t *testing.T) {
 }
 
 // TestBaseline_UpdateCommandReceiptEventTouchesPayloadOnly 锁定 restore 回填原语：
-// UpdateCommandReceiptEvent 只写 receipt 行的 receipt_json 与事件行的 event_json 两列，
-// 其余列（含 canonical_json、事件 sequence/epoch/operation_id、CreatedAt）与其余行全部不变；
-// 事件更新只按 (canvas_id, sequence) 定界，不带 owner/epoch 条件；键不匹配时静默 no-op
-// （gorm Update 无匹配行不报错）。restore 回填的上游用法见 commands/history.go:376-384
-// （换代后把内嵌 reset 的回执写回原事件行；本地稿 d1-design-recon.md §1.2-3）。
-// 来源：canvas_commands.go:419-424。
+// UpdateCommandReceiptEvent 是两条彼此独立的 UPDATE（canvas_commands.go:419-424）——
+// 语句一按六列键 (owner_id, canvas_id, epoch, actor_id, client_id, operation_id) 更新
+// receipt 行的 receipt_json（:420）；语句二只按 (canvas_id, sequence) 更新事件行的
+// event_json、不带 owner/epoch/receipt 键条件（:423）。除这两列外，其余列（含
+// canonical_json、事件 sequence/epoch/operation_id、CreatedAt）与其余行全部不变。
+// 键不匹配的 no-op 只落在语句一：0 行匹配时 gorm Update 不报错（函数不检查
+// RowsAffected）→ receipt_json 不变；语句二与 receipt 键解耦，给定的
+// (canvas_id, sequence) 命中时 event_json 照常覆写——"整调用静默 no-op"不是现状语义。
+// restore 回填的上游用法见 commands/history.go:376-384（换代后把内嵌 reset 的回执写回
+// 原事件行；本地稿 d1-design-recon.md §1.2-3）。
+// 来源：canvas_commands.go:419-424。首跑失败（隔离测试环境：键不匹配调用无错误、receipt
+// 列断言通过、event_json 被覆写）与上述判定一致；旧版断言误把"键不匹配"钉成整调用 no-op，
+// 属测试构造错误而非生产语义漂移——D1 未触碰该函数（git diff 基线树..当前 HEAD --
+// canvas_commands.go 为空）。
 func TestBaseline_UpdateCommandReceiptEventTouchesPayloadOnly(t *testing.T) {
 	db, repo := eventsBaselineDB(t)
 	eventsBaselineSeedCanvas(t, repo)
@@ -724,22 +732,34 @@ func TestBaseline_UpdateCommandReceiptEventTouchesPayloadOnly(t *testing.T) {
 	if n := eventsBaselineCountWhere(t, db, &model.CanvasCommandReceipt{}, ""); n != 1 {
 		t.Fatalf("receipt row count = %d, want 1", n)
 	}
+	// 键不匹配调用的真实语义（首跑修正）：两条语句对 0 行匹配均无错误（不检查 RowsAffected）——
+	// no-op 只落在 receipt 列；event 列只按 (canvas_id, sequence) 定界（canvas_commands.go:420/:423），
+	// target.Sequence 命中 → event_json 被覆写为本次传入值，与 receipt 键是否匹配无关。
 	missing := receiptKey
 	missing.OperationID = "no-such-op"
 	if err := repo.UpdateCommandReceiptEvent(missing, `{"event":"nope"}`, target.Sequence); err != nil {
-		t.Fatalf("unmatched key err = %v, current semantics are silent no-op (gorm Update 无匹配行)", err)
+		t.Fatalf("unmatched key err = %v, current semantics are nil error on both statements (0 行匹配不报错、不检查 RowsAffected)", err)
 	}
 	receipt, err = repo.CommandReceipt(receiptKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if receipt.ReceiptJSON != encoded {
-		t.Fatalf("no-op call modified receipt_json: %q", receipt.ReceiptJSON)
+		t.Fatalf("unmatched-key call modified receipt_json: %q (六列键 0 行匹配应 no-op，canvas_commands.go:420)", receipt.ReceiptJSON)
 	}
 	if err := db.First(&event, "canvas_id = ? AND sequence = ?", eventsBaselineCanvas, target.Sequence).Error; err != nil {
 		t.Fatal(err)
 	}
-	if event.EventJSON != encoded {
-		t.Fatalf("no-op call modified event_json: %q", event.EventJSON)
+	if event.EventJSON != `{"event":"nope"}` {
+		t.Fatalf("event_json after unmatched-key call = %q, want %q (event 语句独立于 receipt 键、按 (canvas_id, sequence) 覆写，canvas_commands.go:423)", event.EventJSON, `{"event":"nope"}`)
+	}
+	if err := db.First(&otherCanvas, "canvas_id = ? AND sequence = ?", "other-canvas", target.Sequence).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&otherSequence, "canvas_id = ? AND sequence = ?", eventsBaselineCanvas, target.Sequence+6).Error; err != nil {
+		t.Fatal(err)
+	}
+	if otherCanvas.EventJSON != `{"event":"sentinel-other"}` || otherSequence.EventJSON != `{"event":"sentinel-same"}` {
+		t.Fatalf("unmatched-key call escaped the (canvas_id, sequence) scope: cross-canvas %q same-canvas %q", otherCanvas.EventJSON, otherSequence.EventJSON)
 	}
 }
