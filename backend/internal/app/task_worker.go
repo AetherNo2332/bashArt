@@ -11,6 +11,7 @@ import (
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
+	taskmod "yingce/backend/internal/task"
 )
 
 const newAPIChannel2TaskSyncMaxAge = 5 * time.Minute
@@ -467,7 +468,7 @@ func (s *Service) protocolDetachedPolling(interfaceType string) bool {
 }
 
 func isVideoTaskType(taskType string) bool {
-	return strings.HasPrefix(taskType, "canvas_video") || strings.HasPrefix(taskType, "video_")
+	return taskmod.IsVideoTaskType(taskType)
 }
 
 // shouldDeferVideoProviderTask 保留给旧测试和内部调用方；新逻辑统一覆盖视频与异步图片。

@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 	"maps"
 	"strings"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	taskmod "yingce/backend/internal/task"
 )
@@ -185,39 +186,25 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 // Admission uses server-owned workbench identity and an owned ecommerce project.
 // Client metadata can request a stricter gate, but cannot grant an exemption.
 func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, operation, workbenchKind string, input map[string]any) error {
-	metadata, _ := input["metadata"].(map[string]any)
-	ecommerce, err := s.taskEcommerceProjectOwned(userID, projectID, strings.TrimSpace(stringValue(metadata["ecommerceProjectId"])))
-	if err != nil {
-		return err
+	return taskRuleError(taskmod.RequireGenerationFeatures(admissionHost{service: s}, userID, projectID, taskType, operation, workbenchKind, input))
+}
+
+// admissionHost 把 Service 的电商归属与功能开关接到 task 的准入端口。
+type admissionHost struct{ service *Service }
+
+func (h admissionHost) EcommerceProjectOwned(userID, projectID, ecommerceID string) (bool, error) {
+	return h.service.taskEcommerceProjectOwned(userID, projectID, ecommerceID)
+}
+
+func (h admissionHost) RequireFeature(name string) error { return h.service.RequireFeature(name) }
+
+// taskRuleError 把 task 的业务拒绝映射回既有 AppError，HTTP 状态与 reason 不变。
+func taskRuleError(err error) error {
+	var life *taskmod.LifecycleError
+	if errors.As(err, &life) {
+		return &AppError{Status: life.Status, Code: life.Code, Reason: kernel.ErrorReason(life.Reason), Message: life.Message, Retryable: life.Retryable}
 	}
-	if stringValue(metadata["source"]) == "ecommerce-agent" && !ecommerce {
-		return BadAuthRequest("电商任务必须关联当前用户的电商项目")
-	}
-	if ecommerce {
-		if err := s.RequireFeature(FeatureEcommerce); err != nil {
-			return err
-		}
-	}
-	if workbenchKind == "" {
-		workbenchKind = workbenchKindFromTaskInput(input, taskType)
-	}
-	if !ecommerce && workbenchKind == "" {
-		return nil
-	}
-	// The provider dispatches by mode; type and persisted kind are additional
-	// evidence so a mismatched public request cannot weaken media admission.
-	if isVideoTaskType(taskType) || stringValue(input["mode"]) == "video" || workbenchKind == WorkbenchKindVideo {
-		if ecommerce {
-			if err := s.RequireFeature(FeatureEcommerceVideo); err != nil {
-				return err
-			}
-		}
-		return s.RequireFeature(FeatureVideoWorkbench)
-	}
-	if taskType == "canvas_image" || stringValue(input["mode"]) == "image" || workbenchKind == WorkbenchKindImage {
-		return s.RequireFeature(FeatureImageWorkbench)
-	}
-	return nil
+	return err
 }
 
 func (s *Service) validateTaskPromptMentions(userID, taskType, prompt string, input map[string]any) error {
