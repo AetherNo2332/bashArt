@@ -20,6 +20,13 @@ package commands
 // planner_test.go 既有模式）；事件语义基线：Create 不产生命令事件，fixture 唯一事件来自
 // add 的 Execute（seq=1、revision=2、operationId "op"，events_read_baseline_test.go 头部
 // SA-9c 修正登记）。行号引用以当前工作树为准。
+//
+// SA-10b 修正登记（首跑失败根因，证据 batch-2a R-B2A（隔离 VM 首跑））：越权场景的第二用户种子缺
+// username，与共享 fixture 的 owner 空 username 行撞 users.username uniqueIndex
+// （model/models_identity.go:7）→ UNIQUE constraint failed。修法：按包内先例给 tenant-b
+// 唯一非空 username/email（handler/canvas_history_test.go:34-35、
+// handler/shortplay_assets_routes_test.go:42-43 形态）；owner 由共享 fixture 建立、其空
+// username 行全库唯一不触约束，且共享 fixture 不在本文件触碰范围，故不动；断言逻辑零改动。
 
 import (
 	"context"
@@ -496,7 +503,12 @@ func TestGate6_AuthzTenantScopeAndDeletedCanvasRejections(t *testing.T) {
 	svc, db, _, snap := commandFixture(t)
 	ctx := context.Background()
 	owner := ownerContext().Principal
-	if err := db.Create(&model.User{ID: "tenant-b", Status: model.UserStatusActive}).Error; err != nil {
+	// SA-10b 修正（batch-2a R-B2A 首跑根因）：username 带 uniqueIndex
+	// （model/models_identity.go:7），共享 fixture 的 owner 已是空 username 行
+	// （service_test.go:43），第二用户必须给唯一非空值；形态照包内第二用户先例
+	// （handler/canvas_history_test.go:34-35 的 Username=ID、shortplay_assets_routes_test.go:42-43
+	// 的 example.invalid 邮箱）。owner 行不动（共享 fixture 不在本文件范围，单空值不触约束）。
+	if err := db.Create(&model.User{ID: "tenant-b", Username: "tenant-b", Email: "tenant-b@example.invalid", Role: model.UserRoleUser, Status: model.UserStatusActive}).Error; err != nil {
 		t.Fatal(err)
 	}
 	tenantB := identity.Principal{ID: "tenant-b", OwnerID: "tenant-b", Role: "owner", Scopes: identity.OwnerScopes()}
