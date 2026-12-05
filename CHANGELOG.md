@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v1.8.3(1b6d378)
+
+- 仓库迁移至 `AetherNo2332/bashArt`，应用与文档镜像独立为 `ghcr.io/aetherno2332/bashart-{backend,web,agent,docs}`。显式配置旧仓库 `open-ai-canvas` 或 `open-ai-canvas4AI` 时保留原 `open-ai-canvas-*` 镜像名，同一 owner 下不会混用新旧命名空间。
+- Host Updater、安装脚本、Compose 默认值、发布/文档快照工作流与活跃源码链接统一到新仓库；文档镜像增加 OCI 源码仓库和 revision 校验。首次新的应用 Release 必须先构建并发布有效的 `bashart-docs:docs-main`，才能生成 `docs-image.json`。
+- 发布工作流默认关闭，需管理员显式设置 `BASHART_PUBLISH_ENABLED=true`；质量 CI 保持可用。私密安全报告改由 bashArt 接收；历史 Release、更新器二进制文件名、MIT 署名与历史发布来源保留。生产上线、数据库升级仍是独立操作。
+
 ## v1.8.3(20e893e)
 
 - 整合画布命令生成、工具回执、任务独立模块与生成域引擎，公开入口和任务执行共用完整依赖的生成实例；保留动态模型协议、取消、恢复与计费收尾。
