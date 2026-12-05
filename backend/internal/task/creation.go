@@ -137,7 +137,7 @@ func (c *Creator) prepareRoute(userID, taskType, prompt string, input map[string
 	if err != nil {
 		return "", nil, nil, false, err
 	}
-	if IsVideoTaskType(taskType) {
+	if strings.HasPrefix(taskType, "video_") {
 		if err := c.host.ValidateVideoConfig(input); err != nil {
 			return "", nil, nil, false, err
 		}

@@ -6,9 +6,10 @@ import (
 )
 
 type creationStubHost struct {
-	activeLimit int
-	activeCount int64
-	textReplay  bool
+	activeLimit      int
+	activeCount      int64
+	textReplay       bool
+	videoConfigCalls int
 }
 
 func (h *creationStubHost) RequireFeatures(string, string, string, string, string, map[string]any) error {
@@ -27,8 +28,11 @@ func (h *creationStubHost) ValidatePromptMentions(string, string, string, map[st
 func (h *creationStubHost) PrepareModelRoute(string, string, map[string]any) (*Routing, map[string]any, error) {
 	return &Routing{LogicalModelID: "model-1", Code: "gpt", Provider: "managed", Run: 1}, map[string]any{"mode": "text"}, nil
 }
-func (h *creationStubHost) IsTextReplay(map[string]any) bool            { return h.textReplay }
-func (h *creationStubHost) ValidateVideoConfig(map[string]any) error    { return nil }
+func (h *creationStubHost) IsTextReplay(map[string]any) bool { return h.textReplay }
+func (h *creationStubHost) ValidateVideoConfig(map[string]any) error {
+	h.videoConfigCalls++
+	return nil
+}
 func (h *creationStubHost) RequireCustomChannels(map[string]any) error  { return nil }
 func (h *creationStubHost) ValidateCapability(map[string]any) error     { return nil }
 func (h *creationStubHost) ActiveTaskLimit() (int, error)               { return h.activeLimit, nil }
@@ -73,5 +77,21 @@ func TestPreflightTextReplaySkipsCapacityAdmission(t *testing.T) {
 	result, err := NewCreator(host).Preflight("user", PreflightRequest{Type: "canvas_text", Prompt: "p"})
 	if err != nil || !result.TextReplay {
 		t.Fatalf("text replay = %+v %v", result, err)
+	}
+}
+
+func TestPreflightOnlyValidatesVideoConfigForVideoTaskTypes(t *testing.T) {
+	host := &creationStubHost{activeLimit: 5}
+	if _, err := NewCreator(host).Preflight("user", PreflightRequest{Type: "canvas_video", Prompt: "p", Input: map[string]any{"mode": "video"}}); err != nil {
+		t.Fatal(err)
+	}
+	if host.videoConfigCalls != 0 {
+		t.Fatalf("canvas_video called ValidateVideoConfig %d times", host.videoConfigCalls)
+	}
+	if _, err := NewCreator(host).Preflight("user", PreflightRequest{Type: "video_generation", Prompt: "p", Input: map[string]any{"mode": "video"}}); err != nil {
+		t.Fatal(err)
+	}
+	if host.videoConfigCalls != 1 {
+		t.Fatalf("video_* calls = %d", host.videoConfigCalls)
 	}
 }
