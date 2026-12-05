@@ -3,6 +3,14 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## 生成域、任务域与 Agent 会话侧栏集成
+
+- 已实现：公开与内部生成入口共用同一完整依赖的 `generation.Engine`，并发初始化通过 `sync.Once` 保持单实例；保留动态协议注册表、任务终态与计费边界。
+- 已实现：会话列表在宽面板常驻，窄面板通过公共 `AppDrawer` 展开；置顶、切换、新建与删除沿用会话控制器，浏览历史时保留聊天内容。工具合同测试从 Agent 包根目录读取共享 schema，兼容编译后的测试目录。
+- 自动验证：VM3 上 generation、task（含画布绑定与 runtime）、architecture 专项通过；Schema 117 的 SQLite 与真实 PostgreSQL 回填通过；Engine 并发初始化 race 检查、Agent 全量测试与前端类型检查通过。
+- [ ] 合并结果的完整统一门禁、确定性 Compose 与浏览器真实页面验收。
+- [ ] 用户确认宽面板会话列表与窄面板抽屉的交互效果。
+
 ## Cloud Agent 工具回执契约规范化（P0–P4）
 
 - 已实现：新增独立 domain 契约包 `backend/internal/agentreceipt`（`package_roles.go` 登记为 `domain`），统一出口改为委托式投影注册表 + 原有 L2 安全/记账网关；`canvas new` 的字段信封投影下沉到该包，令牌脱敏、隐藏字段、陈旧语义改写与 CLI/canonical 同源序列化职责留在 app。

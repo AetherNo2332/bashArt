@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Popconfirm } from "antd";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AppDrawer } from "@/components/ui/product/app-drawer/app-drawer";
 import { History, MessageSquarePlus, Pin, PinOff, Trash2, X } from "lucide-react";
 import { markdownPlainText } from "@/lib/markdown-plain-text";
 import { cn } from "@/lib/utils";
@@ -109,16 +109,7 @@ function AgentSessionList({ conversations, activeConversationId, theme, onNew, o
                                             onConfirm={() => onDelete(conversation.id)}
                                             getPopupContainer={(trigger) => trigger.closest<HTMLElement>(".canvas-agent-panel") ?? document.body}
                                         >
-                                            <Button
-                                                type="text"
-                                                shape="circle"
-                                                size="small"
-                                                danger
-                                                aria-label={`删除对话 ${conversation.title}`}
-                                                title="删除对话"
-                                                icon={<Trash2 className="size-3.5" />}
-                                                className="canvas-agent-session-delete !size-7"
-                                            />
+                                            <Button type="text" shape="circle" size="small" danger aria-label={`删除对话 ${conversation.title}`} title="删除对话" icon={<Trash2 className="size-3.5" />} className="canvas-agent-session-delete !size-7" />
                                         </Popconfirm>
                                     </div>
                                 </div>
@@ -148,34 +139,23 @@ export function AgentSessionSidebar(props: AgentSessionListProps) {
 
 /** 窄屏：从左向右覆盖对话区的抽屉，点选会话后自动收起。 */
 export function AgentSessionDrawer({ open, ...props }: AgentSessionListProps & { open: boolean }) {
-    const reducedMotion = useReducedMotion();
     return (
-        <AnimatePresence>
-            {open ? (
-                <motion.div
-                    key="scrim"
-                    className="canvas-agent-session-scrim"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: reducedMotion ? 0 : 0.18 }}
-                    onClick={props.onClose}
-                    aria-hidden="true"
-                />
-            ) : null}
-            {open ? (
-                <motion.aside
-                    key="drawer"
-                    className="canvas-agent-session-drawer flex min-h-0 flex-col"
-                    data-canvas-no-zoom
-                    initial={{ x: "-100%" }}
-                    animate={{ x: 0 }}
-                    exit={{ x: "-100%" }}
-                    transition={{ duration: reducedMotion ? 0 : 0.24, ease: [0.16, 1, 0.3, 1] }}
-                >
-                    <AgentSessionList {...props} />
-                </motion.aside>
-            ) : null}
-        </AnimatePresence>
+        <AppDrawer
+            flush
+            open={open}
+            placement="left"
+            size="min(280px, 85%)"
+            getContainer={false}
+            rootStyle={{ position: "absolute" }}
+            rootClassName="canvas-agent-session-drawer"
+            title={null}
+            closable={false}
+            onClose={props.onClose}
+            aria-label="Agent 会话列表"
+        >
+            <div className="flex h-full min-h-0 flex-col" data-canvas-no-zoom>
+                <AgentSessionList {...props} />
+            </div>
+        </AppDrawer>
     );
 }

@@ -42,6 +42,41 @@
     border-end-end-radius: 0;
 }
 
+.canvas-agent-panel .canvas-agent-session {
+    flex: 0 0 192px;
+    min-width: 0;
+    border-inline-end: 1px solid var(--studio-line);
+    background: var(--agent-material-solid);
+}
+
+.canvas-agent-panel .canvas-agent-session-toolbar {
+    min-height: var(--space-10);
+    border-bottom: 1px solid var(--studio-line);
+}
+
+.canvas-agent-panel .canvas-agent-session-preview {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--agent-caption);
+    opacity: 1;
+}
+
+.canvas-agent-panel .canvas-agent-session-actions {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+}
+
+.canvas-agent-panel .canvas-agent-session-open:focus-visible {
+    outline: 2px solid var(--agent-focus-ring);
+    outline-offset: 2px;
+}
+
+.canvas-agent-panel .canvas-agent-session-item:hover {
+    background: var(--agent-surface-hover);
+}
+
 .canvas-agent-panel [data-agent-drag-handle] {
     cursor: grab;
     touch-action: none;

@@ -28,7 +28,7 @@ import { AGENT_ATTACHMENT_MAX, appendAgentNodeReferences, checkAgentAttachmentFi
 import type { CloudAgentChatAttachment } from "./agent-attachments";
 import { AgentContextRing, AgentApprovalCard, AgentComposerControls } from "./agent-panel-controls";
 import { AgentLauncher, AgentPanelHeader } from "./agent-panel-chrome";
-import { AgentSessionSidebar } from "./agent-session-sidebar";
+import { AgentSessionDrawer, AgentSessionSidebar, useAgentSessionDrawerNarrow } from "./agent-session-sidebar";
 import { AgentContextTraceView } from "./agent-trace-view";
 import { AgentPanelSettings } from "./agent-panel-settings";
 import { AgentImageApprovalSettings } from "./agent-image-approval-settings";
@@ -338,6 +338,8 @@ export function AgentPanel({
         width: bindings.dock?.width || 420,
         onWidthChange: bindings.dock?.onResize,
     });
+    const sessionDrawerNarrow = useAgentSessionDrawerNarrow();
+    const inlineSessions = !sessionDrawerNarrow && typeof panelLayout.style.width === "number" && panelLayout.style.width >= 720;
     const panelRef = useRef<HTMLElement>(null);
     const status = state.run?.status || "idle";
     const statusColor = status === "failed" ? "#e66b6b" : status === "rejected" || status === "cancelled" ? theme.node.muted : status === "waiting_approval" ? "#d6a24a" : status === "running" || status === "queued" ? "#69c29b" : theme.node.muted;
@@ -1043,6 +1045,19 @@ export function AgentPanel({
         </motion.div>
     );
 
+    const sessionListProps = {
+        conversations: state.conversations,
+        activeConversationId: state.activeConversationId,
+        theme,
+        onNew: newConversation,
+        onOpen: openConversation,
+        onDelete: (id: string) => void controller?.archiveConversation(id),
+        onTogglePin: (id: string) => {
+            const record = state.conversations.find((item) => item.id === id);
+            controller?.setConversationPinned(id, record?.adapterData?.pinned !== true);
+        },
+    };
+
     const content =
         view === "trace" ? (
             <motion.div key="trace" className="flex min-h-0 flex-1" initial={{ opacity: 0, x: 18 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 18 }} transition={{ duration: reducedMotion ? 0 : 0.18 }}>
@@ -1074,22 +1089,6 @@ export function AgentPanel({
                     onBack={() => setView("chat")}
                     extension={bindings.settingsExtension}
                     modelFilter={modelFilter}
-                />
-            </motion.div>
-        ) : view === "history" ? (
-            <motion.div key="history" className="flex min-h-0 flex-1" initial={{ opacity: 0, x: 18 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 18 }} transition={{ duration: reducedMotion ? 0 : 0.18 }}>
-                <AgentSessionSidebar
-                    conversations={state.conversations}
-                    activeConversationId={state.activeConversationId}
-                    theme={theme}
-                    onNew={newConversation}
-                    onOpen={openConversation}
-                    onDelete={(id) => void controller?.archiveConversation(id)}
-                    onTogglePin={(id) => {
-                        const record = state.conversations.find((item) => item.id === id);
-                        controller?.setConversationPinned(id, record?.adapterData?.pinned !== true);
-                    }}
-                    onClose={() => setView("chat")}
                 />
             </motion.div>
         ) : (
@@ -1150,10 +1149,14 @@ export function AgentPanel({
                         </button>
                     </>
                 )}
-                <div className="canvas-agent-panel-content flex min-h-0 flex-1 flex-col">
-                    <AnimatePresence mode="wait" initial={false}>
-                        {content}
-                    </AnimatePresence>
+                <div className="canvas-agent-session-layout relative flex min-h-0 min-w-0 flex-1">
+                    {inlineSessions ? <AgentSessionSidebar {...sessionListProps} /> : null}
+                    <div className="canvas-agent-panel-content flex min-h-0 min-w-0 flex-1 flex-col">
+                        <AnimatePresence mode="wait" initial={false}>
+                            {content}
+                        </AnimatePresence>
+                    </div>
+                    <AgentSessionDrawer {...sessionListProps} open={open && !inlineSessions && view === "history"} onClose={() => setView("chat")} />
                 </div>
             </motion.aside>
             {open ? (

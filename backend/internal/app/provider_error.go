@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	contentModerationErrorCode = taskmod.ContentModerationErrorCode
+	contentModerationErrorCode    = taskmod.ContentModerationErrorCode
 	contentModerationRetryMessage = "内容审核未通过，请修改提示词后重新生成；原任务不能直接重试"
 )
 
