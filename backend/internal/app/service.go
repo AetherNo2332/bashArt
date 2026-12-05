@@ -36,7 +36,6 @@ import (
 
 type Service struct {
 	agentDefinitions         *agentDefinitionRegistry
-	generationEngine         *generation.Engine
 	generationOnce           sync.Once
 	repo                     *repository.Repository
 	dataDir                  string
@@ -89,6 +88,7 @@ type Service struct {
 	skills                   *skills.Service
 	tools                    *tools.Service
 	prompts                  *prompts.Service
+	generation               *generation.Engine
 	auth                     *auth.Service
 	sms                      *sms.Service
 	canvas                   *canvas.Service

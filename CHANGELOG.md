@@ -22,6 +22,10 @@
 - 画布 Agent 命令面接通生成：`canvas` 的 `run` 成为计划内生成步骤，审批按稳定 opId 逐项决策并显示条目数、模型、规格与预估积分；`new ... --run` 在编译期展开为 `new && run @new`，建完节点立即提交生成，结果仍逐条回写节点。
 - 批量生成不再有独立模型工具 `generate_media_batch`：模型统一使用 `canvas run`（含 `--canary`）提交，`media_batch_control` 保留放行、重试、取消与进度查询。工具 schema 升级为 `cloud-agent-tools/v31`；旧配方声明该工具时会被静默剔除并在运行说明中提示。
 - 审批期生成卡片与执行使用同一份编译展开和准入链路，nodeID 只在单次执行内存态传递，不写入运行检查点；升级无需数据库迁移，旧工具历史记录仍可读，进行中的旧批次仍按原状态机收尾。
+## v1.8.3(6ee60e5)
+
+- 完成后端画布生成域引擎 `generation.Engine` 落地与组合根接入：将声明式协议执行、请求签名（Bearer / Header / Query / Basic / Anthropic / Gemini / Volcengine-V4 / AWS-SigV4 / TC3）、异步轮询与分离式回查、取消与故障恢复查询、进度提取以及统一契约/错误分类收拢到 `internal/generation`，并由 `app.Service` 统一构造注入执行；清空 5 项 `internal/architecture/baseline.json` 复杂度/行数存量债务并下调 `provider_http_client.go` 行数基线。
+- 无数据库迁移或外部接口协议破坏性变更，保留现有任务中心、云端工作流与遗留协议兼容回退路径。
 
 ## v1.8.3(99996ea)
 
