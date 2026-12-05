@@ -7,12 +7,12 @@
   {
     "from": "internal/canvas/commands/host_mutation.go:func:Service.ExecuteHost.func1:complexity",
     "to": "internal/canvas/commands/host_mutation.go:func:Service.ExecuteHostPolicy.func1:complexity",
-    "reason": "迁移到 task 模块，复杂度/行数债额不变"
+    "reason": "宿主写入改为显式 HostPolicy，复杂度/行数债额不变"
   },
   {
     "from": "internal/canvas/commands/host_mutation.go:func:Service.ExecuteHost:lines",
     "to": "internal/canvas/commands/host_mutation.go:func:Service.ExecuteHostPolicy:lines",
-    "reason": "迁移到 task 模块，复杂度/行数债额不变"
+    "reason": "宿主写入改为显式 HostPolicy，复杂度/行数债额不变"
   },
   {
     "from": "internal/canvas/tasks/emotion.go:func:CompositeEmotion:complexity",

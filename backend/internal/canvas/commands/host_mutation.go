@@ -21,6 +21,8 @@ type HostPolicy struct {
 	AllowSourceAttribution      bool
 }
 
+// ExecuteHost 是零策略兼容入口，只保留给既有测试与内部工具；生产写入口必须使用
+// ExecuteHostPolicy 显式声明门禁，新代码不得调用。
 func (s *Service) ExecuteHost(ctx context.Context, p identity.Principal, req Command, domain string, input any, history bool, mutate HostMutation, source ...identity.Principal) (Receipt, bool, error) {
 	return s.ExecuteHostPolicy(ctx, p, req, HostPolicy{}, domain, input, history, mutate, source...)
 }
