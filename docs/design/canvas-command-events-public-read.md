@@ -55,9 +55,9 @@
 | `events` | array | 事件页（元素见 3.4），按 sequence 升序 |
 | `nextCursor` | string \| null | 不透明续传游标（当前编码=十进制 seq 字符串；形态允许未来内嵌 epoch，客户端不得解析内容）；null=已到权威水位 |
 | `catchUpState` | string enum | 见 3.5；每响应必含 |
-| `reset` | Snapshot object \| null（omitempty） | 仅 `epochMismatch/missingOrStale/resetRequired` 时必含：权威快照全量参照，复用既有 `Snapshot` 结构（`contracts.go:15-27`），不新造类型 |
+| `reset` | 公共 reset DTO \| null（omitempty） | 仅 `epochMismatch/missingOrStale/resetRequired` 时必含：字段 `{canvasId, documentEpoch, revision, eventSeq, document}`；`document` 与既有 `GET /canvas-projects/:id` 返回的原始文档 JSON 一致（`canvas/user_data.go:234-240` → `CanvasDocumentJSON`，json.RawMessage）；内部 `Snapshot` 结构（含 entityVersions/entityGenerations/protocolVersion 等写面字段）不出域包（D1-6 修订） |
 
-**权威投影 vs 权威快照边界**（裁决 D1-6）：权威投影=本端点分页事件+权威水位（用于追赶）；权威快照=`Snapshot` 结构全文档（用于 reset 与异常恢复；异常恢复保留草稿、不回滚已确认业务写入属 D2 前端语义，本端点只提供权威参照）。
+**权威投影 vs 权威快照边界**（裁决 D1-6，修订）：权威投影=本端点分页事件+权威水位（用于追赶）；权威快照=公共 reset DTO（用于 reset 与异常恢复的全量参照，`document` 与既有 `GET /canvas-projects/:id` 原始文档 JSON 一致；异常恢复保留草稿、不回滚已确认业务写入属 D2 前端语义，本端点只提供权威参照）。内部 `Snapshot` 结构（含写面 CAS 字段）只作域包内部载体，不直接序列化到公共面。
 
 ### 3.4 events 元素（可见投影，白名单）
 
@@ -69,10 +69,10 @@
 | `operationId` | string | 服务端幂等键；D2 跨通道 ACK 去重键（HTTP 回执与 WS `canvas_changed` 同键） | `realtime.go:189`、`operations_apply.go:96-130` 幂等先例 |
 | `actorKind` | string，可空 | `"agent"`=Agent 写；空=浏览器/程序投影写。沿用既有二值语义，不暴露内部 actorId | `contracts.go:29-31/40`、WS actor 二值化 `realtime.go:176-179` |
 | `changes` | ChangeSet object | 实际受影响范围（写核产出，服务端合并/衍生覆盖后；本端点不重新 diff/shrink/covers） | `contracts.go:176-182`；合同 §4-2 |
-| `reset` | Snapshot \| null（omitempty） | 仅墓碑/换代等自带全量参照的事件携带（复用事件内嵌 reset 现状，`canvas_command_projection.go:171-173`） | 同左 |
+| `reset` | 公共 reset DTO \| null（omitempty） | 仅墓碑/换代等自带全量参照的事件携带；事件内嵌快照（含 legacy 投影路径内嵌的 clientId/actorId/entityVersions 等内部字段，`canvas_command_projection.go:158/160/171-173`）由服务端剥离后按 §3.3 口径投影，不透传内部字段 |
 | `occurredAt` | string(date-time) | 事件行 `CreatedAt` 公共化 | 命名先例 `creationplatform/contract.go:287` |
 
-**明确排除**（裁决 D1-7；合同 §4-6/§6-9）：`inverse`、`clientId`、`actorId`、`entityVersions`、`entityGenerations`、`expectedVersions`、`protocolVersion`。内部 `Receipt` 结构不出 `commands` 域包；公共 DTO 独立定义（json tag 与 openapi schema 一致）。
+**明确排除**（裁决 D1-7；合同 §4-6/§6-9）：`inverse`、`clientId`、`actorId`、`entityVersions`、`entityGenerations`、`expectedVersions`、`protocolVersion`。内部 `Receipt` 结构不出 `commands` 域包；公共 DTO 独立定义（json tag 与 openapi schema 一致）。该排除同样适用于事件行内嵌的快照与 legacy 载荷（legacy 投影会把内部字段写进 EventJSON）——服务端公共投影时一律剥离。
 
 ### 3.5 追赶分类 `catchUpState`（裁决 D1-5）
 
@@ -107,8 +107,8 @@ enum：`contiguous` | `epochMismatch` | `missingOrStale` | `resetRequired`
 | D1-3 | `epoch` 参数规则：`after>0` 必带、mismatch 即 `epochMismatch`+reset；`after=0` 缺省=初始全量投影 | 合同 §4-4；`document_epoch_mismatch` 先例 |
 | D1-4 | D1 不引入清理/保留期；`missingOrStale` 仅保留判定路径（触发条件：游标越过可追溯下界，现状恒不可达）；保留期如后续需要，参照平台「保留期+`pruned_before` 水位」同构方案另行裁决 | SA-7 §2 零清理核实；合同 §8.3（生命周期决策须登记迁移/备份/回退风险，不夹带） |
 | D1-5 | `catchUpState` 四值枚举与五分类映射（§3.5 表）；命名仓内无先例，为本设计裁决 | 合同 §6-4 话术固定 |
-| D1-6 | 复用既有 `Snapshot` 类型表达权威快照，不新造类型；事件内嵌 reset 直接映射响应级 reset | SA-7 §3⑤；`contracts.go:15-27/47` |
-| D1-7 | 可见面白名单=§3.4 字段；排除清单=合同 §4-6/§6-9 点名字段+内部写面 CAS 细节+`protocolVersion` | 合同 §4-6/§6-9；`contracts.go:33-48` |
+| D1-6（修订） | 权威快照以**公共 reset DTO**表达：`{canvasId, documentEpoch, revision, eventSeq, document}`，`document` 与既有 `GET /canvas-projects/:id` 的原始文档 JSON 一致（`canvas/user_data.go:234-240`）；内部 `Snapshot` 类型不直接序列化到公共面（含 entityVersions/entityGenerations/protocolVersion 等写面字段），仅作域包内部载体；事件内嵌 reset（含 legacy 快照）经服务端剥离后映射为公共 reset DTO | 修订原因：legacy 投影路径在事件/快照内嵌内部字段（`canvas_command_projection.go:158/160`），Snapshot 直出会违反合同 §4-6；原「复用 Snapshot 不新造类型」（SA-7 §3⑤；`contracts.go:15-27/47`）予以修订，待复审确认 |
+| D1-7 | 可见面白名单=§3.4 字段；排除清单=合同 §4-6/§6-9 点名字段+内部写面 CAS 细节+`protocolVersion`；排除口径同样适用于事件行内嵌快照/legacy 载荷 | 合同 §4-6/§6-9；`contracts.go:33-48`；`canvas_command_projection.go:158/160` |
 | D1-8 | 不采用 `resyncRequired` 布尔（信号唯一化） | 实施方裁决，待复审确认 |
 | D1-9 | share/协作面**不开放**本事件读面（D1 仅 owner `canvas.read` 通道）；如需开放另行裁决（share 路由与 commands 鉴权是两套体系） | 现状核实（SA-7 §1.6）；待复审确认 |
 | D1-10 | 本期零 schema 迁移；如真实恢复设计后续需要，另列迁移/备份/回退风险 | 合同 §9；SA-7 §3③ |
@@ -131,7 +131,7 @@ enum：`contiguous` | `epochMismatch` | `missingOrStale` | `resetRequired`
 
 ## 8. 待复审确认清单
 
-1. `catchUpState` 命名与四值枚举（D1-5）；2. `epoch` 参数强制性规则（D1-3）；3. 弃用 `resyncRequired`（D1-8）；4. `protocolVersion` 排除口径（D1-7）；5. share 面不开放（D1-9）；6. `limit` 默认 200（D1-2）；7. `occurredAt` 纳入；8. `missingOrStale` 命名与保留判定路径（D1-4）；9. 权威水位不拆独立端点（§4 末条）。
+1. `catchUpState` 命名与四值枚举（D1-5）；2. `epoch` 参数强制性规则（D1-3）；3. 弃用 `resyncRequired`（D1-8）；4. `protocolVersion` 排除口径（D1-7）；5. share 面不开放（D1-9）；6. `limit` 默认 200（D1-2）；7. `occurredAt` 纳入；8. `missingOrStale` 命名与保留判定路径（D1-4）；9. 权威水位不拆独立端点（§4 末条）；10. reset DTO 公共形态与 D1-6 修订（document 与既有全量 GET 原始文档 JSON 一致、事件内嵌快照剥离口径）。
 
 ## 9. 与历史文档关系
 
