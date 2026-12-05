@@ -8,7 +8,7 @@ import (
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/taskruntime"
+	"yingce/backend/internal/task/runtime"
 )
 
 // CancelHost 是 app 组合根对取消收尾的宿主能力；所有方法必须幂等。

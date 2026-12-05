@@ -9,7 +9,7 @@ import (
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	taskmod "yingce/backend/internal/task"
-	"yingce/backend/internal/taskruntime"
+	"yingce/backend/internal/task/runtime"
 )
 
 func taskHasAgentOrigin(raw string) bool {

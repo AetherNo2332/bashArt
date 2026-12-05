@@ -9,7 +9,7 @@ import (
 	"yingce/backend/internal/canvas/mediaversions"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/taskruntime"
+	"yingce/backend/internal/task/runtime"
 )
 
 // DiagnosticFacts 是模型可读的持久任务事实合同；canvas reads、task_get 与
