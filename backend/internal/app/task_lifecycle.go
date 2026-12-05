@@ -10,6 +10,7 @@ import (
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
 )
 
 // taskLifecycleCoordinator 负责任务重试与取消这类会改变任务状态的写命令。
@@ -124,32 +125,16 @@ func validateTaskRetryState(task *model.Task) error {
 	return nil
 }
 
-// 只使用锁定的旧执行证据授权释放；缺少诊断或上游状态不明不能推断为未提交。
+func taskUpstreamSubmitted(task *model.Task) bool {
+	return taskmod.UpstreamSubmitted(task)
+}
+
+func taskStageAllowsUserCancellation(status model.TaskStatus, stage string) bool {
+	return taskmod.StageAllowsUserCancellation(status, stage)
+}
+
 func authorizeRetryBillingRelease(repo *repository.Repository, task *model.Task, order *model.BillingOrder) error {
-	diagnostic := taskExecutionDiagnostic(task)
-	if task.MediaRecoveryJSON != "" || task.ResultJSON != "" || task.TextDraft != "" ||
-		task.ProviderCancelStatus == model.ProviderCancelStatusRequested || task.ProviderCancelStatus == model.ProviderCancelStatusUncertain ||
-		(diagnostic != nil && (diagnostic.Code == "result_persistence_failed" || diagnostic.RetryClass == "recover_result")) {
-		return repository.ErrTaskBillingReview
-	}
-	hasSuccessfulCall, err := repo.BillingOrderHasSuccessfulBillableCall(order.ID)
-	if err != nil {
-		return err
-	}
-	if hasSuccessfulCall {
-		return repository.ErrTaskBillingReview
-	}
-	if diagnostic != nil && !diagnostic.TaskSubmitted && diagnostic.SubmissionOutcome == "not_submitted" && task.ProviderRequestID == "" && order.ProviderRequestID == "" {
-		return nil
-	}
-	terminalFailure, err := repo.BillingOrderHasTerminalFailure(order.ID)
-	if err != nil {
-		return err
-	}
-	if !terminalFailure {
-		return repository.ErrTaskBillingReview
-	}
-	return nil
+	return taskmod.AuthorizeRetryBillingRelease(repo, task, order)
 }
 
 func (w *taskLifecycleCoordinator) cancelTask(ctx context.Context, userID string, id string) (*model.Task, error) {
@@ -255,23 +240,4 @@ func (w *taskLifecycleCoordinator) cancelTaskWithIntent(_ context.Context, userI
 	}
 
 	return taskForOutput(*task), nil
-}
-
-// taskUpstreamSubmitted 表示任务已进入上游提交/生成阶段，可能已经产生上游费用。
-// 调用方应先 hydrateTaskProviderRequestID，避免 request ID 尚未写回时误判。
-func taskUpstreamSubmitted(task *model.Task) bool {
-	return strings.TrimSpace(task.ProviderRequestID) != "" || task.MediaStage != "" || !taskStageAllowsUserCancellation(task.Status, task.Stage)
-}
-
-func taskStageAllowsUserCancellation(status model.TaskStatus, stage string) bool {
-	switch strings.ToLower(strings.TrimSpace(stage)) {
-	case "":
-		return status == model.TaskStatusQueued
-	case "queued", "等待队列调度":
-		return true
-	case "后端接管任务", "正在准备创作":
-		return status == model.TaskStatusRunning || status == model.TaskStatusQueued
-	default:
-		return false
-	}
 }

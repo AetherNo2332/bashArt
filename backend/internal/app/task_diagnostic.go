@@ -13,15 +13,9 @@ import (
 )
 
 func taskHasAgentOrigin(raw string) bool {
-	var input struct {
-		Metadata struct {
-			Source string `json:"source"`
-		} `json:"metadata"`
-	}
-	return json.Unmarshal([]byte(raw), &input) == nil && input.Metadata.Source == "cloud_agent"
+	return taskmod.HasAgentOrigin(raw)
 }
 
-// 诊断清洗与记录的归属在 internal/taskruntime；writeback 展示与读取仍留 app。
 func safeTaskDiagnosticMessage(message string) string {
 	return taskruntime.SafeTaskDiagnosticMessage(message)
 }
