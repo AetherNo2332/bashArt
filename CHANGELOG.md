@@ -1,4 +1,10 @@
 # CHANGELOG
+## v1.8.3(6426fe4)
+
+- 修复画布任务 ProjectID 语义回归：命令提交与分镜拆分恢复 ProjectID = canvasID，同时继续双写 CanvasID；Agent 读画布、`task_get`、运行上下文重建与节点新版本校验恢复原有行为。
+- 视频任务前置校验恢复只覆盖 `video_*`，canvas_video 不再被误拦；删除画布时清理任务 canvas_id 残留，项目任务保留真实项目归属。
+- 补 v117 回填的 Postgres 用例（未配置测试库时跳过）；v117 列与迁移期双读保持不变。
+
 ## v1.8.3(2f61c6c)
 
 - 任务系统拆为独立 `backend/internal/task` 域包：查询/列表、创建预检与幂等、准入、重试/取消、输出摘要、worker 策略、配额、媒体项目归属与恢复素材登记由 task 拥有；app 只保留窄 host 适配与错误映射。

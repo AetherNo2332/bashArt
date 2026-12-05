@@ -27,8 +27,9 @@ description: 当前项目已实现功能的手工验证清单与未确认边界
 - 已实现：输出摘要/计费事实/预览、worker 超时与进度策略、能力与输出资源解析、存储配额、媒体项目归属、音频实测时长与恢复素材登记迁入 task；媒体检查点类型与确定性素材 ID 由 task 定义，app 以类型别名兼容。
 - 已实现：`canvas/tasks` 整体迁为 `backend/internal/task/canvasbinding`，契约生成器同步迁移；`canvas/commands` 不再包含任务语义（通用引用校验、显式 `HostPolicy`），`ExecuteHost` 保留零策略兼容入口。
 - 已实现：`internal/taskruntime` 合并为 `internal/task/runtime`，计费/终态/诊断清洗/地址脱敏随包迁移，上游终态通过 `TerminalFailure` 窄接口识别。
-- 已实现：Schema 117 为 `tasks` 增加 `canvas_id`，从任务绑定与旧画布归属幂等回填；画布任务提交不再把画布 ID 写入 `ProjectID`，任务列表按 `project_id OR canvas_id` 双读。
-- 自动验证：VM3 `go test ./internal/task/... ./internal/canvas/commands ./internal/database ./internal/architecture` 通过；`./internal/app` 全量仅剩 ffprobe/ffmpeg 环境失败；`check-architecture-baseline --base cc15f53` 验证 15 条同额搬迁。
+- 已实现：Schema 117 为 `tasks` 增加 `canvas_id`，从任务绑定与旧画布归属幂等回填；画布任务同时写 `ProjectID = canvasID` 与 `CanvasID = canvasID`，任务列表按 `project_id OR canvas_id` 双读，真实项目 ID 切换留待独立迁移。
+- 已修复：审查发现的 ProjectID 语义回归恢复为画布 ID（保留 CanvasID 双写），Agent 读画布、`task_get`、运行上下文重建与节点新版本校验恢复；`canvas_video` 不再走 `video_*` 配置校验；删画布清理 `canvas_id` 残留。
+- 自动验证：VM3 定向 `go test ./internal/task/... ./internal/architecture ./internal/database ./internal/canvas/mediaversions ./internal/canvas/commands` 与 app 专项通过；`check-architecture-baseline --base cc15f53` 验证 15 条同额搬迁。
 - [ ] 浏览器实机确认画布提交后任务列表按项目/画布都能查到，Agent 重试/取消与素材登记无回归。
 - [ ] 测试环境完成 SQLite 与 PostgreSQL 的 v116 → v117 升级，确认回填数量与旧数据双读结果一致。
 
