@@ -3,8 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
-	"time"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -103,103 +101,41 @@ func (w *taskLifecycleCoordinator) cancelTask(ctx context.Context, userID string
 	return w.cancelTaskWithIntent(ctx, userID, id, model.TaskCancellationIntent{Source: model.TaskCancellationUserRequest, ActorID: userID})
 }
 
-func (w *taskLifecycleCoordinator) cancelTaskWithIntent(_ context.Context, userID string, id string, intent model.TaskCancellationIntent) (*model.Task, error) {
-	s := w.service
-	switch intent.Source {
-	case model.TaskCancellationUserRequest, model.TaskCancellationParentCancelled, model.TaskCancellationParentFailed, model.TaskCancellationWorkerContext:
-	default:
-		return nil, BadAuthRequest("取消请求缺少有效来源")
+func (w *taskLifecycleCoordinator) cancelTaskWithIntent(ctx context.Context, userID string, id string, intent model.TaskCancellationIntent) (*model.Task, error) {
+	value, err := taskmod.NewCanceller(w.service.repo, cancelHost{service: w.service}).Cancel(ctx, userID, id, intent)
+	var life *taskmod.LifecycleError
+	if errors.As(err, &life) {
+		return nil, &AppError{Status: life.Status, Code: life.Code, Reason: kernel.ErrorReason(life.Reason), Message: life.Message, Retryable: life.Retryable}
 	}
-	task, err := s.repo.TaskForUser(userID, id)
 	if err != nil {
 		return nil, err
 	}
-	if task.Status != model.TaskStatusQueued && task.Status != model.TaskStatusRunning {
-		if task.Status == model.TaskStatusCancelled {
-			return taskForOutput(*task), nil
-		}
-		return nil, fmt.Errorf("任务当前状态为 %s，无法取消", task.Status)
-	}
+	return taskForOutput(*value), nil
+}
 
-	// 先从账单和请求日志补齐上游 ID，再做条件更新。取消与 worker 完成之间
-	// 以数据库终态为准，避免“用户已取消但迟到结果又把任务写成成功”。
-	s.hydrateTaskProviderRequestID(task)
-	// 用户一旦看到任务进入上游提交/生成阶段，即使 request ID 尚未来得及写回，
-	// 也必须按“可能已经产生上游费用”处理。父任务失败和 worker context 属于
-	// 内部协调，仍需继续走下面的上游取消/对账流程，不能被这条 UI 规则截断。
-	if intent.Source == model.TaskCancellationUserRequest && taskUpstreamSubmitted(task) {
-		return nil, BadAuthRequest("第三方请求已提交，任务不可取消")
-	}
-	originalStatus := task.Status
-	now := time.Now()
-	if intent.RequestedAt.IsZero() {
-		intent.RequestedAt = now
-	}
-	task.Error = "任务已取消"
-	recordTaskDiagnostic(task, "cancellation", "task_cancelled", taskSubmissionOutcome(task, originalStatus == model.TaskStatusQueued), "reconcile_cancellation", nil)
-	intent.Diagnostic = *task.Diagnostic
-	cancelled, err := s.repo.CancelTaskIfStatus(userID, id, task.Status, now, intent)
-	if err != nil {
-		return nil, err
-	}
-	if !cancelled {
-		latest, latestErr := s.repo.TaskForUser(userID, id)
-		if latestErr != nil {
-			return nil, latestErr
-		}
-		if latest.Status == model.TaskStatusCancelled {
-			return taskForOutput(*latest), nil
-		}
-		return nil, errors.New("任务状态已变化，请刷新后重试")
-	}
+// cancelHost 把 Service 的取消收尾能力接到 task 的窄端口。
+type cancelHost struct{ service *Service }
 
-	task.Status = model.TaskStatusCancelled
-	task.Stage = "任务已取消"
-	task.Error = "任务已取消"
-	task.CompletedAt = &now
-	task.CancellationSource, task.CancellationActorID, task.CancellationRequestedAt = intent.Source, intent.ActorID, &intent.RequestedAt
-	s.cancelActiveTask(task.ID)
+func (h cancelHost) CancelActiveTask(taskID string) { h.service.cancelActiveTask(taskID) }
 
-	// 这些收尾操作必须幂等；任何单项失败都记录日志，但不能让已经落库的
-	// cancelled 状态重新对用户表现为“取消失败”。
-	if err := s.finalizeTaskTextReplay(task.ID, model.TaskStatusCancelled); err != nil {
-		_ = s.log(task.UserID, task.ID, "error", "取消任务后归并文本回放失败", err.Error())
-	}
-	_ = s.log(task.UserID, task.ID, "warn", "任务取消请求已保存", task.CancellationSource)
+func (h cancelHost) FinalizeTextReplay(taskID string, status model.TaskStatus) error {
+	return h.service.finalizeTaskTextReplay(taskID, status)
+}
 
-	if task.ProviderRequestID != "" {
-		// 上游取消可能需要轮询确认，不能阻塞取消接口；请求上下文也不能因
-		// 浏览器关闭而中断。后台对账会继续负责退款或费用核对。
-		cancelTask := *task
-		started := s.runWorkerTask(func() {
-			requestCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if err := s.requestProviderCancellation(requestCtx, &cancelTask); err != nil {
-				_ = s.log(cancelTask.UserID, cancelTask.ID, "error", "发送上游取消请求失败", err.Error())
-			}
-		})
-		if !started {
-			// drain 后不能启动未登记 goroutine；当前 HTTP 请求同步完成首次取消，
-			// http.Server.Shutdown 会等待该请求，后续确认仍由持久化对账恢复。
-			requestCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			if err := s.requestProviderCancellation(requestCtx, &cancelTask); err != nil {
-				_ = s.log(cancelTask.UserID, cancelTask.ID, "error", "发送上游取消请求失败", err.Error())
-			}
-			cancel()
-		}
-	} else {
-		var billingErr error
-		if originalStatus == model.TaskStatusQueued {
-			billingErr = s.taskBilling().RefundBilling(task.BillingOrderID, "任务取消且尚未开始执行；来源："+intent.Source)
-		} else {
-			// running 任务可能已经发起上游调用但尚未把 request ID 写回，不能
-			// 直接退款后放任上游继续生成，先冻结为待核对更安全。
-			billingErr = s.taskBilling().MarkBillingUncertain(task.BillingOrderID, "取消时上游请求 ID 尚未确认，费用待核对；来源："+intent.Source)
-		}
-		if billingErr != nil {
-			_ = s.log(task.UserID, task.ID, "error", "取消任务后处理积分失败，已保留人工核对线索", billingErr.Error())
-		}
-	}
+func (h cancelHost) Log(userID, taskID, level, message, payload string) error {
+	return h.service.log(userID, taskID, level, message, payload)
+}
 
-	return taskForOutput(*task), nil
+func (h cancelHost) RunWorkerTask(run func()) bool { return h.service.runWorkerTask(run) }
+
+func (h cancelHost) RequestProviderCancellation(ctx context.Context, value *model.Task) error {
+	return h.service.requestProviderCancellation(ctx, value)
+}
+
+func (h cancelHost) RefundBilling(orderID, reason string) error {
+	return h.service.taskBilling().RefundBilling(orderID, reason)
+}
+
+func (h cancelHost) MarkBillingUncertain(orderID, reason string) error {
+	return h.service.taskBilling().MarkBillingUncertain(orderID, reason)
 }
