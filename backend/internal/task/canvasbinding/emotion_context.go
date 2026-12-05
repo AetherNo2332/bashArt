@@ -38,7 +38,7 @@ func (s *Service) captureEmotion(ctx context.Context, tx *repository.Repository,
 	if err = json.Unmarshal(raw, &edit); err != nil || !validRegion(edit.EditRegion) || !validRegion(edit.FaceBox) {
 		return "", nil, commands.BadAuthRequest("表情编辑区域无效")
 	}
-	reads, err := s.commands.ValidateTaskReferences(ctx, tx, p, doc, map[string]any{"sourceResourceId": id})
+	reads, err := s.commands.ValidateReferences(ctx, tx, p, doc, map[string]any{"sourceResourceId": id})
 	if err != nil {
 		return "", nil, err
 	}

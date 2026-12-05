@@ -119,7 +119,7 @@ func (s *Service) Submit(ctx context.Context, p identity.Principal, req SubmitRe
 				return nil, nil, err
 			}
 		}
-		reads, err := s.commands.ValidateTaskReferences(ctx, tx, p, doc, input)
+		reads, err := s.commands.ValidateReferences(ctx, tx, p, doc, input)
 		if err != nil {
 			return nil, nil, err
 		}
