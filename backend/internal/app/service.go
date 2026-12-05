@@ -26,6 +26,7 @@ import (
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/providercatalog"
 	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
 	"yingce/backend/internal/skills"
 	"yingce/backend/internal/sms"
 	"yingce/backend/internal/tools"
@@ -344,28 +345,15 @@ func (s *Service) TasksWithOptions(userID string, options TaskListOptions) ([]Ta
 }
 
 func (s *Service) Task(userID string, id string) (*model.Task, error) {
-	task, err := s.repo.TaskForUser(userID, id)
+	value, err := taskmod.New(s.repo).Query(context.Background(), userID, id)
 	if err != nil {
 		return nil, err
 	}
-	s.hydrateTaskProviderRequestID(task)
-	return taskForOutput(*task), nil
+	return taskForOutput(*value), nil
 }
 
 func (s *Service) hydrateTaskProviderRequestID(task *model.Task) {
-	if task == nil || task.ProviderRequestID != "" {
-		return
-	}
-	if task.BillingOrderID != "" {
-		if order, err := s.repo.BillingOrder(task.BillingOrderID); err == nil {
-			task.ProviderRequestID = strings.TrimSpace(order.ProviderRequestID)
-		}
-	}
-	if task.ProviderRequestID == "" {
-		if providerRequestID, err := s.repo.LatestProviderRequestIDForTask(task.ID); err == nil {
-			task.ProviderRequestID = providerRequestID
-		}
-	}
+	taskmod.HydrateProviderRequestID(s.repo, task)
 }
 
 // 上游请求日志会在任务执行期间更新 provider 状态，终态保存前必须重新合并，避免旧任务对象覆盖可恢复 ID。
