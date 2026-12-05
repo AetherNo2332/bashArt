@@ -8,6 +8,7 @@ import (
 	"maps"
 	"strings"
 	"yingce/backend/internal/model"
+	taskmod "yingce/backend/internal/task"
 )
 
 // Internal admission constraints are not JSON fields. Callers cannot select a
@@ -370,58 +371,6 @@ func providerConfigOptionValue(value any) string {
 	}
 }
 
-// 所有任务输入先收敛为 JSON 对象，确保计费与密钥保护不会因 Go 结构体类型不同而被绕过。
-func normalizeTaskInput(input map[string]any) (map[string]any, error) {
-	if input == nil {
-		return map[string]any{}, nil
-	}
-	encoded, err := json.Marshal(input)
-	if err != nil {
-		return nil, BadAuthRequest("任务输入格式无效")
-	}
-	var normalized map[string]any
-	if err := json.Unmarshal(encoded, &normalized); err != nil {
-		return nil, BadAuthRequest("任务输入格式无效")
-	}
-	if config, ok := normalized["config"].(map[string]any); ok {
-		if encoded, ok := config["imageParameters"].(string); ok {
-			var parameters map[string]any
-			if err := json.Unmarshal([]byte(encoded), &parameters); err != nil || parameters == nil {
-				return nil, BadAuthRequest("图片扩展参数必须为有效对象")
-			}
-			config["imageParameters"] = parameters
-		}
-	}
-	if snapshot, ok := normalized["canvasSnapshot"]; ok {
-		normalized["canvasSnapshot"] = compactPersistedValue(snapshot)
-	}
-	return normalized, nil
-}
-
-func workbenchKindFromTaskInput(input map[string]any, taskType string) string {
-	metadata, ok := input["metadata"].(map[string]any)
-	if !ok || metadata["source"] != "workbench" {
-		return ""
-	}
-	kind := stringValue(metadata["workbenchKind"])
-	if stringValue(input["mode"]) != kind {
-		return ""
-	}
-	switch kind {
-	case model.WorkbenchKindImage:
-		if taskType == "canvas_image" {
-			return kind
-		}
-	case model.WorkbenchKindVideo:
-		if taskType == "canvas_video" || strings.HasPrefix(taskType, "video_") {
-			return kind
-		}
-	}
-	return ""
-}
-
-// createTextReplayTask 创建前端自管的文本持久化任务：状态为 text_replay，
-// 不排队执行、不计 active 队列、不产生计费，仅作为正文增量（text-deltas）的存储容器。
 func (s *Service) createTextReplayTask(userID string, req CreateTaskRequest, normalizedInput map[string]any) (*model.Task, error) {
 	prompt := strings.TrimSpace(req.Prompt)
 	if prompt == "" {
@@ -465,20 +414,21 @@ func (s *Service) createTextReplayTask(userID string, req CreateTaskRequest, nor
 	return taskForOutput(task), nil
 }
 
-// validateTaskType 是任务进入队列前的边界校验。视频任务允许携带具体操作后缀，
-// 其他任务类型必须是已实现的执行分支，避免未知类型落入假成功工作流。
 func validateTaskType(taskType string) error {
-	switch taskType {
-	case "text", "canvas_text", "canvas_image", "canvas_video", "canvas_audio":
-		return nil
+	return taskmod.ValidateType(taskType)
+}
+
+func normalizeTaskInput(input map[string]any) (map[string]any, error) {
+	normalized, err := taskmod.NormalizeInput(input)
+	var invalid *taskmod.InvalidInputError
+	if errors.As(err, &invalid) {
+		return nil, BadAuthRequest(invalid.Message)
 	}
-	if strings.HasPrefix(taskType, "video_") && strings.TrimPrefix(taskType, "video_") != "" {
-		return nil
-	}
-	if taskType == "" {
-		return errors.New("task type is required")
-	}
-	return fmt.Errorf("不支持的任务类型：%s", taskType)
+	return normalized, err
+}
+
+func workbenchKindFromTaskInput(input map[string]any, taskType string) string {
+	return taskmod.WorkbenchKind(input, taskType)
 }
 
 func (s *Service) requireCustomChannelsForTaskInput(input map[string]any) error {
