@@ -9,13 +9,12 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-func reconcileCloudAgentReferenceFields(doc map[string]any, beforeJSON string) error {
+func reconcileCloudAgentReferenceFieldsDoc(doc, before map[string]any) error {
 	if !references.Enabled(doc) {
 		return nil
 	}
-	before, err := creationDocument(beforeJSON)
-	if err != nil {
-		return err
+	if before == nil {
+		before = map[string]any{"nodes": []any{}, "connections": []any{}}
 	}
 	result, err := references.Reconcile(before, doc, capability.BuiltinRegistry(), func() string { return "ref-" + newID() })
 	if err != nil {
@@ -28,6 +27,17 @@ func reconcileCloudAgentReferenceFields(doc map[string]any, beforeJSON string) e
 		doc[key] = value
 	}
 	return nil
+}
+
+func reconcileCloudAgentReferenceFields(doc map[string]any, beforeJSON string) error {
+	if !references.Enabled(doc) {
+		return nil
+	}
+	before, err := creationDocument(beforeJSON)
+	if err != nil {
+		return err
+	}
+	return reconcileCloudAgentReferenceFieldsDoc(doc, before)
 }
 func cloudAgentReferenceError(err error) error {
 	if typed, ok := err.(*references.Error); ok {
@@ -77,11 +87,7 @@ func prepareCloudAgentStoryboardReferenceEdit(repo *repository.Repository, userI
 	if len(args.Patch) != 0 {
 		return nil, BadAuthRequest("引用或产物归属动作不接受行 patch")
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, doc, beforeJSON, err := canvasDocumentMapWithJSON(repo, userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -120,10 +126,10 @@ func prepareCloudAgentStoryboardReferenceEdit(repo *repository.Repository, userI
 	if err != nil {
 		return nil, err
 	}
-	if err = reconcileCloudAgentReferenceFields(doc, canvas.PayloadJSON); err != nil {
+	if err = reconcileCloudAgentReferenceFields(doc, beforeJSON); err != nil {
 		return nil, err
 	}
-	return &cloudAgentStoryboardMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: canvas.PayloadJSON, BeforeSnapshotHash: beforeHash, Preview: cloudAgentApprovalPreview{Kind: "canvas_mutation", Title: "确认修改分镜引用", Description: summary, Items: []cloudAgentApprovalPreviewItem{{Operation: "edit_storyboard", NodeID: args.NodeID, NodeType: "script", NodeTypeLabel: "分镜脚本", Summary: summary, Fields: fields}}}}, nil
+	return &cloudAgentStoryboardMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: beforeJSON, BeforeSnapshotHash: beforeHash, Preview: cloudAgentApprovalPreview{Kind: "canvas_mutation", Title: "确认修改分镜引用", Description: summary, Items: []cloudAgentApprovalPreviewItem{{Operation: "edit_storyboard", NodeID: args.NodeID, NodeType: "script", NodeTypeLabel: "分镜脚本", Summary: summary, Fields: fields}}}}, nil
 }
 
 // applyCloudAgentStoryboardSharedReferences replaces, adds or removes the

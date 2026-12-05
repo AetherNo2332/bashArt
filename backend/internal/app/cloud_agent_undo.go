@@ -1,7 +1,7 @@
 package app
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"reflect"
 	"sort"
@@ -65,28 +65,30 @@ func (s *Service) UndoCloudAgentRun(userID, runID, reason string) (*CloudAgentUn
 	}
 	var result *CloudAgentUndoResult
 	err = s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-		chain, err := cloudAgentUndoMutationChain(repo, userID, runID, current.CanvasID)
-		if err != nil {
-			return err
-		}
-		canvas, live, err := cloudAgentUndoLiveCanvas(repo, userID, current.CanvasID)
-		if err != nil {
-			return err
-		}
-		next, restored, err := cloudAgentUndoDocument(chain, live)
-		if err != nil {
-			return err
-		}
-		previous := canvas.PayloadJSON
-		raw, err := json.Marshal(next)
-		if err != nil {
-			return err
-		}
-		canvas.PayloadJSON = string(raw)
-		if err := cloudAgentUndoSaveCanvas(repo, canvas, previous); err != nil {
-			return err
-		}
-		if err := cloudAgentUndoMarkMutations(repo, userID, runID, chain); err != nil {
+		var restored []string
+		var canvasRev int64
+		if err := repo.CanvasAtomicWrite(context.Background(), userID, current.CanvasID, func(tx *repository.Repository) error {
+			chain, err := cloudAgentUndoMutationChain(tx, userID, runID, current.CanvasID)
+			if err != nil {
+				return err
+			}
+			canvas, live, err := cloudAgentUndoLiveCanvas(tx, userID, current.CanvasID)
+			if err != nil {
+				return err
+			}
+			next, r, err := cloudAgentUndoDocument(chain, live)
+			if err != nil {
+				return err
+			}
+			if err := cloudAgentUndoSaveCanvasDoc(tx, canvas, live, next); err != nil {
+				return err
+			}
+			if err := cloudAgentUndoMarkMutations(tx, userID, runID, chain); err != nil {
+				return err
+			}
+			restored, canvasRev = r, canvas.Revision
+			return nil
+		}); err != nil {
 			return err
 		}
 		state, err := cloudAgentDecode(current)
@@ -96,14 +98,14 @@ func (s *Service) UndoCloudAgentRun(userID, runID, reason string) (*CloudAgentUn
 		state.event(runID, "canvas_undone", map[string]any{
 			"canvasId":        current.CanvasID,
 			"scope":           "run",
-			"revision":        canvas.Revision,
+			"revision":        canvasRev,
 			"restoredNodeIds": restored,
 			"reason":          strings.TrimSpace(reason),
 		})
 		if err := cloudAgentSave(current, &state); err != nil {
 			return err
 		}
-		result = &CloudAgentUndoResult{Revision: canvas.Revision, RestoredNodeIDs: restored}
+		result = &CloudAgentUndoResult{Revision: canvasRev, RestoredNodeIDs: restored}
 		return nil
 	})
 	if err != nil {
@@ -135,24 +137,20 @@ func cloudAgentUndoMutationChain(repo *repository.Repository, userID, runID, can
 
 // cloudAgentUndoLiveCanvas 读取当前画布与可撤销文档。
 func cloudAgentUndoLiveCanvas(repo *repository.Repository, userID, canvasID string) (*model.CanvasProject, map[string]any, error) {
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	canvas, _, live, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, NotFound("画布不存在或无权访问")
 		}
 		return nil, nil, err
 	}
-	live, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		return nil, nil, err
-	}
 	return canvas, live, nil
 }
 
-// cloudAgentUndoSaveCanvas 保存撤销后的画布；并发冲突与编辑租约都归一为
+// cloudAgentUndoSaveCanvasDoc 保存撤销后的画布；并发冲突与编辑租约都归一为
 // agent_undo_conflict。
-func cloudAgentUndoSaveCanvas(repo *repository.Repository, canvas *model.CanvasProject, previous string) error {
-	if err := saveCreationCanvasWithHistory(repo, canvas, previous); err != nil {
+func cloudAgentUndoSaveCanvasDoc(repo *repository.Repository, canvas *model.CanvasProject, previous, desired map[string]any) error {
+	if err := saveCreationCanvasDocumentWithHistory(repo, canvas, previous, desired); err != nil {
 		if errors.Is(err, repository.ErrCreationConflict) {
 			return kernel.AgentUndoConflict("画布刚刚发生了新的修改，请稍后重试撤销", nil)
 		}

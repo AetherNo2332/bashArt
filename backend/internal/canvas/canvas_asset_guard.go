@@ -130,7 +130,11 @@ func (s *Service) ValidateAssetCanvasReferences(userID string, asset model.Asset
 		return err
 	}
 	for _, canvas := range canvases {
-		references, parseErr := MediaAssetReferences(json.RawMessage(canvas.PayloadJSON))
+		rawCanvas, readErr := s.repo.CanvasDocumentJSON(&canvas)
+		if readErr != nil {
+			return kernel.BadAuthRequest("已有画布媒体数据无法解析，已停止修改素材")
+		}
+		references, parseErr := MediaAssetReferences(rawCanvas)
 		if parseErr != nil {
 			return kernel.BadAuthRequest("已有画布媒体数据无法解析，已停止修改素材")
 		}
@@ -165,7 +169,11 @@ func (s *Service) ValidateAssetReplacementCanvasReferences(userID string, replac
 		return err
 	}
 	for _, canvas := range canvases {
-		references, parseErr := MediaAssetReferences(json.RawMessage(canvas.PayloadJSON))
+		rawCanvas, readErr := s.repo.CanvasDocumentJSON(&canvas)
+		if readErr != nil {
+			return kernel.BadAuthRequest("已有画布媒体数据无法解析，已停止替换素材库")
+		}
+		references, parseErr := MediaAssetReferences(rawCanvas)
 		if parseErr != nil {
 			return kernel.BadAuthRequest("已有画布媒体数据无法解析，已停止替换素材库")
 		}

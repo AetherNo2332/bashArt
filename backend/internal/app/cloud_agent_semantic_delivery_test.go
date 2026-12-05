@@ -47,8 +47,11 @@ func TestReplayParamsReadWritePreservesHiddenValues(t *testing.T) {
 			spec["mode"] = "image"
 			spec["modelSelection"] = map[string]any{"kind": "channel", "channelId": "channel", "modelKey": "image-semantic"}
 			spec["options"] = map[string]any{"imageParameters": meta["imageParameters"]}
-			raw, _ := json.Marshal(doc)
-			if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+			canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 				t.Fatal(err)
 			}
 			state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "agent-canvas"}}
@@ -66,8 +69,7 @@ func TestReplayParamsReadWritePreservesHiddenValues(t *testing.T) {
 				// The visible field stays identical while a service-owned value
 				// changes. Replacement must detect that full stored dependency.
 				spec["options"].(map[string]any)["imageParameters"] = `{"transparentBackground":false,"outputFormat":"webp"}`
-				raw, _ := json.Marshal(doc)
-				if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+				if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -116,12 +118,15 @@ func TestReplayParamsReadWritePreservesHiddenValues(t *testing.T) {
 }
 
 func TestReplayHiddenExtensionDoesNotAuthorizeWholeNodeOperation(t *testing.T) {
-	s, db := canvasCommandFixture(t)
+	s, _ := canvasCommandFixture(t)
 	doc, _ := canvasCommandReload(t, s)
 	node := canvasCommandTestNode(doc, "submap-1__text-1")
 	cloudAgentNodeMetadata(node)["unseenExtension"] = "private-author-data"
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "agent-canvas"}}
@@ -131,7 +136,7 @@ func TestReplayHiddenExtensionDoesNotAuthorizeWholeNodeOperation(t *testing.T) {
 	if state.CanvasRead.Targets["submap-1__text-1"] != "" {
 		t.Fatal("unseen extension authorized whole-node operation")
 	}
-	_, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, "rm ./submap-1/text-1/", ""), &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true})
+	_, err = prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, "rm ./submap-1/text-1/", ""), &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true})
 	if err == nil {
 		t.Fatal("whole-node delete accepted unseen extension")
 	}
@@ -140,7 +145,7 @@ func TestReplayHiddenExtensionDoesNotAuthorizeWholeNodeOperation(t *testing.T) {
 func TestReplaySizeReadRejectsCanonicalChanges(t *testing.T) {
 	for _, change := range []string{"size", "modelSelection", "imageResolution"} {
 		t.Run(change, func(t *testing.T) {
-			s, db, _, doc := agentNodeModelFixture(t)
+			s, _, _, doc := agentNodeModelFixture(t)
 			state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "agent-canvas"}}
 			if _, err := cloudAgentReadCanvasCommand(s.repo, "user", state, canvasCommandCall(t, "cat ./video-1/size.txt", ""), s); err != nil {
 				t.Fatal(err)
@@ -151,12 +156,15 @@ func TestReplaySizeReadRejectsCanonicalChanges(t *testing.T) {
 			} else {
 				spec["options"].(map[string]any)[change] = "16:9"
 			}
-			raw, _ := json.Marshal(doc)
-			if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+			canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 				t.Fatal(err)
 			}
 			models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
-			_, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, "edit ./video-1/size.txt 9:16", ""), &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: models})
+			_, err = prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, "edit ./video-1/size.txt 9:16", ""), &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: models})
 			if err == nil {
 				t.Fatal("canonical value changed after read but replacement was allowed")
 			}
@@ -167,7 +175,7 @@ func TestReplaySizeReadRejectsCanonicalChanges(t *testing.T) {
 func TestReplayUnknownPixelsDoNotAuthorizeEmptySizeRead(t *testing.T) {
 	for _, reader := range []string{"command", "state"} {
 		t.Run(reader, func(t *testing.T) {
-			s, db, _, doc := agentNodeModelFixture(t)
+			s, _, _, doc := agentNodeModelFixture(t)
 			node := creationMaps(doc["nodes"])[0]
 			node["type"] = "image"
 			meta := cloudAgentNodeMetadata(node)
@@ -175,12 +183,14 @@ func TestReplayUnknownPixelsDoNotAuthorizeEmptySizeRead(t *testing.T) {
 			spec := meta["generationSpec"].(map[string]any)
 			spec["mode"] = "image"
 			spec["options"].(map[string]any)["size"] = "1234x5678"
-			raw, _ := json.Marshal(doc)
-			if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+			canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 				t.Fatal(err)
 			}
 			state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "agent-canvas"}}
-			var err error
 			if reader == "command" {
 				_, err = cloudAgentReadCanvasCommand(s.repo, "user", state, canvasCommandCall(t, "cat ./video-1/size.txt", ""), s)
 			} else {
@@ -200,18 +210,20 @@ func TestReplayMalformedSizeDoesNotAuthorizeEmptyRead(t *testing.T) {
 	for _, reader := range []string{"command", "state"} {
 		for _, size := range []any{1234, nil, map[string]any{"width": 1234}} {
 			t.Run(reader+"/"+string(mustJSON(size)), func(t *testing.T) {
-				s, db, _, doc := agentNodeModelFixture(t)
+				s, _, _, doc := agentNodeModelFixture(t)
 				node := creationMaps(doc["nodes"])[0]
 				meta := cloudAgentNodeMetadata(node)
 				delete(meta, "size")
 				spec := meta["generationSpec"].(map[string]any)
 				spec["options"].(map[string]any)["size"] = size
-				raw, _ := json.Marshal(doc)
-				if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+				canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 					t.Fatal(err)
 				}
 				state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "agent-canvas"}}
-				var err error
 				if reader == "command" {
 					_, err = cloudAgentReadCanvasCommand(s.repo, "user", state, canvasCommandCall(t, "cat ./video-1/size.txt", ""), s)
 				} else {
@@ -231,14 +243,17 @@ func TestReplayMalformedSizeDoesNotAuthorizeEmptyRead(t *testing.T) {
 func TestReplayCompleteIDReadAllowsCreationWithoutWholeNodeRead(t *testing.T) {
 	for _, empty := range []bool{false, true} {
 		t.Run(map[bool]string{true: "empty-canvas", false: "hidden-author-field"}[empty], func(t *testing.T) {
-			s, db, _, doc := agentNodeModelFixture(t)
+			s, _, _, doc := agentNodeModelFixture(t)
 			if empty {
 				doc["nodes"] = []any{}
 			} else {
 				cloudAgentNodeMetadata(creationMaps(doc["nodes"])[0])["privateExtension"] = "unseen"
 			}
-			raw, _ := json.Marshal(doc)
-			if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+			canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 				t.Fatal(err)
 			}
 			state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "agent-canvas"}}
@@ -278,8 +293,11 @@ func replayImageTransitionFixture(t *testing.T) (*Service, *gorm.DB, map[string]
 	spec["mode"] = "image"
 	spec["modelSelection"] = map[string]any{"kind": "channel", "channelId": "channel", "modelKey": "old-image"}
 	spec["options"] = map[string]any{"imageParameters": meta["imageParameters"]}
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	token, err := s.issueCloudAgentSelectionID("user", cloudAgentSelection{ChannelModelID: "next-image"})

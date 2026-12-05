@@ -54,10 +54,10 @@
 
 ### 1.3 assemble 算法（投影重建）
 
-1. 取可见性上界 `snapshot_rev`（`canvas_projects.revision` 或 `epoch.EventSeq`，均单调：`models_project.go:406`、`models_canvas_commands.go:9`）。
-2. `SELECT entity_key, path, value_json FROM canvas_fields WHERE canvas_id=? AND epoch=? AND deleted=0 AND commit_revision<=:snapshot_rev ORDER BY entity_key, path`。
-3. 按 entity_key 分组，按 path 逐段 `setCanvasPath` 写回嵌套 map（复用 `operations.go:172-197`）。
-4. `node:*`/`connection:*` → 数组；顺序取 `project:*Order` 字段行；其余顶层字段 → `project:<field>`（边界 `planner.go:297-308`）。
+1. 在活跃事务内以 `(canvas_id, epoch)` 读取当前活跃世代最新已提交状态（历史快照仍由 `canvas_document_snapshots` / `CanvasActorHistory` 承担，`canvas_fields` / `canvas_entities` 不承担跨 revision 多版本读）。
+2. `SELECT entity_key, path, value_json FROM canvas_fields WHERE canvas_id=? AND epoch=? AND deleted=0 ORDER BY entity_key, path`（同时过滤已软删除实体；`commit_revision` 仅作更新单调守卫与诊断列，不再用 `commit_revision <= :snapshot_rev` 过滤原地覆盖行，避免后续更新覆盖 `commit_revision` 导致旧快照读漏字段）。
+3. 按 `entity_key` 分组，按可逆解路径段（普通键保持 `metadata.content` 点分形式，含 `.` / `~` / 空串段做逃逸编码）逐段写回嵌套 map；`deleted=0` 且 `value_json="null"` 写为显式 JSON `null`，`deleted=1` 跳过。
+4. `node:*`/`connection:*` → 数组；顺序取 `project:nodeOrder` / `project:connectionOrder` 字段行；其余顶层字段 → `project:<field>`（边界 `planner.go:297-308`）。
 5. 附 row 列元数据（title/revision/updatedAt/viewport）——现状已视作列投影（`cloud_agent_canvas_events.go:281-283`、`:302`）。
 
 复杂度 `O(F·L)`（F=可见字段行、L=平均 path 段数），与现状整份反序列化 `O(S)` 同量级，但可只装配目标实体。
@@ -72,9 +72,9 @@
 
 | 面 | 写入路径 | 读回路径 |
 | --- | --- | --- |
-| browser | operations 的 `Patch/Before` → translate 成字段行 patch；`ExpectedEntityVersions` 由实体 version 映射 | 回执 `Changes+Inverse` apply（`user-data-sync.ts:1781` 固定全量回读退役）；仅 `complete=false` / patch 裁空 / 字段不可见时 GET 投影 |
-| agent | bash canvas 写走内核 + B1 前置门（agent adapter 独立模块） | 账本 / patch 直读字段行；`ls -l`/`cat` 按 entity_key 单实体装配或读投影（待裁决） |
-| program | 走门面 `actor=system`，source 随 Command 进内核 | 同 agent 读面边界 |
+| browser | operations 的 `Patch/Before` → translate 成字段行 patch；`ExpectedEntityVersions` 由实体 version 映射 | 操作面不持业务真相副本、无三方合并；拿 `Receipt.Changes` + 通知按需刷新局部视图 / 按需 GET assemble 投影（`user-data-sync.ts:1781` 固定全量回读与 `complete=false` 回退链一并退役） |
+| agent | bash canvas 写走内核 + B1 前置门（作为后端面子集另行治理） | 账本 / 变更集直读字段行；`ls -l`/`cat` 按 `entity_key` 单实体装配或读投影 |
+| program | 走后端全能力面 `actor=system`，source 随 Command 进内核 | 同后端读面边界 |
 
 ### 2.2 R3 读边界具体划线
 
@@ -107,10 +107,10 @@ fresh cutover：一步切换、不建兼容层/双写/开关、回退靠 git（`
 
 | 刀 | 主题 | 动作 | 验证闸门 |
 | --- | --- | --- | --- |
-| **刀 1** | 真相源 DDL + 迁移（R1/R2/R4 落地） | 新增 `canvas_fields`/`canvas_entities` GORM model + migration；一次性展开脚本 + assemble 逐字段对拍；不保留 `payload_json` 列 | 全部画布 assemble JSON 与原 payload 逐字段相等；字段行数/实体数可解释；迁移事务可重放且 fail-closed |
+| **刀 1** | 真相源 DDL + 迁移（R1/R2 落地，不拆编译） | 新增 `canvas_fields`/`canvas_entities` GORM model + `v115` migration；一次性展开脚本 + `assemble` 逐字段对拍；双驱动 CRUD 仓储；**此 PR 暂留 `payload_json` 列保证主干持续可编可测** | 全部画布 `assemble` JSON 与原 payload 逐字段相等；字段行数/实体数可解释；迁移事务可重放且 fail-closed |
 | **刀 2** | 内核 `persist` 切换（真相源落地内核） | `state()` 改读字段行装配 doc；`persist()` 改字段 patch 落盘，entity version/receipt/event 同事务；补 `Receipt.Inverse`（用途=history/undo/审计，不再喂前端合并）；对外 `Command`/`Receipt` 协议不变。**不新建 patch 投影模块**——`Receipt.Changes`（`service.go:600-605`）本就是字段变更集，写入时天然产出 | commands 测试全绿；幂等/CAS/undo/redo 行为不变；写后 GET 投影一致；无第二套写链 |
 | **刀 3** | 内核重构收口 | `ExecuteHost` 通用化为 task 写端口；清理绕过命令层的 3 处整份写（`cloud_agent_media.go:611-635`、`cloud_agent_undo.go:90`、`canvas_bridge.go:341`）；**退役 Agent patch 生成层**：`cloudAgentObjectChanges`/`cloudAgentShrinkChange`/`cloudAgentPatchCoversDocument`（`cloud_agent_canvas_events.go:20-97,267-292`）随整份 JSON 一起删除，128KB 事件上限压力消失 | 守卫测试：所有画布写经 `Execute`/`ExecuteHost`；生成层符号零命中；actor history 三份 JSON 不变 |
-| **刀 4** | 三面 adapter 统一 | browser operations→Command（MutationID→OperationID）；agent 写走内核 + B1 前置门；program actor=system；账本改字段指纹；post-commit notifier 投递 `Receipt.Changes` 字段变更集（带 surface/origin/seq/mutationId）；**前端=操作面，不持业务真相副本**（高频交互态如草稿/选中/拖拽中间态仍留前端，见 `canvas-patch-retirement-operation-surface.md` §1.1）：交互态在提交点聚合成业务 CRUD 读写请求走内核，渲染按需读 assemble 投影，无三方合并、无写后全量 GET 兜底 | 契约测试 `agentFields ⊆ programFields`（用途=写准入 + 读面收窄）；`ls -l/cat` 行为不变；前端业务副本/rebase/三方合并符号零命中（交互态 store 保留）；三面写均产变更集；全链路 CI 绿 |
+| **刀 4** | 两主面与 Agent 子集统一 + 删列（R4 收口） | 先统一两个主面：browser operations→Command（MutationID→OperationID）+ 前端切操作面，program actor=system；Agent 作为后端子集另行接入（同一内核写锁窗口内做 B1 字段指纹读账本 + `ExpectedEntityVersions` + 审批门）；post-commit 唯一通道改走 `canvasChangeNotifier`（删未接线的 `AfterCommit`）投递 `Receipt.Changes`（带 `surface`/`origin`/`seq`/`mutationId`）；确认全仓零直接读写 `PayloadJSON` 后**物理删除 `canvas_projects.payload_json` 列** | 契约测试 `agentFields ⊆ programFields`（写准入 + 读面收窄）；`ls -l/cat` 行为不变；前端业务副本/rebase/三方合并符号零命中；所有面均产变更集；全链路 CI 绿 |
 
 **与旧 C0–C5 的映射**：刀 1 = 新增（旧提案无，本次因 R1 提前）；刀 2 ↔ 旧 C2（agent 迁入）但落点不同——旧 C2 是在整份 JSON 上迁 agent，刀 2 是直接把内核落盘换成字段行；刀 3 ↔ 旧 C0-C1 契约收敛 + 退役 Agent patch 生成层（旧 C4「patch 公共化」被拆散：投递部分归刀 4 的变更集投递，生成部分直接删除）；刀 4 ↔ 旧 C1/C3/C5（三面迁入 + 前端改操作面 + 去全量 GET/三方合并）。**旧 C 编号作为阶段号仍可引用，但施工顺序按本表刀 1→4。**
 
@@ -158,19 +158,19 @@ CREATE INDEX idx_canvas_fields_entity  ON canvas_fields (canvas_id, epoch, entit
 -- ① 实体级 CAS（事务内先做，RowsAffected/RETURNING 必须为 1）
 UPDATE canvas_entities SET version=:new_rev, commit_revision=:rev, deleted=false, updated_at=now()
  WHERE canvas_id=:cid AND epoch=:ep AND entity_key=:key AND version=:expected AND deleted=false;
--- ② 字段行批量 upsert（同事务、同 commit_revision，批量 200）
+-- ② 字段行批量 upsert（同事务、同 commit_revision，批量 200；含 deleted=EXCLUDED.deleted 且用 <= 兼容同 revision 先删后写）
 INSERT INTO canvas_fields (canvas_id,epoch,entity_key,path,value_json,deleted,commit_revision,operation_id)
 VALUES (...) ON CONFLICT (canvas_id,epoch,entity_key,path) DO UPDATE
-   SET value_json=EXCLUDED.value_json, commit_revision=EXCLUDED.commit_revision, operation_id=EXCLUDED.operation_id
- WHERE canvas_fields.commit_revision < EXCLUDED.commit_revision;
--- ③ assemble 可见性读（快照上界，见 §1.3）
+   SET value_json=EXCLUDED.value_json, deleted=EXCLUDED.deleted, commit_revision=EXCLUDED.commit_revision, operation_id=EXCLUDED.operation_id
+ WHERE canvas_fields.commit_revision <= EXCLUDED.commit_revision;
+-- ③ assemble 可见性读（活跃世代最新已提交状态，WHERE canvas_id=? AND epoch=? AND deleted=0）
 ```
 
 SQLite 库级单写者，多实例共享文件不可靠；服务器部署走 Postgres（MVCC + 行锁 + `idle_in_transaction_session_timeout` 兜底）。
 
 ### 4.4 迁移（R4）
 
-一次性展开脚本作为新 migration 版本（当前最高 `110`，编号实现时确认）：事务内读 `canvas_projects(id,user_id,payload_json,revision)` → 递归展开叶路径（复用 `diffCanvasObject`）→ 写实体行（`version/generation=row.Revision`）+ 字段行（`commit_revision=row.Revision`）→ **assemble 与原 payload 逐字段对拍**（`jsonEqual`，`operations.go:549`）→ 不一致回滚整批（fail-closed）→ 迁移后不保留 `payload_json` 列，GET/历史/分享/备份读 assemble 投影。pre-launch 数据少，可单事务全量完成；新表纳入 `verifyMigrationCoverage`（`cmd/migrate-sqlite-postgres/main.go:71`）。
+一次性展开脚本作为新 migration 版本 **`v115`**（当前 `main` `54ceacceb` 最高已为 `114`，因 PR #163 引入 `agent_canvas_mutation_revision_anchors`）：事务内读 `canvas_projects(id,user_id,payload_json,revision)` → 补充缺失的 `CanvasDocumentEpoch` → 递归展开叶路径 → 写实体行（继承已有 `canvas_entity_versions` 的 `version/generation`，缺失则取 `row.Revision`）+ 字段行（`commit_revision=row.Revision`）→ **assemble 与原 payload 逐字段对拍**（`jsonEqual`，`operations.go:549`）→ 不一致回滚整批（fail-closed）→ **全链切换完成后在收尾阶段物理删除 `payload_json` 列**，GET/历史/分享/备份读 assemble 投影。pre-launch 数据少，可单事务全量完成；新表纳入 `database.Models()`、`MigrateCanvasCommands` 与 `verifyMigrationCoverage`（`cmd/migrate-sqlite-postgres/main.go`）。
 
 ---
 

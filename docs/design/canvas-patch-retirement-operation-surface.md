@@ -72,7 +72,7 @@
 保留：
 - 三面写统一产出变更集（D1 一套 route）——这是「通知变了什么」的载体；
 - envelope 的 `surface`/`origin`/`seq`/`mutationId` 语义（基线方案 §3.6，D1 下继续有效）；
-- post-commit notifier 经 `AfterCommit` 投递（`service.go:625-627`）。
+- post-commit notifier 经 `canvasChangeNotifier`（repository 外层 `transact` 提交钩子）唯一通道投递，停用未在生产接线的 `AfterCommit`。
 
 去掉：
 - `canvasPatch` 的 before/after 成对值与 `previousNodeOrder/previousConnectionOrder`——前端不合并，这些值没有消费者；

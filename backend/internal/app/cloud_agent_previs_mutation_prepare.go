@@ -127,8 +127,12 @@ func prepareCloudAgentPrevisSceneCreate(repo *repository.Repository, userID, can
 	if err := cloudAgentPrevisScenesSize(scenes); err != nil {
 		return nil, err
 	}
+	_, _, beforeJSON, err := canvasDocumentMapWithJSON(repo, userID, canvasID)
+	if err != nil {
+		return nil, err
+	}
 	doc["previsScenes"] = scenes
-	return &cloudAgentPrevisMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: canvas.PayloadJSON, BeforeSnapshotHash: beforeHash, AfterSnapshotHash: cloudAgentCanvasHash(doc), ResultSnapshotHash: creationHash(scene), Operation: "previs_scene_create", SceneID: args.SceneID, Preview: cloudAgentPrevisMutationApprovalPreview("previs_scene_create", args.SceneID, args.Title, []string{"创建受控白模场景", "模板：" + args.TemplateID})}, nil
+	return &cloudAgentPrevisMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: beforeJSON, BeforeSnapshotHash: beforeHash, AfterSnapshotHash: cloudAgentCanvasHash(doc), ResultSnapshotHash: creationHash(scene), Operation: "previs_scene_create", SceneID: args.SceneID, Preview: cloudAgentPrevisMutationApprovalPreview("previs_scene_create", args.SceneID, args.Title, []string{"创建受控白模场景", "模板：" + args.TemplateID})}, nil
 }
 
 func prepareCloudAgentPrevisApplyPatch(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentPrevisMutationPlan, error) {
@@ -178,8 +182,12 @@ func prepareCloudAgentPrevisApplyPatch(repo *repository.Repository, userID, canv
 	if err := cloudAgentPrevisScenesSize(scenes); err != nil {
 		return nil, err
 	}
+	_, _, beforeJSON, err := canvasDocumentMapWithJSON(repo, userID, canvasID)
+	if err != nil {
+		return nil, err
+	}
 	doc["previsScenes"] = scenes
-	return &cloudAgentPrevisMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: canvas.PayloadJSON, BeforeSnapshotHash: canvasSnapshotHash, AfterSnapshotHash: cloudAgentCanvasHash(doc), ResultSnapshotHash: creationHash(scene), Operation: "previs_apply_patch", SceneID: args.SceneID, Preview: cloudAgentPrevisMutationApprovalPreview("previs_apply_patch", args.SceneID, stringValue(scene["title"]), itemsToDetails(items))}, nil
+	return &cloudAgentPrevisMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: beforeJSON, BeforeSnapshotHash: canvasSnapshotHash, AfterSnapshotHash: cloudAgentCanvasHash(doc), ResultSnapshotHash: creationHash(scene), Operation: "previs_apply_patch", SceneID: args.SceneID, Preview: cloudAgentPrevisMutationApprovalPreview("previs_apply_patch", args.SceneID, stringValue(scene["title"]), itemsToDetails(items))}, nil
 }
 
 // cloudAgentPrevisPatchOperationError turns an operation-level validation

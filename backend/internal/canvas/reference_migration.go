@@ -33,7 +33,11 @@ func (s *Service) PreviewCanvasReferenceMigration(userID, canvasID string) (Canv
 	if err != nil {
 		return CanvasReferenceMigrationPreview{}, err
 	}
-	doc, err := canvasReferenceDocument(project.PayloadJSON)
+	rawDoc, err := s.repo.CanvasDocumentJSON(project)
+	if err != nil {
+		return CanvasReferenceMigrationPreview{}, err
+	}
+	doc, err := canvasReferenceDocument(string(rawDoc))
 	if err != nil {
 		return CanvasReferenceMigrationPreview{}, err
 	}
@@ -60,7 +64,11 @@ func (s *Service) MigrateCanvasReferences(userID, canvasID string, req CanvasRef
 	if project.Revision != *req.Revision {
 		return UserDataSummary{}, canvasRevisionConflict()
 	}
-	doc, err := canvasReferenceDocument(project.PayloadJSON)
+	rawDoc, err := s.repo.CanvasDocumentJSON(project)
+	if err != nil {
+		return UserDataSummary{}, err
+	}
+	doc, err := canvasReferenceDocument(string(rawDoc))
 	if err != nil {
 		return UserDataSummary{}, err
 	}

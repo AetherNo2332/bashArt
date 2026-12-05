@@ -12,6 +12,7 @@ import (
 	"yingce/backend/internal/canvas/references"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 // 历史画布：显式字段与旧连线在同一个分镜作用域上互相矛盾（行素材与输出各一处），
@@ -292,7 +293,22 @@ func TestReferenceMigrationCommandSQLite(t *testing.T) {
 	ctx := context.Background()
 	p := ownerContext().Principal
 	legacy := strings.Replace(commandConflictDocument, `"id":"canvas"`, `"id":"`+snap.CanvasID+`"`, 1)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", legacy).Error; err != nil {
+	var legacyDoc Document
+	if err := json.Unmarshal([]byte(legacy), &legacyDoc); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("canvas_id = ?", snap.CanvasID).Delete(&model.CanvasField{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	row, err := repository.New(db).CanvasProjectForUser(p.OwnerID, snap.CanvasID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch, err := repository.New(db).CommandEpoch(p.OwnerID, snap.CanvasID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seedFieldSourceFromDocument(repository.New(db), row, epoch, legacyDoc); err != nil {
 		t.Fatal(err)
 	}
 	current, err := svc.ReadSnapshot(ctx, p, snap.CanvasID)

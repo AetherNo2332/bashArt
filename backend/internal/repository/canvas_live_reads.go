@@ -51,7 +51,7 @@ func (r *Repository) LiveCanvasProjectMetadataForUser(ownerID, canvasID string) 
 		return nil, err
 	}
 	var row model.CanvasProject
-	if err = query.Omit("payload_json").Where("user_id = ? AND id = ?", ownerID, canvasID).First(&row).Error; err != nil {
+	if err = query.Where("user_id = ? AND id = ?", ownerID, canvasID).First(&row).Error; err != nil {
 		return nil, err
 	}
 	return &row, nil

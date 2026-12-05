@@ -19,9 +19,7 @@ func referenceMigrationReason(err error) string {
 
 func seedLegacyCanvas(t *testing.T, svc *Service, id, payload string) {
 	t.Helper()
-	if err := svc.repo.Create(&model.CanvasProject{ID: id, UserID: "user", Title: "旧画布", PayloadJSON: payload}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: id, UserID: "user", Title: "旧画布"}, payload)
 }
 
 func TestReferenceMigrationConvertsLegacyEdgesWithHistory(t *testing.T) {
@@ -46,7 +44,7 @@ func TestReferenceMigrationConvertsLegacyEdgesWithHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	var saved map[string]any
-	if err := json.Unmarshal([]byte(project.PayloadJSON), &saved); err != nil {
+	if err := json.Unmarshal([]byte(mustCanvasServiceTestJSON(t, svc.repo, project)), &saved); err != nil {
 		t.Fatal(err)
 	}
 	if saved["referenceFieldsVersion"] != float64(1) {

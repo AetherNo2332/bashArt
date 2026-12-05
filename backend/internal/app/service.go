@@ -188,7 +188,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	coordinator, err := platform.NewCoordinator(repo.Dialect())
 	canvasRealtime := canvas.NewRealtimeHub(coordinator.Redis())
 	repo = repo.WithCanvasChangeNotifier(func(change repository.CanvasChange) {
-		canvasRealtime.CanvasChanged(change.UserID, change.CanvasID, change.Revision, change.Actor)
+		canvasRealtime.PublishCanvasChange(change)
 	})
 	pluginRuntime, pluginRuntimeErr := newPluginRuntime(dataDir)
 	paymentRegistry, _ := payment.NewRegistry()

@@ -127,14 +127,11 @@ func (s *Service) piProjectVisionTail(run *model.CloudAgentExecution, state *clo
 	if len(state.VisionQueue) == 0 {
 		return s.piLegacyModelStepImageReferences(run, state, canonical)
 	}
-	canvas, err := s.repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap(run.UserID, state.Request.CanvasID)
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := cloudAgentVisionNodes(canvas.PayloadJSON)
-	if err != nil {
-		return nil, err
-	}
+	nodes := cloudAgentVisionNodesFromDoc(doc)
 	budget, err := s.cloudAgentVisionBatchBudget(state.Request)
 	if err != nil {
 		return nil, err
@@ -176,16 +173,12 @@ func (s *Service) piProjectVisionTail(run *model.CloudAgentExecution, state *clo
 	return s.cloudAgentAuthorizedImageReferences(run.UserID, state.Request, canonical, nil)
 }
 
-func cloudAgentVisionNodes(payload string) (map[string]map[string]any, error) {
-	doc, err := creationDocument(payload)
-	if err != nil {
-		return nil, BadAuthRequest("服务端画布内容无法解析，请先重新同步")
-	}
+func cloudAgentVisionNodesFromDoc(doc map[string]any) map[string]map[string]any {
 	nodes := map[string]map[string]any{}
 	for _, node := range creationMaps(doc["nodes"]) {
 		nodes[stringField(node, "id")] = node
 	}
-	return nodes, nil
+	return nodes
 }
 
 func appendVisionRuntimeData(messages []map[string]any, content any) []map[string]any {

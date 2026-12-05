@@ -79,7 +79,7 @@ func testReplayMutationUpgrade(t *testing.T, db *gorm.DB) {
 		t.Fatal(err)
 	}
 	var ledgerBefore []schemaMigration
-	if err := db.Order("version").Find(&ledgerBefore).Error; err != nil {
+	if err := db.Where("version <= ?", 113).Order("version").Find(&ledgerBefore).Error; err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

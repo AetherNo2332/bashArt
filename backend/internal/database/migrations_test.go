@@ -597,7 +597,7 @@ func TestMigrateSchemaV23BackfillsCanvasRevisions(t *testing.T) {
 	if err := db.Migrator().DropColumn(&model.CanvasProject{}, "Revision"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`INSERT INTO canvas_projects (id, user_id, title, payload_json) VALUES ('legacy', 'owner', 'Existing canvas', '{"nodes":[]}')`).Error; err != nil {
+	if err := db.Exec(`INSERT INTO canvas_projects (id, user_id, title) VALUES ('legacy', 'owner', 'Existing canvas')`).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Where("version = ?", 23).Delete(&schemaMigration{}).Error; err != nil {
@@ -610,7 +610,7 @@ func TestMigrateSchemaV23BackfillsCanvasRevisions(t *testing.T) {
 	if err := db.First(&project, "id = ?", "legacy").Error; err != nil {
 		t.Fatal(err)
 	}
-	if project.Revision != 1 || project.PayloadJSON != `{"nodes":[]}` {
+	if project.Revision != 1 || project.Title != "Existing canvas" {
 		t.Fatalf("legacy canvas changed: %+v", project)
 	}
 	if !db.Migrator().HasTable(&model.CanvasSnapshot{}) || !db.Migrator().HasTable(&model.CanvasSnapshotResource{}) {

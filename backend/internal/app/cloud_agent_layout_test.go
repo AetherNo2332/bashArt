@@ -20,9 +20,7 @@ func layoutFixture(t *testing.T, nodes []map[string]any) (*Service, map[string]a
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.CanvasProject{ID: "layout-canvas", UserID: "user", PayloadJSON: string(raw)}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "layout-canvas", UserID: "user"}, string(raw))
 	return s, doc
 }
 
@@ -55,11 +53,7 @@ func arrangeCall(t *testing.T, args map[string]any) cloudAgentCall {
 
 func canvasPositions(t *testing.T, s *Service) map[string]layout.Position {
 	t.Helper()
-	canvas, err := s.repo.CanvasProjectForUser("user", "layout-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "layout-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}

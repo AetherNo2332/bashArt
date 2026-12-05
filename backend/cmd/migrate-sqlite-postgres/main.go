@@ -533,6 +533,8 @@ var baseTableMigrations = []tableMigration{
 	migrateTable[model.AgentWorkspaceSkill]("agent_workspace_skills"),
 	migrateTable[model.CanvasDocumentEpoch]("canvas_document_epoches"),
 	migrateTable[model.CanvasEntityVersion]("canvas_entity_versions"),
+	migrateTable[model.CanvasEntity]("canvas_entities"),
+	migrateTable[model.CanvasField]("canvas_fields"),
 	migrateTable[model.CanvasCommandReceipt]("canvas_command_receipts"),
 	migrateTable[model.CanvasCommandEvent]("canvas_command_events"),
 	migrateTable[model.CanvasActorHistory]("canvas_actor_histories"),

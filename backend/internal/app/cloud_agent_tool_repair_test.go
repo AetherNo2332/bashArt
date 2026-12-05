@@ -73,10 +73,9 @@ func TestCloudAgentEmptyCanvasRepairAcrossCheckpoints(t *testing.T) {
 		for _, permission := range []string{"auto", "request_approval"} {
 			t.Run(scenario+"/"+permission, func(t *testing.T) {
 				s, db, _, _ := creationTestService(t)
-				canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[],"connections":[]}`}
-				if err := db.Create(&canvas).Error; err != nil {
-					t.Fatal(err)
-				}
+				canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user"}
+				seedAppCanvasDoc(t, db, &canvas, `{"nodes":[],"connections":[]}`)
+				beforeJSON := mustAppCanvasJSON(t, s.repo, &canvas)
 				req := agentTestRequest()
 				req.PermissionMode = permission
 				root, err := s.CreateCloudAgentRun("user", req, "")
@@ -130,7 +129,7 @@ func TestCloudAgentEmptyCanvasRepairAcrossCheckpoints(t *testing.T) {
 					inject(fmt.Sprintf("bad-%d", attempt), "canvas_apply_ops", bad)
 					run, state := load()
 					stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-					if stored.PayloadJSON != canvas.PayloadJSON || state.Approval != nil {
+					if mustAppCanvasJSON(t, s.repo, stored) != beforeJSON || state.Approval != nil {
 						t.Fatal("failed batch wrote nodes or requested approval")
 					}
 					if state.ToolRepairs["canvas_apply_ops"].Attempt != attempt {
@@ -158,7 +157,7 @@ func TestCloudAgentEmptyCanvasRepairAcrossCheckpoints(t *testing.T) {
 				if permission == "request_approval" {
 					run, state := load()
 					stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-					if run.Status != "waiting_approval" || state.Approval == nil || stored.PayloadJSON != canvas.PayloadJSON {
+					if run.Status != "waiting_approval" || state.Approval == nil || mustAppCanvasJSON(t, s.repo, stored) != beforeJSON {
 						t.Fatal("repair bypassed approval")
 					}
 					if err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", ""); err != nil {
@@ -174,8 +173,7 @@ func TestCloudAgentEmptyCanvasRepairAcrossCheckpoints(t *testing.T) {
 				if last.Type != "tool_completed" || last.Payload["retry"].(map[string]any)["status"] != "recovered" {
 					t.Fatal("missing recovery receipt")
 				}
-				stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-				written, _ := creationDocument(stored.PayloadJSON)
+				_, _, written, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 				if len(creationMaps(written["nodes"])) != 1 || len(creationMaps(written["connections"])) != 0 {
 					t.Fatal("repaired operation did not write exactly one node")
 				}

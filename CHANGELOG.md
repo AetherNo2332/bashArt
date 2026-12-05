@@ -1,4 +1,10 @@
 # CHANGELOG
+## v1.8.3(99996ea)
+
+- 完成画布结构化字段真相源与统一写核切换（S1-1 ~ S1-4）：新增 `canvas_entities`（实体级版本/世代/软删）与 `canvas_fields`（可逆叶路径字段行）双驱动结构表、`fieldsource` 无损展开与装配编解码器，`commands` 写核切换为按字段/实体差量提交并直接生成 `Receipt.Inverse` 与差量资源追踪。
+- 浏览器、服务端程序面与 Cloud Agent 子集统一接入 `CanvasDocumentMap` / `CanvasDocumentJSON` 装配读写与 `CommitDocument` 写核，退役前端 `agent-canvas-patch` 补丁生成及旧三路合并逻辑，并新增 AST 架构守卫防止重新引入 `payload_json` 依赖。
+- 数据库连续升级至 Schema v115 → v116：v115 在事务内将存量 `canvas_projects.payload_json` 无损展开并逐字段对拍校验后落入结构表，v116 物理移除 `canvas_projects.payload_json` 列。升级前请按惯例备份数据库并排空在途运行；旧版本程序拒绝连接 v115/v116 数据库。
+
 ## v1.8.3(554bbfb)
 
 - 修复媒体转储与「作品载入失败」死循环：本地兜底作品补传前先确认目标存储能被浏览器分发。私有源站且未配置可用 CDN、或要求 CDN 但鉴权不完整时，不再把本地可读作品切到对象存储，资源保持平台本地可读并等待配置修正后自动补传；对象存储私有源站仍可用于服务端模型输入。

@@ -12,10 +12,7 @@ import (
 // 每个对话都得手动重建；新行为继承历史自动接新轮，用户无感。
 func TestCloudAgentContinuesAfterContractChange(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "test", PayloadJSON: `{"nodes":[]}`}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "test"}, `{"nodes":[]}`)
 	root, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)

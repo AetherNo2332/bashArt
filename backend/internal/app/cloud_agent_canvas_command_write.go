@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -98,11 +100,11 @@ func prepareCloudAgentCanvasCommandPlan(repo *repository.Repository, userID, can
 	if err != nil {
 		return nil, err
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	beforeRaw, err := json.Marshal(doc)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +114,7 @@ func prepareCloudAgentCanvasCommandPlan(repo *repository.Repository, userID, can
 	}
 	counters := canvasCommandLoadCounters(working)
 	plan := &cloudAgentCanvasCommandPlan{
-		Canvas: canvas, Document: working, BeforeJSON: canvas.PayloadJSON, BeforeRevision: canvas.Revision,
+		Canvas: canvas, Document: working, BeforeJSON: string(beforeRaw), BeforeRevision: canvas.Revision,
 	}
 	items := make([]cloudAgentApprovalPreviewItem, 0, len(steps))
 	outputs := make([]string, 0, len(steps))
@@ -147,7 +149,7 @@ func prepareCloudAgentCanvasCommandPlan(repo *repository.Repository, userID, can
 	if plan.WriteCount == 0 {
 		return nil, canvasCommandError("command", "invalid_value", "这条命令没有写操作，不能走写管道；这是服务端分派缺陷，请报告")
 	}
-	if err := cloudAgentNodeModelPreview(items, working, canvas.PayloadJSON, firstCloudAgentNodeModels(models)); err != nil {
+	if err := cloudAgentNodeModelPreview(items, working, doc, firstCloudAgentNodeModels(models)); err != nil {
 		return nil, err
 	}
 	canvasCommandStoreCounters(working, counters)
@@ -205,35 +207,43 @@ func applyCloudAgentCanvasCommandWithLedger(repo *repository.Repository, userID,
 	return applyCloudAgentCanvasCommandWithContext(repo, userID, canvasID, call, policy, &cloudAgentCanvasWriteContext{Ledger: ledger}, recorder...)
 }
 
-func applyCloudAgentCanvasCommandWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, context *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
-	plan, err := prepareCloudAgentCanvasCommandPlan(repo, userID, canvasID, call, context)
+func applyCloudAgentCanvasCommandWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, writeCtx *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
+	var out any
+	err := repo.CanvasAtomicWrite(context.Background(), userID, canvasID, func(tx *repository.Repository) error {
+		plan, err := prepareCloudAgentCanvasCommandPlan(tx, userID, canvasID, call, writeCtx)
+		if err != nil {
+			return err
+		}
+		beforeRevision := plan.Canvas.Revision
+		if err := saveCloudAgentDocument(tx, plan.Canvas, plan.Document, policy); err != nil {
+			return err
+		}
+		afterRevision := plan.Canvas.Revision
+		if len(recorder) > 0 && recorder[0] != nil {
+			if err := recorder[0](tx, cloudAgentMutationInput{
+				UserID:         userID,
+				CanvasID:       canvasID,
+				StepID:         call.ID,
+				Operation:      "canvas_command",
+				BeforeRevision: beforeRevision,
+				AfterRevision:  afterRevision,
+				BeforeJSON:     plan.BeforeJSON,
+				Preview:        &plan.Preview,
+			}); err != nil {
+				return err
+			}
+		}
+		out = map[string]any{
+			"canvasId": canvasID, "currentRevision": afterRevision, "beforeRevision": beforeRevision,
+			"output": plan.Output, "steps": plan.Steps,
+			"summary": fmt.Sprintf("已执行 %d 项画布命令", plan.WriteCount), "preview": plan.Preview,
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	beforeRevision := plan.Canvas.Revision
-	if err := saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
-		return nil, err
-	}
-	afterRevision := plan.Canvas.Revision
-	if len(recorder) > 0 && recorder[0] != nil {
-		if err := recorder[0](repo, cloudAgentMutationInput{
-			UserID:         userID,
-			CanvasID:       canvasID,
-			StepID:         call.ID,
-			Operation:      "canvas_command",
-			BeforeRevision: beforeRevision,
-			AfterRevision:  afterRevision,
-			BeforeJSON:     plan.BeforeJSON,
-			Preview:        &plan.Preview,
-		}); err != nil {
-			return nil, err
-		}
-	}
-	return map[string]any{
-		"canvasId": canvasID, "currentRevision": afterRevision, "beforeRevision": beforeRevision,
-		"output": plan.Output, "steps": plan.Steps,
-		"summary": fmt.Sprintf("已执行 %d 项画布命令", plan.WriteCount), "preview": plan.Preview,
-	}, nil
+	return out, nil
 }
 
 func canvasCommandExecWrite(repo *repository.Repository, userID, canvasID string, doc map[string]any, counters map[string]int64, fs *canvasCommandFS, step canvasCommandStep) (cloudAgentApprovalPreviewItem, string, error) {

@@ -26,11 +26,7 @@ func TestCloudAgentGenerationBatchRegistrationFollowsSubmittedTasks(t *testing.T
 	if err := agentPiExecuteCallForTest(t, s, run.ID, callOne.ID); err != nil {
 		t.Fatal(err)
 	}
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +104,7 @@ func TestCloudAgentGenerationBatchSettlementPreservesEveryOutcome(t *testing.T) 
 	if err := agentPiExecuteCallForTest(t, s, run.ID, callOne.ID); err != nil {
 		t.Fatal(err)
 	}
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,9 +5,9 @@
 package repository
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"gorm.io/gorm"
@@ -102,15 +102,18 @@ func (r *Repository) CanvasProjectForUser(userID string, id string) (*model.Canv
 	return &project, nil
 }
 
-func (r *Repository) UpsertCanvasProject(project *model.CanvasProject) error {
-	return r.upsertCanvasProjectProjected(project, false)
+// UpsertCanvasDocument commits a whole-document create/update onto canvas_projects and S1 field rows.
+func (r *Repository) UpsertCanvasDocument(project *model.CanvasProject, doc map[string]any) error {
+	return r.upsertCanvasDocumentProjected(project, doc, false)
 }
 
-// upsertCanvasProjectProjected 在同一事务里完成 revision CAS 与 Agent 命令事件投影；
-// reset 为 true（历史恢复）时开启新的文档纪元。
-func (r *Repository) upsertCanvasProjectProjected(project *model.CanvasProject, reset bool) error {
+func (r *Repository) upsertCanvasDocumentProjected(project *model.CanvasProject, doc map[string]any, reset bool) error {
+	if doc == nil {
+		doc = map[string]any{"nodes": []any{}, "connections": []any{}}
+	}
 	return r.Transaction(func(tx *Repository) error {
 		var before *model.CanvasProject
+		var beforeDoc map[string]any
 		if project.Revision > 0 {
 			if err := tx.LockCanvasMutation(project.UserID, project.ID); err != nil {
 				return err
@@ -122,19 +125,23 @@ func (r *Repository) upsertCanvasProjectProjected(project *model.CanvasProject, 
 			if err != nil {
 				return err
 			}
-			if err := tx.checkCanvasEditLeasesFor(current, project, browserLeaseHolder); err != nil {
+			beforeDoc, _, err = tx.CanvasDocumentForProject(current)
+			if err != nil {
+				return err
+			}
+			if err := tx.CheckCanvasEditLeasesDocs(current.UserID, current.ID, beforeDoc, doc, browserLeaseHolder); err != nil {
 				return err
 			}
 			before = current
 		}
-		if err := tx.upsertCanvasProject(project); err != nil {
+		if err := tx.upsertCanvasRow(project); err != nil {
 			return err
 		}
-		return tx.syncLegacyCanvasWrite(before, project, reset)
+		return tx.syncLegacyCanvasDocWrite(before, beforeDoc, project, doc, reset)
 	})
 }
 
-func (r *Repository) upsertCanvasProject(project *model.CanvasProject) error {
+func (r *Repository) upsertCanvasRow(project *model.CanvasProject) error {
 	expected := project.Revision
 	if expected < 0 {
 		return ErrCanvasRevisionConflict
@@ -157,7 +164,7 @@ func (r *Repository) upsertCanvasProject(project *model.CanvasProject) error {
 	// A missing row is a conflict, never an invitation to recreate a deleted canvas.
 	result := r.db.Model(&model.CanvasProject{}).
 		Where("id = ? AND user_id = ? AND revision = ?", project.ID, project.UserID, expected).
-		Updates(map[string]any{"project_id": project.ProjectID, "title": project.Title, "payload_json": project.PayloadJSON, "updated_at": project.UpdatedAt, "revision": expected + 1})
+		Updates(map[string]any{"project_id": project.ProjectID, "title": project.Title, "updated_at": project.UpdatedAt, "revision": expected + 1})
 	if result.Error != nil {
 		return result.Error
 	}
@@ -184,26 +191,19 @@ func (r *Repository) DeleteCanvasProject(userID string, id string) error {
 		if err != nil {
 			return err
 		}
-		if err := New(tx).checkCanvasEditLeasesFor(before, nil, browserLeaseHolder); err != nil {
+		document, _, docErr := repo.CanvasDocumentForProject(before)
+		if docErr != nil {
+			return docErr
+		}
+		if err := repo.CheckCanvasEditLeasesDocs(before.UserID, before.ID, document, nil, browserLeaseHolder); err != nil {
 			return err
 		}
-		// 删除也投影为 Agent 命令流里的墓碑事件，让在途命令看到画布已删除。
-		var document map[string]any
-		if err := json.Unmarshal([]byte(before.PayloadJSON), &document); err != nil {
-			return err
-		}
-		if document == nil {
-			return fmt.Errorf("canvas document is null")
-		}
-		document["_deleted"] = true
-		encoded, err := json.Marshal(document)
-		if err != nil {
-			return err
-		}
+		// 删除也投影为 Agent 命令流里的墓碑事件与实体版本，让在途命令看到画布已删除。
+		deletedDoc := maps.Clone(document)
+		deletedDoc["_deleted"] = true
 		tombstone := *before
 		tombstone.Revision++
-		tombstone.PayloadJSON = string(encoded)
-		if err := repo.syncLegacyCanvasWrite(before, &tombstone, false); err != nil {
+		if err := repo.syncLegacyCanvasDocWrite(before, document, &tombstone, deletedDoc, false); err != nil {
 			return err
 		}
 		if err := tx.Where("user_id = ? AND canvas_id = ?", userID, id).Delete(&model.CanvasEditLease{}).Error; err != nil {
@@ -231,4 +231,101 @@ func (r *Repository) DeleteCanvasProject(userID string, id string) error {
 		repo.canvasChanged(userID, id)
 		return nil
 	})
+}
+
+func (r *Repository) AssignCanvasToProject(userID string, canvasID string, projectID string) error {
+	return r.Transaction(func(tx *Repository) error {
+		if err := tx.LockCanvasMutation(userID, canvasID); err != nil {
+			return err
+		}
+		before, err := tx.CanvasProjectForUser(userID, canvasID)
+		if err != nil {
+			return err
+		}
+		payload, _, err := tx.CanvasDocumentForProject(before)
+		if err != nil {
+			return err
+		}
+		if payload == nil {
+			return fmt.Errorf("canvas document is null")
+		}
+		// 关系列与同步快照里的 projectId 必须一致，否则浏览器下次整份保存会把旧归属写回。
+		now := time.Now()
+		next := maps.Clone(payload)
+		next["projectId"] = projectID
+		next["updatedAt"] = now.Format(time.RFC3339Nano)
+		after := *before
+		after.ProjectID = projectID
+		after.Revision = before.Revision
+		after.UpdatedAt = now
+		return tx.writeCanvasProjectAssociation(before.ProjectID, &after, payload, next)
+	})
+}
+
+func (r *Repository) UnassignCanvasFromProject(userID string, projectID string, canvasID string, updatedAt time.Time, revision int64) error {
+	return r.Transaction(func(tx *Repository) error {
+		if err := tx.db.Where("project_id = ? AND canvas_id = ?", projectID, canvasID).Delete(&model.CanvasUnitLink{}).Error; err != nil {
+			return err
+		}
+		after := model.CanvasProject{ID: canvasID, UserID: userID, Revision: revision, UpdatedAt: updatedAt}
+		if err := tx.writeCanvasProjectAssociation(projectID, &after, nil, nil); err != nil {
+			return err
+		}
+		return tx.db.Model(&model.Project{}).Where("id = ?", projectID).Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "updated_at": updatedAt}).Error
+	})
+}
+
+// writeCanvasProjectAssociation 必须在事务内调用：锁画布、按期望项目与 revision 做 CAS，
+// 再把归属变化投影为 Agent 命令事件与实体版本。after.Revision 为调用方读到的 revision，
+// 成功后更新为新 revision。
+func (r *Repository) writeCanvasProjectAssociation(expectedProjectID string, after *model.CanvasProject, oldDoc, nextDoc map[string]any) error {
+	if err := r.LockCanvasMutation(after.UserID, after.ID); err != nil {
+		return err
+	}
+	before, err := r.CanvasProjectForUser(after.UserID, after.ID)
+	if err != nil {
+		return err
+	}
+	expected := after.Revision
+	if before.ProjectID != expectedProjectID || before.Revision != expected {
+		return gorm.ErrRecordNotFound
+	}
+	oldDoc, nextDoc, err = r.prepareAssociationDocs(before, after, oldDoc, nextDoc)
+	if err != nil {
+		return err
+	}
+	if err := r.CheckCanvasEditLeasesDocs(before.UserID, before.ID, oldDoc, nextDoc, browserLeaseHolder); err != nil {
+		return err
+	}
+	result := r.db.Model(&model.CanvasProject{}).
+		Where("id = ? AND user_id = ? AND project_id = ? AND revision = ?", after.ID, after.UserID, expectedProjectID, expected).
+		Updates(map[string]any{"project_id": after.ProjectID, "updated_at": after.UpdatedAt, "revision": expected + 1})
+	if result.Error != nil || result.RowsAffected != 1 {
+		if result.Error != nil {
+			return result.Error
+		}
+		return gorm.ErrRecordNotFound
+	}
+	after.Title, after.Revision = before.Title, expected+1
+	r.canvasRevisionChanged(after.UserID, after.ID, after.Revision, CanvasChangeActorBrowser)
+	return r.syncLegacyCanvasDocWrite(before, oldDoc, after, nextDoc, false)
+}
+
+func (r *Repository) prepareAssociationDocs(before, after *model.CanvasProject, oldDoc, nextDoc map[string]any) (map[string]any, map[string]any, error) {
+	var err error
+	if oldDoc == nil {
+		if oldDoc, _, err = r.CanvasDocumentForProject(before); err != nil {
+			return nil, nil, err
+		}
+	}
+	if nextDoc == nil {
+		nextDoc = maps.Clone(oldDoc)
+		if after.ProjectID == "" {
+			delete(nextDoc, "projectId")
+		} else {
+			nextDoc["projectId"] = after.ProjectID
+		}
+		nextDoc["updatedAt"] = after.UpdatedAt.Format(time.RFC3339Nano)
+	}
+	return oldDoc, nextDoc, nil
 }

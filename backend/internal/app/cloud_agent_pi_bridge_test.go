@@ -87,9 +87,7 @@ func piAgentTestFixture(t *testing.T) (*Service, *gorm.DB, *model.CloudAgentExec
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.CanvasProject{ID: req.CanvasID, UserID: userID, PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: req.CanvasID, UserID: userID}, `{"nodes":[]}`)
 	return s, db, run
 }
 

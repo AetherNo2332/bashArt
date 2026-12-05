@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -88,11 +90,7 @@ func prepareCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID s
 	if utf8.RuneCountInString(args.Overview) > 4000 {
 		return nil, cloudAgentFieldError("overview", "length_exceeded", "总控说明最多 4000 字")
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -529,37 +527,53 @@ func cloudAgentPreviewBuildBoard(repo *repository.Repository, userID, canvasID s
 }
 
 func applyCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
-	plan, err := prepareCloudAgentBuildBoard(repo, userID, canvasID, call)
+	var result map[string]any
+	err := repo.CanvasAtomicWrite(context.Background(), userID, canvasID, func(tx *repository.Repository) error {
+		plan, err := prepareCloudAgentBuildBoard(tx, userID, canvasID, call)
+		if err != nil {
+			return err
+		}
+		total := 0
+		for _, count := range plan.Counts {
+			total += count
+		}
+		if total == 0 {
+			result = map[string]any{"canvasId": canvasID, "snapshotHash": plan.BeforeHash, "summary": cloudAgentBoardSummary(plan), "rows": plan.Rows}
+			return nil
+		}
+		_, _, beforeDoc, err := tx.CanvasDocumentMap(userID, canvasID)
+		if err != nil {
+			return err
+		}
+		beforeRaw, err := json.Marshal(beforeDoc)
+		if err != nil {
+			return err
+		}
+		beforeRevision := plan.Canvas.Revision
+		if err := saveCloudAgentDocument(tx, plan.Canvas, plan.Document, policy); err != nil {
+			return err
+		}
+		if len(recorder) > 0 && recorder[0] != nil {
+			if err := recorder[0](tx, cloudAgentMutationInput{
+				UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: "canvas_build_board",
+				BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision,
+				BeforeJSON: string(beforeRaw), Preview: &plan.Preview,
+			}); err != nil {
+				return err
+			}
+		}
+		result = map[string]any{
+			"canvasId": canvasID, "snapshotHash": cloudAgentCanvasHash(plan.Document), "beforeSnapshotHash": plan.BeforeHash,
+			"summary": cloudAgentBoardSummary(plan), "counts": plan.Counts, "assetNodeIds": plan.Assets, "rows": plan.Rows,
+			"next": "先用 canvas_preflight 体检资产与关键帧（mode=image），再用 generate_media_batch 分批生成：资产 → 关键帧 → 视频",
+		}
+		if len(plan.Missing) > 0 {
+			result["missingPrompts"] = plan.Missing
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	total := 0
-	for _, count := range plan.Counts {
-		total += count
-	}
-	if total == 0 {
-		return map[string]any{"canvasId": canvasID, "snapshotHash": plan.BeforeHash, "summary": cloudAgentBoardSummary(plan), "rows": plan.Rows}, nil
-	}
-	before, beforeRevision := plan.Canvas.PayloadJSON, plan.Canvas.Revision
-	if err := saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
-		return nil, err
-	}
-	if len(recorder) > 0 && recorder[0] != nil {
-		if err := recorder[0](repo, cloudAgentMutationInput{
-			UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: "canvas_build_board",
-			BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision,
-			BeforeJSON: before, Preview: &plan.Preview,
-		}); err != nil {
-			return nil, err
-		}
-	}
-	result := map[string]any{
-		"canvasId": canvasID, "snapshotHash": cloudAgentCanvasHash(plan.Document), "beforeSnapshotHash": plan.BeforeHash,
-		"summary": cloudAgentBoardSummary(plan), "counts": plan.Counts, "assetNodeIds": plan.Assets, "rows": plan.Rows,
-		"next": "先用 canvas_preflight 体检资产与关键帧（mode=image），再用 generate_media_batch 分批生成：资产 → 关键帧 → 视频",
-	}
-	if len(plan.Missing) > 0 {
-		result["missingPrompts"] = plan.Missing
 	}
 	return result, nil
 }

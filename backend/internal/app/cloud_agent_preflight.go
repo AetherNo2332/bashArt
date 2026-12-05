@@ -29,11 +29,7 @@ func cloudAgentHandleCanvasPreflight(repo *repository.Repository, userID string,
 	if err != nil {
 		return nil, err
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, state.Request.CanvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, state.Request.CanvasID)
 	if err != nil {
 		return nil, err
 	}

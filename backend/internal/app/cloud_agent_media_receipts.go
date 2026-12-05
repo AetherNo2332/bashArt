@@ -55,11 +55,10 @@ func emitCloudAgentMediaCompletion(repo *repository.Repository, run *model.Cloud
 	// Only committed values are used. Unchanged entities are not needed for a delta.
 	before, after := cloudAgentProjectChangeSet(history.inverse), cloudAgentProjectChangeSet(history.forward)
 	after["updatedAt"] = history.createdAt.UTC().Format("2006-01-02T15:04:05.999999999Z07:00")
-	if err = emitCloudAgentCanvasDocuments(run.ID, state, input, before, after, history.receipt.Revision); err != nil {
-		return err
-	}
-	cloudAgentPatchMediaCompletionEvent(state, input, key, history.forward, history.inverse)
-	return nil
+	return emitCloudAgentCanvasChangeSet(run.ID, state, input, before, after, history.receipt.Revision, history.forward, map[string]any{
+		"resultOperationId": key.OperationID,
+		"documentEpoch":     key.Epoch,
+	})
 }
 
 // cloudAgentMediaResultHistory 是任务结果回执与对应的双向增量，全部来自已提交的命令。
@@ -128,25 +127,4 @@ func cloudAgentProjectChangeSet(changes commands.ChangeSet) map[string]any {
 		}
 	}
 	return doc
-}
-
-// cloudAgentPatchMediaCompletionEvent 给本步最新的 canvas_updated 事件补任务结果
-// 操作 ID、文档纪元与节点/连接顺序，供前端做增量刷新。
-func cloudAgentPatchMediaCompletionEvent(state *cloudAgentRuntime, input cloudAgentMutationInput, key model.CanvasCommandReceipt, forward, inverse commands.ChangeSet) {
-	for index := len(state.Events) - 1; index >= 0; index-- {
-		event := &state.Events[index]
-		if event.Type != "canvas_updated" || event.Payload["operation"] != input.Operation {
-			continue
-		}
-		event.Payload["resultOperationId"], event.Payload["documentEpoch"] = key.OperationID, key.Epoch
-		if patch, ok := event.Payload["canvasPatch"].(map[string]any); ok {
-			if forward.NodeOrder != nil {
-				patch["nodeOrder"], patch["previousNodeOrder"] = forward.NodeOrder, inverse.NodeOrder
-			}
-			if forward.ConnectionOrder != nil {
-				patch["connectionOrder"], patch["previousConnectionOrder"] = forward.ConnectionOrder, inverse.ConnectionOrder
-			}
-		}
-		break
-	}
 }

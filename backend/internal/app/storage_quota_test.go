@@ -50,12 +50,14 @@ func TestUserStorageUsageCountsPersistedPayloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.SystemSetting{}, &model.Asset{}, &model.CanvasProject{}, &model.Task{}, &model.TaskLog{}, &model.Result{}, &model.ApiCallLog{}, &model.TaskTextDelta{}); err != nil {
+	if err := db.AutoMigrate(&model.SystemSetting{}, &model.Asset{}, &model.CanvasProject{}, &model.CanvasDocumentEpoch{}, &model.CanvasEntity{}, &model.CanvasField{}, &model.Task{}, &model.TaskLog{}, &model.Result{}, &model.ApiCallLog{}, &model.TaskTextDelta{}); err != nil {
 		t.Fatal(err)
 	}
 	items := []any{
 		&model.Asset{ID: "asset-1", UserID: "user-1", PayloadJSON: "abcd"},
-		&model.CanvasProject{ID: "canvas-1", UserID: "user-1", PayloadJSON: "xy"},
+		&model.CanvasProject{ID: "canvas-1", UserID: "user-1"},
+		&model.CanvasDocumentEpoch{CanvasID: "canvas-1", OwnerID: "user-1", Epoch: "epoch-1", EventSeq: 1},
+		&model.CanvasField{CanvasID: "canvas-1", Epoch: "epoch-1", EntityKey: "document:canvas-1", Path: "nodes", ValueJSON: "xy", CommitRevision: 1},
 		&model.Task{ID: "task-1", UserID: "user-1", Prompt: "p", InputJSON: "{}", ResultJSON: "{}"},
 		&model.TaskLog{ID: "log-1", UserID: "user-1", TaskID: "task-1", Message: "m", Payload: "p"},
 		&model.Result{ID: "result-1", UserID: "user-1", TaskID: "task-1", URL: "u", Payload: "r"},

@@ -36,9 +36,12 @@ func TestAgentRunUndoHTTPConflictEnvelope(t *testing.T) {
 	before := `{"nodes":[{"id":"n1","type":"text","title":"节点","metadata":{"content":"原文"}}],"connections":[]}`
 	after := `{"nodes":[{"id":"n1","type":"text","title":"节点","metadata":{"content":"Agent 修改"}}],"connections":[]}`
 	live := `{"nodes":[{"id":"n1","type":"text","title":"节点","metadata":{"content":"用户之后又改"}}],"connections":[]}`
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "own").Update("payload_json", live).Error; err != nil {
+	var ownCanvas model.CanvasProject
+	if err := db.First(&ownCanvas, "id = ?", "own").Error; err != nil {
 		t.Fatal(err)
 	}
+	updateHandlerCanvasDoc(t, db, &ownCanvas, live)
+	beforeJSON := mustHandlerCanvasJSON(t, db, &ownCanvas)
 	if err := db.Model(&model.CloudAgentExecution{}).Where("id = ?", run.ID).Update("status", "completed").Error; err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +62,11 @@ func TestAgentRunUndoHTTPConflictEnvelope(t *testing.T) {
 		t.Fatalf("conflict envelope: %d %s", w.Code, w.Body)
 	}
 	var canvas model.CanvasProject
-	if err := db.First(&canvas, "id = ?", "own").Error; err != nil || canvas.PayloadJSON != live {
-		t.Fatalf("conflicting undo must not write the canvas: %v %s", err, canvas.PayloadJSON)
+	if err := db.First(&canvas, "id = ?", "own").Error; err != nil {
+		t.Fatal(err)
+	}
+	storedJSON := mustHandlerCanvasJSON(t, db, &canvas)
+	if !handlerCanvasDocsEqual(t, storedJSON, beforeJSON) {
+		t.Fatalf("conflicting undo must not write the canvas: %s", storedJSON)
 	}
 }

@@ -1,11 +1,11 @@
 package app
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
 
 	"gorm.io/gorm"
@@ -123,8 +123,8 @@ func countAssetCards(t *testing.T, db *gorm.DB, canvasID string) int {
 	if err := db.First(&row, "id = ?", canvasID).Error; err != nil {
 		t.Fatal(err)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(row.PayloadJSON), &doc); err != nil {
+	doc, _, err := repository.New(db).CanvasDocumentForProject(&row)
+	if err != nil {
 		t.Fatal(err)
 	}
 	nodes, _ := doc["nodes"].([]any)

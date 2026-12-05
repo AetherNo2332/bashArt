@@ -6,7 +6,10 @@ import "yingce/backend/internal/model"
 func Models() []any {
 	models := append(baselineModels(), &model.SkillCurationSetting{}, &model.SkillCurationCategory{},
 		&model.SkillCurationAssignment{}, &model.SkillCurationRoot{}, &model.SkillCurationRootAssignment{})
-	return append(models, &model.UserAgentSharedPreferences{}, &model.AgentScopeMemory{}, &model.AgentScopeMemoryWrite{})
+	return append(models,
+		&model.UserAgentSharedPreferences{}, &model.AgentScopeMemory{}, &model.AgentScopeMemoryWrite{},
+		&model.CanvasEntity{}, &model.CanvasField{},
+	)
 }
 
 // baselineModels preserves v1 initialization; curation tables are created by

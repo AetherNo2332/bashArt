@@ -46,11 +46,11 @@ func canvasRunFixture(t *testing.T) (*Service, *gorm.DB, string) {
 	s.mediaBatchClosed = true
 	s.mediaBatchMu.Unlock()
 	doc := canvasRunFixtureDoc()
-	raw, err := json.Marshal(doc)
+	canvasRow, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvasRow, doc); err != nil {
 		t.Fatal(err)
 	}
 	return s, db, cloudAgentCanvasHash(doc)

@@ -3,6 +3,16 @@ title: 后端数据库
 description: 影策后端核心持久化表与状态边界
 ---
 
+## 画布结构化字段真相源与旧文档列下线（Schema 115–116）
+
+版本 115 `canvas_structured_field_source` 引入 S1 结构化画布实体与字段行表，并在迁移事务内把现存 `canvas_projects.payload_json` 无损展开并逐字段对拍校验（失败则整批回滚）；版本 116 `drop_canvas_payload_json` 在校验全部数据已进入 S1 真相源后，物理移除 `canvas_projects.payload_json` 列：
+
+| 表 | 主键与索引 | 用途与关键边界 |
+| --- | --- | --- |
+| `canvas_entities` | 主键 `(canvas_id, epoch, entity_key)`；可见索引 `(canvas_id, epoch, commit_revision)` | 存储 `node:<id>`、`connection:<id>` 与 `project:<field>` 实体的 `version`、`generation`、`deleted`、`commit_revision` 与 `updated_at`，承担实体级 CAS 与生命周期墓碑延续 |
+| `canvas_fields` | 主键 `(canvas_id, epoch, entity_key, path)`；可见索引 `(canvas_id, epoch, commit_revision)`；实体索引 `(canvas_id, epoch, entity_key)` | 存储每条可逆编码的叶子路径（普通键保持如 `metadata.content`）对应的规范化 `value_json`（`text`）、`deleted` 软删标记、`commit_revision` 与 `operation_id`；`ON CONFLICT` 同步更新 `deleted` 并按 `commit_revision <= EXCLUDED.commit_revision` 防旧回放覆盖 |
+| `canvas_document_epoches` | 主键 `canvas_id`；所有者索引 `owner_id` | GORM 按 `CanvasDocumentEpoch` 默认复数命名表为 `canvas_document_epoches`（含 `e`，非 `epochs`）；记录当前活跃 `epoch`、历史事件游标与软删标记；欠缺活跃世代的历史画布在 v115 迁移时自动补齐初始世代并继承 `canvas_entity_versions` 版本与墓碑 |
+
 ## 邮件发送记录与消费日报订阅（Schema 99）
 
 版本 99 `email_logs_and_notifications` 新增两张表，只建表不改旧数据：

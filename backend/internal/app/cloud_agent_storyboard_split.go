@@ -121,11 +121,7 @@ func prepareStoryboardWriteCall(repo *repository.Repository, userID, canvasID st
 	default:
 		return call, cloudAgentFieldError("action", "invalid_value", "未知分镜 action；请先读取工具合同")
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return call, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return call, err
 	}

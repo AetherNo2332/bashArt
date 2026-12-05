@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -160,11 +162,7 @@ func prepareCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID
 	if args.Gap < 0 || args.Gap > cloudAgentArrangeMaxGap {
 		return nil, cloudAgentFieldError("gap", "invalid_value", fmt.Sprintf("组间距必须在 0 到 %d 之间", cloudAgentArrangeMaxGap))
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -276,52 +274,66 @@ func cloudAgentArrangePreview(doc map[string]any, plan *cloudAgentArrangePlan) c
 
 // applyCloudAgentArrangeNodes 落库并记录一次可撤销的 mutation。
 func applyCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
-	plan, err := prepareCloudAgentArrangeNodes(repo, userID, canvasID, call)
-	if err != nil {
-		return nil, err
-	}
-	if len(plan.Moves) == 0 {
-		return map[string]any{
-			"canvasId": canvasID, "snapshotHash": plan.BeforeHash, "moved": 0,
-			"summary": "节点位置已经是整理后的结果，本次没有改动",
-		}, nil
-	}
-	if plan.Args.DryRun {
+	var out any
+	err := repo.CanvasAtomicWrite(context.Background(), userID, canvasID, func(tx *repository.Repository) error {
+		plan, err := prepareCloudAgentArrangeNodes(tx, userID, canvasID, call)
+		if err != nil {
+			return err
+		}
+		if len(plan.Moves) == 0 {
+			out = map[string]any{
+				"canvasId": canvasID, "snapshotHash": plan.BeforeHash, "moved": 0,
+				"summary": "节点位置已经是整理后的结果，本次没有改动",
+			}
+			return nil
+		}
+		if plan.Args.DryRun {
+			ids := make([]string, 0, len(plan.Moves))
+			for _, move := range plan.Moves {
+				ids = append(ids, move.ID)
+			}
+			out = map[string]any{
+				"canvasId": canvasID, "snapshotHash": plan.BeforeHash, "moved": 0, "wouldMove": len(ids),
+				"nodeIds": ids, "summary": fmt.Sprintf("预演：将移动 %d 个节点，未写入画布", len(ids)),
+			}
+			return nil
+		}
+		beforeRaw, err := json.Marshal(plan.Document)
+		if err != nil {
+			return err
+		}
+		beforeRevision := plan.Canvas.Revision
+		if err := cloudAgentApplyArrangePositions(plan); err != nil {
+			return err
+		}
+		if err := saveCloudAgentDocument(tx, plan.Canvas, plan.Document, policy); err != nil {
+			return err
+		}
+		if len(recorder) > 0 && recorder[0] != nil {
+			if err := recorder[0](tx, cloudAgentMutationInput{
+				UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: "canvas_arrange_nodes",
+				BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision,
+				BeforeJSON: string(beforeRaw), Preview: &plan.Preview,
+			}); err != nil {
+				return err
+			}
+		}
 		ids := make([]string, 0, len(plan.Moves))
 		for _, move := range plan.Moves {
 			ids = append(ids, move.ID)
 		}
-		return map[string]any{
-			"canvasId": canvasID, "snapshotHash": plan.BeforeHash, "moved": 0, "wouldMove": len(ids),
-			"nodeIds": ids, "summary": fmt.Sprintf("预演：将移动 %d 个节点，未写入画布", len(ids)),
-		}, nil
-	}
-	before, beforeRevision := plan.Canvas.PayloadJSON, plan.Canvas.Revision
-	if err := cloudAgentApplyArrangePositions(plan); err != nil {
-		return nil, err
-	}
-	if err := saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
-		return nil, err
-	}
-	if len(recorder) > 0 && recorder[0] != nil {
-		if err := recorder[0](repo, cloudAgentMutationInput{
-			UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: "canvas_arrange_nodes",
-			BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision,
-			BeforeJSON: before, Preview: &plan.Preview,
-		}); err != nil {
-			return nil, err
+		out = map[string]any{
+			"canvasId": canvasID, "snapshotHash": cloudAgentCanvasHash(plan.Document),
+			"beforeSnapshotHash": plan.BeforeHash, "moved": len(plan.Moves), "nodeIds": ids,
+			"groups": plan.BandLabels, "skipped": plan.Skipped,
+			"summary": fmt.Sprintf("已整理 %d 个节点的位置（%s）", len(plan.Moves), cloudAgentArrangeModeLabel(plan.Mode)),
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	ids := make([]string, 0, len(plan.Moves))
-	for _, move := range plan.Moves {
-		ids = append(ids, move.ID)
-	}
-	return map[string]any{
-		"canvasId": canvasID, "snapshotHash": cloudAgentCanvasHash(plan.Document),
-		"beforeSnapshotHash": plan.BeforeHash, "moved": len(plan.Moves), "nodeIds": ids,
-		"groups": plan.BandLabels, "skipped": plan.Skipped,
-		"summary": fmt.Sprintf("已整理 %d 个节点的位置（%s）", len(plan.Moves), cloudAgentArrangeModeLabel(plan.Mode)),
-	}, nil
+	return out, nil
 }
 
 func cloudAgentApplyArrangePositions(plan *cloudAgentArrangePlan) error {

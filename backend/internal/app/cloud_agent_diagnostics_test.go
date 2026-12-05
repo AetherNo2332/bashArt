@@ -44,6 +44,7 @@ func TestCloudAgentCanvasArgumentFeedbackIdentifiesFailingOperation(t *testing.T
 	// Replay the logged failure with only the misplaced field removed.
 	s, _, _ := agentMediaFixture(t)
 	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	beforeJSON := mustAppCanvasJSON(t, s.repo, canvas)
 	call := cloudAgentCall{ID: "corrected"}
 	call.Function.Name = "canvas_apply_ops"
 	call.Function.Arguments = `{"ops":[{"type":"add_node","id":"note","nodeType":"text"}]}`
@@ -52,13 +53,21 @@ func TestCloudAgentCanvasArgumentFeedbackIdentifiesFailingOperation(t *testing.T
 		t.Fatalf("corrected call failed: %v", err)
 	}
 	stored, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if stored.PayloadJSON != canvas.PayloadJSON {
+	if mustAppCanvasJSON(t, s.repo, stored) != beforeJSON {
 		t.Fatal("preview wrote without approval")
 	}
 }
 
 func TestCloudAgentGenerationDiagnosticsSeparateOutputAndTask(t *testing.T) {
 	s, db, _ := agentMediaFixture(t)
+	canvas, _, existingDoc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	existingDoc["nodes"] = append(creationMaps(existingDoc["nodes"]), map[string]any{"id": "video", "type": "video", "metadata": map[string]any{"status": "idle"}})
+	if err := s.repo.UpsertCanvasDocument(canvas, existingDoc); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name, user, canvas, detail string
 		status                     model.TaskStatus
@@ -121,18 +130,19 @@ func TestCloudAgentGenerationDiagnosticsSeparateOutputAndTask(t *testing.T) {
 
 func TestCloudAgentMediaAdmissionReportsTaskBinding(t *testing.T) {
 	s, db, args := agentMediaFixture(t)
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
 	doc["nodes"] = append(creationMaps(doc["nodes"]), map[string]any{"id": args.NodeID, "type": "video", "metadata": map[string]any{"status": "error", "taskId": "original-task"}})
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	args.SnapshotHash, args.DraftRunID = cloudAgentMediaContentHash(doc), "current-run"
 	if err := db.Create(&model.Task{ID: "original-task", UserID: "user", ProjectID: "agent-canvas", Status: model.TaskStatusFailed}).Error; err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, err := cloudAgentMediaDocument(s.repo, "user", "agent-canvas", args)
+	_, _, _, err = cloudAgentMediaDocument(s.repo, "user", "agent-canvas", args)
 	if err == nil {
 		t.Fatal("existing task overwritten")
 	}

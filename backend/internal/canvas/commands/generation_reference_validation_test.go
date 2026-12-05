@@ -62,7 +62,11 @@ func TestGenerationReferenceCharacterPersistsAndReloadsWithReceipt(t *testing.T)
 			svc, db, _, _ := commandFixture(t)
 			canvasID := "character-save"
 			payload := fmt.Sprintf(`{"id":"character-save","referenceFieldsVersion":1,"nodes":[{"id":"hero","type":"text","title":"角色","metadata":{"workflowKind":"character","characterAssetId":"asset"}},{"id":"target","type":"%s","metadata":{}}],"connections":[]}`, mode)
-			if err := db.Create(&model.CanvasProject{ID: canvasID, UserID: "owner", Title: "引用保存", Revision: 1, PayloadJSON: payload}).Error; err != nil {
+			var seedDoc map[string]any
+			if err := json.Unmarshal([]byte(payload), &seedDoc); err != nil {
+				t.Fatal(err)
+			}
+			if err := repository.New(db).UpsertCanvasDocument(&model.CanvasProject{ID: canvasID, UserID: "owner", Title: "引用保存"}, seedDoc); err != nil {
 				t.Fatal(err)
 			}
 			current, err := svc.ReadSnapshot(context.Background(), ownerContext().Principal, canvasID)

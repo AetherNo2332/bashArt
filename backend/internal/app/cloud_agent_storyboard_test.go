@@ -38,16 +38,14 @@ func cloudAgentStoryboardFixture(t *testing.T) (*Service, *gorm.DB, *model.Canva
 	if err := database.MigrateCanvasTasks(db); err != nil {
 		t.Fatal(err)
 	}
-	canvas := &model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "分镜测试", PayloadJSON: `{"nodes":[],"connections":[]}`}
-	if err := db.Create(canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := &model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "分镜测试"}
+	seedAppCanvasDoc(t, db, canvas, `{"nodes":[],"connections":[]}`)
 	return s, db, canvas
 }
 
 func createCloudAgentStoryboardForTest(t *testing.T, s *Service, canvas *model.CanvasProject) []map[string]any {
 	t.Helper()
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +72,7 @@ func createCloudAgentStoryboardForTest(t *testing.T, s *Service, canvas *model.C
 		t.Fatal(err)
 	}
 	*canvas = *stored
-	storedDoc, err := creationDocument(stored.PayloadJSON)
+	_, _, storedDoc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +177,7 @@ func TestCloudAgentStoryboardToolsAreScopedAndStructured(t *testing.T) {
 
 func TestCloudAgentCreatesAndReadsStructuredStoryboard(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	call := cloudAgentStoryboardCall(t, "canvas_create_storyboard", "create-preview", map[string]any{
 		"snapshotHash": cloudAgentCanvasHash(doc),
 		"nodeId":       "storyboard-preview",
@@ -241,7 +239,7 @@ func TestCloudAgentStoryboardEditPreservesRowsAndRenumbers(t *testing.T) {
 			t.Fatal(err)
 		}
 		*canvas = *stored
-		doc, _ := creationDocument(canvas.PayloadJSON)
+		_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 		_, _, rows, err := storyboardNodeFromDocument(doc, "storyboard-1")
 		if err != nil {
 			t.Fatal(err)
@@ -249,7 +247,7 @@ func TestCloudAgentStoryboardEditPreservesRowsAndRenumbers(t *testing.T) {
 		return rows
 	}
 	currentHash := func() string {
-		doc, _ := creationDocument(canvas.PayloadJSON)
+		_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 		return cloudAgentCanvasHash(doc)
 	}
 
@@ -280,7 +278,7 @@ func TestCloudAgentStoryboardEditPreservesRowsAndRenumbers(t *testing.T) {
 func TestCloudAgentStoryboardRejectsUnsafeOrStaleMutations(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
 	rows := createCloudAgentStoryboardForTest(t, s, canvas)
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	hash := cloudAgentCanvasHash(doc)
 	rowID := stringValue(rows[0]["id"])
 
@@ -320,11 +318,11 @@ func TestCloudAgentStoryboardRejectsUnsafeOrStaleMutations(t *testing.T) {
 	}
 
 	textDoc := map[string]any{"nodes": []map[string]any{{"id": "text-1", "type": "text", "metadata": map[string]any{"content": "普通文本"}}}, "connections": []any{}}
-	raw, _ := json.Marshal(textDoc)
-	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	before := stored.PayloadJSON
-	stored.PayloadJSON = string(raw)
-	if err := saveCreationCanvasWithHistory(s.repo, stored, before); err != nil {
+	stored, _, beforeDoc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveCreationCanvasDocumentWithHistory(s.repo, stored, beforeDoc, textDoc); err != nil {
 		t.Fatal(err)
 	}
 	wrongType := cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "wrong-type", map[string]any{
@@ -346,7 +344,7 @@ func TestCloudAgentRetiredStoryboardCreateIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, initialState := startPiAgentFirstStep(t, s, root.ID)
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	call := cloudAgentStoryboardCall(t, "canvas_create_storyboard", "storyboard-approved-call", map[string]any{
 		"snapshotHash": cloudAgentCanvasHash(doc),
 		"nodeId":       "approved-storyboard",
@@ -377,7 +375,7 @@ func TestCloudAgentRetiredStoryboardCreateIsRejected(t *testing.T) {
 		t.Fatal("retired creation requested approval")
 	}
 	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if strings.Contains(stored.PayloadJSON, "approved-storyboard") {
+	if strings.Contains(mustAppCanvasJSON(t, s.repo, stored), "approved-storyboard") {
 		t.Fatal("retired tool wrote canvas")
 	}
 	_, saved := reloadAgentRun(t, s, run.ID)

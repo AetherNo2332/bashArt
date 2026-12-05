@@ -49,6 +49,11 @@ func requireCallsUnchanged(t *testing.T, before []byte, state *cloudAgentRuntime
 func TestCanvasPlanStateAdvancesAfterSuccessfulCheckpoint(t *testing.T) {
 	fresh := &cloudAgentCanvasReadLedger{Version: cloudAgentReadFreshnessVersion, Revision: 1}
 	s, run, state, callsBefore := canvasPlanStateFixture(t, fresh)
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.CanvasRead.Revision = canvas.Revision
 	if err := s.checkpointCloudAgentToolCall(run, state, state.Calls[0], true); err != nil {
 		t.Fatalf("多步计划应成功结算：%v", err)
 	}

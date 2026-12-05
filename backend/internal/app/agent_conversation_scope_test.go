@@ -9,9 +9,9 @@ import (
 
 func TestAgentConversationScope(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "other-canvas", UserID: "user"}, `{"nodes":[]}`)
 	for _, row := range []any{
-		&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`},
-		&model.CanvasProject{ID: "other-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`},
 		&model.Project{ID: "agent-canvas", UserID: "user", Name: "Drama", Status: model.ProjectStatusActive},
 		&model.DramaProduction{ProjectID: "agent-canvas", UserID: "user", Status: "paused", Stage: "script"},
 	} {

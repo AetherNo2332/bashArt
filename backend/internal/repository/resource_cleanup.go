@@ -24,8 +24,17 @@ func resourceCleanupDocuments(tx *gorm.DB, current []model.Resource) (map[string
 			return nil, err
 		}
 		var canvasDocuments []string
-		if err := tx.Model(&model.CanvasProject{}).Where("user_id = ?", resource.UserID).Pluck("payload_json", &canvasDocuments).Error; err != nil {
-			return nil, err
+		if tx.Migrator().HasTable(&model.CanvasField{}) && tx.Migrator().HasTable(&model.CanvasDocumentEpoch{}) {
+			if err := tx.Table("canvas_fields cf").
+				Joins("JOIN canvas_document_epoches ce ON ce.canvas_id = cf.canvas_id AND ce.epoch = cf.epoch").
+				Where("ce.owner_id = ? AND cf.deleted = ? AND ce.deleted = ?", resource.UserID, false, false).
+				Pluck("cf.value_json", &canvasDocuments).Error; err != nil {
+				return nil, err
+			}
+		} else if tx.Migrator().HasColumn(&model.CanvasProject{}, "payload_json") {
+			if err := tx.Model(&model.CanvasProject{}).Where("user_id = ?", resource.UserID).Pluck("payload_json", &canvasDocuments).Error; err != nil {
+				return nil, err
+			}
 		}
 		var feedbackDocuments []string
 		if err := tx.Model(&model.UserFeedback{}).Where("user_id = ?", resource.UserID).Pluck("attachments", &feedbackDocuments).Error; err != nil {

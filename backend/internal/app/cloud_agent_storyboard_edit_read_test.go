@@ -12,14 +12,9 @@ import (
 
 func storyboardFieldReadFixture(t *testing.T, rows []map[string]any) (*Service, *model.CanvasProject) {
 	t.Helper()
-	s, db, canvas := cloudAgentStoryboardFixture(t)
+	s, _, canvas := cloudAgentStoryboardFixture(t)
 	doc := map[string]any{"referenceFieldsVersion": 1, "connections": []any{}, "nodes": []any{map[string]any{"id": "board", "type": "script", "metadata": map[string]any{"storyboard": map[string]any{"rows": rows}}}}}
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	canvas.PayloadJSON = string(raw)
-	if err := db.Save(canvas).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	return s, canvas
@@ -104,7 +99,7 @@ func TestStoryboardEffectivePromptSource(t *testing.T) {
 	s, canvas := storyboardFieldReadFixture(t, rows)
 	result := storyboardFieldRead(t, s, canvas, map[string]any{"fields": []string{"imageGenerationPrompt", "videoMotionPrompt"}})
 	got := creationMaps(result["storyboard"].(map[string]any)["rows"])
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	for i, row := range got {
 		if row["hasImagePromptOverride"] != (i == 0) || row["hasVideoPromptOverride"] != (i == 0) {
 			t.Fatalf("override metadata: %v", row)

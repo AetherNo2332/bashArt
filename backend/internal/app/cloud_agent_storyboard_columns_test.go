@@ -88,7 +88,7 @@ func TestCloudAgentStoryboardWritesUseDefaultColumns(t *testing.T) {
 
 func TestCloudAgentCreateStoryboardUsesDefaultColumns(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

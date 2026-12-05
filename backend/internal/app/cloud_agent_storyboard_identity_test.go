@@ -15,18 +15,17 @@ func TestStoryboardAppendIdentitySurvivesRepeatedProviderIDs(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/remove-%d", action, removedIndex), func(t *testing.T) {
 				s, _, canvas := cloudAgentStoryboardFixture(t)
 				policy, _ := s.RuntimePolicy()
-				doc, _ := creationDocument(canvas.PayloadJSON)
+				_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 				create := cloudAgentStoryboardCall(t, "canvas_create_storyboard", "repeat", map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "identity-board", "title": "identity", "rows": []map[string]any{{"durationSeconds": 3.0, "plotDescription": "one"}, {"durationSeconds": 3.0, "plotDescription": "two"}, {"durationSeconds": 3.0, "plotDescription": "three"}}})
 				if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, create, policy); err != nil {
 					t.Fatal(err)
 				}
 				load := func() (map[string]any, []map[string]any) {
 					t.Helper()
-					stored, err := s.repo.CanvasProjectForUser("user", canvas.ID)
+					_, _, d, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 					if err != nil {
 						t.Fatal(err)
 					}
-					d, _ := creationDocument(stored.PayloadJSON)
 					_, _, rows, err := storyboardNodeFromDocument(d, "identity-board")
 					if err != nil {
 						t.Fatal(err)
@@ -225,7 +224,7 @@ func TestStoryboardCreativeFieldPersistenceParity(t *testing.T) {
 		}
 		return row
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	apply := func(call cloudAgentCall) []map[string]any {
 		t.Helper()
 		if err := validateCloudAgentToolArguments(workflowTool(t, call.Function.Name), call.Function.Arguments); err != nil {
@@ -234,8 +233,7 @@ func TestStoryboardCreativeFieldPersistenceParity(t *testing.T) {
 		if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy); err != nil {
 			t.Fatal(err)
 		}
-		stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-		doc, _ = creationDocument(stored.PayloadJSON)
+		_, _, doc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
 		_, _, rows, err := storyboardNodeFromDocument(doc, "parity-board")
 		if err != nil {
 			t.Fatal(err)

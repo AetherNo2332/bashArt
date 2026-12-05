@@ -21,7 +21,7 @@ func canvasPayload(t *testing.T, db *gorm.DB, canvasID string) string {
 	if err := db.First(&canvas, "id = ?", canvasID).Error; err != nil {
 		t.Fatal(err)
 	}
-	return canvas.PayloadJSON
+	return mustAppCanvasJSON(t, repository.New(db), &canvas)
 }
 
 // shortplayToolReceipt 取回指定 callID 的工具回执正文，失败信息据此定位退化为回执的那一层。
@@ -165,10 +165,8 @@ func TestCloudAgentShortplayAssetRefusesForeignAndFreeCanvas(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s, db, run, state, _ := shortplayRunFixture(t, "create", `,"kind":"character","name":"沈青禾"`)
-			canvas := model.CanvasProject{ID: tc.canvasID, UserID: tc.owner, ProjectID: tc.project, PayloadJSON: `{"nodes":[]}`}
-			if err := db.Create(&canvas).Error; err != nil {
-				t.Fatal(err)
-			}
+			canvas := model.CanvasProject{ID: tc.canvasID, UserID: tc.owner, ProjectID: tc.project}
+			seedAppCanvasDoc(t, db, &canvas, `{"nodes":[]}`)
 			state.Request.CanvasID = tc.canvasID
 			if err := s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 				return cloudAgentSave(current, state)

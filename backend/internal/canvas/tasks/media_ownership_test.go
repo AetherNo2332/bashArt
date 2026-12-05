@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"encoding/json"
 	"testing"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/model"
@@ -78,12 +77,7 @@ func saveMediaOwnershipDocument(t *testing.T, f *referenceLifecycleFixture, doc 
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	row.PayloadJSON = string(raw)
-	if err = f.repo.UpsertCanvasProject(row); err != nil {
+	if err = f.repo.UpsertCanvasDocument(row, doc); err != nil {
 		t.Fatal(err)
 	}
 }

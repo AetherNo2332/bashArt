@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"yingce/backend/internal/canvas/capability"
-	"yingce/backend/internal/model"
 )
 
 func TestCloudAgentMixedCanvasReadsUnsupportedNodesWithoutGrantingCapabilities(t *testing.T) {
@@ -43,7 +42,7 @@ func TestCloudAgentMixedCanvasReadsUnsupportedNodesWithoutGrantingCapabilities(t
 	}
 	doc := map[string]any{"nodes": nodes, "connections": []map[string]any{{"id": "edge", "fromNodeId": "drawing", "toNodeId": "text"}}}
 	raw, _ := json.Marshal(doc)
-	summary, err := cloudAgentCanvasSummary(&model.CanvasProject{PayloadJSON: string(raw)})
+	summary, err := cloudAgentCanvasSummaryFromRaw("", raw)
 	if err != nil || strings.Contains(summary, "PRIVATE_SENTINEL") || !strings.Contains(summary, `"agentSupported":false`) {
 		t.Fatalf("mixed summary failed or leaked metadata: %v", err)
 	}
@@ -84,7 +83,7 @@ func TestCloudAgentCanvasSummaryIsACatalogNotNodeBodies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	summary, err := cloudAgentCanvasSummary(&model.CanvasProject{Title: "大画布", PayloadJSON: string(raw)})
+	summary, err := cloudAgentCanvasSummaryFromRaw("大画布", raw)
 	if err != nil {
 		t.Fatalf("large canvas catalog rejected: %v", err)
 	}
@@ -121,7 +120,7 @@ func TestCloudAgentCanvasSummaryUsesSelectedNodeNeighborhood(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	summary, err := cloudAgentCanvasSummary(&model.CanvasProject{PayloadJSON: string(raw)}, "focus")
+	summary, err := cloudAgentCanvasSummaryFromRaw("", raw, "focus")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +136,7 @@ func TestCloudAgentCanvasSummaryUsesSelectedNodeNeighborhood(t *testing.T) {
 	if selection["includedNeighbors"] != float64(1) || selection["nextReadDepth"] != float64(1) {
 		t.Fatalf("focused catalog metadata is incorrect: %+v", selection)
 	}
-	if _, err := cloudAgentCanvasSummary(&model.CanvasProject{PayloadJSON: string(raw)}, "deleted"); err == nil {
+	if _, err := cloudAgentCanvasSummaryFromRaw("", raw, "deleted"); err == nil {
 		t.Fatal("stale selected node was accepted")
 	}
 }
@@ -471,5 +470,44 @@ func TestCloudAgentCanvasStateRelatedComponentIsBounded(t *testing.T) {
 	}
 	if count := len(result["nodes"].([]any)); count == 0 || count > cloudAgentRelatedNodeLimit || count < cloudAgentRelatedNodeLimit && result["hasMore"] != true {
 		t.Fatalf("bounded related selection must respect both node and byte budgets with pagination: %d", count)
+	}
+}
+
+func TestAgentFieldsSubsetOfProgramFields(t *testing.T) {
+	programNodes := map[string]map[string]bool{}
+	for _, d := range canvasCapabilityRegistry.List() {
+		fields := map[string]bool{}
+		for key := range d.PatchFields {
+			fields[key] = true
+		}
+		programNodes[d.Type] = fields
+	}
+	req := agentTestRequest()
+	req.PermissionMode = "auto"
+	req.ContextScope = []string{"canvas"}
+	req.Budget.MaxGenerationTasks = 1
+	for _, tool := range cloudAgentTools(req) {
+		fn := tool["function"].(map[string]any)
+		if fn["name"] != "canvas_apply_ops" {
+			continue
+		}
+		ops := fn["parameters"].(map[string]any)["properties"].(map[string]any)["ops"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+		for _, rawType := range ops["nodeType"].(map[string]any)["enum"].([]string) {
+			if _, ok := programNodes[rawType]; !ok {
+				t.Fatalf("Agent nodeType %q exceeds program canvasCapabilityRegistry", rawType)
+			}
+		}
+		agentPatchProps := ops["patch"].(map[string]any)["properties"].(map[string]any)
+		allProgramFields := map[string]bool{}
+		for _, fields := range programNodes {
+			for k := range fields {
+				allProgramFields[k] = true
+			}
+		}
+		for key := range agentPatchProps {
+			if !allProgramFields[key] {
+				t.Fatalf("Agent patch property %q is not registered in program PatchFields", key)
+			}
+		}
 	}
 }

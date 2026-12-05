@@ -23,9 +23,7 @@ func agentTestRequest() CloudAgentRequest {
 
 func TestCloudAgentRunSurvivesTaskInputCompaction(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	req := agentTestRequest()
 	root, err := s.CreateCloudAgentRun("user", req, "")
 	if err != nil {
@@ -78,9 +76,7 @@ func TestCloudAgentRunSurvivesTaskInputCompaction(t *testing.T) {
 
 func TestCloudAgentLegacyRunSurvivesTaskInputCompaction(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	req := agentTestRequest()
 	root, err := s.CreateCloudAgentRun("user", req, "")
 	if err != nil {
@@ -135,9 +131,7 @@ func TestCloudAgentLegacyRunSurvivesTaskInputCompaction(t *testing.T) {
 
 func TestCloudAgentTerminalRunWithOlderCapabilityCanContinueOnCurrentContract(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	parentRequest := agentTestRequest()
 	parentRequest.IdempotencyKey = "older-capability-parent"
 	parent, err := s.CreateCloudAgentRun("user", parentRequest, "")
@@ -202,9 +196,7 @@ func TestCloudAgentTerminalRunWithOlderCapabilityCanContinueOnCurrentContract(t 
 
 func TestCloudAgentActiveRunWithOlderCapabilityIsTerminatedWithoutResume(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	req := agentTestRequest()
 	req.IdempotencyKey = "older-active-contract"
 	run, err := s.CreateCloudAgentRun("user", req, "")
@@ -263,9 +255,7 @@ func TestCloudAgentValidation(t *testing.T) {
 
 func TestCloudAgentRejectsRetiredDirectorWorkflowBeforeTaskCreation(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	req := agentTestRequest()
 	req.Workflow = "image_to_director"
 	if _, err := s.CreateCloudAgentRun("user", req, ""); err == nil || !strings.Contains(err.Error(), "图片转导演台工作流已下线") {
@@ -296,10 +286,8 @@ func TestCloudAgentValidationNormalizesFocusNodeIDs(t *testing.T) {
 
 func TestCloudAgentAdmissionAndContinuation(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "test", PayloadJSON: `{"nodes":[{"id":"n","type":"text","metadata":{"content":"剧情片段","secret":"do-not-send"}}]}`}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "test"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"n","type":"text","metadata":{"content":"剧情片段","secret":"do-not-send"}}]}`)
 	req := agentTestRequest()
 	if _, err := s.CreateCloudAgentRun("other", req, ""); err == nil {
 		t.Fatal("foreign canvas accepted")
@@ -373,9 +361,7 @@ func TestCloudAgentAdmissionAndContinuation(t *testing.T) {
 
 func TestCloudAgentAdmissionAcceptsTokenPricingWithQuotedChargeLimit(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	if err := db.Model(&model.ChannelModel{}).Where("id = ?", "cm").Updates(map[string]any{
 		"billing_mode": "token", "unit_price_microcredits": 0,
 		"input_token_price_microcredits": int64(1_000_000), "output_token_price_microcredits": int64(1_000_000),
@@ -442,9 +428,7 @@ func TestPiModelStepUsesGoWorkerAndPersistsProviderResponse(t *testing.T) {
 	if err := db.Model(&model.ModelChannel{}).Where("id = ?", "channel").Updates(map[string]any{"base_url": upstream.URL, "api_key": "test-only"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	request := agentTestRequest()
 	run, err := s.CreateCloudAgentRun("user", request, "")
 	if err != nil {
@@ -484,9 +468,7 @@ func TestPiModelStepUsesGoWorkerAndPersistsProviderResponse(t *testing.T) {
 
 func TestCloudAgentConcurrentIdempotencyReservesOnce(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
@@ -514,10 +496,8 @@ func TestCloudAgentConcurrentIdempotencyReservesOnce(t *testing.T) {
 
 func TestCloudAgentToolLoopPersistsApprovalAndAppliesCanvasWrite(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "test", PayloadJSON: `{"nodes":[]}`}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "test"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[]}`)
 	req := agentTestRequest()
 	req.ReasoningMode = "deep"
 	req.PermissionMode = "request_approval"
@@ -577,12 +557,13 @@ func TestCloudAgentToolLoopPersistsApprovalAndAppliesCanvasWrite(t *testing.T) {
 	if err := advancePiAgentForTest(t, s, root.ID); err != nil {
 		t.Fatal(err)
 	}
-	var stored model.CanvasProject
-	if err := db.First(&stored, "id = ? AND user_id = ?", canvas.ID, "user").Error; err != nil {
+	stored, err := s.repo.CanvasProjectForUser("user", canvas.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stored.PayloadJSON, "由 Agent 写入") {
-		t.Fatalf("approved canvas write missing: %s", stored.PayloadJSON)
+	storedJSON := mustAppCanvasJSON(t, s.repo, stored)
+	if !strings.Contains(storedJSON, "由 Agent 写入") {
+		t.Fatalf("approved canvas write missing: %s", storedJSON)
 	}
 	final, err := s.CloudAgentRun("user", root.ID)
 	if err != nil {
@@ -654,10 +635,9 @@ func TestCloudAgentNodeTypesExposeExecutableAllowList(t *testing.T) {
 
 func TestCloudAgentCanvasMissingTargetIsRecoverableWithoutWrite(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "test", PayloadJSON: `{"nodes":[]}`}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "test"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[]}`)
+	beforeJSON := mustAppCanvasJSON(t, s.repo, &canvas)
 	req := agentTestRequest()
 	req.PermissionMode = "request_approval"
 	root, err := s.CreateCloudAgentRun("user", req, "")
@@ -713,7 +693,7 @@ func TestCloudAgentCanvasMissingTargetIsRecoverableWithoutWrite(t *testing.T) {
 		t.Fatalf("missing recoverable state-conflict event: %+v", state.Events)
 	}
 	stored, err := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if err != nil || stored.PayloadJSON != canvas.PayloadJSON {
+	if err != nil || mustAppCanvasJSON(t, s.repo, stored) != beforeJSON {
 		t.Fatalf("rejected write changed canvas: %v", err)
 	}
 }

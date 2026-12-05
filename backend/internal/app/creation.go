@@ -284,11 +284,7 @@ func (s *Service) ChangeCreationRun(userID, id, action string, req CreationReque
 				run.ApprovedAt = &now
 				run.ApprovedCanvasJSON = ""
 				if run.CanvasID != "" {
-					canvas, e := repo.CanvasProjectForUser(userID, run.CanvasID)
-					if e != nil {
-						return e
-					}
-					baseline, e := creationApprovalBaseline(canvas.PayloadJSON, req.Ops)
+					baseline, e := creationApprovalBaselineForCanvas(repo, userID, run.CanvasID, req.Ops)
 					if e != nil {
 						return e
 					}
@@ -364,13 +360,9 @@ func (s *Service) prepareCreationTask(userID string, req CreateTaskRequest) (*mo
 		return nil, nil, "", BadAuthRequest("本期智能创作暂不支持蒙版任务")
 	}
 	if expectedMode != "text" {
-		canvas, e := s.repo.CanvasProjectForUser(userID, req.ProjectID)
+		_, _, doc, e := s.repo.CanvasDocumentMap(userID, req.ProjectID)
 		if e != nil {
 			return nil, nil, "", creationError(e)
-		}
-		doc, e := creationDocument(canvas.PayloadJSON)
-		if e != nil {
-			return nil, nil, "", e
 		}
 		nodes, e := creationObjects(doc["nodes"])
 		if e != nil {

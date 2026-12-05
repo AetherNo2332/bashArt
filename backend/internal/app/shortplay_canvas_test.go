@@ -37,12 +37,16 @@ func TestEnsureShortplayEpisodeCanvasIsIdempotent(t *testing.T) {
 			} `json:"metadata"`
 		} `json:"nodes"`
 	}
-	if err := json.Unmarshal([]byte(canvas.PayloadJSON), &payload); err != nil {
+	raw, err := svc.repo.CanvasDocumentJSON(&canvas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
 		t.Fatal(err)
 	}
 	if len(payload.Nodes) != 1 || payload.Nodes[0].Metadata.WorkflowKind != "story_input" ||
 		payload.Nodes[0].Metadata.Content != "沈青禾撑伞站在巷口。" {
-		t.Fatalf("payload = %s", canvas.PayloadJSON)
+		t.Fatalf("payload = %s", raw)
 	}
 
 	second, err := svc.EnsureShortplayEpisodeCanvas("owner", "p-canvas", "sp-canvas-ep1")
@@ -95,10 +99,8 @@ func TestShortplayByCanvasBindsEpisode(t *testing.T) {
 	if _, found, err := svc.ShortplayByCanvas("owner", "missing-canvas"); err != nil || found {
 		t.Fatalf("missing canvas found=%v err=%v", found, err)
 	}
-	free := model.CanvasProject{ID: "free-canvas", UserID: "owner", Title: "自由画布", PayloadJSON: `{"nodes":[]}`}
-	if err := db.Create(&free).Error; err != nil {
-		t.Fatal(err)
-	}
+	free := model.CanvasProject{ID: "free-canvas", UserID: "owner", Title: "自由画布"}
+	seedAppCanvasDoc(t, db, &free, `{"nodes":[]}`)
 	if _, found, err := svc.ShortplayByCanvas("owner", "free-canvas"); err != nil || found {
 		t.Fatalf("free canvas found=%v err=%v", found, err)
 	}

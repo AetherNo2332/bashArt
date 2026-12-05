@@ -12,14 +12,10 @@ const versionedCanvas = `{"nodes":[{"id":"hero","type":"image","title":"主角",
 // 彻底删除后对象删除任务可以完成（断链由画布修复处理，与节点当前媒体同一规则）。
 func TestMediaVersionReferencesScanNodeMetadata(t *testing.T) {
 	db, repo := commandResourceTestDB(t)
-	for _, row := range []any{
-		&model.CanvasProject{ID: "canvas-1", UserID: "user", Title: "分镜画布", PayloadJSON: versionedCanvas},
-		&model.CanvasProject{ID: "canvas-2", UserID: "other", Title: "他人画布", PayloadJSON: versionedCanvas},
-		&model.Resource{ID: "old-version", UserID: "user", ObjectKey: "u/old-version.png", Status: model.ResourceStatusReady},
-	} {
-		if err := db.Create(row).Error; err != nil {
-			t.Fatal(err)
-		}
+	seedCanvasFieldsOnly(t, db, &model.CanvasProject{ID: "canvas-1", UserID: "user", Title: "分镜画布"}, versionedCanvas)
+	seedCanvasFieldsOnly(t, db, &model.CanvasProject{ID: "canvas-2", UserID: "other", Title: "他人画布"}, versionedCanvas)
+	if err := db.Create(&model.Resource{ID: "old-version", UserID: "user", ObjectKey: "u/old-version.png", Status: model.ResourceStatusReady}).Error; err != nil {
+		t.Fatal(err)
 	}
 	refs, err := repo.MediaVersionResourceReferences("user", []string{"old-version", "unrelated"})
 	if err != nil {

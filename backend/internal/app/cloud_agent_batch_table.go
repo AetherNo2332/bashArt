@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -202,11 +203,7 @@ func prepareCloudAgentBatchTableEdit(repo *repository.Repository, userID, canvas
 		return nil, BadAuthRequest("修改或删除必须使用最新读取结果中的真实 rowId")
 	}
 
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, doc, beforeJSON, err := canvasDocumentMapWithJSON(repo, userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +344,7 @@ func prepareCloudAgentBatchTableEdit(repo *repository.Repository, userID, canvas
 		Kind: "canvas_mutation", Title: "确认修改批量创作表", Description: "Agent 准备修改批量创作表的结构化任务数据。批准后才会写入画布；本操作不会提交生成任务。",
 		Items: []cloudAgentApprovalPreviewItem{{Operation: "edit_batch_table", NodeID: args.NodeID, NodeTitle: title, NodeType: "batch-table", NodeTypeLabel: "批量创作表", Fields: fields, Summary: fmt.Sprintf("%s批量创作表《%s》", summaryVerb, title)}},
 	}
-	return &cloudAgentBatchTableMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: canvas.PayloadJSON, BeforeSnapshotHash: beforeHash, Preview: preview}, nil
+	return &cloudAgentBatchTableMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: beforeJSON, BeforeSnapshotHash: beforeHash, Preview: preview}, nil
 }
 
 func validateCloudAgentBatchRowPatch(doc map[string]any, input map[string]any, maxInputs int, tables ...map[string]any) (map[string]any, []string, error) {
@@ -451,20 +448,28 @@ func validateCloudAgentBatchCells(table, cells map[string]any) error {
 }
 
 func applyCloudAgentBatchTableMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
-	plan, err := prepareCloudAgentBatchTableEdit(repo, userID, canvasID, call)
+	var out any
+	err := repo.CanvasAtomicWrite(context.Background(), userID, canvasID, func(tx *repository.Repository) error {
+		plan, err := prepareCloudAgentBatchTableEdit(tx, userID, canvasID, call)
+		if err != nil {
+			return err
+		}
+		beforeRevision := plan.Canvas.Revision
+		if err := saveCloudAgentDocument(tx, plan.Canvas, plan.Document, policy); err != nil {
+			return err
+		}
+		if len(recorder) > 0 && recorder[0] != nil {
+			if err := recorder[0](tx, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision, BeforeJSON: plan.BeforeJSON, Preview: &plan.Preview}); err != nil {
+				return err
+			}
+		}
+		out = map[string]any{"canvasId": canvasID, "nodeId": plan.Preview.Items[0].NodeID, "snapshotHash": cloudAgentCanvasHash(plan.Document), "beforeSnapshotHash": plan.BeforeSnapshotHash, "summary": plan.Preview.Description, "preview": plan.Preview}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	beforeRevision := plan.Canvas.Revision
-	if err := saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
-		return nil, err
-	}
-	if len(recorder) > 0 && recorder[0] != nil {
-		if err := recorder[0](repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision, BeforeJSON: plan.BeforeJSON, Preview: &plan.Preview}); err != nil {
-			return nil, err
-		}
-	}
-	return map[string]any{"canvasId": canvasID, "nodeId": plan.Preview.Items[0].NodeID, "snapshotHash": cloudAgentCanvasHash(plan.Document), "beforeSnapshotHash": plan.BeforeSnapshotHash, "summary": plan.Preview.Description, "preview": plan.Preview}, nil
+	return out, nil
 }
 
 func cloudAgentBatchTableReadResult(view any, nodeID string) (map[string]any, error) {

@@ -24,13 +24,13 @@ func cloudAgentRulesFixtureDB(t *testing.T) (*Service, *gorm.DB, string, string)
 	for _, item := range []any{
 		&model.Project{ID: "project-1", UserID: "user", Name: "Agent 项目", Status: model.ProjectStatusActive, CreatedAt: now, UpdatedAt: now},
 		&model.Project{ID: "project-2", UserID: "other", Name: "其他用户项目", Status: model.ProjectStatusActive, CreatedAt: now, UpdatedAt: now},
-		&model.CanvasProject{ID: "agent-canvas", UserID: "user", ProjectID: "project-1", Title: "Agent 画布", PayloadJSON: `{"nodes":[],"connections":[]}`, CreatedAt: now, UpdatedAt: now},
-		&model.CanvasProject{ID: "foreign-canvas", UserID: "other", ProjectID: "project-2", Title: "其他用户画布", PayloadJSON: `{"nodes":[],"connections":[]}`, CreatedAt: now, UpdatedAt: now},
 	} {
 		if err := db.Create(item).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user", ProjectID: "project-1", Title: "Agent 画布", CreatedAt: now, UpdatedAt: now}, `{"nodes":[],"connections":[]}`)
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "foreign-canvas", UserID: "other", ProjectID: "project-2", Title: "其他用户画布", CreatedAt: now, UpdatedAt: now}, `{"nodes":[],"connections":[]}`)
 	return s, db, "project-1", "agent-canvas"
 }
 

@@ -127,12 +127,10 @@ func cloudAgentTaskDiagnostic(repo *repository.Repository, task *model.Task) map
 					}
 					result["adopted"] = base.Adopted
 				}
-				if canvas, err := repo.CanvasProjectForUser(task.UserID, binding.CanvasID); err == nil {
-					if doc, err := creationDocument(canvas.PayloadJSON); err == nil {
-						nodes, _ := creationObjects(doc["nodes"])
-						if current := mediaversions.Current(nodes[base.NodeID]); current != nil {
-							result["currentMediaVersionId"] = current["id"]
-						}
+				if _, _, doc, err := repo.CanvasDocumentMap(task.UserID, binding.CanvasID); err == nil {
+					nodes, _ := creationObjects(doc["nodes"])
+					if current := mediaversions.Current(nodes[base.NodeID]); current != nil {
+						result["currentMediaVersionId"] = current["id"]
 					}
 				}
 			}

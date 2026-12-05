@@ -113,9 +113,7 @@ func TestPlatformScopedCapabilitiesAndPermissionBoundary(t *testing.T) {
 
 func TestCanvasCapabilitiesKeepUserSkillPermissionSeparateFromDefaultSkills(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	view, err := s.AgentCapabilities("user", AgentBusinessScope{Type: "canvas", ID: "agent-canvas"}, "canvas.default")
 	if err != nil {
 		t.Fatal(err)

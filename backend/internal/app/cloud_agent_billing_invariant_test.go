@@ -58,9 +58,7 @@ func openOrdersFor(t *testing.T, db *gorm.DB, runID string) []model.BillingOrder
 func agentRunFixture(t *testing.T) (*Service, *gorm.DB) {
 	t.Helper()
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	// 与既有 agent 用例一致：把余额抬到足够大，避免"余额不足"干扰计费断言。
 	if err := db.Model(&model.CreditAccount{}).Where("user_id = ?", "user").
 		Update("available_microcredits", int64(1_000_000_000)).Error; err != nil {

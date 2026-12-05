@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
@@ -27,7 +28,10 @@ func newShortplayWorkflowService(t *testing.T) (*Service, *gorm.DB) {
 	}
 	if err := db.AutoMigrate(&model.Project{}, &model.Shortplay{}, &model.ShortplayEpisode{},
 		&model.ShortplayAsset{}, &model.ShortplayAssetImage{}, &model.ShortplayAssetAudio{},
-		&model.ShortplayJob{}, &model.CanvasProject{}, &model.CanvasEditLease{}, &model.Task{}, &model.SystemSetting{}); err != nil {
+		&model.ShortplayJob{}, &model.Asset{}, &model.CanvasProject{}, &model.CanvasEditLease{}, &model.Task{}, &model.SystemSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.MigrateCanvasCommands(db); err != nil {
 		t.Fatal(err)
 	}
 	return New(repository.New(db), t.TempDir()), db

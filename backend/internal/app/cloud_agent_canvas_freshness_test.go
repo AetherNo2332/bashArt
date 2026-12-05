@@ -7,11 +7,10 @@ import (
 	"testing"
 
 	"yingce/backend/internal/canvascommand/execute"
-	"yingce/backend/internal/model"
 )
 
 func TestCanvasFieldLedgerUsesDeliveredSnapshot(t *testing.T) {
-	s, db := canvasCommandFixture(t)
+	s, _ := canvasCommandFixture(t)
 	state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "agent-canvas", PermissionMode: "auto"}}
 	adapter := &canvasCommandAdapter{service: s, repo: s.repo, state: state, userID: "user", canvasID: "agent-canvas", services: []*Service{s}}
 	call := toFacadeCall(canvasCommandCall(t, "cat ./submap-1/text-1/content.txt", ""))
@@ -22,8 +21,11 @@ func TestCanvasFieldLedgerUsesDeliveredSnapshot(t *testing.T) {
 	// Another writer commits after the text is rendered but before accounting.
 	doc, _ := canvasCommandReload(t, s)
 	canvasCommandTestNode(doc, "submap-1__text-1")["metadata"].(map[string]any)["content"] = "并发的新正文"
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Updates(map[string]any{"payload_json": string(raw), "revision": 2}).Error; err != nil {
+	canvasRow, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repo.UpsertCanvasDocument(canvasRow, doc); err != nil {
 		t.Fatal(err)
 	}
 	footprints := adapter.Footprint(context.Background(), call, execute.Text(result))
@@ -52,10 +54,14 @@ func TestCanvasFieldWriteIgnoresUnrelatedFieldChange(t *testing.T) {
 	}
 	doc, _ := canvasCommandReload(t, s)
 	canvasCommandTestNode(doc, "submap-1__text-1")["title"] = "其他会话改标题"
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Updates(map[string]any{"payload_json": string(raw), "revision": 2}).Error; err != nil {
+	canvasRow, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.repo.UpsertCanvasDocument(canvasRow, doc); err != nil {
+		t.Fatal(err)
+	}
+	_ = db
 	write := canvasCommandCall(t, "edit ./submap-1/text-1/content.txt 新正文", "")
 	plan, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", write,
 		&cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true})
@@ -75,10 +81,14 @@ func TestReplayCanvasSanitizedFieldDoesNotAuthorizeReplacement(t *testing.T) {
 		"panoramaConfig": map[string]any{"projection": "spherical", "sourceMode": "image", "smartBase": true, "directImageUrl": "private-sentinel"},
 	}}
 	doc["nodes"] = append(creationMaps(doc["nodes"]), node)
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	canvasRow, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.repo.UpsertCanvasDocument(canvasRow, doc); err != nil {
+		t.Fatal(err)
+	}
+	_ = db
 	state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "agent-canvas"}}
 	result, err := cloudAgentReadCanvasCommand(s.repo, "user", state, canvasCommandCall(t, "cat ./panorama/panoramaConfig.json", ""), s)
 	if err != nil {
@@ -130,18 +140,23 @@ func TestCanvasStateReadAccountsOnlyDeliveredFields(t *testing.T) {
 			if tc.long {
 				doc, _ := canvasCommandReload(t, s)
 				canvasCommandTestNode(doc, tc.target)["metadata"].(map[string]any)["content"] = strings.Repeat("x", cloudAgentDetailTextLimit+50)
-				raw, _ := json.Marshal(doc)
-				if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+				canvasRow, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+				if err != nil {
 					t.Fatal(err)
 				}
+				if err := s.repo.UpsertCanvasDocument(canvasRow, doc); err != nil {
+					t.Fatal(err)
+				}
+				_ = db
 			}
+			currentCanvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
 			state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "agent-canvas"}}
 			read := piAgentTestCall("read", "canvas_get_state", tc.args)
 			result, err := cloudAgentReadCanvasState(s.repo, "user", state, read, s)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if result.(map[string]any)["canvasRevision"] != int64(1) {
+			if result.(map[string]any)["canvasRevision"] != currentCanvas.Revision {
 				t.Fatalf("读取版本不对应快照: %#v", result)
 			}
 			write := piAgentTestCall("write", "canvas_apply_ops", `{"ops":[{"type":"update_node","id":"`+tc.target+`","patch":{"content":"不能覆盖"}}]}`)

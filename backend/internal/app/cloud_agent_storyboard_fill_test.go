@@ -25,11 +25,7 @@ func TestStoryboardFill89RowsInChunks(t *testing.T) {
 	if initial["coverage"].(map[string]any)["matchedRows"] != 89 {
 		t.Fatal("fixture must start with 89 incomplete rows")
 	}
-	initialCanvas, err := f.service.repo.CanvasProjectForUser("user", f.canvas.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	initialDoc, err := creationDocument(initialCanvas.PayloadJSON)
+	_, _, initialDoc, err := f.service.repo.CanvasDocumentMap("user", f.canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

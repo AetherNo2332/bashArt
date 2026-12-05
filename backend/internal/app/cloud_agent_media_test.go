@@ -55,9 +55,7 @@ func agentMediaFixtureWithReferenceVersion(t *testing.T, version int) (*Service,
 		doc["referenceFieldsVersion"] = version
 	}
 	raw, _ := json.Marshal(doc)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: string(raw)}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, string(raw))
 	audio := true
 	a := cloudAgentMediaArgs{Mode: "video", Prompt: "镜头1，参考图1是英雄，参考图2是叮当猫", ChannelID: "channel", ChannelModelKey: "seedance-test", Duration: 12, Size: "9:16", VideoGenerateAudio: &audio, SnapshotHash: cloudAgentCanvasHash(doc), NodeID: "video-shot-1", Title: "镜头1视频", SourceNodeID: "shot-1", ReferenceNodeIDs: []string{"hero", "cat"}}
 	return s, db, a
@@ -240,12 +238,11 @@ func TestCloudAgentMediaApprovalCreatesNodeReferencesAndResult(t *testing.T) {
 	if input.Config.Size != "9:16" || input.Config.VideoSeconds != "12" || input.Config.VideoGenerateAudio != "true" || len(input.ReferenceImages) != 2 || input.ReferenceImages[0].ID != "hero" || input.ReferenceImages[1].StorageKey != "resource:ref-one" || input.ReferenceImages[0].URL != "" {
 		t.Fatalf("lost generation contract: %+v", input)
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	nodes, _ := creationObjects(doc["nodes"])
 	node := nodes[a.NodeID]
 	if node == nil || node["type"] != "video" || node["metadata"].(map[string]any)["taskId"] != task.ID || len(creationMaps(doc["connections"])) != 3 {
-		t.Fatalf("no node/edges: %s", canvas.PayloadJSON)
+		t.Fatalf("no node/edges: %s", mustAppCanvasJSON(t, s.repo, canvas))
 	}
 	run, state = reloadAgentRun(t, s, run.ID)
 	if err = agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
@@ -265,8 +262,7 @@ func TestCloudAgentMediaApprovalCreatesNodeReferencesAndResult(t *testing.T) {
 	if err = agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
 		t.Fatal(err)
 	}
-	canvas, _ = s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ = creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ = s.repo.CanvasDocumentMap("user", "agent-canvas")
 	nodes, _ = creationObjects(doc["nodes"])
 	meta := nodes[a.NodeID]["metadata"].(map[string]any)
 	if meta["status"] != "success" || meta["storageKey"] != "resource:output" {
@@ -362,8 +358,7 @@ func TestCloudAgentImageCreatesReferencedNode(t *testing.T) {
 	if task.Operation != "image_to_image" || len(input.ReferenceImages) != 1 || input.Config.Count != "1" || quality != "2k" {
 		t.Fatal("image generation contract was lost")
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	nodes, _ := creationObjects(doc["nodes"])
 	if nodes[a.NodeID]["type"] != "image" || len(creationMaps(doc["connections"])) != 2 {
 		t.Fatal("image node/references missing")
@@ -372,8 +367,7 @@ func TestCloudAgentImageCreatesReferencedNode(t *testing.T) {
 
 func TestCloudAgentCanvasReadsFullPromptAssetsAndConnections(t *testing.T) {
 	s, _, _ := agentMediaFixture(t)
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	result, err := cloudAgentCanvasState(s.repo, "user", "agent-canvas", doc, 0, []string{"shot-1", "cat"}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -422,9 +416,11 @@ func TestCloudAgentMediaRejectAndInvalidModelDoNotCreateTasks(t *testing.T) {
 				t.Fatal(err)
 			}
 			if scenario == "stale-after-approval" {
-				if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", `{"nodes":[],"connections":[]}`).Error; err != nil {
+				canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+				if err != nil {
 					t.Fatal(err)
 				}
+				updateAppCanvasDoc(t, db, canvas, `{"nodes":[],"connections":[]}`)
 			}
 			if err := agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
 				t.Fatal(err)
@@ -477,9 +473,11 @@ func TestCloudAgentMediaChangedCanvasRollsBackAdmission(t *testing.T) {
 	if err := db.Model(&model.BillingOrder{}).Count(&totalOrdersBefore).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", `{"nodes":[],"connections":[]}`).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
 		t.Fatal(err)
 	}
+	updateAppCanvasDoc(t, db, canvas, `{"nodes":[],"connections":[]}`)
 	if err := s.enqueueCloudAgentTask(run, &state, req, plan); err != nil {
 		t.Fatal(err)
 	}
@@ -510,8 +508,7 @@ func TestCloudAgentMediaFillsMissingSnapshotHash(t *testing.T) {
 	if plan.Args.SnapshotHash == "" {
 		t.Fatal("filled snapshotHash is empty")
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if plan.Args.SnapshotHash != cloudAgentMediaContentHash(doc) {
 		t.Fatalf("filled hash %s, want media content hash", plan.Args.SnapshotHash)
 	}
@@ -539,8 +536,7 @@ func TestCloudAgentMediaFailedTaskUpdatesNode(t *testing.T) {
 	if err := agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
 		t.Fatal(err)
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	nodes, _ := creationObjects(doc["nodes"])
 	if nodes[a.NodeID]["metadata"].(map[string]any)["status"] != "error" {
 		t.Fatal("failed generation remained loading")
@@ -653,11 +649,9 @@ func TestCloudAgentMediaDraftReuseLifecycle(t *testing.T) {
 			if tc.result {
 				meta["storageKey"] = "resource:existing"
 			}
-			canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-			doc, _ := creationDocument(canvas.PayloadJSON)
+			canvas, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 			doc["nodes"] = append(creationMaps(doc["nodes"]), map[string]any{"id": a.NodeID, "type": "video", "metadata": meta})
-			raw, _ := json.Marshal(doc)
-			if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+			if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 				t.Fatal(err)
 			}
 			a.DraftRunID, a.SnapshotHash = "next-run", cloudAgentCanvasHash(doc)
@@ -678,8 +672,7 @@ func TestCloudAgentMediaPreviousDraftRequiresNewApproval(t *testing.T) {
 	if err := s.CancelCloudAgent(context.Background(), "user", run.ID); err != nil {
 		t.Fatal(err)
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	view, err := cloudAgentCanvasState(s.repo, "user", "agent-canvas", doc, 0, []string{a.NodeID}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -701,8 +694,7 @@ func TestCloudAgentMediaPreviousDraftRequiresNewApproval(t *testing.T) {
 	if err != nil || latest.Approval == nil {
 		t.Fatalf("new approval missing: %+v %v", latest, err)
 	}
-	canvas, _ = s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ = creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ = s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if len(creationMaps(doc["nodes"])) != 4 {
 		t.Fatal("resuming duplicated the node")
 	}
@@ -773,8 +765,7 @@ func TestCloudAgentAutoMediaSubmitsWithoutApproval(t *testing.T) {
 	if input.Config.Size == "" || input.Config.VideoSeconds == "" {
 		t.Fatalf("model defaults were not resolved: %+v", input.Config)
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	nodes, _ := creationObjects(doc["nodes"])
 	meta, _ := nodes[a.NodeID]["metadata"].(map[string]any)
 	if meta["status"] != "loading" || meta["taskId"] != task.ID || meta["agentDraftRunId"] != nil {
@@ -910,8 +901,7 @@ func TestCloudAgentMediaCancellationKeepsGenerationRunning(t *testing.T) {
 	if settled, err := s.SettlePendingCloudAgentGenerations(); err != nil || settled != 1 {
 		t.Fatalf("watchdog settle = %d, %v", settled, err)
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	nodes, _ := creationObjects(doc["nodes"])
 	if meta := nodes[a.NodeID]["metadata"].(map[string]any); meta["status"] != "success" || meta["storageKey"] != "resource:late-output" {
 		t.Fatalf("generation finished after cancel was not written back: %+v", meta)
@@ -959,8 +949,7 @@ func TestCloudAgentCanvasCreatesTypedNodes(t *testing.T) {
 	if _, err = applyCloudAgentCanvas(s.repo, "user", "agent-canvas", call, policy); err != nil {
 		t.Fatal(err)
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	nodes, _ := creationObjects(doc["nodes"])
 	meta := nodes["blank-video"]["metadata"].(map[string]any)
 	if meta["content"] != "" || meta["prompt"] != "生成提示词" || meta["composerContent"] != "生成提示词" {
@@ -973,16 +962,12 @@ func TestCloudAgentCanvasCreatesTypedNodes(t *testing.T) {
 }
 
 func TestCloudAgentCanvasUpdatesExistingVideoDraftThroughCapabilityContract(t *testing.T) {
-	s, db, _ := agentMediaFixture(t)
+	s, _, _ := agentMediaFixture(t)
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -996,8 +981,7 @@ func TestCloudAgentCanvasUpdatesExistingVideoDraftThroughCapabilityContract(t *t
 		},
 	})
 	doc["nodes"] = nodes
-	rawDocument, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ? AND user_id = ?", canvas.ID, "user").Update("payload_json", string(rawDocument)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1013,15 +997,11 @@ func TestCloudAgentCanvasUpdatesExistingVideoDraftThroughCapabilityContract(t *t
 		t.Fatal(err)
 	}
 
-	updatedCanvas, err := s.repo.CanvasProjectForUser("user", canvas.ID)
+	_, _, updatedDocMap, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	updatedDocument, err := creationDocument(updatedCanvas.PayloadJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
-	updatedNodes, err := creationObjects(updatedDocument["nodes"])
+	updatedNodes, err := creationObjects(updatedDocMap["nodes"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1037,11 +1017,7 @@ func TestCloudAgentCanvasUpdatesExistingVideoDraftThroughCapabilityContract(t *t
 
 func TestCloudAgentMediaDependencyIgnoresNodeMovement(t *testing.T) {
 	s, _, args := agentMediaFixture(t)
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}

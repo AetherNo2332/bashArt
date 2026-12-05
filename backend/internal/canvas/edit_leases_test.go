@@ -13,9 +13,7 @@ import (
 
 func TestCanvasEditLeaseOwnershipAndExpiry(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[],"connections":[]}`}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, `{"nodes":[],"connections":[]}`)
 	change := func(session, token, action string) (map[string]any, error) {
 		return svc.ChangeUserCanvasEditLease("user", "canvas", CanvasEditLeaseRequest{CanvasEditProof: model.CanvasEditProof{NodeID: "node", SessionID: session, Token: token}, Action: action})
 	}
@@ -120,9 +118,7 @@ func TestCanvasSyncStatusIncludesAgentControlFieldsOnly(t *testing.T) {
 
 func TestCanvasEditLeaseGuardsTextButAllowsResultsAndReceiptReplay(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","type":"video","title":"original","position":{"x":0,"y":0},"metadata":{"prompt":"prompt","content":"","generationTaskId":"original-task"}}],"connections":[]}`}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, `{"nodes":[{"id":"node","type":"video","title":"original","position":{"x":0,"y":0},"metadata":{"prompt":"prompt","content":"","generationTaskId":"original-task"}}],"connections":[]}`)
 	grant, err := svc.ChangeUserCanvasEditLease("user", "canvas", CanvasEditLeaseRequest{CanvasEditProof: model.CanvasEditProof{NodeID: "node", SessionID: "a"}, Action: "acquire"})
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +180,7 @@ func TestCanvasEditLeaseGuardsTextButAllowsResultsAndReceiptReplay(t *testing.T)
 		t.Fatal(err)
 	}
 	var snapshot map[string]any
-	if err := json.Unmarshal([]byte(stored.PayloadJSON), &snapshot); err != nil {
+	if err := json.Unmarshal([]byte(mustCanvasServiceTestJSON(t, svc.repo, stored)), &snapshot); err != nil {
 		t.Fatal(err)
 	}
 	snapshot["id"], snapshot["revision"] = "canvas", stored.Revision

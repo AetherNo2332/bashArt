@@ -67,9 +67,7 @@ func TestFieldMergePreservesDifferentFieldsAcrossWriters(t *testing.T) {
 				}
 				doc, _ := cloneDocument(before.Document)
 				entity(doc, "node:a")["title"] = "remote title"
-				raw, _ := json.Marshal(doc)
-				row.PayloadJSON = string(raw)
-				if err := repository.New(db).UpsertCanvasProject(row); err != nil {
+				if err := repository.New(db).UpsertCanvasDocument(row, doc); err != nil {
 					t.Fatal(err)
 				}
 			case "host":
@@ -156,9 +154,7 @@ func TestFieldMergeSameFieldLegacyAndHostRejectAtomically(t *testing.T) {
 				row, _ := repository.New(db).CanvasProjectForUser("owner", before.CanvasID)
 				doc, _ := cloneDocument(before.Document)
 				entity(doc, "node:a")["metadata"].(map[string]any)["content"] = "remote body"
-				raw, _ := json.Marshal(doc)
-				row.PayloadJSON = string(raw)
-				if err := repository.New(db).UpsertCanvasProject(row); err != nil {
+				if err := repository.New(db).UpsertCanvasDocument(row, doc); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -421,9 +417,7 @@ func TestFieldMergeCannotCrossNodeLifecycle(t *testing.T) {
 				repo := repository.New(db)
 				for _, doc := range []Document{remove(mustCloneFieldDocument(t, before.Document)), original} {
 					row, _ := repo.CanvasProjectForUser("owner", before.CanvasID)
-					raw, _ := json.Marshal(doc)
-					row.PayloadJSON = string(raw)
-					if err := repo.UpsertCanvasProject(row); err != nil {
+					if err := repo.UpsertCanvasDocument(row, doc); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -485,6 +479,9 @@ func TestFieldMergeGenerationZeroAndCreateProjection(t *testing.T) {
 		t.Fatal("initial create ACK generation differs from database")
 	}
 	if err := db.Model(&model.CanvasEntityVersion{}).Where("canvas_id = ? AND entity_key = ?", before.CanvasID, "node:a").Update("generation", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.CanvasEntity{}).Where("canvas_id = ? AND entity_key = ?", before.CanvasID, "node:a").Update("generation", 0).Error; err != nil {
 		t.Fatal(err)
 	}
 	legacy, _ := svc.ReadSnapshot(context.Background(), ownerContext().Principal, before.CanvasID)

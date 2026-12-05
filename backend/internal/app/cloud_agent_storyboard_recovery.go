@@ -84,7 +84,7 @@ func cloudAgentStoryboardReplay(repo *repository.Repository, userID, canvasID st
 	if err := json.Unmarshal([]byte(stored.ReceiptJSON), &result); err != nil {
 		return nil, false, err
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	doc, _, err := repo.CanvasDocumentForProject(canvas)
 	if err != nil {
 		return nil, false, err
 	}

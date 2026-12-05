@@ -37,13 +37,13 @@ func TestCanvasRealtimeHTTPAuthorizationBroadcastAndInvalidation(t *testing.T) {
 	for _, row := range []any{
 		&model.User{ID: "user", Username: "realtime", Role: model.UserRoleUser, Status: model.UserStatusActive},
 		&model.AuthSession{ID: "session", UserID: "user", TokenHash: auth.HashToken("test-token"), ExpiresAt: time.Now().Add(time.Hour)},
-		&model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, Title: "Canvas", PayloadJSON: `{"id":"canvas","title":"Canvas","nodes":[],"connections":[]}`},
-		&model.CanvasProject{ID: "foreign", UserID: "other", Revision: 1, PayloadJSON: `{}`},
 	} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
+	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, Title: "Canvas"}, `{"id":"canvas","title":"Canvas","nodes":[],"connections":[]}`)
+	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "foreign", UserID: "other", Revision: 1}, `{}`)
 	svc := service.New(repository.New(db), t.TempDir())
 	router := gin.New()
 	RegisterCanvasRealtimeRoutes(router.Group("/api"), svc)

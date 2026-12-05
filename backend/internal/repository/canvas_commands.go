@@ -2,7 +2,10 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"time"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"yingce/backend/internal/model"
@@ -14,6 +17,12 @@ func (r *Repository) CommandTransaction(ctx context.Context, fn func(*Repository
 	return r.transact(r.db.WithContext(ctx), fn)
 }
 
+// InTransaction reports whether r is already bound to an open database transaction.
+func (r *Repository) InTransaction() bool {
+	_, active := r.db.Statement.ConnPool.(gorm.TxCommitter)
+	return active
+}
+
 // CanvasAtomicWrite joins an Agent checkpoint transaction when present. Direct
 // callers get the same account/canvas lock and atomic document/receipt boundary.
 func (r *Repository) CanvasAtomicWrite(ctx context.Context, ownerID, canvasID string, fn func(*Repository) error) error {
@@ -23,7 +32,7 @@ func (r *Repository) CanvasAtomicWrite(ctx context.Context, ownerID, canvasID st
 		}
 		return fn(tx)
 	}
-	if _, active := r.db.Statement.ConnPool.(gorm.TxCommitter); active {
+	if r.InTransaction() {
 		return apply(r)
 	}
 	return r.CommandTransaction(ctx, apply)
@@ -70,7 +79,34 @@ func (r *Repository) SaveCommandVersions(rows []model.CanvasEntityVersion, recre
 			row.Generation = row.Version
 		}
 	}
-	return r.db.Clauses(clause.OnConflict{UpdateAll: true}).CreateInBatches(rows, 200).Error
+	if err := r.db.Clauses(clause.OnConflict{UpdateAll: true}).CreateInBatches(rows, 200).Error; err != nil {
+		return err
+	}
+	return r.syncEntityVersionsToEntities(rows)
+}
+
+func (r *Repository) syncEntityVersionsToEntities(rows []model.CanvasEntityVersion) error {
+	if !r.db.Migrator().HasTable(&model.CanvasEntity{}) {
+		return nil
+	}
+	now := time.Now().UTC()
+	entities := make([]model.CanvasEntity, 0, len(rows))
+	for _, row := range rows {
+		entities = append(entities, model.CanvasEntity{
+			CanvasID:       row.CanvasID,
+			Epoch:          row.Epoch,
+			EntityKey:      row.EntityKey,
+			Version:        row.Version,
+			Generation:     row.Generation,
+			Deleted:        row.Deleted,
+			CommitRevision: row.Version,
+			UpdatedAt:      now,
+		})
+	}
+	return r.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "canvas_id"}, {Name: "epoch"}, {Name: "entity_key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"version", "generation", "deleted", "commit_revision", "updated_at"}),
+	}).CreateInBatches(entities, 200).Error
 }
 func (r *Repository) CommandReceipt(key model.CanvasCommandReceipt) (*model.CanvasCommandReceipt, error) {
 	var row model.CanvasCommandReceipt
@@ -115,30 +151,92 @@ func (r *Repository) AbandonRedo(ownerID, canvasID, epoch, actorID, clientID str
 	return r.db.Model(&model.CanvasActorHistory{}).Where("owner_id = ? AND canvas_id = ? AND epoch = ? AND actor_id = ? AND client_id = ? AND state = ?", ownerID, canvasID, epoch, actorID, clientID, "undone").Update("state", "abandoned").Error
 }
 func (r *Repository) SaveCommandResources(ownerID, canvasID, epoch, operationID string, current, history []string) error {
-	if err := r.db.Where("canvas_id = ? AND kind = ?", canvasID, "current").Delete(&model.CanvasCommandResource{}).Error; err != nil {
+	rows, err := r.diffCurrentCommandResources(ownerID, canvasID, epoch, current)
+	if err != nil {
 		return err
 	}
-	rows := []model.CanvasCommandResource{}
-	seen := map[string]bool{}
-	for _, id := range current {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		rows = append(rows, model.CanvasCommandResource{OwnerID: ownerID, CanvasID: canvasID, Epoch: epoch, OperationID: "", Kind: "current", ResourceID: id})
+	historyRows, err := r.diffHistoryCommandResources(ownerID, canvasID, epoch, operationID, history)
+	if err != nil {
+		return err
 	}
-	seen = map[string]bool{}
-	for _, id := range history {
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		rows = append(rows, model.CanvasCommandResource{OwnerID: ownerID, CanvasID: canvasID, Epoch: epoch, OperationID: operationID, Kind: "history", ResourceID: id})
-	}
+	rows = append(rows, historyRows...)
 	if len(rows) == 0 {
 		return nil
 	}
 	return r.db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 200).Error
+}
+
+func (r *Repository) diffCurrentCommandResources(ownerID, canvasID, epoch string, current []string) ([]model.CanvasCommandResource, error) {
+	var existing []model.CanvasCommandResource
+	if err := r.db.Where("canvas_id = ? AND kind = ?", canvasID, "current").Find(&existing).Error; err != nil {
+		return nil, err
+	}
+	want := uniqueResourceSet(current)
+	have := make(map[string]bool, len(existing))
+	var removeIDs []string
+	staleEpoch := false
+	for _, row := range existing {
+		if row.Epoch != epoch {
+			staleEpoch = true
+			continue
+		}
+		if !want[row.ResourceID] {
+			removeIDs = append(removeIDs, row.ResourceID)
+			continue
+		}
+		have[row.ResourceID] = true
+	}
+	if staleEpoch {
+		if err := r.db.Where("canvas_id = ? AND kind = ? AND epoch <> ?", canvasID, "current", epoch).Delete(&model.CanvasCommandResource{}).Error; err != nil {
+			return nil, err
+		}
+	}
+	if len(removeIDs) > 0 {
+		if err := r.db.Where("canvas_id = ? AND epoch = ? AND kind = ? AND resource_id IN ?", canvasID, epoch, "current", removeIDs).Delete(&model.CanvasCommandResource{}).Error; err != nil {
+			return nil, err
+		}
+	}
+	var inserts []model.CanvasCommandResource
+	for _, id := range current {
+		if want[id] && !have[id] {
+			have[id] = true
+			inserts = append(inserts, model.CanvasCommandResource{OwnerID: ownerID, CanvasID: canvasID, Epoch: epoch, OperationID: "", Kind: "current", ResourceID: id})
+		}
+	}
+	return inserts, nil
+}
+
+func (r *Repository) diffHistoryCommandResources(ownerID, canvasID, epoch, operationID string, history []string) ([]model.CanvasCommandResource, error) {
+	want := uniqueResourceSet(history)
+	if len(want) == 0 {
+		return nil, nil
+	}
+	var existing []string
+	if err := r.db.Model(&model.CanvasCommandResource{}).
+		Where("canvas_id = ? AND epoch = ? AND operation_id = ? AND kind = ?", canvasID, epoch, operationID, "history").
+		Pluck("resource_id", &existing).Error; err != nil {
+		return nil, err
+	}
+	have := make(map[string]bool, len(existing))
+	for _, id := range existing {
+		have[id] = true
+	}
+	var inserts []model.CanvasCommandResource
+	for _, id := range history {
+		if want[id] && !have[id] {
+			have[id] = true
+			inserts = append(inserts, model.CanvasCommandResource{OwnerID: ownerID, CanvasID: canvasID, Epoch: epoch, OperationID: operationID, Kind: "history", ResourceID: id})
+		}
+	}
+	return inserts, nil
+}
+
+func uniqueResourceSet(ids []string) map[string]bool {
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out
 }
 func (r *Repository) CommandCreateReceipt(key model.CanvasCreateReceipt) (*model.CanvasCreateReceipt, error) {
 	var row model.CanvasCreateReceipt
@@ -148,36 +246,114 @@ func (r *Repository) CommandCreateReceipt(key model.CanvasCreateReceipt) (*model
 func (r *Repository) InsertCommandCreateReceipt(row *model.CanvasCreateReceipt) error {
 	return r.db.Create(row).Error
 }
-func (r *Repository) CreateCommandCanvas(row *model.CanvasProject) error {
+
+// CreateCanvasCommandRow inserts a new canvas row under account/canvas lock with explicit byte quota.
+func (r *Repository) CreateCanvasCommandRow(row *model.CanvasProject, deltaBytes int64) error {
 	if err := r.LockCanvasWrite(row.UserID, row.ID); err != nil {
 		return err
 	}
-	if err := r.checkCanvasWriteQuota(nil, row); err != nil {
+	if err := r.CheckStructuredCanvasQuota(row.UserID, true, deltaBytes); err != nil {
 		return err
 	}
 	return r.db.Create(row).Error
+}
+
+// CanvasRowWrite describes one unified persistence write to canvas_projects and command events.
+type CanvasRowWrite struct {
+	Before      *model.CanvasProject
+	After       *model.CanvasProject
+	BeforeDoc   map[string]any
+	AfterDoc    map[string]any
+	LeaseHolder LeaseHolder
+	DeltaBytes  int64
+	Surface     string
+	ChangeActor string
+	OperationID string
+	Epoch       *model.CanvasDocumentEpoch
+	ChangesJSON string
+	Events      []model.CanvasCommandEvent
+}
+
+// SaveCanvasCommandRow commits a unified CAS revision bump, optional command events,
+// and surface-attributed post-commit notification without requiring PayloadJSON strings.
+func (r *Repository) SaveCanvasCommandRow(w CanvasRowWrite) error {
+	if w.Before == nil || w.After == nil || w.Before.ID != w.After.ID || w.Before.UserID != w.After.UserID {
+		return errors.New("canvas write requires matching before and after canvas")
+	}
+	write := func(tx *Repository) error {
+		if err := tx.LockCanvasWrite(w.After.UserID, w.After.ID); err != nil {
+			return err
+		}
+		current, err := tx.CanvasProjectForUser(w.After.UserID, w.After.ID)
+		if err != nil {
+			if tx.IsMissing(err) {
+				return ErrCanvasRevisionConflict
+			}
+			return err
+		}
+		expected := w.Before.Revision
+		if current.Revision != expected {
+			return ErrCanvasRevisionConflict
+		}
+		beforeDoc := w.BeforeDoc
+		if beforeDoc == nil {
+			beforeDoc, _, err = tx.CanvasDocumentForProject(current)
+			if err != nil {
+				return err
+			}
+		}
+		if err = tx.CheckCanvasEditLeasesDocs(w.After.UserID, w.After.ID, beforeDoc, w.AfterDoc, w.LeaseHolder); err != nil {
+			return err
+		}
+		if err = tx.CheckStructuredCanvasQuota(w.After.UserID, false, w.DeltaBytes); err != nil {
+			return err
+		}
+		result := tx.db.Model(&model.CanvasProject{}).Where("id = ? AND user_id = ? AND revision = ?", w.After.ID, w.After.UserID, expected).
+			Updates(map[string]any{"project_id": w.After.ProjectID, "revision": expected + 1, "title": w.After.Title, "updated_at": w.After.UpdatedAt})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrCanvasRevisionConflict
+		}
+		w.After.Revision = expected + 1
+		epochID, eventSeq := "", int64(0)
+		if w.Epoch != nil {
+			epochID, eventSeq = w.Epoch.Epoch, w.Epoch.EventSeq
+		}
+		tx.RecordCanvasChange(CanvasChange{
+			UserID:        w.After.UserID,
+			CanvasID:      w.After.ID,
+			Revision:      w.After.Revision,
+			Actor:         w.ChangeActor,
+			Surface:       w.Surface,
+			OperationID:   w.OperationID,
+			DocumentEpoch: epochID,
+			EventSeq:      eventSeq,
+			ChangesJSON:   w.ChangesJSON,
+		})
+		for i := range w.Events {
+			if w.Events[i].CanvasID != w.After.ID || w.Events[i].OwnerID != w.After.UserID {
+				return errors.New("agent canvas event does not belong to the written canvas")
+			}
+			if err = tx.InsertCommandEvent(&w.Events[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if _, active := r.db.Statement.ConnPool.(gorm.TxCommitter); active {
+		return write(r)
+	}
+	return r.Transaction(write)
 }
 
 // AgentActor identifies the Agent run behind a canvas write. It is attribution
 // only; ownership and permissions are checked by the caller before persisting.
 type AgentActor struct{ RunID, UserID string }
 
-// SaveAgentCanvasWrite is the single persistence entry for Agent canvas writes
-// (commands Execute/ExecuteHost/undo/restore and the Agent full-document
-// writeback). It shares the browser path's revision sequence: lock, revision CAS
-// against before.Revision, edit leases, then one UPDATE that bumps revision by 1.
-//
-// Lock order: account row, then canvas row (LockCanvasWrite). Browser writes lock
-// only the canvas row and never the account afterwards, so no path holds the
-// canvas while waiting for the account. Agent writes keep the account lock
-// because quota and the Agent run/queue state are serialized on it.
-//
-// events: when the command layer already derived its events (with entity
-// versions, receipts and actor history written by itself in the same
-// transaction), they are inserted as given. When nil, the before/after diff is
-// projected into an Agent-attributed command event, like a browser write.
-// On success after.Revision holds the new revision.
-func (r *Repository) SaveAgentCanvasWrite(before, after *model.CanvasProject, actor AgentActor, events []model.CanvasCommandEvent) error {
+// SaveAgentCanvasDocument persists an Agent-attributed canvas write using S1 document maps.
+func (r *Repository) SaveAgentCanvasDocument(before, after *model.CanvasProject, beforeDoc, afterDoc map[string]any, actor AgentActor, events []model.CanvasCommandEvent) error {
 	if before == nil || after == nil || before.ID != after.ID || before.UserID != after.UserID {
 		return errors.New("agent canvas write requires the same canvas before and after")
 	}
@@ -196,14 +372,22 @@ func (r *Repository) SaveAgentCanvasWrite(before, after *model.CanvasProject, ac
 		if current.Revision != expected {
 			return ErrCanvasRevisionConflict
 		}
-		if err = tx.checkCanvasEditLeasesFor(current, after, agentLeaseHolder); err != nil {
+		if beforeDoc == nil {
+			beforeDoc, _, err = tx.CanvasDocumentForProject(current)
+			if err != nil {
+				return err
+			}
+		}
+		if err = tx.CheckCanvasEditLeasesDocs(after.UserID, after.ID, beforeDoc, afterDoc, agentLeaseHolder); err != nil {
 			return err
 		}
-		if err = tx.checkCanvasWriteQuota(current, after); err != nil {
+		beforeRaw, _ := json.Marshal(beforeDoc)
+		afterRaw, _ := json.Marshal(afterDoc)
+		if err = tx.CheckStructuredCanvasQuota(after.UserID, false, int64(len(afterRaw)-len(beforeRaw))); err != nil {
 			return err
 		}
 		result := tx.db.Model(&model.CanvasProject{}).Where("id = ? AND user_id = ? AND revision = ?", after.ID, after.UserID, expected).
-			Updates(map[string]any{"project_id": after.ProjectID, "payload_json": after.PayloadJSON, "revision": expected + 1, "title": after.Title, "updated_at": after.UpdatedAt})
+			Updates(map[string]any{"project_id": after.ProjectID, "revision": expected + 1, "title": after.Title, "updated_at": after.UpdatedAt})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -214,7 +398,7 @@ func (r *Repository) SaveAgentCanvasWrite(before, after *model.CanvasProject, ac
 		// 浏览器的多端同步依赖画布变更通知；Agent 写入同样要触发，否则打开的画布感知不到。
 		tx.canvasRevisionChanged(after.UserID, after.ID, after.Revision, CanvasChangeActorAgent)
 		if events == nil {
-			return tx.projectCanvasWrite(current, after, false, &actor)
+			return tx.projectCanvasWrite(current, beforeDoc, after, afterDoc, false, &actor)
 		}
 		for i := range events {
 			if events[i].CanvasID != after.ID || events[i].OwnerID != after.UserID {

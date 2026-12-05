@@ -81,7 +81,7 @@ func (s *Service) cloudAgentLegacyMediaTarget(run *model.CloudAgentExecution, st
 }
 
 func commitCloudAgentLegacyMediaCompletion(repo *repository.Repository, current *model.CloudAgentExecution, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, task *model.Task, targetNodeID string, policy RuntimePolicySetting) error {
-	before, readErr := repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
+	_, _, beforeJSON, readErr := canvasDocumentMapWithJSON(repo, run.UserID, state.Request.CanvasID)
 	nodeID, writeErr := completeCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, targetNodeID, task, policy)
 	if writeErr != nil {
 		var appErr *AppError
@@ -92,9 +92,8 @@ func commitCloudAgentLegacyMediaCompletion(repo *repository.Repository, current 
 	// Replay a committed result independently of later canvas edits or
 	// deletion. Legacy tasks still use the readable before document.
 	if nodeID != "" {
-		beforeJSON := ""
-		if readErr == nil {
-			beforeJSON = before.PayloadJSON
+		if readErr != nil {
+			beforeJSON = ""
 		}
 		if err := emitCloudAgentMediaCompletion(repo, run, state, task.ID, beforeJSON); err != nil {
 			return err

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
@@ -25,6 +26,9 @@ func newProjectWorkbenchReadTestService(t *testing.T) (*Service, *gorm.DB) {
 		&model.Shot{}, &model.ShotRevision{}, &model.ShotArtifact{}, &model.ShotAssetReference{},
 		&model.WorkflowInstance{}, &model.WorkflowStepInstance{}, &model.Task{},
 	); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.MigrateCanvasCommands(db); err != nil {
 		t.Fatal(err)
 	}
 	return &Service{repo: repository.New(db)}, db

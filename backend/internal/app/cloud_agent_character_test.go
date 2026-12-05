@@ -42,9 +42,7 @@ func seedCloudAgentCharacter(t *testing.T, db *gorm.DB, canvasID string) map[str
 
 func TestCloudAgentCharacterReadUsesAuthorizedAssetNotEmptyTextContent(t *testing.T) {
 	service, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{}`)
 	node := seedCloudAgentCharacter(t, db, "agent-canvas")
 	doc := map[string]any{"nodes": []any{node}, "connections": []any{}}
 	view, err := cloudAgentCanvasState(service.repo, "user", "agent-canvas", doc, 0, []string{"character-card"}, 0)
@@ -89,17 +87,12 @@ func TestCloudAgentCharacterReadUsesAuthorizedAssetNotEmptyTextContent(t *testin
 func TestCloudAgentCharacterDraftUsesCanvasRolesAndProviderImageSlots(t *testing.T) {
 	service, db, args := agentMediaFixture(t)
 	node := seedCloudAgentCharacter(t, db, "agent-canvas")
-	canvas, err := service.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := service.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc["nodes"] = append(doc["nodes"].([]any), node)
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", canvas.ID).Update("payload_json", string(raw)).Error; err != nil {
+	if err := service.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	args.ReferenceNodeIDs = []string{"character-card"}
@@ -114,11 +107,10 @@ func TestCloudAgentCharacterDraftUsesCanvasRolesAndProviderImageSlots(t *testing
 	if _, err := service.PiToolAdvance("user", run.ID, "worker-a", agentPiToolTaskID(t, service, run.ID), "media-call"); err != nil {
 		t.Fatal(err)
 	}
-	stored, err := service.repo.CanvasProjectForUser("user", canvas.ID)
+	_, _, storedDoc, err := service.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	storedDoc, _ := creationDocument(stored.PayloadJSON)
 	nodes, _ := creationObjects(storedDoc["nodes"])
 	metadata := nodes[args.NodeID]["metadata"].(map[string]any)
 	if !strings.Contains(stringValue(metadata["composerContent"]), "@角色1") || strings.Contains(stringValue(metadata["composerContent"]), "@图片1") {
@@ -148,17 +140,12 @@ func TestCloudAgentCharacterDraftUsesCanvasRolesAndProviderImageSlots(t *testing
 func TestCloudAgentCharacterReferenceUsesDefinitionAndTurnaround(t *testing.T) {
 	service, db, args := agentMediaFixture(t)
 	node := seedCloudAgentCharacter(t, db, "agent-canvas")
-	canvas, err := service.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := service.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc["nodes"] = append(doc["nodes"].([]any), node)
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", canvas.ID).Update("payload_json", string(raw)).Error; err != nil {
+	if err := service.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	args.ReferenceNodeIDs = []string{"character-card"}

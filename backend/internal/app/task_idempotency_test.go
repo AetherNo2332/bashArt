@@ -341,9 +341,11 @@ func TestPrepareCanvasStoryboardFirstFrameVideoOperation(t *testing.T) {
 		}
 	}
 	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
 		t.Fatal(err)
 	}
+	updateAppCanvasDoc(t, db, canvas, string(raw))
 	doc, _ = creationDocument(string(raw))
 	request := tasks.SubmitRequest{
 		Command:      commands.Command{CanvasID: "agent-canvas"},

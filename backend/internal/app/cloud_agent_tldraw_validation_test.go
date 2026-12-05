@@ -21,10 +21,9 @@ func TestAgentParityDatabaseDrawingReadTemplate(t *testing.T) {
 	}
 	meta := map[string]any{"drawingEngine": "tldraw", "drawingDocument": map[string]any{"engine": "tldraw", "snapshot": map[string]any{"document": map[string]any{"schema": map[string]any{"schemaVersion": 2}, "store": store}}}}
 	raw, _ := json.Marshal(map[string]any{"nodes": []any{map[string]any{"id": "draw", "type": "drawing", "metadata": meta}}, "connections": []any{}})
-	canvas := model.CanvasProject{ID: "native-read-canvas", UserID: "user", PayloadJSON: string(raw)}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "native-read-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, string(raw))
+	beforeJSON := mustAppCanvasJSON(t, s.repo, &canvas)
 	result, err := cloudAgentReadDrawing(s.repo, "user", canvas.ID, parityCall("canvas_read_drawing", map[string]any{"nodeId": "draw"}))
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +38,7 @@ func TestAgentParityDatabaseDrawingReadTemplate(t *testing.T) {
 		t.Fatalf("read template cannot be upserted: %v", err)
 	}
 	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if stored.PayloadJSON != canvas.PayloadJSON {
+	if mustAppCanvasJSON(t, s.repo, stored) != beforeJSON {
 		t.Fatal("read template changed canvas")
 	}
 }

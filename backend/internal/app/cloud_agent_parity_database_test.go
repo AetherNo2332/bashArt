@@ -16,10 +16,9 @@ func parityCall(name string, args any) cloudAgentCall {
 
 func TestAgentParityDatabaseAssetOwnershipAndReadOnlyData(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"image","type":"image","metadata":{}}],"connections":[]}`}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"image","type":"image","metadata":{}}],"connections":[]}`)
+	beforeJSON := mustAppCanvasJSON(t, s.repo, &canvas)
 	for _, value := range []any{
 		&model.Resource{ID: "owned-resource", UserID: "user", Kind: "image", MimeType: "image/png", Status: model.ResourceStatusReady},
 		&model.Resource{ID: "foreign-resource", UserID: "other", Kind: "image", MimeType: "image/png", Status: model.ResourceStatusReady},
@@ -31,7 +30,7 @@ func TestAgentParityDatabaseAssetOwnershipAndReadOnlyData(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	doc, _ := creationDocument(beforeJSON)
 	hash := cloudAgentCanvasHash(doc)
 	for _, id := range []string{"foreign-asset", "bad-link"} {
 		call := parityCall("canvas_bind_asset", map[string]any{"nodeId": "image", "assetId": id, "snapshotHash": hash})
@@ -48,7 +47,7 @@ func TestAgentParityDatabaseAssetOwnershipAndReadOnlyData(t *testing.T) {
 		t.Fatalf("bad binding: %#v", meta)
 	}
 	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if stored.PayloadJSON != canvas.PayloadJSON {
+	if mustAppCanvasJSON(t, s.repo, stored) != beforeJSON {
 		t.Fatal("preview persisted a binding")
 	}
 	result, err := cloudAgentListAssets(s.repo, "user", parityCall("canvas_list_assets", map[string]any{"query": "", "kind": "image"}))
@@ -73,10 +72,8 @@ func TestAgentParityDatabaseAssetOwnershipAndReadOnlyData(t *testing.T) {
 
 func TestAgentParityDatabaseHistoryRedoAndConflict(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[],"connections":[]}`}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[],"connections":[]}`)
 	run, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -85,14 +82,13 @@ func TestAgentParityDatabaseHistoryRedoAndConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	before := cloudAgentCanvasHash(doc)
 	call := parityCall("canvas_apply_ops", map[string]any{"ops": []any{map[string]any{"type": "add_node", "id": "note", "nodeType": "text", "content": "Original"}}})
 	if _, err := applyCloudAgentCanvas(s.repo, "user", canvas.ID, call, policy, cloudAgentMutationRecorderForRun(run.ID)); err != nil {
 		t.Fatal(err)
 	}
-	saved, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	afterDoc, _ := creationDocument(saved.PayloadJSON)
+	_, _, afterDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	after := cloudAgentCanvasHash(afterDoc)
 	state := &cloudAgentRuntime{Request: agentTestRequest()}
 	if _, err := applyCloudAgentHistory(s.repo, "other", canvas.ID, run.ID, state, parityCall("canvas_undo", map[string]any{"snapshotHash": after}), policy); err == nil {
@@ -116,10 +112,9 @@ func TestAgentParityDatabaseDrawingResourceOwnership(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	doc := map[string]any{"nodes": []any{map[string]any{"id": "draw", "type": "drawing", "metadata": map[string]any{}}}, "connections": []any{}}
 	raw, _ := json.Marshal(doc)
-	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: string(raw)}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, string(raw))
+	beforeJSON := mustAppCanvasJSON(t, s.repo, &canvas)
 	if err := db.Create(&model.Resource{ID: "private-image", UserID: "other", Kind: "image", Status: model.ResourceStatusReady}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +123,7 @@ func TestAgentParityDatabaseDrawingResourceOwnership(t *testing.T) {
 		t.Fatal("foreign drawing resource accepted")
 	}
 	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if stored.PayloadJSON != canvas.PayloadJSON {
+	if mustAppCanvasJSON(t, s.repo, stored) != beforeJSON {
 		t.Fatal("rejected drawing persisted")
 	}
 }

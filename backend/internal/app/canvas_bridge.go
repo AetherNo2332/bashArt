@@ -11,6 +11,8 @@ import (
 
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/canvas"
+	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -145,6 +147,14 @@ func (h canvasHost) RecordActivity(userID, event string, count int) {
 		return
 	}
 	h.svc.recordActivity(userID, event, count)
+}
+
+func (h canvasHost) CanvasCommands() *commands.Service {
+	if h.svc == nil {
+		return nil
+	}
+	cmds, _ := h.svc.CanvasCommandServices()
+	return cmds
 }
 
 func (s *Service) canvasDomain() *canvas.Service {
@@ -305,53 +315,52 @@ func (s *Service) RestoreCanvasHistory(userID, canvasID, snapshotID string, revi
 	return s.canvasDomain().RestoreCanvasHistory(userID, canvasID, snapshotID, revision)
 }
 
-// saveCreationCanvasWithHistory 是 Agent 整份写回（工具改写、撤销、创作提交）的落库入口。
-// 调用方已完成引用、归属与额度校验；这里和命令层一样经 SaveAgentCanvasWrite 落库，
-// 与浏览器写入共用 revision 序列，事件按 Agent 归属投影，并记录画布历史快照。
-func saveCreationCanvasWithHistory(repo *repository.Repository, project *model.CanvasProject, previous string) error {
-	before, err := repo.CanvasProjectForUser(project.UserID, project.ID)
-	if err != nil {
-		return err
+// saveCreationCanvasDocumentWithHistory 是创作提交和剩余旧路径的整份写回落库入口，
+// 统一经过 commands.Service.CommitDocument 写入 S1 字段行并记录历史快照与变更事件。
+func saveCreationCanvasDocumentWithHistory(repo *repository.Repository, project *model.CanvasProject, current, desired map[string]any) error {
+	if desired == nil {
+		return BadAuthRequest("画布数据格式无效")
 	}
-	if before.PayloadJSON != previous || before.Revision != project.Revision {
-		return repository.ErrCreationConflict
-	}
-	desired, err := creationDocument(project.PayloadJSON)
-	if err != nil {
-		return err
-	}
-	current, err := creationDocument(before.PayloadJSON)
-	if err != nil {
-		return err
-	}
-	// 只刷新簿记字段（updatedAt 等）不算编辑，不产生新 revision。
-	if reflect.DeepEqual(withoutCanvasBookkeeping(desired), withoutCanvasBookkeeping(current)) {
-		return nil
-	}
-	// 与 operations 写入保持同一份落库形态：revision 等簿记不进正文，列从正文派生。
-	now := time.Now().UTC()
-	delete(desired, "revision")
-	delete(desired, "remoteContentHash")
-	desired["id"], desired["updatedAt"] = project.ID, now.Format(time.RFC3339Nano)
-	raw, err := json.Marshal(desired)
-	if err != nil {
-		return err
-	}
-	after := *before
-	after.PayloadJSON = string(raw)
-	after.UpdatedAt = now
-	if title, ok := desired["title"].(string); ok {
-		after.Title = strings.TrimSpace(title)
-	}
-	if projectID, ok := desired["projectId"].(string); ok {
-		after.ProjectID = strings.TrimSpace(projectID)
-	}
-	// 调用方多在 Agent 检查点事务内；CanvasAtomicWrite 加入该事务，不开嵌套保存点。
-	err = repo.CanvasAtomicWrite(context.Background(), project.UserID, project.ID, func(tx *repository.Repository) error {
-		if err := tx.SaveAgentCanvasWrite(before, &after, repository.AgentActor{UserID: project.UserID}, nil); err != nil {
-			return err
-		}
-		return canvas.CaptureDocumentHistory(tx, before, after, "automatic")
+	cmds := commands.NewService(repo, commands.ServiceOptions{})
+	expectedRev := project.Revision
+	res, err := cmds.CommitDocument(context.Background(), commands.DocumentCommitRequest{
+		Principal:        identity.Principal{ID: project.UserID, OwnerID: project.UserID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
+		CanvasID:         project.ID,
+		ClientID:         "program:bridge",
+		Surface:          repository.CanvasChangeSurfaceAgent,
+		Actor:            repository.CanvasChangeActorAgent,
+		ActorKind:        commands.ActorKindAgent,
+		LeaseHolder:      repository.LeaseHolder{Kind: repository.LeaseHolderAgent},
+		ExpectedRevision: &expectedRev,
+		PreserveHistory:  true,
+		HistoryReason:    "automatic",
+		Mutate: func(_ *repository.Repository, existing *model.CanvasProject, beforeDoc commands.Document, now time.Time) (commands.DocumentCommitMutation, error) {
+			if current != nil && !reflect.DeepEqual(withoutCanvasBookkeeping(map[string]any(beforeDoc)), withoutCanvasBookkeeping(current)) {
+				return commands.DocumentCommitMutation{}, repository.ErrCreationConflict
+			}
+			// 只刷新簿记字段（updatedAt 等）不算编辑，不产生新 revision。
+			if reflect.DeepEqual(withoutCanvasBookkeeping(desired), withoutCanvasBookkeeping(map[string]any(beforeDoc))) {
+				return commands.DocumentCommitMutation{NoOp: true}, nil
+			}
+			next := commands.Document{}
+			for k, v := range desired {
+				next[k] = v
+			}
+			delete(next, "revision")
+			delete(next, "remoteContentHash")
+			next["id"], next["updatedAt"] = existing.ID, now.Format(time.RFC3339Nano)
+			mut := commands.DocumentCommitMutation{Document: next, PreserveTitle: true}
+			if title, ok := next["title"].(string); ok {
+				trimmed := strings.TrimSpace(title)
+				mut.Title = &trimmed
+				mut.PreserveTitle = false
+			}
+			if projectID, ok := next["projectId"].(string); ok {
+				trimmed := strings.TrimSpace(projectID)
+				mut.ProjectID = &trimmed
+			}
+			return mut, nil
+		},
 	})
 	if errors.Is(err, repository.ErrCanvasRevisionConflict) {
 		return repository.ErrCreationConflict
@@ -359,9 +368,54 @@ func saveCreationCanvasWithHistory(repo *repository.Repository, project *model.C
 	if err != nil {
 		return err
 	}
-	project.PayloadJSON, project.Title, project.ProjectID = after.PayloadJSON, after.Title, after.ProjectID
-	project.Revision, project.UpdatedAt = after.Revision, after.UpdatedAt
+	if res.NoOp || res.Row == nil {
+		return nil
+	}
+	project.Title, project.ProjectID = res.Row.Title, res.Row.ProjectID
+	project.Revision, project.UpdatedAt = res.Row.Revision, res.Row.UpdatedAt
 	return nil
+}
+
+func canvasDocumentMapWithJSON(repo *repository.Repository, userID, canvasID string) (*model.CanvasProject, map[string]any, string, error) {
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return canvas, doc, string(raw), nil
+}
+
+func saveCloudAgentDocument(repo *repository.Repository, canvas *model.CanvasProject, doc map[string]any, policy RuntimePolicySetting) error {
+	beforeDoc, _, err := repo.CanvasDocumentForProject(canvas)
+	if err == nil {
+		err = reconcileCloudAgentReferenceFieldsDoc(doc, beforeDoc)
+	}
+	if err == nil {
+		err = validateCloudAgentOwnedReferences(repo, canvas.UserID, doc)
+	}
+	if err != nil {
+		return err
+	}
+	doc["updatedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	if len(raw) > 8<<20 {
+		return BadAuthRequest("画布大小超限")
+	}
+	beforeRaw, _ := json.Marshal(beforeDoc)
+	usage, err := repo.UserStorageUsage(canvas.UserID)
+	if err == nil {
+		err = validateStructuredStorageQuotaWithPolicy(usage, "canvas", false, int64(len(raw)-len(beforeRaw)), policy.Resource)
+	}
+	if err != nil {
+		return err
+	}
+	return saveCreationCanvasDocumentWithHistory(repo, canvas, beforeDoc, doc)
 }
 
 func withoutCanvasBookkeeping(doc map[string]any) map[string]any {

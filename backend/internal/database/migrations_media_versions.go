@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"yingce/backend/internal/canvas/fieldsource"
 	"yingce/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -30,7 +31,7 @@ var mediaVersionMediaKeys = []string{"content", "storageKey", "previewContent", 
 
 // CanvasWriteProjector 在迁移事务里把一次画布写入投影为 Agent 命令事件与实体版本。
 // database 不能 import repository（repository 依赖本包），由 repository 在 init 中注册。
-type CanvasWriteProjector func(tx *gorm.DB, before, after *model.CanvasProject) error
+type CanvasWriteProjector func(tx *gorm.DB, before *model.CanvasProject, beforeDoc map[string]any, after *model.CanvasProject, afterDoc map[string]any) error
 
 var (
 	canvasWriteProjectorMu sync.RWMutex
@@ -110,12 +111,43 @@ func migrateCanvasMediaVersions(tx *gorm.DB, canvasID string) error {
 	if len(byNode) == 0 {
 		return nil
 	}
-	decoder := json.NewDecoder(bytes.NewReader([]byte(project.PayloadJSON)))
-	decoder.UseNumber()
-	var doc map[string]any
-	if err := decoder.Decode(&doc); err != nil {
-		return fmt.Errorf("解析画布内容：%w", err)
+	hasLegacyCol := tx.Migrator().HasColumn(&model.CanvasProject{}, "payload_json")
+	doc, beforeDoc, err := loadMediaVersionMigrationDocs(tx, &project, epoch.Epoch, hasLegacyCol)
+	if err != nil {
+		return err
 	}
+	changed, err := applyMediaVersionNodeUpdates(doc, byNode)
+	if err != nil || !changed {
+		return err
+	}
+	projector := registeredCanvasWriteProjector()
+	if projector == nil {
+		return errors.New("未注册画布写入投影，拒绝绕过 Agent 命令投影改写画布")
+	}
+	before := project
+	after := project
+	after.Revision = project.Revision + 1
+	after.UpdatedAt = time.Now()
+	updates := map[string]any{"revision": after.Revision, "updated_at": after.UpdatedAt}
+	if hasLegacyCol {
+		encoded, err := json.Marshal(doc)
+		if err != nil {
+			return err
+		}
+		updates["payload_json"] = string(encoded)
+	}
+	result := tx.Model(&model.CanvasProject{}).Where("id = ? AND user_id = ? AND revision = ?", project.ID, project.UserID, project.Revision).
+		Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("画布 revision 已变化")
+	}
+	return projector(tx, &before, beforeDoc, &after, doc)
+}
+
+func applyMediaVersionNodeUpdates(doc map[string]any, byNode map[string][]model.CanvasMediaVersion) (bool, error) {
 	nodes, _ := doc["nodes"].([]any)
 	changed := false
 	for _, raw := range nodes {
@@ -130,35 +162,51 @@ func migrateCanvasMediaVersions(tx *gorm.DB, canvasID string) error {
 		}
 		next, err := mergeMediaVersions(node, byNode[id])
 		if err != nil {
-			return err
+			return false, err
 		}
 		changed = changed || next
 	}
-	if !changed {
-		return nil
+	return changed, nil
+}
+
+func loadMediaVersionMigrationDocs(tx *gorm.DB, project *model.CanvasProject, epoch string, hasLegacyCol bool) (map[string]any, map[string]any, error) {
+	if hasLegacyCol {
+		var row struct {
+			PayloadJSON string `gorm:"column:payload_json"`
+		}
+		if err := tx.Table("canvas_projects").Select("payload_json").Where("id = ?", project.ID).Take(&row).Error; err != nil {
+			return nil, nil, err
+		}
+		decode := func() (map[string]any, error) {
+			decoder := json.NewDecoder(bytes.NewReader([]byte(row.PayloadJSON)))
+			decoder.UseNumber()
+			var d map[string]any
+			if err := decoder.Decode(&d); err != nil {
+				return nil, fmt.Errorf("解析画布内容：%w", err)
+			}
+			return d, nil
+		}
+		doc, err := decode()
+		if err != nil {
+			return nil, nil, err
+		}
+		beforeDoc, err := decode()
+		return doc, beforeDoc, err
 	}
-	projector := registeredCanvasWriteProjector()
-	if projector == nil {
-		return errors.New("未注册画布写入投影，拒绝绕过 Agent 命令投影改写画布")
+	var entities []model.CanvasEntity
+	if err := tx.Where("canvas_id = ? AND epoch = ?", project.ID, epoch).Find(&entities).Error; err != nil {
+		return nil, nil, err
 	}
-	encoded, err := json.Marshal(doc)
+	var fields []model.CanvasField
+	if err := tx.Where("canvas_id = ? AND epoch = ? AND deleted = ?", project.ID, epoch, false).Find(&fields).Error; err != nil {
+		return nil, nil, err
+	}
+	doc, err := fieldsource.AssembleDocument(entities, fields)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	before := project
-	after := project
-	after.PayloadJSON = string(encoded)
-	after.Revision = project.Revision + 1
-	after.UpdatedAt = time.Now()
-	result := tx.Model(&model.CanvasProject{}).Where("id = ? AND user_id = ? AND revision = ?", project.ID, project.UserID, project.Revision).
-		Updates(map[string]any{"payload_json": after.PayloadJSON, "revision": after.Revision, "updated_at": after.UpdatedAt})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return errors.New("画布 revision 已变化")
-	}
-	return projector(tx, &before, &after)
+	beforeDoc, err := fieldsource.AssembleDocument(entities, fields)
+	return doc, beforeDoc, err
 }
 
 // mergeMediaVersions 把就绪行追加到节点已有版本历史，按资源 ID 去重，保留最新 30 条且当前版本必留。

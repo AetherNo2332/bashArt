@@ -200,8 +200,9 @@ func TestDeleteAssetStillRejectsLiveCanvasResourceReference(t *testing.T) {
 	svc, db, _ := newResourceDeletionTestService(t)
 	resource := model.Resource{ID: "resource-canvas", UserID: "user-1", Provider: "local", ObjectKey: "users/user-1/image/canvas.png", Status: model.ResourceStatusReady}
 	asset := model.Asset{ID: "asset-canvas", UserID: "user-1", Title: "画布素材", PayloadJSON: `{"data":{"storageKey":"resource:resource-canvas"}}`}
-	canvas := model.CanvasProject{ID: "canvas-live", UserID: "user-1", Title: "仍在使用的画布", PayloadJSON: `{"nodes":[{"data":{"storageKey":"resource:resource-canvas"}}]}`}
-	for _, item := range []any{&resource, &asset, &canvas} {
+	canvas := model.CanvasProject{ID: "canvas-live", UserID: "user-1", Title: "仍在使用的画布"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"node-1","data":{"storageKey":"resource:resource-canvas"}}]}`)
+	for _, item := range []any{&resource, &asset} {
 		if err := db.Create(item).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -257,7 +258,7 @@ func TestDeleteGeneratedAssetTaskReferences(t *testing.T) {
 				&model.Result{ID: "generation-result", UserID: "user-1", TaskID: task.ID, URL: "/api/resources/generated-resource/file", Payload: payload},
 			}
 			if tc.canvas {
-				items = append(items, &model.CanvasProject{ID: "canvas", UserID: "user-1", Title: "使用中的画布", PayloadJSON: payload})
+				seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "canvas", UserID: "user-1", Title: "使用中的画布"}, payload)
 			}
 			for _, item := range items {
 				if err := db.Create(item).Error; err != nil {
@@ -388,11 +389,9 @@ func TestExpiredArchivedAssetCleanupDeletesReferencedAssetAndUsesDeletionOutbox(
 		Status: model.AssetVersionStatusArchived, PayloadJSON: `{"data":{"storageKey":"resource:resource-expired-archive"}}`,
 		CreatedAt: old, UpdatedAt: old,
 	}
-	canvas := model.CanvasProject{
-		ID: "canvas-expired-archive", UserID: "user-1", Title: "仍引用回收站素材的画布",
-		PayloadJSON: `{"nodes":[{"data":{"storageKey":"resource:resource-expired-archive"}}]}`,
-	}
-	for _, item := range []any{&resource, &asset, &canvas} {
+	canvas := model.CanvasProject{ID: "canvas-expired-archive", UserID: "user-1", Title: "仍引用回收站素材的画布"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"node-1","data":{"storageKey":"resource:resource-expired-archive"}}]}`)
+	for _, item := range []any{&resource, &asset} {
 		if err := db.Create(item).Error; err != nil {
 			t.Fatal(err)
 		}

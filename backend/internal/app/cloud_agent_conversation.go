@@ -230,11 +230,7 @@ func (s *Service) cloudAgentConversationParentID(run *model.CloudAgentExecution,
 // cloudAgentResolveConversationFocusTitles 把模型给的标题解析成真实节点 ID。
 // 复用 4AI 的 canvas_search_nodes 只读实现；它的检索结果只在这里取 ID，不回给模型。
 func (s *Service) cloudAgentResolveConversationFocusTitles(userID, canvasID string, titles []string) ([]string, error) {
-	canvas, err := s.repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}

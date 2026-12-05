@@ -13,7 +13,7 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { appQueryClient } from "@/lib/query-client";
 import { parseAssetRecordList } from "@/lib/asset-record";
-import { rebaseAssetSnapshot } from "@/lib/asset-storage-revision";
+import { mergeThreeWayValue, rebaseAssetSnapshot } from "@/lib/asset-storage-revision";
 import { assetForRemoteSync } from "@/lib/asset-remote-sync";
 import type { Asset } from "@/stores/use-asset-store";
 import { flushAssetStorePersistence, getGenerationAssetDefaults, useAssetStore } from "@/stores/use-asset-store";
@@ -24,7 +24,6 @@ import { useCanvasHistoryStore } from "@/stores/canvas/use-canvas-history-store"
 import { repairMissingCanvasAssets, rebindInconsistentCanvasAssets } from "@/services/canvas-asset-repair";
 import { canvasNodeToAsset } from "@/lib/canvas/canvas-node-asset";
 import { canvasPromptAssetMentionIds } from "@/lib/canvas/canvas-resource-references";
-import { applyAgentCanvasPatch, mergeThreeWayValue, type AgentCanvasPatch } from "@/lib/canvas/agent-canvas-patch";
 import { collectLocalMediaKeys, ensureRemoteResourceReferences, restoreRemoteTextNodeContents } from "./user-data-sync-media";
 import { submitCanvasMutationBatches, type CanvasMutationBatchState } from "./canvas-mutation-batches";
 import { canvasEditLeases } from "./canvas-edit-leases";
@@ -514,54 +513,6 @@ async function refreshRemoteCanvas(id: string, source: "sync" | "agent" | "resto
         const pending = !sameCanvasContent(project, projected);
         useSyncProgressStore.getState().setProjectProgress(id, { phase: pending ? "pending" : "done", message: pending ? "Agent 结果已合并，本地修改等待保存" : "已同步 Agent 画布结果" });
         if (pending) scheduleRemoteUserDataSync();
-        return projected;
-    });
-}
-
-export async function applyAgentCanvasPatches(id: string, patches: AgentCanvasPatch[]) {
-    const epoch = sessionEpoch;
-    return withRemoteUserDataSyncExclusive(async () => {
-        if (epoch !== sessionEpoch || !activeRemoteUserId) throw new Error("账号已切换或未登录，已停止 Agent 画布同步");
-        const baseline = acknowledgedProjects.get(id);
-        const current = useCanvasStore.getState().projects.find((project) => project.id === id);
-        if (!baseline || !current) throw new Error("缺少画布同步基线，需要重新读取画布");
-        let remote = baseline;
-        let projected = current;
-        // A rejected delta requests a snapshot through createAgentCanvasSync.
-        // Only that reconciliation can distinguish stale replay from a conflict.
-        if (incrementalSession && !verifiedProjects.has(id) && baseline.remoteContentHash !== (await canvasContentHash(baseline))) throw new Error("本地画布基线尚未核对，等待自动校准");
-        if (current.revision !== baseline.revision || !Number.isSafeInteger(baseline.revision)) throw new Error("画布同步基线已变化");
-        const orderedPatches: AgentCanvasPatch[] = [];
-        const seenRevisions = new Set<number>();
-        for (const patch of [...patches].sort((left, right) => (left.revision ?? 0) - (right.revision ?? 0))) {
-            if (!Number.isSafeInteger(patch.revision) || !Number.isSafeInteger(patch.baseRevision)) throw new Error("Agent 增量缺少版本，请重新读取画布");
-            if (seenRevisions.has(patch.revision!)) continue;
-            seenRevisions.add(patch.revision!);
-            orderedPatches.push(patch);
-        }
-        for (const patch of orderedPatches) {
-            if (patch.revision! <= remote.revision!) continue;
-            if (patch.baseRevision !== remote.revision || patch.revision !== patch.baseRevision! + 1) throw new Error("Agent 画布增量版本不连续，请重新读取画布");
-            remote = { ...applyAgentCanvasPatch(remote, patch), revision: patch.revision };
-            projected = { ...applyAgentCanvasPatch(projected, patch), revision: patch.revision };
-        }
-        if (projected === current) return current;
-        const hash = await canvasContentHash(remote);
-        if (epoch !== sessionEpoch || useCanvasStore.getState().openProject(id) !== current) throw new Error("画布仍在更新，请重新同步 Agent 结果");
-        remote = { ...remote, remoteContentHash: hash };
-        projected = { ...projected, remoteContentHash: hash };
-        if (!sameCanvasContent(projected, current)) {
-            for (const listener of agentCanvasListeners) listener(projected, current);
-        }
-        acknowledgedProjects.set(id, remote);
-        verifiedProjects.add(id);
-        if (projected === current) return current;
-        useCanvasStore.setState((state) => ({ projects: state.projects.map((project) => (project.id === id ? projected : project)) }));
-        await persistConfirmedCanvasBaselines();
-        // Zustand persistence already coalesces store writes behind a short timer.
-        // Agent output can arrive in bursts; waiting here would serialize every
-        // patch batch behind a full-canvas IndexedDB write and compete with paint.
-        useSyncProgressStore.getState().setProjectProgress(id, { phase: sameCanvasContent(remote, projected) ? "done" : "pending", message: "已同步 Agent 画布结果" });
         return projected;
     });
 }
@@ -1748,8 +1699,20 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
                     const response = await submitPendingCanvasMutation(pendingJournal);
                     requireCurrentSession();
                     savedRevision = Number(response.project.revision);
+                    const expectedRevision = (pendingJournal.baseline?.revision ?? 0) + 1;
+                    if (Number.isSafeInteger(savedRevision) && savedRevision === expectedRevision) {
+                        remoteSnapshot = projectCanvasReferenceConnections({
+                            ...pendingJournal.prepared,
+                            id: source.id,
+                            title: response.project.title ?? pendingJournal.prepared.title,
+                            createdAt: response.project.createdAt ?? pendingJournal.prepared.createdAt,
+                            updatedAt: response.project.updatedAt ?? pendingJournal.prepared.updatedAt,
+                            revision: savedRevision,
+                        });
+                    }
                 } else {
                     savedRevision = Number(current.revision);
+                    remoteSnapshot = projectCanvasReferenceConnections({ ...prepared, revision: current.revision });
                 }
             } else {
                 const operations = buildCanvasOperations(base, prepared);
@@ -1776,6 +1739,17 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
                     const response = await submitPendingCanvasMutation(entry);
                     if (assetSyncEpoch !== sessionEpoch) throw new Error("账号已切换，已停止旧会话保存");
                     savedRevision = Number(response.project.revision);
+                    const expectedRevision = (base?.revision ?? 0) + 1;
+                    if (Number.isSafeInteger(savedRevision) && savedRevision === expectedRevision) {
+                        remoteSnapshot = projectCanvasReferenceConnections({
+                            ...prepared,
+                            id: source.id,
+                            title: response.project.title ?? prepared.title,
+                            createdAt: response.project.createdAt ?? prepared.createdAt,
+                            updatedAt: response.project.updatedAt ?? prepared.updatedAt,
+                            revision: savedRevision,
+                        });
+                    }
                 }
             }
             if (!remoteSnapshot && !Number.isSafeInteger(savedRevision)) throw new Error("服务端未返回有效画布版本");

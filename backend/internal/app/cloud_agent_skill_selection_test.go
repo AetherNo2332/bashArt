@@ -555,9 +555,7 @@ func TestReviewRejectedRunDoesNotPersistSkillBaseline(t *testing.T) {
 	t.Cleanup(func() { selectionDataDir = "" })
 	seedSelectionSkill(t, s, db, "admission-default", 1024, false, 1)
 	seedDefault(t, db, "admission-default", 0)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	if err := db.Model(&model.CreditAccount{}).Where("user_id = ?", "user").Update("available_microcredits", 0).Error; err != nil {
 		t.Fatal(err)
 	}

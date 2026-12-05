@@ -213,11 +213,7 @@ func (s *Service) protectCloudAgentTaskInput(enqueue *cloudAgentTaskEnqueue) (bo
 func (enqueue *cloudAgentTaskEnqueue) commit(current *model.CloudAgentExecution, repo *repository.Repository) error {
 	run, state, media, task := enqueue.run, enqueue.state, enqueue.media, enqueue.task
 	if media != nil {
-		canvas, err := repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
-		if err != nil {
-			return err
-		}
-		doc, err := creationDocument(canvas.PayloadJSON)
+		_, _, doc, err := repo.CanvasDocumentMap(run.UserID, state.Request.CanvasID)
 		if err != nil {
 			return err
 		}
@@ -274,14 +270,14 @@ func (enqueue *cloudAgentTaskEnqueue) insertTask(repo *repository.Repository) er
 // change and moves (approval) or attaches (auto) the reference resource leases.
 func (enqueue *cloudAgentTaskEnqueue) registerMediaTask(repo *repository.Repository) error {
 	run, state, media, task, prepared := enqueue.run, enqueue.state, enqueue.media, enqueue.task, enqueue.prepared
-	before, err := repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
+	_, _, beforeJSON, err := canvasDocumentMapWithJSON(repo, run.UserID, state.Request.CanvasID)
 	if err != nil {
 		return err
 	}
 	if err := registerCloudAgentStoryboardTask(repo, run, state.Request.CanvasID, media, task); err != nil {
 		return err
 	}
-	if err := emitCloudAgentCanvasChange(repo, run.ID, state, cloudAgentMutationInput{UserID: run.UserID, CanvasID: state.Request.CanvasID, BeforeJSON: before.PayloadJSON, Operation: "generate_media_submit"}); err != nil {
+	if err := emitCloudAgentCanvasChange(repo, run.ID, state, cloudAgentMutationInput{UserID: run.UserID, CanvasID: state.Request.CanvasID, BeforeJSON: beforeJSON, Operation: "generate_media_submit"}); err != nil {
 		return err
 	}
 	if prepared != nil {

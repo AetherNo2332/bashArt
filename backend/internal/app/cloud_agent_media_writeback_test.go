@@ -79,11 +79,7 @@ func TestCloudAgentMediaCleanupUsesPersistedTaskTarget(t *testing.T) {
 			if run.CleanupPending || run.MediaTaskID != "" {
 				t.Fatal("cleanup checkpoint did not finish")
 			}
-			canvas, err := s.repo.CanvasProjectForUser("user", state.Request.CanvasID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			doc, err := creationDocument(canvas.PayloadJSON)
+			_, _, doc, err := s.repo.CanvasDocumentMap("user", state.Request.CanvasID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,11 +126,7 @@ func TestCloudAgentMediaCompletionKeepsGenerationAndWritebackFailures(t *testing
 			if err := db.Model(&model.Task{}).Where("id = ?", taskID).Updates(map[string]any{"status": test.status, "error": test.err, "result_json": `{}`}).Error; err != nil {
 				t.Fatal(err)
 			}
-			canvas, err := s.repo.CanvasProjectForUser("user", state.Request.CanvasID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			doc, err := creationDocument(canvas.PayloadJSON)
+			canvas, _, doc, err := s.repo.CanvasDocumentMap("user", state.Request.CanvasID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -156,13 +148,10 @@ func TestCloudAgentMediaCompletionKeepsGenerationAndWritebackFailures(t *testing
 				updated = append(updated, map[string]any{"id": "different-node", "type": "video", "metadata": map[string]any{"taskId": taskID, "content": "keep-existing", "status": "success"}})
 			}
 			doc["nodes"] = updated
-			before, err := json.Marshal(doc)
-			if err != nil {
+			if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Model(&model.CanvasProject{}).Where("id = ?", canvas.ID).Update("payload_json", string(before)).Error; err != nil {
-				t.Fatal(err)
-			}
+			beforeJSON := mustAppCanvasJSON(t, s.repo, canvas)
 			if err := advancePiAgentForTest(t, s, run.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -204,7 +193,7 @@ func TestCloudAgentMediaCompletionKeepsGenerationAndWritebackFailures(t *testing
 				if err != nil {
 					t.Fatal(err)
 				}
-				if after.PayloadJSON != string(before) {
+				if mustAppCanvasJSON(t, s.repo, after) != beforeJSON {
 					t.Fatal("missing or rebound target modified another node")
 				}
 			}

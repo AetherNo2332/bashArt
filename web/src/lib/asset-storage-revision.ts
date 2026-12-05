@@ -206,3 +206,19 @@ export function rebaseAssetSnapshot(input: { document: AssetStorageDocument; bas
         tombstones,
     } satisfies AssetStorageDocument;
 }
+
+export function mergeThreeWayValue(current: unknown, before: unknown, after: unknown): unknown {
+    if (deepEqual(before, after) || deepEqual(current, after)) return current;
+    if (deepEqual(current, before)) return after;
+    if (isRecord(current) && isRecord(before) && isRecord(after)) {
+        const next: Record<string, unknown> = { ...current };
+        for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+            if (["__proto__", "constructor", "prototype"].includes(key)) throw new Error("无效的同步字段");
+            const value = mergeThreeWayValue(current[key], before[key], after[key]);
+            if (value === undefined) delete next[key];
+            else next[key] = value;
+        }
+        return next;
+    }
+    throw new Error("远端更新与本地内容冲突，已保留本地编辑");
+}

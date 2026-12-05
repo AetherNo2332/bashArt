@@ -70,7 +70,6 @@ func (s *Service) changeHistory(ctx context.Context, p identity.Principal, canva
 	body, _ := canonical(map[string]any{"action": action, "canvasId": canvasID, "documentEpoch": epochID, "clientId": clientID, "operationId": operationID})
 	s.mu.Lock()
 	var out Receipt
-	fresh := false
 	err := s.repo.CommandTransaction(ctx, func(tx *repository.Repository) error {
 		if err := s.authorize(ctx, tx, p, canvasID, "canvas.write"); err != nil {
 			return err
@@ -205,13 +204,9 @@ func (s *Service) changeHistory(ctx context.Context, p identity.Principal, canva
 				}
 			}
 		}
-		fresh = true
 		return nil
 	})
 	s.mu.Unlock()
-	if err == nil && fresh && s.options.AfterCommit != nil {
-		s.options.AfterCommit(out)
-	}
 	return out, err
 }
 
@@ -277,7 +272,6 @@ func (s *Service) RestoreVersion(ctx context.Context, p identity.Principal, canv
 	s.mu.Lock()
 	var out Snapshot
 	var emitted Receipt
-	fresh := false
 	err = s.repo.CommandTransaction(ctx, func(tx *repository.Repository) error {
 		if err := s.authorize(ctx, tx, p, canvasID, "canvas.write"); err != nil {
 			return err
@@ -388,12 +382,8 @@ func (s *Service) RestoreVersion(ctx context.Context, p identity.Principal, canv
 		if err = tx.UpdateCommandReceiptEvent(receiptKey(p, req), encoded, epoch.EventSeq); err != nil {
 			return err
 		}
-		fresh = true
 		return nil
 	})
 	s.mu.Unlock()
-	if err == nil && fresh && s.options.AfterCommit != nil {
-		s.options.AfterCommit(emitted)
-	}
 	return out, err
 }

@@ -136,11 +136,7 @@ func writeCloudAgentMediaDraft(repo *repository.Repository, run *model.CloudAgen
 	if err := createCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, plan, nil, policy, cloudAgentCanvasEventRecorder(run.ID, state)); err != nil {
 		return nil, err
 	}
-	canvas, err := repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := repo.CanvasDocumentMap(run.UserID, state.Request.CanvasID)
 	if err != nil {
 		return nil, err
 	}

@@ -2,7 +2,6 @@ package tasks
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -132,9 +131,7 @@ func TestCanvasMediaNewVersionRetainsAndAdoptsWithoutChangingNode(t *testing.T) 
 			}
 			tampered := mediaversions.List(findNode(snap.Document, "target"))[0]
 			tampered["media"].(map[string]any)["storageKey"] = "resource:new"
-			raw, _ := json.Marshal(snap.Document)
-			row.PayloadJSON = string(raw)
-			if err = repo.UpsertCanvasProject(row); !errors.Is(err, repository.ErrCanvasMediaVersionManaged) {
+			if err = repo.UpsertCanvasDocument(row, snap.Document); !errors.Is(err, repository.ErrCanvasMediaVersionManaged) {
 				t.Fatalf("browser save rewrote a version record: %v", err)
 			}
 		})

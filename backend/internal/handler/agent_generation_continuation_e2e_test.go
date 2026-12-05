@@ -61,12 +61,12 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 		&model.AuthSession{ID: "sdk-session", UserID: "sdk-user", TokenHash: auth.HashToken("sdk-token"), ExpiresAt: time.Now().Add(time.Hour)},
 		&model.CreditAccount{UserID: "sdk-user", AvailableMicrocredits: 100_000_000},
 		&model.SystemSetting{Key: "inspiration_feed", ValueJSON: `{"enabled":false}`},
-		&model.CanvasProject{ID: "sdk-canvas", UserID: "sdk-user", PayloadJSON: `{"referenceFieldsVersion":1,"nodes":[],"connections":[]}`},
 	} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
+	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "sdk-canvas", UserID: "sdk-user"}, `{"referenceFieldsVersion":1,"nodes":[],"connections":[]}`)
 	repo := repository.New(db)
 	svc := service.New(repo, t.TempDir())
 	previous := runtimeService

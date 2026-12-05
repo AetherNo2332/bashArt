@@ -24,9 +24,7 @@ type agentUndoFixture struct {
 func newAgentUndoFixture(t *testing.T, payload string) agentUndoFixture {
 	t.Helper()
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: payload}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, payload)
 	run, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -76,24 +74,27 @@ func (f agentUndoFixture) canvas(t *testing.T) *model.CanvasProject {
 // browser write path, which bumps that node's entity version.
 func (f agentUndoFixture) userEdit(t *testing.T, nodeID, content string) {
 	t.Helper()
-	canvas := f.canvas(t)
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := f.s.repo.CanvasDocumentMap("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, node := range creationMaps(doc["nodes"]) {
 		if stringValue(node["id"]) == nodeID {
 			meta, _ := node["metadata"].(map[string]any)
 			meta["content"] = content
 		}
 	}
-	raw, _ := json.Marshal(doc)
-	canvas.PayloadJSON = string(raw)
-	if err := f.s.repo.UpsertCanvasProject(canvas); err != nil {
+	if err := f.s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func nodeContent(t *testing.T, canvas *model.CanvasProject, nodeID string) (string, bool) {
+func nodeContent(t *testing.T, repo *repository.Repository, canvas *model.CanvasProject, nodeID string) (string, bool) {
 	t.Helper()
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	doc, _, err := repo.CanvasDocumentForProject(canvas)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, node := range creationMaps(doc["nodes"]) {
 		if stringValue(node["id"]) == nodeID {
 			meta, _ := node["metadata"].(map[string]any)
@@ -126,13 +127,13 @@ func TestAgentUndoRevertsWholeRunAndKeepsUnrelatedUserEdits(t *testing.T) {
 	if len(result.RestoredNodeIDs) != 2 || result.RestoredNodeIDs[0] != "added" || result.RestoredNodeIDs[1] != "keep" {
 		t.Fatalf("unexpected restored nodes: %+v", result.RestoredNodeIDs)
 	}
-	if _, ok := nodeContent(t, after, "added"); ok {
+	if _, ok := nodeContent(t, f.s.repo, after, "added"); ok {
 		t.Fatal("node added by the Agent was not removed")
 	}
-	if content, _ := nodeContent(t, after, "keep"); content != "原文" {
+	if content, _ := nodeContent(t, f.s.repo, after, "keep"); content != "原文" {
 		t.Fatalf("field changed by the Agent was not restored: %q", content)
 	}
-	if content, _ := nodeContent(t, after, "other"); content != "用户后来修改" {
+	if content, _ := nodeContent(t, f.s.repo, after, "other"); content != "用户后来修改" {
 		t.Fatalf("unrelated user edit was lost: %q", content)
 	}
 	chain, err := f.s.repo.CloudAgentCanvasMutationChain("user", f.runID, "agent-canvas")
@@ -150,6 +151,7 @@ func TestAgentUndoConflictsWhenUserChangedAgentNode(t *testing.T) {
 	f.finish(t)
 	f.userEdit(t, "keep", "用户在 Agent 之后又改")
 	before := f.canvas(t)
+	beforeJSON := mustAppCanvasJSON(t, f.s.repo, before)
 
 	_, err := f.s.UndoCloudAgentRun("user", f.runID, "冲突")
 	var appErr *AppError
@@ -157,7 +159,7 @@ func TestAgentUndoConflictsWhenUserChangedAgentNode(t *testing.T) {
 		t.Fatalf("expected 409 agent_undo_conflict, got %v", err)
 	}
 	after := f.canvas(t)
-	if after.Revision != before.Revision || after.PayloadJSON != before.PayloadJSON {
+	if after.Revision != before.Revision || mustAppCanvasJSON(t, f.s.repo, after) != beforeJSON {
 		t.Fatal("conflicting undo must leave the canvas unchanged")
 	}
 	chain, _ := f.s.repo.CloudAgentCanvasMutationChain("user", f.runID, "agent-canvas")
@@ -184,16 +186,16 @@ func TestAgentUndoRejectsOtherUsersAndRunningRuns(t *testing.T) {
 
 func (f agentUndoFixture) userEditTitle(t *testing.T, nodeID, title string) {
 	t.Helper()
-	canvas := f.canvas(t)
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := f.s.repo.CanvasDocumentMap("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, node := range creationMaps(doc["nodes"]) {
 		if stringValue(node["id"]) == nodeID {
 			node["title"] = title
 		}
 	}
-	raw, _ := json.Marshal(doc)
-	canvas.PayloadJSON = string(raw)
-	if err := f.s.repo.UpsertCanvasProject(canvas); err != nil {
+	if err := f.s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -208,13 +210,14 @@ func TestAgentUndoConflictsOnUserEditBetweenAgentMutations(t *testing.T) {
 	f.apply(t, "call-2", map[string]any{"type": "update_node", "id": "keep", "patch": map[string]any{"content": "第二次"}})
 	f.finish(t)
 	before := f.canvas(t)
+	beforeJSON := mustAppCanvasJSON(t, f.s.repo, before)
 
 	_, err := f.s.UndoCloudAgentRun("user", f.runID, "")
 	var appErr *AppError
 	if !errors.As(err, &appErr) || appErr.Status != 409 || appErr.Reason != kernel.ReasonAgentUndoConflict {
 		t.Fatalf("expected 409 agent_undo_conflict, got %v", err)
 	}
-	if after := f.canvas(t); after.Revision != before.Revision || after.PayloadJSON != before.PayloadJSON {
+	if after := f.canvas(t); after.Revision != before.Revision || mustAppCanvasJSON(t, f.s.repo, after) != beforeJSON {
 		t.Fatal("conflicting undo must leave the canvas unchanged")
 	}
 }
@@ -227,6 +230,7 @@ func TestAgentUndoReportsLeaseHeldNodeAsConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := f.canvas(t)
+	beforeJSON := mustAppCanvasJSON(t, f.s.repo, before)
 
 	_, err := f.s.UndoCloudAgentRun("user", f.runID, "")
 	var appErr *AppError
@@ -236,7 +240,7 @@ func TestAgentUndoReportsLeaseHeldNodeAsConflict(t *testing.T) {
 	if ids, _ := appErr.Details["ids"].([]string); len(ids) != 1 || ids[0] != "keep" {
 		t.Fatalf("conflict must name the leased node: %+v", appErr.Details)
 	}
-	if after := f.canvas(t); after.Revision != before.Revision || after.PayloadJSON != before.PayloadJSON {
+	if after := f.canvas(t); after.Revision != before.Revision || mustAppCanvasJSON(t, f.s.repo, after) != beforeJSON {
 		t.Fatal("blocked undo must leave the canvas unchanged")
 	}
 }

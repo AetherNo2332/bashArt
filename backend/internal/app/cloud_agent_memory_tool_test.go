@@ -86,9 +86,7 @@ func memoryRunMessages(t *testing.T, s *Service, runID string) (cloudAgentRuntim
 // 记忆不变时两轮的系统提示和记忆消息逐字节相同，续轮也不会把上一轮的快照带进历史。
 func TestCloudAgentRunFreezesMemorySnapshotOutsideSystemPrompt(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	scope := AgentContextScope{UserID: "user", Business: AgentBusinessScope{Type: "canvas", ID: "agent-canvas"}}
 	ops := []agentMemoryOperation{{Action: "add", Section: model.AgentMemorySectionUser, Text: "称呼用户为长官"}}
 	if _, _, err := s.agentWriteScopeMemory(scope, "previous-run", "save-pref", ops, ""); err != nil {

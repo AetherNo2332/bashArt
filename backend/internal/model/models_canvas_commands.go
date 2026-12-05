@@ -18,6 +18,30 @@ type CanvasEntityVersion struct {
 	Generation int64  `gorm:"not null;default:0"`
 	Deleted    bool   `gorm:"not null;default:false"`
 }
+
+// CanvasEntity stores per-entity lifecycle, CAS version, and generation under an active epoch.
+type CanvasEntity struct {
+	CanvasID       string    `gorm:"primaryKey;size:80;index:idx_canvas_entities_visible,priority:1"`
+	Epoch          string    `gorm:"primaryKey;size:80;index:idx_canvas_entities_visible,priority:2"`
+	EntityKey      string    `gorm:"primaryKey;size:200"`
+	Version        int64     `gorm:"not null"`
+	Generation     int64     `gorm:"not null;default:0"`
+	Deleted        bool      `gorm:"not null;default:false"`
+	CommitRevision int64     `gorm:"not null;index:idx_canvas_entities_visible,priority:3"`
+	UpdatedAt      time.Time `gorm:"not null"`
+}
+
+// CanvasField stores one canonical leaf field JSON value for an active canvas epoch.
+type CanvasField struct {
+	CanvasID       string `gorm:"primaryKey;size:80;index:idx_canvas_fields_visible,priority:1;index:idx_canvas_fields_entity,priority:1"`
+	Epoch          string `gorm:"primaryKey;size:80;index:idx_canvas_fields_visible,priority:2;index:idx_canvas_fields_entity,priority:2"`
+	EntityKey      string `gorm:"primaryKey;size:200;index:idx_canvas_fields_entity,priority:3"`
+	Path           string `gorm:"primaryKey;size:512"`
+	ValueJSON      string `gorm:"type:text;not null"`
+	Deleted        bool   `gorm:"not null;default:false"`
+	CommitRevision int64  `gorm:"not null;index:idx_canvas_fields_visible,priority:3"`
+	OperationID    string `gorm:"size:128"`
+}
 type CanvasCommandReceipt struct {
 	OwnerID       string `gorm:"primaryKey;size:36"`
 	CanvasID      string `gorm:"primaryKey;size:80"`

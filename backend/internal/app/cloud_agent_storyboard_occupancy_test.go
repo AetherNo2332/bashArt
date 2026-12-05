@@ -1,10 +1,8 @@
 package app
 
 import (
-	"encoding/json"
 	"errors"
 	"testing"
-	"time"
 
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
@@ -23,30 +21,28 @@ func TestAgentStoryboardOutputBindingChecksDurableOccupancy(t *testing.T) {
 		},
 		"connections": []any{},
 	}
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
 	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+	if err = s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
+	beforeJSON := mustAppCanvasJSON(t, s.repo, canvas)
 	if err = database.MigrateCanvasCommands(db); err != nil {
 		t.Fatal(err)
 	}
 	if err = database.MigrateCanvasTasks(db); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.Create(&model.CanvasDocumentEpoch{CanvasID: "agent-canvas", OwnerID: "user", Epoch: "epoch-occupancy", UpdatedAt: time.Now()}).Error; err != nil {
+	epoch, err := s.repo.CommandEpoch("user", "agent-canvas")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err = db.Create(&model.Task{ID: "active-task", UserID: "user", Type: "canvas_video", Status: model.TaskStatusRunning}).Error; err != nil {
 		t.Fatal(err)
 	}
-	binding := model.CanvasTaskBinding{TaskID: "active-task", OwnerID: "user", CanvasID: "agent-canvas", Epoch: "epoch-occupancy", ActorID: "user", ClientID: "client", OperationID: "task-op", TargetNodeID: "board", Mode: "video", ConsumerJSON: `{"kind":"storyboard","rowId":"row","field":"videoNodeId","outputNodeId":"output"}`}
+	binding := model.CanvasTaskBinding{TaskID: "active-task", OwnerID: "user", CanvasID: "agent-canvas", Epoch: epoch.Epoch, ActorID: "user", ClientID: "client", OperationID: "task-op", TargetNodeID: "board", Mode: "video", ConsumerJSON: `{"kind":"storyboard","rowId":"row","field":"videoNodeId","outputNodeId":"output"}`}
 	if err = db.Create(&binding).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +60,7 @@ func TestAgentStoryboardOutputBindingChecksDurableOccupancy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.PayloadJSON != string(raw) {
+	if mustAppCanvasJSON(t, s.repo, stored) != beforeJSON {
 		t.Fatal("被拒绝的产物归属改写了画布")
 	}
 	remove := cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "remove-active", map[string]any{"nodeId": "board", "snapshotHash": cloudAgentCanvasHash(doc), "action": "remove", "rowIds": []string{"row"}})

@@ -2,6 +2,7 @@ package canvas
 
 import (
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -19,6 +20,7 @@ type Host interface {
 	DeleteUserAssetWithResources(userID, assetID string, purge bool) error
 	PurgeUserAssetsWithResources(userID string, assetIDs []string) error
 	RecordActivity(userID, event string, count int)
+	CanvasCommands() *commands.Service
 }
 
 type nopHost struct{}
@@ -45,10 +47,12 @@ func (nopHost) StructuredReplacementQuota(string, string, int, int64) error { re
 func (nopHost) DeleteUserAssetWithResources(string, string, bool) error     { return nil }
 func (nopHost) PurgeUserAssetsWithResources(string, []string) error         { return nil }
 func (nopHost) RecordActivity(string, string, int)                          {}
+func (nopHost) CanvasCommands() *commands.Service                           { return nil }
 
 type Service struct {
-	repo *repository.Repository
-	host Host
+	repo     *repository.Repository
+	host     Host
+	commands *commands.Service
 }
 
 func New(repo *repository.Repository, host Host) *Service {
@@ -56,4 +60,14 @@ func New(repo *repository.Repository, host Host) *Service {
 		host = nopHost{}
 	}
 	return &Service{repo: repo, host: host}
+}
+
+func (s *Service) commandService() *commands.Service {
+	if cmds := s.host.CanvasCommands(); cmds != nil {
+		return cmds
+	}
+	if s.commands == nil {
+		s.commands = commands.NewService(s.repo, commands.ServiceOptions{})
+	}
+	return s.commands
 }

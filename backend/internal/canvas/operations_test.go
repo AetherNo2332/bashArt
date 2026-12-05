@@ -18,11 +18,9 @@ import (
 
 func TestApplyCanvasOperationsReplaysSameMutationAndRejectsDifferentPayload(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{
-		ID: "canvas", UserID: "user", Title: "初始", PayloadJSON: `{"nodes":[{"id":"node","metadata":{"title":"旧","prompt":"原始"}}],"connections":[]}`,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{
+		ID: "canvas", UserID: "user", Title: "初始",
+	}, `{"nodes":[{"id":"node","metadata":{"title":"旧","prompt":"原始"}}],"connections":[]}`)
 	request := CanvasOperationsRequest{
 		MutationID: "mutation-1",
 		Operations: []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{
@@ -76,8 +74,8 @@ func TestApplyCanvasOperationsCreatesOnlyExplicitCanvas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.Title != "新画布" || !strings.Contains(stored.PayloadJSON, `"node"`) {
-		t.Fatalf("created canvas payload = %s", stored.PayloadJSON)
+	if storedJSON := mustCanvasServiceTestJSON(t, svc.repo, stored); stored.Title != "新画布" || !strings.Contains(storedJSON, `"node"`) {
+		t.Fatalf("created canvas payload = %s", storedJSON)
 	}
 	if _, err := svc.ApplyUserCanvasOperations("user", "missing", CanvasOperationsRequest{MutationID: "missing-update", Operations: []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{"title": json.RawMessage(`"late"`)}, Before: map[string]json.RawMessage{"title": json.RawMessage(`null`)}}}}); err == nil {
 		t.Fatal("implicit canvas creation was accepted")
@@ -85,11 +83,9 @@ func TestApplyCanvasOperationsCreatesOnlyExplicitCanvas(t *testing.T) {
 }
 func TestApplyCanvasOperationsDoesNotRecreateDeletedNode(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{
-		ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","metadata":{"title":"旧"}}],"connections":[]}`,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{
+		ID: "canvas", UserID: "user",
+	}, `{"nodes":[{"id":"node","metadata":{"title":"旧"}}],"connections":[]}`)
 	remove := CanvasOperationsRequest{MutationID: "remove-node", Operations: []CanvasOperation{{Type: "remove_node", ID: "node", Expected: json.RawMessage(`{"id":"node","metadata":{"title":"旧"}}`)}}}
 	if _, err := svc.ApplyUserCanvasOperations("user", "canvas", remove); err != nil {
 		t.Fatal(err)
@@ -122,11 +118,9 @@ func TestApplyCanvasOperationsDoesNotRecreateDeletedNode(t *testing.T) {
 
 func TestApplyCanvasOperationsRejectsConnectionWithMissingEndpoint(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{
-		ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"from"}],"connections":[]}`,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{
+		ID: "canvas", UserID: "user",
+	}, `{"nodes":[{"id":"from"}],"connections":[]}`)
 	request := CanvasOperationsRequest{MutationID: "bad-connection", Operations: []CanvasOperation{{
 		Type: "create_connection", Connection: json.RawMessage(`{"id":"edge","fromNodeId":"from","toNodeId":"missing"}`),
 	}}}
@@ -137,11 +131,9 @@ func TestApplyCanvasOperationsRejectsConnectionWithMissingEndpoint(t *testing.T)
 
 func TestApplyCanvasOperationsRejectsStaleFieldAndAllowsDisjointField(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{
-		ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","metadata":{"title":"旧","prompt":"原始"}}],"connections":[]}`,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{
+		ID: "canvas", UserID: "user",
+	}, `{"nodes":[{"id":"node","metadata":{"title":"旧","prompt":"原始"}}],"connections":[]}`)
 	first := CanvasOperationsRequest{MutationID: "title-change", Operations: []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{
 		"metadata.title": json.RawMessage(`"标题一"`),
 	}, Before: map[string]json.RawMessage{"metadata.title": json.RawMessage(`"旧"`)}}}}
@@ -171,11 +163,9 @@ func TestApplyCanvasOperationsRejectsStaleFieldAndAllowsDisjointField(t *testing
 // 补丁不能因此整体冲突，业务字段仍按基线校验。
 func TestApplyCanvasOperationsIgnoresNodeUpdatedAtBase(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{
-		ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","updatedAt":"server-new","metadata":{"title":"旧"}}],"connections":[]}`,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{
+		ID: "canvas", UserID: "user",
+	}, `{"nodes":[{"id":"node","updatedAt":"server-new","metadata":{"title":"旧"}}],"connections":[]}`)
 	request := CanvasOperationsRequest{MutationID: "stale-updated-at", Operations: []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{
 		"updatedAt":      json.RawMessage(`"client-new"`),
 		"metadata.title": json.RawMessage(`"新"`),
@@ -194,9 +184,7 @@ func TestApplyCanvasOperationsIgnoresNodeUpdatedAtBase(t *testing.T) {
 func TestApplyCanvasOperationsMergesSameTaskTimestampMonotonically(t *testing.T) {
 	t.Run("stale observer cannot roll back newer task time", func(t *testing.T) {
 		svc := newCanvasOperationTestService(t)
-		if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","metadata":{"taskId":"task-1","taskUpdatedAt":"2026-04-01T00:00:02Z","taskStatus":"running","prompt":"original"}}],"connections":[]}`}); err != nil {
-			t.Fatal(err)
-		}
+		seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, `{"nodes":[{"id":"node","metadata":{"taskId":"task-1","taskUpdatedAt":"2026-04-01T00:00:02Z","taskStatus":"running","prompt":"original"}}],"connections":[]}`)
 		stale := CanvasOperationsRequest{MutationID: "task-timestamp-stale", Operations: []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{"metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:01Z"`)}, Before: map[string]json.RawMessage{"metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:00Z"`), "metadata.taskId": json.RawMessage(`"task-1"`)}}}}
 		if _, err := svc.ApplyUserCanvasOperations("user", "canvas", stale); err != nil {
 			t.Fatalf("stale same-task timestamp rejected: %v", err)
@@ -210,7 +198,7 @@ func TestApplyCanvasOperationsMergesSameTaskTimestampMonotonically(t *testing.T)
 				Metadata map[string]any `json:"metadata"`
 			} `json:"nodes"`
 		}
-		if err := json.Unmarshal([]byte(project.PayloadJSON), &payload); err != nil {
+		if err := json.Unmarshal([]byte(mustCanvasServiceTestJSON(t, svc.repo, project)), &payload); err != nil {
 			t.Fatal(err)
 		}
 		if got := payload.Nodes[0].Metadata["taskUpdatedAt"]; got != "2026-04-01T00:00:02Z" {
@@ -220,9 +208,7 @@ func TestApplyCanvasOperationsMergesSameTaskTimestampMonotonically(t *testing.T)
 
 	t.Run("newer observer advances task time", func(t *testing.T) {
 		svc := newCanvasOperationTestService(t)
-		if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","metadata":{"taskId":"task-1","taskUpdatedAt":"2026-04-01T00:00:02Z"}}],"connections":[]}`}); err != nil {
-			t.Fatal(err)
-		}
+		seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, `{"nodes":[{"id":"node","metadata":{"taskId":"task-1","taskUpdatedAt":"2026-04-01T00:00:02Z"}}],"connections":[]}`)
 		request := CanvasOperationsRequest{MutationID: "task-timestamp-newer", Operations: []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{"metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:03Z"`)}, Before: map[string]json.RawMessage{"metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:01Z"`), "metadata.taskId": json.RawMessage(`"task-1"`)}}}}
 		if _, err := svc.ApplyUserCanvasOperations("user", "canvas", request); err != nil {
 			t.Fatalf("newer same-task timestamp rejected: %v", err)
@@ -236,7 +222,7 @@ func TestApplyCanvasOperationsMergesSameTaskTimestampMonotonically(t *testing.T)
 				Metadata map[string]any `json:"metadata"`
 			} `json:"nodes"`
 		}
-		if err := json.Unmarshal([]byte(project.PayloadJSON), &payload); err != nil {
+		if err := json.Unmarshal([]byte(mustCanvasServiceTestJSON(t, svc.repo, project)), &payload); err != nil {
 			t.Fatal(err)
 		}
 		if got := payload.Nodes[0].Metadata["taskUpdatedAt"]; got != "2026-04-01T00:00:03Z" {
@@ -248,9 +234,7 @@ func TestApplyCanvasOperationsMergesSameTaskTimestampMonotonically(t *testing.T)
 func TestApplyCanvasOperationsTaskTimestampFenceDoesNotRelaxOtherConflicts(t *testing.T) {
 	t.Run("rebound task rejected", func(t *testing.T) {
 		svc := newCanvasOperationTestService(t)
-		if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","metadata":{"taskId":"task-2","taskUpdatedAt":"2026-04-01T00:00:02Z"}}],"connections":[]}`}); err != nil {
-			t.Fatal(err)
-		}
+		seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, `{"nodes":[{"id":"node","metadata":{"taskId":"task-2","taskUpdatedAt":"2026-04-01T00:00:02Z"}}],"connections":[]}`)
 		request := CanvasOperationsRequest{MutationID: "old-task-update", Operations: []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{"metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:03Z"`)}, Before: map[string]json.RawMessage{"metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:01Z"`), "metadata.taskId": json.RawMessage(`"task-1"`)}}}}
 		if _, err := svc.ApplyUserCanvasOperations("user", "canvas", request); err == nil {
 			t.Fatal("old task timestamp crossed the task identity fence")
@@ -259,9 +243,7 @@ func TestApplyCanvasOperationsTaskTimestampFenceDoesNotRelaxOtherConflicts(t *te
 
 	t.Run("other stale field still rejected atomically", func(t *testing.T) {
 		svc := newCanvasOperationTestService(t)
-		if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","metadata":{"taskId":"task-1","taskUpdatedAt":"2026-04-01T00:00:02Z","prompt":"new prompt"}}],"connections":[]}`}); err != nil {
-			t.Fatal(err)
-		}
+		seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, `{"nodes":[{"id":"node","metadata":{"taskId":"task-1","taskUpdatedAt":"2026-04-01T00:00:02Z","prompt":"new prompt"}}],"connections":[]}`)
 		request := CanvasOperationsRequest{
 			MutationID: "mixed-task-update",
 			Operations: []CanvasOperation{{
@@ -290,7 +272,7 @@ func TestApplyCanvasOperationsTaskTimestampFenceDoesNotRelaxOtherConflicts(t *te
 				Metadata map[string]any `json:"metadata"`
 			} `json:"nodes"`
 		}
-		if err := json.Unmarshal([]byte(project.PayloadJSON), &payload); err != nil {
+		if err := json.Unmarshal([]byte(mustCanvasServiceTestJSON(t, svc.repo, project)), &payload); err != nil {
 			t.Fatal(err)
 		}
 		if got := payload.Nodes[0].Metadata["taskUpdatedAt"]; got != "2026-04-01T00:00:02Z" {
@@ -302,9 +284,7 @@ func TestApplyCanvasOperationsTaskTimestampFenceDoesNotRelaxOtherConflicts(t *te
 func TestApplyCanvasOperationsTaskTimestampFenceRequiresMergeablePatch(t *testing.T) {
 	t.Run("same-task null deletion uses strict CAS", func(t *testing.T) {
 		svc := newCanvasOperationTestService(t)
-		if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","metadata":{"taskId":"task-1","taskUpdatedAt":"2026-04-01T00:00:02Z"}}],"connections":[]}`}); err != nil {
-			t.Fatal(err)
-		}
+		seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, `{"nodes":[{"id":"node","metadata":{"taskId":"task-1","taskUpdatedAt":"2026-04-01T00:00:02Z"}}],"connections":[]}`)
 		matching := CanvasOperationsRequest{MutationID: "delete-task-time", Operations: []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{"metadata.taskUpdatedAt": json.RawMessage(`null`)}, Before: map[string]json.RawMessage{"metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:02Z"`), "metadata.taskId": json.RawMessage(`"task-1"`)}}}}
 		if _, err := svc.ApplyUserCanvasOperations("user", "canvas", matching); err != nil {
 			t.Fatalf("matching null deletion rejected: %v", err)
@@ -326,9 +306,7 @@ func TestApplyCanvasOperationsTaskTimestampFenceRequiresMergeablePatch(t *testin
 
 	t.Run("task rebind and whole metadata patch stay strict", func(t *testing.T) {
 		svc := newCanvasOperationTestService(t)
-		if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","metadata":{"taskId":"task-2","taskUpdatedAt":"2026-04-01T00:00:02Z"}}],"connections":[]}`}); err != nil {
-			t.Fatal(err)
-		}
+		seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, `{"nodes":[{"id":"node","metadata":{"taskId":"task-2","taskUpdatedAt":"2026-04-01T00:00:02Z"}}],"connections":[]}`)
 		for name, patch := range map[string]map[string]json.RawMessage{
 			"rebind":         {"metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:03Z"`), "metadata.taskId": json.RawMessage(`"task-2"`)},
 			"whole metadata": {"metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:03Z"`), "metadata": json.RawMessage(`{"taskId":"task-2"}`)},
@@ -345,9 +323,7 @@ func TestApplyCanvasOperationsTaskTimestampFenceRequiresMergeablePatch(t *testin
 
 func TestApplyCanvasOperationsConvergesSameTaskAlreadyAppliedFields(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","metadata":{"taskId":"task-1","taskStatus":"succeeded","content":"done","taskUpdatedAt":"2026-04-01T00:00:03Z"}}],"connections":[]}`}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, `{"nodes":[{"id":"node","metadata":{"taskId":"task-1","taskStatus":"succeeded","content":"done","taskUpdatedAt":"2026-04-01T00:00:03Z"}}],"connections":[]}`)
 	request := CanvasOperationsRequest{MutationID: "same-completion", Operations: []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{
 		"metadata.taskStatus":    json.RawMessage(`"succeeded"`),
 		"metadata.content":       json.RawMessage(`"done"`),
@@ -365,8 +341,8 @@ func TestApplyCanvasOperationsConvergesSameTaskAlreadyAppliedFields(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(project.PayloadJSON, `"taskUpdatedAt":"2026-04-01T00:00:03Z"`) {
-		t.Fatalf("server task time regressed: %s", project.PayloadJSON)
+	if projectJSON := mustCanvasServiceTestJSON(t, svc.repo, project); !strings.Contains(projectJSON, `"taskUpdatedAt":"2026-04-01T00:00:03Z"`) {
+		t.Fatalf("server task time regressed: %s", projectJSON)
 	}
 
 	for name, patch := range map[string]map[string]json.RawMessage{
@@ -386,9 +362,7 @@ func TestApplyCanvasOperationsConvergesSameTaskAlreadyAppliedFields(t *testing.T
 
 func TestApplyCanvasOperationsDoesNotRelaxTaskIdentityOrLegacyNoFence(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","metadata":{"taskId":"task-1","taskStatus":"succeeded","content":"done","taskUpdatedAt":"2026-04-01T00:00:03Z"}}],"connections":[]}`}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, `{"nodes":[{"id":"node","metadata":{"taskId":"task-1","taskStatus":"succeeded","content":"done","taskUpdatedAt":"2026-04-01T00:00:03Z"}}],"connections":[]}`)
 	beforeOnly := CanvasOperationsRequest{MutationID: "before-only-task-id", Operations: []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{"metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:02Z"`)}, Before: map[string]json.RawMessage{"metadata.taskId": json.RawMessage(`"task-1"`), "metadata.taskStatus": json.RawMessage(`"queued"`)}}}}
 	if _, err := svc.ApplyUserCanvasOperations("user", "canvas", beforeOnly); err == nil {
 		t.Fatal("before-only task identity patch was accepted")
@@ -415,9 +389,7 @@ func TestApplyCanvasOperationsDoesNotRelaxTaskIdentityOrLegacyNoFence(t *testing
 
 func TestApplyCanvasOperationsRejectsStaleCanvasField(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Title: "旧标题", PayloadJSON: `{"nodes":[],"connections":[],"title":"旧标题"}`}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Title: "旧标题"}, `{"nodes":[],"connections":[],"title":"旧标题"}`)
 	first := CanvasOperationsRequest{MutationID: "field-one", Operations: []CanvasOperation{{Type: "set_field", Field: "title", Value: json.RawMessage(`"新标题"`), BeforeValue: json.RawMessage(`"旧标题"`)}}}
 	if _, err := svc.ApplyUserCanvasOperations("user", "canvas", first); err != nil {
 		t.Fatal(err)
@@ -437,9 +409,7 @@ func TestApplyCanvasOperationsRejectsStaleCanvasField(t *testing.T) {
 // 以投影值作为 beforeValue 的请求必须被接受，而不是误报字段冲突。
 func TestApplyCanvasOperationsChecksFieldBaseAgainstProjection(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Title: "自由画布 1", PayloadJSON: `{"nodes":[],"connections":[]}`}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Title: "自由画布 1"}, `{"nodes":[],"connections":[]}`)
 	request := CanvasOperationsRequest{MutationID: "projection-base", Operations: []CanvasOperation{
 		{Type: "set_field", Field: "projectId", Value: json.RawMessage(`null`), BeforeValue: json.RawMessage(`""`)},
 		{Type: "set_field", Field: "title", Value: json.RawMessage(`"改名"`), BeforeValue: json.RawMessage(`"自由画布 1"`)},
@@ -464,9 +434,7 @@ func TestApplyCanvasOperationsChecksFieldBaseAgainstProjection(t *testing.T) {
 
 func TestApplyCanvasOperationsAcceptsLegacyOmittedOptionalFieldValues(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[],"connections":[]}`}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, `{"nodes":[],"connections":[]}`)
 	// Before the frontend encoded undefined as null, JSON.stringify omitted
 	// beforeValue when an optional field was absent. The server must replay that
 	// original request against an absent field without weakening the precondition.
@@ -481,8 +449,8 @@ func TestApplyCanvasOperationsAcceptsLegacyOmittedOptionalFieldValues(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stored.PayloadJSON, `"timeline":{"tracks":[]}`) {
-		t.Fatalf("legacy optional field was not stored: %s", stored.PayloadJSON)
+	if storedJSON := mustCanvasServiceTestJSON(t, svc.repo, stored); !strings.Contains(storedJSON, `"timeline":{"tracks":[]}`) {
+		t.Fatalf("legacy optional field was not stored: %s", storedJSON)
 	}
 
 	legacyDelete := CanvasOperationsRequest{MutationID: "legacy-optional-field-delete", Operations: []CanvasOperation{{
@@ -495,8 +463,8 @@ func TestApplyCanvasOperationsAcceptsLegacyOmittedOptionalFieldValues(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(stored.PayloadJSON, `"timeline"`) {
-		t.Fatalf("legacy optional field was not deleted: %s", stored.PayloadJSON)
+	if storedJSON := mustCanvasServiceTestJSON(t, svc.repo, stored); strings.Contains(storedJSON, `"timeline"`) {
+		t.Fatalf("legacy optional field was not deleted: %s", storedJSON)
 	}
 	if _, err := svc.ApplyUserCanvasOperations("user", "canvas", CanvasOperationsRequest{MutationID: "missing-required-field-base", Operations: []CanvasOperation{{
 		Type: "set_field", Field: "title", Value: json.RawMessage(`"标题"`),
@@ -553,9 +521,7 @@ func TestApplyCanvasOperationsDoesNotRecreateDeletedCanvas(t *testing.T) {
 
 func TestApplyCanvasOperationsRequiresObjectPreconditions(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"node","title":"旧"}],"connections":[{"id":"edge","fromNodeId":"node","toNodeId":"node","label":"旧"}]}`}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user"}, `{"nodes":[{"id":"node","title":"旧"}],"connections":[{"id":"edge","fromNodeId":"node","toNodeId":"node","label":"旧"}]}`)
 	withoutPatchBase := CanvasOperationsRequest{MutationID: "missing-patch-base", Operations: []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{"title": json.RawMessage(`"新"`)}}}}
 	if _, err := svc.ApplyUserCanvasOperations("user", "canvas", withoutPatchBase); err == nil {
 		t.Fatal("patch without field precondition was accepted")
@@ -582,9 +548,7 @@ func newCanvasOperationTestServiceWithDB(t *testing.T) (*Service, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.CanvasEditLease{}, &model.CanvasProject{}, &model.CanvasSnapshot{}, &model.CanvasSnapshotResource{}, &model.CanvasMutationReceipt{}, &model.CanvasShare{}, &model.CanvasUnitLink{}, &model.Task{}, &model.CloudAgentExecution{}, &model.Resource{}, &model.Asset{}); err != nil {
-		t.Fatal(err)
-	}
+	migrateCanvasServiceTestTables(t, db)
 	sqlDB, _ := db.DB()
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	return New(repository.New(db), nil), db
@@ -594,9 +558,7 @@ func newCanvasOperationTestServiceWithDB(t *testing.T) (*Service, *gorm.DB) {
 // 目标值不同、只在 before 中出现的断言仍严格冲突。整对象基线忽略节点 updatedAt 簿记。
 func TestApplyCanvasOperationsConvergesAlreadyAppliedTargets(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Title: "新标题", PayloadJSON: `{"title":"新标题","nodes":[{"id":"a","updatedAt":"2026-04-01T00:00:09Z","metadata":{"prompt":"已写入","status":"success"}},{"id":"b","metadata":{"title":"b"}},{"id":"c","updatedAt":"2026-04-01T00:00:09Z","metadata":{"title":"c"}}],"connections":[{"id":"edge","fromNodeId":"a","toNodeId":"b","label":"新"}]}`}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Title: "新标题"}, `{"title":"新标题","nodes":[{"id":"a","updatedAt":"2026-04-01T00:00:09Z","metadata":{"prompt":"已写入","status":"success"}},{"id":"b","metadata":{"title":"b"}},{"id":"c","updatedAt":"2026-04-01T00:00:09Z","metadata":{"title":"c"}}],"connections":[{"id":"edge","fromNodeId":"a","toNodeId":"b","label":"新"}]}`)
 	converged := CanvasOperationsRequest{MutationID: "converged", Operations: []CanvasOperation{
 		{Type: "patch_node", ID: "a", Patch: map[string]json.RawMessage{"metadata.prompt": json.RawMessage(`"已写入"`), "metadata.status": json.RawMessage(`"success"`)}, Before: map[string]json.RawMessage{"metadata.prompt": json.RawMessage(`"旧"`), "metadata.status": json.RawMessage(`"loading"`)}},
 		{Type: "create_node", Node: json.RawMessage(`{"id":"b","metadata":{"title":"b"}}`)},
@@ -636,9 +598,7 @@ func TestApplyCanvasOperationsConvergesAlreadyAppliedTargets(t *testing.T) {
 func TestApplyCanvasOperationsRepairsPurgedMediaAndKeepsNodeContent(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
 	before := `{"id":"canvas","nodes":[{"id":"image","type":"image","position":{"x":12,"y":34},"metadata":{"title":"保留节点","prompt":"保留提示词","assetId":"deleted-asset","storageKey":"resource:deleted-resource","content":"https://cdn.example.com/deleted-image.png","videoPreview":{"storageKey":"resource:deleted-resource"},"mediaVersions":[{"id":"version-1","media":{"storageKey":"resource:deleted-resource"}}],"status":"error","taskId":"deleted-task","taskStatus":"running","agentGenerationContinuation":{"taskId":"deleted-task","status":"pending"},"resourceReloadAvailable":true}},{"id":"text","type":"text","metadata":{"content":"说明文字"}}],"connections":[]}`
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, PayloadJSON: before}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1}, before)
 	request := CanvasOperationsRequest{MutationID: "edit-after-purge", Operations: []CanvasOperation{{
 		Type: "patch_node", ID: "image", Patch: map[string]json.RawMessage{"metadata.prompt": json.RawMessage(`"更新提示词"`)},
 		Before: map[string]json.RawMessage{"metadata.prompt": json.RawMessage(`"保留提示词"`)},
@@ -687,9 +647,7 @@ func TestApplyCanvasOperationsRejectsNewMissingAndForeignResources(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := newCanvasOperationTestService(t)
-			if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, PayloadJSON: `{"nodes":[],"connections":[]}`}); err != nil {
-				t.Fatal(err)
-			}
+			seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1}, `{"nodes":[],"connections":[]}`)
 			if tc.resource != nil {
 				if err := svc.repo.Create(tc.resource); err != nil {
 					t.Fatal(err)
@@ -710,9 +668,7 @@ func TestApplyCanvasOperationsRejectsNewMissingAndForeignResources(t *testing.T)
 func TestApplyCanvasOperationsAllowsRemovingNodeWithPurgedMedia(t *testing.T) {
 	svc := newCanvasOperationTestService(t)
 	badNode := `{"id":"broken-image","type":"image","metadata":{"assetId":"deleted-asset","storageKey":"resource:deleted-resource"}}`
-	if err := svc.repo.Create(&model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, PayloadJSON: `{"nodes":[` + badNode + `],"connections":[]}`}); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1}, `{"nodes":[`+badNode+`],"connections":[]}`)
 	request := CanvasOperationsRequest{MutationID: "remove-broken-media", Operations: []CanvasOperation{{Type: "remove_node", ID: "broken-image", Expected: json.RawMessage(badNode)}}}
 	if _, err := svc.ApplyUserCanvasOperations("user", "canvas", request); err != nil {
 		t.Fatalf("removing node with purged media failed: %v", err)
@@ -723,16 +679,14 @@ func TestSaveDocumentWithHistoryKeepsDamagedSnapshotWithoutProtectingMissingReso
 	svc := newCanvasOperationTestService(t)
 	before := model.CanvasProject{
 		ID: "canvas", UserID: "user", Revision: 1, Title: "before",
-		PayloadJSON: `{"id":"canvas","title":"before","nodes":[{"id":"image","type":"image","metadata":{"storageKey":"resource:purged-resource"}}],"connections":[]}`,
 	}
-	if err := svc.repo.Create(&before); err != nil {
-		t.Fatal(err)
-	}
+	beforeRaw := `{"id":"canvas","title":"before","nodes":[{"id":"image","type":"image","metadata":{"storageKey":"resource:purged-resource"}}],"connections":[]}`
+	seedCanvasServiceTestDoc(t, svc.repo, &before, beforeRaw)
 	after := before
 	after.Title = "after"
-	after.PayloadJSON = `{"id":"canvas","title":"after","nodes":[{"id":"image","type":"image","metadata":{"title":"still here"}}],"connections":[]}`
 	after.UpdatedAt = time.Now().UTC()
-	if err := SaveDocumentWithHistory(svc.repo, &before, &after, "automatic"); err != nil {
+	afterDoc := decodeCanvasServiceTestDoc(t, `{"id":"canvas","title":"after","nodes":[{"id":"image","type":"image","metadata":{"title":"still here"}}],"connections":[]}`)
+	if err := SaveDocumentMapWithHistory(svc.repo, &before, decodeCanvasServiceTestDoc(t, beforeRaw), &after, afterDoc, "automatic"); err != nil {
 		t.Fatalf("missing resource in snapshot preimage blocked save: %v", err)
 	}
 	snapshots, err := svc.repo.CanvasSnapshots("user", "canvas", 20)
@@ -753,12 +707,12 @@ func TestApplyCanvasOperationsRebindsDeletedAssetWhenResourceIsShared(t *testing
 	svc := newCanvasOperationTestService(t)
 	resource := model.Resource{ID: "shared-resource", UserID: "user", Status: model.ResourceStatusReady}
 	independent := model.Asset{ID: "independent-asset", UserID: "user", PayloadJSON: `{"data":{"storageKey":"resource:shared-resource"}}`}
-	canvas := model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, PayloadJSON: `{"nodes":[{"id":"image","type":"image","metadata":{"assetId":"deleted-asset","storageKey":"resource:shared-resource","content":"https://cdn.example.com/still-available.png","prompt":"原提示词","status":"error","taskId":"task-still-running","taskStatus":"running"}}],"connections":[]}`}
-	for _, record := range []any{&resource, &independent, &canvas} {
+	for _, record := range []any{&resource, &independent} {
 		if err := svc.repo.Create(record); err != nil {
 			t.Fatal(err)
 		}
 	}
+	seedCanvasServiceTestDoc(t, svc.repo, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1}, `{"nodes":[{"id":"image","type":"image","metadata":{"assetId":"deleted-asset","storageKey":"resource:shared-resource","content":"https://cdn.example.com/still-available.png","prompt":"原提示词","status":"error","taskId":"task-still-running","taskStatus":"running"}}],"connections":[]}`)
 	request := CanvasOperationsRequest{MutationID: "edit-shared-resource", Operations: []CanvasOperation{{
 		Type: "patch_node", ID: "image", Patch: map[string]json.RawMessage{"metadata.prompt": json.RawMessage(`"新提示词"`)},
 		Before: map[string]json.RawMessage{"metadata.prompt": json.RawMessage(`"原提示词"`)},

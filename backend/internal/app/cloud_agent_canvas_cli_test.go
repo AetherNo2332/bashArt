@@ -115,7 +115,7 @@ func TestCLIWriteGoesThroughSameApprovalGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(canvas.PayloadJSON, "image-9") {
+	if !strings.Contains(mustAppCanvasJSON(t, s.repo, canvas), "image-9") {
 		t.Fatal("审批前画布已被改写")
 	}
 

@@ -1,7 +1,6 @@
 import { translate } from "@/i18n";
 import { markAgentCanvasEntrance } from "@/lib/canvas/agent-canvas-entrance";
 import { agentCanvasFocusTargets, type AgentCanvasFocus } from "@/lib/canvas/agent-canvas-focus";
-import { mergeAgentCanvasEditor } from "@/lib/canvas/agent-canvas-patch";
 import { rebaseCanvasLocalEdits } from "@/lib/canvas/canvas-sync-rebase";
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { App } from "antd";
@@ -293,25 +292,18 @@ export function useCanvasProjectLifecycle({
                     setLoadError("");
                     return;
                 }
-                // Merge only server-changed fields so dragging/editing other nodes can
-                // continue while Agent media tasks complete. Same-field conflicts fail.
-                const merged = previous ? mergeAgentCanvasEditor(previous, project, nodesRef.current, connectionsRef.current) : project;
+                // Apply server projection changesets without three-way canvas merge.
                 if (observedContentRef.current) {
-                    const observed = observedContentRef.current;
-                    // Advance only the observed server fields; edits in live refs still
-                    // differ from this baseline and must be persisted by the effect below.
-                    const baseline = previous ? mergeAgentCanvasEditor(previous, project, observed.nodes, observed.connections) : project;
-                    observedContentRef.current = { ...observed, nodes: baseline.nodes, connections: baseline.connections };
+                    observedContentRef.current = { ...observedContentRef.current, nodes: project.nodes, connections: project.connections };
                 }
 
-                nodesRef.current = merged.nodes;
-                connectionsRef.current = merged.connections;
-                setNodes(merged.nodes);
-                setConnections(merged.connections);
+                nodesRef.current = project.nodes;
+                connectionsRef.current = project.connections;
+                setNodes(project.nodes);
+                setConnections(project.connections);
                 const focus = agentCanvasFocusTargets(previous, project);
                 if (focus) {
-                    // 镜头跟随编辑器里的实际位置：用户可能正拖着其中某个节点。
-                    const liveById = new Map(merged.nodes.map((node) => [node.id, node]));
+                    const liveById = new Map(project.nodes.map((node) => [node.id, node]));
                     const nodes = focus.nodes.map((node) => liveById.get(node.id)).filter((node): node is CanvasNodeData => Boolean(node));
                     if (nodes.length) setAgentFocus({ projectId: project.id, focus: { ...focus, nodes } });
                 }

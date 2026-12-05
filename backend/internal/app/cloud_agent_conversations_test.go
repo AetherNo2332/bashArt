@@ -48,9 +48,7 @@ func TestCloudAgentConversationArchivePersistsAcrossTurns(t *testing.T) {
 func TestCloudAgentConversationHistoryRestoresTurnsAndOwnership(t *testing.T) {
 	s, db, root := reliableAgentRoot(t)
 	finishConversationTestRun(t, db, root.ID)
-	if err := db.Create(&model.CanvasProject{ID: "other-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "other-canvas", UserID: "user"}, `{"nodes":[]}`)
 	req := agentTestRequest()
 	req.CanvasID = "agent-canvas"
 	req.Prompt, req.IdempotencyKey = "在另一个页面继续", "other-page-next-turn"
@@ -147,9 +145,7 @@ func TestCloudAgentConversationRejectsStaleParentButReplaysOriginalKey(t *testin
 	for _, legacy := range []bool{false} {
 		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
 			s, db, _, _ := creationTestService(t)
-			if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-				t.Fatal(err)
-			}
+			seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 			root, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
 			if err != nil {
 				t.Fatal(err)

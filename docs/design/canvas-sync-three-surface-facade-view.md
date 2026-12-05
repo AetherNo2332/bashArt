@@ -15,7 +15,7 @@
 | 基线方案已覆盖（结论有效） | 统一 CRUD 下的落点 |
 | --- | --- |
 | 三座桥 #2「通用写路径生成 patch」缺位（§3.5） | 内核写入天然产出字段变更集（`Receipt.Changes`，`:600-605`），生成层（diff/shrink/covers）退役，三面写统一投递，无需再抽 Agent diff 特例 |
-| 三座桥 #3「`canvas_changed` 携带 patch」缺位（§3.5） | 走 `AfterCommit` 钩子（`:625-627`）经 post-commit notifier 投递 `Receipt.Changes` 扇出，`surface` 随回执带出 |
+| 三座桥 #3「`canvas_changed` 携带 patch」缺位（§3.5） | 走 repository `transact` 提交后的 `canvasChangeNotifier` 唯一通道投递 `Receipt.Changes` 扇出，`surface` 随回执带出（删去未接线的内核 `AfterCommit`） |
 | 三座桥 #5「前端实时增量 apply」缺位（§3.5） | 前端操作面按需读 assemble 投影，合并层（`agent-canvas-patch.ts:147-175` 三方合并）退役；不持副本、无 apply |
 | §3.6 patch envelope（`actor`/`origin`/`seq`/`complete`/`slimmed`） | 保留 `surface` / `origin` / `seq` / `mutationId` 等 envelope 字段语义；`before` / `after` / `complete` / `slimmed` / `previousNodeOrder` / `previousConnectionOrder` 随合并层退役作废；`source` 由 adapter 翻译 Command 时确定（见 §2） |
 | §3.2 agent 读账本 ≠ 前端新鲜度，不统一 | 结论继续有效；读账本重定位为 **agent adapter 的前置门**（经 `FreshnessPort` 注入），不进 CRUD 内核、不降级为普通 CAS（见 §3） |

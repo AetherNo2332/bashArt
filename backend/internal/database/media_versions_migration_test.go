@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/canvas/fieldsource"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	_ "yingce/backend/internal/repository" // registers the canvas write projector used by v80
@@ -47,18 +48,32 @@ type mediaVersionsFixture struct {
 func seedMediaVersionsCanvas(t *testing.T, db *gorm.DB, nodes []map[string]any, generations map[string]int64) mediaVersionsFixture {
 	t.Helper()
 	f := mediaVersionsFixture{db: db, owner: "mv-owner", canvas: "mv-canvas", epoch: "epoch-live"}
-	payload, err := json.Marshal(map[string]any{"nodes": nodes, "connections": []any{}})
+	now := time.Now().UTC()
+	doc := map[string]any{"nodes": nodes, "connections": []any{}}
+	if err := db.Create(&model.CanvasProject{ID: f.canvas, UserID: f.owner, Title: "画布", Revision: 3, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.CanvasDocumentEpoch{CanvasID: f.canvas, OwnerID: f.owner, Epoch: f.epoch, EventSeq: 5, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	seed := map[string]model.CanvasEntity{}
+	for id, generation := range generations {
+		if err := db.Create(&model.CanvasEntityVersion{CanvasID: f.canvas, Epoch: f.epoch, EntityKey: "node:" + id, Version: 3, Generation: generation}).Error; err != nil {
+			t.Fatal(err)
+		}
+		seed["node:"+id] = model.CanvasEntity{CanvasID: f.canvas, Epoch: f.epoch, EntityKey: "node:" + id, Version: 3, Generation: generation, CommitRevision: 3, UpdatedAt: now}
+	}
+	entities, fields, err := fieldsource.FlattenDocument(f.canvas, f.epoch, doc, 3, "seed:test", now, seed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.CanvasProject{ID: f.canvas, UserID: f.owner, Title: "画布", PayloadJSON: string(payload), Revision: 3}).Error; err != nil {
-		t.Fatal(err)
+	if len(entities) > 0 {
+		if err := db.Create(&entities).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := db.Create(&model.CanvasDocumentEpoch{CanvasID: f.canvas, OwnerID: f.owner, Epoch: f.epoch, EventSeq: 5, UpdatedAt: time.Now()}).Error; err != nil {
-		t.Fatal(err)
-	}
-	for id, generation := range generations {
-		if err := db.Create(&model.CanvasEntityVersion{CanvasID: f.canvas, Epoch: f.epoch, EntityKey: "node:" + id, Version: 3, Generation: generation}).Error; err != nil {
+	if len(fields) > 0 {
+		if err := db.Create(&fields).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -100,12 +115,33 @@ func (f mediaVersionsFixture) project(t *testing.T) model.CanvasProject {
 	return project
 }
 
+func (f mediaVersionsFixture) documentJSON(t *testing.T) string {
+	t.Helper()
+	var entities []model.CanvasEntity
+	if err := f.db.Where("canvas_id = ? AND epoch = ?", f.canvas, f.epoch).Find(&entities).Error; err != nil {
+		t.Fatal(err)
+	}
+	var fields []model.CanvasField
+	if err := f.db.Where("canvas_id = ? AND epoch = ? AND deleted = ?", f.canvas, f.epoch, false).Order("entity_key ASC, path ASC").Find(&fields).Error; err != nil {
+		t.Fatal(err)
+	}
+	doc, err := fieldsource.AssembleDocument(entities, fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func (f mediaVersionsFixture) metadata(t *testing.T, node string) map[string]any {
 	t.Helper()
 	var doc struct {
 		Nodes []map[string]any `json:"nodes"`
 	}
-	if err := json.Unmarshal([]byte(f.project(t).PayloadJSON), &doc); err != nil {
+	if err := json.Unmarshal([]byte(f.documentJSON(t)), &doc); err != nil {
 		t.Fatal(err)
 	}
 	for _, value := range doc.Nodes {
@@ -250,10 +286,11 @@ func checkMigrateMediaVersionsKeepsCurrentWhenTrimming(t *testing.T, db *gorm.DB
 		t.Fatalf("trimming renumbered versions: last number = %v", number)
 	}
 	before := f.project(t)
+	beforeDoc := f.documentJSON(t)
 	if err := rerunMediaVersionsMigration(db); err != nil {
 		t.Fatal(err)
 	}
-	if after := f.project(t); after.Revision != before.Revision || after.PayloadJSON != before.PayloadJSON {
+	if after := f.project(t); after.Revision != before.Revision || f.documentJSON(t) != beforeDoc {
 		t.Fatalf("rerun re-added trimmed versions: %v", mediaVersionIDs(f.metadata(t, "n1")))
 	}
 }
@@ -266,11 +303,12 @@ func checkMigrateMediaVersionsIdempotent(t *testing.T, db *gorm.DB) {
 		t.Fatal(err)
 	}
 	first := f.project(t)
+	firstDoc := f.documentJSON(t)
 	if err := rerunMediaVersionsMigration(db); err != nil {
 		t.Fatal(err)
 	}
 	second := f.project(t)
-	if first.Revision != 4 || second.Revision != first.Revision || second.PayloadJSON != first.PayloadJSON {
+	if first.Revision != 4 || second.Revision != first.Revision || f.documentJSON(t) != firstDoc {
 		t.Fatalf("second run rewrote the canvas: revision %d -> %d", first.Revision, second.Revision)
 	}
 	var events int64

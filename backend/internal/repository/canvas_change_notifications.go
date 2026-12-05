@@ -3,8 +3,11 @@ package repository
 import "gorm.io/gorm"
 
 const (
-	CanvasChangeActorAgent   = "agent"
-	CanvasChangeActorBrowser = "browser"
+	CanvasChangeActorAgent      = "agent"
+	CanvasChangeActorBrowser    = "browser"
+	CanvasChangeSurfaceFrontend = "frontend"
+	CanvasChangeSurfaceAgent    = "agent"
+	CanvasChangeSurfaceProgram  = "program"
 )
 
 // CanvasChange is published after the outer transaction commits. Revision is 0
@@ -13,6 +16,11 @@ type CanvasChange struct {
 	UserID, CanvasID string
 	Revision         int64
 	Actor            string
+	Surface          string
+	OperationID      string
+	DocumentEpoch    string
+	EventSeq         int64
+	ChangesJSON      string
 }
 
 type canvasChangeKey struct{ userID, canvasID string }
@@ -22,6 +30,11 @@ func (r *Repository) WithCanvasChangeNotifier(notify func(CanvasChange)) *Reposi
 	copy := *r
 	copy.canvasChangeNotifier = notify
 	return &copy
+}
+
+// RecordCanvasChange queues or emits a post-commit canvas change notification.
+func (r *Repository) RecordCanvasChange(change CanvasChange) {
+	r.recordCanvasChange(change)
 }
 
 func (r *Repository) canvasChanged(userID, canvasID string) {
@@ -39,8 +52,29 @@ func (r *Repository) recordCanvasChange(change CanvasChange) {
 	if r.canvasChanges != nil {
 		key := canvasChangeKey{change.UserID, change.CanvasID}
 		// One commit announces the newest revision it produced for each canvas.
-		if previous, ok := r.canvasChanges[key]; !ok || change.Revision >= previous.Revision {
+		if previous, ok := r.canvasChanges[key]; !ok || change.Revision > previous.Revision {
 			r.canvasChanges[key] = change
+		} else if change.Revision == previous.Revision {
+			merged := previous
+			if change.Actor != "" {
+				merged.Actor = change.Actor
+			}
+			if change.Surface != "" {
+				merged.Surface = change.Surface
+			}
+			if change.OperationID != "" {
+				merged.OperationID = change.OperationID
+			}
+			if change.DocumentEpoch != "" {
+				merged.DocumentEpoch = change.DocumentEpoch
+			}
+			if change.EventSeq > 0 {
+				merged.EventSeq = change.EventSeq
+			}
+			if change.ChangesJSON != "" {
+				merged.ChangesJSON = change.ChangesJSON
+			}
+			r.canvasChanges[key] = merged
 		}
 		return
 	}

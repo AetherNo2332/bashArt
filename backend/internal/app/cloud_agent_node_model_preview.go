@@ -2,13 +2,9 @@ package app
 
 import "fmt"
 
-func cloudAgentNodeModelPreview(items []cloudAgentApprovalPreviewItem, doc map[string]any, beforeJSON string, models *cloudAgentNodeModels) error {
+func cloudAgentNodeModelPreview(items []cloudAgentApprovalPreviewItem, doc map[string]any, before map[string]any, models *cloudAgentNodeModels) error {
 	if models == nil || models.service == nil {
 		return nil
-	}
-	before, err := creationDocument(beforeJSON)
-	if err != nil {
-		return err
 	}
 	old := map[string]map[string]any{}
 	for _, node := range creationMaps(before["nodes"]) {

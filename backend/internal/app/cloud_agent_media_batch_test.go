@@ -19,11 +19,7 @@ func agentMediaBatchFixture(t *testing.T, extraNodes ...map[string]any) (*Servic
 	s.mediaBatchMu.Lock()
 	s.mediaBatchClosed = true
 	s.mediaBatchMu.Unlock()
-	project, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(project.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,8 +42,11 @@ func agentMediaBatchFixture(t *testing.T, extraNodes ...map[string]any) (*Servic
 		map[string]any{"id": "e1", "fromNodeId": "hero", "toNodeId": "v1"},
 		map[string]any{"id": "e2", "fromNodeId": "cat", "toNodeId": "v2"},
 	}
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	return s, db
@@ -122,11 +121,10 @@ func agentMediaBatchState(t *testing.T, s *Service, runID string) (*model.CloudA
 
 func agentCanvasNode(t *testing.T, s *Service, id string) map[string]any {
 	t.Helper()
-	project, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, _ := creationDocument(project.PayloadJSON)
 	return agentBatchNodeByID(creationMaps(doc["nodes"]), id)
 }
 
@@ -256,7 +254,7 @@ func TestCloudAgentPreflightReportsMissingPromptAndBlockedNodes(t *testing.T) {
 }
 
 func TestCloudAgentBuildBoardCreatesGroupedPlaceholdersAndBindings(t *testing.T) {
-	s, db, _ := agentMediaFixture(t)
+	s, _, _ := agentMediaFixture(t)
 	rows := []any{
 		map[string]any{"id": "r1", "durationSeconds": float64(4), "imageGenerationPrompt": "雪夜院门", "videoMotionPrompt": "门缓缓推开"},
 		map[string]any{"id": "r2", "durationSeconds": float64(4), "plotDescription": "老者磨墨"},
@@ -265,12 +263,14 @@ func TestCloudAgentBuildBoardCreatesGroupedPlaceholdersAndBindings(t *testing.T)
 	doc := map[string]any{"nodes": []any{
 		map[string]any{"id": "sb", "type": "script", "title": "古装测试", "position": map[string]any{"x": 0, "y": 0}, "width": 920, "height": 360, "metadata": map[string]any{"status": "idle", "workflowKind": "script", "storyboard": map[string]any{"rows": rows, "visibleColumns": []any{}, "referenceNodeIds": []any{}}}},
 	}, "connections": []any{}}
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
 		t.Fatal(err)
 	}
-	project, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	current, _ := creationDocument(project.PayloadJSON)
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
+		t.Fatal(err)
+	}
+	_, _, current, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	args := map[string]any{
 		"snapshotHash": cloudAgentCanvasHash(current), "storyboardNodeId": "sb", "overview": "# 目标\n三镜头试片",
 		"assets": []map[string]any{{"id": "a-old", "category": "character", "title": "老者", "prompt": "白发老者", "rowIds": []string{"r2"}}},
@@ -291,8 +291,7 @@ func TestCloudAgentBuildBoardCreatesGroupedPlaceholdersAndBindings(t *testing.T)
 	if counts["keyframes"] != 3 || counts["videos"] != 3 || counts["assets"] != 1 || counts["overview"] != 1 {
 		t.Fatalf("board did not create every placeholder: %#v", counts)
 	}
-	project, _ = s.repo.CanvasProjectForUser("user", "agent-canvas")
-	after, _ := creationDocument(project.PayloadJSON)
+	_, _, after, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	nodes := creationMaps(after["nodes"])
 	framed := 0
 	for _, node := range nodes {

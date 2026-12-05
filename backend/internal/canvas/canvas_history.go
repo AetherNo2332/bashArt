@@ -1,18 +1,16 @@
 package canvas
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/canvas/capability"
 	"yingce/backend/internal/canvas/references"
+	"yingce/backend/internal/canvas/snapshots"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -20,52 +18,36 @@ import (
 	"gorm.io/gorm"
 )
 
-const canvasHistoryLimit = 20
-const canvasHistoryInterval = 5 * time.Minute
+const canvasHistoryLimit = snapshots.CanvasHistoryLimit
+const canvasHistoryInterval = snapshots.CanvasHistoryInterval
 
 // 这些原因代表不可重建的审计前像，必须绕过自动快照的 5 分钟节流。
 func canvasHistoryForceCapture(reason string) bool {
-	switch reason {
-	case "before_restore", "before_resource_repair", "before_shot_migration":
-		return true
-	default:
-		return false
-	}
+	return snapshots.ForceCapture(reason)
 }
 
-// 浏览器、云端 Agent 和创作任务共用此入口；外层事务仍负责任务和画布的一致性。
-func SaveDocumentWithHistory(repo *repository.Repository, before *model.CanvasProject, after *model.CanvasProject, reason string) error {
-	var candidate map[string]any
-	if err := json.Unmarshal([]byte(after.PayloadJSON), &candidate); err != nil {
-		return err
-	}
-	// Agent 写入的声明式引用文档由服务端派生连线；整份保存时同样重算，避免引用与连线漂移。
-	if references.Enabled(candidate) {
-		var previous map[string]any
-		if before != nil {
-			if err := json.Unmarshal([]byte(before.PayloadJSON), &previous); err != nil {
-				return err
-			}
-		}
-		result, err := references.Reconcile(previous, candidate, capability.BuiltinRegistry(), uuid.NewString)
+// SaveDocumentMapWithHistory reconciles reference fields on document maps and persists a snapshot + resource protection.
+func SaveDocumentMapWithHistory(repo *repository.Repository, before *model.CanvasProject, beforeDoc map[string]any, after *model.CanvasProject, afterDoc map[string]any, reason string) error {
+	if references.Enabled(afterDoc) {
+		result, err := references.Reconcile(beforeDoc, afterDoc, capability.BuiltinRegistry(), uuid.NewString)
 		if err != nil {
 			return err
 		}
 		if reason == "before_restore" {
 			result.Document["connections"] = []any{}
 		}
-		raw, err := json.Marshal(result.Document)
-		if err != nil {
-			return err
-		}
-		after.PayloadJSON = string(raw)
+		afterDoc = result.Document
 	}
-	snapshot, resourceIDs, err := buildCanvasSnapshot(before, *after, reason)
+	snapshot, resourceIDs, err := snapshots.BuildSnapshot(before, beforeDoc, *after, afterDoc, reason)
+	if err != nil {
+		return err
+	}
+	encodedAfter, err := json.Marshal(afterDoc)
 	if err != nil {
 		return err
 	}
 	refs := map[string]struct{}{}
-	if err := assets.CollectOwnedDocumentReferences(after.PayloadJSON, refs); err != nil {
+	if err := assets.CollectOwnedDocumentReferences(string(encodedAfter), refs); err != nil {
 		return err
 	}
 	resourceIDs, err = retainReadyCanvasHistoryResources(repo, after.UserID, resourceIDs)
@@ -78,26 +60,7 @@ func SaveDocumentWithHistory(repo *repository.Repository, before *model.CanvasPr
 // 历史快照保存的是修改前文档。旧文档引用的资源可能已被清理，不能在正常保存时
 // 因这份历史前像阻断；仍被当前文档引用的资源由 CaptureCanvasSnapshot 严格校验。
 func retainReadyCanvasHistoryResources(repo *repository.Repository, userID string, resourceIDs []string) ([]string, error) {
-	if len(resourceIDs) == 0 {
-		return nil, nil
-	}
-	resources, err := repo.ResourcesForUserIDs(userID, resourceIDs)
-	if err != nil {
-		return nil, err
-	}
-	ready := make(map[string]struct{}, len(resources))
-	for _, resource := range resources {
-		if resource.Status == model.ResourceStatusReady {
-			ready[resource.ID] = struct{}{}
-		}
-	}
-	retained := resourceIDs[:0]
-	for _, id := range resourceIDs {
-		if _, exists := ready[id]; exists {
-			retained = append(retained, id)
-		}
-	}
-	return retained, nil
+	return snapshots.RetainReadyResources(repo, userID, resourceIDs)
 }
 
 // Explicit repair keeps the damaged preimage for audit/undo, but only protects
@@ -178,162 +141,4 @@ func (s *Service) RestoreCanvasHistory(userID string, canvasID, snapshotID strin
 		return UserDataSummary{}, err
 	}
 	return s.upsertUserCanvasProjectWithHistory(userID, raw, "before_restore")
-}
-
-func canvasHistoryContent(project model.CanvasProject) ([]byte, error) {
-	raw, err := canvasProjectPayload(project)
-	if err != nil {
-		return nil, err
-	}
-	var payload map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	if err := decoder.Decode(&payload); err != nil {
-		return nil, err
-	}
-	for _, key := range []string{"revision", "updatedAt", "createdAt", "viewport", "remoteContentHash"} {
-		delete(payload, key)
-	}
-	return json.Marshal(payload)
-}
-
-func buildCanvasSnapshot(before *model.CanvasProject, after model.CanvasProject, reason string) (*model.CanvasSnapshot, []string, error) {
-	if before == nil {
-		// Agent 命令带初始操作创建画布时，把创建结果记为第一个历史版本。
-		if reason != "initial" {
-			return nil, nil, nil
-		}
-		before = &after
-	}
-	oldContent, err := canvasHistoryContent(*before)
-	if err != nil {
-		return nil, nil, err
-	}
-	newContent, err := canvasHistoryContent(after)
-	if err != nil {
-		return nil, nil, err
-	}
-	if reason != "before_restore" && reason != "initial" && bytes.Equal(oldContent, newContent) {
-		return nil, nil, nil
-	}
-	raw, err := canvasProjectPayload(*before)
-	if err != nil {
-		return nil, nil, err
-	}
-	var counts struct {
-		Nodes       []json.RawMessage
-		Connections []json.RawMessage
-	}
-	if err := json.Unmarshal(raw, &counts); err != nil {
-		return nil, nil, err
-	}
-	resources := map[string]struct{}{}
-	if err := assets.CollectOwnedDocumentReferences(string(raw), resources); err != nil {
-		return nil, nil, err
-	}
-	return &model.CanvasSnapshot{
-		ID: kernel.NewID(), CanvasID: before.ID, UserID: before.UserID, Revision: before.Revision,
-		Title: before.Title, NodeCount: len(counts.Nodes), ConnectionCount: len(counts.Connections),
-		PayloadJSON: string(raw), PayloadBytes: len(raw), Reason: reason,
-		ContentUpdatedAt: before.UpdatedAt, CreatedAt: after.UpdatedAt,
-	}, assets.SortedIDs(resources), nil
-}
-
-// Row metadata is authoritative, including changes made by project association operations.
-func canvasProjectPayload(project model.CanvasProject) (json.RawMessage, error) {
-	metadata := []struct {
-		key   string
-		value any
-	}{
-		{key: "id", value: project.ID},
-		{key: "title", value: project.Title},
-		{key: "projectId", value: project.ProjectID},
-		{key: "revision", value: project.Revision},
-		{key: "createdAt", value: project.CreatedAt},
-		{key: "updatedAt", value: project.UpdatedAt},
-	}
-	replacements := make(map[string]json.RawMessage, len(metadata))
-	for _, item := range metadata {
-		encoded, err := json.Marshal(item.value)
-		if err != nil {
-			return nil, err
-		}
-		replacements[item.key] = encoded
-	}
-
-	decoder := json.NewDecoder(strings.NewReader(project.PayloadJSON))
-	opening, err := decoder.Token()
-	if err != nil {
-		return nil, err
-	}
-	if opening != json.Delim('{') {
-		return nil, kernel.BadAuthRequest("画布数据格式错误")
-	}
-
-	result := make([]byte, 0, len(project.PayloadJSON)+128)
-	result = append(result, '{')
-	written := make(map[string]struct{}, len(replacements))
-	first := true
-	appendField := func(key string, value json.RawMessage) error {
-		if !first {
-			result = append(result, ',')
-		}
-		first = false
-		encodedKey, err := json.Marshal(key)
-		if err != nil {
-			return err
-		}
-		result = append(result, encodedKey...)
-		result = append(result, ':')
-		result = append(result, value...)
-		return nil
-	}
-	for decoder.More() {
-		token, err := decoder.Token()
-		if err != nil {
-			return nil, err
-		}
-		key, ok := token.(string)
-		if !ok {
-			return nil, kernel.BadAuthRequest("画布数据格式错误")
-		}
-		var value json.RawMessage
-		if err := decoder.Decode(&value); err != nil {
-			return nil, err
-		}
-		if replacement, exists := replacements[key]; exists {
-			if _, duplicate := written[key]; duplicate {
-				continue
-			}
-			value = replacement
-			written[key] = struct{}{}
-		}
-		if err := appendField(key, value); err != nil {
-			return nil, err
-		}
-	}
-	closing, err := decoder.Token()
-	if err != nil {
-		return nil, err
-	}
-	if closing != json.Delim('}') {
-		return nil, kernel.BadAuthRequest("画布数据格式错误")
-	}
-	var trailing json.RawMessage
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			return nil, kernel.BadAuthRequest("画布数据格式错误")
-		}
-		return nil, err
-	}
-	for _, item := range metadata {
-		if _, exists := written[item.key]; exists {
-			continue
-		}
-		if err := appendField(item.key, replacements[item.key]); err != nil {
-			return nil, err
-		}
-	}
-	result = append(result, '}')
-	return json.RawMessage(result), nil
 }

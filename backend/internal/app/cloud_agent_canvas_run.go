@@ -59,11 +59,7 @@ func cloudAgentCanvasRunBatchArgs(repo *repository.Repository, userID, canvasID 
 	if err != nil {
 		return cloudAgentMediaBatchArgs{}, true, err
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return cloudAgentMediaBatchArgs{}, true, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return cloudAgentMediaBatchArgs{}, true, err
 	}

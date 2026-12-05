@@ -77,10 +77,9 @@ func TestCloudAgentReadArgumentFeedbackUsesAdvertisedHints(t *testing.T) {
 
 func TestCloudAgentCanvasReadArgumentRepairContinuesRun(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
-	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[{"id":"note","type":"text","content":"saved content"}]}`}
-	if err := db.Create(&canvas).Error; err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"note","type":"text","content":"saved content"}]}`)
+	beforeJSON := mustAppCanvasJSON(t, s.repo, &canvas)
 	root, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +124,7 @@ func TestCloudAgentCanvasReadArgumentRepairContinuesRun(t *testing.T) {
 		t.Fatalf("repaired conversation did not complete: %s", final.Status)
 	}
 	stored, err := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if err != nil || stored.PayloadJSON != canvas.PayloadJSON {
+	if err != nil || mustAppCanvasJSON(t, s.repo, stored) != beforeJSON {
 		t.Fatalf("read changed canvas: %v", err)
 	}
 	call := cloudAgentCall{ID: "cross-user"}

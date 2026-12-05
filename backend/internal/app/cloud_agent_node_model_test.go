@@ -11,7 +11,7 @@ import (
 )
 
 func TestCloudAgentNodeModelRoundTrip(t *testing.T) {
-	s, db, _ := agentMediaFixture(t)
+	s, _, _ := agentMediaFixture(t)
 	result, err := s.cloudAgentQueryModels("user", "agent-canvas", `{"mode":"video"}`)
 	if err != nil {
 		t.Fatal(err)
@@ -28,8 +28,11 @@ func TestCloudAgentNodeModelRoundTrip(t *testing.T) {
 			"metadata": map[string]any{"composerContent": "窗边的猫"},
 		}}, "connections": []any{},
 	}
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	args, _ := json.Marshal(map[string]any{
@@ -86,8 +89,11 @@ func agentNodeModelFixture(t *testing.T) (*Service, *gorm.DB, string, map[string
 			},
 		}}, "connections": []any{},
 	}
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	return s, db, token, doc
@@ -277,8 +283,11 @@ func TestCloudAgentNodeModelApprovalRecovery(t *testing.T) {
 				meta := cloudAgentNodeMetadata(creationMaps(doc["nodes"])[0])
 				delete(meta, "model")
 				delete(meta["generationSpec"].(map[string]any), "modelSelection")
-				raw, _ := json.Marshal(doc)
-				if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+				canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 					t.Fatal(err)
 				}
 				call := canvasCommandCall(t, "edit ./video-1/model.txt "+token, cloudAgentCanvasHash(doc))

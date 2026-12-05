@@ -66,14 +66,15 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 	if err := validateCloudAgentReferenceOperations(args.Ops); err != nil {
 		return nil, err
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	beforeRaw, err := json.Marshal(doc)
 	if err != nil {
 		return nil, err
 	}
+	beforeDoc, _ := creationDocument(string(beforeRaw))
 	beforeHash := cloudAgentCanvasHash(doc)
 	// 服务端换权威：不再比对模型携带的版本令牌，改由读账本按读集判定这次操作依据的
 	// 版本是否仍成立。无账本的调用方（单测等直接规划）跳过新鲜度对账，落库仍由
@@ -102,14 +103,14 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 	if err := validateCloudAgentOwnedReferences(repo, userID, doc); err != nil {
 		return nil, err
 	}
-	if err := cloudAgentNodeModelPreview(items, doc, canvas.PayloadJSON, firstCloudAgentNodeModels(models)); err != nil {
+	if err := cloudAgentNodeModelPreview(items, doc, beforeDoc, firstCloudAgentNodeModels(models)); err != nil {
 		return nil, err
 	}
 	return &cloudAgentCanvasMutationPlan{
 		Args:               args,
 		Canvas:             canvas,
 		Document:           doc,
-		BeforeJSON:         canvas.PayloadJSON,
+		BeforeJSON:         string(beforeRaw),
 		BeforeSnapshotHash: beforeHash,
 		Preview:            cloudAgentCanvasApprovalPreview(items),
 	}, nil

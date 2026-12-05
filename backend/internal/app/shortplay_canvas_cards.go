@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -8,7 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
 
 	"gorm.io/gorm"
@@ -166,27 +170,32 @@ func (s *Service) injectShortplayCardsIntoCanvas(userID, canvasID string, cards 
 	if len(cards) == 0 {
 		return nil
 	}
-	canvas, err := s.repo.CanvasProjectForUser(userID, canvasID)
+	cmds, _ := s.CanvasCommandServices()
+	_, err := cmds.CommitDocument(context.Background(), commands.DocumentCommitRequest{
+		Principal:   identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
+		CanvasID:    canvasID,
+		ClientID:    "program:shortplay-cards",
+		Surface:     repository.CanvasChangeSurfaceProgram,
+		Actor:       repository.CanvasChangeActorBrowser,
+		LeaseHolder: repository.LeaseHolder{Kind: repository.LeaseHolderBrowser},
+		Mutate: func(_ *repository.Repository, _ *model.CanvasProject, beforeDoc commands.Document, now time.Time) (commands.DocumentCommitMutation, error) {
+			changed, err := shortplayInjectCardsIntoDocument(beforeDoc, cards, now)
+			if err != nil {
+				return commands.DocumentCommitMutation{}, err
+			}
+			if !changed {
+				return commands.DocumentCommitMutation{NoOp: true}, nil
+			}
+			return commands.DocumentCommitMutation{
+				Document:      beforeDoc,
+				PreserveTitle: true,
+			}, nil
+		},
+	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		return err
-	}
-	changed, err := shortplayInjectCardsIntoDocument(doc, cards, time.Now())
-	if err != nil || !changed {
-		return err
-	}
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		return err
-	}
-	canvas.PayloadJSON, canvas.UpdatedAt = string(raw), time.Now()
-	return s.repo.UpsertCanvasProject(canvas)
+	return err
 }
 
 // shortplayInjectCardsIntoDocument 把卡片并进画布文档，返回是否有实际改动。

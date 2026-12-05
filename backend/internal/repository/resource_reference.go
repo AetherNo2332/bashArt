@@ -239,12 +239,8 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "素材", ID: asset.ID, Title: asset.Title, PrimaryJSON: asset.PayloadJSON})
 	}
 
-	var canvases []model.CanvasProject
-	if err := r.db.Where("user_id = ?", userID).Find(&canvases).Error; err != nil {
+	if err := r.appendCanvasReferenceDocuments(&snapshot, userID); err != nil {
 		return snapshot, err
-	}
-	for _, canvas := range canvases {
-		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "画布", ID: canvas.ID, Title: canvas.Title, PrimaryJSON: canvas.PayloadJSON})
 	}
 
 	var tasks []model.Task

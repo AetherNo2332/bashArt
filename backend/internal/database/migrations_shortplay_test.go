@@ -139,7 +139,7 @@ func TestMigrateShortplayWorkbenchUpgradesV111DramaDatabase(t *testing.T) {
 	user := model.User{ID: "v111-user", Username: "v111-user", Role: model.UserRoleUser, Status: model.UserStatusActive}
 	project := model.Project{ID: "v111-drama", UserID: user.ID, Name: "v111 旧短剧制作台", Type: "short-drama", AspectRatio: "9:16", Status: model.ProjectStatusActive, Revision: 4}
 	production := model.DramaProduction{ProjectID: project.ID, UserID: user.ID, Status: model.DramaStatusDraft, Revision: 2}
-	canvas := model.CanvasProject{ID: "v111-canvas", UserID: user.ID, Title: "v111 旧画布", Revision: 7, PayloadJSON: `{"id":"v111-canvas","nodes":[],"connections":[]}`}
+	canvas := model.CanvasProject{ID: "v111-canvas", UserID: user.ID, Title: "v111 旧画布", Revision: 7}
 	for _, row := range []any{&user, &project, &production, &canvas} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatalf("seed v111 row: %v", err)

@@ -19,19 +19,17 @@ func storyboardMediaFixture(t *testing.T) (*Service, *gorm.DB, map[string]any, m
 	if err := database.MigrateCanvasCommands(db); err != nil {
 		t.Fatal(err)
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	canvas, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	doc["referenceFieldsVersion"] = 1
 	doc["nodes"] = append(creationMaps(doc["nodes"]), map[string]any{"id": "board", "type": "script", "metadata": map[string]any{"storyboard": map[string]any{"referenceNodeIds": []any{"cat"}, "rows": []any{map[string]any{"id": "row", "shotNumber": 1, "durationSeconds": 5, "plotDescription": "scene", "imageGenerationPrompt": "still frame", "videoMotionPrompt": "camera moves", "assetBindings": []any{map[string]any{"nodeId": "hero", "role": "character", "priority": 100}}}}}}})
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(canvas).Update("payload_json", string(raw)).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.bindCloudAgentInternalSelection("user", &a); err != nil {
 		t.Fatal(err)
 	}
 	args := map[string]any{"mode": "video", "storyboardNodeId": "board", "storyboardRowId": "row", "nodeId": a.NodeID, "title": "镜头视频", "selectionId": a.SelectionID, "size": "9:16", "snapshotHash": cloudAgentCanvasHash(doc)}
-	doc, _ = creationDocument(string(raw))
+	_, _, doc, _ = s.repo.CanvasDocumentMap("user", "agent-canvas")
 	return s, db, doc, args
 }
 func storyboardMediaCall(t *testing.T, args map[string]any) cloudAgentCall {
@@ -86,11 +84,7 @@ func TestCloudAgentStoryboardApprovalSubmitsItsOwnBindingOnce(t *testing.T) {
 	if err != nil || binding == nil || binding.TargetNodeID != args.StoryboardNodeID {
 		t.Fatalf("storyboard submission lost its binding: %+v %v", binding, err)
 	}
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	nodes, _ := creationObjects(doc["nodes"])
 	row := creationMaps(cloudAgentNodeMetadata(nodes["board"])["storyboard"].(map[string]any)["rows"])[0]
 	if row["videoNodeId"] != args.NodeID || row["taskId"] != state.MediaTaskID {
@@ -194,8 +188,13 @@ func TestStoryboardReferenceLimitBeforeBilling(t *testing.T) {
 		bindings = append(bindings, map[string]any{"nodeId": id, "role": "style", "priority": 50})
 	}
 	row["assetBindings"] = bindings
-	raw, _ := json.Marshal(doc)
-	db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw))
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
+		t.Fatal(err)
+	}
 	args["snapshotHash"] = cloudAgentCanvasHash(doc)
 	if _, _, err := storyboardMediaPrepare(t, s, args); err == nil || !strings.Contains(err.Error(), "16") {
 		t.Fatalf("expected capacity error: %v", err)

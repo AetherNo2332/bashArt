@@ -36,8 +36,8 @@ func TestPublicCanvasProjectScrubsSecretsAndRewritesResources(t *testing.T) {
 		"connections": []any{},
 	}
 	raw, _ := json.Marshal(payload)
-	project := &model.CanvasProject{ID: "project-1", Title: "公开画布", PayloadJSON: string(raw)}
-	public, resources, err := publicCanvasProject(project, "share-token")
+	project := &model.CanvasProject{ID: "project-1", Title: "公开画布"}
+	public, resources, err := publicCanvasProjectFromMap(project, decodeCanvasServiceTestDoc(t, string(raw)), "share-token")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestCanvasResourceIDRejectsInvalidValues(t *testing.T) {
 
 func TestPublicCanvasProjectDropsUnmanagedMediaURL(t *testing.T) {
 	payload := `{"id":"p","nodes":[{"id":"n","type":"image","title":"image","position":{"x":0,"y":0},"width":10,"height":10,"metadata":{"content":"https://tracker.example/image.png","prompt":"public prompt"}}],"connections":[]}`
-	public, _, err := publicCanvasProject(&model.CanvasProject{ID: "p", PayloadJSON: payload}, "share-token")
+	public, _, err := publicCanvasProjectFromMap(&model.CanvasProject{ID: "p"}, decodeCanvasServiceTestDoc(t, payload), "share-token")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestPublicCanvasProjectKeepsSubmapRelationsAndScope(t *testing.T) {
 			{"id":"submap-1__video-1","type":"video","scopeId":"submap-1","title":"视频","position":{"x":240,"y":140},"width":180,"height":120,"metadata":{"referenceNodeIds":["submap-1__image-1"],"referenceTextNodeIds":["submap-1__text-1"],"videoStartFrameNodeId":"submap-1__image-1","derivedFromNodeIds":["submap-1__image-1"],"generationSpec":{"referenceBindings":[{"id":"private-binding","nodeId":"submap-1__image-1","role":"first-frame","mediaType":"image","assetId":"private-asset","resourceId":"private-resource"},{"id":"private-asset-only","role":"reference","mediaType":"image","assetId":"private-asset"}]}}}
 		],"connections":[]
 	}`
-	public, _, err := publicCanvasProject(&model.CanvasProject{ID: "p", PayloadJSON: payload}, "share-token")
+	public, _, err := publicCanvasProjectFromMap(&model.CanvasProject{ID: "p"}, decodeCanvasServiceTestDoc(t, payload), "share-token")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,20 +109,15 @@ func TestPublicCanvasShareResourceOwnershipAndAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.CanvasProject{}, &model.CanvasShare{}, &model.Resource{}); err != nil {
-		t.Fatal(err)
-	}
+	migrateCanvasServiceTestTables(t, db)
 	sqlDB, _ := db.DB()
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	repo := repository.New(db)
 	svc := New(repo, nil)
 	project := &model.CanvasProject{
 		ID: "project-a", UserID: "user-a", Title: "分享画布",
-		PayloadJSON: `{"id":"project-a","nodes":[{"id":"image-a","type":"image","title":"A 资源","position":{"x":0,"y":0},"width":10,"height":10,"metadata":{"storageKey":"resource:resource-a"}}],"connections":[]}`,
 	}
-	if err := repo.Create(project); err != nil {
-		t.Fatal(err)
-	}
+	seedCanvasServiceTestDoc(t, repo, project, `{"id":"project-a","nodes":[{"id":"image-a","type":"image","title":"A 资源","position":{"x":0,"y":0},"width":10,"height":10,"metadata":{"storageKey":"resource:resource-a"}}],"connections":[]}`)
 	if err := repo.Create(&model.Resource{ID: "resource-a", UserID: "user-a", Kind: "image", Status: model.ResourceStatusReady}); err != nil {
 		t.Fatal(err)
 	}

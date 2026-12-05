@@ -16,8 +16,8 @@ func TestCloudAgentCreatesCharacterCardFromCanvasMedia(t *testing.T) {
 		map[string]any{"id": "pending", "type": "image", "title": "未上传", "metadata": map[string]any{"content": "blob:local"}},
 	}, "connections": []any{}}
 	raw, _ := json.Marshal(doc)
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "赤练劫"}, string(raw))
 	for _, item := range []any{
-		&model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "赤练劫", PayloadJSON: string(raw)},
 		&model.Resource{ID: "portrait-res", UserID: "user", Kind: "image", Status: model.ResourceStatusReady, MimeType: "image/png", Size: 10, Width: 720, Height: 960},
 		&model.Resource{ID: "voice-res", UserID: "user", Kind: "audio", Status: model.ResourceStatusReady, MimeType: "audio/mpeg", Size: 10},
 	} {
@@ -58,8 +58,7 @@ func TestCloudAgentCreatesCharacterCardFromCanvasMedia(t *testing.T) {
 	if err != nil || detail.Asset.Title != "李莫愁" || detail.Character.Voice == nil || detail.Character.Voice.Profile.Name != "李莫愁·音色" || detail.Character.Definition["role"] != "赤练仙子" {
 		t.Fatalf("character asset = %#v, %v", detail, err)
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	stored, _ := creationDocument(canvas.PayloadJSON)
+	_, _, stored, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	nodes, _ := creationObjects(stored["nodes"])
 	card := nodes["lmc-card"]
 	if card == nil {

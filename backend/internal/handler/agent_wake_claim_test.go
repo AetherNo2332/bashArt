@@ -70,10 +70,8 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 			t.Fatal(err)
 		}
 	}
-	canvas := model.CanvasProject{ID: "claim-canvas", UserID: "claim-user", PayloadJSON: canvasJSON}
-	if err := repository.New(db).UpsertCanvasProject(&canvas); err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "claim-canvas", UserID: "claim-user"}
+	seedHandlerCanvasDoc(t, db, &canvas, canvasJSON)
 	workers := []string{"claim-a", "claim-b"}
 	for _, worker := range workers {
 		t.Setenv("CANVAS_AGENT_WORKER_ID", worker)
@@ -228,7 +226,7 @@ func assertWakeMutation(t *testing.T, db *gorm.DB, runID string, revision int64)
 	if err := db.Where("run_id = ? AND operation = ?", runID, "canvas_apply_ops").Find(&mutations).Error; err != nil {
 		t.Fatal(err)
 	}
-	if canvas.Revision != revision || strings.Count(canvas.PayloadJSON, `"id":"wake-note"`) != 1 || len(mutations) != 1 {
+	if canvas.Revision != revision || strings.Count(mustHandlerCanvasJSON(t, db, &canvas), `"id":"wake-note"`) != 1 || len(mutations) != 1 {
 		t.Fatalf("expected exactly one canvas write: revision=%d want=%d mutation rows=%d", canvas.Revision, revision, len(mutations))
 	}
 	return mutations[0]

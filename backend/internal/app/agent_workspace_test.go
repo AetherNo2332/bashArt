@@ -13,12 +13,10 @@ import (
 func workspaceService(t *testing.T) (*Service, *gorm.DB) {
 	t.Helper()
 	s, db := newRunSkillSelectionService(t)
-	if err := db.AutoMigrate(&model.CanvasProject{}, &model.AgentWorkspace{}, &model.AgentWorkspaceSkill{}); err != nil {
+	if err := db.AutoMigrate(&model.CanvasProject{}, &model.CanvasDocumentEpoch{}, &model.CanvasEntity{}, &model.CanvasField{}, &model.CanvasEntityVersion{}, &model.CanvasCommandEvent{}, &model.CanvasActorHistory{}, &model.CanvasCommandResource{}, &model.AgentWorkspace{}, &model.AgentWorkspaceSkill{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.CanvasProject{ID: "workspace-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "workspace-canvas", UserID: "user"}, `{"nodes":[]}`)
 	return s, db
 }
 

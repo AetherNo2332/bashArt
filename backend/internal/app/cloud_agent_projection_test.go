@@ -62,7 +62,7 @@ func TestCloudAgentDigestStaysWithinBudgetForLargeCanvas(t *testing.T) {
 	for _, shape := range []struct{ nodes, rows int }{{5, 89}, {20, 40}, {80, 30}, {200, 20}} {
 		doc := storyboardDigestFixture(shape.nodes, shape.rows)
 		raw, _ := json.Marshal(doc)
-		summary, err := cloudAgentCanvasSummary(&model.CanvasProject{PayloadJSON: string(raw), Title: "画布"})
+		summary, err := cloudAgentCanvasSummaryFromRaw("画布", raw)
 		if err != nil {
 			t.Fatalf("digest failed for %d nodes/%d rows: %v", shape.nodes, shape.rows, err)
 		}
@@ -100,7 +100,7 @@ func TestCloudAgentDigestStaysWithinBudgetForLargeCanvas(t *testing.T) {
 func TestCloudAgentDigestKeepsUnsupportedNodeVisibility(t *testing.T) {
 	doc := map[string]any{"nodes": []map[string]any{{"id": "weird", "type": "unknown-type", "title": "未知节点", "metadata": map[string]any{"content": "x"}}}}
 	raw, _ := json.Marshal(doc)
-	summary, err := cloudAgentCanvasSummary(&model.CanvasProject{PayloadJSON: string(raw)})
+	summary, err := cloudAgentCanvasSummaryFromRaw("", raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,8 +376,7 @@ func TestCloudAgentApprovedWriteSurvivesBrowserAutosave(t *testing.T) {
 		t.Fatalf("write did not enter approval: %+v", waiting)
 	}
 	// 浏览器在前端渲染新节点后保存画布：补时间戳、测量高度、UI 状态、平移视口
-	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	browserDoc, _ := creationDocument(stored.PayloadJSON)
+	stored, _, browserDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	browserDoc["updatedAt"] = "2026-01-01T00:00:10Z"
 	browserDoc["viewport"] = map[string]any{"x": 42.0, "y": 24.0, "k": 0.7}
 	browserDoc["showImageInfo"] = true
@@ -398,7 +397,7 @@ func TestCloudAgentApprovedWriteSurvivesBrowserAutosave(t *testing.T) {
 		t.Fatalf("browser autosave failed the approved write: %s", final.FailureMessage)
 	}
 	stored, _ = s.repo.CanvasProjectForUser("user", canvas.ID)
-	if !strings.Contains(stored.PayloadJSON, "已通过竞态测试") {
+	if !strings.Contains(mustAppCanvasJSON(t, s.repo, stored), "已通过竞态测试") {
 		t.Fatal("approved storyboard was not written after autosave")
 	}
 }
@@ -432,8 +431,7 @@ func TestCloudAgentStaleSnapshotIsRecoverableToolFailure(t *testing.T) {
 		t.Fatalf("write did not enter approval: %+v", waiting)
 	}
 	// 真正冲突必须触及本次写集；其他节点的并发编辑不应阻塞字段级写入。
-	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	edited, _ := creationDocument(stored.PayloadJSON)
+	stored, _, edited, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	_, _, editedRows, _ := storyboardNodeFromDocument(edited, "storyboard-1")
 	editedRows[0]["dialogue"] = "用户在审批期间修改"
 	if err := saveCloudAgentDocument(s.repo, stored, edited, mustRuntimePolicy(t, s)); err != nil {
@@ -497,8 +495,9 @@ func TestCloudAgentSequentialWritesRebaseSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stored.PayloadJSON, "第一批第一处") || !strings.Contains(stored.PayloadJSON, "第一批第二处") {
-		t.Fatalf("same-batch writes did not both land: %s", stored.PayloadJSON)
+	storedJSON := mustAppCanvasJSON(t, s.repo, stored)
+	if !strings.Contains(storedJSON, "第一批第一处") || !strings.Contains(storedJSON, "第一批第二处") {
+		t.Fatalf("same-batch writes did not both land: %s", storedJSON)
 	}
 	final, err := s.CloudAgentRun("user", root.ID)
 	if err != nil {
@@ -534,8 +533,7 @@ func TestCloudAgentSequentialRebaseStillRejectsThirdPartyEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 第三方并发改动：直接覆盖画布（模拟浏览器保存）
-	stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
-	edited, _ := creationDocument(stored.PayloadJSON)
+	stored, _, edited, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	_, _, editedRows, _ := storyboardNodeFromDocument(edited, "storyboard-1")
 	editedRows[1]["dialogue"] = "用户在浏览器里修改目标台词"
 	if err := saveCloudAgentDocument(s.repo, stored, edited, mustRuntimePolicy(t, s)); err != nil {

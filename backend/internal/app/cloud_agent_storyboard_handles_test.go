@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -12,7 +11,7 @@ import (
 )
 
 func TestStoryboardStableHandlesFollowIdentityAcrossInputOrder(t *testing.T) {
-	s, db, doc, args := storyboardMediaFixture(t)
+	s, _, doc, args := storyboardMediaFixture(t)
 	_, _, rows, _ := storyboardNodeFromDocument(doc, "board")
 	const original = "{{ref:node:hero:reference}} 从 {{ref:node:cat:reference}} 旁经过"
 	rows[0]["videoMotionPrompt"] = original
@@ -20,8 +19,11 @@ func TestStoryboardStableHandlesFollowIdentityAcrossInputOrder(t *testing.T) {
 		if reordered {
 			rows[0]["assetBindings"] = []any{map[string]any{"nodeId": "cat", "role": "style", "priority": 200.0}, map[string]any{"nodeId": "hero", "role": "character", "priority": 100.0}}
 		}
-		raw, _ := json.Marshal(doc)
-		if err := db.Table("canvas_projects").Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+		canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 			t.Fatal(err)
 		}
 		args["snapshotHash"] = cloudAgentCanvasHash(doc)

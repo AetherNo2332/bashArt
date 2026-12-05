@@ -1,7 +1,6 @@
 package repository
 
 import (
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -24,10 +23,8 @@ func leaseTestCanvas(t *testing.T) (*Repository, *model.CanvasProject) {
 		{"id":"leased","type":"image","title":"主角","metadata":{"prompt":"雨夜","progress":0,"status":"idle","inputBindings":[],"generationSpec":{"version":1,"mode":"image","prompt":"雨夜","referenceBindings":[]},"storyboard":{"referenceNodeIds":[]}}},
 		{"id":"free","type":"image","title":"配角","metadata":{"prompt":"晴天"}}
 	]}`
-	canvas := &model.CanvasProject{ID: "canvas", UserID: "owner", Title: "分镜", PayloadJSON: payload}
-	if err := repo.UpsertCanvasProject(canvas); err != nil {
-		t.Fatal(err)
-	}
+	canvas := &model.CanvasProject{ID: "canvas", UserID: "owner", Title: "分镜"}
+	seedCanvasTestDoc(t, repo, canvas, payload)
 	lease := model.CanvasEditLease{UserID: "owner", CanvasID: "canvas", NodeID: "leased", SessionID: "browser-a", Token: "token-a", ExpiresAt: time.Now().UTC().Add(30 * time.Second)}
 	if err := db.Create(&lease).Error; err != nil {
 		t.Fatal(err)
@@ -35,10 +32,10 @@ func leaseTestCanvas(t *testing.T) (*Repository, *model.CanvasProject) {
 	return repo, canvas
 }
 
-func leaseTestEdit(t *testing.T, row *model.CanvasProject, nodeID string, edit func(node map[string]any)) model.CanvasProject {
+func leaseTestEdit(t *testing.T, repo *Repository, row *model.CanvasProject, nodeID string, edit func(node map[string]any)) map[string]any {
 	t.Helper()
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(row.PayloadJSON), &doc); err != nil {
+	doc, _, err := repo.CanvasDocumentForProject(row)
+	if err != nil {
 		t.Fatal(err)
 	}
 	nodes := []any{}
@@ -53,13 +50,7 @@ func leaseTestEdit(t *testing.T, row *model.CanvasProject, nodeID string, edit f
 		nodes = append(nodes, node)
 	}
 	doc["nodes"] = nodes
-	encoded, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	after := *row
-	after.PayloadJSON = string(encoded)
-	return after
+	return doc
 }
 
 func leaseTestMeta(node map[string]any) map[string]any { return node["metadata"].(map[string]any) }
@@ -70,8 +61,13 @@ func agentLeaseWrite(t *testing.T, repo *Repository, nodeID string, edit func(no
 	if err != nil {
 		t.Fatal(err)
 	}
-	after := leaseTestEdit(t, current, nodeID, edit)
-	return repo.SaveAgentCanvasWrite(current, &after, AgentActor{RunID: "run", UserID: "owner"}, nil)
+	beforeDoc, _, err := repo.CanvasDocumentForProject(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := *current
+	afterDoc := leaseTestEdit(t, repo, current, nodeID, edit)
+	return repo.SaveAgentCanvasDocument(current, &after, beforeDoc, afterDoc, AgentActor{RunID: "run", UserID: "owner"}, nil)
 }
 
 func assertNodeLocked(t *testing.T, err error, nodeID string) {
@@ -135,17 +131,20 @@ func TestAgentDeleteLeasedNodeRejected(t *testing.T) {
 func TestBrowserOwnLeaseAllowed(t *testing.T) {
 	repo, canvas := leaseTestCanvas(t)
 	editPrompt := func(n map[string]any) { leaseTestMeta(n)["prompt"] = "黄昏" }
-	stranger := leaseTestEdit(t, canvas, "leased", editPrompt)
-	if err := repo.WithCanvasEditProofs([]model.CanvasEditProof{{NodeID: "leased", SessionID: "browser-b", Token: "token-b"}}).UpsertCanvasProject(&stranger); !errors.Is(err, ErrCanvasEditLease) {
+	strangerDoc := leaseTestEdit(t, repo, canvas, "leased", editPrompt)
+	stranger := *canvas
+	if err := repo.WithCanvasEditProofs([]model.CanvasEditProof{{NodeID: "leased", SessionID: "browser-b", Token: "token-b"}}).UpsertCanvasDocument(&stranger, strangerDoc); !errors.Is(err, ErrCanvasEditLease) {
 		t.Fatalf("other session's proof accepted: %v", err)
 	}
-	unproven := leaseTestEdit(t, canvas, "leased", func(n map[string]any) { leaseTestMeta(n)["inputBindings"] = []any{map[string]any{"nodeId": "free"}} })
-	if err := repo.UpsertCanvasProject(&unproven); !errors.Is(err, ErrCanvasEditLease) {
+	unprovenDoc := leaseTestEdit(t, repo, canvas, "leased", func(n map[string]any) { leaseTestMeta(n)["inputBindings"] = []any{map[string]any{"nodeId": "free"}} })
+	unproven := *canvas
+	if err := repo.UpsertCanvasDocument(&unproven, unprovenDoc); !errors.Is(err, ErrCanvasEditLease) {
 		t.Fatalf("browser reference change without proof accepted: %v", err)
 	}
 	var lease *CanvasEditLeaseError
-	owner := leaseTestEdit(t, canvas, "leased", editPrompt)
-	if err := repo.WithCanvasEditProofs([]model.CanvasEditProof{{NodeID: "leased", SessionID: "browser-a", Token: "token-a"}}).UpsertCanvasProject(&owner); err != nil || errors.As(err, &lease) {
+	ownerDoc := leaseTestEdit(t, repo, canvas, "leased", editPrompt)
+	owner := *canvas
+	if err := repo.WithCanvasEditProofs([]model.CanvasEditProof{{NodeID: "leased", SessionID: "browser-a", Token: "token-a"}}).UpsertCanvasDocument(&owner, ownerDoc); err != nil || errors.As(err, &lease) {
 		t.Fatalf("lease holder's own write rejected: %v", err)
 	}
 }

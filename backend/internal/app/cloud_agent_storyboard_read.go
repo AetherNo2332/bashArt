@@ -123,11 +123,7 @@ type cloudAgentStoryboardRead struct {
 }
 
 func cloudAgentReadStoryboardSnapshot(repo *repository.Repository, userID, canvasID string, args cloudAgentStoryboardReadArgs) (any, error) {
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}

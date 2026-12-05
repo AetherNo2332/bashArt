@@ -35,14 +35,11 @@ func canvasCommandFixtureDoc() map[string]any {
 func canvasCommandFixture(t *testing.T) (*Service, *gorm.DB) {
 	t.Helper()
 	s, db, _ := agentMediaFixture(t)
-	raw, err := json.Marshal(canvasCommandFixtureDoc())
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("revision", 1).Error; err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, canvasCommandFixtureDoc()); err != nil {
 		t.Fatal(err)
 	}
 	return s, db
@@ -63,11 +60,7 @@ func canvasCommandCall(t *testing.T, command, _ string) cloudAgentCall {
 
 func canvasCommandReload(t *testing.T, s *Service) (map[string]any, string) {
 	t.Helper()
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,10 +167,14 @@ func TestCanvasCommandEditLockAndStaleSnapshot(t *testing.T) {
 		t.Fatalf("字段未写入：%+v", node)
 	}
 	cloudAgentNodeMetadata(node)["locked"] = true
-	raw, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+	canvasRow, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.repo.UpsertCanvasDocument(canvasRow, doc); err != nil {
+		t.Fatal(err)
+	}
+	_ = db
 	_, hash = canvasCommandReload(t, s)
 	lockedCall := canvasCommandCall(t, "edit ./submap-1/text-1/content.txt 锁定后", hash)
 	_, err = prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", lockedCall)
@@ -263,28 +260,18 @@ func TestCanvasCommandDupChildKeepsScope(t *testing.T) {
 func TestCanvasCommandCrossEndEditKeepsUserShot(t *testing.T) {
 	s, _ := canvasCommandFixture(t)
 	// 令牌退役：记下 Agent 读取时的 revision，用旧 revision 账本模拟"Agent 依据的是旧快照"。
-	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	canvas, _, userDoc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
 	agentLedger := &cloudAgentCanvasReadLedger{Version: cloudAgentReadFreshnessVersion, Revision: canvas.Revision}
 	agentCall := canvasCommandCall(t, "edit ./submap-1/text-1/content.txt Agent 改镜头A", "")
-
-	userDoc, err := creationDocument(canvas.PayloadJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
 	shotB := canvasCommandTestNode(userDoc, "submap-1__text-2")
 	if shotB == nil {
 		t.Fatal("镜头 B 不存在")
 	}
 	cloudAgentNodeMetadata(shotB)["content"] = "用户改镜头B"
-	raw, err := json.Marshal(userDoc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	canvas.PayloadJSON = string(raw)
-	if err := s.repo.UpsertCanvasProject(canvas); err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, userDoc); err != nil {
 		t.Fatal(err)
 	}
 
@@ -332,21 +319,12 @@ func TestCanvasCommandCrossEndEditKeepsUserShot(t *testing.T) {
 		t.Fatalf("重放不得二次写入：%q", got)
 	}
 
-	canvas, err = s.repo.CanvasProjectForUser("user", "agent-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	lockDoc, err := creationDocument(canvas.PayloadJSON)
+	canvas, _, lockDoc, err := s.repo.CanvasDocumentMap("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cloudAgentNodeMetadata(canvasCommandTestNode(lockDoc, "submap-1__text-1"))["locked"] = true
-	raw, err = json.Marshal(lockDoc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	canvas.PayloadJSON = string(raw)
-	if err := s.repo.UpsertCanvasProject(canvas); err != nil {
+	if err := s.repo.UpsertCanvasDocument(canvas, lockDoc); err != nil {
 		t.Fatal(err)
 	}
 	locked := canvasCommandCall(t, "edit ./submap-1/text-1/content.txt 锁定后写入", "")

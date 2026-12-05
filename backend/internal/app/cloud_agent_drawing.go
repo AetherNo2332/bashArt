@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -151,11 +152,7 @@ func prepareCloudAgentDrawing(repo *repository.Repository, userID, canvasID stri
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	canvas, doc, beforeJSON, err := canvasDocumentMapWithJSON(repo, userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -170,24 +167,32 @@ func prepareCloudAgentDrawing(repo *repository.Repository, userID, canvasID stri
 		return nil, err
 	}
 	preview := cloudAgentApprovalPreview{Kind: "canvas_mutation", Title: "修改绘图内容", Description: fmt.Sprintf("修改 %d 项原生绘图记录", len(args.Operations)), Items: []cloudAgentApprovalPreviewItem{{Operation: "edit_drawing", NodeID: args.NodeID, NodeType: "drawing", Summary: "修改绘图中的元素或素材"}}}
-	return &cloudAgentCanvasMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: canvas.PayloadJSON, BeforeSnapshotHash: hash, Preview: preview}, nil
+	return &cloudAgentCanvasMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: beforeJSON, BeforeSnapshotHash: hash, Preview: preview}, nil
 }
 
 func applyCloudAgentDrawing(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder cloudAgentMutationRecorder) (any, error) {
-	plan, err := prepareCloudAgentDrawing(repo, userID, canvasID, call)
+	var out any
+	err := repo.CanvasAtomicWrite(context.Background(), userID, canvasID, func(tx *repository.Repository) error {
+		plan, err := prepareCloudAgentDrawing(tx, userID, canvasID, call)
+		if err != nil {
+			return err
+		}
+		beforeRevision := plan.Canvas.Revision
+		if err := saveCloudAgentDocument(tx, plan.Canvas, plan.Document, policy); err != nil {
+			return err
+		}
+		if recorder != nil {
+			if err := recorder(tx, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeJSON: plan.BeforeJSON, BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision, Preview: &plan.Preview}); err != nil {
+				return err
+			}
+		}
+		out = map[string]any{"accepted": true, "nodeId": plan.Preview.Items[0].NodeID, "snapshotHash": cloudAgentCanvasHash(plan.Document), "preview": plan.Preview}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	beforeRevision := plan.Canvas.Revision
-	if err := saveCloudAgentDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
-		return nil, err
-	}
-	if recorder != nil {
-		if err := recorder(repo, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeJSON: plan.BeforeJSON, BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision, Preview: &plan.Preview}); err != nil {
-			return nil, err
-		}
-	}
-	return map[string]any{"accepted": true, "nodeId": plan.Preview.Items[0].NodeID, "snapshotHash": cloudAgentCanvasHash(plan.Document), "preview": plan.Preview}, nil
+	return out, nil
 }
 
 func cloudAgentReadDrawing(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (any, error) {
@@ -205,11 +210,7 @@ func cloudAgentReadDrawing(repo *repository.Repository, userID, canvasID string,
 	if args.Offset < 0 || args.Limit < 1 || args.Limit > 100 {
 		return nil, BadAuthRequest("绘图分页参数无效")
 	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err
 	}

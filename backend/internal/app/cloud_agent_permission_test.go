@@ -10,15 +10,14 @@ import (
 	"gorm.io/gorm"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 // permissionTestRun 建一个运行（权限 mode），并把画布放在一个已知状态。
 func permissionTestRun(t *testing.T, mode string) (*Service, *gorm.DB, *CloudAgentRun) {
 	t.Helper()
 	s, db, _, _ := creationTestService(t)
-	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	req := agentTestRequest()
 	req.PermissionMode = mode
 	root, err := s.CreateCloudAgentRun("user", req, "")
@@ -49,7 +48,7 @@ func permissionCanvasHas(t *testing.T, db *gorm.DB, id string) bool {
 	if err := db.First(&canvas, "id = ?", "agent-canvas").Error; err != nil {
 		t.Fatal(err)
 	}
-	return strings.Contains(canvas.PayloadJSON, `"`+id+`"`)
+	return strings.Contains(mustAppCanvasJSON(t, repository.New(db), &canvas), `"`+id+`"`)
 }
 
 func permissionSnapshotAllowed(t *testing.T, s *Service, runID, tool string) bool {

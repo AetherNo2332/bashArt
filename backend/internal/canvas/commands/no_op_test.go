@@ -69,7 +69,7 @@ func TestNoOpCommandsPersistOnlyRecoverableReceipt(t *testing.T) {
 			}
 			counts := noOpStoredCounts(t, db, snap.CanvasID)
 			committed := 0
-			svc.options.AfterCommit = func(Receipt) { committed++ }
+			svc = NewService(repo.WithCanvasChangeNotifier(func(repository.CanvasChange) { committed++ }), svc.options)
 			first, err := svc.Execute(ctx, p, req)
 			if err != nil {
 				t.Fatal(err)
@@ -202,7 +202,7 @@ func TestNoOpCommandRejectsUnobservedCursorWithCompleteEntityVersions(t *testing
 			}
 			counts := noOpStoredCounts(t, db, snap.CanvasID)
 			committed := 0
-			svc.options.AfterCommit = func(Receipt) { committed++ }
+			svc = NewService(repository.New(db).WithCanvasChangeNotifier(func(repository.CanvasChange) { committed++ }), svc.options)
 			_, err = svc.Execute(ctx, p, req)
 			assertReason(t, err, "revision_conflict")
 			after, err := svc.ReadSnapshot(ctx, p, snap.CanvasID)

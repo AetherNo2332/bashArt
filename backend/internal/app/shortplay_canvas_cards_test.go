@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
 
 	"gorm.io/gorm"
@@ -24,10 +25,8 @@ func seedShortplayCanvas(t *testing.T, db *gorm.DB, owner, projectID, canvasID s
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := &model.CanvasProject{ID: canvasID, UserID: owner, ProjectID: projectID, Title: canvasID, PayloadJSON: string(payload), Revision: 1, UpdatedAt: time.Now()}
-	if err := db.Create(row).Error; err != nil {
-		t.Fatal(err)
-	}
+	row := &model.CanvasProject{ID: canvasID, UserID: owner, ProjectID: projectID, Title: canvasID, Revision: 1, UpdatedAt: time.Now()}
+	seedAppCanvasDoc(t, db, row, string(payload))
 }
 
 func storyInputNode() map[string]any {
@@ -43,8 +42,8 @@ func readCanvasNodes(t *testing.T, db *gorm.DB, canvasID string) []map[string]an
 	if err := db.First(&row, "id = ?", canvasID).Error; err != nil {
 		t.Fatal(err)
 	}
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(row.PayloadJSON), &doc); err != nil {
+	doc, _, err := repository.New(db).CanvasDocumentForProject(&row)
+	if err != nil {
 		t.Fatal(err)
 	}
 	nodes, _ := doc["nodes"].([]any)
@@ -96,9 +95,7 @@ func TestInjectShortplayAssetCardsIsIdempotentAndKeepsUserPosition(t *testing.T)
 		}
 	}
 	doc := map[string]any{"nodes": toAnyNodes(nodes), "connections": []any{}, "referenceFieldsVersion": 1}
-	payload, _ := json.Marshal(doc)
-	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "sp-cards-c1").
-		Updates(map[string]any{"payload_json": string(payload), "revision": afterFirst.Revision + 1}).Error; err != nil {
+	if err := svc.repo.UpsertCanvasDocument(&afterFirst, doc); err != nil {
 		t.Fatal(err)
 	}
 	svc.injectShortplayAssetCards("sp-cards")
@@ -262,7 +259,10 @@ func TestPlaceShortplayAssetCardsCreatesMissingEpisodeCanvas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("episode canvas not created: %v", err)
 	}
-	doc := mustCreationDocument(t, canvas.PayloadJSON)
+	doc, _, err := svc.repo.CanvasDocumentForProject(canvas)
+	if err != nil {
+		t.Fatal(err)
+	}
 	nodes := creationMaps(doc["nodes"])
 	cards := 0
 	for _, node := range nodes {

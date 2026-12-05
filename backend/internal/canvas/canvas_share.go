@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -126,7 +125,11 @@ func (s *Service) PublicCanvasShare(token string) (PublicCanvasShare, error) {
 	if err != nil {
 		return PublicCanvasShare{}, err
 	}
-	publicProject, _, err := publicCanvasProject(project, token)
+	source, _, err := s.repo.CanvasDocumentForProject(project)
+	if err != nil {
+		return PublicCanvasShare{}, errors.New("分享画布数据格式无效")
+	}
+	publicProject, _, err := publicCanvasProjectFromMap(project, source, token)
 	if err != nil {
 		return PublicCanvasShare{}, err
 	}
@@ -165,7 +168,11 @@ func (s *Service) sharedCanvasResource(token string, resourceID string) (string,
 	if err != nil {
 		return "", nil, nil, err
 	}
-	_, allowedResources, err := publicCanvasProject(project, token)
+	source, _, err := s.repo.CanvasDocumentForProject(project)
+	if err != nil {
+		return "", nil, nil, errors.New("分享画布数据格式无效")
+	}
+	_, allowedResources, err := publicCanvasProjectFromMap(project, source, token)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -220,9 +227,8 @@ func canvasShareTokenHash(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func publicCanvasProject(project *model.CanvasProject, token string) (map[string]any, map[string]bool, error) {
-	var source map[string]any
-	if project == nil || json.Unmarshal([]byte(project.PayloadJSON), &source) != nil {
+func publicCanvasProjectFromMap(project *model.CanvasProject, source map[string]any, token string) (map[string]any, map[string]bool, error) {
+	if project == nil || source == nil {
 		return nil, nil, errors.New("分享画布数据格式无效")
 	}
 	allowedResources := map[string]bool{}

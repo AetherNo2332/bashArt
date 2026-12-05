@@ -64,9 +64,7 @@ func TestProjectAssetImageReplacementKeepsExistingCanvasReferences(t *testing.T)
 		t.Fatal(err)
 	}
 	raw := json.RawMessage(`{"nodes":[{"id":"scene-node","type":"image","metadata":{"assetId":"` + asset.ID + `","storageKey":"resource:image-1"}}]}`)
-	if err := db.Create(&model.CanvasProject{ID: "existing-canvas", UserID: "user-1", PayloadJSON: string(raw)}).Error; err != nil {
-		t.Fatal(err)
-	}
+	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "existing-canvas", UserID: "user-1"}, string(raw))
 	image2 := model.Resource{ID: "image-2", UserID: "user-1", Kind: "image", Status: model.ResourceStatusReady, Width: 800, Height: 600, MimeType: "image/png"}
 	if err := db.Create(&image2).Error; err != nil {
 		t.Fatal(err)

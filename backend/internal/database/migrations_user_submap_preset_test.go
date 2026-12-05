@@ -54,7 +54,7 @@ func TestMigrateUserSubmapPresetUpgradesOldCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	user := model.User{ID: "upgrade-user", Username: "upgrade-user", Role: model.UserRoleUser, Status: model.UserStatusActive}
-	canvas := model.CanvasProject{ID: "upgrade-canvas", UserID: user.ID, Title: "旧档画布", Revision: 7, PayloadJSON: `{"id":"upgrade-canvas","nodes":[],"connections":[]}`}
+	canvas := model.CanvasProject{ID: "upgrade-canvas", UserID: user.ID, Title: "旧档画布", Revision: 7}
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}

@@ -342,7 +342,7 @@ func TestCloudAgentPrevisCameraMoveThroughApplyPatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,11 +362,7 @@ func TestCloudAgentPrevisCameraMoveThroughApplyPatch(t *testing.T) {
 	if _, err := applyCloudAgentPrevisMutation(s.repo, "user", canvas.ID, patch, policy); err != nil {
 		t.Fatal(err)
 	}
-	stored, err := s.repo.CanvasProjectForUser("user", canvas.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	storedDoc, err := creationDocument(stored.PayloadJSON)
+	_, _, storedDoc, err := s.repo.CanvasDocumentMap("user", canvas.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

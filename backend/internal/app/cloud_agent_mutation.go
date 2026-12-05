@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -60,20 +61,20 @@ func recordCloudAgentCanvasMutation(repo *repository.Repository, input cloudAgen
 	}
 	if len(input.BeforeJSON) <= cloudAgentMutationSnapshotLimit {
 		mutation.BeforeJSON = input.BeforeJSON
-		canvas, err := repo.CanvasProjectForUser(input.UserID, input.CanvasID)
+		_, _, after, err := repo.CanvasDocumentMap(input.UserID, input.CanvasID)
 		if err != nil {
 			return err
 		}
-		if len(canvas.PayloadJSON) <= cloudAgentMutationSnapshotLimit {
-			mutation.AfterJSON = canvas.PayloadJSON
+		afterRaw, err := json.Marshal(after)
+		if err != nil {
+			return err
+		}
+		if len(afterRaw) <= cloudAgentMutationSnapshotLimit {
+			mutation.AfterJSON = string(afterRaw)
 		} else {
 			mutation.Status = "not_undoable"
 		}
 		before, err := creationDocument(input.BeforeJSON)
-		if err != nil {
-			return err
-		}
-		after, err := creationDocument(canvas.PayloadJSON)
 		if err != nil {
 			return err
 		}

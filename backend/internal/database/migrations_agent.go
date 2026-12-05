@@ -105,7 +105,7 @@ END $$`).Error
 // MigrateCanvasCommands 只建立 Agent 画布命令所需的表，供只迁移局部表的测试夹具使用；
 // 生产库由 v78 迁移统一建立。
 func MigrateCanvasCommands(db *gorm.DB) error {
-	return db.AutoMigrate(&model.CanvasDocumentEpoch{}, &model.CanvasEntityVersion{}, &model.CanvasCommandReceipt{}, &model.CanvasCommandEvent{}, &model.CanvasActorHistory{}, &model.CanvasCommandResource{}, &model.CanvasCreateReceipt{}, &model.CanvasSnapshot{}, &model.CanvasSnapshotResource{})
+	return db.AutoMigrate(&model.CanvasDocumentEpoch{}, &model.CanvasEntityVersion{}, &model.CanvasEntity{}, &model.CanvasField{}, &model.CanvasCommandReceipt{}, &model.CanvasCommandEvent{}, &model.CanvasActorHistory{}, &model.CanvasCommandResource{}, &model.CanvasCreateReceipt{}, &model.CanvasSnapshot{}, &model.CanvasSnapshotResource{})
 }
 
 // MigrateCanvasTasks 只建立 Agent 画布任务回写所需的表，用途同 MigrateCanvasCommands。

@@ -82,11 +82,7 @@ func TestCloudAgentStoryboardWritesConfirmedRowsWithoutSplitTask(t *testing.T) {
 
 func mustStoryboardDocument(t *testing.T, s *Service) map[string]any {
 	t.Helper()
-	canvas, err := s.repo.CanvasProjectForUser("user", "split-canvas")
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc, err := creationDocument(canvas.PayloadJSON)
+	_, _, doc, err := s.repo.CanvasDocumentMap("user", "split-canvas")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,8 +202,7 @@ func TestCloudAgentStoryboardLockedWrites(t *testing.T) {
 			t.Fatalf("locked %s accepted: %v", action, err)
 		}
 	}
-	canvas, _ := s.repo.CanvasProjectForUser("user", "split-canvas")
-	doc, _ := creationDocument(canvas.PayloadJSON)
+	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "split-canvas")
 	call := piAgentTestCall("unlock", "storyboard", `{"action":"unlock","nodeId":"board","rowIds":["c"]}`)
 	fields, action, _ := storyboardArguments(call)
 	fields["snapshotHash"] = cloudAgentCanvasHash(doc)

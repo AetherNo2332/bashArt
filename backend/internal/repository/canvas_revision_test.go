@@ -68,14 +68,13 @@ func TestCanvasRevision(t *testing.T) {
 
 func testCanvasRevision(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	if err := db.AutoMigrate(&model.CanvasEditLease{}, &model.CanvasProject{}, &model.CanvasUnitLink{}, &model.Project{}); err != nil {
+	if err := db.AutoMigrate(&model.CanvasEditLease{}, &model.CanvasUnitLink{}, &model.Project{}); err != nil {
 		t.Fatal(err)
 	}
+	migrateCanvasTruthTables(t, db)
 	repo := New(db)
-	initial := model.CanvasProject{ID: "canvas", UserID: "owner", Title: "initial", PayloadJSON: `{"nodes":[{"id":"old"}]}`}
-	if err := repo.UpsertCanvasProject(&initial); err != nil {
-		t.Fatal(err)
-	}
+	initial := model.CanvasProject{ID: "canvas", UserID: "owner", Title: "initial"}
+	seedCanvasTestDoc(t, repo, &initial, `{"nodes":[{"id":"old"}]}`)
 	if initial.Revision != 1 {
 		t.Fatalf("initial revision = %d", initial.Revision)
 	}
@@ -89,9 +88,9 @@ func testCanvasRevision(t *testing.T, db *gorm.DB) {
 			defer workers.Done()
 			copy := initial
 			copy.Title = title
-			copy.PayloadJSON = fmt.Sprintf(`{"nodes":[{"id":%q}]}`, title)
+			doc := decodeCanvasTestDoc(t, fmt.Sprintf(`{"nodes":[{"id":%q}]}`, title))
 			<-start
-			results <- repo.UpsertCanvasProject(&copy)
+			results <- repo.UpsertCanvasDocument(&copy, doc)
 		}(title)
 	}
 	close(start)
@@ -117,47 +116,49 @@ func testCanvasRevision(t *testing.T, db *gorm.DB) {
 	if winner.Revision != 2 {
 		t.Fatalf("winner revision = %d", winner.Revision)
 	}
+	winnerJSON := mustCanvasTestJSON(t, repo, winner)
 	old := initial
 	old.UpdatedAt = time.Now().Add(time.Hour)
-	if err := repo.UpsertCanvasProject(&old); !errors.Is(err, ErrCanvasRevisionConflict) {
+	if err := repo.UpsertCanvasDocument(&old, decodeCanvasTestDoc(t, `{"nodes":[{"id":"old"}]}`)); !errors.Is(err, ErrCanvasRevisionConflict) {
 		t.Fatalf("stale write = %v", err)
 	}
 	wrongOwner := *winner
 	wrongOwner.UserID = "another-user"
-	if err := repo.UpsertCanvasProject(&wrongOwner); !errors.Is(err, ErrCanvasRevisionConflict) {
+	if err := repo.UpsertCanvasDocument(&wrongOwner, decodeCanvasTestDoc(t, winnerJSON)); !errors.Is(err, ErrCanvasRevisionConflict) {
 		t.Fatalf("wrong owner = %v", err)
 	}
 	createCollision := initial
 	createCollision.Revision = 0
-	if err := repo.UpsertCanvasProject(&createCollision); !errors.Is(err, ErrCanvasRevisionConflict) {
+	if err := repo.UpsertCanvasDocument(&createCollision, decodeCanvasTestDoc(t, `{"nodes":[{"id":"old"}]}`)); !errors.Is(err, ErrCanvasRevisionConflict) {
 		t.Fatalf("create collision = %v", err)
 	}
 	stored, _ := repo.CanvasProjectForUser("owner", initial.ID)
-	if stored.PayloadJSON != winner.PayloadJSON || stored.Revision != 2 {
+	if mustCanvasTestJSON(t, repo, stored) != winnerJSON || stored.Revision != 2 {
 		t.Fatal("rejected save changed the canvas")
 	}
 
 	if err := repo.AssignCanvasToProject("owner", initial.ID, "project"); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.UpsertCanvasProject(winner); !errors.Is(err, ErrCanvasRevisionConflict) {
+	if err := repo.UpsertCanvasDocument(winner, decodeCanvasTestDoc(t, winnerJSON)); !errors.Is(err, ErrCanvasRevisionConflict) {
 		t.Fatalf("association did not invalidate old content: %v", err)
 	}
 	assigned, _ := repo.CanvasProjectForUser("owner", initial.ID)
-	if assigned.ProjectID != "project" || !strings.Contains(assigned.PayloadJSON, `"projectId":"project"`) {
-		t.Fatalf("assignment left column and payload inconsistent: %#v", assigned)
+	assignedJSON := mustCanvasTestJSON(t, repo, assigned)
+	if assigned.ProjectID != "project" || !strings.Contains(assignedJSON, `"projectId":"project"`) {
+		t.Fatalf("assignment left column and payload inconsistent: %#v %s", assigned, assignedJSON)
 	}
-	if err := repo.UnassignCanvasFromProject("owner", "project", initial.ID, `{"nodes":[]}`, time.Now(), 2); err == nil {
+	if err := repo.UnassignCanvasFromProject("owner", "project", initial.ID, time.Now(), 2); err == nil {
 		t.Fatal("stale unassignment replaced canvas content")
 	}
 	stored, _ = repo.CanvasProjectForUser("owner", initial.ID)
-	if stored.PayloadJSON != assigned.PayloadJSON || stored.Revision != 3 {
+	if mustCanvasTestJSON(t, repo, stored) != assignedJSON || stored.Revision != 3 {
 		t.Fatal("stale unassignment changed the canvas")
 	}
 	if err := db.Delete(&model.CanvasProject{}, "id = ?", initial.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.UpsertCanvasProject(stored); !errors.Is(err, ErrCanvasRevisionConflict) {
+	if err := repo.UpsertCanvasDocument(stored, decodeCanvasTestDoc(t, assignedJSON)); !errors.Is(err, ErrCanvasRevisionConflict) {
 		t.Fatalf("deleted canvas was recreated: %v", err)
 	}
 	t.Run("history", func(t *testing.T) { testCanvasHistory(t, db) })

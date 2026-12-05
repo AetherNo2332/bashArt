@@ -34,10 +34,8 @@ func projectedCanvasPurgeFixture(t *testing.T) (*Service, *gorm.DB, string) {
 			t.Fatal(err)
 		}
 	}
-	canvas := model.CanvasProject{ID: "canvas-1", UserID: "user-1", Title: "使用中的画布", PayloadJSON: `{"nodes":[{"id":"n1","type":"image","metadata":{"storageKey":"resource:r1"}}],"connections":[]}`}
-	if err := svc.repo.UpsertCanvasProject(&canvas); err != nil {
-		t.Fatal(err)
-	}
+	canvas := model.CanvasProject{ID: "canvas-1", UserID: "user-1", Title: "使用中的画布"}
+	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[{"id":"n1","type":"image","metadata":{"storageKey":"resource:r1"}}],"connections":[]}`)
 	var current int64
 	if err := db.Model(&model.CanvasCommandResource{}).Where("resource_id = ? AND kind = ?", "r1", "current").Count(&current).Error; err != nil || current != 1 {
 		t.Fatalf("projected save must index the current resource: count=%d err=%v", current, err)
