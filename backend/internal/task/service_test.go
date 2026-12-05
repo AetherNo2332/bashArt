@@ -70,6 +70,50 @@ func TestQueryHydratesProviderRequestIDFromOrder(t *testing.T) {
 	}
 }
 
+func TestListFiltersOwnerProjectAndActive(t *testing.T) {
+	repo, db := taskTestRepo(t)
+	now := time.Now().UTC()
+	running := taskRow("task-a", "user-1")
+	running.ProjectID = "p1"
+	running.Status = model.TaskStatusRunning
+	running.BillingOrderID = "order-a"
+	running.CreatedAt = now
+	done := taskRow("task-b", "user-1")
+	done.ProjectID = "p2"
+	done.Status = model.TaskStatusSucceeded
+	done.CreatedAt = now.Add(-time.Hour)
+	other := taskRow("task-c", "user-2")
+	other.ProjectID = "p1"
+	other.Status = model.TaskStatusRunning
+	other.CreatedAt = now
+	for _, value := range []*model.Task{running, done, other} {
+		if err := db.Create(value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.BillingOrder{ID: "order-a", UserID: "user-1", TaskID: "task-a", ProviderRequestID: "req-list", Status: model.BillingStatusReserved}).Error; err != nil {
+		t.Fatal(err)
+	}
+	page, err := New(repo).List(context.Background(), "user-1", ListFilter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Tasks) != 2 || page.Tasks[0].ID != "task-a" || page.Tasks[1].ID != "task-b" {
+		t.Fatalf("owner/project list wrong: %+v", page.Tasks)
+	}
+	if page.Tasks[0].ProviderRequestID != "req-list" {
+		t.Fatalf("list must hydrate provider request id: %+v", page.Tasks[0])
+	}
+	active, err := New(repo).List(context.Background(), "user-1", ListFilter{Limit: 10, ActiveOnly: true})
+	if err != nil || len(active.Tasks) != 1 || active.Tasks[0].ID != "task-a" {
+		t.Fatalf("active filter wrong: %+v %v", active.Tasks, err)
+	}
+	project, err := New(repo).List(context.Background(), "user-1", ListFilter{Limit: 10, ProjectID: "p2"})
+	if err != nil || len(project.Tasks) != 1 || project.Tasks[0].ID != "task-b" {
+		t.Fatalf("project filter wrong: %+v %v", project.Tasks, err)
+	}
+}
+
 func TestQueryRequiresRepository(t *testing.T) {
 	if _, err := New(nil).Query(context.Background(), "user-1", "task-1"); err == nil {
 		t.Fatal("missing repository must fail closed")

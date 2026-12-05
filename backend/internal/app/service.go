@@ -26,9 +26,9 @@ import (
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/providercatalog"
 	"yingce/backend/internal/repository"
-	taskmod "yingce/backend/internal/task"
 	"yingce/backend/internal/skills"
 	"yingce/backend/internal/sms"
+	taskmod "yingce/backend/internal/task"
 	"yingce/backend/internal/tools"
 	"yingce/backend/internal/workbench"
 )
@@ -311,37 +311,13 @@ func (s *Service) Tasks(userID string, limit int) ([]TaskSummary, error) {
 }
 
 func (s *Service) TasksWithOptions(userID string, options TaskListOptions) ([]TaskSummary, error) {
-	tasks, err := s.repo.TasksWithWorkbenchKind(userID, options.Limit, options.ProjectID, options.ActiveOnly, options.WorkbenchKind)
+	page, err := taskmod.New(s.repo).List(context.Background(), userID, taskmod.ListFilter{
+		Limit: options.Limit, ProjectID: options.ProjectID, ActiveOnly: options.ActiveOnly, WorkbenchKind: options.WorkbenchKind,
+	})
 	if err != nil {
 		return nil, err
 	}
-	orders, err := s.repo.BillingOrdersByTaskIDs(userID, taskBillingTaskIDs(tasks))
-	if err != nil {
-		return nil, err
-	}
-	// Active task lists are the primary source for the canvas cancel affordance.
-	// The worker may have already logged an upstream request while the task row
-	// is waiting for its next lease update, so hydrate the list read model from
-	// the API log in one query instead of briefly exposing a stale cancel button.
-	taskIDs := make([]string, 0, len(tasks))
-	for _, task := range tasks {
-		taskIDs = append(taskIDs, task.ID)
-	}
-	providerRequestIDs, err := s.repo.LatestProviderRequestIDsForTasks(taskIDs)
-	if err != nil {
-		return nil, err
-	}
-	for index := range tasks {
-		if strings.TrimSpace(tasks[index].ProviderRequestID) != "" {
-			continue
-		}
-		if order, ok := orders[tasks[index].ID]; ok && strings.TrimSpace(order.ProviderRequestID) != "" {
-			tasks[index].ProviderRequestID = strings.TrimSpace(order.ProviderRequestID)
-			continue
-		}
-		tasks[index].ProviderRequestID = providerRequestIDs[tasks[index].ID]
-	}
-	return taskSummariesForOutputWithBilling(tasks, orders), nil
+	return taskSummariesForOutputWithBilling(page.Tasks, page.Orders), nil
 }
 
 func (s *Service) Task(userID string, id string) (*model.Task, error) {
