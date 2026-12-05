@@ -53,11 +53,15 @@ func NewRetryer(repo *repository.Repository, host RetryHost) *Retryer {
 
 // Retry 按既有顺序校验状态、计费、能力与存储，再以 CAS 重新入队。
 func (r *Retryer) Retry(userID string, id string) (*model.Task, error) {
-	if r == nil || r.repo == nil || r.host == nil {
+	if r == nil || r.host == nil {
 		return nil, errors.New("task retry service unavailable")
 	}
+	// draining 判定先于仓储可用性：维护态下无需触达数据库就要返回 503。
 	if r.host.Draining() {
 		return nil, &LifecycleError{Status: 503, Code: 503, Message: "服务正在维护，暂不接受任务重试", Retryable: true}
+	}
+	if r.repo == nil {
+		return nil, errors.New("task retry service unavailable")
 	}
 	value, err := r.repo.TaskForUser(userID, id)
 	if err != nil {
