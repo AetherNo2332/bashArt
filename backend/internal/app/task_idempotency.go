@@ -1,8 +1,6 @@
 package app
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,10 +12,7 @@ import (
 	taskmod "yingce/backend/internal/task"
 )
 
-const (
-	taskIdempotencyApplication = "tasks"
-	maxTaskIdempotencyKeyLen   = 160
-)
+const taskIdempotencyApplication = "tasks"
 
 func recordPreparedRoutedModel(routed *RoutedModel, prep ...*creationTaskPreparation) {
 	if len(prep) == 0 || prep[0] == nil || routed == nil {
@@ -91,19 +86,7 @@ func (s *Service) submitTaskThroughPlatform(userID string, req CreateTaskRequest
 }
 
 func taskSubmissionIdempotencyKey(req CreateTaskRequest) (string, error) {
-	key := strings.TrimSpace(req.IdempotencyKey)
-	if key == "" {
-		key = strings.TrimSpace(req.ClientOperationID)
-	}
-	if key == "" && req.Input != nil {
-		if metadata, ok := req.Input["metadata"].(map[string]any); ok {
-			key = strings.TrimSpace(stringValue(metadata["clientOperationId"]))
-		}
-	}
-	if len(key) > maxTaskIdempotencyKeyLen {
-		return "", cp.NewError(cp.CodeInvalidRequest, "幂等键不能超过 160 个字符")
-	}
-	return key, nil
+	return taskmod.SubmissionKey(req.IdempotencyKey, req.ClientOperationID, req.Input)
 }
 
 func taskSubmissionFingerprint(req CreateTaskRequest) (string, error) {
@@ -111,37 +94,15 @@ func taskSubmissionFingerprint(req CreateTaskRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	encoded, err := json.Marshal([]any{
-		strings.TrimSpace(req.ProjectID),
-		strings.TrimSpace(req.Type),
-		strings.TrimSpace(req.Operation),
-		strings.TrimSpace(req.Prompt),
-		strings.TrimSpace(req.Provider),
-		strings.TrimSpace(req.Model),
-		strings.TrimSpace(req.LogicalModelID),
-		strings.ToLower(strings.TrimSpace(req.RouteKind)),
-		normalizedInput,
+	return taskmod.Fingerprint(taskmod.FingerprintInput{
+		ProjectID: req.ProjectID, Type: req.Type, Operation: req.Operation, Prompt: req.Prompt,
+		Provider: req.Provider, Model: req.Model, LogicalModelID: req.LogicalModelID, RouteKind: req.RouteKind,
+		Input: normalizedInput,
 	})
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:]), nil
 }
 
 func ensureTaskInputClientOperationID(normalizedInput map[string]any, clientOperationID string) {
-	id := strings.TrimSpace(clientOperationID)
-	if id == "" || normalizedInput == nil {
-		return
-	}
-	metadata, _ := normalizedInput["metadata"].(map[string]any)
-	if metadata == nil {
-		metadata = map[string]any{}
-		normalizedInput["metadata"] = metadata
-	}
-	if stringValue(metadata["clientOperationId"]) == "" {
-		metadata["clientOperationId"] = id
-	}
+	taskmod.EnsureInputClientOperationID(normalizedInput, clientOperationID)
 }
 
 func (s *Service) serializeAdmittedTaskInput(req CreateTaskRequest, normalizedInput map[string]any) (string, error) {
