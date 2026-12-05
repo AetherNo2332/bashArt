@@ -68,7 +68,7 @@ func (s *Service) Submit(ctx context.Context, p identity.Principal, req SubmitRe
 		return TaskHandle{}, commands.BadAuthRequest("生成意图无效")
 	}
 	var taskID string
-	receipt, fresh, err := s.commands.ExecuteHost(ctx, p, req.Command, "task_submit", req, false, func(tx *repository.Repository, doc commands.Document) (commands.Document, map[string]bool, error) {
+	receipt, fresh, err := s.commands.ExecuteHostPolicy(ctx, p, req.Command, commands.HostPolicy{RequireNormalizedReferences: true, CheckCommandVersions: true}, "task_submit", req, false, func(tx *repository.Repository, doc commands.Document) (commands.Document, map[string]bool, error) {
 		node := findNode(doc, req.TargetNodeID)
 		if node == nil {
 			return nil, nil, commands.BadAuthRequest("目标节点不存在")

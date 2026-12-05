@@ -18,7 +18,7 @@ func (s *Service) ResolveUncertainty(ctx context.Context, p identity.Principal, 
 	}
 	s.materializeMu.Lock()
 	defer s.materializeMu.Unlock()
-	receipt, _, err := s.commands.ExecuteHost(ctx, p, req, "task_submit", map[string]any{"acknowledgedSubmissionUncertainty": taskID}, false, func(tx *repository.Repository, doc commands.Document) (commands.Document, map[string]bool, error) {
+	receipt, _, err := s.commands.ExecuteHostPolicy(ctx, p, req, commands.HostPolicy{RequireNormalizedReferences: true, CheckCommandVersions: true}, "task_submit", map[string]any{"acknowledgedSubmissionUncertainty": taskID}, false, func(tx *repository.Repository, doc commands.Document) (commands.Document, map[string]bool, error) {
 		binding, e := tx.CanvasTaskBinding(taskID)
 		if e != nil || binding.OwnerID != p.OwnerID || binding.CanvasID != req.CanvasID || binding.Epoch != req.DocumentEpoch {
 			return nil, nil, commands.BadAuthRequest("任务不属于此画布世代")

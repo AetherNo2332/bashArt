@@ -73,7 +73,7 @@ func (s *Service) Materialize(ctx context.Context, taskID string) error {
 		req.OperationID += fmt.Sprintf(":resolution:%d", binding.ResolutionVersion)
 	}
 	outcome := "applied"
-	_, fresh, err := s.commands.ExecuteHost(ctx, p, req, "task_result", map[string]any{"taskId": taskID, "status": task.Status, "resultJson": task.ResultJSON, "error": task.Error}, true, func(tx *repository.Repository, doc commands.Document) (next commands.Document, reads map[string]bool, applyErr error) {
+	_, fresh, err := s.commands.ExecuteHostPolicy(ctx, p, req, commands.HostPolicy{AllowSourceAttribution: true}, "task_result", map[string]any{"taskId": taskID, "status": task.Status, "resultJson": task.ResultJSON, "error": task.Error}, true, func(tx *repository.Repository, doc commands.Document) (next commands.Document, reads map[string]bool, applyErr error) {
 		defer func() {
 			if applyErr == nil {
 				applyErr = tx.FinishCanvasMaterialization(taskID, outcome, binding.ResolutionVersion)

@@ -18,7 +18,7 @@ func (s *Service) SubmitPrevis(ctx context.Context, p identity.Principal, req Pr
 		return TaskHandle{}, commands.BadAuthRequest("预演提交不能夹带画布操作")
 	}
 	id := ""
-	receipt, fresh, err := s.commands.ExecuteHost(ctx, p, req.Command, "task_submit", req, false, func(tx *repository.Repository, doc commands.Document) (commands.Document, map[string]bool, error) {
+	receipt, fresh, err := s.commands.ExecuteHostPolicy(ctx, p, req.Command, commands.HostPolicy{RequireNormalizedReferences: true, CheckCommandVersions: true}, "task_submit", req, false, func(tx *repository.Repository, doc commands.Document) (commands.Document, map[string]bool, error) {
 		scene := commands.PrevisScene(doc, req.SceneID)
 		if scene == nil {
 			return nil, nil, commands.BadAuthRequest("预演场景不存在")
