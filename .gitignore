@@ -20,6 +20,7 @@ docs/content/docs/*
 !docs/content/docs/progress/
 docs/content/docs/progress/*
 !docs/content/docs/progress/admin-ui-capability-audit.mdx
+!docs/content/docs/progress/meta.json
 !docs/content/docs/plugins/
 docs/content/docs/plugins/*
 !docs/content/docs/plugins/ai-art-critique.mdx
