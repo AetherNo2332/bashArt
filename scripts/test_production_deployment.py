@@ -77,9 +77,9 @@ main
             env["INSTALL_DIR"] = Path(directory).as_posix()
             commands = '''
 docker() {
-    test "${CANVAS_BACKEND_IMAGE:-}" = open-ai-canvas-backend:server &&
-    test "${CANVAS_WEB_IMAGE:-}" = open-ai-canvas-web:server &&
-    test "${CANVAS_AGENT_IMAGE:-}" = open-ai-canvas-agent:server
+    test "${CANVAS_BACKEND_IMAGE:-}" = bashart-backend:server &&
+    test "${CANVAS_WEB_IMAGE:-}" = bashart-web:server &&
+    test "${CANVAS_AGENT_IMAGE:-}" = bashart-agent:server
 }
 start_services
 status="$(print_result | sed -n 's/^查看状态：//p')"
@@ -228,7 +228,7 @@ start_services
                                     cwd=directory, env=env, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             services = json.loads((path / "config.json").read_text())["services"]
-            self.assertEqual(services["agent"]["image"], "open-ai-canvas-agent:server")
+            self.assertEqual(services["agent"]["image"], "bashart-agent:server")
             self.assertEqual(services["agent"]["build"]["dockerfile"], "agent/Dockerfile")
 
     def test_image_install_pins_all_three_images_on_first_install(self):
@@ -255,7 +255,7 @@ start_services
             values = dict(line.split("=", 1) for line in (Path(directory) / ".env").read_text().splitlines() if "=" in line)
             for service in ("BACKEND", "WEB", "AGENT"):
                 self.assertEqual(values["CANVAS_" + service + "_IMAGE"],
-                                 "ghcr.io/aetherno2332/open-ai-canvas-" + service.lower() + "@sha256:" + "0" * 64)
+                                 "ghcr.io/aetherno2332/bashart-" + service.lower() + "@sha256:" + "0" * 64)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,9 @@ WORKDIR /app
 ARG DOCS_BUILD_ID=development
 ARG DOCS_BUILD_COMMIT=unknown
 ARG DOCS_BUILD_TIME=unknown
+ARG DOCS_SOURCE_REPOSITORY=AetherNo2332/bashArt
+LABEL org.opencontainers.image.source="https://github.com/${DOCS_SOURCE_REPOSITORY}" \
+      org.opencontainers.image.revision="${DOCS_BUILD_COMMIT}"
 LABEL tv.yingce.docs.build="{\"buildId\":\"${DOCS_BUILD_ID}\",\"commit\":\"${DOCS_BUILD_COMMIT}\",\"builtAt\":\"${DOCS_BUILD_TIME}\",\"deploymentContract\":1}"
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3001
 COPY --from=build --chown=node:node /app/.next/standalone ./

@@ -1,6 +1,6 @@
 services:
   docs:
-    image: ${CANVAS_DOCS_IMAGE:-open-ai-canvas-docs:server}
+    image: ${CANVAS_DOCS_IMAGE:-bashart-docs:server}
     build:
       context: ./docs
       dockerfile: Dockerfile
@@ -8,8 +8,9 @@ services:
         DOCS_BUILD_ID: ${DOCS_BUILD_ID:-development}
         DOCS_BUILD_COMMIT: ${DOCS_BUILD_COMMIT:-unknown}
         DOCS_BUILD_TIME: ${DOCS_BUILD_TIME:-unknown}
+        DOCS_SOURCE_REPOSITORY: ${DOCS_SOURCE_REPOSITORY:-AetherNo2332/bashArt}
   migrate:
-    image: open-ai-canvas-backend:server
+    image: bashart-backend:server
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -17,7 +18,7 @@ services:
         GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
 
   backend:
-    image: open-ai-canvas-backend:server
+    image: bashart-backend:server
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -25,7 +26,7 @@ services:
         GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
 
   agent:
-    image: open-ai-canvas-agent:server
+    image: bashart-agent:server
     build:
       context: .
       dockerfile: agent/Dockerfile
@@ -33,7 +34,7 @@ services:
         CANVAS_AGENT_BUILD_COMMIT: ${CANVAS_AGENT_BUILD_COMMIT:-unknown}
 
   web:
-    image: open-ai-canvas-web:server
+    image: bashart-web:server
     build:
       context: .
       dockerfile: Dockerfile

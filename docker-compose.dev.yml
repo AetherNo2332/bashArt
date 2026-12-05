@@ -76,7 +76,7 @@ services:
     init: true
 
   docs:
-    image: open-ai-canvas-docs:dev
+    image: bashart-docs:dev
     build:
       context: ./docs
       target: toolchain

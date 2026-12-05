@@ -75,7 +75,7 @@ func docsFixture(t *testing.T) (*Manager, *docsRunner, string, string) {
 		io.WriteString(w, "<html>影策文档</html>")
 	}))
 	t.Cleanup(server.Close)
-	m, err := NewManager(Config{InstallDir: dir, StateDir: filepath.Join(dir, "state"), HealthURL: server.URL + "/api/health", StepTimeout: time.Second})
+	m, err := NewManager(Config{Repository: "AetherNo2332/open-ai-canvas4AI", InstallDir: dir, StateDir: filepath.Join(dir, "state"), HealthURL: server.URL + "/api/health", StepTimeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

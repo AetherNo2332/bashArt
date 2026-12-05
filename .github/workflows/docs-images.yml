@@ -48,12 +48,12 @@ jobs:
         env:
           OWNER: ${{ github.repository_owner }}
         run: |
-          echo "image=ghcr.io/${OWNER,,}/open-ai-canvas-docs" >> "$GITHUB_OUTPUT"
+          echo "image=$(node scripts/docs-release-metadata.mjs --image "$GITHUB_REPOSITORY")" >> "$GITHUB_OUTPUT"
           echo "time=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: vars.BASHART_PUBLISH_ENABLED == 'true' && github.repository == 'AetherNo2332/bashArt' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -63,15 +63,16 @@ jobs:
           docker build -t canvas-docs-smoke:ci \
             --build-arg DOCS_BUILD_ID=docs-$GITHUB_SHA \
             --build-arg DOCS_BUILD_COMMIT=$GITHUB_SHA \
+            --build-arg DOCS_SOURCE_REPOSITORY=$GITHUB_REPOSITORY \
             --build-arg DOCS_BUILD_TIME='${{ steps.identity.outputs.time }}' docs
           python3 scripts/verify-docs-deployment-smoke.py --image canvas-docs-smoke:ci
       - name: Check immutable image
         id: existing
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: vars.BASHART_PUBLISH_ENABLED == 'true' && github.repository == 'AetherNo2332/bashArt' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: bash .github/scripts/resolve-image.sh '${{ steps.identity.outputs.image }}:docs-sha-${{ github.sha }}'
       - uses: docker/build-push-action@v6
         id: build
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.existing.outputs.found != 'true'
+        if: vars.BASHART_PUBLISH_ENABLED == 'true' && github.repository == 'AetherNo2332/bashArt' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.existing.outputs.found != 'true'
         with:
           context: docs
           platforms: linux/amd64,linux/arm64
@@ -81,10 +82,11 @@ jobs:
             DOCS_BUILD_ID=docs-${{ github.sha }}
             DOCS_BUILD_COMMIT=${{ github.sha }}
             DOCS_BUILD_TIME=${{ steps.identity.outputs.time }}
+            DOCS_SOURCE_REPOSITORY=${{ github.repository }}
           cache-from: type=gha,scope=docs-images
           cache-to: type=gha,scope=docs-images,mode=max
       - name: Validate both platforms and promote current content
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: vars.BASHART_PUBLISH_ENABLED == 'true' && github.repository == 'AetherNo2332/bashArt' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           IMAGE: ${{ steps.identity.outputs.image }}
           DIGEST: ${{ steps.build.outputs.digest || steps.existing.outputs.digest }}
@@ -94,7 +96,7 @@ jobs:
           jq -e '([.manifests[].platform | .os + "/" + .architecture] | contains(["linux/amd64","linux/arm64"]))' manifest.json
           docker pull "$IMAGE@$DIGEST"
           docker image inspect "$IMAGE@$DIGEST" --format '{{json .Config.Labels}}' > labels.json
-          node scripts/docs-release-metadata.mjs "$IMAGE@$DIGEST" labels.json "${GITHUB_REPOSITORY_OWNER,,}" snapshot.json
+          node scripts/docs-release-metadata.mjs "$IMAGE@$DIGEST" labels.json "$GITHUB_REPOSITORY" snapshot.json
           test "$(jq -r .commit snapshot.json)" = "$GITHUB_SHA"
           git fetch origin main
           git diff --name-only -z "$GITHUB_SHA" FETCH_HEAD > changed-paths.bin

@@ -19,13 +19,22 @@ type deploymentImages struct {
 	docs    string
 }
 
+func imageRepositoryPrefix(repository string) string {
+	owner, name, _ := strings.Cut(strings.ToLower(strings.TrimSpace(repository)), "/")
+	// These repositories published their releases under the original image name.
+	if name == "open-ai-canvas4ai" || name == "open-ai-canvas" {
+		name = "open-ai-canvas"
+	}
+	return "ghcr.io/" + owner + "/" + name
+}
+
 func immutableImageRefs(repository, version string) deploymentImages {
-	owner := strings.ToLower(strings.SplitN(repository, "/", 2)[0])
+	prefix := imageRepositoryPrefix(repository)
 	tag := strings.TrimPrefix(version, "v")
 	return deploymentImages{
-		backend: "ghcr.io/" + owner + "/open-ai-canvas-backend:" + tag,
-		web:     "ghcr.io/" + owner + "/open-ai-canvas-web:" + tag,
-		agent:   "ghcr.io/" + owner + "/open-ai-canvas-agent:" + tag,
+		backend: prefix + "-backend:" + tag,
+		web:     prefix + "-web:" + tag,
+		agent:   prefix + "-agent:" + tag,
 	}
 }
 

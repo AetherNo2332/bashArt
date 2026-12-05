@@ -60,7 +60,7 @@ export function HomeFooter() {
                             </a>
                         </li>
                         <li>
-                            <a href="https://github.com/ddcat-ai/open-ai-canvas" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 transition-colors hover:text-zinc-100">
+                            <a href="https://github.com/AetherNo2332/bashArt" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 transition-colors hover:text-zinc-100">
                                 GitHub
                                 <ExternalLink aria-hidden="true" className="size-3" />
                             </a>

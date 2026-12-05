@@ -11,8 +11,18 @@ export function canPromote(changedPaths) {
   return !changedPaths.some(isDocsInput);
 }
 
-export function makeManifest(digest, build, owner) {
-  const prefix = "ghcr.io/" + owner.toLowerCase() + "/open-ai-canvas-docs@";
+export function docsImageRepository(repository) {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository))
+    throw new Error("Expected an owner/repository identity");
+  const [owner, repo] = repository.toLowerCase().split("/");
+  const name = ["open-ai-canvas", "open-ai-canvas4ai"].includes(repo)
+    ? "open-ai-canvas"
+    : repo;
+  return `ghcr.io/${owner}/${name}-docs`;
+}
+
+export function makeManifest(digest, build, repository) {
+  const prefix = docsImageRepository(repository) + "@";
   if (
     !digest.startsWith(prefix) ||
     !/^sha256:[a-f0-9]{64}$/.test(digest.slice(prefix.length))
@@ -35,10 +45,34 @@ export function makeManifest(digest, build, owner) {
   };
 }
 
+export function manifestFromLabels(digest, labels, repository) {
+  const build = JSON.parse(labels["tv.yingce.docs.build"] || "{}");
+  const legacy = /\/(open-ai-canvas|open-ai-canvas4ai)$/i.test(repository);
+  const source = labels["org.opencontainers.image.source"];
+  if (
+    (!source && !legacy) ||
+    (source &&
+      source.toLowerCase() !== `https://github.com/${repository}`.toLowerCase())
+  )
+    throw new Error(
+      "Documentation image source does not match configured repository",
+    );
+  const revision = labels["org.opencontainers.image.revision"];
+  if ((!revision && !legacy) || (revision && revision !== build.commit))
+    throw new Error(
+      "Documentation image revision does not match build identity",
+    );
+  return makeManifest(digest, build, repository);
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  if (process.argv[2] === "--image") {
+    console.log(docsImageRepository(process.argv[3]));
+    process.exit(0);
+  }
   if (process.argv[2] === "--can-promote") {
     const paths = readFileSync(process.argv[3], "utf8")
       .split("\0")
@@ -58,11 +92,11 @@ if (
     );
     process.exit(0);
   }
-  const [digest, labelsFile, owner, output] = process.argv.slice(2);
+  const [digest, labelsFile, repository, output] = process.argv.slice(2);
   const labels = JSON.parse(readFileSync(labelsFile, "utf8"));
-  const build = JSON.parse(labels["tv.yingce.docs.build"] || "{}");
   writeFileSync(
     output,
-    JSON.stringify(makeManifest(digest, build, owner), null, 2) + "\n",
+    JSON.stringify(manifestFromLabels(digest, labels, repository), null, 2) +
+      "\n",
   );
 }

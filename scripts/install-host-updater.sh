@@ -3,7 +3,14 @@
 set -Eeuo pipefail
 
 INSTALL_DIR="${INSTALL_DIR:-/opt/open-ai-canvas}"
-REPOSITORY="${REPOSITORY:-ddcat-ai/open-ai-canvas}"
+REPOSITORY="${REPOSITORY:-AetherNo2332/bashArt}"
+REPOSITORY_OWNER="${REPOSITORY%%/*}"
+REPOSITORY_NAME="${REPOSITORY#*/}"
+case "${REPOSITORY_NAME,,}" in
+    open-ai-canvas|open-ai-canvas4ai) IMAGE_NAME=open-ai-canvas ;;
+    *) IMAGE_NAME="${REPOSITORY_NAME,,}" ;;
+esac
+DOCS_REPOSITORY="ghcr.io/${REPOSITORY_OWNER,,}/${IMAGE_NAME}-docs"
 SOCKET_DIR="${CANVAS_UPDATER_SOCKET_DIR:-/run/open-ai-canvas-updater}"
 UPDATER_BIN="/usr/local/bin/open-ai-canvas-host-updater"
 UPDATER_ENV="/etc/open-ai-canvas-updater.env"
@@ -31,7 +38,7 @@ require_root() {
     if grep -Eq '^  docs:' "${INSTALL_DIR}/docker-compose.deploy.yml"; then
         local docs_image
         docs_image="$(sed -n 's/^CANVAS_DOCS_IMAGE=//p' "${INSTALL_DIR}/.env" | tail -n 1)"
-        [[ "$docs_image" =~ ^ghcr\.io/[^[:space:]]+/open-ai-canvas-docs@sha256:[a-f0-9]{64}$ ]] || fail "CANVAS_DOCS_IMAGE 必须固定为文档仓库 digest"
+        [[ "$docs_image" == "${DOCS_REPOSITORY}@"* && "${docs_image##*@}" =~ ^sha256:[a-f0-9]{64}$ ]] || fail "CANVAS_DOCS_IMAGE 必须固定为文档仓库 digest"
     fi
 }
 
@@ -82,7 +89,7 @@ ensure_token() {
     fi
     [[ ${#token} -ge 32 ]] || fail "CANVAS_UPDATER_TOKEN 长度不足"
     umask 077
-    printf 'CANVAS_UPDATER_TOKEN=%s\nCANVAS_UPDATER_INSTALL_DIR=%s\nCANVAS_UPDATER_SOCKET=%s/updater.sock\n' "$token" "$INSTALL_DIR" "$SOCKET_DIR" > "$UPDATER_ENV"
+    printf 'CANVAS_UPDATER_TOKEN=%s\nCANVAS_UPDATER_INSTALL_DIR=%s\nCANVAS_UPDATER_SOCKET=%s/updater.sock\nCANVAS_UPDATER_REPOSITORY=%s\n' "$token" "$INSTALL_DIR" "$SOCKET_DIR" "$REPOSITORY" > "$UPDATER_ENV"
 }
 
 install_service() {
