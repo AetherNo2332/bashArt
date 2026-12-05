@@ -1,8 +1,6 @@
 package app
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	taskmod "yingce/backend/internal/task"
 )
 
 // A deleted canvas/project must not be resurrected by an old download worker.
@@ -68,8 +67,7 @@ func (s *Service) AudioOutputDurationMs(task model.Task) (int64, error) {
 }
 
 func generationMediaAssetID(taskID string, index int) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("materialize:%s:%d", taskID, index)))
-	return "generation_" + hex.EncodeToString(sum[:])
+	return taskmod.GenerationMediaAssetID(taskID, index)
 }
 
 // Uses the same effect key and ID as browser materialization, so reconnecting
