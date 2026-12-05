@@ -15,10 +15,10 @@ import (
 	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/canvas/mediaversions"
 	"yingce/backend/internal/canvas/references"
-	"yingce/backend/internal/canvas/tasks"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	tasks "yingce/backend/internal/task/canvasbinding"
 )
 
 func validateCloudAgentStoryboardInput(arguments string, a cloudAgentMediaArgs) error {

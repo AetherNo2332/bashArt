@@ -15,7 +15,6 @@ import (
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/commands"
-	"yingce/backend/internal/canvas/tasks"
 	"yingce/backend/internal/inspirations"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -29,6 +28,7 @@ import (
 	"yingce/backend/internal/skills"
 	"yingce/backend/internal/sms"
 	taskmod "yingce/backend/internal/task"
+	tasks "yingce/backend/internal/task/canvasbinding"
 	"yingce/backend/internal/tools"
 	"yingce/backend/internal/workbench"
 )

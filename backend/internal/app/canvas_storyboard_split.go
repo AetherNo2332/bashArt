@@ -12,10 +12,10 @@ import (
 	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/canvas/commands"
-	"yingce/backend/internal/canvas/tasks"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	tasks "yingce/backend/internal/task/canvasbinding"
 )
 
 // 分镜拆镜脚本的统一入口：画布按钮和 Agent 都从这里提交。服务端从画布组装提示词、冻结重拆范围，
