@@ -11,6 +11,7 @@ import (
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
 )
 
 const (
@@ -189,16 +190,5 @@ func (s *Service) persistAdmittedTask(userID string, req CreateTaskRequest, task
 }
 
 func taskInputClientOperationID(raw string) string {
-	if strings.TrimSpace(raw) == "" {
-		return ""
-	}
-	var input struct {
-		Metadata struct {
-			ClientOperationID string `json:"clientOperationId"`
-		} `json:"metadata"`
-	}
-	if json.Unmarshal([]byte(raw), &input) != nil {
-		return ""
-	}
-	return strings.TrimSpace(input.Metadata.ClientOperationID)
+	return taskmod.InputClientOperationID(raw)
 }
