@@ -15,6 +15,7 @@ import (
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/inspirations"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -35,6 +36,8 @@ import (
 
 type Service struct {
 	agentDefinitions         *agentDefinitionRegistry
+	generationEngine         *generation.Engine
+	generationOnce           sync.Once
 	repo                     *repository.Repository
 	dataDir                  string
 	cancelMu                 sync.Mutex
@@ -207,6 +210,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.taskRouteExecutor = newTaskRouteExecutor(service)
 	service.taskWorkerCoordinator = newTaskWorkerCoordinator(service)
 	service.taskLifecycleCoordinator = newTaskLifecycleCoordinator(service)
+	service.GenerationEngine()
 	service.skills = skills.New(service.repo, service.dataDir, service.runWorkerLoop)
 	service.tools = tools.New(service.repo)
 	service.prompts = prompts.New(service.repo, promptAdminGate{svc: service})
