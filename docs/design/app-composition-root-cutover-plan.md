@@ -1,8 +1,9 @@
 # app 组合根拆空规划方案（2026-12-05）
 
-> 状态：**规划方案，未实施**。本文只新增文档；未改生产代码、未改配置/测试，未在主工作区 `git add/commit/push`。本文单独 PR 到 4AI 上游 `main`。
+> 状态：**规划方案，未实施**。本文只新增文档；未改生产代码、未改配置/测试，未在主工作区 `git add/commit/push`。本文单独 PR 到 4AI 上游 `main`（#185）。
 > 证据基线：主工作区 `replay-4ai-base` / HEAD `6a461bdfd`；codegraph `4,788 files / 81,897 nodes / 291,783 edges`，`[OK] Index is up to date`。
 > 输入边界：只读引用 `docs/design/` 下的在途文档，**不修改它们**，尤其不碰并发的 `local-first-agent-product-plan.md`。用户裁决见 `composition-root-and-capability-placement.md` §0/§1；本文是该裁决的施工细化，不重开裁决。
+> 修订（2026-12-05，同 PR 追加 commit，不撤回重发）：按用户补充裁决把分层从「业务域包 / 模块门面域包」二元改为**三层**——业务编排 / 特例中间层（消费者侧）/ 基础能力（单调）；generation、billing 归位基础能力层；编排留在业务模块，不新设 usecase 层；特例在消费侧做中间层（沿用 `taskruntime` / `canvas/tasks` / `canvasbinding` 现成形态）。并补 capability 门面化对 canvas 前端的跨端契约影响。
 
 ## 0. 结论先行
 
@@ -10,7 +11,9 @@
 | --- | --- |
 | app 必须拆空，不是保留为底座 | 真组合根已是 `backend/cmd/server/main.go:78` 的 `service.New(repo, dataDir)`，全文件无 `internal/app` import；app 是 628 生产文件 / 154,533 行、508 测试文件 / 103,234 行的业务实现大杂烩，不是可复用底座。 |
 | handler 零改动 | `internal/service` 是 22 文件 / 827 行、0 个 `func` 声明、679 条 `= app.X` 再导出的纯别名层；203 个 handler 中 187 个 import service、仅 2 个测试文件 import app。迁移只把别名目标从 `app.X` 换成 `<业务域包>.X` / `<模块门面域包>.X`。 |
-| 依赖方向不反转 | 业务域包消费模块门面域包，模块门面消费底座；域包间调用本就合法。反转成「域包 import app」会改 `architecture/check.go:140-152` 的 `layerViolation`，拆掉打洞守卫第一道防线，与用户诉求相反。 |
+| 依赖方向不反转 | 业务模块消费模块门面，模块门面消费底座；域包间调用本就合法。反转成「域包 import app」会改 `architecture/check.go:140-152` 的 `layerViolation`，拆掉打洞守卫第一道防线，与用户诉求相反。 |
+| 三层分类（本轮修订） | ①业务编排（drama / ecommerce / shortplay / cloudagent）持状态机与 runtime 循环；②特例中间层（`taskruntime` / `canvas/tasks` / `canvasbinding`）在**消费侧**处理非通用组合，靠 Port 注入；③基础能力（generation / billing / task.Facade / canvas.RW / provider / media）只提供单调能力、无业务编排、不记「谁在用」。generation、billing 属③，不是门面层别名。 |
+| capability 门面化是跨端契约变更 | 后端 `ModelCapabilityConfig` 契约散在 `app/admin.go:151`、`channel_models.go:35`、`agent_canvas_runtime.go:73`、`capability_view.go:33`，前端 `web/src/components/canvas/` 下至少 14 个组件消费 capability 字段。B1 合并双真相须同步前端契约 round-trip，否则画布面板拿到不同形状的配置。 |
 | 分批推进，不追求一次性全拆 | 沿用 B1–B5：B1 generation 能力 + ark；B2 task；B3 canvas；B4 billing / media / drama / ecommerce / workflow；B5 cloud_agent orchestration（最大头，最后拆）。每批都按「门面进生产 → service 改指向 → capabilityRules 冻结 → 登记 mapping → 窄测」收口。 |
 | 守卫与窄测试是同一件事的两面 | 拆空提供可分的包；`capabilityRules` 冻结绕过门面的新增调用，baseline 只减不增；`verification-policy.mjs` 用新域包的 `directory → group + pattern` 让「改哪个模块跑哪个域包」成立。 |
 
@@ -25,24 +28,32 @@ cmd/server（真组合根：service.New 一次性装配各域包）
    ↓  构造 / 注入
 service（纯别名门面：handler 入口不变，目标由 app.X 改为域包.X）
    ↓  handler 经 alias 消费；业务包不得 import service
-业务域包（消费侧）：task-orchestration / drama / ecommerce / shortplay / cloud-agent orchestration …
-   ↓  优先经门面消费，不直接消费组合根
-模块门面域包：task / canvas / generation / billing / media(assets) / ecommerceagent / provider …
+业务编排域包（消费侧）：drama / ecommerce / shortplay / cloudagent
+   ↓  编排留在业务模块，不新设 usecase 层
+特例中间层域包（消费侧）：taskruntime / canvas/tasks / canvasbinding
+   ↓  只消费单调能力；靠 Port 注入，不沉入基础能力
+基础能力域包（单调）：generation / billing / task.Facade / canvas.RW / provider / media(assets)
    ↓  窄端口（Port / Repository adapter）
-底座域包：repository / model / database / provider / protocol / kernel / outbound / platform / storage
+底座域包：repository / model / database / protocol / kernel / outbound / platform / storage
 ```
 
 | 层 | 职责 | 现状锚点 | 拆空后的变化 |
 | --- | --- | --- | --- |
 | cmd | 组合根 | `backend/cmd/server/main.go:78` | 不变；`service.New` 内部改为组装域包实例并注入端口，app 退出装配链。 |
 | service | handler 稳定导入面 | `backend/internal/service/*.go`，0 func / 679 别名 | 文件与导出名不变；别名目标从 `app.X` 换成域包符号。21 个 service 文件当前 import app，逐批清零。 |
-| 业务域包 | 业务编排、规则、状态机、runtime 循环 | app 内 drama/ecommerce/task/cloud_agent 簇 | 迁入 `internal/<domain>`；只经模块门面读 task/canvas/generation/billing/media；host 能力由组合根注入 Port。 |
-| 模块门面域包 | 单一入口 + 单一真相 + 契约测试 | `internal/canvas`、`internal/taskruntime`、`internal/generation`、`internal/ecommerceagent` 等 | 门面进生产，禁止 app/业务包绕过；新顶层包先登记 `package_roles.go`。 |
+| 业务编排域包 | 业务编排、规则、状态机、runtime 循环 | app 内 drama/ecommerce/shortplay/cloud_agent 簇 | 迁入 `internal/<domain>`；编排**留在本业务模块**，不新设 usecase 层；只经门面读 task/canvas/generation/billing/media。 |
+| 特例中间层域包（消费侧） | 只服务特定消费者的非通用组合；靠 Port 注入 | `internal/taskruntime`（`BillingLifecycle` @ `terminal.go:19-20`、`TerminalCoordinator` @ `:86`）、`internal/canvas/tasks`、`canvasbinding` | 沿用现成形态，贴着消费侧放；特例不进基础能力——一旦能力开始记「谁在用、用来干嘛」就越界，应回拆到本层。 |
+| 基础能力域包（单调） | 单一入口 + 单一真相 + 契约测试；**无业务编排、不记消费者** | `internal/generation`、`internal/billing`、`internal/task`(Facade)、`internal/canvas`(Read/Mutate)、`provider`、`assets` | 门面进生产，禁止 app/业务包绕过；generation、billing 归此层，只出单调能力；新顶层包先登记 `package_roles.go`。 |
 | 底座 | 持久化与通用能力 | repository / model / database / kernel / outbound / platform / storage | 不动；仍由组合根适配成域包窄 Port，禁止业务包复制实现。 |
 
 **为何不反转 layerViolation**：`package_roles.go:4` 明确域包之间调用合法；`check.go:140-152` 禁止 domain 回 import app/service/handler，正是打洞守卫的第一层。若把 app 留作「基础能力层」，每个域包都要 import app，必须放开这条规则；放开后「业务包不许洞穿组合根」无执行面。拆空 app 则零守卫改动，业务包消费模块门面即可满足用户意图。
 
-**边界澄清**：service 是 handler 的兼容别名层，不是业务包可消费的组合根；业务包只消费模块门面域包。迁移期若 app 暂留零逻辑门面文件，必须逐路径登记 `architecture/responsibilities.go:12` 的 `facadeFiles`（当前仅 1 条 `cloud_agent_memory_document_api.go`），且只能含类型别名 / 常量 / 直接再导出变量 / 单 return 透传；禁止把 app 变成永久桥接层。
+**边界澄清**：service 是 handler 的兼容别名层，不是业务包可消费的组合根；业务包只消费模块门面。迁移期若 app 暂留零逻辑门面文件，必须逐路径登记 `architecture/responsibilities.go:12` 的 `facadeFiles`（当前仅 1 条 `cloud_agent_memory_document_api.go`），且只能含类型别名 / 常量 / 直接再导出变量 / 单 return 透传；禁止把 app 变成永久桥接层。
+
+**三层判别标准（本轮裁决）**：
+- **编排留在业务模块**：cloud_agent 的 run 循环、drama 租约循环、ecommerce 决策链都留在各自业务域包内，不新建统一的 usecase / application 层去「接住编排」——那只会换壳重建一个组合根。
+- **基础能力只做单调能力**：generation 只出「生成调用 + 能力规则」、billing 只出「计费单调动作」。它们不持有「哪个业务在何时调用我」的状态；一旦出现这种状态，说明那是特例，应回拆到消费侧中间层。
+- **特例放消费侧中间层**：`taskruntime` 把 billing/replay/outputs 编成 task 终态动作、`canvas/tasks` 处理 task↔canvas 组合，都以 Port 注入、贴着消费侧。新增特例优先复用这两处形态，不往 generation/billing 里塞。
 
 ---
 
@@ -121,8 +132,8 @@ service（纯别名门面：handler 入口不变，目标由 app.X 改为域包.
 | --- | --- | --- |
 | 1 · 切规则与契约 | 纯函数、状态机、DTO、错误消息先迁入 `internal/<domain>`；保持 wire 兼容与 JSON round-trip。 | 不复制 app 私有 helper；`generation` 不 import app/service（`generation/doc.go:4`）。 |
 | 2 · 切 runtime 循环 | drama 租约循环 → `dramaruntime`；task 调度 → `task/runtime`；cloud_agent run 循环 → `cloudagent` 内部 runtime；通过 `Store/Lease/Publisher` 窄端口访问底座。 | runtime 是业务编排的子域，不是第二套 CRUD；不得回迁 subagent 层级。 |
-| 3 · 端口注入 | repository / identity / config / outbound / provider / generation / billing / media 由 `service.New`（cmd 组合根）适配注入。 | 禁止把 `*repository.Repository` 直接注入域包；计费按 `billing-module-facade-analysis.md` 的 `Port` 与 `BillingLifecycle`。 |
-| 4 · 消费门面 | 业务包只用 `task.Facade`、`canvas.Read/Mutate/Subscribe`、`generation.*`、`billing.Service`、`assets.Decide/ResolveAccess`；不直接消费 cmd，不 import service/app。 | 画布写入必须经统一 CRUD 内核，不自建 `UpsertCanvasProject` 旁路；task 查询不塞进 canvas 门面。 |
+| 3 · 端口注入 | 底座（repository / identity / config / outbound）与基础能力（provider / generation / billing / media）由 `service.New`（cmd 组合根）适配注入；特例组合由消费侧中间层的窄 Port 承载。 | 禁止把 `*repository.Repository` 直接注入域包；计费 Port 定义在消费侧 `taskruntime/terminal.go:19-20`（`BillingLifecycle`），实现由组合根注入，不把编排塞进 `billing`。 |
+| 4 · 消费门面 | 业务包与特例中间层只用 `task.Facade`、`canvas.Read/Mutate/Subscribe`、`generation.*`、`billing.Service`、`assets.Decide/ResolveAccess`；不直接消费 cmd，不 import service/app。 | 画布写入必须经统一 CRUD 内核，不自建 `UpsertCanvasProject` 旁路；task 查询不塞进 canvas 门面；不新设 usecase 层转发编排。 |
 | 5 · 测试随包搬迁 | 测试文件随实现迁移并按新 group 改测试名前缀，旧 app 测试不再覆盖已迁走逻辑。 | 先补契约测试再窄跑；不允许「别名掩盖字段丢失」。 |
 
 ### 3.3 分批细则
@@ -172,7 +183,7 @@ service（纯别名门面：handler 入口不变，目标由 app.X 改为域包.
 | --- | --- | --- | --- |
 | `composition-root-and-capability-placement.md` | 裁决一（拆空 app）、裁决二（capability 注册表）、B1–B5、不反转 layerViolation | 把 B1–B5 细化到 service 别名、package_roles、facadeFiles、窄测试映射 | 不再论证「拆空 vs 保留底座」与规则表归属 |
 | `capability-facade-guard-and-module-discovery.md` | P0–P4、capabilityRules、baseline 只减不增、先接线再开规则 | 每批登记哪些能力、哪些 baseline 下调、与门面进生产的先后 | 不重设守卫结构、AST 检测形态或 CI 分区 |
-| `generation-capability-consolidation-analysis.md` | 双真相合并落 `internal/generation`、app 超集、9 条 baseline、typed DTO（PR #180） | B1 的 service 别名改指向与窄测映射；上游同型查证由在途 agent 覆盖 | 不重裁能力契约，不判断 4AI 上游是否同型 |
+| `generation-capability-consolidation-analysis.md` | 双真相合并落 `internal/generation`、app 超集、9 条 baseline、typed DTO（PR #180） | B1 的 service 别名改指向与窄测映射；上游同型查证见请求日志 `generation-upstream-parity-check.md`；**B1 补前端 canvas 组件 capability 字段的 round-trip 契约同步** | 不重裁能力契约，不判断 4AI 上游是否同型，不改在途 PR #180 正文 |
 | `billing-module-facade-analysis.md` | `*billing.Service` + `Port`、三套协调器是门面链、fail-closed 语义 | B4a 的 app 编排迁出与 service 别名 | 不重判门面链是否重复，不重列估价/退款公式 |
 | `task-module-independence-assessment.md` | `internal/task` Facade、task 查询不进 canvas 门面、`TaskScope` | B2 的 app 生命周期迁出、`backendShared` 移除 `app/task_` | 不重述 task↔canvas/generation 边界细节 |
 | `canvas-unified-crud-facade-plan.md` | A1/B1/C1/D1、`Read/Mutate/Subscribe`、三面 adapter、低频大批次 | B3 的 app 写链迁出与画布写出口守卫验收 | 不重设 CRUD 内核或幂等/CAS 机制 |
@@ -231,13 +242,14 @@ service（纯别名门面：handler 入口不变，目标由 app.X 改为域包.
 | codegraph 已知盲区 | 漏 `task_billing → taskruntime` 9 条转发边；误报 `taskruntime → app` 10 条接口注入 | 以 grep / 源码为准，单一来源不下结论；「同名 ≠ 重复」先排除单 return 门面 |
 | 测试搬迁导致窄测失配 | app 测试 508 文件，cloud_agent 220；pattern 按测试名命中 | 测试随包搬且更名；未更名前不移除 `backendShared` 对应项 |
 | 4AI 同型 | 上游可能已有更体系化实现 | 每批动工前按 `AGENTS.md §1` 比对 `F:/Trae projects/open-ai-canvas4AI` 同路径；HOW 取更体系化的一方，全取不自造；上游同型的死代码/设计取向不修，仅安全、数据损坏、阻塞本地功能可例外（正文写明「上游同版存在，本地先修」）。本次 generation 上游同型查证由在途 agent 覆盖，本文不重复裁决。 |
+| capability 门面化的跨端契约传导 | 后端契约散在 `app/admin.go:151`、`channel_models.go:35`、`agent_canvas_runtime.go:73`、`capability_view.go:33`；前端 `web/src/components/canvas/` ≥14 组件消费 capability 字段 | B1 双真相合并须与前端字段 round-trip 同步；PR #180 只做后端合并时不视为完成，画布面板契约校验列为 B1 验收项 |
 | 产品减法回迁 | 拆包容易夹带语义变化 | 两态权限、无 subagent 层级、模型面无 snapshotHash 令牌、storyboard row table 退役、shortplay、品牌布局均不动；每批跑相关行为测试 |
 
 **每批相关测试（不要求全量）**：
 
 | 批 | 必跑 |
 | --- | --- |
-| B1 | `go test ./internal/generation ./internal/ark ./internal/architecture` + `./internal/app -run 'TestModelCapability\|TestImageSize\|TestArk'` |
+| B1 | `go test ./internal/generation ./internal/ark ./internal/architecture` + `./internal/app -run 'TestModelCapability\|TestImageSize\|TestArk'`；前端 capability 字段 round-trip 契约校验（与 PR #180 同步，未同步不算完成） |
 | B2 | `go test ./internal/task/... ./internal/canvas/commands/... ./internal/handler/...` + `./internal/app -run 'TestTask'` |
 | B3 | `go test ./internal/canvas/... ./internal/handler/...` + `./internal/app -run 'TestCanvas\|TestCloudAgentCanvas'` |
 | B4 | 按子批跑 `./internal/billing/...`、`./internal/assets/...`、`./internal/drama/... ./internal/dramaruntime/...`、`./internal/ecommerce/...`、`./internal/tools/...` + 对应 app 子集 |
