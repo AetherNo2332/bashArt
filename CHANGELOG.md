@@ -1,4 +1,10 @@
 # CHANGELOG
+## v1.8.3(2f61c6c)
+
+- 任务系统拆为独立 `backend/internal/task` 域包：查询/列表、创建预检与幂等、准入、重试/取消、输出摘要、worker 策略、配额、媒体项目归属与恢复素材登记由 task 拥有；app 只保留窄 host 适配与错误映射。
+- 画布任务包 `canvas/tasks` 迁为 `task/canvasbinding`，`taskruntime` 合并为 `task/runtime`；`canvas/commands` 去掉任务语义，引用校验走通用入口，宿主写入由显式 `HostPolicy` 决定规范化与版本门禁。
+- Schema 117 为 `tasks` 增加 `canvas_id`，从任务绑定与旧画布归属幂等回填；新画布任务写真实项目 ID 与独立画布 ID，任务列表在迁移期同时匹配两者。
+- 无 HTTP 协议变化；升级会执行一次 v117 回填迁移，建议先在测试库确认回填数量与旧数据双读结果。
 ## v1.8.3(95e06f3)
 
 - Cloud Agent 工具回执按语义族收口：简单写 CRUD 成功只回 `done` 与后续必须引用的最小 ID（节点、批次、任务、会话），失败只回 `err` 与一句短因；`canvas` 复合命令失败附带首错步 `stepIndex` / `step`，成功仍保留读取输出。

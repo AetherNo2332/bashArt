@@ -97,7 +97,7 @@ func main() {
 	}
 	sort.Strings(names)
 	var b strings.Builder
-	b.WriteString("// Generated from Go canvas command/task contracts. From backend: go run ./internal/canvas/commands/generate\nexport const CANVAS_COMMAND_PROTOCOL = 1 as const;\nexport type OperationType = ")
+	b.WriteString("// Generated from Go canvas command/task contracts. From backend: go run ./internal/task/canvasbinding/generate\nexport const CANVAS_COMMAND_PROTOCOL = 1 as const;\nexport type OperationType = ")
 	ops := []string{}
 	for _, op := range commands.OperationTypes {
 		ops = append(ops, fmt.Sprintf("%q", op))

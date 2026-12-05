@@ -28,23 +28,23 @@ func TestScopeCoversBackendProductionCode(t *testing.T) {
 // 分层规则沿用 AGENTS.md 第 3 节的调用链：域包与 repository 不得回头依赖上层，handler 不直连 app/repository/database。
 func TestLayerRulesFollowCallChain(t *testing.T) {
 	root := testBackend(t, map[string]string{
-		"internal/handler/user.go":      "package handler\nimport (\n _ \"yingce/backend/internal/service\"\n _ \"yingce/backend/internal/repository\"\n)\n",
-		"internal/repository/user.go":   "package repository\nimport _ \"yingce/backend/internal/app\"\n",
-		"internal/model/user.go":        "package model\nimport _ \"yingce/backend/internal/database\"\n",
-		"internal/canvas/tasks/task.go": "package tasks\nimport (\n _ \"yingce/backend/internal/handler\"\n _ \"yingce/backend/internal/repository\"\n _ \"yingce/backend/internal/model\"\n)\n",
-		"internal/service/aliases.go":   "package service\nimport _ \"yingce/backend/internal/app\"\n",
-		"internal/app/root.go":          "package app\nimport _ \"yingce/backend/internal/canvas/tasks\"\n",
-		"cmd/server/main.go":            "package main\nimport (\n _ \"yingce/backend/internal/handler\"\n _ \"yingce/backend/internal/database\"\n)\n",
+		"internal/handler/user.go":            "package handler\nimport (\n _ \"yingce/backend/internal/service\"\n _ \"yingce/backend/internal/repository\"\n)\n",
+		"internal/repository/user.go":         "package repository\nimport _ \"yingce/backend/internal/app\"\n",
+		"internal/model/user.go":              "package model\nimport _ \"yingce/backend/internal/database\"\n",
+		"internal/task/canvasbinding/task.go": "package canvasbinding\nimport (\n _ \"yingce/backend/internal/handler\"\n _ \"yingce/backend/internal/repository\"\n _ \"yingce/backend/internal/model\"\n)\n",
+		"internal/service/aliases.go":         "package service\nimport _ \"yingce/backend/internal/app\"\n",
+		"internal/app/root.go":                "package app\nimport _ \"yingce/backend/internal/task/canvasbinding\"\n",
+		"cmd/server/main.go":                  "package main\nimport (\n _ \"yingce/backend/internal/handler\"\n _ \"yingce/backend/internal/database\"\n)\n",
 	})
 	findings, err := Check(root, Baseline{Version: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]bool{
-		"internal/handler/user.go:import:yingce/backend/internal/repository":   true,
-		"internal/repository/user.go:import:yingce/backend/internal/app":       true,
-		"internal/model/user.go:import:yingce/backend/internal/database":       true,
-		"internal/canvas/tasks/task.go:import:yingce/backend/internal/handler": true,
+		"internal/handler/user.go:import:yingce/backend/internal/repository":         true,
+		"internal/repository/user.go:import:yingce/backend/internal/app":             true,
+		"internal/model/user.go:import:yingce/backend/internal/database":             true,
+		"internal/task/canvasbinding/task.go:import:yingce/backend/internal/handler": true,
 	}
 	got := map[string]bool{}
 	for _, finding := range findings {
