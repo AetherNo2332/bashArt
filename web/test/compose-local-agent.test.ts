@@ -25,7 +25,7 @@ describe("docker-compose.local.yml 包含 agent 服务", () => {
     test("01 agent 从仓库 agent/Dockerfile 构建,默认随 local 栈启动", () => {
         const agent = serviceBlock(compose, "agent");
         expect(agent).not.toBe("");
-        expect(agent).toContain("image: open-ai-canvas-agent:local");
+        expect(agent).toContain("image: bashart-agent:local");
         expect(agent).toContain("dockerfile: agent/Dockerfile");
         expect(agent).not.toContain("profiles:");
     });

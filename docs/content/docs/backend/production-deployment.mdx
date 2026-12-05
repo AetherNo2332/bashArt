@@ -31,9 +31,11 @@ Worker 等待 backend 健康后启动；本机健康探针独立检查配置、�
 
 ## 源码与镜像安装
 
-源码安装入口是 `scripts/install-server.sh`，默认仓库 `AetherNo2332/open-ai-canvas4AI`，可通过 `REPOSITORY_URL`、`REPOSITORY_REF` 指定其他来源。更新现有检出也使用显式仓库地址，避免遗留 origin 指向上游。脚本叠加 deploy 和 build，显式提供本地镜像名并构建 backend、web、agent。
+源码安装入口是 `scripts/install-server.sh`，默认仓库 `AetherNo2332/bashArt`，可通过 `REPOSITORY_URL`、`REPOSITORY_REF` 指定其他来源。更新现有检出也使用显式仓库地址，避免遗留 origin 指向上游。脚本叠加 deploy 和 build，显式提供本地镜像名并构建 backend、web、agent。
 
-镜像安装入口是 `scripts/install-server-image.sh`。`REPOSITORY` 控制 Compose、Host Updater 下载来源和更新仓库；默认镜像前缀为 `ghcr.io/aetherno2332/open-ai-canvas`，可通过 `IMAGE_REPOSITORY` 修改安装时使用的镜像前缀。在线更新按配置仓库的 owner 和标准 `open-ai-canvas-{backend,web,agent}` 名称解析镜像，不继承自定义镜像前缀。
+镜像安装入口是 `scripts/install-server-image.sh`。`REPOSITORY` 控制 Compose、Host Updater 下载来源和更新仓库；默认镜像前缀为 `ghcr.io/aetherno2332/bashart`，可通过 `IMAGE_REPOSITORY` 修改安装时使用的镜像前缀。在线更新按配置仓库的 owner 与仓库名解析 `{仓库名}-{backend,web,agent,docs}`，不继承自定义镜像前缀。显式配置旧仓库 `open-ai-canvas` 或 `open-ai-canvas4AI` 时保留 `open-ai-canvas-*` 镜像名；不会因 owner 相同而把旧镜像当成 bashArt。
+
+文档镜像独立发布至 `ghcr.io/aetherno2332/bashart-docs:docs-main`，首次应用 Release 必须先有这个通道的有效 digest 和源码标签，才能生成 `docs-image.json`。更新器只接受配置仓库的文档 digest，bashArt 镜像的 OCI 源码仓库、revision 与文档构建身份也必须一致。发布工作流还要求显式设置 `BASHART_PUBLISH_ENABLED=true`；配置和生产部署由管理员另行操作。
 
 镜像部署固定 `CANVAS_IMAGE_TAG` 到实际已发布的版本，同时写入 `CANVAS_BACKEND_IMAGE`、`CANVAS_WEB_IMAGE`、`CANVAS_AGENT_IMAGE` 的仓库 digest。目标版本必须已发布三份镜像；这里的代码变更不会自动发布镜像或 Release。
 

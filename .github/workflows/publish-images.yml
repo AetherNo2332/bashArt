@@ -28,6 +28,7 @@ jobs:
   # 发版时先推 main 再推 tag：tag 一轮排在同 SHA 的 main 一轮之后。main 一轮整体成功即说明
   # 这个提交的质量检查已通过，tag 一轮不再重跑。查不到或查询失败都按未通过处理，照常跑检查。
   reuse:
+    if: ${{ github.repository == 'AetherNo2332/bashArt' && vars.BASHART_PUBLISH_ENABLED == 'true' }}
     name: Reuse verified main checks
     runs-on: ubuntu-latest
     permissions:
@@ -52,10 +53,11 @@ jobs:
   checks:
     name: Quality checks
     needs: reuse
-    if: ${{ needs.reuse.outputs.verified != 'true' }}
+    if: ${{ github.repository == 'AetherNo2332/bashArt' && vars.BASHART_PUBLISH_ENABLED == 'true' && needs.reuse.outputs.verified != 'true' }}
     uses: ./.github/workflows/quality.yml
 
   prepare:
+    if: ${{ github.repository == 'AetherNo2332/bashArt' && vars.BASHART_PUBLISH_ENABLED == 'true' }}
     name: Resolve build version
     runs-on: ubuntu-latest
     outputs:
@@ -84,6 +86,7 @@ jobs:
   # 可变标签（latest / 版本号）的推广在 publish 中进行，并且必须等待 checks 通过。
   # 这样发布总耗时约为 max(检查, 构建) 而不是两者相加。
   build:
+    if: ${{ github.repository == 'AetherNo2332/bashArt' && vars.BASHART_PUBLISH_ENABLED == 'true' }}
     name: Build ${{ matrix.image }} (${{ matrix.arch }})
     needs: [prepare]
     permissions:
@@ -95,22 +98,22 @@ jobs:
       matrix:
         include:
           # Web 的构建阶段固定 BUILDPLATFORM，静态文件只编译一次。
-          - image: open-ai-canvas-web
+          - image: bashart-web
             dockerfile: Dockerfile
             arch: multi
             platforms: linux/amd64,linux/arm64
             runner: ubuntu-24.04
-          - image: open-ai-canvas-agent
+          - image: bashart-agent
             dockerfile: agent/Dockerfile
             arch: multi
             platforms: linux/amd64,linux/arm64
             runner: ubuntu-24.04
-          - image: open-ai-canvas-backend
+          - image: bashart-backend
             dockerfile: backend/Dockerfile
             arch: amd64
             platforms: linux/amd64
             runner: ubuntu-24.04
-          - image: open-ai-canvas-backend
+          - image: bashart-backend
             dockerfile: backend/Dockerfile
             arch: arm64
             platforms: linux/arm64
@@ -120,7 +123,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
-        if: matrix.image == 'open-ai-canvas-agent'
+        if: matrix.image == 'bashart-agent'
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -174,7 +177,7 @@ jobs:
     name: Publish ${{ matrix.image }} manifest
     needs: [reuse, checks, prepare, build]
     # 检查只有两种放行方式：本轮跑过并通过，或本轮跳过且 reuse 确认同 SHA 的 main 一轮已成功。
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.build.result == 'success' && (needs.checks.result == 'success' || (needs.checks.result == 'skipped' && needs.reuse.outputs.verified == 'true')) }}
+    if: ${{ github.repository == 'AetherNo2332/bashArt' && vars.BASHART_PUBLISH_ENABLED == 'true' && !cancelled() && needs.prepare.result == 'success' && needs.build.result == 'success' && (needs.checks.result == 'success' || (needs.checks.result == 'skipped' && needs.reuse.outputs.verified == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -183,7 +186,7 @@ jobs:
       fail-fast: false
       matrix:
         image:
-          [open-ai-canvas-web, open-ai-canvas-backend, open-ai-canvas-agent]
+          [bashart-web, bashart-backend, bashart-agent]
     # 不同提交可并行编译，但同一镜像的可变标签更新必须串行。
     concurrency:
       group: image-tags-${{ matrix.image }}-${{ github.ref }}
@@ -207,13 +210,13 @@ jobs:
           IMAGE: ghcr.io/${{ needs.prepare.outputs.owner }}/${{ matrix.image }}
           VERSION_TAG: ${{ needs.prepare.outputs.image_tag }}
           DIGEST_DIR: ${{ runner.temp }}/digests
-          EXPECTED_DIGESTS: ${{ matrix.image == 'open-ai-canvas-backend' && '2' || '1' }}
+          EXPECTED_DIGESTS: ${{ matrix.image == 'bashart-backend' && '2' || '1' }}
         run: bash .github/scripts/promote-image.sh
 
   release:
     name: Publish release assets
     # 上游 checks 可能被跳过，默认的 success() 会因此连带跳过本任务，所以显式只看 publish 结果。
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.publish.result == 'success' }}
+    if: ${{ github.repository == 'AetherNo2332/bashArt' && vars.BASHART_PUBLISH_ENABLED == 'true' && !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.publish.result == 'success' }}
     needs: publish
     runs-on: ubuntu-latest
     permissions:

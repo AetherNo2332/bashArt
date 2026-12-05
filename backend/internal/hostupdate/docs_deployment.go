@@ -18,7 +18,7 @@ var docsDigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 var docsCommitPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 func (m *Manager) docsRepository() string {
-	return "ghcr.io/" + strings.ToLower(strings.SplitN(m.config.Repository, "/", 2)[0]) + "/open-ai-canvas-docs"
+	return imageRepositoryPrefix(m.config.Repository) + "-docs"
 }
 func (m *Manager) validDocsDigest(image string) error {
 	prefix := m.docsRepository() + "@"
@@ -47,7 +47,9 @@ func (m *Manager) inspectDocs(ctx context.Context, image string) (DocsBuild, err
 		return build, err
 	}
 	var labels struct {
-		Build string `json:"tv.yingce.docs.build"`
+		Build    string `json:"tv.yingce.docs.build"`
+		Source   string `json:"org.opencontainers.image.source"`
+		Revision string `json:"org.opencontainers.image.revision"`
 	}
 	if err = json.Unmarshal(data, &labels); err != nil {
 		return build, err
@@ -57,6 +59,14 @@ func (m *Manager) inspectDocs(ctx context.Context, image string) (DocsBuild, err
 	}
 	if build.DeploymentContract != 1 || !docsCommitPattern.MatchString(build.Commit) || build.BuildID != "docs-"+build.Commit {
 		return build, errors.New("文档构建身份或部署合同不受支持")
+	}
+	_, name, _ := strings.Cut(strings.ToLower(m.config.Repository), "/")
+	legacy := name == "open-ai-canvas" || name == "open-ai-canvas4ai"
+	if (!legacy || labels.Source != "") && !strings.EqualFold(labels.Source, "https://github.com/"+m.config.Repository) {
+		return build, errors.New("文档镜像源码仓库不匹配")
+	}
+	if (!legacy || labels.Revision != "") && labels.Revision != build.Commit {
+		return build, errors.New("文档镜像源码版本不匹配")
 	}
 	if _, err = time.Parse(time.RFC3339, build.BuiltAt); err != nil {
 		return build, errors.New("文档构建时间无效")

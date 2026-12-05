@@ -2,12 +2,12 @@
   <img src="web/public/logo.svg" width="88" alt="影策 logo">
 </p>
 
-<h1 align="center">影策</h1>
+<h1 align="center">bashArt</h1>
 
 <p align="center">让一个故事，从文字走向银幕</p>
 
 <p align="center">
-  <a href="https://github.com/AetherNo2332/open-ai-canvas4AI">本仓库</a> ·
+  <a href="https://github.com/AetherNo2332/bashArt">本仓库</a> ·
   <a href="https://github.com/ddcat-ai/open-ai-canvas">上游</a> ·
   <a href="docs/content/docs/overview/features.mdx">功能</a> ·
   <a href="docs/content/docs/overview/quick-start.mdx">文档</a> ·
@@ -16,7 +16,7 @@
 
 影策是一个开源的 AI 影视与短剧创作工作台。上传一本小说，流水线会完成改编、拆集、建角色、出分镜，再逐段生成视频并合成成片；需要自由发挥时，可以在无限画布上用节点组织图片、视频、文本和 3D 预演，也可以让 Agent 直接在画布上动手。模型渠道、技能、插件、素材和计费都可以自部署、自管理。
 
-本仓库跟随 [ddcat-ai/open-ai-canvas](https://github.com/ddcat-ai/open-ai-canvas) 同步，画布云端 Agent 使用本仓库自己的实现：独立 Node Pi Worker（`agent/`）负责会话与工具循环，模型调用、审批、计费和画布写入都回到后端校验，部署时多一个 `agent` 服务。
+bashArt 从 [AetherNo2332/open-ai-canvas4AI](https://github.com/AetherNo2332/open-ai-canvas4AI) 迁入，采用独立仓库与镜像命名空间；历史 Release 保留在原仓库。[迁移与发布说明](MIGRATION.md)。本仓库跟随 [ddcat-ai/open-ai-canvas](https://github.com/ddcat-ai/open-ai-canvas) 同步，画布云端 Agent 使用本仓库自己的实现：独立 Node Pi Worker（`agent/`）负责会话与工具循环，模型调用、审批、计费和画布写入都回到后端校验，部署时多一个 `agent` 服务。
 
 <p align="center">
   <img src="assets/screenshots/storyboard.jpg" alt="短剧制作：分镜视图，每段显示镜头、台词、参考图和视频生成状态" width="100%">
@@ -164,7 +164,7 @@
 ### 宿主机启动
 
 ```bash
-git clone https://github.com/AetherNo2332/open-ai-canvas4AI.git open-ai-canvas
+git clone https://github.com/AetherNo2332/bashArt.git open-ai-canvas
 cd open-ai-canvas
 
 # 使用 Git 忽略的目录保存本地开发数据和缓存
@@ -235,11 +235,11 @@ docker compose -f docker-compose.local.yml up -d --build
 
 ### 官方 Release 镜像（推荐，支持后台在线更新）
 
-适用于使用 systemd 的 Linux 服务器。先从[本仓库 Releases](https://github.com/AetherNo2332/open-ai-canvas4AI/releases)选择包含 backend、web、Agent 三份镜像、Host Updater 二进制和 `SHA256SUMS` 的已发布版本，将下方 `vX.Y.Z` 替换为该版本：
+适用于使用 systemd 的 Linux 服务器。先从[本仓库 Releases](https://github.com/AetherNo2332/bashArt/releases)选择包含 backend、web、Agent 三份镜像、Host Updater 二进制和 `SHA256SUMS` 的已发布版本，将下方 `vX.Y.Z` 替换为该版本：
 
 ```bash
 CANVAS_RELEASE=vX.Y.Z
-curl -fsSL "https://raw.githubusercontent.com/AetherNo2332/open-ai-canvas4AI/${CANVAS_RELEASE}/scripts/install-server-image.sh" \
+curl -fsSL "https://raw.githubusercontent.com/AetherNo2332/bashArt/${CANVAS_RELEASE}/scripts/install-server-image.sh" \
   | sudo env CANVAS_IMAGE_TAG="${CANVAS_RELEASE}" REPOSITORY_REF="${CANVAS_RELEASE}" bash
 ```
 
@@ -258,7 +258,7 @@ sudo docker compose --env-file .env -f docker-compose.deploy.yml logs -f --tail=
 需要运行自行修改的源码时，可以使用源码安装脚本：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/AetherNo2332/open-ai-canvas4AI/main/scripts/install-server.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/AetherNo2332/bashArt/main/scripts/install-server.sh | sudo bash
 ```
 
 脚本使用 PostgreSQL、Redis、独立 Agent 和源码构建叠加层，但不安装 Host Updater；该部署不属于后台在线更新管理范围，需自行构建、备份和升级。根目录的 `docker-compose.yml`、`docker-compose.local.yml` 和自行编写的两容器 SQLite 编排用于本地试运行，不作为默认服务器部署方案。

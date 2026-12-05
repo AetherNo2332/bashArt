@@ -7,8 +7,9 @@
 ## 报告漏洞
 
 请不要通过公开 Issue 披露尚未修复的漏洞。优先使用 GitHub 仓库的
-[Private vulnerability reporting](https://github.com/ddcat-ai/open-ai-canvas/security/advisories/new)，
-或发送邮件至 `ddcat666@126.com`。
+[bashArt 私密安全报告](https://github.com/AetherNo2332/bashArt/security/advisories/new)。
+
+bashArt 保留影策上游的 MIT 署名；本仓库特有问题由 bashArt 维护者接收和处理。
 
 报告中请包含受影响版本、复现步骤、影响范围和可行的缓解建议。请勿访问、下载或修改不属于你的数据，也不要对公开实例进行持续压测。
 
