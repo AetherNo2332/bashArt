@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/protocol"
 )
 
 // BillingRepository 是计费协调器所需的窄持久化合同。
@@ -117,6 +117,12 @@ func (c *BillingCoordinator) CheckRetryEligibility(orderID string) error {
 	return nil
 }
 
+// TerminalFailure 是上游已明确返回失败终态的窄接口；generation.TerminalError 实现它。
+type TerminalFailure interface {
+	error
+	TerminalStatus() protocol.Status
+}
+
 // BillingFailureRequiresReview 判断失败收尾是否必须进入待核对：
 // 上游未明确给出终态且错误像连接中断、订单状态不可读或已经是 uncertain、
 // 或本次任务存在成功的计费调用时，都不能直接退款。
@@ -126,7 +132,7 @@ func (c *BillingCoordinator) BillingFailureRequiresReview(orderID string, taskID
 	}
 	// 上游已明确返回失败终态时，原因里的 timeout、524 等字样是上游自述，不代表本地连接中断；
 	// 是否仍有成功的计费调用照常由下面的订单和调用日志检查决定。
-	var terminal generation.TerminalError
+	var terminal TerminalFailure
 	if !errors.As(err, &terminal) && BillingFailureUncertain(err) {
 		return true
 	}
