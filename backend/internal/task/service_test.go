@@ -21,7 +21,7 @@ func taskTestRepo(t *testing.T) (*repository.Repository, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Task{}, &model.BillingOrder{}, &model.ApiCallLog{}); err != nil {
+	if err := db.AutoMigrate(&model.Task{}, &model.BillingOrder{}, &model.ApiCallLog{}, &model.Project{}, &model.CanvasProject{}, &model.EcommerceProject{}, &model.Resource{}); err != nil {
 		t.Fatal(err)
 	}
 	sqlDB, _ := db.DB()
