@@ -366,46 +366,43 @@ func providerConfigOptionValue(value any) string {
 }
 
 func (s *Service) createTextReplayTask(userID string, req CreateTaskRequest, normalizedInput map[string]any) (*model.Task, error) {
-	prompt := strings.TrimSpace(req.Prompt)
-	if prompt == "" {
-		prompt = strings.TrimSpace(fmt.Sprint(normalizedInput["prompt"]))
-	}
-	if prompt == "" {
-		return nil, errors.New("prompt is required")
-	}
-	taskType := strings.TrimSpace(req.Type)
-	if err := validateTaskType(taskType); err != nil {
-		return nil, err
-	}
-	task := model.Task{
-		ID: newID(), UserID: userID, TraceID: req.TraceID, RequestID: req.RequestID, ProjectID: req.ProjectID,
-		Type: taskType, Status: model.TaskStatusTextReplay, Stage: "文本持久化（前端自管）", Progress: 5,
-		Prompt: prompt, Operation: req.Operation, Provider: req.Provider, Model: strings.TrimSpace(req.Model),
-	}
-	if req.creationPrepare != nil {
-		ensureTaskInputClientOperationID(normalizedInput, req.ClientOperationID)
-		encoded, encodeErr := json.Marshal(normalizedInput)
-		if encodeErr != nil {
-			return nil, encodeErr
-		}
-		task.InputJSON = string(encoded)
-		req.creationPrepare.Order = nil
-		return &task, nil
-	}
-	inputJSON, err := s.serializeAdmittedTaskInput(req, normalizedInput)
+	value, err := taskmod.CreateTextReplay(textReplayHost{service: s, req: req}, taskmod.TextReplayRequest{
+		UserID: userID, TraceID: req.TraceID, RequestID: req.RequestID, ProjectID: req.ProjectID,
+		Type: req.Type, Prompt: req.Prompt, Operation: req.Operation, Provider: req.Provider, Model: req.Model,
+		ClientOperationID: req.ClientOperationID, Input: normalizedInput,
+	})
 	if err != nil {
 		return nil, err
 	}
-	task.InputJSON = inputJSON
-	policy, err := s.RuntimePolicy()
+	return taskForOutput(*value), nil
+}
+
+// textReplayHost 把 Service 的创建准备期、密钥保护、配额写入与日志接到 task 端口。
+type textReplayHost struct {
+	service *Service
+	req     CreateTaskRequest
+}
+
+func (h textReplayHost) NewTaskID() string { return newID() }
+
+func (h textReplayHost) HasCreationPrepare() bool { return h.req.creationPrepare != nil }
+
+func (h textReplayHost) CompleteCreationPrepare(*model.Task) { h.req.creationPrepare.Order = nil }
+
+func (h textReplayHost) ProtectSecrets(input map[string]any) error {
+	return h.service.protectTaskSecrets(input)
+}
+
+func (h textReplayHost) CreateWithinQuota(value *model.Task) error {
+	policy, err := h.service.RuntimePolicy()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := s.createTaskWithinStorageQuota(&task, nil, policy, nil); err != nil {
-		return nil, err
-	}
-	_ = s.log(userID, task.ID, "info", "文本持久化任务已创建（前端自管）", "")
-	return taskForOutput(task), nil
+	return h.service.createTaskWithinStorageQuota(value, nil, policy, nil)
+}
+
+func (h textReplayHost) Log(userID, taskID, level, message, payload string) error {
+	return h.service.log(userID, taskID, level, message, payload)
 }
 
 func validateTaskType(taskType string) error {
