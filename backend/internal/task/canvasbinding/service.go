@@ -51,6 +51,16 @@ func (s *Service) ReadSubmission(ctx context.Context, p identity.Principal, canv
 	}
 	return TaskHandle{TaskID: binding.TaskID, VersionID: base.ResultVersionID, Receipt: receipt}, nil
 }
+
+// taskCanvasScope 把画布 id 与其真实项目 id 分开；无项目归属的画布任务 ProjectID 为空。
+func taskCanvasScope(tx *repository.Repository, ownerID, canvasID string) (string, string) {
+	projectID := ""
+	if canvas, err := tx.CanvasProjectForUser(ownerID, canvasID); err == nil {
+		projectID = canvas.ProjectID
+	}
+	return projectID, canvasID
+}
+
 func (s *Service) Submit(ctx context.Context, p identity.Principal, req SubmitRequest) (TaskHandle, error) {
 	if !p.HasScope("generation.submit") || p.Role == "viewer" {
 		return TaskHandle{}, &commands.Error{Reason: "permission_denied", Message: "没有任务提交权限"}
@@ -188,7 +198,7 @@ func (s *Service) Submit(ctx context.Context, p identity.Principal, req SubmitRe
 		if prepared.Task.ID == "" || prepared.Task.UserID != p.OwnerID || prepared.Task.Status != model.TaskStatusQueued {
 			return nil, nil, fmt.Errorf("invalid prepared task")
 		}
-		prepared.Task.ProjectID, prepared.Task.CanvasID = req.Command.CanvasID, req.Command.CanvasID
+		prepared.Task.ProjectID, prepared.Task.CanvasID = taskCanvasScope(tx, p.OwnerID, req.Command.CanvasID)
 		if err = s.submitter.Commit(ctx, tx, prepared); err != nil {
 			return nil, nil, err
 		}
