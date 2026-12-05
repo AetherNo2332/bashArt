@@ -2,12 +2,11 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
@@ -32,97 +31,60 @@ func (s *Service) taskLifecycle() *taskLifecycleCoordinator {
 }
 
 func (w *taskLifecycleCoordinator) retryTask(userID string, id string) (*model.Task, error) {
-	s := w.service
-	if s.IsDraining() {
-		return nil, &AppError{Status: 503, Code: 503, Message: "服务正在维护，暂不接受任务重试", Retryable: true}
-	}
-	task, err := s.repo.TaskForUser(userID, id)
-	if err != nil {
-		return nil, err
-	}
-	if err := validateTaskRetryState(task); err != nil {
-		return nil, err
-	}
-	if err := s.taskBilling().CheckRetryEligibility(task.BillingOrderID); err != nil {
-		if errors.Is(err, errTaskBillingReview) {
-			return nil, BadAuthRequest("上一次调用费用仍在核对中，处理完成前不能重复提交")
-		}
-		return nil, err
-	}
-	if isContentModerationFailure(task.Error) {
-		return nil, BadAuthRequest(contentModerationRetryMessage)
-	}
-	decryptedInput, err := s.decryptTaskInputJSON(task.InputJSON)
-	if err != nil {
-		return nil, err
-	}
-	var billingInput map[string]any
-	if err := json.Unmarshal([]byte(decryptedInput), &billingInput); err != nil {
-		return nil, err
-	}
-	if err := s.requireTaskGenerationFeatures(userID, task.ProjectID, task.Type, task.Operation, task.WorkbenchKind, billingInput); err != nil {
-		return nil, err
-	}
-	if err := s.prepareLogicalTaskRetry(task, billingInput); err != nil {
-		return nil, err
-	}
-	if err := s.requireCustomChannelsForTaskInput(billingInput); err != nil {
-		return nil, err
-	}
-	billingOrder, err := s.cappedRetryBillingOrder(userID, task, billingInput)
-	if err != nil {
-		return nil, err
-	}
-	policy, err := s.RuntimePolicy()
-	if err != nil {
-		return nil, err
-	}
-	if err := s.ensureTaskProjectActive(userID, task.ProjectID); err != nil {
-		return nil, err
-	}
-	task, err = s.repo.RetryTaskWithBilling(userID, task, billingOrder, policy.Task.ActiveTaskLimit, authorizeRetryBillingRelease)
-	if errors.Is(err, repository.ErrCanvasTaskRequiresNewVersion) {
-		return nil, &AppError{Status: 409, Code: 409, Reason: "canvas_task_retry_requires_new_version", Message: "请回到画布重新生成，原作品与版本记录会保留"}
-	}
-	if errors.Is(err, repository.ErrTaskBillingReview) {
-		return nil, BadAuthRequest("上一次调用费用仍在核对中，处理完成前不能重复提交")
-	}
-	if errors.Is(err, repository.ErrInsufficientCredits) {
-		return nil, BadAuthRequest("积分不足，请先使用兑换码充值")
-	}
-	if errors.Is(err, repository.ErrActiveTaskLimit) {
-		return nil, BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", policy.Task.ActiveTaskLimit))
-	}
-	if errors.Is(err, repository.ErrTaskNotRetryable) {
-		return nil, BadAuthRequest("任务已被其他请求重新入队，请勿重复重试")
+	value, err := taskmod.NewRetryer(w.service.repo, retryHost{service: w.service}).Retry(userID, id)
+	var life *taskmod.LifecycleError
+	if errors.As(err, &life) {
+		return nil, &AppError{Status: life.Status, Code: life.Code, Reason: kernel.ErrorReason(life.Reason), Message: life.Message, Retryable: life.Retryable}
 	}
 	if err != nil {
 		return nil, err
 	}
-	_ = s.log(userID, task.ID, "info", "任务已重新入队", "")
-	return taskForOutput(*task), nil
+	return taskForOutput(*value), nil
 }
 
-func validateTaskRetryState(task *model.Task) error {
-	if task.MediaRecoveryJSON != "" {
-		return BadAuthRequest("作品已生成，请使用重试保存，不要重复生成")
+// retryHost 把 Service 的重试前置能力接到 task 的窄端口，不暴露完整组合根。
+type retryHost struct{ service *Service }
+
+func (h retryHost) Draining() bool { return h.service.IsDraining() }
+
+func (h retryHost) DecryptInput(raw string) (string, error) {
+	return h.service.decryptTaskInputJSON(raw)
+}
+
+func (h retryHost) RequireTaskFeatures(userID, projectID, taskType, operation, workbenchKind string, input map[string]any) error {
+	return h.service.requireTaskGenerationFeatures(userID, projectID, taskType, operation, workbenchKind, input)
+}
+
+func (h retryHost) PrepareLogicalRetry(value *model.Task, input map[string]any) error {
+	return h.service.prepareLogicalTaskRetry(value, input)
+}
+
+func (h retryHost) RequireCustomChannels(input map[string]any) error {
+	return h.service.requireCustomChannelsForTaskInput(input)
+}
+
+func (h retryHost) CappedRetryBillingOrder(userID string, value *model.Task, input map[string]any) (*model.BillingOrder, error) {
+	return h.service.cappedRetryBillingOrder(userID, value, input)
+}
+
+func (h retryHost) ActiveTaskLimit() (int, error) {
+	policy, err := h.service.RuntimePolicy()
+	if err != nil {
+		return 0, err
 	}
-	if task.Status == model.TaskStatusSubmissionUncertain {
-		return BadAuthRequest("上游接单状态尚未确认，请核对原任务，不能重新生成")
-	}
-	if task.CreationSubmissionID != nil {
-		return creationConflict("智能创作重做需要新的报价批准，请回到创作会话继续")
-	}
-	if task.AgentRunID != "" || task.GenerationID != "" || strings.HasPrefix(task.Operation, "cloud_agent") || taskHasAgentOrigin(task.InputJSON) {
-		return BadAuthRequest("Agent 重试需要新的幂等键和预算校验，请回到 Agent 对话重新发送")
-	}
-	if task.Status != model.TaskStatusFailed && task.Status != model.TaskStatusCancelled {
-		return errors.New("only failed or cancelled tasks can be retried")
-	}
-	if task.ProviderCancelStatus == model.ProviderCancelStatusRequested {
-		return BadAuthRequest("上游取消状态仍在确认中，请确认费用结果后再重试")
-	}
-	return nil
+	return policy.Task.ActiveTaskLimit, nil
+}
+
+func (h retryHost) EnsureProjectActive(userID, projectID string) error {
+	return h.service.ensureTaskProjectActive(userID, projectID)
+}
+
+func (h retryHost) CheckRetryEligibility(orderID string) error {
+	return h.service.taskBilling().CheckRetryEligibility(orderID)
+}
+
+func (h retryHost) Log(userID, taskID, level, message, payload string) error {
+	return h.service.log(userID, taskID, level, message, payload)
 }
 
 func taskUpstreamSubmitted(task *model.Task) bool {
