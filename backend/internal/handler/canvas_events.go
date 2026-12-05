@@ -11,8 +11,10 @@ import (
 )
 
 // registerCanvasEventsRoute 挂载画布命令事件公共读面（PR189 D1）。
-// 由 RegisterUserDataRoutes 在 sync-status 读路由旁调用一次；路由必须与
-// openapi.yaml 的 /canvas-projects/{id}/events 保持一致（合同守卫）。
+// 由 RegisterCanvasAPI 在 canvas 路由分组（history/realtime 旁）调用一次；
+// 不放进 RegisterUserDataRoutes：该文件与其中函数的行数已被架构守卫
+// baseline 冻结，加行即违规。路由必须与 openapi.yaml 的
+// /canvas-projects/{id}/events 保持一致（合同守卫）。
 func registerCanvasEventsRoute(r *gin.RouterGroup, svc *service.Service) {
 	r.GET("/canvas-projects/:id/events", canvasEventsHandler(svc))
 }

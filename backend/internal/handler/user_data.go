@@ -561,7 +561,6 @@ func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 		c.Header("Cache-Control", "no-store")
 		ok(c, status)
 	})
-	registerCanvasEventsRoute(r, svc)
 	r.POST("/canvas-projects/:id/edit-lease", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
