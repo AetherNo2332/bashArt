@@ -188,7 +188,7 @@ func (s *Service) Submit(ctx context.Context, p identity.Principal, req SubmitRe
 		if prepared.Task.ID == "" || prepared.Task.UserID != p.OwnerID || prepared.Task.Status != model.TaskStatusQueued {
 			return nil, nil, fmt.Errorf("invalid prepared task")
 		}
-		prepared.Task.ProjectID = req.Command.CanvasID
+		prepared.Task.ProjectID, prepared.Task.CanvasID = req.Command.CanvasID, req.Command.CanvasID
 		if err = s.submitter.Commit(ctx, tx, prepared); err != nil {
 			return nil, nil, err
 		}

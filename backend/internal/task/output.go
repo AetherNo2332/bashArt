@@ -22,6 +22,7 @@ type Summary struct {
 	ID                        string                     `json:"id"`
 	ClientOperationID         string                     `json:"clientOperationId,omitempty"`
 	ProjectID                 string                     `json:"projectId,omitempty"`
+	CanvasID                  string                     `json:"canvasId,omitempty"`
 	Type                      string                     `json:"type"`
 	Status                    model.TaskStatus           `json:"status"`
 	Stage                     string                     `json:"stage"`
@@ -121,6 +122,7 @@ func SummaryOf(value model.Task) Summary {
 		ID:                        value.ID,
 		ClientOperationID:         InputClientOperationID(value.InputJSON),
 		ProjectID:                 value.ProjectID,
+		CanvasID:                  value.CanvasID,
 		Type:                      value.Type,
 		Status:                    value.Status,
 		Stage:                     value.Stage,
