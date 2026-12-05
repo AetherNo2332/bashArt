@@ -1,5 +1,5 @@
 # CHANGELOG
-## v1.8.3(6426fe4)
+## v1.8.3(8230a84)
 
 - 修复画布任务 ProjectID 语义回归：命令提交与分镜拆分恢复 ProjectID = canvasID，同时继续双写 CanvasID；Agent 读画布、`task_get`、运行上下文重建与节点新版本校验恢复原有行为。
 - 视频任务前置校验恢复只覆盖 `video_*`，canvas_video 不再被误拦；删除画布时清理任务 canvas_id 残留，项目任务保留真实项目归属。
