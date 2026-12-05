@@ -52,13 +52,10 @@ func (s *Service) ReadSubmission(ctx context.Context, p identity.Principal, canv
 	return TaskHandle{TaskID: binding.TaskID, VersionID: base.ResultVersionID, Receipt: receipt}, nil
 }
 
-// taskCanvasScope 把画布 id 与其真实项目 id 分开；无项目归属的画布任务 ProjectID 为空。
-func taskCanvasScope(tx *repository.Repository, ownerID, canvasID string) (string, string) {
-	projectID := ""
-	if canvas, err := tx.CanvasProjectForUser(ownerID, canvasID); err == nil {
-		projectID = canvas.ProjectID
-	}
-	return projectID, canvasID
+// taskCanvasScope 是画布任务写入的过渡作用域：ProjectID 继续保留画布 ID，
+// 同时双写 CanvasID，供迁移期列表和回填双读。真实项目归属的切换留待独立迁移。
+func taskCanvasScope(canvasID string) (string, string) {
+	return canvasID, canvasID
 }
 
 func (s *Service) Submit(ctx context.Context, p identity.Principal, req SubmitRequest) (TaskHandle, error) {
@@ -198,7 +195,7 @@ func (s *Service) Submit(ctx context.Context, p identity.Principal, req SubmitRe
 		if prepared.Task.ID == "" || prepared.Task.UserID != p.OwnerID || prepared.Task.Status != model.TaskStatusQueued {
 			return nil, nil, fmt.Errorf("invalid prepared task")
 		}
-		prepared.Task.ProjectID, prepared.Task.CanvasID = taskCanvasScope(tx, p.OwnerID, req.Command.CanvasID)
+		prepared.Task.ProjectID, prepared.Task.CanvasID = taskCanvasScope(req.Command.CanvasID)
 		if err = s.submitter.Commit(ctx, tx, prepared); err != nil {
 			return nil, nil, err
 		}

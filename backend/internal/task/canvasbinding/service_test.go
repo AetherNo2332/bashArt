@@ -95,6 +95,22 @@ func TestRetryCreatesOneTaskAndOneWake(t *testing.T) {
 		t.Fatal("reused operation accepted")
 	}
 }
+func TestSubmitKeepsCanvasProjectCompatAndWritesCanvasID(t *testing.T) {
+	s, db, _, _, p, req, _ := taskFixture(t)
+	handle, err := s.Submit(context.Background(), p, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value model.Task
+	if err := db.First(&value, "id = ?", handle.TaskID).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 迁移期 dual-write：旧消费点仍按 ProjectID 取画布，新的列表/回填读 CanvasID。
+	if value.ProjectID != req.Command.CanvasID || value.CanvasID != req.Command.CanvasID {
+		t.Fatalf("task scope = project:%q canvas:%q", value.ProjectID, value.CanvasID)
+	}
+}
+
 func TestAdmissionUsesDurableBindingRatherThanRevertedNodeTaskMetadata(t *testing.T) {
 	s, db, repo, cs, p, req, stub := taskFixture(t)
 	first, err := s.Submit(context.Background(), p, req)

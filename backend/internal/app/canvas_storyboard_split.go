@@ -152,11 +152,7 @@ func (s *Service) prepareCanvasStoryboardSplit(userID, canvasID string, req Canv
 	if err != nil {
 		return nil, err
 	}
-	projectID := ""
-	if canvas, err := s.repo.CanvasProjectForUser(plan.Prepared.Task.UserID, canvasID); err == nil {
-		projectID = canvas.ProjectID
-	}
-	plan.Prepared.Task.ProjectID, plan.Prepared.Task.CanvasID = projectID, canvasID
+	plan.Prepared.Task.ProjectID, plan.Prepared.Task.CanvasID = canvasID, canvasID
 	var normalized map[string]any
 	if err := json.Unmarshal([]byte(plan.Prepared.Task.InputJSON), &normalized); err != nil {
 		return nil, err

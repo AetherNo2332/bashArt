@@ -56,6 +56,7 @@ func (s *Service) SubmitPrevis(ctx context.Context, p identity.Principal, req Pr
 			return nil, nil, commands.BadAuthRequest("预演任务准入失败")
 		}
 		prepared.Task.ProjectID = req.Command.CanvasID
+		prepared.Task.CanvasID = req.Command.CanvasID
 		if err = s.submitter.Commit(ctx, tx, prepared); err != nil {
 			return nil, nil, err
 		}
