@@ -74,7 +74,6 @@
     {"id":"internal/app/cloud_agent_runtime.go:signature:CloudAgentEvent.Payload","max":1,"reason":"存量运行事件载荷为 map；改为 json.RawMessage 后删除本条"},
     {"id":"internal/app/cloud_agent_skill_usage.go:func:cloudAgentSkillUsageFromEvents:complexity","max":31,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/app/cloud_agent_storyboard.go:func:prepareCloudAgentStoryboardCreate:complexity","max":25,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/app/cloud_agent_task_facts.go:func:cloudAgentTaskDiagnostic:complexity","max":26,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/app/cloud_agent_tool_repair.go:func:cloudAgentTrackToolRepair:complexity","max":26,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/app/cloud_agent_user_errors.go:func:classifyUserFacingTaskError:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/app/cloud_agent_vision.go:file_lines","max":1089,"reason":"存量超大文件：按职责拆分，行数下降后同步下调或删除本条"},
