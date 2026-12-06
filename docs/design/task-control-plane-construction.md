@@ -616,7 +616,7 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | R5b | `ecommerce_adapter_wiring` | ecommerce 组合根/测试 | R5 ecommerce | ecommerce target authorizer/sink 真实注册；通用 task 不再特判 ecommerce metadata；跨账号项目负例 |
 | R6a | `taskcenter_query_adapter` | 新增 `backend/internal/taskadapters/taskcenter/**`、`backend/internal/authz/principal_scope*.go`、对应测试 | R4 scope / R3 task | 任务中心查询适配器只消费 `task.ControlPlane`；`ScopeUser` 由纯 resolver 解析，多 owner 有界聚合；`task.Filter` 不新增 scope 字段；不接 handler、不迁 web |
 | R6b | `drama_shortplay_adapter` | 新增 `backend/internal/taskadapters/drama/**`、`shortplay/**`，必要的适配器测试 | R4/R5 | drama/shortplay 的 target authorizer/sink 只消费 task 公共契约；旧 `CreateTask`/`DramaJob` 直写点登记退出，不在旧 app 旁路加深 |
-| R6c-backend | `taskcenter_handler` | `backend/internal/handler/routes.go` 任务查询段、新增 `backend/internal/app/taskcenter_runtime.go`、对应测试 | R6a | app 构造生产 `taskcenter.QueryAdapter`；handler 用已铸造 Principal 查询；`TaskSummary` 摘要桥登记 `TASKCENTER-04` |
+| R6c-backend | `taskcenter_handler` | `backend/internal/handler/routes.go` 任务查询段、新增 `backend/internal/app/taskcenter_runtime.go`、`backend/internal/model/models_task.go` 的 owner_kind 默认写点、`backend/internal/repository/repository_task_controlplane.go` 的 owner-fenced 批量摘要读、对应测试 | R6a | 先补齐新任务 `owner_kind` 写入；app 构造生产 `taskcenter.QueryAdapter`；handler 用已铸造 Principal 查询；`TaskSummary` 摘要桥登记 `TASKCENTER-04`；`projectId` 过滤暂在 app 摘要桥内完成并登记 `TASKCENTER-05` |
 | R6c-web | `taskcenter_client` | `web/src/services/api/task-center.ts`、`web/src/pages/tasks/**`、对应测试 | R6a | 列表/详情/轮询按 `SessionScope` 捕获；旧 scope 响应丢弃；不把 scope 传给后端作授权依据 |
 | R6 | `cleanup_and_guard` | `backend/internal/architecture/**`、`backend/internal/service/**`、`service.go` 组合根、旧 `canvas/tasks`、baseline、文档收口 | 全部 | 统一 SinkRouter、注册 drama/shortplay、删除旧直写；架构守卫落地；`TaskForUser` 旁路、`OwnerScopes()` 新用法、`project_id=canvas_id` 双写和旧生命周期清零或登记；baseline 只减不增 |
 
@@ -782,7 +782,11 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | TASKCENTER-02 | web 任务中心列表/轮询未按 `SessionScope` 捕获请求 | 切号后旧响应可能覆盖新账号视图 | web task center | R6c-web |
 | TASKCENTER-03 | app 尚未构造生产 `taskcenter.QueryAdapter` | task 控制面与 scope registry 只在测试中组装 | app composition root | R6c-backend |
 | TASKCENTER-04 | HTTP 任务查询响应暂保留 `TaskSummary` 形状 | web 仍消费旧 DTO，直接切 `task.View` 会扩大 R6c 范围 | app runtime + web task center | R6 cleanup |
-| TASK-OWNERKIND-01 | 旧 `CreateTask` 写出的任务 `owner_kind` 为空 | 迁移只回填历史行，旧写入口未同步 stamp owner kind | app task creation + task model | R6 cleanup |
+| TASK-OWNERKIND-01 | 旧 `CreateTask` 写出的任务 `owner_kind` 为空 | 迁移只回填历史行，旧写入口未同步 stamp owner kind | app task creation + task model | R6c-backend 关闭新写入点 |
+| TASK-OWNERKIND-02 | v118 之后、R6c-backend 之前产生的空 `owner_kind` 行不在迁移回填范围内 | 迁移是一次性回填，部署窗口内仍可能写入空值 | task model + 数据修复脚本 | R6 cleanup 复核/回填 |
+| TASKCENTER-05 | `projectId` 过滤暂由 app 摘要桥执行 | canvas target 尚未在所有写入口写入，控制面 `task.Filter.Target` 不能直接接收 `projectId` | app runtime + canvas target 写入 | R6 cleanup |
+| TASKCENTER-07 | handler 只注册 `ScopeUser`，workspace/team 多 owner 查询未接 | 成员存储与 resolver 尚未实现 | authz + handler | R6 cleanup 后按真实需求 |
+| TASK-TARGET-WRITE-01 | 旧 `CreateTask` 不写 `target_kind/target_id` | 控制面只能按 owner 查询，target 过滤依赖旧 `ProjectID`/`CanvasID` | app task creation + canvas/drama/ecommerce 写点 | R6 cleanup |
 | TASK-COMPOSEROOT-01 | canvas/ecommerce 各自私有 `SinkRouter`，drama/shortplay 未注册 | 组合根未统一，结果投递没有单一路由面 | app composition root + task | R6 cleanup |
 | CLOUD-AGENT-PREWARM-01 | prewarm 使用创建者用户 principal，不是 agent 运行身份 | 没有 run/lease 事实 | cloud agent | R6 |
 | CLOUD-AGENT-CLI-01 | canvas-cli/legacy 非 Pi 运行仍使用用户 principal | 旧运行协议没有 agent grant | cloud agent | R6 |
@@ -1088,7 +1092,7 @@ R4b 关闭 `ADAPTER-01` 的“组合根未接线”部分，但没有关闭 `ID-
 | R5b `ecommerce_adapter_wiring` | `cd backend; go test -count=1 ./internal/taskadapters/ecommerce ./internal/task`；新增组合根用例用 `go test -count=1 ./internal/app -run '<ecommerce 接线用例>'` |
 | R6a `taskcenter_query_adapter` | `cd backend; go test -count=1 ./internal/taskadapters/taskcenter ./internal/authz ./internal/task` |
 | R6b `drama_shortplay_adapter` | `cd backend; go test -count=1 ./internal/taskadapters/drama ./internal/taskadapters/shortplay ./internal/task` |
-| R6c-backend `taskcenter_handler` | `cd backend; go test -count=1 ./internal/handler -run '<任务查询用例>'`；`go test -count=1 ./internal/app -run '<taskcenter 构造用例>'` |
+| R6c-backend `taskcenter_handler` | `cd backend; go test -count=1 ./internal/model ./internal/repository -run '<owner_kind|ControlOwner 用例>'`；`go test -count=1 ./internal/handler -run '<任务查询用例>'`；`go test -count=1 ./internal/app -run '<taskcenter 构造用例>'` |
 | R6c-web `taskcenter_client` | `cd web; bun test <任务列表/轮询测试文件>`；`bun run typecheck` |
 | R6 `cleanup_and_guard` | `cd backend; go test -count=1 ./internal/architecture`；按失败信息只下调/删除 baseline，不新增条目 |
 
@@ -1130,16 +1134,19 @@ R4b 关闭 `ADAPTER-01` 的“组合根未接线”部分，但没有关闭 `ID-
 
 | 施工线 | 独占写入范围 | 目标 | 明确不做 |
 | --- | --- | --- | --- |
-| R6c-backend `taskcenter_handler` | `backend/internal/handler/routes.go` 任务查询段、`backend/internal/app/taskcenter_runtime.go`（新增）、必要的 handler/app 测试 | 新增 app 级 `TaskCenterQuery`，用 `authz.Factory.User` 铸造 Principal、`authz.NewScopeRegistry` 注册 `ScopeUser`、构造 `taskcenter.NewQueryAdapter`；`GET /tasks` 与 `GET /tasks/:id` 改走适配器；HTTP 响应暂保留现有 `TaskSummary` 形状 | 不改 web、不改 task 核心、不改 drama/shortplay、不删旧 app 方法 |
+| R6c-backend `taskcenter_handler` | `backend/internal/handler/routes.go` 任务查询段、`backend/internal/app/taskcenter_runtime.go`（新增）、`backend/internal/model/models_task.go` 的 owner_kind 默认写点、`backend/internal/repository/repository_task_controlplane.go` 的 owner-fenced 批量摘要读、必要的 handler/app/model/repository 测试 | 先补齐新任务 `owner_kind` 写入；新增 app 级 `TaskCenterQuery`，用 `authz.Factory.User` 铸造 Principal、`authz.NewScopeRegistry` 注册 `ScopeUser`、构造 `taskcenter.NewQueryAdapter`；`GET /tasks` 与 `GET /tasks/:id` 改走适配器；HTTP 响应暂保留现有 `TaskSummary` 形状；`projectId` 过滤在 app 摘要桥内完成 | 不改 web、不改 task 核心、不改 drama/shortplay、不删旧 app 方法、不在控制面 `task.Filter` 新增 project 字段 |
 | R6c-web `taskcenter_client` | `web/src/services/api/task-center.ts`、`web/src/pages/tasks/**`、对应 web 测试 | 列表/详情请求捕获 `SessionScope`，切号后旧响应 fail closed；轮询在 scope 变化时取消；任务中心只消费统一列表/详情合同 | 不改 handler、不改后端 DTO 字段语义、不新增页面私有查询 |
 
 **R6c-backend 硬门禁。**
 
+- `owner_kind` 写点先于查询切换：`model.Task` 在 `OwnerKind` 为空且 `UserID` 非空时默认 `user`，与 v118 回填同口径；普通 `CreateTask`、text replay、canvas prepared task、agent 兼容写入口都必须被覆盖。新增任务必须能被控制面列表查到，不能出现“切换后列表静默变空”。
 - handler 不再把 `user.ID` 直接传给 `TasksWithOptions`；必须经 `authz.Factory.User` 铸造 Principal，账号禁用/未知角色 fail closed。
 - `GET /tasks` 的空 scope 只能查调用者自己的 owner；请求参数不能携带 owner/scope 列表。
 - `GET /tasks/:id` 跨 owner 与不存在都返回 404，不泄漏存在性。
 - 适配器未构造、scope registry 为空、Principal 缺失时返回 503/500 稳定错误，不回退旧查询。
-- 现有 HTTP 响应形状是迁移桥：控制面先按 owner 授权并返回 `task.View`，app 运行时只对已授权 ID 做 owner-fenced 摘要补充；不得用摘要补充替代控制面查询，也不得把 scope 列表塞进 `task.Filter`。该桥登记为 `TASKCENTER-04`，R6 cleanup 在 web 迁到统一 DTO 后删除。
+- 现有 HTTP 响应形状是迁移桥：控制面先按 owner 授权并返回 `task.View`，app 运行时只对已授权 ID 做 owner-fenced 摘要补充；不得用摘要补充替代控制面查询，也不得把 scope 列表塞进 `task.Filter`。摘要桥必须按控制面已授权 ID 批量读 `model.Task`，再次校验 `owner_kind/user_id`，补 billing 与 providerRequestId；禁止 `repo.Task(id)` 裸读。该桥登记为 `TASKCENTER-04`，R6 cleanup 在 web 迁到统一 DTO 后删除。
+- `projectId` 是查询过滤，不是授权输入。控制面先按 owner 授权，app 摘要桥再按 `ProjectID`/`CanvasID` 过滤，并沿用有界分页；不得把 `projectId` 直接当 `TargetRef` 传给控制面。该临时口径登记为 `TASKCENTER-05`，R6 cleanup 在 canvas target 写入/回填完成后改 `task.Filter.Target`。
+- 摘要桥只补展示字段，不改变控制面排序与可见集：先按控制面返回顺序取 ID，再批量读同 owner 行；过滤后为空就返回空页，不能回退旧 `TasksWithOptions`。`activeOnly` 在控制面 `task.Filter.Statuses` 内完成，不能依赖摘要桥二次裁剪。
 
 **R6c-web 硬门禁。**
 
@@ -1147,10 +1154,10 @@ R4b 关闭 `ADAPTER-01` 的“组合根未接线”部分，但没有关闭 `ID-
 - 轮询 timer 在 scope 变化或组件卸载时取消，不能让旧 scope 的 timer 继续请求。
 - 任务详情/日志/操作仍走现有 `task-center.ts` 合同；不把 scope 传给后端作为授权依据。
 
-**R6 cleanup 保留项。** 统一 `SinkRouter`、canvas/ecommerce/drama/shortplay 生产注册、旧 `CreateTask` 直写删除、`TASK-QUERY-01` 批量迁移、`CANVAS-SUBMIT-01`、`CANVAS-AUTHZ-01`、`TASK-COMPOSEROOT-01` 全部在 cleanup 收口；本轮不得为了“先跑通”在消费端补第二套身份或任务状态机。
+**R6 cleanup 保留项。** 统一 `SinkRouter`、canvas/ecommerce/drama/shortplay 生产注册、旧 `CreateTask` 直写删除、`TASK-QUERY-01` 批量迁移、`CANVAS-SUBMIT-01`、`CANVAS-AUTHZ-01`、`TASK-COMPOSEROOT-01`、`TASK-TARGET-WRITE-01`、`TASKCENTER-05` 全部在 cleanup 收口；本轮不得为了“先跑通”在消费端补第二套身份或任务状态机。
 
 **本轮新增/变更债务。**
 
 - `TASKCENTER-01` 拆为 handler 段（R6c-backend）与 web 段（R6c-web），handler 段完成即关闭该条目的 handler 部分。
 - `DRAMA-ADAPTER-01`、`SHORTPLAY-ADAPTER-01` 的退出阶段改为 R6 cleanup；R6b 只关闭 materializer 端口和负例。
-- 新增 `TASKCENTER-02`（web scope 捕获）、`TASKCENTER-03`（app 生产适配器）、`TASKCENTER-04`（TaskSummary 摘要桥）、`TASK-COMPOSEROOT-01`（统一 sink 路由）。
+- 新增 `TASKCENTER-02`（web scope 捕获）、`TASKCENTER-03`（app 生产适配器）、`TASKCENTER-04`（TaskSummary 摘要桥）、`TASKCENTER-05`（projectId 摘要桥过滤）、`TASKCENTER-07`（workspace/team 多 owner 未接 handler）、`TASK-OWNERKIND-02`（v118 后空 owner_kind 行）、`TASK-TARGET-WRITE-01`（canvas target 未写）、`TASK-COMPOSEROOT-01`（统一 sink 路由）。
