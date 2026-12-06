@@ -779,3 +779,14 @@ R1 只做基础契约和前端 scope 底座，不迁消费者，不改 `app/task
 - 本轮不修 canvas/ecommerce 当前模块的表面问题，不把 D2 的锁/镜像逻辑继续复制到 canvas 业务层。
 
 R1 通过后，按 §8.0 进入 R2：task 公共契约骨架。消费者迁移面对的是已提交的稳定契约，而不是另一套临时接口。
+
+### 13.4 R1 实际结果（2026-12-06）
+
+| 提交 | 内容 | 验证 |
+| --- | --- | --- |
+| `0eb18aa57` | `identity` 纯类型与 additive Principal、`authz` PrincipalFactory/TargetAuthorizer/TargetRegistry/Grant 校验、`authz` 架构角色 | `go test -count=1 ./internal/identity ./internal/authz` 通过；首次 `go test ./internal/architecture` 因既有物化函数被注释推到 288 行而失败 |
+| `1079dee58` | 12 个生产文件的身份口径注释，标记消费端直接构造为 ID-08 迁移债务 | `gofmt -l` 无输出；`go test ./internal/app ./internal/canvas ./internal/canvas/commands ./internal/task/canvasbinding -run '^$'` 通过 |
+| `d26481df3` | 前端 `SessionScope` 类型、校验、比较和 key/lock/journal/pairing 派生 | `bun test test/session-scope.test.ts` 8 pass / 0 fail |
+| `e98c4df5f` | 将 `materializer` 迁移债务注释移出函数体，恢复架构行数门禁 | `go test -count=1 ./internal/architecture` 通过 |
+
+R1 未关闭：ID-01/ID-02/ID-03/ID-06/ID-08/ID-12 仍需 R2–R5 的 task target/lease、canvas adapter、cloud agent 和 cleanup 处理；ID-07/D2-01 仍需 R4 接同步层。R2 只增加 task 公共契约，不改旧 `app/task` 生命周期。
