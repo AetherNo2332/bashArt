@@ -222,7 +222,7 @@ export const CANVAS_EVENT_NOTIFY_BATCH_MS = 40;
 /** ignored 数据承载未安装连续失败阈值（D2-24：重复失败→置 reset 核对标记触发权威核对，禁止静默已同步）。 */
 const IGNORED_FAILURE_STREAK_FOR_RESET_CHECK = 2;
 
-/** R5-B 一次性诊断去重（scope 粒度）。 */
+/** R5-B 一次性诊断去重（scope+reason 粒度：多阶段降级各自可观测一次）。 */
 const degradedWarnedScopes = new Set<string>();
 
 /**
@@ -236,8 +236,9 @@ function emptyPairLoad(degraded: boolean): CanvasPairLoad {
 }
 
 function warnDegradedOnce(scope: string, reason: string) {
-    if (degradedWarnedScopes.has(scope)) return;
-    degradedWarnedScopes.add(scope);
+    const key = `${scope}|${reason}`;
+    if (degradedWarnedScopes.has(key)) return;
+    degradedWarnedScopes.add(key);
     // B4：降级=确认持久写入关闭；展示层不得把会话内存确认呈现为「已持久/已同步」（persisted:false / isCanvasEventPersistenceDegraded 口径）。
     console.warn("画布事件确认持久写入已关闭（互斥锁或存储不可用），本会话仅内存确认；重载后将自 after=0 全量重建", { scope, reason });
 }
@@ -599,14 +600,30 @@ export async function readCanvasConfirmedBaselineEntries(scope = getActiveUserSc
  * 锁内信封新鲜读→逐画布：内容未变（哈希相等）不触碰（保护事件锚定世代存活）；变更=旧 current 降 previous、
  * current={anchored:false 显式哨兵（B3）, builtAtSeq:0, content}。B2 防嵌套死锁：公开持锁入口、内部走无锁私有路径、
  * 不回调任何其它持锁公开函数；调用方若已持锁（缝内）严禁调用本函数。
+ *
+ * R5-B 边界澄清（回归修复：core-recheck 无锁重载断链，协调者裁决口径实现）：「确认持久写入关闭」约束的是
+ * **新确认协议**（检查点键=新协议门禁，无锁/降级时永不落盘；配对提交降级 persisted:false 语义不变）。
+ * 旧链基线键=D2 前既存缓存面，且读取侧（readCanvasConfirmedBaselineEntries）恒读磁盘——写入侧若在无锁环境
+ * 只写会话镜像即构成读写不对称，破坏旧链「持久→重载回读」闭环（既有回归测试证明该语义在 D2 前是通的）。
+ * 故无锁能力=环境无跨标签页互斥协作者：回退**单上下文直写磁盘**（并发面等价 D2 前整 map 直写）+诊断；
+ * 磁盘亦不可写才回退会话镜像。裁定建议登记于修复报告，供协调者审议后写入设计文字。
  */
 export async function writeCanvasConfirmedBaselinesLegacy(entries: Array<{ canvasId: string; project: CanvasProject }>): Promise<boolean> {
     const scope = getActiveUserScope();
     const locks = resolvePairLocks();
     if (!locks) {
-        warnDegradedOnce(scope, "locks-unavailable-baseline");
-        await applyLegacyToKeyValue(mirrorKeyValue(scope), entries);
-        return false;
+        warnDegradedOnce(scope, "locks-unavailable-baseline-disk-fallback");
+        try {
+            return await applyLegacyToKeyValue(
+                persistentKeyValue(() => scope),
+                entries,
+            );
+        } catch (error) {
+            if (!(error instanceof CanvasEventStorageError)) throw error;
+            warnDegradedOnce(scope, "baseline-disk-unwritable-mirror");
+            await applyLegacyToKeyValue(mirrorKeyValue(scope), entries);
+            return false;
+        }
     }
     try {
         return await locks.request(pairLockName(scope), () =>

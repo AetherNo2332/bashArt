@@ -1185,6 +1185,34 @@ test("R5-B 检查点写失败：基线已写（可回退窗口）+持久关闭+�
     expect(getCanvasCatchUpDiagnostics("canvas")?.degraded).toBe(true);
 });
 
+test("R5-B 边界澄清：无锁环境旧链基线写者回退单上下文直写磁盘（D2 前等价·回读闭环）；磁盘死回落镜像；新协议检查点两种情形均永不落盘", async () => {
+    configureCanvasPairLocks(null); // 无锁能力（navigator.locks 缺失环境语义等价；core-recheck 回归面同构）。
+    const content = titled("LEGACY-DISK");
+    const persisted = await writeCanvasConfirmedBaselinesLegacy([{ canvasId: "canvas", project: { ...content, remoteContentHash: await hashOf(content) } }]);
+    expect(persisted).toBe(true); // 直写磁盘成功=真实持久（非镜像口径）。
+    // 回读闭环：旧链读取路径（重载回读=initializeRemoteUserDataSession→loadConfirmedCanvasBaselines 同构）可见磁盘值——D2 前语义恢复。
+    const entries = await readCanvasConfirmedBaselineEntries(scope);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.title).toBe("LEGACY-DISK");
+    expect(warns.some((entry) => entry.reason === "locks-unavailable-baseline-disk-fallback")).toBe(true); // 诊断可观测（B4 面）。
+    // 新确认协议不因此放宽：配对提交仍 persisted:false、检查点键磁盘零写（R5-B 核心契约原样）。
+    const store = createCanvasConfirmPairStore({ scopeProvider: () => scope });
+    const pairDoc = titled("PAIR-MIRROR");
+    const commitResult = await store.commit({ ...storeCommitArgs("canvas", pairDoc, 4), contentHash: await hashOf(pairDoc) });
+    expect(commitResult).toMatchObject({ status: "committed", persisted: false });
+    expect(disk.get(checkpointDiskKey())).toBeUndefined();
+    // 磁盘亦不可写：旧链写者回落会话镜像（返回 false），磁盘零痕。
+    const innerSet = localforage.setItem;
+    localforage.setItem = (async (key: string, value: unknown) => {
+        if (String(key).includes("confirmed-baselines")) throw new Error("隔离 VM 假存储写入失败");
+        return innerSet(key, value);
+    }) as typeof localforage.setItem;
+    const persistedDead = await writeCanvasConfirmedBaselinesLegacy([{ canvasId: "canvas2", project: titled("MIRROR-ONLY") }]);
+    expect(persistedDead).toBe(false);
+    expect(readEnvelopeDisk().canvases["canvas2"]).toBeUndefined(); // 镜像承接不落磁盘。
+    expect(warns.some((entry) => entry.reason === "baseline-disk-unwritable-mirror")).toBe(true);
+});
+
 // ===== R5/D2-28 跨标签页并发屏障（真实互斥锁=被测对象；共享假存储；断言=两键实际内容，非调用顺序） =====
 
 function storeCommitArgs(canvasId: string, content: CanvasProject, eventSeq: number, epoch = "e1", expected?: CanvasCommitExpectation) {
