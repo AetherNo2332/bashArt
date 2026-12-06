@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -70,8 +71,13 @@ func TestCanvasCommandServicesDenyAllWhenStrictConstructionFails(t *testing.T) {
 	if cmds == nil {
 		t.Fatal("fail-closed service is nil")
 	}
-	err := denyCanvasCommand(nil, nil, identity.Principal{}, "", "canvas.write")
-	if !errors.Is(err, commands.ErrAuthorizeRequired) {
+	if _, _, err := service.CanvasCommandServicesStrict(); !errors.Is(err, commands.ErrRepositoryRequired) {
+		t.Fatalf("strict construction error = %v, want ErrRepositoryRequired", err)
+	}
+	if !errors.Is(service.canvasCommandErr, commands.ErrRepositoryRequired) {
+		t.Fatalf("cached error = %v", service.canvasCommandErr)
+	}
+	if err := denyCanvasCommand(context.Background(), nil, identity.Principal{}, "", "canvas.write"); !errors.Is(err, commands.ErrAuthorizeRequired) {
 		t.Fatalf("deny-all authorizer = %v, want ErrAuthorizeRequired", err)
 	}
 }

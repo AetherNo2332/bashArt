@@ -125,6 +125,7 @@ func validateEnvelope(lease task.ExecutionLease, envelope task.ResultEnvelope) e
 func validateBinding(binding *model.TaskControlBinding, lease task.ExecutionLease) error {
 	if binding.OwnerKind != string(lease.Owner.Kind) || binding.OwnerID != lease.Owner.ID ||
 		binding.TargetKind != string(lease.Target.Kind) || binding.TargetID != lease.Target.ID ||
+		binding.ConsumerKind != string(ConsumerCanvas) ||
 		binding.Epoch != lease.Epoch || binding.GrantID != lease.GrantID {
 		return ErrLeaseMismatch
 	}

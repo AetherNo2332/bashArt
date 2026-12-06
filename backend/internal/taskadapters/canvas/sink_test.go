@@ -119,6 +119,9 @@ func TestCanvasSinkRejectsBadAuthority(t *testing.T) {
 		{name: "grant mismatch", mutate: func(_ *task.ExecutionLease, _ *task.ResultEnvelope, r *fakeSinkRepository) {
 			r.binding.GrantID = "other"
 		}, want: ErrLeaseMismatch},
+		{name: "consumer mismatch", mutate: func(_ *task.ExecutionLease, _ *task.ResultEnvelope, r *fakeSinkRepository) {
+			r.binding.ConsumerKind = "ecommerce"
+		}, want: ErrLeaseMismatch},
 		{name: "expired binding grant", mutate: func(_ *task.ExecutionLease, _ *task.ResultEnvelope, r *fakeSinkRepository) {
 			r.binding.GrantExpiresAt = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 		}, want: ErrLeaseInvalid},

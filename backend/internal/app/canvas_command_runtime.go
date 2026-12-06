@@ -20,14 +20,13 @@ func (s *Service) CanvasCommandServices() (*commands.Service, *tasks.Service) {
 	if s.canvasCommands != nil && s.canvasTasks != nil {
 		return s.canvasCommands, s.canvasTasks
 	}
-	cmds, ts, err := s.CanvasCommandServicesStrict()
-	if err == nil {
+	if cmds, ts, err := s.CanvasCommandServicesStrict(); err == nil {
 		return cmds, ts
 	}
-	s.canvasCommandErr = err
-	denied := commands.NewService(s.repo, commands.ServiceOptions{Authorize: denyCanvasCommand})
-	s.canvasCommands = denied
-	s.canvasTasks = tasks.NewService(s.repo, denied, s.CanvasTaskSubmitter(), s.CanvasTaskOptions())
+	if s.canvasCommands == nil || s.canvasTasks == nil {
+		s.canvasCommands = commands.NewService(s.repo, commands.ServiceOptions{Authorize: denyCanvasCommand})
+		s.canvasTasks = tasks.NewService(s.repo, s.canvasCommands, s.CanvasTaskSubmitter(), s.CanvasTaskOptions())
+	}
 	return s.canvasCommands, s.canvasTasks
 }
 
@@ -35,11 +34,11 @@ func (s *Service) CanvasCommandServices() (*commands.Service, *tasks.Service) {
 // A nil repository, missing target authorizer, or sink construction error is a
 // construction failure and must not be silently downgraded.
 func (s *Service) CanvasCommandServicesStrict() (*commands.Service, *tasks.Service, error) {
-	if s.canvasCommands != nil && s.canvasTasks != nil && s.canvasCommandErr == nil {
-		return s.canvasCommands, s.canvasTasks, nil
-	}
 	if s.canvasCommandErr != nil {
 		return nil, nil, s.canvasCommandErr
+	}
+	if s.canvasCommands != nil && s.canvasTasks != nil && s.canvasResultSink != nil {
+		return s.canvasCommands, s.canvasTasks, nil
 	}
 	if s.repo == nil {
 		s.canvasCommandErr = commands.ErrRepositoryRequired
@@ -58,13 +57,13 @@ func (s *Service) CanvasCommandServicesStrict() (*commands.Service, *tasks.Servi
 		s.canvasCommandErr = err
 		return nil, nil, err
 	}
-	s.canvasCommandMode = true
 	s.canvasCommands = cmds
 	s.canvasTasks = tasks.NewService(s.repo, cmds, s.CanvasTaskSubmitter(), s.CanvasTaskOptions())
-	if _, err := s.CanvasTaskResultSink(); err != nil {
+	if _, err = s.CanvasTaskResultSink(); err != nil {
 		s.canvasCommandErr = err
 		return nil, nil, err
 	}
+	s.canvasCommandMode = true
 	return s.canvasCommands, s.canvasTasks, nil
 }
 
@@ -78,7 +77,7 @@ func (s *Service) CanvasTaskResultSink() (*canvasadapter.ResultSink, error) {
 	if s.canvasResultSinkErr != nil {
 		return nil, s.canvasResultSinkErr
 	}
-	if s.canvasTasks == nil {
+	if s.canvasTasks == nil || s.repo == nil {
 		s.canvasResultSinkErr = errors.New("canvas result sink: task service is not wired")
 		return nil, s.canvasResultSinkErr
 	}
