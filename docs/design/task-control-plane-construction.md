@@ -608,7 +608,8 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | R4 | `web_session_scope_integration` | `web/src/lib/user-session.ts`、`web/src/lib/user-scope.ts`、`web/src/services/user-data-sync.ts`、对应测试 | R1 web | 同步锁/journal/配对键由 `SessionScope` 派生；切号/pagehide flush；旧 scope 迟到写回负例 |
 | R4 | `authz_scope_resolver` | 新增 `backend/internal/authz/scope*.go`、对应测试 | R1 identity/authz | `ScopeRef`/`ResolvedScope`/`ScopeResolver` 纯契约；按 scope kind 注册；未注册、空 scope、越权扩权 fail-closed；不接 repository |
 | R5 | `cloud_agent_identity` | `backend/internal/app/cloud_agent_*.go`、cloud agent 专用测试 | R4 canvas/R4b | Agent principal 来自 run grant；actor=`agent:<runID>`；画布写入走 canvas adapter/Mutate；移除 owner 全权构造和 `ProjectID` 当 canvas 身份 |
-| R5 | `ecommerce_adapter` | 新增 `backend/internal/taskadapters/ecommerce/**`、ecommerce 组合根/测试 | R3 | ecommerce target authorizer/sink 注册；通用 task 不再特判 ecommerce metadata；跨账号项目负例 |
+| R5 | `ecommerce_adapter_skeleton` | 新增 `backend/internal/taskadapters/ecommerce/**` | R3 | ecommerce target authorizer/sink 纯适配器与负例；不接组合根 |
+| R5b | `ecommerce_adapter_wiring` | ecommerce 组合根/测试 | R5 ecommerce | ecommerce target authorizer/sink 真实注册；通用 task 不再特判 ecommerce metadata；跨账号项目负例 |
 | R6 | `drama_shortplay_taskcenter` | `backend/internal/taskadapters/drama/**`、`shortplay/**`、任务中心、web 任务列表/SSE | R4/R5 | 三个消费者只消费 task 公共契约；任务中心和事件流统一；旧查询旁路登记删除 |
 | R6 | `cleanup_and_guard` | `backend/internal/architecture/**`、`backend/internal/service/**`、旧 `canvas/tasks`、baseline、文档收口 | 全部 | 架构守卫落地；`TaskForUser` 旁路、`OwnerScopes()` 新用法、`project_id=canvas_id` 双写和旧生命周期清零或登记；baseline 只减不增 |
 
@@ -875,3 +876,19 @@ R4 已完成 scope 解析基础契约和前端会话隔离；`canvas_adapter` �
 - scope 查询裁决已写入 §3.3.2：解析和扩权归 `authz`，task 只查询已解析 owner 范围内的任务，业务项目查询留在各业务域。
 - `WEB-SCOPE-01`：`SessionScope.generation` 只做内存迟到写回判定，不进入持久化键；否则刷新或同账号重登会读不到上一会话未提交 journal。
 - 前端 `installUserSessionFlush` 在应用入口注册一次，仅尽力落盘本地状态，不宣称服务端已保存。
+
+### 13.8 下一轮派发边界（2026-12-06）
+
+本轮三条施工线并行，文件范围互不重叠；每个 agent 只暂存自己声明的路径，完成一个可评审切片即提交。
+
+| 施工线 | 独占写入范围 | 本轮目标 | 明确不做 |
+| --- | --- | --- | --- |
+| R4b `canvas_adapter_wiring` | `backend/internal/app/canvas_command_runtime.go`、`canvas_bridge.go`、`canvas_events_bridge.go`、`canvas_storyboard_split.go`、`canvas_task_submitter.go`、`service.go`、新增 canvas 接线测试；必要时 `backend/internal/canvas/commands/service.go` 及其测试 | canvas authorizer/sink 在组合根真实接线；命令服务缺授权器 fail closed；旧空 options 路径登记退出条件 | 不改 cloud agent、ecommerce、handler、authz 契约 |
+| R5 `ecommerce_adapter_skeleton` | 新增 `backend/internal/taskadapters/ecommerce/**` | ecommerce target authorizer/result sink 纯适配器、有界 grant、跨账号负例 | 不接组合根，不改 app/service.go |
+| R5 `cloud_agent_identity` | `backend/internal/app/cloud_agent_*.go`、新增 app 级身份适配 helper、cloud agent 专项测试 | cloud agent 不再本地构造 owner 全权；统一从 `authz` 铸造 Principal，缺失/禁用 fail closed | 不改 canvas 接线文件、service.go、ecommerce、handler |
+
+施工纪律：
+
+- 只跑本切片编译/类型检查和专项测试；不跑全量套件，不跨包 sweep。
+- 测试可暂时红，但必须提交并写清真实输出、未跑项和债务 ID；硬门禁（跨账号、空 principal、过期 grant）不得跳过。
+- 不碰其他并发会话未提交的 `handler/response*.go`、`app/errors*.go`、`apierr/**`、`retrypolicy/**`、`openapi.yaml` 等文件。
