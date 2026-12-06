@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v1.8.3(ddd3741)
+
+- 任务中心查询从 `app` 组合根迁出：新增 `internal/taskcenter` 域服务，handler 改走窄端口 `TaskCenterQuery`，适配器缺失时返回 503 而不回退旧查询；装配收敛到 `backend/cmd/server` 的单一 `task.ControlService` 单例，供后续 worker 与结果投递复用。
+- 任务输出整形与用户可读错误分类下沉到 `internal/task`，`app` 对应文件改为纯转发，净减约 450 行；新增 `owner_kind` 默认写点与 owner-fenced 批量摘要读，保证新旧任务都能被控制面按 owner 查到。
+- 架构守卫新增 `internal/app` 收缩棘轮（文件、行数、导出声明三档，冻结值取自已提交内容），组合根文档口径统一为 `cmd/server` 唯一组合根、`app` 只减不增。
+- 本版本为重构中间态：`task.ControlService` 仍未接生产提交与 worker 投递，`TASK-CONTROL-WIRING-01`、`TASK-DELIVERY-01` 等债务仍开放，详见 `docs/design/task-control-plane-construction.md`。
+
 ## v1.8.3(fb404e8)
 
 - 后端架构守卫新增 `internal/app` 收缩棘轮：按文件冻结行数和导出声明，新增文件（含测试）一律失败；目标是把 app 拆空，让 `cmd/server` 成为唯一组合根。
