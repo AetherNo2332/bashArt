@@ -1,12 +1,13 @@
 # CHANGELOG
 
-## v1.8.3(a0ed756)
+## v1.8.3(ced5e56)
 
 - 新增 8 个基础能力包：`apierr`（reason 注册表与安全错误投影）、`retrypolicy`（纯退避与可重试判定）、`config`（typed 部署配置与脱敏 Secret）、`policysettings`（typed 策略与 revision CAS）、`durablejob`（claim/lease/terminal CAS）、`correlation`（request/trace 上下文）、`audit`（typed 审计事件与事务写入）、`redact`（Header/Query/Body/Text/URL/DSN 统一脱敏）。消费端不得再自建同类实现。
 - handler/app/platform/logging/repository 接入上述能力：错误响应统一走 `apierr` 投影与 `retrypolicy` 判定，request/trace ID 由 `correlation` 生成并贯穿上下文，渠道与恢复路径写入 typed 审计，上游地址与敏感字段统一脱敏。
 - `task/runtime`、`generation` 的上游地址脱敏改为委托 `redact`，删除各自的 URL/IP 正则副本。
 - 新增基础能力总纲、侦察文档组、施工编排与断点报告；`package_roles.go` 登记 8 个新包为 domain。
 - 提交 `.codegraph/.gitignore`，忽略本机 CodeGraph 索引数据库。
+- 已知软门禁：CAPABILITY-APP-SHRINK-01 —— app-shrink 棘轮与基础能力线在 internal/app 的接线冲突（87 条指标超冻结值 + 1 个新增 app 测试文件），不放宽基线，移入域包后收敛。
 - 本版本为重构中间态：基础能力只完成合同与首批消费，S8 起仍为规划；`internal/app` 拆空、task 生产接线与 ecommerce 闭环仍未完成，债务见 `docs/design/foundational-capability-prerequisites.md` 与 `docs/design/task-control-plane-construction.md`。
 
 ## v1.8.3(ddd3741)
