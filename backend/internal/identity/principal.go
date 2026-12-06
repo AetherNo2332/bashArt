@@ -1,6 +1,8 @@
 package identity
 
-// Principal is constructed by host identity services, never from command bodies.
+// Principal is minted by the authz layer, never reconstructed by consumers from
+// users, bindings, command bodies, or metadata. The ID/OwnerID/Scopes fields are
+// legacy compatibility during migration; new code uses Actor/Owner/Capabilities.
 type Principal struct {
 	ID       string   `json:"id"`
 	OwnerID  string   `json:"ownerId"`
@@ -18,6 +20,8 @@ func (p Principal) HasScope(scope string) bool {
 	return false
 }
 
+// OwnerScopes is deprecated compatibility for unmigrated callers. New code must
+// obtain capabilities from authz and must not mint an owner-wide principal.
 func OwnerScopes() []string {
 	return []string{"canvas.read", "canvas.write", "resource.read", "resource.write", "generation.submit", "settings.write", "share.manage"}
 }
