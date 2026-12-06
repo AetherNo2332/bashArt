@@ -272,3 +272,20 @@ func TestResultSinkRegisterIsFailClosed(t *testing.T) {
 		t.Fatalf("want ErrSinkAlreadyRegistered, got %v", err)
 	}
 }
+
+func TestSinkRouterRejectsEmptyConsumerAndUnregisteredRoute(t *testing.T) {
+	sink, _, _, lease, envelope, _ := dramaSinkFixture(t)
+	router := task.NewSinkRouter()
+	if err := router.Register("", sink); !errors.Is(err, task.ErrSinkConsumerRequired) {
+		t.Fatalf("want ErrSinkConsumerRequired, got %v", err)
+	}
+	if err := router.Route(context.Background(), lease, envelope); !errors.Is(err, task.ErrSinkNotRegistered) {
+		t.Fatalf("want ErrSinkNotRegistered, got %v", err)
+	}
+	if err := sink.Register(router); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if err := router.Route(context.Background(), lease, envelope); err != nil {
+		t.Fatalf("route registered sink: %v", err)
+	}
+}

@@ -777,8 +777,10 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | TASK-WORKER-02 | `ClaimNextControlTask` 不按 consumer/worker 能力过滤 | 领取面没有 consumer 路由 | task worker | R6 |
 | DRAMA-ADAPTER-01 | drama 适配器骨架已存在，但未接组合根；旧 `CreateTask`/DramaJob 直写仍在 | `service.go` 组合根是单 writer，R6b 只做适配器，接线统一推迟 | drama composition root | R6 cleanup |
 | SHORTPLAY-ADAPTER-01 | shortplay 适配器骨架已存在，但未接组合根；旧直写仍在 | `service.go` 组合根是单 writer，R6b 只做适配器，接线统一推迟 | shortplay composition root | R6 cleanup |
-| DRAMA-MATERIALIZER-01 | drama sink 已复核 lease，但 `MaterializeLeased` 尚无生产实现 | 旧 drama 写回仍走 app 旁路 | drama adapter | R6 cleanup |
-| SHORTPLAY-MATERIALIZER-01 | shortplay sink 已复核 lease，但 `MaterializeLeased` 尚无生产实现 | 旧 shortplay 写回仍走 app 旁路 | shortplay adapter | R6 cleanup |
+| DRAMA-ADAPTER-02 | 旧 drama 提交仍走 `CreateTask(userID, ...)` 并直写 `DramaJob`，本包不得加深该旁路 | 组合根单 writer，R6b 只登记退出点 | drama composition root + app submission | R6 cleanup |
+| SHORTPLAY-ADAPTER-02 | 旧 shortplay 提交仍走 `CreateTask(userID, ...)` 并直连 `ShortplayJob`，本包不得加深该旁路 | 组合根单 writer，R6b 只登记退出点 | shortplay composition root + app submission | R6 cleanup |
+| DRAMA-MATERIALIZER-01 | drama sink 已复核 lease；`PendingMaterializer` fail closed，尚无生产 `MaterializeLeased` | 旧 drama 写回仍走 app 旁路 | drama adapter | R6 cleanup |
+| SHORTPLAY-MATERIALIZER-01 | shortplay sink 已复核 lease；`PendingMaterializer` fail closed，尚无生产 `MaterializeLeased` | 旧 shortplay 写回仍走 app 旁路 | shortplay adapter | R6 cleanup |
 | TASKCENTER-02 | web 任务中心列表/轮询未按 `SessionScope` 捕获请求 | 切号后旧响应可能覆盖新账号视图 | web task center | R6c-web |
 | TASKCENTER-03 | app 尚未构造生产 `taskcenter.QueryAdapter` | task 控制面与 scope registry 只在测试中组装 | app composition root | R6c-backend |
 | TASKCENTER-04 | HTTP 任务查询响应暂保留 `TaskSummary` 形状 | web 仍消费旧 DTO，直接切 `task.View` 会扩大 R6c 范围 | app runtime + web task center | R6 cleanup |
