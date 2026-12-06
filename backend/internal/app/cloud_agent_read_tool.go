@@ -178,11 +178,12 @@ func cloudAgentReadMediaVersions(repo *repository.Repository, userID string, sta
 	if len(args.NodeIDs) != 1 || len(args.FocusNodeIDs) != 0 || args.Depth != nil || args.Offset != 0 || args.ConnectionOffset != 0 || args.StoryboardOffset != 0 || args.IncludeRelated != nil || args.Connections != "" {
 		return nil, BadAuthRequest("media_versions 需要一个 nodeIds，不接收画布分页或连线参数")
 	}
+	principal, err := cloudAgentRunPrincipal(repo, state, userID, identity.CapabilityRead)
+	if err != nil {
+		return nil, err
+	}
 	cs := commands.NewService(repo, commands.ServiceOptions{})
-	// ID-08 旧路径迁移债务：此处由消费端直接构造 owner Principal；R4/R5 必须改为消费 authz
-	// 铸造的 Principal/Grant 或 task ExecutionLease。禁止复制到新调用点，当前不能据此宣称授权边界已修复。
-	p := identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: identity.OwnerScopes()}
-	page, err := cs.ReadMediaVersions(context.Background(), p, state.Request.CanvasID, args.NodeIDs[0])
+	page, err := cs.ReadMediaVersions(context.Background(), principal, state.Request.CanvasID, args.NodeIDs[0])
 	if err != nil {
 		return nil, BadAuthRequest(err.Error())
 	}

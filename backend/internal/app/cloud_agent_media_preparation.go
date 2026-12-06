@@ -124,10 +124,12 @@ func (s *Service) cloudAgentMediaPreparationContext(run *model.CloudAgentExecuti
 		return a, err
 	}
 	if a.Intent == "new_version" {
-		// ID-08 旧路径迁移债务：此处由消费端直接构造 owner Principal；R4/R5 必须改为消费 authz
-		// 铸造的 Principal/Grant 或 task ExecutionLease。禁止复制到新调用点，当前不能据此宣称授权边界已修复。
+		principal, err := cloudAgentPrincipal(s.repo, run, identity.CapabilityRead)
+		if err != nil {
+			return a, err
+		}
 		cs, _ := s.CanvasCommandServices()
-		if _, err := cs.ReadSnapshot(context.Background(), identity.Principal{ID: run.UserID, OwnerID: run.UserID, Role: "owner", ClientID: "agent:" + run.ID, Scopes: identity.OwnerScopes()}, state.Request.CanvasID); err != nil {
+		if _, err := cs.ReadSnapshot(context.Background(), principal, state.Request.CanvasID); err != nil {
 			return a, err
 		}
 	}

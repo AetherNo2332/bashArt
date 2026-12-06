@@ -162,12 +162,11 @@ func (s *Service) resolveCloudAgentStoryboardArgs(run *model.CloudAgentExecution
 	if a.StoryboardNodeID == "" {
 		return a, nil
 	}
+	principal, err := cloudAgentPrincipal(s.repo, run, identity.CapabilityRead)
+	if err != nil {
+		return a, err
+	}
 	cs, _ := s.CanvasCommandServices()
-	// ID-08 旧路径迁移债务：本文件两处 owner Principal 均由消费端直接构造
-	// （resolveCloudAgentStoryboardArgs、registerCloudAgentStoryboardTask）；R4/R5
-	// 必须改为消费 authz 铸造的 Principal/Grant 或 task ExecutionLease。禁止复制到
-	// 新调用点，当前不能据此宣称授权边界已修复。
-	principal := identity.Principal{ID: run.UserID, OwnerID: run.UserID, Role: "owner", ClientID: "agent:" + run.ID, Scopes: identity.OwnerScopes()}
 	snapshot, err := cs.ReadSnapshot(context.Background(), principal, state.Request.CanvasID)
 	if err != nil {
 		return a, err
@@ -235,8 +234,11 @@ func registerCloudAgentStoryboardTask(repo *repository.Repository, run *model.Cl
 			}
 		}
 	}
+	p, err := cloudAgentPrincipal(repo, run, identity.CapabilityRead, identity.CapabilityWrite)
+	if err != nil {
+		return err
+	}
 	cs := commands.NewService(repo, commands.ServiceOptions{})
-	p := identity.Principal{ID: run.UserID, OwnerID: run.UserID, Role: "owner", ClientID: binding.ClientID, Scopes: identity.OwnerScopes()}
 	snap, err := cs.ReadSnapshot(context.Background(), p, canvasID)
 	if err != nil {
 		return err
