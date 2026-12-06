@@ -1,6 +1,7 @@
 package model
 
 import (
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -81,6 +82,11 @@ type Task struct {
 }
 
 func (t *Task) BeforeCreate(tx *gorm.DB) error {
+	// owner_kind 与 v118 回填同口径：user_id 非空的历史写入口默认归到
+	// user owner，避免控制面查询按 owner_kind 过滤时看不到新任务。
+	if t.OwnerKind == "" && strings.TrimSpace(t.UserID) != "" {
+		t.OwnerKind = "user"
+	}
 	if t.CreatedAtEpoch == 0 {
 		if t.CreatedAt.IsZero() {
 			t.CreatedAtEpoch = time.Now().Unix()

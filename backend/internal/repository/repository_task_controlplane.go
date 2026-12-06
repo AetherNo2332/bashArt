@@ -160,6 +160,44 @@ func (r *Repository) TasksForControlOwner(ownerKind, ownerID string, filter Task
 	return tasks, err
 }
 
+// maxControlOwnerIDBatch bounds the id batch a summary bridge may request.
+// The control plane already caps one page at 100 rows; this is a second guard
+// so a caller cannot turn an owner-fenced read into an unbounded scan.
+const maxControlOwnerIDBatch = 500
+
+// TasksForControlOwnerIDs loads the rows behind already-authorized task IDs.
+// It re-applies the owner fence instead of trusting the caller's ID list, so a
+// stale or forged ID cannot leak a row from another owner.
+func (r *Repository) TasksForControlOwnerIDs(ownerKind, ownerID string, ids []string) ([]model.Task, error) {
+	if strings.TrimSpace(ownerKind) == "" || strings.TrimSpace(ownerID) == "" {
+		return []model.Task{}, nil
+	}
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := seen[trimmed]; exists {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		unique = append(unique, trimmed)
+	}
+	if len(unique) == 0 {
+		return []model.Task{}, nil
+	}
+	if len(unique) > maxControlOwnerIDBatch {
+		unique = unique[:maxControlOwnerIDBatch]
+	}
+	var tasks []model.Task
+	err := r.db.Where("owner_kind = ? AND user_id = ? AND id IN ?", ownerKind, ownerID, unique).
+		Order("created_at desc, id desc").
+		Find(&tasks).Error
+	return tasks, err
+}
+
 // CancelTaskForControlOwner cancels a queued/running task inside one owner
 // scope. It reports false when no cancellable row matched.
 func (r *Repository) CancelTaskForControlOwner(ownerKind, ownerID, taskID string, now time.Time) (bool, error) {
