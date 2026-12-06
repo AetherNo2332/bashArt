@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## v1.8.3(fb404e8)
+
+- 后端架构守卫新增 `internal/app` 收缩棘轮：按文件冻结行数和导出声明，新增文件（含测试）一律失败；目标是把 app 拆空，让 `cmd/server` 成为唯一组合根。
+- 冻结值取自提交 `fb404e8fb` 的 Git 内容，不读取工作区；跨版本检查会拒绝代码与清单一起增长，删除或缩减后必须同步下调或删除清单条目。
+
 ## v1.8.3(1b6d378)
 
 - 仓库迁移至 `AetherNo2332/bashArt`，应用与文档镜像独立为 `ghcr.io/aetherno2332/bashart-{backend,web,agent,docs}`。显式配置旧仓库 `open-ai-canvas` 或 `open-ai-canvas4AI` 时保留原 `open-ai-canvas-*` 镜像名，同一 owner 下不会混用新旧命名空间。

@@ -50,6 +50,27 @@
 
 改代码时只能下调或删除基线条目，不得新增或调高。新代码必须满足上限。失败信息里会给出当前值和上限。
 
+## app 收缩棘轮
+
+`app_shrink_baseline.json` 单独冻结 `internal/app`，目标是最终把 app 拆空，让 `cmd/server` 成为唯一组合根。它不混入全后端 `baseline.json`，因为 app 的每个文件都有独立额度：
+
+- `internal/app:file:new`：出现任何未登记的生产或测试 `.go` 文件即失败。测试同样属于 app 增量，没有默认放行。
+- `internal/app/<file>:lines`：文件物理行数，不得超过冻结值。`_test.go` 也只冻结行数。
+- `internal/app/<file>:exported_decls`：导出函数/方法、类型、变量和常量（每个名字计一次），不得超过冻结值。测试文件不统计导出声明，因为 `TestXxx` 与测试辅助函数无法可靠区分；行数仍会拦住测试增长。
+- 既有文件行数或导出声明减少后，必须在同一提交下调对应额度；文件删除后必须删除其条目。新增文件和新增额度一律失败。
+
+冻结值来自已提交的基线提交 `fb404e8fb` 的 Git 对象，不读取工作区。工作区可能有其他并发会话的未提交改动；用工作区生成会把未经审查的增长固化成基线。重新生成只用于有意调整冻结起点，必须先审查：
+
+```powershell
+cd backend
+$env:ARCH_APP_SHRINK_REV = "<reviewed-commit>"
+go test ./internal/architecture -run '^TestWriteAppShrinkBaselineFromRevision$'
+```
+
+普通 `Check` 不写清单。跨版本命令同时比较旧/新 app 清单并扫描当前树；若旧基线还没有清单，视为规则引入前，首次允许，之后新增或增长都会被拒绝。
+
+`TestAppShrinkBaselineMatchesHEAD` 校验已提交的 app 树与清单一致；它不读取工作区里其他会话的未提交 app 改动。当前工作区的 app 增量由 `cmd/check-architecture-baseline` 在 CI 中对提交内容执行。
+
 跨版本检查同时读取明确 Git 基准的旧基线和当前源码，防止同一提交同时扩大代码和额度：
 
 ```bash
@@ -71,6 +92,7 @@ go test -count=1 ./internal/architecture
 - model 里的 GORM 写入（含别名、链式 builder、包级句柄、多返回值句柄和 `Raw`），以及纯模型、GORM 标签和非 GORM 同名方法的放行；
 - 别名隐藏的 map，以及 map 规则只约束 Agent 文件；
 - 文件、函数、闭包和包级函数字面量的规模与复杂度；
-- 基线增长、改善后未下调、通配和重复条目。
+- 基线增长、改善后未下调、通配和重复条目；
+- app 新增文件（含测试）、行数/导出声明增长、改善后未下调、删除文件未清理条目，以及跨版本基线增长。
 
 完整计划由 Backend tests（rest）分区覆盖本包；已映射的局部变更单独选择本包，并执行跨版本基线比较。
