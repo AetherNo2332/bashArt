@@ -18,6 +18,10 @@ import (
 
 // Outputs/asset registration is durable before canvas application. A crash
 // between these stages retries ONLY the command, never the provider request.
+// ID-08 migration debt: this function still reconstructs an owner-wide principal
+// from the binding row. R4/R5 must consume an authz-minted Principal/Grant or a
+// task ExecutionLease; never copy this pattern into a new call site, and never
+// treat the current behavior as a completed authorization boundary.
 func (s *Service) Materialize(ctx context.Context, taskID string) error {
 	s.materializeMu.Lock()
 	defer s.materializeMu.Unlock()
@@ -66,10 +70,6 @@ func (s *Service) Materialize(ctx context.Context, taskID string) error {
 	if err != nil {
 		return err
 	}
-	// ID-08 旧路径迁移债务：owner 主体与 attribution origin 均由消费端从 binding 行
-	// 直接构造，owner 主体带全权 Scopes；R4/R5 必须改为消费 authz 铸造的
-	// Principal/Grant 或 task ExecutionLease。禁止复制到新调用点，
-	// 当前不能据此宣称授权边界已修复。
 	p := identity.Principal{ID: binding.OwnerID, OwnerID: binding.OwnerID, ClientID: binding.ClientID, Role: "owner", Scopes: identity.OwnerScopes()}
 	origin := identity.Principal{ID: binding.ActorID, OwnerID: binding.OwnerID, ClientID: binding.ClientID}
 	req := commands.Command{Protocol: 1, CanvasID: binding.CanvasID, DocumentEpoch: binding.Epoch, ClientID: p.ClientID, OperationID: "task-result:" + taskID}
