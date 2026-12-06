@@ -751,7 +751,7 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | D2-09 | 证据映射超过实际执行范围 | 测试证据规模策略未收敛 | test strategy | R6 |
 | WEB-SCOPE-01 | `generation` 不进入 journal/确认基线持久化键 | 刷新/同账号重登必须能恢复未提交草稿；把 generation 编进键会直接丢数据 | web session/sync runtime | 长期：如引入跨标签页会话注册表再评估，当前不作为待修项 |
 | CONTROL-02 | `Subscribe` 仍返回 `ErrSubscribeUnavailable` | 事件表/outbox 尚未落地 | task event + outbox | R6 |
-| ADAPTER-01 | canvas 适配器已存在但未在组合根强制接线 | `canvas_adapter` 与 `canvas_adapter_wiring` 分轮，旧 app 路径仍在 | canvas 组合根 | R4b |
+| ADAPTER-01 | canvas 适配器已在组合根严格接线，但旧空 options 命令服务调用点仍在 | R4b 只收口生产 `CanvasCommandServices`；`canvas_bridge`、`canvas_storyboard_split`、`canvas/user_data`、`creation_canvas` 等直调点尚未迁移 | canvas 组合根 + 各旧调用点 | R6 |
 | ECOMMERCE-ADAPTER-01 | ecommerce 适配器只有纯骨架，未在组合根注册 | 组合根接线拆为 R5b，避免与 canvas 接线和 cloud agent 并行冲突 | ecommerce 组合根 | R5b |
 | ECOMMERCE-ADAPTER-02 | 通用 task 准入仍特判 `metadata.ecommerceProjectId` | 消费者迁移未完成，ecommerce 目标尚未统一走 `TargetAuthorizer` | task 准入 + ecommerce adapter | R5b/R6 |
 | CLOUD-AGENT-IDENTITY-01 | cloud agent 旧路径缺少可用的 run grant 事实时必须 fail closed | run grant 的 worker/epoch/expiry 尚未传到所有画布读取/写回调用点 | cloud agent + identity/worker | R5/R6 |
@@ -928,8 +928,11 @@ R4b 由已持有 canvas 适配器上下文的 `r4_canvas_adapter` 续做，不�
 | 提交 | 内容 | 验证 |
 | --- | --- | --- |
 | `d6c9898b1` | 组合根 `CanvasCommandServices` 改走 `CanvasCommandServicesStrict`：注入 canvas `TargetAuthorizer`，用 `commands.NewServiceStrict` 构造，缺仓储/缺授权器直接失败；失败时返回 deny-all 命令服务而不是回退 self-owner；`ResultSink` 改为消费 `ExecutionLease`，`MaterializeLeased` 先复核控制绑定、canvas 绑定与任务归属再写画布 | `go test -count=1 ./internal/taskadapters/canvas ./internal/canvas/commands ./internal/task/canvasbinding` 通过；`go test -count=1 ./internal/app -run TestCanvasCommandServices` 通过；`go test -count=1 ./internal/architecture` 通过；`go build ./internal/app/...` 通过 |
+| `b751cd1ba` | 收紧严格构造的失败态：只有命令服务、任务服务和结果 sink 全部就绪才算构造成功；中途失败不再留下半成品服务被后续 `CanvasCommandServices` 直接返回，错误缓存后统一返回 deny-all。canvas `ResultSink` 复核 `TaskControlBinding.ConsumerKind`，其他消费者的绑定不能被画布路径接受 | `go test -count=1 ./internal/taskadapters/canvas ./internal/canvas/commands ./internal/task/canvasbinding` 通过；`go test -count=1 ./internal/app -run TestCanvasCommandServices` 通过；`go test -count=1 ./internal/architecture` 通过 |
 
 R4b 关闭 `ADAPTER-01` 的“组合根未接线”部分，但没有关闭 `ID-03`：`Materialize(ctx, taskID)` 仍保留给 materialization worker 与 cloud agent 直调，作为迁移桥。新的 sink 路径已只从 `ExecutionLease` 取权威，旧直调点必须在 R5c/R6 迁完后再删除。
+
+组合根失败态口径：`CanvasCommandServicesStrict` 是可验证的构造入口，任何依赖缺失或 sink 注册失败都返回错误；`CanvasCommandServices` 是给既有调用点的兼容入口，失败时只能返回 deny-all 服务并保留 `canvasCommandErr`。不允许“部分成功”状态，也不允许在失败后回退到空 options 的 legacy 命令服务。
 
 #### 13.9.2 R5 ecommerce 实际结果
 
