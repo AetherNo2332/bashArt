@@ -324,6 +324,10 @@ func saveCreationCanvasDocumentWithHistory(repo *repository.Repository, project 
 	cmds := commands.NewService(repo, commands.ServiceOptions{})
 	expectedRev := project.Revision
 	res, err := cmds.CommitDocument(context.Background(), commands.DocumentCommitRequest{
+		// 统一身份口径：主体只能由 authz 铸造，或由 task.ExecutionLease 派生；
+		// 消费端不得从 userID/binding/metadata/请求体/cookie/持久化记录临时构造 Principal，
+		// 缺失权威必须 fail closed。本直调点仍属 ID-08 迁移债务，退出阶段 R6
+		// （见 docs/design/task-control-plane-construction.md §13.9.7 与 ADAPTER-01）。
 		Principal:        identity.Principal{ID: project.UserID, OwnerID: project.UserID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
 		CanvasID:         project.ID,
 		ClientID:         "program:bridge",

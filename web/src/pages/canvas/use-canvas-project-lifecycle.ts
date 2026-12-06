@@ -23,11 +23,13 @@ import {
     prepareCanvasForCloudAction,
     subscribeAgentCanvasRefresh,
     refreshCanvasAfterAgent,
-    applyAgentCanvasChange,
+    runCanvasEventCatchUp,
+    notifyCanvasEventChange,
+    disposeCanvasEventCatchUps,
 } from "@/services/user-data-sync";
 import { getCanvasSyncStatus } from "@/services/api/user-data";
 import { canvasEditLeases } from "@/services/canvas-edit-leases";
-import { startCanvasSyncPolling } from "@/services/canvas-sync-polling";
+import { startCanvasAuthorityProbePolling } from "@/services/canvas-event-authority-probe";
 import { subscribeCanvasRealtime } from "@/services/canvas-realtime";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { waitForCanvasSync } from "@/lib/canvas/sync-recovery";
@@ -37,6 +39,7 @@ import { useSyncProgressStore } from "@/stores/use-sync-progress-store";
 import { useUserStore } from "@/stores/use-user-store";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
 import type { CanvasHistorySnapshot } from "./use-canvas-history";
+import { installCanvasProjectionEvent } from "./install-canvas-projection-event";
 
 type UseCanvasProjectLifecycleOptions = {
     projectId: string;
@@ -292,6 +295,41 @@ export function useCanvasProjectLifecycle({
                     setLoadError("");
                     return;
                 }
+                if (source === "event") {
+                    // 消费者驱动的完整规范投影安装：不做整份三方 merge；按字段保留页面未落盘编辑（见 installCanvasProjectionEvent）。
+                    const fallbackTheme = useCanvasThemeStore.getState().theme;
+                    const { snapshot, projection } = installCanvasProjectionEvent({
+                        previous,
+                        project,
+                        fallbackTheme,
+                        editor: {
+                            nodes: nodesRef.current,
+                            connections: connectionsRef.current,
+                            chatSessions: chatSessionsRef.current,
+                            activeChatId: activeChatIdRef.current,
+                            canvasAppearance,
+                            backgroundMode,
+                            showImageInfo,
+                            referenceFieldsVersion: observedContentRef.current?.referenceFieldsVersion,
+                        },
+                    });
+                    // observedContentRef 记录完整事件投影（含所有非节点字段）；本地保留字段相对它仍是 delta，
+                    // 由下方既有编辑回写持久到 store，避免旧 chatSessions/appearance 等覆盖刚安装的远端值。
+                    observedContentRef.current = projection;
+                    nodesRef.current = snapshot.nodes;
+                    connectionsRef.current = snapshot.connections;
+                    chatSessionsRef.current = snapshot.chatSessions;
+                    activeChatIdRef.current = snapshot.activeChatId;
+                    setNodes(snapshot.nodes);
+                    setConnections(snapshot.connections);
+                    setChatSessions(snapshot.chatSessions);
+                    setActiveChatId(snapshot.activeChatId);
+                    setCanvasAppearance(snapshot.canvasAppearance);
+                    setBackgroundMode(snapshot.backgroundMode);
+                    setShowImageInfo(snapshot.showImageInfo);
+                    setLoadError("");
+                    return;
+                }
                 // Apply server projection changesets without three-way canvas merge.
                 if (observedContentRef.current) {
                     observedContentRef.current = { ...observedContentRef.current, nodes: project.nodes, connections: project.connections };
@@ -349,38 +387,45 @@ export function useCanvasProjectLifecycle({
             void tick();
         }, 2000);
         void tick();
-        const stop = startCanvasSyncPolling(
-            async (signal) => {
+        // BC5：内容核对门控/追赶单飞/轮询适配收敛到共享调度入口；生命周期只提供状态轮询体与实时订阅。
+        const authorityProbe = startCanvasAuthorityProbePolling({
+            canvasId: projectId,
+            pollStatus: async (signal) => {
                 if (scope !== getActiveUserScope()) return;
                 const token = canvasEditLeases.statusToken(projectId);
                 const status = await getCanvasSyncStatus(projectId, signal);
                 if (signal.aborted || scope !== getActiveUserScope()) return;
                 agentActive = Boolean(status.agent);
                 canvasEditLeases.status(projectId, status, token);
-                const current = useCanvasStore.getState().openProject(projectId);
-                // Agent 运行时 SSE 增量会先把本地 revision 推前；轮询响应落后时不应再拉整份快照。
-                if (current && (!Number.isSafeInteger(current.revision) || status.revision > current.revision!)) await refreshCanvasAfterAgent(projectId, "sync");
+                // 内容刷新职责已收敛到事件消费管道（旧 refreshCanvasAfterAgent 出口原样保留，退役归切片 D 之后）；
+                // 此处只保留 agentActive/租约状态，status 端点零内容 GET。
             },
-            undefined,
-            {
-                interval: () => (connected && !agentActive ? 30000 : 2000),
-                listen: (wake) =>
-                    subscribeCanvasRealtime(projectId, (state, event) => {
-                        const disconnected = connected && !state.connected;
-                        connected = state.connected;
-                        if (event === "canvas_changed" && state.change?.actor === "agent") {
-                            const current = useCanvasStore.getState().openProject(projectId);
-                            // Agent 提交后按 revision 增量合并；失败时退回状态校验与整份刷新。
-                            if (current && scope === getActiveUserScope()) void applyAgentCanvasChange(current, { revision: state.change.revision }).catch(() => wake());
-                            return;
-                        }
-                        if (event === "invalidate" || event === "canvas_changed" || disconnected) wake();
-                    }),
-            },
-        );
+            runCatchUp: runCanvasEventCatchUp,
+            // 状态轮询节奏维持现状（agentActive/connected 分支原样）：不并入内容降频（D2-10'）。
+            interval: () => (connected && !agentActive ? 30000 : 2000),
+            listen: (wake, requestProbe) =>
+                subscribeCanvasRealtime(projectId, (state, event) => {
+                    const disconnected = connected && !state.connected;
+                    connected = state.connected;
+                    if (event === "canvas_changed") {
+                        // §3.1 去 actor 特判：frontend/agent/program 任意面一律同一零副作用通知入口（只推进目标水位+排程）。
+                        const change = state.change;
+                        notifyCanvasEventChange(projectId, change ? { revision: change.revision, documentEpoch: change.documentEpoch, eventSeq: change.eventSeq } : {});
+                        return;
+                    }
+                    if (event === "invalidate" || disconnected) {
+                        // §3.1/§8 触发点②③④：welcome/invalidate/断线重连=一次保守核对（下一次轮询强制内容核对）。
+                        requestProbe();
+                        wake();
+                    }
+                }),
+            onProbeError: (error) => console.warn("画布事件追赶失败，保留确认检查点等待下次触发", error),
+        });
         return () => {
-            stop();
+            authorityProbe.stop();
             clearInterval(leaseTimer);
+            // 订阅 scope 即关：中止在途追赶并注销该画布上下文；持久确认检查点按账号 scope 保留。
+            disposeCanvasEventCatchUps(projectId);
         };
     }, [projectId, projectLoaded, sessionHydrated, userId]);
 

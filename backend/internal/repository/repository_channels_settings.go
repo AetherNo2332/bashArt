@@ -92,25 +92,30 @@ func (r *Repository) AdminSystemChannel(id string) (*model.ModelChannel, error) 
 }
 
 func (r *Repository) DeleteSystemChannel(id string) error {
-	now := time.Now()
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		channelResult := tx.Model(&model.ModelChannel{}).
-			Where("id = ? AND scope = ?", id, model.ChannelScopeSystem).
-			Updates(map[string]any{"api_key": "", "secret_key": "", "enabled": false, "updated_at": now})
-		if channelResult.Error != nil {
-			return channelResult.Error
-		}
-		if channelResult.RowsAffected != 1 {
-			return gorm.ErrRecordNotFound
-		}
-		if err := tx.Model(&model.ChannelModel{}).Where("channel_id = ?", id).Updates(map[string]any{"enabled": false, "updated_at": now}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("channel_id = ?", id).Delete(&model.ChannelModel{}).Error; err != nil {
-			return err
-		}
-		return tx.Where("id = ? AND scope = ?", id, model.ChannelScopeSystem).Delete(&model.ModelChannel{}).Error
+		return r.transactionRepository(tx).DeleteSystemChannelInTransaction(id)
 	})
+}
+
+// DeleteSystemChannelInTransaction 写入调用方已开启的事务；调用方负责回滚。
+func (r *Repository) DeleteSystemChannelInTransaction(id string) error {
+	now := time.Now()
+	channelResult := r.db.Model(&model.ModelChannel{}).
+		Where("id = ? AND scope = ?", id, model.ChannelScopeSystem).
+		Updates(map[string]any{"api_key": "", "secret_key": "", "enabled": false, "updated_at": now})
+	if channelResult.Error != nil {
+		return channelResult.Error
+	}
+	if channelResult.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	if err := r.db.Model(&model.ChannelModel{}).Where("channel_id = ?", id).Updates(map[string]any{"enabled": false, "updated_at": now}).Error; err != nil {
+		return err
+	}
+	if err := r.db.Where("channel_id = ?", id).Delete(&model.ChannelModel{}).Error; err != nil {
+		return err
+	}
+	return r.db.Where("id = ? AND scope = ?", id, model.ChannelScopeSystem).Delete(&model.ModelChannel{}).Error
 }
 
 func (r *Repository) ApiCallLogs(userID string, admin bool, limit int) ([]model.ApiCallLog, error) {

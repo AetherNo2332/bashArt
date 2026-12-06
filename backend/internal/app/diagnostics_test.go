@@ -25,7 +25,7 @@ func TestRedactDiagnosticHeadersReplacesCompleteValues(t *testing.T) {
 		{
 			name:  "mixed case bearer",
 			input: "AUTHORIZATION: Bearer fixture-auth-marker",
-			want:  "AUTHORIZATION: [REDACTED]",
+			want:  "AUTHORIZATION=[REDACTED]",
 		},
 		{
 			name:  "proxy basic",
@@ -35,17 +35,17 @@ func TestRedactDiagnosticHeadersReplacesCompleteValues(t *testing.T) {
 		{
 			name:  "digest parameters",
 			input: `Authorization: Digest username="fixture-user", realm="fixture-realm", nonce="fixture-nonce", response="fixture-digest-marker"`,
-			want:  "Authorization: [REDACTED]",
+			want:  "Authorization=[REDACTED]",
 		},
 		{
 			name:  "multi value cookie",
 			input: "Cookie: id=fixture-cookie-one; sid=fixture-cookie-two",
-			want:  "Cookie: [REDACTED]",
+			want:  "Cookie=[REDACTED]",
 		},
 		{
 			name:  "multi value set cookie",
 			input: "Set-Cookie: first=fixture-cookie-one; second=fixture-cookie-two",
-			want:  "Set-Cookie: [REDACTED]",
+			want:  "Set-Cookie=[REDACTED]",
 		},
 		{
 			name:  "json fields preserve neighbors",
@@ -122,8 +122,8 @@ func TestExportDiagnosticBundleRedactsSensitiveValues(t *testing.T) {
 	if err := json.Unmarshal([]byte(manifest), &decodedManifest); err != nil {
 		t.Fatal(err)
 	}
-	if decodedManifest.RedactionVersion != 2 {
-		t.Fatalf("redactionVersion = %d, want 2", decodedManifest.RedactionVersion)
+	if decodedManifest.RedactionVersion != 3 {
+		t.Fatalf("redactionVersion = %d, want 3", decodedManifest.RedactionVersion)
 	}
 	if decodedManifest.Counts.ClientEvents != len(request.ClientEvents) {
 		t.Fatalf("manifest client event count = %d, request = %d", decodedManifest.Counts.ClientEvents, len(request.ClientEvents))

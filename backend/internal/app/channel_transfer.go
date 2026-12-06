@@ -6,6 +6,7 @@ package app
 //   - 模型按 modelKey 匹配并走与后台手动保存相同的校验路径；导出文件中没有的模型保持不变。
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,7 +141,7 @@ func exportChannelModel(item model.ChannelModel) (SystemChannelExportModel, erro
 }
 
 // ImportSystemChannels 按渠道名称合并导入；单个模型失败不影响其余模型，失败原因逐条返回。
-func (s *Service) ImportSystemChannels(actor *model.User, payload SystemChannelExport) (*SystemChannelImportResult, error) {
+func (s *Service) ImportSystemChannels(ctx context.Context, actor *model.User, payload SystemChannelExport) (*SystemChannelImportResult, error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
@@ -183,7 +184,7 @@ func (s *Service) ImportSystemChannels(actor *model.User, payload SystemChannelE
 	result := &SystemChannelImportResult{CreatedChannels: []string{}, UpdatedChannels: []string{}, Errors: []string{}}
 	for _, imported := range payload.Channels {
 		name := strings.TrimSpace(imported.Name)
-		channelID, created, err := s.importSystemChannel(actor, imported, byName)
+		channelID, created, err := s.importSystemChannel(ctx, actor, imported, byName)
 		if err != nil {
 			result.Errors = append(result.Errors, fmt.Sprintf("渠道 %s：%s", name, err.Error()))
 			continue
@@ -205,7 +206,7 @@ func (s *Service) ImportSystemChannels(actor *model.User, payload SystemChannelE
 	return result, nil
 }
 
-func (s *Service) importSystemChannel(actor *model.User, imported SystemChannelExportChannel, byName map[string]model.ModelChannel) (string, bool, error) {
+func (s *Service) importSystemChannel(ctx context.Context, actor *model.User, imported SystemChannelExportChannel, byName map[string]model.ModelChannel) (string, bool, error) {
 	sortOrder := imported.SortOrder
 	useGlobal := imported.ConcurrencyLimit <= 0
 	req := ChannelRequest{MediaTransport: imported.MediaTransport, Name: strings.TrimSpace(imported.Name), BaseURL: imported.BaseURL, SortOrder: &sortOrder, UseGlobalConcurrency: &useGlobal}
@@ -215,7 +216,7 @@ func (s *Service) importSystemChannel(actor *model.User, imported SystemChannelE
 	}
 	if current, ok := byName[req.Name]; ok {
 		// 已有渠道：不传 Models（避免停用导出文件之外的模型），不传密钥（保留目标环境凭证），不改启停状态。
-		if _, err := s.UpdateSystemChannel(actor, current.ID, req); err != nil {
+		if _, err := s.UpdateSystemChannel(ctx, actor, current.ID, req); err != nil {
 			return "", false, err
 		}
 		return current.ID, false, nil
@@ -223,7 +224,7 @@ func (s *Service) importSystemChannel(actor *model.User, imported SystemChannelE
 	// 新渠道没有密钥，先停用，管理员补齐 API Key 后再启用。
 	disabled := false
 	req.Enabled = &disabled
-	channel, err := s.CreateSystemChannel(actor, req)
+	channel, err := s.CreateImportedSystemChannel(ctx, actor, req)
 	if err != nil {
 		return "", false, err
 	}

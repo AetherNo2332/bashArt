@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -53,7 +54,7 @@ func TestAgentDefinitionRegistry(t *testing.T) {
 	}
 	s.agentDefinitions = registry
 	req := agentTestRequest()
-	run, err := s.CreateCloudAgentRun("user", req, "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func TestAgentDefinitionRegistry(t *testing.T) {
 	}
 	req.AgentDefinitionID = "drama.analysis"
 	req.IdempotencyKey = "invalid-agent-definition"
-	if _, err := s.CreateCloudAgentRun("user", req, ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", req, ""); err == nil {
 		t.Fatal("accepted an unregistered or foreign definition")
 	}
 }
@@ -81,7 +82,7 @@ func TestAgentToolAdmission(t *testing.T) {
 	s, db := agentRunFixture(t)
 	req := agentTestRequest()
 	req.ContextScope = []string{"canvas"}
-	run, err := s.CreateCloudAgentRun("user", req, "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

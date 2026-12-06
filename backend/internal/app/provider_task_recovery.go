@@ -10,7 +10,10 @@ import (
 	"sync"
 	"time"
 
+	"yingce/backend/internal/audit"
+	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/redact"
 	"yingce/backend/internal/repository"
 )
 
@@ -36,6 +39,7 @@ type ProviderTaskRecoveryBatchResult struct {
 	Success int                        `json:"success"`
 	Failed  int                        `json:"failed"`
 	Skipped int                        `json:"skipped"`
+	Errors  []string                   `json:"errors,omitempty"`
 }
 
 func (s *Service) QueryFailedVideoTask(ctx context.Context, userID string, taskID string) (*ProviderTaskQueryResult, error) {
@@ -56,28 +60,40 @@ func (s *Service) AdminQueryFailedVideoTask(ctx context.Context, actor *model.Us
 	}
 	var task *model.Task
 	defer func() {
-		metadata := map[string]any{
+		reason := audit.ReasonFailed
+		if returnErr == nil {
+			switch {
+			case result != nil && result.Recovered:
+				reason = audit.ReasonSucceeded
+			case result != nil:
+				reason = audit.ReasonProviderBusy
+			}
+		}
+		metadata := audit.Metadata{
 			"apiCallLogId":              log.ID,
 			"taskId":                    log.TaskID,
 			"suppliedProviderRequestId": strings.TrimSpace(requestedProviderID),
 			"providerRequestId":         "",
 			"providerStatus":            "",
 			"recovered":                 result != nil && result.Recovered,
-			"outcome":                   "failed",
-			"error":                     errorString(returnErr),
+			"outcome":                   string(reason),
+			"error":                     truncateRunes(redact.Text(errorString(returnErr)), 500),
 		}
 		if task != nil {
 			metadata["providerRequestId"] = task.ProviderRequestID
 		}
 		if result != nil {
 			metadata["providerStatus"] = result.ProviderStatus
-			if result.Recovered {
-				metadata["outcome"] = "recovered"
-			} else {
-				metadata["outcome"] = "provider_processing"
-			}
 		}
-		_ = s.appendAdminAudit(actor, "api_log.query_provider_task", "api_call_log", log.ID, "人工查询失败视频任务", metadata)
+		ids := correlation.IDsFrom(ctx)
+		event := audit.NewEvent(actor.ID, audit.ActionProviderTaskQuery, audit.TargetAPICallLog, log.ID).
+			WithSummary("人工查询失败视频任务").
+			WithReason(reason).
+			WithCorrelation(ids.RequestID, ids.TraceID).
+			WithMetadata(metadata)
+		if auditErr := audit.WithAudit(ctx, s.repo, event); auditErr != nil {
+			returnErr = errors.Join(returnErr, auditErr)
+		}
 	}()
 	if log.Capability != "video" || strings.TrimSpace(log.TaskID) == "" {
 		return nil, BadAuthRequest("该请求没有可查询的视频任务")
@@ -113,23 +129,37 @@ func (s *Service) AdminRecoverVideoByURL(ctx context.Context, actor *model.User,
 	}
 	parsedURL := ""
 	defer func() {
-		metadata := map[string]any{
+		reason := audit.ReasonFailed
+		if returnErr == nil {
+			switch {
+			case result != nil && result.Recovered:
+				reason = audit.ReasonSucceeded
+			case result != nil:
+				reason = audit.ReasonProviderBusy
+			}
+		}
+		metadata := audit.Metadata{
 			"apiCallLogId":              log.ID,
 			"taskId":                    task.ID,
 			"suppliedProviderRequestId": strings.TrimSpace(providerRequestID),
 			"providerRequestId":         task.ProviderRequestID,
-			"url":                       parsedURL,
+			"url":                       redact.Text(parsedURL),
 			"recovered":                 result != nil && result.Recovered,
-			"outcome":                   "failed",
-			"error":                     errorString(returnErr),
+			"outcome":                   string(reason),
+			"error":                     truncateRunes(redact.Text(errorString(returnErr)), 500),
 		}
 		if result != nil {
 			metadata["providerStatus"] = result.ProviderStatus
-			if result.Recovered {
-				metadata["outcome"] = "recovered"
-			}
 		}
-		_ = s.appendAdminAudit(actor, "api_log.recover_video_url", "api_call_log", log.ID, "人工转存上游视频并回写", metadata)
+		ids := correlation.IDsFrom(ctx)
+		event := audit.NewEvent(actor.ID, audit.ActionRecoverVideoURL, audit.TargetAPICallLog, log.ID).
+			WithSummary("人工转存上游视频并回写").
+			WithReason(reason).
+			WithCorrelation(ids.RequestID, ids.TraceID).
+			WithMetadata(metadata)
+		if auditErr := audit.WithAudit(ctx, s.repo, event); auditErr != nil {
+			returnErr = errors.Join(returnErr, auditErr)
+		}
 	}()
 	if task.Status == model.TaskStatusSucceeded {
 		result = &ProviderTaskQueryResult{Task: taskForOutput(*task), ProviderStatus: "succeeded", Recovered: true, BillingSettled: s.billingSettled(task)}
@@ -206,6 +236,15 @@ func (s *Service) AdminBatchQueryFailedVideoTasks(ctx context.Context, actor *mo
 	result := &ProviderTaskRecoveryBatchResult{Items: make([]ProviderTaskRecoveryItem, len(ids))}
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
+	var auditMu sync.Mutex
+	recordAuditError := func(logID string, err error) {
+		if err == nil {
+			return
+		}
+		auditMu.Lock()
+		defer auditMu.Unlock()
+		result.Errors = append(result.Errors, recoveryBatchErrorText(fmt.Errorf("%s: %w", logID, err)))
+	}
 	for index, id := range ids {
 		index, id := index, id
 		wg.Add(1)
@@ -216,20 +255,32 @@ func (s *Service) AdminBatchQueryFailedVideoTasks(ctx context.Context, actor *mo
 			item := ProviderTaskRecoveryItem{LogID: id}
 			log, logErr := s.repo.APICallLog(id)
 			if logErr != nil {
-				item.Error = logErr.Error()
-				_ = s.appendAdminAudit(actor, "api_log.query_provider_task", "api_call_log", id, "批量查询视频任务失败", map[string]any{"apiCallLogId": id, "outcome": "failed", "error": item.Error})
+				item.Error = recoveryBatchErrorText(logErr)
+				ids := correlation.IDsFrom(ctx)
+				event := audit.NewEvent(actor.ID, audit.ActionProviderTaskQuery, audit.TargetAPICallLog, id).
+					WithSummary("批量查询视频任务失败").
+					WithReason(audit.ReasonFailed).
+					WithCorrelation(ids.RequestID, ids.TraceID).
+					WithMetadata(audit.Metadata{"apiCallLogId": id, "outcome": string(audit.ReasonFailed), "error": truncateRunes(redact.Text(item.Error), 500)})
+				recordAuditError(id, audit.WithAudit(ctx, s.repo, event))
 				result.Items[index] = item
 				return
 			}
 			if log.Capability != "video" {
 				item.Error = "跳过：不是视频请求明细"
-				_ = s.appendAdminAudit(actor, "api_log.query_provider_task", "api_call_log", id, "批量查询跳过非视频请求", map[string]any{"apiCallLogId": id, "outcome": "skipped", "error": item.Error})
+				ids := correlation.IDsFrom(ctx)
+				event := audit.NewEvent(actor.ID, audit.ActionProviderTaskQuery, audit.TargetAPICallLog, id).
+					WithSummary("批量查询跳过非视频请求").
+					WithReason(audit.ReasonSkipped).
+					WithCorrelation(ids.RequestID, ids.TraceID).
+					WithMetadata(audit.Metadata{"apiCallLogId": id, "outcome": string(audit.ReasonSkipped), "error": truncateRunes(redact.Text(item.Error), 500)})
+				recordAuditError(id, audit.WithAudit(ctx, s.repo, event))
 				result.Items[index] = item
 				return
 			}
 			queryResult, queryErr := s.AdminQueryFailedVideoTask(ctx, actor, id, "")
 			if queryErr != nil {
-				item.Error = queryErr.Error()
+				item.Error = recoveryBatchErrorText(queryErr)
 			} else {
 				item.Recovered, item.ProviderStatus = queryResult.Recovered, queryResult.ProviderStatus
 			}
@@ -304,6 +355,13 @@ func errorString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+func recoveryBatchErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return truncateRunes(redact.Text(err.Error()), 500)
 }
 
 func recoveryURLForAudit(value *url.URL) string {

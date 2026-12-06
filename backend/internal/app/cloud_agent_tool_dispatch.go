@@ -448,7 +448,7 @@ func (s *Service) settleCloudAgentToolResult(tc *cloudAgentToolCheckpoint, curre
 		toolStatus = observability.StatusFailed
 		toolReason = toolErr.Error()
 	}
-	s.RecordObservability(observability.Event{TaskID: run.ActiveTaskID, RunID: run.ID, TraceID: run.ID, Kind: observability.KindTool, ToolType: call.Function.Name, Status: toolStatus, StartedAt: time.Now().UTC(), EndedAt: time.Now().UTC(), Reason: toolReason})
+	s.RecordObservability(observability.Event{TaskID: run.ActiveTaskID, RunID: run.ID, TraceID: cloudAgentRuntimeTraceID(state), Kind: observability.KindTool, ToolType: call.Function.Name, Status: toolStatus, StartedAt: time.Now().UTC(), EndedAt: time.Now().UTC(), Reason: toolReason})
 	if toolErr == nil && cloudAgentWriteCall(call) {
 		// A successful canvas mutation changes the read model. Do not replay a
 		// pre-mutation canvas snapshot later in the same Agent run.
@@ -541,7 +541,7 @@ func (s *Service) settleCloudAgentFinishRun(tc *cloudAgentToolCheckpoint, curren
 		}
 		err := cloudAgentCompleteByFinishRun(current, state, run.ID, call, result)
 		if err == nil {
-			s.RecordObservability(observability.Event{TaskID: run.ActiveTaskID, RunID: run.ID, TraceID: run.ID, Kind: observability.KindTask, Status: observability.StatusCompleted, EndedAt: time.Now().UTC()})
+			s.RecordObservability(observability.Event{TaskID: run.ActiveTaskID, RunID: run.ID, TraceID: cloudAgentRuntimeTraceID(state), Kind: observability.KindTask, Status: observability.StatusCompleted, EndedAt: time.Now().UTC()})
 		}
 		return true, err
 	}

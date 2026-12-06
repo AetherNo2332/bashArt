@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -142,7 +143,7 @@ func TestStoryboardReplayDoesNotRequestApprovalAgain(t *testing.T) {
 	req := agentTestRequest()
 	req.PermissionMode = "request_approval"
 	req.IdempotencyKey = "replay-existing-storyboard-operation"
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

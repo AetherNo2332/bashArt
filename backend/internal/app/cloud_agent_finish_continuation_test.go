@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -12,7 +13,7 @@ func TestCloudAgentFinishRunContinuationArmsBatch(t *testing.T) {
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 1, 12
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestCloudAgentFinishRunWithoutContinuationDetachesBatch(t *testing.T) {
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 1, 12
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ func TestCloudAgentFinishRunAfterLastTerminalTaskArmsReady(t *testing.T) {
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 1, 12
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

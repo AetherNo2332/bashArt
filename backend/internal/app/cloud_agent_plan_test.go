@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -62,7 +63,7 @@ func TestCloudAgentInheritedPlanReachesFirstModelRequest(t *testing.T) {
 	next := agentTestRequest()
 	next.IdempotencyKey = "agent-plan-inherit-key"
 	next.Prompt = "继续做镜头2"
-	child, err := s.CreateCloudAgentRun("user", next, root.ID)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", next, root.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -46,7 +46,7 @@ func freezeLegacyModelSelectionTools(t *testing.T, state *cloudAgentRuntime) {
 func TestCloudAgentModelSelectionLegacyHistoryContinues(t *testing.T) {
 	s, db, args := agentMediaFixture(t)
 	request := agentTestRequest()
-	root, err := s.CreateCloudAgentRun("user", request, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", request, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestCloudAgentModelSelectionLegacyHistoryContinues(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.IdempotencyKey, request.Prompt, request.PermissionMode = "selection-contract-new-round", "继续生成镜头", "auto"
-	child, err := s.CreateCloudAgentRun("user", request, root.ID)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", request, root.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

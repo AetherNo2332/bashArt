@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -422,7 +423,7 @@ func TestNativeClaimUnavailableSnapshotFinalizesRunAndBilling(t *testing.T) {
 			}
 			req := agentTestRequest()
 			req.SkillIDs = []string{skill.SkillID}
-			view, err := s.CreateCloudAgentRun("user", req, "")
+			view, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -605,7 +606,7 @@ func TestNativeSkillRunEmitsEnablementAndRestoresFrozenSnapshotAfterUpdate(t *te
 	}
 	request := agentTestRequest()
 	request.SkillIDs = []string{skill.SkillID}
-	view, err := s.CreateCloudAgentRun("user", request, "")
+	view, err := s.CreateCloudAgentRun(context.Background(), "user", request, "")
 	if err != nil {
 		t.Fatal(err)
 	}

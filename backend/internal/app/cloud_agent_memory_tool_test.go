@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -97,7 +98,7 @@ func TestCloudAgentRunFreezesMemorySnapshotOutsideSystemPrompt(t *testing.T) {
 	req.PermissionMode = "auto"
 	req.Prompt = "分析剧情"
 	req.IdempotencyKey = "memory-run-1"
-	first, err := s.CreateCloudAgentRun("user", req, "")
+	first, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +131,7 @@ func TestCloudAgentRunFreezesMemorySnapshotOutsideSystemPrompt(t *testing.T) {
 	}
 
 	req.IdempotencyKey = "memory-run-2"
-	second, err := s.CreateCloudAgentRun("user", req, "")
+	second, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestCloudAgentRunFreezesMemorySnapshotOutsideSystemPrompt(t *testing.T) {
 	req.IdempotencyKey = "memory-run-off"
 	scopedRegistry := s.agentDefinitions
 	s.agentDefinitions = nil
-	off, err := s.CreateCloudAgentRun("user", req, "")
+	off, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestCloudAgentRunFreezesMemorySnapshotOutsideSystemPrompt(t *testing.T) {
 	completePiRunWithAssistantForTest(t, s, first.ID, "好的，长官")
 	child := req
 	child.IdempotencyKey, child.Prompt = "memory-run-child", "继续"
-	next, err := s.CreateCloudAgentRun("user", child, first.ID)
+	next, err := s.CreateCloudAgentRun(context.Background(), "user", child, first.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +292,7 @@ func TestMemoryUpdateRejectedInReadOnlyRun(t *testing.T) {
 	req := agentTestRequest()
 	req.IdempotencyKey = "memory-read-only-run"
 	enableScopeMemoryForTest(t, s)
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,12 @@
 package platform
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/textproto"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -57,5 +62,102 @@ func TestSanitizeAPICallPayloadTruncatedJSONIsValidUTF8(t *testing.T) {
 	}
 	if len(data) <= maxAPICallPayloadBytes {
 		t.Fatalf("用例应超过截断阈值")
+	}
+}
+
+func TestSanitizeAPICallPayloadJSONRedactsSecretsAndMarksInlineMedia(t *testing.T) {
+	payload := `{
+		"model": "video-model",
+		"apiKey": "json-api-key-secret",
+		"image": "data:image/png;base64,aW1hZ2Utc2VjcmV0",
+		"imageBase64": "cmF3LWJhc2U2NC1zZWNyZXQ=",
+		"source": "https://user:password@provider.example/v1?token=query-secret"
+	}`
+	out := SanitizeAPICallPayload([]byte(payload), "application/json")
+	for _, leaked := range []string{"json-api-key-secret", "aW1hZ2Utc2VjcmV0", "cmF3LWJhc2U2NC1zZWNyZXQ=", "password", "query-secret"} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("JSON payload leaked %q: %s", leaked, out)
+		}
+	}
+	for _, wanted := range []string{"video-model", "[内嵌媒体 image/png", "[内嵌编码数据"} {
+		if !strings.Contains(out, wanted) {
+			t.Fatalf("JSON payload lost %q: %s", wanted, out)
+		}
+	}
+}
+
+func TestSanitizeAPICallPayloadFormRedactsSensitiveValues(t *testing.T) {
+	out := SanitizeAPICallPayload([]byte("token=form-token-secret&api_key=form-key-secret&model=form-model&redirect=https%3A%2F%2Fexample.org%2Fcb"), "application/x-www-form-urlencoded")
+	for _, leaked := range []string{"form-token-secret", "form-key-secret"} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("form payload leaked %q: %s", leaked, out)
+		}
+	}
+	if !strings.Contains(out, "model=form-model") {
+		t.Fatalf("form payload lost safe field: %s", out)
+	}
+}
+
+func TestSanitizeAPICallPayloadMultipartKeepsMetadataOnly(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("prompt", "keep prompt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WriteField("api_key", "multipart-key-secret"); err != nil {
+		t.Fatal(err)
+	}
+	header := make(textproto.MIMEHeader)
+	header.Set("Content-Disposition", `form-data; name="image"; filename="frame.png"`)
+	header.Set("Content-Type", "image/png")
+	part, err := writer.CreatePart(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("raw-image-secret")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	out := SanitizeAPICallPayload(body.Bytes(), writer.FormDataContentType())
+	for _, leaked := range []string{"multipart-key-secret", "raw-image-secret"} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("multipart payload leaked %q: %s", leaked, out)
+		}
+	}
+	for _, wanted := range []string{"frame.png", "keep prompt", "image/png"} {
+		if !strings.Contains(out, wanted) {
+			t.Fatalf("multipart payload lost %q: %s", wanted, out)
+		}
+	}
+}
+
+func TestRequestPayloadForLogMultipartRedactsAndDoesNotConsumeBody(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("api_key", "request-key-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := append([]byte(nil), body.Bytes()...)
+	request, err := http.NewRequest(http.MethodPost, "https://example.org/upload", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	request.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(raw)), nil
+	}
+
+	out := RequestPayloadForLog(request)
+	if strings.Contains(out, "request-key-secret") {
+		t.Fatalf("request payload leaked: %s", out)
+	}
+	if !strings.Contains(out, "[REDACTED]") {
+		t.Fatalf("request payload missing redaction marker: %s", out)
 	}
 }

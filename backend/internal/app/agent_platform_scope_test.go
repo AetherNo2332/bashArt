@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +26,7 @@ func platformAgentTestRequest() CloudAgentRequest {
 func TestPlatformScopeIsAccountOwnedAndPubliclyProjected(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	req := platformAgentTestRequest()
-	run, err := s.CreateCloudAgentRun("user", req, "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestPlatformScopeIsAccountOwnedAndPubliclyProjected(t *testing.T) {
 	if canvases != 0 {
 		t.Fatalf("platform created canvas rows: %d", canvases)
 	}
-	replay, err := s.CreateCloudAgentRun("user", req, "")
+	replay, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil || replay.ID != run.ID {
 		t.Fatalf("platform idempotent replay changed: %+v %v", replay, err)
 	}
@@ -87,7 +88,7 @@ func TestPlatformScopedCapabilitiesAndPermissionBoundary(t *testing.T) {
 		len(view.Tools) != 3 || !slices.Contains(view.Tools, "ask_user") || !slices.Contains(view.Tools, "finish_run") || !slices.Contains(view.Tools, "plan_update") {
 		t.Fatalf("wrong platform capabilities: %+v", view)
 	}
-	run, err := s.CreateCloudAgentRun("user", platformAgentTestRequest(), "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", platformAgentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,13 +101,13 @@ func TestPlatformScopedCapabilitiesAndPermissionBoundary(t *testing.T) {
 	write := platformAgentTestRequest()
 	write.PermissionMode = "auto"
 	write.IdempotencyKey = "platform-auto-denied"
-	if _, err := s.CreateCloudAgentRun("user", write, ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", write, ""); err == nil {
 		t.Fatal("platform auto permission was admitted")
 	}
 	skill := platformAgentTestRequest()
 	skill.SkillIDs = []string{"skill"}
 	skill.IdempotencyKey = "platform-skill-denied"
-	if _, err := s.CreateCloudAgentRun("user", skill, ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", skill, ""); err == nil {
 		t.Fatal("platform account skill was admitted")
 	}
 }
@@ -147,7 +148,7 @@ func TestPlatformModelRequestCarriesGeneralPolicyAndControlTools(t *testing.T) {
 		Updates(map[string]any{"base_url": upstream.URL, "api_key": "test-only"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	run, err := s.CreateCloudAgentRun("user", platformAgentTestRequest(), "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", platformAgentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,11 +1,14 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"time"
 
+	"yingce/backend/internal/audit"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/redact"
 	"yingce/backend/internal/repository"
 )
 
@@ -53,12 +56,17 @@ func newAdminAuditEvent(actor *model.User, action string, targetType string, tar
 		if err != nil {
 			return nil, err
 		}
-		encoded = string(data)
+		encoded = redact.BodyString("application/json", data)
 	}
 	return &model.AdminAuditEvent{
 		ID: newID(), ActorUserID: actor.ID, Action: strings.TrimSpace(action), TargetType: strings.TrimSpace(targetType),
-		TargetID: strings.TrimSpace(targetID), Summary: truncateRunes(strings.TrimSpace(summary), 500), MetadataJSON: encoded, CreatedAt: time.Now(),
+		TargetID: strings.TrimSpace(targetID), Summary: truncateRunes(redact.Text(strings.TrimSpace(summary)), 500), MetadataJSON: encoded, CreatedAt: time.Now(),
 	}, nil
+}
+
+// appendAuditEvent 是 typed 审计入口：写入失败必须返回给调用方，不能静默吞错。
+func (s *Service) appendAuditEvent(event audit.Event) error {
+	return audit.WithAudit(context.Background(), s.repo, event)
 }
 
 func (s *Service) AdminUserDetail(actor *model.User, userID string) (*AdminUserDetail, error) {

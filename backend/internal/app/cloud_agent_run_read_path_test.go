@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -63,7 +64,7 @@ func TestCloudAgentRunReadsRunWithoutRootTask(t *testing.T) {
 func TestCloudAgentRunStillReadsLegacyRunWithRootTask(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
-	created, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	created, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatalf("创建旧路径运行失败: %v", err)
 	}

@@ -54,21 +54,26 @@ func (r *Repository) ChannelModelReferences(channelIDs []string) ([]model.Channe
 
 func (r *Repository) CreateDuplicatedSystemChannel(channel *model.ModelChannel, channelModels []model.ChannelModel, priceTiers []model.ChannelModelPriceTier) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(channel).Error; err != nil {
+		return r.transactionRepository(tx).CreateDuplicatedSystemChannelInTransaction(channel, channelModels, priceTiers)
+	})
+}
+
+// CreateDuplicatedSystemChannelInTransaction 写入调用方已开启的事务；调用方负责回滚。
+func (r *Repository) CreateDuplicatedSystemChannelInTransaction(channel *model.ModelChannel, channelModels []model.ChannelModel, priceTiers []model.ChannelModelPriceTier) error {
+	if err := r.db.Create(channel).Error; err != nil {
+		return err
+	}
+	if len(channelModels) > 0 {
+		if err := r.db.Create(&channelModels).Error; err != nil {
 			return err
 		}
-		if len(channelModels) > 0 {
-			if err := tx.Create(&channelModels).Error; err != nil {
-				return err
-			}
+	}
+	if len(priceTiers) > 0 {
+		if err := r.db.Create(&priceTiers).Error; err != nil {
+			return err
 		}
-		if len(priceTiers) > 0 {
-			if err := tx.Create(&priceTiers).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func (r *Repository) ChannelModelByID(channelID string, id string) (*model.ChannelModel, error) {

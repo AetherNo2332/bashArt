@@ -1,22 +1,39 @@
 package app
 
 import (
+	"context"
 	"time"
 
+	"yingce/backend/internal/audit"
+	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 func (req ChannelRequest) presentationOnly() bool {
 	return req.SortOrder != nil && req.Name == "" && req.BaseURL == "" && req.APIKey == "" && req.SecretKey == "" && req.ConcurrencyLimit == nil && req.UseGlobalConcurrency == nil && req.Models == nil && req.Headers == nil && req.Enabled == nil && req.ProxyURL == nil && req.MediaTransport == nil
 }
 
-func (s *Service) updateChannelPresentation(id string, req ChannelRequest) (*PublicModelChannel, error) {
+func (s *Service) updateChannelPresentation(ctx context.Context, actor *model.User, id string, req ChannelRequest) (*PublicModelChannel, error) {
 	if req.SortOrder != nil {
 		if err := validateChannelSortOrder(*req.SortOrder); err != nil {
 			return nil, err
 		}
 	}
-	if err := s.repo.UpdateSystemChannelPresentation(id, req.SortOrder, time.Now()); err != nil {
+	event := audit.NewEvent(actor.ID, audit.ActionChannelUpdate, audit.TargetModelChannel, id).
+		WithSummary("更新系统渠道排序").
+		WithReason(audit.ReasonSucceeded).
+		WithCorrelation(correlation.IDsFrom(ctx).RequestID, correlation.IDsFrom(ctx).TraceID).
+		WithMetadata(audit.Metadata{"presentationOnly": true})
+	if req.SortOrder != nil {
+		event = event.WithMetadata(audit.Metadata{"sortOrder": *req.SortOrder})
+	}
+	if err := s.repo.Transaction(func(repo *repository.Repository) error {
+		if err := repo.UpdateSystemChannelPresentation(id, req.SortOrder, time.Now()); err != nil {
+			return err
+		}
+		return audit.WithAudit(ctx, repo, event)
+	}); err != nil {
 		return nil, err
 	}
 	s.invalidateRouteCatalog()

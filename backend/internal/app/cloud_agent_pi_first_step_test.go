@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -44,7 +45,7 @@ func cloudAgentOrderDigest(t *testing.T, s *Service, db *gorm.DB, runID string) 
 func piFirstStepFixture(t *testing.T) (*Service, *gorm.DB, *model.CloudAgentExecution, *cloudAgentRuntime) {
 	t.Helper()
 	s, db := agentRunFixture(t)
-	view, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	view, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatalf("建 run 失败: %v", err)
 	}
@@ -385,7 +386,7 @@ func TestPiFirstStepAdmissionFailureRefundsPlaceholder(t *testing.T) {
 // 那既不是生产形态，也会把"退款是否发生"这个问题和"状态能不能解码"混在一起。
 func TestPiCleanupDrainRefundsUnstartedRun(t *testing.T) {
 	s, db := agentRunFixture(t)
-	view, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	view, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatalf("建 run 失败: %v", err)
 	}
