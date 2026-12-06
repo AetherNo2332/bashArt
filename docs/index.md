@@ -18,6 +18,8 @@
 
 ## 设计沉淀
 
+- [Git 推送与 PR 创建故障排查](design/git-push-and-pr-auth-runbook.md)：区分代理 TLS、worktree 路径和本地凭据策略，记录直接 Git 推送与 PR 创建的安全边界。
+
 - [Agent SDK 增量开发规划](plans/2026-11-18-agent-sdk-incremental-delivery.md)及[工具注册与会话隔离计划](plans/2026-11-18-agent-sdk-tools-session-delivery.md)。
 - [Agent SDK 测试交接](plans/2026-11-19-agent-sdk-test-handoff.md)：覆盖共享偏好、业务隔离、读取、会话交互、Worker 接管与升级。
 - [Agent read 业务扩展回退与专用工具接续开发计划](<superpowers/plans/2026-11-25-agent-skill-read-business-tools.md>)及[验收记录](plans/2026-11-25-agent-skill-read-business-tools-acceptance.md)：`read` 恢复为 Skill-only，画布正文、识图与短剧分集改用 `canvas_read_content`、`canvas_inspect_image`、`drama_read_episode`，能力目录 2 / `canvas-pi-wire/v8` / `cloud-agent-tools/v30`。
