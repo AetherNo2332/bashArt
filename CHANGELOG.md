@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## v1.8.3(af10290)
+## v1.8.3(f0a0a52)
 
 - 新增 8 个基础能力包：`apierr`（reason 注册表与安全错误投影）、`retrypolicy`（纯退避与可重试判定）、`config`（typed 部署配置与脱敏 Secret）、`policysettings`（typed 策略与 revision CAS）、`durablejob`（claim/lease/terminal CAS）、`correlation`（request/trace 上下文）、`audit`（typed 审计事件与事务写入）、`redact`（Header/Query/Body/Text/URL/DSN 统一脱敏）。消费端不得再自建同类实现。
 - handler/app/platform/logging/repository 接入上述能力：错误响应统一走 `apierr` 投影与 `retrypolicy` 判定，request/trace ID 由 `correlation` 生成并贯穿上下文，渠道与恢复路径写入 typed 审计，上游地址与敏感字段统一脱敏。
