@@ -20,6 +20,7 @@
 | task 必须通用化 | task 核心不 import canvas/ecommerce；消费者通过 `TargetAuthorizer` 和 `ResultSink` 注册适配器。`task/canvasbinding` 不应留在 task 核心里。 |
 | 先底座、后控制面、最后迁消费者 | 先做 `identity/authz` 与 task 公共契约，再建 task 核心，然后迁 canvas、cloud agent、ecommerce、drama/shortplay。 |
 | 测试策略分硬门禁和软门禁 | 基础契约、归属/安全不变量、编译和架构守卫是硬门禁；现有消费者测试可同步修改后暂时红，登记技术债继续下一阶段，汇总阶段再统一转绿。 |
+| scope 查询不留在 task | `authz` 负责 scope 解析、扩权和 `ResolvedScopeSet`；task 只按 `Principal.Owner` 查询任务；canvas/ecommerce/drama 等业务查询留在各域。 |
 
 ## 1. 现状与根因
 
@@ -751,6 +752,9 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | WEB-SCOPE-01 | `generation` 不进入 journal/确认基线持久化键 | 刷新/同账号重登必须能恢复未提交草稿；把 generation 编进键会直接丢数据 | web session/sync runtime | 长期：如引入跨标签页会话注册表再评估，当前不作为待修项 |
 | CONTROL-02 | `Subscribe` 仍返回 `ErrSubscribeUnavailable` | 事件表/outbox 尚未落地 | task event + outbox | R6 |
 | ADAPTER-01 | canvas 适配器已存在但未在组合根强制接线 | `canvas_adapter` 与 `canvas_adapter_wiring` 分轮，旧 app 路径仍在 | canvas 组合根 | R4b |
+| ECOMMERCE-ADAPTER-01 | ecommerce 适配器只有纯骨架，未在组合根注册 | 组合根接线拆为 R5b，避免与 canvas 接线和 cloud agent 并行冲突 | ecommerce 组合根 | R5b |
+| ECOMMERCE-ADAPTER-02 | 通用 task 准入仍特判 `metadata.ecommerceProjectId` | 消费者迁移未完成，ecommerce 目标尚未统一走 `TargetAuthorizer` | task 准入 + ecommerce adapter | R5b/R6 |
+| CLOUD-AGENT-IDENTITY-01 | cloud agent 旧路径缺少可用的 run grant 事实时必须 fail closed | run grant 的 worker/epoch/expiry 尚未传到所有画布读取/写回调用点 | cloud agent + identity/worker | R5/R6 |
 | TEST-01 | 迁移期旧消费者测试红 | 契约变化、消费者未迁完 | 各迁移轮次 | R6 |
 
 ## 11. 风险与回退
@@ -870,8 +874,10 @@ R3 关闭 ID-06 的公共查询/lease 部分，并在控制面内落实 ID-01/ID
 | --- | --- | --- |
 | `97977721d` | `authz` scope 解析：`ScopeRef`/`ResolvedScope`/`ScopeResolver`/`ScopeSetResolver`、有界 owner 上限、fail-closed `ScopeRegistry` 与负例 | `go test -count=1 ./internal/authz ./internal/architecture` 通过 |
 | `0284e0edb` | web 会话隔离：`beginUserSession` 捕获 `SessionScope`，journal/确认基线写前 fail-closed；`pagehide` 统一 flush；旧 scope 迟到写回负例 | `bun test test/session-scope.test.ts test/session-scope-integration.test.ts` 12 pass / 0 fail；`bun run typecheck` 通过 |
+| `e3318a76b` | `taskadapters/canvas` 适配器骨架：`TargetAuthorizer`、`ResultSink`、窄 repository 端口和 fail-closed 错误 | 仅新增三个文件；适配器未接组合根 |
+| `49a3c9e81` | 登记 `taskadapters` 包角色；拆分 `ResultSink.Deliver` 校验，圈复杂度回到门禁内 | `go test -count=1 ./internal/architecture ./internal/taskadapters/...` 通过 |
 
-R4 已完成 scope 解析基础契约和前端会话隔离；`canvas_adapter` 的适配器骨架已在工作树，但组合根接线拆为 R4b，避免与前端切片和其他并行改动冲突。
+R4 已完成 scope 解析基础契约、前端会话隔离和 canvas 适配器骨架；组合根接线拆为 R4b，避免与前端切片和其他并行改动冲突。`ADAPTER-01` 保持开放：适配器尚未在生产组合根注册，旧空 options 命令服务仍是实际写路径。
 
 - scope 查询裁决已写入 §3.3.2：解析和扩权归 `authz`，task 只查询已解析 owner 范围内的任务，业务项目查询留在各业务域。
 - `WEB-SCOPE-01`：`SessionScope.generation` 只做内存迟到写回判定，不进入持久化键；否则刷新或同账号重登会读不到上一会话未提交 journal。
@@ -887,8 +893,30 @@ R4 已完成 scope 解析基础契约和前端会话隔离；`canvas_adapter` �
 | R5 `ecommerce_adapter_skeleton` | 新增 `backend/internal/taskadapters/ecommerce/**` | ecommerce target authorizer/result sink 纯适配器、有界 grant、跨账号负例 | 不接组合根，不改 app/service.go |
 | R5 `cloud_agent_identity` | `backend/internal/app/cloud_agent_*.go`、新增 app 级身份适配 helper、cloud agent 专项测试 | cloud agent 不再本地构造 owner 全权；统一从 `authz` 铸造 Principal，缺失/禁用 fail closed | 不改 canvas 接线文件、service.go、ecommerce、handler |
 
+R4b 由已持有 canvas 适配器上下文的 `r4_canvas_adapter` 续做，不再新起同域 agent；其未提交文件与新 agent 的写域不得重叠。R5 两条线可并行开工，但都不得修改 canvas 接线文件或 `service.go`。
+
 施工纪律：
 
 - 只跑本切片编译/类型检查和专项测试；不跑全量套件，不跨包 sweep。
 - 测试可暂时红，但必须提交并写清真实输出、未跑项和债务 ID；硬门禁（跨账号、空 principal、过期 grant）不得跳过。
 - 不碰其他并发会话未提交的 `handler/response*.go`、`app/errors*.go`、`apierr/**`、`retrypolicy/**`、`openapi.yaml` 等文件。
+
+本轮债务与退出条件：
+
+| 施工线 | 本轮关闭 | 本轮新增/保持 | 退出条件 |
+| --- | --- | --- | --- |
+| R4b `canvas_adapter_wiring` | `ADAPTER-01`、`ID-05` 的生产组合根部分 | 旧 `commands.NewService` 调用点若保留，逐个登记删除阶段 | 生产 canvas 命令服务缺 authorizer 即构造失败；跨账号/坏 binding 负例通过；sink 注册不伪造投递路径 |
+| R5 `ecommerce_adapter_skeleton` | 无（纯适配器） | `ECOMMERCE-ADAPTER-01`（未接组合根）、`ECOMMERCE-ADAPTER-02`（task 准入仍特判 ecommerce metadata） | 适配器可被组合根消费；跨账号项目负例通过；R5b 完成真实注册 |
+| R5 `cloud_agent_identity` | `ID-08` 的 cloud agent 生产构造点 | `CLOUD-AGENT-IDENTITY-01`（run grant 尚不可用的路径必须 fail closed） | cloud agent 零 `OwnerScopes()` 构造；principal 来自 `authz.Factory.Agent`；缺失/禁用/过期 fail closed |
+
+已提交的 canvas 适配器骨架（`e3318a76b`、`49a3c9e81`）只证明契约和负例结构，不代表生产路径已接线；在 R4b 提交前不得宣称 `ADAPTER-01` 已关闭。
+
+本轮窄检查命令：
+
+| 施工线 | 必须执行 |
+| --- | --- |
+| R4b `canvas_adapter_wiring` | `cd backend; go test -count=1 ./internal/taskadapters/... ./internal/canvas/commands ./internal/architecture`；新增 app 接线用例用 `go test -count=1 ./internal/app -run '<新增用例名>'` |
+| R5 `ecommerce_adapter_skeleton` | `cd backend; go test -count=1 ./internal/taskadapters/ecommerce ./internal/architecture` |
+| R5 `cloud_agent_identity` | `cd backend; go test -count=1 ./internal/app -run '<cloud agent 专项>'`；涉及 `authz.Factory.Agent` 时补 `go test -count=1 ./internal/authz` |
+
+若新增用例首次运行失败，先记录失败输出再修；连续三次失败按 AGENTS.md 停止盲试并报告现象、已排除项和新假设。
