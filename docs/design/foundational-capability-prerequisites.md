@@ -523,19 +523,37 @@
 
 ## 12. 文档组
 
-- [基础能力施工分工编排](foundational-capability-construction-2026-12-06/README.md)
-- [01 API 错误 / reason / 重试](foundational-capability-construction-2026-12-06/01-api-error-retry.md)
-- [02 关联、审计与脱敏](foundational-capability-construction-2026-12-06/02-correlation-audit-redaction.md)
-- [03 持久作业原语](foundational-capability-construction-2026-12-06/03-durablejob.md)
-- [04 资源引用 / 生命周期](foundational-capability-construction-2026-12-06/04-resource-lifecycle.md)
-- [05 配置、策略与 feature](foundational-capability-construction-2026-12-06/05-config-policy.md)
-- [06 Agent 运行时能力](foundational-capability-construction-2026-12-06/06-agent-runtime.md)
-- [07 可观测性与 TaskLog](foundational-capability-construction-2026-12-06/07-observability-tasklog.md)
-- [08 插件权限宿主](foundational-capability-construction-2026-12-06/08-plugin-permission.md)
-- [09 Web 能力与 scope](foundational-capability-construction-2026-12-06/09-web-capability-scope.md)
-- [10 Web 展示与生命周期](foundational-capability-construction-2026-12-06/10-web-presentation.md)
-- [11 薄工具 / 协议辅助](foundational-capability-construction-2026-12-06/11-backend-shared-utilities.md)
-- [文档组索引](foundational-capability-recon-2026-12-06/README.md)
+本主题由三份文档组成，目录都在 `docs/design/` 下；三份都是设计/施工文档，不进入文档站构建，不受 `docs/content/docs/**` 的发布约束。
+
+### 12.1 目录
+
+| 目录 / 文件 | 性质 | 内容 |
+| --- | --- | --- |
+| `docs/design/foundational-capability-prerequisites.md` | 总纲（本文） | 为什么先于拆包、能力判定标准、能力地图、P0/P1/P2 排序、与 task/identity 及既有计划的边界 |
+| `docs/design/foundational-capability-recon-2026-12-06/` | 侦察报告组（7 份 + 索引） | 逐能力域的源码证据、候选、反例、置信度；基线 `827416222` |
+| `docs/design/foundational-capability-construction-2026-12-06/` | 施工合同组（11 份 + 编排 + 断点） | 每面目标/非目标、依赖冻结点、原子切片、消费者迁移与删除条件、门禁、交接 |
+
+相邻但不属于本组的 task/identity 轨道文档：`docs/design/task-control-plane-construction.md`（施工合同）、`docs/design/task-control-plane-handoff-2026-12-06.md`（该轨道断点）、`docs/design/app-composition-root-cutover-plan.md`（app 拆空规划）。
+
+### 12.2 施工合同组（按面）
+
+- [施工分工编排](foundational-capability-construction-2026-12-06/README.md)：面清单、串行顺序、唤醒模板、协作规则
+- [断点报告](foundational-capability-construction-2026-12-06/BREAKPOINT-2026-12-06.md)：S1/S5/S3/S2 的交付清单、真实验证结果、app-shrink 硬阻塞、技术债、PR 方案
+- [01 API 错误 / reason / 重试（S1）](foundational-capability-construction-2026-12-06/01-api-error-retry.md)
+- [02 关联、审计与脱敏（S2）](foundational-capability-construction-2026-12-06/02-correlation-audit-redaction.md)
+- [03 持久作业原语（S3）](foundational-capability-construction-2026-12-06/03-durablejob.md)
+- [04 资源引用 / 生命周期（S4）](foundational-capability-construction-2026-12-06/04-resource-lifecycle.md)
+- [05 配置、策略与 feature（S5）](foundational-capability-construction-2026-12-06/05-config-policy.md)
+- [06 Agent 运行时能力（S6）](foundational-capability-construction-2026-12-06/06-agent-runtime.md)
+- [07 可观测性与 TaskLog（S7）](foundational-capability-construction-2026-12-06/07-observability-tasklog.md)
+- [08 插件权限宿主（S8）](foundational-capability-construction-2026-12-06/08-plugin-permission.md)
+- [09 Web 能力与 scope（S9a）](foundational-capability-construction-2026-12-06/09-web-capability-scope.md)
+- [10 Web 展示与生命周期（S9b）](foundational-capability-construction-2026-12-06/10-web-presentation.md)
+- [11 薄工具 / 协议辅助（S10）](foundational-capability-construction-2026-12-06/11-backend-shared-utilities.md)
+
+### 12.3 侦察报告组
+
+- [文档组索引与阅读顺序](foundational-capability-recon-2026-12-06/README.md)
 - [01 配置与策略](foundational-capability-recon-2026-12-06/01-config-and-policy.md)
 - [02 资源生命周期](foundational-capability-recon-2026-12-06/02-resource-lifecycle.md)
 - [03 持久执行](foundational-capability-recon-2026-12-06/03-execution-runtime.md)
@@ -543,4 +561,18 @@
 - [05 前端平台](foundational-capability-recon-2026-12-06/05-frontend-platform.md)
 - [06 Agent 与插件](foundational-capability-recon-2026-12-06/06-agent-plugin.md)
 - [07 codegraph 交叉扫描](foundational-capability-recon-2026-12-06/07-codegraph-crosscut.md)
+
+### 12.4 阅读顺序
+
+1. 本文 §0–§2：判断哪些候选值得成为基础能力，避免“什么都抽成包”。
+2. 侦察组对应报告：核对源码证据、反例和置信度；行号以 `827416222` 为准，施工前按符号复核。
+3. 施工组对应面的文档：按原子切片开工，不跨面扩范围。
+4. 断点报告：提交前看交付事实、硬阻塞和债务，不要只看施工文档里的“已完成”。
+
+### 12.5 维护规则
+
+- 新增能力先改本文 §3 能力地图和 §2 判定标准，再写施工文档；不允许跳过总纲直接在施工文档里新增 P0 项。
+- 每个面落地后回写三处：施工组 README 的进度看板、断点报告的交付与验证表、本文 §0.1 的执行状态。
+- 债务必须带 ID、归属面和退出阶段；软门禁可以红，但不能没有 ID。
+- 事实数字（调用点数、文件数、测试结果）必须写清测量命令或证据来源；不写无法复现的估算。
 

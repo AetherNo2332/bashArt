@@ -63,7 +63,7 @@
 | S1 | 完成（合同 + handler 消费） | reason 注册表与校验、四类 retry 判定、wire 字段、OpenAPI 契约测试 | 前端 `presentApiError()` union（S9a）、canvas/Agent 桥接迁移、队列退避替换 |
 | S5 | 完成（合同 + platform 消费） | typed config、policy registry、14 feature catalog、`SnapshotFresh/Cached` | D1 数据层（`SystemSetting.Revision` + CAS + 迁移）、`welcomeEnabled` descriptor |
 | S3 | 完成（原语 + SQLite 契约） | 8 个生命周期操作、token/epoch fencing、SQLite 并发/过期接管测试 | PostgreSQL `SKIP LOCKED` 实跑（无 DSN，测试 skip）、`ClaimNext` 重试无退避 |
-| S2 | 完成（合同 + 渠道/恢复路径消费） | correlation/audit/redact 三包、logging 字段与安全投影、4 条渠道 CRUD + 5 条恢复路径审计 | 审计表扩列（暂存 metadata 保留键）、52 处旧 `appendAdminAudit` 调用点、`logging.Field*`/`SafeError` 业务侧迁移 |
+| S2 | 完成（合同 + 渠道/恢复路径消费） | correlation/audit/redact 三包、logging 字段与安全投影、4 条渠道 CRUD + 5 条恢复路径审计 | 审计表扩列（暂存 metadata 保留键）、旧 `appendAdminAudit` 调用点（2026-12-07 复核 32 文件 53 处）、`logging.Field*`/`SafeError` 业务侧迁移 |
 
 ## 3. 已执行的验证（真实结果）
 
@@ -161,7 +161,7 @@ task 轨道刚落地的 `internal/architecture/app_shrink.go` 会从 git HEAD �
 | D-S5-2 | `welcomeEnabled` 无 descriptor；model access policy 留 AUTHZ-01 | S9a / 外部 authz |
 | D-S3-1 | PostgreSQL `SKIP LOCKED` 与 `ReapExpired` 原始 SQL 未实跑；`ClaimNext` 固定 4 次重试无退避 | S4 |
 | D-S2-1 | `AdminAuditEvent` 未扩 `Reason/RequestID/TraceID` 列，关联字段暂存 metadata 保留键 | schema owner |
-| D-S2-2 | 31 个文件 52 处旧 `appendAdminAudit` 调用点未迁移到 typed `audit.WithAudit` | 后续切片 |
+| D-S2-2 | 旧 `appendAdminAudit` 调用点未迁移到 typed `audit.WithAudit`；2026-12-07 复核为 `app` 内 32 文件 53 处（全后端 37 文件 61 处） | 后续切片 |
 | D-S2-3 | `logging.Field*`/`SafeError` 尚无包外消费者；`canvas_storyboard_split.go` 仍有 `context.Background()` 兜底 | S7/S9b |
 | D-ARCH-1 | `internal/app` 接线与 app-shrink 棘轮冲突（§4） | 汇总阶段 |
 
