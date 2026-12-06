@@ -920,3 +920,104 @@ R4b 由已持有 canvas 适配器上下文的 `r4_canvas_adapter` 续做，不�
 | R5 `cloud_agent_identity` | `cd backend; go test -count=1 ./internal/app -run '<cloud agent 专项>'`；涉及 `authz.Factory.Agent` 时补 `go test -count=1 ./internal/authz` |
 
 若新增用例首次运行失败，先记录失败输出再修；连续三次失败按 AGENTS.md 停止盲试并报告现象、已排除项和新假设。
+
+### 13.9 R5 实际结果、统一身份口径与 R5b/R5c/R6 派发边界（2026-12-06）
+
+#### 13.9.1 R4b 实际结果
+
+| 提交 | 内容 | 验证 |
+| --- | --- | --- |
+| `d6c9898b1` | 组合根 `CanvasCommandServices` 改走 `CanvasCommandServicesStrict`：注入 canvas `TargetAuthorizer`，用 `commands.NewServiceStrict` 构造，缺仓储/缺授权器直接失败；失败时返回 deny-all 命令服务而不是回退 self-owner；`ResultSink` 改为消费 `ExecutionLease`，`MaterializeLeased` 先复核控制绑定、canvas 绑定与任务归属再写画布 | `go test -count=1 ./internal/taskadapters/canvas ./internal/canvas/commands ./internal/task/canvasbinding` 通过；`go test -count=1 ./internal/app -run TestCanvasCommandServices` 通过；`go test -count=1 ./internal/architecture` 通过；`go build ./internal/app/...` 通过 |
+
+R4b 关闭 `ADAPTER-01` 的“组合根未接线”部分，但没有关闭 `ID-03`：`Materialize(ctx, taskID)` 仍保留给 materialization worker 与 cloud agent 直调，作为迁移桥。新的 sink 路径已只从 `ExecutionLease` 取权威，旧直调点必须在 R5c/R6 迁完后再删除。
+
+#### 13.9.2 R5 ecommerce 实际结果
+
+| 提交 | 内容 | 验证 |
+| --- | --- | --- |
+| `642792629` | 新增 `backend/internal/taskadapters/ecommerce/**`：`ecommerce_project` target authorizer、`ResultSink`、窄仓储端口和跨账号负例 | `gofmt -l internal/taskadapters/ecommerce` 无输出；`go test -count=1 ./internal/taskadapters/ecommerce` 通过；`go vet ./internal/taskadapters/ecommerce` 通过 |
+
+范围只到纯适配器骨架，未接组合根，`ECOMMERCE-ADAPTER-01`（未注册）与 `ECOMMERCE-ADAPTER-02`（通用 task 准入仍特判 `metadata.ecommerceProjectId`）保持开放。
+
+`backend/internal/taskadapters/ecommerce/stub_test.go` 是重复施工会话留下的孤儿文件，不属于已提交切片，也没有被任何已提交测试引用；R5b 开工前由 ecommerce owner 删除，不得继续扩展成第二套 fake。
+
+#### 13.9.3 R5 cloud agent 实际结果（部分完成）
+
+| 提交 | 内容 | 验证 |
+| --- | --- | --- |
+| `33e28b995` | 新增 `cloud_agent_principal.go` 与专项测试；替换 `cloud_agent_media_preparation.go`、`cloud_agent_read_tool.go`、`cloud_agent_storyboard_generation.go` 两处共四个消费端 owner 全权构造点；生产 `cloud_agent_*.go` 不再出现 `identity.OwnerScopes()` 或 `Role: "owner"` 自建 | `gofmt -l` 无输出；`go build ./internal/app/...`、`go vet ./internal/app` 通过；`go test -count=1 ./internal/app -run 'TestCloudAgentPrincipal|TestCloudAgentRunPrincipal'` 通过；`go test -count=1 ./internal/app -run CloudAgent` 通过 |
+
+必须如实记录的限制，不能把这条提交当成身份收口完成：
+
+- 实现是先用 `authz.Factory.User` 铸造用户主体，再手工把 `Actor` 改成 `agent:<runID>`，**没有使用 `authz.Factory.Agent`**。
+- 没有强制要求 `CloudAgentExecution.LeaseOwner`、`LeaseExpiresAt` 与 `CloudAgentPiSession.LeaseEpoch`；`cloudAgentRunPrincipal` 只按 `(userID, runID)` 加载运行，缺失 lease 仍能铸造。
+- 仍保留 legacy `Role="owner"`、`ID=OwnerID`、`Scopes` 别名桥，供 canvas 命令服务当前 legacy 检查使用。
+- 结论：`ID-08` 的 cloud agent 生产构造点只完成“移除直接 `OwnerScopes()`”这一步；`CLOUD-AGENT-IDENTITY-01` 未关闭，`Factory.Agent` 与 lease 校验留给 R5c。
+
+#### 13.9.4 统一身份与授权口径（硬规则）
+
+| 层 | 唯一职责 | 禁止 |
+| --- | --- | --- |
+| `internal/auth` | 认证、Session、OAuth、验证码、账号状态和登录日志 | 不并入 authz；不在业务域重写登录态 |
+| `internal/identity` | 纯类型：`Principal`、`OwnerScope`、`ActorRef`、`Capability`、`Grant`、`ResourceRef` | 不读数据库、不铸造主体、不解释业务权限 |
+| `internal/authz` | 唯一 Principal/Grant 铸造入口、target 授权、scope 解析与扩权、fail-closed 注册表 | 不 import repository/database/app/业务域；不内联业务状态机 |
+| `internal/task` | 消费 authz 铸造的 Principal/Grant，生成 `ExecutionLease`，按 owner 查询任务 | 不解释 owner 权限；不接受裸 `userID`/`ownerID`/scope 列表 |
+| 消费者（canvas、ecommerce、drama、shortplay、cloud agent） | 只消费统一身份层和 task 公共契约 | 禁止从 `userID`、binding 行、metadata、请求体、cookie 或持久化记录临时拼 `Principal`；禁止本地复制 owner/capability/grant 语义 |
+
+执行口径：
+
+- 新增生产路径只能接收已铸造的 `identity.Principal` 或 `task.ExecutionLease`；缺失时 fail closed，不允许“先默认成 owner 再补校验”。
+- 注释和文档不得再把“消费端临时构造身份”写成可接受方案；应写成“由 authz 铸造 / 由 task lease 派生，缺失 fail closed”。
+- `OwnerScopes()` 只作为未迁移代码的编译兼容，不再新增调用点；R6 架构守卫负责阻止回流。
+- 前端 `SessionScope` 只是浏览器存储/请求隔离，不是后端授权；后端不信任前端传来的 owner/scope 列表。
+
+#### 13.9.5 access 类模块最终归位
+
+| 模块 | 最终归属 | 裁决 |
+| --- | --- | --- |
+| `internal/assets/access.go` | `assets` 的资源投递能力，后续可命名 `assets/delivery` | 不并入 authz；调用方必须先完成归属授权，投递层只处理变体/CDN/源站/代理 |
+| `app/resource_access.go` | 拆分：归属检查走 authz，投递解析继续走 assets | 归属与投递不能混成一个“access”概念 |
+| `userGroupAccess`、`cloud_agent_selection_access` | 共享 model access policy（如 `internal/access/modelaccess`） | 是模型/渠道/价格可见性，不是账号归属授权内核；消费 Principal/Capability |
+| `internal/identity/worker/grants.go` | Worker 注册留 `identity/worker`；租约事实提升为 authz `AgentFacts` 的事实来源 | 签名租约校验复用，不把 Worker 协议塞进 authz 存储 |
+| `internal/auth` | 认证 | 不并入 authz |
+| `cloud_agent_permission.go`、`cloud_agent_write_policy.go` | cloud agent 领域运行策略 | 消费 authz capability，但不是通用授权内核 |
+| `repository/billing_authorization.go` | billing/repository | 扣费上限策略，不并入 authz |
+
+结论：并入新能力包的是主体、OwnerScope、Capability、Grant、target 授权器和归属授权；资源投递、模型可见性、Agent 权限模式、计费上限、认证和脱敏留在各自领域。
+
+#### 13.9.6 scope 查询归属（重申 §3.3.2）
+
+- scope 的解析、扩权、跨域查询归 `authz`；task 只查询“已经解析出的 owner scope 内的任务”。
+- canvas/ecommerce/drama/shortplay 的业务项目查询留在各业务域；task 只保存/返回 `TargetRef`。
+- `task.Filter` 永远不出现 `OwnerID`、`ScopeIDs`、`TenantIDs`；多 owner 聚合查询放查询侧或任务中心适配器，不进 task 核心。
+- 单 user owner 走 task 常规 `Principal` 查询；workspace/team 必须先有真实 resolver 和成员存储，不能靠请求参数推断。
+
+#### 13.9.7 下一阶段派发表
+
+同一文件同一时间只有一个 owner。R5c 与 R5b 可并行，但 R5b 只能改 ecommerce 组合根与 task 准入，不得改 canvas 接线文件；R6 等前两条提交后再开工。
+
+| 施工线 | 独占写入范围 | 目标 | 明确不做 |
+| --- | --- | --- | --- |
+| R5c `cloud_agent_agent_grant` | `backend/internal/app/cloud_agent_*.go`、新增 app 级身份 helper/test | 改用 `authz.Factory.Agent`；Pi run 从 `CloudAgentPiSession` 取真实 `LeaseEpoch`，校验 run/session 的 `LeaseOwner`、`LeaseExpiresAt`、`ActiveRunID`；prewarm 用已认证创建者 principal 并登记债务；读路径用严格 commands service + `taskadapters/canvas.CommandAuthorizer` | 不碰 `canvas_command_runtime.go`、`canvas/commands/service*.go`、ecommerce、handler |
+| R5b `ecommerce_adapter_wiring` | ecommerce 组合根、task 准入、相关测试；删除孤儿 `stub_test.go` | 注册 ecommerce target authorizer/sink；移除 `metadata.ecommerceProjectId` 特判 | 不改 canvas 接线文件、cloud agent、handler |
+| R6 `drama_shortplay_taskcenter` | `backend/internal/taskadapters/drama/**`、`shortplay/**`、任务中心、web 任务列表/SSE | drama/shortplay/任务中心只消费 task 公共契约；旧查询旁路登记删除 | 不在旧 app 查询旁路继续加深 |
+| R6 `cleanup_and_guard` | `backend/internal/architecture/**`、`internal/service/**`、旧 `canvas/tasks`、baseline、文档收口 | 架构守卫阻止新增 `OwnerScopes()`/裸 userID 旁路；删除旧路径；baseline 只减不增 | 最后执行，不与其他 R6 线并行改同一文件 |
+
+#### 13.9.8 R5c 硬门禁与退出条件
+
+- 合法 lease：`run.LeaseOwner` 非空、`run.LeaseExpiresAt` 未过期、`session.ActiveRunID == run.ID`、`session.LeaseOwner` 与 run 一致、`session.LeaseEpoch > 0`，才允许铸造 agent principal。
+- 缺 `LeaseOwner`、缺 `LeaseExpiresAt`、lease 过期、`ActiveRunID` 不匹配、epoch 不一致、账号禁用、跨用户，全部 fail closed，且不产生任何画布写入。
+- `Actor.Kind == ActorAgent`、`Actor.ID == run.ID`、`Owner == user:run.UserID`；capability 只能是 `read`/`write`，不得出现 `manage`/`admin`。
+- prewarm 阶段没有 run/lease：只能使用已认证创建者的 `Factory.User` principal，并在注释和债务表中明确“prewarm 不是 agent 运行身份”；不得伪造 `agent:<runID>`。
+- 退出条件：cloud agent 生产路径零 `OwnerScopes()` 自建、零 `Factory.User + 手改 Actor`；agent 运行身份全部来自 `Factory.Agent`；上述负例专项通过。
+
+#### 13.9.9 R5c/R5b/R6 窄检查命令
+
+| 施工线 | 必须执行 |
+| --- | --- |
+| R5c `cloud_agent_agent_grant` | `cd backend; go test -count=1 ./internal/app -run 'TestCloudAgent.*(Principal|Lease|Grant)'`；`go test -count=1 ./internal/authz`；`go build ./internal/app/...` |
+| R5b `ecommerce_adapter_wiring` | `cd backend; go test -count=1 ./internal/taskadapters/ecommerce ./internal/task`；新增组合根用例用 `go test -count=1 ./internal/app -run '<ecommerce 接线用例>'` |
+| R6 `drama_shortplay_taskcenter` | `cd backend; go test -count=1 ./internal/taskadapters/drama ./internal/shortplay ./internal/task`；web 专项 `cd web; bun test <任务列表/SSE 测试文件>` |
+| R6 `cleanup_and_guard` | `cd backend; go test -count=1 ./internal/architecture`；按失败信息只下调/删除 baseline，不新增条目 |
+
+施工纪律不变：只跑本切片编译/类型检查和专项测试；测试可暂时红，但必须提交并写清真实输出、未跑项和债务 ID；硬门禁（跨账号、空 principal、过期 lease、禁用账号）不得跳过；完成可评审切片后立即只暂存自己声明的路径并提交。
