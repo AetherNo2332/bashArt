@@ -781,13 +781,14 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | SHORTPLAY-ADAPTER-02 | 旧 shortplay 提交仍走 `CreateTask(userID, ...)` 并直连 `ShortplayJob`，本包不得加深该旁路 | 组合根单 writer，R6b 只登记退出点 | shortplay composition root + app submission | R6 cleanup |
 | DRAMA-MATERIALIZER-01 | drama sink 已复核 lease；`PendingMaterializer` fail closed，尚无生产 `MaterializeLeased` | 旧 drama 写回仍走 app 旁路 | drama adapter | R6 cleanup |
 | SHORTPLAY-MATERIALIZER-01 | shortplay sink 已复核 lease；`PendingMaterializer` fail closed，尚无生产 `MaterializeLeased` | 旧 shortplay 写回仍走 app 旁路 | shortplay adapter | R6 cleanup |
-| TASKCENTER-02 | web 任务中心列表/轮询未按 `SessionScope` 捕获请求 | 切号后旧响应可能覆盖新账号视图 | web task center | R6c-web |
+| TASKCENTER-02 | ~~web 任务中心列表/轮询未按 `SessionScope` 捕获请求~~ 已关闭（`6f6739676`） | 切号后旧响应曾可能覆盖新账号视图；列表/详情/日志/轮询已复核 scope | web task center | 已完成 |
 | TASKCENTER-03 | app 尚未构造生产 `taskcenter.QueryAdapter` | task 控制面与 scope registry 只在测试中组装 | app composition root | R6c-backend |
 | TASKCENTER-04 | HTTP 任务查询响应暂保留 `TaskSummary` 形状 | web 仍消费旧 DTO，直接切 `task.View` 会扩大 R6c 范围 | app runtime + web task center | R6 cleanup |
 | TASK-OWNERKIND-01 | 旧 `CreateTask` 写出的任务 `owner_kind` 为空 | 迁移只回填历史行，旧写入口未同步 stamp owner kind | app task creation + task model | R6c-backend 关闭新写入点 |
 | TASK-OWNERKIND-02 | v118 之后、R6c-backend 之前产生的空 `owner_kind` 行不在迁移回填范围内 | 迁移是一次性回填，部署窗口内仍可能写入空值 | task model + 数据修复脚本 | R6 cleanup 复核/回填 |
 | TASKCENTER-05 | `projectId` 过滤暂由 app 摘要桥执行 | canvas target 尚未在所有写入口写入，控制面 `task.Filter.Target` 不能直接接收 `projectId` | app runtime + canvas target 写入 | R6 cleanup |
 | TASKCENTER-07 | handler 只注册 `ScopeUser`，workspace/team 多 owner 查询未接 | 成员存储与 resolver 尚未实现 | authz + handler | R6 cleanup 后按真实需求 |
+| TASKCENTER-08 | web 切号只做了专项单测，未跑真实浏览器登录切换与轮询停启验收 | 页面 effect 重建和旧响应到达需要浏览器证据 | web task center | 汇总阶段 |
 | TASK-TARGET-WRITE-01 | 旧 `CreateTask` 不写 `target_kind/target_id` | 控制面只能按 owner 查询，target 过滤依赖旧 `ProjectID`/`CanvasID` | app task creation + canvas/drama/ecommerce 写点 | R6 cleanup |
 | TASK-COMPOSEROOT-01 | canvas/ecommerce 各自私有 `SinkRouter`，drama/shortplay 未注册 | 组合根未统一，结果投递没有单一路由面 | app composition root + task | R6 cleanup |
 | CLOUD-AGENT-PREWARM-01 | prewarm 使用创建者用户 principal，不是 agent 运行身份 | 没有 run/lease 事实 | cloud agent | R6 |
@@ -1163,3 +1164,27 @@ R4b 关闭 `ADAPTER-01` 的“组合根未接线”部分，但没有关闭 `ID-
 - `TASKCENTER-01` 拆为 handler 段（R6c-backend）与 web 段（R6c-web），handler 段完成即关闭该条目的 handler 部分。
 - `DRAMA-ADAPTER-01`、`SHORTPLAY-ADAPTER-01` 的退出阶段改为 R6 cleanup；R6b 只关闭 materializer 端口和负例。
 - 新增 `TASKCENTER-02`（web scope 捕获）、`TASKCENTER-03`（app 生产适配器）、`TASKCENTER-04`（TaskSummary 摘要桥）、`TASKCENTER-05`（projectId 摘要桥过滤）、`TASKCENTER-07`（workspace/team 多 owner 未接 handler）、`TASK-OWNERKIND-02`（v118 后空 owner_kind 行）、`TASK-TARGET-WRITE-01`（canvas target 未写）、`TASK-COMPOSEROOT-01`（统一 sink 路由）。
+
+#### 13.9.12 R6c-web 实际结果（2026-12-06）
+
+**提交。** `6f6739676`（API/页面 SessionScope 隔离）、`f19b4b58f`（切号清空页面私有状态）、`4ca04e30e`（动作与提交的会话边界）。
+
+**已落地。**
+
+- `web/src/services/api/task-center.ts`：`listGenerationTasks` 在请求发起时捕获 `SessionScope`，每个分页请求前后与最终返回前复核；`queryGenerationTask`、`listTaskLogs` 同样在响应后复核；失效时抛 `StaleSessionScopeError`。`refreshGenerationTaskStatus` 收口到 `queryGenerationTask`。scope 不进入请求参数。
+- `web/src/pages/tasks/index.tsx`：列表、详情、日志、重试/恢复、上游查询、提交和画布回写都在异步写回前复核 scope；切号后静默丢弃旧结果，不弹旧账号错误；轮询 timer 在 scope 失效时停止；页面私有 tasks/detail/logs/loading 与画布同步去重集合随会话清空；会话切换后用 `user.id + hydrated` 重建轮询，新会话不会被旧 effect 永久停掉。
+- `web/src/pages/tasks/task-session-scope.ts`：页面级 `isTaskSessionScopeCurrent`，`null` 保持既有行为，捕获后严格比对。
+- `web/test/task-center-session-scope.test.ts`：列表迟到响应、分页中途切号、详情迟到响应、正常返回、无会话快照五条用例。
+
+**验证。**
+
+- `cd web; bun test ./test/task-center-session-scope.test.ts ./test/session-scope.test.ts ./test/session-scope-integration.test.ts`：17 pass。
+- `cd web; bun run typecheck`：通过。
+- `prettier --check`：通过。
+- 未运行全量 web 测试和浏览器切号验收；任务页轮询重建只做了类型与逻辑检查，浏览器行为待汇总阶段验证。
+
+**债务状态。**
+
+- `TASKCENTER-02` 关闭：web 列表/详情/日志/轮询已按 `SessionScope` 捕获并丢弃旧响应。
+- `TASKCENTER-01` 的 web 段关闭；handler 段仍由 R6c-backend 处理。
+- 新增 `TASKCENTER-08`（浏览器切号验收未跑）：页面级 scope 逻辑已有专项单测，但没有真实登录切换、轮询停启和旧响应到达的浏览器证据；由汇总阶段补浏览器验收，不阻塞后续施工。
