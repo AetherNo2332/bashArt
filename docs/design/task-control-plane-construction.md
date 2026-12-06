@@ -297,6 +297,25 @@ type TargetRegistry interface {
 - 历史任务固化提交时的 owner/target；成员关系变化不得让旧任务漂移到新 owner，读取和重试必须重新授权。
 - 迁移期 `tasks.user_id` 兼作 user-kind owner ID 是已登记债务；新增 workspace/team owner 前必须增加真正的 owner 列，不能继续复用 `user_id`。
 
+#### 3.3.2 scope 查询能力的落点（裁决）
+
+结论：**scope 的解析、扩权和跨域查询能力归 `authz`，不归 task。** task 只做“已经解析出的 owner scope 内的任务查询”。这样 task 不需要知道 workspace、team、ecommerce 项目或 canvas 私有分组如何展开，也不会因为新增一种 scope 就要改 task 核心。
+
+| 问题 | 错误做法 | 正确落点 |
+| --- | --- | --- |
+| “我属于哪些 workspace/team” | task 里加 `ScopeIDs` 过滤或 join 成员表 | `authz.ScopeResolver.ResolveSet`，有界返回 `ResolvedScopeSet` |
+| “这个 target 属于哪个 owner” | 消费者自己查表再拼 `Principal` | `authz.TargetAuthorizer` 在提交/写入事务内裁决 |
+| “任务中心按 scope 列表查任务” | `task.List(scopeIDs...)` 或 handler 直接拼 repository | 先 `authz` 解析成 `[]OwnerScope`，再对每个 owner 调 `task.List`；跨 owner 聚合放查询侧（任务中心适配器），不进入 task 核心 |
+| “画布/电商项目列表” | task 返回业务项目 | 各业务域自己的查询；task 只返回 `TargetRef` |
+
+约束：
+
+- `ScopeResolver` 结果必须有界（`MaxResolvedOwners`）、可过期，并且 capability 不得超过 Principal 快照；未注册的 kind 直接 deny。
+- 多 owner 查询不允许退化成“无 owner 过滤的全局查询”。任务中心若需要聚合多个 owner，必须先拿到解析结果，再按 owner 分批查询并显式标记来源，不能把空列表当成“查全部”。
+- 单 owner（`user`）路径可以走 task 的常规 `Principal` 查询；只有确实需要 workspace/team 这类多 owner 时，才引入 `ResolveSet` 和聚合查询，且必须先有真实 resolver 和成员存储，不能靠请求参数推断。
+- task 的 `Filter` 永远不出现 `OwnerID`、`ScopeIDs`、`TenantIDs`；scope 选择是控制面入参，不是可被调用方任意扩张的过滤字段。
+- 前端 `SessionScope` 只是浏览器存储/请求隔离，不是后端授权；后端不信任前端传来的 scope 列表。
+
 ### 3.4 现有 access 类模块的归位
 
 项目里叫 access 的模块至少分四类，不能全部并入一个包：
@@ -584,10 +603,11 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | R1 | `web_session_scope_foundation` | 新增 `web/src/lib/session-scope.ts`、新增 `web/test/session-scope.test.ts` | 无 | `SessionScope{userId,generation}` 及捕获/比较 helper 可独立测试；不改现有 D2 文件和页面 |
 | R2 | `task_contract_skeleton` | 新增 `backend/internal/task/contract*.go`、`backend/internal/task/contract*_test.go` | R1 identity | 公共 DTO/ControlPlane/ExecutionLease/TargetRef 不依赖 repository/model；任务核心不 import 消费者；契约负例覆盖空 principal、未注册 target、越权查询 |
 | R3 | `task_core_submission` | 现有 `backend/internal/task/*.go`、`backend/internal/task/runtime/**`、`backend/internal/model/models_task.go`、`backend/internal/repository/repository_tasks.go`、相关迁移 | R2 | Principal 提交、target fail-closed、owner 派生、幂等和 lease fencing 成立；旧消费者可暂时红并登记 |
-| R4 | `canvas_adapter` | 新增 `backend/internal/taskadapters/canvas/**`、`backend/internal/task/canvasbinding/**`、`backend/internal/app/canvas_task_submitter.go`、canvas command 构造点 | R3 | canvas TargetAuthorizer/ResultSink 接入；materializer 不再造 `OwnerScopes()`；`Authorize` 构造期必选；跨账号坏 binding 负例拒绝 |
+| R4 | `canvas_adapter` | 新增 `backend/internal/taskadapters/canvas/**`、`backend/internal/task/canvasbinding/**`、`backend/internal/app/canvas_task_submitter.go`、canvas command 构造点 | R3 | canvas TargetAuthorizer/ResultSink 契约与适配器骨架；materializer 目标形态不再造 `OwnerScopes()`；`Authorize` 构造期必选；跨账号坏 binding 负例拒绝。组合根接线另拆 `canvas_adapter_wiring` |
+| R4b | `canvas_adapter_wiring` | `backend/internal/app/canvas_command_runtime.go`、`backend/internal/app/canvas_bridge.go`、`backend/internal/app/service.go`、`cmd/server/main.go`、canvas 组合根测试 | R4 canvas_adapter | authorizer/sink 在组合根真实注册；命令服务构造缺 authorizer 即失败；旧 app 路径保留但登记退出阶段；组合根负例覆盖 nil/未注册/坏 binding |
 | R4 | `web_session_scope_integration` | `web/src/lib/user-session.ts`、`web/src/lib/user-scope.ts`、`web/src/services/user-data-sync.ts`、对应测试 | R1 web | 同步锁/journal/配对键由 `SessionScope` 派生；切号/pagehide flush；旧 scope 迟到写回负例 |
 | R4 | `authz_scope_resolver` | 新增 `backend/internal/authz/scope*.go`、对应测试 | R1 identity/authz | `ScopeRef`/`ResolvedScope`/`ScopeResolver` 纯契约；按 scope kind 注册；未注册、空 scope、越权扩权 fail-closed；不接 repository |
-| R5 | `cloud_agent_identity` | `backend/internal/app/cloud_agent_*.go`、cloud agent 专用测试 | R4 canvas | Agent principal 来自 run grant；actor=`agent:<runID>`；画布写入走 canvas adapter/Mutate；移除 owner 全权构造和 `ProjectID` 当 canvas 身份 |
+| R5 | `cloud_agent_identity` | `backend/internal/app/cloud_agent_*.go`、cloud agent 专用测试 | R4 canvas/R4b | Agent principal 来自 run grant；actor=`agent:<runID>`；画布写入走 canvas adapter/Mutate；移除 owner 全权构造和 `ProjectID` 当 canvas 身份 |
 | R5 | `ecommerce_adapter` | 新增 `backend/internal/taskadapters/ecommerce/**`、ecommerce 组合根/测试 | R3 | ecommerce target authorizer/sink 注册；通用 task 不再特判 ecommerce metadata；跨账号项目负例 |
 | R6 | `drama_shortplay_taskcenter` | `backend/internal/taskadapters/drama/**`、`shortplay/**`、任务中心、web 任务列表/SSE | R4/R5 | 三个消费者只消费 task 公共契约；任务中心和事件流统一；旧查询旁路登记删除 |
 | R6 | `cleanup_and_guard` | `backend/internal/architecture/**`、`backend/internal/service/**`、旧 `canvas/tasks`、baseline、文档收口 | 全部 | 架构守卫落地；`TaskForUser` 旁路、`OwnerScopes()` 新用法、`project_id=canvas_id` 双写和旧生命周期清零或登记；baseline 只减不增 |
@@ -727,6 +747,9 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | D2-07 | 普通 Agent 内容通知仍走旧全量链 | 事件通知未统一到 task | task event + canvas consumer | R5/R6 |
 | D2-08 | 文本正文恢复未对齐既有路径 | 内容恢复归属未收口 | assets/content capability | P9 |
 | D2-09 | 证据映射超过实际执行范围 | 测试证据规模策略未收敛 | test strategy | R6 |
+| WEB-SCOPE-01 | `generation` 不进入 journal/确认基线持久化键 | 刷新/同账号重登必须能恢复未提交草稿；把 generation 编进键会直接丢数据 | web session/sync runtime | 长期：如引入跨标签页会话注册表再评估，当前不作为待修项 |
+| CONTROL-02 | `Subscribe` 仍返回 `ErrSubscribeUnavailable` | 事件表/outbox 尚未落地 | task event + outbox | R6 |
+| ADAPTER-01 | canvas 适配器已存在但未在组合根强制接线 | `canvas_adapter` 与 `canvas_adapter_wiring` 分轮，旧 app 路径仍在 | canvas 组合根 | R4b |
 | TEST-01 | 迁移期旧消费者测试红 | 契约变化、消费者未迁完 | 各迁移轮次 | R6 |
 
 ## 11. 风险与回退
@@ -839,3 +862,16 @@ R3 关闭 ID-06 的公共查询/lease 部分，并在控制面内落实 ID-01/ID
 - v118 仅 additive：新增 `TaskControlBinding`、`TaskIdempotency`，回填既有 canvas binding 的 target，不以 `project_id = canvas_id` 作为新真相。
 - `Subscribe` 目前返回 `ErrSubscribeUnavailable`（技术债 `CONTROL-01`），不伪造事件表或 outbox。
 - `TestBaseline_DeleteCanvasProjectZeroCleanup` 首跑失败已定位为 fixture 时区错误（`time.Now()` 与仓储 UTC 比较不一致），修正后定向回归通过；生产删除语义未改。
+
+### 13.7 R4 实际结果（2026-12-06）
+
+| 提交 | 内容 | 验证 |
+| --- | --- | --- |
+| `97977721d` | `authz` scope 解析：`ScopeRef`/`ResolvedScope`/`ScopeResolver`/`ScopeSetResolver`、有界 owner 上限、fail-closed `ScopeRegistry` 与负例 | `go test -count=1 ./internal/authz ./internal/architecture` 通过 |
+| `0284e0edb` | web 会话隔离：`beginUserSession` 捕获 `SessionScope`，journal/确认基线写前 fail-closed；`pagehide` 统一 flush；旧 scope 迟到写回负例 | `bun test test/session-scope.test.ts test/session-scope-integration.test.ts` 12 pass / 0 fail；`bun run typecheck` 通过 |
+
+R4 已完成 scope 解析基础契约和前端会话隔离；`canvas_adapter` 的适配器骨架已在工作树，但组合根接线拆为 R4b，避免与前端切片和其他并行改动冲突。
+
+- scope 查询裁决已写入 §3.3.2：解析和扩权归 `authz`，task 只查询已解析 owner 范围内的任务，业务项目查询留在各业务域。
+- `WEB-SCOPE-01`：`SessionScope.generation` 只做内存迟到写回判定，不进入持久化键；否则刷新或同账号重登会读不到上一会话未提交 journal。
+- 前端 `installUserSessionFlush` 在应用入口注册一次，仅尽力落盘本地状态，不宣称服务端已保存。
