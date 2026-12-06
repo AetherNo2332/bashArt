@@ -9,7 +9,8 @@ import { projectCanvasReferenceConnections } from "@/lib/canvas/canvas-reference
 import { canvasEdgePresentationFromConnections, type CanvasEdgePresentationMap } from "@/lib/canvas/canvas-edge-presentation";
 import { rebaseCanvasLocalEdits } from "@/lib/canvas/canvas-sync-rebase";
 import { fenceRejectedTaskTimestampMutation, repairLegacyTaskIdFence } from "@/lib/canvas/canvas-task-mutation";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { StaleSessionScopeError, type SessionScope } from "@/lib/session-scope";
+import { getActiveSessionScope, getActiveUserScope, isSessionScopeActive } from "@/lib/user-scope";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { appQueryClient } from "@/lib/query-client";
 import { parseAssetRecordList } from "@/lib/asset-record";
@@ -89,6 +90,7 @@ let pendingJournalScope = "";
 let pendingJournalLoaded = false;
 let incrementalSession = false;
 let sessionEpoch = 0;
+let pendingJournalSessionScope: SessionScope | null = null;
 const verifiedProjects = new Set<string>();
 const remoteDeletedProjects = new Set<string>();
 const verifiedAssets = new Set<string>();
@@ -102,14 +104,20 @@ export function remoteUserDataRetryDelay(attempt: number, retryAfterMs = 0) {
     return Math.max(delay, retryAfterMs);
 }
 
-async function loadPendingCanvasMutationJournal(scope = getActiveUserScope()) {
+/**
+ * 会话代次（SessionScope.generation）只做内存内的迟到写回判定，不参与持久化分区。
+ * journal/确认基线必须按 userId 分区：若把 generation 编进键，刷新页面或同账号重登
+ * 会读不到上一会话未提交的草稿，直接丢用户数据。
+ */
+async function loadPendingCanvasMutationJournal(scope = getActiveUserScope(), sessionScope = getActiveSessionScope()) {
     if (pendingJournalLoaded && pendingJournalScope === scope) return;
     pendingJournalScope = scope;
+    pendingJournalSessionScope = sessionScope;
     pendingJournalLoaded = false;
     pendingCanvasMutations.clear();
     const epoch = sessionEpoch;
     const raw = await localForageStorageForScope(scope).getItem(pendingCanvasMutationKey);
-    if (epoch !== sessionEpoch || scope !== getActiveUserScope()) return;
+    if (epoch !== sessionEpoch || scope !== getActiveUserScope() || !isJournalSessionCurrent(sessionScope)) return;
     if (!raw) {
         pendingJournalLoaded = true;
         return;
@@ -130,6 +138,15 @@ async function loadPendingCanvasMutationJournal(scope = getActiveUserScope()) {
         pendingJournalLoaded = false;
         throw error;
     }
+}
+
+function isJournalSessionCurrent(sessionScope: SessionScope | null): boolean {
+    if (!sessionScope) return true;
+    return isSessionScopeActive(sessionScope);
+}
+
+function assertJournalSessionCurrent(): void {
+    if (!isJournalSessionCurrent(pendingJournalSessionScope)) throw new StaleSessionScopeError();
 }
 
 /**
@@ -234,11 +251,13 @@ export function prepareJournalRequestForReplay(request: CanvasOperationsRequest,
 
 async function persistPendingCanvasMutationJournal() {
     if (!pendingJournalScope) return;
+    assertJournalSessionCurrent();
     const storage = localForageStorageForScope(pendingJournalScope);
     if (!pendingCanvasMutations.size) {
         await storage.removeItem(pendingCanvasMutationKey);
         return;
     }
+    assertJournalSessionCurrent();
     await storage.setItem(pendingCanvasMutationKey, JSON.stringify([...pendingCanvasMutations.values()]));
 }
 
@@ -253,7 +272,7 @@ async function loadConfirmedCanvasBaselines() {
     const scope = getActiveUserScope();
     const epoch = sessionEpoch;
     const raw = await localForageStorageForScope(scope).getItem(confirmedCanvasBaselineKey);
-    if (!raw || scope !== getActiveUserScope() || epoch !== sessionEpoch) return;
+    if (!raw || scope !== getActiveUserScope() || epoch !== sessionEpoch || !isJournalSessionCurrent(pendingJournalSessionScope)) return;
     let projects: CanvasProject[];
     try {
         const parsed: unknown = JSON.parse(raw);
@@ -276,6 +295,7 @@ async function loadConfirmedCanvasBaselines() {
 
 // PR189-D2(BC3 改道)：恢复 pre-D2 原实现（LEGACY 域 direct 写；无锁环境照旧磁盘闭环=core-recheck 回归面）。
 async function persistConfirmedCanvasBaselines() {
+    assertJournalSessionCurrent();
     await localForageStorageForScope(getActiveUserScope()).setItem(confirmedCanvasBaselineKey, JSON.stringify([...acknowledgedProjects.values()]));
 }
 
@@ -285,11 +305,11 @@ function rebaseCanvas(baseline: CanvasProject | undefined, remote: CanvasProject
     return rebaseCanvasLocalEdits(baseline, remote, local);
 }
 
-export async function initializeRemoteUserDataSession(userId: string) {
+export async function initializeRemoteUserDataSession(userId: string, sessionScope: SessionScope | null = getActiveSessionScope()) {
     await withRemoteUserDataSyncExclusive(async () => {
         resetRemoteUserDataSync();
         activeRemoteUserId = userId;
-        await loadPendingCanvasMutationJournal();
+        await loadPendingCanvasMutationJournal(getActiveUserScope(), sessionScope);
         incrementalSession = true;
         await loadConfirmedCanvasBaselines();
         for (const project of useCanvasStore.getState().projects) {
