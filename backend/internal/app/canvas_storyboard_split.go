@@ -111,10 +111,10 @@ func (s *Service) prepareCanvasStoryboardSplit(userID, canvasID string, req Canv
 	if clientID == "" {
 		clientID = "storyboard-split"
 	}
-	// ID-08 旧路径迁移债务：本文件两处 owner Principal 均由消费端直接构造
-	// （prepareCanvasStoryboardSplit、storyboardSplitReplay）；R4/R5 必须改为消费
-	// authz 铸造的 Principal/Grant 或 task ExecutionLease。禁止复制到新调用点，
-	// 当前不能据此宣称授权边界已修复。
+	// 统一身份口径：主体只能由 authz 铸造，或由 task.ExecutionLease 派生；
+	// 消费端不得从 userID/binding/metadata/请求体/cookie/持久化记录临时构造 Principal，
+	// 缺失权威必须 fail closed。本文件两处直调点（prepareCanvasStoryboardSplit、
+	// storyboardSplitReplay）仍属 ID-08 迁移债务，退出阶段 R6（§13.9.7、ADAPTER-01）。
 	principal := identity.Principal{ID: userID, OwnerID: userID, Role: "owner", ClientID: clientID, Scopes: identity.OwnerScopes()}
 	cs, _ := s.CanvasCommandServices()
 	snapshot, err := cs.ReadSnapshot(context.Background(), principal, canvasID)
@@ -255,6 +255,7 @@ func (s *Service) storyboardSplitReplay(userID, canvasID string, req CanvasStory
 	if client == "" {
 		client = "storyboard-split"
 	}
+	// 同上：本直调点仍属 ID-08 迁移债务，主体须改由 authz 铸造或 ExecutionLease 派生，退出阶段 R6。
 	principal := identity.Principal{ID: userID, OwnerID: userID, Role: "owner", ClientID: client, Scopes: identity.OwnerScopes()}
 	cs, _ := s.CanvasCommandServices()
 	snapshot, err := cs.ReadSnapshot(context.Background(), principal, canvasID)
