@@ -768,6 +768,44 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | SCOPE-02 | 已关闭（R6a）：`taskadapters/taskcenter` 已是 `ScopeRegistry` 的查询侧消费者；handler/web 仍走旧路径 | 只有纯契约和测试，没有查询侧消费者 | taskadapters/taskcenter | 已关闭；消费侧接入转 R6c |
 | SCOPE-03 | `tasks.user_id` 仍兼作 user-kind owner ID | 新增非 user owner 前没有独立 owner 列 | task model + 迁移 | R6c 后 |
 | TEST-01 | 迁移期旧消费者测试红 | 契约变化、消费者未迁完 | 各迁移轮次 | R6 |
+| TASK-CONTROL-WIRING-01 | `task.ControlService` 只在测试中构造，生产提交仍走 `app.CreateTask` | 控制面未接 app 组合根与 worker | app composition root + task worker | R6 |
+| TASK-DELIVERY-01 | `SinkRouter` 构造后没有生产 `Route` 调用 | 任务终态未接结果投递 | task worker + adapters | R6 |
+| TASK-QUERY-01 | 生产代码仍有 62 处 `TaskForUser(userID, ...)` 旧查询旁路 | 查询面未统一到 Principal/lease | app/canvas/cloud agent -> task | R6 |
+| TASK-TARGET-01 | canvas 仍双写 `ProjectID=CanvasID`；drama billing 按 `tasks.project_id` join 画布 | target 迁移未完成 | task target model + canvas/drama | R6 |
+| TASK-WORKER-01 | `ClaimNext(workerID)` 只收裸字符串，未绑定 worker grant | worker 身份未接 authz | task worker + identity/worker | R6 |
+| TASK-WORKER-02 | `ClaimNextControlTask` 不按 consumer/worker 能力过滤 | 领取面没有 consumer 路由 | task worker | R6 |
+| DRAMA-ADAPTER-01 | drama 适配器未接组合根，旧 `CreateTask`/DramaJob 直写仍在 | 消费者迁移未完成 | drama composition root | R6 |
+| SHORTPLAY-ADAPTER-01 | shortplay 适配器未接组合根，旧直写仍在 | 消费者迁移未完成 | shortplay composition root | R6 |
+| CLOUD-AGENT-PREWARM-01 | prewarm 使用创建者用户 principal，不是 agent 运行身份 | 没有 run/lease 事实 | cloud agent | R6 |
+| CLOUD-AGENT-CLI-01 | canvas-cli/legacy 非 Pi 运行仍使用用户 principal | 旧运行协议没有 agent grant | cloud agent | R6 |
+| ECOMMERCE-MATERIALIZER-02 | ecommerce sink 只把 taskID 传给 materializer，写回时无法复核 lease | materializer 端口不是 lease-aware | ecommerce adapter | ecommerce 专项/R6 |
+| ECOMMERCE-DELIVERY-01 | ecommerce sink router 私有且无生产 `Route` 调用 | 结果投递未接 worker | ecommerce 专项/R6 |
+| ECOMMERCE-SCOPE-01 | ecommerce 工作台仍从 metadata/ProjectID 解析项目 scope | 项目 scope 未统一到 authz target | ecommerce 专项 | ecommerce 专项 |
+
+### 10.1 债务状态快照（2026-12-06）
+
+**已关闭或已收口**
+
+- `ID-05` 生产组合根部分：`d6c9898b1` + `b751cd1ba` 已用 `NewServiceStrict` 强制注入 canvas authorizer；旧空 options 调用点转 `ADAPTER-01`。
+- `ID-06` 公共契约部分：`02d593c8a` + `91c22d89d` 已用 `identity.Principal`、类型化 `ExecutionLease` 和 `ControlPlane` 取代裸 `userID`/字符串 lease；旧查询旁路转 `TASK-QUERY-01`。
+- `ID-07`：`d26481df3` + `0284e0edb` 已完成前端 `SessionScope`、迟到写回 fail-closed 和 `pagehide` flush；`WEB-SCOPE-01` 作为长期边界保留。
+- `ECOMMERCE-ADAPTER-01`、`ECOMMERCE-ADAPTER-02`：`a5dcd452b` 已接组合根并移除 task 核心 metadata 特判。
+- `SCOPE-02`：`45d34e7f0` 已让 `taskadapters/taskcenter` 成为查询侧消费者；handler/web 接入转 R6c。
+
+**部分收口，仍需后续施工**
+
+- `ID-01`、`ID-02`：task 控制面已对非空 target 做事务内授权并新增 `TargetKind/TargetID`；旧 `TaskForUser`、canvas 双写和 drama billing join 仍可绕过，分别由 `TASK-QUERY-01`、`TASK-TARGET-01` 承接。
+- `ID-03`：新结果路径已只走 `MaterializeLeased`；`Materialize(ctx, taskID)` 直调桥仍在，供 materialization worker 和 cloud agent 旧路径使用，退出 R6。
+- `ID-04`、`CLOUD-AGENT-IDENTITY-01`：Pi 运行路径已关闭；prewarm、canvas-cli/legacy 非 Pi 运行仍用用户 principal，分别由 `CLOUD-AGENT-PREWARM-01`、`CLOUD-AGENT-CLI-01` 承接。
+- `ID-08`：生产代码只剩 3 处 `identity.OwnerScopes()` 自建（`task/canvasbinding/materializer_lease.go`、`app/canvas_storyboard_split.go` 两处）；旧 `commands.NewService` 空 options 调用点由 `ADAPTER-01` 承接。
+- `ID-12`：Pi 运行已改用 `authz.Factory.Agent`；Worker 签名 grant 尚未统一成通用 target grant，`TASK-WORKER-01` 承接 worker 领取身份。
+- `ADAPTER-01`：生产 `CanvasCommandServices` 已严格接线；`canvas_bridge.go`、`canvas_storyboard_split.go`、`canvas/host.go`、`creation_canvas.go` 仍有空 options `NewService` 调用点，退出 R6。
+- `CONTROL-02`：`Subscribe` 仍返回 `ErrSubscribeUnavailable`；事件表/outbox 未落地，退出 R6。
+
+**移交 ecommerce 专项重构**
+
+- `ECOMMERCE-MATERIALIZER-01`、`ECOMMERCE-MATERIALIZER-02`、`ECOMMERCE-DELIVERY-01`、`ECOMMERCE-SCOPE-01` 由后续 ecommerce 专项负责，退出条件由该专项定义。
+- task 控制面只保留两条底线：ecommerce 结果未真正持久化时必须 fail closed，不得伪造成功；ecommerce target 授权必须继续走 `authz.TargetAuthorizer`，不得在消费端按 metadata 或 `ProjectID` 自行扩权。
 
 ## 11. 风险与回退
 
