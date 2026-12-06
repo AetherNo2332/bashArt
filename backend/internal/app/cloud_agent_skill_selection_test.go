@@ -3,6 +3,7 @@ package app
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -559,7 +560,7 @@ func TestReviewRejectedRunDoesNotPersistSkillBaseline(t *testing.T) {
 	if err := db.Model(&model.CreditAccount{}).Where("user_id = ?", "user").Update("available_microcredits", 0).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateCloudAgentRun("user", agentTestRequest(), ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), ""); err == nil {
 		t.Fatal("insufficient credits must reject the Run")
 	}
 	var count int64
@@ -637,7 +638,7 @@ func TestReviewAcceptedRunAdmitsLargeIndexedSkill(t *testing.T) {
 	rewriteSelectionSkillReferenceForTest(t, db, "large-indexed-run", 2<<20)
 	seedDefault(t, db, "large-indexed-run", 0)
 	registerCanvasRunSkills(t, s, "large-indexed-run")
-	run, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatalf("package bytes must not be charged to the model's initial token window: %v", err)
 	}
@@ -662,7 +663,7 @@ func TestReviewAcceptedRunPersistsTwentyDefaultsAndPiReadsUninstalled(t *testing
 		seedDefault(t, db, id, i)
 	}
 	registerCanvasRunSkills(t, s, ids...)
-	view, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	view, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -692,7 +693,7 @@ func TestReviewRejectedContinuationDoesNotAppendSkills(t *testing.T) {
 	seedSelectionSkill(t, s, db, "kept-default", 1024, false, 1)
 	seedDefault(t, db, "kept-default", 0)
 	registerCanvasRunSkills(t, s, "kept-default")
-	first, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	first, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -707,7 +708,7 @@ func TestReviewRejectedContinuationDoesNotAppendSkills(t *testing.T) {
 	request.SkillIDs = []string{"too-big-1", "too-big-2"}
 	request.Prompt = "继续"
 	request.IdempotencyKey = kernel.NewID()
-	_, err = s.CreateCloudAgentRun("user", request, first.ID)
+	_, err = s.CreateCloudAgentRun(context.Background(), "user", request, first.ID)
 	var appErr *AppError
 	if !errors.As(err, &appErr) || appErr.Reason != "agent_skill_budget_exceeded" {
 		t.Fatalf("expected budget rejection, got %v", err)

@@ -388,7 +388,12 @@ func normalizeAdminChannelModelDeleteIDs(values []string) ([]string, error) {
 }
 
 func (s *Service) syncInitialChannelModels(channel *model.ModelChannel, names []string) error {
-	existing, err := s.repo.ChannelModels(channel.ID, true)
+	return s.syncInitialChannelModelsWith(s.repo, channel, names)
+}
+
+// syncInitialChannelModelsWith 允许在调用方事务内同步模型，避免审计与业务分属两个事务。
+func (s *Service) syncInitialChannelModelsWith(repo *repository.Repository, channel *model.ModelChannel, names []string) error {
+	existing, err := repo.ChannelModels(channel.ID, true)
 	if err != nil {
 		return err
 	}
@@ -407,12 +412,12 @@ func (s *Service) syncInitialChannelModels(channel *model.ModelChannel, names []
 		if item := byKey[name]; item != nil {
 			continue
 		}
-		modelID, idErr := s.repo.NextPrefixedID("MODEL")
+		modelID, idErr := repo.NextPrefixedID("MODEL")
 		if idErr != nil {
 			return idErr
 		}
 		item := model.ChannelModel{ID: modelID, ChannelID: channel.ID, ModelKey: name, ProviderModelKey: name, DisplayName: "未分类", BillingMode: "fixed_request", Enabled: false, PriceConfigured: false, UnitPriceMicrocredits: 0, PriceVersion: 1}
-		if err := s.repo.SaveChannelModel(&item); err != nil {
+		if err := repo.SaveChannelModel(&item); err != nil {
 			return err
 		}
 	}
@@ -422,7 +427,7 @@ func (s *Service) syncInitialChannelModels(channel *model.ModelChannel, names []
 			existing[index].Enabled = false
 			if changed {
 				existing[index].PriceVersion++
-				if err := s.repo.SaveChannelModel(&existing[index]); err != nil {
+				if err := repo.SaveChannelModel(&existing[index]); err != nil {
 					return err
 				}
 			}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -42,7 +43,7 @@ func TestLegacyGenerationWaitCheckpointIsRepairedOnce(t *testing.T) {
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 1, 12
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

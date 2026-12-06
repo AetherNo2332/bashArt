@@ -40,7 +40,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		channel, err := svc.CreateSystemChannel(user, req)
+		channel, err := svc.CreateSystemChannel(c.Request.Context(), user, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -53,7 +53,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		channel, err := svc.DuplicateSystemChannel(user, c.Param("id"))
+		channel, err := svc.DuplicateSystemChannel(c.Request.Context(), user, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -71,7 +71,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		channel, err := svc.UpdateSystemChannel(user, c.Param("id"), req)
+		channel, err := svc.UpdateSystemChannel(c.Request.Context(), user, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -84,7 +84,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		if err := svc.DeleteSystemChannel(user, c.Param("id")); err != nil {
+		if err := svc.DeleteSystemChannel(c.Request.Context(), user, c.Param("id")); err != nil {
 			failService(c, err)
 			return
 		}
@@ -126,7 +126,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.ImportSystemChannels(user, req)
+		result, err := svc.ImportSystemChannels(c.Request.Context(), user, req)
 		if err != nil {
 			failService(c, err)
 			return

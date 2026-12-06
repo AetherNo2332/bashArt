@@ -7149,6 +7149,22 @@ components:
         reason:
           type: string
           description: 仅失败时出现。稳定机器可读原因。
+        reasonSurface:
+          type: string
+          enum: [http, canvas, agent]
+          description: reason 所属 surface；缺省按 http。canvas/agent 桥接必须显式写出。
+        retryDisposition:
+          type: string
+          enum: [not_submitted, retryable, retryable_uncertain, terminal]
+          description: 失败重试结论的唯一来源；迁移期可缺省，缺省不得被客户端当作可重试。
+        retryable:
+          type: boolean
+          description: 便捷投影，仅 not_submitted / retryable 为 true；不得据此反推 retryable_uncertain。
+        retryAfterMs:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 服务端要求的最早重试间隔；来自 Retry-After 或域内提示。
     ErrorEnvelope:
       allOf:
         - $ref: "#/components/schemas/Envelope"
@@ -7170,37 +7186,19 @@ components:
                   504,
                   40301,
                   40302,
+                  40401,
                   40901,
+                  40902,
                   42901,
                 ]
             data:
               nullable: true
             reason:
               type: string
-              enum:
-                - invalid_argument
-                - unauthorized
-                - forbidden
-                - not_found
-                - conflict
-                - project_name_conflict
-                - skill_version_conflict
-                - failed_precondition
-                - quota_exceeded
-                - storage_capacity_exceeded
-                - storage_read_only
-                - rate_limited
-                - unavailable
-                - timeout
-                - internal
-                - bad_gateway
-                - upstream_dns_failed
-                - model_capability_not_supported
-                - model_price_not_configured
-                - model_route_unavailable
-                - provider_request_failed
-                - model_catalog_mismatch
-                - invalid_model_selection
+              description: 稳定机器可读原因；取值由 backend/internal/apierr 的 HTTP surface 注册表维护，不在本规范维护第二套闭集。新 reason 必须登记并有契约测试。
+            details:
+              type: object
+              description: 业务详情；不得包含 Cause、上游 URL、Header、密钥或原始响应体。
     AgentConversationMessageRequest:
       type: object
       additionalProperties: false
@@ -7223,10 +7221,21 @@ components:
           type: string
           description: 创作平台合同错误码
           enum: [invalid_request, unauthorized, forbidden, not_found, model_unavailable, model_not_supported, reference_unavailable, insufficient_credits, cost_limit_exceeded, quote_expired, idempotency_conflict, active_task_limit, action_not_allowed, billing_pending_review, media_delivery_failed, unavailable, internal]
+        reasonSurface:
+          type: string
+          enum: [http]
+          description: 创作平台错误码经 HTTP 信封投影，surface 固定为 http。
+        retryDisposition:
+          type: string
+          enum: [not_submitted, retryable, retryable_uncertain, terminal]
+          description: 由平台错误的 Retryable 标记派生；平台合同未表达不确定提交。
+        retryable:
+          type: boolean
+          description: 顶层重试投影，与 details.retryable 同源；新客户端只读本字段。
         details:
           type: object
           properties:
-            retryable: { type: boolean }
+            retryable: { type: boolean, description: 过渡别名，与顶层 retryable 同源；S9a 迁移完成后删除 }
             taskId: { type: string }
             requestId: { type: string }
     PlatformGenerationRequest:

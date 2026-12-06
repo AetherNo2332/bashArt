@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -29,7 +30,7 @@ func TestPiContinuesAfterHistoricalCanvasImageLosesBinding(t *testing.T) {
 			}
 			canvas := model.CanvasProject{ID: req.CanvasID, UserID: "user"}
 			seedAppCanvasDoc(t, db, &canvas, initial)
-			root, err := s.CreateCloudAgentRun("user", req, "")
+			root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -54,7 +55,7 @@ func TestPiContinuesAfterHistoricalCanvasImageLosesBinding(t *testing.T) {
 			}
 			updateAppCanvasDoc(t, db, &canvas, payload)
 			req.Prompt, req.IdempotencyKey = "继续分析", "continue-after-image-change"
-			child, err := s.CreateCloudAgentRun("user", req, root.ID)
+			child, err := s.CreateCloudAgentRun(context.Background(), "user", req, root.ID)
 			if err != nil {
 				t.Fatal(err)
 			}

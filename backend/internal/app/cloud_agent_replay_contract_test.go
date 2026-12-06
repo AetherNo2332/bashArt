@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -155,7 +156,7 @@ func TestReplaySkillRemovalPersistsAndDoesNotReturn(t *testing.T) {
 	seedSelectionSkillFor(t, s, db, "user", "remove-me", 1024, false, 1)
 	req := agentTestRequest()
 	req.SkillIDs = []string{"remove-me"}
-	first, err := s.CreateCloudAgentRun("user", req, "")
+	first, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +164,7 @@ func TestReplaySkillRemovalPersistsAndDoesNotReturn(t *testing.T) {
 	req.IdempotencyKey = "remove-turn"
 	req.SkillIDs = nil
 	req.SkillMountChange = &CloudAgentSkillMountChange{Removed: []string{"remove-me"}}
-	second, err := s.CreateCloudAgentRun("user", req, first.ID)
+	second, err := s.CreateCloudAgentRun(context.Background(), "user", req, first.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +177,7 @@ func TestReplaySkillRemovalPersistsAndDoesNotReturn(t *testing.T) {
 	}
 	completePiRunWithAssistantForTest(t, s, second.ID, "完成")
 	req.IdempotencyKey, req.SkillMountChange = "after-remove", nil
-	third, err := s.CreateCloudAgentRun("user", req, second.ID)
+	third, err := s.CreateCloudAgentRun(context.Background(), "user", req, second.ID)
 	if err != nil || len(third.Skills) != 0 {
 		t.Fatalf("removed Skill returned: %v", err)
 	}
@@ -206,7 +207,7 @@ func TestReplayQueuedSkillRemovalUsesObservedTurn(t *testing.T) {
 	seedSelectionSkillFor(t, s, db, "user", "remove-queued", 1024, false, 1)
 	req := agentTestRequest()
 	req.SkillIDs = []string{"remove-queued"}
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -16,7 +17,7 @@ func TestAgentToolOperationTimeoutReceiptInvariant(t *testing.T) {
 	req := agentTestRequest()
 	req.CanvasID = "split-canvas"
 	req.PermissionMode = "auto"
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func TestAgentToolPendingEventAppend(t *testing.T) {
 	req := agentTestRequest()
 	req.CanvasID = "split-canvas"
 	req.PermissionMode = "auto"
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

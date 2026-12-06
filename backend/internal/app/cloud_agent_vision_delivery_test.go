@@ -472,7 +472,7 @@ func TestCloudAgentVisionBudgetStopsRunBeforeAnotherModelStep(t *testing.T) {
 	s, db, _ := cloudAgentVisionFixture(t)
 	req := agentTestRequest()
 	req.VisionEnabled = true
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,7 +566,7 @@ func TestCloudAgentVisionRepeatReadKeepsRunAlive(t *testing.T) {
 	s, db, pixels := cloudAgentVisionFixture(t)
 	req := agentTestRequest()
 	req.VisionEnabled = true
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

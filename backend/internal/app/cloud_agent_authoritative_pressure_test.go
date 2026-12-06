@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"testing"
 
 	"yingce/backend/internal/model"
@@ -10,7 +11,7 @@ import (
 func TestCloudAgentPressureContinuationCreationUsesInheritedUsage(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
-	root, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +33,7 @@ func TestCloudAgentPressureContinuationCreationUsesInheritedUsage(t *testing.T) 
 	}
 	request := agentTestRequest()
 	request.Prompt, request.IdempotencyKey = "continue", "provider-pressure-continuation"
-	child, err := s.CreateCloudAgentRun("user", request, root.ID)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", request, root.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

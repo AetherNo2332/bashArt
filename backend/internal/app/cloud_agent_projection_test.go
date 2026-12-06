@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -356,7 +357,7 @@ func TestCloudAgentApprovedWriteSurvivesBrowserAutosave(t *testing.T) {
 	req.PermissionMode = "request_approval"
 	req.IdempotencyKey = "storyboard-autosave-race"
 	req.Prompt = "修改分镜台词"
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +412,7 @@ func TestCloudAgentStaleSnapshotIsRecoverableToolFailure(t *testing.T) {
 	req.PermissionMode = "request_approval"
 	req.IdempotencyKey = "storyboard-stale-snapshot"
 	req.Prompt = "修改分镜台词"
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +471,7 @@ func TestCloudAgentSequentialWritesRebaseSnapshot(t *testing.T) {
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.IdempotencyKey = "batch-write-rebase"
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -517,7 +518,7 @@ func TestCloudAgentSequentialRebaseStillRejectsThirdPartyEdit(t *testing.T) {
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.IdempotencyKey = "batch-write-third-party"
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

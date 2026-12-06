@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/redact"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -215,7 +216,7 @@ func TestCustomRelayStreamsBeforeUpstreamCompletes(t *testing.T) {
 }
 
 func TestRelayStreamRedactorHandlesSplitSecret(t *testing.T) {
-	redactor := newRelayStreamRedactor("split-secret")
+	redactor := redact.NewStream("split-secret")
 	output := append(redactor.Push([]byte("before split-"), false), redactor.Push([]byte("secret after"), true)...)
 	if bytes.Contains(output, []byte("split-secret")) || !bytes.Contains(output, []byte("[REDACTED]")) {
 		t.Fatalf("redacted output = %q", output)

@@ -39,24 +39,24 @@ func TestReferenceTransportChannelPersistenceAtomicityAndAdminAuthority(t *testi
 	s, db := newChannelModelTestService(t)
 	s.dataDir = t.TempDir()
 	admin := &model.User{ID: "synthetic-admin", Role: model.UserRoleAdmin}
-	channel, err := s.CreateSystemChannel(admin, ChannelRequest{Name: "Synthetic transport", BaseURL: "https://8.8.8.8/v1", APIKey: "synthetic-key", MediaTransport: &ReferenceMediaTransport{Image: "url", Audio: "base64"}})
+	channel, err := s.CreateSystemChannel(context.Background(), admin, ChannelRequest{Name: "Synthetic transport", BaseURL: "https://8.8.8.8/v1", APIKey: "synthetic-key", MediaTransport: &ReferenceMediaTransport{Image: "url", Audio: "base64"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if channel.MediaTransport == nil || channel.MediaTransport.Image != "url" {
 		t.Fatal("created response lost policy")
 	}
-	if _, err = s.UpdateSystemChannel(admin, channel.ID, ChannelRequest{Name: "Synthetic renamed"}); err != nil {
+	if _, err = s.UpdateSystemChannel(context.Background(), admin, channel.ID, ChannelRequest{Name: "Synthetic renamed"}); err != nil {
 		t.Fatal(err)
 	}
 	value, err := s.channelMediaTransport(channel.ID)
 	if err != nil || value.Image != "url" {
 		t.Fatal("unrelated edit cleared policy", err)
 	}
-	if _, err = s.UpdateSystemChannel(&model.User{ID: "synthetic-user", Role: model.UserRoleUser}, channel.ID, ChannelRequest{MediaTransport: &ReferenceMediaTransport{Image: "base64"}}); err == nil {
+	if _, err = s.UpdateSystemChannel(context.Background(), &model.User{ID: "synthetic-user", Role: model.UserRoleUser}, channel.ID, ChannelRequest{MediaTransport: &ReferenceMediaTransport{Image: "base64"}}); err == nil {
 		t.Fatal("non-admin changed policy")
 	}
-	duplicate, err := s.DuplicateSystemChannel(admin, channel.ID)
+	duplicate, err := s.DuplicateSystemChannel(context.Background(), admin, channel.ID)
 	if err != nil || duplicate.MediaTransport.Image != "url" {
 		t.Fatal("duplicate lost policy", err)
 	}
@@ -72,7 +72,7 @@ func TestReferenceTransportChannelPersistenceAtomicityAndAdminAuthority(t *testi
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.UpdateSystemChannel(admin, channel.ID, ChannelRequest{Name: "Must roll back", MediaTransport: &ReferenceMediaTransport{Image: "base64"}}); !errors.Is(err, marker) {
+	if _, err = s.UpdateSystemChannel(context.Background(), admin, channel.ID, ChannelRequest{Name: "Must roll back", MediaTransport: &ReferenceMediaTransport{Image: "base64"}}); !errors.Is(err, marker) {
 		t.Fatal("expected transactional error", err)
 	}
 	db.Callback().Update().Remove("synthetic:transport-failure")
@@ -80,7 +80,7 @@ func TestReferenceTransportChannelPersistenceAtomicityAndAdminAuthority(t *testi
 	if err != nil || stored.Name != "Synthetic renamed" {
 		t.Fatal("channel changed without its policy", err)
 	}
-	if _, err = s.UpdateSystemChannel(admin, channel.ID, ChannelRequest{MediaTransport: &ReferenceMediaTransport{}}); err != nil {
+	if _, err = s.UpdateSystemChannel(context.Background(), admin, channel.ID, ChannelRequest{MediaTransport: &ReferenceMediaTransport{}}); err != nil {
 		t.Fatal(err)
 	}
 	value, err = s.channelMediaTransport(channel.ID)
@@ -94,7 +94,7 @@ func TestReferenceTransportResolutionDoesNotTrustTaskConfig(t *testing.T) {
 	s.dataDir = t.TempDir()
 	admin := &model.User{ID: "synthetic-admin", Role: model.UserRoleAdmin}
 	channelID := seedTransferChannel(t, s, admin)
-	if _, err := s.UpdateSystemChannel(admin, channelID, ChannelRequest{MediaTransport: &ReferenceMediaTransport{Image: "url", Audio: "base64"}}); err != nil {
+	if _, err := s.UpdateSystemChannel(context.Background(), admin, channelID, ChannelRequest{MediaTransport: &ReferenceMediaTransport{Image: "url", Audio: "base64"}}); err != nil {
 		t.Fatal(err)
 	}
 	config := providerConfig{ChannelID: channelID, Model: "gpt-test", CapabilityConfig: &ModelCapabilityConfig{MediaTransport: &ReferenceMediaTransport{Image: "base64"}}}

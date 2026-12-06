@@ -5,11 +5,14 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/audit"
+	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -86,7 +89,16 @@ func normalizeAdminPage(page int, limit int) (int, int) {
 	return page, limit
 }
 
-func (s *Service) CreateSystemChannel(actor *model.User, req ChannelRequest) (*PublicModelChannel, error) {
+func (s *Service) CreateSystemChannel(ctx context.Context, actor *model.User, req ChannelRequest) (*PublicModelChannel, error) {
+	return s.createSystemChannel(ctx, actor, req, false)
+}
+
+// CreateImportedSystemChannel 供导入流程使用，审计动作记为 channel.import。
+func (s *Service) CreateImportedSystemChannel(ctx context.Context, actor *model.User, req ChannelRequest) (*PublicModelChannel, error) {
+	return s.createSystemChannel(ctx, actor, req, true)
+}
+
+func (s *Service) createSystemChannel(ctx context.Context, actor *model.User, req ChannelRequest, imported bool) (*PublicModelChannel, error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
@@ -101,10 +113,24 @@ func (s *Service) CreateSystemChannel(actor *model.User, req ChannelRequest) (*P
 	if err := s.encryptSystemChannelSecrets(&channel); err != nil {
 		return nil, err
 	}
-	if err := s.saveChannelWithMediaTransport(&channel, actor.ID, req.MediaTransport, true); err != nil {
-		return nil, err
+	action := audit.ActionChannelCreate
+	if imported {
+		action = audit.ActionChannelImport
 	}
-	if err := s.syncInitialChannelModels(&channel, req.Models); err != nil {
+	event := audit.NewEvent(actor.ID, action, audit.TargetModelChannel, channel.ID).
+		WithSummary("创建系统渠道").
+		WithReason(audit.ReasonSucceeded).
+		WithCorrelation(correlation.IDsFrom(ctx).RequestID, correlation.IDsFrom(ctx).TraceID).
+		WithMetadata(audit.Metadata{"name": channel.Name, "provider": channel.CatalogProviderID, "enabled": channel.Enabled, "modelCount": len(req.Models)})
+	if err := s.repo.Transaction(func(repo *repository.Repository) error {
+		if err := saveChannelWithMediaTransportInTransaction(repo, &channel, actor.ID, req.MediaTransport, true); err != nil {
+			return err
+		}
+		if err := s.syncInitialChannelModelsWith(repo, &channel, req.Models); err != nil {
+			return err
+		}
+		return audit.WithAudit(ctx, repo, event)
+	}); err != nil {
 		return nil, err
 	}
 	s.invalidateRouteCatalog()
@@ -119,7 +145,7 @@ func (s *Service) CreateSystemChannel(actor *model.User, req ChannelRequest) (*P
 	return &public, nil
 }
 
-func (s *Service) DuplicateSystemChannel(actor *model.User, id string) (*PublicModelChannel, error) {
+func (s *Service) DuplicateSystemChannel(ctx context.Context, actor *model.User, id string) (*PublicModelChannel, error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
@@ -186,11 +212,19 @@ func (s *Service) DuplicateSystemChannel(actor *model.User, id string) (*PublicM
 	if err != nil {
 		return nil, err
 	}
+	event := audit.NewEvent(actor.ID, audit.ActionChannelDuplicate, audit.TargetModelChannel, channel.ID).
+		WithSummary("复制系统渠道").
+		WithReason(audit.ReasonSucceeded).
+		WithCorrelation(correlation.IDsFrom(ctx).RequestID, correlation.IDsFrom(ctx).TraceID).
+		WithMetadata(audit.Metadata{"sourceChannelId": source.ID, "name": channel.Name, "modelCount": len(channelModels)})
 	if err := s.repo.Transaction(func(repo *repository.Repository) error {
-		if err := repo.CreateDuplicatedSystemChannel(&channel, channelModels, priceTiers); err != nil {
+		if err := repo.CreateDuplicatedSystemChannelInTransaction(&channel, channelModels, priceTiers); err != nil {
 			return err
 		}
-		return saveChannelMediaTransport(repo, channel.ID, actor.ID, transport)
+		if err := saveChannelMediaTransport(repo, channel.ID, actor.ID, transport); err != nil {
+			return err
+		}
+		return audit.WithAudit(ctx, repo, event)
 	}); err != nil {
 		return nil, err
 	}
@@ -218,12 +252,12 @@ func duplicateChannelName(name string) string {
 	return string(base) + suffix
 }
 
-func (s *Service) UpdateSystemChannel(actor *model.User, id string, req ChannelRequest) (*PublicModelChannel, error) {
+func (s *Service) UpdateSystemChannel(ctx context.Context, actor *model.User, id string, req ChannelRequest) (*PublicModelChannel, error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
 	if req.presentationOnly() {
-		return s.updateChannelPresentation(id, req)
+		return s.updateChannelPresentation(ctx, actor, id, req)
 	}
 	updateModels := req.Models != nil
 	channel, err := s.repo.AdminSystemChannel(id)
@@ -251,13 +285,23 @@ func (s *Service) UpdateSystemChannel(actor *model.User, id string, req ChannelR
 	if err := s.encryptSystemChannelSecrets(&next); err != nil {
 		return nil, err
 	}
-	if err := s.saveChannelWithMediaTransport(&next, actor.ID, req.MediaTransport, false); err != nil {
-		return nil, err
-	}
-	if updateModels {
-		if err := s.syncInitialChannelModels(&next, req.Models); err != nil {
-			return nil, err
+	event := audit.NewEvent(actor.ID, audit.ActionChannelUpdate, audit.TargetModelChannel, next.ID).
+		WithSummary("更新系统渠道").
+		WithReason(audit.ReasonSucceeded).
+		WithCorrelation(correlation.IDsFrom(ctx).RequestID, correlation.IDsFrom(ctx).TraceID).
+		WithMetadata(audit.Metadata{"name": next.Name, "provider": next.CatalogProviderID, "enabled": next.Enabled, "modelsUpdated": updateModels})
+	if err := s.repo.Transaction(func(repo *repository.Repository) error {
+		if err := saveChannelWithMediaTransportInTransaction(repo, &next, actor.ID, req.MediaTransport, false); err != nil {
+			return err
 		}
+		if updateModels {
+			if err := s.syncInitialChannelModelsWith(repo, &next, req.Models); err != nil {
+				return err
+			}
+		}
+		return audit.WithAudit(ctx, repo, event)
+	}); err != nil {
+		return nil, err
 	}
 	s.invalidateRouteCatalog()
 	items, err := s.repo.ChannelModels(next.ID, true)
@@ -299,7 +343,7 @@ func (s *Service) decryptSystemChannelSecrets(channel *model.ModelChannel) error
 	return nil
 }
 
-func (s *Service) DeleteSystemChannel(actor *model.User, id string) error {
+func (s *Service) DeleteSystemChannel(ctx context.Context, actor *model.User, id string) error {
 	if err := s.RequireAdmin(actor); err != nil {
 		return err
 	}
@@ -311,7 +355,17 @@ func (s *Service) DeleteSystemChannel(actor *model.User, id string) error {
 		return err
 	}
 	// 保留主体供历史账单和调用日志关联，但从所有业务查询中隐藏并清除密钥。
-	err = s.repo.DeleteSystemChannel(channel.ID)
+	event := audit.NewEvent(actor.ID, audit.ActionChannelDelete, audit.TargetModelChannel, channel.ID).
+		WithSummary("删除系统渠道").
+		WithReason(audit.ReasonSucceeded).
+		WithCorrelation(correlation.IDsFrom(ctx).RequestID, correlation.IDsFrom(ctx).TraceID).
+		WithMetadata(audit.Metadata{"name": channel.Name, "provider": channel.CatalogProviderID})
+	err = s.repo.Transaction(func(repo *repository.Repository) error {
+		if err := repo.DeleteSystemChannelInTransaction(channel.ID); err != nil {
+			return err
+		}
+		return audit.WithAudit(ctx, repo, event)
+	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return BadAuthRequest("系统渠道不存在或已删除")
 	}

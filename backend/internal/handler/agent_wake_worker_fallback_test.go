@@ -127,7 +127,7 @@ func TestAgentWakePostgresWorkerClaimsDuringFallback(t *testing.T) {
 	started := time.Now()
 	request := service.CloudAgentRequest{CanvasID: "fallback-canvas", Prompt: "Reply with one sentence.", Model: "text-e2e", ChannelID: "sdk-text", ChannelModelKey: "text-e2e", PermissionMode: "auto", ContextScope: []string{"canvas"}, IdempotencyKey: "worker-disconnect-fallback"}
 	request.Budget.MaxCredits = 1
-	run, err := svc.CreateCloudAgentRun("fallback-user", request, "")
+	run, err := svc.CreateCloudAgentRun(context.Background(), "fallback-user", request, "")
 	if err != nil {
 		t.Fatal(err)
 	}

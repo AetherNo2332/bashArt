@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"testing"
 )
 
@@ -25,7 +26,7 @@ func TestCloudAgentModelSelectionReadOnlyFrozenDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.agentDefinitions = registry
-	run, err := s.CreateCloudAgentRun("user", request, "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", request, "")
 	if err != nil {
 		t.Fatal(err)
 	}

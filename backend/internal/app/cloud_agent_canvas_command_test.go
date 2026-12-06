@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -437,7 +438,7 @@ func TestCanvasCommandRollsBackWhenRecorderFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
