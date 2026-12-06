@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
@@ -20,7 +20,7 @@ func TestNonMediaDeliveryAttachment(t *testing.T) {
 			router := gin.New()
 			router.GET("/file", func(c *gin.Context) {
 				r := &model.Resource{ID: "file", MimeType: mimeType}
-				serveResourceDelivery(c, &service.ResourceDelivery{Resource: r, Access: &assets.ResourceAccess{Delivery: assets.DeliveryLocal}, Stream: &service.ResourceStream{Resource: r, Body: io.NopCloser(strings.NewReader("content")), StatusCode: 200, ContentLength: 7}}, "", "inline")
+				serveResourceDelivery(c, &service.ResourceDelivery{Resource: r, Access: &access.ResourceAccess{Delivery: access.DeliveryLocal}, Stream: &service.ResourceStream{Resource: r, Body: io.NopCloser(strings.NewReader("content")), StatusCode: 200, ContentLength: 7}}, "", "inline")
 			})
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/file", nil))

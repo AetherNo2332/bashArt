@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "from": "internal/assets/access.go:func:ResolveAccess:complexity",
+    "to": "internal/assets/access/access.go:func:ResolveAccess:complexity",
+    "reason": "拆分 assets access/delivery 能力，复杂度债务原样迁移"
+  }
+]

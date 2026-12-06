@@ -200,7 +200,7 @@
     {"id":"internal/app/workflow_provider_values.go:func:resolveWorkflowFieldValue:complexity","max":47,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/app/workflow_provider_values.go:func:resolveWorkflowFieldValue:lines","max":129,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
     {"id":"internal/app/workflow_provider_values.go:func:validateRunningHubWorkflowFieldValue:complexity","max":33,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/assets/access.go:func:ResolveAccess:complexity","max":32,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
+    {"id":"internal/assets/access/access.go:func:ResolveAccess:complexity","max":32,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/auth/auth.go:func:Service.Register:complexity","max":38,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/auth/auth.go:func:Service.Register:lines","max":128,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
     {"id":"internal/auth/libtv_adapter.go:func:adaptLibTVDetail:complexity","max":39,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},

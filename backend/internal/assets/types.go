@@ -14,9 +14,3 @@ type ResourceStream struct {
 	ContentRange  string
 	AcceptRanges  string
 }
-
-type ResourceDelivery struct {
-	Resource *model.Resource
-	Stream   *ResourceStream
-	Access   *ResourceAccess
-}

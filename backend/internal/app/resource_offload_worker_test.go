@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"yingce/backend/internal/assets"
+	assetaccess "yingce/backend/internal/assets/access"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -150,10 +150,10 @@ func TestResourceOffloadKeepsLocalWhenTargetCannotBeDisplayed(t *testing.T) {
 		t.Fatalf("local fallback file must survive the refused switch: %v", err)
 	}
 	// 浏览器仍应拿到平台受控地址，而不是 503。
-	access, err := assets.ResolveAccess(resource, storage.Settings{}, assets.AccessOptions{Purpose: assets.PurposeDisplay}, time.Now(), func(assets.ResourceVariant, time.Time) (string, error) {
+	access, err := assetaccess.ResolveAccess(resource, storage.Settings{}, assetaccess.AccessOptions{Purpose: assetaccess.PurposeDisplay}, time.Now(), func(assetaccess.ResourceVariant, time.Time) (string, error) {
 		return "https://canvas.example/api/resources/" + resource.ID + "/file", nil
 	})
-	if err != nil || access.Delivery != assets.DeliveryLocal {
+	if err != nil || access.Delivery != assetaccess.DeliveryLocal {
 		t.Fatalf("ResolveAccess() = %#v, %v, want platform-local delivery", access, err)
 	}
 }
@@ -215,7 +215,7 @@ func TestResourceOffloadMarksResourceFailedWhenLocalFileMissing(t *testing.T) {
 	if job.Status != model.ResourceOffloadStatusFailed || job.LastErrorCode != "local_missing" {
 		t.Fatalf("job = %#v, want failed local_missing", job)
 	}
-	_, err := assets.ResolveAccess(resource, storage.Settings{}, assets.AccessOptions{Purpose: assets.PurposeDisplay}, time.Now(), func(assets.ResourceVariant, time.Time) (string, error) {
+	_, err := assetaccess.ResolveAccess(resource, storage.Settings{}, assetaccess.AccessOptions{Purpose: assetaccess.PurposeDisplay}, time.Now(), func(assetaccess.ResourceVariant, time.Time) (string, error) {
 		return "https://canvas.example/api/resources/" + resource.ID + "/file", nil
 	})
 	var appErr *kernel.AppError

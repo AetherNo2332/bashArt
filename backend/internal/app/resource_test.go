@@ -18,7 +18,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/outbound/outboundtest"
 	"yingce/backend/internal/repository"
@@ -436,12 +436,12 @@ func TestResourceAccessChecksOwnershipAndSignsOSSResource(t *testing.T) {
 	}
 	results, err := svc.ResourceAccessBatch("user-1", []ResourceAccessRequest{{
 		ResourceID:    resource.ID,
-		AccessOptions: ResourceAccessOptions{Purpose: assets.PurposeCopy},
+		AccessOptions: ResourceAccessOptions{Purpose: access.PurposeCopy},
 	}})
 	if err != nil || len(results) != 1 || results[0].Access == nil || !strings.Contains(results[0].Access.URL, "Signature=") {
 		t.Fatalf("ResourceAccessBatch() = %#v, %v", results, err)
 	}
-	other, err := svc.ResourceAccessBatch("other-user", []ResourceAccessRequest{{ResourceID: resource.ID, AccessOptions: ResourceAccessOptions{Purpose: assets.PurposeCopy}}})
+	other, err := svc.ResourceAccessBatch("other-user", []ResourceAccessRequest{{ResourceID: resource.ID, AccessOptions: ResourceAccessOptions{Purpose: access.PurposeCopy}}})
 	if err != nil || len(other) != 1 || other[0].Access != nil {
 		t.Fatalf("ResourceAccessBatch() allowed another user's resource: %#v, %v", other, err)
 	}
@@ -465,11 +465,11 @@ func TestPrepareResourceDeliveryPrefersConfiguredCDN(t *testing.T) {
 	if err := svc.repo.CreateResource(&resource); err != nil {
 		t.Fatal(err)
 	}
-	delivery, err := svc.PrepareResourceDelivery("user-1", resource.ID, ResourceAccessOptions{Purpose: assets.PurposeDisplay}, "")
+	delivery, err := svc.PrepareResourceDelivery("user-1", resource.ID, ResourceAccessOptions{Purpose: access.PurposeDisplay}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if delivery.Resource == nil || delivery.Resource.ID != resource.ID || delivery.Access == nil || delivery.Access.Delivery != assets.DeliveryCDN || delivery.Access.URL != "https://media.example.com/users/user-1/image/test%20image.png" {
+	if delivery.Resource == nil || delivery.Resource.ID != resource.ID || delivery.Access == nil || delivery.Access.Delivery != access.DeliveryCDN || delivery.Access.URL != "https://media.example.com/users/user-1/image/test%20image.png" {
 		t.Fatalf("PrepareResourceDelivery() = %#v", delivery)
 	}
 }
@@ -492,11 +492,11 @@ func TestPrepareResourceDeliveryUsesPublicCDNForDownloadWhenOriginIsPrivate(t *t
 	if err := svc.repo.CreateResource(&resource); err != nil {
 		t.Fatal(err)
 	}
-	delivery, err := svc.PrepareResourceDelivery("user-1", resource.ID, ResourceAccessOptions{Purpose: assets.PurposeDownload, DownloadName: "下载图片.png"}, "")
+	delivery, err := svc.PrepareResourceDelivery("user-1", resource.ID, ResourceAccessOptions{Purpose: access.PurposeDownload, DownloadName: "下载图片.png"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if delivery.Access == nil || delivery.Access.Delivery != assets.DeliveryCDN || delivery.Access.ExpiresAt != nil {
+	if delivery.Access == nil || delivery.Access.Delivery != access.DeliveryCDN || delivery.Access.ExpiresAt != nil {
 		t.Fatalf("PrepareResourceDelivery() = %#v", delivery)
 	}
 	parsed, err := url.Parse(delivery.Access.URL)
@@ -526,11 +526,11 @@ func TestPrepareResourceDeliveryFallsBackToOriginWhenCDNAuthIsMissing(t *testing
 	if err := svc.repo.CreateResource(&resource); err != nil {
 		t.Fatal(err)
 	}
-	delivery, err := svc.PrepareResourceDelivery("user-1", resource.ID, ResourceAccessOptions{Purpose: assets.PurposeDisplay}, "")
+	delivery, err := svc.PrepareResourceDelivery("user-1", resource.ID, ResourceAccessOptions{Purpose: access.PurposeDisplay}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if delivery.Resource == nil || delivery.Resource.ID != resource.ID || delivery.Access == nil || delivery.Access.Delivery != assets.DeliveryOrigin || delivery.Access.FallbackReason != "cdn_auth_unconfigured" {
+	if delivery.Resource == nil || delivery.Resource.ID != resource.ID || delivery.Access == nil || delivery.Access.Delivery != access.DeliveryOrigin || delivery.Access.FallbackReason != "cdn_auth_unconfigured" {
 		t.Fatalf("PrepareResourceDelivery() = %#v", delivery)
 	}
 }
@@ -553,11 +553,11 @@ func TestPrepareResourceDeliverySignsPrivateQiniuCDNURL(t *testing.T) {
 	if err := svc.repo.CreateResource(&resource); err != nil {
 		t.Fatal(err)
 	}
-	delivery, err := svc.PrepareResourceDelivery("user-1", resource.ID, ResourceAccessOptions{Purpose: assets.PurposeDisplay}, "")
+	delivery, err := svc.PrepareResourceDelivery("user-1", resource.ID, ResourceAccessOptions{Purpose: access.PurposeDisplay}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if delivery.Access == nil || delivery.Access.Delivery != assets.DeliveryCDN || !strings.HasPrefix(delivery.Access.URL, "https://media.example.com/ai/users/user-1/image/private.png?") || !strings.Contains(delivery.Access.URL, "e=") || !strings.Contains(delivery.Access.URL, "token=") {
+	if delivery.Access == nil || delivery.Access.Delivery != access.DeliveryCDN || !strings.HasPrefix(delivery.Access.URL, "https://media.example.com/ai/users/user-1/image/private.png?") || !strings.Contains(delivery.Access.URL, "e=") || !strings.Contains(delivery.Access.URL, "token=") {
 		t.Fatalf("PrepareResourceDelivery() = %#v, want a signed Qiniu URL", delivery)
 	}
 }
@@ -581,7 +581,7 @@ func TestResourceAccessBatchRejectsPrivateOriginForBrowserAccess(t *testing.T) {
 	if err := svc.repo.CreateResource(&resource); err != nil {
 		t.Fatal(err)
 	}
-	results, err := svc.ResourceAccessBatch("user-1", []ResourceAccessRequest{{ResourceID: resource.ID, AccessOptions: ResourceAccessOptions{Purpose: assets.PurposeDisplay}}})
+	results, err := svc.ResourceAccessBatch("user-1", []ResourceAccessRequest{{ResourceID: resource.ID, AccessOptions: ResourceAccessOptions{Purpose: access.PurposeDisplay}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,11 +620,11 @@ func TestCurrentUserCDNSettingAppliesToHistoricalResourcesInSameStorage(t *testi
 	}); err != nil {
 		t.Fatal(err)
 	}
-	delivery, err := svc.PrepareResourceDelivery(actor.ID, resource.ID, ResourceAccessOptions{Purpose: assets.PurposeDisplay}, "")
+	delivery, err := svc.PrepareResourceDelivery(actor.ID, resource.ID, ResourceAccessOptions{Purpose: access.PurposeDisplay}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if delivery.Access == nil || delivery.Access.Delivery != assets.DeliveryCDN || delivery.Access.URL != server.URL+"/users/user-1/image/historical.png" {
+	if delivery.Access == nil || delivery.Access.Delivery != access.DeliveryCDN || delivery.Access.URL != server.URL+"/users/user-1/image/historical.png" {
 		t.Fatalf("PrepareResourceDelivery(historical user resource) = %#v", delivery)
 	}
 }
@@ -669,7 +669,7 @@ func TestBoundHistoricalUserResourceDoesNotFollowCurrentProviderCDN(t *testing.T
 	if err := svc.repo.CreateResource(&resource); err != nil {
 		t.Fatal(err)
 	}
-	delivery, err := svc.PrepareResourceDelivery(actor.ID, resource.ID, ResourceAccessOptions{Purpose: assets.PurposeDisplay}, "")
+	delivery, err := svc.PrepareResourceDelivery(actor.ID, resource.ID, ResourceAccessOptions{Purpose: access.PurposeDisplay}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -714,7 +714,7 @@ func TestHistoricalUserResourceWithoutStorageSettingIDKeepsItsProviderCDN(t *tes
 	if err := svc.repo.CreateResource(&resource); err != nil {
 		t.Fatal(err)
 	}
-	delivery, err := svc.PrepareResourceDelivery(actor.ID, resource.ID, ResourceAccessOptions{Purpose: assets.PurposeDisplay}, "")
+	delivery, err := svc.PrepareResourceDelivery(actor.ID, resource.ID, ResourceAccessOptions{Purpose: access.PurposeDisplay}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -742,11 +742,11 @@ func TestPrepareResourceDeliveryUsesSignedOriginWithoutCDN(t *testing.T) {
 	if err := svc.repo.CreateResource(&resource); err != nil {
 		t.Fatal(err)
 	}
-	delivery, err := svc.PrepareResourceDelivery("user-1", resource.ID, ResourceAccessOptions{Purpose: assets.PurposeDisplay}, "")
+	delivery, err := svc.PrepareResourceDelivery("user-1", resource.ID, ResourceAccessOptions{Purpose: access.PurposeDisplay}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if delivery.Access == nil || delivery.Access.Delivery != assets.DeliveryOrigin || !strings.Contains(delivery.Access.URL, "private-bucket.s3.amazonaws.com/users/user-1/image/direct.png") || !strings.Contains(delivery.Access.URL, "Signature=") {
+	if delivery.Access == nil || delivery.Access.Delivery != access.DeliveryOrigin || !strings.Contains(delivery.Access.URL, "private-bucket.s3.amazonaws.com/users/user-1/image/direct.png") || !strings.Contains(delivery.Access.URL, "Signature=") {
 		t.Fatalf("PrepareResourceDelivery(force direct) = %#v", delivery)
 	}
 }

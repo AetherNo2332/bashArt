@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -162,7 +162,7 @@ func (s *Service) PrepareAdminAPICallLogMediaDelivery(actor *model.User, logID s
 		return nil, err
 	}
 	if options.Purpose == "" {
-		options.Purpose = assets.PurposeDisplay
+		options.Purpose = access.PurposeDisplay
 	}
 	return s.prepareResourceDelivery(userID, resource, options, rangeHeader)
 }

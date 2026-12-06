@@ -1,62 +1,15 @@
-package assets
+package access
 
 import (
 	"net/http"
 	"strings"
 	"time"
 
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/storage"
 )
-
-type AccessPurpose string
-type ResourceVariant string
-type DeliveryMode string
-
-const (
-	PurposeDisplay         AccessPurpose   = "display"
-	PurposeCopy            AccessPurpose   = "copy"
-	PurposeDownload        AccessPurpose   = "download"
-	PurposeProcess         AccessPurpose   = "browser-process"
-	PurposeEcommerceExport AccessPurpose   = "ecommerce-export"
-	PurposeProvider        AccessPurpose   = "provider-input"
-	VariantOriginal        ResourceVariant = "original"
-	VariantPlayback        ResourceVariant = "playback"
-	// VariantThumbnail 是画布展示档位；缩略图未生成前回落原件，保证请求不会因变体失败而退回平台重定向。
-	VariantThumbnail ResourceVariant = "thumbnail"
-	DeliveryCDN      DeliveryMode    = "cdn"
-	DeliveryOrigin   DeliveryMode    = "origin"
-	DeliveryLocal    DeliveryMode    = "platform-local"
-	DeliveryProxy    DeliveryMode    = "platform-proxy"
-)
-
-// AccessOptions contains use intent, never a client-controlled authorization or transport override.
-type AccessOptions struct {
-	Purpose      AccessPurpose   `json:"purpose"`
-	Variant      ResourceVariant `json:"variant"`
-	DownloadName string          `json:"downloadName,omitempty"`
-	ExpiresAt    time.Time       `json:"-"`
-	DescribeOnly bool            `json:"-"`
-}
-
-type AccessRequest struct {
-	ResourceID string `json:"resourceId"`
-	AccessOptions
-}
-
-type ResourceAccess struct {
-	ResourceID       string          `json:"resourceId"`
-	RequestedVariant ResourceVariant `json:"requestedVariant"`
-	ActualVariant    ResourceVariant `json:"actualVariant"`
-	URL              string          `json:"url"`
-	Delivery         DeliveryMode    `json:"delivery"`
-	IssuedAt         time.Time       `json:"issuedAt"`
-	ExpiresAt        *time.Time      `json:"expiresAt"`
-	RefreshAt        time.Time       `json:"refreshAt"`
-	Revision         string          `json:"revision"`
-	FallbackReason   string          `json:"fallbackReason,omitempty"`
-}
 
 func AccessError(status int, reason, message string) *kernel.AppError {
 	err := kernel.NewAppError(status, message)
@@ -145,7 +98,7 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 		access.ExpiresAt = nil
 	} else if resource.Provider == "local" {
 		access.Delivery = DeliveryLocal
-	} else if !InlineMediaType(resource.MimeType) {
+	} else if !assets.InlineMediaType(resource.MimeType) {
 		// A redirect cannot enforce our attachment and sandbox response headers.
 		access.Delivery = DeliveryProxy
 		access.FallbackReason = "attachment_required"
@@ -209,7 +162,7 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 // 非内联媒体永远走受控代理（附件、SVG 等），与源站/CDN 配置无关；其余必须命中 CDN 鉴权
 // 或公网源站。ResolveAccess 与补传 worker 共用这套判断，避免转储到浏览器打不开的位置。
 func BrowserDisplaySupported(mimeType string, setting storage.Settings) (reason, message string, ok bool) {
-	if !InlineMediaType(mimeType) {
+	if !assets.InlineMediaType(mimeType) {
 		return "", "", true
 	}
 	if storage.CDNEnabled(setting) || (!setting.Delivery.RequireCDN && storage.PublicOrigin(setting)) {

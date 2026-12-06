@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/identity"
@@ -65,7 +66,7 @@ func (h canvasHost) OpenResourceRange(userID string, resource *model.Resource, r
 	return h.svc.openResourceRange(userID, resource, rangeHeader)
 }
 
-func (h canvasHost) PrepareResourceDelivery(userID string, resource *model.Resource, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
+func (h canvasHost) PrepareResourceDelivery(userID string, resource *model.Resource, options access.AccessOptions, rangeHeader string) (*access.ResourceDelivery, error) {
 	if h.svc == nil {
 		return nil, nil
 	}

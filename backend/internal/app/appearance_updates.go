@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/model"
 )
 
@@ -213,7 +213,7 @@ func (s *Service) PrepareUpdateAnnouncementDelivery(actor *model.User, id string
 		return nil, err
 	}
 	if options.Purpose == "" {
-		options.Purpose = assets.PurposeDisplay
+		options.Purpose = access.PurposeDisplay
 	}
 	return s.prepareResourceDelivery(resource.UserID, resource, options, rangeHeader)
 }

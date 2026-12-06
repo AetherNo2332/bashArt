@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -141,7 +141,7 @@ func (s *Service) processResourceOffloadJob(ctx context.Context, job *model.Reso
 	runtimeSetting := s.storageSettingWithRuntimePolicy(setting)
 	// 切换后资源从本地可读变成对象存储直链。目标配置若不能满足浏览器分发，切换只会把
 	// 可用作品换成 503；保留本地副本和 provider=local，等管理员修正后再补传。
-	if reason, message, displayable := assets.BrowserDisplaySupported(resource.MimeType, runtimeSetting); !displayable {
+	if reason, message, displayable := access.BrowserDisplaySupported(resource.MimeType, runtimeSetting); !displayable {
 		_ = file.Close()
 		s.retryResourceOffload(job, owner, reason, message)
 		return

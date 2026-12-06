@@ -8,17 +8,18 @@ import (
 	"strings"
 
 	"yingce/backend/internal/assets"
+	assetaccess "yingce/backend/internal/assets/access"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
 
 func resourceAccessOptions(c *gin.Context) service.ResourceAccessOptions {
-	purpose := assets.AccessPurpose(strings.TrimSpace(c.Query("purpose")))
+	purpose := assetaccess.AccessPurpose(strings.TrimSpace(c.Query("purpose")))
 	if purpose == "" && c.Query("download") == "1" {
-		purpose = assets.PurposeDownload
+		purpose = assetaccess.PurposeDownload
 	}
-	variant := assets.ResourceVariant(strings.TrimSpace(c.Query("variant")))
+	variant := assetaccess.ResourceVariant(strings.TrimSpace(c.Query("variant")))
 	return service.ResourceAccessOptions{
 		Purpose:      purpose,
 		Variant:      variant,
@@ -48,7 +49,7 @@ func serveResourceDelivery(c *gin.Context, delivery *service.ResourceDelivery, c
 	c.Header("Referrer-Policy", "no-referrer")
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Accept-Ranges", "bytes")
-	if access.Delivery == assets.DeliveryCDN || access.Delivery == assets.DeliveryOrigin {
+	if access.Delivery == assetaccess.DeliveryCDN || access.Delivery == assetaccess.DeliveryOrigin {
 		c.Header("Cache-Control", "private, no-store")
 		// Do not let Gin generate its default HTML redirect body. A media request
 		// should transfer only the redirect metadata; the actual bytes must be

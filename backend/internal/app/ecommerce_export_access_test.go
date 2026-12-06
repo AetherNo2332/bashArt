@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/storage"
 )
@@ -20,9 +20,9 @@ func TestEcommerceExportRequiresResourceOwner(t *testing.T) {
 	if err := svc.repo.CreateResource(&resource); err != nil {
 		t.Fatal(err)
 	}
-	request := []ResourceAccessRequest{{ResourceID: resource.ID, AccessOptions: ResourceAccessOptions{Purpose: assets.PurposeEcommerceExport}}}
+	request := []ResourceAccessRequest{{ResourceID: resource.ID, AccessOptions: ResourceAccessOptions{Purpose: access.PurposeEcommerceExport}}}
 	result, err := svc.ResourceAccessBatch("owner", request)
-	if err != nil || len(result) != 1 || result[0].Access == nil || result[0].Access.Delivery != assets.DeliveryProxy || !strings.Contains(result[0].Access.URL, "purpose=ecommerce-export") {
+	if err != nil || len(result) != 1 || result[0].Access == nil || result[0].Access.Delivery != access.DeliveryProxy || !strings.Contains(result[0].Access.URL, "purpose=ecommerce-export") {
 		t.Fatalf("owner export access = %#v, %v", result, err)
 	}
 	other, err := svc.ResourceAccessBatch("other", request)
@@ -61,7 +61,7 @@ func TestEcommerceProcessingReadsOwnedOriginBytesWithoutCDNRedirect(t *testing.T
 		}
 		return &storage.ObjectStream{Body: io.NopCloser(strings.NewReader("pixels")), StatusCode: http.StatusOK, ContentLength: 6}, nil
 	}
-	options := ResourceAccessOptions{Purpose: assets.PurposeEcommerceExport}
+	options := ResourceAccessOptions{Purpose: access.PurposeEcommerceExport}
 	for _, user := range []string{"", "other-owner"} {
 		if _, err := svc.PrepareResourceDelivery(user, resource.ID, options, ""); err == nil {
 			t.Fatalf("processing accepted unowned resource for %q", user)
@@ -70,15 +70,15 @@ func TestEcommerceProcessingReadsOwnedOriginBytesWithoutCDNRedirect(t *testing.T
 	if reads != 0 {
 		t.Fatal("authorization refusal read origin bytes")
 	}
-	display, err := svc.PrepareResourceDelivery("owner", resource.ID, ResourceAccessOptions{Purpose: assets.PurposeDisplay}, "")
-	if err != nil || display.Access.Delivery != assets.DeliveryCDN || display.Stream != nil || reads != 0 {
+	display, err := svc.PrepareResourceDelivery("owner", resource.ID, ResourceAccessOptions{Purpose: access.PurposeDisplay}, "")
+	if err != nil || display.Access.Delivery != access.DeliveryCDN || display.Stream != nil || reads != 0 {
 		t.Fatalf("display policy changed: %#v, %v", display, err)
 	}
 	delivery, err := svc.PrepareResourceDelivery("owner", resource.ID, options, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if delivery.Stream == nil || delivery.Access.Delivery != assets.DeliveryProxy || delivery.Access.URL != "/api/resources/commerce-processing-image/file?purpose=ecommerce-export" {
+	if delivery.Stream == nil || delivery.Access.Delivery != access.DeliveryProxy || delivery.Access.URL != "/api/resources/commerce-processing-image/file?purpose=ecommerce-export" {
 		t.Fatalf("processing returned a redirect instead of an authenticated byte stream: %#v", delivery)
 	}
 	defer delivery.Stream.Body.Close()

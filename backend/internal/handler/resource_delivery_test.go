@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 
@@ -19,10 +20,10 @@ func TestServeResourceDeliveryRedirectsCloudMediaWithoutWritingBody(t *testing.T
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.GET("/resource", func(c *gin.Context) {
-		serveResourceDelivery(c, &service.ResourceDelivery{Access: &assets.ResourceAccess{
+		serveResourceDelivery(c, &service.ResourceDelivery{Access: &access.ResourceAccess{
 			ResourceID: "resource-1",
 			URL:        "https://cdn.example.com/users/user-1/image/test.png?signature=redacted",
-			Delivery:   assets.DeliveryCDN,
+			Delivery:   access.DeliveryCDN,
 		}}, "private, no-cache", "")
 	})
 
@@ -44,10 +45,10 @@ func TestServeResourceDeliveryReturnsAccessDescriptorWithoutRedirect(t *testing.
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.GET("/resource", func(c *gin.Context) {
-		serveResourceDelivery(c, &service.ResourceDelivery{Access: &assets.ResourceAccess{
+		serveResourceDelivery(c, &service.ResourceDelivery{Access: &access.ResourceAccess{
 			ResourceID: "resource-1",
 			URL:        "https://cdn.example.com/test.png",
-			Delivery:   assets.DeliveryCDN,
+			Delivery:   access.DeliveryCDN,
 		}}, "private, no-cache", "")
 	})
 
@@ -72,7 +73,7 @@ func TestServeResourceDeliveryStreamsPlatformBytesAndRangeMetadata(t *testing.T)
 	router.GET("/resource", func(c *gin.Context) {
 		serveResourceDelivery(c, &service.ResourceDelivery{
 			Resource: resource,
-			Access:   &assets.ResourceAccess{ResourceID: resource.ID, URL: "/api/resources/resource-1/file", Delivery: assets.DeliveryProxy},
+			Access:   &access.ResourceAccess{ResourceID: resource.ID, URL: "/api/resources/resource-1/file", Delivery: access.DeliveryProxy},
 			Stream:   &assets.ResourceStream{Resource: resource, Body: io.NopCloser(strings.NewReader("partial-media")), StatusCode: http.StatusPartialContent, ContentLength: 13, ContentRange: "bytes 10-22/100", AcceptRanges: "bytes"},
 		}, "private, no-cache", `inline; filename="video.mp4"`)
 	})

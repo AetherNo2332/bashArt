@@ -7,13 +7,13 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"yingce/backend/internal/assets"
+	assetaccess "yingce/backend/internal/assets/access"
 	"yingce/backend/internal/model"
 )
 
-type ResourceAccessOptions = assets.AccessOptions
-type ResourceAccessRequest = assets.AccessRequest
-type ResourceAccess = assets.ResourceAccess
+type ResourceAccessOptions = assetaccess.AccessOptions
+type ResourceAccessRequest = assetaccess.AccessRequest
+type ResourceAccess = assetaccess.ResourceAccess
 
 type ResourceAccessFailure struct {
 	Code    int    `json:"code"`
@@ -36,7 +36,7 @@ func (s *Service) ResourceAccessBatch(userID string, requests []ResourceAccessRe
 	results := make([]ResourceAccessResult, 0, len(requests))
 	for _, request := range requests {
 		item := ResourceAccessResult{ResourceID: request.ResourceID}
-		options, err := assets.NormalizeAccessOptions(request.AccessOptions, false)
+		options, err := assetaccess.NormalizeAccessOptions(request.AccessOptions, false)
 		if err == nil {
 			var resource *model.Resource
 			resource, err = s.repo.ResourceForUser(userID, request.ResourceID)
@@ -75,20 +75,20 @@ func (s *Service) resolveResourceAccess(resource *model.Resource, options Resour
 		// 本地资源无需存储配置，只注入运行时策略，让平台签名地址同样遵循后台配置的有效期。
 		setting.Runtime = s.storageSettingWithRuntimePolicy(ossSettingValue{}).Runtime
 	}
-	return assets.ResolveAccess(resource, setting, options, time.Now().UTC(), func(variant assets.ResourceVariant, expires time.Time) (string, error) {
-		if options.Purpose == assets.PurposeEcommerceExport {
+	return assetaccess.ResolveAccess(resource, setting, options, time.Now().UTC(), func(variant assetaccess.ResourceVariant, expires time.Time) (string, error) {
+		if options.Purpose == assetaccess.PurposeEcommerceExport {
 			u := &url.URL{Path: "/api/resources/" + url.PathEscape(resource.ID) + "/file"}
 			q := u.Query()
 			q.Set("purpose", string(options.Purpose))
 			u.RawQuery = q.Encode()
 			return u.String(), nil
 		}
-		return s.signedResourceAccessURL(resource, variant, expires, options.Purpose == assets.PurposeProvider)
+		return s.signedResourceAccessURL(resource, variant, expires, options.Purpose == assetaccess.PurposeProvider)
 	})
 }
 
 func (s *Service) PrepareResourceDelivery(userID, id string, options ResourceAccessOptions, rangeHeader string) (*ResourceDelivery, error) {
-	options, err := assets.NormalizeAccessOptions(options, false)
+	options, err := assetaccess.NormalizeAccessOptions(options, false)
 	if err != nil {
 		return nil, err
 	}
@@ -111,10 +111,10 @@ func (s *Service) prepareResourceDelivery(userID string, resource *model.Resourc
 		return nil, err
 	}
 	delivery := &ResourceDelivery{Resource: resource, Access: access}
-	if options.DescribeOnly || access.Delivery == assets.DeliveryCDN || access.Delivery == assets.DeliveryOrigin {
+	if options.DescribeOnly || access.Delivery == assetaccess.DeliveryCDN || access.Delivery == assetaccess.DeliveryOrigin {
 		return delivery, nil
 	}
-	if access.ActualVariant == assets.VariantPlayback {
+	if access.ActualVariant == assetaccess.VariantPlayback {
 		delivery.Stream, err = s.OpenResourcePlaybackRange(userID, resource.ID)
 	} else {
 		delivery.Stream, err = s.openResourceRange(userID, resource, rangeHeader)
@@ -126,7 +126,7 @@ func (s *Service) prepareResourceDelivery(userID string, resource *model.Resourc
 	return delivery, nil
 }
 
-func (s *Service) signedResourceAccessURL(resource *model.Resource, variant assets.ResourceVariant, expires time.Time, public bool) (string, error) {
+func (s *Service) signedResourceAccessURL(resource *model.Resource, variant assetaccess.ResourceVariant, expires time.Time, public bool) (string, error) {
 	expiry := strconv.FormatInt(expires.Unix(), 10)
 	signature, err := s.signPublicResource(resource.ID+"\n"+string(variant), expiry)
 	if err != nil {
@@ -149,7 +149,7 @@ func (s *Service) signedResourceAccessURL(resource *model.Resource, variant asse
 }
 
 func (s *Service) PreparePublicResourceDelivery(id, expires, signature string, options ResourceAccessOptions, rangeHeader string) (*ResourceDelivery, error) {
-	options, err := assets.NormalizeAccessOptions(options, false)
+	options, err := assetaccess.NormalizeAccessOptions(options, false)
 	if err != nil {
 		return nil, err
 	}

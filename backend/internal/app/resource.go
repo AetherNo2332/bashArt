@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -24,7 +25,7 @@ var errInvalidGeneratedDataURL = errors.New("生成内容 data URL 无效")
 
 type ResourceStream = assets.ResourceStream
 
-type ResourceDelivery = assets.ResourceDelivery
+type ResourceDelivery = access.ResourceDelivery
 
 func (s *Service) Resources(userID string, limit int) ([]model.Resource, error) {
 	resources, err := s.repo.Resources(userID, limit)

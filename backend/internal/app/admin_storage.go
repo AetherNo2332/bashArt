@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
@@ -147,7 +147,7 @@ func (s *Service) PrepareResourceDeliveryAsAdmin(actor *model.User, id string, o
 	}
 	resource.Provider = normalizedResourceProvider(resource.Provider)
 	if options.Purpose == "" {
-		options.Purpose = assets.PurposeDisplay
+		options.Purpose = access.PurposeDisplay
 	}
 	return s.prepareResourceDelivery(resource.UserID, resource, options, rangeHeader)
 }

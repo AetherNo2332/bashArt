@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
@@ -298,7 +298,7 @@ func (s *Service) PrepareAnnouncementImageDelivery(actor *model.User, announceme
 		return nil, BadAuthRequest("公告配图资源不可用")
 	}
 	if options.Purpose == "" {
-		options.Purpose = assets.PurposeDisplay
+		options.Purpose = access.PurposeDisplay
 	}
 	return s.prepareResourceDelivery(resource.UserID, resource, options, rangeHeader)
 }

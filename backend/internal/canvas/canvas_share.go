@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
@@ -152,7 +153,7 @@ func (s *Service) OpenSharedCanvasResourceRange(token string, resourceID string,
 	return s.host.OpenResourceRange(userID, resource, rangeHeader)
 }
 
-func (s *Service) PrepareSharedCanvasResourceDelivery(token string, resourceID string, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
+func (s *Service) PrepareSharedCanvasResourceDelivery(token string, resourceID string, options access.AccessOptions, rangeHeader string) (*access.ResourceDelivery, error) {
 	userID, resource, share, err := s.sharedCanvasResource(token, resourceID)
 	if err != nil {
 		return nil, err

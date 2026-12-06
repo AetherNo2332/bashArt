@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"yingce/backend/internal/assets"
+	assetaccess "yingce/backend/internal/assets/access"
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/workbench"
@@ -49,7 +49,7 @@ func (g workbenchAdminGate) WorkbenchResourceAccess(resourceID string) (string, 
 	if resource.Kind != "image" && resource.Kind != "video" && resource.Kind != "audio" || resource.Status != model.ResourceStatusReady {
 		return "", BadAuthRequest("工具展示资源不可用")
 	}
-	access, err := g.svc.resolveResourceAccess(resource, ResourceAccessOptions{Purpose: assets.PurposeDisplay})
+	access, err := g.svc.resolveResourceAccess(resource, ResourceAccessOptions{Purpose: assetaccess.PurposeDisplay})
 	if err != nil {
 		return "", err
 	}

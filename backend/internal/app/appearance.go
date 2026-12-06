@@ -16,7 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -376,7 +376,7 @@ func (s *Service) PrepareAppearanceAssetDelivery(slot string, options ResourceAc
 		return nil, err
 	}
 	if options.Purpose == "" {
-		options.Purpose = assets.PurposeDisplay
+		options.Purpose = access.PurposeDisplay
 	}
 	return s.prepareResourceDelivery(resource.UserID, resource, options, rangeHeader)
 }

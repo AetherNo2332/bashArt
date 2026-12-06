@@ -10,7 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/access"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -471,7 +471,7 @@ func (s *Service) PrepareArkPortraitAssetDelivery(actor *model.User, id string, 
 		return nil, err
 	}
 	resource.Provider = normalizedResourceProvider(resource.Provider)
-	options, err = assets.NormalizeAccessOptions(options, false)
+	options, err = access.NormalizeAccessOptions(options, false)
 	if err != nil {
 		return nil, err
 	}
