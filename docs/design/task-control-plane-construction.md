@@ -279,6 +279,24 @@ type TargetRegistry interface {
 - 强校验写路径在事务内重新验证 owner、target、用户 active 状态、配额和关键功能开关。
 - 任务执行时 worker 重新读取运行时策略；账号禁用、功能撤销、配额变化不能让旧 lease 继续无限执行。
 
+#### 3.3.1 Scope 查询归属（硬边界）
+
+“scope 查询”必须拆成四层，不能集中到 task 或任一消费者：
+
+| 能力 | 唯一归属 | 约束 |
+| --- | --- | --- |
+| `OwnerScope`/`ActorRef`/`ResourceRef`/`Capability`/`Grant` 类型 | `identity` | 纯类型，不依赖 repository/model/业务域 |
+| 成员、租户、workspace、target 的 scope 解析与扩权 | `authz` | 只有这里可以把 Principal 解析成有界 `ResolvedScope` 或 `Grant`；未注册、为空、超时、异常一律 deny |
+| task 自身按 owner/consumer/kind/status/target 分页查询 | `task` | owner 只来自 `Principal.Owner`；Filter 不得出现 `OwnerID`、`ScopeIDs`、`TenantIDs` 等调用方可控扩权字段 |
+| canvas/ecommerce/drama/shortplay 的项目、订单、剧集查询 | 各业务域 | task 不 join 消费者表，不解释消费者私有 scope |
+| 前端 user-scope 存储与 Query key | `web/src/lib`、`web/src/services` | 只消费 `SessionScope`，不是后端授权边界 |
+
+- `authz` 解析结果必须有界、可过期、可枚举；task 只消费解析后的 `OwnerScope`/`Grant`，不接受裸字符串列表。
+- `task.Filter.Target` 只是任务过滤条件，不是授权依据；target 授权仍由提交/重试时的 `authz.TargetAuthorizer` 完成。
+- Agent 的 `ScopeType/ScopeID` 是业务上下文，不是 owner scope；两者不得混用。
+- 历史任务固化提交时的 owner/target；成员关系变化不得让旧任务漂移到新 owner，读取和重试必须重新授权。
+- 迁移期 `tasks.user_id` 兼作 user-kind owner ID 是已登记债务；新增 workspace/team owner 前必须增加真正的 owner 列，不能继续复用 `user_id`。
+
 ### 3.4 现有 access 类模块的归位
 
 项目里叫 access 的模块至少分四类，不能全部并入一个包：
@@ -333,6 +351,14 @@ type ControlPlane interface {
 ```
 
 消费者只 import 这个门面和公开 DTO，不 import `model.Task`、`repository` 或 task 内部实现。
+
+#### 4.1.1 查询作用域
+
+- `ControlPlane` 的每个方法只接收 `identity.Principal`；没有 `ListForUser(userID)`、`ListForScope(scopeIDs)` 一类旁路。
+- owner 由 `Principal.Owner` 派生，target 授权由 `authz.TargetAuthorizer` 在提交/重试事务内完成。
+- `Filter` 只承载任务语义过滤（consumer、kind、status、target、游标、limit），不得承载 owner、tenant 或 capability。
+- 跨 owner 读取统一返回 not-found，不泄漏任务存在性；管理员查询必须走独立 admin 门面和显式 capability。
+- 仓储的 `TasksForControlOwner(ownerKind, ownerID, ...)` 是控制面内部端口，不是消费者 API；不得从 handler 直接调用。
 
 ### 4.2 规范化 DTO
 
@@ -560,6 +586,7 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | R3 | `task_core_submission` | 现有 `backend/internal/task/*.go`、`backend/internal/task/runtime/**`、`backend/internal/model/models_task.go`、`backend/internal/repository/repository_tasks.go`、相关迁移 | R2 | Principal 提交、target fail-closed、owner 派生、幂等和 lease fencing 成立；旧消费者可暂时红并登记 |
 | R4 | `canvas_adapter` | 新增 `backend/internal/taskadapters/canvas/**`、`backend/internal/task/canvasbinding/**`、`backend/internal/app/canvas_task_submitter.go`、canvas command 构造点 | R3 | canvas TargetAuthorizer/ResultSink 接入；materializer 不再造 `OwnerScopes()`；`Authorize` 构造期必选；跨账号坏 binding 负例拒绝 |
 | R4 | `web_session_scope_integration` | `web/src/lib/user-session.ts`、`web/src/lib/user-scope.ts`、`web/src/services/user-data-sync.ts`、对应测试 | R1 web | 同步锁/journal/配对键由 `SessionScope` 派生；切号/pagehide flush；旧 scope 迟到写回负例 |
+| R4 | `authz_scope_resolver` | 新增 `backend/internal/authz/scope*.go`、对应测试 | R1 identity/authz | `ScopeRef`/`ResolvedScope`/`ScopeResolver` 纯契约；按 scope kind 注册；未注册、空 scope、越权扩权 fail-closed；不接 repository |
 | R5 | `cloud_agent_identity` | `backend/internal/app/cloud_agent_*.go`、cloud agent 专用测试 | R4 canvas | Agent principal 来自 run grant；actor=`agent:<runID>`；画布写入走 canvas adapter/Mutate；移除 owner 全权构造和 `ProjectID` 当 canvas 身份 |
 | R5 | `ecommerce_adapter` | 新增 `backend/internal/taskadapters/ecommerce/**`、ecommerce 组合根/测试 | R3 | ecommerce target authorizer/sink 注册；通用 task 不再特判 ecommerce metadata；跨账号项目负例 |
 | R6 | `drama_shortplay_taskcenter` | `backend/internal/taskadapters/drama/**`、`shortplay/**`、任务中心、web 任务列表/SSE | R4/R5 | 三个消费者只消费 task 公共契约；任务中心和事件流统一；旧查询旁路登记删除 |
