@@ -90,7 +90,7 @@ test("hook 级最小安装路径：事件安装更新 React 页面状态；本�
 
         const secondRemote = project({ revision: 3, chatSessions: [session("remote2", "Second remote")], activeChatId: "remote2", backgroundMode: "blank" });
         await act(async () => pushEvent!(secondRemote, firstRemote));
-        expect(document.body.textContent).toBe("Local draft session|blank|remote2");
+        expect(document.body.textContent).toBe("Second remote,Local draft session|blank|remote2");
     } finally {
         if (unmountRoot) await unmountRoot();
         for (const [key, descriptor] of originals) {

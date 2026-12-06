@@ -214,3 +214,31 @@ WS 不连接时，canvas_updated、generation_task_created 等普通 SSE 通知�
 5. 推送最终修复版本，核对实际 CI，再判断是否转 Ready。
 
 后续修复复核须另附逐项处置表及被测版本，不把本文的历史 findings 静默改为已关闭。
+
+## 16. 接管口径（2026-12-06）
+
+后续路线改为“app 拆空 + 模块门面化”并行推进，D2 不再作为所有细节必须逐项清零的独立瀑布阶段。判断标准调整为：
+
+- 会直接造成跨 scope 写入、覆盖用户未确认编辑、首次恢复跳过安装、远端新增被本地数组遮蔽、普通 Agent 通知仍产生全量读的路径，保留过渡防线；
+- 锁/存储生命周期、降级镜像、状态轮询容错、ACK/幂等/重试等机制归同步基础设施与 `task` 模块，不继续在 canvas 业务层深化；
+- 文本正文恢复归资源/内容能力；测试证据规模按重构期专项验证收敛，不再以既有 205 项矩阵作为每次改动的前置门禁；
+- `canvas/commands` 继续保持单一事务/CAS/回执状态机，不按命令族拆公共子包；只有出现消费者集合分离且依赖闭包实际变小的能力，才新增公共子包。
+
+当前分支的过渡处置：
+
+| Finding | 本分支处置 | 最终归属 |
+| --- | --- | --- |
+| P1-D2-01 | 锁内固定 scope、提交前会话守卫、排队任务 dispose 后不复活 | 通用同步运行时/锁与持久化基础设施 |
+| P1-D2-02 | 实体数组按 id 保留本地 delta，并安装不相交远端变化 | canvas 投影适配层；业务冲突仍由服务端裁决 |
+| P1-D2-03 | 验收缝与接线层安装前重读最新 store | canvas 适配器 + 通用同步运行时 |
+| P1-D2-04 | 无有效配对的首次恢复即使零事件也强制安装一次 | canvas 恢复边界 |
+| P1-D2-05 | 同一 JS 上下文读取会话降级镜像续追；跨片长历史证据延期 | 通用同步运行时 |
+| P1-D2-06 | 暂不继续修；状态 API 容错随状态/租约能力收口 | platform/sync status |
+| P1-D2-07 | 普通 Agent 内容通知改走事件追赶；显式 restore/undo 保留 | 事件传输层 + task 通知 |
+| P2-D2-08 | 登记债务，不在本 PR 扩展文本恢复实现 | assets/内容能力 |
+| P2-D2-09 | 不追旧证据矩阵，改跑受影响专项并在交付说明记录命令与输出 | 测试策略 |
+| P2-D2-10 | 已完成 | — |
+
+因此本文 §1 的 `BLOCKED` 仍是 `3135bf69` 的历史审查结论，不表示接管后的每个细节都继续作为合并门禁；D2 交付以数据安全不变量、受影响专项和相关构建为准，其余债务按下表随模块重构关闭。
+
+本轮接管实际执行的定向验证：`bun test test/canvas-projection-event-install.test.ts test/canvas-projection-event-hook.test.tsx test/canvas-event-consumer.test.ts test/canvas-recovery-evidence.test.ts test/canvas-sync-convergence.test.ts` 为 106 pass / 0 fail；`bun run typecheck` 退出码 0。该结果只覆盖上述专项，不构成 D2 全量或隔离 VM PASS。

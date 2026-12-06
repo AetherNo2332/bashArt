@@ -519,17 +519,19 @@ export async function runCanvasEventCatchUp(canvasId: string) {
                     if (epoch !== sessionEpoch) return; // PR189-D2(§7⑤)：代次切换防线（consumer 缝后另有哨兵复查；此线阻断旧代写回新会话内存）。
                     const hash = await canvasContentHash(projected);
                     if (epoch !== sessionEpoch) return;
+                    // 哈希/等锁期间用户仍可继续编辑；以安装时刻的最新 store 作为草稿输入，避免旧快照覆盖。
+                    const current = useCanvasStore.getState().openProject(id) ?? previous;
                     const baseline = acknowledgedProjects.get(id);
                     // §6.5/D2-18 草稿保护谓词（三取或，本缝求值）：journal 有条目 ∨ store≠确认基线（含 debounce 未落盘窗口；
                     // 基线缺失=无法证明一致，按草稿论——I-1 保守方向）∨ 在途存在（⊆ journal 持有）。
-                    const draftProtected = pendingCanvasMutations.has(id) || Boolean(previous && (!baseline || !sameCanvasContent(previous, baseline)));
+                    const draftProtected = pendingCanvasMutations.has(id) || Boolean(current && (!baseline || !sameCanvasContent(current, baseline)));
                     // store 落点：谓词为真→以新基线为 remote 走既有过渡单点合并保留草稿（退役对象复用，§9；baseline 缺省=两方合并先例同口径）；
                     // 为假→直接安装（视口连续性保留本地值）。基线层与 store 落点分离：基线恒=纯 P，草稿只进 store/journal（三态不混同）。
                     const storeProject =
-                        draftProtected && previous
-                            ? { ...rebaseCanvasLocalEdits(baseline, projected, previous), remoteContentHash: hash, viewport: previous.viewport }
-                            : { ...projected, remoteContentHash: hash, viewport: previous?.viewport ?? projected.viewport };
-                    if (!previous || !sameCanvasContent(previous, storeProject)) for (const listener of agentCanvasListeners) listener(storeProject, previous ?? undefined, "event"); // PR189-D2(BC2)：consumer 驱动的规范投影安装专用来源。
+                        draftProtected && current
+                            ? { ...rebaseCanvasLocalEdits(baseline, projected, current), remoteContentHash: hash, viewport: current.viewport }
+                            : { ...projected, remoteContentHash: hash, viewport: current?.viewport ?? projected.viewport };
+                    if (!current || !sameCanvasContent(current, storeProject)) for (const listener of agentCanvasListeners) listener(storeProject, current ?? undefined, "event"); // PR189-D2(BC2)：consumer 驱动的规范投影安装专用来源。
                     useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === id ? storeProject : item)) }));
                     await flushCanvasStorePersistence();
                     if (epoch !== sessionEpoch) return;

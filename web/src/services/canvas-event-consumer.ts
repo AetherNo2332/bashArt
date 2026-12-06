@@ -140,12 +140,14 @@ export type CanvasCommitInput = {
     content: CanvasProject;
     contentHash: string;
     builtAtSeq: number;
+    /** 调用方会话守卫：等锁/读写之间切换账号、取消或 dispose 时中止，禁止旧任务继续落盘。 */
+    guard?: () => void;
     runSeam?: () => Promise<void>;
 };
 
 /** 确认配对持久存储（两键、全读改写经 R5-A 锁）：缺省实现=createCanvasConfirmPairStore。 */
 export type CanvasConfirmPairStore = {
-    load(canvasId: string): Promise<CanvasPairLoad>;
+    load(canvasId: string, guard?: () => void): Promise<CanvasPairLoad>;
     commit(input: CanvasCommitInput): Promise<CanvasCommitResult>;
     persistenceAvailable(): boolean;
 };
@@ -359,6 +361,11 @@ function mirrorKeyValue(scope: string): CanvasKeyValue {
     };
 }
 
+function mirrorHasData(scope: string) {
+    const mirror = degradedMirrors.get(scope);
+    return Boolean(mirror && [...mirror.values()].some((value) => Boolean(value)));
+}
+
 // ===== R1 v2 信封/检查点记录：解析、迁移、校验、身份摘要 =====
 
 type CanvasBaselineEnvelope = { version: 2; canvases: Record<string, CanvasBaselinePair> };
@@ -480,7 +487,7 @@ async function readRawPair(kv: CanvasKeyValue, canvasId: string): Promise<{ chec
  * 命中 previous 时提升（canPromote=true 且持锁语境：单键整写 {current:前代, previous:null}，失配旧代弃置——
  * 保守，不制造可匹配的假世代）。checkpoint 仅当配对成立才返回（失配/缺失=null→调用方按 R4 处理）。
  */
-async function loadPairVerified(kv: CanvasKeyValue, canvasId: string, canPromote: boolean): Promise<CanvasPairLoad> {
+async function loadPairVerified(kv: CanvasKeyValue, canvasId: string, canPromote: boolean, assertScope?: () => void): Promise<CanvasPairLoad> {
     const { checkpointRaw, envelope } = await readRawPair(kv, canvasId);
     const entry = envelope.canvases[canvasId] ?? { current: null, previous: null };
     const [current, previous] = await Promise.all([verifyGeneration(entry.current), verifyGeneration(entry.previous)]);
@@ -496,6 +503,7 @@ async function loadPairVerified(kv: CanvasKeyValue, canvasId: string, canPromote
     }
     if (paired && pairedIsPrevious && canPromote) {
         // previous 提升（指针协议）：配对恢复为 (W, B_prev)；提升写失败不阻断加载（调用方持锁语境下按存储异常路径处理）。
+        assertScope?.();
         await kv.setItem(CANVAS_EVENT_CONFIRM_BASELINES_KEY, serializeEnvelope({ version: 2, canvases: { ...envelope.canvases, [canvasId]: { current: paired, previous: null } } }));
     }
     return {
@@ -521,6 +529,7 @@ export function createCanvasConfirmPairStore(options: { locks?: CanvasPairLocks 
 
     async function commitMirror(scope: string, input: CanvasCommitInput, skipSeam: boolean): Promise<CanvasCommitResult> {
         // 降级镜像提交：单标签页会话态由既有串行独占队列保证单写者，CAS 为跨标签页共享态的门禁，此处按镜像新鲜读直接整对提交。
+        input.guard?.();
         const kv = mirrorKeyValue(scope);
         const { checkpointRaw, envelope } = await readRawPair(kv, input.canvasId);
         const entry = envelope.canvases[input.canvasId] ?? { current: null, previous: null };
@@ -528,11 +537,14 @@ export function createCanvasConfirmPairStore(options: { locks?: CanvasPairLocks 
         await kv.setItem(CANVAS_EVENT_CONFIRM_BASELINES_KEY, serializeEnvelope({ version: 2, canvases: { ...envelope.canvases, [input.canvasId]: { current: generation, previous: entry.current } } }));
         if (!skipSeam && input.runSeam) await input.runSeam();
         const checkpoint: CanvasConfirmCheckpoint = { ...input.watermark, generation: (checkpointRaw?.generation ?? 0) + 1, baseline: { builtAtSeq: input.builtAtSeq, contentHash: input.contentHash } };
+        input.guard?.();
         await kv.setItem(CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY, JSON.stringify({ ...parseCheckpointMap(await kv.getItem(CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY)), [input.canvasId]: checkpoint }));
         return { status: "committed", persisted: false, generation: checkpoint.generation, checkpoint };
     }
 
-    async function commitPersisted(kv: CanvasKeyValue, input: CanvasCommitInput, scope: string): Promise<CanvasCommitResult> {
+    async function commitPersisted(kv: CanvasKeyValue, input: CanvasCommitInput, scope: string, assertScope: () => void): Promise<CanvasCommitResult> {
+        assertScope();
+        input.guard?.();
         const { checkpointRaw, envelope } = await readRawPair(kv, input.canvasId);
         // R5-C 锁内重验（CAS）：generation+identity 双要素；失配=结果过期→丢弃、两键零触碰、调用方重新服务端核对。
         const freshGeneration = checkpointRaw?.generation ?? 0;
@@ -542,11 +554,15 @@ export function createCanvasConfirmPairStore(options: { locks?: CanvasPairLocks 
         const entry = envelope.canvases[input.canvasId] ?? { current: null, previous: null };
         const generation: CanvasBaselineGeneration = { remoteContentHash: input.contentHash, builtAtSeq: input.builtAtSeq, content: input.content, anchored: true };
         // ② 基线写：旧 current 降 previous（两代轮转、有界深度 2），单键整写原子。被拒写不可能发生于此之前（CAS 先行）——被拒结果对基线零触碰。
+        assertScope();
+        input.guard?.();
         await kv.setItem(CANVAS_EVENT_CONFIRM_BASELINES_KEY, serializeEnvelope({ version: 2, canvases: { ...envelope.canvases, [input.canvasId]: { current: generation, previous: entry.current } } }));
         // 验收缝（条件 (b)(c)）：基线写后、检查点写前；缝异常（含代次哨兵）=检查点不写，异常原样上抛。
         if (input.runSeam) await input.runSeam();
         const checkpoint: CanvasConfirmCheckpoint = { ...input.watermark, generation: freshGeneration + 1, baseline: { builtAtSeq: input.builtAtSeq, contentHash: input.contentHash } };
         try {
+            assertScope();
+            input.guard?.();
             await kv.setItem(CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY, JSON.stringify({ ...parseCheckpointMap(await kv.getItem(CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY)), [input.canvasId]: checkpoint }));
         } catch (error) {
             if (!(error instanceof CanvasEventStorageError)) throw error;
@@ -559,14 +575,22 @@ export function createCanvasConfirmPairStore(options: { locks?: CanvasPairLocks 
     }
 
     return {
-        async load(canvasId: string): Promise<CanvasPairLoad> {
+        async load(canvasId: string, guard?: () => void): Promise<CanvasPairLoad> {
             const scope = scopeOf();
+            const kv = persistentKeyValue(() => scope);
+            const assertActive = () => {
+                if (scopeOf() !== scope) throw new CanvasCatchUpAbortedError();
+                guard?.();
+            };
+            const readMirror = async () => (mirrorHasData(scope) ? loadPairVerified(mirrorKeyValue(scope), canvasId, false) : null);
             if (!locks) {
                 warnDegradedOnce(scope, "locks-unavailable");
                 // 无锁能力：只读校验（纯 getItem 原子读不涉读改写序列）；不做提升盘写（无锁不能安全 RMW），配对恢复走内存指针。
                 try {
-                    return { ...(await loadPairVerified(persistentKeyValue(scopeOf), canvasId, false)), degraded: true };
+                    guard?.();
+                    return { ...((await readMirror()) ?? (await loadPairVerified(kv, canvasId, false))), degraded: true };
                 } catch (error) {
+                    if (error instanceof CanvasCatchUpAbortedError) return emptyPairLoad(true);
                     if (!(error instanceof CanvasEventStorageError)) throw error;
                     // 存储读亦失败：零有效配对安全语义（after=0 重建）。
                     return emptyPairLoad(true);
@@ -574,12 +598,14 @@ export function createCanvasConfirmPairStore(options: { locks?: CanvasPairLocks 
             }
             return locks.request(pairLockName(scope), async () => {
                 try {
+                    assertActive();
                     if (degradedScopes.has(scope)) {
                         // 存储不可写但该 scope 仍可读：只读校验，不提升。
-                        return { ...(await loadPairVerified(persistentKeyValue(scopeOf), canvasId, false)), degraded: true };
+                        return { ...((await readMirror()) ?? (await loadPairVerified(kv, canvasId, false))), degraded: true };
                     }
-                    return await loadPairVerified(persistentKeyValue(scopeOf), canvasId, true);
+                    return await loadPairVerified(kv, canvasId, true, assertActive);
                 } catch (error) {
+                    if (error instanceof CanvasCatchUpAbortedError) return emptyPairLoad(false);
                     if (!(error instanceof CanvasEventStorageError)) throw error;
                     warnDegradedOnce(scope, "storage-read-failed");
                     degradedScopes.add(scope);
@@ -589,9 +615,13 @@ export function createCanvasConfirmPairStore(options: { locks?: CanvasPairLocks 
         },
         async commit(input: CanvasCommitInput): Promise<CanvasCommitResult> {
             const scope = scopeOf();
+            const kv = persistentKeyValue(() => scope);
+            const assertScope = () => {
+                if (scopeOf() !== scope) throw new CanvasCatchUpAbortedError();
+            };
             if (locks && !degradedScopes.has(scope)) {
                 try {
-                    return await locks.request(pairLockName(scope), () => commitPersisted(persistentKeyValue(scopeOf), input, scope));
+                    return await locks.request(pairLockName(scope), () => commitPersisted(kv, input, scope, assertScope));
                 } catch (error) {
                     if (isSeamAborted(error)) throw error;
                     if (!(error instanceof CanvasEventStorageError)) throw error;
@@ -692,7 +722,13 @@ function scheduleCatchUpRun(canvasId: string, context: CanvasCatchUpContext) {
         // 计时回调在 flight 之外触发=单次入队，注入方（exclusive 队列）不会发生已持 tail 再入队。
         const execute = context.deps.serialize ?? ((task: () => Promise<void>) => task());
         void Promise.resolve()
-            .then(() => execute(() => consumeCanvasEvents(canvasId, context.deps)))
+            .then(() =>
+                execute(() => {
+                    // 排队期间已完成 dispose/切号：旧任务不得在队列放行后复活。
+                    if (context.disposed) return Promise.resolve();
+                    return consumeCanvasEvents(canvasId, context.deps);
+                }),
+            )
             .catch((error) => {
                 if (!isAbortError(error)) console.warn("画布事件追赶失败，保留确认检查点等待下次触发", error);
             });
@@ -807,13 +843,24 @@ async function runCatchUp(canvasId: string, deps: CanvasEventConsumerDeps, conte
     const applyChanges = deps.apply ?? applyCanvasChangeSet;
     const persist = deps.persist ?? createCanvasConfirmPairStore({ scopeProvider: deps.scope });
     // R3 加载校验（锁内）：逐代哈希校验+锚点匹配+previous 提升；CAS 预期=新鲜持久记录（R5-C 请求前捕获）。
-    const loaded = await persist.load(canvasId);
+    const assertActive = () => {
+        if (!sessionAlive()) throw new CanvasCatchUpAbortedError();
+    };
+    let loaded: CanvasPairLoad;
+    try {
+        loaded = await persist.load(canvasId, assertActive);
+    } catch (error) {
+        if (isSeamAborted(error)) return;
+        throw error;
+    }
     if (!sessionAlive()) return; // 审计点①补：首个 await 后复查（读取期间恰逢切换/中止=零网络零写回）。
     context.degraded = loaded.degraded;
     const expectedRef: { value: CanvasCommitExpectation } = { value: loaded.expected };
     // 有效配对才携带确认位点；零有效配对→R4（after=0 全量重建，全程保草稿：不清 journal、不覆盖 store 未落盘编辑、不触碰在途请求）。
     let confirm = loaded.checkpoint;
     let after = confirm?.eventSeq ?? 0;
+    // 无有效配对=首次恢复/重建：即使零事件或幂等页，也必须把权威基线和编辑面实际安装一次后才推进确认。
+    let requiresAuthoritativeInstall = loaded.checkpoint === null;
     // R2-① P 构造基=配对确认基线内容；R4 基链（A′ 裁决 m-6e2a768dcc03/D2-29）=幸存世代＞内存纯远端基线＞权威引导读——
     // 空壳永久排除出可确认基链（纯事件流不独立提供创建元数据）；恒不取渲染 store（协调者补充令②）。
     let baseline: CanvasProject | null = loaded.paired?.content ?? loaded.survivor?.content ?? deps.confirmBaselineAnchor?.(canvasId)?.content ?? null;
@@ -908,15 +955,16 @@ async function runCatchUp(canvasId: string, deps: CanvasEventConsumerDeps, conte
         const pFinal = projectCanvasReferenceConnections(normalizeCanvasProject(projected));
         const contentHash = await canvasContentHash(pFinal);
         const contentChanged = page.events.length > 0 && !sameCanvasContent(pFinal, base);
-        if (contentChanged && !deps.acceptProjection) throw new Error("画布事件消费缺少投影验收注入（acceptProjection）");
+        const installRequired = contentChanged || (completed && requiresAuthoritativeInstall);
+        if (installRequired && !deps.acceptProjection) throw new Error("画布事件消费缺少投影验收注入（acceptProjection）");
         if (!sessionAlive()) return; // 审计点③：确认写入前复查（防切代后把旧代基线写回新账号）。
-        const projectionInput: CanvasCatchUpProjectionInput | null = contentChanged
+        const projectionInput: CanvasCatchUpProjectionInput | null = installRequired
             ? {
                   canvasId,
                   // 事件行 revision/occurredAt 盖章=安装完成后的服务端事实（哈希口径排除该二字段，不影响配对锚）。
                   projected: { ...pFinal, revision: lastEvent?.revision ?? watermark.revision, updatedAt: lastEvent?.occurredAt ?? pFinal.updatedAt },
                   previous: live,
-                  kind: "incremental",
+                  kind: contentChanged ? "incremental" : "reset",
                   watermark,
               }
             : null;
@@ -929,10 +977,13 @@ async function runCatchUp(canvasId: string, deps: CanvasEventConsumerDeps, conte
                 content: pFinal,
                 contentHash,
                 builtAtSeq: watermark.eventSeq,
+                guard: assertActive,
                 // 缝=条件 (b)(c)：锁内、基线写后、检查点写前；代次哨兵=静默退出（基线已写时处于可回退窗口），其余缝异常=检查点不写、原样上抛。
                 runSeam: projectionInput
                     ? async () => {
                           if (!sessionAlive()) throw new CanvasCatchUpAbortedError();
+                          // 锁/哈希等待期间页面可能已有新编辑；安装前重新读取最新 store，旧 previous 只作兜底。
+                          projectionInput.previous = useCanvasStore.getState().openProject(canvasId) ?? projectionInput.previous;
                           await deps.acceptProjection?.(projectionInput);
                           if (!sessionAlive()) throw new CanvasCatchUpAbortedError(); // 审计点⑤：落盘与编辑面同步后、检查点写前复查。
                       }
@@ -960,6 +1011,7 @@ async function runCatchUp(canvasId: string, deps: CanvasEventConsumerDeps, conte
         if (completed) {
             context.resetCheckRequired = false;
             context.ignoredFailureStreak = 0;
+            requiresAuthoritativeInstall = false;
             break;
         }
     }
@@ -997,8 +1049,12 @@ async function applyResetCatchUp(canvasId: string, page: CanvasEventPageDto, dep
             content: newBaseline,
             contentHash,
             builtAtSeq: reset.eventSeq,
+            guard: () => {
+                if (!sessionAlive()) throw new CanvasCatchUpAbortedError();
+            },
             runSeam: async () => {
                 if (!sessionAlive()) throw new CanvasCatchUpAbortedError();
+                input.previous = useCanvasStore.getState().openProject(canvasId) ?? input.previous;
                 await deps.acceptProjection?.(input);
                 if (!sessionAlive()) throw new CanvasCatchUpAbortedError(); // 审计点⑤/③：重装后、确认切换前复查。
             },

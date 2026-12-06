@@ -1081,10 +1081,10 @@ test("§2/R6 边界① 基线写失败：确认持久写入关闭（降级镜像
     // 降级可观测（禁止把会话内存确认呈现为已持久）。
     expect(isCanvasEventPersistenceDegraded(CANVAS_ID)).toBe(true);
     expect(useSyncProgressStore.getState().syncingProjects[CANVAS_ID]?.phase ?? "").not.toBe("done");
-    // 真实重载：新访问器重读磁盘，配对校验通过。
+    // 同一会话的新访问器先读降级镜像继续确认；磁盘旧对仍保持边界前内容。
     const reloaded = await createCanvasConfirmPairStore({ locks: new BarrierMutex(), scopeProvider: () => scope }).load(CANVAS_ID);
-    expect(reloaded.checkpoint).toMatchObject({ eventSeq: 0 });
-    expect(reloaded.paired?.builtAtSeq).toBe(0);
+    expect(reloaded.checkpoint).toMatchObject({ eventSeq: 1 });
+    expect(reloaded.paired?.builtAtSeq).toBe(1);
     expect(await hashOf(reloaded.paired!.content)).toBe(reloaded.paired!.remoteContentHash);
 });
 

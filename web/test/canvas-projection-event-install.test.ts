@@ -125,13 +125,36 @@ describe("installCanvasProjectionEvent（source=event 完整投影安装）", ()
         };
         const { snapshot, preservedFields } = installCanvasProjectionEvent({ previous, project: remote, editor, fallbackTheme });
         expect(preservedFields.sort()).toEqual(["activeChatId", "canvasAppearance", "chatSessions"]);
-        expect(snapshot.chatSessions).toBe(localSessions);
+        // 本地替换会话与远端新增会话不相交：两侧都保留，服务端在保存时裁决冲突。
+        expect(snapshot.chatSessions).toEqual([...remote.chatSessions, ...localSessions]);
         expect(snapshot.activeChatId).toBe("local-session");
         expect(snapshot.canvasAppearance).toBe(localAppearance);
         // 未编辑字段采用远端：节点/连线/背景/图片信息。
         expect(snapshot.nodes).toBe(remote.nodes);
         expect(snapshot.backgroundMode).toBe("lines");
         expect(snapshot.showImageInfo).toBe(true);
+    });
+
+    test("实体数组逐项合并：本地改 A 时仍安装远端新增 B，不能把 B 当作本地删除", () => {
+        const previous = project({ nodes: [node("a", "A"), node("b", "B")], connections: [], chatSessions: [] });
+        const editor = {
+            nodes: [node("a", "A-local"), node("b", "B")],
+            connections: previous.connections,
+            chatSessions: previous.chatSessions,
+            activeChatId: previous.activeChatId,
+            canvasAppearance: previous.appearance!,
+            backgroundMode: previous.backgroundMode,
+            showImageInfo: previous.showImageInfo,
+            referenceFieldsVersion: previous.referenceFieldsVersion,
+        };
+        const remote = project({ revision: 2, nodes: [node("a", "A"), node("b", "B"), node("c", "C")], connections: [], chatSessions: [] });
+        const { snapshot, projection } = installCanvasProjectionEvent({ previous, project: remote, editor, fallbackTheme });
+        expect(snapshot.nodes.map((item) => [item.id, item.title])).toEqual([
+            ["a", "A-local"],
+            ["b", "B"],
+            ["c", "C"],
+        ]);
+        expect(projection.nodes.map((item) => item.title)).toEqual(["A", "B", "C"]);
     });
 
     test("确认推进后本地节点编辑回写：安装快照已携带 project 非节点字段，回写不复活旧值", () => {

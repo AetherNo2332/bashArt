@@ -107,6 +107,21 @@ class BarrierMutex implements CanvasPairLocks {
     }
 }
 
+class SecondLockGate implements CanvasPairLocks {
+    readonly entered = deferred();
+    readonly gate = deferred();
+    private calls = 0;
+
+    request<T>(_name: string, callback: () => Promise<T>): Promise<T> {
+        this.calls += 1;
+        if (this.calls === 2) {
+            this.entered.release();
+            return this.gate.promise.then(callback);
+        }
+        return Promise.resolve().then(callback);
+    }
+}
+
 function deferred() {
     let release = () => {};
     const promise = new Promise<void>((resolve) => {
@@ -1173,7 +1188,7 @@ test("§2 损坏值自愈：检查点键损坏=无记录；PAIRING 信封损坏=
 
 // ===== R5-B 降级（B4：不伪称已持久） =====
 
-test("R5-B 无锁能力：确认持久写入关闭（两键磁盘零写）+缝照常安装+可观测降级+重载=after=0 重建", async () => {
+test("R5-B 无锁能力：确认持久写入关闭（两键磁盘零写）+缝照常安装+可观测降级+同会话镜像续追", async () => {
     configureCanvasPairLocks(null); // 锁能力缺失（B：navigator.locks 不可用语义等价注入）。
     const h = harness({ pages: [pageFixture({ events: [eventFixture(1)], nextCursor: null, eventSeq: 1, revision: 1 })] });
     await consumeCanvasEvents("canvas", h.deps);
@@ -1185,14 +1200,14 @@ test("R5-B 无锁能力：确认持久写入关闭（两键磁盘零写）+缝�
     expect(isCanvasEventPersistenceDegraded("canvas")).toBe(true);
     expect(getCanvasCatchUpDiagnostics("canvas")?.degraded).toBe(true);
     expect(getCanvasCatchUpDiagnostics("canvas")?.lastCommitted).toMatchObject({ eventSeq: 1 }); // 会话内存确认与持久确认口径可区分。
-    expect(await readCanvasEventConfirmCheckpoint("canvas")).toBeNull();
+    expect(await readCanvasEventConfirmCheckpoint("canvas")).toMatchObject({ eventSeq: 1, generation: 1 });
     expect(warns.length).toBeGreaterThan(0); // 诊断日志（一次性、含降级原因）。
-    // 重载=无持久记录→after=0 全量重建（安全方向）。
+    // 同一 JS 上下文内新实例仍可读会话镜像，继续自 after=1 续追；页面刷新才丢镜像回到 after=0。
     disposeCanvasEventCatchUps("canvas");
     useCanvasStore.setState({ projects: [canvasFixture()] });
     const h2 = harness({ pages: [pageFixture({ events: [eventFixture(1)], nextCursor: null, eventSeq: 1, revision: 1 })] });
     await consumeCanvasEvents("canvas", h2.deps);
-    expect(h2.fetchLog[0]).toEqual({ after: 0 });
+    expect(h2.fetchLog[0]).toEqual({ after: 1, epoch: "e1" });
 });
 
 test("R5-B 存储不可写：基线写失败→该 scope 持久关闭（跨运行生效）、镜像承接、两键磁盘零写", async () => {
@@ -1206,10 +1221,10 @@ test("R5-B 存储不可写：基线写失败→该 scope 持久关闭（跨运�
     disposeCanvasEventCatchUps("canvas");
     const h2 = harness({ pages: [pageFixture({ events: [eventFixture(1)], nextCursor: null, eventSeq: 1, revision: 1 })] });
     await consumeCanvasEvents("canvas", h2.deps);
-    expect(h2.fetchLog[0]).toEqual({ after: 0 });
+    expect(h2.fetchLog[0]).toEqual({ after: 1, epoch: "e1" });
     expect(disk.get(baselineDiskKey())).toBeUndefined();
     expect(disk.get(checkpointDiskKey())).toBeUndefined();
-    expect(await readCanvasEventConfirmCheckpoint("canvas")).toBeNull();
+    expect(await readCanvasEventConfirmCheckpoint("canvas")).toMatchObject({ eventSeq: 1 });
 });
 
 test("R5-B 检查点写失败：基线已写（可回退窗口）+持久关闭+重载等价 after=0 重建收敛", async () => {
@@ -1243,7 +1258,7 @@ test("BC3 改道·无锁配对域零写与 LEGACY 域零交集：旧链直读写
     expectNoPairWrites();
     // 所有权不变式：配对路径全程 LEGACY 域零变化；配对 load 不跨域（LEGACY 内容不构成 bootstrap）。
     expect(String(disk.get(legacyKey))).toBe(legacyRaw);
-    expect(await readCanvasEventConfirmCheckpoint("canvas")).toBeNull();
+    expect(await readCanvasEventConfirmCheckpoint("canvas")).toMatchObject({ eventSeq: 1 });
 });
 
 // ===== R5/D2-28 跨标签页并发屏障（真实互斥锁=被测对象；共享假存储；断言=两键实际内容，非调用顺序） =====
@@ -1348,6 +1363,21 @@ test("D2-28④/R5-D E1 reset 挂起→E2 提交→释放 E1：迟到旧代 reset
     expect(await readCanvasEventConfirmCheckpoint("canvas")).toMatchObject({ eventSeq: 50, generation: 1 });
 });
 
+test("P1-D2-01 等锁期间切 scope：提交拒绝且旧/新 scope 两键零写，排队任务不跨域复活", async () => {
+    const locks = new SecondLockGate();
+    const store = createCanvasConfirmPairStore({ locks });
+    const loaded = await store.load("canvas");
+    const doc = titled("LOCK-WAIT");
+    const pending = store.commit({ ...storeCommitArgs("canvas", doc, 1), contentHash: await hashOf(doc), expected: loaded.expected });
+    await locks.entered.promise;
+    setActiveUserScope(`${scope}-other`);
+    locks.gate.release();
+    await expect(pending).rejects.toThrow();
+    expect(disk.has(checkpointDiskKey())).toBe(false);
+    expect(disk.has(baselineDiskKey())).toBe(false);
+    expect([...disk.keys()].filter((key) => key.includes(CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY) || key.includes(CANVAS_EVENT_CONFIRM_BASELINES_KEY))).toEqual([]);
+});
+
 test("D2-28/R5-A 锁收敛审计：消费 load/commit 与窄读提升全部收敛同一 scope 锁名；无死锁；LEGACY 域不在锁面（所有权分域）", async () => {
     const mutex = new BarrierMutex();
     configureCanvasPairLocks(mutex);
@@ -1442,7 +1472,7 @@ test("R6/D2-25 界点②前（锁内新鲜读失败）：两键保持原子（�
     expect(result).toMatchObject({ status: "committed", persisted: false });
     expect(disk.get(baselineDiskKey())).toBeUndefined();
     expect(disk.get(checkpointDiskKey())).toBeUndefined();
-    expect(await readCanvasEventConfirmCheckpoint("canvas")).toBeNull();
+    expect(await readCanvasEventConfirmCheckpoint("canvas")).toMatchObject({ eventSeq: 3 });
 });
 
 test("R6/D2-25 界点②中（基线写失败）：单键原子失败无半新半旧态；界点③中=R5-B 检查点写失败用例（见上组）", async () => {
@@ -1538,7 +1568,7 @@ test("§6.1/6.2 六态派生投影全表：优先级 conflict>resetting>submitti
 
 // ===== A′ 恢复前提（D2-29，裁决 m-6e2a768dcc03）+ 协调者补充令②（硬性）：无合法基线→权威引导必先行；空壳永久出可确认基链；渲染 store 恒非基源 =====
 
-test("A′⒠/⒞ 空壳确认裁除+缺引导注入：BootstrapRequiredError（fail-fast 零网络零写）；注入后权威引导基落盘含 createdAt；store 脏标记恒零进入", async () => {
+test("A′⒠/⒞ 空壳确认裁除+缺引导注入：BootstrapRequiredError（fail-fast 零网络零写）；注入后权威引导基落盘含 createdAt；基线不含 store 脏值", async () => {
     useCanvasStore.setState({ projects: [{ ...canvasFixture(), title: "STORE-DIRTY-MARKER", nodes: [node("a", "A"), node("b", "DRAFT-B")] }] });
     // 相1（⒞）：无合法基线且未注入 bootstrapProject→配置错误 fail-fast（入循环前=零事件网络消费、两键零写、store/journal 不改）。
     const h1 = harness({ pages: [pageFixture({ events: [], eventSeq: 0, revision: 0, nextCursor: null })], baselineAnchor: null, bootstrapProject: null });
@@ -1562,9 +1592,10 @@ test("A′⒠/⒞ 空壳确认裁除+缺引导注入：BootstrapRequiredError（
     expect(await hashOf(envelope.current!.content)).toBe(await hashOf(canvasFixture()));
     expect(JSON.stringify(envelope.current!.content)).not.toContain("STORE-DIRTY-MARKER");
     expect(h2.bootstrapReads()).toBe(1);
-    // 零事件页无内容变化→缝不执行→store 草稿原样（重建全程不覆盖渲染 store 未落盘编辑，R4）。
-    expect(h2.projections).toHaveLength(0);
-    expect(live()?.title).toBe("STORE-DIRTY-MARKER");
+    // 首次恢复即使零事件也必须实际安装权威投影；确认不得先于编辑面安装。
+    expect(h2.projections).toHaveLength(1);
+    expect(h2.projections[0]).toMatchObject({ kind: "reset", previous: { title: "STORE-DIRTY-MARKER" } });
+    expect(live()?.title).toBe("T");
 });
 
 test("A′ R4 基链第 3 层对照：内存纯远端基线钩子在场时重建基=钩子内容且引导读零调用（仍恒不读渲染 store）", async () => {
@@ -1578,7 +1609,8 @@ test("A′ R4 基链第 3 层对照：内存纯远端基线钩子在场时重建
     expect(envelope.current!.content.title).toBe("MEMORY-BASE");
     expect(envelope.current!.remoteContentHash).toBe(await hashOf(memoryBase));
     expect(h.bootstrapReads()).toBe(0); // A′⒟（钩子层）：链上有合法基源→引导读不触发。
-    expect(live()?.title).toBe("STORE-NOT-BASE"); // store 不受污染方向影响（零事件页缝不执行）。
+    expect(h.projections).toHaveLength(1); // 无有效配对的重建同样要求实际安装一次。
+    expect(live()?.title).toBe("MEMORY-BASE");
 });
 
 test("A′⒜ 引导成功主路径：无配对/无幸存代/无内存锚+独立草稿（journal 在飞）→权威基落完成确认；createdAt 入哈希口径；重载配对有效；草稿独立", async () => {
@@ -1599,8 +1631,8 @@ test("A′⒜ 引导成功主路径：无配对/无幸存代/无内存锚+独立
     expect(readCheckpointDisk()["canvas"]!.baseline.contentHash).toBe(envelope.current!.remoteContentHash);
     // 重载配对有效。
     expect(await readCanvasEventConfirmCheckpoint("canvas")).toMatchObject({ eventSeq: 0, generation: 1 });
-    // 草稿独立：journal 只读（钩子无写面）；零事件页缝不执行→store 草稿原样。
-    expect(live()?.nodes.find((item) => item.id === "b")?.title).toBe("DRAFT-B");
+    // 草稿作为 previous 交给验收缝；consumer 本身只读 journal、不覆盖草稿，实际合并由接线层负责。
+    expect(h.projections[0].previous?.nodes.find((item) => item.id === "b")?.title).toBe("DRAFT-B");
 });
 
 test("A′⒝ 引导失败两形态：null/抛错→拒绝+两键零写+store 不变+可重试（第二次成功）；cause 保留", async () => {
