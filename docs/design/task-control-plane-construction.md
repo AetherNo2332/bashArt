@@ -307,6 +307,7 @@ type TargetRegistry interface {
 | “我属于哪些 workspace/team” | task 里加 `ScopeIDs` 过滤或 join 成员表 | `authz.ScopeResolver.ResolveSet`，有界返回 `ResolvedScopeSet` |
 | “这个 target 属于哪个 owner” | 消费者自己查表再拼 `Principal` | `authz.TargetAuthorizer` 在提交/写入事务内裁决 |
 | “任务中心按 scope 列表查任务” | `task.List(scopeIDs...)` 或 handler 直接拼 repository | 先 `authz` 解析成 `[]OwnerScope`，再对每个 owner 调 `task.List`；跨 owner 聚合放查询侧（任务中心适配器），不进入 task 核心 |
+| “任务中心列表/详情/事件” | handler 直接调 `svc.TasksWithOptions` 或 repository | `internal/taskadapters/taskcenter` 消费 `task.ControlPlane` + `authz.ScopeRegistry`；单 owner 直接 `task.List/Get`，多 owner 先解析再有界聚合 |
 | “画布/电商项目列表” | task 返回业务项目 | 各业务域自己的查询；task 只返回 `TargetRef` |
 
 约束：
@@ -315,6 +316,8 @@ type TargetRegistry interface {
 - 多 owner 查询不允许退化成“无 owner 过滤的全局查询”。任务中心若需要聚合多个 owner，必须先拿到解析结果，再按 owner 分批查询并显式标记来源，不能把空列表当成“查全部”。
 - 单 owner（`user`）路径可以走 task 的常规 `Principal` 查询；只有确实需要 workspace/team 这类多 owner 时，才引入 `ResolveSet` 和聚合查询，且必须先有真实 resolver 和成员存储，不能靠请求参数推断。
 - task 的 `Filter` 永远不出现 `OwnerID`、`ScopeIDs`、`TenantIDs`；scope 选择是控制面入参，不是可被调用方任意扩张的过滤字段。
+- `authz` 先提供纯 `PrincipalScopeResolver` 解析 `ScopeUser`，不读库；workspace/team resolver 必须与成员存储一起引入，不能先造一个“看起来能扩权”的空实现。
+- `taskadapters/taskcenter` 是查询侧唯一聚合点；它不得把 scope 列表塞进 `task.Filter`，也不得绕过 `task.ControlPlane` 直查 repository。
 - 前端 `SessionScope` 只是浏览器存储/请求隔离，不是后端授权；后端不信任前端传来的 scope 列表。
 
 ### 3.4 现有 access 类模块的归位
@@ -611,7 +614,9 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | R5 | `cloud_agent_identity` | `backend/internal/app/cloud_agent_*.go`、cloud agent 专用测试 | R4 canvas/R4b | Agent principal 来自 run grant；actor=`agent:<runID>`；画布写入走 canvas adapter/Mutate；移除 owner 全权构造和 `ProjectID` 当 canvas 身份 |
 | R5 | `ecommerce_adapter_skeleton` | 新增 `backend/internal/taskadapters/ecommerce/**` | R3 | ecommerce target authorizer/sink 纯适配器与负例；不接组合根 |
 | R5b | `ecommerce_adapter_wiring` | ecommerce 组合根/测试 | R5 ecommerce | ecommerce target authorizer/sink 真实注册；通用 task 不再特判 ecommerce metadata；跨账号项目负例 |
-| R6 | `drama_shortplay_taskcenter` | `backend/internal/taskadapters/drama/**`、`shortplay/**`、任务中心、web 任务列表/SSE | R4/R5 | 三个消费者只消费 task 公共契约；任务中心和事件流统一；旧查询旁路登记删除 |
+| R6a | `taskcenter_query_adapter` | 新增 `backend/internal/taskadapters/taskcenter/**`、`backend/internal/authz/principal_scope*.go`、对应测试 | R4 scope / R3 task | 任务中心查询适配器只消费 `task.ControlPlane`；`ScopeUser` 由纯 resolver 解析，多 owner 有界聚合；`task.Filter` 不新增 scope 字段；不接 handler、不迁 web |
+| R6b | `drama_shortplay_adapter` | 新增 `backend/internal/taskadapters/drama/**`、`shortplay/**`，必要的适配器测试 | R4/R5 | drama/shortplay 的 target authorizer/sink 只消费 task 公共契约；旧 `CreateTask`/`DramaJob` 直写点登记退出，不在旧 app 旁路加深 |
+| R6c | `taskcenter_web_and_handler` | `backend/internal/handler/routes.go` 任务查询段、`web/src/pages/tasks/**`、`web/src/services/api/task-center.ts`、对应测试 | R6a | handler 用已铸造 Principal 调任务中心适配器；web 任务列表/SSE 只消费统一查询与事件；旧 `TasksWithOptions(userID, ...)` 旁路登记删除 |
 | R6 | `cleanup_and_guard` | `backend/internal/architecture/**`、`backend/internal/service/**`、旧 `canvas/tasks`、baseline、文档收口 | 全部 | 架构守卫落地；`TaskForUser` 旁路、`OwnerScopes()` 新用法、`project_id=canvas_id` 双写和旧生命周期清零或登记；baseline 只减不增 |
 
 每轮提交后由主 agent 只做两件事：检查 `git show --stat` 与该轮声明路径是否一致；把新发现写入本文技术债表。下一轮在新提交之上开工，不等待全量测试。
@@ -755,6 +760,12 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | ECOMMERCE-ADAPTER-01 | ecommerce 适配器只有纯骨架，未在组合根注册 | 组合根接线拆为 R5b，避免与 canvas 接线和 cloud agent 并行冲突 | ecommerce 组合根 | R5b |
 | ECOMMERCE-ADAPTER-02 | 通用 task 准入仍特判 `metadata.ecommerceProjectId` | 消费者迁移未完成，ecommerce 目标尚未统一走 `TargetAuthorizer` | task 准入 + ecommerce adapter | R5b/R6 |
 | CLOUD-AGENT-IDENTITY-01 | cloud agent 旧路径缺少可用的 run grant 事实时必须 fail closed | run grant 的 worker/epoch/expiry 尚未传到所有画布读取/写回调用点 | cloud agent + identity/worker | R5/R6 |
+| CANVAS-AUTHZ-01 | `CommitDocument` 绕过 `commands.Service.authorize` | `commitOwnerID` 只取 `Principal.OwnerID/ID`，直接按 owner 读画布；他人画布与不存在画布在投影前不可区分 | canvas/commands 授权 + create-aware authorizer | R6 |
+| CANVAS-SUBMIT-01 | canvas 提交适配器仍裸调 `CreateTask(p.OwnerID, ...)` | `canvas_task_submitter.Prepare` 把 owner 字符串直接传给 app 任务创建，未走 `task.ControlPlane` | canvas adapter + task control plane | R6 |
+| TASKCENTER-01 | 任务中心列表/详情仍走 `svc.TasksWithOptions(userID, ...)` | handler 只传裸 userID，查询侧没有统一 Principal/scope 解析 | taskadapters/taskcenter + handler | R6c |
+| SCOPE-01 | 只有 `user` scope 的纯 resolver 契约 | workspace/team 的 resolver 与成员存储尚未实现 | authz + 成员存储 | R6a 后按真实需求引入 |
+| SCOPE-02 | `ScopeRegistry` 尚未被 task/handler 接入 | 只有纯契约和测试，没有查询侧消费者 | taskadapters/taskcenter | R6a |
+| SCOPE-03 | `tasks.user_id` 仍兼作 user-kind owner ID | 新增非 user owner 前没有独立 owner 列 | task model + 迁移 | R6c 后 |
 | TEST-01 | 迁移期旧消费者测试红 | 契约变化、消费者未迁完 | 各迁移轮次 | R6 |
 
 ## 11. 风险与回退
@@ -1003,7 +1014,9 @@ R4b 关闭 `ADAPTER-01` 的“组合根未接线”部分，但没有关闭 `ID-
 | --- | --- | --- | --- |
 | R5c `cloud_agent_agent_grant` | `backend/internal/app/cloud_agent_*.go`、新增 app 级身份 helper/test | 改用 `authz.Factory.Agent`；Pi run 从 `CloudAgentPiSession` 取真实 `LeaseEpoch`，校验 run/session 的 `LeaseOwner`、`LeaseExpiresAt`、`ActiveRunID`；prewarm 用已认证创建者 principal 并登记债务；读路径用严格 commands service + `taskadapters/canvas.CommandAuthorizer` | 不碰 `canvas_command_runtime.go`、`canvas/commands/service*.go`、ecommerce、handler |
 | R5b `ecommerce_adapter_wiring` | ecommerce 组合根、task 准入、相关测试；删除孤儿 `stub_test.go` | 注册 ecommerce target authorizer/sink；移除 `metadata.ecommerceProjectId` 特判 | 不改 canvas 接线文件、cloud agent、handler |
-| R6 `drama_shortplay_taskcenter` | `backend/internal/taskadapters/drama/**`、`shortplay/**`、任务中心、web 任务列表/SSE | drama/shortplay/任务中心只消费 task 公共契约；旧查询旁路登记删除 | 不在旧 app 查询旁路继续加深 |
+| R6a `taskcenter_query_adapter` | 新增 `backend/internal/taskadapters/taskcenter/**`、`backend/internal/authz/principal_scope*.go`、对应测试 | 任务中心查询适配器只消费 `task.ControlPlane`；`ScopeUser` 纯 resolver；多 owner 有界聚合；`task.Filter` 不新增 scope 字段 | 不接 handler、不迁 web、不碰 drama/shortplay |
+| R6b `drama_shortplay_adapter` | 新增 `backend/internal/taskadapters/drama/**`、`shortplay/**`、必要的适配器测试 | drama/shortplay target authorizer/sink 只消费 task 公共契约；旧直写点登记退出 | 不改任务中心、web、handler，不在旧 app 旁路加深 |
+| R6c `taskcenter_web_and_handler` | `backend/internal/handler/routes.go` 任务查询段、`web/src/pages/tasks/**`、`web/src/services/api/task-center.ts`、对应测试 | handler 用已铸造 Principal 调任务中心适配器；web 任务列表/SSE 统一消费 | 不改 task 核心、authz 契约、drama/shortplay 适配器 |
 | R6 `cleanup_and_guard` | `backend/internal/architecture/**`、`internal/service/**`、旧 `canvas/tasks`、baseline、文档收口 | 架构守卫阻止新增 `OwnerScopes()`/裸 userID 旁路；删除旧路径；baseline 只减不增 | 最后执行，不与其他 R6 线并行改同一文件 |
 
 #### 13.9.8 R5c 硬门禁与退出条件
@@ -1020,7 +1033,29 @@ R4b 关闭 `ADAPTER-01` 的“组合根未接线”部分，但没有关闭 `ID-
 | --- | --- |
 | R5c `cloud_agent_agent_grant` | `cd backend; go test -count=1 ./internal/app -run 'TestCloudAgent.*(Principal|Lease|Grant)'`；`go test -count=1 ./internal/authz`；`go build ./internal/app/...` |
 | R5b `ecommerce_adapter_wiring` | `cd backend; go test -count=1 ./internal/taskadapters/ecommerce ./internal/task`；新增组合根用例用 `go test -count=1 ./internal/app -run '<ecommerce 接线用例>'` |
-| R6 `drama_shortplay_taskcenter` | `cd backend; go test -count=1 ./internal/taskadapters/drama ./internal/shortplay ./internal/task`；web 专项 `cd web; bun test <任务列表/SSE 测试文件>` |
+| R6a `taskcenter_query_adapter` | `cd backend; go test -count=1 ./internal/taskadapters/taskcenter ./internal/authz ./internal/task` |
+| R6b `drama_shortplay_adapter` | `cd backend; go test -count=1 ./internal/taskadapters/drama ./internal/taskadapters/shortplay ./internal/shortplay ./internal/task` |
+| R6c `taskcenter_web_and_handler` | `cd backend; go test -count=1 ./internal/handler -run '<任务查询用例>'`；`cd web; bun test <任务列表/SSE 测试文件>` |
 | R6 `cleanup_and_guard` | `cd backend; go test -count=1 ./internal/architecture`；按失败信息只下调/删除 baseline，不新增条目 |
 
 施工纪律不变：只跑本切片编译/类型检查和专项测试；测试可暂时红，但必须提交并写清真实输出、未跑项和债务 ID；硬门禁（跨账号、空 principal、过期 lease、禁用账号）不得跳过；完成可评审切片后立即只暂存自己声明的路径并提交。
+
+#### 13.9.10 R6 派发前裁决（2026-12-06）
+
+**scope 查询最终落点。** scope 的解析、扩权和跨域聚合归 `authz` 与查询侧适配器，不归 task。落地顺序固定为：
+
+1. `authz` 新增纯 `PrincipalScopeResolver`，只解析 `ScopeUser` 到调用者自己的 `OwnerScope`；不读 repository，不提供 workspace/team 空实现。
+2. 新增 `internal/taskadapters/taskcenter`，作为任务中心唯一查询聚合点：单 owner 直接 `task.ControlPlane.List/Get`；多 owner 先 `ScopeRegistry.ResolveSet` 得到有界 `[]OwnerScope`，再逐个 owner 查询并在结果上标注来源。
+3. `task.Filter` 不新增任何 scope 字段；任务中心适配器不得把 scope 列表转成 `OwnerID`/`ScopeIDs` 塞进 task。
+4. handler 只负责把已铸造的 `identity.Principal` 和请求参数交给任务中心适配器；不再用 `TasksWithOptions(userID, ...)` 直查 app。
+5. workspace/team 在真实成员存储和 resolver 就绪前不开放；空集合、未注册 kind、超限、重复 owner 全部 deny。
+
+**R6 三段拆线，避免一个 agent 同时改查询核心和消费者。**
+
+| 施工线 | 顺序 | 退出条件 |
+| --- | --- | --- |
+| R6a `taskcenter_query_adapter` | 先做 | `authz` 纯 resolver + `taskadapters/taskcenter` 可独立测试；跨账号、空 scope、未注册、超限负例通过 |
+| R6b `drama_shortplay_adapter` | 与 R6a 并行 | 只新增适配器包和测试，不接 handler、不改 web；旧 `CreateTask`/`DramaJob` 直写点写清退出阶段 |
+| R6c `taskcenter_web_and_handler` | R6a 提交后 | handler 与 web 任务列表/SSE 改走统一查询/事件；旧 `TasksWithOptions` 旁路登记删除 |
+
+**本轮新增债务。** `CANVAS-AUTHZ-01`（`CommitDocument` 绕过 `authorize`，他人画布与不存在画布在投影前不可区分）、`CANVAS-SUBMIT-01`（canvas 提交适配器裸调 `CreateTask(p.OwnerID, ...)`）、`TASKCENTER-01`（handler 直接 `TasksWithOptions(userID, ...)`）全部退出 R6；不得在消费端继续临时拼身份或扩权。
