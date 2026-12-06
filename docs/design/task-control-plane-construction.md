@@ -883,7 +883,7 @@ R4 已完成 scope 解析基础契约和前端会话隔离；`canvas_adapter` �
 
 | 施工线 | 独占写入范围 | 本轮目标 | 明确不做 |
 | --- | --- | --- | --- |
-| R4b `canvas_adapter_wiring` | `backend/internal/app/canvas_command_runtime.go`、`canvas_bridge.go`、`canvas_events_bridge.go`、`canvas_storyboard_split.go`、`canvas_task_submitter.go`、`service.go`、新增 canvas 接线测试；必要时 `backend/internal/canvas/commands/service.go` 及其测试 | canvas authorizer/sink 在组合根真实接线；命令服务缺授权器 fail closed；旧空 options 路径登记退出条件 | 不改 cloud agent、ecommerce、handler、authz 契约 |
+| R4b `canvas_adapter_wiring` | `backend/internal/app/canvas_command_runtime.go`、`canvas_bridge.go`、`canvas_events_bridge.go`、`canvas_storyboard_split.go`、`canvas_task_submitter.go`、`service.go`、新增 canvas 接线测试；必要时 `backend/internal/canvas/commands/service.go` 及其测试 | canvas authorizer/sink 在组合根真实接线；新增严格构造入口或组合根校验，缺授权器 fail closed；旧空 options 调用点登记退出条件 | 不强制一次性改完所有旧 `commands.NewService` 调用点；不改 cloud agent、ecommerce、handler、authz 契约 |
 | R5 `ecommerce_adapter_skeleton` | 新增 `backend/internal/taskadapters/ecommerce/**` | ecommerce target authorizer/result sink 纯适配器、有界 grant、跨账号负例 | 不接组合根，不改 app/service.go |
 | R5 `cloud_agent_identity` | `backend/internal/app/cloud_agent_*.go`、新增 app 级身份适配 helper、cloud agent 专项测试 | cloud agent 不再本地构造 owner 全权；统一从 `authz` 铸造 Principal，缺失/禁用 fail closed | 不改 canvas 接线文件、service.go、ecommerce、handler |
 
