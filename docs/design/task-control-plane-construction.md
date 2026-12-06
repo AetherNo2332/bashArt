@@ -216,8 +216,10 @@ type Principal struct {
     ClientID     string
 }
 
+type ResourceKind string
+
 type ResourceRef struct {
-    Kind string
+    Kind ResourceKind
     ID   string
 }
 
@@ -253,12 +255,11 @@ type Authorizer interface {
 }
 
 type TargetAuthorizer interface {
-    Authorize(ctx context.Context, tx task.Tx, p identity.Principal, target task.TargetRef) (identity.Grant, error)
+    Authorize(ctx context.Context, p identity.Principal, action identity.Capability, target identity.ResourceRef) (identity.Grant, error)
 }
 
-type Registry interface {
-    RegisterTarget(kind task.TargetKind, authorizer TargetAuthorizer)
-    RegisterSink(kind task.ConsumerKind, sink ResultSink)
+type TargetRegistry interface {
+    RegisterTarget(kind identity.ResourceKind, authorizer TargetAuthorizer) error
 }
 ```
 
@@ -270,6 +271,7 @@ type Registry interface {
 - Task Worker Principal 只能由 `ExecutionLease` 产生。
 - 业务包不能构造 `identity.Principal{Role:"owner", Scopes:OwnerScopes()}`。
 - `PrincipalFactory`、`Authorizer`、`TargetAuthorizer` 或注册表为空、未注册、返回错误时一律 deny；不允许“空 host 放行”或“默认 authorizer”作为生产缺省。
+- target 授权器注册表属于 `authz`；结果投递 `ResultSink` 注册表属于 task 公共契约，消费已经铸造的 Grant/ExecutionLease，不反向 import `authz` 内部实现。
 
 能力快照与实时复核：
 
