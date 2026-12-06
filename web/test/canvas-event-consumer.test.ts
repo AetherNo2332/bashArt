@@ -1,7 +1,9 @@
-// canvas-event-consumer 单元测试（PR189 D2 §10 切片 B；符合性基准=docs/design/canvas-frontend-event-consumption.md 轮4定稿 4bfa91bf）。
+// canvas-event-consumer 单元测试（PR189 D2 §10 切片 B；符合性基准=docs/design/canvas-frontend-event-consumption.md 轮4定稿 4bfa91bf
+// +BC1/BC2/BC3 修复令+BC3 改道裁决 m-01fa62b69a71（隔离存储所有权）+A′ 恢复前提裁决 m-6e2a768dcc03（D2-29 引导读））。
 // 覆盖义务：轮1五点（按页确认/ACK 双通道/三标志六态/草稿谓词+崩溃次序/单调 max+epoch 规则）、轮2四点（防跳过字面构造/配对回退恢复/
-// 页片续追/水位写失败重载一致）、轮3 R1-R6+D2-24/25、轮4 R5-A/B/C/D+D2-27 v2 信封+D2-28 并发屏障五用例、
-// 协调者补充令②（无基线锚→不读渲染 store→after=0 重建）。
+// 页片续追/水位写失败重载一致）、轮3 R1-R6+D2-24/25、轮4 R5-A/B/C/D+D2-27 v2 信封+D2-28 并发屏障、
+// BC1 serialize 执行缝两例、BC3 改道所有权分离两例（键归属=canvas-event-confirm-*；LEGACY=canvas-confirmed-baselines 归旧链专属）、
+// 协调者补充令②+A′⒠（空壳永久出可确认基链；无合法基线→权威引导 bootstrapProject，失败形态⒝/缺注入⒞/零调用⒟/主路径⒜）。
 // harness 纪律（D2-28）：并发用例=真实互斥锁实现（BarrierMutex，promise 链独占=Web Locks 语义等价 barrier）+共享假存储，
 // 禁止顺序旧值桩冒充；持久断言=真实磁盘假件（localforage Map）两键实际内容+重载（新上下文重读）配对核验
 // （builtAtSeq+contentHash+content 语义等值，非调用顺序）。用例→设计条款映射见标题前缀。
@@ -15,10 +17,11 @@ import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
 import { ApiError } from "../src/services/api/request";
 import { flushCanvasStorePersistence, useCanvasStore, type CanvasProject } from "../src/stores/canvas/use-canvas-store";
 import {
-    CANVAS_CONFIRMED_BASELINES_KEY,
+    CANVAS_EVENT_CONFIRM_BASELINES_KEY,
     CANVAS_EVENT_CATCH_UP_PAGE_LIMIT,
     CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY,
     CANVAS_EVENT_NOTIFY_BATCH_MS,
+    CanvasEventBootstrapRequiredError,
     CanvasRemoteDeletedError,
     consumeCanvasEvents,
     configureCanvasPairLocks,
@@ -30,9 +33,7 @@ import {
     hasCanvasEventResetCheck,
     isCanvasEventPersistenceDegraded,
     notifyCanvasEventChange,
-    readCanvasConfirmedBaselineEntries,
     readCanvasEventConfirmCheckpoint,
-    writeCanvasConfirmedBaselinesLegacy,
     type CanvasCatchUpProjectionInput,
     type CanvasCommitInput,
     type CanvasConfirmCheckpoint,
@@ -67,7 +68,7 @@ const canvasFixture = (): CanvasProject => ({
     id: "canvas",
     revision: 1,
     title: "T",
-    createdAt: "2026-12-06",
+    createdAt: "2026-12-06T00:00:00.000Z", // A′：创建元数据入哈希口径（引导权威基线的身份锚点之一）。
     updatedAt: "2026-12-06",
     nodes: [node("a", "A"), node("b", "B")],
     connections: [],
@@ -151,7 +152,7 @@ type RawGeneration = { remoteContentHash: string; builtAtSeq: number; content: C
 type RawEnvelope = { version: number; canvases: Record<string, { current: RawGeneration | null; previous: RawGeneration | null }> };
 
 const checkpointDiskKey = () => `${CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY}:user:${scope}`;
-const baselineDiskKey = () => `${CANVAS_CONFIRMED_BASELINES_KEY}:user:${scope}`;
+const baselineDiskKey = () => `${CANVAS_EVENT_CONFIRM_BASELINES_KEY}:user:${scope}`;
 
 function readCheckpointDisk(): Record<string, CanvasConfirmCheckpoint> {
     const raw = disk.get(checkpointDiskKey());
@@ -170,7 +171,7 @@ function readEnvelopeDisk(): RawEnvelope {
  */
 function expectNoPairWrites(scopePrefix: string = scope) {
     expect(disk.has(`${CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY}:user:${scopePrefix}`)).toBe(false);
-    expect(disk.has(`${CANVAS_CONFIRMED_BASELINES_KEY}:user:${scopePrefix}`)).toBe(false);
+    expect(disk.has(`${CANVAS_EVENT_CONFIRM_BASELINES_KEY}:user:${scopePrefix}`)).toBe(false);
 }
 async function hashOf(project: CanvasProject) {
     return canvasContentHash(project);
@@ -196,6 +197,10 @@ type HarnessOptions = {
     baselineAnchor?: { remoteContentHash?: string; content?: CanvasProject } | null;
     apply?: (project: CanvasProject, changes: CanvasChangeSet) => CanvasChangeSetApplication;
     trackConcurrency?: { active: number; max: number };
+    /** BC1：消费侧串行执行缝注入（缺省=不设，直跑兼容路径由全量套件对照覆盖）。 */
+    serialize?: (task: () => Promise<void>) => Promise<void>;
+    /** A′ 引导读注入：函数=自定义；null=不注入（⒞ 配置错误路径）；undefined=缺省权威 fixture 注入（身份锚点）。 */
+    bootstrapProject?: ((canvasId: string) => Promise<CanvasProject | null>) | null;
 };
 
 function fakeLoadResult(partial: Partial<CanvasPairLoad> = {}): CanvasPairLoad {
@@ -237,13 +242,14 @@ function harness(options: HarnessOptions = {}) {
     const acks: string[][] = [];
     let journalCalls = 0;
     let applyCalls = 0;
+    let bootstrapReads = 0;
     const concurrency = options.trackConcurrency;
     const diskPlan = options.disk;
     let failConsumed = false;
     let gateConsumed = false;
-    const failKey = diskPlan?.failKeyIncludes === "baseline" ? "confirmed-baselines" : diskPlan?.failKeyIncludes === "checkpoint" ? "confirm-checkpoints" : "";
-    const failGetKey = diskPlan?.failGetKeyIncludes === "baseline" ? "confirmed-baselines" : diskPlan?.failGetKeyIncludes === "checkpoint" ? "confirm-checkpoints" : "";
-    const gateKey = diskPlan?.gateKeyIncludes === "baseline" ? "confirmed-baselines" : diskPlan?.gateKeyIncludes === "checkpoint" ? "confirm-checkpoints" : "";
+    const failKey = diskPlan?.failKeyIncludes === "baseline" ? "confirm-baselines" : diskPlan?.failKeyIncludes === "checkpoint" ? "confirm-checkpoints" : "";
+    const failGetKey = diskPlan?.failGetKeyIncludes === "baseline" ? "confirm-baselines" : diskPlan?.failGetKeyIncludes === "checkpoint" ? "confirm-checkpoints" : "";
+    const gateKey = diskPlan?.gateKeyIncludes === "baseline" ? "confirm-baselines" : diskPlan?.gateKeyIncludes === "checkpoint" ? "confirm-checkpoints" : "";
     const innerSetItem = localforage.setItem;
     localforage.setItem = (async (key: string, value: unknown) => {
         if (gateKey && !gateConsumed && key.includes(gateKey)) {
@@ -254,7 +260,7 @@ function harness(options: HarnessOptions = {}) {
             if (diskPlan!.failOnce !== false) failConsumed = true;
             throw new Error("隔离 VM 假存储写入失败");
         }
-        if (options.timeline) options.timeline.push(key.includes("confirm-checkpoints") ? "checkpoint" : key.includes("confirmed-baselines") ? "baseline" : "other");
+        if (options.timeline) options.timeline.push(key.includes("confirm-checkpoints") ? "checkpoint" : key.includes("confirm-baselines") ? "baseline" : "other");
         return innerSetItem(key, value);
     }) as typeof localforage.setItem;
     if (failGetKey) {
@@ -301,6 +307,7 @@ function harness(options: HarnessOptions = {}) {
         epochProvider: () => epoch,
         now: () => clock,
         fetcher,
+        serialize: options.serialize,
         apply:
             options.apply ??
             ((project, changes) => {
@@ -341,7 +348,17 @@ function harness(options: HarnessOptions = {}) {
         };
     }
     if (options.baselineAnchor !== undefined) deps.confirmBaselineAnchor = () => options.baselineAnchor ?? null;
-    return { deps, fetchLog, projections, applied, acks, journalCalls: () => journalCalls };
+    // A′：缺省注入=权威 fixture 引导（测试权威身份锚点；createdAt 入哈希口径）；null=不注入（⒞ 配置错误路径）；函数=自定义。
+    if (options.bootstrapProject !== null) {
+        const injected = options.bootstrapProject;
+        deps.bootstrapProject =
+            injected ??
+            (async () => {
+                bootstrapReads += 1;
+                return structuredClone(canvasFixture());
+            });
+    }
+    return { deps, fetchLog, projections, applied, acks, journalCalls: () => journalCalls, bootstrapReads: () => bootstrapReads };
 }
 
 beforeEach(() => {
@@ -400,7 +417,7 @@ afterEach(async () => {
 
 test("§2/R1/D2-6' 常量登记：两键名/锁名前缀/工作片上限/合并批窗口", () => {
     expect(CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY).toBe("yingce:canvas-event-confirm-checkpoints");
-    expect(CANVAS_CONFIRMED_BASELINES_KEY).toBe("yingce:canvas-confirmed-baselines");
+    expect(CANVAS_EVENT_CONFIRM_BASELINES_KEY).toBe("yingce:canvas-event-confirm-baselines");
     expect(CANVAS_EVENT_CATCH_UP_PAGE_LIMIT).toBe(50);
     expect(CANVAS_EVENT_NOTIFY_BATCH_MS).toBe(40);
 });
@@ -633,6 +650,48 @@ test("§2/D2-20/R5-E 目标水位单调 max()：同 epoch 迟到旧通知不回�
     // 完成收口清除标记。
     await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
     expect(hasCanvasEventResetCheck("canvas")).toBe(false);
+});
+
+test("BC1 serialize 执行缝：合并批计时轮经注入缝（计数断言）+回调返回前零调度副作用；缺省缝直跑由全量套件对照", async () => {
+    const serialized: number[] = [];
+    const h = harness({
+        server: { events: [{ seq: 1 }], pageSize: 200 },
+        serialize: async (task) => {
+            serialized.push(serialized.length + 1);
+            await task();
+        },
+    });
+    await consumeCanvasEvents("canvas", h.deps); // 首轮=调用方直接调用（runCanvasEventCatchUp 同款），不经缝。
+    expect(h.fetchLog).toHaveLength(1);
+    expect(serialized).toHaveLength(0);
+    notifyCanvasEventChange("canvas", { documentEpoch: "e1", eventSeq: 5 });
+    // 零副作用：notify 回调返回时尚无任何调度执行（§2 通知纪律不因 BC1 松动）。
+    expect(serialized).toHaveLength(0);
+    expect(h.fetchLog).toHaveLength(1);
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+    expect(serialized).toHaveLength(1); // 计时轮经执行缝（生产=共用独占 tail）。
+    expect(h.fetchLog).toHaveLength(2);
+});
+
+test("BC1 合并续跑轮同经 serialize 执行缝（在飞期通知收尾后排程）", async () => {
+    const gate = deferred();
+    const serialized: number[] = [];
+    const h = harness({
+        server: { events: [{ seq: 1 }, { seq: 2 }], pageSize: 200 },
+        fetchGate: gate.promise,
+        serialize: async (task) => {
+            serialized.push(serialized.length + 1);
+            await task();
+        },
+    });
+    const flight = consumeCanvasEvents("canvas", h.deps);
+    notifyCanvasEventChange("canvas", { documentEpoch: "e1", eventSeq: 9 }); // 在飞→合并位。
+    gate.release();
+    await flight;
+    expect(serialized).toHaveLength(0);
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+    expect(serialized).toHaveLength(1); // 收尾后续的合并轮经缝（单次入队，无嵌套）。
+    expect(h.fetchLog.length).toBeGreaterThan(1);
 });
 
 test("§3.1 未注册上下文的通知=静默忽略（初始追赶由触发点驱动，不依赖通知）", () => {
@@ -913,7 +972,7 @@ test("§7/#9 追赶中切账号（交错矩阵）：旧代页1完整落地后切
     const oldCheckpointRaw = disk.get(`${CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY}:user:${originalScope}`);
     const oldCheckpoint = oldCheckpointRaw ? (JSON.parse(String(oldCheckpointRaw)) as Record<string, CanvasConfirmCheckpoint>) : {};
     expect(oldCheckpoint["canvas"]).toMatchObject({ eventSeq: 1, generation: 1 });
-    const oldBaselineRaw = disk.get(`${CANVAS_CONFIRMED_BASELINES_KEY}:user:${originalScope}`);
+    const oldBaselineRaw = disk.get(`${CANVAS_EVENT_CONFIRM_BASELINES_KEY}:user:${originalScope}`);
     const oldBaseline = oldBaselineRaw ? (JSON.parse(String(oldBaselineRaw)) as RawEnvelope) : { version: 2, canvases: {} };
     expect(oldBaseline.canvases["canvas"]!.current!.builtAtSeq).toBe(1);
     // 新账号键域：配对键零写入（store 持久化键域噪声不在契约面内，用配对键断言）。
@@ -981,7 +1040,7 @@ test("§8 画布未在本标签页打开：零写回退出（重开后再触发�
 async function seedDiskPair(canvasId: string, options: { epoch?: string; eventSeq?: number; revision?: number; generation?: number; content: CanvasProject; builtAtSeq?: number; anchored?: boolean }) {
     const contentHash = await hashOf(options.content);
     const generation: RawGeneration = { remoteContentHash: contentHash, builtAtSeq: options.builtAtSeq ?? options.eventSeq ?? 0, content: options.content, anchored: options.anchored ?? true };
-    disk.set(`${CANVAS_CONFIRMED_BASELINES_KEY}:user:${scope}`, JSON.stringify({ version: 2, canvases: { [canvasId]: { current: generation, previous: null } } }));
+    disk.set(`${CANVAS_EVENT_CONFIRM_BASELINES_KEY}:user:${scope}`, JSON.stringify({ version: 2, canvases: { [canvasId]: { current: generation, previous: null } } }));
     disk.set(
         `${CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY}:user:${scope}`,
         JSON.stringify({
@@ -1064,67 +1123,45 @@ test("R4 零有效配对恢复全程保草稿：不清 journal（只读钩子）
     expect(await readCanvasEventConfirmCheckpoint("canvas")).toMatchObject({ eventSeq: 1 });
 });
 
-test("D2-27/R1 旧链写者清单单点：内容未变不触碰（锚定世代+previous 保护）；变更=轮转+anchored:false 哨兵；全程 scope 锁内", async () => {
-    const contentV1 = titled("V1");
-    await seedDiskPair("canvas", { content: contentV1, eventSeq: 3, generation: 1 });
-    const anchorBefore = readEnvelopeDisk().canvases["canvas"]!;
-    // 内容未变的旧链持久（保存路径典型 no-op）：锚定世代不得被轮转/降级。
-    const unchanged = await writeCanvasConfirmedBaselinesLegacy([{ canvasId: "canvas", project: { ...contentV1, remoteContentHash: anchorBefore.current!.remoteContentHash } }]);
-    expect(unchanged).toBe(true);
-    const afterNoop = readEnvelopeDisk().canvases["canvas"]!;
-    expect(afterNoop.current!.anchored).toBe(true);
-    expect(afterNoop.current!.builtAtSeq).toBe(3);
-    // 内容变更（保存回执新快照）：旧 current（锚定代）降 previous，新 current=anchored:false+builtAtSeq:0 哨兵。
-    const changed = titled("RECEIPT-SNAPSHOT");
-    await writeCanvasConfirmedBaselinesLegacy([{ canvasId: "canvas", project: { ...changed, remoteContentHash: await hashOf(changed) } }]);
-    const afterChange = readEnvelopeDisk().canvases["canvas"]!;
-    expect(afterChange.current!.anchored).toBe(false);
-    expect(afterChange.current!.builtAtSeq).toBe(0);
-    expect(afterChange.current!.remoteContentHash).toBe(await hashOf(changed));
-    expect(afterChange.previous!.anchored).toBe(true); // 锚定世代存活一代=配对回退承诺。
-    expect(afterChange.previous!.builtAtSeq).toBe(3);
+test("BC3 改道·所有权分离：配对路径永不读写 LEGACY 键，LEGACY 内容不参与配对裁决（代码层分键分隔·测试钉住）", async () => {
+    // LEGACY 域（旧链专有·pre-D2 数组形态，direct localforage）种子=旧链持久产物形态。
+    const legacyKey = `yingce:canvas-confirmed-baselines:user:${scope}`;
+    const legacyDoc = titled("LEGACY-ONLY");
+    const legacyRaw = JSON.stringify([{ ...legacyDoc, remoteContentHash: await hashOf(legacyDoc) }]);
+    disk.set(legacyKey, legacyRaw);
+    // 配对 load 忽略 LEGACY：零有效配对（无接触点）→after=0 重建；LEGACY 内容不构成 bootstrap。
+    const h = harness({ pages: [pageFixture({ events: [], eventSeq: 0, revision: 0, nextCursor: null })] });
+    await consumeCanvasEvents("canvas", h.deps);
+    expect(h.fetchLog[0]).toEqual({ after: 0 });
+    expect(disk.get(legacyKey)).toBe(legacyRaw); // 配对全程 LEGACY 域逐字节不变。
+    // 配对 commit（持锁环境）永不写 LEGACY 键；PAIRING 信封只含配对写。
+    const store = createCanvasConfirmPairStore({ scopeProvider: () => scope });
+    const pairDoc = titled("PAIR-COMMIT");
+    const commitResult = await store.commit({ ...storeCommitArgs("canvas", pairDoc, 2), contentHash: await hashOf(pairDoc) });
+    expect(commitResult.status).toBe("committed");
+    expect(commitResult.persisted).toBe(true);
+    expect(disk.get(legacyKey)).toBe(legacyRaw);
+    expect(readEnvelopeDisk().canvases["canvas"]!.current!.content.title).toBe("PAIR-COMMIT");
 });
 
-test("R1/D2-27 旧链读取：v2 信封 current 列表+损坏世代弃置+旧数组迁移视图", async () => {
-    const good = titled("GOOD");
-    await seedDiskPair("canvas", { content: good, eventSeq: 2 });
-    // 追加第二个画布的损坏 current 条目。
-    const envelope = readEnvelopeDisk();
-    envelope.canvases["other"] = { current: { remoteContentHash: "bad", builtAtSeq: 1, content: titled("BAD"), anchored: true }, previous: null };
-    disk.set(baselineDiskKey(), JSON.stringify(envelope));
-    const entries = await readCanvasConfirmedBaselineEntries(scope);
-    expect(entries).toHaveLength(1); // 损坏世代失配即弃。
-    expect(entries[0]!.title).toBe("GOOD");
-    // 旧数组迁移视图（canvas-sync-progress 既有种子形态兼容）。
-    disk.set(baselineDiskKey(), JSON.stringify([{ ...canvasFixture(), remoteContentHash: await hashOf(canvasFixture()) }]));
-    const migrated = await readCanvasConfirmedBaselineEntries(scope);
-    expect(migrated).toHaveLength(1);
-    expect(migrated[0]!.id).toBe("canvas");
-});
-
-test("R1 scope 隔离：两键与旧链读写全部按账号 scope 键域隔离（#9 精神）", async () => {
+test("R1/配对域 scope 隔离：检查点与信封两键按账号键域隔离（#9 精神）；LEGACY 域归旧链（所有权不变式）", async () => {
     const content = titled("ACCOUNT-A");
     await seedDiskPair("canvas", { content, eventSeq: 1 });
     expect(await readCanvasEventConfirmCheckpoint("canvas", scope)).toMatchObject({ eventSeq: 1 });
     const otherScope = `other-${scope}`;
     expect(await readCanvasEventConfirmCheckpoint("canvas", otherScope)).toBeNull();
-    setActiveUserScope(otherScope);
-    try {
-        await writeCanvasConfirmedBaselinesLegacy([{ canvasId: "canvas", project: { ...titled("ACCOUNT-B"), remoteContentHash: await hashOf(titled("ACCOUNT-B")) } }]);
-        expect([...disk.keys()].filter((key) => key.includes(`:user:${otherScope}`)).length).toBeGreaterThan(0);
-        expect(readEnvelopeDisk().canvases["canvas"]).toBeDefined(); // 读的是当前 scope 键域。
-    } finally {
-        setActiveUserScope(scope);
-    }
-    // 原 scope 键域不受影响。
+    // 另一账号键域 load=零有效配对（两键在该域全缺；模块零写它键=天然隔离）。
+    expect(await createCanvasConfirmPairStore({ scopeProvider: () => otherScope }).load("canvas")).toMatchObject({ checkpoint: null, paired: null, survivor: null });
+    // 原账号键域不受影响。
     expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: 1 });
+    expect(disk.get(baselineDiskKey())).not.toBeNull();
 });
 
-test("§2 损坏值自愈：检查点键损坏=无记录；信封损坏=空视图；持久值不被脏数据卡死", async () => {
+test("§2 损坏值自愈：检查点键损坏=无记录；PAIRING 信封损坏=空视图（load 存活）；持久值不被脏数据卡死", async () => {
     disk.set(checkpointDiskKey(), "{{{");
     disk.set(baselineDiskKey(), "not-json");
     expect(await readCanvasEventConfirmCheckpoint("canvas")).toBeNull();
-    expect(await readCanvasConfirmedBaselineEntries(scope)).toHaveLength(0);
+    expect(await createCanvasConfirmPairStore({ scopeProvider: () => scope }).load("canvas")).toMatchObject({ checkpoint: null, paired: null, survivor: null });
     const h = harness({ pages: [pageFixture({ events: [eventFixture(1)], nextCursor: null, eventSeq: 1 })] });
     await consumeCanvasEvents("canvas", h.deps);
     expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: 1 }); // 自愈后正常重建。
@@ -1185,32 +1222,24 @@ test("R5-B 检查点写失败：基线已写（可回退窗口）+持久关闭+�
     expect(getCanvasCatchUpDiagnostics("canvas")?.degraded).toBe(true);
 });
 
-test("R5-B 边界澄清：无锁环境旧链基线写者回退单上下文直写磁盘（D2 前等价·回读闭环）；磁盘死回落镜像；新协议检查点两种情形均永不落盘", async () => {
-    configureCanvasPairLocks(null); // 无锁能力（navigator.locks 缺失环境语义等价；core-recheck 回归面同构）。
-    const content = titled("LEGACY-DISK");
-    const persisted = await writeCanvasConfirmedBaselinesLegacy([{ canvasId: "canvas", project: { ...content, remoteContentHash: await hashOf(content) } }]);
-    expect(persisted).toBe(true); // 直写磁盘成功=真实持久（非镜像口径）。
-    // 回读闭环：旧链读取路径（重载回读=initializeRemoteUserDataSession→loadConfirmedCanvasBaselines 同构）可见磁盘值——D2 前语义恢复。
-    const entries = await readCanvasConfirmedBaselineEntries(scope);
-    expect(entries).toHaveLength(1);
-    expect(entries[0]!.title).toBe("LEGACY-DISK");
-    expect(warns.some((entry) => entry.reason === "locks-unavailable-baseline-disk-fallback")).toBe(true); // 诊断可观测（B4 面）。
-    // 新确认协议不因此放宽：配对提交仍 persisted:false、检查点键磁盘零写（R5-B 核心契约原样）。
+test("BC3 改道·无锁配对域零写与 LEGACY 域零交集：旧链直读写闭环模拟（pre-D2 形态）；配对提交 persisted:false+两键零写", async () => {
+    configureCanvasPairLocks(null); // R5-B：无锁能力=pairing 关闭（core-recheck 回归面同构环境）。
+    // 旧链（pre-D2 形态模拟）：LEGACY 数组直写→磁盘直读=闭环（归属=旧链自有路径，配对路径不参与）。
+    const legacyKey = `yingce:canvas-confirmed-baselines:user:${scope}`;
+    const legacyDoc = titled("LEGACY-ROUNDTRIP");
+    disk.set(legacyKey, JSON.stringify([{ ...legacyDoc, remoteContentHash: await hashOf(legacyDoc) }]));
+    const legacyRaw = String(disk.get(legacyKey));
+    const legacyReadback = JSON.parse(legacyRaw) as Array<{ id: string }>;
+    expect(legacyReadback[0]!.id).toBe("canvas");
+    // 无锁配对提交：镜像承接+persisted:false+PAIRING 两键磁盘零写。
     const store = createCanvasConfirmPairStore({ scopeProvider: () => scope });
-    const pairDoc = titled("PAIR-MIRROR");
-    const commitResult = await store.commit({ ...storeCommitArgs("canvas", pairDoc, 4), contentHash: await hashOf(pairDoc) });
+    const pairDoc = titled("PAIR-DEGRADED");
+    const commitResult = await store.commit({ ...storeCommitArgs("canvas", pairDoc, 1), contentHash: await hashOf(pairDoc) });
     expect(commitResult).toMatchObject({ status: "committed", persisted: false });
-    expect(disk.get(checkpointDiskKey())).toBeUndefined();
-    // 磁盘亦不可写：旧链写者回落会话镜像（返回 false），磁盘零痕。
-    const innerSet = localforage.setItem;
-    localforage.setItem = (async (key: string, value: unknown) => {
-        if (String(key).includes("confirmed-baselines")) throw new Error("隔离 VM 假存储写入失败");
-        return innerSet(key, value);
-    }) as typeof localforage.setItem;
-    const persistedDead = await writeCanvasConfirmedBaselinesLegacy([{ canvasId: "canvas2", project: titled("MIRROR-ONLY") }]);
-    expect(persistedDead).toBe(false);
-    expect(readEnvelopeDisk().canvases["canvas2"]).toBeUndefined(); // 镜像承接不落磁盘。
-    expect(warns.some((entry) => entry.reason === "baseline-disk-unwritable-mirror")).toBe(true);
+    expectNoPairWrites();
+    // 所有权不变式：配对路径全程 LEGACY 域零变化；配对 load 不跨域（LEGACY 内容不构成 bootstrap）。
+    expect(String(disk.get(legacyKey))).toBe(legacyRaw);
+    expect(await readCanvasEventConfirmCheckpoint("canvas")).toBeNull();
 });
 
 // ===== R5/D2-28 跨标签页并发屏障（真实互斥锁=被测对象；共享假存储；断言=两键实际内容，非调用顺序） =====
@@ -1269,7 +1298,7 @@ test("D2-28③/R5-A+B1 旧写卡基线阶段：CAS 失败者对基线零触碰�
     const innerSetItem = localforage.setItem;
     let gated = false;
     localforage.setItem = (async (key: string, value: unknown) => {
-        if (!gated && String(key).includes("confirmed-baselines")) {
+        if (!gated && String(key).includes("confirm-baselines")) {
             gated = true;
             await gate.promise;
         }
@@ -1315,12 +1344,12 @@ test("D2-28④/R5-D E1 reset 挂起→E2 提交→释放 E1：迟到旧代 reset
     expect(await readCanvasEventConfirmCheckpoint("canvas")).toMatchObject({ eventSeq: 50, generation: 1 });
 });
 
-test("D2-28/R5-A 锁收敛审计：消费 load/commit+提升+旧链写全部收敛同一 scope 锁名；纯读不取锁；全程无死锁", async () => {
+test("D2-28/R5-A 锁收敛审计：消费 load/commit 与窄读提升全部收敛同一 scope 锁名；无死锁；LEGACY 域不在锁面（所有权分域）", async () => {
     const mutex = new BarrierMutex();
     configureCanvasPairLocks(mutex);
     const h = harness({ pages: [pageFixture({ events: [eventFixture(1)], nextCursor: null, eventSeq: 1 })] });
-    await consumeCanvasEvents("canvas", h.deps); // load+commit（含锁内提升路径不适用——首次无对）。
-    // 提升路径：种 previous 命中态后窄读（锁内提升写）。
+    await consumeCanvasEvents("canvas", h.deps); // load+commit（首次无对，提升路径不适用）。
+    // 提升路径实覆盖：种「锚点命中 previous」态（current=失配世代+previous=完好锚定代+对应检查点）→ 窄读=持锁 load（锁内校验+提升写）。
     const contentV1 = titled("V1");
     const hashV1 = await hashOf(contentV1);
     disk.set(
@@ -1330,16 +1359,12 @@ test("D2-28/R5-A 锁收敛审计：消费 load/commit+提升+旧链写全部收�
             canvases: { canvas: { current: { remoteContentHash: "fresh-but-unpaired", builtAtSeq: 9, content: titled("V9"), anchored: true }, previous: { remoteContentHash: hashV1, builtAtSeq: 1, content: contentV1, anchored: true } } },
         }),
     );
-    expect(await readCanvasEventConfirmCheckpoint("canvas")).toBeNull(); // 现检查点缺失→无效；提升仅在检查点存在且命中 previous 时发生。
-    // 旧链写者（R1 清单收敛点）。
-    await writeCanvasConfirmedBaselinesLegacy([{ canvasId: "canvas", project: contentV1 }]);
-    // 锁收敛断言：全部锁操作=同一 scope 锁名；纯读（基线条目）不取锁。
+    disk.set(checkpointDiskKey(), JSON.stringify({ canvas: { canvasId: "canvas", documentEpoch: "e1", revision: 1, eventSeq: 1, generation: 3, baseline: { builtAtSeq: 1, contentHash: hashV1 } } }));
+    expect(await readCanvasEventConfirmCheckpoint("canvas")).toMatchObject({ eventSeq: 1, generation: 3 }); // 锚点命中 previous→配对有效。
+    expect(readEnvelopeDisk().canvases["canvas"]!.current!.remoteContentHash).toBe(hashV1); // previous 提升已发生（锁内提升写）。
+    // 锁收敛断言：全部锁操作=同一 scope 锁名；全程无死锁。
     expect(mutex.names.length).toBeGreaterThan(0);
     expect(mutex.names.every((name) => name === `yingce:canvas-event-pair:${scope}`)).toBe(true);
-    const beforeRead = mutex.names.length;
-    await readCanvasConfirmedBaselineEntries(scope);
-    expect(mutex.names).toHaveLength(beforeRead);
-    expect(readEnvelopeDisk().canvases["canvas"]!.current!.anchored).toBe(false); // 旧链写=哨兵世代。
 });
 
 // ===== §4/D2-24 ignored 分类处置（ignoredDetails 逐类；禁止凭汇总猜类型） =====
@@ -1419,7 +1444,7 @@ test("R6/D2-25 界点②前（锁内新鲜读失败）：两键保持原子（�
 test("R6/D2-25 界点②中（基线写失败）：单键原子失败无半新半旧态；界点③中=R5-B 检查点写失败用例（见上组）", async () => {
     const innerSet = localforage.setItem;
     localforage.setItem = (async (key: string, value: unknown) => {
-        if (String(key).includes("confirmed-baselines")) throw new Error("隔离 VM 假存储写入失败");
+        if (String(key).includes("confirm-baselines")) throw new Error("隔离 VM 假存储写入失败");
         return innerSet(key, value);
     }) as typeof localforage.setItem;
     const store = createCanvasConfirmPairStore({ scopeProvider: () => scope });
@@ -1451,10 +1476,11 @@ test("R2/R6/D2-25 真实消费链：同实体多次 set/delete/recreate+页中�
     await expect(consumeCanvasEvents("canvas", deps1)).rejects.toThrow("断网");
     expect(log1).toHaveLength(2); // A6 口径：log=记录全部发出的调用（含失败尝试）——run1=1 成功+1 失败尝试（不如实改 serverFetcher 记录时序，保留失败调用的查询证据供 run2 续追断言）。
     expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: 1, generation: 1 }); // 停持久位点（不越界）。
-    // 缝材料：previous=脏 store 现场（草稿保护求值材料投递）；基线（磁盘）不含草稿节点 b。
+    // 缝材料：previous=脏 store 现场（草稿保护求值材料投递）；基线=权威引导内容含 b 权威值（A′ 适配：基线收录
+    // 引导文档的 b="B"，**绝非草稿值 DRAFT-B**——草稿只留 store/journal 层，I-1 语义不变式改由「权威值≠草稿值」钉住）。
     expect(h1.projections[0]!.previous?.nodes.find((item) => item.id === "b")?.title).toBe("DRAFT-B");
     const baselineAfterRun1 = readEnvelopeDisk().canvases["canvas"]!.current!.content;
-    expect(baselineAfterRun1.nodes.find((item) => item.id === "b")).toBeUndefined();
+    expect(baselineAfterRun1.nodes.find((item) => item.id === "b")).toMatchObject({ title: "B" });
     expect(baselineAfterRun1.nodes.find((item) => item.id === "a")?.title).toBe("S1");
     // run2：恢复中再次失败（同一边界再断）→确认保持页1 位点（部分投影不当越界确认）。
     disposeCanvasEventCatchUps("canvas");
@@ -1480,11 +1506,12 @@ test("R2/R6/D2-25 真实消费链：同实体多次 set/delete/recreate+页中�
     expect(checkpoint.baseline.builtAtSeq).toBe(envelope.current!.builtAtSeq);
     expect(checkpoint.baseline.contentHash).toBe(envelope.current!.remoteContentHash);
     expect(await hashOf(envelope.current!.content)).toBe(checkpoint.baseline.contentHash);
-    // 内容收敛：recreate=整体替换（幂等不重复）；草稿不误认（基线恒无 b/DRAFT-B）。
+    // 内容收敛：recreate=整体替换（幂等不重复）；草稿不误认（A′ 适配：基线=权威引导内容——b 为权威值 "B"，
+    // 绝非草稿值 DRAFT-B；草稿面保留在 store/journal 层由缝 previous 材料断言承担）。
     const finalNodes = envelope.current!.content.nodes;
     expect(finalNodes.filter((item) => item.id === "a")).toHaveLength(1);
     expect(finalNodes.find((item) => item.id === "a")?.title).toBe("S2");
-    expect(finalNodes.find((item) => item.id === "b")).toBeUndefined();
+    expect(finalNodes.find((item) => item.id === "b")).toMatchObject({ title: "B" });
     expect(await readCanvasEventConfirmCheckpoint("canvas")).toMatchObject({ eventSeq: 3, generation: 3 });
 });
 
@@ -1505,23 +1532,38 @@ test("§6.1/6.2 六态派生投影全表：优先级 conflict>resetting>submitti
     expect(deriveCanvasSyncPhase({ pendingLocal: true, conflict: false, resetting: false, inFlight: false, catchingUp: false })).toBe("pending_local");
 });
 
-// ===== 协调者补充令②（硬性）：无基线锚→绝不以渲染 store 充基线 → after=0 重建 =====
+// ===== A′ 恢复前提（D2-29，裁决 m-6e2a768dcc03）+ 协调者补充令②（硬性）：无合法基线→权威引导必先行；空壳永久出可确认基链；渲染 store 恒非基源 =====
 
-test("补充令② 无有效配对且无内存基线钩子：重建基=空壳而非渲染 store；store 脏内容零进入基线且不被覆盖", async () => {
+test("A′⒠/⒞ 空壳确认裁除+缺引导注入：BootstrapRequiredError（fail-fast 零网络零写）；注入后权威引导基落盘含 createdAt；store 脏标记恒零进入", async () => {
     useCanvasStore.setState({ projects: [{ ...canvasFixture(), title: "STORE-DIRTY-MARKER", nodes: [node("a", "A"), node("b", "DRAFT-B")] }] });
-    const h = harness({ pages: [pageFixture({ events: [], eventSeq: 0, revision: 0, nextCursor: null })], baselineAnchor: null });
-    await consumeCanvasEvents("canvas", h.deps);
-    expect(h.fetchLog[0]).toEqual({ after: 0 }); // 零有效配对→after=0 全量重建。
-    // 重建基=空壳：基线内容与 store 脏标记无关（协议层封死 pending 污染）。
+    // 相1（⒞）：无合法基线且未注入 bootstrapProject→配置错误 fail-fast（入循环前=零事件网络消费、两键零写、store/journal 不改）。
+    const h1 = harness({ pages: [pageFixture({ events: [], eventSeq: 0, revision: 0, nextCursor: null })], baselineAnchor: null, bootstrapProject: null });
+    const error = await consumeCanvasEvents("canvas", h1.deps).then(
+        () => undefined,
+        (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(CanvasEventBootstrapRequiredError);
+    expect((error as CanvasEventBootstrapRequiredError).reason).toBe("bootstrap-injection-missing");
+    expect(h1.fetchLog).toHaveLength(0);
+    expectNoPairWrites();
+    expect(h1.projections).toHaveLength(0);
+    expect(live()?.title).toBe("STORE-DIRTY-MARKER");
+    // 相2（⒠反证）：缺省权威引导注入→基线内容=权威 fixture 严格等值（含 createdAt），store 脏标记仍零进入且不被覆盖。
+    disposeCanvasEventCatchUps("canvas");
+    const h2 = harness({ pages: [pageFixture({ events: [], eventSeq: 0, revision: 0, nextCursor: null })], baselineAnchor: null });
+    await consumeCanvasEvents("canvas", h2.deps);
+    expect(h2.fetchLog[0]).toEqual({ after: 0 }); // 零有效配对→after=0 全量重建（引导基=R4 构造基）。
     const envelope = readEnvelopeDisk().canvases["canvas"]!;
+    expect(envelope.current!.content).toEqual(canvasFixture());
+    expect(await hashOf(envelope.current!.content)).toBe(await hashOf(canvasFixture()));
     expect(JSON.stringify(envelope.current!.content)).not.toContain("STORE-DIRTY-MARKER");
-    expect(JSON.stringify(envelope.current!.content)).not.toContain("DRAFT-B");
+    expect(h2.bootstrapReads()).toBe(1);
     // 零事件页无内容变化→缝不执行→store 草稿原样（重建全程不覆盖渲染 store 未落盘编辑，R4）。
-    expect(h.projections).toHaveLength(0);
+    expect(h2.projections).toHaveLength(0);
     expect(live()?.title).toBe("STORE-DIRTY-MARKER");
 });
 
-test("补充令② R4 基链对照：内存纯远端基线钩子在场时重建基=钩子内容（仍恒不读渲染 store）", async () => {
+test("A′ R4 基链第 3 层对照：内存纯远端基线钩子在场时重建基=钩子内容且引导读零调用（仍恒不读渲染 store）", async () => {
     disposeCanvasEventCatchUps("canvas");
     disk.clear();
     useCanvasStore.setState({ projects: [{ ...canvasFixture(), title: "STORE-NOT-BASE" }] });
@@ -1531,5 +1573,86 @@ test("补充令② R4 基链对照：内存纯远端基线钩子在场时重建�
     const envelope = readEnvelopeDisk().canvases["canvas"]!;
     expect(envelope.current!.content.title).toBe("MEMORY-BASE");
     expect(envelope.current!.remoteContentHash).toBe(await hashOf(memoryBase));
+    expect(h.bootstrapReads()).toBe(0); // A′⒟（钩子层）：链上有合法基源→引导读不触发。
     expect(live()?.title).toBe("STORE-NOT-BASE"); // store 不受污染方向影响（零事件页缝不执行）。
+});
+
+test("A′⒜ 引导成功主路径：无配对/无幸存代/无内存锚+独立草稿（journal 在飞）→权威基落完成确认；createdAt 入哈希口径；重载配对有效；草稿独立", async () => {
+    useCanvasStore.setState({ projects: [{ ...canvasFixture(), nodes: [node("a", "A"), node("b", "DRAFT-B")] }] });
+    const h = harness({ pages: [pageFixture({ events: [], eventSeq: 0, revision: 0, nextCursor: null })], inFlight: ["m-inflight"] });
+    await consumeCanvasEvents("canvas", h.deps);
+    expect(h.bootstrapReads()).toBe(1);
+    expect(getCanvasCatchUpDiagnostics("canvas")?.bootstrapReads).toBe(1);
+    // 完成确认四要素（顶层权威收口，零行核对通过）。
+    expect(readCheckpointDisk()["canvas"]).toMatchObject({ canvasId: "canvas", documentEpoch: "e1", revision: 0, eventSeq: 0, generation: 1 });
+    const envelope = readEnvelopeDisk().canvases["canvas"]!;
+    expect(envelope.current!.anchored).toBe(true);
+    expect(envelope.current!.builtAtSeq).toBe(0);
+    // 基线内容=权威引导文档：创建元数据（createdAt）在位+严格哈希==权威 fixture+与检查点锚三元组等值。
+    expect(envelope.current!.content).toEqual(canvasFixture());
+    expect(envelope.current!.content.createdAt).toBe("2026-12-06T00:00:00.000Z");
+    expect(await hashOf(envelope.current!.content)).toBe(envelope.current!.remoteContentHash);
+    expect(readCheckpointDisk()["canvas"]!.baseline.contentHash).toBe(envelope.current!.remoteContentHash);
+    // 重载配对有效。
+    expect(await readCanvasEventConfirmCheckpoint("canvas")).toMatchObject({ eventSeq: 0, generation: 1 });
+    // 草稿独立：journal 只读（钩子无写面）；零事件页缝不执行→store 草稿原样。
+    expect(live()?.nodes.find((item) => item.id === "b")?.title).toBe("DRAFT-B");
+});
+
+test("A′⒝ 引导失败两形态：null/抛错→拒绝+两键零写+store 不变+可重试（第二次成功）；cause 保留", async () => {
+    // null 形态。
+    const hNull = harness({ pages: [pageFixture({ events: [], eventSeq: 0, revision: 0, nextCursor: null })], bootstrapProject: async () => null });
+    const errNull = await consumeCanvasEvents("canvas", hNull.deps).then(
+        () => undefined,
+        (caught: unknown) => caught,
+    );
+    expect(errNull).toBeInstanceOf(CanvasEventBootstrapRequiredError);
+    expect((errNull as CanvasEventBootstrapRequiredError).reason).toBe("bootstrap-returned-null");
+    expect(hNull.fetchLog).toHaveLength(0); // fail-fast=零事件网络消费。
+    expectNoPairWrites();
+    // throw 形态（cause 保留供诊断）。
+    disposeCanvasEventCatchUps("canvas");
+    const hThrow = harness({
+        pages: [pageFixture({ events: [], eventSeq: 0, revision: 0, nextCursor: null })],
+        bootstrapProject: async () => {
+            throw new Error("引导网络失败");
+        },
+    });
+    const errThrow = await consumeCanvasEvents("canvas", hThrow.deps).then(
+        () => undefined,
+        (caught: unknown) => caught,
+    );
+    expect(errThrow).toBeInstanceOf(CanvasEventBootstrapRequiredError);
+    expect((errThrow as CanvasEventBootstrapRequiredError).reason).toBe("bootstrap-read-failed");
+    expect((errThrow as Error).cause).toBeInstanceOf(Error);
+    expectNoPairWrites();
+    expect(live()?.title).toBe("T"); // store 未被触碰。
+    // 可重试：下次触发（新上下文+缺省权威引导）→正常完成（调用方 warn+重试语义的模块侧承接）。
+    disposeCanvasEventCatchUps("canvas");
+    const hRetry = harness({ pages: [pageFixture({ events: [], eventSeq: 0, revision: 0, nextCursor: null })] });
+    await consumeCanvasEvents("canvas", hRetry.deps);
+    expect(readCheckpointDisk()["canvas"]).toMatchObject({ generation: 1, eventSeq: 0 });
+});
+
+test("A′⒟ 有配对/有锚时引导读必零调用：常规增量与钩子重建路径 bootstrapReads=0（计量口径）", async () => {
+    // 变体1：有效配对（常规增量续追）→引导读零调用。
+    const content = titled("PAIRED-BASE");
+    await seedDiskPair("canvas", { content, eventSeq: 4, generation: 2 });
+    const hPair = harness({ pages: [pageFixture({ events: [], eventSeq: 4, revision: 4, nextCursor: null })] });
+    await consumeCanvasEvents("canvas", hPair.deps);
+    expect(hPair.bootstrapReads()).toBe(0);
+    expect(getCanvasCatchUpDiagnostics("canvas")?.bootstrapReads).toBe(0);
+    // 变体2：幸存世代（锚失配旧对）→survivor 层承接，引导读仍零调用（链序=配对＞幸存＞锚＞引导）。
+    disposeCanvasEventCatchUps("canvas");
+    disk.clear();
+    const survivorDoc = titled("SURVIVOR-BASE");
+    await seedDiskPair("canvas", { content: survivorDoc, eventSeq: 6, generation: 1 });
+    disk.set(checkpointDiskKey(), JSON.stringify({ canvas: { canvasId: "canvas", documentEpoch: "e1", revision: 6, eventSeq: 6, generation: 1, baseline: { builtAtSeq: 6, contentHash: "stale-anchor" } } }));
+    const hSurvivor = harness({ pages: [pageFixture({ events: [eventFixture(7)], nextCursor: null, eventSeq: 7, revision: 7 })] });
+    await consumeCanvasEvents("canvas", hSurvivor.deps);
+    expect(hSurvivor.bootstrapReads()).toBe(0);
+    expect(hSurvivor.fetchLog[0]).toEqual({ after: 0 }); // 锚失配→R4 重建但基=幸存世代（非引导）。
+    // 幸存世代承接证据：提交轮转后 previous=幸存代（基链 lineage），bootstrap 缺位。
+    expect(readEnvelopeDisk().canvases["canvas"]!.previous!.content.title).toBe("SURVIVOR-BASE");
+    expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: 7, generation: 2 });
 });

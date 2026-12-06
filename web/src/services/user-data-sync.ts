@@ -28,7 +28,7 @@ import { collectLocalMediaKeys, ensureRemoteResourceReferences, restoreRemoteTex
 import { submitCanvasMutationBatches, type CanvasMutationBatchState } from "./canvas-mutation-batches";
 import { canvasEditLeases } from "./canvas-edit-leases";
 import { CanvasSyncPendingError, createSyncSingleFlight, waitForCanvasSync, rememberSyncRecovery } from "@/lib/canvas/sync-recovery";
-import { CanvasRemoteDeletedError, consumeCanvasEvents, disposeCanvasEventCatchUps, readCanvasConfirmedBaselineEntries, writeCanvasConfirmedBaselinesLegacy } from "@/services/canvas-event-consumer";
+import { CanvasRemoteDeletedError, consumeCanvasEvents, disposeCanvasEventCatchUps } from "@/services/canvas-event-consumer";
 
 const syncSingleFlight = createSyncSingleFlight();
 
@@ -80,7 +80,9 @@ type PendingCanvasMutation = CanvasMutationBatchState & {
 };
 const pendingCanvasMutations = new Map<string, PendingCanvasMutation>();
 const pendingCanvasMutationKey = "yingce:canvas-mutation-journal";
-// PR189-D2(R1/D2-27)：基线键常量收敛至 consumer（CANVAS_CONFIRMED_BASELINES_KEY，v2 信封）；本文件原私有常量已无直接读写点。
+// PR189-D2(BC3 改道·存储所有权)：LEGACY 域专有键（pre-D2 原数组格式）。所有权不变式=旧链代码路径只触本键，
+// 配对协议两键（canvas-event-confirm-*，consumer PAIRING 域）旧链永不读写；本键跨标签并发=pre-D2 既有口径，随旧链退役。
+const confirmedCanvasBaselineKey = "yingce:canvas-confirmed-baselines";
 const unbasedProjects = new Set<string>();
 let syncFirstQueuedAt = 0;
 let pendingJournalScope = "";
@@ -245,31 +247,36 @@ function newCanvasMutationId() {
     return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+// PR189-D2(BC3 改道)：恢复 pre-D2 原实现（00bcbb672 对照逐字一致）——LEGACY 域 direct localforage 数组直读+哈希校验失配即弃；
+// 配对有效性只由 PAIRING 域两键判定（与本函数无关）；confirmBaselineAnchor 内存基线仅为 R4 构造 bootstrap 读取。
 async function loadConfirmedCanvasBaselines() {
     const scope = getActiveUserScope();
     const epoch = sessionEpoch;
-    // PR189-D2(R1/D2-27)：基线键读取收敛到 consumer 加锁 v2 信封访问器（旧数组迁移+逐代哈希校验失配即弃由访问器完成）；
-    // 本函数保留旧链内存视图纪律（reference 投影重算+代次复查），行为对既有调用方透明。
-    const projects = await readCanvasConfirmedBaselineEntries(scope);
-    if (scope !== getActiveUserScope() || epoch !== sessionEpoch) return;
+    const raw = await localForageStorageForScope(scope).getItem(confirmedCanvasBaselineKey);
+    if (!raw || scope !== getActiveUserScope() || epoch !== sessionEpoch) return;
+    let projects: CanvasProject[];
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return;
+        projects = parsed;
+    } catch {
+        return;
+    }
     for (const project of projects) {
         if (!project?.id || !Array.isArray(project.nodes) || !Array.isArray(project.connections) || !project.remoteContentHash) continue;
+        const storedHash = await canvasContentHash(project);
+        if (scope !== getActiveUserScope() || epoch !== sessionEpoch) return;
+        if (project.remoteContentHash !== storedHash) continue;
         const projected = projectCanvasReferenceConnections(project);
-        if (projected !== project) {
-            const hash = await canvasContentHash(projected);
-            if (scope !== getActiveUserScope() || epoch !== sessionEpoch) return;
-            acknowledgedProjects.set(project.id, { ...projected, remoteContentHash: hash });
-            continue;
-        }
-        acknowledgedProjects.set(project.id, project);
+        const hash = projected === project ? storedHash : await canvasContentHash(projected);
+        if (scope !== getActiveUserScope() || epoch !== sessionEpoch) return;
+        acknowledgedProjects.set(project.id, projected === project ? project : { ...projected, remoteContentHash: hash });
     }
 }
 
+// PR189-D2(BC3 改道)：恢复 pre-D2 原实现（LEGACY 域 direct 写；无锁环境照旧磁盘闭环=core-recheck 回归面）。
 async function persistConfirmedCanvasBaselines() {
-    // PR189-D2(R1 写者清单/B2)：基线键磁盘写侧唯一收敛点=consumer 加锁访问器（v2 信封；内容未变不触碰、保护事件锚定世代；
-    // 旧 current 降 previous 两代轮转）。登录基线/保存成功回执/reconcile/reset/共存旧链入口的全部调用点经本函数体自动覆盖，
-    // 升级后不存在任何仍写旧数组格式的路径；无锁/存储失败=写关闭降级（访问器内诊断），本函数保持既有静默语义。
-    await writeCanvasConfirmedBaselinesLegacy([...acknowledgedProjects.values()].map((project) => ({ canvasId: project.id, project })));
+    await localForageStorageForScope(getActiveUserScope()).setItem(confirmedCanvasBaselineKey, JSON.stringify([...acknowledgedProjects.values()]));
 }
 
 function rebaseCanvas(baseline: CanvasProject | undefined, remote: CanvasProject, local: CanvasProject) {
@@ -447,9 +454,11 @@ export async function loadCanvasProjectForEditing(id: string, options: { onLoad?
 }
 
 // Project remote changes into the live editor while retaining authored edits.
-const agentCanvasListeners = new Set<(project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent" | "restore") => void>();
+// PR189-D2(BC2)：source union 增 "event"=事件消费驱动的完整规范投影安装（切片 C 页面侧完整字段安装的语义位）；
+// 旧链 "sync"/"agent"/"restore" 三值语义零改动。
+const agentCanvasListeners = new Set<(project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent" | "restore" | "event") => void>();
 
-export function subscribeAgentCanvasRefresh(listener: (project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent" | "restore") => void) {
+export function subscribeAgentCanvasRefresh(listener: (project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent" | "restore" | "event") => void) {
     agentCanvasListeners.add(listener);
     return () => {
         agentCanvasListeners.delete(listener);
@@ -484,6 +493,9 @@ export async function runCanvasEventCatchUp(canvasId: string) {
             await consumeCanvasEvents(canvasId, {
                 scope: getActiveUserScope,
                 epochProvider: () => sessionEpoch,
+                // PR189-D2(BC1)：消费侧调度经共用独占 tail（与保存同队）——40ms 合并批/合并续跑不绕过串行队列并发写 store；
+                // 本入口本体已持 tail，内部首轮=直接执行（serialize 只被 consumer 的计时/续跑路径调用=单次入队，无嵌套再入队死锁）。
+                serialize: (task) => withRemoteUserDataSyncExclusive(task),
                 // §5-I-5(D2-16)：ACK 等值命中→原键原体排程保存（服务端回执复核=回执侧收尾），journal 写面零改动；消费端命中不跳过安装。
                 journal: {
                     inFlightMutationIds: (id) => {
@@ -497,8 +509,12 @@ export async function runCanvasEventCatchUp(canvasId: string) {
                     const baseline = acknowledgedProjects.get(id);
                     return baseline ? { remoteContentHash: baseline.remoteContentHash, content: baseline } : null;
                 },
+                // PR189-D2(A′/D2-29)：权威引导读=R4 基链最后兜底——直调远端项目 API（不读渲染 store、不依赖 acknowledgedProjects
+                // 播种，journal+pendingLocal 提前返回场景依然独立可用）；引导内容经 consumer 侧同一管线（normalize→reference）后作为重建基。
+                bootstrapProject: async (id) => (await getRemoteCanvasProject(id)).project,
                 // §2 条件(b)(c)/§6：验收缝=基线层提交纯远端投影+store 落点（§6.5 谓词为真经既有过渡单点合并保留草稿）+编辑面监听同步。
-                // PR189-D2(B2)：缝运行于 consumer 锁内临界区——严禁在缝内调用 persistConfirmedCanvasBaselines/任何两键持久函数（防嵌套死锁）。
+                // PR189-D2(BC3 改道)：缝运行于配对锁临界区——严禁调用 PAIRING 域任何持久函数（防嵌套死锁）；LEGACY 域直写
+                // （persistConfirmedCanvasBaselines=旧链 direct localforage，与配对锁域零交集）允许，见缝尾。
                 acceptProjection: async ({ canvasId: id, projected, previous }) => {
                     if (epoch !== sessionEpoch) return; // PR189-D2(§7⑤)：代次切换防线（consumer 缝后另有哨兵复查；此线阻断旧代写回新会话内存）。
                     const hash = await canvasContentHash(projected);
@@ -513,15 +529,18 @@ export async function runCanvasEventCatchUp(canvasId: string) {
                         draftProtected && previous
                             ? { ...rebaseCanvasLocalEdits(baseline, projected, previous), remoteContentHash: hash, viewport: previous.viewport }
                             : { ...projected, remoteContentHash: hash, viewport: previous?.viewport ?? projected.viewport };
-                    if (!previous || !sameCanvasContent(previous, storeProject)) for (const listener of agentCanvasListeners) listener(storeProject, previous ?? undefined, "agent");
+                    if (!previous || !sameCanvasContent(previous, storeProject)) for (const listener of agentCanvasListeners) listener(storeProject, previous ?? undefined, "event"); // PR189-D2(BC2)：consumer 驱动的规范投影安装专用来源。
                     useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === id ? storeProject : item)) }));
                     await flushCanvasStorePersistence();
                     if (epoch !== sessionEpoch) return;
                     // §4：确认基线层（内存）恒提交纯远端投影 P；本地未确认编辑留 journal/pending 层。
-                    // PR189-D2(R2/B2)：基线磁盘侧由 consumer 配对提交在锁内写 v2 信封（两键成对），此处不再调用 persistConfirmedCanvasBaselines。
                     acknowledgedProjects.set(id, { ...projected, remoteContentHash: hash });
                     verifiedProjects.add(id);
                     unbasedProjects.delete(id);
+                    // PR189-D2(BC3 改道)：LEGACY 域磁盘落写（direct localforage，与 PAIRING 锁域零交集——缝运行于配对锁内
+                    // 不构成嵌套取锁；PAIRING 两键仍只由 consumer 配对提交写）。重载后旧链视图不含本轮消费进度=陈旧方向
+                    // 安全（over-dirty→重放收敛），登记报告待复审。
+                    await persistConfirmedCanvasBaselines();
                 },
             });
         } catch (error) {

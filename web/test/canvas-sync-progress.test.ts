@@ -160,16 +160,9 @@ export const readCanvasEventConfirmCheckpoint = async () => null;
 export const deriveCanvasSyncPhase = () => "synced";
 export const getCanvasTargetWatermark = () => null;
 export const getCanvasCatchUpDiagnostics = () => null;
-export async function readCanvasConfirmedBaselineEntries(readScope) {
-    const raw = await localForageStorageForScope(readScope).getItem("yingce:canvas-confirmed-baselines");
-    if (!raw) return [];
-    try { const parsed = JSON.parse(raw); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
-}
-export async function writeCanvasConfirmedBaselinesLegacy(entries) {
-    const value = JSON.stringify((entries ?? []).map((entry) => ({ ...(entry.project ?? {}), id: entry.project?.id ?? entry.canvasId })));
-    await localForageStorageForScope(fixture.scope).setItem("yingce:canvas-confirmed-baselines", value);
-    return true;
-}
+// BC3 改道后桩面与真实导出一致：readCanvasConfirmedBaselineEntries/writeCanvasConfirmedBaselinesLegacy 已删除——
+// 恢复后的旧链基线读写=本桩 localForageStorageForScope 直接承接（fixture.data 键域+saveHook 时机与 pre-D2 同通道，
+// 「冲突重建基线期间切换账号」注入用例语义天然复原）。
 `,
 );
 copySource("services/api/resources.ts", "resources.ts");
