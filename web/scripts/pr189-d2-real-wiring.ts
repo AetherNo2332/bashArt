@@ -27,6 +27,7 @@
 // - 浏览器自动 Cookie jar → 脚本从真实 Set-Cookie 捕获会话 Cookie，并为后续真实 HTTP/WS 回送 Cookie 头（不打印值）。
 // - 浏览器 UI/React 生命周期 → 不加载；此为 D2-15' 接线级定向场景，不是浏览器双开/切号 UI 实测。
 import localforage from "localforage";
+import { canonicalize } from "json-canonicalize";
 
 import type { CanvasChangeSet } from "../src/lib/canvas/canvas-changes";
 import type { CanvasEventPageDto } from "../src/services/api/canvas-events";
@@ -245,6 +246,11 @@ function installCookieBridge(apiClient: { interceptors: { request: { use: (fn: (
 function pageTop(page: CanvasEventPageDto) {
     return { canvasId: page.canvasId, documentEpoch: page.documentEpoch, revision: page.revision, eventSeq: page.eventSeq, events: page.events.length, nextCursor: page.nextCursor, catchUpState: page.catchUpState };
 }
+/** 事件查询唯一构造点：after>0 必须携带确认 documentEpoch（生产规则 canvas_events_epoch_required）。 */
+function eventPageQuery(after: number, epoch: string | undefined, limit: number) {
+    assert(after === 0 || (typeof epoch === "string" && epoch.length > 0), `after>0 事件查询必须携带 documentEpoch（after=${after}）`);
+    return { after, ...(after > 0 && epoch ? { epoch } : {}), limit };
+}
 function eventSummary(event: CanvasEventPageDto["events"][number]) {
     return {
         eventSeq: event.eventSeq,
@@ -290,23 +296,109 @@ async function sameContentIgnoringOrder(left: CanvasProject, right: CanvasProjec
     const { canvasContentHash } = await import("@/lib/canvas/canvas-content");
     return (await canvasContentHash(sortProjectContent(left))) === (await canvasContentHash(sortProjectContent(right)));
 }
-function contentDiff(left: CanvasProject, right: CanvasProject) {
-    const leftNodes = new Set(left.nodes.map((node) => node.id));
-    const rightNodes = new Set(right.nodes.map((node) => node.id));
-    const leftConnections = new Set(left.connections.map((connection) => connection.id));
-    const rightConnections = new Set(right.connections.map((connection) => connection.id));
-    return {
-        leftNodes: left.nodes.length,
-        rightNodes: right.nodes.length,
-        missingNodeIds: [...rightNodes].filter((id) => !leftNodes.has(id)).slice(0, 8),
-        extraNodeIds: [...leftNodes].filter((id) => !rightNodes.has(id)).slice(0, 8),
-        leftConnections: left.connections.length,
-        rightConnections: right.connections.length,
-        missingConnectionIds: [...rightConnections].filter((id) => !leftConnections.has(id)).slice(0, 8),
-        extraConnectionIds: [...leftConnections].filter((id) => !rightConnections.has(id)).slice(0, 8),
-        leftTitle: left.title,
-        rightTitle: right.title,
+// 与 canvasContentSnapshot 实现同口径的哈希排除项（viewport/updatedAt/revision/remoteContentHash）：
+// 这些字段允许左右不同，但会单独打印以便排除误判。
+const HASH_EXCLUDED_KEYS = ["viewport", "updatedAt", "revision", "remoteContentHash"] as const;
+const MAX_DIFF_ENTRIES = 80;
+type ContentDiffEntry = { path: string; status: "missing-left" | "missing-right" | "type" | "value" | "order"; left: unknown; right: unknown };
+type ContentDiffReport = {
+    total: number;
+    truncated: boolean;
+    entries: ContentDiffEntry[];
+    excluded: Record<string, { left: unknown; right: unknown }>;
+    hashExcludedKeys: string[];
+    hashes?: { left: string; right: string; sortedLeft: string; sortedRight: string; exact: boolean; orderOnly: boolean };
+};
+function stableValue(value: unknown) {
+    if (value === undefined) return "<missing>";
+    try {
+        return canonicalize(value) ?? String(value);
+    } catch {
+        return JSON.stringify(value);
+    }
+}
+function diffValue(value: unknown): unknown {
+    if (value === undefined) return "<missing>";
+    if (value === null) return null;
+    if (typeof value === "string") return value.length > 180 ? `${value.slice(0, 180)}…` : value;
+    if (typeof value === "number" || typeof value === "boolean") return value;
+    const stable = stableValue(value);
+    return `json:${stable.length > 240 ? `${stable.slice(0, 240)}…` : stable}`;
+}
+function valueType(value: unknown) {
+    if (value === null) return "null";
+    if (Array.isArray(value)) return "array";
+    return typeof value;
+}
+// canvasContentSnapshot 对顶层空值的归一（空串/空数组/null → undefined）；diff 使用同一口径避免伪差异。
+function hashComparableTopValue(key: string, value: unknown) {
+    if (key === "projectId" || key === "activeChatId" || key === "starterMode") return value || undefined;
+    if (key === "chatSessions" || key === "previsScenes") return Array.isArray(value) && value.length > 0 ? value : undefined;
+    if (key === "timeline") return value || undefined;
+    return value;
+}
+function buildContentDiff(left: CanvasProject, right: CanvasProject): ContentDiffReport {
+    let total = 0;
+    const entries: ContentDiffEntry[] = [];
+    const push = (entry: ContentDiffEntry) => {
+        total += 1;
+        if (entries.length < MAX_DIFF_ENTRIES) entries.push(entry);
     };
+    const walk = (path: string, leftValue: unknown, rightValue: unknown, depth: number) => {
+        if (leftValue === undefined && rightValue === undefined) return;
+        if (leftValue === undefined) {
+            push({ path, status: "missing-left", left: "<missing>", right: diffValue(rightValue) });
+            return;
+        }
+        if (rightValue === undefined) {
+            push({ path, status: "missing-right", left: diffValue(leftValue), right: "<missing>" });
+            return;
+        }
+        const leftType = valueType(leftValue);
+        const rightType = valueType(rightValue);
+        if (leftType !== rightType) {
+            push({ path, status: "type", left: `${leftType}:${String(diffValue(leftValue))}`, right: `${rightType}:${String(diffValue(rightValue))}` });
+            return;
+        }
+        if (leftType === "object" && depth < 5) {
+            const leftRecord = leftValue as Record<string, unknown>;
+            const rightRecord = rightValue as Record<string, unknown>;
+            for (const key of [...new Set([...Object.keys(leftRecord), ...Object.keys(rightRecord)])].sort()) walk(`${path}.${key}`, leftRecord[key], rightRecord[key], depth + 1);
+            return;
+        }
+        if (leftType === "null") return;
+        if (stableValue(leftValue) !== stableValue(rightValue)) push({ path, status: "value", left: diffValue(leftValue), right: diffValue(rightValue) });
+    };
+    const compareCollection = <T extends { id: string }>(key: "nodes" | "connections", leftItems: T[], rightItems: T[]) => {
+        const leftById = new Map(leftItems.map((item) => [item.id, item]));
+        const rightById = new Map(rightItems.map((item) => [item.id, item]));
+        for (const id of [...new Set([...leftById.keys(), ...rightById.keys()])].sort()) {
+            const leftItem = leftById.get(id);
+            const rightItem = rightById.get(id);
+            if (!leftItem) push({ path: `${key}[${id}]`, status: "missing-left", left: "<missing>", right: diffValue(rightItem) });
+            else if (!rightItem) push({ path: `${key}[${id}]`, status: "missing-right", left: diffValue(leftItem), right: "<missing>" });
+            else walk(`${key}[${id}]`, leftItem, rightItem, 1);
+        }
+        const leftOrder = leftItems.map((item) => item.id);
+        const rightOrder = rightItems.map((item) => item.id);
+        if (leftOrder.join("\u0000") !== rightOrder.join("\u0000")) {
+            const sameSet = leftOrder.length === rightOrder.length && leftOrder.every((id) => rightById.has(id));
+            push({ path: `${key}.order${sameSet ? "" : " (id-set also differs)"}`, status: "order", left: leftOrder.slice(0, 40), right: rightOrder.slice(0, 40) });
+        }
+    };
+    const excluded: Record<string, { left: unknown; right: unknown }> = {};
+    for (const key of HASH_EXCLUDED_KEYS) excluded[key] = { left: diffValue((left as unknown as Record<string, unknown>)[key]), right: diffValue((right as unknown as Record<string, unknown>)[key]) };
+    const topKeys = [...new Set([...Object.keys(left), ...Object.keys(right)])].filter((key) => !(HASH_EXCLUDED_KEYS as readonly string[]).includes(key)).sort();
+    for (const key of topKeys) {
+        if (key === "nodes") compareCollection("nodes", left.nodes ?? [], right.nodes ?? []);
+        else if (key === "connections") compareCollection("connections", left.connections ?? [], right.connections ?? []);
+        else {
+            const leftValue = (left as unknown as Record<string, unknown>)[key];
+            const rightValue = (right as unknown as Record<string, unknown>)[key];
+            walk(key, hashComparableTopValue(key, leftValue), hashComparableTopValue(key, rightValue), 0);
+        }
+    }
+    return { total, truncated: total > entries.length, entries, excluded, hashExcludedKeys: [...HASH_EXCLUDED_KEYS] };
 }
 class BarrierMutex implements CanvasPairLocks {
     private tail: Promise<unknown> = Promise.resolve();
@@ -436,7 +528,7 @@ const fetchAllEvents = async (limit = 200) => {
     const all: typeof initialAllEvents = [];
     let top: CanvasEventPageDto | null = null;
     for (let pageIndex = 0; pageIndex < 200; pageIndex += 1) {
-        const page = await eventsModule.getCanvasEventPage(canvasId, { after, ...(epoch ? { epoch } : {}), limit });
+        const page = await eventsModule.getCanvasEventPage(canvasId, eventPageQuery(after, epoch, limit));
         assertPageShape(page, `events.page[${pageIndex}]`);
         if (page.catchUpState !== "contiguous") throw new Error(`事件流非 contiguous：${page.catchUpState}（after=${after} epoch=${epoch ?? "none"}）`);
         top = page;
@@ -452,7 +544,7 @@ const fetchAllEvents = async (limit = 200) => {
 
 const eventsOk = await runStep("events.dto_paging", async () => {
     mark("events.page.start");
-    const first = await eventsModule.getCanvasEventPage(canvasId, { after: 0, limit: 1 });
+    const first = await eventsModule.getCanvasEventPage(canvasId, eventPageQuery(0, undefined, 1));
     assertPageShape(first, "events.first");
     assert(first.catchUpState === "contiguous", `种子事件首页应为 contiguous，实际 ${first.catchUpState}`);
     assert(first.events.length > 0, "after=0 首页无事件（种子画布应有既有事件）");
@@ -462,7 +554,7 @@ const eventsOk = await runStep("events.dto_paging", async () => {
     if (first.nextCursor !== null) {
         // nextCursor 仅作不透明续传信号（D2-21）：查询契约用 after=事件行 eventSeq；不解析游标内容当水位。
         mark("events.page.next", `after=${lastFirst.eventSeq} cursor=${first.nextCursor}`);
-        const second = await eventsModule.getCanvasEventPage(canvasId, { after: lastFirst.eventSeq, epoch: first.documentEpoch, limit: 1 });
+        const second = await eventsModule.getCanvasEventPage(canvasId, eventPageQuery(lastFirst.eventSeq, first.documentEpoch, 1));
         assertPageShape(second, "events.second");
         assert(second.catchUpState === "contiguous", `续页应为 contiguous，实际 ${second.catchUpState}`);
         assert(second.events.length > 0, "nextCursor 非空但按真游标续页无事件");
@@ -487,21 +579,8 @@ const eventsOk = await runStep("events.dto_paging", async () => {
 const reconstructOk = await runStep("events.reconstruct_vs_get", async () => {
     const fresh = (await userDataModule.getRemoteCanvasProject(canvasId)).project;
     assert(fresh?.id === canvasId, "重建前 GET 画布失败");
-    let rebuilt = normModule.normalizeCanvasProject({
-        id: canvasId,
-        revision: 0,
-        title: "",
-        createdAt: "",
-        updatedAt: "",
-        nodes: [],
-        connections: [],
-        chatSessions: [],
-        activeChatId: null,
-        backgroundMode: "dots",
-        showImageInfo: false,
-        viewport: { x: 0, y: 0, k: 1 },
-        previsScenes: [],
-    } as unknown as CanvasProject);
+    // 与 consumer 同形空壳基（R4 初始基线形态）；随后逐事件同走 applyCanvasChangeSet。
+    let rebuilt = normModule.normalizeCanvasProject({ id: canvasId, nodes: [], connections: [] } as unknown as CanvasProject);
     let ignored = 0;
     const ignoredDetails = { entities: 0, fields: 0, order: 0, recreated: 0 };
     for (const event of initialAllEvents) {
@@ -513,14 +592,26 @@ const reconstructOk = await runStep("events.reconstruct_vs_get", async () => {
         ignoredDetails.recreated += application.ignoredDetails.recreated;
         rebuilt = application.project;
     }
-    rebuilt = refModule.projectCanvasReferenceConnections(normModule.normalizeCanvasProject(rebuilt));
+    // 两侧完全相同的出口管线：normalize → reference 投影 → canvasContentHash（与检查点/配对同口径）。
+    const rebuiltProjected = refModule.projectCanvasReferenceConnections(normModule.normalizeCanvasProject(rebuilt));
+    const freshProjected = refModule.projectCanvasReferenceConnections(normModule.normalizeCanvasProject(fresh));
+    const rebuiltHash = await contentModule.canvasContentHash(rebuiltProjected);
+    const freshHash = await contentModule.canvasContentHash(freshProjected);
+    const sortedRebuiltHash = await contentModule.canvasContentHash(sortProjectContent(rebuiltProjected));
+    const sortedFreshHash = await contentModule.canvasContentHash(sortProjectContent(freshProjected));
+    const exact = rebuiltHash === freshHash;
+    const orderOnly = !exact && sortedRebuiltHash === sortedFreshHash;
+    const hashes = { left: rebuiltHash, right: freshHash, sortedLeft: sortedRebuiltHash, sortedRight: sortedFreshHash, exact, orderOnly };
     assert(ignored === 0, `事件重建存在 ignored 映射：${JSON.stringify(ignoredDetails)}`);
-    const exact = contentModule.sameCanvasContent(rebuilt, fresh);
-    const orderInsensitive = await sameContentIgnoringOrder(rebuilt, fresh);
-    assert(orderInsensitive, `事件重建与全量 GET 内容不一致：${JSON.stringify(contentDiff(rebuilt, fresh))}`);
-    if (!exact) note("events.reconstruct：内容一致但节点/连线顺序不同（已按 id 归一键校验）");
-    mark("events.reconstruct.ok", `events=${initialAllEvents.length} nodes=${rebuilt.nodes.length}`);
-    jsonLine("events.reconstruct", { events: initialAllEvents.length, nodes: rebuilt.nodes.length, connections: rebuilt.connections.length, ignored, exactOrder: exact });
+    if (!exact) {
+        const diff = buildContentDiff(rebuiltProjected, freshProjected);
+        diff.hashes = hashes;
+        jsonLine("reconstruct.diff", diff);
+        throw new Error(`内容哈希不一致（left=${rebuiltHash} right=${freshHash} orderOnly=${orderOnly} diffEntries=${diff.total}）；详见 JSON reconstruct.diff`);
+    }
+    jsonLine("reconstruct.hashes", hashes);
+    mark("events.reconstruct.ok", `events=${initialAllEvents.length} nodes=${rebuiltProjected.nodes.length}`);
+    jsonLine("events.reconstruct", { events: initialAllEvents.length, nodes: rebuiltProjected.nodes.length, connections: rebuiltProjected.connections.length, ignored, exactOrder: exact, orderOnly, hashes });
 });
 
 const initialAfterLog: number[] = [];
@@ -556,6 +647,7 @@ const makeDeps = (persist: ReturnType<typeof makePairStore>, afterLog: number[])
     epochProvider: () => EPOCH,
     // 真实 fetcher：真实 getCanvasEventPage 适配器（非 mock）；仅旁路记录 after 以验证重载续传位点。
     fetcher: async (id, query) => {
+        assert(query.after === 0 || (typeof query.epoch === "string" && query.epoch.length > 0), `consumer after>0 事件查询缺少 documentEpoch（after=${query.after}）`);
         afterLog.push(query.after);
         mark("events.fetch", `after=${query.after} epoch=${query.epoch ?? "none"}`);
         return eventsModule.getCanvasEventPage(id, query);
@@ -574,7 +666,7 @@ const consumerInitialOk = await runStep("consumer.initial_after0", async () => {
     assert(initialAfterLog.length > 0 && initialAfterLog[0] === 0, `初始追赶首请求应为 after=0，实际 ${JSON.stringify(initialAfterLog)}`);
     const load = await pairStore.load(canvasId);
     assert(load.checkpoint, "初始追赶后无有效确认检查点");
-    const authorityPage = await eventsModule.getCanvasEventPage(canvasId, { after: 0, limit: 1 });
+    const authorityPage = await eventsModule.getCanvasEventPage(canvasId, eventPageQuery(0, undefined, 1));
     assertPageShape(authorityPage, "consumer.authority");
     assert(load.checkpoint.canvasId === authorityPage.canvasId, "检查点 canvasId 不一致");
     assert(load.checkpoint.documentEpoch === authorityPage.documentEpoch, "检查点 documentEpoch 不一致");
@@ -589,8 +681,28 @@ const consumerInitialOk = await runStep("consumer.initial_after0", async () => {
     const fresh = (await userDataModule.getRemoteCanvasProject(canvasId)).project;
     const live = storeModule.useCanvasStore.getState().openProject(canvasId);
     assert(live, "consumer 初始追赶后 store 无画布");
-    assert(await sameContentIgnoringOrder(live, fresh), `consumer 初始 store 与 fresh GET 不一致：${JSON.stringify(contentDiff(live, fresh))}`);
-    jsonLine("consumer.store.initial", { title: live.title, revision: live.revision, nodes: live.nodes.length, connections: live.connections.length });
+    // 与检查点/配对完全相同的出口管线做严格哈希等价（不是 title/节点计数浅比较）。
+    const liveProjected = refModule.projectCanvasReferenceConnections(normModule.normalizeCanvasProject(live));
+    const freshProjected = refModule.projectCanvasReferenceConnections(normModule.normalizeCanvasProject(fresh));
+    const liveHash = await contentModule.canvasContentHash(liveProjected);
+    const freshHash = await contentModule.canvasContentHash(freshProjected);
+    const storeHashes = { live: liveHash, fresh: freshHash, checkpoint: load.checkpoint.baseline.contentHash, exact: liveHash === freshHash, checkpointMatches: liveHash === load.checkpoint.baseline.contentHash };
+    jsonLine("consumer.store.hashes", storeHashes);
+    if (!storeHashes.exact) {
+        const diff = buildContentDiff(liveProjected, freshProjected);
+        diff.hashes = {
+            left: liveHash,
+            right: freshHash,
+            sortedLeft: await contentModule.canvasContentHash(sortProjectContent(liveProjected)),
+            sortedRight: await contentModule.canvasContentHash(sortProjectContent(freshProjected)),
+            exact: false,
+            orderOnly: false,
+        };
+        jsonLine("consumer.store.diff", diff);
+        throw new Error(`consumer store 与 fresh GET 严格哈希不一致（live=${liveHash} fresh=${freshHash} diffEntries=${diff.total}）；详见 JSON consumer.store.diff`);
+    }
+    assert(storeHashes.checkpointMatches, `consumer store 哈希与检查点基线锚不一致（store=${liveHash} checkpoint=${load.checkpoint.baseline.contentHash}）`);
+    jsonLine("consumer.store.initial", { title: live.title, revision: live.revision, nodes: live.nodes.length, connections: live.connections.length, hash: liveHash });
 });
 
 const persistenceOk = await runStep("consumer.persistence_pair_keys", async () => {
@@ -732,7 +844,7 @@ if (consumerReady) {
             jsonLine("events.after_mutation", { before: beforeEvents.length, after: afterAll.length, delta });
         });
         const notifyOk = await runStep("consumer.notify_install", async () => {
-            const head = await eventsModule.getCanvasEventPage(canvasId, { after: checkpointBefore.eventSeq, limit: 1 });
+            const head = await eventsModule.getCanvasEventPage(canvasId, eventPageQuery(checkpointBefore.eventSeq, checkpointBefore.documentEpoch, 1));
             assertPageShape(head, "events.after_mutation.head");
             if (head.events[0]) jsonLine("events.new_event", eventSummary(head.events[0]));
             const hint = {
