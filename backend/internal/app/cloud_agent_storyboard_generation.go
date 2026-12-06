@@ -238,7 +238,10 @@ func registerCloudAgentStoryboardTask(repo *repository.Repository, run *model.Cl
 	if err != nil {
 		return err
 	}
-	cs := commands.NewService(repo, commands.ServiceOptions{})
+	cs, err := cloudAgentCanvasCommandService(repo)
+	if err != nil {
+		return err
+	}
 	snap, err := cs.ReadSnapshot(context.Background(), p, canvasID)
 	if err != nil {
 		return err
@@ -308,6 +311,13 @@ func (s *Service) materializeCloudAgentStoryboardTask(task *model.Task) error {
 	}
 	if binding.OwnerID != task.UserID {
 		return BadAuthRequest("任务画布归属不一致")
+	}
+	if _, lookupErr := s.repo.CanvasProjectForUser(task.UserID, binding.CanvasID); s.repo.IsMissing(lookupErr) {
+		// Canvas deleted after submission: keep the result in the task center and
+		// deliver it by notice instead of resurrecting the canvas or blocking the run.
+		return nil
+	} else if lookupErr != nil {
+		return lookupErr
 	}
 	if err = s.repo.EnqueueCanvasMaterialization(task.ID); err != nil {
 		return err
