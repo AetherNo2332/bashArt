@@ -16,7 +16,9 @@ import { WorkspaceNoResultsState, WorkspaceState } from "@/components/layout/wor
 import { CONTENT_MODERATION_ERROR_CODE, isContentModerationError } from "@/lib/generation-error";
 import { formatTaskKind, operationOptions } from "@/lib/generation-task-display";
 import { buildVideoOperationPrompt } from "@/lib/prompts";
+import { StaleSessionScopeError, type SessionScope } from "@/lib/session-scope";
 import { backendProviderConfig, logicalModelIDForConfig } from "@/services/api/generation-task";
+import { getActiveSessionScope } from "@/lib/user-scope";
 
 import {
     createGenerationTask,
@@ -41,6 +43,7 @@ import { TaskGroupHeader, type TaskGroup } from "./task-group-header";
 import { TaskListRow } from "./task-list-row";
 import { formatModelName, getTaskCanvasContext, isTaskFailed, taskMediaKind } from "./task-shared";
 import { TaskStatusFilterBar, type TaskStatusFilter } from "./task-status-filter";
+import { isTaskSessionScopeCurrent } from "./task-session-scope";
 import { Select } from "@/components/ui/base/select";
 
 import "./tasks-page.css";
@@ -84,6 +87,9 @@ export default function TasksPage() {
     const projects = useCanvasStore((state) => state.projects);
     const shortDramaEnabled = useUserStore((state) => state.features.shortDramaEnabled);
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
+    // 会话切换后任务页不会卸载；用账号和 hydration 变化触发轮询 effect 重建，捕获新的 SessionScope。
+    const sessionUserId = useUserStore((state) => state.user?.id ?? "");
+    const sessionHydrated = useUserStore((state) => state.hydrated);
     const [form] = Form.useForm<CreateTaskInput & { operation: string }>();
     const { view: viewPreferenceKey, group: groupPreferenceKey } = preferenceKeys();
     const [domainProjects, setDomainProjects] = useState<ProjectSummary[]>([]);
@@ -235,7 +241,8 @@ export default function TasksPage() {
         if (page > maxPage) setPage(maxPage);
     }, [filteredTasks.length, page, pageSize]);
 
-    const syncCompletedCanvasTasks = useCallback(async (items: GenerationTask[]) => {
+    const syncCompletedCanvasTasks = useCallback(async (items: GenerationTask[], scope: SessionScope | null) => {
+        if (!isTaskSessionScopeCurrent(scope)) return;
         const pendingTaskIds = new Set(
             useCanvasStore
                 .getState()
@@ -246,9 +253,14 @@ export default function TasksPage() {
         const candidates = items.filter((task) => task.status === "succeeded" && pendingTaskIds.has(task.id) && task.projectId && task.type.startsWith("canvas_") && !syncedCanvasTaskIdsRef.current.has(task.id));
         await Promise.all(
             candidates.map(async (task) => {
+                if (!isTaskSessionScopeCurrent(scope)) return;
                 syncedCanvasTaskIdsRef.current.add(task.id);
                 try {
                     const detail = task.resultJson ? task : await queryGenerationTask(task.id);
+                    if (!isTaskSessionScopeCurrent(scope)) {
+                        syncedCanvasTaskIdsRef.current.delete(task.id);
+                        return;
+                    }
                     await syncGenerationTaskToCanvasStore(detail);
                 } catch {
                     syncedCanvasTaskIdsRef.current.delete(task.id);
@@ -258,15 +270,16 @@ export default function TasksPage() {
     }, []);
 
     const loadTasks = useCallback(
-        async (showLoading = false) => {
+        async (showLoading = false, scope: SessionScope | null = getActiveSessionScope()) => {
             if (showLoading) setLoading(true);
             try {
                 const next = await listGenerationTasks();
+                if (!isTaskSessionScopeCurrent(scope)) return undefined;
                 setTasks((current) => reconcileTaskSummaries(current, next));
-                void syncCompletedCanvasTasks(next);
+                void syncCompletedCanvasTasks(next, scope);
                 return next;
             } catch (error) {
-                if (showLoading) message.error(error instanceof Error ? error.message : t("library.tasks.page.loadFailed"));
+                if (showLoading && !(error instanceof StaleSessionScopeError) && isTaskSessionScopeCurrent(scope)) message.error(error instanceof Error ? error.message : t("library.tasks.page.loadFailed"));
                 return undefined;
             } finally {
                 if (showLoading) setLoading(false);
@@ -277,19 +290,23 @@ export default function TasksPage() {
 
     const openTaskDetail = useCallback(
         async (task: GenerationTask) => {
+            const scope = getActiveSessionScope();
             setDetailTask(task);
             setTaskLogs([]);
             setDetailLoading(true);
             setLogsLoading(true);
             try {
                 const [detail, logs] = await Promise.all([queryGenerationTask(task.id), listTaskLogs(task.id)]);
+                if (!isTaskSessionScopeCurrent(scope)) return;
                 setDetailTask(detail);
                 setTaskLogs(logs);
             } catch (error) {
-                message.error(error instanceof Error ? error.message : t("library.tasks.page.detailLoadFailed"));
+                if (!(error instanceof StaleSessionScopeError) && isTaskSessionScopeCurrent(scope)) message.error(error instanceof Error ? error.message : t("library.tasks.page.detailLoadFailed"));
             } finally {
-                setDetailLoading(false);
-                setLogsLoading(false);
+                if (isTaskSessionScopeCurrent(scope)) {
+                    setDetailLoading(false);
+                    setLogsLoading(false);
+                }
             }
         },
         [message, t],
@@ -300,17 +317,23 @@ export default function TasksPage() {
     }, [tasks]);
 
     useEffect(() => {
+        const scope = getActiveSessionScope();
         let stopped = false;
         let timer = 0;
         const poll = async (initial = false) => {
-            const next = await loadTasks(initial);
-            if (stopped) return;
+            if (stopped || !isTaskSessionScopeCurrent(scope)) return;
+            const next = await loadTasks(initial, scope);
+            if (stopped || !isTaskSessionScopeCurrent(scope)) {
+                stopped = true;
+                window.clearTimeout(timer);
+                return;
+            }
             const items = next || tasksRef.current;
             const hasActiveTasks = items.some((task) => task.status === "queued" || task.status === "running");
             timer = window.setTimeout(() => void poll(false), document.hidden ? 60_000 : hasActiveTasks ? 10_000 : 60_000);
         };
         const handleVisibility = () => {
-            if (document.hidden) return;
+            if (document.hidden || !isTaskSessionScopeCurrent(scope)) return;
             window.clearTimeout(timer);
             void poll(false);
         };
@@ -321,51 +344,61 @@ export default function TasksPage() {
             window.clearTimeout(timer);
             document.removeEventListener("visibilitychange", handleVisibility);
         };
-    }, [loadTasks]);
+    }, [loadTasks, sessionHydrated, sessionUserId]);
 
     const runAction = async (id: string) => {
+        const scope = getActiveSessionScope();
         setActingId(id);
         try {
             const currentTask = await queryGenerationTask(id);
             const savingMedia = Boolean(currentTask.mediaStage);
             const next = currentTask.status === "queued" || currentTask.status === "running" || currentTask.status === "succeeded" ? currentTask : savingMedia ? await recoverGenerationTaskMedia(id) : await retryGenerationTask(id);
+            if (!isTaskSessionScopeCurrent(scope)) return;
             setTasks((items) => items.map((item) => (item.id === id ? next : item)));
             setDetailTask((current) => (current?.id === id ? { ...current, ...next } : current));
             setStatusFilter("active");
             setPage(1);
             message.success(next.status === "succeeded" ? t("library.tasks.page.taskCompleted") : savingMedia ? t("library.tasks.page.recoveringMedia") : t("library.tasks.page.taskQueued"));
         } catch (error) {
-            message.error(error instanceof Error ? error.message : t("library.tasks.page.actionFailed"));
+            if (!(error instanceof StaleSessionScopeError) && isTaskSessionScopeCurrent(scope)) message.error(error instanceof Error ? error.message : t("library.tasks.page.actionFailed"));
         } finally {
-            setActingId("");
+            if (isTaskSessionScopeCurrent(scope)) setActingId("");
         }
     };
 
     const queryProviderTask = async (task: GenerationTask) => {
+        const scope = getActiveSessionScope();
         setActingId(task.id);
         try {
             const result = await queryFailedVideoProviderTask(task.id);
+            if (!isTaskSessionScopeCurrent(scope)) return;
             if (!result.recovered) {
-                setTaskLogs(await listTaskLogs(task.id));
+                const logs = await listTaskLogs(task.id);
+                if (!isTaskSessionScopeCurrent(scope)) return;
+                setTaskLogs(logs);
                 message.info(result.providerStatus ? t("library.tasks.page.upstreamPendingWithStatus", { status: result.providerStatus }) : t("library.tasks.page.upstreamPending"));
                 return;
             }
+            const logs = await listTaskLogs(task.id);
+            if (!isTaskSessionScopeCurrent(scope)) return;
             setDetailTask(result.task);
             setTasks((items) => items.map((item) => (item.id === task.id ? { ...item, ...result.task } : item)));
-            setTaskLogs(await listTaskLogs(task.id));
+            setTaskLogs(logs);
             await syncGenerationTaskToCanvasStore(result.task);
+            if (!isTaskSessionScopeCurrent(scope)) return;
             window.dispatchEvent(new CustomEvent("wallet:updated"));
-            void loadTasks(false);
+            void loadTasks(false, scope);
             if (result.billingSettled) message.success(t("library.tasks.page.upstreamRecoveredSettled"));
             else message.warning(t("library.tasks.page.upstreamRecoveredUnsettled"));
         } catch (error) {
-            message.error(error instanceof Error ? error.message : t("library.tasks.page.upstreamQueryFailed"));
+            if (!(error instanceof StaleSessionScopeError) && isTaskSessionScopeCurrent(scope)) message.error(error instanceof Error ? error.message : t("library.tasks.page.upstreamQueryFailed"));
         } finally {
-            setActingId("");
+            if (isTaskSessionScopeCurrent(scope)) setActingId("");
         }
     };
 
     const submitTask = async () => {
+        const scope = getActiveSessionScope();
         const values = await form.validateFields();
         setCreating(true);
         try {
@@ -395,15 +428,17 @@ export default function TasksPage() {
                         metadata: { videoEditOperation: values.operation, clientOperationId },
                     },
                 });
+                if (!isTaskSessionScopeCurrent(scope)) return;
                 setTasks((items) => [task, ...items]);
             }
+            if (!isTaskSessionScopeCurrent(scope)) return;
             setStatusFilter("active");
             setPage(1);
             setCreateOpen(false);
             form.resetFields();
             message.success(t("library.tasks.page.created"));
         } catch (error) {
-            message.error(error instanceof Error ? error.message : t("library.tasks.page.createFailed"));
+            if (!(error instanceof StaleSessionScopeError) && isTaskSessionScopeCurrent(scope)) message.error(error instanceof Error ? error.message : t("library.tasks.page.createFailed"));
         } finally {
             setCreating(false);
         }
