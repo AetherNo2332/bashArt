@@ -220,6 +220,7 @@ export default function TasksPage() {
         setTasks([]);
         setDetailTask(null);
         setTaskLogs([]);
+        setLoading(false);
         setDetailLoading(false);
         setLogsLoading(false);
         setActingId("");
@@ -364,6 +365,7 @@ export default function TasksPage() {
         setActingId(id);
         try {
             const currentTask = await queryGenerationTask(id);
+            if (!isTaskSessionScopeCurrent(scope)) return;
             const savingMedia = Boolean(currentTask.mediaStage);
             const next = currentTask.status === "queued" || currentTask.status === "running" || currentTask.status === "succeeded" ? currentTask : savingMedia ? await recoverGenerationTaskMedia(id) : await retryGenerationTask(id);
             if (!isTaskSessionScopeCurrent(scope)) return;
@@ -411,8 +413,9 @@ export default function TasksPage() {
     };
 
     const submitTask = async () => {
-        const scope = getActiveSessionScope();
         const values = await form.validateFields();
+        // 创建请求必须使用校验完成后的当前会话；校验期间切号时不能替新账号提交旧表单。
+        const scope = getActiveSessionScope();
         setCreating(true);
         try {
             {
