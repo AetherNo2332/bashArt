@@ -202,8 +202,14 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
     },
     syncStatus: {
         syncing: "캔버스 동기화 중",
-        synced: "동기화됨",
+        synced: "클라우드에 저장됨",
         notSynced: "아직 동기화되지 않음",
+        pendingLocal: "저장 대기 중인 변경 사항",
+        submitting: "제출 중",
+        catchingUp: "클라우드 업데이트 동기화 중",
+        resetting: "클라우드 캔버스 정렬 중",
+        conflict: "동기화 충돌",
+        sessionOnly: "이 세션에서만 동기화됨(영구 저장되지 않음)",
     },
     selectionToolbar: {
         ariaLabel: "다중 선택 노드 배치 도구",
