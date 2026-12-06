@@ -33,8 +33,17 @@ import { CanvasRemoteDeletedError, consumeCanvasEvents, disposeCanvasEventCatchU
 const syncSingleFlight = createSyncSingleFlight();
 
 export { numberValue } from "./user-data-sync-media";
-// PR189-D2(§10 切片 B)：事件消费对外面（通知零副作用入口/确认水位窄读写/处置协作点）；页面接线（切片 C）依赖此导出面。
-export { notifyCanvasEventChange, disposeCanvasEventCatchUps, readCanvasEventConfirmWatermark, writeCanvasEventConfirmWatermark, type CanvasConfirmWatermark, type CanvasTargetWatermark } from "@/services/canvas-event-consumer";
+// PR189-D2(§10 切片 B)：事件消费对外面（通知零副作用入口/确认检查点窄读写/处置协作点）；页面接线（切片 C）依赖此导出面。
+export {
+    notifyCanvasEventChange,
+    disposeCanvasEventCatchUps,
+    hasCanvasEventResetCheck,
+    readCanvasEventConfirmCheckpoint,
+    writeCanvasEventConfirmCheckpoint,
+    type CanvasConfirmCheckpoint,
+    type CanvasConfirmWatermark,
+    type CanvasTargetWatermark,
+} from "@/services/canvas-event-consumer";
 
 let activeRemoteUserId = "";
 type RemoteUserDataPhase = "inactive" | "hydrating" | "ready" | "failed";
@@ -458,33 +467,44 @@ export async function applyAgentCanvasChange(current: CanvasProject, event: { re
 }
 
 // PR189-D2(§10 切片 B/§3.2)：画布命令事件追赶入口；挂既有串行独占 tail（与保存/加载防并发写 store），旧链原样保留。
-// 画布删除=既有「云端画布已删除」口径(§6/R13)，不清草稿不发明 403 分支；网络失败=保留确认水位等触发点重试。
+// 画布删除=既有「云端画布已删除」口径(§6.4/R13)，不清草稿不发明 403 分支；网络/ignored 数据承载失败=保留确认检查点等触发点重试（D2-24 禁止静默已同步）。
 export async function runCanvasEventCatchUp(canvasId: string) {
     const epoch = sessionEpoch;
     return withRemoteUserDataSyncExclusive(async () => {
         // §7 审计点⑥：代次切换=退出而非 throw；会话未就绪不消费（通知排程仅在入口注册后生效）。
         if (epoch !== sessionEpoch || remoteUserDataPhase !== "ready") return;
+        // PR189-D2(R4/§6.5)：journal 在飞交给既有重放/过渡合并（旧链 refreshRemoteCanvas 同口径）；消费不触碰在途请求、不覆盖草稿。
+        if (pendingCanvasMutations.has(canvasId)) return;
         try {
             await consumeCanvasEvents(canvasId, {
                 scope: getActiveUserScope,
                 epochProvider: () => sessionEpoch,
-                // §5 ACK 匹配：journal 在飞 mutationId 等值集合（多批含 sentMutationIds 台账，D2-7）。
+                // §5-I-5(D2-16)：ACK 等值命中→原键原体排程保存（服务端回执复核=回执侧收尾），journal 写面零改动；消费端命中不跳过安装。
                 journal: {
-                    hasPending: (id) => pendingCanvasMutations.has(id),
                     inFlightMutationIds: (id) => {
                         const entry = pendingCanvasMutations.get(id);
                         return entry ? [entry.request.mutationId, ...(entry.sentMutationIds || [])] : [];
                     },
-                    pendingBaseline: (id) => pendingCanvasMutations.get(id)?.baseline ?? acknowledgedProjects.get(id),
+                    onSelfAck: () => scheduleRemoteUserDataSync(),
                 },
-                // §2 条件(b)(c)/§6：验收缝=编辑面监听同步（source="agent" 分支=直接应用服务端投影）+ store 写入与本地持久 + 确认基线层。
+                // R1/R2 确认基线锚：contentHash=配对校验；content=P 构造基（确认基线内容，协议层禁止取渲染 store 当前态）。
+                confirmBaselineAnchor: (id) => {
+                    const baseline = acknowledgedProjects.get(id);
+                    return baseline ? { remoteContentHash: baseline.remoteContentHash, content: baseline } : null;
+                },
+                // §2 条件(b)(c)/§6：验收缝=基线层提交纯远端投影+store 落点（§6.5 谓词为真经既有过渡单点合并保留草稿）+编辑面监听同步。
                 acceptProjection: async ({ canvasId: id, projected, previous }) => {
-                    const next = { ...projected, remoteContentHash: await canvasContentHash(projected) };
-                    if (!previous || !sameCanvasContent(previous, next)) for (const listener of agentCanvasListeners) listener(next, previous ?? undefined, "agent");
-                    useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === id ? next : item)) }));
+                    const hash = await canvasContentHash(projected);
+                    const baseline = acknowledgedProjects.get(id);
+                    // §6.5/D2-18 草稿保护谓词（三取或，本缝求值）：journal 有条目 ∨ store≠确认基线（含 debounce 未落盘窗口）∨ 在途（⊆ journal 持有）。
+                    const draftProtected = pendingCanvasMutations.has(id) || Boolean(previous && baseline && !sameCanvasContent(previous, baseline));
+                    // store 落点：谓词为真→既有过渡单点合并保留草稿（退役对象复用，§9）；为假→直接安装（视口连续性保留本地值）。
+                    const storeProject = draftProtected && previous && baseline ? { ...rebaseCanvasLocalEdits(baseline, projected, previous), remoteContentHash: hash, viewport: previous.viewport } : { ...projected, remoteContentHash: hash, viewport: previous?.viewport ?? projected.viewport };
+                    if (!previous || !sameCanvasContent(previous, storeProject)) for (const listener of agentCanvasListeners) listener(storeProject, previous ?? undefined, "agent");
+                    useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === id ? storeProject : item)) }));
                     await flushCanvasStorePersistence();
-                    // §4：投影写确认基线层；本地未确认编辑留 journal/pending 层（三态不混同）。
-                    acknowledgedProjects.set(id, next);
+                    // §4：确认基线层恒提交纯远端投影 P（三态不混同）；本地未确认编辑留 journal/pending 层。
+                    acknowledgedProjects.set(id, { ...projected, remoteContentHash: hash });
                     verifiedProjects.add(id);
                     unbasedProjects.delete(id);
                     await persistConfirmedCanvasBaselines();
@@ -497,7 +517,7 @@ export async function runCanvasEventCatchUp(canvasId: string) {
                 useSyncProgressStore.getState().setProjectProgress(canvasId, { phase: "error", errorKind: "conflict", pendingChanges: 0, message: "云端画布已删除，无法保存" });
                 return;
             }
-            console.warn("画布事件追赶失败，保留确认水位等待下次触发", error);
+            console.warn("画布事件追赶失败，保留确认检查点等待下次触发", error);
         }
     });
 }
