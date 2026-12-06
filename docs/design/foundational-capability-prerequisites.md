@@ -1,8 +1,8 @@
 # 基础能力前置总纲：拆包与应用拆分前的共享合同层
 
-> 日期：2026-12-06（2026-12-07 补执行状态与净行数测算）
+> 日期：2026-12-06（2026-12-07 补执行状态与文档组索引）
 > 工作树：`F:\Trae projects\open-ai-canvas-pr3`
-> 分支 / HEAD：`codex/pr3-takeover` / `808d2ef30`（断点见 [基础能力线断点报告](foundational-capability-construction-2026-12-06/BREAKPOINT-2026-12-06.md)）
+> 分支：`codex/pr3-takeover`；当前 HEAD 以 `git rev-parse HEAD` 为准（断点坐标见 [基础能力线断点报告](foundational-capability-construction-2026-12-06/BREAKPOINT-2026-12-06.md)）
 > 状态：总纲 + 施工排序；S1/S5/S3/S2 四面已落地首批代码，其余面仍为规划
 > 文档组：[基础能力缺口侦察文档组](foundational-capability-recon-2026-12-06/README.md)、[基础能力施工分工编排](foundational-capability-construction-2026-12-06/README.md)
 > 外部并行轨道：task 控制面、identity/authz 基础包由另一个并发会话负责；本文不重复其内部设计，只定义它们与其他基础能力的边界和消费关系。
