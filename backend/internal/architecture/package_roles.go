@@ -6,7 +6,7 @@ var packageRoles = map[string]string{
 	"handler": "handler", "service": "service", "app": "app",
 	"repository": "repository", "model": "model", "database": "database",
 	"agentcontext": "domain", "agentreceipt": "domain", "agentmemory": "domain", "agentprofiles": "domain", "architecture": "domain",
-	"assets": "domain", "auth": "domain", "buildinfo": "domain",
+	"assets": "domain", "auth": "domain", "authz": "domain", "buildinfo": "domain",
 	"canvas": "domain", "canvascommand": "domain", "creationplatform": "domain", "ecommerceagent": "domain",
 	"ecommercecatalog": "domain", "ecommerceknowledge": "domain", "ecommerceskills": "domain",
 	"emailidentity": "domain", "emailtpl": "domain", "generation": "domain",
