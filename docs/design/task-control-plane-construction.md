@@ -757,14 +757,15 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | WEB-SCOPE-01 | `generation` 不进入 journal/确认基线持久化键 | 刷新/同账号重登必须能恢复未提交草稿；把 generation 编进键会直接丢数据 | web session/sync runtime | 长期：如引入跨标签页会话注册表再评估，当前不作为待修项 |
 | CONTROL-02 | `Subscribe` 仍返回 `ErrSubscribeUnavailable` | 事件表/outbox 尚未落地 | task event + outbox | R6 |
 | ADAPTER-01 | canvas 适配器已在组合根严格接线，但旧空 options 命令服务调用点仍在 | R4b 只收口生产 `CanvasCommandServices`；`canvas_bridge`、`canvas_storyboard_split`、`canvas/user_data`、`creation_canvas` 等直调点尚未迁移 | canvas 组合根 + 各旧调用点 | R6 |
-| ECOMMERCE-ADAPTER-01 | ecommerce 适配器只有纯骨架，未在组合根注册 | 组合根接线拆为 R5b，避免与 canvas 接线和 cloud agent 并行冲突 | ecommerce 组合根 | R5b |
-| ECOMMERCE-ADAPTER-02 | 通用 task 准入仍特判 `metadata.ecommerceProjectId` | 消费者迁移未完成，ecommerce 目标尚未统一走 `TargetAuthorizer` | task 准入 + ecommerce adapter | R5b/R6 |
+| ECOMMERCE-ADAPTER-01 | 已关闭（R5b）：app 组合根严格注册 `ecommerce_project` authorizer 与 `ecommerce` consumer sink | 保留为审计记录；失败态缓存、不允许半装配 | ecommerce 组合根 | 已关闭 |
+| ECOMMERCE-ADAPTER-02 | 已关闭（R5b）：task 核心不再读取 `metadata.ecommerceProjectId`，归属由 app 用显式 `ProjectID` 判定 | metadata 仅能收紧（`source=ecommerce-agent` 未绑定即拒绝），不能授权 | task 准入 + ecommerce adapter | 已关闭 |
+| ECOMMERCE-MATERIALIZER-01 | ecommerce materializer 仍返回 `ErrEcommerceMaterializerPending` | 工作台结果持久化尚未迁到 `ExecutionLease` 之后；R5b 只接 sink，不伪造成功 | ecommerce 结果写入 | R6 |
 | CLOUD-AGENT-IDENTITY-01 | cloud agent 旧路径缺少可用的 run grant 事实时必须 fail closed | run grant 的 worker/epoch/expiry 尚未传到所有画布读取/写回调用点 | cloud agent + identity/worker | R5/R6 |
 | CANVAS-AUTHZ-01 | `CommitDocument` 绕过 `commands.Service.authorize` | `commitOwnerID` 只取 `Principal.OwnerID/ID`，直接按 owner 读画布；他人画布与不存在画布在投影前不可区分 | canvas/commands 授权 + create-aware authorizer | R6 |
 | CANVAS-SUBMIT-01 | canvas 提交适配器仍裸调 `CreateTask(p.OwnerID, ...)` | `canvas_task_submitter.Prepare` 把 owner 字符串直接传给 app 任务创建，未走 `task.ControlPlane` | canvas adapter + task control plane | R6 |
 | TASKCENTER-01 | 任务中心列表/详情仍走 `svc.TasksWithOptions(userID, ...)` | handler 只传裸 userID，查询侧没有统一 Principal/scope 解析 | taskadapters/taskcenter + handler | R6c |
 | SCOPE-01 | 只有 `user` scope 的纯 resolver 契约 | workspace/team 的 resolver 与成员存储尚未实现 | authz + 成员存储 | R6a 后按真实需求引入 |
-| SCOPE-02 | `ScopeRegistry` 尚未被 task/handler 接入 | 只有纯契约和测试，没有查询侧消费者 | taskadapters/taskcenter | R6a |
+| SCOPE-02 | 已关闭（R6a）：`taskadapters/taskcenter` 已是 `ScopeRegistry` 的查询侧消费者；handler/web 仍走旧路径 | 只有纯契约和测试，没有查询侧消费者 | taskadapters/taskcenter | 已关闭；消费侧接入转 R6c |
 | SCOPE-03 | `tasks.user_id` 仍兼作 user-kind owner ID | 新增非 user owner 前没有独立 owner 列 | task model + 迁移 | R6c 后 |
 | TEST-01 | 迁移期旧消费者测试红 | 契约变化、消费者未迁完 | 各迁移轮次 | R6 |
 
@@ -950,23 +951,28 @@ R4b 关闭 `ADAPTER-01` 的“组合根未接线”部分，但没有关闭 `ID-
 | 提交 | 内容 | 验证 |
 | --- | --- | --- |
 | `642792629` | 新增 `backend/internal/taskadapters/ecommerce/**`：`ecommerce_project` target authorizer、`ResultSink`、窄仓储端口和跨账号负例 | `gofmt -l internal/taskadapters/ecommerce` 无输出；`go test -count=1 ./internal/taskadapters/ecommerce` 通过；`go vet ./internal/taskadapters/ecommerce` 通过 |
+| `a5dcd452b` | R5b：app 组合根严格注册 `ecommerce_project` authorizer 与 `ecommerce` consumer sink，失败态缓存且不允许半装配；task 核心移除 `metadata.ecommerceProjectId` 特判，`AdmissionHost` 只剩 `RequireFeature`；电商归属只认显式 `ProjectID` 对当前用户的解析，metadata 仅能收紧；工作台显式 `EcommerceProjectID` 要求已归属；新增 `ecommerce_task_admission.go` 避免超架构行数 | `gofmt -l` 无输出；`go build ./internal/app/...`、`go vet ./internal/app ./internal/task ./internal/taskadapters/ecommerce ./internal/taskadapters/taskcenter` 通过；`go test -count=1 ./internal/taskadapters/ecommerce ./internal/task` 通过；`go test -count=1 ./internal/taskadapters/taskcenter ./internal/authz` 通过；`go test -count=1 ./internal/app -run 'TestEcommerce'` 通过（29.013s） |
 
-范围只到纯适配器骨架，未接组合根，`ECOMMERCE-ADAPTER-01`（未注册）与 `ECOMMERCE-ADAPTER-02`（通用 task 准入仍特判 `metadata.ecommerceProjectId`）保持开放。
+`ECOMMERCE-ADAPTER-01` 与 `ECOMMERCE-ADAPTER-02` 已关闭。`ECOMMERCE-MATERIALIZER-01` 保持开放：materializer 仍 fail closed 返回 `ErrEcommerceMaterializerPending`，不伪造成功；真实工作台结果持久化必须迁到 `ExecutionLease` 之后，退出 R6。
 
 `backend/internal/taskadapters/ecommerce/stub_test.go` 是重复施工会话留下的孤儿文件，不属于已提交切片，也没有被任何已提交测试引用；R5b 开工前由 ecommerce owner 删除，不得继续扩展成第二套 fake。
 
-#### 13.9.3 R5 cloud agent 实际结果（部分完成）
+#### 13.9.2a R6a task 中心查询适配器实际结果
+
+| 提交 | 内容 | 验证 |
+| --- | --- | --- |
+| `45d34e7f0` | 新增 `authz.PrincipalScopeResolver`（只解析 `ScopeUser` 到调用者自己的 owner，不读仓储）与 `authz.NarrowPrincipal`（唯一按已解析 scope 收窄 Principal 的入口）；新增 `internal/taskadapters/taskcenter`：空 scope 只查自己、单 user 快路径、多 owner 经 `ScopeRegistry` 有界解析并去重、结果标注来源、总条数硬上限、聚合截断拒绝、多 owner 拒绝单一 cursor | `gofmt -l` 无输出；`go build ./internal/authz/... ./internal/taskadapters/taskcenter/...` 通过；`go test -count=1 ./internal/authz ./internal/taskadapters/taskcenter ./internal/task` 通过；`go vet ./internal/authz ./internal/taskadapters/taskcenter` 通过 |
+
+`SCOPE-02` 关闭查询侧消费者部分；handler/web 仍未接入，转 R6c。`TASKCENTER-01` 未变，handler 仍走 `TasksWithOptions(userID, ...)`，由 R6c 切换。`SCOPE-01`（workspace/team 真实 resolver 与成员存储）未变。
+
+#### 13.9.3 R5 cloud agent 实际结果
 
 | 提交 | 内容 | 验证 |
 | --- | --- | --- |
 | `33e28b995` | 新增 `cloud_agent_principal.go` 与专项测试；替换 `cloud_agent_media_preparation.go`、`cloud_agent_read_tool.go`、`cloud_agent_storyboard_generation.go` 两处共四个消费端 owner 全权构造点；生产 `cloud_agent_*.go` 不再出现 `identity.OwnerScopes()` 或 `Role: "owner"` 自建 | `gofmt -l` 无输出；`go build ./internal/app/...`、`go vet ./internal/app` 通过；`go test -count=1 ./internal/app -run 'TestCloudAgentPrincipal|TestCloudAgentRunPrincipal'` 通过；`go test -count=1 ./internal/app -run CloudAgent` 通过 |
+| `2a261d081` | Pi 运行改用 `authz.Factory.Agent`：actor 为 run、owner 为账号；WorkerID/Epoch 取自 `run.LeaseOwner` 与 `CloudAgentPiSession`，有效期取运行/会话租约较早者；校验租约存在且未过期、`ActiveRunID` 匹配、会话租约归属与 epoch 一致，能力只允许 `read`/`write`。canvas-cli 与 legacy 非 Pi 运行改为认证用户 principal，prewarm 改为认证创建者 principal。读媒体版本与分镜任务注册改用 strict canvas command service | `go build ./internal/app/...` 通过；`go test -count=1 ./internal/app -run 'TestCloudAgent.*(Principal|Prewarm|NonPi)'` 通过；`go test -count=1 ./internal/app -run 'TestCloudAgentMissingCanvasStillCheckpointsMediaFailure'` 通过；`go test -count=1 ./internal/authz` 通过；`go test -count=1 ./internal/app -run 'CloudAgent'` 通过（182.128s） |
 
-必须如实记录的限制，不能把这条提交当成身份收口完成：
-
-- 实现是先用 `authz.Factory.User` 铸造用户主体，再手工把 `Actor` 改成 `agent:<runID>`，**没有使用 `authz.Factory.Agent`**。
-- 没有强制要求 `CloudAgentExecution.LeaseOwner`、`LeaseExpiresAt` 与 `CloudAgentPiSession.LeaseEpoch`；`cloudAgentRunPrincipal` 只按 `(userID, runID)` 加载运行，缺失 lease 仍能铸造。
-- 仍保留 legacy `Role="owner"`、`ID=OwnerID`、`Scopes` 别名桥，供 canvas 命令服务当前 legacy 检查使用。
-- 结论：`ID-08` 的 cloud agent 生产构造点只完成“移除直接 `OwnerScopes()`”这一步；`CLOUD-AGENT-IDENTITY-01` 未关闭，`Factory.Agent` 与 lease 校验留给 R5c。
+结论：`CLOUD-AGENT-IDENTITY-01` 的 Pi 运行路径关闭。剩余债务：`CLOUD-AGENT-PREWARM-01`（prewarm 使用创建者用户 principal，不是 agent 运行身份）、`CLOUD-AGENT-CLI-01`（canvas-cli/legacy 非 Pi 运行仍用用户 principal）、`ID-08`（canvas legacy scope 别名桥）、`ID-03`（legacy `Materialize` 直调入口）。这些必须在 R6 清理阶段删除或明确长期边界，不得在消费端新增第二套身份判断。
 
 #### 13.9.4 统一身份与授权口径（硬规则）
 
