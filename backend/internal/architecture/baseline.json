@@ -311,7 +311,7 @@
     {"id":"internal/task/canvasbinding/materializer.go:func:Service.Materialize.func1:complexity","max":54,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/task/canvasbinding/materializer.go:func:Service.Materialize.func1:lines","max":195,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
     {"id":"internal/task/canvasbinding/materializer.go:func:Service.Materialize:complexity","max":26,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/task/canvasbinding/materializer.go:func:Service.Materialize:lines","max":284,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
+    {"id":"internal/task/canvasbinding/materializer.go:func:Service.Materialize:lines","max":283,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
     {"id":"internal/task/canvasbinding/materializer.go:func:Service.materializeOutputs.func1:complexity","max":32,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/task/canvasbinding/media_versions.go:func:settleMediaVersion:complexity","max":36,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/task/canvasbinding/previs.go:func:Service.SubmitPrevis.func1:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},

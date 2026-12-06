@@ -28,10 +28,11 @@ type SinkRepository interface {
 	User(id string) (*model.User, error)
 }
 
-// Materializer is the canvas-side result writer. Materialize must be idempotent
-// by task identity and resolution version.
+// Materializer is the canvas-side result writer. MaterializeLeased must be
+// idempotent by task identity and resolution version and must derive authority
+// only from the validated execution lease.
 type Materializer interface {
-	Materialize(ctx context.Context, taskID string) error
+	MaterializeLeased(ctx context.Context, lease task.ExecutionLease) error
 }
 
 // SinkOptions wires the canvas result sink.
@@ -101,7 +102,7 @@ func (s *ResultSink) Deliver(ctx context.Context, lease task.ExecutionLease, env
 	if err := s.validateCanvasOwner(lease); err != nil {
 		return err
 	}
-	return s.materializer.Materialize(ctx, string(lease.TaskID))
+	return s.materializer.MaterializeLeased(ctx, lease)
 }
 
 func validateLeaseTarget(lease task.ExecutionLease) error {

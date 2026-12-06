@@ -108,7 +108,7 @@ func (a *Authorizer) authorize(ctx context.Context, repo Repository, principal i
 	if err != nil || user == nil || user.Status != model.UserStatusActive {
 		return identity.Grant{}, ErrAccountInactive
 	}
-	capabilities := principal.Capabilities.Intersect(canvasCapabilities())
+	capabilities := principalCanvasCapabilities(principal)
 	if !capabilities.Has(capability) {
 		return identity.Grant{}, ErrCapabilityMissing
 	}
@@ -141,6 +141,9 @@ func CommandAuthorizer(authorizer *Authorizer) func(context.Context, *repository
 		if strings.TrimSpace(principal.Subject()) == "" || !owner.Valid() {
 			return ErrPrincipalRequired
 		}
+		if !principalCanvasCapabilities(principal).Has(capability) {
+			return ErrCapabilityMissing
+		}
 		if strings.TrimSpace(canvasID) == "" {
 			user, err := tx.User(owner.ID)
 			if err != nil || user == nil || user.Status != model.UserStatusActive {
@@ -166,6 +169,24 @@ func capabilityForScope(scope string) (identity.Capability, bool) {
 
 func canvasCapabilities() identity.CapabilitySet {
 	return identity.NewCapabilitySet(identity.CapabilityRead, identity.CapabilityWrite)
+}
+
+// principalCanvasCapabilities prefers the authz-minted capability snapshot.
+// Legacy principals minted with OwnerScopes() have no capabilities yet, so
+// their canvas.* scopes are mapped for the migration window only. ID-08 tracks
+// deleting the scope fallback once every producer mints capabilities.
+func principalCanvasCapabilities(principal identity.Principal) identity.CapabilitySet {
+	if !principal.Capabilities.Empty() {
+		return principal.Capabilities.Intersect(canvasCapabilities())
+	}
+	capabilities := make(identity.CapabilitySet, 0, 2)
+	if principal.HasScope("canvas.read") {
+		capabilities = append(capabilities, identity.CapabilityRead)
+	}
+	if principal.HasScope("canvas.write") {
+		capabilities = append(capabilities, identity.CapabilityWrite)
+	}
+	return capabilities
 }
 
 // effectiveOwner tolerates legacy principals that only carry OwnerID. New code

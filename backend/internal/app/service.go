@@ -30,6 +30,7 @@ import (
 	"yingce/backend/internal/sms"
 	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
+	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 	"yingce/backend/internal/tools"
 	"yingce/backend/internal/workbench"
 )
@@ -107,6 +108,10 @@ type Service struct {
 	canvasCommands           *commands.Service
 	canvasTasks              *tasks.Service
 	canvasCommandMode        bool
+	canvasCommandErr         error
+	canvasResultSink         *canvasadapter.ResultSink
+	canvasResultSinkErr      error
+	canvasResultRouter       *taskmod.SinkRouter
 	observability            *observability.Aggregator
 	observabilityExporter    *observability.Exporter
 	mediaBatchMu             sync.Mutex
