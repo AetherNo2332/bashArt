@@ -601,12 +601,13 @@ export async function readCanvasConfirmedBaselineEntries(scope = getActiveUserSc
  * current={anchored:false 显式哨兵（B3）, builtAtSeq:0, content}。B2 防嵌套死锁：公开持锁入口、内部走无锁私有路径、
  * 不回调任何其它持锁公开函数；调用方若已持锁（缝内）严禁调用本函数。
  *
- * R5-B 边界澄清（回归修复：core-recheck 无锁重载断链，协调者裁决口径实现）：「确认持久写入关闭」约束的是
+ * R5-B 边界澄清（回归修复；**实施方修复建议，待协调者复审——尚无已批裁决**）：「确认持久写入关闭」约束的是
  * **新确认协议**（检查点键=新协议门禁，无锁/降级时永不落盘；配对提交降级 persisted:false 语义不变）。
  * 旧链基线键=D2 前既存缓存面，且读取侧（readCanvasConfirmedBaselineEntries）恒读磁盘——写入侧若在无锁环境
  * 只写会话镜像即构成读写不对称，破坏旧链「持久→重载回读」闭环（既有回归测试证明该语义在 D2 前是通的）。
- * 故无锁能力=环境无跨标签页互斥协作者：回退**单上下文直写磁盘**（并发面等价 D2 前整 map 直写）+诊断；
- * 磁盘亦不可写才回退会话镜像。裁定建议登记于修复报告，供协调者审议后写入设计文字。
+ * 故无 Web Locks 环境旧链写入回退为**兼容 D2 前的整 map 直写**（不新增跨标签页承诺；并发面与 D2 前等价，
+ * 但「无 Web Locks ≠ 单上下文」，与 R5-A「全写者同锁」的边界冲突由整阶段复审裁决）+诊断；磁盘不可写才镜像。
+ * 本处置=实施方建议，协调者复审裁决后才可写入设计文字。
  */
 export async function writeCanvasConfirmedBaselinesLegacy(entries: Array<{ canvasId: string; project: CanvasProject }>): Promise<boolean> {
     const scope = getActiveUserScope();
