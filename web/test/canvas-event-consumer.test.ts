@@ -1137,11 +1137,15 @@ test("BC3 改道·所有权分离：配对路径永不读写 LEGACY 键，LEGACY
     // 配对 commit（持锁环境）永不写 LEGACY 键；PAIRING 信封只含配对写。
     const store = createCanvasConfirmPairStore({ scopeProvider: () => scope });
     const pairDoc = titled("PAIR-COMMIT");
-    const commitResult = await store.commit({ ...storeCommitArgs("canvas", pairDoc, 2), contentHash: await hashOf(pairDoc) });
+    // 微修令：上方消费已产生 gen1 完成收口提交——手动 commit 必须取新鲜 CAS 期望（缺省 gen0/空 identity 会被 R5-C 正确拒绝）；前置身份钉住。
+    const fresh = await store.load("canvas");
+    expect(fresh.checkpoint?.generation).toBe(1);
+    const commitResult = await store.commit({ ...storeCommitArgs("canvas", pairDoc, 2, "e1", fresh.expected), contentHash: await hashOf(pairDoc) });
     expect(commitResult.status).toBe("committed");
     expect(commitResult.persisted).toBe(true);
     expect(disk.get(legacyKey)).toBe(legacyRaw);
     expect(readEnvelopeDisk().canvases["canvas"]!.current!.content.title).toBe("PAIR-COMMIT");
+    expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: 2, generation: 2 }); // 提交代次链连续（gen1→gen2）。
 });
 
 test("R1/配对域 scope 隔离：检查点与信封两键按账号键域隔离（#9 精神）；LEGACY 域归旧链（所有权不变式）", async () => {
