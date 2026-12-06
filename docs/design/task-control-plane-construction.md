@@ -798,3 +798,17 @@ R1 未关闭：ID-01/ID-02/ID-03/ID-06/ID-08/ID-12 仍需 R2–R5 的 task targe
 | `02d593c8a` | 新增 `task` 公共契约：类型化 `Spec`、`Submission/View/Event/Filter/Page`、Principal 驱动的 `ControlPlane`、`ExecutionLease.Validate`、`ExecutionControl`、`ResultEnvelope/ResultSink/SinkRouter` | `go test -count=1 ./internal/task -run 'TestContract'` 通过；`go test -count=1 ./internal/task ./internal/architecture` 通过 |
 
 R2 只定义契约，不实现生命周期；`SinkRouter` 已 fail-closed，但尚未被生产路径使用。ID-01/ID-02/ID-03/ID-06/ID-12 仍开放，由 R3 提交/租约和 R4/R5 适配器关闭。
+
+### 13.6 R3 实际结果（2026-12-06）
+
+| 提交 | 内容 | 验证 |
+| --- | --- | --- |
+| `91c22d89d` | `task.ControlService` 最小闭环：Principal 提交、target 事务内授权、owner 派生、幂等指纹、跨 owner 拒绝、lease 领取与 fencing；additive `TaskControlBinding`/`TaskIdempotency` 和迁移 v118 | `go test -count=1 ./internal/task ./internal/repository ./internal/database ./internal/architecture` 通过 |
+| `ed5ca7c8c` | 关闭迁移测试的 SQLite 连接，修复 Windows 下临时目录清理失败 | 同上定向用例通过 |
+| `8dfeb8481` | D1 基线用例的过期编辑租约改用 UTC 写入；原 fixture 在 UTC+8 下把“过期”写成未来，误触活跃锁 | `go test -count=1 ./internal/repository ./internal/task ./internal/database` 通过 |
+
+R3 关闭 ID-06 的公共查询/lease 部分，并在控制面内落实 ID-01/ID-02 的 target 授权与类型化引用；但 canvas/ecommerce 尚未注册 target authorizer 与 sink，`TaskForUser`、`OwnerScopes()` 旧路径仍在，ID-03/ID-08 留待 R4/R5。
+
+- v118 仅 additive：新增 `TaskControlBinding`、`TaskIdempotency`，回填既有 canvas binding 的 target，不以 `project_id = canvas_id` 作为新真相。
+- `Subscribe` 目前返回 `ErrSubscribeUnavailable`（技术债 `CONTROL-01`），不伪造事件表或 outbox。
+- `TestBaseline_DeleteCanvasProjectZeroCleanup` 首跑失败已定位为 fixture 时区错误（`time.Now()` 与仓储 UTC 比较不一致），修正后定向回归通过；生产删除语义未改。
