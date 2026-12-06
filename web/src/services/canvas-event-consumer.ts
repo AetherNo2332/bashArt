@@ -760,8 +760,11 @@ export function isCanvasEventPersistenceDegraded(canvasId: string): boolean {
     return Boolean(context?.degraded) || resolvePairLocks() === null;
 }
 
-/** 诊断读取（D2-24/D2-25 可观测义务）：顺序项忽略累计、数据承载失败连续计数、降级态、最近提交。 */
-export function getCanvasCatchUpDiagnostics(canvasId: string): { ignoredOrderTotal: number; ignoredFailureStreak: number; degraded: boolean; lastCommitted: CanvasConfirmCheckpoint | null } | null {
+/** 诊断快照形态（实验性登记：形态随 D2 定向证据批可能增补字段，消费方以可选链读取）。 */
+export type CanvasCatchUpDiagnostics = { ignoredOrderTotal: number; ignoredFailureStreak: number; degraded: boolean; lastCommitted: CanvasConfirmCheckpoint | null };
+
+/** 诊断读取（D2-24/D2-25 可观测义务；切片 C 展示降级/ignored 诊断用）。 */
+export function getCanvasCatchUpDiagnostics(canvasId: string): CanvasCatchUpDiagnostics | null {
     const context = catchUpContexts.get(canvasId);
     if (!context) return null;
     return { ignoredOrderTotal: context.ignoredOrderTotal, ignoredFailureStreak: context.ignoredFailureStreak, degraded: context.degraded, lastCommitted: context.lastCommitted };

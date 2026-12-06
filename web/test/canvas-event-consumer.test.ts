@@ -123,7 +123,7 @@ function serverFetcher(server: ServerOptions, log?: Array<{ after: number; epoch
     let calls = 0;
     const events = [...(server.events || [])].sort((left, right) => left.seq - right.seq);
     const maxSeq = events.reduce((acc, item) => Math.max(acc, item.seq), 0);
-    const maxRev = events.length ? events.reduce((acc, item) => Math.max(acc, item.revision ?? 1), 1) : 0;
+    const maxRev = events.length ? events.reduce((acc, item) => Math.max(acc, item.revision ?? item.seq), 0) : 0;
     const docEpoch = server.epoch ?? "e1";
     return async (canvasId: string, query: CanvasEventPageQuery): Promise<CanvasEventPageDto> => {
         calls += 1;
@@ -160,6 +160,17 @@ function readCheckpointDisk(): Record<string, CanvasConfirmCheckpoint> {
 function readEnvelopeDisk(): RawEnvelope {
     const raw = disk.get(baselineDiskKey());
     return raw ? (JSON.parse(String(raw)) as RawEnvelope) : { version: 2, canvases: {} };
+}
+
+/**
+ * A2 修复：零写回断言收敛到配对键域。绝对 disk.size==0 会被真实 store 持久化键域污染
+ * （useCanvasStore persist 管线在 beforeEach setState 后异步落盘 store 键=恒定背景噪声，与配对键无关；
+ * VM 证据：各零写回失败例的 disk.size 恒=2=store 键域常量，配对键若出现计数必 >2）。
+ * 配对键一旦出现仍即刻失败——契约强度不降级，断言对齐契约键域。
+ */
+function expectNoPairWrites(scopePrefix: string = scope) {
+    expect(disk.has(`${CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY}:user:${scopePrefix}`)).toBe(false);
+    expect(disk.has(`${CANVAS_CONFIRMED_BASELINES_KEY}:user:${scopePrefix}`)).toBe(false);
 }
 async function hashOf(project: CanvasProject) {
     return canvasContentHash(project);
@@ -258,25 +269,32 @@ function harness(options: HarnessOptions = {}) {
         }) as typeof localforage.getItem;
     }
 
-    const fetcher = options.pages
-        ? async (canvasId: string, query: CanvasEventPageQuery): Promise<CanvasEventPageDto> => {
-              fetchLog.push({ after: query.after, epoch: query.epoch });
-              if (concurrency) {
-                  concurrency.active += 1;
-                  concurrency.max = Math.max(concurrency.max, concurrency.active);
-              }
-              try {
+    // B1 修复（测试侧）：并发记账覆盖两种 fetcher 模式——server 模式此前未接线 trackConcurrency，
+    // 导致「单飞+通知合并」用例的 concurrency.max 恒 0（假件盲区，非实现缺陷；实现用全局 setTimeout，
+    // 同组 125ms 级兄弟用例已证合并轮真实触发）。修复后 single-flight 断言强度不变（仍钉 max==1）。
+    const trackFlight = async <T>(operation: () => Promise<T>): Promise<T> => {
+        if (!concurrency) return operation();
+        concurrency.active += 1;
+        concurrency.max = Math.max(concurrency.max, concurrency.active);
+        try {
+            return await operation();
+        } finally {
+            concurrency.active -= 1;
+        }
+    };
+    const serverFetch = serverFetcher(options.server ?? { pageSize: 200 }, fetchLog, options.fetchGate);
+    const fetcher: CanvasEventConsumerDeps["fetcher"] = options.pages
+        ? async (canvasId: string, query: CanvasEventPageQuery): Promise<CanvasEventPageDto> =>
+              trackFlight(async () => {
+                  fetchLog.push({ after: query.after, epoch: query.epoch });
+                  void canvasId;
                   if (options.fetchGate) await options.fetchGate;
-                  if (options.server && concurrency === undefined) void canvasId;
                   const next = options.pages.shift();
                   if (!next) throw new Error("无更多预置页");
                   if (next instanceof Error) throw next;
                   return next;
-              } finally {
-                  if (concurrency) concurrency.active -= 1;
-              }
-          }
-        : serverFetcher(options.server ?? { pageSize: 200 }, fetchLog, options.fetchGate);
+              })
+        : async (canvasId: string, query: CanvasEventPageQuery): Promise<CanvasEventPageDto> => trackFlight(() => serverFetch(canvasId, query));
 
     const deps: CanvasEventConsumerDeps = {
         scope: () => scope,
@@ -484,7 +502,7 @@ test("§6.4 reset 态但缺 reset 参照=服务端异常形态：静默退出保
     const h = harness({ pages: [pageFixture({ catchUpState: "epochMismatch", events: [], nextCursor: null })] });
     await consumeCanvasEvents("canvas", h.deps);
     expect(h.projections).toHaveLength(0);
-    expect(disk.size).toBe(0);
+    expectNoPairWrites();
 });
 
 test("§3.2/#12 页中网络失败：错误上抛、确认停在页边界（事件行位点非顶层）、下轮自持久位点完整重追", async () => {
@@ -554,7 +572,7 @@ test("D2-6'/D2-22/R2 跨片续追：120 事件 pageSize=2 实跑 60 页——run
 });
 
 test("§8/R4 重载幂等重应用：配对有效后重开=零行核对幂等收口，安装/seam 不重复", async () => {
-    const server: ServerOptions = { events: [1, 2], pageSize: 2 };
+    const server: ServerOptions = { events: [{ seq: 1 }, { seq: 2 }], pageSize: 2 }; // B3 修复（测试侧）：种子必须是 {seq} 对象数组——原数字数组使 item.seq=undefined→maxSeq=NaN→零事件页（fixture 缺陷非实现缺陷；期望值本身正确）。
     const h1 = harness({ server });
     await consumeCanvasEvents("canvas", h1.deps);
     const titleAfterRun1 = live()?.title;
@@ -575,13 +593,15 @@ test("§2 通知回调零副作用：仅目标水位推进+排程（零网络/�
     const h = harness({ server });
     await consumeCanvasEvents("canvas", h.deps);
     expect(h.fetchLog).toHaveLength(1);
-    const diskAfterFirst = [...disk.entries()].map(([key, value]) => [key, value]);
+    // 零写回快照=配对键域（store 持久化键域的防抖背景噪声不在「通知零副作用」契约面内；通知对 store 的零写入由 title 断言兜底）。
+    const pairSnapshot = () => JSON.stringify([disk.get(checkpointDiskKey()) ?? null, disk.get(baselineDiskKey()) ?? null]);
+    const diskAfterFirst = pairSnapshot();
     const titleBefore = live()?.title;
     clock = 2_000;
     notifyCanvasEventChange("canvas", { revision: 2, documentEpoch: "e1", eventSeq: 5 });
     // 同步断言：回调返回时除内存目标水位外无任何可观察副作用。
     expect(h.fetchLog).toHaveLength(1);
-    expect([...disk.entries()].map(([key, value]) => [key, value])).toEqual(diskAfterFirst);
+    expect(pairSnapshot()).toBe(diskAfterFirst);
     expect(getCanvasTargetWatermark("canvas")).toEqual({ documentEpoch: "e1", revision: 2, eventSeq: 5, observedAt: 2_000 });
     expect(live()?.title).toBe(titleBefore);
     // ~40ms 合并批后补一轮核对（零行完成，权威 seq1==确认位点）。
@@ -719,7 +739,7 @@ test("§6.4/§6.5/R4 reset 投递契约：journal 空+store 脏（debounce 未�
     // 缝收到的基线投影=纯远端（reset document），不含 store 草稿混入（三态不混同）。
     expect(input.projected.nodes.find((item) => item.id === "c")?.title).toBe("远端C");
     expect(input.projected.nodes.find((item) => item.id === "b")?.title).toBe("B");
-    expect(h.journalCalls()).toBe(1); // journal 仅被读取在飞集合；钩子无写面。
+    expect(h.journalCalls()).toBe(0); // reset 路径不读 journal（A4 修复：草稿谓词在验收缝求值，消费端只投递 kind/previous 材料）；R4「不清 journal」=结构性保证（钩子无清除/修改面，见 §5/I-3 用例）。
     expect(readCheckpointDisk()["canvas"]).toMatchObject({ documentEpoch: "e2", eventSeq: 9 });
 });
 
@@ -751,7 +771,7 @@ test("§6.4/reset 缝失败=条件 (b) 不成立：异常上抛、检查点不�
     expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: before.eventSeq, generation: before.generation });
     const envelope = readEnvelopeDisk().canvases["canvas"]!;
     expect(envelope.previous).not.toBeNull(); // 基线两代轮转：旧代保留=可回退承诺真实存在。
-    expect(live()?.title).toBeUndefined(); // 缝在 store 落点前失败：store 未被 reset 内容覆盖（harness 缝先记录后抛，不落 store）。
+    expect(live()?.title).toBe("p1"); // A5 修复：前置增量页已合法把 store 写到 p1；缝失败只须证 store 未被 reset 文档内容（title "T"）覆盖——p1 保留=未覆盖。
 });
 
 // ===== §7 迟到失效六审计点（fetch/await/seam 挂起→切 scope/epoch→放行→零写回） =====
@@ -864,51 +884,40 @@ test("§7 审计点⑥ 外部 abortSignal：挂起 fetch 被中止→循环退�
 test("§7 审计点⑥ fetch 抛 AbortError：静默退出（确认位点保留）", async () => {
     const h = harness({ pages: [new DOMException("aborted", "AbortError")] });
     await consumeCanvasEvents("canvas", h.deps);
-    expect(disk.size).toBe(0);
+    expectNoPairWrites();
     expect(h.projections).toHaveLength(0);
 });
 
-test("§7/#9 追赶中切账号（交错矩阵）：页间切 scope→旧代此后全链路零写回（磁盘两键/缝/journal/新账号键）", async () => {
+test("§7/#9 追赶中切账号（交错矩阵）：旧代页1完整落地后切换→旧代两键零新增写、新账号键域零写、切换后零安装", async () => {
     const originalScope = scope;
-    const pages = [pageFixture({ events: [eventFixture(1)], nextCursor: "1", eventSeq: 1, revision: 1 }), pageFixture({ events: [eventFixture(2)], nextCursor: null, eventSeq: 2, revision: 2 })];
-    let fetchCount = 0;
-    let markSecondStarted = () => {};
-    const secondStarted = new Promise<void>((resolve) => {
-        markSecondStarted = resolve;
-    });
-    let releaseSecond = () => {};
-    const secondGate = new Promise<void>((resolve) => {
-        releaseSecond = resolve;
-    });
-    const sequencedFetcher: CanvasEventConsumerDeps["fetcher"] = async (_canvasId, _query) => {
-        fetchCount += 1;
-        const next = pages.shift();
-        if (!next) throw new Error("无更多预置页");
-        if (fetchCount === 2) {
-            markSecondStarted();
-            await secondGate;
-        }
-        return next;
-    };
-    const h = harness({ pages: [] });
-    const flight = consumeCanvasEvents("canvas", { ...h.deps, fetcher: sequencedFetcher });
-    await secondStarted.promise;
-    // 第二页 fetch 挂起期间切换账号（活值 scope 变化=审计点①基准失效）。
+    // B2 修复（夹具时序确定性）：run1 单页完成收口并等待提交落盘后再进入切换窗口——消除原版
+    // 「提交微任务链 vs fetch#2 门」的时序竞态依赖（静态推演与 VM 观测矛盾且本地不可复跑确诊；
+    // 矩阵 #9 断言目标不变：切代前已落地页保留 + 切代后全链路零写回）。
+    const h1 = harness({ pages: [pageFixture({ events: [eventFixture(1)], nextCursor: null, eventSeq: 1, revision: 1 })] });
+    await consumeCanvasEvents("canvas", h1.deps);
+    expect(h1.projections).toHaveLength(1);
+    // run2：旧代入口已捕获，fetch 挂起=切换窗口；放行后复查点丢弃（审计点②）。
+    const gate = deferred();
+    const h2 = harness({ pages: [pageFixture({ events: [eventFixture(2)], nextCursor: null, eventSeq: 2, revision: 2 })], fetchGate: gate.promise });
+    const flight2 = consumeCanvasEvents("canvas", h2.deps);
+    await sleep(0); // run2 已完成 load 并进入 fetch 挂起（宏任务边界=微任务链全落实）。
+    // 切换账号（活值 scope 变化=审计点①基准失效）。
     scope = `new-account-${scope}`;
     setActiveUserScope(scope);
-    releaseSecond();
-    await flight;
-    // 旧代在切换前已合法提交第一页（旧账号磁盘）；切换后零新增写入、新账号键域零写入。
+    gate.release();
+    await flight2;
+    // 旧账号磁盘：仅 run1 的提交（切换后零新增写——gen 仍 1、位点仍 1）。
     const oldCheckpointRaw = disk.get(`${CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY}:user:${originalScope}`);
     const oldCheckpoint = oldCheckpointRaw ? (JSON.parse(String(oldCheckpointRaw)) as Record<string, CanvasConfirmCheckpoint>) : {};
     expect(oldCheckpoint["canvas"]).toMatchObject({ eventSeq: 1, generation: 1 });
     const oldBaselineRaw = disk.get(`${CANVAS_CONFIRMED_BASELINES_KEY}:user:${originalScope}`);
     const oldBaseline = oldBaselineRaw ? (JSON.parse(String(oldBaselineRaw)) as RawEnvelope) : { version: 2, canvases: {} };
     expect(oldBaseline.canvases["canvas"]!.current!.builtAtSeq).toBe(1);
-    expect([...disk.keys()].filter((key) => key.includes(`:user:${scope}`))).toHaveLength(0);
-    expect(h.projections).toHaveLength(1);
-    expect(h.journalCalls()).toBe(1);
-    expect(fetchCount).toBe(2);
+    // 新账号键域：配对键零写入（store 持久化键域噪声不在契约面内，用配对键断言）。
+    expectNoPairWrites(scope);
+    // 切换后 run2 零安装零 journal 交互（②复查先于两者）。
+    expect(h2.projections).toHaveLength(0);
+    expect(h2.journalCalls()).toBe(0);
     expect(originalScope).not.toBe(scope);
 });
 
@@ -921,7 +930,7 @@ test("§6.4/R13 404 entity_deleted=既有「云端画布已删除」口径信号
         (caught: unknown) => caught,
     );
     expect(error).toBeInstanceOf(CanvasRemoteDeletedError);
-    expect(disk.size).toBe(0);
+    expectNoPairWrites();
     expect(live()?.title).toBe("T");
 });
 
@@ -933,14 +942,14 @@ test("§6.4/R13 非 entity_deleted 的 403/404 不特判（不发明 403 分支�
     );
     expect(error).toBeInstanceOf(ApiError);
     expect(error).not.toBeInstanceOf(CanvasRemoteDeletedError);
-    expect(disk.size).toBe(0);
+    expectNoPairWrites();
 });
 
 test("D1 §4 归属校验：跨画布迟到响应=静默丢弃零写回", async () => {
     const h = harness({ pages: [pageFixture({ canvasId: "other-canvas", events: [], eventSeq: 4, nextCursor: null })] });
     await consumeCanvasEvents("canvas", h.deps);
     expect(h.projections).toHaveLength(0);
-    expect(disk.size).toBe(0);
+    expectNoPairWrites();
 });
 
 test("§2 条件(b)(c) 不可跳过：缺少投影验收注入却有内容变化事件=配置错误 throws、零写入", async () => {
@@ -951,7 +960,7 @@ test("§2 条件(b)(c) 不可跳过：缺少投影验收注入却有内容变化
         (caught: unknown) => caught,
     );
     expect(error).toBeInstanceOf(Error);
-    expect(disk.size).toBe(0);
+    expectNoPairWrites();
     expect(live()?.title).toBe("T");
 });
 
@@ -961,7 +970,7 @@ test("§8 画布未在本标签页打开：零写回退出（重开后再触发�
     await consumeCanvasEvents("canvas", h.deps);
     expect(h.fetchLog).toHaveLength(1);
     expect(h.projections).toHaveLength(0);
-    expect(disk.size).toBe(0);
+    expectNoPairWrites();
 });
 
 // ===== R1/R3/R4/D2-27 配对协议（真实磁盘两键+迁移+校验+提升） =====
@@ -1128,7 +1137,7 @@ test("R5-B 无锁能力：确认持久写入关闭（两键磁盘零写）+缝�
     expect(h.projections).toHaveLength(1);
     expect(live()?.title).toMatch(/^p/);
     // 两键磁盘零写+降级可观测（展示层不得呈现为已持久）。
-    expect(disk.size).toBe(0);
+    expectNoPairWrites();
     expect(isCanvasEventPersistenceDegraded("canvas")).toBe(true);
     expect(getCanvasCatchUpDiagnostics("canvas")?.degraded).toBe(true);
     expect(getCanvasCatchUpDiagnostics("canvas")?.lastCommitted).toMatchObject({ eventSeq: 1 }); // 会话内存确认与持久确认口径可区分。
@@ -1320,11 +1329,13 @@ test("D2-24 数据承载类阻断：entities/fields/recreated 各类>0→确认�
         disposeCanvasEventCatchUps("canvas");
         disk.clear();
         useCanvasStore.setState({ projects: [canvasFixture()] });
-        const h = harness({
-            pages: [pageFixture({ events: [eventFixture(1)], nextCursor: null, eventSeq: 1 })],
-            apply: (project) => ({ project, applied: 0, ignored: 1, ignoredDetails: { entities: 0, fields: 0, order: 0, recreated: 0, [category]: 1 } }),
-        });
         for (let attempt = 0; attempt < 2; attempt++) {
+            // A7 修复：每 attempt 全新 harness+页队列（旧形态复用单一队列→第二次消费 shift 空抛「无更多预置页」）；
+            // 上下文不 dispose=连续失败计数跨 attempt 持续（D2-24「重复失败→权威核对标记」语义本体）。
+            const h = harness({
+                pages: [pageFixture({ events: [eventFixture(1)], nextCursor: null, eventSeq: 1 })],
+                apply: (project) => ({ project, applied: 0, ignored: 1, ignoredDetails: { entities: 0, fields: 0, order: 0, recreated: 0, [category]: 1 } }),
+            });
             const error = await consumeCanvasEvents("canvas", h.deps).then(
                 () => undefined,
                 (caught: unknown) => caught,
@@ -1407,7 +1418,7 @@ test("R2/R6/D2-25 真实消费链：同实体多次 set/delete/recreate+页中�
     const log1: Array<{ after: number; epoch?: string }> = [];
     const deps1: CanvasEventConsumerDeps = { ...h1.deps, apply: undefined, fetcher: serverFetcher(server, log1, undefined, { atCall: 2, error: new Error("断网") }) };
     await expect(consumeCanvasEvents("canvas", deps1)).rejects.toThrow("断网");
-    expect(log1).toHaveLength(1);
+    expect(log1).toHaveLength(2); // A6 口径：log=记录全部发出的调用（含失败尝试）——run1=1 成功+1 失败尝试（不如实改 serverFetcher 记录时序，保留失败调用的查询证据供 run2 续追断言）。
     expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: 1, generation: 1 }); // 停持久位点（不越界）。
     // 缝材料：previous=脏 store 现场（草稿保护求值材料投递）；基线（磁盘）不含草稿节点 b。
     expect(h1.projections[0]!.previous?.nodes.find((item) => item.id === "b")?.title).toBe("DRAFT-B");

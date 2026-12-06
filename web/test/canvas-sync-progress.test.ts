@@ -146,6 +146,30 @@ const defaultLeases = { reset() {}, session: () => "test-session", versions: () 
 export let canvasEditLeases = defaultLeases;
 export const setLeaseClient = client => { canvasEditLeases = client ?? defaultLeases; };
 export const useCanvasHistoryStore = {};
+// ===== PR189-D2 切片 B 加法桩面（canvas-event-consumer 隔离替身）=====
+// 隔离 harness 不加载真实消费模块；本组测试不触碰消费链（runCanvasEventCatchUp 无调用方），
+// 桩行为语义=模块链接可满足 + 基线键写入的既有可观测面保留（saveHook 触发时机与 fixture.data 键域与旧链同通道，
+// 「冲突重建基线期间切换账号」类用例依赖 baseline 键写入事件注入切换）。
+export class CanvasRemoteDeletedError extends Error { constructor(canvasId) { super("云端画布已删除: " + canvasId); this.name = "CanvasRemoteDeletedError"; } }
+export const consumeCanvasEvents = async () => {};
+export const disposeCanvasEventCatchUps = () => {};
+export const notifyCanvasEventChange = () => {};
+export const hasCanvasEventResetCheck = () => false;
+export const isCanvasEventPersistenceDegraded = () => false;
+export const readCanvasEventConfirmCheckpoint = async () => null;
+export const deriveCanvasSyncPhase = () => "synced";
+export const getCanvasTargetWatermark = () => null;
+export const getCanvasCatchUpDiagnostics = () => null;
+export async function readCanvasConfirmedBaselineEntries(readScope) {
+    const raw = await localForageStorageForScope(readScope).getItem("yingce:canvas-confirmed-baselines");
+    if (!raw) return [];
+    try { const parsed = JSON.parse(raw); return Array.isArray(parsed) ? parsed : []; } catch { return []; }
+}
+export async function writeCanvasConfirmedBaselinesLegacy(entries) {
+    const value = JSON.stringify((entries ?? []).map((entry) => ({ ...(entry.project ?? {}), id: entry.project?.id ?? entry.canvasId })));
+    await localForageStorageForScope(fixture.scope).setItem("yingce:canvas-confirmed-baselines", value);
+    return true;
+}
 `,
 );
 copySource("services/api/resources.ts", "resources.ts");

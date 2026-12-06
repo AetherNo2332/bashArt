@@ -33,16 +33,23 @@ import { CanvasRemoteDeletedError, consumeCanvasEvents, disposeCanvasEventCatchU
 const syncSingleFlight = createSyncSingleFlight();
 
 export { numberValue } from "./user-data-sync-media";
-// PR189-D2(§10 切片 B)：事件消费对外面（通知零副作用入口/确认检查点窄读/降级可观测/处置协作点）；页面接线（切片 C）依赖此导出面。
+// PR189-D2(§10 切片 B)：事件消费对外面（通知零副作用入口/确认检查点窄读/降级可观测/处置协作点/三标志派生与诊断）；
+// 页面接线（切片 C）依赖此导出面——C 不得本地复制派生逻辑（漂移风险），一律经此消费。
 export {
     notifyCanvasEventChange,
     disposeCanvasEventCatchUps,
     hasCanvasEventResetCheck,
     isCanvasEventPersistenceDegraded,
     readCanvasEventConfirmCheckpoint,
+    // 追加令（切片 C 依赖面）：派生相位纯函数（入参=三独立标志+必要信号，出参=六态枚举，无副作用）/目标水位读取/诊断读取。
+    deriveCanvasSyncPhase,
+    getCanvasTargetWatermark,
+    getCanvasCatchUpDiagnostics,
     type CanvasConfirmCheckpoint,
     type CanvasConfirmWatermark,
     type CanvasTargetWatermark,
+    type CanvasSyncDisplayPhase,
+    type CanvasCatchUpDiagnostics,
 } from "@/services/canvas-event-consumer";
 
 let activeRemoteUserId = "";
