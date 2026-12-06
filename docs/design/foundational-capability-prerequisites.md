@@ -498,6 +498,14 @@
 - 不得删除断言、跳过负例、放宽 fail-closed 或用 happy path 替代；
 - 软门禁不阻断单阶段开发，但阻断汇总交付。
 
+### 9.4 当前登记在案的软门禁
+
+| 债务 ID | 现象 | 根因 | 归属 | 退出条件 |
+| --- | --- | --- | --- | --- |
+| `CAPABILITY-APP-SHRINK-01` | `go test ./internal/architecture` 的 `TestAppShrinkBaselineMatchesHEAD` 红：87 条 app 文件行数/导出声明超冻结值，另有 1 个新增 app 文件（`internal/app/cloud_agent_observability_test.go`） | 基础能力线在 `internal/app` 内接线（审计、关联、脱敏、渠道、恢复、云 Agent），与同期落地的 app-shrink 棘轮正面冲突；棘轮按“只减不增”冻结了接线前的 app 形态 | 基础能力线 S2 与 app 拆空轨道共同所有 | 把 app 侧接线实现移入对应域包（`audit`/`correlation`/`redact`/渠道域/`cloudagent`），app 只保留转发；移完后基线只降不增，`cloud_agent_observability_test.go` 随实现迁出 `internal/app`。退出阶段 `R6e`/`R6f` |
+
+该债务不改变硬门禁：跨账号、空 Principal、禁用账号、过期 lease、fail closed、脱敏不回退。允许在快速迭代期红，但不得通过放宽基线、删除断言或把新文件登记进 `app_shrink_baseline.json` 来“修绿”。
+
 ## 10. 风险与反模式
 
 | 反模式 | 后果 |
