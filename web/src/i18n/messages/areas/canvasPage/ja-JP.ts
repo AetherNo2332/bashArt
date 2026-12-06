@@ -202,8 +202,14 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
     },
     syncStatus: {
         syncing: "キャンバスを同期中",
-        synced: "同期済み",
+        synced: "クラウドに保存済み",
         notSynced: "未同期",
+        pendingLocal: "保存待ちの変更があります",
+        submitting: "送信中",
+        catchingUp: "クラウドの更新を同期中",
+        resetting: "クラウドキャンバスを調整中",
+        conflict: "同期の競合",
+        sessionOnly: "このセッションのみ同期済み（永続化されていません）",
     },
     selectionToolbar: {
         ariaLabel: "複数選択ノードのレイアウトツール",

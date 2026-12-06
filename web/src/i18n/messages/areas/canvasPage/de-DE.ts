@@ -202,8 +202,14 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
     },
     syncStatus: {
         syncing: "Arbeitsfläche wird synchronisiert",
-        synced: "Synchronisiert",
+        synced: "In der Cloud gespeichert",
         notSynced: "Noch nicht synchronisiert",
+        pendingLocal: "Änderungen warten auf Speichern",
+        submitting: "Wird übermittelt",
+        catchingUp: "Cloud-Aktualisierungen werden synchronisiert",
+        resetting: "Cloud-Leinwand wird abgeglichen",
+        conflict: "Synchronisierungskonflikt",
+        sessionOnly: "Nur in dieser Sitzung synchronisiert, nicht dauerhaft gespeichert",
     },
     selectionToolbar: {
         ariaLabel: "Layout-Werkzeuge für Mehrfachauswahl",
