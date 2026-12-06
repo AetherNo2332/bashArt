@@ -31,11 +31,17 @@ export type CanvasChangeSet = {
     recreatedEntities?: Record<string, boolean>;
 };
 
-/** 应用结果：applied=本次正常消费的映射数（含幂等空操作）；ignored=因防御原因跳过的映射数。 */
+/** 应用结果：applied=本次正常消费的映射数（含幂等空操作）；ignored=因防御原因跳过的映射数（=ignoredDetails 四类合计）。 */
 export type CanvasChangeSetApplication = {
     project: CanvasProject;
     applied: number;
     ignored: number;
+    /**
+     * ignored 按类别明细（D2-24 加法扩展，既有字段与语义不变）：消费者据此逐类处置——
+     * entities/fields/recreated=数据承载变更未安装（确认不得推进）；order=指向不存在/已删除实体的
+     * 顺序引用项（可证明无数据承载效果，逐类放行+诊断日志）。禁止消费者凭汇总 ignored 猜类型。
+     */
+    ignoredDetails: { entities: number; fields: number; order: number; recreated: number };
 };
 
 type CanvasEntityTarget = { list: "nodes" | "connections"; id: string };
@@ -90,7 +96,8 @@ export function applyCanvasChangeSet(project: CanvasProject, changes: CanvasChan
     let nodesTouched = false;
     let connectionsTouched = false;
     let applied = 0;
-    let ignored = 0;
+    // ignored 按类别分计数（D2-24）：ignored 汇总值恒等于四类合计，既有语义不变。
+    const ignoredDetails = { entities: 0, fields: 0, order: 0, recreated: 0 };
     const fieldPatches: Record<string, unknown> = {};
 
     // ① entities：key 前缀路由到对应数组；delete=按 id 移除（不在本地投影中为
@@ -98,7 +105,7 @@ export function applyCanvasChangeSet(project: CanvasProject, changes: CanvasChan
     for (const change of changes.entities || []) {
         const target = parseCanvasEntityKey(change.key || "");
         if (!target) {
-            ignored += 1;
+            ignoredDetails.entities += 1;
             continue;
         }
         if (change.delete) {
@@ -115,7 +122,7 @@ export function applyCanvasChangeSet(project: CanvasProject, changes: CanvasChan
         const value = change.value;
         // 同后端「变更实体 ID 无效」的校验点；前端防御口径=不抛错、计数跳过。
         if (!value || typeof value.id !== "string" || value.id !== target.id) {
-            ignored += 1;
+            ignoredDetails.entities += 1;
             continue;
         }
         if (target.list === "nodes") {
@@ -132,7 +139,7 @@ export function applyCanvasChangeSet(project: CanvasProject, changes: CanvasChan
     for (const [key, change] of Object.entries(changes.fields || {})) {
         if (key === "nodes" || key === "connections") {
             // 实体数组名是后端也拒绝的非法变更字段，绝不让它经 fields 污染投影。
-            ignored += 1;
+            ignoredDetails.fields += 1;
             continue;
         }
         applied += 1;
@@ -144,14 +151,14 @@ export function applyCanvasChangeSet(project: CanvasProject, changes: CanvasChan
         const reordered = reorderCanvasItems(nodes, changes.nodeOrder);
         nodes = reordered.list;
         nodesTouched = true;
-        ignored += reordered.unknown;
+        ignoredDetails.order += reordered.unknown;
         applied += 1;
     }
     if (changes.connectionOrder !== undefined) {
         const reordered = reorderCanvasItems(connections, changes.connectionOrder);
         connections = reordered.list;
         connectionsTouched = true;
-        ignored += reordered.unknown;
+        ignoredDetails.order += reordered.unknown;
         applied += 1;
     }
 
@@ -159,7 +166,7 @@ export function applyCanvasChangeSet(project: CanvasProject, changes: CanvasChan
     // entities 通道承载；此表只作标记消费（不动 undo 栈，设计 §4 登记待复审）。
     for (const [key, recreated] of Object.entries(changes.recreatedEntities || {})) {
         if (!recreated || !parseCanvasEntityKey(key)) {
-            ignored += 1;
+            ignoredDetails.recreated += 1;
             continue;
         }
         applied += 1;
@@ -169,5 +176,6 @@ export function applyCanvasChangeSet(project: CanvasProject, changes: CanvasChan
     if (nodesTouched) next.nodes = nodes;
     if (connectionsTouched) next.connections = connections;
     for (const [key, value] of Object.entries(fieldPatches)) (next as Record<string, unknown>)[key] = value;
-    return { project: next, applied, ignored };
+    const ignored = ignoredDetails.entities + ignoredDetails.fields + ignoredDetails.order + ignoredDetails.recreated;
+    return { project: next, applied, ignored, ignoredDetails };
 }

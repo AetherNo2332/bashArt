@@ -28,18 +28,18 @@ import { collectLocalMediaKeys, ensureRemoteResourceReferences, restoreRemoteTex
 import { submitCanvasMutationBatches, type CanvasMutationBatchState } from "./canvas-mutation-batches";
 import { canvasEditLeases } from "./canvas-edit-leases";
 import { CanvasSyncPendingError, createSyncSingleFlight, waitForCanvasSync, rememberSyncRecovery } from "@/lib/canvas/sync-recovery";
-import { CanvasRemoteDeletedError, consumeCanvasEvents, disposeCanvasEventCatchUps } from "@/services/canvas-event-consumer";
+import { CanvasRemoteDeletedError, consumeCanvasEvents, disposeCanvasEventCatchUps, readCanvasConfirmedBaselineEntries, writeCanvasConfirmedBaselinesLegacy } from "@/services/canvas-event-consumer";
 
 const syncSingleFlight = createSyncSingleFlight();
 
 export { numberValue } from "./user-data-sync-media";
-// PR189-D2(§10 切片 B)：事件消费对外面（通知零副作用入口/确认检查点窄读写/处置协作点）；页面接线（切片 C）依赖此导出面。
+// PR189-D2(§10 切片 B)：事件消费对外面（通知零副作用入口/确认检查点窄读/降级可观测/处置协作点）；页面接线（切片 C）依赖此导出面。
 export {
     notifyCanvasEventChange,
     disposeCanvasEventCatchUps,
     hasCanvasEventResetCheck,
+    isCanvasEventPersistenceDegraded,
     readCanvasEventConfirmCheckpoint,
-    writeCanvasEventConfirmCheckpoint,
     type CanvasConfirmCheckpoint,
     type CanvasConfirmWatermark,
     type CanvasTargetWatermark,
@@ -73,7 +73,7 @@ type PendingCanvasMutation = CanvasMutationBatchState & {
 };
 const pendingCanvasMutations = new Map<string, PendingCanvasMutation>();
 const pendingCanvasMutationKey = "yingce:canvas-mutation-journal";
-const confirmedCanvasBaselineKey = "yingce:canvas-confirmed-baselines";
+// PR189-D2(R1/D2-27)：基线键常量收敛至 consumer（CANVAS_CONFIRMED_BASELINES_KEY，v2 信封）；本文件原私有常量已无直接读写点。
 const unbasedProjects = new Set<string>();
 let syncFirstQueuedAt = 0;
 let pendingJournalScope = "";
@@ -241,30 +241,28 @@ function newCanvasMutationId() {
 async function loadConfirmedCanvasBaselines() {
     const scope = getActiveUserScope();
     const epoch = sessionEpoch;
-    const raw = await localForageStorageForScope(scope).getItem(confirmedCanvasBaselineKey);
-    if (!raw || scope !== getActiveUserScope() || epoch !== sessionEpoch) return;
-    let projects: CanvasProject[];
-    try {
-        const parsed: unknown = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return;
-        projects = parsed;
-    } catch {
-        return;
-    }
+    // PR189-D2(R1/D2-27)：基线键读取收敛到 consumer 加锁 v2 信封访问器（旧数组迁移+逐代哈希校验失配即弃由访问器完成）；
+    // 本函数保留旧链内存视图纪律（reference 投影重算+代次复查），行为对既有调用方透明。
+    const projects = await readCanvasConfirmedBaselineEntries(scope);
+    if (scope !== getActiveUserScope() || epoch !== sessionEpoch) return;
     for (const project of projects) {
         if (!project?.id || !Array.isArray(project.nodes) || !Array.isArray(project.connections) || !project.remoteContentHash) continue;
-        const storedHash = await canvasContentHash(project);
-        if (scope !== getActiveUserScope() || epoch !== sessionEpoch) return;
-        if (project.remoteContentHash !== storedHash) continue;
         const projected = projectCanvasReferenceConnections(project);
-        const hash = projected === project ? storedHash : await canvasContentHash(projected);
-        if (scope !== getActiveUserScope() || epoch !== sessionEpoch) return;
-        acknowledgedProjects.set(project.id, projected === project ? project : { ...projected, remoteContentHash: hash });
+        if (projected !== project) {
+            const hash = await canvasContentHash(projected);
+            if (scope !== getActiveUserScope() || epoch !== sessionEpoch) return;
+            acknowledgedProjects.set(project.id, { ...projected, remoteContentHash: hash });
+            continue;
+        }
+        acknowledgedProjects.set(project.id, project);
     }
 }
 
 async function persistConfirmedCanvasBaselines() {
-    await localForageStorageForScope(getActiveUserScope()).setItem(confirmedCanvasBaselineKey, JSON.stringify([...acknowledgedProjects.values()]));
+    // PR189-D2(R1 写者清单/B2)：基线键磁盘写侧唯一收敛点=consumer 加锁访问器（v2 信封；内容未变不触碰、保护事件锚定世代；
+    // 旧 current 降 previous 两代轮转）。登录基线/保存成功回执/reconcile/reset/共存旧链入口的全部调用点经本函数体自动覆盖，
+    // 升级后不存在任何仍写旧数组格式的路径；无锁/存储失败=写关闭降级（访问器内诊断），本函数保持既有静默语义。
+    await writeCanvasConfirmedBaselinesLegacy([...acknowledgedProjects.values()].map((project) => ({ canvasId: project.id, project })));
 }
 
 function rebaseCanvas(baseline: CanvasProject | undefined, remote: CanvasProject, local: CanvasProject) {
@@ -473,8 +471,8 @@ export async function runCanvasEventCatchUp(canvasId: string) {
     return withRemoteUserDataSyncExclusive(async () => {
         // §7 审计点⑥：代次切换=退出而非 throw；会话未就绪不消费（通知排程仅在入口注册后生效）。
         if (epoch !== sessionEpoch || remoteUserDataPhase !== "ready") return;
-        // PR189-D2(R4/§6.5)：journal 在飞交给既有重放/过渡合并（旧链 refreshRemoteCanvas 同口径）；消费不触碰在途请求、不覆盖草稿。
-        if (pendingCanvasMutations.has(canvasId)) return;
+        // PR189-D2(I-3/D2-16)：journal 在飞不跳过消费——他人事件须照常安装推进（交错矩阵 #6），且自身 ACK 依赖事件被消费才能触发
+        // 回执侧收尾（跳过=自锁死）；草稿保护由验收缝 §6.5 三谓词+过渡单点合并承担（wip 草稿的 pending-skip 粗粒度逻辑属 §9 退役对象口径，移除）。
         try {
             await consumeCanvasEvents(canvasId, {
                 scope: getActiveUserScope,
@@ -493,21 +491,30 @@ export async function runCanvasEventCatchUp(canvasId: string) {
                     return baseline ? { remoteContentHash: baseline.remoteContentHash, content: baseline } : null;
                 },
                 // §2 条件(b)(c)/§6：验收缝=基线层提交纯远端投影+store 落点（§6.5 谓词为真经既有过渡单点合并保留草稿）+编辑面监听同步。
+                // PR189-D2(B2)：缝运行于 consumer 锁内临界区——严禁在缝内调用 persistConfirmedCanvasBaselines/任何两键持久函数（防嵌套死锁）。
                 acceptProjection: async ({ canvasId: id, projected, previous }) => {
+                    if (epoch !== sessionEpoch) return; // PR189-D2(§7⑤)：代次切换防线（consumer 缝后另有哨兵复查；此线阻断旧代写回新会话内存）。
                     const hash = await canvasContentHash(projected);
+                    if (epoch !== sessionEpoch) return;
                     const baseline = acknowledgedProjects.get(id);
-                    // §6.5/D2-18 草稿保护谓词（三取或，本缝求值）：journal 有条目 ∨ store≠确认基线（含 debounce 未落盘窗口）∨ 在途（⊆ journal 持有）。
-                    const draftProtected = pendingCanvasMutations.has(id) || Boolean(previous && baseline && !sameCanvasContent(previous, baseline));
-                    // store 落点：谓词为真→既有过渡单点合并保留草稿（退役对象复用，§9）；为假→直接安装（视口连续性保留本地值）。
-                    const storeProject = draftProtected && previous && baseline ? { ...rebaseCanvasLocalEdits(baseline, projected, previous), remoteContentHash: hash, viewport: previous.viewport } : { ...projected, remoteContentHash: hash, viewport: previous?.viewport ?? projected.viewport };
+                    // §6.5/D2-18 草稿保护谓词（三取或，本缝求值）：journal 有条目 ∨ store≠确认基线（含 debounce 未落盘窗口；
+                    // 基线缺失=无法证明一致，按草稿论——I-1 保守方向）∨ 在途存在（⊆ journal 持有）。
+                    const draftProtected = pendingCanvasMutations.has(id) || Boolean(previous && (!baseline || !sameCanvasContent(previous, baseline)));
+                    // store 落点：谓词为真→以新基线为 remote 走既有过渡单点合并保留草稿（退役对象复用，§9；baseline 缺省=两方合并先例同口径）；
+                    // 为假→直接安装（视口连续性保留本地值）。基线层与 store 落点分离：基线恒=纯 P，草稿只进 store/journal（三态不混同）。
+                    const storeProject =
+                        draftProtected && previous
+                            ? { ...rebaseCanvasLocalEdits(baseline, projected, previous), remoteContentHash: hash, viewport: previous.viewport }
+                            : { ...projected, remoteContentHash: hash, viewport: previous?.viewport ?? projected.viewport };
                     if (!previous || !sameCanvasContent(previous, storeProject)) for (const listener of agentCanvasListeners) listener(storeProject, previous ?? undefined, "agent");
                     useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === id ? storeProject : item)) }));
                     await flushCanvasStorePersistence();
-                    // §4：确认基线层恒提交纯远端投影 P（三态不混同）；本地未确认编辑留 journal/pending 层。
+                    if (epoch !== sessionEpoch) return;
+                    // §4：确认基线层（内存）恒提交纯远端投影 P；本地未确认编辑留 journal/pending 层。
+                    // PR189-D2(R2/B2)：基线磁盘侧由 consumer 配对提交在锁内写 v2 信封（两键成对），此处不再调用 persistConfirmedCanvasBaselines。
                     acknowledgedProjects.set(id, { ...projected, remoteContentHash: hash });
                     verifiedProjects.add(id);
                     unbasedProjects.delete(id);
-                    await persistConfirmedCanvasBaselines();
                 },
             });
         } catch (error) {

@@ -165,3 +165,57 @@ describe("applyCanvasChangeSet", () => {
         expect(result.project.nodes[0]).toEqual(authoritativeNode);
     });
 });
+
+// ===== ignoredDetails 分类明细（D2-24 加法扩展：仅追加，不改既有断言）=====
+// 消费者按类别处置「数据承载未安装 vs 可证明可忽略顺序项」的判定原料；
+// 义务=分类计数与 ignored 汇总恒等、逐类语义与上方既有防御计数用例一一对应。
+describe("applyCanvasChangeSet.ignoredDetails", () => {
+    test("数据承载类：未知前缀/无冒号/空 ID/缺 value/id 不一致计入 entities，数组名误作字段计入 fields", () => {
+        const result = applyCanvasChangeSet(fixtureProject(), {
+            entities: [
+                { key: "project:appearance", value: { id: "x" } }, // 非实体前缀。
+                { key: "node:", value: { id: "" } }, // 空 ID。
+                { key: "appearance", value: { id: "y" } }, // 无冒号。
+                { key: "node:node-1" }, // 非 delete 且缺 value。
+                { key: "node:node-1", value: { id: "node-9", type: "text", title: "ID 不一致", position: { x: 0, y: 0 }, width: 1, height: 1 } },
+            ],
+            fields: { nodes: { value: [] } }, // 实体数组名误作字段名。
+        });
+        expect(result.ignoredDetails).toEqual({ entities: 5, fields: 1, order: 0, recreated: 0 });
+        expect(result.ignored).toBe(result.ignoredDetails.entities + result.ignoredDetails.fields + result.ignoredDetails.order + result.ignoredDetails.recreated);
+        expect(result.ignored).toBe(6);
+    });
+
+    test("顺序项类：nodeOrder/connectionOrder 未知与重复引用计入 order（可证明无数据承载）", () => {
+        const result = applyCanvasChangeSet(fixtureProject(), {
+            entities: [],
+            nodeOrder: ["node-2", "ghost", "node-1", "node-1"],
+            connectionOrder: ["edge-ghost", "edge-1", "edge-1"],
+        });
+        expect(result.ignoredDetails).toEqual({ entities: 0, fields: 0, order: 4, recreated: 0 });
+        expect(result.ignored).toBe(4);
+        // 顺序重排本身照常生效（放置成功项按序、缺项缀后）。
+        expect(result.project.nodes.map((node) => node.id)).toEqual(["node-2", "node-1"]);
+    });
+
+    test("recreated 类：false 值与未知前缀标记计入 recreated", () => {
+        const result = applyCanvasChangeSet(fixtureProject(), {
+            entities: [],
+            recreatedEntities: { "node:node-1": false, "project:x": true },
+        });
+        expect(result.ignoredDetails).toEqual({ entities: 0, fields: 0, order: 0, recreated: 2 });
+        expect(result.ignored).toBe(2);
+    });
+
+    test("全消费路径：无任何忽略时四类明细全零", () => {
+        const result = applyCanvasChangeSet(fixtureProject(), {
+            entities: [{ key: "node:node-1", value: { id: "node-1", type: "text", title: "改", position: { x: 0, y: 0 }, width: 1, height: 1 } }],
+            fields: { title: { value: "改" } },
+            nodeOrder: ["node-1", "node-2"],
+            connectionOrder: ["edge-1", "edge-2"],
+            recreatedEntities: { "node:node-1": true },
+        });
+        expect(result.ignoredDetails).toEqual({ entities: 0, fields: 0, order: 0, recreated: 0 });
+        expect(result.ignored).toBe(0);
+    });
+});
