@@ -555,7 +555,7 @@ func TestBaseline_DeleteCanvasProjectZeroCleanup(t *testing.T) {
 	db, repo := eventsBaselineDB(t)
 	eventsBaselineSeedCanvas(t, repo)
 	epoch := eventsBaselineEpoch(t, repo)
-	now := time.Now()
+	now := time.Now().UTC()
 	if err := db.Create(&model.CanvasEditLease{UserID: eventsBaselineUser, CanvasID: eventsBaselineCanvas, NodeID: "n1", SessionID: "sess", Token: "tok", ExpiresAt: now.Add(-time.Hour)}).Error; err != nil {
 		t.Fatal(err)
 	}
