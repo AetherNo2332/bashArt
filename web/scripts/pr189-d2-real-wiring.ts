@@ -579,8 +579,10 @@ const eventsOk = await runStep("events.dto_paging", async () => {
 const reconstructOk = await runStep("events.reconstruct_vs_get", async () => {
     const fresh = (await userDataModule.getRemoteCanvasProject(canvasId)).project;
     assert(fresh?.id === canvasId, "重建前 GET 画布失败");
-    // 与 consumer 同形空壳基（R4 初始基线形态）；随后逐事件同走 applyCanvasChangeSet。
-    let rebuilt = normModule.normalizeCanvasProject({ id: canvasId, nodes: [], connections: [] } as unknown as CanvasProject);
+    // 生产模型（A′ D2-29）：重放基线=权威引导基（脚本启动时的 initial GET 项目），先经
+    // normalize→reference 同一管线再逐事件 apply；纯空壳不再进入可确认基链。
+    const authoritativeBase = refModule.projectCanvasReferenceConnections(normModule.normalizeCanvasProject(initialProject));
+    let rebuilt = authoritativeBase;
     let ignored = 0;
     const ignoredDetails = { entities: 0, fields: 0, order: 0, recreated: 0 };
     for (const event of initialAllEvents) {
@@ -607,11 +609,34 @@ const reconstructOk = await runStep("events.reconstruct_vs_get", async () => {
         const diff = buildContentDiff(rebuiltProjected, freshProjected);
         diff.hashes = hashes;
         jsonLine("reconstruct.diff", diff);
-        throw new Error(`内容哈希不一致（left=${rebuiltHash} right=${freshHash} orderOnly=${orderOnly} diffEntries=${diff.total}）；详见 JSON reconstruct.diff`);
+        throw new Error(`权威引导基重放哈希不一致（left=${rebuiltHash} right=${freshHash} orderOnly=${orderOnly} diffEntries=${diff.total}）；详见 JSON reconstruct.diff`);
     }
     jsonLine("reconstruct.hashes", hashes);
+    // 非生产模型参考：纯空壳重放只作诊断输出，不参与 PASS/FAIL；生产已无此路径（A′ 引导前置）。
+    try {
+        let emptyRebuilt = normModule.normalizeCanvasProject({ id: canvasId, nodes: [], connections: [] } as unknown as CanvasProject);
+        let emptyIgnored = 0;
+        for (const event of initialAllEvents) {
+            const application = changesModule.applyCanvasChangeSet(emptyRebuilt, event.changes);
+            emptyIgnored += application.ignored;
+            emptyRebuilt = application.project;
+        }
+        const emptyProjected = refModule.projectCanvasReferenceConnections(normModule.normalizeCanvasProject(emptyRebuilt));
+        const emptyHash = await contentModule.canvasContentHash(emptyProjected);
+        const emptyDiff = emptyHash === freshHash ? null : buildContentDiff(emptyProjected, freshProjected);
+        jsonLine("reconstruct.empty_shell_reference", {
+            productionPath: false,
+            note: "纯空壳重放仅非生产模型参考；A′ 后生产可确认基链已排除空壳",
+            ignored: emptyIgnored,
+            hashes: { left: emptyHash, right: freshHash, exact: emptyHash === freshHash },
+            ...(emptyDiff ? { diff: { total: emptyDiff.total, truncated: emptyDiff.truncated, entries: emptyDiff.entries, excluded: emptyDiff.excluded, hashExcludedKeys: emptyDiff.hashExcludedKeys } } : {}),
+        });
+    } catch (error) {
+        jsonLine("reconstruct.empty_shell_reference", { productionPath: false, note: "纯空壳参考模型诊断失败（不参与 PASS/FAIL）", error: errorReason(error) });
+    }
+    note("reconstruct：空壳参考输出不参与 PASS/FAIL；生产恢复以权威引导基为准");
     mark("events.reconstruct.ok", `events=${initialAllEvents.length} nodes=${rebuiltProjected.nodes.length}`);
-    jsonLine("events.reconstruct", { events: initialAllEvents.length, nodes: rebuiltProjected.nodes.length, connections: rebuiltProjected.connections.length, ignored, exactOrder: exact, orderOnly, hashes });
+    jsonLine("events.reconstruct", { model: "authoritative-bootstrap", events: initialAllEvents.length, nodes: rebuiltProjected.nodes.length, connections: rebuiltProjected.connections.length, ignored, exactOrder: exact, orderOnly, hashes });
 });
 
 const initialAfterLog: number[] = [];
@@ -710,7 +735,7 @@ const persistenceOk = await runStep("consumer.persistence_pair_keys", async () =
         const items: Array<[string, string]> = [];
         // 读取能力替换存储：直接通过 localforage 同键域读回（真实 localForageStorageForScope 键名）。
         const checkpointKey = `${consumerModule.CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY}:user:${scope}`;
-        const baselineKey = `${consumerModule.CANVAS_CONFIRMED_BASELINES_KEY}:user:${scope}`;
+        const baselineKey = `${consumerModule.CANVAS_EVENT_CONFIRM_BASELINES_KEY}:user:${scope}`;
         const checkpointRaw = await localforage.getItem(checkpointKey);
         const baselineRaw = await localforage.getItem(baselineKey);
         assert(typeof checkpointRaw === "string" && checkpointRaw.length > 0, `检查点键未落盘：${checkpointKey}`);
@@ -719,7 +744,7 @@ const persistenceOk = await runStep("consumer.persistence_pair_keys", async () =
         return items;
     })();
     for (const [key] of storage) mark("storage.write", key);
-    const baselineKey = `${consumerModule.CANVAS_CONFIRMED_BASELINES_KEY}:user:${scope}`;
+    const baselineKey = `${consumerModule.CANVAS_EVENT_CONFIRM_BASELINES_KEY}:user:${scope}`;
     const envelope = JSON.parse(String(await localforage.getItem(baselineKey))) as {
         version: number;
         canvases: Record<string, { current: { remoteContentHash: string; builtAtSeq: number; content: CanvasProject; anchored: boolean } | null; previous: unknown }>;
@@ -928,6 +953,38 @@ if (reloadCheckpointBefore && reloadCheckpointBefore.eventSeq > 0) {
 } else {
     failNow("consumer.reload_equivalent", "无 eventSeq>0 的确认检查点，无法验证非 0 续传");
 }
+
+await runStep("consumer.a_prime_bootstrap_required", async () => {
+    // A′ 行为面：无配对/无幸存/无锚且未注入 bootstrap 时，必须 fail-fast（零事件网络、两键零写）。
+    const aPrimeScope = `${scope}-a-prime`;
+    let fetches = 0;
+    const aPrimeStore = consumerModule.createCanvasConfirmPairStore({ locks: mutex, scopeProvider: () => aPrimeScope });
+    const error = await consumerModule
+        .consumeCanvasEvents(canvasId, {
+            scope: () => aPrimeScope,
+            epochProvider: () => EPOCH,
+            persist: aPrimeStore,
+            fetcher: async () => {
+                fetches += 1;
+                throw new Error("A′ fail-fast 不应发起事件网络请求");
+            },
+            acceptProjection: async () => {},
+        })
+        .then(
+            () => undefined,
+            (caught: unknown) => caught,
+        );
+    assert(error instanceof consumerModule.CanvasEventBootstrapRequiredError, `A′ 未抛 CanvasEventBootstrapRequiredError（实际 ${errorReason(error)}）`);
+    assert(error.reason === "bootstrap-injection-missing", `A′ failure reason 非 injection-missing：${error.reason}`);
+    assert(fetches === 0, `A′ fail-fast 仍消费了 ${fetches} 次事件网络`);
+    const load = await aPrimeStore.load(canvasId);
+    assert(!load.checkpoint, "A′ fail-fast 不应写确认检查点");
+    const checkpointRaw = await localforage.getItem(`${consumerModule.CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY}:user:${aPrimeScope}`);
+    const baselineRaw = await localforage.getItem(`${consumerModule.CANVAS_EVENT_CONFIRM_BASELINES_KEY}:user:${aPrimeScope}`);
+    assert(checkpointRaw === null && baselineRaw === null, "A′ fail-fast 不应写配对两键");
+    consumerModule.disposeCanvasEventCatchUps(canvasId);
+    jsonLine("consumer.a_prime_bootstrap_required", { reason: error.reason, fetches, checkpointWritten: checkpointRaw !== null, baselineWritten: baselineRaw !== null });
+});
 
 (wsClient as unknown as { close: () => void } | null)?.close();
 console.log(`NOTE 真实变更保留在种子画布：canvas=${canvasId} node=${nodeId || "(none)"} mutation=${maskSecret(mutationId || undefined)}`);

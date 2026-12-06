@@ -1,7 +1,7 @@
 ﻿// PR189 D2 切片 D：恢复定向证据与降频计量（设计文档轮4定稿+勘误 §11；场景 A-D、D2-22、D2-13、§2 R6 矩阵）。
 //
 // 证据范围三分（§11）：
-// - 虚拟时钟窗（本文件场景 A/D）=调度与计数逻辑证据：真实 startCanvasSyncPolling（与生命周期同一调度服务）+真实
+// - 虚拟时钟窗（本文件场景 A/D）=调度与计数逻辑证据：真实 startCanvasAuthorityProbePolling（与页面同一生产入口）+真实
 //   runCanvasEventCatchUp +真实 consumer/两键持久化；mock 仅 HTTP adapter/假权威时钟/存储驱动。
 // - 真实后端定向场景（D2-15'）由隔离 VM 常驻实例承接，不在本文件冒充；本文件不声称浏览器 UI 实测。
 // - 浏览器 UI 属独立证据类；本文件只用真实派生纯函数/真实 store 数据标志做「无已保存误报」的接线级断言。
@@ -14,20 +14,23 @@ import localforage from "localforage";
 import type { CanvasChangeSet } from "../src/lib/canvas/canvas-changes";
 import { canvasContentHash, sameCanvasContent } from "../src/lib/canvas/canvas-content";
 import { normalizeCanvasProject } from "../src/lib/canvas/canvas-document-normalization";
+import { projectCanvasReferenceConnections } from "../src/lib/canvas/canvas-reference-fields";
 import { setActiveUserScope } from "../src/lib/user-scope";
 import { ApiError, http } from "../src/services/api/request";
 import { getCanvasEventPage } from "../src/services/api/canvas-events";
 import { getCanvasSyncStatus, getRemoteCanvasProject } from "../src/services/api/user-data";
 import {
-    CANVAS_CONFIRMED_BASELINES_KEY,
     CANVAS_EVENT_CATCH_UP_PAGE_LIMIT,
+    CANVAS_EVENT_CONFIRM_BASELINES_KEY,
     CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY,
     CANVAS_EVENT_PAIR_LOCK_PREFIX,
+    CanvasEventBootstrapRequiredError,
     configureCanvasPairLocks,
     consumeCanvasEvents,
     createCanvasConfirmPairStore,
     deriveCanvasSyncPhase,
     disposeCanvasEventCatchUps,
+    getCanvasCatchUpDiagnostics,
     hasCanvasEventResetCheck,
     isCanvasEventPersistenceDegraded,
     type CanvasCommitInput,
@@ -37,7 +40,7 @@ import {
     type CanvasEventResetDto,
     type CanvasPairLocks,
 } from "../src/services/canvas-event-consumer";
-import { startCanvasSyncPolling } from "../src/services/canvas-sync-polling";
+import { CANVAS_AUTHORITY_PROBE_INTERVAL_MS, startCanvasAuthorityProbePolling } from "../src/services/canvas-event-authority-probe";
 import { initializeRemoteUserDataSession, notifyCanvasEventChange, resetRemoteUserDataSync, runCanvasEventCatchUp, saveRemoteUserDataNow } from "../src/services/user-data-sync";
 import { flushCanvasStorePersistence, useCanvasStore, type CanvasProject } from "../src/stores/canvas/use-canvas-store";
 import { useSyncProgressStore } from "../src/stores/use-sync-progress-store";
@@ -53,7 +56,7 @@ const originalHttp = { get: http.get, post: http.post, patch: http.patch, put: h
 
 const OCCURRED_AT = "2026-12-06T00:00:00.000Z";
 const CANVAS_ID = "canvas";
-const AUTHORITY_PROBE_PERIOD_MS = 30_000;
+const AUTHORITY_PROBE_PERIOD_MS = CANVAS_AUTHORITY_PROBE_INTERVAL_MS;
 const IDLE_WINDOW_MS = 120_000;
 const METER_PAGE_SIZE = 2;
 const disk = new Map<string, unknown>();
@@ -387,7 +390,7 @@ function installHttpBoundary() {
 // ===== 磁盘/存储假件与读取 =====
 
 const checkpointDiskKey = (prefix = scope) => `${CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY}:user:${prefix}`;
-const baselineDiskKey = (prefix = scope) => `${CANVAS_CONFIRMED_BASELINES_KEY}:user:${prefix}`;
+const baselineDiskKey = (prefix = scope) => `${CANVAS_EVENT_CONFIRM_BASELINES_KEY}:user:${prefix}`;
 const journalDiskKey = (prefix = scope) => `yingce:canvas-mutation-journal:user:${prefix}`;
 
 type RawGeneration = { remoteContentHash: string; builtAtSeq: number; content: CanvasProject; anchored: boolean };
@@ -410,11 +413,12 @@ function readJournal(prefix = scope): Array<Record<string, unknown>> {
     return raw ? (JSON.parse(raw) as Array<Record<string, unknown>>) : [];
 }
 const hashOf = (project: CanvasProject) => canvasContentHash(project);
+const pipelineHashOf = async (project: CanvasProject) => canvasContentHash(projectCanvasReferenceConnections(normalizeCanvasProject(project)));
 const live = () => useCanvasStore.getState().openProject(CANVAS_ID);
 const storeTitle = () => live()?.title;
 const nodeTitle = (id = "a") => live()?.nodes.find((node) => node.id === id)?.title;
 
-// ===== 虚拟时钟（startCanvasSyncPolling 的注入调度环境；不是生产调度语义的替代） =====
+// ===== 虚拟时钟（startCanvasAuthorityProbePolling 的注入调度环境；不是生产调度语义的替代） =====
 
 class VirtualClock {
     now = 0;
@@ -560,7 +564,7 @@ beforeEach(() => {
         if (name.includes("confirm-checkpoints")) {
             timeline.push("checkpoint");
             if (server) server.storeAtCheckpointWrite = live();
-        } else if (name.includes("confirmed-baselines")) {
+        } else if (name.includes(CANVAS_EVENT_CONFIRM_BASELINES_KEY)) {
             timeline.push("baseline");
         } else {
             timeline.push("other");
@@ -617,25 +621,36 @@ test("§11/A 最后一条通知遗漏：虚拟时钟推过 30s 核对周期→�
     s.counts.fullGet = 0;
 
     const clock = new VirtualClock();
-    let lastProbeAt = -AUTHORITY_PROBE_PERIOD_MS;
     let probes = 0;
-    const poll = async (signal: AbortSignal) => {
-        if (signal.aborted) return;
-        await getCanvasSyncStatus(CANVAS_ID, signal);
-        if (signal.aborted) return;
-        if (clock.now - lastProbeAt < AUTHORITY_PROBE_PERIOD_MS) return;
-        lastProbeAt = clock.now;
-        probes += 1;
-        s.runKind = "probe";
-        s.runFirst = true;
-        const run = runCanvasEventCatchUp(CANVAS_ID);
-        pendingRuns.push(run);
-        await run;
-        s.runKind = null;
-    };
-    // 与 use-canvas-project-lifecycle 同一真实调度服务（startCanvasSyncPolling）：状态轮询 2s 节奏原样，
-    // 内容核对由 30s 门控在同一回调内触发（D2-10' 拆分口径）；仅注入虚拟时钟/可见性环境。
-    const stop = startCanvasSyncPolling(poll, { hidden: () => false, online: () => true, listen: () => () => {}, schedule: clock.schedule, clear: clock.clear }, { interval: () => 2_000 });
+    const probeErrors: unknown[] = [];
+    // 与页面同一生产入口 startCanvasAuthorityProbePolling：状态轮询 2s 节奏原样，内容核对由 30s 门控触发；
+    // 仅注入虚拟时钟/可见性环境，不手写门控逻辑。
+    const controller = startCanvasAuthorityProbePolling({
+        canvasId: CANVAS_ID,
+        pollStatus: async (signal) => {
+            if (signal.aborted) return;
+            await getCanvasSyncStatus(CANVAS_ID, signal);
+        },
+        runCatchUp: async (id) => {
+            probes += 1;
+            s.runKind = "probe";
+            s.runFirst = true;
+            const run = runCanvasEventCatchUp(id);
+            pendingRuns.push(run);
+            try {
+                return await run;
+            } finally {
+                s.runKind = null;
+            }
+        },
+        interval: () => 2_000,
+        probeIntervalMs: CANVAS_AUTHORITY_PROBE_INTERVAL_MS,
+        environment: { hidden: () => false, online: () => true, listen: () => () => {}, schedule: clock.schedule, clear: clock.clear },
+        now: () => clock.now,
+        foregroundListen: false,
+        onProbeError: (error) => probeErrors.push(error),
+        probeOnStart: true,
+    });
     await clock.settle();
     // 初始探测（t0）发现落后并完成首次追赶；窗口 [T0,T1] 从发现后开始计。
     const discoveryProbes = probes;
@@ -643,9 +658,10 @@ test("§11/A 最后一条通知遗漏：虚拟时钟推过 30s 核对周期→�
     expect(discoveryProbes).toBe(1);
     expect(discoveryPages).toBe(Math.ceil(6 / METER_PAGE_SIZE) - 1);
     await clock.advance(IDLE_WINDOW_MS);
-    stop();
+    controller.stop();
     await clock.settle();
     await flushCanvasStorePersistence();
+    expect(probeErrors).toEqual([]);
 
     const backlogPages = Math.ceil(6 / METER_PAGE_SIZE);
     const periodicProbes = Math.floor(IDLE_WINDOW_MS / AUTHORITY_PROBE_PERIOD_MS);
@@ -659,6 +675,8 @@ test("§11/A 最后一条通知遗漏：虚拟时钟推过 30s 核对周期→�
     expect(s.counts.fullGet).toBe(0);
     // 状态轮询计量守界（§11③）：≤ ceil(窗长/状态周期)+首轮；生命周期默认 2s。
     expect(s.counts.statusGet).toBeLessThanOrEqual(Math.ceil(IDLE_WINDOW_MS / 2_000) + 1);
+    // A′ 计量：常规配对/锚路径不得触发权威引导读。
+    expect(getCanvasCatchUpDiagnostics(CANVAS_ID)?.bootstrapReads ?? 0).toBe(0);
     // ① 确认四要素 == 假权威值，且持久后重载仍成立。
     const authority = { canvasId: CANVAS_ID, documentEpoch: s.epoch, revision: s.revision, eventSeq: s.eventSeq };
     const checkpoint = readCheckpointDisk()[CANVAS_ID]!;
@@ -735,7 +753,7 @@ test("§11/C 换代漂移：epochMismatch reset 重装切换确认水位，journ
 
 // ===== §11 场景 D：通知+核对双活 single-flight 合并与计数守界 =====
 
-test("§11/D 通知+核对双活：在途核对期间通知到达→single-flight 合并且并发恒 1；40ms 合并窗不放大请求", async () => {
+test("§11/D 通知+核对双活：生产 authority probe 在途 probeNow 返回同一 promise→single-flight 合并且并发恒 1；40ms 合并窗不放大请求", async () => {
     const s = await boot({ doc: projectFixture(), pageSize: METER_PAGE_SIZE });
     for (let index = 1; index <= 4; index += 1) s.publishRemote(fieldChanges("title", `d${index}`), `remote-${index}`);
     s.counts.eventsGet = 0;
@@ -745,18 +763,40 @@ test("§11/D 通知+核对双活：在途核对期间通知到达→single-fligh
     const started = deferred();
     s.eventsGate = gate.promise;
     s.eventsStarted = started.release;
-    const flight = runCanvasEventCatchUp(CANVAS_ID);
+    let probeCalls = 0;
+    const probeErrors: unknown[] = [];
+    const controller = startCanvasAuthorityProbePolling({
+        canvasId: CANVAS_ID,
+        pollStatus: () => {},
+        runCatchUp: async (id) => {
+            probeCalls += 1;
+            return runCanvasEventCatchUp(id);
+        },
+        interval: () => 2_000,
+        probeIntervalMs: CANVAS_AUTHORITY_PROBE_INTERVAL_MS,
+        environment: { hidden: () => false, online: () => true, listen: () => () => {}, schedule: (callback, delay) => setTimeout(callback, delay), clear: (timer) => clearTimeout(timer) },
+        foregroundListen: false,
+        onProbeError: (error) => probeErrors.push(error),
+        probeOnStart: false,
+    });
+    const flight = controller.probeNow();
     await started.promise;
+    // 模块契约：probeNow 在途返回同一 active promise（不新开流）；并置 pending 收尾补跑位。
+    const sameFlight = controller.probeNow();
+    expect(sameFlight).toBe(flight);
     // 通知与核对双活：在途期间到达（集中到达=40ms 窗口合并；不产生第二条并发流）。
     notifyCanvasEventChange(CANVAS_ID, { documentEpoch: s.epoch, revision: s.revision, eventSeq: s.eventSeq });
     notifyCanvasEventChange(CANVAS_ID, { documentEpoch: s.epoch, revision: Math.max(1, s.revision - 1), eventSeq: Math.max(1, s.eventSeq - 1) });
     gate.release();
     await flight;
-    await sleep(140); // 40ms 合并窗 + 合并轮尾
+    await sleep(180); // 40ms 合并窗 + probe pending 收尾轮 + 通知合并轮
+    controller.stop();
     await flushCanvasStorePersistence();
+    expect(probeErrors).toEqual([]);
+    expect(probeCalls).toBeGreaterThanOrEqual(2); // 首轮 + 在途 probeNow 的 pending 补跑
     expect(s.maxActiveEvents).toBe(1); // single-flight：并发 events 请求恒 1
     const pages = Math.ceil(4 / METER_PAGE_SIZE);
-    expect(s.counts.eventsPage).toBeLessThanOrEqual(pages + 1); // 合并轮至多一轮零行收口
+    expect(s.counts.eventsPage).toBeLessThanOrEqual(pages + 2); // 追赶 2 页 + pending 补跑/通知合并至多两轮零行
     expect(s.counts.eventsPage).toBeGreaterThanOrEqual(pages);
     expect(s.counts.eventsProbe).toBe(0);
     expect(readCheckpointDisk()[CANVAS_ID]!.eventSeq).toBe(4);
@@ -855,6 +895,166 @@ test("§11/D2-13 值同构：事件 changes.entities[].value 与全量 GET docum
     }
 });
 
+// ===== A′（D2-29）恢复前提：无配对/无幸存/无锚→权威引导基先行；真实接线级证据（接线脚本承担真实 API 面） =====
+
+test("A′ 权威引导基：分页跨页+同实体 set/delete/recreate，引导后页中失败停在页边界；重载无引导续追，createdAt 与检查点锚严格哈希一致", async () => {
+    const v1 = textNode("a", "V1", { createdAt: "2026-12-06T00:00:00.000Z", updatedAt: "2026-12-06T00:00:00.000Z" });
+    const v2 = textNode("a", "V2", { createdAt: "2026-12-06T00:00:00.000Z", updatedAt: "2026-12-06T00:00:00.000Z" });
+    const v3 = textNode("a", "V3", { createdAt: "2026-12-06T00:00:00.000Z", updatedAt: "2026-12-06T00:00:00.000Z" });
+    const doc = normalizeCanvasProject({ ...projectFixture(), revision: 4, nodes: [v3], createdAt: "2026-12-06T00:00:00.000Z" } as CanvasProject);
+    server = new FakeCanvasServer({
+        doc,
+        pageSize: METER_PAGE_SIZE,
+        revision: 4,
+        events: [
+            { seq: 1, changes: entityChanges(v1) },
+            { seq: 2, changes: entityChanges(v2) },
+            { seq: 3, changes: deleteChanges("node", "a") },
+            { seq: 4, changes: entityChanges(v3) },
+        ],
+    });
+    installHttpBoundary();
+    useCanvasStore.setState({ projects: [{ ...clone(doc), remoteContentHash: await hashOf(doc) }] });
+    await flushCanvasStorePersistence();
+    const pairStore = createCanvasConfirmPairStore({ locks: new BarrierMutex(), scopeProvider: () => scope });
+    let bootstrapReads = 0;
+    const fetchLog: Array<{ after: number; epoch?: string }> = [];
+    const fetcher: CanvasEventConsumerDeps["fetcher"] = async (id, query) => {
+        fetchLog.push({ after: query.after, epoch: query.epoch });
+        return getCanvasEventPage(id, query);
+    };
+    const accept = async (input: Parameters<NonNullable<CanvasEventConsumerDeps["acceptProjection"]>>[0]) => {
+        useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === CANVAS_ID ? input.projected : item)) }));
+        await flushCanvasStorePersistence();
+    };
+    const deps = (persistStore: ReturnType<typeof createCanvasConfirmPairStore>, bootstrap: CanvasEventConsumerDeps["bootstrapProject"]): CanvasEventConsumerDeps => ({
+        scope: () => scope,
+        epochProvider: () => 1,
+        fetcher,
+        persist: persistStore,
+        acceptProjection: accept,
+        bootstrapProject: bootstrap,
+    });
+    // 首次：无配对/无幸存/无内存锚→必须引导；第二页失败→确认停页边界（seq2），不越界。
+    server.failEventsAt = server.eventsCalls + 2;
+    const firstError = await consumeCanvasEvents(
+        CANVAS_ID,
+        deps(pairStore, async () => {
+            bootstrapReads += 1;
+            return clone(server.doc);
+        }),
+    ).then(
+        () => undefined,
+        (error: unknown) => error,
+    );
+    expect(firstError).toBeInstanceOf(Error);
+    expect(bootstrapReads).toBe(1);
+    expect(getCanvasCatchUpDiagnostics(CANVAS_ID)?.bootstrapReads).toBe(1);
+    const stopped = readCheckpointDisk()[CANVAS_ID]!;
+    expect(stopped.eventSeq).toBe(2);
+    expect(stopped.revision).toBe(2);
+    expect(live()!.nodes[0]!.title).toBe("V2");
+    expect(readEnvelopeDisk().canvases[CANVAS_ID]!.current!.content.nodes[0]!.title).toBe("V2");
+    // 重载等价：有配对检查点→不得再引导；after=确认位点；完整重追至 V3。
+    disposeCanvasEventCatchUps();
+    server.failEventsAt = 0;
+    const reloadPairStore = createCanvasConfirmPairStore({ locks: new BarrierMutex(), scopeProvider: () => scope });
+    let reloadBootstrapReads = 0;
+    const reloadFetchStart = fetchLog.length;
+    await consumeCanvasEvents(
+        CANVAS_ID,
+        deps(reloadPairStore, async () => {
+            reloadBootstrapReads += 1;
+            return clone(server.doc);
+        }),
+    );
+    expect(reloadBootstrapReads).toBe(0);
+    expect(fetchLog[reloadFetchStart]).toMatchObject({ after: 2, epoch: "e1" });
+    const finalCheckpoint = readCheckpointDisk()[CANVAS_ID]!;
+    expect(finalCheckpoint).toMatchObject({ eventSeq: 4, revision: 4 });
+    const envelope = readEnvelopeDisk().canvases[CANVAS_ID]!;
+    const current = envelope.current!;
+    expect(current.content.nodes[0]!.title).toBe("V3");
+    expect(current.content.createdAt).toBe("2026-12-06T00:00:00.000Z");
+    const authoritative = (await getRemoteCanvasProject(CANVAS_ID)).project;
+    const authoritativeHash = await pipelineHashOf(authoritative);
+    expect(current.remoteContentHash).toBe(authoritativeHash);
+    expect(finalCheckpoint.baseline.contentHash).toBe(authoritativeHash);
+    expect(await hashOf(current.content)).toBe(current.remoteContentHash);
+    expect(await pipelineHashOf(live()!)).toBe(authoritativeHash);
+    expect(sameCanvasContent(live() ?? undefined, authoritative)).toBe(true);
+});
+
+test("A′ 引导失败→不确认→重试成功：缺注入/返回 null 均 fail-fast 零消费零写；注入权威基后完成确认（生成元数据 createdAt 入锚）", async () => {
+    const doc = { ...projectFixture(), createdAt: "2026-12-06T00:00:00.000Z", updatedAt: "2026-12-06T00:00:00.000Z" } as CanvasProject;
+    server = new FakeCanvasServer({ doc });
+    installHttpBoundary();
+    useCanvasStore.setState({ projects: [{ ...clone(doc), remoteContentHash: await hashOf(doc), title: "STORE-DIRTY" }] });
+    await flushCanvasStorePersistence();
+    const pairStore = createCanvasConfirmPairStore({ locks: new BarrierMutex(), scopeProvider: () => scope });
+    const fetchLog: number[] = [];
+    const fetcher: CanvasEventConsumerDeps["fetcher"] = async (id, query) => {
+        fetchLog.push(query.after);
+        return getCanvasEventPage(id, query);
+    };
+    const baseDeps = (bootstrap?: CanvasEventConsumerDeps["bootstrapProject"]): CanvasEventConsumerDeps => ({
+        scope: () => scope,
+        epochProvider: () => 1,
+        fetcher,
+        persist: pairStore,
+        acceptProjection: async (input) => {
+            useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === CANVAS_ID ? input.projected : item)) }));
+            await flushCanvasStorePersistence();
+        },
+        ...(bootstrap ? { bootstrapProject: bootstrap } : {}),
+    });
+    // 相1：缺注入=配置错误 fail-fast（零事件网络、两键零写、store 原样）。
+    const missing = await consumeCanvasEvents(CANVAS_ID, baseDeps()).then(
+        () => undefined,
+        (error: unknown) => error,
+    );
+    expect(missing).toBeInstanceOf(CanvasEventBootstrapRequiredError);
+    expect((missing as CanvasEventBootstrapRequiredError).reason).toBe("bootstrap-injection-missing");
+    expect(fetchLog).toHaveLength(0);
+    expect(disk.has(checkpointDiskKey())).toBe(false);
+    expect(disk.has(baselineDiskKey())).toBe(false);
+    expect(live()?.title).toBe("STORE-DIRTY");
+    // 相2：返回 null=引导未成立→拒绝，零写。
+    disposeCanvasEventCatchUps();
+    const nulled = await consumeCanvasEvents(
+        CANVAS_ID,
+        baseDeps(async () => null),
+    ).then(
+        () => undefined,
+        (error: unknown) => error,
+    );
+    expect(nulled).toBeInstanceOf(CanvasEventBootstrapRequiredError);
+    expect((nulled as CanvasEventBootstrapRequiredError).reason).toBe("bootstrap-returned-null");
+    expect(fetchLog).toHaveLength(0);
+    expect(disk.has(checkpointDiskKey())).toBe(false);
+    expect(disk.has(baselineDiskKey())).toBe(false);
+    // 相3：重试注入权威引导基→零事件页完成确认；createdAt 在基线内容且锚严格哈希一致。
+    disposeCanvasEventCatchUps();
+    let bootstrapReads = 0;
+    await consumeCanvasEvents(
+        CANVAS_ID,
+        baseDeps(async () => {
+            bootstrapReads += 1;
+            return clone(server.doc);
+        }),
+    );
+    expect(bootstrapReads).toBe(1);
+    expect(getCanvasCatchUpDiagnostics(CANVAS_ID)?.bootstrapReads).toBe(1);
+    expect(fetchLog).toEqual([0]);
+    const checkpoint = readCheckpointDisk()[CANVAS_ID]!;
+    const current = readEnvelopeDisk().canvases[CANVAS_ID]!.current!;
+    expect(checkpoint).toMatchObject({ eventSeq: 0, revision: 1, generation: 1 });
+    expect(current.content.createdAt).toBe("2026-12-06T00:00:00.000Z");
+    expect(current.remoteContentHash).toBe(await pipelineHashOf(server.doc));
+    expect(checkpoint.baseline.contentHash).toBe(current.remoteContentHash);
+    expect(await hashOf(current.content)).toBe(current.remoteContentHash);
+});
+
 // ===== §2/R6 + D2-25：持久化边界注错与真实重载配对核验 =====
 
 test("§2/R6 边界① 基线写失败：确认持久写入关闭（降级镜像），磁盘旧对完整，重载配对仍有效", async () => {
@@ -863,7 +1063,7 @@ test("§2/R6 边界① 基线写失败：确认持久写入关闭（降级镜像
     const innerSet = localforage.setItem;
     let injected = false;
     localforage.setItem = (async (key: string, value: unknown) => {
-        if (!injected && String(key).includes("confirmed-baselines")) {
+        if (!injected && String(key).includes(CANVAS_EVENT_CONFIRM_BASELINES_KEY)) {
             injected = true;
             throw new Error("隔离 VM 基线写失败（边界①）");
         }

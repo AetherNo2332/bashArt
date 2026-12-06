@@ -22,7 +22,7 @@ import { normalizeCanvasProject } from "../src/lib/canvas/canvas-document-normal
 import { setActiveUserScope } from "../src/lib/user-scope";
 import { ApiError, http } from "../src/services/api/request";
 import {
-    CANVAS_CONFIRMED_BASELINES_KEY,
+    CANVAS_EVENT_CONFIRM_BASELINES_KEY,
     CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY,
     CANVAS_EVENT_PAIR_LOCK_PREFIX,
     configureCanvasPairLocks,
@@ -62,6 +62,14 @@ let server: FakeCanvasServer;
 let warns: unknown[][] = [];
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function waitForCondition(predicate: () => boolean, timeoutMs = 3_000, label = "condition") {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        if (predicate()) return;
+        await sleep(20);
+    }
+    throw new Error(`${label} 超时（${timeoutMs}ms）`);
+}
 const clone = <T>(value: T): T => structuredClone(value);
 const equalJson = (left: unknown, right: unknown) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 
@@ -112,6 +120,8 @@ class FakeCanvasServer {
     failOpsBeforeAt = 0;
     failOpsAfterApplyAt = 0;
     beforeOps?: () => void;
+    opsGate?: Promise<void>;
+    opsStarted?: () => void;
     eventsGate?: Promise<void>;
     eventsStarted?: () => void;
     activeOps = 0;
@@ -213,6 +223,8 @@ class FakeCanvasServer {
             return clone(existing.response);
         }
         this.beforeOps?.();
+        this.opsStarted?.();
+        if (this.opsGate) await this.opsGate;
         if (this.failOpsBeforeAt && this.opsCalls === this.failOpsBeforeAt) throw new Error("隔离 VM 模拟提交结果未知（服务端未写入）");
         this.activeOps += 1;
         try {
@@ -387,7 +399,8 @@ function installHttpBoundary() {
 // ===== 磁盘/存储假件（真实键路径，值语义与 localforage 一致） =====
 
 const checkpointDiskKey = (prefix = scope) => `${CANVAS_EVENT_CONFIRM_CHECKPOINT_KEY}:user:${prefix}`;
-const baselineDiskKey = (prefix = scope) => `${CANVAS_CONFIRMED_BASELINES_KEY}:user:${prefix}`;
+const baselineDiskKey = (prefix = scope) => `${CANVAS_EVENT_CONFIRM_BASELINES_KEY}:user:${prefix}`;
+const legacyBaselineDiskKey = (prefix = scope) => `yingce:canvas-confirmed-baselines:user:${prefix}`;
 const journalDiskKey = (prefix = scope) => `yingce:canvas-mutation-journal:user:${prefix}`;
 
 type RawGeneration = { remoteContentHash: string; builtAtSeq: number; content: CanvasProject; anchored: boolean };
@@ -408,6 +421,11 @@ function readJournalRaw(prefix = scope): string | null {
 function readJournal(prefix = scope): Array<Record<string, unknown>> {
     const raw = readJournalRaw(prefix);
     return raw ? (JSON.parse(raw) as Array<Record<string, unknown>>) : [];
+}
+/** LEGACY 域（旧链专有）：pre-D2 原数组格式；与 PAIRING v2 键严格分离。 */
+function readLegacyBaselines(prefix = scope): CanvasProject[] {
+    const raw = disk.get(legacyBaselineDiskKey(prefix));
+    return raw ? (JSON.parse(String(raw)) as CanvasProject[]) : [];
 }
 function expectNoPairWrites(prefix = scope) {
     expect(disk.has(checkpointDiskKey(prefix))).toBe(false);
@@ -575,7 +593,7 @@ afterEach(async () => {
 
 // ===== ★#1 同节点竞争（草稿不丢+服务端裁决+分层不混同） =====
 
-test("§9★#1 同节点竞争：本地标题草稿与服务端同节点标题写入冲突→服务端拒绝裁决，草稿留 store、确认基线=远端、检查点不越位", async () => {
+test("§9★#1 同节点竞争：服务端同节点写入冲突→服务端拒绝裁决，草稿留 store；PAIRING 事件基线与旧链 LEGACY 保存域隔离，检查点不越位", async () => {
     const s = await boot({ doc: projectFixture() });
     editCanvas((project) => ({ ...project, nodes: project.nodes.map((node) => (node.id === "a" ? { ...node, title: "LOCAL" } : node)) }));
     await flushCanvasStorePersistence();
@@ -593,12 +611,16 @@ test("§9★#1 同节点竞争：本地标题草稿与服务端同节点标题�
     // 草稿不丢：本地合并结果仍包含 LOCAL；服务端文档保持其裁决值 REMOTE（客户端未覆盖）。
     expect(nodeTitle()).toContain("LOCAL");
     expect(s.doc.nodes[0]!.title).toBe("REMOTE");
-    // 分层不混同：确认基线层（磁盘 v2 信封 current）恒为纯远端投影，store 草稿层独立，确认水位不前移。
-    const baseline = readEnvelopeDisk().canvases[CANVAS_ID]!.current!;
-    expect(baseline.content.nodes[0]!.title).toBe("REMOTE");
-    expect(baseline.anchored).toBe(false); // 旧链 reconcile 写者=显式哨兵代（D2-27/B3）
+    // 分层不混同（BC3 存储所有权）：PAIRING 域=事件确认 v2 信封（仍为引导/事件基线，不因旧链保存改写）；
+    // LEGACY 域=旧链 sync 原数组（reconcile 写入远端），store 草稿层独立；确认水位不前移。
+    const pairingBaseline = readEnvelopeDisk().canvases[CANVAS_ID]!.current!;
+    expect(pairingBaseline.content.nodes[0]!.title).toBe("A");
+    expect(pairingBaseline.anchored).toBe(true);
+    expect(await hashOf(pairingBaseline.content)).toBe(pairingBaseline.remoteContentHash);
+    const legacyBaseline = readLegacyBaselines().find((item) => item.id === CANVAS_ID)!;
+    expect(legacyBaseline.nodes[0]!.title).toBe("REMOTE");
+    expect(await hashOf(legacyBaseline)).toBe(legacyBaseline.remoteContentHash);
     expect(readCheckpointDisk()[CANVAS_ID]!.eventSeq).toBe(0);
-    expect(await hashOf(baseline.content)).toBe(baseline.remoteContentHash);
     expect(readJournal()[0]).toMatchObject({ projectId: CANVAS_ID });
 });
 
@@ -1021,6 +1043,63 @@ test("§9#15 跨标签页双开：两实例共享假存储+真实锁，不同 ca
     expect(reloaded.checkpoint).toMatchObject({ eventSeq: 30 });
     expect(reloaded.paired?.content.title).toBe("W30");
     expect(mutex.names.every((name) => name.startsWith(`${CANVAS_EVENT_PAIR_LOCK_PREFIX}${scope}`))).toBe(true);
+});
+
+// ===== BC1 真实通知计时轮 × 真实保存 tail 交错（生产 serialize 执行缝） =====
+
+test("BC1 真实保存 tail 卡住期间：notify 40ms 计时轮经 serialize 排队不并发消费；保存期间两键/store/journal 零覆盖，tail 释放后收敛", async () => {
+    const s = await boot({ doc: projectFixture() });
+    const checkpointBefore = clone(readCheckpointDisk()[CANVAS_ID]!);
+    const pairingBefore = disk.get(baselineDiskKey());
+    editCanvas((project) => ({ ...project, nodes: project.nodes.map((node) => (node.id === "a" ? { ...node, title: "LOCAL" } : node)) }));
+    await flushCanvasStorePersistence();
+
+    const gate = deferred();
+    const opsStarted = deferred();
+    let saveHeld = true;
+    let eventsWhileSaveHeld = 0;
+    s.opsGate = gate.promise;
+    s.opsStarted = opsStarted.release;
+    s.eventsStarted = () => {
+        if (saveHeld) eventsWhileSaveHeld += 1;
+    };
+    const saveFlight = saveRemoteUserDataNow(CANVAS_ID);
+    await opsStarted.promise; // 保存已进入 adapter 且持有 withRemoteUserDataSyncExclusive tail。
+    const journalDuringSave = readJournalRaw();
+    expect(journalDuringSave).not.toBeNull();
+    const eventsBefore = s.counts.eventsGet;
+
+    // 真实保存 tail 卡住期间注入远端事件+真实 notify（40ms 计时器）；计时轮回调必须经 serialize 排到 tail 之后。
+    s.publishRemote(entityChanges(textNode("b", "REMOTE-B"), "node"), "remote-during-save");
+    notifyCanvasEventChange(CANVAS_ID, { documentEpoch: s.epoch, revision: s.revision, eventSeq: s.eventSeq });
+    await sleep(120); // > 40ms 合并窗
+    expect(s.counts.eventsGet).toBe(eventsBefore); // 计时轮已触发但未能进入消费（tail 占用）
+    expect(readCheckpointDisk()[CANVAS_ID]).toEqual(checkpointBefore);
+    expect(disk.get(baselineDiskKey())).toBe(pairingBefore);
+    expect(nodeTitle()).toBe("LOCAL");
+    expect(live()!.nodes.some((node) => node.id === "b")).toBe(false); // 他人事件未安装
+    expect(readJournalRaw()).toBe(journalDuringSave); // 保存 tail 持有 journal，消费者零触碰
+
+    gate.release();
+    saveHeld = false; // 门禁解除后计时轮才可能入队执行；此前 eventsStarted 必须恒 0。
+    await saveFlight;
+    expect(eventsWhileSaveHeld).toBe(0); // 保存 tail 持有期间零进入（计时轮已被 serialize 排队）
+    await flushCanvasStorePersistence();
+    // 保存释放 tail 后，排队的通知计时轮执行：追赶两条事件并收口。
+    await waitForCondition(() => readCheckpointDisk()[CANVAS_ID]?.eventSeq === s.eventSeq, 3_000, "BC1 通知计时轮追赶");
+    await flushCanvasStorePersistence();
+    expect(readCheckpointDisk()[CANVAS_ID]).toMatchObject({ eventSeq: 2, revision: 3 });
+    expect(readJournal()).toEqual([]);
+    const pairingAfter = readEnvelopeDisk().canvases[CANVAS_ID]!.current!;
+    expect(pairingAfter.content.nodes.find((node) => node.id === "a")!.title).toBe("LOCAL");
+    expect(pairingAfter.content.nodes.some((node) => node.id === "b")).toBe(true);
+    expect(await hashOf(pairingAfter.content)).toBe(pairingAfter.remoteContentHash);
+    expect(readCheckpointDisk()[CANVAS_ID]!.baseline.contentHash).toBe(pairingAfter.remoteContentHash);
+    expect(nodeTitle()).toBe("LOCAL");
+    expect(live()!.nodes.some((node) => node.id === "b")).toBe(true);
+    const legacy = readLegacyBaselines().find((item) => item.id === CANVAS_ID)!;
+    expect(legacy.nodes.some((node) => node.id === "b")).toBe(true);
+    expect(legacy.nodes.find((node) => node.id === "a")!.title).toBe("LOCAL");
 });
 
 // 诊断数组在失败时由 afterEach 前保留于内存，便于本地排查；显式引用避免配置差异下的误报。
