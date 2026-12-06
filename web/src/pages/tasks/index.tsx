@@ -216,14 +216,27 @@ export default function TasksPage() {
     const renderTaskGridCard = (task: GenerationTask) => <TaskGridCard key={task.id} task={task} effectiveConfig={effectiveConfig} actingId={actingId} onOpen={() => void openTaskDetail(task)} onRetry={() => void runAction(task.id)} />;
 
     useEffect(() => {
+        // 任务页在切号时不会卸载，页面私有状态必须随会话一起清空，不能等新列表返回才覆盖。
+        setTasks([]);
+        setDetailTask(null);
+        setTaskLogs([]);
+        setDetailLoading(false);
+        setLogsLoading(false);
+        setActingId("");
+        setCreating(false);
+        syncedCanvasTaskIdsRef.current.clear();
+    }, [sessionHydrated, sessionUserId]);
+
+    useEffect(() => {
         if (!shortDramaEnabled) {
             setDomainProjects([]);
             return;
         }
+        const scope = getActiveSessionScope();
         let cancelled = false;
         void listProjects()
             .then((result) => {
-                if (!cancelled) setDomainProjects(result.projects);
+                if (!cancelled && isTaskSessionScopeCurrent(scope)) setDomainProjects(result.projects);
             })
             .catch((error) => {
                 if (cancelled) return;
@@ -234,7 +247,7 @@ export default function TasksPage() {
         return () => {
             cancelled = true;
         };
-    }, [shortDramaEnabled]);
+    }, [sessionHydrated, sessionUserId, shortDramaEnabled]);
 
     useEffect(() => {
         const maxPage = Math.max(1, Math.ceil(filteredTasks.length / pageSize));
@@ -282,7 +295,7 @@ export default function TasksPage() {
                 if (showLoading && !(error instanceof StaleSessionScopeError) && isTaskSessionScopeCurrent(scope)) message.error(error instanceof Error ? error.message : t("library.tasks.page.loadFailed"));
                 return undefined;
             } finally {
-                if (showLoading) setLoading(false);
+                if (showLoading && isTaskSessionScopeCurrent(scope)) setLoading(false);
             }
         },
         [message, syncCompletedCanvasTasks, t],
