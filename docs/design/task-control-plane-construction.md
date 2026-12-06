@@ -790,3 +790,11 @@ R1 通过后，按 §8.0 进入 R2：task 公共契约骨架。消费者迁移�
 | `e98c4df5f` | 将 `materializer` 迁移债务注释移出函数体，恢复架构行数门禁 | `go test -count=1 ./internal/architecture` 通过 |
 
 R1 未关闭：ID-01/ID-02/ID-03/ID-06/ID-08/ID-12 仍需 R2–R5 的 task target/lease、canvas adapter、cloud agent 和 cleanup 处理；ID-07/D2-01 仍需 R4 接同步层。R2 只增加 task 公共契约，不改旧 `app/task` 生命周期。
+
+### 13.5 R2 实际结果（2026-12-06）
+
+| 提交 | 内容 | 验证 |
+| --- | --- | --- |
+| `02d593c8a` | 新增 `task` 公共契约：类型化 `Spec`、`Submission/View/Event/Filter/Page`、Principal 驱动的 `ControlPlane`、`ExecutionLease.Validate`、`ExecutionControl`、`ResultEnvelope/ResultSink/SinkRouter` | `go test -count=1 ./internal/task -run 'TestContract'` 通过；`go test -count=1 ./internal/task ./internal/architecture` 通过 |
+
+R2 只定义契约，不实现生命周期；`SinkRouter` 已 fail-closed，但尚未被生产路径使用。ID-01/ID-02/ID-03/ID-06/ID-12 仍开放，由 R3 提交/租约和 R4/R5 适配器关闭。
