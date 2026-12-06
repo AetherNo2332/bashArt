@@ -18,6 +18,8 @@
 
 ## 设计沉淀
 
+- [PR189 D0–D2 施工状态与 D2 独立复审](design/pr189-d2-independent-review.md)：Draft PR 的阶段边界、精确审查版本、BLOCKED findings、已执行证据与待验门禁；配套[施工合同](design/pr189-implementation-contract.md)、[D1 公共读面](design/canvas-command-events-public-read.md)及[D2 消费设计](design/canvas-frontend-event-consumption.md)。
+
 - [Agent SDK 增量开发规划](plans/2026-11-18-agent-sdk-incremental-delivery.md)及[工具注册与会话隔离计划](plans/2026-11-18-agent-sdk-tools-session-delivery.md)。
 - [Agent SDK 测试交接](plans/2026-11-19-agent-sdk-test-handoff.md)：覆盖共享偏好、业务隔离、读取、会话交互、Worker 接管与升级。
 - [Agent read 业务扩展回退与专用工具接续开发计划](<superpowers/plans/2026-11-25-agent-skill-read-business-tools.md>)及[验收记录](plans/2026-11-25-agent-skill-read-business-tools-acceptance.md)：`read` 恢复为 Skill-only，画布正文、识图与短剧分集改用 `canvas_read_content`、`canvas_inspect_image`、`drama_read_episode`，能力目录 2 / `canvas-pi-wire/v8` / `cloud-agent-tools/v30`。
