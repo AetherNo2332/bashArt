@@ -94,6 +94,7 @@ func TestEcommerceWorkbenchDirectionsTaskSnapshotReceiptAndOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := creationTextRequest()
+	req.ProjectID = project.ID
 	req.Input["metadata"] = map[string]any{"source": "ecommerce-agent", "stage": "creative-directions", "ecommerceProjectId": project.ID, "ecommerceDraft": map[string]any{"productName": "untrusted"}}
 	req.Input["textOptions"] = map[string]any{"stream": false}
 	task, err := svc.CreateTask("user", req)
@@ -197,7 +198,7 @@ func TestEcommerceWorkbenchAnalysisModelsAreFixedByAdministrator(t *testing.T) {
 		t.Fatalf("client-chosen model accepted: %v", err)
 	}
 	task := func(stage, modelKey string) error {
-		_, err := svc.CreateTask("user", CreateTaskRequest{Type: "canvas_text", Prompt: "analyze", Input: map[string]any{"mode": "text", "prompt": "analyze", "config": map[string]any{"channelId": "channel", "model": modelKey}, "metadata": map[string]any{"source": "ecommerce-agent", "stage": stage, "ecommerceProjectId": project.ID}}})
+		_, err := svc.CreateTask("user", CreateTaskRequest{ProjectID: project.ID, Type: "canvas_text", Prompt: "analyze", Input: map[string]any{"mode": "text", "prompt": "analyze", "config": map[string]any{"channelId": "channel", "model": modelKey}, "metadata": map[string]any{"source": "ecommerce-agent", "stage": stage, "ecommerceProjectId": project.ID}}})
 		return err
 	}
 	if err := task("planning", "text-test"); err == nil || !strings.Contains(err.Error(), "策划模型已由管理员更新") {
@@ -353,6 +354,7 @@ func TestEcommerceWorkbenchPlanningUsesSharedTaskAndSingleOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := creationTextRequest()
+	req.ProjectID = project.ID
 	req.Input["metadata"] = map[string]any{"source": "ecommerce-agent", "stage": "planning", "ecommerceProjectId": project.ID, "ecommerceDraft": map[string]any{"productName": "untrusted"}}
 	req.Input["textOptions"] = map[string]any{"stream": false}
 	req.Prompt = "输出严格 JSON 对象，包含 productSummary 与 images。"

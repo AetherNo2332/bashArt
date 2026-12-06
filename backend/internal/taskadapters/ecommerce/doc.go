@@ -12,9 +12,14 @@
 // never import this package.
 //
 // Migration debt:
-//   - ECOMMERCE-ADAPTER-01: the adapter is not registered in the composition
-//     root yet; R5b owns the real wiring.
-//   - ECOMMERCE-ADAPTER-02: generic task admission still special-cases
-//     metadata.ecommerceProjectId; R5b/R6 must replace it with this
-//     TargetAuthorizer.
+//   - ECOMMERCE-ADAPTER-01: closed by R5b. The app composition root registers
+//     this authorizer under "ecommerce_project" and this sink under the
+//     "ecommerce" consumer. Registration is strict and cached on failure.
+//   - ECOMMERCE-ADAPTER-02: closed by R5b. The task core no longer reads
+//     metadata.ecommerceProjectId; the app admission host resolves explicit
+//     project ownership and passes only a boolean into the generic feature
+//     gate.
+//   - ECOMMERCE-MATERIALIZER-01: the ecommerce materializer still returns a
+//     stable pending error. Moving workbench result persistence behind
+//     ExecutionLease is R6, not this adapter.
 package ecommerce
