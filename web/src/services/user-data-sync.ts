@@ -28,10 +28,13 @@ import { collectLocalMediaKeys, ensureRemoteResourceReferences, restoreRemoteTex
 import { submitCanvasMutationBatches, type CanvasMutationBatchState } from "./canvas-mutation-batches";
 import { canvasEditLeases } from "./canvas-edit-leases";
 import { CanvasSyncPendingError, createSyncSingleFlight, waitForCanvasSync, rememberSyncRecovery } from "@/lib/canvas/sync-recovery";
+import { CanvasRemoteDeletedError, consumeCanvasEvents, disposeCanvasEventCatchUps } from "@/services/canvas-event-consumer";
 
 const syncSingleFlight = createSyncSingleFlight();
 
 export { numberValue } from "./user-data-sync-media";
+// PR189-D2(§10 切片 B)：事件消费对外面（通知零副作用入口/确认水位窄读写/处置协作点）；页面接线（切片 C）依赖此导出面。
+export { notifyCanvasEventChange, disposeCanvasEventCatchUps, readCanvasEventConfirmWatermark, writeCanvasEventConfirmWatermark, type CanvasConfirmWatermark, type CanvasTargetWatermark } from "@/services/canvas-event-consumer";
 
 let activeRemoteUserId = "";
 type RemoteUserDataPhase = "inactive" | "hydrating" | "ready" | "failed";
@@ -48,6 +51,8 @@ const remoteUserDataReadyListeners = new Set<() => void | Promise<void>>();
 let acknowledgedAssets = new Map<string, Asset>();
 let acknowledgedProjects = new Map<string, CanvasProject>();
 type PendingCanvasMutation = CanvasMutationBatchState & {
+    // PR189-D2(§5/D2-7)：多批（>500 op 每批换 id）提交已发送 mutationId 台账；可选字段序列化向后兼容，追赶 ACK 等值匹配用。
+    sentMutationIds?: string[];
     projectId: string;
     baseline?: CanvasProject;
     prepared: CanvasProject;
@@ -452,6 +457,51 @@ export async function applyAgentCanvasChange(current: CanvasProject, event: { re
     return projected || useCanvasStore.getState().openProject(current.id) || current;
 }
 
+// PR189-D2(§10 切片 B/§3.2)：画布命令事件追赶入口；挂既有串行独占 tail（与保存/加载防并发写 store），旧链原样保留。
+// 画布删除=既有「云端画布已删除」口径(§6/R13)，不清草稿不发明 403 分支；网络失败=保留确认水位等触发点重试。
+export async function runCanvasEventCatchUp(canvasId: string) {
+    const epoch = sessionEpoch;
+    return withRemoteUserDataSyncExclusive(async () => {
+        // §7 审计点⑥：代次切换=退出而非 throw；会话未就绪不消费（通知排程仅在入口注册后生效）。
+        if (epoch !== sessionEpoch || remoteUserDataPhase !== "ready") return;
+        try {
+            await consumeCanvasEvents(canvasId, {
+                scope: getActiveUserScope,
+                epochProvider: () => sessionEpoch,
+                // §5 ACK 匹配：journal 在飞 mutationId 等值集合（多批含 sentMutationIds 台账，D2-7）。
+                journal: {
+                    hasPending: (id) => pendingCanvasMutations.has(id),
+                    inFlightMutationIds: (id) => {
+                        const entry = pendingCanvasMutations.get(id);
+                        return entry ? [entry.request.mutationId, ...(entry.sentMutationIds || [])] : [];
+                    },
+                    pendingBaseline: (id) => pendingCanvasMutations.get(id)?.baseline ?? acknowledgedProjects.get(id),
+                },
+                // §2 条件(b)(c)/§6：验收缝=编辑面监听同步（source="agent" 分支=直接应用服务端投影）+ store 写入与本地持久 + 确认基线层。
+                acceptProjection: async ({ canvasId: id, projected, previous }) => {
+                    const next = { ...projected, remoteContentHash: await canvasContentHash(projected) };
+                    if (!previous || !sameCanvasContent(previous, next)) for (const listener of agentCanvasListeners) listener(next, previous ?? undefined, "agent");
+                    useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === id ? next : item)) }));
+                    await flushCanvasStorePersistence();
+                    // §4：投影写确认基线层；本地未确认编辑留 journal/pending 层（三态不混同）。
+                    acknowledgedProjects.set(id, next);
+                    verifiedProjects.add(id);
+                    unbasedProjects.delete(id);
+                    await persistConfirmedCanvasBaselines();
+                },
+            });
+        } catch (error) {
+            if (epoch !== sessionEpoch) return;
+            if (error instanceof CanvasRemoteDeletedError) {
+                remoteDeletedProjects.add(canvasId);
+                useSyncProgressStore.getState().setProjectProgress(canvasId, { phase: "error", errorKind: "conflict", pendingChanges: 0, message: "云端画布已删除，无法保存" });
+                return;
+            }
+            console.warn("画布事件追赶失败，保留确认水位等待下次触发", error);
+        }
+    });
+}
+
 async function refreshRemoteCanvas(id: string, source: "sync" | "agent" | "restore", minRevision?: number) {
     const epoch = sessionEpoch;
     return withRemoteUserDataSyncExclusive(async () => {
@@ -797,6 +847,8 @@ export function installRemoteUserDataAutoSync() {
 
 export function resetRemoteUserDataSync() {
     sessionEpoch += 1;
+    // PR189-D2(§7 审计点⑥)：中止在途画布事件追赶并注销消费上下文；确认水位持久值按 scope 隔离不受影响。
+    disposeCanvasEventCatchUps();
     // Old operations retain their epoch guards, but must never hold the next
     // account behind a stalled IndexedDB/network promise.
     remoteOperationTail = Promise.resolve();
@@ -1292,6 +1344,8 @@ async function submitCanvasMutation(entry: PendingCanvasMutation) {
         assertSession,
         newId: newCanvasMutationId,
         send: async (request) => {
+            // PR189-D2(§5)：多批提交每批 mutationId 不同；发送时登记本批 id 供追赶 ACK 等值匹配（回执路径为准，不改 id 纪律不变）。
+            entry.sentMutationIds = [...new Set([...(entry.sentMutationIds || []), request.mutationId])];
             try {
                 return await applyCanvasOperationsReplayingConcurrentWrites(entry.projectId, request, assertSession);
             } catch (error) {
