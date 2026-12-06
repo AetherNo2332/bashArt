@@ -79,23 +79,18 @@ func (s *ResultSink) Deliver(ctx context.Context, lease task.ExecutionLease, env
 	if err := lease.Validate(now); err != nil {
 		return ErrLeaseInvalid
 	}
-	if lease.Target.Kind != KindCanvas || strings.TrimSpace(lease.Target.ID) == "" {
-		return ErrLeaseMismatch
+	if err := validateLeaseTarget(lease); err != nil {
+		return err
 	}
-	if envelope.TaskID != lease.TaskID || envelope.Consumer != ConsumerCanvas {
-		return ErrEnvelopeMismatch
-	}
-	if envelope.Result.Target != lease.Target {
-		return ErrEnvelopeMismatch
+	if err := validateEnvelope(lease, envelope); err != nil {
+		return err
 	}
 	binding, err := s.repo.TaskControlBindingForTask(string(lease.TaskID))
 	if err != nil || binding == nil {
 		return ErrLeaseMismatch
 	}
-	if binding.OwnerKind != string(lease.Owner.Kind) || binding.OwnerID != lease.Owner.ID ||
-		binding.TargetKind != string(lease.Target.Kind) || binding.TargetID != lease.Target.ID ||
-		binding.Epoch != lease.Epoch || binding.GrantID != lease.GrantID {
-		return ErrLeaseMismatch
+	if err := validateBinding(binding, lease); err != nil {
+		return err
 	}
 	if !now.Before(binding.GrantExpiresAt) {
 		return ErrLeaseInvalid
@@ -103,6 +98,39 @@ func (s *ResultSink) Deliver(ctx context.Context, lease task.ExecutionLease, env
 	if envelope.ResolutionVersion != binding.ResolutionVersion {
 		return ErrResolutionMismatch
 	}
+	if err := s.validateCanvasOwner(lease); err != nil {
+		return err
+	}
+	return s.materializer.Materialize(ctx, string(lease.TaskID))
+}
+
+func validateLeaseTarget(lease task.ExecutionLease) error {
+	if lease.Target.Kind != KindCanvas || strings.TrimSpace(lease.Target.ID) == "" {
+		return ErrLeaseMismatch
+	}
+	return nil
+}
+
+func validateEnvelope(lease task.ExecutionLease, envelope task.ResultEnvelope) error {
+	if envelope.TaskID != lease.TaskID || envelope.Consumer != ConsumerCanvas {
+		return ErrEnvelopeMismatch
+	}
+	if envelope.Result.Target != lease.Target {
+		return ErrEnvelopeMismatch
+	}
+	return nil
+}
+
+func validateBinding(binding *model.TaskControlBinding, lease task.ExecutionLease) error {
+	if binding.OwnerKind != string(lease.Owner.Kind) || binding.OwnerID != lease.Owner.ID ||
+		binding.TargetKind != string(lease.Target.Kind) || binding.TargetID != lease.Target.ID ||
+		binding.Epoch != lease.Epoch || binding.GrantID != lease.GrantID {
+		return ErrLeaseMismatch
+	}
+	return nil
+}
+
+func (s *ResultSink) validateCanvasOwner(lease task.ExecutionLease) error {
 	project, err := s.repo.CanvasProjectForUser(lease.Owner.ID, lease.Target.ID)
 	if err != nil || project == nil || project.UserID != lease.Owner.ID {
 		return ErrLeaseMismatch
@@ -111,7 +139,7 @@ func (s *ResultSink) Deliver(ctx context.Context, lease task.ExecutionLease, env
 	if err != nil || user == nil || user.Status != model.UserStatusActive {
 		return ErrLeaseMismatch
 	}
-	return s.materializer.Materialize(ctx, string(lease.TaskID))
+	return nil
 }
 
 // Register registers this sink for the canvas consumer. Duplicate or empty
