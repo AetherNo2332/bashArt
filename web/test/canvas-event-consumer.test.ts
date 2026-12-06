@@ -455,7 +455,10 @@ test("§3.2/D2-6' 完成收口写顶层四要素+零行幂等核对：有效配�
     expect(envelope.current!.builtAtSeq).toBe(first.baseline.builtAtSeq);
     expect(envelope.current!.remoteContentHash).toBe(first.baseline.contentHash);
     expect(await hashOf(envelope.current!.content)).toBe(first.baseline.contentHash);
-    expect(envelope.previous).toBeNull();
+    // 微修令：run1=两页两提交（commit1 {current:B1(seq1..2), previous:null}；commit2 轮转 {current:B2, previous:B1}）
+    // →末态 previous 必非空且恰为 builtAtSeq=2 的锚定世代；保留代自身完整性（哈希等值）顺带钉住。
+    expect(envelope.previous).toMatchObject({ builtAtSeq: 2, anchored: true });
+    expect(envelope.previous!.remoteContentHash).toBe(await hashOf(envelope.previous!.content));
     // 重载等价=新上下文重读磁盘：零行完成核对幂等（翻转 generation，不重复安装）。
     disposeCanvasEventCatchUps("canvas");
     const h2 = harness({ server });
