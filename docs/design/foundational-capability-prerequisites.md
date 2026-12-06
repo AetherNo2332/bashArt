@@ -1,11 +1,12 @@
 # 基础能力前置总纲：拆包与应用拆分前的共享合同层
 
-> 日期：2026-12-06
+> 日期：2026-12-06（2026-12-07 补执行状态与净行数测算）
 > 工作树：`F:\Trae projects\open-ai-canvas-pr3`
-> 分支 / HEAD：`codex/pr3-takeover` / `91c22d89d`
-> 状态：前置能力总纲与施工排序，不是代码实施合同
+> 分支 / HEAD：`codex/pr3-takeover` / `808d2ef30`（断点见 [基础能力线断点报告](foundational-capability-construction-2026-12-06/BREAKPOINT-2026-12-06.md)）
+> 状态：总纲 + 施工排序；S1/S5/S3/S2 四面已落地首批代码，其余面仍为规划
 > 文档组：[基础能力缺口侦察文档组](foundational-capability-recon-2026-12-06/README.md)、[基础能力施工分工编排](foundational-capability-construction-2026-12-06/README.md)
 > 外部并行轨道：task 控制面、identity/authz 基础包由另一个并发会话负责；本文不重复其内部设计，只定义它们与其他基础能力的边界和消费关系。
+> 提交与 PR：按 2026-12-06 用户裁决，本线的 commit 切分、`VERSION` bump、`CHANGELOG`、push 和 draft PR 全部移交 task 控制面会话执行；本文档线只负责文档与代码事实。
 
 ## 0. 结论先行
 
@@ -19,6 +20,24 @@
 | task 与 identity 是并行前置轨道，不是本文重复施工对象 | 它们提供 Principal/Grant/ExecutionLease 等合同；本文的基础能力应消费这些合同，而不是另造 owner 授权或任务状态机。 |
 
 **一句话**：先把会随包边界扩散的横切不变量收口成可消费的窄合同，再拆包；拆包本身不应是发现和修复这些不变量缺失的手段。
+
+### 0.1 执行状态（2026-12-06 断点）
+
+| 面 | 能力 | 状态 | 落点 |
+| --- | --- | --- | --- |
+| S1 | 错误 / reason / 重试 | 已落地（合同 + handler 消费） | `internal/apierr`、`internal/retrypolicy` |
+| S5 | 配置 / 策略 / feature 快照 | 已落地（合同 + platform 消费） | `internal/config`、`internal/policysettings`、`platform` |
+| S3 | 持久作业原语 | 已落地（原语 + SQLite 契约） | `internal/durablejob` |
+| S2 | 关联 / 审计 / 脱敏 | 已落地（合同 + 渠道与恢复路径消费） | `internal/correlation`、`internal/audit`、`internal/redact`、`logging` |
+| S8 | 插件权限宿主 | 规划 | 后端 `protocol` + 前端 plugin host |
+| S9a | Web 能力与 scope | 规划 | `web/src/lib` / `web/src/services` |
+| S4 | 资源引用 / 生命周期 | 规划 | 扩展 `internal/assets` |
+| S6 | Agent 运行时能力 | 规划 | 扩展 `agentprofiles` |
+| S7 | 可观测性 / TaskLog | 规划 | 扩展 `observability` |
+| S9b | Web 展示与生命周期 | 规划 | `web/src/lib` |
+| S10 | 薄工具 / 协议辅助 | 规划 | 各自最小模块 |
+
+首批四面共 8 个新包、43 个文件、2983 行生产代码 + 1446 行测试，全部窄检查通过；唯一硬阻塞是 `internal/app` 接线撞上 app-shrink 棘轮（详见断点报告 §4）。S1/S5/S3/S2 的合同细节、已验证命令和技术债登记只在断点报告与各面施工文档中维护，本文不重复。
 
 ## 1. 为什么必须先于拆包
 
