@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v1.8.3(0327303)
+
+- 资源访问与分发策略迁入 `assets/access`，拆分公开门面、DTO、交付类型与实现；根 `assets` 只保留引用/ID、内容类型与 `ResourceStream`。
+- app/canvas/handler 的资源交付调用改走新包；JSON 字段、错误 reason、路由和交付行为不变，四个引用型生产包不再传递依赖 `storage/outbound`。
+- `ResolveAccess` 复杂度债务同额迁入架构基线；新增施工与消费者迁移手册。无数据库迁移或外部协议变化。
+- 新增 Git 推送与 PR 创建故障排查手册，记录 Windows 代理 TLS、worktree 路径混用和本地凭据策略的判定边界；分支推送成功不等于 PR 已创建。
+
 ## v1.8.3(1b6d378)
 
 - 仓库迁移至 `AetherNo2332/bashArt`，应用与文档镜像独立为 `ghcr.io/aetherno2332/bashart-{backend,web,agent,docs}`。显式配置旧仓库 `open-ai-canvas` 或 `open-ai-canvas4AI` 时保留原 `open-ai-canvas-*` 镜像名，同一 owner 下不会混用新旧命名空间。
