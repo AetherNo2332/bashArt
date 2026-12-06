@@ -1,11 +1,17 @@
-# app 组合根拆空规划方案（2026-12-05）
+# app 拆空规划方案（2026-12-05）
 
-> 状态：**规划方案，未实施**。本文只新增文档；未改生产代码、未改配置/测试，未在主工作区 `git add/commit/push`。本文是 4AI 上游 PR #185 的**主体文档**，同 PR 另含追加的两份：`special-case-layer-cutover-implementation.md`（拆包哲学 + 特例层施工）与 `architecture-overview-facade-narrow-testing-roadmap.md`（架构全貌 + 窄测试路线）。
+> 状态：**执行计划**。拆空 `app` 已是既定目标；本文只做规划与批次落点，不改生产代码。本文是 4AI 上游 PR #185 的**主体文档**，同 PR 另含追加的两份：`special-case-layer-cutover-implementation.md`（拆包哲学 + 特例层施工）与 `architecture-overview-facade-narrow-testing-roadmap.md`（架构全貌 + 窄测试路线）。
 > 证据基线：主工作区 `replay-4ai-base` / HEAD `6a461bdfd`；4AI `origin/main = 54d3f9f6`；codegraph `4,788 files / 81,897 nodes / 291,783 edges`，`[OK] Index is up to date`。
 > 输入边界：只读引用 `docs/design/` 下的在途文档，**不修改它们**，尤其不碰并发的 `local-first-agent-product-plan.md`。用户裁决见 `composition-root-and-capability-placement.md` §0/§1；本文是该裁决的施工细化，不重开裁决。
 > 修订一（同 PR 追加 commit，不撤回重发）：分层从「业务域包 / 模块门面域包」二元改为**三层**——业务编排 / 特例中间层（消费者侧）/ 基础能力（单调）；generation、billing 归位基础能力；编排留业务模块、不新设 usecase 层；补 capability 门面化对 canvas 前端的跨端契约影响。
 > 修订二（同 PR 追加 commit）：按后续 11 份侦察/洞察报告把**特例中间层从「正式一层」更正为「拆解归位、不设顶层包」**（判别式 D/S/M；见 `special-case-layer-cutover-implementation.md`）；统一 service 双口径；去重表补施工文档；补 P5 门面形态原则（跨包必过门面 / 越窄越好 / 业务语义互不透明）、B2/B4a 细化引用与上游同型结论。本文与同 PR 施工文档冲突时，**以施工文档为准**。
 > 修订三（本次，同 PR 第 5 个 commit）：两份文档统一 service 数字口径——施工文档旧稿「21 文件」订正为实测 **22 文件 / 827 行 / 0 func / 679 别名 / 686 处 `app.` 引用**，本文随之移除「以本口径为准」的旧对照注记。仅数字订正，裁决、边界与分批路线不变。
+
+## 2026-12-06 裁决
+
+- 拆空 `backend/internal/app` 是既定目标，不再是待评估方案；本文件是执行计划，`cmd/server` 是唯一组合根。
+- 新增 app-shrink 棘轮守卫（`internal/architecture/app_shrink.go` + `app_shrink_baseline.json`）作为强制手段：`app` 禁止新增文件、新增导出符号或扩大既有文件，额度只减不增。
+- 迁移期 `service` 保持 handler 稳定导入面，但别名最终直接指向域包；`app` 只保留未迁移实现，新增接线一律写在 `cmd/server` 与对应域包。
 
 ## 0. 结论先行
 
@@ -148,6 +154,7 @@ service（纯别名门面：handler 入口不变，目标由 app.X 改为域包.
 - 验收：`go test ./internal/generation ./internal/app ./internal/architecture`（能力相关 run），契约测试覆盖所有字段 round-trip；ark 回调一次性 state / 费用冻结语义测试全绿。
 
 **B2 · task 独立模块**
+- 顺序：先落 app-shrink 棘轮守卫，冻结当前 `app` 的文件、行数和导出声明，再迁 task；守卫先行保证迁移过程中不会一边拆一边在 `app` 新增实现。
 - 迁出：`app/task_*` 通用准入、调度、终态、重试、日志；`taskruntime` 终态状态机 → `task/runtime`、`canvas/tasks` **整包平移**（11 生产 + 19 测试）→ `task/canvasbinding` 私有子包，37 处 repository 直连先原样照搬再按施工文档 §4 处理（B 类 3 处事务/锁原语收口 `canvas.RW`、C 类 34 处随状态机保留）；继续不 import app。app 只留 host/port 实现与组合。**判别式与逐处表见同 PR 施工文档，本文不重列**。
 - 门面：`task.Facade`（Submit/Query/List/Receipt），`Query/List` 统一替代 `service.go:308-369`、`cloud_agent_task_facts.go:64-141`、`cloud_agent_read_tool.go:272-290`；`TaskScope` 分离 ProjectID 与 CanvasID，保留 `idx_canvas_task_operation` 幂等语义。
 - service：`Task*` 别名改指 `task.*`；handler URL 与响应结构不变。
@@ -229,7 +236,7 @@ service（纯别名门面：handler 入口不变，目标由 app.X 改为域包.
 | N0（基线） | 保持现有 17 条映射与 `fast/affected/full` 不变 | 不变 | CI 全绿；`full` 仍是发布门禁 |
 | B1 | `backend/internal/generation` → group `capability`，`^(TestModelCapability\|TestCapabilityContract\|TestImageSize\|TestMediaTransport\|TestAutoDL)`；`backend/internal/ark` → group `ark`，`^(TestArkPortrait\|TestArkCallback\|TestArkOrder)` | 不变 | 改 generation/ark 只触发对应 group + `backend:package:*`，不触发 `backend:full` |
 | B2 | `backend/internal/task`、`task/canvasbinding`、`task/runtime` → group `task`/`canvas-agent`；原 `canvas/tasks` 映射迁移到新路径 | **移除** `backend/internal/app/task_` | 改 task 不再 `global()`；task 测试随包更名后命中 pattern |
-| B3 | `backend/internal/canvas/adapters/{browser,agent,program}` → group `canvas-agent`，`^(TestCanvasMutation\|TestCanvasReceipt\|TestAgentCanvasWrite\|TestCanvasReadLedger)` | `app/service.go` 暂留（仍是组合根装配） | 三面 adapter 可窄跑；画布写守卫与契约测试同批 |
+| B3 | `backend/internal/canvas/adapters/{browser,agent,program}` → group `canvas-agent`，`^(TestCanvasMutation\|TestCanvasReceipt\|TestAgentCanvasWrite\|TestCanvasReadLedger)` | `app/service.go` 暂留（仅剩未迁移实现；装配收敛到 `cmd/server`） | 三面 adapter 可窄跑；画布写守卫与契约测试同批 |
 | B4 | `billing` → `billing`；`assets/ingest` → `media`；`drama`/`dramaruntime` → `drama-export`；`ecommerce` 沿用已有映射；`tools` 沿用/扩 pattern | 不变，直到 B5 | 各域包 affected 窄跑；已有 ecommerce/drama-export 映射复用不重建 |
 | B5 | `backend/internal/cloudagent`（或 `agentorchestration`）→ group `cloud-agent`，pattern 覆盖已搬迁的 `^TestCloudAgent...` 测试 | app 清零后**移除** `backend/internal/app/service.go`；`identity/worker/` 等安全边界按审计结论再议 | 「改哪个模块跑哪个域包」；`go-test-shard.mjs` 从机械取模改为按门面主题分片（N4） |
 
