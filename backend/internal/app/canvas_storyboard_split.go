@@ -111,6 +111,10 @@ func (s *Service) prepareCanvasStoryboardSplit(userID, canvasID string, req Canv
 	if clientID == "" {
 		clientID = "storyboard-split"
 	}
+	// ID-08 旧路径迁移债务：本文件两处 owner Principal 均由消费端直接构造
+	// （prepareCanvasStoryboardSplit、storyboardSplitReplay）；R4/R5 必须改为消费
+	// authz 铸造的 Principal/Grant 或 task ExecutionLease。禁止复制到新调用点，
+	// 当前不能据此宣称授权边界已修复。
 	principal := identity.Principal{ID: userID, OwnerID: userID, Role: "owner", ClientID: clientID, Scopes: identity.OwnerScopes()}
 	cs, _ := s.CanvasCommandServices()
 	snapshot, err := cs.ReadSnapshot(context.Background(), principal, canvasID)

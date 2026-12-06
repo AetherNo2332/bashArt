@@ -66,6 +66,10 @@ func (s *Service) Materialize(ctx context.Context, taskID string) error {
 	if err != nil {
 		return err
 	}
+	// ID-08 旧路径迁移债务：owner 主体与 attribution origin 均由消费端从 binding 行
+	// 直接构造，owner 主体带全权 Scopes；R4/R5 必须改为消费 authz 铸造的
+	// Principal/Grant 或 task ExecutionLease。禁止复制到新调用点，
+	// 当前不能据此宣称授权边界已修复。
 	p := identity.Principal{ID: binding.OwnerID, OwnerID: binding.OwnerID, ClientID: binding.ClientID, Role: "owner", Scopes: identity.OwnerScopes()}
 	origin := identity.Principal{ID: binding.ActorID, OwnerID: binding.OwnerID, ClientID: binding.ClientID}
 	req := commands.Command{Protocol: 1, CanvasID: binding.CanvasID, DocumentEpoch: binding.Epoch, ClientID: p.ClientID, OperationID: "task-result:" + taskID}

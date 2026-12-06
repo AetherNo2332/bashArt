@@ -17,7 +17,10 @@ import (
 // 转发模式与 canvas_bridge.go 的 sync-status 先例一致。
 func (s *Service) CanvasEventPage(ctx context.Context, userID, canvasID string, after int64, epoch string, limit int) (commands.CanvasEventPage, error) {
 	cmds, _ := s.CanvasCommandServices()
-	// 公共读面只需要 canvas.read；Principal 由服务端构造，绝不来自请求体。
+	// 公共读面只需要 canvas.read；Principal 必须由 authz 铸造，绝不来自请求体。
+	// ID-08 旧路径迁移债务：当前直接构造是消费端本地拼身份；R4/R5 必须改为消费
+	// authz 铸造的 Principal/Grant 或 task ExecutionLease。禁止复制到新调用点，
+	// 当前不能据此宣称授权边界已修复。
 	principal := identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: []string{"canvas.read"}}
 	page, err := cmds.ReadCanvasEventPage(ctx, principal, canvasID, commands.CanvasEventQuery{After: after, Epoch: strings.TrimSpace(epoch), Limit: limit})
 	if err != nil {

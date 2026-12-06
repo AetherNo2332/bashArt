@@ -96,6 +96,8 @@ func (s *Service) ApplyUserCanvasOperations(userID, canvasID string, req CanvasO
 func (s *Service) browserOperationsCommitRequest(userID, canvasID string, req CanvasOperationsRequest, digest string, quota func(*repository.Repository, bool, int64) error, result *UserDataSummary) commands.DocumentCommitRequest {
 	candidate := &model.CanvasMutationReceipt{ID: kernel.NewID(), UserID: userID, CanvasID: canvasID, MutationID: req.MutationID, PayloadDigest: digest}
 	return commands.DocumentCommitRequest{
+		// ID-08 旧路径迁移债务：此处由消费端直接构造 owner Principal；R4/R5 必须改为消费 authz
+		// 铸造的 Principal/Grant 或 task ExecutionLease。禁止复制到新调用点，当前不能据此宣称授权边界已修复。
 		Principal:       identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
 		CanvasID:        canvasID,
 		OperationID:     req.MutationID,

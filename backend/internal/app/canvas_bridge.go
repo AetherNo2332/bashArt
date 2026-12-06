@@ -324,6 +324,8 @@ func saveCreationCanvasDocumentWithHistory(repo *repository.Repository, project 
 	cmds := commands.NewService(repo, commands.ServiceOptions{})
 	expectedRev := project.Revision
 	res, err := cmds.CommitDocument(context.Background(), commands.DocumentCommitRequest{
+		// ID-08 旧路径迁移债务：此处由消费端直接构造 owner Principal；R4/R5 必须改为消费 authz
+		// 铸造的 Principal/Grant 或 task ExecutionLease。禁止复制到新调用点，当前不能据此宣称授权边界已修复。
 		Principal:        identity.Principal{ID: project.UserID, OwnerID: project.UserID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
 		CanvasID:         project.ID,
 		ClientID:         "program:bridge",
