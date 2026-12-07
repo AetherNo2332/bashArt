@@ -1,4 +1,4 @@
-package canvasbinding
+package materializer
 
 import (
 	"context"
@@ -40,7 +40,7 @@ func materializationLeaseFrom(ctx context.Context) *taskcontract.ExecutionLease 
 // canvas binding before the legacy materializer runs. Direct Materialize calls
 // remain a migration bridge and are tracked by ID-03.
 func (s *Service) MaterializeLeased(ctx context.Context, lease taskcontract.ExecutionLease) error {
-	if ctx == nil || s == nil || s.repo == nil {
+	if err := s.ready(); err != nil || ctx == nil {
 		return ErrLeaseAuthority
 	}
 	now := time.Now().UTC()

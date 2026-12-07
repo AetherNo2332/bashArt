@@ -1,15 +1,20 @@
-package canvasbinding
+package materializer
 
 import (
 	"context"
+
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/repository"
 )
 
-// A host's explicit acknowledgement ends LOCAL waiting. It never asserts that
-// the provider cancelled a request, and never submits another generation.
+// ResolveUncertainty ends LOCAL waiting after a host acknowledgement. It never
+// asserts that the provider cancelled the request and never submits another
+// generation.
 func (s *Service) ResolveUncertainty(ctx context.Context, p identity.Principal, taskID string, req commands.Command) (commands.Receipt, error) {
+	if err := s.ready(); err != nil {
+		return commands.Receipt{}, ErrUnavailable
+	}
 	if p.Role != "owner" || p.ID != p.OwnerID || !p.HasScope("canvas.write") {
 		return commands.Receipt{}, &commands.Error{Reason: "permission_denied", Message: "仅主机可核对接单状态并结束等待"}
 	}

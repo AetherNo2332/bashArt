@@ -3,56 +3,12 @@ package canvasbinding
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 	"testing"
 	"time"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 )
 
-func TestMediaOutputMetadataMatchesCanvasContract(t *testing.T) {
-	for _, mode := range []string{"image", "video", "audio"} {
-		t.Run(mode, func(t *testing.T) {
-			s, db, repo, cs, p, req, _ := taskFixture(t)
-			snap, _ := cs.ReadSnapshot(context.Background(), p, req.Command.CanvasID)
-			node := findNode(snap.Document, "target")
-			node["type"] = mode
-			metadata(node)["unknownFixture"] = "preserved"
-			raw, _ := json.Marshal(snap.Document)
-			db.Model(&model.CanvasProject{}).Where("id = ?", snap.CanvasID).Update("payload_json", string(raw))
-			if err := repo.ReplaceCanvasFieldSource(p.OwnerID, snap.CanvasID, snap.Document); err != nil {
-				t.Fatal(err)
-			}
-			req.Task.Mode = mode
-			h, err := s.Submit(context.Background(), p, req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resource := model.Resource{ID: "media-fixture", UserID: p.OwnerID, Kind: mode, Status: model.ResourceStatusReady, MimeType: mode + "/fixture", Size: 1024, Width: 1920, Height: 1080, DurationMs: 2300}
-			if err = db.Create(&resource).Error; err != nil {
-				t.Fatal(err)
-			}
-			result := fmt.Sprintf(`{"%s":{"storageKey":"resource:media-fixture","dataUrl":"/api/resources/media-fixture/file","hasAudio":true}}`, mode)
-			if mode == "image" {
-				result = `{"images":[{"storageKey":"resource:media-fixture","dataUrl":"/api/resources/media-fixture/file"}]}`
-			}
-			db.Model(&model.Task{}).Where("id = ?", h.TaskID).Updates(map[string]any{"status": model.TaskStatusSucceeded, "result_json": result})
-			repo.EnqueueCanvasMaterialization(h.TaskID)
-			if err = s.Materialize(context.Background(), h.TaskID); err != nil {
-				t.Fatal(err)
-			}
-			snap, _ = cs.ReadSnapshot(context.Background(), p, snap.CanvasID)
-			m := metadata(findNode(snap.Document, "target"))
-			if m["status"] != "success" || m["storageKey"] != "resource:media-fixture" || numeric(m["bytes"]) != 1024 || m["mimeType"] != mode+"/fixture" || m["unknownFixture"] != "preserved" {
-				t.Fatalf("metadata mismatch: %+v", m)
-			}
-		})
-	}
-}
 func TestStructuredOutputAndRowTaskGuard(t *testing.T) {
 	for _, kind := range []string{"batch", "storyboard"} {
 		t.Run(kind, func(t *testing.T) {
@@ -120,50 +76,6 @@ func TestCancellationEnqueuesJobAtomically(t *testing.T) {
 		t.Fatal("cancelled task without durable job")
 	}
 }
-func TestReopenedSQLiteOnlyAppliesSavedOutput(t *testing.T) {
-	s, db, repo, _, p, req, stub := taskFixture(t)
-	h, err := s.Submit(context.Background(), p, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db.Model(&model.Task{}).Where("id = ?", h.TaskID).Updates(map[string]any{"status": model.TaskStatusSucceeded, "result_json": `{"text":"saved before crash"}`})
-	repo.EnqueueCanvasMaterialization(h.TaskID)
-	outputs, err := s.materializeOutputs(context.Background(), model.Task{ID: h.TaskID, UserID: p.OwnerID, Status: model.TaskStatusSucceeded, ResultJSON: `{"text":"saved before crash"}`})
-	if err != nil || len(outputs) != 1 {
-		t.Fatal(err)
-	}
-	var paths []struct{ Name, File string }
-	if err = db.Raw("PRAGMA database_list").Scan(&paths).Error; err != nil {
-		t.Fatal(err)
-	}
-	var path string
-	for _, p := range paths {
-		if p.Name == "main" {
-			path = p.File
-		}
-	}
-	oldSQL, _ := db.DB()
-	if err = oldSQL.Close(); err != nil {
-		t.Fatal(err)
-	}
-	newDB, err := gorm.Open(sqlite.Open(path+"?_journal_mode=WAL&_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sql, _ := newDB.DB(); _ = sql.Close() })
-	newRepo := repository.New(newDB)
-	newCommands := commands.NewService(newRepo, commands.ServiceOptions{})
-	reopened := NewService(newRepo, newCommands, stub)
-	if err = reopened.Materialize(context.Background(), h.TaskID); err != nil {
-		t.Fatal(err)
-	}
-	snap, _ := newCommands.ReadSnapshot(context.Background(), p, req.Command.CanvasID)
-	raw, _ := json.Marshal(snap.Document)
-	if !contains(string(raw), "saved before crash") || stub.calls != 1 {
-		t.Fatal("regenerated saved result")
-	}
-}
-
 func TestStoryboardDocumentResultParsesNestedJSONAndPreservesMetadata(t *testing.T) {
 	s, db, repo, cs, p, req, _ := taskFixture(t)
 	snap, _ := cs.ReadSnapshot(context.Background(), p, req.Command.CanvasID)
