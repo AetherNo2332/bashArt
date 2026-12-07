@@ -24,8 +24,6 @@ import (
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/platform"
-	"yingce/backend/internal/repository"
 )
 
 const (
@@ -214,7 +212,7 @@ func (s *Service) arkGroupCharge(setting Setting, kind string) (int64, error) {
 	if price <= 0 {
 		return 0, nil
 	}
-	enabled, err := s.host.FeatureEnabled(platform.FeatureCredits)
+	enabled, err := s.host.FeatureEnabled(featureCredits)
 	if err != nil {
 		return 0, err
 	}
@@ -227,7 +225,7 @@ func (s *Service) arkGroupCharge(setting Setting, kind string) (int64, error) {
 func (s *Service) arkAssetConfigView(setting Setting) (ArkAssetConfigView, error) {
 	billing := false
 	if setting.BillingEnabled {
-		enabled, err := s.host.FeatureEnabled(platform.FeatureCredits)
+		enabled, err := s.host.FeatureEnabled(featureCredits)
 		if err != nil {
 			return ArkAssetConfigView{}, err
 		}
@@ -284,11 +282,11 @@ func (s *Service) ArkPortraitOverview(ctx context.Context, actor *model.User) (*
 	if !setting.CredentialsReady() {
 		return overview, nil
 	}
-	own, err := s.repo.ArkPortraitUserGroups(actor.ID)
+	own, err := s.store.ArkPortraitUserGroups(actor.ID)
 	if err != nil {
 		return nil, err
 	}
-	granted, err := s.repo.ArkPortraitGrantedGroups(actor.ID)
+	granted, err := s.store.ArkPortraitGrantedGroups(actor.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -310,12 +308,12 @@ func (s *Service) ArkPortraitOverview(ctx context.Context, actor *model.User) (*
 			overview.Usage.Real++
 		}
 	}
-	activeSessions, err := s.repo.CountActiveArkPortraitUserSessions(actor.ID, now)
+	activeSessions, err := s.store.CountActiveArkPortraitUserSessions(actor.ID, now)
 	if err != nil {
 		return nil, err
 	}
 	overview.Usage.Real += activeSessions
-	pending, err := s.repo.PendingArkPortraitSessions(actor.ID, GroupScopeUser, now, 10)
+	pending, err := s.store.PendingArkPortraitSessions(actor.ID, GroupScopeUser, now, 10)
 	if err != nil {
 		return nil, err
 	}
@@ -336,11 +334,11 @@ func (s *Service) arkGroupViewsForUser(userID string, own []model.ArkPortraitGro
 	for _, group := range granted {
 		grantedIDs = append(grantedIDs, group.ID)
 	}
-	ownAssets, err := s.repo.ArkPortraitAssetsForGroups(ownIDs, nil)
+	ownAssets, err := s.store.ArkPortraitAssetsForGroups(ownIDs, nil)
 	if err != nil {
 		return nil, err
 	}
-	grantedAssets, err := s.repo.ArkPortraitAssetsForGroups(grantedIDs, []string{PortraitAssetActive})
+	grantedAssets, err := s.store.ArkPortraitAssetsForGroups(grantedIDs, []string{PortraitAssetActive})
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +373,7 @@ func (s *Service) arkAssetViewsForUser(userID string, assets []model.ArkPortrait
 			libraryIDs = append(libraryIDs, id)
 		}
 	}
-	resources, err := s.repo.ResourcesByIDs(resourceIDs)
+	resources, err := s.store.ResourcesByIDs(resourceIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +381,7 @@ func (s *Service) arkAssetViewsForUser(userID string, assets []model.ArkPortrait
 	for _, resource := range resources {
 		resourceByID[resource.ID] = resource
 	}
-	libraryAssets, err := s.repo.AssetsForUserIDs(userID, libraryIDs)
+	libraryAssets, err := s.store.AssetsForUserIDs(userID, libraryIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +416,7 @@ func (s *Service) arkSessionViews(sessions []model.ArkPortraitSession) ([]ArkPor
 			orderIDs = append(orderIDs, session.BillingOrderID)
 		}
 	}
-	orders, err := s.repo.BillingOrdersByIDs(orderIDs)
+	orders, err := s.store.BillingOrdersByIDs(orderIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -449,7 +447,7 @@ func (s *Service) ValidateArkPortraitReferences(userID string, input *generation
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := s.repo.ArkPortraitAssetAccessRows(ids)
+	rows, err := s.store.ArkPortraitAssetAccessRows(ids)
 	if err != nil || len(rows) == 0 {
 		return err
 	}
@@ -459,11 +457,11 @@ func (s *Service) ValidateArkPortraitReferences(userID string, input *generation
 			platformGroupIDs = append(platformGroupIDs, row.GroupID)
 		}
 	}
-	granted, err := s.repo.ArkPortraitGrantedGroupIDs(userID, platformGroupIDs)
+	granted, err := s.store.ArkPortraitGrantedGroupIDs(userID, platformGroupIDs)
 	if err != nil {
 		return err
 	}
-	rowsByAsset := make(map[string][]repository.ArkPortraitAssetAccess, len(rows))
+	rowsByAsset := make(map[string][]ArkPortraitAssetAccess, len(rows))
 	for _, row := range rows {
 		rowsByAsset[row.ArkAssetID] = append(rowsByAsset[row.ArkAssetID], row)
 	}
@@ -536,7 +534,7 @@ func arkPortraitSessionView(session model.ArkPortraitSession) ArkPortraitSession
 	}
 }
 
-func validateArkAssetCandidates(userID string, candidates []repository.ArkPortraitAssetAccess, granted map[string]bool, now time.Time) error {
+func validateArkAssetCandidates(userID string, candidates []ArkPortraitAssetAccess, granted map[string]bool, now time.Time) error {
 	allowed, expired := false, false
 	for _, row := range candidates {
 		permitted := (row.Scope != GroupScopePlatform && row.GroupUserID == userID) ||

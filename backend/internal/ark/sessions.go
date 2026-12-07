@@ -15,7 +15,6 @@ import (
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 )
 
 // CreateArkPortraitSession 为用户自建真人素材组生成 H5 认证链接。lang 为界面语言，映射到 H5 支持的 zh / en / zh-Hant。
@@ -43,7 +42,7 @@ func (s *Service) createArkPortraitSession(ctx context.Context, actor *model.Use
 		return nil, err
 	}
 	now := time.Now()
-	recent, err := s.repo.CountRecentArkPortraitSessions(actor.ID, now.Add(-time.Hour))
+	recent, err := s.store.CountRecentArkPortraitSessions(actor.ID, now.Add(-time.Hour))
 	if err != nil {
 		return nil, err
 	}
@@ -64,14 +63,14 @@ func (s *Service) createArkPortraitSession(ctx context.Context, actor *model.Use
 		return nil, err
 	}
 	// 先登记会话并冻结费用，再调用方舟；方舟失败时退回冻结积分并把会话标记失败。
-	if err := s.repo.CreateArkPortraitSessionWithReservation(session, order); err != nil {
-		if errors.Is(err, repository.ErrInsufficientCredits) && order != nil {
+	if err := s.store.CreateArkPortraitSessionWithReservation(session, order); err != nil {
+		if errors.Is(err, ErrInsufficientCredits) && order != nil {
 			return nil, insufficientArkCredits(order.AmountMicrocredits)
 		}
 		return nil, err
 	}
 	fail := func(message string, cause error) (*ArkPortraitSessionView, error) {
-		if _, finishErr := s.repo.FinishArkPortraitSession(session.ID, PortraitSessionFailed, "", message, "发起真人认证失败，冻结积分已退回"); finishErr != nil {
+		if _, finishErr := s.store.FinishArkPortraitSession(session.ID, PortraitSessionFailed, "", message, "发起真人认证失败，冻结积分已退回"); finishErr != nil {
 			return nil, errors.Join(cause, finishErr)
 		}
 		return nil, kernel.WrapAppError(http.StatusBadGateway, message, cause)
@@ -92,7 +91,7 @@ func (s *Service) createArkPortraitSession(ctx context.Context, actor *model.Use
 	if err != nil {
 		return fail("保存真人认证凭据失败", err)
 	}
-	if err := s.repo.SetArkPortraitSessionToken(session.ID, tokenCipher); err != nil {
+	if err := s.store.SetArkPortraitSessionToken(session.ID, tokenCipher); err != nil {
 		return fail("保存真人认证凭据失败", err)
 	}
 	view := arkPortraitSessionView(*session)
@@ -117,7 +116,7 @@ func (s *Service) HandleArkPortraitCallback(ctx context.Context, state string, q
 	if !PortraitStatePattern.MatchString(state) {
 		return result("invalid", "")
 	}
-	session, err := s.repo.ArkPortraitSessionByState(state)
+	session, err := s.store.ArkPortraitSessionByState(state)
 	if err != nil {
 		return result("invalid", "")
 	}
@@ -134,7 +133,7 @@ func (s *Service) HandleArkPortraitCallback(ctx context.Context, state string, q
 		if sub := strings.TrimSpace(query.Get("algorithmBaseRespCode")); sub != "" {
 			detail += "，algorithmBaseRespCode=" + truncateRunes(sub, 20)
 		}
-		_, _ = s.repo.FinishArkPortraitSession(session.ID, PortraitSessionFailed, truncateRunes(resultCode, 40), detail+"），请重新发起认证", "真人认证未通过，冻结积分已退回")
+		_, _ = s.store.FinishArkPortraitSession(session.ID, PortraitSessionFailed, truncateRunes(resultCode, 40), detail+"），请重新发起认证", "真人认证未通过，冻结积分已退回")
 		return result(PortraitSessionFailed, session.Scope)
 	}
 	if token := strings.TrimSpace(query.Get("bytedToken")); token != "" {
@@ -158,7 +157,7 @@ func (s *Service) ArkPortraitSessionStatus(actor *model.User, id string) (*ArkPo
 	}
 	if session.Status == PortraitSessionPending && !session.ExpiresAt.After(time.Now()) {
 		s.expireArkPortraitSession(session.ID)
-		if session, err = s.repo.ArkPortraitSessionForUser(actor.ID, session.ID); err != nil {
+		if session, err = s.store.ArkPortraitSessionForUser(actor.ID, session.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -192,7 +191,7 @@ func (s *Service) CancelArkPortraitSession(actor *model.User, id string) (*ArkPo
 		return nil, err
 	}
 	if session.Status == PortraitSessionPending {
-		if _, err := s.repo.FinishArkPortraitSession(session.ID, PortraitSessionCancelled, "", "已取消真人认证", "已取消真人认证，冻结积分已退回"); err != nil {
+		if _, err := s.store.FinishArkPortraitSession(session.ID, PortraitSessionCancelled, "", "已取消真人认证", "已取消真人认证，冻结积分已退回"); err != nil {
 			return nil, err
 		}
 	}
@@ -203,7 +202,7 @@ func (s *Service) arkPortraitSessionForUser(actor *model.User, id string) (*mode
 	if actor == nil {
 		return nil, kernel.Unauthorized("请先登录")
 	}
-	session, err := s.repo.ArkPortraitSessionForUser(actor.ID, strings.TrimSpace(id))
+	session, err := s.store.ArkPortraitSessionForUser(actor.ID, strings.TrimSpace(id))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, kernel.NotFound("认证会话不存在")
 	}
@@ -211,7 +210,7 @@ func (s *Service) arkPortraitSessionForUser(actor *model.User, id string) (*mode
 }
 
 func (s *Service) expireArkPortraitSession(id string) {
-	_, _ = s.repo.FinishArkPortraitSession(id, PortraitSessionExpired, "", "认证会话已过期", "真人认证未在有效期内完成，冻结积分已退回")
+	_, _ = s.store.FinishArkPortraitSession(id, PortraitSessionExpired, "", "认证会话已过期", "真人认证未在有效期内完成，冻结积分已退回")
 }
 
 func (s *Service) completeArkPortraitSession(ctx context.Context, session *model.ArkPortraitSession) (*model.ArkPortraitGroup, error) {
@@ -247,12 +246,12 @@ func (s *Service) completeArkPortraitSession(ctx context.Context, session *model
 		Name: session.Name, Description: session.Description, Site: setting.Site, Region: setting.Region, ProjectName: setting.ProjectName,
 		GroupID: groupID, Source: GroupSourceLiveness, AuthorizedAt: &now, ExpiresAt: &expiresAt, BillingOrderID: session.BillingOrderID,
 	}
-	registered, err := s.repo.CompleteArkPortraitSession(session.ID, group, arkGroupSettleNote(GroupKindReal, session.Name))
-	if errors.Is(err, repository.ErrArkPortraitGroupTaken) {
-		_, _ = s.repo.FinishArkPortraitSession(session.ID, PortraitSessionFailed, PortraitSuccessCode, "该真人素材组已被其他账号登记", "真人素材组已被其他账号登记，冻结积分已退回")
+	registered, err := s.store.CompleteArkPortraitSession(session.ID, group, arkGroupSettleNote(GroupKindReal, session.Name))
+	if errors.Is(err, ErrArkPortraitGroupTaken) {
+		_, _ = s.store.FinishArkPortraitSession(session.ID, PortraitSessionFailed, PortraitSuccessCode, "该真人素材组已被其他账号登记", "真人素材组已被其他账号登记，冻结积分已退回")
 		return nil, kernel.NewAppError(http.StatusConflict, "该真人素材组已被其他账号登记")
 	}
-	if errors.Is(err, repository.ErrArkPortraitSessionClosed) {
+	if errors.Is(err, ErrArkPortraitSessionClosed) {
 		return nil, kernel.NewAppError(http.StatusConflict, "认证会话已结束，请重新发起真人认证")
 	}
 	return registered, err
@@ -304,11 +303,11 @@ func (s *Service) prepareArkSessionCharge(setting Setting, session *model.ArkPor
 	if session.Scope != GroupScopeUser {
 		return nil, nil
 	}
-	groups, err := s.repo.CountArkPortraitUserGroups(session.UserID, GroupKindReal)
+	groups, err := s.store.CountArkPortraitUserGroups(session.UserID, GroupKindReal)
 	if err != nil {
 		return nil, err
 	}
-	sessions, err := s.repo.CountActiveArkPortraitUserSessions(session.UserID, time.Now())
+	sessions, err := s.store.CountActiveArkPortraitUserSessions(session.UserID, time.Now())
 	if err != nil {
 		return nil, err
 	}

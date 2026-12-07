@@ -21,7 +21,7 @@ func (s *Service) AdminArkReviewQueue(actor *model.User, status string, page int
 		return nil, kernel.BadAuthRequest("审核状态无效")
 	}
 	page, pageSize = s.host.NormalizePage(page, pageSize)
-	items, total, err := s.repo.ArkPortraitReviewQueue(status, pageSize, (page-1)*pageSize)
+	items, total, err := s.store.ArkPortraitReviewQueue(status, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -31,11 +31,11 @@ func (s *Service) AdminArkReviewQueue(actor *model.User, status string, page int
 		groupIDs = append(groupIDs, item.GroupID)
 		userIDs = append(userIDs, item.UserID)
 	}
-	groups, err := s.repo.ArkPortraitGroupsByIDs(uniqueStrings(groupIDs))
+	groups, err := s.store.ArkPortraitGroupsByIDs(uniqueStrings(groupIDs))
 	if err != nil {
 		return nil, err
 	}
-	users, err := s.repo.UsersByIDs(uniqueStrings(userIDs))
+	users, err := s.store.UsersByIDs(uniqueStrings(userIDs))
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func (s *Service) AdminApproveArkAssets(ctx context.Context, actor *model.User, 
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.repo.ArkPortraitAssetsByIDs(ids)
+	items, err := s.store.ArkPortraitAssetsByIDs(ids)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (s *Service) approveArkAsset(ctx context.Context, actor *model.User, settin
 	if err != nil {
 		return err
 	}
-	resource, err := s.repo.ResourceForUser(asset.UserID, asset.ResourceID)
+	resource, err := s.store.ResourceForUser(asset.UserID, asset.ResourceID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return errors.New("上传者已删除素材文件")
 	}
@@ -117,7 +117,7 @@ func (s *Service) approveArkAsset(ctx context.Context, actor *model.User, settin
 	}
 	now := time.Now()
 	asset.ReviewedBy, asset.ReviewedAt = actor.ID, &now
-	return s.repo.SaveArkPortraitAsset(asset)
+	return s.store.SaveArkPortraitAsset(asset)
 }
 
 // AdminRejectArkAssets 驳回待审核素材；原因会展示给上传者。
@@ -133,7 +133,7 @@ func (s *Service) AdminRejectArkAssets(actor *model.User, ids []string, reason s
 	if reason == "" || len([]rune(reason)) > 200 {
 		return nil, kernel.BadAuthRequest("请填写 1-200 个字的驳回原因")
 	}
-	items, err := s.repo.ArkPortraitAssetsByIDs(ids)
+	items, err := s.store.ArkPortraitAssetsByIDs(ids)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func (s *Service) AdminRejectArkAssets(actor *model.User, ids []string, reason s
 			continue
 		}
 		asset.Status, asset.Error, asset.ReviewedBy, asset.ReviewedAt = PortraitAssetRejected, reason, actor.ID, &now
-		if err := s.repo.SaveArkPortraitAsset(asset); err != nil {
+		if err := s.store.SaveArkPortraitAsset(asset); err != nil {
 			return nil, err
 		}
 		result.Succeeded = append(result.Succeeded, asset.ID)
