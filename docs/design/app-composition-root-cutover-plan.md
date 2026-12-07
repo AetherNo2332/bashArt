@@ -13,6 +13,13 @@
 - 新增 app-shrink 棘轮守卫（`internal/architecture/app_shrink.go` + `app_shrink_baseline.json`）作为强制手段：`app` 禁止新增文件、新增导出符号或扩大既有文件，额度只减不增。
 - 迁移期 `service` 保持 handler 稳定导入面，但别名最终直接指向域包；`app` 只保留未迁移实现，新增接线一律写在 `cmd/server` 与对应域包。
 
+## 2026-12-07 施工台账
+
+- 实测基线：`internal/app` 634 个生产 Go 文件，其中 386 个直接 import `internal/model`、196 个直接 import `internal/repository`；这是层边界立不起来的根因。
+- 拆解波次、每波退出指标与守卫红项归属见 [app 拆解波次台账](app-dismantling-waves-2026-12-07.md)。
+- 同一时刻只允许一波写代码；task / canvas / generation / billing / drama / ecommerce 严格串行，避免 DTO 与门面写集重合。
+- R6d 代码由 task 线写入，提交与版本 bump 由调度方统一执行，避免同一 worktree 内多会话并发提交。
+
 ## 0. 结论先行
 
 | 结论 | 落地口径 |
