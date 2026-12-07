@@ -12,6 +12,11 @@ import (
 	"yingce/backend/internal/model"
 )
 
+func useArkControlPlane(t *testing.T, url string) {
+	previous := ark.ControlPlaneBaseURLOverride
+	ark.ControlPlaneBaseURLOverride = url
+	t.Cleanup(func() { ark.ControlPlaneBaseURLOverride = previous })
+}
 func TestArkPrivateAssetUsesRegionalArkControlPlane(t *testing.T) {
 	value, err := ark.ControlPlaneURL("", "test-region")
 	if err != nil || value != "https://ark.test-region.volcengineapi.com" {
@@ -52,9 +57,7 @@ func TestCallArkPrivateAssetAPISignsAndUsesAssetContract(t *testing.T) {
 	}))
 	defer server.Close()
 
-	previousBaseURL := ark.ControlPlaneBaseURLOverride
-	ark.ControlPlaneBaseURLOverride = server.URL
-	t.Cleanup(func() { ark.ControlPlaneBaseURLOverride = previousBaseURL })
+	useArkControlPlane(t, server.URL)
 
 	response, err := ark.CallAPI(context.Background(), ark.Setting{
 		Region:          "test-region",
@@ -87,9 +90,7 @@ func TestCallArkPrivateAssetAPIUsesIDForGetAsset(t *testing.T) {
 	}))
 	defer server.Close()
 
-	previousBaseURL := ark.ControlPlaneBaseURLOverride
-	ark.ControlPlaneBaseURLOverride = server.URL
-	t.Cleanup(func() { ark.ControlPlaneBaseURLOverride = previousBaseURL })
+	useArkControlPlane(t, server.URL)
 
 	_, err := ark.CallAPI(context.Background(), ark.Setting{
 		Region: "test-region", AccessKeyID: "test-access-key", AccessKeySecret: "test-secret-key",
@@ -231,9 +232,7 @@ func TestCallArkPrivateAssetAPIPassesThroughUpstreamHTTPErrors(t *testing.T) {
 	}))
 	defer server.Close()
 
-	previousBaseURL := ark.ControlPlaneBaseURLOverride
-	ark.ControlPlaneBaseURLOverride = server.URL
-	t.Cleanup(func() { ark.ControlPlaneBaseURLOverride = previousBaseURL })
+	useArkControlPlane(t, server.URL)
 
 	_, err := ark.CallAPI(context.Background(), ark.Setting{
 		Region: "test-region", AccessKeyID: "test-access-key", AccessKeySecret: "test-secret-key",
