@@ -146,18 +146,20 @@ task 控制面 worker/delivery 切片由一个子 agent 承担，范围过大（
 
 - 分支 / worktree：`codex/w0b-task-worker` / `F:\Trae projects\.waves\w0b-task-worker`
 - 断点提交：`59bf9dbf0`（`wip(task): 控制面接线 - worker/delivery 契约与领取后围栏断点（未闭环）`）
+- 断点收尾：`ade4126ad`（`wip(task): 控制面接线 - 断点整理，统一 consumer 字面量与时间线注释`），工作区已干净，`go build ./...` 通过
 - 已完成：
   - `internal/task/worker_delivery.go` 新增 `WorkerDelivery`、`WorkerBindingRepository`、`LeaseFromTask`、`DeliveryLeaseFromTask`、`FenceTask`、`DeliverTerminal`、`FenceClaimed`、`FinishClaimed`；
   - `internal/task/contract.go` 增加 `IsTerminalStatus`、`ErrLeaseBinding`、`ErrWorkerRuntimeUnavailable`、`ErrResultNotTerminal`；
   - `app/task_worker.go` 在 `processClaimedTask` 的终态分支统一走 `FinishClaimed`，`app.Service` 新增 `SetTaskWorkerDelivery`；
-  - `cmd/server/task_runtime.go` 暴露 `TaskForExecution` 窄方法。
+  - `cmd/server/task_runtime.go` 暴露 `TaskForExecution` 窄方法；
+  - `cmd/server/main.go` 的 `prepareTaskServices` 已调用 `svc.SetTaskWorkerDelivery(taskRuntime)`，注入点存在。
 - 未完成（不得视为可合并）：
-  - `cmd/server` 没有把 `taskRuntime` 注入 `app.Service`（`SetTaskWorkerDelivery` 无生产调用点），所以 `fenced` 恒为 false，投递实际未启用；
+  - 注入点虽已存在，但生产提交仍走 `app.CreateTask`，不生成 `TaskControlBinding`；`FenceClaimed` 读不到 binding 时按兼容路径返回 `fenced=false`，所以投递在生产实际上不会触发。真正缺口是提交侧未接控制面（`TASK-CONTROL-WIRING-01`），不是注入缺失；
   - `FinishClaimed` 的 consumer 在 `app/task_worker.go` 里硬编码为 `canvas`，drama/shortplay/ecommerce 的终态仍不会投递；
-  - `ProcessNextTask` 从 `app.Service` 删除后，调用方与测试未全量复核；
+  - `ProcessNextTask` 从 `app.Service` 删除后，生产已无调用方，但未全量复核测试引用；
   - `ClaimNext(workerID)` 仍未绑定 worker grant，`TASK-WORKER-01/02` 未关闭；
-  - 未跑 `go test ./internal/task ./internal/app` 全量，只确认 `go build ./...` 通过。
-- 接手顺序：先做 `cmd/server` 注入与 consumer 从 binding 读取，再补 worker 身份，最后删除 `app` 内的临时硬编码；不要在这个断点上继续加 app 生产文件。
+  - 未跑 `go test ./internal/task ./internal/app` 全量，只确认 `go build ./...` 通过（两次：断点提交与收尾提交）。
+- 接手顺序：先把提交侧接到 `task.ControlService.Submit` 并落 `TaskControlBinding`，再让 `FinishClaimed` 从 binding 读取 consumer、去掉 `canvas` 硬编码，然后补 worker grant 绑定，最后删除 `app` 内的临时硬编码；不要在这个断点上继续加 app 生产文件。
 
 ## 9. 本轮已完成波次
 

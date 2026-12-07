@@ -1,0 +1,84 @@
+# task 控制面接手单（2026-12-07）
+
+> 性质：交接单。上游契约见 [task 控制面施工文档](task-control-plane-construction.md)，波次台账见 [app 拆解波次](app-dismantling-waves-2026-12-07.md) §8。
+> 结论先行：W0b 的 worker/delivery 切片不是“注入缺失”，而是**提交侧还没接控制面**，导致没有 `TaskControlBinding`，围栏与投递在生产永远不会触发。
+
+## 1. 交接坐标
+
+| 项 | 值 |
+| --- | --- |
+| 分支 | `codex/w0b-task-worker` |
+| worktree | `F:\Trae projects\.waves\w0b-task-worker` |
+| 基线 | `251d3aec3` |
+| 断点提交 | `59bf9dbf0` |
+| 收尾提交 | `ade4126ad`（清理未提交改动，工作区干净） |
+| 编译状态 | `cd backend; go build ./...` 通过（断点与收尾各一次） |
+| 测试状态 | 未跑 `go test ./internal/task ./internal/app`，不要当成已验证 |
+| 合并状态 | **不可直接合并**，只是断点 |
+
+## 2. 已完成且可保留
+
+- `internal/task/worker_delivery.go`：`WorkerDelivery`、`WorkerBindingRepository`、`LeaseFromTask`、`DeliveryLeaseFromTask`、`FenceTask`、`DeliverTerminal`、`FenceClaimed`、`FinishClaimed`。
+- `internal/task/contract.go`：`IsTerminalStatus`、`ErrLeaseBinding`、`ErrWorkerRuntimeUnavailable`、`ErrResultNotTerminal`。
+- `internal/task/worker_delivery_test.go`：围栏、终态投递、非 canvas 跳过、投递失败合并四类用例。
+- `app/task_worker.go`：`processClaimedTask` 的终态统一走 `FinishClaimed`；`app.Service.SetTaskWorkerDelivery`。
+- `cmd/server/task_runtime.go`：`TaskForExecution(ctx, lease)` 窄方法。
+- `cmd/server/main.go`：`prepareTaskServices` 已调用 `svc.SetTaskWorkerDelivery(taskRuntime)`。
+
+## 3. 真实缺口（按依赖顺序）
+
+### 3.1 提交侧没有生成 binding
+
+生产提交仍走 `app.Service.CreateTask(userID, ...)`（`backend/internal/app/task_creation.go`），只写 `tasks` 行，不写 `TaskControlBinding`。`FenceClaimed` 读不到 binding 时按兼容路径返回 `fenced=false`，所以：
+
+- 围栏不生效；
+- `FinishClaimed` 直接返回，`SinkRouter.Route` 不被调用；
+- drama/shortplay/ecommerce 永远收不到终态。
+
+根因条目：`TASK-CONTROL-WIRING-01`。
+
+### 3.2 consumer 硬编码
+
+`app/task_worker.go` 的 `FinishClaimed(..., ConsumerKind("canvas"), ...)` 把允许投递的 consumer 写死。正确形态是：binding 里有什么 consumer，就投什么 consumer；`allow` 参数应删除，而不是继续传常量。
+
+根因条目：`TASK-DELIVERY-02`。
+
+### 3.3 领取面没有 worker 身份与 consumer 过滤
+
+`ControlService.ClaimNext(ctx, workerID)` 只收裸字符串，`ClaimNextControlTask` 也不按 worker 能力或 consumer 过滤。worker 身份未接 `internal/identity/worker`，grant 与 lease 的绑定关系仍不完整。
+
+根因条目：`TASK-WORKER-01`、`TASK-WORKER-02`。
+
+### 3.4 遗留任务会打断领取
+
+`ClaimNextControlTask` 一旦选中没有完整 binding 的行，会返回 `ErrTaskControlBindingMissing`（`repository_task_controlplane.go:282`）。切到控制面领取前，必须二选一：
+
+- 在查询里过滤掉无 binding 的遗留行（推荐，迁移期兼容路径继续由旧 worker 消化）；
+- 或在领取循环里把该错误当作“跳过”，不能整轮中止。
+
+这一条不登记为独立债务，但它会直接决定 3.5 能否安全上线。
+
+### 3.5 删除旁路的顺序
+
+`app.Service.ProcessNextTask` 已从 `app` 删除，生产无调用方；测试引用未全量复核。等控制面领取真正接管后，再删 `app/task_worker.go` 里的旧领取与 `finishClaimedTaskFunc` 常量，最后清 `TASK-COMPOSEROOT-02` 的私有 router。
+
+## 4. 建议切片（一次只做一个，串行）
+
+| 切片 | 范围 | 退出条件 |
+| --- | --- | --- |
+| T1 提交接线 | `app/task_creation.go`、`cmd/server` 注入 `ControlPlane`、`service` 别名 | 新任务同时写 `tasks` 与 `TaskControlBinding`；binding 含 owner/target/consumer/grant/epoch |
+| T2 投递去硬编码 | `app/task_worker.go`、`internal/task/worker_delivery.go` | `FinishClaimed` 不再收 `allow`；四个 consumer 按 binding 投递；非终态与无 binding 仍 fail closed |
+| T3 领取接管 | `internal/task/controlplane.go`、`repository_task_controlplane.go`、`app/task_worker.go` | `ClaimNext` 绑定 worker grant；遗留无 binding 行被跳过而非报错 |
+| T4 清理 | `app/task_worker.go`、`app/canvas_task_result_sink` 访问器 | 旧领取/旧 router 删除；`TASK-COMPOSEROOT-02`、`TASK-WORKER-03` 关闭 |
+
+## 5. 硬约束
+
+- 不得新增 `backend/internal/app` 生产 `.go` 文件；新实现进 `internal/task/**` 或对应适配器。
+- 共享文件（`VERSION`、`CHANGELOG.md`、`docs/**`、`package_roles.go`、两份 baseline、`internal/service/**`、`go.mod`）由调度方合并时统一改。
+- 只 `git add -- <精确路径>`，禁止 `git add -A`。
+- 允许测试红，但不得放宽守卫、不得往 `app_shrink_baseline.json` 加文件。
+- 每次提交后可继续下一片；不要求全绿，只要求 `go build ./...` 通过并如实记录失败项。
+
+## 6. 接手时的第一件事
+
+在 `F:\Trae projects\.waves\w0b-task-worker` 上 `git status --short` 应为空、`git log --oneline -2` 应看到 `ade4126ad`。确认后再开 T1；不要在 `app` 里继续加临时接线。
