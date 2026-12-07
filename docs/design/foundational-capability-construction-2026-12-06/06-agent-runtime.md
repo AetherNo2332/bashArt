@@ -597,7 +597,7 @@ func (s RunState) Validate() error
 
 - 生产代码中不存在第二套业务工具、权限模式、回执族、CLI kind 或读缓存名单。
 - `AgentDefinition` 只作为旧运行查找键或 legacy 适配器存在，且带删除阶段。
-- go test -count=1 ./internal/architecture 通过；app-shrink 硬拦新增生产文件，行数/导出增长仅告警。
+- go test -count=1 ./internal/architecture 通过；app-shrink 硬拦新增生产文件，只看文件清单。
 - `docs/content/docs/backend/code-map.mdx` 和相关专题文档在实现阶段同步；本规划阶段不改文档。
 
 **回退**

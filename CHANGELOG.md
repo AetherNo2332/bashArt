@@ -7,14 +7,14 @@
 - `task/runtime`、`generation` 的上游地址脱敏改为委托 `redact`，删除各自的 URL/IP 正则副本。
 - 新增基础能力总纲、侦察文档组、施工编排与断点报告；`package_roles.go` 登记 8 个新包为 domain。
 - 提交 `.codegraph/.gitignore`，忽略本机 CodeGraph 索引数据库。
-- app-shrink 改为软约束：只硬拦 `internal/app` 新增生产 `.go` 文件，既有文件行数/导出增长、新增测试文件与 stale allowance 降为 advisory。目标从“逐行只减”改为“文件数只减”，避免把快速接通逼成大规模搬迁。
+- app-shrink 收敛为纯文件清单门禁：只硬拦 `internal/app` 新增生产 `.go` 文件；行数、导出声明与测试文件不再纳入守卫，因为这三个指标不能判断代码是否该留在 app。`app_shrink_baseline.json` 升级为 v2 文件清单，旧 v1 行数/导出额度只用于迁移读取。
 - 本版本为重构中间态：基础能力只完成合同与首批消费，S8 起仍为规划；`internal/app` 拆空、task 生产接线与 ecommerce 闭环仍未完成，债务见 `docs/design/foundational-capability-prerequisites.md` 与 `docs/design/task-control-plane-construction.md`。
 
 ## v1.8.3(ddd3741)
 
 - 任务中心查询从 `app` 组合根迁出：新增 `internal/taskcenter` 域服务，handler 改走窄端口 `TaskCenterQuery`，适配器缺失时返回 503 而不回退旧查询；装配收敛到 `backend/cmd/server` 的单一 `task.ControlService` 单例，供后续 worker 与结果投递复用。
 - 任务输出整形与用户可读错误分类下沉到 `internal/task`，`app` 对应文件改为纯转发，净减约 450 行；新增 `owner_kind` 默认写点与 owner-fenced 批量摘要读，保证新旧任务都能被控制面按 owner 查到。
-- 架构守卫新增 `internal/app` 收缩棘轮（新增生产文件硬拦，行数/导出增长仅告警，冻结值取自已提交内容），组合根文档口径统一为 `cmd/server` 唯一组合根、`app` 文件数只减不增。
+- 架构守卫新增 `internal/app` 收缩门禁（新增生产文件硬拦，冻结清单取自已提交内容），组合根文档口径统一为 `cmd/server` 唯一组合根、`app` 文件数只减不增。
 - 本版本为重构中间态：`task.ControlService` 仍未接生产提交与 worker 投递，`TASK-CONTROL-WIRING-01`、`TASK-DELIVERY-01` 等债务仍开放，详见 `docs/design/task-control-plane-construction.md`。
 
 ## v1.8.3(fb404e8)

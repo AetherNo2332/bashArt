@@ -87,9 +87,9 @@
 
 ## 4. 已解除：app-shrink 已改为软门禁（历史记录）
 
-> 2026-12-07 更新：该硬阻塞已解除。`app_shrink` 现只硬拦新增生产 `.go` 文件；既有文件行数/导出增长、新增测试文件、stale allowance 全部降为 advisory（打印到 stderr 不失败）。下文保留当时的冲突测量，作为为什么要改成软约束的证据；当前可直接提交。
+> 2026-12-07 更新：该硬阻塞已解除。`app_shrink` 现为纯文件清单门禁，只硬拦新增生产 `.go` 文件；行数、导出声明和测试文件都不参与判定。下文保留当时的冲突测量，作为为什么要放弃行数 KPI 的证据；当前可直接提交。
 
-task 轨道刚落地的 `internal/architecture/app_shrink.go` 会从 git HEAD 归档（不是工作区）扫描 `internal/app`，并按 `app_shrink_baseline.json` 冻结每个文件的行数与导出声明数，只允许下降。
+task 轨道当时落地的 `internal/architecture/app_shrink.go` 会从 git HEAD 归档（不是工作区）扫描 `internal/app`，并按 `app_shrink_baseline.json` 冻结每个文件的行数与导出声明数，只允许下降（该形态已于 2026-12-07 改为纯文件清单门禁）。
 
 本线在 `internal/app` 有 30 个文件被修改，其中 **24 个净增长、合计 +485 行**（按 HEAD 归档口径，含测试文件）。超出量最大的：
 

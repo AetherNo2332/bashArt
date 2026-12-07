@@ -30,10 +30,10 @@
 主文档「2026-12-06 裁决」的关键原文：
 
 - 拆空 `backend/internal/app` 是既定目标，不再是待评估方案；`cmd/server` 是唯一组合根。
-- 新增 app-shrink 棘轮守卫（`internal/architecture/app_shrink.go` + `app_shrink_baseline.json`）：新增生产文件硬拦；既有文件行数/导出增长与新增测试文件只告警，额度只能下调或删除。
+- 新增 app-shrink 守卫（`internal/architecture/app_shrink.go` + `app_shrink_baseline.json`）：唯一硬规则是 `internal/app` 不得新增生产 `.go` 文件。守卫是文件清单门禁，不统计行数、导出声明或测试文件。
 - 迁移期 `service` 保持 handler 稳定导入面，但别名最终直接指向域包；`app` 只保留未迁移实现，新增接线一律写在 `cmd/server` 与对应域包。
 
-对照 diff 证据：标题由「app 组合根拆空规划方案」→「app 拆空规划方案」；状态由「规划方案，未实施」→「执行计划」；B2 细则新增"先落 app-shrink 棘轮守卫，冻结当前 `app` 的文件、行数和导出声明，再迁 task"。
+对照 diff 证据：标题由「app 组合根拆空规划方案」→「app 拆空规划方案」；状态由「规划方案，未实施」→「执行计划」；B2 细则新增"先落 app-shrink 守卫，冻结当前 `app` 的生产文件清单，再迁 task"。
 
 ## 2. 三者关系：前置 / 施工 / 守卫
 
@@ -82,7 +82,7 @@
 
 ### 2.3 守卫：全程贯穿，不是施工期附属
 
-- **app-shrink 棘轮**：从 git HEAD 归档扫描 `internal/app`，按 `app_shrink_baseline.json` 冻结文件清单；新增生产文件失败，行数与导出声明的增长仅作告警。B2 明确要求它"先于第一批迁移"落地。
+- **app-shrink 守卫**：从 git HEAD 归档扫描 `internal/app`，按 `app_shrink_baseline.json` 冻结生产文件清单；新增文件失败，删掉文件后清单收紧。B2 明确要求它"先于第一批迁移"落地。
 - **capabilityRules 冻结**：新门面进生产组合根后才开对应规则；规则含 `Owner / FacadeSymbols / Forbidden / Receivers / BaselineID`。
 - **baseline 只减不增**：迁移与旧条目删除/下调在同一提交；"改善后回涨"视为回归。
 - **落点硬规则**：新基础能力放 `backend/internal/<capability>`，已有域包扩展放该域包子面；禁止在 `internal/app` 下建同名目录或新增子目录；新包必须登记 `architecture/package_roles.go`。

@@ -621,7 +621,7 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | R6c-backend | `taskcenter_handler` | `backend/internal/handler/routes.go` 任务查询段、新增 `backend/internal/app/taskcenter_runtime.go`、`backend/internal/model/models_task.go` 的 owner_kind 默认写点、`backend/internal/repository/repository_task_controlplane.go` 的 owner-fenced 批量摘要读、对应测试 | R6a | 先补齐新任务 `owner_kind` 写入；app 构造生产 `taskcenter.QueryAdapter`；handler 用已铸造 Principal 查询；`TaskSummary` 摘要桥登记 `TASKCENTER-04`；`projectId` 过滤暂在 app 摘要桥内完成并登记 `TASKCENTER-05` |
 | R6c-web | `taskcenter_client` | `web/src/services/api/task-center.ts`、`web/src/pages/tasks/**`、对应测试 | R6a | 列表/详情/轮询按 `SessionScope` 捕获；旧 scope 响应丢弃；不把 scope 传给后端作授权依据 |
 | R6 | `cleanup_and_guard` | `backend/internal/architecture/**`、`backend/internal/service/**`、`cmd/server` 组合根、旧 `canvas/tasks`、baseline、文档收口 | 全部 | 统一 SinkRouter、注册 drama/shortplay、删除旧直写；架构守卫落地；`TaskForUser` 旁路、`OwnerScopes()` 新用法、`project_id=canvas_id` 双写和旧生命周期清零或登记；baseline 只减不增 |
-| R6f | `app_cutover_guard` | `backend/internal/architecture/**`（app-shrink 守卫）、`backend/cmd/server/**`、`backend/internal/service/**`、相关测试 | R6 | `internal/app` 无新增生产文件（行数/导出增长与新增测试文件仅告警）；`cmd/server` 成为唯一装配点；`service` 别名直接指向域包；`app` 仅剩未迁移实现且文件数持续下降 |
+| R6f | `app_cutover_guard` | `backend/internal/architecture/**`（app-shrink 守卫）、`backend/cmd/server/**`、`backend/internal/service/**`、相关测试 | R6 | `internal/app` 无新增生产文件（守卫只看文件清单）；`cmd/server` 成为唯一装配点；`service` 别名直接指向域包；`app` 仅剩未迁移实现且文件数持续下降 |
 
 每轮提交后由主 agent 只做两件事：检查 `git show --stat` 与该轮声明路径是否一致；把新发现写入本文技术债表。下一轮在新提交之上开工，不等待全量测试。
 

@@ -12,7 +12,7 @@
 | 直接 import `internal/model` | 386 | 业务编排直接持有持久化实体 |
 | 直接 import `internal/repository` | 196 | 业务编排直接持有 GORM 仓储 |
 | 直接 import `internal/database` | 0 | 这一层已收口 |
-| `app_shrink` 生产文件超限（advisory） | 20 | 68 条测试文件增长是 `CreateCloudAgentRun(ctx, ...)` 签名迁移噪声，不计入本台账；硬规则只剩不得新增 app 生产文件 |
+| app 生产文件清单 | 634 | 唯一门禁是不得新增 `internal/app` 生产 `.go` 文件；行数、导出声明和测试文件不参与守卫 |
 
 **根因**：`app` 同时承担组合根、业务编排和持久化适配，`model`/`repository` 因此成为业务代码的直接依赖。拆包必须与 app 拆除同批完成，否则新包会复制同一套耦合。
 
@@ -64,7 +64,7 @@
 
 ## 4. 守卫红项归属
 
-`CAPABILITY-APP-SHRINK-01` 已转为软约束：当前 20 个生产文件只是 advisory 超限，硬规则只剩“不得新增 app 生产文件”。按波次归属：
+`CAPABILITY-APP-SHRINK-01` 已收敛为文件清单门禁：唯一硬规则是“不得新增 app 生产文件”，行数与导出声明不再有超限概念。按波次归属：
 
 | 波 | 文件 |
 | --- | --- |
@@ -85,7 +85,7 @@
 - app 生产文件：<前> → <后>
 - app import model：<前> → <后>
 - app import repository：<前> → <后>
-- app_shrink 超限生产文件：<前> → <后>
+- app 生产文件数：<前> → <后>
 - 新域包：
 - 删除的 app 实现：
 - service 别名改指：
@@ -98,7 +98,7 @@
 
 - 本台账只记录拆解顺序与指标，不替代各域施工文档的契约、错误语义和迁移细节。
 - 波次可因真实依赖调整顺序，但不得跳过多域并行；调整必须在施工文档和本台账同一提交更新。
-- 守卫只硬拦新增生产文件；行数/导出增长与新增测试文件只告警。代码删除后应同步下调 `app_shrink_baseline.json` 额度，保持文件数单调下降。
+- 守卫只硬拦新增生产文件，不统计行数、导出声明或测试文件。代码迁出后从 `app_shrink_baseline.json` 删除对应文件，保持清单单调收缩。
 
 ## 7. 并行写域矩阵（2026-12-07）
 
@@ -116,7 +116,7 @@
 | `VERSION`、`CHANGELOG.md` | 多分支同时 bump 必冲突 |
 | `docs/**`、`AGENTS.md` | 施工记录与口径由调度方统一写 |
 | `backend/internal/architecture/package_roles.go` | 新包登记集中在一处，避免相邻行冲突 |
-| `backend/internal/architecture/app_shrink_baseline.json` | 各波下调不同条目，合并时统一处理 |
+| `backend/internal/architecture/app_shrink_baseline.json` | 各波删除已迁出文件，合并时统一处理 |
 | `backend/internal/service/**` | handler 稳定导入面，别名改指必须一次完成 |
 | `backend/cmd/server/**` | 唯一组合根，当前由 W0/task 线占用 |
 | `go.mod`、`go.sum` | 依赖变更全局生效 |
