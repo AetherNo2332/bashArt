@@ -1,18 +1,10 @@
-package app
+package drama
 
-import (
-	dramadomain "yingce/backend/internal/drama"
-	"yingce/backend/internal/model"
-)
+import "yingce/backend/internal/model"
 
-// DramaSegmentView / DramaSegmentRequest 等剧情段契约在 internal/drama，app 保留前端类型名。
-type (
-	DramaSegmentView           = dramadomain.SegmentView
-	DramaSegmentRequest        = dramadomain.SegmentRequest
-	DramaSegmentAudioReference = dramadomain.SegmentAudioReference
-	DramaSegmentReference      = dramadomain.SegmentReference
-	UpdateDramaSegmentRequest  = dramadomain.UpdateSegmentRequest
-)
+// Model catalog, estimate and release contracts. They describe what the
+// settings UI may pick and what one generation request carries; the quoting and
+// capability resolution stay behind the app ports.
 
 // UpdateDramaShotRequest 修改镜头的剧本内容；镜头只是撰写视频提示词的素材，修改后本段提示词标记过期。
 type UpdateDramaShotRequest struct {
@@ -57,6 +49,26 @@ type UpdateDramaCastRequest struct {
 	Locked            *bool     `json:"locked"`
 }
 
+// RegenerateDramaCastsRequest 重新生成指定类别的参考图；RestyleSegments 联动引用该设定的剧情段。
+type RegenerateDramaCastsRequest struct {
+	Kind            string `json:"kind"`
+	RestyleSegments bool   `json:"restyleSegments"`
+}
+
+// GenerateDramaSegmentsRequest 显式请求剧情段视频重生成；VideoModel 为空沿用作品或段的模型。
+type GenerateDramaSegmentsRequest struct {
+	Segments   []int        `json:"segments"`
+	VideoModel *ModelChoice `json:"videoModel"`
+}
+
+// DramaListRequest 是作品列表的分页与筛选条件；status 为空表示全部。
+type DramaListRequest struct {
+	Page     int
+	PageSize int
+	Query    string
+	Status   string
+}
+
 type DramaListItem struct {
 	Project         model.Project `json:"project"`
 	Status          string        `json:"status"`
@@ -78,10 +90,10 @@ type DramaListItem struct {
 }
 
 type DramaModelOption struct {
-	Choice     DramaModelChoice `json:"choice"`
-	Capability string           `json:"capability"`
-	Label      string           `json:"label"`
-	PriceLabel string           `json:"priceLabel"`
+	Choice     ModelChoice `json:"choice"`
+	Capability string      `json:"capability"`
+	Label      string      `json:"label"`
+	PriceLabel string      `json:"priceLabel"`
 	// MaxVideoSeconds 仅视频模型：单次最长生成秒数，0 表示未声明。
 	MaxVideoSeconds int `json:"maxVideoSeconds,omitempty"`
 	MaxAudios       int `json:"maxAudios"`
@@ -104,20 +116,20 @@ type DramaModelOption struct {
 
 // DramaModelUnavailable 是平台目录里有、但短剧流水线无法使用的模型及原因，前端置灰展示而不是隐藏。
 type DramaModelUnavailable struct {
-	Choice DramaModelChoice `json:"choice"`
-	Reason string           `json:"reason"`
+	Choice ModelChoice `json:"choice"`
+	Reason string      `json:"reason"`
 }
 
 type DramaModelCatalog struct {
-	Defaults    DramaModels                        `json:"defaults"`
+	Defaults    Models                             `json:"defaults"`
 	Options     map[string][]DramaModelOption      `json:"options"`
 	Unavailable map[string][]DramaModelUnavailable `json:"unavailable"`
 }
 
 type DramaEstimateRequest struct {
-	ChapterCount int           `json:"chapterCount"`
-	WordCount    int           `json:"wordCount"`
-	Settings     DramaSettings `json:"settings"`
+	ChapterCount int      `json:"chapterCount"`
+	WordCount    int      `json:"wordCount"`
+	Settings     Settings `json:"settings"`
 	// EpisodeMode 为 chapter 时每章一集，集数等于章节数。
 	EpisodeMode string `json:"episodeMode"`
 }

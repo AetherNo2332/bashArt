@@ -42,12 +42,6 @@ func dramaVideoWaitReason(settings DramaSettings, p *model.DramaProduction, e *m
 	return dramadomain.VideoWaitReason(settings, p, e, segments, index, shots, lookup)
 }
 
-// dramaReferencesInProgress 返回本段引用、仍在生成的参考图名称。等它们能提升角色一致性；
-// 失败、锁定或从未请求的参考图不再等待，提交时改用文字设定（见 prepareDramaSegment）。
-func dramaReferencesInProgress(segmentIndex int, shots []model.DramaShot, lookup func(string) (model.DramaCast, bool), unrequestedQueued bool) []string {
-	return dramadomain.ReferencesInProgress(segmentIndex, shots, lookup, unrequestedQueued)
-}
-
 func segmentVideoChoice(segment model.DramaSegment, fallback DramaModelChoice) DramaModelChoice {
 	return dramadomain.SegmentVideoChoice(segment, fallback)
 }

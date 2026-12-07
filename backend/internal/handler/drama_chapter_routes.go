@@ -2,10 +2,20 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
 
-func registerDramaChapterRoutes(r *gin.RouterGroup, svc *service.Service) {
+// dramaChapterService 是原著章节路由消费的窄接口。
+type dramaChapterService interface {
+	dramaAuth
+	DramaChapterOutline(userID, projectID string) ([]service.DramaChapterRef, error)
+	ProduceDramaChapters(userID, projectID string, req service.ProduceDramaChaptersRequest) (service.ProduceDramaChaptersResult, error)
+	DramaChapter(userID string, projectID string, chapterID string) (model.ProjectUnit, error)
+	UpdateDramaChapter(userID, projectID, chapterID string, req service.UpdateDramaChapterRequest) (model.ProjectUnit, error)
+}
+
+func registerDramaChapterRoutes(r *gin.RouterGroup, svc dramaChapterService) {
 	r.GET("/dramas/:id/chapters", dramaRoute(svc, 0, func(c *gin.Context, userID string) (any, error) {
 		chapters, err := svc.DramaChapterOutline(userID, c.Param("id"))
 		return gin.H{"chapters": chapters}, err
