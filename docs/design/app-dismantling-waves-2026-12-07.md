@@ -12,7 +12,7 @@
 | 直接 import `internal/model` | 386 | 业务编排直接持有持久化实体 |
 | 直接 import `internal/repository` | 196 | 业务编排直接持有 GORM 仓储 |
 | 直接 import `internal/database` | 0 | 这一层已收口 |
-| `app_shrink` 生产文件超限 | 20 | 68 条测试文件超限是 `CreateCloudAgentRun(ctx, ...)` 签名迁移噪声，不计入本台账 |
+| `app_shrink` 生产文件超限（advisory） | 20 | 68 条测试文件增长是 `CreateCloudAgentRun(ctx, ...)` 签名迁移噪声，不计入本台账；硬规则只剩不得新增 app 生产文件 |
 
 **根因**：`app` 同时承担组合根、业务编排和持久化适配，`model`/`repository` 因此成为业务代码的直接依赖。拆包必须与 app 拆除同批完成，否则新包会复制同一套耦合。
 
@@ -64,7 +64,7 @@
 
 ## 4. 守卫红项归属
 
-`CAPABILITY-APP-SHRINK-01` 当前 20 个生产文件超限，按波次归属：
+`CAPABILITY-APP-SHRINK-01` 已转为软约束：当前 20 个生产文件只是 advisory 超限，硬规则只剩“不得新增 app 生产文件”。按波次归属：
 
 | 波 | 文件 |
 | --- | --- |

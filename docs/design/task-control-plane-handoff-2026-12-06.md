@@ -51,7 +51,7 @@
 ### 2.5 架构守卫
 
 - `internal/app` 收缩守卫：`internal/app:file:new` 硬拦新增生产文件；`<file>:lines`、`<file>:exported_decls` 与新增测试文件只作 advisory。清单 `architecture/app_shrink_baseline.json` 1780 条，冻结值取自已提交内容而非工作区。
-- 改善不下调、文件删除不清理条目都会报 `stale_baseline`；新增或增长一律失败。
+- 额度改善后未下调、文件删除后条目残留都会报 `stale_baseline`，但只作 advisory；新增文件或新增额度仍失败。
 - 同轮把输出整形与用户可读错误分类下沉到 `internal/task`，`app` 两个文件净减约 450 行，作为"只减不增"的第一个真实样本。
 
 ## 3. 断点验证证据
