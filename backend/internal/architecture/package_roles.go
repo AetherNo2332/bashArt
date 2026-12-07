@@ -10,7 +10,7 @@ var packageRoles = map[string]string{
 	"assets": "domain", "auth": "domain", "authz": "domain", "buildinfo": "domain", "config": "domain",
 	"canvas": "domain", "canvascommand": "domain", "channeladmin": "domain", "correlation": "domain", "creationplatform": "domain", "durablejob": "domain", "ecommerceagent": "domain",
 	"ecommercecatalog": "domain", "ecommerceknowledge": "domain", "ecommerceskills": "domain",
-	"emailidentity": "domain", "emailtpl": "domain", "generation": "domain",
+	"emailidentity": "domain", "emailtpl": "domain", "eventbus": "domain", "generation": "domain",
 	"hostupdate": "domain", "identity": "domain", "inspirations": "domain",
 	"jianying": "domain", "kernel": "domain", "logging": "domain",
 	"logicalmodel":  "domain",
