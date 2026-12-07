@@ -32,8 +32,17 @@ var errShortplayTaskCreatedWithoutBinding = errors.New("短剧任务创建未在
 // 或静默期来判断某个慢提交是否还活着。测试注入的任务提交没有事务，故只在回调未执行时
 // 走一次条件补绑，仍不会覆盖已经被恢复路径收口的行。
 func (s *Service) submitShortplayTaskForJob(job *model.ShortplayJob, userID string, req CreateTaskRequest, payloadJSON string) (*model.Task, error) {
+	controlHook, err := s.shortplaySubmissionControl(job, userID)
+	if err != nil {
+		return nil, err
+	}
 	linkedInCreate := false
 	req.afterTaskCreate = func(repo *repository.Repository, task *model.Task) error {
+		if controlHook != nil {
+			if err := controlHook(repo, task); err != nil {
+				return err
+			}
+		}
 		applied, err := repo.LinkShortplayJobTaskIfEmpty(job.ID, task.ID, payloadJSON)
 		if err != nil {
 			return err
@@ -66,6 +75,34 @@ func (s *Service) submitShortplayTaskForJob(job *model.ShortplayJob, userID stri
 		job.PayloadJSON = payloadJSON
 	}
 	return task, nil
+}
+
+// shortplaySubmissionControl 为一次短剧提交铸造控制面授权，并返回把
+// task_control_bindings 写入任务创建事务的钩子。授权在提交前完成，任务行不存在时
+// 不会留下半条绑定；绑定失败与任务创建共用同一事务，整体回滚。
+//
+// 未装配控制面时返回 nil 钩子：短剧提交仍走既有任务合同。这是
+// TASK-CONTROL-WIRING-01 的剩余装配段（由组合根注入 ControlService 后自动生效），
+// 退出时应在 cmd/server 统一装配后改为 fail closed。
+func (s *Service) shortplaySubmissionControl(job *model.ShortplayJob, userID string) (repository.TaskCreateHook, error) {
+	if s.taskControl == nil {
+		return nil, nil
+	}
+	principal, err := s.TaskPrincipal(userID)
+	if err != nil {
+		return nil, err
+	}
+	grant, err := s.taskControl.GrantForTarget(context.Background(), principal, shortplayadapter.Target(job.ShortplayID))
+	if err != nil {
+		return nil, err
+	}
+	return func(repo *repository.Repository, task *model.Task) error {
+		binding, err := shortplayadapter.Binding(task, grant, time.Now())
+		if err != nil {
+			return err
+		}
+		return repo.CreateTaskControlBinding(binding)
+	}, nil
 }
 
 // shortplayCanDispatch 报告本轮是否还能领取/推进短剧 job。drain 已开始或 worker ctx 已取消
@@ -224,16 +261,13 @@ func (a shortplayTaskResultApplier) ApplyTaskResult(ctx context.Context, lease t
 	if owner.UserID != lease.Owner.ID {
 		return errors.New("shortplay applier: execution lease owner does not own the shortplay work")
 	}
-	job, err := a.service.shortplayJobForTask(owner.ID, string(lease.TaskID))
+	job, done, err := a.service.shortplayJobForTask(owner.ID, string(lease.TaskID))
 	if err != nil {
 		return err
 	}
-	if shortplay.TerminalJobStatus(job.Status) {
+	if done {
 		// 重复投递按幂等处理：同一 task 的终态结果不再重写 job 或资产。
 		return nil
-	}
-	if strings.TrimSpace(job.TaskID) != string(lease.TaskID) {
-		return errors.New("shortplay applier: job is not bound to the execution lease task")
 	}
 	switch job.Kind {
 	case shortplay.JobExtract:
@@ -259,18 +293,20 @@ func (a shortplayTaskResultApplier) ApplyTaskResult(ctx context.Context, lease t
 }
 
 // shortplayJobForTask 按 taskId 找回 job。仓储没有 taskId 直查入口，按作品最近 job 扫描；
-// 任务数超过扫描窗口时返回明确错误，绝不猜测。
-func (s *Service) shortplayJobForTask(shortplayID, taskID string) (*model.ShortplayJob, error) {
+// 扫描窗口内找不到或任务号为空都返回明确错误，绝不猜测。终态判断由领域规则给出。
+func (s *Service) shortplayJobForTask(shortplayID, taskID string) (*model.ShortplayJob, bool, error) {
 	jobs, err := s.repo.ShortplayJobs(shortplayID, 500)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	for index := range jobs {
-		if jobs[index].TaskID == taskID {
-			return &jobs[index], nil
-		}
+	job, done, err := shortplay.ResolveResultJob(jobs, taskID)
+	if errors.Is(err, shortplay.ErrResultTaskRequired) {
+		return nil, false, errors.New("shortplay applier: execution lease task is empty")
 	}
-	return nil, errors.New("shortplay applier: job for task is not found")
+	if errors.Is(err, shortplay.ErrResultJobNotFound) {
+		return nil, false, errors.New("shortplay applier: job for task is not found")
+	}
+	return job, done, err
 }
 
 func (s *Service) finishShortplayRun(job *model.ShortplayJob, status, lastError, payload string) error {
