@@ -10,6 +10,7 @@ import (
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
+	"yingce/backend/internal/provider/text"
 )
 
 func runAgentToolTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
@@ -21,7 +22,7 @@ func runAgentToolTask(ctx context.Context, input canvasGenerationInput) (map[str
 		if wire == protocol.TextWireClaude && claudeToolLoopMissingThinking(input.AgentRequests.Canonical) {
 			// 仅旧式预算思考要求工具续轮保留思考块；adaptive 可以合法跳过思考，不能据此降档。
 			config := effectiveTextThinkingConfig(input, wire)
-			if config != nil && config.Intensity.Kind == ThinkingIntensityBudget && thinkingLevelsContain(config.Levels, ThinkingLevelOff) {
+			if config != nil && config.Intensity.Kind == ThinkingIntensityBudget && text.LevelsContain(config.Levels, ThinkingLevelOff) {
 				input.TextOptions.ThinkingLevel = ThinkingLevelOff
 			}
 		}
@@ -72,26 +73,10 @@ func runAgentToolTask(ctx context.Context, input canvasGenerationInput) (map[str
 	return retryAgentToolCompatibility(ctx, input, path, body, protocol, result, err)
 }
 
-// cloudAgentOutputTokens 取本次调用的输出上限。
-//
-// 三条来源语义不同，必须分层而不是"谁先谁赢"：
-//   - input.MaxOutputTokens / input.TextOptions.MaxOutputTokens 是**策略上限**
-//     （画布 Agent 每步按运行时策略下发；0 表示这一步不限制输出）；
-//   - input.CapabilityMaxOutputTokens 是**模型物理上限**（渠道模型能力里声明的 maxOutputTokens）。
-//
-// 因此取所有非零值中的最小值：策略设 131072、能力 16384 → 16384；策略设 0（不限制）→ 用能力值；
-// 两者都为 0 → 不限制（上游按剩余上下文放行）。
+// cloudAgentOutputTokens 取本次调用的输出上限。语义见 text.CloudAgentOutputTokens：
+// 策略上限与模型物理上限取所有非零值中的最小值，0 表示不限制。
 func cloudAgentOutputTokens(input canvasGenerationInput) int {
-	limit := 0
-	for _, candidate := range []int{input.MaxOutputTokens, input.TextOptions.MaxOutputTokens, input.CapabilityMaxOutputTokens} {
-		if candidate <= 0 {
-			continue
-		}
-		if limit == 0 || candidate < limit {
-			limit = candidate
-		}
-	}
-	return limit
+	return text.CloudAgentOutputTokens(input.MaxOutputTokens, input.TextOptions.MaxOutputTokens, input.CapabilityMaxOutputTokens)
 }
 
 // applyAgentOutputLimit 按协议写入输出上限字段名。
@@ -99,11 +84,7 @@ func applyAgentOutputLimit(body map[string]interface{}, limit int, protocol stri
 	if limit <= 0 {
 		return
 	}
-	field := "max_tokens"
-	if protocol == "responses" {
-		field = "max_output_tokens"
-	}
-	applyTextOutputLimit(body, limit, field)
+	applyTextOutputLimit(body, limit, text.OutputLimitField(protocol))
 }
 
 // isAgentParallelToolCallsCompatibilityError 识别上游不认识 parallel_tool_calls 的报错。
@@ -294,118 +275,7 @@ func executeDeclarativeAgentWithGeminiCache(ctx context.Context, input canvasGen
 }
 
 func claudeAgentBody(request map[string]interface{}) map[string]interface{} {
-	body := map[string]interface{}{"max_tokens": 4096}
-	if messages, ok := request["messages"].([]interface{}); ok {
-		claudeMessages := make([]interface{}, 0, len(messages))
-		var system []string
-		for _, value := range messages {
-			message, _ := value.(map[string]interface{})
-			role := strings.ToLower(strings.TrimSpace(stringField(message, "role")))
-			if role == "system" {
-				if content := strings.TrimSpace(fmt.Sprint(message["content"])); content != "" {
-					system = append(system, content)
-				}
-				continue
-			}
-			if role == "tool" {
-				claudeMessages = append(claudeMessages, map[string]interface{}{"role": "user", "content": []interface{}{map[string]interface{}{
-					"type": "tool_result", "tool_use_id": stringField(message, "tool_call_id"), "content": fmt.Sprint(message["content"]),
-				}}})
-				continue
-			}
-			role = mapClaudeMessageRole(role)
-			content := message["content"]
-			if content == nil {
-				content = ""
-			}
-			if toolCalls, ok := message["tool_calls"].([]interface{}); ok && len(toolCalls) > 0 {
-				blocks := make([]interface{}, 0, len(toolCalls)+1)
-				// 思考块必须排在本轮内容最前面并原样带回签名，见 attachCanonicalAgentReasoning。
-				blocks = append(blocks, interfaceSlice(message["reasoning_blocks"])...)
-				for _, value := range toolCalls {
-					toolCall, _ := value.(map[string]interface{})
-					function, _ := toolCall["function"].(map[string]interface{})
-					blocks = append(blocks, map[string]interface{}{
-						"type": "tool_use", "id": stringField(toolCall, "id"), "name": stringField(function, "name"), "input": claudeToolInput(function["arguments"]),
-					})
-				}
-				content = blocks
-			}
-			claudeMessages = append(claudeMessages, map[string]interface{}{"role": role, "content": content})
-		}
-		body["messages"] = claudeMessages
-		if len(system) > 0 {
-			body["system"] = []interface{}{map[string]interface{}{
-				"type": "text", "text": strings.Join(system, "\n\n"),
-				"cache_control": map[string]interface{}{"type": "ephemeral"},
-			}}
-		}
-	}
-	if tools, ok := request["tools"].([]interface{}); ok && len(tools) > 0 {
-		claudeTools := make([]interface{}, 0, len(tools))
-		for _, value := range tools {
-			tool, _ := value.(map[string]interface{})
-			function, _ := tool["function"].(map[string]interface{})
-			if len(function) == 0 {
-				continue
-			}
-			claudeTools = append(claudeTools, map[string]interface{}{
-				"name": stringField(function, "name"), "description": stringField(function, "description"), "input_schema": function["parameters"],
-			})
-		}
-		if len(claudeTools) > 0 {
-			if last, ok := claudeTools[len(claudeTools)-1].(map[string]interface{}); ok {
-				last["cache_control"] = map[string]interface{}{"type": "ephemeral"}
-			}
-			body["tools"] = claudeTools
-		}
-	}
-	if choice, ok := request["tool_choice"]; ok {
-		body["tool_choice"] = claudeToolChoice(choice)
-	}
-	return body
-}
-
-func mapClaudeMessageRole(role string) string {
-	if role == "assistant" {
-		return "assistant"
-	}
-	return "user"
-}
-
-func claudeToolInput(value interface{}) interface{} {
-	if raw, ok := value.(string); ok {
-		var parsed interface{}
-		if json.Unmarshal([]byte(raw), &parsed) == nil && parsed != nil {
-			return parsed
-		}
-	}
-	if value != nil {
-		return value
-	}
-	return map[string]interface{}{}
-}
-
-func claudeToolChoice(value interface{}) interface{} {
-	switch choice := value.(type) {
-	case string:
-		switch strings.ToLower(strings.TrimSpace(choice)) {
-		case "required":
-			return map[string]interface{}{"type": "any"}
-		case "none":
-			return map[string]interface{}{"type": "auto"}
-		default:
-			return map[string]interface{}{"type": "auto"}
-		}
-	case map[string]interface{}:
-		if function, ok := choice["function"].(map[string]interface{}); ok && stringField(function, "name") != "" {
-			return map[string]interface{}{"type": "tool", "name": stringField(function, "name")}
-		}
-		if name := stringField(choice, "name"); name != "" {
-			return map[string]interface{}{"type": "tool", "name": name}
-		}
-	}
-	return map[string]interface{}{"type": "auto"}
+	return text.ClaudeAgentBody(request)
 }
 
 func isAgentToolChoiceCompatibilityError(err error) bool {
@@ -425,76 +295,17 @@ func isAgentToolChoiceCompatibilityError(err error) bool {
 }
 
 func isAutoAgentToolChoice(value interface{}) bool {
-	choice, ok := value.(string)
-	return ok && strings.EqualFold(strings.TrimSpace(choice), "auto")
+	return text.IsAutoAgentToolChoice(value)
 }
 
+// parseAgentToolPayload 把完整上游响应解析成 Agent 结果；停止原因语义仍由 cloud agent 提供。
 func parseAgentToolPayload(payload map[string]interface{}, protocol string) (map[string]interface{}, error) {
-	if err := validateTextPayload(payload); err != nil {
-		return nil, err
-	}
-	result := map[string]interface{}{"mode": "text", "text": "", "toolCalls": []interface{}{}}
-	if encoded, err := json.Marshal(payload); err == nil {
-		attachProviderPiUsage(result, providerPiUsageFromBody(encoded, protocol))
-	}
-	if protocol == "responses" {
-		return parseAgentResponsesPayload(payload, result)
-	}
-	if protocol == "claude-api" {
-		content := interfaceSlice(payload["content"])
-		calls := make([]interface{}, 0)
-		var blocks []interface{}
-		for _, value := range content {
-			item, _ := value.(map[string]interface{})
-			switch stringField(item, "type") {
-			case "text":
-				result["text"] = result["text"].(string) + stringField(item, "text")
-			case "thinking":
-				result["reasoning"] = resultString(result, "reasoning") + firstNonEmptyString(stringField(item, "thinking"), stringField(item, "text"))
-				blocks = append(blocks, map[string]interface{}{"type": "thinking", "thinking": stringField(item, "thinking"), "signature": stringField(item, "signature")})
-			case "redacted_thinking":
-				blocks = append(blocks, map[string]interface{}{"type": "redacted_thinking", "data": stringField(item, "data")})
-			case "tool_use":
-				arguments, err := json.Marshal(item["input"])
-				if err != nil {
-					return nil, err
-				}
-				calls = append(calls, map[string]interface{}{"id": stringField(item, "id"), "type": "function", "function": map[string]interface{}{"name": stringField(item, "name"), "arguments": string(arguments)}})
-			}
-		}
-		result["toolCalls"] = calls
-		if len(blocks) > 0 {
-			result["reasoningBlocks"] = blocks
-		}
-		markAgentReasoningWire(result, protocol)
-		if result["text"] == "" && len(calls) == 0 {
-			return nil, errors.New("Claude Agent 接口没有返回内容")
-		}
-		cloudAgentApplyStopReason(result, stringField(payload, "stop_reason"))
-		cloudAgentApplyStopFacts(result, true, strings.TrimSpace(stringField(payload, "stop_reason")) != "", true)
-		return result, nil
-	}
-	choices := interfaceSlice(payload["choices"])
-	if len(choices) == 0 {
-		return nil, errors.New("画布 Agent 接口没有返回 choices")
-	}
-	choice, _ := choices[0].(map[string]interface{})
-	message, _ := choice["message"].(map[string]interface{})
-	result["text"] = stringField(message, "content")
-	if reasoning := firstNonEmptyString(stringField(message, "reasoning_content"), stringField(message, "reasoning")); reasoning != "" {
-		result["reasoning"] = reasoning
-	}
-	calls := make([]interface{}, 0)
-	for _, value := range interfaceSlice(message["tool_calls"]) {
-		item, _ := value.(map[string]interface{})
-		function, _ := item["function"].(map[string]interface{})
-		calls = append(calls, map[string]interface{}{"id": stringField(item, "id"), "type": "function", "function": map[string]interface{}{"name": stringField(function, "name"), "arguments": stringField(function, "arguments")}})
-	}
-	result["toolCalls"] = calls
-	cloudAgentApplyStopReason(result, stringField(choice, "finish_reason"))
-	cloudAgentApplyStopFacts(result, true, strings.TrimSpace(stringField(choice, "finish_reason")) != "", true)
-	markAgentReasoningWire(result, protocol)
-	return result, nil
+	return text.ParseAgentPayload(payload, protocol, text.StopReasonHooks{
+		ApplyStopReason:       cloudAgentApplyStopReason,
+		ApplyStopFacts:        cloudAgentApplyStopFacts,
+		ResponsesStopReason:   cloudAgentResponsesStopReason,
+		ResponsesStatusFailed: cloudAgentResponsesStatusFailed,
+	})
 }
 
 func postStreamingAgent(ctx context.Context, config providerConfig, path string, body map[string]interface{}, protocol string, onDelta func(string), onReasoning ...func(string)) (map[string]interface{}, error) {
@@ -558,31 +369,5 @@ func retryAgentToolCompatibility(ctx context.Context, input canvasGenerationInpu
 	if err != nil {
 		return nil, err
 	}
-	return result, nil
-}
-
-func parseAgentResponsesPayload(payload, result map[string]interface{}) (map[string]interface{}, error) {
-	result["text"] = firstNonEmptyString(stringField(payload, "output_text"), extractResponseText(payload))
-	if reasoning := extractResponseReasoning(payload); reasoning != "" {
-		result["reasoning"] = reasoning
-	}
-	calls := make([]interface{}, 0)
-	for _, value := range interfaceSlice(payload["output"]) {
-		item, _ := value.(map[string]interface{})
-		if stringField(item, "type") != "function_call" {
-			continue
-		}
-		calls = append(calls, map[string]interface{}{"id": firstNonEmptyString(stringField(item, "call_id"), stringField(item, "id")), "type": "function", "function": map[string]interface{}{"name": stringField(item, "name"), "arguments": stringField(item, "arguments")}})
-	}
-	result["toolCalls"] = calls
-	// failed/cancelled 是这次调用没成功，不是"内容不完整"：按解析错误处理。
-	if cloudAgentResponsesStatusFailed(firstNonEmptyString(stringField(payload, "status"), "")) {
-		return nil, fmt.Errorf("上游返回 %s，这一步没有完成", stringField(payload, "status"))
-	}
-	raw := cloudAgentResponsesStopReason("", payload)
-	cloudAgentApplyStopReason(result, raw)
-	// 非流式响应本身就是终态：terminalEventSeen/streamDoneSeen 都为真，
-	// 只有"原因原文是否非空"需要如实记录。
-	cloudAgentApplyStopFacts(result, true, strings.TrimSpace(raw) != "", true)
 	return result, nil
 }
