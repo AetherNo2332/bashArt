@@ -51,7 +51,7 @@
 
 | 波 | 范围 | 前置 | 退出条件（全部满足） |
 | --- | --- | --- | --- |
-| W0 | B2 task 尾：R6d-2 worker、R6d-3 submit、R6d-4 teardown、R6e、R6f | R6d-1 已提交 | `app/task_*` 净减；`TaskForUser` 旁路清零或登记；`project_id=canvas_id` 双写停止；`TASK-CONTROL-WIRING-01`、`TASK-DELIVERY-01` 关闭 |
+| W0 | B2 task 尾：R6d-2 worker、R6d-3 submit、R6d-4 teardown、R6e、R6f | R6d-1 已提交 | `app/task_*` 净减；`TaskForUser` 旁路清零或登记；`project_id=canvas_id` 双写停止；`TASK-CONTROL-WIRING-01`、`TASK-DELIVERY-01` 关闭（W0b 已停在断点，见 §8） |
 | W1 | B1 generation + ark | W0 | `app/model_capability*`、`app/ark*` 删除或只剩门面；`generation` 能力单一真相；app 文件数下降 ≥ 10 |
 | W2 | B3 canvas | W1 | `app/canvas_*`、`canvas/tasks` 旧实现退出；`CanvasProjectForUser` 下降；app 文件数下降 ≥ 10 |
 | W3 | B4a channel + admin | W2 | 5 个超限生产文件清零（`admin_audit`、`admin_channels`、`channel_*` 三件）；channel 域独立窄跑；app 文件数下降 ≥ 20 |
@@ -62,19 +62,19 @@
 | W6 | B5 cloud_agent（内部按 conversation / run / storyboard / media / tools 分子批） | W5c | 7 个超限生产文件清零；app 文件数下降 ≥ 200（最终清零） |
 | W7 | agent / model / project / creation / 残余单文件簇 | W6 | app 只剩 `service.go` 等登记门面或完全清零 |
 
-## 4. 守卫红项归属
+## 4. 各波待迁出文件
 
-`CAPABILITY-APP-SHRINK-01` 已收敛为文件清单门禁：唯一硬规则是“不得新增 app 生产文件”，行数与导出声明不再有超限概念。按波次归属：
+守卫是文件清单门禁：唯一硬规则是 `internal/app` 不得新增生产文件，行数、导出声明和测试文件都不参与判定。下表是各波计划迁出的 app 生产文件，迁出后从 `app_shrink_baseline.json` 删除对应条目：
 
 | 波 | 文件 |
 | --- | --- |
 | W0 | `task_media_recovery.go` |
 | W2 | `canvas_storyboard_split.go`、`canvas_task_submitter.go` |
-| W3 | `admin_audit.go`、`admin_channels.go`、`channel_models.go`、`channel_presentation.go`、`channel_transfer.go` |
-| W4 | `provider_task_recovery.go`、`media_transport.go`、`errors.go`、`diagnostics.go`（stale，需下调）、`diagnostics_headers.go` |
+| W3 | `admin_audit.go`、`admin_channels.go`、`channel_models.go`、`channel_presentation.go`、`channel_transfer.go`（已迁出实现，app 只剩门面，文件仍占清单） |
+| W4 | `provider_task_recovery.go`、`media_transport.go`、`errors.go`、`diagnostics.go`、`diagnostics_headers.go` |
 | W6 | `cloud_agent.go`、`cloud_agent_conversation.go`、`cloud_agent_run_create.go`、`cloud_agent_run_state.go`、`cloud_agent_runtime.go`、`cloud_agent_storyboard_split.go` |
 
-合计 1 + 2 + 5 + 5 + 7 = 20。每波只允许下调或删除自己文件的额度，不得新增或调高。
+每波只允许删除自己文件的清单条目，不得新增。
 
 ## 5. 每波报告模板
 
@@ -139,3 +139,30 @@ W2 canvas、W4 provider/media/recovery、W5 drama/shortplay/ecommerce 与 W0 的
 2. W1 与 W3 之间无依赖，按完成顺序合并；两者的 `app/service.go`、`package_roles.go`、`app_shrink_baseline.json` 冲突由调度方手工取并集。
 3. 每次合并后跑 `go build ./...`、`go test ./internal/architecture`、受影响包窄测；失败项按债务登记，不回滚对方已完成的净减。
 4. 全部分支合并后统一 bump `VERSION` 与 `CHANGELOG`，避免多次 bump。
+
+## 8. W0b 断点（2026-12-07，未闭环）
+
+task 控制面 worker/delivery 切片由一个子 agent 承担，范围过大（契约 + app worker 改造 + 组合根注入 + 四个 consumer 路由），已按用户裁决停在断点，交给专门的 task 并行会话接手。
+
+- 分支 / worktree：`codex/w0b-task-worker` / `F:\Trae projects\.waves\w0b-task-worker`
+- 断点提交：`59bf9dbf0`（`wip(task): 控制面接线 - worker/delivery 契约与领取后围栏断点（未闭环）`）
+- 已完成：
+  - `internal/task/worker_delivery.go` 新增 `WorkerDelivery`、`WorkerBindingRepository`、`LeaseFromTask`、`DeliveryLeaseFromTask`、`FenceTask`、`DeliverTerminal`、`FenceClaimed`、`FinishClaimed`；
+  - `internal/task/contract.go` 增加 `IsTerminalStatus`、`ErrLeaseBinding`、`ErrWorkerRuntimeUnavailable`、`ErrResultNotTerminal`；
+  - `app/task_worker.go` 在 `processClaimedTask` 的终态分支统一走 `FinishClaimed`，`app.Service` 新增 `SetTaskWorkerDelivery`；
+  - `cmd/server/task_runtime.go` 暴露 `TaskForExecution` 窄方法。
+- 未完成（不得视为可合并）：
+  - `cmd/server` 没有把 `taskRuntime` 注入 `app.Service`（`SetTaskWorkerDelivery` 无生产调用点），所以 `fenced` 恒为 false，投递实际未启用；
+  - `FinishClaimed` 的 consumer 在 `app/task_worker.go` 里硬编码为 `canvas`，drama/shortplay/ecommerce 的终态仍不会投递；
+  - `ProcessNextTask` 从 `app.Service` 删除后，调用方与测试未全量复核；
+  - `ClaimNext(workerID)` 仍未绑定 worker grant，`TASK-WORKER-01/02` 未关闭；
+  - 未跑 `go test ./internal/task ./internal/app` 全量，只确认 `go build ./...` 通过。
+- 接手顺序：先做 `cmd/server` 注入与 consumer 从 binding 读取，再补 worker 身份，最后删除 `app` 内的临时硬编码；不要在这个断点上继续加 app 生产文件。
+
+## 9. 本轮已完成波次
+
+| 波 | 状态 | 提交 | 说明 |
+| --- | --- | --- | --- |
+| W3 channel + admin | 已合入 `codex/pr3-takeover` | `76df5311e` + `8447f2afb` | `internal/channeladmin` 新包；5 个 app 文件收为门面；`package_roles` 登记与 baseline 清理由调度方完成 |
+| 守卫形态 | 已合入 | `189079114` + `b7a0609f8` | app-shrink 改为纯文件清单门禁，移除行数与导出指标 |
+| W0b task worker/delivery | 断点 | `59bf9dbf0`（独立分支） | 见 §8，交给 task 专项会话 |

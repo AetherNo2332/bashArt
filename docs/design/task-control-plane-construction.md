@@ -773,7 +773,10 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | SCOPE-03 | `tasks.user_id` 仍兼作 user-kind owner ID | 新增非 user owner 前没有独立 owner 列 | task model + 迁移 | R6c 后 |
 | TEST-01 | 迁移期旧消费者测试红 | 契约变化、消费者未迁完 | 各迁移轮次 | R6 |
 | TASK-CONTROL-WIRING-01 | `task.ControlService` 已在 `cmd/server` 构造并注册四个 target，但生产提交仍走 `app.CreateTask` | 控制面未接 `POST /tasks` 与 canvas 提交适配器 | `cmd/server` 组合根 + app submission | R6d-3 |
-| TASK-DELIVERY-01 | 生产 `Route` 调用未接：`cmd/server` 已持有唯一 `taskRuntime.Router` 并提供 `Route(ctx, lease, envelope)` 窄方法，但 `app/task_worker.go` 终态仍不调用 | 本片只交付 router、四 sink 注册和窄入口；下一片 R6d-2 把 app worker 终态切到该入口 | app task worker + cmd/server | R6d-2 |
+| TASK-DELIVERY-01 | 生产 `Route` 调用仍未闭环：W0b 断点（`codex/w0b-task-worker` @ `59bf9dbf0`）已加 `WorkerDelivery`/`FenceClaimed`/`FinishClaimed`，`app/task_worker.go` 终态改走 `FinishClaimed`，但 `cmd/server` 未把 `taskRuntime` 注入 `app.Service`（`SetTaskWorkerDelivery` 无生产调用点），`fenced` 恒为 false，实际不投递 | 断点只做到契约与调用形态；consumer 还硬编码 `canvas`，drama/shortplay/ecommerce 不投递；`ProcessNextTask` 删除后的调用方未全量复核 | app task worker + cmd/server + 四个 consumer | task 专项会话接手，见 `app-dismantling-waves-2026-12-07.md` §8 |
+| TASK-DELIVERY-02 | W0b 断点把 `FinishClaimed` 的允许 consumer 硬编码为 `canvas` | 投递路由没有从 `TaskControlBinding.ConsumerKind` 读取并逐 consumer 校验，非 canvas 终态不会投递 | task worker + cmd/server | task 专项会话接手 |
+| TASK-WORKER-03 | W0b 断点删除了 `app.Service.ProcessNextTask`，调用方与测试未全量复核 | 断点只验证 `go build ./...`，未跑 `go test ./internal/task ./internal/app` | app worker + cmd/server | task 专项会话接手 |
+| TASK-W0B-HANDOFF-01 | W0b 切片范围过大，一个子 agent 无法在单轮闭环 | 契约、app worker、组合根注入、四 consumer 路由、worker 身份耦合在一个切片 | task 专项并行会话 | 已按用户裁决停在断点；见 `app-dismantling-waves-2026-12-07.md` §8 |
 | TASK-QUERY-01 | 生产代码仍有 62 处 `TaskForUser(userID, ...)` 旧查询旁路 | 查询面未统一到 Principal/lease | app/canvas/cloud agent -> task | R6 |
 | TASK-TARGET-01 | canvas 仍双写 `ProjectID=CanvasID`；drama billing 按 `tasks.project_id` join 画布 | target 迁移未完成 | task target model + canvas/drama | R6 |
 | TASK-WORKER-01 | `ClaimNext(workerID)` 只收裸字符串，未绑定 worker grant | worker 身份未接 authz | task worker + identity/worker | R6 |
