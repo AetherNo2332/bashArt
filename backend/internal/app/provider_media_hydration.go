@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/provider"
 )
 
 func (s *Service) hydrateGenerationMedia(userID string, input *canvasGenerationInput, policy providerMediaHydrationPolicy) error {
@@ -136,17 +136,11 @@ func resourceUsesObjectStorage(resource *model.Resource) bool {
 	if resource == nil {
 		return false
 	}
-	provider := strings.ToLower(strings.TrimSpace(resource.Provider))
-	return provider != "" && provider != "local"
+	return provider.ResourceUsesObjectStorage(resource.Provider)
 }
 
 func normalizedMediaMimeType(declared string, data []byte) string {
-	declared = strings.TrimSpace(strings.Split(declared, ";")[0])
-	if declared != "" && declared != "application/octet-stream" {
-		return declared
-	}
-	detected := strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0])
-	return defaultString(detected, "application/octet-stream")
+	return provider.NormalizedMediaMimeType(declared, data)
 }
 
 func hydrateExternalProviderMedia(media *providerMedia, policy providerMediaHydrationPolicy) error {

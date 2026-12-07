@@ -18,76 +18,16 @@ import (
 	"yingce/backend/internal/providercatalog"
 )
 
-type ProviderCatalogView struct {
-	Source    providercatalog.SourceState `json:"source"`
-	Notice    string                      `json:"notice,omitempty"`
-	UpdatedAt string                      `json:"updatedAt,omitempty"`
-	FetchedAt *time.Time                  `json:"fetchedAt,omitempty"`
-	Tags      []providercatalog.Tag       `json:"tags"`
-	Providers []ProviderCatalogItem       `json:"providers"`
-}
-
-type ProviderCatalogItem struct {
-	ID             string                   `json:"id"`
-	Name           string                   `json:"name"`
-	Tags           []string                 `json:"tags"`
-	Logo           string                   `json:"logo,omitempty"`
-	Summary        string                   `json:"summary,omitempty"`
-	Website        string                   `json:"website,omitempty"`
-	StartsAt       time.Time                `json:"startsAt"`
-	EndsAt         time.Time                `json:"endsAt"`
-	Permanent      bool                     `json:"permanent"`
-	BaseURL        string                   `json:"baseUrl"`
-	KeyGuide       providercatalog.KeyGuide `json:"keyGuide"`
-	Models         []ProviderCatalogModel   `json:"models"`
-	InstalledCount int64                    `json:"installedCount"`
-}
-
-type ProviderCatalogModel struct {
-	ModelKey          string                     `json:"modelKey"`
-	ProviderModelKey  string                     `json:"providerModelKey"`
-	DisplayName       string                     `json:"displayName"`
-	Capability        string                     `json:"capability"`
-	Protocol          string                     `json:"protocol"`
-	Description       string                     `json:"description,omitempty"`
-	Icon              string                     `json:"icon,omitempty"`
-	Supported         bool                       `json:"supported"`
-	UnsupportedReason string                     `json:"unsupportedReason,omitempty"`
-	PriceTiers        []ProviderCatalogPriceTier `json:"priceTiers"`
-}
-
-// ProviderCatalogPriceTier 的成本已按 1 元 = 1 积分换算为 microcredits。
-type ProviderCatalogPriceTier struct {
-	Selector               map[string]string `json:"selector,omitempty"`
-	BillingMode            string            `json:"billingMode"`
-	CostUnitMicrocredits   int64             `json:"costUnitMicrocredits"`
-	CostInputMicrocredits  int64             `json:"costInputMicrocredits"`
-	CostOutputMicrocredits int64             `json:"costOutputMicrocredits"`
-	CostCachedMicrocredits int64             `json:"costCachedMicrocredits"`
-}
-
-type ProviderCatalogVerifyRequest struct {
-	APIKey string `json:"apiKey"`
-}
-
-type ProviderCatalogVerifyResult struct {
-	UpstreamModelCount int      `json:"upstreamModelCount"`
-	AvailableModels    []string `json:"availableModels"`
-	MissingModels      []string `json:"missingModels"`
-}
-
-type ProviderCatalogInstallModel struct {
-	ModelKey      string   `json:"modelKey"`
-	MarkupPercent *float64 `json:"markupPercent"`
-}
-
-type ProviderCatalogInstallRequest struct {
-	Name          string                        `json:"name"`
-	APIKey        string                        `json:"apiKey"`
-	MarkupPercent float64                       `json:"markupPercent"`
-	Models        []ProviderCatalogInstallModel `json:"models"`
-	Enabled       *bool                         `json:"enabled"`
-}
+type (
+	ProviderCatalogView           = providercatalog.CatalogView
+	ProviderCatalogItem           = providercatalog.CatalogItem
+	ProviderCatalogModel          = providercatalog.CatalogModel
+	ProviderCatalogPriceTier      = providercatalog.CatalogPriceTier
+	ProviderCatalogVerifyRequest  = providercatalog.VerifyRequest
+	ProviderCatalogVerifyResult   = providercatalog.VerifyResult
+	ProviderCatalogInstallModel   = providercatalog.InstallModel
+	ProviderCatalogInstallRequest = providercatalog.InstallRequest
+)
 
 func catalogProviderForAdmin(channel model.ModelChannel, admin bool) string {
 	if !admin {
@@ -140,38 +80,7 @@ func (s *Service) AdminProviderCatalog(ctx context.Context, actor *model.User, r
 }
 
 func (s *Service) providerCatalogItem(provider providercatalog.Provider, installed int64) ProviderCatalogItem {
-	item := ProviderCatalogItem{
-		ID: provider.ID, Name: provider.Name, Tags: append([]string{}, provider.Tags...), Logo: provider.Logo,
-		Summary: provider.Summary, Website: provider.Website, StartsAt: provider.StartsAt, EndsAt: provider.EndsAt, Permanent: provider.Permanent,
-		BaseURL: provider.Connection.BaseURL, KeyGuide: provider.KeyGuide, InstalledCount: installed,
-		Models: make([]ProviderCatalogModel, 0, len(provider.Models)),
-	}
-	if item.KeyGuide.Steps == nil {
-		item.KeyGuide.Steps = []string{}
-	}
-	for _, entry := range provider.Models {
-		view := ProviderCatalogModel{
-			ModelKey: entry.ModelKey, ProviderModelKey: entry.ProviderModelKey, DisplayName: entry.DisplayName,
-			Capability: entry.Capability, Protocol: entry.Protocol, Description: entry.Description, Icon: entry.Icon,
-			PriceTiers: make([]ProviderCatalogPriceTier, 0, len(entry.PriceTiers)),
-		}
-		if protocolID, reason := s.catalogModelProtocol(entry); reason != "" {
-			view.UnsupportedReason = reason
-		} else {
-			view.Protocol = protocolID
-			view.Supported = true
-		}
-		for _, tier := range entry.PriceTiers {
-			price := providercatalog.PriceFor(entry.Capability, tier, 0)
-			view.PriceTiers = append(view.PriceTiers, ProviderCatalogPriceTier{
-				Selector: tier.Selector, BillingMode: tier.BillingMode,
-				CostUnitMicrocredits: price.CostUnit, CostInputMicrocredits: price.CostInput,
-				CostOutputMicrocredits: price.CostOutput, CostCachedMicrocredits: price.CostCached,
-			})
-		}
-		item.Models = append(item.Models, view)
-	}
-	return item
+	return providercatalog.BuildCatalogItem(provider, installed, s.catalogModelProtocol)
 }
 
 // catalogModelProtocol 解析目录模型的协议；返回不支持原因时该模型不可接入。
@@ -220,15 +129,8 @@ func (s *Service) VerifyProviderCatalogKey(ctx context.Context, actor *model.Use
 	for _, name := range models {
 		upstream[channelModelCatalogKey(name)] = true
 	}
-	result := &ProviderCatalogVerifyResult{UpstreamModelCount: len(models), AvailableModels: []string{}, MissingModels: []string{}}
-	for _, entry := range provider.Models {
-		if upstream[channelModelCatalogKey(entry.ProviderModelKey)] {
-			result.AvailableModels = append(result.AvailableModels, entry.ModelKey)
-		} else {
-			result.MissingModels = append(result.MissingModels, entry.ModelKey)
-		}
-	}
-	return result, nil
+	result := providercatalog.BuildVerifyResult(provider, upstream, channelModelCatalogKey)
+	return &result, nil
 }
 
 func (s *Service) InstallProviderCatalog(ctx context.Context, actor *model.User, providerID string, req ProviderCatalogInstallRequest) (*PublicModelChannel, error) {

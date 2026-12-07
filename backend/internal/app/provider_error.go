@@ -1,31 +1,28 @@
 package app
 
-import (
-	"yingce/backend/internal/generation"
-	taskmod "yingce/backend/internal/task"
-)
+import "yingce/backend/internal/provider"
 
 const (
-	contentModerationErrorCode    = taskmod.ContentModerationErrorCode
-	contentModerationRetryMessage = "内容审核未通过，请修改提示词后重新生成；原任务不能直接重试"
+	contentModerationErrorCode    = provider.ContentModerationErrorCode
+	contentModerationRetryMessage = provider.ContentModerationRetryMessage
 )
 
 func providerFailureDetails(payload map[string]any) (string, string) {
-	return generation.FailureDetails(payload)
+	return provider.FailureDetails(payload)
 }
 
 func providerResponseBusinessFailure(responseBody []byte) (string, string, bool) {
-	return generation.ResponseBusinessFailure(responseBody)
+	return provider.ResponseBusinessFailure(responseBody)
 }
 
 func providerPayloadBusinessFailure(payload map[string]any) (string, string, bool) {
-	return generation.PayloadBusinessFailure(payload)
+	return provider.PayloadBusinessFailure(payload)
 }
 
 func normalizedProviderErrorCode(value any) string {
-	return generation.NormalizedErrorCode(value)
+	return provider.NormalizedErrorCode(value)
 }
 
 func isContentModerationFailure(value string) bool {
-	return taskmod.IsContentModerationFailure(value)
+	return provider.IsContentModerationFailure(value)
 }
