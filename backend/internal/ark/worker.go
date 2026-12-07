@@ -36,7 +36,7 @@ func (s *Service) RunMaintenance(ctx context.Context) {
 }
 
 func (s *Service) refreshProcessingAssets(ctx context.Context) {
-	_, setting, err := s.host.ReadSetting()
+	_, setting, err := s.LoadSetting()
 	if err != nil || !setting.CredentialsReady() {
 		return
 	}

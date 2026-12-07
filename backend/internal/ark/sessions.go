@@ -76,7 +76,7 @@ func (s *Service) createArkPortraitSession(ctx context.Context, actor *model.Use
 		}
 		return nil, kernel.WrapAppError(http.StatusBadGateway, message, cause)
 	}
-	response, err := s.host.CallAPI(ctx, setting, "CreateVisualValidateSession", map[string]interface{}{
+	response, err := CallAPI(ctx, setting, "CreateVisualValidateSession", map[string]interface{}{
 		"CallbackURL": callbackBase + "/api/ark-portraits/callback/" + session.State,
 		"ProjectName": setting.ProjectName,
 	})
@@ -229,7 +229,7 @@ func (s *Service) completeArkPortraitSession(ctx context.Context, session *model
 	if token == "" {
 		return nil, kernel.NewAppError(http.StatusConflict, "认证会话尚未就绪，请重新发起真人认证")
 	}
-	response, err := s.host.CallAPI(ctx, setting, "GetVisualValidateResult", map[string]interface{}{
+	response, err := CallAPI(ctx, setting, "GetVisualValidateResult", map[string]interface{}{
 		"BytedToken":  token,
 		"ProjectName": session.ProjectName,
 	})

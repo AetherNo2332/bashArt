@@ -4,7 +4,6 @@
 package ark
 
 import (
-	"context"
 	"io"
 	"strings"
 	"time"
@@ -81,14 +80,12 @@ func (value Setting) ReviewRequired(kind string) bool {
 // Host 提供方舟编排需要、但不属于本域持久化的进程级能力。用函数字段而不是接口，
 // 是为了让组合根注入闭包而不必在 app 里新增一整组导出方法。
 type Host struct {
-	ReadSetting               func() (*model.SystemSetting, Setting, error)
 	FeatureEnabled            func(feature string) (bool, error)
 	EncryptSecret             func(value string) (string, error)
 	DecryptSecret             func(value string) (string, error)
 	RequireAdmin              func(user *model.User) error
 	AppendAdminAudit          func(actor *model.User, action, targetType, targetID, summary string, metadata any) error
 	NormalizePage             func(page, limit int) (int, int)
-	CallAPI                   func(ctx context.Context, setting Setting, action string, payload map[string]interface{}) (map[string]interface{}, error)
 	NewID                     func() string
 	NewRandomToken            func() string
 	LockStorage               func()

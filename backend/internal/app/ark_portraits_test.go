@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-
 	"yingce/backend/internal/ark"
 	"yingce/backend/internal/model"
 )
@@ -116,7 +115,7 @@ func testPNG(t *testing.T, width, height int) []byte {
 	return buffer.Bytes()
 }
 
-func arkPortraitTestService(t *testing.T, mutate ...func(*arkPrivateAssetSettingValue)) (*Service, *gorm.DB, *fakeArkPortraitControlPlane) {
+func arkPortraitTestService(t *testing.T, mutate ...func(*ark.Setting)) (*Service, *gorm.DB, *fakeArkPortraitControlPlane) {
 	t.Helper()
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
 	t.Setenv("CANVAS_PUBLIC_BASE_URL", "https://canvas.example.test")
@@ -124,13 +123,13 @@ func arkPortraitTestService(t *testing.T, mutate ...func(*arkPrivateAssetSetting
 	fake := &fakeArkPortraitControlPlane{assetStatus: "Processing"}
 	server := httptest.NewServer(fake.handler(t))
 	t.Cleanup(server.Close)
-	previous := arkPrivateAssetAPIBaseURLOverride
-	arkPrivateAssetAPIBaseURLOverride = server.URL
-	t.Cleanup(func() { arkPrivateAssetAPIBaseURLOverride = previous })
+	previous := ark.ControlPlaneBaseURLOverride
+	ark.ControlPlaneBaseURLOverride = server.URL
+	t.Cleanup(func() { ark.ControlPlaneBaseURLOverride = previous })
 
-	setting := defaultArkPrivateAssetSetting()
+	setting := ark.DefaultSetting()
 	setting.RealEnabled, setting.VirtualEnabled = true, true
-	setting.Site, setting.Region, setting.ProjectName = arkSiteVolcengine, "cn-beijing", "portrait-project"
+	setting.Site, setting.Region, setting.ProjectName = ark.SiteVolcengine, "cn-beijing", "portrait-project"
 	setting.AccessKeyID, setting.AccessKeySecret, setting.CallbackBaseURL = "ak", "sk", "https://canvas.example.test"
 	for _, apply := range mutate {
 		apply(&setting)
@@ -173,7 +172,7 @@ func arkTestReference(id string) *canvasGenerationInput {
 }
 
 func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *testing.T) {
-	s, db, fake := arkPortraitTestService(t, func(value *arkPrivateAssetSettingValue) {
+	s, db, fake := arkPortraitTestService(t, func(value *ark.Setting) {
 		value.BillingEnabled, value.RealGroupPriceMicrocredits = true, 5*CreditScale
 	})
 	ctx := context.Background()
@@ -309,7 +308,7 @@ func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *t
 }
 
 func TestArkPortraitSessionFailureExpiryAndCancelRefund(t *testing.T) {
-	s, db, fake := arkPortraitTestService(t, func(value *arkPrivateAssetSettingValue) {
+	s, db, fake := arkPortraitTestService(t, func(value *ark.Setting) {
 		value.BillingEnabled, value.RealGroupPriceMicrocredits = true, CreditScale
 	})
 	ctx := context.Background()
@@ -376,7 +375,7 @@ func TestArkPortraitSessionFailureExpiryAndCancelRefund(t *testing.T) {
 }
 
 func TestArkVirtualGroupRefundsWhenCreationFailsAndRespectsLimit(t *testing.T) {
-	s, db, fake := arkPortraitTestService(t, func(value *arkPrivateAssetSettingValue) {
+	s, db, fake := arkPortraitTestService(t, func(value *ark.Setting) {
 		value.BillingEnabled, value.VirtualGroupPriceMicrocredits, value.VirtualGroupLimit, value.VirtualReviewRequired = true, 2*CreditScale, 1, false
 	})
 	ctx := context.Background()

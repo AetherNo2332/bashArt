@@ -102,7 +102,7 @@ func (s *Service) createArkAssetGroupUpstream(ctx context.Context, setting Setti
 	if input.Description != "" {
 		payload["Description"] = input.Description
 	}
-	response, err := s.host.CallAPI(ctx, setting, "CreateAssetGroup", payload)
+	response, err := CallAPI(ctx, setting, "CreateAssetGroup", payload)
 	if err != nil {
 		return "", kernel.WrapAppError(http.StatusBadGateway, "创建方舟素材组失败："+safeArkPortraitError(err), err)
 	}
@@ -130,7 +130,7 @@ func (s *Service) UpdateArkGroup(actor *model.User, id string, input ArkGroupInp
 	if err := s.repo.SaveArkPortraitGroup(group); err != nil {
 		return nil, err
 	}
-	_, setting, err := s.host.ReadSetting()
+	_, setting, err := s.LoadSetting()
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +158,7 @@ func (s *Service) deleteArkGroup(ctx context.Context, group *model.ArkPortraitGr
 		return err
 	}
 	if arkPortraitGroupAvailable(*group, setting) {
-		if _, err := s.host.CallAPI(ctx, setting, "DeleteAssetGroup", map[string]interface{}{"Id": group.GroupID, "ProjectName": group.ProjectName}); err != nil && !arkPortraitNotFound(err) {
+		if _, err := CallAPI(ctx, setting, "DeleteAssetGroup", map[string]interface{}{"Id": group.GroupID, "ProjectName": group.ProjectName}); err != nil && !arkPortraitNotFound(err) {
 			return kernel.BadAuthRequest("删除方舟素材组失败：" + safeArkPortraitError(err))
 		}
 	}
@@ -296,7 +296,7 @@ func (s *Service) submitArkPortraitAsset(ctx context.Context, setting Setting, g
 	if err != nil {
 		return fmt.Errorf("生成素材临时地址失败：%w", err)
 	}
-	response, err := s.host.CallAPI(ctx, setting, "CreateAsset", map[string]interface{}{
+	response, err := CallAPI(ctx, setting, "CreateAsset", map[string]interface{}{
 		"GroupId":     group.GroupID,
 		"URL":         resourceURL,
 		"AssetType":   asset.AssetType,
@@ -344,7 +344,7 @@ func (s *Service) RefreshArkPortraitAsset(ctx context.Context, actor *model.User
 
 // refreshArkPortraitAssetStatus 查询方舟审核结果；通过后写入素材库，失败记录原因。仍在审核时不改动。
 func (s *Service) refreshArkPortraitAssetStatus(ctx context.Context, setting Setting, asset *model.ArkPortraitAsset, group model.ArkPortraitGroup) error {
-	response, err := s.host.CallAPI(ctx, setting, "GetAsset", map[string]interface{}{"Id": asset.ArkAssetID, "ProjectName": group.ProjectName})
+	response, err := CallAPI(ctx, setting, "GetAsset", map[string]interface{}{"Id": asset.ArkAssetID, "ProjectName": group.ProjectName})
 	if err != nil {
 		return err
 	}
@@ -390,7 +390,7 @@ func (s *Service) deleteArkPortraitAsset(ctx context.Context, asset *model.ArkPo
 			return err
 		}
 		if arkPortraitGroupAvailable(*group, setting) {
-			if _, err := s.host.CallAPI(ctx, setting, "DeleteAsset", map[string]interface{}{"Id": asset.ArkAssetID, "ProjectName": group.ProjectName}); err != nil && !arkPortraitNotFound(err) {
+			if _, err := CallAPI(ctx, setting, "DeleteAsset", map[string]interface{}{"Id": asset.ArkAssetID, "ProjectName": group.ProjectName}); err != nil && !arkPortraitNotFound(err) {
 				return kernel.BadAuthRequest("删除方舟素材失败：" + safeArkPortraitError(err))
 			}
 		}

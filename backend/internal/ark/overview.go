@@ -162,7 +162,7 @@ type ArkPortraitSessionView struct {
 
 // credentialSetting 读取凭据完整的方舟配置；所有调用方舟控制面的操作都从这里取配置。
 func (s *Service) credentialSetting() (Setting, error) {
-	_, setting, err := s.host.ReadSetting()
+	_, setting, err := s.LoadSetting()
 	if err != nil {
 		return setting, err
 	}
@@ -272,7 +272,7 @@ func (s *Service) ArkPortraitOverview(ctx context.Context, actor *model.User) (*
 	if actor == nil {
 		return nil, kernel.Unauthorized("请先登录")
 	}
-	_, setting, err := s.host.ReadSetting()
+	_, setting, err := s.LoadSetting()
 	if err != nil {
 		return nil, err
 	}

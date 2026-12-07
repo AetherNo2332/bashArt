@@ -95,7 +95,7 @@ func (s *Service) AdminArkGroups(actor *model.User, query AdminArkGroupQuery) (*
 	if err != nil {
 		return nil, err
 	}
-	_, setting, err := s.host.ReadSetting()
+	_, setting, err := s.LoadSetting()
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,7 @@ func (s *Service) AdminArkGroup(actor *model.User, id string) (*ArkPortraitGroup
 	if err != nil {
 		return nil, err
 	}
-	_, setting, err := s.host.ReadSetting()
+	_, setting, err := s.LoadSetting()
 	if err != nil {
 		return nil, err
 	}
@@ -459,7 +459,7 @@ func (s *Service) loadAdminArkGroup(ctx context.Context, setting Setting, group 
 	if !PortraitGroupIDPattern.MatchString(groupID) {
 		return kernel.BadAuthRequest("请填写 group- 开头的方舟素材组 ID")
 	}
-	response, err := s.host.CallAPI(ctx, setting, "GetAssetGroup", map[string]interface{}{"Id": groupID, "ProjectName": setting.ProjectName})
+	response, err := CallAPI(ctx, setting, "GetAssetGroup", map[string]interface{}{"Id": groupID, "ProjectName": setting.ProjectName})
 	if err != nil {
 		return kernel.BadAuthRequest("读取方舟素材组失败：" + safeArkPortraitError(err))
 	}

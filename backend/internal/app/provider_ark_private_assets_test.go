@@ -8,20 +8,21 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/ark"
 	"yingce/backend/internal/model"
 )
 
 func TestArkPrivateAssetUsesRegionalArkControlPlane(t *testing.T) {
-	value, err := arkPrivateAssetControlPlaneURL("", "test-region")
+	value, err := ark.ControlPlaneURL("", "test-region")
 	if err != nil || value != "https://ark.test-region.volcengineapi.com" {
-		t.Fatalf("arkPrivateAssetControlPlaneURL() = %q, %v", value, err)
+		t.Fatalf("ark.ControlPlaneURL() = %q, %v", value, err)
 	}
-	value, err = arkPrivateAssetControlPlaneURL(arkSiteBytePlus, "AP-Southeast-1")
+	value, err = ark.ControlPlaneURL(ark.SiteBytePlus, "AP-Southeast-1")
 	if err != nil || value != "https://ark.ap-southeast-1.byteplusapi.com" {
 		t.Fatalf("BytePlus control plane = %q, %v", value, err)
 	}
-	for _, input := range [][2]string{{"aws", "cn-beijing"}, {arkSiteBytePlus, "ap.southeast"}, {arkSiteVolcengine, ""}} {
-		if _, err := arkPrivateAssetControlPlaneURL(input[0], input[1]); err == nil {
+	for _, input := range [][2]string{{"aws", "cn-beijing"}, {ark.SiteBytePlus, "ap.southeast"}, {ark.SiteVolcengine, ""}} {
+		if _, err := ark.ControlPlaneURL(input[0], input[1]); err == nil {
 			t.Fatalf("%v should be rejected", input)
 		}
 	}
@@ -33,7 +34,7 @@ func TestCallArkPrivateAssetAPISignsAndUsesAssetContract(t *testing.T) {
 		if request.Method != http.MethodPost {
 			t.Errorf("method = %s, want POST", request.Method)
 		}
-		if request.URL.Query().Get("Action") != "CreateAsset" || request.URL.Query().Get("Version") != arkPrivateAssetAPIVersion {
+		if request.URL.Query().Get("Action") != "CreateAsset" || request.URL.Query().Get("Version") != ark.ControlPlaneAPIVersion {
 			t.Errorf("query = %s", request.URL.RawQuery)
 		}
 		if !strings.HasPrefix(request.Header.Get("Authorization"), "HMAC-SHA256") {
@@ -51,11 +52,11 @@ func TestCallArkPrivateAssetAPISignsAndUsesAssetContract(t *testing.T) {
 	}))
 	defer server.Close()
 
-	previousBaseURL := arkPrivateAssetAPIBaseURLOverride
-	arkPrivateAssetAPIBaseURLOverride = server.URL
-	t.Cleanup(func() { arkPrivateAssetAPIBaseURLOverride = previousBaseURL })
+	previousBaseURL := ark.ControlPlaneBaseURLOverride
+	ark.ControlPlaneBaseURLOverride = server.URL
+	t.Cleanup(func() { ark.ControlPlaneBaseURLOverride = previousBaseURL })
 
-	response, err := callArkPrivateAssetAPI(context.Background(), arkPrivateAssetSettingValue{
+	response, err := ark.CallAPI(context.Background(), ark.Setting{
 		Region:          "test-region",
 		ProjectName:     "project-test",
 		AccessKeyID:     "test-access-key",
@@ -64,9 +65,9 @@ func TestCallArkPrivateAssetAPISignsAndUsesAssetContract(t *testing.T) {
 		"GroupId": "group-test", "AssetType": "Image", "URL": "https://media.example.test/reference.png", "ProjectName": "project-test",
 	})
 	if err != nil {
-		t.Fatalf("callArkPrivateAssetAPI() error = %v", err)
+		t.Fatalf("ark.CallAPI() error = %v", err)
 	}
-	if got := arkPrivateAssetResponseField(response, "AssetId"); got != "asset-test" {
+	if got := ark.ResponseField(response, "AssetId"); got != "asset-test" {
 		t.Fatalf("asset ID = %q", got)
 	}
 }
@@ -86,15 +87,15 @@ func TestCallArkPrivateAssetAPIUsesIDForGetAsset(t *testing.T) {
 	}))
 	defer server.Close()
 
-	previousBaseURL := arkPrivateAssetAPIBaseURLOverride
-	arkPrivateAssetAPIBaseURLOverride = server.URL
-	t.Cleanup(func() { arkPrivateAssetAPIBaseURLOverride = previousBaseURL })
+	previousBaseURL := ark.ControlPlaneBaseURLOverride
+	ark.ControlPlaneBaseURLOverride = server.URL
+	t.Cleanup(func() { ark.ControlPlaneBaseURLOverride = previousBaseURL })
 
-	_, err := callArkPrivateAssetAPI(context.Background(), arkPrivateAssetSettingValue{
+	_, err := ark.CallAPI(context.Background(), ark.Setting{
 		Region: "test-region", AccessKeyID: "test-access-key", AccessKeySecret: "test-secret-key",
 	}, "GetAsset", map[string]interface{}{"Id": "asset-test", "ProjectName": "project-test"})
 	if err != nil {
-		t.Fatalf("callArkPrivateAssetAPI() error = %v", err)
+		t.Fatalf("ark.CallAPI() error = %v", err)
 	}
 }
 
@@ -108,12 +109,12 @@ func TestArkPrivateAssetControlPlaneDisablesGenerationAnalytics(t *testing.T) {
 }
 
 func TestArkPrivateAssetAutomaticSyncIsOptionalWhenSettingDisabled(t *testing.T) {
-	enabled, err := arkPrivateAssetAutomaticSyncEnabled(arkPrivateAssetSettingValue{})
+	enabled, err := ark.AutomaticSyncEnabled(ark.Setting{})
 	if err != nil || enabled {
-		t.Fatalf("arkPrivateAssetAutomaticSyncEnabled() = %v, %v; want false, nil", enabled, err)
+		t.Fatalf("ark.AutomaticSyncEnabled() = %v, %v; want false, nil", enabled, err)
 	}
 
-	_, err = arkPrivateAssetAutomaticSyncEnabled(arkPrivateAssetSettingValue{Enabled: true})
+	_, err = ark.AutomaticSyncEnabled(ark.Setting{Enabled: true})
 	if err == nil || !strings.Contains(err.Error(), "尚未配置") {
 		t.Fatalf("enabled incomplete setting error = %v, want configuration error", err)
 	}
@@ -121,11 +122,11 @@ func TestArkPrivateAssetAutomaticSyncIsOptionalWhenSettingDisabled(t *testing.T)
 
 func TestArkPrivateAssetSettingsEncryptSecret(t *testing.T) {
 	svc := &Service{dataDir: t.TempDir()}
-	value, err := arkPrivateAssetSettingFromRequest(ArkPrivateAssetSettingRequest{
+	value, err := ark.New(nil, &ark.Host{}).SettingFromRequest(ArkPrivateAssetSettingRequest{
 		Enabled: true, Region: "test-region", ProjectName: "project-test", AccessKeyID: "test-access-key", AccessKeySecret: "test-secret-key",
-	}, defaultArkPrivateAssetSetting())
+	}, ark.DefaultSetting())
 	if err != nil {
-		t.Fatalf("arkPrivateAssetSettingFromRequest() error = %v", err)
+		t.Fatalf("SettingFromRequest() error = %v", err)
 	}
 	ciphertext, err := svc.encryptSettingSecret(value.AccessKeySecret)
 	if err != nil {
@@ -138,7 +139,7 @@ func TestArkPrivateAssetSettingsEncryptSecret(t *testing.T) {
 	if err != nil || plaintext != value.AccessKeySecret {
 		t.Fatalf("decryptSettingSecret() = %q, %v", plaintext, err)
 	}
-	public := publicArkPrivateAssetSetting(nil, value)
+	public := ark.PublicSettingFrom(nil, value)
 	if !public.HasAccessKeySecret || public.AccessKeyID != "test-access-key" {
 		t.Fatalf("public setting = %#v", public)
 	}
@@ -150,10 +151,10 @@ func TestArkPrivateAssetResponseFieldReadsNestedAssetStatus(t *testing.T) {
 			"Asset": map[string]interface{}{"Status": "Active", "AssetId": "asset-nested"},
 		},
 	}
-	if got := arkPrivateAssetResponseField(response, "Status"); got != "Active" {
+	if got := ark.ResponseField(response, "Status"); got != "Active" {
 		t.Fatalf("status = %q", got)
 	}
-	if got := arkPrivateAssetResponseField(response, "AssetId"); got != "asset-nested" {
+	if got := ark.ResponseField(response, "AssetId"); got != "asset-nested" {
 		t.Fatalf("asset ID = %q", got)
 	}
 }
@@ -164,7 +165,7 @@ func TestArkPrivateAssetResponseFieldReadsCreateGroupID(t *testing.T) {
 			"Group": map[string]interface{}{"Id": "group-created"},
 		},
 	}
-	if got := arkPrivateAssetResponseField(response, "GroupId", "Id"); got != "group-created" {
+	if got := ark.ResponseField(response, "GroupId", "Id"); got != "group-created" {
 		t.Fatalf("group ID = %q", got)
 	}
 }
@@ -177,47 +178,47 @@ func TestShouldRetryArkPrivateAssetBinding(t *testing.T) {
 	}{
 		{
 			name:    "素材组未建成时网络失败可重试",
-			binding: &model.ArkPrivateAssetBinding{Status: arkPrivateAssetStatusFail, Error: `创建方舟素材组失败：Post "https://ark.cn-shanghai.volcengineapi.com/": EOF`},
+			binding: &model.ArkPrivateAssetBinding{Status: ark.PrivateAssetStatusFail, Error: `创建方舟素材组失败：Post "https://ark.cn-shanghai.volcengineapi.com/": EOF`},
 			want:    true,
 		},
 		{
 			name:    "素材组未建成时上游业务拒绝也可重试",
-			binding: &model.ArkPrivateAssetBinding{Status: arkPrivateAssetStatusFail, Error: "创建方舟素材组失败：方舟素材库请求失败（HTTP 403）：SubscriptionRequired"},
+			binding: &model.ArkPrivateAssetBinding{Status: ark.PrivateAssetStatusFail, Error: "创建方舟素材组失败：方舟素材库请求失败（HTTP 403）：SubscriptionRequired"},
 			want:    true,
 		},
 		{
 			name:    "素材组已建时上传素材失败可重试",
-			binding: &model.ArkPrivateAssetBinding{Status: arkPrivateAssetStatusFail, AssetGroupID: "group-1", Error: "上传方舟可信素材失败：Post \"https://ark.cn-beijing.volcengineapi.com/\": EOF"},
+			binding: &model.ArkPrivateAssetBinding{Status: ark.PrivateAssetStatusFail, AssetGroupID: "group-1", Error: "上传方舟可信素材失败：Post \"https://ark.cn-beijing.volcengineapi.com/\": EOF"},
 			want:    true,
 		},
 		{
 			name:    "素材组已建时素材 ID 解析失败可重试",
-			binding: &model.ArkPrivateAssetBinding{Status: arkPrivateAssetStatusFail, AssetGroupID: "group-1", Error: "方舟素材库没有返回素材 ID"},
+			binding: &model.ArkPrivateAssetBinding{Status: ark.PrivateAssetStatusFail, AssetGroupID: "group-1", Error: "方舟素材库没有返回素材 ID"},
 			want:    true,
 		},
 		{
 			name:    "审核拒绝保持终态不重试",
-			binding: &model.ArkPrivateAssetBinding{Status: arkPrivateAssetStatusFail, AssetGroupID: "group-1", ArkAssetID: "asset-1", Error: "FaceMismatch: Face consistency verification failed."},
+			binding: &model.ArkPrivateAssetBinding{Status: ark.PrivateAssetStatusFail, AssetGroupID: "group-1", ArkAssetID: "asset-1", Error: "FaceMismatch: Face consistency verification failed."},
 			want:    false,
 		},
 		{
 			name:    "素材组已建时的其他失败不重试",
-			binding: &model.ArkPrivateAssetBinding{Status: arkPrivateAssetStatusFail, AssetGroupID: "group-1", Error: "生成方舟素材临时地址失败：对象存储不可用"},
+			binding: &model.ArkPrivateAssetBinding{Status: ark.PrivateAssetStatusFail, AssetGroupID: "group-1", Error: "生成方舟素材临时地址失败：对象存储不可用"},
 			want:    false,
 		},
 		{
 			name:    "非失败状态不重试",
-			binding: &model.ArkPrivateAssetBinding{Status: arkPrivateAssetStatusLive, ArkAssetID: "asset-1"},
+			binding: &model.ArkPrivateAssetBinding{Status: ark.PrivateAssetStatusLive, ArkAssetID: "asset-1"},
 			want:    false,
 		},
 	}
 	for _, item := range cases {
-		if got := shouldRetryArkPrivateAssetBinding(item.binding); got != item.want {
-			t.Fatalf("%s: shouldRetryArkPrivateAssetBinding() = %v, want %v", item.name, got, item.want)
+		if got := ark.ShouldRetryBinding(item.binding); got != item.want {
+			t.Fatalf("%s: ark.ShouldRetryBinding() = %v, want %v", item.name, got, item.want)
 		}
 	}
-	if shouldRetryArkPrivateAssetBinding(nil) {
-		t.Fatal("shouldRetryArkPrivateAssetBinding(nil) = true, want false")
+	if ark.ShouldRetryBinding(nil) {
+		t.Fatal("ark.ShouldRetryBinding(nil) = true, want false")
 	}
 }
 
@@ -230,25 +231,25 @@ func TestCallArkPrivateAssetAPIPassesThroughUpstreamHTTPErrors(t *testing.T) {
 	}))
 	defer server.Close()
 
-	previousBaseURL := arkPrivateAssetAPIBaseURLOverride
-	arkPrivateAssetAPIBaseURLOverride = server.URL
-	t.Cleanup(func() { arkPrivateAssetAPIBaseURLOverride = previousBaseURL })
+	previousBaseURL := ark.ControlPlaneBaseURLOverride
+	ark.ControlPlaneBaseURLOverride = server.URL
+	t.Cleanup(func() { ark.ControlPlaneBaseURLOverride = previousBaseURL })
 
-	_, err := callArkPrivateAssetAPI(context.Background(), arkPrivateAssetSettingValue{
+	_, err := ark.CallAPI(context.Background(), ark.Setting{
 		Region: "test-region", AccessKeyID: "test-access-key", AccessKeySecret: "test-secret-key",
 	}, "CreateAssetGroup", map[string]interface{}{"ProjectName": "project-test"})
 	if err == nil {
-		t.Fatal("callArkPrivateAssetAPI() error = nil, want upstream passthrough error")
+		t.Fatal("ark.CallAPI() error = nil, want upstream passthrough error")
 	}
 	for _, want := range []string{"403", "SubscriptionRequired", "This API requires an active subscription."} {
 		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("callArkPrivateAssetAPI() error = %q, want contains %q", err.Error(), want)
+			t.Fatalf("ark.CallAPI() error = %q, want contains %q", err.Error(), want)
 		}
 	}
 }
 
 func TestArkPrivateAssetUpstreamDetail(t *testing.T) {
-	if got := arkPrivateAssetUpstreamDetail(map[string]interface{}{}); got != "" {
+	if got := ark.UpstreamDetail(map[string]interface{}{}); got != "" {
 		t.Fatalf("empty response detail = %q, want empty", got)
 	}
 	response := map[string]interface{}{
@@ -256,11 +257,11 @@ func TestArkPrivateAssetUpstreamDetail(t *testing.T) {
 			"Error": map[string]interface{}{"Code": "FaceMismatch", "Message": "Face consistency verification failed."},
 		},
 	}
-	if got := arkPrivateAssetUpstreamDetail(response); got != "FaceMismatch Face consistency verification failed." {
+	if got := ark.UpstreamDetail(response); got != "FaceMismatch Face consistency verification failed." {
 		t.Fatalf("detail = %q", got)
 	}
 	emptyError := map[string]interface{}{"ResponseMetadata": map[string]interface{}{"Error": map[string]interface{}{}}}
-	if got := arkPrivateAssetUpstreamDetail(emptyError); got != "方舟素材库请求失败" {
+	if got := ark.UpstreamDetail(emptyError); got != "方舟素材库请求失败" {
 		t.Fatalf("empty upstream error detail = %q", got)
 	}
 }

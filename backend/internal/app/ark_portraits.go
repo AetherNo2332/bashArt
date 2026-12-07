@@ -50,44 +50,12 @@ func arkPortraitH5Language(lang string) string { return ark.H5Language(lang) }
 
 func arkPortraitH5Link(raw, lang string) (string, error) { return ark.H5Link(raw, lang) }
 
-// arkSettingFromValue 把 app 侧配置快照映射到 ark 域类型。
-func arkSettingFromValue(value arkPrivateAssetSettingValue) ark.Setting {
-	return ark.Setting{
-		Enabled: value.Enabled, RealEnabled: value.RealEnabled, VirtualEnabled: value.VirtualEnabled,
-		RealGroupLimit: value.RealGroupLimit, VirtualGroupLimit: value.VirtualGroupLimit,
-		BillingEnabled:             value.BillingEnabled,
-		RealGroupPriceMicrocredits: value.RealGroupPriceMicrocredits, VirtualGroupPriceMicrocredits: value.VirtualGroupPriceMicrocredits,
-		RealReviewRequired: value.RealReviewRequired, VirtualReviewRequired: value.VirtualReviewRequired,
-		RealAuthorizationDays: value.RealAuthorizationDays, Site: value.Site, CallbackBaseURL: value.CallbackBaseURL,
-		Region: value.Region, ProjectName: value.ProjectName, AccessKeyID: value.AccessKeyID,
-		AccessKeySecret: value.AccessKeySecret, DefaultGroupID: value.DefaultGroupID,
-	}
-}
-
-// arkPrivateAssetSettingValueFromArk 是 arkSettingFromValue 的反向映射，供控制面调用。
-func arkPrivateAssetSettingValueFromArk(value ark.Setting) arkPrivateAssetSettingValue {
-	return arkPrivateAssetSettingValue{
-		Enabled: value.Enabled, RealEnabled: value.RealEnabled, VirtualEnabled: value.VirtualEnabled,
-		RealGroupLimit: value.RealGroupLimit, VirtualGroupLimit: value.VirtualGroupLimit,
-		BillingEnabled:             value.BillingEnabled,
-		RealGroupPriceMicrocredits: value.RealGroupPriceMicrocredits, VirtualGroupPriceMicrocredits: value.VirtualGroupPriceMicrocredits,
-		RealReviewRequired: value.RealReviewRequired, VirtualReviewRequired: value.VirtualReviewRequired,
-		RealAuthorizationDays: value.RealAuthorizationDays, Site: value.Site, CallbackBaseURL: value.CallbackBaseURL,
-		Region: value.Region, ProjectName: value.ProjectName, AccessKeyID: value.AccessKeyID,
-		AccessKeySecret: value.AccessKeySecret, DefaultGroupID: value.DefaultGroupID,
-	}
-}
-
 func (s *Service) arkService() *ark.Service {
 	return ark.New(s.repo, s.arkHost())
 }
 
 func (s *Service) arkHost() *ark.Host {
 	return &ark.Host{
-		ReadSetting: func() (*model.SystemSetting, ark.Setting, error) {
-			record, value, err := s.readArkPrivateAssetSetting()
-			return record, arkSettingFromValue(value), err
-		},
 		FeatureEnabled: s.FeatureEnabled,
 		EncryptSecret:  s.encryptSettingSecret,
 		DecryptSecret:  s.decryptSettingSecret,
@@ -95,10 +63,7 @@ func (s *Service) arkHost() *ark.Host {
 		AppendAdminAudit: func(actor *model.User, action, targetType, targetID, summary string, metadata any) error {
 			return s.appendAdminAudit(actor, action, targetType, targetID, summary, metadata)
 		},
-		NormalizePage: normalizeAdminPage,
-		CallAPI: func(ctx context.Context, setting ark.Setting, action string, payload map[string]interface{}) (map[string]interface{}, error) {
-			return callArkPrivateAssetAPI(ctx, arkPrivateAssetSettingValueFromArk(setting), action, payload)
-		},
+		NormalizePage:  normalizeAdminPage,
 		NewID:          newID,
 		NewRandomToken: randomToken,
 		LockStorage:    s.storageMu.Lock,
