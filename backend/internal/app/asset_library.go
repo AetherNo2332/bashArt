@@ -5,59 +5,36 @@ import (
 	"errors"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
 	"gorm.io/gorm"
 )
 
-type UserAssetPage struct {
-	Assets         []json.RawMessage `json:"assets"`
-	KindCounts     map[string]int64  `json:"kindCounts"`
-	CategoryCounts map[string]int64  `json:"categoryCounts"`
-	FolderCounts   map[string]int64  `json:"folderCounts"`
-	Page           int               `json:"page"`
-	PageSize       int               `json:"pageSize"`
-	Total          int64             `json:"total"`
-	HasMore        bool              `json:"hasMore"`
-}
+type UserAssetPage = assets.UserAssetPage
 
-type UserAssetPageFilter struct {
-	Kind          string
-	Category      string
-	FolderID      *string
-	Uncategorized bool
-	Status        string
-	Query         string
-}
+type UserAssetPageFilter = assets.UserAssetPageFilter
 
-type CreateAssetFolderRequest struct {
-	Name string `json:"name"`
-}
+type CreateAssetFolderRequest = assets.CreateAssetFolderRequest
 
-type UpdateAssetFolderRequest struct {
-	Name string `json:"name"`
-}
+type UpdateAssetFolderRequest = assets.UpdateAssetFolderRequest
 
-type MoveUserAssetsRequest struct {
-	AssetIDs []string `json:"assetIds"`
-	FolderID string   `json:"folderId"`
-}
+type MoveUserAssetsRequest = assets.MoveUserAssetsRequest
 
 func (s *Service) UserAssetsPage(userID string, page int, pageSize int, filter UserAssetPageFilter) (UserAssetPage, error) {
-	page, pageSize = normalizeProjectPage(page, pageSize, 120)
+	page, pageSize = normalizeProjectPage(page, pageSize, assets.MaxAssetPageSize)
 	repoFilter := repository.UserAssetPageFilter{
 		Kind: filter.Kind, Category: filter.Category, FolderID: filter.FolderID,
 		Uncategorized: filter.Uncategorized, Status: filter.Status, Query: filter.Query,
 	}
-	assets, total, err := s.repo.UserAssetsPage(userID, page, pageSize, repoFilter)
+	assetsPage, total, err := s.repo.UserAssetsPage(userID, page, pageSize, repoFilter)
 	if err != nil {
 		return UserAssetPage{}, err
 	}
-	rawAssets := make([]json.RawMessage, 0, len(assets))
-	for _, asset := range assets {
+	rawAssets := make([]json.RawMessage, 0, len(assetsPage))
+	for _, asset := range assetsPage {
 		payload := clientAssetListPayload(asset)
 		if len(payload) == 0 {
 			continue
@@ -71,9 +48,10 @@ func (s *Service) UserAssetsPage(userID string, page int, pageSize int, filter U
 	if err != nil {
 		return UserAssetPage{}, err
 	}
+	hasMore := assets.PageHasMore(total, page, pageSize)
 	return UserAssetPage{
 		Assets: rawAssets, KindCounts: assetFacetMap(kindRows), CategoryCounts: assetFacetMap(categoryRows), FolderCounts: assetFacetMap(folderRows),
-		Page: page, PageSize: pageSize, Total: total, HasMore: int64(page*pageSize) < total,
+		Page: page, PageSize: pageSize, Total: total, HasMore: hasMore,
 	}, nil
 }
 
@@ -227,29 +205,9 @@ func (s *Service) MoveUserAssetsToFolder(userID string, req MoveUserAssetsReques
 }
 
 func normalizeAssetFolderName(value string) (string, string, error) {
-	name := strings.TrimSpace(value)
-	if name == "" {
-		return "", "", BadAuthRequest("请输入素材分类名称")
-	}
-	if utf8.RuneCountInString(name) > 40 {
-		return "", "", BadAuthRequest("素材分类名称不能超过 40 个字符")
-	}
-	return name, strings.ToLower(name), nil
+	return assets.NormalizeAssetFolderName(value)
 }
 
 func uniqueNonemptyStrings(values []string) []string {
-	seen := make(map[string]struct{}, len(values))
-	result := make([]string, 0, len(values))
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		if _, exists := seen[value]; exists {
-			continue
-		}
-		seen[value] = struct{}{}
-		result = append(result, value)
-	}
-	return result
+	return assets.UniqueNonemptyStrings(values)
 }

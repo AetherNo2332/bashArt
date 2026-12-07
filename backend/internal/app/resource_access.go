@@ -30,8 +30,8 @@ func (s *Service) ResourceAccessBatch(userID string, requests []ResourceAccessRe
 	if userID == "" {
 		return nil, Unauthorized("请先登录")
 	}
-	if len(requests) == 0 || len(requests) > 100 {
-		return nil, BadAuthRequest("每批资源访问请求须为 1–100 项")
+	if err := assets.ValidateAccessBatchSize(len(requests)); err != nil {
+		return nil, err
 	}
 	results := make([]ResourceAccessResult, 0, len(requests))
 	for _, request := range requests {
@@ -111,13 +111,13 @@ func (s *Service) prepareResourceDelivery(userID string, resource *model.Resourc
 		return nil, err
 	}
 	delivery := &ResourceDelivery{Resource: resource, Access: access}
-	if options.DescribeOnly || access.Delivery == assets.DeliveryCDN || access.Delivery == assets.DeliveryOrigin {
-		return delivery, nil
-	}
-	if access.ActualVariant == assets.VariantPlayback {
+	switch assets.PlanDeliveryStream(access, options.DescribeOnly) {
+	case assets.StreamPlayback:
 		delivery.Stream, err = s.OpenResourcePlaybackRange(userID, resource.ID)
-	} else {
+	case assets.StreamOriginal:
 		delivery.Stream, err = s.openResourceRange(userID, resource, rangeHeader)
+	default:
+		return delivery, nil
 	}
 	if err != nil {
 		return nil, err
