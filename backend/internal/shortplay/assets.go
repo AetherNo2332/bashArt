@@ -104,6 +104,11 @@ func SplitAliasesJSON(raw string) []string {
 
 // SplitEpisodeNumbersJSON 读 episode_numbers_json；空值与非法 JSON 返回空切片。
 func SplitEpisodeNumbersJSON(raw string) []int {
+	return splitIntListJSON(raw)
+}
+
+// splitIntListJSON 读任意整数 JSON 数组；空值与非法 JSON 返回空切片。
+func splitIntListJSON(raw string) []int {
 	result := []int{}
 	if strings.TrimSpace(raw) == "" {
 		return result

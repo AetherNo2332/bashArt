@@ -11,6 +11,8 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
+	"yingce/backend/internal/task"
+	shortplayadapter "yingce/backend/internal/taskadapters/shortplay"
 )
 
 // 短剧 job 的派发守卫与孤儿回收：新提交在任务创建事务内同时写入 Task 与 job.taskId；
@@ -83,18 +85,9 @@ func (s *Service) shortplayCanDispatch(ctx context.Context) bool {
 	}
 }
 
-// shortplayJobTaskType 返回某类 job 提交出来的任务类型，用于校验任务行与 job 的可信关联。
+// shortplayJobTaskType 返回某类 job 提交出来的任务类型；保留本包入口供既有测试与调用点使用。
 func shortplayJobTaskType(kind string) string {
-	switch kind {
-	case shortplay.JobExtract:
-		return "canvas_text"
-	case shortplay.JobAssetImage:
-		return "canvas_image"
-	case shortplay.JobAssetAudio:
-		return "canvas_audio"
-	default:
-		return ""
-	}
+	return shortplay.JobTaskType(kind)
 }
 
 // recoverShortplayJobTask 找回「已提交但没记下 taskId」的 job 的任务，返回是否已拿到 taskId。
@@ -108,7 +101,7 @@ func (s *Service) recoverShortplayJobTask(job *model.ShortplayJob) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	taskType := shortplayJobTaskType(job.Kind)
+	taskType := shortplay.JobTaskType(job.Kind)
 	if taskType == "" {
 		return false, s.failOrphanedShortplayJob(job, "未知短剧 job 类型，无法核对提交结果；未自动重发")
 	}
@@ -195,6 +188,96 @@ func projectShortplayJobMediaStatus(repo *repository.Repository, job *model.Shor
 	default:
 		return nil
 	}
+}
+
+// ShortplayTaskResultApplier 返回短剧结果写入器，供组合根注册到 SinkRouter：
+//
+//	shortplaySink, _ := shortplayadapter.NewResultSink(shortplayadapter.SinkOptions{
+//	    Repository:   repo,
+//	    Materializer: materializer, // NewMaterializer(svc.ShortplayTaskResultApplier())
+//	    Now:          now,
+//	})
+//
+// 该写入器只从 ExecutionLease 取 authority；目标归属与账号状态由 ResultSink 先行复核。
+func (s *Service) ShortplayTaskResultApplier() shortplayadapter.ResultApplier {
+	return shortplayTaskResultApplier{service: s}
+}
+
+type shortplayTaskResultApplier struct {
+	service *Service
+}
+
+func (a shortplayTaskResultApplier) ApplyTaskResult(ctx context.Context, lease task.ExecutionLease) error {
+	if a.service == nil || a.service.repo == nil {
+		return errors.New("shortplay applier: service repository is unavailable")
+	}
+	if ctx == nil || ctx.Err() != nil {
+		return errors.New("shortplay applier: context is not active")
+	}
+	if lease.Target.Kind != shortplayadapter.KindShortplay || strings.TrimSpace(lease.Target.ID) == "" {
+		return errors.New("shortplay applier: execution lease target is not a shortplay work")
+	}
+	owner, err := a.service.repo.ShortplayByID(lease.Target.ID)
+	if err != nil || owner == nil {
+		return errors.New("shortplay applier: shortplay work is not readable")
+	}
+	if owner.UserID != lease.Owner.ID {
+		return errors.New("shortplay applier: execution lease owner does not own the shortplay work")
+	}
+	job, err := a.service.shortplayJobForTask(owner.ID, string(lease.TaskID))
+	if err != nil {
+		return err
+	}
+	if shortplay.TerminalJobStatus(job.Status) {
+		// 重复投递按幂等处理：同一 task 的终态结果不再重写 job 或资产。
+		return nil
+	}
+	if strings.TrimSpace(job.TaskID) != string(lease.TaskID) {
+		return errors.New("shortplay applier: job is not bound to the execution lease task")
+	}
+	switch job.Kind {
+	case shortplay.JobExtract:
+		run := a.service.applyShortplayExtract(owner, job)
+		return a.service.finishShortplayRun(job, run.Status, run.LastError, run.Payload)
+	case shortplay.JobAssetImage:
+		_, project, asset, targetErr := a.service.shortplayImageJobTargets(job)
+		if targetErr != nil {
+			return targetErr
+		}
+		run := a.service.applyShortplayAssetImage(project, owner, job, asset)
+		return a.service.finishShortplayRun(job, run.Status, run.LastError, run.Payload)
+	case shortplay.JobAssetAudio:
+		_, project, asset, targetErr := a.service.shortplayAudioJobTargets(job)
+		if targetErr != nil {
+			return targetErr
+		}
+		run := a.service.applyShortplayAssetAudio(project, owner, job, asset)
+		return a.service.finishShortplayRun(job, run.Status, run.LastError, run.Payload)
+	default:
+		return errors.New("shortplay applier: unknown shortplay job kind")
+	}
+}
+
+// shortplayJobForTask 按 taskId 找回 job。仓储没有 taskId 直查入口，按作品最近 job 扫描；
+// 任务数超过扫描窗口时返回明确错误，绝不猜测。
+func (s *Service) shortplayJobForTask(shortplayID, taskID string) (*model.ShortplayJob, error) {
+	jobs, err := s.repo.ShortplayJobs(shortplayID, 500)
+	if err != nil {
+		return nil, err
+	}
+	for index := range jobs {
+		if jobs[index].TaskID == taskID {
+			return &jobs[index], nil
+		}
+	}
+	return nil, errors.New("shortplay applier: job for task is not found")
+}
+
+func (s *Service) finishShortplayRun(job *model.ShortplayJob, status, lastError, payload string) error {
+	if strings.TrimSpace(status) == "" {
+		return errors.New("shortplay applier: task result is not terminal")
+	}
+	return s.finishShortplayJob(job, status, lastError, payload)
 }
 
 // takeOrphanedShortplayJob 取一条静默超期的孤儿 job 并尝试找回；返回已带 taskId、可以走正常

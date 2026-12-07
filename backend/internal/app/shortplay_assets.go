@@ -25,7 +25,7 @@ func (s *Service) ShortplayAssets(userID, idOrProject string) ([]shortplay.Asset
 		return nil, err
 	}
 	items := make([]shortplay.AssetSummary, 0, len(rows))
-	for _, row := range resolveShortplayAssetRows(rows) {
+	for _, row := range shortplay.ResolveAssetRows(rows) {
 		items = append(items, shortplay.BuildAssetSummary(row))
 	}
 	return items, nil
@@ -97,6 +97,11 @@ func (s *Service) createShortplayAsset(shortplayID string, req shortplay.UpsertA
 		return shortplay.AssetSummary{}, createErr
 	}
 	return shortplay.AssetSummary{}, NewAppError(http.StatusConflict, "资产序号冲突，请重试")
+}
+
+// shortplayIntList 读集行的 assetIdsJSON；非法 JSON 返回空切片。
+func shortplayIntList(raw string) []int {
+	return shortplay.SplitEpisodeNumbersJSON(raw)
 }
 
 // isShortplayUniqueViolation 判断唯一索引冲突：并发连点提取时第二次插入命中

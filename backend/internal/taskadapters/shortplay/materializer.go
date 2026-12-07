@@ -8,7 +8,7 @@ import (
 )
 
 // ErrMaterializerUnwired is returned by PendingMaterializer until the
-// shortplay result write path is moved behind a validated execution lease.
+// composition root switches to LeaseMaterializer with a domain ResultApplier.
 // Debt: SHORTPLAY-MATERIALIZER-01.
 var ErrMaterializerUnwired = errors.New("shortplay materializer: result write path is not wired")
 

@@ -199,15 +199,10 @@ func (s *Service) submitShortplayAssetAudio(project *model.Project, owner *model
 			return shortplayImageJobRun{}
 		}
 	}
-	config := map[string]any{"audioFormat": "mp3"}
-	applyShortplayChannelSelection(config, choice)
-	input := map[string]any{
-		"config": config, "mode": "audio", "prompt": prompt,
-		"metadata": map[string]any{
-			"source": "shortplay_asset_audio", "domainProjectId": project.ID,
-			"shortplayId": owner.ID, "shortplayJobId": job.ID, "assetId": asset.ID,
-		},
-	}
+	input := shortplay.AssetAudioTaskInput(choice, prompt, shortplay.TaskMetadata{
+		Source: "shortplay_asset_audio", DomainProjectID: project.ID,
+		ShortplayID: owner.ID, JobID: job.ID, AssetID: asset.ID,
+	})
 	payload := shortplay.AssetAudioJobPayload{AssetID: asset.ID, Prompt: prompt}
 	job.PayloadJSON = payload.Encode()
 	_, err = s.submitShortplayTaskForJob(job, project.UserID, CreateTaskRequest{
@@ -236,22 +231,16 @@ func (s *Service) applyShortplayAssetAudio(project *model.Project, owner *model.
 	if err != nil {
 		return shortplayImageJobRun{}
 	}
-	switch task.Status {
-	case model.TaskStatusSucceeded:
-	case model.TaskStatusFailed, model.TaskStatusCancelled:
-		s.shortplayRecordAssetAudioFailure(owner.ID, asset.ID, repository.ShortplayAssetAudioWrite{
-			SourceAudioID: payload.SourceAudioID, Prompt: payload.Prompt,
-		})
-		s.shortplayMarkAssetAudioStatus(owner.ID, asset.ID, shortplay.ImageFailed)
-		return shortplayImageJobRun{Status: shortplay.JobFailed, LastError: firstNonEmpty(task.Error, "生成失败")}
-	case model.TaskStatusSubmissionUncertain:
-		s.shortplayRecordAssetAudioFailure(owner.ID, asset.ID, repository.ShortplayAssetAudioWrite{
-			SourceAudioID: payload.SourceAudioID, Prompt: payload.Prompt,
-		})
-		s.shortplayMarkAssetAudioStatus(owner.ID, asset.ID, shortplay.ImageFailed)
-		return shortplayImageJobRun{Status: shortplay.JobFailed, LastError: "上游提交结果待核对，未自动重发"}
-	default:
+	outcome, terminal := shortplay.TaskOutcome(task.Status)
+	if !terminal {
 		return shortplayImageJobRun{}
+	}
+	if outcome.Status == shortplay.JobFailed {
+		s.shortplayRecordAssetAudioFailure(owner.ID, asset.ID, repository.ShortplayAssetAudioWrite{
+			SourceAudioID: payload.SourceAudioID, Prompt: payload.Prompt,
+		})
+		s.shortplayMarkAssetAudioStatus(owner.ID, asset.ID, shortplay.AssetMediaStatusForOutcome(task.Status))
+		return shortplayImageJobRun{Status: shortplay.JobFailed, LastError: firstNonEmpty(outcome.LastError, task.Error, "生成失败")}
 	}
 	resourceID := shortplayTaskResource(task)
 	if resourceID == "" {
@@ -298,7 +287,7 @@ func (s *Service) shortplayRecordAssetAudioFailure(shortplayID string, assetID i
 // shortplayAudioModel 取音色样本使用的音频模型：设置里的 audio 槽优先，
 // 未选时跟随平台目录第一个可用项（与 shortplayImageModel 同一策略）。
 func (s *Service) shortplayAudioModel(owner *model.Shortplay) (shortplayModelChoice, error) {
-	if choice := parseShortplaySettings(owner.SettingsJSON).Models.Audio; !choice.empty() {
+	if choice := parseShortplaySettings(owner.SettingsJSON).Models.Audio; !choice.Empty() {
 		return choice, nil
 	}
 	options, _, err := s.dramaModelOptions(owner.UserID, "audio")

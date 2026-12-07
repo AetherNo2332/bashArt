@@ -305,7 +305,7 @@ func applyCloudAgentShortplayAssetCreate(repo *repository.Repository, plan *clou
 		if buildErr != nil {
 			return nil, &cloudAgentArgumentError{BadAuthRequest(buildErr.Error())}
 		}
-		row.Revision, row.Position = 1, nextShortplayAssetPosition(assets)
+		row.Revision, row.Position = 1, shortplay.NextAssetPosition(assets)
 		row.EpisodeNumbersJSON = "[]"
 		row.CreatedAt, row.UpdatedAt = time.Now(), time.Now()
 		if err := repo.CreateShortplayAsset(&row); err != nil {

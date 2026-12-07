@@ -226,14 +226,10 @@ func (s *Service) submitShortplayAssetImage(project *model.Project, owner *model
 	}
 	config := map[string]any{"count": "1"}
 	request.apply(config)
-	applyShortplayChannelSelection(config, choice)
-	input := map[string]any{
-		"config": config, "mode": "image", "prompt": prompt,
-		"metadata": map[string]any{
-			"source": "shortplay_asset_image", "domainProjectId": project.ID,
-			"shortplayId": owner.ID, "shortplayJobId": job.ID, "assetId": asset.ID,
-		},
-	}
+	input := shortplay.AssetImageTaskInput(choice, prompt, config, shortplay.TaskMetadata{
+		Source: "shortplay_asset_image", DomainProjectID: project.ID,
+		ShortplayID: owner.ID, JobID: job.ID, AssetID: asset.ID,
+	})
 	sourceImageID := 0
 	if parent != nil {
 		reference, refErr := s.shortplayAssetImageReference(project.UserID, parent.ImageResourceID)
@@ -309,22 +305,16 @@ func (s *Service) applyShortplayAssetImage(project *model.Project, owner *model.
 	if err != nil {
 		return shortplayImageJobRun{}
 	}
-	switch task.Status {
-	case model.TaskStatusSucceeded:
-	case model.TaskStatusFailed, model.TaskStatusCancelled:
-		s.shortplayRecordAssetImageFailure(owner.ID, asset.ID, repository.ShortplayAssetImageWrite{
-			SourceImageID: payload.SourceImageID, Prompt: payload.Prompt, Appearance: payload.Appearance,
-		})
-		s.shortplayMarkAssetImageStatus(owner.ID, asset.ID, shortplay.ImageFailed)
-		return shortplayImageJobRun{Status: shortplay.JobFailed, LastError: firstNonEmpty(task.Error, "生成失败")}
-	case model.TaskStatusSubmissionUncertain:
-		s.shortplayRecordAssetImageFailure(owner.ID, asset.ID, repository.ShortplayAssetImageWrite{
-			SourceImageID: payload.SourceImageID, Prompt: payload.Prompt, Appearance: payload.Appearance,
-		})
-		s.shortplayMarkAssetImageStatus(owner.ID, asset.ID, shortplay.ImageFailed)
-		return shortplayImageJobRun{Status: shortplay.JobFailed, LastError: "上游提交结果待核对，未自动重发"}
-	default:
+	outcome, terminal := shortplay.TaskOutcome(task.Status)
+	if !terminal {
 		return shortplayImageJobRun{}
+	}
+	if outcome.Status == shortplay.JobFailed {
+		s.shortplayRecordAssetImageFailure(owner.ID, asset.ID, repository.ShortplayAssetImageWrite{
+			SourceImageID: payload.SourceImageID, Prompt: payload.Prompt, Appearance: payload.Appearance,
+		})
+		s.shortplayMarkAssetImageStatus(owner.ID, asset.ID, shortplay.AssetMediaStatusForOutcome(task.Status))
+		return shortplayImageJobRun{Status: shortplay.JobFailed, LastError: firstNonEmpty(outcome.LastError, task.Error, "生成失败")}
 	}
 	resourceID := shortplayTaskResource(task)
 	if resourceID == "" {
@@ -392,7 +382,7 @@ func (s *Service) shortplayAssetImageReference(userID, resourceID string) (map[s
 // 图片模型，两者都没有就按平台目录第一个可用项兜底。
 func (s *Service) shortplayImageModel(owner *model.Shortplay, kind string) (shortplayModelChoice, error) {
 	models := parseShortplaySettings(owner.SettingsJSON).Models
-	if choice := models.imageFor(kind); !choice.empty() {
+	if choice := models.ImageFor(kind); !choice.Empty() {
 		return choice, nil
 	}
 	options, _, err := s.dramaModelOptions(owner.UserID, "image")

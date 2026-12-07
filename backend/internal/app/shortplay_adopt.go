@@ -105,13 +105,13 @@ func reReadEpisodeNumbers(assets []model.ShortplayAsset, wanted []int) string {
 	for number := range set {
 		numbers = append(numbers, number)
 	}
-	return encodeShortplayInts(numbers)
+	return shortplay.EncodeInts(numbers)
 }
 
 // shortplayBindAssetsToEpisode 把一批资产绑到一集：集行的资产列表一次写入，
 // 资产行的集号数组各自取并集。集行必须先合并后写一次，逐个写会用旧快照互相覆盖。
 func (s *Service) shortplayBindAssetsToEpisode(owner *model.Shortplay, episode *model.ShortplayEpisode, assetIDs []int) error {
-	if err := s.repo.UpdateShortplayEpisodeAssetIDs(episode.ID, encodeShortplayInts(mergeShortplayInts(shortplayIntList(episode.AssetIDsJSON), assetIDs))); err != nil {
+	if err := s.repo.UpdateShortplayEpisodeAssetIDs(episode.ID, shortplay.EncodeInts(shortplay.MergeInts(shortplayIntList(episode.AssetIDsJSON), assetIDs))); err != nil {
 		return err
 	}
 	for _, assetID := range assetIDs {
@@ -129,11 +129,11 @@ func (s *Service) shortplayBindAssetEpisodeNumber(owner *model.Shortplay, episod
 		if err != nil {
 			return err
 		}
-		numbers := mergeShortplayInts(shortplay.SplitEpisodeNumbersJSON(row.EpisodeNumbersJSON), []int{episode.Number})
+		numbers := shortplay.MergeInts(shortplay.SplitEpisodeNumbersJSON(row.EpisodeNumbersJSON), []int{episode.Number})
 		if len(numbers) == len(shortplay.SplitEpisodeNumbersJSON(row.EpisodeNumbersJSON)) {
 			return nil
 		}
-		row.EpisodeNumbersJSON = encodeShortplayInts(numbers)
+		row.EpisodeNumbersJSON = shortplay.EncodeInts(numbers)
 		applied, err := s.repo.UpdateShortplayAsset(row, row.Revision)
 		if err != nil {
 			return err
@@ -388,7 +388,7 @@ func (s *Service) adoptShortplayAssetRow(owner *model.Shortplay, assets []model.
 		}
 		row.Revision = 1
 		row.EpisodeNumbersJSON = "[]"
-		row.Position = nextShortplayAssetPosition(assets)
+		row.Position = shortplay.NextAssetPosition(assets)
 		row.CreatedAt, row.UpdatedAt = now, now
 		if err := s.repo.CreateShortplayAsset(&row); err == nil {
 			return &row, true, nil
