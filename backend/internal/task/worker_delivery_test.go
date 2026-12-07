@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,15 +37,19 @@ func (s *workerDeliveryRuntimeStub) Route(_ context.Context, lease ExecutionLeas
 }
 
 type workerDeliveryRepoStub struct {
-	task    *model.Task
-	binding *model.TaskControlBinding
-	err     error
-	missing bool
+	task       *model.Task
+	binding    *model.TaskControlBinding
+	err        error
+	bindingErr error
+	missing    bool
 }
 
 func (r *workerDeliveryRepoStub) Task(string) (*model.Task, error) { return r.task, r.err }
 
 func (r *workerDeliveryRepoStub) TaskControlBindingForTask(string) (*model.TaskControlBinding, error) {
+	if r.bindingErr != nil {
+		return nil, r.bindingErr
+	}
 	if r.err != nil {
 		return nil, r.err
 	}
@@ -142,6 +147,34 @@ func TestFenceClaimedSkipsUnboundAndFailsBrokenBinding(t *testing.T) {
 	}
 }
 
+// workerDeliveryRouterStub routes through the real SinkRouter so the tests
+// exercise the registered/unregistered sink behavior instead of a stub.
+type workerDeliveryRouterStub struct {
+	router *SinkRouter
+	routed int
+}
+
+func (s *workerDeliveryRouterStub) TaskForExecution(_ context.Context, lease ExecutionLease) (ExecutionTask, error) {
+	return ExecutionTask{ID: lease.TaskID}, nil
+}
+
+func (s *workerDeliveryRouterStub) Route(ctx context.Context, lease ExecutionLease, envelope ResultEnvelope) error {
+	s.routed++
+	return s.router.Route(ctx, lease, envelope)
+}
+
+type workerDeliverySinkStub struct {
+	delivered int
+	envelope  ResultEnvelope
+	err       error
+}
+
+func (s *workerDeliverySinkStub) Deliver(_ context.Context, _ ExecutionLease, envelope ResultEnvelope) error {
+	s.delivered++
+	s.envelope = envelope
+	return s.err
+}
+
 func TestFinishClaimedRoutesCanvasTerminalOnce(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	task, binding := workerDeliveryFixture(now)
@@ -151,7 +184,7 @@ func TestFinishClaimedRoutesCanvasTerminalOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := FinishClaimed(runtime, repo, task, lease, true, ConsumerKind("canvas"), nil, nil, now); err != nil {
+	if err := FinishClaimed(runtime, repo, task, lease, true, nil, nil, now); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.routed != 1 {
@@ -163,53 +196,201 @@ func TestFinishClaimedRoutesCanvasTerminalOnce(t *testing.T) {
 	}
 }
 
-func TestFinishClaimedSkipsNonCanvasAndNonTerminal(t *testing.T) {
+func TestFinishClaimedRoutesAnyConsumerByBinding(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	for _, consumer := range []ConsumerKind{"drama", "ecommerce"} {
+		t.Run(string(consumer), func(t *testing.T) {
+			task, binding := workerDeliveryFixture(now)
+			binding.ConsumerKind = string(consumer)
+			router := NewSinkRouter()
+			sink := &workerDeliverySinkStub{}
+			if err := router.Register(consumer, sink); err != nil {
+				t.Fatal(err)
+			}
+			runtime := &workerDeliveryRouterStub{router: router}
+			repo := &workerDeliveryRepoStub{task: task, binding: binding}
+			lease, err := LeaseFromTask(task, binding, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := FinishClaimed(runtime, repo, task, lease, true, nil, nil, now); err != nil {
+				t.Fatal(err)
+			}
+			if runtime.routed != 1 || sink.delivered != 1 {
+				t.Fatalf("routed = %d delivered = %d, want delivery by binding", runtime.routed, sink.delivered)
+			}
+			if sink.envelope.Consumer != consumer || sink.envelope.TaskID != "task-1" {
+				t.Fatalf("envelope = %+v", sink.envelope)
+			}
+		})
+	}
+}
+
+func TestFinishClaimedReturnsUnregisteredSink(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	task, binding := workerDeliveryFixture(now)
+	binding.ConsumerKind = "drama"
+	terminalErr := errors.New("terminal failure")
+	runtime := &workerDeliveryRouterStub{router: NewSinkRouter()}
+	repo := &workerDeliveryRepoStub{task: task, binding: binding}
+	lease, err := LeaseFromTask(task, binding, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = FinishClaimed(runtime, repo, task, lease, true, terminalErr, nil, now)
+	if !errors.Is(err, ErrSinkNotRegistered) {
+		t.Fatalf("err = %v, want %v", err, ErrSinkNotRegistered)
+	}
+	if !errors.Is(err, terminalErr) {
+		t.Fatalf("err = %v, want joined terminal error", err)
+	}
+	if runtime.routed != 1 {
+		t.Fatalf("unregistered sink was not attempted: routed %d", runtime.routed)
+	}
+}
+
+func TestFinishClaimedSkipsLegacyAndNonTerminal(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	task, binding := workerDeliveryFixture(now)
+	terminalErr := errors.New("terminal failure")
 	runtime := &workerDeliveryRuntimeStub{}
 	repo := &workerDeliveryRepoStub{task: task, binding: binding}
 	lease, err := LeaseFromTask(task, binding, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := FinishClaimed(runtime, repo, task, lease, true, ConsumerKind("canvas"), nil, nil, now); err != nil {
-		t.Fatal(err)
+	if err := FinishClaimed(runtime, repo, task, lease, false, terminalErr, nil, now); err != terminalErr {
+		t.Fatalf("unfenced err = %v, want the terminal error", err)
 	}
-	binding.ConsumerKind = "ecommerce"
-	if err := FinishClaimed(runtime, repo, task, lease, true, ConsumerKind("canvas"), nil, nil, now); err != nil {
-		t.Fatal(err)
+	if err := FinishClaimed(nil, repo, task, lease, true, terminalErr, nil, now); err != terminalErr {
+		t.Fatalf("nil runtime err = %v, want the terminal error", err)
 	}
-	if runtime.routed != 1 {
-		t.Fatalf("non-canvas consumer was routed: %d", runtime.routed)
+	if err := FinishClaimed(runtime, nil, task, lease, true, terminalErr, nil, now); err != terminalErr {
+		t.Fatalf("nil repo err = %v, want the terminal error", err)
+	}
+	if err := FinishClaimed(runtime, repo, nil, lease, true, terminalErr, nil, now); err != terminalErr {
+		t.Fatalf("nil task err = %v, want the terminal error", err)
 	}
 	task.Status = model.TaskStatusRunning
-	if err := FinishClaimed(runtime, repo, task, lease, true, ConsumerKind("canvas"), nil, nil, now); err != nil {
-		t.Fatal(err)
+	if err := FinishClaimed(runtime, repo, task, lease, true, terminalErr, nil, now); err != terminalErr {
+		t.Fatalf("non-terminal err = %v, want the terminal error", err)
 	}
-	if runtime.routed != 1 {
-		t.Fatalf("non-terminal task was routed: %d", runtime.routed)
+	if runtime.routed != 0 {
+		t.Fatalf("legacy or non-terminal task was routed: %d", runtime.routed)
 	}
+}
+
+func TestFinishClaimedJoinsBindingFailure(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	terminalErr := errors.New("terminal failure")
+	leaseFixture := func(t *testing.T) (*model.Task, *model.TaskControlBinding, ExecutionLease) {
+		t.Helper()
+		task, binding := workerDeliveryFixture(now)
+		lease, err := LeaseFromTask(task, binding, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task, binding, lease
+	}
+
+	t.Run("binding read failed", func(t *testing.T) {
+		task, _, lease := leaseFixture(t)
+		runtime := &workerDeliveryRuntimeStub{}
+		repo := &workerDeliveryRepoStub{task: task, bindingErr: errors.New("db down")}
+		err := FinishClaimed(runtime, repo, task, lease, true, terminalErr, nil, now)
+		if !errors.Is(err, terminalErr) || err == terminalErr || !strings.Contains(err.Error(), "db down") {
+			t.Fatalf("err = %v, want joined binding error", err)
+		}
+		if runtime.routed != 0 {
+			t.Fatalf("broken binding was routed: %d", runtime.routed)
+		}
+	})
+
+	t.Run("binding missing", func(t *testing.T) {
+		task, _, lease := leaseFixture(t)
+		runtime := &workerDeliveryRuntimeStub{}
+		repo := &workerDeliveryRepoStub{task: task}
+		err := FinishClaimed(runtime, repo, task, lease, true, terminalErr, nil, now)
+		if !errors.Is(err, ErrLeaseBinding) || !errors.Is(err, terminalErr) {
+			t.Fatalf("err = %v, want joined %v", err, ErrLeaseBinding)
+		}
+		if runtime.routed != 0 {
+			t.Fatalf("missing binding was routed: %d", runtime.routed)
+		}
+	})
+
+	t.Run("terminal row missing", func(t *testing.T) {
+		_, _, lease := leaseFixture(t)
+		runtime := &workerDeliveryRuntimeStub{}
+		repo := &workerDeliveryRepoStub{}
+		err := FinishClaimed(runtime, repo, &model.Task{ID: "task-1"}, lease, true, terminalErr, nil, now)
+		if !errors.Is(err, terminalErr) || err == terminalErr {
+			t.Fatalf("err = %v, want joined terminal error", err)
+		}
+		if runtime.routed != 0 {
+			t.Fatalf("missing row was routed: %d", runtime.routed)
+		}
+	})
 }
 
 func TestFinishClaimedJoinsDeliveryFailure(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	task, binding := workerDeliveryFixture(now)
 	terminalErr := errors.New("terminal failure")
-	runtime := &workerDeliveryRuntimeStub{routeErr: errors.New("sink down")}
-	repo := &workerDeliveryRepoStub{task: task, binding: binding}
-	lease, err := LeaseFromTask(task, binding, now)
-	if err != nil {
-		t.Fatal(err)
+	newLease := func(t *testing.T, task *model.Task, binding *model.TaskControlBinding) ExecutionLease {
+		t.Helper()
+		lease, err := LeaseFromTask(task, binding, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lease
 	}
-	var logged bool
-	err = FinishClaimed(runtime, repo, task, lease, true, ConsumerKind("canvas"), terminalErr, func(_, _, _, _, _ string) error {
-		logged = true
-		return nil
-	}, now)
-	if !errors.Is(err, terminalErr) || err == terminalErr {
-		t.Fatalf("err = %v, want joined terminal error", err)
-	}
-	if !logged {
-		t.Fatal("delivery failure was not logged")
-	}
+
+	t.Run("sink error", func(t *testing.T) {
+		task, binding := workerDeliveryFixture(now)
+		runtime := &workerDeliveryRuntimeStub{routeErr: errors.New("sink down")}
+		repo := &workerDeliveryRepoStub{task: task, binding: binding}
+		var logged bool
+		err := FinishClaimed(runtime, repo, task, newLease(t, task, binding), true, terminalErr, func(_, _, _, _, _ string) error {
+			logged = true
+			return nil
+		}, now)
+		if !errors.Is(err, terminalErr) || err == terminalErr {
+			t.Fatalf("err = %v, want joined terminal error", err)
+		}
+		if !strings.Contains(err.Error(), "sink down") {
+			t.Fatalf("err = %v, want the sink error", err)
+		}
+		if !logged {
+			t.Fatal("delivery failure was not logged")
+		}
+	})
+
+	t.Run("invalid delivery lease", func(t *testing.T) {
+		task, binding := workerDeliveryFixture(now)
+		lease := newLease(t, task, binding)
+		binding.GrantExpiresAt = now
+		runtime := &workerDeliveryRuntimeStub{}
+		repo := &workerDeliveryRepoStub{task: task, binding: binding}
+		err := FinishClaimed(runtime, repo, task, lease, true, terminalErr, nil, now)
+		if !errors.Is(err, terminalErr) || !errors.Is(err, ErrLeaseExpiry) {
+			t.Fatalf("err = %v, want joined %v", err, ErrLeaseExpiry)
+		}
+		if runtime.routed != 0 {
+			t.Fatalf("invalid lease was routed: %d", runtime.routed)
+		}
+	})
+
+	t.Run("empty consumer", func(t *testing.T) {
+		task, binding := workerDeliveryFixture(now)
+		binding.ConsumerKind = " "
+		runtime := &workerDeliveryRuntimeStub{}
+		repo := &workerDeliveryRepoStub{task: task, binding: binding}
+		err := FinishClaimed(runtime, repo, task, newLease(t, task, binding), true, terminalErr, nil, now)
+		if !errors.Is(err, terminalErr) || !errors.Is(err, ErrConsumerRequired) {
+			t.Fatalf("err = %v, want joined %v", err, ErrConsumerRequired)
+		}
+		if runtime.routed != 0 {
+			t.Fatalf("empty consumer was routed: %d", runtime.routed)
+		}
+	})
 }

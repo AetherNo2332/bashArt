@@ -151,7 +151,7 @@ func (w *taskWorkerCoordinator) fenceClaimedTask(task *model.Task) (taskmod.Exec
 func (w *taskWorkerCoordinator) finishClaimedTaskFunc(lease taskmod.ExecutionLease, fenced bool) func(*model.Task, error) error {
 	s := w.service
 	return func(task *model.Task, err error) error {
-		return taskmod.FinishClaimed(s.taskWorkerDelivery, s.repo, task, lease, fenced, "canvas", err, s.log, time.Now().UTC())
+		return taskmod.FinishClaimed(s.taskWorkerDelivery, s.repo, task, lease, fenced, err, s.log, time.Now().UTC())
 	}
 }
 
