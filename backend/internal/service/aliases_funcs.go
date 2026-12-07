@@ -1,6 +1,9 @@
 package service
 
-import "yingce/backend/internal/app"
+import (
+	"yingce/backend/internal/app"
+	"yingce/backend/internal/generation"
+)
 
 var (
 	ErrPlaybackNotReady                        = app.ErrPlaybackNotReady
@@ -18,11 +21,11 @@ var (
 	ComputeTierPriceConfigured                 = app.ComputeTierPriceConfigured
 	CustomRelayHTTPClient                      = app.CustomRelayHTTPClient
 	DecodeCapabilitySpec                       = app.DecodeCapabilitySpec
-	DecodeModelCapabilityConfig                = app.DecodeModelCapabilityConfig
+	DecodeModelCapabilityConfig                = generation.DecodeModelCapabilityConfig
 	DecodeRelayOutboundHeaders                 = app.DecodeRelayOutboundHeaders
-	DefaultImageCapabilityConfig               = app.DefaultImageCapabilityConfig
-	DefaultModelCapabilityConfig               = app.DefaultModelCapabilityConfig
-	DefaultModelCapabilityConfigForModel       = app.DefaultModelCapabilityConfigForModel
+	DefaultImageCapabilityConfig               = generation.DefaultImageCapabilityConfig
+	DefaultModelCapabilityConfig               = generation.DefaultModelCapabilityConfig
+	DefaultModelCapabilityConfigForModel       = generation.DefaultModelCapabilityConfigForModel
 	EncodeOutboundHeadersJSON                  = app.EncodeOutboundHeadersJSON
 	EnsureChatCompletionStreamUsageRequest     = app.EnsureChatCompletionStreamUsageRequest
 	Forbidden                                  = app.Forbidden

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"gorm.io/gorm"
@@ -381,11 +382,11 @@ func (s *Service) CloudAgentRunIfChanged(userID, id string, revision int64, opti
 // CreateCloudAgentRun validates every capability before admission. The task PK
 // is deterministic per user/key. Competing requests may race, but task creation
 // and credit reservation share a transaction: only one can commit.
-func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, parentID string) (*CloudAgentRun, error) {
+func (s *Service) CreateCloudAgentRun(ctx context.Context, userID string, req CloudAgentRequest, parentID string) (*CloudAgentRun, error) {
 	if err := normalizeAgentRequestScope(userID, &req); err != nil {
 		return nil, err
 	}
-	return s.createCloudAgentRunScoped(userID, req, parentID, nil)
+	return s.createCloudAgentRunScoped(ctx, userID, req, parentID, nil)
 }
 
 // newCloudAgentExecution 组装新运行的执行记录。

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"yingce/backend/internal/correlation"
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
@@ -60,7 +61,8 @@ func (d *canvasTaskSubmitter) Prepare(ctx context.Context, p identity.Principal,
 		return tasks.PreparedTask{}, err
 	}
 	preparation := &creationTaskPreparation{}
-	task, err := d.s.CreateTask(p.OwnerID, CreateTaskRequest{Type: typ, Operation: req.Operation, Prompt: req.Prompt, LogicalModelID: req.LogicalModelID, Input: input, admission: d.admission, creationPrepare: preparation})
+	ids := correlation.IDsFrom(ctx)
+	task, err := d.s.CreateTask(p.OwnerID, CreateTaskRequest{Type: typ, Operation: req.Operation, Prompt: req.Prompt, LogicalModelID: req.LogicalModelID, Input: input, admission: d.admission, creationPrepare: preparation, TraceID: ids.TraceID, RequestID: ids.RequestID})
 	if err != nil {
 		return tasks.PreparedTask{}, err
 	}

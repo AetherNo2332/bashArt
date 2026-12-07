@@ -1,1 +1,4 @@
-[]
+[
+  {"from":"internal/app/timeline_render_plan.go:func:buildRenderFFmpegArgs:complexity","to":"internal/timeline/render_plan.go:func:BuildRenderFFmpegArgs:complexity","reason":"W11 抽取 timeline 域包，函数与分支逐字迁移"},
+  {"from":"internal/app/video_token_billing.go:func:arkVideoBillingDimensions:complexity","to":"internal/billing/video/tokens.go:func:ArkVideoBillingDimensions:complexity","reason":"W10 抽取 billing/video 子域，函数与分支逐字迁移"}
+]

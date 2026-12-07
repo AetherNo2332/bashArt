@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ func TestCloudAgentGenerationReturnsImmediatelyAndNotifiesOnCompletion(t *testin
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 2, 24
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +107,7 @@ func TestCloudAgentGenerationActiveTaskLimitReturnsToAgent(t *testing.T) {
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
 	req.Budget.MaxGenerationTasks, req.Budget.MaxVideoSeconds = 2, 24
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

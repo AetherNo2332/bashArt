@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"yingce/backend/internal/apierr"
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/service"
 
@@ -164,18 +165,18 @@ func failPlatform(c *gin.Context, err error) {
 		failService(c, err)
 		return
 	}
-	status := platformErr.HTTPStatus()
-	if status >= http.StatusInternalServerError {
-		logHandlerError(c, status, err)
-	}
-	body := gin.H{"code": status, "data": nil, "msg": platformErr.Message, "reason": platformErr.Code}
-	details := gin.H{"retryable": platformErr.Retryable}
-	if platformErr.TaskID != "" {
-		details["taskId"] = platformErr.TaskID
-	}
+	projection := apierr.Project(platformErr)
 	if requestID := RequestID(c); requestID != "" {
-		details["requestId"] = requestID
+		projection.Details = platformDetails(projection.Details, "requestId", requestID)
 	}
-	body["details"] = details
-	c.JSON(status, body)
+	projection.Details = platformDetails(projection.Details, "retryable", projection.Retryable)
+	writeProjection(c, projection)
+}
+
+func platformDetails(details map[string]any, key string, value any) map[string]any {
+	if details == nil {
+		details = map[string]any{}
+	}
+	details[key] = value
+	return details
 }

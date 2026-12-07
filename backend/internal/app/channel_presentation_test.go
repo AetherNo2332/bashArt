@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -27,14 +28,14 @@ func TestChannelPresentationUsesModelLabelsAndPublicOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	updated, err := svc.UpdateSystemChannel(admin, "second", ChannelRequest{SortOrder: intPtr(0)})
+	updated, err := svc.UpdateSystemChannel(context.Background(), admin, "second", ChannelRequest{SortOrder: intPtr(0)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if updated.Name != "渠道second" {
 		t.Fatalf("admin name: %#v", updated)
 	}
-	if _, err := svc.UpdateSystemChannel(admin, "first", ChannelRequest{SortOrder: intPtr(20)}); err != nil {
+	if _, err := svc.UpdateSystemChannel(context.Background(), admin, "first", ChannelRequest{SortOrder: intPtr(20)}); err != nil {
 		t.Fatal(err)
 	}
 	adminRows, total, err := svc.repo.AdminSystemChannels("", "all", 1, 0)
@@ -63,14 +64,14 @@ func TestChannelPresentationUsesModelLabelsAndPublicOrder(t *testing.T) {
 	if strings.Contains(string(encoded), "已废弃前台名称") || strings.Contains(string(encoded), "publicAlias") {
 		t.Fatal("retired alias leaked into public payload")
 	}
-	if _, err := svc.UpdateSystemChannel(admin, "second", ChannelRequest{SortOrder: intPtr(5)}); err != nil {
+	if _, err := svc.UpdateSystemChannel(context.Background(), admin, "second", ChannelRequest{SortOrder: intPtr(5)}); err != nil {
 		t.Fatal(err)
 	}
 	stored, _ := svc.repo.AdminSystemChannel("second")
 	if stored.Name != "渠道second" {
 		t.Fatal("partial sort patch changed channel name")
 	}
-	if _, err := svc.UpdateSystemChannel(admin, "second", ChannelRequest{SortOrder: intPtr(0)}); err != nil {
+	if _, err := svc.UpdateSystemChannel(context.Background(), admin, "second", ChannelRequest{SortOrder: intPtr(0)}); err != nil {
 		t.Fatal(err)
 	}
 	catalog, err = svc.publicSystemChannelCatalog(testGroupAccess(svc), nil)
@@ -78,7 +79,7 @@ func TestChannelPresentationUsesModelLabelsAndPublicOrder(t *testing.T) {
 		t.Fatalf("channel name: %v %v", catalog, err)
 	}
 	for _, invalid := range []int{-1, 1000000} {
-		if _, err := svc.UpdateSystemChannel(admin, "second", ChannelRequest{SortOrder: &invalid}); err == nil {
+		if _, err := svc.UpdateSystemChannel(context.Background(), admin, "second", ChannelRequest{SortOrder: &invalid}); err == nil {
 			t.Fatal("invalid sort accepted")
 		}
 	}

@@ -71,7 +71,7 @@ func TestCancelCloudAgentWorksWithoutRootTask(t *testing.T) {
 func TestCancelCloudAgentStillWorksForLegacyRun(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
-	created, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	created, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

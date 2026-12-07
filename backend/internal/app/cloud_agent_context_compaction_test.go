@@ -428,7 +428,7 @@ func TestCloudAgentCompactionContinuationIncludesFinalReplyWithoutReplayingPromp
 	req := agentTestRequest()
 	req.Prompt, req.IdempotencyKey = "继续下一镜", "compaction-continuation-final"
 	declareTestChannelWindow(t, db, 128_000, 8_000)
-	child, err := s.CreateCloudAgentRun("user", req, run.ID)
+	child, err := s.CreateCloudAgentRun(context.Background(), "user", req, run.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +461,7 @@ func TestCloudAgentCompactionContinuationIncludesFinalReplyWithoutReplayingPromp
 	}
 	fresh := agentTestRequest()
 	fresh.Prompt, fresh.IdempotencyKey = "独立新会话", "compaction-new-conversation"
-	newRun, err := s.CreateCloudAgentRun("user", fresh, "")
+	newRun, err := s.CreateCloudAgentRun(context.Background(), "user", fresh, "")
 	if err != nil {
 		t.Fatal(err)
 	}

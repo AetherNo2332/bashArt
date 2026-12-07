@@ -129,7 +129,7 @@ func (s *Service) dispatchAgentConversation(userID, conversationID string) (bool
 	err = json.Unmarshal([]byte(message.RequestJSON), &stored)
 	var admission repository.CloudAgentAdmission
 	if err == nil {
-		_, err = s.createCloudAgentRunScoped(userID, stored.CloudAgentRequest, message.DispatchParentID, &cloudAgentRunScope{Prepared: &admission, SkillMountParentID: stored.SkillMountParentID})
+		_, err = s.createCloudAgentRunScoped(context.Background(), userID, stored.CloudAgentRequest, message.DispatchParentID, &cloudAgentRunScope{Prepared: &admission, SkillMountParentID: stored.SkillMountParentID})
 	}
 	if err == nil && admission.Execution == nil {
 		err = creationConflict("消息身份已被其他请求使用，请核对原运行")

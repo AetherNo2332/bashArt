@@ -13,6 +13,7 @@ import (
 
 	"yingce/backend/internal/agentmemory/document"
 	"yingce/backend/internal/auth"
+	"yingce/backend/internal/authz"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/generation"
@@ -30,6 +31,8 @@ import (
 	"yingce/backend/internal/sms"
 	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
+	canvasadapter "yingce/backend/internal/taskadapters/canvas"
+	ecommerceadapter "yingce/backend/internal/taskadapters/ecommerce"
 	"yingce/backend/internal/tools"
 	"yingce/backend/internal/workbench"
 )
@@ -63,6 +66,7 @@ type Service struct {
 	taskRouteExecutor        *taskRouteExecutor
 	taskWorkerCoordinator    *taskWorkerCoordinator
 	taskLifecycleCoordinator *taskLifecycleCoordinator
+	taskWorkerDelivery       taskmod.WorkerDelivery
 	runtimeErr               error
 	pluginRuntime            *pluginRuntime
 	pluginRuntimeErr         error
@@ -107,6 +111,15 @@ type Service struct {
 	canvasCommands           *commands.Service
 	canvasTasks              *tasks.Service
 	canvasCommandMode        bool
+	canvasCommandErr         error
+	canvasResultSink         *canvasadapter.ResultSink
+	canvasResultSinkErr      error
+	canvasResultRouter       *taskmod.SinkRouter
+	ecommerceTargetRegistry  *authz.Registry
+	ecommerceTargetErr       error
+	ecommerceResultSink      *ecommerceadapter.ResultSink
+	ecommerceResultSinkErr   error
+	ecommerceResultRouter    *taskmod.SinkRouter
 	observability            *observability.Aggregator
 	observabilityExporter    *observability.Exporter
 	mediaBatchMu             sync.Mutex
@@ -369,10 +382,6 @@ func (s *Service) CancelTask(ctx context.Context, userID string, id string) (*mo
 
 func (s *Service) TaskLogs(userID string, id string) ([]model.TaskLog, error) {
 	return s.repo.TaskLogs(userID, id)
-}
-
-func (s *Service) ProcessNextTask() error {
-	return s.taskWorker().processNextTask()
 }
 
 func shotIDs(prefix string, count int) []string {

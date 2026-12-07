@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -15,14 +16,14 @@ func TestAgentSDKCanvasScopeCompatibility(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	legacy := agentTestRequest()
-	first, err := s.CreateCloudAgentRun("user", legacy, "")
+	first, err := s.CreateCloudAgentRun(context.Background(), "user", legacy, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Equivalent old and SDK payloads must share the idempotency identity.
 	scoped := legacy
 	scoped.Scope = &AgentBusinessScope{Type: "canvas", ID: legacy.CanvasID}
-	replayed, err := s.CreateCloudAgentRun("user", scoped, "")
+	replayed, err := s.CreateCloudAgentRun(context.Background(), "user", scoped, "")
 	if err != nil || replayed.ID != first.ID {
 		t.Fatalf("SDK retry created another run: %+v %v", replayed, err)
 	}
@@ -37,16 +38,16 @@ func TestAgentSDKCanvasScopeCompatibility(t *testing.T) {
 	for _, scope := range []AgentBusinessScope{{Type: "unknown", ID: "agent-canvas"}, {Type: "canvas", ID: "other"}} {
 		scoped.Scope = &scope
 		scoped.IdempotencyKey = "agent-sdk-invalid-" + scope.Type
-		if _, err := s.CreateCloudAgentRun("user", scoped, ""); err == nil {
+		if _, err := s.CreateCloudAgentRun(context.Background(), "user", scoped, ""); err == nil {
 			t.Fatalf("accepted invalid scope: %+v", scope)
 		}
 	}
-	if _, err := s.CreateCloudAgentRun("other", legacy, ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "other", legacy, ""); err == nil {
 		t.Fatal("accepted cross-user canvas")
 	}
 	changed := legacy
 	changed.Prompt = "different"
-	_, err = s.CreateCloudAgentRun("user", changed, "")
+	_, err = s.CreateCloudAgentRun(context.Background(), "user", changed, "")
 	appErr, ok := err.(*kernel.AppError)
 	if !ok || string(appErr.Reason) != "agent_idempotency_conflict" {
 		t.Fatalf("unstable conflict reason: %#v", err)
@@ -107,7 +108,7 @@ func TestAgentSDKDramaUsesRealProjectWithoutCanvas(t *testing.T) {
 	req := agentTestRequest()
 	req.Scope = &AgentBusinessScope{Type: "drama", ID: "drama-project"}
 	req.CanvasID, req.ContextScope = "", nil
-	run, err := s.CreateCloudAgentRun("user", req, "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,7 @@ func TestAgentSDKDramaUsesRealProjectWithoutCanvas(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "SDK_EPISODE_TEXT") || !strings.Contains(string(raw), `"adopted":false`) {
 		t.Fatalf("missing real proposal input: %s %v", raw, err)
 	}
-	if _, err := s.CreateCloudAgentRun("other", req, ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "other", req, ""); err == nil {
 		t.Fatal("cross-user drama admitted")
 	}
 	var canvases int64
@@ -155,11 +156,11 @@ func TestAgentSDKDramaUsesRealProjectWithoutCanvas(t *testing.T) {
 		t.Fatalf("drama created fake canvas rows: %d", canvases)
 	}
 	t.Setenv("CANVAS_AGENT_SDK_BUSINESS_DISABLED", "true")
-	if replay, err := s.CreateCloudAgentRun("user", req, ""); err != nil || replay.ID != run.ID {
+	if replay, err := s.CreateCloudAgentRun(context.Background(), "user", req, ""); err != nil || replay.ID != run.ID {
 		t.Fatalf("paused admission broke an already accepted request replay: %+v %v", replay, err)
 	}
 	req.IdempotencyKey = "drama-disabled-admission"
-	if _, err := s.CreateCloudAgentRun("user", req, ""); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", req, ""); err == nil {
 		t.Fatal("paused new business admission still accepted")
 	}
 	if _, err := s.CloudAgentRun("user", run.ID); err != nil {
@@ -176,7 +177,7 @@ func TestAgentSDKCorruptLegacyAccountRuleDoesNotBlockIsolatedRun(t *testing.T) {
 	if err := db.Model(&model.AgentProfile{}).Where("user_id = ?", "user").Update("content", strings.Repeat("x", 12001)).Error; err != nil {
 		t.Fatal(err)
 	}
-	run, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +195,7 @@ func TestAgentSDKFreezesRuleRevisionAndIsolatesConversations(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := agentTestRequest()
-	first, err := s.CreateCloudAgentRun("user", req, "")
+	first, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +203,7 @@ func TestAgentSDKFreezesRuleRevisionAndIsolatesConversations(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.IdempotencyKey = "agent-sdk-rule-next"
-	second, err := s.CreateCloudAgentRun("user", req, "")
+	second, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

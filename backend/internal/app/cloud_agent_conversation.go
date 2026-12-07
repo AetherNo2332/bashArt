@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -304,8 +306,13 @@ func (s *Service) cloudAgentConversationCreate(run *model.CloudAgentExecution, s
 	if err != nil {
 		return cloudAgentConversationCreation{}, err
 	}
+	// 子会话继承父运行绑定的关联 ID；不再为同一业务操作生成新 trace。
+	ctx := context.Background()
+	if parentTask, taskErr := s.repo.TaskForUser(run.UserID, state.ActiveTaskID); taskErr == nil && parentTask != nil {
+		ctx = correlation.WithRequest(ctx, correlation.IDs{RequestID: parentTask.RequestID, TraceID: parentTask.TraceID})
+	}
 	// parentID 留空：子会话是独立身份的干净上下文，不并入父会话的轮次链。
-	child, err := s.createCloudAgentRunScoped(run.UserID, req, "", &cloudAgentRunScope{
+	child, err := s.createCloudAgentRunScoped(ctx, run.UserID, req, "", &cloudAgentRunScope{
 		PresetLookupSnapshots: append([]cloudAgentSkill(nil), state.Skills...),
 		ConversationFacts: &cloudAgentConversationFacts{Name: name,
 			ParentID: s.cloudAgentConversationIDOf(run), ParentName: s.cloudAgentConversationNameOf(run)},

@@ -74,12 +74,16 @@ func (l gormLogger) Trace(ctx context.Context, begin time.Time, fc func() (strin
 	}
 	sql, rows := fc()
 	attrs := []slog.Attr{
-		slog.Int64("duration_ms", elapsed.Milliseconds()),
+		slog.Int64(FieldDurationMS, elapsed.Milliseconds()),
 		slog.Int64("rows", rows),
-		slog.String("sql", truncate(sql, 2000)),
+		slog.String("sql", SafeExcerpt(sql, 2000)),
 	}
 	if err != nil {
-		attrs = append(attrs, slog.String("error", err.Error()))
+		message, errorAttrs := SafeError(err)
+		attrs = append(attrs, errorAttrs...)
+		if message != "" {
+			attrs = append(attrs, slog.String("error", message))
+		}
 	}
 	slog.LogAttrs(ctx, level, msg, attrs...)
 }
@@ -92,11 +96,4 @@ func (gormLogger) ParamsFilter(_ context.Context, sql string, _ ...any) (string,
 // 查不到记录、请求取消属于正常业务分支，由调用方决定是否需要记录。
 func isExpectedQueryError(err error) bool {
 	return errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, context.Canceled)
-}
-
-func truncate(value string, limit int) string {
-	if len(value) <= limit {
-		return value
-	}
-	return value[:limit] + "...(truncated)"
 }

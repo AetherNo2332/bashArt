@@ -91,6 +91,9 @@ func NewModelError(code ModelErrorCode, message string) *ModelError {
 // WithDetails 添加错误详情
 func (e *ModelError) WithDetails(details map[string]any) *ModelError {
 	e.Details = details
+	if e.AppError != nil {
+		e.AppError.Details = details
+	}
 	return e
 }
 

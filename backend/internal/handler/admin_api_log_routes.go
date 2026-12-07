@@ -121,7 +121,7 @@ func registerAdminAPILogRoutes(r *gin.RouterGroup, svc *service.Service) {
 				return
 			}
 		}
-		task, err := svc.AdminRecoverTaskMedia(user, c.Param("id"), req.RefundedBilling)
+		task, err := svc.AdminRecoverTaskMedia(c.Request.Context(), user, c.Param("id"), req.RefundedBilling)
 		if err != nil {
 			failService(c, err)
 			return

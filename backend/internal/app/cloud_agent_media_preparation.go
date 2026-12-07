@@ -124,8 +124,12 @@ func (s *Service) cloudAgentMediaPreparationContext(run *model.CloudAgentExecuti
 		return a, err
 	}
 	if a.Intent == "new_version" {
+		principal, err := cloudAgentPrincipal(s.repo, run, identity.CapabilityRead)
+		if err != nil {
+			return a, err
+		}
 		cs, _ := s.CanvasCommandServices()
-		if _, err := cs.ReadSnapshot(context.Background(), identity.Principal{ID: run.UserID, OwnerID: run.UserID, Role: "owner", ClientID: "agent:" + run.ID, Scopes: identity.OwnerScopes()}, state.Request.CanvasID); err != nil {
+		if _, err := cs.ReadSnapshot(context.Background(), principal, state.Request.CanvasID); err != nil {
 			return a, err
 		}
 	}

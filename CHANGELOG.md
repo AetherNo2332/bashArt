@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## v1.8.3(c1f6834)
+
+- 新增 5 个域包：`internal/appearance`（外观/皮肤/Live2D/更新公告）、`internal/billing` + `billing/video`（视频计费）、`internal/timeline`（渲染计划）、`internal/ark`（方舟私有资产控制面）与 `internal/channeladmin`（渠道与后台 DTO/服务）。对应 `app` 文件收为门面，不再承载实现。
+- `internal/generation` 扩展能力契约：模型能力规格、匹配、校验、图像参数与能力视图从 `app` 迁入，`app` 删除 5 个生产文件。
+- 架构守卫同步：`package_roles.go` 登记 5 个新域；`baseline.json` 删除已消解额度、下调 `model_capability_validate.go`，`timeline` 与 `billing/video` 的存量复杂度以 `baseline-moves.json` 逐条迁移；`app_shrink_baseline.json` 删除已迁出的 5 个文件。
+- 本版本仍为重构中间态：只交付包、门面与 DTO/协议，消费者迁移、端到端接线和测试补齐留给合入后维护者；技术债见 `docs/design/app-dismantling-waves-2026-12-07.md` §10。
+
+## v1.8.3(ced5e56)
+
+- 新增 8 个基础能力包：`apierr`（reason 注册表与安全错误投影）、`retrypolicy`（纯退避与可重试判定）、`config`（typed 部署配置与脱敏 Secret）、`policysettings`（typed 策略与 revision CAS）、`durablejob`（claim/lease/terminal CAS）、`correlation`（request/trace 上下文）、`audit`（typed 审计事件与事务写入）、`redact`（Header/Query/Body/Text/URL/DSN 统一脱敏）。消费端不得再自建同类实现。
+- handler/app/platform/logging/repository 接入上述能力：错误响应统一走 `apierr` 投影与 `retrypolicy` 判定，request/trace ID 由 `correlation` 生成并贯穿上下文，渠道与恢复路径写入 typed 审计，上游地址与敏感字段统一脱敏。
+- `task/runtime`、`generation` 的上游地址脱敏改为委托 `redact`，删除各自的 URL/IP 正则副本。
+- 新增基础能力总纲、侦察文档组、施工编排与断点报告；`package_roles.go` 登记 8 个新包为 domain。
+- 提交 `.codegraph/.gitignore`，忽略本机 CodeGraph 索引数据库。
+- app-shrink 收敛为纯文件清单门禁：只硬拦 `internal/app` 新增生产 `.go` 文件；行数、导出声明与测试文件不再纳入守卫，因为这三个指标不能判断代码是否该留在 app。`app_shrink_baseline.json` 升级为 v2 文件清单，旧 v1 行数/导出额度只用于迁移读取。
+- 本版本为重构中间态：基础能力只完成合同与首批消费，S8 起仍为规划；`internal/app` 拆空、task 生产接线与 ecommerce 闭环仍未完成，债务见 `docs/design/foundational-capability-prerequisites.md` 与 `docs/design/task-control-plane-construction.md`。
+
+## v1.8.3(ddd3741)
+
+- 任务中心查询从 `app` 组合根迁出：新增 `internal/taskcenter` 域服务，handler 改走窄端口 `TaskCenterQuery`，适配器缺失时返回 503 而不回退旧查询；装配收敛到 `backend/cmd/server` 的单一 `task.ControlService` 单例，供后续 worker 与结果投递复用。
+- 任务输出整形与用户可读错误分类下沉到 `internal/task`，`app` 对应文件改为纯转发，净减约 450 行；新增 `owner_kind` 默认写点与 owner-fenced 批量摘要读，保证新旧任务都能被控制面按 owner 查到。
+- 架构守卫新增 `internal/app` 收缩门禁（新增生产文件硬拦，冻结清单取自已提交内容），组合根文档口径统一为 `cmd/server` 唯一组合根、`app` 文件数只减不增。
+- 本版本为重构中间态：`task.ControlService` 仍未接生产提交与 worker 投递，`TASK-CONTROL-WIRING-01`、`TASK-DELIVERY-01` 等债务仍开放，详见 `docs/design/task-control-plane-construction.md`。
+
+## v1.8.3(fb404e8)
+
+- 后端架构守卫新增 `internal/app` 收缩棘轮：按文件冻结行数和导出声明，新增文件（含测试）一律失败；目标是把 app 拆空，让 `cmd/server` 成为唯一组合根。
+- 冻结值取自提交 `fb404e8fb` 的 Git 内容，不读取工作区；跨版本检查会拒绝代码与清单一起增长，删除或缩减后必须同步下调或删除清单条目。
+
 ## v1.8.3(1b6d378)
 
 - 仓库迁移至 `AetherNo2332/bashArt`，应用与文档镜像独立为 `ghcr.io/aetherno2332/bashart-{backend,web,agent,docs}`。显式配置旧仓库 `open-ai-canvas` 或 `open-ai-canvas4AI` 时保留原 `open-ai-canvas-*` 镜像名，同一 owner 下不会混用新旧命名空间。

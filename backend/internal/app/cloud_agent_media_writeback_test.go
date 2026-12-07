@@ -16,7 +16,7 @@ func queuePiMediaToolForTest(t *testing.T, s *Service, db *gorm.DB, args cloudAg
 	req.PermissionMode = permission
 	req.Budget.MaxGenerationTasks = 2
 	req.Budget.MaxVideoSeconds = 24
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
