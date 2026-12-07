@@ -3,6 +3,16 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## Phase 2 · O3 守卫与专题 D/E Stage 1
+
+- 已实现：`internal/architecture` 将一级包细分为 `foundation`/`capability`/`business_domain`/`agent`，新增 `capability_dependency_baseline.json` 棘轮（只减不增、stale 必删、`internal/agent`/`internal/drama` 零豁免）；`logicalmodel` 已移除 `creationplatform` 依赖。
+- 已实现：`internal/drama`、`internal/project` 新建；`internal/shortplay`、`ecommerceagent/catalog/knowledge/skills`、`creationplatform`、`task`/`taskadapters`、`ark` 收口 Port/DTO/纯规则；ecommerce 18 个 app 文件迁出，app 生产文件 624 → 606。
+- 自动验证：`go build -p 1 ./...`、`go vet ./...`、架构守卫、`--base origin/main`、各领域目标测试、app 四片（结果见 `docs/design/phase2-o3-de-stage0-stage1-closeout-2026-12-08.md`）。
+- [ ] 真实 PostgreSQL/Redis：task control claim 灰度、混合队列、终态 SinkRouter、drama/shortplay/ecommerce 提交与物化。
+- [ ] 真实 Worker/模型/浏览器：task grant 轮换、短剧 materializer、ecommerce authorizer/sink/binding、管理端与画布结果落点。
+- [ ] `internal/agent/` 落地（Stage 2 E1/E2）、D5 consumer wiring、`cmd/server` 直装与 `internal/app` 清零（Stage 3）。
+- [ ] `ARK-O3-01` 剩余 2 条、`O3-TASK-MATERIALIZER-PORT-01`、`O3-GENERATION-CYCLE-01` 与各域 `*-APP/STORE/SUBMIT` 债务。
+
 ## task 控制面 0→1（canvas 首个消费者）
 
 - 已实现：canvas 命令提交同事务写 `tasks` + `task_control_bindings`；`FinishClaimed` 按 binding 的 consumer 经唯一 `SinkRouter` 投递；`ClaimNext` 校验 `identity/worker` 签名 grant 并按 consumer 过滤；无 binding 的遗留行由 legacy 路径消化；canvas storyboard/bridge/creation 主体改由 authz 铸造，生产代码中空 `commands.ServiceOptions{}` 归零。
