@@ -120,6 +120,16 @@ func (r *Repository) TaskControlBindingForTask(taskID string) (*model.TaskContro
 	return &binding, nil
 }
 
+// CreateTaskControlBinding inserts the binding row. It runs on whatever handle
+// the repository holds, so a transaction-scoped repository writes the binding
+// inside the same transaction as its task row.
+func (r *Repository) CreateTaskControlBinding(binding *model.TaskControlBinding) error {
+	if binding == nil {
+		return errors.New("task control: binding is required")
+	}
+	return r.db.Create(binding).Error
+}
+
 // TaskForControlOwner reads one task only within the derived owner scope.
 func (r *Repository) TaskForControlOwner(ownerKind, ownerID, taskID string) (*model.Task, error) {
 	var value model.Task

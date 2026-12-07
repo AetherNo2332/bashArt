@@ -338,11 +338,8 @@ func (s *ControlService) ready(ctx context.Context) error {
 }
 
 func (s *ControlService) authorizeTarget(ctx context.Context, principal identity.Principal, target TargetRef) (repository.TaskControlGrant, error) {
-	grant, err := s.targets.Authorize(ctx, principal, identity.CapabilityWrite, target)
+	grant, err := s.authorizeIdentityTarget(ctx, principal, target)
 	if err != nil {
-		return repository.TaskControlGrant{}, fmt.Errorf("%w: %v", ErrTargetUnauthorized, err)
-	}
-	if err := s.verifyGrant(principal, target, grant); err != nil {
 		return repository.TaskControlGrant{}, err
 	}
 	capabilities, err := json.Marshal(grant.Capabilities)
@@ -353,6 +350,20 @@ func (s *ControlService) authorizeTarget(ctx context.Context, principal identity
 		ID: grant.ID, Subject: grant.Subject, CapabilitiesJSON: string(capabilities),
 		Epoch: grant.Epoch, ExpiresAt: grant.ExpiresAt,
 	}, nil
+}
+
+// authorizeIdentityTarget is the shared authorization path: it asks the
+// registered authorizer and re-verifies the full authority tuple before
+// returning the identity grant unchanged.
+func (s *ControlService) authorizeIdentityTarget(ctx context.Context, principal identity.Principal, target TargetRef) (identity.Grant, error) {
+	grant, err := s.targets.Authorize(ctx, principal, identity.CapabilityWrite, target)
+	if err != nil {
+		return identity.Grant{}, fmt.Errorf("%w: %v", ErrTargetUnauthorized, err)
+	}
+	if err := s.verifyGrant(principal, target, grant); err != nil {
+		return identity.Grant{}, err
+	}
+	return grant, nil
 }
 
 // verifyGrant re-checks the full authority tuple even though the registry
