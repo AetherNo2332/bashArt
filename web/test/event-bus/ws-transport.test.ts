@@ -221,4 +221,122 @@ describe("event-bus WS transport", () => {
         expect(factory.sockets[0].sent).toHaveLength(0);
         handle.close();
     });
+
+    test("CONNECTING 建连超时关闭旧 socket 并退避重连", () => {
+        const scheduler = createScheduler();
+        const factory = socketFactory();
+        const states: SSEConnectionState[] = [];
+        const transport = createWSTransport({
+            createSocket: factory.createSocket,
+            schedule: scheduler.schedule,
+            clear: scheduler.clear,
+            connectTimeoutMs: 1000,
+            heartbeatTimeoutMs: 5000,
+            backoffBaseMs: 500,
+            random: () => 0,
+        });
+        const handle = transport.connect({ url: "wss://example.test/realtime", onMessage: () => undefined, onConnectionChange: (state) => states.push(state) });
+
+        expect(factory.sockets).toHaveLength(1);
+        expect(scheduler.pending().some((task) => task.delay === 1000)).toBe(true);
+        scheduler.runNext();
+        expect(factory.sockets[0].closed).toBe(true);
+        expect(factory.sockets[0].onopen).toBeNull();
+        expect(states).toContain("reconnecting");
+
+        const retry = scheduler.pending().find((task) => task.delay === 400);
+        if (!retry) throw new Error("retry timer missing");
+        scheduler.run(retry.id);
+        expect(factory.sockets).toHaveLength(2);
+        expect(scheduler.pending().some((task) => task.delay === 1000)).toBe(true);
+
+        factory.sockets[1].open();
+        expect(states.filter((state) => state === "connected")).toHaveLength(1);
+        expect(scheduler.pending().some((task) => task.delay === 5000)).toBe(true);
+        handle.close();
+        expect(scheduler.pending()).toHaveLength(0);
+    });
+
+    test("迟到的旧 socket onopen 不得生效", () => {
+        const scheduler = createScheduler();
+        const factory = socketFactory();
+        const states: SSEConnectionState[] = [];
+        const transport = createWSTransport({
+            createSocket: factory.createSocket,
+            schedule: scheduler.schedule,
+            clear: scheduler.clear,
+            connectTimeoutMs: 1000,
+            heartbeatTimeoutMs: 5000,
+            backoffBaseMs: 500,
+            random: () => 0,
+        });
+        const handle = transport.connect({ url: "wss://example.test/realtime", onMessage: () => undefined, onConnectionChange: (state) => states.push(state) });
+        const lateOpen = factory.sockets[0].onopen;
+
+        scheduler.runNext();
+        const retry = scheduler.pending().find((task) => task.delay === 400);
+        if (!retry) throw new Error("retry timer missing");
+        scheduler.run(retry.id);
+        expect(factory.sockets).toHaveLength(2);
+
+        lateOpen?.();
+        expect(states.filter((state) => state === "connected")).toHaveLength(0);
+        expect(scheduler.pending().some((task) => task.delay === 5000)).toBe(false);
+
+        factory.sockets[1].open();
+        expect(states.filter((state) => state === "connected")).toHaveLength(1);
+        handle.close();
+    });
+
+    test("close 在 CONNECTING 阶段清理 timer 且不重连、不报错", () => {
+        const scheduler = createScheduler();
+        const factory = socketFactory();
+        const errors: unknown[] = [];
+        const states: SSEConnectionState[] = [];
+        const transport = createWSTransport({ createSocket: factory.createSocket, schedule: scheduler.schedule, clear: scheduler.clear, connectTimeoutMs: 1000 });
+        const handle = transport.connect({
+            url: "wss://example.test/realtime",
+            onMessage: () => undefined,
+            onError: (error) => errors.push(error),
+            onConnectionChange: (state) => states.push(state),
+        });
+
+        expect(scheduler.pending()).toHaveLength(1);
+        handle.close();
+        handle.close();
+        expect(scheduler.pending()).toHaveLength(0);
+        expect(factory.sockets[0].closed).toBe(true);
+        expect(factory.sockets[0].onopen).toBeNull();
+        expect(errors).toHaveLength(0);
+        expect(states).toEqual(["connecting"]);
+    });
+
+    test("外部 abort 在 CONNECTING 阶段清理 timer 且不重连", () => {
+        const scheduler = createScheduler();
+        const factory = socketFactory();
+        const controller = new AbortController();
+        const transport = createWSTransport({ createSocket: factory.createSocket, schedule: scheduler.schedule, clear: scheduler.clear, connectTimeoutMs: 1000 });
+        transport.connect({ url: "wss://example.test/realtime", signal: controller.signal, onMessage: () => undefined });
+
+        expect(scheduler.pending()).toHaveLength(1);
+        controller.abort();
+        expect(scheduler.pending()).toHaveLength(0);
+        expect(factory.sockets[0].closed).toBe(true);
+        expect(factory.sockets[0].onopen).toBeNull();
+    });
+
+    test("close 后迟到的旧 onopen 不生效", () => {
+        const scheduler = createScheduler();
+        const factory = socketFactory();
+        const states: SSEConnectionState[] = [];
+        const transport = createWSTransport({ createSocket: factory.createSocket, schedule: scheduler.schedule, clear: scheduler.clear, connectTimeoutMs: 5000 });
+        const handle = transport.connect({ url: "wss://example.test/realtime", onMessage: () => undefined, onConnectionChange: (state) => states.push(state) });
+        const lateOpen = factory.sockets[0].onopen;
+
+        handle.close();
+        expect(scheduler.pending()).toHaveLength(0);
+        lateOpen?.();
+        expect(states).toEqual(["connecting"]);
+        expect(scheduler.pending()).toHaveLength(0);
+    });
 });

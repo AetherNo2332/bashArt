@@ -5,6 +5,7 @@ export type SSEConnectionState = "connecting" | "connected" | "reconnecting" | "
 export type SSETransportOptions = {
     fetch?: typeof fetch;
     heartbeatTimeoutMs?: number;
+    connectTimeoutMs?: number;
     maxRetries?: number;
     backoffBaseMs?: number;
     backoffMaxMs?: number;
@@ -27,6 +28,13 @@ export type SSESubscribeRequest = {
 };
 
 export type SSEHandle = { close(): void; cursor(): string | undefined };
+
+type Attempt = {
+    controller: AbortController;
+    reader?: ReadableStreamDefaultReader<Uint8Array>;
+    connectTimer?: unknown;
+    watchdogTimer?: unknown;
+};
 
 class FatalStreamError extends Error {
     constructor(message: string) {
@@ -78,6 +86,7 @@ async function cancelBody(response: Response): Promise<void> {
 export function createSSETransport(options: SSETransportOptions = {}): { subscribe(request: SSESubscribeRequest): SSEHandle } {
     const fetchImpl = options.fetch ?? fetch;
     const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 45_000;
+    const connectTimeoutMs = options.connectTimeoutMs ?? heartbeatTimeoutMs;
     const maxRetries = typeof options.maxRetries === "number" && options.maxRetries >= 0 ? options.maxRetries : Number.POSITIVE_INFINITY;
     const backoffBaseMs = options.backoffBaseMs ?? 500;
     const backoffMaxMs = options.backoffMaxMs ?? 30_000;
@@ -93,21 +102,34 @@ export function createSSETransport(options: SSETransportOptions = {}): { subscri
             let closed = false;
             let cursor = request.cursor ? request.cursor : undefined;
             let failures = 0;
-            let attemptController: AbortController | undefined;
-            let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-            let watchdogTimer: unknown;
+            let currentAttempt: Attempt | undefined;
             let retryTimer: unknown;
 
-            const clearWatchdog = () => {
-                if (watchdogTimer === undefined) return;
-                clear(watchdogTimer);
-                watchdogTimer = undefined;
-            };
             const clearRetry = () => {
                 if (retryTimer === undefined) return;
                 clear(retryTimer);
                 retryTimer = undefined;
             };
+            const clearConnectTimer = (attempt: Attempt) => {
+                if (attempt.connectTimer === undefined) return;
+                clear(attempt.connectTimer);
+                attempt.connectTimer = undefined;
+            };
+            const clearWatchdog = (attempt: Attempt) => {
+                if (attempt.watchdogTimer === undefined) return;
+                clear(attempt.watchdogTimer);
+                attempt.watchdogTimer = undefined;
+            };
+            const cancelReader = (attempt: Attempt) => {
+                const reader = attempt.reader;
+                attempt.reader = undefined;
+                if (reader) void reader.cancel().catch(() => undefined);
+            };
+            const isActive = (attempt: Attempt) => !closed && !request.signal?.aborted && currentAttempt === attempt && !attempt.controller.signal.aborted;
+
+            function removeAbortListener() {
+                request.signal?.removeEventListener("abort", onExternalAbort);
+            }
 
             function onExternalAbort() {
                 shutdown();
@@ -116,41 +138,33 @@ export function createSSETransport(options: SSETransportOptions = {}): { subscri
             function shutdown() {
                 if (closed) return;
                 closed = true;
-                clearWatchdog();
                 clearRetry();
-                request.signal?.removeEventListener("abort", onExternalAbort);
-                attemptController?.abort();
-                const activeReader = reader;
-                reader = undefined;
-                if (activeReader) void activeReader.cancel().catch(() => undefined);
+                const attempt = currentAttempt;
+                currentAttempt = undefined;
+                if (attempt) {
+                    clearConnectTimer(attempt);
+                    clearWatchdog(attempt);
+                    attempt.controller.abort();
+                    cancelReader(attempt);
+                }
+                removeAbortListener();
             }
 
-            function stop(error: unknown) {
+            function disconnect(error: unknown) {
                 if (closed) return;
-                clearWatchdog();
-                clearRetry();
-                request.signal?.removeEventListener("abort", onExternalAbort);
                 closed = true;
-                attemptController?.abort();
-                const activeReader = reader;
-                reader = undefined;
-                if (activeReader) void activeReader.cancel().catch(() => undefined);
+                clearRetry();
+                const attempt = currentAttempt;
+                currentAttempt = undefined;
+                if (attempt) {
+                    clearConnectTimer(attempt);
+                    clearWatchdog(attempt);
+                    attempt.controller.abort();
+                    cancelReader(attempt);
+                }
+                removeAbortListener();
                 request.onConnectionChange?.("disconnected");
                 request.onError?.(error);
-            }
-
-            function armWatchdog() {
-                clearWatchdog();
-                if (closed) return;
-                watchdogTimer = schedule(() => {
-                    watchdogTimer = undefined;
-                    if (closed) return;
-                    // Abort the attempt and cancel the body so a blocked read cannot keep the loop alive.
-                    attemptController?.abort();
-                    const activeReader = reader;
-                    reader = undefined;
-                    if (activeReader) void activeReader.cancel().catch(() => undefined);
-                }, heartbeatTimeoutMs);
             }
 
             function scheduleReconnect(retryAfterMs: number) {
@@ -167,6 +181,40 @@ export function createSSETransport(options: SSETransportOptions = {}): { subscri
                 }, delay);
             }
 
+            function failAttempt(attempt: Attempt, error: unknown, retryAfterMs: number) {
+                if (!isActive(attempt)) return;
+                clearConnectTimer(attempt);
+                clearWatchdog(attempt);
+                currentAttempt = undefined;
+                attempt.controller.abort();
+                cancelReader(attempt);
+                failures += 1;
+                if (failures > maxRetries) {
+                    disconnect(error);
+                    return;
+                }
+                scheduleReconnect(retryAfterMs);
+            }
+
+            function armConnectTimeout(attempt: Attempt) {
+                clearConnectTimer(attempt);
+                attempt.connectTimer = schedule(() => {
+                    attempt.connectTimer = undefined;
+                    if (!isActive(attempt)) return;
+                    failAttempt(attempt, new Error("SSE connect timeout"), 0);
+                }, connectTimeoutMs);
+            }
+
+            function armWatchdog(attempt: Attempt) {
+                clearWatchdog(attempt);
+                if (!isActive(attempt)) return;
+                attempt.watchdogTimer = schedule(() => {
+                    attempt.watchdogTimer = undefined;
+                    if (!isActive(attempt)) return;
+                    failAttempt(attempt, new Error("SSE heartbeat timeout"), 0);
+                }, heartbeatTimeoutMs);
+            }
+
             function dispatch(messages: SSEMessage[]) {
                 for (const message of messages) {
                     if (closed || request.signal?.aborted) return;
@@ -180,20 +228,22 @@ export function createSSETransport(options: SSETransportOptions = {}): { subscri
                 if (closed || request.signal?.aborted) return;
                 clearRetry();
                 if (failures === 0) request.onConnectionChange?.("connecting");
-                const attempt = new AbortController();
-                attemptController = attempt;
+                const attempt: Attempt = { controller: new AbortController() };
+                currentAttempt = attempt;
                 let retryAfterMs = 0;
+                armConnectTimeout(attempt);
                 try {
                     const response = await fetchImpl(appendAfter(request.url, cursor), {
                         method: "GET",
                         headers: buildHeaders(request, cursor),
                         credentials: "include",
-                        signal: attempt.signal,
+                        signal: attempt.controller.signal,
                     });
-                    if (closed || request.signal?.aborted) {
+                    if (!isActive(attempt)) {
                         await cancelBody(response);
                         return;
                     }
+                    clearConnectTimer(attempt);
                     if (!response.ok) {
                         retryAfterMs = parseRetryAfter(response.headers.get("retry-after"), now());
                         await cancelBody(response);
@@ -213,44 +263,38 @@ export function createSSETransport(options: SSETransportOptions = {}): { subscri
                         throw new FatalStreamError("SSE response has no body");
                     }
                     const activeReader = response.body.getReader();
-                    reader = activeReader;
+                    attempt.reader = activeReader;
                     const parser = createSSEParser();
                     const decoder = new TextDecoder();
                     request.onConnectionChange?.("connected");
-                    armWatchdog();
+                    armWatchdog(attempt);
                     for (;;) {
-                        if (closed || request.signal?.aborted) return;
+                        if (!isActive(attempt)) return;
                         const { value, done } = await activeReader.read();
-                        if (closed || request.signal?.aborted) return;
+                        if (!isActive(attempt)) return;
                         if (done) {
                             dispatch(parser.push(decoder.decode()));
                             dispatch(parser.flush());
                             break;
                         }
                         if (value?.length) {
-                            armWatchdog();
+                            armWatchdog(attempt);
                             dispatch(parser.push(decoder.decode(value, { stream: true })));
                         }
                     }
                     throw new Error("SSE stream ended");
                 } catch (error) {
-                    if (closed || request.signal?.aborted) return;
+                    if (!isActive(attempt)) return;
                     if (error instanceof FatalStreamError) {
-                        stop(error);
+                        disconnect(error);
                         return;
                     }
-                    failures += 1;
-                    if (failures > maxRetries) {
-                        stop(error);
-                        return;
-                    }
-                    scheduleReconnect(retryAfterMs);
+                    failAttempt(attempt, error, retryAfterMs);
                 } finally {
-                    clearWatchdog();
-                    if (attemptController === attempt) attemptController = undefined;
-                    const activeReader = reader;
-                    reader = undefined;
-                    if (activeReader) void activeReader.cancel().catch(() => undefined);
+                    clearConnectTimer(attempt);
+                    clearWatchdog(attempt);
+                    if (currentAttempt === attempt) currentAttempt = undefined;
+                    cancelReader(attempt);
                 }
             }
 

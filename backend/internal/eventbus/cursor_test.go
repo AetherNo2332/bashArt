@@ -2,6 +2,9 @@ package eventbus
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -42,12 +45,18 @@ func TestMergeCursorHeaderFirst(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "both empty", query: "", header: "", want: ""},
-		{name: "header wins", query: "4", header: "9", want: "9"},
-		{name: "header wins even when smaller", query: "9", header: "4", want: "4"},
-		{name: "query fallback", query: "7", header: "", want: "7"},
-		{name: "invalid header", query: "7", header: "bad", wantErr: true},
-		{name: "invalid query", query: "bad", header: "", wantErr: true},
-		{name: "invalid header with valid query", query: "7", header: "-1", wantErr: true},
+		{name: "header wins opaque", query: "4", header: "evt-9", want: "evt-9"},
+		{name: "header wins even when numeric smaller", query: "9", header: "4", want: "4"},
+		{name: "query fallback", query: "evt-query", header: "", want: "evt-query"},
+		{name: "numeric token is opaque too", query: "", header: "007", want: "007"},
+		{name: "safe alphabet", query: "", header: "AZaz09-_.:~", want: "AZaz09-_.:~"},
+		{name: "invalid header newline", query: "7", header: "bad\n", wantErr: true},
+		{name: "invalid query nul", query: "bad\x00", header: "", wantErr: true},
+		{name: "invalid header with valid query", query: "7", header: "bad\x00", wantErr: true},
+		{name: "invalid space", query: "", header: "bad token", wantErr: true},
+		{name: "invalid non-ascii", query: "", header: "游标", wantErr: true},
+		{name: "invalid plus", query: "", header: "evt+1", wantErr: true},
+		{name: "overlong", query: "", header: strings.Repeat("a", maxCursorTokenLength+1), wantErr: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -68,18 +77,34 @@ func TestMergeCursorHeaderFirst(t *testing.T) {
 	}
 }
 
-func TestMergeCursorInvalidNumbers(t *testing.T) {
-	invalid := []string{"abc", "-1", "+1", "1.5", " 1", "1 ", "0x10", "9223372036854775808"}
+func TestMergeCursorMaxRejectsNonNumeric(t *testing.T) {
+	invalid := []string{"abc", "-1", "+1", "1.5", " 1", "1 ", "0x10", "9223372036854775808", "evt-uuid"}
 	for _, raw := range invalid {
 		if _, err := MergeCursor(raw, "", CursorMax); !errors.Is(err, ErrInvalidCursor) {
 			t.Fatalf("query %q under CursorMax: error = %v, want ErrInvalidCursor", raw, err)
 		}
+		if _, err := MergeCursor("", raw, CursorMax); !errors.Is(err, ErrInvalidCursor) {
+			t.Fatalf("header %q under CursorMax: error = %v, want ErrInvalidCursor", raw, err)
+		}
+	}
+	if _, err := MergeCursor("2", "bad\n", CursorMax); !errors.Is(err, ErrInvalidCursor) {
+		t.Fatalf("invalid header must fail CursorMax: %v", err)
+	}
+}
+
+func TestMergeCursorHeaderFirstRejectsUnsafeTokens(t *testing.T) {
+	unsafe := []string{
+		"bad\n", "bad\r", "bad\x00", "bad\t", "bad token", "bad/segment",
+		"bad\\segment", `bad"quote`, "bad+plus", "bad%percent", "游标",
+		strings.Repeat("a", maxCursorTokenLength+1),
+	}
+	for _, raw := range unsafe {
 		if _, err := MergeCursor("", raw, CursorHeaderFirst); !errors.Is(err, ErrInvalidCursor) {
 			t.Fatalf("header %q under header-first: error = %v, want ErrInvalidCursor", raw, err)
 		}
-	}
-	if _, err := MergeCursor("2", "bad", CursorMax); !errors.Is(err, ErrInvalidCursor) {
-		t.Fatalf("invalid header must fail CursorMax: %v", err)
+		if _, err := MergeCursor(raw, "", CursorHeaderFirst); !errors.Is(err, ErrInvalidCursor) {
+			t.Fatalf("query %q under header-first: error = %v, want ErrInvalidCursor", raw, err)
+		}
 	}
 }
 
@@ -119,6 +144,51 @@ func TestMergeCursorPolicyDivergence(t *testing.T) {
 	}
 	if aheadHeader != "9" || aheadHeaderFirst != "9" {
 		t.Fatalf("header-ahead case should agree: max=%q header-first=%q", aheadHeader, aheadHeaderFirst)
+	}
+}
+
+func TestCursorOpaqueRoundTrip(t *testing.T) {
+	for _, id := range []string{"evt-uuid", "AZaz09-_.:~", "007"} {
+		cursor := CursorForEnvelope(Envelope{ID: id})
+		if cursor != Cursor(id) {
+			t.Fatalf("emitted cursor = %q, want %q", cursor, id)
+		}
+		merged, err := MergeCursor("", string(cursor), CursorHeaderFirst)
+		if err != nil {
+			t.Fatalf("header-first rejected emitted cursor %q: %v", cursor, err)
+		}
+		if merged != cursor {
+			t.Fatalf("round trip changed cursor: got %q, want %q", merged, cursor)
+		}
+
+		request := httptest.NewRequest(http.MethodGet, "/stream", nil)
+		request.Header.Set("Last-Event-ID", string(cursor))
+		parsed, err := ParseCursor(request, CursorHeaderFirst)
+		if err != nil {
+			t.Fatalf("ParseCursor rejected emitted cursor %q: %v", cursor, err)
+		}
+		if parsed != cursor {
+			t.Fatalf("ParseCursor changed cursor: got %q, want %q", parsed, cursor)
+		}
+	}
+}
+
+func TestCursorForEnvelopeUnsafeIDIsOmitted(t *testing.T) {
+	unsafe := []string{
+		"bad\nid", "bad\rid", "bad\x00id", "bad\tid", "bad id", "bad/id",
+		"bad\\id", `bad"id`, "bad+id", "bad%id", "游标",
+		strings.Repeat("a", maxCursorTokenLength+1),
+	}
+	for _, id := range unsafe {
+		if got := CursorForEnvelope(Envelope{ID: id}); got != "" {
+			t.Fatalf("unsafe id %q emitted cursor %q", id, got)
+		}
+	}
+	if got := CursorForEnvelope(Envelope{ID: "bad\nid", Seq: 5}); got != "5" {
+		t.Fatalf("numeric sequence should win for unsafe id: %q", got)
+	}
+	if got := CursorForEnvelope(Envelope{ID: ""}); got != "" {
+		t.Fatalf("empty id emitted cursor %q", got)
 	}
 }
 

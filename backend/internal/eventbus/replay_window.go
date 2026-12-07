@@ -31,8 +31,10 @@ func NewReplayWindow(capacity int) *ReplayWindow {
 }
 
 // Append records an envelope with a positive sequence. Duplicate sequences keep
-// the first copy, which makes race retries deterministic. The return value is
-// the number of older envelopes evicted by this append.
+// the first copy, which makes race retries deterministic. Once the window is
+// full it keeps the highest sequences: a newer sequence replaces the current
+// minimum, while a late old sequence is discarded. The return value is the
+// number of retained envelopes evicted by this append.
 func (w *ReplayWindow) Append(envelope Envelope) int {
 	if envelope.Seq <= 0 {
 		return 0
@@ -47,18 +49,27 @@ func (w *ReplayWindow) Append(envelope Envelope) int {
 	}
 	roomKey := envelope.Scope.Key()
 	events := w.rooms[roomKey]
-	for _, existing := range events {
+	minIndex := -1
+	for index, existing := range events {
 		if existing.Seq == envelope.Seq {
 			return 0
 		}
+		if minIndex == -1 || existing.Seq < events[minIndex].Seq {
+			minIndex = index
+		}
 	}
-	evicted := 0
-	if overflow := len(events) - w.capacity + 1; overflow > 0 {
-		events = events[overflow:]
-		evicted = overflow
+	if len(events) < w.capacity {
+		w.rooms[roomKey] = append(events, envelope)
+		return 0
 	}
-	w.rooms[roomKey] = append(events, envelope)
-	return evicted
+	if minIndex == -1 || envelope.Seq <= events[minIndex].Seq {
+		// The window already retains newer sequences; dropping the new event
+		// preserves the highest-capacity contract.
+		return 0
+	}
+	events[minIndex] = envelope
+	w.rooms[roomKey] = events
+	return 1
 }
 
 // Replay returns envelopes with Seq greater than after, oldest first. An empty

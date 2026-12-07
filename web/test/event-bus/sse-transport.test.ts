@@ -69,6 +69,16 @@ function fetchRecorder(factory: (call: number) => Response | Promise<Response>) 
     return { fetchImpl, calls };
 }
 
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+        resolve = resolvePromise;
+        reject = rejectPromise;
+    });
+    return { promise, resolve, reject };
+}
+
 describe("event-bus SSE transport", () => {
     test("正常帧、id 游标、after 与 Last-Event-ID 同发", async () => {
         const scheduler = createScheduler();
@@ -114,12 +124,13 @@ describe("event-bus SSE transport", () => {
             schedule: scheduler.schedule,
             clear: scheduler.clear,
             heartbeatTimeoutMs: 1000,
+            connectTimeoutMs: 5000,
             backoffBaseMs: 500,
             random: () => 0,
         });
         const handle = transport.subscribe({ url: "/events", onMessage: () => undefined, onConnectionChange: (state) => states.push(state) });
 
-        await waitFor(() => calls.length === 1 && scheduler.pending().some((task) => task.delay === 1000), "watchdog");
+        await waitFor(() => calls.length === 1 && states.includes("connected") && scheduler.pending().some((task) => task.delay === 1000), "watchdog");
         const watchdog = scheduler.pending().find((task) => task.delay === 1000);
         if (!watchdog) throw new Error("watchdog missing");
         scheduler.run(watchdog.id);
@@ -229,12 +240,13 @@ describe("event-bus SSE transport", () => {
     test("close 中断读取、清理 timer 且不报错", async () => {
         const scheduler = createScheduler();
         let canceled = 0;
+        const states: SSEConnectionState[] = [];
         const { fetchImpl, calls } = fetchRecorder(() => streamResponse([], { onCancel: () => (canceled += 1) }));
         const errors: unknown[] = [];
-        const transport = createSSETransport({ fetch: fetchImpl, schedule: scheduler.schedule, clear: scheduler.clear, heartbeatTimeoutMs: 1000 });
-        const handle = transport.subscribe({ url: "/events", onMessage: () => undefined, onError: (error) => errors.push(error) });
+        const transport = createSSETransport({ fetch: fetchImpl, schedule: scheduler.schedule, clear: scheduler.clear, heartbeatTimeoutMs: 1000, connectTimeoutMs: 5000 });
+        const handle = transport.subscribe({ url: "/events", onMessage: () => undefined, onError: (error) => errors.push(error), onConnectionChange: (state) => states.push(state) });
 
-        await waitFor(() => calls.length === 1 && scheduler.pending().length > 0, "connected stream");
+        await waitFor(() => calls.length === 1 && states.includes("connected") && scheduler.pending().length > 0, "connected stream");
         handle.close();
         handle.close();
         await waitFor(() => canceled === 1, "reader cancellation");
@@ -244,21 +256,132 @@ describe("event-bus SSE transport", () => {
         expect(calls).toHaveLength(1);
     });
 
-    test("外部 signal abort 不重连、不报错", async () => {
+    test("外部 signal abort 中断已建立连接且不重连、不报错", async () => {
         const scheduler = createScheduler();
         let canceled = 0;
+        const states: SSEConnectionState[] = [];
         const { fetchImpl, calls } = fetchRecorder(() => streamResponse([], { onCancel: () => (canceled += 1) }));
         const controller = new AbortController();
         const errors: unknown[] = [];
-        const transport = createSSETransport({ fetch: fetchImpl, schedule: scheduler.schedule, clear: scheduler.clear });
-        transport.subscribe({ url: "/events", signal: controller.signal, onMessage: () => undefined, onError: (error) => errors.push(error) });
+        const transport = createSSETransport({ fetch: fetchImpl, schedule: scheduler.schedule, clear: scheduler.clear, heartbeatTimeoutMs: 1000, connectTimeoutMs: 5000 });
+        transport.subscribe({ url: "/events", signal: controller.signal, onMessage: () => undefined, onError: (error) => errors.push(error), onConnectionChange: (state) => states.push(state) });
 
-        await waitFor(() => calls.length === 1 && scheduler.pending().length > 0, "stream started");
+        await waitFor(() => calls.length === 1 && states.includes("connected") && scheduler.pending().length > 0, "stream started");
         controller.abort();
         await waitFor(() => canceled === 1, "reader cancellation after abort");
         await new Promise((resolve) => setTimeout(resolve, 5));
         expect(errors).toHaveLength(0);
         expect(scheduler.pending()).toHaveLength(0);
         expect(calls).toHaveLength(1);
+    });
+
+    test("建连 watchdog：等待响应头超时进入退避", async () => {
+        const scheduler = createScheduler();
+        const { fetchImpl, calls } = fetchRecorder(() => new Promise<Response>(() => undefined));
+        const states: SSEConnectionState[] = [];
+        const transport = createSSETransport({
+            fetch: fetchImpl,
+            schedule: scheduler.schedule,
+            clear: scheduler.clear,
+            connectTimeoutMs: 1000,
+            heartbeatTimeoutMs: 5000,
+            backoffBaseMs: 500,
+            random: () => 0,
+        });
+        const handle = transport.subscribe({ url: "/events", onMessage: () => undefined, onConnectionChange: (state) => states.push(state) });
+
+        expect(scheduler.pending().some((task) => task.delay === 1000)).toBe(true);
+        scheduler.runNext();
+        await waitFor(() => scheduler.pending().some((task) => task.delay === 400), "retry after connect timeout");
+        expect(states).toContain("reconnecting");
+
+        scheduler.runNext();
+        await waitFor(() => calls.length === 2, "second connect attempt");
+        expect(scheduler.pending().some((task) => task.delay === 1000)).toBe(true);
+        handle.close();
+        expect(scheduler.pending()).toHaveLength(0);
+    });
+
+    test("建连超时后迟到的响应不得重新生效", async () => {
+        const scheduler = createScheduler();
+        let lateCanceled = 0;
+        const first = deferred<Response>();
+        const lateResponse = streamResponse(["data: late\n\n"], { onCancel: () => (lateCanceled += 1) });
+        const { fetchImpl, calls } = fetchRecorder((call) => (call === 1 ? first.promise : streamResponse([])));
+        const messages: SSEMessage[] = [];
+        const states: SSEConnectionState[] = [];
+        const transport = createSSETransport({
+            fetch: fetchImpl,
+            schedule: scheduler.schedule,
+            clear: scheduler.clear,
+            connectTimeoutMs: 1000,
+            heartbeatTimeoutMs: 5000,
+            backoffBaseMs: 500,
+            random: () => 0,
+        });
+        const handle = transport.subscribe({ url: "/events", onMessage: (message) => messages.push(message), onConnectionChange: (state) => states.push(state) });
+
+        scheduler.runNext();
+        await waitFor(() => scheduler.pending().some((task) => task.delay === 400), "retry after connect timeout");
+        scheduler.runNext();
+        await waitFor(() => calls.length === 2 && states.filter((state) => state === "connected").length === 1, "second attempt connected");
+        expect(scheduler.pending().length).toBeGreaterThan(0);
+
+        first.resolve(lateResponse);
+        await waitFor(() => lateCanceled === 1, "late response cancellation");
+        expect(messages).toEqual([]);
+        expect(states.filter((state) => state === "connected")).toHaveLength(1);
+        expect(scheduler.pending().length).toBeGreaterThan(0);
+        handle.close();
+        expect(scheduler.pending()).toHaveLength(0);
+    });
+
+    test("close 在建连等待期清理 timer 且不报错", () => {
+        const scheduler = createScheduler();
+        const { fetchImpl } = fetchRecorder(() => new Promise<Response>(() => undefined));
+        const errors: unknown[] = [];
+        const states: SSEConnectionState[] = [];
+        const transport = createSSETransport({ fetch: fetchImpl, schedule: scheduler.schedule, clear: scheduler.clear, connectTimeoutMs: 1000 });
+        const handle = transport.subscribe({ url: "/events", onMessage: () => undefined, onError: (error) => errors.push(error), onConnectionChange: (state) => states.push(state) });
+
+        expect(scheduler.pending()).toHaveLength(1);
+        handle.close();
+        handle.close();
+        expect(scheduler.pending()).toHaveLength(0);
+        expect(errors).toHaveLength(0);
+        expect(states).toEqual(["connecting"]);
+    });
+
+    test("外部 abort 在建连等待期清理 timer 且不报错", () => {
+        const scheduler = createScheduler();
+        const { fetchImpl } = fetchRecorder(() => new Promise<Response>(() => undefined));
+        const controller = new AbortController();
+        const errors: unknown[] = [];
+        const transport = createSSETransport({ fetch: fetchImpl, schedule: scheduler.schedule, clear: scheduler.clear, connectTimeoutMs: 1000 });
+        transport.subscribe({ url: "/events", signal: controller.signal, onMessage: () => undefined, onError: (error) => errors.push(error) });
+
+        expect(scheduler.pending()).toHaveLength(1);
+        controller.abort();
+        expect(scheduler.pending()).toHaveLength(0);
+        expect(errors).toHaveLength(0);
+    });
+
+    test("close 后迟到的响应被取消且不投递", async () => {
+        const scheduler = createScheduler();
+        let canceled = 0;
+        const first = deferred<Response>();
+        const lateResponse = streamResponse(["data: late\n\n"], { onCancel: () => (canceled += 1) });
+        const { fetchImpl } = fetchRecorder(() => first.promise);
+        const messages: SSEMessage[] = [];
+        const transport = createSSETransport({ fetch: fetchImpl, schedule: scheduler.schedule, clear: scheduler.clear, connectTimeoutMs: 5000 });
+        const handle = transport.subscribe({ url: "/events", onMessage: (message) => messages.push(message) });
+
+        expect(scheduler.pending()).toHaveLength(1);
+        handle.close();
+        expect(scheduler.pending()).toHaveLength(0);
+        first.resolve(lateResponse);
+        await waitFor(() => canceled === 1, "late response cancellation after close");
+        expect(messages).toEqual([]);
+        expect(scheduler.pending()).toHaveLength(0);
     });
 });

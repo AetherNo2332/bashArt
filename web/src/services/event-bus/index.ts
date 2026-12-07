@@ -29,6 +29,7 @@ type SubscriptionRecord = {
     type: string;
     handler: EventHandler;
     dedup: DedupWindow;
+    state: { active: boolean };
     close: () => void;
 };
 
@@ -66,7 +67,9 @@ export function createEventBusClient(options: EventBusClientOptions): EventBusCl
             if (typeof handler !== "function") throw new Error("event-bus: handler must be a function");
             const key = scopeKey(scope);
             const dedup = new DedupWindow(dedupCapacity);
+            const state = { active: true };
             const deliver = (event: EventEnvelope) => {
+                if (closed || !state.active) return;
                 if (!isSameScope(scope, event.scope)) return;
                 if (!dedup.accept(event.eventId)) return;
                 storeCursor(key, cursorFromEnvelope(event));
@@ -74,10 +77,19 @@ export function createEventBusClient(options: EventBusClientOptions): EventBusCl
             };
             const guarded = epochGuard ? epochGuard.wrap(deliver) : deliver;
             const subscription = transport.subscribe(scope, type, guarded);
-            const record: SubscriptionRecord = { key, type, handler: handler as EventHandler, dedup, close: () => subscription.close() };
+            const record: SubscriptionRecord = {
+                key,
+                type,
+                handler: handler as EventHandler,
+                dedup,
+                state,
+                close: () => subscription.close(),
+            };
             subscriptions.add(record);
             return () => {
-                if (!subscriptions.delete(record)) return;
+                if (!record.state.active) return;
+                record.state.active = false;
+                subscriptions.delete(record);
                 record.close();
             };
         },
@@ -88,6 +100,8 @@ export function createEventBusClient(options: EventBusClientOptions): EventBusCl
             const target = handler as EventHandler;
             for (const record of [...subscriptions]) {
                 if (record.key !== key || record.type !== type || record.handler !== target) continue;
+                if (!record.state.active) continue;
+                record.state.active = false;
                 subscriptions.delete(record);
                 record.close();
             }
@@ -106,6 +120,7 @@ export function createEventBusClient(options: EventBusClientOptions): EventBusCl
         close(): void {
             if (closed) return;
             closed = true;
+            for (const record of subscriptions) record.state.active = false;
             for (const record of subscriptions) {
                 record.dedup.clear();
                 record.close();

@@ -13,6 +13,7 @@ export type WebSocketLike = {
 export type WSTransportOptions = {
     createSocket?: (url: string) => WebSocketLike;
     heartbeatTimeoutMs?: number;
+    connectTimeoutMs?: number;
     backoffBaseMs?: number;
     backoffMaxMs?: number;
     jitter?: number;
@@ -54,6 +55,7 @@ function detach(socket: WebSocketLike): void {
 export function createWSTransport(options: WSTransportOptions = {}): { connect(request: WSConnectRequest): WSHandle } {
     const createSocket = options.createSocket ?? defaultCreateSocket;
     const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 45_000;
+    const connectTimeoutMs = options.connectTimeoutMs ?? heartbeatTimeoutMs;
     const backoffBaseMs = options.backoffBaseMs ?? 500;
     const backoffMaxMs = options.backoffMaxMs ?? 30_000;
     const jitter = typeof options.jitter === "number" && Number.isFinite(options.jitter) ? Math.min(1, Math.max(0, options.jitter)) : 0.2;
@@ -68,9 +70,15 @@ export function createWSTransport(options: WSTransportOptions = {}): { connect(r
             let cursor = request.cursor ? request.cursor : undefined;
             let failures = 0;
             let hadOpen = false;
+            let connectTimer: unknown;
             let heartbeatTimer: unknown;
             let retryTimer: unknown;
 
+            const clearConnectTimer = () => {
+                if (connectTimer === undefined) return;
+                clear(connectTimer);
+                connectTimer = undefined;
+            };
             const clearHeartbeat = () => {
                 if (heartbeatTimer === undefined) return;
                 clear(heartbeatTimer);
@@ -82,6 +90,10 @@ export function createWSTransport(options: WSTransportOptions = {}): { connect(r
                 retryTimer = undefined;
             };
 
+            function removeAbortListener() {
+                request.signal?.removeEventListener("abort", onExternalAbort);
+            }
+
             function onExternalAbort() {
                 shutdown();
             }
@@ -89,9 +101,10 @@ export function createWSTransport(options: WSTransportOptions = {}): { connect(r
             function shutdown() {
                 if (closed) return;
                 closed = true;
+                clearConnectTimer();
                 clearHeartbeat();
                 clearRetry();
-                request.signal?.removeEventListener("abort", onExternalAbort);
+                removeAbortListener();
                 const active = socket;
                 socket = undefined;
                 if (active) {
@@ -104,31 +117,11 @@ export function createWSTransport(options: WSTransportOptions = {}): { connect(r
                 }
             }
 
-            function armHeartbeat() {
-                clearHeartbeat();
-                if (closed) return;
-                heartbeatTimer = schedule(() => {
-                    heartbeatTimer = undefined;
-                    if (closed) return;
-                    const stale = socket;
-                    socket = undefined;
-                    if (stale) {
-                        detach(stale);
-                        try {
-                            stale.close();
-                        } catch {
-                            // Ignore a socket that is already closing.
-                        }
-                    }
-                    failures += 1;
-                    scheduleReconnect();
-                }, heartbeatTimeoutMs);
-            }
-
             function scheduleReconnect() {
                 if (closed) return;
-                clearRetry();
+                clearConnectTimer();
                 clearHeartbeat();
+                clearRetry();
                 request.onConnectionChange?.("reconnecting");
                 const exponent = Math.min(Math.max(failures - 1, 0), 30);
                 const base = Math.min(backoffMaxMs, backoffBaseMs * 2 ** exponent);
@@ -140,6 +133,49 @@ export function createWSTransport(options: WSTransportOptions = {}): { connect(r
                     },
                     Math.max(0, base * factor),
                 );
+            }
+
+            function dropSocket(current: WebSocketLike) {
+                if (socket === current) socket = undefined;
+                detach(current);
+                try {
+                    current.close();
+                } catch {
+                    // Ignore a socket that is already closing.
+                }
+            }
+
+            function failSocket(current: WebSocketLike) {
+                if (closed || socket !== current) return;
+                dropSocket(current);
+                clearConnectTimer();
+                clearHeartbeat();
+                failures += 1;
+                scheduleReconnect();
+            }
+
+            function armConnectTimeout(current: WebSocketLike) {
+                clearConnectTimer();
+                connectTimer = schedule(() => {
+                    connectTimer = undefined;
+                    if (closed || socket !== current) return;
+                    failSocket(current);
+                }, connectTimeoutMs);
+            }
+
+            function armHeartbeat() {
+                clearHeartbeat();
+                if (closed) return;
+                heartbeatTimer = schedule(() => {
+                    heartbeatTimer = undefined;
+                    if (closed) return;
+                    const active = socket;
+                    if (active) {
+                        dropSocket(active);
+                        failures += 1;
+                        scheduleReconnect();
+                    }
+                }, heartbeatTimeoutMs);
             }
 
             function serialize(data: unknown): string | undefined {
@@ -175,8 +211,10 @@ export function createWSTransport(options: WSTransportOptions = {}): { connect(r
                     return;
                 }
                 socket = current;
+                armConnectTimeout(current);
                 current.onopen = () => {
                     if (closed || socket !== current) return;
+                    clearConnectTimer();
                     const reconnecting = hadOpen;
                     hadOpen = true;
                     failures = 0;
@@ -192,21 +230,17 @@ export function createWSTransport(options: WSTransportOptions = {}): { connect(r
                     request.onMessage(event.data);
                 };
                 current.onerror = () => {
-                    if (closed || socket !== current) return;
-                    try {
-                        current.close();
-                    } catch {
-                        // Let onclose drive the retry path.
-                    }
+                    failSocket(current);
                 };
                 current.onclose = (event) => {
                     if (closed || socket !== current) return;
                     socket = undefined;
+                    clearConnectTimer();
                     clearHeartbeat();
                     if (event?.code === 1008) {
                         closed = true;
                         clearRetry();
-                        request.signal?.removeEventListener("abort", onExternalAbort);
+                        removeAbortListener();
                         request.onConnectionChange?.("disconnected");
                         return;
                     }

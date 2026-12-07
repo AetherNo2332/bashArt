@@ -2,6 +2,7 @@ package eventbus
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,10 +12,13 @@ import (
 )
 
 const (
-	defaultSSEHeartbeat = 15 * time.Second
-	defaultSSEReplay    = 256
-	sseWriteTimeout     = 10 * time.Second
+	defaultSSEHeartbeat   = 15 * time.Second
+	defaultSSEReplay      = 256
+	sseWriteTimeout       = 10 * time.Second
+	sseMaxReplayEnvelopes = 8192
 )
+
+var errSSEReplayPagination = errors.New("eventbus: replay pagination did not converge")
 
 // SSEFrame is one text/event-stream frame. Data lines are emitted verbatim,
 // one data: prefix per line.
@@ -100,7 +104,9 @@ func NewSSEHandler(subscriber Subscriber, config SSEConfig) *SSEHandler {
 }
 
 // Serve streams one scope over SSE. Subscribe happens before Replay so events
-// published between those two steps are buffered rather than lost.
+// published between those two steps are buffered rather than lost. Replay is
+// paginated to completion before headers are written, so a pagination failure
+// can still be reported as an HTTP error instead of silently truncating history.
 func (h *SSEHandler) Serve(w http.ResponseWriter, r *http.Request, scope Scope) {
 	if h == nil || w == nil || r == nil {
 		return
@@ -121,13 +127,10 @@ func (h *SSEHandler) Serve(w http.ResponseWriter, r *http.Request, scope Scope) 
 	}
 	defer subscription.Close()
 
-	var replayed []Envelope
-	if h.config.Replay != nil {
-		replayed, err = h.config.Replay.Replay(r.Context(), scope, cursor, h.config.ReplayLimit)
-		if err != nil {
-			http.Error(w, "event stream unavailable", http.StatusInternalServerError)
-			return
-		}
+	replayed, err := h.collectReplay(r.Context(), scope, cursor)
+	if err != nil {
+		http.Error(w, "event stream unavailable", http.StatusInternalServerError)
+		return
 	}
 
 	writeSSEHeaders(w)
@@ -140,7 +143,7 @@ func (h *SSEHandler) Serve(w http.ResponseWriter, r *http.Request, scope Scope) 
 			return
 		}
 	}
-	dedup := NewDedupWindow(h.config.ReplayLimit + defaultSubscriptionBuffer)
+	dedup := NewDedupWindow(len(replayed) + defaultSubscriptionBuffer)
 	for _, envelope := range replayed {
 		if !dedup.Accept(envelopeDedupKey(envelope)) {
 			continue
@@ -150,6 +153,36 @@ func (h *SSEHandler) Serve(w http.ResponseWriter, r *http.Request, scope Scope) 
 		}
 	}
 	h.stream(w, r, controller, subscription, dedup)
+}
+
+// collectReplay follows pages until Replay returns fewer than the page size.
+// A non-advancing cursor or an oversized total is an explicit failure, not a
+// silent truncation.
+func (h *SSEHandler) collectReplay(ctx context.Context, scope Scope, after Cursor) ([]Envelope, error) {
+	if h.config.Replay == nil {
+		return nil, nil
+	}
+	limit := h.config.ReplayLimit
+	current := after
+	replayed := make([]Envelope, 0, min(limit, defaultSSEReplay))
+	for {
+		page, err := h.config.Replay.Replay(ctx, scope, current, limit)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) > limit || len(replayed)+len(page) > sseMaxReplayEnvelopes {
+			return nil, errSSEReplayPagination
+		}
+		replayed = append(replayed, page...)
+		if len(page) < limit {
+			return replayed, nil
+		}
+		next := CursorForEnvelope(page[len(page)-1])
+		if next == "" || next == current {
+			return nil, errSSEReplayPagination
+		}
+		current = next
+	}
 }
 
 func writeSSEHeaders(w http.ResponseWriter) {

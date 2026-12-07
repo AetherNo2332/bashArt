@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { EventCursor, EventEnvelope, EventHandler, EventScope } from "@/lib/event-bus/contracts";
-import { createEpochGuard } from "@/lib/event-bus/scope";
-import { isSameScope } from "@/lib/event-bus/scope";
+import { createEpochGuard, isSameScope } from "@/lib/event-bus/scope";
 import { createEventBusClient, type EventBusTransport } from "@/services/event-bus";
+import { createLocalBus } from "@/services/event-bus/local-bus";
 
 const scope: EventScope = { user: "u", domain: "task", id: "t1", epoch: "e1" };
 
@@ -38,6 +38,19 @@ function createFakeTransport(replay?: (target: EventScope, cursor: EventCursor) 
             }
         },
     };
+}
+
+function createLocalClient() {
+    const local = createLocalBus();
+    const client = createEventBusClient({
+        transport: {
+            kind: "local",
+            subscribe(target, type, handler) {
+                return { close: local.subscribe(target, type, handler) };
+            },
+        },
+    });
+    return { local, client };
 }
 
 describe("event-bus client", () => {
@@ -173,5 +186,45 @@ describe("event-bus client", () => {
         fake.emit(envelope(3, "c"));
         fake.emit(envelope(1, "a"));
         expect(received).toEqual(["a", "b", "c", "a"]);
+    });
+
+    test("handler 内 client.close 使快照中的后续订阅失效且游标清空", () => {
+        const { local, client } = createLocalClient();
+        let lateCalls = 0;
+        client.subscribe(scope, "delta", () => client.close());
+        client.subscribe(scope, "delta", () => {
+            lateCalls += 1;
+        });
+        local.publish(scope, "delta", {});
+        expect(lateCalls).toBe(0);
+        expect(client.getCursor(scope)).toEqual({ seq: 0 });
+    });
+
+    test("handler 内 unsubscribe 使快照中的目标订阅失效且不推进游标", () => {
+        const { local, client } = createLocalClient();
+        let lateCalls = 0;
+        const secondHandler = () => {
+            lateCalls += 1;
+        };
+        client.subscribe(scope, "delta", () => client.unsubscribe(scope, "delta", secondHandler));
+        client.subscribe(scope, "delta", secondHandler);
+        local.publish(scope, "delta", {});
+        expect(lateCalls).toBe(0);
+        expect(client.getCursor(scope).seq).toBe(1);
+        client.close();
+    });
+
+    test("handler 内调用返回的取消函数使快照中的目标订阅失效", () => {
+        const { local, client } = createLocalClient();
+        let lateCalls = 0;
+        let stopSecond = () => undefined;
+        client.subscribe(scope, "delta", () => stopSecond());
+        stopSecond = client.subscribe(scope, "delta", () => {
+            lateCalls += 1;
+        });
+        local.publish(scope, "delta", {});
+        expect(lateCalls).toBe(0);
+        expect(client.getCursor(scope).seq).toBe(1);
+        client.close();
     });
 });

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,115 @@ func TestParseCursor(t *testing.T) {
 	}
 	if _, err := ParseCursor(nil, CursorMax); err == nil {
 		t.Fatal("nil request should fail")
+	}
+}
+
+// TestSSEReplayPaginatesBeforeLive is the regression for the reviewer's
+// TestReviewSSEReplayPagination: with three retained events and a page size of
+// two, the handler must finish replaying seq 3 before live seq 4.
+func TestSSEReplayPaginatesBeforeLive(t *testing.T) {
+	bus := NewMemoryBus(MemoryBusOptions{ReplayCapacity: 8})
+	scope := testScope("sse-pages")
+	for _, seq := range []int64{1, 2, 3} {
+		bus.Publish(context.Background(), Envelope{Type: "delta", Scope: scope, Seq: seq})
+	}
+	handler := NewSSEHandler(bus, SSEConfig{Replay: bus, ReplayLimit: 2, Heartbeat: time.Hour})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.Serve(w, r, scope)
+	}))
+	t.Cleanup(server.Close)
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	response, err := client.Get(server.URL + "/stream?after=0")
+	if err != nil {
+		t.Fatalf("GET stream: %v", err)
+	}
+	defer response.Body.Close()
+	reader := bufio.NewReader(response.Body)
+	if frame := readSSEFrame(t, reader); frame != ": connected" {
+		t.Fatalf("first frame = %q", frame)
+	}
+	for _, want := range []int64{1, 2} {
+		if got := frameEnvelope(t, nextSSEEventFrame(t, reader)).Seq; got != want {
+			t.Fatalf("first page: got seq %d, want %d", got, want)
+		}
+	}
+	bus.Publish(context.Background(), Envelope{Type: "delta", Scope: scope, Seq: 4})
+	if got := frameEnvelope(t, nextSSEEventFrame(t, reader)).Seq; got != 3 {
+		t.Fatalf("replay was silently truncated: next seq=%d, want retained historical seq=3", got)
+	}
+	if got := frameEnvelope(t, nextSSEEventFrame(t, reader)).Seq; got != 4 {
+		t.Fatalf("live continuation after replay: got seq %d, want 4", got)
+	}
+}
+
+// TestSSEReplayPaginationFailureBeforeHeaders covers the explicit-failure
+// branch: a ReplaySource that does not advance must fail with 500 before any
+// SSE headers are committed.
+func TestSSEReplayPaginationFailureBeforeHeaders(t *testing.T) {
+	bus := NewMemoryBus(MemoryBusOptions{})
+	scope := testScope("sse-stuck")
+	handler := NewSSEHandler(bus, SSEConfig{
+		Replay:      stuckReplaySource{},
+		ReplayLimit: 1,
+	})
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/stream?after=0", nil)
+	handler.Serve(recorder, request, scope)
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", recorder.Code)
+	}
+	if contentType := recorder.Header().Get("Content-Type"); strings.HasPrefix(contentType, "text/event-stream") {
+		t.Fatalf("SSE headers were written before pagination failed: %q", contentType)
+	}
+}
+
+// TestSSEReplayPaginationSafetyCap covers the total replay cap branch.
+func TestSSEReplayPaginationSafetyCap(t *testing.T) {
+	bus := NewMemoryBus(MemoryBusOptions{})
+	scope := testScope("sse-cap")
+	handler := NewSSEHandler(bus, SSEConfig{
+		Replay:      endlessReplaySource{},
+		ReplayLimit: 1024,
+	})
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/stream?after=0", nil)
+	handler.Serve(recorder, request, scope)
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", recorder.Code)
+	}
+	if contentType := recorder.Header().Get("Content-Type"); strings.HasPrefix(contentType, "text/event-stream") {
+		t.Fatalf("SSE headers were written before the safety cap failed: %q", contentType)
+	}
+}
+
+func TestSSEHandlerOmitsUnsafeCursorID(t *testing.T) {
+	bus := NewMemoryBus(MemoryBusOptions{})
+	scope := testScope("sse-unsafe-cursor")
+	handler := NewSSEHandler(bus, SSEConfig{Heartbeat: time.Hour})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.Serve(w, r, scope)
+	}))
+	t.Cleanup(server.Close)
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	response, err := client.Get(server.URL + "/stream")
+	if err != nil {
+		t.Fatalf("GET stream: %v", err)
+	}
+	defer response.Body.Close()
+	reader := bufio.NewReader(response.Body)
+	if frame := readSSEFrame(t, reader); frame != ": connected" {
+		t.Fatalf("first frame = %q", frame)
+	}
+	bus.Publish(context.Background(), Envelope{
+		ID: "bad\nid", Type: "changed", Scope: scope, Seq: 0,
+	})
+	frame := nextSSEEventFrame(t, reader)
+	for _, line := range strings.Split(frame, "\n") {
+		if strings.HasPrefix(line, "id:") {
+			t.Fatalf("unsafe envelope ID leaked into an SSE id line: %q", frame)
+		}
 	}
 }
 
@@ -306,6 +416,30 @@ type publishingReplaySource struct {
 func (p *publishingReplaySource) Replay(ctx context.Context, scope Scope, after Cursor, limit int) ([]Envelope, error) {
 	p.bus.Publish(ctx, p.envelope)
 	return []Envelope{p.envelope}, nil
+}
+
+type stuckReplaySource struct{}
+
+func (stuckReplaySource) Replay(ctx context.Context, scope Scope, after Cursor, limit int) ([]Envelope, error) {
+	return []Envelope{{Type: "delta", Scope: scope, Seq: 1}}, nil
+}
+
+type endlessReplaySource struct{}
+
+func (endlessReplaySource) Replay(ctx context.Context, scope Scope, after Cursor, limit int) ([]Envelope, error) {
+	var start int64
+	if after != "" {
+		value, err := strconv.ParseInt(string(after), 10, 64)
+		if err != nil {
+			return nil, ErrInvalidCursor
+		}
+		start = value
+	}
+	page := make([]Envelope, 0, limit)
+	for index := 1; index <= limit; index++ {
+		page = append(page, Envelope{Type: "delta", Scope: scope, Seq: start + int64(index)})
+	}
+	return page, nil
 }
 
 func readSSEFrame(t *testing.T, reader *bufio.Reader) string {

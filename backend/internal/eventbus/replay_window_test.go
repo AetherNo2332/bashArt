@@ -85,6 +85,54 @@ func TestReplayWindowOutOfOrderAndDuplicateSequence(t *testing.T) {
 	}
 }
 
+// TestReplayWindowOutOfOrderKeepsNewest pins the combination the reviewer
+// flagged: late old events must not evict a higher sequence already retained.
+func TestReplayWindowOutOfOrderKeepsNewest(t *testing.T) {
+	window := NewReplayWindow(2)
+	scope := testScope("window")
+	for index, seq := range []int64{3, 1, 2} {
+		evicted := window.Append(replayTestEnvelope(scope, seq, "id"))
+		wantEvicted := 0
+		if index == 2 {
+			// seq 2 is newer than the retained minimum (1), so it replaces it.
+			wantEvicted = 1
+		}
+		if evicted != wantEvicted {
+			t.Fatalf("append %d evicted %d, want %d", seq, evicted, wantEvicted)
+		}
+	}
+	replayed, err := window.Replay(context.Background(), scope, "2", 2)
+	if err != nil {
+		t.Fatalf("replay after 2: %v", err)
+	}
+	if !equalSeqs(replayed, 3) {
+		t.Fatalf("after=2 returned %v, want [3]", envelopeSeqs(replayed))
+	}
+
+	retained, err := window.Replay(context.Background(), scope, "", 0)
+	if err != nil {
+		t.Fatalf("replay retained: %v", err)
+	}
+	if !equalSeqs(retained, 2, 3) {
+		t.Fatalf("retained = %v, want [2 3]", envelopeSeqs(retained))
+	}
+	// seq=1 is now missing from the retained window, so after=0 must be a gap.
+	if _, err := window.Replay(context.Background(), scope, "0", 0); !errors.Is(err, ErrReplayGap) {
+		t.Fatalf("error = %v, want ErrReplayGap", err)
+	}
+	// A late older event than the retained minimum is discarded, not kept.
+	if evicted := window.Append(replayTestEnvelope(scope, 1, "late")); evicted != 0 {
+		t.Fatalf("late old event evicted %d retained events", evicted)
+	}
+	retained, err = window.Replay(context.Background(), scope, "", 0)
+	if err != nil {
+		t.Fatalf("replay after late discard: %v", err)
+	}
+	if !equalSeqs(retained, 2, 3) {
+		t.Fatalf("late old event changed retained window: %v", envelopeSeqs(retained))
+	}
+}
+
 func TestReplayWindowLimitAndEviction(t *testing.T) {
 	window := NewReplayWindow(2)
 	scope := testScope("window")

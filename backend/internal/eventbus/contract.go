@@ -65,7 +65,10 @@ func MergeCursor(query, header string, policy CursorMergePolicy) (Cursor, error)
 		if raw == "" {
 			return "", nil
 		}
-		if _, ok := parseCursorNumber(raw); !ok {
+		// Header-first endpoints may emit opaque cursors (for example an
+		// envelope ID when Seq is zero). Validate the token for frame/header
+		// safety but do not force it into the numeric comparison contract.
+		if !validOpaqueCursor(raw) {
 			return "", ErrInvalidCursor
 		}
 		return Cursor(raw), nil
@@ -75,12 +78,41 @@ func MergeCursor(query, header string, policy CursorMergePolicy) (Cursor, error)
 }
 
 // CursorForEnvelope emits the id field used by SSE and the WS replay hint.
-// Numeric sequences win when present; otherwise the envelope ID is the cursor.
+// Numeric sequences win when present; otherwise the envelope ID is used only
+// when it is a safe opaque token. Unsafe IDs must not be emitted into SSE
+// id:/Last-Event-ID fields.
 func CursorForEnvelope(env Envelope) Cursor {
 	if env.Seq > 0 {
 		return Cursor(strconv.FormatInt(env.Seq, 10))
 	}
-	return Cursor(env.ID)
+	if validOpaqueCursor(env.ID) {
+		return Cursor(env.ID)
+	}
+	return ""
+}
+
+const maxCursorTokenLength = 512
+
+// validOpaqueCursor accepts the token alphabet that is safe both as an SSE id
+// line and as a Last-Event-ID header value. Non-ASCII, whitespace, controls,
+// quotes, separators, and overlong values are rejected.
+func validOpaqueCursor(raw string) bool {
+	if raw == "" || len(raw) > maxCursorTokenLength {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		character := raw[i]
+		switch {
+		case character >= 'a' && character <= 'z',
+			character >= 'A' && character <= 'Z',
+			character >= '0' && character <= '9',
+			character == '-', character == '_', character == '.',
+			character == ':', character == '~':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // parseCursorNumber accepts only plain decimal digits. strconv.ParseInt alone
