@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
 )
@@ -17,19 +19,15 @@ func (r *dramaRun) assetsReleased() bool { return !r.manualMedia() || r.producti
 
 // mediaHeld 表示用户尚未放行本集的参考图和段视频。
 func (r *dramaRun) mediaHeld(episode *model.DramaEpisode) bool {
-	return dramaMediaHeld(r.settings, episode)
+	return dramadomain.MediaHeld(r.settings, episode)
 }
 
 func dramaMediaHeld(settings DramaSettings, e *model.DramaEpisode) bool {
-	return settings.MediaMode == DramaMediaManual && !e.MediaReleased && (e.Stage == model.DramaEpisodePrompts || e.Stage == model.DramaEpisodeReview || e.Stage == model.DramaEpisodeVideo)
+	return dramadomain.MediaHeld(settings, e)
 }
 
 func (r *dramaRun) sampleBlocked(episode *model.DramaEpisode) bool {
-	return r.settings.ReviewMode == DramaReviewSample && !r.production.SampleApproved && episode.Number != 1
-}
-
-func (r *dramaRun) needsReview(e *model.DramaEpisode) bool {
-	return r.settings.ReviewMode == DramaReviewEvery && !e.Approved
+	return dramadomain.SampleBlocked(r.settings, r.production, episode)
 }
 
 // advanceEpisode 推进单集：剧本 → 段提示词 → 审阅 → 段视频 → 成片。
@@ -72,7 +70,7 @@ func (r *dramaRun) advanceEpisode(e *model.DramaEpisode, loadedStage string) err
 			r.enqueue(model.DramaJobRender, e.ID, "", "", episodePriority(dramaRankRender, e.Number), label+" 合成成片", nil)
 		}
 	case model.DramaEpisodeDone:
-		if e.FinalStale {
+		if dramadomain.FinalStaleReopen(e) {
 			e.Stage = model.DramaEpisodeVideo
 		}
 	}
@@ -83,7 +81,7 @@ func (r *dramaRun) advanceEpisode(e *model.DramaEpisode, loadedStage string) err
 }
 
 func (r *dramaRun) advanceDramaReview(e *model.DramaEpisode, segments []model.DramaSegment) error {
-	if !r.mediaHeld(e) && !r.sampleBlocked(e) && !r.needsReview(e) {
+	if dramadomain.ReviewCleared(r.settings, r.production, e) {
 		e.Stage = model.DramaEpisodeVideo
 		return nil
 	}
@@ -99,7 +97,7 @@ func (r *dramaRun) enqueueSegmentVideos(e *model.DramaEpisode, segments []model.
 	if len(segments) == 0 {
 		return false, nil
 	}
-	if r.settings.parallelVideo() {
+	if r.settings.ParallelVideo() {
 		return r.enqueueParallelSegmentVideos(e, segments, requestedOnly)
 	}
 	var shots []model.DramaShot
@@ -108,7 +106,7 @@ func (r *dramaRun) enqueueSegmentVideos(e *model.DramaEpisode, segments []model.
 			continue
 		}
 		// Edits mark media stale; only an explicit request may regenerate it.
-		wanted := seg.VideoStatus == model.DramaMediaQueued || (!requestedOnly && seg.VideoStatus == "")
+		wanted := dramadomain.SegmentVideoWanted(seg, requestedOnly)
 		if !wanted {
 			return false, nil
 		}
@@ -193,7 +191,7 @@ func (r *dramaRun) enqueueParallelSegmentVideos(e *model.DramaEpisode, segments 
 			continue
 		}
 		ready = false
-		wanted := seg.VideoStatus == model.DramaMediaQueued || (!requestedOnly && seg.VideoStatus == "")
+		wanted := dramadomain.SegmentVideoWanted(seg, requestedOnly)
 		if !wanted {
 			continue
 		}

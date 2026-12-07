@@ -1,13 +1,16 @@
 package service
 
-import "yingce/backend/internal/app"
+import (
+	"yingce/backend/internal/app"
+	dramadomain "yingce/backend/internal/drama"
+)
 
 type (
 	CreateDramaRequest            = app.CreateDramaRequest
 	UpdateDramaSettingsRequest    = app.UpdateDramaSettingsRequest
 	UpdateDramaShotRequest        = app.UpdateDramaShotRequest
-	UpdateDramaSegmentRequest     = app.UpdateDramaSegmentRequest
-	DramaSegmentView              = app.DramaSegmentView
+	UpdateDramaSegmentRequest     = dramadomain.UpdateSegmentRequest
+	DramaSegmentView              = dramadomain.SegmentView
 	UpdateDramaCastRequest        = app.UpdateDramaCastRequest
 	SetDramaCastVoiceRequest      = app.SetDramaCastVoiceRequest
 	DramaCastLookRequest          = app.DramaCastLookRequest

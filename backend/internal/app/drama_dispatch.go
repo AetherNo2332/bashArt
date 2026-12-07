@@ -3,8 +3,8 @@ package app
 import (
 	"fmt"
 	"sort"
-	"strings"
 
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 )
 
@@ -74,16 +74,7 @@ func sortDramaJobsForDispatch(jobs []model.DramaJob) {
 
 // dramaProductionWait 是作品层面挡住所有提交的原因；空串表示作品在运行。
 func dramaProductionWait(p *model.DramaProduction) string {
-	switch {
-	case p.Status == model.DramaStatusPaused:
-		if reason := strings.TrimSpace(p.PauseReason); reason != "" {
-			return "制作已暂停：" + reason
-		}
-		return "制作已暂停"
-	case p.Status != model.DramaStatusRunning:
-		return "制作未在运行，点“继续制作”后开始"
-	}
-	return ""
+	return dramadomain.ProductionWait(p)
 }
 
 // dramaDispatchWaits 说明已排队的作业为什么还没提交，判断与 dispatch 同源：作品状态、账号同时任务上限、

@@ -12,7 +12,9 @@ import (
 	"yingce/backend/internal/model"
 )
 
-// KindDramaProject is the registered target kind for drama productions.
+// KindDramaProject is the registered target kind for drama productions. A
+// capability package cannot import the business domain, so the literal is
+// repeated here; internal/drama pins the same value in its own test.
 const KindDramaProject = identity.ResourceKind("drama_project")
 
 var (

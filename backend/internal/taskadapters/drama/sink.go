@@ -11,7 +11,9 @@ import (
 	"yingce/backend/internal/task"
 )
 
-// ConsumerDrama is the task consumer kind routed to this sink.
+// ConsumerDrama is the task consumer kind routed to this sink. A capability
+// package cannot import the business domain, so the literal is repeated here;
+// internal/drama pins the same value in its own test.
 const ConsumerDrama = task.ConsumerKind("drama")
 
 var (

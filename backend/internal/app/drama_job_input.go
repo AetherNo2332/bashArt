@@ -14,7 +14,7 @@ import (
 func (r *dramaRun) textInput(job *model.DramaJob, systemPrompt string, step string) map[string]any {
 	return map[string]any{
 		"config":      map[string]any{"systemPrompt": systemPrompt},
-		"textOptions": map[string]any{"stream": true, "thinkingLevel": r.settings.TextThinking.levelFor(step)},
+		"textOptions": map[string]any{"stream": true, "thinkingLevel": r.settings.TextThinking.LevelFor(step)},
 		"metadata":    r.metadata(job),
 	}
 }
@@ -49,10 +49,10 @@ func (r *dramaRun) submitBible(job *model.DramaJob) (*model.Task, bool, error) {
 	prompt := production.BiblePrompt(r.project.Name, r.settings.Settings, chapters, dramaBibleSampleRunes, skill)
 	input := map[string]any{
 		"config":      map[string]any{"systemPrompt": production.BibleSystemPrompt()},
-		"textOptions": map[string]any{"stream": true, "thinkingLevel": r.settings.TextThinking.levelFor(DramaStepBible)},
+		"textOptions": map[string]any{"stream": true, "thinkingLevel": r.settings.TextThinking.LevelFor(DramaStepBible)},
 		"metadata":    map[string]any{"source": "drama_production", "domainProjectId": r.project.ID},
 	}
-	task, err := r.createTaskWith(job, r.settings.Models.textFor(DramaStepBible), "text", "text", prompt, input)
+	task, err := r.createTaskWith(job, r.settings.Models.TextFor(DramaStepBible), "text", "text", prompt, input)
 	return task, false, err
 }
 
@@ -144,7 +144,7 @@ func (r *dramaRun) submitScript(job *model.DramaJob) (*model.Task, bool, error) 
 		CastSummary: r.castSummary("character", 30), PropSummary: r.castSummary("prop", 20), SceneSummary: r.castSummary("scene", 20), SourceChapters: chapters,
 		SourceFormat: episode.SourceFormat, Skill: skill,
 	})
-	task, err := r.createTaskWith(job, r.settings.Models.textFor(DramaStepScript), "text", "text", prompt, r.textInput(job, production.ScriptSystemPrompt(), DramaStepScript))
+	task, err := r.createTaskWith(job, r.settings.Models.TextFor(DramaStepScript), "text", "text", prompt, r.textInput(job, production.ScriptSystemPrompt(), DramaStepScript))
 	return task, false, err
 }
 
@@ -203,7 +203,7 @@ func (r *dramaRun) submitCastImage(job *model.DramaJob) (*model.Task, bool, erro
 		}
 		input["referenceImages"] = []any{ref}
 	}
-	task, err := r.createTaskWith(job, r.settings.Models.imageFor(cast.Kind), "image", operation, prompt, input)
+	task, err := r.createTaskWith(job, r.settings.Models.ImageFor(cast.Kind), "image", operation, prompt, input)
 	return task, false, err
 }
 

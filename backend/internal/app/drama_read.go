@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
 )
@@ -317,7 +319,7 @@ func (s *Service) dramaJobTarget(projectID string, job *model.DramaJob) string {
 func dramaModelLabels(models DramaModels) map[string]string {
 	labels := map[string]string{}
 	for _, capability := range dramaCapabilities {
-		choice := models.choice(capability)
+		choice := models.ChoiceFor(capability)
 		if choice.LogicalModelID != "" {
 			labels["l:"+choice.LogicalModelID] = choice.Label
 		}
@@ -464,17 +466,11 @@ func (s *Service) DeleteDrama(userID string, projectID string) error {
 }
 
 func decodeStringList(raw string) []string {
-	var values []string
-	_ = json.Unmarshal([]byte(raw), &values)
-	return values
+	return dramadomain.DecodeStringList(raw)
 }
 
 func encodeStringList(values []string) string {
-	if values == nil {
-		values = []string{}
-	}
-	encoded, _ := json.Marshal(values)
-	return string(encoded)
+	return dramadomain.EncodeStringList(values)
 }
 
 func (s *Service) fillDramaSummaryInbox(project *model.Project, productionRow *model.DramaProduction, summary *DramaSummary, casts []model.DramaCast, episodes []model.DramaEpisode, settings DramaSettings) error {
