@@ -3,9 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	"yingce/backend/internal/authz"
+	"yingce/backend/internal/identity/worker"
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 	"yingce/backend/internal/task"
@@ -14,6 +18,7 @@ import (
 	ecommerceadapter "yingce/backend/internal/taskadapters/ecommerce"
 	shortplayadapter "yingce/backend/internal/taskadapters/shortplay"
 	taskcenterquery "yingce/backend/internal/taskadapters/taskcenter"
+	workergrant "yingce/backend/internal/taskadapters/workergrant"
 	"yingce/backend/internal/taskcenter"
 )
 
@@ -26,6 +31,7 @@ type taskRuntime struct {
 	Control *task.ControlService
 	Center  *taskcenter.Service
 	Router  *task.SinkRouter
+	claim   *task.WorkerClaim
 }
 
 // newTaskRuntime 构造控制面、查询适配器、任务中心领域服务和唯一结果路由。
@@ -40,11 +46,46 @@ func newTaskRuntime(svc *service.Service, repo *repository.Repository, now func(
 	if err != nil {
 		return nil, err
 	}
-	control, err := task.NewControlService(task.ControlOptions{
-		Repository: repo,
-		Targets:    targets,
-		Now:        now,
-	})
+	mode := task.WorkerClaimMode(strings.TrimSpace(os.Getenv("CANVAS_TASK_CLAIM_MODE")))
+	if mode == "" {
+		mode = task.WorkerClaimModeLegacy
+	}
+	controlOptions := task.ControlOptions{Repository: repo, Targets: targets, Now: now}
+	claimOptions := task.WorkerClaimOptions{Mode: mode, Legacy: legacyTaskClaimer{repo: repo}}
+	if mode == task.WorkerClaimModeControl {
+		workerID := strings.TrimSpace(os.Getenv("CANVAS_TASK_WORKER_ID"))
+		if workerID == "" {
+			host, _ := os.Hostname()
+			workerID = fmt.Sprintf("%s-%d", host, os.Getpid())
+		}
+		signer, err := worker.NewTaskGrantSigner(worker.TaskGrantSignerOptions{
+			SigningKey:   []byte(os.Getenv("CANVAS_TASK_WORKER_GRANT_KEY")),
+			AcceptedKeys: taskWorkerAcceptedKeys(os.Getenv("CANVAS_TASK_WORKER_GRANT_ACCEPTED_KEYS")),
+			Policy: worker.TaskGrantPolicy{
+				WorkerID:  workerID,
+				Consumers: taskWorkerConsumers(os.Getenv("CANVAS_TASK_WORKER_CONSUMERS")),
+				TTL:       taskWorkerDuration(os.Getenv("CANVAS_TASK_WORKER_GRANT_TTL"), 10*time.Minute),
+			},
+			Now: now,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("task runtime: task worker grant: %w", err)
+		}
+		verifier, err := workergrant.NewVerifier(signer)
+		if err != nil {
+			return nil, err
+		}
+		controlOptions.Workers = verifier
+		claimOptions.Grants, claimOptions.Tasks = signer, repo
+	}
+	control, err := task.NewControlService(controlOptions)
+	if err != nil {
+		return nil, err
+	}
+	if mode == task.WorkerClaimModeControl {
+		claimOptions.Control = control
+	}
+	claim, err := task.NewWorkerClaim(claimOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +115,54 @@ func newTaskRuntime(svc *service.Service, repo *repository.Repository, now func(
 	if err != nil {
 		return nil, err
 	}
-	return &taskRuntime{Control: control, Center: center, Router: router}, nil
+	return &taskRuntime{Control: control, Center: center, Router: router, claim: claim}, nil
+}
+
+// ClaimWorkerTask 实现 app worker 的可选领取源。模式由组合根固定：
+// legacy 只读旧队列表；control 必须先取得签名 grant，只有验证过的空队列
+// 才允许回落 legacy 排空存量。
+func (r *taskRuntime) ClaimWorkerTask(ctx context.Context, legacyOwner string, legacyLease time.Duration) (task.ClaimedWorkerTask, error) {
+	if r == nil || r.claim == nil {
+		return task.ClaimedWorkerTask{}, task.ErrWorkerClaimUnavailable
+	}
+	return r.claim.ClaimWorkerTask(ctx, legacyOwner, legacyLease)
+}
+
+type legacyTaskClaimer struct{ repo *repository.Repository }
+
+func (l legacyTaskClaimer) ClaimNextTask(ctx context.Context, owner string, leaseDuration time.Duration) (*model.Task, error) {
+	return l.repo.WithContext(ctx).ClaimNextTask(owner, leaseDuration)
+}
+
+func taskWorkerConsumers(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return []string{"canvas", "drama", "shortplay", "ecommerce"}
+	}
+	parts := strings.Split(value, ",")
+	consumers := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if consumer := strings.TrimSpace(part); consumer != "" {
+			consumers = append(consumers, consumer)
+		}
+	}
+	return consumers
+}
+
+func taskWorkerDuration(value string, fallback time.Duration) time.Duration {
+	if parsed, err := time.ParseDuration(strings.TrimSpace(value)); err == nil && parsed > 0 {
+		return parsed
+	}
+	return fallback
+}
+
+func taskWorkerAcceptedKeys(value string) [][]byte {
+	var keys [][]byte
+	for _, part := range strings.Split(value, ",") {
+		if key := strings.TrimSpace(part); len(key) >= 32 {
+			keys = append(keys, []byte(key))
+		}
+	}
+	return keys
 }
 
 // Route 是本进程唯一的结果投递入口。路由只按 consumer 分发，租约与目标
