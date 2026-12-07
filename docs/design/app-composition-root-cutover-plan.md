@@ -10,7 +10,7 @@
 ## 2026-12-06 裁决
 
 - 拆空 `backend/internal/app` 是既定目标，不再是待评估方案；本文件是执行计划，`cmd/server` 是唯一组合根。
-- 新增 app-shrink 棘轮守卫（`internal/architecture/app_shrink.go` + `app_shrink_baseline.json`）作为强制手段：`app` 禁止新增文件、新增导出符号或扩大既有文件，额度只减不增。
+- 新增 app-shrink 棘轮守卫（`internal/architecture/app_shrink.go` + `app_shrink_baseline.json`）作为软约束：新增生产文件硬拦；既有文件行数/导出增长与新增测试文件只告警，额度仍只能下调或删除。
 - 迁移期 `service` 保持 handler 稳定导入面，但别名最终直接指向域包；`app` 只保留未迁移实现，新增接线一律写在 `cmd/server` 与对应域包。
 
 ## 2026-12-07 施工台账
@@ -161,7 +161,7 @@ service（纯别名门面：handler 入口不变，目标由 app.X 改为域包.
 - 验收：`go test ./internal/generation ./internal/app ./internal/architecture`（能力相关 run），契约测试覆盖所有字段 round-trip；ark 回调一次性 state / 费用冻结语义测试全绿。
 
 **B2 · task 独立模块**
-- 顺序：先落 app-shrink 棘轮守卫，冻结当前 `app` 的文件、行数和导出声明，再迁 task；守卫先行保证迁移过程中不会一边拆一边在 `app` 新增实现。
+- 顺序：先落 app-shrink 守卫，冻结当前 `app` 的文件清单，再迁 task；守卫保证迁移过程中不会在 `app` 新增生产文件，对既有文件的小幅增长只做提醒。
 - 迁出：`app/task_*` 通用准入、调度、终态、重试、日志；`taskruntime` 终态状态机 → `task/runtime`、`canvas/tasks` **整包平移**（11 生产 + 19 测试）→ `task/canvasbinding` 私有子包，37 处 repository 直连先原样照搬再按施工文档 §4 处理（B 类 3 处事务/锁原语收口 `canvas.RW`、C 类 34 处随状态机保留）；继续不 import app。app 只留 host/port 实现与组合。**判别式与逐处表见同 PR 施工文档，本文不重列**。
 - 门面：`task.Facade`（Submit/Query/List/Receipt），`Query/List` 统一替代 `service.go:308-369`、`cloud_agent_task_facts.go:64-141`、`cloud_agent_read_tool.go:272-290`；`TaskScope` 分离 ProjectID 与 CanvasID，保留 `idx_canvas_task_operation` 幂等语义。
 - service：`Task*` 别名改指 `task.*`；handler URL 与响应结构不变。

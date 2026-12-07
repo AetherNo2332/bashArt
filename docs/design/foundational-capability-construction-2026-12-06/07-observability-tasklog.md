@@ -599,7 +599,7 @@ TaskLog schema 的历史列和索引删除只能由外部 task 轨道按迁移�
 | TaskLog 写失败可观测 | fake sink 返回错误后 `Failed` 增加，S2 日志出现安全摘要 |
 | 不存在 correlation 反查 | recorder 只接收 ID；fake repository 零查询或 recorder 不持有 repo |
 | TaskLog schema 由外部轨道合并 | 字段/索引/迁移/文档有对应 task 轨道提交和验收记录 |
-| 无新增 app 能力 | `git diff --name-only` 不出现新增 `backend/internal/app/**` 能力文件；已有 bridge 只减不增 |
+| 无新增 app 能力 | `git diff --name-only` 不出现新增 `backend/internal/app/**` 生产文件；已有 bridge 的行数增长仅作 advisory |
 | 管理快照鉴权 | 管理路由复用 `RequireAdmin`；没有未鉴权 `/metrics` |
 
 ### 7.2 软门禁

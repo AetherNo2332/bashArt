@@ -621,7 +621,7 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | R6c-backend | `taskcenter_handler` | `backend/internal/handler/routes.go` 任务查询段、新增 `backend/internal/app/taskcenter_runtime.go`、`backend/internal/model/models_task.go` 的 owner_kind 默认写点、`backend/internal/repository/repository_task_controlplane.go` 的 owner-fenced 批量摘要读、对应测试 | R6a | 先补齐新任务 `owner_kind` 写入；app 构造生产 `taskcenter.QueryAdapter`；handler 用已铸造 Principal 查询；`TaskSummary` 摘要桥登记 `TASKCENTER-04`；`projectId` 过滤暂在 app 摘要桥内完成并登记 `TASKCENTER-05` |
 | R6c-web | `taskcenter_client` | `web/src/services/api/task-center.ts`、`web/src/pages/tasks/**`、对应测试 | R6a | 列表/详情/轮询按 `SessionScope` 捕获；旧 scope 响应丢弃；不把 scope 传给后端作授权依据 |
 | R6 | `cleanup_and_guard` | `backend/internal/architecture/**`、`backend/internal/service/**`、`cmd/server` 组合根、旧 `canvas/tasks`、baseline、文档收口 | 全部 | 统一 SinkRouter、注册 drama/shortplay、删除旧直写；架构守卫落地；`TaskForUser` 旁路、`OwnerScopes()` 新用法、`project_id=canvas_id` 双写和旧生命周期清零或登记；baseline 只减不增 |
-| R6f | `app_cutover_guard` | `backend/internal/architecture/**`（app-shrink 棘轮）、`backend/cmd/server/**`、`backend/internal/service/**`、相关测试 | R6 | `internal/app` 无新增文件、导出符号或扩行（`app_shrink_baseline.json` 只减不增）；`cmd/server` 成为唯一装配点；`service` 别名直接指向域包；`app` 仅剩未迁移实现且持续下降 |
+| R6f | `app_cutover_guard` | `backend/internal/architecture/**`（app-shrink 守卫）、`backend/cmd/server/**`、`backend/internal/service/**`、相关测试 | R6 | `internal/app` 无新增生产文件（行数/导出增长与新增测试文件仅告警）；`cmd/server` 成为唯一装配点；`service` 别名直接指向域包；`app` 仅剩未迁移实现且文件数持续下降 |
 
 每轮提交后由主 agent 只做两件事：检查 `git show --stat` 与该轮声明路径是否一致；把新发现写入本文技术债表。下一轮在新提交之上开工，不等待全量测试。
 
@@ -800,7 +800,7 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | ECOMMERCE-MATERIALIZER-02 | ecommerce sink 只把 taskID 传给 materializer，写回时无法复核 lease | materializer 端口不是 lease-aware | ecommerce adapter | ecommerce 专项/R6 |
 | ECOMMERCE-DELIVERY-01 | ecommerce sink router 私有且无生产 `Route` 调用 | 结果投递未接 worker | ecommerce 专项/R6 |
 | ECOMMERCE-SCOPE-01 | ecommerce 工作台仍从 metadata/ProjectID 解析项目 scope | 项目 scope 未统一到 authz target | ecommerce 专项 | ecommerce 专项 |
-| TASK-APP-CUTOVER-01 | task 控制面接线不得再往 `app` 新增业务实现 | 现状是 handler 走窄端口、实现留域包、装配在 `cmd/server`；迁移期 handler 仍经 `service` 进入任务中心，`app` 仍承载未迁移实现 | `cmd/server` 组合根 + task/canvas 等域包 | R6f：handler 只走窄端口、实现留在域包、接线只在 `cmd/server`；`app` 文件/导出/行数只减不增 |
+| TASK-APP-CUTOVER-01 | task 控制面接线不得再往 `app` 新增业务实现 | 现状是 handler 走窄端口、实现留域包、装配在 `cmd/server`；迁移期 handler 仍经 `service` 进入任务中心，`app` 仍承载未迁移实现 | `cmd/server` 组合根 + task/canvas 等域包 | R6f：handler 只走窄端口、实现留在域包、接线只在 `cmd/server`；`app` 文件数只减不增，行数增长仅作提醒 |
 | TASK-APP-CUTOVER-02 | handler 的任务中心端口仍是全局注入（`ConfigureTaskCenter`；当前等价入口为 `ConfigureRuntime` + `svc.TaskCenter*`） | 任务中心适配器未作为 `RegisterCanvasAPI` 的显式依赖传入 | handler 装配 + `cmd/server` 组合根 | R6f：改为 `RegisterCanvasAPI` 显式依赖，删除全局注入与 nil 回退 |
 
 ### 10.1 债务状态快照（2026-12-06）

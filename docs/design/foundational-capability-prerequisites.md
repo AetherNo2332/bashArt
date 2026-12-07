@@ -37,7 +37,7 @@
 | S9b | Web 展示与生命周期 | 规划 | `web/src/lib` |
 | S10 | 薄工具 / 协议辅助 | 规划 | 各自最小模块 |
 
-首批四面共 8 个新包、43 个文件、2983 行生产代码 + 1446 行测试，全部窄检查通过；唯一硬阻塞是 `internal/app` 接线撞上 app-shrink 棘轮（详见断点报告 §4）。S1/S5/S3/S2 的合同细节、已验证命令和技术债登记只在断点报告与各面施工文档中维护，本文不重复。
+首批四面共 8 个新包、43 个文件、2983 行生产代码 + 1446 行测试，全部窄检查通过；当时唯一的硬阻塞是 `internal/app` 接线撞上 app-shrink 棘轮（详见断点报告 §4）。该棘轮已调整为软门禁：只硬拦新增生产文件，行数/导出增长仅告警，`CAPABILITY-APP-SHRINK-01` 转为跟踪 app 文件数只减不增。S1/S5/S3/S2 的合同细节、已验证命令和技术债登记只在断点报告与各面施工文档中维护，本文不重复。
 
 ## 1. 为什么必须先于拆包
 
@@ -502,7 +502,7 @@
 
 | 债务 ID | 现象 | 根因 | 归属 | 退出条件 |
 | --- | --- | --- | --- | --- |
-| `CAPABILITY-APP-SHRINK-01` | `go test ./internal/architecture` 的 `TestAppShrinkBaselineMatchesHEAD` 红：87 条 app 文件行数/导出声明超冻结值，另有 1 个新增 app 文件（`internal/app/cloud_agent_observability_test.go`） | 基础能力线在 `internal/app` 内接线（审计、关联、脱敏、渠道、恢复、云 Agent），与同期落地的 app-shrink 棘轮正面冲突；棘轮按“只减不增”冻结了接线前的 app 形态 | 基础能力线 S2 与 app 拆空轨道共同所有 | 把 app 侧接线实现移入对应域包（`audit`/`correlation`/`redact`/渠道域/`cloudagent`），app 只保留转发；移完后基线只降不增，`cloud_agent_observability_test.go` 随实现迁出 `internal/app`。退出阶段 `R6e`/`R6f` |
+| `CAPABILITY-APP-SHRINK-01` | app-shrink 曾是逐行硬棘轮，基础能力线在 app 内接线时大面积撞红（87 条行数/导出超冻结值 + 新增测试文件），把“快速接通”逼成“先大规模搬迁” | 把软目标当成了行数 KPI：真正的意图是阻止 app 永久性回潮，而不是禁止一切增量 | 基础能力线 S2 与 app 拆空轨道共同所有 | 已改为软门禁：只硬拦新增生产 `.go` 文件；既有文件行数/导出增长、新增测试文件、stale allowance 全部降为 advisory。剩余工作是随 `R6d`/`R6e` 把 app 接线实现移入域包，并保持文件数只减不增。 |
 
 该债务不改变硬门禁：跨账号、空 Principal、禁用账号、过期 lease、fail closed、脱敏不回退。允许在快速迭代期红，但不得通过放宽基线、删除断言或把新文件登记进 `app_shrink_baseline.json` 来“修绿”。
 

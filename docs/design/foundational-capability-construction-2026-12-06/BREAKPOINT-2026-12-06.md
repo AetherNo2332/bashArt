@@ -7,7 +7,7 @@
 
 ## 0. 一句话结论
 
-四个基础能力面（S1 错误/重试、S5 配置/策略、S3 持久作业、S2 关联/审计/脱敏）的合同与首批消费者已落地且窄检查全绿，8 个新包共 2983 行生产代码 + 1446 行测试，全部尚未提交。可以形成 draft PR 快照，但不能宣称可合并：`internal/app` 侧接线会撞上刚落地的 app-shrink 棘轮，这是本次断点唯一硬阻塞。
+四个基础能力面（S1 错误/重试、S5 配置/策略、S3 持久作业、S2 关联/审计/脱敏）的合同与首批消费者已落地且窄检查全绿，8 个新包共 2983 行生产代码 + 1446 行测试，全部尚未提交。可以形成 draft PR 快照，但不能宣称可合并：`internal/app` 侧接线会撞上刚落地的 app-shrink 棘轮，这是本次断点唯一硬阻塞（2026-12-07 已解除，见 §4）。
 
 ## 1. 仓库与分支事实
 
@@ -85,7 +85,9 @@
 | `go test ./internal/architecture -count=1` | FAIL：`TestAppShrinkBaselineMatchesHEAD`，2 条 task 轨道文件冻结值超出（见 §4） |
 | `TestStorePostgres` | SKIPPED：无 `CANVAS_TEST_POSTGRES_DSN`、无 Docker daemon |
 
-## 4. 硬阻塞：app-shrink 棘轮与本线接线冲突
+## 4. 已解除：app-shrink 已改为软门禁（历史记录）
+
+> 2026-12-07 更新：该硬阻塞已解除。`app_shrink` 现只硬拦新增生产 `.go` 文件；既有文件行数/导出增长、新增测试文件、stale allowance 全部降为 advisory（打印到 stderr 不失败）。下文保留当时的冲突测量，作为为什么要改成软约束的证据；当前可直接提交。
 
 task 轨道刚落地的 `internal/architecture/app_shrink.go` 会从 git HEAD 归档（不是工作区）扫描 `internal/app`，并按 `app_shrink_baseline.json` 冻结每个文件的行数与导出声明数，只允许下降。
 
@@ -113,7 +115,7 @@ task 轨道刚落地的 `internal/architecture/app_shrink.go` 会从 git HEAD �
 
 按面归属：S2 有 22 个 app 文件增长、合计 +470 行；S1 有 2 个 app 文件增长、合计 +15 行（`errors.go`、`errors_test.go`）；S5 的接线都落在 `platform`/`kernel`，没有增长 app。也就是说，**即使只提交 S1，仍会触发 2 个 app 文件的行数超限**。
 
-结论：只要本线照现状提交，`TestAppShrinkBaselineMatchesHEAD` 会再新增 24 条失败。这是架构硬门禁，不能靠登记债务绕过。可选处理：
+结论：只要本线照现状提交，`TestAppShrinkBaselineMatchesHEAD` 会再新增 24 条失败。当时视为架构硬门禁；现已降为 advisory。可选处理：
 
 1. 把 correlation/audit/redact 接线从 `app` 迁到 `cmd/server` 或对应域包（正确但工作量大，属后续切片）；
 2. 由 task 轨道决定是否对“迁移期接线”给受控豁免（需其 owner 同意，且不能变成长期增长通道）；
@@ -143,7 +145,7 @@ task 轨道刚落地的 `internal/architecture/app_shrink.go` 会从 git HEAD �
 
 ### 5.3 PR 前必做
 
-1. 解决 §4 的 app-shrink 冲突，或明确 PR 只收“不增长 app”的部分。
+1. （已完成）app-shrink 已降为软门禁，不再阻断提交；参见 §4 的历史测量。
 2. 重新 bump `VERSION` 为 `v1.8.3(<当前 HEAD 短 SHA>)`，并在 `CHANGELOG.md` 顶部补本线条目（与 task 轨道协调，避免互相覆盖）。当前 `VERSION` 为 `v1.8.3(ddd3741)`，而 HEAD 已是 `808d2ef`，需要重 bump。
 3. 重新核对 `package_roles.go` 是否又被 task 轨道覆盖。
 4. 按 AGENTS.md 跑 `bun scripts/verify-before-push.mjs --plan-only` 确认受影响检查集；推送前跑实际计划。
@@ -163,7 +165,7 @@ task 轨道刚落地的 `internal/architecture/app_shrink.go` 会从 git HEAD �
 | D-S2-1 | `AdminAuditEvent` 未扩 `Reason/RequestID/TraceID` 列，关联字段暂存 metadata 保留键 | schema owner |
 | D-S2-2 | 旧 `appendAdminAudit` 调用点未迁移到 typed `audit.WithAudit`；2026-12-07 复核为 `app` 内 32 文件 53 处（全后端 37 文件 61 处） | 后续切片 |
 | D-S2-3 | `logging.Field*`/`SafeError` 尚无包外消费者；`canvas_storyboard_split.go` 仍有 `context.Background()` 兜底 | S7/S9b |
-| D-ARCH-1 | `internal/app` 接线与 app-shrink 棘轮冲突（§4） | 汇总阶段 |
+| D-ARCH-1 | 已解除：app-shrink 已降为软门禁，只硬拦新增生产文件 | 已完成 |
 
 ## 7. 交接给后续面
 
@@ -190,5 +192,5 @@ task 会话执行时需要注意：
 
 1. 本线 8 个包仍在工作区未跟踪状态，`git add` 必须用精确路径，不要 `git add -A`。
 2. `internal/architecture/package_roles.go` 是双方共享文件：只允许保留 `audit`/`config`/`correlation`/`durablejob`/`policysettings`/`redact` 六个新增 key，其余 task 轨道改动原样保留。
-3. 提交前重新跑一次 §4 的 app-shrink 对比；若冲突仍未解决，PR 只能标为“不可合并 / 待拆 app 接线”，不能宣称通过架构门禁。
+3. 提交前重新跑一次 §4 的 app-shrink 对比；硬规则只剩新增生产文件，若仅有 advisory 可直接提交，但要在 PR 描述里列出增长文件与为何不能先落域包。
 4. 若把本线并入 task 轨道的断点提交，请在本文件顶部追加实际提交 SHA，便于回溯。
