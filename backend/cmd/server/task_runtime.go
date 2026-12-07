@@ -160,9 +160,13 @@ func buildTaskSinkRouter(svc *service.Service, repo *repository.Repository, now 
 	if err := router.Register(dramaadapter.ConsumerDrama, dramaSink); err != nil {
 		return nil, fmt.Errorf("task runtime: register drama sink: %w", err)
 	}
+	shortplayMaterializer, err := shortplayadapter.NewMaterializer(svc.ShortplayTaskResultApplier())
+	if err != nil {
+		return nil, fmt.Errorf("task runtime: shortplay materializer: %w", err)
+	}
 	shortplaySink, err := shortplayadapter.NewResultSink(shortplayadapter.SinkOptions{
 		Repository:   repo,
-		Materializer: shortplayadapter.PendingMaterializer{},
+		Materializer: shortplayMaterializer,
 		Now:          now,
 	})
 	if err != nil {
