@@ -22,11 +22,11 @@
 
 | 指标 | 值 | 说明 |
 | --- | --- | --- |
-| `internal/app` 生产文件 | 634 | 全部是待拆解对象，不是可长期保留的组合根 |
-| 直接 import `internal/model` | 386 | 业务编排直接持有持久化实体 |
-| 直接 import `internal/repository` | 196 | 业务编排直接持有 GORM 仓储 |
+| `internal/app` 生产文件 | 624 | 全部是待拆解对象，不是可长期保留的组合根 |
+| 直接 import `internal/model` | 382 | 业务编排直接持有持久化实体 |
+| 直接 import `internal/repository` | 188 | 业务编排直接持有 GORM 仓储 |
 | 直接 import `internal/database` | 0 | 这一层已收口 |
-| app 生产文件清单 | 634 | 唯一门禁是不得新增 `internal/app` 生产 `.go` 文件；行数、导出声明和测试文件不参与守卫 |
+| app 生产文件清单 | 624 | 唯一门禁是不得新增 `internal/app` 生产 `.go` 文件；行数、导出声明和测试文件不参与守卫 |
 
 **根因**：`app` 同时承担组合根、业务编排和持久化适配，`model`/`repository` 因此成为业务代码的直接依赖。拆包必须与 app 拆除同批完成，否则新包会复制同一套耦合。
 
