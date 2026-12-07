@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"math"
+
+	"yingce/backend/internal/canvas/previs"
 )
 
 func cloudAgentPrevisValidateScene(scene map[string]any) error {
@@ -82,8 +84,10 @@ func cloudAgentPrevisSceneIDs(scene map[string]any) (objectByID, cameraByID, sho
 	cameras := creationMaps(scene["cameras"])
 	lights := creationMaps(scene["lights"])
 	shots := creationMaps(scene["shots"])
-	if len(objects) > cloudAgentPrevisMaxObjects || len(cameras) > cloudAgentPrevisMaxCameras || len(lights) > cloudAgentPrevisMaxLights || len(shots) > cloudAgentPrevisMaxShots {
-		return nil, nil, nil, BadAuthRequest("预演台场景对象、摄影机、灯光或镜头数量超过限制")
+	if err := previs.ValidateSceneLimits(len(objects), len(cameras), len(lights), len(shots), previs.SceneLimits{
+		Objects: cloudAgentPrevisMaxObjects, Cameras: cloudAgentPrevisMaxCameras, Lights: cloudAgentPrevisMaxLights, Shots: cloudAgentPrevisMaxShots,
+	}); err != nil {
+		return nil, nil, nil, cloudAgentPrevisError(err)
 	}
 	objectByID, err = cloudAgentPrevisIDSet(objects, "导演对象 ID")
 	if err != nil {
@@ -101,8 +105,8 @@ func cloudAgentPrevisSceneIDs(scene map[string]any) (objectByID, cameraByID, sho
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if len(shots) == 0 || stringValue(scene["activeShotId"]) == "" || shotByID[stringValue(scene["activeShotId"])] == nil {
-		return nil, nil, nil, BadAuthRequest("预演台场景必须包含有效的 activeShotId")
+	if err := previs.ValidateActiveShot(stringValue(scene["activeShotId"]), shotByID); err != nil {
+		return nil, nil, nil, cloudAgentPrevisError(err)
 	}
 	return objectByID, cameraByID, shotByID, nil
 }
@@ -120,8 +124,8 @@ func cloudAgentPrevisValidateObjectAppearance(id string, object map[string]any) 
 			return BadAuthRequest("预演台道具 " + id + " 的 propId 不在目录中")
 		}
 		if params, ok := object["params"].(map[string]any); ok {
-			if _, err := cloudAgentPrevisNormalizeParams(stringValue(object["propId"]), nil, params); err != nil {
-				return err
+			if _, err := previs.NormalizeParams(stringValue(object["propId"]), nil, params); err != nil {
+				return cloudAgentPrevisError(err)
 			}
 		}
 	}
