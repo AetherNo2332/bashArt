@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## v1.8.3(32ee03f)
+
+- 修复两处 CI 基线红灯：`cmd/migrate-sqlite-postgres` 补齐 `task_control_bindings`、`task_idempotency` 表清单；Web 两份 Agent 面板 harness 改为引入真实 `user-data-sync` 再覆写，恢复 `runCanvasEventCatchUp` 导出。SQLite 迁移列表用例与两份面板测试转绿；PG 集成用例因本机无 DSN 仍跳过。
+- `canvas` 成为 `task` 控制面首个真实消费者：命令提交声明 `TargetRef{canvas}`，经 `GrantForTarget` 铸造 grant，`tasks` 与 `task_control_bindings` 同事务落库；跨账号/授权失败不落 task 行。
+- `FinishClaimed` 移除 `allow` 与 `"canvas"` 硬编码，按 binding 的 `ConsumerKind` 经唯一 `SinkRouter` 投递；未注册 consumer、空/损坏 binding、非终态全部 fail closed。
+- `identity/worker` 新增 task-worker HMAC 签名 grant；`ControlService.ClaimNext` 校验 grant 与 consumer 集；`ClaimNextControlTask` 用 `EXISTS` 过滤完整 binding，无 binding 遗留行不再中断控制面轮询。
+- 清理 canvas 身份/命令服务旁路：两处 `identity.OwnerScopes()` 改为 `TaskPrincipal`，生产空 `commands.ServiceOptions{}` 归零，删除零生产调用的 `processNextTask`。
+- 债务：关闭 `TASK-DELIVERY-02`、`TASK-WORKER-01/02`、`TASK-CONTROL-WIRING-01` 的 canvas 段、`ID-08` 的 app canvas 段、`ADAPTER-01` 列出的 4 个调用点；drama/shortplay/ecommerce/cloud agent 提交、生产领取切换、task grant 签发/轮换仍开放，见 `docs/design/task-control-plane-cutover-closeout-2026-12-07.md`。
+- 本版本仍为 0→1 垂直闭环：真实 PostgreSQL/Redis、`SKIP LOCKED`、生产 worker 领取与浏览器验收未完成；默认本地提交，未 push。
+
 ## v1.8.3(a16bb21)
 
 - 新增 `internal/analytics` 只读统计域包，承接概览/KPI/趋势、财务报表、API 调用日志脱敏与 CSV 投影；积分成本与供应商错误语义由 app 注入，缺失时 fail-closed；`app/analytics*.go` 5 个文件收窄。
