@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/ecommerceskills"
 	"yingce/backend/internal/model"
 )
 
@@ -196,7 +197,7 @@ func TestEcommerceSkillArchiveReferencesAndPathLimits(t *testing.T) {
 		return filename
 	}
 	filename := makeZip(map[string]string{"repo/SKILL.md": "# 摄影\n[方法](references/method.md)", "repo/references/method.md": "引用摄影规则", "repo/assets/photo.bin": "binary"})
-	body, _, err := readEcommerceSkillPackage(filename, "")
+	body, _, err := ecommerceskills.ReadPackage(filename, "")
 	if err != nil || !strings.Contains(string(body), "引用摄影规则") {
 		t.Fatal(string(body), err)
 	}
@@ -206,7 +207,7 @@ func TestEcommerceSkillArchiveReferencesAndPathLimits(t *testing.T) {
 		{"one/SKILL.md": "one", "two/SKILL.md": "two"},
 		{"SKILL.md": strings.Repeat("a", 32001)},
 	} {
-		if _, _, err := readEcommerceSkillPackage(makeZip(entries), ""); err == nil {
+		if _, _, err := ecommerceskills.ReadPackage(makeZip(entries), ""); err == nil {
 			t.Fatal("invalid package accepted", entries)
 		}
 	}

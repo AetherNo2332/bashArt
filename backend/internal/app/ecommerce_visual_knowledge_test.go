@@ -1,9 +1,13 @@
 package app
 
-import "testing"
+import (
+	"testing"
+
+	"yingce/backend/internal/ecommerceagent"
+)
 
 func TestEcommerceVisualKnowledgeRespectsTypeAndStyle(t *testing.T) {
-	white := ecommerceOriginalVisualKnowledge(EcommerceCreativeDirectionsRequest{ImageType: "white", StylePrompt: "清新治愈", ReferenceMode: "style"})
+	white := ecommerceagent.OriginalVisualKnowledge(EcommerceCreativeDirectionsRequest{ImageType: "white", StylePrompt: "清新治愈", ReferenceMode: "style"})
 	seen := map[string]bool{}
 	for _, entry := range white {
 		if entry.KnowledgeDomain == "" {
@@ -19,7 +23,7 @@ func TestEcommerceVisualKnowledgeRespectsTypeAndStyle(t *testing.T) {
 	if seen["meiye-type-marketing"] {
 		t.Fatal("marketing guidance leaked into white-background planning")
 	}
-	marketing := ecommerceOriginalVisualKnowledge(EcommerceCreativeDirectionsRequest{ImageType: "marketing", MaterialPlan: `[ {"id":"market-poster","count":1,"ratio":"3:4"} ]`})
+	marketing := ecommerceagent.OriginalVisualKnowledge(EcommerceCreativeDirectionsRequest{ImageType: "marketing", MaterialPlan: `[ {"id":"market-poster","count":1,"ratio":"3:4"} ]`})
 	found := false
 	for _, entry := range marketing {
 		found = found || entry.ID == "meiye-type-marketing"
@@ -35,7 +39,7 @@ func TestEcommerceVisualKnowledgeRespectsTypeAndStyle(t *testing.T) {
 func TestEcommerceMainSecondaryReadsTheMainImageCard(t *testing.T) {
 	cards := func(req EcommerceCreativeDirectionsRequest) map[string]bool {
 		seen := map[string]bool{}
-		for _, entry := range ecommerceOriginalVisualKnowledge(req) {
+		for _, entry := range ecommerceagent.OriginalVisualKnowledge(req) {
 			seen[entry.ID] = true
 		}
 		return seen

@@ -1,4 +1,4 @@
-package app
+package ecommerceknowledge
 
 import (
 	"crypto/sha256"
@@ -11,11 +11,11 @@ import (
 
 // These are reviewed excerpts, not executable skills or verified platform policy.
 // Both the pinned source commit and exact document hash must match before approval.
-type commerceReviewedExcerpt struct {
+type ReviewedExcerpt struct {
 	Digest, Title, Guidance string
 }
 
-var commerceReviewedExcerpts = map[string]commerceReviewedExcerpt{
+var ReviewedExcerpts = map[string]ReviewedExcerpt{
 	"shadcn-design-tokens/apps/v4/content/docs/(root)/theming.mdx": {
 		"403a71fea629dd9d5eebdf3656baab6b8550972adfb4fc5ed0847d13b3dc73f0",
 		"商品图 UI 组件的语义色与层级规则",
@@ -83,13 +83,15 @@ var commerceReviewedExcerpts = map[string]commerceReviewedExcerpt{
 	},
 }
 
-func commerceApplyReviewedExcerpt(entry *model.EcommerceKnowledgeEntry, source commerceSourceSpec, path string, data []byte) bool {
-	excerpt, ok := commerceReviewedExcerpts[source.ID+"/"+path]
+// ApplyReviewedExcerpt replaces an imported entry with the reviewed excerpt
+// only when the pinned document hash matches.
+func ApplyReviewedExcerpt(entry *model.EcommerceKnowledgeEntry, source SourceSpec, path string, data []byte) bool {
+	excerpt, ok := ReviewedExcerpts[source.ID+"/"+path]
 	digest := sha256.Sum256(data)
 	if !ok || hex.EncodeToString(digest[:]) != excerpt.Digest {
 		return false
 	}
-	reviewed := commerceEntry(source, path, excerpt.Title, entry.KnowledgeType, entry.Category, "", excerpt.Guidance)
+	reviewed := SourceEntry(source, path, excerpt.Title, entry.KnowledgeType, entry.Category, "", excerpt.Guidance)
 	content, _ := json.Marshal(map[string]string{"guidance": excerpt.Guidance, "upstreamSha256": excerpt.Digest, "reviewScope": "visual_guidance_only; excludes scripts, providers, unverified platform policy and commercial claims"})
 	reviewed.ContentJSON = string(content)
 	reviewed.ReviewStatus = "approved"

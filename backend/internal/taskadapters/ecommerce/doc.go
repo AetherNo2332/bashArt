@@ -12,14 +12,20 @@
 // never import this package.
 //
 // Migration debt:
-//   - ECOMMERCE-ADAPTER-01: closed by R5b. The app composition root registers
-//     this authorizer under "ecommerce_project" and this sink under the
-//     "ecommerce" consumer. Registration is strict and cached on failure.
+//   - ECOMMERCE-ADAPTER-01: closed. BuildTargetRegistry registers this
+//     authorizer under "ecommerce_project" and BuildResultSink registers the
+//     sink under the "ecommerce" consumer. Registration is strict.
 //   - ECOMMERCE-ADAPTER-02: closed by R5b. The task core no longer reads
 //     metadata.ecommerceProjectId; the app admission host resolves explicit
 //     project ownership and passes only a boolean into the generic feature
 //     gate.
-//   - ECOMMERCE-MATERIALIZER-01: the ecommerce materializer still returns a
-//     stable pending error. Moving workbench result persistence behind
-//     ExecutionLease is R6, not this adapter.
+//   - ECOMMERCE-MATERIALIZER-01: the app materializer now persists a validated
+//     planning result behind the sink's lease/binding check and verifies that
+//     stored directions exist. It stays dormant until ecommerce submissions
+//     create control bindings.
+//   - ECOMMERCE-BINDING-01: NewProjectBinding is ready and tested, but
+//     production ecommerce submissions still use the legacy CreateTask/
+//     ClaimNextTask path. Writing a binding without SubmitTaskControlPlane
+//     would let both claim paths select the same task, so binding creation must
+//     move together with control-plane submission in the composition root.
 package ecommerce

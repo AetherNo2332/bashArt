@@ -130,7 +130,7 @@ func (s *Service) storeEcommerceWorkbenchDirections(userID, projectID string, dr
 	plans := ecommerceagent.PlanDirectionInputs(ecommerceagent.WorkbenchDirectionInputs(analysis.Recommendations), knowledge, productAnalysis, "creative-directions")
 	for i, rec := range analysis.Recommendations {
 		id := fmt.Sprintf("%s-direction-%d", item.ID, i+1)
-		strategy := map[string]any{"engine": "ecommerce-agent", "brief": analysis.Brief, "direction": rec, "contentType": draft.ImageType, "imageCount": draft.Count, "verifiedFacts": ecommerceagent.NonEmptyFacts(req), "platform": draft.Platform, "instruction": draft.Instruction, "knowledgeEntryIds": knowledgeIDs(knowledge), "knowledgeContext": knowledgeContext(knowledge), "knowledgeVersion": ecommerceagent.CreativeKnowledgeVersion}
+		strategy := map[string]any{"engine": "ecommerce-agent", "brief": analysis.Brief, "direction": rec, "contentType": draft.ImageType, "imageCount": draft.Count, "verifiedFacts": ecommerceagent.NonEmptyFacts(req), "platform": draft.Platform, "instruction": draft.Instruction, "knowledgeEntryIds": ecommerceagent.KnowledgeIDs(knowledge), "knowledgeContext": ecommerceagent.KnowledgeContext(knowledge), "knowledgeVersion": ecommerceagent.CreativeKnowledgeVersion}
 		plans[i].Attach(strategy)
 		tags := append(append([]string{}, rec.VisualSystem.Palette...), rec.AspectRatio)
 		summary := rec.Style + "；" + rec.Why
