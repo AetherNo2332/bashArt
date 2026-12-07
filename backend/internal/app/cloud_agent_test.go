@@ -455,7 +455,7 @@ func TestPiModelStepUsesGoWorkerAndPersistsProviderResponse(t *testing.T) {
 	if reservation.Status != model.TaskStatusHolding {
 		t.Fatalf("Pi placeholder became claimable or was overwritten: %s", reservation.Status)
 	}
-	if err := s.ProcessNextTask(); err != nil {
+	if err := s.taskWorker().processNextTask(); err != nil {
 		t.Fatal(err)
 	}
 	var task model.Task

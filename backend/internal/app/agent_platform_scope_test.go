@@ -161,7 +161,7 @@ func TestPlatformModelRequestCarriesGeneralPolicyAndControlTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ProcessNextTask(); err != nil {
+	if err := s.taskWorker().processNextTask(); err != nil {
 		t.Fatal(err)
 	}
 	var task model.Task

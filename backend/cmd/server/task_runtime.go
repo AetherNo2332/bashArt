@@ -86,6 +86,15 @@ func (r *taskRuntime) Route(ctx context.Context, lease task.ExecutionLease, enve
 	return r.Router.Route(ctx, lease, envelope)
 }
 
+// TaskForExecution 只经 lease 读取执行载荷，供 app worker 在旧领取后补做
+// 控制面围栏；不提供裸 task ID 入口。
+func (r *taskRuntime) TaskForExecution(ctx context.Context, lease task.ExecutionLease) (task.ExecutionTask, error) {
+	if r == nil || r.Control == nil {
+		return task.ExecutionTask{}, task.ErrControlUnavailable
+	}
+	return r.Control.TaskForExecution(ctx, lease)
+}
+
 // buildTaskTargetRegistry 注册四个消费者的 target authorizer。任何一个
 // authorizer 构造或注册失败都必须中止组合根，不能让控制面带着缺口启动。
 func buildTaskTargetRegistry(repo *repository.Repository, now func() time.Time) (*authz.Registry, error) {

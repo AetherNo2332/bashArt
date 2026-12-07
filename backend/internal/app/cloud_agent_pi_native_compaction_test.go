@@ -333,10 +333,10 @@ func TestPiNativeCompactionWorkerPreservesPromptAndSettlesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ProcessNextTask(); err != nil {
+	if err := s.taskWorker().processNextTask(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ProcessNextTask(); err != nil {
+	if err := s.taskWorker().processNextTask(); err != nil {
 		t.Fatal(err)
 	}
 	view, err := s.PiNativeContextCompactionModel("user", run.ID, run.LeaseOwner, op.OperationID, input)

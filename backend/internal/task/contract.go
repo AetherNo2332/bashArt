@@ -80,29 +80,44 @@ type Submission struct {
 }
 
 var (
-	ErrTaskKindRequired      = errors.New("task: task kind is required")
-	ErrTargetRequired        = errors.New("task: target kind and id are required")
-	ErrConsumerRequired      = errors.New("task: consumer kind is required")
-	ErrIdempotencyRequired   = errors.New("task: idempotency operation id and client id are required")
-	ErrSpecPayloadInvalid    = errors.New("task: spec payload is not valid JSON")
-	ErrLeaseTaskID           = errors.New("task: execution lease task id is required")
-	ErrLeaseOwner            = errors.New("task: execution lease owner is required")
-	ErrLeaseWorker           = errors.New("task: execution lease worker id is required")
-	ErrLeaseTarget           = errors.New("task: execution lease target is required")
-	ErrLeaseGrant            = errors.New("task: execution lease grant id is required")
-	ErrLeaseCapabilities     = errors.New("task: execution lease capabilities are required")
-	ErrLeaseEpoch            = errors.New("task: execution lease epoch must be positive")
-	ErrLeaseExpiry           = errors.New("task: execution lease is expired or has no expiry")
-	ErrLeaseClock            = errors.New("task: execution lease validation time is required")
-	ErrSinkRouterUnavailable = errors.New("task: sink router is unavailable")
-	ErrSinkConsumerRequired  = errors.New("task: sink consumer kind is required")
-	ErrSinkRequired          = errors.New("task: result sink is required")
-	ErrSinkAlreadyRegistered = errors.New("task: result sink is already registered")
-	ErrSinkNotRegistered     = errors.New("task: result sink is not registered")
-	ErrResultTaskIDRequired  = errors.New("task: result envelope task id is required")
-	ErrResultLeaseMismatch   = errors.New("task: result envelope does not match execution lease")
-	ErrSinkContextRequired   = errors.New("task: result sink context is required")
+	ErrTaskKindRequired         = errors.New("task: task kind is required")
+	ErrTargetRequired           = errors.New("task: target kind and id are required")
+	ErrConsumerRequired         = errors.New("task: consumer kind is required")
+	ErrIdempotencyRequired      = errors.New("task: idempotency operation id and client id are required")
+	ErrSpecPayloadInvalid       = errors.New("task: spec payload is not valid JSON")
+	ErrLeaseTaskID              = errors.New("task: execution lease task id is required")
+	ErrLeaseOwner               = errors.New("task: execution lease owner is required")
+	ErrLeaseWorker              = errors.New("task: execution lease worker id is required")
+	ErrLeaseTarget              = errors.New("task: execution lease target is required")
+	ErrLeaseGrant               = errors.New("task: execution lease grant id is required")
+	ErrLeaseCapabilities        = errors.New("task: execution lease capabilities are required")
+	ErrLeaseEpoch               = errors.New("task: execution lease epoch must be positive")
+	ErrLeaseExpiry              = errors.New("task: execution lease is expired or has no expiry")
+	ErrLeaseClock               = errors.New("task: execution lease validation time is required")
+	ErrLeaseBinding             = errors.New("task: execution lease binding is missing or incomplete")
+	ErrWorkerRuntimeUnavailable = errors.New("task: worker runtime is unavailable")
+	ErrResultNotTerminal        = errors.New("task: result is not terminal")
+	ErrSinkRouterUnavailable    = errors.New("task: sink router is unavailable")
+	ErrSinkConsumerRequired     = errors.New("task: sink consumer kind is required")
+	ErrSinkRequired             = errors.New("task: result sink is required")
+	ErrSinkAlreadyRegistered    = errors.New("task: result sink is already registered")
+	ErrSinkNotRegistered        = errors.New("task: result sink is not registered")
+	ErrResultTaskIDRequired     = errors.New("task: result envelope task id is required")
+	ErrResultLeaseMismatch      = errors.New("task: result envelope does not match execution lease")
+	ErrSinkContextRequired      = errors.New("task: result sink context is required")
 )
+
+// IsTerminalStatus reports whether the control-plane status can no longer
+// change through normal execution. Terminal results are the only ones a worker
+// may deliver to a consumer sink.
+func IsTerminalStatus(status Status) bool {
+	switch status {
+	case StatusSucceeded, StatusFailed, StatusCancelled, StatusSubmissionUncertain:
+		return true
+	default:
+		return false
+	}
+}
 
 // Validate rejects submissions that cannot be authorized safely. A non-empty
 // target still has to be resolved by the registered target authorizer inside

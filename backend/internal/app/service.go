@@ -66,6 +66,7 @@ type Service struct {
 	taskRouteExecutor        *taskRouteExecutor
 	taskWorkerCoordinator    *taskWorkerCoordinator
 	taskLifecycleCoordinator *taskLifecycleCoordinator
+	taskWorkerDelivery       taskmod.WorkerDelivery
 	runtimeErr               error
 	pluginRuntime            *pluginRuntime
 	pluginRuntimeErr         error
@@ -381,10 +382,6 @@ func (s *Service) CancelTask(ctx context.Context, userID string, id string) (*mo
 
 func (s *Service) TaskLogs(userID string, id string) ([]model.TaskLog, error) {
 	return s.repo.TaskLogs(userID, id)
-}
-
-func (s *Service) ProcessNextTask() error {
-	return s.taskWorker().processNextTask()
 }
 
 func shotIDs(prefix string, count int) []string {
