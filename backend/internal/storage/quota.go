@@ -101,7 +101,7 @@ func ValidStorageGrantSize(bytes int64, days int) error {
 }
 
 // StorageReadOnlyError 只在只读态返回错误；容量格式化仍由调用方注入，避免复制展示规则。
-func StorageReadOnlyError(usage AccountFileStorageUsage, formattedLimit string) *kernel.AppError {
+func StorageReadOnlyError(usage AccountFileStorageUsage, formattedLimit string) error {
 	if !usage.ReadOnly {
 		return nil
 	}
