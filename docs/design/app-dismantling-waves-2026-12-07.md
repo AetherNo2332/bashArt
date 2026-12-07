@@ -149,6 +149,8 @@ task 控制面 worker/delivery 切片由一个子 agent 承担，范围过大（
 - 分支 / worktree：`codex/w0b-task-worker` / `F:\Trae projects\.waves\w0b-task-worker`
 - 断点提交：`59bf9dbf0`（`wip(task): 控制面接线 - worker/delivery 契约与领取后围栏断点（未闭环）`）
 - 断点收尾：`ade4126ad`（`wip(task): 控制面接线 - 断点整理，统一 consumer 字面量与时间线注释`），工作区已干净，`go build ./...` 通过
+
+> 2026-12-07 更新：这两个提交已移植到施工 worktree `F:\Trae projects\open-ai-canvas-pr3`（分支 `codex/pr3-takeover`），对应 `eb33754b9` 与 `196907d15`，移植后 `go build ./...` 通过。后续 T1–T4 在 pr3 worktree 串行推进；`.waves/w0b-task-worker` 仅作历史存档，不再施工。T1 的落点侦察与 T1/T1b 拆分见接手单 §7。
 - 已完成：
   - `internal/task/worker_delivery.go` 新增 `WorkerDelivery`、`WorkerBindingRepository`、`LeaseFromTask`、`DeliveryLeaseFromTask`、`FenceTask`、`DeliverTerminal`、`FenceClaimed`、`FinishClaimed`；
   - `internal/task/contract.go` 增加 `IsTerminalStatus`、`ErrLeaseBinding`、`ErrWorkerRuntimeUnavailable`、`ErrResultNotTerminal`；
@@ -169,4 +171,4 @@ task 控制面 worker/delivery 切片由一个子 agent 承担，范围过大（
 | --- | --- | --- | --- |
 | W3 channel + admin | 已合入 `codex/pr3-takeover` | `76df5311e` + `8447f2afb` | `internal/channeladmin` 新包；5 个 app 文件收为门面；`package_roles` 登记与 baseline 清理由调度方完成 |
 | 守卫形态 | 已合入 | `189079114` + `b7a0609f8` | app-shrink 改为纯文件清单门禁，移除行数与导出指标 |
-| W0b task worker/delivery | 断点 | `59bf9dbf0` + `ade4126ad`（独立分支） | 见 §8 与 [接手单](task-control-plane-handoff-2026-12-07.md)，交给 task 专项会话 |
+| W0b task worker/delivery | 已移植到 W0 施工分支 | `eb33754b9` + `196907d15`（`codex/pr3-takeover`） | 原 `59bf9dbf0` + `ade4126ad` 仅作存档；后续 T1–T4 在 pr3 worktree 串行推进，见 §8 与 [接手单](task-control-plane-handoff-2026-12-07.md) |
