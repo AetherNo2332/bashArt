@@ -144,6 +144,8 @@ W2 canvas、W4 provider/media/recovery、W5 drama/shortplay/ecommerce 与 W0 的
 
 task 控制面 worker/delivery 切片由一个子 agent 承担，范围过大（契约 + app worker 改造 + 组合根注入 + 四个 consumer 路由），已按用户裁决停在断点，交给专门的 task 并行会话接手。
 
+> 接手单：[task 控制面接手单](task-control-plane-handoff-2026-12-07.md)。下面的坐标与缺口以该接手单为准。
+
 - 分支 / worktree：`codex/w0b-task-worker` / `F:\Trae projects\.waves\w0b-task-worker`
 - 断点提交：`59bf9dbf0`（`wip(task): 控制面接线 - worker/delivery 契约与领取后围栏断点（未闭环）`）
 - 断点收尾：`ade4126ad`（`wip(task): 控制面接线 - 断点整理，统一 consumer 字面量与时间线注释`），工作区已干净，`go build ./...` 通过
@@ -167,4 +169,4 @@ task 控制面 worker/delivery 切片由一个子 agent 承担，范围过大（
 | --- | --- | --- | --- |
 | W3 channel + admin | 已合入 `codex/pr3-takeover` | `76df5311e` + `8447f2afb` | `internal/channeladmin` 新包；5 个 app 文件收为门面；`package_roles` 登记与 baseline 清理由调度方完成 |
 | 守卫形态 | 已合入 | `189079114` + `b7a0609f8` | app-shrink 改为纯文件清单门禁，移除行数与导出指标 |
-| W0b task worker/delivery | 断点 | `59bf9dbf0`（独立分支） | 见 §8，交给 task 专项会话 |
+| W0b task worker/delivery | 断点 | `59bf9dbf0` + `ade4126ad`（独立分支） | 见 §8 与 [接手单](task-control-plane-handoff-2026-12-07.md)，交给 task 专项会话 |
