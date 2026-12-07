@@ -2,49 +2,27 @@ package app
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"log/slog"
 	"sync"
 	"time"
 
+	"yingce/backend/internal/billing"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-
-	"gorm.io/gorm"
 )
 
-const billingAutoRefundSettingKey = "billing_auto_refund"
+const billingAutoRefundSettingKey = billing.BillingAutoRefundSettingKey
 
-// billingAutoRefundInterval 控制自动退回的扫描频率；每轮最多处理一页，避免单轮长事务。
 const (
-	billingAutoRefundInterval = time.Minute
-	billingAutoRefundBatch    = 100
-	billingAutoRefundNote     = "系统自动退回：已开启冻结积分自动退回"
+	billingAutoRefundInterval = billing.AutoRefundInterval
+	billingAutoRefundBatch    = billing.AutoRefundBatch
+	billingAutoRefundNote     = billing.AutoRefundNote
 )
 
-// BillingAutoRefundSetting 是积分运营页的“自动退回”开关。默认关闭：
-// 待核对订单可能已在上游产生费用，只有管理员明确开启后才自动释放冻结积分。
-type BillingAutoRefundSetting struct {
-	Enabled   bool       `json:"enabled"`
-	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
-}
+type BillingAutoRefundSetting = billing.BillingAutoRefundSetting
 
 func (s *Service) billingAutoRefundSetting(ctx context.Context) (BillingAutoRefundSetting, error) {
-	setting, err := s.repo.WithContext(ctx).SystemSetting(billingAutoRefundSettingKey)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return BillingAutoRefundSetting{}, nil
-	}
-	if err != nil {
-		return BillingAutoRefundSetting{}, err
-	}
-	var value BillingAutoRefundSetting
-	if json.Unmarshal([]byte(setting.ValueJSON), &value) != nil {
-		return BillingAutoRefundSetting{}, errors.New("自动退回配置格式无效")
-	}
-	updatedAt := setting.UpdatedAt
-	value.UpdatedAt = &updatedAt
-	return value, nil
+	return billing.LoadBillingAutoRefundSetting(s.repo.WithContext(ctx))
 }
 
 func (s *Service) AdminBillingAutoRefundSetting(actor *model.User) (BillingAutoRefundSetting, error) {
@@ -58,24 +36,10 @@ func (s *Service) UpdateBillingAutoRefundSetting(actor *model.User, req BillingA
 	if err := s.RequireAdmin(actor); err != nil {
 		return BillingAutoRefundSetting{}, err
 	}
-	encoded, err := json.Marshal(BillingAutoRefundSetting{Enabled: req.Enabled})
-	if err != nil {
+	if err := billing.SaveBillingAutoRefundSetting(s.repo, actor.ID, req.Enabled); err != nil {
 		return BillingAutoRefundSetting{}, err
 	}
-	setting := model.SystemSetting{Key: billingAutoRefundSettingKey, ValueJSON: string(encoded), UpdatedBy: actor.ID}
-	current, err := s.repo.SystemSetting(billingAutoRefundSettingKey)
-	if err == nil {
-		setting.CreatedAt = current.CreatedAt
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return BillingAutoRefundSetting{}, err
-	}
-	if err := s.repo.SaveSystemSetting(&setting); err != nil {
-		return BillingAutoRefundSetting{}, err
-	}
-	summary := "关闭冻结积分自动退回"
-	if req.Enabled {
-		summary = "开启冻结积分自动退回"
-	}
+	summary := billing.BillingAutoRefundAuditSummary(req.Enabled)
 	if err := s.appendAdminAudit(actor, "billing_auto_refund.update", "system_setting", billingAutoRefundSettingKey, summary, map[string]any{"enabled": req.Enabled}); err != nil {
 		return BillingAutoRefundSetting{}, err
 	}

@@ -3,11 +3,11 @@
 // stay internal to it and are re-exported here with zero-logic aliases and
 // pass-through functions.
 //
-// Owner: the billing domain owns estimate formulas, billing DTOs and the
-// reservation arithmetic. It does not own HTTP handling, repository access,
-// user or task lookups, or Service methods; those stay in internal/app, which
-// assembles the aggregate tokenBillingEstimate and calls into this package.
+// Owner: the billing domain owns estimate formulas, credit and wallet DTOs,
+// order drafts, ledger transition rules and reservation arithmetic.
 //
-// This slice carries only the video Token/estimate formulas. Credit, order,
-// payment and settlement subdomains are not moved yet.
+// Non-goals: HTTP handling, repository implementations, user or task lookups,
+// consumer retry orchestration and payment-provider integration. Nested
+// credit/order/video packages are implementation details; callers import this
+// facade only.
 package billing

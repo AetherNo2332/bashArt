@@ -8,95 +8,25 @@ import (
 	"math"
 	"strings"
 	"time"
+	"yingce/backend/internal/billing"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
-const CreditScale int64 = model.CreditScale
+const CreditScale int64 = billing.CreditScale
 
-type WalletSummary struct {
-	Account model.CreditAccount       `json:"account"`
-	Entries []model.CreditLedgerEntry `json:"entries"`
-	Total   int64                     `json:"total"`
-	Page    int                       `json:"page"`
-	Limit   int                       `json:"pageSize"`
-	Policy  PublicCreditPolicy        `json:"policy"`
-}
-
-type RedeemBatchPage struct {
-	Batches []model.RedeemBatch `json:"batches"`
-	Total   int64               `json:"total"`
-	Page    int                 `json:"page"`
-	Limit   int                 `json:"pageSize"`
-}
-
-type AdminRedeemCodeDetail struct {
-	ID                  string     `json:"id"`
-	Code                string     `json:"code,omitempty"`
-	CodeSuffix          string     `json:"codeSuffix"`
-	Status              string     `json:"status"`
-	RedeemedBy          string     `json:"redeemedBy,omitempty"`
-	RedeemedUsername    string     `json:"redeemedUsername,omitempty"`
-	RedeemedDisplayName string     `json:"redeemedDisplayName,omitempty"`
-	RedeemedAt          *time.Time `json:"redeemedAt"`
-	RedeemedIP          string     `json:"redeemedIp,omitempty"`
-	ExpiresAt           *time.Time `json:"expiresAt"`
-	AmountMicrocredits  int64      `json:"amountMicrocredits"`
-}
-
-type AdminRedeemCodePage struct {
-	Batch              model.RedeemBatch       `json:"batch"`
-	Codes              []AdminRedeemCodeDetail `json:"codes"`
-	PlaintextAvailable bool                    `json:"plaintextAvailable"`
-	Total              int64                   `json:"total"`
-	Page               int                     `json:"page"`
-	Limit              int                     `json:"pageSize"`
-}
-
-type BillingOrderPage struct {
-	Orders []model.BillingOrder `json:"orders"`
-	Total  int64                `json:"total"`
-	Page   int                  `json:"page"`
-	Limit  int                  `json:"pageSize"`
-}
-
-type CreateRedeemBatchRequest struct {
-	AmountMicrocredits int64      `json:"amountMicrocredits"`
-	Count              int        `json:"count"`
-	Note               string     `json:"note"`
-	ExpiresAt          *time.Time `json:"expiresAt"`
-}
-
-type CreateRedeemBatchResult struct {
-	Batch model.RedeemBatch `json:"batch"`
-	Codes []string          `json:"codes"`
-}
-
-type AdminCreditAdjustmentRequest struct {
-	AmountMicrocredits int64  `json:"amountMicrocredits"`
-	Note               string `json:"note"`
-}
-
-type ResolveBillingRequest struct {
-	Action string `json:"action"`
-	Note   string `json:"note"`
-}
-
-type ResolveBillingBatchRequest struct {
-	IDs    []string `json:"ids"`
-	Action string   `json:"action"`
-	Note   string   `json:"note"`
-}
-
-type ResolveBillingBatchFailure struct {
-	ID      string `json:"id"`
-	Message string `json:"message"`
-}
-
-type ResolveBillingBatchResult struct {
-	ResolvedCount int                          `json:"resolvedCount"`
-	Failed        []ResolveBillingBatchFailure `json:"failed"`
-}
+type WalletSummary = billing.WalletSummary
+type RedeemBatchPage = billing.RedeemBatchPage
+type AdminRedeemCodeDetail = billing.AdminRedeemCodeDetail
+type AdminRedeemCodePage = billing.AdminRedeemCodePage
+type BillingOrderPage = billing.BillingOrderPage
+type CreateRedeemBatchRequest = billing.CreateRedeemBatchRequest
+type CreateRedeemBatchResult = billing.CreateRedeemBatchResult
+type AdminCreditAdjustmentRequest = billing.AdminCreditAdjustmentRequest
+type ResolveBillingRequest = billing.ResolveBillingRequest
+type ResolveBillingBatchRequest = billing.ResolveBillingBatchRequest
+type ResolveBillingBatchFailure = billing.ResolveBillingBatchFailure
+type ResolveBillingBatchResult = billing.ResolveBillingBatchResult
 
 type tokenBillingEstimate struct {
 	InputTokens  int64
@@ -114,30 +44,11 @@ func (s *Service) Wallet(user *model.User, entryType string, page int, limit int
 	if err := s.RequireFeature(FeatureCredits); err != nil {
 		return nil, err
 	}
-	if page <= 0 {
-		page = 1
-	}
-	if limit <= 0 || limit > 100 {
-		limit = 30
-	}
-	account, err := s.repo.CreditAccount(user.ID)
-	if err != nil {
-		return nil, err
-	}
-	entries, total, err := s.repo.CreditLedger(user.ID, strings.TrimSpace(entryType), limit, (page-1)*limit)
-	if err != nil {
-		return nil, err
-	}
-	for index := range entries {
-		if strings.TrimSpace(entries[index].Note) != "" {
-			entries[index].Note = userFacingTaskError(entries[index].Note)
-		}
-	}
 	policy, err := s.publicCreditPolicy(user.ID)
 	if err != nil {
 		return nil, err
 	}
-	return &WalletSummary{Account: *account, Entries: entries, Total: total, Page: page, Limit: limit, Policy: policy}, nil
+	return billing.LoadWallet(s.repo, user.ID, entryType, page, limit, policy, userFacingTaskError)
 }
 
 func (s *Service) RedeemCredits(user *model.User, code string, redeemedIP string) (*model.CreditAccount, error) {
@@ -162,34 +73,7 @@ func (s *Service) AdminCreateRedeemBatch(actor *model.User, req CreateRedeemBatc
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
-	if req.AmountMicrocredits <= 0 {
-		return nil, BadAuthRequest("兑换码积分必须大于 0")
-	}
-	if req.Count <= 0 || req.Count > 5000 {
-		return nil, BadAuthRequest("单批兑换码数量需为 1-5000")
-	}
-	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
-		return nil, BadAuthRequest("兑换码过期时间必须晚于当前时间")
-	}
-	batch := model.RedeemBatch{ID: newID(), AmountMicrocredits: req.AmountMicrocredits, Count: req.Count, Note: truncateRunes(strings.TrimSpace(req.Note), 500), CreatedBy: actor.ID, ExpiresAt: req.ExpiresAt}
-	codes := make([]string, 0, req.Count)
-	items := make([]model.RedeemCode, 0, req.Count)
-	for range req.Count {
-		plain, err := newRedeemCode()
-		if err != nil {
-			return nil, err
-		}
-		codes = append(codes, plain)
-		items = append(items, model.RedeemCode{
-			ID: newID(), BatchID: batch.ID, CodeHash: hashRedeemCode(plain), CodeSuffix: plain[len(plain)-4:],
-			AmountMicrocredits: req.AmountMicrocredits, Status: model.RedeemCodeUnused, ExpiresAt: req.ExpiresAt,
-		})
-	}
-	encodedCodes, err := json.Marshal(codes)
-	if err != nil {
-		return nil, err
-	}
-	batch.CodesCipher, err = s.encryptSettingSecret(string(encodedCodes))
+	batch, items, codes, err := billing.BuildRedeemBatch(req, actor.ID, time.Now(), newID, s.encryptSettingSecret)
 	if err != nil {
 		return nil, err
 	}
@@ -222,25 +106,16 @@ func (s *Service) AdminRedeemCodePage(actor *model.User, batchID string, status 
 	if err != nil {
 		return nil, err
 	}
-	plainByHash := make(map[string]string, len(plainCodes))
-	for _, code := range plainCodes {
-		plainByHash[hashRedeemCode(code)] = code
-	}
-	now := time.Now()
-	details := make([]AdminRedeemCodeDetail, 0, len(rows))
+	creditRows := make([]billing.RedeemCodeRow, 0, len(rows))
 	for _, row := range rows {
-		status := string(row.Status)
-		if row.Status == model.RedeemCodeUnused && row.ExpiresAt != nil && !row.ExpiresAt.After(now) {
-			status = "expired"
-		}
-		details = append(details, AdminRedeemCodeDetail{
-			ID: row.ID, Code: plainByHash[row.CodeHash], CodeSuffix: row.CodeSuffix, Status: status,
+		creditRows = append(creditRows, billing.RedeemCodeRow{
+			ID: row.ID, CodeHash: row.CodeHash, CodeSuffix: row.CodeSuffix, Status: row.Status,
 			RedeemedBy: row.RedeemedBy, RedeemedUsername: row.RedeemedUsername, RedeemedDisplayName: row.RedeemedDisplayName,
 			RedeemedAt: row.RedeemedAt, RedeemedIP: row.RedeemedIP, ExpiresAt: row.ExpiresAt, AmountMicrocredits: row.AmountMicrocredits,
 		})
 	}
-	batch.CodesCipher = ""
-	return &AdminRedeemCodePage{Batch: *batch, Codes: details, PlaintextAvailable: len(plainCodes) > 0, Total: total, Page: page, Limit: limit}, nil
+	projected := billing.BuildAdminRedeemCodePage(*batch, creditRows, plainCodes, page, limit, total, time.Now())
+	return &projected, nil
 }
 
 func (s *Service) redeemBatchPlainCodes(ciphertext string) ([]string, error) {
@@ -328,13 +203,9 @@ func (s *Service) ResolveBillingOrder(actor *model.User, id string, req ResolveB
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
-	note := strings.TrimSpace(req.Note)
-	if note == "" {
-		return nil, BadAuthRequest("请填写核对依据")
-	}
-	action := strings.TrimSpace(req.Action)
-	if action != "settle" && action != "refund" {
-		return nil, BadAuthRequest("请选择结算或退款")
+	action, note, err := billing.NormalizeResolveRequest(req)
+	if err != nil {
+		return nil, err
 	}
 	return s.resolveBillingOrder(actor, strings.TrimSpace(id), action, note)
 }
@@ -343,32 +214,9 @@ func (s *Service) ResolveBillingOrders(actor *model.User, req ResolveBillingBatc
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
-	note := strings.TrimSpace(req.Note)
-	if note == "" {
-		return nil, BadAuthRequest("请填写核对依据")
-	}
-	action := strings.TrimSpace(req.Action)
-	if action != "settle" && action != "refund" {
-		return nil, BadAuthRequest("请选择结算或退款")
-	}
-	seen := make(map[string]struct{}, len(req.IDs))
-	ids := make([]string, 0, len(req.IDs))
-	for _, rawID := range req.IDs {
-		id := strings.TrimSpace(rawID)
-		if id == "" {
-			return nil, BadAuthRequest("计费订单 ID 无效")
-		}
-		if _, exists := seen[id]; exists {
-			continue
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
-	if len(ids) == 0 {
-		return nil, BadAuthRequest("请选择要处理的计费订单")
-	}
-	if len(ids) > 100 {
-		return nil, BadAuthRequest("单次最多处理 100 条计费订单")
+	ids, action, note, err := billing.NormalizeResolveBatchRequest(req)
+	if err != nil {
+		return nil, err
 	}
 
 	// 批量资金操作逐单提交并明确返回失败项，避免部分成功时给出整体成功的错误反馈。
@@ -388,25 +236,14 @@ func (s *Service) resolveBillingOrder(actor *model.User, id string, action strin
 	if err != nil {
 		return nil, err
 	}
-	if order.Status != model.BillingStatusUncertain && order.Status != model.BillingStatusRunning && order.Status != model.BillingStatusReserved {
-		return nil, BadAuthRequest("当前订单不需要人工核对")
-	}
-	switch action {
-	case "settle":
-		err = s.SettleBilling(id, order.ProviderRequestID)
-	case "refund":
-		err = s.RefundBilling(id, note)
-	}
+	resolved, err := billing.NewLifecycle(s.repo).Resolve(s.repo, id, actor.ID, action, note)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.repo.RecordBillingResolution(id, actor.ID, truncateRunes(note, 500)); err != nil {
 		return nil, err
 	}
 	if err := s.appendAdminAudit(actor, "billing.resolve", "user", order.UserID, "人工核对用户计费订单", map[string]any{"billingOrderId": id, "action": action, "note": truncateRunes(note, 500)}); err != nil {
 		return nil, err
 	}
-	return s.repo.BillingOrder(id)
+	return resolved, nil
 }
 
 func (s *Service) AdminDisableRedeemBatch(actor *model.User, batchID string) (int64, error) {
@@ -477,37 +314,59 @@ func (s *Service) taskBillingOrder(userID string, task *model.Task, input map[st
 }
 
 func (s *Service) newLogicalModelBillingOrder(userID string, task *model.Task, input map[string]any) (*model.BillingOrder, error) {
+	logicalModel, channelModel, err := s.logicalModelBillingSelection(task)
+	if err != nil {
+		return nil, err
+	}
+	config, _ := input["config"].(map[string]any)
+	capability := billingCapability(input, task.Type)
+	switch logicalModel.PricePolicy {
+	case "channel":
+		return s.newChannelPricedLogicalModelOrder(userID, task, input, config, capability, logicalModel, channelModel)
+	case "unified":
+		return s.newUnifiedLogicalModelOrder(userID, task, input, config, capability, logicalModel, channelModel)
+	default:
+		return nil, BadAuthRequest("当前模型价格策略无效")
+	}
+}
+
+func (s *Service) logicalModelBillingSelection(task *model.Task) (*model.LogicalModel, *model.ChannelModel, error) {
 	logicalModel, err := s.repo.LogicalModel(task.LogicalModelID)
 	if err != nil || (!logicalModel.Enabled && logicalModel.ArchivedAt == nil) || logicalModel.ActiveRevisionID != task.LogicalModelRevisionID {
-		return nil, BadAuthRequest("所选模型计费配置已失效，请重新选择")
+		return nil, nil, BadAuthRequest("所选模型计费配置已失效，请重新选择")
 	}
 	route, err := s.repo.LogicalModelRoute(task.RouteID)
 	if err != nil || route.LogicalModelRevisionID != task.LogicalModelRevisionID || route.ChannelModelID != task.ChannelModelID {
-		return nil, BadAuthRequest("所选模型供应线路已更新，请重新选择")
+		return nil, nil, BadAuthRequest("所选模型供应线路已更新，请重新选择")
 	}
 	channelModel, err := s.repo.ChannelModel(task.ChannelModelID)
 	if err != nil {
-		return nil, BadAuthRequest("所选模型供应线路已更新，请重新选择")
+		return nil, nil, BadAuthRequest("所选模型供应线路已更新，请重新选择")
 	}
-	config, _ := input["config"].(map[string]any)
+	return logicalModel, channelModel, nil
+}
+
+func billingCapability(input map[string]any, taskType string) string {
 	capability := normalizeCapability(fmt.Sprint(input["mode"]))
 	if capability == "" {
-		capability = capabilityFromTaskType(task.Type)
+		capability = capabilityFromTaskType(taskType)
 	}
-	if logicalModel.PricePolicy == "channel" {
-		intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
-		priceTierID, _ := config["priceTierId"].(string)
-		order, priceErr := s.newBillingOrderWithPriceTier(userID, task.ID, "task:"+task.ID+":"+newID(), channelModel.ChannelID, channelModel.ModelKey, capability, firstNonEmpty(strings.TrimSpace(task.Operation), task.Type), requestedBillingQuantity(capability, config), s.estimateTaskBilling(userID, input, capability), strings.TrimSpace(priceTierID), intent)
-		if priceErr != nil {
-			return nil, priceErr
-		}
-		// 用户账单只显示前台模型，供应线路仍保留在内部归属字段中。
-		order.Model = logicalModel.Code
-		return order, nil
+	return capability
+}
+
+func (s *Service) newChannelPricedLogicalModelOrder(userID string, task *model.Task, input map[string]any, config map[string]any, capability string, logicalModel *model.LogicalModel, channelModel *model.ChannelModel) (*model.BillingOrder, error) {
+	intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
+	priceTierID, _ := config["priceTierId"].(string)
+	order, err := s.newBillingOrderWithPriceTier(userID, task.ID, "task:"+task.ID+":"+newID(), channelModel.ChannelID, channelModel.ModelKey, capability, firstNonEmpty(strings.TrimSpace(task.Operation), task.Type), requestedBillingQuantity(capability, config), s.estimateTaskBilling(userID, input, capability), strings.TrimSpace(priceTierID), intent)
+	if err != nil {
+		return nil, err
 	}
-	if logicalModel.PricePolicy != "unified" {
-		return nil, BadAuthRequest("当前模型价格策略无效")
-	}
+	// 用户账单只显示前台模型，供应线路仍保留在内部归属字段中。
+	order.Model = logicalModel.Code
+	return order, nil
+}
+
+func (s *Service) newUnifiedLogicalModelOrder(userID string, task *model.Task, input map[string]any, config map[string]any, capability string, logicalModel *model.LogicalModel, channelModel *model.ChannelModel) (*model.BillingOrder, error) {
 	// 统一价以积分配置，只叠加分组倍率（不叠加全局积分策略倍率，保持统一价语义）。
 	access, err := s.userGroupAccess(userID)
 	if err != nil {
@@ -530,29 +389,44 @@ func (s *Service) newLogicalModelBillingOrder(userID string, task *model.Task, i
 	if err != nil {
 		return nil, err
 	}
-	var videoFormulaTokens int64
-	if logicalModel.BillingMode == "token" && tokenEstimate.Video != nil {
-		videoFormulaTokens = tokenEstimate.Video.FormulaTokens
-	}
-	order := &model.BillingOrder{
-		ID: newID(), UserID: userID, IdempotencyKey: "task:" + task.ID + ":" + newID(), TaskID: task.ID,
-		ChannelID: channelModel.ChannelID, ChannelModelID: channelModel.ID, Model: logicalModel.Code, Capability: capability,
-		Scene: truncateRunes(firstNonEmpty(strings.TrimSpace(task.Operation), task.Type), 80), BillingMode: logicalModel.BillingMode, PriceVersion: int64(revision.Version),
-		UnitPriceMicrocredits: logicalModel.UnitPriceMicrocredits, MultiplierBasisPoints: groupBPS, Quantity: quantity, AmountMicrocredits: amount,
-		UserGroup: pricing.GroupCode, PriceCurrency: pricing.Currency, CurrencyRateMicrocredits: pricing.RateMicrocredits,
-		ReservedAmountMicrocredits: amount, InputTokenPriceMicrocredits: logicalModel.InputPriceMicrocredits,
-		OutputTokenPriceMicrocredits: logicalModel.OutputPriceMicrocredits, CachedTokenPriceMicrocredits: logicalModel.CachedPriceMicrocredits,
-		CacheWriteTokenPriceMicrocredits: logicalModel.CacheWritePriceMicrocredits,
-		VideoFormulaTokens:               videoFormulaTokens,
-		Status:                           model.BillingStatusReserved,
-	}
 	intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
 	priceTierID, _ := config["priceTierId"].(string)
 	costTier, err := s.channelModelPriceTierForBilling(*channelModel, priceTierID, capability, intent)
 	if err != nil {
 		return nil, err
 	}
-	snapshotCreditCost(order, costTier, requestedBillingQuantity(capability, config), tokenEstimate)
+	var videoFormulaTokens int64
+	if tokenEstimate.Video != nil {
+		videoFormulaTokens = tokenEstimate.Video.FormulaTokens
+	}
+	order, err := billing.NewBillingOrderDraft(billing.BillingOrderDraftInput{
+		ID: newID(), UserID: userID, IdempotencyKey: "task:" + task.ID + ":" + newID(),
+		ChannelID: channelModel.ChannelID, ChannelModelID: channelModel.ID,
+		Model: logicalModel.Code, Capability: capability, Scene: firstNonEmpty(strings.TrimSpace(task.Operation), task.Type),
+		Quote: billing.OrderQuote{
+			BillingMode:                      logicalModel.BillingMode,
+			PriceVersion:                     int64(revision.Version),
+			UnitPriceMicrocredits:            logicalModel.UnitPriceMicrocredits,
+			MultiplierBasisPoints:            groupBPS,
+			Quantity:                         quantity,
+			AmountMicrocredits:               amount,
+			InputTokenPriceMicrocredits:      logicalModel.InputPriceMicrocredits,
+			OutputTokenPriceMicrocredits:     logicalModel.OutputPriceMicrocredits,
+			CachedTokenPriceMicrocredits:     logicalModel.CachedPriceMicrocredits,
+			CacheWriteTokenPriceMicrocredits: logicalModel.CacheWritePriceMicrocredits,
+			UserGroup:                        pricing.GroupCode,
+			PriceCurrency:                    pricing.Currency,
+			CurrencyRateMicrocredits:         pricing.RateMicrocredits,
+			VideoFormulaTokens:               videoFormulaTokens,
+		},
+		TokenEstimate: tokenEstimateToBilling(tokenEstimate),
+		CostTier:      costTier,
+		CostQuantity:  requestedBillingQuantity(capability, config),
+	})
+	if err != nil {
+		return nil, err
+	}
+	order.TaskID = task.ID
 	return order, nil
 }
 
@@ -653,29 +527,45 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 	if tier.BillingMode == "token" && tokenEstimate.Video != nil {
 		videoFormulaTokens = tokenEstimate.Video.FormulaTokens
 	}
-	order := &model.BillingOrder{
-		ID: newID(), UserID: userID, IdempotencyKey: idempotencyKey, TaskID: taskID,
-		ChannelID: channelID, ChannelModelID: item.ID, PriceTierID: tier.ID, PriceTierVersion: tier.PriceVersion, PriceSelectorJSON: tier.SelectorJSON, Model: modelKey, Capability: capability,
-		Scene: truncateRunes(scene, 80), BillingMode: tier.BillingMode, PriceVersion: item.PriceVersion,
-		UnitPriceMicrocredits: prices.Unit, MultiplierBasisPoints: multiplierBPS, Quantity: quantity, AmountMicrocredits: amount,
-		ReservedAmountMicrocredits: amount, InputTokenPriceMicrocredits: prices.Input,
-		OutputTokenPriceMicrocredits: prices.Output, CachedTokenPriceMicrocredits: prices.Cached, CacheWriteTokenPriceMicrocredits: prices.CacheWrite,
-		UserGroup: pricing.GroupCode, PriceCurrency: pricing.Currency, CurrencyRateMicrocredits: pricing.RateMicrocredits,
-		VideoFormulaTokens:   videoFormulaTokens,
-		ReferenceVideoCount:  references.Count,
-		ReferenceVideoMillis: referenceMillis,
-		ReferenceVideoBilled: referenceBilled,
-		Status:               model.BillingStatusReserved,
-	}
-	if order.TokenPriceRulesJSON, err = model.EncodeBillingTokenPriceRules(tokenRules); err != nil {
+	order, err := billing.NewBillingOrderDraft(billing.BillingOrderDraftInput{
+		ID: newID(), UserID: userID, IdempotencyKey: idempotencyKey,
+		ChannelID: channelID, ChannelModelID: item.ID, Model: modelKey, Capability: capability, Scene: scene,
+		Quote: billing.OrderQuote{
+			BillingMode:                      tier.BillingMode,
+			PriceVersion:                     item.PriceVersion,
+			UnitPriceMicrocredits:            prices.Unit,
+			MultiplierBasisPoints:            multiplierBPS,
+			Quantity:                         quantity,
+			AmountMicrocredits:               amount,
+			InputTokenPriceMicrocredits:      prices.Input,
+			OutputTokenPriceMicrocredits:     prices.Output,
+			CachedTokenPriceMicrocredits:     prices.Cached,
+			CacheWriteTokenPriceMicrocredits: prices.CacheWrite,
+			PriceTierID:                      tier.ID,
+			PriceTierVersion:                 tier.PriceVersion,
+			PriceSelectorJSON:                tier.SelectorJSON,
+			UserGroup:                        pricing.GroupCode,
+			PriceCurrency:                    pricing.Currency,
+			CurrencyRateMicrocredits:         pricing.RateMicrocredits,
+			VideoFormulaTokens:               videoFormulaTokens,
+			ReferenceVideoCount:              references.Count,
+			ReferenceVideoMillis:             referenceMillis,
+			ReferenceVideoBilled:             referenceBilled,
+			TokenPriceRules:                  tokenRules,
+		},
+		CostTier:      tier,
+		CostQuantity:  requestedQuantity,
+		TokenEstimate: tokenEstimateToBilling(costEstimate),
+	})
+	if err != nil {
 		return nil, err
 	}
-	snapshotCreditCost(order, tier, requestedQuantity, costEstimate)
+	order.TaskID = taskID
 	return order, nil
 }
 
 func billsReferenceVideo(item *model.ChannelModel, tier *model.ChannelModelPriceTier, references referenceVideoUsage) bool {
-	return references.Count > 0 && item.ReferenceVideoBilling && (tier.BillingMode == "per_second" || tier.BillingMode == "token")
+	return billing.BillsReferenceVideo(item, tier, billing.ReferenceVideoUsage(references))
 }
 
 // tokenPriceRuleSnapshot 选出 at 所在东八区时段内启用的分时与上下文规则，并按与基础价相同的
@@ -794,61 +684,11 @@ func (s *Service) channelModelPriceTierForBilling(channelModel model.ChannelMode
 }
 
 func validateTokenBillingUsage(item *model.ChannelModel, tier *model.ChannelModelPriceTier, capability string, tokenEstimate tokenBillingEstimate) error {
-	if tokenEstimate.Err != nil {
-		return tokenEstimate.Err
-	}
-	if !supportsTokenBilling(item.Capability, item.Protocol) || item.Capability != capability {
-		return BadAuthRequest("Token 计费仅支持文本和视频生成")
-	}
-	if capability == "text" && (tokenEstimate.InputTokens <= 0 || tokenEstimate.OutputTokens <= 0) {
-		return BadAuthRequest("无法估算文本 Token 用量")
-	}
-	if capability == "video" && tokenEstimate.OutputTokens <= 0 {
-		return BadAuthRequest("无法计算视频 Token 用量，请检查时长与尺寸")
-	}
-	if capability == "video" && (tier.InputTokenPriceMicrocredits != 0 || tier.CachedTokenPriceMicrocredits != 0 || tier.CacheWriteTokenPriceMicrocredits != 0) {
-		return BadAuthRequest("视频 Token 仅按视频用量定价，请将输入与缓存价格设为 0")
-	}
-	return nil
+	return billing.ValidateTokenBillingUsage(item, tier, capability, tokenEstimateToBilling(tokenEstimate))
 }
 
 func billingOrderQuantity(item *model.ChannelModel, tier *model.ChannelModelPriceTier, capability string, requestedQuantity int64, tokenEstimate tokenBillingEstimate, referenceBilled bool, references referenceVideoUsage) (int64, int64, error) {
-	quantity := int64(1)
-	referenceMillis := int64(0)
-	if references.RecordedKnown {
-		referenceMillis = references.RecordedMillis
-	}
-	switch tier.BillingMode {
-	case "fixed_request":
-	case "per_second":
-		if (item.Capability != "video" && item.Capability != "audio") || capability != item.Capability {
-			return 0, 0, BadAuthRequest("按秒计费仅适用于视频或音频生成")
-		}
-		if requestedQuantity <= 0 {
-			return 0, 0, BadAuthRequest("生成时长无效，无法按秒计费")
-		}
-		quantity = requestedQuantity
-		if referenceBilled {
-			millis, _, measureErr := references.perSecondMillis()
-			if measureErr != nil {
-				return 0, 0, measureErr
-			}
-			referenceSeconds := (millis + 999) / 1000
-			if referenceSeconds > math.MaxInt64-quantity {
-				return 0, 0, BadAuthRequest("参考视频总时长超出计费范围")
-			}
-			quantity += referenceSeconds
-			referenceMillis = millis
-		}
-	case "token":
-		if err := validateTokenBillingUsage(item, tier, capability, tokenEstimate); err != nil {
-			return 0, 0, err
-		}
-		quantity = tokenEstimate.InputTokens + tokenEstimate.OutputTokens
-	default:
-		return 0, 0, BadAuthRequest("当前模型计费方式暂不支持")
-	}
-	return quantity, referenceMillis, nil
+	return billing.BillingOrderQuantity(item, tier, capability, requestedQuantity, tokenEstimateToBilling(tokenEstimate), referenceBilled, billing.ReferenceVideoUsage(references))
 }
 
 func quoteBillingUsage(pricedAt time.Time, pricing groupPricing, prices tierCreditPrices, item *model.ChannelModel, tier *model.ChannelModelPriceTier, tokenEstimate tokenBillingEstimate, quantity int64) (int64, []model.BillingTokenPriceRule, error) {
