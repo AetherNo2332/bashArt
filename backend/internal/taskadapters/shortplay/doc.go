@@ -15,24 +15,28 @@
 // kernel + model. The shortplay core, task core, and canvas adapter never
 // import this package.
 //
-// Composition root (reported, not changed by the shortplay slice):
+// Composition root (wired in cmd/server/task_runtime.go):
 //
+//	shortplayMaterializer, err := shortplayadapter.NewMaterializer(svc.ShortplayTaskResultApplier())
 //	shortplaySink, err := shortplayadapter.NewResultSink(shortplayadapter.SinkOptions{
-//	    Repository:   repo,
-//	    Materializer: materializer, // shortplayadapter.NewMaterializer(svc.ShortplayTaskResultApplier())
-//	    Now:          now,
+//	    Repository: repo, Materializer: shortplayMaterializer, Now: now,
 //	})
 //	router.Register(shortplayadapter.ConsumerShortplay, shortplaySink)
 //
+// Submission side: the legacy shortplay submit path still calls
+// CreateTask(userID, ...), but when a ControlService is wired it mints the grant
+// with GrantForTarget and writes the TaskControlBinding in the same task-create
+// transaction (app/shortplay_job_recovery.go). The grant target is the
+// shortplay work ID, never the project ID.
+//
 // Migration debt:
-//   - SHORTPLAY-ADAPTER-01: the adapter is registered in cmd/server, but the
-//     sink still uses PendingMaterializer until the composition root switches
-//     to NewMaterializer(svc.ShortplayTaskResultApplier()).
-//   - SHORTPLAY-ADAPTER-02: legacy shortplay submission still calls
-//     CreateTask(userID, ...) and links ShortplayJob rows directly. It is the
-//     shortplay equivalent of CANVAS-SUBMIT-01 and exits in R6 cleanup; this
-//     package must not be used to deepen that bypass.
-//   - SHORTPLAY-MATERIALIZER-01: LeaseMaterializer and the app result applier
-//     exist, but the production sink is not switched over yet; keep
-//     PendingMaterializer fail-closed until the composition root change lands.
+//   - SHORTPLAY-ADAPTER-02: legacy shortplay submission does not yet go through
+//     ControlService.Submit, so task control does not own shortplay lease
+//     allocation or idempotency there. It is the shortplay equivalent of
+//     CANVAS-SUBMIT-01 and exits when all consumers submit through the control
+//     plane; this package must not be used to deepen that bypass.
+//   - SHORTPLAY-RESULT-01: the app-level ResultApplier still owns the
+//     extract/image/audio persistence orchestration because it shares the job
+//     tick loop. Moving it into the domain needs a TaskResultStore port for
+//     assets, media and canvas cards.
 package shortplay
