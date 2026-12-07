@@ -1,4 +1,4 @@
-package agentprofiles
+package profiles
 
 // SchemaVersionV1 is the only supported Business Agent Profile schema version.
 const SchemaVersionV1 = "agent-profile/v1"

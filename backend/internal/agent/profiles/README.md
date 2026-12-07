@@ -1,8 +1,8 @@
-# `internal/agentprofiles`
+# `internal/agent/profiles`
 
 Business Agent Profile (`agent-profile/v1`) 的独立声明、加载与纯规则包。
 
-> **状态**：`internal/app` 已通过能力视图、提示词片段条件和版本化 Definition 注册表消费本包；本包不 import `internal/app`、`internal/handler`、`internal/service`、`internal/repository`，运行期工具目录与对象授权器仍由 app 持有。
+> **状态**：`internal/agentprofiles` 是指向本包的兼容门面，`internal/app` 仍经它消费能力视图、提示词片段条件和版本化 Definition 注册表；本包不 import `internal/app`、`internal/handler`、`internal/service`、`internal/repository`，运行期工具目录与对象授权器仍由 app 持有。
 
 ## 目录结构
 
