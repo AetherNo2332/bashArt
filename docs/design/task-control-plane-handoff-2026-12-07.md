@@ -81,4 +81,30 @@
 
 ## 6. 接手时的第一件事
 
-在 `F:\Trae projects\.waves\w0b-task-worker` 上 `git status --short` 应为空、`git log --oneline -2` 应看到 `ade4126ad`。确认后再开 T1；不要在 `app` 里继续加临时接线。
+W0b 的两个提交已移植到施工 worktree `F:\Trae projects\open-ai-canvas-pr3`（分支 `codex/pr3-takeover`）：
+
+| 提交 | 内容 |
+| --- | --- |
+| `eb33754b9` | `worker_delivery.go` + 契约常量 + app 终态改走 `FinishClaimed` |
+| `196907d15` | 断点整理，统一 consumer 字面量 |
+
+移植后 `cd backend; go build ./...` 通过。`internal/task/worker_delivery.go`、`worker_delivery_test.go`、`app/task_worker.go` 的 `fenceClaimedTask`/`finishClaimedTaskFunc`、`cmd/server` 的 `TaskForExecution` 与 `SetTaskWorkerDelivery` 注入现在都在 pr3 worktree 里。原 `.waves/w0b-task-worker` 仅作历史存档，不再施工。
+
+## 7. T1 的真实落点（侦察结论）
+
+T1 不是“给 `POST /tasks` 加一个入口”，而是**在任务落库的同一个事务里补写 `TaskControlBinding`**，因为 `LeaseFromTask` 要求的字段全部来自 binding 行：
+
+- 生产任务创建有三条落库路径：`taskmod.PersistAdmitted` → `CreateTaskWith*Hook`（通用任务，已有 `repository.TaskCreateHook` 可复用）、`canvasTaskSubmitter.Commit` → `tx.CommitPreparedTask`（画布任务，无 hook，需在同一 tx 内补写）、以及 cloud agent/ecommerce/shortplay 各自的 `CreateTask` 调用。
+- `CreateTaskRequest` 目前没有任何 target/consumer 字段；`ProjectID` 是一字段多义的过渡列，**不能**用它反推 target，否则就是把错误编码固化进控制面。
+- 正确形态：`CreateTaskRequest` 增加仅内部可见的 `control *taskControlSpec{Target, Consumer}`；为 nil 即 legacy 无 binding（不猜、不伪造）。首个接线消费者是 canvas，target 直接取 `req.Command.CanvasID`。
+- grant 必须由 `authz` 铸造：`ControlService.authorizeTarget` 已做 `verifyGrant`（subject/owner/target/epoch/expiry/read+write 全等校验），T1 复用它暴露一个 `GrantForTarget`，app 侧只负责“取 principal + 建 binding + 落库”，不再自行拼 owner 权限。
+- principal 复用 `EcommerceTaskPrincipal` 的映射方式（`authz.Factory().User` + DB 角色/状态），抽成 app 内单一 `TaskPrincipal(userID)`，不新增第二套身份拼装。
+
+### 7.1 T1 与 T1b 的拆分
+
+| 切片 | 消费者 | 说明 |
+| --- | --- | --- |
+| T1 | canvas | 打通提交侧写 binding 的完整链路，验证围栏与投递真的触发 |
+| T1b | cloud agent、ecommerce、shortplay | 各自在 `CreateTaskRequest` 里声明真实 target/consumer；在此之前它们保持 legacy 无 binding，投递按 fail closed 跳过 |
+
+拆分的理由：四个消费者各自的 target 来源不同（画布 ID、ecommerce project、shortplay job、cloud agent run），一次全接会让写集跨四个领域，违反“不同领域严格串行”的施工约束。T1 只证明机制可用，不追求一次覆盖所有消费者。

@@ -772,7 +772,8 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | SCOPE-02 | 已关闭（R6a）：`taskadapters/taskcenter` 已是 `ScopeRegistry` 的查询侧消费者；handler/web 仍走旧路径 | 只有纯契约和测试，没有查询侧消费者 | taskadapters/taskcenter | 已关闭；消费侧接入转 R6c |
 | SCOPE-03 | `tasks.user_id` 仍兼作 user-kind owner ID | 新增非 user owner 前没有独立 owner 列 | task model + 迁移 | R6c 后 |
 | TEST-01 | 迁移期旧消费者测试红 | 契约变化、消费者未迁完 | 各迁移轮次 | R6 |
-| TASK-CONTROL-WIRING-01 | `task.ControlService` 已在 `cmd/server` 构造并注册四个 target，但生产提交仍走 `app.CreateTask` | 控制面未接 `POST /tasks` 与 canvas 提交适配器 | `cmd/server` 组合根 + app submission | R6d-3 |
+| TASK-CONTROL-WIRING-01 | `task.ControlService` 已在 `cmd/server` 构造并注册四个 target，但生产提交仍走 `app.CreateTask` | 控制面未接 `POST /tasks` 与 canvas 提交适配器 | `cmd/server` 组合根 + app submission | R6d-3 = T1（canvas）；其余消费者转 T1b |
+| TASK-CONTROL-WIRING-02 | T1 只覆盖 canvas：cloud agent、ecommerce、shortplay 的 `CreateTask` 调用仍不带 `control`，继续 legacy 无 binding | 三个消费者的 target 来源各不相同（run/project/job），一次全接会跨领域写集 | app 三个消费者 + task control plane | T1b（T1 合并后串行开） |
 | TASK-DELIVERY-01 | 生产 `Route` 调用仍未闭环：W0b 断点（`codex/w0b-task-worker` @ `59bf9dbf0`，收尾 `ade4126ad`）已加 `WorkerDelivery`/`FenceClaimed`/`FinishClaimed`，`app/task_worker.go` 终态改走 `FinishClaimed`，`cmd/server/main.go` 也已注入 `SetTaskWorkerDelivery`；但生产提交仍走 `app.CreateTask`，不生成 `TaskControlBinding`，`FenceClaimed` 读不到 binding 时按兼容路径返回 `fenced=false`，投递实际不触发 | 根因是提交侧未接控制面（`TASK-CONTROL-WIRING-01`），不是注入缺失；consumer 还硬编码 `canvas`，drama/shortplay/ecommerce 不投递；`ProcessNextTask` 删除后的测试引用未全量复核 | app task worker + cmd/server + 四个 consumer | task 专项会话接手，见 `app-dismantling-waves-2026-12-07.md` §8 |
 | TASK-DELIVERY-02 | W0b 断点把 `FinishClaimed` 的允许 consumer 硬编码为 `canvas` | 投递路由没有从 `TaskControlBinding.ConsumerKind` 读取并逐 consumer 校验，非 canvas 终态不会投递 | task worker + cmd/server | task 专项会话接手 |
 | TASK-WORKER-03 | W0b 断点删除了 `app.Service.ProcessNextTask`，调用方与测试未全量复核 | 断点只验证 `go build ./...`，未跑 `go test ./internal/task ./internal/app` | app worker + cmd/server | task 专项会话接手 |
