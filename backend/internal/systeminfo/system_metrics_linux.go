@@ -1,6 +1,6 @@
 //go:build linux
 
-package app
+package systeminfo
 
 import (
 	"os"
@@ -26,7 +26,7 @@ func platformMemory() (uint64, uint64, bool) {
 	return total, available, total > 0
 }
 
-func platformLoadAverage() ([3]float64, bool) {
+func LoadAverage() ([3]float64, bool) {
 	var result [3]float64
 	data, err := os.ReadFile("/proc/loadavg")
 	if err != nil {

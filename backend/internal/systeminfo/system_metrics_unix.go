@@ -1,6 +1,6 @@
 //go:build linux || darwin
 
-package app
+package systeminfo
 
 import (
 	"os"
@@ -8,7 +8,7 @@ import (
 	"syscall"
 )
 
-func collectSystemDisk(path string) SystemPerformanceDisk {
+func CollectDisk(path string) SystemPerformanceDisk {
 	if path == "" {
 		path = "."
 	}

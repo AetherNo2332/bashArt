@@ -1,6 +1,6 @@
 //go:build windows
 
-package app
+package systeminfo
 
 import (
 	"path/filepath"
@@ -10,9 +10,9 @@ import (
 
 func platformMemory() (uint64, uint64, bool) { return 0, 0, false }
 
-func platformLoadAverage() ([3]float64, bool) { return [3]float64{}, false }
+func LoadAverage() ([3]float64, bool) { return [3]float64{}, false }
 
-func collectSystemDisk(path string) SystemPerformanceDisk {
+func CollectDisk(path string) SystemPerformanceDisk {
 	if path == "" {
 		path = "."
 	}

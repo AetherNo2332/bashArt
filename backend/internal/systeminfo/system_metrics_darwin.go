@@ -1,6 +1,6 @@
 //go:build darwin
 
-package app
+package systeminfo
 
 import "golang.org/x/sys/unix"
 
@@ -14,6 +14,6 @@ func platformMemory() (uint64, uint64, bool) {
 	return total, 0, false
 }
 
-func platformLoadAverage() ([3]float64, bool) {
+func LoadAverage() ([3]float64, bool) {
 	return [3]float64{}, false
 }
