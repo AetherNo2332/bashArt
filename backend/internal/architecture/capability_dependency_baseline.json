@@ -138,10 +138,6 @@
       "reason": "pre-existing O3 debt before the capability guard: capability package internal/task must not import business_domain package internal/platform; clear with the owning package migration"
     },
     {
-      "id": "internal/task/cancel.go->yingce/backend/internal/repository",
-      "reason": "pre-existing O3 debt before the capability guard: capability package internal/task must not import repository package internal/repository; clear with the owning package migration"
-    },
-    {
       "id": "internal/task/canvasbinding/active_target.go->yingce/backend/internal/canvas/commands",
       "reason": "pre-existing O3 debt before the capability guard: capability package internal/task must not import business_domain package internal/canvas; clear with the owning package migration"
     },
@@ -283,10 +279,6 @@
     },
     {
       "id": "internal/task/runtime/terminal.go->yingce/backend/internal/repository",
-      "reason": "pre-existing O3 debt before the capability guard: capability package internal/task must not import repository package internal/repository; clear with the owning package migration"
-    },
-    {
-      "id": "internal/task/service.go->yingce/backend/internal/repository",
       "reason": "pre-existing O3 debt before the capability guard: capability package internal/task must not import repository package internal/repository; clear with the owning package migration"
     },
     {
