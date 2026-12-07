@@ -57,7 +57,8 @@ var packageRoles = map[string]string{
 	// business_domain: vertical product domains. drama is pre-registered by the
 	// Stage 1 coordinator before its package lands.
 	"canvas": roleBusinessDomain, "canvascommand": roleBusinessDomain,
-	"creationplatform": roleBusinessDomain, "ecommerceagent": roleBusinessDomain,
+	"creationplatform": roleBusinessDomain, "drama": roleBusinessDomain,
+	"project": roleBusinessDomain, "ecommerceagent": roleBusinessDomain,
 	"ecommercecatalog": roleBusinessDomain, "ecommerceknowledge": roleBusinessDomain,
 	"ecommerceskills": roleBusinessDomain, "platform": roleBusinessDomain,
 	"shortplay": roleBusinessDomain,
