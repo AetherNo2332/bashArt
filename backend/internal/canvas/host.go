@@ -1,8 +1,11 @@
 package canvas
 
 import (
+	"context"
+
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -67,7 +70,22 @@ func (s *Service) commandService() *commands.Service {
 		return cmds
 	}
 	if s.commands == nil {
-		s.commands = commands.NewService(s.repo, commands.ServiceOptions{})
+		cmds, err := commands.NewServiceStrict(s.repo, commands.ServiceOptions{Authorize: denyCanvasCommand})
+		if err != nil {
+			// The canvas domain cannot import the task adapter without reversing
+			// the dependency direction, so a host without a command service keeps
+			// a deny-all authorizer instead of falling back to the legacy owner
+			// check. A nil repository cannot build the strict service; the
+			// authorizer still denies every call.
+			cmds = commands.NewService(s.repo, commands.ServiceOptions{Authorize: denyCanvasCommand})
+		}
+		s.commands = cmds
 	}
 	return s.commands
+}
+
+// denyCanvasCommand keeps the domain fallback fail-closed until the composition
+// root injects Host.CanvasCommands.
+func denyCanvasCommand(context.Context, *repository.Repository, identity.Principal, string, string) error {
+	return commands.ErrAuthorizeRequired
 }

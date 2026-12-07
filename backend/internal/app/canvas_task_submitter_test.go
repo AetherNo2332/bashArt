@@ -37,8 +37,13 @@ func canvasControlFixture(t *testing.T) *platformImageFixture {
 	return f
 }
 
-func canvasSubmitPrincipal(userID string) identity.Principal {
-	return identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: identity.OwnerScopes()}
+func canvasSubmitPrincipal(t *testing.T, svc *Service, userID string) identity.Principal {
+	t.Helper()
+	principal, err := svc.TaskPrincipal(userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return withLegacyCanvasScopes(principal)
 }
 
 func canvasSubmitRequest(f *platformImageFixture, canvasID string) tasks.TaskRequest {
@@ -79,7 +84,7 @@ func TestCanvasTaskSubmitterWritesControlBindingInSameTransaction(t *testing.T) 
 	f := canvasControlFixture(t)
 	canvasTestCanvas(t, f, "canvas-a", "user-a")
 	submitter := f.svc.CanvasTaskSubmitter()
-	prepared, err := submitter.Prepare(context.Background(), canvasSubmitPrincipal("user-a"), canvasSubmitRequest(f, "canvas-a"))
+	prepared, err := submitter.Prepare(context.Background(), canvasSubmitPrincipal(t, f.svc, "user-a"), canvasSubmitRequest(f, "canvas-a"))
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
@@ -111,7 +116,7 @@ func TestCanvasTaskSubmitterWritesControlBindingInSameTransaction(t *testing.T) 
 func TestCanvasTaskSubmitterRejectsCrossAccountCanvasTarget(t *testing.T) {
 	f := canvasControlFixture(t)
 	canvasTestCanvas(t, f, "canvas-a", "user-a")
-	prepared, err := f.svc.CanvasTaskSubmitter().Prepare(context.Background(), canvasSubmitPrincipal("user-b"), canvasSubmitRequest(f, "canvas-a"))
+	prepared, err := f.svc.CanvasTaskSubmitter().Prepare(context.Background(), canvasSubmitPrincipal(t, f.svc, "user-b"), canvasSubmitRequest(f, "canvas-a"))
 	if err == nil {
 		t.Fatal("cross-account canvas target was authorized")
 	}
@@ -133,7 +138,7 @@ func TestCanvasTaskCommitRollsBackTaskWhenBindingInsertFails(t *testing.T) {
 	f := canvasControlFixture(t)
 	canvasTestCanvas(t, f, "canvas-a", "user-a")
 	submitter := f.svc.CanvasTaskSubmitter()
-	prepared, err := submitter.Prepare(context.Background(), canvasSubmitPrincipal("user-a"), canvasSubmitRequest(f, "canvas-a"))
+	prepared, err := submitter.Prepare(context.Background(), canvasSubmitPrincipal(t, f.svc, "user-a"), canvasSubmitRequest(f, "canvas-a"))
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
@@ -159,7 +164,7 @@ func TestCanvasTaskSubmitterLegacySubmissionWritesNoBinding(t *testing.T) {
 	f := newPlatformImageFixture(t)
 	f.svc.canvasCommandMode = true
 	submitter := f.svc.CanvasTaskSubmitter()
-	prepared, err := submitter.Prepare(context.Background(), canvasSubmitPrincipal("user-a"), canvasSubmitRequest(f, ""))
+	prepared, err := submitter.Prepare(context.Background(), canvasSubmitPrincipal(t, f.svc, "user-a"), canvasSubmitRequest(f, ""))
 	if err != nil {
 		t.Fatalf("legacy Prepare: %v", err)
 	}
@@ -178,7 +183,7 @@ func TestCanvasTaskSubmitterLegacySubmissionWritesNoBinding(t *testing.T) {
 	}
 	// A declared canvas target without a wired grantor must fail closed instead
 	// of committing an unbound canvas task.
-	if _, err = submitter.Prepare(context.Background(), canvasSubmitPrincipal("user-a"), canvasSubmitRequest(f, "canvas-a")); !errors.Is(err, errTaskControlUnavailable) {
+	if _, err = submitter.Prepare(context.Background(), canvasSubmitPrincipal(t, f.svc, "user-a"), canvasSubmitRequest(f, "canvas-a")); !errors.Is(err, errTaskControlUnavailable) {
 		t.Fatalf("targeted submission without grantor = %v, want errTaskControlUnavailable", err)
 	}
 	if got := canvasRowCount(t, f, &model.Task{}); got != 1 {

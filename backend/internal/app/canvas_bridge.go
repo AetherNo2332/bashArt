@@ -15,6 +15,7 @@ import (
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
 
 type (
@@ -315,20 +316,40 @@ func (s *Service) RestoreCanvasHistory(userID, canvasID, snapshotID string, revi
 	return s.canvasDomain().RestoreCanvasHistory(userID, canvasID, snapshotID, revision)
 }
 
+// newStrictCanvasCommands builds the production canvas command service around an
+// explicit repository. Callers inside a transaction must pass that transaction's
+// repository so authorization, validation, and the write share one connection.
+// Construction errors fail closed; there is no empty-options fallback.
+func newStrictCanvasCommands(repo *repository.Repository, validation func(context.Context, *repository.Repository, identity.Principal) (commands.ValidationContext, error)) (*commands.Service, error) {
+	authorizer, err := canvasadapter.NewAuthorizer(canvasadapter.AuthorizerOptions{Repository: repo})
+	if err != nil {
+		return nil, err
+	}
+	return commands.NewServiceStrict(repo, commands.ServiceOptions{
+		Validation: validation,
+		Authorize:  canvasadapter.CommandAuthorizer(authorizer),
+	})
+}
+
 // saveCreationCanvasDocumentWithHistory 是创作提交和剩余旧路径的整份写回落库入口，
 // 统一经过 commands.Service.CommitDocument 写入 S1 字段行并记录历史快照与变更事件。
 func saveCreationCanvasDocumentWithHistory(repo *repository.Repository, project *model.CanvasProject, current, desired map[string]any) error {
 	if desired == nil {
 		return BadAuthRequest("画布数据格式无效")
 	}
-	cmds := commands.NewService(repo, commands.ServiceOptions{})
+	// 主体只能由 authz 铸造；这里复用 app 的单一 TaskPrincipal 入口，账号缺失
+	// 或不可用时 fail closed，不再从 userID 自造 owner 主体。
+	principal, err := (&Service{repo: repo}).TaskPrincipal(project.UserID)
+	if err != nil {
+		return err
+	}
+	cmds, err := newStrictCanvasCommands(repo, nil)
+	if err != nil {
+		return err
+	}
 	expectedRev := project.Revision
 	res, err := cmds.CommitDocument(context.Background(), commands.DocumentCommitRequest{
-		// 统一身份口径：主体只能由 authz 铸造，或由 task.ExecutionLease 派生；
-		// 消费端不得从 userID/binding/metadata/请求体/cookie/持久化记录临时构造 Principal，
-		// 缺失权威必须 fail closed。本直调点仍属 ID-08 迁移债务，退出阶段 R6
-		// （见 docs/design/task-control-plane-construction.md §13.9.7 与 ADAPTER-01）。
-		Principal:        identity.Principal{ID: project.UserID, OwnerID: project.UserID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
+		Principal:        principal,
 		CanvasID:         project.ID,
 		ClientID:         "program:bridge",
 		Surface:          repository.CanvasChangeSurfaceAgent,

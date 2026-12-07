@@ -12,7 +12,6 @@ import (
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/canvas/references"
 	"yingce/backend/internal/database"
-	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 )
 
@@ -77,8 +76,15 @@ func TestAgentReferencesApplyAfterWebMigration(t *testing.T) {
 	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
-	principal := identity.Principal{ID: "user", OwnerID: "user", Role: "owner", Scopes: identity.OwnerScopes()}
-	host := commands.NewService(s.repo, commands.ServiceOptions{})
+	principal, err := s.TaskPrincipal("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal = withLegacyCanvasScopes(principal)
+	host, err := newStrictCanvasCommands(s.repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	snapshot, err := host.ReadSnapshot(context.Background(), principal, canvas.ID)
 	if err != nil || snapshot.ReferenceMigration == nil || !snapshot.ReferenceMigration.Required {
 		t.Fatalf("网页未读到旧画布迁移预览：%+v %v", snapshot, err)
