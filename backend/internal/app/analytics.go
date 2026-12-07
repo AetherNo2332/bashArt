@@ -5,107 +5,20 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/model"
 )
 
-type AnalyticsQuery struct {
-	From       string
-	To         string
-	UserID     string
-	Model      string
-	ChannelID  string
-	Capability string
-}
-
-type AnalyticsOverview struct {
-	From     time.Time             `json:"from"`
-	To       time.Time             `json:"to"`
-	KPI      AnalyticsKPI          `json:"kpi"`
-	Trend    []AnalyticsTrendPoint `json:"trend"`
-	Models   []AnalyticsModelRow   `json:"models"`
-	Users    []AnalyticsUserRow    `json:"users"`
-	Failures []AnalyticsFailureRow `json:"failures"`
-}
-
-type AnalyticsKPI struct {
-	ActiveUsers              int              `json:"activeUsers"`
-	DAU                      int              `json:"dau"`
-	WAU                      int              `json:"wau"`
-	MAU                      int              `json:"mau"`
-	GenerationTasks          int              `json:"generationTasks"`
-	UpstreamRequests         int              `json:"upstreamRequests"`
-	SuccessRate              float64          `json:"successRate"`
-	P95DurationMs            int64            `json:"p95DurationMs"`
-	CurrentQueuedTasks       int64            `json:"currentQueuedTasks"`
-	Finance                  AnalyticsFinance `json:"finance"`
-	TotalBalanceMicrocredits int64            `json:"totalBalanceMicrocredits"`
-}
-
-// 成功率在分母为 0 时为 null：没有请求或任务的日子不能画成 0%。
-type AnalyticsTrendPoint struct {
-	Day                  string   `json:"day"`
-	Tasks                int      `json:"tasks"`
-	Requests             int      `json:"requests"`
-	ActiveUsers          int      `json:"activeUsers"`
-	RequestSuccessRate   *float64 `json:"requestSuccessRate"`
-	ConsumedMicrocredits int64    `json:"consumedMicrocredits"`
-}
-
-type AnalyticsModelRow struct {
-	Model              string           `json:"model"`
-	Capability         string           `json:"capability"`
-	Tasks              int              `json:"tasks"`
-	Requests           int              `json:"requests"`
-	UniqueUsers        int              `json:"uniqueUsers"`
-	TaskSuccessRate    *float64         `json:"taskSuccessRate"`
-	RequestSuccessRate *float64         `json:"requestSuccessRate"`
-	P50DurationMs      int64            `json:"p50DurationMs"`
-	P95DurationMs      int64            `json:"p95DurationMs"`
-	InputTokens        int64            `json:"inputTokens"`
-	OutputTokens       int64            `json:"outputTokens"`
-	CachedTokens       int64            `json:"cachedTokens"`
-	UsageAvailable     bool             `json:"usageAvailable"`
-	MediaCount         int              `json:"mediaCount"`
-	VideoSeconds       int              `json:"videoSeconds"`
-	Finance            AnalyticsFinance `json:"finance"`
-}
-
-type AnalyticsUserRow struct {
-	UserID        string `json:"userId"`
-	Name          string `json:"name"`
-	ActiveDays    int    `json:"activeDays"`
-	Tasks         int    `json:"tasks"`
-	AgentMessages int    `json:"agentMessages"`
-	CanvasDays    int    `json:"canvasDays"`
-	Assets        int    `json:"assets"`
-	Resources     int    `json:"resources"`
-	CommonModel   string `json:"commonModel"`
-}
-
-type AnalyticsFailureRow struct {
-	Type       string    `json:"type"`
-	Model      string    `json:"model"`
-	Count      int       `json:"count"`
-	LastError  string    `json:"lastError"`
-	LastSeenAt time.Time `json:"lastSeenAt"`
-}
-
-type APICallLogQuery struct {
-	AnalyticsQuery
-	RecordType string
-	Keyword    string
-	Status     string
-	IDs        []string
-	Page       int
-	Limit      int
-}
-
-type APICallLogPage struct {
-	Logs  []model.ApiCallLog `json:"logs"`
-	Total int64              `json:"total"`
-	Page  int                `json:"page"`
-	Limit int                `json:"pageSize"`
-}
+// 管理端统计的对外类型是 analytics 的稳定别名；app 只保留查询编排与权限校验。
+type AnalyticsQuery = analytics.Query
+type AnalyticsOverview = analytics.Overview
+type AnalyticsKPI = analytics.KPI
+type AnalyticsTrendPoint = analytics.TrendPoint
+type AnalyticsModelRow = analytics.ModelRow
+type AnalyticsUserRow = analytics.UserRow
+type AnalyticsFailureRow = analytics.FailureRow
+type APICallLogQuery = analytics.LogQuery
+type APICallLogPage = analytics.LogPage
 
 type ModelPricingRequest struct {
 	ChannelID              string `json:"channelId"`
@@ -124,45 +37,47 @@ func (s *Service) AdminAnalytics(actor *model.User, query AnalyticsQuery) (*Anal
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
-	filter := normalizeAnalyticsFilter(query)
-	tasks, err := s.repo.AnalyticsTasks(filter)
+	filter := analytics.NormalizeFilter(query)
+	repositoryFilter := analyticsRepositoryFilter(filter)
+	tasks, err := s.repo.AnalyticsTasks(repositoryFilter)
 	if err != nil {
 		return nil, err
 	}
-	logs, err := s.repo.AnalyticsAPICallLogs(filter)
+	logs, err := s.repo.AnalyticsAPICallLogs(repositoryFilter)
 	if err != nil {
 		return nil, err
 	}
+	taskFacts := analyticsTaskFacts(tasks)
 	if filter.ChannelID != "" {
-		tasks = tasksWithLoggedRequests(tasks, logs)
+		taskFacts = analytics.TasksWithLoggedRequests(taskFacts, logs)
 	}
-	// 请求类指标只看 create；财务仍按全部日志找订单的首条可计费调用，口径见 analyticsFinancialRecords。
-	upstreamLogs := upstreamCreateLogs(logs)
+	// 请求类指标只看 create；财务仍按全部日志找订单的首条可计费调用，口径见 analytics.FinancialRecords。
 	activityFilter := filter
 	rollingFrom := filter.To.AddDate(0, 0, -30)
 	if rollingFrom.Before(activityFilter.From) {
 		activityFilter.From = rollingFrom
 	}
-	activities, err := s.repo.AnalyticsActivities(activityFilter)
+	activities, err := s.repo.AnalyticsActivities(analyticsRepositoryFilter(activityFilter))
 	if err != nil {
 		return nil, err
 	}
 	rollingTasks := tasks
 	rollingLogs := logs
 	if activityFilter.From.Before(filter.From) {
-		rollingTasks, err = s.repo.AnalyticsTasks(activityFilter)
+		rollingTasks, err = s.repo.AnalyticsTasks(analyticsRepositoryFilter(activityFilter))
 		if err != nil {
 			return nil, err
 		}
-		if hasCreationDimensionFilter(filter) {
-			rollingLogs, err = s.repo.AnalyticsAPICallLogs(activityFilter)
+		if analytics.HasCreationDimensionFilter(filter) {
+			rollingLogs, err = s.repo.AnalyticsAPICallLogs(analyticsRepositoryFilter(activityFilter))
 			if err != nil {
 				return nil, err
 			}
 		}
-		if filter.ChannelID != "" {
-			rollingTasks = tasksWithLoggedRequests(rollingTasks, rollingLogs)
-		}
+	}
+	rollingTaskFacts := analyticsTaskFacts(rollingTasks)
+	if filter.ChannelID != "" {
+		rollingTaskFacts = analytics.TasksWithLoggedRequests(rollingTaskFacts, rollingLogs)
 	}
 	users, err := s.repo.Users()
 	if err != nil {
@@ -176,13 +91,20 @@ func (s *Service) AdminAnalytics(actor *model.User, query AnalyticsQuery) (*Anal
 	if err != nil {
 		return nil, err
 	}
-	result := buildAnalyticsOverview(filter, tasks, rollingTasks, upstreamCreateLogs(rollingLogs), upstreamLogs, activities, users)
+	result := analytics.BuildOverview(filter, analytics.OverviewSnapshot{
+		Tasks:        taskFacts,
+		RollingTasks: rollingTaskFacts,
+		RollingLogs:  rollingLogs,
+		Logs:         logs,
+		Activities:   activities,
+		Users:        users,
+	})
 	result.KPI.TotalBalanceMicrocredits = totalBalance
 	records, err := s.analyticsFinancialRecords(logs)
 	if err != nil {
 		return nil, err
 	}
-	applyAnalyticsFinance(result, records)
+	analytics.ApplyFinance(result, records)
 	result.KPI.CurrentQueuedTasks = queued
 	return result, nil
 }
