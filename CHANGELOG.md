@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## v1.8.3(32ee03f)
+## v1.8.3(5228a45)
 
 - 修复两处 CI 基线红灯：`cmd/migrate-sqlite-postgres` 补齐 `task_control_bindings`、`task_idempotency` 表清单；Web 两份 Agent 面板 harness 改为引入真实 `user-data-sync` 再覆写，恢复 `runCanvasEventCatchUp` 导出。SQLite 迁移列表用例与两份面板测试转绿；PG 集成用例因本机无 DSN 仍跳过。
 - `canvas` 成为 `task` 控制面首个真实消费者：命令提交声明 `TargetRef{canvas}`，经 `GrantForTarget` 铸造 grant，`tasks` 与 `task_control_bindings` 同事务落库；跨账号/授权失败不落 task 行。
