@@ -4,6 +4,7 @@
 package ark
 
 import (
+	"errors"
 	"io"
 	"strings"
 	"time"
@@ -11,15 +12,13 @@ import (
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/platform"
-	"yingce/backend/internal/repository"
 )
 
 const (
 	// PrivateAssetGroupType 是方舟 AIGC 素材组的 GroupType。
 	PrivateAssetGroupType = "AIGC"
-	// featureCredits 是积分功能开关的键；值由平台能力统一维护。
-	featureCredits = platform.FeatureCredits
+	// featureCredits 是积分功能开关的键；值与平台能力维护的键保持一致。
+	featureCredits = "credits"
 )
 
 // Store 是方舟素材库编排依赖的持久化端口：只声明本域实际使用的读写，
@@ -101,19 +100,55 @@ type Store interface {
 	UsersByIDs(ids []string) (map[string]model.User, error)
 }
 
-// 仓库 DTO 与错误哨兵的域内别名：其余 ark 文件只引用这些名字，
-// 由本文件集中承担与 internal/repository 的兼容映射。
+// 仓库 DTO 与错误哨兵的域内定义：组合根通过 Store 适配器完成与
+// internal/repository 之间的类型转换，本包不直接依赖持久化实现。
 type (
-	AdminArkPortraitGroupFilter = repository.AdminArkPortraitGroupFilter
-	ArkPortraitGroupStats       = repository.ArkPortraitGroupStats
-	ArkPortraitAssetAccess      = repository.ArkPortraitAssetAccess
-	UserStorageUsage            = repository.UserStorageUsage
+	// AdminArkPortraitGroupFilter 是后台素材组列表的过滤条件。
+	AdminArkPortraitGroupFilter struct {
+		Kind    string
+		Scope   string
+		Expiry  string
+		Keyword string
+		Now     time.Time
+		Limit   int
+		Offset  int
+	}
+	// ArkPortraitGroupStats 是后台素材组概览统计。
+	ArkPortraitGroupStats struct {
+		Real     int64 `json:"real"`
+		Virtual  int64 `json:"virtual"`
+		IP       int64 `json:"ip"`
+		Expiring int64 `json:"expiring"`
+		Expired  int64 `json:"expired"`
+	}
+	// ArkPortraitAssetAccess 是生成前校验方舟素材 ID 所需的归属与授权字段。
+	ArkPortraitAssetAccess struct {
+		ArkAssetID  string
+		GroupID     string
+		GroupUserID string
+		Scope       string
+		GrantAll    bool
+		ExpiresAt   *time.Time
+	}
+	// UserStorageUsage 是账号结构化数据的用量快照。
+	UserStorageUsage struct {
+		AssetCount   int64 `json:"assetCount"`
+		AssetBytes   int64 `json:"assetBytes"`
+		CanvasCount  int64 `json:"canvasCount"`
+		CanvasBytes  int64 `json:"canvasBytes"`
+		TaskCount    int64 `json:"taskCount"`
+		TaskBytes    int64 `json:"taskBytes"`
+		APICallCount int64 `json:"apiCallCount"`
+	}
 )
 
 var (
-	ErrInsufficientCredits      = repository.ErrInsufficientCredits
-	ErrArkPortraitGroupTaken    = repository.ErrArkPortraitGroupTaken
-	ErrArkPortraitSessionClosed = repository.ErrArkPortraitSessionClosed
+	// ErrInsufficientCredits 表示账号积分不足以冻结本次费用。
+	ErrInsufficientCredits = errors.New("积分不足，请先充值")
+	// ErrArkPortraitGroupTaken 表示同一方舟素材组已登记在其他账号名下。
+	ErrArkPortraitGroupTaken = errors.New("该素材组已被其他账号登记")
+	// ErrArkPortraitSessionClosed 表示认证会话已被回调、轮询或过期清理结束。
+	ErrArkPortraitSessionClosed = errors.New("认证会话已结束")
 )
 
 // Setting 是方舟素材库的管理端配置快照。
@@ -193,10 +228,9 @@ type Host struct {
 	ResourceFileURL           func(id string) string
 	NormalizeResourceProvider func(provider string) string
 	PrepareResourceDelivery   func(userID string, resource *model.Resource, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error)
-	ValidateAssetQuota        func(usage UserStorageUsage, deltaBytes int64, policy platform.RuntimeResourcePolicy) error
+	ValidateAssetQuota        func(usage UserStorageUsage, deltaBytes int64) error
 	StoreFetchedResource      func(userID string, existing *model.Resource, uploadKey *string, fileName string, data []byte, width, height int, durationMs int64) (*model.Resource, error)
 	ResourceForUploadKey      func(userID string, uploadKey *string) (*model.Resource, error)
-	RuntimePolicy             func() (platform.RuntimePolicySetting, error)
 	NormalizeUploadKey        func(values []string) *string
 	ValidatePublicBaseURL     func(value string) error
 }

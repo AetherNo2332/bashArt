@@ -121,17 +121,13 @@ func (s *Service) createArkLibraryAsset(userID string, libraryAssetID string, re
 	if err != nil {
 		return err
 	}
-	policy, err := s.host.RuntimePolicy()
-	if err != nil {
-		return err
-	}
 	s.host.LockStorage()
 	defer s.host.UnlockStorage()
 	usage, err := s.store.UserStorageUsage(userID)
 	if err != nil {
 		return err
 	}
-	if err := s.host.ValidateAssetQuota(usage, int64(len(payload)), policy.Resource); err != nil {
+	if err := s.host.ValidateAssetQuota(usage, int64(len(payload))); err != nil {
 		return err
 	}
 	return s.store.UpsertAsset(&model.Asset{
