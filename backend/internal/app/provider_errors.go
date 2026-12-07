@@ -13,15 +13,16 @@ import (
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/provider"
 )
 
 type (
-	providerError               = generation.UpstreamError
-	providerPayloadError        = generation.PayloadError
-	providerHTTPError           = generation.HTTPError
-	providerResponseDecodeError = generation.ResponseDecodeError
-	providerCircuitOpenError    = generation.CircuitOpenError
-	providerStatePendingError   = generation.StatePendingError
+	providerError               = provider.UpstreamError
+	providerPayloadError        = provider.PayloadError
+	providerHTTPError           = provider.HTTPError
+	providerResponseDecodeError = provider.ResponseDecodeError
+	providerCircuitOpenError    = provider.CircuitOpenError
+	providerStatePendingError   = provider.StatePendingError
 )
 
 type providerAnalyticsKey struct{}
@@ -95,20 +96,20 @@ func withProviderRequestKind(ctx context.Context, requestKind string) context.Co
 	return context.WithValue(ctx, providerAnalyticsKey{}, metadata)
 }
 
-const volcengineSpeechResourceDeniedMessage = generation.VolcengineSpeechResourceDeniedMessage
+const volcengineSpeechResourceDeniedMessage = provider.VolcengineSpeechResourceDeniedMessage
 
 func speechResourceDeniedUserMessage(raw string) string {
-	return generation.SpeechResourceDeniedUserMessage(raw)
+	return provider.SpeechResourceDeniedUserMessage(raw)
 }
 
 func providerUserFacingErrorMessage(err error) string {
-	return generation.UserFacingErrorMessage(err)
+	return provider.UserFacingErrorMessage(err)
 }
 
 func providerPayloadErrorCategory(raw string) (string, bool) {
-	return generation.PayloadErrorCategory(raw)
+	return provider.PayloadErrorCategory(raw)
 }
 
 func providerPayloadErrorMessage(raw string) string {
-	return generation.PayloadErrorMessage(raw)
+	return provider.PayloadErrorMessage(raw)
 }

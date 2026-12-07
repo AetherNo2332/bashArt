@@ -6,46 +6,27 @@ import (
 	"strings"
 	"time"
 
-	"yingce/backend/internal/model"
+	"yingce/backend/internal/provider"
 )
 
 func isPublicMediaURL(value string) bool {
-	lower := strings.ToLower(value)
-	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+	return provider.IsPublicMediaURL(value)
 }
 
 func isSeedanceVideoConfig(config providerConfig) bool {
-	modelName := strings.ToLower(config.Model)
-	return strings.Contains(modelName, "seedance") || strings.Contains(modelName, "doubao-seedance") || isArkPlanVideoConfig(config)
+	return provider.IsSeedanceVideoConfig(config)
 }
 
 func isGrokVideoConfig(config providerConfig) bool {
-	return strings.Contains(strings.ToLower(strings.TrimSpace(config.Model)), "grok")
+	return provider.IsGrokVideoConfig(config)
 }
 
 func isArkPlanVideoConfig(config providerConfig) bool {
-	if !strings.Contains(strings.ToLower(config.BaseURL), "/api/plan/v3") {
-		return false
-	}
-	// Agent Plan 图片与视频共用 /api/plan/v3；按协议排除图片，避免 Seedream 误走视频/可信素材路径。
-	iface := strings.TrimSpace(config.InterfaceType)
-	if iface == string(model.ChannelInterfaceVolcengineArkImage) || iface == "volcengine-ark-agent-plan-image" {
-		return false
-	}
-	return true
+	return provider.IsArkPlanVideoConfig(config)
 }
 
 func normalizeImageQuality(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "1k":
-		return "low"
-	case "2k":
-		return "medium"
-	case "4k":
-		return "high"
-	default:
-		return value
-	}
+	return provider.NormalizeImageQuality(value)
 }
 
 func imageParameterSupported(profile *ImageCapabilityConfig, parameter string) bool {

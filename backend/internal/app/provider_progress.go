@@ -3,7 +3,7 @@ package app
 import (
 	"strings"
 
-	"yingce/backend/internal/generation"
+	"yingce/backend/internal/provider"
 )
 
 func (s *Service) syncProviderTaskProgress(taskID string, responseBody []byte) {
@@ -14,5 +14,5 @@ func (s *Service) syncProviderTaskProgress(taskID string, responseBody []byte) {
 }
 
 func providerProgressFromResponse(responseBody []byte) (int, bool) {
-	return generation.ProgressFromResponse(responseBody)
+	return provider.ProgressFromResponse(responseBody)
 }
