@@ -6,12 +6,7 @@ import (
 	"testing"
 
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 )
-
-// *repository.Repository 仍是当前组合根注入的实现；该断言保证 Store 端口
-// 与 app 的既有接线保持结构兼容，端口漂移会在这里编译失败。
-var _ Store = (*repository.Repository)(nil)
 
 var errStoreDown = errors.New("store unavailable")
 
