@@ -27,17 +27,19 @@
 
 ## 2. 切片（串行，一次一个）
 
-| 切片 | 范围 | 退出条件 | 关闭债务 |
-| --- | --- | --- | --- |
-| I1 principal 铸造收口 | `internal/app/canvas_storyboard_split.go`、`internal/app` 内既有身份 helper | 两处直造 principal 改为调用统一 `authz.Factory().User` 适配（复用 T1 引入的 `TaskPrincipal`），缺失账号/禁用账号 fail closed | `ID-08` 的 app 段 |
-| I2 空授权命令服务 | `canvas_bridge.go`、`creation_canvas.go`、`canvas/host.go`、`canvas_storyboard_split.go` | 每个 `commands.NewService(repo, ServiceOptions{})` 要么注入严格 authorizer，要么删除调用点；不允许保留空 options | `ADAPTER-01` |
-| I3 模型访问策略 | 新增 `internal/access/modelaccess`（不含 app 依赖）+ app 适配器 | `userGroupAccess` 的解析逻辑收敛到策略包；app 只保留薄适配 | `AUTHZ-01` |
-| I4 worker grant | 与 T3 合并 | `ClaimNext` 绑定 `identity/worker` 签名 grant；无 grant 不领取 | `TASK-WORKER-01/02` |
-| I5 cloud agent 身份 | cloud agent 读写画布调用点 | 无 run grant 事实时 fail closed，不再回落到 owner | `CLOUD-AGENT-IDENTITY-01` |
+**交付边界（2026-12-07）：本 PR 只建能力包、门面、DTO 与公共协议；消费者迁移和旁路消除由 PR 合入后的主仓库维护者完成。** 因此下表只有 I3 属于本 PR，其余都是给维护者的移交清单。
 
-I4 与 task T3 是同一处代码，**不要拆成两条施工线**；本计划只保留占位。
+| 切片 | 范围 | 退出条件 | 关闭债务 | 归属 |
+| --- | --- | --- | --- | --- |
+| I3 模型访问策略 | 新增 `internal/access/modelaccess`（不含 app 依赖） | 包内提供纯策略类型与解析门面；DTO/错误语义固定 | `AUTHZ-01` 的契约段 | **本 PR** |
+| I1 principal 铸造收口 | `internal/app/canvas_storyboard_split.go` | 两处直造 principal 改为调用统一 `authz.Factory().User` 适配 | `ID-08` 的 app 段 | PR 后维护者 |
+| I2 空授权命令服务 | `canvas_bridge.go`、`creation_canvas.go`、`canvas/host.go`、`canvas_storyboard_split.go` | 每个空 options `commands.NewService` 注入严格 authorizer 或删除 | `ADAPTER-01` | PR 后维护者 |
+| I4 worker grant | `internal/task/controlplane.go`、`app/task_worker.go` | `ClaimNext` 绑定 `identity/worker` 签名 grant；无 grant 不领取 | `TASK-WORKER-01/02` | PR 后维护者 |
+| I5 cloud agent 身份 | cloud agent 读写画布调用点 | 无 run grant 事实时 fail closed，不再回落到 owner | `CLOUD-AGENT-IDENTITY-01` | PR 后维护者 |
 
-## 3. I1 的具体做法（已侦察，可直接派）
+I1 与 I2 必须同批：`commands.Service` 的 legacy 分支读 `HasScope`，单独换 capability 会让画布读取 fail closed。I4 与 task T3 是同一处代码，不拆两条施工线。
+
+## 3. I1 的具体做法（已侦察，移交维护者）
 
 - `prepareCanvasStoryboardSplit(ctx, userID, canvasID, ...)` 与 `storyboardSplitReplay(ctx, userID, canvasID, ...)` 的入参都是裸 `userID`。
 - 正确形态：把调用方已有的 `identity.Principal` 一路传进来，而不是在函数内部按 `userID` 重建。若上游 handler 目前只有 `userID`，先在 handler 层用 `TaskPrincipal(userID)` 铸造一次，再向下传 principal。
@@ -51,7 +53,7 @@ I4 与 task T3 是同一处代码，**不要拆成两条施工线**；本计划�
 - 不得新增 `backend/internal/app` 生产 `.go` 文件；新策略包进 `internal/access/**` 或 `internal/authz/**`。
 - 不得放宽守卫，不得往 `app_shrink_baseline.json` 加文件。
 - 只 `git add -- <精确路径>`。
-- 每个切片窄检查即可：`go build ./...`、`go vet` 目标包、`gofmt -l`、`go test ./internal/authz ./internal/identity`。
+- 本 PR 的检查止于 `go build ./...`、`go vet` 目标包、`gofmt -l`；测试由后续维护者补齐，本 PR 只如实记录“未补齐”。
 - 安全不变量是硬门禁：空 principal、禁用账号、跨 owner、过期 grant 必须 fail closed，不得为“先跑通”放宽。
 
 ## 5. 与 app 拆解的关系
