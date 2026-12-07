@@ -1,4 +1,4 @@
-package agentprofiles
+package profiles
 
 import (
 	"encoding/json"

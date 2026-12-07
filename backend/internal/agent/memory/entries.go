@@ -1,9 +1,9 @@
-// Package agentmemory 是用户长期记忆文件条目的纯规则：文本校验、去重指纹、条目 ID、
+// Package memory 是用户长期记忆文件条目的纯规则：文本校验、去重指纹、条目 ID、
 // 用量与哈希，以及旧版经验（AgentLesson）到条目的映射。
 //
 // 它只依赖 model 与 kernel：服务层（app）写入记忆和 schema 迁移 v82（database）导入旧经验
 // 用的是同一套校验，避免两边各写一份正则后口径漂移。
-package agentmemory
+package memory
 
 import (
 	"crypto/sha256"

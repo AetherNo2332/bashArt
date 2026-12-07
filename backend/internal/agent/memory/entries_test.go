@@ -1,4 +1,4 @@
-package agentmemory
+package memory
 
 import (
 	"encoding/json"

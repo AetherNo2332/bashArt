@@ -1,4 +1,4 @@
-package agentcontext
+package context
 
 import (
 	"strings"
