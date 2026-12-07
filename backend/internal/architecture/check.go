@@ -113,7 +113,7 @@ func InAgentScope(rel string) bool {
 	case "internal/protocol":
 		return base == "text_agent_stream_parser.go"
 	}
-	for _, domain := range []string{"internal/agentcontext", "internal/agentmemory", "internal/identity/worker"} {
+	for _, domain := range []string{"internal/agent", "internal/agentcontext", "internal/agentmemory", "internal/identity/worker"} {
 		if dir == domain || strings.HasPrefix(dir, domain+"/") {
 			return true
 		}
