@@ -104,7 +104,7 @@ T1 不是“给 `POST /tasks` 加一个入口”，而是**在任务落库的同
 
 | 切片 | 消费者 | 说明 |
 | --- | --- | --- |
-| T1 | canvas | 打通提交侧写 binding 的完整链路，验证围栏与投递真的触发 |
-| T1b | cloud agent、ecommerce、shortplay | 各自在 `CreateTaskRequest` 里声明真实 target/consumer；在此之前它们保持 legacy 无 binding，投递按 fail closed 跳过 |
+| T1 | 无（只交付能力） | 在 `internal/task` 提供 binding 构造器与 `GrantForTarget`，在 `internal/repository` 提供同事务写入方法 |
+| T1b | canvas、cloud agent、ecommerce、shortplay | 由 PR 合入后的主仓库维护者完成：各消费者在 `CreateTaskRequest` 声明真实 target/consumer 并落 binding |
 
-拆分的理由：四个消费者各自的 target 来源不同（画布 ID、ecommerce project、shortplay job、cloud agent run），一次全接会让写集跨四个领域，违反“不同领域严格串行”的施工约束。T1 只证明机制可用，不追求一次覆盖所有消费者。
+**2026-12-07 交付边界裁决：** 本 PR 只负责侦查、能力包创建、门面收窄和 DTO/公共协议定义；消费者迁移、测试补齐和行为验收全部留给 PR 合入后的主仓库维护者。因此 T1 不再接 canvas，只交付可被后续开发者直接使用的公共契约。台账见 `app-dismantling-waves-2026-12-07.md` §0。
