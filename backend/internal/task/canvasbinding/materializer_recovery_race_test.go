@@ -51,7 +51,7 @@ func TestRecoveredSuccessSurvivesPriorMaterializerCompletion(t *testing.T) {
 		f.finish(t, h.TaskID, model.TaskStatusSucceeded, `{"images":[{"resourceId":"recovered-result"}]}`)
 	})
 	cs := commands.NewService(notifiedRepo, commands.ServiceOptions{})
-	svc := NewService(notifiedRepo, cs, f.submitter)
+	svc := NewService(notifiedRepo, cs, f.submitter, testMaterializerOptions())
 	if err := svc.Materialize(context.Background(), h.TaskID); err != nil {
 		t.Fatal(err)
 	}
