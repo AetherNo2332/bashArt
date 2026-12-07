@@ -10,7 +10,7 @@ import (
 // Models 返回当前用户分组可见、可直接用于提交的模型选择：系统渠道模型，以及开放前台模型时的逻辑模型。
 // 目录本身复用既有 ModelCatalog / PublicLogicalModels，不另建可见性或价格规则。
 func (p *creationPlatform) Models(_ context.Context, caller cp.Caller, capability cp.Capability) (cp.ModelCatalog, error) {
-	if err := requireCaller(caller); err != nil {
+	if err := cp.RequireCaller(caller); err != nil {
 		return cp.ModelCatalog{}, err
 	}
 	if !capability.Valid() {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	projectmod "yingce/backend/internal/project"
 	"yingce/backend/internal/repository"
 
 	"gorm.io/gorm"
@@ -244,13 +245,13 @@ func (s *Service) CreateProject(userID string, req CreateProjectRequest) (model.
 		return model.Project{}, BadAuthRequest(err.Error())
 	}
 	now := time.Now()
-	defaultImageModel, err := normalizeProjectDefaultModel(req.DefaultImageModel)
+	defaultImageModel, err := projectmod.NormalizeDefaultModel(req.DefaultImageModel)
 	if err != nil {
-		return model.Project{}, err
+		return model.Project{}, BadAuthRequest(err.Error())
 	}
-	defaultVideoModel, err := normalizeProjectDefaultModel(req.DefaultVideoModel)
+	defaultVideoModel, err := projectmod.NormalizeDefaultModel(req.DefaultVideoModel)
 	if err != nil {
-		return model.Project{}, err
+		return model.Project{}, BadAuthRequest(err.Error())
 	}
 	project := model.Project{ID: newID(), UserID: userID, Name: name, Type: projectType, AspectRatio: aspectRatio, SourceType: sourceType, Description: strings.TrimSpace(req.Description), StylePresetID: stylePresetID, StyleProfileJSON: styleProfileJSON, DefaultImageModel: defaultImageModel, DefaultVideoModel: defaultVideoModel, Status: model.ProjectStatusActive, Revision: 1, CreatedAt: now, UpdatedAt: now}
 	if err := s.repo.CreateProject(&project); err != nil {
@@ -320,16 +321,16 @@ func (s *Service) UpdateProject(userID string, id string, req UpdateProjectReque
 		project.StyleProfileJSON = styleProfileJSON
 	}
 	if req.DefaultImageModel != nil {
-		defaultImageModel, modelErr := normalizeProjectDefaultModel(*req.DefaultImageModel)
+		defaultImageModel, modelErr := projectmod.NormalizeDefaultModel(*req.DefaultImageModel)
 		if modelErr != nil {
-			return model.Project{}, modelErr
+			return model.Project{}, BadAuthRequest(modelErr.Error())
 		}
 		project.DefaultImageModel = defaultImageModel
 	}
 	if req.DefaultVideoModel != nil {
-		defaultVideoModel, modelErr := normalizeProjectDefaultModel(*req.DefaultVideoModel)
+		defaultVideoModel, modelErr := projectmod.NormalizeDefaultModel(*req.DefaultVideoModel)
 		if modelErr != nil {
-			return model.Project{}, modelErr
+			return model.Project{}, BadAuthRequest(modelErr.Error())
 		}
 		project.DefaultVideoModel = defaultVideoModel
 	}
@@ -337,7 +338,7 @@ func (s *Service) UpdateProject(userID string, id string, req UpdateProjectReque
 		return model.Project{}, BadAuthRequest(err.Error())
 	}
 	if status := model.ProjectStatus(strings.TrimSpace(req.Status)); status != "" {
-		if status != model.ProjectStatusActive && status != model.ProjectStatusArchived {
+		if !projectmod.ValidProjectStatus(status) {
 			return model.Project{}, BadAuthRequest("不支持的项目状态")
 		}
 		project.Status = status
@@ -348,14 +349,6 @@ func (s *Service) UpdateProject(userID string, id string, req UpdateProjectReque
 		return model.Project{}, err
 	}
 	return *project, nil
-}
-
-func normalizeProjectDefaultModel(value string) (string, error) {
-	modelRef := strings.TrimSpace(value)
-	if len(modelRef) > 500 {
-		return "", BadAuthRequest("项目默认模型标识过长")
-	}
-	return modelRef, nil
 }
 
 func (s *Service) DeleteProject(userID string, id string) error {

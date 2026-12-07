@@ -12,7 +12,7 @@ func adapterApplication(value string) (string, error) {
 	if strings.TrimSpace(value) == taskIdempotencyApplication {
 		return taskIdempotencyApplication, nil
 	}
-	return platformApplication(value)
+	return cp.NormalizeApplication(value)
 }
 
 // adapterSubmission 是业务适配器（工作台、短剧、画布）经平台提交一条已解析任务的入参。
@@ -41,7 +41,7 @@ func (p *creationPlatform) submitResolved(in adapterSubmission) (*model.Task, bo
 		return nil, false, err
 	}
 	lookup := func() (*cp.SubmitReceipt, error) {
-		return p.existingPlatformSubmission(in.UserID, application, key, fingerprint)
+		return p.core().ExistingSubmission(in.UserID, application, key, fingerprint)
 	}
 	if replay, err := lookup(); replay != nil || err != nil {
 		return p.replayedTask(in.UserID, replay, err)

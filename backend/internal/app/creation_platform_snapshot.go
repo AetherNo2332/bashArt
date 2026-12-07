@@ -3,103 +3,91 @@ package app
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
 )
 
-// platformSnapshot 把任务行与费用订单投影为合同快照。执行、资源交付与费用分别取自
-// tasks.status、media_stage/result_json 与 billing_orders.status，互不推导。
-func platformSnapshot(submission model.PlatformSubmission, task model.Task, order *model.BillingOrder) cp.TaskSnapshot {
+// 本文件只把持久化行映射为合同事实。执行、资源、费用与动作的投影规则在
+// internal/creationplatform 内，适配层不重复解释状态。
+
+func platformSubmissionFacts(record model.PlatformSubmission) cp.SubmissionFacts {
 	var business cp.BusinessRef
-	_ = json.Unmarshal([]byte(submission.BusinessJSON), &business)
-	snapshot := cp.TaskSnapshot{
-		ContractVersion: cp.ContractVersion, TaskID: task.ID, Capability: cp.Capability(submission.Capability),
-		Execution: platformExecution(task), Stage: task.Stage, Progress: task.Progress,
-		Billing: platformBilling(order, submission), Business: business,
-		Actions: []cp.Action{}, CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt,
+	_ = json.Unmarshal([]byte(record.BusinessJSON), &business)
+	return cp.SubmissionFacts{
+		TaskID: record.TaskID, Fingerprint: record.Fingerprint, Capability: cp.Capability(record.Capability),
+		Business: business, MaxChargeSet: record.MaxChargeSet, MaxChargeMicrocredits: record.MaxChargeMicrocredits,
 	}
-	result := platformResult(task)
-	snapshot.Resources = platformResources(task, snapshot.Execution, result)
-	if snapshot.Execution == cp.ExecutionSucceeded {
-		snapshot.Result = result
-	}
-	if task.Status == model.TaskStatusFailed || task.Status == model.TaskStatusCancelled {
-		snapshot.Error = platformTaskError(task, snapshot)
-	}
-	return snapshot
 }
 
-func platformExecution(task model.Task) cp.ExecutionState {
-	switch task.Status {
+func platformTaskFacts(task model.Task) cp.TaskFacts {
+	return cp.TaskFacts{
+		TaskID: task.ID, State: platformTaskState(task.Status), Stage: task.Stage, Progress: task.Progress,
+		MediaRecoveryPending: task.MediaRecoveryJSON != "", MediaStageCompleted: task.MediaStage == "completed",
+		UpstreamSubmitted: taskUpstreamSubmitted(&task), ProviderCancelRequested: task.ProviderCancelStatus == model.ProviderCancelStatusRequested,
+		ContentModerationFailure: isContentModerationFailure(task.Error), ErrorMessage: sanitizeUserVisibleError(task.Error),
+		Result: platformResult(task), BillingOrderID: task.BillingOrderID,
+		CreatedAt: task.CreatedAt, UpdatedAt: task.UpdatedAt,
+	}
+}
+
+func platformTaskState(status model.TaskStatus) cp.TaskState {
+	switch status {
 	case model.TaskStatusQueued:
-		return cp.ExecutionQueued
+		return cp.TaskStateQueued
 	case model.TaskStatusRunning:
-		// 上游已返回、正在转存作品的任务仍在 running；执行本身已成功，由资源状态表达交付进度。
-		if taskMediaDelivering(task) {
-			return cp.ExecutionSucceeded
-		}
-		return cp.ExecutionRunning
+		return cp.TaskStateRunning
 	case model.TaskStatusSucceeded:
-		return cp.ExecutionSucceeded
-	case model.TaskStatusCancelled:
-		return cp.ExecutionCancelled
-	case model.TaskStatusSubmissionUncertain:
-		return cp.ExecutionUncertain
+		return cp.TaskStateSucceeded
 	case model.TaskStatusFailed:
-		// 媒体恢复检查点只在上游成功后写入：任务失败是交付失败，不是生成失败。
-		if taskMediaDelivering(task) {
-			return cp.ExecutionSucceeded
-		}
-		return cp.ExecutionFailed
-	}
-	return cp.ExecutionRunning
-}
-
-// taskMediaDelivering：检查点在交付成功后仍保留在任务行上，media_stage=completed 才表示交付完成。
-func taskMediaDelivering(task model.Task) bool {
-	return task.MediaRecoveryJSON != "" && task.MediaStage != "completed"
-}
-
-func platformResources(task model.Task, execution cp.ExecutionState, result *cp.GenerationResult) cp.ResourceState {
-	switch {
-	case taskMediaDelivering(task) && task.Status == model.TaskStatusFailed:
-		return cp.ResourcesFailed
-	case taskMediaDelivering(task):
-		return cp.ResourcesDelivering
-	case execution == cp.ExecutionSucceeded && result != nil && len(result.Resources) > 0:
-		return cp.ResourcesReady
-	}
-	return cp.ResourcesNone
-}
-
-func platformBilling(order *model.BillingOrder, submission model.PlatformSubmission) cp.BillingSummary {
-	summary := cp.BillingSummary{Status: cp.BillingFree}
-	if submission.MaxChargeSet {
-		limit := submission.MaxChargeMicrocredits
-		summary.AuthorizedMaxMicrocredits = &limit
-	}
-	if order == nil {
-		return summary
-	}
-	summary.ReservedMicrocredits = order.AmountMicrocredits
-	summary.RefundedMicrocredits = order.RefundedAmountMicrocredits
-	switch order.Status {
-	case model.BillingStatusReserved:
-		summary.Status = cp.BillingReserved
-	case model.BillingStatusRunning:
-		summary.Status = cp.BillingRunning
-	case model.BillingStatusSettled:
-		summary.Status = cp.BillingSettled
-		charged := order.ActualAmountMicrocredits
-		summary.ChargedMicrocredits = &charged
-	case model.BillingStatusRefunded:
-		summary.Status = cp.BillingRefunded
+		return cp.TaskStateFailed
+	case model.TaskStatusCancelled:
+		return cp.TaskStateCancelled
+	case model.TaskStatusSubmissionUncertain:
+		return cp.TaskStateUncertain
 	default:
-		// uncertain 及未来的未知状态都按待核对处理：实收保持未知，不能填 0。
-		summary.Status = cp.BillingPendingReview
+		return cp.TaskStateUnknown
 	}
-	return summary
+}
+
+func platformBillingFacts(order model.BillingOrder) cp.BillingFacts {
+	return cp.BillingFacts{
+		State: platformBillingOrderState(order.Status), AmountMicrocredits: order.AmountMicrocredits,
+		ActualMicrocredits: order.ActualAmountMicrocredits, RefundedMicrocredits: order.RefundedAmountMicrocredits,
+	}
+}
+
+// platformBillingOrderState 把订单状态收敛为合同状态：空值表示没有订单，未知状态按待核对处理。
+func platformBillingOrderState(status model.BillingStatus) cp.BillingOrderState {
+	switch status {
+	case "":
+		return cp.BillingOrderUnknown
+	case model.BillingStatusReserved:
+		return cp.BillingOrderReserved
+	case model.BillingStatusRunning:
+		return cp.BillingOrderRunning
+	case model.BillingStatusSettled:
+		return cp.BillingOrderSettled
+	case model.BillingStatusRefunded:
+		return cp.BillingOrderRefunded
+	default:
+		return cp.BillingOrderUncertain
+	}
+}
+
+func platformEventFacts(row model.PlatformTaskEvent) cp.EventFacts {
+	position := int64(0)
+	if row.Position != nil {
+		position = *row.Position
+	}
+	return cp.EventFacts{
+		Position: position, TaskID: row.TaskID, Type: cp.EventType(row.Type),
+		State: platformTaskState(model.TaskStatus(row.TaskStatus)),
+		MediaRecoveryPending: row.MediaPending, MediaStageCompleted: row.MediaStage == "completed",
+		HasResources: row.HasResources, Billing: platformBillingOrderState(model.BillingStatus(row.BillingStatus)),
+		OccurredAt: time.UnixMilli(row.OccurredAtMs).UTC(),
+	}
 }
 
 // platformResult 只从 result_json 提取文本与稳定资源事实，不透出 URL、上游请求或受保护配置。
@@ -139,22 +127,4 @@ func platformResult(task model.Task) *cp.GenerationResult {
 		return nil
 	}
 	return result
-}
-
-func platformTaskError(task model.Task, snapshot cp.TaskSnapshot) *cp.Error {
-	code := cp.CodeInternal
-	switch {
-	case snapshot.Execution == cp.ExecutionCancelled:
-		code = cp.CodeActionNotAllowed
-	case snapshot.Resources == cp.ResourcesFailed:
-		code = cp.CodeMediaDeliveryFailed
-	case snapshot.Billing.Status == cp.BillingPendingReview:
-		code = cp.CodeBillingPendingReview
-	}
-	err := cp.NewError(code, sanitizeUserVisibleError(task.Error))
-	err.TaskID = task.ID
-	if code == cp.CodeInternal {
-		err.Retryable = false
-	}
-	return err
 }
