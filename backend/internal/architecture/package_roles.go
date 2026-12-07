@@ -13,6 +13,7 @@ var packageRoles = map[string]string{
 	"emailidentity": "domain", "emailtpl": "domain", "generation": "domain",
 	"hostupdate": "domain", "identity": "domain", "inspirations": "domain",
 	"jianying": "domain", "kernel": "domain", "logging": "domain",
+	"logicalmodel": "domain",
 	"observability": "domain", "outbound": "domain", "payment": "domain",
 	"platform": "domain", "policysettings": "domain", "poselibrary": "domain", "production": "domain",
 	"prompts": "domain", "protocol": "domain", "provider": "domain", "redact": "domain",
