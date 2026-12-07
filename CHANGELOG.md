@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v1.8.3(49f8e1d)
+
+- Phase 2 Stage 2 进度：`internal/agent` 第三根 + `context`/`memory`/`profiles`/`receipt` 落地；`ark` 2 条 O3 清零；`task` 画布物化器迁入 `internal/canvas/materializer`；新增 `canvas/agentadapter`、`canvas/storyboard`、`provider` 视觉规则、`tools` 搜索协议、`logicalmodel` 选择句柄、`generation` 媒体 operation；drama/shortplay/ecommerce/creation+project 首批 app 清理。
+- 架构账：capability 基线 76 → 66，app 生产文件 603 → 589，`app_shrink` 589；**未达 Stage 2 目标（~224），Stage 3 未开始**。
+- 未完成：A 方向约 127 个 `cloud_*`/`agent_*` 文件、drama/ecommerce 提交 binding、drama materializer、`internal/app` 清零；详见 `docs/design/phase2-stage2-progress-2026-12-08.md`。
+
 ## v1.8.3(e300d93)
 
 - 架构守卫升级：一级包细分 `foundation`/`capability`/`business_domain`/`agent`，新增 `capability_dependency_baseline.json` 独立棘轮；capability 不得回流业务域/Agent/repository，Agent 不得依赖业务域，`internal/agent` 与 `internal/drama` 零豁免；`logicalmodel` 移除 `creationplatform` 依赖。
