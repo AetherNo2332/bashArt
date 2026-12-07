@@ -1232,3 +1232,19 @@ R4b 关闭 `ADAPTER-01` 的“组合根未接线”部分，但没有关闭 `ID-
 - 新增 `TASK-COMPOSEROOT-02`：app sink 访问器内部私有 router 残留，R6e/R6f 清理。
 - `TASK-DELIVERY-01` 保持开放，退出阶段改为 R6d-2；本片交付 `taskRuntime.Router` 与 `Route(ctx, lease, envelope)`。
 - `DRAMA-ADAPTER-01`、`SHORTPLAY-ADAPTER-01` 的组合根部分关闭；materializer 仍 fail closed，旧直写仍由 `DRAMA-ADAPTER-02` / `SHORTPLAY-ADAPTER-02` 承接。
+
+### 13.10 R6d-2/R6d-3 控制面 0→1 收口（2026-12-07）
+
+Stage 1 先把 CI 基线修绿（`<GREEN_HEAD>` `6a9f72d0a`），Stage 2 以 `canvas` 为唯一首个消费者串行完成 S1→S4，合入 `5c5b806c5`。完整记录见 `docs/design/task-control-plane-cutover-closeout-2026-12-07.md`。
+
+| 提交 | 内容 |
+| --- | --- |
+| `672bbaf77` | canvas 提交接入 `GrantForTarget` + `NewControlBinding`，`tasks` 与 `task_control_bindings` 同事务；`TaskPrincipal(userID)` 统一主体 |
+| `2e9432888` | `cmd/server` 注入 `SetTaskControl(taskRuntime.Control)` |
+| `71615a587` | `FinishClaimed` 移除 `allow`/`"canvas"` 硬编码，按 binding 的 `ConsumerKind` 经 `SinkRouter.Route` 投递 |
+| `aaa4e1421` | `identity/worker` 新增 task-worker 签名 grant；`ClaimNext` 校验 grant/consumer；`ClaimNextControlTask` 用 `EXISTS` 跳过无 binding 遗留行 |
+| `036e9f701` | canvas 两处 `OwnerScopes()` 改 `TaskPrincipal`；四处空 `ServiceOptions{}` 改严格构造/deny-all；删除零生产调用的 `processNextTask` |
+
+债务状态：
+- 关闭（代码层）：`TASK-DELIVERY-02`、`TASK-WORKER-01`、`TASK-WORKER-02`、`TASK-CONTROL-WIRING-01` 的 canvas 段、`ID-08` 的 app canvas 段、`ADAPTER-01` 列出的 4 个调用点。
+- 开放：`TASK-CONTROL-WIRING-01` 的 drama/shortplay/ecommerce/cloud agent 段；`TASK-DELIVERY-01` 的生产领取切换；`TASK-WORKER-GRANT-01`（task grant 生产签发/轮换未装配，`Workers` 为 nil 时 `ClaimNext` fail closed）；`T1B-STORYBOARD-01`；`T1B-PREVIS-01`；`ID-08` 的 materializer；`ADAPTER-01` 的其他宽松取用点；`TASK-COMPOSEROOT-02`。
