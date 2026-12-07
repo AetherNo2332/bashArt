@@ -747,7 +747,7 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | ID-10 | admin 单 role，nil host 放行 | 缺少 capability 和 fail-closed 装配 | identity + authz + host wiring | R1/R6 |
 | ID-11 | 插件检查不重查 active | 最小 User 构造绕过账号状态 | plugin domain | P7/P9 |
 | ID-12 | Worker grant 不是通用 target grant | 各域各用 owner 查询 | identity/worker + authz | R2/R5 |
-| AUTHZ-01 | `userGroupAccess` 分散在 app | 缺少共享 model access policy | access/modelaccess | R6 |
+| AUTHZ-01 | `userGroupAccess` 分散在 app（17 文件 / 53 处）；`authz.UserFacts{}` 有 3 处手写映射 | 缺少共享 model access policy | `internal/access/modelaccess` | 契约段已交付（`e5a4c2266`：`AccountFacts` + `Policy`/`View` DTO）；调用点迁移转 PR 后维护者 |
 | AUTHZ-02 | `assets/access` 与账号授权同名但职责是投递 | 命名混淆 | assets/delivery | R6 |
 | D2-01 | 锁/存储 scope 在异步边界重读 | 缺少显式 SessionScope | sync runtime | R4 |
 | D2-02 | 数组保护可能遮蔽远端新增 | 投影合并策略不完整 | canvas projection adapter | R4 |

@@ -31,13 +31,24 @@
 
 | 切片 | 范围 | 退出条件 | 关闭债务 | 归属 |
 | --- | --- | --- | --- | --- |
-| I3 模型访问策略 | 新增 `internal/access/modelaccess`（不含 app 依赖） | 包内提供纯策略类型与解析门面；DTO/错误语义固定 | `AUTHZ-01` 的契约段 | **本 PR** |
+| I3 模型访问策略 | 新增 `internal/access/modelaccess`（不含 app 依赖） | 包内提供纯策略类型与解析门面；DTO/错误语义固定 | `AUTHZ-01` 的契约段 | **本 PR 已交付** |
 | I1 principal 铸造收口 | `internal/app/canvas_storyboard_split.go` | 两处直造 principal 改为调用统一 `authz.Factory().User` 适配 | `ID-08` 的 app 段 | PR 后维护者 |
 | I2 空授权命令服务 | `canvas_bridge.go`、`creation_canvas.go`、`canvas/host.go`、`canvas_storyboard_split.go` | 每个空 options `commands.NewService` 注入严格 authorizer 或删除 | `ADAPTER-01` | PR 后维护者 |
 | I4 worker grant | `internal/task/controlplane.go`、`app/task_worker.go` | `ClaimNext` 绑定 `identity/worker` 签名 grant；无 grant 不领取 | `TASK-WORKER-01/02` | PR 后维护者 |
 | I5 cloud agent 身份 | cloud agent 读写画布调用点 | 无 run grant 事实时 fail closed，不再回落到 owner | `CLOUD-AGENT-IDENTITY-01` | PR 后维护者 |
 
 I1 与 I2 必须同批：`commands.Service` 的 legacy 分支读 `HasScope`，单独换 capability 会让画布读取 fail closed。I4 与 task T3 是同一处代码，不拆两条施工线。
+
+### 2.1 I3 已交付内容（`e5a4c2266`）
+
+| 文件 | 内容 |
+| --- | --- |
+| `internal/access/modelaccess/account.go` | `AccountFacts(*model.User, capabilities)` 把持久化账号映射为 `authz.UserFacts`（角色只接受 user/admin，状态原样交给 authz 判断）；`DefaultCapabilities()`；`IsAdmin()` |
+| `internal/access/modelaccess/policy.go` | `Policy`/`View`/`Override` DTO；`AllowsChannel`、`OverrideFor`、`EffectiveMultiplierBPS`、`PointsRate` 四个纯决策方法 |
+| `internal/access/modelaccess/doc.go` | 包边界说明：纯策略，不碰存储/HTTP/app |
+| `internal/architecture/package_roles.go` | 登记 `access` 为 domain 角色 |
+
+这三处 `authz.UserFacts{}` 手写点（`internal/taskcenter/service.go:89`、`internal/app/cloud_agent_principal.go:164`、`internal/app/ecommerce_task_runtime.go:121`）逻辑一致但各自实现，后续维护者可直接改用 `modelaccess.AccountFacts`；本 PR 不改调用点。
 
 ## 3. I1 的具体做法（已侦察，移交维护者）
 
