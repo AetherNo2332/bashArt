@@ -6,8 +6,6 @@ package app
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log"
 	"math"
 	"time"
@@ -107,12 +105,5 @@ func (s *Service) queryPendingPaymentOrders(ctx context.Context) {
 }
 
 func safePaymentError(err error) string {
-	if err == nil {
-		return ""
-	}
-	var providerErr *payment.ProviderError
-	if errors.As(err, &providerErr) && providerErr.Code != "" {
-		return truncateRunes(providerErr.Code, 1000)
-	}
-	return truncateRunes(fmt.Sprintf("%T", err), 1000)
+	return payment.SafeErrorCode(err)
 }
