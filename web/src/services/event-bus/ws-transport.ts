@@ -123,6 +123,7 @@ export function createWSTransport(options: WSTransportOptions = {}): { connect(r
                 clearHeartbeat();
                 clearRetry();
                 request.onConnectionChange?.("reconnecting");
+                if (closed || request.signal?.aborted) return;
                 const exponent = Math.min(Math.max(failures - 1, 0), 30);
                 const base = Math.min(backoffMaxMs, backoffBaseMs * 2 ** exponent);
                 const factor = 1 - jitter + random() * jitter * 2;
@@ -219,7 +220,9 @@ export function createWSTransport(options: WSTransportOptions = {}): { connect(r
                     hadOpen = true;
                     failures = 0;
                     request.onConnectionChange?.("connected");
+                    if (closed || socket !== current) return;
                     request.onOpen?.();
+                    if (closed || socket !== current) return;
                     armHeartbeat();
                     if (reconnecting) request.onReconnect?.(send, cursor);
                 };
@@ -255,7 +258,7 @@ export function createWSTransport(options: WSTransportOptions = {}): { connect(r
             }
             if (!closed) {
                 request.onConnectionChange?.("connecting");
-                connect();
+                if (!closed) connect();
             }
 
             return {

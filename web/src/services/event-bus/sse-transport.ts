@@ -171,6 +171,7 @@ export function createSSETransport(options: SSETransportOptions = {}): { subscri
                 if (closed) return;
                 clearRetry();
                 request.onConnectionChange?.("reconnecting");
+                if (closed || request.signal?.aborted) return;
                 const exponent = Math.min(Math.max(failures - 1, 0), 30);
                 const base = Math.min(backoffMaxMs, backoffBaseMs * 2 ** exponent);
                 const factor = 1 - jitter + random() * jitter * 2;
@@ -227,7 +228,11 @@ export function createSSETransport(options: SSETransportOptions = {}): { subscri
             async function connect(): Promise<void> {
                 if (closed || request.signal?.aborted) return;
                 clearRetry();
-                if (failures === 0) request.onConnectionChange?.("connecting");
+                if (failures === 0) {
+                    request.onConnectionChange?.("connecting");
+                    // The callback may synchronously abort the external signal or close this handle.
+                    if (closed || request.signal?.aborted) return;
+                }
                 const attempt: Attempt = { controller: new AbortController() };
                 currentAttempt = attempt;
                 let retryAfterMs = 0;
