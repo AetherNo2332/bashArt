@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## v1.8.3(93b2db1)
+
+- 新增 `internal/logicalmodel` 域包，承接逻辑模型目录、数据源排序、覆盖校验、路由模拟与报价/价格档纯规则；`app` 的 6 个对应文件收为类型别名与薄门面，仓储和能力处理通过窄 `Store` / `CapabilityPort` 注入。
+- 新增 `internal/transcode` 基础能力包，承接 ffprobe 探测、旋转宽高换算、ffmpeg 播放副本与尺寸修复决策；`app` 的 `media_probe.go`、`media_dimension_repair.go`、`video_transcode.go` 只保留兼容导出与 HTTP/DB 编排。
+- 扩展 `internal/billing` 单入口门面，新增 `credit/`、`order/` 内部子包，迁移积分政策、钱包/兑换 DTO、Token 估算、自动退款规则和订单生命周期；`finance.go` 行数额度由 877 下调到 717，原 `newLogicalModelBillingOrder` 复杂度额度已消除。
+- 架构守卫同步：登记 `logicalmodel`、`transcode` 两个域包，删除 A1 的 6 条已解决基线；`app_shrink_baseline.json` 保持 624 条，未新增 app 生产文件。
+- 本版本仍为重构中间态：只交付包、门面与 DTO/Port，消费者迁移、端到端接线和全量 `app` 测试留给合入后维护者；Wave 0 既有红灯与 Wave A 验证记录见 `docs/design/wave0-baseline-red-2026-12-07.md` 与 `docs/design/wave-a-completion-2026-12-07.md`。
+
 ## v1.8.3(c1f6834)
 
 - 新增 5 个域包：`internal/appearance`（外观/皮肤/Live2D/更新公告）、`internal/billing` + `billing/video`（视频计费）、`internal/timeline`（渲染计划）、`internal/ark`（方舟私有资产控制面）与 `internal/channeladmin`（渠道与后台 DTO/服务）。对应 `app` 文件收为门面，不再承载实现。
