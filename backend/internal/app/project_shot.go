@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	projectmod "yingce/backend/internal/project"
 	"yingce/backend/internal/repository"
 )
 
@@ -106,7 +107,7 @@ func (s *Service) CreateProjectShot(userID string, projectID string, req CreateP
 		}
 		now = existing.CreatedAt
 	}
-	if !validShotStatus(status) {
+	if !projectmod.ValidShotStatus(status) {
 		return model.Shot{}, BadAuthRequest("不支持的镜头状态")
 	}
 	updatedAt := time.Now()
@@ -245,15 +246,6 @@ func newShotRevision(userID string, shotID string, input ShotRevisionInput, fall
 	}, nil
 }
 
-func validShotStatus(status string) bool {
-	switch status {
-	case "draft", "ready", "running", "review", "completed", "failed":
-		return true
-	default:
-		return false
-	}
-}
-
 func (s *Service) LinkShotAsset(userID string, projectID string, shotID string, req LinkShotAssetRequest) (model.ShotAssetReference, error) {
 	if _, err := s.activeProjectForUser(userID, projectID); err != nil {
 		return model.ShotAssetReference{}, err
@@ -266,7 +258,7 @@ func (s *Service) LinkShotAsset(userID string, projectID string, shotID string, 
 		return model.ShotAssetReference{}, err
 	}
 	role := strings.TrimSpace(req.Role)
-	if !validShotAssetRole(role) {
+	if !projectmod.ValidShotAssetRole(role) {
 		return model.ShotAssetReference{}, BadAuthRequest("不支持的镜头素材用途")
 	}
 	now := time.Now()
@@ -321,7 +313,7 @@ func (s *Service) CreateProjectAssetCandidates(userID string, projectID string, 
 		name := strings.TrimSpace(input.Name)
 		nameKey := model.AssetCandidateNameKey(name)
 		category := model.AssetCategory(strings.TrimSpace(input.Category))
-		if name == "" || nameKey == "" || !validAssetCategory(category) || category == model.AssetCategoryArk {
+		if name == "" || nameKey == "" || !projectmod.ValidAssetCategory(category) || category == model.AssetCategoryArk {
 			return nil, BadAuthRequest("资产候选名称或分类无效")
 		}
 		if err := s.validateAssetCandidateOrigin(projectID, source, category, input); err != nil {
@@ -453,15 +445,6 @@ func addAssetCandidateIdentityKeys(known map[string]struct{}, category model.Ass
 		if key != "" {
 			known[string(category)+":"+key] = struct{}{}
 		}
-	}
-}
-
-func validShotAssetRole(role string) bool {
-	switch role {
-	case "reference", "start_frame", "end_frame", "keyframe", "storyboard", "output":
-		return true
-	default:
-		return false
 	}
 }
 

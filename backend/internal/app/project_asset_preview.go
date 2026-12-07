@@ -1,26 +1,4 @@
 package app
 
-import (
-	"encoding/json"
-	"strings"
-)
-
-func projectAssetPreview(payloadJSON string) (string, string, string, int64) {
-	var payload struct {
-		Data struct {
-			StorageKey string `json:"storageKey"`
-			Content    string `json:"content"`
-			Source     string `json:"source"`
-			DurationMs int64  `json:"durationMs"`
-		} `json:"data"`
-	}
-	if json.Unmarshal([]byte(payloadJSON), &payload) != nil {
-		return "", "", "", 0
-	}
-	previewRunes := []rune(strings.TrimSpace(payload.Data.Content))
-	if len(previewRunes) > 240 {
-		previewRunes = append(previewRunes[:240], '…')
-	}
-	return strings.TrimSpace(payload.Data.StorageKey), string(previewRunes), strings.TrimSpace(payload.Data.Source), payload.Data.DurationMs
-
-}
+// 资产预览提取是项目域规则，实现在 internal/project；本文件保留为迁移期占位，
+// 调用方直接使用 projectmod.AssetPreview，不再复制第二份解析。
