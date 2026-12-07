@@ -405,42 +405,11 @@ func imageSizeRatioForDeclaredPreset(profile *ImageCapabilityConfig, size string
 }
 
 func declaredImageSizePreset(presets []ImageSizePreset, value string, quality string, fallbackQuality string) (ImageSizePreset, bool) {
-	value = strings.TrimSpace(value)
-	if value == "" || strings.EqualFold(value, "auto") {
-		return ImageSizePreset{}, false
-	}
-	tier := strings.TrimSpace(quality)
-	if tier == "" {
-		tier = strings.TrimSpace(fallbackQuality)
-	}
-	ratio := ""
-	if strings.Contains(value, ":") {
-		ratio = normalizeDeclaredImageRatio(value)
-	}
-	for _, preset := range presets {
-		if tier != "" && !strings.EqualFold(strings.TrimSpace(preset.Tier), tier) {
-			continue
-		}
-		if (ratio != "" && normalizeDeclaredImageRatio(preset.Ratio) == ratio) || strings.EqualFold(strings.TrimSpace(preset.Size), value) {
-			return preset, true
-		}
-	}
-	return ImageSizePreset{}, false
+	return generation.DeclaredImageSizePreset(presets, value, quality, fallbackQuality)
 }
 
 func normalizeDeclaredImageRatio(value string) string {
-	ratio := normalizeImageAspectRatio(value)
-	left, right, found := strings.Cut(ratio, ":")
-	if !found {
-		return ratio
-	}
-	width, widthErr := strconv.Atoi(left)
-	height, heightErr := strconv.Atoi(right)
-	if widthErr != nil || heightErr != nil || width <= 0 || height <= 0 {
-		return ratio
-	}
-	divisor := imageDimensionGCD(width, height)
-	return strconv.Itoa(width/divisor) + ":" + strconv.Itoa(height/divisor)
+	return generation.NormalizeDeclaredImageRatio(value)
 }
 
 func imageResolutionTier(quality string) string {
