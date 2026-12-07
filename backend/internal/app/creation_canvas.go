@@ -8,7 +8,6 @@ import (
 
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/canvas/references"
-	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -143,10 +142,14 @@ func (s *Service) CreationCanvasSnapshot(userID, id string) (map[string]any, err
 	return map[string]any{"document": doc, "snapshotHash": creationHash(doc)}, nil
 }
 func (s *Service) CreateRunCanvas(userID, id string, req CreationRequest) (map[string]any, error) {
+	principal, err := s.TaskPrincipal(userID)
+	if err != nil {
+		return nil, creationError(err)
+	}
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 	var out map[string]any
-	err := s.repo.MutateCreationRun(userID, id, func(run *model.CreationRun, repo *repository.Repository) error {
+	err = s.repo.MutateCreationRun(userID, id, func(run *model.CreationRun, repo *repository.Repository) error {
 		if err := validateCreationGuard(run, req.CreationGuard); err != nil {
 			return err
 		}
@@ -180,13 +183,12 @@ func (s *Service) CreateRunCanvas(userID, id string, req CreationRequest) (map[s
 			return err
 		}
 		title := "智能创作"
-		cmds := commands.NewService(repo, commands.ServiceOptions{})
+		cmds, err := newStrictCanvasCommands(repo, s.CanvasCommandValidation)
+		if err != nil {
+			return err
+		}
 		if _, err = cmds.CommitDocumentInTx(repo, commands.DocumentCommitRequest{
-			// 统一身份口径：主体只能由 authz 铸造，或由 task.ExecutionLease 派生；
-			// 消费端不得从 userID/binding/metadata/请求体/cookie/持久化记录临时构造 Principal，
-			// 缺失权威必须 fail closed。本直调点仍属 ID-08 迁移债务，退出阶段 R6
-			// （见 docs/design/task-control-plane-construction.md §13.9.7 与 ADAPTER-01）。
-			Principal:   identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
+			Principal:   principal,
 			CanvasID:    cid,
 			ClientID:    "program:creation",
 			Surface:     repository.CanvasChangeSurfaceProgram,

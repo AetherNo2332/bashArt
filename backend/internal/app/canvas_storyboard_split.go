@@ -21,6 +21,21 @@ import (
 // 分镜拆镜脚本的统一入口：画布按钮和 Agent 都从这里提交。服务端从画布组装提示词、冻结重拆范围，
 // 任务结束后由画布任务写回（commands.ApplyStoryboardSplit），调用方不直接写分镜行。
 
+// withLegacyCanvasScopes keeps not-yet-migrated canvas task consumers working
+// with an authz-minted principal. canvasTaskSubmitter and task/canvasbinding
+// still read legacy Scopes, so the aliases are derived from the minted
+// capabilities (never from userID) and are removed once those consumers read
+// Capabilities directly (ID-08 exit).
+func withLegacyCanvasScopes(principal identity.Principal) identity.Principal {
+	if principal.HasCapability(identity.CapabilityRead) {
+		principal.Scopes = append(principal.Scopes, "canvas.read")
+	}
+	if principal.HasCapability(identity.CapabilityWrite) {
+		principal.Scopes = append(principal.Scopes, "canvas.write", "generation.submit")
+	}
+	return principal
+}
+
 // CanvasStoryboardSplitRequest 是调用方能给的全部输入；剧情、风格、角色与衔接镜头都由服务端读取。
 type CanvasStoryboardSplitRequest struct {
 	NodeID              string         `json:"nodeId"`
@@ -114,12 +129,18 @@ func (s *Service) prepareCanvasStoryboardSplit(ctx context.Context, userID, canv
 	if clientID == "" {
 		clientID = "storyboard-split"
 	}
-	// 统一身份口径：主体只能由 authz 铸造，或由 task.ExecutionLease 派生；
-	// 消费端不得从 userID/binding/metadata/请求体/cookie/持久化记录临时构造 Principal，
-	// 缺失权威必须 fail closed。本文件两处直调点（prepareCanvasStoryboardSplit、
-	// storyboardSplitReplay）仍属 ID-08 迁移债务，退出阶段 R6（§13.9.7、ADAPTER-01）。
-	principal := identity.Principal{ID: userID, OwnerID: userID, Role: "owner", ClientID: clientID, Scopes: identity.OwnerScopes()}
-	cs, _ := s.CanvasCommandServices()
+	// 主体只能由 authz 铸造；统一走 app 的 TaskPrincipal，账号缺失或不可用时
+	// fail closed，不在这里从 userID 反推 owner 主体。
+	principal, err := s.TaskPrincipal(userID)
+	if err != nil {
+		return nil, err
+	}
+	principal = withLegacyCanvasScopes(principal)
+	principal.ClientID = clientID
+	cs, _, err := s.CanvasCommandServicesStrict()
+	if err != nil {
+		return nil, err
+	}
 	snapshot, err := cs.ReadSnapshot(ctx, principal, canvasID)
 	if err != nil {
 		return nil, err
@@ -198,7 +219,10 @@ func (d *frozenStoryboardSubmitter) Commit(ctx context.Context, tx *repository.R
 }
 func (d *frozenStoryboardSubmitter) Wake() { /* The enclosing transaction owns the wake. */ }
 func (p *canvasStoryboardSplitPlan) submit(ctx context.Context, repo *repository.Repository, s *Service) (tasks.TaskHandle, error) {
-	cs := commands.NewService(repo, commands.ServiceOptions{Validation: s.CanvasCommandValidation})
+	cs, err := newStrictCanvasCommands(repo, s.CanvasCommandValidation)
+	if err != nil {
+		return tasks.TaskHandle{}, err
+	}
 	ts := tasks.NewService(repo, cs, &frozenStoryboardSubmitter{service: s, plan: p}, s.CanvasTaskOptions())
 	return ts.Submit(ctx, p.Principal, p.Submission)
 }
@@ -258,9 +282,17 @@ func (s *Service) storyboardSplitReplay(ctx context.Context, userID, canvasID st
 	if client == "" {
 		client = "storyboard-split"
 	}
-	// 同上：本直调点仍属 ID-08 迁移债务，主体须改由 authz 铸造或 ExecutionLease 派生，退出阶段 R6。
-	principal := identity.Principal{ID: userID, OwnerID: userID, Role: "owner", ClientID: client, Scopes: identity.OwnerScopes()}
-	cs, _ := s.CanvasCommandServices()
+	// 回放与提交共用同一个 authz 铸造入口；主体缺失时不能继续读取绑定。
+	principal, err := s.TaskPrincipal(userID)
+	if err != nil {
+		return nil, false, err
+	}
+	principal = withLegacyCanvasScopes(principal)
+	principal.ClientID = client
+	cs, _, err := s.CanvasCommandServicesStrict()
+	if err != nil {
+		return nil, false, err
+	}
 	snapshot, err := cs.ReadSnapshot(ctx, principal, canvasID)
 	if err != nil {
 		return nil, false, err

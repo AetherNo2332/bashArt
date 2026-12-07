@@ -129,15 +129,6 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 	})
 }
 
-func (w *taskWorkerCoordinator) processNextTask() error {
-	s := w.service
-	task, err := s.repo.ClaimNextTask(s.workerID+":"+newID(), 45*time.Second)
-	if err != nil || task == nil {
-		return err
-	}
-	return w.processClaimedTask(task, nil)
-}
-
 func (w *taskWorkerCoordinator) fenceClaimedTask(task *model.Task) (taskmod.ExecutionLease, bool) {
 	s := w.service
 	lease, fenced, err := taskmod.FenceClaimed(context.Background(), s.taskWorkerDelivery, s.repo, task, time.Now().UTC())
@@ -151,7 +142,7 @@ func (w *taskWorkerCoordinator) fenceClaimedTask(task *model.Task) (taskmod.Exec
 func (w *taskWorkerCoordinator) finishClaimedTaskFunc(lease taskmod.ExecutionLease, fenced bool) func(*model.Task, error) error {
 	s := w.service
 	return func(task *model.Task, err error) error {
-		return taskmod.FinishClaimed(s.taskWorkerDelivery, s.repo, task, lease, fenced, "canvas", err, s.log, time.Now().UTC())
+		return taskmod.FinishClaimed(s.taskWorkerDelivery, s.repo, task, lease, fenced, err, s.log, time.Now().UTC())
 	}
 }
 

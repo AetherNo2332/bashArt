@@ -239,7 +239,11 @@ func TestPlatformVideoFirstFrameMetadataPropagated(t *testing.T) {
 func TestCanvasTaskSubmitterUsesSinglePreparedChannelSnapshot(t *testing.T) {
 	f := newPlatformImageFixture(t)
 	f.svc.canvasCommandMode = true
-	principal := identity.Principal{ID: "user-a", OwnerID: "user-a", Role: "owner", Scopes: identity.OwnerScopes()}
+	principal, err := f.svc.TaskPrincipal("user-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal = withLegacyCanvasScopes(principal)
 	prepared, err := f.svc.CanvasTaskSubmitter().Prepare(context.Background(), principal, tasks.TaskRequest{
 		Mode:   "image",
 		Type:   "canvas_image",

@@ -177,6 +177,7 @@ func prepareTaskServices(svc *service.Service, repo *repository.Repository) erro
 		return err
 	}
 	svc.SetTaskWorkerDelivery(taskRuntime)
+	svc.SetTaskControl(taskRuntime.Control)
 	handler.ConfigureTaskCenter(taskRuntime.Center)
 	return nil
 }

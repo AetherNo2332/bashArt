@@ -8,7 +8,6 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvas/commands"
-	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 )
 
@@ -49,8 +48,16 @@ func TestCloudAgentMediaCompletionReplaysCommittedResultAfterBackgroundAndCheckp
 			if err = s.materializeCloudAgentStoryboardTask(task); err != nil {
 				t.Fatal(err)
 			}
-			cs, _ := s.CanvasCommandServices()
-			p := identity.Principal{ID: "user", OwnerID: "user", ClientID: "later-client", Role: "owner", Scopes: identity.OwnerScopes()}
+			cs, _, err := s.CanvasCommandServicesStrict()
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := s.TaskPrincipal("user")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p = withLegacyCanvasScopes(p)
+			p.ClientID = "later-client"
 			snap, err := cs.ReadSnapshot(context.Background(), p, "agent-canvas")
 			if err != nil {
 				t.Fatal(err)

@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -18,6 +19,13 @@ import (
 )
 
 const controlTestTargetKind = identity.ResourceKind("canvas")
+
+const (
+	controlTestWorkerToken        = "grant-canvas"
+	controlTestEcommerceToken     = "grant-ecommerce"
+	controlTestEmptyWorkerToken   = "grant-empty-worker"
+	controlTestEmptyConsumerToken = "grant-empty-consumer"
+)
 
 // controlTestAuthorizer grants a target only to the owner recorded in the
 // principal, simulating an authz-minted grant. Any other owner is denied.
@@ -37,6 +45,15 @@ func (a controlTestAuthorizer) Authorize(_ context.Context, principal identity.P
 }
 
 func controlTestService(t *testing.T) (*ControlService, *gorm.DB) {
+	return controlTestServiceWithWorkers(t, controlTestWorkerGrants{grants: map[string]WorkerGrant{
+		controlTestWorkerToken:        {WorkerID: "worker-1", Consumers: []ConsumerKind{"canvas"}},
+		controlTestEcommerceToken:     {WorkerID: "worker-1", Consumers: []ConsumerKind{"ecommerce"}},
+		controlTestEmptyWorkerToken:   {Consumers: []ConsumerKind{"canvas"}},
+		controlTestEmptyConsumerToken: {WorkerID: "worker-1"},
+	}})
+}
+
+func controlTestServiceWithWorkers(t *testing.T, workers TaskWorkerAuthorizer) (*ControlService, *gorm.DB) {
 	t.Helper()
 	dsn := filepath.Join(t.TempDir(), "control.db") + "?_busy_timeout=5000&_journal_mode=WAL"
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -54,11 +71,25 @@ func controlTestService(t *testing.T) (*ControlService, *gorm.DB) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewControlService(ControlOptions{Repository: repository.New(db), Targets: registry, LeaseTTL: time.Minute})
+	service, err := NewControlService(ControlOptions{Repository: repository.New(db), Targets: registry, Workers: workers, LeaseTTL: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return service, db
+}
+
+// controlTestWorkerGrants is a deterministic TaskWorkerAuthorizer stand-in. The
+// real signed-grant implementation lives in internal/identity/worker.
+type controlTestWorkerGrants struct {
+	grants map[string]WorkerGrant
+}
+
+func (a controlTestWorkerGrants) VerifyTaskWorkerGrant(token string, _ time.Time) (WorkerGrant, error) {
+	grant, ok := a.grants[token]
+	if !ok {
+		return WorkerGrant{}, errors.New("invalid worker grant")
+	}
+	return grant, nil
 }
 
 func controlTestPrincipal(userID string) identity.Principal {
@@ -200,9 +231,12 @@ func TestControlLeaseClaimAndFencing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease, err := service.ClaimNext(context.Background(), "worker-1")
+	lease, err := service.ClaimNext(context.Background(), controlTestWorkerToken)
 	if err != nil || lease == nil || lease.TaskID != handle.TaskID {
 		t.Fatalf("claim = %+v %v", lease, err)
+	}
+	if lease.WorkerID != "worker-1" {
+		t.Fatalf("lease worker = %q, want grant worker", lease.WorkerID)
 	}
 	if _, err := service.TaskForExecution(context.Background(), *lease); err != nil {
 		t.Fatalf("lease read failed: %v", err)
@@ -224,15 +258,23 @@ func TestControlLeaseClaimAndFencing(t *testing.T) {
 		t.Fatalf("expired lease = %v", err)
 	}
 
-	// A task without a control binding must never be claimed or leased.
+	// A task without a control binding is never selected by the control-plane
+	// claim; it stays queued for the legacy ClaimNextTask path.
 	if err := db.Create(&model.Task{ID: "legacy-task", UserID: "user-a", Status: model.TaskStatusQueued, CreatedAt: time.Now().Add(-time.Hour)}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Model(&model.Task{}).Where("id = ?", handle.TaskID).Update("status", model.TaskStatusSucceeded).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.ClaimNext(context.Background(), "worker-1"); !errors.Is(err, repository.ErrTaskControlBindingMissing) {
-		t.Fatalf("legacy claim = %v, want ErrTaskControlBindingMissing", err)
+	if _, err := service.ClaimNext(context.Background(), controlTestWorkerToken); !errors.Is(err, ErrNoTaskAvailable) {
+		t.Fatalf("legacy claim = %v, want ErrNoTaskAvailable", err)
+	}
+	var legacy model.Task
+	if err := db.First(&legacy, "id = ?", "legacy-task").Error; err != nil {
+		t.Fatal(err)
+	}
+	if legacy.Status != model.TaskStatusQueued || legacy.LeaseOwner != "" {
+		t.Fatalf("legacy task was touched: %+v", legacy)
 	}
 }
 
@@ -251,5 +293,149 @@ func TestControlRetryReauthorizesTarget(t *testing.T) {
 	view, err := service.Get(context.Background(), controlTestPrincipal("user-a"), handle.TaskID)
 	if err != nil || view.Status != StatusQueued {
 		t.Fatalf("retry status = %+v %v", view, err)
+	}
+}
+
+func TestControlClaimFailsClosedWithoutWorkerGrant(t *testing.T) {
+	noWorkers, _ := controlTestServiceWithWorkers(t, nil)
+	handle, err := noWorkers.Submit(context.Background(), controlTestPrincipal("user-a"), controlTestSubmission("canvas-a", "op-1"))
+	if err != nil {
+		t.Fatalf("submit without claim authorizer = %v", err)
+	}
+	if _, err := noWorkers.ClaimNext(context.Background(), controlTestWorkerToken); !errors.Is(err, ErrWorkerGrantRequired) {
+		t.Fatalf("claim without authorizer = %v, want ErrWorkerGrantRequired", err)
+	}
+	view, err := noWorkers.Get(context.Background(), controlTestPrincipal("user-a"), handle.TaskID)
+	if err != nil || view.Status != StatusQueued {
+		t.Fatalf("failed claim changed task = %+v %v", view, err)
+	}
+
+	service, _ := controlTestService(t)
+	if _, err := service.ClaimNext(context.Background(), " "); !errors.Is(err, ErrWorkerGrantRequired) {
+		t.Fatalf("blank token = %v, want ErrWorkerGrantRequired", err)
+	}
+	if _, err := service.ClaimNext(context.Background(), "unknown-token"); err == nil {
+		t.Fatal("unknown token was accepted")
+	}
+	if _, err := service.ClaimNext(context.Background(), controlTestEmptyWorkerToken); !errors.Is(err, ErrWorkerGrantRequired) {
+		t.Fatalf("empty worker grant = %v, want ErrWorkerGrantRequired", err)
+	}
+	if _, err := service.ClaimNext(context.Background(), controlTestEmptyConsumerToken); !errors.Is(err, ErrWorkerGrantRequired) {
+		t.Fatalf("empty consumer grant = %v, want ErrWorkerGrantRequired", err)
+	}
+}
+
+func TestControlClaimHonorsGrantedConsumers(t *testing.T) {
+	service, _ := controlTestService(t)
+	canvasHandle, err := service.Submit(context.Background(), controlTestPrincipal("user-a"), controlTestSubmission("canvas-a", "op-canvas"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecommerceSubmission := controlTestSubmission("canvas-a", "op-ecommerce")
+	ecommerceSubmission.Consumer = "ecommerce"
+	ecommerceHandle, err := service.Submit(context.Background(), controlTestPrincipal("user-a"), ecommerceSubmission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := service.ClaimNext(context.Background(), controlTestEcommerceToken)
+	if err != nil || lease == nil || lease.TaskID != ecommerceHandle.TaskID {
+		t.Fatalf("ecommerce claim = %+v %v", lease, err)
+	}
+	canvasView, err := service.Get(context.Background(), controlTestPrincipal("user-a"), canvasHandle.TaskID)
+	if err != nil || canvasView.Status != StatusQueued {
+		t.Fatalf("canvas task claimed outside its grant = %+v %v", canvasView, err)
+	}
+	canvasLease, err := service.ClaimNext(context.Background(), controlTestWorkerToken)
+	if err != nil || canvasLease == nil || canvasLease.TaskID != canvasHandle.TaskID {
+		t.Fatalf("canvas claim = %+v %v", canvasLease, err)
+	}
+}
+
+func TestControlClaimSkipsLegacyRowsInMixedQueue(t *testing.T) {
+	service, db := controlTestService(t)
+	legacy := model.Task{ID: "legacy-queued", UserID: "user-a", Status: model.TaskStatusQueued, Stage: "遗留任务", CreatedAt: time.Now().Add(-time.Hour).UTC(), UpdatedAt: time.Now().Add(-time.Hour).UTC()}
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	handle, err := service.Submit(context.Background(), controlTestPrincipal("user-a"), controlTestSubmission("canvas-a", "op-mixed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := service.ClaimNext(context.Background(), controlTestWorkerToken)
+	if err != nil || lease == nil || lease.TaskID != handle.TaskID {
+		t.Fatalf("mixed queue claim = %+v %v", lease, err)
+	}
+	var stored model.Task
+	if err := db.First(&stored, "id = ?", "legacy-queued").Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != model.TaskStatusQueued || stored.LeaseOwner != "" || stored.Attempts != 0 {
+		t.Fatalf("legacy row was claimed or mutated: %+v", stored)
+	}
+}
+
+type controlTestDelivery struct {
+	service      *ControlService
+	routes       int
+	lastLease    ExecutionLease
+	lastEnvelope ResultEnvelope
+}
+
+func (d *controlTestDelivery) TaskForExecution(ctx context.Context, lease ExecutionLease) (ExecutionTask, error) {
+	return d.service.TaskForExecution(ctx, lease)
+}
+
+func (d *controlTestDelivery) Route(_ context.Context, lease ExecutionLease, envelope ResultEnvelope) error {
+	d.routes++
+	d.lastLease = lease
+	d.lastEnvelope = envelope
+	return nil
+}
+
+func TestControlClaimLeaseToTerminalDelivery(t *testing.T) {
+	service, db := controlTestService(t)
+	submission := controlTestSubmission("canvas-a", "op-chain")
+	submission.Spec.Payload = json.RawMessage(`{"seed":1}`)
+	handle, err := service.Submit(context.Background(), controlTestPrincipal("user-a"), submission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := service.ClaimNext(context.Background(), controlTestWorkerToken)
+	if err != nil || lease == nil || lease.TaskID != handle.TaskID {
+		t.Fatalf("claim = %+v %v", lease, err)
+	}
+	executionTask, err := service.TaskForExecution(context.Background(), *lease)
+	if err != nil {
+		t.Fatalf("execution read = %v", err)
+	}
+	if executionTask.Spec.Prompt != "hello" || executionTask.Consumer != "canvas" {
+		t.Fatalf("execution payload = %+v", executionTask)
+	}
+	foreignLease := *lease
+	foreignLease.Owner.ID = "user-b"
+	if _, err := service.TaskForExecution(context.Background(), foreignLease); !errors.Is(err, ErrLeaseNotHeld) {
+		t.Fatalf("cross-owner lease read = %v, want ErrLeaseNotHeld", err)
+	}
+
+	now := time.Now().UTC()
+	if err := db.Model(&model.Task{}).Where("id = ?", handle.TaskID).Updates(map[string]any{
+		"status": model.TaskStatusSucceeded, "completed_at": &now, "lease_expires_at": nil,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.New(db)
+	latest, err := repo.Task(string(handle.TaskID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := &controlTestDelivery{service: service}
+	if err := FinishClaimed(runtime, repo, latest, *lease, true, nil, nil, now); err != nil {
+		t.Fatalf("terminal delivery = %v", err)
+	}
+	if runtime.routes != 1 {
+		t.Fatalf("sink route calls = %d, want 1", runtime.routes)
+	}
+	if runtime.lastEnvelope.TaskID != handle.TaskID || runtime.lastEnvelope.Consumer != "canvas" {
+		t.Fatalf("delivered envelope = %+v", runtime.lastEnvelope)
 	}
 }

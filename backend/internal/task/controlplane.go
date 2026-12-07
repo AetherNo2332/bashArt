@@ -43,6 +43,7 @@ var (
 	ErrSubscribeUnavailable = errors.New("task control: event subscription is not implemented")
 	ErrNoTaskAvailable      = errors.New("task control: no task is available")
 	ErrLeaseNotHeld         = errors.New("task control: lease is not held by this worker")
+	ErrWorkerGrantRequired  = errors.New("task control: worker grant is required")
 )
 
 // ControlPlaneRepository is the narrow persistence surface the control plane
@@ -55,7 +56,7 @@ type ControlPlaneRepository interface {
 	TasksForControlOwner(ownerKind, ownerID string, filter repository.TaskControlFilter) ([]model.Task, error)
 	CancelTaskForControlOwner(ownerKind, ownerID, taskID string, now time.Time) (bool, error)
 	RetryTaskForControlOwner(ownerKind, ownerID, taskID string, authorize func() (repository.TaskControlGrant, error), now time.Time) (bool, error)
-	ClaimNextControlTask(owner string, leaseDuration time.Duration) (*repository.TaskControlRecord, error)
+	ClaimNextControlTask(owner string, consumers []string, leaseDuration time.Duration) (*repository.TaskControlRecord, error)
 	TaskForControlLease(ownerKind, ownerID, taskID, targetKind, targetID string, epoch int64, workerID string, now time.Time) (*repository.TaskControlRecord, error)
 }
 
@@ -66,11 +67,14 @@ type TargetResolver interface {
 	Authorize(ctx context.Context, principal identity.Principal, capability identity.Capability, target identity.ResourceRef) (identity.Grant, error)
 }
 
-// ControlOptions wires the control plane. Every dependency is mandatory; a nil
-// dependency makes construction fail so no operation can run half-wired.
+// ControlOptions wires the control plane. Repository and Targets are mandatory;
+// Workers is optional and only gates ClaimNext. A nil task-worker authorizer
+// leaves Submit/Get/List/Cancel/Retry unchanged but makes every claim fail
+// closed with ErrWorkerGrantRequired.
 type ControlOptions struct {
 	Repository ControlPlaneRepository
 	Targets    TargetResolver
+	Workers    TaskWorkerAuthorizer
 	Now        func() time.Time
 	LeaseTTL   time.Duration
 }
@@ -79,6 +83,7 @@ type ControlOptions struct {
 type ControlService struct {
 	repo     ControlPlaneRepository
 	targets  TargetResolver
+	workers  TaskWorkerAuthorizer
 	now      func() time.Time
 	leaseTTL time.Duration
 }
@@ -97,7 +102,7 @@ func NewControlService(options ControlOptions) (*ControlService, error) {
 	if ttl <= 0 {
 		ttl = 2 * time.Minute
 	}
-	return &ControlService{repo: options.Repository, targets: options.Targets, now: now, leaseTTL: ttl}, nil
+	return &ControlService{repo: options.Repository, targets: options.Targets, workers: options.Workers, now: now, leaseTTL: ttl}, nil
 }
 
 var (
@@ -275,17 +280,34 @@ func (s *ControlService) Subscribe(ctx context.Context, principal identity.Princ
 	return nil, ErrSubscribeUnavailable
 }
 
-// ClaimNext claims one task and returns a lease derived from its binding. A
-// task without a complete target/grant/epoch binding fails closed.
-func (s *ControlService) ClaimNext(ctx context.Context, workerID string) (*ExecutionLease, error) {
+// ClaimNext verifies a signed task-worker grant, then claims one task whose
+// durable binding selects one of the grant's consumer kinds. A missing token,
+// missing authorizer, invalid or expired grant, empty worker, or empty consumer
+// set fails closed. The returned lease is always bound to the grant's worker.
+func (s *ControlService) ClaimNext(ctx context.Context, token string) (*ExecutionLease, error) {
 	if err := s.ready(ctx); err != nil {
 		return nil, err
 	}
-	workerID = strings.TrimSpace(workerID)
-	if workerID == "" {
-		return nil, ErrLeaseWorker
+	if s.workers == nil || strings.TrimSpace(token) == "" {
+		return nil, ErrWorkerGrantRequired
 	}
-	record, err := s.repo.ClaimNextControlTask(workerID, s.leaseTTL)
+	grant, err := s.workers.VerifyTaskWorkerGrant(token, s.now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	workerID := strings.TrimSpace(grant.WorkerID)
+	consumers := make([]string, 0, len(grant.Consumers))
+	for _, consumer := range grant.Consumers {
+		trimmed := strings.TrimSpace(string(consumer))
+		if trimmed == "" {
+			return nil, ErrWorkerGrantRequired
+		}
+		consumers = append(consumers, trimmed)
+	}
+	if workerID == "" || len(consumers) == 0 {
+		return nil, ErrWorkerGrantRequired
+	}
+	record, err := s.repo.ClaimNextControlTask(workerID, consumers, s.leaseTTL)
 	if err != nil {
 		return nil, err
 	}
@@ -295,6 +317,9 @@ func (s *ControlService) ClaimNext(ctx context.Context, workerID string) (*Execu
 	lease, err := leaseFromRecord(record)
 	if err != nil {
 		return nil, err
+	}
+	if lease.WorkerID != workerID {
+		return nil, ErrLeaseNotHeld
 	}
 	if err := lease.Validate(s.now().UTC()); err != nil {
 		return nil, err

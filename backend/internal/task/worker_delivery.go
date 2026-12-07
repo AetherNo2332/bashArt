@@ -149,14 +149,19 @@ func FenceClaimed(ctx context.Context, runtime WorkerDelivery, repo WorkerBindin
 
 // FinishClaimed delivers a committed terminal result for a fenced task. The
 // terminal write is already durable, so delivery failures are joined with the
-// terminal error instead of rolling the task back.
-func FinishClaimed(runtime WorkerDelivery, repo WorkerBindingRepository, task *model.Task, lease ExecutionLease, fenced bool, allow ConsumerKind, terminalErr error, logf func(userID, taskID, level, message, payload string) error, now time.Time) error {
+// terminal error instead of rolling the task back. The consumer that receives
+// the result is decided only by the durable binding; this control plane never
+// filters delivery by consumer kind.
+func FinishClaimed(runtime WorkerDelivery, repo WorkerBindingRepository, task *model.Task, lease ExecutionLease, fenced bool, terminalErr error, logf func(userID, taskID, level, message, payload string) error, now time.Time) error {
 	if !fenced || runtime == nil || repo == nil || task == nil {
 		return terminalErr
 	}
 	latest, err := repo.Task(task.ID)
 	if err != nil {
 		return errors.Join(terminalErr, fmt.Errorf("task: terminal row read failed: %w", err))
+	}
+	if latest == nil {
+		return errors.Join(terminalErr, fmt.Errorf("task: terminal row missing: %w", ErrLeaseBinding))
 	}
 	if !IsTerminalStatus(Status(latest.Status)) {
 		return terminalErr
@@ -165,8 +170,8 @@ func FinishClaimed(runtime WorkerDelivery, repo WorkerBindingRepository, task *m
 	if err != nil {
 		return errors.Join(terminalErr, fmt.Errorf("task: control binding read failed: %w", err))
 	}
-	if allow != "" && ConsumerKind(binding.ConsumerKind) != allow {
-		return terminalErr
+	if binding == nil {
+		return errors.Join(terminalErr, fmt.Errorf("task: control binding missing: %w", ErrLeaseBinding))
 	}
 	deliveryLease, err := DeliveryLeaseFromTask(latest, binding, lease.WorkerID, now)
 	if err != nil {

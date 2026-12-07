@@ -27,6 +27,9 @@ var (
 	// ErrTaskControlFingerprintMismatch means a scoped key was reused with a
 	// different submission fingerprint.
 	ErrTaskControlFingerprintMismatch = errors.New("task control: idempotency fingerprint mismatch")
+	// ErrTaskControlConsumersRequired means a control-plane claim did not name
+	// any granted consumer kind.
+	ErrTaskControlConsumersRequired = errors.New("task control: consumer kinds are required")
 )
 
 // TaskControlRecord is one task with its control-plane authority row.
@@ -267,14 +270,36 @@ func (r *Repository) RetryTaskForControlOwner(ownerKind, ownerID, taskID string,
 	return changed && err == nil, err
 }
 
-// ClaimNextControlTask claims one queued/running task and returns its binding.
-// A candidate without a complete binding fails closed instead of fabricating a
-// lease, and the task is left untouched.
-func (r *Repository) ClaimNextControlTask(owner string, leaseDuration time.Duration) (*TaskControlRecord, error) {
+// ClaimNextControlTask claims one queued/running task whose durable binding is
+// statically complete, unexpired, carries capabilities, and matches one of the
+// granted consumer kinds. Legacy rows without a complete binding are skipped
+// (the legacy ClaimNextTask path still drains them) instead of aborting the
+// claim poll. A row selected here but failing the runtime binding check fails
+// closed with ErrTaskControlBindingMissing.
+func (r *Repository) ClaimNextControlTask(owner string, consumers []string, leaseDuration time.Duration) (*TaskControlRecord, error) {
+	owner = strings.TrimSpace(owner)
+	granted := make([]string, 0, len(consumers))
+	for _, consumer := range consumers {
+		if trimmed := strings.TrimSpace(consumer); trimmed != "" {
+			granted = append(granted, trimmed)
+		}
+	}
+	if owner == "" || len(granted) == 0 {
+		return nil, ErrTaskControlConsumersRequired
+	}
 	var record TaskControlRecord
 	now := time.Now()
+	claimable := "(status = ? OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?))) AND (next_poll_at IS NULL OR next_poll_at <= ?)"
+	// The EXISTS probe is an index lookup on task_control_bindings.task_id, so a
+	// mixed queue does not degrade into a per-row binding fetch or full scan.
+	completeBinding := "EXISTS (SELECT 1 FROM task_control_bindings tcb WHERE tcb.task_id = tasks.id" +
+		" AND tcb.owner_kind <> '' AND tcb.owner_id <> ''" +
+		" AND tcb.target_kind <> '' AND tcb.target_id <> ''" +
+		" AND tcb.consumer_kind IN ? AND tcb.grant_id <> ''" +
+		" AND tcb.epoch > 0 AND tcb.grant_expires_at > ?" +
+		" AND tcb.capabilities_json <> '')"
 	err := r.db.Transaction(func(tx *gorm.DB) error {
-		query := tx.Where("(status = ? OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?))) AND (next_poll_at IS NULL OR next_poll_at <= ?)", model.TaskStatusQueued, model.TaskStatusRunning, now, now).
+		query := tx.Where(claimable+" AND "+completeBinding, model.TaskStatusQueued, model.TaskStatusRunning, now, now, granted, now).
 			Order("created_at asc").Limit(1)
 		if r.Dialect() == "postgres" {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
@@ -289,12 +314,12 @@ func (r *Repository) ClaimNextControlTask(owner string, leaseDuration time.Durat
 		if err != nil {
 			return err
 		}
-		if !bindingComplete(binding, now) {
+		if !bindingComplete(binding, now) || !consumerGranted(binding.ConsumerKind, granted) {
 			return ErrTaskControlBindingMissing
 		}
 		claim := tx.Model(&model.Task{}).Where("id = ?", record.Task.ID)
 		if r.Dialect() != "postgres" {
-			claim = claim.Where("(status = ? OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?))) AND (next_poll_at IS NULL OR next_poll_at <= ?)", model.TaskStatusQueued, model.TaskStatusRunning, now, now)
+			claim = claim.Where(claimable, model.TaskStatusQueued, model.TaskStatusRunning, now, now)
 		}
 		updated := claim.Updates(map[string]any{
 			"status": model.TaskStatusRunning, "stage": "控制面接管任务", "progress": 15,
@@ -362,10 +387,21 @@ func bindingComplete(binding *model.TaskControlBinding, now time.Time) bool {
 	}
 	if strings.TrimSpace(binding.OwnerKind) == "" || strings.TrimSpace(binding.OwnerID) == "" ||
 		strings.TrimSpace(binding.TargetKind) == "" || strings.TrimSpace(binding.TargetID) == "" ||
-		strings.TrimSpace(binding.GrantID) == "" || binding.Epoch <= 0 || !now.Before(binding.GrantExpiresAt) {
+		strings.TrimSpace(binding.GrantID) == "" || binding.Epoch <= 0 || !now.Before(binding.GrantExpiresAt) ||
+		strings.TrimSpace(binding.CapabilitiesJSON) == "" {
 		return false
 	}
 	return true
+}
+
+func consumerGranted(consumer string, granted []string) bool {
+	consumer = strings.TrimSpace(consumer)
+	for _, value := range granted {
+		if value == consumer {
+			return true
+		}
+	}
+	return false
 }
 
 func applyControlGrant(binding *model.TaskControlBinding, grant TaskControlGrant) {
