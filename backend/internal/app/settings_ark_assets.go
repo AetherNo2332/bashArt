@@ -8,8 +8,6 @@ import (
 	"yingce/backend/internal/model"
 )
 
-const arkPrivateAssetSettingKey = ark.SettingKey
-
 type (
 	ArkPrivateAssetSettingRequest = ark.SettingRequest
 	PublicArkPrivateAssetSetting  = ark.PublicSetting
@@ -26,9 +24,4 @@ func (s *Service) UpdateArkPrivateAssetSetting(actor *model.User, req ArkPrivate
 // readArkPrivateAssetSetting 是 ark.LoadSetting 的 app 内转发，供 provider 侧编排与测试使用。
 func (s *Service) readArkPrivateAssetSetting() (*model.SystemSetting, ark.Setting, error) {
 	return s.arkService().LoadSetting()
-}
-
-// saveArkPrivateAssetSetting 是 ark.SaveSetting 的 app 内转发。
-func (s *Service) saveArkPrivateAssetSetting(record *model.SystemSetting, value ark.Setting) error {
-	return s.arkService().SaveSetting(record, value)
 }

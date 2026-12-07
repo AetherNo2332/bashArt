@@ -92,10 +92,6 @@ func projectImageParameters(image *ImageCapabilityConfig) error {
 	return generation.ProjectImageParameters(image)
 }
 
-func publicImageParameters(parameters []protocol.ImageParameter) []protocol.ImageParameter {
-	return generation.PublicImageParameters(parameters)
-}
-
 func singleImageSizeTier(image *ImageCapabilityConfig) (string, bool) {
 	return generation.SingleImageSizeTier(image)
 }

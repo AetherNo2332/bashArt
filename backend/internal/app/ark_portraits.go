@@ -20,12 +20,9 @@ const (
 	arkGroupKindVirtual = ark.GroupKindVirtual
 	arkGroupKindIP      = ark.GroupKindIP
 
-	arkGroupScopeUser     = ark.GroupScopeUser
 	arkGroupScopePlatform = ark.GroupScopePlatform
 
-	arkGroupSourceLiveness = ark.GroupSourceLiveness
-	arkGroupSourceCreated  = ark.GroupSourceCreated
-	arkGroupSourceManual   = ark.GroupSourceManual
+	arkGroupSourceCreated = ark.GroupSourceCreated
 
 	arkPortraitSessionPending   = ark.PortraitSessionPending
 	arkPortraitSessionVerified  = ark.PortraitSessionVerified
@@ -34,21 +31,9 @@ const (
 	arkPortraitSessionCancelled = ark.PortraitSessionCancelled
 
 	arkPortraitAssetPendingReview = ark.PortraitAssetPendingReview
-	arkPortraitAssetRejected      = ark.PortraitAssetRejected
 	arkPortraitAssetProcessing    = ark.PortraitAssetProcessing
 	arkPortraitAssetActive        = ark.PortraitAssetActive
-	arkPortraitAssetFailed        = ark.PortraitAssetFailed
 )
-
-func arkOwnLibraryAssetID(assetID string) string { return ark.OwnLibraryAssetID(assetID) }
-
-func arkSharedLibraryAssetID(assetID string, userID string) string {
-	return ark.SharedLibraryAssetID(assetID, userID)
-}
-
-func arkPortraitH5Language(lang string) string { return ark.H5Language(lang) }
-
-func arkPortraitH5Link(raw, lang string) (string, error) { return ark.H5Link(raw, lang) }
 
 func (s *Service) arkService() *ark.Service {
 	return ark.New(s.repo, s.arkHost())

@@ -134,7 +134,7 @@ func arkPortraitTestService(t *testing.T, mutate ...func(*ark.Setting)) (*Servic
 	for _, apply := range mutate {
 		apply(&setting)
 	}
-	if err := s.saveArkPrivateAssetSetting(&model.SystemSetting{Key: arkPrivateAssetSettingKey}, setting); err != nil {
+	if err := s.arkService().SaveSetting(&model.SystemSetting{Key: ark.SettingKey}, setting); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(s.dataDir, "resources"), 0o700); err != nil {
@@ -405,11 +405,11 @@ func TestArkVirtualGroupRefundsWhenCreationFailsAndRespectsLimit(t *testing.T) {
 	}
 	fake.setAssetStatus("Active")
 	refreshed, err := s.RefreshArkPortraitAsset(ctx, user, asset.ID)
-	if err != nil || refreshed.Status != arkPortraitAssetActive || !refreshed.InLibrary || refreshed.LibraryAssetID != arkOwnLibraryAssetID(asset.ID) {
+	if err != nil || refreshed.Status != arkPortraitAssetActive || !refreshed.InLibrary || refreshed.LibraryAssetID != ark.OwnLibraryAssetID(asset.ID) {
 		t.Fatalf("refreshed asset = %#v, %v", refreshed, err)
 	}
 	var created model.Asset
-	if err := db.First(&created, "id = ? AND user_id = ?", arkOwnLibraryAssetID(asset.ID), "user").Error; err != nil || created.Category != model.AssetCategoryArk || !strings.Contains(created.PayloadJSON, `"kind":"virtual"`) {
+	if err := db.First(&created, "id = ? AND user_id = ?", ark.OwnLibraryAssetID(asset.ID), "user").Error; err != nil || created.Category != model.AssetCategoryArk || !strings.Contains(created.PayloadJSON, `"kind":"virtual"`) {
 		t.Fatalf("auto library asset = %#v, %v", created, err)
 	}
 }
@@ -458,7 +458,7 @@ func TestArkPlatformGroupGrantsControlVisibilityAndReferences(t *testing.T) {
 		t.Fatal("ungranted user must not add the platform asset")
 	}
 	libraryID, err := s.AddArkPortraitAssetToLibrary(user, asset.ID)
-	if err != nil || libraryID != arkSharedLibraryAssetID(asset.ID, "user") {
+	if err != nil || libraryID != ark.SharedLibraryAssetID(asset.ID, "user") {
 		t.Fatalf("add to library = %q, %v", libraryID, err)
 	}
 	copied, err := s.repo.AssetForUser("user", libraryID)
@@ -497,11 +497,11 @@ func TestArkPortraitDisabledOverview(t *testing.T) {
 
 func TestArkPortraitH5LanguageMapping(t *testing.T) {
 	for input, want := range map[string]string{"": "zh", "zh-CN": "zh", "zh-TW": "zh-Hant", "zh-Hant": "zh-Hant", "en": "en", "ja-JP": "en", "fr": "en"} {
-		if got := arkPortraitH5Language(input); got != want {
-			t.Fatalf("arkPortraitH5Language(%q) = %q, want %q", input, got, want)
+		if got := ark.H5Language(input); got != want {
+			t.Fatalf("ark.H5Language(%q) = %q, want %q", input, got, want)
 		}
 	}
-	if _, err := arkPortraitH5Link("http://insecure.example/h5", "zh"); err == nil {
+	if _, err := ark.H5Link("http://insecure.example/h5", "zh"); err == nil {
 		t.Fatal("non-https h5 link must be rejected")
 	}
 }
