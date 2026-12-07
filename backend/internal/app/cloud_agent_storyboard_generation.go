@@ -15,6 +15,7 @@ import (
 	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/canvas/mediaversions"
 	"yingce/backend/internal/canvas/references"
+	"yingce/backend/internal/canvas/storyboard"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -211,14 +212,19 @@ func registerCloudAgentStoryboardTask(repo *repository.Repository, run *model.Cl
 		return err
 	}
 	target := plan.Args.NodeID
-	consumerValue := tasks.Consumer{}
+	consumerValue := storyboard.ConsumerRef{}
 	if plan.Args.StoryboardNodeID != "" {
 		target = plan.Args.StoryboardNodeID
-		consumerValue = tasks.Consumer{Kind: "storyboard", RowID: plan.Args.StoryboardRowID, Field: plan.Args.Mode + "NodeId", OutputNodeID: plan.Args.NodeID}
+		consumerValue = storyboard.ConsumerRef{Kind: string(storyboard.Consumer), RowID: plan.Args.StoryboardRowID, Field: plan.Args.Mode + "NodeId", OutputNodeID: plan.Args.NodeID}
 	}
-	consumer, _ := json.Marshal(consumerValue)
-	binding := model.CanvasTaskBinding{TaskID: task.ID, OwnerID: run.UserID, CanvasID: canvasID, Epoch: epoch.Epoch, ActorID: run.UserID, ClientID: "agent:" + run.ID, OperationID: plan.CallID, TargetNodeID: target, Mode: plan.Args.Mode, ConsumerJSON: string(consumer), CreatedAt: time.Now()}
-	if err = repo.InsertCanvasTaskBinding(&binding); err != nil {
+	binding, err := storyboard.NewCanvasTaskBindingForTask(task, run.UserID, storyboard.CanvasBinding{
+		CanvasID: canvasID, Epoch: epoch.Epoch, ActorID: run.UserID, ClientID: "agent:" + run.ID, OperationID: plan.CallID,
+		TargetNodeID: target, Mode: plan.Args.Mode, Consumer: consumerValue, CreatedAt: time.Now(),
+	})
+	if err != nil {
+		return err
+	}
+	if err = repo.InsertCanvasTaskBinding(binding); err != nil {
 		return err
 	}
 	var input map[string]any

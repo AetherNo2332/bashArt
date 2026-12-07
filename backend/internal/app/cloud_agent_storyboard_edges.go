@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"strings"
+
+	"yingce/backend/internal/canvas/storyboard"
 )
 
 // Mirrors the editor's attachNodeToStoryboardRow. Output identities are derived
@@ -28,7 +30,7 @@ func cloudAgentAttachStoryboardEdge(nodes []map[string]any, edge map[string]any)
 		}
 		linked := nodes[other]
 		if handle == "storyboard:context" {
-			cloudAgentAddStoryboardContextReference(board, stringValue(linked["id"]))
+			storyboard.AddContextReference(board, stringValue(linked["id"]))
 			continue
 		}
 		rows := creationMaps(board["rows"])
@@ -42,24 +44,10 @@ func cloudAgentAttachStoryboardEdge(nodes []map[string]any, edge map[string]any)
 				return err
 			}
 		} else {
-			cloudAgentBindStoryboardRowAsset(row, linked)
+			storyboard.BindAsset(row, linked)
 		}
 	}
 	return nil
-}
-
-func cloudAgentAddStoryboardContextReference(board map[string]any, linkedID string) {
-	refs := cloudAgentStrings(board["referenceNodeIds"])
-	found := false
-	for _, id := range refs {
-		if id == linkedID {
-			found = true
-		}
-	}
-	if !found {
-		refs = append(refs, linkedID)
-	}
-	board["referenceNodeIds"] = refs
 }
 
 // cloudAgentBindStoryboardRowOutput records an image or video output on the
@@ -109,50 +97,4 @@ func cloudAgentPrepareStoryboardVideo(nodes []map[string]any, storyboard, row, l
 		return BadAuthRequest("分镜提示词或时长与目标视频配置不一致：" + err.Error())
 	}
 	return nil
-}
-
-// cloudAgentBindStoryboardRowAsset adds the linked node as a row asset binding
-// with a role and priority derived from its kind; existing bindings are kept.
-func cloudAgentBindStoryboardRowAsset(row, linked map[string]any) {
-	linkedID := stringValue(linked["id"])
-	role := cloudAgentStoryboardAssetRole(linked)
-	if role == "" {
-		return
-	}
-	bindings := creationMaps(row["assetBindings"])
-	for _, binding := range bindings {
-		if binding["nodeId"] == linkedID {
-			return
-		}
-	}
-	priority := 60
-	switch role {
-	case "character":
-		priority = 100
-	case "environment":
-		priority = 90
-	case "prop":
-		priority = 80
-	case "motion", "audio":
-		priority = 70
-	}
-	bindings = append(bindings, map[string]any{"nodeId": linkedID, "role": role, "priority": priority})
-	row["assetBindings"] = mapsAsAny(bindings)
-}
-
-func cloudAgentStoryboardAssetRole(linked map[string]any) string {
-	meta := cloudAgentNodeMetadata(linked)
-	switch {
-	case meta["workflowKind"] == "character" || meta["assetCategory"] == "character":
-		return "character"
-	case linked["type"] == "audio":
-		return "audio"
-	case linked["type"] == "video":
-		return "motion"
-	case meta["assetCategory"] == "environment" || meta["assetCategory"] == "prop":
-		return stringValue(meta["assetCategory"])
-	case linked["type"] == "image" || linked["type"] == "drawing":
-		return "style"
-	}
-	return ""
 }
