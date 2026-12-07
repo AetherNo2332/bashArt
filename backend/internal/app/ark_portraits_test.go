@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-
+	"yingce/backend/internal/ark"
 	"yingce/backend/internal/model"
 )
 
@@ -115,7 +115,7 @@ func testPNG(t *testing.T, width, height int) []byte {
 	return buffer.Bytes()
 }
 
-func arkPortraitTestService(t *testing.T, mutate ...func(*arkPrivateAssetSettingValue)) (*Service, *gorm.DB, *fakeArkPortraitControlPlane) {
+func arkPortraitTestService(t *testing.T, mutate ...func(*ark.Setting)) (*Service, *gorm.DB, *fakeArkPortraitControlPlane) {
 	t.Helper()
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
 	t.Setenv("CANVAS_PUBLIC_BASE_URL", "https://canvas.example.test")
@@ -123,18 +123,18 @@ func arkPortraitTestService(t *testing.T, mutate ...func(*arkPrivateAssetSetting
 	fake := &fakeArkPortraitControlPlane{assetStatus: "Processing"}
 	server := httptest.NewServer(fake.handler(t))
 	t.Cleanup(server.Close)
-	previous := arkPrivateAssetAPIBaseURLOverride
-	arkPrivateAssetAPIBaseURLOverride = server.URL
-	t.Cleanup(func() { arkPrivateAssetAPIBaseURLOverride = previous })
+	previous := ark.ControlPlaneBaseURLOverride
+	ark.ControlPlaneBaseURLOverride = server.URL
+	t.Cleanup(func() { ark.ControlPlaneBaseURLOverride = previous })
 
-	setting := defaultArkPrivateAssetSetting()
+	setting := ark.DefaultSetting()
 	setting.RealEnabled, setting.VirtualEnabled = true, true
-	setting.Site, setting.Region, setting.ProjectName = arkSiteVolcengine, "cn-beijing", "portrait-project"
+	setting.Site, setting.Region, setting.ProjectName = ark.SiteVolcengine, "cn-beijing", "portrait-project"
 	setting.AccessKeyID, setting.AccessKeySecret, setting.CallbackBaseURL = "ak", "sk", "https://canvas.example.test"
 	for _, apply := range mutate {
 		apply(&setting)
 	}
-	if err := s.saveArkPrivateAssetSetting(&model.SystemSetting{Key: arkPrivateAssetSettingKey}, setting); err != nil {
+	if err := s.arkService().SaveSetting(&model.SystemSetting{Key: ark.SettingKey}, setting); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(s.dataDir, "resources"), 0o700); err != nil {
@@ -172,7 +172,7 @@ func arkTestReference(id string) *canvasGenerationInput {
 }
 
 func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *testing.T) {
-	s, db, fake := arkPortraitTestService(t, func(value *arkPrivateAssetSettingValue) {
+	s, db, fake := arkPortraitTestService(t, func(value *ark.Setting) {
 		value.BillingEnabled, value.RealGroupPriceMicrocredits = true, 5*CreditScale
 	})
 	ctx := context.Background()
@@ -230,10 +230,10 @@ func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *t
 		t.Fatalf("other user sees groups: %#v, %v", other, err)
 	}
 
-	if _, err := s.CreateArkPortraitAsset(ctx, &model.User{ID: "other"}, group.ID, ArkAssetUploadInput{ResourceID: "other-res"}); err == nil {
+	if _, err := s.CreateArkPortraitAsset(ctx, &model.User{ID: "other"}, group.ID, ark.ArkAssetUploadInput{ResourceID: "other-res"}); err == nil {
 		t.Fatal("other user must not upload into someone else's group")
 	}
-	if _, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ArkAssetUploadInput{ResourceID: "other-res"}); err == nil {
+	if _, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ark.ArkAssetUploadInput{ResourceID: "other-res"}); err == nil {
 		t.Fatal("user must not upload another user's resource")
 	}
 	library := map[string]any{
@@ -244,14 +244,14 @@ func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *t
 	if err := db.Create(&model.Asset{ID: "library-1", UserID: "user", Kind: "image", Category: model.AssetCategoryCharacter, Status: model.AssetVersionStatusConfirmed, Title: "正面照", PayloadJSON: string(payload)}).Error; err != nil {
 		t.Fatal(err)
 	}
-	asset, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ArkAssetUploadInput{ResourceID: "portrait-res", Name: "正面照", LibraryAssetID: "library-1"})
+	asset, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ark.ArkAssetUploadInput{ResourceID: "portrait-res", Name: "正面照", LibraryAssetID: "library-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if asset.Status != arkPortraitAssetPendingReview || asset.ArkAssetID != "" {
 		t.Fatalf("asset must wait for platform review: %#v", asset)
 	}
-	if _, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ArkAssetUploadInput{ResourceID: "portrait-res", LibraryAssetID: "library-1"}); err == nil {
+	if _, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ark.ArkAssetUploadInput{ResourceID: "portrait-res", LibraryAssetID: "library-1"}); err == nil {
 		t.Fatal("the same library asset must not be submitted twice")
 	}
 	if _, err := s.AdminApproveArkAssets(ctx, user, []string{asset.ID}); err == nil {
@@ -308,7 +308,7 @@ func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *t
 }
 
 func TestArkPortraitSessionFailureExpiryAndCancelRefund(t *testing.T) {
-	s, db, fake := arkPortraitTestService(t, func(value *arkPrivateAssetSettingValue) {
+	s, db, fake := arkPortraitTestService(t, func(value *ark.Setting) {
 		value.BillingEnabled, value.RealGroupPriceMicrocredits = true, CreditScale
 	})
 	ctx := context.Background()
@@ -375,18 +375,18 @@ func TestArkPortraitSessionFailureExpiryAndCancelRefund(t *testing.T) {
 }
 
 func TestArkVirtualGroupRefundsWhenCreationFailsAndRespectsLimit(t *testing.T) {
-	s, db, fake := arkPortraitTestService(t, func(value *arkPrivateAssetSettingValue) {
+	s, db, fake := arkPortraitTestService(t, func(value *ark.Setting) {
 		value.BillingEnabled, value.VirtualGroupPriceMicrocredits, value.VirtualGroupLimit, value.VirtualReviewRequired = true, 2*CreditScale, 1, false
 	})
 	ctx := context.Background()
 	user := &model.User{ID: "user", Role: model.UserRoleUser}
-	if _, err := s.CreateArkVirtualGroup(ctx, user, ArkGroupInput{Name: "二次元少女"}); err == nil || !strings.Contains(err.Error(), "积分不足") {
+	if _, err := s.CreateArkVirtualGroup(ctx, user, ark.ArkGroupInput{Name: "二次元少女"}); err == nil || !strings.Contains(err.Error(), "积分不足") {
 		t.Fatalf("virtual group without credits = %v", err)
 	}
 	if err := db.Model(&model.CreditAccount{}).Where("user_id = ?", "user").Update("available_microcredits", 5*CreditScale).Error; err != nil {
 		t.Fatal(err)
 	}
-	group, err := s.CreateArkVirtualGroup(ctx, user, ArkGroupInput{Name: "二次元少女", Description: "主角立绘"})
+	group, err := s.CreateArkVirtualGroup(ctx, user, ark.ArkGroupInput{Name: "二次元少女", Description: "主角立绘"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,20 +396,20 @@ func TestArkVirtualGroupRefundsWhenCreationFailsAndRespectsLimit(t *testing.T) {
 	if account := arkTestBalance(t, db, "user"); account.AvailableMicrocredits != 3*CreditScale || account.ReservedMicrocredits != 0 {
 		t.Fatalf("virtual group charge = %#v", account)
 	}
-	if _, err := s.CreateArkVirtualGroup(ctx, user, ArkGroupInput{Name: "第二组"}); err == nil || !strings.Contains(err.Error(), "最多创建 1 个") {
+	if _, err := s.CreateArkVirtualGroup(ctx, user, ark.ArkGroupInput{Name: "第二组"}); err == nil || !strings.Contains(err.Error(), "最多创建 1 个") {
 		t.Fatalf("virtual group limit = %v", err)
 	}
-	asset, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ArkAssetUploadInput{ResourceID: "portrait-res", Name: "立绘"})
+	asset, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ark.ArkAssetUploadInput{ResourceID: "portrait-res", Name: "立绘"})
 	if err != nil || asset.Status != arkPortraitAssetProcessing {
 		t.Fatalf("review-free upload = %#v, %v", asset, err)
 	}
 	fake.setAssetStatus("Active")
 	refreshed, err := s.RefreshArkPortraitAsset(ctx, user, asset.ID)
-	if err != nil || refreshed.Status != arkPortraitAssetActive || !refreshed.InLibrary || refreshed.LibraryAssetID != arkOwnLibraryAssetID(asset.ID) {
+	if err != nil || refreshed.Status != arkPortraitAssetActive || !refreshed.InLibrary || refreshed.LibraryAssetID != ark.OwnLibraryAssetID(asset.ID) {
 		t.Fatalf("refreshed asset = %#v, %v", refreshed, err)
 	}
 	var created model.Asset
-	if err := db.First(&created, "id = ? AND user_id = ?", arkOwnLibraryAssetID(asset.ID), "user").Error; err != nil || created.Category != model.AssetCategoryArk || !strings.Contains(created.PayloadJSON, `"kind":"virtual"`) {
+	if err := db.First(&created, "id = ? AND user_id = ?", ark.OwnLibraryAssetID(asset.ID), "user").Error; err != nil || created.Category != model.AssetCategoryArk || !strings.Contains(created.PayloadJSON, `"kind":"virtual"`) {
 		t.Fatalf("auto library asset = %#v, %v", created, err)
 	}
 }
@@ -420,20 +420,20 @@ func TestArkPlatformGroupGrantsControlVisibilityAndReferences(t *testing.T) {
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
 	user := &model.User{ID: "user", Role: model.UserRoleUser}
 	other := &model.User{ID: "other", Role: model.UserRoleUser}
-	if _, err := s.AdminCreateArkGroup(ctx, user, AdminArkGroupCreateRequest{Kind: arkGroupKindIP, Name: "影策猫"}); err == nil {
+	if _, err := s.AdminCreateArkGroup(ctx, user, ark.AdminArkGroupCreateRequest{Kind: arkGroupKindIP, Name: "影策猫"}); err == nil {
 		t.Fatal("platform groups are admin only")
 	}
-	if _, err := s.AdminCreateArkGroup(ctx, admin, AdminArkGroupCreateRequest{Kind: arkGroupKindReal, Name: "签约演员"}); err == nil {
+	if _, err := s.AdminCreateArkGroup(ctx, admin, ark.AdminArkGroupCreateRequest{Kind: arkGroupKindReal, Name: "签约演员"}); err == nil {
 		t.Fatal("real platform groups need H5 verification or an existing group id")
 	}
-	group, err := s.AdminCreateArkGroup(ctx, admin, AdminArkGroupCreateRequest{Kind: arkGroupKindIP, Name: "影策猫", GrantUserIDs: []string{"user"}})
+	group, err := s.AdminCreateArkGroup(ctx, admin, ark.AdminArkGroupCreateRequest{Kind: arkGroupKindIP, Name: "影策猫", GrantUserIDs: []string{"user"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if group.Scope != arkGroupScopePlatform || len(group.GrantUsers) != 1 || group.GrantUsers[0].ID != "user" {
 		t.Fatalf("platform group = %#v", group)
 	}
-	asset, err := s.AdminCreateArkPortraitAsset(ctx, admin, group.ID, ArkAssetUploadInput{ResourceID: "admin-res", Name: "主形象"})
+	asset, err := s.AdminCreateArkPortraitAsset(ctx, admin, group.ID, ark.ArkAssetUploadInput{ResourceID: "admin-res", Name: "主形象"})
 	if err != nil || asset.Status != arkPortraitAssetProcessing {
 		t.Fatalf("admin upload = %#v, %v", asset, err)
 	}
@@ -458,7 +458,7 @@ func TestArkPlatformGroupGrantsControlVisibilityAndReferences(t *testing.T) {
 		t.Fatal("ungranted user must not add the platform asset")
 	}
 	libraryID, err := s.AddArkPortraitAssetToLibrary(user, asset.ID)
-	if err != nil || libraryID != arkSharedLibraryAssetID(asset.ID, "user") {
+	if err != nil || libraryID != ark.SharedLibraryAssetID(asset.ID, "user") {
 		t.Fatalf("add to library = %q, %v", libraryID, err)
 	}
 	copied, err := s.repo.AssetForUser("user", libraryID)
@@ -470,7 +470,7 @@ func TestArkPlatformGroupGrantsControlVisibilityAndReferences(t *testing.T) {
 	}
 
 	grantAll := true
-	if _, err := s.AdminUpdateArkGroup(admin, group.ID, AdminArkGroupUpdateRequest{GrantAll: &grantAll, GrantUserIDs: &[]string{}}); err != nil {
+	if _, err := s.AdminUpdateArkGroup(admin, group.ID, ark.AdminArkGroupUpdateRequest{GrantAll: &grantAll, GrantUserIDs: &[]string{}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.validateArkPortraitReferences("other", arkTestReference(arkAssetID)); err != nil {
@@ -497,11 +497,11 @@ func TestArkPortraitDisabledOverview(t *testing.T) {
 
 func TestArkPortraitH5LanguageMapping(t *testing.T) {
 	for input, want := range map[string]string{"": "zh", "zh-CN": "zh", "zh-TW": "zh-Hant", "zh-Hant": "zh-Hant", "en": "en", "ja-JP": "en", "fr": "en"} {
-		if got := arkPortraitH5Language(input); got != want {
-			t.Fatalf("arkPortraitH5Language(%q) = %q, want %q", input, got, want)
+		if got := ark.H5Language(input); got != want {
+			t.Fatalf("ark.H5Language(%q) = %q, want %q", input, got, want)
 		}
 	}
-	if _, err := arkPortraitH5Link("http://insecure.example/h5", "zh"); err == nil {
+	if _, err := ark.H5Link("http://insecure.example/h5", "zh"); err == nil {
 		t.Fatal("non-https h5 link must be rejected")
 	}
 }

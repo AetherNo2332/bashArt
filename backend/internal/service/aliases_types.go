@@ -2,7 +2,9 @@ package service
 
 import (
 	"yingce/backend/internal/app"
+	"yingce/backend/internal/ark"
 	"yingce/backend/internal/channeladmin"
+	"yingce/backend/internal/generation"
 )
 
 type AgentAvatarBundleManifest = app.AgentAvatarBundleManifest
@@ -91,11 +93,11 @@ type (
 	AppearanceSkinModeTokens               = app.AppearanceSkinModeTokens
 	AppearanceSkinTheme                    = app.AppearanceSkinTheme
 	AppearanceSkinTokens                   = app.AppearanceSkinTokens
-	AdminArkGroupCreateRequest             = app.AdminArkGroupCreateRequest
-	AdminArkGroupQuery                     = app.AdminArkGroupQuery
-	AdminArkGroupUpdateRequest             = app.AdminArkGroupUpdateRequest
-	ArkAssetUploadInput                    = app.ArkAssetUploadInput
-	ArkGroupInput                          = app.ArkGroupInput
+	AdminArkGroupCreateRequest             = ark.AdminArkGroupCreateRequest
+	AdminArkGroupQuery                     = ark.AdminArkGroupQuery
+	AdminArkGroupUpdateRequest             = ark.AdminArkGroupUpdateRequest
+	ArkAssetUploadInput                    = ark.ArkAssetUploadInput
+	ArkGroupInput                          = ark.ArkGroupInput
 	ArkPrivateAssetSettingRequest          = app.ArkPrivateAssetSettingRequest
 	ArkPrivateAssetSyncResult              = app.ArkPrivateAssetSyncResult
 	AssetCandidateInput                    = app.AssetCandidateInput
@@ -192,11 +194,11 @@ type (
 	EmailSettingRequest                    = app.EmailSettingRequest
 	ErrorReason                            = app.ErrorReason
 	FeatureAvailability                    = app.FeatureAvailability
-	ImageCapabilityConfig                  = app.ImageCapabilityConfig
-	ImageQualityConfig                     = app.ImageQualityConfig
-	ImageReferenceConfig                   = app.ImageReferenceConfig
-	ImageSizeConfig                        = app.ImageSizeConfig
-	ImageSizePreset                        = app.ImageSizePreset
+	ImageCapabilityConfig                  = generation.ImageCapabilityConfig
+	ImageQualityConfig                     = generation.ImageQualityConfig
+	ImageReferenceConfig                   = generation.ImageReferenceConfig
+	ImageSizeConfig                        = generation.ImageSizeConfig
+	ImageSizePreset                        = generation.ImageSizePreset
 	ImportProjectUnitsRequest              = app.ImportProjectUnitsRequest
 	InputConstraint                        = app.InputConstraint
 	LibTVImportRequest                     = app.LibTVImportRequest
@@ -216,7 +218,7 @@ type (
 	LogicalModelRequest                    = app.LogicalModelRequest
 	LogicalRouteRequest                    = app.LogicalRouteRequest
 	LoginRequest                           = app.LoginRequest
-	ModelCapabilityConfig                  = app.ModelCapabilityConfig
+	ModelCapabilityConfig                  = generation.ModelCapabilityConfig
 	ModelCatalogResponse                   = app.ModelCatalogResponse
 	ModelCatalogSource                     = app.ModelCatalogSource
 	ModelError                             = app.ModelError
@@ -228,7 +230,7 @@ type (
 	OSSSettingRequest                      = app.OSSSettingRequest
 	OptionConstraint                       = app.OptionConstraint
 	OutboundHeader                         = app.OutboundHeader
-	ParameterSupport                       = app.ParameterSupport
+	ParameterSupport                       = generation.ParameterSupport
 	PasswordResetRequest                   = app.PasswordResetRequest
 	PaymentCheckoutView                    = app.PaymentCheckoutView
 	PaymentOrderView                       = app.PaymentOrderView
@@ -369,8 +371,8 @@ type (
 	TaskClientContext                      = app.TaskClientContext
 	TaskListOptions                        = app.TaskListOptions
 	TaskSummary                            = app.TaskSummary
-	TextCapabilityConfig                   = app.TextCapabilityConfig
-	TextReferenceConfig                    = app.TextReferenceConfig
+	TextCapabilityConfig                   = generation.TextCapabilityConfig
+	TextReferenceConfig                    = generation.TextReferenceConfig
 	TextReplayResult                       = app.TextReplayResult
 	TimelineRenderCreateRequest            = app.TimelineRenderCreateRequest
 	TimelineTranscriptionCreateRequest     = app.TimelineTranscriptionCreateRequest
@@ -404,10 +406,10 @@ type (
 	UserDataSummary                        = app.UserDataSummary
 	UserPromptCustomizationRequest         = app.UserPromptCustomizationRequest
 	UserPromptPreference                   = app.UserPromptPreference
-	VideoBooleanConfig                     = app.VideoBooleanConfig
-	VideoCapabilityConfig                  = app.VideoCapabilityConfig
-	VideoDurationConfig                    = app.VideoDurationConfig
-	VideoReferenceConfig                   = app.VideoReferenceConfig
+	VideoBooleanConfig                     = generation.VideoBooleanConfig
+	VideoCapabilityConfig                  = generation.VideoCapabilityConfig
+	VideoDurationConfig                    = generation.VideoDurationConfig
+	VideoReferenceConfig                   = generation.VideoReferenceConfig
 	VoiceProfileSummary                    = app.VoiceProfileSummary
 	WalletSummary                          = app.WalletSummary
 	WorkflowField                          = app.WorkflowField

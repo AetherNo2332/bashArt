@@ -8,142 +8,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 )
 
 func validateTextCapabilityConfig(value *TextCapabilityConfig) error {
-	if value.ContextWindowTokens < 4096 || value.ContextWindowTokens > 10000000 {
-		return BadAuthRequest("文本模型上下文窗口必须在 4096-10000000 Token 之间")
-	}
-	if value.MaxOutputTokens < 256 || value.MaxOutputTokens > 1000000 || value.MaxOutputTokens >= value.ContextWindowTokens {
-		return BadAuthRequest("文本模型最大输出 Token 必须小于上下文窗口且在 256-1000000 之间")
-	}
-	if value.References.PromptMaxChars < 1 || value.References.PromptMaxChars > 1000000 {
-		return BadAuthRequest("提示词最大字符数必须在 1-1000000 之间")
-	}
-	for name, number := range map[string]int{"最大图片引用数": value.References.MaxImages, "最大视频引用数": value.References.MaxVideos} {
-		if number < 0 || number > 100 {
-			return BadAuthRequest(name + "必须在 0-100 之间")
-		}
-	}
-	if value.References.MaxImageBytes < 0 || value.References.MaxVideoBytes < 0 {
-		return BadAuthRequest("引用素材大小限制不能小于 0")
-	}
-	return nil
+	return generation.ValidateTextCapabilityConfig(value)
 }
 
 func validateImageCapabilityConfig(value *ImageCapabilityConfig) error {
-	if value.ResponseFormat.Supported {
-		switch strings.ToLower(strings.TrimSpace(value.ResponseFormat.Default)) {
-		case "", "auto":
-			value.ResponseFormat.Default = "auto"
-		case "b64_json", "url":
-			value.ResponseFormat.Default = strings.ToLower(strings.TrimSpace(value.ResponseFormat.Default))
-		default:
-			return BadAuthRequest("图片响应格式默认值仅支持 auto、b64_json 或 url")
-		}
-	} else {
-		value.ResponseFormat.Default = "auto"
-	}
-	if value.References.PromptMaxChars < 1 || value.References.PromptMaxChars > 1000000 {
-		return BadAuthRequest("提示词最大字符数必须在 1-1000000 之间")
-	}
-	if value.References.MaxImages < 0 || value.References.MaxImages > 100 || value.References.MaxImageBytes < 0 {
-		return BadAuthRequest("图片引用限制无效")
-	}
-	if value.MaxOutputs < 1 || value.MaxOutputs > 100 {
-		return BadAuthRequest("单次图片数量必须在 1-100 之间")
-	}
-	switch value.Size.Parameter {
-	case "none":
-		value.Size.Values = []string{}
-		value.Size.Presets = nil
-		value.Size.Default = "auto"
-		value.Size.AllowCustom = false
-	case "size", "aspect_ratio":
-		if value.Parameters == nil && strings.TrimSpace(value.Size.Default) == "" {
-			return BadAuthRequest("请配置默认图片尺寸或比例")
-		}
-		if !value.Size.AllowCustom && !containsCapabilityString(value.Size.Values, value.Size.Default) {
-			return BadAuthRequest("默认图片尺寸必须属于支持值")
-		}
-	default:
-		return BadAuthRequest("尺寸参数仅支持不发送、size 或 aspect_ratio")
-	}
-	seenPresets := make(map[string]bool)
-	for _, preset := range value.Size.Presets {
-		if value.Parameters == nil && preset.Tier != "1k" && preset.Tier != "1.5k" && preset.Tier != "2k" && preset.Tier != "4k" {
-			return BadAuthRequest("图片分辨率档位仅支持 1K、1.5K、2K、4K")
-		}
-		if value.Parameters != nil && value.Resolution.Supported && !containsCapabilityString(value.Resolution.Values, preset.Tier) {
-			return BadAuthRequest("像素映射使用了未启用的分辨率")
-		}
-		parts := strings.Split(preset.Ratio, ":")
-		if len(parts) != 2 {
-			return BadAuthRequest("图片预设比例格式无效")
-		}
-		w, ew := strconv.Atoi(parts[0])
-		h, eh := strconv.Atoi(parts[1])
-		if ew != nil || eh != nil || w <= 0 || h <= 0 || w > 100000 || h > 100000 || value.Parameters == nil && max(w, h) > min(w, h)*3 {
-			return BadAuthRequest("图片预设比例无效")
-		}
-		if preset.Width <= 0 || preset.Height <= 0 || max(preset.Width, preset.Height) > 100000 || preset.Size != fmt.Sprintf("%dx%d", preset.Width, preset.Height) {
-			return BadAuthRequest("图片预设像素尺寸无效")
-		}
-		if value.Parameters == nil && (max(preset.Width, preset.Height) > 3840 || max(preset.Width, preset.Height) > min(preset.Width, preset.Height)*3 || preset.Width*preset.Height < 655360 || preset.Width*preset.Height > 8294400) {
-			return BadAuthRequest("图片预设像素尺寸无效")
-		}
-		// 容许像素取整误差，但不能将横屏尺寸标记成竖屏或其他比例。
-		difference := preset.Width*h - preset.Height*w
-		if difference < 0 {
-			difference = -difference
-		}
-		if difference*1000 > preset.Height*w*25 {
-			return BadAuthRequest("图片预设像素尺寸与宽高比不一致")
-		}
-		a, b := w, h
-		for b != 0 {
-			a, b = b, a%b
-		}
-		key := fmt.Sprintf("%s:%d:%d", preset.Tier, w/a, h/a)
-		if seenPresets[key] {
-			return BadAuthRequest("图片尺寸预设重复")
-		}
-		seenPresets[key] = true
-		requestValue := preset.Size
-		if value.Size.Parameter == "aspect_ratio" {
-			requestValue = preset.Ratio
-		}
-		if !containsCapabilityString(value.Size.Values, requestValue) {
-			// 允许自定义尺寸的协议（如声明式 Seedream）可自动补齐缺失的预设像素，
-			// 否则预设与支持值顺序不一致会误报 400。
-			if value.Size.AllowCustom {
-				value.Size.Values = append(value.Size.Values, requestValue)
-			} else {
-				return BadAuthRequest("图片预设必须包含在尺寸支持值中")
-			}
-		}
-	}
-	if value.Quality.Supported {
-		if value.Parameters == nil && (len(value.Quality.Values) == 0 || strings.TrimSpace(value.Quality.Default) == "" || !containsCapabilityString(value.Quality.Values, value.Quality.Default)) {
-			return BadAuthRequest("请配置图片质量支持值和默认值")
-		}
-	} else {
-		value.Quality.Values = []string{}
-		value.Quality.Default = "auto"
-	}
-	if value.Resolution.Supported {
-		if value.Parameters == nil && (len(value.Resolution.Values) == 0 || strings.TrimSpace(value.Resolution.Default) == "" || !containsCapabilityString(value.Resolution.Values, value.Resolution.Default)) {
-			return BadAuthRequest("请配置图片分辨率支持值和默认值")
-		}
-	} else {
-		value.Resolution.Values = []string{}
-		value.Resolution.Default = "auto"
+	if err := generation.ValidateImageCapabilityConfig(value); err != nil {
+		return err
 	}
 	defaultTier := value.Quality.Default
 	if value.Resolution.Supported {
@@ -152,125 +31,25 @@ func validateImageCapabilityConfig(value *ImageCapabilityConfig) error {
 	if err := validateImagePresetSelection(value, defaultTier, value.Size.Default); err != nil {
 		return BadAuthRequest("默认图片分辨率与宽高比不在已配置的组合中")
 	}
-	if !value.TransparentBackground.Supported {
-		value.TransparentBackground.Default = false
-	}
 	return nil
-}
-
-func validateVideoCapabilityConfig(value *VideoCapabilityConfig) error {
-	if value.References.PromptMaxChars < 1 || value.References.PromptMaxChars > 1000000 {
-		return BadAuthRequest("提示词最大字符数必须在 1-1000000 之间")
-	}
-	for name, number := range map[string]int{"最少图片引用数": value.References.MinImages, "最大图片引用数": value.References.MaxImages, "最大视频引用数": value.References.MaxVideos, "最大音频引用数": value.References.MaxAudios} {
-		if number < 0 || number > 100 {
-			return BadAuthRequest(name + "必须在 0-100 之间")
-		}
-	}
-	if value.References.MinImages > value.References.MaxImages {
-		return BadAuthRequest("最少图片引用数不能超过最大图片引用数")
-	}
-	if value.References.MaxImageBytes < 0 || value.References.MaxVideoBytes < 0 || value.References.MaxAudioBytes < 0 || value.References.MaxVideoDuration < 0 || value.References.MaxAudioDuration < 0 {
-		return BadAuthRequest("引用素材限制不能小于 0")
-	}
-	if err := validateVideoDuration(value.Duration); err != nil {
-		return err
-	}
-	if len(value.Ratios) == 0 {
-		if strings.TrimSpace(value.DefaultRatio) != "" {
-			return BadAuthRequest("未配置画面比例时不能设置默认比例")
-		}
-	} else if strings.TrimSpace(value.DefaultRatio) == "" || !containsCapabilityString(value.Ratios, value.DefaultRatio) {
-		return BadAuthRequest("默认画面比例必须属于支持值")
-	}
-	if len(value.Resolutions) == 0 {
-		if strings.TrimSpace(value.DefaultResolution) != "" {
-			return BadAuthRequest("未配置输出分辨率时不能设置默认分辨率")
-		}
-	} else if strings.TrimSpace(value.DefaultResolution) == "" || !containsCapabilityString(value.Resolutions, value.DefaultResolution) {
-		return BadAuthRequest("默认输出分辨率必须属于支持值")
-	}
-	if len(value.Operations) == 0 || strings.TrimSpace(value.DefaultOperation) == "" || !containsCapabilityString(value.Operations, value.DefaultOperation) {
-		return BadAuthRequest("请至少配置一个生成模式，并选择默认模式")
-	}
-	return validateVideoProcessingConfig(value.Processing)
 }
 
 func validateVideoProcessingConfig(value *VideoProcessingConfig) error {
-	if value == nil {
-		return nil
-	}
-	switch value.FPSPolicy {
-	case VideoProcessingFPSKeepSource:
-		if len(value.FPSOptions) > 0 {
-			return BadAuthRequest("保持原帧率时不能配置可选帧率")
-		}
-	case VideoProcessingFPSUserSelect:
-		if len(value.FPSOptions) == 0 || len(value.FPSOptions) > 16 {
-			return BadAuthRequest("用户选择帧率时需配置 1-16 个可选帧率")
-		}
-		seen := map[int]bool{}
-		for _, fps := range value.FPSOptions {
-			if fps < 15 || fps > 120 || seen[fps] {
-				return BadAuthRequest("可选帧率必须在 15-120 之间且不能重复")
-			}
-			seen[fps] = true
-		}
-	default:
-		return BadAuthRequest("视频处理帧率策略仅支持保持原帧率或用户选择")
-	}
-	if value.MaxSourceSeconds < 0 || value.MaxSourceSeconds > DefaultVideoProcessingMaxSourceSeconds {
-		return BadAuthRequest(fmt.Sprintf("源视频时长上限必须在 1-%d 秒之间（任务轮询上限为 1 小时）", DefaultVideoProcessingMaxSourceSeconds))
-	}
-	return nil
+	return generation.ValidateVideoProcessingConfig(value)
+}
+
+func validateVideoCapabilityConfig(value *VideoCapabilityConfig) error {
+	return generation.ValidateVideoCapabilityConfig(value)
 }
 
 // videoProcessingMaxSourceSeconds 返回生效的源视频时长上限。
 func videoProcessingMaxSourceSeconds(value *VideoProcessingConfig) int {
-	if value == nil || value.MaxSourceSeconds <= 0 {
-		return DefaultVideoProcessingMaxSourceSeconds
-	}
-	return value.MaxSourceSeconds
+	return generation.VideoProcessingMaxSourceSeconds(value)
 }
 
 // videoFPSBand 把帧率映射到火山 MediaKit 的计费档位：≤30、≤60、≤120。
 func videoFPSBand(fps float64) string {
-	switch {
-	case fps <= 0:
-		return ""
-	case fps <= 30:
-		return "le30"
-	case fps <= 60:
-		return "le60"
-	default:
-		return "le120"
-	}
-}
-
-func validateVideoDuration(value VideoDurationConfig) error {
-	switch value.Selection {
-	case "range":
-		if value.Min < 1 || value.Max < value.Min || value.Max > 3600 || value.Step < 1 || value.Default < value.Min || value.Default > value.Max || (value.Default-value.Min)%value.Step != 0 {
-			return BadAuthRequest("视频时长范围或默认值无效")
-		}
-	case "enum":
-		if len(value.Values) == 0 || len(value.Values) > 100 {
-			return BadAuthRequest("视频固定时长至少需要一个选项")
-		}
-		values := append([]int(nil), value.Values...)
-		sort.Ints(values)
-		for index, item := range values {
-			if item < 1 || item > 3600 || (index > 0 && values[index-1] == item) {
-				return BadAuthRequest("视频固定时长选项无效或重复")
-			}
-		}
-		if !containsInt(values, value.Default) {
-			return BadAuthRequest("视频默认时长必须属于固定时长选项")
-		}
-	default:
-		return BadAuthRequest("视频时长选择方式仅支持范围或固定值")
-	}
-	return nil
+	return generation.VideoFPSBand(fps)
 }
 
 func (s *Service) ValidateTaskCapability(input map[string]any) error {
@@ -626,42 +405,11 @@ func imageSizeRatioForDeclaredPreset(profile *ImageCapabilityConfig, size string
 }
 
 func declaredImageSizePreset(presets []ImageSizePreset, value string, quality string, fallbackQuality string) (ImageSizePreset, bool) {
-	value = strings.TrimSpace(value)
-	if value == "" || strings.EqualFold(value, "auto") {
-		return ImageSizePreset{}, false
-	}
-	tier := strings.TrimSpace(quality)
-	if tier == "" {
-		tier = strings.TrimSpace(fallbackQuality)
-	}
-	ratio := ""
-	if strings.Contains(value, ":") {
-		ratio = normalizeDeclaredImageRatio(value)
-	}
-	for _, preset := range presets {
-		if tier != "" && !strings.EqualFold(strings.TrimSpace(preset.Tier), tier) {
-			continue
-		}
-		if (ratio != "" && normalizeDeclaredImageRatio(preset.Ratio) == ratio) || strings.EqualFold(strings.TrimSpace(preset.Size), value) {
-			return preset, true
-		}
-	}
-	return ImageSizePreset{}, false
+	return generation.DeclaredImageSizePreset(presets, value, quality, fallbackQuality)
 }
 
 func normalizeDeclaredImageRatio(value string) string {
-	ratio := normalizeImageAspectRatio(value)
-	left, right, found := strings.Cut(ratio, ":")
-	if !found {
-		return ratio
-	}
-	width, widthErr := strconv.Atoi(left)
-	height, heightErr := strconv.Atoi(right)
-	if widthErr != nil || heightErr != nil || width <= 0 || height <= 0 {
-		return ratio
-	}
-	divisor := imageDimensionGCD(width, height)
-	return strconv.Itoa(width/divisor) + ":" + strconv.Itoa(height/divisor)
+	return generation.NormalizeDeclaredImageRatio(value)
 }
 
 func imageResolutionTier(quality string) string {
@@ -851,32 +599,7 @@ func imageSizeDeclaredRatios(profile *ImageCapabilityConfig) []string {
 
 // openAIImageDefaultPixelSize 从默认换算表取「比例 + 档位」对应的像素尺寸。
 func openAIImageDefaultPixelSize(ratio string, tier string) (ImageSizePreset, bool) {
-	index := -1
-	switch tier {
-	case "1k":
-		index = 0
-	case "2k":
-		index = 1
-	case "4k":
-		index = 2
-	}
-	if index < 0 {
-		return ImageSizePreset{}, false
-	}
-	for _, entry := range openAIImageDefaultSizeTable {
-		if entry.ratio != ratio {
-			continue
-		}
-		size := entry.tierSizes[index]
-		widthText, heightText, found := strings.Cut(size, "x")
-		width, widthErr := strconv.Atoi(widthText)
-		height, heightErr := strconv.Atoi(heightText)
-		if !found || widthErr != nil || heightErr != nil {
-			return ImageSizePreset{}, false
-		}
-		return ImageSizePreset{Tier: tier, Ratio: ratio, Size: size, Width: width, Height: height}, true
-	}
-	return ImageSizePreset{}, false
+	return generation.OpenAIImageDefaultPixelSize(ratio, tier)
 }
 
 // fillMissingImageSizePresets 为「出网需要像素、按比例提交、却没有换算表」的旧线路补齐
@@ -1045,133 +768,108 @@ func validateGPTImage2CustomSize(value string) error {
 }
 
 func videoDurationAllowed(value VideoDurationConfig, seconds int) bool {
-	if value.Selection == "enum" {
-		return containsInt(value.Values, seconds)
-	}
-	return seconds >= value.Min && seconds <= value.Max && value.Step > 0 && (seconds-value.Min)%value.Step == 0
+	return generation.VideoDurationAllowed(value, seconds)
 }
 
 // videoDurationSpan 把可选时长归成等差区间：范围声明直接取上下限与步长；多于 3 档的等差枚举也按区间描述，
 // 避免在提示里列出几十个档位。归不成区间时 ok 为 false，list 是从小到大的档位文本。
 func videoDurationSpan(value VideoDurationConfig) (low, high, step int, list string, ok bool) {
-	if value.Selection != "enum" {
-		return value.Min, value.Max, value.Step, "", true
-	}
-	values := append([]int(nil), value.Values...)
-	sort.Ints(values)
-	labels := make([]string, 0, len(values))
-	for _, item := range values {
-		labels = append(labels, strconv.Itoa(item))
-	}
-	list = strings.Join(labels, "、")
-	if len(values) <= 3 {
-		return 0, 0, 0, list, false
-	}
-	step = values[1] - values[0]
-	for index := 2; index < len(values); index++ {
-		if values[index]-values[index-1] != step {
-			return 0, 0, 0, list, false
-		}
-	}
-	return values[0], values[len(values)-1], step, list, step > 0
+	return generation.VideoDurationSpan(value)
 }
 
 // videoDurationAllowedLabel 用与 videoDurationAllowed 相同的口径描述可选时长，例如“5–30 秒，步长 1”“可选 5、10 秒”。
 func videoDurationAllowedLabel(value VideoDurationConfig) string {
-	low, high, step, list, ok := videoDurationSpan(value)
-	switch {
-	case !ok:
-		return "可选 " + list + " 秒"
-	case value.Selection != "enum":
-		return fmt.Sprintf("%d–%d 秒，步长 %d", low, high, step)
-	case step == 1:
-		return fmt.Sprintf("可选 %d–%d 秒", low, high)
-	}
-	return fmt.Sprintf("可选 %d–%d 秒，步长 %d", low, high, step)
+	return generation.VideoDurationAllowedLabel(value)
 }
 
 // videoDurationSupportLabel 是写进业务提示的简短版本，例如“5–30 秒”“5、10 秒”。
 func videoDurationSupportLabel(value VideoDurationConfig) string {
-	low, high, step, list, ok := videoDurationSpan(value)
-	switch {
-	case !ok:
-		return list + " 秒"
-	case step > 1:
-		return fmt.Sprintf("%d–%d 秒（步长 %d）", low, high, step)
-	}
-	return fmt.Sprintf("%d–%d 秒", low, high)
+	return generation.VideoDurationSupportLabel(value)
 }
 
 func videoRatioAllowed(options []string, value string) bool {
-	value = strings.TrimSpace(strings.ToLower(strings.ReplaceAll(value, "×", "x")))
-	if containsCapabilityString(options, value) {
-		return true
-	}
-	parts := strings.Split(value, "x")
-	if len(parts) != 2 {
-		return false
-	}
-	width, widthErr := strconv.ParseFloat(parts[0], 64)
-	height, heightErr := strconv.ParseFloat(parts[1], 64)
-	if widthErr != nil || heightErr != nil || width <= 0 || height <= 0 {
-		return false
-	}
-	actual := width / height
-	for _, option := range options {
-		candidate := ratioValue(option)
-		if candidate > 0 && absFloat(candidate-actual)/candidate < 0.01 {
-			return true
-		}
-	}
-	return false
-}
-
-func ratioValue(value string) float64 {
-	parts := strings.Split(strings.TrimSpace(value), ":")
-	if len(parts) != 2 {
-		return 0
-	}
-	width, widthErr := strconv.ParseFloat(parts[0], 64)
-	height, heightErr := strconv.ParseFloat(parts[1], 64)
-	if widthErr != nil || heightErr != nil || width <= 0 || height <= 0 {
-		return 0
-	}
-	return width / height
+	return generation.VideoRatioAllowed(options, value)
 }
 
 func normalizeResolution(value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
-	value = strings.TrimSuffix(value, "p")
-	if value == "2k" {
-		return "1440p"
-	}
-	if value == "4k" {
-		return "2160p"
-	}
-	return value + "p"
+	return generation.NormalizeResolution(value)
 }
 
 func containsCapabilityString(values []string, target string) bool {
-	for _, value := range values {
-		if strings.EqualFold(strings.TrimSpace(value), strings.TrimSpace(target)) {
-			return true
-		}
-	}
-	return false
+	return generation.ContainsCapabilityString(values, target)
 }
 
 func containsInt(values []int, target int) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
+	return generation.ContainsInt(values, target)
 }
 
-func absFloat(value float64) float64 {
-	if value < 0 {
-		return -value
+// 能力选项字段规则归 internal/generation；以下保留 app 内旧调用点的薄包装。
+
+func normalizeCapabilityValue(value string) string {
+	return generation.NormalizeCapabilityValue(value)
+}
+
+func canonicalCapabilityOptionName(value string) string {
+	return generation.CanonicalCapabilityOptionName(value)
+}
+
+func canonicalModelOptionName(capability, value string) string {
+	return generation.CanonicalModelOptionName(capability, value)
+}
+
+func isCapabilityOptionFor(capability string, name string) bool {
+	return generation.IsCapabilityOptionFor(capability, name)
+}
+
+func isProviderCapabilityOption(name string) bool {
+	return generation.IsProviderCapabilityOption(name)
+}
+
+func DefaultImageCapabilityConfig(protocol string, modelName string) *ImageCapabilityConfig {
+	return generation.DefaultImageCapabilityConfig(protocol, modelName)
+}
+
+func DefaultModelCapabilityConfigForModel(protocol string, modelName string) *ModelCapabilityConfig {
+	return generation.DefaultModelCapabilityConfigForModel(protocol, modelName)
+}
+
+func videoDurationSupported(value *VideoCapabilityConfig) bool {
+	return generation.VideoDurationSupported(value)
+}
+
+func (s *Service) validateCustomChannelTaskCapability(input map[string]any, taskInput canvasGenerationInput) error {
+	if taskInput.Mode == "image" {
+		profile := DefaultImageCapabilityConfig(taskInput.Config.InterfaceType, taskInput.Config.Model)
+		if taskInput.Config.CapabilityConfig != nil && taskInput.Config.CapabilityConfig.Image != nil {
+			profile = taskInput.Config.CapabilityConfig.Image
+		}
+		normalized, err := NormalizeModelCapabilityConfigForModel("image", taskInput.Config.InterfaceType, taskInput.Config.Model, &ModelCapabilityConfig{Version: 1, Image: profile}, s.protocolRegistry())
+		if err != nil {
+			return err
+		}
+		profile = normalized.Image
+		if profile.Parameters == nil {
+			fillMissingImageSizePresets(profile, taskInput.Config.InterfaceType)
+		}
+		if err := imageSizePresetReadyError(profile, taskInput.Config.InterfaceType); err != nil {
+			return err
+		}
+		return validateImageTaskWithResolvedSize(input, &taskInput, profile)
 	}
-	return value
+	profile := taskInput.Config.CapabilityConfig
+	if profile == nil || profile.Video == nil {
+		if taskInput.Config.InterfaceType != string(model.ChannelInterfaceAgnesVideo) {
+			return nil
+		}
+		profile = DefaultModelCapabilityConfigForModel(taskInput.Config.InterfaceType, taskInput.Config.Model)
+	}
+	normalized, err := NormalizeModelCapabilityConfigForModel("video", taskInput.Config.InterfaceType, taskInput.Config.Model, profile)
+	if err != nil || normalized == nil || normalized.Video == nil {
+		return BadAuthRequest("当前视频模型能力参数无效")
+	}
+	applyAutoDLVideoScreenSpec(&taskInput, normalized.Video)
+	if config, ok := input["config"].(map[string]any); ok {
+		config["size"], config["vquality"] = taskInput.Config.Size, taskInput.Config.VQuality
+	}
+	return validateVideoTask(normalized.Video, taskInput)
 }

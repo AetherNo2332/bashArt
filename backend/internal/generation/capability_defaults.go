@@ -1,6 +1,6 @@
 // 各类模型的默认能力配置与按模型的特例修正（例如固定分辨率、特定时长档位）。
 
-package app
+package generation
 
 import (
 	"strconv"
@@ -11,10 +11,6 @@ import (
 
 func DefaultModelCapabilityConfig(protocol string) *ModelCapabilityConfig {
 	return DefaultModelCapabilityConfigForModel(protocol, "")
-}
-
-func videoDurationSupported(value *VideoCapabilityConfig) bool {
-	return value == nil || value.DurationSupported == nil || *value.DurationSupported
 }
 
 func DefaultImageCapabilityConfig(protocol string, modelName string) *ImageCapabilityConfig {
@@ -152,6 +148,11 @@ func legacyImageSizeValues() []string {
 	}
 }
 
+// LegacyImageSizeValues 返回修复旧通配符配置时使用的基础预设副本。
+func LegacyImageSizeValues() []string {
+	return legacyImageSizeValues()
+}
+
 func DefaultModelCapabilityConfigForModel(protocol string, modelName string) *ModelCapabilityConfig {
 	// 文本模型是否支持视觉输入不能从协议或模型名可靠推断，默认关闭，由管理员按真实上游能力开启。
 	streaming := true
@@ -218,7 +219,7 @@ func DefaultModelCapabilityConfigForModel(protocol string, modelName string) *Mo
 		video.DefaultResolution = "768P"
 		video.Watermark = VideoBooleanConfig{Supported: true, Default: false}
 	case model.ChannelInterfaceAgnesVideo:
-		video = applyModelSpecificVideoCapability(video, protocol, modelName)
+		video = ApplyModelSpecificVideoCapability(video, protocol, modelName)
 	case model.ChannelInterfaceType(VolcengineMediaKitEnhanceVideoProtocol):
 		// 画质增强：只接收一个源视频，时长由服务端按源资源测得，帧率默认保持原片。
 		video.References = VideoReferenceConfig{PromptMaxChars: DefaultVideoPromptMaxChars, MaxVideos: 1, MaxVideoDuration: DefaultVideoProcessingMaxSourceSeconds}

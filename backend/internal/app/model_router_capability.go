@@ -10,43 +10,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
+
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 )
 
-type CapabilityImageSizePreset = ImageSizePreset
-
-type CapabilityImageSize struct {
-	Parameter   string                      `json:"parameter,omitempty"`
-	AllowCustom bool                        `json:"allowCustom,omitempty"`
-	Presets     []CapabilityImageSizePreset `json:"presets,omitempty"`
-}
-
-type CapabilitySpec struct {
-	ImageParameters []protocol.ImageParameter   `json:"imageParameters"`
-	Version         int                         `json:"version"`
-	Capability      string                      `json:"capability"`
-	Operations      []string                    `json:"operations,omitempty"`
-	Inputs          map[string]InputConstraint  `json:"inputs,omitempty"`
-	Options         map[string]OptionConstraint `json:"options,omitempty"`
-	ImageSize       *CapabilityImageSize        `json:"imageSize,omitempty"`
-}
-
-type InputConstraint struct {
-	Min int `json:"min"`
-	Max int `json:"max"`
-}
-
-type OptionConstraint struct {
-	Values []any    `json:"values,omitempty"`
-	Min    *float64 `json:"min,omitempty"`
-	Max    *float64 `json:"max,omitempty"`
-	Step   *float64 `json:"step,omitempty"`
-}
+// 能力规格类型归 internal/generation；app 保留同名别名兼容既有调用点。
+type (
+	CapabilityImageSizePreset = generation.CapabilityImageSizePreset
+	CapabilityImageSize       = generation.CapabilityImageSize
+	CapabilitySpec            = generation.CapabilitySpec
+	InputConstraint           = generation.InputConstraint
+	OptionConstraint          = generation.OptionConstraint
+)
 
 type ModelRequestIntent struct {
 	Capability string         `json:"capability"`
@@ -431,57 +411,14 @@ func normalizeImageSizeIntent(spec CapabilitySpec, intent ModelRequestIntent) Mo
 	return intent
 }
 
-// capabilityImageSizePresetMatches lets routing compare the public image-size
-// intent with either route encoding. Only an explicit tier + preset mapping is
-// an alias; numeric similarity is never inferred.
+// capabilityImageSizePresetMatches 保留 app 内调用面；匹配规则归 internal/generation。
 func capabilityImageSizePresetMatches(spec CapabilitySpec, value any, options map[string]any) bool {
-	size := spec.ImageSize
-	if size == nil || len(size.Presets) == 0 {
-		return false
-	}
-	text, ok := value.(string)
-	if !ok {
-		return false
-	}
-	var tier any
-	if spec.ImageParameters == nil {
-		tier = options["quality"]
-	}
-	if _, independent := spec.Options["imageResolution"]; independent {
-		resolution := stringValue(options["imageResolution"])
-		if resolution == "" || strings.EqualFold(resolution, "auto") || strings.EqualFold(resolution, "any") {
-			return false
-		}
-		tier = resolution
-	}
-	_, matched := declaredImageSizePreset(size.Presets, text, stringValue(tier), "")
-	return matched
+	return generation.CapabilityImageSizePresetMatches(spec, value, options)
 }
 
-// inactiveCapabilityOptionValue 判断取值是否表示“未请求该参数”。
-// 空值和图片质量/分辨率的 auto/any 不构成请求；其他非空字符串、true、非零数字仍视为真实要求。
+// inactiveCapabilityOptionValue 保留 app 内调用面；规则归 internal/generation。
 func inactiveCapabilityOptionValue(name string, value any) bool {
-	switch typed := value.(type) {
-	case nil:
-		return true
-	case bool:
-		return !typed
-	case string:
-		normalized := strings.TrimSpace(typed)
-		if normalized == "" {
-			return true
-		}
-		return (name == "quality" || name == "imageResolution") && (strings.EqualFold(normalized, "auto") || strings.EqualFold(normalized, "any"))
-	case float64:
-		return typed == 0
-	case float32:
-		return typed == 0
-	case int:
-		return typed == 0
-	case int64:
-		return typed == 0
-	}
-	return false
+	return generation.InactiveCapabilityOptionValue(name, value)
 }
 
 func capabilityInputLabel(name string) string {
@@ -532,92 +469,27 @@ func capabilityOptionLabel(name string) string {
 	}
 }
 
+// matchOptionConstraint 保留 app 内调用面；比较规则归 internal/generation。
 func matchOptionConstraint(name string, constraint OptionConstraint, value any) bool {
-	if len(constraint.Values) > 0 {
-		for _, candidate := range constraint.Values {
-			if normalizedScalar(candidate) == "*" {
-				return true
-			}
-			if capabilityOptionValuesEqual(name, candidate, value) {
-				return true
-			}
-		}
-		return false
-	}
-	number, ok := numericScalar(value)
-	if !ok {
-		return false
-	}
-	if constraint.Min != nil && number < *constraint.Min {
-		return false
-	}
-	if constraint.Max != nil && number > *constraint.Max {
-		return false
-	}
-	if constraint.Step != nil && constraint.Min != nil {
-		steps := (number - *constraint.Min) / *constraint.Step
-		return math.Abs(steps-math.Round(steps)) < 1e-9
-	}
-	return true
+	return generation.MatchOptionConstraint(name, constraint, value)
 }
 
-func capabilityOptionValuesEqual(name string, candidate any, value any) bool {
-	left := normalizedScalar(candidate)
-	right := normalizedScalar(value)
-	if canonicalCapabilityOptionName(name) == "vquality" {
-		// Compare using the same aliases as request intents and price tiers.
-		left = strings.TrimSuffix(normalizedScalar(normalizeModelRequestOption(name, left)), "p")
-		right = strings.TrimSuffix(normalizedScalar(normalizeModelRequestOption(name, right)), "p")
-	}
-	return left == right
-}
-
-func normalizedScalar(value any) string {
-	switch typed := value.(type) {
-	case string:
-		return normalizeCapabilityValue(typed)
-	case bool:
-		return strconv.FormatBool(typed)
-	case float64:
-		return strconv.FormatFloat(typed, 'f', -1, 64)
-	case float32:
-		return strconv.FormatFloat(float64(typed), 'f', -1, 64)
-	case int:
-		return strconv.Itoa(typed)
-	case int64:
-		return strconv.FormatInt(typed, 10)
-	default:
-		encoded, _ := json.Marshal(value)
-		return string(encoded)
-	}
-}
-
-func numericScalar(value any) (float64, bool) {
-	switch typed := value.(type) {
-	case float64:
-		return typed, true
-	case float32:
-		return float64(typed), true
-	case int:
-		return float64(typed), true
-	case int64:
-		return float64(typed), true
-	case json.Number:
-		parsed, err := typed.Float64()
-		return parsed, err == nil
-	case string:
-		parsed, err := strconv.ParseFloat(strings.TrimSpace(typed), 64)
-		return parsed, err == nil
-	default:
-		return 0, false
-	}
-}
-
+// containsNormalized 保留 app 内调用面；规则归 internal/generation。
 func containsNormalized(values []string, expected string) bool {
-	for _, value := range values {
-		if normalizeCapabilityValue(value) == expected {
-			return true
-		}
-	}
-	return false
+	return generation.ContainsNormalized(values, expected)
+}
+
+// normalizedScalar 保留 app 内调用面；规则归 internal/generation。
+func normalizedScalar(value any) string {
+	return generation.NormalizedScalar(value)
+}
+
+// numericScalar 保留 app 内调用面；规则归 internal/generation。
+func numericScalar(value any) (float64, bool) {
+	return generation.NumericScalar(value)
+}
+
+// capabilityOptionValuesEqual 保留 app 内调用面；规则归 internal/generation。
+func capabilityOptionValuesEqual(name string, candidate any, value any) bool {
+	return generation.CapabilityOptionValuesEqual(name, candidate, value)
 }

@@ -6,7 +6,7 @@ var packageRoles = map[string]string{
 	"handler": "handler", "service": "service", "app": "app",
 	"repository": "repository", "model": "model", "database": "database",
 	"agentcontext": "domain", "agentreceipt": "domain", "agentmemory": "domain", "agentprofiles": "domain", "apierr": "domain", "architecture": "domain", "audit": "domain",
-	"access": "domain",
+	"access": "domain", "appearance": "domain", "ark": "domain",
 	"assets": "domain", "auth": "domain", "authz": "domain", "buildinfo": "domain", "config": "domain",
 	"canvas": "domain", "canvascommand": "domain", "channeladmin": "domain", "correlation": "domain", "creationplatform": "domain", "durablejob": "domain", "ecommerceagent": "domain",
 	"ecommercecatalog": "domain", "ecommerceknowledge": "domain", "ecommerceskills": "domain",
@@ -17,7 +17,8 @@ var packageRoles = map[string]string{
 	"platform": "domain", "policysettings": "domain", "poselibrary": "domain", "production": "domain",
 	"prompts": "domain", "protocol": "domain", "provider": "domain", "redact": "domain",
 	"providercatalog": "domain", "retrypolicy": "domain", "shortplay": "domain", "skills": "domain", "sms": "domain",
-	"storage": "domain", "systeminfo": "domain", "task": "domain", "taskadapters": "domain", "taskcenter": "domain", "tools": "domain",
+	"billing": "domain",
+	"storage": "domain", "systeminfo": "domain", "task": "domain", "taskadapters": "domain", "taskcenter": "domain", "timeline": "domain", "tools": "domain",
 	"updaterclient": "domain", "workbench": "domain",
 }
 
