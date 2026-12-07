@@ -2,12 +2,9 @@ package app
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
-	"strings"
 
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/production"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
 
@@ -17,36 +14,16 @@ import (
 // W05 衍生形象（造型）的写入：derived_from != 0 的行只在这里处理，
 // 基础资产的写入仍在 shortplay_assets.go，两类身份规则不塞进同一个函数。
 //
-// 合同（对齐供体 13731aae6 §3.5）：父资产必须是同一作品下的基础角色；
-// 形象用 variantName，显示名由父名合成；别名、音色、分类继承父资产，不能单独指定；
-// 同一角色下形象名去重；父资产改名自动传导显示名。
+// 纯规则与行组装已下沉到 internal/shortplay/asset_derived.go；本文件只做父行读取、
+// 兄弟行查询、CAS 重试与错误映射。
 
 func (s *Service) createShortplayDerivedAsset(shortplayID string, req shortplay.UpsertAssetRequest) (shortplay.AssetSummary, error) {
 	parent, err := s.shortplayParentForVariant(shortplayID, req.DerivedFrom)
 	if err != nil {
 		return shortplay.AssetSummary{}, err
 	}
-	if strings.TrimSpace(req.Name) != "" {
-		return shortplay.AssetSummary{}, BadAuthRequest("衍生形象的名称用 variantName；显示名由父资产名合成")
-	}
-	if len(shortplay.MergeAliases(nil, req.Aliases)) > 0 {
-		return shortplay.AssetSummary{}, BadAuthRequest("衍生形象继承父资产的别名，不能单独设置")
-	}
-	if strings.TrimSpace(req.Voice) != "" {
-		return shortplay.AssetSummary{}, BadAuthRequest("衍生形象继承父资产的音色，不能单独设置 voice")
-	}
-	if kind := strings.TrimSpace(req.Kind); kind != "" && kind != parent.Kind {
-		return shortplay.AssetSummary{}, BadAuthRequest("衍生形象的分类继承父资产，不能单独指定")
-	}
-	variantName := strings.TrimSpace(req.VariantName)
-	if err := shortplay.ValidateVariantName(parent, variantName); err != nil {
-		return shortplay.AssetSummary{}, BadAuthRequest(err.Error())
-	}
 	siblings, err := s.repo.ShortplayAssetsByParent(shortplayID, parent.ID)
 	if err != nil {
-		return shortplay.AssetSummary{}, err
-	}
-	if err := shortplayVariantNameAvailable(siblings, variantName, 0); err != nil {
 		return shortplay.AssetSummary{}, err
 	}
 	rows, err := s.repo.ShortplayAssets(shortplayID)
@@ -54,20 +31,12 @@ func (s *Service) createShortplayDerivedAsset(shortplayID string, req shortplay.
 		return shortplay.AssetSummary{}, err
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		row := model.ShortplayAsset{
-			ShortplayID:        shortplayID,
-			ID:                 shortplay.NextAssetID(rows),
-			Kind:               parent.Kind,
-			AliasesJSON:        "[]",
-			Description:        strings.TrimSpace(req.Description),
-			Appearance:         strings.TrimSpace(req.Appearance),
-			Locked:             req.Locked,
-			DerivedFrom:        parent.ID,
-			VariantName:        variantName,
-			RenderRule:         shortplayRenderRuleValue(req.RenderRule),
-			Revision:           1,
-			EpisodeNumbersJSON: "[]",
-			Position:           nextShortplayAssetPosition(rows),
+		row, buildErr := shortplay.NewDerivedAssetRow(shortplayID, shortplay.NextAssetID(rows), shortplay.NextAssetPosition(rows), parent, req)
+		if buildErr != nil {
+			return shortplay.AssetSummary{}, BadAuthRequest(buildErr.Error())
+		}
+		if err := shortplay.VariantNameAvailable(siblings, row.VariantName, 0); err != nil {
+			return shortplay.AssetSummary{}, BadAuthRequest(err.Error())
 		}
 		if err := s.repo.CreateShortplayAsset(&row); err == nil {
 			resolved := shortplay.ResolveAsset(parent, &row)
@@ -85,49 +54,22 @@ func (s *Service) createShortplayDerivedAsset(shortplayID string, req shortplay.
 }
 
 func (s *Service) updateShortplayDerivedAsset(shortplayID string, existing *model.ShortplayAsset, req shortplay.UpsertAssetRequest) (shortplay.AssetSummary, error) {
-	if req.DerivedFrom != 0 && req.DerivedFrom != existing.DerivedFrom {
-		return shortplay.AssetSummary{}, BadAuthRequest("衍生关系创建后不能改挂父资产")
-	}
 	parent, err := s.shortplayParentForVariant(shortplayID, existing.DerivedFrom)
 	if err != nil {
 		return shortplay.AssetSummary{}, err
 	}
-	if strings.TrimSpace(req.Name) != "" {
-		return shortplay.AssetSummary{}, BadAuthRequest("衍生形象的名称用 variantName；显示名由父资产名合成")
+	row, err := shortplay.ApplyDerivedAssetWrite(*existing, parent, req)
+	if err != nil {
+		return shortplay.AssetSummary{}, BadAuthRequest(err.Error())
 	}
-	if len(shortplay.MergeAliases(nil, req.Aliases)) > 0 {
-		return shortplay.AssetSummary{}, BadAuthRequest("衍生形象继承父资产的别名，不能单独设置")
-	}
-	if strings.TrimSpace(req.Voice) != "" {
-		return shortplay.AssetSummary{}, BadAuthRequest("衍生形象继承父资产的音色，不能单独设置 voice")
-	}
-	if kind := strings.TrimSpace(req.Kind); kind != "" && kind != parent.Kind {
-		return shortplay.AssetSummary{}, BadAuthRequest("衍生形象的分类继承父资产，不能单独指定")
-	}
-	row := *existing
-	variantName := strings.TrimSpace(req.VariantName)
-	if variantName != "" && variantName != existing.VariantName {
-		if err := shortplay.ValidateVariantName(parent, variantName); err != nil {
-			return shortplay.AssetSummary{}, BadAuthRequest(err.Error())
-		}
+	if row.VariantName != existing.VariantName {
 		siblings, err := s.repo.ShortplayAssetsByParent(shortplayID, parent.ID)
 		if err != nil {
 			return shortplay.AssetSummary{}, err
 		}
-		if err := shortplayVariantNameAvailable(siblings, variantName, existing.ID); err != nil {
-			return shortplay.AssetSummary{}, err
+		if err := shortplay.VariantNameAvailable(siblings, row.VariantName, existing.ID); err != nil {
+			return shortplay.AssetSummary{}, BadAuthRequest(err.Error())
 		}
-		row.VariantName = variantName
-	}
-	if value := strings.TrimSpace(req.Description); value != "" {
-		row.Description = value
-	}
-	if value := strings.TrimSpace(req.Appearance); value != "" {
-		row.Appearance = value
-	}
-	row.Locked = req.Locked
-	if req.RenderRule != nil {
-		row.RenderRule = strings.TrimSpace(*req.RenderRule)
 	}
 	applied, err := s.repo.UpdateShortplayAsset(&row, existing.Revision)
 	if err != nil {
@@ -152,65 +94,8 @@ func (s *Service) shortplayParentForVariant(shortplayID string, parentID int) (*
 	if err != nil {
 		return nil, err
 	}
-	if parent.DerivedFrom != 0 {
-		return nil, BadAuthRequest("衍生形象不能再衍生：父资产必须是基础角色资产")
-	}
-	if parent.Kind != shortplay.AssetCharacter {
-		return nil, BadAuthRequest("只有角色资产有衍生形象；道具与场景暂无多形态需求")
+	if err := shortplay.ValidateDerivedParent(parent); err != nil {
+		return nil, BadAuthRequest(err.Error())
 	}
 	return parent, nil
-}
-
-// shortplayVariantNameAvailable 检查同一角色下形象名是否已被别的衍生行占用。
-// skipID 是更新时排除自己。
-func shortplayVariantNameAvailable(siblings []model.ShortplayAsset, variantName string, skipID int) error {
-	key := production.NormalizeName(variantName)
-	for _, sibling := range siblings {
-		if sibling.ID == skipID || sibling.DerivedFrom == 0 {
-			continue
-		}
-		if production.NormalizeName(sibling.VariantName) == key {
-			return BadAuthRequest(fmt.Sprintf("形象名「%s」已被同一角色的另一套衍生形象使用", sibling.VariantName))
-		}
-	}
-	return nil
-}
-
-// nextShortplayAssetPosition 在现有行之后追加展示位置，不回收已删除的序号。
-func nextShortplayAssetPosition(rows []model.ShortplayAsset) int {
-	max := 0
-	for _, row := range rows {
-		if row.Position > max {
-			max = row.Position
-		}
-	}
-	return max + 1
-}
-
-// shortplayRenderRuleValue 把可选 renderRule 归一成落库字符串；nil 或空串就是没有规则。
-func shortplayRenderRuleValue(rule *string) string {
-	if rule == nil {
-		return ""
-	}
-	return strings.TrimSpace(*rule)
-}
-
-// resolveShortplayAssetRows 把衍生行合成「父资产 + 本行覆盖」的读模型。
-// 所有读资产的地方共用这里，避免各自拼 firstNonEmpty 拼出不同显示名。
-func resolveShortplayAssetRows(rows []model.ShortplayAsset) []model.ShortplayAsset {
-	byID := make(map[int]*model.ShortplayAsset, len(rows))
-	for index := range rows {
-		byID[rows[index].ID] = &rows[index]
-	}
-	resolved := make([]model.ShortplayAsset, 0, len(rows))
-	for index := range rows {
-		row := rows[index]
-		if row.DerivedFrom == 0 {
-			resolved = append(resolved, row)
-			continue
-		}
-		parent := byID[row.DerivedFrom]
-		resolved = append(resolved, shortplay.ResolveAsset(parent, &row))
-	}
-	return resolved
 }
