@@ -99,3 +99,43 @@
 - 本台账只记录拆解顺序与指标，不替代各域施工文档的契约、错误语义和迁移细节。
 - 波次可因真实依赖调整顺序，但不得跳过多域并行；调整必须在施工文档和本台账同一提交更新。
 - 守卫只减不增；`app_shrink_baseline.json` 的额度下调与代码删除必须在同一提交。
+
+## 7. 并行写域矩阵（2026-12-07）
+
+`internal/app` 是同一个 Go package，同 worktree 内两个 agent 各改一半会互相编译失败。因此并行施工必须满足：
+
+1. 每个波次在**独立 git worktree + 独立分支**施工，从同一基线 HEAD 检出；
+2. 写域互斥，任何文件只能有一个 owner；
+3. 共享文件由调度方（主 agent）在合并时统一修改，子 agent 只报告需要的变更；
+4. 每个分支自行提交，不 push；调度方按波次顺序合并、跑全量构建、改版本号。
+
+### 7.1 共享文件（仅调度方）
+
+| 文件 | 原因 |
+| --- | --- |
+| `VERSION`、`CHANGELOG.md` | 多分支同时 bump 必冲突 |
+| `docs/**`、`AGENTS.md` | 施工记录与口径由调度方统一写 |
+| `backend/internal/architecture/package_roles.go` | 新包登记集中在一处，避免相邻行冲突 |
+| `backend/internal/architecture/app_shrink_baseline.json` | 各波下调不同条目，合并时统一处理 |
+| `backend/internal/service/**` | handler 稳定导入面，别名改指必须一次完成 |
+| `backend/cmd/server/**` | 唯一组合根，当前由 W0/task 线占用 |
+| `go.mod`、`go.sum` | 依赖变更全局生效 |
+
+子 agent 需要在上述文件做的改动，以“待调度方变更清单”形式报告：精确路径、行、期望值。
+
+### 7.2 当前可并行的波次
+
+| 波 | 分支 / worktree | 独占写域 | 明确不碰 |
+| --- | --- | --- | --- |
+| W0 task | 主 worktree（其他会话） | `backend/internal/app/task_*`、`task_worker.go`、`internal/task/**`、`internal/identity/worker/**`、`cmd/server/task_runtime.go` | 其他域；共享文件由调度方提交 |
+| W1 generation + ark | `codex/w1-generation-ark` | `backend/internal/app/model_capability*.go`、`ark_portrait*.go`、`generation_engine*.go`、`generation_bridge.go`、`generation_registry_bridge.go`；新增 `internal/ark/**`；扩展 `internal/generation/**` | `agent_generation_*`、`cloud_agent_generation_*`（属 cloud/agent）；`app/service.go` 仅允许删除本域字段 |
+| W3 channel + admin | `codex/w3-channel-admin` | `backend/internal/app/admin_*.go`（除 `admin_agent_skill_defaults.go` 待定）、`channel_*.go`；新增 `internal/channeladmin/**` | `ark_portrait_admin_review.go`（属 W1）、`app/service.go` 仅允许删除本域字段 |
+
+W2 canvas、W4 provider/media/recovery、W5 drama/shortplay/ecommerce 与 W0 的 task 提交/适配器写域重叠，必须等 W0 收口后再并行。
+
+### 7.3 合并顺序
+
+1. 先合并 W0（task 尾），因为它占用 `cmd/server` 与 `internal/service`。
+2. W1 与 W3 之间无依赖，按完成顺序合并；两者的 `app/service.go`、`package_roles.go`、`app_shrink_baseline.json` 冲突由调度方手工取并集。
+3. 每次合并后跑 `go build ./...`、`go test ./internal/architecture`、受影响包窄测；失败项按债务登记，不回滚对方已完成的净减。
+4. 全部分支合并后统一 bump `VERSION` 与 `CHANGELOG`，避免多次 bump。
