@@ -2,7 +2,21 @@
 
 > 性质：施工台账。约束来自 [app 拆除与抽包/拆包的先后顺序](app-teardown-vs-extraction-ordering.md) 与 [app 拆空规划](app-composition-root-cutover-plan.md)。
 > 实测口径：`backend/internal/app` 生产 Go 文件（排除 `_test.go`），`git` HEAD `ffd3db759`。
-> 用法：每波开工前重测本表；每波结束必须报告 `git diff --stat -- backend/internal/app` 与本表四列的前后差值。
+> 用法：每波开工前重测本表；每波结束报告新增/删除的 app 生产文件与清单变化。
+
+## 0. 本 PR 的交付边界（2026-12-07 用户裁决）
+
+**本 PR 只做侦查、能力包创建、门面收窄和 DTO/公共协议定义。消费者迁移、测试补齐和行为验收都留给 PR 合入后的主仓库维护者。**
+
+| 做 | 不做 |
+| --- | --- |
+| 新建或扩展能力包（`internal/<domain>`） | 把 canvas/ecommerce/drama/shortplay/cloud agent 等消费者切到新包 |
+| 定义 DTO、公共协议、类型、错误语义、授权/幂等契约 | 端到端打通消费链路、替换旧调用点 |
+| 在 `app` 里把对应实现收为门面或删除无调用包装 | 为迁移而改造消费者内部状态机或数据结构 |
+| 侦查调用点、依赖和风险，登记迁移债务与退出阶段 | 补齐迁移所需测试、跑全量验收或证明消费者行为 |
+| 允许后续开发者修改本 PR 产出的包、门面和 DTO | 把当前形态当成不可改的最终实现 |
+
+因此下面各波的退出条件按“包、门面、DTO/协议成立”判定，不再要求 `app` 文件数下降、消费者迁移完成或测试补齐。`app_shrink` 仍然硬拦新增生产文件，但**不设缩减数量目标**；它只防止在 app 里继续做增量实现。测试只需如实记录“未跑/未补齐”，不作为本 PR 的交付条件。
 
 ## 1. 当前基线
 
@@ -20,47 +34,47 @@
 
 按文件名首段归簇，仅统计生产文件：
 
-| 域簇 | 文件 | import model | import repository | 行数 | 波次 |
-| --- | ---: | ---: | ---: | ---: | --- |
-| cloud | 261 | 109 | 104 | 56592 | W6（B5，最后拆，内部再分子批） |
-| ecommerce | 51 | 42 | 6 | 8841 | W5c（B4） |
-| provider | 34 | 18 | 2 | 7538 | W4（B4，media/recovery 同批） |
-| drama | 30 | 26 | 7 | 8776 | W5b（B4） |
-| agent | 23 | 16 | 9 | 3847 | W7（B5 后，与 cloud 分开） |
-| task | 21 | 18 | 4 | 3939 | W0（B2，当前活跃） |
-| shortplay | 14 | 11 | 11 | 3794 | W5a（B4） |
-| model | 14 | 10 | 2 | 4442 | W7 |
-| channel | 13 | 11 | 5 | 2364 | W3（B4，先拆，守卫红项最多之一） |
-| admin | 12 | 12 | 9 | 2638 | W3 |
-| canvas | 10 | 5 | 4 | 1771 | W2（B3） |
-| project | 9 | 8 | 3 | 3397 | W7 |
-| creation | 9 | 7 | 3 | 1943 | W7 |
-| resource | 8 | 6 | 1 | 1864 | W4（与 assets 能力合并） |
-| payment | 8 | 6 | 2 | 1726 | W4 |
-| ark | 7 | 6 | 4 | 2292 | W1（B1） |
-| text | 7 | 4 | 1 | 1347 | W5c |
-| generation | 3 | 1 | 0 | 367 | W1（B1） |
-| billing | 2 | 1 | 1 | 220 | W4 |
-| 其余单文件簇 | 50 | 约 38 | 约 12 | 约 12000 | 按归属并入 W3–W7，不单独开波 |
+| 域簇 | 文件 | import model | import repository | 波次 |
+| --- | ---: | ---: | ---: | --- |
+| cloud | 261 | 109 | 104 | W6（B5，最后拆，内部再分子批） |
+| ecommerce | 51 | 42 | 6 | W5c（B4） |
+| provider | 34 | 18 | 2 | W4（B4，media/recovery 同批） |
+| drama | 30 | 26 | 7 | W5b（B4） |
+| agent | 23 | 16 | 9 | W7（B5 后，与 cloud 分开） |
+| task | 21 | 18 | 4 | W0（B2，当前活跃） |
+| shortplay | 14 | 11 | 11 | W5a（B4） |
+| model | 14 | 10 | 2 | W7 |
+| channel | 13 | 11 | 5 | W3（B4，先拆，守卫红项最多之一） |
+| admin | 12 | 12 | 9 | W3 |
+| canvas | 10 | 5 | 4 | W2（B3） |
+| project | 9 | 8 | 3 | W7 |
+| creation | 9 | 7 | 3 | W7 |
+| resource | 8 | 6 | 1 | W4（与 assets 能力合并） |
+| payment | 8 | 6 | 2 | W4 |
+| ark | 7 | 6 | 4 | W1（B1） |
+| text | 7 | 4 | 1 | W5c |
+| generation | 3 | 1 | 0 | W1（B1） |
+| billing | 2 | 1 | 1 | W4 |
+| 其余单文件簇 | 50 | 约 38 | 约 12 | 按归属并入 W3–W7，不单独开波 |
 
-> 行数为物理行数，用于判断单波工作量；文件数是硬指标。
+> 文件数、`import model`、`import repository` 是判断边界是否成立的依据；不统计行数，行数与“该不该留在 app”无关。
 
 ## 3. 波次与退出条件
 
-每波 = 新域包 + 删除 `app` 对应实现 + `service` 别名改指 + 守卫登记 + 窄测，同片完成。**同一时刻只允许一波写代码。**
+每波 = 新域包/DTO/协议 + `app` 对应实现收为门面或删除无调用包装 + 守卫登记，同片完成。**同一时刻只允许一波写代码。** 消费者迁移与测试补齐不在本 PR 范围（见 §0）。
 
 | 波 | 范围 | 前置 | 退出条件（全部满足） |
 | --- | --- | --- | --- |
-| W0 | B2 task 尾：R6d-2 worker、R6d-3 submit、R6d-4 teardown、R6e、R6f | R6d-1 已提交 | `app/task_*` 净减；`TaskForUser` 旁路清零或登记；`project_id=canvas_id` 双写停止；`TASK-CONTROL-WIRING-01`、`TASK-DELIVERY-01` 关闭（W0b 已停在断点，见 §8） |
-| W1 | B1 generation + ark | W0 | `app/model_capability*`、`app/ark*` 删除或只剩门面；`generation` 能力单一真相；app 文件数下降 ≥ 10 |
-| W2 | B3 canvas | W1 | `app/canvas_*`、`canvas/tasks` 旧实现退出；`CanvasProjectForUser` 下降；app 文件数下降 ≥ 10 |
-| W3 | B4a channel + admin | W2 | 5 个超限生产文件清零（`admin_audit`、`admin_channels`、`channel_*` 三件）；channel 域独立窄跑；app 文件数下降 ≥ 20 |
-| W4 | B4b provider + media/recovery + resource + payment + billing | W3 | 4 个超限生产文件清零（`provider_task_recovery`、`task_media_recovery`、`media_transport`、`errors`）；计费 fail closed；app 文件数下降 ≥ 40 |
-| W5a | B4c shortplay | W4 | shortplay 适配器接生产 materializer；旧直写退出；app 文件数下降 ≥ 12 |
-| W5b | B4c drama | W5a | drama 同上；app 文件数下降 ≥ 26 |
-| W5c | B4c ecommerce + text | W5b | ecommerce materializer 闭环；text 编排迁出；app 文件数下降 ≥ 50 |
-| W6 | B5 cloud_agent（内部按 conversation / run / storyboard / media / tools 分子批） | W5c | 7 个超限生产文件清零；app 文件数下降 ≥ 200（最终清零） |
-| W7 | agent / model / project / creation / 残余单文件簇 | W6 | app 只剩 `service.go` 等登记门面或完全清零 |
+| W0 | B2 task 尾：R6d-2 worker、R6d-3 submit、R6d-4 teardown、R6e、R6f | R6d-1 已提交 | `internal/task` 控制面协议与实现可编译、可被消费者调用；`app` 内对应实现收为门面；迁移缺口登记为债务（`TASK-CONTROL-WIRING-01`、`TASK-DELIVERY-01` 等保持开放） |
+| W1 | B1 generation + ark | W0 | `internal/generation`、`internal/ark` 的 DTO/协议与实现成立；`app/model_capability*`、`app/ark*` 收为门面或删除无调用包装 |
+| W2 | B3 canvas | W1 | canvas 能力包/协议成立；`app/canvas_*` 收为门面；旧 `canvas/tasks` 直写路径登记为迁移债务 |
+| W3 | B4a channel + admin | W2 | `internal/channeladmin` 成立；`admin_*`、`channel_*` 超限文件收为门面 |
+| W4 | B4b provider + media/recovery + resource + payment + billing | W3 | 对应能力包与协议成立；计费/恢复的 fail-closed 语义成立；旧直写登记为迁移债务 |
+| W5a | B4c shortplay | W4 | shortplay 适配器协议与实现成立；生产 materializer 接线登记为迁移债务 |
+| W5b | B4c drama | W5a | drama 同上 |
+| W5c | B4c ecommerce + text | W5b | ecommerce/text 能力包与协议成立；materializer 闭环登记为迁移债务 |
+| W6 | B5 cloud_agent（内部按 conversation / run / storyboard / media / tools 分子批） | W5c | cloud agent 子域能力包与协议成立；`app` 内实现收为门面 |
+| W7 | agent / model / project / creation / 残余单文件簇 | W6 | 能力包与协议成立；剩余 `app` 文件登记为 PR 后迁移范围 |
 
 ## 4. 各波待迁出文件
 
