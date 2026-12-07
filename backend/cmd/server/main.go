@@ -172,7 +172,7 @@ func prepareTaskServices(svc *service.Service, repo *repository.Repository) erro
 		return err
 	}
 	logLegacyStorageMigration(svc)
-	taskRuntime, err := newTaskRuntime(repo, time.Now)
+	taskRuntime, err := newTaskRuntime(svc, repo, time.Now)
 	if err != nil {
 		return err
 	}
