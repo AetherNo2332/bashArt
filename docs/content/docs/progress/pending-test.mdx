@@ -3,6 +3,16 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## Wave B/C 域包拆分（assets/storage/agentprofiles/tools/provider/payment/analytics）
+
+- 已实现：`internal/assets` + `internal/storage`、`internal/agentprofiles`、`internal/tools` + `internal/tools/workflow`、`internal/provider` + `internal/provider/text` + `internal/providercatalog`、`internal/payment`、`internal/analytics` 已承接对应 DTO、纯规则与 Port；`internal/app` 对应文件收为适配层，生产文件数保持 624。
+- 自动验证：`go build -p 1 ./...`、`go vet ./...`、`internal/architecture`、各目标包单测与 CI 同款 app 四片测试通过；变更文件 gofmt 与导入闭包检查通过。详见 `docs/design/wave-b-completion-2026-12-07.md` 与 `docs/design/wave-c-completion-2026-12-07.md`。
+- [ ] 真实 PostgreSQL/Redis：资源删除 Outbox、存储配额、支付回调去重与对账回放、任务恢复与租约接管。
+- [ ] 真实 OSS/COS/S3/七牛：上传、Range 读取、预签名、删除与容量统计。
+- [ ] 真实模型/Worker：provider 文本流与思考链、RunningHub 轮询与产物下载、Agent 工具 schema 合同。
+- [ ] 浏览器/管理后台：素材库与 Eagle、支付设置/导出/对账、统计报表与 CSV、浅色/深色与窄屏。
+- [ ] 消费者迁移：canvas/drama/shortplay/ecommerce/cloud agent 改为直接 import 新包并删除 app 兼容包装；迁移顺序与回滚按施工文档执行。
+
 ## 生成域、任务域与 Agent 会话侧栏集成
 
 - 已实现：公开与内部生成入口共用同一完整依赖的 `generation.Engine`，并发初始化通过 `sync.Once` 保持单实例；保留动态协议注册表、任务终态与计费边界。
