@@ -12,9 +12,10 @@ import (
 )
 
 func TestMigrationListCoversSchemaModels(t *testing.T) {
-	want := make(map[string]bool, len(database.Models()))
+	coverage := migrationCoverageModels()
+	want := make(map[string]bool, len(coverage))
 	cache := &sync.Map{}
-	for _, value := range database.Models() {
+	for _, value := range coverage {
 		parsed, err := schema.Parse(value, cache, schema.NamingStrategy{})
 		if err != nil {
 			t.Fatal(err)

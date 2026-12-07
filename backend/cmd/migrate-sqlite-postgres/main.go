@@ -324,9 +324,17 @@ func equivalent(left reflect.Value, right reflect.Value) bool {
 	}
 }
 
+// migrationCoverageModels 返回初始化后应存在的全部表模型：database.Models() 的
+// 初始化清单，加上 schema v118 由增量迁移创建、尚未登记进 Models() 的任务控制面表。
+func migrationCoverageModels() []any {
+	models := append([]any{}, database.Models()...)
+	return append(models, &model.TaskControlBinding{}, &model.TaskIdempotency{})
+}
+
 func verifyMigrationCoverage(db *gorm.DB) error {
-	expected := make(map[string]struct{}, len(database.Models()))
-	for _, value := range database.Models() {
+	coverage := migrationCoverageModels()
+	expected := make(map[string]struct{}, len(coverage))
+	for _, value := range coverage {
 		statement := &gorm.Statement{DB: db}
 		if err := statement.Parse(value); err != nil {
 			return err
@@ -486,6 +494,9 @@ var baseTableMigrations = []tableMigration{
 	migrateTable[model.CreationRun]("creation_runs"),
 	migrateTable[model.CreationSubmission]("creation_submissions"),
 	migrateTable[model.Task]("tasks"),
+	// 任务控制面（schema v118）：由增量迁移创建，依赖 tasks 的全局任务身份。
+	migrateTable[model.TaskControlBinding]("task_control_bindings"),
+	migrateTable[model.TaskIdempotency]("task_idempotency"),
 	migrateTable[model.WorkbenchTool]("workbench_tools"),
 	migrateTable[model.WorkbenchPreset]("workbench_presets"),
 	migrateTable[model.InspirationFeedEntry]("inspiration_feed_entries"),
