@@ -11,6 +11,7 @@ import (
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
+	"yingce/backend/internal/provider/text"
 )
 
 func runTextTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
@@ -179,23 +180,7 @@ func runClaudeTextTask(ctx context.Context, input canvasGenerationInput) (map[st
 // disagree on forced choices. Normalize before the first network request while
 // preserving required/named choices for non-reasoning structured tasks.
 func normalizeAgentToolChoice(body map[string]interface{}, thinking bool, protocol string) {
-	// 无工具的子调用（如上下文摘要）省略 tools/tool_choice，不发空数组：部分上游会拒绝空工具列表。
-	if protocol == "chat-completion" || protocol == "responses" || protocol == "claude-api" {
-		if len(creationMaps(body["tools"])) == 0 {
-			delete(body, "tools")
-			delete(body, "tool_choice")
-			return
-		}
-	}
-	if protocol == "chat-completion" && (thinking || isAutoAgentToolChoice(body["tool_choice"])) {
-		delete(body, "tool_choice")
-	}
-	// Claude 开启思考时只接受 auto/none，强制工具调用会直接 400。
-	if protocol == "claude-api" && thinking {
-		if choice, ok := body["tool_choice"].(map[string]interface{}); ok && stringField(choice, "type") != "auto" && stringField(choice, "type") != "none" {
-			body["tool_choice"] = map[string]interface{}{"type": "auto"}
-		}
-	}
+	text.NormalizeAgentToolChoice(body, thinking, protocol)
 }
 
 type providerTextResult struct {
