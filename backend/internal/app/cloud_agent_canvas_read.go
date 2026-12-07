@@ -7,7 +7,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/capability"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -31,12 +33,16 @@ func canvasCommandHandleReadSnapshot(repo *repository.Repository, userID string,
 		return nil, err
 	}
 	for _, step := range steps {
-		if step.sensitive() {
+		if step.Sensitive() {
 			return nil, canvasCommandError("command", "invalid_value", fmt.Sprintf("%s 是写命令，不能走只读通道；这是服务端分派缺陷，请报告", step.Name))
 		}
 	}
 	canvas, _, doc, err := repo.CanvasDocumentMap(userID, state.Request.CanvasID)
 	if err != nil {
+		return nil, err
+	}
+	// 纵深防御：仓库已按 userID 取画布，这里再用画布域规则确认归属，空主体/跨用户 fail-closed。
+	if err := agentadapter.AuthorizeCanvas(identity.Principal{ID: userID}, agentadapter.CanvasRef{CanvasID: canvas.ID, OwnerID: canvas.UserID}); err != nil {
 		return nil, err
 	}
 	service := firstService(services...)
@@ -316,12 +322,7 @@ func canvasCommandCat(fs *canvasCommandFS, args []string, numbered bool) (string
 }
 
 func canvasCommandNumberLines(text string) string {
-	lines := strings.Split(text, "\n")
-	var out strings.Builder
-	for index, line := range lines {
-		out.WriteString(strconv.Itoa(index+1) + "	" + line + "\n")
-	}
-	return strings.TrimRight(out.String(), "\n")
+	return agentadapter.NumberLines(text)
 }
 
 func canvasCommandGrep(fs *canvasCommandFS, args []string, numbered bool) (string, error) {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/capability"
 )
 
@@ -73,17 +75,7 @@ func newCanvasCommandFS(canvasID string, doc map[string]any, revision int64, pro
 }
 
 func canvasCommandPathKey(path string) string {
-	path = strings.TrimSpace(path)
-	path = strings.ReplaceAll(path, "\\", "/")
-	for _, prefix := range []string{"./", "/"} {
-		for strings.HasPrefix(path, prefix) {
-			path = strings.TrimPrefix(path, prefix)
-		}
-	}
-	for strings.Contains(path, "//") {
-		path = strings.Replace(path, "//", "/", -1)
-	}
-	return strings.TrimSuffix(path, "/")
+	return agentadapter.NormalizePath(path)
 }
 
 func (fs *canvasCommandFS) lookupNode(path string) (canvasCommandNode, bool) {

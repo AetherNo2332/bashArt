@@ -7,6 +7,8 @@ package app
 import (
 	"fmt"
 	"strings"
+
+	"yingce/backend/internal/canvas/agentadapter"
 )
 
 // 类型别名：字段索引、投影、预执行都复用 4AI 命令面的同一份节点/文件视图。
@@ -15,13 +17,14 @@ type canvasShellNode = canvasCommandNode
 type canvasShellFS = canvasCommandFS
 
 // 控制流连接符：程序执行层据此决定前一步失败后是否继续。
-type canvasShellConnector uint8
+// 枚举与命令词法一起下沉在 internal/canvas/agentadapter，app 只保留旧名字。
+type canvasShellConnector = agentadapter.Connector
 
 const (
-	canvasShellNone      canvasShellConnector = iota
-	canvasShellAnd                            // &&
-	canvasShellOr                             // ||
-	canvasShellSemicolon                      // ;
+	canvasShellNone      = agentadapter.ConnectorNone
+	canvasShellAnd       = agentadapter.ConnectorAnd       // &&
+	canvasShellOr        = agentadapter.ConnectorOr        // ||
+	canvasShellSemicolon = agentadapter.ConnectorSemicolon // ;
 )
 
 // canvasShellError 与 canvasCommandError 同一错误域，避免两套 issue 口径。
@@ -29,19 +32,10 @@ func canvasShellError(issue, message string) error {
 	return canvasCommandError("command", issue, message)
 }
 
-// canvasShellNormalizePath 是路径归一化的唯一实现（fs 视图与写侧共用）。
+// canvasShellNormalizePath 是路径归一化的 app 入口（fs 视图与写侧共用）；
+// 规则本身在 internal/canvas/agentadapter。
 func canvasShellNormalizePath(raw string) string {
-	path := strings.TrimSpace(raw)
-	path = strings.ReplaceAll(path, "\\", "/")
-	for _, prefix := range []string{"./", "/"} {
-		for strings.HasPrefix(path, prefix) {
-			path = strings.TrimPrefix(path, prefix)
-		}
-	}
-	for strings.Contains(path, "//") {
-		path = strings.Replace(path, "//", "/", -1)
-	}
-	return strings.TrimSuffix(path, "/")
+	return agentadapter.NormalizePath(raw)
 }
 
 // canvasShellLocalID 取 submap 子节点在父目录里的本地名。
