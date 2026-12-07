@@ -1,6 +1,7 @@
 package app
 
 import (
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 )
 
@@ -8,12 +9,6 @@ type DramaChapterInput struct {
 	Title string `json:"title"`
 	Text  string `json:"text"`
 }
-
-// 分集方式：auto 由文本模型把小说章节规划成集；chapter 每章就是一集，不经过分集规划，适合逐集制作。
-const (
-	DramaEpisodeModeAuto    = "auto"
-	DramaEpisodeModeChapter = "chapter"
-)
 
 type CreateDramaRequest struct {
 	Name               string              `json:"name"`
@@ -219,26 +214,8 @@ type DramaInboxItem struct {
 	Media         string `json:"media,omitempty"`
 }
 
-type DramaJobView struct {
-	ID               string `json:"id"`
-	Kind             string `json:"kind"`
-	Status           string `json:"status"`
-	Label            string `json:"label"`
-	Error            string `json:"error,omitempty"`
-	EpisodeID        string `json:"episodeId,omitempty"`
-	ShotID           string `json:"shotId,omitempty"`
-	TaskID           string `json:"taskId,omitempty"`
-	CostMicrocredits int64  `json:"costMicrocredits"`
-	Attempt          int    `json:"attempt"`
-	CreatedAt        string `json:"createdAt"`
-	StartedAt        string `json:"startedAt,omitempty"`
-	FinishedAt       string `json:"finishedAt,omitempty"`
-	UpdatedAt        string `json:"updatedAt"`
-	// ProviderStage 是生成中任务的上游进度文案（如“候车 · 前面 3 条”），只在上游已接收任务时给出。
-	ProviderStage string `json:"providerStage,omitempty"`
-	// Wait 是排队作业还没提交的原因（作品暂停、账号同时任务已满、本池同时生成数已满）；下一轮就会提交时为空。
-	Wait string `json:"wait,omitempty"`
-}
+// DramaJobView 是队列里展示的短剧作业快照；字段契约在 internal/drama。
+type DramaJobView = dramadomain.JobView
 
 // DramaJobAttempt 是工作的一次提交记录；status 为任务状态，或 rejected（提交时被准入拒绝）。
 type DramaJobAttempt struct {

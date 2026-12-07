@@ -1,113 +1,18 @@
 package app
 
 import (
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 )
 
-// DramaSegmentView 是一个剧情段：视频提示词、参考图、生成方式与视频结果。
-type DramaSegmentView struct {
-	ID string `json:"id"`
-	// Revision 用于画布采用时的乐观并发校验；UpdatedAt 是段记录最后更新时间（RFC3339），段还没有记录时为空。
-	Revision   int64    `json:"revision"`
-	UpdatedAt  string   `json:"updatedAt,omitempty"`
-	Index      int      `json:"index"`
-	Title      string   `json:"title"`
-	ShotIDs    []string `json:"shotIds"`
-	DurationMs int64    `json:"durationMs"`
-	// VideoPrompt 为生效内容：手动改写优先，其次是模型撰写的 Generated。
-	VideoPrompt string `json:"videoPrompt"`
-	Generated   string `json:"generated"`
-	Custom      bool   `json:"custom"`
-	// PromptStatus：none 无记录、queued 待撰写、running 撰写中、ready 完成、stale 镜头已改动、failed 失败。
-	PromptStatus string `json:"promptStatus"`
-	PromptError  string `json:"promptError,omitempty"`
-	// VideoStatus：空串待生成、running、ready、stale（提示词或上一段已变）、failed。
-	VideoStatus         string `json:"videoStatus"`
-	VideoResourceID     string `json:"videoResourceId,omitempty"`
-	TailFrameResourceID string `json:"tailFrameResourceId,omitempty"`
-	// VideoSeconds 是当前视频进入成片的时长（秒），与成片时间线一致。
-	VideoSeconds int    `json:"videoSeconds,omitempty"`
-	VideoError   string `json:"videoError,omitempty"`
-	// VideoReprocessable：视频已生成并入库，只是结果回写（如抽尾帧）失败；可重新处理已有视频，不重新生成。
-	VideoReprocessable bool             `json:"videoReprocessable,omitempty"`
-	VideoModel         DramaModelChoice `json:"videoModel"`
-	// ReferenceMode：auto 按本段镜头自动取参考图；custom 为用户指定的参考图。
-	ReferenceMode      string `json:"referenceMode"`
-	AudioReferenceMode string `json:"audioReferenceMode"`
-	// Request 是生成本段视频时实际会发送的内容：生成方式、首帧、参考图、秒数与追加在提示词前的参考图说明。
-	Request   DramaSegmentRequest `json:"request"`
-	PromptJob *DramaJobView       `json:"promptJob,omitempty"`
-	VideoJob  *DramaJobView       `json:"videoJob,omitempty"`
-	// VideoWait 只在视频已请求（queued）但尚未提交时出现：调度实际卡住的原因，例如等待上一段或参考图。
-	VideoWait string `json:"videoWait,omitempty"`
-}
-
-// DramaSegmentRequest 是一段视频请求的预演，与提交时同一函数计算。
-type DramaSegmentRequest struct {
-	// Operation：image_to_video（上一段最后一帧作首帧）、reference_to_video（参考图）、text_to_video。
-	Operation       string `json:"operation"`
-	Seconds         int    `json:"seconds"`
-	MaxVideoSeconds int    `json:"maxVideoSeconds"`
-	// AspectRatio 是作品画幅；Size / Resolution 是实际发送的画面参数：声明比例参数的模型发 Size，
-	// 用完整分辨率标签表达横竖的模型发 Resolution（例如 768p竖）。
-	AspectRatio string `json:"aspectRatio"`
-	Size        string `json:"size,omitempty"`
-	Resolution  string `json:"resolution,omitempty"`
-	// PromptMaxChars 是视频模型的提示词字符上限（含开头的参考图说明）；0 表示未声明。
-	PromptMaxChars int `json:"promptMaxChars,omitempty"`
-	// GenerateAudio 表示视频模型同步生成对白与音效；为 false 时本段视频没有声音。
-	GenerateAudio bool `json:"generateAudio"`
-	// FirstFrame 是上一段视频的最后一帧；第一段为空。FirstFramePending 表示上一段还没生成，生成后才能提交本段。
-	FirstFrameResourceID string                  `json:"firstFrameResourceId,omitempty"`
-	FirstFramePending    bool                    `json:"firstFramePending"`
-	References           []DramaSegmentReference `json:"references"`
-	// ReferenceCapacity 是本段最多随请求发送的参考图张数（已扣除首帧，并受每段上限约束）；ModelMaxImages 是视频模型声明的图片上限。
-	ReferenceCapacity int `json:"referenceCapacity"`
-	ModelMaxImages    int `json:"modelMaxImages"`
-	// ReferenceLimited 表示有参考图因“每段最多参考图”设置而未发送（而不是模型上限）。
-	ReferenceLimited bool `json:"referenceLimited,omitempty"`
-	// Header 是提交时放在提示词最前面的参考图对应说明，让模型知道每张图是谁。
-	Header string `json:"header"`
-	// Warning 说明请求的限制，例如模型不支持参考图、参考图超出模型上限。
-	Warning string `json:"warning,omitempty"`
-	// UnknownReferences 是提示词正文里不属于本段的“参考图N”（编号超出本段参考图数量），存在时不能提交视频。
-	UnknownReferences []string `json:"unknownReferences,omitempty"`
-	// AudioReferences 为按对白自动选择或用户手动指定的角色；Sent 的作为“参考音频N”随请求发送。
-	// ModelMaxAudios 是视频模型声明的参考音频上限，0 表示不支持参考音频。
-	AudioReferences []DramaSegmentAudioReference `json:"audioReferences"`
-	ModelMaxAudios  int                          `json:"modelMaxAudios,omitempty"`
-}
-
-// DramaSegmentAudioReference 是一个说话角色的声音样本；没有随请求发送时 Note 说明原因，本段按声线描述生成该角色的对白。
-type DramaSegmentAudioReference struct {
-	CastID     string `json:"castId"`
-	Name       string `json:"name"`
-	Label      string `json:"label,omitempty"`
-	ResourceID string `json:"resourceId"`
-	Sent       bool   `json:"sent"`
-	Note       string `json:"note,omitempty"`
-}
-
-type DramaSegmentReference struct {
-	ResourceID string `json:"resourceId,omitempty"`
-	CastID     string `json:"castId"`
-	Label      string `json:"label"`
-	Kind       string `json:"kind"`
-	Name       string `json:"name"`
-	// Sent 表示这张参考图会随请求发送；未生成或超过模型参考图上限时为 false。
-	Sent bool `json:"sent"`
-}
-
-type UpdateDramaSegmentRequest struct {
-	// VideoPromptOverride 传空串表示恢复模型撰写的版本。
-	VideoPromptOverride *string `json:"videoPromptOverride"`
-	// ReferenceCastIDs 指定本段参考图（顺序即编号，可为空数组表示不发参考图）；AutoReferences=true 恢复按镜头自动取。
-	ReferenceCastIDs    *[]string                    `json:"referenceCastIds"`
-	AutoReferences      bool                         `json:"autoReferences"`
-	ReferenceImages     *[]model.DramaReferenceImage `json:"referenceImages"`
-	AudioCastIDs        *[]string                    `json:"audioCastIds"`
-	AutoAudioReferences bool                         `json:"autoAudioReferences"`
-}
+// DramaSegmentView / DramaSegmentRequest 等剧情段契约在 internal/drama，app 保留前端类型名。
+type (
+	DramaSegmentView           = dramadomain.SegmentView
+	DramaSegmentRequest        = dramadomain.SegmentRequest
+	DramaSegmentAudioReference = dramadomain.SegmentAudioReference
+	DramaSegmentReference      = dramadomain.SegmentReference
+	UpdateDramaSegmentRequest  = dramadomain.UpdateSegmentRequest
+)
 
 // UpdateDramaShotRequest 修改镜头的剧本内容；镜头只是撰写视频提示词的素材，修改后本段提示词标记过期。
 type UpdateDramaShotRequest struct {

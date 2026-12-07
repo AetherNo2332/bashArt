@@ -28,11 +28,11 @@ func TestDramaTextThinkingFlowsPerOrchestrationStep(t *testing.T) {
 			}
 		})
 	}
-	if err := run.settings.TextThinking.validate(); err != nil {
+	if err := run.settings.TextThinking.Validate(); err != nil {
 		t.Fatalf("valid phase settings rejected: %v", err)
 	}
 	run.settings.TextThinking.Plan = "ultra"
-	if err := run.settings.TextThinking.validate(); err == nil {
+	if err := run.settings.TextThinking.Validate(); err == nil {
 		t.Fatal("invalid phase thinking request accepted")
 	}
 

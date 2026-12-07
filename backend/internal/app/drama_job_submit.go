@@ -67,41 +67,41 @@ func (r *dramaRun) submitSegmentPrompt(job *model.DramaJob) (*model.Task, bool, 
 	}
 	drafts := buildDramaSegmentDrafts(r.settings, r.meta, shots, castByID, rows)
 	for position, draft := range drafts {
-		if draft.view.Index != segment.SegmentIndex {
+		if draft.View.Index != segment.SegmentIndex {
 			continue
 		}
 		previous := ""
 		if position > 0 {
-			last := drafts[position-1].shots[len(drafts[position-1].shots)-1]
+			last := drafts[position-1].Shots[len(drafts[position-1].Shots)-1]
 			previous = strings.TrimSpace(strings.Join([]string{last.Action, last.VideoPrompt, last.Dialogue}, "；"))
 		}
 		profile, err := r.s.dramaVideoProfile(segmentVideoChoice(*segment, r.settings.Models.Video))
 		if err != nil {
 			return nil, false, err
 		}
-		if draft.view.DurationMs > int64(profile.maxSeconds())*1000 {
+		if draft.View.DurationMs > int64(profile.maxSeconds())*1000 {
 			return nil, false, errors.New("剧情段时长超过所选模型上限")
 		}
-		seconds := production.SnapVideoSeconds(draft.view.DurationMs, profile.Durations)
+		seconds := production.SnapVideoSeconds(draft.View.DurationMs, profile.Durations)
 		// 并行出片不带上一段尾帧，提示词不能写“首帧承接上一段”。
-		draft.input.FirstFrame = position > 0 && !r.settings.parallelVideo()
-		if len(draft.input.Shots) > 0 {
-			draft.input.Shots[len(draft.input.Shots)-1].DurationMs += int64(seconds)*1000 - draft.view.DurationMs
+		draft.Input.FirstFrame = position > 0 && !r.settings.ParallelVideo()
+		if len(draft.Input.Shots) > 0 {
+			draft.Input.Shots[len(draft.Input.Shots)-1].DurationMs += int64(seconds)*1000 - draft.View.DurationMs
 		}
 		maxChars, err := r.segmentPromptBudget(profile, draft, segment, rows, castByID)
 		if err != nil {
 			return nil, false, err
 		}
 		// 文本模型数字数常常超出要求，写作目标比硬上限再留一成；硬上限在结果回写时校验。
-		draft.input.MaxChars = maxChars * 9 / 10
+		draft.Input.MaxChars = maxChars * 9 / 10
 		payload, _ := json.Marshal(dramaRevisionPayload{Revision: segment.Revision, Seconds: seconds, MaxChars: maxChars})
 		job.PayloadJSON = string(payload)
 		skill, err := r.s.dramaWritingSkill(r.project.UserID, r.settings.PromptSkill, "视频提示词")
 		if err != nil {
 			return nil, false, err
 		}
-		prompt := production.SegmentWriterPrompt(draft.input, production.SegmentVideoPrompt(draft.input), previous, skill)
-		task, err := r.createTaskWith(job, r.settings.Models.textFor(DramaStepPrompt), "text", "text", prompt, r.textInput(job, production.SegmentWriterSystemPrompt(), DramaStepPrompt))
+		prompt := production.SegmentWriterPrompt(draft.Input, production.SegmentVideoPrompt(draft.Input), previous, skill)
+		task, err := r.createTaskWith(job, r.settings.Models.TextFor(DramaStepPrompt), "text", "text", prompt, r.textInput(job, production.SegmentWriterSystemPrompt(), DramaStepPrompt))
 		return task, false, err
 	}
 	return nil, true, nil
@@ -118,7 +118,7 @@ func (r *dramaRun) segmentPromptBudget(profile dramaVideoProfile, draft dramaSeg
 	}
 	var previous *model.DramaSegment
 	for i := range rows {
-		if rows[i].ID == segment.ID && i > 0 && !r.settings.parallelVideo() {
+		if rows[i].ID == segment.ID && i > 0 && !r.settings.ParallelVideo() {
 			previous = &rows[i-1]
 		}
 	}
@@ -173,7 +173,7 @@ func (r *dramaRun) condenseSegmentPrompt(job *model.DramaJob, payload dramaRevis
 	payload.Condensed++
 	encoded, _ := json.Marshal(payload)
 	job.PayloadJSON = string(encoded)
-	task, err := r.createTaskWith(job, r.settings.Models.textFor(DramaStepPrompt), "text", "text", production.SegmentCondensePrompt(prompt, payload.MaxChars), r.textInput(job, production.SegmentCondenseSystemPrompt(), DramaStepPrompt))
+	task, err := r.createTaskWith(job, r.settings.Models.TextFor(DramaStepPrompt), "text", "text", production.SegmentCondensePrompt(prompt, payload.MaxChars), r.textInput(job, production.SegmentCondenseSystemPrompt(), DramaStepPrompt))
 	if err != nil {
 		job.PayloadJSON = previousPayload
 		if errors.Is(err, repository.ErrDramaJobChanged) {
@@ -189,7 +189,7 @@ func (r *dramaRun) metadata(job *model.DramaJob) map[string]any {
 }
 
 func (r *dramaRun) createTask(job *model.DramaJob, capability string, operation string, prompt string, input map[string]any) (*model.Task, error) {
-	return r.createTaskWith(job, r.settings.Models.choice(capability), capability, operation, prompt, input)
+	return r.createTaskWith(job, r.settings.Models.ChoiceFor(capability), capability, operation, prompt, input)
 }
 
 func (r *dramaRun) createTaskWith(job *model.DramaJob, choice DramaModelChoice, capability string, operation string, prompt string, input map[string]any) (*model.Task, error) {
@@ -223,7 +223,7 @@ func (r *dramaRun) imageRequest(kind string) dramaImageRequest {
 	if r.imageSizes == nil {
 		r.imageSizes = map[string]dramaImageRequest{}
 	}
-	choice, ratio, tier := r.settings.Models.imageFor(kind), r.castImageRatio(kind), r.settings.Assets.ResolutionFor(kind)
+	choice, ratio, tier := r.settings.Models.ImageFor(kind), r.castImageRatio(kind), r.settings.Assets.ResolutionFor(kind)
 	key := dramaChoiceCacheKey(choice) + "|" + ratio + "|" + tier
 	request, cached := r.imageSizes[key]
 	if !cached {
