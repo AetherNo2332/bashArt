@@ -856,10 +856,6 @@ func isProviderCapabilityOption(name string) bool {
 	return generation.IsProviderCapabilityOption(name)
 }
 
-func DefaultModelCapabilityConfig(protocol string) *ModelCapabilityConfig {
-	return generation.DefaultModelCapabilityConfig(protocol)
-}
-
 func DefaultImageCapabilityConfig(protocol string, modelName string) *ImageCapabilityConfig {
 	return generation.DefaultImageCapabilityConfig(protocol, modelName)
 }

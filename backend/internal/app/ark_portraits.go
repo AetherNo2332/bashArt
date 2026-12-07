@@ -40,23 +40,6 @@ const (
 	arkPortraitAssetFailed        = ark.PortraitAssetFailed
 )
 
-type (
-	ArkAssetUploadInput = ark.ArkAssetUploadInput
-	ArkGroupInput       = ark.ArkGroupInput
-
-	AdminArkGroupCreateRequest = ark.AdminArkGroupCreateRequest
-	AdminArkGroupQuery         = ark.AdminArkGroupQuery
-	AdminArkGroupUpdateRequest = ark.AdminArkGroupUpdateRequest
-
-	ArkPortraitOverview    = ark.ArkPortraitOverview
-	ArkPortraitGroupView   = ark.ArkPortraitGroupView
-	ArkPortraitAssetView   = ark.ArkPortraitAssetView
-	ArkPortraitSessionView = ark.ArkPortraitSessionView
-	AdminArkReviewPage     = ark.AdminArkReviewPage
-	AdminArkReviewResult   = ark.AdminArkReviewResult
-	AdminArkGroupPage      = ark.AdminArkGroupPage
-)
-
 func arkOwnLibraryAssetID(assetID string) string { return ark.OwnLibraryAssetID(assetID) }
 
 func arkSharedLibraryAssetID(assetID string, userID string) string {

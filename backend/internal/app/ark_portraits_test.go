@@ -19,6 +19,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"yingce/backend/internal/ark"
 	"yingce/backend/internal/model"
 )
 
@@ -230,10 +231,10 @@ func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *t
 		t.Fatalf("other user sees groups: %#v, %v", other, err)
 	}
 
-	if _, err := s.CreateArkPortraitAsset(ctx, &model.User{ID: "other"}, group.ID, ArkAssetUploadInput{ResourceID: "other-res"}); err == nil {
+	if _, err := s.CreateArkPortraitAsset(ctx, &model.User{ID: "other"}, group.ID, ark.ArkAssetUploadInput{ResourceID: "other-res"}); err == nil {
 		t.Fatal("other user must not upload into someone else's group")
 	}
-	if _, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ArkAssetUploadInput{ResourceID: "other-res"}); err == nil {
+	if _, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ark.ArkAssetUploadInput{ResourceID: "other-res"}); err == nil {
 		t.Fatal("user must not upload another user's resource")
 	}
 	library := map[string]any{
@@ -244,14 +245,14 @@ func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *t
 	if err := db.Create(&model.Asset{ID: "library-1", UserID: "user", Kind: "image", Category: model.AssetCategoryCharacter, Status: model.AssetVersionStatusConfirmed, Title: "正面照", PayloadJSON: string(payload)}).Error; err != nil {
 		t.Fatal(err)
 	}
-	asset, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ArkAssetUploadInput{ResourceID: "portrait-res", Name: "正面照", LibraryAssetID: "library-1"})
+	asset, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ark.ArkAssetUploadInput{ResourceID: "portrait-res", Name: "正面照", LibraryAssetID: "library-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if asset.Status != arkPortraitAssetPendingReview || asset.ArkAssetID != "" {
 		t.Fatalf("asset must wait for platform review: %#v", asset)
 	}
-	if _, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ArkAssetUploadInput{ResourceID: "portrait-res", LibraryAssetID: "library-1"}); err == nil {
+	if _, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ark.ArkAssetUploadInput{ResourceID: "portrait-res", LibraryAssetID: "library-1"}); err == nil {
 		t.Fatal("the same library asset must not be submitted twice")
 	}
 	if _, err := s.AdminApproveArkAssets(ctx, user, []string{asset.ID}); err == nil {
@@ -380,13 +381,13 @@ func TestArkVirtualGroupRefundsWhenCreationFailsAndRespectsLimit(t *testing.T) {
 	})
 	ctx := context.Background()
 	user := &model.User{ID: "user", Role: model.UserRoleUser}
-	if _, err := s.CreateArkVirtualGroup(ctx, user, ArkGroupInput{Name: "二次元少女"}); err == nil || !strings.Contains(err.Error(), "积分不足") {
+	if _, err := s.CreateArkVirtualGroup(ctx, user, ark.ArkGroupInput{Name: "二次元少女"}); err == nil || !strings.Contains(err.Error(), "积分不足") {
 		t.Fatalf("virtual group without credits = %v", err)
 	}
 	if err := db.Model(&model.CreditAccount{}).Where("user_id = ?", "user").Update("available_microcredits", 5*CreditScale).Error; err != nil {
 		t.Fatal(err)
 	}
-	group, err := s.CreateArkVirtualGroup(ctx, user, ArkGroupInput{Name: "二次元少女", Description: "主角立绘"})
+	group, err := s.CreateArkVirtualGroup(ctx, user, ark.ArkGroupInput{Name: "二次元少女", Description: "主角立绘"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,10 +397,10 @@ func TestArkVirtualGroupRefundsWhenCreationFailsAndRespectsLimit(t *testing.T) {
 	if account := arkTestBalance(t, db, "user"); account.AvailableMicrocredits != 3*CreditScale || account.ReservedMicrocredits != 0 {
 		t.Fatalf("virtual group charge = %#v", account)
 	}
-	if _, err := s.CreateArkVirtualGroup(ctx, user, ArkGroupInput{Name: "第二组"}); err == nil || !strings.Contains(err.Error(), "最多创建 1 个") {
+	if _, err := s.CreateArkVirtualGroup(ctx, user, ark.ArkGroupInput{Name: "第二组"}); err == nil || !strings.Contains(err.Error(), "最多创建 1 个") {
 		t.Fatalf("virtual group limit = %v", err)
 	}
-	asset, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ArkAssetUploadInput{ResourceID: "portrait-res", Name: "立绘"})
+	asset, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ark.ArkAssetUploadInput{ResourceID: "portrait-res", Name: "立绘"})
 	if err != nil || asset.Status != arkPortraitAssetProcessing {
 		t.Fatalf("review-free upload = %#v, %v", asset, err)
 	}
@@ -420,20 +421,20 @@ func TestArkPlatformGroupGrantsControlVisibilityAndReferences(t *testing.T) {
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
 	user := &model.User{ID: "user", Role: model.UserRoleUser}
 	other := &model.User{ID: "other", Role: model.UserRoleUser}
-	if _, err := s.AdminCreateArkGroup(ctx, user, AdminArkGroupCreateRequest{Kind: arkGroupKindIP, Name: "影策猫"}); err == nil {
+	if _, err := s.AdminCreateArkGroup(ctx, user, ark.AdminArkGroupCreateRequest{Kind: arkGroupKindIP, Name: "影策猫"}); err == nil {
 		t.Fatal("platform groups are admin only")
 	}
-	if _, err := s.AdminCreateArkGroup(ctx, admin, AdminArkGroupCreateRequest{Kind: arkGroupKindReal, Name: "签约演员"}); err == nil {
+	if _, err := s.AdminCreateArkGroup(ctx, admin, ark.AdminArkGroupCreateRequest{Kind: arkGroupKindReal, Name: "签约演员"}); err == nil {
 		t.Fatal("real platform groups need H5 verification or an existing group id")
 	}
-	group, err := s.AdminCreateArkGroup(ctx, admin, AdminArkGroupCreateRequest{Kind: arkGroupKindIP, Name: "影策猫", GrantUserIDs: []string{"user"}})
+	group, err := s.AdminCreateArkGroup(ctx, admin, ark.AdminArkGroupCreateRequest{Kind: arkGroupKindIP, Name: "影策猫", GrantUserIDs: []string{"user"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if group.Scope != arkGroupScopePlatform || len(group.GrantUsers) != 1 || group.GrantUsers[0].ID != "user" {
 		t.Fatalf("platform group = %#v", group)
 	}
-	asset, err := s.AdminCreateArkPortraitAsset(ctx, admin, group.ID, ArkAssetUploadInput{ResourceID: "admin-res", Name: "主形象"})
+	asset, err := s.AdminCreateArkPortraitAsset(ctx, admin, group.ID, ark.ArkAssetUploadInput{ResourceID: "admin-res", Name: "主形象"})
 	if err != nil || asset.Status != arkPortraitAssetProcessing {
 		t.Fatalf("admin upload = %#v, %v", asset, err)
 	}
@@ -470,7 +471,7 @@ func TestArkPlatformGroupGrantsControlVisibilityAndReferences(t *testing.T) {
 	}
 
 	grantAll := true
-	if _, err := s.AdminUpdateArkGroup(admin, group.ID, AdminArkGroupUpdateRequest{GrantAll: &grantAll, GrantUserIDs: &[]string{}}); err != nil {
+	if _, err := s.AdminUpdateArkGroup(admin, group.ID, ark.AdminArkGroupUpdateRequest{GrantAll: &grantAll, GrantUserIDs: &[]string{}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.validateArkPortraitReferences("other", arkTestReference(arkAssetID)); err != nil {
