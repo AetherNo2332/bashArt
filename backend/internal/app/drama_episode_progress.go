@@ -67,7 +67,7 @@ func (r *dramaRun) advanceEpisode(e *model.DramaEpisode, loadedStage string) err
 		}
 	case model.DramaEpisodeRender:
 		if e.Error == "" {
-			r.enqueue(model.DramaJobRender, e.ID, "", "", episodePriority(dramaRankRender, e.Number), label+" 合成成片", nil)
+			r.enqueue(model.DramaJobRender, e.ID, "", "", dramadomain.EpisodePriority(dramadomain.RankRender, e.Number), label+" 合成成片", nil)
 		}
 	case model.DramaEpisodeDone:
 		if dramadomain.FinalStaleReopen(e) {
@@ -118,7 +118,7 @@ func (r *dramaRun) enqueueSegmentVideos(e *model.DramaEpisode, segments []model.
 			shots = loaded
 		}
 		if dramaVideoWaitReason(r.settings, r.production, e, segments, i, shots, r.castLookup) == "" {
-			r.enqueue(model.DramaJobSegmentVideo, e.ID, seg.ID, "", segmentPriority(dramaRankVideo, e.Number, seg.SegmentIndex), fmt.Sprintf("第 %d 集 第 %d 段视频", e.Number, seg.SegmentIndex+1), nil)
+			r.enqueue(model.DramaJobSegmentVideo, e.ID, seg.ID, "", dramadomain.SegmentPriority(dramadomain.RankVideo, e.Number, seg.SegmentIndex), fmt.Sprintf("第 %d 集 第 %d 段视频", e.Number, seg.SegmentIndex+1), nil)
 		}
 		return false, nil
 	}
@@ -153,7 +153,7 @@ func (r *dramaRun) advanceDramaScript(e *model.DramaEpisode, label string) (bool
 		// 分镜已直接写入（阶段与版本由 ApplyDramaScript 更新）或已记录错误，本轮不再回写阶段。
 		return true, nil
 	}
-	r.enqueue(model.DramaJobScript, e.ID, "", "", episodePriority(dramaRankScript, e.Number), label+" 剧本与分镜", nil)
+	r.enqueue(model.DramaJobScript, e.ID, "", "", dramadomain.EpisodePriority(dramadomain.RankScript, e.Number), label+" 剧本与分镜", nil)
 	return false, nil
 }
 
@@ -203,7 +203,7 @@ func (r *dramaRun) enqueueParallelSegmentVideos(e *model.DramaEpisode, segments 
 			shots = loaded
 		}
 		if dramaVideoWaitReason(r.settings, r.production, e, segments, i, shots, r.castLookup) == "" {
-			r.enqueue(model.DramaJobSegmentVideo, e.ID, seg.ID, "", segmentPriority(dramaRankVideo, e.Number, seg.SegmentIndex), fmt.Sprintf("第 %d 集 第 %d 段视频", e.Number, seg.SegmentIndex+1), nil)
+			r.enqueue(model.DramaJobSegmentVideo, e.ID, seg.ID, "", dramadomain.SegmentPriority(dramadomain.RankVideo, e.Number, seg.SegmentIndex), fmt.Sprintf("第 %d 集 第 %d 段视频", e.Number, seg.SegmentIndex+1), nil)
 		}
 	}
 	return ready, nil

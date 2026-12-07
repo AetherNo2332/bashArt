@@ -6,11 +6,6 @@ import (
 	"yingce/backend/internal/model"
 )
 
-type GenerateDramaSegmentsRequest struct {
-	Segments   []int             `json:"segments"`
-	VideoModel *DramaModelChoice `json:"videoModel"`
-}
-
 // GenerateDramaSegments 显式请求剧情段视频重生成，所有段先校验再统一写入。
 func (s *Service) GenerateDramaSegments(userID, projectID, episodeID string, req GenerateDramaSegmentsRequest) (map[string]any, error) {
 	project, p, err := s.dramaForUser(userID, projectID)

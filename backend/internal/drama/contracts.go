@@ -1,9 +1,12 @@
-package app
+package drama
 
 import (
-	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 )
+
+// Request and view contracts of the drama workspace. They are the browser JSON
+// shape, so they live with the domain instead of the composition root; app and
+// service re-export the names for existing call sites.
 
 type DramaChapterInput struct {
 	Title string `json:"title"`
@@ -13,7 +16,7 @@ type DramaChapterInput struct {
 type CreateDramaRequest struct {
 	Name               string              `json:"name"`
 	Chapters           []DramaChapterInput `json:"chapters"`
-	Settings           DramaSettings       `json:"settings"`
+	Settings           Settings            `json:"settings"`
 	BudgetMicrocredits int64               `json:"budgetMicrocredits"`
 	Start              bool                `json:"start"`
 	// SourceFormat 是素材类型：novel 小说、script 剧本、storyboard 分镜；剧本与分镜总是每章一集。
@@ -37,7 +40,7 @@ type DramaDraftView struct {
 	ProjectID          string         `json:"projectId"`
 	Name               string         `json:"name"`
 	SourceFormat       string         `json:"sourceFormat"`
-	Settings           DramaSettings  `json:"settings"`
+	Settings           Settings       `json:"settings"`
 	BudgetMicrocredits int64          `json:"budgetMicrocredits"`
 	SelectedChapters   []int          `json:"selectedChapters"`
 	ChapterCount       int            `json:"chapterCount"`
@@ -137,16 +140,16 @@ type DramaDialogueCheck struct {
 }
 
 type UpdateDramaSettingsRequest struct {
-	Settings           *DramaSettings `json:"settings"`
-	BudgetMicrocredits *int64         `json:"budgetMicrocredits"`
+	Settings           *Settings `json:"settings"`
+	BudgetMicrocredits *int64    `json:"budgetMicrocredits"`
 }
 
 type DramaProductionView struct {
-	Status             string        `json:"status"`
-	Stage              string        `json:"stage"`
-	PauseReason        string        `json:"pauseReason"`
-	Settings           DramaSettings `json:"settings"`
-	BudgetMicrocredits int64         `json:"budgetMicrocredits"`
+	Status             string   `json:"status"`
+	Stage              string   `json:"stage"`
+	PauseReason        string   `json:"pauseReason"`
+	Settings           Settings `json:"settings"`
+	BudgetMicrocredits int64    `json:"budgetMicrocredits"`
 	// SpentMicrocredits 是作品已实际扣费的总额：流水线任务加关联画布上的精修任务，按订单结算实收计（退回不计）。
 	// CanvasSpentMicrocredits 是其中画布精修的部分；HeldMicrocredits 是尚未结算订单的冻结额（冻结中）。
 	// 预算按 SpentMicrocredits + HeldMicrocredits 保守判断。
@@ -214,9 +217,6 @@ type DramaInboxItem struct {
 	Media         string `json:"media,omitempty"`
 }
 
-// DramaJobView 是队列里展示的短剧作业快照；字段契约在 internal/drama。
-type DramaJobView = dramadomain.JobView
-
 // DramaJobAttempt 是工作的一次提交记录；status 为任务状态，或 rejected（提交时被准入拒绝）。
 type DramaJobAttempt struct {
 	TaskID           string `json:"taskId,omitempty"`
@@ -252,7 +252,7 @@ type DramaJobAttemptView struct {
 }
 
 type DramaJobDetail struct {
-	Job      DramaJobView          `json:"job"`
+	Job      JobView               `json:"job"`
 	Target   string                `json:"target"`
 	Attempts []DramaJobAttemptView `json:"attempts"`
 }
@@ -279,11 +279,11 @@ type DramaChapterRef struct {
 type DramaEpisodeDetail struct {
 	Episode  model.DramaEpisode `json:"episode"`
 	Shots    []model.DramaShot  `json:"shots"`
-	Segments []DramaSegmentView `json:"segments"`
+	Segments []SegmentView      `json:"segments"`
 	Chapters []DramaChapterRef  `json:"chapters"`
-	Jobs     []DramaJobView     `json:"jobs"`
+	Jobs     []JobView          `json:"jobs"`
 	// ScriptJob 是本集最近一次改编剧本的调度工作，可查看改编提示词与模型返回。
-	ScriptJob *DramaJobView `json:"scriptJob,omitempty"`
+	ScriptJob *JobView `json:"scriptJob,omitempty"`
 	// DialogueCheck 只在本集有镜头、且原文章节不与其他集共用时给出（共用时无法判断哪些台词属于本集）。
 	DialogueCheck *DramaDialogueCheck `json:"dialogueCheck,omitempty"`
 }

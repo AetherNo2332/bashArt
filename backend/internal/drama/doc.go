@@ -1,15 +1,18 @@
 // Package drama owns the short-drama production domain: the project settings
 // contract, the episode state machine predicates, the segment grouping and
-// reference-numbering rules, and the pure planning/estimate arithmetic.
+// reference-numbering rules, the browser JSON contracts, the dispatch priority
+// rules, character looks, billing attribution and the pure planning/estimate
+// arithmetic.
 //
 // Boundaries:
 //   - No persistence, transport or composition-root imports. The package may
 //     consume production (prompt contracts), model (rows), kernel, identity,
 //     authz and the task public contract only.
-//   - app keeps the repository transactions, provider quoting and job
-//     scheduling; it calls in here for the rules instead of keeping a second
-//     copy. The narrow Store/Tx/Task ports in ports.go describe the surface a
-//     later migration must satisfy; they are not yet wired to repository.
+//   - app keeps the repository transactions, provider quoting, job scheduling
+//     and the export archive; it calls in here for the rules and the request
+//     contracts instead of keeping a second copy. The narrow Store/Tx/Task
+//     ports in ports.go describe the surface a later migration must satisfy;
+//     they are not yet wired to repository.
 //
 // Migration debt (registered for the Phase 2 coordinator):
 //   - DRAMA-APP-01: app still owns provider capability screening
@@ -19,7 +22,8 @@
 //     *repository.Repository directly; the Store/Tx ports are contract-only.
 //   - DRAMA-SUBMIT-01: drama task submission still calls app.CreateTask and
 //     writes DramaJob rows without a TaskControlBinding; target.go supplies the
-//     TargetRef/consumer/binding constructor that path needs.
+//     TargetRef/consumer/binding constructor that path needs, and
+//     taskadapters/drama adds the adapter-facing Submission/Binding.
 //   - DRAMA-SETTINGS-01: IsAutomaticVideoResolution mirrors the provider option
 //     helper in app; unify them in a foundation helper when provider options
 //     move out of app.

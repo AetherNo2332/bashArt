@@ -2,10 +2,21 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
 
-func registerDramaCanvasRoutes(r *gin.RouterGroup, svc *service.Service) {
+// dramaCanvasService 是精修画布、素材登记、产物版本与镜头编辑路由消费的窄接口。
+type dramaCanvasService interface {
+	dramaAuth
+	DramaCanvas(userID, projectID string) (map[string]any, error)
+	DramaCanvasAssets(userID, projectID string, req service.DramaCanvasAssetsRequest) (map[string]any, error)
+	DramaTakes(userID, projectID, ownerID, kind string) (map[string]any, error)
+	UpdateDramaShot(userID, projectID, shotID string, req service.UpdateDramaShotRequest) (model.DramaShot, error)
+	InsertDramaShot(userID, projectID, shotID string, req service.InsertDramaShotRequest) (model.DramaShot, error)
+}
+
+func registerDramaCanvasRoutes(r *gin.RouterGroup, svc dramaCanvasService) {
 	r.GET("/dramas/:id/canvas", dramaRoute(svc, 0, func(c *gin.Context, userID string) (any, error) {
 		return svc.DramaCanvas(userID, c.Param("id"))
 	}))

@@ -4,14 +4,62 @@ import (
 	dramadomain "yingce/backend/internal/drama"
 )
 
-// 短剧设置与模型选择是 internal/drama 的领域契约；app 只保留前端 JSON 兼容的类型名。
+// 短剧设置、契约与模型选择是 internal/drama 的领域类型；app 只保留前端 JSON 兼容的类型名。
 type (
-	DramaModelChoice  = dramadomain.ModelChoice
-	DramaModels       = dramadomain.Models
-	DramaTextThinking = dramadomain.TextThinking
-	DramaSkillRef     = dramadomain.SkillRef
-	DramaSettings     = dramadomain.Settings
-	dramaBibleMeta    = dramadomain.BibleMeta
+	DramaModelChoice              = dramadomain.ModelChoice
+	DramaModels                   = dramadomain.Models
+	DramaTextThinking             = dramadomain.TextThinking
+	DramaSkillRef                 = dramadomain.SkillRef
+	DramaSettings                 = dramadomain.Settings
+	dramaBibleMeta                = dramadomain.BibleMeta
+	DramaJobView                  = dramadomain.JobView
+	DramaChapterInput             = dramadomain.DramaChapterInput
+	CreateDramaRequest            = dramadomain.CreateDramaRequest
+	DramaDraftForm                = dramadomain.DramaDraftForm
+	DramaDraftView                = dramadomain.DramaDraftView
+	ProduceDramaChaptersRequest   = dramadomain.ProduceDramaChaptersRequest
+	ProduceDramaChaptersResult    = dramadomain.ProduceDramaChaptersResult
+	AddDramaEpisodeRequest        = dramadomain.AddDramaEpisodeRequest
+	UpdateDramaChapterRequest     = dramadomain.UpdateDramaChapterRequest
+	UpdateDramaEpisodeRequest     = dramadomain.UpdateDramaEpisodeRequest
+	InsertDramaShotRequest        = dramadomain.InsertDramaShotRequest
+	SetDramaCastImageRequest      = dramadomain.SetDramaCastImageRequest
+	AdoptDramaSegmentVideoRequest = dramadomain.AdoptDramaSegmentVideoRequest
+	DramaCanvasAssetsRequest      = dramadomain.DramaCanvasAssetsRequest
+	DramaCanvasAssetInput         = dramadomain.DramaCanvasAssetInput
+	DramaTakeView                 = dramadomain.DramaTakeView
+	DramaDialogueCheck            = dramadomain.DramaDialogueCheck
+	UpdateDramaSettingsRequest    = dramadomain.UpdateDramaSettingsRequest
+	DramaProductionView           = dramadomain.DramaProductionView
+	DramaEpisodeStats             = dramadomain.DramaEpisodeStats
+	DramaEpisodeRow               = dramadomain.DramaEpisodeRow
+	DramaInboxItem                = dramadomain.DramaInboxItem
+	DramaJobAttempt               = dramadomain.DramaJobAttempt
+	DramaJobTaskView              = dramadomain.DramaJobTaskView
+	DramaJobAttemptView           = dramadomain.DramaJobAttemptView
+	DramaJobDetail                = dramadomain.DramaJobDetail
+	DramaSummary                  = dramadomain.DramaSummary
+	DramaChapterRef               = dramadomain.DramaChapterRef
+	DramaEpisodeDetail            = dramadomain.DramaEpisodeDetail
+	UpdateDramaShotRequest        = dramadomain.UpdateDramaShotRequest
+	SetDramaCastVoiceRequest      = dramadomain.SetDramaCastVoiceRequest
+	DramaCastLookRequest          = dramadomain.DramaCastLookRequest
+	UpdateDramaCastRequest        = dramadomain.UpdateDramaCastRequest
+	RegenerateDramaCastsRequest   = dramadomain.RegenerateDramaCastsRequest
+	GenerateDramaSegmentsRequest  = dramadomain.GenerateDramaSegmentsRequest
+	DramaListRequest              = dramadomain.DramaListRequest
+	DramaListItem                 = dramadomain.DramaListItem
+	DramaModelOption              = dramadomain.DramaModelOption
+	DramaModelUnavailable         = dramadomain.DramaModelUnavailable
+	DramaModelCatalog             = dramadomain.DramaModelCatalog
+	DramaEstimateRequest          = dramadomain.DramaEstimateRequest
+	DramaEstimate                 = dramadomain.DramaEstimate
+	ReleaseDramaMediaRequest      = dramadomain.ReleaseDramaMediaRequest
+	DramaSegmentView              = dramadomain.SegmentView
+	DramaSegmentRequest           = dramadomain.SegmentRequest
+	DramaSegmentAudioReference    = dramadomain.SegmentAudioReference
+	DramaSegmentReference         = dramadomain.SegmentReference
+	UpdateDramaSegmentRequest     = dramadomain.UpdateSegmentRequest
 )
 
 const (
