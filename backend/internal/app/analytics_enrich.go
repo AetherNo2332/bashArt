@@ -10,7 +10,6 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/analytics"
-	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 )
 
@@ -40,10 +39,5 @@ func (s *Service) estimateCallCost(log *model.ApiCallLog) {
 }
 
 func (s *Service) EnrichAPICallLog(log *model.ApiCallLog, responseBody []byte) {
-	analytics.EnrichLog(log, responseBody, analytics.ProviderSemantics{
-		FailureDetails: generation.FailureDetails,
-		UserFacingError: func(statusCode int, body string) string {
-			return generation.UserFacingErrorMessage(generation.HTTPError{StatusCode: statusCode, Body: body})
-		},
-	})
+	analytics.EnrichLog(log, responseBody, analyticsDependencies())
 }

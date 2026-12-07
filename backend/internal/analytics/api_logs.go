@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"yingce/backend/internal/assets"
-	"yingce/backend/internal/billing"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
@@ -60,23 +59,23 @@ func isMediaCapability(capability string) bool {
 // DecorateLogs 填充渠道名、用户展示、订单计费快照与任务媒体预览。
 //
 // 历史日志允许读取逻辑删除渠道的名称，但只接收渠道名映射，不接触渠道密钥。
-func DecorateLogs(logs []model.ApiCallLog, decoration Decoration) error {
+func DecorateLogs(logs []model.ApiCallLog, decoration Decoration, dependencies Dependencies) error {
 	for index := range logs {
-		if err := decorateLog(&logs[index], decoration); err != nil {
+		if err := decorateLog(&logs[index], decoration, dependencies); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func decorateLog(log *model.ApiCallLog, decoration Decoration) error {
+func decorateLog(log *model.ApiCallLog, decoration Decoration, dependencies Dependencies) error {
 	log.StartedAt = logStartTime(*log)
 	log.ChannelName = channelDisplayName(log.ChannelID, decoration.ChannelNames)
 	if user, exists := decoration.Users[log.UserID]; exists {
 		log.UserDisplayName = user.DisplayName
 		log.UserAccount = user.Username
 	}
-	if err := decorateBilling(log, decoration.Orders); err != nil {
+	if err := decorateBilling(log, decoration.Orders, dependencies); err != nil {
 		return err
 	}
 	decorateTaskMedia(log, decoration.Tasks)
@@ -100,7 +99,7 @@ func channelDisplayName(channelID string, names map[string]string) string {
 	return "已删除渠道"
 }
 
-func decorateBilling(log *model.ApiCallLog, orders map[string]model.BillingOrder) error {
+func decorateBilling(log *model.ApiCallLog, orders map[string]model.BillingOrder, dependencies Dependencies) error {
 	if !log.Billable {
 		return nil
 	}
@@ -112,7 +111,7 @@ func decorateBilling(log *model.ApiCallLog, orders map[string]model.BillingOrder
 	log.BillingStatus = order.Status
 	if order.ChannelID == log.ChannelID {
 		log.CreditCostConfigured = order.CostPricing.Configured
-		cost, err := billing.BillingCreditCost(order)
+		cost, err := resolveCreditCost(dependencies, order)
 		if err != nil {
 			return err
 		}
@@ -216,15 +215,8 @@ func analyticsCSVRow(log model.ApiCallLog, records map[string]FinancialRecord) [
 	return []string{log.CreatedAt.Format(time.RFC3339), log.UserID, log.ChannelID, log.TaskID, log.Capability, log.RequestKind, log.Model, string(log.Status), strconv.Itoa(log.StatusCode), strconv.FormatInt(log.DurationMs, 10), inputTokens, outputTokens, cachedTokens, strconv.Itoa(log.MediaCount), strconv.Itoa(log.VideoSeconds), revenue, cost, profit, classifyAPICallError(log)}
 }
 
-// ProviderSemantics 由调用方注入供应商错误语义，避免 analytics 依赖 app 或
-// generation 的私有错误实现。
-type ProviderSemantics struct {
-	FailureDetails  func(payload map[string]any) (code string, message string)
-	UserFacingError func(statusCode int, body string) string
-}
-
 // EnrichLog 从上游响应体补全请求 ID、token 用量、媒体数量和失败摘要。
-func EnrichLog(log *model.ApiCallLog, responseBody []byte, semantics ProviderSemantics) {
+func EnrichLog(log *model.ApiCallLog, responseBody []byte, dependencies Dependencies) {
 	if log == nil {
 		return
 	}
@@ -232,16 +224,16 @@ func EnrichLog(log *model.ApiCallLog, responseBody []byte, semantics ProviderSem
 		log.ProviderRequestID = providerRequestIDFromPath(log.Path)
 	}
 	for _, payload := range ProviderResponsePayloads(responseBody) {
-		enrichPayload(log, payload, semantics)
+		enrichPayload(log, payload, dependencies)
 	}
-	enrichFailureSummary(log, responseBody, semantics)
+	enrichFailureSummary(log, responseBody, dependencies)
 }
 
-func enrichFailureSummary(log *model.ApiCallLog, responseBody []byte, semantics ProviderSemantics) {
-	if semantics.UserFacingError == nil || log.Status != model.ApiCallStatusFailed || log.StatusCode < 400 {
+func enrichFailureSummary(log *model.ApiCallLog, responseBody []byte, dependencies Dependencies) {
+	if dependencies.UserFacingError == nil || log.Status != model.ApiCallStatusFailed || log.StatusCode < 400 {
 		return
 	}
-	userMessage := semantics.UserFacingError(log.StatusCode, string(responseBody))
+	userMessage := dependencies.UserFacingError(log.StatusCode, string(responseBody))
 	detail := strings.TrimSpace(log.Error)
 	if detail == "" || detail == userMessage || strings.Contains(userMessage, "；上游："+detail) {
 		log.Error = userMessage
@@ -253,12 +245,12 @@ func enrichFailureSummary(log *model.ApiCallLog, responseBody []byte, semantics 
 	log.Error = kernel.TruncateRunes(userMessage+"；上游："+detail, 2_000)
 }
 
-func enrichPayload(log *model.ApiCallLog, payload map[string]any, semantics ProviderSemantics) {
+func enrichPayload(log *model.ApiCallLog, payload map[string]any, dependencies Dependencies) {
 	nestedTaskID := mergePayloadEnvelope(log, payload)
-	applyPayloadFailure(log, payload, semantics)
+	applyPayloadFailure(log, payload, dependencies)
 	applyPayloadUsage(log, payload)
 	applyProviderRequestID(log, payload, nestedTaskID)
-	applyProviderStatus(log, payload, semantics)
+	applyProviderStatus(log, payload, dependencies)
 	applyImageMediaCount(log, payload)
 }
 
@@ -288,11 +280,11 @@ func copyMissingFields(destination map[string]any, source map[string]any) {
 	}
 }
 
-func applyPayloadFailure(log *model.ApiCallLog, payload map[string]any, semantics ProviderSemantics) {
-	if log.Status != model.ApiCallStatusFailed || semantics.FailureDetails == nil {
+func applyPayloadFailure(log *model.ApiCallLog, payload map[string]any, dependencies Dependencies) {
+	if log.Status != model.ApiCallStatusFailed || dependencies.FailureDetails == nil {
 		return
 	}
-	errorCode, errorMessage := semantics.FailureDetails(payload)
+	errorCode, errorMessage := dependencies.FailureDetails(payload)
 	log.ErrorCode = errorCode
 	if errorMessage != "" {
 		log.Error = errorMessage
@@ -420,17 +412,17 @@ func applyProviderRequestID(log *model.ApiCallLog, payload map[string]any, neste
 	log.ProviderRequestID = kernel.FirstNonEmpty(nestedTaskID, log.ProviderRequestID)
 }
 
-func applyProviderStatus(log *model.ApiCallLog, payload map[string]any, semantics ProviderSemantics) {
+func applyProviderStatus(log *model.ApiCallLog, payload map[string]any, dependencies Dependencies) {
 	log.ProviderStatus = strings.ToLower(kernel.FirstNonEmpty(payloadString(payload, "status"), log.ProviderStatus))
 	providerStatus := protocol.NormalizeStatus(log.ProviderStatus)
 	if providerStatus != protocol.StatusFailed && providerStatus != protocol.StatusCancelled {
 		return
 	}
 	log.Status = model.ApiCallStatusFailed
-	if semantics.FailureDetails == nil {
+	if dependencies.FailureDetails == nil {
 		return
 	}
-	errorCode, errorMessage := semantics.FailureDetails(payload)
+	errorCode, errorMessage := dependencies.FailureDetails(payload)
 	log.ErrorCode = kernel.FirstNonEmpty(errorCode, log.ErrorCode)
 	log.Error = kernel.FirstNonEmpty(errorMessage, log.Error)
 }

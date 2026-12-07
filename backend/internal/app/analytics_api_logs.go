@@ -66,7 +66,7 @@ func (s *Service) decorateAPICallLogs(logs []model.ApiCallLog) error {
 		Users:        userRefs(users),
 		Tasks:        taskRefs(tasks),
 		Orders:       orders,
-	})
+	}, analyticsDependencies())
 }
 
 func channelNameRefs(channels []model.ModelChannel) map[string]string {

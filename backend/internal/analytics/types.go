@@ -1,10 +1,27 @@
 package analytics
 
 import (
+	"errors"
 	"time"
 
 	"yingce/backend/internal/model"
 )
+
+// ErrCreditCostPortMissing 表示调用方没有注入积分成本解析函数；需要成本时必须
+// 显式失败，不能静默按 0 计费。
+var ErrCreditCostPortMissing = errors.New("analytics: credit cost resolver is not configured")
+
+// CreditCostFunc 解析一个已结算订单的冻结成本快照。返回 *int64 以区分“明确 0
+// 成本”和“成本未知”；analytics 不 import billing。
+type CreditCostFunc func(model.BillingOrder) (*int64, error)
+
+// Dependencies 是调用方注入的域回调：积分成本、供应商失败详情和用户可读错误。
+// 缺失成本回调时，任何需要成本聚合的路径都会返回 ErrCreditCostPortMissing。
+type Dependencies struct {
+	CreditCost      CreditCostFunc
+	FailureDetails  func(payload map[string]any) (code string, message string)
+	UserFacingError func(statusCode int, body string) string
+}
 
 // Query 是管理端统计与明细查询的原始输入；空区间和时间格式由 NormalizeFilter 归一。
 type Query struct {

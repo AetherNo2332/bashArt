@@ -2,6 +2,7 @@ package analytics
 
 import (
 	"encoding/csv"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -204,7 +205,7 @@ func TestFinancialRecordsDeduplicatesAndSkipsAuxiliaryStages(t *testing.T) {
 	other.ID, other.BillingOrderID, other.RequestKind, other.CreatedAt = "other", "other", "create", now
 	logs := []model.ApiCallLog{first, retry, poll, unknown, reserved, other}
 
-	records, err := FinancialRecords(logs, orders)
+	records, err := FinancialRecords(logs, orders, Dependencies{CreditCost: testCreditCost})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +278,7 @@ func TestDecorateLogsBillingTaskAndChannelFallbacks(t *testing.T) {
 		},
 		Orders: map[string]model.BillingOrder{"order": settled},
 	}
-	if err := DecorateLogs(logs, decoration); err != nil {
+	if err := DecorateLogs(logs, decoration, Dependencies{CreditCost: testCreditCost}); err != nil {
 		t.Fatal(err)
 	}
 	if logs[0].ChannelName != "供应渠道" || logs[0].UserDisplayName != "创作者" || logs[0].UserAccount != "creator" {
@@ -328,7 +329,7 @@ func TestStripLogBodiesDoesNotLeakUpstreamSecrets(t *testing.T) {
 }
 
 func TestEnrichLogReadsUsageAndKeepsErrorsRedacted(t *testing.T) {
-	semantics := ProviderSemantics{
+	semantics := Dependencies{
 		FailureDetails: func(payload map[string]any) (string, string) {
 			if payload["error"] == nil {
 				return "", ""
@@ -427,5 +428,56 @@ func TestClassifyAPICallErrorCategories(t *testing.T) {
 		if got := classifyAPICallError(test.log); got != test.want {
 			t.Fatalf("classify(%+v) = %q, want %q", test.log, got, test.want)
 		}
+	}
+}
+
+// testCreditCost 模拟 billing.BillingCreditCost 的冻结快照口径：未配置成本返回
+// nil，已配置返回快照单价；测试不 import billing。
+func testCreditCost(order model.BillingOrder) (*int64, error) {
+	if !order.CostPricing.Configured {
+		return nil, nil
+	}
+	cost := order.CostPricing.UnitPriceMicrocredits
+	return &cost, nil
+}
+
+func TestCreditCostPortIsRequiredAndInvoked(t *testing.T) {
+	order := model.BillingOrder{
+		ID: "order", UserID: "u1", ChannelID: "c1", Status: model.BillingStatusSettled, ActualAmountMicrocredits: 900_000,
+		BillingCostSnapshot: model.BillingCostSnapshot{CostBillingMode: "fixed_request", CostQuantity: 1, CostPricing: model.CreditCostPricing{Configured: true, UnitPriceMicrocredits: 456_789}},
+	}
+	logs := []model.ApiCallLog{{ID: "log", UserID: "u1", ChannelID: "c1", BillingOrderID: "order", Billable: true, Capability: "text"}}
+	orders := map[string]model.BillingOrder{"order": order}
+
+	if _, err := FinancialRecords(logs, orders, Dependencies{}); !errors.Is(err, ErrCreditCostPortMissing) {
+		t.Fatalf("FinancialRecords without port = %v, want ErrCreditCostPortMissing", err)
+	}
+	if err := DecorateLogs(append([]model.ApiCallLog(nil), logs...), Decoration{Orders: orders}, Dependencies{}); !errors.Is(err, ErrCreditCostPortMissing) {
+		t.Fatalf("DecorateLogs without port = %v, want ErrCreditCostPortMissing", err)
+	}
+
+	calls := 0
+	dependencies := Dependencies{CreditCost: func(order model.BillingOrder) (*int64, error) {
+		calls++
+		cost := int64(42)
+		return &cost, nil
+	}}
+	records, err := FinancialRecords(logs, orders, dependencies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || records["log"].Cost == nil || *records["log"].Cost != 42 {
+		t.Fatalf("injected cost not used: calls=%d records=%+v", calls, records)
+	}
+
+	decorated := append([]model.ApiCallLog(nil), logs...)
+	if err := DecorateLogs(decorated, Decoration{Orders: orders}, dependencies); err != nil {
+		t.Fatal(err)
+	}
+	if decorated[0].CreditCostMicrocredits == nil || *decorated[0].CreditCostMicrocredits != 42 {
+		t.Fatalf("decorated injected cost = %+v", decorated[0].CreditCostMicrocredits)
+	}
+	if calls != 2 {
+		t.Fatalf("credit cost port calls = %d, want 2", calls)
 	}
 }

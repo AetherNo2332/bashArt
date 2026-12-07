@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"yingce/backend/internal/billing"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -459,7 +458,7 @@ func TasksWithLoggedRequests(tasks []TaskFact, logs []model.ApiCallLog) []TaskFa
 
 // FinancialRecords 把已结算订单归到首条可计费调用：重试、轮询不能重复计入收入，
 // 历史订单使用下单价格快照，缺失成本时不反查当前价格。
-func FinancialRecords(logs []model.ApiCallLog, orders map[string]model.BillingOrder) (map[string]FinancialRecord, error) {
+func FinancialRecords(logs []model.ApiCallLog, orders map[string]model.BillingOrder, dependencies Dependencies) (map[string]FinancialRecord, error) {
 	byOrder := make(map[string]model.ApiCallLog)
 	for _, log := range logs {
 		order, exists := orders[log.BillingOrderID]
@@ -478,13 +477,22 @@ func FinancialRecords(logs []model.ApiCallLog, orders map[string]model.BillingOr
 	records := make(map[string]FinancialRecord, len(byOrder))
 	for id, log := range byOrder {
 		order := orders[id]
-		cost, err := billing.BillingCreditCost(order)
+		cost, err := resolveCreditCost(dependencies, order)
 		if err != nil {
 			return nil, err
 		}
 		records[log.ID] = FinancialRecord{Log: log, Revenue: order.ActualAmountMicrocredits, Cost: cost}
 	}
 	return records, nil
+}
+
+// resolveCreditCost 是成本回调的唯一入口：未注入时 fail closed，已注入时直接转发，
+// 避免装饰和财务聚合各自复制一套 nil 判断。
+func resolveCreditCost(dependencies Dependencies, order model.BillingOrder) (*int64, error) {
+	if dependencies.CreditCost == nil {
+		return nil, ErrCreditCostPortMissing
+	}
+	return dependencies.CreditCost(order)
 }
 
 // AddFinancialRecord 把一个订单的实收和成本累加到财务汇总；只有全部订单都有

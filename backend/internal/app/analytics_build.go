@@ -6,10 +6,24 @@ package app
 
 import (
 	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/billing"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
 )
+
+// analyticsDependencies 是 app 侧唯一注入点：analytics 不 import billing/
+// generation，成本与供应商错误语义都由这里提供。
+func analyticsDependencies() analytics.Dependencies {
+	return analytics.Dependencies{
+		CreditCost:     billing.BillingCreditCost,
+		FailureDetails: generation.FailureDetails,
+		UserFacingError: func(statusCode int, body string) string {
+			return generation.UserFacingErrorMessage(generation.HTTPError{StatusCode: statusCode, Body: body})
+		},
+	}
+}
 
 func normalizeAnalyticsFilter(query AnalyticsQuery) repository.AnalyticsFilter {
 	return analyticsRepositoryFilter(analytics.NormalizeFilter(query))

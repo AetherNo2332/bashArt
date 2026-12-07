@@ -35,5 +35,5 @@ func (s *Service) analyticsFinancialRecords(logs []model.ApiCallLog) (map[string
 	if err != nil {
 		return nil, err
 	}
-	return analytics.FinancialRecords(logs, orders)
+	return analytics.FinancialRecords(logs, orders, analyticsDependencies())
 }

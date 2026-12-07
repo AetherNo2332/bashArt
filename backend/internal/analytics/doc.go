@@ -16,6 +16,7 @@
 //     in;
 //   - HTTP handling, permission checks and admin-only authorization decisions;
 //   - importing internal/app, internal/handler, internal/service,
-//     internal/repository or internal/task (v0.1 of this package only consumes
-//     read-only model snapshots and caller-provided provider semantics).
+//     internal/repository, internal/task or internal/billing (v0.1 of this
+//     package only consumes read-only model snapshots and caller-provided
+//     callbacks, including credit cost);
 package analytics
