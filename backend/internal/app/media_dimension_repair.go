@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"strings"
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/transcode"
 )
 
 // 视频入库时宽高可能未知（旧版本只探测时长），素材文档又曾把 0 改写成 1，素材库因此显示 1×1。
@@ -29,22 +29,35 @@ func (s *Service) repairResourceDimensions(ctx context.Context, resource *model.
 	if resource == nil {
 		return false
 	}
-	if resource.Width > 0 && resource.Height > 0 {
-		return true
-	}
-	if resource.Status != model.ResourceStatusReady || (!strings.HasPrefix(resource.MimeType, "video/") && !strings.HasPrefix(resource.MimeType, "image/")) {
-		return false
-	}
-	info, err := s.probeStoredResourceMedia(ctx, resource)
-	if err != nil || info.Width <= 0 || info.Height <= 0 {
-		return false
-	}
-	if _, err := s.repo.UpdateUnknownResourceDimensions(resource.UserID, resource.ID, info.Width, info.Height); err != nil {
+	result, err := transcode.RepairDimensions(ctx, transcode.DimensionTarget{
+		Ref:      transcode.ResourceRef{UserID: resource.UserID, ResourceID: resource.ID},
+		Ready:    resource.Status == model.ResourceStatusReady,
+		MimeType: resource.MimeType,
+		Current:  transcode.Dimensions{Width: resource.Width, Height: resource.Height},
+	}, func(ctx context.Context, _ transcode.ResourceRef) (transcode.ProbeResult, error) {
+		return s.probeStoredResourceMedia(ctx, resource)
+	}, dimensionStoreAdapter{repo: s.repo})
+	if err != nil {
 		slog.Warn("resource dimension repair failed", "resource", resource.ID, "error", err)
 		return false
 	}
-	resource.Width, resource.Height = info.Width, info.Height
+	if !result.Valid() {
+		return false
+	}
+	resource.Width, resource.Height = result.Dimensions.Width, result.Dimensions.Height
 	return true
+}
+
+type resourceDimensionUpdater interface {
+	UpdateUnknownResourceDimensions(userID string, id string, width int, height int) (bool, error)
+}
+
+type dimensionStoreAdapter struct {
+	repo resourceDimensionUpdater
+}
+
+func (s dimensionStoreAdapter) UpdateUnknownDimensions(_ context.Context, ref transcode.ResourceRef, dimensions transcode.Dimensions) (bool, error) {
+	return s.repo.UpdateUnknownResourceDimensions(ref.UserID, ref.ResourceID, dimensions.Width, dimensions.Height)
 }
 
 // assetDataWithDimensions 把真实宽高写进素材 data；只替换未知值（缺失、≤1，旧版本用 1 占位）。
