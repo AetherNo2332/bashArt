@@ -11,6 +11,7 @@ import (
 	"errors"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/transcode"
 )
 
 // stsdBox 构造仅含 first-sample-entry fourcc 的最小 stsd box（置于 moov 切片内）。
@@ -174,5 +175,23 @@ func TestPersistPlaybackResourceReturnsAfterExhaustedRetries(t *testing.T) {
 	}
 	if saver.calls != playbackPersistAttempts {
 		t.Fatalf("calls = %d, want %d", saver.calls, playbackPersistAttempts)
+	}
+}
+
+func TestOpenResourcePlaybackRangeReturnsNotReady(t *testing.T) {
+	service, db := newMediaRecoveryTestService(t)
+	cases := []model.Resource{
+		{ID: "res-processing", UserID: "user-1", Kind: "video", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "source.mp4", PlaybackStatus: model.PlaybackStatusProcessing},
+		{ID: "res-empty-key", UserID: "user-1", Kind: "video", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "source.mp4", PlaybackStatus: model.PlaybackStatusReady},
+		{ID: "res-remote", UserID: "user-1", Kind: "video", Status: model.ResourceStatusReady, Provider: "oss", ObjectKey: "source.mp4", PlaybackStatus: model.PlaybackStatusReady, PlaybackObjectKey: "res-remote.mp4"},
+		{ID: "res-pending", UserID: "user-1", Kind: "video", Status: model.ResourceStatusPending, Provider: "local", ObjectKey: "source.mp4", PlaybackStatus: model.PlaybackStatusReady, PlaybackObjectKey: "res-pending.mp4"},
+	}
+	for i := range cases {
+		if err := db.Create(&cases[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.OpenResourcePlaybackRange("user-1", cases[i].ID); !errors.Is(err, ErrPlaybackNotReady) || !errors.Is(err, transcode.ErrPlaybackNotReady) {
+			t.Fatalf("%s: err = %v, want compatible ErrPlaybackNotReady", cases[i].ID, err)
+		}
 	}
 }
