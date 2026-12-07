@@ -235,6 +235,8 @@ export async function executeCanvasCliCommand(canvasId: string, command: string,
     });
 }
 
+type AgentStreamAttempt = { status?: number; invalid: boolean; messageError?: unknown };
+
 function streamURL(url: string, cursor: number): string {
     const hashIndex = url.indexOf("#");
     const hash = hashIndex >= 0 ? url.slice(hashIndex) : "";
@@ -258,9 +260,8 @@ export function subscribeAgentEvents(
     let lastStatusKey = "";
     let failures = 0;
     let connectedAt = 0;
-    let responseStatus: number | undefined;
-    let invalidStream = false;
-    let messageError: unknown;
+    let generation = 0;
+    let currentAttempt: AgentStreamAttempt | undefined;
     let finished = false;
     let disconnected = false;
     let handle: SSEHandle | undefined;
@@ -268,14 +269,13 @@ export function subscribeAgentEvents(
         if (finished || controller.signal.aborted) return;
         onEvent({ eventId: `${runId}:snapshot:${++localSeq}`, runId, seq: 0, type, payload, localSeq, createdAt: new Date().toISOString() });
     };
-    const streamFailure = () =>
-        invalidStream
-            ? new AgentStreamError(responseStatus ?? 0)
-            : messageError instanceof Error
-              ? messageError
-              : responseStatus !== undefined && responseStatus >= 400
-                ? new AgentStreamError(responseStatus)
-                : new Error("Agent 连接已中断，运行仍保留，可重新连接");
+    const streamFailure = () => {
+        const attempt = currentAttempt;
+        if (attempt?.invalid) return new AgentStreamError(attempt.status ?? 0);
+        if (attempt?.messageError instanceof Error) return attempt.messageError;
+        if (attempt?.status !== undefined && attempt.status >= 400) return new AgentStreamError(attempt.status);
+        return new Error("Agent 连接已中断，运行仍保留，可重新连接");
+    };
     const disconnect = (error: unknown) => {
         if (finished) return;
         finished = true;
@@ -294,20 +294,37 @@ export function subscribeAgentEvents(
     const timeoutMs = options.timeoutMs ?? 45_000;
     const transport = createSSETransport({
         fetch: async (input, init) => {
-            responseStatus = undefined;
-            invalidStream = false;
-            messageError = undefined;
+            const attempt: AgentStreamAttempt = { invalid: false };
+            const attemptGeneration = ++generation;
+            currentAttempt = attempt;
+            const isCurrent = () => attemptGeneration === generation && !finished;
             const headers = { ...(init?.headers as Record<string, string> | undefined), "Last-Event-ID": String(cursor) };
             const response = await fetch(streamURL(String(input), cursor), { ...init, headers });
-            responseStatus = response.status;
+            if (!isCurrent()) {
+                // A superseded attempt may only release its own body.
+                await response.body?.cancel().catch(() => undefined);
+                throw new Error("Agent event attempt superseded");
+            }
+            attempt.status = response.status;
             if (!response.ok) return response;
             const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-            if (response.body && contentType.includes("text/event-stream")) return response;
-            // A successful 2xx without an event stream is a transient/incompatible
-            // answer, not a fatal auth/routing failure: retry within the consumer budget.
-            invalidStream = true;
-            await response.body?.cancel().catch(() => undefined);
-            throw new Error("Agent 事件流格式无效，稍后重试");
+            if (!response.body || !contentType.includes("text/event-stream")) {
+                // A successful 2xx without an event stream is a transient/incompatible
+                // answer, not a fatal auth/routing failure: retry within the consumer budget.
+                attempt.invalid = true;
+                await response.body?.cancel().catch(() => undefined);
+                throw new Error("Agent 事件流格式无效，稍后重试");
+            }
+            const body = response.body.pipeThrough(
+                new TransformStream<Uint8Array, Uint8Array>({
+                    transform(chunk, controller) {
+                        // Comment heartbeats (`: heartbeat`) never reach onMessage.
+                        if (isCurrent() && connectedAt > 0 && Date.now() - connectedAt >= 30_000) failures = 0;
+                        controller.enqueue(chunk);
+                    },
+                }),
+            );
+            return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
         },
         heartbeatTimeoutMs: timeoutMs,
         connectTimeoutMs: timeoutMs,
@@ -330,9 +347,6 @@ export function subscribeAgentEvents(
         onMessage(message) {
             if (finished) return;
             try {
-                // A repeated initial snapshot is not a healthy connection.
-                // Sustained traffic after 30s of health resets the budget.
-                if (connectedAt > 0 && Date.now() - connectedAt >= 30_000) failures = 0;
                 const value: unknown = JSON.parse(message.data);
                 if (message.event === "agent_event") {
                     const event = value as AgentEvent;
@@ -377,7 +391,7 @@ export function subscribeAgentEvents(
                     throw new Error("Agent 状态读取失败");
                 }
             } catch (error) {
-                messageError = error;
+                if (currentAttempt) currentAttempt.messageError = error;
                 throw error;
             }
         },
@@ -398,7 +412,7 @@ export function subscribeAgentEvents(
         },
         onError() {
             if (finished) return;
-            disconnect(new AgentStreamError(responseStatus ?? 0));
+            disconnect(new AgentStreamError(currentAttempt?.status ?? 0));
         },
     });
     return () => {

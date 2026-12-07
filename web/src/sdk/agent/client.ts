@@ -181,7 +181,8 @@ export function createAgentClient<R extends AgentRunSnapshot = AgentRunSnapshot>
         if (opts.signal?.aborted) return;
         const idleTimeoutMs = opts.idleTimeoutMs ?? 45_000;
         let failures = 0;
-        let attempt: StreamAttempt = { retryAfterMs: 0, ended: false, invalid: false };
+        let generation = 0;
+        let currentAttempt: StreamAttempt | undefined;
         let pendingRetryDelay: number | undefined;
         await new Promise<void>((resolve, reject) => {
             let settled = false;
@@ -195,22 +196,31 @@ export function createAgentClient<R extends AgentRunSnapshot = AgentRunSnapshot>
             };
             const onAbort = () => finish(resolve);
             const streamError = (): Error => {
-                if (attempt.status !== undefined && (attempt.status < 200 || attempt.status >= 300)) {
+                const attempt = currentAttempt;
+                if (attempt?.status !== undefined && (attempt.status < 200 || attempt.status >= 300)) {
                     const status = attempt.status;
                     return new AgentRequestError(status, status, `http_${status}`, "Agent 事件流不可用", status >= 500 || [408, 429].includes(status), attempt.retryAfterMs);
                 }
-                if (attempt.invalid) return new AgentRequestError(502, 502, "agent_stream_invalid", "Agent 事件流格式无效", false);
-                if (attempt.failure !== undefined) return attempt.failure instanceof Error ? attempt.failure : new Error("Agent 事件流读取失败");
-                if (attempt.ended) return new AgentRequestError(0, 0, "agent_stream_ended", "Agent 事件连接中断，可用当前游标继续读取", true);
+                if (attempt?.invalid) return new AgentRequestError(502, 502, "agent_stream_invalid", "Agent 事件流格式无效", false);
+                if (attempt?.failure !== undefined) return attempt.failure instanceof Error ? attempt.failure : new Error("Agent 事件流读取失败");
+                if (attempt?.ended) return new AgentRequestError(0, 0, "agent_stream_ended", "Agent 事件连接中断，可用当前游标继续读取", true);
                 return new AgentRequestError(0, 0, "agent_stream_timeout", "Agent 事件连接中断，可用当前游标继续读取", true);
             };
             const transport = createSSETransport({
                 fetch: async (input, init) => {
-                    attempt = { retryAfterMs: 0, ended: false, invalid: false };
+                    const attempt: StreamAttempt = { retryAfterMs: 0, ended: false, invalid: false };
+                    const attemptGeneration = ++generation;
+                    currentAttempt = attempt;
+                    const isCurrent = () => attemptGeneration === generation && !settled;
                     const path = streamURL(String(input), cursor);
                     const headers = { ...(init?.headers as Record<string, string> | undefined), "Last-Event-ID": String(cursor) };
                     try {
                         const response = await options.transport.openEvents({ method: "GET", path, headers, signal: init?.signal ?? undefined });
+                        if (!isCurrent()) {
+                            // A superseded attempt may only release its own body.
+                            await response.body?.cancel().catch(() => undefined);
+                            throw new Error("Agent event attempt superseded");
+                        }
                         attempt.status = response.status;
                         attempt.retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
                         const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
@@ -218,16 +228,34 @@ export function createAgentClient<R extends AgentRunSnapshot = AgentRunSnapshot>
                             if (response.ok) attempt.invalid = true;
                             return response;
                         }
-                        const body = response.body.pipeThrough(
-                            new TransformStream<Uint8Array, Uint8Array>({
-                                flush() {
-                                    attempt.ended = true;
-                                },
-                            }),
-                        );
+                        const reader = response.body.getReader();
+                        const body = new ReadableStream<Uint8Array>({
+                            async pull(controller) {
+                                try {
+                                    const { value, done } = await reader.read();
+                                    if (!isCurrent()) {
+                                        await reader.cancel().catch(() => undefined);
+                                        controller.close();
+                                        return;
+                                    }
+                                    if (done) {
+                                        attempt.ended = true;
+                                        controller.close();
+                                        return;
+                                    }
+                                    controller.enqueue(value);
+                                } catch (error) {
+                                    if (isCurrent()) attempt.failure = error;
+                                    controller.error(error);
+                                }
+                            },
+                            cancel(reason) {
+                                return reader.cancel(reason);
+                            },
+                        });
                         return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
                     } catch (error) {
-                        if (!init?.signal?.aborted) attempt.failure = error;
+                        if (isCurrent() && !init?.signal?.aborted) attempt.failure = error;
                         throw error;
                     }
                 },
@@ -268,18 +296,19 @@ export function createAgentClient<R extends AgentRunSnapshot = AgentRunSnapshot>
                             failures = 0;
                         }
                     } catch (error) {
-                        attempt.failure = error;
+                        if (currentAttempt) currentAttempt.failure = error;
                         throw error;
                     }
                 },
                 onConnectionChange(state) {
                     if (state !== "reconnecting" || settled) return;
                     failures += 1;
-                    if (attempt.retryAfterMs > 10_000 || failures > maxRetries) {
+                    const retryAfterMs = currentAttempt?.retryAfterMs ?? 0;
+                    if (retryAfterMs > 10_000 || failures > maxRetries) {
                         finish(() => reject(streamError()));
                         return;
                     }
-                    pendingRetryDelay = Math.max(retryDelay(failures), attempt.retryAfterMs);
+                    pendingRetryDelay = Math.max(retryDelay(failures), retryAfterMs);
                 },
                 onError() {
                     finish(() => reject(streamError()));

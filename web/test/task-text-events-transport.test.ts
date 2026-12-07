@@ -111,6 +111,70 @@ describe("task text SSE via event-bus transport", () => {
         expect(wallet).toEqual(["updated"]);
     });
 
+    test("terminal closes the stream before the authoritative task GET completes", async () => {
+        const task = runningTask();
+        let streamCalls = 0;
+        let queryCalls = 0;
+        apiClient.defaults.adapter = async (config) => {
+            queryCalls += 1;
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            return { config, status: 200, statusText: "", headers: {}, data: { code: 0, data: { ...task, status: "succeeded" }, msg: "ok" } };
+        };
+        globalThis.fetch = (async () => {
+            streamCalls += 1;
+            return streamCalls === 1 ? sseResponse('event: terminal\ndata: {"finalText":"done"}\n\n') : new Response("temporarily unavailable", { status: 503 });
+        }) as typeof fetch;
+
+        const result = await waitForGenerationTask(task.id, { initialTask: task, useTextEvents: true, intervalMs: 5, timeoutMs: 1000 });
+
+        expect(result.status).toBe("succeeded");
+        expect(streamCalls).toBe(1);
+        expect(queryCalls).toBe(1);
+    });
+
+    test("a terminal frame whose authoritative task is still running resumes listening", async () => {
+        const task = runningTask();
+        let streamCalls = 0;
+        let queryCalls = 0;
+        apiClient.defaults.adapter = async (config) => {
+            queryCalls += 1;
+            return { config, status: 200, statusText: "", headers: {}, data: { code: 0, data: queryCalls === 1 ? task : { ...task, status: "succeeded" }, msg: "ok" } };
+        };
+        globalThis.fetch = (async () => {
+            streamCalls += 1;
+            return sseResponse('event: terminal\ndata: {"finalText":"done"}\n\n');
+        }) as typeof fetch;
+
+        const result = await waitForGenerationTask(task.id, { initialTask: task, useTextEvents: true, intervalMs: 5, timeoutMs: 1000 });
+
+        expect(result.status).toBe("succeeded");
+        expect(streamCalls).toBe(2);
+        expect(queryCalls).toBe(2);
+    });
+
+    test("abort triggered by the initial task update never opens a stream", async () => {
+        const controller = new AbortController();
+        let streamCalls = 0;
+        apiClient.defaults.adapter = async (config) => ({ config, status: 200, statusText: "", headers: {}, data: { code: 0, data: runningTask(), msg: "ok" } });
+        globalThis.fetch = (async () => {
+            streamCalls += 1;
+            return sseResponse("");
+        }) as typeof fetch;
+
+        const error = await waitForGenerationTask("task-1", {
+            signal: controller.signal,
+            useTextEvents: true,
+            intervalMs: 5,
+            timeoutMs: 50,
+            onTaskUpdate() {
+                controller.abort();
+            },
+        }).catch((reason: unknown) => reason);
+
+        expect(error).toMatchObject({ name: "AbortError" });
+        expect(streamCalls).toBe(0);
+    });
+
     test("agent text streams replay from an empty text even when the task carries a draft", async () => {
         const task = runningTask({ type: "agent_text", textDraft: "旧草稿" });
         const texts: string[] = [];
@@ -168,6 +232,39 @@ describe("task text SSE via event-bus transport", () => {
 
         expect(error).toMatchObject({ message: "任务文本流同步失败：任务文本流连接提前结束" });
         expect(calls.length).toBeGreaterThanOrEqual(2);
+    });
+
+    test("a late failure from an aborted attempt cannot replace the current attempt message", async () => {
+        const nativeSetTimeout = globalThis.setTimeout;
+        let acceleratedConnectTimeout = false;
+        let rejectLate!: (error: Error) => void;
+        const late = new Promise<Response>((_resolve, reject) => {
+            rejectLate = reject;
+        });
+        let streamCalls = 0;
+        // Accelerate only the first transport connect timeout so attempt 2 can start
+        // before attempt 1's fetch settles.
+        globalThis.setTimeout = ((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
+            if (ms === 45_000 && !acceleratedConnectTimeout) {
+                acceleratedConnectTimeout = true;
+                return nativeSetTimeout(fn, 0, ...args);
+            }
+            return nativeSetTimeout(fn, ms, ...args);
+        }) as typeof setTimeout;
+        globalThis.fetch = (async () => {
+            streamCalls += 1;
+            if (streamCalls === 1) return late;
+            if (streamCalls === 2) nativeSetTimeout(() => rejectLate(new Error("late network failure")), 1);
+            return sseResponse("");
+        }) as typeof fetch;
+        try {
+            const error = await waitForGenerationTask("task-1", { initialTask: runningTask(), useTextEvents: true, intervalMs: 5, timeoutMs: 200 }).catch((reason: unknown) => reason);
+
+            expect(error).toMatchObject({ message: "任务文本流同步失败：任务文本流连接提前结束" });
+            expect(streamCalls).toBeGreaterThanOrEqual(2);
+        } finally {
+            globalThis.setTimeout = nativeSetTimeout;
+        }
     });
 
     test("network failures keep their own message until the overall timeout", async () => {

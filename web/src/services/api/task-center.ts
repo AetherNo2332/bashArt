@@ -571,7 +571,11 @@ type TaskTextStreamResponseSnapshot = {
 };
 
 async function waitForGenerationTaskTextEvents(id: string, options: WaitForGenerationTaskOptions) {
-    if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const abortError = () => new DOMException("Aborted", "AbortError");
+    const throwIfAborted = () => {
+        if (options.signal?.aborted) throw abortError();
+    };
+    throwIfAborted();
     const startedAt = Date.now();
     const intervalMs = options.intervalMs || 1000;
     let lastTask = options.initialTask;
@@ -581,184 +585,236 @@ async function waitForGenerationTaskTextEvents(id: string, options: WaitForGener
     let fullText = options.textEventsSource === "agent" ? "" : lastTask?.textDraft || "";
     let lastStreamError: unknown;
     if (!lastTask) {
-        lastTask = await queryGenerationTask(id, { signal: options.signal });
+        try {
+            lastTask = await queryGenerationTask(id, { signal: options.signal });
+        } catch (error) {
+            if (options.signal?.aborted) throw abortError();
+            throw error;
+        }
+        throwIfAborted();
         options.onTaskUpdate?.(lastTask);
+        // onTaskUpdate 可能同步取消等待；此时不能进入建流。
+        throwIfAborted();
     }
     const timeoutMs = options.timeoutMs || taskWaitTimeoutMs(lastTask);
     const remainingMs = timeoutMs - (Date.now() - startedAt);
     if (remainingMs <= 0) throw taskTextStreamTimeoutError(lastStreamError);
     const base = String(apiBaseURL).replace(/\/+$/, "");
     const path = options.textEventsSource === "agent" ? `/agent/runs/${encodeURIComponent(id)}/events` : `/tasks/${encodeURIComponent(id)}/text-events`;
-    let responseSnapshot: TaskTextStreamResponseSnapshot | undefined;
-    let pendingStreamError: unknown;
-    // The shared transport tracks its own cursor. The task text contract only
-    // sends `?after=<numeric sequence>` and no Last-Event-ID, so the adapter
-    // rewrites the URL from the task-domain cursor and strips that header.
-    const taskFetch: typeof fetch = async (input, init) => {
-        let response: Response;
-        try {
-            response = await fetch(rewriteTaskTextStreamCursor(String(input), lastEventId), { ...init, headers: withoutLastEventId(init?.headers) });
-        } catch (error) {
-            // 连接被 transport 主动终止（watchdog/close）不代表网络错误，不覆盖失败文案。
-            if (!init?.signal?.aborted) pendingStreamError = error;
-            throw error;
-        }
-        const contentType = response.headers.get("content-type") || "";
-        if (!response.ok) {
-            const message = await taskTextStreamHTTPError(response);
-            responseSnapshot = { status: response.status, contentType, message };
-            // 408/429/5xx are retryable to the shared transport, but task text
-            // streams keep their original contract: any non-2xx is fatal.
-            const status = response.status === 408 || response.status === 429 || (response.status >= 500 && response.status <= 599) ? 400 : response.status;
-            return new Response(null, { status, statusText: response.statusText, headers: response.headers });
-        }
-        responseSnapshot = { status: response.status, contentType };
-        if (!response.body) {
-            pendingStreamError = new Error("任务文本流不可用");
-            return new Response(
-                new ReadableStream<Uint8Array>({
-                    start(controller) {
-                        controller.close();
-                    },
-                }),
-                { status: response.status, headers: response.headers },
-            );
-        }
-        return response;
-    };
     return new Promise<GenerationTask>((resolve, reject) => {
         let settled = false;
-        let terminalQuery: Promise<void> | undefined;
+        let confirmingTerminal = false;
         let handle: SSEHandle | undefined;
         let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+        let resumeTimer: ReturnType<typeof setTimeout> | undefined;
         const settle = (settler: () => void) => {
             if (settled) return;
             settled = true;
             if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+            if (resumeTimer !== undefined) clearTimeout(resumeTimer);
             options.signal?.removeEventListener("abort", onAbort);
             handle?.close();
             settler();
         };
         const resolveTask = (task: GenerationTask) => settle(() => resolve(task));
         const rejectTask = (error: unknown) => settle(() => reject(error));
-        const onAbort = () => rejectTask(new DOMException("Aborted", "AbortError"));
-        const completeTerminal = () => {
-            if (settled || terminalQuery) return;
-            terminalQuery = (async () => {
-                try {
-                    const completed = await queryGenerationTask(id, { signal: options.signal });
-                    if (settled) return;
-                    options.onTaskUpdate?.(completed);
-                    window.dispatchEvent(new CustomEvent("wallet:updated"));
-                    if (completed.status === "succeeded") {
-                        resolveTask(completed);
-                        return;
-                    }
-                    if (completed.status === "failed" || completed.status === "cancelled") {
-                        rejectTask(terminalTaskError(completed));
-                        return;
-                    }
-                    // 后端文本已终结但状态尚未落终态时继续等待流/整体超时。
-                    lastStreamError = new Error("任务文本流连接提前结束");
-                } catch (error) {
-                    if (settled) return;
-                    if (options.signal?.aborted) {
-                        rejectTask(new DOMException("Aborted", "AbortError"));
-                        return;
-                    }
-                    // 会话已切换时不再重试旧账号的任务流。
-                    if (error instanceof StaleSessionScopeError) {
-                        rejectTask(error);
-                        return;
-                    }
-                    lastStreamError = error;
-                } finally {
-                    terminalQuery = undefined;
-                }
-            })();
-        };
-        let attemptMessageError: unknown;
-        const handleTaskTextStreamMessage = (message: SSEMessage) => {
-            let payload: Record<string, unknown>;
-            try {
-                payload = asTaskTextStreamRecord(JSON.parse(message.data));
-            } catch {
-                throw new Error("任务文本流返回了无效数据");
-            }
-            if (message.event === "delta") {
-                const sequence = numberValue(payload.sequence) || taskTextStreamSequence(message.id);
-                if (sequence <= lastEventId) return;
-                const content = typeof payload.content === "string" ? payload.content : "";
-                lastEventId = sequence;
-                if (!content) return;
-                fullText += content;
-                options.onTextDelta?.(fullText);
-                if (lastTask) {
-                    lastTask = { ...lastTask, textDraft: fullText };
-                    options.onTaskUpdate?.(lastTask);
-                }
-                return;
-            }
-            if (message.event === "progress") {
-                if (!lastTask) return;
-                lastTask = {
-                    ...lastTask,
-                    ...(isTaskStatus(payload.status) ? { status: payload.status } : {}),
-                    ...(typeof payload.stage === "string" ? { stage: payload.stage } : {}),
-                    ...(numberValue(payload.progress) !== undefined ? { progress: numberValue(payload.progress) } : {}),
-                };
-                options.onTaskUpdate?.(lastTask);
-                return;
-            }
-            if (message.event === "terminal") {
-                if (typeof payload.finalText === "string" && payload.finalText !== fullText) {
-                    fullText = payload.finalText;
-                    options.onTextDelta?.(fullText);
-                }
-                completeTerminal();
-                return;
-            }
-            if (message.event === "error") throw new Error(typeof payload.message === "string" ? payload.message : "任务文本流不可用");
-        };
-        const onMessage = (message: SSEMessage) => {
-            if (settled) return;
-            try {
-                handleTaskTextStreamMessage(message);
-            } catch (error) {
-                // 保留本帧的错误文案，重连时不能让“连接提前结束”覆盖真实失败原因。
-                attemptMessageError = error;
-                throw error;
-            }
-        };
-        const transport = createSSETransport({
-            fetch: taskFetch,
-            backoffBaseMs: intervalMs,
-            backoffMaxMs: intervalMs,
-            jitter: 0,
-            maxRetries: Number.POSITIVE_INFINITY,
-        });
-        options.signal?.addEventListener("abort", onAbort, { once: true });
-        timeoutTimer = setTimeout(() => rejectTask(taskTextStreamTimeoutError(lastStreamError)), remainingMs);
-        handle = transport.subscribe({
-            url: `${base}${path}`,
-            signal: options.signal,
-            onMessage,
-            onConnectionChange: (state) => {
-                if (state !== "reconnecting" || settled) return;
-                lastStreamError = attemptMessageError ?? pendingStreamError ?? new Error("任务文本流连接提前结束");
-                attemptMessageError = undefined;
-                pendingStreamError = undefined;
-            },
-            onError: (error) => {
+        const onAbort = () => rejectTask(abortError());
+        const scheduleResume = () => {
+            if (settled || options.signal?.aborted) return;
+            resumeTimer = setTimeout(() => {
+                resumeTimer = undefined;
                 if (settled) return;
                 if (options.signal?.aborted) {
-                    rejectTask(new DOMException("Aborted", "AbortError"));
+                    rejectTask(abortError());
                     return;
                 }
-                rejectTask(taskTextStreamFatalError(responseSnapshot, error));
-            },
-        });
-        if (settled) handle.close();
+                confirmingTerminal = false;
+                startStream();
+            }, intervalMs);
+        };
+        const confirmTerminal = async () => {
+            try {
+                const completed = await queryGenerationTask(id, { signal: options.signal });
+                if (settled) return;
+                options.onTaskUpdate?.(completed);
+                if (settled) return;
+                window.dispatchEvent(new CustomEvent("wallet:updated"));
+                if (completed.status === "succeeded") {
+                    resolveTask(completed);
+                    return;
+                }
+                if (completed.status === "failed" || completed.status === "cancelled") {
+                    rejectTask(terminalTaskError(completed));
+                    return;
+                }
+                // 权威状态仍未落终态：恢复监听，由整体 timeout 兜底。
+                lastStreamError = new Error("任务文本流连接提前结束");
+                scheduleResume();
+            } catch (error) {
+                if (settled) return;
+                if (options.signal?.aborted) {
+                    rejectTask(abortError());
+                    return;
+                }
+                // 会话已切换时不再重试旧账号的任务流。
+                if (error instanceof StaleSessionScopeError) {
+                    rejectTask(error);
+                    return;
+                }
+                // 权威查询可恢复失败：继续监听，避免把结果读取失败误报为生成失败。
+                lastStreamError = error;
+                scheduleResume();
+            }
+        };
+        const completeTerminal = () => {
+            if (settled || confirmingTerminal) return;
+            confirmingTerminal = true;
+            // terminal 的权威 GET 必须先于任何新流；先关掉当前 transport，
+            // 避免 EOF 后的自动重连用下一条流的 HTTP 错误覆盖真实结果。
+            handle?.close();
+            void confirmTerminal();
+        };
+        function startStream() {
+            if (settled || confirmingTerminal) return;
+            if (options.signal?.aborted) {
+                rejectTask(abortError());
+                return;
+            }
+            let attemptGeneration = 0;
+            let attemptSnapshot: TaskTextStreamResponseSnapshot | undefined;
+            let attemptStreamError: unknown;
+            let attemptMessageError: unknown;
+            // 每次尝试只允许最新请求写自己的元数据；迟到响应由 transport 丢弃，
+            // 这里也不得污染当前尝试的 fatal / 超时判定。
+            const taskFetch: typeof fetch = async (input, init) => {
+                const generation = ++attemptGeneration;
+                attemptSnapshot = undefined;
+                attemptStreamError = undefined;
+                attemptMessageError = undefined;
+                let response: Response;
+                try {
+                    response = await fetch(rewriteTaskTextStreamCursor(String(input), lastEventId), { ...init, headers: withoutLastEventId(init?.headers) });
+                } catch (error) {
+                    // 连接被 transport 主动终止（watchdog/close）不代表网络错误，不覆盖失败文案。
+                    if (generation === attemptGeneration && !init?.signal?.aborted) attemptStreamError = error;
+                    throw error;
+                }
+                if (generation !== attemptGeneration) return response;
+                const contentType = response.headers.get("content-type") || "";
+                if (!response.ok) {
+                    const message = await taskTextStreamHTTPError(response);
+                    // 408/429/5xx are retryable to the shared transport, but task text
+                    // streams keep their original contract: any non-2xx is fatal.
+                    const status = response.status === 408 || response.status === 429 || (response.status >= 500 && response.status <= 599) ? 400 : response.status;
+                    if (generation === attemptGeneration) attemptSnapshot = { status: response.status, contentType, message };
+                    return new Response(null, { status, statusText: response.statusText, headers: response.headers });
+                }
+                attemptSnapshot = { status: response.status, contentType };
+                if (!response.body) {
+                    attemptStreamError = new Error("任务文本流不可用");
+                    return new Response(
+                        new ReadableStream<Uint8Array>({
+                            start(controller) {
+                                controller.close();
+                            },
+                        }),
+                        { status: response.status, headers: response.headers },
+                    );
+                }
+                return response;
+            };
+            const handleTaskTextStreamMessage = (message: SSEMessage) => {
+                let payload: Record<string, unknown>;
+                try {
+                    payload = asTaskTextStreamRecord(JSON.parse(message.data));
+                } catch {
+                    throw new Error("任务文本流返回了无效数据");
+                }
+                if (message.event === "delta") {
+                    const sequence = numberValue(payload.sequence) || taskTextStreamSequence(message.id);
+                    if (sequence <= lastEventId) return;
+                    const content = typeof payload.content === "string" ? payload.content : "";
+                    lastEventId = sequence;
+                    if (!content) return;
+                    fullText += content;
+                    options.onTextDelta?.(fullText);
+                    if (lastTask) {
+                        lastTask = { ...lastTask, textDraft: fullText };
+                        options.onTaskUpdate?.(lastTask);
+                    }
+                    return;
+                }
+                if (message.event === "progress") {
+                    if (!lastTask) return;
+                    lastTask = {
+                        ...lastTask,
+                        ...(isTaskStatus(payload.status) ? { status: payload.status } : {}),
+                        ...(typeof payload.stage === "string" ? { stage: payload.stage } : {}),
+                        ...(numberValue(payload.progress) !== undefined ? { progress: numberValue(payload.progress) } : {}),
+                    };
+                    options.onTaskUpdate?.(lastTask);
+                    return;
+                }
+                if (message.event === "terminal") {
+                    if (typeof payload.finalText === "string" && payload.finalText !== fullText) {
+                        fullText = payload.finalText;
+                        options.onTextDelta?.(fullText);
+                    }
+                    completeTerminal();
+                    return;
+                }
+                if (message.event === "error") throw new Error(typeof payload.message === "string" ? payload.message : "任务文本流不可用");
+            };
+            const onMessage = (message: SSEMessage) => {
+                if (settled) return;
+                try {
+                    handleTaskTextStreamMessage(message);
+                } catch (error) {
+                    // 保留本帧的错误文案，重连时不能让“连接提前结束”覆盖真实失败原因。
+                    attemptMessageError = error;
+                    throw error;
+                }
+            };
+            const transport = createSSETransport({
+                fetch: taskFetch,
+                backoffBaseMs: intervalMs,
+                backoffMaxMs: intervalMs,
+                jitter: 0,
+                maxRetries: Number.POSITIVE_INFINITY,
+            });
+            handle = transport.subscribe({
+                url: `${base}${path}`,
+                signal: options.signal,
+                onMessage,
+                onConnectionChange: (state) => {
+                    if (state !== "reconnecting" || settled || confirmingTerminal) return;
+                    lastStreamError = attemptMessageError ?? attemptStreamError ?? new Error("任务文本流连接提前结束");
+                    attemptMessageError = undefined;
+                    attemptStreamError = undefined;
+                    attemptSnapshot = undefined;
+                },
+                onError: (error) => {
+                    if (settled || confirmingTerminal) return;
+                    if (options.signal?.aborted) {
+                        rejectTask(abortError());
+                        return;
+                    }
+                    rejectTask(taskTextStreamFatalError(attemptSnapshot, error));
+                },
+            });
+            if (settled) handle.close();
+        }
+        if (options.signal?.aborted) {
+            rejectTask(abortError());
+            return;
+        }
+        options.signal?.addEventListener("abort", onAbort, { once: true });
+        if (options.signal?.aborted) {
+            rejectTask(abortError());
+            return;
+        }
+        timeoutTimer = setTimeout(() => rejectTask(taskTextStreamTimeoutError(lastStreamError)), remainingMs);
+        startStream();
     });
 }
 
