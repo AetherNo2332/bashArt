@@ -137,12 +137,12 @@ func ScanAppShrink(backendRoot string) ([]Finding, error) {
 		}
 		out = append(out, Finding{
 			ID: rel + appShrinkLinesSuffix, Rule: appShrinkLinesRule, Value: physicalLineCount(body),
-			Detail: "app files may only shrink; move additions to their owning domain package",
+			Detail: "app file lines exceed the frozen allowance; prefer moving additions to their owning domain package",
 		})
 		if !strings.HasSuffix(rel, "_test.go") {
 			out = append(out, Finding{
 				ID: rel + appShrinkExportsSuffix, Rule: appShrinkExportsRule, Value: exportedDeclCount(parsed),
-				Detail: "app exported declarations may only shrink; move APIs to their owning domain package",
+				Detail: "app exported declarations exceed the frozen allowance; prefer moving APIs to their owning domain package",
 			})
 		}
 		return nil
