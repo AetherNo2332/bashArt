@@ -65,7 +65,7 @@
     {"id":"internal/app/cloud_agent_skill_usage.go:func:cloudAgentSkillUsageFromEvents:complexity","max":31,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/app/cloud_agent_storyboard.go:func:prepareCloudAgentStoryboardCreate:complexity","max":25,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/app/cloud_agent_tool_repair.go:func:cloudAgentTrackToolRepair:complexity","max":26,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/app/cloud_agent_vision.go:file_lines","max":1089,"reason":"存量超大文件：按职责拆分，行数下降后同步下调或删除本条"},
+    {"id":"internal/app/cloud_agent_vision.go:file_lines","max":1048,"reason":"存量超大文件：按职责拆分，行数下降后同步下调或删除本条"},
     {"id":"internal/app/cloud_agent_vision.go:func:Service.prepareCloudAgentImageInspection:complexity","max":42,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/app/cloud_agent_vision.go:func:Service.prepareCloudAgentImageInspection:lines","max":168,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
     {"id":"internal/app/creation.go:file_lines","max":870,"reason":"存量超大文件：按职责拆分，行数下降后同步下调或删除本条"},
