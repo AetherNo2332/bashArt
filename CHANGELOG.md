@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v1.8.3(21b2875)
+
+- 新增 5 个域包：`internal/appearance`（外观/皮肤/Live2D/更新公告）、`internal/billing` + `billing/video`（视频计费）、`internal/timeline`（渲染计划）、`internal/ark`（方舟私有资产控制面）与 `internal/channeladmin`（渠道与后台 DTO/服务）。对应 `app` 文件收为门面，不再承载实现。
+- `internal/generation` 扩展能力契约：模型能力规格、匹配、校验、图像参数与能力视图从 `app` 迁入，`app` 删除 5 个生产文件。
+- 架构守卫同步：`package_roles.go` 登记 5 个新域；`baseline.json` 删除已消解额度、下调 `model_capability_validate.go`，`timeline` 与 `billing/video` 的存量复杂度以 `baseline-moves.json` 逐条迁移；`app_shrink_baseline.json` 删除已迁出的 5 个文件。
+- 本版本仍为重构中间态：只交付包、门面与 DTO/协议，消费者迁移、端到端接线和测试补齐留给合入后维护者；技术债见 `docs/design/app-dismantling-waves-2026-12-07.md` §10。
+
 ## v1.8.3(ced5e56)
 
 - 新增 8 个基础能力包：`apierr`（reason 注册表与安全错误投影）、`retrypolicy`（纯退避与可重试判定）、`config`（typed 部署配置与脱敏 Secret）、`policysettings`（typed 策略与 revision CAS）、`durablejob`（claim/lease/terminal CAS）、`correlation`（request/trace 上下文）、`audit`（typed 审计事件与事务写入）、`redact`（Header/Query/Body/Text/URL/DSN 统一脱敏）。消费端不得再自建同类实现。

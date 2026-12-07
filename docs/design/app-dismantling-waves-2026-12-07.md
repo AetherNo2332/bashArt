@@ -207,3 +207,26 @@ task 控制面 worker/delivery 切片由一个子 agent 承担，范围过大（
 | W3 channel + admin | 已合入 `codex/pr3-takeover` | `76df5311e` + `8447f2afb` | `internal/channeladmin` 新包；5 个 app 文件收为门面；`package_roles` 登记与 baseline 清理由调度方完成 |
 | 守卫形态 | 已合入 | `189079114` + `b7a0609f8` | app-shrink 改为纯文件清单门禁，移除行数与导出指标 |
 | W0b task worker/delivery | 已移植到 W0 施工分支 | `eb33754b9` + `196907d15`（`codex/pr3-takeover`） | 原 `59bf9dbf0` + `ade4126ad` 仅作存档；后续 T1–T4 在 pr3 worktree 串行推进，见 §8 与 [接手单](task-control-plane-handoff-2026-12-07.md) |
+| W9 systeminfo | 已合入 `codex/pr3-takeover` | `ca9c6c01a` + `d316ac793` | `internal/systeminfo` 新包；包角色登记与 app 清单下调由调度方完成 |
+| W11 timeline | 已合入 `codex/pr3-takeover` | `e1717db53`（merge `c14400a0e`） | `internal/timeline` 新包承接渲染计划；`app/timeline_render_plan.go` 收为门面，复杂度额度以 `baseline-moves.json` 迁到新包 |
+| W10 billing/video | 已合入 `codex/pr3-takeover` | `094d1328b`（merge `bae0366ba`） | 视频计费落 `internal/billing/video`，`internal/billing` 作为域门面；token 计费复杂度额度随函数迁移 |
+| W8 appearance | 已合入 `codex/pr3-takeover` | `938d98948`（merge `efac62d2d`） | `internal/appearance` 新包；6 个 app 文件收窄为门面，5 条行数/复杂度额度删除 |
+| W1 generation + ark | 已合入 `codex/pr3-takeover` | `6485fee33`（merge `21b287584`） | `internal/ark` 新包 + `internal/generation` 能力契约；app 删除 5 个生产文件，6 条额度删除、1 条下调 |
+
+本轮合并顺序 W11 → W10 → W8 → W1，唯一冲突是 `backend/internal/service/aliases_types.go` 的 import 块（W3 的 `channeladmin` 与 W1 的 `ark`/`generation` 取并集）。四个分支写域互不重叠，没有文件级冲突。
+
+## 10. 本轮技术债登记（2026-12-07）
+
+本 PR 只交付包、门面、DTO/协议；下面各项在合入后由主仓库维护者按专项处理，不作为本 PR 的交付条件。
+
+| ID | 问题 | 影响 | 承接阶段 |
+| --- | --- | --- | --- |
+| W1-ARK-01 | `ark` 控制面用独立 `outbound` 客户端，不继承 provider 的熔断、并发槽与审计 | 方舟私有资产调用的限流与可观测性与主链路不一致 | ark 专项 |
+| W1-ARK-02 | `ark.EnsureAsset` / `SyncResource` 在域包内没有单测 | 资产同步回归风险只在 app 侧测试覆盖 | ark 专项 |
+| W1-ARK-03 | `ark_portraits_test.go` 仍是 app 侧测试，未随包迁移 | 域包行为验证依赖 app 测试夹具 | ark 专项 |
+| W1-ARK-WIRING-01 | `cmd/server` 仍经 app 惰性 `ark.New`，未在组合根显式装配 | 组合根看不到 ark 依赖，拆除 app 时需重新接线 | 组合根收口 |
+| W1-GEN-02 | `NormalizeAutoDLVideoScreenSpec` 仍从 app 读插件包 | generation 契约对 app 有反向依赖，拆包时需下沉插件读取 | generation 专项 |
+| W1-GEN-03 | `generation.CapabilityView` 别名只有一处使用 | 别名层是否保留待消费者迁移后确认 | generation 专项 |
+| W10-BILLING-01 | `internal/billing` 目前只有 video 子域 | credit/order/payment/settlement 仍在 app，billing 尚不是完整域 | billing 专项 |
+| W8-APPEARANCE-01 | 外观包资源读取仍走 app 注入的存储接口 | 域包对 app 组合根仍有隐式依赖 | appearance 专项 |
+| W9-SYSTEMINFO-01 | linux/darwin 采集仅交叉编译，未真实运行 | 非 Windows 平台指标正确性未验证 | 平台验证 |
