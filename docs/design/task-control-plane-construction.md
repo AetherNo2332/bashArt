@@ -761,7 +761,7 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | WEB-SCOPE-01 | `generation` 不进入 journal/确认基线持久化键 | 刷新/同账号重登必须能恢复未提交草稿；把 generation 编进键会直接丢数据 | web session/sync runtime | 长期：如引入跨标签页会话注册表再评估，当前不作为待修项 |
 | CONTROL-02 | `Subscribe` 仍返回 `ErrSubscribeUnavailable` | 事件表/outbox 尚未落地 | task event + outbox | R6 |
 | ADAPTER-01 | canvas 适配器已在组合根严格接线，但旧空 options 命令服务调用点仍在 | R4b 只收口生产 `CanvasCommandServices`；`canvas_bridge`、`canvas_storyboard_split`、`canvas/user_data`、`creation_canvas` 等直调点尚未迁移 | canvas 组合根 + 各旧调用点 | R6 |
-| ECOMMERCE-ADAPTER-01 | 已关闭（R5b）：`ecommerce_project` authorizer 与 `ecommerce` consumer sink 已严格注册（当时在 `app` 装配） | 保留为审计记录；失败态缓存、不允许半装配；接线随 R6f 收敛到 `cmd/server` | ecommerce 组合根（`cmd/server`） | 已关闭 |
+| ECOMMERCE-ADAPTER-01 | 已关闭（R5b/R6d-1）：`ecommerce_project` authorizer 与 `ecommerce` consumer sink 已严格注册；R6d-1 起在 `cmd/server` 的唯一 registry/router 中装配 | 保留为审计记录；失败态缓存、不允许半装配；app 内的旧构造器只作 sink 访问器桥，R6f 删除 | ecommerce 组合根（`cmd/server`） | 已关闭 |
 | ECOMMERCE-ADAPTER-02 | 已关闭（R5b）：task 核心不再读取 `metadata.ecommerceProjectId`，归属由 app 用显式 `ProjectID` 判定 | metadata 仅能收紧（`source=ecommerce-agent` 未绑定即拒绝），不能授权 | task 准入 + ecommerce adapter | 已关闭 |
 | ECOMMERCE-MATERIALIZER-01 | ecommerce materializer 仍返回 `ErrEcommerceMaterializerPending` | 工作台结果持久化尚未迁到 `ExecutionLease` 之后；R5b 只接 sink，不伪造成功 | ecommerce 结果写入 | R6 |
 | CLOUD-AGENT-IDENTITY-01 | cloud agent 旧路径缺少可用的 run grant 事实时必须 fail closed | run grant 的 worker/epoch/expiry 尚未传到所有画布读取/写回调用点 | cloud agent + identity/worker | R5/R6 |
@@ -772,14 +772,14 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | SCOPE-02 | 已关闭（R6a）：`taskadapters/taskcenter` 已是 `ScopeRegistry` 的查询侧消费者；handler/web 仍走旧路径 | 只有纯契约和测试，没有查询侧消费者 | taskadapters/taskcenter | 已关闭；消费侧接入转 R6c |
 | SCOPE-03 | `tasks.user_id` 仍兼作 user-kind owner ID | 新增非 user owner 前没有独立 owner 列 | task model + 迁移 | R6c 后 |
 | TEST-01 | 迁移期旧消费者测试红 | 契约变化、消费者未迁完 | 各迁移轮次 | R6 |
-| TASK-CONTROL-WIRING-01 | `task.ControlService` 只在测试中构造，生产提交仍走 `app.CreateTask` | 控制面未接 `cmd/server` 组合根与 worker | `cmd/server` 组合根 + task worker | R6 |
-| TASK-DELIVERY-01 | `SinkRouter` 构造后没有生产 `Route` 调用 | 任务终态未接结果投递 | task worker + adapters | R6 |
+| TASK-CONTROL-WIRING-01 | `task.ControlService` 已在 `cmd/server` 构造并注册四个 target，但生产提交仍走 `app.CreateTask` | 控制面未接 `POST /tasks` 与 canvas 提交适配器 | `cmd/server` 组合根 + app submission | R6d-3 |
+| TASK-DELIVERY-01 | 生产 `Route` 调用未接：`cmd/server` 已持有唯一 `taskRuntime.Router` 并提供 `Route(ctx, lease, envelope)` 窄方法，但 `app/task_worker.go` 终态仍不调用 | 本片只交付 router、四 sink 注册和窄入口；下一片 R6d-2 把 app worker 终态切到该入口 | app task worker + cmd/server | R6d-2 |
 | TASK-QUERY-01 | 生产代码仍有 62 处 `TaskForUser(userID, ...)` 旧查询旁路 | 查询面未统一到 Principal/lease | app/canvas/cloud agent -> task | R6 |
 | TASK-TARGET-01 | canvas 仍双写 `ProjectID=CanvasID`；drama billing 按 `tasks.project_id` join 画布 | target 迁移未完成 | task target model + canvas/drama | R6 |
 | TASK-WORKER-01 | `ClaimNext(workerID)` 只收裸字符串，未绑定 worker grant | worker 身份未接 authz | task worker + identity/worker | R6 |
 | TASK-WORKER-02 | `ClaimNextControlTask` 不按 consumer/worker 能力过滤 | 领取面没有 consumer 路由 | task worker | R6 |
-| DRAMA-ADAPTER-01 | drama 适配器骨架已存在，但未接组合根；旧 `CreateTask`/DramaJob 直写仍在 | `service.go` 组合根是单 writer，R6b 只做适配器，接线统一推迟 | drama composition root | R6 cleanup |
-| SHORTPLAY-ADAPTER-01 | shortplay 适配器骨架已存在，但未接组合根；旧直写仍在 | `service.go` 组合根是单 writer，R6b 只做适配器，接线统一推迟 | shortplay composition root | R6 cleanup |
+| DRAMA-ADAPTER-01 | 组合根部分已关闭（R6d-1）：drama target authorizer 与 sink 已在 `cmd/server` 注册；旧 `CreateTask`/DramaJob 直写仍在 | 结果写入仍是 `PendingMaterializer` fail closed；旧直写由 DRAMA-ADAPTER-02 承接 | drama composition root | 组合根已关闭；直写迁移转 R6d-4/R6e |
+| SHORTPLAY-ADAPTER-01 | 组合根部分已关闭（R6d-1）：shortplay target authorizer 与 sink 已在 `cmd/server` 注册；旧直写仍在 | 结果写入仍是 `PendingMaterializer` fail closed；旧直写由 SHORTPLAY-ADAPTER-02 承接 | shortplay composition root | 组合根已关闭；直写迁移转 R6d-4/R6e |
 | DRAMA-ADAPTER-02 | 旧 drama 提交仍走 `CreateTask(userID, ...)` 并直写 `DramaJob`，本包不得加深该旁路 | 组合根单 writer，R6b 只登记退出点 | drama composition root + app submission | R6 cleanup |
 | SHORTPLAY-ADAPTER-02 | 旧 shortplay 提交仍走 `CreateTask(userID, ...)` 并直连 `ShortplayJob`，本包不得加深该旁路 | 组合根单 writer，R6b 只登记退出点 | shortplay composition root + app submission | R6 cleanup |
 | DRAMA-MATERIALIZER-01 | drama sink 已复核 lease；`PendingMaterializer` fail closed，尚无生产 `MaterializeLeased` | 旧 drama 写回仍走 app 旁路 | drama adapter | R6 cleanup |
@@ -793,7 +793,8 @@ D2 不再作为所有细节必须逐项清零的瀑布阶段，但会直接造�
 | TASKCENTER-07 | handler 只注册 `ScopeUser`，workspace/team 多 owner 查询未接 | 成员存储与 resolver 尚未实现 | authz + handler | R6 cleanup 后按真实需求 |
 | TASKCENTER-08 | web 切号只做了专项单测，未跑真实浏览器登录切换与轮询停启验收 | 页面 effect 重建和旧响应到达需要浏览器证据 | web task center | 汇总阶段 |
 | TASK-TARGET-WRITE-01 | 旧 `CreateTask` 不写 `target_kind/target_id` | 控制面只能按 owner 查询，target 过滤依赖旧 `ProjectID`/`CanvasID` | app task creation + canvas/drama/ecommerce 写点 | R6 cleanup |
-| TASK-COMPOSEROOT-01 | canvas/ecommerce 各自私有 `SinkRouter`，drama/shortplay 未注册 | 组合根未统一，结果投递没有单一路由面 | `cmd/server` 组合根 + task | R6 cleanup |
+| TASK-COMPOSEROOT-01 | 已关闭（R6d-1）：`cmd/server` 构造唯一 `authz.Registry` 与唯一 `task.SinkRouter`，canvas/ecommerce/drama/shortplay 四个 target authorizer 和 sink 全部注册；app 访问器内部私有 router 仅作 sink 自检，不再是生产路由面 | 任何 authorizer/sink 构造或注册失败都会中止启动，不降级为空 registry/router | `cmd/server` 组合根 + task | 已关闭；app 私有 router 残留转 TASK-COMPOSEROOT-02 |
+| TASK-COMPOSEROOT-02 | app 的 `CanvasTaskResultSink` / `EcommerceTaskResultSink` 访问器内部仍创建私有 `SinkRouter` | R6d-1 按要求不改 app 内部实现；这些 router 只用于 sink 注册自检，生产投递已走 `taskRuntime.Router` | app 组合根访问器 | R6e/R6f 删除私有 router 与对应字段 |
 | CLOUD-AGENT-PREWARM-01 | prewarm 使用创建者用户 principal，不是 agent 运行身份 | 没有 run/lease 事实 | cloud agent | R6 |
 | CLOUD-AGENT-CLI-01 | canvas-cli/legacy 非 Pi 运行仍使用用户 principal | 旧运行协议没有 agent grant | cloud agent | R6 |
 | ECOMMERCE-MATERIALIZER-02 | ecommerce sink 只把 taskID 传给 materializer，写回时无法复核 lease | materializer 端口不是 lease-aware | ecommerce adapter | ecommerce 专项/R6 |
@@ -1195,3 +1196,35 @@ R4b 关闭 `ADAPTER-01` 的“组合根未接线”部分，但没有关闭 `ID-
 - `TASKCENTER-02` 关闭：web 列表/详情/日志/轮询已按 `SessionScope` 捕获并丢弃旧响应。
 - `TASKCENTER-01` 的 web 段关闭；handler 段仍由 R6c-backend 处理。
 - 新增 `TASKCENTER-08`（浏览器切号验收未跑）：页面级 scope 逻辑已有专项单测，但没有真实登录切换、轮询停启和旧响应到达的浏览器证据；由汇总阶段补浏览器验收，不阻塞后续施工。
+
+#### 13.9.13 R6d-1 控制面装配实际结果（2026-12-06）
+
+**提交。** `ffd3db759`（调度方提交本片 `cmd/server` 两个文件；本文件债务表由本片工作树交付，尚未提交）。
+
+**范围。** 只改 `backend/cmd/server/task_runtime.go`、`backend/cmd/server/main.go` 的 `prepareTaskServices` 调用点和本文件债务表；未改 handler、`app/task_worker.go`、app 提交路径、app 内部实现或 web。
+
+**已交付。**
+
+- `task_runtime.go` 构造唯一 `authz.Registry`，注册 `canvas`、`ecommerce_project`、`drama_project`、`shortplay` 四个 target authorizer；任一 `NewAuthorizer` 构造或 `RegisterTarget` 失败直接返回 error。
+- 构造唯一 `task.SinkRouter`，注册 `canvas`、`ecommerce`、`drama`、`shortplay` 四个 consumer sink。canvas/ecommerce 复用 `service.Service` 的 `CanvasTaskResultSink` / `EcommerceTaskResultSink`；drama/shortplay 使用 `adapter.NewResultSink` + `adapter.PendingMaterializer`，结果写入恒定 fail closed。
+- `taskRuntime` 新增 `Router *task.SinkRouter` 字段和 `Route(ctx, lease, envelope)` 窄方法；空 runtime/router、未注册 consumer、任务 ID 不匹配继续由 `task.SinkRouter.Route` fail closed。
+- `prepareTaskServices` 把 `svc` 传给 `newTaskRuntime`；`cmd/server` 仍是唯一装配点，任何 sink 访问器或注册失败都会中止启动。
+
+**未接。**
+
+- `app/task_worker.go` 的终态仍未调用 `taskRuntime.Route`；`taskRuntime` 目前只在 `prepareTaskServices` 内构造，尚未注入 app worker。`TASK-DELIVERY-01` 保持开放，由 R6d-2 关闭。
+- app 的 sink 访问器内部仍保留私有 `SinkRouter` 自检；生产路由已不经过它们，清理转 `TASK-COMPOSEROOT-02`。
+
+**验证。**
+
+- `cd backend; go build ./cmd/server`：通过（无输出）。
+- `cd backend; go vet ./cmd/server ./internal/taskadapters/... ./internal/task`：通过（无输出）。
+- `gofmt -l cmd/server/task_runtime.go cmd/server/main.go`：无输出。
+- `cd backend; go test ./internal/task ./internal/taskadapters/... ./internal/architecture`：`internal/task` 与全部 `internal/taskadapters/...` 通过；`internal/architecture` 失败，唯一失败用例 `TestAppShrinkBaselineMatchesHEAD`，原因是既有 app-shrink 基线相对已提交 app 树 stale / 超限（含 `internal/app:file:new` 的 `cloud_agent_observability_test.go` 等），与本片 `cmd/server` 改动无关。未修改基线。
+
+**债务状态。**
+
+- `TASK-COMPOSEROOT-01` 关闭：唯一 registry + 唯一 SinkRouter + 四 consumer 注册已落地。
+- 新增 `TASK-COMPOSEROOT-02`：app sink 访问器内部私有 router 残留，R6e/R6f 清理。
+- `TASK-DELIVERY-01` 保持开放，退出阶段改为 R6d-2；本片交付 `taskRuntime.Router` 与 `Route(ctx, lease, envelope)`。
+- `DRAMA-ADAPTER-01`、`SHORTPLAY-ADAPTER-01` 的组合根部分关闭；materializer 仍 fail closed，旧直写仍由 `DRAMA-ADAPTER-02` / `SHORTPLAY-ADAPTER-02` 承接。
