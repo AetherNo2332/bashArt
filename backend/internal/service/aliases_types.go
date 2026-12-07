@@ -1,6 +1,9 @@
 package service
 
-import "yingce/backend/internal/app"
+import (
+	"yingce/backend/internal/app"
+	"yingce/backend/internal/channeladmin"
+)
 
 type AgentAvatarBundleManifest = app.AgentAvatarBundleManifest
 type AgentAvatarBundleImport = app.AgentAvatarBundleImport
@@ -37,13 +40,13 @@ type (
 	AdminAppearanceSetting                 = app.AdminAppearanceSetting
 	AdminStorageGrantRequest               = app.AdminStorageGrantRequest
 	AdminUserStorage                       = app.AdminUserStorage
-	AdminAuditPage                         = app.AdminAuditPage
+	AdminAuditPage                         = channeladmin.AdminAuditPage
 	AdminCacheClearGroupResult             = app.AdminCacheClearGroupResult
 	AdminCacheClearRequest                 = app.AdminCacheClearRequest
 	AdminCacheClearResult                  = app.AdminCacheClearResult
-	AdminChannelModelFetchResult           = app.AdminChannelModelFetchResult
-	AdminChannelModelImportRequest         = app.AdminChannelModelImportRequest
-	AdminChannelModelTestResult            = app.AdminChannelModelTestResult
+	AdminChannelModelFetchResult           = channeladmin.AdminChannelModelFetchResult
+	AdminChannelModelImportRequest         = channeladmin.AdminChannelModelImportRequest
+	AdminChannelModelTestResult            = channeladmin.AdminChannelModelTestResult
 	AdminChannelPage                       = app.AdminChannelPage
 	AdminChannelReference                  = app.AdminChannelReference
 	AdminCreditAdjustmentRequest           = app.AdminCreditAdjustmentRequest
@@ -67,9 +70,9 @@ type (
 	AdminStorageResourceView               = app.AdminStorageResourceView
 	AdminStorageStats                      = app.AdminStorageStats
 	AdminSystemPerformance                 = app.AdminSystemPerformance
-	AdminTaskPage                          = app.AdminTaskPage
+	AdminTaskPage                          = channeladmin.AdminTaskPage
 	AdminUser                              = app.AdminUser
-	AdminUserDetail                        = app.AdminUserDetail
+	AdminUserDetail                        = channeladmin.AdminUserDetail
 	AdminUserPage                          = app.AdminUserPage
 	AdminUserReference                     = app.AdminUserReference
 	AnalyticsFailureRow                    = app.AnalyticsFailureRow
@@ -127,17 +130,17 @@ type (
 	ChannelModelCatalogItem                = app.ChannelModelCatalogItem
 	ChannelModelCatalogOption              = app.ChannelModelCatalogOption
 	ChannelModelCatalogOptions             = app.ChannelModelCatalogOptions
-	ChannelModelPriceTierRequest           = app.ChannelModelPriceTierRequest
-	ChannelModelRequest                    = app.ChannelModelRequest
+	ChannelModelPriceTierRequest           = channeladmin.ChannelModelPriceTierRequest
+	ChannelModelRequest                    = channeladmin.ChannelModelRequest
 	ChannelModelRepriceRequest             = app.ChannelModelRepriceRequest
 	ChannelModelQuoteRequest               = app.ChannelModelQuoteRequest
-	ChannelModelSortRequest                = app.ChannelModelSortRequest
+	ChannelModelSortRequest                = channeladmin.ChannelModelSortRequest
 	ChannelModelsRequest                   = app.ChannelModelsRequest
 	ChannelOrderItem                       = app.ChannelOrderItem
 	ChannelOrderRequest                    = app.ChannelOrderRequest
 	ChannelRequest                         = app.ChannelRequest
-	SystemChannelExport                    = app.SystemChannelExport
-	SystemChannelImportResult              = app.SystemChannelImportResult
+	SystemChannelExport                    = channeladmin.SystemChannelExport
+	SystemChannelImportResult              = channeladmin.SystemChannelImportResult
 	ProviderCatalogVerifyRequest           = app.ProviderCatalogVerifyRequest
 	ProviderCatalogInstallRequest          = app.ProviderCatalogInstallRequest
 	CharacterAssetSummary                  = app.CharacterAssetSummary
