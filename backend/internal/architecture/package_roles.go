@@ -5,7 +5,7 @@ package architecture
 var packageRoles = map[string]string{
 	"handler": "handler", "service": "service", "app": "app",
 	"repository": "repository", "model": "model", "database": "database",
-	"agentcontext": "domain", "agentreceipt": "domain", "agentmemory": "domain", "agentprofiles": "domain", "apierr": "domain", "architecture": "domain", "audit": "domain",
+	"agentcontext": "domain", "agentreceipt": "domain", "agentmemory": "domain", "agentprofiles": "domain", "analytics": "domain", "apierr": "domain", "architecture": "domain", "audit": "domain",
 	"access": "domain", "appearance": "domain", "ark": "domain",
 	"assets": "domain", "auth": "domain", "authz": "domain", "buildinfo": "domain", "config": "domain",
 	"canvas": "domain", "canvascommand": "domain", "channeladmin": "domain", "correlation": "domain", "creationplatform": "domain", "durablejob": "domain", "ecommerceagent": "domain",
