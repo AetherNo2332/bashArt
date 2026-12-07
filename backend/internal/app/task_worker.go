@@ -83,15 +83,16 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 				}
 				claimCtx, cancelClaim := context.WithTimeout(ctx, 5*time.Second)
 				// 每次领取使用独立 owner，防止同一进程内旧执行者恢复后覆盖新执行者。
-				task, err := s.repo.WithContext(claimCtx).ClaimNextTask(globalSlot.Token(), 45*time.Second)
+				claim, err := w.claimNextTask(claimCtx, globalSlot.Token())
 				cancelClaim()
-				if err != nil || task == nil {
+				if err != nil || claim.Task == nil {
 					globalSlot.Release()
-					if err != nil {
+					if err != nil && !errors.Is(err, taskmod.ErrNoTaskAvailable) {
 						log.Printf("task dispatch paused: stage=claim worker_id=%s error=%v", s.workerID, err)
 					}
 					return
 				}
+				task := claim.Task
 				slots <- struct{}{}
 				started := s.runWorkerTask(func() {
 					defer func() {
@@ -99,7 +100,7 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 						globalSlot.Release()
 						s.wakeTaskDispatcher()
 					}()
-					if err := w.processClaimedTask(task, globalSlot); err != nil {
+					if err := w.processClaimedTask(task, globalSlot, w.finishClaimedTaskFunc(claim)); err != nil {
 						_ = s.log(task.UserID, task.ID, "error", "后台任务处理失败", err.Error())
 					}
 					s.wakeDramaAfterTask(task.ID, task.InputJSON)
@@ -129,6 +130,22 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 	})
 }
 
+// claimNextTask keeps the legacy in-process claim as the default. The runtime
+// may implement taskmod.WorkerClaimSource to switch to the control plane; an
+// empty queue there only falls through to the legacy queue after a verified
+// "no task" answer, and a missing/failed grant never reaches the legacy claim.
+func (w *taskWorkerCoordinator) claimNextTask(ctx context.Context, owner string) (taskmod.ClaimedWorkerTask, error) {
+	s := w.service
+	if source, ok := s.taskWorkerDelivery.(taskmod.WorkerClaimSource); ok {
+		return source.ClaimWorkerTask(ctx, owner, 45*time.Second)
+	}
+	task, err := s.repo.WithContext(ctx).ClaimNextTask(owner, 45*time.Second)
+	if err != nil || task == nil {
+		return taskmod.ClaimedWorkerTask{}, err
+	}
+	return taskmod.ClaimedWorkerTask{Task: task}, nil
+}
+
 func (w *taskWorkerCoordinator) fenceClaimedTask(task *model.Task) (taskmod.ExecutionLease, bool) {
 	s := w.service
 	lease, fenced, err := taskmod.FenceClaimed(context.Background(), s.taskWorkerDelivery, s.repo, task, time.Now().UTC())
@@ -139,17 +156,33 @@ func (w *taskWorkerCoordinator) fenceClaimedTask(task *model.Task) (taskmod.Exec
 	return lease, fenced
 }
 
-func (w *taskWorkerCoordinator) finishClaimedTaskFunc(lease taskmod.ExecutionLease, fenced bool) func(*model.Task, error) error {
+func (w *taskWorkerCoordinator) finishClaimedTaskFunc(claim taskmod.ClaimedWorkerTask) func(*model.Task, error) error {
 	s := w.service
+	if claim.Controlled {
+		return func(task *model.Task, err error) error {
+			return taskmod.FinishClaimed(s.taskWorkerDelivery, s.repo, task, claim.Lease, true, err, s.log, time.Now().UTC())
+		}
+	}
+	lease, fenced := w.fenceClaimedTask(claim.Task)
 	return func(task *model.Task, err error) error {
 		return taskmod.FinishClaimed(s.taskWorkerDelivery, s.repo, task, lease, fenced, err, s.log, time.Now().UTC())
 	}
 }
 
-func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot *platform.SlotLease) error {
+// claimFinisher decides the terminal handler for one execution. override is set
+// only when the claim came from the control plane; the legacy path still fences
+// the durable binding here before the first execution side effect.
+func (w *taskWorkerCoordinator) claimFinisher(task *model.Task, override []func(*model.Task, error) error) func(*model.Task, error) error {
+	if len(override) > 0 && override[0] != nil {
+		return override[0]
+	}
+	return w.finishClaimedTaskFunc(taskmod.ClaimedWorkerTask{Task: task})
+}
+
+func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot *platform.SlotLease, override ...func(*model.Task, error) error) error {
 	s := w.service
 	terminal := s.terminalCoordinator()
-	finish := w.finishClaimedTaskFunc(w.fenceClaimedTask(task))
+	finish := w.claimFinisher(task, override)
 	policyCtx, cancelPolicy := context.WithTimeout(context.Background(), 3*time.Second)
 	reader := &Service{repo: s.repo.WithContext(policyCtx)}
 	policy, err := reader.RuntimePolicy()
