@@ -151,7 +151,7 @@ func (w *taskWorkerCoordinator) fenceClaimedTask(task *model.Task) (taskmod.Exec
 func (w *taskWorkerCoordinator) finishClaimedTaskFunc(lease taskmod.ExecutionLease, fenced bool) func(*model.Task, error) error {
 	s := w.service
 	return func(task *model.Task, err error) error {
-		return taskmod.FinishClaimed(s.taskWorkerDelivery, s.repo, task, lease, fenced, taskmod.ConsumerKind("canvas"), err, s.log, time.Now().UTC())
+		return taskmod.FinishClaimed(s.taskWorkerDelivery, s.repo, task, lease, fenced, "canvas", err, s.log, time.Now().UTC())
 	}
 }
 
@@ -209,8 +209,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 		return finish(latest, terminal.handleAlreadyCancelled(*latest))
 	}
 
-	// 时间线转写由本地 whisper.cpp 执行，不经计费与模型渠道路由，
-	// 在进入通用生成流程前按类型分叉到独立执行器。
+	// 时间线任务由本地执行器处理，不经计费与模型渠道路由。
 	if task.Type == model.TaskTypeTimelineTranscription {
 		return finish(task, w.processTimelineTranscription(task, ctx))
 	}
