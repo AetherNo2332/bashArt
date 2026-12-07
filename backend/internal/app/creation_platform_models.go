@@ -1,21 +1,14 @@
 package app
 
 import (
-	"context"
 	"strings"
 
 	cp "yingce/backend/internal/creationplatform"
 )
 
-// Models 返回当前用户分组可见、可直接用于提交的模型选择：系统渠道模型，以及开放前台模型时的逻辑模型。
+// ModelCatalogFor 实现 cp.GenerationGateway：返回当前用户分组可见、可直接用于提交的模型选择。
 // 目录本身复用既有 ModelCatalog / PublicLogicalModels，不另建可见性或价格规则。
-func (p *creationPlatform) Models(_ context.Context, caller cp.Caller, capability cp.Capability) (cp.ModelCatalog, error) {
-	if err := cp.RequireCaller(caller); err != nil {
-		return cp.ModelCatalog{}, err
-	}
-	if !capability.Valid() {
-		return cp.ModelCatalog{}, cp.NewError(cp.CodeInvalidRequest, "生成能力无效")
-	}
+func (p *creationPlatform) ModelCatalogFor(caller cp.Caller, capability cp.Capability) (cp.ModelCatalog, error) {
 	access, err := p.s.userGroupAccess(caller.UserID)
 	if err != nil {
 		return cp.ModelCatalog{}, platformError(err)

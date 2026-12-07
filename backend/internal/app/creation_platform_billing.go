@@ -12,6 +12,31 @@ import (
 	"gorm.io/gorm"
 )
 
+// PrepareSubmission 实现 cp.GenerationGateway：完成准入、计价、费用授权与提交事务。
+// 失败先收敛为合同错误，平台再判断同键并发赢家。
+func (p *creationPlatform) PrepareSubmission(caller cp.Caller, application string, req cp.GenerationRequest) (string, error) {
+	task, order, err := p.preparePlatformTask(caller.UserID, req)
+	if err != nil {
+		return "", err
+	}
+	if err := p.applyCostAuthorization(req, task, order); err != nil {
+		return "", err
+	}
+	if err := p.commitPlatformTask(task, order, platformSubmissionRecord(caller.UserID, application, req)); err != nil {
+		return "", platformError(err)
+	}
+	return task.ID, nil
+}
+
+// QuoteFor 实现 cp.GenerationGateway：与提交共用模型解析与计价，不冻结、不派发。
+func (p *creationPlatform) QuoteFor(caller cp.Caller, req cp.GenerationRequest) (cp.Quote, error) {
+	task, order, err := p.preparePlatformTask(caller.UserID, req)
+	if err != nil {
+		return cp.Quote{}, err
+	}
+	return p.quoteFor(req, task, order)
+}
+
 // applyCostAuthorization 把单次费用上限写入费用订单（由冻结与结算校验执行），并核对报价签名。
 // 报价签名覆盖渠道、价格档、分组与计费设置；价格或规格变化后签名不同，返回 quote_expired。
 func (p *creationPlatform) applyCostAuthorization(req cp.GenerationRequest, task *model.Task, order *model.BillingOrder) error {
@@ -139,13 +164,6 @@ func replayConcurrentWinner(lookup func() (*cp.SubmitReceipt, error), cause erro
 		return replay, err
 	}
 	return nil, platformError(cause)
-}
-
-func derefReceipt(receipt *cp.SubmitReceipt) cp.SubmitReceipt {
-	if receipt == nil {
-		return cp.SubmitReceipt{}
-	}
-	return *receipt
 }
 
 // applyPlatformRetryCap 让平台任务的重试沿用提交时授权的单次费用上限：新订单写入同样的上限，

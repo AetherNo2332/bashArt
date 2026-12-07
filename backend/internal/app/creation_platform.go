@@ -6,15 +6,15 @@ import (
 	"strings"
 
 	cp "yingce/backend/internal/creationplatform"
-	"yingce/backend/internal/model"
+	cpstore "yingce/backend/internal/creationplatform/store"
 	"yingce/backend/internal/repository"
 
 	"gorm.io/gorm"
 )
 
 // creationPlatform 是 cp.Platform 在组合根里的适配器：HTTP 适配层与 Go 业务编排都调用它。
-// 提交与报价需要既有 CreateTask 的准入与计价，留在本适配器；读侧、等待、动作与幂等回放
-// 由 cp.Service 经窄端口完成，不建立第二条执行路径。
+// 生成网关（准入、计价、落库）在这里实现；读侧、等待、动作、幂等回放与 Submit/Quote/Models
+// 的合同校验由 cp.Service 经窄端口完成，不建立第二条执行路径。
 type creationPlatform struct {
 	s *Service
 }
@@ -23,12 +23,13 @@ type creationPlatform struct {
 func (s *Service) CreationPlatform() cp.Platform { return &creationPlatform{s: s} }
 
 var _ cp.Platform = (*creationPlatform)(nil)
+var _ cp.GenerationGateway = (*creationPlatform)(nil)
 
 // core 装配合同服务。适配器无状态，端口实现只持有 *Service，按调用装配成本可忽略。
 func (p *creationPlatform) core() *cp.Service {
 	return cp.NewService(
 		platformSubmissions{s: p.s}, platformTasks{s: p.s}, platformEventStore{s: p.s},
-		platformControl{s: p.s}, platformAccounts{s: p.s},
+		platformControl{s: p.s}, platformAccounts{s: p.s}, p,
 	)
 }
 
@@ -86,64 +87,18 @@ func (p *creationPlatform) platformTaskRequest(userID string, req cp.GenerationR
 	}, nil
 }
 
+// Submit、Quote 与 Models 的合同校验和幂等回放由合同服务完成；这里只保留薄调用，
+// 避免组合根出现第二条状态机。
 func (p *creationPlatform) Submit(ctx context.Context, caller cp.Caller, req cp.GenerationRequest) (cp.SubmitReceipt, error) {
-	if err := cp.RequireCaller(caller); err != nil {
-		return cp.SubmitReceipt{}, err
-	}
-	if err := req.Validate(); err != nil {
-		return cp.SubmitReceipt{}, err
-	}
-	application, err := cp.NormalizeApplication(req.Business.Application)
-	if err != nil {
-		return cp.SubmitReceipt{}, err
-	}
-	lookup := func() (*cp.SubmitReceipt, error) {
-		return p.core().ExistingSubmission(caller.UserID, application, req.IdempotencyKey, req.Fingerprint())
-	}
-	if replay, err := lookup(); replay != nil || err != nil {
-		return derefReceipt(replay), err
-	}
-	var task *model.Task
-	err = func() error {
-		var order *model.BillingOrder
-		var err error
-		if task, order, err = p.preparePlatformTask(caller.UserID, req); err != nil {
-			return err
-		}
-		if err := p.applyCostAuthorization(req, task, order); err != nil {
-			return err
-		}
-		return p.commitPlatformTask(task, order, platformSubmissionRecord(caller.UserID, application, req))
-	}()
-	if err != nil {
-		replay, lookupErr := replayConcurrentWinner(lookup, err)
-		return derefReceipt(replay), lookupErr
-	}
-	snapshot, err := p.core().Task(ctx, caller, task.ID)
-	if err != nil {
-		return cp.SubmitReceipt{}, err
-	}
-	return cp.SubmitReceipt{Snapshot: snapshot}, nil
+	return p.core().Submit(ctx, caller, req)
 }
 
-func (p *creationPlatform) Quote(_ context.Context, caller cp.Caller, req cp.GenerationRequest) (cp.Quote, error) {
-	if err := cp.RequireCaller(caller); err != nil {
-		return cp.Quote{}, err
-	}
-	if strings.TrimSpace(req.IdempotencyKey) == "" {
-		req.IdempotencyKey = "quote"
-	}
-	if err := req.Validate(); err != nil {
-		return cp.Quote{}, err
-	}
-	if _, err := cp.NormalizeApplication(req.Business.Application); err != nil {
-		return cp.Quote{}, err
-	}
-	task, order, err := p.preparePlatformTask(caller.UserID, req)
-	if err != nil {
-		return cp.Quote{}, err
-	}
-	return p.quoteFor(req, task, order)
+func (p *creationPlatform) Quote(ctx context.Context, caller cp.Caller, req cp.GenerationRequest) (cp.Quote, error) {
+	return p.core().Quote(ctx, caller, req)
+}
+
+func (p *creationPlatform) Models(ctx context.Context, caller cp.Caller, capability cp.Capability) (cp.ModelCatalog, error) {
+	return p.core().Models(ctx, caller, capability)
 }
 
 // 读侧、等待与动作由合同服务实现；这里只保留薄调用，避免组合根出现第二条状态机。
@@ -264,7 +219,7 @@ func (a platformSubmissions) SubmissionForTask(userID, taskID string) (cp.Submis
 	if err != nil {
 		return cp.SubmissionFacts{}, false, err
 	}
-	return platformSubmissionFacts(*record), true, nil
+	return cpstore.SubmissionFacts(*record), true, nil
 }
 
 func (a platformSubmissions) SubmissionByKey(userID, application, key string) (cp.SubmissionFacts, bool, error) {
@@ -275,7 +230,7 @@ func (a platformSubmissions) SubmissionByKey(userID, application, key string) (c
 	if err != nil {
 		return cp.SubmissionFacts{}, false, err
 	}
-	return platformSubmissionFacts(*record), true, nil
+	return cpstore.SubmissionFacts(*record), true, nil
 }
 
 // platformTasks 实现 cp.TaskStore：任务与费用事实按用户过滤。
@@ -293,7 +248,7 @@ func (a platformTasks) FactsForUser(userID, taskID string) (cp.TaskFacts, bool, 
 	if err != nil {
 		return cp.TaskFacts{}, false, err
 	}
-	return platformTaskFacts(*task), true, nil
+	return cpstore.TaskFacts(*task), true, nil
 }
 
 func (a platformTasks) BillingOrder(orderID string) (cp.BillingFacts, bool, error) {
@@ -304,7 +259,7 @@ func (a platformTasks) BillingOrder(orderID string) (cp.BillingFacts, bool, erro
 	if err != nil {
 		return cp.BillingFacts{}, false, err
 	}
-	return platformBillingFacts(*order), true, nil
+	return cpstore.BillingFacts(*order), true, nil
 }
 
 // platformEventStore 实现 cp.EventStore：事件查询始终带调用者身份。
@@ -324,7 +279,7 @@ func (a platformEventStore) Events(scope cp.EventScope) ([]cp.EventFacts, error)
 	}
 	facts := make([]cp.EventFacts, 0, len(rows))
 	for _, row := range rows {
-		facts = append(facts, platformEventFacts(row))
+		facts = append(facts, cpstore.EventFacts(row))
 	}
 	return facts, nil
 }
