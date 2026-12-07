@@ -5,11 +5,9 @@ import (
 	toolkit "yingce/backend/internal/tools"
 )
 
-// AgentToolSchemaArtifact 的目录装配规则在 internal/tools；这里保留别名，供
-// service 再导出与离线文档/合同夹具使用。
-type AgentToolSchemaArtifact = toolkit.AgentToolSchemaArtifact
-
-func CloudAgentToolSchemaArtifact() AgentToolSchemaArtifact { return backendToolArtifact() }
+// 目录装配规则在 internal/tools；这里直接使用该包类型，避免在 agent 作用域
+// 重新导出带未类型化 map 的协议类型。
+func CloudAgentToolSchemaArtifact() toolkit.AgentToolSchemaArtifact { return backendToolArtifact() }
 
 func CloudAgentToolCount() int { return len(backendToolArtifact().Tools) }
 
@@ -30,7 +28,7 @@ func cloudAgentSchemaArtifactRequests() []CloudAgentRequest {
 	return []CloudAgentRequest{canvas, drama}
 }
 
-func backendToolArtifact() AgentToolSchemaArtifact {
+func backendToolArtifact() toolkit.AgentToolSchemaArtifact {
 	requests := cloudAgentSchemaArtifactRequests()
 	toolLists := make([][]map[string]any, 0, len(requests))
 	for _, request := range requests {
