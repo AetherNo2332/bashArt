@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -41,14 +40,7 @@ const (
 )
 
 func DecodeModelCapabilityConfig(raw string) (*ModelCapabilityConfig, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, nil
-	}
-	var value ModelCapabilityConfig
-	if err := json.Unmarshal([]byte(raw), &value); err != nil {
-		return nil, err
-	}
-	return &value, nil
+	return generation.DecodeModelCapabilityConfig(raw)
 }
 
 // normalizedChannelModelCapability 从持久化记录恢复渠道模型的权威能力合同。
@@ -128,7 +120,7 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 	if input == nil || input.Video == nil {
 		return nil, BadAuthRequest("请配置视频模型能力参数")
 	}
-	video := applyModelSpecificVideoCapability(input.Video, protocol, modelName)
+	video := generation.ApplyModelSpecificVideoCapability(input.Video, protocol, modelName)
 	if strings.TrimSpace(protocol) == "autodl-comfyui" {
 		var err error
 		video, err = normalizeAutoDLVideoScreenSpec(video, modelName)
@@ -143,48 +135,19 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 	return value, nil
 }
 
-// normalizeLegacyImageResolutionConfig projects legacy values only for protocols whose
-// shipped contracts prove that these exact quality values represented resolution tiers.
-// The projection is in-memory; persisted capabilities and historical task inputs are untouched.
+// normalizeLegacyImageResolutionConfig 保留 app 内旧调用点；规则归 internal/generation。
 func normalizeLegacyImageResolutionConfig(protocol string, image *ImageCapabilityConfig) {
-	if image == nil || image.Resolution.Supported || !image.Quality.Supported {
-		return
-	}
-	allowed := legacyImageResolutionTiers(protocol)
-	if len(allowed) == 0 {
-		return
-	}
-	values := make([]string, 0, len(image.Quality.Values))
-	for _, value := range image.Quality.Values {
-		value = strings.ToLower(strings.TrimSpace(value))
-		if !allowed[value] {
-			return
-		}
-		values = append(values, value)
-	}
-	defaultValue := strings.ToLower(strings.TrimSpace(image.Quality.Default))
-	if len(values) == 0 || !allowed[defaultValue] || !containsCapabilityString(values, defaultValue) {
-		return
-	}
-	image.Resolution = ImageResolutionConfig{Supported: true, Values: values, Default: defaultValue}
-	image.Quality = ImageQualityConfig{Supported: false, Values: []string{}, Default: "auto"}
+	generation.NormalizeLegacyImageResolutionConfig(protocol, image)
 }
 
+// legacyImageResolutionProtocol 保留 app 内旧调用点；规则归 internal/generation。
 func legacyImageResolutionProtocol(protocol string) bool {
-	return len(legacyImageResolutionTiers(protocol)) > 0
+	return generation.LegacyImageResolutionProtocol(protocol)
 }
 
-func legacyImageResolutionTiers(protocol string) map[string]bool {
-	switch strings.TrimSpace(protocol) {
-	case string(model.ChannelInterfaceGrokImage):
-		return map[string]bool{"1k": true, "2k": true}
-	case "agnes-image":
-		return map[string]bool{"1k": true, "2k": true, "4k": true}
-	case "km-kemei-seedream":
-		return map[string]bool{"1k": true, "1.5k": true, "2k": true}
-	default:
-		return nil
-	}
+// legacyImageSizeValues 保留 app 内旧调用点；基础预设归 internal/generation。
+func legacyImageSizeValues() []string {
+	return generation.LegacyImageSizeValues()
 }
 
 // normalizeLegacyImageResolutionRequest adapts only old request fields for the same
@@ -208,45 +171,6 @@ func normalizeLegacyImageResolutionRequest(protocol string, capability *ModelCap
 	config["imageResolution"] = legacy
 	delete(config, "quality")
 	return legacy
-}
-
-func applyModelSpecificVideoCapability(profile *VideoCapabilityConfig, protocol string, modelName string) *VideoCapabilityConfig {
-	if profile == nil || model.ChannelInterfaceType(strings.TrimSpace(protocol)) != model.ChannelInterfaceAgnesVideo {
-		return profile
-	}
-	normalizedModel := strings.ToLower(strings.TrimSpace(modelName))
-	if normalizedModel != "agnes-video-2.5" && normalizedModel != "agnes-video-2.5-flash" {
-		return profile
-	}
-	value := *profile
-	value.References = profile.References
-	flash := normalizedModel == "agnes-video-2.5-flash"
-	value.References.MaxImages = 9
-	value.References.MaxVideos = 3
-	value.References.MaxAudios = 3
-	value.References.MaxVideoBytes = 200 * 1024 * 1024
-	value.References.MaxVideoDuration = 15
-	value.References.MaxAudioBytes = 15 * 1024 * 1024
-	value.References.MaxAudioDuration = 15
-	if flash {
-		value.References.MaxImages = 5
-		value.References.MaxVideos = 0
-		value.References.MaxVideoBytes = 0
-		value.References.MaxVideoDuration = 0
-	}
-	value.Duration = VideoDurationConfig{Selection: "range", Min: 4, Max: 12, Step: 1, Default: 5}
-	value.Ratios = []string{"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
-	value.DefaultRatio = "16:9"
-	value.Resolutions = []string{"720P", "960P", "2K"}
-	if flash {
-		value.Resolutions = []string{"720P"}
-	}
-	value.DefaultResolution = "720P"
-	value.GenerateAudio = VideoBooleanConfig{Supported: false, Default: false}
-	value.Watermark = VideoBooleanConfig{Supported: false, Default: false}
-	value.Operations = []string{"text_to_video", "image_to_video", "reference_to_video", "audio_to_video"}
-	value.DefaultOperation = "text_to_video"
-	return &value
 }
 
 // CapabilitySpecFromModelCapabilityConfig 将渠道模型的真实供应能力投影为路由能力规格。
@@ -373,7 +297,7 @@ func imageSizeOptionConstraint(size ImageSizeConfig) OptionConstraint {
 	}
 	if size.AllowCustom {
 		if len(values) == 0 {
-			for _, value := range legacyImageSizeValues() {
+			for _, value := range generation.LegacyImageSizeValues() {
 				seen[value] = struct{}{}
 				values = append(values, value)
 			}

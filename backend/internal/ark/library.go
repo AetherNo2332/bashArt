@@ -1,4 +1,4 @@
-package app
+package ark
 
 // 方舟素材与素材库的衔接：自建组的图片通过方舟审核后自动写入「方舟认证」分类；
 // 授权给用户的平台素材由用户手动加入，服务端把图片复制成用户自己的资源，素材库不引用他人的文件。
@@ -16,17 +16,20 @@ import (
 
 	"gorm.io/gorm"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 
-// arkPortraitMaxImageBytes 是复制平台素材图片时读取的上限，与方舟单图要求一致。
-const arkPortraitMaxImageBytes = 30 << 20
+// PortraitMaxImageBytes 是复制平台素材图片时读取的上限，与方舟单图要求一致。
+const PortraitMaxImageBytes = 30 << 20
 
-func arkOwnLibraryAssetID(assetID string) string {
+// OwnLibraryAssetID 是素材通过审核后写入本人素材库的 ID。
+func OwnLibraryAssetID(assetID string) string {
 	return "ark-" + assetID
 }
 
-func arkSharedLibraryAssetID(assetID string, userID string) string {
+// SharedLibraryAssetID 是平台素材被其他用户加入素材库时的副本 ID。
+func SharedLibraryAssetID(assetID string, userID string) string {
 	return "ark-" + assetID + "-" + userID
 }
 
@@ -36,15 +39,15 @@ func arkLibraryAssetIDForUser(asset model.ArkPortraitAsset, userID string) strin
 		if asset.LibraryAssetID != "" {
 			return asset.LibraryAssetID
 		}
-		return arkOwnLibraryAssetID(asset.ID)
+		return OwnLibraryAssetID(asset.ID)
 	}
-	return arkSharedLibraryAssetID(asset.ID, userID)
+	return SharedLibraryAssetID(asset.ID, userID)
 }
 
 func arkCertificationPayload(asset model.ArkPortraitAsset, group model.ArkPortraitGroup, previousCategory model.AssetCategory) map[string]any {
 	payload := map[string]any{
-		"kind":            firstNonEmpty(group.Kind, arkGroupKindReal),
-		"scope":           firstNonEmpty(group.Scope, arkGroupScopeUser),
+		"kind":            firstNonEmpty(group.Kind, GroupKindReal),
+		"scope":           firstNonEmpty(group.Scope, GroupScopeUser),
 		"portraitAssetId": asset.ID,
 		"groupId":         group.ID,
 		"groupName":       group.Name,
@@ -63,8 +66,8 @@ func arkCertificationPayload(asset model.ArkPortraitAsset, group model.ArkPortra
 // certifyArkLibraryAsset 把认证结果写入用户素材库中已有的图片素材。素材不存在、不是图片，
 // 或图片已被替换成其他文件时返回 false，调用方改为新建素材。
 func (s *Service) certifyArkLibraryAsset(userID string, libraryAssetID string, asset model.ArkPortraitAsset, group model.ArkPortraitGroup, resourceID string) (bool, error) {
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
+	s.host.LockStorage()
+	defer s.host.UnlockStorage()
 	return s.repo.UpdateUserAssetPayload(userID, libraryAssetID, func(record *model.Asset, payload map[string]any) (bool, error) {
 		if record.Kind != "image" {
 			return false, nil
@@ -105,7 +108,7 @@ func (s *Service) createArkLibraryAsset(userID string, libraryAssetID string, re
 		return errors.New("无法读取方舟素材图片尺寸，未写入素材库")
 	}
 	now := time.Now().UTC()
-	url := resourceFileURL(resource.ID)
+	url := s.host.ResourceFileURL(resource.ID)
 	title := truncateRunes(firstNonEmpty(strings.TrimSpace(asset.Name), group.Name), 120)
 	payload, err := json.Marshal(map[string]any{
 		"id": libraryAssetID, "kind": "image", "category": model.AssetCategoryArk, "status": model.AssetVersionStatusConfirmed,
@@ -118,17 +121,17 @@ func (s *Service) createArkLibraryAsset(userID string, libraryAssetID string, re
 	if err != nil {
 		return err
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.host.RuntimePolicy()
 	if err != nil {
 		return err
 	}
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
+	s.host.LockStorage()
+	defer s.host.UnlockStorage()
 	usage, err := s.repo.UserStorageUsage(userID)
 	if err != nil {
 		return err
 	}
-	if err := validateStructuredStorageQuotaWithPolicy(usage, "asset", true, int64(len(payload)), policy.Resource); err != nil {
+	if err := s.host.ValidateAssetQuota(usage, int64(len(payload)), policy.Resource); err != nil {
 		return err
 	}
 	return s.repo.UpsertAsset(&model.Asset{
@@ -142,7 +145,7 @@ func (s *Service) arkResourceDimensions(resource *model.Resource) (int, int) {
 	if resource.Width > 0 && resource.Height > 0 {
 		return resource.Width, resource.Height
 	}
-	_, body, err := s.OpenResource(resource.UserID, resource.ID)
+	_, body, err := s.host.OpenResource(resource.UserID, resource.ID)
 	if err != nil {
 		return 0, 0
 	}
@@ -151,13 +154,13 @@ func (s *Service) arkResourceDimensions(resource *model.Resource) (int, int) {
 	if err != nil {
 		return 0, 0
 	}
-	return imageDimensions(header)
+	return s.host.ImageDimensions(header)
 }
 
 // syncArkLibraryAfterActive 在素材通过方舟审核后写入素材库：自建组的图片自动进入「方舟认证」分类，
 // 从素材库提交的图片原地移入，组内直接上传的图片新建素材。平台素材组由用户手动加入。
 func (s *Service) syncArkLibraryAfterActive(asset *model.ArkPortraitAsset, group model.ArkPortraitGroup) error {
-	if group.Scope != arkGroupScopeUser || asset.AssetType != "Image" || asset.UserID != group.UserID {
+	if group.Scope != GroupScopeUser || asset.AssetType != "Image" || asset.UserID != group.UserID {
 		return nil
 	}
 	if asset.LibraryAssetID != "" {
@@ -173,7 +176,7 @@ func (s *Service) syncArkLibraryAfterActive(asset *model.ArkPortraitAsset, group
 	if err != nil {
 		return err
 	}
-	libraryID := arkOwnLibraryAssetID(asset.ID)
+	libraryID := OwnLibraryAssetID(asset.ID)
 	if err := s.createArkLibraryAsset(asset.UserID, libraryID, resource, *asset, group); err != nil {
 		return err
 	}
@@ -186,11 +189,11 @@ func (s *Service) syncArkLibraryAfterActive(asset *model.ArkPortraitAsset, group
 
 // uncertifyArkLibraryAssets 在方舟素材被删除后取消素材库中的认证标记并恢复原分类，图片文件保留。
 func (s *Service) uncertifyArkLibraryAssets(asset model.ArkPortraitAsset) {
-	targets := map[string]string{arkOwnLibraryAssetID(asset.ID): asset.UserID}
+	targets := map[string]string{OwnLibraryAssetID(asset.ID): asset.UserID}
 	if asset.LibraryAssetID != "" {
 		targets[asset.LibraryAssetID] = asset.UserID
 	}
-	copies, err := s.repo.AssetRefsByIDPrefix(arkOwnLibraryAssetID(asset.ID) + "-")
+	copies, err := s.repo.AssetRefsByIDPrefix(OwnLibraryAssetID(asset.ID) + "-")
 	if err != nil {
 		slog.Warn("ark library copies lookup failed", "asset", asset.ID, "error", err)
 	}
@@ -205,8 +208,8 @@ func (s *Service) uncertifyArkLibraryAssets(asset model.ArkPortraitAsset) {
 }
 
 func (s *Service) uncertifyArkLibraryAsset(userID string, libraryAssetID string, portraitAssetID string) error {
-	s.storageMu.Lock()
-	defer s.storageMu.Unlock()
+	s.host.LockStorage()
+	defer s.host.UnlockStorage()
 	_, err := s.repo.UpdateUserAssetPayload(userID, libraryAssetID, func(record *model.Asset, payload map[string]any) (bool, error) {
 		certification, _ := payload["arkCertification"].(map[string]any)
 		if certification == nil {
@@ -232,8 +235,8 @@ func (s *Service) uncertifyArkLibraryAsset(userID string, libraryAssetID string,
 
 // copyArkResourceForUser 把平台素材的图片复制成用户自己的资源；上传幂等键绑定方舟素材，重复加入复用同一份文件。
 func (s *Service) copyArkResourceForUser(userID string, asset model.ArkPortraitAsset) (*model.Resource, error) {
-	uploadKey := normalizedResourceUploadKey([]string{"ark-portrait:" + asset.ID})
-	existing, err := s.resourceForUploadKey(userID, uploadKey)
+	uploadKey := s.host.NormalizeUploadKey([]string{"ark-portrait:" + asset.ID})
+	existing, err := s.host.ResourceForUploadKey(userID, uploadKey)
 	if err != nil {
 		return nil, err
 	}
@@ -243,22 +246,22 @@ func (s *Service) copyArkResourceForUser(userID string, asset model.ArkPortraitA
 	if existing != nil && existing.Status == model.ResourceStatusPending {
 		return nil, resourceUploadInProgress()
 	}
-	source, body, err := s.OpenResource(asset.UserID, asset.ResourceID)
+	source, body, err := s.host.OpenResource(asset.UserID, asset.ResourceID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, NotFound("该方舟素材的原图已被删除，无法加入素材库")
+			return nil, kernel.NotFound("该方舟素材的原图已被删除，无法加入素材库")
 		}
 		return nil, err
 	}
 	defer body.Close()
-	data, err := io.ReadAll(io.LimitReader(body, arkPortraitMaxImageBytes+1))
+	data, err := io.ReadAll(io.LimitReader(body, PortraitMaxImageBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > arkPortraitMaxImageBytes {
-		return nil, BadAuthRequest("方舟素材图片超过 30MB，无法加入素材库")
+	if len(data) > PortraitMaxImageBytes {
+		return nil, kernel.BadAuthRequest("方舟素材图片超过 30MB，无法加入素材库")
 	}
-	return s.storeFetchedResource(userID, existing, uploadKey, fmt.Sprintf("ark-%s%s", asset.ID, arkImageExtension(source.MimeType)), data, source.Width, source.Height, 0)
+	return s.host.StoreFetchedResource(userID, existing, uploadKey, fmt.Sprintf("ark-%s%s", asset.ID, arkImageExtension(source.MimeType)), data, source.Width, source.Height, 0)
 }
 
 func arkImageExtension(mimeType string) string {
