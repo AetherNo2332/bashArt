@@ -29,8 +29,6 @@
     {"id":"internal/app/appearance_updates.go:func:normalizeUpdateAnnouncement:complexity","max":33,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/app/canvas_emotion_output.go:func:Service.prepareCanvasTaskOutput:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/app/channel_model_catalog.go:func:Service.FetchChannelModelCatalog:complexity","max":25,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/app/channel_models.go:func:Service.SaveAdminChannelModel:complexity","max":37,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/app/channel_models.go:func:Service.SaveAdminChannelModel:lines","max":128,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
     {"id":"internal/app/channel_models_pricing.go:func:normalizeChannelModelTierSelector:complexity","max":68,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/app/channel_models_pricing.go:func:normalizeChannelModelTierSelector:lines","max":140,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
     {"id":"internal/app/channel_models_pricing.go:func:validateChannelModelTierCapabilities:complexity","max":22,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
