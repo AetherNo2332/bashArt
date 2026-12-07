@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## v1.8.3(a16bb21)
+
+- 新增 `internal/analytics` 只读统计域包，承接概览/KPI/趋势、财务报表、API 调用日志脱敏与 CSV 投影；积分成本与供应商错误语义由 app 注入，缺失时 fail-closed；`app/analytics*.go` 5 个文件收窄。
+- 扩展 `internal/payment` 为法币支付域门面：订单创建/关单、回调验签与幂等入账、商品/配置归一化、对账比较、CSV 导出与领域错误；持久化、钱包入账与设置存储经 Port 注入，用户可见错误、通知去重与 CSV 语义保持不变。
+- 新建 `internal/provider/text`，承接文本 wire/thinking、stream usage、SSE/agent 流解析、@mention、图片压缩与回放规则；扩展 `internal/provider` 承接协议 DTO、错误映射、URL/请求/媒体/取消纯规则与 HTTP 审计拆分；`provider` 不 import `ark`/`billing`。
+- 扩展 `internal/assets`/`internal/storage`（投递、生命周期、落盘、素材库、Eagle；配额、位置、迁移）、`internal/agentprofiles`（定义注册表/能力视图）与 `internal/tools`（工具目录、`tools/workflow` RunningHub 字段/校验/插件/产物）。
+- 架构守卫：登记 `analytics` 域；删除 21 条已解决基线、下调 4 条；`app_shrink_baseline.json` 保持 624 条，未新增 app 生产文件。`internal/app` 在 ABC 两波合计 62 文件 `+1352 / -7825`（净减 6473 行）。
+- 本版本仍为重构中间态：只交付包、门面与 DTO/Port，消费者迁移、真实 PostgreSQL/Redis 集成、浏览器与真实模型验收留给合入后维护者；技术债与验证边界见 `docs/design/wave-b-completion-2026-12-07.md`、`docs/design/wave-c-completion-2026-12-07.md`。
+
 ## v1.8.3(93b2db1)
 
 - 新增 `internal/logicalmodel` 域包，承接逻辑模型目录、数据源排序、覆盖校验、路由模拟与报价/价格档纯规则；`app` 的 6 个对应文件收为类型别名与薄门面，仓储和能力处理通过窄 `Store` / `CapabilityPort` 注入。
