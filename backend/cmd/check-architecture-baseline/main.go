@@ -93,11 +93,13 @@ func run(base string) error {
 	return nil
 }
 
-// checkAppShrink applies the app-only ratchet against the explicit Git base.
-// New app files and grown allowances stay hard failures; per-file growth is
-// returned separately so it can be printed without failing the gate.
+// checkAppShrink applies the app-only file-inventory gate against the explicit
+// Git base. The gate is about whether a production file may live in
+// internal/app at all, not about how large it is: line counts and exported
+// declarations are never compared. New inventory entries stay hard failures;
+// new test files and stale entries are advisory.
 // A base without the manifest predates the rule; the first introduction is
-// allowed once, after which additions and increases are rejected.
+// allowed once, after which additions are rejected.
 func checkAppShrink(backend, base string) ([]architecture.Finding, []architecture.Finding, error) {
 	appBody, err := os.ReadFile(filepath.Join(backend, "internal/architecture/app_shrink_baseline.json"))
 	if err != nil {

@@ -71,7 +71,7 @@ $env:ARCH_APP_SHRINK_REV = "<reviewed-commit>"
 go test ./internal/architecture -run '^TestWriteAppShrinkBaselineFromRevision$'
 ```
 
-普通 `Check` 不写清单。跨版本命令同时比较旧/新 app 清单并扫描当前树；若旧基线还没有清单，视为规则引入前，首次允许。之后新增文件或新增额度仍会被拒绝，既有文件的行数/导出增长只打印 `advisory` 到 stderr。
+普通 `Check` 不写清单。跨版本命令同时比较旧/新 app 清单并扫描当前树；若旧基线还没有清单，视为规则引入前，首次允许。之后新增生产文件仍会被拒绝，既有文件内的改动不受限制。
 
 `TestAppShrinkBaselineMatchesHEAD` 校验已提交的 app 树与清单一致；它不读取工作区里其他会话的未提交 app 改动。当前工作区的 app 增量由 `cmd/check-architecture-baseline` 在 CI 中对提交内容执行。
 
@@ -97,6 +97,6 @@ go test -count=1 ./internal/architecture
 - 别名隐藏的 map，以及 map 规则只约束 Agent 文件；
 - 文件、函数、闭包和包级函数字面量的规模与复杂度；
 - 基线增长、改善后未下调、通配和重复条目；
-- app 新增生产文件、新增额度，以及跨版本基线增长会失败；新增测试文件、行数/导出声明增长、改善后未下调、删除文件未清理条目只产生告警。
+- app 新增生产文件会失败；清单里残留已删除文件只产生告警。行数、导出声明和测试文件不参与判定。
 
 完整计划由 Backend tests（rest）分区覆盖本包；已映射的局部变更单独选择本包，并执行跨版本基线比较。

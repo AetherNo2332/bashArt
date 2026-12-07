@@ -45,7 +45,7 @@ func TestAppShrinkRejectsNewFileAgainstBase(t *testing.T) {
 	write("backend/internal/architecture/baseline.json", `{"version":1,"allowances":[]}`)
 	write("backend/internal/architecture/baseline-moves.json", `[]`)
 	write("backend/internal/app/shrink.go", "package app\nfunc Keep() {}\n")
-	appBaseline := `{"version":1,"allowances":[{"id":"internal/app/shrink.go:lines","value":2,"reason":"existing"},{"id":"internal/app/shrink.go:exported_decls","value":1,"reason":"existing"}]}`
+	appBaseline := `{"version":2,"files":["internal/app/shrink.go"]}`
 	write("backend/internal/architecture/app_shrink_baseline.json", appBaseline)
 	git("add", ".")
 	git("commit", "-m", "base")
@@ -67,7 +67,7 @@ func TestAppShrinkRejectsNewFileAgainstBase(t *testing.T) {
 	}
 }
 
-func TestAppShrinkGrowthAgainstBaseIsAdvisory(t *testing.T) {
+func TestAppShrinkExistingFileGrowthIsIgnored(t *testing.T) {
 	root := t.TempDir()
 	write := func(name, body string) {
 		t.Helper()
@@ -96,7 +96,7 @@ func TestAppShrinkGrowthAgainstBaseIsAdvisory(t *testing.T) {
 	write("backend/internal/architecture/baseline.json", `{"version":1,"allowances":[]}`)
 	write("backend/internal/architecture/baseline-moves.json", `[]`)
 	write("backend/internal/app/shrink.go", "package app\nfunc Keep() {}\n")
-	appBaseline := `{"version":1,"allowances":[{"id":"internal/app/shrink.go:lines","value":2,"reason":"existing"},{"id":"internal/app/shrink.go:exported_decls","value":1,"reason":"existing"}]}`
+	appBaseline := `{"version":2,"files":["internal/app/shrink.go"]}`
 	write("backend/internal/architecture/app_shrink_baseline.json", appBaseline)
 	git("add", ".")
 	git("commit", "-m", "base")
@@ -111,7 +111,7 @@ func TestAppShrinkGrowthAgainstBaseIsAdvisory(t *testing.T) {
 	defer os.Chdir(before)
 	write("backend/internal/app/shrink.go", "package app\nfunc Keep() {}\n\nfunc Added() {}\nfunc Extra() {}\n")
 	if err := run(base); err != nil {
-		t.Fatalf("existing-file growth must stay advisory, got: %v", err)
+		t.Fatalf("existing-file size must not be gated, got: %v", err)
 	}
 }
 

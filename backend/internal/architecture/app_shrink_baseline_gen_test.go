@@ -7,7 +7,9 @@ package architecture
 //     -run TestWriteAppShrinkBaselineFromRevision
 //
 // The generated file must be reviewed and committed; the normal check never
-// writes it.
+// writes it. The manifest is a file inventory only: line counts and exported
+// declarations are deliberately not recorded because they do not indicate
+// whether code belongs in a domain package.
 
 import (
 	"archive/tar"
@@ -26,7 +28,7 @@ import (
 func TestWriteAppShrinkBaselineFromRevision(t *testing.T) {
 	rev := strings.TrimSpace(os.Getenv("ARCH_APP_SHRINK_REV"))
 	if rev == "" {
-		t.Skip("set ARCH_APP_SHRINK_REV to a reviewed commit to regenerate the app shrink baseline")
+		t.Skip("set ARCH_APP_SHRINK_REV to a reviewed commit to regenerate the app shrink inventory")
 	}
 	if strings.Trim(rev, "0") == "" || strings.HasPrefix(rev, "-") {
 		t.Fatalf("invalid revision %q", rev)
@@ -43,19 +45,12 @@ func TestWriteAppShrinkBaselineFromRevision(t *testing.T) {
 	if err := extractTar(archive, dir); err != nil {
 		t.Fatal(err)
 	}
-	metrics, err := ScanAppShrink(filepath.Join(dir, "backend"))
+	production, err := ScanAppShrink(filepath.Join(dir, "backend"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	baseline := AppShrinkBaseline{Version: 1}
-	for _, metric := range metrics {
-		reason := "app 收缩棘轮：只能下调或删除；新增代码必须落到所属域包并由 cmd/server 组合"
-		if strings.HasSuffix(metric.ID, appShrinkExportsSuffix) {
-			reason = "app 收缩棘轮：导出声明只能减少；新 API 必须落到所属域包"
-		}
-		baseline.Allowances = append(baseline.Allowances, AppShrinkAllowance{ID: metric.ID, Value: metric.Value, Reason: reason})
-	}
-	sort.Slice(baseline.Allowances, func(i, j int) bool { return baseline.Allowances[i].ID < baseline.Allowances[j].ID })
+	sort.Strings(production)
+	baseline := AppShrinkBaseline{Version: appShrinkBaselineVersion, Files: production}
 	body, err := encodeAppShrinkBaseline(baseline)
 	if err != nil {
 		t.Fatal(err)
@@ -63,20 +58,20 @@ func TestWriteAppShrinkBaselineFromRevision(t *testing.T) {
 	if err := os.WriteFile(filepath.Join("app_shrink_baseline.json"), body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fmt.Printf("wrote %d app shrink allowances from %s\n", len(baseline.Allowances), rev)
+	fmt.Printf("wrote %d app shrink inventory entries from %s\n", len(baseline.Files), rev)
 }
 
 func encodeAppShrinkBaseline(baseline AppShrinkBaseline) ([]byte, error) {
 	var body bytes.Buffer
-	body.WriteString("{\n  \"version\": 1,\n  \"allowances\": [\n")
-	for i, row := range baseline.Allowances {
-		encoded, err := json.Marshal(row)
+	body.WriteString("{\n  \"version\": 2,\n  \"files\": [\n")
+	for i, file := range baseline.Files {
+		encoded, err := json.Marshal(file)
 		if err != nil {
 			return nil, err
 		}
 		body.WriteString("    ")
 		body.Write(encoded)
-		if i < len(baseline.Allowances)-1 {
+		if i < len(baseline.Files)-1 {
 			body.WriteByte(',')
 		}
 		body.WriteByte('\n')
