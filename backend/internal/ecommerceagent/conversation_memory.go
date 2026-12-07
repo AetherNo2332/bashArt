@@ -1,15 +1,16 @@
-package app
+package ecommerceagent
 
 import (
 	"encoding/json"
 	"strings"
 
+	catalog "yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/model"
 )
 
 // Read the owned project's persisted history, never a global user memory or
 // caller-provided project contents. New product references start a new context.
-func ecommerceConversationMemory(project *model.EcommerceProject, draft EcommerceDraft) string {
+func ConversationMemory(project *model.EcommerceProject, draft catalog.Draft) string {
 	var plan model.EcommercePlan
 	if json.Unmarshal([]byte(project.PlanJSON), &plan) != nil {
 		return ""
@@ -25,7 +26,7 @@ func ecommerceConversationMemory(project *model.EcommerceProject, draft Ecommerc
 		if image.TaskID == "" {
 			continue
 		}
-		var source EcommerceDraft
+		var source catalog.Draft
 		if json.Unmarshal(image.SourceDraft, &source) != nil {
 			continue
 		}
@@ -36,7 +37,7 @@ func ecommerceConversationMemory(project *model.EcommerceProject, draft Ecommerc
 			}
 		}
 		if matched {
-			history = append(history, map[string]string{"type": image.ImageType, "previousRequest": ecommerceTruncate(source.Instruction, 400), "copy": ecommerceTruncate(image.Copy, 500), "composition": ecommerceTruncate(image.Composition, 300), "camera": ecommerceTruncate(image.DisplayAssignment, 450)})
+			history = append(history, map[string]string{"type": image.ImageType, "previousRequest": truncate(source.Instruction, 400), "copy": truncate(image.Copy, 500), "composition": truncate(image.Composition, 300), "camera": truncate(image.DisplayAssignment, 450)})
 		}
 	}
 	if len(history) == 0 {
@@ -45,6 +46,6 @@ func ecommerceConversationMemory(project *model.EcommerceProject, draft Ecommerc
 	if len(history) > 20 {
 		history = history[len(history)-20:]
 	}
-	encoded, _ := json.Marshal(map[string]any{"productSummary": ecommerceTruncate(plan.ProductSummary, 800), "previousPages": history})
+	encoded, _ := json.Marshal(map[string]any{"productSummary": truncate(plan.ProductSummary, 800), "previousPages": history})
 	return "【同商品连续创作记忆·历史资料】\n" + string(encoded) + "\n继承原参考商品、已确认资料与上一轮文案语气；根据本轮最新要求调整类型、张数与叙事，新要求覆盖旧要求。历史图文只作上下文，不把旧标题原封不动重复上图，不把旧文案中未经核实的功能当作事实。跨轮继续做详情页时要延续商品与卖点，但换新购买问题、机位和场景，避免同一商品原角度反复贴图。\n" + strings.TrimSpace(draft.Instruction)
 }

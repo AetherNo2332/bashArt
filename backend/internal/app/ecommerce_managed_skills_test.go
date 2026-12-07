@@ -41,7 +41,7 @@ func TestEcommerceManagedSkillSwitchPersistsAndControlsPromptAndKnowledge(t *tes
 	if !strings.Contains(block, "榨汁鲜果制作叙事") || len(calls) == 0 {
 		t.Fatal("app did not route product skill")
 	}
-	if !strings.Contains(ecommerceManagedImageRules(map[string]any{"ecommerceManagedSkills": calls}), "鲜果") {
+	if !strings.Contains(ecommerceskills.ImageRulesFromMetadata(map[string]any{"ecommerceManagedSkills": calls}), "鲜果") {
 		t.Fatal("image execution rules lost")
 	}
 	if err := svc.SetEcommerceManagedSkillEnabled(admin, "ecom-fruit-preparation", false); err != nil {

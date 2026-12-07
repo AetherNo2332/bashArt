@@ -4,44 +4,25 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"time"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
-type EcommerceRoundView struct {
-	ID         string               `json:"id"`
-	ProjectID  string               `json:"projectId"`
-	Ordinal    int                  `json:"ordinal"`
-	ImageCount int                  `json:"imageCount"`
-	Version    int64                `json:"version"`
-	CreatedAt  time.Time            `json:"createdAt"`
-	UpdatedAt  time.Time            `json:"updatedAt"`
-	Plan       *model.EcommercePlan `json:"plan"`
-}
+// Round DTOs and projection are owned by ecommercecatalog.
+type (
+	EcommerceRoundView               = ecommercecatalog.RoundView
+	EcommerceRoundPageResult         = ecommercecatalog.RoundPageResult
+	EcommerceRoundConversion         = ecommercecatalog.RoundConversion
+	EcommerceRoundImageUpdateRequest = ecommercecatalog.RoundImageUpdateRequest
+)
 
-type EcommerceRoundPageResult struct {
-	Rounds  []EcommerceRoundView `json:"rounds"`
-	Total   int64                `json:"total"`
-	HasMore bool                 `json:"hasMore"`
-}
-
-type EcommerceRoundConversion struct {
-	CreatedRounds int   `json:"createdRounds"`
-	TotalRounds   int64 `json:"totalRounds"`
-	TotalImages   int64 `json:"totalImages"`
-}
-
-type EcommerceRoundImageUpdateRequest struct {
-	Version int64                    `json:"version"`
-	Image   *model.EcommercePlanTask `json:"image,omitempty"`
-	Remove  bool                     `json:"remove"`
-}
-
-const ecommerceRoundPageMax = 20
-const ecommerceRoundPageDefault = 10
+const (
+	ecommerceRoundPageMax     = ecommercecatalog.RoundPageMax
+	ecommerceRoundPageDefault = ecommercecatalog.RoundPageDefault
+)
 
 func (s *Service) persistEcommerceProject(project *model.EcommerceProject, req SaveEcommerceProjectRequest) (*model.EcommerceProject, error) {
 	if req.HistoryMode != "rounds" {
@@ -69,24 +50,7 @@ func (s *Service) persistEcommerceProject(project *model.EcommerceProject, req S
 }
 
 func ecommerceRoundView(round *model.EcommerceRound) EcommerceRoundView {
-	view := EcommerceRoundView{
-		ID:         round.ID,
-		ProjectID:  round.ProjectID,
-		Ordinal:    round.Ordinal,
-		ImageCount: round.ImageCount,
-		Version:    round.Version,
-		CreatedAt:  round.CreatedAt,
-		UpdatedAt:  round.UpdatedAt,
-	}
-	var plan model.EcommercePlan
-	if json.Unmarshal([]byte(round.PlanJSON), &plan) == nil {
-		plan.PreviousImages = nil
-		for i := range plan.Images {
-			plan.Images[i].RoundID = round.ID
-		}
-		view.Plan = &plan
-	}
-	return view
+	return ecommercecatalog.RoundViewFrom(round)
 }
 
 func (s *Service) EcommerceRoundPage(userID, projectID string, limit, before int) (*EcommerceRoundPageResult, error) {

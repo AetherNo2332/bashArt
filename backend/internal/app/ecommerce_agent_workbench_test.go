@@ -538,7 +538,7 @@ func TestEcommerceWorkbenchPlanningEnforcesProductClaimEvidence(t *testing.T) {
 				var got model.EcommercePlan
 				_ = json.Unmarshal([]byte(stringValue(result["text"])), &got)
 				claim := strings.Split(tc.copy, "\n")[1]
-				if err != nil || len(got.Images) != 1 || strings.Contains(got.Images[0].Copy, claim) || got.Images[0].Copy != "看见设计" || !strings.Contains(got.Images[0].Prompt, ecommerceUnverifiedClaimMarker) {
+				if err != nil || len(got.Images) != 1 || strings.Contains(got.Images[0].Copy, claim) || got.Images[0].Copy != "看见设计" || !strings.Contains(got.Images[0].Prompt, ecommerceagent.UnverifiedClaimMarker) {
 					t.Fatalf("unsupported claim was not removed: err=%v images=%+v", err, got.Images)
 				}
 				return
@@ -576,7 +576,7 @@ func TestEcommerceDetailRhythmRejectsRepetitiveNinePagePlans(t *testing.T) {
 			Prompt: "商业摄影画面",
 		}
 	}
-	if err := validateEcommerceDetailRhythm(draft, base); err != nil {
+	if err := ecommerceagent.ValidateDetailRhythm(draft, base); err != nil {
 		t.Fatalf("valid nine-page story rejected: %v", err)
 	}
 	copyPlan := func() model.EcommercePlan {
@@ -588,14 +588,14 @@ func TestEcommerceDetailRhythmRejectsRepetitiveNinePagePlans(t *testing.T) {
 	for index := range repetitive.Images {
 		repetitive.Images[index].PerformanceAngle = "同一体验角度"
 	}
-	if err := validateEcommerceDetailRhythm(draft, repetitive); err == nil {
+	if err := ecommerceagent.ValidateDetailRhythm(draft, repetitive); err == nil {
 		t.Fatal("repetitive performance angles accepted")
 	}
 	noCloseups := copyPlan()
 	for index := range noCloseups.Images {
 		noCloseups.Images[index].Composition = "完整商品居中展示"
 	}
-	if err := validateEcommerceDetailRhythm(draft, noCloseups); err == nil {
+	if err := ecommerceagent.ValidateDetailRhythm(draft, noCloseups); err == nil {
 		t.Fatal("nine-page plan without closeups accepted")
 	}
 }
@@ -619,7 +619,7 @@ func TestRepairEcommercePerformanceAngleFilesNearMisses(t *testing.T) {
 		{"性能/体验利益：刻度清晰", "已证实性能｜性能/体验利益：刻度清晰"},
 	} {
 		for _, fallback := range []bool{false, true} {
-			if got := repairEcommercePerformanceAngle(tc.angle, fallback); got != tc.want {
+			if got := ecommerceagent.RepairPerformanceAngle(tc.angle, fallback); got != tc.want {
 				t.Errorf("repair(%q, %v) = %q, want %q", tc.angle, fallback, got, tc.want)
 			}
 		}
@@ -627,13 +627,13 @@ func TestRepairEcommercePerformanceAngleFilesNearMisses(t *testing.T) {
 	// Without a recognisable label a detail draft keeps rejecting the angle,
 	// while a detail page inside a set is filed under 可见设计.
 	loose := "围绕可见结构说明实际使用动作，不推断性能结果"
-	if got := repairEcommercePerformanceAngle(loose, false); got != loose {
+	if got := ecommerceagent.RepairPerformanceAngle(loose, false); got != loose {
 		t.Fatalf("strict repair invented a category: %q", got)
 	}
-	if got := repairEcommercePerformanceAngle(loose, true); got != "可见设计｜"+loose {
+	if got := ecommerceagent.RepairPerformanceAngle(loose, true); got != "可见设计｜"+loose {
 		t.Fatalf("fallback repair = %q", got)
 	}
-	if got := repairEcommercePerformanceAngle("", true); got != ecommerceDefaultPerformanceAngle || repairEcommercePerformanceAngle("", false) != "" {
+	if got := ecommerceagent.RepairPerformanceAngle("", true); got != ecommerceagent.DefaultPerformanceAngle || ecommerceagent.RepairPerformanceAngle("", false) != "" {
 		t.Fatalf("empty angle repair = %q", got)
 	}
 }
@@ -667,7 +667,7 @@ func TestEcommerceWorkbenchRepairsDetailAnglesInsideSetPlans(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a set plan with loosely labelled detail pages was rejected: %v", err)
 	}
-	want := []string{"", "可见设计｜围绕可见结构说明实际使用动作", "场景体验｜使用情境：通勤路上", ecommerceDefaultPerformanceAngle}
+	want := []string{"", "可见设计｜围绕可见结构说明实际使用动作", "场景体验｜使用情境：通勤路上", ecommerceagent.DefaultPerformanceAngle}
 	for i, image := range got.Images {
 		if image.PerformanceAngle != want[i] {
 			t.Fatalf("set page %d angle = %q, want %q", i+1, image.PerformanceAngle, want[i])

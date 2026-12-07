@@ -6,176 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/model"
 )
 
 const ecommerceProductAnchor = ecommerceagent.ProductAnchor
-
-var ecommerceInternalCopyPattern = regexp.MustCompile(`(?i)(?:手持|正面|侧面|局部)?画面(?:呈现|展示|安排|采用|使用|保持)|(?:构图|镜头|机位|景别|排版|提示词|安全边距|字号|字重|文案位置|主体占比|相对关系|装饰仍清晰可见)|(?:主标题|副标题|说明文案|正文|标题)\s*[:：]|(?:放在|置于|位于).{0,12}(?:左侧|右侧|上方|下方|画幅)|(?:render|place|layout|composition|camera|prompt)\s*[:：]`)
-
-func ecommerceConsumerCopyHasDirections(copy string) bool {
-	return ecommerceInternalCopyPattern.MatchString(copy)
-}
-
-// ecommercePerformanceAnglePattern is the planning contract for a detail
-// page's performanceAngle: one of five categories, then ｜ or a colon.
-var ecommercePerformanceAnglePattern = regexp.MustCompile(`^(已证实性能|可见设计|实际操作|场景体验|选购决策)[｜:：]`)
-
-var ecommercePerformanceCategories = []string{"已证实性能", "可见设计", "实际操作", "场景体验", "选购决策"}
-
-// ecommercePerformanceAngleWords map the labels planners write instead of a
-// category (整体识别, 使用情境, 操作位置, 信任 or 购买 questions …) to the
-// closest one. web/src/pages/ecommerce/planner.ts keeps the same table.
-var ecommercePerformanceAngleWords = []struct {
-	category string
-	words    []string
-}{
-	{"已证实性能", []string{"已证实", "已确认", "证实", "实证", "性能", "参数", "规格", "功能", "proven", "performance", "spec"}},
-	{"实际操作", []string{"操作", "步骤", "用法", "使用方法", "上手", "演示", "operation", "how to", "step"}},
-	{"场景体验", []string{"场景", "情境", "情景", "体验", "生活方式", "陪伴", "搭配", "陈列", "scene", "scenario", "experience", "lifestyle"}},
-	{"选购决策", []string{"选购", "购买", "决策", "信任", "疑问", "答疑", "对比", "对照", "保障", "purchase", "buying", "decision", "trust"}},
-	{"可见设计", []string{"可见", "设计", "结构", "外观", "细节", "特写", "识别", "造型", "轮廓", "材质", "做工", "工艺", "visible", "design", "detail", "appearance"}},
-}
-
-const (
-	// ecommerceAngleOpeners may precede a label: 【可见设计】, “选购决策”…
-	ecommerceAngleOpeners = "【[（(「『“\"' \t"
-	// ecommerceAngleSeparators end a label.
-	ecommerceAngleSeparators = "｜|:：】]）)」』”\"—–"
-	// ecommerceAngleLabelRunes is the longest text read as a label.
-	ecommerceAngleLabelRunes = 16
-	// ecommerceDefaultPerformanceAngle fills an empty angle of a detail page
-	// inside a set (the text agent-feed shows for a missing angle).
-	ecommerceDefaultPerformanceAngle = "可见设计｜围绕可见结构与实际使用动作组织体验表达"
-)
-
-// ecommerceAngleCategory returns the category whose word appears first in a
-// label, or "" when none does.
-func ecommerceAngleCategory(label string) string {
-	label = strings.ToLower(label)
-	best, bestAt, bestLen := "", -1, 0
-	for _, group := range ecommercePerformanceAngleWords {
-		for _, word := range group.words {
-			at := strings.Index(label, word)
-			if at >= 0 && (bestAt < 0 || at < bestAt || (at == bestAt && len(word) > bestLen)) {
-				best, bestAt, bestLen = group.category, at, len(word)
-			}
-		}
-	}
-	return best
-}
-
-// ecommerceAngleLabel splits "选购决策角度：…" into the label before the first
-// separator and the text after it, when the label is short enough to be one.
-func ecommerceAngleLabel(angle string) (label, rest string, ok bool) {
-	body := strings.TrimLeft(angle, ecommerceAngleOpeners)
-	runes := 0
-	for at, r := range body {
-		if runes > ecommerceAngleLabelRunes {
-			break
-		}
-		if strings.ContainsRune(ecommerceAngleSeparators, r) {
-			label = strings.TrimSpace(body[:at])
-			return label, strings.TrimLeft(body[at+utf8.RuneLen(r):], ecommerceAngleSeparators+" \t"), label != ""
-		}
-		runes++
-	}
-	return "", body, false
-}
-
-// ecommerceBareAngleLabel drops a generic suffix, so "选购决策角度" reads as
-// the category itself.
-func ecommerceBareAngleLabel(label string) string {
-	for _, suffix := range []string{"切入点", "角度", "分类", "类别", "类型", "维度", "方向", "切入", "类"} {
-		label = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(label), suffix))
-	}
-	return label
-}
-
-// repairEcommercePerformanceAngle files a near-miss label (选购决策角度：…,
-// 已证实性能/可见设计角度：…, 使用情境：…) under the closest of the five
-// categories. With fallback, an angle without a recognisable label is filed
-// under 可见设计 and an empty one gets a neutral angle; without it such an
-// angle is returned unchanged for the caller to reject.
-func repairEcommercePerformanceAngle(angle string, fallback bool) string {
-	angle = strings.TrimSpace(angle)
-	if ecommercePerformanceAnglePattern.MatchString(angle) {
-		return angle
-	}
-	if label, rest, ok := ecommerceAngleLabel(angle); ok {
-		if category := ecommerceAngleCategory(label); category != "" {
-			if ecommerceBareAngleLabel(label) == category {
-				return category + "｜" + rest
-			}
-			return category + "｜" + angle
-		}
-	}
-	body := strings.TrimLeft(angle, ecommerceAngleOpeners)
-	for _, category := range ecommercePerformanceCategories {
-		if rest, ok := strings.CutPrefix(body, category); ok {
-			return category + "｜" + strings.TrimLeft(rest, ecommerceAngleSeparators+" \t")
-		}
-	}
-	switch {
-	case !fallback:
-		return angle
-	case angle == "":
-		return ecommerceDefaultPerformanceAngle
-	}
-	return "可见设计｜" + angle
-}
-
-// ecommercePerformanceAngleCategory is the category of a (repaired) angle, or
-// "" when it has none.
-func ecommercePerformanceAngleCategory(angle string) string {
-	if match := ecommercePerformanceAnglePattern.FindStringSubmatch(repairEcommercePerformanceAngle(angle, false)); len(match) == 2 {
-		return match[1]
-	}
-	return ""
-}
-
-func validateEcommerceDetailRhythm(draft EcommerceDraft, plan model.EcommercePlan) error {
-	if draft.ImageType != "detail" || draft.ReferenceMode == "detail" || len(plan.Images) != 9 {
-		return nil
-	}
-	angles := map[string]struct{}{}
-	goals := map[string]struct{}{}
-	compositions := map[string]struct{}{}
-	closeups := 0
-	closeupPattern := regexp.MustCompile(`(?i)微距|近景|特写|局部|细节放大|macro|close[- ]?up|detail shot|detail view`)
-	for _, image := range plan.Images {
-		if category := ecommercePerformanceAngleCategory(image.PerformanceAngle); category != "" {
-			angles[category] = struct{}{}
-		}
-		if goal := strings.TrimSpace(image.Goal); goal != "" {
-			goals[strings.Join(strings.Fields(goal), " ")] = struct{}{}
-		}
-		if composition := strings.TrimSpace(image.Composition); composition != "" {
-			compositions[strings.Join(strings.Fields(composition), " ")] = struct{}{}
-		}
-		if closeupPattern.MatchString(strings.Join([]string{image.Goal, image.Theme, image.Composition, image.MainVisual, image.Prompt}, " ")) {
-			closeups++
-		}
-	}
-	if len(angles) < 2 {
-		return BadAuthRequest("九张详情图至少需要两种不同的性能/体验说服角度")
-	}
-	if closeups < 2 {
-		return BadAuthRequest("九张详情图至少需要两张局部近景或细节特写")
-	}
-	if len(goals) < 3 {
-		return BadAuthRequest("九张详情图至少需要三种不同的购买目标或使用场景")
-	}
-	if len(compositions) < 3 {
-		return BadAuthRequest("九张详情图至少需要三种不同的机位与构图")
-	}
-	return nil
-}
 
 // Vision and art direction share one paid task and one durable result.
 func ecommerceWorkbenchDirectionsPrompt(draft EcommerceDraft) (string, string) {
@@ -196,7 +33,7 @@ func ecommerceFastDirectionsRequest(draft EcommerceDraft) string {
 	}
 	facts := map[string]string{"商品名": draft.ProductName, "品类": draft.Category, "品牌": draft.Brand, "描述": draft.Description, "已确认卖点": draft.Claims, "材质": draft.Materials, "颜色": draft.Colors, "规格": draft.Specifications}
 	noText := draft.NoText || (draft.CreativeOptions != nil && draft.CreativeOptions.TextMode == "none")
-	return ecommerceagent.FastDirectionsRequest(p, draft.Language, ecommerceDirectionsContentType(draft), draft.Count, ratio, facts, draft.Instruction, noText, draft.StylePrompt)
+	return ecommerceagent.FastDirectionsRequest(p, draft.Language, ecommerceagent.DirectionsContentType(draft), draft.Count, ratio, facts, draft.Instruction, noText, draft.StylePrompt)
 }
 
 // ecommerceCompactStrategy keeps the parts of a confirmed direction that shape
@@ -235,25 +72,8 @@ func ecommerceTruncate(value string, limit int) string {
 	return string(runes[:limit]) + "…"
 }
 
-// ecommerceDirectionVisual exposes the reviewable parts of a direction so the
-// user can compare palettes, sets and light before paying for a plan.
-type ecommerceDirectionVisual struct {
-	Style      string   `json:"style"`
-	Why        string   `json:"why"`
-	Palette    []string `json:"palette"`
-	Typography string   `json:"typography,omitempty"`
-	Layout     string   `json:"layout,omitempty"`
-	Scene      string   `json:"scene,omitempty"`
-	Lighting   string   `json:"lighting,omitempty"`
-	Camera     string   `json:"camera,omitempty"`
-	Props      string   `json:"props,omitempty"`
-	ColorGrade string   `json:"colorGrade,omitempty"`
-	Benchmark  string   `json:"benchmark,omitempty"`
-}
-
-func ecommerceDirectionVisualFrom(rec ecommerceagent.Recommendation) *ecommerceDirectionVisual {
-	v := rec.VisualSystem
-	return &ecommerceDirectionVisual{Style: rec.Style, Why: rec.Why, Palette: v.Palette, Typography: v.Typography, Layout: v.Layout, Scene: v.Scene, Lighting: v.Lighting, Camera: v.Camera, Props: v.Props, ColorGrade: v.ColorGrade, Benchmark: v.Benchmark}
+func ecommerceDirectionVisualFrom(rec ecommerceagent.Recommendation) *ecommerceagent.DirectionVisual {
+	return ecommerceagent.DirectionVisualFrom(rec)
 }
 
 // prepareEcommerceDirections repairs the minor gaps fast models leave (an
@@ -265,7 +85,7 @@ func prepareEcommerceDirections(recs []ecommerceagent.Recommendation, draft Ecom
 		if filled := ecommerceagent.RepairStyleRecommendation(rec); len(filled) > 0 {
 			slog.Info("ecommerce direction repaired", "index", i+1, "fields", strings.Join(filled, ","))
 		}
-		if !ecommerceagent.CompleteStyleRecommendation(*rec) || !safeRecommendationPrompt(rec.PreviewPrompt) {
+		if !ecommerceagent.CompleteStyleRecommendation(*rec) || !ecommerceagent.SafeRecommendationPrompt(rec.PreviewPrompt) {
 			missing := "风格名称或描述"
 			if rec.Label != "" && rec.Style != "" {
 				missing = "至少两个配色"
@@ -306,12 +126,12 @@ func (s *Service) storeEcommerceWorkbenchDirections(userID, projectID string, dr
 	item := &model.EcommerceCreativeRecommendation{ID: "ecr-" + newID(), UserID: userID, ProjectID: projectID, InputSignature: ecommerceRecommendationSignature(req), ProductCategory: analysis.Brief.Category, Platform: draft.Platform, Region: draft.Region, Language: draft.Language, Status: "ready"}
 	directions := make([]EcommerceCreativeDirection, 0, 4)
 	stored := make([]ecommerceStoredDirection, 0, 4)
-	productAnalysis := runEcommerceProductAnalysis(ecommerceProductCategory(knowledgeRequest), req, knowledge)
-	plans := planEcommerceDirectionInputs(ecommerceWorkbenchDirectionInputs(analysis.Recommendations), knowledge, productAnalysis, "creative-directions")
+	productAnalysis := ecommerceagent.RunProductAnalysis(ecommerceagent.ProductCategory(knowledgeRequest), req, knowledge)
+	plans := ecommerceagent.PlanDirectionInputs(ecommerceagent.WorkbenchDirectionInputs(analysis.Recommendations), knowledge, productAnalysis, "creative-directions")
 	for i, rec := range analysis.Recommendations {
 		id := fmt.Sprintf("%s-direction-%d", item.ID, i+1)
-		strategy := map[string]any{"engine": "ecommerce-agent", "brief": analysis.Brief, "direction": rec, "contentType": draft.ImageType, "imageCount": draft.Count, "verifiedFacts": nonEmptyFacts(req), "platform": draft.Platform, "instruction": draft.Instruction, "knowledgeEntryIds": knowledgeIDs(knowledge), "knowledgeContext": knowledgeContext(knowledge), "knowledgeVersion": ecommerceagent.CreativeKnowledgeVersion}
-		plans[i].attach(strategy)
+		strategy := map[string]any{"engine": "ecommerce-agent", "brief": analysis.Brief, "direction": rec, "contentType": draft.ImageType, "imageCount": draft.Count, "verifiedFacts": ecommerceagent.NonEmptyFacts(req), "platform": draft.Platform, "instruction": draft.Instruction, "knowledgeEntryIds": knowledgeIDs(knowledge), "knowledgeContext": knowledgeContext(knowledge), "knowledgeVersion": ecommerceagent.CreativeKnowledgeVersion}
+		plans[i].Attach(strategy)
 		tags := append(append([]string{}, rec.VisualSystem.Palette...), rec.AspectRatio)
 		summary := rec.Style + "；" + rec.Why
 		visual := ecommerceDirectionVisualFrom(rec)

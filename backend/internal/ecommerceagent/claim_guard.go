@@ -1,4 +1,4 @@
-package app
+package ecommerceagent
 
 import (
 	"fmt"
@@ -7,8 +7,17 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	catalog "yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/model"
 )
+
+// ValidationError is a user-facing rule violation. Transport layers map it to
+// their own 4xx response; the domain never imports app or handler errors.
+type ValidationError struct {
+	Message string
+}
+
+func (e *ValidationError) Error() string { return e.Message }
 
 // These conservative checks cover high-risk concrete claims. They are not a
 // substitute for reviewing model-generated copy and cannot detect every claim.
@@ -17,7 +26,7 @@ import (
 // supplied them. Soft claims (material, capacity, function, specs) may be
 // written by the Agent as inferred product-information copy and are listed
 // for the seller to verify before publishing.
-var ecommerceClaimPatterns = []struct {
+var claimPatterns = []struct {
 	label   string
 	pattern *regexp.Regexp
 	hard    bool
@@ -35,9 +44,9 @@ var ecommerceClaimPatterns = []struct {
 	{"续航时长", regexp.MustCompile(`(?i)(?:续航|播放时长|待机)\s*(?:达|约|长达)?\s*[0-9]+(?:\.[0-9]+)?\s*(?:小时|hours?|h\b)|[0-9]+(?:\.[0-9]+)?\s*(?:小时|hours?|h\b)\s*(?:的)?(?:长)?续航`), false},
 }
 
-var ecommerceSpecificMaterial = regexp.MustCompile(`(?i)硅胶|聚丙烯|聚碳酸酯|玻璃|纯棉|聚酯|塑料|\bsilicone\b|\bpolypropylene\b|\bpolycarbonate\b`)
+var specificMaterial = regexp.MustCompile(`(?i)硅胶|聚丙烯|聚碳酸酯|玻璃|纯棉|聚酯|塑料|\bsilicone\b|\bpolypropylene\b|\bpolycarbonate\b`)
 
-func ecommerceMaterialRefersToProduct(text string, start int) bool {
+func materialRefersToProduct(text string, start int) bool {
 	prefix := text[:start]
 	if at := strings.LastIndexAny(prefix, "，,。；;！？!?\n"); at >= 0 {
 		_, size := utf8.DecodeRuneInString(prefix[at:])
@@ -56,7 +65,7 @@ func ecommerceMaterialRefersToProduct(text string, start int) bool {
 	return false
 }
 
-func normalizeEcommerceClaim(value string) string {
+func normalizeClaim(value string) string {
 	return strings.ToLower(strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) && r != '\n' {
 			return -1
@@ -65,7 +74,7 @@ func normalizeEcommerceClaim(value string) string {
 	}, value))
 }
 
-func ecommerceClaimIsNegated(text string, start int) bool {
+func claimIsNegated(text string, start int) bool {
 	prefix := text[:start]
 	if at := strings.LastIndexAny(prefix, "，,。；;！？!?\n"); at >= 0 {
 		_, size := utf8.DecodeRuneInString(prefix[at:])
@@ -90,7 +99,7 @@ func ecommerceClaimIsNegated(text string, start int) bool {
 	return strings.HasSuffix(trimmed, "不") || strings.HasSuffix(trimmed, "无") || strings.HasSuffix(trimmed, "without")
 }
 
-func ecommerceClaimHasEvidence(evidence, claim string) bool {
+func claimHasEvidence(evidence, claim string) bool {
 	if claim == "" {
 		return false
 	}
@@ -100,7 +109,7 @@ func ecommerceClaimHasEvidence(evidence, claim string) bool {
 			return false
 		}
 		at += offset
-		if !ecommerceClaimIsNegated(evidence, at) {
+		if !claimIsNegated(evidence, at) {
 			return true
 		}
 		offset = at + len(claim)
@@ -108,14 +117,14 @@ func ecommerceClaimHasEvidence(evidence, claim string) bool {
 	return false
 }
 
-// ecommerceUngroundedClaim locates one unsupported claim in a page field.
-type ecommerceUngroundedClaim struct {
+// ungroundedClaim locates one unsupported claim in a page field.
+type ungroundedClaim struct {
 	field      int // 0 prompt, 1 copy, 2 verifiedClaims
 	start, end int
 	message    string
 }
 
-func ecommercePageEvidence(draft EcommerceDraft, page model.EcommercePlanTask) string {
+func pageEvidence(draft catalog.Draft, page model.EcommercePlanTask) string {
 	// The product name the seller typed (e.g. "防胀气奶瓶") is their own
 	// statement; the free-form instruction is not, because it can also list
 	// claims the seller asked to exclude.
@@ -125,60 +134,60 @@ func ecommercePageEvidence(draft EcommerceDraft, page model.EcommercePlanTask) s
 			evidence = append(evidence, sku.Claims, sku.Spec, sku.Packaging)
 		}
 	}
-	return normalizeEcommerceClaim(strings.Join(evidence, "\n"))
+	return normalizeClaim(strings.Join(evidence, "\n"))
 }
 
-// findUngroundedEcommerceClaim applies the conservative claim checks field by
+// FindUngroundedClaim applies the conservative claim checks field by
 // field and returns the first positive claim the seller's data does not support.
-func findUngroundedEcommerceClaim(draft EcommerceDraft, plan model.EcommercePlan, page model.EcommercePlanTask, index int) (ecommerceUngroundedClaim, bool) {
-	return findEcommerceClaim(draft, plan, page, index, false)
+func FindUngroundedClaim(draft catalog.Draft, plan model.EcommercePlan, page model.EcommercePlanTask, index int) (ungroundedClaim, bool) {
+	return findClaim(draft, plan, page, index, false)
 }
 
-// findEcommerceClaim returns the first claim the seller's data does not
+// findClaim returns the first claim the seller's data does not
 // support. hardOnly limits the search to advertising red lines.
-func findEcommerceClaim(draft EcommerceDraft, plan model.EcommercePlan, page model.EcommercePlanTask, index int, hardOnly bool) (ecommerceUngroundedClaim, bool) {
-	verified := ecommercePageEvidence(draft, page)
+func findClaim(draft catalog.Draft, plan model.EcommercePlan, page model.EcommercePlanTask, index int, hardOnly bool) (ungroundedClaim, bool) {
+	verified := pageEvidence(draft, page)
 	fields := []string{page.Prompt, page.Copy, page.VerifiedClaims}
 	for field, text := range fields {
-		for _, check := range ecommerceClaimPatterns {
+		for _, check := range claimPatterns {
 			if hardOnly && !check.hard {
 				continue
 			}
 			for _, loc := range check.pattern.FindAllStringIndex(text, -1) {
-				if ecommerceClaimIsNegated(text, loc[0]) {
+				if claimIsNegated(text, loc[0]) {
 					continue
 				}
-				claim := normalizeEcommerceClaim(text[loc[0]:loc[1]])
-				if claim != "" && !ecommerceClaimHasEvidence(verified, claim) {
-					return ecommerceUngroundedClaim{field, loc[0], loc[1], fmt.Sprintf("第%d页含未经用户资料证实的%s，请修改策划后重新报价", index+1, check.label)}, true
+				claim := normalizeClaim(text[loc[0]:loc[1]])
+				if claim != "" && !claimHasEvidence(verified, claim) {
+					return ungroundedClaim{field, loc[0], loc[1], fmt.Sprintf("第%d页含未经用户资料证实的%s，请修改策划后重新报价", index+1, check.label)}, true
 				}
 			}
 		}
 	}
 	if hardOnly {
-		return ecommerceUngroundedClaim{}, false
+		return ungroundedClaim{}, false
 	}
-	if claim, found := findEcommerceMaterialClaim(fields, verified, index); found {
+	if claim, found := findMaterialClaim(fields, verified, index); found {
 		return claim, true
 	}
-	return findEcommerceUncertainClaim(fields, plan.UncertainFacts, verified, index)
+	return findUncertainClaim(fields, plan.UncertainFacts, verified, index)
 }
 
-func findEcommerceMaterialClaim(fields []string, verified string, index int) (ecommerceUngroundedClaim, bool) {
+func findMaterialClaim(fields []string, verified string, index int) (ungroundedClaim, bool) {
 	for field, text := range fields {
-		for _, loc := range ecommerceSpecificMaterial.FindAllStringIndex(text, -1) {
-			if ecommerceClaimIsNegated(text, loc[0]) || (field == 0 && !ecommerceMaterialRefersToProduct(text, loc[0])) {
+		for _, loc := range specificMaterial.FindAllStringIndex(text, -1) {
+			if claimIsNegated(text, loc[0]) || (field == 0 && !materialRefersToProduct(text, loc[0])) {
 				continue
 			}
-			if !ecommerceClaimHasEvidence(verified, normalizeEcommerceClaim(text[loc[0]:loc[1]])) {
-				return ecommerceUngroundedClaim{field, loc[0], loc[1], fmt.Sprintf("第%d页含未经用户资料证实的具体材质，请修改策划后重新报价", index+1)}, true
+			if !claimHasEvidence(verified, normalizeClaim(text[loc[0]:loc[1]])) {
+				return ungroundedClaim{field, loc[0], loc[1], fmt.Sprintf("第%d页含未经用户资料证实的具体材质，请修改策划后重新报价", index+1)}, true
 			}
 		}
 	}
-	return ecommerceUngroundedClaim{}, false
+	return ungroundedClaim{}, false
 }
 
-func findEcommerceUncertainClaim(fields, uncertainFacts []string, verified string, index int) (ecommerceUngroundedClaim, bool) {
+func findUncertainClaim(fields, uncertainFacts []string, verified string, index int) (ungroundedClaim, bool) {
 	for _, uncertain := range uncertainFacts {
 		value := strings.TrimSpace(uncertain)
 		if len([]rune(value)) < 2 {
@@ -197,39 +206,39 @@ func findEcommerceUncertainClaim(fields, uncertainFacts []string, verified strin
 					break
 				}
 				at += offset
-				if !ecommerceClaimIsNegated(text, at) && !ecommerceClaimHasEvidence(verified, normalizeEcommerceClaim(value)) {
-					return ecommerceUngroundedClaim{field, at, at + len(value), fmt.Sprintf("第%d页使用了待确认的商品信息，请修改策划后重新报价", index+1)}, true
+				if !claimIsNegated(text, at) && !claimHasEvidence(verified, normalizeClaim(value)) {
+					return ungroundedClaim{field, at, at + len(value), fmt.Sprintf("第%d页使用了待确认的商品信息，请修改策划后重新报价", index+1)}, true
 				}
 				offset = at + len(value)
 			}
 		}
 	}
-	return ecommerceUngroundedClaim{}, false
+	return ungroundedClaim{}, false
 }
 
-func validateEcommercePageClaims(draft EcommerceDraft, plan model.EcommercePlan, page model.EcommercePlanTask, index int) error {
-	if found, ok := findUngroundedEcommerceClaim(draft, plan, page, index); ok {
-		return BadAuthRequest(found.message)
+func ValidatePageClaims(draft catalog.Draft, plan model.EcommercePlan, page model.EcommercePlanTask, index int) error {
+	if found, ok := FindUngroundedClaim(draft, plan, page, index); ok {
+		return &ValidationError{Message: found.message}
 	}
 	return nil
 }
 
-// ecommerceUnverifiedClaimMarker separates the page prompt from the appended
+// UnverifiedClaimMarker separates the page prompt from the appended
 // exclusion note; the web client checks claims only before this marker.
-const ecommerceUnverifiedClaimMarker = "以下商品主张未经核实"
+const UnverifiedClaimMarker = "以下商品主张未经核实"
 
-// groundEcommercePageClaims removes unsupported claims instead of rejecting
+// GroundPageClaims removes unsupported claims instead of rejecting
 // the paid plan. A claim inside a copy line drops that line (the headline only
 // loses the phrase), a claim in the prompt or verified claims loses the
 // phrase. The removed claims are listed after the marker so the image model
 // does not draw them. It returns the removed claims.
-func groundEcommercePageClaims(draft EcommerceDraft, plan model.EcommercePlan, page *model.EcommercePlanTask, index int) []string {
+func GroundPageClaims(draft catalog.Draft, plan model.EcommercePlan, page *model.EcommercePlanTask, index int) []string {
 	removed := []string{}
-	if at := strings.Index(page.Prompt, ecommerceUnverifiedClaimMarker); at >= 0 {
+	if at := strings.Index(page.Prompt, UnverifiedClaimMarker); at >= 0 {
 		page.Prompt = strings.TrimSpace(page.Prompt[:at])
 	}
 	for attempts := 0; attempts < 40; attempts++ {
-		found, ok := findEcommerceClaim(draft, plan, *page, index, true)
+		found, ok := findClaim(draft, plan, *page, index, true)
 		if !ok {
 			break
 		}
@@ -237,22 +246,22 @@ func groundEcommercePageClaims(draft EcommerceDraft, plan model.EcommercePlan, p
 		text := *fields[found.field]
 		removed = append(removed, strings.TrimSpace(text[found.start:found.end]))
 		if found.field == 1 {
-			*fields[1] = ecommerceDropCopyClaim(text, found.start, found.end)
+			*fields[1] = dropCopyClaim(text, found.start, found.end)
 		} else {
 			*fields[found.field] = text[:found.start] + text[found.end:]
 		}
 	}
 	if len(removed) > 0 {
-		page.Prompt = strings.TrimSpace(page.Prompt) + "\n" + ecommerceUnverifiedClaimMarker + "，不得写进画面文字或作为功能宣称：" + strings.Join(ecommerceUniqueStrings(removed), "、") + "。"
-		page.NegativePrompt = strings.TrimSpace(page.NegativePrompt + "\n未经核实的宣称：" + strings.Join(ecommerceUniqueStrings(removed), "、"))
+		page.Prompt = strings.TrimSpace(page.Prompt) + "\n" + UnverifiedClaimMarker + "，不得写进画面文字或作为功能宣称：" + strings.Join(UniqueStrings(removed), "、") + "。"
+		page.NegativePrompt = strings.TrimSpace(page.NegativePrompt + "\n未经核实的宣称：" + strings.Join(UniqueStrings(removed), "、"))
 	}
 	return removed
 }
 
-// ecommerceDropCopyClaim removes the copy line holding a claim, so a callout
+// dropCopyClaim removes the copy line holding a claim, so a callout
 // never prints half a sentence. The first line (the headline) and a copy that
 // would become empty only lose the claim phrase.
-func ecommerceDropCopyClaim(copy string, start, end int) string {
+func dropCopyClaim(copy string, start, end int) string {
 	lineStart := strings.LastIndex(copy[:start], "\n") + 1
 	lineEnd := strings.Index(copy[end:], "\n")
 	if lineEnd < 0 {
@@ -277,35 +286,35 @@ func ecommerceDropCopyClaim(copy string, start, end int) string {
 	return result
 }
 
-// ecommerceInferredClaims lists the soft claims (material, capacity, function,
+// InferredClaims lists the soft claims (material, capacity, function,
 // specs) on a page that the seller's data does not support. They stay in the
 // page and are shown to the seller as items to verify before publishing.
-func ecommerceInferredClaims(draft EcommerceDraft, page model.EcommercePlanTask) []string {
-	verified := ecommercePageEvidence(draft, page)
+func InferredClaims(draft catalog.Draft, page model.EcommercePlanTask) []string {
+	verified := pageEvidence(draft, page)
 	found := []string{}
 	for _, text := range []string{page.Copy, page.VerifiedClaims} {
-		for _, check := range ecommerceClaimPatterns {
+		for _, check := range claimPatterns {
 			if check.hard {
 				continue
 			}
 			for _, loc := range check.pattern.FindAllStringIndex(text, -1) {
 				claim := strings.TrimSpace(text[loc[0]:loc[1]])
-				if !ecommerceClaimIsNegated(text, loc[0]) && !ecommerceClaimHasEvidence(verified, normalizeEcommerceClaim(claim)) {
+				if !claimIsNegated(text, loc[0]) && !claimHasEvidence(verified, normalizeClaim(claim)) {
 					found = append(found, claim)
 				}
 			}
 		}
-		for _, loc := range ecommerceSpecificMaterial.FindAllStringIndex(text, -1) {
+		for _, loc := range specificMaterial.FindAllStringIndex(text, -1) {
 			claim := strings.TrimSpace(text[loc[0]:loc[1]])
-			if !ecommerceClaimIsNegated(text, loc[0]) && !ecommerceClaimHasEvidence(verified, normalizeEcommerceClaim(claim)) {
+			if !claimIsNegated(text, loc[0]) && !claimHasEvidence(verified, normalizeClaim(claim)) {
 				found = append(found, claim)
 			}
 		}
 	}
-	return ecommerceUniqueStrings(found)
+	return UniqueStrings(found)
 }
 
-func ecommerceUniqueStrings(values []string) []string {
+func UniqueStrings(values []string) []string {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(values))
 	for _, value := range values {

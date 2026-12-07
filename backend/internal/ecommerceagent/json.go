@@ -1,4 +1,4 @@
-package app
+package ecommerceagent
 
 import (
 	"encoding/json"
@@ -13,12 +13,12 @@ var (
 	ecommerceListSeparators = regexp.MustCompile(`[、，,；;\n]+`)
 )
 
-// ecommerceParseJSON decodes model output into out without failing on the type
+// ParseJSON decodes model output into out without failing on the type
 // drift fast models produce: numbers or booleans written as strings, a list
 // written as one sentence, a sentence written as a list, a wrapper object
 // around the expected array, Markdown fences and trailing commas. Only text
 // that is not JSON at all is rejected.
-func ecommerceParseJSON(raw string, out any) error {
+func ParseJSON(raw string, out any) error {
 	raw = strings.TrimSpace(raw)
 	raw = strings.TrimPrefix(raw, "```json")
 	raw = strings.TrimPrefix(raw, "```")
@@ -29,7 +29,7 @@ func ecommerceParseJSON(raw string, out any) error {
 		candidates = append(candidates, raw[start:end+1])
 	}
 	for _, candidate := range candidates {
-		for _, text := range []string{candidate, ecommerceRepairJSONSyntax(candidate)} {
+		for _, text := range []string{candidate, RepairJSONSyntax(candidate)} {
 			var value any
 			if json.Unmarshal([]byte(text), &value) != nil {
 				continue
@@ -38,7 +38,7 @@ func ecommerceParseJSON(raw string, out any) error {
 			if target.Kind() != reflect.Pointer || target.IsNil() {
 				return errors.New("解析目标无效")
 			}
-			ecommerceCoerce(target.Elem(), value)
+			coerceValue(target.Elem(), value)
 			return nil
 		}
 	}
@@ -47,7 +47,7 @@ func ecommerceParseJSON(raw string, out any) error {
 
 // Repair only unambiguous syntax errors without changing text inside strings.
 // Do not complete truncated structures or guess at unescaped quotes.
-func ecommerceRepairJSONSyntax(raw string) string {
+func RepairJSONSyntax(raw string) string {
 	const hex = "0123456789abcdef"
 	var result strings.Builder
 	result.Grow(len(raw))
@@ -94,7 +94,7 @@ func ecommerceRepairJSONSyntax(raw string) string {
 // The directions model can omit the closing brace of the last recommendation
 // immediately before the final ]}. Only repair that exact terminal shape;
 // all earlier structural errors and unfinished strings remain failures.
-func ecommerceRepairDirectionsTerminalObject(raw string) (string, bool) {
+func RepairDirectionsTerminalObject(raw string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	stack := make([]byte, 0, 8)
 	inString, escaped := false, false
@@ -138,9 +138,9 @@ func ecommerceRepairDirectionsTerminalObject(raw string) (string, bool) {
 
 var jsonUnmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
 
-// ecommerceCoerce assigns src into dst, converting compatible shapes and
+// coerceValue assigns src into dst, converting compatible shapes and
 // leaving the field at its zero value when no sensible conversion exists.
-func ecommerceCoerce(dst reflect.Value, src any) {
+func coerceValue(dst reflect.Value, src any) {
 	if src == nil || !dst.CanSet() {
 		return
 	}
@@ -153,49 +153,49 @@ func ecommerceCoerce(dst reflect.Value, src any) {
 	switch dst.Kind() {
 	case reflect.Pointer:
 		next := reflect.New(dst.Type().Elem())
-		ecommerceCoerce(next.Elem(), src)
+		coerceValue(next.Elem(), src)
 		dst.Set(next)
 	case reflect.Interface:
 		if value := reflect.ValueOf(src); value.Type().AssignableTo(dst.Type()) {
 			dst.Set(value)
 		}
 	case reflect.Slice:
-		ecommerceCoerceSlice(dst, src)
+		coerceSlice(dst, src)
 	case reflect.Map:
-		ecommerceCoerceMap(dst, src)
+		coerceMap(dst, src)
 	case reflect.Struct:
 		object, ok := src.(map[string]any)
 		if !ok {
 			return
 		}
-		ecommerceCoerceStruct(dst, object)
+		coerceStruct(dst, object)
 	default:
-		ecommerceCoerceScalar(dst, src)
+		coerceScalar(dst, src)
 	}
 }
 
-func ecommerceCoerceScalar(dst reflect.Value, src any) {
+func coerceScalar(dst reflect.Value, src any) {
 	switch dst.Kind() {
 	case reflect.String:
-		dst.SetString(ecommerceText(src))
+		dst.SetString(coerceText(src))
 	case reflect.Bool:
-		ecommerceCoerceBool(dst, src)
+		coerceBool(dst, src)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		if number, ok := ecommerceNumber(src); ok {
+		if number, ok := coerceNumber(src); ok {
 			dst.SetInt(int64(number))
 		}
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		if number, ok := ecommerceNumber(src); ok && number >= 0 {
+		if number, ok := coerceNumber(src); ok && number >= 0 {
 			dst.SetUint(uint64(number))
 		}
 	case reflect.Float32, reflect.Float64:
-		if number, ok := ecommerceNumber(src); ok {
+		if number, ok := coerceNumber(src); ok {
 			dst.SetFloat(number)
 		}
 	}
 }
 
-func ecommerceCoerceBool(dst reflect.Value, src any) {
+func coerceBool(dst reflect.Value, src any) {
 	switch value := src.(type) {
 	case bool:
 		dst.SetBool(value)
@@ -207,11 +207,11 @@ func ecommerceCoerceBool(dst reflect.Value, src any) {
 	}
 }
 
-func ecommerceCoerceSlice(dst reflect.Value, src any) {
+func coerceSlice(dst reflect.Value, src any) {
 	items, ok := src.([]any)
 	if !ok {
 		if object, isObject := src.(map[string]any); isObject {
-			items = ecommerceOnlyArray(object)
+			items = onlyArray(object)
 			if items == nil && dst.Type().Elem().Kind() == reflect.Struct {
 				items = []any{object}
 			}
@@ -228,13 +228,13 @@ func ecommerceCoerceSlice(dst reflect.Value, src any) {
 	slice := reflect.MakeSlice(dst.Type(), 0, len(items))
 	for _, item := range items {
 		element := reflect.New(dst.Type().Elem()).Elem()
-		ecommerceCoerce(element, item)
+		coerceValue(element, item)
 		slice = reflect.Append(slice, element)
 	}
 	dst.Set(slice)
 }
 
-func ecommerceCoerceMap(dst reflect.Value, src any) {
+func coerceMap(dst reflect.Value, src any) {
 	object, ok := src.(map[string]any)
 	if !ok || dst.Type().Key().Kind() != reflect.String {
 		return
@@ -242,13 +242,13 @@ func ecommerceCoerceMap(dst reflect.Value, src any) {
 	result := reflect.MakeMapWithSize(dst.Type(), len(object))
 	for key, item := range object {
 		element := reflect.New(dst.Type().Elem()).Elem()
-		ecommerceCoerce(element, item)
+		coerceValue(element, item)
 		result.SetMapIndex(reflect.ValueOf(key).Convert(dst.Type().Key()), element)
 	}
 	dst.Set(result)
 }
 
-func ecommerceCoerceStruct(dst reflect.Value, object map[string]any) {
+func coerceStruct(dst reflect.Value, object map[string]any) {
 	lower := make(map[string]string, len(object))
 	for key := range object {
 		lower[strings.ToLower(key)] = key
@@ -265,7 +265,7 @@ func ecommerceCoerceStruct(dst reflect.Value, object map[string]any) {
 			continue
 		}
 		if field.Anonymous && name == "" && field.Type.Kind() == reflect.Struct {
-			ecommerceCoerceStruct(dst.Field(i), object)
+			coerceStruct(dst.Field(i), object)
 			continue
 		}
 		if name == "" {
@@ -282,7 +282,7 @@ func ecommerceCoerceStruct(dst reflect.Value, object map[string]any) {
 			continue
 		}
 		used[key] = true
-		ecommerceCoerce(dst.Field(i), object[key])
+		coerceValue(dst.Field(i), object[key])
 	}
 	// A model that renamed the one list it was asked for ("directions" instead of
 	// "recommendations") still delivered it; give the single unclaimed list to
@@ -298,14 +298,14 @@ func ecommerceCoerceStruct(dst reflect.Value, object map[string]any) {
 			}
 		}
 		if count == 1 {
-			ecommerceCoerce(emptyLists[0], candidate)
+			coerceValue(emptyLists[0], candidate)
 		}
 	}
 }
 
-// ecommerceOnlyArray returns the single array inside a wrapper object such as
+// onlyArray returns the single array inside a wrapper object such as
 // {"recommendations":[...]}; nil when there is not exactly one.
-func ecommerceOnlyArray(object map[string]any) []any {
+func onlyArray(object map[string]any) []any {
 	var found []any
 	count := 0
 	for _, value := range object {
@@ -319,7 +319,7 @@ func ecommerceOnlyArray(object map[string]any) []any {
 	return nil
 }
 
-func ecommerceText(src any) string {
+func coerceText(src any) string {
 	switch v := src.(type) {
 	case string:
 		return v
@@ -330,7 +330,7 @@ func ecommerceText(src any) string {
 	case []any:
 		parts := make([]string, 0, len(v))
 		for _, item := range v {
-			if text := strings.TrimSpace(ecommerceText(item)); text != "" {
+			if text := strings.TrimSpace(coerceText(item)); text != "" {
 				parts = append(parts, text)
 			}
 		}
@@ -342,7 +342,7 @@ func ecommerceText(src any) string {
 	return ""
 }
 
-func ecommerceNumber(src any) (float64, bool) {
+func coerceNumber(src any) (float64, bool) {
 	switch v := src.(type) {
 	case float64:
 		return v, true
@@ -365,8 +365,8 @@ func ecommerceNumber(src any) (float64, bool) {
 	return 0, false
 }
 
-// ecommerceLogExcerpt keeps a valid UTF-8 prefix of model output for logs.
-func ecommerceLogExcerpt(text string, limit int) string {
+// LogExcerpt keeps a valid UTF-8 prefix of model output for logs.
+func LogExcerpt(text string, limit int) string {
 	text = strings.ToValidUTF8(text, "")
 	runes := []rune(text)
 	if len(runes) > limit {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/ecommerceskills"
 	"yingce/backend/internal/model"
@@ -122,7 +123,7 @@ func (s *Service) ecommerceManagedSkillBlock(draft EcommerceDraft, strategy map[
 	}
 	query := ecommerceDraftKnowledgeRequest(draft)
 	query.Category = category
-	style := ecommerceDirectionLabel(strategy, draft) + " " + draft.Style + " " + draft.StylePrompt
+	style := ecommerceagent.DirectionLabel(strategy, draft) + " " + draft.Style + " " + draft.StylePrompt
 	if rec := strategy["direction"]; rec != nil {
 		raw, _ := json.Marshal(rec)
 		style += " " + string(raw)
@@ -148,22 +149,10 @@ func (s *Service) ecommerceManagedSkillBlock(draft EcommerceDraft, strategy map[
 	for _, item := range installed {
 		catalog = append(catalog, item.ManagedSkill)
 	}
-	calls, block := ecommerceskills.SelectCatalog(ecommerceskills.ManagedInput{RootID: match.Node.RootID, Category: ecommerceProductCategory(query), Text: text, ImageType: draft.ImageType, Platform: draft.Platform, ReferenceMode: draft.ReferenceMode, ReferenceRoles: roles, Style: style, PeopleAllowed: ecommercePeopleAllowed(draft), NoText: noText, HasSpecs: strings.TrimSpace(draft.Specifications+draft.Dimensions) != ""}, policy, catalog)
+	calls, block := ecommerceskills.SelectCatalog(ecommerceskills.ManagedInput{RootID: match.Node.RootID, Category: ecommerceagent.ProductCategory(query), Text: text, ImageType: draft.ImageType, Platform: draft.Platform, ReferenceMode: draft.ReferenceMode, ReferenceRoles: roles, Style: style, PeopleAllowed: ecommerceagent.PeopleAllowed(draft), NoText: noText, HasSpecs: strings.TrimSpace(draft.Specifications+draft.Dimensions) != ""}, policy, catalog)
 	context := ecommercecatalog.Context(match)
 	if enabled, ok := policy["ecom-industry-"+match.Node.RootID]; ok && !enabled {
 		context = ecommercecatalog.RoutingContext(match)
 	}
 	return context + block, calls, nil
-}
-
-func ecommerceManagedImageRules(metadata map[string]any) string {
-	raw, err := json.Marshal(metadata["ecommerceManagedSkills"])
-	if err != nil {
-		return ""
-	}
-	var calls []ecommerceskills.ManagedInvocation
-	if json.Unmarshal(raw, &calls) != nil {
-		return ""
-	}
-	return ecommerceskills.ImageExecutionRules(calls)
 }

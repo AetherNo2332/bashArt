@@ -50,7 +50,7 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 			metadata["ecommerceShotAssignments"] = assignments
 			prompt += "\n【逐屏拍摄与购买叙事·必须执行】按实际张数建立完整叙事，每屏回答不同购买问题、使用独立机位，不可循环同一机位；每页 copy 必须独立创作，禁止重复完整标题或正文。下列机位优先于前面的随机版式示例，视觉风格仍继承已选方向。\n" + strings.Join(assignments, "\n")
 		}
-		prompt += "\n" + ecommerceConversationMemory(project, draft)
+		prompt += "\n" + ecommerceagent.ConversationMemory(project, draft)
 		prompt += "\n\n" + ecommerceagent.LayoutSafetyRule
 	}
 	prompt += "\n" + ecommerceagent.PlatformKnowledgePrompt(draft.Platform, draft.Region, draft.ImageType, draft.TypeOptions["purpose"])
@@ -71,12 +71,12 @@ func (s *Service) prepareEcommerceDirectionsTask(project *model.EcommerceProject
 	if err != nil {
 		return "", err
 	}
-	productAnalysis := runEcommerceProductAnalysis(ecommerceProductCategory(knowledgeRequest), knowledgeRequest, entries)
+	productAnalysis := ecommerceagent.RunProductAnalysis(ecommerceagent.ProductCategory(knowledgeRequest), knowledgeRequest, entries)
 	// The system names the real content type, the brief adds the platform's
 	// reading habits, and the inspiration line keeps a repeated request from
 	// sending identical text.
-	contentType := ecommerceDirectionsContentType(draft)
-	prompt := ecommerceagent.FastDirectionsSystemFor(contentType) + "\n" + ecommerceFastDirectionsRequest(draft) + ecommerceagent.PlatformDirectionsBrief(draft.Platform, contentType) + "\n" + ecommerceagent.DirectionsInspirationLine(ecommerceDesignRand())
+	contentType := ecommerceagent.DirectionsContentType(draft)
+	prompt := ecommerceagent.FastDirectionsSystemFor(contentType) + "\n" + ecommerceFastDirectionsRequest(draft) + ecommerceagent.PlatformDirectionsBrief(draft.Platform, contentType) + "\n" + ecommerceagent.DirectionsInspirationLine(ecommerceagent.DesignRand())
 	metadata["ecommerceSkillTrace"] = []any{productAnalysis.Invocation}
 	var previous model.EcommercePlan
 	if json.Unmarshal([]byte(project.PlanJSON), &previous) == nil && len(previous.Images) > 0 {
@@ -139,7 +139,7 @@ func (s *Service) prepareEcommercePlanningTask(userID string, project *model.Eco
 	if err != nil {
 		return "", err
 	}
-	skillBlock, directionLock, skillTrace := ecommercePlanningSkillBlock(draft, strategy)
+	skillBlock, directionLock, skillTrace := ecommerceagent.PlanningSkillBlock(draft, strategy)
 	if strategy != nil {
 		prompt = "已确认方向中的 visualSystem 是本轮整套美术基线：配色、字体层级、版式网格、图形语言和用光须贯穿每张；逐张内容与机位可变化，不能把选中风格退回为四种功能页或被旧默认风格覆盖。用户明确的文字、保真与参考规则优先。\n" + prompt
 	}
@@ -172,7 +172,7 @@ func (s *Service) prepareEcommercePlanningTask(userID string, project *model.Eco
 	// style twice yields two different sets. Reference layouts (style and
 	// long-image modes) keep the user's own layout instead.
 	if draft.ReferenceMode != "style" && draft.ReferenceMode != "detail" {
-		variation := ecommerceDesignVariationFor(userID, project.ID, draft, ecommerceProductCategory(knowledgeRequest), ecommerceDirectionStyle(strategy, draft), ecommerceDirectionLabel(strategy, draft))
+		variation := ecommerceagent.DesignVariationFor(userID, project.ID, draft, ecommerceagent.ProductCategory(knowledgeRequest), ecommerceagent.DirectionStyle(strategy, draft), ecommerceagent.DirectionLabel(strategy, draft))
 		prompt += "\n\n" + variation.PromptBlock(draft.ImageType)
 		metadata["ecommerceDesignVariation"] = variation
 	}

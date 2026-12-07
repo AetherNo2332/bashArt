@@ -1,11 +1,11 @@
-package app
+package ecommerceagent
 
 import (
 	"encoding/json"
 	"log/slog"
 	"strings"
 
-	"yingce/backend/internal/ecommerceagent"
+	catalog "yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/ecommerceskills"
 	"yingce/backend/internal/model"
 )
@@ -31,17 +31,17 @@ var ecommerceModeKnowledgeDomains = map[string][]string{
 }
 
 // Workbench directions follow the "一稳 二进 一破" order of the style method.
-var ecommerceWorkbenchDirectionModes = []string{"hero", "lifestyle", "editorial", "creative"}
+var WorkbenchDirectionModes = []string{"hero", "lifestyle", "editorial", "creative"}
 
-type ecommerceDirectionInput struct {
-	Seed     ecommerceDirectionSeed
+type DirectionInput struct {
+	Seed     DirectionSeed
 	Palette  []string
 	Lighting string
 	Layout   string
 }
 
-type ecommerceDirectionPlan struct {
-	Seed     ecommerceDirectionSeed
+type DirectionPlan struct {
+	Seed     DirectionSeed
 	Basis    []model.EcommerceKnowledgeEntry
 	Analysis *ecommerceskills.ProductAnalysisOutput
 	Visual   *ecommerceskills.VisualStrategyOutput
@@ -49,40 +49,40 @@ type ecommerceDirectionPlan struct {
 	Trace    []ecommerceskills.Invocation
 }
 
-type ecommerceProductAnalysisResult struct {
+type ProductAnalysisResult struct {
 	Output     *ecommerceskills.ProductAnalysisOutput
 	Invocation ecommerceskills.Invocation
 }
 
-func ecommerceKnowledgeRefs(entries []model.EcommerceKnowledgeEntry) []ecommerceskills.KnowledgeRef {
+func KnowledgeRefs(entries []model.EcommerceKnowledgeEntry) []ecommerceskills.KnowledgeRef {
 	refs := make([]ecommerceskills.KnowledgeRef, 0, len(entries))
 	for _, entry := range entries {
 		var content struct {
 			Guidance string `json:"guidance"`
 		}
 		_ = json.Unmarshal([]byte(entry.ContentJSON), &content)
-		refs = append(refs, ecommerceskills.KnowledgeRef{ID: entry.ID, Domain: ecommerceEntryDomain(entry), Title: entry.Title, Guidance: content.Guidance})
+		refs = append(refs, ecommerceskills.KnowledgeRef{ID: entry.ID, Domain: EntryDomain(entry), Title: entry.Title, Guidance: content.Guidance})
 	}
 	return refs
 }
 
-func runEcommerceProductAnalysis(category string, req EcommerceCreativeDirectionsRequest, knowledge []model.EcommerceKnowledgeEntry) ecommerceProductAnalysisResult {
+func RunProductAnalysis(category string, req DirectionsRequest, knowledge []model.EcommerceKnowledgeEntry) ProductAnalysisResult {
 	skill := ecommerceskills.ProductAnalysisSkill{}
-	output, invocation := skill.Run("creative-directions", ecommerceskills.ProductAnalysisInput{ProductName: req.ProductName, CategoryKey: category, Category: req.Category, Description: req.Description, Claims: req.Claims, Materials: req.Materials, Colors: req.Colors, Specifications: req.Specifications, Knowledge: ecommerceKnowledgeRefs(knowledge)})
+	output, invocation := skill.Run("creative-directions", ecommerceskills.ProductAnalysisInput{ProductName: req.ProductName, CategoryKey: category, Category: req.Category, Description: req.Description, Claims: req.Claims, Materials: req.Materials, Colors: req.Colors, Specifications: req.Specifications, Knowledge: KnowledgeRefs(knowledge)})
 	slog.Info("ecommerce skill invoked", "skill", invocation.Skill, "stage", invocation.Stage, "category", category, "knowledgeBasis", invocation.KnowledgeBasis)
-	return ecommerceProductAnalysisResult{Output: output, Invocation: invocation}
+	return ProductAnalysisResult{Output: output, Invocation: invocation}
 }
 
-// planEcommerceDirectionsWithKnowledge gives every direction its own primary
+// PlanDirections gives every direction its own primary
 // knowledge method and runs the visual and copy skills on that basis. Removing
 // or rejecting an entry therefore changes the basis, the visual lock and the
 // summary of the direction that used it.
-func planEcommerceDirectionsWithKnowledge(seeds []ecommerceDirectionSeed, knowledge []model.EcommerceKnowledgeEntry, analysis ecommerceProductAnalysisResult) []ecommerceDirectionPlan {
-	inputs := make([]ecommerceDirectionInput, 0, len(seeds))
+func PlanDirections(seeds []DirectionSeed, knowledge []model.EcommerceKnowledgeEntry, analysis ProductAnalysisResult) []DirectionPlan {
+	inputs := make([]DirectionInput, 0, len(seeds))
 	for _, seed := range seeds {
-		inputs = append(inputs, ecommerceDirectionInput{Seed: seed})
+		inputs = append(inputs, DirectionInput{Seed: seed})
 	}
-	plans := planEcommerceDirectionInputs(inputs, knowledge, analysis, "creative-directions")
+	plans := PlanDirectionInputs(inputs, knowledge, analysis, "creative-directions")
 	for i := range plans {
 		if len(plans[i].Basis) > 0 {
 			plans[i].Seed.Summary = strings.TrimRight(plans[i].Seed.Summary, "。") + "；知识方法：" + plans[i].Basis[0].Title + "。"
@@ -91,14 +91,14 @@ func planEcommerceDirectionsWithKnowledge(seeds []ecommerceDirectionSeed, knowle
 	return plans
 }
 
-func planEcommerceDirectionInputs(inputs []ecommerceDirectionInput, knowledge []model.EcommerceKnowledgeEntry, analysis ecommerceProductAnalysisResult, stage string) []ecommerceDirectionPlan {
+func PlanDirectionInputs(inputs []DirectionInput, knowledge []model.EcommerceKnowledgeEntry, analysis ProductAnalysisResult, stage string) []DirectionPlan {
 	byDomain := map[string][]model.EcommerceKnowledgeEntry{}
 	for _, entry := range knowledge {
-		domain := ecommerceEntryDomain(entry)
+		domain := EntryDomain(entry)
 		byDomain[domain] = append(byDomain[domain], entry)
 	}
 	primaryUsed := map[string]bool{}
-	plans := make([]ecommerceDirectionPlan, 0, len(inputs))
+	plans := make([]DirectionPlan, 0, len(inputs))
 	for _, input := range inputs {
 		basis, inBasis := []model.EcommerceKnowledgeEntry{}, map[string]bool{}
 		add := func(entry model.EcommerceKnowledgeEntry) {
@@ -134,7 +134,7 @@ func planEcommerceDirectionInputs(inputs []ecommerceDirectionInput, knowledge []
 				add(byDomain[domain][0])
 			}
 		}
-		refs := ecommerceKnowledgeRefs(basis)
+		refs := KnowledgeRefs(basis)
 		visualSkill, copySkill := ecommerceskills.VisualStrategySkill{}, ecommerceskills.CopywritingSkill{}
 		emphasis := []string{}
 		category := ""
@@ -146,18 +146,18 @@ func planEcommerceDirectionInputs(inputs []ecommerceDirectionInput, knowledge []
 		if analysis.Output != nil {
 			facts = analysis.Output.ConfirmedFacts
 		}
-		copyOut, copyCall := copySkill.Run(stage, ecommerceskills.CopywritingInput{DirectionName: input.Seed.Name, Mode: input.Seed.Mode, ConfirmedFacts: facts, Knowledge: append(refs, ecommerceKnowledgeRefs(byDomain["KB05"])...)})
+		copyOut, copyCall := copySkill.Run(stage, ecommerceskills.CopywritingInput{DirectionName: input.Seed.Name, Mode: input.Seed.Mode, ConfirmedFacts: facts, Knowledge: append(refs, KnowledgeRefs(byDomain["KB05"])...)})
 		trace := []ecommerceskills.Invocation{analysis.Invocation, visualCall, copyCall}
-		slog.Info("ecommerce direction planned", "direction", input.Seed.Name, "mode", input.Seed.Mode, "knowledgeBasis", knowledgeIDs(basis))
-		plans = append(plans, ecommerceDirectionPlan{Seed: input.Seed, Basis: basis, Analysis: analysis.Output, Visual: visual, Copy: copyOut, Trace: trace})
+		slog.Info("ecommerce direction planned", "direction", input.Seed.Name, "mode", input.Seed.Mode, "knowledgeBasis", KnowledgeIDs(basis))
+		plans = append(plans, DirectionPlan{Seed: input.Seed, Basis: basis, Analysis: analysis.Output, Visual: visual, Copy: copyOut, Trace: trace})
 	}
 	return plans
 }
 
-func (p ecommerceDirectionPlan) attach(strategy map[string]any) {
+func (p DirectionPlan) Attach(strategy map[string]any) {
 	basis := make([]map[string]string, 0, len(p.Basis))
 	for _, entry := range p.Basis {
-		basis = append(basis, map[string]string{"id": entry.ID, "domain": ecommerceEntryDomain(entry), "title": entry.Title})
+		basis = append(basis, map[string]string{"id": entry.ID, "domain": EntryDomain(entry), "title": entry.Title})
 	}
 	strategy["knowledgeBasis"] = basis
 	strategy["skills"] = map[string]any{"productAnalysis": p.Analysis, "visualStrategy": p.Visual, "copywriting": p.Copy}
@@ -167,11 +167,11 @@ func (p ecommerceDirectionPlan) attach(strategy map[string]any) {
 	}
 }
 
-func ecommerceWorkbenchDirectionInputs(recs []ecommerceagent.Recommendation) []ecommerceDirectionInput {
-	inputs := make([]ecommerceDirectionInput, 0, len(recs))
+func WorkbenchDirectionInputs(recs []Recommendation) []DirectionInput {
+	inputs := make([]DirectionInput, 0, len(recs))
 	for i, rec := range recs {
-		mode := ecommerceWorkbenchDirectionModes[i%len(ecommerceWorkbenchDirectionModes)]
-		input := ecommerceDirectionInput{Seed: ecommerceDirectionSeed{Name: rec.Label, Summary: rec.Style, Mode: mode}}
+		mode := WorkbenchDirectionModes[i%len(WorkbenchDirectionModes)]
+		input := DirectionInput{Seed: DirectionSeed{Name: rec.Label, Summary: rec.Style, Mode: mode}}
 		if rec.VisualSystem != nil {
 			input.Palette, input.Lighting, input.Layout = rec.VisualSystem.Palette, rec.VisualSystem.Lighting, rec.VisualSystem.Layout
 		}
@@ -180,10 +180,10 @@ func ecommerceWorkbenchDirectionInputs(recs []ecommerceagent.Recommendation) []e
 	return inputs
 }
 
-// ecommercePlanningSkillBlock re-runs the copywriting skill for the confirmed
+// PlanningSkillBlock re-runs the copywriting skill for the confirmed
 // direction with the planning draft (image type and no-text rule), and returns
 // the prompt block, the visual lock and the invocation trace.
-func ecommercePlanningSkillBlock(draft EcommerceDraft, strategy map[string]any) (string, string, []ecommerceskills.Invocation) {
+func PlanningSkillBlock(draft catalog.Draft, strategy map[string]any) (string, string, []ecommerceskills.Invocation) {
 	lock := stringValue(strategy["visualLock"])
 	skills, _ := strategy["skills"].(map[string]any)
 	if lock == "" || skills == nil {
@@ -197,7 +197,7 @@ func ecommercePlanningSkillBlock(draft EcommerceDraft, strategy map[string]any) 
 		}
 	}
 	noText := draft.NoText || draft.ImageType == "white" || draft.ImageType == "three-view" || (draft.CreativeOptions != nil && draft.CreativeOptions.TextMode == "none")
-	facts := nonEmptyFacts(ecommerceDraftKnowledgeRequest(draft))
+	facts := NonEmptyFacts(DraftKnowledgeRequest(draft))
 	refs := []ecommerceskills.KnowledgeRef{}
 	if raw, err := json.Marshal(strategy["knowledgeContext"]); err == nil {
 		var items []map[string]string
