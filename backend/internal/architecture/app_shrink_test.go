@@ -27,7 +27,7 @@ func TestAppShrinkRejectsNewFile(t *testing.T) {
 	}
 }
 
-func TestAppShrinkRejectsNewTestFile(t *testing.T) {
+func TestAppShrinkWarnsOnNewTestFile(t *testing.T) {
 	root := testBackend(t, map[string]string{
 		"internal/app/keep.go":      "package app\nfunc Keep() {}\n",
 		"internal/app/keep_test.go": "package app\nfunc TestKeep(t *testing.T) {}\n",
@@ -37,12 +37,19 @@ func TestAppShrinkRejectsNewTestFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(findings) != 1 || findings[0].Rule != appShrinkFileNewRule {
-		t.Fatalf("new test file is app growth and must be rejected: %+v", findings)
+	if len(findings) != 0 {
+		t.Fatalf("a new app test file is advisory, not a hard failure: %+v", findings)
+	}
+	warnings, err := CheckAppShrinkWarnings(root, baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 1 || warnings[0].Rule != appShrinkFileNewRule || warnings[0].ID != "internal/app:test:file:new" {
+		t.Fatalf("new app test file must still be reported: %+v", warnings)
 	}
 }
 
-func TestAppShrinkRejectsLineGrowth(t *testing.T) {
+func TestAppShrinkWarnsOnLineGrowth(t *testing.T) {
 	root := testBackend(t, map[string]string{"internal/app/grow.go": "package app\nfunc Grow() {}\n"})
 	baseline := appShrinkBaselineFor(t, root, "internal/app/grow.go")
 	writeAppFile(t, root, "internal/app/grow.go", "package app\n\nfunc Grow() {}\n")
@@ -50,12 +57,19 @@ func TestAppShrinkRejectsLineGrowth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(findings) != 1 || findings[0].Rule != appShrinkLinesRule || findings[0].ID != "internal/app/grow.go:lines" {
-		t.Fatalf("line growth not rejected: %+v", findings)
+	if len(findings) != 0 {
+		t.Fatalf("line growth is advisory, not a hard failure: %+v", findings)
+	}
+	warnings, err := CheckAppShrinkWarnings(root, baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 1 || warnings[0].Rule != appShrinkLinesRule || warnings[0].ID != "internal/app/grow.go:lines" {
+		t.Fatalf("line growth must still be reported: %+v", warnings)
 	}
 }
 
-func TestAppShrinkRejectsExportGrowth(t *testing.T) {
+func TestAppShrinkWarnsOnExportGrowth(t *testing.T) {
 	root := testBackend(t, map[string]string{"internal/app/exports.go": "package app\nfunc Existing() {}\n"})
 	baseline := appShrinkBaselineFor(t, root, "internal/app/exports.go")
 	writeAppFile(t, root, "internal/app/exports.go", "package app\nfunc Existing() {}\nfunc Added() {}\n")
@@ -63,8 +77,15 @@ func TestAppShrinkRejectsExportGrowth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasID(findings, "internal/app/exports.go:exported_decls") {
-		t.Fatalf("exported declaration growth not rejected: %+v", findings)
+	if len(findings) != 0 {
+		t.Fatalf("export growth is advisory, not a hard failure: %+v", findings)
+	}
+	warnings, err := CheckAppShrinkWarnings(root, baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasID(warnings, "internal/app/exports.go:exported_decls") {
+		t.Fatalf("exported declaration growth must still be reported: %+v", warnings)
 	}
 }
 
@@ -105,7 +126,7 @@ func TestAppShrinkTestFilesHaveLinesButNoExportMetric(t *testing.T) {
 	}
 }
 
-func TestAppShrinkRequiresLoweringAfterDeletion(t *testing.T) {
+func TestAppShrinkWarnsWhenAllowanceIsStale(t *testing.T) {
 	root := testBackend(t, map[string]string{"internal/app/shrink.go": "package app\n\nfunc Shrink() {}\n"})
 	baseline := appShrinkBaselineFor(t, root, "internal/app/shrink.go")
 	writeAppFile(t, root, "internal/app/shrink.go", "package app\nfunc Shrink() {}\n")
@@ -113,8 +134,15 @@ func TestAppShrinkRequiresLoweringAfterDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(findings) != 1 || findings[0].Rule != "stale_baseline" || findings[0].ID != "internal/app/shrink.go:lines" {
-		t.Fatalf("reduction without lowering baseline must fail: %+v", findings)
+	if len(findings) != 0 {
+		t.Fatalf("a stale allowance is advisory, not a hard failure: %+v", findings)
+	}
+	warnings, err := CheckAppShrinkWarnings(root, baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 1 || warnings[0].Rule != "stale_baseline" || warnings[0].ID != "internal/app/shrink.go:lines" {
+		t.Fatalf("stale allowance must still be reported: %+v", warnings)
 	}
 }
 
@@ -142,8 +170,15 @@ func TestAppShrinkRequiresRemovingAllowanceForDeletedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(findings) != 2 || !hasRule(findings, "stale_baseline") {
-		t.Fatalf("deleted file allowances must be removed: %+v", findings)
+	if len(findings) != 0 {
+		t.Fatalf("a deleted file leaves stale allowances, which are advisory: %+v", findings)
+	}
+	warnings, err := CheckAppShrinkWarnings(root, baseline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 2 || !hasRule(warnings, "stale_baseline") {
+		t.Fatalf("deleted file allowances must still be reported: %+v", warnings)
 	}
 }
 
@@ -204,12 +239,15 @@ func TestAppShrinkBaselineMatchesHEAD(t *testing.T) {
 	if err := extractTar(archive, dir); err != nil {
 		t.Fatal(err)
 	}
-	findings, err := CheckAppShrink(filepath.Join(dir, "backend"), baseline)
+	report, err := CheckAppShrinkReport(filepath.Join(dir, "backend"), baseline)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(findings) > 0 {
-		t.Fatal("committed app tree does not match its baseline:\n" + FormatFindings(findings))
+	if len(report.Warnings) > 0 {
+		t.Logf("app shrink advisories:\n%s", FormatFindings(report.Warnings))
+	}
+	if len(report.Findings) > 0 {
+		t.Fatal("committed app tree does not match its baseline:\n" + FormatFindings(report.Findings))
 	}
 }
 

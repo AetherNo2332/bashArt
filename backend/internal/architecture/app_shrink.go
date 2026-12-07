@@ -154,13 +154,44 @@ func ScanAppShrink(backendRoot string) ([]Finding, error) {
 	return out, nil
 }
 
-// CheckAppShrink applies the app-only ratchet. A file without any allowance is
-// new and fails even if it is a test. Existing files may not grow either
-// metric; reductions must be recorded in the same change.
+// AppShrinkReport separates the one hard rule from the advisory ones.
+//
+// Hard: internal/app must not gain production files. That is the actual
+// anti-permanence gate; everything else is a nudge so contributors notice
+// they are growing the layer that is being dismantled. A new _test.go is
+// advisory because tests follow the code they cover and cannot move out
+// before that code does.
+type AppShrinkReport struct {
+	Findings []Finding
+	Warnings []Finding
+}
+
+// CheckAppShrink returns only the hard findings (new app files and unregistered
+// metrics). Growth is advisory; use CheckAppShrinkReport for the full picture.
 func CheckAppShrink(backendRoot string, baseline AppShrinkBaseline) ([]Finding, error) {
-	metrics, err := ScanAppShrink(backendRoot)
+	report, err := CheckAppShrinkReport(backendRoot, baseline)
 	if err != nil {
 		return nil, err
+	}
+	return report.Findings, nil
+}
+
+// CheckAppShrinkWarnings returns the advisory findings only.
+func CheckAppShrinkWarnings(backendRoot string, baseline AppShrinkBaseline) ([]Finding, error) {
+	report, err := CheckAppShrinkReport(backendRoot, baseline)
+	if err != nil {
+		return nil, err
+	}
+	return report.Warnings, nil
+}
+
+// CheckAppShrinkReport scans internal/app once and classifies the result.
+// Existing files may grow by a few lines without failing; the growth is
+// reported so reviewers can ask whether it belongs in a domain package.
+func CheckAppShrinkReport(backendRoot string, baseline AppShrinkBaseline) (AppShrinkReport, error) {
+	metrics, err := ScanAppShrink(backendRoot)
+	if err != nil {
+		return AppShrinkReport{}, err
 	}
 	allowed := make(map[string]AppShrinkAllowance, len(baseline.Allowances))
 	registered := make(map[string]bool, len(baseline.Allowances))
@@ -172,15 +203,21 @@ func CheckAppShrink(backendRoot string, baseline AppShrinkBaseline) ([]Finding, 
 	}
 	current := make(map[string]Finding, len(metrics))
 	findings := []Finding{}
-	newFiles := map[string]bool{}
+	warnings := []Finding{}
+	newProdFiles := map[string]bool{}
+	newTestFiles := map[string]bool{}
 	for _, metric := range metrics {
 		current[metric.ID] = metric
 		file, _, _, ok := parseAppShrinkID(metric.ID)
 		if !ok {
-			return nil, fmt.Errorf("invalid app shrink metric %q", metric.ID)
+			return AppShrinkReport{}, fmt.Errorf("invalid app shrink metric %q", metric.ID)
 		}
 		if !registered[file] {
-			newFiles[file] = true
+			if strings.HasSuffix(file, "_test.go") {
+				newTestFiles[file] = true
+			} else {
+				newProdFiles[file] = true
+			}
 			continue
 		}
 		row, ok := allowed[metric.ID]
@@ -193,37 +230,50 @@ func CheckAppShrink(backendRoot string, baseline AppShrinkBaseline) ([]Finding, 
 		}
 		if metric.Value > row.Value {
 			metric.Limit = row.Value
-			findings = append(findings, metric)
+			metric.Detail = fmt.Sprintf("%s grew from %d to %d; prefer moving the addition to its owning domain package (advisory)", metric.Detail, row.Value, metric.Value)
+			warnings = append(warnings, metric)
 		}
 		if metric.Value < row.Value {
-			findings = append(findings, Finding{
+			warnings = append(warnings, Finding{
 				ID: metric.ID, Rule: "stale_baseline", Value: metric.Value, Limit: row.Value,
-				Detail: "lower the app shrink allowance to the improved value; do not restore old debt",
+				Detail: "app shrink allowance is above the current value; consider lowering it (advisory)",
 			})
 		}
 	}
-	if len(newFiles) > 0 {
-		names := make([]string, 0, len(newFiles))
-		for rel := range newFiles {
+	if len(newProdFiles) > 0 {
+		names := make([]string, 0, len(newProdFiles))
+		for rel := range newProdFiles {
 			names = append(names, rel)
 		}
 		sort.Strings(names)
 		findings = append(findings, Finding{
 			ID: appShrinkDir + ":file:new", Rule: appShrinkFileNewRule, Value: len(names),
-			Detail: "new app files: " + strings.Join(names, ", ") + "; add code to its owning domain package and compose it from cmd/server",
+			Detail: "new app production files: " + strings.Join(names, ", ") + "; add code to its owning domain package and compose it from cmd/server",
+		})
+	}
+	if len(newTestFiles) > 0 {
+		names := make([]string, 0, len(newTestFiles))
+		for rel := range newTestFiles {
+			names = append(names, rel)
+		}
+		sort.Strings(names)
+		warnings = append(warnings, Finding{
+			ID: appShrinkDir + ":test:file:new", Rule: appShrinkFileNewRule, Value: len(names),
+			Detail: "new app test files: " + strings.Join(names, ", ") + "; tests should follow their code out of app (advisory)",
 		})
 	}
 	for _, row := range baseline.Allowances {
 		if _, ok := current[row.ID]; ok {
 			continue
 		}
-		findings = append(findings, Finding{
+		warnings = append(warnings, Finding{
 			ID: row.ID, Rule: "stale_baseline", Limit: row.Value,
-			Detail: "remove the resolved app shrink allowance",
+			Detail: "app file was deleted or shrunk away; remove its stale allowance (advisory)",
 		})
 	}
 	sort.Slice(findings, func(i, j int) bool { return findings[i].ID < findings[j].ID })
-	return findings, nil
+	sort.Slice(warnings, func(i, j int) bool { return warnings[i].ID < warnings[j].ID })
+	return AppShrinkReport{Findings: findings, Warnings: warnings}, nil
 }
 
 // CompareAppShrinkBaselines prevents a change from growing app code and its

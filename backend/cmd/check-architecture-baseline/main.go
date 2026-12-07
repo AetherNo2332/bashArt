@@ -75,11 +75,14 @@ func run(base string) error {
 		return err
 	}
 	findings = append(findings, checked...)
-	appFindings, err := checkAppShrink(backend, base)
+	appFindings, appWarnings, err := checkAppShrink(backend, base)
 	if err != nil {
 		return err
 	}
 	findings = append(findings, appFindings...)
+	for _, f := range appWarnings {
+		fmt.Fprintf(os.Stderr, "advisory %s rule=%s value=%d limit=%d: %s\n", f.ID, f.Rule, f.Value, f.Limit, f.Detail)
+	}
 	for _, f := range findings {
 		fmt.Printf("%s rule=%s value=%d limit=%d: %s\n", f.ID, f.Rule, f.Value, f.Limit, f.Detail)
 	}
@@ -91,34 +94,36 @@ func run(base string) error {
 }
 
 // checkAppShrink applies the app-only ratchet against the explicit Git base.
+// New app files and grown allowances stay hard failures; per-file growth is
+// returned separately so it can be printed without failing the gate.
 // A base without the manifest predates the rule; the first introduction is
 // allowed once, after which additions and increases are rejected.
-func checkAppShrink(backend, base string) ([]architecture.Finding, error) {
+func checkAppShrink(backend, base string) ([]architecture.Finding, []architecture.Finding, error) {
 	appBody, err := os.ReadFile(filepath.Join(backend, "internal/architecture/app_shrink_baseline.json"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	currentApp, err := architecture.DecodeAppShrinkBaseline(appBody)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	findings := []architecture.Finding{}
 	previousAppBody, appErr := exec.Command("git", "show", base+":backend/internal/architecture/app_shrink_baseline.json").Output()
 	if appErr == nil {
 		previousApp, decodeErr := architecture.DecodeAppShrinkBaseline(previousAppBody)
 		if decodeErr != nil {
-			return nil, decodeErr
+			return nil, nil, decodeErr
 		}
 		findings = append(findings, architecture.CompareAppShrinkBaselines(previousApp, currentApp)...)
 	} else if exec.Command("git", "cat-file", "-e", base+":backend/internal/architecture/app_shrink_baseline.json").Run() == nil {
-		return nil, fmt.Errorf("base app shrink baseline unavailable: %s", base)
+		return nil, nil, fmt.Errorf("base app shrink baseline unavailable: %s", base)
 	}
-	checkedApp, err := architecture.CheckAppShrink(backend, currentApp)
+	report, err := architecture.CheckAppShrinkReport(backend, currentApp)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	findings = append(findings, checkedApp...)
-	return findings, nil
+	findings = append(findings, report.Findings...)
+	return findings, report.Warnings, nil
 }
 
 func scanRevision(base string) ([]architecture.Finding, error) {

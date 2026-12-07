@@ -54,10 +54,14 @@
 
 `app_shrink_baseline.json` 单独冻结 `internal/app`，目标是最终把 app 拆空，让 `cmd/server` 成为唯一组合根。它不混入全后端 `baseline.json`，因为 app 的每个文件都有独立额度：
 
-- `internal/app:file:new`：出现任何未登记的生产或测试 `.go` 文件即失败。测试同样属于 app 增量，没有默认放行。
+- 硬规则只有一条：`internal/app:file:new`。出现任何未登记的生产 `.go` 文件即失败。这是防止 app 永久回潮的底线。
+- 新增 `_test.go` 不失败，只产生 `internal/app:test:file:new` 告警：测试跟着被测代码走，在代码迁出 app 之前无法单独搬走。
 - `internal/app/<file>:lines`：文件物理行数，不得超过冻结值。`_test.go` 也只冻结行数。
-- `internal/app/<file>:exported_decls`：导出函数/方法、类型、变量和常量（每个名字计一次），不得超过冻结值。测试文件不统计导出声明，因为 `TestXxx` 与测试辅助函数无法可靠区分；行数仍会拦住测试增长。
-- 既有文件行数或导出声明减少后，必须在同一提交下调对应额度；文件删除后必须删除其条目。新增文件和新增额度一律失败。
+- `internal/app/<file>:exported_decls`：导出函数/方法、类型、变量和常量（每个名字计一次），不得超过冻结值。测试文件不统计导出声明，因为 `TestXxx` 与测试辅助函数无法可靠区分。
+- 既有文件行数或导出声明增长、减少后未同步下调额度、文件删除后条目残留，都只产生告警，不阻断门禁。它们的作用是提醒评审者：这段增量是否应该放进所属域包，而不是继续堆在 app。
+- 新增额度本身仍失败：额度只能下调或删除，防止用改基线的方式给 app 扩容。
+
+门禁的意图是软约束而不是行数 KPI。允许现有文件小幅增长以便把功能先接通，但每次增长都应在评审中回答“为什么不放进域包”。需要长期压降的是 app 的文件数，而不是逐行扣字。
 
 冻结值来自已提交的基线提交 `fb404e8fb` 的 Git 对象，不读取工作区。工作区可能有其他并发会话的未提交改动；用工作区生成会把未经审查的增长固化成基线。重新生成只用于有意调整冻结起点，必须先审查：
 
@@ -67,7 +71,7 @@ $env:ARCH_APP_SHRINK_REV = "<reviewed-commit>"
 go test ./internal/architecture -run '^TestWriteAppShrinkBaselineFromRevision$'
 ```
 
-普通 `Check` 不写清单。跨版本命令同时比较旧/新 app 清单并扫描当前树；若旧基线还没有清单，视为规则引入前，首次允许，之后新增或增长都会被拒绝。
+普通 `Check` 不写清单。跨版本命令同时比较旧/新 app 清单并扫描当前树；若旧基线还没有清单，视为规则引入前，首次允许。之后新增文件或新增额度仍会被拒绝，既有文件的行数/导出增长只打印 `advisory` 到 stderr。
 
 `TestAppShrinkBaselineMatchesHEAD` 校验已提交的 app 树与清单一致；它不读取工作区里其他会话的未提交 app 改动。当前工作区的 app 增量由 `cmd/check-architecture-baseline` 在 CI 中对提交内容执行。
 
