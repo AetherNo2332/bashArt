@@ -18,10 +18,14 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-type stubSubmitter struct{ calls, wakes int }
+type stubSubmitter struct {
+	calls, wakes int
+	canvasID     string
+}
 
 func (s *stubSubmitter) Prepare(_ context.Context, p identity.Principal, req TaskRequest) (PreparedTask, error) {
 	s.calls++
+	s.canvasID = req.CanvasID
 	return PreparedTask{Task: model.Task{ID: fmt.Sprintf("task-%d", s.calls), UserID: p.OwnerID, Type: "canvas_" + req.Mode, Prompt: req.Prompt, Status: model.TaskStatusQueued, InputJSON: `{}`}}, nil
 }
 func (s *stubSubmitter) Commit(_ context.Context, tx *repository.Repository, p PreparedTask) error {
@@ -108,6 +112,18 @@ func TestSubmitKeepsCanvasProjectCompatAndWritesCanvasID(t *testing.T) {
 	// 迁移期 dual-write：旧消费点仍按 ProjectID 取画布，新的列表/回填读 CanvasID。
 	if value.ProjectID != req.Command.CanvasID || value.CanvasID != req.Command.CanvasID {
 		t.Fatalf("task scope = project:%q canvas:%q", value.ProjectID, value.CanvasID)
+	}
+}
+
+// The control-plane target comes from the command, never from ProjectID, so the
+// submitter must receive the exact canvas ID of this submission.
+func TestSubmitPassesCommandCanvasTargetToSubmitter(t *testing.T) {
+	s, _, _, _, p, req, stub := taskFixture(t)
+	if _, err := s.Submit(context.Background(), p, req); err != nil {
+		t.Fatal(err)
+	}
+	if stub.canvasID != req.Command.CanvasID {
+		t.Fatalf("prepared canvas target = %q, want %q", stub.canvasID, req.Command.CanvasID)
 	}
 }
 

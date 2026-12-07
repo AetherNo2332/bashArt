@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
+	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/authz"
 	"yingce/backend/internal/identity"
-	"yingce/backend/internal/model"
 	taskmod "yingce/backend/internal/task"
 	ecommerceadapter "yingce/backend/internal/taskadapters/ecommerce"
 )
@@ -98,28 +98,19 @@ func (m ecommerceTaskMaterializer) Materialize(ctx context.Context, taskID strin
 var _ ecommerceadapter.Materializer = ecommerceTaskMaterializer{}
 
 // EcommerceTaskPrincipal mints the principal used to authorize an ecommerce
-// target. It goes through authz.Factory.User so no caller can hand-build an
-// owner or capability set. Disabled or unknown accounts fail closed.
+// target. It delegates to the single app-level TaskPrincipal so ecommerce and
+// canvas cannot drift into two identity mappings, and it keeps the ecommerce
+// adapter's error contract for an unavailable repository or unknown account.
 func (s *Service) EcommerceTaskPrincipal(userID string) (identity.Principal, error) {
-	if s.repo == nil {
+	principal, err := s.TaskPrincipal(userID)
+	switch {
+	case errors.Is(err, errTaskPrincipalUnavailable):
 		return identity.Principal{}, ecommerceadapter.ErrUnavailable
-	}
-	user, err := s.repo.User(userID)
-	if err != nil || user == nil {
+	case errors.Is(err, errTaskPrincipalAccount):
 		return identity.Principal{}, ecommerceadapter.ErrPrincipalRequired
-	}
-	var role authz.AccountRole
-	switch user.Role {
-	case model.UserRoleUser:
-		role = authz.AccountRoleUser
-	case model.UserRoleAdmin:
-		role = authz.AccountRoleAdmin
-	default:
+	case errors.Is(err, modelaccess.ErrUnsupportedRole):
 		return identity.Principal{}, authz.ErrInvalidUserFacts
+	default:
+		return principal, err
 	}
-	status := authz.AccountStatus(user.Status)
-	return authz.NewFactory().User(authz.UserFacts{
-		ID: user.ID, Role: role, Status: status,
-		Capabilities: identity.NewCapabilitySet(identity.CapabilityRead, identity.CapabilityWrite),
-	})
 }
