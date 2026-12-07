@@ -11,7 +11,6 @@ import (
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 )
 
 // AdminArkGroupQuery 是管理员素材组列表的筛选条件。
@@ -25,13 +24,13 @@ type AdminArkGroupQuery struct {
 }
 
 type AdminArkGroupPage struct {
-	Items         []ArkPortraitGroupView           `json:"items"`
-	Total         int64                            `json:"total"`
-	Page          int                              `json:"page"`
-	PageSize      int                              `json:"pageSize"`
-	Stats         repository.ArkPortraitGroupStats `json:"stats"`
-	PendingReview int64                            `json:"pendingReview"`
-	Sessions      []ArkPortraitSessionView         `json:"sessions"`
+	Items         []ArkPortraitGroupView   `json:"items"`
+	Total         int64                    `json:"total"`
+	Page          int                      `json:"page"`
+	PageSize      int                      `json:"pageSize"`
+	Stats         ArkPortraitGroupStats    `json:"stats"`
+	PendingReview int64                    `json:"pendingReview"`
+	Sessions      []ArkPortraitSessionView `json:"sessions"`
 }
 
 // AdminArkGroupCreateRequest 创建平台素材组：GroupID 为空时在方舟新建（虚拟 / 版权 IP），
@@ -89,7 +88,7 @@ func (s *Service) AdminArkGroups(actor *model.User, query AdminArkGroupQuery) (*
 		return nil, kernel.BadAuthRequest("授权状态无效")
 	}
 	now := time.Now()
-	groups, total, err := s.repo.AdminArkPortraitGroups(repository.AdminArkPortraitGroupFilter{
+	groups, total, err := s.store.AdminArkPortraitGroups(AdminArkPortraitGroupFilter{
 		Kind: kind, Scope: scope, Expiry: expiry, Keyword: query.Keyword, Now: now, Limit: pageSize, Offset: (page - 1) * pageSize,
 	})
 	if err != nil {
@@ -103,15 +102,15 @@ func (s *Service) AdminArkGroups(actor *model.User, query AdminArkGroupQuery) (*
 	if err != nil {
 		return nil, err
 	}
-	stats, err := s.repo.ArkPortraitGroupStats(now)
+	stats, err := s.store.ArkPortraitGroupStats(now)
 	if err != nil {
 		return nil, err
 	}
-	pendingReview, err := s.repo.CountArkPortraitAssetsByStatus(PortraitAssetPendingReview)
+	pendingReview, err := s.store.CountArkPortraitAssetsByStatus(PortraitAssetPendingReview)
 	if err != nil {
 		return nil, err
 	}
-	pending, err := s.repo.PendingArkPortraitSessions(actor.ID, GroupScopePlatform, now, 10)
+	pending, err := s.store.PendingArkPortraitSessions(actor.ID, GroupScopePlatform, now, 10)
 	if err != nil {
 		return nil, err
 	}
@@ -153,17 +152,17 @@ func (s *Service) adminArkGroupViews(groups []model.ArkPortraitGroup, setting Se
 			platformIDs = append(platformIDs, group.ID)
 		}
 	}
-	counts, err := s.repo.ArkPortraitAssetStatusCounts(groupIDs)
+	counts, err := s.store.ArkPortraitAssetStatusCounts(groupIDs)
 	if err != nil {
 		return nil, err
 	}
-	grants, err := s.repo.ArkPortraitGroupGrantUsers(platformIDs)
+	grants, err := s.store.ArkPortraitGroupGrantUsers(platformIDs)
 	if err != nil {
 		return nil, err
 	}
 	var members []model.ArkPortraitAsset
 	if withAssets {
-		if members, err = s.repo.ArkPortraitAssetsForGroups(groupIDs, nil); err != nil {
+		if members, err = s.store.ArkPortraitAssetsForGroups(groupIDs, nil); err != nil {
 			return nil, err
 		}
 		for _, member := range members {
@@ -173,7 +172,7 @@ func (s *Service) adminArkGroupViews(groups []model.ArkPortraitGroup, setting Se
 	for _, ids := range grants {
 		userIDs = append(userIDs, ids...)
 	}
-	users, err := s.repo.UsersByIDs(uniqueStrings(userIDs))
+	users, err := s.store.UsersByIDs(uniqueStrings(userIDs))
 	if err != nil {
 		return nil, err
 	}
@@ -273,14 +272,14 @@ func (s *Service) AdminCreateArkGroup(ctx context.Context, actor *model.User, re
 			return nil, err
 		}
 	}
-	registered, err := s.repo.CreateArkPortraitGroupWithCharge(group, "")
-	if errors.Is(err, repository.ErrArkPortraitGroupTaken) {
+	registered, err := s.store.CreateArkPortraitGroupWithCharge(group, "")
+	if errors.Is(err, ErrArkPortraitGroupTaken) {
 		return nil, kernel.NewAppError(http.StatusConflict, "该方舟素材组已登记在其他账号名下")
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := s.repo.ReplaceArkPortraitGroupGrants(registered.ID, req.GrantAll, grantUserIDs, actor.ID); err != nil {
+	if err := s.store.ReplaceArkPortraitGroupGrants(registered.ID, req.GrantAll, grantUserIDs, actor.ID); err != nil {
 		return nil, err
 	}
 	if err := s.host.AppendAdminAudit(actor, "ark_group.create", "ark_portrait_group", registered.ID, "创建平台方舟素材组", map[string]any{"kind": kind, "groupId": registered.GroupID, "source": registered.Source, "grantAll": req.GrantAll, "grantUsers": len(grantUserIDs)}); err != nil {
@@ -324,7 +323,7 @@ func (s *Service) AdminUpdateArkGroup(actor *model.User, id string, req AdminArk
 		expiresAt := req.ExpiresAt.UTC()
 		group.ExpiresAt = &expiresAt
 	}
-	if err := s.repo.SaveArkPortraitGroup(group); err != nil {
+	if err := s.store.SaveArkPortraitGroup(group); err != nil {
 		return nil, err
 	}
 	if req.GrantAll != nil || req.GrantUserIDs != nil {
@@ -339,7 +338,7 @@ func (s *Service) AdminUpdateArkGroup(actor *model.User, id string, req AdminArk
 		if req.GrantUserIDs != nil {
 			requested = *req.GrantUserIDs
 		} else {
-			current, err := s.repo.ArkPortraitGroupGrantUsers([]string{group.ID})
+			current, err := s.store.ArkPortraitGroupGrantUsers([]string{group.ID})
 			if err != nil {
 				return nil, err
 			}
@@ -349,7 +348,7 @@ func (s *Service) AdminUpdateArkGroup(actor *model.User, id string, req AdminArk
 		if err != nil {
 			return nil, err
 		}
-		if err := s.repo.ReplaceArkPortraitGroupGrants(group.ID, grantAll, grantUserIDs, actor.ID); err != nil {
+		if err := s.store.ReplaceArkPortraitGroupGrants(group.ID, grantAll, grantUserIDs, actor.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -401,7 +400,7 @@ func (s *Service) AdminCreateArkPortraitAsset(ctx context.Context, actor *model.
 	if err := s.submitArkPortraitAsset(ctx, setting, *group, asset, resource); err != nil {
 		return nil, err
 	}
-	if err := s.repo.CreateArkPortraitAsset(asset); err != nil {
+	if err := s.store.CreateArkPortraitAsset(asset); err != nil {
 		return nil, err
 	}
 	view := arkPortraitAssetView(*asset)
@@ -413,7 +412,7 @@ func (s *Service) AdminDeleteArkPortraitAsset(ctx context.Context, actor *model.
 	if err := s.host.RequireAdmin(actor); err != nil {
 		return err
 	}
-	asset, err := s.repo.ArkPortraitAsset(strings.TrimSpace(id))
+	asset, err := s.store.ArkPortraitAsset(strings.TrimSpace(id))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return kernel.NotFound("素材不存在")
 	}
@@ -432,7 +431,7 @@ func (s *Service) AdminDeleteArkPortraitAsset(ctx context.Context, actor *model.
 
 // AdminArkReviewQueue 返回待审核（默认）或已驳回的用户上传。
 func (s *Service) adminArkGroup(id string) (*model.ArkPortraitGroup, error) {
-	group, err := s.repo.ArkPortraitGroup(strings.TrimSpace(id))
+	group, err := s.store.ArkPortraitGroup(strings.TrimSpace(id))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, kernel.NotFound("素材组不存在")
 	}
@@ -445,7 +444,7 @@ func (s *Service) validArkGrantUsers(ids []string) ([]string, error) {
 	if len(ids) > MaxGrantUsers {
 		return nil, kernel.BadAuthRequest("单个素材组最多逐个授权 500 位用户，更多用户请选择「全部用户」")
 	}
-	users, err := s.repo.UsersByIDs(ids)
+	users, err := s.store.UsersByIDs(ids)
 	if err != nil {
 		return nil, err
 	}

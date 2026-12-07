@@ -114,7 +114,7 @@ func NormalizeSetting(value Setting) Setting {
 
 // LoadSetting 读取并解密方舟素材库配置；历史明文 SecretKey 会就地迁移为密文。
 func (s *Service) LoadSetting() (*model.SystemSetting, Setting, error) {
-	record, err := s.repo.SystemSetting(SettingKey)
+	record, err := s.store.SystemSetting(SettingKey)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, DefaultSetting(), nil
 	}
@@ -155,7 +155,7 @@ func (s *Service) SaveSetting(record *model.SystemSetting, value Setting) error 
 		return err
 	}
 	record.ValueJSON = string(encoded)
-	return s.repo.SaveSystemSetting(record)
+	return s.store.SaveSystemSetting(record)
 }
 
 // SettingFromRequest 合并管理端入参与当前配置，并在落库前完成全部校验。

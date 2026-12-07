@@ -13,7 +13,6 @@ import (
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 )
 
 // ArkGroupInput 是创建或修改素材组时的名称与说明。
@@ -49,7 +48,7 @@ func (s *Service) CreateArkVirtualGroup(ctx context.Context, actor *model.User, 
 	if !setting.VirtualEnabled {
 		return nil, kernel.Forbidden("管理员尚未开放虚拟素材组")
 	}
-	count, err := s.repo.CountArkPortraitUserGroups(actor.ID, GroupKindVirtual)
+	count, err := s.store.CountArkPortraitUserGroups(actor.ID, GroupKindVirtual)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +65,8 @@ func (s *Service) CreateArkVirtualGroup(ctx context.Context, actor *model.User, 
 	}
 	if price > 0 {
 		order := s.arkGroupBillingOrder(actor.ID, "group:"+group.ID, GroupKindVirtual, price)
-		if err := s.repo.ReserveBillingOrder(order); err != nil {
-			if errors.Is(err, repository.ErrInsufficientCredits) {
+		if err := s.store.ReserveBillingOrder(order); err != nil {
+			if errors.Is(err, ErrInsufficientCredits) {
 				return nil, insufficientArkCredits(price)
 			}
 			return nil, err
@@ -76,7 +75,7 @@ func (s *Service) CreateArkVirtualGroup(ctx context.Context, actor *model.User, 
 	}
 	refund := func(note string, cause error) (*ArkPortraitGroupView, error) {
 		if group.BillingOrderID != "" {
-			if err := s.repo.RefundArkGroupBillingOrder(group.BillingOrderID, note); err != nil {
+			if err := s.store.RefundArkGroupBillingOrder(group.BillingOrderID, note); err != nil {
 				return nil, errors.Join(cause, err)
 			}
 		}
@@ -87,7 +86,7 @@ func (s *Service) CreateArkVirtualGroup(ctx context.Context, actor *model.User, 
 		return refund("创建虚拟素材组失败，冻结积分已退回", err)
 	}
 	group.GroupID = groupID
-	registered, err := s.repo.CreateArkPortraitGroupWithCharge(group, arkGroupSettleNote(GroupKindVirtual, input.Name))
+	registered, err := s.store.CreateArkPortraitGroupWithCharge(group, arkGroupSettleNote(GroupKindVirtual, input.Name))
 	if err != nil {
 		return refund("登记虚拟素材组失败，冻结积分已退回", err)
 	}
@@ -127,7 +126,7 @@ func (s *Service) UpdateArkGroup(actor *model.User, id string, input ArkGroupInp
 		return nil, err
 	}
 	group.Name, group.Description = input.Name, input.Description
-	if err := s.repo.SaveArkPortraitGroup(group); err != nil {
+	if err := s.store.SaveArkPortraitGroup(group); err != nil {
 		return nil, err
 	}
 	_, setting, err := s.LoadSetting()
@@ -162,11 +161,11 @@ func (s *Service) deleteArkGroup(ctx context.Context, group *model.ArkPortraitGr
 			return kernel.BadAuthRequest("删除方舟素材组失败：" + safeArkPortraitError(err))
 		}
 	}
-	members, err := s.repo.ArkPortraitAssetsForGroups([]string{group.ID}, nil)
+	members, err := s.store.ArkPortraitAssetsForGroups([]string{group.ID}, nil)
 	if err != nil {
 		return err
 	}
-	if err := s.repo.DeleteArkPortraitGroupCascade(group.ID); err != nil {
+	if err := s.store.DeleteArkPortraitGroupCascade(group.ID); err != nil {
 		return err
 	}
 	for _, member := range members {
@@ -215,7 +214,7 @@ func (s *Service) CreateArkPortraitAsset(ctx context.Context, actor *model.User,
 			return nil, err
 		}
 	}
-	if err := s.repo.CreateArkPortraitAsset(asset); err != nil {
+	if err := s.store.CreateArkPortraitAsset(asset); err != nil {
 		return nil, err
 	}
 	view := arkPortraitAssetView(*asset)
@@ -232,7 +231,7 @@ func (s *Service) arkUploadableResource(userID string, group *model.ArkPortraitG
 	if arkGroupExpired(*group, time.Now()) {
 		return nil, kernel.BadAuthRequest("该真人素材组授权已过期，请重新认证后再上传")
 	}
-	count, err := s.repo.CountArkPortraitGroupAssets(group.ID)
+	count, err := s.store.CountArkPortraitGroupAssets(group.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +259,7 @@ func (s *Service) arkUploadableResource(userID string, group *model.ArkPortraitG
 
 // validateArkLibrarySubmission 确认要认证的素材库图片属于用户、引用同一资源，且没有正在进行或已完成的认证。
 func (s *Service) validateArkLibrarySubmission(userID string, libraryAssetID string, resourceID string) error {
-	record, err := s.repo.AssetForUser(userID, libraryAssetID)
+	record, err := s.store.AssetForUser(userID, libraryAssetID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return kernel.NotFound("素材库素材不存在")
 	}
@@ -273,7 +272,7 @@ func (s *Service) validateArkLibrarySubmission(userID string, libraryAssetID str
 	if record.Category == model.AssetCategoryArk {
 		return kernel.BadAuthRequest("该素材已完成方舟认证")
 	}
-	existing, err := s.repo.ArkPortraitSubmissionForLibraryAsset(userID, libraryAssetID)
+	existing, err := s.store.ArkPortraitSubmissionForLibraryAsset(userID, libraryAssetID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}
@@ -351,16 +350,16 @@ func (s *Service) refreshArkPortraitAssetStatus(ctx context.Context, setting Set
 	switch strings.ToLower(responseField(response, "Status", "status")) {
 	case "active":
 		asset.Status, asset.Error = PortraitAssetActive, ""
-		if err := s.repo.SaveArkPortraitAsset(asset); err != nil {
+		if err := s.store.SaveArkPortraitAsset(asset); err != nil {
 			return err
 		}
 		return s.syncArkLibraryAfterActive(asset, group)
 	case "failed":
 		asset.Status = PortraitAssetFailed
 		asset.Error = truncateRunes(defaultString(responseField(response, "ErrorMessage", "Message", "message"), arkAssetFailureHint(group.Kind)), 1000)
-		return s.repo.SaveArkPortraitAsset(asset)
+		return s.store.SaveArkPortraitAsset(asset)
 	default:
-		return s.repo.TouchArkPortraitAsset(asset.ID)
+		return s.store.TouchArkPortraitAsset(asset.ID)
 	}
 }
 
@@ -395,7 +394,7 @@ func (s *Service) deleteArkPortraitAsset(ctx context.Context, asset *model.ArkPo
 			}
 		}
 	}
-	if err := s.repo.DeleteArkPortraitAsset(asset.ID); err != nil {
+	if err := s.store.DeleteArkPortraitAsset(asset.ID); err != nil {
 		return err
 	}
 	s.uncertifyArkLibraryAssets(*asset)
@@ -428,7 +427,7 @@ func (s *Service) AddArkPortraitAssetToLibrary(actor *model.User, id string) (st
 				return asset.LibraryAssetID, nil
 			}
 		}
-		resource, err := s.repo.ResourceForUser(actor.ID, asset.ResourceID)
+		resource, err := s.store.ResourceForUser(actor.ID, asset.ResourceID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", kernel.NotFound("该方舟素材的原图已被删除，无法加入素材库")
 		}
@@ -440,7 +439,7 @@ func (s *Service) AddArkPortraitAssetToLibrary(actor *model.User, id string) (st
 			return "", err
 		}
 		if asset.LibraryAssetID != libraryID {
-			if err := s.repo.SetArkPortraitAssetLibraryAsset(asset.ID, libraryID); err != nil {
+			if err := s.store.SetArkPortraitAssetLibraryAsset(asset.ID, libraryID); err != nil {
 				return "", err
 			}
 		}
@@ -464,7 +463,7 @@ func (s *Service) PrepareArkPortraitAssetDelivery(actor *model.User, id string, 
 	if err != nil {
 		return nil, err
 	}
-	resource, err := s.repo.ResourceForUser(asset.UserID, asset.ResourceID)
+	resource, err := s.store.ResourceForUser(asset.UserID, asset.ResourceID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, kernel.NotFound("素材文件已删除")
 	}
@@ -480,7 +479,7 @@ func (s *Service) PrepareArkPortraitAssetDelivery(actor *model.User, id string, 
 }
 
 func (s *Service) arkUserGroupForUser(userID, id string) (*model.ArkPortraitGroup, error) {
-	group, err := s.repo.ArkPortraitUserGroupForUser(userID, strings.TrimSpace(id))
+	group, err := s.store.ArkPortraitUserGroupForUser(userID, strings.TrimSpace(id))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, kernel.NotFound("素材组不存在")
 	}
@@ -489,7 +488,7 @@ func (s *Service) arkUserGroupForUser(userID, id string) (*model.ArkPortraitGrou
 
 // arkOwnedAsset 返回用户自建组内由本人上传的素材。
 func (s *Service) arkOwnedAsset(userID, id string) (*model.ArkPortraitAsset, *model.ArkPortraitGroup, error) {
-	asset, err := s.repo.ArkPortraitAsset(strings.TrimSpace(id))
+	asset, err := s.store.ArkPortraitAsset(strings.TrimSpace(id))
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && asset.UserID != userID) {
 		return nil, nil, kernel.NotFound("素材不存在")
 	}
@@ -508,14 +507,14 @@ func (s *Service) arkViewableAsset(actor *model.User, id string) (*model.ArkPort
 	if actor == nil {
 		return nil, nil, kernel.Unauthorized("请先登录")
 	}
-	asset, err := s.repo.ArkPortraitAsset(strings.TrimSpace(id))
+	asset, err := s.store.ArkPortraitAsset(strings.TrimSpace(id))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil, kernel.NotFound("素材不存在")
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	group, err := s.repo.ArkPortraitGroup(asset.GroupID)
+	group, err := s.store.ArkPortraitGroup(asset.GroupID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil, kernel.NotFound("素材不存在")
 	}
@@ -528,7 +527,7 @@ func (s *Service) arkViewableAsset(actor *model.User, id string) (*model.ArkPort
 	if group.Scope == GroupScopePlatform && asset.Status == PortraitAssetActive {
 		granted := group.GrantAll
 		if !granted {
-			if granted, err = s.repo.ArkPortraitGroupGranted(group.ID, actor.ID); err != nil {
+			if granted, err = s.store.ArkPortraitGroupGranted(group.ID, actor.ID); err != nil {
 				return nil, nil, err
 			}
 		}
