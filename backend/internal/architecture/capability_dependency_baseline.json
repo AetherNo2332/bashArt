@@ -6,14 +6,6 @@
       "reason": "pre-existing O3 debt before the capability guard: agent package internal/agentreceipt must not import business_domain package internal/canvascommand; clear with the owning package migration"
     },
     {
-      "id": "internal/ark/service.go->yingce/backend/internal/platform",
-      "reason": "pre-existing O3 debt before the capability guard: capability package internal/ark must not import business_domain package internal/platform; clear with the owning package migration"
-    },
-    {
-      "id": "internal/ark/service.go->yingce/backend/internal/repository",
-      "reason": "pre-existing O3 debt before the capability guard: capability package internal/ark must not import repository package internal/repository; clear with the owning package migration"
-    },
-    {
       "id": "internal/auth/account.go->yingce/backend/internal/repository",
       "reason": "pre-existing O3 debt before the capability guard: capability package internal/auth must not import repository package internal/repository; clear with the owning package migration"
     },
