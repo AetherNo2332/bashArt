@@ -1,3 +1,6 @@
+// 工作流插件：app 侧只保留运行时状态读取与用户授权接线；插件登记、状态投影
+// 和“未就绪即拒绝”的规则在 internal/tools/workflow。
+
 package app
 
 import (
@@ -5,10 +8,11 @@ import (
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
+	workflowtools "yingce/backend/internal/tools/workflow"
 )
 
 const (
-	WorkflowPluginRunningHub = "runninghub-workflow-provider"
+	WorkflowPluginRunningHub = workflowtools.WorkflowPluginRunningHub
 )
 
 // bundledWorkflowPluginManifests keeps workflow capabilities in the same
@@ -16,111 +20,43 @@ const (
 // in the workflow provider adapter for now, but lifecycle and availability are
 // governed by the plugin runtime rather than by individual UI consumers.
 func bundledWorkflowPluginManifests() []protocol.Manifest {
-	return []protocol.Manifest{
-		workflowPluginManifest(WorkflowPluginRunningHub, "RunningHub 工作流", "在画布中拉取并执行 RunningHub Workflow 与 App。"),
-	}
-}
-
-func workflowPluginManifest(id, name, description string) protocol.Manifest {
-	capabilities := []protocol.Capability{protocol.CapabilityImage, protocol.CapabilityVideo, protocol.CapabilityAudio}
-	workflows := make([]protocol.ManifestWorkflow, 0, len(capabilities))
-	for _, capability := range capabilities {
-		workflows = append(workflows, protocol.ManifestWorkflow{
-			ID:         id + "-" + string(capability),
-			Label:      name + " · " + string(capability),
-			ProviderID: id,
-			Capability: capability,
-			Parameters: []protocol.Parameter{},
-		})
-	}
-	return protocol.Manifest{
-		APIVersion: "yingce.plugin/v1",
-		Metadata: protocol.Metadata{
-			ID:            id,
-			Version:       "1.0.0",
-			Name:          name,
-			Vendor:        "内置工作流",
-			Description:   description,
-			Documentation: "# " + name + "\n\n## 宿主运行时合同\n\n该工作流能力由插件运行时统一管理。",
-			Enabled:       false,
-			Installable:   true,
-		},
-		Surfaces:    []string{"node", "settings"},
-		Runtime:     protocol.ManifestRuntime{Backend: "trusted-backend", Web: "trusted-backend"},
-		Permissions: []string{"generation.run", "external.open"},
-		Contributes: protocol.ManifestContributions{Workflows: workflows},
-	}
-}
-
-func workflowPluginIDForInterface(value string) (string, bool) {
-	switch value {
-	case "runninghub-workflow-image", "runninghub-workflow-video", "runninghub-workflow-audio":
-		return WorkflowPluginRunningHub, true
-	default:
-		return "", false
-	}
+	return workflowtools.BundledWorkflowPluginManifests()
 }
 
 func (s *Service) WorkflowPluginStatuses() map[string]string {
-	statuses := make(map[string]string, 1)
-	for _, pluginID := range []string{WorkflowPluginRunningHub} {
+	return workflowtools.WorkflowPluginStatuses(func(pluginID string) bool {
 		state, err := s.pluginStateForUser(nil, pluginID, s.Plugins())
-		if err == nil && state.PlatformAvailable {
-			statuses[pluginID] = "enabled"
-		} else {
-			statuses[pluginID] = "disabled"
-		}
-	}
-	return statuses
+		return err == nil && state.PlatformAvailable
+	})
 }
 
 func (s *Service) WorkflowPluginStatusesForUser(userID string) (map[string]string, error) {
-	statuses := make(map[string]string, 1)
 	actor := &model.User{ID: strings.TrimSpace(userID)}
-	for _, pluginID := range []string{WorkflowPluginRunningHub} {
+	return workflowtools.WorkflowPluginStatusesFrom(func(pluginID string) (bool, error) {
 		state, err := s.pluginStateForUser(actor, pluginID, s.Plugins())
 		if err != nil {
-			return nil, err
+			return false, err
 		}
-		if state.EffectiveEnabled {
-			statuses[pluginID] = "enabled"
-		} else {
-			statuses[pluginID] = "disabled"
-		}
-	}
-	return statuses, nil
+		return state.EffectiveEnabled, nil
+	})
 }
 
 func (s *Service) RequireWorkflowPluginForInterface(interfaceType string) error {
-	pluginID, ok := workflowPluginIDForInterface(normalizeWorkflowInterfaceType(interfaceType))
-	if !ok {
-		return Forbidden("未知工作流插件")
+	pluginID, err := workflowtools.ResolveWorkflowPlugin(workflowtools.NormalizeWorkflowInterfaceType(interfaceType))
+	if err != nil {
+		return err
 	}
 	status, exists := s.WorkflowPluginStatuses()[pluginID]
-	if !exists || status != "enabled" {
-		if pluginID == WorkflowPluginRunningHub {
-			return Forbidden("RunningHub 工作流插件未启用")
-		}
-		return Forbidden("工作流插件未启用")
-	}
-	return nil
+	return workflowtools.RequireWorkflowPluginEnabled(pluginID, exists && status == "enabled")
 }
 
 func (s *Service) RequireWorkflowPluginForUser(userID string, interfaceType string) error {
-	pluginID, ok := workflowPluginIDForInterface(normalizeWorkflowInterfaceType(interfaceType))
-	if !ok {
-		return Forbidden("未知工作流插件")
+	pluginID, err := workflowtools.ResolveWorkflowPlugin(workflowtools.NormalizeWorkflowInterfaceType(interfaceType))
+	if err != nil {
+		return err
 	}
 	if err := s.RequirePluginForUser(userID, pluginID); err != nil {
-		if pluginID == WorkflowPluginRunningHub {
-			return Forbidden("RunningHub 工作流插件未启用")
-		}
-		return Forbidden("工作流插件未启用")
+		return workflowtools.WorkflowPluginDisabledError(pluginID)
 	}
 	return nil
-}
-
-func normalizeWorkflowInterfaceType(value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
-	return value
 }
