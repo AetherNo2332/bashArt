@@ -53,11 +53,12 @@
 ### P2 video（视频计费与转码）
 
 - 现状：`app/video_*.go` 4 个文件，依赖 `model`，其中 `video_transcode.go` 有 `os/exec`。
-- 包：拆两个，`internal/videobilling`（token/reference 计费纯函数）与 `internal/transcode`（ffmpeg 调用与探测）。
+- 包：拆两个，`internal/billing/video`（token/reference 计费纯函数，经 `internal/billing` 单一入口再导出）与 `internal/transcode`（ffmpeg 调用与探测）。
 - 先落：`TokenEstimate`、`ReferenceUsage`、`Dimensions`、`ProbeResult` DTO；转码执行器留接口。
 - 门面：`app` 保留别名与调用透传。
 - 风险：中。计费属硬门禁，纯函数迁移必须保持数值与舍入完全一致；转码涉及外部进程，先只定接口。
 - 注意：不要与 `assets` 的播放副本投递合并，那是媒体交付计划的边界。
+- 落点裁决（2026-12-07）：视频计费不建顶层包。按 [billing 门面分析](billing-module-facade-analysis.md)，`internal/billing` 是单一入口，视频计费作为 `billing/video` 子域，app 只 import `internal/billing`。
 
 ### P3 workflow（RunningHub 工作流协议）
 
@@ -88,7 +89,7 @@
 ## 4. 建议派发顺序
 
 1. **appearance + systeminfo**：可并行，两个独立 worktree，写域无交集，风险最低。
-2. **videobilling + transcode**：可并行，但都在 `app/video_*`，必须同一 owner 串行拆成两片。
+2. **billing/video + transcode**：可并行，但都在 `app/video_*`，必须同一 owner 串行拆成两片。
 3. **logicalmodel**：等 W1 的 generation 能力收口后再做，避免 `protocol` 依赖撞车。
 4. **workflow**：并入 W4 provider 波次，不单独派。
 5. **analytics**：最后，且只做只读聚合 DTO。
