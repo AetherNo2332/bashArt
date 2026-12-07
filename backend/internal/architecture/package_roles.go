@@ -13,14 +13,14 @@ var packageRoles = map[string]string{
 	"emailidentity": "domain", "emailtpl": "domain", "generation": "domain",
 	"hostupdate": "domain", "identity": "domain", "inspirations": "domain",
 	"jianying": "domain", "kernel": "domain", "logging": "domain",
-	"logicalmodel": "domain",
+	"logicalmodel":  "domain",
 	"observability": "domain", "outbound": "domain", "payment": "domain",
 	"platform": "domain", "policysettings": "domain", "poselibrary": "domain", "production": "domain",
 	"prompts": "domain", "protocol": "domain", "provider": "domain", "redact": "domain",
 	"providercatalog": "domain", "retrypolicy": "domain", "shortplay": "domain", "skills": "domain", "sms": "domain",
 	"billing": "domain",
 	"storage": "domain", "systeminfo": "domain", "task": "domain", "taskadapters": "domain", "taskcenter": "domain", "timeline": "domain", "tools": "domain",
-	"transcode": "domain",
+	"transcode":     "domain",
 	"updaterclient": "domain", "workbench": "domain",
 }
 
