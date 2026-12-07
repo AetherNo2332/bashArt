@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## v1.8.3(21b2875)
+## v1.8.3(fb31710)
 
 - 新增 5 个域包：`internal/appearance`（外观/皮肤/Live2D/更新公告）、`internal/billing` + `billing/video`（视频计费）、`internal/timeline`（渲染计划）、`internal/ark`（方舟私有资产控制面）与 `internal/channeladmin`（渠道与后台 DTO/服务）。对应 `app` 文件收为门面，不再承载实现。
 - `internal/generation` 扩展能力契约：模型能力规格、匹配、校验、图像参数与能力视图从 `app` 迁入，`app` 删除 5 个生产文件。
