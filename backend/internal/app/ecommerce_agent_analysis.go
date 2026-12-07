@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -59,21 +58,4 @@ func (s *Service) analyzeEcommerceProduct(ctx context.Context, userID string, cf
 		brief.VisualRisks = []string{"视觉理解未返回商品品类，未核验商品图；材质、结构、性能和商业卖点均待卖家确认"}
 	}
 	return brief, verified, nil
-}
-
-func normalizeEcommerceRecommendations(proposed []ecommerceagent.Recommendation) bool {
-	if len(proposed) < 4 || len(proposed) > 6 {
-		return false
-	}
-	for i := range proposed {
-		recommendation := &proposed[i]
-		recommendation.ID = fmt.Sprintf("r%d", i+1)
-		if recommendation.Label == "" || recommendation.Style == "" || recommendation.Why == "" || !safeRecommendationPrompt(recommendation.PreviewPrompt) || recommendation.AspectRatio == "" {
-			return false
-		}
-		if recommendation.Pages < 1 || recommendation.Pages > 15 {
-			recommendation.Pages = 1
-		}
-	}
-	return true
 }

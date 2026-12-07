@@ -272,7 +272,7 @@ func (s *Service) ecommerceChatJSON(ctx context.Context, cfg ecommerceProviderCo
 		}
 		content, _ := result["text"].(string)
 		slog.Info("ecommerce agent text", "taskId", taskID, "model", provider.Model, "latencyMs", time.Since(started).Milliseconds())
-		return ecommerceParseJSON(content, out)
+		return ecommerceagent.ParseJSON(content, out)
 	}
 	// Anthropic-compatible endpoints reject OpenAI image_url content blocks with
 	// HTTP 422; they require type=image with a base64 or url source. Detect the
@@ -328,7 +328,7 @@ func (s *Service) ecommerceChatJSON(ctx context.Context, cfg ecommerceProviderCo
 			return errors.New("文本模型未返回内容")
 		}
 		slog.Info("ecommerce agent text", "taskId", taskID, "model", anthropicResp.Model, "tokens", anthropicResp.Usage.Input+anthropicResp.Usage.Output, "latencyMs", time.Since(start).Milliseconds())
-		return ecommerceParseJSON(text, out)
+		return ecommerceagent.ParseJSON(text, out)
 	}
 	var response struct {
 		Choices []struct {
@@ -348,7 +348,7 @@ func (s *Service) ecommerceChatJSON(ctx context.Context, cfg ecommerceProviderCo
 		return errors.New("文本模型未返回内容")
 	}
 	slog.Info("ecommerce agent text", "taskId", taskID, "model", response.Model, "tokens", response.Usage.Total, "latencyMs", time.Since(start).Milliseconds())
-	return ecommerceParseJSON(response.Choices[0].Message.Content, out)
+	return ecommerceagent.ParseJSON(response.Choices[0].Message.Content, out)
 }
 
 func ecommerceChatContent(prompt string, images []string, isAnthropic bool) any {

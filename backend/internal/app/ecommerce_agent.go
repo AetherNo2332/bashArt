@@ -26,9 +26,11 @@ type EcommerceAgentCanvasView struct {
 	PosterCanvas *ecommerceagent.PosterCanvas        `json:"posterCanvas"`
 	Versions     []model.EcommerceAgentCanvasVersion `json:"versions"`
 }
-type EcommerceAgentError struct{ Code, Message string }
 
-func (e *EcommerceAgentError) Error() string { return e.Message }
+// EcommerceAgentError is the agent-owned error contract, kept as an alias so
+// the service facade and handler mapping stay stable.
+type EcommerceAgentError = ecommerceagent.Error
+
 func ecommerceErr(code, message string) error {
 	return &EcommerceAgentError{Code: code, Message: message}
 }
@@ -143,7 +145,7 @@ func (s *Service) AnalyzeEcommerceAgent(ctx context.Context, userID string, req 
 	if cfg.Mode == "live" {
 		var proposed []ecommerceagent.Recommendation
 		prompt := ecommerceagent.BuildRecommendPrompt(brief, p, req.Language, styles)
-		if err := s.ecommerceChatJSON(ctx, cfg, "recommend", ecommerceagent.SystemRecommend, prompt, nil, &proposed); err == nil && normalizeEcommerceRecommendations(proposed) {
+		if err := s.ecommerceChatJSON(ctx, cfg, "recommend", ecommerceagent.SystemRecommend, prompt, nil, &proposed); err == nil && ecommerceagent.NormalizeRecommendations(proposed) {
 			recs = proposed
 		}
 	}
@@ -155,19 +157,6 @@ func (s *Service) AnalyzeEcommerceAgent(ctx context.Context, userID string, req 
 		}
 	}
 	return result, nil
-}
-
-func safeRecommendationPrompt(prompt string) bool {
-	if !strings.Contains(prompt, "same product as reference image, identical shape/color/logo placement") {
-		return false
-	}
-	lower := strings.ToLower(prompt)
-	for _, bad := range []string{"best seller", "no.1", "fda approved", "price", "discount", "certified"} {
-		if strings.Contains(lower, bad) {
-			return false
-		}
-	}
-	return true
 }
 
 func (s *Service) HelpWriteEcommerceAgent(ctx context.Context, userID, text, platform, language string) (map[string]any, error) {

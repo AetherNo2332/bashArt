@@ -1,4 +1,4 @@
-package app
+package ecommerceagent
 
 import (
 	cryptorand "crypto/rand"
@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"yingce/backend/internal/ecommerceagent"
+	catalog "yingce/backend/internal/ecommercecatalog"
 )
 
 // ecommerceDesignMemory remembers the last design variations drawn for a
@@ -83,7 +83,7 @@ func (m *ecommerceDesignMemory) remember(key string, run []string, layouts ...st
 	}
 }
 
-func ecommerceDesignMemoryKey(userID, projectID string, draft EcommerceDraft) string {
+func ecommerceDesignMemoryKey(userID, projectID string, draft catalog.Draft) string {
 	if draft.CreativeRecommendationID != "" && draft.CreativeDirectionID != "" {
 		return userID + "|" + draft.CreativeRecommendationID + "|" + draft.CreativeDirectionID
 	}
@@ -94,7 +94,7 @@ func ecommerceDesignMemoryKey(userID, projectID string, draft EcommerceDraft) st
 // product reference, else product name), content type and style, so a new
 // project of the same product and style starts from the last runs instead of
 // an empty history. It is "" when the product is unknown.
-func ecommerceDesignProductMemoryKey(userID string, draft EcommerceDraft, styleLabel string) string {
+func ecommerceDesignProductMemoryKey(userID string, draft catalog.Draft, styleLabel string) string {
 	product := ""
 	for _, ref := range draft.References {
 		if ref.Role == "primary" && strings.TrimSpace(ref.ResourceID) != "" {
@@ -110,7 +110,7 @@ func ecommerceDesignProductMemoryKey(userID string, draft EcommerceDraft, styleL
 	if product == "" {
 		return ""
 	}
-	return userID + "|product|" + product + "|" + ecommerceDirectionsContentType(draft) + "|" + ecommerceDesignStyleKey(styleLabel)
+	return userID + "|product|" + product + "|" + DirectionsContentType(draft) + "|" + ecommerceDesignStyleKey(styleLabel)
 }
 
 // ecommerceDesignStyleKey normalizes a direction or style label: a label that
@@ -120,7 +120,7 @@ func ecommerceDesignStyleKey(label string) string {
 	if strings.TrimSpace(label) == "" {
 		return ""
 	}
-	if preset, ok := ecommerceagent.MatchStylePreset(label); ok {
+	if preset, ok := MatchStylePreset(label); ok {
 		return "preset:" + preset.Key
 	}
 	return ecommerceDesignNormalize(label)
@@ -132,9 +132,9 @@ func ecommerceDesignNormalize(text string) string {
 	}), ""))
 }
 
-// ecommerceDirectionLabel names the confirmed style: the user's own style
+// DirectionLabel names the confirmed style: the user's own style
 // name, else the direction label, else the style the draft typed or picked.
-func ecommerceDirectionLabel(strategy map[string]any, draft EcommerceDraft) string {
+func DirectionLabel(strategy map[string]any, draft catalog.Draft) string {
 	if style, ok := strategy["userStyle"].(map[string]any); ok {
 		if name := strings.TrimSpace(stringValue(style["name"])); name != "" {
 			return name
@@ -160,11 +160,11 @@ var (
 	ecommerceColorSeparators       = regexp.MustCompile(`[,，、/／;；|｜+＋&]|\s+(?:and|or)\s+|和|及|与|或`)
 )
 
-// ecommerceDraftMultiVariant reports a product with several real colours,
+// DraftMultiVariant reports a product with several real colours,
 // SKUs or pieces: two or more SKUs, two or more colours in the colours field,
 // or an instruction asking for a set, combination or several colours. Only
 // then may the playbook draw 全家福, 多色陈列, SKU 阵列 or 款式目录 layouts.
-func ecommerceDraftMultiVariant(draft EcommerceDraft) bool {
+func DraftMultiVariant(draft catalog.Draft) bool {
 	if len(draft.Skus) >= 2 {
 		return true
 	}
@@ -185,9 +185,9 @@ func ecommerceDraftMultiVariant(draft EcommerceDraft) bool {
 	return false
 }
 
-// ecommerceDesignRand seeds every draw from crypto/rand and the clock, so two
+// DesignRand seeds every draw from crypto/rand and the clock, so two
 // requests never share a sequence.
-func ecommerceDesignRand() *mathrand.Rand {
+func DesignRand() *mathrand.Rand {
 	var seed [16]byte
 	_, _ = cryptorand.Read(seed[:])
 	now := uint64(time.Now().UnixNano())
@@ -198,9 +198,9 @@ func ecommerceDesignRand() *mathrand.Rand {
 // people or models.
 var ecommerceNoPeoplePattern = regexp.MustCompile(`(?i)(?:不要|不需要|不用|无需|禁止|去掉|不出现|不能出现|不得出现|避免出现|不加|不放)(?:任何)?(?:人物|模特|真人|人像|人脸|人(?:[，。、,.；;！!\s]|$))|无人物|无模特|无真人|纯商品|只拍商品|\bno (?:people|persons?|humans?|models?)\b|\bwithout (?:people|persons?|humans?|a model|models?)\b`)
 
-// ecommercePeopleAllowed is false for product-only types and when the user asked
+// PeopleAllowed is false for product-only types and when the user asked
 // for no people.
-func ecommercePeopleAllowed(draft EcommerceDraft) bool {
+func PeopleAllowed(draft catalog.Draft) bool {
 	switch draft.ImageType {
 	case "white", "three-view", "sku", "size", "package":
 		return false
@@ -211,7 +211,7 @@ func ecommercePeopleAllowed(draft EcommerceDraft) bool {
 	return !ecommerceNoPeoplePattern.MatchString(draft.Instruction + "\n" + draft.StylePrompt)
 }
 
-func ecommerceUserModelProvided(draft EcommerceDraft) bool {
+func ecommerceUserModelProvided(draft catalog.Draft) bool {
 	if !draft.ModelEnabled {
 		return false
 	}
@@ -223,27 +223,22 @@ func ecommerceUserModelProvided(draft EcommerceDraft) bool {
 	return false
 }
 
-// ecommerceMainSecondarySplit reports the 主副图 quick type: a two-image set
+// MainSecondarySplit reports the 主副图 quick type: a two-image set
 // split into one main and one secondary image.
-func ecommerceMainSecondarySplit(draft EcommerceDraft) bool {
-	return ecommerceMainSecondary(draft.ImageType, draft.Count, draft.TypeOptions["distribution"])
+func MainSecondarySplit(draft catalog.Draft) bool {
+	return MainSecondary(draft.ImageType, draft.Count, draft.TypeOptions["distribution"])
 }
 
-func ecommerceMainSecondary(imageType string, count int, distribution string) bool {
-	return imageType == "set" && count == 2 && strings.Contains(distribution, "主图") && strings.Contains(distribution, "副图")
-}
-
-// ecommerceDirectionsContentType names the content the four directions are for.
-func ecommerceDirectionsContentType(draft EcommerceDraft) string {
-	if ecommerceMainSecondarySplit(draft) {
+func DirectionsContentType(draft catalog.Draft) string {
+	if MainSecondarySplit(draft) {
 		return "main-secondary"
 	}
 	return draft.ImageType
 }
 
-// ecommerceDirectionStyle names the confirmed direction (and a style the user
+// DirectionStyle names the confirmed direction (and a style the user
 // typed), so the drawn UI kit and typography stay inside that style.
-func ecommerceDirectionStyle(strategy map[string]any, draft EcommerceDraft) string {
+func DirectionStyle(strategy map[string]any, draft catalog.Draft) string {
 	parts := []string{}
 	if direction, ok := strategy["direction"].(map[string]any); ok {
 		parts = append(parts, stringValue(direction["label"]), stringValue(direction["style"]))
@@ -255,11 +250,11 @@ func ecommerceDirectionStyle(strategy map[string]any, draft EcommerceDraft) stri
 	return strings.TrimSpace(strings.Join(parts, " "))
 }
 
-// ecommerceDesignVariationFor draws this planning run's layouts, UI kit,
+// DesignVariationFor draws this planning run's layouts, UI kit,
 // typography, persona and scenes, avoiding the recent runs of the same
 // direction and of the same product, content type and style (styleLabel, see
-// ecommerceDirectionLabel), and remembers the draw under both for the next run.
-func ecommerceDesignVariationFor(userID, projectID string, draft EcommerceDraft, category, style, styleLabel string) ecommerceagent.DesignVariation {
+// DirectionLabel), and remembers the draw under both for the next run.
+func DesignVariationFor(userID, projectID string, draft catalog.Draft, category, style, styleLabel string) DesignVariation {
 	keys := []string{ecommerceDesignMemoryKey(userID, projectID, draft)}
 	if product := ecommerceDesignProductMemoryKey(userID, draft, styleLabel); product != "" {
 		keys = append(keys, product)
@@ -269,12 +264,12 @@ func ecommerceDesignVariationFor(userID, projectID string, draft EcommerceDraft,
 		avoid = append(avoid, ecommerceDesignHistory.recent(key)...)
 	}
 	noText := draft.NoText || draft.ImageType == "white" || draft.ImageType == "three-view" || draft.CloneOptions["copyMode"] == "none" || (draft.CreativeOptions != nil && draft.CreativeOptions.TextMode == "none")
-	variation := ecommerceagent.PickDesignVariation(ecommerceDesignRand(), ecommerceagent.VariationInput{
+	variation := PickDesignVariation(DesignRand(), VariationInput{
 		ImageType: draft.ImageType, Platform: draft.Platform, Category: category, Style: style,
 		Region: draft.Region, Language: draft.Language,
 		Distribution: draft.TypeOptions["distribution"], Purpose: draft.TypeOptions["purpose"],
-		Count: draft.Count, NoText: noText, PeopleAllowed: ecommercePeopleAllowed(draft),
-		MultiVariant: ecommerceDraftMultiVariant(draft),
+		Count: draft.Count, NoText: noText, PeopleAllowed: PeopleAllowed(draft),
+		MultiVariant: DraftMultiVariant(draft),
 		Avoid:        avoid,
 	})
 	for _, key := range keys {
@@ -286,15 +281,15 @@ func ecommerceDesignVariationFor(userID, projectID string, draft EcommerceDraft,
 	return variation
 }
 
-// ecommerceDetailOutline returns the run's drawn page layouts when they cover
+// DetailOutline returns the run's drawn page layouts when they cover
 // every page, and the fixed outline otherwise (tasks queued before the
 // playbook, or a count that changed).
-func ecommerceDetailOutline(metadata map[string]any, count int) []string {
-	var variation ecommerceagent.DesignVariation
+func DetailOutline(metadata map[string]any, count int) []string {
+	var variation DesignVariation
 	if raw, err := json.Marshal(metadata["ecommerceDesignVariation"]); err == nil && json.Unmarshal(raw, &variation) == nil {
 		if outline := variation.DetailOutline(); len(outline) == count {
 			return outline
 		}
 	}
-	return ecommercePlanningOutline(count)
+	return PlanningOutline(count)
 }

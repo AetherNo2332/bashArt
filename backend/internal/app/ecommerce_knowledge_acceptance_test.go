@@ -58,7 +58,7 @@ type acceptanceRecord struct {
 func acceptanceRecordFrom(name string, response *EcommerceCreativeDirectionsResponse) acceptanceRecord {
 	record := acceptanceRecord{Product: name, Category: response.ProductCategory, Evidence: response.Evidence}
 	for i, direction := range response.Directions {
-		strategy := direction.strategy
+		strategy := direction.Strategy
 		basis, _ := strategy["knowledgeBasis"].([]map[string]string)
 		skills, _ := strategy["skills"].(map[string]any)
 		item := acceptanceDirection{Name: direction.Name, Mode: stringValue(strategy["mode"]), Summary: direction.Summary, KnowledgeBasis: basis, VisualLock: stringValue(strategy["visualLock"])}

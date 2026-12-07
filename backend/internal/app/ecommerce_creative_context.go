@@ -13,7 +13,7 @@ import (
 )
 
 func ecommerceDraftKnowledgeRequest(draft EcommerceDraft) EcommerceCreativeDirectionsRequest {
-	return EcommerceCreativeDirectionsRequest{ProductName: draft.ProductName, Category: draft.Category, Description: draft.Description, Claims: draft.Claims, Materials: draft.Materials, Colors: draft.Colors, Specifications: draft.Specifications, Platform: draft.Platform, Region: draft.Region, Language: draft.Language, ImageType: draft.ImageType, Count: draft.Count, Instruction: draft.Instruction, Style: draft.Style, StylePrompt: draft.StylePrompt, ReferenceMode: draft.ReferenceMode, Distribution: draft.TypeOptions["distribution"]}
+	return ecommerceagent.DraftKnowledgeRequest(draft)
 }
 
 // Search only reviewed, unexpired entries from enabled sources. Built-in methods
@@ -37,7 +37,7 @@ func (s *Service) retrieveEcommerceKnowledge(req EcommerceCreativeDirectionsRequ
 	if err != nil {
 		return nil, err
 	}
-	category := ecommerceProductCategory(req)
+	category := ecommerceagent.ProductCategory(req)
 	query := strings.Join([]string{req.ProductName, req.Category, req.Description, req.Instruction, req.Style, req.StylePrompt, req.MaterialPlan, ecommerceKnowledgeContentType(req), req.Platform}, " ")
 	platform := strings.TrimSpace(req.Platform)
 	if platform == "" {
@@ -133,13 +133,6 @@ func selectEcommerceKnowledge(ranked []model.EcommerceKnowledgeEntry, limit int)
 		selected = selected[:limit]
 	}
 	return selected
-}
-
-func ecommerceEntryDomain(entry model.EcommerceKnowledgeEntry) string {
-	if entry.KnowledgeDomain != "" {
-		return entry.KnowledgeDomain
-	}
-	return ecommerceKnowledgeDomain(entry.KnowledgeType, entry.Category)
 }
 
 func (s *Service) ecommerceCreativeContext(req EcommerceCreativeDirectionsRequest) (string, []model.EcommerceKnowledgeEntry, error) {

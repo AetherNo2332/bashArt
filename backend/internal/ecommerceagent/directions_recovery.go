@@ -1,16 +1,16 @@
-package app
+package ecommerceagent
 
 import (
 	"encoding/json"
 	"strings"
 
-	"yingce/backend/internal/ecommerceagent"
+	catalog "yingce/backend/internal/ecommercecatalog"
 )
 
 // Preserve only fully decoded observations. An unfinished string, partial
 // object, or absent brief is never completed by guessing product facts.
-func ecommerceRecoverDirections(raw string, draft EcommerceDraft) (ecommerceagent.Analysis, bool) {
-	var result ecommerceagent.Analysis
+func RecoverDirections(raw string, draft catalog.Draft) (Analysis, bool) {
+	var result Analysis
 	start := strings.Index(raw, "{")
 	if start < 0 {
 		return result, false
@@ -37,8 +37,8 @@ func ecommerceRecoverDirections(raw string, draft EcommerceDraft) (ecommerceagen
 				if decoder.Decode(&value) != nil {
 					break
 				}
-				var rec ecommerceagent.Recommendation
-				if ecommerceParseJSON(string(value), &rec) == nil && ecommerceagent.CompleteStyleRecommendation(rec) {
+				var rec Recommendation
+				if ParseJSON(string(value), &rec) == nil && CompleteStyleRecommendation(rec) {
 					result.Recommendations = append(result.Recommendations, rec)
 				}
 			}
@@ -51,14 +51,14 @@ func ecommerceRecoverDirections(raw string, draft EcommerceDraft) (ecommerceagen
 				break
 			}
 			if name == "brief" {
-				_ = ecommerceParseJSON(string(value), &result.Brief)
+				_ = ParseJSON(string(value), &result.Brief)
 			}
 		}
 	}
-	return ecommerceCompleteDirections(result, draft)
+	return CompleteDirections(result, draft)
 }
 
-func ecommerceCompleteDirections(result ecommerceagent.Analysis, draft EcommerceDraft) (ecommerceagent.Analysis, bool) {
+func CompleteDirections(result Analysis, draft catalog.Draft) (Analysis, bool) {
 	category := strings.TrimSpace(result.Brief.Category)
 	if category == "" || category == "未知" || category == "非商品图" {
 		return result, false
@@ -70,7 +70,7 @@ func ecommerceCompleteDirections(result ecommerceagent.Analysis, draft Ecommerce
 	for _, rec := range result.Recommendations {
 		seen[rec.Label] = true
 	}
-	for _, preset := range ecommerceagent.ProductStyleLibrary(category) {
+	for _, preset := range ProductStyleLibrary(category) {
 		if len(result.Recommendations) == 4 {
 			break
 		}

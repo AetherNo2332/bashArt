@@ -1,4 +1,4 @@
-package app
+package ecommerceagent
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 )
 
 // These are plan-level signals and human review instructions, not image analysis.
-func addEcommerceDetailReview(plan *model.EcommercePlan) {
+func AddDetailReview(plan *model.EcommercePlan) {
 	seen := map[string]int{}
 	for i, page := range plan.Images {
 		theme := strings.Join(strings.Fields(page.Theme), " ")
