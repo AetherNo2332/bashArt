@@ -4,150 +4,104 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"time"
 
 	"yingce/backend/internal/model"
 	projectmod "yingce/backend/internal/project"
 	"yingce/backend/internal/repository"
 )
 
-type CreateProjectAssetFolderRequest struct {
-	Name     string `json:"name"`
-	ParentID string `json:"parentId"`
-	Style    string `json:"style"`
-	Theme    string `json:"theme"`
-}
+// 资产的文件夹 CRUD 规则在 internal/project；这里的类型别名保持 HTTP 与 service
+// 门面稳定，Service 只提供仓储端口并收敛业务错误。
+type CreateProjectAssetFolderRequest = projectmod.CreateAssetFolderInput
+type UpdateProjectAssetFolderRequest = projectmod.UpdateAssetFolderInput
 
-type UpdateProjectAssetFolderRequest struct {
-	Name     *string `json:"name"`
-	ParentID *string `json:"parentId"`
-	Style    *string `json:"style"`
-	Theme    *string `json:"theme"`
+func (s *Service) projectAssetFolders() *projectmod.AssetFolderService {
+	return projectmod.NewAssetFolderService(projectAssetFolderStore{s: s})
 }
 
 func (s *Service) ProjectAssetFolders(userID string, projectID string) ([]model.ProjectAssetFolder, error) {
-	if _, err := s.repo.ProjectForUser(userID, projectID); err != nil {
-		return nil, err
-	}
-	return s.repo.ProjectAssetFolders(projectID)
+	folders, err := s.projectAssetFolders().List(userID, projectID)
+	return folders, projectAssetFolderError(err)
 }
 
 func (s *Service) CreateProjectAssetFolder(userID string, projectID string, req CreateProjectAssetFolderRequest) (model.ProjectAssetFolder, error) {
-	if _, err := s.repo.ProjectForUser(userID, projectID); err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	folders, err := s.repo.ProjectAssetFolders(projectID)
-	if err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	name, err := projectmod.ValidateAssetFolderName(req.Name)
-	if err != nil {
-		return model.ProjectAssetFolder{}, BadAuthRequest(err.Error())
-	}
-	parentID := strings.TrimSpace(req.ParentID)
-	if err := projectmod.ValidateAssetFolderParent(folders, "", parentID); err != nil {
-		return model.ProjectAssetFolder{}, BadAuthRequest(err.Error())
-	}
-	if projectmod.AssetFolderNameExists(folders, parentID, name, "") {
-		return model.ProjectAssetFolder{}, BadAuthRequest("同级目录下已存在同名文件夹")
-	}
-	position := projectmod.NextAssetFolderPosition(folders, parentID)
-	now := time.Now()
-	style, err := projectmod.ValidateAssetFolderStyle(req.Style)
-	if err != nil {
-		return model.ProjectAssetFolder{}, BadAuthRequest(err.Error())
-	}
-	theme, err := projectmod.ValidateAssetFolderTheme(req.Theme)
-	if err != nil {
-		return model.ProjectAssetFolder{}, BadAuthRequest(err.Error())
-	}
-	folder := model.ProjectAssetFolder{ID: newID(), ProjectID: projectID, ParentID: parentID, Name: name, NameKey: projectmod.AssetFolderNameKey(name), Style: style, Theme: theme, Position: position, CreatedAt: now, UpdatedAt: now}
-	if err := s.repo.CreateProjectAssetFolder(&folder); err != nil {
-		if isProjectAssetFolderNameConflict(err) {
-			return model.ProjectAssetFolder{}, BadAuthRequest("同级目录下已存在同名文件夹")
-		}
-		return model.ProjectAssetFolder{}, err
-	}
-	return folder, nil
+	folder, err := s.projectAssetFolders().Create(userID, projectID, req)
+	return folder, projectAssetFolderError(err)
 }
 
 func (s *Service) UpdateProjectAssetFolder(userID string, projectID string, folderID string, req UpdateProjectAssetFolderRequest) (model.ProjectAssetFolder, error) {
-	if _, err := s.repo.ProjectForUser(userID, projectID); err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	folder, err := s.repo.ProjectAssetFolder(projectID, strings.TrimSpace(folderID))
-	if err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	folders, err := s.repo.ProjectAssetFolders(projectID)
-	if err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	if req.Name != nil {
-		name, nameErr := projectmod.ValidateAssetFolderName(*req.Name)
-		if nameErr != nil {
-			return model.ProjectAssetFolder{}, BadAuthRequest(nameErr.Error())
-		}
-		folder.Name = name
-		folder.NameKey = projectmod.AssetFolderNameKey(name)
-	}
-	if req.ParentID != nil {
-		parentID := strings.TrimSpace(*req.ParentID)
-		if err := projectmod.ValidateAssetFolderParent(folders, folder.ID, parentID); err != nil {
-			return model.ProjectAssetFolder{}, BadAuthRequest(err.Error())
-		}
-		if parentID != folder.ParentID {
-			folder.ParentID = parentID
-			folder.Position = projectmod.NextAssetFolderPosition(folders, parentID)
-		}
-	}
-	if req.Style != nil {
-		style, styleErr := projectmod.ValidateAssetFolderStyle(*req.Style)
-		if styleErr != nil {
-			return model.ProjectAssetFolder{}, BadAuthRequest(styleErr.Error())
-		}
-		folder.Style = style
-	}
-	if req.Theme != nil {
-		theme, themeErr := projectmod.ValidateAssetFolderTheme(*req.Theme)
-		if themeErr != nil {
-			return model.ProjectAssetFolder{}, BadAuthRequest(themeErr.Error())
-		}
-		folder.Theme = theme
-	}
-	if projectmod.AssetFolderNameExists(folders, folder.ParentID, folder.Name, folder.ID) {
-		return model.ProjectAssetFolder{}, BadAuthRequest("同级目录下已存在同名文件夹")
-	}
-	folder.UpdatedAt = time.Now()
-	if err := s.repo.UpdateProjectAssetFolder(folder); err != nil {
-		if isProjectAssetFolderNameConflict(err) {
-			return model.ProjectAssetFolder{}, BadAuthRequest("同级目录下已存在同名文件夹")
-		}
-		return model.ProjectAssetFolder{}, err
-	}
-	return *folder, nil
+	folder, err := s.projectAssetFolders().Update(userID, projectID, folderID, req)
+	return folder, projectAssetFolderError(err)
 }
 
 func (s *Service) DeleteProjectAssetFolder(userID string, projectID string, folderID string) error {
-	if _, err := s.repo.ProjectForUser(userID, projectID); err != nil {
-		return err
-	}
-	err := s.repo.DeleteProjectAssetFolder(projectID, strings.TrimSpace(folderID))
-	if errors.Is(err, repository.ErrProjectAssetFolderNotEmpty) {
-		return BadAuthRequest("文件夹非空，请先移动其中的素材和子文件夹")
-	}
-	return err
+	return projectAssetFolderError(s.projectAssetFolders().Delete(userID, projectID, folderID))
 }
 
 func (s *Service) resolveProjectAssetFolderID(projectID string, requested *string) (string, error) {
-	if requested == nil || strings.TrimSpace(*requested) == "" {
-		return "", nil
+	folderID, err := s.projectAssetFolders().ResolveID(projectID, requested)
+	return folderID, projectAssetFolderError(err)
+}
+
+// projectAssetFolderError 把域内校验错误与存储端口归一冲突映射为 400；归属与存储错误原样返回。
+func projectAssetFolderError(err error) error {
+	var invalid *projectmod.ValidationError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &invalid):
+		return BadAuthRequest(invalid.Error())
+	case errors.Is(err, projectmod.ErrAssetFolderNameConflict):
+		return BadAuthRequest("同级目录下已存在同名文件夹")
+	case errors.Is(err, projectmod.ErrAssetFolderNotEmpty):
+		return BadAuthRequest("文件夹非空，请先移动其中的素材和子文件夹")
+	default:
+		return err
 	}
-	folderID := strings.TrimSpace(*requested)
-	if _, err := s.repo.ProjectAssetFolder(projectID, folderID); err != nil {
-		return "", BadAuthRequest("目标文件夹不存在或不属于当前素材库")
+}
+
+// projectAssetFolderStore 实现 project.AssetFolderStore：查询按用户过滤，唯一索引与
+// 非空删除在这里归一为域内哨兵错误，域包不解释数据库错误文本。
+type projectAssetFolderStore struct{ s *Service }
+
+func (a projectAssetFolderStore) ProjectForUser(userID, projectID string) (*model.Project, error) {
+	return a.s.repo.ProjectForUser(userID, projectID)
+}
+
+func (a projectAssetFolderStore) AssetFolders(projectID string) ([]model.ProjectAssetFolder, error) {
+	return a.s.repo.ProjectAssetFolders(projectID)
+}
+
+func (a projectAssetFolderStore) AssetFolder(projectID, folderID string) (*model.ProjectAssetFolder, error) {
+	return a.s.repo.ProjectAssetFolder(projectID, folderID)
+}
+
+func (a projectAssetFolderStore) CreateAssetFolder(folder *model.ProjectAssetFolder) error {
+	if err := a.s.repo.CreateProjectAssetFolder(folder); err != nil {
+		if isProjectAssetFolderNameConflict(err) {
+			return projectmod.ErrAssetFolderNameConflict
+		}
+		return err
 	}
-	return folderID, nil
+	return nil
+}
+
+func (a projectAssetFolderStore) UpdateAssetFolder(folder *model.ProjectAssetFolder) error {
+	if err := a.s.repo.UpdateProjectAssetFolder(folder); err != nil {
+		if isProjectAssetFolderNameConflict(err) {
+			return projectmod.ErrAssetFolderNameConflict
+		}
+		return err
+	}
+	return nil
+}
+
+func (a projectAssetFolderStore) DeleteAssetFolder(projectID, folderID string) error {
+	err := a.s.repo.DeleteProjectAssetFolder(projectID, folderID)
+	if errors.Is(err, repository.ErrProjectAssetFolderNotEmpty) {
+		return projectmod.ErrAssetFolderNotEmpty
+	}
+	return err
 }
 
 func isProjectAssetFolderNameConflict(err error) bool {

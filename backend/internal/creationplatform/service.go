@@ -14,20 +14,20 @@ const (
 	EventRetention = 7 * 24 * time.Hour
 )
 
-// Service 是平台读侧、等待与动作编排的合同实现：提交记录的幂等回放、任务快照、
-// 事件游标、动作门禁与额度汇总都在这里，持久化和任务控制面只经端口访问。
-// 提交与报价仍需要既有 CreateTask 的准入与计价，暂留组合根适配器。
+// Service 是平台的合同实现：提交、报价与目录的合同校验和幂等回放，任务快照、
+// 事件游标、动作门禁与额度汇总都在这里。持久化、任务控制面与生成编排只经端口访问。
 type Service struct {
 	submissions SubmissionStore
 	tasks       TaskStore
 	events      EventStore
 	control     TaskControl
 	accounts    AccountStore
+	generation  GenerationGateway
 }
 
-// NewService 装配平台服务；所有端口都必须提供，缺失时对应能力不可用。
-func NewService(submissions SubmissionStore, tasks TaskStore, events EventStore, control TaskControl, accounts AccountStore) *Service {
-	return &Service{submissions: submissions, tasks: tasks, events: events, control: control, accounts: accounts}
+// NewService 装配平台服务；GenerationGateway 缺失时提交、报价与目录 fail closed。
+func NewService(submissions SubmissionStore, tasks TaskStore, events EventStore, control TaskControl, accounts AccountStore, generation GenerationGateway) *Service {
+	return &Service{submissions: submissions, tasks: tasks, events: events, control: control, accounts: accounts, generation: generation}
 }
 
 // ExistingSubmission 处理同一幂等作用域的已有记录：同内容返回原任务快照，异内容返回冲突。

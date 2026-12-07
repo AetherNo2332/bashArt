@@ -107,6 +107,7 @@ type platformFixture struct {
 	events      *fakeEvents
 	control     *fakeControl
 	accounts    *fakeAccounts
+	generation  *fakeGeneration
 }
 
 func newPlatformFixture() *platformFixture {
@@ -116,8 +117,9 @@ func newPlatformFixture() *platformFixture {
 		events:      &fakeEvents{},
 		control:     &fakeControl{},
 		accounts:    &fakeAccounts{},
+		generation:  &fakeGeneration{},
 	}
-	fixture.service = NewService(fixture.submissions, fixture.tasks, fixture.events, fixture.control, fixture.accounts)
+	fixture.service = NewService(fixture.submissions, fixture.tasks, fixture.events, fixture.control, fixture.accounts, fixture.generation)
 	return fixture
 }
 
