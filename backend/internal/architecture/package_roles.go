@@ -17,7 +17,7 @@ var packageRoles = map[string]string{
 	"platform": "domain", "policysettings": "domain", "poselibrary": "domain", "production": "domain",
 	"prompts": "domain", "protocol": "domain", "provider": "domain", "redact": "domain",
 	"providercatalog": "domain", "retrypolicy": "domain", "shortplay": "domain", "skills": "domain", "sms": "domain",
-	"storage": "domain", "task": "domain", "taskadapters": "domain", "taskcenter": "domain", "tools": "domain",
+	"storage": "domain", "systeminfo": "domain", "task": "domain", "taskadapters": "domain", "taskcenter": "domain", "tools": "domain",
 	"updaterclient": "domain", "workbench": "domain",
 }
 
