@@ -298,11 +298,28 @@ type ExecutionTask struct {
 	CreatedAt time.Time    `json:"createdAt"`
 }
 
-// ExecutionControl is the worker-facing task surface. ClaimNext returns a
-// lease; TaskForExecution reads only through that lease. There is deliberately
-// no TaskForExecution(taskID) or other bare-ID execution entry point.
+// WorkerGrant is the verified task-worker grant projection consumed by the
+// control plane. The identity layer adapts its signed token into this shape, so
+// the task core never imports identity/worker.
+type WorkerGrant struct {
+	WorkerID  string
+	Consumers []ConsumerKind
+}
+
+// TaskWorkerAuthorizer verifies a signed task-worker claim grant. Implementations
+// must fail closed on an empty token, a bad signature, expiry, an empty worker
+// ID, or an empty consumer set.
+type TaskWorkerAuthorizer interface {
+	VerifyTaskWorkerGrant(token string, now time.Time) (WorkerGrant, error)
+}
+
+// ExecutionControl is the worker-facing task surface. ClaimNext verifies a
+// signed task-worker grant and returns a lease bound to that grant's worker and
+// consumer kinds; TaskForExecution reads only through that lease. There is
+// deliberately no TaskForExecution(taskID) or other bare-ID execution entry
+// point.
 type ExecutionControl interface {
-	ClaimNext(ctx context.Context, workerID string) (*ExecutionLease, error)
+	ClaimNext(ctx context.Context, token string) (*ExecutionLease, error)
 	TaskForExecution(ctx context.Context, lease ExecutionLease) (ExecutionTask, error)
 }
 

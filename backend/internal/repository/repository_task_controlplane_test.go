@@ -92,20 +92,144 @@ func TestSubmitTaskControlPlaneReplayAndFingerprint(t *testing.T) {
 	}
 }
 
-func TestClaimNextControlTaskFailsClosedWithoutBinding(t *testing.T) {
+func TestClaimNextControlTaskSkipsRowsWithoutCompleteBinding(t *testing.T) {
 	repo, db := controlPlaneTestRepo(t)
-	if err := db.Create(&model.Task{ID: "legacy", UserID: "user-a", Status: model.TaskStatusQueued, CreatedAt: time.Now()}).Error; err != nil {
+	now := time.Now().UTC()
+	legacy := &model.Task{ID: "legacy", UserID: "user-a", Status: model.TaskStatusQueued, CreatedAt: now}
+	if err := db.Create(legacy).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.ClaimNextControlTask("worker-1", time.Minute); !errors.Is(err, ErrTaskControlBindingMissing) {
-		t.Fatalf("legacy claim = %v, want ErrTaskControlBindingMissing", err)
-	}
-	var task model.Task
-	if err := db.First(&task, "id = ?", "legacy").Error; err != nil {
+	incompleteTask := &model.Task{ID: "incomplete", UserID: "user-a", Status: model.TaskStatusQueued, CreatedAt: now.Add(time.Second)}
+	if err := db.Create(incompleteTask).Error; err != nil {
 		t.Fatal(err)
 	}
-	if task.Status != model.TaskStatusQueued || task.LeaseOwner != "" {
-		t.Fatalf("failed claim mutated task: %+v", task)
+	if err := db.Create(&model.TaskControlBinding{
+		TaskID: "incomplete", OwnerKind: "user", OwnerID: "user-a", TargetKind: "canvas", TargetID: "canvas-a",
+		ConsumerKind: "canvas", Epoch: 0, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	record, err := repo.ClaimNextControlTask("worker-1", []string{"canvas"}, time.Minute)
+	if err != nil || record != nil {
+		t.Fatalf("claim without complete binding = %+v %v, want nil nil", record, err)
+	}
+	for _, id := range []string{"legacy", "incomplete"} {
+		var task model.Task
+		if err := db.First(&task, "id = ?", id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if task.Status != model.TaskStatusQueued || task.LeaseOwner != "" {
+			t.Fatalf("skipped row was mutated: %+v", task)
+		}
+	}
+}
+
+func TestClaimNextControlTaskMixedQueueSkipsLegacyRows(t *testing.T) {
+	repo, db := controlPlaneTestRepo(t)
+	now := time.Now().UTC()
+	if err := db.Create(&model.Task{ID: "legacy", UserID: "user-a", Status: model.TaskStatusQueued, CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	task, binding, idempotency := controlPlaneTestRows()
+	task.ID, binding.TaskID, idempotency.TaskID = "control", "control", "control"
+	task.CreatedAt, task.UpdatedAt = now.Add(time.Second), now.Add(time.Second)
+	binding.CreatedAt, binding.UpdatedAt = now.Add(time.Second), now.Add(time.Second)
+	if _, _, err := repo.SubmitTaskControlPlane(task, binding, idempotency, "fp-control", func() (TaskControlGrant, error) {
+		return controlPlaneTestGrant(), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	record, err := repo.ClaimNextControlTask("worker-1", []string{"canvas"}, time.Minute)
+	if err != nil || record == nil || record.Task.ID != "control" {
+		t.Fatalf("mixed queue claim = %+v %v", record, err)
+	}
+	var legacy model.Task
+	if err := db.First(&legacy, "id = ?", "legacy").Error; err != nil {
+		t.Fatal(err)
+	}
+	if legacy.Status != model.TaskStatusQueued || legacy.LeaseOwner != "" {
+		t.Fatalf("legacy row was claimed: %+v", legacy)
+	}
+}
+
+func TestClaimNextControlTaskFiltersConsumers(t *testing.T) {
+	repo, _ := controlPlaneTestRepo(t)
+	canvasTask, canvasBinding, canvasIdempotency := controlPlaneTestRows()
+	if _, _, err := repo.SubmitTaskControlPlane(canvasTask, canvasBinding, canvasIdempotency, "fp-canvas", func() (TaskControlGrant, error) {
+		return controlPlaneTestGrant(), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ecommerceTask, ecommerceBinding, ecommerceIdempotency := controlPlaneTestRows()
+	ecommerceTask.ID, ecommerceBinding.TaskID, ecommerceIdempotency.TaskID = "task-2", "task-2", "task-2"
+	ecommerceIdempotency.ID = "idem-2"
+	ecommerceBinding.IdempotencyKeyHash, ecommerceIdempotency.KeyHash = "hash-2", "hash-2"
+	ecommerceTask.ConsumerKind, ecommerceBinding.ConsumerKind = "ecommerce", "ecommerce"
+	ecommerceTask.CreatedAt = ecommerceTask.CreatedAt.Add(time.Second)
+	ecommerceBinding.CreatedAt = ecommerceBinding.CreatedAt.Add(time.Second)
+	if _, _, err := repo.SubmitTaskControlPlane(ecommerceTask, ecommerceBinding, ecommerceIdempotency, "fp-ecommerce", func() (TaskControlGrant, error) {
+		return controlPlaneTestGrant(), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	record, err := repo.ClaimNextControlTask("worker-1", []string{"ecommerce"}, time.Minute)
+	if err != nil || record == nil || record.Task.ID != "task-2" {
+		t.Fatalf("ecommerce claim = %+v %v", record, err)
+	}
+	record, err = repo.ClaimNextControlTask("worker-1", []string{"canvas"}, time.Minute)
+	if err != nil || record == nil || record.Task.ID != "task-1" {
+		t.Fatalf("canvas claim = %+v %v", record, err)
+	}
+	if _, err := repo.ClaimNextControlTask("worker-1", nil, time.Minute); !errors.Is(err, ErrTaskControlConsumersRequired) {
+		t.Fatalf("empty consumer claim = %v, want ErrTaskControlConsumersRequired", err)
+	}
+}
+
+func TestClaimNextControlTaskSkipsExpiredOrCapabilitylessBindings(t *testing.T) {
+	repo, db := controlPlaneTestRepo(t)
+	now := time.Now().UTC()
+	cases := []struct {
+		id      string
+		binding model.TaskControlBinding
+	}{
+		{
+			id: "expired",
+			binding: model.TaskControlBinding{
+				TaskID: "expired", OwnerKind: "user", OwnerID: "user-a", TargetKind: "canvas", TargetID: "canvas-a",
+				ConsumerKind: "canvas", GrantID: "grant-1", CapabilitiesJSON: `["read","write"]`, Epoch: 1,
+				GrantExpiresAt: now.Add(-time.Minute), CreatedAt: now, UpdatedAt: now,
+			},
+		},
+		{
+			id: "no-capabilities",
+			binding: model.TaskControlBinding{
+				TaskID: "no-capabilities", OwnerKind: "user", OwnerID: "user-a", TargetKind: "canvas", TargetID: "canvas-a",
+				ConsumerKind: "canvas", GrantID: "grant-1", Epoch: 1,
+				GrantExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now,
+			},
+		},
+	}
+	for index, testCase := range cases {
+		task := &model.Task{ID: testCase.id, UserID: "user-a", Status: model.TaskStatusQueued, CreatedAt: now.Add(time.Duration(index))}
+		if err := db.Create(task).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&testCase.binding).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	record, err := repo.ClaimNextControlTask("worker-1", []string{"canvas"}, time.Minute)
+	if err != nil || record != nil {
+		t.Fatalf("claim with broken bindings = %+v %v, want nil nil", record, err)
+	}
+	for _, testCase := range cases {
+		var task model.Task
+		if err := db.First(&task, "id = ?", testCase.id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if task.Status != model.TaskStatusQueued || task.LeaseOwner != "" {
+			t.Fatalf("broken binding row was claimed: %+v", task)
+		}
 	}
 }
 
@@ -117,7 +241,7 @@ func TestTaskForControlLeaseRejectsMismatch(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	record, err := repo.ClaimNextControlTask("worker-1", time.Minute)
+	record, err := repo.ClaimNextControlTask("worker-1", []string{"canvas"}, time.Minute)
 	if err != nil || record == nil {
 		t.Fatalf("claim = %+v %v", record, err)
 	}
