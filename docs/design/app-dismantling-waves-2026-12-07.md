@@ -109,6 +109,25 @@
 3. 共享文件由调度方（主 agent）在合并时统一修改，子 agent 只报告需要的变更；
 4. 每个分支自行提交，不 push；调度方按波次顺序合并、跑全量构建、改版本号。
 
+### 7.0 两级派发（2026-12-07 用户裁决）
+
+主 agent 不再把整个波次交给一个 W 负责人单线施工。固定形态是两级：
+
+| 角色 | 只做什么 | 不做什么 |
+| --- | --- | --- |
+| 主 agent（调度方） | 划定波次、分配互斥写域、合并、改共享文件、汇总验证 | 不在单个上下文里逐个文件施工 |
+| W 负责人 | 拆分本波写域、派自己的子 agent、裁定本波契约、合并本波分支 | 不一个人从读代码做到全波收尾 |
+| 施工子 agent | 只改一个互斥写域，初步落地、能编译、提交、报告 | 不碰其他写域，不改共享文件，不追求全绿 |
+
+规则：
+
+1. **W 负责人必须先分包再动手。** 接单后第一件事是输出写域拆分表（文件/包、owner、串行或并行），然后按表派发。
+2. **一个子 agent 一个写域。** 同一文件只能有一个 owner；`internal/app` 同一包内互不重叠的文件才可以并行。
+3. **能并行就并行，重叠就串行。** 写域无交集同时派；涉及共享 DTO、门面、`app/service.go` 或同一批文件时严格串行，后一片等前一片提交。
+4. **负责人只做集成。** 合并子分支、解冲突、改共享文件、跑本波窄测与构建；不重复读子 agent 已读过的整片代码。
+5. **压缩即警报。** 负责人在一个波次内多次触发上下文压缩，说明分包失败：停止施工，写断点，把剩余工作拆给新子 agent。
+6. **子 agent 报告模板固定。** 改动文件、契约变化、待调度方变更、验证命令与真实结果、未完成项与债务 ID；缺一项视为未交付。
+
 ### 7.1 共享文件（仅调度方）
 
 | 文件 | 原因 |
@@ -130,6 +149,8 @@
 | W0 task | 主 worktree（其他会话） | `backend/internal/app/task_*`、`task_worker.go`、`internal/task/**`、`internal/identity/worker/**`、`cmd/server/task_runtime.go` | 其他域；共享文件由调度方提交 |
 | W1 generation + ark | `codex/w1-generation-ark` | `backend/internal/app/model_capability*.go`、`ark_portrait*.go`、`generation_engine*.go`、`generation_bridge.go`、`generation_registry_bridge.go`；新增 `internal/ark/**`；扩展 `internal/generation/**` | `agent_generation_*`、`cloud_agent_generation_*`（属 cloud/agent）；`app/service.go` 仅允许删除本域字段 |
 | W3 channel + admin | `codex/w3-channel-admin` | `backend/internal/app/admin_*.go`（除 `admin_agent_skill_defaults.go` 待定）、`channel_*.go`；新增 `internal/channeladmin/**` | `ark_portrait_admin_review.go`（属 W1）、`app/service.go` 仅允许删除本域字段 |
+
+上述写域是 W 负责人的总写域，不是单个施工者的写域。负责人必须按 §7.0 再拆成 2–4 个互斥子片派发；例如 W1 可拆为“`internal/generation` 契约”“`internal/ark` 实现”“app 门面收窄”三片，`internal/ark` 与 `internal/generation` 可并行，app 门面收窄必须等前两片提交。
 
 W2 canvas、W4 provider/media/recovery、W5 drama/shortplay/ecommerce 与 W0 的 task 提交/适配器写域重叠，必须等 W0 收口后再并行。
 
