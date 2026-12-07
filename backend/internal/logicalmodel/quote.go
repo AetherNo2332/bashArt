@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"yingce/backend/internal/billing"
-	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -429,7 +428,7 @@ func addImageIntentSelector(selector map[string]string, intent Intent) {
 			selector[name] = fmt.Sprint(value)
 		}
 	}
-	selector["operation"] = cp.DeriveImageOperation(intent.Inputs["image"])
+	selector["operation"] = generation.DeriveImageOperation(intent.Inputs["image"])
 	rawQuality, _ := intent.Options["quality"].(string)
 	rawSize, _ := intent.Options["size"].(string)
 	quality := normalizeImagePriceQuality(rawQuality, "")
@@ -526,7 +525,7 @@ func ImagePriceParametersForChannel(channelModel model.ChannelModel, specs ...Ca
 }
 
 func ImagePriceSelectorForParameters(parameters []protocol.ImageParameter, intent Intent) map[string]string {
-	selector := map[string]string{"operation": cp.DeriveImageOperation(intent.Inputs["image"])}
+	selector := map[string]string{"operation": generation.DeriveImageOperation(intent.Inputs["image"])}
 	for _, parameter := range parameters {
 		if value, exists := intent.Options[parameter.Name]; exists && parameter.IsEnabled() && parameter.Pricing && value != nil {
 			selector[parameter.Name] = fmt.Sprint(value)

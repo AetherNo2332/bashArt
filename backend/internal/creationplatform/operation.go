@@ -1,6 +1,10 @@
 package creationplatform
 
-import "strings"
+import (
+	"strings"
+
+	"yingce/backend/internal/generation/imageop"
+)
 
 // TaskType 返回能力对应的标准后端任务类型；无效能力返回空串。
 func TaskType(capability Capability) string {
@@ -27,10 +31,7 @@ func ReferenceGroupKey(kind string) string {
 
 // DeriveImageOperation 按图片参考数量推导生图操作名。
 func DeriveImageOperation(imageCount int) string {
-	if imageCount > 0 {
-		return "image_to_image"
-	}
-	return "text_to_image"
+	return imageop.DeriveImageOperation(imageCount)
 }
 
 // DeriveVideoOperation 按参考素材类型与角色推导视频操作名：
