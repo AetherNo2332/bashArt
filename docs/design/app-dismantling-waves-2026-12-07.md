@@ -228,5 +228,5 @@ task 控制面 worker/delivery 切片由一个子 agent 承担，范围过大（
 | W1-GEN-02 | `NormalizeAutoDLVideoScreenSpec` 仍从 app 读插件包 | generation 契约对 app 有反向依赖，拆包时需下沉插件读取 | generation 专项 |
 | W1-GEN-03 | `generation.CapabilityView` 别名只有一处使用 | 别名层是否保留待消费者迁移后确认 | generation 专项 |
 | W10-BILLING-01 | `internal/billing` 目前只有 video 子域 | credit/order/payment/settlement 仍在 app，billing 尚不是完整域 | billing 专项 |
-| W8-APPEARANCE-01 | 外观包资源读取仍走 app 注入的存储接口 | 域包对 app 组合根仍有隐式依赖 | appearance 专项 |
+| W8-APPEARANCE-01 | `appearance` 仍直接依赖 `model.SystemSetting` / `model.Resource`，资源上传、鉴权与存储读写留在 app 门面 | 域包只覆盖规则与校验，持久化边界未下沉 | appearance 专项 |
 | W9-SYSTEMINFO-01 | linux/darwin 采集仅交叉编译，未真实运行 | 非 Windows 平台指标正确性未验证 | 平台验证 |
