@@ -20,6 +20,7 @@ writeFileSync(
     readFileSync(new URL("services/api/agent.ts", root), "utf8")
         .replace('"@/services/api/request"', JSON.stringify(requestPath))
         .replace('"@/services/api/task-text-stream"', JSON.stringify(fileURLToPath(new URL("services/api/task-text-stream.ts", root))))
+        .replace('"@/services/event-bus/sse-transport"', JSON.stringify(fileURLToPath(new URL("services/event-bus/sse-transport.ts", root))))
         .replace('"@/sdk/agent/client"', JSON.stringify(fileURLToPath(new URL("sdk/agent/client.ts", root))))
         .replace('"@/sdk/agent/http-transport"', JSON.stringify(join(dir, "agent-http-transport.ts"))),
 );
@@ -121,6 +122,19 @@ describe("Agent SSE recovery", () => {
         const result = observe();
         expect(await result.done).toMatchObject({ status });
         expect(requests).toBe(1);
+        expect(result.statuses.at(-1)).toBe("disconnected");
+    });
+
+    it("retries a 200 response that is not an event stream before disconnecting", async () => {
+        let requests = 0;
+        globalThis.fetch = (async () => {
+            requests++;
+            return new Response("", { status: 200, headers: { "content-type": "text/plain" } });
+        }) as typeof fetch;
+        const result = observe();
+        expect(await result.done).toMatchObject({ status: 200 });
+        expect(requests).toBe(5);
+        expect(delays.filter((ms) => ms !== 45_000)).toHaveLength(4);
         expect(result.statuses.at(-1)).toBe("disconnected");
     });
 
