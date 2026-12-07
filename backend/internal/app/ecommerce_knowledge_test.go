@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 	"yingce/backend/internal/ecommerceagent"
+	"yingce/backend/internal/ecommerceknowledge"
 
 	"yingce/backend/internal/model"
 )
@@ -155,7 +156,7 @@ func TestEcommerceScenarioDirectionsCoverCoreCategoriesAndKB01ToKB10(t *testing.
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
-			directions := ecommerceagent.PickDirections(scenario.category, EcommerceCreativeDirectionsRequest{ProductName: scenario.product, ImageType: "detail"}, ecommerceOriginalVisualKnowledge(EcommerceCreativeDirectionsRequest{ProductName: scenario.product, ImageType: "detail"}))
+			directions := ecommerceagent.PickDirections(scenario.category, EcommerceCreativeDirectionsRequest{ProductName: scenario.product, ImageType: "detail"}, ecommerceagent.OriginalVisualKnowledge(EcommerceCreativeDirectionsRequest{ProductName: scenario.product, ImageType: "detail"}))
 			if len(directions) != 4 {
 				t.Fatalf("want four directions, got %d", len(directions))
 			}
@@ -292,7 +293,7 @@ func TestEcommerceKnowledgeLiveSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("live sync: result=%v approved=%v pending=%v sources=%v", result, stats["approvedCount"], stats["pendingCount"], stats["sourceCount"])
-	if len(result["failed"].([]string)) != 0 || stats["sourceCount"].(int) != len(commerceSourceSpecs) {
+	if len(result["failed"].([]string)) != 0 || stats["sourceCount"].(int) != len(ecommerceknowledge.SourceSpecs) {
 		t.Fatalf("source import incomplete: result=%v sources=%v", result, stats["sourceCount"])
 	}
 	if stats["approvedCount"].(int64) < 1000 {

@@ -1,25 +1,27 @@
-package app
+package ecommerceagent
 
 import (
 	"encoding/json"
 	"strings"
 
+	"yingce/backend/internal/ecommerceknowledge"
 	"yingce/backend/internal/model"
 )
 
-// Original MeiYeAI visual methods supplement reviewed source entries. They are
-// data for creative planning, never product facts or platform policy.
-func ecommerceOriginalVisualKnowledge(req EcommerceCreativeDirectionsRequest) []model.EcommerceKnowledgeEntry {
+// OriginalVisualKnowledge supplies the original MeiYeAI visual methods that
+// depend on the request. They are data for creative planning, never product
+// facts or platform policy.
+func OriginalVisualKnowledge(req DirectionsRequest) []model.EcommerceKnowledgeEntry {
 	// KB01-KB10 are database-backed (see ecommerce_knowledge_bootstrap.go) so an
 	// administrator can disable or reject them; only request-dependent methods
 	// are generated here.
-	specs := ecommerceOriginalVisualSpecs(req)
+	specs := originalVisualSpecs(req)
 	entries := make([]model.EcommerceKnowledgeEntry, 0, 24)
 	for _, spec := range specs {
 		content, _ := json.Marshal(map[string]string{"guidance": spec.guidance, "reviewScope": "original_visual_method_only; not_product_facts_or_platform_policy"})
 		tags, _ := json.Marshal(strings.Fields(spec.tags))
 		entries = append(entries, model.EcommerceKnowledgeEntry{
-			ID: spec.id, SourceID: "meiye-original", KnowledgeDomain: ecommerceKnowledgeDomain(spec.kind, "general"), KnowledgeType: spec.kind, Title: spec.title,
+			ID: spec.id, SourceID: "meiye-original", KnowledgeDomain: ecommerceknowledge.DomainFor(spec.kind, "general"), KnowledgeType: spec.kind, Title: spec.title,
 			ContentJSON: string(content), Category: "general", TagsJSON: string(tags),
 			PlatformsJSON: "[]", LanguagesJSON: "[]", RegionsJSON: "[]",
 			SourceURL: "builtin://meiyeai/ecommerce-knowledge", Version: "builtin-v1",
@@ -29,7 +31,7 @@ func ecommerceOriginalVisualKnowledge(req EcommerceCreativeDirectionsRequest) []
 	return entries
 }
 
-func ecommerceOriginalVisualSpecs(req EcommerceCreativeDirectionsRequest) []struct{ id, kind, title, tags, guidance string } {
+func originalVisualSpecs(req DirectionsRequest) []struct{ id, kind, title, tags, guidance string } {
 	specs := []struct{ id, kind, title, tags, guidance string }{
 		{
 			"meiye-category-baseline", "product_knowledge", "品类、人群与场景识别基线", "品类 人群 场景 卖点", "先从商品图片与用户填写内容提取可观察的品类、目标人群和使用场景,再把确认事实与创意假设分开。推荐方向必须服务真实购买决策；没有证据的参数、功效、认证、评价和承诺进入待确认清单,不得当作商品事实。",
@@ -87,7 +89,7 @@ func ecommerceOriginalVisualSpecs(req EcommerceCreativeDirectionsRequest) []stru
 		"marketing": {"meiye-type-marketing", "营销物料逐项制作", "按用户选中的物料种类、单项数量和比例逐张设计,不用同一个版式复制全部物料。海报重主视觉和短标题,长图重阅读顺序,社交封面重第一眼辨识,印刷物重安全边距与清晰层级,商务图重信息结构。所有日期、价格、活动权益、平台承诺仅使用用户确认的资料。"},
 	}
 	// 主副图 (a two-image set of 主图 + 副图) reads the main-image card.
-	kind := ecommerceKnowledgeContentType(req)
+	kind := KnowledgeContentType(req)
 	if rule, ok := byType[kind]; ok {
 		specs = append(specs, struct{ id, kind, title, tags, guidance string }{rule.id, "creation_type_rule", rule.title, kind + " 创作类型", rule.guidance})
 	}

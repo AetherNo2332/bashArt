@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/ecommerceknowledge"
+	"yingce/backend/internal/ecommerceskills"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -32,8 +34,8 @@ func ecommerceBuiltinSourceID(domain string) string {
 func ecommerceBuiltinKnowledgeEntries() []model.EcommerceKnowledgeEntry {
 	return ecommerceknowledge.NormalizeEntries(
 		ecommerceknowledge.BuiltinDomainEntries(),
-		ecommerceProductDesignKnowledge(),
-		ecommerceManagedSkillKnowledge(),
+		ecommerceagent.ProductDesignKnowledge(),
+		ecommerceskills.ManagedKnowledgeEntries(),
 		industryBranchKnowledge(),
 	)
 }

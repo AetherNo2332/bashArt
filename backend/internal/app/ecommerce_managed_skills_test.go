@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/ecommerceskills"
 	"yingce/backend/internal/model"
 )
@@ -63,8 +64,8 @@ func TestEcommerceManagedSkillSwitchPersistsAndControlsPromptAndKnowledge(t *tes
 			t.Fatal("disabled skill called")
 		}
 	}
-	for _, entry := range ecommerceManagedSkillKnowledge() {
-		if strings.Contains(entry.ID, "ecom-fruit-preparation") && ecommerceKnowledgeSkillEnabled(entry, policy, ecommerceDraftKnowledgeRequest(draft)) {
+	for _, entry := range ecommerceskills.ManagedKnowledgeEntries() {
+		if strings.Contains(entry.ID, "ecom-fruit-preparation") && ecommerceagent.KnowledgeSkillEnabled(entry, policy, ecommerceDraftKnowledgeRequest(draft)) {
 			t.Fatal("disabled skill leaked through knowledge")
 		}
 	}
@@ -80,7 +81,7 @@ func TestEcommerceManagedSkillSwitchPersistsAndControlsPromptAndKnowledge(t *tes
 	if err := svc.SetEcommerceManagedSkillEnabled(admin, "ecom-missing", true); err == nil {
 		t.Fatal("unknown skill accepted")
 	}
-	if len(ecommerceManagedSkillKnowledge()) != len(ecommerceskills.ManagedCatalog())*3 {
+	if len(ecommerceskills.ManagedKnowledgeEntries()) != len(ecommerceskills.ManagedCatalog())*3 {
 		t.Fatal("knowledge bundle incomplete")
 	}
 }

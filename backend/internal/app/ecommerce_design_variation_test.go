@@ -49,7 +49,7 @@ func TestEcommercePlanningBatchPromptSharesTheDrawnOutline(t *testing.T) {
 	if fallback := ecommerceagent.DetailOutline(map[string]any{}, 9); !slices.Equal(fallback, ecommerceagent.PlanningOutline(9)) {
 		t.Fatal("a task without a variation lost the fixed outline")
 	}
-	prompt := ecommercePlanningBatchPrompt("base prompt", outline, [2]int{4, 6})
+	prompt := ecommerceagent.PlanningBatchPrompt("base prompt", outline, [2]int{4, 6})
 	for i, page := range outline {
 		if !strings.Contains(prompt, fmt.Sprintf("%d. %s", i+1, page)) {
 			t.Fatalf("batch prompt lacks page %d", i+1)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/ecommerceknowledge"
 	"yingce/backend/internal/model"
 )
 
@@ -20,18 +21,18 @@ func (t *commerceOfflineTransport) RoundTrip(*http.Request) (*http.Response, err
 
 func TestEcommerceCompletedPinnedSyncUsesDatabaseEvidenceOffline(t *testing.T) {
 	svc, _, _, _ := creationTestService(t)
-	spec := commerceSourceSpec{ID: "incremental-fixture", Name: "Test source", Repository: "test/fixture", Commit: strings.Repeat("a", 40), License: "MIT", Documents: []commerceDocumentSpec{{"guide.md", "photography", "general", ""}}}
-	previousSpecs, previousClient := commerceSourceSpecs, commerceHTTPClient
+	spec := ecommerceknowledge.SourceSpec{ID: "incremental-fixture", Name: "Test source", Repository: "test/fixture", Commit: strings.Repeat("a", 40), License: "MIT", Documents: []ecommerceknowledge.DocumentSpec{{Path: "guide.md", KnowledgeType: "photography", Category: "general"}}}
+	previousSpecs, previousClient := ecommerceknowledge.SourceSpecs, ecommerceknowledge.SourceHTTPClient
 	transport := &commerceOfflineTransport{}
-	commerceSourceSpecs = []commerceSourceSpec{spec}
-	commerceHTTPClient = &http.Client{Transport: transport}
-	t.Cleanup(func() { commerceSourceSpecs, commerceHTTPClient = previousSpecs, previousClient })
+	ecommerceknowledge.SourceSpecs = []ecommerceknowledge.SourceSpec{spec}
+	ecommerceknowledge.SourceHTTPClient = &http.Client{Transport: transport}
+	t.Cleanup(func() { ecommerceknowledge.SourceSpecs, ecommerceknowledge.SourceHTTPClient = previousSpecs, previousClient })
 	now := time.Now().UTC()
-	source := model.EcommerceKnowledgeSource{ID: "src-" + spec.ID, Name: spec.Name, URL: "https://github.com/test/fixture", Commit: spec.Commit, License: "MIT", LicenseText: "MIT License", Version: commerceSourceImportVersion(spec), Status: "ready", LastSyncedAt: &now}
+	source := model.EcommerceKnowledgeSource{ID: "src-" + spec.ID, Name: spec.Name, URL: "https://github.com/test/fixture", Commit: spec.Commit, License: "MIT", LicenseText: "MIT License", Version: ecommerceknowledge.SourceImportVersion(spec), Status: "ready", LastSyncedAt: &now}
 	if err := svc.repo.UpsertEcommerceKnowledgeSource(&source); err != nil {
 		t.Fatal(err)
 	}
-	entry := commerceEntry(spec, "guide.md", "Source guidance", "photography", "general", "", "Reviewed product photography guidance")
+	entry := ecommerceknowledge.SourceEntry(spec, "guide.md", "Source guidance", "photography", "general", "", "Reviewed product photography guidance")
 	if err := svc.repo.UpsertEcommerceKnowledgeEntry(&entry); err != nil {
 		t.Fatal(err)
 	}

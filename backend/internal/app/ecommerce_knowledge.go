@@ -35,23 +35,6 @@ func ecommerceKnowledgeDomain(kind, category string) string {
 	return ecommerceknowledge.DomainFor(kind, category)
 }
 
-func ecommerceEntryDomain(entry model.EcommerceKnowledgeEntry) string {
-	return ecommerceagent.EntryDomain(entry)
-}
-
-func jsonArrayContains(raw, value string) bool {
-	var values []string
-	if json.Unmarshal([]byte(raw), &values) != nil || len(values) == 0 {
-		return true
-	}
-	for _, item := range values {
-		if strings.EqualFold(item, value) {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Service) RecommendEcommerceCreativeDirections(userID string, req EcommerceCreativeDirectionsRequest) (*EcommerceCreativeDirectionsResponse, error) {
 	if err := s.RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
@@ -86,7 +69,7 @@ func (s *Service) RecommendEcommerceCreativeDirections(userID string, req Ecomme
 	directions := make([]EcommerceCreativeDirection, 0, 4)
 	for index, plan := range plans {
 		id := fmt.Sprintf("%s-direction-%d", recommendation.ID, index+1)
-		strategy := map[string]any{"mode": plan.Seed.Mode, "category": category, "platform": platform, "knowledgeEntryIds": knowledgeIDs(matched), "knowledgeContext": knowledgeContext(matched), "verifiedFacts": ecommerceagent.NonEmptyFacts(req), "instruction": strings.TrimSpace(req.Instruction)}
+		strategy := map[string]any{"mode": plan.Seed.Mode, "category": category, "platform": platform, "knowledgeEntryIds": ecommerceagent.KnowledgeIDs(matched), "knowledgeContext": ecommerceagent.KnowledgeContext(matched), "verifiedFacts": ecommerceagent.NonEmptyFacts(req), "instruction": strings.TrimSpace(req.Instruction)}
 		plan.Attach(strategy)
 		directions = append(directions, EcommerceCreativeDirection{ID: id, Name: plan.Seed.Name, Summary: plan.Seed.Summary, Tags: plan.Seed.Tags, CategoryFit: category, Strategy: strategy})
 	}
@@ -111,51 +94,6 @@ func ecommerceRecommendationSignature(req EcommerceCreativeDirectionsRequest) st
 	b, _ := json.Marshal(req)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
-}
-
-func knowledgeIDs(entries []model.EcommerceKnowledgeEntry) []string {
-	ids := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		ids = append(ids, entry.ID)
-	}
-	return ids
-}
-
-func knowledgeContext(entries []model.EcommerceKnowledgeEntry) []map[string]string {
-	context := make([]map[string]string, 0, ecommerceKnowledgeSelectionLimit)
-	for _, entry := range entries {
-		if len(context) == ecommerceKnowledgeSelectionLimit {
-			break
-		}
-		var content struct {
-			Guidance string `json:"guidance"`
-		}
-		_ = json.Unmarshal([]byte(entry.ContentJSON), &content)
-		guidance := []rune(content.Guidance)
-		if len(guidance) > 600 {
-			guidance = guidance[:600]
-		}
-		context = append(context, map[string]string{"id": entry.ID, "domain": ecommerceEntryDomain(entry), "title": entry.Title, "type": entry.KnowledgeType, "content": string(guidance), "source": entry.SourceURL})
-	}
-	return context
-}
-
-// ecommercePromptKnowledgeRunes caps each entry sent to the model. The stored
-// strategy keeps the full knowledgeContext; the prompt only needs the method.
-const ecommercePromptKnowledgeRunes = 320
-
-// promptKnowledgeContext is the model-facing form of knowledgeContext: the same
-// entries and order, without source URLs and with shorter guidance, so the
-// direction and planning prompts stay small and fast to answer.
-func promptKnowledgeContext(entries []model.EcommerceKnowledgeEntry) []map[string]string {
-	context := knowledgeContext(entries)
-	for _, item := range context {
-		delete(item, "source")
-		if guidance := []rune(item["content"]); len(guidance) > ecommercePromptKnowledgeRunes {
-			item["content"] = string(guidance[:ecommercePromptKnowledgeRunes]) + "…"
-		}
-	}
-	return context
 }
 
 func (s *Service) SelectEcommerceCreativeDirection(userID, recommendationID, directionID string) (*EcommerceCreativeDirectionSelection, error) {
