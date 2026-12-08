@@ -1,6 +1,6 @@
 import { ApiError } from "@/services/api/request";
 import { AgentStreamError, type AgentEvent } from "@/services/api/agent";
-import type { CloudAgentChatMessage } from "@/components/canvas/canvas-cloud-agent-chat-ui";
+import type { AgentChatMessage as CloudAgentChatMessage } from "@/lib/agent/chat-types";
 
 export function agentRunErrorMessage(event: AgentEvent): CloudAgentChatMessage {
     const payload = event.payload || {};

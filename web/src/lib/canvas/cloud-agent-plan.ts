@@ -1,4 +1,4 @@
-import type { CloudAgentPlanItem, CloudAgentUserQuestion } from "@/components/canvas/canvas-cloud-agent-chat-ui";
+import type { AgentPlanItem as CloudAgentPlanItem, AgentUserQuestion as CloudAgentUserQuestion } from "@/lib/agent/chat-types";
 
 type PlanCarrier = { planItems?: CloudAgentPlanItem[]; planTerminal?: boolean };
 
