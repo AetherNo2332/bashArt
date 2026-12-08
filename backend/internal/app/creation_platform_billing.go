@@ -120,6 +120,11 @@ func (p *creationPlatform) commitPlatformTask(task *model.Task, order *model.Bil
 		_, err := p.s.persistDramaTask(dramaJob[0], task, order, record)
 		return err
 	}
+	// Ecommerce-agent 策划提交经平台落库时同样写控制面绑定；其他平台任务返回 nil 钩子。
+	controlHook, err := p.s.EcommercePlatformTaskHook(task)
+	if err != nil {
+		return err
+	}
 	if order != nil {
 		task.BillingOrderID = order.ID
 	}
@@ -127,7 +132,7 @@ func (p *creationPlatform) commitPlatformTask(task *model.Task, order *model.Bil
 	if err != nil {
 		return err
 	}
-	if err := p.s.createTaskWithinStorageQuota(task, order, policy, nil, record); err != nil {
+	if err := p.s.createTaskWithinStorageQuota(task, order, policy, controlHook, record); err != nil {
 		return err
 	}
 	p.s.recordActivity(task.UserID, "task", 1)

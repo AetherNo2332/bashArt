@@ -20,10 +20,15 @@
 //     previews, export/render jobs and the scheduler loop.
 //   - DRAMA-STORE-01: app reads/writes drama rows through
 //     *repository.Repository directly; the Store/Tx ports are contract-only.
-//   - DRAMA-SUBMIT-01: drama task submission still calls app.CreateTask and
-//     writes DramaJob rows without a TaskControlBinding; target.go supplies the
-//     TargetRef/consumer/binding constructor that path needs, and
-//     taskadapters/drama adds the adapter-facing Submission/Binding.
+//   - DRAMA-SUBMIT-01: closed in the composition root. app.persistDramaTask
+//     mints the grant with ControlService.GrantForTarget, stamps the task row
+//     with the same target/consumer/grant/epoch tuple and writes the
+//     TaskControlBinding in the task+DramaJob transaction. target.go supplies
+//     the TargetRef/consumer/binding constructor that path uses.
+//   - DRAMA-MATERIALIZER-01: app.DramaTaskResultApplier now applies a routed
+//     terminal result through the scheduler's own sync path, serialized with
+//     the scheduler tick by the production lease. PendingMaterializer remains
+//     only as the fail-closed fixture default.
 //   - DRAMA-SETTINGS-01: IsAutomaticVideoResolution mirrors the provider option
 //     helper in app; unify them in a foundation helper when provider options
 //     move out of app.

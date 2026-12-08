@@ -21,7 +21,7 @@ func TestEcommerceTaskTargetRegistryAuthorizesOwnedProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := s.EcommerceTaskTargetRegistry()
+	registry, err := ecommerceadapter.BuildTargetRegistry(s.repo, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,27 +78,24 @@ func TestEcommerceTaskPrincipalUsesAuthzFactory(t *testing.T) {
 
 func TestEcommerceTaskRuntimeFailsClosedWithoutRepository(t *testing.T) {
 	empty := &Service{}
-	if _, err := empty.EcommerceTaskTargetRegistry(); !errors.Is(err, ecommerceadapter.ErrUnavailable) {
-		t.Fatalf("target registry = %v, want ErrUnavailable", err)
+	if _, err := empty.EcommerceTaskSubmissionControl("user", "project"); !errors.Is(err, ecommerceadapter.ErrUnavailable) {
+		t.Fatalf("submission control = %v, want ErrUnavailable", err)
 	}
-	if _, err := empty.EcommerceTaskResultSink(); !errors.Is(err, ecommerceadapter.ErrUnavailable) {
-		t.Fatalf("result sink = %v, want ErrUnavailable", err)
-	}
-	if err := (ecommerceTaskMaterializer{}).Materialize(context.Background(), "task-1"); !errors.Is(err, ErrEcommerceMaterializerUnavailable) {
+	if err := empty.EcommerceTaskMaterializer().Materialize(context.Background(), "task-1"); !errors.Is(err, ErrEcommerceMaterializerUnavailable) {
 		t.Fatalf("nil materializer = %v, want ErrEcommerceMaterializerUnavailable", err)
 	}
 }
 
 func TestEcommerceTaskResultSinkRoutesAndFailsClosed(t *testing.T) {
 	s, _, _, _ := ecommerceCreationTestService(t)
-	sink, err := s.EcommerceTaskResultSink()
+	sink, router, err := ecommerceadapter.BuildResultSink(s.repo, s.EcommerceTaskMaterializer(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sink == nil || s.ecommerceResultRouter == nil {
+	if sink == nil || router == nil {
 		t.Fatal("result sink was not registered")
 	}
-	if err := sink.Register(s.ecommerceResultRouter); !errors.Is(err, taskmod.ErrSinkAlreadyRegistered) {
+	if err := sink.Register(router); !errors.Is(err, taskmod.ErrSinkAlreadyRegistered) {
 		t.Fatalf("duplicate registration = %v, want ErrSinkAlreadyRegistered", err)
 	}
 	lease := taskmod.ExecutionLease{
@@ -111,11 +108,11 @@ func TestEcommerceTaskResultSinkRoutesAndFailsClosed(t *testing.T) {
 		TaskID: "task-1", Consumer: ecommerceadapter.ConsumerEcommerce,
 		Result: taskmod.ResultRef{Target: lease.Target, Version: 1}, ResolutionVersion: 1, ProducedAt: time.Now(),
 	}
-	if err := s.ecommerceResultRouter.Route(context.Background(), lease, envelope); !errors.Is(err, ecommerceadapter.ErrLeaseMismatch) {
+	if err := router.Route(context.Background(), lease, envelope); !errors.Is(err, ecommerceadapter.ErrLeaseMismatch) {
 		t.Fatalf("unbound lease = %v, want ErrLeaseMismatch", err)
 	}
 	envelope.Consumer = "canvas"
-	if err := s.ecommerceResultRouter.Route(context.Background(), lease, envelope); !errors.Is(err, taskmod.ErrSinkNotRegistered) {
+	if err := router.Route(context.Background(), lease, envelope); !errors.Is(err, taskmod.ErrSinkNotRegistered) {
 		t.Fatalf("unregistered consumer = %v, want ErrSinkNotRegistered", err)
 	}
 }
