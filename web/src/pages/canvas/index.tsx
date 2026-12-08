@@ -27,7 +27,7 @@ import { createCanvasProjectWithRemoteSync, hasRemoteUserDataSyncSession, loadCa
 import { listRemoteCanvasProjectsPage, type CanvasLibrarySummary } from "@/services/api/user-data";
 import { useUserStore } from "@/stores/use-user-store";
 import { listProjects } from "@/services/api/projects";
-import { loadCanvasProjectPage } from "@/lib/workspace-route-modules";
+import { loadCanvasProjectPage } from "@/routes/workspace-route-modules";
 import { resourceFileUrl, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
 import { primeResourceBlobCache } from "@/services/resource-blob-cache";
 import { useSyncProgressStore } from "@/stores/use-sync-progress-store";

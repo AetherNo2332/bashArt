@@ -7,7 +7,7 @@ import { useAgentPanelDock } from "@/components/canvas/use-agent-panel-dock";
 import { cn } from "@/lib/utils";
 import { isSpatialWorkbenchPath } from "@/lib/workspace-routes";
 import { getWorkspaceAntThemeConfig } from "@/lib/app-theme";
-import { preloadWorkspaceNavigationPages } from "@/lib/workspace-route-modules";
+import { preloadWorkspaceNavigationPages } from "@/routes/workspace-route-modules";
 import { useGlobalAgentStore } from "@/stores/use-global-agent-store";
 import { useCliTerminalStore } from "@/stores/use-cli-terminal-store";
 import { useUserStore } from "@/stores/use-user-store";
