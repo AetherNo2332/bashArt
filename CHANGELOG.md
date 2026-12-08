@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## v1.8.3(d6c7b3f)
+## v1.8.3(e786671)
 
 - Stage 2 第三批：app 生产文件 584 → 546。shortplay 删除 10 个 app 文件并落地 `internal/shortplay/service_*` + `persistence.Store`；cloud agent runtime 删除 15 个已迁空/死代码壳；ecommerce 删除 5 个（download/import/sync/bundle/taxonomy）；creation/project 删除 4 个；canvas 删除 4 个死转发/旧 preset。
 - 架构账：`app_shrink` 546，capability 基线 66；`go build -p 1 ./...`、`go vet ./...`、`check-architecture-baseline --base origin/main`、受影响域目标测试与 `git diff --check` 通过；全量分片按用户决策暂缓。
