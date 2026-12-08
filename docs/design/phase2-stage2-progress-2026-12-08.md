@@ -69,11 +69,11 @@ Stage 2 的 W-E2 已基本完成，W-E1 已落地 agent 根与 A1–A6 大部分
 | canvas | 4 | 4 个死转发/旧 preset 删除 |
 | drama | 0 | 结构性阻塞（见下） |
 
-- app：584 → **546**；capability 基线保持 **66**；pp_shrink 546。
+- app：584 → **546**；capability 基线保持 **66**；`app_shrink` 546。
 - 新增 internal/shortplay/service.go、service_*.go、persistence.Store；ecommerce knowledge/service.go；project service.go/shots.go。
 
 ### 精确阻塞（不凑数）
 
-- drama 25 个文件：service.go 的 4 个 drama 字段与 startDramaScheduler、handler/project.go 的 egisterDramaRoutes(r, svc)、cmd/server 装配、5 条 baseline 冻结，均在子 agent 写域外。
+- drama 25 个文件：service.go 的 4 个 drama 字段与 startDramaScheduler、handler/project.go 的 `registerDramaRoutes(r, svc)`、cmd/server 装配、5 条 baseline 冻结，均在子 agent 写域外。
 - 其余域剩余文件同样依赖 *app.Service 私有运行态（cloudAgentRuntime、cloudAgentCall、CloudAgentRequest、媒体批次、模型目录）与冻结 baseline；直接删除会破坏编译或触发 stale_baseline。
 - 继续清零需要 Coordinator 级改造：service.go/cmd/server/handler 改直连域服务、删除/下调 baseline、并允许 internal/dramaruntime 等新包登记。当前未执行，未用假删或放宽门禁替代。
