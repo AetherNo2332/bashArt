@@ -459,3 +459,52 @@ func (s *Service) cloudAgentConversationSendTarget(run *model.CloudAgentExecutio
 	}
 	return latest, nil
 }
+
+// Conversation identity is frozen before admission and carried as ordinary
+// execution facts. It must never rewrite a first-step system policy.
+type cloudAgentConversationFacts struct {
+	Name       string `json:"name"`
+	ParentID   string `json:"parentConversationId,omitempty"`
+	ParentName string `json:"parentName,omitempty"`
+}
+
+func inheritCloudAgentConversationFacts(draft *cloudAgentRunDraft, parent *cloudAgentRuntime) {
+	if parent.RunContext != nil {
+		draft.conversationFacts = parent.RunContext.Conversation
+	}
+}
+
+// The execution and these events are committed by the same admission
+// transaction, so there is no separately claimed child awaiting a name update.
+func applyCloudAgentConversationIdentity(run *model.CloudAgentExecution, state *cloudAgentRuntime) {
+	if state.RunContext == nil || state.RunContext.Conversation == nil {
+		return
+	}
+	facts := state.RunContext.Conversation
+	run.Title = facts.Name
+	if facts.ParentID != "" {
+		state.event(run.ID, "conversation_parent", map[string]any{
+			"parentConversationId": facts.ParentID, "parentName": facts.ParentName,
+			"childConversationId": run.ConversationID,
+		})
+	}
+}
+
+// A validated tool call has a durable run/call identity. Replay its existing
+// queue receipt before choosing a new ExpectedRunID from a conversation that
+// may already have advanced due to that very message. The outer tool-operation
+// boundary validates the call arguments; ordinary user POSTs retain their
+// original strict queue fingerprint checks.
+func (s *Service) sendCloudAgentConversationToolMessage(userID, conversationID string, input AgentConversationMessageRequest) (*AgentMessageReceipt, error) {
+	prior, err := s.repo.AgentMessageByKey(userID, input.Request.IdempotencyKey)
+	if err == nil {
+		if prior.ConversationID != conversationID {
+			return nil, creationConflict("会话消息调用已用于其他目标")
+		}
+		return s.agentMessageReceipt(userID, conversationID, prior.ID)
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	return s.sendAgentConversationMessage(userID, conversationID, input)
+}

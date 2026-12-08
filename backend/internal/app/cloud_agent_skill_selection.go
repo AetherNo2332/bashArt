@@ -350,7 +350,7 @@ func (s *Service) cloudAgentFrozenSkillFile(userID string, skill cloudAgentSkill
 	if skill.Source == skills.SkillSourceGlobal || skill.Source == "workspace" {
 		return s.skillDomain().GlobalSkillPackageFileAtVersion(skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
 	}
-	return s.SkillPackageFileAtVersion(userID, skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
+	return s.skillDomain().SkillPackageFileAtVersion(userID, skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
 }
 
 func (s *Service) cloudAgentUserSkillSnapshotAtSelection(userID string, item skills.SkillSelectionItem) (cloudAgentSkillSnapshot, error) {
@@ -370,7 +370,7 @@ func (s *Service) cloudAgentUserSkillSnapshotAtSelection(userID string, item ski
 		}
 		return current, nil
 	}
-	files, err := s.SkillPackageFilesAtVersion(userID, item.SkillID, item.VersionID, item.ContentHash)
+	files, err := s.skillDomain().SkillPackageFilesAtVersion(userID, item.SkillID, item.VersionID, item.ContentHash)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
@@ -386,7 +386,7 @@ func (s *Service) cloudAgentUserSkillSnapshotAtSelection(userID string, item ski
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
-	entry, err := s.SkillPackageFileAtVersion(userID, item.SkillID, item.VersionID, item.ContentHash, cloudAgentSkillEntryPath)
+	entry, err := s.skillDomain().SkillPackageFileAtVersion(userID, item.SkillID, item.VersionID, item.ContentHash, cloudAgentSkillEntryPath)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}

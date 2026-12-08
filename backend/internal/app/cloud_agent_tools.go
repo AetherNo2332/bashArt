@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"yingce/backend/internal/canvas/connection"
 	"yingce/backend/internal/repository"
 )
 
@@ -437,7 +438,6 @@ func validateCloudAgentConnection(nodes []map[string]any, fromID, toID string, e
 	if !fromKnown || !toKnown {
 		return BadAuthRequest("连线包含当前 Agent 不支持的节点类型")
 	}
-	fromKind := fromCapability.InputKind
 	if !fromCapability.Connection.CanGraphSource {
 		return BadAuthRequest(fmt.Sprintf("来源节点类型 %s 没有输出连接端口", fromCapability.Type))
 	}
@@ -448,10 +448,10 @@ func validateCloudAgentConnection(nodes []map[string]any, fromID, toID string, e
 	if len(existingConnections) > 0 {
 		connections = existingConnections[0]
 	}
-	if err := cloudAgentManualGraphInputError(nodes, from, to, fromKind, connections); err != nil {
+	if err := cloudAgentManualGraphInputError(nodes, from, to, connections); err != nil {
 		return err
 	}
-	if maxInputs := cloudAgentGraphMaxInputs(toCapability.Type); maxInputs > 0 {
+	if maxInputs := connection.GraphInputLimit(toCapability.Type); maxInputs > 0 {
 		inputIDs := map[string]bool{}
 		for _, edge := range connections {
 			if stringValue(edge["toNodeId"]) == toID {
@@ -462,6 +462,18 @@ func validateCloudAgentConnection(nodes []map[string]any, fromID, toID string, e
 		if len(inputIDs) > maxInputs {
 			return BadAuthRequest(fmt.Sprintf("%s最多连接 %d 个输入", toCapability.Label, maxInputs))
 		}
+	}
+	return nil
+}
+
+func cloudAgentManualGraphInputError(nodes []map[string]any, from, to map[string]any, connections []map[string]any) error {
+	edges := make([]connection.Edge, 0, len(connections))
+	for _, edge := range connections {
+		edges = append(edges, cloudAgentConnectionEdge(edge))
+	}
+	candidate := connection.Edge{From: stringValue(from["id"]), To: stringValue(to["id"])}
+	if err := connection.ValidateManualInputs(cloudAgentConnectionNodes(nodes), edges, candidate); err != nil {
+		return BadAuthRequest(err.Error())
 	}
 	return nil
 }
