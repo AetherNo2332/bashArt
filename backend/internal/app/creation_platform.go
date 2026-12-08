@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
 
+	"yingce/backend/internal/canvas/contract"
 	cp "yingce/backend/internal/creationplatform"
 	cpstore "yingce/backend/internal/creationplatform/store"
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
 	"gorm.io/gorm"
@@ -349,4 +352,188 @@ func (s *Service) startPlatformEventPrune(ctx context.Context) {
 			}
 		}
 	})
+}
+
+// ModelCatalogFor 实现 cp.GenerationGateway：返回当前用户分组可见、可直接用于提交的模型选择。
+// 目录本身复用既有 ModelCatalog / PublicLogicalModels，不另建可见性或价格规则。
+func (p *creationPlatform) ModelCatalogFor(caller cp.Caller, capability cp.Capability) (cp.ModelCatalog, error) {
+	access, err := p.s.userGroupAccess(caller.UserID)
+	if err != nil {
+		return cp.ModelCatalog{}, platformError(err)
+	}
+	intent := &ModelRequestIntent{Capability: string(capability)}
+	catalog := cp.ModelCatalog{Models: []cp.ModelOption{}}
+	channels, err := p.s.publicSystemChannelCatalog(access, intent)
+	if err != nil {
+		return cp.ModelCatalog{}, platformError(err)
+	}
+	for _, channel := range channels {
+		for _, item := range channel.Models {
+			if normalizeCapability(item.Capability) != string(capability) {
+				continue
+			}
+			label := firstNonEmpty(item.DisplayName, item.ModelKey)
+			if name := strings.TrimSpace(firstNonEmpty(channel.DisplayName, channel.Name)); name != "" {
+				label = name + " · " + label
+			}
+			catalog.Models = append(catalog.Models, cp.ModelOption{
+				Selection: cp.ModelSelection{ChannelID: channel.ID, ModelKey: item.ModelKey}, Capability: capability,
+				Label: label, BillingMode: item.PricingMode, Available: item.Available,
+			})
+		}
+	}
+	frontend, err := p.s.FeatureEnabled(FeatureFrontendModels)
+	if err != nil || !frontend {
+		return catalog, err
+	}
+	logical, err := p.s.PublicLogicalModels(access, intent)
+	if err != nil {
+		return cp.ModelCatalog{}, platformError(err)
+	}
+	for _, item := range logical {
+		if normalizeCapability(item.Capability) != string(capability) {
+			continue
+		}
+		catalog.Models = append(catalog.Models, cp.ModelOption{
+			Selection: cp.ModelSelection{LogicalModelID: item.ID}, Capability: capability,
+			Label: firstNonEmpty(item.Name, item.Code), BillingMode: item.BillingMode, Available: true,
+		})
+	}
+	return catalog, nil
+}
+
+func adapterApplication(value string) (string, error) {
+	if strings.TrimSpace(value) == taskIdempotencyApplication {
+		return taskIdempotencyApplication, nil
+	}
+	return cp.NormalizeApplication(value)
+}
+
+// adapterSubmission 是业务适配器（工作台、短剧、画布）经平台提交一条已解析任务的入参。
+// 适配器在自己的解析器里完成业务校验（工具、模板、剧情段），平台负责幂等、准入、冻结、事件与快照。
+type adapterSubmission struct {
+	UserID   string
+	Business cp.BusinessRef
+	// Key 为空表示不做幂等（每次新建任务），用于保留“再生成一次”的旧语义。
+	Key      string
+	TaskReq  CreateTaskRequest
+	DramaJob *model.DramaJob
+}
+
+// submitResolved 走与 Submit 相同的准备、提交与回放流程；返回落库后的任务行。
+func (p *creationPlatform) submitResolved(in adapterSubmission) (*model.Task, bool, error) {
+	application, err := adapterApplication(in.Business.Application)
+	if err != nil {
+		return nil, false, err
+	}
+	key := strings.TrimSpace(in.Key)
+	if key == "" {
+		key = "auto:" + newID()
+	}
+	fingerprint, err := taskSubmissionFingerprint(in.TaskReq)
+	if err != nil {
+		return nil, false, err
+	}
+	lookup := func() (*cp.SubmitReceipt, error) {
+		return p.core().ExistingSubmission(in.UserID, application, key, fingerprint)
+	}
+	if replay, err := lookup(); replay != nil || err != nil {
+		return p.replayedTask(in.UserID, replay, err)
+	}
+	task, order, err := p.prepareResolvedTask(in.UserID, in.TaskReq)
+	if err == nil {
+		err = p.commitPlatformTask(task, order, adapterSubmissionRecord(in, application, key, fingerprint), in.DramaJob)
+	}
+	if err != nil {
+		replay, lookupErr := replayConcurrentWinner(lookup, err)
+		if replay == nil && lookupErr != nil {
+			return nil, false, lookupErr
+		}
+		return p.replayedTask(in.UserID, replay, lookupErr)
+	}
+	return taskForOutput(*task), false, nil
+}
+
+func (p *creationPlatform) replayedTask(userID string, replay *cp.SubmitReceipt, err error) (*model.Task, bool, error) {
+	if err != nil {
+		return nil, false, err
+	}
+	task, err := p.s.repo.TaskForUser(userID, replay.Snapshot.TaskID)
+	if err != nil {
+		return nil, false, err
+	}
+	return taskForOutput(*task), true, nil
+}
+
+func adapterSubmissionRecord(in adapterSubmission, application, key, fingerprint string) *model.PlatformSubmission {
+	business, _ := json.Marshal(in.Business)
+	return &model.PlatformSubmission{
+		UserID: in.UserID, Application: application, IdempotencyKey: key, Fingerprint: fingerprint,
+		Capability: capabilityFromTaskType(in.TaskReq.Type), BusinessJSON: string(business),
+		ProjectRef: in.Business.ProjectID, ObjectType: in.Business.ObjectType, ObjectID: in.Business.ObjectID, OperationID: in.Business.OperationID,
+	}
+}
+
+// platformResources 实现 cp.ReferenceStore：仓储未找到归一为合同哨兵，其余错误原样返回。
+type platformResources struct{ s *Service }
+
+func (a platformResources) ResourceForUser(userID, resourceID string) (*model.Resource, error) {
+	resource, err := a.s.repo.ResourceForUser(userID, resourceID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, cp.ErrReferenceNotFound
+	}
+	return resource, err
+}
+
+func (s *Service) referenceService() *cp.ReferenceService {
+	return cp.NewReferenceService(platformResources{s: s})
+}
+
+func (s *Service) loadOwnedReadyResource(userID, resourceID, expectedKind string) (*model.Resource, error) {
+	return s.referenceService().LoadOwnedReadyResource(userID, resourceID, expectedKind)
+}
+
+func (s *Service) materializePlatformReferences(userID string, capability cp.Capability, references []cp.ReferenceResource, input map[string]any, metadata map[string]any) error {
+	return s.referenceService().MaterializeReferences(userID, capability, references, input, metadata)
+}
+
+func (s *Service) hydrateTaskMediaReferences(userID string, input map[string]any) error {
+	err := s.referenceService().HydrateTaskMediaReferences(userID, input)
+	if platformErr, ok := cp.AsError(err); ok {
+		return BadAuthRequest(platformErr.Message)
+	}
+	return creationError(err)
+}
+
+func referencesFromTaskInput(refs map[string]any) []cp.ReferenceResource {
+	return cp.ReferencesFromTaskInput(refs)
+}
+
+func applyStoryboardBindingMetadata(metadata, refs map[string]any, bindings []contract.ReferenceBinding) {
+	cp.ApplyStoryboardBindingMetadata(metadata, refs, bindings)
+}
+
+func (s *Service) validateCreationTextReferences(channelID string, resolved map[string]any, task *model.Task, prepared *creationTaskPreparation) error {
+	var typed canvasGenerationInput
+	if err := json.Unmarshal([]byte(task.InputJSON), &typed); err != nil {
+		return err
+	}
+	if len(typed.ReferenceImages) > 0 {
+		var cm *model.ChannelModel
+		if prepared != nil {
+			cm = prepared.ChannelModel
+		}
+		if cm == nil {
+			var err error
+			cm, err = s.repo.ChannelModelByKey(channelID, stringValue(resolved["model"]))
+			if err != nil {
+				return err
+			}
+		}
+		profile, err := DecodeModelCapabilityConfig(cm.CapabilityConfigJSON)
+		if err != nil || profile == nil || profile.Text == nil || profile.Text.References.MaxImages < len(typed.ReferenceImages) {
+			return BadAuthRequest("当前文本模型未配置足够的图片理解能力")
+		}
+	}
+	return validateAgentResourcePlaceholders(typed)
 }

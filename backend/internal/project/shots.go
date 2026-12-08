@@ -1,4 +1,4 @@
-package app
+package project
 
 import (
 	"encoding/json"
@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	projectmod "yingce/backend/internal/project"
 	"yingce/backend/internal/repository"
 )
 
@@ -65,10 +65,12 @@ type CreateAssetCandidatesRequest struct {
 	Source     string                `json:"source"`
 }
 
-const assetCandidateSourceChapterCharacter = "chapter_character_extract"
+// AssetCandidateSourceChapterCharacter 是角色候选唯一允许的来源流程。
+const AssetCandidateSourceChapterCharacter = "chapter_character_extract"
 
+// CreateProjectShot 创建或更新镜头；更新时沿用原创建时间并保留未指定的状态。
 func (s *Service) CreateProjectShot(userID string, projectID string, req CreateProjectShotRequest) (model.Shot, error) {
-	if _, err := s.activeProjectForUser(userID, projectID); err != nil {
+	if _, err := s.ActiveProjectForUser(userID, projectID); err != nil {
 		return model.Shot{}, err
 	}
 	unitID := strings.TrimSpace(req.UnitID)
@@ -79,17 +81,17 @@ func (s *Service) CreateProjectShot(userID string, projectID string, req CreateP
 	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
-		return model.Shot{}, BadAuthRequest("镜头标题不能为空")
+		return model.Shot{}, invalidInput("镜头标题不能为空")
 	}
 	if req.Position < 0 || req.DurationMs < 0 {
-		return model.Shot{}, BadAuthRequest("镜头顺序和时长不能为负数")
+		return model.Shot{}, invalidInput("镜头顺序和时长不能为负数")
 	}
 	now := time.Now()
 	shotID := strings.TrimSpace(req.ID)
 	create := shotID == ""
 	status := strings.TrimSpace(req.Status)
 	if create {
-		shotID = newID()
+		shotID = kernel.NewID()
 		if status == "" {
 			status = "draft"
 		}
@@ -106,8 +108,8 @@ func (s *Service) CreateProjectShot(userID string, projectID string, req CreateP
 		}
 		now = existing.CreatedAt
 	}
-	if !projectmod.ValidShotStatus(status) {
-		return model.Shot{}, BadAuthRequest("不支持的镜头状态")
+	if !ValidShotStatus(status) {
+		return model.Shot{}, invalidInput("不支持的镜头状态")
 	}
 	updatedAt := time.Now()
 	description := strings.TrimSpace(req.Description)
@@ -122,8 +124,9 @@ func (s *Service) CreateProjectShot(userID string, projectID string, req CreateP
 	return shot, nil
 }
 
+// ReplaceProjectUnitShots 在同一事务里替换章节内的全部镜头与引用。
 func (s *Service) ReplaceProjectUnitShots(userID string, projectID string, unitID string, req ReplaceProjectUnitShotsRequest) ([]model.Shot, error) {
-	if _, err := s.activeProjectForUser(userID, projectID); err != nil {
+	if _, err := s.ActiveProjectForUser(userID, projectID); err != nil {
 		return nil, err
 	}
 	unitID = strings.TrimSpace(unitID)
@@ -131,7 +134,7 @@ func (s *Service) ReplaceProjectUnitShots(userID string, projectID string, unitI
 		return nil, err
 	}
 	if len(req.Shots) == 0 || len(req.Shots) > 200 {
-		return nil, BadAuthRequest("章节分镜数量必须在 1 到 200 之间")
+		return nil, invalidInput("章节分镜数量必须在 1 到 200 之间")
 	}
 	now := time.Now()
 	shots := make([]model.Shot, 0, len(req.Shots))
@@ -141,9 +144,9 @@ func (s *Service) ReplaceProjectUnitShots(userID string, projectID string, unitI
 		title := strings.TrimSpace(input.Title)
 		description := strings.TrimSpace(input.Description)
 		if title == "" || description == "" || input.DurationMs < 0 {
-			return nil, BadAuthRequest("分镜标题、描述或时长无效")
+			return nil, invalidInput("分镜标题、描述或时长无效")
 		}
-		shotID := newID()
+		shotID := kernel.NewID()
 		revision, err := newShotRevision(userID, shotID, input.Revision, description, input.DurationMs, now)
 		if err != nil {
 			return nil, err
@@ -158,19 +161,19 @@ func (s *Service) ReplaceProjectUnitShots(userID string, projectID string, unitI
 				continue
 			}
 			if len(seenVersions) >= 6 {
-				return nil, BadAuthRequest("单个分镜最多引用 6 个资产版本")
+				return nil, invalidInput("单个分镜最多引用 6 个资产版本")
 			}
 			if _, err := s.repo.AssetVersionForProject(projectID, versionID); err != nil {
 				return nil, err
 			}
 			seenVersions[versionID] = true
-			references = append(references, model.ShotAssetReference{ID: newID(), ShotID: shotID, AssetVersionID: versionID, Role: "reference", Status: "linked", CreatedAt: now})
+			references = append(references, model.ShotAssetReference{ID: kernel.NewID(), ShotID: shotID, AssetVersionID: versionID, Role: "reference", Status: "linked", CreatedAt: now})
 		}
 	}
 	// 章节级重生成是一个整体写操作，旧镜头与引用必须和新镜头在同一事务中替换。
 	if err := s.repo.ReplaceProjectUnitShots(projectID, unitID, shots, revisions, references, req.ExpectedShotIDs); err != nil {
 		if errors.Is(err, repository.ErrProjectUnitShotsChanged) {
-			return nil, BadAuthRequest("本章分镜已发生变化，请刷新后重新确认")
+			return nil, invalidInput("本章分镜已发生变化，请刷新后重新确认")
 		}
 		return nil, err
 	}
@@ -178,7 +181,7 @@ func (s *Service) ReplaceProjectUnitShots(userID string, projectID string, unitI
 }
 
 func (s *Service) CreateShotRevision(userID string, projectID string, shotID string, input ShotRevisionInput) (model.Shot, model.ShotRevision, error) {
-	if _, err := s.activeProjectForUser(userID, projectID); err != nil {
+	if _, err := s.ActiveProjectForUser(userID, projectID); err != nil {
 		return model.Shot{}, model.ShotRevision{}, err
 	}
 	shot, err := s.repo.ShotForProject(projectID, strings.TrimSpace(shotID))
@@ -201,12 +204,12 @@ func (s *Service) CreateShotRevision(userID string, projectID string, shotID str
 }
 
 func (s *Service) DeleteProjectShot(userID string, projectID string, shotID string) error {
-	if _, err := s.activeProjectForUser(userID, projectID); err != nil {
+	if _, err := s.ActiveProjectForUser(userID, projectID); err != nil {
 		return err
 	}
 	shotID = strings.TrimSpace(shotID)
 	if shotID == "" {
-		return BadAuthRequest("镜头不能为空")
+		return invalidInput("镜头不能为空")
 	}
 	if _, err := s.repo.ShotForProject(projectID, shotID); err != nil {
 		return err
@@ -220,25 +223,25 @@ func newShotRevision(userID string, shotID string, input ShotRevisionInput, fall
 		plotDescription = strings.TrimSpace(fallbackDescription)
 	}
 	if plotDescription == "" {
-		return model.ShotRevision{}, BadAuthRequest("镜头画面描述不能为空")
+		return model.ShotRevision{}, invalidInput("镜头画面描述不能为空")
 	}
 	durationMs := input.DurationMs
 	if durationMs == 0 {
 		durationMs = fallbackDuration
 	}
 	if durationMs < 0 {
-		return model.ShotRevision{}, BadAuthRequest("镜头时长不能为负数")
+		return model.ShotRevision{}, invalidInput("镜头时长不能为负数")
 	}
 	actionBeatsJSON := "[]"
 	if input.ActionBeats != nil {
 		encoded, err := json.Marshal(input.ActionBeats)
 		if err != nil {
-			return model.ShotRevision{}, BadAuthRequest("动作节拍格式无效")
+			return model.ShotRevision{}, invalidInput("动作节拍格式无效")
 		}
 		actionBeatsJSON = string(encoded)
 	}
 	return model.ShotRevision{
-		ID: newID(), ShotID: shotID, PlotDescription: plotDescription, Action: strings.TrimSpace(input.Action), Dialogue: strings.TrimSpace(input.Dialogue),
+		ID: kernel.NewID(), ShotID: shotID, PlotDescription: plotDescription, Action: strings.TrimSpace(input.Action), Dialogue: strings.TrimSpace(input.Dialogue),
 		ShotSize: strings.TrimSpace(input.ShotSize), CameraAngle: strings.TrimSpace(input.CameraAngle), CameraMovement: strings.TrimSpace(input.CameraMovement), DurationMs: durationMs,
 		ImagePrompt: strings.TrimSpace(input.ImagePrompt), VideoPrompt: strings.TrimSpace(input.VideoPrompt), NegativePrompt: strings.TrimSpace(input.NegativePrompt),
 		ContinuityNotes: strings.TrimSpace(input.ContinuityNotes), ActionBeatsJSON: actionBeatsJSON, CreatedBy: userID, CreatedAt: now,
@@ -246,7 +249,7 @@ func newShotRevision(userID string, shotID string, input ShotRevisionInput, fall
 }
 
 func (s *Service) LinkShotAsset(userID string, projectID string, shotID string, req LinkShotAssetRequest) (model.ShotAssetReference, error) {
-	if _, err := s.activeProjectForUser(userID, projectID); err != nil {
+	if _, err := s.ActiveProjectForUser(userID, projectID); err != nil {
 		return model.ShotAssetReference{}, err
 	}
 	if _, err := s.repo.ShotForProject(projectID, shotID); err != nil {
@@ -257,11 +260,11 @@ func (s *Service) LinkShotAsset(userID string, projectID string, shotID string, 
 		return model.ShotAssetReference{}, err
 	}
 	role := strings.TrimSpace(req.Role)
-	if !projectmod.ValidShotAssetRole(role) {
-		return model.ShotAssetReference{}, BadAuthRequest("不支持的镜头素材用途")
+	if !ValidShotAssetRole(role) {
+		return model.ShotAssetReference{}, invalidInput("不支持的镜头素材用途")
 	}
 	now := time.Now()
-	reference := model.ShotAssetReference{ID: newID(), ShotID: shotID, AssetVersionID: versionID, Role: role, Status: "linked", CreatedAt: now}
+	reference := model.ShotAssetReference{ID: kernel.NewID(), ShotID: shotID, AssetVersionID: versionID, Role: role, Status: "linked", CreatedAt: now}
 	if err := s.repo.UpsertShotAssetReferenceAndInvalidate(projectID, &reference, now); err != nil {
 		return model.ShotAssetReference{}, err
 	}
@@ -269,7 +272,7 @@ func (s *Service) LinkShotAsset(userID string, projectID string, shotID string, 
 }
 
 func (s *Service) UnlinkShotAsset(userID string, projectID string, shotID string, referenceID string) error {
-	if _, err := s.activeProjectForUser(userID, projectID); err != nil {
+	if _, err := s.ActiveProjectForUser(userID, projectID); err != nil {
 		return err
 	}
 	if _, err := s.repo.ShotForProject(projectID, shotID); err != nil {
@@ -277,24 +280,25 @@ func (s *Service) UnlinkShotAsset(userID string, projectID string, shotID string
 	}
 	referenceID = strings.TrimSpace(referenceID)
 	if referenceID == "" {
-		return BadAuthRequest("镜头资产引用不能为空")
+		return invalidInput("镜头资产引用不能为空")
 	}
 	deleted, err := s.repo.DeleteShotAssetReferenceAndInvalidate(projectID, shotID, referenceID, time.Now())
 	if err != nil {
 		return err
 	}
 	if !deleted {
-		return NotFound("镜头资产引用不存在")
+		return &NotFoundError{Message: "镜头资产引用不存在"}
 	}
 	return nil
 }
 
+// CreateProjectAssetCandidates 按名称去重写入资产候选；身份键在域内统一计算。
 func (s *Service) CreateProjectAssetCandidates(userID string, projectID string, req CreateAssetCandidatesRequest) ([]model.ProjectAssetCandidate, error) {
-	if _, err := s.activeProjectForUser(userID, projectID); err != nil {
+	if _, err := s.ActiveProjectForUser(userID, projectID); err != nil {
 		return nil, err
 	}
 	if len(req.Candidates) == 0 || len(req.Candidates) > 100 {
-		return nil, BadAuthRequest("资产候选数量必须在 1 到 100 之间")
+		return nil, invalidInput("资产候选数量必须在 1 到 100 之间")
 	}
 	source := strings.TrimSpace(req.Source)
 	existingCandidates, err := s.repo.ProjectAssetCandidates(projectID)
@@ -305,31 +309,31 @@ func (s *Service) CreateProjectAssetCandidates(userID string, projectID string, 
 	if err != nil {
 		return nil, err
 	}
-	knownKeys := projectmod.CandidateIdentityKeys(existingCandidates, projectAssets)
+	knownKeys := CandidateIdentityKeys(existingCandidates, projectAssets)
 	now := time.Now()
 	candidates := make([]model.ProjectAssetCandidate, 0, len(req.Candidates))
 	for _, input := range req.Candidates {
 		name := strings.TrimSpace(input.Name)
 		nameKey := model.AssetCandidateNameKey(name)
 		category := model.AssetCategory(strings.TrimSpace(input.Category))
-		if name == "" || nameKey == "" || !projectmod.ValidAssetCategory(category) || category == model.AssetCategoryArk {
-			return nil, BadAuthRequest("资产候选名称或分类无效")
+		if name == "" || nameKey == "" || !ValidAssetCategory(category) || category == model.AssetCategoryArk {
+			return nil, invalidInput("资产候选名称或分类无效")
 		}
 		if err := s.validateAssetCandidateOrigin(projectID, source, category, input); err != nil {
 			return nil, err
 		}
 		detailsJSON, err := marshalProjectDetails(input.Details)
 		if err != nil {
-			return nil, BadAuthRequest("资产候选详情格式无效")
+			return nil, invalidInput("资产候选详情格式无效")
 		}
-		if category == model.AssetCategoryCharacter && !projectmod.CharacterCandidateDetailsValid(input.Details) {
-			return nil, BadAuthRequest("角色候选必须包含剧情定位、稳定设定和声音画像")
+		if category == model.AssetCategoryCharacter && !CharacterCandidateDetailsValid(input.Details) {
+			return nil, invalidInput("角色候选必须包含剧情定位、稳定设定和声音画像")
 		}
-		identityKeys := projectmod.CandidateInputIdentityKeys(name, input.Details)
-		if projectmod.CandidateIdentityExists(knownKeys, category, identityKeys) {
+		identityKeys := CandidateInputIdentityKeys(name, input.Details)
+		if CandidateIdentityExists(knownKeys, category, identityKeys) {
 			continue
 		}
-		candidate := model.ProjectAssetCandidate{ID: newID(), ProjectID: projectID, UnitID: strings.TrimSpace(input.UnitID), ShotID: strings.TrimSpace(input.ShotID), Name: name, NameKey: nameKey, Category: category, Status: "pending_confirmation", Source: source, DetailsJSON: detailsJSON, CreatedAt: now, UpdatedAt: now}
+		candidate := model.ProjectAssetCandidate{ID: kernel.NewID(), ProjectID: projectID, UnitID: strings.TrimSpace(input.UnitID), ShotID: strings.TrimSpace(input.ShotID), Name: name, NameKey: nameKey, Category: category, Status: "pending_confirmation", Source: source, DetailsJSON: detailsJSON, CreatedAt: now, UpdatedAt: now}
 		inserted, createErr := s.repo.CreateProjectAssetCandidate(&candidate)
 		if createErr != nil {
 			return nil, createErr
@@ -338,7 +342,7 @@ func (s *Service) CreateProjectAssetCandidates(userID string, projectID string, 
 			continue
 		}
 		candidates = append(candidates, candidate)
-		projectmod.AddCandidateIdentityKeys(knownKeys, category, identityKeys)
+		AddCandidateIdentityKeys(knownKeys, category, identityKeys)
 	}
 	if len(candidates) > 0 {
 		if err := s.repo.BumpProjectRevision(projectID); err != nil {
@@ -349,11 +353,11 @@ func (s *Service) CreateProjectAssetCandidates(userID string, projectID string, 
 }
 
 func (s *Service) validateAssetCandidateOrigin(projectID, source string, category model.AssetCategory, input AssetCandidateInput) error {
-	if category == model.AssetCategoryCharacter && source != assetCandidateSourceChapterCharacter {
-		return BadAuthRequest("角色候选只能从剧情章节的角色提取流程创建")
+	if category == model.AssetCategoryCharacter && source != AssetCandidateSourceChapterCharacter {
+		return invalidInput("角色候选只能从剧情章节的角色提取流程创建")
 	}
 	if category == model.AssetCategoryCharacter && strings.TrimSpace(input.UnitID) == "" {
-		return BadAuthRequest("角色候选必须关联剧情章节")
+		return invalidInput("角色候选必须关联剧情章节")
 	}
 	if input.UnitID != "" {
 		if _, err := s.repo.ProjectUnit(projectID, input.UnitID); err != nil {
