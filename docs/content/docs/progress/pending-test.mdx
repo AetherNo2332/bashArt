@@ -7,7 +7,7 @@ description: 当前项目已实现功能的手工验证清单与未确认边界
 
 - 事件总线分层与 SSE 心跳已接线。待在 CDN 链路复测长时间空闲后重连、游标恢复及 ZIP 导出可解压性。
 - 浏览器直取图片保存在本机缓存。任务详情可按项目、画布或单图设置云同步，并补传相应范围内本机缓存的图片。全尺寸画布、项目素材和工作台可读取云端副本，服务端保存清理终态。待复测线上供应商 CORS、多设备预览、关闭后保留、删除后仅本机可见、清理后刷新及换设备不再恢复，以及配额不足时的逐图反馈。
-- 媒体收口代码在 VM3 通过 Go build、vet、架构基线与 assets/architecture/task/repository/handler 全量包测试，前端类型检查、ESLint、架构守卫和 169 项受影响测试通过。Web 完整调度器共 4103 项通过、7 项跳过，`welcome-contributors` 因 README 已无贡献者 HTML 表格而失败，等待用户裁决。真实 PostgreSQL/Redis 和供应商浏览器 CORS 的本轮联调仍待执行。
+- 媒体收口代码在 VM3 通过 Go build、vet、架构基线与 assets/architecture/task/repository/handler 全量包测试，前端类型检查、ESLint、架构守卫、Prettier 与 169 项受影响测试通过。Web 完整调度器共 4102 项通过（隔离组 62 + 4 + 2 全部通过，常规组 4034 通过、7 跳过、2 失败）；两处失败分别为 `welcome-contributors`（README 已无贡献者 HTML 表格，等待用户裁决）与既有的 `canvas-event-consumer` `§7 ③⑤` 时序竞态。另 `internal/app` 中 `TestStoreTaskMediaFileRecordsVideoDimensions` 在 VM3 `ffprobe 4.4.2`（不支持 `stream_side_data=rotation`）下失败，本地无回归。真实 PostgreSQL/Redis 和供应商浏览器 CORS 的本轮联调仍待执行。
 
 ## Phase 2 · O3 守卫与专题 D/E Stage 1
 
