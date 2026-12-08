@@ -1,5 +1,5 @@
 import { playbackVariantUrl, resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
-import type { GenerationTask } from "@/services/api/task-center";
+import { taskPosterURL, taskPreviewURL, type GenerationTask } from "@/services/api/task-center";
 import type { WorkbenchKind } from "@/services/api/workbench";
 
 /** 一次提交的作品数上限：图片宫格最多 12 张，视频最多 8 条。实际上限还受模型单次张数和账号并发约束。 */
@@ -198,16 +198,15 @@ export function workbenchDownloadName(output: Pick<WorkbenchOutput, "kind" | "mi
 }
 
 /**
- * 任务的全部可展示产物。列表接口只带首个预览地址；详情（含 resultJson）到达后返回全部图片。
+ * 任务的全部可展示产物。列表摘要提供首个预览描述符，详情（含 resultJson）到达后返回全部产物。
  */
 export function workbenchTaskOutputs(task: GenerationTask, kind: WorkbenchKind, detail?: GenerationTask): WorkbenchOutput[] {
     if (task.status !== "succeeded") return [];
     const fromResult = resultMedia(detail?.resultJson || task.resultJson, kind);
     if (fromResult.length) return fromResult.map((media, index) => displayMedia(task, kind, media, index));
-    const previewUrl = text(task.previewUrl);
+    const previewUrl = taskPreviewURL(task);
     if (!previewUrl) return [];
-    const resourceId = resourceIdFromMediaUrl(previewUrl);
-    return [displayMedia(task, kind, { url: previewUrl, ...(resourceId ? { resourceId } : {}), ...(task.previewPosterUrl ? { posterUrl: task.previewPosterUrl } : {}) }, 0)];
+    return [displayMedia(task, kind, { url: previewUrl, resourceId: task.previewMedia?.resourceId, posterUrl: taskPosterURL(task) }, 0)];
 }
 
 /** `16:9`、`1824x1024` 解析为宽高比；`auto`、`adaptive` 等返回 undefined。 */

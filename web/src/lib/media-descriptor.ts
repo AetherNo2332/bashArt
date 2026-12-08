@@ -55,6 +55,16 @@ function decodeBase64Url(value: string): Uint8Array<ArrayBuffer> | undefined {
     return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
+export async function importMediaDescriptorKey(value: unknown): Promise<CryptoKey> {
+    const keyBytes = typeof value === "string" && value.length === 43 ? decodeBase64Url(value) : undefined;
+    if (keyBytes?.byteLength !== KEY_BITS / 8) throw new Error("Invalid media descriptor key");
+    try {
+        return await crypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM", length: KEY_BITS }, false, ["decrypt"]);
+    } finally {
+        keyBytes.fill(0);
+    }
+}
+
 function decodeSealed(sealed: unknown) {
     if (!isRecord(sealed) || typeof sealed.iv !== "string" || typeof sealed.ciphertext !== "string") {
         throw new Error("Invalid sealed media descriptor");

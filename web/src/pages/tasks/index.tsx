@@ -28,6 +28,8 @@ import {
     queryGenerationTask,
     retryGenerationTask,
     recoverGenerationTaskMedia,
+    taskPosterURL,
+    taskPreviewURL,
     type CreateTaskInput,
     type GenerationTask,
     type TaskLog,
@@ -209,7 +211,10 @@ export default function TasksPage() {
             actingId={actingId}
             onOpen={() => void openTaskDetail(task)}
             onRetry={() => void runAction(task.id)}
-            onPreview={() => task.previewUrl && setMediaPreview({ url: task.previewUrl, kind: task.previewKind === "video" ? "video" : "image", title: task.prompt || formatTaskKind(task) })}
+            onPreview={() => {
+                const url = taskPreviewURL(task);
+                if (url) setMediaPreview({ url, kind: task.previewKind === "video" ? "video" : "image", title: task.prompt || formatTaskKind(task) });
+            }}
         />
     );
 
@@ -715,8 +720,9 @@ function reconcileTaskSummaries(current: GenerationTask[], next: GenerationTask[
         const previous = currentById.get(task.id);
         if (
             previous?.updatedAt === task.updatedAt &&
-            previous.previewUrl === task.previewUrl &&
-            previous.previewPosterUrl === task.previewPosterUrl &&
+            previous.previewKind === task.previewKind &&
+            taskPreviewURL(previous) === taskPreviewURL(task) &&
+            taskPosterURL(previous) === taskPosterURL(task) &&
             previous.billing?.status === task.billing?.status &&
             previous.billing?.amountMicrocredits === task.billing?.amountMicrocredits &&
             previous.billing?.chargedMicrocredits === task.billing?.chargedMicrocredits &&

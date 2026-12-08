@@ -21,7 +21,7 @@ import { CommerceModelSettings } from "./commerce-model-settings";
 
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { systemModelQuoteRequest } from "@/lib/model-pricing";
-import { cancelGenerationTask, createGenerationTask, listGenerationTasks, queryGenerationTask, recoverGenerationTaskMedia, retryGenerationTask, subscribeGenerationTasks, type GenerationTask } from "@/services/api/task-center";
+import { cancelGenerationTask, createGenerationTask, listGenerationTasks, queryGenerationTask, recoverGenerationTaskMedia, retryGenerationTask, subscribeGenerationTasks, taskPreviewURL, type GenerationTask } from "@/services/api/task-center";
 import { parseBackendGenerationResult, prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { quoteModel } from "@/services/api/logical-models";
 import { resourceStorageKey, resolveResourceVariantUrl, resourceIdFromStorageKey } from "@/services/api/resources";
@@ -185,8 +185,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const hydrated = useRef(false);
     const [restoring, setRestoring] = useState(true);
     const [cacheError, setCacheError] = useState("");
-    const isCurrent = (owner: EcommerceSession) =>
-        mounted.current && sessionRef.current === owner && getActiveUserScope() === scope && isTrackedSessionScopeCurrent(sessionScopeRef.current);
+    const isCurrent = (owner: EcommerceSession) => mounted.current && sessionRef.current === owner && getActiveUserScope() === scope && isTrackedSessionScopeCurrent(sessionScopeRef.current);
     const activateSession = (owner: EcommerceSession) => {
         if (sessionRef.current !== owner) {
             uploadLock.current = false;
@@ -1707,11 +1706,11 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         let preview = "";
         try {
             const image = priorTask ? parseBackendGenerationResult(priorTask)?.images?.[0] : undefined;
-            preview = image?.storageKey ? resolveResourceVariantUrl(image.storageKey, "thumbnail") : image?.dataUrl || priorTask?.previewUrl || "";
+            preview = image?.storageKey ? resolveResourceVariantUrl(image.storageKey, "thumbnail") : image?.dataUrl || "";
         } catch {
             /* The preview is optional; generation errors still surface normally. */
         }
-        preview ||= priorTask?.previewUrl || "";
+        preview ||= taskPreviewURL(priorTask) || "";
         if (preview) setRegenerationPreviews((current) => ({ ...current, [edited.id]: preview }));
         setRegeneratingIds((current) => new Set(current).add(edited.id));
         try {

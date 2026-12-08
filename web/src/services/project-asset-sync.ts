@@ -5,7 +5,8 @@ import { parseAssetStorageDocumentRecovering } from "@/lib/asset-storage-revisio
 import { parseBackendGenerationResult, type BackendGenerationResult } from "@/services/api/generation-task";
 import { ApiError } from "@/services/api/request";
 import { linkProjectAsset, moveProjectAsset, updateProjectAssetCategory } from "@/services/api/projects";
-import type { GenerationTask, GenerationTaskOutput } from "@/services/api/task-center";
+import { taskPreviewURL, type GenerationTask, type GenerationTaskOutput } from "@/services/api/task-center";
+import { DirectTaskMediaCleanedError, resolveDirectTaskMedia } from "@/services/task-media-delivery";
 import { getMediaBlob, resolveMediaUrl, setMediaBlob } from "@/services/file-storage";
 import { createGenerationTaskMaterializer, createIdempotentMaterializeOutput, materializeEffectKey, type MaterializeGenerationTaskOutput } from "@/services/generation-task-materializer";
 import { withGenerationArtifactCommitLock } from "@/services/generation-asset-repository";
@@ -351,8 +352,10 @@ async function syncAssetToProject(assetId: string, domainProjectId: string, cate
 
 function generationTaskResult(task: GenerationTask): BackendGenerationResult {
     if (task.resultJson) return parseBackendGenerationResult(task);
-    if (!task.previewUrl) return {};
-    return task.previewKind === "video" ? { mode: "video", video: { dataUrl: task.previewUrl } } : { mode: "image", images: [{ dataUrl: task.previewUrl }] };
+    const dataUrl = taskPreviewURL(task) || "";
+    if (task.previewKind === "image" && task.previewMedia) return { mode: "image", images: [{ dataUrl, mediaDescriptor: task.previewMedia }] };
+    if (!dataUrl) return {};
+    return task.previewKind === "video" ? { mode: "video", video: { dataUrl } } : { mode: "image", images: [{ dataUrl }] };
 }
 
 export function projectGenerationTaskResult(task: GenerationTask, result?: BackendGenerationResult): GenerationTask {
@@ -493,6 +496,26 @@ async function generationOutputAsset(input: Parameters<MaterializeGenerationTask
     if (input.output.mediaType === "image") {
         const image = result.images?.[input.output.outputIndex];
         if (!image) throw new Error("生成任务缺少图片输出");
+        if (image.mediaDescriptor?.origin === "cleaned") throw new GenerationOutputAssetDeletedError();
+        if (image.mediaDescriptor?.origin === "direct") {
+            const descriptor = image.mediaDescriptor;
+            const { objectUrl, storageKey } = await resolveDirectTaskMedia(input.task.id, descriptor, input.signal).catch((error: unknown) => {
+                if (error instanceof DirectTaskMediaCleanedError) throw new GenerationOutputAssetDeletedError();
+                throw error;
+            });
+            const meta = await readImageMeta(objectUrl, input.signal);
+            return {
+                kind: "image",
+                title: "生成图片",
+                category: "material",
+                coverUrl: objectUrl,
+                tags: ["生成"],
+                status: "confirmed",
+                source: "生成任务",
+                metadata,
+                data: { dataUrl: objectUrl, storageKey, width: meta.width, height: meta.height, bytes: descriptor.sizeBytes ?? 0, mimeType: descriptor.mimeType || "image/png" },
+            };
+        }
         const stored = await storedGenerationImage(image, input.effectKey, scope, input.signal);
         return {
             kind: "image",

@@ -65,6 +65,7 @@ export async function cacheResourceObjectUrl(storageKey: string) {
     if (!target) return "";
     const cached = await readCachedObjectUrl(target);
     if (cached) return cached;
+    if (isDirectMediaStorageKey(storageKey)) return "";
 
     const blob = await getOrDownloadResourceBlob(storageKey, target);
     return blob ? objectUrl(target.key, blob) : "";
@@ -109,9 +110,14 @@ export async function getCachedResourceBlob(storageKey: string) {
         touchCacheMetaSafely(target);
         return cached;
     }
+    if (isDirectMediaStorageKey(storageKey)) return null;
     const blob = await getOrDownloadResourceBlob(storageKey, target);
     if (blob) objectUrl(target.key, blob);
     return blob;
+}
+
+export function isDirectMediaStorageKey(storageKey?: string) {
+    return Boolean(storageKey && /^direct-media:[A-Za-z0-9_-]{1,80}$/.test(storageKey));
 }
 
 async function getOrDownloadResourceBlob(storageKey: string, target: ResourceCacheMeta) {
@@ -210,13 +216,14 @@ async function readCachedObjectUrl(target: ResourceCacheMeta) {
 }
 
 async function cacheTarget(storageKey: string): Promise<ResourceCacheMeta | null> {
-    const resourceId = resourceIdFromStorageKey(storageKey);
+    const direct = isDirectMediaStorageKey(storageKey);
+    const resourceId = direct ? storageKey.slice("direct-media:".length) : resourceIdFromStorageKey(storageKey);
     if (!resourceId) return null;
     const userScope = getActiveUserScope();
     if (userScope === "guest") throw new Error("游客不能读取远程媒体缓存");
     // resource ID 是不可变资源的稳定标识，文件接口本身负责鉴权。
     // 缓存初始化不能先对每个资源读取一遍元数据，否则首屏会重新形成 N+1 请求。
-    const version = "file";
+    const version = direct ? "direct" : "file";
     return {
         key: `${userScope}:${resourceId}:${version}`,
         userScope,

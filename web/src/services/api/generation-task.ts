@@ -16,15 +16,19 @@ import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 import { buildBackendToolRequests, type ResponseFunctionTool, type ResponseInputMessage, type ToolChoice, type ToolResponseResult } from "@/services/api/image";
 import { assertAgentExchangeBudget } from "@/lib/canvas/agent-context-budget";
+import { parseMediaDescriptor, type MediaDescriptor } from "@/lib/media-descriptor";
+import { resolveDirectTaskMedia } from "@/services/task-media-delivery";
 
 export { logicalModelIDForConfig };
 
 export type BackendGenerationMode = "text" | "image" | "video" | "audio";
 
+type GeneratedImage = { dataUrl: string; mediaDescriptor?: MediaDescriptor; storageKey?: string; width?: number; height?: number; bytes?: number; mimeType?: string };
+
 export type BackendGenerationResult = {
     projectAssetImageStatus?: "bound" | "stale";
     mode?: BackendGenerationMode;
-    images?: Array<{ dataUrl: string; storageKey?: string; width?: number; height?: number; bytes?: number; mimeType?: string }>;
+    images?: GeneratedImage[];
     video?: { dataUrl: string; storageKey?: string; width?: number; height?: number; durationMs?: number; bytes?: number; mimeType?: string };
     audio?: { dataUrl: string; storageKey?: string; durationMs?: number; bytes?: number; mimeType?: string; format?: string };
     audios?: Array<{ dataUrl: string; storageKey?: string; durationMs?: number; bytes?: number; mimeType?: string; format?: string }>;
@@ -281,7 +285,17 @@ async function createAndWaitGenerationTask(options: BackendGenerationTaskOptions
     const task = await createBackendGenerationTask(options, prepared, dependencies);
     const { signal, onTaskUpdate, onTextDelta } = options;
     const completed = await dependencies.waitTask(task.id, { signal, initialTask: task, onTaskUpdate, onTextDelta });
-    return parseBackendGenerationResult(completed);
+    const result = parseBackendGenerationResult(completed);
+    if (result.images?.some((image) => image.mediaDescriptor?.origin === "direct")) {
+        result.images = await Promise.all(
+            result.images.map(async (image) => {
+                if (image.mediaDescriptor?.origin !== "direct") return image;
+                const resolved = await resolveDirectTaskMedia(completed.id, image.mediaDescriptor, signal);
+                return { ...image, dataUrl: resolved.objectUrl, storageKey: resolved.storageKey };
+            }),
+        );
+    }
+    return result;
 }
 
 async function createBackendGenerationTask(options: BackendGenerationTaskOptions, prepared: PreparedGenerationReferences, dependencies: GenerationTaskDependencies) {
@@ -339,6 +353,7 @@ function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepa
             mask: prepared.mask,
             metadata: generationMetadata(config, {
                 ...metadata,
+                ...(!projectId && mode === "image" ? { browserMediaV1: true } : {}),
                 ...(options.clientOperationId ? { clientOperationId: options.clientOperationId } : {}),
                 ...(options.retryOf ? { retryOf: options.retryOf } : {}),
                 ...(options.attemptGroupId ? { attemptGroupId: options.attemptGroupId } : {}),
@@ -559,7 +574,16 @@ export function parseBackendGenerationResult(task: GenerationTask): BackendGener
     if (!task.resultJson) throw new Error("后端任务没有返回结果");
     const result = JSON.parse(task.resultJson) as BackendGenerationResult & { text?: unknown };
     if (!result || typeof result !== "object") throw new Error("后端任务结果格式错误");
-    return { ...result, text: normalizeBackendText(result.text) };
+    return { ...result, ...(result.images?.some((image) => image?.mediaDescriptor) ? { images: result.images.map(readGeneratedImage) } : {}), text: normalizeBackendText(result.text) };
+}
+
+function readGeneratedImage(image: GeneratedImage): GeneratedImage {
+    if (!image?.mediaDescriptor) return image;
+    const mediaDescriptor = parseMediaDescriptor(image.mediaDescriptor);
+    const resourceId = mediaDescriptor.resourceId;
+    if (mediaDescriptor.origin !== "store") return { ...image, mediaDescriptor, dataUrl: "", storageKey: undefined };
+    if (!resourceId || !/^[A-Za-z0-9_-]{1,80}$/.test(resourceId)) throw new Error("生成图片资源标识无效");
+    return { ...image, mediaDescriptor, dataUrl: `/api/resources/${resourceId}/file`, storageKey: resourceStorageKey(resourceId) };
 }
 
 function normalizeBackendText(value: unknown): string | undefined {

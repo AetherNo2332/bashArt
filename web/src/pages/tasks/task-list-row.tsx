@@ -8,7 +8,7 @@ import { useState, type MouseEvent } from "react";
 import { MediaPreview } from "@/components/media-preview";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { formatTaskKind, generationTaskShowsProgress, generationTaskStageLabel } from "@/lib/generation-task-display";
-import type { GenerationTask } from "@/services/api/task-center";
+import { taskPosterURL, taskPreviewURL, type GenerationTask } from "@/services/api/task-center";
 import type { AiConfig } from "@/stores/use-config-store";
 import { formatModelName, getTaskCanvasContext, isTaskActive, isTaskFailed, isTaskRetryBlocked, taskAttentionReason, TaskBilling, TaskDate, taskKindIcon, TaskStatusPill, taskTone } from "./task-shared";
 import { TaskVideoThumbnail } from "./task-video-thumbnail";
@@ -115,9 +115,10 @@ function TaskPreviewThumbnail({ task, onOpen }: { task: GenerationTask; onOpen: 
     const { t } = useTranslation();
     const isVideo = task.previewKind === "video";
     const [unavailableUrl, setUnavailableUrl] = useState("");
-    const thumbnailUrl = isVideo ? task.previewPosterUrl : task.previewUrl;
+    const previewUrl = taskPreviewURL(task);
+    const thumbnailUrl = isVideo ? taskPosterURL(task) : previewUrl;
     const previewUnavailable = Boolean(thumbnailUrl && unavailableUrl === thumbnailUrl);
-    if (!task.previewUrl) {
+    if (!previewUrl) {
         const Icon = taskKindIcon(task);
         return (
             <span className="task-center-thumb" aria-hidden="true">
@@ -137,7 +138,7 @@ function TaskPreviewThumbnail({ task, onOpen }: { task: GenerationTask; onOpen: 
             {thumbnailUrl ? (
                 <MediaPreview src={thumbnailUrl} kind="image" width={64} height={48} loading="lazy" fallbackLabel={t("library.tasks.row.previewUnavailable")} onUnavailable={() => setUnavailableUrl(thumbnailUrl)} />
             ) : (
-                <TaskVideoThumbnail src={task.previewUrl} />
+                <TaskVideoThumbnail src={previewUrl} />
             )}
             {!previewUnavailable ? <span className="task-center-thumb-hover">{isVideo ? <Play aria-hidden="true" /> : <Eye aria-hidden="true" />}</span> : null}
         </button>

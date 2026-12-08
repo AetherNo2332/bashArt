@@ -4,7 +4,7 @@ import { nanoid } from "nanoid";
 import { readImageMeta } from "@/lib/image-utils";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { getResourceAccess, importResourceFromUrl, isResourceUrl, resolveResourceAccessURL, resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey, ResourceUploadError, uploadResourceFile } from "@/services/api/resources";
-import { getCachedResourceBlob, primeResourceBlobCache } from "@/services/resource-blob-cache";
+import { getCachedResourceBlob, getCachedResourceObjectUrl, isDirectMediaStorageKey, primeResourceBlobCache } from "@/services/resource-blob-cache";
 
 export type UploadedImage = {
     url: string;
@@ -80,6 +80,7 @@ function shouldImportRemoteImage(input: string) {
 
 export async function resolveImageUrl(storageKey?: string, fallback = "", options?: { cacheMiss?: boolean; forceRefresh?: boolean }) {
     if (!storageKey) return fallback;
+    if (isDirectMediaStorageKey(storageKey)) return getCachedResourceObjectUrl(storageKey);
     const resourceId = resourceIdFromStorageKey(storageKey);
     if (resourceId) {
         // 远程资源展示直接使用 OSS/CDN 授权地址，不把媒体内容读进浏览器 Blob。
@@ -95,7 +96,7 @@ export async function resolveImageUrl(storageKey?: string, fallback = "", option
 }
 
 export async function getImageBlob(storageKey: string) {
-    if (resourceIdFromStorageKey(storageKey)) return getCachedResourceBlob(storageKey);
+    if (resourceIdFromStorageKey(storageKey) || isDirectMediaStorageKey(storageKey)) return getCachedResourceBlob(storageKey);
     return store.getItem<Blob>(storageKey);
 }
 
