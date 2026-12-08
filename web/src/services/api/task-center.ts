@@ -4,7 +4,7 @@ import { http, apiBaseURL, type BackendEnvelope } from "@/services/api/request";
 import { consumeTaskTextStream, createTaskTextStreamParser, type TaskTextStreamEvent } from "@/services/api/task-text-stream";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 import { observeGenerationTaskStatus, observeGenerationTaskStatuses } from "@/services/generation-completion-tracker";
-import { getActiveSessionScope, getActiveUserScope, isSessionScopeActive } from "@/lib/user-scope";
+import { getActiveSessionScope, isSessionScopeActive } from "@/lib/user-scope";
 
 export type { BackendEnvelope } from "@/services/api/request";
 
@@ -198,6 +198,11 @@ function assertTaskCenterScope(scope: SessionScope | null) {
     if (scope && !isSessionScopeActive(scope)) throw new StaleSessionScopeError();
 }
 
+/** 订阅缝只做静默丢弃；null 表示尚未建立会话快照，保持既有行为。 */
+function isTaskCenterScopeCurrent(scope: SessionScope | null): boolean {
+    return !scope || isSessionScopeActive(scope);
+}
+
 export async function listGenerationTasks(limit = 30, options?: { projectId?: string; activeOnly?: boolean }, dependencies: GenerationTaskListDependencies = defaultGenerationTaskListDependencies, signal?: AbortSignal) {
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const scope = captureTaskCenterScope();
@@ -279,16 +284,16 @@ export function createGenerationTaskSubscriptionService(dependencies: Generation
         controller?: AbortController;
         retry?: ReturnType<typeof setTimeout>;
         failures: number;
-        scope: string;
+        scope: SessionScope | null;
     };
     const entries = new Map<string, Entry>();
     const publish = (entry: Entry, task: GenerationTask) => {
-        if (entry.scope !== getActiveUserScope() || !entry.listeners.size) return;
+        if (!isTaskCenterScopeCurrent(entry.scope) || !entry.listeners.size) return;
         entry.latest = task;
         for (const listener of entry.listeners) listener(task);
     };
     const observe = (id: string, entry: Entry) => {
-        if (entry.observation || !entry.listeners.size || entry.scope !== getActiveUserScope()) return;
+        if (entry.observation || !entry.listeners.size || !isTaskCenterScopeCurrent(entry.scope)) return;
         if (entry.latest && ["succeeded", "failed", "cancelled"].includes(entry.latest.status)) return;
         if (entry.retry) clearTimeout(entry.retry);
         entry.retry = undefined;
@@ -315,7 +320,7 @@ export function createGenerationTaskSubscriptionService(dependencies: Generation
             })
             .finally(() => {
                 entry.observation = undefined;
-                if (controller.signal.aborted || !entry.listeners.size || entry.scope !== getActiveUserScope()) return;
+                if (controller.signal.aborted || !entry.listeners.size || !isTaskCenterScopeCurrent(entry.scope)) return;
                 if (entry.latest && ["succeeded", "failed", "cancelled"].includes(entry.latest.status)) return;
                 const delayMs = Math.min(30_000, 2_000 * 2 ** Math.min(entry.failures++, 4));
                 entry.retry = setTimeout(() => observe(id, entry), delayMs);
@@ -335,13 +340,13 @@ export function createGenerationTaskSubscriptionService(dependencies: Generation
             const ownedEntries = new Map<string, Entry>();
             for (const id of uniqueIds) {
                 const old = entries.get(id);
-                if (old && old.scope !== getActiveUserScope()) {
+                if (old && !isTaskCenterScopeCurrent(old.scope)) {
                     old.controller?.abort();
                     if (old.retry) clearTimeout(old.retry);
                     old.listeners.clear();
                     entries.delete(id);
                 }
-                const entry = entries.get(id) ?? { listeners: new Set<(task: GenerationTask) => void>(), failures: 0, scope: getActiveUserScope() };
+                const entry = entries.get(id) ?? { listeners: new Set<(task: GenerationTask) => void>(), failures: 0, scope: captureTaskCenterScope() };
                 entries.set(id, entry);
                 ownedEntries.set(id, entry);
                 entry.listeners.add(listener);
