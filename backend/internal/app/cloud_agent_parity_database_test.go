@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"yingce/backend/internal/model"
@@ -74,7 +75,7 @@ func TestAgentParityDatabaseHistoryRedoAndConflict(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user"}
 	seedAppCanvasDoc(t, db, &canvas, `{"nodes":[],"connections":[]}`)
-	run, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,7 @@ import { useEffect } from "react";
 
 import { getAuthSession, type AuthSessionPayload } from "@/services/api/auth";
 import { FullScreenLoader } from "@/components/ui/aceternity/full-screen-loader";
-import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
+import { preloadWorkspaceRoute } from "@/routes/workspace-route-modules";
 import { useUserStore } from "@/stores/use-user-store";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 

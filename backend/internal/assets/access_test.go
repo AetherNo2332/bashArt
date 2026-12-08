@@ -48,12 +48,12 @@ func TestResolveAccessPolicyMatrix(t *testing.T) {
 			wantURL:  "https://canvas.example/api/resources/resource-1/file",
 		},
 		{
-			name:     "public CDN uses CDN URL",
-			resource: testReadyResource("aliyun"),
-			setting:  storage.Settings{Provider: "aliyun", CDNBaseURL: "https://media.example.com", Delivery: storage.DeliverySettings{CDNAuthMode: "public"}},
-			options:  AccessOptions{Purpose: PurposeCopy},
-			wantMode: DeliveryCDN,
-			wantURL:  "https://media.example.com/users/user-1/image/test.png",
+			name:       "public CDN falls back to signed origin",
+			resource:   testReadyResource("aliyun"),
+			setting:    storage.Settings{Provider: "aliyun", Endpoint: "https://s3.amazonaws.com", Bucket: "private-bucket", AccessKeyID: "id", AccessKeySecret: "secret", CDNBaseURL: "https://media.example.com", Delivery: storage.DeliverySettings{CDNAuthMode: "public"}},
+			options:    AccessOptions{Purpose: PurposeCopy},
+			wantMode:   DeliveryOrigin,
+			wantReason: "cdn_auth_unconfigured",
 		},
 		{
 			name:     "CDN without supported auth falls back to public origin",
@@ -141,11 +141,13 @@ func TestResolveAccessVariantAndExpiryContract(t *testing.T) {
 	}
 }
 
-func TestResolveDownloadUsesPublicCDNAttachment(t *testing.T) {
+func TestResolveDownloadUsesSignedOriginAttachmentEvenWithPublicCDN(t *testing.T) {
+	outboundtest.PublicDNS(t, "s3.amazonaws.com")
 	now := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	resource := testReadyResource("aliyun")
 	setting := storage.Settings{
 		Provider: "aliyun", CDNBaseURL: "https://media.example.com",
+		Endpoint: "https://s3.amazonaws.com", Bucket: "private-bucket", AccessKeyID: "id", AccessKeySecret: "secret",
 		Delivery: storage.DeliverySettings{CDNAuthMode: "public"},
 	}
 	access, err := ResolveAccess(resource, setting, AccessOptions{Purpose: PurposeDownload, DownloadName: "画布_镜头01.mp4"}, now, testPlatformURL(&[]ResourceVariant{}))
@@ -157,7 +159,7 @@ func TestResolveDownloadUsesPublicCDNAttachment(t *testing.T) {
 		t.Fatal(err)
 	}
 	disposition := parsed.Query().Get("response-content-disposition")
-	if access.Delivery != DeliveryCDN || access.ExpiresAt != nil || parsed.Host != "media.example.com" || !strings.HasPrefix(disposition, "attachment") || !strings.Contains(strings.ToLower(disposition), "utf-8''") {
+	if access.Delivery != DeliveryOrigin || access.ExpiresAt == nil || parsed.Host != "private-bucket.s3.amazonaws.com" || parsed.Query().Get("Signature") == "" || !strings.HasPrefix(disposition, "attachment") || !strings.Contains(strings.ToLower(disposition), "utf-8''") {
 		t.Fatalf("download access = %#v, disposition=%q", access, disposition)
 	}
 }
@@ -212,10 +214,10 @@ func TestBrowserDisplaySupportedSharesResolveAccessPolicy(t *testing.T) {
 		wantReason string
 	}{
 		{
-			name:     "public CDN is displayable",
-			mimeType: "image/png",
-			setting:  storage.Settings{CDNBaseURL: "https://media.example.com", Delivery: storage.DeliverySettings{CDNAuthMode: "public"}},
-			wantOK:   true,
+			name:       "public CDN alone cannot enforce display expiry",
+			mimeType:   "image/png",
+			setting:    storage.Settings{CDNBaseURL: "https://media.example.com", Delivery: storage.DeliverySettings{CDNAuthMode: "public"}},
+			wantReason: "resource_origin_private",
 		},
 		{
 			name:     "public HTTPS origin is displayable",

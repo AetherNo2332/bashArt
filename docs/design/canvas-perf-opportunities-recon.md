@@ -5,6 +5,21 @@
 > 方法：4 路只读子 agent（轮询 / 差量提交 / media+渲染 / 事件总线模块化）+ 主 agent 交叉复核；codegraph 已 `sync`（373 文件变更），用 `query/explore/callers/impact` 辅助取证。
 > 用户核心判断：开销主要在「去轮询化」与「前端优先编辑 + 定时定期批量增量差量提交」，且认为会随 CRUD/三门面落地自然消解。
 
+> **施工状态回填（2026-12-06）**：本文档作为 PR189 侦察基线纳入施工（施工合同 §1 PR189 行：「已合并文档不等于已实施」；合同入库文档 `pr189-implementation-contract.md` §11 登记为 R4）；头部「**只读侦察报告**」状态措辞按原文保留，本文自身不实施任何生产改动，§5 的 P0–P2 为建议而非裁决。
+>
+> **双基线**：原侦察基线 HEAD `f840ae65b`（`replay-4ai-base`）不在本仓库对象库中，本机无法复核，仅作历史基线登记；头部所提及上游同步 commit `54d3f9f62` 对应本仓库 `Merge pull request #178 from AetherNo2332/feat/canvas-s1-align`（对象可达）。现施工基线为 `6a19bbe6a31d24ab56f75b7bada559a4d99f4005`（分支 `codex/pr189-implementation`；根 `VERSION` 现值 `v1.8.3(1b6d378)`）。
+>
+> **版本口径双写**（原基线 → 当前值，均经本仓库核实）：
+> - schema：v116 → v117（`backend/internal/database/migrations_zzzzzzzz_task_canvas_scope.go:14` `CurrentSchemaVersion = 117`；`CHANGELOG.md:25`）。
+> - tool schema：v30 → `cloud-agent-tools/v31`（`backend/internal/app/cloud_agent_tools.go:63`；`CHANGELOG.md:36`）。
+> - 账本：v10 → v10 未变；本仓库唯一可对上的版本常量为 `backend/internal/app/cloud_agent_read_ledger.go:75` `cloudAgentReadFreshnessVersion = 10`，但原文未写明「账本」所指，该对应关系属回填稿引用编号未复核。
+>
+> **后续施工**：按施工合同入库文档 `docs/design/pr189-implementation-contract.md` 的 §9 阶段表（D0–D5）施工，每阶段经 Claude Code 客户端独立复审 PASS 方可进入下一阶段（来源：施工合同 §8 阶段划分；入库文档 §9 阶段表与 §9.3 独立复审纪律，D0 文档亦须复审，§11 登记为 R3）。本文 §5 两条 P0 被 `universal-event-bus-module-proposal.md` §4 引为 E2 的前置业务条件（提案 §4 已单侧点名本文 P0）。
+>
+> **正文与当前代码关系**：§0–§6 证据与 §6 边界声明均按原基线树保留，file:line 未逐条复核；核心结论（后端已投递 `Receipt.Changes`/`documentEpoch`/`eventSeq` 而前端未消费、sync-status 轮询兼载 `agentActive` 与租约状态不可整段删、Redis publish 失败仅告警）与合同 §5「当前已确认的缺口」口径一致。
+>
+> **失配清单（待 D1 核实）**：本次回填按文件名抽查全文 58 处代码/配置引用，均存在于当前代码树，未见明显失配；行号漂移与「账本 v10」对应口径列入 D1 复核。
+
 ## 0. 结论先行
 
 **方向对，但"落地即自然消解"被高估。** 三个关键事实：

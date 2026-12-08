@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -19,6 +21,7 @@ import (
 // frozen inputs, prompt and tools, runtime state, then the holding task.
 type cloudAgentRunDraft struct {
 	userID, parentID   string
+	ids                correlation.IDs
 	scope              *cloudAgentRunScope
 	req                CloudAgentRequest
 	canvas             *model.CanvasProject
@@ -51,7 +54,7 @@ type cloudAgentRunDraft struct {
 	conversationFacts     *cloudAgentConversationFacts
 }
 
-func (s *Service) createCloudAgentRunScoped(userID string, req CloudAgentRequest, parentID string, scope *cloudAgentRunScope) (run *CloudAgentRun, err error) {
+func (s *Service) createCloudAgentRunScoped(ctx context.Context, userID string, req CloudAgentRequest, parentID string, scope *cloudAgentRunScope) (run *CloudAgentRun, err error) {
 	stage := "check"
 	defer func() {
 		var appErr *AppError
@@ -59,7 +62,7 @@ func (s *Service) createCloudAgentRunScoped(userID string, req CloudAgentRequest
 			err = fmt.Errorf("create agent run stage=%s: %w", stage, err)
 		}
 	}()
-	draft := &cloudAgentRunDraft{userID: userID, parentID: parentID, scope: scope, req: req}
+	draft := &cloudAgentRunDraft{userID: userID, parentID: parentID, scope: scope, req: req, ids: correlation.IDsFrom(ctx)}
 	if err := s.checkCloudAgentRunRequest(draft); err != nil {
 		return nil, err
 	}
@@ -484,6 +487,7 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 	// 真实首步报价由首个 PiModelStep 按 Node 的最终信封重新计算并在同一事务里换单。
 	prepare := &creationTaskPreparation{}
 	task, err := s.CreateTask(userID, CreateTaskRequest{ProjectID: agentTaskProjectID(req), Type: "canvas_text", Operation: cloudAgentHoldingOperation, Prompt: req.Prompt, Model: req.Model, LogicalModelID: req.LogicalModelID, Input: input,
+		TraceID: draft.ids.TraceID, RequestID: draft.ids.RequestID,
 		admission: &taskAdmission{ID: id, AgentRunID: id, MaxCharge: int64(math.Floor(req.Budget.MaxCredits * float64(CreditScale))),
 			Status: model.TaskStatusHolding, Stage: "等待首个模型步提交（本轮报价已预留）"},
 		creationPrepare: prepare})
@@ -571,4 +575,15 @@ func (s *Service) cloudAgentRunStoreError(draft *cloudAgentRunDraft, runtimePoli
 
 func cloudAgentParentDefinitionMismatch(capabilities *AgentCapabilitySnapshot, id string) bool {
 	return capabilities != nil && capabilities.DefinitionID != id
+}
+
+type cloudAgentRunScope struct {
+	Workspace             *WorkspaceSnapshot
+	Skills                []cloudAgentSkill
+	ConversationID        string
+	ParentID              string
+	Prepared              *repository.CloudAgentAdmission
+	PresetLookupSnapshots []cloudAgentSkill
+	SkillMountParentID    string
+	ConversationFacts     *cloudAgentConversationFacts
 }

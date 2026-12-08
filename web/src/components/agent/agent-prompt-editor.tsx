@@ -1,23 +1,7 @@
-import { useEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
-import type { AgentReference } from "@/lib/agent/reference";
+import { useEffect, useRef } from "react";
+import type { AgentPromptEditorProps } from "@/types/agent-prompt-editor";
 
-export type AgentPromptEditorProps = {
-    visible?: boolean;
-    value: string;
-    references?: AgentReference[];
-    sendOnEnter?: boolean | "both";
-    disabled?: boolean;
-    onChange: (value: string) => void;
-    onSubmit?: (event: { modifier: boolean; ctrlKey: boolean; metaKey: boolean }) => void;
-    onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
-    onContentSizeChange?: (height: number) => void;
-    className?: string;
-    containerClassName?: string;
-    style?: CSSProperties;
-    placeholder?: string;
-    "aria-label"?: string;
-    includeAssetLibrary?: boolean;
-};
+export type { AgentPromptEditorProps } from "@/types/agent-prompt-editor";
 
 /** Accessible fallback editor for businesses without structured object references. */
 export function AgentPromptEditor({ visible = true, value, sendOnEnter = "both", disabled, onChange, onSubmit, onKeyDown, onContentSizeChange, className, containerClassName, style, placeholder, "aria-label": ariaLabel }: AgentPromptEditorProps) {

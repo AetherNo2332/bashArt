@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"testing"
 
 	"yingce/backend/internal/model"
@@ -22,7 +23,7 @@ func tierRunRequest(prompt, key string) CloudAgentRequest {
 func TestCloudAgentRunFreezesAdvertisedL0OnEmptyCanvas(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
-	run, err := s.CreateCloudAgentRun("user", tierRunRequest("现在画布有几个节点", "tier-empty"), "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", tierRunRequest("现在画布有几个节点", "tier-empty"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +50,7 @@ func TestCloudAgentRunAdvertisesStoryboardWhenScriptNodeExists(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	payload := `{"nodes":[{"id":"board","type":"script","title":"分镜","metadata":{"workflowKind":"script"}}],"connections":[]}`
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, payload)
-	run, err := s.CreateCloudAgentRun("user", tierRunRequest("继续当前画布工作", "tier-script"), "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", tierRunRequest("继续当前画布工作", "tier-script"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func TestCloudAgentEmptyAdvertisedNamesFallBackToEligibleCatalog(t *testing.T) {
 func TestAgentLoadoutIgnoresCanvasInventoryChanges(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, tierPayload())
-	view, err := s.CreateCloudAgentRun("user", tierRunRequest("节点数量", "workflow-loadout"), "")
+	view, err := s.CreateCloudAgentRun(context.Background(), "user", tierRunRequest("节点数量", "workflow-loadout"), "")
 	if err != nil {
 		t.Fatal(err)
 	}

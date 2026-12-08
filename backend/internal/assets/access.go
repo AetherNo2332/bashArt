@@ -10,54 +10,7 @@ import (
 	"yingce/backend/internal/storage"
 )
 
-type AccessPurpose string
-type ResourceVariant string
-type DeliveryMode string
-
-const (
-	PurposeDisplay         AccessPurpose   = "display"
-	PurposeCopy            AccessPurpose   = "copy"
-	PurposeDownload        AccessPurpose   = "download"
-	PurposeProcess         AccessPurpose   = "browser-process"
-	PurposeEcommerceExport AccessPurpose   = "ecommerce-export"
-	PurposeProvider        AccessPurpose   = "provider-input"
-	VariantOriginal        ResourceVariant = "original"
-	VariantPlayback        ResourceVariant = "playback"
-	// VariantThumbnail 是画布展示档位；缩略图未生成前回落原件，保证请求不会因变体失败而退回平台重定向。
-	VariantThumbnail ResourceVariant = "thumbnail"
-	DeliveryCDN      DeliveryMode    = "cdn"
-	DeliveryOrigin   DeliveryMode    = "origin"
-	DeliveryLocal    DeliveryMode    = "platform-local"
-	DeliveryProxy    DeliveryMode    = "platform-proxy"
-)
-
-// AccessOptions contains use intent, never a client-controlled authorization or transport override.
-type AccessOptions struct {
-	Purpose      AccessPurpose   `json:"purpose"`
-	Variant      ResourceVariant `json:"variant"`
-	DownloadName string          `json:"downloadName,omitempty"`
-	ExpiresAt    time.Time       `json:"-"`
-	DescribeOnly bool            `json:"-"`
-}
-
-type AccessRequest struct {
-	ResourceID string `json:"resourceId"`
-	AccessOptions
-}
-
-type ResourceAccess struct {
-	ResourceID       string          `json:"resourceId"`
-	RequestedVariant ResourceVariant `json:"requestedVariant"`
-	ActualVariant    ResourceVariant `json:"actualVariant"`
-	URL              string          `json:"url"`
-	Delivery         DeliveryMode    `json:"delivery"`
-	IssuedAt         time.Time       `json:"issuedAt"`
-	ExpiresAt        *time.Time      `json:"expiresAt"`
-	RefreshAt        time.Time       `json:"refreshAt"`
-	Revision         string          `json:"revision"`
-	FallbackReason   string          `json:"fallbackReason,omitempty"`
-}
-
+// AccessError 统一资源访问失败的 HTTP 状态与 reason。
 func AccessError(status int, reason, message string) *kernel.AppError {
 	err := kernel.NewAppError(status, message)
 	err.Reason = kernel.ErrorReason(reason)
@@ -149,13 +102,6 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 		// A redirect cannot enforce our attachment and sandbox response headers.
 		access.Delivery = DeliveryProxy
 		access.FallbackReason = "attachment_required"
-	} else if options.Purpose == PurposeDownload && setting.Delivery.CDNAuthMode == "public" && storage.CDNEnabled(setting) {
-		// Public COS/OSS CDN deployments can forward this response override to
-		// their origin. Keeping it on the download-only URL lets images and
-		// videos continue to use their normal inline CDN URL for display.
-		access.URL, err = storage.PublicCDNObjectDownloadURL(setting, resource.ObjectKey, options.DownloadName)
-		access.Delivery = DeliveryCDN
-		access.ExpiresAt = nil
 	} else if options.Purpose == PurposeDownload {
 		// Cross-origin `a[download]` is only advisory. A real browser download must
 		// therefore be enforced by the object store response itself. Downloads use
@@ -174,12 +120,9 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 		} else {
 			return nil, AccessError(503, reason, message)
 		}
-	} else if storage.CDNEnabled(setting) {
+	} else if storage.SignedCDNEnabled(setting) {
 		access.URL, err = storage.SignCDNURL(setting, resource.ObjectKey, expires)
 		access.Delivery = DeliveryCDN
-		if setting.Delivery.CDNAuthMode == "public" {
-			access.ExpiresAt = nil
-		}
 	} else {
 		if signedAt.IsZero() {
 			access.URL, err = storage.SignedOriginObjectURL(setting, resource.ObjectKey, expires)
@@ -212,7 +155,7 @@ func BrowserDisplaySupported(mimeType string, setting storage.Settings) (reason,
 	if !InlineMediaType(mimeType) {
 		return "", "", true
 	}
-	if storage.CDNEnabled(setting) || (!setting.Delivery.RequireCDN && storage.PublicOrigin(setting)) {
+	if storage.SignedCDNEnabled(setting) || (!setting.Delivery.RequireCDN && storage.PublicOrigin(setting)) {
 		return "", "", true
 	}
 	if setting.Delivery.RequireCDN {

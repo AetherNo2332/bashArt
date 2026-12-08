@@ -107,6 +107,14 @@ func (s *Service) serializeAdmittedTaskInput(req CreateTaskRequest, normalizedIn
 }
 
 func (s *Service) persistAdmittedTask(userID string, req CreateTaskRequest, task *model.Task, normalizedInput map[string]any, billingOrder *model.BillingOrder, policy RuntimePolicySetting) (*model.Task, error) {
+	// Ecommerce-agent 策划提交在同一事务里写控制面绑定；其他任务返回 nil 钩子。
+	if req.afterTaskCreate == nil {
+		hook, err := s.EcommerceCreateTaskHook(userID, task.ProjectID, normalizedInput)
+		if err != nil {
+			return nil, err
+		}
+		req.afterTaskCreate = hook
+	}
 	value, err := taskmod.PersistAdmitted(persistHost{service: s, req: req, policy: policy}, taskmod.PersistRequest{
 		UserID: userID, Task: task, Input: normalizedInput, Order: billingOrder,
 		ClientOperationID: req.ClientOperationID, ActiveTaskLimit: policy.Task.ActiveTaskLimit,

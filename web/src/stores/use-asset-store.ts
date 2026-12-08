@@ -8,7 +8,7 @@ import { parseAssetStorageDocumentRecovering, rebaseAssetSnapshot, serializeAsse
 import { parseCanvasStorageDocument } from "@/lib/canvas/canvas-storage-revision";
 import { sha256Hex } from "@/lib/sha256";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { activeUserPartition } from "@/lib/user-scope";
 import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { cleanupUnusedImages, collectImageStorageKeys, resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { cleanupUnusedMedia, collectMediaStorageKeys, resolveMediaUrl } from "@/services/file-storage";
@@ -119,7 +119,7 @@ const generationAssetDefaults = new Map<string, Map<string, Asset>>();
 
 // 只记录本次实际创建的生成输入，不能把重读的缓存（可能已编辑）当作默认值。
 export function getGenerationAssetDefaults(id: string): Asset | undefined {
-    return generationAssetDefaults.get(getActiveUserScope())?.get(id);
+    return generationAssetDefaults.get(activeUserPartition())?.get(id);
 }
 
 function recordAssetStorageDocument(scope: string, document: AssetStorageDocument) {
@@ -207,7 +207,7 @@ function trackAssetOperation<T>(operation: Promise<T>) {
 }
 
 function persistAssetState(name: string, value: StorageValue<AssetStore>) {
-    const scope = getActiveUserScope();
+    const scope = activeUserPartition();
     const nextAssets = value.state.assets.map(parseAssetRecord);
     const queued = queuedAssetPersists.get(scope);
     const observed = observedAssetPersists.get(scope);
@@ -270,7 +270,7 @@ export async function flushAssetStorePersistence() {
 
 const assetStorage: PersistStorage<AssetStore> = {
     getItem: async (name) => {
-        const scope = getActiveUserScope();
+        const scope = activeUserPartition();
         const value = await localForageStorageForScope(scope).getItem(name);
         if (!value) {
             assetMemoryStates.set(scope, { assets: [] });
@@ -295,7 +295,7 @@ const assetStorage: PersistStorage<AssetStore> = {
     },
     setItem: persistAssetState,
     removeItem: (name) => {
-        const scope = getActiveUserScope();
+        const scope = activeUserPartition();
         return localForageStorageForScope(scope).removeItem(name);
     },
 };
@@ -345,7 +345,7 @@ export const useAssetStore = create<AssetStore>()(
                 return id;
             },
             addGenerationAsset: (effectKey, asset, signal) => {
-                const scope = getActiveUserScope();
+                const scope = activeUserPartition();
                 const publicationBase = observedAssetPersists.get(scope) ?? { assets: get().assets, revision: 0 };
                 return trackGenerationAssetOperation(
                     scope,
@@ -434,7 +434,7 @@ export const useAssetStore = create<AssetStore>()(
             removeAsset: async (id) => get().removeAssets([id]),
             removeAssets: async (ids) => {
                 const removedIds = new Set(ids);
-                for (const id of ids) generationAssetDefaults.get(getActiveUserScope())?.delete(id);
+                for (const id of ids) generationAssetDefaults.get(activeUserPartition())?.delete(id);
                 let remainingAssets: Asset[] = [];
                 let hasLocalMedia = false;
                 set((state) => {
@@ -453,7 +453,7 @@ export const useAssetStore = create<AssetStore>()(
             },
             replaceAssets: (assets) => set({ assets: assets.map(parseAssetRecord) }),
             cleanupImages: async (extra) => {
-                const scope = getActiveUserScope();
+                const scope = activeUserPartition();
                 const frozenExtraImageKeys = collectImageStorageKeys(extra);
                 const frozenExtraMediaKeys = collectMediaStorageKeys(extra);
                 await new Promise<void>((resolve, reject) => {

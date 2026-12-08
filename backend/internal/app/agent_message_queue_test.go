@@ -83,7 +83,7 @@ func TestAgentMessageQueueStopInvalidatesPreparedAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	var admission repository.CloudAgentAdmission
-	if _, err = s.createCloudAgentRunScoped("user", input.Request, root.ID, &cloudAgentRunScope{Prepared: &admission}); err != nil {
+	if _, err = s.createCloudAgentRunScoped(context.Background(), "user", input.Request, root.ID, &cloudAgentRunScope{Prepared: &admission}); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := s.repo.CreditAccount("user")
@@ -212,7 +212,7 @@ func TestAgentMessageQueueQuestionRequiresExplicitAnswer(t *testing.T) {
 	if err != nil || view.AwaitingQuestionID == "" {
 		t.Fatalf("question: %+v %v", view, err)
 	}
-	if _, err := s.CreateCloudAgentRun("user", input.Request, root.ID); err == nil {
+	if _, err := s.CreateCloudAgentRun(context.Background(), "user", input.Request, root.ID); err == nil {
 		t.Fatal("old endpoint bypassed question")
 	}
 	answer := queueTestInput(root.ID, "explicit-user-answer", "interject")
@@ -283,7 +283,7 @@ func TestAgentMessageQueueWaitingConversationDoesNotStarveReadyOne(t *testing.T)
 	}
 	request := agentTestRequest()
 	request.IdempotencyKey = "other-conversation-root"
-	other, err := s.CreateCloudAgentRun("user", request, "")
+	other, err := s.CreateCloudAgentRun(context.Background(), "user", request, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +572,7 @@ func TestAgentMessageQueueExpiredPreparationCannotOvertakePromotion(t *testing.T
 		t.Fatal(err)
 	}
 	var admission repository.CloudAgentAdmission
-	if _, err := s.createCloudAgentRunScoped("user", request, root.ID, &cloudAgentRunScope{Prepared: &admission}); err != nil {
+	if _, err := s.createCloudAgentRunScoped(context.Background(), "user", request, root.ID, &cloudAgentRunScope{Prepared: &admission}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Model(&model.AgentQueuedMessage{}).Where("id = ?", first).Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {

@@ -5,7 +5,18 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerDramaLifecycleRoutes(r *gin.RouterGroup, svc *service.Service) {
+// dramaLifecycleService 是启动/暂停、队列与放行路由消费的窄接口。
+type dramaLifecycleService interface {
+	dramaAuth
+	SetDramaRunning(userID string, projectID string, running bool) (service.DramaSummary, error)
+	RetryFailedDrama(userID, projectID string) (map[string]any, error)
+	DramaJobs(userID string, projectID string, limit int) ([]service.DramaJobView, error)
+	ReleaseDramaMedia(userID string, projectID string, req service.ReleaseDramaMediaRequest) (service.DramaSummary, error)
+	DramaJobDetail(userID string, projectID string, jobID string) (service.DramaJobDetail, error)
+	RegenerateDramaCasts(userID, projectID string, req service.RegenerateDramaCastsRequest) (map[string]any, error)
+}
+
+func registerDramaLifecycleRoutes(r *gin.RouterGroup, svc dramaLifecycleService) {
 	r.POST("/dramas/:id/start", dramaRoute(svc, 0, func(c *gin.Context, userID string) (any, error) {
 		return svc.SetDramaRunning(userID, c.Param("id"), true)
 	}))

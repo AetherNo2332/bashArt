@@ -12,8 +12,12 @@ import (
 
 	"gorm.io/gorm"
 
+	"yingce/backend/internal/assets"
+	"yingce/backend/internal/audit"
+	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
+	"yingce/backend/internal/redact"
 	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
 )
@@ -110,6 +114,9 @@ func recoverProtocolMedia(ctx context.Context, config providerConfig, mode strin
 	}
 	if task.MediaRecoveryJSON != "" {
 		result, err := s.resumeTaskMedia(ctx, task)
+		return result, true, err
+	}
+	if result, ok, err := s.planBrowserTaskMedia(ctx, task, config, mode, references); ok || err != nil {
 		return result, true, err
 	}
 	checkpoint := &mediaCheckpoint{Mode: mode, StartedAt: time.Now()}
@@ -234,7 +241,7 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 			}
 		}
 		url := resourceFileURL(resource.ID)
-		items = append(items, map[string]interface{}{"dataUrl": url, "url": url, "resourceId": resource.ID, "storageKey": "resource:" + resource.ID, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs})
+		items = append(items, map[string]interface{}{"mediaDescriptor": assets.StoredMediaDescriptor(resource), "dataUrl": url, "url": url, "resourceId": resource.ID, "storageKey": "resource:" + resource.ID, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs})
 	}
 	result = map[string]interface{}{"mode": checkpoint.Mode}
 	if checkpoint.Mode == "image" {
@@ -389,7 +396,7 @@ func (s *Service) RecoverTaskMedia(userID, id string) (*model.Task, error) {
 // AdminRecoverTaskMedia 由管理员把“作品已生成但保存失败”的任务重新排队保存。
 // 与用户重试不同：不受手动次数限制，重新给满自动重试窗口，并且可以处理已退款订单。
 // 订单已退款时必须明确选择补扣（charge）或免除（waive）。
-func (s *Service) AdminRecoverTaskMedia(actor *model.User, logID string, refundedBilling string) (result *model.Task, returnErr error) {
+func (s *Service) AdminRecoverTaskMedia(ctx context.Context, actor *model.User, logID string, refundedBilling string) (result *model.Task, returnErr error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
@@ -419,14 +426,23 @@ func (s *Service) AdminRecoverTaskMedia(actor *model.User, logID string, refunde
 	billingStatus := ""
 	refundedBilling = strings.TrimSpace(refundedBilling)
 	defer func() {
-		outcome := "requeued"
+		reason := audit.ReasonRequeued
 		if returnErr != nil {
-			outcome = "failed"
+			reason = audit.ReasonFailed
 		}
-		_ = s.appendAdminAudit(actor, "api_log.recover_task_media", "api_call_log", log.ID, "人工恢复作品保存", map[string]any{
+		metadata := audit.Metadata{
 			"apiCallLogId": log.ID, "taskId": task.ID, "billingOrderId": task.BillingOrderID, "billingStatus": billingStatus,
-			"refundedBilling": refundedBilling, "outcome": outcome, "error": errorString(returnErr),
-		})
+			"refundedBilling": refundedBilling, "outcome": string(reason), "error": truncateRunes(redact.Text(errorString(returnErr)), 500),
+		}
+		ids := correlation.IDsFrom(ctx)
+		event := audit.NewEvent(actor.ID, audit.ActionRecoverTaskMedia, audit.TargetAPICallLog, log.ID).
+			WithSummary("人工恢复作品保存").
+			WithReason(reason).
+			WithCorrelation(ids.RequestID, ids.TraceID).
+			WithMetadata(metadata)
+		if auditErr := audit.WithAudit(ctx, s.repo, event); auditErr != nil {
+			returnErr = errors.Join(returnErr, auditErr)
+		}
 	}()
 	if task.MediaRecoveryJSON == "" {
 		return nil, BadAuthRequest("该任务没有作品恢复信息，请改用查询上游或 URL 转存")

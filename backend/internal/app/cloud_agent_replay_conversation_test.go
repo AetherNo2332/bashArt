@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func replayConversationPresetAdmission(t *testing.T) {
 	updateAppCanvasDoc(t, db, canvas, `{"nodes":[{"id":"source","type":"text","title":"正文","metadata":{"content":"子会话输入"}}],"connections":[]}`)
 	req := agentTestRequest()
 	req.SkillIDs = []string{"recipe"}
-	parent, err := s.CreateCloudAgentRun("user", req, "")
+	parent, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

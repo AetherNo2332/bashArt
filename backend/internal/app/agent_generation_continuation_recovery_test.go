@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -70,7 +71,7 @@ func TestGenerationContinuationRestartExpiredLeaseAndCompetingInstances(t *testi
 		t.Fatal(err)
 	}
 	var stale repository.CloudAgentAdmission
-	if _, err = s.createCloudAgentRunScoped("user", request, source.ID, &cloudAgentRunScope{Prepared: &stale}); err != nil {
+	if _, err = s.createCloudAgentRunScoped(context.Background(), "user", request, source.ID, &cloudAgentRunScope{Prepared: &stale}); err != nil {
 		t.Fatal(err)
 	}
 	before, err := s.repo.CreditAccount("user")

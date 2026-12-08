@@ -1,4 +1,4 @@
-import type { InsertAssetPayload } from "@/components/canvas/asset-picker-modal";
+import type { InsertAssetPayload } from "@/types/canvas";
 import type { Asset } from "@/stores/use-asset-store";
 
 const ASSET_PARAM = "asset";

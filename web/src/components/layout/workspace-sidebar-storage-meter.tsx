@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useAccountFileStorageUsage } from "@/hooks/use-account-file-storage-usage";
 import { accountStorageMeter, accountStorageStateMessage } from "@/lib/account-storage-usage";
 import { cn } from "@/lib/utils";
-import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
+import { preloadWorkspaceRoute } from "@/routes/workspace-route-modules";
 import { progressFillStyle } from "@/lib/progress-fill";
 
 function StorageGlyph() {

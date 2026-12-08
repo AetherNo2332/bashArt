@@ -23,14 +23,15 @@ func TestOwnerClosesUncertaintyWithoutResubmitting(t *testing.T) {
 	header.BaseRevision = snap.Revision
 	viewer := p
 	viewer.Role = "viewer"
-	if _, err = s.ResolveUncertainty(context.Background(), viewer, h.TaskID, header); err == nil {
+	engine := testMaterializer(repo, cs)
+	if _, err = engine.ResolveUncertainty(context.Background(), viewer, h.TaskID, header); err == nil {
 		t.Fatal("viewer closed uncertainty")
 	}
-	receipt, err := s.ResolveUncertainty(context.Background(), p, h.TaskID, header)
+	receipt, err := engine.ResolveUncertainty(context.Background(), p, h.TaskID, header)
 	if err != nil {
 		t.Fatal(err)
 	}
-	repeat, err := s.ResolveUncertainty(context.Background(), p, h.TaskID, header)
+	repeat, err := engine.ResolveUncertainty(context.Background(), p, h.TaskID, header)
 	if err != nil || receipt.EventSeq != repeat.EventSeq {
 		t.Fatal("resolution retry differed")
 	}

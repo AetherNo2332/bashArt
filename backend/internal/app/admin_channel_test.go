@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/outbound/outboundtest"
 	"yingce/backend/internal/repository"
@@ -64,7 +65,7 @@ func TestUpdateSystemChannelEnabledOnlySkipsOutboundResolution(t *testing.T) {
 		t.Fatal(err)
 	}
 	disabled := false
-	updated, err := svc.UpdateSystemChannel(admin, channel.ID, ChannelRequest{Enabled: &disabled})
+	updated, err := svc.UpdateSystemChannel(context.Background(), admin, channel.ID, ChannelRequest{Enabled: &disabled})
 	if err != nil {
 		t.Fatalf("UpdateSystemChannel() should not resolve the stored URL for an enabled-only patch: %v", err)
 	}
@@ -139,7 +140,7 @@ func TestDuplicateSystemChannelCopiesSecretsModelsAndPriceTiers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	copied, err := svc.DuplicateSystemChannel(admin, source.ID)
+	copied, err := svc.DuplicateSystemChannel(context.Background(), admin, source.ID)
 	if err != nil {
 		t.Fatalf("DuplicateSystemChannel() error = %v", err)
 	}
@@ -636,10 +637,56 @@ func newChannelModelTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.ModelChannel{}, &model.ChannelModel{}, &model.ChannelModelPriceTier{}, &model.LogicalModel{}, &model.LogicalModelRevision{}, &model.LogicalModelRoute{}, &model.Task{}, &model.IDSequence{}, &model.User{}, &model.UserGroup{}, &model.UserGroupChannel{}, &model.SystemSetting{}); err != nil {
+	if err := db.AutoMigrate(&model.ModelChannel{}, &model.ChannelModel{}, &model.ChannelModelPriceTier{}, &model.LogicalModel{}, &model.LogicalModelRevision{}, &model.LogicalModelRoute{}, &model.Task{}, &model.IDSequence{}, &model.User{}, &model.UserGroup{}, &model.UserGroupChannel{}, &model.SystemSetting{}, &model.AdminAuditEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	return &Service{repo: repository.New(db)}, db
+}
+
+func TestSystemChannelWritesCorrelatedAuditWithoutSecrets(t *testing.T) {
+	svc, db := newChannelModelTestService(t)
+	svc.dataDir = t.TempDir()
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+	ctx := correlation.WithRequest(context.Background(), correlation.IDs{RequestID: "req-channel-1", TraceID: "trace-channel-1"})
+	created, err := svc.CreateSystemChannel(ctx, admin, ChannelRequest{
+		Name: "Audited", BaseURL: "https://8.8.8.8/v1", APIKey: "api-key-secret", SecretKey: "secret-key-secret",
+		Headers: []OutboundHeader{{Name: "X-Tenant-Key", Value: "header-secret"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event model.AdminAuditEvent
+	if err := db.Where("action = ? AND target_id = ?", "channel.create", created.ID).First(&event).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(event.MetadataJSON, `"audit_request_id":"req-channel-1"`) || !strings.Contains(event.MetadataJSON, `"audit_trace_id":"trace-channel-1"`) {
+		t.Fatalf("audit correlation missing: %s", event.MetadataJSON)
+	}
+	for _, leaked := range []string{"api-key-secret", "secret-key-secret", "header-secret", "8.8.8.8"} {
+		if strings.Contains(event.MetadataJSON, leaked) || strings.Contains(event.Summary, leaked) {
+			t.Fatalf("audit leaked %q: %s %s", leaked, event.Summary, event.MetadataJSON)
+		}
+	}
+}
+
+func TestSystemChannelAuditFailureRollsBackBusinessWrite(t *testing.T) {
+	svc, db := newChannelModelTestService(t)
+	svc.dataDir = t.TempDir()
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+	if err := db.Migrator().DropTable(&model.AdminAuditEvent{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := correlation.WithRequest(context.Background(), correlation.IDs{RequestID: "req-channel-2", TraceID: "trace-channel-2"})
+	if _, err := svc.CreateSystemChannel(ctx, admin, ChannelRequest{Name: "Must roll back", BaseURL: "https://8.8.8.8/v1", APIKey: "key"}); err == nil {
+		t.Fatal("channel create succeeded without an audit write")
+	}
+	var channels int64
+	if err := db.Model(&model.ModelChannel{}).Count(&channels).Error; err != nil {
+		t.Fatal(err)
+	}
+	if channels != 0 {
+		t.Fatalf("channel row committed without audit: %d", channels)
+	}
 }
 
 func intPtr(value int) *int { return &value }

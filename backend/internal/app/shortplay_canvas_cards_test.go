@@ -64,15 +64,15 @@ func TestInjectShortplayAssetCardsIsIdempotentAndKeepsUserPosition(t *testing.T)
 	if err := svc.repo.UpdateShortplayEpisodeAssetIDs("sp-cards-ep1", "[1]"); err != nil {
 		t.Fatal(err)
 	}
-	svc.injectShortplayAssetCards("sp-cards")
+	shortplayDomain(t, svc).InjectAssetCards("sp-cards")
 
 	nodes := readCanvasNodes(t, db, "sp-cards-c1")
 	cards := 0
 	for _, node := range nodes {
-		if node["type"] == shortplayAssetNodeType {
+		if node["type"] == shortplay.AssetNodeType {
 			cards++
 			metadata, _ := node["metadata"].(map[string]any)
-			if shortplayMetadataAssetID(metadata["shortplayAssetId"]) != asset.ID {
+			if shortplay.MetadataAssetID(metadata["shortplayAssetId"]) != asset.ID {
 				t.Fatalf("card asset id = %v", metadata["shortplayAssetId"])
 			}
 			if metadata["shortplayAssetCategory"] != shortplay.AssetCharacter {
@@ -90,7 +90,7 @@ func TestInjectShortplayAssetCardsIsIdempotentAndKeepsUserPosition(t *testing.T)
 	// 模拟用户拖动卡片：重跑注入只刷新内容，不动位置。
 	position := map[string]any{"x": 900.0, "y": 640.0}
 	for index := range nodes {
-		if nodes[index]["type"] == shortplayAssetNodeType {
+		if nodes[index]["type"] == shortplay.AssetNodeType {
 			nodes[index]["position"] = position
 		}
 	}
@@ -98,13 +98,13 @@ func TestInjectShortplayAssetCardsIsIdempotentAndKeepsUserPosition(t *testing.T)
 	if err := svc.repo.UpsertCanvasDocument(&afterFirst, doc); err != nil {
 		t.Fatal(err)
 	}
-	svc.injectShortplayAssetCards("sp-cards")
+	shortplayDomain(t, svc).InjectAssetCards("sp-cards")
 	nodes = readCanvasNodes(t, db, "sp-cards-c1")
 	if len(nodes) != 2 {
 		t.Fatalf("nodes after re-inject = %d, want 2", len(nodes))
 	}
 	for _, node := range nodes {
-		if node["type"] != shortplayAssetNodeType {
+		if node["type"] != shortplay.AssetNodeType {
 			continue
 		}
 		got := node["position"].(map[string]any)
@@ -117,7 +117,7 @@ func TestInjectShortplayAssetCardsIsIdempotentAndKeepsUserPosition(t *testing.T)
 	if err := db.First(&beforeIdle, "id = ?", "sp-cards-c1").Error; err != nil {
 		t.Fatal(err)
 	}
-	svc.injectShortplayAssetCards("sp-cards")
+	shortplayDomain(t, svc).InjectAssetCards("sp-cards")
 	var afterIdle model.CanvasProject
 	if err := db.First(&afterIdle, "id = ?", "sp-cards-c1").Error; err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ func TestPlaceShortplayAssetCardsBindsEpisodeAndInjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := shortplayIntList(episode.AssetIDsJSON); len(got) != 2 {
+	if got := shortplay.SplitEpisodeNumbersJSON(episode.AssetIDsJSON); len(got) != 2 {
 		t.Fatalf("episode asset ids = %v", got)
 	}
 	row, err := svc.repo.ShortplayAssetByID("sp-place", second.ID)
@@ -166,7 +166,7 @@ func TestPlaceShortplayAssetCardsBindsEpisodeAndInjects(t *testing.T) {
 	nodes := readCanvasNodes(t, db, "sp-place-c2")
 	cards := 0
 	for _, node := range nodes {
-		if node["type"] == shortplayAssetNodeType {
+		if node["type"] == shortplay.AssetNodeType {
 			cards++
 		}
 	}
@@ -180,7 +180,7 @@ func TestAdoptShortplayAssetCreatesRowAndProjectsCard(t *testing.T) {
 	seedShortplay(t, db, "owner", "p-adopt", "sp-adopt")
 	seedShortplayCanvas(t, db, "owner", "p-adopt", "sp-adopt-c1", []map[string]any{storyInputNode()})
 	seedShortplayCanvas(t, db, "owner", "", "free-canvas", []map[string]any{{
-		"id": "local-card", "type": shortplayAssetNodeType, "title": "临时角色",
+		"id": "local-card", "type": shortplay.AssetNodeType, "title": "临时角色",
 		"position": map[string]any{"x": 0.0, "y": 0.0}, "width": 264.0, "height": 352.0,
 		"metadata": map[string]any{
 			"content": "路边卖伞的姑娘", "shortplayAssetCategory": "character",
@@ -207,12 +207,12 @@ func TestAdoptShortplayAssetCreatesRowAndProjectsCard(t *testing.T) {
 	}
 	cards := 0
 	for _, node := range readCanvasNodes(t, db, "sp-adopt-c1") {
-		if node["type"] != shortplayAssetNodeType {
+		if node["type"] != shortplay.AssetNodeType {
 			continue
 		}
 		cards++
 		metadata, _ := node["metadata"].(map[string]any)
-		if shortplayMetadataAssetID(metadata["shortplayAssetId"]) != result.AssetID {
+		if shortplay.MetadataAssetID(metadata["shortplayAssetId"]) != result.AssetID {
 			t.Fatalf("projected card asset id = %v", metadata["shortplayAssetId"])
 		}
 	}
@@ -226,7 +226,7 @@ func TestAdoptShortplayAssetCreatesRowAndProjectsCard(t *testing.T) {
 			continue
 		}
 		metadata, _ := node["metadata"].(map[string]any)
-		if shortplayMetadataAssetID(metadata["shortplayAssetId"]) != 0 {
+		if shortplay.MetadataAssetID(metadata["shortplayAssetId"]) != 0 {
 			t.Fatalf("source card was promoted in place: %#v", metadata)
 		}
 	}
@@ -266,7 +266,7 @@ func TestPlaceShortplayAssetCardsCreatesMissingEpisodeCanvas(t *testing.T) {
 	nodes := creationMaps(doc["nodes"])
 	cards := 0
 	for _, node := range nodes {
-		if stringValue(node["type"]) == shortplayAssetNodeType {
+		if stringValue(node["type"]) == shortplay.AssetNodeType {
 			cards++
 		}
 	}

@@ -8,6 +8,7 @@ import type { CameraControlOptions } from "@/lib/canvas/camera-prompt-library";
 import type { SrtEntry, SubtitleHighlight, SubtitleStyle } from "@/types/timeline";
 import type { GenerationSpec, ReferenceBinding } from "@/lib/canvas/generation-contract.generated";
 import type { GenerationTask } from "@/services/api/task-center";
+import type { AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 import type { PrevisShot } from "@/types/previs";
@@ -66,6 +67,7 @@ export type StoryboardShotDuration = "auto" | "5" | "10" | "15" | "30";
 export type StoryboardShotCount = "auto" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10";
 export type StoryboardVideoInputMode = "direct" | "keyframe";
 export type CanvasGenerationMode = "text" | "image" | "video" | "audio";
+export type CanvasNodeGenerationMode = CanvasGenerationMode;
 export type CanvasGenerationBatchMode = "storyboard_image" | "storyboard_video" | "action_board" | "batch_image";
 export type CanvasGenerationBatchStatus = "queued" | "running" | "partial_failed" | "completed" | "cancelled";
 export type CanvasGenerationBatchItemStatus = "waiting" | "submitting" | "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -180,6 +182,85 @@ export type CanvasBatchInputSnapshot = {
         audioCount: number;
     };
 };
+
+export type CharacterGenerationReference = {
+    nodeId: string;
+    assetId: string;
+    requestedVersionId?: string;
+};
+
+export type ResolvedCharacterVoice = {
+    assetId: string;
+    versionId: string;
+    characterName: string;
+    voiceKey: string;
+    sampleResourceId?: string;
+    language?: string;
+    voiceAge?: string;
+    timbre?: string;
+    deliveryInstructions?: string;
+    instructions: string;
+};
+
+export type NodeGenerationContext = {
+    prompt: string;
+    referenceImages: ReferenceImage[];
+    referenceVideos: ReferenceVideo[];
+    referenceAudios: ReferenceAudio[];
+    /** 图片和角色卡主图在最终 image URL 列表中的槽位顺序。 */
+    referenceImageSlots: Array<{ nodeId: string; kind: "image" | "character"; imageId?: string }>;
+    characterReferences: CharacterGenerationReference[];
+    resolvedCharacterVersions: Array<{ assetId: string; versionId: string }>;
+    resolvedCharacterVoices: ResolvedCharacterVoice[];
+    textCount: number;
+    imageCount: number;
+    videoCount: number;
+    audioCount: number;
+};
+
+export type NodeGenerationInput = {
+    nodeId: string;
+    type: "text" | "image" | "video" | "audio" | "character";
+    sourceKind?: "drawing";
+    title: string;
+    previewUrl?: string;
+    alwaysIncludeText?: boolean;
+    text?: string;
+    image?: ReferenceImage;
+    video?: ReferenceVideo;
+    audio?: ReferenceAudio;
+    character?: CharacterGenerationReference;
+};
+
+export type CanvasImageAngleParams = {
+    horizontalAngle: number;
+    pitchAngle: number;
+    cameraDistance: number;
+    wideAngle: boolean;
+};
+
+export type InsertAssetPayload =
+    | { kind: "text"; content: string; title: string; assetId?: string }
+    | { kind: "image"; dataUrl: string; title: string; url?: string; storageKey?: string; width?: number; height?: number; bytes?: number; mimeType?: string; assetId?: string }
+    | { kind: "video"; url: string; title: string; storageKey?: string; width?: number; height?: number; durationMs?: number; hasAudio?: boolean; bytes?: number; mimeType?: string; assetId?: string }
+    | { kind: "audio"; url: string; title: string; storageKey?: string; durationMs?: number; bytes?: number; mimeType?: string; assetId?: string }
+    | {
+          kind: "character";
+          title: string;
+          assetId: string;
+          versionId: string;
+          prompt: string;
+          aliases: string[];
+          definition: Record<string, unknown>;
+          coverUrl?: string;
+          visualStatus: string;
+          voiceStatus: string;
+          voiceName?: string;
+          voiceProfile?: { name: string; provider: string; language: string; timbre: string };
+          voiceInstructions?: string;
+      };
+
+export type BatchGenerationSettings = Pick<AiConfig, "model" | "imageModel" | "imageResolution" | "imageParameters" | "quality" | "size" | "transparentBackground" | "count"> & { cameraControl?: CameraControlOptions };
 
 export type CanvasGenerationBatchItem = {
     id: string;

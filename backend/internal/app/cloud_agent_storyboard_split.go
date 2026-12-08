@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/correlation"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -239,7 +241,9 @@ func (s *Service) executeCloudAgentStoryboardSplit(run *model.CloudAgentExecutio
 	}
 	admission := &taskAdmission{ID: cloudAgentID(run.UserID, fmt.Sprintf("%s:task:%d", run.ID, len(state.TaskIDs))), MaxCharge: remaining, AgentRunID: run.ID, ApprovalID: approvalID}
 	prepareStart := time.Now()
-	plan, err := s.prepareCanvasStoryboardSplit(run.UserID, state.Request.CanvasID, req, admission)
+	ids := s.cloudAgentRunCorrelation(run)
+	ctx := correlation.WithRequest(context.Background(), ids)
+	plan, err := s.prepareCanvasStoryboardSplit(ctx, run.UserID, state.Request.CanvasID, req, admission)
 	log.Printf("agent storyboard split prepare: run=%s call=%s action=%s fallback=%t duration=%s err=%v", run.ID, call.ID, action, fallback, time.Since(prepareStart), err)
 	if err != nil {
 		return s.recordStoryboardResult(run, state, call, nil, err)
@@ -259,6 +263,30 @@ func (s *Service) executeCloudAgentStoryboardSplit(run *model.CloudAgentExecutio
 	}
 	s.wakeTaskDispatcher()
 	return nil
+}
+
+// cloudAgentRunCorrelation 复用运行当前活跃任务绑定的 request/trace。
+// 查不到时返回空 IDs，由日志层标记 correlation_missing，不在 app 内另生成。
+func (s *Service) cloudAgentRunCorrelation(run *model.CloudAgentExecution) correlation.IDs {
+	if run == nil {
+		return correlation.IDs{}
+	}
+	task, err := s.repo.TaskForUser(run.UserID, stateTaskID(run))
+	if err != nil || task == nil {
+		return correlation.IDs{}
+	}
+	return correlation.IDs{RequestID: task.RequestID, TraceID: task.TraceID}
+}
+
+// stateTaskID 优先返回运行的活动任务，退回到媒体任务。
+func stateTaskID(run *model.CloudAgentExecution) string {
+	if run == nil {
+		return ""
+	}
+	if run.ActiveTaskID != "" {
+		return run.ActiveTaskID
+	}
+	return run.MediaTaskID
 }
 
 // cloudAgentSplitRowAndBudgetGate 校验拆镜入参形态与生成容量：resplit 必须带连续
@@ -340,7 +368,7 @@ func (s *Service) cloudAgentCommitStoryboardSplitMutation(run *model.CloudAgentE
 			requestStoryboardApproval(current, state, call, preview, plan.Result.Quote.QuoteHash)
 			return cloudAgentSave(current, state)
 		}
-		handle, err := plan.submit(repo, s)
+		handle, err := plan.submit(correlation.WithRequest(context.Background(), s.cloudAgentRunCorrelation(run)), repo, s)
 		if err != nil {
 			return err
 		}

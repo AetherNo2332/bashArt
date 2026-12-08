@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/storage"
 )
 
 func (s *Service) activeOSSSetting() (ossSettingValue, error) {
@@ -118,38 +119,13 @@ func resourceStorageMatches(setting ossSettingValue, resource *model.Resource) b
 	if resource == nil {
 		return false
 	}
-	setting = normalizeOSSSetting(setting)
-	return setting.Provider == strings.ToLower(strings.TrimSpace(resource.Provider)) &&
-		setting.Endpoint == strings.TrimRight(strings.TrimSpace(resource.Endpoint), "/") &&
-		setting.Bucket == strings.TrimSpace(resource.Bucket)
+	return storage.StorageLocationMatches(setting, resource.Provider, resource.Endpoint, resource.Bucket)
 }
 
 func ossSettingForProvider(setting ossSettingValue, provider string) (ossSettingValue, error) {
-	setting = normalizeOSSSetting(setting)
-	provider = strings.ToLower(strings.TrimSpace(provider))
-	if provider == "" || provider == setting.Provider {
-		return setting, nil
-	}
-	credentials, ok := setting.ArchivedCredentials[provider]
-	if !ok || credentials.AccessKeyID == "" || credentials.AccessKeySecret == "" {
-		return ossSettingValue{}, errors.New("历史对象存储访问密钥不可用")
-	}
-	setting.Provider = provider
-	setting.AccessKeyID = credentials.AccessKeyID
-	setting.AccessKeySecret = credentials.AccessKeySecret
-	return setting, nil
+	return storage.SettingForProvider(setting, provider)
 }
 
 func validateActiveOSSSetting(setting ossSettingValue, disabledMessage string, incompleteMessage string) (ossSettingValue, error) {
-	setting = normalizeOSSSetting(setting)
-	if !setting.Enabled {
-		return ossSettingValue{}, BadAuthRequest(disabledMessage)
-	}
-	if !supportedOSSProvider(setting.Provider) {
-		return ossSettingValue{}, BadAuthRequest(unsupportedOSSProviderMessage)
-	}
-	if setting.Bucket == "" || setting.Endpoint == "" || setting.AccessKeyID == "" || setting.AccessKeySecret == "" {
-		return ossSettingValue{}, BadAuthRequest(incompleteMessage)
-	}
-	return setting, nil
+	return storage.ValidateActiveSetting(setting, supportedOSSProvider, disabledMessage, unsupportedOSSProviderMessage, incompleteMessage)
 }

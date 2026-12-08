@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	agentprewarm "yingce/backend/internal/agent/prewarm"
 )
 
 // prewarm 程序的失败判据与回执。
@@ -42,13 +44,12 @@ func cloudAgentPrewarmProgramFailure(program string, outcomes []cloudAgentCanvas
 // cloudAgentPrewarmOutcomeFailure 按 shell 语义判逐步结果：最后一条非 skipped 的
 // step 必须成功。
 func cloudAgentPrewarmOutcomeFailure(program string, outcomes []cloudAgentCanvasOpOutcome) error {
-	last := -1
+	generic := make([]agentprewarm.Outcome, len(outcomes))
 	for index, outcome := range outcomes {
-		if !outcome.Skipped {
-			last = index
-		}
+		generic[index] = agentprewarm.Outcome{Skipped: outcome.Skipped, Err: outcome.Err}
 	}
-	if last < 0 || outcomes[last].Err == nil {
+	last, failed := agentprewarm.LastFailure(generic)
+	if !failed {
 		return nil
 	}
 	command := strings.TrimSpace(outcomes[last].Op.Step.Source)
@@ -121,7 +122,7 @@ func cloudAgentPrewarmFailureError(step int, command, reason string) error {
 // cloudAgentPrewarmSingleLine 把多行文本压成一行：命令原文可能带 heredoc 正文，
 // 错误原因也可能带换行。
 func cloudAgentPrewarmSingleLine(text string) string {
-	return strings.Join(strings.Fields(strings.ReplaceAll(text, "\r", "\n")), " ")
+	return agentprewarm.SingleLine(text)
 }
 
 // cloudAgentPrewarmProgramBudgetFailure 是程序结果超出总字节预算时的失败回执。

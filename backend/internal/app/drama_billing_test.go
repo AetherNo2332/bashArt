@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 )
 
@@ -27,7 +28,7 @@ func seedDramaBillingOrder(t *testing.T, db *gorm.DB, taskProjectID, name string
 func TestDramaTaskCostFollowsBillingSettlement(t *testing.T) {
 	svc, fake := newDramaTestService(t)
 	run := &dramaRun{s: svc}
-	recent, stale := time.Now(), time.Now().Add(-dramaBillingSettleGrace-time.Minute)
+	recent, stale := time.Now(), time.Now().Add(-dramadomain.BillingSettleGrace-time.Minute)
 	for _, test := range []struct {
 		name     string
 		order    *model.BillingOrder

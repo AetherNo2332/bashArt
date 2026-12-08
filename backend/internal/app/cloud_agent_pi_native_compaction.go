@@ -2,21 +2,21 @@ package app
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
-	"yingce/backend/internal/agentcontext"
+	agentcontext "yingce/backend/internal/agent/context"
+	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
 var (
-	errPiNativePreparationInvalid  = errors.New("Pi 原生压缩准备信息无效")
-	errPiNativePreparationTooLarge = fmt.Errorf("%w：边界元数据超过 64 KiB", errPiNativePreparationInvalid)
+	errPiNativePreparationInvalid  = pi.ErrPreparationInvalid
+	errPiNativePreparationTooLarge = pi.ErrPreparationTooLarge
 )
 
 // The expanded preparation and model call receipts survive worker loss. Node
@@ -38,22 +38,9 @@ type cloudAgentPiNativeCall struct {
 	TaskID      string `json:"taskId,omitempty"`
 }
 
-type piNativePreparationFileOps struct {
-	Read    []string `json:"read"`
-	Written []string `json:"written"`
-	Edited  []string `json:"edited"`
-}
+type piNativePreparationFileOps = pi.PreparationFileOps
 
-type piNativePreparationMetadata struct {
-	ProtocolVersion          string                     `json:"protocolVersion"`
-	FirstKeptEntryID         string                     `json:"firstKeptEntryId"`
-	TokensBefore             int                        `json:"tokensBefore"`
-	IsSplitTurn              bool                       `json:"isSplitTurn"`
-	MessagesToSummarizeCount int                        `json:"messagesToSummarizeCount"`
-	TurnPrefixMessagesCount  int                        `json:"turnPrefixMessagesCount"`
-	PreviousSummary          string                     `json:"previousSummary"`
-	FileOps                  piNativePreparationFileOps `json:"fileOps"`
-}
+type piNativePreparationMetadata = pi.PreparationMetadata
 
 type piNativePreparation struct {
 	ProtocolVersion  string                      `json:"protocolVersion"`
@@ -74,16 +61,7 @@ type piNativePreparationSettings struct {
 }
 
 func cloudAgentNativeUsageMatches(sent, stored json.RawMessage) bool {
-	if len(sent) == 0 || string(sent) == "null" {
-		return len(stored) == 0 || string(stored) == "null"
-	}
-	var a, b any
-	if json.Unmarshal(sent, &a) != nil || json.Unmarshal(stored, &b) != nil {
-		return false
-	}
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
-	return string(x) == string(y)
+	return pi.NativeUsageMatches(sent, stored)
 }
 
 func cloudAgentPrepareNativeCompaction(raw json.RawMessage, tokens int, source *cloudAgentPiCompactionSource, branch []cloudAgentPiCompactionEntry) (*cloudAgentPiNativeCompaction, error) {

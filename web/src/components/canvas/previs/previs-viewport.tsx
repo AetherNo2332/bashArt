@@ -8,7 +8,6 @@ import {
     Color,
     Matrix4,
     Euler,
-    EquirectangularReflectionMapping,
     Group,
     LoopOnce,
     LoopRepeat,
@@ -28,9 +27,6 @@ import {
     Raycaster,
     Scene,
     SkeletonHelper,
-    SRGBColorSpace,
-    Texture,
-    TextureLoader,
     TOUCH,
     Vector2,
     Vector3,
@@ -76,10 +72,10 @@ import {
 import { PrevisViewToolbar } from "@/components/canvas/previs/previs-view-toolbar";
 import type { PrevisToolMode } from "@/lib/canvas/previs/previs-shortcuts";
 import { resolveMediaUrl } from "@/services/file-storage";
-import type { PrevisAspectRatio, PrevisCamera, PrevisEnvironment, PrevisHumanoidBone, PrevisLight, PrevisMotionPath, PrevisObject, PrevisQuat, PrevisRenderMode, PrevisRig, PrevisScene, PrevisTransform, PrevisVec3 } from "@/types/previs";
+import type { PrevisCamera, PrevisHumanoidBone, PrevisMotionPath, PrevisObject, PrevisQuat, PrevisRenderMode, PrevisRig, PrevisScene, PrevisTransform, PrevisVec3 } from "@/types/previs";
 import { applyActorReferenceMaterial, applyPrevisBoneTracks, previsFingerGroup, inferPrevisRig, normalizeModel, readRigRestRotations, screenPixelsToWorldRadius, updateActorReferenceColor } from "./previs-viewport-rig";
 import { captureFrame, createPrevisShotSurface, recordCanvas, type PrevisCaptureOptions } from "./previs-viewport-capture";
-import { previsAspectValue, resolvePrevisSafeFrame } from "@/lib/canvas/previs/previs-optics";
+import { previsAspectValue } from "@/lib/canvas/previs/previs-optics";
 import { resolvePrevisActiveShot } from "@/lib/canvas/previs/previs-view-modes";
 import { buildPrevisMannequin, isPrevisStandardActor, loadPrevisMannequinTemplate, previsMannequinProfileKey, resolvePrevisMannequinProfile } from "@/lib/canvas/previs/previs-mannequin";
 import { isPrevisUprightObject } from "@/lib/canvas/previs/previs-grounding";
@@ -89,6 +85,8 @@ import { evaluatePrevisTravel } from "@/lib/canvas/previs/previs-travel";
 import { evaluatePrevisCamera, samplePrevisCameraPath } from "@/lib/canvas/previs/previs-camera-moves";
 import { PrevisLayoutVisual, PrevisPropVisual } from "./previs-prop-view";
 import { PrevisWorldView } from "./previs-world-view";
+import { PrevisEnvironmentView, PrevisLightView } from "./viewport-world-parts";
+import { PrevisBillboard, PrevisHeightGuide, PrevisHeightStem, PrevisMannequinFallback, PrevisSafeFrameOverlay } from "./viewport-render-parts";
 
 export type PrevisOrbitControls = ComponentRef<typeof OrbitControls>;
 
@@ -1095,53 +1093,6 @@ function PrevisSceneContent({
     );
 }
 
-function PrevisEnvironmentView({ environment, fallbackColor }: { environment?: PrevisEnvironment; fallbackColor: string }) {
-    const { scene, invalidate } = useThree();
-    const textureRef = useRef<Texture | null>(null);
-    useEffect(() => {
-        scene.background = new Color(fallbackColor);
-        invalidate();
-        const activeEnvironment = environment;
-        const url = activeEnvironment?.mode === "panorama" ? activeEnvironment.url : undefined;
-        if (!url) return;
-        const loader = new TextureLoader();
-        let disposed = false;
-        loader.load(
-            url,
-            (texture) => {
-                if (disposed) {
-                    texture.dispose();
-                    return;
-                }
-                texture.colorSpace = SRGBColorSpace;
-                texture.mapping = EquirectangularReflectionMapping;
-                texture.center.set(0.5, 0.5);
-                texture.rotation = activeEnvironment?.rotationY || 0;
-                textureRef.current = texture;
-                scene.background = texture;
-                invalidate();
-            },
-            undefined,
-            () => {
-                if (!disposed) {
-                    scene.background = new Color(fallbackColor);
-                    invalidate();
-                }
-            },
-        );
-        return () => {
-            disposed = true;
-            if (scene.background === textureRef.current) {
-                scene.background = new Color(fallbackColor);
-                invalidate();
-            }
-            textureRef.current?.dispose();
-            textureRef.current = null;
-        };
-    }, [environment?.mode, environment?.rotationY, environment?.url, fallbackColor, invalidate, scene]);
-    return null;
-}
-
 /**
  * 起点、终点、路径点、方向与当前进度共用一条 Transform 关键帧路径。
  * 路径点可拖动：按住小球在地面上拖，拖动中只改本地预览，松开时一次提交（一步撤销）。
@@ -1249,34 +1200,6 @@ function previsObjectBase(object: PrevisObject, time: number): PrevisVec3 {
     const transform = interpolatePrevisTransform(object.transform, object.keyframes, time);
     const box = resolvePrevisObjectBox({ ...object, transform });
     return [transform.position[0], box.min.y, transform.position[2]];
-}
-
-/** 竖直标尺：从地面（0 m）到点的高度线、地面落点与高度读数。 */
-function PrevisHeightStem({ point, color, label }: { point: PrevisVec3; color: string; label?: boolean }) {
-    if (!(point[1] > 0.02)) return null;
-    return (
-        <group>
-            <Line points={[[point[0], 0.01, point[2]], point]} color={color} lineWidth={1} dashed dashSize={0.12} gapSize={0.08} />
-            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[point[0], 0.015, point[2]]}>
-                <ringGeometry args={[0.07, 0.11, 20]} />
-                <meshBasicMaterial color={color} transparent opacity={0.8} />
-            </mesh>
-            {label ? (
-                <Html center position={[point[0], point[1] + 0.32, point[2]]} zIndexRange={[11, 0]} style={{ pointerEvents: "none", userSelect: "none" }}>
-                    <div className="pv-height-label">{point[1].toFixed(2)} m</div>
-                </Html>
-            ) : null}
-        </group>
-    );
-}
-
-function PrevisHeightGuide({ base }: { base: PrevisVec3 }) {
-    if (!(base[1] > 0.02)) return null;
-    return (
-        <group userData={{ previsCaptureExclude: true }}>
-            <PrevisHeightStem point={base} color="#f0d36a" label />
-        </group>
-    );
 }
 
 /** 整条路径同一高度（1 厘米内）时只在首尾画高度线和读数，避免每个点都挂一个「3.20 m」。 */
@@ -2452,16 +2375,6 @@ function PrevisMannequinActor({
     return <PrevisMannequinBody template={template} object={object} selected={selected} selectedBone={selectedBone} playhead={playhead} onSelectBone={onSelectBone} onBoneTransform={onBoneTransform} onActorRigReady={onActorRigReady} />;
 }
 
-/** 人偶模型加载失败时的占位：一根带朝向的柱体，保证场景仍可摆位。 */
-function PrevisMannequinFallback() {
-    return (
-        <mesh position={[0, 0.9, 0]}>
-            <capsuleGeometry args={[0.22, 1.3, 6, 12]} />
-            <meshStandardMaterial color="#8a93a0" roughness={0.7} />
-        </mesh>
-    );
-}
-
 function PrevisMannequinBody({
     template,
     object,
@@ -2674,54 +2587,6 @@ function BoneController({ bone, selected, dimmed, onSelect }: { bone: Object3D |
     );
 }
 
-function PrevisBillboard({ object, selected }: { object: PrevisObject; selected: boolean }) {
-    // 展示状态带 url 身份：只有与当前 object.url 匹配才交给 material，
-    // 这样换 URL 的第一次 render 就卸下旧纹理，随后 cleanup 才 dispose。
-    const [loaded, setLoaded] = useState<{ identity: string; value: Texture } | null>(null);
-    const identity = object.url || "";
-    const texture = resolvePrevisDisplay(loaded, identity);
-    useEffect(() => {
-        let active = true;
-        let owned: Texture | null = null;
-        setLoaded(null);
-        const loader = new TextureLoader();
-        loader.crossOrigin = "anonymous";
-        loader.load(
-            object.url!,
-            (next) => {
-                // 晚到的回调：本组件已换 URL 或卸载，直接释放这张纹理。
-                if (!active) {
-                    next.dispose();
-                    return;
-                }
-                owned = next;
-                setLoaded({ identity, value: next });
-            },
-            undefined,
-            () => active && setLoaded(null),
-        );
-        return () => {
-            active = false;
-            owned?.dispose();
-            owned = null;
-        };
-    }, [identity, object.url]);
-    return (
-        <mesh castShadow={object.castShadow}>
-            <planeGeometry args={[1.6, 0.9]} />
-            <meshBasicMaterial map={texture || undefined} color={texture ? "#ffffff" : selected ? "#ffcc00" : object.color} toneMapped={false} transparent opacity={texture ? 1 : 0.6} />
-        </mesh>
-    );
-}
-
-function PrevisLightView({ light }: { light: PrevisLight }) {
-    const position = light.transform.position;
-    if (light.type === "ambient") return <ambientLight color={light.color} intensity={light.intensity} />;
-    if (light.type === "point") return <pointLight position={position} color={light.color} intensity={light.intensity} castShadow={light.castShadow} />;
-    if (light.type === "spot") return <spotLight position={position} color={light.color} intensity={light.intensity} angle={light.angle} penumbra={light.penumbra} castShadow={light.castShadow} />;
-    return <directionalLight position={position} color={light.color} intensity={light.intensity} castShadow={light.castShadow} shadow-mapSize-width={1024} shadow-mapSize-height={1024} />;
-}
-
 /** 容器比镜头宽时高度受限，fov 不变；更窄时宽度受限，放大竖直 fov 让安全框内取景不变。 */
 function resolvePrevisContainerFov(shotFov: number, shotAspect: number, containerAspect: number) {
     if (!(containerAspect > 0) || containerAspect >= shotAspect) return shotFov;
@@ -2729,21 +2594,3 @@ function resolvePrevisContainerFov(shotFov: number, shotAspect: number, containe
     return (2 * Math.atan(half) * 180) / Math.PI;
 }
 
-/** CAM 取景时的画幅安全框：框外压暗，框内即镜头成片。纯 DOM，不参与捕捉。 */
-function PrevisSafeFrameOverlay({ aspectRatio }: { aspectRatio?: PrevisAspectRatio }) {
-    const ref = useRef<HTMLDivElement>(null);
-    const [box, setBox] = useState({ width: 0, height: 0 });
-    useEffect(() => {
-        const element = ref.current;
-        if (!element) return;
-        const observer = new ResizeObserver(([entry]) => setBox({ width: entry.contentRect.width, height: entry.contentRect.height }));
-        observer.observe(element);
-        return () => observer.disconnect();
-    }, []);
-    const frame = resolvePrevisSafeFrame(box, previsAspectValue(aspectRatio, box.width / Math.max(box.height, 1)));
-    return (
-        <div ref={ref} className="pv-safe-frame" aria-hidden>
-            {box.width ? <div className="pv-safe-frame__window" style={{ left: frame.left, top: frame.top, width: frame.width, height: frame.height }} /> : null}
-        </div>
-    );
-}

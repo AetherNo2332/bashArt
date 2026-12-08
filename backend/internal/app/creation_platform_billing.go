@@ -12,43 +12,41 @@ import (
 	"gorm.io/gorm"
 )
 
-const platformQuoteTTL = 10 * time.Minute
-
-// platformSubmission 是一次合同提交的准备结果：幂等记录、翻译后的任务请求与可选费用上限。
-type platformSubmission struct {
-	record  *model.PlatformSubmission
-	taskReq CreateTaskRequest
+// PrepareSubmission 实现 cp.GenerationGateway：完成准入、计价、费用授权与提交事务。
+// 失败先收敛为合同错误，平台再判断同键并发赢家。
+func (p *creationPlatform) PrepareSubmission(caller cp.Caller, application string, req cp.GenerationRequest) (string, error) {
+	task, order, err := p.preparePlatformTask(caller.UserID, req)
+	if err != nil {
+		return "", err
+	}
+	if err := p.applyCostAuthorization(req, task, order); err != nil {
+		return "", err
+	}
+	if err := p.commitPlatformTask(task, order, platformSubmissionRecord(caller.UserID, application, req)); err != nil {
+		return "", platformError(err)
+	}
+	return task.ID, nil
 }
 
-// existingPlatformSubmission 处理同一幂等作用域的已有记录：同内容返回原任务，异内容返回冲突。
-func (p *creationPlatform) existingPlatformSubmission(userID, application, key, fingerprint string) (*cp.SubmitReceipt, error) {
-	existing, err := p.s.repo.PlatformSubmissionByKey(userID, application, strings.TrimSpace(key))
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
+// QuoteFor 实现 cp.GenerationGateway：与提交共用模型解析与计价，不冻结、不派发。
+func (p *creationPlatform) QuoteFor(caller cp.Caller, req cp.GenerationRequest) (cp.Quote, error) {
+	task, order, err := p.preparePlatformTask(caller.UserID, req)
 	if err != nil {
-		return nil, err
+		return cp.Quote{}, err
 	}
-	if existing.Fingerprint != fingerprint {
-		return nil, cp.NewError(cp.CodeIdempotencyConflict, "同一幂等键已用于不同内容的请求")
-	}
-	snapshot, err := p.snapshot(userID, existing.TaskID)
-	if err != nil {
-		return nil, err
-	}
-	return &cp.SubmitReceipt{Snapshot: snapshot, Replayed: true}, nil
+	return p.quoteFor(req, task, order)
 }
 
 // applyCostAuthorization 把单次费用上限写入费用订单（由冻结与结算校验执行），并核对报价签名。
 // 报价签名覆盖渠道、价格档、分组与计费设置；价格或规格变化后签名不同，返回 quote_expired。
-func (p *creationPlatform) applyCostAuthorization(userID string, req cp.GenerationRequest, task *model.Task, order *model.BillingOrder) error {
+func (p *creationPlatform) applyCostAuthorization(req cp.GenerationRequest, task *model.Task, order *model.BillingOrder) error {
 	if req.Cost.MaxMicrocredits != nil {
 		limit := *req.Cost.MaxMicrocredits
 		amount := int64(0)
 		if order != nil {
 			amount = order.AmountMicrocredits
 		}
-		if amount > limit {
+		if !cp.WithinCostLimit(amount, &limit) {
 			return cp.NewError(cp.CodeCostLimitExceeded, "报价超过授权的费用上限，尚未创建任务或冻结费用")
 		}
 		if order != nil {
@@ -59,7 +57,7 @@ func (p *creationPlatform) applyCostAuthorization(userID string, req cp.Generati
 	if strings.TrimSpace(req.Cost.QuoteHash) == "" {
 		return nil
 	}
-	quote, err := p.quoteFor(userID, req, task, order)
+	quote, err := p.quoteFor(req, task, order)
 	if err != nil {
 		return err
 	}
@@ -70,28 +68,18 @@ func (p *creationPlatform) applyCostAuthorization(userID string, req cp.Generati
 }
 
 // quoteFor 计算与提交同口径的报价：同一次模型解析、同一份费用订单与价格签名。
-func (p *creationPlatform) quoteFor(_ string, req cp.GenerationRequest, task *model.Task, order *model.BillingOrder) (cp.Quote, error) {
+func (p *creationPlatform) quoteFor(req cp.GenerationRequest, task *model.Task, order *model.BillingOrder) (cp.Quote, error) {
 	signature, err := p.s.repo.PlatformPriceSignature(task, strings.TrimSpace(req.Model.ChannelID), strings.TrimSpace(req.Model.ModelKey))
 	if err != nil {
 		return cp.Quote{}, platformError(err)
 	}
-	quote := cp.Quote{Capability: req.Capability, ModelLabel: task.Model, BillingMode: "free", Quantity: 1, ExpiresAt: time.Now().Add(platformQuoteTTL)}
+	pricing := cp.PricingFacts{ModelLabel: task.Model}
 	if order != nil {
-		quote.BillingMode, quote.Quantity, quote.AmountMicrocredits = order.BillingMode, order.Quantity, order.AmountMicrocredits
-		quote.Estimated = order.BillingMode == "token"
+		pricing.HasOrder = true
+		pricing.BillingMode, pricing.Quantity = order.BillingMode, order.Quantity
+		pricing.AmountMicrocredits = order.AmountMicrocredits
 	}
-	// 签名已覆盖全部线路的计费配置。随机选线的金额、模式与数量不能成为报价身份，
-	// 单次扣费仍由 MaxMicrocredits 独立约束。
-	quote.QuoteHash = creationHash([]any{signature, platformQuoteSpec(req)})
-	return quote, nil
-}
-
-// platformQuoteSpec 是报价绑定的生成规格：不含幂等键、费用授权、业务标签与追踪 ID，
-// 使“先报价、再带 quoteHash 提交”两次计算得到同一签名。
-func platformQuoteSpec(req cp.GenerationRequest) string {
-	spec := req
-	spec.IdempotencyKey, spec.TraceID, spec.Cost, spec.Business = "quote", "", cp.CostAuthorization{}, cp.BusinessRef{}
-	return spec.Fingerprint()
+	return cp.BuildQuote(req, signature, pricing, time.Now()), nil
 }
 
 // preparePlatformTask 用既有 CreateTask 的准备模式完成模型解析、能力校验与计价，不写库、不冻结。
@@ -132,6 +120,11 @@ func (p *creationPlatform) commitPlatformTask(task *model.Task, order *model.Bil
 		_, err := p.s.persistDramaTask(dramaJob[0], task, order, record)
 		return err
 	}
+	// Ecommerce-agent 策划提交经平台落库时同样写控制面绑定；其他平台任务返回 nil 钩子。
+	controlHook, err := p.s.EcommercePlatformTaskHook(task)
+	if err != nil {
+		return err
+	}
 	if order != nil {
 		task.BillingOrderID = order.ID
 	}
@@ -139,7 +132,7 @@ func (p *creationPlatform) commitPlatformTask(task *model.Task, order *model.Bil
 	if err != nil {
 		return err
 	}
-	if err := p.s.createTaskWithinStorageQuota(task, order, policy, nil, record); err != nil {
+	if err := p.s.createTaskWithinStorageQuota(task, order, policy, controlHook, record); err != nil {
 		return err
 	}
 	p.s.recordActivity(task.UserID, "task", 1)
@@ -178,13 +171,6 @@ func replayConcurrentWinner(lookup func() (*cp.SubmitReceipt, error), cause erro
 	return nil, platformError(cause)
 }
 
-func derefReceipt(receipt *cp.SubmitReceipt) cp.SubmitReceipt {
-	if receipt == nil {
-		return cp.SubmitReceipt{}
-	}
-	return *receipt
-}
-
 // applyPlatformRetryCap 让平台任务的重试沿用提交时授权的单次费用上限：新订单写入同样的上限，
 // 报价超过上限时拒绝。它挂在既有 retryTask 上，平台重试与 /api/tasks/:id/retry 都会经过。
 func (s *Service) applyPlatformRetryCap(userID string, task *model.Task, order *model.BillingOrder) error {
@@ -198,7 +184,7 @@ func (s *Service) applyPlatformRetryCap(userID string, task *model.Task, order *
 	if order == nil {
 		return nil
 	}
-	if order.AmountMicrocredits > submission.MaxChargeMicrocredits {
+	if !cp.WithinCostLimit(order.AmountMicrocredits, &submission.MaxChargeMicrocredits) {
 		return cp.NewError(cp.CodeCostLimitExceeded, "当前价格超过提交时授权的费用上限，未重试、未冻结")
 	}
 	order.ChargeLimitSet, order.ChargeLimitMicrocredits = true, submission.MaxChargeMicrocredits

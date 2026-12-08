@@ -1,6 +1,7 @@
 import { createClientUUID } from "@/lib/client-id";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
-import { getActiveUserScope, scopedStorageKey } from "@/lib/user-scope";
+import type { SessionScope } from "@/lib/session-scope";
+import { getActiveSessionScope, getActiveUserScope, isSessionScopeActive, scopedStorageKey } from "@/lib/user-scope";
 import { createEcommerceProject, saveEcommerceProject, type EcommerceDraft, type EcommercePlan, type EcommerceProject, type EcommerceSaveOptions } from "@/services/api/ecommerce";
 
 export type EcommerceWorkspaceCheckpoint = {
@@ -163,21 +164,27 @@ export function clearEcommercePlanningReceipt(scope: string, projectId: string):
 }
 
 type SessionState = { project: EcommerceProject | null; tail: Promise<void>; submitting: boolean };
+type ScopeSnapshot = string | SessionScope | null;
 export type EcommerceSessionDependencies = {
     createProject: typeof createEcommerceProject;
     saveProject: typeof saveEcommerceProject;
-    activeScope: () => string;
+    activeScope: () => ScopeSnapshot;
 };
 const defaultDependencies: EcommerceSessionDependencies = {
     createProject: createEcommerceProject,
     saveProject: saveEcommerceProject,
-    activeScope: getActiveUserScope,
+    activeScope: getActiveSessionScope,
 };
+// A null snapshot means no session was established; keep the legacy behavior.
+function isSessionScopeStillCurrent(scope: ScopeSnapshot): boolean {
+    return !scope || typeof scope === "string" || isSessionScopeActive(scope);
+}
 const sessions = new Map<string, SessionState>();
 const projectSessions = new Map<string, SessionState>();
 
 export function createEcommerceSession(scope: string, initialProject?: EcommerceProject | null, sessionId: string = createClientUUID(), dependencies: EcommerceSessionDependencies = defaultDependencies) {
     if (!scope || scope === "guest") throw new Error("请先登录后恢复电商项目");
+    const capturedScope = dependencies.activeScope();
     const sessionKey = scopedStorageKey(`ecommerce-session:${sessionId}`, scope);
     const projectKey = (id: string) => scopedStorageKey(`ecommerce-project:${id}`, scope);
     const state = (initialProject ? projectSessions.get(projectKey(initialProject.id)) : undefined) || sessions.get(sessionKey) || { project: null, tail: Promise.resolve(), submitting: false };
@@ -189,7 +196,10 @@ export function createEcommerceSession(scope: string, initialProject?: Ecommerce
     };
     if (initialProject) adopt(initialProject);
     const assertScope = () => {
-        if (dependencies.activeScope() !== scope) throw new Error("登录账号已切换，已停止保存原账号电商项目");
+        const active = dependencies.activeScope();
+        const currentUserId = typeof active === "string" ? active : active?.userId ?? getActiveUserScope();
+        if (currentUserId !== scope) throw new Error("登录账号已切换，已停止保存原账号电商项目");
+        if (!isSessionScopeStillCurrent(capturedScope)) throw new Error("会话已失效，已停止保存原账号电商项目");
     };
     return {
         id: sessionId,

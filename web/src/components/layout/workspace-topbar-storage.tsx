@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAccountFileStorageUsage } from "@/hooks/use-account-file-storage-usage";
 import { accountStorageMeter } from "@/lib/account-storage-usage";
-import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
+import { preloadWorkspaceRoute } from "@/routes/workspace-route-modules";
 
 /** 顶栏只展示容量快照，额度、超额和只读判断沿用账户存储模型。 */
 export function WorkspaceTopbarStorage() {

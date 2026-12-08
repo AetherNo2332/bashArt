@@ -36,3 +36,15 @@ func TestQuotaExceededUsesStableCodeAndReason(t *testing.T) {
 		t.Fatalf("QuotaExceeded = %#v", err)
 	}
 }
+
+func TestModelErrorWithDetailsSyncsEmbeddedAppError(t *testing.T) {
+	err := NewModelError(ErrCodeModelCapabilityNotSupported, "当前模型不支持该能力")
+	err.WithDetails(map[string]any{"model": "gpt-image-2"})
+
+	if err.Details["model"] != "gpt-image-2" {
+		t.Fatalf("ModelError.Details = %#v", err.Details)
+	}
+	if err.AppError == nil || err.AppError.Details["model"] != "gpt-image-2" {
+		t.Fatalf("embedded AppError.Details = %#v", err.AppError)
+	}
+}

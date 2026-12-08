@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -15,7 +16,7 @@ func canvasOpApprovalFixture(t *testing.T) (*Service, *model.CloudAgentExecution
 	s.coordinator = platform.NewCoordinatorWithRedis(nil, "canvas-op-approval-test")
 	req := agentTestRequest()
 	req.PermissionMode = "auto"
-	created, err := s.CreateCloudAgentRun("user", req, "")
+	created, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}

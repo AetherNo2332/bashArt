@@ -1,6 +1,7 @@
 import { createClientUUID } from "@/lib/client-id";
 import { changeCanvasEditLease, type CanvasEditProof, type CanvasSyncStatus } from "@/services/api/user-data";
-import { getActiveUserScope } from "@/lib/user-scope";
+import type { SessionScope } from "@/lib/session-scope";
+import { getActiveSessionScope, isSessionScopeActive } from "@/lib/user-scope";
 
 type LeaseResponse = Awaited<ReturnType<typeof changeCanvasEditLease>>;
 type OwnedEdit = {
@@ -13,17 +14,24 @@ type OwnedEdit = {
     pending?: Promise<void>;
     error?: Error;
 };
+type ScopeSnapshot = string | SessionScope | null;
 type Dependencies = {
     change: typeof changeCanvasEditLease;
     now: () => number;
-    scope: () => string;
+    scope: () => ScopeSnapshot;
     sessionId: () => string;
 };
+// A null snapshot means no session was established; keep the legacy string comparison.
+function isSameScopeSnapshot(captured: ScopeSnapshot, current: ScopeSnapshot): boolean {
+    if (typeof captured === "string" || typeof current === "string") return captured === current;
+    if (!captured || !current) return captured === current;
+    return isSessionScopeActive(captured) && isSessionScopeActive(current);
+}
 
 // Presence is transient and separate from document persistence. Only a server
 // response grants ownership; local expiry merely permits another acquisition.
 export function createCanvasEditLeaseClient(deps: Dependencies) {
-    let scope = deps.scope();
+    let scope: ScopeSnapshot = deps.scope();
     let sessionId = deps.sessionId();
     let revision = 0;
     const own = new Map<string, Map<string, OwnedEdit>>();
@@ -44,7 +52,7 @@ export function createCanvasEditLeaseClient(deps: Dependencies) {
         listeners.forEach((listener) => listener());
     };
     const checkScope = () => {
-        if (scope === deps.scope()) return;
+        if (isSameScopeSnapshot(scope, deps.scope())) return;
         scope = deps.scope();
         sessionId = deps.sessionId();
         own.clear();
@@ -53,7 +61,7 @@ export function createCanvasEditLeaseClient(deps: Dependencies) {
         agentObservations.clear();
         emit();
     };
-    const valid = (canvasId: string, nodeId: string, entry: OwnedEdit, startedScope: string) => scope === startedScope && scope === deps.scope() && own.get(canvasId)?.get(nodeId) === entry;
+    const valid = (canvasId: string, nodeId: string, entry: OwnedEdit, startedScope: ScopeSnapshot) => isSameScopeSnapshot(scope, startedScope) && isSameScopeSnapshot(scope, deps.scope()) && own.get(canvasId)?.get(nodeId) === entry;
     const accept = (entry: OwnedEdit, result: LeaseResponse) => {
         if (!result.lease || !result.token) throw new Error("服务端未授予编辑权限，草稿已保留");
         entry.proof = { ...entry.proof, token: result.token };
@@ -81,7 +89,7 @@ export function createCanvasEditLeaseClient(deps: Dependencies) {
         return pending;
     };
     const state = (canvasId: string, nodeId: string) => {
-        if (scope !== deps.scope())
+        if (!isSameScopeSnapshot(scope, deps.scope()))
             return {
                 blocked: false,
                 remote: false,
@@ -134,7 +142,7 @@ export function createCanvasEditLeaseClient(deps: Dependencies) {
             emit();
         },
         agent(canvasId: string) {
-            return scope === deps.scope() ? agents.get(canvasId) : undefined;
+            return isSameScopeSnapshot(scope, deps.scope()) ? agents.get(canvasId) : undefined;
         },
         statusToken(canvasId: string) {
             checkScope();
@@ -270,7 +278,7 @@ export function createCanvasEditLeaseClient(deps: Dependencies) {
         },
         pending(canvasId: string, nodeId: string) {
             const entry = own.get(canvasId)?.get(nodeId);
-            return scope === deps.scope() && Boolean(entry && entry.savedVersion < entry.version);
+            return isSameScopeSnapshot(scope, deps.scope()) && Boolean(entry && entry.savedVersion < entry.version);
         },
         status(canvasId: string, status: CanvasSyncStatus, token?: symbol) {
             checkScope();
@@ -347,6 +355,6 @@ function sameAgentActivity(left: CanvasSyncStatus["agent"] | undefined, right: C
 export const canvasEditLeases = createCanvasEditLeaseClient({
     change: changeCanvasEditLease,
     now: () => Date.now(),
-    scope: getActiveUserScope,
+    scope: getActiveSessionScope,
     sessionId: () => createClientUUID(),
 });

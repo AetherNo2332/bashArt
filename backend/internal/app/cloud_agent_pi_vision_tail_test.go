@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -10,7 +11,7 @@ import (
 
 func TestPiVisionOriginalsAreRequestOnly(t *testing.T) {
 	s, db, _ := cloudAgentVisionFixture(t)
-	root, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestPiVisionComparisonDeliversAllOrNone(t *testing.T) {
 			if err := db.Model(&model.ChannelModel{}).Where("id = ?", "cm").Update("capability_config_json", mustEncodeModelCapabilityConfig(t, profile)).Error; err != nil {
 				t.Fatal(err)
 			}
-			root, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+			root, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -125,7 +126,7 @@ func TestPiVisionComparisonDeliversAllOrNone(t *testing.T) {
 
 func TestPiVisionRetriesImageAfterFailedModelStep(t *testing.T) {
 	s, db, _ := cloudAgentVisionFixture(t)
-	root, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

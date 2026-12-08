@@ -1,4 +1,5 @@
-import { resourceFileUrl, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
+import { uploadImage } from "@/services/image-storage";
+import { getActiveUserScope } from "@/lib/user-scope";
 import type { ReferenceImage } from "@/types/image";
 
 /** 调色参数，单位与 CSS filter 一致（百分比 / 度） */
@@ -28,7 +29,7 @@ export function colorGradeCssFilter(grade: CanvasColorGrade) {
 const publishedCache = new Map<string, { url: string; storageKey: string; type: string }>();
 
 function cacheKey(url: string, grade: CanvasColorGrade) {
-    return `${url}|${grade.brightness}|${grade.contrast}|${grade.saturate}|${grade.hueRotate}`;
+    return `${getActiveUserScope()}|${url}|${grade.brightness}|${grade.contrast}|${grade.saturate}|${grade.hueRotate}`;
 }
 
 async function renderGradedBlob(url: string, grade: CanvasColorGrade) {
@@ -66,20 +67,15 @@ export async function resolveCanvasColorGradeReference(image: ReferenceImage): P
     const source = image.source;
     if (!source || source.kind !== "colorgrade") return image;
 
-    const cached = publishedCache.get(cacheKey(source.url, source.grade));
+    const key = cacheKey(source.url, source.grade);
+    const cached = publishedCache.get(key);
     if (cached) return { ...image, dataUrl: "", url: cached.url, storageKey: cached.storageKey, type: cached.type };
 
     try {
         const render = await renderGradedBlob(source.url, source.grade);
-        const resource = await uploadResourceFile(render.blob, "image", {
-            width: render.width,
-            height: render.height,
-            fileName: `colorgrade-${image.id}.png`,
-        });
-        const storageKey = resourceStorageKey(resource.id);
-        const url = resource.publicUrl || resourceFileUrl(resource.id);
-        const type = resource.mimeType || "image/png";
-        publishedCache.set(cacheKey(source.url, source.grade), { url, storageKey, type });
+        const { storageKey, url, mimeType: type } = await uploadImage(render.blob, undefined, render, { fileName: `colorgrade-${image.id}.png`, requireStored: true });
+        if (key !== cacheKey(source.url, source.grade)) throw new Error("账号已切换");
+        publishedCache.set(key, { url, storageKey, type });
         return { ...image, dataUrl: "", url, storageKey, type };
     } catch (error) {
         throw new Error(error instanceof Error ? `调色参考图生成失败：${error.message}` : "调色参考图生成失败");

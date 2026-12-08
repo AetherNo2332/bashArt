@@ -2,11 +2,13 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"yingce/backend/internal/canvas/capability"
+	"yingce/backend/internal/canvas/storyboard"
 )
 
 type cloudAgentStoryboardAsset struct {
@@ -230,17 +232,14 @@ func cloudAgentPlanStoryboardDirectWrite(doc map[string]any, rows []map[string]a
 		}
 		for index, row := range rows[start:] {
 			id := stringValue(row["id"])
-			if id != args.RemoveRowIDs[index] || row["locked"] == true || stringValue(row["status"]) == "loading" || storyboardDirectWriteRowHasBindings(doc, args.NodeID, row) {
+			if id != args.RemoveRowIDs[index] || storyboard.RowLocked(row) || storyboard.RowLoading(row) || storyboard.RowHasBindings(doc, args.NodeID, row) {
 				return nil, nil, cloudAgentFieldError("removeRowIds", "protected_rows", "仅可按原顺序删除未锁定、无素材或产物关联的末尾镜头；整批未执行")
 			}
 		}
 		rows = rows[:start]
 		fields = append(fields, "镜头行")
 	}
-	lockedRows := map[string]bool{}
-	for _, row := range rows {
-		lockedRows[stringValue(row["id"])] = row["locked"] == true
-	}
+	lockedRows := storyboard.LockedRows(rows)
 	if err := validateStoryboardDirectUpdates(args.Updates, lockedRows); err != nil {
 		return nil, nil, err
 	}
@@ -276,35 +275,21 @@ func validateCloudAgentStoryboardDirectWriteArgs(args cloudAgentStoryboardEditAr
 }
 
 func validateStoryboardDirectUpdates(updates []cloudAgentStoryboardRowUpdate, lockedRows map[string]bool) error {
-	return validateStoryboardDirectUpdatesForFields(updates, lockedRows, []string{"locked", "mediaReview", "assets", "assetBindings", "characters"})
-}
-
-func validateStoryboardDirectUpdatesForFields(updates []cloudAgentStoryboardRowUpdate, lockedRows map[string]bool, managedFields []string) error {
+	rows := make([]storyboard.RowUpdate, 0, len(updates))
 	for _, update := range updates {
-		if lockedRows[update.RowID] {
-			return cloudAgentFieldError("updates.rowId", "locked", "镜头已锁定，整批未执行")
-		}
-		for _, key := range managedFields {
-			if _, exists := update.Patch[key]; exists {
-				return cloudAgentFieldError("updates.patch."+key, "managed_field", "write_rows 保留现有镜头的锁定和素材字段")
-			}
-		}
+		rows = append(rows, storyboard.RowUpdate{RowID: update.RowID, Patch: update.Patch})
 	}
-	return nil
+	return cloudAgentStoryboardRuleError(storyboard.ValidateDirectUpdates(rows, lockedRows, storyboard.DirectWriteManagedFields))
 }
 
-func storyboardDirectWriteRowHasBindings(doc map[string]any, nodeID string, row map[string]any) bool {
-	if stringValue(row["imageNodeId"]) != "" || stringValue(row["videoNodeId"]) != "" || stringValue(row["previsSceneId"]) != "" || stringValue(row["previsSnapshotUrl"]) != "" ||
-		len(creationMaps(row["assetBindings"])) != 0 || len(creationMaps(row["characters"])) != 0 {
-		return true
+// cloudAgentStoryboardRuleError converts domain field rejections into the app
+// tool field error.
+func cloudAgentStoryboardRuleError(err error) error {
+	var field *storyboard.FieldError
+	if errors.As(err, &field) {
+		return cloudAgentFieldError(field.Field, field.Reason, field.Message)
 	}
-	handle := "row:" + stringValue(row["id"])
-	for _, edge := range creationMaps(doc["connections"]) {
-		if (edge["fromNodeId"] == nodeID && edge["fromHandleId"] == handle) || (edge["toNodeId"] == nodeID && edge["toHandleId"] == handle) {
-			return true
-		}
-	}
-	return false
+	return err
 }
 
 // cloudAgentStoryboardEditSelection resolves rowId/rowIds, checks the selection
@@ -373,11 +358,11 @@ func cloudAgentPlanStoryboardRemove(next []map[string]any, patch map[string]any,
 	if len(patch) > 0 {
 		return nil, nil, BadAuthRequest("删除镜头不接受 patch")
 	}
+	if err := storyboard.ValidateSelectedRemoval(next, selected); err != nil {
+		return nil, nil, BadAuthRequest("镜头正在生成，不能删除；请先等待任务结束")
+	}
 	retained := []map[string]any{}
 	for _, row := range next {
-		if selected[stringValue(row["id"])] && stringValue(row["status"]) == "loading" {
-			return nil, nil, BadAuthRequest("镜头正在生成，不能删除；请先等待任务结束")
-		}
 		if !selected[stringValue(row["id"])] {
 			retained = append(retained, row)
 		}

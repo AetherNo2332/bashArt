@@ -12,7 +12,7 @@ const root = new URL("../src/", import.meta.url);
 const requestPath = join(dir, "request.ts");
 writeFileSync(
     requestPath,
-    'export const apiBaseURL = "https://agent.invalid/api"; export const compactApiParams = (p) => Object.fromEntries(Object.entries(p).filter(([,v]) => v !== undefined)); export class ApiError extends Error { constructor(message, options) { super(message); Object.assign(this, options); } }; export const http = { post: async () => { throw new Error("unexpected POST"); }, raw: async (config) => { const options = { timeout: config.timeout, ...(config.signal ? { signal: config.signal } : {}) }; const data = config.method === "GET" ? await http.get(config.url, options) : await http.post(config.url, config.data, options); return {status: 200, headers: {}, data: {code: 0, data}}; } };',
+    'export const apiBaseURL = "https://agent.invalid/api"; export const compactApiParams = (p) => Object.fromEntries(Object.entries(p).filter(([,v]) => v !== undefined)); export class ApiError extends Error { constructor(message, options) { super(message); Object.assign(this, options); } }; export const isRetryableStatus = (status) => status === 408 || status === 425 || status === 429 || (status !== undefined && status >= 500 && status <= 599); export const http = { post: async () => { throw new Error("unexpected POST"); }, raw: async (config) => { const options = { timeout: config.timeout, ...(config.signal ? { signal: config.signal } : {}) }; const data = config.method === "GET" ? await http.get(config.url, options) : await http.post(config.url, config.data, options); return {status: 200, headers: {}, data: {code: 0, data}}; } };',
 );
 writeFileSync(join(dir, "agent-http-transport.ts"), readFileSync(new URL("sdk/agent/http-transport.ts", root), "utf8").replace('"@/services/api/request"', JSON.stringify(requestPath)));
 writeFileSync(
@@ -20,6 +20,7 @@ writeFileSync(
     readFileSync(new URL("services/api/agent.ts", root), "utf8")
         .replace('"@/services/api/request"', JSON.stringify(requestPath))
         .replace('"@/services/api/task-text-stream"', JSON.stringify(fileURLToPath(new URL("services/api/task-text-stream.ts", root))))
+        .replace('"@/services/event-bus/index"', JSON.stringify(fileURLToPath(new URL("services/event-bus/index.ts", root))))
         .replace('"@/sdk/agent/client"', JSON.stringify(fileURLToPath(new URL("sdk/agent/client.ts", root))))
         .replace('"@/sdk/agent/http-transport"', JSON.stringify(join(dir, "agent-http-transport.ts"))),
 );
@@ -121,6 +122,55 @@ describe("Agent SSE recovery", () => {
         const result = observe();
         expect(await result.done).toMatchObject({ status });
         expect(requests).toBe(1);
+        expect(result.statuses.at(-1)).toBe("disconnected");
+    });
+
+    it("resets the failure budget on healthy comment heartbeats", async () => {
+        const nativeNow = Date.now;
+        let now = 1_700_000_000_000;
+        Date.now = () => now;
+        try {
+            let calls = 0;
+            globalThis.fetch = (async () => {
+                calls++;
+                if (calls === 6) return stream(snapshot("completed"));
+                let timer: ReturnType<typeof setTimeout>;
+                return new Response(
+                    new ReadableStream({
+                        start(controller) {
+                            controller.enqueue(new TextEncoder().encode(snapshot("running")));
+                            timer = nativeTimer(() => {
+                                now += 31_000;
+                                controller.enqueue(new TextEncoder().encode(": heartbeat\n\n"));
+                                timer = nativeTimer(() => controller.close(), 2);
+                            }, 2);
+                        },
+                        cancel() {
+                            clearTimeout(timer);
+                        },
+                    }),
+                    { headers: { "content-type": "text/event-stream" } },
+                );
+            }) as typeof fetch;
+            const result = observe();
+            expect(await result.done).toBeUndefined();
+            expect(calls).toBe(6);
+            expect(result.events.some((e) => e.type === "run_status" && e.payload.status === "completed")).toBe(true);
+        } finally {
+            Date.now = nativeNow;
+        }
+    });
+
+    it("retries a 200 response that is not an event stream before disconnecting", async () => {
+        let requests = 0;
+        globalThis.fetch = (async () => {
+            requests++;
+            return new Response("", { status: 200, headers: { "content-type": "text/plain" } });
+        }) as typeof fetch;
+        const result = observe();
+        expect(await result.done).toMatchObject({ status: 200 });
+        expect(requests).toBe(5);
+        expect(delays.filter((ms) => ms !== 45_000)).toHaveLength(4);
         expect(result.statuses.at(-1)).toBe("disconnected");
     });
 

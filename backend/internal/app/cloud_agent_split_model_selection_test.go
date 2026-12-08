@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -16,7 +17,7 @@ func TestCloudAgentSplitSelectionFallsBackToRunChannel(t *testing.T) {
 	req := agentTestRequest()
 	req.CanvasID = "split-canvas"
 	req.PermissionMode = "auto"
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestCloudAgentSplitSelectionCredentialGates(t *testing.T) {
 		req := agentTestRequest()
 		req.CanvasID = "split-canvas"
 		req.PermissionMode = "auto"
-		root, err := s.CreateCloudAgentRun("user", req, "")
+		root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +95,7 @@ func TestCloudAgentSplitSelectionCredentialGates(t *testing.T) {
 		req := agentTestRequest()
 		req.CanvasID = "split-canvas"
 		req.PermissionMode = "auto"
-		root, err := s.CreateCloudAgentRun("user", req, "")
+		root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 		if err != nil {
 			t.Fatal(err)
 		}

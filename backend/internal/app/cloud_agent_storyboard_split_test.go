@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -31,7 +32,7 @@ func TestCloudAgentStoryboardWritesConfirmedRowsWithoutSplitTask(t *testing.T) {
 	req := agentTestRequest()
 	req.CanvasID = "split-canvas"
 	req.PermissionMode = "auto"
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestCloudAgentStoryboardAsyncSubmitContinuation(t *testing.T) {
 	req.CanvasID = "split-canvas"
 	req.PermissionMode = "auto"
 	req.Budget.MaxGenerationTasks = 2
-	root, err := s.CreateCloudAgentRun("user", req, "")
+	root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +237,7 @@ func TestCloudAgentStoryboardApprovalAndBudget(t *testing.T) {
 			if approved {
 				req.PermissionMode = "request_approval"
 			}
-			root, err := s.CreateCloudAgentRun("user", req, "")
+			root, err := s.CreateCloudAgentRun(context.Background(), "user", req, "")
 			if err != nil {
 				t.Fatal(err)
 			}

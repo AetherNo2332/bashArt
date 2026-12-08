@@ -8,16 +8,24 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"yingce/backend/internal/apierr"
+	"yingce/backend/internal/retrypolicy"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
 
 type failureEnvelope struct {
-	Code   int    `json:"code"`
-	Msg    string `json:"msg"`
-	Reason string `json:"reason"`
+	Code             int            `json:"code"`
+	Msg              string         `json:"msg"`
+	Reason           string         `json:"reason"`
+	ReasonSurface    string         `json:"reasonSurface"`
+	RetryDisposition string         `json:"retryDisposition"`
+	Retryable        *bool          `json:"retryable"`
+	RetryAfterMs     *int64         `json:"retryAfterMs"`
+	Details          map[string]any `json:"details"`
 }
 
 func TestFailServiceRegistrationCooldown(t *testing.T) {
@@ -26,6 +34,9 @@ func TestFailServiceRegistrationCooldown(t *testing.T) {
 	response := decodeFailureEnvelope(t, recorder)
 	if recorder.Code != http.StatusTooManyRequests || response.Code != service.CodeRateLimited || response.Reason != string(service.ReasonRateLimited) || recorder.Header().Get("Retry-After") != "47" || !strings.Contains(response.Msg, "47") {
 		t.Fatalf("cooldown response: status=%d header=%s body=%#v", recorder.Code, recorder.Header().Get("Retry-After"), response)
+	}
+	if response.ReasonSurface != "http" || response.RetryDisposition != string(retrypolicy.Retryable) || response.Retryable == nil || !*response.Retryable || response.RetryAfterMs == nil || *response.RetryAfterMs != 47_000 {
+		t.Fatalf("cooldown retry projection: %#v", response)
 	}
 }
 
@@ -38,6 +49,9 @@ func TestFailServiceProjectsAppError(t *testing.T) {
 	response := decodeFailureEnvelope(t, recorder)
 	if recorder.Code != http.StatusTooManyRequests || response.Code != service.CodeRateLimited || response.Reason != string(service.ReasonRateLimited) || response.Msg != err.Message {
 		t.Fatalf("response = status %d, body %#v", recorder.Code, response)
+	}
+	if response.RetryDisposition != string(retrypolicy.Retryable) || response.Retryable == nil || !*response.Retryable {
+		t.Fatalf("rate limited retry projection: %#v", response)
 	}
 }
 
@@ -88,6 +102,47 @@ func TestFailServiceHidesUnclassifiedInternalError(t *testing.T) {
 	}
 	if response.Msg != internalErrorMessage || strings.Contains(recorder.Body.String(), "password=secret") {
 		t.Fatalf("internal error leaked in response: %s", recorder.Body.String())
+	}
+	if response.RetryDisposition != string(retrypolicy.Terminal) || response.Retryable == nil || *response.Retryable || response.ReasonSurface != "http" {
+		t.Fatalf("unclassified error must be terminal: %#v", response)
+	}
+}
+
+func TestWriteProjectionUncertainIsNotRetryable(t *testing.T) {
+	recorder, context := responseTestContext()
+	projection := apierr.HTTPProjection(http.StatusServiceUnavailable, http.StatusServiceUnavailable, "unavailable", "上游可能已接单", nil, retrypolicy.Decision{
+		Disposition: retrypolicy.RetryableUncertain,
+		RetryAfter:  3 * time.Second,
+	})
+	writeProjection(context, projection)
+
+	response := decodeFailureEnvelope(t, recorder)
+	if recorder.Code != http.StatusServiceUnavailable || response.RetryDisposition != string(retrypolicy.RetryableUncertain) || response.Retryable == nil || *response.Retryable {
+		t.Fatalf("uncertain projection = status %d body %#v", recorder.Code, response)
+	}
+	if response.RetryAfterMs == nil || *response.RetryAfterMs != 3_000 {
+		t.Fatalf("uncertain retryAfterMs lost: %#v", response)
+	}
+}
+
+func TestFailClassifiesStatusByRetryPolicy(t *testing.T) {
+	tests := []struct {
+		status      int
+		disposition retrypolicy.Disposition
+		retryable   bool
+	}{
+		{status: http.StatusBadRequest, disposition: retrypolicy.Terminal, retryable: false},
+		{status: http.StatusTooManyRequests, disposition: retrypolicy.Retryable, retryable: true},
+		{status: http.StatusServiceUnavailable, disposition: retrypolicy.Retryable, retryable: true},
+		{status: http.StatusBadGateway, disposition: retrypolicy.Retryable, retryable: true},
+	}
+	for _, tt := range tests {
+		recorder, context := responseTestContext()
+		fail(context, tt.status, errors.New("公开错误"))
+		response := decodeFailureEnvelope(t, recorder)
+		if response.RetryDisposition != string(tt.disposition) || response.Retryable == nil || *response.Retryable != tt.retryable {
+			t.Fatalf("status %d projection: %#v", tt.status, response)
+		}
 	}
 }
 

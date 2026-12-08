@@ -3,6 +3,41 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #8 · 事件总线与浏览器媒体交付
+
+- 事件总线分层与 SSE 心跳已接线。待在 CDN 链路复测长时间空闲后重连、游标恢复及 ZIP 导出可解压性。
+- 浏览器直取图片保存在本机缓存。任务详情可按项目、画布或单图设置云同步，并补传相应范围内本机缓存的图片。全尺寸画布、项目素材和工作台可读取云端副本，服务端保存清理终态。待复测线上供应商 CORS、多设备预览、关闭后保留、删除后仅本机可见、清理后刷新及换设备不再恢复，以及配额不足时的逐图反馈。
+- 媒体收口代码在 VM3 通过 Go build、vet、架构基线与 assets/architecture/task/repository/handler 全量包测试，前端类型检查、ESLint、架构守卫、Prettier 与 169 项受影响测试通过。Web 完整调度器共 4102 项通过（隔离组 62 + 4 + 2 全部通过，常规组 4034 通过、7 跳过、2 失败）；两处失败分别为 `welcome-contributors`（README 已无贡献者 HTML 表格，等待用户裁决）与既有的 `canvas-event-consumer` `§7 ③⑤` 时序竞态。另 `internal/app` 中 `TestStoreTaskMediaFileRecordsVideoDimensions` 在 VM3 `ffprobe 4.4.2`（不支持 `stream_side_data=rotation`）下失败，本地无回归。真实 PostgreSQL/Redis 和供应商浏览器 CORS 的本轮联调仍待执行。
+
+## Phase 2 · O3 守卫与专题 D/E Stage 1
+
+- 已实现：`internal/architecture` 将一级包细分为 `foundation`/`capability`/`business_domain`/`agent`，新增 `capability_dependency_baseline.json` 棘轮（只减不增、stale 必删、`internal/agent`/`internal/drama` 零豁免）；`logicalmodel` 已移除 `creationplatform` 依赖。
+- 已实现：`internal/drama`、`internal/project` 新建；`internal/shortplay`、`ecommerceagent/catalog/knowledge/skills`、`creationplatform`、`task`/`taskadapters`、`ark` 收口 Port/DTO/纯规则；ecommerce 18 个 app 文件迁出，app 生产文件 624 → 606。
+- 自动验证：`go build -p 1 ./...`、`go vet ./...`、架构守卫、`--base origin/main`、各领域目标测试、app 四片（结果见 `docs/design/phase2-o3-de-stage0-stage1-closeout-2026-12-08.md`）。
+- [ ] 真实 PostgreSQL/Redis：task control claim 灰度、混合队列、终态 SinkRouter、drama/shortplay/ecommerce 提交与物化。
+- [ ] 真实 Worker/模型/浏览器：task grant 轮换、短剧 materializer、ecommerce authorizer/sink/binding、管理端与画布结果落点。
+- [ ] `internal/agent/` 落地（Stage 2 E1/E2）、D5 consumer wiring、`cmd/server` 直装与 `internal/app` 清零（Stage 3）。
+- [ ] `ARK-O3-01` 剩余 2 条、`O3-TASK-MATERIALIZER-PORT-01`、`O3-GENERATION-CYCLE-01` 与各域 `*-APP/STORE/SUBMIT` 债务。
+
+## task 控制面 0→1（canvas 首个消费者）
+
+- 已实现：canvas 命令提交同事务写 `tasks` + `task_control_bindings`；`FinishClaimed` 按 binding 的 consumer 经唯一 `SinkRouter` 投递；`ClaimNext` 校验 `identity/worker` 签名 grant 并按 consumer 过滤；无 binding 的遗留行由 legacy 路径消化；canvas storyboard/bridge/creation 主体改由 authz 铸造，生产代码中空 `commands.ServiceOptions{}` 归零。
+- 自动验证：`go build -p 1 ./...`、`go vet ./...`、architecture/identity/authz/canvas/task/taskadapters/taskcenter/repository 目标用例、app 四片（结果见 `docs/design/task-control-plane-cutover-closeout-2026-12-07.md`）通过；migration 列表用例 PASS，Web 两份面板测试 2 pass。
+- [ ] 真实 PostgreSQL/Redis：迁移重复与回滚、`SKIP LOCKED`、canvas 提交 → 领取 → 终态 → sink 物化的生产链路。
+- [ ] 真实 Worker/浏览器：task grant 的生产签发与轮换尚未装配（`Workers` 为 nil 时 `ClaimNext` fail closed）；drama/shortplay/ecommerce/cloud agent 仍走 legacy 提交。
+- [ ] canvas 拆镜 frozen 路径与预演路径的 binding 覆盖（`T1B-STORYBOARD-01` / `T1B-PREVIS-01`）。
+- [ ] 浏览器/管理端确认任务中心查询、画布生成结果落点与失败重试无回归。
+
+## Wave B/C 域包拆分（assets/storage/agentprofiles/tools/provider/payment/analytics）
+
+- 已实现：`internal/assets` + `internal/storage`、`internal/agentprofiles`、`internal/tools` + `internal/tools/workflow`、`internal/provider` + `internal/provider/text` + `internal/providercatalog`、`internal/payment`、`internal/analytics` 已承接对应 DTO、纯规则与 Port；`internal/app` 对应文件收为适配层，生产文件数保持 624。
+- 自动验证：`go build -p 1 ./...`、`go vet ./...`、`internal/architecture`、各目标包单测与 CI 同款 app 四片测试通过；变更文件 gofmt 与导入闭包检查通过。详见 `docs/design/wave-b-completion-2026-12-07.md` 与 `docs/design/wave-c-completion-2026-12-07.md`。
+- [ ] 真实 PostgreSQL/Redis：资源删除 Outbox、存储配额、支付回调去重与对账回放、任务恢复与租约接管。
+- [ ] 真实 OSS/COS/S3/七牛：上传、Range 读取、预签名、删除与容量统计。
+- [ ] 真实模型/Worker：provider 文本流与思考链、RunningHub 轮询与产物下载、Agent 工具 schema 合同。
+- [ ] 浏览器/管理后台：素材库与 Eagle、支付设置/导出/对账、统计报表与 CSV、浅色/深色与窄屏。
+- [ ] 消费者迁移：canvas/drama/shortplay/ecommerce/cloud agent 改为直接 import 新包并删除 app 兼容包装；迁移顺序与回滚按施工文档执行。
+
 ## 生成域、任务域与 Agent 会话侧栏集成
 
 - 已实现：公开与内部生成入口共用同一完整依赖的 `generation.Engine`，并发初始化通过 `sync.Once` 保持单实例；保留动态协议注册表、任务终态与计费边界。

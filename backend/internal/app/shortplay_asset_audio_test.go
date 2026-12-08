@@ -92,7 +92,7 @@ func TestRunShortplayAssetAudioJobAppliesOnceAndRejectsLateCallback(t *testing.T
 	job := seedAudioJob(t, svc, "sp-audio-apply", "task-audio-apply", asset.ID)
 	seedTask(t, db, "task-audio-apply", string(model.TaskStatusSucceeded), `{"audios":[{"resourceId":"res-audio"}]}`, "")
 
-	run := svc.runShortplayAssetAudioJob(job)
+	run := shortplayDomain(t, svc).RunAssetAudioJob(job)
 	if run.Status != shortplay.JobSucceeded {
 		t.Fatalf("run = %#v", run)
 	}
@@ -108,7 +108,7 @@ func TestRunShortplayAssetAudioJobAppliesOnceAndRejectsLateCallback(t *testing.T
 	}
 
 	// 迟到回调：状态已收口成 ready，CAS 拒绝第二次写入，也不新增音频行。
-	if late := svc.runShortplayAssetAudioJob(job); late.Status != shortplay.JobSucceeded {
+	if late := shortplayDomain(t, svc).RunAssetAudioJob(job); late.Status != shortplay.JobSucceeded {
 		t.Fatalf("late run = %#v", late)
 	}
 	audios, err := svc.repo.ShortplayAssetAudios("sp-audio-apply", asset.ID)
@@ -133,7 +133,7 @@ func TestRunShortplayAssetAudioJobFailureKeepsPreviousAudio(t *testing.T) {
 	job := seedAudioJob(t, svc, "sp-audio-fail", "task-audio-fail", asset.ID)
 	seedTask(t, db, "task-audio-fail", string(model.TaskStatusFailed), "", "上游返回 429")
 
-	run := svc.runShortplayAssetAudioJob(job)
+	run := shortplayDomain(t, svc).RunAssetAudioJob(job)
 	if run.Status != shortplay.JobFailed || run.LastError != "上游返回 429" {
 		t.Fatalf("run = %#v", run)
 	}
@@ -155,7 +155,7 @@ func TestRunShortplayAssetAudioJobRequiresVoiceAndCharacter(t *testing.T) {
 	seedShortplay(t, db, "owner", "p-audio-voice", "sp-audio-voice")
 	setShortplaySettings(t, db, "sp-audio-voice", audioModelSettings)
 	prop := seedVoicedAsset(t, svc, "sp-audio-voice", 1, shortplay.AssetProp, "油纸伞", "低沉男声", "")
-	runProp := svc.runShortplayAssetAudioJob(&model.ShortplayJob{
+	runProp := shortplayDomain(t, svc).RunAssetAudioJob(&model.ShortplayJob{
 		ID: "job-prop", ShortplayID: "sp-audio-voice", Kind: shortplay.JobAssetAudio,
 		Status: shortplay.JobRunning, PayloadJSON: shortplay.AssetAudioJobPayload{AssetID: prop.ID}.Encode(),
 	})
@@ -163,7 +163,7 @@ func TestRunShortplayAssetAudioJobRequiresVoiceAndCharacter(t *testing.T) {
 		t.Fatalf("prop run = %#v", runProp)
 	}
 	silent := seedVoicedAsset(t, svc, "sp-audio-voice", 2, shortplay.AssetCharacter, "旁白", "", "")
-	runSilent := svc.runShortplayAssetAudioJob(&model.ShortplayJob{
+	runSilent := shortplayDomain(t, svc).RunAssetAudioJob(&model.ShortplayJob{
 		ID: "job-silent", ShortplayID: "sp-audio-voice", Kind: shortplay.JobAssetAudio,
 		Status: shortplay.JobRunning, PayloadJSON: shortplay.AssetAudioJobPayload{AssetID: silent.ID}.Encode(),
 	})
@@ -176,7 +176,7 @@ func TestRunShortplayAssetAudioJobFailsWithoutAudioModel(t *testing.T) {
 	svc, db := newShortplayWorkflowService(t)
 	seedShortplay(t, db, "owner", "p-audio-nomodel", "sp-audio-nomodel")
 	asset := seedVoicedAsset(t, svc, "sp-audio-nomodel", 1, shortplay.AssetCharacter, "沈青禾", "青年女声", "")
-	run := svc.runShortplayAssetAudioJob(&model.ShortplayJob{
+	run := shortplayDomain(t, svc).RunAssetAudioJob(&model.ShortplayJob{
 		ID: "job-nomodel", ShortplayID: "sp-audio-nomodel", Kind: shortplay.JobAssetAudio,
 		Status: shortplay.JobRunning, PayloadJSON: shortplay.AssetAudioJobPayload{AssetID: asset.ID}.Encode(),
 	})
@@ -215,7 +215,7 @@ func TestTickShortplayAssetAudioCompletesSubmittedJob(t *testing.T) {
 	if err := svc.repo.CreateShortplayJob(job); err != nil {
 		t.Fatal(err)
 	}
-	svc.tickShortplayAssetAudio(t.Context())
+	shortplayDomain(t, svc).TickAssetAudio(t.Context())
 	if submitted.Type != "canvas_audio" || submitted.Operation != shortplay.AudioOperation {
 		t.Fatalf("submitted task = %#v", submitted)
 	}
@@ -231,7 +231,7 @@ func TestTickShortplayAssetAudioCompletesSubmittedJob(t *testing.T) {
 		Updates(map[string]any{"status": model.TaskStatusSucceeded, "result_json": `{"audios":[{"resourceId":"res-tick"}]}`}).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc.tickShortplayAssetAudio(t.Context())
+	shortplayDomain(t, svc).TickAssetAudio(t.Context())
 	finished := loadShortplayJob(t, db, "job-audio-tick")
 	if finished.Status != shortplay.JobSucceeded {
 		t.Fatalf("job after apply = %#v", finished)
@@ -267,7 +267,7 @@ func TestTickShortplayAssetImagesCompletesSubmittedJob(t *testing.T) {
 	if err := svc.repo.CreateShortplayJob(job); err != nil {
 		t.Fatal(err)
 	}
-	svc.tickShortplayAssetImages(t.Context())
+	shortplayDomain(t, svc).TickAssetImages(t.Context())
 	if submitted.Type != "canvas_image" {
 		t.Fatalf("submitted task = %#v", submitted)
 	}
@@ -275,7 +275,7 @@ func TestTickShortplayAssetImagesCompletesSubmittedJob(t *testing.T) {
 		Updates(map[string]any{"status": model.TaskStatusSucceeded, "result_json": `{"images":[{"resourceId":"res-image-tick"}]}`}).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc.tickShortplayAssetImages(t.Context())
+	shortplayDomain(t, svc).TickAssetImages(t.Context())
 	finished := loadShortplayJob(t, db, "job-image-tick")
 	if finished.Status != shortplay.JobSucceeded {
 		t.Fatalf("job after apply = %#v", finished)

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"yingce/backend/internal/canvas/commands"
+	agentread "yingce/backend/internal/agent/read"
 	"yingce/backend/internal/canvascommand/facade"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
@@ -140,7 +140,7 @@ func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if args.View == "media_versions" {
-		return cloudAgentReadMediaVersions(repo, userID, state, args)
+		return cloudAgentReadMediaVersions(repo, userID, state, args, services...)
 	}
 	depth, includeRelated, err := cloudAgentCanvasStateDepth(args)
 	if err != nil {
@@ -174,13 +174,19 @@ func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state
 	return result, nil
 }
 
-func cloudAgentReadMediaVersions(repo *repository.Repository, userID string, state *cloudAgentRuntime, args cloudAgentCanvasStateReadArgs) (any, error) {
+func cloudAgentReadMediaVersions(repo *repository.Repository, userID string, state *cloudAgentRuntime, args cloudAgentCanvasStateReadArgs, services ...*Service) (any, error) {
 	if len(args.NodeIDs) != 1 || len(args.FocusNodeIDs) != 0 || args.Depth != nil || args.Offset != 0 || args.ConnectionOffset != 0 || args.StoryboardOffset != 0 || args.IncludeRelated != nil || args.Connections != "" {
 		return nil, BadAuthRequest("media_versions 需要一个 nodeIds，不接收画布分页或连线参数")
 	}
-	cs := commands.NewService(repo, commands.ServiceOptions{})
-	p := identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: identity.OwnerScopes()}
-	page, err := cs.ReadMediaVersions(context.Background(), p, state.Request.CanvasID, args.NodeIDs[0])
+	principal, err := cloudAgentRunPrincipal(repo, state, userID, identity.CapabilityRead)
+	if err != nil {
+		return nil, err
+	}
+	cs, err := cloudAgentCanvasCommandService(repo, services...)
+	if err != nil {
+		return nil, err
+	}
+	page, err := cs.ReadMediaVersions(context.Background(), principal, state.Request.CanvasID, args.NodeIDs[0])
 	if err != nil {
 		return nil, BadAuthRequest(err.Error())
 	}
@@ -197,7 +203,7 @@ func cloudAgentCanvasStateDepth(args cloudAgentCanvasStateReadArgs) (int, bool, 
 	if len(args.FocusNodeIDs) > 0 && args.Depth == nil {
 		depth = 1
 	}
-	if args.Offset < 0 || args.ConnectionOffset < 0 || args.StoryboardOffset < 0 {
+	if err := agentread.ValidateOffsets(args.Offset, args.ConnectionOffset, args.StoryboardOffset); err != nil {
 		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：offset、connectionOffset、storyboardOffset 必须是非负整数")}
 	}
 	if len(args.NodeIDs) > 8 || len(args.FocusNodeIDs) > 8 {

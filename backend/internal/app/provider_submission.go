@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/google/uuid"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/provider"
 )
 
 type providerSubmissionKeyContext struct{}
@@ -16,7 +16,10 @@ func withProviderSubmissionKey(ctx context.Context, attempt *model.RouteAttempt)
 	}
 	// Stable for this persisted attempt across worker/process recovery; an
 	// explicitly new user retry or a safely rejected route gets a new attempt.
-	key := uuid.NewSHA1(uuid.NameSpaceOID, []byte(attempt.TaskID+":"+attempt.ID)).String()
+	key := provider.SubmissionKey(attempt.TaskID, attempt.ID)
+	if key == "" {
+		return ctx
+	}
 	return context.WithValue(ctx, providerSubmissionKeyContext{}, key)
 }
 

@@ -5,7 +5,7 @@
 
 import { useMemo, useState } from "react";
 
-import { useEditorStoreContext } from "@/components/editor/editor-context";
+import { useEditorStoreContext } from "@/lib/editor/editor-context";
 import { parseSrt, serializeSrtEntries } from "@/lib/timeline/srt-parser";
 import { getSubtitleTracks } from "@/lib/timeline/timeline-tracks";
 import { formatTimelineTime } from "@/lib/timeline/timeline-view";

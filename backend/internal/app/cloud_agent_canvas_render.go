@@ -1,37 +1,16 @@
 package app
 
 import (
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
-	"unicode/utf8"
+
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/document"
 )
 
 func canvasCommandValueText(value any) string {
-	switch typed := value.(type) {
-	case nil:
-		return ""
-	case string:
-		return typed
-	case bool:
-		return strconv.FormatBool(typed)
-	case float64:
-		return strconv.FormatFloat(typed, 'f', -1, 64)
-	case float32:
-		return strconv.FormatFloat(float64(typed), 'f', -1, 32)
-	case int:
-		return strconv.Itoa(typed)
-	case int64:
-		return strconv.FormatInt(typed, 10)
-	default:
-		encoded, err := json.MarshalIndent(value, "", "  ")
-		if err != nil {
-			return fmt.Sprint(value)
-		}
-		return string(encoded)
-	}
+	return agentadapter.ValueText(value)
 }
 
 func canvasCommandRenderNode(entry canvasCommandNode) (string, error) {
@@ -69,61 +48,13 @@ func canvasCommandSubmapIndex(fs *canvasCommandFS, submapID string) string {
 }
 
 func canvasCommandSplitLines(text string) []string {
-	return document.ValueLines(text)
+	return agentadapter.SplitLines(text)
 }
 
 func canvasCommandTruncate(text string, limit int) (string, bool) {
-	if utf8.RuneCountInString(text) <= limit {
-		return text, false
-	}
-	runes := []rune(text)
-	return string(runes[:limit]) + "\n# 输出已截断", true
+	return agentadapter.Truncate(text, limit)
 }
 
 func canvasCommandGlobMatch(pattern, path string) bool {
-	return canvasCommandGlobSegments(strings.Split(pattern, "/"), strings.Split(path, "/"))
-}
-
-func canvasCommandGlobSegments(pattern, path []string) bool {
-	if len(pattern) == 0 {
-		return len(path) == 0
-	}
-	if pattern[0] == "**" {
-		for index := 0; index <= len(path); index++ {
-			if canvasCommandGlobSegments(pattern[1:], path[index:]) {
-				return true
-			}
-		}
-		return false
-	}
-	if len(path) == 0 || !canvasCommandGlobSegment(pattern[0], path[0]) {
-		return false
-	}
-	return canvasCommandGlobSegments(pattern[1:], path[1:])
-}
-
-func canvasCommandGlobSegment(pattern, text string) bool {
-	p, t := []rune(pattern), []rune(text)
-	pi, ti, star, mark := 0, 0, -1, 0
-	for ti < len(t) {
-		switch {
-		case pi < len(p) && (p[pi] == '?' || p[pi] == t[ti]):
-			pi++
-			ti++
-		case pi < len(p) && p[pi] == '*':
-			star = pi
-			mark = ti
-			pi++
-		case star >= 0:
-			pi = star + 1
-			mark++
-			ti = mark
-		default:
-			return false
-		}
-	}
-	for pi < len(p) && p[pi] == '*' {
-		pi++
-	}
-	return pi == len(p)
+	return agentadapter.GlobMatch(pattern, path)
 }

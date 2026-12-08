@@ -1,5 +1,96 @@
 # CHANGELOG
 
+## v1.8.3(ee482fc)
+
+- 事件流统一心跳和断线恢复协议。自定义渠道和系统渠道的 SSE 中转会在空闲时发送心跳。
+- 支持直取的生成图片保存在浏览器缓存。需要服务端保存的图片使用账号存储配额。任务详情可以按项目、画布或单图开启同步，补传本机缓存的图片，或单独删除已同步的副本。
+- 升级时执行 Schema 119，回填既有资源的原件字节数。云端副本在关闭同步后仍占用配额，直到显式删除。
+- 全尺寸画布、工作台和项目素材可读取已同步的云端图片。没有本机原件时显式删除副本，刷新或在另一设备打开仍会显示已清理。
+- 修复上传预约校验失败后，修正文件大小并重试仍被拒绝的问题。
+
+## v1.8.3(fa3fc1c)
+
+- Stage 2 第二批：`internal/agent` 的 A1–A6 子包（`runtime`/`pi`/`conversation`/`tool`/`capability`/`preset`/`skill`/`prewarm`/`interjection`/`read`/`scheduler`/`queue`/`watchdog`/`worker`/`workspace`）落地；drama/ecommerce 提交同事务写 `task_control_bindings`，drama 换真实 `DramaTaskResultApplier`，ecommerce 统一 authorizer/sink；shortplay/creation/project 壳清理。
+- 架构账：app 生产文件 589 → 584，capability 基线保持 66；`service.go` 旧 ecommerce 装配字段清理。
+- 全量回归按用户决策暂缓，后续统一修；本轮只以 `go build -p 1 ./...`、`go vet ./...`、架构守卫、目标专项测试与 `git diff --check` 为准。
+- 未完成：A 方向 app 编排、`internal/app` 清零（Stage 3）；未向 GPT 提交 Stage 2 `[PASS]`，PR #6 仍停在 `805b58d`。
+
+## v1.8.3(49f8e1d)
+
+- Phase 2 Stage 2 进度：`internal/agent` 第三根 + `context`/`memory`/`profiles`/`receipt` 落地；`ark` 2 条 O3 清零；`task` 画布物化器迁入 `internal/canvas/materializer`；新增 `canvas/agentadapter`、`canvas/storyboard`、`provider` 视觉规则、`tools` 搜索协议、`logicalmodel` 选择句柄、`generation` 媒体 operation；drama/shortplay/ecommerce/creation+project 首批 app 清理。
+- 架构账：capability 基线 76 → 66，app 生产文件 603 → 589，`app_shrink` 589；**未达 Stage 2 目标（~224），Stage 3 未开始**。
+- 未完成：A 方向约 127 个 `cloud_*`/`agent_*` 文件、drama/ecommerce 提交 binding、drama materializer、`internal/app` 清零；详见 `docs/design/phase2-stage2-progress-2026-12-08.md`。
+
+## v1.8.3(e300d93)
+
+- 架构守卫升级：一级包细分 `foundation`/`capability`/`business_domain`/`agent`，新增 `capability_dependency_baseline.json` 独立棘轮；capability 不得回流业务域/Agent/repository，Agent 不得依赖业务域，`internal/agent` 与 `internal/drama` 零豁免；`logicalmodel` 移除 `creationplatform` 依赖。
+- 专题 D/E Stage 1：新建 `internal/drama`、`internal/project`；补齐 `internal/shortplay` 设置/资产衍生/任务参数/工作台；ecommerce 18 个 app 文件迁入 `ecommerceagent`/`catalog`/`knowledge`/`skills`；`creationplatform` 收口提交/报价/费用/事件合同；`task` 新增 `WorkerClaim`/Store Port 与 task grant 签发/轮换，`cmd/server` 可显式切换 control 领取；`ark` 5/7 O3 清零。
+- 架构账：capability 基线 83 → 76，app 生产文件 624 → 606，project baseline 3 条下调/删除；短剧 materializer 接入生产 `SinkRouter`。
+- 未完成：`internal/agent` 未落地、`internal/app` 未清零、真实 PostgreSQL/Redis 与浏览器验收未跑；Stage 2/3 见 `docs/design/phase2-o3-de-stage0-stage1-closeout-2026-12-08.md`。
+
+## v1.8.3(2697a16)
+
+- 新增 `backend/internal/eventbus` 通用事件通道基础能力包：提供 `Scope`、`Envelope`、不透明游标、显式游标合并策略（`CursorMax` / `CursorHeaderFirst`）、进程内回放窗口、去重、可选 Redis 扇出接口与 SSE/WS 传输原语（零业务域/`repository`/`app` 依赖），并在 `package_roles.go` 登记角色。
+- 新增前端 `web/src/lib/event-bus/`（契约、`scopeKey`、代次 `EpochGuard`、单调游标与 FIFO 去重窗）与 `web/src/services/event-bus/`（SSE/WS 传输、45s watchdog、指数退避、同标签 `local-bus` 与建连/abort 生命周期治理）。
+- 完成前端 Wave F2 消费端传输收归：`canvas-realtime-client`、`sdk/agent/client`、`services/api/agent` 与 `services/api/task-center` 接入事件总线传输层（保留 `Receipt.Changes`、Agent wake 与任务状态机业务语义在原域）；补充 `docs/design/topic-f-eventbus-construction-and-parallel-plan-2026-12-08.md`。
+- 本分支为 Wave F1+F2 阶段存档：Go `build/vet/architecture/eventbus`、前端 75+64 项定向测试、`typecheck` 与 `eslint` 通过；后端 `handler`/`canvas`/`cmd/server` 接线、双端 E4 守卫（Wave F3）、全量 `web` 回归与真实浏览器/跨进程联调留待与 Phase 2 合流后完成。
+
+## v1.8.3(47cdaf2)
+
+- 修复两处 CI 基线红灯：`cmd/migrate-sqlite-postgres` 补齐 `task_control_bindings`、`task_idempotency` 表清单；Web 两份 Agent 面板 harness 改为引入真实 `user-data-sync` 再覆写，恢复 `runCanvasEventCatchUp` 导出。SQLite 迁移列表用例与两份面板测试转绿；PG 集成用例因本机无 DSN 仍跳过。
+- `canvas` 成为 `task` 控制面首个真实消费者：命令提交声明 `TargetRef{canvas}`，经 `GrantForTarget` 铸造 grant，`tasks` 与 `task_control_bindings` 同事务落库；跨账号/授权失败不落 task 行。
+- `FinishClaimed` 移除 `allow` 与 `"canvas"` 硬编码，按 binding 的 `ConsumerKind` 经唯一 `SinkRouter` 投递；未注册 consumer、空/损坏 binding、非终态全部 fail closed。
+- `identity/worker` 新增 task-worker HMAC 签名 grant；`ControlService.ClaimNext` 校验 grant 与 consumer 集；`ClaimNextControlTask` 用 `EXISTS` 过滤完整 binding，无 binding 遗留行不再中断控制面轮询。
+- 清理 canvas 身份/命令服务旁路：两处 `identity.OwnerScopes()` 改为 `TaskPrincipal`，生产空 `commands.ServiceOptions{}` 归零，删除零生产调用的 `processNextTask`。
+- 债务：关闭 `TASK-DELIVERY-02`、`TASK-WORKER-01/02`、`TASK-CONTROL-WIRING-01` 的 canvas 段、`ID-08` 的 app canvas 段、`ADAPTER-01` 列出的 4 个调用点；drama/shortplay/ecommerce/cloud agent 提交、生产领取切换、task grant 签发/轮换仍开放，见 `docs/design/task-control-plane-cutover-closeout-2026-12-07.md`。
+- 本版本仍为 0→1 垂直闭环：真实 PostgreSQL/Redis、`SKIP LOCKED`、生产 worker 领取与浏览器验收未完成；默认本地提交，未 push。
+
+## v1.8.3(a16bb21)
+
+- 新增 `internal/analytics` 只读统计域包，承接概览/KPI/趋势、财务报表、API 调用日志脱敏与 CSV 投影；积分成本与供应商错误语义由 app 注入，缺失时 fail-closed；`app/analytics*.go` 5 个文件收窄。
+- 扩展 `internal/payment` 为法币支付域门面：订单创建/关单、回调验签与幂等入账、商品/配置归一化、对账比较、CSV 导出与领域错误；持久化、钱包入账与设置存储经 Port 注入，用户可见错误、通知去重与 CSV 语义保持不变。
+- 新建 `internal/provider/text`，承接文本 wire/thinking、stream usage、SSE/agent 流解析、@mention、图片压缩与回放规则；扩展 `internal/provider` 承接协议 DTO、错误映射、URL/请求/媒体/取消纯规则与 HTTP 审计拆分；`provider` 不 import `ark`/`billing`。
+- 扩展 `internal/assets`/`internal/storage`（投递、生命周期、落盘、素材库、Eagle；配额、位置、迁移）、`internal/agentprofiles`（定义注册表/能力视图）与 `internal/tools`（工具目录、`tools/workflow` RunningHub 字段/校验/插件/产物）。
+- 架构守卫：登记 `analytics` 域；删除 21 条已解决基线、下调 4 条；`app_shrink_baseline.json` 保持 624 条，未新增 app 生产文件。`internal/app` 在 ABC 两波合计 62 文件 `+1352 / -7825`（净减 6473 行）。
+- 本版本仍为重构中间态：只交付包、门面与 DTO/Port，消费者迁移、真实 PostgreSQL/Redis 集成、浏览器与真实模型验收留给合入后维护者；技术债与验证边界见 `docs/design/wave-b-completion-2026-12-07.md`、`docs/design/wave-c-completion-2026-12-07.md`。
+
+## v1.8.3(93b2db1)
+
+- 新增 `internal/logicalmodel` 域包，承接逻辑模型目录、数据源排序、覆盖校验、路由模拟与报价/价格档纯规则；`app` 的 6 个对应文件收为类型别名与薄门面，仓储和能力处理通过窄 `Store` / `CapabilityPort` 注入。
+- 新增 `internal/transcode` 基础能力包，承接 ffprobe 探测、旋转宽高换算、ffmpeg 播放副本与尺寸修复决策；`app` 的 `media_probe.go`、`media_dimension_repair.go`、`video_transcode.go` 只保留兼容导出与 HTTP/DB 编排。
+- 扩展 `internal/billing` 单入口门面，新增 `credit/`、`order/` 内部子包，迁移积分政策、钱包/兑换 DTO、Token 估算、自动退款规则和订单生命周期；`finance.go` 行数额度由 877 下调到 717，原 `newLogicalModelBillingOrder` 复杂度额度已消除。
+- 架构守卫同步：登记 `logicalmodel`、`transcode` 两个域包，删除 A1 的 6 条已解决基线；`app_shrink_baseline.json` 保持 624 条，未新增 app 生产文件。
+- 本版本仍为重构中间态：只交付包、门面与 DTO/Port，消费者迁移、端到端接线和全量 `app` 测试留给合入后维护者；Wave 0 既有红灯与 Wave A 验证记录见 `docs/design/wave0-baseline-red-2026-12-07.md` 与 `docs/design/wave-a-completion-2026-12-07.md`。
+
+## v1.8.3(c1f6834)
+
+- 新增 5 个域包：`internal/appearance`（外观/皮肤/Live2D/更新公告）、`internal/billing` + `billing/video`（视频计费）、`internal/timeline`（渲染计划）、`internal/ark`（方舟私有资产控制面）与 `internal/channeladmin`（渠道与后台 DTO/服务）。对应 `app` 文件收为门面，不再承载实现。
+- `internal/generation` 扩展能力契约：模型能力规格、匹配、校验、图像参数与能力视图从 `app` 迁入，`app` 删除 5 个生产文件。
+- 架构守卫同步：`package_roles.go` 登记 5 个新域；`baseline.json` 删除已消解额度、下调 `model_capability_validate.go`，`timeline` 与 `billing/video` 的存量复杂度以 `baseline-moves.json` 逐条迁移；`app_shrink_baseline.json` 删除已迁出的 5 个文件。
+- 本版本仍为重构中间态：只交付包、门面与 DTO/协议，消费者迁移、端到端接线和测试补齐留给合入后维护者；技术债见 `docs/design/app-dismantling-waves-2026-12-07.md` §10。
+
+## v1.8.3(ced5e56)
+
+- 新增 8 个基础能力包：`apierr`（reason 注册表与安全错误投影）、`retrypolicy`（纯退避与可重试判定）、`config`（typed 部署配置与脱敏 Secret）、`policysettings`（typed 策略与 revision CAS）、`durablejob`（claim/lease/terminal CAS）、`correlation`（request/trace 上下文）、`audit`（typed 审计事件与事务写入）、`redact`（Header/Query/Body/Text/URL/DSN 统一脱敏）。消费端不得再自建同类实现。
+- handler/app/platform/logging/repository 接入上述能力：错误响应统一走 `apierr` 投影与 `retrypolicy` 判定，request/trace ID 由 `correlation` 生成并贯穿上下文，渠道与恢复路径写入 typed 审计，上游地址与敏感字段统一脱敏。
+- `task/runtime`、`generation` 的上游地址脱敏改为委托 `redact`，删除各自的 URL/IP 正则副本。
+- 新增基础能力总纲、侦察文档组、施工编排与断点报告；`package_roles.go` 登记 8 个新包为 domain。
+- 提交 `.codegraph/.gitignore`，忽略本机 CodeGraph 索引数据库。
+- app-shrink 收敛为纯文件清单门禁：只硬拦 `internal/app` 新增生产 `.go` 文件；行数、导出声明与测试文件不再纳入守卫，因为这三个指标不能判断代码是否该留在 app。`app_shrink_baseline.json` 升级为 v2 文件清单，旧 v1 行数/导出额度只用于迁移读取。
+- 本版本为重构中间态：基础能力只完成合同与首批消费，S8 起仍为规划；`internal/app` 拆空、task 生产接线与 ecommerce 闭环仍未完成，债务见 `docs/design/foundational-capability-prerequisites.md` 与 `docs/design/task-control-plane-construction.md`。
+
+## v1.8.3(ddd3741)
+
+- 任务中心查询从 `app` 组合根迁出：新增 `internal/taskcenter` 域服务，handler 改走窄端口 `TaskCenterQuery`，适配器缺失时返回 503 而不回退旧查询；装配收敛到 `backend/cmd/server` 的单一 `task.ControlService` 单例，供后续 worker 与结果投递复用。
+- 任务输出整形与用户可读错误分类下沉到 `internal/task`，`app` 对应文件改为纯转发，净减约 450 行；新增 `owner_kind` 默认写点与 owner-fenced 批量摘要读，保证新旧任务都能被控制面按 owner 查到。
+- 架构守卫新增 `internal/app` 收缩门禁（新增生产文件硬拦，冻结清单取自已提交内容），组合根文档口径统一为 `cmd/server` 唯一组合根、`app` 文件数只减不增。
+- 本版本为重构中间态：`task.ControlService` 仍未接生产提交与 worker 投递，`TASK-CONTROL-WIRING-01`、`TASK-DELIVERY-01` 等债务仍开放，详见 `docs/design/task-control-plane-construction.md`。
+
+## v1.8.3(fb404e8)
+
+- 后端架构守卫新增 `internal/app` 收缩棘轮：按文件冻结行数和导出声明，新增文件（含测试）一律失败；目标是把 app 拆空，让 `cmd/server` 成为唯一组合根。
+- 冻结值取自提交 `fb404e8fb` 的 Git 内容，不读取工作区；跨版本检查会拒绝代码与清单一起增长，删除或缩减后必须同步下调或删除清单条目。
+
 ## v1.8.3(1b6d378)
 
 - 仓库迁移至 `AetherNo2332/bashArt`，应用与文档镜像独立为 `ghcr.io/aetherno2332/bashart-{backend,web,agent,docs}`。显式配置旧仓库 `open-ai-canvas` 或 `open-ai-canvas4AI` 时保留原 `open-ai-canvas-*` 镜像名，同一 owner 下不会混用新旧命名空间。

@@ -1,7 +1,6 @@
 import { canonicalize } from "json-canonicalize";
 
-import type { NodeGenerationContext } from "@/components/canvas/canvas-node-generation";
-import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
+import type { CanvasNodeGenerationMode, NodeGenerationContext } from "@/types/canvas";
 import { generationPromptFingerprint } from "@/lib/generation-error";
 
 type GenerationReference = NodeGenerationContext["referenceImages"][number] | NodeGenerationContext["referenceVideos"][number] | NodeGenerationContext["referenceAudios"][number];

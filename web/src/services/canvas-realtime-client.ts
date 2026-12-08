@@ -1,3 +1,5 @@
+import { createWSTransport, type WebSocketLike, type WSHandle } from "@/services/event-bus/index";
+
 export type PresencePoint = { x: number; y: number };
 export type PresenceNode = PresencePoint & { id: string; width: number; height: number };
 export type CanvasPresence = { id: string; number: number; cursor: PresencePoint | null; drag: PresenceNode[] | null; updatedAt: number };
@@ -17,6 +19,7 @@ export type CanvasRealtimeSnapshot = { connected: boolean; selfId: string | null
 export type CanvasRealtimeEvent = "connection" | "presence" | "invalidate" | "canvas_changed" | "agent";
 type Listener = (snapshot: CanvasRealtimeSnapshot, event: CanvasRealtimeEvent) => void;
 type Timer = ReturnType<typeof setTimeout>;
+type CanvasSocket = { readyState: number; bufferedAmount: number };
 
 export function canvasRealtimeURL(apiBase: string, canvasId: string, pageURL: string) {
     const url = new URL(`${apiBase.replace(/\/+$/, "")}/canvas-projects/${encodeURIComponent(canvasId)}/realtime`, pageURL);
@@ -65,140 +68,142 @@ export function createCanvasRealtimeClient(options: { url: string; socket?: (url
     const peers = new Map<string, { peer: CanvasPresence; seenAt: number }>();
     const agents = new Map<string, AgentCanvasPresence>();
     let state: CanvasRealtimeSnapshot = { connected: false, selfId: null, peers: [], agents: [], change: null };
-    let socket: WebSocket | undefined;
+    let handle: WSHandle | undefined;
     let stopped = false;
-    let retry: Timer | undefined;
     let sending: Timer | undefined;
     let watchdog: Timer | undefined;
-    let failures = 0;
-    let lastMessage = now();
+    let transportOpen = false;
     let lastSent = -Infinity;
     let lastPayload: string | undefined;
     let presence: { cursor: PresencePoint | null; drag: PresenceNode[] | null } = { cursor: null, drag: null };
+    let currentSocket: CanvasSocket | undefined;
+
+    const transport = createWSTransport({
+        createSocket: (url) => {
+            const socket = (options.socket ?? ((target: string) => new WebSocket(target)))(url);
+            currentSocket = socket as unknown as CanvasSocket;
+            return socket as unknown as WebSocketLike;
+        },
+        schedule: (callback, delay) => schedule(callback, delay),
+        clear: (timer) => clear(timer as Timer),
+        now,
+        random: options.random,
+    });
+
     const emit = (event: CanvasRealtimeEvent) => {
         state = { ...state, peers: [...peers.values()].map(({ peer }) => peer), agents: [...agents.values()] };
         for (const listener of listeners) listener(state, event);
     };
+
+    const loseConnection = (final: boolean) => {
+        if (stopped) return;
+        const notify = transportOpen || state.connected || state.selfId !== null || peers.size > 0 || agents.size > 0;
+        transportOpen = false;
+        state = { connected: false, selfId: null, peers: [], agents: [], change: null };
+        peers.clear();
+        agents.clear();
+        if (sending !== undefined) {
+            clear(sending);
+            sending = undefined;
+        }
+        if (notify) emit("connection");
+        if (final) {
+            stopped = true;
+            if (watchdog !== undefined) {
+                clear(watchdog);
+                watchdog = undefined;
+            }
+        }
+    };
+
     const flush = () => {
         sending = undefined;
-        if (!state.connected || socket?.readyState !== 1) return;
+        if (stopped || !state.connected || !handle) return;
         // Presence is replaceable state; a slow transport drops intermediate frames.
-        if (socket.bufferedAmount > 32768) {
+        if (!currentSocket || currentSocket.readyState !== 1) return;
+        if (currentSocket.bufferedAmount > 32768) {
             sending = schedule(flush, 50);
             return;
         }
         const payload = JSON.stringify({ type: "presence", ...presence });
         if (payload === lastPayload) return;
-        socket.send(payload);
+        handle.send(payload);
         lastPayload = payload;
         lastSent = now();
         const self = state.selfId ? peers.get(state.selfId)?.peer : undefined;
         if (self) peers.set(self.id, { peer: { ...self, ...presence, updatedAt: now() }, seenAt: now() });
     };
-    const reconnect = () => {
+
+    const handleMessage = (data: unknown) => {
         if (stopped) return;
-        const delay = Math.min(30000, 500 * 2 ** Math.min(failures++, 6)) * (0.8 + (options.random ?? Math.random)() * 0.4);
-        retry = schedule(connect, delay);
-    };
-    const connect = () => {
-        if (stopped) return;
-        let current: WebSocket;
+        let event: {
+            type: string;
+            selfId?: string;
+            peers?: unknown[];
+            peer?: unknown;
+            peerId?: string;
+            agent?: unknown;
+            revision?: unknown;
+            actor?: unknown;
+            surface?: unknown;
+            operationId?: unknown;
+            documentEpoch?: unknown;
+            eventSeq?: unknown;
+            changes?: unknown;
+        };
         try {
-            current = (options.socket ?? ((url) => new WebSocket(url)))(options.url);
+            event = JSON.parse(String(data));
         } catch {
-            reconnect();
             return;
         }
-        socket = current;
-        current.onmessage = (message) => {
-            if (stopped || socket !== current) return;
-            let event: {
-                type: string;
-                selfId?: string;
-                peers?: unknown[];
-                peer?: unknown;
-                peerId?: string;
-                agent?: unknown;
-                revision?: unknown;
-                actor?: unknown;
-                surface?: unknown;
-                operationId?: unknown;
-                documentEpoch?: unknown;
-                eventSeq?: unknown;
-                changes?: unknown;
-            };
-            try {
-                event = JSON.parse(String(message.data));
-            } catch {
-                return;
-            }
-            if (!event || typeof event.type !== "string") return;
-            lastMessage = now();
-            if (event.type === "welcome" && typeof event.selfId === "string" && Array.isArray(event.peers)) {
-                peers.clear();
-                agents.clear();
-                for (const peer of event.peers.slice(0, 256)) if (validPeer(peer)) peers.set(peer.id, { peer, seenAt: now() });
-                state = { connected: true, selfId: event.selfId, peers: [], agents: [], change: null };
-                failures = 0;
-                lastPayload = undefined;
-                emit("connection");
-                emit("invalidate");
-                flush();
-            } else if (event.type === "peer" && validPeer(event.peer)) {
-                if (peers.size >= 256 && !peers.has(event.peer.id)) return;
-                peers.set(event.peer.id, { peer: event.peer, seenAt: now() });
-                emit("presence");
-            } else if (event.type === "leave" && typeof event.peerId === "string") {
-                peers.delete(event.peerId);
-                emit("presence");
-            } else if (event.type === "invalidate") emit("invalidate");
-            else if (event.type === "canvas_changed" && Number.isSafeInteger(event.revision) && (event.revision as number) > 0) {
-                const revision = event.revision as number;
-                // Redis fan-out may reorder; never move the announced revision backwards.
-                if (!state.change || revision > state.change.revision) {
-                    const nextChange: CanvasRealtimeChange = {
-                        revision,
-                        actor: event.actor === "agent" ? "agent" : "browser",
-                        ...(event.surface === "frontend" || event.surface === "agent" || event.surface === "program" ? { surface: event.surface } : {}),
-                        ...(typeof event.operationId === "string" && event.operationId ? { operationId: event.operationId } : {}),
-                        ...(typeof event.documentEpoch === "string" && event.documentEpoch ? { documentEpoch: event.documentEpoch } : {}),
-                        ...(Number.isSafeInteger(event.eventSeq) && (event.eventSeq as number) > 0 ? { eventSeq: event.eventSeq as number } : {}),
-                        ...(event.changes !== undefined ? { changes: event.changes } : {}),
-                    };
-                    state = { ...state, change: nextChange };
-                }
-                emit("canvas_changed");
-            } else if (event.type === "agent_presence" && validAgentPresence(event.agent)) {
-                const agent = event.agent;
-                if (agent.phase === "idle") agents.delete(agent.runId);
-                else {
-                    if (agents.size >= 32 && !agents.has(agent.runId)) return;
-                    agents.set(agent.runId, { runId: agent.runId, nodeIds: [...new Set(agent.nodeIds ?? [])], phase: agent.phase, updatedAt: now() });
-                }
-                emit("agent");
-            }
-        };
-        current.onerror = () => {
-            current.close();
-        };
-        current.onclose = (event) => {
-            if (stopped || socket !== current) return;
-            state = { connected: false, selfId: null, peers: [], agents: [], change: null };
+        if (!event || typeof event.type !== "string") return;
+        if (event.type === "welcome" && typeof event.selfId === "string" && Array.isArray(event.peers)) {
             peers.clear();
             agents.clear();
-            if (sending !== undefined) clear(sending);
-            sending = undefined;
+            for (const peer of event.peers.slice(0, 256)) if (validPeer(peer)) peers.set(peer.id, { peer, seenAt: now() });
+            state = { connected: true, selfId: event.selfId, peers: [], agents: [], change: null };
+            transportOpen = true;
+            lastPayload = undefined;
             emit("connection");
-            if (event.code === 1008) {
-                stopped = true;
-                return;
+            emit("invalidate");
+            flush();
+        } else if (event.type === "peer" && validPeer(event.peer)) {
+            if (peers.size >= 256 && !peers.has(event.peer.id)) return;
+            peers.set(event.peer.id, { peer: event.peer, seenAt: now() });
+            emit("presence");
+        } else if (event.type === "leave" && typeof event.peerId === "string") {
+            peers.delete(event.peerId);
+            emit("presence");
+        } else if (event.type === "invalidate") emit("invalidate");
+        else if (event.type === "canvas_changed" && Number.isSafeInteger(event.revision) && (event.revision as number) > 0) {
+            const revision = event.revision as number;
+            // Redis fan-out may reorder; never move the announced revision backwards.
+            if (!state.change || revision > state.change.revision) {
+                const nextChange: CanvasRealtimeChange = {
+                    revision,
+                    actor: event.actor === "agent" ? "agent" : "browser",
+                    ...(event.surface === "frontend" || event.surface === "agent" || event.surface === "program" ? { surface: event.surface } : {}),
+                    ...(typeof event.operationId === "string" && event.operationId ? { operationId: event.operationId } : {}),
+                    ...(typeof event.documentEpoch === "string" && event.documentEpoch ? { documentEpoch: event.documentEpoch } : {}),
+                    ...(Number.isSafeInteger(event.eventSeq) && (event.eventSeq as number) > 0 ? { eventSeq: event.eventSeq as number } : {}),
+                    ...(event.changes !== undefined ? { changes: event.changes } : {}),
+                };
+                state = { ...state, change: nextChange };
             }
-            reconnect();
-        };
+            emit("canvas_changed");
+        } else if (event.type === "agent_presence" && validAgentPresence(event.agent)) {
+            const agent = event.agent;
+            if (agent.phase === "idle") agents.delete(agent.runId);
+            else {
+                if (agents.size >= 32 && !agents.has(agent.runId)) return;
+                agents.set(agent.runId, { runId: agent.runId, nodeIds: [...new Set(agent.nodeIds ?? [])], phase: agent.phase, updatedAt: now() });
+            }
+            emit("agent");
+        }
     };
+
     const inspect = () => {
         if (stopped) return;
-        if (socket && now() - lastMessage > 45000) socket.close();
         let expired = false;
         for (const [id, entry] of peers)
             if (id !== state.selfId && now() - entry.seenAt > 45000) {
@@ -215,13 +220,24 @@ export function createCanvasRealtimeClient(options: { url: string; socket?: (url
         if (agentExpired) emit("agent");
         watchdog = schedule(inspect, 15000);
     };
+
     return {
         snapshot: () => state,
         subscribe(listener: Listener) {
             listeners.add(listener);
             listener(state, "connection");
-            if (!socket && !stopped) {
-                connect();
+            if (!handle && !stopped) {
+                handle = transport.connect({
+                    url: options.url,
+                    onOpen: () => {
+                        transportOpen = true;
+                    },
+                    onMessage: handleMessage,
+                    onConnectionChange: (connection) => {
+                        if (connection === "reconnecting") loseConnection(false);
+                        else if (connection === "disconnected") loseConnection(true);
+                    },
+                });
                 watchdog = schedule(inspect, 15000);
             }
             return () => {
@@ -239,10 +255,12 @@ export function createCanvasRealtimeClient(options: { url: string; socket?: (url
         },
         close() {
             stopped = true;
-            if (retry !== undefined) clear(retry);
             if (sending !== undefined) clear(sending);
+            sending = undefined;
             if (watchdog !== undefined) clear(watchdog);
-            socket?.close();
+            watchdog = undefined;
+            handle?.close();
+            handle = undefined;
             peers.clear();
             agents.clear();
             listeners.clear();

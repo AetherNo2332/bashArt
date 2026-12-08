@@ -83,7 +83,8 @@ func TestEcommerceTaskAdmissionUsesOwnedProjectAndMediaKind(t *testing.T) {
 	}{
 		{name: "project_without_source", taskType: "canvas_text", projectID: project.ID, want: "电商创作"},
 		{name: "untrusted_source", taskType: "canvas_text", source: "ecommerce-agent", ecommerce: true, want: "必须关联"},
-		{name: "foreign_project", taskType: "canvas_image", metadataProject: foreign.ID, ecommerce: true, image: true, want: "项目不存在"},
+		{name: "metadata_project_does_not_authorize", taskType: "canvas_text", source: "ecommerce-agent", metadataProject: project.ID, ecommerce: true, want: "必须关联"},
+		{name: "foreign_project_stays_generic", taskType: "canvas_image", projectID: foreign.ID, image: true},
 		{name: "image_disabled", taskType: "canvas_image", projectID: project.ID, ecommerce: true, want: "生图"},
 		{name: "image_enabled", taskType: "canvas_image", projectID: project.ID, ecommerce: true, image: true},
 		{name: "video_as_text_type", taskType: "canvas_text", mode: "video", projectID: project.ID, ecommerce: true, video: true, want: "电商视频"},

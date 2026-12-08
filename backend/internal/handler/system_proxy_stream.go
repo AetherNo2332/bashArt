@@ -34,7 +34,11 @@ func streamSystemProxyResponse(c *gin.Context, resp *http.Response, responseLimi
 	c.Header("X-Accel-Buffering", "no")
 	c.Status(resp.StatusCode)
 	c.Writer.WriteHeaderNow()
-	c.Writer.Flush()
+	writer, stop := newRelaySSE(c, resp.Body)
+	defer stop()
+	if err := writer.Flush(); err != nil {
+		return nil, err
+	}
 
 	var captured bytes.Buffer
 	buffer := make([]byte, 32<<10)
@@ -54,10 +58,9 @@ func streamSystemProxyResponse(c *gin.Context, resp *http.Response, responseLimi
 			}
 			chunk := buffer[:read]
 			_, _ = captured.Write(chunk)
-			if _, writeErr := c.Writer.Write(chunk); writeErr != nil {
+			if _, writeErr := writer.Write(chunk); writeErr != nil {
 				return captured.Bytes(), writeErr
 			}
-			c.Writer.Flush()
 			remaining -= int64(read)
 		}
 		if readErr != nil {

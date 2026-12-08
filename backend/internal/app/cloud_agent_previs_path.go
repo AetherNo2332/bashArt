@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"yingce/backend/internal/canvas/previs"
 )
 
 // 路径动画：途经点（Y 为离地高度，地面 0 米）+ 速率 + 每段速度倍率 + 停留 + 运动规律 + 折线 / 平滑曲线，展开成 transform 关键帧。
@@ -406,9 +408,9 @@ func cloudAgentPrevisValidateNumberList(value any, label string, length int, low
 
 // cloudAgentPrevisValidateMotionPath 校验对象与摄影机的路径（含浏览器写入的速率、运动规律、停留）。
 func cloudAgentPrevisValidateMotionPath(motionPath map[string]any) error {
-	points, err := cloudAgentPrevisValidateMotionPathPoints(motionPath["points"])
+	points, err := previs.ValidateMotionPathPoints(motionPath["points"], cloudAgentPrevisPathMaxPoints)
 	if err != nil {
-		return err
+		return cloudAgentPrevisError(err)
 	}
 	if err := cloudAgentPrevisValidateEnum(stringValue(motionPath["speed"]), "motionPath speed", "slow", "walk", "run"); err != nil {
 		return err

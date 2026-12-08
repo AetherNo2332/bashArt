@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff, Film, Magnet, Maximize, MousePointer2, Music2, Plus, Scissors, Slice, Subtitles, Trash2, Volume2, VolumeX, X, ZoomIn, ZoomOut } from "lucide-react";
 
-import { useEditorStoreContext } from "@/components/editor/editor-context";
+import { useEditorStoreContext } from "@/lib/editor/editor-context";
 import {
     formatTimelineTime,
     getFitTimelineZoom,

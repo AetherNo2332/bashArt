@@ -1,5 +1,5 @@
 import { applyAgentEvent } from "@/lib/canvas/cloud-agent-events";
-import type { CloudAgentChatMessage } from "@/components/canvas/canvas-cloud-agent-chat-ui";
+import type { AgentChatMessage as CloudAgentChatMessage } from "@/lib/agent/chat-types";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { getAgentRun, listAgentConversations, listAgentConversationRuns, type AgentEvent, type AgentRun, type AgentConversationSummary } from "@/services/api/agent";
 import { cloudAgentConversationServerId, cloudAgentConversationTitle, type CloudAgentConversation } from "@/services/cloud-agent-conversations";

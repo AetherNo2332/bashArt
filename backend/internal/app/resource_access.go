@@ -26,17 +26,20 @@ type ResourceAccessResult struct {
 	Error      *ResourceAccessFailure `json:"error,omitempty"`
 }
 
-func (s *Service) ResourceAccessBatch(userID string, requests []ResourceAccessRequest) ([]ResourceAccessResult, error) {
+func (s *Service) ResourceAccessBatch(userID string, requests []ResourceAccessRequest, session ...string) ([]ResourceAccessResult, error) {
 	if userID == "" {
 		return nil, Unauthorized("请先登录")
 	}
-	if len(requests) == 0 || len(requests) > 100 {
-		return nil, BadAuthRequest("每批资源访问请求须为 1–100 项")
+	if err := assets.ValidateAccessBatchSize(len(requests)); err != nil {
+		return nil, err
 	}
 	results := make([]ResourceAccessResult, 0, len(requests))
 	for _, request := range requests {
 		item := ResourceAccessResult{ResourceID: request.ResourceID}
 		options, err := assets.NormalizeAccessOptions(request.AccessOptions, false)
+		if len(session) > 0 {
+			options.Session = session[0]
+		}
 		if err == nil {
 			var resource *model.Resource
 			resource, err = s.repo.ResourceForUser(userID, request.ResourceID)
@@ -83,7 +86,7 @@ func (s *Service) resolveResourceAccess(resource *model.Resource, options Resour
 			u.RawQuery = q.Encode()
 			return u.String(), nil
 		}
-		return s.signedResourceAccessURL(resource, variant, expires, options.Purpose == assets.PurposeProvider)
+		return s.signedResourceAccessURL(resource, variant, expires, options)
 	})
 }
 
@@ -111,13 +114,13 @@ func (s *Service) prepareResourceDelivery(userID string, resource *model.Resourc
 		return nil, err
 	}
 	delivery := &ResourceDelivery{Resource: resource, Access: access}
-	if options.DescribeOnly || access.Delivery == assets.DeliveryCDN || access.Delivery == assets.DeliveryOrigin {
-		return delivery, nil
-	}
-	if access.ActualVariant == assets.VariantPlayback {
+	switch assets.PlanDeliveryStream(access, options.DescribeOnly) {
+	case assets.StreamPlayback:
 		delivery.Stream, err = s.OpenResourcePlaybackRange(userID, resource.ID)
-	} else {
+	case assets.StreamOriginal:
 		delivery.Stream, err = s.openResourceRange(userID, resource, rangeHeader)
+	default:
+		return delivery, nil
 	}
 	if err != nil {
 		return nil, err
@@ -126,9 +129,12 @@ func (s *Service) prepareResourceDelivery(userID string, resource *model.Resourc
 	return delivery, nil
 }
 
-func (s *Service) signedResourceAccessURL(resource *model.Resource, variant assets.ResourceVariant, expires time.Time, public bool) (string, error) {
+func (s *Service) signedResourceAccessURL(resource *model.Resource, variant assets.ResourceVariant, expires time.Time, options ResourceAccessOptions) (string, error) {
+	if options.Purpose != assets.PurposeProvider {
+		return s.sessionResourceAccessURL(resource.ID, variant, expires, options)
+	}
 	expiry := strconv.FormatInt(expires.Unix(), 10)
-	signature, err := s.signPublicResource(resource.ID+"\n"+string(variant), expiry)
+	signature, err := s.signPublicResource(assets.ProviderResourceSignatureInput(resource.ID, variant), expiry)
 	if err != nil {
 		return "", err
 	}
@@ -138,9 +144,6 @@ func (s *Service) signedResourceAccessURL(resource *model.Resource, variant asse
 	q.Set("signature", signature)
 	q.Set("variant", string(variant))
 	u.RawQuery = q.Encode()
-	if !public {
-		return u.String(), nil
-	}
 	base, err := s.publicResourceBaseURL()
 	if err != nil {
 		return "", err
@@ -148,12 +151,41 @@ func (s *Service) signedResourceAccessURL(resource *model.Resource, variant asse
 	return base.ResolveReference(u).String(), nil
 }
 
+func (s *Service) sessionResourceAccessURL(id string, variant assets.ResourceVariant, expires time.Time, options ResourceAccessOptions) (string, error) {
+	u := &url.URL{Path: "/api/resources/" + url.PathEscape(id) + "/file"}
+	q := u.Query()
+	q.Set("variant", string(variant))
+	q.Set("purpose", string(options.Purpose))
+	if options.Session != "" {
+		expiry := strconv.FormatInt(expires.Unix(), 10)
+		sig, err := s.signPublicResource(assets.SessionResourceSignatureInput(id, variant, options.Purpose, options.Session), expiry)
+		if err != nil {
+			return "", err
+		}
+		q.Set("expires", expiry)
+		q.Set("signature", sig)
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func (s *Service) VerifySessionResourceAccess(id, expires, signature string, options ResourceAccessOptions) error {
+	options, err := assets.NormalizeAccessOptions(options, false)
+	if err != nil {
+		return err
+	}
+	if options.Session == "" {
+		return Forbidden("资源会话无效")
+	}
+	return s.verifyPublicResourceSignature(assets.SessionResourceSignatureInput(id, options.Variant, options.Purpose, options.Session), expires, signature)
+}
+
 func (s *Service) PreparePublicResourceDelivery(id, expires, signature string, options ResourceAccessOptions, rangeHeader string) (*ResourceDelivery, error) {
 	options, err := assets.NormalizeAccessOptions(options, false)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.verifyPublicResourceSignature(id+"\n"+string(options.Variant), expires, signature); err != nil {
+	if err := s.verifyPublicResourceSignature(assets.ProviderResourceSignatureInput(id, options.Variant), expires, signature); err != nil {
 		return nil, err
 	}
 	resource, err := s.repo.Resource(id)

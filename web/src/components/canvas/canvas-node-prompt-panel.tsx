@@ -33,7 +33,7 @@ import { CanvasChooseEffectPicker } from "./canvas-choose-effect-picker";
 import { CanvasChooseMotionPicker } from "./canvas-choose-motion-picker";
 import { CanvasPortraitTexturePopover } from "./canvas-portrait-texture-popover";
 import { CanvasPromptOptimizerDrawer } from "./canvas-prompt-optimizer-drawer";
-import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeData, type CanvasNodeMetadata, type CanvasWorkspaceMode } from "@/types/canvas";
+import { CanvasNodeType, type CanvasNodeData, type CanvasNodeGenerationMode, type CanvasNodeMetadata, type CanvasWorkspaceMode } from "@/types/canvas";
 import {
     applyToolMention,
     removeToolMentions,
@@ -56,7 +56,7 @@ import { audioConfigPatch, buildNodeConfig, defaultMode, modeDisplayName, prompt
 
 export { buildNodeConfig } from "./canvas-node-prompt-config";
 
-export type CanvasNodeGenerationMode = CanvasGenerationMode;
+export type { CanvasNodeGenerationMode } from "@/types/canvas";
 
 type CanvasNodePromptPanelProps = {
     projectId: string;

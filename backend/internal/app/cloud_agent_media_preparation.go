@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -124,8 +125,12 @@ func (s *Service) cloudAgentMediaPreparationContext(run *model.CloudAgentExecuti
 		return a, err
 	}
 	if a.Intent == "new_version" {
+		principal, err := cloudAgentPrincipal(s.repo, run, identity.CapabilityRead)
+		if err != nil {
+			return a, err
+		}
 		cs, _ := s.CanvasCommandServices()
-		if _, err := cs.ReadSnapshot(context.Background(), identity.Principal{ID: run.UserID, OwnerID: run.UserID, Role: "owner", ClientID: "agent:" + run.ID, Scopes: identity.OwnerScopes()}, state.Request.CanvasID); err != nil {
+		if _, err := cs.ReadSnapshot(context.Background(), principal, state.Request.CanvasID); err != nil {
 			return a, err
 		}
 	}
@@ -203,5 +208,20 @@ func cloudAgentApplyCharacterVoice(a cloudAgentMediaArgs, characters map[string]
 		}
 		metadata["resolvedCharacterVoiceKey"] = voiceKey
 		break
+	}
+}
+
+func applyCloudAgentExtraMediaOptions(config map[string]any, a cloudAgentMediaArgs) {
+	if a.ImageResolution != "" {
+		config["imageResolution"] = a.ImageResolution
+	}
+	if a.ImageParameters != "" {
+		config["imageParameters"] = a.ImageParameters
+	}
+	if a.VideoWatermark != nil {
+		config["videoWatermark"] = strconv.FormatBool(*a.VideoWatermark)
+	}
+	if a.VideoArkPrivateAssetUpload != nil {
+		config["videoArkPrivateAssetUpload"] = strconv.FormatBool(*a.VideoArkPrivateAssetUpload)
 	}
 }

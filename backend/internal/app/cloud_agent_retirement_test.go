@@ -14,7 +14,7 @@ func TestReplayRetiredSubagentSweepAndCleanupAreIdempotent(t *testing.T) {
 	for _, source := range []string{"wait", "request", "family"} {
 		t.Run(source, func(t *testing.T) {
 			s, db := agentRunFixture(t)
-			run, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+			run, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -91,7 +91,7 @@ func TestReplayRetiredSubagentSweepAndCleanupAreIdempotent(t *testing.T) {
 
 func TestReplayRetiredSubagentStopRejectsStaleRevision(t *testing.T) {
 	s, db := agentRunFixture(t)
-	run, err := s.CreateCloudAgentRun("user", agentTestRequest(), "")
+	run, err := s.CreateCloudAgentRun(context.Background(), "user", agentTestRequest(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -41,7 +41,7 @@ func newID() string {
 }
 func canonical(v any) (string, error) { raw, err := json.Marshal(v); return string(raw), err }
 func (s *Service) authorize(ctx context.Context, tx *repository.Repository, p identity.Principal, canvasID, scope string) error {
-	if p.ID == "" || p.OwnerID == "" || !p.HasScope(scope) || (scope == "canvas.write" && p.Role == "viewer") {
+	if p.ID == "" || p.OwnerID == "" || !principalAllowsCanvasScope(p, scope) || (scope == "canvas.write" && p.Role == "viewer") {
 		return failure("permission_denied", "没有画布权限")
 	}
 	if err := tx.LockCanvasWrite(p.OwnerID, canvasID); err != nil {

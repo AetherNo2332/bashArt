@@ -6,8 +6,6 @@ package app
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -82,7 +80,7 @@ func (s *Service) uploadResource(userID string, header *multipart.FileHeader, ki
 // UploadResourceFile 接收已完整落盘的本地文件（分片上传合并后调用）。
 // 它与 UploadResource 共享资源幂等、媒体探测、配额和持久化语义。
 func (s *Service) UploadResourceFile(userID string, fileName string, size int64, kind string, width int, height int, durationMs int64, file io.ReadSeeker, uploadIdentity ...string) (*model.Resource, error) {
-	return s.uploadResourceFile(userID, "", fileName, size, kind, width, height, durationMs, file, uploadIdentity...)
+	return s.uploadResourceFile(userID, "", fileName, size, kind, width, height, durationMs, file, normalizedResourceUploadKey(uploadIdentity))
 }
 
 func (s *Service) UploadReservedResourceFile(userID, reservationID, fileName string, size int64, kind string, width, height int, durationMs int64, file io.ReadSeeker, uploadIdentity ...string) (*model.Resource, error) {
@@ -94,14 +92,13 @@ func (s *Service) UploadReservedResourceFile(userID, reservationID, fileName str
 			log.Printf("release upload session failed: %v", err)
 		}
 	}()
-	return s.uploadResourceFile(userID, reservationID, fileName, size, kind, width, height, durationMs, file, uploadIdentity...)
+	return s.uploadResourceFile(userID, reservationID, fileName, size, kind, width, height, durationMs, file, normalizedResourceUploadKey(uploadIdentity))
 }
 
-func (s *Service) uploadResourceFile(userID, reservationID, fileName string, size int64, kind string, width int, height int, durationMs int64, file io.ReadSeeker, uploadIdentity ...string) (*model.Resource, error) {
+func (s *Service) uploadResourceFile(userID, reservationID, fileName string, size int64, kind string, width int, height int, durationMs int64, file io.ReadSeeker, uploadKey *string) (*model.Resource, error) {
 	if file == nil || size <= 0 {
 		return nil, BadAuthRequest("请选择要上传的文件")
 	}
-	uploadKey := normalizedResourceUploadKey(uploadIdentity)
 	existing, err := s.resourceForUploadKey(userID, uploadKey)
 	if err != nil {
 		return nil, err
@@ -154,10 +151,7 @@ func detectUploadedMimeType(file io.ReadSeeker) (string, error) {
 }
 
 func uploadedResourceKind(mimeType string) string {
-	if !assets.InlineMediaType(mimeType) {
-		return "file"
-	}
-	return normalizeResourceKind("", mimeType)
+	return assets.UploadedResourceKind(mimeType)
 }
 
 func (s *Service) ImportResourceURL(userID string, rawURL string, kind string, width int, height int, durationMs int64, uploadIdentity ...string) (*model.Resource, error) {
@@ -214,12 +208,7 @@ func (s *Service) storeFetchedResource(userID string, existing *model.Resource, 
 }
 
 func normalizedResourceUploadKey(values []string) *string {
-	if len(values) == 0 || strings.TrimSpace(values[0]) == "" {
-		return nil
-	}
-	digest := sha256.Sum256([]byte(strings.TrimSpace(values[0])))
-	value := hex.EncodeToString(digest[:])
-	return &value
+	return assets.NormalizedUploadKey(values)
 }
 
 func (s *Service) resourceForUploadKey(userID string, uploadKey *string) (*model.Resource, error) {
@@ -330,7 +319,7 @@ func (s *Service) storeResourceWithWriter(userID string, kind string, fileName s
 	}
 	provider := "local"
 	objectKey := localObjectKey(userID, kind, fileName, mimeType, now)
-	resource := model.Resource{ID: newID(), UserID: userID, Kind: kind, Status: model.ResourceStatusPending, Provider: provider, ObjectKey: objectKey, MimeType: mimeType, Size: size, Width: width, Height: height, DurationMs: durationMs, UploadKey: uploadKey, CreatedAt: now, UpdatedAt: now}
+	resource := model.Resource{ID: newID(), UserID: userID, Kind: kind, Status: model.ResourceStatusPending, Provider: provider, ObjectKey: objectKey, MimeType: mimeType, Size: size, Width: width, Height: height, DurationMs: durationMs, UploadKey: uploadKey, IngestMode: assets.UploadIngestMode(uploadKey), CreatedAt: now, UpdatedAt: now}
 	if useOSS {
 		provider = setting.Provider
 		objectKey = ossObjectKey(setting, userID, kind, fileName, mimeType, now)
@@ -494,8 +483,5 @@ func (s *Service) retryStoredResource(userID string, resource *model.Resource, k
 }
 
 func validateResourceUploadIdentity(resource *model.Resource, kind, mimeType string, size int64) error {
-	if resource.Size != size || resource.Kind != kind || resource.MimeType != mimeType {
-		return NewAppError(http.StatusConflict, "上传幂等标识已用于其他文件")
-	}
-	return nil
+	return assets.ValidateUploadIdentity(resource, kind, mimeType, size)
 }

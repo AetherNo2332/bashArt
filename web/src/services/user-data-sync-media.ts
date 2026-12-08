@@ -2,7 +2,8 @@
 //
 // 同一份内联数据按内容摘要去重上传；上传失败时整批同步失败并进入重试，不写入半成品。
 
-import { getResourceBlob, isResourceUrl, resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
+import { isResourceUrl, resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
+import { getCachedResourceBlob, isDirectMediaStorageKey } from "@/services/resource-blob-cache";
 import { getImageBlob } from "@/services/image-storage";
 import { getMediaBlob } from "@/services/file-storage";
 import { rebaseCanvasBatchInputSignatures } from "@/lib/canvas/canvas-batch-input-signature";
@@ -66,7 +67,7 @@ export async function restoreRemoteTextNodeContents<T>(value: T, readText: (stor
 
 async function readRemoteTextResource(storageKey: string) {
     try {
-        return (await getResourceBlob(storageKey))?.text() || null;
+        return (await getCachedResourceBlob(storageKey))?.text() || null;
     } catch {
         return null;
     }
@@ -94,6 +95,12 @@ async function ensureRemoteResourceReferencesValue<T>(value: T, uploaded: Map<st
     }
 
     const storageKey = typeof next.storageKey === "string" ? next.storageKey : "";
+    if (isDirectMediaStorageKey(storageKey)) {
+        for (const key of ["content", "dataUrl", "url", "coverUrl", "previewContent"]) {
+            if (typeof next[key] === "string") next[key] = "";
+        }
+        return next as T;
+    }
     const remoteResourceId = resourceIdFromStorageKey(storageKey);
     if (remoteResourceId) return applyResourceReference(next, storageKey, currentPreserveTextContent) as T;
 

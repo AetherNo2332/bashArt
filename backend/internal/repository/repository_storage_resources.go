@@ -6,6 +6,7 @@
 package repository
 
 import (
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -125,19 +126,37 @@ func (r *Repository) ReleaseDailyUpload(userID string, day string, size int64) e
 
 func (r *Repository) UserStoredFileBytes(userID string) (int64, error) {
 	var total int64
+	// Only older producers or fixtures that bypass the resource writers leave
+	// the mode unset. Preserve their historical size accounting, including fixtures
+	// with no object key, without treating an explicit zero charge as missing data.
 	err := r.db.Raw(`
-		SELECT
-			COALESCE((
-				SELECT SUM(physical_resources.size)
-				FROM (
-					SELECT MAX(size) AS size
-					FROM resources
-					WHERE user_id = ? AND status = ?
-					GROUP BY COALESCE(NULLIF(provider, ''), 'local'), endpoint, bucket, object_key
-				) AS physical_resources
-			), 0)
-	`, userID, model.ResourceStatusReady).Scan(&total).Error
+		SELECT COALESCE(SUM(charged_bytes), 0)
+		FROM (
+			SELECT MAX(CASE
+				WHEN COALESCE(ingest_mode, '') = '' AND COALESCE(stored_bytes, 0) = 0 AND size > 0 THEN size
+				WHEN stored_bytes > 0 AND TRIM(COALESCE(object_key, '')) <> '' THEN stored_bytes
+				ELSE 0
+			END) AS charged_bytes
+			FROM resources
+			WHERE user_id = ? AND status = ? AND COALESCE(ingest_mode, '') IN ?
+			GROUP BY COALESCE(NULLIF(provider, ''), 'local'), endpoint, bucket, object_key
+		) AS physical_resources
+	`, userID, model.ResourceStatusReady, []model.ResourceIngestMode{"", model.ResourceIngestModeStore, model.ResourceIngestModeDirectMirror}).Scan(&total).Error
 	return total, err
+}
+
+func (r *Repository) MediaSyncTasks(userID, projectID, canvasID, after string, limit int) ([]model.Task, error) {
+	query := r.db.Model(&model.Task{}).Select("id", "user_id", "project_id", "canvas_id", "result_json").
+		Where("user_id = ? AND owner_kind = 'user' AND status = ? AND type = ? AND id > ?", userID, model.TaskStatusSucceeded, "canvas_image", after)
+	if canvasID != "" {
+		query = query.Where("canvas_id = ? OR project_id = ?", canvasID, canvasID)
+	} else {
+		canvases := r.db.Model(&model.CanvasProject{}).Select("id").Where("user_id = ? AND project_id = ?", userID, projectID)
+		query = query.Where("project_id = ? OR canvas_id IN (?) OR project_id IN (?)", projectID, canvases, canvases)
+	}
+	var rows []model.Task
+	err := query.Order("id ASC").Limit(limit).Find(&rows).Error
+	return rows, err
 }
 
 func (r *Repository) DailyUploadBytes(userID string, day string) (int64, error) {
@@ -147,11 +166,50 @@ func (r *Repository) DailyUploadBytes(userID string, day string) (int64, error) 
 }
 
 func (r *Repository) CreateResource(resource *model.Resource) error {
+	if err := normalizeResourceStorage(resource); err != nil {
+		return err
+	}
 	return r.db.Create(resource).Error
 }
 
 func (r *Repository) SaveResource(resource *model.Resource) error {
+	if err := normalizeResourceStorage(resource); err != nil {
+		return err
+	}
 	return r.db.Save(resource).Error
+}
+
+func normalizeResourceStorage(resource *model.Resource) error {
+	if resource == nil {
+		return gorm.ErrInvalidData
+	}
+	if resource.IngestMode == "" {
+		resource.IngestMode = model.ResourceIngestModeStore
+	}
+	switch resource.IngestMode {
+	case model.ResourceIngestModeDirect:
+		resource.StoredBytes = 0
+	case model.ResourceIngestModeStore, model.ResourceIngestModeDirectMirror:
+		if resource.Status != model.ResourceStatusReady || strings.TrimSpace(resource.ObjectKey) == "" {
+			resource.StoredBytes = 0
+		} else if resource.StoredBytes == 0 && isKnownResourceStorageProvider(resource.Provider) {
+			resource.StoredBytes = max(resource.Size, 0)
+		} else if resource.StoredBytes < 0 {
+			return gorm.ErrInvalidData
+		}
+	default:
+		return gorm.ErrInvalidData
+	}
+	return nil
+}
+
+func isKnownResourceStorageProvider(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "", "local", "aliyun", "tencent", "qiniu", "volcengine", "s3":
+		return true
+	default:
+		return false
+	}
 }
 
 // UpdateResourceThumbnail only updates a still-ready row and cannot resurrect a deleted resource.
@@ -260,9 +318,9 @@ func (r *Repository) ResourceCleanupCandidates(incompleteBefore time.Time, ready
 		limit = 100
 	}
 	err := r.db.Where(
-		"(status IN ? AND updated_at <= ?) OR (status = ? AND created_at <= ?)",
+		"(status IN ? AND updated_at <= ?) OR (status = ? AND created_at <= ? AND COALESCE(ingest_mode, '') <> ?)",
 		[]model.ResourceStatus{model.ResourceStatusPending, model.ResourceStatusFailed}, incompleteBefore,
-		model.ResourceStatusReady, readyBefore,
+		model.ResourceStatusReady, readyBefore, model.ResourceIngestModeDirectMirror,
 	).Order("created_at asc, id asc").Limit(limit).Find(&resources).Error
 	return resources, err
 }

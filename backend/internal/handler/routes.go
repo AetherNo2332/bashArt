@@ -113,41 +113,8 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, task)
 	})
-	r.GET("/tasks", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		pageSize, err := parsePositiveQueryInt(c.Query("pageSize"), 50)
-		if err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		tasks, err := svc.TasksWithOptions(user.ID, service.TaskListOptions{
-			Limit:      pageSize,
-			ProjectID:  c.Query("projectId"),
-			ActiveOnly: c.Query("activeOnly") == "true",
-		})
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, tasks)
-	})
-	r.GET("/tasks/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		task, err := svc.Task(user.ID, c.Param("id"))
-		if err != nil {
-			fail(c, http.StatusNotFound, err)
-			return
-		}
-		ok(c, task)
-	})
+	r.GET("/tasks", handleTaskListRoute(svc))
+	registerTaskReadRoutes(r, svc)
 	r.POST("/tasks/:id/text-deltas", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {

@@ -1,7 +1,7 @@
 import { ScanSearch, Shapes } from "lucide-react";
 import { createElement } from "react";
 
-import type { FloatingDockEntry } from "@/components/ui/aceternity/floating-dock";
+import type { FloatingDockEntry } from "@/types/floating-dock";
 import { ART_CRITIQUE_NODE_TYPE } from "@/lib/art-critique/contracts";
 import { listCreatableNodeDefinitions } from "@/lib/canvas/node-registry";
 

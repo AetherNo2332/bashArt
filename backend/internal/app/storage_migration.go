@@ -4,33 +4,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
+
+	"yingce/backend/internal/storage"
 )
 
-const storageMigrationMarker = ".storage-v2-migrated"
-
-type StorageMigrationSummary struct {
-	Tasks    int
-	Assets   int
-	Projects int
-	Backup   string
-}
+type StorageMigrationSummary = storage.StorageMigrationSummary
 
 func (s *Service) MigrateLegacyStorage() (StorageMigrationSummary, error) {
-	if s.repo.Dialect() != "sqlite" {
+	if !storage.MigrationSupported(s.repo.Dialect()) {
 		return StorageMigrationSummary{}, nil
 	}
-	marker := filepath.Join(s.dataDir, storageMigrationMarker)
-	if _, err := os.Stat(marker); err == nil {
+	plan := storage.BuildStorageMigrationPlan(s.dataDir, time.Now())
+	if storage.MigrationCompleted(plan.MarkerPath) {
 		return StorageMigrationSummary{}, nil
 	}
-	backupDir := filepath.Join(s.dataDir, "backups")
-	if err := os.MkdirAll(backupDir, 0o750); err != nil {
+	if err := os.MkdirAll(plan.BackupDir, 0o750); err != nil {
 		return StorageMigrationSummary{}, err
 	}
-	backup := filepath.Join(backupDir, "open_ai_canvas-before-storage-v2-"+time.Now().Format("20060102-150405")+".db")
+	backup := plan.BackupPath
 	if err := s.repo.BackupSQLite(backup); err != nil {
 		return StorageMigrationSummary{}, fmt.Errorf("备份数据库失败：%w", err)
 	}
@@ -165,7 +158,7 @@ func (s *Service) MigrateLegacyStorage() (StorageMigrationSummary, error) {
 	if err := s.repo.Vacuum(); err != nil {
 		return summary, err
 	}
-	if err := os.WriteFile(marker, []byte(time.Now().UTC().Format(time.RFC3339)), 0o640); err != nil {
+	if err := os.WriteFile(plan.MarkerPath, []byte(time.Now().UTC().Format(time.RFC3339)), 0o640); err != nil {
 		return summary, err
 	}
 	return summary, nil

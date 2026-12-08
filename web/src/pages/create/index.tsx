@@ -9,7 +9,8 @@ import { useGenerationBatchLimit } from "@/lib/generation-batch-limit";
 import { isGenerationCostUncertainError } from "@/lib/canvas/canvas-generation-batch";
 import { imageParameterRequest, normalizeImageParameters } from "@/lib/image-parameters";
 import { creationResultAssetIds } from "@/lib/canvas/canvas-asset-handoff";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { getActiveSessionScope, getActiveUserScope, isSessionScopeActive } from "@/lib/user-scope";
+import type { SessionScope } from "@/lib/session-scope";
 import { continueCreationConversationOnCanvas } from "@/services/creation-canvas-conversation";
 import { useAuthEntry } from "@/hooks/use-auth-entry";
 import { useExternalAssetSources } from "@/hooks/use-external-asset-sources";
@@ -85,6 +86,11 @@ import { platformAgentPageContext } from "@/services/agent/platform-context";
 const AssetLibraryPickerModal = lazy(() => import("@/components/assets/asset-library-picker-modal").then((module) => ({ default: module.AssetLibraryPickerModal })));
 const loadCreationRuntime = () => import("./creation-runtime");
 type CreationRuntime = Awaited<ReturnType<typeof loadCreationRuntime>>;
+
+// 未在会话中启动的流程保持原有字符串判定；已捕获快照后切号或重登一律丢弃异步写回。
+function isTrackedSessionScopeCurrent(scope: SessionScope | null): boolean {
+    return !scope || isSessionScopeActive(scope);
+}
 
 const TEXT_STREAMING_PREF_KEY = "creation.composer.text-streaming";
 // 思考档位按模型分别记住：{ [model]: level }。只存小型 UI 偏好。
@@ -358,6 +364,7 @@ export default function CreatePage() {
         if (!userSessionHydrated) return;
         let cancelled = false;
         const scope = getActiveUserScope();
+        const sessionScope = getActiveSessionScope();
         const cached = readCreationConversationSnapshot<CreationConversation>(scope);
         setConversationStorageReady(false);
         setConversationStorageError("");
@@ -376,7 +383,7 @@ export default function CreatePage() {
         }
         void loadCreationConversations<CreationConversation>()
             .then((stored) => {
-                if (cancelled || getActiveUserScope() !== scope || (useUserStore.getState().user?.id || null) !== userId) return;
+                if (cancelled || getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScope) || (useUserStore.getState().user?.id || null) !== userId) return;
                 const next = cached?.length ? mergeCreationConversationSnapshot(cached, stored || []) : stored?.length ? stored : [newConversation()];
                 conversationsRef.current = next;
                 writeCreationConversationSnapshot(scope, next);
@@ -388,7 +395,7 @@ export default function CreatePage() {
                 setHydrated(true);
             })
             .catch((error: unknown) => {
-                if (cancelled || getActiveUserScope() !== scope || (useUserStore.getState().user?.id || null) !== userId) return;
+                if (cancelled || getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScope) || (useUserStore.getState().user?.id || null) !== userId) return;
                 setConversationStorageError(error instanceof Error ? error.message : "读取本地创作记录失败");
                 if (!cached?.length) setHydrated(true);
             });
@@ -574,12 +581,13 @@ export default function CreatePage() {
         const refresh = beginResultRefresh(item.id);
         if (!refresh) return;
         const scope = getActiveUserScope();
+        const sessionScope = getActiveSessionScope();
         try {
             const runtime = await loadCreationRuntime();
             const tasks = await Promise.all(taskIds.map((id) => runtime.queryGenerationTask(id, { signal: refresh.signal })));
-            if (refresh.signal.aborted || scope !== getActiveUserScope()) return;
+            if (refresh.signal.aborted || scope !== getActiveUserScope() || !isTrackedSessionScopeCurrent(sessionScope)) return;
             const persistedTasks = await applyCreationTaskSnapshots(runtime, tasks, refresh.signal);
-            if (refresh.signal.aborted || scope !== getActiveUserScope()) return;
+            if (refresh.signal.aborted || scope !== getActiveUserScope() || !isTrackedSessionScopeCurrent(sessionScope)) return;
             setConversations((current) => reconcileCreationTaskMessages(runtime, current, persistedTasks, { reviveMessageIds: new Set([item.id]) }));
             if (tasks.some((task) => task.status === "queued" || task.status === "running")) {
                 setRecoveryEpoch((value) => value + 1);
@@ -588,7 +596,7 @@ export default function CreatePage() {
                 toast.warning(t("create.page.resultNotLoaded"));
             }
         } catch (error) {
-            if (refresh.signal.aborted || scope !== getActiveUserScope()) return;
+            if (refresh.signal.aborted || scope !== getActiveUserScope() || !isTrackedSessionScopeCurrent(sessionScope)) return;
             toast.error(t("create.page.resultFetchFailed", { reason: generationErrorMessage(error) }));
         } finally {
             refresh.finish();
@@ -602,6 +610,7 @@ export default function CreatePage() {
         const refresh = beginResultRefresh(item.id);
         if (!refresh) return;
         const scope = getActiveUserScope();
+        const sessionScope = getActiveSessionScope();
         try {
             const runtime = await loadCreationRuntime();
             const recovered = await Promise.allSettled(taskIds.map((id) => runtime.recoverGenerationTaskMedia(id)));
@@ -610,13 +619,13 @@ export default function CreatePage() {
                 throw rejected?.reason instanceof Error ? rejected.reason : new Error(t("create.page.resaveUnavailable"));
             }
             const tasks = await Promise.all(taskIds.map((id) => runtime.queryGenerationTask(id, { signal: refresh.signal })));
-            if (refresh.signal.aborted || scope !== getActiveUserScope()) return;
+            if (refresh.signal.aborted || scope !== getActiveUserScope() || !isTrackedSessionScopeCurrent(sessionScope)) return;
             const persistedTasks = await applyCreationTaskSnapshots(runtime, tasks, refresh.signal);
-            if (refresh.signal.aborted || scope !== getActiveUserScope()) return;
+            if (refresh.signal.aborted || scope !== getActiveUserScope() || !isTrackedSessionScopeCurrent(sessionScope)) return;
             setConversations((current) => reconcileCreationTaskMessages(runtime, current, persistedTasks, { reviveMessageIds: new Set([item.id]) }));
             setRecoveryEpoch((value) => value + 1);
         } catch (error) {
-            if (refresh.signal.aborted || scope !== getActiveUserScope()) return;
+            if (refresh.signal.aborted || scope !== getActiveUserScope() || !isTrackedSessionScopeCurrent(sessionScope)) return;
             toast.error(t("create.page.resaveFailed", { reason: generationErrorMessage(error) }));
         } finally {
             refresh.finish();
@@ -1164,6 +1173,7 @@ export default function CreatePage() {
         openingCanvasRef.current = true;
         setOpeningCanvas(true);
         const scope = getActiveUserScope();
+        const sessionScope = getActiveSessionScope();
         const source = activeConversation;
         try {
             const assets = useAssetStore.getState().assets;
@@ -1182,12 +1192,12 @@ export default function CreatePage() {
             const assetIds = [...generatedAssetIds, ...referenceAssetIds];
             if (assetIds.length) await saveRemoteUserDataNow([]);
             const result = await continueCreationConversationOnCanvas(source);
-            if (scope !== getActiveUserScope()) return;
+            if (scope !== getActiveUserScope() || !isTrackedSessionScopeCurrent(sessionScope)) return;
             const next = updateCreationConversationSnapshot(conversationsRef.current, source.id, (item) => ({ ...item, canvasId: result.id }));
             conversationsRef.current = next;
             setConversations(next);
             await saveCreationConversations(next);
-            if (scope !== getActiveUserScope()) return;
+            if (scope !== getActiveUserScope() || !isTrackedSessionScopeCurrent(sessionScope)) return;
             if (result.syncError) toast.warning(t("create.page.handoffSyncPending"));
             const params = new URLSearchParams({ conversation: result.sessionId });
             if (assetIds.length) {
@@ -1196,7 +1206,7 @@ export default function CreatePage() {
             }
             navigate(`/canvas/${result.id}?${params.toString()}`);
         } catch (cause) {
-            if (scope === getActiveUserScope()) toast.error(cause instanceof Error ? cause.message : t("create.page.handoffFailed"));
+            if (scope === getActiveUserScope() && isTrackedSessionScopeCurrent(sessionScope)) toast.error(cause instanceof Error ? cause.message : t("create.page.handoffFailed"));
         } finally {
             openingCanvasRef.current = false;
             setOpeningCanvas(false);

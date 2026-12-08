@@ -87,23 +87,34 @@ func TestTaskOutputRestoresWorkbenchImageResolution(t *testing.T) {
 	}
 }
 
-func TestTaskMediaPreviewUsesSafeMediaURLs(t *testing.T) {
+func TestTaskMediaPreviewLinksOnlyStoredResources(t *testing.T) {
 	previewURL, previewKind := taskMediaPreview(`{"images":["data:image/png;base64,AAAA","/api/resources/resource-1/file"],"video":"https://cdn.example.com/output.mp4"}`, "video")
 	if previewURL != "/api/resources/resource-1/file" || previewKind != "image" {
 		t.Fatalf("unexpected preview: url=%q kind=%q", previewURL, previewKind)
 	}
-	if previewURL, _ := taskMediaPreview(`{"url":"file:///tmp/output.mp4"}`, "video"); previewURL != "" {
-		t.Fatalf("unsafe local URL was exposed: %q", previewURL)
+	for _, raw := range []string{
+		`{"video":{"url":"file:///tmp/output.mp4"}}`,
+		`{"video":{"url":"https://cdn.example.com/output.mp4"}}`,
+		`{"video":{"url":"https://cdn.example.com/api/resources/other/file"}}`,
+		`{"video":{"mediaDescriptor":{"origin":"direct","resourceId":"browser-cache"}}}`,
+		`{"video":{"mediaDescriptor":{"origin":"cleaned"},"resourceId":"stale-resource"}}`,
+	} {
+		if url, kind := taskMediaPreview(raw, "canvas_video"); url != "" || kind != "" {
+			t.Errorf("unexpected admin preview for %s: url=%q kind=%q", raw, url, kind)
+		}
 	}
 }
 
-func TestTaskMediaPreviewSeparatesVideoPoster(t *testing.T) {
-	previewURL, previewKind, posterURL := taskMediaPreviewWithPoster(`{"video":{"url":"https://cdn.example.com/output.mp4","posterUrl":"https://cdn.example.com/poster.webp"}}`, "canvas_video")
-	if previewURL != "https://cdn.example.com/output.mp4" || previewKind != "video" || posterURL != "https://cdn.example.com/poster.webp" {
-		t.Fatalf("unexpected video preview: url=%q kind=%q poster=%q", previewURL, previewKind, posterURL)
+func TestTaskSummarySeparatesStoredVideoAndPoster(t *testing.T) {
+	summary := taskSummaryForOutput(model.Task{
+		Type:       "canvas_video",
+		ResultJSON: `{"video":{"resourceId":"video-1","posterUrl":"https://cdn.example.com/poster.webp","thumbnailUrl":"/api/resources/poster-1/file"}}`,
+	})
+	if summary.PreviewMedia == nil || summary.PreviewMedia.ResourceID != "video-1" || summary.PreviewKind != "video" {
+		t.Fatalf("unexpected video preview: %+v", summary)
 	}
-	if _, _, posterURL := taskMediaPreviewWithPoster(`{"video":{"url":"https://cdn.example.com/output.mp4","posterUrl":"file:///tmp/poster.png"}}`, "canvas_video"); posterURL != "" {
-		t.Fatalf("unsafe local poster was exposed: %q", posterURL)
+	if summary.PreviewPosterMedia == nil || summary.PreviewPosterMedia.ResourceID != "poster-1" {
+		t.Fatalf("unexpected video poster: %+v", summary.PreviewPosterMedia)
 	}
 }
 

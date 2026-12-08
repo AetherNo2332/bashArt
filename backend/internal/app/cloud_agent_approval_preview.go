@@ -11,6 +11,7 @@ import (
 
 	"yingce/backend/internal/canvas/capability"
 	"yingce/backend/internal/canvas/layout"
+	"yingce/backend/internal/canvas/references"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -95,7 +96,7 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 	}
 	for _, op := range args.Ops {
 		if op.Type == "update_node" && op.Patch["generationSpec"] != nil {
-			if err := validateCloudAgentGenerationReferences(doc, op.ID); err != nil {
+			if err := cloudAgentReferenceError(references.ValidateGenerationReferences(doc, op.ID, nil)); err != nil {
 				return nil, err
 			}
 		}

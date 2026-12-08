@@ -15,6 +15,7 @@ import (
 	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/canvas/mediaversions"
 	"yingce/backend/internal/canvas/references"
+	"yingce/backend/internal/canvas/storyboard"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -162,8 +163,11 @@ func (s *Service) resolveCloudAgentStoryboardArgs(run *model.CloudAgentExecution
 	if a.StoryboardNodeID == "" {
 		return a, nil
 	}
+	principal, err := cloudAgentPrincipal(s.repo, run, identity.CapabilityRead)
+	if err != nil {
+		return a, err
+	}
 	cs, _ := s.CanvasCommandServices()
-	principal := identity.Principal{ID: run.UserID, OwnerID: run.UserID, Role: "owner", ClientID: "agent:" + run.ID, Scopes: identity.OwnerScopes()}
 	snapshot, err := cs.ReadSnapshot(context.Background(), principal, state.Request.CanvasID)
 	if err != nil {
 		return a, err
@@ -208,14 +212,19 @@ func registerCloudAgentStoryboardTask(repo *repository.Repository, run *model.Cl
 		return err
 	}
 	target := plan.Args.NodeID
-	consumerValue := tasks.Consumer{}
+	consumerValue := storyboard.ConsumerRef{}
 	if plan.Args.StoryboardNodeID != "" {
 		target = plan.Args.StoryboardNodeID
-		consumerValue = tasks.Consumer{Kind: "storyboard", RowID: plan.Args.StoryboardRowID, Field: plan.Args.Mode + "NodeId", OutputNodeID: plan.Args.NodeID}
+		consumerValue = storyboard.ConsumerRef{Kind: string(storyboard.Consumer), RowID: plan.Args.StoryboardRowID, Field: plan.Args.Mode + "NodeId", OutputNodeID: plan.Args.NodeID}
 	}
-	consumer, _ := json.Marshal(consumerValue)
-	binding := model.CanvasTaskBinding{TaskID: task.ID, OwnerID: run.UserID, CanvasID: canvasID, Epoch: epoch.Epoch, ActorID: run.UserID, ClientID: "agent:" + run.ID, OperationID: plan.CallID, TargetNodeID: target, Mode: plan.Args.Mode, ConsumerJSON: string(consumer), CreatedAt: time.Now()}
-	if err = repo.InsertCanvasTaskBinding(&binding); err != nil {
+	binding, err := storyboard.NewCanvasTaskBindingForTask(task, run.UserID, storyboard.CanvasBinding{
+		CanvasID: canvasID, Epoch: epoch.Epoch, ActorID: run.UserID, ClientID: "agent:" + run.ID, OperationID: plan.CallID,
+		TargetNodeID: target, Mode: plan.Args.Mode, Consumer: consumerValue, CreatedAt: time.Now(),
+	})
+	if err != nil {
+		return err
+	}
+	if err = repo.InsertCanvasTaskBinding(binding); err != nil {
 		return err
 	}
 	var input map[string]any
@@ -231,8 +240,14 @@ func registerCloudAgentStoryboardTask(repo *repository.Repository, run *model.Cl
 			}
 		}
 	}
-	cs := commands.NewService(repo, commands.ServiceOptions{})
-	p := identity.Principal{ID: run.UserID, OwnerID: run.UserID, Role: "owner", ClientID: binding.ClientID, Scopes: identity.OwnerScopes()}
+	p, err := cloudAgentPrincipal(repo, run, identity.CapabilityRead, identity.CapabilityWrite)
+	if err != nil {
+		return err
+	}
+	cs, err := cloudAgentCanvasCommandService(repo)
+	if err != nil {
+		return err
+	}
 	snap, err := cs.ReadSnapshot(context.Background(), p, canvasID)
 	if err != nil {
 		return err
@@ -302,6 +317,13 @@ func (s *Service) materializeCloudAgentStoryboardTask(task *model.Task) error {
 	}
 	if binding.OwnerID != task.UserID {
 		return BadAuthRequest("任务画布归属不一致")
+	}
+	if _, lookupErr := s.repo.CanvasProjectForUser(task.UserID, binding.CanvasID); s.repo.IsMissing(lookupErr) {
+		// Canvas deleted after submission: keep the result in the task center and
+		// deliver it by notice instead of resurrecting the canvas or blocking the run.
+		return nil
+	} else if lookupErr != nil {
+		return lookupErr
 	}
 	if err = s.repo.EnqueueCanvasMaterialization(task.ID); err != nil {
 		return err

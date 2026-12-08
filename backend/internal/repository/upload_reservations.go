@@ -90,17 +90,38 @@ func (r *Repository) ReleaseUploadSession(userID, id string) error {
 	})
 }
 
-// SaveResourceWithinStorageLimit publishes ready bytes and consumes the session
+// SaveResourceWithinStorageLimit publishes charged original bytes and consumes the session
 // reservation under the same database lock used by admission on every instance.
 func (r *Repository) SaveResourceWithinStorageLimit(resource *model.Resource, limit, dailyLimit int64, reservationID string) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
+	if resource == nil {
+		return gorm.ErrInvalidData
+	}
+	// Publish normalized accounting and ORM writebacks only after commit. The same
+	// input may be corrected and retried after a reservation or quota rejection.
+	input := resource
+	candidate := *resource
+	resource = &candidate
+	if err := normalizeResourceStorage(resource); err != nil {
+		return err
+	}
+	if resource.Status != model.ResourceStatusReady {
+		return gorm.ErrInvalidData
+	}
+	direct := resource.IngestMode == model.ResourceIngestModeDirect
+	if direct && reservationID != "" {
+		return ErrUploadReservationExpired
+	}
+	if !direct && resource.StoredBytes <= 0 {
+		return gorm.ErrInvalidData
+	}
+	err := r.db.Transaction(func(tx *gorm.DB) error {
 		if err := lockUploadStorage(tx, resource.UserID); err != nil {
 			return err
 		}
 		now := time.Now()
 		if reservationID != "" {
 			var reservation model.UploadReservation
-			if err := tx.Where("id = ? AND user_id = ? AND size = ? AND expires_at > ?", reservationID, resource.UserID, resource.Size, now).First(&reservation).Error; err != nil {
+			if err := tx.Where("id = ? AND user_id = ? AND size = ? AND expires_at > ?", reservationID, resource.UserID, resource.StoredBytes, now).First(&reservation).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return ErrUploadReservationExpired
 				}
@@ -119,8 +140,14 @@ func (r *Repository) SaveResourceWithinStorageLimit(resource *model.Resource, li
 		}
 		// Save inside the transaction so physical-object deduplication uses the
 		// existing usage query; rollback leaves the resource non-ready on denial.
+		if err := blockCleanedMirrorWrite(tx, resource); err != nil {
+			return err
+		}
 		if err := tx.Save(resource).Error; err != nil {
 			return err
+		}
+		if direct {
+			return nil
 		}
 		stored, err := New(tx).UserStoredFileBytes(resource.UserID)
 		if err != nil {
@@ -138,4 +165,8 @@ func (r *Repository) SaveResourceWithinStorageLimit(resource *model.Resource, li
 		}
 		return nil
 	})
+	if err == nil {
+		*input = candidate
+	}
+	return err
 }

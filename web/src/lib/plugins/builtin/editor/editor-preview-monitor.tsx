@@ -31,7 +31,7 @@ import {
     Volume2,
 } from "lucide-react";
 
-import { useEditorStoreContext } from "@/components/editor/editor-context";
+import { useEditorStoreContext } from "@/lib/editor/editor-context";
 import { formatTimelineTime } from "@/lib/timeline/timeline-view";
 import { getPreviewClipAtTime } from "@/lib/timeline/timeline-clip-view";
 import { resolveMediaUrl } from "@/services/file-storage";

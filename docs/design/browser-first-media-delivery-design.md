@@ -5,6 +5,8 @@
 > 前置：`docs/design/desktop-media-residency.md`（降压分析，已从 shortplay 分支回迁）、`canvas-structured-source-cutover-plan.md`（R1–R4 字段行真相源，裁决已定但代码未落地）。  
 > 证据：2026-12-05 四路只读子 agent 当前工作树取证；未改生产代码、未提交、未 push。
 
+> **2026-12-08 口径修订（裁决更新，以此为准）**：本文是设计取证与原始裁决，保留不改。① 验收口径修订为 **「direct 分支零字节 + store 分支明确标注」**（原「默认态全量零字节」因 CORS / 鉴权两道卡点不可达；TTL 不再是卡点，后端兜底为长期存储）。② 新增「指针 = 签过名的 media 内容」三态模型（纯前端 / 后端兜底 / 已清理）。③ **§3.3 / §5 裁决 3 的「24h 缓冲、不计配额、到期自动删」作废**——后端兜底改为长期存储、不限时间、计入用户配额，且必须消费/扩充现成能力包（`storeResourceWithWriter` / `storage` / `upload_quota` / `resource_delete` / `assets.ResolveAccess` + 307），不自造媒体存储实现。执行排期、现状基线与验收清单见 `docs/design/browser-first-media-execution-plan-2026-12-08.md`。
+
 ---
 
 ## 0. 结论先行

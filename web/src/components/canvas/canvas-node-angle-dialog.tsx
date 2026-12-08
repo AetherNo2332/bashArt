@@ -10,12 +10,9 @@ import { aceternityMotion } from "@/lib/aceternity-motion";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 
-export type CanvasImageAngleParams = {
-    horizontalAngle: number;
-    pitchAngle: number;
-    cameraDistance: number;
-    wideAngle: boolean;
-};
+import type { CanvasImageAngleParams } from "@/types/canvas";
+
+export type { CanvasImageAngleParams } from "@/types/canvas";
 
 type AnglePresetId = "front" | "left" | "right" | "back" | "top" | "bottom";
 

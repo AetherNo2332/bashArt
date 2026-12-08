@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"yingce/backend/internal/ecommerceagent"
 
 	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/model"
@@ -79,7 +80,7 @@ func TestEcommerceRetrievalRankingKeepsSelectedOrderAndIndustryBoost(t *testing.
 	// The repository's explicit knowledge_type/title order gives the equal-score
 	// pair a deterministic input order without depending on SQL natural order.
 	found, err := svc.repo.SearchEcommerceKnowledgeEntries(
-		ecommerceProductCategory(req),
+		ecommerceagent.ProductCategory(req),
 		strings.Join([]string{req.ProductName, req.Category}, " "),
 	)
 	if err != nil {

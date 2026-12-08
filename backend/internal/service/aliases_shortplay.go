@@ -1,19 +1,19 @@
 package service
 
-import "yingce/backend/internal/app"
+import "yingce/backend/internal/shortplay"
 
-// shortplay 工作台的稳定再导出面：handler 只依赖 service，类型定义仍在
-// app（指向 internal/shortplay 的合同类型）一处。
+// shortplay 工作台的稳定再导出面：类型定义只在 internal/shortplay 一处，
+// handler 与页面合同不直接依赖 app 的透传别名。
 type (
-	CreateShortplayRequest         = app.CreateShortplayRequest
-	CreateShortplayChapter         = app.CreateShortplayEpisode
-	UpdateShortplaySettingsRequest = app.UpdateShortplaySettingsRequest
-	ShortplaySummary               = app.ShortplaySummary
-	ShortplayEpisodeSummary        = app.ShortplayEpisodeSummary
-	ShortplayListItem              = app.ShortplayListItem
-	ShortplayDetail                = app.ShortplayDetail
-	ShortplaySettingsUpdateResult  = app.ShortplaySettingsUpdateResult
-	UpsertShortplayAssetRequest    = app.UpsertShortplayAssetRequest
-	ShortplayAssetSummary          = app.ShortplayAssetSummary
-	ShortplayExtractQueueResult    = app.ShortplayExtractQueueResult
+	CreateShortplayRequest         = shortplay.CreateShortplayRequest
+	CreateShortplayChapter         = shortplay.EpisodeInput
+	UpdateShortplaySettingsRequest = shortplay.UpdateSettingsRequest
+	ShortplaySummary               = shortplay.ShortplaySummary
+	ShortplayEpisodeSummary        = shortplay.EpisodeSummary
+	ShortplayListItem              = shortplay.ShortplayListItem
+	ShortplayDetail                = shortplay.ShortplayDetail
+	ShortplaySettingsUpdateResult  = shortplay.SettingsUpdateResult
+	UpsertShortplayAssetRequest    = shortplay.UpsertAssetRequest
+	ShortplayAssetSummary          = shortplay.AssetSummary
+	ShortplayExtractQueueResult    = shortplay.ExtractQueueResult
 )

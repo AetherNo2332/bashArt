@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	taskmod "yingce/backend/internal/task"
@@ -19,6 +20,7 @@ const newAPIChannel2TaskSyncMaxAge = 5 * time.Minute
 // taskWorkerCoordinator 收敛任务领取、租约维护和执行结果落库，避免 Service 同时承担 worker 生命周期与业务命令。
 type taskWorkerCoordinator struct {
 	service *Service
+	media   *assets.MediaIngestor
 }
 
 const workerSlotLeaseDuration = time.Minute
@@ -33,6 +35,18 @@ func (s *Service) taskWorker() *taskWorkerCoordinator {
 	}
 	// 部分单元测试直接构造 Service 字面量；延迟创建保持这些测试和内部工具兼容。
 	return newTaskWorkerCoordinator(s)
+}
+
+func (s *Service) SetTaskWorkerDelivery(d taskmod.WorkerDelivery) {
+	s.taskWorkerDelivery = d
+}
+
+// ConfigureMediaIngestor is called by cmd/server before workers start.
+func (s *Service) ConfigureMediaIngestor(ingestor *assets.MediaIngestor) {
+	if s.taskWorkerCoordinator == nil {
+		s.taskWorkerCoordinator = newTaskWorkerCoordinator(s)
+	}
+	s.taskWorkerCoordinator.media = ingestor
 }
 
 // wakeTaskDispatcher lets newly persisted work enter execution immediately;
@@ -79,15 +93,16 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 				}
 				claimCtx, cancelClaim := context.WithTimeout(ctx, 5*time.Second)
 				// 每次领取使用独立 owner，防止同一进程内旧执行者恢复后覆盖新执行者。
-				task, err := s.repo.WithContext(claimCtx).ClaimNextTask(globalSlot.Token(), 45*time.Second)
+				claim, err := w.claimNextTask(claimCtx, globalSlot.Token())
 				cancelClaim()
-				if err != nil || task == nil {
+				if err != nil || claim.Task == nil {
 					globalSlot.Release()
-					if err != nil {
+					if err != nil && !errors.Is(err, taskmod.ErrNoTaskAvailable) {
 						log.Printf("task dispatch paused: stage=claim worker_id=%s error=%v", s.workerID, err)
 					}
 					return
 				}
+				task := claim.Task
 				slots <- struct{}{}
 				started := s.runWorkerTask(func() {
 					defer func() {
@@ -95,7 +110,7 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 						globalSlot.Release()
 						s.wakeTaskDispatcher()
 					}()
-					if err := w.processClaimedTask(task, globalSlot); err != nil {
+					if err := w.processClaimedTask(task, globalSlot, w.finishClaimedTaskFunc(claim)); err != nil {
 						_ = s.log(task.UserID, task.ID, "error", "后台任务处理失败", err.Error())
 					}
 					s.wakeDramaAfterTask(task.ID, task.InputJSON)
@@ -125,18 +140,59 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 	})
 }
 
-func (w *taskWorkerCoordinator) processNextTask() error {
+// claimNextTask keeps the legacy in-process claim as the default. The runtime
+// may implement taskmod.WorkerClaimSource to switch to the control plane; an
+// empty queue there only falls through to the legacy queue after a verified
+// "no task" answer, and a missing/failed grant never reaches the legacy claim.
+func (w *taskWorkerCoordinator) claimNextTask(ctx context.Context, owner string) (taskmod.ClaimedWorkerTask, error) {
 	s := w.service
-	task, err := s.repo.ClaimNextTask(s.workerID+":"+newID(), 45*time.Second)
-	if err != nil || task == nil {
-		return err
+	if source, ok := s.taskWorkerDelivery.(taskmod.WorkerClaimSource); ok {
+		return source.ClaimWorkerTask(ctx, owner, 45*time.Second)
 	}
-	return w.processClaimedTask(task, nil)
+	task, err := s.repo.WithContext(ctx).ClaimNextTask(owner, 45*time.Second)
+	if err != nil || task == nil {
+		return taskmod.ClaimedWorkerTask{}, err
+	}
+	return taskmod.ClaimedWorkerTask{Task: task}, nil
 }
 
-func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot *platform.SlotLease) error {
+func (w *taskWorkerCoordinator) fenceClaimedTask(task *model.Task) (taskmod.ExecutionLease, bool) {
+	s := w.service
+	lease, fenced, err := taskmod.FenceClaimed(context.Background(), s.taskWorkerDelivery, s.repo, task, time.Now().UTC())
+	if err != nil {
+		_ = s.repo.ReleaseTaskLease(task.ID, task.LeaseOwner)
+		_ = s.log(task.UserID, task.ID, "error", "任务控制面租约校验失败", err.Error())
+	}
+	return lease, fenced
+}
+
+func (w *taskWorkerCoordinator) finishClaimedTaskFunc(claim taskmod.ClaimedWorkerTask) func(*model.Task, error) error {
+	s := w.service
+	if claim.Controlled {
+		return func(task *model.Task, err error) error {
+			return taskmod.FinishClaimed(s.taskWorkerDelivery, s.repo, task, claim.Lease, true, err, s.log, time.Now().UTC())
+		}
+	}
+	lease, fenced := w.fenceClaimedTask(claim.Task)
+	return func(task *model.Task, err error) error {
+		return taskmod.FinishClaimed(s.taskWorkerDelivery, s.repo, task, lease, fenced, err, s.log, time.Now().UTC())
+	}
+}
+
+// claimFinisher decides the terminal handler for one execution. override is set
+// only when the claim came from the control plane; the legacy path still fences
+// the durable binding here before the first execution side effect.
+func (w *taskWorkerCoordinator) claimFinisher(task *model.Task, override []func(*model.Task, error) error) func(*model.Task, error) error {
+	if len(override) > 0 && override[0] != nil {
+		return override[0]
+	}
+	return w.finishClaimedTaskFunc(taskmod.ClaimedWorkerTask{Task: task})
+}
+
+func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot *platform.SlotLease, override ...func(*model.Task, error) error) error {
 	s := w.service
 	terminal := s.terminalCoordinator()
+	finish := w.claimFinisher(task, override)
 	policyCtx, cancelPolicy := context.WithTimeout(context.Background(), 3*time.Second)
 	reader := &Service{repo: s.repo.WithContext(policyCtx)}
 	policy, err := reader.RuntimePolicy()
@@ -184,20 +240,19 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	// 取消请求可能在任务领取和注册 worker context 之间到达；再次读取终态
 	// 可以避免这种极窄窗口仍然向上游发起调用。
 	if latest, latestErr := s.repo.Task(task.ID); latestErr == nil && latest.Status == model.TaskStatusCancelled {
-		return terminal.handleAlreadyCancelled(*latest)
+		return finish(latest, terminal.handleAlreadyCancelled(*latest))
 	}
 
-	// 时间线转写由本地 whisper.cpp 执行，不经计费与模型渠道路由，
-	// 在进入通用生成流程前按类型分叉到独立执行器。
+	// 时间线任务由本地执行器处理，不经计费与模型渠道路由。
 	if task.Type == model.TaskTypeTimelineTranscription {
-		return w.processTimelineTranscription(task, ctx)
+		return finish(task, w.processTimelineTranscription(task, ctx))
 	}
 	if task.Type == model.TaskTypeTimelineRender {
-		return w.processTimelineRender(task, ctx)
+		return finish(task, w.processTimelineRender(task, ctx))
 	}
 	if task.MediaRecoveryJSON != "" {
 		result, recoveryErr := s.resumeTaskMedia(ctx, task)
-		return s.finishTaskMediaRecovery(task, result, recoveryErr)
+		return finish(task, s.finishTaskMediaRecovery(task, result, recoveryErr))
 	}
 
 	// Creation and manual retry admission can precede execution by a long time.
@@ -211,10 +266,10 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 		return err
 	}
 	if handled, err := s.enforceClaimedTaskFeaturePolicy(task, admissionInput, terminal); handled {
-		return err
+		return finish(task, err)
 	}
 	if handled, err := s.enforceClaimedTaskChannelPolicy(task, admissionInput, terminal); handled {
-		return err
+		return finish(task, err)
 	}
 
 	// 回查已提交的上游任务：领取时保留了上一轮的上游阶段与进度，这里不重置为“作品创作中”。
@@ -224,7 +279,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	}
 	task.Stage = "调用生成模型"
 	task.Progress = 35
-	if taskUsesUpstreamReportedProgress(task.Type) {
+	if taskmod.UsesUpstreamReportedProgress(task.Type) {
 		// 图片/视频百分比只能来自供应商状态响应。连接和提交阶段只展示文案，
 		// 不能再用统一的 35% 冒充真实生成进度。
 		task.Stage = "作品创作中"
@@ -238,14 +293,14 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	}
 	routeAttempt, err := s.beginTaskRouteAttempt(task)
 	if err != nil {
-		return terminal.markPreparationFailure(task, "路由准备失败", err, isRouteDispatchUncertain(err), "路由准备失败，上游请求未发出")
+		return finish(task, terminal.markPreparationFailure(task, "路由准备失败", err, isRouteDispatchUncertain(err), "路由准备失败，上游请求未发出"))
 	}
 	if err := s.taskBilling().MarkBillingRunning(task.BillingOrderID); err != nil {
 		uncertain := task.ProviderRequestID != "" || s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, task.ID, err)
 		if routeAttempt != nil && (routeAttempt.DispatchState == "accepted" || routeAttempt.DispatchState == "submission_unknown") {
 			uncertain = true
 		}
-		return terminal.markPreparationFailure(task, "计费准备失败", err, uncertain, "计费准备失败，上游请求未发出")
+		return finish(task, terminal.markPreparationFailure(task, "计费准备失败", err, uncertain, "计费准备失败，上游请求未发出"))
 	}
 	routeResult, stateErr := s.routeExecutor().execute(ctx, task, routeAttempt)
 	if stateErr != nil {
@@ -265,7 +320,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	task.ProviderRequestID, task.PollStage = latestMedia.ProviderRequestID, latestMedia.PollStage
 	var deliveryFailure *mediaRecoveryError
 	if task.MediaRecoveryJSON != "" || errors.As(err, &deliveryFailure) {
-		return s.finishTaskMediaRecovery(task, result, err)
+		return finish(task, s.finishTaskMediaRecovery(task, result, err))
 	}
 	providerSucceeded := routeResult.providerSucceeded
 	if err == nil {
@@ -321,7 +376,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 		var detachedErr providerStatePendingError
 		if errors.As(err, &detachedErr) && detachedErr.Detached {
 			err = fmt.Errorf("上游任务等待超过 %d 小时仍未完成，已停止自动查询，请在渠道侧确认任务 %s 的状态。", int(detachedProviderTaskMaxAge.Hours()), detachedErr.TaskID)
-		} else if isVideoTaskType(task.Type) && newAPIChannel2TaskSyncExpired(*task, err, time.Now()) {
+		} else if taskmod.IsVideoTaskType(task.Type) && newAPIChannel2TaskSyncExpired(*task, err, time.Now()) {
 			err = errors.New("上游任务长时间未同步，已停止自动查询，请确认渠道任务状态后重试。")
 		}
 		if errors.Is(err, context.DeadlineExceeded) || deadlineExpired {
@@ -330,37 +385,33 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 			if cloudAgentModelOperation(task) {
 				err = errors.New(cloudAgentStepTimeoutError + "，已中止这一步")
 			} else {
-				err = errors.New(taskTimeoutMessage(task.Type))
+				err = errors.New(taskmod.TimeoutMessage(task.Type))
 			}
 		}
-		return terminal.handleExecutionFailure(task, err, providerSucceeded, channelSlotFailedBeforeRequest)
+		return finish(task, terminal.handleExecutionFailure(task, err, providerSucceeded, channelSlotFailedBeforeRequest))
 	}
 	latest, err := s.repo.Task(task.ID)
 	if err != nil {
 		return err
 	}
 	if latest.Status == model.TaskStatusCancelled {
-		return terminal.handleCancelledResult(*latest)
+		return finish(latest, terminal.handleCancelledResult(*latest))
 	}
 	resultJSON, err := json.Marshal(result)
 	if err != nil {
 		_, terminalErr := terminal.handleResultPersistenceFailure(task, fmt.Errorf("序列化任务结果失败：%w", err))
-		return terminalErr
+		return finish(task, terminalErr)
 	}
 	opsJSON, err := json.Marshal(canvasOps)
 	if err != nil {
 		_, terminalErr := terminal.handleResultPersistenceFailure(task, fmt.Errorf("序列化画布操作失败：%w", err))
-		return terminalErr
+		return finish(task, terminalErr)
 	}
 	if err := s.saveTaskCompletionWithinStorageQuota(task, resultJSON, opsJSON, len(canvasOps) > 0); err != nil {
 		_, terminalErr := terminal.handleResultPersistenceFailure(task, err)
-		return terminalErr
+		return finish(task, terminalErr)
 	}
-	return terminal.handleSuccess(task)
-}
-
-func taskUsesUpstreamReportedProgress(taskType string) bool {
-	return taskmod.UsesUpstreamReportedProgress(taskType)
+	return finish(task, terminal.handleSuccess(task))
 }
 
 func taskFailureMessage(err error) string {
@@ -413,7 +464,7 @@ func (s *Service) shouldDeferProviderTask(task model.Task, decryptedInput string
 	if errors.As(err, &pendingErr) {
 		deferSignal = strings.TrimSpace(pendingErr.TaskID) == providerRequestID
 		detachedPending = pendingErr.Detached
-		if deferSignal && isVideoTaskType(task.Type) && !detachedPending {
+		if deferSignal && taskmod.IsVideoTaskType(task.Type) && !detachedPending {
 			deferSignal = !newAPIChannel2TaskSyncExpired(task, err, time.Now())
 		}
 	}
@@ -435,7 +486,7 @@ func (s *Service) shouldDeferProviderTask(task model.Task, decryptedInput string
 	if detachedPending {
 		return false
 	}
-	if isVideoTaskType(task.Type) || input.Mode == "video" {
+	if taskmod.IsVideoTaskType(task.Type) || input.Mode == "video" {
 		// 总等待时长与分离式回查共用上限，上游丢单时不会无限回查。
 		return s.videoProviderSupportsTaskResume(resolved.InterfaceType) && (task.StartedAt == nil || time.Since(*task.StartedAt) < detachedProviderTaskMaxAge)
 	}
@@ -448,10 +499,6 @@ func (s *Service) shouldDeferProviderTask(task model.Task, decryptedInput string
 func (s *Service) protocolDetachedPolling(interfaceType string) bool {
 	metadata, ok := s.protocolMetadata(strings.TrimSpace(interfaceType))
 	return ok && metadata.DetachedPolling
-}
-
-func isVideoTaskType(taskType string) bool {
-	return taskmod.IsVideoTaskType(taskType)
 }
 
 // shouldDeferVideoProviderTask 保留给旧测试和内部调用方；新逻辑统一覆盖视频与异步图片。
@@ -494,10 +541,6 @@ func newAPIChannel2TaskSyncExpired(task model.Task, err error, now time.Time) bo
 		return true
 	}
 	return !now.Before(task.StartedAt.Add(newAPIChannel2TaskSyncMaxAge))
-}
-
-func taskTimeoutMessage(taskType string) string {
-	return taskmod.TimeoutMessage(taskType)
 }
 
 func (s *Service) enforceClaimedTaskFeaturePolicy(task *model.Task, admissionInput map[string]any, terminal *taskTerminalCoordinator) (bool, error) {

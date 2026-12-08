@@ -2,10 +2,9 @@ package app
 
 import (
 	"errors"
-	"strings"
 	"time"
-	"unicode/utf8"
 
+	agentinterjection "yingce/backend/internal/agent/interjection"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -27,46 +26,30 @@ import (
 const (
 	// 单条插话的字符数上限。与 ask_user 的回答、审批理由同量级 —— 插话是"补一句话"，
 	// 不是第二条提示词；真需要长文应当走新一轮。
-	cloudAgentInterjectionMaxRunes = 4000
+	cloudAgentInterjectionMaxRunes = agentinterjection.MaxRunes
 	// 已送达/已丢弃的插话 id 只记最近这些，用于重试幂等。故意做成**有界**，
 	// 不随运行时长增长（一轮跑几十步也不会把状态撑大）。
-	cloudAgentInterjectionIDMemory = 32
+	cloudAgentInterjectionIDMemory = agentinterjection.IDMemory
 	// 乐观并发重试次数。Pi worker 会并发续租、检查点消息及事件，用户点一下撞上 CAS
 	// 冲突很正常 —— 重读重试，别把"冲突"甩到用户脸上。
 	cloudAgentInterjectionAttempts = 4
 )
 
 // cloudAgentInterjection 一条尚未送达的插话。
-type cloudAgentInterjection struct {
-	ID     string `json:"id"`
-	Text   string `json:"text"`
-	Source string `json:"source,omitempty"`
-	// PermissionFrom 仅权限通知使用：通知生成时模型最后知道的权限。
-	PermissionFrom string    `json:"permissionFrom,omitempty"`
-	CreatedAt      time.Time `json:"createdAt"`
-}
+type cloudAgentInterjection = agentinterjection.Item
 
 func cloudAgentInterjectionContent(item cloudAgentInterjection) string {
-	if item.Source == cloudAgentPermissionSource || item.Source == cloudAgentGenerationSource {
-		return item.Text
-	}
-	return "【用户插话】" + item.Text
+	return agentinterjection.Content(item, item.Source == cloudAgentPermissionSource || item.Source == cloudAgentGenerationSource)
 }
 
 func cloudAgentInterjectionSource(item cloudAgentInterjection) string {
-	if item.Source == cloudAgentPermissionSource {
-		return "permission_notice"
-	}
-	if item.Source == cloudAgentGenerationSource {
-		return "generation_notice"
-	}
-	return "user_interjection"
+	return agentinterjection.Source(item, cloudAgentPermissionSource, cloudAgentGenerationSource)
 }
 
 // cloudAgentAcceptsInterjection 只有还在推进的运行收插话：running / queued / waiting_approval。
 // 终态（completed / failed / rejected / cancelled）一律拒绝，前端把这条留在本机队列作为下一轮发送。
 func cloudAgentAcceptsInterjection(status string) bool {
-	return status == "running" || status == "queued" || status == "waiting_approval"
+	return agentinterjection.Accepting(status)
 }
 
 // cloudAgentInterjectionConflict 插话与撤回的 409 都带机器可读原因：前端据此区分「本轮已结束（转下一轮）」
@@ -77,50 +60,35 @@ func cloudAgentInterjectionConflict(reason ErrorReason, message string) error {
 
 // cloudAgentInterjectionSeen 幂等判据：待送队列里有，或最近送过/丢过同一个 id。
 func cloudAgentInterjectionSeen(state *cloudAgentRuntime, messageID string) bool {
-	if state == nil || messageID == "" {
+	if state == nil {
 		return false
 	}
-	for _, item := range state.PendingInterjections {
-		if item.ID == messageID {
-			return true
-		}
-	}
-	for _, id := range state.InterjectionIDs {
-		if id == messageID {
-			return true
-		}
-	}
-	return false
+	return agentinterjection.Seen(state.PendingInterjections, state.InterjectionIDs, messageID)
 }
 
 // cloudAgentRememberInterjectionID 记住一个已处理的插话 id（有界环形，超出丢最旧的）。
 func cloudAgentRememberInterjectionID(state *cloudAgentRuntime, messageID string) {
-	if state == nil || messageID == "" {
+	if state == nil {
 		return
 	}
-	state.InterjectionIDs = append(state.InterjectionIDs, messageID)
-	if len(state.InterjectionIDs) > cloudAgentInterjectionIDMemory {
-		state.InterjectionIDs = state.InterjectionIDs[len(state.InterjectionIDs)-cloudAgentInterjectionIDMemory:]
-	}
+	state.InterjectionIDs = agentinterjection.Remember(state.InterjectionIDs, messageID)
 }
 
 // InterjectCloudAgent 把用户在运行中发来的一句话排进本轮，等下一次模型调用送达。
 // 返回当前待送达条数（含这一条）。
 func (s *Service) InterjectCloudAgent(userID, id, messageID, text string) (int, error) {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return 0, BadAuthRequest("插话内容不能为空")
+	text, err := agentinterjection.ValidateText(text)
+	if err != nil {
+		switch {
+		case errors.Is(err, agentinterjection.ErrEmptyText):
+			return 0, BadAuthRequest("插话内容不能为空")
+		case errors.Is(err, agentinterjection.ErrTextTooLong):
+			return 0, BadAuthRequest("插话内容过长")
+		default:
+			return 0, BadAuthRequest("插话内容包含无效字符")
+		}
 	}
-	if !utf8.ValidString(text) {
-		return 0, BadAuthRequest("插话内容包含无效字符")
-	}
-	if utf8.RuneCountInString(text) > cloudAgentInterjectionMaxRunes {
-		return 0, BadAuthRequest("插话内容过长")
-	}
-	if strings.ContainsRune(text, 0) {
-		return 0, BadAuthRequest("插话内容包含无效字符")
-	}
-	if messageID == "" || !utf8.ValidString(messageID) || utf8.RuneCountInString(messageID) > 160 {
+	if err := agentinterjection.ValidateID(messageID); err != nil {
 		return 0, BadAuthRequest("插话标识无效")
 	}
 	// 归属校验：不是本人的运行在这里就要 404，不能靠下面的 CAS 兜底

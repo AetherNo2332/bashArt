@@ -4,7 +4,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { addSkill, installSkillUpload, listAddedSkills, listSkills, type Skill } from "@/services/api/skills";
 import { curationQuery, matchesCuration, useSkillCuration } from "@/components/skills/skill-curation-browser";
 import { fallbackSkillCategories } from "@/pages/skills/skill-catalog";
-import { getActiveUserScope } from "@/lib/user-scope";
+import type { SessionScope } from "@/lib/session-scope";
+import { getActiveSessionScope, getActiveUserScope, isSessionScopeActive } from "@/lib/user-scope";
+
+/**
+ * Keep existing behavior when no session snapshot exists; once captured,
+ * stale writes from a switched account or a same-account re-login are dropped.
+ */
+function isTrackedSessionScopeCurrent(scope: SessionScope | null): boolean {
+    if (!scope) return true;
+    return isSessionScopeActive(scope);
+}
 
 type Props = { selected: string[]; onChange: (ids: string[]) => void; disabled?: boolean };
 
@@ -26,9 +36,13 @@ export function EcommerceSkillPicker({ selected, onChange, disabled }: Props) {
     const uploadLock = useRef(false);
     const selection = useRef(selected);
     selection.current = selected;
-    const ownerScope = useRef(getActiveUserScope());
+    const ownerUserScope = useRef(getActiveUserScope());
+    const ownerScope = useRef<SessionScope | null>(getActiveSessionScope());
     const mounted = useRef(false);
-    const isCurrent = useCallback(() => mounted.current && getActiveUserScope() === ownerScope.current, []);
+    const isCurrent = useCallback(
+        () => mounted.current && getActiveUserScope() === ownerUserScope.current && isTrackedSessionScopeCurrent(ownerScope.current),
+        [],
+    );
     useEffect(() => {
         mounted.current = true;
         return () => {

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"yingce/backend/internal/ecommerceagent"
+	"yingce/backend/internal/ecommerceknowledge"
 
 	"yingce/backend/internal/model"
 )
@@ -154,7 +156,7 @@ func TestEcommerceScenarioDirectionsCoverCoreCategoriesAndKB01ToKB10(t *testing.
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
-			directions := ecommercePickDirections(scenario.category, EcommerceCreativeDirectionsRequest{ProductName: scenario.product, ImageType: "detail"}, ecommerceOriginalVisualKnowledge(EcommerceCreativeDirectionsRequest{ProductName: scenario.product, ImageType: "detail"}))
+			directions := ecommerceagent.PickDirections(scenario.category, EcommerceCreativeDirectionsRequest{ProductName: scenario.product, ImageType: "detail"}, ecommerceagent.OriginalVisualKnowledge(EcommerceCreativeDirectionsRequest{ProductName: scenario.product, ImageType: "detail"}))
 			if len(directions) != 4 {
 				t.Fatalf("want four directions, got %d", len(directions))
 			}
@@ -181,10 +183,10 @@ func TestEcommerceScenarioDirectionsCoverCoreCategoriesAndKB01ToKB10(t *testing.
 
 func TestEcommerceBathroomDirectionsExploreOpenStateWithoutFabricatedParts(t *testing.T) {
 	req := EcommerceCreativeDirectionsRequest{ProductName: "白色智能马桶", ImageType: "detail", Count: 4}
-	if category := ecommerceProductCategory(req); category != "bathroom" {
+	if category := ecommerceagent.ProductCategory(req); category != "bathroom" {
 		t.Fatalf("want bathroom category before generic smart device, got %q", category)
 	}
-	directions := ecommercePickDirections("bathroom", req, nil)
+	directions := ecommerceagent.PickDirections("bathroom", req, nil)
 	if len(directions) != 4 {
 		t.Fatalf("want four distinct visual directions, got %d", len(directions))
 	}
@@ -213,11 +215,11 @@ func TestEcommerceDirectionsPrioritizeProductIdentityAndDistinctCopy(t *testing.
 	}
 	for _, product := range products {
 		req := EcommerceCreativeDirectionsRequest{ProductName: product.name, Description: "居家使用场景", Instruction: "自然光下拍摄", ImageType: "detail"}
-		category := ecommerceProductCategory(req)
+		category := ecommerceagent.ProductCategory(req)
 		if category != product.category {
 			t.Fatalf("%s classified as %s; want %s", product.name, category, product.category)
 		}
-		directions := ecommercePickDirections(category, req, nil)
+		directions := ecommerceagent.PickDirections(category, req, nil)
 		if len(directions) != 4 {
 			t.Fatalf("%s: want four directions, got %d", product.name, len(directions))
 		}
@@ -291,7 +293,7 @@ func TestEcommerceKnowledgeLiveSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("live sync: result=%v approved=%v pending=%v sources=%v", result, stats["approvedCount"], stats["pendingCount"], stats["sourceCount"])
-	if len(result["failed"].([]string)) != 0 || stats["sourceCount"].(int) != len(commerceSourceSpecs) {
+	if len(result["failed"].([]string)) != 0 || stats["sourceCount"].(int) != len(ecommerceknowledge.SourceSpecs) {
 		t.Fatalf("source import incomplete: result=%v sources=%v", result, stats["sourceCount"])
 	}
 	if stats["approvedCount"].(int64) < 1000 {

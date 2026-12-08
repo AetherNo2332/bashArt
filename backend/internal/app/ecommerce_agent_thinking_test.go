@@ -36,6 +36,7 @@ func TestEcommerceWorkbenchTasksUseAdminThinkingIntent(t *testing.T) {
 	} {
 		t.Run(test.stage, func(t *testing.T) {
 			req := creationTextRequest()
+			req.ProjectID = project.ID
 			req.Input["metadata"] = map[string]any{"source": "ecommerce-agent", "stage": test.stage, "ecommerceProjectId": project.ID}
 			req.Input["textOptions"] = map[string]any{"stream": false, "thinkingLevel": "off"}
 			task, err := svc.CreateTask("user", req)

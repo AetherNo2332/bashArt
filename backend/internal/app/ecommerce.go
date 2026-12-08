@@ -1,101 +1,107 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/ecommerceagent"
+	"yingce/backend/internal/ecommercecatalog"
+	"yingce/backend/internal/ecommerceknowledge"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
-type EcommerceReference struct {
-	ResourceID string `json:"resourceId"`
-	Role       string `json:"role"`
-	CatalogID  string `json:"catalogId,omitempty"`
-	Name       string `json:"name,omitempty"`
-	Width      int    `json:"width,omitempty"`
-	Height     int    `json:"height,omitempty"`
+// ecommerceKnowledgeService and ecommerceDownloads build the domain services
+// per call: both are stateless apart from the repository and host ports, so the
+// facade holds no extra mutable state. Domain packages own the rules.
+func (s *Service) ecommerceKnowledgeService() *ecommerceknowledge.Service {
+	return ecommerceknowledge.NewService(s.repo, s.RequireAdmin, func(fn func(tx ecommerceknowledge.Store) error) error {
+		return s.repo.Transaction(func(tx *repository.Repository) error { return fn(tx) })
+	})
 }
 
-type EcommerceSku struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Color      string `json:"color"`
-	Spec       string `json:"spec"`
-	Packaging  string `json:"packaging"`
-	Claims     string `json:"claims"`
-	Price      string `json:"price"`
-	ResourceID string `json:"resourceId,omitempty"`
-	Count      int    `json:"count"`
+func (s *Service) ecommerceDownloads() *ecommercecatalog.AssetDownloads {
+	return ecommercecatalog.NewAssetDownloads(s.repo, s.OpenResource)
 }
 
-type EcommerceDraft struct {
-	ProductName              string                    `json:"productName"`
-	Category                 string                    `json:"category"`
-	Brand                    string                    `json:"brand"`
-	Description              string                    `json:"description"`
-	Claims                   string                    `json:"claims"`
-	Materials                string                    `json:"materials"`
-	Colors                   string                    `json:"colors"`
-	Specifications           string                    `json:"specifications"`
-	Packaging                string                    `json:"packaging"`
-	Dimensions               string                    `json:"dimensions"`
-	Audience                 string                    `json:"audience"`
-	Scene                    string                    `json:"scene"`
-	PricePosition            string                    `json:"pricePosition"`
-	LockedDetails            string                    `json:"lockedDetails"`
-	Platform                 string                    `json:"platform"`
-	Region                   string                    `json:"region"`
-	ImageType                string                    `json:"imageType"`
-	Count                    int                       `json:"count"`
-	Language                 string                    `json:"language"`
-	NoText                   bool                      `json:"noText"`
-	AgentModel               string                    `json:"agentModel"`
-	ImageModel               string                    `json:"imageModel"`
-	Ratio                    string                    `json:"ratio"`
-	Resolution               string                    `json:"resolution"`
-	Style                    string                    `json:"style"`
-	StylePrompt              string                    `json:"stylePrompt"`
-	Fidelity                 string                    `json:"fidelity"`
-	Instruction              string                    `json:"instruction"`
-	SkillIDs                 []string                  `json:"skillIds,omitempty"`
-	ModelEnabled             bool                      `json:"modelEnabled"`
-	PrimaryModelResourceID   string                    `json:"primaryModelResourceId,omitempty"`
-	PlanningTaskID           string                    `json:"planningTaskId,omitempty"`
-	DirectionsTaskID         string                    `json:"directionsTaskId,omitempty"`
-	CreativeRecommendationID string                    `json:"creativeRecommendationId,omitempty"`
-	CreativeDirectionID      string                    `json:"creativeDirectionId,omitempty"`
-	TypeOptions              map[string]string         `json:"typeOptions,omitempty"`
-	CloneOptions             map[string]string         `json:"cloneOptions,omitempty"`
-	CreativeOptions          *EcommerceCreativeOptions `json:"creativeOptions,omitempty"`
-	ReferenceMode            string                    `json:"referenceMode,omitempty"`
-	LayoutReferenceID        string                    `json:"layoutReferenceId,omitempty"`
-	References               []EcommerceReference      `json:"references"`
-	LayoutReferences         []EcommerceReference      `json:"layoutReferences"`
-	Skus                     []EcommerceSku            `json:"skus"`
+func (s *Service) EcommerceKnowledgeStats() (map[string]any, error) {
+	return s.ecommerceKnowledgeService().Stats()
 }
 
-type SaveEcommerceProjectRequest struct {
-	Revision int64                `json:"revision"`
-	Name     string               `json:"name"`
-	Draft    EcommerceDraft       `json:"draft"`
-	Plan     *model.EcommercePlan `json:"plan,omitempty"`
-	// Round-aware clients opt in explicitly. Legacy clients leave these empty
-	// and keep the original whole-plan contract byte for byte.
-	HistoryMode   string `json:"historyMode,omitempty"`
-	AdvanceRound  bool   `json:"advanceRound,omitempty"`
-	ActiveRoundID string `json:"activeRoundId,omitempty"`
+func (s *Service) EcommerceKnowledgeEntryPage(actor *model.User, keyword, status string, page, limit int) (map[string]any, error) {
+	return s.ecommerceKnowledgeService().EntryPage(actor, keyword, status, page, limit)
 }
 
-type DeleteEcommerceProjectsRequest struct {
-	IDs           []string `json:"ids"`
-	All           bool     `json:"all"`
-	ExpectedTotal *int64   `json:"expectedTotal"`
+func (s *Service) ReviewEcommerceKnowledgeEntry(actor *model.User, id, status string) error {
+	return s.ecommerceKnowledgeService().ReviewEntry(actor, id, status)
 }
+
+func (s *Service) SetEcommerceKnowledgeSourceEnabled(actor *model.User, id string, enabled bool) error {
+	return s.ecommerceKnowledgeService().SetSourceEnabled(actor, id, enabled)
+}
+
+func (s *Service) SyncEcommerceKnowledge(ctx context.Context, actor *model.User) (map[string]any, error) {
+	return s.ecommerceKnowledgeService().Sync(ctx, actor)
+}
+
+// EcommerceKnowledgeBundleReport stays an alias so cmd/server bootstrapping
+// keeps one stable report contract while the domain package owns installation.
+type EcommerceKnowledgeBundleReport = ecommerceknowledge.BundleReport
+
+const ecommerceKnowledgeBundleReceiptKey = ecommerceknowledge.BundleReceiptKey
+
+// industryTaxonomySourceID is read by the creative context and tests; the
+// catalog owns its value.
+const industryTaxonomySourceID = ecommercecatalog.TaxonomySourceID
+
+func (s *Service) EnsureBundledEcommerceKnowledge() (*EcommerceKnowledgeBundleReport, error) {
+	return s.ecommerceKnowledgeService().EnsureBundle()
+}
+
+// IndustryTaxonomyReport stays an alias so the composition root keeps one
+// bootstrap report contract while the domain package owns installation.
+type IndustryTaxonomyReport = ecommerceknowledge.IndustryTaxonomyReport
+
+// industryBranchKnowledge feeds the per-entry editorial bootstrap that stays
+// in this package; the catalog owns the shipped rows.
+func industryBranchKnowledge() []model.EcommerceKnowledgeEntry {
+	return ecommercecatalog.IndustryBranchKnowledgeEntries()
+}
+
+func (s *Service) EnsureIndustryTaxonomyKnowledge() (*IndustryTaxonomyReport, error) {
+	return s.ecommerceKnowledgeService().EnsureIndustryTaxonomy()
+}
+
+func (s *Service) EcommerceIndustryCoverage() (map[string]any, error) {
+	return s.ecommerceKnowledgeService().IndustryCoverage()
+}
+
+func (s *Service) EcommerceIndustryCategories(actor *model.User, parent, query string, page, limit int) (map[string]any, error) {
+	return s.ecommerceKnowledgeService().IndustryCategories(actor, parent, query, page, limit)
+}
+
+func (s *Service) EcommerceDownloadResources(userID string, ids []string) ([]model.Resource, error) {
+	return s.ecommerceDownloads().Resources(userID, ids)
+}
+
+func (s *Service) WriteEcommerceDownload(ctx context.Context, userID string, files []model.Resource, out io.Writer) error {
+	return s.ecommerceDownloads().WriteZIP(ctx, userID, files, out)
+}
+
+// Ecommerce project DTOs are owned by ecommercecatalog. The aliases keep the
+// service facade stable while the app package keeps only orchestration.
+type (
+	EcommerceReference             = ecommercecatalog.Reference
+	EcommerceSku                   = ecommercecatalog.Sku
+	EcommerceDraft                 = ecommercecatalog.Draft
+	SaveEcommerceProjectRequest    = ecommercecatalog.SaveProjectRequest
+	DeleteEcommerceProjectsRequest = ecommercecatalog.DeleteProjectsRequest
+)
 
 // EcommerceSkillPrompt reads only installed, active skills owned by this user.
 func (s *Service) EcommerceSkillPrompt(userID string, ids []string) (string, error) {
@@ -208,16 +214,7 @@ func (s *Service) EcommerceProjectView(userID, id string, activeOnly bool) (*mod
 }
 
 func ecommerceActivePlanJSON(planJSON string) string {
-	var plan model.EcommercePlan
-	if json.Unmarshal([]byte(planJSON), &plan) != nil || len(plan.PreviousImages) == 0 {
-		return planJSON
-	}
-	plan.PreviousImages = nil
-	raw, err := json.Marshal(plan)
-	if err != nil {
-		return planJSON
-	}
-	return string(raw)
+	return ecommercecatalog.ActivePlanJSON(planJSON)
 }
 
 // ecommercePlanWithRecentRounds keeps old clients working: they get the active
@@ -393,14 +390,8 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 }
 
 func ecommerceProjectName(req SaveEcommerceProjectRequest) (string, error) {
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = strings.TrimSpace(req.Draft.ProductName)
-	}
-	if name == "" {
-		name = "未命名商品"
-	}
-	if len(name) > 160 {
+	name, ok := ecommercecatalog.NormalizeProjectName(req.Name, req.Draft.ProductName)
+	if !ok {
 		return "", BadAuthRequest("项目名称过长")
 	}
 	return name, nil
@@ -460,11 +451,7 @@ func (s *Service) refreshEcommerceStatus(userID string, project *model.Ecommerce
 }
 
 func validEcommerceReferenceRole(role string) bool {
-	switch role {
-	case "primary", "detail", "sku", "style", "logo", "package", "competitor", "model":
-		return true
-	}
-	return false
+	return ecommercecatalog.ValidReferenceRole(role)
 }
 
 func (s *Service) validateEcommercePlan(userID string, plan *model.EcommercePlan) error {

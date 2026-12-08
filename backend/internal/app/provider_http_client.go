@@ -5,7 +5,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,13 +14,12 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
-	"net/url"
 	"strings"
 	"time"
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/platform"
+	"yingce/backend/internal/provider"
 )
 
 func postGeminiJSON(ctx context.Context, config providerConfig, path string, body interface{}, target interface{}) error {
@@ -82,7 +80,7 @@ func getGeminiBinary(ctx context.Context, config providerConfig, rawURL string) 
 }
 
 func geminiVeoURL(baseURL string, path string) string {
-	return apiURLWithDefaultPrefix(baseURL, path, "/v1beta")
+	return provider.GeminiURL(baseURL, path)
 }
 
 func postStreamingBinary(ctx context.Context, config providerConfig, path string, body interface{}, onChunk func(string, []byte)) ([]byte, string, error) {
@@ -117,16 +115,7 @@ func postJSON(ctx context.Context, config providerConfig, path string, body inte
 }
 
 func applyProviderAuth(req *http.Request, config providerConfig) {
-	if config.APIFormat == "claude" {
-		req.Header.Set("x-api-key", config.APIKey)
-		req.Header.Set("anthropic-version", "2023-06-01")
-		return
-	}
-	if config.APIFormat == "gemini" {
-		req.Header.Set("x-goog-api-key", config.APIKey)
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+config.APIKey)
+	provider.ApplyAuth(req, config)
 }
 
 func postForm(ctx context.Context, config providerConfig, path string, contentType string, body io.Reader, target interface{}) error {
@@ -196,12 +185,7 @@ func getProviderExternalBinary(ctx context.Context, config providerConfig, rawUR
 }
 
 func sameProviderOrigin(baseURL string, rawURL string) bool {
-	base, baseErr := url.Parse(strings.TrimSpace(baseURL))
-	target, targetErr := url.Parse(strings.TrimSpace(rawURL))
-	if baseErr != nil || targetErr != nil || base.Scheme == "" || base.Host == "" || target.Scheme == "" || target.Host == "" {
-		return false
-	}
-	return strings.EqualFold(base.Scheme, target.Scheme) && strings.EqualFold(base.Host, target.Host)
+	return provider.SameProviderOrigin(baseURL, rawURL)
 }
 
 func doJSON(req *http.Request, target interface{}) error {
@@ -244,93 +228,114 @@ func doBinary(req *http.Request) ([]byte, string, error) {
 // 不会绕过完整响应的大小上限或错误判定。
 func doBinaryWithConsumer(req *http.Request, onChunk func(string, []byte)) ([]byte, string, error) {
 	startedAt := time.Now()
-	requestTimeout := providerHTTPTimeout
-	if deadline, ok := req.Context().Deadline(); ok {
-		if remaining := time.Until(deadline); remaining > 0 {
-			requestTimeout = remaining
-		}
+	req, runtime, err := prepareProviderHTTPRequest(req)
+	if runtime.release != nil {
+		defer runtime.release()
 	}
-	var release func()
-	var coordinator *platform.Coordinator
-	var runtimeService *Service
-	requestKind := providerRequestKindFromContext(req.Context())
-	cacheManagementRequest := requestKind == "cache-create" || requestKind == "cache-delete"
-	responseLimit := maxProviderResponseBytes
-	channelID := ""
-	channelProxyURL := ""
-	if metadata, ok := req.Context().Value(providerAnalyticsKey{}).(providerAnalyticsContext); ok && metadata.Service != nil {
-		runtimeService = metadata.Service
-		coordinator = metadata.Service.coordinator
-		channelID = metadata.ChannelID
-		channelProxyURL = metadata.ProxyURL
-		policy, err := metadata.Service.RuntimePolicy()
-		if err != nil {
-			err = fmt.Errorf("读取生成资源限制失败：%w", err)
-			recordProviderRequest(req, startedAt, 0, nil, err)
-			return nil, "", err
-		}
-		responseLimit = megabytes(policy.Resource.GeneratedFileMB)
-		if !cacheManagementRequest {
-			open, err := coordinator.CircuitOpen(req.Context(), channelID)
-			if err != nil {
-				err = fmt.Errorf("读取渠道熔断状态失败：%w", err)
-				recordProviderRequest(req, startedAt, 0, nil, err)
-				return nil, "", err
-			}
-			if open {
-				err = providerCircuitOpenError{}
-				recordProviderRequest(req, startedAt, 0, nil, err)
-				return nil, "", err
-			}
-			slotID := channelID
-			if slotID == "" {
-				slotID = "custom:" + strings.ToLower(req.URL.Host)
-			}
-			var concurrencyLimit int
-			release, concurrencyLimit, err = metadata.Service.AcquireChannelSlot(req.Context(), channelID, slotID, requestTimeout+time.Minute)
-			metadata.ConcurrencyLimit = concurrencyLimit
-			req = req.WithContext(context.WithValue(req.Context(), providerAnalyticsKey{}, metadata))
-			if err != nil {
-				recordProviderRequest(req, startedAt, 0, nil, err)
-				return nil, "", err
-			}
-		}
-		if release != nil {
-			defer release()
-		}
+	if err != nil {
+		recordProviderRequest(req, startedAt, 0, nil, err)
+		return nil, "", err
 	}
 	if _, err := ValidateOutboundURL(req.URL.String()); err != nil {
 		recordProviderRequest(req, startedAt, 0, nil, err)
 		return nil, "", err
 	}
 	ApplyDefaultOutboundHeaders(req)
-	client := OutboundHTTPClientWithProxy(requestTimeout, channelProxyURL)
+	client := OutboundHTTPClientWithProxy(runtime.requestTimeout, runtime.channelProxyURL)
 	resp, err := client.Do(req)
 	if err != nil {
 		err = providerConnectionError(err)
-		if runtimeService != nil && !cacheManagementRequest {
-			_ = runtimeService.RecordChannelResult(req.Context(), channelID, !errors.Is(err, context.Canceled))
-		}
+		recordProviderChannelResult(req.Context(), runtime, false, err)
 		recordProviderRequest(req, startedAt, 0, nil, err)
 		return nil, "", err
 	}
 	defer resp.Body.Close()
-	if resp.ContentLength > responseLimit {
-		err = fmt.Errorf("上游响应超过 %s 限制", formatStorageLimit(responseLimit))
+	if resp.ContentLength > runtime.responseLimit {
+		err = providerResponseTooLargeError(runtime.responseLimit)
 		recordProviderRequest(req, startedAt, resp.StatusCode, nil, err)
 		return nil, "", err
 	}
 	mimeType := resp.Header.Get("Content-Type")
+	data, err := readProviderResponseBody(resp.Body, runtime.responseLimit, mimeType, onChunk)
+	if err != nil {
+		recordProviderRequest(req, startedAt, resp.StatusCode, data, err)
+		return nil, "", err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		recordProviderChannelResult(req.Context(), runtime, resp.StatusCode >= 500, nil)
+		httpErr := providerHTTPError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(data), RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
+		recordProviderRequest(req, startedAt, resp.StatusCode, data, httpErr)
+		return nil, "", httpErr
+	}
+	recordProviderRequest(req, startedAt, resp.StatusCode, data, nil)
+	recordProviderChannelResult(req.Context(), runtime, false, nil)
+	return data, mimeType, nil
+}
+
+type providerHTTPRuntime struct {
+	service         *Service
+	channelID       string
+	channelProxyURL string
+	requestTimeout  time.Duration
+	responseLimit   int64
+	cacheManagement bool
+	release         func()
+}
+
+// prepareProviderHTTPRequest 解析请求上下文里的渠道运行时策略：响应上限、熔断与并发槽。
+// 它不读取响应体；所有错误都带回已解析的 runtime，调用方负责审计与释放并发槽。
+func prepareProviderHTTPRequest(req *http.Request) (*http.Request, providerHTTPRuntime, error) {
+	runtime := providerHTTPRuntime{requestTimeout: providerHTTPTimeout, responseLimit: maxProviderResponseBytes}
+	if deadline, ok := req.Context().Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 {
+			runtime.requestTimeout = remaining
+		}
+	}
+	requestKind := providerRequestKindFromContext(req.Context())
+	runtime.cacheManagement = requestKind == "cache-create" || requestKind == "cache-delete"
+	metadata, ok := req.Context().Value(providerAnalyticsKey{}).(providerAnalyticsContext)
+	if !ok || metadata.Service == nil {
+		return req, runtime, nil
+	}
+	runtime.service = metadata.Service
+	runtime.channelID = metadata.ChannelID
+	runtime.channelProxyURL = metadata.ProxyURL
+	policy, err := metadata.Service.RuntimePolicy()
+	if err != nil {
+		return req, runtime, fmt.Errorf("读取生成资源限制失败：%w", err)
+	}
+	runtime.responseLimit = megabytes(policy.Resource.GeneratedFileMB)
+	if runtime.cacheManagement {
+		return req, runtime, nil
+	}
+	open, err := metadata.Service.coordinator.CircuitOpen(req.Context(), runtime.channelID)
+	if err != nil {
+		return req, runtime, fmt.Errorf("读取渠道熔断状态失败：%w", err)
+	}
+	if open {
+		return req, runtime, providerCircuitOpenError{}
+	}
+	slotID := runtime.channelID
+	if slotID == "" {
+		slotID = "custom:" + strings.ToLower(req.URL.Host)
+	}
+	release, concurrencyLimit, err := metadata.Service.AcquireChannelSlot(req.Context(), runtime.channelID, slotID, runtime.requestTimeout+time.Minute)
+	metadata.ConcurrencyLimit = concurrencyLimit
+	req = req.WithContext(context.WithValue(req.Context(), providerAnalyticsKey{}, metadata))
+	runtime.release = release
+	return req, runtime, err
+}
+
+// readProviderResponseBody 在大小上限内读取响应体，并把已读取片段交给流式观察者。
+func readProviderResponseBody(body io.Reader, limit int64, mimeType string, onChunk func(string, []byte)) ([]byte, error) {
 	var buffered bytes.Buffer
-	reader := io.LimitReader(resp.Body, responseLimit+1)
+	reader := io.LimitReader(body, limit+1)
 	chunk := make([]byte, 32<<10)
 	for {
 		readCount, readErr := reader.Read(chunk)
 		if readCount > 0 {
-			if int64(buffered.Len()+readCount) > responseLimit {
-				err = fmt.Errorf("上游响应超过 %s 限制", formatStorageLimit(responseLimit))
-				recordProviderRequest(req, startedAt, resp.StatusCode, buffered.Bytes(), err)
-				return nil, "", err
+			if int64(buffered.Len()+readCount) > limit {
+				return buffered.Bytes(), providerResponseTooLargeError(limit)
 			}
 			_, _ = buffered.Write(chunk[:readCount])
 			if onChunk != nil {
@@ -341,30 +346,27 @@ func doBinaryWithConsumer(req *http.Request, onChunk func(string, []byte)) ([]by
 			break
 		}
 		if readErr != nil {
-			readErr = providerConnectionError(readErr)
-			recordProviderRequest(req, startedAt, resp.StatusCode, buffered.Bytes(), readErr)
-			return nil, "", readErr
+			return buffered.Bytes(), providerConnectionError(readErr)
 		}
 	}
-	data := buffered.Bytes()
-	if int64(len(data)) > responseLimit {
-		err = fmt.Errorf("上游响应超过 %s 限制", formatStorageLimit(responseLimit))
-		recordProviderRequest(req, startedAt, resp.StatusCode, nil, err)
-		return nil, "", err
+	if int64(buffered.Len()) > limit {
+		return buffered.Bytes(), providerResponseTooLargeError(limit)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if runtimeService != nil && !cacheManagementRequest {
-			_ = runtimeService.RecordChannelResult(req.Context(), channelID, resp.StatusCode >= 500)
-		}
-		httpErr := providerHTTPError{StatusCode: resp.StatusCode, Status: resp.Status, Body: string(data), RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
-		recordProviderRequest(req, startedAt, resp.StatusCode, data, httpErr)
-		return nil, "", httpErr
+	return buffered.Bytes(), nil
+}
+
+func providerResponseTooLargeError(limit int64) error {
+	return fmt.Errorf("上游响应超过 %s 限制", formatStorageLimit(limit))
+}
+
+func recordProviderChannelResult(ctx context.Context, runtime providerHTTPRuntime, failed bool, cause error) {
+	if runtime.service == nil || runtime.cacheManagement {
+		return
 	}
-	recordProviderRequest(req, startedAt, resp.StatusCode, data, nil)
-	if runtimeService != nil && !cacheManagementRequest {
-		_ = runtimeService.RecordChannelResult(req.Context(), channelID, false)
+	if cause != nil {
+		failed = !errors.Is(cause, context.Canceled)
 	}
-	return data, mimeType, nil
+	_ = runtime.service.RecordChannelResult(ctx, runtime.channelID, failed)
 }
 
 func providerRequestKindFromContext(ctx context.Context) string {
@@ -376,11 +378,10 @@ func providerRequestKindFromContext(ctx context.Context) string {
 }
 
 func providerConnectionError(err error) error {
-	return generation.ConnectionError(err)
+	return provider.ConnectionError(err)
 }
-
 func parseRetryAfter(value string, now time.Time) time.Duration {
-	return generation.ParseRetryAfter(value, now)
+	return provider.ParseRetryAfter(value, now)
 }
 
 func providerPollingDeadline(ctx context.Context) time.Time {
@@ -395,6 +396,24 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 	if !ok || metadata.Service == nil {
 		return
 	}
+	status, errorCode, errorText, requestKind := providerRequestOutcome(req, statusCode, responseBody, requestErr)
+	if status == model.ApiCallStatusSucceeded && (requestKind == "create" || requestKind == "poll") && (metadata.Capability == "image" || metadata.Capability == "video") {
+		metadata.Service.syncProviderTaskProgress(metadata.TaskID, responseBody)
+	}
+	callLog := providerCallLogFor(req, metadata, startedAt, statusCode, status, errorCode, errorText, requestKind, responseBody)
+	channelSlotFailure := false
+	if code, message := ChannelSlotFailureDetails(requestErr); code != "" {
+		channelSlotFailure = true
+		callLog.ErrorCode = code
+		callLog.Error = message
+	}
+	applyProviderCallLogVideoSeconds(&callLog, req, metadata, requestKind)
+	metadata.Service.EnrichAPICallLog(&callLog, responseBody)
+	callLog.Error = withUserVisibleLogError(requestErr, callLog.Error)
+	logProviderCall(metadata, callLog, channelSlotFailure)
+}
+
+func providerRequestOutcome(req *http.Request, statusCode int, responseBody []byte, requestErr error) (model.ApiCallStatus, string, string, string) {
 	status := model.ApiCallStatusSucceeded
 	errorCode := ""
 	errorText := ""
@@ -410,14 +429,15 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 	if requestKind == "" {
 		requestKind = providerRequestKind(req.Method, req.URL.Path)
 	}
-	if status == model.ApiCallStatusSucceeded && (requestKind == "create" || requestKind == "poll") && (metadata.Capability == "image" || metadata.Capability == "video") {
-		metadata.Service.syncProviderTaskProgress(metadata.TaskID, responseBody)
-	}
+	return status, errorCode, errorText, requestKind
+}
+
+func providerCallLogFor(req *http.Request, metadata providerAnalyticsContext, startedAt time.Time, statusCode int, status model.ApiCallStatus, errorCode string, errorText string, requestKind string, responseBody []byte) model.ApiCallLog {
 	apiFormat := "openai"
 	if req.Header.Get("x-goog-api-key") != "" {
 		apiFormat = "gemini"
 	}
-	callLog := model.ApiCallLog{
+	return model.ApiCallLog{
 		UserID: metadata.UserID, TraceID: metadata.TraceID, RequestID: metadata.RequestID, ChannelID: metadata.ChannelID, TaskID: metadata.TaskID, BillingOrderID: metadata.BillingOrderID,
 		Source: "backend-task", Capability: metadata.Capability, Operation: metadata.Operation,
 		RequestKind: requestKind, Billable: providerRequestIsBillable(req.Method, requestKind),
@@ -426,24 +446,24 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 		ErrorCode: errorCode, Error: errorText, ConcurrencyLimit: metadata.ConcurrencyLimit, UpstreamURL: req.URL.Scheme + "://" + req.URL.Host + req.URL.Path,
 		ProviderRequestID: metadata.ProviderRequestID, RequestContentType: req.Header.Get("Content-Type"), RequestBody: requestPayloadForLog(req), ResponseBody: SanitizeAPICallPayload(responseBody, ""),
 	}
-	channelSlotFailure := false
-	if code, message := ChannelSlotFailureDetails(requestErr); code != "" {
-		channelSlotFailure = true
-		callLog.ErrorCode = code
-		callLog.Error = message
+}
+
+func applyProviderCallLogVideoSeconds(callLog *model.ApiCallLog, req *http.Request, metadata providerAnalyticsContext, requestKind string) {
+	if requestKind != "create" || metadata.Capability != "video" {
+		return
 	}
-	if requestKind == "create" && metadata.Capability == "video" {
-		callLog.VideoSeconds = metadata.VideoSeconds
-		if callLog.VideoSeconds <= 0 {
-			if strings.Contains(strings.ToLower(metadata.Model), "seedance") || strings.Contains(req.URL.Path, "/contents/generations/tasks") {
-				callLog.VideoSeconds = 5
-			} else {
-				callLog.VideoSeconds = 6
-			}
-		}
+	callLog.VideoSeconds = metadata.VideoSeconds
+	if callLog.VideoSeconds > 0 {
+		return
 	}
-	metadata.Service.EnrichAPICallLog(&callLog, responseBody)
-	callLog.Error = withUserVisibleLogError(requestErr, callLog.Error)
+	if strings.Contains(strings.ToLower(metadata.Model), "seedance") || strings.Contains(req.URL.Path, "/contents/generations/tasks") {
+		callLog.VideoSeconds = 5
+		return
+	}
+	callLog.VideoSeconds = 6
+}
+
+func logProviderCall(metadata providerAnalyticsContext, callLog model.ApiCallLog, channelSlotFailure bool) {
 	if err := metadata.Service.LogAPICall(callLog); err != nil {
 		if !channelSlotFailure && metadata.Billing != nil {
 			if uncertainErr := metadata.Billing.MarkBillingUncertain(metadata.BillingOrderID, "上游调用日志写入失败，费用状态待核对"); uncertainErr != nil {
@@ -455,15 +475,7 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 }
 
 func providerRequestIsBillable(method, requestKind string) bool {
-	if method != http.MethodPost {
-		return false
-	}
-	switch requestKind {
-	case "cancel", "cache-create", "cache-delete", "upload":
-		return false
-	default:
-		return true
-	}
+	return provider.RequestIsBillable(method, requestKind)
 }
 
 func providerRequestErrorDetails(err error) (string, string) {
@@ -523,102 +535,35 @@ func userVisibleFailureLabel(requestErr error, stored string) string {
 }
 
 func safeProviderLogError(err error) string {
-	var httpErr providerHTTPError
-	if errors.As(err, &httpErr) {
-		return fmt.Sprintf("上游 HTTP %d", httpErr.StatusCode)
-	}
-	return truncateRunes(err.Error(), 500)
+	return provider.SafeLogError(err)
 }
 
 func providerRequestKind(method string, path string) string {
-	if method == http.MethodGet {
-		if strings.HasSuffix(strings.TrimRight(path, "/"), "/content") || strings.Contains(path, "/download") {
-			return "download"
-		}
-		return "poll"
-	}
-	if strings.Contains(path, "repair") {
-		return "repair"
-	}
-	return "create"
+	return provider.RequestKind(method, path)
 }
 
 func apiURL(baseURL string, path string) string {
-	return apiURLWithDefaultPrefix(baseURL, path, "/v1")
+	return provider.APIURL(baseURL, path)
 }
 
 // ChannelAPIURL 是 Provider 请求拼接 URL 的唯一公共入口。
 // 渠道地址可配置为 host、host/、host/v1 或 host/v1/；调用方应传协议路径，避免重复硬编码版本前缀。
 func ChannelAPIURL(baseURL string, path string) string {
-	return apiURL(baseURL, path)
+	return provider.APIURL(baseURL, path)
 }
 
 // ChannelAPIURLForProtocol 把协议默认版本收敛在传输边界：Gemini 默认 v1beta，
 // OpenAI 兼容协议默认 v1；baseURL 或 path 中显式出现的版本始终优先。
 func ChannelAPIURLForProtocol(baseURL string, path string, interfaceType model.ChannelInterfaceType) string {
-	if interfaceType == model.ChannelInterfaceAgnesVideo && strings.HasPrefix(strings.TrimSpace(path), "/agnesapi") {
-		base, err := url.Parse(strings.TrimSpace(baseURL))
-		requestPath, pathErr := url.Parse(strings.TrimSpace(path))
-		if err == nil && pathErr == nil && base.Scheme != "" && base.Host != "" && strings.HasPrefix(requestPath.Path, "/") {
-			base.Path = requestPath.Path
-			base.RawPath = requestPath.RawPath
-			base.RawQuery = requestPath.RawQuery
-			base.Fragment = ""
-			return base.String()
-		}
-	}
-	defaultPrefix := "/v1"
-	if interfaceType == model.ChannelInterfaceGeminiVeo || interfaceType == model.ChannelInterfaceGeminiImage {
-		defaultPrefix = "/v1beta"
-	}
-	return apiURLWithDefaultPrefix(baseURL, path, defaultPrefix)
+	return provider.APIURLForProtocol(baseURL, path, interfaceType)
 }
 
-var channelAPIPrefixes = []string{"/api/plan/v3", "/api/v3", "/api/v1", "/v1beta", "/v1", "/v2", "/v3"}
-
 func apiURLWithDefaultPrefix(baseURL string, path string, defaultPrefix string) string {
-	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	requestPath := strings.TrimSpace(path)
-	if requestPath == "" {
-		return base
-	}
-	if !strings.HasPrefix(requestPath, "/") {
-		requestPath = "/" + requestPath
-	}
-
-	requestPrefix := requestAPIPathPrefix(requestPath)
-	basePrefix := baseAPIPathPrefix(base)
-	if requestPrefix != "" {
-		if basePrefix == requestPrefix {
-			return base + strings.TrimPrefix(requestPath, requestPrefix)
-		}
-		// 请求路径显式版本优先于 baseURL 残留版本，例如 base=/v1、path=/v2/... 时必须切到 /v2。
-		return strings.TrimSuffix(base, basePrefix) + requestPath
-	}
-	if basePrefix != "" {
-		return base + requestPath
-	}
-	return base + defaultPrefix + requestPath
+	return provider.APIURLWithDefaultPrefix(baseURL, path, defaultPrefix)
 }
 
 func requestAPIPathPrefix(value string) string {
-	lower := strings.ToLower(value)
-	for _, prefix := range channelAPIPrefixes {
-		if lower == prefix || strings.HasPrefix(lower, prefix+"/") || strings.HasPrefix(lower, prefix+"?") || strings.HasPrefix(lower, prefix+"#") {
-			return prefix
-		}
-	}
-	return ""
-}
-
-func baseAPIPathPrefix(value string) string {
-	lower := strings.ToLower(strings.TrimRight(value, "/"))
-	for _, prefix := range channelAPIPrefixes {
-		if lower == prefix || strings.HasSuffix(lower, prefix) {
-			return prefix
-		}
-	}
-	return ""
+	return provider.RequestAPIPathPrefix(value)
 }
 
 func writeField(writer *multipart.Writer, key string, value string) {
@@ -643,29 +588,7 @@ func writeMediaPart(writer *multipart.Writer, field string, media providerMedia)
 }
 
 func providerMediaFilename(media providerMedia, mimeType string) string {
-	base := strings.TrimSpace(media.ID)
-	if base == "" {
-		base = "reference"
-	}
-	var builder strings.Builder
-	for _, char := range base {
-		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || char == '-' || char == '_' {
-			builder.WriteRune(char)
-			if builder.Len() >= 64 {
-				break
-			}
-		}
-	}
-	base = builder.String()
-	if base == "" {
-		base = "reference"
-	}
-	extensions, _ := mime.ExtensionsByType(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
-	extension := ".bin"
-	if len(extensions) > 0 {
-		extension = extensions[0]
-	}
-	return "reference-" + base + extension
+	return provider.ProviderMediaFilename(media.ID, mimeType)
 }
 
 func mediaBytes(media providerMedia) ([]byte, string, error) {
@@ -673,17 +596,5 @@ func mediaBytes(media providerMedia) ([]byte, string, error) {
 	if value == "" {
 		value = media.URL
 	}
-	if !strings.HasPrefix(value, "data:") {
-		return nil, "", errors.New("后端任务队列需要 data URL 形式的本地参考素材")
-	}
-	header, encoded, ok := strings.Cut(value, ",")
-	if !ok {
-		return nil, "", errors.New("data URL 格式错误")
-	}
-	mimeType := strings.TrimPrefix(strings.Split(strings.TrimPrefix(header, "data:"), ";")[0], " ")
-	raw, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return nil, "", err
-	}
-	return raw, normalizedMediaMimeType(defaultString(mimeType, media.Type), raw), nil
+	return provider.DecodeDataURLMedia(value, media.Type)
 }

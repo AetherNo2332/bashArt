@@ -7,7 +7,7 @@ import { createClientUUID } from "@/lib/client-id";
 import { useEffect, useRef, useState } from "react";
 import { Boxes, Check, ChevronDown, ChevronRight, Clapperboard, Film, FolderOpen, HardDrive, Image as ImageIcon, Loader2, Music2, Plus, X } from "lucide-react";
 
-import { useEditorHostContext, useEditorStoreContext } from "@/components/editor/editor-context";
+import { useEditorHostContext, useEditorStoreContext } from "@/lib/editor/editor-context";
 import { defaultAssetCategoryForKind } from "@/lib/asset-category";
 import { probeMediaDurationMs } from "@/lib/media-metadata";
 import { makeClipFromAsset } from "@/lib/timeline/asset-ingest";

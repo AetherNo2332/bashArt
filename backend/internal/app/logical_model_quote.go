@@ -4,21 +4,15 @@ import (
 	"errors"
 	"strings"
 
+	"yingce/backend/internal/billing"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 )
 
-// LogicalModelQuote 是创作端当前参数命中的实际供应线路报价。
-// Token 视频在上游返回真实 usage 前只能预估，创建任务仍以账务预留逻辑为准。
-type LogicalModelQuote struct {
-	LogicalModelID     string              `json:"logicalModelId"`
-	BillingMode        string              `json:"billingMode"`
-	Quantity           int64               `json:"quantity"`
-	AmountMicrocredits int64               `json:"amountMicrocredits"`
-	Estimated          bool                `json:"estimated"`
-	VideoTokenEstimate *VideoTokenEstimate `json:"videoTokenEstimate,omitempty"`
-	// ReferenceVideo 仅在视频请求挂了参考视频时返回。
-	ReferenceVideo *QuoteReferenceVideo `json:"referenceVideo,omitempty"`
-}
+type (
+	LogicalModelQuote   = logicalmodel.LogicalModelQuote
+	QuoteReferenceVideo = logicalmodel.QuoteReferenceVideo
+)
 
 type ChannelModelQuoteRequest struct {
 	ChannelID string             `json:"channelId"`
@@ -26,16 +20,11 @@ type ChannelModelQuoteRequest struct {
 	Intent    ModelRequestIntent `json:"intent"`
 }
 
-// preparedChannelModelQuote 是一次无副作用准入+报价的结果：Intent 是经渠道能力
-// 默认值、规格归一和价格档选择后的有效意图；Quote 是同一批规则算出的报价。
-// 公开报价与 Agent 候选共用它，不复制计价或规格归一公式。
 type preparedChannelModelQuote struct {
 	Intent ModelRequestIntent
 	Quote  *LogicalModelQuote
 }
 
-// prepareChannelModelQuote uses the same admission/defaults/SKU selection as task
-// creation, without reserving credits or submitting a provider request.
 func (s *Service) prepareChannelModelQuote(userID string, req ChannelModelQuoteRequest) (*preparedChannelModelQuote, error) {
 	if strings.TrimSpace(req.ChannelID) == "" || strings.TrimSpace(req.ModelKey) == "" {
 		return nil, InvalidModelSelection("报价必须指定系统渠道和模型")
@@ -55,8 +44,6 @@ func (s *Service) prepareChannelModelQuote(userID string, req ChannelModelQuoteR
 		return nil, err
 	}
 	config = input["config"].(map[string]any)
-	// 报价与提交共用同一份无副作用能力验证：查询不得为实际提交必然拒绝的组合报价。
-	// 已知参数能力错误保留既有 field/issue，只有未知错误才按真实故障上抛。
 	if err := s.ValidateTaskCapability(input); err != nil {
 		var argumentErr *modelCapabilityArgumentError
 		if errors.As(err, &argumentErr) && argumentErr != nil && argumentErr.Field != "" {
@@ -76,7 +63,6 @@ func (s *Service) prepareChannelModelQuote(userID string, req ChannelModelQuoteR
 	return &preparedChannelModelQuote{Intent: intent, Quote: quoteFromOrder("", order, estimate)}, nil
 }
 
-// QuoteChannelModel 保留既有创作端报价入口，行为与 prepareChannelModelQuote 一致。
 func (s *Service) QuoteChannelModel(userID string, req ChannelModelQuoteRequest) (*LogicalModelQuote, error) {
 	prepared, err := s.prepareChannelModelQuote(userID, req)
 	if err != nil {
@@ -86,83 +72,15 @@ func (s *Service) QuoteChannelModel(userID string, req ChannelModelQuoteRequest)
 }
 
 func validateQuoteIntent(intent ModelRequestIntent) error {
-	if intent.Capability != "text" && intent.Capability != "image" && intent.Capability != "video" && intent.Capability != "audio" {
-		return BadAuthRequest("报价请求缺少有效的模型能力类型")
-	}
-	for _, count := range intent.Inputs {
-		if count < 0 || count > 128 {
-			return BadAuthRequest("报价参考素材数量必须为 0 到 128 的整数")
-		}
-	}
-	if durations := intent.ReferenceVideoDurationsMs; len(durations) > 0 {
-		if len(durations) != intent.Inputs["video"] {
-			return BadAuthRequest("参考视频时长数量必须与参考视频数量一致")
-		}
-		for _, duration := range durations {
-			if duration <= 0 || duration > maxQuoteReferenceVideoMillis {
-				return BadAuthRequest("参考视频时长必须为 1 毫秒到 1 小时之间的整数")
-			}
-		}
-	}
-	return nil
-}
-
-// maxQuoteReferenceVideoMillis 限制报价声明的单个参考视频时长，避免溢出；真实任务另行实测。
-const maxQuoteReferenceVideoMillis int64 = 3_600_000
-
-// QuoteReferenceVideo 是挂参考视频时的报价构成，供创作端写出“生成 5 秒 + 参考视频 8 秒”。
-type QuoteReferenceVideo struct {
-	Count int `json:"count"`
-	// Billed 为 true 表示参考视频按带参考视频价格计入本次费用。
-	Billed           bool    `json:"billed"`
-	GeneratedSeconds int64   `json:"generatedSeconds"`
-	ReferenceSeconds float64 `json:"referenceSeconds"`
-	// BilledSeconds 是按秒计费时计入数量的参考视频秒数（向上取整）；Token 计费为 0。
-	BilledSeconds int64 `json:"billedSeconds"`
-	// Estimated 表示参考视频时长未知，按 15 秒上限预估；提交后以后端实测或公式快照为准。
-	Estimated bool `json:"estimated"`
+	return logicalmodel.ValidateQuoteIntent(logicalIntent(intent))
 }
 
 func quoteReferenceVideo(order *model.BillingOrder, estimate tokenBillingEstimate) *QuoteReferenceVideo {
-	references := estimate.ReferenceVideos
-	// 按次计费与时长无关，没有“生成 N 秒 + 参考视频 M 秒”的构成可写。
-	if order.Capability != "video" || references.Count == 0 || (order.BillingMode != "per_second" && order.BillingMode != "token") {
-		return nil
-	}
-	detail := &QuoteReferenceVideo{Count: references.Count, Billed: order.ReferenceVideoBilled, ReferenceSeconds: float64(order.ReferenceVideoMillis) / 1000}
-	switch order.BillingMode {
-	case "per_second":
-		if order.ReferenceVideoBilled {
-			detail.BilledSeconds = (order.ReferenceVideoMillis + 999) / 1000
-			detail.Estimated = references.Measure == nil && !references.RecordedKnown
-		}
-		detail.GeneratedSeconds = order.Quantity - detail.BilledSeconds
-	case "token":
-		if estimate.Video != nil {
-			detail.GeneratedSeconds = estimate.Video.OutputSeconds
-			if order.ReferenceVideoBilled {
-				detail.ReferenceSeconds = estimate.Video.ReferenceSeconds
-				detail.Estimated = estimate.Video.ReferenceDurationEstimated
-			}
-		}
-	}
-	return detail
+	return logicalmodel.BuildQuoteReferenceVideo(order, quoteEstimateFromTokenBilling(estimate))
 }
 
 func quoteFromOrder(logicalModelID string, order *model.BillingOrder, estimate tokenBillingEstimate) *LogicalModelQuote {
-	quote := &LogicalModelQuote{LogicalModelID: logicalModelID, BillingMode: order.BillingMode, Quantity: order.Quantity, AmountMicrocredits: order.AmountMicrocredits, Estimated: order.BillingMode == "token"}
-	if order.BillingMode == "token" && order.Capability == "video" {
-		quote.VideoTokenEstimate = estimate.Video
-		if !order.ReferenceVideoBilled {
-			// 与账单一致：参考视频不计费的模型只按生成时长估算。
-			quote.VideoTokenEstimate = videoTokenEstimateWithoutReferences(estimate.Video)
-		}
-	}
-	quote.ReferenceVideo = quoteReferenceVideo(order, estimate)
-	if quote.ReferenceVideo != nil && quote.ReferenceVideo.Estimated {
-		quote.Estimated = true
-	}
-	return quote
+	return logicalmodel.QuoteFromOrder(logicalModelID, order, quoteEstimateFromTokenBilling(estimate))
 }
 
 func (s *Service) QuoteLogicalModel(userID string, logicalModelID string, intent ModelRequestIntent) (*LogicalModelQuote, error) {
@@ -195,7 +113,6 @@ func (s *Service) QuoteLogicalModel(userID string, logicalModelID string, intent
 		quantity = 1
 	}
 	tokenEstimate := estimateTaskBillingTokens(input, capability)
-
 	if routed.LogicalModel.PricePolicy == "channel" {
 		priceTierID := ""
 		if routed.PriceTier != nil {
@@ -207,7 +124,6 @@ func (s *Service) QuoteLogicalModel(userID string, logicalModelID string, intent
 		}
 		return quoteFromOrder(routed.LogicalModel.ID, order, tokenEstimate), nil
 	}
-
 	if routed.LogicalModel.PricePolicy != "unified" {
 		return nil, BadAuthRequest("当前模型价格策略无效")
 	}
@@ -233,45 +149,50 @@ func (s *Service) QuoteLogicalModel(userID string, logicalModelID string, intent
 }
 
 func quoteInput(intent ModelRequestIntent, modelKey string) map[string]any {
-	config := make(map[string]any, len(intent.Options)+1)
-	for key, value := range intent.Options {
-		config[key] = value
-	}
-	config["model"] = modelKey
-	input := map[string]any{"mode": intent.Capability, "config": config}
-	for kind, key := range map[string]string{"image": "referenceImages", "video": "referenceVideos", "audio": "referenceAudios"} {
-		if count := intent.Inputs[kind]; count > 0 {
-			references := make([]any, count)
-			if kind == "video" && len(intent.ReferenceVideoDurationsMs) == count {
-				for index, duration := range intent.ReferenceVideoDurationsMs {
-					references[index] = map[string]any{"durationMs": duration}
-				}
-			}
-			input[key] = references
-		}
-	}
-	return input
+	return logicalmodel.QuoteInput(logicalIntent(intent), modelKey)
 }
 
 func inputConfigValue(input map[string]any, key string) any {
-	config, _ := input["config"].(map[string]any)
-	if config == nil {
-		return nil
-	}
-	return config[key]
+	return logicalmodel.InputConfigValue(input, key)
 }
 
-// cloudAgentSyncResolvedCapabilityOptions 让能力校验归一后的 config 覆盖此前生成的
-// capabilityOptions：intent 优先读 capabilityOptions，不同步会拿旧规格核对与计价。
 func cloudAgentSyncResolvedCapabilityOptions(input map[string]any) {
-	config, _ := input["config"].(map[string]any)
-	options, _ := input["capabilityOptions"].(map[string]any)
-	if config == nil || options == nil {
-		return
+	logicalmodel.SyncResolvedCapabilityOptions(input)
+}
+
+func logicalIntent(intent ModelRequestIntent) logicalmodel.Intent {
+	return logicalmodel.Intent{
+		Capability: intent.Capability, Operation: intent.Operation,
+		Inputs: cloneIntentInputs(intent.Inputs), Options: cloneIntentOptions(intent.Options),
+		ReferenceVideoDurationsMs: append([]int64(nil), intent.ReferenceVideoDurationsMs...),
 	}
-	for _, key := range []string{"size", "quality", "imageResolution", "vquality", "videoSeconds", "videoGenerateAudio"} {
-		if value, exists := config[key]; exists {
-			options[key] = value
-		}
+}
+
+func cloneIntentInputs(inputs map[string]int) map[string]int {
+	if inputs == nil {
+		return nil
+	}
+	result := make(map[string]int, len(inputs))
+	for key, value := range inputs {
+		result[key] = value
+	}
+	return result
+}
+
+func cloneIntentOptions(options map[string]any) map[string]any {
+	if options == nil {
+		return nil
+	}
+	result := make(map[string]any, len(options))
+	for key, value := range options {
+		result[key] = value
+	}
+	return result
+}
+
+func quoteEstimateFromTokenBilling(estimate tokenBillingEstimate) logicalmodel.QuoteEstimate {
+	return logicalmodel.QuoteEstimate{
+		InputTokens: estimate.InputTokens, OutputTokens: estimate.OutputTokens,
+		Video: estimate.Video, ReferenceVideos: billing.ReferenceVideoUsage(estimate.ReferenceVideos), Err: estimate.Err,
 	}
 }

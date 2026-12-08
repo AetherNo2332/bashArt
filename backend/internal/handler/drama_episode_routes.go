@@ -2,10 +2,22 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
 
-func registerDramaEpisodeRoutes(r *gin.RouterGroup, svc *service.Service) {
+// dramaEpisodeService 是分集路由消费的窄接口。
+type dramaEpisodeService interface {
+	dramaAuth
+	AddDramaEpisode(userID, projectID string, req service.AddDramaEpisodeRequest) (service.DramaEpisodeDetail, error)
+	DramaEpisodeDetail(userID string, projectID string, episodeID string) (service.DramaEpisodeDetail, error)
+	DeleteDramaEpisode(userID, projectID, episodeID, confirm string) error
+	UpdateDramaEpisode(userID, projectID, episodeID string, req service.UpdateDramaEpisodeRequest) (model.DramaEpisode, error)
+	ApproveDramaEpisode(userID, projectID, episodeID string) (service.DramaEpisodeDetail, error)
+	RescriptDramaEpisode(userID string, projectID string, episodeID string) (service.DramaEpisodeDetail, error)
+}
+
+func registerDramaEpisodeRoutes(r *gin.RouterGroup, svc dramaEpisodeService) {
 	r.POST("/dramas/:id/episodes", dramaRoute(svc, 1<<20, func(c *gin.Context, userID string) (any, error) {
 		var req service.AddDramaEpisodeRequest
 		if err := bindDramaJSON(c, &req); err != nil {

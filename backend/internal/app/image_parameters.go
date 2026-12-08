@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	cp "yingce/backend/internal/creationplatform"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 )
@@ -86,182 +87,29 @@ func resolveImageCapabilityParameters(image *ImageCapabilityConfig, definitions 
 }
 
 // Legacy structs are an execution projection, never a second editable source.
+// 投影规则归 internal/generation；以下保留 app 内调用面的薄包装。
 func projectImageParameters(image *ImageCapabilityConfig) error {
-	if err := protocol.ValidateImageParameters(image.Parameters); err != nil {
-		return BadAuthRequest(err.Error())
-	}
-	image.Quality = ImageQualityConfig{Default: "auto", Values: []string{}}
-	image.Resolution = ImageResolutionConfig{Default: "auto", Values: []string{}}
-	image.TransparentBackground = VideoBooleanConfig{}
-	image.ResolutionUsesQuality = false
-	image.MaxOutputs = 1
-	sizeEnabled := false
-	for _, p := range image.Parameters {
-		if !p.IsEnabled() {
-			continue
-		}
-		values := make([]string, 0, len(p.Values))
-		for _, value := range p.Values {
-			values = append(values, fmt.Sprint(value))
-		}
-		initial := "auto"
-		if p.Default != nil {
-			initial = fmt.Sprint(p.Default)
-		} else if len(values) > 0 {
-			initial = values[0]
-		}
-		switch p.Name {
-		case "size":
-			sizeEnabled = true
-			image.Size.Parameter = "aspect_ratio"
-			if p.Encoding == "pixels" {
-				image.Size.Parameter = "size"
-				for _, value := range values {
-					if strings.Contains(value, ":") {
-						image.Size.Parameter = "aspect_ratio"
-						break
-					}
-				}
-			}
-			image.Size.Values, image.Size.Default = values, initial
-			image.Size.AllowCustom = len(p.Values) == 0
-		case "imageResolution":
-			image.Resolution = ImageResolutionConfig{Supported: true, Values: values, Default: initial}
-		case "quality":
-			image.Quality = ImageQualityConfig{Supported: true, Values: values, Default: initial}
-		case "transparentBackground":
-			image.TransparentBackground = VideoBooleanConfig{Supported: true, Default: p.Default == true}
-		case "count":
-			if p.Max != nil {
-				image.MaxOutputs = int(*p.Max)
-			}
-		}
-	}
-	if !sizeEnabled {
-		image.Size = ImageSizeConfig{Parameter: "none", Default: "auto", Values: []string{}}
-	}
-	if sizeEnabled {
-		presets := make([]ImageSizePreset, 0, len(image.Size.Presets))
-		for _, preset := range image.Size.Presets {
-			value := preset.Ratio
-			if image.Size.Parameter == "size" {
-				value = preset.Size
-			}
-			if (image.Size.AllowCustom || containsCapabilityString(image.Size.Values, value)) && (!image.Resolution.Supported || len(image.Resolution.Values) == 0 || containsCapabilityString(image.Resolution.Values, preset.Tier)) {
-				presets = append(presets, preset)
-			}
-		}
-		image.Size.Presets = presets
-	}
-	return nil
+	return generation.ProjectImageParameters(image)
 }
 
-func publicImageParameters(parameters []protocol.ImageParameter) []protocol.ImageParameter {
-	result := make([]protocol.ImageParameter, 0, len(parameters))
-	for _, p := range parameters {
-		p.Binding, p.Models = "", nil
-		p.Encoding = ""
-		result = append(result, p)
-	}
-	return result
-}
-
-// Disabled resolution keeps its presets for editing; execution uses one explicit
-// default group. Multiple groups without a default must not pick by array order.
 func singleImageSizeTier(image *ImageCapabilityConfig) (string, bool) {
-	if image.Size.DefaultTier != "" {
-		return image.Size.DefaultTier, true
-	}
-	for _, field := range image.Parameters {
-		if field.Name == "imageResolution" && field.Default != nil && field.Default != "auto" {
-			return fmt.Sprint(field.Default), true
-		}
-	}
-	for _, preset := range image.Size.Presets {
-		if preset.Size == image.Size.Default {
-			return preset.Tier, true
-		}
-	}
-	if len(image.Size.Presets) == 0 {
-		return "", true
-	}
-	tier := image.Size.Presets[0].Tier
-	for _, preset := range image.Size.Presets {
-		if preset.Tier != tier {
-			return "", false
-		}
-	}
-	return tier, true
+	return generation.SingleImageSizeTier(image)
 }
 
 func activeImageSizePresets(image *ImageCapabilityConfig) []ImageSizePreset {
-	if image.Parameters == nil || image.Resolution.Supported {
-		return image.Size.Presets
-	}
-	tier, ok := singleImageSizeTier(image)
-	if !ok {
-		return nil
-	}
-	result := make([]ImageSizePreset, 0, len(image.Size.Presets))
-	for _, preset := range image.Size.Presets {
-		if preset.Tier == tier {
-			result = append(result, preset)
-		}
-	}
-	return result
+	return generation.ActiveImageSizePresets(image)
 }
 
 func imageParameterConstraints(parameters []protocol.ImageParameter) map[string]OptionConstraint {
-	result := map[string]OptionConstraint{}
-	for _, p := range parameters {
-		if !p.IsEnabled() {
-			continue
-		}
-		constraint := OptionConstraint{Values: p.Values, Min: p.Min, Max: p.Max, Step: p.Step}
-		if len(p.Values) > 0 {
-			constraint.Min, constraint.Max, constraint.Step = nil, nil, nil
-		}
-		if len(p.Values) == 0 && p.Type == "boolean" {
-			constraint.Values = []any{false, true}
-		}
-		if len(p.Values) == 0 && p.Type == "string" {
-			constraint.Values = []any{"*"}
-		}
-		if len(p.Values) == 0 && (p.Type == "number" || p.Type == "integer") && (p.Min == nil || p.Max == nil) {
-			constraint = OptionConstraint{Values: []any{"*"}}
-		}
-		result[p.Name] = constraint
-	}
-	return result
+	return generation.ImageParameterConstraints(parameters)
 }
 
 func imageParameterDefaults(parameters []protocol.ImageParameter) map[string]any {
-	result := map[string]any{}
-	for _, p := range parameters {
-		if p.IsEnabled() && p.Default != nil {
-			// 默认值也按声明写法保存，与用户选择的取值保持一致。
-			result[p.Name] = p.CanonicalValue(p.Default)
-		}
-	}
-	return result
+	return generation.ImageParameterDefaults(parameters)
 }
 
 func imageParameterValue(p protocol.ImageParameter, value any) any {
-	text, ok := value.(string)
-	if !ok || p.Type == "string" {
-		return value
-	}
-	switch p.Type {
-	case "boolean":
-		if v, err := strconv.ParseBool(text); err == nil {
-			return v
-		}
-	case "number", "integer":
-		if v, err := strconv.ParseFloat(text, 64); err == nil {
-			return v
-		}
-	}
-	return value
+	return generation.ImageParameterValue(p, value)
 }
 
 func imageParameterUnsupportedMessage(p protocol.ImageParameter) string {

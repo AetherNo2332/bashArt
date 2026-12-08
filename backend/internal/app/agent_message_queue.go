@@ -1,8 +1,6 @@
 package app
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math"
@@ -11,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"gorm.io/gorm"
+
+	agentqueue "yingce/backend/internal/agent/queue"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -72,11 +72,7 @@ func agentMessageError(err error) error {
 	}
 }
 func agentMessageReceipt(row *model.AgentQueuedMessage, q *model.AgentConversationQueue) *AgentMessageReceipt {
-	delivery := row.Status
-	if delivery == "dispatching" {
-		delivery = "queued"
-	}
-	return &AgentMessageReceipt{MessageID: row.ID, ConversationID: row.ConversationID, Delivery: delivery, RunID: row.RunID, QueueRevision: q.Revision}
+	return &AgentMessageReceipt{MessageID: row.ID, ConversationID: row.ConversationID, Delivery: agentqueue.ReceiptDelivery(row.Status), RunID: row.RunID, QueueRevision: q.Revision}
 }
 func (s *Service) requireAgentQueueOwner(userID, conversationID string) error {
 	if userID == "" {
@@ -154,12 +150,12 @@ func (s *Service) sendAgentConversationMessage(userID, conversationID string, in
 	if input.deferUntilNextTurn {
 		raw = append(raw, []byte("\ndeferUntilNextTurn=true")...)
 	}
-	digest := sha256.Sum256(raw)
+	digest := agentqueue.Digest(raw)
 	requestJSON, err := json.Marshal(input.Request)
 	if err != nil {
 		return nil, err
 	}
-	row := &model.AgentQueuedMessage{ID: "am" + strings.TrimPrefix(cloudAgentID(userID, input.Request.IdempotencyKey), "ag"), UserID: userID, CanvasID: input.Request.CanvasID, ConversationID: conversationID, IdempotencyKey: input.Request.IdempotencyKey, Fingerprint: hex.EncodeToString(digest[:]), Mode: input.Mode, RequestJSON: string(requestJSON), Prompt: input.Request.Prompt, ReplyToQuestionID: input.ReplyToQuestionID}
+	row := &model.AgentQueuedMessage{ID: agentqueue.MessageID("am", userID, input.Request.IdempotencyKey), UserID: userID, CanvasID: input.Request.CanvasID, ConversationID: conversationID, IdempotencyKey: input.Request.IdempotencyKey, Fingerprint: digest, Mode: input.Mode, RequestJSON: string(requestJSON), Prompt: input.Request.Prompt, ReplyToQuestionID: input.ReplyToQuestionID}
 	err = s.repo.WithAgentConversation(userID, conversationID, func(tx *repository.Repository, q *model.AgentConversationQueue, latest *model.CloudAgentExecution) error {
 		if latest.AgentDefinitionID != "" && latest.AgentDefinitionID != definition.ID {
 			return kernel.Forbidden("Agent 配置与会话归属不一致")
@@ -203,7 +199,7 @@ func validateAgentMessageRequest(input *AgentConversationMessageRequest) error {
 func enqueueAgentConversationMessage(tx *repository.Repository, userID, conversationID string, input AgentConversationMessageRequest, policy RuntimePolicySetting, row *model.AgentQueuedMessage, q *model.AgentConversationQueue, latest *model.CloudAgentExecution) error {
 	prior, lookup := tx.AgentMessageByKey(userID, row.IdempotencyKey)
 	if lookup == nil {
-		if prior.Fingerprint != row.Fingerprint || prior.ConversationID != conversationID {
+		if err := agentqueue.MatchReplay(prior.Fingerprint, prior.ConversationID, row.Fingerprint, conversationID); err != nil {
 			return repository.ErrCreationConflict
 		}
 		*row = *prior

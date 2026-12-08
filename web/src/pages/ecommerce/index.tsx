@@ -1,12 +1,11 @@
 import { createClientUUID } from "@/lib/client-id";
 import { App, Button, Input, Select } from "antd";
-import { AlertCircle, ArrowDownToLine, ArrowUp, ChevronDown, Clapperboard, Image as ImageIcon, LoaderCircle, Minus, Plus, RotateCcw, Save, Sparkles } from "lucide-react";
-import { HistoryIcon, LightbulbIcon } from "@/components/ui/ecommerce-icons";
+import { AlertCircle, ArrowDownToLine, ArrowUp, ChevronDown, Clapperboard, Image as ImageIcon, LoaderCircle, Plus, RotateCcw, Save, Sparkles } from "lucide-react";
+import { HistoryIcon } from "@/components/ui/ecommerce-icons";
 import { WorkspacePage } from "@/components/layout/workspace-page";
 import { SegmentedControl } from "@/components/ui/base/segmented-control/segmented-control";
 import { AntTooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
-import { promptHasPhrase, togglePromptPhrase } from "@/lib/prompt-phrases";
 import { CreditStar } from "@/components/ui/credit-star";
 import { RollingCreditAmount } from "@/components/rolling-credit-text";
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
@@ -17,11 +16,12 @@ import { CommerceSubmittedRequest, restoreSubmittedCommerceRequest } from "./sub
 import { commerceFollowupDraft, commerceQuoteSignature } from "./conversation-context";
 import { CreativeOptionsPanel } from "./creative-options-panel";
 import { ReferenceModePanel, ReferenceScreenSummary } from "./reference-mode-panel";
+import { CommercePromptComposer } from "./commerce-prompt-composer";
+import { CommerceModelSettings } from "./commerce-model-settings";
 
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
-import { ModelPicker } from "@/components/model-picker";
 import { systemModelQuoteRequest } from "@/lib/model-pricing";
-import { cancelGenerationTask, createGenerationTask, listGenerationTasks, queryGenerationTask, recoverGenerationTaskMedia, retryGenerationTask, subscribeGenerationTasks, type GenerationTask } from "@/services/api/task-center";
+import { cancelGenerationTask, createGenerationTask, listGenerationTasks, queryGenerationTask, recoverGenerationTaskMedia, retryGenerationTask, subscribeGenerationTasks, taskPreviewURL, type GenerationTask } from "@/services/api/task-center";
 import { parseBackendGenerationResult, prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { quoteModel } from "@/services/api/logical-models";
 import { resourceStorageKey, resolveResourceVariantUrl, resourceIdFromStorageKey } from "@/services/api/resources";
@@ -32,7 +32,8 @@ import { createWorkbenchTask } from "@/services/api/workbench";
 import { materializeGenerationTaskAssets } from "@/services/project-asset-sync";
 import { getRemoteAsset } from "@/services/api/user-data";
 import { useCommerceAdminModels } from "./admin-models";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { getActiveSessionScope, getActiveUserScope, isSessionScopeActive } from "@/lib/user-scope";
+import type { SessionScope } from "@/lib/session-scope";
 import { useUserStore } from "@/stores/use-user-store";
 import {
     createEcommerceSession,
@@ -77,7 +78,7 @@ import { CommerceDirectionCards, directionDescription } from "./direction-cards"
 import { CommerceStylePicker } from "./style-picker";
 import { MarketingMaterialPicker } from "./marketing-material-picker";
 import { commerceScenes, currentCommerceScene, type CommerceScene } from "./scenes";
-import { automaticMarketingSelections, marketingPlanSlots, parseMarketingSelections, type MarketingSelection } from "./marketing-materials";
+import { marketingPlanSlots, type MarketingSelection } from "./marketing-materials";
 import { parsePlannerOutput, assertCommercePlanCurrent, assertCommerceClaimsGrounded, groundCommerceClaims, commerceInputSignature, reviseCommerceFacts, excludeCommerceFacts } from "./planner";
 import {
     commerceGenerationRatio,
@@ -139,16 +140,20 @@ function commerceKnowledgeRules(context: unknown): string {
         .join("；");
 }
 
-function ratioPreview(value: string) {
-    const parts = value.split(/[:x×]/).map(Number);
-    const ratio = parts.length === 2 && parts.every((part) => Number.isFinite(part) && part > 0) ? parts[0] / parts[1] : 1;
-    return { width: Math.max(9, Math.round(ratio >= 1 ? 22 : 22 * ratio)), height: Math.max(9, Math.round(ratio >= 1 ? 22 / ratio : 22)) };
-}
 const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : "操作失败，请稍后重试");
 const mergeTaskAssets = (incoming: GenerationTask, previous?: GenerationTask): GenerationTask => ({
     ...incoming,
     outputs: incoming.outputs?.map((output) => ({ ...output, materializedAssetId: output.materializedAssetId || previous?.outputs?.find((item) => item.outputIndex === output.outputIndex)?.materializedAssetId })) || previous?.outputs,
 });
+
+/**
+ * Keep existing behavior when no session snapshot exists; once captured,
+ * stale writes from a switched account or a same-account re-login are dropped.
+ */
+function isTrackedSessionScopeCurrent(scope: SessionScope | null): boolean {
+    if (!scope) return true;
+    return isSessionScopeActive(scope);
+}
 
 export default function EcommercePage() {
     const scope = useUserStore((state) => state.user?.id) || getActiveUserScope();
@@ -175,11 +180,12 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const [, refreshSession] = useState(0);
     const [restoreVersion, setRestoreVersion] = useState(0);
     const sessionRef = useRef(session);
+    const sessionScopeRef = useRef(getActiveSessionScope());
     const mounted = useRef(false);
     const hydrated = useRef(false);
     const [restoring, setRestoring] = useState(true);
     const [cacheError, setCacheError] = useState("");
-    const isCurrent = (owner: EcommerceSession) => mounted.current && sessionRef.current === owner && getActiveUserScope() === scope;
+    const isCurrent = (owner: EcommerceSession) => mounted.current && sessionRef.current === owner && getActiveUserScope() === scope && isTrackedSessionScopeCurrent(sessionScopeRef.current);
     const activateSession = (owner: EcommerceSession) => {
         if (sessionRef.current !== owner) {
             uploadLock.current = false;
@@ -337,7 +343,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     useEffect(() => {
         const failed = (event: Event) => {
             const detail = (event as CustomEvent<{ owner: string; message: string }>).detail;
-            if (detail?.owner !== scope || getActiveUserScope() !== scope) return;
+            if (detail?.owner !== scope || getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) return;
             setDownloadError(detail.message);
             message.error(detail.message);
         };
@@ -564,7 +570,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 }
             }
             roundsModeRef.current = roundsMode;
-            if (cancelled || getActiveUserScope() !== scope) return;
+            if (cancelled || getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) return;
             if (saved) {
                 owner.adopt(saved);
                 saved = owner.project;
@@ -774,7 +780,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             if (isCurrent(owner)) message.error(errorText(cause));
         } finally {
             submissionLock.current = false;
-            if (mounted.current && getActiveUserScope() === scope) setBusy(false);
+            if (mounted.current && getActiveUserScope() === scope && isTrackedSessionScopeCurrent(sessionScopeRef.current)) setBusy(false);
         }
     };
 
@@ -1172,7 +1178,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                     .map((ref) => ({ id: ref.resourceId, name: ref.name || "商品参考图", type: "image/*", dataUrl: "", storageKey: resourceStorageKey(ref.resourceId) })),
                 metadata: { source: "ecommerce-agent", stage: "creative-directions", ecommerceProjectId: destination.id, ecommerceDraft: snapshot, ecommerceFollowupRequested: followup },
             });
-            if (getActiveUserScope() !== scope) throw new Error("登录账号已切换，已停止提交");
+            if (getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) throw new Error("登录账号已切换，已停止提交");
             const task = await createGenerationTask(input);
             const nextDraft = { ...snapshot, directionsTaskId: task.id };
             setEcommerceDirectionsReceipt(scope, destination.id, task.id);
@@ -1375,7 +1381,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 referenceImages: payload.referenceImages,
                 metadata: { source: "ecommerce-agent", ecommerceProjectId: destination.id, stage: "planning", ecommerceDraft: { ...resolvedDraft, planningTaskId: undefined } },
             });
-            if (getActiveUserScope() !== scope) throw new Error("登录账号已切换，已停止提交");
+            if (getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) throw new Error("登录账号已切换，已停止提交");
             const task = await createGenerationTask(taskInput);
             autoStartTaskRef.current = autoStartRef.current ? task.id : "";
             const nextDraft = { ...resolvedDraft, planningTaskId: task.id };
@@ -1412,7 +1418,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
 
     const startGeneration = async (selectedPlan: EcommercePlan | null = plan, selectedDraft: EcommerceDraft = draft, owner = session, alreadySubmitting = false) => {
         const destination = owner.project;
-        if (!selectedPlan || !destination || getActiveUserScope() !== scope) return;
+        if (!selectedPlan || !destination || getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) return;
         // Unsupported claims are removed from the affected pages instead of stopping the set.
         try {
             assertCommercePlanCurrent(selectedPlan, selectedDraft);
@@ -1472,7 +1478,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         for (const [index, planned] of currentPlan.images.entries()) {
             if (planned.taskId) continue;
             try {
-                if (getActiveUserScope() !== scope) throw new Error("登录账号已切换，已停止提交");
+                if (getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) throw new Error("登录账号已切换，已停止提交");
                 const profile = modelCapabilityConfigFor(config, planned.imageModel).image;
                 if (!profile || !imageModels.includes(planned.imageModel)) throw new Error("图片模型已不可用，请重新选择");
                 const refs = commerceImageReferences(selectedDraft, planned, index, false);
@@ -1513,7 +1519,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                           activeLimit: () => useUserStore.getState().runtimeLimits.activeTaskLimit,
                           listActive: (limit) => listGenerationTasks(limit, { activeOnly: true }),
                           assertCurrent: () => {
-                              if (!isCurrent(owner) || getActiveUserScope() !== scope) throw new Error("当前项目或登录账号已切换，剩余图片尚未提交");
+                              if (!isCurrent(owner) || getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) throw new Error("当前项目或登录账号已切换，剩余图片尚未提交");
                           },
                           onWaiting: (_active, limit) => setStage(`账号的 ${limit} 个任务名额正在使用，等待空位后继续第 ${index + 1} / ${currentPlan.images.length} 张；已有创作继续运行`),
                           submit: () => {
@@ -1700,11 +1706,11 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         let preview = "";
         try {
             const image = priorTask ? parseBackendGenerationResult(priorTask)?.images?.[0] : undefined;
-            preview = image?.storageKey ? resolveResourceVariantUrl(image.storageKey, "thumbnail") : image?.dataUrl || priorTask?.previewUrl || "";
+            preview = image?.storageKey ? resolveResourceVariantUrl(image.storageKey, "thumbnail") : image?.dataUrl || "";
         } catch {
             /* The preview is optional; generation errors still surface normally. */
         }
-        preview ||= priorTask?.previewUrl || "";
+        preview ||= taskPreviewURL(priorTask) || "";
         if (preview) setRegenerationPreviews((current) => ({ ...current, [edited.id]: preview }));
         setRegeneratingIds((current) => new Set(current).add(edited.id));
         try {
@@ -2516,85 +2522,28 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                 <ReferenceModePanel draft={draft} onChange={updateDraft} onUpload={uploadModeReference} uploading={uploading || restoring || busy} uploadProgress={uploadProgress} />
                             </div>
                         </ComposerBlock>
-                        <ComposerBlock title="画面描述" hint="点选短语会写入描述，可继续修改">
-                            <div
-                                className={`ecs-prompt${composerDropping ? " is-dropping" : ""}`}
-                                ref={promptBox}
-                                onClick={(event) => {
-                                    if (!(event.target as HTMLElement).closest("button,label,input,textarea")) promptBox.current?.querySelector("textarea")?.focus();
-                                }}
-                                onDragEnter={composerDragEnter}
-                                onDragLeave={composerDragLeave}
-                                onDragOver={(event) => {
-                                    if (!mightContainCommerceImage(event.dataTransfer)) return;
-                                    event.preventDefault();
-                                    event.dataTransfer.dropEffect = restoring || (uploadLock.current && !hasQueuedProductImport()) ? "none" : "copy";
-                                }}
-                                onDropCapture={(event) => {
-                                    composerDropDepth.current = 0;
-                                    setComposerDropping(false);
-                                    if (hasQueuedProductImport()) dropComposerImages(event);
-                                }}
-                                onDrop={dropComposerImages}
-                            >
-                                {composerDropping ? (
-                                    <div className="ecs-prompt-drop" aria-hidden="true">
-                                        松开即可添加商品图
-                                    </div>
-                                ) : null}
-                                <Input.TextArea
-                                    aria-label="电商创作输入"
-                                    variant="borderless"
-                                    value={composerText}
-                                    autoSize={{ minRows: 4, maxRows: 10 }}
-                                    enterKeyHint="send"
-                                    onChange={(event) => changeComposerInstruction(event.target.value)}
-                                    onKeyDown={submitComposerOnEnter}
-                                    onPaste={pasteComposerImages}
-                                    placeholder={`描述这组${selectedQuickType}：商品、场景、光线与要强调的细节。也可以直接粘贴或拖入商品图。`}
-                                />
-                                <div className="ecs-prompt-meta">
-                                    <div className="commerce-example-wrap">
-                                        <button
-                                            type="button"
-                                            className="ecs-text-button"
-                                            aria-label="填入示例描述"
-                                            onClick={() => {
-                                                const example = "为参考图中的商品设计一套高级电商图，包含商品主视觉、真实使用场景和可见细节。保留产品外观，不添加未经确认的参数或功效。";
-                                                setComposerTextOverride(example);
-                                                update("instruction", example);
-                                            }}
-                                        >
-                                            <LightbulbIcon size={14} />
-                                            示例
-                                        </button>
-                                        <div className="commerce-example-preview" role="note">
-                                            <img src="/commerce/examples/diffuser-white-v1.png" alt="白底商品图案例" />
-                                            <span>示例商品仅供预览；生成时以你的商品图为准。</span>
-                                        </div>
-                                    </div>
-                                    <span>Enter 发送 · Shift + Enter 换行</span>
-                                </div>
-                            </div>
-                            {activePhraseGroup ? (
-                                <div className="ecs-phrases">
-                                    <div className="ecs-phrase-tabs" role="tablist" aria-label="描述短语分类">
-                                        {phraseGroups.map((group) => (
-                                            <button type="button" key={group.key} role="tab" aria-selected={group.key === activePhraseGroup.key} onClick={() => setPhraseGroup(group.key)}>
-                                                {group.label}
-                                            </button>
-                                        ))}
-                                    </div>
-                                    <div className="ecs-phrase-chips" role="group" aria-label={`${activePhraseGroup.label}短语，点击加入或移出描述`}>
-                                        {activePhraseGroup.phrases.map((phrase) => (
-                                            <button type="button" key={phrase} className="ecs-chip" aria-pressed={promptHasPhrase(composerText, phrase)} onClick={() => changeComposerInstruction(togglePromptPhrase(composerText, phrase))}>
-                                                {phrase}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                            ) : null}
-                        </ComposerBlock>
+                        <CommercePromptComposer
+                            composerDropping={composerDropping}
+                            promptBox={promptBox}
+                            composerDragEnter={composerDragEnter}
+                            composerDragLeave={composerDragLeave}
+                            restoring={restoring}
+                            uploadLock={uploadLock}
+                            hasQueuedProductImport={hasQueuedProductImport}
+                            composerDropDepth={composerDropDepth}
+                            setComposerDropping={setComposerDropping}
+                            dropComposerImages={dropComposerImages}
+                            composerText={composerText}
+                            changeComposerInstruction={changeComposerInstruction}
+                            submitComposerOnEnter={submitComposerOnEnter}
+                            pasteComposerImages={pasteComposerImages}
+                            selectedQuickType={selectedQuickType}
+                            setComposerTextOverride={setComposerTextOverride}
+                            update={update}
+                            activePhraseGroup={activePhraseGroup}
+                            phraseGroups={phraseGroups}
+                            setPhraseGroup={setPhraseGroup}
+                        />
                         <ComposerBlock title="投放平台" hint="决定图片规范与图中文字语言">
                             <button type="button" className="ecs-select-row" aria-haspopup="dialog" aria-expanded={flyPanel === "platform"} onClick={() => setFlyPanel("platform")}>
                                 <span className="ecs-select-row-logo" aria-hidden="true">
@@ -2606,86 +2555,17 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                 <ChevronDown size={14} />
                             </button>
                         </ComposerBlock>
-                        <ComposerBlock title="模型与规格" hint="比例与清晰度随模型变化">
-                            <ModelPicker
-                                config={config}
-                                capability="image"
-                                value={draft.imageModel}
-                                requirements={{ capability: "image", input: { textCount: 1, imageCount: activeCommerceReferences(draft).length, videoCount: 0, audioCount: 0, characterCount: 0 } }}
-                                fullWidth
-                                variant="creation"
-                                className="creation-model-picker ecs-model-picker"
-                                showSelectedPrice={false}
-                                showOptionPrices
-                                placeholder="选择图片模型"
-                                onMissingConfig={() => message.warning("当前没有可用于本次商品图片的模型")}
-                                onChange={(model) => {
-                                    const profile = modelCapabilityConfigFor(config, model).image;
-                                    setDraft((current) => ({
-                                        ...current,
-                                        imageModel: model,
-                                        ratio: profile?.size.default || "1:1",
-                                        resolution: profile?.resolution.supported ? profile.resolution.default : profile?.quality.default || "auto",
-                                        ...(current.imageType === "marketing"
-                                            ? { typeOptions: { ...current.typeOptions, materialPlan: JSON.stringify(automaticMarketingSelections(parseMarketingSelections(current), profile?.size.values || [], profile?.size.default)) } }
-                                            : {}),
-                                    }));
-                                }}
-                            />
-                            <div className="ecs-field">
-                                <span>
-                                    比例{" "}
-                                    <small>
-                                        {modelDisplayName(config, draft.imageModel)} 支持 {ratioDisplayChoices.length} 种
-                                    </small>
-                                </span>
-                                <div className="ecs-ratio-grid" key={draft.imageModel}>
-                                    {ratioDisplayChoices.map(({ label, value }) => (
-                                        <button type="button" key={label} className="ecs-choice" aria-pressed={ratioLabel(draft.ratio) === label} onClick={() => update("ratio", value)}>
-                                            <span className="ecs-ratio-icon" style={ratioPreview(value)} aria-hidden="true" />
-                                            {label}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-                            <div className="ecs-field-row">
-                                <div className="ecs-field">
-                                    <span>清晰度</span>
-                                    <div className="ecs-segment" role="group" aria-label="清晰度">
-                                        {resolutionChoices.map((value) => (
-                                            <button type="button" key={value} aria-pressed={draft.resolution === value} onClick={() => update("resolution", value)}>
-                                                {value.toUpperCase()}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                                <div className="ecs-field">
-                                    <span>模特</span>
-                                    <div className="ecs-segment" role="group" aria-label="画面模特">
-                                        <button type="button" aria-pressed={!draft.modelEnabled} onClick={() => update("modelEnabled", false)}>
-                                            智能匹配
-                                        </button>
-                                        <button type="button" aria-pressed={draft.modelEnabled} disabled={draft.imageType === "white"} onClick={() => update("modelEnabled", true)}>
-                                            统一模特
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                            <div className="ecs-field">
-                                <span>
-                                    张数 <small>{countLocked ? (draft.imageType === "marketing" ? "由物料配置决定" : draft.imageType === "single" ? "单图固定 1 张" : "由方案决定") : "最多 20 张"}</small>
-                                </span>
-                                <div className="ecs-stepper" role="group" aria-label="图片张数">
-                                    <button type="button" aria-label="减少一张" disabled={countLocked || displayCount <= 1} onClick={() => changeQuickCount(displayCount - 1)}>
-                                        <Minus size={14} />
-                                    </button>
-                                    <output aria-live="polite">{displayCount} 张</output>
-                                    <button type="button" aria-label="增加一张" disabled={countLocked || displayCount >= 20} onClick={() => changeQuickCount(displayCount + 1)}>
-                                        <Plus size={14} />
-                                    </button>
-                                </div>
-                            </div>
-                        </ComposerBlock>
+                        <CommerceModelSettings
+                            config={config}
+                            draft={draft}
+                            setDraft={setDraft}
+                            ratioDisplayChoices={ratioDisplayChoices}
+                            resolutionChoices={resolutionChoices}
+                            countLocked={countLocked}
+                            displayCount={displayCount}
+                            update={update}
+                            changeQuickCount={changeQuickCount}
+                        />
                         <ComposerBlock title="文案与视觉" hint="用于商品分析、文案策划与每张图">
                             <CreativeOptionsPanel draft={draft} onChange={updateDraft} />
                         </ComposerBlock>

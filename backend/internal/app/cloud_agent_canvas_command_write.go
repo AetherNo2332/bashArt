@@ -7,7 +7,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/capability"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -42,7 +44,7 @@ func cloudAgentCanvasCommandHasWrites(call cloudAgentCall) bool {
 		return true
 	}
 	for _, step := range steps {
-		if step.sensitive() {
+		if step.Sensitive() {
 			return true
 		}
 	}
@@ -62,7 +64,7 @@ func cloudAgentCanvasCommandDestructive(call cloudAgentCall) bool {
 		return strings.HasPrefix(trimmed, "rm ") || strings.HasPrefix(trimmed, "rm	")
 	}
 	for _, step := range steps {
-		if step.destructive() {
+		if step.Destructive() {
 			return true
 		}
 	}
@@ -104,6 +106,10 @@ func prepareCloudAgentCanvasCommandPlan(repo *repository.Repository, userID, can
 	if err != nil {
 		return nil, err
 	}
+	// 写路径与读路径使用同一画布归属规则：空主体或跨用户一律 fail-closed。
+	if err := agentadapter.AuthorizeCanvas(identity.Principal{ID: userID}, agentadapter.CanvasRef{CanvasID: canvas.ID, OwnerID: canvas.UserID}); err != nil {
+		return nil, err
+	}
 	beforeRaw, err := json.Marshal(doc)
 	if err != nil {
 		return nil, err
@@ -130,7 +136,7 @@ func prepareCloudAgentCanvasCommandPlan(repo *repository.Repository, userID, can
 			plan.Steps = append(plan.Steps, map[string]any{"command": step.Name, "write": true, "generate": true})
 			continue
 		}
-		if step.sensitive() {
+		if step.Sensitive() {
 			if context.RequireRead || context.Ledger != nil {
 				if err := canvasCommandVerifyStepRead(context.Ledger, doc, canvas.Revision, fs, step); err != nil {
 					return nil, err

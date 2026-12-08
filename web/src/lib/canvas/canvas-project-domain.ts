@@ -4,8 +4,7 @@ import { STORYBOARD_HEADER_HEIGHT, STORYBOARD_ROW_HEIGHT, storyboardTableHeight 
 import { normalizeStoryboardAssetBindings } from "@/lib/canvas/canvas-storyboard-assets";
 import { DEFAULT_STORYBOARD_COLUMNS } from "@/lib/canvas/canvas-storyboard-columns";
 import { bindingForConnectedNode, storyboardComposerContent, storyboardRowReferenceNodeIds } from "@/lib/canvas/canvas-storyboard-materializer";
-import type { CanvasImageAngleParams } from "@/components/canvas/canvas-node-angle-dialog";
-import type { NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
+import type { CanvasImageAngleParams, NodeGenerationInput } from "@/types/canvas";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
 import { imageNodeSizeFromRatio, nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
 import { batchCellAnchor, type BatchScroll } from "@/lib/canvas/canvas-batch-references";

@@ -2,12 +2,16 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"yingce/backend/internal/model"
 )
 
 func TestOpenAIImageRejectsInvalidSizeBeforeSubmission(t *testing.T) {
@@ -61,5 +65,89 @@ func TestImageSubmissionEOFIsNotAutomaticallyReplayed(t *testing.T) {
 	err := postJSON(context.Background(), providerConfig{BaseURL: server.URL}, "/v1/images/generations", map[string]string{"prompt": "cup"}, &map[string]interface{}{})
 	if err == nil || !strings.Contains(err.Error(), "连接提前关闭") || calls != 1 {
 		t.Fatalf("calls=%d error=%v", calls, err)
+	}
+}
+
+func TestLegacyImageURLWorkerCheckpointRecoversWithoutResubmission(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	svc, db := newMediaRecoveryTestService(t)
+	picture := mediaTestPNG(t)
+	const resultPath = "/private-result?token=legacy-image-signature"
+	var downloads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != resultPath {
+			t.Errorf("unexpected media request: %s %s", r.Method, r.URL.RequestURI())
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		if downloads.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(picture)
+	}))
+	defer server.Close()
+	config := providerConfig{BaseURL: server.URL}
+	task := seedMediaTask(t, db, config)
+	ctx := context.WithValue(withProviderAnalytics(context.Background(), svc, *task), mediaExecutionTaskKey{}, *task)
+	resultURL := server.URL + resultPath
+	result, err := imageDataURLs(ctx, config, imageResponse{Data: []map[string]interface{}{{"url": resultURL}}})
+	var delivery *mediaRecoveryError
+	if result != nil || !errors.As(err, &delivery) || !delivery.retryable {
+		t.Fatalf("expected retryable media delivery failure, got %v, %v", result, err)
+	}
+	saved, err := svc.repo.Task(task.ID)
+	if err != nil || saved.MediaRecoveryJSON == "" || strings.Contains(saved.MediaRecoveryJSON, resultPath) || saved.ResultJSON != "" {
+		t.Fatalf("expected encrypted checkpoint and no task result, err=%v", err)
+	}
+	result, err = svc.resumeTaskMedia(context.Background(), saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.finishTaskMediaRecovery(saved, result, nil); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := svc.repo.Task(task.ID)
+	if err != nil || completed.Status != model.TaskStatusSucceeded || downloads.Load() != 2 {
+		t.Fatalf("expected success after two downloads, downloads=%d err=%v", downloads.Load(), err)
+	}
+	if !strings.Contains(completed.ResultJSON, "/api/resources/") || strings.Contains(completed.ResultJSON, resultPath) {
+		t.Fatal("persisted result must only reference a server resource")
+	}
+}
+
+func TestGeminiImageFileDataDownloadsURLWithoutReturningIt(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	picture := mediaTestPNG(t)
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-goog-api-key") != "" || r.URL.RawQuery != "token=gemini-image-signature" {
+			t.Error("CDN download must preserve the signed query and omit the provider key")
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(picture)
+	}))
+	defer cdn.Close()
+	remote := cdn.URL + "/generated.png?token=gemini-image-signature"
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-goog-api-key") != "fixture-key" {
+			t.Error("Gemini request missed the provider key")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": []any{map[string]any{
+			"content": map[string]any{"parts": []any{map[string]any{"fileData": map[string]string{"fileUri": remote}}}},
+		}}})
+	}))
+	defer provider.Close()
+	result, err := runGeminiImageTask(context.Background(), canvasGenerationInput{
+		Prompt: "generate an image",
+		Config: providerConfig{BaseURL: provider.URL, APIKey: "fixture-key", APIFormat: "gemini", Model: "gemini-test"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	images, _ := result["images"].([]map[string]string)
+	if len(images) != 1 || images[0]["dataUrl"] != dataURL("image/png", picture) {
+		t.Fatal("Gemini fileData output must contain downloaded image bytes")
 	}
 }

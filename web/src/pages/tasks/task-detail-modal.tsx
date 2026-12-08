@@ -1,6 +1,6 @@
 import { App, Button } from "antd";
 import { AlertCircle, Bug, Copy, Maximize2, RefreshCw, RotateCcw, X } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { MediaPreview } from "@/components/media-preview";
@@ -11,6 +11,8 @@ import { generationErrorMessage } from "@/lib/generation-error";
 import { formatTaskKind, generationTaskShowsProgress, generationTaskStageLabel, generationTaskStatusLabel, mediaDeliverySummary } from "@/lib/generation-task-display";
 import { progressFillStyle } from "@/lib/progress-fill";
 import { formatTaskLog, type GenerationTask, type TaskLog } from "@/services/api/task-center";
+import { taskMediaSyncOutputs, type TaskMediaPreview } from "@/services/task-media-sync";
+import { TaskMediaSync } from "./task-media-sync";
 import { isTaskActive, isTaskFailed, isTaskRetryBlocked, providerCancelStatusLabel, taskAttentionReason, TaskBilling, taskKindIcon, TaskStatusPill, taskTone } from "./task-shared";
 
 type TaskDetailModalProps = {
@@ -94,12 +96,14 @@ function TaskDetailContent({
     onCopy: (value: string) => void;
 }) {
     const { t } = useTranslation();
+    const mediaSyncOutputs = useMemo(() => taskMediaSyncOutputs(task.resultJson), [task.resultJson]);
     const KindIcon = taskKindIcon(task);
     const active = isTaskActive(task);
     const failed = isTaskFailed(task);
     const retryBlocked = isTaskRetryBlocked(task);
     const stageLabel = generationTaskStageLabel(task);
     const mediaUrls = resultMediaUrls(task.resultJson);
+    const legacyGallery = mediaUrls.map((url): TaskGalleryItem => ({ key: url, preview: { status: "ready", url }, kind: isVideoResult(url, task.type) ? "video" : "image" }));
     const title = task.prompt || t("library.tasks.row.untitled");
     const parameters = taskParameterFields(task.inputJson);
     const facts: Array<{ label: string; value: string }> = [
@@ -161,12 +165,36 @@ function TaskDetailContent({
                         </div>
                     ) : null}
 
-                    {mediaUrls.length ? (
+                    {task.status === "succeeded" && mediaSyncOutputs.length ? (
+                        <TaskMediaSync
+                            key={task.id}
+                            taskId={task.id}
+                            outputs={mediaSyncOutputs}
+                            renderGallery={(outputs) => (
+                                <section className="task-detail-section">
+                                    <h3>{t("library.tasks.detail.generated")}</h3>
+                                    <TaskResultGallery
+                                        items={[
+                                            ...mediaSyncOutputs.map((output): TaskGalleryItem => ({
+                                                key: output.id,
+                                                kind: "image",
+                                                index: output.index,
+                                                preview: output.descriptor.origin === "cleaned" ? { status: "cleaned" } : outputs?.find(({ id }) => id === output.id)?.preview,
+                                            })),
+                                            ...legacyGallery,
+                                        ]}
+                                        title={title}
+                                        onPreview={onPreviewMedia}
+                                    />
+                                </section>
+                            )}
+                        />
+                    ) : legacyGallery.length ? (
                         <section className="task-detail-section">
                             <h3>{t("library.tasks.detail.generated")}</h3>
-                            <TaskResultGallery urls={mediaUrls} taskType={task.type} title={title} onPreview={onPreviewMedia} />
+                            <TaskResultGallery items={legacyGallery} title={title} onPreview={onPreviewMedia} />
                         </section>
-                    ) : task.status === "succeeded" && /image|video/.test(task.type) ? (
+                    ) : !mediaSyncOutputs.length && task.status === "succeeded" && /image|video/.test(task.type) ? (
                         <section className="task-detail-section">
                             <h3>{t("library.tasks.detail.generated")}</h3>
                             <div className="task-detail-empty">{t("library.tasks.detail.noMedia")}</div>
@@ -286,26 +314,39 @@ function TaskDetailContent({
 }
 
 /** 结果画廊：大图 + 缩略图切换；图片可再放大预览，视频直接带控件播放。 */
-function TaskResultGallery({ urls, taskType, title, onPreview }: { urls: string[]; taskType: string; title: string; onPreview: (media: { url: string; kind: "image" | "video"; title: string }) => void }) {
+type TaskGalleryItem = { key: string; kind: "image" | "video"; index?: number; preview?: TaskMediaPreview };
+
+function TaskResultGallery({ items, title, onPreview }: { items: TaskGalleryItem[]; title: string; onPreview: TaskDetailModalProps["onPreviewMedia"] }) {
     const { t } = useTranslation();
     const [index, setIndex] = useState(0);
-    const current = urls[Math.min(index, urls.length - 1)];
-    const currentIsVideo = isVideoResult(current, taskType);
+    const selectedIndex = Math.min(index, items.length - 1);
+    const current = items[selectedIndex];
+    const itemLabel = (item: TaskGalleryItem, itemIndex: number) => t("library.tasks.detail.generatedItem", { index: (item.index ?? itemIndex) + 1 });
+    const fallbackLabel = (item: TaskGalleryItem) => (item.preview?.status === "cleaned" ? "素材已清理" : item.preview ? t("library.tasks.row.previewUnavailable") : t("library.tasks.detail.loading"));
+    const url = current.preview?.status === "ready" ? current.preview.url : "";
     return (
         <div className="task-detail-gallery">
             <div className="task-detail-stage">
-                <MediaPreview key={current} src={current} kind={currentIsVideo ? "video" : "image"} alt={t("library.tasks.detail.generatedItem", { index: index + 1 })} controls={currentIsVideo} fallbackClassName="task-detail-stage-unavailable" />
-                {!currentIsVideo ? (
-                    <button type="button" className="task-detail-zoom" aria-label={t("library.tasks.row.previewImage")} title={t("library.tasks.row.previewImage")} onClick={() => onPreview({ url: current, kind: "image", title })}>
+                <MediaPreview
+                    key={`${current.key}:${url}`}
+                    src={url}
+                    kind={current.kind}
+                    alt={itemLabel(current, selectedIndex)}
+                    controls={current.kind === "video"}
+                    fallbackClassName="task-detail-stage-unavailable"
+                    fallbackLabel={url ? undefined : fallbackLabel(current)}
+                />
+                {url && current.kind === "image" ? (
+                    <button type="button" className="task-detail-zoom" aria-label={t("library.tasks.row.previewImage")} title={t("library.tasks.row.previewImage")} onClick={() => onPreview({ url, kind: "image", title })}>
                         <Maximize2 aria-hidden="true" />
                     </button>
                 ) : null}
             </div>
-            {urls.length > 1 ? (
+            {items.length > 1 ? (
                 <div className="task-detail-thumbs" role="group" aria-label={t("library.tasks.detail.generated")}>
-                    {urls.map((url, itemIndex) => (
-                        <button key={`${url}-${itemIndex}`} type="button" aria-pressed={itemIndex === index} aria-label={t("library.tasks.detail.generatedItem", { index: itemIndex + 1 })} onClick={() => setIndex(itemIndex)}>
-                            <MediaPreview src={url} kind={isVideoResult(url, taskType) ? "video" : "image"} loading="lazy" fallbackLabel={t("library.tasks.row.previewUnavailable")} />
+                    {items.map((item, itemIndex) => (
+                        <button key={item.key} type="button" aria-pressed={itemIndex === selectedIndex} aria-label={itemLabel(item, itemIndex)} onClick={() => setIndex(itemIndex)}>
+                            <MediaPreview src={item.preview?.status === "ready" ? item.preview.url : ""} kind={item.kind} loading="lazy" fallbackLabel={fallbackLabel(item)} />
                         </button>
                     ))}
                 </div>

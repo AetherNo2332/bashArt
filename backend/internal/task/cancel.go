@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 	"yingce/backend/internal/task/runtime"
 )
 
@@ -24,12 +23,12 @@ type CancelHost interface {
 
 // Canceller 负责任务取消写命令；上游取消与对账通过窄端口交给 app。
 type Canceller struct {
-	repo *repository.Repository
+	repo CancellationStore
 	host CancelHost
 }
 
-// NewCanceller 构造取消门面；repo 为空时显式失败。
-func NewCanceller(repo *repository.Repository, host CancelHost) *Canceller {
+// NewCanceller 构造取消门面；store 为空时显式失败。
+func NewCanceller(repo CancellationStore, host CancelHost) *Canceller {
 	return &Canceller{repo: repo, host: host}
 }
 

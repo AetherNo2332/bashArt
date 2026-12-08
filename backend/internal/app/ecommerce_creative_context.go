@@ -13,13 +13,11 @@ import (
 )
 
 func ecommerceDraftKnowledgeRequest(draft EcommerceDraft) EcommerceCreativeDirectionsRequest {
-	return EcommerceCreativeDirectionsRequest{ProductName: draft.ProductName, Category: draft.Category, Description: draft.Description, Claims: draft.Claims, Materials: draft.Materials, Colors: draft.Colors, Specifications: draft.Specifications, Platform: draft.Platform, Region: draft.Region, Language: draft.Language, ImageType: draft.ImageType, Count: draft.Count, Instruction: draft.Instruction, Style: draft.Style, StylePrompt: draft.StylePrompt, ReferenceMode: draft.ReferenceMode, Distribution: draft.TypeOptions["distribution"]}
+	return ecommerceagent.DraftKnowledgeRequest(draft)
 }
 
 // Search only reviewed, unexpired entries from enabled sources. Built-in methods
 // remain available without importing arbitrary content or inventing product facts.
-const ecommerceKnowledgeSelectionLimit = 24
-
 type ecommerceKnowledgeRetrieval struct {
 	Category string
 	Selected []model.EcommerceKnowledgeEntry
@@ -37,7 +35,7 @@ func (s *Service) retrieveEcommerceKnowledge(req EcommerceCreativeDirectionsRequ
 	if err != nil {
 		return nil, err
 	}
-	category := ecommerceProductCategory(req)
+	category := ecommerceagent.ProductCategory(req)
 	query := strings.Join([]string{req.ProductName, req.Category, req.Description, req.Instruction, req.Style, req.StylePrompt, req.MaterialPlan, ecommerceKnowledgeContentType(req), req.Platform}, " ")
 	platform := strings.TrimSpace(req.Platform)
 	if platform == "" {
@@ -76,7 +74,7 @@ func (s *Service) retrieveEcommerceKnowledge(req EcommerceCreativeDirectionsRequ
 		if (entry.SourceID == industryTaxonomySourceID || entry.SourceID == ecommerceBuiltinSourceID("KB19")) && !industryIDs[entry.ID] {
 			return false
 		}
-		return ecommerceKnowledgeSkillEnabled(entry, skillPolicy, req) && (entry.Category == "general" || entry.Category == category || entry.KnowledgeType == "category_taxonomy" || entry.KnowledgeType == "industry_method") && jsonArrayContains(entry.PlatformsJSON, platform) && jsonArrayContains(entry.LanguagesJSON, req.Language) && jsonArrayContains(entry.RegionsJSON, req.Region)
+		return ecommerceagent.KnowledgeSkillEnabled(entry, skillPolicy, req) && (entry.Category == "general" || entry.Category == category || entry.KnowledgeType == "category_taxonomy" || entry.KnowledgeType == "industry_method") && ecommerceknowledge.ArrayContainsJSON(entry.PlatformsJSON, platform) && ecommerceknowledge.ArrayContainsJSON(entry.LanguagesJSON, req.Language) && ecommerceknowledge.ArrayContainsJSON(entry.RegionsJSON, req.Region)
 	}
 	matched := []model.EcommerceKnowledgeEntry{}
 	for _, entry := range entries {
@@ -90,7 +88,7 @@ func (s *Service) retrieveEcommerceKnowledge(req EcommerceCreativeDirectionsRequ
 			matched = append(matched, entry)
 		}
 	}
-	matched = append(matched, ecommerceOriginalVisualKnowledge(req)...)
+	matched = append(matched, ecommerceagent.OriginalVisualKnowledge(req)...)
 	lowered := strings.ToLower(query)
 	scores := make(map[string]int, len(matched))
 	for _, entry := range matched {
@@ -100,46 +98,8 @@ func (s *Service) retrieveEcommerceKnowledge(req EcommerceCreativeDirectionsRequ
 		}
 	}
 	sort.SliceStable(matched, func(i, j int) bool { return scores[matched[i].ID] > scores[matched[j].ID] })
-	result.Selected = selectEcommerceKnowledge(matched, ecommerceKnowledgeSelectionLimit)
+	result.Selected = ecommerceknowledge.SelectRanked(matched, ecommerceknowledge.SelectionLimit)
 	return result, nil
-}
-
-// selectEcommerceKnowledge combines two layers:
-//   - the built-in KB01-KB10 library: the best entry of
-//     each KB domain, so every domain reaches the planner and an administrator
-//     can disable or reject it;
-//   - request-level original methods and reviewed community sources: the
-//     previous rule of at most two per type and ten in total.
-//
-// KB entries come first so direction knowledge bases prefer them.
-func selectEcommerceKnowledge(ranked []model.EcommerceKnowledgeEntry, limit int) []model.EcommerceKnowledgeEntry {
-	selected, domains, types := []model.EcommerceKnowledgeEntry{}, map[string]bool{}, map[string]int{}
-	originals := []model.EcommerceKnowledgeEntry{}
-	for _, entry := range ranked {
-		if !strings.HasPrefix(entry.SourceID, ecommerceBuiltinKnowledgePrefix) {
-			if types[entry.KnowledgeType] < 2 && len(originals) < 10 {
-				originals = append(originals, entry)
-				types[entry.KnowledgeType]++
-			}
-			continue
-		}
-		if domain := ecommerceEntryDomain(entry); !domains[domain] && len(selected) < limit-6 {
-			domains[domain] = true
-			selected = append(selected, entry)
-		}
-	}
-	selected = append(selected, originals...)
-	if len(selected) > limit {
-		selected = selected[:limit]
-	}
-	return selected
-}
-
-func ecommerceEntryDomain(entry model.EcommerceKnowledgeEntry) string {
-	if entry.KnowledgeDomain != "" {
-		return entry.KnowledgeDomain
-	}
-	return ecommerceKnowledgeDomain(entry.KnowledgeType, entry.Category)
 }
 
 func (s *Service) ecommerceCreativeContext(req EcommerceCreativeDirectionsRequest) (string, []model.EcommerceKnowledgeEntry, error) {
@@ -148,7 +108,7 @@ func (s *Service) ecommerceCreativeContext(req EcommerceCreativeDirectionsReques
 		return "", nil, err
 	}
 	category, selected := retrieval.Category, retrieval.Selected
-	data, _ := json.Marshal(promptKnowledgeContext(selected))
+	data, _ := json.Marshal(ecommerceagent.PromptKnowledgeContext(selected))
 	product := strings.Join([]string{req.Category, req.ProductName, req.Description}, " ")
 	kind := ecommerceKnowledgeContentType(req)
 	builtin := ecommerceagent.ProductCreativeKnowledge(product, kind)

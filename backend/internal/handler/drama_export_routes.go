@@ -6,9 +6,17 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerDramaExportRoutes(r *gin.RouterGroup, svc *service.Service) {
+// dramaExportService 是导出路由消费的窄接口：准备归档与按清单写出分开。
+type dramaExportService interface {
+	dramaAuth
+	dramaArchiveWriter
+	PrepareDramaJianyingDraft(userID, projectID, episodeID string, req service.DramaJianyingDraftRequest) (*service.DramaArchive, error)
+	PrepareDramaAssetPackage(userID, projectID string, req service.DramaAssetPackageRequest) (*service.DramaArchive, error)
+}
+
+func registerDramaExportRoutes(r *gin.RouterGroup, svc dramaExportService) {
 	r.POST("/dramas/:id/episodes/:episodeId/jianying-draft", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := svc.CurrentUser(sessionCookie(c))
 		if err != nil {
 			failService(c, err)
 			return
@@ -23,7 +31,7 @@ func registerDramaExportRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 	// 打包资产：表单字段 episodeId 可重复，media=1 打包媒体文件，prompts=1 打包提示词。
 	r.POST("/dramas/:id/asset-package", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := svc.CurrentUser(sessionCookie(c))
 		if err != nil {
 			failService(c, err)
 			return
