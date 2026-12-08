@@ -13,6 +13,13 @@
 - 架构账：capability 基线 83 → 76，app 生产文件 624 → 606，project baseline 3 条下调/删除；短剧 materializer 接入生产 `SinkRouter`。
 - 未完成：`internal/agent` 未落地、`internal/app` 未清零、真实 PostgreSQL/Redis 与浏览器验收未跑；Stage 2/3 见 `docs/design/phase2-o3-de-stage0-stage1-closeout-2026-12-08.md`。
 
+## v1.8.3(2697a16)
+
+- 新增 `backend/internal/eventbus` 通用事件通道基础能力包：提供 `Scope`、`Envelope`、不透明游标、显式游标合并策略（`CursorMax` / `CursorHeaderFirst`）、进程内回放窗口、去重、可选 Redis 扇出接口与 SSE/WS 传输原语（零业务域/`repository`/`app` 依赖），并在 `package_roles.go` 登记角色。
+- 新增前端 `web/src/lib/event-bus/`（契约、`scopeKey`、代次 `EpochGuard`、单调游标与 FIFO 去重窗）与 `web/src/services/event-bus/`（SSE/WS 传输、45s watchdog、指数退避、同标签 `local-bus` 与建连/abort 生命周期治理）。
+- 完成前端 Wave F2 消费端传输收归：`canvas-realtime-client`、`sdk/agent/client`、`services/api/agent` 与 `services/api/task-center` 接入事件总线传输层（保留 `Receipt.Changes`、Agent wake 与任务状态机业务语义在原域）；补充 `docs/design/topic-f-eventbus-construction-and-parallel-plan-2026-12-08.md`。
+- 本分支为 Wave F1+F2 阶段存档：Go `build/vet/architecture/eventbus`、前端 75+64 项定向测试、`typecheck` 与 `eslint` 通过；后端 `handler`/`canvas`/`cmd/server` 接线、双端 E4 守卫（Wave F3）、全量 `web` 回归与真实浏览器/跨进程联调留待与 Phase 2 合流后完成。
+
 ## v1.8.3(47cdaf2)
 
 - 修复两处 CI 基线红灯：`cmd/migrate-sqlite-postgres` 补齐 `task_control_bindings`、`task_idempotency` 表清单；Web 两份 Agent 面板 harness 改为引入真实 `user-data-sync` 再覆写，恢复 `runCanvasEventCatchUp` 导出。SQLite 迁移列表用例与两份面板测试转绿；PG 集成用例因本机无 DSN 仍跳过。

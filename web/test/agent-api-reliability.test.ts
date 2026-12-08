@@ -20,6 +20,7 @@ writeFileSync(
     readFileSync(new URL("services/api/agent.ts", root), "utf8")
         .replace('"@/services/api/request"', JSON.stringify(requestPath))
         .replace('"@/services/api/task-text-stream"', JSON.stringify(fileURLToPath(new URL("services/api/task-text-stream.ts", root))))
+        .replace('"@/services/event-bus/sse-transport"', JSON.stringify(fileURLToPath(new URL("services/event-bus/sse-transport.ts", root))))
         .replace('"@/sdk/agent/client"', JSON.stringify(fileURLToPath(new URL("sdk/agent/client.ts", root))))
         .replace('"@/sdk/agent/http-transport"', JSON.stringify(join(dir, "agent-http-transport.ts"))),
 );
@@ -121,6 +122,55 @@ describe("Agent SSE recovery", () => {
         const result = observe();
         expect(await result.done).toMatchObject({ status });
         expect(requests).toBe(1);
+        expect(result.statuses.at(-1)).toBe("disconnected");
+    });
+
+    it("resets the failure budget on healthy comment heartbeats", async () => {
+        const nativeNow = Date.now;
+        let now = 1_700_000_000_000;
+        Date.now = () => now;
+        try {
+            let calls = 0;
+            globalThis.fetch = (async () => {
+                calls++;
+                if (calls === 6) return stream(snapshot("completed"));
+                let timer: ReturnType<typeof setTimeout>;
+                return new Response(
+                    new ReadableStream({
+                        start(controller) {
+                            controller.enqueue(new TextEncoder().encode(snapshot("running")));
+                            timer = nativeTimer(() => {
+                                now += 31_000;
+                                controller.enqueue(new TextEncoder().encode(": heartbeat\n\n"));
+                                timer = nativeTimer(() => controller.close(), 2);
+                            }, 2);
+                        },
+                        cancel() {
+                            clearTimeout(timer);
+                        },
+                    }),
+                    { headers: { "content-type": "text/event-stream" } },
+                );
+            }) as typeof fetch;
+            const result = observe();
+            expect(await result.done).toBeUndefined();
+            expect(calls).toBe(6);
+            expect(result.events.some((e) => e.type === "run_status" && e.payload.status === "completed")).toBe(true);
+        } finally {
+            Date.now = nativeNow;
+        }
+    });
+
+    it("retries a 200 response that is not an event stream before disconnecting", async () => {
+        let requests = 0;
+        globalThis.fetch = (async () => {
+            requests++;
+            return new Response("", { status: 200, headers: { "content-type": "text/plain" } });
+        }) as typeof fetch;
+        const result = observe();
+        expect(await result.done).toMatchObject({ status: 200 });
+        expect(requests).toBe(5);
+        expect(delays.filter((ms) => ms !== 45_000)).toHaveLength(4);
         expect(result.statuses.at(-1)).toBe("disconnected");
     });
 
