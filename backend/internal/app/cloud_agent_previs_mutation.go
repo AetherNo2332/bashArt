@@ -434,13 +434,6 @@ func cloudAgentPrevisOptionalVec3(value *[]float64, label string) error {
 	return cloudAgentPrevisValidateVec3(*value, label)
 }
 
-func cloudAgentPrevisTextPointer(value *string, label string, maxRunes int) error {
-	if value == nil {
-		return nil
-	}
-	return cloudAgentPrevisValidateText(*value, label, maxRunes, false)
-}
-
 func cloudAgentPrevisCanvas(repo *repository.Repository, userID, canvasID string) (*model.CanvasProject, map[string]any, error) {
 	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {

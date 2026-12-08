@@ -343,7 +343,8 @@ func (a *canvasCommandAdapter) Prepare(ctx context.Context, runtime canvascomman
 // FilterPort：管道过滤段走画布域的文本口径（head/tail/grep/wc），
 // 输入来自前一段交付的文本而非字段文件路径。
 func (a *canvasCommandAdapter) Filter(ctx context.Context, name string, args []string, numbered bool, source, input string) (string, error) {
-	return canvasCommandFilterText(name, args, numbered, source, input)
+	out, err := agentadapter.FilterText(name, args, numbered, source, input)
+	return out, canvasCommandCompatError(err)
 }
 
 // --- ReadFootprintPort / ReadLedgerPort：字段级足迹接到 4AI 读账本 ---
