@@ -3,6 +3,13 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 工作台与认证端口接线
+
+- 工作台 HTTP 路由通过 `CurrentUserReader`、目录端口、任务端口和运行时策略端口接入。组合根装配工作台目录、管理员审计、资源访问签发和功能开关。项目归属、生成准入、模型选择、批次幂等及平台提交继续由现有创作平台适配器执行，纯参数和素材槽位转换进入工作台域。
+- 登录、注册、密码重置、会话、个人资料、头像及 LinuxDO/OIDC 回调通过认证端口直接调用 auth 域。认证宿主配置、短信实例和现有财务设置、导入调用所需的兼容入口收敛在既有 `auth_profile.go`。删除 `auth_bridge.go`、`workbench_bridge.go` 和无调用的 `profile_avatar.go`，app 生产文件清单由 537 收紧至 534。handler service 棘轮由 175 收紧至 165 项，并删除三处已解决的行数豁免。
+- VM3 预检已通过架构扫描、组合根、workbench/auth/identity 包测试、认证与工作台 handler 定向回归及 app 工作台定向回归。覆盖匿名与普通用户拒绝、会话展示、退出清理、OAuth 状态绑定与审计、功能开关、跨账号项目拒绝、任务幂等和素材槽位。最终 commit 的指定验收命令与实际输出记录在本批 Agent HUD 回执。
+- [ ] 浏览器人工确认登录注册、资料与头像修改、OIDC/LinuxDO 登录、工作台目录管理和生成提交。真实 PostgreSQL/Redis、外部身份提供方、邮件短信和真实模型联调待执行。`internal/app` 全量测试按本批约束留待后续。
+
 ## PR #9 · 画布事件、工具与技能端口接线
 
 - 三条 HTTP 链路通过 handler 自有接口注入，`cmd/server` 组装普通技能、管理技能、工具和画布事件读面。删除 `canvas_events_bridge.go`、`tools_bridge.go`、`skills_bridge.go` 和已迁出管理权限、审计实现的 `admin_skills.go`，清理 service 中 43 个废弃再导出。handler service 棘轮从 185 收紧至 175 项，app 生产文件清单从 541 收紧至 537，删除技能路由长函数行数豁免。

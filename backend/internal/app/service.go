@@ -31,7 +31,6 @@ import (
 	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
-	"yingce/backend/internal/workbench"
 )
 
 type Service struct {
@@ -96,7 +95,6 @@ type Service struct {
 	sms                      *sms.Service
 	canvas                   *canvas.Service
 	canvasRealtime           *canvas.RealtimeHub
-	workbench                *workbench.Service
 	// 以下为云端 Agent 运行时：独立 Node Worker（agent/）领取运行，后端负责调度、
 	// 画布命令、工具操作与消息队列。
 	agentSkillDefaultsMu     sync.Mutex
@@ -266,7 +264,6 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.auth.SetSMSDelivery(service.sms)
 	service.canvas = canvas.New(service.repo, canvasHost{svc: service})
 	service.canvasRealtime = canvasRealtime
-	service.workbench = workbench.New(service.repo, workbenchAdminGate{svc: service}, workbenchAdminGate{svc: service})
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
 	// Agent 的画布命令与任务回写链路在构造期一次性建立，避免请求并发时惰性初始化竞争。
 	service.CanvasCommandServices()

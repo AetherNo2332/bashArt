@@ -24,6 +24,7 @@ import (
 	"yingce/backend/internal/skills"
 	"yingce/backend/internal/tools"
 	"yingce/backend/internal/updaterclient"
+	"yingce/backend/internal/workbench"
 
 	"github.com/gin-gonic/gin"
 )
@@ -112,7 +113,7 @@ func run(ctx context.Context) error {
 	r.Use(corsMiddleware, status.drainEventStreams)
 	api := r.Group("/api")
 	registerSystemStatusRoutes(api, status)
-	handler.RegisterOAuthCallbackRoutes(r, svc)
+	handler.RegisterOAuthCallbackRoutes(r, domains.ports.Auth.Auth)
 	handler.RegisterCanvasAPI(api, svc, domains.ports)
 	// Pi worker 桥接挂在 /api 之外，公网 web 代理不转发；仅 Compose 内网的 agent 服务访问。
 	handler.RegisterInternalAgentRoutes(r, svc)
@@ -156,8 +157,8 @@ func run(ctx context.Context) error {
 	return nil
 }
 
-func ensureBuiltinWorkbenchCatalog(svc *service.Service) error {
-	return svc.EnsureBuiltinWorkbenchCatalog()
+func ensureBuiltinWorkbenchCatalog(repo *repository.Repository) error {
+	return workbench.New(repo, nil, nil).EnsureBuiltinCatalog()
 }
 
 func prepareTaskServices(svc *service.Service, repo *repository.Repository, dataDir string) error {
@@ -369,7 +370,7 @@ func initializeBuiltinCatalogs(svc *service.Service, repo *repository.Repository
 	if err := tools.EnsureBuiltinTools(repo); err != nil {
 		return err
 	}
-	if err := ensureBuiltinWorkbenchCatalog(svc); err != nil {
+	if err := ensureBuiltinWorkbenchCatalog(repo); err != nil {
 		return err
 	}
 	// Initialize the shipped domains and industry dictionary before accepting

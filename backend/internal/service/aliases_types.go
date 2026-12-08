@@ -3,17 +3,13 @@ package service
 import (
 	"yingce/backend/internal/app"
 	"yingce/backend/internal/ark"
+	"yingce/backend/internal/auth"
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/generation"
 )
 
 type AgentAvatarBundleManifest = app.AgentAvatarBundleManifest
 type AgentAvatarBundleImport = app.AgentAvatarBundleImport
-
-const (
-	WorkbenchKindImage = app.WorkbenchKindImage
-	WorkbenchKindVideo = app.WorkbenchKindVideo
-)
 
 type (
 	EcommerceAgentError                    = app.EcommerceAgentError
@@ -103,8 +99,6 @@ type (
 	AssetCandidateInput                    = app.AssetCandidateInput
 	AssetsSyncRequest                      = app.AssetsSyncRequest
 	AuthError                              = app.AuthError
-	AuthSessionResult                      = app.AuthSessionResult
-	AuthUser                               = app.AuthUser
 	BillingOrderPage                       = app.BillingOrderPage
 	BindCharacterVoiceRequest              = app.BindCharacterVoiceRequest
 	BulkDisableUsersRequest                = app.BulkDisableUsersRequest
@@ -189,8 +183,8 @@ type (
 	EagleItem                              = app.EagleItem
 	EagleItemQuery                         = app.EagleItemQuery
 	EagleLibrary                           = app.EagleLibrary
-	EmailCodeCooldownError                 = app.EmailCodeCooldownError
-	EmailSettingRequest                    = app.EmailSettingRequest
+	EmailCodeCooldownError                 = auth.EmailCodeCooldownError
+	EmailSettingRequest                    = auth.EmailSettingRequest
 	ErrorReason                            = app.ErrorReason
 	FeatureAvailability                    = app.FeatureAvailability
 	ImageCapabilityConfig                  = generation.ImageCapabilityConfig
@@ -200,23 +194,15 @@ type (
 	ImageSizePreset                        = generation.ImageSizePreset
 	ImportProjectUnitsRequest              = app.ImportProjectUnitsRequest
 	InputConstraint                        = app.InputConstraint
-	LibTVImportRequest                     = app.LibTVImportRequest
-	LibTVImportResult                      = app.LibTVImportResult
-	LibTVCanvasConnection                  = app.LibTVCanvasConnection
-	LibTVCanvasNode                        = app.LibTVCanvasNode
-	LibTVImportIssue                       = app.LibTVImportIssue
-	LibTVImportMetadata                    = app.LibTVImportMetadata
-	LibTVImportWarning                     = app.LibTVImportWarning
-	LibTVSettingRequest                    = app.LibTVSettingRequest
+	LibTVImportRequest                     = auth.LibTVImportRequest
+	LibTVSettingRequest                    = auth.LibTVSettingRequest
 	LinkCanvasUnitRequest                  = app.LinkCanvasUnitRequest
 	LinkProjectAssetRequest                = app.LinkProjectAssetRequest
 	LinkShotAssetRequest                   = app.LinkShotAssetRequest
-	LinuxDOCallbackResult                  = app.LinuxDOCallbackResult
-	LinuxDOSettingRequest                  = app.LinuxDOSettingRequest
+	LinuxDOSettingRequest                  = auth.LinuxDOSettingRequest
 	LogicalModelQuote                      = app.LogicalModelQuote
 	LogicalModelRequest                    = app.LogicalModelRequest
 	LogicalRouteRequest                    = app.LogicalRouteRequest
-	LoginRequest                           = app.LoginRequest
 	ModelCapabilityConfig                  = generation.ModelCapabilityConfig
 	ModelCatalogResponse                   = app.ModelCatalogResponse
 	ModelCatalogSource                     = app.ModelCatalogSource
@@ -230,7 +216,6 @@ type (
 	OptionConstraint                       = app.OptionConstraint
 	OutboundHeader                         = app.OutboundHeader
 	ParameterSupport                       = generation.ParameterSupport
-	PasswordResetRequest                   = app.PasswordResetRequest
 	PaymentCheckoutView                    = app.PaymentCheckoutView
 	PaymentOrderView                       = app.PaymentOrderView
 	PaymentProviderView                    = app.PaymentProviderView
@@ -263,7 +248,6 @@ type (
 	ProviderTaskQueryResult                = app.ProviderTaskQueryResult
 	PublicAppearanceSetting                = app.PublicAppearanceSetting
 	PublicArkPrivateAssetSetting           = app.PublicArkPrivateAssetSetting
-	PublicAuthSettings                     = app.PublicAuthSettings
 	PublicCanvasShare                      = app.PublicCanvasShare
 	PublicChannelCatalog                   = app.PublicChannelCatalog
 	PublicChannelModel                     = app.PublicChannelModel
@@ -271,10 +255,7 @@ type (
 	PublicChannelModelPriceTier            = app.PublicChannelModelPriceTier
 	PublicCreditPolicy                     = app.PublicCreditPolicy
 	PublicDrawingEngineSetting             = app.PublicDrawingEngineSetting
-	PublicEmailSetting                     = app.PublicEmailSetting
 	PublicFeatureAvailability              = app.PublicFeatureAvailability
-	PublicLibTVSetting                     = app.PublicLibTVSetting
-	PublicLinuxDOSetting                   = app.PublicLinuxDOSetting
 	PublicLogicalModel                     = app.PublicLogicalModel
 	PublicLogicalModelPriceTier            = app.PublicLogicalModelPriceTier
 	PublicModelAvailability                = app.PublicModelAvailability
@@ -282,13 +263,11 @@ type (
 	PublicModelAvailabilityDay             = app.PublicModelAvailabilityDay
 	PublicModelChannel                     = app.PublicModelChannel
 	PublicOSSSetting                       = app.PublicOSSSetting
-	PublicRegistrationSetting              = app.PublicRegistrationSetting
 	PublicRuntimeLimits                    = app.PublicRuntimeLimits
 	PublicRuntimePolicySetting             = app.PublicRuntimePolicySetting
 	RedeemBatchPage                        = app.RedeemBatchPage
-	RegisterRequest                        = app.RegisterRequest
 	RegisterTaskOutputRequest              = app.RegisterTaskOutputRequest
-	RegistrationSettingRequest             = app.RegistrationSettingRequest
+	RegistrationSettingRequest             = auth.RegistrationSettingRequest
 	ReorderProjectUnitsRequest             = app.ReorderProjectUnitsRequest
 	ReplaceCharacterRepresentationsRequest = app.ReplaceCharacterRepresentationsRequest
 	ReplaceProjectUnitShotInput            = app.ReplaceProjectUnitShotInput
@@ -324,13 +303,7 @@ type (
 	SystemPerformanceMemory                = app.SystemPerformanceMemory
 	SystemPerformanceRedis                 = app.SystemPerformanceRedis
 	SystemPerformanceRedisPool             = app.SystemPerformanceRedisPool
-	TapNowImportRequest                    = app.TapNowImportRequest
-	TapNowImportResult                     = app.TapNowImportResult
-	TapNowCanvasConnection                 = app.TapNowCanvasConnection
-	TapNowCanvasNode                       = app.TapNowCanvasNode
-	TapNowImportIssue                      = app.TapNowImportIssue
-	TapNowImportMetadata                   = app.TapNowImportMetadata
-	TapNowImportWarning                    = app.TapNowImportWarning
+	TapNowImportRequest                    = auth.TapNowImportRequest
 	TaskBillingSummary                     = app.TaskBillingSummary
 	TaskClientContext                      = app.TaskClientContext
 	TaskListOptions                        = app.TaskListOptions
@@ -358,11 +331,6 @@ type (
 	PublicUserGroup                        = app.PublicUserGroup
 	PaymentSettings                        = app.PaymentSettings
 	UpdateWorkflowStepRequest              = app.UpdateWorkflowStepRequest
-	WorkbenchToolInput                     = app.WorkbenchToolInput
-	WorkbenchPresetInput                   = app.WorkbenchPresetInput
-	WorkbenchToolView                      = app.WorkbenchToolView
-	WorkbenchPresetView                    = app.WorkbenchPresetView
-	WorkbenchTaskInput                     = app.WorkbenchTaskInput
 	UserAnnouncementFeed                   = app.UserAnnouncementFeed
 	UserAssetPage                          = app.UserAssetPage
 	UserAssetPageFilter                    = app.UserAssetPageFilter

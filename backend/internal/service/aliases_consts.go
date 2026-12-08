@@ -1,6 +1,9 @@
 package service
 
-import "yingce/backend/internal/app"
+import (
+	"yingce/backend/internal/app"
+	"yingce/backend/internal/auth"
+)
 
 const (
 	AgentAvatarBundleMaxBytes          = app.AgentAvatarBundleMaxBytes
@@ -86,6 +89,6 @@ const (
 	ReasonTimeout                      = app.ReasonTimeout
 	ReasonUnauthorized                 = app.ReasonUnauthorized
 	ReasonUnavailable                  = app.ReasonUnavailable
-	SessionCookieName                  = app.SessionCookieName
+	SessionCookieName                  = auth.SessionCookieName
 	WorkflowPluginRunningHub           = app.WorkflowPluginRunningHub
 )

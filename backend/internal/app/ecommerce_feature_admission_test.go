@@ -157,7 +157,7 @@ func TestEcommerceDisabledWritesKeepHistoryAndManualRetryGate(t *testing.T) {
 	if _, err := s.Task("user", task.ID); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{WorkbenchKindImage, WorkbenchKindVideo} {
+	for _, kind := range []string{model.WorkbenchKindImage, model.WorkbenchKindVideo} {
 		if _, err := s.WorkbenchTasks("user", kind, false, 10); err != nil {
 			t.Fatalf("history %s: %v", kind, err)
 		}

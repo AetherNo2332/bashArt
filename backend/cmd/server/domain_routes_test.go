@@ -100,6 +100,7 @@ func TestCanvasAPIDomainPorts(t *testing.T) {
 	assertPoseLibraryDomainRoutes(t, db, dataDir, call)
 	assertNotificationDomainRoutes(t, db, call)
 	assertStep3DomainRoutes(t, db, call)
+	assertStep4DomainRoutes(t, call)
 	call(http.MethodGet, "/api/skills/curation", "", "", http.StatusUnauthorized)
 	call(http.MethodGet, "/api/skills/curation", "", "user", http.StatusOK)
 	call(http.MethodGet, "/api/admin/skill-curation", "", "user", http.StatusForbidden)

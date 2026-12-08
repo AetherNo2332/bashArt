@@ -10,8 +10,10 @@ import (
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
+	"yingce/backend/internal/workbench"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
@@ -51,7 +53,16 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 	router := gin.New()
 	group := router.Group("/api")
 	RegisterEcommerceRoutes(group, svc)
-	RegisterWorkbenchRoutes(group, svc)
+	RegisterWorkbenchRoutes(group, svc, WorkbenchPorts{
+		Catalog: workbench.New(repository.New(db), nil, svc, workbench.FeatureGateFunc(func(kind string) error {
+			feature := platform.FeatureImageWorkbench
+			if kind == workbench.KindVideo {
+				feature = platform.FeatureVideoWorkbench
+			}
+			return svc.RequireFeature(feature)
+		})),
+		Tasks: svc, Runtime: svc,
+	})
 	for _, tc := range []struct {
 		method, path, body string
 		anonymous          bool
@@ -63,6 +74,8 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 		{method: "POST", path: "/ecommerce/projects/commerce-project/tasks", body: `{}`, status: 403},
 		{method: "POST", path: "/ecommerce/creative-directions", body: `{}`, status: 403},
 		{method: "POST", path: "/workbench/tasks", body: `{"kind":"image","ecommerceProjectId":"commerce-project","prompt":"test"}`, status: 403},
+		{method: "GET", path: "/workbench/tools?kind=image", status: 403},
+		{method: "GET", path: "/workbench/tools?kind=video", status: 403},
 		{method: "GET", path: "/ecommerce/projects", status: 200},
 		{method: "GET", path: "/ecommerce/projects/commerce-project", status: 200},
 		{method: "GET", path: "/workbench/tasks?kind=image", status: 200},

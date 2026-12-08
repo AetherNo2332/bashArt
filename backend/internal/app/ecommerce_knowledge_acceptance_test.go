@@ -14,6 +14,7 @@ import (
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/workbench"
 )
 
 type acceptanceProduct struct {
@@ -451,7 +452,7 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 	if !strings.Contains(plan.Images[0].Prompt, "本轮已选Skills图片执行约束") {
 		t.Fatal("managed skill execution rules did not reach image prompt")
 	}
-	imageTask, err := svc.CreateWorkbenchTask("user", WorkbenchTaskInput{Kind: WorkbenchKindImage, Prompt: plan.Images[0].Prompt, Model: "gpt-image-2", ChannelID: "image-channel", Parameters: map[string]any{"size": "1024x1024", "count": 1}}, "", "")
+	imageTask, err := svc.CreateWorkbenchTask("user", workbench.TaskInput{Kind: workbench.KindImage, Prompt: plan.Images[0].Prompt, Model: "gpt-image-2", ChannelID: "image-channel", Parameters: map[string]any{"size": "1024x1024", "count": 1}}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

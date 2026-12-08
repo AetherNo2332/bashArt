@@ -226,14 +226,6 @@
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
-      "id": "internal/handler/auth.go:RegisterAuthRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/auth.go:RegisterOAuthCallbackRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
       "id": "internal/handler/auth.go:RegisterSystemProxyRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
@@ -242,27 +234,11 @@
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
-      "id": "internal/handler/auth.go:linuxDOCallbackHandler",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
       "id": "internal/handler/auth.go:proxySystemRequest",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
       "id": "internal/handler/auth.go:proxySystemRequestPath",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/auth_oidc.go:registerOIDCRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/auth_profile.go:registerAuthProfileRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/auth_registration.go:registerAuthRegistrationRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
@@ -683,22 +659,6 @@
     },
     {
       "id": "internal/handler/wallet_routes.go:registerWalletRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/workbench.go:RegisterWorkbenchRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/workbench.go:handleCreateWorkbenchTaskRoute",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/workbench.go:setWorkbenchPresetState",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/workbench.go:setWorkbenchToolState",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     }
   ]

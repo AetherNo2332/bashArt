@@ -26,9 +26,9 @@ func workbenchPlatformFixture(t *testing.T) *platformImageFixture {
 	return f
 }
 
-func workbenchImageRequest(f *platformImageFixture, batchID string, index, count int) WorkbenchTaskInput {
-	return WorkbenchTaskInput{
-		Kind: WorkbenchKindImage, Prompt: "白底陶瓷杯", Model: f.modelKey, ChannelID: f.channelID,
+func workbenchImageRequest(f *platformImageFixture, batchID string, index, count int) workbench.TaskInput {
+	return workbench.TaskInput{
+		Kind: workbench.KindImage, Prompt: "白底陶瓷杯", Model: f.modelKey, ChannelID: f.channelID,
 		Parameters: map[string]any{"size": "1024x1024"},
 		References: []workbench.TaskReference{{ResourceID: f.referenceID, Kind: "image", Role: "reference"}},
 		Batch:      &workbench.TaskBatch{ID: batchID, Index: index, Count: count},
@@ -42,7 +42,7 @@ func TestWorkbenchSubmitsThroughPlatform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if task.WorkbenchKind != WorkbenchKindImage || task.BillingOrderID == "" {
+	if task.WorkbenchKind != workbench.KindImage || task.BillingOrderID == "" {
 		t.Fatalf("workbench task: %+v", task)
 	}
 	f.runQueued(t)
@@ -61,7 +61,7 @@ func TestWorkbenchSubmitsThroughPlatform(t *testing.T) {
 		t.Fatalf("batch aggregate: %+v %v", aggregate, err)
 	}
 	// 工作台列表仍能看到这条任务（批次归组靠既有 workbench_kind 与 metadata）。
-	list, err := f.svc.WorkbenchTasks("user-a", WorkbenchKindImage, false, 10)
+	list, err := f.svc.WorkbenchTasks("user-a", workbench.KindImage, false, 10)
 	if err != nil || len(list) != 1 || list[0].ID != task.ID {
 		t.Fatalf("workbench list: %+v %v", list, err)
 	}
@@ -120,5 +120,24 @@ func TestWorkbenchWithoutBatchKeepsCreatingNewTasks(t *testing.T) {
 	b, err := f.svc.CreateWorkbenchTask("user-a", req, "", "")
 	if err != nil || a.ID == b.ID {
 		t.Fatalf("unbatched submits must create separate tasks: %s %s %v", a.ID, b.ID, err)
+	}
+}
+
+func TestWorkbenchRejectsForeignEcommerceProjectBeforeSubmission(t *testing.T) {
+	f := workbenchPlatformFixture(t)
+	project := &model.EcommerceProject{ID: "foreign-project", UserID: "other", Name: "foreign", DraftJSON: "{}", PlanJSON: "{}"}
+	if err := f.db.Create(project).Error; err != nil {
+		t.Fatal(err)
+	}
+	req := workbenchImageRequest(f, "batch-0003", 0, 1)
+	req.EcommerceProjectID = project.ID
+	if _, err := f.svc.CreateWorkbenchTask("user-a", req, "", ""); err == nil {
+		t.Fatal("foreign ecommerce project must reject workbench submission")
+	}
+	if got := platformCount(t, f.db, &model.Task{}, "user_id = ?", "user-a"); got != 0 {
+		t.Fatalf("rejected submission created %d tasks", got)
+	}
+	if got := platformCount(t, f.db, &model.BillingOrder{}, "user_id = ?", "user-a"); got != 0 {
+		t.Fatalf("rejected submission created %d billing orders", got)
 	}
 }

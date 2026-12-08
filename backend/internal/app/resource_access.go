@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -14,6 +15,25 @@ import (
 type ResourceAccessOptions = assets.AccessOptions
 type ResourceAccessRequest = assets.AccessRequest
 type ResourceAccess = assets.ResourceAccess
+
+// WorkbenchResourceAccess signs the catalog's published preview resources.
+func (s *Service) WorkbenchResourceAccess(resourceID string) (string, error) {
+	if s == nil {
+		return "", Unauthorized("请先登录")
+	}
+	resource, err := s.repo.Resource(strings.TrimSpace(resourceID))
+	if err != nil {
+		return "", NotFound("工具展示资源不存在")
+	}
+	if resource.Kind != "image" && resource.Kind != "video" && resource.Kind != "audio" || resource.Status != model.ResourceStatusReady {
+		return "", BadAuthRequest("工具展示资源不可用")
+	}
+	access, err := s.resolveResourceAccess(resource, ResourceAccessOptions{Purpose: assets.PurposeDisplay})
+	if err != nil {
+		return "", err
+	}
+	return access.URL, nil
+}
 
 type ResourceAccessFailure struct {
 	Code    int    `json:"code"`

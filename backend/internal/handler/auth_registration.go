@@ -5,18 +5,19 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/auth"
 )
 
-func registerAuthRegistrationRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAuthRegistrationRoutes(r *gin.RouterGroup, ports AuthPorts) {
+	svc := ports.Auth
 	r.POST("/auth/register", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.RegisterRequest
+		var req auth.RegisterRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, ports.Runtime)
 		if !available || !enforceRateLimit(c, "register:"+c.ClientIP(), policy.Request.RegisterPerHour, time.Hour) {
 			return
 		}
@@ -38,7 +39,7 @@ func registerAuthRegistrationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, ports.Runtime)
 		if !available || !enforceRateLimit(c, "email-code:"+c.ClientIP(), policy.Request.EmailCodePerHour, time.Hour) {
 			return
 		}
@@ -60,7 +61,7 @@ func registerAuthRegistrationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, ports.Runtime)
 		if !available || !enforceRateLimit(c, "password-reset-code-ip:"+c.ClientIP(), policy.Request.EmailCodePerHour, time.Hour) {
 			return
 		}
@@ -75,12 +76,12 @@ func registerAuthRegistrationRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 	r.POST("/auth/password-reset", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.PasswordResetRequest
+		var req auth.PasswordResetRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, ports.Runtime)
 		if !available || !enforceRateLimit(c, "password-reset-ip:"+c.ClientIP(), policy.Request.LoginIPPerTenMinutes, 10*time.Minute) {
 			return
 		}

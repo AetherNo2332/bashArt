@@ -17,6 +17,7 @@ import (
 	"yingce/backend/internal/service"
 	"yingce/backend/internal/skills"
 	"yingce/backend/internal/tools"
+	"yingce/backend/internal/workbench"
 )
 
 type canvasAPIDomains struct {
@@ -80,10 +81,18 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 	skillCatalog.StartSyncWorker(context.Background())
 	cmds, _ := svc.CanvasCommandServices()
 	return handler.CanvasAPIPorts{
-		CanvasEvents: canvas.NewEventReader(cmds),
-		Tools: tools.New(repo, repo),
-		Skills: skillCatalog,
-		AdminSkills: skills.NewAdminService(skillCatalog, admin),
+		Auth: handler.AuthPorts{Auth: svc.Auth(), Runtime: svc},
+		Workbench: handler.WorkbenchPorts{Catalog: workbench.New(repo, admin, svc, workbench.FeatureGateFunc(func(kind string) error {
+			feature := platform.FeatureImageWorkbench
+			if kind == workbench.KindVideo {
+				feature = platform.FeatureVideoWorkbench
+			}
+			return svc.RequireFeature(feature)
+		})), Tasks: svc, Runtime: svc},
+		CanvasEvents:  canvas.NewEventReader(cmds),
+		Tools:         tools.New(repo, repo),
+		Skills:        skillCatalog,
+		AdminSkills:   skills.NewAdminService(skillCatalog, admin),
 		Notifications: handler.NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: svc, Runtime: svc},
 		PoseLibrary: poselibrary.New(repo, dataDir, admin, func(userID string, input poselibrary.ResourceImportRequest) (*model.Resource, error) {
 			return svc.UploadResourceFile(userID, input.FileName, int64(len(input.Data)), "image", input.Width, input.Height, 0, bytes.NewReader(input.Data), input.UploadIdentity)

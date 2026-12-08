@@ -6,11 +6,13 @@ import (
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/inspirations"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/poselibrary"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 	"yingce/backend/internal/skills"
 	"yingce/backend/internal/tools"
+	"yingce/backend/internal/workbench"
 )
 
 func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDirs ...string) CanvasAPIPorts {
@@ -34,6 +36,14 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 	}
 	catalog := skills.New(repo, dataDir, nil)
 	return CanvasAPIPorts{
+		Auth: AuthPorts{Auth: svc.Auth(), Runtime: svc},
+		Workbench: WorkbenchPorts{Catalog: workbench.New(repo, nil, svc, workbench.FeatureGateFunc(func(kind string) error {
+			feature := platform.FeatureImageWorkbench
+			if kind == workbench.KindVideo {
+				feature = platform.FeatureVideoWorkbench
+			}
+			return svc.RequireFeature(feature)
+		})), Tasks: svc, Runtime: svc},
 		CanvasEvents:      events,
 		Tools:             tools.New(repo, repo),
 		Skills:            catalog,

@@ -1,11 +1,13 @@
 package service
 
-import "yingce/backend/internal/app"
+import (
+	"yingce/backend/internal/app"
+	"yingce/backend/internal/auth"
+)
 
-type LoginContext = app.LoginContext
+type LoginContext = auth.LoginContext
 type LoginLogQuery = app.LoginLogQuery
 type LoginLogPage = app.LoginLogPage
 
-type EmailLogQuery = app.EmailLogQuery
-type EmailLogPage = app.EmailLogPage
+type EmailLogQuery = auth.EmailLogQuery
 type NotificationSettings = app.NotificationSettings

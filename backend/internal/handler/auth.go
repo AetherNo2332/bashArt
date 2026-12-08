@@ -12,16 +12,17 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service, notifications NotificationPorts) {
+func RegisterAuthRoutes(r *gin.RouterGroup, ports AuthPorts, notifications NotificationPorts) {
+	svc := ports.Auth
 	RegisterNotificationRoutes(r, notifications)
-	registerChannelOrderRoutes(r, svc)
-	registerAuthProfileRoutes(r, svc)
+	registerAuthProfileRoutes(r, ports)
 	r.GET("/auth/settings", func(c *gin.Context) {
 		settings, err := svc.PublicAuthSettings()
 		if err != nil {
@@ -30,15 +31,15 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service, notifications 
 		}
 		ok(c, settings)
 	})
-	registerAuthRegistrationRoutes(r, svc)
+	registerAuthRegistrationRoutes(r, ports)
 	r.POST("/auth/login", rejectedLoginAudit(svc, "password"), func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.LoginRequest
+		var req auth.LoginRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, ports.Runtime)
 		if !available || !enforceRateLimit(c, "login-ip:"+c.ClientIP(), policy.Request.LoginIPPerTenMinutes, 10*time.Minute) {
 			return
 		}
@@ -93,27 +94,27 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service, notifications 
 			failService(c, err)
 			return
 		}
-		limits, err := svc.PublicRuntimeLimits()
+		limits, err := ports.Runtime.PublicRuntimeLimits()
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		drawingEngine, err := svc.DrawingEngineSetting()
+		drawingEngine, err := ports.Runtime.DrawingEngineSetting()
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		features, err := svc.FeatureAvailability()
+		features, err := ports.Runtime.FeatureAvailability()
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		referralAvailable, err := svc.ReferralAvailable(user)
+		referralAvailable, err := ports.Runtime.ReferralAvailable(user)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"user": publicUser, "userGroup": svc.PublicUserGroupFor(user), "runtimeLimits": limits, "drawingEngine": drawingEngine, "features": features, "referralAvailable": referralAvailable})
+		ok(c, gin.H{"user": publicUser, "userGroup": ports.Runtime.PublicUserGroupFor(user), "runtimeLimits": limits, "drawingEngine": drawingEngine, "features": features, "referralAvailable": referralAvailable})
 	})
 	r.GET("/channels/system", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
@@ -121,11 +122,11 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service, notifications 
 			failService(c, err)
 			return
 		}
-		if err := svc.RequireAdmin(actor); err != nil {
+		if err := ports.Runtime.RequireAdmin(actor); err != nil {
 			failService(c, err)
 			return
 		}
-		channels, err := svc.PublicSystemChannels()
+		channels, err := ports.Runtime.PublicSystemChannels()
 		if err != nil {
 			failService(c, err)
 			return
@@ -135,11 +136,11 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service, notifications 
 }
 
 // 兼容已在 Linux.do OAuth 应用中登记的传统回调地址，处理逻辑与 /api/auth/linuxdo/callback 完全一致。
-func RegisterOAuthCallbackRoutes(r gin.IRoutes, svc *service.Service) {
+func RegisterOAuthCallbackRoutes(r gin.IRoutes, svc AuthPort) {
 	r.GET("/oauth/linuxdo/callback", rejectedLoginAudit(svc, "linuxdo"), linuxDOCallbackHandler(svc))
 }
 
-func linuxDOCallbackHandler(svc *service.Service) gin.HandlerFunc {
+func linuxDOCallbackHandler(svc AuthPort) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !enforceRateLimit(c, "linuxdo-callback:"+c.ClientIP(), 30, 10*time.Minute) {
 			return
@@ -470,7 +471,7 @@ func currentUser(c *gin.Context, svc CurrentUserReader) (*model.User, error) {
 }
 
 func sessionCookie(c *gin.Context) string {
-	value, _ := c.Cookie(service.SessionCookieName)
+	value, _ := c.Cookie(auth.SessionCookieName)
 	return value
 }
 
@@ -482,7 +483,7 @@ func passwordResetRateLimitSubject(value string) string {
 func setSessionCookie(c *gin.Context, value string, maxAge int) {
 	secure := c.Request.TLS != nil || strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     service.SessionCookieName,
+		Name:     auth.SessionCookieName,
 		Value:    value,
 		Path:     "/",
 		MaxAge:   maxAge,
@@ -495,7 +496,7 @@ func setSessionCookie(c *gin.Context, value string, maxAge int) {
 func clearSessionCookie(c *gin.Context) {
 	secure := c.Request.TLS != nil || strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     service.SessionCookieName,
+		Name:     auth.SessionCookieName,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,

@@ -41,7 +41,7 @@ func (s *Service) UserNotificationSettings(actor *model.User) (*NotificationSett
 	if err != nil {
 		return nil, err
 	}
-	enabled, err := s.authDomain().EmailEnabled()
+	enabled, err := s.Auth().EmailEnabled()
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func (s *Service) UpdateUserNotificationSettings(actor *model.User, enabled bool
 		return nil, Unauthorized("请先登录")
 	}
 	if enabled {
-		emailEnabled, err := s.authDomain().EmailEnabled()
+		emailEnabled, err := s.Auth().EmailEnabled()
 		if err != nil {
 			return nil, err
 		}
@@ -83,7 +83,7 @@ func (s *Service) startConsumptionReportWorker() {
 				return
 			case <-ticker.C:
 			case <-cleanup.C:
-				if deleted, err := s.authDomain().CleanupEmailLogs(); err != nil {
+				if deleted, err := s.Auth().CleanupEmailLogs(); err != nil {
 					slog.Warn("email log cleanup failed", "deleted", deleted, "error", err)
 				}
 			}
@@ -117,7 +117,7 @@ func (s *Service) sendConsumptionReports(ctx context.Context, local time.Time) (
 	dayStart := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, consumptionReportLocation)
 	dayEnd := dayStart.Add(24 * time.Hour)
 	date := dayStart.Format("2006-01-02")
-	enabled, err := s.authDomain().EmailEnabled()
+	enabled, err := s.Auth().EmailEnabled()
 	if err != nil || !enabled {
 		return 0, 0
 	}
@@ -164,7 +164,7 @@ func (s *Service) sendConsumptionReport(user model.User, dayStart time.Time) err
 	if err != nil {
 		return err
 	}
-	return s.authDomain().SendSystemEmail(auth.EmailDelivery{Purpose: auth.EmailPurposeConsumptionReport, UserID: user.ID, Recipient: user.Email,
+	return s.Auth().SendSystemEmail(auth.EmailDelivery{Purpose: auth.EmailPurposeConsumptionReport, UserID: user.ID, Recipient: user.Email,
 		Mail: auth.OutgoingMail{Subject: rendered.Subject, Text: rendered.Text, HTML: rendered.HTML}})
 }
 
@@ -179,7 +179,7 @@ func (s *Service) buildConsumptionReport(user model.User, dayStart time.Time) (*
 		return nil, err
 	}
 	report := &emailtpl.ConsumptionReport{
-		Brand:       s.authDomain().EmailBrandName(),
+		Brand:       s.Auth().EmailBrandName(),
 		UserName:    firstNonEmpty(strings.TrimSpace(user.DisplayName), user.Username),
 		Date:        dayStart.Format("2006-01-02"),
 		WeekdayName: weekdayLabels[dayStart.Weekday()],
