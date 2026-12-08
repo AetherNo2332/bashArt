@@ -14,6 +14,10 @@ type CurrentUserReader interface {
 	CurrentUser(cookie string) (*model.User, error)
 }
 
+type CanvasEventsPort interface {
+	CanvasEventPage(context.Context, *model.User, string, int64, string, int) (canvas.CanvasEventPage, error)
+}
+
 type SkillCurationPort interface {
 	SkillCuration(actor *model.User, admin bool) (*skills.SkillCuration, error)
 	UpdateSkillCuration(actor *model.User, req skills.SkillCurationUpdate, requestID string) (*skills.SkillCuration, error)
@@ -43,6 +47,10 @@ type RejectedLoginRecorder interface {
 
 // CanvasAPIPorts contains the domain routes assembled outside the app bridge.
 type CanvasAPIPorts struct {
+	CanvasEvents      CanvasEventsPort
+	Tools             ToolPort
+	Skills            SkillsPort
+	AdminSkills       AdminSkillsPort
 	PoseLibrary       PoseLibraryPort
 	Notifications     NotificationPorts
 	InspirationFeed   InspirationFeedPort

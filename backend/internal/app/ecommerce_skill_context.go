@@ -1,6 +1,7 @@
 package app
 
 import (
+	"yingce/backend/internal/skills"
 	"fmt"
 	"strings"
 
@@ -8,12 +9,12 @@ import (
 )
 
 // Read only packaged text references. Skills provide creative methods, never executable tools.
-func (s *Service) ecommerceSkillContext(userID, id string, entry *SkillPackageFileContent) (string, error) {
+func (s *Service) ecommerceSkillContext(userID, id string, entry *skills.SkillPackageFileContent) (string, error) {
 	if entry.Binary || strings.TrimSpace(entry.Content) == "" {
 		return "", BadAuthRequest("技能缺少可读取的 SKILL.md")
 	}
 	queue := []string{"SKILL.md"}
-	listing, err := s.SkillPackageFiles(userID, id)
+	listing, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFiles(userID, id)
 	if err != nil {
 		return "", err
 	}
@@ -30,7 +31,7 @@ func (s *Service) ecommerceSkillContext(userID, id string, entry *SkillPackageFi
 		file := entry
 		if name != "SKILL.md" {
 			var err error
-			file, err = s.SkillPackageFile(userID, id, name)
+			file, err = skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFile(userID, id, name)
 			if err != nil {
 				return "", BadAuthRequest("Skill 引用的文本无法读取：" + name + "，请检查技能包")
 			}

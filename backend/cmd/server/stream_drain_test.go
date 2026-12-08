@@ -473,7 +473,7 @@ func prepareDrainProcessDatabase(t *testing.T, path string, dataDir string) {
 		t.Fatal(err)
 	}
 	svc := service.New(repository.New(db), dataDir)
-	if err := initializeBuiltinCatalogs(svc); err != nil {
+	if err := initializeBuiltinCatalogs(svc, repository.New(db), dataDir); err != nil {
 		_ = svc.Close()
 		t.Fatal(err)
 	}

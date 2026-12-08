@@ -112,11 +112,13 @@ type ToolMutationRequest struct {
 
 // Service 工具域服务。
 type Service struct {
-	repo Repository
+	repo      Repository
+	resources ResourceReader
 }
 
-func New(repo Repository) *Service {
-	return &Service{repo: repo}
+// New requires a resource reader enforcing ownership for tool previews.
+func New(repo Repository, resources ResourceReader) *Service {
+	return &Service{repo: repo, resources: resources}
 }
 
 // List 按范围分页查询工具列表。
@@ -188,8 +190,11 @@ func (s *Service) SetFavorite(userID string, toolID int64, favorite bool) (*Tool
 
 // Create 创建用户自定义工具。
 func (s *Service) Create(userID string, req ToolMutationRequest) (*ToolItem, error) {
-	if userID == "" {
+	if strings.TrimSpace(userID) == "" {
 		return nil, kernel.Unauthorized("请先登录")
+	}
+	if err := s.validatePreviews(userID, req); err != nil {
+		return nil, err
 	}
 	normalized, err := normalizeToolMutationRequest(req)
 	if err != nil {

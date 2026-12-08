@@ -41,19 +41,19 @@ func (s *Service) cloudAgentSkills(userID string, ids []string) ([]cloudAgentSki
 // cloudAgentUserSkillSnapshot 冻结单个"用户技能库来源"的技能快照：要求已安装且启用，
 // 版本与内容 hash 在这里定格，正文按需读取。
 func (s *Service) cloudAgentUserSkillSnapshot(userID, id string) (cloudAgentSkillSnapshot, error) {
-	skill, err := s.SkillDetail(userID, id)
+	skill, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillDetail(userID, id)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
 	if !skill.IsAdded || skill.Status != 1 {
 		return cloudAgentSkillSnapshot{}, BadAuthRequest("只能使用用户技能库中已安装且启用的技能")
 	}
-	files, err := s.skillDomain().SkillPackageFilesAtVersion(userID, id, skill.VersionID, skill.ContentHash)
+	files, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFilesAtVersion(userID, id, skill.VersionID, skill.ContentHash)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
 	// Detect an update during package reads instead of mixing two versions.
-	latest, err := s.SkillDetail(userID, id)
+	latest, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillDetail(userID, id)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}

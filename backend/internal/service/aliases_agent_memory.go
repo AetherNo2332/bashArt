@@ -11,9 +11,3 @@ type AgentMemoryEntryInput = app.AgentMemoryEntryInput
 type AgentMemoryDocUpdateRequest = app.AgentMemoryDocUpdateRequest
 type AgentMemoryDocSettingsRequest = app.AgentMemoryDocSettingsRequest
 type AgentMemoryDocDecisionRequest = app.AgentMemoryDocDecisionRequest
-
-type SkillRecommendationList = app.SkillRecommendationList
-type SkillRecommendationIndustry = app.SkillRecommendationIndustry
-type SkillRecommendationItem = app.SkillRecommendationItem
-type SkillRecommendationInstallRequest = app.SkillRecommendationInstallRequest
-type SkillRecommendationInstallResult = app.SkillRecommendationInstallResult

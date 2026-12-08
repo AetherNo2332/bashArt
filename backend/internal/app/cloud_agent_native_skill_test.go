@@ -1,6 +1,7 @@
 package app
 
 import (
+	"yingce/backend/internal/skills"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,7 +21,7 @@ import (
 func nativeSkillLeasedFixture(t *testing.T) (*Service, *gorm.DB, *model.CloudAgentExecution, cloudAgentSkill) {
 	t.Helper()
 	s, db, run := piAgentTestLeasedFixture(t)
-	skill, err := s.CreateSkill("user", SkillMutationRequest{SkillName: "Native", Description: "Use for scripts",
+	skill, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).CreateSkill("user", skills.SkillMutationRequest{SkillName: "Native", Description: "Use for scripts",
 		Instruction: "# Before update\n", Tag: "others", IsPrivate: true})
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +296,7 @@ func TestNativeSkillSnapshotCarriesFrozenVersionAndTextFileMetadata(t *testing.T
 
 func TestCloudAgentSkillsFreezeFileHashesWithoutBodies(t *testing.T) {
 	s, _, _, _ := creationTestService(t)
-	skill, err := s.CreateSkill("user", SkillMutationRequest{SkillName: "Native", Description: "A test skill",
+	skill, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).CreateSkill("user", skills.SkillMutationRequest{SkillName: "Native", Description: "A test skill",
 		Instruction: "# Stable body\n", Tag: "others", IsPrivate: true})
 	if err != nil {
 		t.Fatal(err)
@@ -413,7 +414,7 @@ func TestNativeClaimUnavailableSnapshotFinalizesRunAndBilling(t *testing.T) {
 	for _, mutation := range []string{"disabled", "disabled-pending", "uninstalled", "missing", "corrupt", "metadata", "collision", "storage-transient"} {
 		t.Run(mutation, func(t *testing.T) {
 			s, db := agentRunFixture(t)
-			skill, err := s.CreateSkill("user", SkillMutationRequest{SkillName: "Native", Description: "For scripts", Instruction: "# Frozen", Tag: "others", IsPrivate: true})
+			skill, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).CreateSkill("user", skills.SkillMutationRequest{SkillName: "Native", Description: "For scripts", Instruction: "# Frozen", Tag: "others", IsPrivate: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -451,7 +452,7 @@ func TestNativeClaimUnavailableSnapshotFinalizesRunAndBilling(t *testing.T) {
 			case "uninstalled":
 				err = db.Model(&model.Skill{}).Where("id = ?", skill.SkillID).Updates(map[string]any{"owner_id": "author", "is_private": false}).Error
 				if err == nil {
-					_, err = s.SetSkillAdded("user", skill.SkillID, false)
+					_, err = skills.New(s.repo, s.dataDir, s.runWorkerLoop).SetSkillAdded("user", skill.SkillID, false)
 				}
 			case "missing", "corrupt":
 				version, readErr := s.repo.SkillVersion(skill.VersionID)
@@ -534,7 +535,7 @@ func TestNativeSkillReadsRejectRevokedInstallationAndDisabledSkills(t *testing.T
 			t.Fatal(err)
 		}
 		if mutation["owner_id"] != nil {
-			if _, err := s.SetSkillAdded("user", frozen.ID, false); err != nil {
+			if _, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SetSkillAdded("user", frozen.ID, false); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -600,7 +601,7 @@ func TestNativeSkillPublicViewExposesModeButNotFilesOrBodies(t *testing.T) {
 
 func TestNativeSkillRunEmitsEnablementAndRestoresFrozenSnapshotAfterUpdate(t *testing.T) {
 	s, _ := agentRunFixture(t)
-	skill, err := s.CreateSkill("user", SkillMutationRequest{SkillName: "Native", Description: "For scripts", Instruction: "# Frozen entry", Tag: "others", IsPrivate: true})
+	skill, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).CreateSkill("user", skills.SkillMutationRequest{SkillName: "Native", Description: "For scripts", Instruction: "# Frozen entry", Tag: "others", IsPrivate: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +614,7 @@ func TestNativeSkillRunEmitsEnablementAndRestoresFrozenSnapshotAfterUpdate(t *te
 	if len(view.Events) == 0 || view.Events[0].Type != "native_skill_enabled" || view.Events[0].Payload["skillName"] != "Native" {
 		t.Fatalf("missing native enablement: %+v", view.Events)
 	}
-	if _, err := s.UpdateSkill("user", skill.SkillID, SkillMutationRequest{SkillName: "Updated", Description: "New scripts", Instruction: "# New entry", Tag: "others", IsPrivate: true}); err != nil {
+	if _, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).UpdateSkill("user", skill.SkillID, skills.SkillMutationRequest{SkillName: "Updated", Description: "New scripts", Instruction: "# New entry", Tag: "others", IsPrivate: true}); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := s.ClaimPiAgent("worker-a")

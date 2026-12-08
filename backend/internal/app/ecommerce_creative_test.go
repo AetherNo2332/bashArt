@@ -1,6 +1,7 @@
 package app
 
 import (
+	"yingce/backend/internal/skills"
 	"archive/zip"
 	"bytes"
 	"encoding/json"
@@ -65,7 +66,7 @@ func TestEcommerceUploadedSkillReadsReferencedMethods(t *testing.T) {
 	if err := archive.Close(); err != nil {
 		t.Fatal(err)
 	}
-	skill, err := svc.InstallSkillUpload("user", "zip", multipartFileHeader(t, "commerce.zip", "application/zip", data.Bytes()), SkillInstallRequest{Name: "商业文案", Tag: "others", IsPrivate: true})
+	skill, err := skills.New(svc.repo, svc.dataDir, svc.runWorkerLoop).InstallSkillUpload("user", "zip", multipartFileHeader(t, "commerce.zip", "application/zip", data.Bytes()), skills.SkillInstallRequest{Name: "商业文案", Tag: "others", IsPrivate: true})
 	if err != nil {
 		t.Fatal(err)
 	}

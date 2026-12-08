@@ -16,6 +16,7 @@ import (
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 	"yingce/backend/internal/skills"
+	"yingce/backend/internal/tools"
 )
 
 type canvasAPIDomains struct {
@@ -75,12 +76,19 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 	}
 	feed := inspirations.New(repo, admin, lock, runLoop)
 	feed.StartSyncWorker()
+	skillCatalog := skills.New(repo, dataDir, runLoop)
+	skillCatalog.StartSyncWorker(context.Background())
+	cmds, _ := svc.CanvasCommandServices()
 	return handler.CanvasAPIPorts{
+		CanvasEvents: canvas.NewEventReader(cmds),
+		Tools: tools.New(repo, repo),
+		Skills: skillCatalog,
+		AdminSkills: skills.NewAdminService(skillCatalog, admin),
 		Notifications: handler.NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: svc, Runtime: svc},
 		PoseLibrary: poselibrary.New(repo, dataDir, admin, func(userID string, input poselibrary.ResourceImportRequest) (*model.Resource, error) {
 			return svc.UploadResourceFile(userID, input.FileName, int64(len(input.Data)), "image", input.Width, input.Height, 0, bytes.NewReader(input.Data), input.UploadIdentity)
 		}),
-		SkillCuration:     skills.New(repo, dataDir, nil),
+		SkillCuration:     skillCatalog,
 		UserSubmapPresets: canvas.New(repo, nil),
 		InspirationFeed:   feed,
 	}

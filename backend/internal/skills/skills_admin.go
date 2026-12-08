@@ -58,38 +58,28 @@ type AdminSkillPackageEditResult struct {
 	Changed bool                   `json:"changed"`
 }
 
-func requireSkillAdmin(actor *model.User) error {
-	if actor == nil {
-		return kernel.Unauthorized("请先登录")
-	}
-	if actor.Role != model.UserRoleAdmin {
-		return kernel.Forbidden("需要管理员权限")
-	}
-	return nil
-}
-
 func isBuiltinSkill(skill *model.Skill) bool {
 	return skill.SourceType == "builtin" || skill.Source == 3
 }
 
 // adminSkill 读取任意状态、任意可见性的技能，只给管理员入口使用。
-func (s *Service) adminSkill(actor *model.User, id string) (*model.Skill, error) {
-	if err := requireSkillAdmin(actor); err != nil {
+func (s *AdminService) adminSkill(actor *model.User, id string) (*model.Skill, error) {
+	if err := s.requireAdmin(actor); err != nil {
 		return nil, err
 	}
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return nil, kernel.BadAuthRequest("技能 ID 不能为空")
 	}
-	skill, err := s.repo.SkillAnyStatus(id)
+	skill, err := s.skills.repo.SkillAnyStatus(id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, kernel.NotFound("技能不存在或已删除")
 	}
 	return skill, err
 }
 
-func (s *Service) adminSkillItems(actor *model.User, rows []model.Skill) ([]AdminSkillItem, error) {
-	items, err := s.skillItems(actor.ID, rows, false)
+func (s *AdminService) adminSkillItems(actor *model.User, rows []model.Skill) ([]AdminSkillItem, error) {
+	items, err := s.skills.skillItems(actor.ID, rows, false)
 	if err != nil {
 		return nil, err
 	}
@@ -104,8 +94,8 @@ func (s *Service) adminSkillItems(actor *model.User, rows []model.Skill) ([]Admi
 	return result, nil
 }
 
-func (s *Service) adminSkillItem(actor *model.User, id string) (*AdminSkillItem, error) {
-	skill, err := s.repo.SkillAnyStatus(id)
+func (s *AdminService) adminSkillItem(actor *model.User, id string) (*AdminSkillItem, error) {
+	skill, err := s.skills.repo.SkillAnyStatus(id)
 	if err != nil {
 		return nil, err
 	}
@@ -116,8 +106,8 @@ func (s *Service) adminSkillItem(actor *model.User, id string) (*AdminSkillItem,
 	return &items[0], nil
 }
 
-func (s *Service) AdminSkills(actor *model.User, req AdminSkillListRequest) (*AdminSkillList, error) {
-	if err := requireSkillAdmin(actor); err != nil {
+func (s *AdminService) AdminSkills(actor *model.User, req AdminSkillListRequest) (*AdminSkillList, error) {
+	if err := s.requireAdmin(actor); err != nil {
 		return nil, err
 	}
 	if req.Page <= 0 {
@@ -142,7 +132,7 @@ func (s *Service) AdminSkills(actor *model.User, req AdminSkillListRequest) (*Ad
 			return nil, kernel.BadAuthRequest("技能分类筛选无效")
 		}
 	}
-	rows, total, err := s.repo.AdminSkills(repository.AdminSkillListFilter{
+	rows, total, err := s.skills.repo.AdminSkills(repository.AdminSkillListFilter{
 		Keyword: req.Keyword, Status: req.Status, SourceType: req.SourceType, Tag: req.Tag,
 		Limit: req.PageSize, Offset: (req.Page - 1) * req.PageSize,
 	})
@@ -156,7 +146,7 @@ func (s *Service) AdminSkills(actor *model.User, req AdminSkillListRequest) (*Ad
 	return &AdminSkillList{Skills: items, Total: total, Page: req.Page, PageSize: req.PageSize, Categories: skillCategories()}, nil
 }
 
-func (s *Service) AdminSkillDetail(actor *model.User, id string) (*AdminSkillItem, error) {
+func (s *AdminService) AdminSkillDetail(actor *model.User, id string) (*AdminSkillItem, error) {
 	skill, err := s.adminSkill(actor, id)
 	if err != nil {
 		return nil, err
@@ -166,7 +156,7 @@ func (s *Service) AdminSkillDetail(actor *model.User, id string) (*AdminSkillIte
 
 // AdminUpdateSkillInfo 只改基本信息，不重建文件包；同时记录 admin_info_edited_at，
 // 之后内置技能启动同步和 GitHub 同步都不再覆盖这些字段。
-func (s *Service) AdminUpdateSkillInfo(actor *model.User, id string, req AdminSkillInfoRequest) (*AdminSkillItem, error) {
+func (s *AdminService) AdminUpdateSkillInfo(actor *model.User, id string, req AdminSkillInfoRequest) (*AdminSkillItem, error) {
 	skill, err := s.adminSkill(actor, id)
 	if err != nil {
 		return nil, err
@@ -186,18 +176,25 @@ func (s *Service) AdminUpdateSkillInfo(actor *model.User, id string, req AdminSk
 		normalized.MarkdownURL = skill.MarkdownURL
 	}
 	now := time.Now()
-	if err := s.repo.UpdateSkillFields(skill.ID, map[string]any{
+	if err := s.skills.repo.UpdateSkillFields(skill.ID, map[string]any{
 		"name": normalized.SkillName, "description": normalized.Description, "tag": normalized.Tag,
 		"markdown_url": normalized.MarkdownURL, "showcase_media_json": mediaJSON, "extra_info": normalized.ExtraInfo,
 		"admin_info_edited_at": now, "updated_at": now,
 	}); err != nil {
 		return nil, err
 	}
-	return s.adminSkillItem(actor, skill.ID)
+	item, err := s.adminSkillItem(actor, skill.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.gate.AppendAudit(actor, "skill.update_info", "skill", item.SkillID, "修改技能基本信息："+item.SkillName, map[string]any{"tag": item.Tag, "sourceType": item.SourceType}); err != nil {
+		return nil, err
+	}
+	return item, nil
 }
 
 // AdminSetSkillEnabled 上架或下架技能。下架后技能从广场、用户技能库、Agent 目录和读取接口中消失，数据和用户关系保留。
-func (s *Service) AdminSetSkillEnabled(actor *model.User, id string, enabled bool) (*AdminSkillItem, error) {
+func (s *AdminService) AdminSetSkillEnabled(actor *model.User, id string, enabled bool) (*AdminSkillItem, error) {
 	skill, err := s.adminSkill(actor, id)
 	if err != nil {
 		return nil, err
@@ -207,85 +204,101 @@ func (s *Service) AdminSetSkillEnabled(actor *model.User, id string, enabled boo
 		status = skillStatusEnabled
 	}
 	if skill.Status != status {
-		if err := s.repo.UpdateSkillStatus(skill.ID, status); err != nil {
+		if err := s.skills.repo.UpdateSkillStatus(skill.ID, status); err != nil {
 			return nil, err
 		}
 	}
-	return s.adminSkillItem(actor, skill.ID)
+	item, err := s.adminSkillItem(actor, skill.ID)
+	if err != nil {
+		return nil, err
+	}
+	action, summary := "skill.disable", "下架技能："
+	if enabled {
+		action, summary = "skill.enable", "上架技能："
+	}
+	if err := s.gate.AppendAudit(actor, action, "skill", item.SkillID, summary+item.SkillName, map[string]any{"enabled": enabled}); err != nil {
+		return nil, err
+	}
+	return item, nil
 }
 
 // AdminDeleteSkill 永久删除技能及其版本、文件索引和用户关系。内置技能写入 tombstone，启动同步不会重建。
-// 返回删除前的技能行，供审计记录名称。
-func (s *Service) AdminDeleteSkill(actor *model.User, id string) (*model.Skill, error) {
+// 审计使用删除前的技能行。
+func (s *AdminService) AdminDeleteSkill(actor *model.User, id string) error {
 	skill, err := s.adminSkill(actor, id)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if isBuiltinSkill(skill) {
-		err = s.repo.DeleteBuiltinSkill(skill.ID, actor.ID)
+		err = s.skills.repo.DeleteBuiltinSkill(skill.ID, actor.ID)
 	} else {
-		err = s.repo.DeleteSkill(skill.ID)
+		err = s.skills.repo.DeleteSkill(skill.ID)
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := os.RemoveAll(filepath.Join(s.dataDir, "skill-packages", skill.ID)); err != nil {
-		return nil, err
+	if err := os.RemoveAll(filepath.Join(s.skills.dataDir, "skill-packages", skill.ID)); err != nil {
+		return err
 	}
-	return skill, nil
+	return s.gate.AppendAudit(actor, "skill.delete", "skill", skill.ID, "删除技能："+skill.Name, map[string]any{"sourceType": skill.SourceType, "ownerId": skill.OwnerID})
 }
 
-func (s *Service) AdminSkillPackageFiles(actor *model.User, id string) ([]SkillPackageFileItem, error) {
+func (s *AdminService) AdminSkillPackageFiles(actor *model.User, id string) ([]SkillPackageFileItem, error) {
 	skill, err := s.adminSkill(actor, id)
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := s.skillPackageSnapshot(skill)
+	snapshot, err := s.skills.skillPackageSnapshot(skill)
 	if err != nil {
 		return nil, err
 	}
 	return skillFileItems(snapshot), nil
 }
 
-func (s *Service) AdminSkillPackageFile(actor *model.User, id string, filePath string) (*SkillPackageFileContent, error) {
+func (s *AdminService) AdminSkillPackageFile(actor *model.User, id string, filePath string) (*SkillPackageFileContent, error) {
 	skill, err := s.adminSkill(actor, id)
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := s.skillPackageSnapshot(skill)
+	snapshot, err := s.skills.skillPackageSnapshot(skill)
 	if err != nil {
 		return nil, err
 	}
-	return s.skillPackageFileContent(snapshot, filePath)
+	return s.skills.skillPackageFileContent(snapshot, filePath)
 }
 
-func (s *Service) AdminSkillPackageRawFile(actor *model.User, id string, filePath string) ([]byte, string, string, error) {
+func (s *AdminService) AdminSkillPackageRawFile(actor *model.User, id string, filePath string) ([]byte, string, string, error) {
 	skill, err := s.adminSkill(actor, id)
 	if err != nil {
 		return nil, "", "", err
 	}
-	snapshot, err := s.skillPackageSnapshot(skill)
+	snapshot, err := s.skills.skillPackageSnapshot(skill)
 	if err != nil {
 		return nil, "", "", err
 	}
-	return s.skillPackageRawFile(snapshot, filePath)
+	return s.skills.skillPackageRawFile(snapshot, filePath)
 }
 
 // AdminEditSkillPackageFiles 与作者编辑共用同一套校验和乐观锁；GitHub 技能仍返回 409。
 // 内置技能被改过内容后，启动同步不再用内置文件包覆盖。
-func (s *Service) AdminEditSkillPackageFiles(actor *model.User, id string, req SkillPackageEditRequest) (*AdminSkillPackageEditResult, error) {
+func (s *AdminService) AdminEditSkillPackageFiles(actor *model.User, id string, req SkillPackageEditRequest) (*AdminSkillPackageEditResult, error) {
 	skill, err := s.adminSkill(actor, id)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now()
-	files, changed, err := s.editSkillPackage(skill, req, &now)
+	files, changed, err := s.skills.editSkillPackage(skill, req, &now)
 	if err != nil {
 		return nil, err
 	}
 	item, err := s.adminSkillItem(actor, skill.ID)
 	if err != nil {
 		return nil, err
+	}
+	if changed {
+		if err := s.gate.AppendAudit(actor, "skill.edit_files", "skill", item.SkillID, "编辑技能文件："+item.SkillName, map[string]any{"versionId": item.VersionID, "operations": len(req.Operations)}); err != nil {
+			return nil, err
+		}
 	}
 	return &AdminSkillPackageEditResult{Skill: item, Files: files, Changed: changed}, nil
 }

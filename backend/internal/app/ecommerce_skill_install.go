@@ -1,6 +1,7 @@
 package app
 
 import (
+	"yingce/backend/internal/skills"
 	"context"
 	"errors"
 	"fmt"
@@ -111,7 +112,7 @@ func (s *Service) InstallEcommerceSkillUpload(actor *model.User, header *multipa
 
 func (s *Service) fetchEcommerceGitHub(ctx context.Context, userID, url, ref, subdir string) (ecommerceInstalledSkill, error) {
 	var empty ecommerceInstalledSkill
-	discovery, err := s.DiscoverGitHubSkills(ctx, userID, SkillGitHubDiscoverRequest{URL: url, Ref: ref, Subdir: subdir})
+	discovery, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).DiscoverGitHubSkills(ctx, userID, skills.SkillGitHubDiscoverRequest{URL: url, Ref: ref, Subdir: subdir})
 	if err != nil {
 		return empty, err
 	}
@@ -187,7 +188,7 @@ func (s *Service) startEcommerceSkillSyncWorker(ctx context.Context) {
 					if !item.AutoUpdate || time.Since(item.LastCheckedAt) < 6*time.Hour {
 						continue
 					}
-					discovery, err := s.DiscoverGitHubSkills(ctx, item.InstalledBy, SkillGitHubDiscoverRequest{URL: item.SourceURL, Ref: item.SourceRef, Subdir: item.Subdir})
+					discovery, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).DiscoverGitHubSkills(ctx, item.InstalledBy, skills.SkillGitHubDiscoverRequest{URL: item.SourceURL, Ref: item.SourceRef, Subdir: item.Subdir})
 					var updated ecommerceInstalledSkill
 					changed := err == nil && discovery.SourceCommit != item.SourceCommit
 					if changed {

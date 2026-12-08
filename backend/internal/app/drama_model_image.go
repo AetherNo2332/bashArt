@@ -1,6 +1,7 @@
 package app
 
 import (
+	"yingce/backend/internal/skills"
 	"fmt"
 	"math"
 	"regexp"
@@ -495,7 +496,7 @@ func (s *Service) dramaWritingSkill(userID string, ref *DramaSkillRef, label str
 	if ref == nil {
 		return nil, nil
 	}
-	file, err := s.SkillPackageFile(userID, ref.SkillID, ref.Path)
+	file, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFile(userID, ref.SkillID, ref.Path)
 	if err != nil {
 		return nil, BadAuthRequest(label + "技能「" + firstNonEmpty(ref.SkillName, ref.SkillID) + "」不可用：" + err.Error())
 	}

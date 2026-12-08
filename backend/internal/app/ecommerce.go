@@ -1,6 +1,7 @@
 package app
 
 import (
+	"yingce/backend/internal/skills"
 	"context"
 	"encoding/json"
 	"errors"
@@ -117,14 +118,14 @@ func (s *Service) EcommerceSkillPrompt(userID string, ids []string) (string, err
 			return "", BadAuthRequest("技能 ID 不能为空或重复")
 		}
 		seen[id] = true
-		skill, err := s.SkillDetail(userID, id)
+		skill, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillDetail(userID, id)
 		if err != nil {
 			return "", err
 		}
 		if !skill.IsAdded || skill.Status != 1 {
 			return "", BadAuthRequest("只能使用已安装且启用的技能")
 		}
-		file, err := s.SkillPackageFile(userID, id, "SKILL.md")
+		file, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFile(userID, id, "SKILL.md")
 		if err != nil {
 			return "", err
 		}
@@ -132,7 +133,7 @@ func (s *Service) EcommerceSkillPrompt(userID string, ids []string) (string, err
 		if err != nil {
 			return "", err
 		}
-		latest, err := s.SkillDetail(userID, id)
+		latest, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillDetail(userID, id)
 		if err != nil {
 			return "", err
 		}

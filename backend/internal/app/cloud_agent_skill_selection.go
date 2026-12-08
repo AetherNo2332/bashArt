@@ -218,7 +218,7 @@ func (s *Service) cloudAgentSkillDefaultItem(row model.AgentSkillDefault) (skill
 // cloudAgentUserSkillItem freezes a user-selected skill at its current
 // installed version; it must be installed and enabled in the user's library.
 func (s *Service) cloudAgentUserSkillItem(userID, id string) (skills.SkillSelectionItem, error) {
-	detail, err := s.SkillDetail(userID, id)
+	detail, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillDetail(userID, id)
 	if err != nil {
 		return skills.SkillSelectionItem{}, err
 	}
@@ -308,7 +308,7 @@ func (s *Service) freezeRunSkillSnapshots(userID string, resolved []skills.Skill
 		if err := agentskill.RequireVersion(item.VersionID, item.ContentHash, version.ID, version.ContentHash); err != nil {
 			return nil, kernel.AgentSkillDefaultsInvalid(fmt.Sprintf("默认技能 %s 的内容已更新，请联系管理员重新配置", item.SkillID), map[string]any{"skillId": item.SkillID})
 		}
-		if _, err := s.skillDomain().GlobalSkillPackageFilesAtVersion(item.SkillID, item.VersionID, item.ContentHash); err != nil {
+		if _, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).GlobalSkillPackageFilesAtVersion(item.SkillID, item.VersionID, item.ContentHash); err != nil {
 			return nil, err
 		}
 		files, err := s.repo.SkillFiles(version.ID)
@@ -319,7 +319,7 @@ func (s *Service) freezeRunSkillSnapshots(userID string, resolved []skills.Skill
 		if err != nil {
 			return nil, err
 		}
-		entry, err := s.skillDomain().GlobalSkillPackageFileAtVersion(item.SkillID, item.VersionID, item.ContentHash, cloudAgentSkillEntryPath)
+		entry, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).GlobalSkillPackageFileAtVersion(item.SkillID, item.VersionID, item.ContentHash, cloudAgentSkillEntryPath)
 		if err != nil {
 			return nil, err
 		}
@@ -344,19 +344,19 @@ func (s *Service) freezeRunSkillSnapshots(userID string, resolved []skills.Skill
 	return snapshots, nil
 }
 
-func (s *Service) cloudAgentFrozenSkillFile(userID string, skill cloudAgentSkill, path string) (*SkillPackageFileContent, error) {
+func (s *Service) cloudAgentFrozenSkillFile(userID string, skill cloudAgentSkill, path string) (*skills.SkillPackageFileContent, error) {
 	// Existing runs may still carry a frozen public Workspace skill. Preserve
 	// that read contract without selecting Workspace skills for any new run.
 	if skill.Source == skills.SkillSourceGlobal || skill.Source == "workspace" {
-		return s.skillDomain().GlobalSkillPackageFileAtVersion(skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
+		return skills.New(s.repo, s.dataDir, s.runWorkerLoop).GlobalSkillPackageFileAtVersion(skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
 	}
-	return s.skillDomain().SkillPackageFileAtVersion(userID, skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
+	return skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFileAtVersion(userID, skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
 }
 
 func (s *Service) cloudAgentUserSkillSnapshotAtSelection(userID string, item skills.SkillSelectionItem) (cloudAgentSkillSnapshot, error) {
 	// Keep the existing user-library display contract for the installed version;
 	// older pinned versions take their metadata from the frozen entry instead.
-	detail, err := s.SkillDetail(userID, item.SkillID)
+	detail, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillDetail(userID, item.SkillID)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
@@ -370,7 +370,7 @@ func (s *Service) cloudAgentUserSkillSnapshotAtSelection(userID string, item ski
 		}
 		return current, nil
 	}
-	files, err := s.skillDomain().SkillPackageFilesAtVersion(userID, item.SkillID, item.VersionID, item.ContentHash)
+	files, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFilesAtVersion(userID, item.SkillID, item.VersionID, item.ContentHash)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
@@ -386,7 +386,7 @@ func (s *Service) cloudAgentUserSkillSnapshotAtSelection(userID string, item ski
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
-	entry, err := s.skillDomain().SkillPackageFileAtVersion(userID, item.SkillID, item.VersionID, item.ContentHash, cloudAgentSkillEntryPath)
+	entry, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFileAtVersion(userID, item.SkillID, item.VersionID, item.ContentHash, cloudAgentSkillEntryPath)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}

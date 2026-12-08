@@ -3,6 +3,13 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 画布事件、工具与技能端口接线
+
+- 三条 HTTP 链路通过 handler 自有接口注入，`cmd/server` 组装普通技能、管理技能、工具和画布事件读面。删除 `canvas_events_bridge.go`、`tools_bridge.go`、`skills_bridge.go` 和已迁出管理权限、审计实现的 `admin_skills.go`，清理 service 中 43 个废弃再导出。handler service 棘轮从 185 收紧至 175 项，app 生产文件清单从 541 收紧至 537，删除技能路由长函数行数豁免。
+- 画布事件通过 `modelaccess` 和 `authz.Factory` 铸造只读账号身份，继续由命令服务在事务内授权，保留命令错误的 400、403、404 与 reason。工具创建在工具域执行预览资源归属、ready 和公开可见性校验。管理技能在域内校验权限并执行原审计顺序，审计失败继续向上传播。普通技能同步由组合根独立 worker 启动、排空和停止。
+- app 的非 HTTP 技能与工具调用直接构造对应域服务，使用原仓库、数据目录和 worker 依赖，保留精简 Service 测试夹具的行为。VM3 定向预检覆盖组合根 HTTP 注册、匿名和跨账号拒绝、事件参数和 reason、技能管理审计、工具资源引用保护及技能包文件编辑。最终提交的 gofmt、架构、handler/server/tools/skills/canvas、build、vet 结果由本批 Agent HUD 回执记录。未执行 `internal/app` 全量测试。
+- [ ] 浏览器人工确认技能安装、文件编辑、工具创建与预览、画布事件追赶。真实 PostgreSQL/Redis、多实例技能同步、GitHub 上游和真实模型联调仍待执行。
+
 ## PR #9 · 灵感上新、通知与姿势库端口接线
 
 - 三条 HTTP 链路使用 handler 自有窄接口，由 `cmd/server` 装配域实现。删除 `inspiration_feed_bridge.go`、`notifications_bridge.go`、`pose_library_bridge.go` 及三个对应 service 别名文件。handler service 棘轮从 194 项收紧至 185 项，app 生产文件清单从 544 收紧至 541。

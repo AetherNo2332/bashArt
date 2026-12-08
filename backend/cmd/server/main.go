@@ -21,6 +21,8 @@ import (
 	"yingce/backend/internal/logging"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
+	"yingce/backend/internal/skills"
+	"yingce/backend/internal/tools"
 	"yingce/backend/internal/updaterclient"
 
 	"github.com/gin-gonic/gin"
@@ -89,7 +91,7 @@ func run(ctx context.Context) error {
 	if strings.TrimSpace(os.Getenv("CANVAS_AGENT_INTERNAL_TOKEN")) == "" {
 		log.Printf("CANVAS_AGENT_INTERNAL_TOKEN is empty: /internal-agent is not mounted and Cloud Agent runs stay queued until a Pi worker is configured")
 	}
-	if err := prepareTaskServices(svc, repo); err != nil {
+	if err := prepareTaskServices(svc, repo, dataDir); err != nil {
 		return err
 	}
 	domains, err := newCanvasAPIDomains(repo, dataDir, svc)
@@ -158,8 +160,8 @@ func ensureBuiltinWorkbenchCatalog(svc *service.Service) error {
 	return svc.EnsureBuiltinWorkbenchCatalog()
 }
 
-func prepareTaskServices(svc *service.Service, repo *repository.Repository) error {
-	if err := initializeBuiltinCatalogs(svc); err != nil {
+func prepareTaskServices(svc *service.Service, repo *repository.Repository, dataDir string) error {
+	if err := initializeBuiltinCatalogs(svc, repo, dataDir); err != nil {
 		return err
 	}
 	svc.ConfigureArkStore(newArkStore(repo))
@@ -338,7 +340,7 @@ func allowedOriginWithPolicy(c *gin.Context, origin string, policy corsPolicy) b
 	return (host == "localhost" || host == "127.0.0.1" || host == "::1") && (parsed.Scheme == "http" || parsed.Scheme == "https")
 }
 
-func initializeBuiltinCatalogs(svc *service.Service) error {
+func initializeBuiltinCatalogs(svc *service.Service, repo *repository.Repository, dataDir string) error {
 	if err := svc.EnsureSystemChannelModels(); err != nil {
 		return err
 	}
@@ -354,16 +356,17 @@ func initializeBuiltinCatalogs(svc *service.Service) error {
 	if err := svc.EnsureBuiltinProjectWorkflowTemplate(); err != nil {
 		return err
 	}
-	if err := svc.EnsureBuiltinSkills(); err != nil {
+	skillCatalog := skills.New(repo, dataDir, nil)
+	if err := skillCatalog.EnsureBuiltinSkills(); err != nil {
 		return err
 	}
 	if err := svc.EnsureBuiltinAgentSkillDefaults(); err != nil {
 		return err
 	}
-	if err := svc.EnsureSkillPackages(); err != nil {
+	if err := skillCatalog.EnsureSkillPackages(); err != nil {
 		return err
 	}
-	if err := svc.EnsureBuiltinTools(); err != nil {
+	if err := tools.EnsureBuiltinTools(repo); err != nil {
 		return err
 	}
 	if err := ensureBuiltinWorkbenchCatalog(svc); err != nil {

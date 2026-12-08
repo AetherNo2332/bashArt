@@ -1,6 +1,7 @@
 package app
 
 import (
+	"yingce/backend/internal/tools"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -219,7 +220,7 @@ func (s *Service) validateTaskPromptMentions(userID, taskType, prompt string, in
 type mentionHost struct{ service *Service }
 
 func (h mentionHost) ResolveToolMentionTokens(userID, mode, prompt string) error {
-	_, err := h.service.ResolveToolMentionTokens(userID, mode, prompt)
+	_, err := tools.New(h.service.repo, h.service.repo).ResolveToolMentionTokens(userID, mode, prompt)
 	return err
 }
 

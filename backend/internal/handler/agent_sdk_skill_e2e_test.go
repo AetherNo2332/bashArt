@@ -21,6 +21,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
+	"yingce/backend/internal/skills"
 )
 
 func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
@@ -63,8 +64,10 @@ func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
 		}
 	}
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "sdk-canvas", UserID: "sdk-user"}, `{"nodes":[{"id":"board","type":"script"}]}`)
-	svc := service.New(repository.New(db), t.TempDir())
-	manual, admin := seedAgentSDKScopedSkills(t, svc)
+	dataDir := t.TempDir()
+	svc := service.New(repository.New(db), dataDir)
+	ports := testCanvasAPIPorts(t, db, svc, dataDir)
+	manual, admin := seedAgentSDKScopedSkills(t, svc, ports.Skills)
 	previous := runtimeService
 	ConfigureRuntime(svc)
 	t.Cleanup(func() {
@@ -78,7 +81,7 @@ func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
 	})
 	svc.StartWorker()
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db, svc))
+	RegisterCanvasAPI(router.Group("/api"), svc, ports)
 	RegisterInternalAgentRoutes(router, svc)
 	server := httptest.NewServer(router)
 	defer server.Close()
@@ -114,12 +117,12 @@ func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
 	assertAgentSDKSkillIndex(t, nextAgentSDKSkillModelRequest(t, modelRequests), []string{"SDK_INDEX_CANVAS", "SDK_INDEX_MANUAL"}, []string{"SDK_INDEX_DRAMA", "SDK_BODY_MANUAL"})
 }
 
-func seedAgentSDKScopedSkills(t *testing.T, svc *service.Service) (string, *model.User) {
+func seedAgentSDKScopedSkills(t *testing.T, svc *service.Service, catalog SkillsPort) (string, *model.User) {
 	t.Helper()
 	admin := &model.User{ID: "sdk-admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
 	var defaults []service.AgentSkillDefaultItem
 	for _, item := range []struct{ scope, suffix string }{{"canvas", "CANVAS"}, {"drama", "DRAMA"}, {"", "MANUAL"}} {
-		skill, err := svc.CreateSkill("sdk-user", service.SkillMutationRequest{
+		skill, err := catalog.CreateSkill("sdk-user", skills.SkillMutationRequest{
 			SkillName: "SDK Skill " + item.suffix, Description: "SDK_INDEX_" + item.suffix, Instruction: "SDK_BODY_" + item.suffix,
 			Tag: "others", IsPrivate: item.scope == "",
 		})

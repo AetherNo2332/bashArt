@@ -27,12 +27,10 @@ import (
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/providercatalog"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/skills"
 	"yingce/backend/internal/sms"
 	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
-	"yingce/backend/internal/tools"
 	"yingce/backend/internal/workbench"
 )
 
@@ -92,8 +90,6 @@ type Service struct {
 	geminiCacheLocks         map[string]*geminiCacheKeyLock
 	routeCatalogRetryAt      time.Time
 	routeCatalogRefreshError error
-	skills                   *skills.Service
-	tools                    *tools.Service
 	prompts                  *prompts.Service
 	generation               *generation.Engine
 	auth                     *auth.Service
@@ -264,8 +260,6 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.taskWorkerCoordinator = newTaskWorkerCoordinator(service)
 	service.taskLifecycleCoordinator = newTaskLifecycleCoordinator(service)
 	service.GenerationEngine()
-	service.skills = skills.New(service.repo, service.dataDir, service.runWorkerLoop)
-	service.tools = tools.New(service.repo)
 	service.prompts = prompts.New(service.repo, promptAdminGate{svc: service})
 	service.auth = auth.New(service.repo, authHost{svc: service}, nil)
 	service.sms = service.newSMSDomain()
@@ -296,7 +290,6 @@ func (s *Service) StartWorker() {
 	s.taskWorker().start(ctx)
 	s.startResourceDeletionWorker(ctx)
 	s.startResourceOffloadWorker()
-	s.startSkillSyncWorker(ctx)
 	s.startEcommerceSkillSyncWorker(ctx)
 	s.startPaymentWorker(ctx)
 	s.startBillingAutoRefundWorker()

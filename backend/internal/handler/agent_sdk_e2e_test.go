@@ -91,7 +91,7 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		}
 	}
 	if agentContextCaptureEnabled() || agentContextServeEnabled() {
-		seedAgentSDKScopedSkills(t, svc)
+		seedAgentSDKScopedSkills(t, svc, testCanvasAPIPorts(t, db, svc, dataDir).Skills)
 	}
 	if agentContextServeEnabled() {
 		seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "sdk-canvas-two", UserID: "sdk-user", Title: "SDK canvas two"}, `{"referenceFieldsVersion":1,"nodes":[{"id":"two-text","type":"text","title":"第二张画布","metadata":{"content":"SECOND_CANVAS"}}],"connections":[],"chatSessions":[],"activeChatId":null,"previsScenes":[],"viewport":{"x":0,"y":0,"k":1}}`)
@@ -119,7 +119,7 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		}
 		c.Next()
 	})
-	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db, svc))
+	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db, svc, dataDir))
 	RegisterInternalAgentRoutes(router, svc)
 	if browserScript := os.Getenv("AGENT_SDK_BROWSER_SCRIPT"); browserScript != "" {
 		runAgentSDKBrowserSmoke(t, bun, node, agentDir, browserScript, router)

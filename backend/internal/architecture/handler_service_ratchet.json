@@ -50,18 +50,6 @@
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
-      "id": "internal/handler/admin_skill_catalog_routes.go:registerAdminSkillCatalogRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/admin_skill_file_routes.go:registerAdminSkillFileRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/admin_skill_routes.go:RegisterAdminSkillRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
       "id": "internal/handler/admin_storage.go:RegisterAdminStorageRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
@@ -275,14 +263,6 @@
     },
     {
       "id": "internal/handler/auth_registration.go:registerAuthRegistrationRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/canvas_events.go:canvasEventsHandler",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/canvas_events.go:registerCanvasEventsRoute",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
@@ -630,18 +610,6 @@
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
-      "id": "internal/handler/skills.go:RegisterSkillRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/skills.go:setSkillAdded",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/skills.go:setSkillLiked",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
       "id": "internal/handler/storage_grants.go:RegisterStorageGrantRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
@@ -707,14 +675,6 @@
     },
     {
       "id": "internal/handler/task_center_routes.go:registerTaskReadRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/tools.go:RegisterToolRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/tools.go:setToolFavorite",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {

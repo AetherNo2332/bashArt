@@ -1,6 +1,7 @@
 package app
 
 import (
+	"yingce/backend/internal/skills"
 	"fmt"
 
 	"yingce/backend/internal/kernel"
@@ -124,7 +125,7 @@ func (s *Service) piChargeSkillReadBudget(userID, runID string, run *model.Cloud
 
 // piSkillFilePage pages the frozen file content; the entry file is normalized
 // first and reports the entry digest instead of the raw file hash.
-func piSkillFilePage(state *cloudAgentRuntime, skill *cloudAgentSkill, path string, file *SkillPackageFileContent, request PiSkillFileRequest) (*PiSkillReadPage, error) {
+func piSkillFilePage(state *cloudAgentRuntime, skill *cloudAgentSkill, path string, file *skills.SkillPackageFileContent, request PiSkillFileRequest) (*PiSkillReadPage, error) {
 	content := file.Content
 	var err error
 	if path == cloudAgentSkillEntryPath {

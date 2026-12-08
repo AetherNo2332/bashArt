@@ -15,13 +15,13 @@ import (
 // 不放进 RegisterUserDataRoutes：该文件与其中函数的行数已被架构守卫
 // baseline 冻结，加行即违规。路由必须与 openapi.yaml 的
 // /canvas-projects/{id}/events 保持一致（合同守卫）。
-func registerCanvasEventsRoute(r *gin.RouterGroup, svc *service.Service) {
-	r.GET("/canvas-projects/:id/events", canvasEventsHandler(svc))
+func registerCanvasEventsRoute(r *gin.RouterGroup, identity CurrentUserReader, events CanvasEventsPort) {
+	r.GET("/canvas-projects/:id/events", canvasEventsHandler(identity, events))
 }
 
-func canvasEventsHandler(svc *service.Service) gin.HandlerFunc {
+func canvasEventsHandler(identity CurrentUserReader, events CanvasEventsPort) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -31,7 +31,7 @@ func canvasEventsHandler(svc *service.Service) gin.HandlerFunc {
 			fail(c, http.StatusBadRequest, parseErr)
 			return
 		}
-		page, err := svc.CanvasEventPage(c.Request.Context(), user.ID, c.Param("id"), after, epoch, limit)
+		page, err := events.CanvasEventPage(c.Request.Context(), user, c.Param("id"), after, epoch, limit)
 		if err != nil {
 			failService(c, err)
 			return

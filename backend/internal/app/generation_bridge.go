@@ -1,6 +1,7 @@
 package app
 
 import (
+	"yingce/backend/internal/tools"
 	"context"
 	"fmt"
 	"net/http"
@@ -205,7 +206,7 @@ func (h *generationHost) PreparePrompt(userID string, input *generation.Input) (
 	if strings.TrimSpace(input.Prompt) == "" {
 		return promptTemplateOperation, nil
 	}
-	resolved, err := h.svc.ResolveToolMentionTokens(userID, input.Mode, input.Prompt)
+	resolved, err := tools.New(h.svc.repo, h.svc.repo).ResolveToolMentionTokens(userID, input.Mode, input.Prompt)
 	if err != nil {
 		return "", err
 	}

@@ -4,12 +4,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"mime"
 	"net/http"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/skills"
 )
 
-func registerAdminSkillFileRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAdminSkillFileRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AdminSkillsPort) {
 	r.GET("/admin/skills/:id/files", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -24,15 +25,15 @@ func registerAdminSkillFileRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.PUT("/admin/skills/:id/files", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.SkillPackageEditMaxBytes)
-		var req service.SkillPackageEditRequest
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, skills.SkillPackageEditMaxBytes)
+		var req skills.SkillPackageEditRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("技能文件修改数据格式无效或超过大小限制"))
+			failService(c, kernel.BadAuthRequest("技能文件修改数据格式无效或超过大小限制"))
 			return
 		}
 		result, err := svc.AdminEditSkillPackageFiles(user, c.Param("id"), req)
@@ -44,7 +45,7 @@ func registerAdminSkillFileRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.GET("/admin/skills/:id/file", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -59,7 +60,7 @@ func registerAdminSkillFileRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.GET("/admin/skills/:id/file/raw", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return

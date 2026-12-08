@@ -1,6 +1,7 @@
 package app
 
 import (
+	"yingce/backend/internal/tools"
 	"strings"
 	"testing"
 	"yingce/backend/internal/model"
@@ -12,16 +13,16 @@ func TestToolPreviewOwnershipAndResourceDeletionGuard(t *testing.T) {
 	if err := db.Create(&resource).Error; err != nil {
 		t.Fatal(err)
 	}
-	req := ToolMutationRequest{Type: "style", Label: "style", Prompt: "film", Cover: "/api/resources/tool-preview/file", Visibility: "private"}
-	if _, err := svc.CreateTool("bob", req); err == nil {
+	req := tools.ToolMutationRequest{Type: "style", Label: "style", Prompt: "film", Cover: "/api/resources/tool-preview/file", Visibility: "private"}
+	if _, err := tools.New(svc.repo, svc.repo).Create("bob", req); err == nil {
 		t.Fatal("foreign resource accepted")
 	}
 	req.Visibility = "public"
-	if _, err := svc.CreateTool("alice", req); err == nil {
+	if _, err := tools.New(svc.repo, svc.repo).Create("alice", req); err == nil {
 		t.Fatal("private resource exposed publicly")
 	}
 	req.Visibility = "private"
-	tool, err := svc.CreateTool("alice", req)
+	tool, err := tools.New(svc.repo, svc.repo).Create("alice", req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func TestToolPreviewOwnershipAndResourceDeletionGuard(t *testing.T) {
 	if !found {
 		t.Fatal("tool preview not protected from resource deletion")
 	}
-	if err := svc.DeleteTool("alice", tool.ID); err != nil {
+	if err := tools.New(svc.repo, svc.repo).Delete("alice", tool.ID); err != nil {
 		t.Fatal(err)
 	}
 	var count int64

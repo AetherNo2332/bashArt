@@ -4,15 +4,16 @@ import (
 	"net/http"
 	"strconv"
 
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/tools"
 
 	"github.com/gin-gonic/gin"
 )
 
 // RegisterToolRoutes 注册画布工具 API：查询、收藏、新增、删除。
-func RegisterToolRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterToolRoutes(r *gin.RouterGroup, users CurrentUserReader, toolPort ToolPort) {
 	r.GET("/tools", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -22,7 +23,7 @@ func RegisterToolRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.Tools(user.ID, service.ToolListRequest{
+		result, err := toolPort.List(user.ID, tools.ToolListRequest{
 			Page:     page,
 			PageSize: pageSize,
 			Scope:    c.DefaultQuery("scope", "public"),
@@ -38,7 +39,7 @@ func RegisterToolRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.GET("/tools/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -48,7 +49,7 @@ func RegisterToolRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		item, err := svc.ToolDetail(user.ID, toolID)
+		item, err := toolPort.Detail(user.ID, toolID)
 		if err != nil {
 			failService(c, err)
 			return
@@ -57,18 +58,18 @@ func RegisterToolRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.POST("/tools", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.ToolMutationRequest
+		var req tools.ToolMutationRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("请求体格式无效"))
+			failService(c, kernel.BadAuthRequest("请求体格式无效"))
 			return
 		}
-		item, err := svc.CreateTool(user.ID, req)
+		item, err := toolPort.Create(user.ID, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -77,15 +78,15 @@ func RegisterToolRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.POST("/tools/:id/favorite", func(c *gin.Context) {
-		setToolFavorite(c, svc, true)
+		setToolFavorite(c, users, toolPort, true)
 	})
 
 	r.DELETE("/tools/:id/favorite", func(c *gin.Context) {
-		setToolFavorite(c, svc, false)
+		setToolFavorite(c, users, toolPort, false)
 	})
 
 	r.DELETE("/tools/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -95,7 +96,7 @@ func RegisterToolRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		if err := svc.DeleteTool(user.ID, toolID); err != nil {
+		if err := toolPort.Delete(user.ID, toolID); err != nil {
 			failService(c, err)
 			return
 		}
@@ -103,8 +104,8 @@ func RegisterToolRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 }
 
-func setToolFavorite(c *gin.Context, svc *service.Service, favorite bool) {
-	user, err := currentUser(c, svc)
+func setToolFavorite(c *gin.Context, users CurrentUserReader, toolPort ToolPort, favorite bool) {
+	user, err := currentUser(c, users)
 	if err != nil {
 		failService(c, err)
 		return
@@ -114,7 +115,7 @@ func setToolFavorite(c *gin.Context, svc *service.Service, favorite bool) {
 		fail(c, http.StatusBadRequest, err)
 		return
 	}
-	item, err := svc.SetToolFavorite(user.ID, toolID, favorite)
+	item, err := toolPort.SetFavorite(user.ID, toolID, favorite)
 	if err != nil {
 		failService(c, err)
 		return
