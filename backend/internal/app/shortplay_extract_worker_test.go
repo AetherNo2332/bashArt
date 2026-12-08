@@ -17,6 +17,15 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+func shortplayDomain(t *testing.T, svc *Service) *shortplay.Service {
+	t.Helper()
+	sp, err := svc.shortplayService()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sp
+}
+
 func newShortplayWorkflowService(t *testing.T) (*Service, *gorm.DB) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -125,7 +134,7 @@ func TestRunShortplayExtractBindsAssetsToBothEpisodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	useShortplayTextTask(t, svc, db, "task-run")
-	jobID, err := svc.RunShortplayExtractOnce(context.Background())
+	jobID, err := shortplayDomain(t, svc).RunExtractOnce(context.Background())
 	if err != nil || jobID == "" {
 		t.Fatalf("submit = %q, %v", jobID, err)
 	}
@@ -158,7 +167,7 @@ func TestRunShortplayExtractBindsAssetsToBothEpisodes(t *testing.T) {
 	}
 
 	completeShortplayTextTask(t, db, "task-run", string(model.TaskStatusSucceeded), "", "")
-	if _, err := svc.RunShortplayExtractOnce(context.Background()); err != nil {
+	if _, err := shortplayDomain(t, svc).RunExtractOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	assets, err := svc.ShortplayAssets("owner", "sp-run")
@@ -209,13 +218,13 @@ func TestRunShortplayExtractFailureIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	useShortplayTextTask(t, svc, db, "task-fail")
-	jobID, err := svc.RunShortplayExtractOnce(context.Background())
+	jobID, err := shortplayDomain(t, svc).RunExtractOnce(context.Background())
 	if err != nil || jobID == "" {
 		t.Fatalf("submit = %q, %v", jobID, err)
 	}
 	completeShortplayTextTask(t, db, "task-fail", string(model.TaskStatusFailed), "", "上游模型超时")
 	// 业务失败写进 job.LastError，调用方通过 job 行判断结果，不需要错误返回值。
-	if _, err := svc.RunShortplayExtractOnce(context.Background()); err != nil {
+	if _, err := shortplayDomain(t, svc).RunExtractOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	var job model.ShortplayJob
@@ -244,7 +253,7 @@ func TestRunShortplayExtractFailsWithoutTextModel(t *testing.T) {
 	if _, err := svc.QueueShortplayExtract("owner", "sp-nomodel"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.RunShortplayExtractOnce(context.Background()); err != nil {
+	if _, err := shortplayDomain(t, svc).RunExtractOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	var job model.ShortplayJob
@@ -297,11 +306,11 @@ func TestExtractKeepsLockedSettingsButMergesAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 	useShortplayTextTask(t, svc, db, "task-lock")
-	if _, err := svc.RunShortplayExtractOnce(context.Background()); err != nil {
+	if _, err := shortplayDomain(t, svc).RunExtractOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	completeShortplayTextTask(t, db, "task-lock", string(model.TaskStatusSucceeded), "", "")
-	if _, err := svc.RunShortplayExtractOnce(context.Background()); err != nil {
+	if _, err := shortplayDomain(t, svc).RunExtractOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	assets, err := svc.ShortplayAssets("owner", "sp-lock")
@@ -333,7 +342,7 @@ func TestShortplayExtractSchedulerTickDrainsQueuedJobs(t *testing.T) {
 		t.Fatalf("queue = %#v, %v", queued, err)
 	}
 	useShortplayTextTask(t, svc, db, "task-tick")
-	svc.tickShortplayExtract(context.Background())
+	shortplayDomain(t, svc).TickExtract(context.Background())
 	var submitted model.ShortplayJob
 	if err := db.Where("id = ?", queued.JobID).First(&submitted).Error; err != nil {
 		t.Fatal(err)
@@ -342,7 +351,7 @@ func TestShortplayExtractSchedulerTickDrainsQueuedJobs(t *testing.T) {
 		t.Fatalf("job after tick = %#v", submitted)
 	}
 	completeShortplayTextTask(t, db, "task-tick", string(model.TaskStatusSucceeded), "", "")
-	svc.tickShortplayExtract(context.Background())
+	shortplayDomain(t, svc).TickExtract(context.Background())
 	var job model.ShortplayJob
 	if err := db.Where("id = ?", queued.JobID).First(&job).Error; err != nil {
 		t.Fatal(err)
@@ -358,7 +367,7 @@ func TestShortplayExtractSchedulerTickDrainsQueuedJobs(t *testing.T) {
 		t.Fatalf("episode bindings = %#v", episodes)
 	}
 	// 第三次 tick 没有待推进 job，不应重复执行或报错。
-	svc.tickShortplayExtract(context.Background())
+	shortplayDomain(t, svc).TickExtract(context.Background())
 	var again model.ShortplayJob
 	if err := db.Where("id = ?", queued.JobID).First(&again).Error; err != nil {
 		t.Fatal(err)
@@ -380,11 +389,11 @@ func TestRunShortplayExtractQueuesMissingAssetImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	useShortplayTextTask(t, svc, db, "task-autoimg")
-	if _, err := svc.RunShortplayExtractOnce(context.Background()); err != nil {
+	if _, err := shortplayDomain(t, svc).RunExtractOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	completeShortplayTextTask(t, db, "task-autoimg", string(model.TaskStatusSucceeded), "", "")
-	if _, err := svc.RunShortplayExtractOnce(context.Background()); err != nil {
+	if _, err := shortplayDomain(t, svc).RunExtractOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	var imageJobs []model.ShortplayJob

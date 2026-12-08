@@ -100,7 +100,7 @@ func TestRunShortplayAssetImageJobAppliesOnceAndRejectsLateCallback(t *testing.T
 	job := seedImageJob(t, svc, "sp-apply", "task-apply", asset.ID)
 	seedTask(t, db, "task-apply", string(model.TaskStatusSucceeded), `{"images":[{"resourceId":"res-apply"}]}`, "")
 
-	run := svc.runShortplayAssetImageJob(t.Context(), job)
+	run := shortplayDomain(t, svc).RunAssetImageJob(t.Context(), job)
 	if run.Status != shortplay.JobSucceeded {
 		t.Fatalf("run = %#v", run)
 	}
@@ -120,7 +120,7 @@ func TestRunShortplayAssetImageJobAppliesOnceAndRejectsLateCallback(t *testing.T
 	}
 
 	// 迟到回调：状态已从 running 收口成 ready，CAS 拒绝第二次写入，也不新增图片行。
-	late := svc.runShortplayAssetImageJob(t.Context(), job)
+	late := shortplayDomain(t, svc).RunAssetImageJob(t.Context(), job)
 	if late.Status != shortplay.JobSucceeded {
 		t.Fatalf("late run = %#v", late)
 	}
@@ -146,7 +146,7 @@ func TestRunShortplayAssetImageJobFailureKeepsPreviousImage(t *testing.T) {
 	job := seedImageJob(t, svc, "sp-fail", "task-fail", asset.ID)
 	seedTask(t, db, "task-fail", string(model.TaskStatusFailed), "", "上游返回 500")
 
-	run := svc.runShortplayAssetImageJob(t.Context(), job)
+	run := shortplayDomain(t, svc).RunAssetImageJob(t.Context(), job)
 	if run.Status != shortplay.JobFailed || run.LastError != "上游返回 500" {
 		t.Fatalf("run = %#v", run)
 	}
@@ -177,7 +177,7 @@ func TestRunShortplayAssetImageJobWaitsForDerivedParentImage(t *testing.T) {
 	job := seedImageJob(t, svc, "sp-wait", "task-wait", derived.ID)
 	job.TaskID = "" // 走未提交路径：父图未就绪时本轮不排队。
 
-	run := svc.runShortplayAssetImageJob(t.Context(), job)
+	run := shortplayDomain(t, svc).RunAssetImageJob(t.Context(), job)
 	if run.Status != "" {
 		t.Fatalf("derived image without parent image = %#v, want pending", run)
 	}
@@ -196,7 +196,7 @@ func TestRunShortplayAssetImageJobRejectsLockedAsset(t *testing.T) {
 	}
 	job := seedImageJob(t, svc, "sp-lock", "task-lock", asset.ID)
 	job.TaskID = "" // 未提交路径才做锁定判断；已提交的 job 只读结果。
-	run := svc.runShortplayAssetImageJob(t.Context(), job)
+	run := shortplayDomain(t, svc).RunAssetImageJob(t.Context(), job)
 	if run.Status != shortplay.JobFailed || run.LastError == "" {
 		t.Fatalf("locked run = %#v", run)
 	}
