@@ -16,7 +16,7 @@ import (
 func TestCanvasEventsRouteIsRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), &service.Service{}, testCanvasAPIPorts(t, nil))
+	RegisterCanvasAPI(router.Group("/api"), &service.Service{}, testCanvasAPIPorts(t, nil, &service.Service{}))
 	for _, route := range router.Routes() {
 		if route.Method == "GET" && route.Path == "/api/canvas-projects/:id/events" {
 			return

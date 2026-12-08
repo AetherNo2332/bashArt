@@ -38,7 +38,7 @@ func TestSkillCurationHTTP(t *testing.T) {
 	router := gin.New()
 	svc := service.New(repository.New(db), t.TempDir())
 	t.Cleanup(func() { _ = svc.Close() })
-	RegisterSkillRoutes(router.Group("/api"), svc, testCanvasAPIPorts(t, db).SkillCuration)
+	RegisterSkillRoutes(router.Group("/api"), svc, testCanvasAPIPorts(t, db, svc).SkillCuration)
 	for _, tc := range []struct {
 		role, method, path, body string
 		status                   int

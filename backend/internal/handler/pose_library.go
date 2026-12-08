@@ -2,27 +2,29 @@ package handler
 
 import (
 	"errors"
-	"github.com/gin-gonic/gin"
 	"io"
 	"net/http"
-	"yingce/backend/internal/service"
+
+	"yingce/backend/internal/poselibrary"
+
+	"github.com/gin-gonic/gin"
 )
 
 // RegisterPoseLibraryRoutes 注册站点姿势库：登录用户浏览、预览和选用，管理员导入、同步和维护。
-func RegisterPoseLibraryRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerUserPoseLibraryRoutes(r, svc)
-	registerAdminPoseLibraryImportRoutes(r, svc)
-	registerAdminPoseLibraryMutationRoutes(r, svc)
+func RegisterPoseLibraryRoutes(r *gin.RouterGroup, users PoseLibraryUserPort, library PoseLibraryPort) {
+	registerUserPoseLibraryRoutes(r, users, library)
+	registerAdminPoseLibraryImportRoutes(r, users, library)
+	registerAdminPoseLibraryMutationRoutes(r, users, library)
 }
 
 // servePoseLibraryFile 直接输出本站数据目录里的姿势图。URL 带 ?v=同步时间，文件更新后地址随之变化，可以放心让浏览器缓存。
-func servePoseLibraryFile(c *gin.Context, svc *service.Service, variant service.PoseLibraryFileVariant) {
-	user, err := currentUser(c, svc)
+func servePoseLibraryFile(c *gin.Context, users CurrentUserReader, library PoseLibraryPort, variant poselibrary.FileVariant) {
+	user, err := currentUser(c, users)
 	if err != nil {
 		failService(c, err)
 		return
 	}
-	opened, err := svc.OpenPoseLibraryFile(user, c.Param("id"), variant)
+	opened, err := library.OpenFile(user, c.Param("id"), variant)
 	if err != nil {
 		failService(c, err)
 		return

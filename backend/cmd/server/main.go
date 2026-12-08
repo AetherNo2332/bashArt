@@ -92,6 +92,11 @@ func run(ctx context.Context) error {
 	if err := prepareTaskServices(svc, repo); err != nil {
 		return err
 	}
+	domains, err := newCanvasAPIDomains(repo, dataDir, svc)
+	if err != nil {
+		return err
+	}
+	defer domains.Close()
 	r := gin.New()
 	// 访问日志：成功的查询类请求只在 debug 级别输出，避免轮询和列表查询把日志打爆。
 	r.Use(logging.AccessLog(redactCanvasSharePath), logging.Recovery())
@@ -106,7 +111,7 @@ func run(ctx context.Context) error {
 	api := r.Group("/api")
 	registerSystemStatusRoutes(api, status)
 	handler.RegisterOAuthCallbackRoutes(r, svc)
-	handler.RegisterCanvasAPI(api, svc, newCanvasAPIPorts(repo, dataDir))
+	handler.RegisterCanvasAPI(api, svc, domains.ports)
 	// Pi worker 桥接挂在 /api 之外，公网 web 代理不转发；仅 Compose 内网的 agent 服务访问。
 	handler.RegisterInternalAgentRoutes(r, svc)
 	r.NoRoute(handler.SystemProxyNoRouteHandler(svc))
@@ -140,23 +145,9 @@ func run(ctx context.Context) error {
 		}
 	}
 
+	domains.worker.BeginDrain()
 	status.beginDrain()
-	var shutdownFailures []error
-	if serveFailure != nil {
-		shutdownFailures = append(shutdownFailures, serveFailure)
-	}
-	httpShutdownCtx, httpShutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer httpShutdownCancel()
-	if err := httpServer.Shutdown(httpShutdownCtx); err != nil {
-		_ = httpServer.Close()
-		shutdownFailures = append(shutdownFailures, fmt.Errorf("关闭 HTTP 服务：%w", err))
-	}
-	workerCtx, workerCancel := context.WithTimeout(context.Background(), workerTimeout)
-	defer workerCancel()
-	if err := svc.StopWorker(workerCtx); err != nil {
-		shutdownFailures = append(shutdownFailures, fmt.Errorf("等待后台任务退出：%w", err))
-	}
-	if err := errors.Join(shutdownFailures...); err != nil {
+	if err := shutdownHTTPAndWorkers(httpServer, workerTimeout, serveFailure, domains.worker.Stop, svc.StopWorker); err != nil {
 		return err
 	}
 	slog.Info("backend stopped gracefully")

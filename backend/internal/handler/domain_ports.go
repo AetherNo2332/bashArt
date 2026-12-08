@@ -1,8 +1,12 @@
 package handler
 
 import (
+	"context"
+	"yingce/backend/internal/auth"
 	"yingce/backend/internal/canvas"
+	"yingce/backend/internal/inspirations"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/skills"
 )
 
@@ -22,8 +26,26 @@ type UserSubmapPresetPort interface {
 	DeleteUserSubmapPreset(userID, id string) error
 }
 
+type InspirationFeedPort interface {
+	Feed() (*inspirations.Feed, error)
+	AdminStatus(*model.User) (*inspirations.AdminStatus, error)
+	UpdateSettings(*model.User, inspirations.SettingsUpdate) (*inspirations.AdminStatus, error)
+	SyncNow(context.Context, *model.User) (*inspirations.AdminStatus, error)
+}
+
+type RuntimePolicyReader interface {
+	RuntimePolicy() (platform.RuntimePolicySetting, error)
+}
+
+type RejectedLoginRecorder interface {
+	RecordRejectedLogin(string, auth.LoginContext, int) error
+}
+
 // CanvasAPIPorts contains the domain routes assembled outside the app bridge.
 type CanvasAPIPorts struct {
+	PoseLibrary       PoseLibraryPort
+	Notifications     NotificationPorts
+	InspirationFeed   InspirationFeedPort
 	SkillCuration     SkillCurationPort
 	UserSubmapPresets UserSubmapPresetPort
 }

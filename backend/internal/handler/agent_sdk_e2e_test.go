@@ -119,7 +119,7 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		}
 		c.Next()
 	})
-	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db))
+	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db, svc))
 	RegisterInternalAgentRoutes(router, svc)
 	if browserScript := os.Getenv("AGENT_SDK_BROWSER_SCRIPT"); browserScript != "" {
 		runAgentSDKBrowserSmoke(t, bun, node, agentDir, browserScript, router)

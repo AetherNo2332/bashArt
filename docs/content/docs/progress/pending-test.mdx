@@ -3,6 +3,13 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 灵感上新、通知与姿势库端口接线
+
+- 三条 HTTP 链路使用 handler 自有窄接口，由 `cmd/server` 装配域实现。删除 `inspiration_feed_bridge.go`、`notifications_bridge.go`、`pose_library_bridge.go` 及三个对应 service 别名文件。handler service 棘轮从 194 项收紧至 185 项，app 生产文件清单从 544 收紧至 541。
+- 灵感上新由组合根管理后台 worker 和同步锁，HTTP 与后台使用同一个域实例，排空阶段取消循环并等待退出。通知复用原认证和短信实例，保留插件启用校验、验证码生成、管理员审计及错误返回。姿势库通过注入的资源上传能力保留账号归属、幂等、失败重试和配额预留、提交、释放。
+- VM3 定向预检已通过组合根 HTTP 回归以及 auth、sms、poselibrary 全包测试，覆盖匿名和普通用户拒绝、管理员操作审计、灵感开关、姿势资源跨账号隔离、重复选用和真实落盘字节计费。新增通知和姿势域负例随代码入库。最终提交的架构、handler/server 和全仓 build、vet 验收结果由本批 Agent HUD 回执记录。
+- [ ] 浏览器人工确认灵感上新管理、短信和验证码策略、姿势库导入与画布选用。真实 PostgreSQL/Redis 多实例同步和真实短信供应商联调仍待执行。
+
 ## PR #9 · 技能分类与个人子图预设端口接线
 
 - `skill_curation` 与 `user_submap_preset` 的 HTTP 入口改由 handler 自有窄接口接收域实现，鉴权通过 `CurrentUserReader` 获取当前用户。`cmd/server` 直接装配 `skills` 与 `canvas` 根门面，删除两个 app bridge 及对应 service 别名。

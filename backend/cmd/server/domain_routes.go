@@ -1,15 +1,87 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"log/slog"
+	"time"
+
 	"yingce/backend/internal/canvas"
+	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/handler"
+	"yingce/backend/internal/inspirations"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
+	"yingce/backend/internal/poselibrary"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/service"
 	"yingce/backend/internal/skills"
 )
 
-func newCanvasAPIPorts(repo *repository.Repository, dataDir string) handler.CanvasAPIPorts {
+type canvasAPIDomains struct {
+	ports       handler.CanvasAPIPorts
+	worker      platform.Worker
+	coordinator *platform.Coordinator
+}
+
+func newCanvasAPIDomains(repo *repository.Repository, dataDir string, svc *service.Service) (*canvasAPIDomains, error) {
+	coordinator, err := platform.NewCoordinator(repo.Dialect())
+	if err != nil {
+		if coordinator.HasRedis() {
+			_ = coordinator.Redis().Close()
+		}
+		return nil, err
+	}
+	domains := &canvasAPIDomains{coordinator: coordinator}
+	domains.worker.Start()
+	domains.ports = newCanvasAPIPorts(repo, dataDir, svc, coordinator, &domains.worker)
+	return domains, nil
+}
+
+func (d *canvasAPIDomains) Close() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	if err := d.worker.Stop(ctx); err != nil {
+		slog.Error("stop domain workers", "error", err)
+	}
+	if d.coordinator.HasRedis() {
+		_ = d.coordinator.Redis().Close()
+	}
+}
+
+type domainAdminGate struct {
+	audit *channeladmin.Service
+}
+
+func (g domainAdminGate) RequireAdmin(actor *model.User) error {
+	return channeladmin.RequireAdmin(actor)
+}
+
+func (g domainAdminGate) AppendAudit(actor *model.User, action, targetType, targetID, summary string, metadata any) error {
+	return g.audit.AppendAdminAudit(actor, action, targetType, targetID, summary, metadata)
+}
+
+func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service.Service, coordinator *platform.Coordinator, worker *platform.Worker) handler.CanvasAPIPorts {
+	admin := domainAdminGate{audit: channeladmin.New(repo, channeladmin.Deps{})}
+	var lock inspirations.Locker
+	var runLoop func(func(context.Context)) bool
+	if coordinator != nil {
+		lock = func(ctx context.Context, key string, ttl time.Duration) (func(), bool, error) {
+			return coordinator.Acquire(ctx, key, 1, ttl)
+		}
+	}
+	if worker != nil {
+		runLoop = worker.GoLoop
+	}
+	feed := inspirations.New(repo, admin, lock, runLoop)
+	feed.StartSyncWorker()
 	return handler.CanvasAPIPorts{
+		Notifications: handler.NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: svc, Runtime: svc},
+		PoseLibrary: poselibrary.New(repo, dataDir, admin, func(userID string, input poselibrary.ResourceImportRequest) (*model.Resource, error) {
+			return svc.UploadResourceFile(userID, input.FileName, int64(len(input.Data)), "image", input.Width, input.Height, 0, bytes.NewReader(input.Data), input.UploadIdentity)
+		}),
 		SkillCuration:     skills.New(repo, dataDir, nil),
 		UserSubmapPresets: canvas.New(repo, nil),
+		InspirationFeed:   feed,
 	}
 }

@@ -89,7 +89,7 @@ func TestPlatformImageSubmitViaHTTP(t *testing.T) {
 		_ = svc.StopWorker(ctx)
 	})
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db))
+	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db, svc))
 	call := func(method, path string, body any, cookie string) *httptest.ResponseRecorder {
 		var reader *bytes.Reader
 		if body != nil {

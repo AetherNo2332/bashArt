@@ -9,11 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"context"
 	"github.com/gin-gonic/gin"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
@@ -45,8 +47,19 @@ func TestCanvasAPIDomainPorts(t *testing.T) {
 	dataDir := t.TempDir()
 	svc := newAppService(repo, dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
+	handler.ConfigureRuntime(svc)
+	t.Cleanup(func() { handler.ConfigureRuntime(nil) })
 	router := gin.New()
-	handler.RegisterCanvasAPI(router.Group("/api"), svc, newCanvasAPIPorts(repo, dataDir))
+	worker := &platform.Worker{}
+	worker.Start()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := worker.Stop(ctx); err != nil {
+			t.Errorf("inspiration worker did not stop: %v", err)
+		}
+	})
+	handler.RegisterCanvasAPI(router.Group("/api"), svc, newCanvasAPIPorts(repo, dataDir, svc, platform.NewCoordinatorWithRedis(nil, "domain-test"), worker))
 	call := func(method, path, body, userID string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -61,6 +74,31 @@ func TestCanvasAPIDomainPorts(t *testing.T) {
 		}
 		return out
 	}
+	call(http.MethodGet, "/api/public/inspirations/feed", "", "", http.StatusOK)
+	call(http.MethodGet, "/api/admin/settings/inspiration-feed", "", "", http.StatusUnauthorized)
+	call(http.MethodGet, "/api/admin/settings/inspiration-feed", "", "user", http.StatusForbidden)
+	call(http.MethodPatch, "/api/admin/settings/inspiration-feed", `{"enabled":false}`, "admin", http.StatusOK)
+	feed := call(http.MethodGet, "/api/public/inspirations/feed", "", "", http.StatusOK)
+	var feedResponse struct {
+		Data struct {
+			Enabled bool `json:"enabled"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(feed.Body.Bytes(), &feedResponse); err != nil {
+		t.Fatal(err)
+	}
+	if feedResponse.Data.Enabled {
+		t.Fatal("disabled inspiration feed remains enabled")
+	}
+	var auditCount int64
+	if err := db.Model(&model.AdminAuditEvent{}).Where("actor_user_id = ? AND action = ?", "admin", "inspiration_feed.update").Count(&auditCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if auditCount != 1 {
+		t.Fatalf("inspiration settings audit count = %d, want 1", auditCount)
+	}
+	assertPoseLibraryDomainRoutes(t, db, dataDir, call)
+	assertNotificationDomainRoutes(t, db, call)
 	call(http.MethodGet, "/api/skills/curation", "", "", http.StatusUnauthorized)
 	call(http.MethodGet, "/api/skills/curation", "", "user", http.StatusOK)
 	call(http.MethodGet, "/api/admin/skill-curation", "", "user", http.StatusForbidden)

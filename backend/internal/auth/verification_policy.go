@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"gorm.io/gorm"
+	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -69,6 +70,9 @@ func (s *Service) UpdateVerificationPolicy(actor *model.User, p VerificationPoli
 	}
 	encoded, _ := json.Marshal(p)
 	if err := s.repo.SaveSystemSetting(&model.SystemSetting{Key: authPolicyKey, ValueJSON: string(encoded), UpdatedBy: actor.ID}); err != nil {
+		return nil, err
+	}
+	if err := channeladmin.New(s.repo, channeladmin.Deps{}).AppendAdminAudit(actor, "auth.policy.update", "setting", authPolicyKey, "更新验证码登录注册策略", nil); err != nil {
 		return nil, err
 	}
 	return &p, nil

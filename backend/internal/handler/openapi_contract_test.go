@@ -76,7 +76,7 @@ func openAPIRouteDiff(spec []byte, routes gin.RoutesInfo) ([]string, []string, e
 func TestOpenAPIRouteContract(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), &service.Service{}, testCanvasAPIPorts(t, nil))
+	RegisterCanvasAPI(router.Group("/api"), &service.Service{}, testCanvasAPIPorts(t, nil, &service.Service{}))
 	missing, stale, err := openAPIRouteDiff(openAPISpec, router.Routes())
 	if err != nil {
 		t.Fatal(err)

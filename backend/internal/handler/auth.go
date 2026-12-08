@@ -18,9 +18,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service, notifications NotificationPorts) {
+	RegisterNotificationRoutes(r, notifications)
 	registerChannelOrderRoutes(r, svc)
-	registerNotificationRoutes(r, svc)
 	registerAuthProfileRoutes(r, svc)
 	r.GET("/auth/settings", func(c *gin.Context) {
 		settings, err := svc.PublicAuthSettings()

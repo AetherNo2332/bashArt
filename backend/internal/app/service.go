@@ -19,13 +19,11 @@ import (
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/identity"
-	"yingce/backend/internal/inspirations"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/observability"
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/platform"
-	"yingce/backend/internal/poselibrary"
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/providercatalog"
 	"yingce/backend/internal/repository"
@@ -126,8 +124,6 @@ type Service struct {
 	mediaBatchWg             sync.WaitGroup
 	mediaBatchWaiters        map[string]context.CancelFunc
 	mediaBatchClosed         bool
-	poseLibrary              *poselibrary.Service
-	inspirationFeed          *inspirations.Service
 	providerCatalogOnce      sync.Once
 	providerCatalog          *providercatalog.Source
 	userGroups               userGroupState
@@ -277,8 +273,6 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.canvas = canvas.New(service.repo, canvasHost{svc: service})
 	service.canvasRealtime = canvasRealtime
 	service.workbench = workbench.New(service.repo, workbenchAdminGate{svc: service}, workbenchAdminGate{svc: service})
-	service.poseLibrary = poselibrary.New(service.repo, service.dataDir, poseLibraryAdminGate{svc: service})
-	service.inspirationFeed = inspirations.New(service.repo, inspirationFeedAdminGate{svc: service}, service.inspirationFeedLock, service.runWorkerLoop)
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
 	// Agent 的画布命令与任务回写链路在构造期一次性建立，避免请求并发时惰性初始化竞争。
 	service.CanvasCommandServices()
@@ -312,7 +306,6 @@ func (s *Service) StartWorker() {
 	if s.canvasTasks != nil {
 		s.startCanvasMaterializer()
 	}
-	s.startInspirationFeedWorker()
 	s.startConsumptionReportWorker()
 }
 

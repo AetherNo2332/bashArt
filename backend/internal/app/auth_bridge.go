@@ -6,6 +6,7 @@ import (
 
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/sms"
 )
 
 const SessionCookieName = auth.SessionCookieName
@@ -117,6 +118,35 @@ func (h authHost) RequestRetryAfter(ctx context.Context, key string, window time
 		return 0
 	}
 	return h.svc.RequestRetryAfter(ctx, key, window)
+}
+
+func (s *Service) newSMSDomain() *sms.Service {
+	return sms.New(s.repo, authHost{svc: s}, func(id string) (bool, error) {
+		items := s.Plugins()
+		runtime, exists := runtimePluginByID(items, id)
+		if !exists || runtime.Status != "enabled" {
+			return false, nil
+		}
+		state, err := s.pluginStateForUser(nil, id, items)
+		return state.EffectiveEnabled, err
+	})
+}
+
+func (s *Service) smsDomain() *sms.Service {
+	if s.sms != nil {
+		return s.sms
+	}
+	return s.newSMSDomain()
+}
+
+// Auth exposes the authentication domain initialized with this app's host.
+func (s *Service) Auth() *auth.Service {
+	return s.authDomain()
+}
+
+// SMS exposes the same delivery service used by the authentication domain.
+func (s *Service) SMS() *sms.Service {
+	return s.smsDomain()
 }
 
 func (s *Service) authDomain() *auth.Service {

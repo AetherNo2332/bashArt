@@ -3,15 +3,17 @@ package handler
 import (
 	"encoding/json"
 	"errors"
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"strings"
-	"yingce/backend/internal/service"
+
+	"yingce/backend/internal/poselibrary"
+
+	"github.com/gin-gonic/gin"
 )
 
-func registerAdminPoseLibraryImportRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAdminPoseLibraryImportRoutes(r *gin.RouterGroup, users CurrentUserReader, library PoseLibraryPort) {
 	r.GET("/admin/pose-library/items", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -21,7 +23,7 @@ func registerAdminPoseLibraryImportRoutes(r *gin.RouterGroup, svc *service.Servi
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.AdminPoseLibraryItems(user, service.PoseLibraryAdminQuery{
+		result, err := library.AdminList(user, poselibrary.AdminQuery{
 			Keyword: c.Query("keyword"), SourceKey: c.Query("source"), System: c.Query("system"), Status: c.Query("status"), Page: page, PageSize: pageSize,
 		})
 		if err != nil {
@@ -31,14 +33,14 @@ func registerAdminPoseLibraryImportRoutes(r *gin.RouterGroup, svc *service.Servi
 		ok(c, result)
 	})
 	r.POST("/admin/pose-library/import", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.PoseLibraryMaxImportBytes+(1<<20))
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, poselibrary.MaxImportBytes+(1<<20))
 		defer cleanupMultipartForm(c)
-		data, err := readMultipartFile(c, "file", service.PoseLibraryMaxImportBytes)
+		data, err := readMultipartFile(c, "file", poselibrary.MaxImportBytes)
 		if err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
@@ -50,7 +52,7 @@ func registerAdminPoseLibraryImportRoutes(r *gin.RouterGroup, svc *service.Servi
 				return
 			}
 		}
-		result, err := svc.ImportPoseLibrary(user, service.PoseLibraryImportRequest{Data: data, BaseURL: c.PostForm("baseUrl"), Systems: systems})
+		result, err := library.Import(user, poselibrary.ImportRequest{Data: data, BaseURL: c.PostForm("baseUrl"), Systems: systems})
 		if err != nil {
 			failService(c, err)
 			return

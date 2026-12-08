@@ -49,7 +49,7 @@ func TestUserSubmapPresetHTTPContract(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 	router := gin.New()
-	RegisterUserSubmapPresetRoutes(router.Group("/api"), svc, testCanvasAPIPorts(t, db).UserSubmapPresets)
+	RegisterUserSubmapPresetRoutes(router.Group("/api"), svc, testCanvasAPIPorts(t, db, svc).UserSubmapPresets)
 	call := func(method, path, body, cookie string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(method, path, strings.NewReader(body))
 		if body != "" {
