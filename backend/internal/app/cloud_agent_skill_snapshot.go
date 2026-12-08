@@ -48,7 +48,7 @@ func (s *Service) cloudAgentUserSkillSnapshot(userID, id string) (cloudAgentSkil
 	if !skill.IsAdded || skill.Status != 1 {
 		return cloudAgentSkillSnapshot{}, BadAuthRequest("只能使用用户技能库中已安装且启用的技能")
 	}
-	files, err := s.SkillPackageFilesAtVersion(userID, id, skill.VersionID, skill.ContentHash)
+	files, err := s.skillDomain().SkillPackageFilesAtVersion(userID, id, skill.VersionID, skill.ContentHash)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
