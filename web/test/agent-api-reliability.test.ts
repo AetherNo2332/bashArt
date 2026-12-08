@@ -20,7 +20,7 @@ writeFileSync(
     readFileSync(new URL("services/api/agent.ts", root), "utf8")
         .replace('"@/services/api/request"', JSON.stringify(requestPath))
         .replace('"@/services/api/task-text-stream"', JSON.stringify(fileURLToPath(new URL("services/api/task-text-stream.ts", root))))
-        .replace('"@/services/event-bus/sse-transport"', JSON.stringify(fileURLToPath(new URL("services/event-bus/sse-transport.ts", root))))
+        .replace('"@/services/event-bus/index"', JSON.stringify(fileURLToPath(new URL("services/event-bus/index.ts", root))))
         .replace('"@/sdk/agent/client"', JSON.stringify(fileURLToPath(new URL("sdk/agent/client.ts", root))))
         .replace('"@/sdk/agent/http-transport"', JSON.stringify(join(dir, "agent-http-transport.ts"))),
 );
