@@ -1,10 +1,5 @@
-// Package eventbus is the transport-only event channel layer for the backend.
-//
-// It provides scoped publish/subscribe fan-out, opaque cursors, bounded replay,
-// deduplication, and SSE/WebSocket framing. Envelopes travel verbatim: sequence,
-// revision, and payload semantics belong to the domain that owns the channel,
-// never to this package.
-package eventbus
+// Package contract defines scoped, opaque event envelopes and cursor rules.
+package contract
 
 import (
 	"encoding/json"

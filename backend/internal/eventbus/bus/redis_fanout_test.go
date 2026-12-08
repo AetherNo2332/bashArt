@@ -1,4 +1,4 @@
-package eventbus
+package bus
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"yingce/backend/internal/eventbus/contract"
 )
 
 type fakeFanoutPublish struct {
@@ -104,7 +106,7 @@ func TestRedisFanoutRoundTrip(t *testing.T) {
 	}
 	defer subscription.Close()
 
-	envelope := Envelope{
+	envelope := contract.Envelope{
 		ID: "evt-1", Type: "changed", Scope: scope, Seq: 3,
 		Payload: json.RawMessage(`{"ok":true}`),
 	}
@@ -144,7 +146,7 @@ func TestRedisFanoutFiltersSelfSource(t *testing.T) {
 	}
 	defer subscription.Close()
 
-	envelope := Envelope{ID: "evt-1", Type: "changed", Scope: scope, Seq: 1}
+	envelope := contract.Envelope{ID: "evt-1", Type: "changed", Scope: scope, Seq: 1}
 	hub.inject(t, fanout.Channel(scope), fanoutMessage{Source: "self", Envelope: envelope})
 	expectNoEnvelope(t, subscription.Events())
 
@@ -160,13 +162,13 @@ func TestRedisFanoutPublishErrors(t *testing.T) {
 	scope := testScope("fanout-errors")
 
 	hub.publishErr = errors.New("publish failed")
-	result := fanout.Publish(context.Background(), Envelope{ID: "evt-1", Type: "changed", Scope: scope, Seq: 1})
+	result := fanout.Publish(context.Background(), contract.Envelope{ID: "evt-1", Type: "changed", Scope: scope, Seq: 1})
 	if result.Accepted || result.Err == nil {
 		t.Fatalf("publish error was swallowed: %+v", result)
 	}
 
 	hub.publishErr = nil
-	result = fanout.Publish(context.Background(), Envelope{
+	result = fanout.Publish(context.Background(), contract.Envelope{
 		ID: "evt-2", Type: "changed", Scope: scope, Seq: 2,
 		Payload: json.RawMessage(`{not-json`),
 	})
@@ -174,7 +176,7 @@ func TestRedisFanoutPublishErrors(t *testing.T) {
 		t.Fatalf("encoding error was swallowed: %+v", result)
 	}
 
-	if result := fanout.Publish(context.Background(), Envelope{Scope: Scope{User: "u"}}); !errors.Is(result.Err, ErrInvalidScope) {
+	if result := fanout.Publish(context.Background(), contract.Envelope{Scope: contract.Scope{User: "u"}}); !errors.Is(result.Err, contract.ErrInvalidScope) {
 		t.Fatalf("invalid scope error = %v", result.Err)
 	}
 }
@@ -209,7 +211,7 @@ func TestRedisFanoutSubscribeErrors(t *testing.T) {
 	if _, err := fanout.Subscribe(context.Background(), testScope("room"), ""); err == nil {
 		t.Fatal("upstream subscribe error should be returned")
 	}
-	if _, err := fanout.Subscribe(context.Background(), Scope{}, ""); !errors.Is(err, ErrInvalidScope) {
+	if _, err := fanout.Subscribe(context.Background(), contract.Scope{}, ""); !errors.Is(err, contract.ErrInvalidScope) {
 		t.Fatalf("invalid scope error = %v", err)
 	}
 	if _, err := (*RedisFanout)(nil).Subscribe(context.Background(), testScope("room"), ""); !errors.Is(err, ErrFanoutUnavailable) {
@@ -254,11 +256,11 @@ func TestRedisFanoutSkipsMalformedAndForeignScopeMessages(t *testing.T) {
 	upstream <- []byte("not json")
 	hub.inject(t, fanout.Channel(scope), fanoutMessage{
 		Source:   "other",
-		Envelope: Envelope{ID: "foreign", Type: "changed", Scope: testScope("other"), Seq: 1},
+		Envelope: contract.Envelope{ID: "foreign", Type: "changed", Scope: testScope("other"), Seq: 1},
 	})
 	hub.inject(t, fanout.Channel(scope), fanoutMessage{
 		Source:   "other",
-		Envelope: Envelope{ID: "visible", Type: "changed", Scope: scope, Seq: 2},
+		Envelope: contract.Envelope{ID: "visible", Type: "changed", Scope: scope, Seq: 2},
 	})
 	if got := receiveEnvelope(t, subscription.Events()); got.ID != "visible" {
 		t.Fatalf("foreign/malformed messages were delivered: %+v", got)

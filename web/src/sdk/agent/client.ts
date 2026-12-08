@@ -19,8 +19,7 @@ import type {
     AgentUISettings,
 } from "./contract";
 import type { AgentTransport, AgentTransportRequest } from "./transport";
-import type { SSEMessage } from "@/services/event-bus/sse-parser";
-import { createSSETransport, type SSEHandle } from "@/services/event-bus/sse-transport";
+import { createSSETransport, type SSEHandle, type SSEMessage } from "@/services/event-bus/index";
 
 export class AgentRequestError extends Error {
     constructor(

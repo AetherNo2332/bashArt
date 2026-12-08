@@ -1,8 +1,7 @@
-package eventbus
+package transport
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -11,53 +10,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"yingce/backend/internal/eventbus/bus"
+	"yingce/backend/internal/eventbus/contract"
 )
-
-func TestWriteSSEAllFields(t *testing.T) {
-	var buffer bytes.Buffer
-	err := WriteSSE(&buffer, SSEFrame{
-		ID:    "42",
-		Event: "delta",
-		Data:  []byte("line one\nline two"),
-		Retry: 1500 * time.Millisecond,
-	})
-	if err != nil {
-		t.Fatalf("WriteSSE: %v", err)
-	}
-	want := "id: 42\nevent: delta\nretry: 1500\ndata: line one\ndata: line two\n\n"
-	if buffer.String() != want {
-		t.Fatalf("frame = %q, want %q", buffer.String(), want)
-	}
-}
-
-func TestWriteSSEOmitsEmptyFields(t *testing.T) {
-	var buffer bytes.Buffer
-	if err := WriteSSE(&buffer, SSEFrame{Event: "changed", Data: []byte(`{"ok":true}`)}); err != nil {
-		t.Fatalf("WriteSSE: %v", err)
-	}
-	if strings.Contains(buffer.String(), "id:") || strings.Contains(buffer.String(), "retry:") {
-		t.Fatalf("empty fields must be omitted: %q", buffer.String())
-	}
-	if buffer.String() != "event: changed\ndata: {\"ok\":true}\n\n" {
-		t.Fatalf("frame = %q", buffer.String())
-	}
-
-	buffer.Reset()
-	if err := WriteSSE(&buffer, SSEFrame{}); err != nil {
-		t.Fatalf("WriteSSE empty: %v", err)
-	}
-	if buffer.String() != "\n" {
-		t.Fatalf("empty frame = %q, want a single blank line", buffer.String())
-	}
-	if err := WriteSSE(nil, SSEFrame{}); err == nil {
-		t.Fatal("nil writer should fail")
-	}
-}
 
 func TestParseCursor(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/stream?after=5", nil)
 	request.Header.Set("Last-Event-ID", "9")
-	cursor, err := ParseCursor(request, CursorMax)
+	cursor, err := ParseCursor(request, contract.CursorMax)
 	if err != nil {
 		t.Fatalf("ParseCursor: %v", err)
 	}
@@ -67,7 +28,7 @@ func TestParseCursor(t *testing.T) {
 
 	request = httptest.NewRequest(http.MethodGet, "/stream?after=9", nil)
 	request.Header.Set("Last-Event-ID", "5")
-	cursor, err = ParseCursor(request, CursorHeaderFirst)
+	cursor, err = ParseCursor(request, contract.CursorHeaderFirst)
 	if err != nil {
 		t.Fatalf("ParseCursor: %v", err)
 	}
@@ -76,10 +37,10 @@ func TestParseCursor(t *testing.T) {
 	}
 
 	request = httptest.NewRequest(http.MethodGet, "/stream?after=bad", nil)
-	if _, err := ParseCursor(request, CursorMax); err == nil {
+	if _, err := ParseCursor(request, contract.CursorMax); err == nil {
 		t.Fatal("invalid query cursor should fail")
 	}
-	if _, err := ParseCursor(nil, CursorMax); err == nil {
+	if _, err := ParseCursor(nil, contract.CursorMax); err == nil {
 		t.Fatal("nil request should fail")
 	}
 }
@@ -88,12 +49,12 @@ func TestParseCursor(t *testing.T) {
 // TestReviewSSEReplayPagination: with three retained events and a page size of
 // two, the handler must finish replaying seq 3 before live seq 4.
 func TestSSEReplayPaginatesBeforeLive(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{ReplayCapacity: 8})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{ReplayCapacity: 8})
 	scope := testScope("sse-pages")
 	for _, seq := range []int64{1, 2, 3} {
-		bus.Publish(context.Background(), Envelope{Type: "delta", Scope: scope, Seq: seq})
+		memoryBus.Publish(context.Background(), contract.Envelope{Type: "delta", Scope: scope, Seq: seq})
 	}
-	handler := NewSSEHandler(bus, SSEConfig{Replay: bus, ReplayLimit: 2, Heartbeat: time.Hour})
+	handler := NewSSEHandler(memoryBus, SSEConfig{Replay: memoryBus, ReplayLimit: 2, Heartbeat: time.Hour})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.Serve(w, r, scope)
 	}))
@@ -114,7 +75,7 @@ func TestSSEReplayPaginatesBeforeLive(t *testing.T) {
 			t.Fatalf("first page: got seq %d, want %d", got, want)
 		}
 	}
-	bus.Publish(context.Background(), Envelope{Type: "delta", Scope: scope, Seq: 4})
+	memoryBus.Publish(context.Background(), contract.Envelope{Type: "delta", Scope: scope, Seq: 4})
 	if got := frameEnvelope(t, nextSSEEventFrame(t, reader)).Seq; got != 3 {
 		t.Fatalf("replay was silently truncated: next seq=%d, want retained historical seq=3", got)
 	}
@@ -127,9 +88,9 @@ func TestSSEReplayPaginatesBeforeLive(t *testing.T) {
 // branch: a ReplaySource that does not advance must fail with 500 before any
 // SSE headers are committed.
 func TestSSEReplayPaginationFailureBeforeHeaders(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
 	scope := testScope("sse-stuck")
-	handler := NewSSEHandler(bus, SSEConfig{
+	handler := NewSSEHandler(memoryBus, SSEConfig{
 		Replay:      stuckReplaySource{},
 		ReplayLimit: 1,
 	})
@@ -146,9 +107,9 @@ func TestSSEReplayPaginationFailureBeforeHeaders(t *testing.T) {
 
 // TestSSEReplayPaginationSafetyCap covers the total replay cap branch.
 func TestSSEReplayPaginationSafetyCap(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
 	scope := testScope("sse-cap")
-	handler := NewSSEHandler(bus, SSEConfig{
+	handler := NewSSEHandler(memoryBus, SSEConfig{
 		Replay:      endlessReplaySource{},
 		ReplayLimit: 1024,
 	})
@@ -164,9 +125,9 @@ func TestSSEReplayPaginationSafetyCap(t *testing.T) {
 }
 
 func TestSSEHandlerOmitsUnsafeCursorID(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
 	scope := testScope("sse-unsafe-cursor")
-	handler := NewSSEHandler(bus, SSEConfig{Heartbeat: time.Hour})
+	handler := NewSSEHandler(memoryBus, SSEConfig{Heartbeat: time.Hour})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.Serve(w, r, scope)
 	}))
@@ -182,7 +143,7 @@ func TestSSEHandlerOmitsUnsafeCursorID(t *testing.T) {
 	if frame := readSSEFrame(t, reader); frame != ": connected" {
 		t.Fatalf("first frame = %q", frame)
 	}
-	bus.Publish(context.Background(), Envelope{
+	memoryBus.Publish(context.Background(), contract.Envelope{
 		ID: "bad\nid", Type: "changed", Scope: scope, Seq: 0,
 	})
 	frame := nextSSEEventFrame(t, reader)
@@ -194,17 +155,17 @@ func TestSSEHandlerOmitsUnsafeCursorID(t *testing.T) {
 }
 
 func TestSSEHandlerStreamsReplayAndLive(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
 	scope := testScope("sse-room")
 	for _, seq := range []int64{1, 2} {
-		bus.Publish(context.Background(), Envelope{
+		memoryBus.Publish(context.Background(), contract.Envelope{
 			ID: "evt-" + string(rune('0'+seq)), Type: "changed", Scope: scope, Seq: seq,
 			Payload: json.RawMessage(`{"seq":` + string(rune('0'+seq)) + `}`),
 		})
 	}
-	handler := NewSSEHandler(bus, SSEConfig{
+	handler := NewSSEHandler(memoryBus, SSEConfig{
 		Heartbeat: time.Hour,
-		Replay:    bus,
+		Replay:    memoryBus,
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.Serve(w, r, scope)
@@ -249,7 +210,7 @@ func TestSSEHandlerStreamsReplayAndLive(t *testing.T) {
 		}
 	}
 
-	bus.Publish(context.Background(), Envelope{
+	memoryBus.Publish(context.Background(), contract.Envelope{
 		ID: "evt-3", Type: "changed", Scope: scope, Seq: 3,
 		Payload: json.RawMessage(`{"seq":3}`),
 	})
@@ -266,11 +227,11 @@ func TestSSEHandlerStreamsReplayAndLive(t *testing.T) {
 // the replay source publishes an event that is simultaneously returned as
 // history. The live copy must be suppressed by the per-stream dedup window.
 func TestSSEHandlerDedupesReplayAndLiveOverlap(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
 	scope := testScope("sse-dedup")
-	overlap := Envelope{ID: "overlap", Type: "changed", Scope: scope, Seq: 7}
-	replay := &publishingReplaySource{bus: bus, envelope: overlap}
-	handler := NewSSEHandler(bus, SSEConfig{
+	overlap := contract.Envelope{ID: "overlap", Type: "changed", Scope: scope, Seq: 7}
+	replay := &publishingReplaySource{bus: memoryBus, envelope: overlap}
+	handler := NewSSEHandler(memoryBus, SSEConfig{
 		Heartbeat: time.Hour,
 		Replay:    replay,
 	})
@@ -293,7 +254,7 @@ func TestSSEHandlerDedupesReplayAndLiveOverlap(t *testing.T) {
 		t.Fatalf("replay frame = %q", frame)
 	}
 
-	bus.Publish(context.Background(), Envelope{ID: "next", Type: "changed", Scope: scope, Seq: 8})
+	memoryBus.Publish(context.Background(), contract.Envelope{ID: "next", Type: "changed", Scope: scope, Seq: 8})
 	frame := nextSSEEventFrame(t, reader)
 	if !strings.Contains(frame, "id: 8") {
 		t.Fatalf("duplicate live overlap was not dropped, next frame = %q", frame)
@@ -301,9 +262,9 @@ func TestSSEHandlerDedupesReplayAndLiveOverlap(t *testing.T) {
 }
 
 func TestSSEHandlerWritesRetry(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
 	scope := testScope("sse-retry")
-	handler := NewSSEHandler(bus, SSEConfig{Heartbeat: time.Hour, Retry: 1500 * time.Millisecond})
+	handler := NewSSEHandler(memoryBus, SSEConfig{Heartbeat: time.Hour, Retry: 1500 * time.Millisecond})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.Serve(w, r, scope)
 	}))
@@ -325,9 +286,9 @@ func TestSSEHandlerWritesRetry(t *testing.T) {
 }
 
 func TestSSEHandlerHeartbeat(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
 	scope := testScope("sse-heartbeat")
-	handler := NewSSEHandler(bus, SSEConfig{Heartbeat: 20 * time.Millisecond})
+	handler := NewSSEHandler(memoryBus, SSEConfig{Heartbeat: 20 * time.Millisecond})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.Serve(w, r, scope)
 	}))
@@ -352,8 +313,8 @@ func TestSSEHandlerHeartbeat(t *testing.T) {
 }
 
 func TestSSEHandlerRejectsInvalidCursorBeforeHeaders(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
-	handler := NewSSEHandler(bus, SSEConfig{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
+	handler := NewSSEHandler(memoryBus, SSEConfig{})
 	scope := testScope("sse-invalid")
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/stream?after=bad", nil)
@@ -367,7 +328,7 @@ func TestSSEHandlerRejectsInvalidCursorBeforeHeaders(t *testing.T) {
 
 	request = httptest.NewRequest(http.MethodGet, "/stream", nil)
 	request.Header.Set("Last-Event-ID", "bad")
-	handler = NewSSEHandler(bus, SSEConfig{MergePolicy: CursorMergePolicy(99)})
+	handler = NewSSEHandler(memoryBus, SSEConfig{MergePolicy: contract.CursorMergePolicy(99)})
 	recorder = httptest.NewRecorder()
 	handler.Serve(recorder, request, scope)
 	if recorder.Code != http.StatusBadRequest {
@@ -376,9 +337,9 @@ func TestSSEHandlerRejectsInvalidCursorBeforeHeaders(t *testing.T) {
 }
 
 func TestSSEHandlerCancellationClosesSubscription(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
 	scope := testScope("sse-cancel")
-	recorder := newRecordingSubscriber(bus)
+	recorder := newRecordingSubscriber(memoryBus)
 	handler := NewSSEHandler(recorder, SSEConfig{Heartbeat: time.Hour})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.Serve(w, r, scope)
@@ -409,35 +370,35 @@ func TestSSEHandlerCancellationClosesSubscription(t *testing.T) {
 }
 
 type publishingReplaySource struct {
-	bus      *MemoryBus
-	envelope Envelope
+	bus      *bus.MemoryBus
+	envelope contract.Envelope
 }
 
-func (p *publishingReplaySource) Replay(ctx context.Context, scope Scope, after Cursor, limit int) ([]Envelope, error) {
+func (p *publishingReplaySource) Replay(ctx context.Context, scope contract.Scope, after contract.Cursor, limit int) ([]contract.Envelope, error) {
 	p.bus.Publish(ctx, p.envelope)
-	return []Envelope{p.envelope}, nil
+	return []contract.Envelope{p.envelope}, nil
 }
 
 type stuckReplaySource struct{}
 
-func (stuckReplaySource) Replay(ctx context.Context, scope Scope, after Cursor, limit int) ([]Envelope, error) {
-	return []Envelope{{Type: "delta", Scope: scope, Seq: 1}}, nil
+func (stuckReplaySource) Replay(ctx context.Context, scope contract.Scope, after contract.Cursor, limit int) ([]contract.Envelope, error) {
+	return []contract.Envelope{{Type: "delta", Scope: scope, Seq: 1}}, nil
 }
 
 type endlessReplaySource struct{}
 
-func (endlessReplaySource) Replay(ctx context.Context, scope Scope, after Cursor, limit int) ([]Envelope, error) {
+func (endlessReplaySource) Replay(ctx context.Context, scope contract.Scope, after contract.Cursor, limit int) ([]contract.Envelope, error) {
 	var start int64
 	if after != "" {
 		value, err := strconv.ParseInt(string(after), 10, 64)
 		if err != nil {
-			return nil, ErrInvalidCursor
+			return nil, contract.ErrInvalidCursor
 		}
 		start = value
 	}
-	page := make([]Envelope, 0, limit)
+	page := make([]contract.Envelope, 0, limit)
 	for index := 1; index <= limit; index++ {
-		page = append(page, Envelope{Type: "delta", Scope: scope, Seq: start + int64(index)})
+		page = append(page, contract.Envelope{Type: "delta", Scope: scope, Seq: start + int64(index)})
 	}
 	return page, nil
 }
@@ -470,18 +431,18 @@ func nextSSEEventFrame(t *testing.T, reader *bufio.Reader) string {
 	}
 }
 
-func frameEnvelope(t *testing.T, frame string) Envelope {
+func frameEnvelope(t *testing.T, frame string) contract.Envelope {
 	t.Helper()
 	for _, line := range strings.Split(frame, "\n") {
 		if !strings.HasPrefix(line, "data: ") {
 			continue
 		}
-		var envelope Envelope
+		var envelope contract.Envelope
 		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &envelope); err != nil {
 			t.Fatalf("decode frame data: %v", err)
 		}
 		return envelope
 	}
 	t.Fatalf("frame has no data line: %q", frame)
-	return Envelope{}
+	return contract.Envelope{}
 }

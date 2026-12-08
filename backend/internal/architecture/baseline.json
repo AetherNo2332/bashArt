@@ -154,7 +154,7 @@
     {"id":"internal/app/user_groups.go:file_lines","max":673,"reason":"存量超大文件：按职责拆分，行数下降后同步下调或删除本条"},
     {"id":"internal/app/video_processing.go:func:Service.prepareVideoProcessingTask:complexity","max":34,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/app/video_processing.go:func:normalizeVideoProcessingOptions:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/assets/access.go:func:ResolveAccess:complexity","max":32,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
+    {"id":"internal/assets/access.go:func:ResolveAccess:complexity","max":28,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/auth/auth.go:func:Service.Register:complexity","max":38,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/auth/auth.go:func:Service.Register:lines","max":128,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
     {"id":"internal/auth/libtv_adapter.go:func:adaptLibTVDetail:complexity","max":39,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},

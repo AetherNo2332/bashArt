@@ -1,8 +1,8 @@
 import { generationErrorMessage } from "@/lib/generation-error";
 import { StaleSessionScopeError, type SessionScope } from "@/lib/session-scope";
 import { http, apiBaseURL, type BackendEnvelope } from "@/services/api/request";
-import type { SSEMessage } from "@/services/event-bus/sse-parser";
-import { createSSETransport, type SSEHandle } from "@/services/event-bus/sse-transport";
+import type { SSEMessage } from "@/services/event-bus/index";
+import { createSSETransport, type SSEHandle } from "@/services/event-bus/index";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 import { observeGenerationTaskStatus, observeGenerationTaskStatuses } from "@/services/generation-completion-tracker";
 import { getActiveSessionScope, isSessionScopeActive } from "@/lib/user-scope";

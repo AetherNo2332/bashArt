@@ -1,4 +1,4 @@
-package eventbus
+package bus
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"yingce/backend/internal/eventbus/contract"
 )
 
 func TestMemoryBusPublishSubscribe(t *testing.T) {
@@ -14,7 +16,7 @@ func TestMemoryBusPublishSubscribe(t *testing.T) {
 	scope := testScope("room-1")
 	subscription := mustSubscribe(t, bus, scope, "")
 
-	envelope := Envelope{
+	envelope := contract.Envelope{
 		ID:       "evt-1",
 		Type:     "canvas_changed",
 		Scope:    scope,
@@ -46,7 +48,7 @@ func TestMemoryBusScopeIsolation(t *testing.T) {
 	subscriptionA := mustSubscribe(t, bus, scopeA, "")
 	subscriptionB := mustSubscribe(t, bus, scopeB, "")
 
-	result := bus.Publish(context.Background(), Envelope{
+	result := bus.Publish(context.Background(), contract.Envelope{
 		ID: "b-1", Type: "changed", Scope: scopeB, Seq: 1,
 	})
 	if result.Delivered != 1 {
@@ -57,7 +59,7 @@ func TestMemoryBusScopeIsolation(t *testing.T) {
 		t.Fatalf("wrong event in room b: %+v", got)
 	}
 
-	result = bus.Publish(context.Background(), Envelope{
+	result = bus.Publish(context.Background(), contract.Envelope{
 		ID: "a-1", Type: "changed", Scope: scopeA, Seq: 1,
 	})
 	if result.Delivered != 1 {
@@ -75,7 +77,7 @@ func TestMemoryBusDuplicateIDIsScoped(t *testing.T) {
 	subscriptionA := mustSubscribe(t, bus, scopeA, "")
 	subscriptionB := mustSubscribe(t, bus, scopeB, "")
 
-	envelope := Envelope{ID: "shared-id", Type: "changed", Scope: scopeA, Seq: 1}
+	envelope := contract.Envelope{ID: "shared-id", Type: "changed", Scope: scopeA, Seq: 1}
 	first := bus.Publish(context.Background(), envelope)
 	if !first.Accepted || first.Duplicate || first.Delivered != 1 {
 		t.Fatalf("unexpected first publish: %+v", first)
@@ -101,11 +103,11 @@ func TestMemoryBusSlowSubscriberOverflow(t *testing.T) {
 	scope := testScope("slow-room")
 	subscription := mustSubscribe(t, bus, scope, "")
 
-	first := bus.Publish(context.Background(), Envelope{ID: "evt-1", Type: "changed", Scope: scope, Seq: 1})
+	first := bus.Publish(context.Background(), contract.Envelope{ID: "evt-1", Type: "changed", Scope: scope, Seq: 1})
 	if first.Delivered != 1 || first.Overflowed != 0 {
 		t.Fatalf("unexpected first publish: %+v", first)
 	}
-	second := bus.Publish(context.Background(), Envelope{ID: "evt-2", Type: "changed", Scope: scope, Seq: 2})
+	second := bus.Publish(context.Background(), contract.Envelope{ID: "evt-2", Type: "changed", Scope: scope, Seq: 2})
 	if !second.Accepted || second.Delivered != 0 || second.Overflowed != 1 || second.Err != nil {
 		t.Fatalf("overflow was not reported: %+v", second)
 	}
@@ -138,7 +140,7 @@ func TestMemoryBusCloseRacesWithPublish(t *testing.T) {
 			defer publishers.Done()
 			<-start
 			for index := 0; index < 100; index++ {
-				bus.Publish(context.Background(), Envelope{
+				bus.Publish(context.Background(), contract.Envelope{
 					ID:    "evt-" + string(rune('a'+worker)) + "-" + string(rune('a'+index%26)),
 					Type:  "changed",
 					Scope: scope,
@@ -153,7 +155,7 @@ func TestMemoryBusCloseRacesWithPublish(t *testing.T) {
 	publishers.Wait()
 	waitClosed(t, subscription.Done())
 
-	result := bus.Publish(context.Background(), Envelope{ID: "after-close", Type: "changed", Scope: scope, Seq: 999})
+	result := bus.Publish(context.Background(), contract.Envelope{ID: "after-close", Type: "changed", Scope: scope, Seq: 999})
 	if result.Delivered != 0 || result.Overflowed != 0 || result.Err != nil {
 		t.Fatalf("closed subscription should not receive: %+v", result)
 	}
@@ -175,22 +177,22 @@ func TestMemoryBusContextCancellation(t *testing.T) {
 	if _, ok := <-subscription.Events(); ok {
 		t.Fatal("events channel should be closed after context cancellation")
 	}
-	if result := bus.Publish(context.Background(), Envelope{ID: "late", Type: "changed", Scope: scope, Seq: 1}); result.Delivered != 0 {
+	if result := bus.Publish(context.Background(), contract.Envelope{ID: "late", Type: "changed", Scope: scope, Seq: 1}); result.Delivered != 0 {
 		t.Fatalf("cancelled subscription should be detached: %+v", result)
 	}
 }
 
 func TestMemoryBusRejectsInvalidScope(t *testing.T) {
 	bus := NewMemoryBus(MemoryBusOptions{})
-	if _, err := bus.Subscribe(context.Background(), Scope{User: "u"}, ""); !errors.Is(err, ErrInvalidScope) {
-		t.Fatalf("subscribe error = %v, want ErrInvalidScope", err)
+	if _, err := bus.Subscribe(context.Background(), contract.Scope{User: "u"}, ""); !errors.Is(err, contract.ErrInvalidScope) {
+		t.Fatalf("subscribe error = %v, want contract.ErrInvalidScope", err)
 	}
-	result := bus.Publish(context.Background(), Envelope{Scope: Scope{Domain: "canvas"}})
-	if result.Accepted || !errors.Is(result.Err, ErrInvalidScope) {
+	result := bus.Publish(context.Background(), contract.Envelope{Scope: contract.Scope{Domain: "canvas"}})
+	if result.Accepted || !errors.Is(result.Err, contract.ErrInvalidScope) {
 		t.Fatalf("publish should reject invalid scope: %+v", result)
 	}
-	if _, err := bus.Replay(context.Background(), Scope{}, "", 0); !errors.Is(err, ErrInvalidScope) {
-		t.Fatalf("replay error = %v, want ErrInvalidScope", err)
+	if _, err := bus.Replay(context.Background(), contract.Scope{}, "", 0); !errors.Is(err, contract.ErrInvalidScope) {
+		t.Fatalf("replay error = %v, want contract.ErrInvalidScope", err)
 	}
 }
 
@@ -198,7 +200,7 @@ func TestMemoryBusReplayDelegatesToWindow(t *testing.T) {
 	bus := NewMemoryBus(MemoryBusOptions{ReplayCapacity: 2})
 	scope := testScope("replay-room")
 	for _, seq := range []int64{1, 2, 3} {
-		bus.Publish(context.Background(), Envelope{
+		bus.Publish(context.Background(), contract.Envelope{
 			ID: "evt-" + string(rune('0'+seq)), Type: "changed", Scope: scope, Seq: seq,
 		})
 	}
@@ -247,11 +249,11 @@ func TestMemoryBusOverflowBetweenInsertAndReturnDoesNotLeak(t *testing.T) {
 
 	// Buffer is one: the first publish fills it, the second overflows while
 	// Subscribe is still paused after insertion and before returning.
-	first := bus.Publish(context.Background(), Envelope{Type: "leak", Scope: scope})
+	first := bus.Publish(context.Background(), contract.Envelope{Type: "leak", Scope: scope})
 	if first.Delivered != 1 || first.Overflowed != 0 {
 		t.Fatalf("unexpected fill publish: %+v", first)
 	}
-	second := bus.Publish(context.Background(), Envelope{Type: "leak", Scope: scope})
+	second := bus.Publish(context.Background(), contract.Envelope{Type: "leak", Scope: scope})
 	if second.Delivered != 0 || second.Overflowed != 1 {
 		t.Fatalf("overflow publish: %+v", second)
 	}
@@ -277,7 +279,7 @@ func TestMemoryBusOverflowBetweenInsertAndReturnDoesNotLeak(t *testing.T) {
 		t.Fatalf("overflowed subscription remained in the room: %d", remaining)
 	}
 	// A later publish must not traverse or re-overflow the leaked subscriber.
-	later := bus.Publish(context.Background(), Envelope{Type: "leak", Scope: scope})
+	later := bus.Publish(context.Background(), contract.Envelope{Type: "leak", Scope: scope})
 	if later.Delivered != 0 || later.Overflowed != 0 || later.Err != nil {
 		t.Fatalf("publish after overflow: %+v", later)
 	}

@@ -1,10 +1,12 @@
-package eventbus
+package bus
 
 import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+
+	"yingce/backend/internal/eventbus/contract"
 )
 
 // ErrFanoutUnavailable means a RedisFanout was built without the required
@@ -39,23 +41,23 @@ func NewRedisFanout(selfID string, publisher FanoutPublisher, subscriber FanoutS
 		selfID:     selfID,
 		publisher:  publisher,
 		subscriber: subscriber,
-		buffer:     defaultSubscriptionBuffer,
+		buffer:     DefaultSubscriptionBuffer,
 	}
 }
 
 // Channel returns the stable, scope-isolated fan-out channel name.
-func (f *RedisFanout) Channel(scope Scope) string {
+func (f *RedisFanout) Channel(scope contract.Scope) string {
 	return "eventbus:fanout:v1:" + base64.RawURLEncoding.EncodeToString([]byte(scope.Key()))
 }
 
 // Publish serializes the source and envelope, then hands them to the fan-out
 // port. Upstream failures are returned in PublishResult.Err.
-func (f *RedisFanout) Publish(ctx context.Context, envelope Envelope) PublishResult {
+func (f *RedisFanout) Publish(ctx context.Context, envelope contract.Envelope) PublishResult {
 	if f == nil || f.publisher == nil {
 		return PublishResult{Err: ErrFanoutUnavailable}
 	}
 	if !envelope.Scope.Valid() {
-		return PublishResult{Err: ErrInvalidScope}
+		return PublishResult{Err: contract.ErrInvalidScope}
 	}
 	ctx = nonNilContext(ctx)
 	if err := ctx.Err(); err != nil {
@@ -74,12 +76,12 @@ func (f *RedisFanout) Publish(ctx context.Context, envelope Envelope) PublishRes
 // Subscribe opens the upstream channel, drops this process's own messages, and
 // exposes a local Subscription. Closing the subscription cancels the upstream
 // reader and calls its unsubscribe function exactly once.
-func (f *RedisFanout) Subscribe(ctx context.Context, scope Scope, after Cursor) (*Subscription, error) {
+func (f *RedisFanout) Subscribe(ctx context.Context, scope contract.Scope, after contract.Cursor) (*Subscription, error) {
 	if f == nil || f.subscriber == nil {
 		return nil, ErrFanoutUnavailable
 	}
 	if !scope.Valid() {
-		return nil, ErrInvalidScope
+		return nil, contract.ErrInvalidScope
 	}
 	ctx = nonNilContext(ctx)
 	if err := ctx.Err(); err != nil {
@@ -106,7 +108,7 @@ func (f *RedisFanout) Subscribe(ctx context.Context, scope Scope, after Cursor) 
 	return subscription, nil
 }
 
-func (f *RedisFanout) readFanout(ctx context.Context, scope Scope, messages <-chan []byte, subscription *Subscription) {
+func (f *RedisFanout) readFanout(ctx context.Context, scope contract.Scope, messages <-chan []byte, subscription *Subscription) {
 	scopeKey := scope.Key()
 	for {
 		select {
@@ -138,6 +140,6 @@ func (f *RedisFanout) readFanout(ctx context.Context, scope Scope, messages <-ch
 }
 
 type fanoutMessage struct {
-	Source   string   `json:"source"`
-	Envelope Envelope `json:"envelope"`
+	Source   string            `json:"source"`
+	Envelope contract.Envelope `json:"envelope"`
 }

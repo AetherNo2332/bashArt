@@ -1,16 +1,18 @@
-package eventbus
+package bus
 
 import (
 	"context"
 	"errors"
 	"testing"
+
+	"yingce/backend/internal/eventbus/contract"
 )
 
-func replayTestEnvelope(scope Scope, seq int64, id string) Envelope {
-	return Envelope{ID: id, Type: "changed", Scope: scope, Seq: seq}
+func replayTestEnvelope(scope contract.Scope, seq int64, id string) contract.Envelope {
+	return contract.Envelope{ID: id, Type: "changed", Scope: scope, Seq: seq}
 }
 
-func envelopeSeqs(envelopes []Envelope) []int64 {
+func envelopeSeqs(envelopes []contract.Envelope) []int64 {
 	seqs := make([]int64, len(envelopes))
 	for index, envelope := range envelopes {
 		seqs[index] = envelope.Seq
@@ -18,7 +20,7 @@ func envelopeSeqs(envelopes []Envelope) []int64 {
 	return seqs
 }
 
-func equalSeqs(got []Envelope, want ...int64) bool {
+func equalSeqs(got []contract.Envelope, want ...int64) bool {
 	if len(got) != len(want) {
 		return false
 	}
@@ -207,8 +209,8 @@ func TestReplayWindowInvalidAfter(t *testing.T) {
 	scope := testScope("window")
 	window.Append(replayTestEnvelope(scope, 1, "id"))
 	for _, raw := range []string{"abc", "-1", "+1", "1.0", " 1", "9223372036854775808"} {
-		if _, err := window.Replay(context.Background(), scope, Cursor(raw), 0); !errors.Is(err, ErrInvalidCursor) {
-			t.Fatalf("after %q: error = %v, want ErrInvalidCursor", raw, err)
+		if _, err := window.Replay(context.Background(), scope, contract.Cursor(raw), 0); !errors.Is(err, contract.ErrInvalidCursor) {
+			t.Fatalf("after %q: error = %v, want contract.ErrInvalidCursor", raw, err)
 		}
 	}
 }

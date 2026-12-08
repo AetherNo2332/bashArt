@@ -1,14 +1,18 @@
-package eventbus
+package bus
 
 import (
 	"context"
 	"sync"
+
+	"yingce/backend/internal/eventbus/contract"
 )
 
+// DefaultSubscriptionBuffer is the default pending capacity of a subscription.
+const DefaultSubscriptionBuffer = 128
+
 const (
-	defaultSubscriptionBuffer = 128
-	defaultDedupCapacity      = 1024
-	defaultReplayCapacity     = 256
+	defaultDedupCapacity  = 1024
+	defaultReplayCapacity = 256
 )
 
 // MemoryBusOptions tunes the in-process transport. Zero or negative values
@@ -39,7 +43,7 @@ type MemoryBus struct {
 func NewMemoryBus(options MemoryBusOptions) *MemoryBus {
 	buffer := options.Buffer
 	if buffer <= 0 {
-		buffer = defaultSubscriptionBuffer
+		buffer = DefaultSubscriptionBuffer
 	}
 	dedupCapacity := options.DedupCapacity
 	if dedupCapacity <= 0 {
@@ -59,9 +63,9 @@ func NewMemoryBus(options MemoryBusOptions) *MemoryBus {
 
 // Publish fans an envelope out to every subscriber in its scope. A duplicate
 // (same scope and non-empty ID) is acknowledged without re-delivery.
-func (b *MemoryBus) Publish(ctx context.Context, envelope Envelope) PublishResult {
+func (b *MemoryBus) Publish(ctx context.Context, envelope contract.Envelope) PublishResult {
 	if !envelope.Scope.Valid() {
-		return PublishResult{Err: ErrInvalidScope}
+		return PublishResult{Err: contract.ErrInvalidScope}
 	}
 	if ctx != nil && ctx.Err() != nil {
 		return PublishResult{Err: ctx.Err()}
@@ -101,9 +105,9 @@ func (b *MemoryBus) Publish(ctx context.Context, envelope Envelope) PublishResul
 
 // Subscribe registers a room subscriber. The after cursor is an opaque replay
 // hint here; catch-up is performed by the SSE handler or the domain.
-func (b *MemoryBus) Subscribe(ctx context.Context, scope Scope, after Cursor) (*Subscription, error) {
+func (b *MemoryBus) Subscribe(ctx context.Context, scope contract.Scope, after contract.Cursor) (*Subscription, error) {
 	if !scope.Valid() {
-		return nil, ErrInvalidScope
+		return nil, contract.ErrInvalidScope
 	}
 	ctx = nonNilContext(ctx)
 	if err := ctx.Err(); err != nil {
@@ -136,9 +140,9 @@ func (b *MemoryBus) Subscribe(ctx context.Context, scope Scope, after Cursor) (*
 }
 
 // Replay delegates to the bounded numeric replay window.
-func (b *MemoryBus) Replay(ctx context.Context, scope Scope, after Cursor, limit int) ([]Envelope, error) {
+func (b *MemoryBus) Replay(ctx context.Context, scope contract.Scope, after contract.Cursor, limit int) ([]contract.Envelope, error) {
 	if !scope.Valid() {
-		return nil, ErrInvalidScope
+		return nil, contract.ErrInvalidScope
 	}
 	return b.replay.Replay(ctx, scope, after, limit)
 }

@@ -1,24 +1,27 @@
-package eventbus
+package bus
 
 import (
 	"context"
 	"errors"
 	"sort"
 	"sync"
+
+	"yingce/backend/internal/eventbus/contract"
 )
 
 // ErrReplayGap reports that the requested cursor is older than the retained
 // window. Callers must reset instead of pretending a partial replay is complete.
 var ErrReplayGap = errors.New("eventbus: replay gap")
 
-const defaultReplayQueryLimit = 256
+// DefaultReplayQueryLimit is the default maximum number of envelopes per replay page.
+const DefaultReplayQueryLimit = 256
 
 // ReplayWindow retains the most recent Seq>0 envelopes per scope. It is safe for
 // concurrent Append and Replay calls.
 type ReplayWindow struct {
 	mu       sync.Mutex
 	capacity int
-	rooms    map[string][]Envelope
+	rooms    map[string][]contract.Envelope
 }
 
 // NewReplayWindow builds a window with a per-scope capacity. Non-positive
@@ -27,7 +30,7 @@ func NewReplayWindow(capacity int) *ReplayWindow {
 	if capacity <= 0 {
 		capacity = defaultReplayCapacity
 	}
-	return &ReplayWindow{capacity: capacity, rooms: make(map[string][]Envelope)}
+	return &ReplayWindow{capacity: capacity, rooms: make(map[string][]contract.Envelope)}
 }
 
 // Append records an envelope with a positive sequence. Duplicate sequences keep
@@ -35,7 +38,7 @@ func NewReplayWindow(capacity int) *ReplayWindow {
 // full it keeps the highest sequences: a newer sequence replaces the current
 // minimum, while a late old sequence is discarded. The return value is the
 // number of retained envelopes evicted by this append.
-func (w *ReplayWindow) Append(envelope Envelope) int {
+func (w *ReplayWindow) Append(envelope contract.Envelope) int {
 	if envelope.Seq <= 0 {
 		return 0
 	}
@@ -45,7 +48,7 @@ func (w *ReplayWindow) Append(envelope Envelope) int {
 		w.capacity = defaultReplayCapacity
 	}
 	if w.rooms == nil {
-		w.rooms = make(map[string][]Envelope)
+		w.rooms = make(map[string][]contract.Envelope)
 	}
 	roomKey := envelope.Scope.Key()
 	events := w.rooms[roomKey]
@@ -75,14 +78,14 @@ func (w *ReplayWindow) Append(envelope Envelope) int {
 // Replay returns envelopes with Seq greater than after, oldest first. An empty
 // after starts at the earliest retained event; a numeric after older than the
 // retained window returns ErrReplayGap.
-func (w *ReplayWindow) Replay(ctx context.Context, scope Scope, after Cursor, limit int) ([]Envelope, error) {
+func (w *ReplayWindow) Replay(ctx context.Context, scope contract.Scope, after contract.Cursor, limit int) ([]contract.Envelope, error) {
 	rawAfter := string(after)
 	hasAfter := rawAfter != ""
 	var afterSeq int64
 	if hasAfter {
-		value, ok := parseCursorNumber(rawAfter)
+		value, ok := contract.ParseCursorNumber(rawAfter)
 		if !ok {
-			return nil, ErrInvalidCursor
+			return nil, contract.ErrInvalidCursor
 		}
 		afterSeq = value
 	}
@@ -90,14 +93,14 @@ func (w *ReplayWindow) Replay(ctx context.Context, scope Scope, after Cursor, li
 		return nil, ctx.Err()
 	}
 	if limit <= 0 {
-		limit = defaultReplayQueryLimit
+		limit = DefaultReplayQueryLimit
 	}
 
 	w.mu.Lock()
-	events := append([]Envelope(nil), w.rooms[scope.Key()]...)
+	events := append([]contract.Envelope(nil), w.rooms[scope.Key()]...)
 	w.mu.Unlock()
 	if len(events) == 0 {
-		return []Envelope{}, nil
+		return []contract.Envelope{}, nil
 	}
 
 	sort.Slice(events, func(i, j int) bool {
@@ -107,7 +110,7 @@ func (w *ReplayWindow) Replay(ctx context.Context, scope Scope, after Cursor, li
 		return nil, ErrReplayGap
 	}
 
-	replayed := make([]Envelope, 0, min(limit, len(events)))
+	replayed := make([]contract.Envelope, 0, min(limit, len(events)))
 	for _, envelope := range events {
 		if hasAfter && envelope.Seq <= afterSeq {
 			continue

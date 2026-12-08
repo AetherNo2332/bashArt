@@ -1,4 +1,4 @@
-package eventbus
+package contract
 
 import (
 	"encoding/json"
@@ -60,7 +60,7 @@ func TestEnvelopeJSONRoundTrip(t *testing.T) {
 	envelope := Envelope{
 		ID:       "evt-1",
 		Type:     "canvas_changed",
-		Scope:    testScope("canvas-1"),
+		Scope:    Scope{User: "user-1", Domain: "canvas", ID: "canvas-1", Epoch: "epoch-1"},
 		Seq:      9,
 		Revision: 4,
 		Payload:  json.RawMessage(`{"changes":[{"nodeId":"n1"}]}`),

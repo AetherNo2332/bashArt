@@ -1,0 +1,12 @@
+{
+  "heartbeatIntervalMs": 15000,
+  "heartbeatFrame": ": heartbeat\n\n",
+  "writeTimeoutMs": 10000,
+  "watchdogMs": 45000,
+  "retryBaseMs": 500,
+  "retryMaxMs": 30000,
+  "retryJitter": 0.2,
+  "cursorQuery": "after",
+  "cursorHeader": "Last-Event-ID",
+  "goldenFrame": "id: 42\nevent: delta\nretry: 1500\ndata: line one\ndata: line two\n\n"
+}

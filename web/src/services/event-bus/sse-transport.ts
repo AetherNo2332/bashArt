@@ -1,4 +1,4 @@
-import { createSSEParser, type SSEMessage } from "./sse-parser";
+import { createSSEParser, SSE_MEDIA_TYPE, SSE_PROTOCOL, type SSEMessage } from "./frame";
 
 export type SSEConnectionState = "connecting" | "connected" | "reconnecting" | "disconnected";
 
@@ -43,7 +43,7 @@ class FatalStreamError extends Error {
     }
 }
 
-function appendAfter(url: string, cursor: string | undefined): string {
+function appendCursor(url: string, cursor: string | undefined): string {
     if (!cursor) return url;
     const hashIndex = url.indexOf("#");
     const hash = hashIndex >= 0 ? url.slice(hashIndex) : "";
@@ -51,7 +51,7 @@ function appendAfter(url: string, cursor: string | undefined): string {
     const queryIndex = withoutHash.indexOf("?");
     const path = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
     const params = new URLSearchParams(queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : "");
-    params.set("after", cursor);
+    params.set(SSE_PROTOCOL.cursorQuery, cursor);
     return `${path}?${params.toString()}${hash}`;
 }
 
@@ -65,13 +65,14 @@ function parseRetryAfter(value: string | null, currentTime: number): number {
 
 function buildHeaders(request: SSESubscribeRequest, cursor: string | undefined): Record<string, string> {
     const headers: Record<string, string> = {};
+    const cursorHeader = SSE_PROTOCOL.cursorHeader.toLowerCase();
     for (const [name, value] of Object.entries(request.headers ?? {})) {
         const lower = name.toLowerCase();
-        if (lower === "accept" || lower === "last-event-id") continue;
+        if (lower === "accept" || lower === cursorHeader) continue;
         headers[name] = value;
     }
-    headers.Accept = "text/event-stream";
-    if (cursor) headers["Last-Event-ID"] = cursor;
+    headers.Accept = SSE_MEDIA_TYPE;
+    if (cursor) headers[SSE_PROTOCOL.cursorHeader] = cursor;
     return headers;
 }
 
@@ -85,12 +86,12 @@ async function cancelBody(response: Response): Promise<void> {
 
 export function createSSETransport(options: SSETransportOptions = {}): { subscribe(request: SSESubscribeRequest): SSEHandle } {
     const fetchImpl = options.fetch ?? fetch;
-    const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 45_000;
+    const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? SSE_PROTOCOL.watchdogMs;
     const connectTimeoutMs = options.connectTimeoutMs ?? heartbeatTimeoutMs;
     const maxRetries = typeof options.maxRetries === "number" && options.maxRetries >= 0 ? options.maxRetries : Number.POSITIVE_INFINITY;
-    const backoffBaseMs = options.backoffBaseMs ?? 500;
-    const backoffMaxMs = options.backoffMaxMs ?? 30_000;
-    const jitter = typeof options.jitter === "number" && Number.isFinite(options.jitter) ? Math.min(1, Math.max(0, options.jitter)) : 0.2;
+    const backoffBaseMs = options.backoffBaseMs ?? SSE_PROTOCOL.retryBaseMs;
+    const backoffMaxMs = options.backoffMaxMs ?? SSE_PROTOCOL.retryMaxMs;
+    const jitter = typeof options.jitter === "number" && Number.isFinite(options.jitter) ? Math.min(1, Math.max(0, options.jitter)) : SSE_PROTOCOL.retryJitter;
     const retryAfterCapMs = options.retryAfterCapMs ?? 300_000;
     const schedule = options.schedule ?? ((callback, delay) => setTimeout(callback, delay));
     const clear = options.clear ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
@@ -238,7 +239,7 @@ export function createSSETransport(options: SSETransportOptions = {}): { subscri
                 let retryAfterMs = 0;
                 armConnectTimeout(attempt);
                 try {
-                    const response = await fetchImpl(appendAfter(request.url, cursor), {
+                    const response = await fetchImpl(appendCursor(request.url, cursor), {
                         method: "GET",
                         headers: buildHeaders(request, cursor),
                         credentials: "include",
@@ -259,7 +260,7 @@ export function createSSETransport(options: SSETransportOptions = {}): { subscri
                         throw new Error(`SSE request failed with status ${response.status}`);
                     }
                     const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-                    if (!contentType.includes("text/event-stream")) {
+                    if (!contentType.includes(SSE_MEDIA_TYPE)) {
                         await cancelBody(response);
                         throw new FatalStreamError("SSE response is not an event stream");
                     }

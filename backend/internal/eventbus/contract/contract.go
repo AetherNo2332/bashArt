@@ -1,4 +1,4 @@
-package eventbus
+package contract
 
 import (
 	"errors"
@@ -48,7 +48,7 @@ func MergeCursor(query, header string, policy CursorMergePolicy) (Cursor, error)
 			if raw == "" {
 				continue
 			}
-			value, ok := parseCursorNumber(raw)
+			value, ok := ParseCursorNumber(raw)
 			if !ok {
 				return "", ErrInvalidCursor
 			}
@@ -115,10 +115,9 @@ func validOpaqueCursor(raw string) bool {
 	return true
 }
 
-// parseCursorNumber accepts only plain decimal digits. strconv.ParseInt alone
-// would also accept a leading '+' and surrounding whitespace, which are not
-// part of the wire contract for these cursors.
-func parseCursorNumber(raw string) (int64, bool) {
+// ParseCursorNumber accepts non-negative 64-bit integers written with decimal
+// digits only, as required by numeric cursor policies.
+func ParseCursorNumber(raw string) (int64, bool) {
 	if raw == "" {
 		return 0, false
 	}

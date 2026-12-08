@@ -29,13 +29,14 @@ const (
 	DeliveryProxy    DeliveryMode    = "platform-proxy"
 )
 
-// AccessOptions contains use intent, never a client-controlled authorization or transport override.
+// AccessOptions separates client use intent from server-only authorization metadata.
 type AccessOptions struct {
 	Purpose      AccessPurpose   `json:"purpose"`
 	Variant      ResourceVariant `json:"variant"`
 	DownloadName string          `json:"downloadName,omitempty"`
 	ExpiresAt    time.Time       `json:"-"`
 	DescribeOnly bool            `json:"-"`
+	Session      string          `json:"-"`
 }
 
 type AccessRequest struct {

@@ -210,6 +210,11 @@ func interceptedRelayText(svc *service.Service, raw string) string {
 }
 
 func copyCustomRelayStream(c *gin.Context, source io.Reader, apiKey string, maxBytes int64) {
+	writer, stop := newRelaySSE(c, source)
+	defer stop()
+	if err := writer.Flush(); err != nil {
+		return
+	}
 	redactor := redact.NewStream(apiKey)
 	buffer := make([]byte, 32<<10)
 	var written int64
@@ -222,10 +227,9 @@ func copyCustomRelayStream(c *gin.Context, source io.Reader, apiKey string, maxB
 			}
 			chunk := redactor.Push(buffer[:read], false)
 			if len(chunk) > 0 {
-				if _, writeErr := c.Writer.Write(chunk); writeErr != nil {
+				if _, writeErr := writer.Write(chunk); writeErr != nil {
 					return
 				}
-				c.Writer.Flush()
 			}
 			written += int64(read)
 		}
@@ -234,8 +238,7 @@ func copyCustomRelayStream(c *gin.Context, source io.Reader, apiKey string, maxB
 		}
 	}
 	if tail := redactor.Push(nil, true); len(tail) > 0 {
-		_, _ = c.Writer.Write(tail)
-		c.Writer.Flush()
+		_, _ = writer.Write(tail)
 	}
 }
 

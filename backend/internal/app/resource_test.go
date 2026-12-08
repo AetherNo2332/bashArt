@@ -447,7 +447,8 @@ func TestResourceAccessChecksOwnershipAndSignsOSSResource(t *testing.T) {
 	}
 }
 
-func TestPrepareResourceDeliveryPrefersConfiguredCDN(t *testing.T) {
+func TestPrepareResourceDeliverySkipsUnsignedCDN(t *testing.T) {
+	outboundtest.PublicDNS(t, "cos.ap-shanghai.myqcloud.com")
 	svc := newResourceTestService(t)
 	settingJSON, _ := json.Marshal(ossSettingValue{
 		Enabled: true, Provider: tencentCOSProvider, Endpoint: "https://cos.ap-shanghai.myqcloud.com", CDNBaseURL: "https://media.example.com",
@@ -469,12 +470,41 @@ func TestPrepareResourceDeliveryPrefersConfiguredCDN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if delivery.Resource == nil || delivery.Resource.ID != resource.ID || delivery.Access == nil || delivery.Access.Delivery != assets.DeliveryCDN || delivery.Access.URL != "https://media.example.com/users/user-1/image/test%20image.png" {
+	if delivery.Resource == nil || delivery.Resource.ID != resource.ID || delivery.Access == nil || delivery.Access.Delivery != assets.DeliveryOrigin || delivery.Access.ExpiresAt == nil || strings.Contains(delivery.Access.URL, "media.example.com") {
 		t.Fatalf("PrepareResourceDelivery() = %#v", delivery)
 	}
 }
 
-func TestPrepareResourceDeliveryUsesPublicCDNForDownloadWhenOriginIsPrivate(t *testing.T) {
+func TestResourceLinkBindsPurposeSessionAndProviderAudience(t *testing.T) {
+	svc := newResourceTestService(t)
+	opts := ResourceAccessOptions{Session: "session-a", Purpose: assets.PurposeCopy, Variant: assets.VariantOriginal}
+	link, err := svc.sessionResourceAccessURL("asset", opts.Variant, time.Now().Add(time.Hour), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := parsed.Query()
+	if err = svc.VerifySessionResourceAccess("asset", q.Get("expires"), q.Get("signature"), opts); err != nil {
+		t.Fatal(err)
+	}
+	otherSession := opts
+	otherSession.Session = "session-b"
+	otherPurpose := opts
+	otherPurpose.Purpose = assets.PurposeDisplay
+	for _, wrong := range []ResourceAccessOptions{otherSession, otherPurpose} {
+		if err = svc.VerifySessionResourceAccess("asset", q.Get("expires"), q.Get("signature"), wrong); err == nil {
+			t.Fatal("signed media URL accepted a different session or purpose")
+		}
+	}
+	if err = svc.verifyPublicResourceSignature(assets.ProviderResourceSignatureInput("asset", opts.Variant), q.Get("expires"), q.Get("signature")); err == nil {
+		t.Fatal("browser link accepted on the provider route")
+	}
+}
+
+func TestPrepareResourceDeliveryRejectsUnsignedCDNDownloadWithPrivateOrigin(t *testing.T) {
 	svc := newResourceTestService(t)
 	settingJSON, _ := json.Marshal(ossSettingValue{
 		Enabled: true, Provider: tencentCOSProvider, Endpoint: "http://storage.internal", CDNBaseURL: "https://media.example.com",
@@ -493,18 +523,9 @@ func TestPrepareResourceDeliveryUsesPublicCDNForDownloadWhenOriginIsPrivate(t *t
 		t.Fatal(err)
 	}
 	delivery, err := svc.PrepareResourceDelivery("user-1", resource.ID, ResourceAccessOptions{Purpose: assets.PurposeDownload, DownloadName: "下载图片.png"}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if delivery.Access == nil || delivery.Access.Delivery != assets.DeliveryCDN || delivery.Access.ExpiresAt != nil {
-		t.Fatalf("PrepareResourceDelivery() = %#v", delivery)
-	}
-	parsed, err := url.Parse(delivery.Access.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parsed.Host != "media.example.com" || parsed.Path != "/users/user-1/image/test image.png" || !strings.HasPrefix(parsed.Query().Get("response-content-disposition"), "attachment") {
-		t.Fatalf("download URL = %q", delivery.Access.URL)
+	var appErr *AppError
+	if delivery != nil || !errors.As(err, &appErr) || appErr.Reason != "resource_origin_private" {
+		t.Fatalf("PrepareResourceDelivery() = %#v, %v", delivery, err)
 	}
 }
 
@@ -768,6 +789,7 @@ func TestNormalizeSingleByteRange(t *testing.T) {
 }
 
 func TestHydrateNewAPIChannel1ResourceUsesSignedOSSURL(t *testing.T) {
+	outboundtest.PublicDNS(t, "oss-cn-test.aliyuncs.com")
 	svc := newResourceTestService(t)
 	settingJSON, _ := json.Marshal(ossSettingValue{
 		Enabled: true, Provider: "aliyun", Endpoint: "https://oss-cn-test.aliyuncs.com", CDNBaseURL: "https://media.example.com",
@@ -789,7 +811,7 @@ func TestHydrateNewAPIChannel1ResourceUsesSignedOSSURL(t *testing.T) {
 	if err := svc.hydrateProviderMedia("user-1", &media, providerMediaHydrationPolicy{requireURL: true}); err != nil {
 		t.Fatalf("hydrateProviderMedia() error = %v", err)
 	}
-	if media.URL != "https://media.example.com/users/user-1/image/reference.png" || media.DataURL != "" {
+	if !strings.Contains(media.URL, "Signature=") || strings.Contains(media.URL, "media.example.com") || media.DataURL != "" {
 		t.Fatalf("media = %#v", media)
 	}
 	if err := svc.hydrateProviderMedia("other-user", &providerMedia{StorageKey: "resource:resource-1"}, providerMediaHydrationPolicy{requireURL: true}); err == nil {
@@ -825,6 +847,7 @@ func TestHydrateNewAPIChannel1ResourceUsesSignedLocalURL(t *testing.T) {
 }
 
 func TestHydratePreferredURLUsesObjectStorageAndFallsBackLocal(t *testing.T) {
+	outboundtest.PublicDNS(t, "oss-cn-test.aliyuncs.com")
 	svc := newResourceTestService(t)
 	settingJSON, _ := json.Marshal(ossSettingValue{
 		Enabled: true, Provider: "aliyun", Endpoint: "https://oss-cn-test.aliyuncs.com", CDNBaseURL: "https://media.example.com",
@@ -846,7 +869,7 @@ func TestHydratePreferredURLUsesObjectStorageAndFallsBackLocal(t *testing.T) {
 	if err := svc.hydrateProviderMedia("user-1", &media, providerMediaHydrationPolicy{preferURL: true}); err != nil {
 		t.Fatalf("hydrateProviderMedia(prefer object) error = %v", err)
 	}
-	if media.URL != "https://media.example.com/users/user-1/image/prefer.png" || media.DataURL != "" {
+	if !strings.Contains(media.URL, "Signature=") || strings.Contains(media.URL, "media.example.com") || media.DataURL != "" {
 		t.Fatalf("object media = %#v", media)
 	}
 

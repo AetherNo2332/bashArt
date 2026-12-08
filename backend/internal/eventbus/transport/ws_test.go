@@ -1,4 +1,4 @@
-package eventbus
+package transport
 
 import (
 	"context"
@@ -10,25 +10,28 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"yingce/backend/internal/eventbus/bus"
+	"yingce/backend/internal/eventbus/contract"
 )
 
 func TestServeWSReceivesEnvelope(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
 	scope := testScope("ws-room")
-	recorder := newRecordingSubscriber(bus)
+	recorder := newRecordingSubscriber(memoryBus)
 	conn := startWSTestServer(t, context.Background(), recorder, scope, WSConfig{Heartbeat: time.Hour})
 	recorder.waitReady(t)
 
-	envelope := Envelope{
+	envelope := contract.Envelope{
 		ID: "evt-1", Type: "canvas_changed", Scope: scope, Seq: 4,
 		Revision: 2, Payload: json.RawMessage(`{"nodeIds":["n1"]}`),
 	}
-	result := bus.Publish(context.Background(), envelope)
+	result := memoryBus.Publish(context.Background(), envelope)
 	if result.Delivered != 1 {
 		t.Fatalf("publish result: %+v", result)
 	}
 
-	var received Envelope
+	var received contract.Envelope
 	if err := json.Unmarshal(readWSMessage(t, conn), &received); err != nil {
 		t.Fatalf("decode envelope: %v", err)
 	}
@@ -41,21 +44,21 @@ func TestServeWSReceivesEnvelope(t *testing.T) {
 }
 
 func TestServeWSShouldSendFiltersSelfEvents(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
 	scope := testScope("ws-filter")
-	recorder := newRecordingSubscriber(bus)
+	recorder := newRecordingSubscriber(memoryBus)
 	conn := startWSTestServer(t, context.Background(), recorder, scope, WSConfig{
 		Heartbeat: time.Hour,
-		ShouldSend: func(envelope Envelope) bool {
+		ShouldSend: func(envelope contract.Envelope) bool {
 			return envelope.Type != "self"
 		},
 	})
 	recorder.waitReady(t)
 
-	bus.Publish(context.Background(), Envelope{ID: "self-1", Type: "self", Scope: scope, Seq: 1})
-	bus.Publish(context.Background(), Envelope{ID: "other-1", Type: "other", Scope: scope, Seq: 2})
+	memoryBus.Publish(context.Background(), contract.Envelope{ID: "self-1", Type: "self", Scope: scope, Seq: 1})
+	memoryBus.Publish(context.Background(), contract.Envelope{ID: "other-1", Type: "other", Scope: scope, Seq: 2})
 
-	var received Envelope
+	var received contract.Envelope
 	if err := json.Unmarshal(readWSMessage(t, conn), &received); err != nil {
 		t.Fatalf("decode envelope: %v", err)
 	}
@@ -65,9 +68,9 @@ func TestServeWSShouldSendFiltersSelfEvents(t *testing.T) {
 }
 
 func TestServeWSHeartbeat(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
 	scope := testScope("ws-heartbeat")
-	recorder := newRecordingSubscriber(bus)
+	recorder := newRecordingSubscriber(memoryBus)
 	conn := startWSTestServer(t, context.Background(), recorder, scope, WSConfig{Heartbeat: 20 * time.Millisecond})
 	recorder.waitReady(t)
 
@@ -83,9 +86,9 @@ func TestServeWSHeartbeat(t *testing.T) {
 }
 
 func TestServeWSContextCancellationClosesConnection(t *testing.T) {
-	bus := NewMemoryBus(MemoryBusOptions{})
+	memoryBus := bus.NewMemoryBus(bus.MemoryBusOptions{})
 	scope := testScope("ws-cancel")
-	recorder := newRecordingSubscriber(bus)
+	recorder := newRecordingSubscriber(memoryBus)
 	serverCtx, serverCancel := context.WithCancel(context.Background())
 	conn := startWSTestServer(t, serverCtx, recorder, scope, WSConfig{Heartbeat: time.Hour})
 	subscription := recorder.waitReady(t)
@@ -99,7 +102,7 @@ func TestServeWSContextCancellationClosesConnection(t *testing.T) {
 	waitClosed(t, subscription.Done())
 }
 
-func startWSTestServer(t *testing.T, ctx context.Context, subscriber Subscriber, scope Scope, config WSConfig) *websocket.Conn {
+func startWSTestServer(t *testing.T, ctx context.Context, subscriber bus.Subscriber, scope contract.Scope, config WSConfig) *websocket.Conn {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)

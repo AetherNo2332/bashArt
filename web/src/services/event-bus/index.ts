@@ -7,7 +7,7 @@ export * from "@/lib/event-bus/contracts";
 export * from "@/lib/event-bus/scope";
 export * from "@/lib/event-bus/cursor";
 export * from "@/lib/event-bus/dedup";
-export * from "./sse-parser";
+export * from "./frame";
 export * from "./sse-transport";
 export * from "./ws-transport";
 export * from "./local-bus";

@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/eventbus/frame"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
@@ -53,7 +54,10 @@ func streamDramaArchive(c *gin.Context, writer dramaArchiveWriter, userID string
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("X-Accel-Buffering", "no")
 	c.Status(http.StatusOK)
-	c.Writer.Flush()
+	if err := frame.NewSSEWriter(c.Writer).Flush(); err != nil {
+		slog.Warn("drama archive response interrupted", "error", err)
+		return
+	}
 	if err := writer.WriteDramaArchive(c.Request.Context(), userID, archive, c.Writer); err != nil {
 		slog.Warn("drama archive download interrupted", "error", err)
 	}

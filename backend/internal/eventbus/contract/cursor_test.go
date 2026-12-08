@@ -1,9 +1,7 @@
-package eventbus
+package contract
 
 import (
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -144,32 +142,6 @@ func TestMergeCursorPolicyDivergence(t *testing.T) {
 	}
 	if aheadHeader != "9" || aheadHeaderFirst != "9" {
 		t.Fatalf("header-ahead case should agree: max=%q header-first=%q", aheadHeader, aheadHeaderFirst)
-	}
-}
-
-func TestCursorOpaqueRoundTrip(t *testing.T) {
-	for _, id := range []string{"evt-uuid", "AZaz09-_.:~", "007"} {
-		cursor := CursorForEnvelope(Envelope{ID: id})
-		if cursor != Cursor(id) {
-			t.Fatalf("emitted cursor = %q, want %q", cursor, id)
-		}
-		merged, err := MergeCursor("", string(cursor), CursorHeaderFirst)
-		if err != nil {
-			t.Fatalf("header-first rejected emitted cursor %q: %v", cursor, err)
-		}
-		if merged != cursor {
-			t.Fatalf("round trip changed cursor: got %q, want %q", merged, cursor)
-		}
-
-		request := httptest.NewRequest(http.MethodGet, "/stream", nil)
-		request.Header.Set("Last-Event-ID", string(cursor))
-		parsed, err := ParseCursor(request, CursorHeaderFirst)
-		if err != nil {
-			t.Fatalf("ParseCursor rejected emitted cursor %q: %v", cursor, err)
-		}
-		if parsed != cursor {
-			t.Fatalf("ParseCursor changed cursor: got %q, want %q", parsed, cursor)
-		}
 	}
 }
 

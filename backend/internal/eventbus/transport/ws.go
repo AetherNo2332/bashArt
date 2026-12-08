@@ -1,4 +1,4 @@
-package eventbus
+package transport
 
 import (
 	"context"
@@ -7,6 +7,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"yingce/backend/internal/eventbus/bus"
+	"yingce/backend/internal/eventbus/contract"
 )
 
 const (
@@ -20,17 +23,19 @@ const (
 type WSConfig struct {
 	Heartbeat  time.Duration                       // default 15s
 	ReadLimit  int64                               // default 32768
-	ShouldSend func(Envelope) bool                 // nil sends everything
+	ShouldSend func(contract.Envelope) bool        // nil sends everything
 	OnMessage  func(context.Context, []byte) error // nil discards client messages
 }
 
 // ServeWS streams one subscription over an accepted WebSocket connection. It
 // owns the ping/JSON heartbeat, the read loop, and teardown in both directions.
-func ServeWS(ctx context.Context, conn *websocket.Conn, subscription *Subscription, config WSConfig) error {
+func ServeWS(ctx context.Context, conn *websocket.Conn, subscription *bus.Subscription, config WSConfig) error {
 	if conn == nil || subscription == nil {
 		return errors.New("eventbus: websocket session requires connection and subscription")
 	}
-	ctx = nonNilContext(ctx)
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if config.Heartbeat <= 0 {
 		config.Heartbeat = defaultWSHeartbeat
 	}
@@ -69,7 +74,7 @@ func readWSMessages(ctx context.Context, conn *websocket.Conn, cancel context.Ca
 	}
 }
 
-func writeWSLoop(ctx context.Context, conn *websocket.Conn, subscription *Subscription, config WSConfig) error {
+func writeWSLoop(ctx context.Context, conn *websocket.Conn, subscription *bus.Subscription, config WSConfig) error {
 	heartbeat := time.NewTicker(config.Heartbeat)
 	defer heartbeat.Stop()
 	for {

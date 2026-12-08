@@ -1,4 +1,4 @@
-import { createWSTransport, type WebSocketLike, type WSHandle } from "@/services/event-bus/ws-transport";
+import { createWSTransport, type WebSocketLike, type WSHandle } from "@/services/event-bus/index";
 
 export type PresencePoint = { x: number; y: number };
 export type PresenceNode = PresencePoint & { id: string; width: number; height: number };

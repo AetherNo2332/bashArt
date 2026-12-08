@@ -120,6 +120,7 @@ export function resolveImportTarget(specifier, filePath, { srcRoot }) {
 }
 
 const BASELINE_FILENAME = "architecture-baseline.json";
+const BROWSER_BASELINE_FILENAME = "browser-boundary-baseline.json";
 const EMPTY_ALLOWANCE_IDS = new Set();
 
 /** 精确 ID：相对 web/ 的文件路径 + import 关键字行 + specifier。 */
@@ -138,19 +139,10 @@ function parseBaseline(body, label) {
     } catch (error) {
         throw new Error(`${label} 不是合法 JSON: ${error.message}`);
     }
-    if (parsed?.version !== 1 || !Array.isArray(parsed.allowances))
-        throw new Error(`${label} 必须包含 version=1 与 allowances 数组`);
+    if (parsed?.version !== 1 || !Array.isArray(parsed.allowances)) throw new Error(`${label} 必须包含 version=1 与 allowances 数组`);
     const seen = new Set();
     for (const row of parsed.allowances) {
-        if (
-            !row ||
-            typeof row.id !== "string" ||
-            !row.id ||
-            /[*?]/.test(row.id) ||
-            typeof row.reason !== "string" ||
-            !row.reason.trim() ||
-            seen.has(row.id)
-        ) {
+        if (!row || typeof row.id !== "string" || !row.id || /[*?]/.test(row.id) || typeof row.reason !== "string" || !row.reason.trim() || seen.has(row.id)) {
             throw new Error(`${label} 存在无效或重复条目: ${JSON.stringify(row?.id ?? row)}`);
         }
         seen.add(row.id);
@@ -165,8 +157,7 @@ export function loadBaseline(baselinePath) {
 
 /** 只减不增：当前基线中不在旧基线里的条目一律拒绝。 */
 export function compareBaselines(previous, current) {
-    if (previous?.version !== 1 || current?.version !== 1 || !Array.isArray(previous.allowances) || !Array.isArray(current.allowances))
-        throw new Error("比较基线时两侧都必须包含 version=1 与 allowances 数组");
+    if (previous?.version !== 1 || current?.version !== 1 || !Array.isArray(previous.allowances) || !Array.isArray(current.allowances)) throw new Error("比较基线时两侧都必须包含 version=1 与 allowances 数组");
     const previousIds = new Set(previous.allowances.map((row) => row.id));
     return current.allowances.filter((row) => !previousIds.has(row.id));
 }
@@ -184,13 +175,16 @@ function displayPath(filePath, { webRoot }) {
 function analyzeSourceRaw(source, filePath, options) {
     const relative = path.relative(options.srcRoot, filePath);
     if (!relative || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return [];
-    const from = relative.split(path.sep)[0];
+    const sourcePath = relative.split(path.sep).join("/");
+    const from = sourcePath.split("/")[0];
     const rule = RULES.find((item) => item.from === from);
-    if (!rule) return [];
     const violations = [];
     for (const imported of extractImports(source)) {
         const target = resolveImportTarget(imported.specifier, filePath, options);
-        if (!target || !rule.forbidden.includes(target.dir)) continue;
+        if (!target) continue;
+        const eventBusInternal = target.relative.startsWith("services/event-bus/") && !/^services\/event-bus\/index(?:\.[cm]?[jt]sx?)?$/.test(target.relative) && !sourcePath.startsWith("services/event-bus/");
+        const eventBusContractReverse = sourcePath.startsWith("lib/event-bus/") && target.dir === "services";
+        if (!rule?.forbidden.includes(target.dir) && !eventBusInternal && !eventBusContractReverse) continue;
         violations.push({
             file: displayPath(filePath, options),
             line: imported.line,
@@ -231,12 +225,7 @@ export function listSourceFiles(srcRoot) {
     return files.sort();
 }
 
-export function scanProject({
-    srcRoot,
-    webRoot = path.dirname(srcRoot),
-    baselinePath = baselinePathFor(webRoot),
-    baseline = loadBaseline(baselinePath),
-} = {}) {
+export function scanProject({ srcRoot, webRoot = path.dirname(srcRoot), baselinePath = baselinePathFor(webRoot), baseline = loadBaseline(baselinePath) } = {}) {
     const files = listSourceFiles(srcRoot);
     const allowed = new Set(baseline.allowances.map((row) => row.id));
     const seenAllowed = new Set();
@@ -254,9 +243,7 @@ export function scanProject({
     }
     violations.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.specifier.localeCompare(b.specifier));
     // 与后端 baseline.json 一致：问题消失但条目仍在，也必须同步清理。
-    const staleBaseline = baseline.allowances
-        .filter((row) => !seenAllowed.has(row.id))
-        .sort((a, b) => a.id.localeCompare(b.id));
+    const staleBaseline = baseline.allowances.filter((row) => !seenAllowed.has(row.id)).sort((a, b) => a.id.localeCompare(b.id));
     return {
         fileCount: files.length,
         violations,
@@ -278,9 +265,9 @@ export function formatStaleBaseline(row) {
     return `基线陈旧条目：${row.id} — 违规已消失，请从 ${BASELINE_FILENAME} 删除本条`;
 }
 
-function readBaselineAtRevision(base, webRoot) {
+function readBaselineAtRevision(base, webRoot, filename = BASELINE_FILENAME) {
     try {
-        return execFileSync("git", ["show", `${base}:web/scripts/${BASELINE_FILENAME}`], {
+        return execFileSync("git", ["show", `${base}:web/scripts/${filename}`], {
             cwd: path.dirname(webRoot),
             encoding: "utf8",
             stdio: ["ignore", "pipe", "pipe"],
@@ -289,6 +276,18 @@ function readBaselineAtRevision(base, webRoot) {
         // 与后端一致：可信 base 还没有该文件时视为规则引入前，不做跨版本比较。
         return null;
     }
+}
+
+function increasedBrowserAllowances(base, webRoot) {
+    const previousBody = readBaselineAtRevision(base, webRoot, BROWSER_BASELINE_FILENAME);
+    if (previousBody === null) return [];
+    const previous = JSON.parse(previousBody);
+    const current = JSON.parse(readFileSync(path.join(webRoot, "scripts", BROWSER_BASELINE_FILENAME), "utf8"));
+    return Object.entries(current).flatMap(([rule, files]) =>
+        Object.entries(files)
+            .filter(([file, count]) => count > (previous[rule]?.[file] ?? 0))
+            .map(([file]) => `${BROWSER_BASELINE_FILENAME} 禁止增加 ${rule} 存量：${file}`),
+    );
 }
 
 function main(argv = process.argv.slice(2)) {
@@ -312,14 +311,16 @@ function main(argv = process.argv.slice(2)) {
         }
     }
     const result = scanProject({ srcRoot: path.join(webRoot, "src"), webRoot, baselinePath, baseline });
-    if (!result.violations.length && !result.staleBaseline.length && !addedToBaseline.length) {
+    const browserIncreases = base ? increasedBrowserAllowances(base, webRoot) : [];
+    if (!result.violations.length && !result.staleBaseline.length && !addedToBaseline.length && !browserIncreases.length) {
         console.log(`前端架构守卫通过：扫描 ${result.fileCount} 个文件，禁止方向无新增违规；baseline 冻结 ${result.allowedCount} 条存量。`);
         return;
     }
     for (const row of addedToBaseline) console.error(`基线新增条目：${row.id} — 只减不增，请从 ${BASELINE_FILENAME} 删除本条`);
     for (const violation of result.violations) console.error(formatViolation(violation));
     for (const row of result.staleBaseline) console.error(formatStaleBaseline(row));
-    console.error(`前端架构守卫失败：${addedToBaseline.length + result.violations.length + result.staleBaseline.length} 条（扫描 ${result.fileCount} 个文件，baseline 命中 ${result.allowedCount}/${result.baselineCount}）。`);
+    for (const increase of browserIncreases) console.error(increase);
+    console.error(`前端架构守卫失败：${addedToBaseline.length + result.violations.length + result.staleBaseline.length + browserIncreases.length} 条（扫描 ${result.fileCount} 个文件，baseline 命中 ${result.allowedCount}/${result.baselineCount}）。`);
     process.exitCode = 1;
 }
 

@@ -1,9 +1,11 @@
-package eventbus
+package bus
 
 import (
 	"context"
 	"errors"
 	"sync"
+
+	"yingce/backend/internal/eventbus/contract"
 )
 
 // ErrSubscriberOverflow marks a subscription that was closed because its buffer
@@ -22,18 +24,18 @@ type PublishResult struct {
 
 // Publisher accepts envelopes for a channel.
 type Publisher interface {
-	Publish(ctx context.Context, envelope Envelope) PublishResult
+	Publish(ctx context.Context, envelope contract.Envelope) PublishResult
 }
 
 // Subscriber opens a scoped stream. The after cursor is interpreted by the
 // implementation or domain; MemoryBus only uses it as a replay hint.
 type Subscriber interface {
-	Subscribe(ctx context.Context, scope Scope, after Cursor) (*Subscription, error)
+	Subscribe(ctx context.Context, scope contract.Scope, after contract.Cursor) (*Subscription, error)
 }
 
 // ReplaySource optionally provides short-window history for SSE catch-up.
 type ReplaySource interface {
-	Replay(ctx context.Context, scope Scope, after Cursor, limit int) ([]Envelope, error)
+	Replay(ctx context.Context, scope contract.Scope, after contract.Cursor, limit int) ([]contract.Envelope, error)
 }
 
 // EventBus is the complete publish/subscribe surface of a transport.
@@ -45,7 +47,7 @@ type EventBus interface {
 // Subscription is a live stream of envelopes. Its channels are closed exactly
 // once; Close is safe to race with Publish and with context cancellation.
 type Subscription struct {
-	events chan Envelope
+	events chan contract.Envelope
 	done   chan struct{}
 
 	mu     sync.Mutex
@@ -64,13 +66,13 @@ func newSubscription(buffer int) *Subscription {
 		buffer = 0
 	}
 	return &Subscription{
-		events: make(chan Envelope, buffer),
+		events: make(chan contract.Envelope, buffer),
 		done:   make(chan struct{}),
 	}
 }
 
 // Events is closed when the subscription ends, including after overflow.
-func (s *Subscription) Events() <-chan Envelope {
+func (s *Subscription) Events() <-chan contract.Envelope {
 	return s.events
 }
 
@@ -132,7 +134,7 @@ func (s *Subscription) closeWith(err error) bool {
 
 // offer performs a non-blocking send. Sends and channel closes share s.mu, so a
 // concurrent Close can never cause send-on-closed-channel.
-func (s *Subscription) offer(envelope Envelope) (delivered, full bool) {
+func (s *Subscription) offer(envelope contract.Envelope) (delivered, full bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {

@@ -13,6 +13,10 @@ func resourceFileHandler(svc *service.Service) gin.HandlerFunc {
 			return
 		}
 		options := resourceAccessOptions(c)
+		if err := authorizeResourceFileLink(c, svc, &options); err != nil {
+			failService(c, err)
+			return
+		}
 		if tryServeResourceTranscoded(c, svc, user.ID, c.Param("id")) {
 			return
 		}
