@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/model"
 )
 
@@ -46,12 +47,7 @@ func (s *Service) piLegacyModelStepImageReferences(run *model.CloudAgentExecutio
 }
 
 func piHasUnboundImage(keys []string, authorized map[string]bool) bool {
-	for _, key := range keys {
-		if strings.HasPrefix(key, "resource:") && !authorized[key] {
-			return true
-		}
-	}
-	return false
+	return pi.HasUnboundImage(keys, authorized)
 }
 
 type piHistoricalImage struct {

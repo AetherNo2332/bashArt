@@ -3,9 +3,9 @@ package app
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"strings"
-	"unicode/utf8"
+
+	"yingce/backend/internal/agent/conversation"
 	"yingce/backend/internal/model"
 )
 
@@ -100,15 +100,9 @@ func cloudAgentConversationSelectModel(req *CloudAgentRequest, args cloudAgentCo
 }
 
 func cloudAgentConversationMessageText(raw string) (string, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return "", BadAuthRequest("消息内容不能为空")
-	}
-	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return "", BadAuthRequest("消息内容包含无效字符")
-	}
-	if utf8.RuneCountInString(text) > cloudAgentConversationMessageMaxRunes {
-		return "", BadAuthRequest("消息内容过长（上限 " + fmt.Sprint(cloudAgentConversationMessageMaxRunes) + " 字符）")
+	text, err := conversation.MessageText(raw)
+	if err != nil {
+		return "", BadAuthRequest(err.Error())
 	}
 	return text, nil
 }
