@@ -3,7 +3,18 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { analyzeSource, extractImports, formatViolation, resolveImportTarget, scanProject, stripComments } from "./architecture-guard.mjs";
+import {
+    analyzeSource,
+    baselinePathFor,
+    compareBaselines,
+    extractImports,
+    formatStaleBaseline,
+    formatViolation,
+    loadBaseline,
+    resolveImportTarget,
+    scanProject,
+    stripComments,
+} from "./architecture-guard.mjs";
 
 function withProject(files, fn) {
     const root = mkdtempSync(path.join(tmpdir(), "web-arch-guard-"));
@@ -139,4 +150,99 @@ test("resolveImportTarget 忽略裸包与 src 之外落点", () => {
 
 test("违规输出格式为 file:line: 源目录 不得 import 目标目录 — 路径", () => {
     assert.equal(formatViolation({ file: "src/lib/a.ts", line: 6, from: "lib", to: "pages", specifier: "@/pages/x" }), "src/lib/a.ts:6: lib 不得 import pages — @/pages/x");
+});
+
+test("lib/services -> stores 命中，type-only 与相对路径均计入", () => {
+    const violations = violationsFor({
+        "src/lib/a.ts": 'import type { X } from "@/stores/x";\nimport { Y } from "../stores/y";\n',
+        "src/services/deep/s.ts": 'const lazy = import("../../stores/z");\nexport type { T } from "@/stores/t";\n',
+        "src/stores/x.ts": "export type X = 1;\n",
+        "src/stores/y.ts": "export const Y = 1;\n",
+        "src/stores/z.ts": "export const Z = 1;\n",
+        "src/stores/t.ts": "export type T = 1;\n",
+    });
+    assert.deepEqual(pairs(violations), [
+        "src/lib/a.ts:1:lib->stores:@/stores/x",
+        "src/lib/a.ts:2:lib->stores:../stores/y",
+        "src/services/deep/s.ts:1:services->stores:../../stores/z",
+        "src/services/deep/s.ts:2:services->stores:@/stores/t",
+    ]);
+});
+
+test("baseline 登记项放行，未登记的新增项报错", () => {
+    const source = 'import type { X } from "@/stores/x";\nimport { New } from "@/stores/new";\n';
+    const files = {
+        "src/lib/a.ts": source,
+        "scripts/architecture-baseline.json": JSON.stringify({
+            version: 1,
+            allowances: [{ id: "src/lib/a.ts:1:@/stores/x", reason: "存量冻结" }],
+        }),
+    };
+    const result = withProject(files, (options) => {
+        const baseline = loadBaseline(baselinePathFor(options.webRoot));
+        const direct = analyzeSource(source, path.join(options.srcRoot, "lib/a.ts"), { ...options, baseline });
+        assert.deepEqual(direct.map((v) => v.specifier), ["@/stores/new"]);
+        return scanProject(options);
+    });
+    assert.equal(result.baselineCount, 1);
+    assert.equal(result.allowedCount, 1);
+    assert.deepEqual(result.staleBaseline, []);
+    assert.deepEqual(pairs(result.violations), ["src/lib/a.ts:2:lib->stores:@/stores/new"]);
+});
+
+test("baseline 中已消失的违规被判为陈旧条目，提示清理后才会通过", () => {
+    const result = withProject(
+        {
+            "src/lib/a.ts": 'import type { X } from "@/stores/x";\n',
+            "src/lib/clean.ts": "export const ok = true;\n",
+            "scripts/architecture-baseline.json": JSON.stringify({
+                version: 1,
+                allowances: [
+                    { id: "src/lib/a.ts:1:@/stores/x", reason: "仍在" },
+                    { id: "src/lib/clean.ts:9:@/stores/gone", reason: "已消失" },
+                ],
+            }),
+        },
+        (options) => scanProject(options),
+    );
+    assert.deepEqual(result.violations, []);
+    assert.equal(result.allowedCount, 1);
+    assert.deepEqual(result.staleBaseline.map((row) => row.id), ["src/lib/clean.ts:9:@/stores/gone"]);
+    assert.match(formatStaleBaseline(result.staleBaseline[0]), /请从 architecture-baseline\.json 删除本条/);
+});
+
+test("baseline 校验拒绝通配、重复条目与空原因；缺省文件视为空基线", () => {
+    const invalidBodies = [
+        { version: 1, allowances: [{ id: "src/lib/*:1:@/stores/x", reason: "通配" }] },
+        {
+            version: 1,
+            allowances: [
+                { id: "src/lib/a.ts:1:@/stores/x", reason: "一" },
+                { id: "src/lib/a.ts:1:@/stores/x", reason: "二" },
+            ],
+        },
+        { version: 1, allowances: [{ id: "src/lib/a.ts:1:@/stores/x", reason: "  " }] },
+    ];
+    for (const body of invalidBodies) {
+        withProject({ "scripts/architecture-baseline.json": JSON.stringify(body) }, ({ webRoot }) => {
+            assert.throws(() => loadBaseline(baselinePathFor(webRoot)), /无效或重复条目/);
+        });
+    }
+    withProject({}, ({ webRoot }) => {
+        assert.deepEqual(loadBaseline(baselinePathFor(webRoot)), { version: 1, allowances: [] });
+    });
+});
+
+test("compareBaselines 只允许删除，不允许新增", () => {
+    const previous = {
+        version: 1,
+        allowances: [
+            { id: "a", reason: "r" },
+            { id: "b", reason: "r" },
+        ],
+    };
+    const current = { version: 1, allowances: [{ id: "a", reason: "r" }] };
+    assert.deepEqual(compareBaselines(previous, current), []);
+    assert.deepEqual(compareBaselines(current, previous).map((row) => row.id), ["b"]);
+    assert.throws(() => compareBaselines({ version: 2, allowances: [] }, current), /version=1/);
 });
