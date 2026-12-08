@@ -138,6 +138,13 @@ B1（已完成）→ B2 守卫（冻结基线）→ B9 protocol 成包 → B10 m
 | --- | --- | --- | --- |
 | D-FE-10 | budgets 硬双真相：后端下发 + SDK 契约已存在，前端 5 处硬编码零消费 | B8 | 5 处改消费 `capabilities.budgets`，无硬编码同值 |
 | D-FE-11 | `agentDefinitionId` 前端硬编码 7 处，后端 profile 是真相源 | B8 | 改消费服务端下发，仅保留降级兜底 |
+
+> **B8-B 阶段落地（2026-12-08，用户裁决方案 B）**：已落 `lib/agent/agent-budget.ts`（纯规则：`budgetsFromCapabilities` / `hasBudgets` / `budgetDefaults` / `clampBudgetRequest` / `defaultPermissionModeOf`，7 测试通过），真相源对齐 SDK `AgentBudgets` 与后端 `BudgetsView`。**刻意不落任何 fallback 默认值**——那会把硬编码换个地方重生。5 处运行时消费者（agent-panel.tsx / canvas-agent-adapter.tsx / adapters/drama.ts / adapters/platform.ts / api/drama-agent.ts）**保持原状**，D-FE-10 未销账。
+>
+> 施工前取证发现两个原审计未覆盖的阻塞，构成 B8 消费者迁移的前置条件：
+> 1. `AgentPanelConfig` 类型没有 `budgets` 字段，`agentPanelConfigWithCapabilities`（panel-capabilities.ts:10）只 overlay 标题/文案/控件，**不透传 budgets**——消费者迁移前必须先补 DTO 字段与 overlay。
+> 2. 请求体 `budget` 用 `maxGenerationTasks` / `maxVideoSeconds`，而 `AgentBudgets.generation` 用 `maxTasksDefault` / `maxTasksCeiling` / `maxVideoSecondsDefault` / `maxVideoSecondsCeiling`——字段名不同，不是直接赋值，需经 `clampBudgetRequest` 转换（已实现）。
+> 3. 这是**运行时行为变更**（预算来源从硬编码改为服务端下发），且 canvas 现值 `maxCredits: 200` 与 drama/platform `20` 分属不同 profile，改后一致性需产品确认 + 后端联调，不宜无裁决施工。
 | D-FE-12 | 公共层（`lib/agent/model-requirements.ts`、`services/api/generation-task.ts`）反向 import 业务 store 取纯规则 | B10 | 纯规则下沉 `lib/model-config/`，store 零逻辑 re-export |
 | D-FE-13 | generation 终态判定 / effectKey 去重在 5 个页面各写一份 | B9 | 统一消费 `lib/generation-consumption/` |
 | D-FE-14 | 附件预检核心纯函数在 agent / canvas 两份实现 | B10 | 核心收口 `lib/attachment/preflight.ts`，mention token 保留各域 |
