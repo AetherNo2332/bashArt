@@ -73,13 +73,23 @@ merge `d0b6d626c` 带入会话隔离提交 `d26481df3`（统一 SessionScope 基
 
 59 文件中 40+ 处各自手写 `const scope = getActiveUserScope()` + `scope !== getActiveUserScope()`，只有弱杠杆（`user-scope.ts:22-25` 唯一 localStorage 读取点、`localForageStorageForScope` 被 18 文件共用），**没有"改一处全好"的方案**，只能逐文件替换。三片独立写集：
 
-| 片 | 优先级 | 文件 | 量/风险 | 本批裁决 |
+| 片 | 优先级 | 文件 | 量/风险 | 施工结果（2026-12-08 14:35） |
 |---|---|---|---|---|
-| **S1 任务域收口** | P0 | `generation-completion-tracker.ts`、`task-center.ts`（5 处订阅缝）、`generation-success-notifier.tsx`、`api/workbench.ts`、`api/creation-runs.ts` | ~60-90 行 / 中 | **立即施工** |
-| S2 服务层 guard | P1 | `approved-tool-execution.ts`、`creative-agent-controller.ts`、`ecommerce-session.ts`、`canvas-edit-leases.ts`、`canvas-event-consumer.ts`、`canvas-realtime.ts`、`use-asset-store.ts` | ~150-250 行 / 中高 | 待 S1 验证后派发；避开 D2 三文件 |
-| S3 页面 guard | P2 | `pages/ecommerce/{skill-picker,index}.tsx`、`pages/create/index.tsx`、`pages/canvas/project.tsx` | 大 / 高 | **暂缓**，撞 B3'/B7 写集（含正在施工的 ecommerce 切片） |
+| **S1 任务域收口** | P0 | `generation-completion-tracker.ts`、`task-center.ts`（5 处订阅缝）、`generation-success-notifier.tsx`、`api/workbench.ts`、`api/creation-runs.ts` | ~60-90 行 / 中 | ✅ `998bd7959` — tracker scope 改 SessionScope，5 缝全收口；SSE 消费未动 |
+| S2 服务层 guard | P1 | `approved-tool-execution.ts`、`creative-agent-controller.ts`、`ecommerce-session.ts`、`canvas-edit-leases.ts`、`canvas-event-consumer.ts`、`canvas-realtime.ts`、`use-asset-store.ts` | ~150-250 行 / 中高 | ✅ `5b2ec60ff`+`0c5ac1552` — 6 文件改造；**`canvas-event-consumer.ts` 排除（D2 禁动）**；持久化键仍 userId |
+| S3 页面 guard | P2 | `pages/ecommerce/{skill-picker,index}.tsx`、`pages/create/index.tsx`、`pages/canvas/project.tsx` | 大 / 高 | ✅ `79b5a7faa`+`c64270a87` — 3 文件叠加 SessionScope；**`project.tsx` 逐行确认无可改内存守卫，未动** |
 
 **明确不动**：B 组 blob 17 文件（收益低）、C1 纯 UI 8 文件（仅展示键/无用 import）、`user-data-sync.ts:107-110` 的持久化读取（改了会丢草稿）、`sessionScope*Key` helper（零消费者，不为"用上"而改）。
+
+### 3.2 施工纪律与模式（S1-S3 共性）
+
+三片统一采用 **"字符串协议保留 + SessionScope 快照叠加"** 模式，而非整文件替换：
+
+- **字符串协议**（`userScope` 后端参数、`conversationScope`/`canvasStorageScope` 持久化键、组件 key、`createEcommerceSession(scope)`）一律保持 userId 字符串，**generation 绝不编进任何存储键**（刷新后同账号仍能读到缓存/草稿）。
+- **内存有效性判定**（`!== scope` 异步守卫、`useRef` 快照、模块级 Map 判定）才叠加 `getActiveSessionScope()` 捕获快照 + `isTrackedSessionScopeCurrent()`（null 放行 + `isSessionScopeActive`）——同时防切号（字符串比对）与同账号重登（generation 快照）。
+- **抛错 vs 静默**：执行路径（工具执行器 `assertLive`）保留 AbortError；通知/UI 写回路径静默丢弃，避免污染调用方。
+- **兼容旧测试**：`ecommerce-skill-upload.test.tsx:213` 只调 `setActiveUserScope` 不建会话，故 skill-picker 保留字符串比对再叠加 SessionScope（纯替换会让其失效）。
+- 累计验证：typecheck / lint / 架构守卫（1524 文件 / baseline 132 未增）全绿；S1 相关 228 pass、S2 相关 201 pass、S3 相关 997 pass（5 skip 需真实后端），均 0 fail。
 
 ## 4. 不做什么
 
@@ -89,4 +99,6 @@ merge `d0b6d626c` 带入会话隔离提交 `d26481df3`（统一 SessionScope 基
 
 ## 5. 后续
 
-本侦察结论并入能力包审计 §5 D-FE-20 与规划文档 §10.6 待办表。completion-tracker 改造建议独立排期（涉及 SSE 消费语义变更 + 测试），不与 B2-NEXT / B3'/B7 并行批次混在一起。
+本侦察结论并入能力包审计 §5 D-FE-20 与规划文档 §10.6 待办表。S1-S3 已完成 SessionScope 化（见 §3.1/§3.2）；**completion-tracker 直连 SSE 的进一步降级仍独立排期**（运行时行为变更，本批只做 SessionScope 化、SSE 消费保持 `task-center.ts:566-659` 原样）。
+
+**剩余 scope 事项**：blob 17 文件 + C1 纯 UI 8 文件按裁决不动；`user-data-sync.ts:107-110` 持久化读取保持；D2 三文件（含 `canvas-event-consumer.ts`）禁动。前端 scope 治理主线至此收口。
