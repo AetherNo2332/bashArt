@@ -3,6 +3,11 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #8 · 事件总线与浏览器媒体交付
+
+- 事件总线分层与 SSE 心跳已接线。待在 CDN 链路复测长时间空闲后重连、游标恢复及 ZIP 导出可解压性。
+- 浏览器直取图片保存在本机缓存。任务详情可按项目、画布或单图设置云同步，并补传相应范围内本机缓存的图片。待复测线上供应商 CORS、多设备预览、关闭后保留、删除后回到本机，以及配额不足时的逐图反馈。
+
 ## Phase 2 · O3 守卫与专题 D/E Stage 1
 
 - 已实现：`internal/architecture` 将一级包细分为 `foundation`/`capability`/`business_domain`/`agent`，新增 `capability_dependency_baseline.json` 棘轮（只减不增、stale 必删、`internal/agent`/`internal/drama` 零豁免）；`logicalmodel` 已移除 `creationplatform` 依赖。

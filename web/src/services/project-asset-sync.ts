@@ -6,7 +6,6 @@ import { parseBackendGenerationResult, type BackendGenerationResult } from "@/se
 import { ApiError } from "@/services/api/request";
 import { linkProjectAsset, moveProjectAsset, updateProjectAssetCategory } from "@/services/api/projects";
 import { taskPreviewURL, type GenerationTask, type GenerationTaskOutput } from "@/services/api/task-center";
-import { DirectTaskMediaCleanedError, resolveDirectTaskMedia } from "@/services/task-media-delivery";
 import { getMediaBlob, resolveMediaUrl, setMediaBlob } from "@/services/file-storage";
 import { createGenerationTaskMaterializer, createIdempotentMaterializeOutput, materializeEffectKey, type MaterializeGenerationTaskOutput } from "@/services/generation-task-materializer";
 import { withGenerationArtifactCommitLock } from "@/services/generation-asset-repository";
@@ -24,6 +23,7 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import { normalizeAssetCategory } from "@/lib/asset-category";
 import { runGenerationConsumer } from "@/services/generation-consumer-lifecycle";
 import { ASSET_STORE_KEY, flushAssetStorePersistence, generationAssetId, useAssetStore, type AssetCategory, type AssetStatus, type NewAsset } from "@/stores/use-asset-store";
+import { DirectTaskMediaCleanedError, resolveDirectTaskMedia } from "@/services/task-media-delivery";
 import type { CanvasNodeData } from "@/types/canvas";
 
 function throwIfAborted(signal?: AbortSignal) {

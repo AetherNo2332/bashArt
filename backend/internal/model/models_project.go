@@ -28,6 +28,14 @@ func ValidProjectUnitTitle(value string) bool {
 
 const AssetIDMaxLength = 80
 
+type ResourceIngestMode string
+
+const (
+	ResourceIngestModeStore        ResourceIngestMode = "store"
+	ResourceIngestModeDirect       ResourceIngestMode = "direct"
+	ResourceIngestModeDirectMirror ResourceIngestMode = "direct+mirror"
+)
+
 type Resource struct {
 	ID       string         `json:"id" gorm:"primaryKey;size:36"`
 	UserID   string         `json:"userId" gorm:"index;size:36;index:idx_resources_user_created,priority:1;uniqueIndex:idx_resources_user_upload_key,priority:1"`
@@ -42,10 +50,13 @@ type Resource struct {
 	PublicURL        string `json:"publicUrl"`
 	MimeType         string `json:"mimeType" gorm:"size:120"`
 	Size             int64  `json:"size"`
-	Width            int    `json:"width"`
-	Height           int    `json:"height"`
-	DurationMs       int64  `json:"durationMs"`
-	ETag             string `json:"etag" gorm:"size:160"`
+	// StoredBytes accounts for the original object only, excluding playback and thumbnail copies.
+	StoredBytes int64              `json:"-" gorm:"not null;default:0"`
+	IngestMode  ResourceIngestMode `json:"-" gorm:"size:24;not null;default:''"`
+	Width       int                `json:"width"`
+	Height      int                `json:"height"`
+	DurationMs  int64              `json:"durationMs"`
+	ETag        string             `json:"etag" gorm:"size:160"`
 	// 浏览器兼容播放副本（HEVC/H.265 原片在 Chrome 等无法解码，由 ffmpeg 转 H.264）：
 	// PlaybackStatus: none|processing|ready|failed；PlaybackObjectKey 为本地播放目录下的文件名。
 	PlaybackStatus    string `json:"playbackStatus" gorm:"index;size:24"`

@@ -2,6 +2,7 @@ import { decryptMediaDescriptorPayload, importMediaDescriptorKey, type MediaDesc
 import { StaleSessionScopeError } from "@/lib/session-scope";
 import { getActiveSessionScope, getActiveUserScope } from "@/lib/user-scope";
 import { ApiError, http } from "@/services/api/request";
+import { resourceFileUrl, resourceStorageKey } from "@/services/api/resources";
 import { getCachedResourceObjectUrl, isDirectMediaStorageKey, primeResourceBlobCache } from "@/services/resource-blob-cache";
 
 export class DirectTaskMediaCleanedError extends Error {
@@ -30,7 +31,7 @@ type DeliveryDependencies = {
 };
 
 export function createDirectTaskMediaResolver(deps: DeliveryDependencies) {
-    return async (taskID: string, descriptor: MediaDescriptor, signal?: AbortSignal): Promise<ResolvedDirectTaskMedia> => {
+    return async (taskID: string, descriptor: MediaDescriptor, signal?: AbortSignal, mirror?: MediaDescriptor | null): Promise<ResolvedDirectTaskMedia> => {
         const { origin, resourceId, sealed } = descriptor;
         const storageKey = `direct-media:${resourceId}`;
         if (origin !== "direct" || !resourceId || !isDirectMediaStorageKey(storageKey) || !taskID.trim() || taskID === "." || taskID === "..") {
@@ -46,6 +47,12 @@ export function createDirectTaskMediaResolver(deps: DeliveryDependencies) {
             }
         };
         assertCurrent();
+
+        if (mirror?.origin === "cleaned") throw new DirectTaskMediaCleanedError();
+        if (mirror?.origin === "store" && mirror.resourceId) {
+            // Keep the mirror identity separate. Deleting it must not leave its bytes in the direct-output cache.
+            return { storageKey: resourceStorageKey(mirror.resourceId), objectUrl: resourceFileUrl(mirror.resourceId) };
+        }
 
         const cached = await deps.readCachedUrl(storageKey).catch(() => {
             console.warn("读取任务媒体本地缓存失败，将尝试直连交付");

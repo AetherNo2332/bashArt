@@ -158,6 +158,9 @@ func resourceDeletionJobs(userID string, physicalObjects map[string]*model.Resou
 	jobs := make([]model.ResourceDeletionJob, 0, len(keys))
 	for _, key := range keys {
 		resource := physicalObjects[key]
+		if !assets.HasStoredMediaObject(resource.ObjectKey, resource.IngestMode == model.ResourceIngestModeDirect) {
+			continue
+		}
 		jobs = append(jobs, model.ResourceDeletionJob{
 			ID: newID(), UserID: userID, ResourceID: resource.ID,
 			Provider: resource.Provider, Endpoint: resource.Endpoint, Bucket: resource.Bucket,
