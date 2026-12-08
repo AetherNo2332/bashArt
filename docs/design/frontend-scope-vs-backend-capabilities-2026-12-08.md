@@ -2,7 +2,8 @@
 
 > 性质：架构侦察 + 方向裁决。**不改生产代码、不派发施工**。
 > 触发：用户提出「后端已有 identity 等模块实现，前端有些功能不必做太复杂，可考虑直接消费后端后续建起来的能力包」。
-> 证据口径：codegraph sync（已最新）+ 前后端代码对照；工作区干净。
+> 证据口径：codegraph sync + 前后端代码对照。
+> **修订（2026-12-08 13:58）**：初稿基于 merge `d0b6d626c`（PR #6 Phase 2 后端域包提取）之前的快照。merge 带入会话隔离提交 `d26481df3`/`0284e0edb`——前端**已存在 `SessionScope` 捕获式隔离机制**（见 §1.1），本节结论据此修订。
 
 ## 0. 结论（先行）
 
@@ -11,10 +12,10 @@
 | 层 | 前端 scope 语义 | 后端对应 | 能否直接消费后端能力 |
 | --- | --- | --- | --- |
 | **资源获取 / 真相源** | `services/api/resources.ts` 调 `/api/resources/*` | `backend/internal/storage` + resource handler（签名 URL、range、上传、access） | **能，且已经在消费**；本地 blob 缓存应作为服务端资源的可失效副本，不再是独立事实源 |
-| **浏览器本地分区** | `getActiveUserScope()` = localStorage 的 `yingce:active-user-scope`（userId 字符串），用于 IndexedDB 键前缀（影响 169 符号） | 无对应物——后端 `identity.Principal` 是**服务端授权主体**（actor/owner/capabilities，authz 铸造），不是浏览器存储分区键 | **不能**；这是浏览器侧关注点，后端无法替前端决定本地 IndexedDB 分区 |
+| **浏览器本地分区** | 两套并存：旧的 `getActiveUserScope()`（localStorage userId，169 符号）与新的 `SessionScope` 捕获式快照（7 文件，见 §1.1） | 无对应物——后端 `identity.Principal` 是**服务端授权主体**（actor/owner/capabilities，authz 铸造），不是浏览器存储分区键 | **不能**；这是浏览器侧关注点。正解是**推广前端已有的 `SessionScope`**，而非外包给后端 |
 | **任务完成通知状态机** | `generation-completion-tracker.ts` 的 `activeTasks`/`announcedTaskIds`/`listeners` + `getActiveUserScope()` | `/api/tasks/*` 与 SSE `/tasks/{id}/text-events` 已是任务状态真相源 | **可改为消费后端事件**，把前端模块级 Map 降级为"本标签页已通知去重"的薄层；属可施工方向 |
 
-一句话：**资源与任务状态应消费后端真相源并弱化本地状态；浏览器本地分区键是前端固有职责，不能外包给后端**。
+一句话：**资源与任务状态应消费后端真相源并弱化本地状态；浏览器本地分区是前端固有职责，且前端已有更严谨的 `SessionScope` 机制——正解是推广它，不是外包给后端**。
 
 ## 1. 概念澄清：两个 "scope" 不是同一东西
 
@@ -26,7 +27,19 @@
 | 用途 | IndexedDB / localStorage 键前缀，切账号不串数据 | 服务端授权：grant subject、能力判断、owner 隔离 |
 | 影响面 | codegraph impact **169 符号** | 服务端 handler / 域包 |
 
-**裁决**：不能把 `getActiveUserScope()` 换成"消费后端 identity 包"——它们解决的是不同问题（浏览器存储分区 vs 服务端授权）。真正该做的是 D-FE-20 的**依赖注入化**：让 blob-cache / completion-tracker 的 scope 从参数传入，而不是隐式读全局；这一步是前端自身纪律，与后端无关。
+**裁决**：不能把 `getActiveUserScope()` 换成"消费后端 identity 包"——它们解决的是不同问题（浏览器存储分区 vs 服务端授权）。
+
+### 1.1 关键发现：前端已有更严谨的 SessionScope（merge 带入，初稿漏记）
+
+merge `d0b6d626c` 带入会话隔离提交 `d26481df3`（统一 SessionScope 基础合同）、`0284e0edb`（捕获 SessionScope + fail-closed 拦截迟到写回）。这是**比 `getActiveUserScope()` 更严谨的既有机制**：
+
+- `lib/session-scope.ts`：`SessionScope { userId, generation }` 不可变快照 + `validateSessionScope` 强校验 + `StaleSessionScopeError` fail-closed。`generation` 让同一账号重新登录也隔离。
+- `user-scope.ts:38-57`：`beginUserSession` / `getActiveSessionScope` / `assertActiveSessionScope` / `assertSessionScopeNotStale` —— 会话建立时**捕获一次**，异步任务随快照传递。
+- 文件头注释明确纪律："消费者必须在会话建立时捕获一次 SessionScope…不得调用 getActiveUserScope、读取用户 store 或重新读取 localStorage 来获取当前账号"。
+
+**但覆盖面只有 7 个文件**：`session-scope.ts`、`user-scope.ts`、`user-session.ts`、`pages/tasks/{index,task-session-scope}.tsx`、`services/api/task-center.ts`、`services/user-data-sync.ts` + 集成测试。而 `getActiveUserScope()` 仍有 **169 符号**在用，包括 blob-cache / completion-tracker / file-storage / image-storage 这些 D-FE-20 相关文件。
+
+**这意味着**：D-FE-20 的正解不是"等一个假想的 scope 治理"，而是**把已有的 `SessionScope` 捕获式机制推广到遗留的 169 符号消费者**——尤其是任务域已经先行（`task-center.ts` 已接入），generation-completion-tracker 属同域却未接入，是最自然的下一批。这一步是前端内部纪律推广，与后端能力包无关，也验证了用户"不必做太复杂"的直觉——**机制已存在，只是没铺开**。
 
 ## 2. 用户方向成立的部分：直接消费后端真相源
 
@@ -49,7 +62,8 @@
 | 项 | 原计划 | 修订后 |
 | --- | --- | --- |
 | blob-store | 先做 scope 注入治理，再抽 `lib/blob/scoped-media-store.ts` | **取消独立成包**——`resource-blob-cache.ts` 已是本地副本单一落点；只保留"服务端资源副本"定位，不造第二个 store |
-| completion-tracker | 先做 scope 注入治理，再抽 `lib/generation-consumption/completion-tracker.ts` | **改为消费后端任务事件**——把模块级状态机降级为薄去重层；scope 依赖随事件消费消失 |
+| completion-tracker | 先做 scope 注入治理，再抽 `lib/generation-consumption/completion-tracker.ts` | **改为消费后端任务事件 + 接入既有 SessionScope**——把模块级状态机降级为薄去重层；scope 改用 `beginUserSession` 捕获快照（对齐 `task-center.ts` 同域先例），不再读 `getActiveUserScope()` |
+| 遗留 169 符号 | 未纳入 | **新增推广批次**：把 `SessionScope` 捕获机制推广到 `getActiveUserScope()` 的遗留消费者（优先任务/generation 域，再 blob 域），这是 D-FE-20 的真正前置 |
 
 ## 4. 不做什么
 
