@@ -326,7 +326,6 @@
     "internal/app/cloud_agent_tool_repair.go",
     "internal/app/cloud_agent_tool_result.go",
     "internal/app/cloud_agent_tool_schema.go",
-    "internal/app/cloud_agent_tool_text.go",
     "internal/app/cloud_agent_tools.go",
     "internal/app/cloud_agent_tools_memory.go",
     "internal/app/cloud_agent_undo.go",
