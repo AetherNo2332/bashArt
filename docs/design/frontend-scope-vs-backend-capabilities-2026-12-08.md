@@ -1,0 +1,62 @@
+# 前端 scope 治理 vs 直接消费后端能力（2026-12-08）
+
+> 性质：架构侦察 + 方向裁决。**不改生产代码、不派发施工**。
+> 触发：用户提出「后端已有 identity 等模块实现，前端有些功能不必做太复杂，可考虑直接消费后端后续建起来的能力包」。
+> 证据口径：codegraph sync（已最新）+ 前后端代码对照；工作区干净。
+
+## 0. 结论（先行）
+
+用户方向**部分成立**，但要精确拆分三层，不能笼统说"前端消费后端 scope 包"：
+
+| 层 | 前端 scope 语义 | 后端对应 | 能否直接消费后端能力 |
+| --- | --- | --- | --- |
+| **资源获取 / 真相源** | `services/api/resources.ts` 调 `/api/resources/*` | `backend/internal/storage` + resource handler（签名 URL、range、上传、access） | **能，且已经在消费**；本地 blob 缓存应作为服务端资源的可失效副本，不再是独立事实源 |
+| **浏览器本地分区** | `getActiveUserScope()` = localStorage 的 `yingce:active-user-scope`（userId 字符串），用于 IndexedDB 键前缀（影响 169 符号） | 无对应物——后端 `identity.Principal` 是**服务端授权主体**（actor/owner/capabilities，authz 铸造），不是浏览器存储分区键 | **不能**；这是浏览器侧关注点，后端无法替前端决定本地 IndexedDB 分区 |
+| **任务完成通知状态机** | `generation-completion-tracker.ts` 的 `activeTasks`/`announcedTaskIds`/`listeners` + `getActiveUserScope()` | `/api/tasks/*` 与 SSE `/tasks/{id}/text-events` 已是任务状态真相源 | **可改为消费后端事件**，把前端模块级 Map 降级为"本标签页已通知去重"的薄层；属可施工方向 |
+
+一句话：**资源与任务状态应消费后端真相源并弱化本地状态；浏览器本地分区键是前端固有职责，不能外包给后端**。
+
+## 1. 概念澄清：两个 "scope" 不是同一东西
+
+| 维度 | 前端 `getActiveUserScope()` | 后端 `identity.Principal` |
+| --- | --- | --- |
+| 定义位置 | `web/src/lib/user-scope.ts:22` | `backend/internal/identity/principal.go:14` |
+| 来源 | `window.localStorage.getItem("yingce:active-user-scope")` | authz 层铸造，consumers 不得自行从 user ID / cookie / 持久化行重建 |
+| 内容 | 一个 userId 字符串，`guest` 兜底 | `ActorRef` + `OwnerScope` + `Capabilities`，含 legacy ID/Role/Scopes 别名 |
+| 用途 | IndexedDB / localStorage 键前缀，切账号不串数据 | 服务端授权：grant subject、能力判断、owner 隔离 |
+| 影响面 | codegraph impact **169 符号** | 服务端 handler / 域包 |
+
+**裁决**：不能把 `getActiveUserScope()` 换成"消费后端 identity 包"——它们解决的是不同问题（浏览器存储分区 vs 服务端授权）。真正该做的是 D-FE-20 的**依赖注入化**：让 blob-cache / completion-tracker 的 scope 从参数传入，而不是隐式读全局；这一步是前端自身纪律，与后端无关。
+
+## 2. 用户方向成立的部分：直接消费后端真相源
+
+### 2.1 资源获取（已成立，且在消费）
+
+`web/src/services/api/resources.ts` 已全量走后端 `/api/resources/*`：上传（multipart + 分片）、import、`/resources/access` 批量取访问凭证、签名 file URL。后端 `backend/internal/storage`（`s3.go` / `objects.go` / `delivery.go`）提供签名、range、CDN 能力。
+
+**前端 `resource-blob-cache.ts` 的定位应明确为**：服务端资源的可失效本地副本（带 userScope 元数据、三级预算、下载队列），**不是独立事实源**。这一点与审计 D-FE-17 的裁决一致——不能再抽一层本地 store 与它竞争。
+
+### 2.2 任务完成通知（可改造方向）
+
+后端 `/api/tasks/*` + SSE `/tasks/{id}/text-events` 已是任务状态真相源（`task-center.ts:586-647` 已在消费 SSE）。`generation-completion-tracker.ts`（64 行）当前用模块级 `Map`/`Set` 存"运行中/已通知/监听者"，并直接调 `getActiveUserScope()` 做隔离——这是"前端再造一层状态机"的典型。
+
+**改造方向**（登记为新待办，不在本批施工）：让 completion-tracker 只保留"本标签页已通知去重"的薄层，任务状态与完成事件消费后端 SSE；scope 注入缝随之消失。这比"抽 `lib/generation-consumption/completion-tracker.ts`"更彻底——后者只是搬隐式态。
+
+## 3. 对 D-FE-20 的修订
+
+原 D-FE-20（scope 治理后才能抽 blob-store / completion-tracker）细化为两条独立路径：
+
+| 项 | 原计划 | 修订后 |
+| --- | --- | --- |
+| blob-store | 先做 scope 注入治理，再抽 `lib/blob/scoped-media-store.ts` | **取消独立成包**——`resource-blob-cache.ts` 已是本地副本单一落点；只保留"服务端资源副本"定位，不造第二个 store |
+| completion-tracker | 先做 scope 注入治理，再抽 `lib/generation-consumption/completion-tracker.ts` | **改为消费后端任务事件**——把模块级状态机降级为薄去重层；scope 依赖随事件消费消失 |
+
+## 4. 不做什么
+
+- 不把前端 `getActiveUserScope()` 换成后端 `identity.Principal`——概念不同层。
+- 不为"对齐后端"在前端造一个假的 scope 能力包——后端 `identity` 是授权主体，不是本地存储分区服务。
+- 不改 D2 三文件、不改 B4 director 契约。
+
+## 5. 后续
+
+本侦察结论并入能力包审计 §5 D-FE-20 与规划文档 §10.6 待办表。completion-tracker 改造建议独立排期（涉及 SSE 消费语义变更 + 测试），不与 B2-NEXT / B3'/B7 并行批次混在一起。
