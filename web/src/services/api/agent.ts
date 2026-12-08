@@ -1,4 +1,4 @@
-import { http, apiBaseURL, compactApiParams, ApiError } from "@/services/api/request";
+import { http, apiBaseURL, compactApiParams, ApiError, isRetryableStatus } from "@/services/api/request";
 import { consumeTaskTextStream, createTaskTextStreamParser } from "@/services/api/task-text-stream";
 import { createAgentClient, AgentRequestError } from "@/sdk/agent/client";
 import { agentWebTransport } from "@/sdk/agent/http-transport";
@@ -231,7 +231,7 @@ export async function executeCanvasCliCommand(canvasId: string, command: string,
         status,
         code: envelope.code,
         reason: envelope.reason,
-        retryable: envelope.retryable ?? (status >= 500 || [408, 425, 429].includes(status)),
+        retryable: envelope.retryable ?? isRetryableStatus(status),
     });
 }
 

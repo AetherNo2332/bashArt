@@ -1,17 +1,13 @@
 import axios, { type AxiosRequestConfig, type AxiosResponse } from "axios";
 
 import { translate } from "@/i18n";
+import { isRetryableStatus, retryAfterMilliseconds, type BackendEnvelope } from "@/lib/api-error";
 import { localizedApiErrorMessage } from "@/services/api/error-codes";
 
-export type ApiParams = Record<string, string | string[] | number | number[] | undefined>;
+export { isRetryableStatus, retryAfterMilliseconds } from "@/lib/api-error";
+export type { BackendEnvelope } from "@/lib/api-error";
 
-export type BackendEnvelope<T> = {
-    code: number;
-    data: T;
-    msg: string;
-    reason?: string;
-    details?: Record<string, unknown>;
-};
+export type ApiParams = Record<string, string | string[] | number | number[] | undefined>;
 
 /**
  * 业务错误的统一载体：HTTP 200 只代表传输完成，code/reason 才决定业务是否成功。
@@ -106,25 +102,6 @@ function transportFailureMessage(status?: number, fallback?: string) {
         default:
             return fallback || translate("errors.requestFailed");
     }
-}
-
-function isRetryableStatus(status?: number) {
-    return status === 408 || status === 425 || status === 429 || (status !== undefined && status >= 500 && status <= 599);
-}
-
-function retryAfterMilliseconds(headers: unknown) {
-    if (!headers || typeof headers !== "object") return undefined;
-    const headerBag = headers as { get?: (name: string) => unknown; [key: string]: unknown };
-    const rawValue = headerBag.get?.("retry-after") ?? headerBag["retry-after"] ?? headerBag["Retry-After"];
-    const value = Array.isArray(rawValue) ? rawValue[0] : rawValue;
-    if (value === undefined || value === null) return undefined;
-    const text = String(value).trim();
-    if (!text) return undefined;
-    const seconds = Number(text);
-    if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000);
-    const retryAt = Date.parse(text);
-    if (!Number.isFinite(retryAt)) return undefined;
-    return Math.max(0, retryAt - Date.now());
 }
 
 export type HttpRequestConfig = Omit<AxiosRequestConfig, "method" | "url" | "data" | "baseURL"> & {
