@@ -148,7 +148,7 @@ test("editing an appearance submits the newly typed prompt and keeps generation 
 });
 
 test("custom appearance image is uploaded and assigned only after confirmation", async () => {
-    const upload = spyOn(resources, "uploadResourceFile").mockResolvedValue({ id: "custom-look" } as Awaited<ReturnType<typeof resources.uploadResourceFile>>);
+    const upload = spyOn(imageStorage, "uploadImage").mockResolvedValue({ url: "/api/resources/custom-look/file", storageKey: "resource:custom-look", width: 32, height: 32, bytes: 5, mimeType: "image/png" });
     const save = spyOn(api, "setDramaCastImage").mockResolvedValue({ cast: { ...look, imageResourceId: "custom-look", locked: true }, affectedSegments: 0 });
     const generate = spyOn(api, "regenerateDramaCast").mockResolvedValue({ affectedSegments: 0 });
     await renderLooks();
@@ -161,7 +161,7 @@ test("custom appearance image is uploaded and assigned only after confirmation",
     expect(upload).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
     await click("确认保存", document);
-    expect(upload).toHaveBeenCalledWith(file, "image", { fileName: "舞台妆.png" });
+    expect(upload).toHaveBeenCalledWith(file, undefined, undefined, { requireStored: true });
     expect(save).toHaveBeenCalledWith("project", "look", "custom-look", false);
     expect(generate).not.toHaveBeenCalled();
 });

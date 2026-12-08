@@ -1,5 +1,6 @@
 import type { EcommerceDraft, EcommercePlan, EcommerceReference } from "@/services/api/ecommerce";
-import { getResourceBlob, refreshResource, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
+import { refreshResource, resourceIdFromStorageKey, resourceStorageKey } from "@/services/api/resources";
+import { getImageBlob, uploadImage } from "@/services/image-storage";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { commerceLayoutReferences, commerceReferenceViewRanges, normalizeReferenceDraft, validateCommerceReferencePlan } from "./reference-plan";
 import { activeCommerceReferences } from "./model-context";
@@ -22,7 +23,7 @@ async function readReference(resourceId: string, check: () => void) {
     if (resource.kind !== "image" || resource.status !== "ready") throw new Error("参考图尚未准备好，请重新上传或稍后重试");
     if (resource.width && resource.height && resource.width * resource.height > 100_000_000) throw new Error("参考图尺寸过大，请缩小图片后重试");
     // Pixel reads require the authenticated same-origin stream, not a CDN display URL.
-    const blob = await getResourceBlob(resourceStorageKey(resourceId), "ecommerce-export");
+    const blob = await getImageBlob(resourceStorageKey(resourceId), "ecommerce-export");
     check();
     if (!blob) throw new Error("参考图读取失败，请重新上传");
     const bitmap = await createImageBitmap(blob);
@@ -55,10 +56,11 @@ async function uploadCrop(bitmap: ImageBitmap, sourceId: string, top: number, bo
         context.drawImage(bitmap, 0, bounds.y, bitmap.width, bounds.cropHeight, 0, 0, bounds.width, bounds.height);
         const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("参考图裁切失败"))), "image/png"));
         check();
-        const resource = await uploadResourceFile(blob, "image", { width: bounds.width, height: bounds.height, fileName: `${label}.png`, idempotencyKey: `commerce-ref-v1:${scope}:${sourceId}:${bounds.y}:${bounds.cropHeight}` });
+        const image = await uploadImage(blob, undefined, bounds, { fileName: `${label}.png`, idempotencyKey: `commerce-ref-v1:${scope}:${sourceId}:${bounds.y}:${bounds.cropHeight}`, requireStored: true });
         check();
-        if (!resource.id || resource.kind !== "image" || resource.status !== "ready") throw new Error("参考裁片上传未完成，请重试");
-        return { resourceId: resource.id, role: "style" as const, name: label, width: bounds.width, height: bounds.height };
+        const resourceId = resourceIdFromStorageKey(image.storageKey);
+        if (!resourceId) throw new Error("参考裁片上传未完成，请重试");
+        return { resourceId, role: "style" as const, name: label, width: bounds.width, height: bounds.height };
     } finally {
         canvas.width = 0;
         canvas.height = 0;

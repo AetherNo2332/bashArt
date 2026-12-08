@@ -291,7 +291,7 @@ async function createAndWaitGenerationTask(options: BackendGenerationTaskOptions
             result.images.map(async (image) => {
                 if (image.mediaDescriptor?.origin !== "direct") return image;
                 const resolved = await resolveDirectTaskMedia(completed.id, image.mediaDescriptor, signal);
-                return { ...image, dataUrl: resolved.objectUrl, storageKey: resolved.storageKey };
+                return { ...image, dataUrl: resolved.objectUrl, storageKey: `direct-media:${image.mediaDescriptor.resourceId}` };
             }),
         );
     }

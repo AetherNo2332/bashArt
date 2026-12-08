@@ -22,8 +22,9 @@ import { type CanvasTheme } from "@/lib/canvas-theme";
 import { fitImageMaterialNodeSize, fitImageNodeSize, fitVideoNodeToSource } from "@/lib/canvas/canvas-node-size";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { isCanvasImageActive, prepareCanvasImage, subscribeCanvasImageActivity } from "@/services/canvas-image-loader";
-import { peekCachedResourceObjectUrl } from "@/services/resource-blob-cache";
+import { isDirectMediaStorageKey, peekCachedResourceObjectUrl } from "@/services/resource-blob-cache";
 import { getResourceAccess, refreshResource, resourceIdFromStorageKey, resolveResourceAccessURL } from "@/services/api/resources";
+import { DirectTaskMediaCleanedError, resolveDirectImageReference } from "@/services/task-media-delivery";
 import type { CanvasNodeContentProps } from "./canvas-node-content";
 import { ErrorContent, LoadingContent } from "./canvas-node-status-content";
 
@@ -519,7 +520,7 @@ export function ImageContent({
     const imageContainerRef = useRef<HTMLDivElement>(null);
     const nearViewport = useNearViewport(imageContainerRef, renderLOD !== "shell");
     const resourceVariant = renderLOD === "full" && (node.metadata?.imageLayer || node.metadata?.imageLayerGroup) ? "original" : "thumbnail";
-    const { url, loading, failed: accessFailed, originalWidth, originalHeight } = useNodeResourceUrl(node, nearViewport, resourceVariant);
+    const { url, loading, failed: accessFailed, cleaned, originalWidth, originalHeight } = useNodeResourceUrl(node, nearViewport, resourceVariant);
     const importedFromLibTV = node.metadata?.importSource?.provider === "libtv";
     const { updateMediaNode } = useCanvasNodeActions();
     const measuredSizeRef = useRef<{ width: number; height: number } | null>(null);
@@ -576,13 +577,13 @@ export function ImageContent({
                     identity={`${getActiveUserScope()}:${node.id}:${node.metadata?.storageKey || node.metadata?.content || "empty"}`}
                     src={url}
                     storageKey={node.metadata?.storageKey}
-                    fallbackSrc={node.metadata?.content || ""}
                     originalSize={{ width: originalWidth, height: originalHeight }}
                     alt={node.title}
                     fitToImage={fitToImage}
                     className={`pointer-events-none block h-full w-full select-none ${node.metadata?.freeResize ? "object-fill" : "object-contain"}`}
                     loading={loading}
                     accessFailed={accessFailed}
+                    cleaned={cleaned}
                     theme={theme}
                 />
                 {node.metadata?.imageLayerGroup?.incomplete ? (
@@ -607,19 +608,18 @@ export function RetainedCanvasImage({
     identity,
     src,
     storageKey,
-    fallbackSrc,
     originalSize,
     alt,
     fitToImage,
     className,
     loading,
     accessFailed = false,
+    cleaned = false,
     theme,
 }: {
     identity: string;
     src: string;
     storageKey?: string;
-    fallbackSrc: string;
     originalSize: { width?: number; height?: number };
     alt?: string;
     fitToImage: (image: HTMLImageElement, size?: { width?: number; height?: number }) => void;
@@ -627,12 +627,14 @@ export function RetainedCanvasImage({
     loading: boolean;
     /** 访问地址换取失败且没有回退地址。 */
     accessFailed?: boolean;
+    cleaned?: boolean;
     theme: CanvasTheme;
 }) {
     const [displayed, setDisplayed] = useState<{ identity: string; src: string } | null>(null);
     const [preparing, setPreparing] = useState(false);
     const [slowIdentity, setSlowIdentity] = useState("");
     const [failedIdentity, setFailedIdentity] = useState("");
+    const [cleanedIdentity, setCleanedIdentity] = useState("");
     const [retry, setRetry] = useState({ identity: "", count: 0 });
     // 当前这次加载实际请求的地址；只有它占用了下载并发位时骨架才播放微光。
     const [attemptSrc, setAttemptSrc] = useState("");
@@ -642,18 +644,19 @@ export function RetainedCanvasImage({
     displayedRef.current = displayed;
     const originalWidth = originalSize.width;
     const originalHeight = originalSize.height;
-    const currentRef = useRef({ identity, src, storageKey, fallbackSrc, originalSize, fitToImage });
-    currentRef.current = { identity, src, storageKey, fallbackSrc, originalSize, fitToImage };
-    const currentDisplayedSrc = displayed?.identity === identity ? displayed.src : "";
+    const currentRef = useRef({ identity, src, storageKey, originalSize, fitToImage });
+    currentRef.current = { identity, src, storageKey, originalSize, fitToImage };
+    const unavailable = cleaned || cleanedIdentity === identity;
+    const currentDisplayedSrc = !unavailable && displayed?.identity === identity ? displayed.src : "";
     const retryCount = retry.identity === identity ? retry.count : 0;
 
     useEffect(() => {
         const controller = new AbortController();
         const target = currentRef.current;
-        const resourceKey = target.storageKey?.startsWith("resource:") ? target.storageKey : "";
+        const resourceKey = target.storageKey && (target.storageKey.startsWith("resource:") || isDirectMediaStorageKey(target.storageKey)) ? target.storageKey : "";
         const alreadyShown = displayedRef.current?.identity === identity && displayedRef.current.src === target.src;
         // 手动重试时即使没有地址也要重新换取访问地址；其他情况下没有地址就等待上游给出。
-        if (alreadyShown || (!target.src && !(retryCount > 0 && resourceKey))) {
+        if (unavailable || alreadyShown || (!target.src && !(retryCount > 0 && resourceKey))) {
             setPreparing(false);
             return () => controller.abort();
         }
@@ -690,13 +693,16 @@ export function RetainedCanvasImage({
                 }
                 // 失败最常见的原因是缓存的签名地址过期或被 CDN 拒绝：强制重新签发原图地址再试一次，
                 // 即使新地址与旧地址相同也重试（失败的解码不会被缓存）。
-                const access = await getResourceAccess(resourceKey, "display", "original", "", { forceRefresh: true });
-                const originalURL = resolveResourceAccessURL(access.url);
+                const { url: originalURL, originalWidth, originalHeight } = await resolveCanvasImageAccess(resourceKey, "original", controller.signal, true);
                 if (!originalURL) throw new Error("资源访问地址为空");
                 const original = await attempt(originalURL);
-                if (isCurrent()) show(original, originalURL, { width: access.originalWidth, height: access.originalHeight });
+                if (isCurrent()) show(original, originalURL, { width: originalWidth, height: originalHeight });
             } catch (error) {
                 if (isAbort(error) || !isCurrent()) return;
+                if (error instanceof DirectTaskMediaCleanedError) {
+                    setCleanedIdentity(identity);
+                    return;
+                }
                 // 已显示过同一资源时保留旧画面；首次加载失败才进入可重试的失败态。
                 if (displayedRef.current?.identity !== identity) setFailedIdentity(identity);
             } finally {
@@ -712,7 +718,7 @@ export function RetainedCanvasImage({
             window.clearTimeout(slowTimer);
             controller.abort();
         };
-    }, [identity, originalHeight, originalWidth, retryCount, src, storageKey]);
+    }, [identity, originalHeight, originalWidth, retryCount, src, storageKey, unavailable]);
 
     const failed = !currentDisplayedSrc && !preparing && (failedIdentity === identity || (accessFailed && !loading));
     const surfaceStyle = { "--canvas-gen-ink": theme.node.text, "--canvas-gen-surface": theme.node.fill, "--canvas-image-muted": theme.node.muted } as CSSProperties;
@@ -736,7 +742,12 @@ export function RetainedCanvasImage({
                 data-canvas-image-ready={currentDisplayedSrc ? "true" : "false"}
                 style={{ visibility: currentDisplayedSrc ? "visible" : "hidden" }}
             />
-            {currentDisplayedSrc ? (
+            {unavailable ? (
+                <div className="canvas-image-state" data-state="cleaned" role="status" style={surfaceStyle}>
+                    <ImageOff className="canvas-image-state-icon" aria-hidden="true" />
+                    <span className="canvas-image-state-label">图片已被用户清理</span>
+                </div>
+            ) : currentDisplayedSrc ? (
                 <span className="canvas-image-reveal-sweep" aria-hidden="true" style={{ "--canvas-gen-surface": theme.node.fill } as CSSProperties} />
             ) : loading || preparing ? (
                 <span className="canvas-image-skeleton" data-active={downloading ? "true" : undefined} role="status" aria-label="正在载入图片" style={surfaceStyle}>
@@ -771,6 +782,13 @@ export function RetainedCanvasImage({
     );
 }
 
+async function resolveCanvasImageAccess(storageKey: string, variant: "original" | "thumbnail", signal: AbortSignal, forceRefresh = false) {
+    const direct = await resolveDirectImageReference(storageKey, signal);
+    if (direct?.storageKey === storageKey) return { url: direct.objectUrl };
+    const access = await getResourceAccess(direct?.storageKey ?? storageKey, "display", variant, "", { forceRefresh });
+    return { url: resolveResourceAccessURL(access.url), originalWidth: access.originalWidth, originalHeight: access.originalHeight };
+}
+
 export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, variant: "original" | "thumbnail" = "original") {
     const storageKey = node.metadata?.storageKey || "";
     const rawContent = node.metadata?.content || "";
@@ -782,7 +800,8 @@ export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, variant
         node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio
             ? content
             : node.metadata?.previewContent || (node.type === CanvasNodeType.Image && node.metadata?.importSource?.provider === "libtv" ? buildLibTVImagePreviewUrl(content) : content);
-    const isRemoteResource = storageKey.startsWith("resource:");
+    const isDirect = isDirectMediaStorageKey(storageKey);
+    const isRemoteResource = isDirect || storageKey.startsWith("resource:");
     // Inline data URLs are already local, but decoding thousands of them is
     // still expensive. Images must wait for the same viewport gate as remote
     // resources; otherwise DOM virtualization does not reduce image work.
@@ -790,11 +809,15 @@ export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, variant
     const isHttpUrl = Boolean(fallback && !fallback.startsWith("data:"));
     // 本会话刚上传的图片已在内存里有 Blob URL（primeResourceBlobCache），直接上屏，
     // 不必再请求访问地址并把原图从服务器完整下载一遍。只用于图片：音视频播放仍走播放副本合同。
-    const sessionBlobUrl = eager && isRemoteResource && isLazyVisual ? peekCachedResourceObjectUrl(storageKey) : "";
+    const sessionBlobUrl = eager && isRemoteResource && !isDirect && isLazyVisual ? peekCachedResourceObjectUrl(storageKey) : "";
     const initialUrl = sessionBlobUrl || (eager && !isRemoteResource && isLazyVisual && isHttpUrl ? fallback : isRemoteResource || isLazyVisual ? "" : fallback);
     const scope = getActiveUserScope();
     const identity = `${scope}:${node.id}:${storageKey || fallback}`;
-    const [resolved, setResolved] = useState<{ identity: string; url: string; loading: boolean; failed?: boolean; originalWidth?: number; originalHeight?: number }>(() => ({ identity, url: initialUrl, loading: !initialUrl && isRemoteResource && eager }));
+    const [resolved, setResolved] = useState<{ identity: string; url: string; loading: boolean; failed?: boolean; cleaned?: boolean; originalWidth?: number; originalHeight?: number }>(() => ({
+        identity,
+        url: initialUrl,
+        loading: !initialUrl && isRemoteResource && eager,
+    }));
     const current = resolved.identity === identity ? resolved : { identity, url: initialUrl, loading: !initialUrl && isRemoteResource && eager };
 
     useEffect(() => {
@@ -806,28 +829,34 @@ export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, variant
             setResolved({ identity, url: "", loading: false });
             return;
         }
-        const localUrl = isLazyVisual ? peekCachedResourceObjectUrl(storageKey) : "";
+        const localUrl = isLazyVisual && !isDirect ? peekCachedResourceObjectUrl(storageKey) : "";
         if (localUrl) {
             setResolved({ identity, url: localUrl, loading: false });
             return;
         }
-        let cancelled = false;
+        const controller = new AbortController();
         setResolved({ identity, url: "", loading: true });
-        void getResourceAccess(storageKey, "display", variant)
+        void resolveCanvasImageAccess(storageKey, variant, controller.signal)
             .then((access) => {
-                if (!cancelled) setResolved({ identity, url: resolveResourceAccessURL(access.url), loading: false, originalWidth: access.originalWidth, originalHeight: access.originalHeight });
+                if (!controller.signal.aborted) setResolved({ identity, ...access, loading: false, failed: isDirect && !access.url });
             })
-            .catch(() => {
-                // 没有可用的回退地址时标记失败，节点显示「加载失败 + 重新加载」，而不是一块无提示的空白。
-                if (!cancelled) setResolved({ identity, url: fallback, loading: false, failed: !fallback });
+            .catch((error: unknown) => {
+                if (controller.signal.aborted) return;
+                const fallbackUrl = isDirect ? "" : fallback;
+                setResolved({ identity, url: fallbackUrl, loading: false, failed: !fallbackUrl, cleaned: error instanceof DirectTaskMediaCleanedError });
             });
-        return () => {
-            cancelled = true;
-        };
-    }, [eager, fallback, identity, isLazyVisual, isRemoteResource, storageKey, variant]);
+        return () => controller.abort();
+    }, [eager, fallback, identity, isDirect, isLazyVisual, isRemoteResource, storageKey, variant]);
 
     const isThumbnail = variant === "thumbnail";
-    return { url: current.url, loading: current.loading, failed: Boolean(current.failed), originalWidth: isThumbnail ? current.originalWidth : undefined, originalHeight: isThumbnail ? current.originalHeight : undefined };
+    return {
+        url: current.url,
+        loading: current.loading,
+        failed: Boolean(current.failed),
+        cleaned: Boolean(current.cleaned),
+        originalWidth: isThumbnail ? current.originalWidth : undefined,
+        originalHeight: isThumbnail ? current.originalHeight : undefined,
+    };
 }
 
 export function useNearViewport(ref: RefObject<Element | null>, enabled = true) {

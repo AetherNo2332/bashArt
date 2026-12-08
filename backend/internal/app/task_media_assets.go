@@ -34,6 +34,11 @@ func (s *Service) BrowserTaskMediaKey(userID, taskID, outputID string) (string, 
 	if task.Status != model.TaskStatusSucceeded || descriptor == nil {
 		return "", NotFound("作品不存在")
 	}
+	if state, err := s.repo.TaskMediaState(userID, task.ID, outputID); err != nil {
+		return "", err
+	} else if state != "" {
+		return "", assets.AccessError(410, "media_delivery_expired", "作品仅保留本机缓存或已清理")
+	}
 	master, err := s.settingsEncryptionKey()
 	if err != nil {
 		return "", err
@@ -159,7 +164,13 @@ func (s *Service) TaskMediaSyncBatch(userID, taskID string, rule assets.MediaSyn
 			continue
 		}
 		for _, id := range taskmod.TaskMediaOutputIDs(row.ResultJSON) {
-			batch.Items = append(batch.Items, assets.MediaSyncItem{TaskID: row.ID, OutputID: id})
+			state, err := s.repo.TaskMediaState(userID, row.ID, id)
+			if err != nil {
+				return batch, err
+			}
+			if state != assets.MediaStateCleaned {
+				batch.Items = append(batch.Items, assets.MediaSyncItem{TaskID: row.ID, OutputID: id})
+			}
 		}
 	}
 	if len(rows) == pageSize {
@@ -213,6 +224,11 @@ func (s *Service) MirrorTaskMedia(userID, taskID, outputID string, file io.ReadS
 	if task.Status != model.TaskStatusSucceeded || taskmod.TaskMediaOutput(task.ResultJSON, outputID) == nil {
 		return nil, NotFound("作品不存在")
 	}
+	if state, err := s.repo.TaskMediaState(userID, task.ID, outputID); err != nil {
+		return nil, err
+	} else if state == assets.MediaStateCleaned {
+		return nil, assets.AccessError(410, "media_cleaned", "作品已被用户清理")
+	}
 	enabled, err := s.taskMediaSyncEnabled(task, outputID)
 	if err != nil {
 		return nil, err
@@ -227,7 +243,10 @@ func (s *Service) MirrorTaskMedia(userID, taskID, outputID string, file io.ReadS
 	if err != nil || uploadedResourceKind(mimeType) != "image" || !assets.InlineMediaType(mimeType) {
 		return nil, BadAuthRequest("补传内容必须是有效的图片")
 	}
-	resource, err := s.uploadResourceFile(userID, "", "generated-image", size, "image", 0, 0, 0, file, assets.MediaMirrorUploadKey(taskID, outputID))
+	resource, err := s.uploadResourceFile(userID, "", "generated-image", size, "image", 0, 0, 0, file, assets.MediaMirrorUploadKey(task.ID, outputID))
+	if errors.Is(err, repository.ErrTaskMediaCleaned) {
+		return nil, assets.AccessError(410, "media_cleaned", "作品已被用户清理")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +254,7 @@ func (s *Service) MirrorTaskMedia(userID, taskID, outputID string, file io.ReadS
 	return &descriptor, nil
 }
 
-func (s *Service) TaskMediaMirror(userID, taskID, outputID string, remove bool) (*assets.MediaDescriptor, error) {
+func (s *Service) TaskMediaMirror(userID, taskID, outputID string, remove bool, keepLocal ...bool) (*assets.MediaDescriptor, error) {
 	task, err := s.userMediaTask(userID, taskID)
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (task.Status != model.TaskStatusSucceeded || taskmod.TaskMediaOutput(task.ResultJSON, outputID) == nil)) {
 		return nil, NotFound("作品不存在")
@@ -243,38 +262,107 @@ func (s *Service) TaskMediaMirror(userID, taskID, outputID string, remove bool) 
 	if err != nil {
 		return nil, err
 	}
-	resource, err := s.resourceForUploadKey(userID, assets.MediaMirrorUploadKey(taskID, outputID))
-	if err != nil || resource == nil || resource.Status != model.ResourceStatusReady {
-		return nil, err
-	}
-	if resource.IngestMode != model.ResourceIngestModeDirectMirror {
-		return nil, Forbidden("云端副本状态无效")
-	}
-	if !remove {
-		descriptor := assets.StoredMediaDescriptor(resource)
-		return &descriptor, nil
-	}
-	shared, err := s.repo.ResourceStorageReferenceCount(resource, []string{resource.ID})
+	state, err := s.repo.TaskMediaState(userID, task.ID, outputID)
 	if err != nil {
 		return nil, err
 	}
-	var jobs []model.ResourceDeletionJob
-	if shared == 0 {
-		jobs = resourceDeletionJobs(userID, map[string]*model.Resource{resourceStorageIdentity(resource): resource})
+	if state == assets.MediaStateCleaned {
+		return cleanedTaskMedia(outputID), nil
 	}
-	if err := s.repo.DeleteDetachedResources([]model.Resource{*resource}, jobs); err != nil {
-		if errors.Is(err, repository.ErrResourceCleanupStillReferenced) {
-			return nil, BadAuthRequest("云端副本仍被引用")
-		}
-		if errors.Is(err, repository.ErrResourceCleanupSetChanged) {
+	resource, err := s.resourceForUploadKey(userID, assets.MediaMirrorUploadKey(task.ID, outputID))
+	if err != nil {
+		return nil, err
+	}
+	if !remove {
+		if resource == nil || resource.Status != model.ResourceStatusReady || resource.IngestMode != model.ResourceIngestModeDirectMirror {
 			return nil, nil
 		}
+		descriptor := assets.StoredMediaDescriptor(resource)
+		return &descriptor, nil
+	}
+	keep := len(keepLocal) > 0 && keepLocal[0]
+	if err := s.removeTaskMediaMirror(userID, task.ID, outputID, keep, resource); err != nil {
 		return nil, err
+	}
+	if !keep {
+		return cleanedTaskMedia(outputID), nil
+	}
+	return nil, nil
+}
+
+func cleanedTaskMedia(outputID string) *assets.MediaDescriptor {
+	return &assets.MediaDescriptor{Origin: assets.MediaOriginCleaned, ResourceID: outputID}
+}
+
+func (s *Service) collectAssetDeletionResources(asset model.Asset, resourceIDs map[string]struct{}) error {
+	if err := collectOwnedAssetDocumentReferences(asset.PayloadJSON, resourceIDs); err != nil {
+		return BadAuthRequest("素材数据无法解析，已停止删除以避免误删文件")
+	}
+	if taskID := assets.GenerationAssetTaskID(asset); taskID != "" {
+		resource, err := s.resourceForUploadKey(asset.UserID, assets.MediaMirrorUploadKey(taskID, asset.ID))
+		if err != nil {
+			return err
+		}
+		if resource != nil && resource.Status == model.ResourceStatusReady && resource.IngestMode == model.ResourceIngestModeDirectMirror {
+			resourceIDs[resource.ID] = struct{}{}
+		}
+	}
+	return nil
+}
+
+func (s *Service) DirectOutputMediaState(userID, outputID, taskID string) (assets.TaskMediaState, error) {
+	state := assets.TaskMediaState{}
+	if assets.ValidID(outputID) != outputID || outputID == "" {
+		return state, NotFound("作品不存在")
+	}
+	if taskID == "" {
+		task, err := s.repo.TaskForDirectOutput(userID, outputID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return state, NotFound("作品不存在")
+		}
+		if err != nil {
+			return state, err
+		}
+		taskID = task.ID
+	}
+	descriptor, err := s.TaskMediaMirror(userID, taskID, outputID, false)
+	if err != nil || descriptor != nil {
+		return assets.TaskMediaState{TaskID: taskID, Descriptor: descriptor}, err
+	}
+	value, err := s.repo.TaskMediaState(userID, taskID, outputID)
+	if err == nil && value == assets.MediaStateCleaned {
+		descriptor = cleanedTaskMedia(outputID)
+	}
+	return assets.TaskMediaState{TaskID: taskID, Descriptor: descriptor, LocalOnly: value == assets.MediaStateLocalOnly}, err
+}
+
+func (s *Service) removeTaskMediaMirror(userID, taskID, outputID string, keepLocal bool, resource *model.Resource) error {
+	if resource != nil && (resource.IngestMode != model.ResourceIngestModeDirectMirror || resource.Status != model.ResourceStatusReady) {
+		return resourceUploadInProgress()
+	}
+	var jobs []model.ResourceDeletionJob
+	if resource != nil {
+		shared, err := s.repo.ResourceStorageReferenceCount(resource, []string{resource.ID})
+		if err != nil {
+			return err
+		}
+		if shared == 0 {
+			jobs = resourceDeletionJobs(userID, map[string]*model.Resource{resourceStorageIdentity(resource): resource})
+		}
+	}
+	if err := s.repo.DeleteTaskMediaMirror(userID, taskID, outputID, keepLocal, resource, jobs); err != nil {
+		if errors.Is(err, repository.ErrResourceCleanupStillReferenced) {
+			return BadAuthRequest("云端副本仍被引用")
+		}
+		if errors.Is(err, repository.ErrResourceCleanupSetChanged) {
+			return resourceUploadInProgress()
+		}
+		return err
 	}
 	if len(jobs) != 0 {
 		s.runWorkerTask(func() { s.drainResourceDeletionJobs(len(jobs)) })
 	}
-	return nil, nil
+	return nil
 }
 
 func (s *Service) mediaTaskProject(task *model.Task) (string, error) {

@@ -346,7 +346,7 @@
     {"id":"internal/repository/repository_projects.go:func:Repository.DeleteProject.func1:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/repository/repository_shots_workflows.go:func:Repository.RegisterWorkflowTaskOutput.func1:complexity","max":30,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/repository/resource_cleanup.go:func:Repository.DeleteDetachedResources.func1:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
-    {"id":"internal/repository/resource_reference.go:func:Repository.DeleteAssetsAndResources.func1:complexity","max":25,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
+    {"id":"internal/repository/resource_reference.go:func:Repository.DeleteAssetsAndResources.func1:complexity","max":23,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/repository/resource_reference.go:func:Repository.ResourceReferenceSnapshotExcludingAssets:complexity","max":60,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},
     {"id":"internal/repository/resource_reference.go:func:Repository.ResourceReferenceSnapshotExcludingAssets:lines","max":285,"reason":"存量长函数：拆出步骤，行数下降后同步下调或删除本条"},
     {"id":"internal/repository/skill_curation.go:func:Repository.SkillCuration:complexity","max":21,"reason":"存量高复杂度函数：拆分分支，复杂度下降后同步下调或删除本条"},

@@ -27,6 +27,17 @@ func TestDecideInlineMedia(t *testing.T) {
 	}
 }
 
+func TestSignedAzureReadMediaExpiry(t *testing.T) {
+	const base = "https://account.blob.core.windows.net/media/image.png?sv=2024-11-04&sig=fixture&se=2027-01-01T01%3A00%3A00Z&sp="
+	want := time.Date(2027, 1, 1, 1, 0, 0, 0, time.UTC)
+	if got, ok := signedMediaURLExpiry(base + "r"); !ok || !got.Equal(want) {
+		t.Fatalf("read expiry = %v, %v", got, ok)
+	}
+	if _, ok := signedMediaURLExpiry(base + "w"); ok {
+		t.Fatal("write SAS is not a browser download")
+	}
+}
+
 func TestDecideSignedURL(t *testing.T) {
 	now := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	candidate := signedMediaCandidate(now)

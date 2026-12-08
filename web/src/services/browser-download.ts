@@ -1,11 +1,6 @@
 import { suppressBeforeUnloadGuard } from "@/stores/use-sync-progress-store";
 
-import {
-    getResourceAccess,
-    resolveResourceAccessURL,
-    resourceIdFromStorageKey,
-    type ResourceAccessVariant,
-} from "@/services/api/resources";
+import { getResourceAccess, resolveResourceAccessURL, resourceIdFromStorageKey, type ResourceAccessVariant } from "@/services/api/resources";
 
 export type BrowserMediaDownload = {
     fileName: string;
@@ -28,11 +23,10 @@ export async function downloadBrowserMedia({ fileName, storageKey, url, variant 
 
 /** 换取浏览器下载地址。批量下载先并发换取（资源访问请求会合并），再逐个交给浏览器。 */
 export async function resolveBrowserMediaDownloadHref({ fileName, storageKey, url, variant = "original" }: BrowserMediaDownload) {
-    const normalizedStorageKey = storageKey?.trim();
-    const normalizedUrl = url?.trim();
-    const href = normalizedStorageKey && resourceIdFromStorageKey(normalizedStorageKey)
-        ? resolveResourceAccessURL((await getResourceAccess(normalizedStorageKey, "download", variant, fileName)).url)
-        : normalizedUrl;
+    const direct = storageKey ? await resolveDirectImageReference(storageKey.trim()) : null;
+    const normalizedStorageKey = direct?.storageKey || storageKey?.trim();
+    const normalizedUrl = direct ? direct.objectUrl : url?.trim();
+    const href = normalizedStorageKey && resourceIdFromStorageKey(normalizedStorageKey) ? resolveResourceAccessURL((await getResourceAccess(normalizedStorageKey, "download", variant, fileName)).url) : normalizedUrl;
     if (!href) throw new Error("媒体资源不存在");
     return href;
 }
@@ -50,3 +44,4 @@ export function startBrowserDownload(href: string, fileName: string) {
     anchor.click();
     anchor.remove();
 }
+import { resolveDirectImageReference } from "@/services/task-media-delivery";

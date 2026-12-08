@@ -93,6 +93,14 @@ func (r *Repository) ReleaseUploadSession(userID, id string) error {
 // SaveResourceWithinStorageLimit publishes charged original bytes and consumes the session
 // reservation under the same database lock used by admission on every instance.
 func (r *Repository) SaveResourceWithinStorageLimit(resource *model.Resource, limit, dailyLimit int64, reservationID string) error {
+	if resource == nil {
+		return gorm.ErrInvalidData
+	}
+	// Publish normalized accounting and ORM writebacks only after commit. The same
+	// input may be corrected and retried after a reservation or quota rejection.
+	input := resource
+	candidate := *resource
+	resource = &candidate
 	if err := normalizeResourceStorage(resource); err != nil {
 		return err
 	}
@@ -106,7 +114,7 @@ func (r *Repository) SaveResourceWithinStorageLimit(resource *model.Resource, li
 	if !direct && resource.StoredBytes <= 0 {
 		return gorm.ErrInvalidData
 	}
-	return r.db.Transaction(func(tx *gorm.DB) error {
+	err := r.db.Transaction(func(tx *gorm.DB) error {
 		if err := lockUploadStorage(tx, resource.UserID); err != nil {
 			return err
 		}
@@ -132,6 +140,9 @@ func (r *Repository) SaveResourceWithinStorageLimit(resource *model.Resource, li
 		}
 		// Save inside the transaction so physical-object deduplication uses the
 		// existing usage query; rollback leaves the resource non-ready on denial.
+		if err := blockCleanedMirrorWrite(tx, resource); err != nil {
+			return err
+		}
 		if err := tx.Save(resource).Error; err != nil {
 			return err
 		}
@@ -154,4 +165,8 @@ func (r *Repository) SaveResourceWithinStorageLimit(resource *model.Resource, li
 		}
 		return nil
 	})
+	if err == nil {
+		*input = candidate
+	}
+	return err
 }

@@ -1,4 +1,4 @@
-import { decryptMediaDescriptorPayload, importMediaDescriptorKey, type MediaDescriptor, type SealedMediaDescriptor } from "@/lib/media-descriptor";
+import { decryptMediaDescriptorPayload, importMediaDescriptorKey, parseMediaDescriptor, type MediaDescriptor, type SealedMediaDescriptor } from "@/lib/media-descriptor";
 import { StaleSessionScopeError } from "@/lib/session-scope";
 import { getActiveSessionScope, getActiveUserScope } from "@/lib/user-scope";
 import { ApiError, http } from "@/services/api/request";
@@ -22,6 +22,7 @@ export type ResolvedDirectTaskMedia = {
 const INLINE_MEDIA_TYPE = /^(?:image|video|audio)\/[a-z0-9][a-z0-9!#$&^_.+-]*$/;
 
 type DeliveryDependencies = {
+    readState?: typeof readDirectOutputState;
     getSessionScope: typeof getActiveSessionScope;
     getUserScope: typeof getActiveUserScope;
     getKey: (path: string, config: { signal?: AbortSignal }) => Promise<{ key: string }>;
@@ -48,10 +49,12 @@ export function createDirectTaskMediaResolver(deps: DeliveryDependencies) {
         };
         assertCurrent();
 
-        if (mirror?.origin === "cleaned") throw new DirectTaskMediaCleanedError();
-        if (mirror?.origin === "store" && mirror.resourceId) {
+        const state = mirror !== undefined && mirror !== null ? { descriptor: mirror, localOnly: false } : await deps.readState?.(resourceId, taskID, signal);
+        assertCurrent();
+        if (state?.descriptor?.origin === "cleaned") throw new DirectTaskMediaCleanedError();
+        if (state?.descriptor?.origin === "store" && state.descriptor.resourceId) {
             // Keep the mirror identity separate. Deleting it must not leave its bytes in the direct-output cache.
-            return { storageKey: resourceStorageKey(mirror.resourceId), objectUrl: resourceFileUrl(mirror.resourceId) };
+            return { storageKey: resourceStorageKey(state.descriptor.resourceId), objectUrl: resourceFileUrl(state.descriptor.resourceId) };
         }
 
         const cached = await deps.readCachedUrl(storageKey).catch(() => {
@@ -60,6 +63,7 @@ export function createDirectTaskMediaResolver(deps: DeliveryDependencies) {
         });
         assertCurrent();
         if (cached) return { storageKey, objectUrl: cached };
+        if (state?.localOnly) throw new DirectTaskMediaCleanedError();
         if (!sealed) throw new Error("Missing sealed direct task media delivery");
 
         const { url, expiresAt } = await resolveDeliveryPayload(deps.getKey, taskID, resourceId, sealed, signal, assertCurrent);
@@ -79,6 +83,7 @@ export function createDirectTaskMediaResolver(deps: DeliveryDependencies) {
 
 /** Resolve a browser-delivered output. The resource Blob cache owns the object URL. */
 export const resolveDirectTaskMedia = createDirectTaskMediaResolver({
+    readState: readDirectOutputState,
     getSessionScope: getActiveSessionScope,
     getUserScope: getActiveUserScope,
     getKey: http.get<{ key: string }>,
@@ -86,6 +91,33 @@ export const resolveDirectTaskMedia = createDirectTaskMediaResolver({
     readCachedUrl: getCachedResourceObjectUrl,
     primeCache: primeResourceBlobCache,
 });
+
+async function readDirectOutputState(outputId: string, taskId?: string, signal?: AbortSignal) {
+    const state = await http.get<{ mediaDescriptor?: unknown; localOnly?: boolean }>(`/task-media/${encodeURIComponent(outputId)}`, { params: { taskId }, signal });
+    return { descriptor: state.mediaDescriptor === undefined ? undefined : parseMediaDescriptor(state.mediaDescriptor), localOnly: state.localOnly === true };
+}
+
+/** Resolve older canvas and asset records that only carry a direct storage key. */
+export async function resolveDirectImageReference(storageKey: string, signal?: AbortSignal) {
+    if (!isDirectMediaStorageKey(storageKey)) return null;
+    const owner = getActiveUserScope();
+    const session = getActiveSessionScope();
+    const assertCurrent = () => {
+        signal?.throwIfAborted();
+        if (owner === "guest" || getActiveUserScope() !== owner || getActiveSessionScope() !== session) throw new StaleSessionScopeError();
+    };
+    assertCurrent();
+    const state = await readDirectOutputState(storageKey.slice("direct-media:".length), undefined, signal);
+    assertCurrent();
+    if (state.descriptor?.origin === "cleaned") throw new DirectTaskMediaCleanedError();
+    if (state.descriptor?.origin === "store" && state.descriptor.resourceId) {
+        return { storageKey: resourceStorageKey(state.descriptor.resourceId), objectUrl: resourceFileUrl(state.descriptor.resourceId) };
+    }
+    const objectUrl = await getCachedResourceObjectUrl(storageKey);
+    assertCurrent();
+    if (!objectUrl && state.localOnly) throw new DirectTaskMediaCleanedError();
+    return { storageKey, objectUrl };
+}
 
 async function resolveDeliveryPayload(getKey: DeliveryDependencies["getKey"], taskID: string, resourceId: string, sealed: SealedMediaDescriptor, signal: AbortSignal | undefined, assertCurrent: () => void) {
     let response: { key: string };

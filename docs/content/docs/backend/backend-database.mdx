@@ -684,6 +684,8 @@ schema v27 为 `channel_model_price_tiers` 和 `billing_orders` 添加 `cost_con
 
 Schema 119 在 `resources` 增加 `stored_bytes` 与 `ingest_mode`。配额按账号内实际原始对象去重统计，播放副本与缩略图沿用既有计量口径。历史就绪记录凭对象键和存储类型回填，失败及未完成记录保留对象键供清理。`direct` 计零字节，`store` 和 `direct+mirror` 计已写入的原件字节。任务产物补传副本保留至显式删除。范围开关写入 `system_settings` 的 `media_sync:` 键，键派生自账号、范围类型和范围 ID。
 
+直取产物的删除状态复用 `system_settings` 的 `media_end:` 键，按账号与产物 ID 派生。`cleaned` 是清理终态，阻止再次签发直取密钥或发布副本。`local_only` 表示副本已删除，已有本机原件仍可读取。删除副本与状态更新在同一事务内完成。
+
 | 表 | 用途 | 关键边界 |
 | --- | --- | --- |
 | `resources` | 保存资源元数据和实际存储位置引用 | `user_id + upload_key` 唯一约束保证逻辑上传幂等；S3 资源必须通过 `storage_setting_id` 固定绑定创建时的位置；浏览器默认经同源接口读取 |

@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"io"
@@ -12,6 +13,7 @@ import (
 
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 func TestTaskMediaMirrorLifecycle(t *testing.T) {
@@ -65,6 +67,12 @@ func TestTaskMediaMirrorLifecycle(t *testing.T) {
 		t.Fatalf("read mirror: mode = %s, bytes = %d, err = %v", resource.IngestMode, len(data), err)
 	}
 	assertMirrorUsage(t, svc, owner.ID, int64(imageBytes.Len()))
+	if state, err := svc.DirectOutputMediaState(owner.ID, outputID, ""); err != nil || state.Descriptor == nil || state.Descriptor.ResourceID != mirror.ResourceID {
+		t.Fatalf("cross-device mirror = %+v, err = %v", state, err)
+	}
+	if _, err := svc.DirectOutputMediaState("other-user", outputID, ""); !isAppErrorStatus(err, http.StatusNotFound) {
+		t.Fatalf("foreign state lookup: %v", err)
+	}
 	rule.Enabled = false
 	if _, err := svc.TaskMediaSyncRule(owner.ID, task.ID, rule, true); err != nil {
 		t.Fatal(err)
@@ -76,13 +84,17 @@ func TestTaskMediaMirrorLifecycle(t *testing.T) {
 	}
 	assertMirrorUsage(t, svc, owner.ID, int64(imageBytes.Len()))
 	for range 2 {
-		if got, err := svc.TaskMediaMirror(owner.ID, task.ID, outputID, true); got != nil || err != nil {
+		if got, err := svc.TaskMediaMirror(owner.ID, task.ID, outputID, true); got == nil || got.Origin != assets.MediaOriginCleaned || err != nil {
 			t.Fatalf("delete = %+v, err = %v", got, err)
 		}
 	}
 	assertMirrorUsage(t, svc, owner.ID, 0)
-	if got, err := svc.TaskMediaMirror(owner.ID, task.ID, outputID, false); got != nil || err != nil {
+	if got, err := svc.TaskMediaMirror(owner.ID, task.ID, outputID, false); got == nil || got.Origin != assets.MediaOriginCleaned || err != nil {
 		t.Fatalf("mirror after delete = %+v, err = %v", got, err)
+	}
+	assertMediaErrorStatus[*assets.MediaDescriptor](t, http.StatusGone)(upload(owner.ID))
+	if state, err := svc.DirectOutputMediaState(owner.ID, outputID, ""); err != nil || state.Descriptor == nil || state.Descriptor.Origin != assets.MediaOriginCleaned {
+		t.Fatalf("cross-page state = %+v, err = %v", state, err)
 	}
 }
 
@@ -101,6 +113,26 @@ func assertMirrorUsage(t *testing.T, svc *Service, userID string, want int64) {
 	got, err := svc.repo.UserStoredFileBytes(userID)
 	if err != nil || got != want {
 		t.Fatalf("storage usage = %d, want %d, err = %v", got, want, err)
+	}
+}
+
+func TestTaskMediaAssetPurgeBlocksRestoration(t *testing.T) {
+	svc, _, _, owner := newAdminStorageDeleteTestService(t)
+	asset := model.Asset{ID: assets.GenerationOutputID("task", 0), UserID: owner.ID, Kind: "image", PayloadJSON: `{"metadata":{"taskId":"task","outputIndex":0}}`}
+	if err := svc.repo.UpsertAsset(&asset); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.deleteUserAssetWithResources(owner.ID, asset.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := svc.repo.TaskMediaState(owner.ID, "task", asset.ID); err != nil || state != assets.MediaStateCleaned {
+		t.Fatalf("state = %q, err = %v", state, err)
+	}
+	if err := svc.repo.UpsertAsset(&asset); !errors.Is(err, repository.ErrTaskMediaCleaned) {
+		t.Fatalf("stale upsert: %v", err)
+	}
+	if err := svc.repo.ReplaceAssets(owner.ID, []model.Asset{asset}); !errors.Is(err, repository.ErrTaskMediaCleaned) {
+		t.Fatalf("stale replacement: %v", err)
 	}
 }
 

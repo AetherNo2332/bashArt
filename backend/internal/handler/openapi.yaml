@@ -3630,6 +3630,18 @@ paths:
           $ref: "#/components/responses/Error"
         "410":
           $ref: "#/components/responses/Error"
+  /task-media/{outputId}:
+    get:
+      tags: [tasks]
+      summary: 查询当前账号的直取作品状态和云端副本
+      parameters:
+        - { in: path, name: outputId, required: true, schema: { type: string } }
+        - { in: query, name: taskId, schema: { type: string } }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "404":
+          $ref: "#/components/responses/Error"
   /tasks/{id}/media-sync:
     get:
       tags: [tasks]
@@ -3705,6 +3717,8 @@ paths:
     delete:
       tags: [tasks]
       summary: 删除未被引用的云端副本
+      parameters:
+        - { in: query, name: keepLocal, schema: { type: boolean }, description: 当前设备仍有本机原件时保留本机访问 }
       responses:
         "200":
           $ref: "#/components/responses/Envelope"

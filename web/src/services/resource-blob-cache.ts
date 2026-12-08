@@ -1,7 +1,7 @@
 import localforage from "localforage";
 
 import { getActiveUserScope } from "@/lib/user-scope";
-import { getResourceBlob, resourceIdFromStorageKey } from "@/services/api/resources";
+import { getResourceBlob, resourceIdFromStorageKey, type ResourceAccessPurpose } from "@/services/api/resources";
 
 type ResourceCacheMeta = {
     key: string;
@@ -99,19 +99,23 @@ export async function primeResourceBlobCache(storageKey: string, blob: Blob) {
     return url;
 }
 
-export async function getCachedResourceBlob(storageKey: string) {
+export async function getCachedResourceBlob(storageKey: string, purpose?: ResourceAccessPurpose) {
     const target = await cacheTarget(storageKey);
     if (!target) return null;
     const sessionBlob = sessionBlobs.get(target.key);
     if (sessionBlob) return sessionBlob;
-    const cached = await blobStore.getItem<Blob>(target.key);
+    const cached = await blobStore.getItem<Blob>(target.key).catch((error: unknown) => {
+        if (isDirectMediaStorageKey(storageKey)) throw error;
+        console.warn("无法读取资源缓存，将从站点读取", error);
+        return null;
+    });
     if (cached) {
         sessionBlobs.set(target.key, cached);
         touchCacheMetaSafely(target);
         return cached;
     }
     if (isDirectMediaStorageKey(storageKey)) return null;
-    const blob = await getOrDownloadResourceBlob(storageKey, target);
+    const blob = await getOrDownloadResourceBlob(storageKey, target, purpose);
     if (blob) objectUrl(target.key, blob);
     return blob;
 }
@@ -120,22 +124,22 @@ export function isDirectMediaStorageKey(storageKey?: string) {
     return Boolean(storageKey && /^direct-media:[A-Za-z0-9_-]{1,80}$/.test(storageKey));
 }
 
-async function getOrDownloadResourceBlob(storageKey: string, target: ResourceCacheMeta) {
+async function getOrDownloadResourceBlob(storageKey: string, target: ResourceCacheMeta, purpose?: ResourceAccessPurpose) {
     const sessionBlob = sessionBlobs.get(target.key);
     if (sessionBlob) return sessionBlob;
     const pending = blobInFlight.get(target.key);
     if (pending) return pending;
 
     const generation = cacheGeneration;
-    const task = withDownloadSlot(() => downloadResourceBlob(storageKey, target, generation)).finally(() => {
+    const task = withDownloadSlot(() => downloadResourceBlob(storageKey, target, generation, purpose)).finally(() => {
         if (blobInFlight.get(target.key) === task) blobInFlight.delete(target.key);
     });
     blobInFlight.set(target.key, task);
     return task;
 }
 
-async function downloadResourceBlob(storageKey: string, target: ResourceCacheMeta, generation: number) {
-    const blob = await getResourceBlob(storageKey);
+async function downloadResourceBlob(storageKey: string, target: ResourceCacheMeta, generation: number, purpose?: ResourceAccessPurpose) {
+    const blob = await getResourceBlob(storageKey, purpose);
     if (!blob || generation !== cacheGeneration) return null;
     sessionBlobs.set(target.key, blob);
     if (blob.size <= MAX_CACHE_BYTES) await enqueuePersist(target, blob);

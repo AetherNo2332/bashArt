@@ -2,6 +2,7 @@ package assets
 
 import (
 	"context"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -66,7 +67,18 @@ func signedMediaURLExpiry(value string) (time.Time, bool) {
 			return time.Unix(seconds, 0), true
 		}
 	}
+	if strings.HasSuffix(strings.ToLower(u.Hostname()), ".blob.core.windows.net") {
+		return azureReadSASExpiry(query)
+	}
 	return time.Time{}, false
+}
+
+func azureReadSASExpiry(query url.Values) (time.Time, bool) {
+	if query.Get("sig") == "" || query.Get("sv") == "" || !strings.Contains(query.Get("sp"), "r") {
+		return time.Time{}, false
+	}
+	expiry, err := time.Parse(time.RFC3339, query.Get("se"))
+	return expiry, err == nil
 }
 
 func StoredMediaDescriptor(resource *model.Resource) MediaDescriptor {

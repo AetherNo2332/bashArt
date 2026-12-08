@@ -142,7 +142,7 @@ export function TaskMediaSync({ taskId, outputs, renderGallery }: Props) {
             client.assertCurrent();
             updateOutput(output.id, { mirror: null, preview: undefined });
             void queryClient.invalidateQueries({ queryKey: accountFileStorageUsageQueryKey });
-            const updated = await client.readOutput(output, null);
+            const updated = await client.readOutput(output);
             client.assertCurrent();
             updateOutput(output.id, updated);
             setFeedback((previous) => ({ ...previous, [output.id]: { status: "removed" } }));

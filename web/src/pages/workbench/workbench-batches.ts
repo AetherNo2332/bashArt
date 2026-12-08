@@ -1,6 +1,8 @@
 import { playbackVariantUrl, resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { taskPosterURL, taskPreviewURL, type GenerationTask } from "@/services/api/task-center";
 import type { WorkbenchKind } from "@/services/api/workbench";
+import { parseMediaDescriptor } from "@/lib/media-descriptor";
+import { DirectTaskMediaCleanedError, resolveDirectTaskMedia } from "@/services/task-media-delivery";
 
 /** 一次提交的作品数上限：图片宫格最多 12 张，视频最多 8 条。实际上限还受模型单次张数和账号并发约束。 */
 export const IMAGE_BATCH_MAX = 12;
@@ -102,6 +104,29 @@ export type WorkbenchOutput = {
 
 type RawMedia = { url?: string; resourceId?: string; storageKey?: string; mimeType?: string; posterUrl?: string; width?: number; height?: number };
 
+/** Resolve delivery only when a visible batch requests its detail. */
+export async function resolveWorkbenchMedia(task: GenerationTask): Promise<GenerationTask> {
+    if (!task.resultJson?.includes('"mediaDescriptor"')) return task;
+    const result = JSON.parse(task.resultJson);
+    if (!Array.isArray(result?.images)) return task;
+    result.images = await Promise.all(
+        result.images.map(async (item: { mediaDescriptor?: unknown; url?: string; dataUrl?: string; storageKey?: string }) => {
+            if (!item?.mediaDescriptor) return item;
+            const descriptor = parseMediaDescriptor(item.mediaDescriptor);
+            if (descriptor.origin === "cleaned") return { mediaDescriptor: descriptor };
+            if (descriptor.origin !== "direct") return item;
+            try {
+                const resolved = await resolveDirectTaskMedia(task.id, descriptor);
+                return { ...item, url: resolved.objectUrl, storageKey: resolved.storageKey };
+            } catch (error) {
+                if (error instanceof DirectTaskMediaCleanedError) return { mediaDescriptor: { origin: "cleaned" } };
+                throw error;
+            }
+        }),
+    );
+    return { ...task, resultJson: JSON.stringify(result) };
+}
+
 function text(value: unknown) {
     return typeof value === "string" ? value.trim() : "";
 }
@@ -126,9 +151,11 @@ function rawMedia(value: unknown): RawMedia | null {
     }
     if (!value || typeof value !== "object") return null;
     const record = value as Record<string, unknown>;
+    if ((record.mediaDescriptor as { origin?: unknown } | undefined)?.origin === "cleaned") return null;
     const url = mediaUrlValue(record.url) || mediaUrlValue(record.dataUrl) || mediaUrlValue(record.resultUrl);
     const storageKey = text(record.storageKey);
-    const resourceId = text(record.resourceId) || resourceIdFromStorageKey(storageKey) || resourceIdFromMediaUrl(url);
+    const descriptor = record.mediaDescriptor ? parseMediaDescriptor(record.mediaDescriptor) : undefined;
+    const resourceId = (descriptor?.origin === "store" ? descriptor.resourceId : undefined) || text(record.resourceId) || resourceIdFromStorageKey(storageKey) || resourceIdFromMediaUrl(url);
     if (!url && !resourceId) return null;
     const poster = ["posterUrl", "poster", "thumbnailUrl", "coverUrl", "cover"].map((key) => mediaUrlValue(record[key])).find(Boolean);
     const mimeType = text(record.mimeType) || text(record.type);

@@ -17,7 +17,7 @@ var previewGroups = [...]struct{ key, kind string }{
 // TaskMediaOutput selects a generated image by its immutable output ID. The
 // caller must load the task through an owner-scoped query first.
 func TaskMediaOutput(raw, outputID string) *assets.MediaDescriptor {
-	for _, descriptor := range directMediaOutputs(raw) {
+	for _, descriptor := range assets.DirectTaskOutputs(raw) {
 		if descriptor.ResourceID == outputID {
 			return descriptor
 		}
@@ -27,29 +27,10 @@ func TaskMediaOutput(raw, outputID string) *assets.MediaDescriptor {
 
 func TaskMediaOutputIDs(raw string) []string {
 	var ids []string
-	for _, descriptor := range directMediaOutputs(raw) {
+	for _, descriptor := range assets.DirectTaskOutputs(raw) {
 		ids = append(ids, descriptor.ResourceID)
 	}
 	return ids
-}
-
-func directMediaOutputs(raw string) []*assets.MediaDescriptor {
-	var result struct {
-		Images []struct {
-			Descriptor *assets.MediaDescriptor `json:"mediaDescriptor"`
-		} `json:"images"`
-	}
-	if json.Unmarshal([]byte(raw), &result) != nil {
-		return nil
-	}
-	var outputs []*assets.MediaDescriptor
-	for _, image := range result.Images {
-		d := image.Descriptor
-		if d != nil && d.Origin == assets.MediaOriginDirect && d.ResourceID != "" && d.Sealed != nil {
-			outputs = append(outputs, d)
-		}
-	}
-	return outputs
 }
 
 // MediaPreview gives legacy admin analytics a resource route for stored media.

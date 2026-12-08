@@ -65,6 +65,26 @@ test("returns a cached object URL before requesting a key, even for an expired s
     assert.deepEqual(await resolve("task-a", await directDescriptor(Date.now() - 1000)), { storageKey, objectUrl });
 });
 
+test("uses a cloud mirror on a cold browser and rejects a tombstone before reading stale local bytes", async () => {
+    const descriptor = await directDescriptor();
+    const mirror = resolver({
+        readState: async (id, task) => {
+            assert.equal(id, resourceId);
+            assert.equal(task, "task-a");
+            return { descriptor: { origin: "store", resourceId: "mirror-a" }, localOnly: false };
+        },
+        readCachedUrl: async () => assert.fail("Mirror is authoritative"),
+    });
+    assert.equal((await mirror("task-a", descriptor)).storageKey, "resource:mirror-a");
+    const cleaned = resolver({
+        readState: async () => ({ descriptor: { origin: "cleaned" }, localOnly: false }),
+        readCachedUrl: async () => assert.fail("Tombstone blocks cached bytes"),
+    });
+    await assert.rejects(cleaned("task-a", descriptor), DirectTaskMediaCleanedError);
+    const localOnly = resolver({ readState: async () => ({ descriptor: undefined, localOnly: true }) });
+    await assert.rejects(localOnly("task-a", descriptor), DirectTaskMediaCleanedError);
+});
+
 test("decrypts a cache miss, makes a credentialless request and caches only the validated Blob", async () => {
     const signal = new AbortController().signal;
     const steps: string[] = [];

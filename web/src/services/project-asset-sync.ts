@@ -499,7 +499,7 @@ async function generationOutputAsset(input: Parameters<MaterializeGenerationTask
         if (image.mediaDescriptor?.origin === "cleaned") throw new GenerationOutputAssetDeletedError();
         if (image.mediaDescriptor?.origin === "direct") {
             const descriptor = image.mediaDescriptor;
-            const { objectUrl, storageKey } = await resolveDirectTaskMedia(input.task.id, descriptor, input.signal).catch((error: unknown) => {
+            const { objectUrl } = await resolveDirectTaskMedia(input.task.id, descriptor, input.signal).catch((error: unknown) => {
                 if (error instanceof DirectTaskMediaCleanedError) throw new GenerationOutputAssetDeletedError();
                 throw error;
             });
@@ -513,7 +513,7 @@ async function generationOutputAsset(input: Parameters<MaterializeGenerationTask
                 status: "confirmed",
                 source: "生成任务",
                 metadata,
-                data: { dataUrl: objectUrl, storageKey, width: meta.width, height: meta.height, bytes: descriptor.sizeBytes ?? 0, mimeType: descriptor.mimeType || "image/png" },
+                data: { dataUrl: objectUrl, storageKey: `direct-media:${descriptor.resourceId}`, width: meta.width, height: meta.height, bytes: descriptor.sizeBytes ?? 0, mimeType: descriptor.mimeType || "image/png" },
             };
         }
         const stored = await storedGenerationImage(image, input.effectKey, scope, input.signal);

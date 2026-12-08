@@ -1,6 +1,6 @@
 import { parseImageParameters } from "@/lib/image-parameters";
 import { loadRasterImage } from "@/lib/image-raster";
-import { getResourceBlob } from "@/services/api/resources";
+import { getImageBlob } from "@/services/image-storage";
 import { startBrowserDownload } from "@/services/browser-download";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId } from "@/types/canvas";
 
@@ -130,7 +130,7 @@ export async function downloadImageConvertedToFormat({ storageKey, url, fileName
     let releaseSource: (() => void) | undefined;
     if (!source || (!source.startsWith("data:") && !source.startsWith("blob:"))) {
         if (!storageKey?.trim()) throw new Error("媒体资源不存在");
-        const blob = await getResourceBlob(storageKey, "browser-process");
+        const blob = await getImageBlob(storageKey, "browser-process");
         if (!blob) throw new Error("媒体资源不存在");
         source = URL.createObjectURL(blob);
         releaseSource = () => URL.revokeObjectURL(source);

@@ -232,8 +232,8 @@ export function createTaskMediaSyncClient(taskId: string, signal: AbortSignal, d
         },
         remove: (outputId: string) =>
             current(async () => {
-                // The delete contract allows an empty body. The Gin handler currently sends an empty success envelope.
-                const { status, data } = await deps.transport.raw<BackendEnvelope<unknown> | "">({ method: "delete", url: mirrorPath(outputId), signal });
+                const keepLocal = Boolean((await readBlob(outputId))?.size);
+                const { status, data } = await deps.transport.raw<BackendEnvelope<unknown> | "">({ method: "delete", url: mirrorPath(outputId), params: { keepLocal }, signal });
                 if (status === 204 || data === "" || data?.code === 0) return;
                 throw new ApiError(data?.msg || "删除云端副本失败", { status, code: data?.code, reason: data?.reason });
             }),

@@ -3,8 +3,20 @@ import localforage from "localforage";
 import { nanoid } from "nanoid";
 import { readImageMeta } from "@/lib/image-utils";
 import { getActiveUserScope } from "@/lib/user-scope";
-import { getResourceAccess, importResourceFromUrl, isResourceUrl, resolveResourceAccessURL, resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey, ResourceUploadError, uploadResourceFile } from "@/services/api/resources";
-import { getCachedResourceBlob, getCachedResourceObjectUrl, isDirectMediaStorageKey, primeResourceBlobCache } from "@/services/resource-blob-cache";
+import {
+    getResourceAccess,
+    importResourceFromUrl,
+    isResourceUrl,
+    resolveResourceAccessURL,
+    resourceFileUrl,
+    resourceIdFromStorageKey,
+    resourceStorageKey,
+    ResourceUploadError,
+    uploadResourceFile,
+    type ResourceAccessPurpose,
+} from "@/services/api/resources";
+import { getCachedResourceBlob, isDirectMediaStorageKey, primeResourceBlobCache } from "@/services/resource-blob-cache";
+import { resolveDirectImageReference } from "@/services/task-media-delivery";
 
 export type UploadedImage = {
     url: string;
@@ -26,7 +38,12 @@ export type UploadedImage = {
 const store = localforage.createInstance({ name: "yingce", storeName: "image_files" });
 const objectUrls = new Map<string, string>();
 
-export async function uploadImage(input: string | Blob, onProgress?: (uploadedBytes: number, totalBytes: number) => void, knownSize?: { width: number; height: number }, options: { idempotencyKey?: string } = {}): Promise<UploadedImage> {
+export async function uploadImage(
+    input: string | Blob,
+    onProgress?: (uploadedBytes: number, totalBytes: number) => void,
+    knownSize?: { width: number; height: number },
+    options: { idempotencyKey?: string; fileName?: string; requireStored?: boolean } = {},
+): Promise<UploadedImage> {
     // 同一个逻辑上传在直传失败后会退回 IndexedDB，并由云端数据同步再次提交。
     // 提前生成本地 key，确保两条路径向后端发送相同的幂等标识。
     const storageKey = options.idempotencyKey || `image:${getActiveUserScope()}:${nanoid()}`;
@@ -51,7 +68,8 @@ export async function uploadImage(input: string | Blob, onProgress?: (uploadedBy
     const meta = knownSize?.width && knownSize.height ? { ...knownSize, mimeType: blob.type || "image/png" } : await readImageMeta(previewUrl);
     let remoteUploadError = "";
     try {
-        const resource = await uploadResourceFile(blob, "image", { width: meta.width, height: meta.height, fileName: input instanceof File ? input.name : undefined, idempotencyKey: storageKey }, onProgress);
+        const resource = await uploadResourceFile(blob, "image", { width: meta.width, height: meta.height, fileName: options.fileName ?? (input instanceof File ? input.name : undefined), idempotencyKey: storageKey }, onProgress);
+        if (options.requireStored && (!resource.id || resource.kind !== "image" || resource.status !== "ready")) throw new Error("图片上传未完成，请重试");
         await primeResourceBlobCache(resourceStorageKey(resource.id), blob).catch(() => "");
         URL.revokeObjectURL(previewUrl);
         return {
@@ -64,7 +82,10 @@ export async function uploadImage(input: string | Blob, onProgress?: (uploadedBy
         };
     } catch (error) {
         // 鉴权失效、越权、体积超限这类失败重传也是同样结果，不能退化成"稍后自动同步"。
-        if (error instanceof ResourceUploadError && error.permanent) throw error;
+        if (options.requireStored || (error instanceof ResourceUploadError && error.permanent)) {
+            URL.revokeObjectURL(previewUrl);
+            throw error;
+        }
         remoteUploadError = error instanceof Error ? error.message : "图片直传失败";
     }
     // 瞬时失败退回本机：文件仍可用，且云端数据同步会用同一幂等键重传。
@@ -80,7 +101,7 @@ function shouldImportRemoteImage(input: string) {
 
 export async function resolveImageUrl(storageKey?: string, fallback = "", options?: { cacheMiss?: boolean; forceRefresh?: boolean }) {
     if (!storageKey) return fallback;
-    if (isDirectMediaStorageKey(storageKey)) return getCachedResourceObjectUrl(storageKey);
+    if (isDirectMediaStorageKey(storageKey)) return (await resolveDirectImageReference(storageKey))?.objectUrl || "";
     const resourceId = resourceIdFromStorageKey(storageKey);
     if (resourceId) {
         // 远程资源展示直接使用 OSS/CDN 授权地址，不把媒体内容读进浏览器 Blob。
@@ -95,8 +116,10 @@ export async function resolveImageUrl(storageKey?: string, fallback = "", option
     return url;
 }
 
-export async function getImageBlob(storageKey: string) {
-    if (resourceIdFromStorageKey(storageKey) || isDirectMediaStorageKey(storageKey)) return getCachedResourceBlob(storageKey);
+export async function getImageBlob(storageKey: string, purpose?: ResourceAccessPurpose) {
+    const source = isDirectMediaStorageKey(storageKey) ? (await resolveDirectImageReference(storageKey))?.storageKey : storageKey;
+    if (!source) return null;
+    if (resourceIdFromStorageKey(source) || isDirectMediaStorageKey(source)) return getCachedResourceBlob(source, purpose);
     return store.getItem<Blob>(storageKey);
 }
 

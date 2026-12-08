@@ -10,12 +10,34 @@ import (
 )
 
 func registerTaskReadRoutes(r *gin.RouterGroup, svc *service.Service) {
+	r.GET("/task-media/:outputId", handleDirectOutputMediaState(svc))
 	r.GET("/tasks/:id", handleTaskDetailRoute(svc))
 	r.GET("/tasks/:id/media/:outputId/key", handleTaskMediaKeyRoute(svc))
 	r.GET("/tasks/:id/media-sync", handleTaskMediaScopes(svc))
 	r.GET("/tasks/:id/media-sync/:scope/:scopeId/backfill", handleTaskMediaSyncBatch(svc))
 	r.Match([]string{http.MethodGet, http.MethodPut}, "/tasks/:id/media-sync/:scope/:scopeId", handleTaskMediaSyncRule(svc))
 	r.Match([]string{http.MethodGet, http.MethodPost, http.MethodDelete}, "/tasks/:id/media/:outputId/mirror", handleTaskMediaMirror(svc))
+}
+
+func handleDirectOutputMediaState(svc *service.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		if !sameSiteResourceRequest(c.Request) {
+			failService(c, service.Forbidden("禁止跨站读取作品"))
+			return
+		}
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		state, err := svc.DirectOutputMediaState(user.ID, c.Param("outputId"), c.Query("taskId"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, state)
+	}
 }
 
 func handleTaskMediaSyncBatch(svc *service.Service) gin.HandlerFunc {
@@ -118,7 +140,7 @@ func handleTaskMediaMirror(svc *service.Service) gin.HandlerFunc {
 			defer file.Close()
 			descriptor, err = svc.MirrorTaskMedia(user.ID, taskID, outputID, file, header.Size)
 		} else {
-			descriptor, err = svc.TaskMediaMirror(user.ID, taskID, outputID, c.Request.Method == http.MethodDelete)
+			descriptor, err = svc.TaskMediaMirror(user.ID, taskID, outputID, c.Request.Method == http.MethodDelete, c.Query("keepLocal") == "true")
 		}
 		if err != nil {
 			failService(c, err)
