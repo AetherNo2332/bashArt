@@ -2,17 +2,22 @@ package app
 
 import (
 	"os"
+
+	agentworker "yingce/backend/internal/agent/worker"
 	"yingce/backend/internal/identity/worker"
 	"yingce/backend/internal/model"
 )
 
 type AgentRunGrant = worker.Grant
 
-func agentGrantKey() []byte                         { return []byte(os.Getenv("CANVAS_AGENT_INTERNAL_TOKEN")) }
+func agentGrantKey() []byte {
+	key, _ := agentworker.SigningKey(os.Getenv("CANVAS_AGENT_INTERNAL_TOKEN"))
+	return key
+}
 func (s *Service) workerGrants() *worker.Grants     { return worker.NewGrants(s.repo, agentGrantKey()) }
 func (s *Service) workerRegistry() *worker.Registry { return worker.NewRegistry(s.repo) }
 func (s *Service) AgentWorkerOwnsOwner(workerID, owner string) bool {
-	return worker.OwnsOwner(workerID, owner)
+	return agentworker.OwnsOwner(workerID, owner)
 }
 func (s *Service) SeedAgentWorker() error {
 	return s.workerRegistry().Seed(os.Getenv("CANVAS_AGENT_WORKER_ID"), os.Getenv("CANVAS_AGENT_WORKER_TOKEN"), os.Getenv("CANVAS_AGENT_WORKER_USER_ID"))
@@ -33,7 +38,7 @@ func (s *Service) AdminProvisionAgentWorker(actor *model.User, id, userID string
 	if err := s.RequireAdmin(actor); err != nil {
 		return "", err
 	}
-	if !worker.ValidID(id) {
+	if !agentworker.ValidID(id) {
 		return "", BadAuthRequest("invalid worker ID")
 	}
 	return s.workerRegistry().Provision(id, userID)

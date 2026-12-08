@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"log"
 	"time"
+
+	agentscheduler "yingce/backend/internal/agent/scheduler"
+	"yingce/backend/internal/agent/watchdog"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -107,13 +110,8 @@ func (s *Service) PiRuntimePhase(userID, runID, owner string, input PiRuntimePha
 			input.WaitID = state.Approval.ID
 		}
 	}
-	switch input.Phase {
-	case "ready", "advancing", "waiting_model", "waiting_tool", "waiting_approval", "waiting_compaction", "waiting_resource", "retry_delay":
-	default:
+	if err := agentscheduler.ValidatePhase(agentscheduler.PhaseRequest{Phase: input.Phase, Kind: input.Kind, WaitID: input.WaitID, Reason: input.Reason}); err != nil {
 		return BadAuthRequest("Invalid Agent runtime phase")
-	}
-	if len(input.Kind) > 32 || len(input.WaitID) > 240 || len(input.Reason) > 160 {
-		return BadAuthRequest("Invalid Agent wait reference")
 	}
 	workerID, epoch, _, err := parsePiAgentLeaseOwner(owner)
 	if err != nil {
@@ -137,7 +135,7 @@ func (s *Service) PiWakeEventsForWorker(after int64, userScope string) ([]model.
 }
 
 func (s *Service) PiCapacity(owner string, active, capacity int) error {
-	if owner == "" || len(owner) > 80 || active < 0 || capacity < 1 || capacity > 64 || active > capacity {
+	if err := agentscheduler.ValidateClaimCapacity(owner, active, capacity); err != nil {
 		return BadAuthRequest("Invalid Agent capacity")
 	}
 	return s.repo.AgentCapacity(owner, active, capacity)
@@ -259,7 +257,7 @@ func (s *Service) runAgentToolOperationTask(op *model.AgentToolOperation, owner 
 		s.finishAgentToolOperation(op, owner, "pending", "工具执行暂时失败，等待恢复")
 		return
 	}
-	if current.LeaseOwner == "" || session.LeaseExpiresAt == nil || session.LeaseExpiresAt.Before(time.Now()) {
+	if !watchdog.LeaseUsable(current.LeaseOwner, session.LeaseExpiresAt, time.Now()) {
 		s.finishAgentToolOperation(op, owner, "pending", "租约暂不可用，等待恢复")
 		return
 	}
