@@ -27,6 +27,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	agentprewarm "yingce/backend/internal/agent/prewarm"
 )
 
 // 4AI 基座没有 shortplay 的 internal/agent/tool 策略表；画布命令面工具名在
@@ -66,32 +68,20 @@ var cloudAgentPrewarmProgramSideEffects = map[string]string{
 	"preset delete": "删除用户级预制件",
 }
 
-// CloudAgentPrewarmProgram 是一段预执行程序（canvas 命令文本）。
-//
-// wire 上它就是一个字符串；这里用命名类型只为挂上解码期的旧形态拒绝
-// （条目数组形态直接拒并给出可复制的程序写法，见 UnmarshalJSON）。
+// CloudAgentPrewarmProgram 是一段预执行程序（canvas 命令文本）。wire 形态与
+// 旧条目数组的拒绝规则在 internal/agent/prewarm；这里保留字段级错误翻译。
 type CloudAgentPrewarmProgram string
 
-// UnmarshalJSON 解码预执行程序：只接受字符串。
-//
-// 旧的条目数组形态（[{tool, arguments}, …]）**直接拒**并给可复制的程序写法，
-// 不静默忽略——静默忽略会让创建方以为预读发生了，而它其实什么也没读。
 func (p *CloudAgentPrewarmProgram) UnmarshalJSON(data []byte) error {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || string(trimmed) == "null" {
-		*p = ""
-		return nil
+	program, err := agentprewarm.ParseProgramTransport(data)
+	if err != nil {
+		var wire *agentprewarm.WireError
+		if errors.As(err, &wire) {
+			return cloudAgentFieldError(wire.Field, wire.Issue, wire.Message)
+		}
+		return err
 	}
-	if trimmed[0] == '[' {
-		return cloudAgentFieldError("prewarm", "invalid_type",
-			"prewarm 已改成一段程序（字符串），条目数组形态不再支持")
-	}
-	var text string
-	if err := json.Unmarshal(trimmed, &text); err != nil {
-		return cloudAgentFieldError("prewarm", "invalid_type",
-			"prewarm 必须是一段程序字符串（多行只读命令）")
-	}
-	*p = CloudAgentPrewarmProgram(text)
+	*p = CloudAgentPrewarmProgram(program)
 	return nil
 }
 

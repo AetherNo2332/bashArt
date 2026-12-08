@@ -1,7 +1,10 @@
 package app
 
 import (
+	"errors"
 	"strings"
+
+	agentpreset "yingce/backend/internal/agent/preset"
 )
 
 func cloudAgentToolGateReason(req CloudAgentRequest, name string) string {
@@ -55,8 +58,12 @@ func validateCloudAgentDeclaredTools(req *CloudAgentRequest) (map[string]bool, e
 		req.PresetTools = nil
 		return cloudAgentToolNameSet(*req), nil
 	}
-	if unknown := cloudAgentUnknownDeclaredTools(declared); len(unknown) > 0 {
-		return nil, BadAuthRequest("配方声明了平台没有的工具：" + strings.Join(unknown, "、") + "。工具名以 /agent/capabilities 的 baseTools 与 extensionTools 为准")
+	if err := agentpreset.ValidateScope(declared, cloudAgentPlatformToolNames()); err != nil {
+		var out *agentpreset.OutOfScopeError
+		if errors.As(err, &out) {
+			return nil, BadAuthRequest("配方声明了平台没有的工具：" + strings.Join(out.Tools, "、") + "。工具名以 /agent/capabilities 的 baseTools 与 extensionTools 为准")
+		}
+		return nil, BadAuthRequest(err.Error())
 	}
 	// 画布域等形态门控由 4AI 的 compileCloudAgentTools 单点裁决：未绑定画布时这类工具
 	// 根本不进本轮编译结果，下面的 "编译不出来" 检查会逐名点名拒绝。这里不照搬
@@ -80,45 +87,18 @@ func validateCloudAgentDeclaredTools(req *CloudAgentRequest) (map[string]bool, e
 
 // cloudAgentPresetToolNames 归一化配方声明的工具名：去空、去重、保持声明顺序。
 func cloudAgentPresetToolNames(names []string) []string {
-	out := make([]string, 0, len(names))
-	seen := make(map[string]bool, len(names))
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name == "" || seen[name] {
-			continue
-		}
-		seen[name] = true
-		out = append(out, name)
-	}
-	return out
+	return agentpreset.NormalizeToolNames(names)
 }
 
 // cloudAgentPresetMissingTools 返回预执行用到、但配方 tools 里没声明的工具名。
 // 预读是服务端代跑，工具不在声明里等于配方自相矛盾（模型既无法重跑也无法复核），
 // 由调用方报错而不是悄悄补回。
 func cloudAgentPresetMissingTools(preset cloudAgentPreset, tools []string) []string {
-	declared := make(map[string]bool, len(preset.Tools))
-	for _, name := range cloudAgentPresetToolNames(preset.Tools) {
-		declared[name] = true
-	}
-	out := make([]string, 0, len(tools))
-	for _, tool := range tools {
-		name := strings.TrimSpace(tool)
-		if name == "" || declared[name] || cloudAgentPresetContains(out, name) {
-			continue
-		}
-		out = append(out, name)
-	}
-	return out
+	return agentpreset.MissingTools(preset.Tools, tools)
 }
 
 func cloudAgentPresetContains(names []string, want string) bool {
-	for _, name := range names {
-		if name == want {
-			return true
-		}
-	}
-	return false
+	return agentpreset.Contains(names, want)
 }
 
 // cloudAgentRetiredToolName 仅标识有明确迁移去向的旧工具名。
@@ -133,25 +113,12 @@ func cloudAgentRetiredToolName(name string) bool {
 }
 
 func cloudAgentPresetDropRetiredTools(declared []string) (active, dropped []string) {
-	for _, name := range declared {
-		if cloudAgentRetiredToolName(name) {
-			dropped = append(dropped, name)
-		} else {
-			active = append(active, name)
-		}
-	}
-	return active, dropped
+	return agentpreset.DropRetired(declared, cloudAgentRetiredToolName)
 }
 
 // cloudAgentPresetAppendNote 在配方去向说明后追加一条数据性说明。
 func cloudAgentPresetAppendNote(existing, note string) string {
-	if strings.TrimSpace(note) == "" {
-		return existing
-	}
-	if strings.TrimSpace(existing) == "" {
-		return note
-	}
-	return existing + "；" + note
+	return agentpreset.AppendNote(existing, note)
 }
 
 // cloudAgentPresetTrimDefinition 把冻结的配方声明裁剪进 4AI 的 AgentDefinition。

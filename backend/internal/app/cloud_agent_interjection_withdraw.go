@@ -2,7 +2,8 @@ package app
 
 import (
 	"errors"
-	"unicode/utf8"
+
+	agentinterjection "yingce/backend/internal/agent/interjection"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -12,7 +13,7 @@ import (
 // 不停止本轮、不影响正在进行的模型调用和已提交的媒体任务。
 // 已送达的插话已经进入模型上下文，撤回会造成"界面说撤了、模型却看到了"，因此拒绝。
 func (s *Service) WithdrawCloudAgentInterjection(userID, id, messageID string) error {
-	if messageID == "" || !utf8.ValidString(messageID) || utf8.RuneCountInString(messageID) > 160 {
+	if err := agentinterjection.ValidateID(messageID); err != nil {
 		return BadAuthRequest("插话标识无效")
 	}
 	if _, _, err := s.cloudAgentTask(userID, id); err != nil {

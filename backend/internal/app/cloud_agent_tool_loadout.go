@@ -1,5 +1,7 @@
 package app
 
+import agentread "yingce/backend/internal/agent/read"
+
 // 工具清单在一轮开始时就是完整的合格目录，运行中不再按提示词关键词或画布内容增减。
 // AdvertisedToolNames 记录模型步的实际目录；下一步的权限变更只在冻结目录内生效。
 
@@ -71,13 +73,9 @@ func cloudAgentToolAdvertisedForRun(state *cloudAgentRuntime, name string) bool 
 	if state == nil || name == "" {
 		return false
 	}
-	if len(state.AdvertisedToolNames) == 0 && (state.Capabilities == nil || state.Capabilities.DirectoryVersion == 0) {
-		return true
+	if len(state.AdvertisedToolNames) == 0 {
+		// 没有逐步披露记录时只有旧目录可以回落到"全部可见"；冻结目录必须已有名单。
+		return state.Capabilities == nil || state.Capabilities.DirectoryVersion == 0
 	}
-	for _, advertised := range state.AdvertisedToolNames {
-		if advertised == name {
-			return true
-		}
-	}
-	return false
+	return agentread.AuthorizeAdvertised(state.AdvertisedToolNames, name) == nil
 }
