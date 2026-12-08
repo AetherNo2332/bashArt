@@ -194,11 +194,7 @@ func buildTaskTargetRegistry(repo *repository.Repository, now func() time.Time) 
 	if err := targets.RegisterTarget(canvasadapter.KindCanvas, canvasAuthorizer); err != nil {
 		return nil, fmt.Errorf("task runtime: register canvas target: %w", err)
 	}
-	ecommerceAuthorizer, err := ecommerceadapter.NewAuthorizer(ecommerceadapter.AuthorizerOptions{Repository: repo, Now: now})
-	if err != nil {
-		return nil, fmt.Errorf("task runtime: ecommerce authorizer: %w", err)
-	}
-	if err := targets.RegisterTarget(ecommerceadapter.KindEcommerceProject, ecommerceAuthorizer); err != nil {
+	if err := ecommerceadapter.RegisterTarget(targets, repo, now, 0); err != nil {
 		return nil, fmt.Errorf("task runtime: register ecommerce target: %w", err)
 	}
 	dramaAuthorizer, err := dramaadapter.NewAuthorizer(dramaadapter.AuthorizerOptions{Repository: repo, Now: now})
@@ -219,8 +215,8 @@ func buildTaskTargetRegistry(repo *repository.Repository, now func() time.Time) 
 }
 
 // buildTaskSinkRouter 构造唯一 SinkRouter，并把四个 consumer 全部注册上。
-// canvas/ecommerce 复用 app 已有的 sink 访问器；drama/shortplay 的生产结果
-// 写入尚未迁移，先用恒定 fail-closed 的 PendingMaterializer 占位，绝不伪造成功。
+// canvas/ecommerce 的结果写入器由各自适配器的 builder 装配；drama 使用
+// 领域结果写入器（LeaseMaterializer）替换 fail-closed 占位。
 func buildTaskSinkRouter(svc *service.Service, repo *repository.Repository, now func() time.Time) (*task.SinkRouter, error) {
 	router := task.NewSinkRouter()
 	canvasSink, err := svc.CanvasTaskResultSink()
@@ -230,16 +226,20 @@ func buildTaskSinkRouter(svc *service.Service, repo *repository.Repository, now 
 	if err := router.Register(canvasadapter.ConsumerCanvas, canvasSink); err != nil {
 		return nil, fmt.Errorf("task runtime: register canvas sink: %w", err)
 	}
-	ecommerceSink, err := svc.EcommerceTaskResultSink()
+	ecommerceSink, _, err := ecommerceadapter.BuildResultSink(repo, svc.EcommerceTaskMaterializer(), now)
 	if err != nil {
 		return nil, fmt.Errorf("task runtime: ecommerce result sink: %w", err)
 	}
 	if err := router.Register(ecommerceadapter.ConsumerEcommerce, ecommerceSink); err != nil {
 		return nil, fmt.Errorf("task runtime: register ecommerce sink: %w", err)
 	}
+	dramaMaterializer, err := dramaadapter.NewMaterializer(svc.DramaTaskResultApplier())
+	if err != nil {
+		return nil, fmt.Errorf("task runtime: drama materializer: %w", err)
+	}
 	dramaSink, err := dramaadapter.NewResultSink(dramaadapter.SinkOptions{
 		Repository:   repo,
-		Materializer: dramaadapter.PendingMaterializer{},
+		Materializer: dramaMaterializer,
 		Now:          now,
 	})
 	if err != nil {

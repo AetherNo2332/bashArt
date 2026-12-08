@@ -12,6 +12,7 @@ import (
 // dramaPlatformRun 构造一个只用于提交路径的短剧运行：生产路径（无 dramaTaskHook）经平台提交到真实 worker。
 func dramaPlatformRun(t *testing.T, f *platformImageFixture) (*dramaRun, *model.DramaJob) {
 	t.Helper()
+	f.svc.SetTaskControl(testTaskControlGrantor{})
 	project := &model.Project{ID: "drama-project", UserID: "user-a", Name: "斗破"}
 	if err := f.db.Create(project).Error; err != nil {
 		t.Fatal(err)
@@ -64,6 +65,7 @@ func TestDramaPlatformJobReplay(t *testing.T) {
 	}
 	// 重启后的调度器只读到未更新的作业行（TaskID 为空、无历次提交），用同样的输入再次提交。
 	restarted := &dramaRun{s: &Service{repo: f.svc.repo, dataDir: f.svc.dataDir, activeCancels: f.svc.activeCancels, coordinator: f.svc.coordinator}, project: run.project, production: run.production, settings: run.settings}
+	restarted.s.SetTaskControl(testTaskControlGrantor{})
 	restarted.submitting = &model.DramaJob{ID: job.ID, ProjectID: job.ProjectID, Kind: job.Kind, CastID: job.CastID, Status: model.DramaJobQueued}
 	again, err := restarted.createTaskWith(restarted.submitting, run.settings.Models.Image, "image", "text_to_image", "白衣少女站在大厅中央", dramaImageInput())
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	projectmod "yingce/backend/internal/project"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -93,7 +94,7 @@ func registerProjectAssetRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
-		var req service.CreateProjectAssetFolderRequest
+		var req projectmod.CreateAssetFolderInput
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
@@ -116,7 +117,7 @@ func registerProjectAssetRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
-		var req service.UpdateProjectAssetFolderRequest
+		var req projectmod.UpdateAssetFolderInput
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return

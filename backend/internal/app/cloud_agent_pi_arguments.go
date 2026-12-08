@@ -3,9 +3,9 @@ package app
 import (
 	"encoding/json"
 	"errors"
-	"reflect"
 	"unicode/utf8"
 
+	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -28,12 +28,7 @@ func validatePiToolBatchEnvelope(calls []cloudAgentCall) error {
 }
 
 func piSameToolArguments(left, right string) bool {
-	var leftObject, rightObject map[string]any
-	if decodeCloudAgentJSONObject(left, &leftObject) != nil || decodeCloudAgentJSONObject(right, &rightObject) != nil {
-		// Invalid/non-object arguments cannot be normalized, repaired or replaced.
-		return left == right
-	}
-	return reflect.DeepEqual(leftObject, rightObject)
+	return pi.SameToolArguments(left, right)
 }
 
 func piHasRejectedArgumentState(state *cloudAgentRuntime, index int) bool {

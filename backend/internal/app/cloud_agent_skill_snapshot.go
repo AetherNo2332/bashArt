@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 
+	agentskill "yingce/backend/internal/agent/skill"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/skills"
@@ -23,7 +24,7 @@ type cloudAgentSkill struct {
 	NativeFiles  []PiSkillFile     `json:"nativeFiles,omitempty"`
 }
 
-const cloudAgentSkillEntryPath = "SKILL.md"
+const cloudAgentSkillEntryPath = agentskill.EntryPath
 
 func (s *Service) cloudAgentSkills(userID string, ids []string) ([]cloudAgentSkill, error) {
 	snapshots := []cloudAgentSkill{}
@@ -47,7 +48,7 @@ func (s *Service) cloudAgentUserSkillSnapshot(userID, id string) (cloudAgentSkil
 	if !skill.IsAdded || skill.Status != 1 {
 		return cloudAgentSkillSnapshot{}, BadAuthRequest("只能使用用户技能库中已安装且启用的技能")
 	}
-	files, err := s.SkillPackageFilesAtVersion(userID, id, skill.VersionID, skill.ContentHash)
+	files, err := s.skillDomain().SkillPackageFilesAtVersion(userID, id, skill.VersionID, skill.ContentHash)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
@@ -56,13 +57,13 @@ func (s *Service) cloudAgentUserSkillSnapshot(userID, id string) (cloudAgentSkil
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
-	if latest.VersionID != skill.VersionID || latest.ContentHash != skill.ContentHash {
+	if err := agentskill.RequireVersion(skill.VersionID, skill.ContentHash, latest.VersionID, latest.ContentHash); err != nil {
 		return cloudAgentSkillSnapshot{}, creationConflict("技能在读取时已更新，请重试")
 	}
 	snapshot := cloudAgentSkill{ID: id, Name: skill.SkillName, Description: skill.Description,
 		Source:  skills.SkillSourceUser,
 		Version: skill.VersionID, VersionID: skill.VersionID, VersionLabel: skill.Version,
-		NativeName: nativeSkillName(skill.SkillName, id), Hash: skill.ContentHash,
+		NativeName: agentskill.NativeName(id), Hash: skill.ContentHash,
 		Files: map[string]string{cloudAgentSkillEntryPath: ""}}
 	for _, file := range files {
 		// The entry is listed separately; file bodies are fetched on demand.
@@ -70,13 +71,13 @@ func (s *Service) cloudAgentUserSkillSnapshot(userID, id string) (cloudAgentSkil
 			continue
 		}
 		// Executable/binary packages are never executed; text references are data only.
-		if !isNativeSkillTextPath(file.Path) {
+		if !agentskill.IsTextPath(file.Path) {
 			continue
 		}
 		snapshot.Files[file.Path] = ""
 	}
 	for _, file := range files {
-		if file.Path == cloudAgentSkillEntryPath || isNativeSkillTextPath(file.Path) {
+		if file.Path == cloudAgentSkillEntryPath || agentskill.IsTextPath(file.Path) {
 			snapshot.NativeFiles = append(snapshot.NativeFiles, PiSkillFile{Path: file.Path, SHA256: file.SHA256,
 				Size: file.Size, MimeType: file.MimeType, Text: true})
 		}
@@ -94,34 +95,27 @@ type cloudAgentSkillSnapshot struct {
 // cloudAgentSkillSnapshotFromFiles 从仓库版本行直接冻结"全局默认来源"的技能快照：
 // 不要求用户安装该技能；文件清单来自 SkillFiles，正文同样按需读取。
 func cloudAgentSkillSnapshotFromFiles(skillID string, version *model.SkillVersion, files []model.SkillFile) (*cloudAgentSkill, error) {
-	name := skillID
-	description := ""
-	entry := ""
-	// SKILL.md 的 frontmatter 提供展示名与描述；缺失时回退技能 ID，
-	// 不让快照装配因元数据不全而失败。
+	packageFiles := make([]agentskill.PackageFile, 0, len(files))
 	for _, file := range files {
-		if file.Path == cloudAgentSkillEntryPath {
-			entry = file.Path
-		}
+		packageFiles = append(packageFiles, agentskill.PackageFile{
+			Path: file.Path, SHA256: file.SHA256, Size: file.Size, MimeType: file.MimeType,
+		})
 	}
-	if entry == "" {
+	frozen, err := agentskill.BuildSnapshot(agentskill.Version{
+		SkillID: skillID, VersionID: version.ID, Version: version.VersionLabel, ContentHash: version.ContentHash,
+	}, skillID, "", packageFiles)
+	if err != nil {
 		return nil, kernel.AgentSkillDefaultsInvalid(fmt.Sprintf("默认技能 %s 的版本缺少 SKILL.md 入口", skillID), map[string]any{"skillId": skillID})
 	}
-	snapshot := &cloudAgentSkill{ID: skillID, Name: name, Description: description,
-		Version: version.VersionLabel, VersionID: version.ID, VersionLabel: version.VersionLabel,
-		NativeName: nativeSkillName(name, skillID), Hash: version.ContentHash,
-		Files: map[string]string{cloudAgentSkillEntryPath: ""}}
-	for _, file := range files {
-		if file.Path == cloudAgentSkillEntryPath || !isNativeSkillTextPath(file.Path) {
-			continue
-		}
-		snapshot.Files[file.Path] = ""
+	snapshot := &cloudAgentSkill{
+		ID: skillID, Name: frozen.Name, Description: frozen.Description,
+		Version: frozen.Version, VersionID: frozen.VersionID, VersionLabel: frozen.VersionLabel,
+		NativeName: frozen.NativeName, Hash: frozen.Hash, Files: frozen.Files,
 	}
-	for _, file := range files {
-		if file.Path == cloudAgentSkillEntryPath || isNativeSkillTextPath(file.Path) {
-			snapshot.NativeFiles = append(snapshot.NativeFiles, PiSkillFile{Path: file.Path, SHA256: file.SHA256,
-				Size: file.Size, MimeType: file.MimeType, Text: true})
-		}
+	for _, file := range frozen.NativeFiles {
+		snapshot.NativeFiles = append(snapshot.NativeFiles, PiSkillFile{
+			Path: file.Path, SHA256: file.SHA256, Size: file.Size, MimeType: file.MimeType, Text: file.Text,
+		})
 	}
 	return snapshot, nil
 }

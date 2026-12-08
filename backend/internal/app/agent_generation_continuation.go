@@ -3,13 +3,13 @@ package app
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"math"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
+	agentqueue "yingce/backend/internal/agent/queue"
+	agentscheduler "yingce/backend/internal/agent/scheduler"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -81,7 +81,7 @@ func (s *Service) queueGenerationContinuation(batch model.AgentGenerationBatch, 
 	}
 	fingerprint := creationHash(string(raw))
 	row := &model.AgentQueuedMessage{
-		ID:     "am" + strings.TrimPrefix(cloudAgentID(batch.UserID, request.IdempotencyKey), "ag"),
+		ID:     agentqueue.MessageID("am", batch.UserID, request.IdempotencyKey),
 		UserID: batch.UserID, CanvasID: batch.CanvasID, ConversationID: batch.ConversationID,
 		IdempotencyKey: request.IdempotencyKey, Fingerprint: fingerprint,
 		Mode: "queue", Kind: model.AgentQueuedMessageGenerationContinuation,
@@ -143,128 +143,24 @@ func (s *Service) generationContinuationRequest(batch model.AgentGenerationBatch
 	return state.Request, nil
 }
 
-const (
-	// 续接提示词的固定开销和每个任务的身份行预算；与运行提示词的字符上限共用
-	// 同一预算，避免内部续接在 source run 已完成后才被 400 拒绝。
-	generationContinuationHeaderRunes = 160
-	generationContinuationFooterRunes = 90
-	// 每个任务至少要能放下序号、taskId、nodeId、mode 和状态。taskId 与 nodeId
-	// 都是 80 字符上限，按最坏情况留 240 字，保证身份行永远不被省略。
-	generationContinuationTaskIdentityRunes   = 240
-	generationContinuationTaskTitleRunes      = 48
-	generationContinuationTaskDetailRunes     = 160
-	generationContinuationMinInstructionRunes = 200
-)
-
 // generationContinuationInstructionLimit 返回本批次允许登记的指令字符数。
 // 批次大小来自实际登记行，指令加上头部、结尾和每个任务的身份行后一定装得进
 // 运行提示词的同一上限，不需要放宽任何安全限制。
 func generationContinuationInstructionLimit(expectedTasks int) int {
-	if expectedTasks < 0 {
-		expectedTasks = 0
-	}
-	limit := cloudAgentPromptMaxRunes - generationContinuationHeaderRunes - generationContinuationFooterRunes - expectedTasks*generationContinuationTaskIdentityRunes
-	if limit < generationContinuationMinInstructionRunes {
-		return generationContinuationMinInstructionRunes
-	}
-	return limit
+	return agentscheduler.InstructionLimit(cloudAgentPromptMaxRunes, expectedTasks)
 }
 
 func cloudAgentGenerationContinuationPrompt(batch model.AgentGenerationBatch, tasks []model.AgentGenerationBatchTask) string {
-	results := map[string]json.RawMessage{}
-	if batch.ResultsJSON != "" {
-		_ = json.Unmarshal([]byte(batch.ResultsJSON), &results)
+	continuationTasks := make([]agentscheduler.ContinuationTask, 0, len(tasks))
+	for _, task := range tasks {
+		continuationTasks = append(continuationTasks, agentscheduler.ContinuationTask{
+			TaskID: task.TaskID, NodeID: task.NodeID, Mode: task.Mode, Title: task.Title, Status: task.Status,
+		})
 	}
-	sort.Slice(tasks, func(i, j int) bool { return tasks[i].TaskID < tasks[j].TaskID })
-	header := fmt.Sprintf("[系统生成结果] 这是你在上一轮提交的生成任务结果，不是用户新消息。\n批次：%s；任务数：%d；已终态：%d。\n", batch.ID, batch.ExpectedTasks, batch.TerminalTasks)
-	footer := "请按以下指令继续：\n" + batch.Instruction + "\n失败、取消或缺失的任务只报告原因，不要自动重新提交付费生成。"
-	// 指令在 finish_run 已按同一预算校验；这里再兜一次底，防止历史批次或人工
-	// 改库把永远无法准入的提示词写进队列。
-	if over := runeCount(header) + runeCount(footer) - cloudAgentPromptMaxRunes; over > 0 {
-		footer = truncateRunes(footer, max(0, runeCount(footer)-over))
-	}
-	budget := cloudAgentPromptMaxRunes - runeCount(header) - runeCount(footer)
-	// 逐级降级，但每一级都保留全部任务身份：先丢结果明细，再缩短标题，最后只留
-	// taskId/nodeId/status。任何一级都不会整行省略任务，否则模型无法按 taskId 取回。
-	for _, mode := range []struct{ title, detail int }{
-		{generationContinuationTaskTitleRunes, generationContinuationTaskDetailRunes},
-		{generationContinuationTaskTitleRunes, 0},
-		{0, 0},
-	} {
-		if lines := continuationTaskLines(tasks, results, mode.title, mode.detail); totalRunes(lines) <= budget {
-			return header + strings.Join(lines, "") + footer
-		}
-	}
-	// 任务数量超过身份行预算时（正常预算远达不到），列出全部 taskId 供逐条取回，
-	// 再不够才截断并以批次 ID 明示剩余范围。
-	lines := continuationTaskIdLines(tasks)
-	if totalRunes(lines) > budget {
-		lines = append(truncateContinuationTaskIds(tasks, budget), fmt.Sprintf("其余 taskId 见批次 %s 的任务明细。\n", batch.ID))
-	}
-	return header + strings.Join(lines, "") + footer
-}
-
-func continuationTaskLines(tasks []model.AgentGenerationBatchTask, results map[string]json.RawMessage, titleRunes, detailRunes int) []string {
-	lines := make([]string, 0, len(tasks))
-	for index, task := range tasks {
-		var outcome struct {
-			Status  string `json:"status"`
-			Summary string `json:"summary"`
-			Error   string `json:"error"`
-		}
-		_ = json.Unmarshal(results[task.TaskID], &outcome)
-		label := strings.TrimSpace(task.Title)
-		if label == "" {
-			label = task.Mode
-		}
-		if titleRunes > 0 {
-			label = truncateRunes(label, titleRunes)
-		} else {
-			label = ""
-		}
-		var b strings.Builder
-		if label != "" {
-			fmt.Fprintf(&b, "%d. %s（taskId %s，nodeId %s，mode %s）：%s", index+1, label, task.TaskID, task.NodeID, task.Mode, firstNonEmpty(outcome.Status, "terminal"))
-		} else {
-			fmt.Fprintf(&b, "%d. taskId %s，nodeId %s，mode %s：%s", index+1, task.TaskID, task.NodeID, task.Mode, firstNonEmpty(outcome.Status, "terminal"))
-		}
-		if detailRunes > 0 {
-			if outcome.Summary != "" {
-				b.WriteString("；" + truncateRunes(outcome.Summary, detailRunes))
-			}
-			if outcome.Error != "" {
-				b.WriteString("；错误：" + truncateRunes(outcome.Error, detailRunes))
-			}
-		}
-		b.WriteString("\n")
-		lines = append(lines, b.String())
-	}
-	return lines
-}
-
-// continuationTaskIdLines 是最后的降级形态：只保留 taskId 与状态，确保每个任务
-// 都能被逐条取回。
-func continuationTaskIdLines(tasks []model.AgentGenerationBatchTask) []string {
-	lines := make([]string, 0, len(tasks))
-	for index, task := range tasks {
-		lines = append(lines, fmt.Sprintf("%d. taskId %s：%s\n", index+1, task.TaskID, task.Status))
-	}
-	return lines
-}
-
-// truncateContinuationTaskIds 只用于任务数量本身超出提示词预算的极端情况：尽量
-// 多列 taskId，剩余部分由批次 ID 指向任务明细。
-func truncateContinuationTaskIds(tasks []model.AgentGenerationBatchTask, budget int) []string {
-	kept := []string{}
-	used := 0
-	for _, line := range continuationTaskIdLines(tasks) {
-		if used+runeCount(line) > budget {
-			break
-		}
-		kept = append(kept, line)
-		used += runeCount(line)
-	}
-	return kept
+	return agentscheduler.BuildPrompt(agentscheduler.ContinuationBatch{
+		ID: batch.ID, ExpectedTasks: batch.ExpectedTasks, TerminalTasks: batch.TerminalTasks,
+		ResultsJSON: batch.ResultsJSON, Instruction: batch.Instruction,
+	}, continuationTasks, cloudAgentPromptMaxRunes)
 }
 
 // detachTerminatedGenerationBatch closes a still-collecting batch for a run that
@@ -278,11 +174,3 @@ func (s *Service) detachTerminatedGenerationBatch(repo *repository.Repository, u
 }
 
 func runeCount(value string) int { return utf8.RuneCountInString(value) }
-
-func totalRunes(values []string) int {
-	total := 0
-	for _, value := range values {
-		total += runeCount(value)
-	}
-	return total
-}

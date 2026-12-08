@@ -4,16 +4,12 @@ import (
 	"context"
 	"encoding/json"
 
+	agentcapability "yingce/backend/internal/agent/capability"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 
-type PiAgentCapabilityDirectory struct {
-	Version           int    `json:"version"`
-	Hash              string `json:"hash"`
-	DefinitionID      string `json:"definitionId,omitempty"`
-	DefinitionVersion int    `json:"definitionVersion,omitempty"`
-}
+type PiAgentCapabilityDirectory = agentcapability.DirectoryView
 
 func agentCapabilityDirectoryUnavailable(runID, detail string) error {
 	err := kernel.NewAppError(409, "Agent 冻结工具目录不可恢复："+detail+"（诊断 "+runID+"），请发起新一轮")

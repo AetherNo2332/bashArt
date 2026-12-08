@@ -554,3 +554,21 @@ func containsString(values []string, target string) bool {
 	}
 	return false
 }
+
+// 镜头与素材候选请求已随规则迁入 internal/project；service 门面继续使用同一组类型名。
+type CreateProjectShotRequest = projectmod.CreateProjectShotRequest
+type ShotRevisionInput = projectmod.ShotRevisionInput
+type ReplaceProjectUnitShotsRequest = projectmod.ReplaceProjectUnitShotsRequest
+type ReplaceProjectUnitShotInput = projectmod.ReplaceProjectUnitShotInput
+type LinkShotAssetRequest = projectmod.LinkShotAssetRequest
+type AssetCandidateInput = projectmod.AssetCandidateInput
+type CreateAssetCandidatesRequest = projectmod.CreateAssetCandidatesRequest
+
+const assetCandidateSourceChapterCharacter = projectmod.AssetCandidateSourceChapterCharacter
+
+// voiceProfileSummary 把声音档案行投影成资产面板摘要；非法兼容列表按空处理。
+func voiceProfileSummary(profile model.VoiceProfile) VoiceProfileSummary {
+	compatible := []string{}
+	_ = json.Unmarshal([]byte(profile.CompatibleModelsJSON), &compatible)
+	return VoiceProfileSummary{ID: profile.ID, Name: profile.Name, Provider: profile.Provider, VoiceKey: profile.VoiceKey, Language: profile.Language, Timbre: profile.Timbre, SampleResourceID: profile.SampleResourceID, CompatibleModels: compatible, Status: profile.Status}
+}

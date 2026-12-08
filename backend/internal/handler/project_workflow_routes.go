@@ -3,12 +3,28 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
+	projectmod "yingce/backend/internal/project"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
+
+// failProject 把项目域校验与未找到错误收敛为既有信封错误；其余错误交给统一信封。
+func failProject(c *gin.Context, err error) {
+	var invalid *projectmod.ValidationError
+	var missing *projectmod.NotFoundError
+	switch {
+	case errors.As(err, &invalid):
+		failService(c, service.BadAuthRequest(invalid.Error()))
+	case errors.As(err, &missing):
+		failService(c, service.NotFound(missing.Error()))
+	default:
+		failService(c, err)
+	}
+}
 
 func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 	r.POST("/projects/:id/workflows", func(c *gin.Context) {
@@ -82,9 +98,9 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		shot, err := svc.CreateProjectShot(user.ID, c.Param("id"), req)
+		shot, err := svc.Projects().CreateProjectShot(user.ID, c.Param("id"), req)
 		if err != nil {
-			failService(c, err)
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"shot": shot})
@@ -101,9 +117,9 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		shots, err := svc.ReplaceProjectUnitShots(user.ID, c.Param("id"), c.Param("unitId"), req)
+		shots, err := svc.Projects().ReplaceProjectUnitShots(user.ID, c.Param("id"), c.Param("unitId"), req)
 		if err != nil {
-			failService(c, err)
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"shots": shots})
@@ -120,9 +136,9 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		shot, revision, err := svc.CreateShotRevision(user.ID, c.Param("id"), c.Param("shotId"), req)
+		shot, revision, err := svc.Projects().CreateShotRevision(user.ID, c.Param("id"), c.Param("shotId"), req)
 		if err != nil {
-			failService(c, err)
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"shot": shot, "revision": revision})
@@ -133,8 +149,8 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		if err := svc.DeleteProjectShot(user.ID, c.Param("id"), c.Param("shotId")); err != nil {
-			failService(c, err)
+		if err := svc.Projects().DeleteProjectShot(user.ID, c.Param("id"), c.Param("shotId")); err != nil {
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"deleted": true})
@@ -151,9 +167,9 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		reference, err := svc.LinkShotAsset(user.ID, c.Param("id"), c.Param("shotId"), req)
+		reference, err := svc.Projects().LinkShotAsset(user.ID, c.Param("id"), c.Param("shotId"), req)
 		if err != nil {
-			failService(c, err)
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"reference": reference})
@@ -164,8 +180,8 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		if err := svc.UnlinkShotAsset(user.ID, c.Param("id"), c.Param("shotId"), c.Param("referenceId")); err != nil {
-			failService(c, err)
+		if err := svc.Projects().UnlinkShotAsset(user.ID, c.Param("id"), c.Param("shotId"), c.Param("referenceId")); err != nil {
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"unlinked": true})
@@ -182,9 +198,9 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		candidates, err := svc.CreateProjectAssetCandidates(user.ID, c.Param("id"), req)
+		candidates, err := svc.Projects().CreateProjectAssetCandidates(user.ID, c.Param("id"), req)
 		if err != nil {
-			failService(c, err)
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"candidates": candidates})

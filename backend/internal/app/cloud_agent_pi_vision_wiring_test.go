@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/provider"
 	"yingce/backend/internal/repository"
 )
 
@@ -71,7 +72,7 @@ func visionCanonical(storageKeys ...string) *canonicalAgentRequest {
 		messages = append(messages, map[string]any{
 			"role": "user",
 			"content": []any{
-				map[string]any{"type": "text", "text": cloudAgentImageCaption(1)},
+				map[string]any{"type": "text", "text": provider.VisionImageCaption(1)},
 				map[string]any{"type": "image_url", "image_url": map[string]any{"url": key}},
 			},
 		})

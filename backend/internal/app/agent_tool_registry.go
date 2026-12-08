@@ -1,15 +1,18 @@
 package app
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
+	agentcapability "yingce/backend/internal/agent/capability"
+	agentread "yingce/backend/internal/agent/read"
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	toolkit "yingce/backend/internal/tools"
 )
 
 type agentToolExecutor func(*Service, *model.CloudAgentExecution, *cloudAgentRuntime, cloudAgentCall, bool) error
@@ -29,15 +32,9 @@ type agentToolRegistration struct {
 
 var agentToolRegistry map[string]agentToolRegistration
 
-// agentRegisteredToolName 是新的工具命名合同：小写 snake_case、单下划线分段、
-// 首字符必须是字母、总长不超过 64。业务工具的显式业务前缀让读取与写入在名字上
-// 就能分辨，不必依赖运行期白名单。
-var agentRegisteredToolName = regexp.MustCompile(`^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$`)
-
-const agentRegisteredToolNameMaxRunes = 64
-
+// 工具命名合同与 Schema 完整性在 internal/agent/tool；这里只叠加平台前缀策略。
 func registerAgentTool(tools map[string]agentToolRegistration, tool agentToolRegistration) error {
-	if !agentRegisteredToolName.MatchString(tool.name) || len(tool.name) > agentRegisteredToolNameMaxRunes ||
+	if !agenttool.ValidName(tool.name) ||
 		strings.HasPrefix(tool.name, "agent_tools_") ||
 		!agentToolRegistrationSchemaValid(tool.name, tool.schema) ||
 		tool.version <= 0 || tool.execute == nil || tools[tool.name].version != 0 ||
@@ -54,12 +51,11 @@ func registerAgentTool(tools map[string]agentToolRegistration, tool agentToolReg
 }
 
 func agentToolRegistrationSchemaValid(name string, schema map[string]any) bool {
-	function, _ := schema["function"].(map[string]any)
-	parameters, _ := function["parameters"].(map[string]any)
-	_, description := function["description"].(string)
-	_, identity := cloudAgentToolSchemaIdentity(schema)
-	return schema["type"] == "function" && function["name"] == name && description &&
-		parameters["type"] == "object" && identity != "invalid"
+	encoded, err := json.Marshal(schema)
+	if err != nil {
+		return false
+	}
+	return agenttool.SchemaValid(name, encoded)
 }
 
 func (definition AgentDefinition) toolRegistrations() map[string]agentToolRegistration {
@@ -111,20 +107,20 @@ func (tool agentToolRegistration) appliesToDefinition(definition AgentDefinition
 }
 
 // AgentCapabilityAdmission / AgentCapabilitySnapshot 的契约与编译规则在
-// internal/tools；app 保留别名供云端 Agent 运行时与测试直接使用。
-type AgentCapabilityAdmission = toolkit.AgentCapabilityAdmission
+// internal/agent/capability；app 保留别名供云端 Agent 运行时与测试直接使用。
+type AgentCapabilityAdmission = agentcapability.Admission
 
-type AgentCapabilitySnapshot = toolkit.AgentCapabilitySnapshot
+type AgentCapabilitySnapshot = agentcapability.Snapshot
 
 // CompileAgentCapabilities freezes the tool versions a run may execute. The
 // generic read tool exists only when this run was admitted with enabled Skills;
 // business content belongs to each business's own named tools.
 func CompileAgentCapabilities(definition AgentDefinition, admission AgentCapabilityAdmission) (AgentCapabilitySnapshot, error) {
-	return toolkit.CompileAgentCapabilities(agentCapabilityPolicy(definition), admission, definition.toolVersionLookup())
+	return agentcapability.Compile(agentCapabilityPolicy(definition), admission, definition.toolVersionLookup())
 }
 
-func agentCapabilityPolicy(definition AgentDefinition) toolkit.AgentCapabilityPolicy {
-	return toolkit.AgentCapabilityPolicy{
+func agentCapabilityPolicy(definition AgentDefinition) agentcapability.Policy {
+	return agentcapability.Policy{
 		DefinitionID: definition.ID, DefinitionVersion: definition.Version, BusinessType: definition.BusinessType,
 		BusinessTools: definition.BusinessTools, ReadOnly: definition.ReadOnly,
 		InteractionPolicy: definition.InteractionPolicy, MemoryPolicy: definition.MemoryPolicy,
@@ -132,7 +128,7 @@ func agentCapabilityPolicy(definition AgentDefinition) toolkit.AgentCapabilityPo
 }
 
 // toolVersionLookup 把注册表投影成规则包需要的版本查询；执行器缺失即不可用。
-func (definition AgentDefinition) toolVersionLookup() toolkit.AgentToolVersionLookup {
+func (definition AgentDefinition) toolVersionLookup() agentcapability.ToolVersionLookup {
 	return func(name string) (int, bool) {
 		tool := definition.toolRegistrations()[name]
 		if tool.execute == nil {
@@ -199,19 +195,19 @@ func compileRegisteredAgentTools(req CloudAgentRequest, runtimeMode string, capa
 
 func cloudAgentRunAllowsTool(state *cloudAgentRuntime, name string) bool {
 	req := state.Request
-	if state.Capabilities != nil && state.Capabilities.DirectoryVersion != 0 {
-		if state.Capabilities.Tools[name] == 0 {
+	if state.Capabilities != nil {
+		err := agentread.AuthorizeDirectory(agentread.Directory{
+			Version: state.Capabilities.DirectoryVersion, Tools: state.Capabilities.Tools,
+			ReadOnly: state.Capabilities.ReadOnly, WriteTools: state.Capabilities.WriteTools,
+		}, name)
+		if err == nil {
+			// 冻结目录已经按运行条件裁剪过一次；这里按当前角色再校验一次，避免目录与
+			// 运行态不一致时把写入或平台控制工具放出权限边界。
+			return true
+		}
+		if !errors.Is(err, agentread.ErrNoDirectory) {
 			return false
 		}
-		if state.Capabilities.ReadOnly && slices.Contains(state.Capabilities.WriteTools, name) {
-			return false
-		}
-		// 冻结目录已经按运行条件裁剪过一次；这里按当前角色再校验一次，避免目录与
-		// 运行态不一致时把写入或平台控制工具放出权限边界。
-		return true
-	}
-	if state.Capabilities != nil && state.Capabilities.Tools[name] == 0 {
-		return false
 	}
 	return cloudAgentToolAllowed(req, name)
 }
@@ -252,18 +248,55 @@ func isCloudAgentConversationTool(name string) bool {
 	return false
 }
 
+// cloudAgentToolDispatchRequest 是一次工具分派的全部输入。消费者按会话族、
+// 冻结注册表和回退路由三层认领；分派骨架在 internal/agent/tool。
+type cloudAgentToolDispatchRequest struct {
+	service *Service
+	run     *model.CloudAgentExecution
+	state   *cloudAgentRuntime
+	call    cloudAgentCall
+	allowed bool
+}
+
+var cloudAgentToolDispatcher = agenttool.NewDispatcher[cloudAgentToolDispatchRequest]("cloud-agent").
+	Route("conversation_status", dispatchCloudAgentConversationConsumer).
+	Route("conversation_create", dispatchCloudAgentConversationConsumer).
+	Route("conversation_send", dispatchCloudAgentConversationConsumer).
+	Fallback(dispatchCloudAgentToolFallback)
+
+func cloudAgentDispatchTool(request cloudAgentToolDispatchRequest) error {
+	return cloudAgentToolDispatcher.Dispatch(request.call.Function.Name, request)
+}
+
+func dispatchCloudAgentConversationConsumer(request cloudAgentToolDispatchRequest) (bool, error) {
+	if !request.allowed || !isCloudAgentConversationTool(request.call.Function.Name) {
+		return false, nil
+	}
+	return true, request.service.dispatchCloudAgentConversationTool(request.run, request.state, request.call, true)
+}
+
+func dispatchCloudAgentRegisteredConsumer(request cloudAgentToolDispatchRequest) (bool, error) {
+	if request.state == nil || request.state.Capabilities == nil || !request.allowed {
+		return false, nil
+	}
+	registration := request.service.agentDefinitionRegistry().tools[request.call.Function.Name]
+	if registration.execute == nil || registration.version != request.state.Capabilities.Tools[request.call.Function.Name] {
+		return true, request.service.recordCloudAgentToolReceipt(request.run, request.state, request.call, nil, agentCapabilityConfigurationError("冻结工具执行器不可用", request.call.Function.Name))
+	}
+	return true, registration.execute(request.service, request.run, request.state, request.call, true)
+}
+
+func dispatchCloudAgentToolFallback(request cloudAgentToolDispatchRequest) (bool, error) {
+	if handled, err := dispatchCloudAgentRegisteredConsumer(request); handled {
+		return true, err
+	}
+	return true, request.service.routeCloudAgentToolCall(request.run, request.state, request.call, request.allowed)
+}
+
 func (s *Service) dispatchRegisteredAgentTool(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool) error {
-	if isCloudAgentConversationTool(call.Function.Name) && allowed {
-		return s.dispatchCloudAgentConversationTool(run, state, call, true)
-	}
-	if state.Capabilities != nil && allowed {
-		registration := s.agentDefinitionRegistry().tools[call.Function.Name]
-		if registration.execute == nil || registration.version != state.Capabilities.Tools[call.Function.Name] {
-			return s.recordCloudAgentToolReceipt(run, state, call, nil, agentCapabilityConfigurationError("冻结工具执行器不可用", call.Function.Name))
-		}
-		return registration.execute(s, run, state, call, true)
-	}
-	return s.routeCloudAgentToolCall(run, state, call, allowed)
+	return cloudAgentDispatchTool(cloudAgentToolDispatchRequest{
+		service: s, run: run, state: state, call: call, allowed: allowed,
+	})
 }
 
 // 两态切换：只读配置（readOnlyProfile）不允许提到 auto；platform/drama 是无写工具的

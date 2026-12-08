@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+
+	"yingce/backend/internal/canvas/previs"
 )
 
 func cloudAgentPrevisApplyPatchOperation(scene map[string]any, operation cloudAgentPrevisPatchOperation, index int) (cloudAgentApprovalPreviewItem, error) {
@@ -21,7 +23,14 @@ func cloudAgentPrevisDispatchOperation(scene map[string]any, operation cloudAgen
 	objects, cameras, lights, shots := creationMaps(scene["objects"]), creationMaps(scene["cameras"]), creationMaps(scene["lights"]), creationMaps(scene["shots"])
 	switch operation.Type {
 	case "scene_update":
-		return cloudAgentPrevisApplySceneUpdate(scene, operation)
+		result, err := previs.ApplySceneUpdate(scene, previs.SceneUpdate{ID: operation.ID, Title: operation.Title, Background: operation.Background, EnvironmentIntensity: operation.EnvironmentIntensity, GridVisible: operation.GridVisible, ActiveShotID: operation.ActiveShotID}, previs.AgentIDs)
+		if err != nil {
+			if validation, ok := err.(*previs.ValidationError); ok && !validation.Plain {
+				return cloudAgentApprovalPreviewItem{}, BadAuthRequest(validation.Error())
+			}
+			return cloudAgentApprovalPreviewItem{}, err
+		}
+		return cloudAgentApprovalPreviewItem{Operation: result.Operation, NodeID: result.ID, NodeTitle: result.Title, Summary: result.Summary}, nil
 	case "world_update":
 		summary, err := cloudAgentPrevisApplyWorld(scene, operation)
 		if err != nil {

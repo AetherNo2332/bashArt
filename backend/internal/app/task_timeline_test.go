@@ -28,7 +28,12 @@ func newTimelineTaskTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err := db.AutoMigrate(database.Models()...); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	return &Service{repo: repository.New(db)}, db
+	if err := db.AutoMigrate(&model.TaskControlBinding{}); err != nil {
+		t.Fatalf("migrate control bindings: %v", err)
+	}
+	svc := &Service{repo: repository.New(db)}
+	svc.SetTaskControl(testTaskControlGrantor{})
+	return svc, db
 }
 
 func seedRunningTimelineTask(t *testing.T, db *gorm.DB, inputJSON string) *model.Task {

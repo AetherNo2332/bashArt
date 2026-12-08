@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -39,21 +40,9 @@ type PiAgentToolSpec struct {
 	Allowed     bool           `json:"allowed"`
 }
 
-type PiPendingContextCompaction struct {
-	OperationID     string `json:"operationId"`
-	SessionRevision int64  `json:"sessionRevision"`
-	ActiveLeafID    string `json:"activeLeafId"`
-	Reason          string `json:"reason"`
-	WillRetry       bool   `json:"willRetry"`
-	TokensBefore    int    `json:"tokensBefore"`
-}
+type PiPendingContextCompaction = pi.PendingContextCompaction
 
-type PiPendingInterjection struct {
-	Source    string    `json:"source,omitempty"`
-	ID        string    `json:"id"`
-	Text      string    `json:"text"`
-	CreatedAt time.Time `json:"createdAt"`
-}
+type PiPendingInterjection = pi.PendingInterjection
 
 type PiAgentSnapshot struct {
 	RunID                    string                       `json:"runId"`
@@ -101,10 +90,7 @@ type PiAgentSnapshot struct {
 // values keep Pi's automatic compaction threshold close to the route budget.
 type PiAgentModelLimits = cloudAgentContextBudget
 
-type PiAgentSessionEntry struct {
-	RunID string          `json:"runId"`
-	Entry json.RawMessage `json:"entry"`
-}
+type PiAgentSessionEntry = pi.SessionEntry
 
 type PiModelStepRequest struct {
 	Canonical canonicalAgentRequest `json:"canonical"`
@@ -123,19 +109,11 @@ type PiModelStepRequest struct {
 	Sections []PiSystemPromptSection `json:"sections,omitempty"`
 }
 
-type PiSystemPromptSection struct {
-	ID    string `json:"id,omitempty"`
-	Label string `json:"label,omitempty"`
-	Text  string `json:"text"`
-}
+type PiSystemPromptSection = pi.SystemPromptSection
 
 // PiRunContextMessage 是 Go 已渲染的 Run 上下文消息及其在 canonical 中的位置；
 // Node 原样传递，省去两端独立渲染 JSON 的字节差异。
-type PiRunContextMessage struct {
-	Source  string `json:"source"`
-	Content string `json:"content"`
-	Index   int    `json:"index"`
-}
+type PiRunContextMessage = pi.RunContextMessage
 
 type PiModelStepView struct {
 	Decision        string             `json:"decision,omitempty"`
@@ -386,24 +364,7 @@ func piAgentMessages(run *model.CloudAgentExecution) []json.RawMessage {
 
 // piAssistantText 归一化 Pi 消息正文：既接受字符串，也接受 Pi 的 [{type:"text",text:...}]。
 func piAssistantText(content any) string {
-	switch value := content.(type) {
-	case string:
-		return value
-	case []any:
-		parts := make([]string, 0, len(value))
-		for _, item := range value {
-			entry, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			if text, ok := entry["text"].(string); ok && text != "" {
-				parts = append(parts, text)
-			}
-		}
-		return strings.Join(parts, "\n")
-	default:
-		return ""
-	}
+	return pi.AssistantText(content)
 }
 
 // cloudAgentCommitPiInterjections closes the delivery loop only when the Pi user
@@ -444,21 +405,7 @@ func cloudAgentCommitPiInterjections(runID string, state *cloudAgentRuntime, ids
 
 // piReasoningText 提取 Pi 的 thinking 块正文（推理内容不进正文，但要保留既有 SSE 事件）。
 func piReasoningText(content any) string {
-	items, ok := content.([]any)
-	if !ok {
-		return ""
-	}
-	parts := make([]string, 0, len(items))
-	for _, item := range items {
-		entry, ok := item.(map[string]any)
-		if !ok || entry["type"] != "thinking" {
-			continue
-		}
-		if text, ok := entry["thinking"].(string); ok && text != "" {
-			parts = append(parts, text)
-		}
-	}
-	return strings.Join(parts, "\n")
+	return pi.ReasoningText(content)
 }
 
 // taskIDForPiMessage 让 assistant_message 的 messageId 与旧路径一致地指向产生它的模型任务；

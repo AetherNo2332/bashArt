@@ -42,7 +42,7 @@ func TestW09StaleRecoveryCannotOverwriteReplacementAsset(t *testing.T) {
 				t.Fatal(err)
 			}
 			job.Status = shortplay.JobRunning
-			if err := svc.failOrphanedShortplayJob(&job, "stale recovery"); err != nil {
+			if err := shortplayDomain(t, svc).FailOrphanedJob(&job, "stale recovery"); err != nil {
 				t.Fatal(err)
 			}
 			asset, err := svc.repo.ShortplayAssetByID(job.ShortplayID, 1)
@@ -87,11 +87,11 @@ func TestW09MediaCommitThenCompletionDoesNotRegress(t *testing.T) {
 				}
 				return task, nil
 			})
-			var run shortplayImageJobRun
+			var run shortplay.JobRun
 			if kind == shortplay.JobAssetImage {
-				run = svc.runShortplayAssetImageJob(context.Background(), &job)
+				run = shortplayDomain(t, svc).RunAssetImageJob(context.Background(), &job)
 			} else {
-				run = svc.runShortplayAssetAudioJob(&job)
+				run = shortplayDomain(t, svc).RunAssetAudioJob(&job)
 			}
 			if run.LastError != "" {
 				t.Fatal(run.LastError)
@@ -129,11 +129,11 @@ func TestW09MediaOrphanFailureProjectsAsset(t *testing.T) {
 					t.Fatal(err)
 				}
 				for i := 0; i < candidates; i++ {
-					if err := db.Create(&model.Task{ID: "candidate-" + strconv.Itoa(i), UserID: "owner", ProjectID: "sp-media-orphan", Type: shortplayJobTaskType(kind), Status: model.TaskStatusRunning, InputJSON: `{"metadata":{"shortplayJobId":"media-orphan"}}`}).Error; err != nil {
+					if err := db.Create(&model.Task{ID: "candidate-" + strconv.Itoa(i), UserID: "owner", ProjectID: "sp-media-orphan", Type: shortplay.JobTaskType(kind), Status: model.TaskStatusRunning, InputJSON: `{"metadata":{"shortplayJobId":"media-orphan"}}`}).Error; err != nil {
 						t.Fatal(err)
 					}
 				}
-				if _, err := svc.recoverShortplayJobTask(&job); err != nil {
+				if _, err := shortplayDomain(t, svc).RecoverJobTask(&job); err != nil {
 					t.Fatal(err)
 				}
 				asset, err := svc.repo.ShortplayAssetByID(job.ShortplayID, 1)
@@ -171,7 +171,7 @@ func TestW09RecoveryOwnerQueryFailurePreservesJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Callback().Query().Remove("w09_owner_failure")
-	_, err := svc.recoverShortplayJobTask(&job)
+	_, err := shortplayDomain(t, svc).RecoverJobTask(&job)
 	if !errors.Is(err, injected) {
 		t.Errorf("owner query failure swallowed: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestW09DirectExtractDrainDoesNotClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.BeginDrain()
-	if _, err := svc.RunShortplayExtractOnce(context.Background()); err != nil {
+	if _, err := shortplayDomain(t, svc).RunExtractOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	var job model.ShortplayJob
@@ -219,7 +219,7 @@ func TestW09ExtractOrphanNotStarvedByRunningTask(t *testing.T) {
 	if err := db.Model(&orphan).Update("updated_at", time.Now().Add(-10*time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.RunShortplayExtractOnce(context.Background()); err != nil {
+	if _, err := shortplayDomain(t, svc).RunExtractOnce(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.First(&orphan, "id = ?", orphan.ID).Error; err != nil {
@@ -268,8 +268,8 @@ func TestW09DrainStopsNewTicks(t *testing.T) {
 	}
 
 	svc.BeginDrain()
-	svc.tickShortplayExtract(context.Background())
-	svc.tickShortplayAssetAudio(context.Background())
+	shortplayDomain(t, svc).TickExtract(context.Background())
+	shortplayDomain(t, svc).TickAssetAudio(context.Background())
 
 	if submits != 0 {
 		t.Fatalf("drain 后仍派发了 %d 条任务", submits)
@@ -303,7 +303,7 @@ func TestW09CancelledWorkerContextStopsDispatch(t *testing.T) {
 				}
 				return []string{res.JobID}
 			},
-			tick: func(svc *Service, ctx context.Context) { svc.tickShortplayExtract(ctx) },
+			tick: func(svc *Service, ctx context.Context) { shortplayDomain(t, svc).TickExtract(ctx) },
 		},
 		{
 			name: "image",
@@ -314,7 +314,7 @@ func TestW09CancelledWorkerContextStopsDispatch(t *testing.T) {
 				}
 				return res.JobIDs
 			},
-			tick: func(svc *Service, ctx context.Context) { svc.tickShortplayAssetImages(ctx) },
+			tick: func(svc *Service, ctx context.Context) { shortplayDomain(t, svc).TickAssetImages(ctx) },
 		},
 		{
 			name: "audio",
@@ -325,7 +325,7 @@ func TestW09CancelledWorkerContextStopsDispatch(t *testing.T) {
 				}
 				return res.JobIDs
 			},
-			tick: func(svc *Service, ctx context.Context) { svc.tickShortplayAssetAudio(ctx) },
+			tick: func(svc *Service, ctx context.Context) { shortplayDomain(t, svc).TickAssetAudio(ctx) },
 		},
 	}
 	for _, tc := range cases {
@@ -408,7 +408,7 @@ func TestW09OrphanProducedByInterruptedWriteback(t *testing.T) {
 				t.Fatalf("非注入错误 panic: %v", r)
 			}
 		}()
-		svc.tickShortplayExtract(context.Background())
+		shortplayDomain(t, svc).TickExtract(context.Background())
 	}()
 
 	var job model.ShortplayJob
@@ -438,7 +438,7 @@ func TestW09OrphanProducedByInterruptedWriteback(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
-		svc.tickShortplayExtract(context.Background())
+		shortplayDomain(t, svc).TickExtract(context.Background())
 	}
 	if err := db.Where("id = ?", queued.JobID).First(&job).Error; err != nil {
 		t.Fatal(err)
@@ -490,7 +490,7 @@ func TestW09InFlightSubmitCompletesAfterDrain(t *testing.T) {
 		t.Fatalf("queue = %#v, %v", queued, err)
 	}
 
-	svc.tickShortplayExtract(context.Background())
+	shortplayDomain(t, svc).TickExtract(context.Background())
 	if submits != 1 {
 		t.Fatalf("已进入的提交应当完成：submits=%d", submits)
 	}
@@ -503,7 +503,7 @@ func TestW09InFlightSubmitCompletesAfterDrain(t *testing.T) {
 	}
 
 	// drain 生效后不得再开始下一次派发。
-	svc.tickShortplayExtract(context.Background())
+	shortplayDomain(t, svc).TickExtract(context.Background())
 	if submits != 1 {
 		t.Fatalf("drain 后又开始了新的派发：submits=%d", submits)
 	}
@@ -521,7 +521,7 @@ func TestW09ProductionSubmitBindsJobInTaskTransaction(t *testing.T) {
 	if err != nil || !queued.Queued {
 		t.Fatalf("queue = %#v, %v", queued, err)
 	}
-	svc.tickShortplayExtract(context.Background())
+	shortplayDomain(t, svc).TickExtract(context.Background())
 
 	var job model.ShortplayJob
 	if err := db.Where("id = ?", queued.JobID).First(&job).Error; err != nil {
@@ -540,7 +540,7 @@ func TestW09ProductionSubmitBindsJobInTaskTransaction(t *testing.T) {
 		t.Fatalf("任务与 job 绑定不一致：job.taskId=%q tasks=%d", job.TaskID, len(tasks))
 	}
 
-	svc.tickShortplayExtract(context.Background())
+	shortplayDomain(t, svc).TickExtract(context.Background())
 	var count int64
 	if err := db.Model(&model.Task{}).Where("user_id = ? AND project_id = ? AND type = ?", "user", "sp-w09-atomic", "canvas_text").
 		Count(&count).Error; err != nil {
@@ -600,7 +600,7 @@ func TestW09AudioOrphanSettlesWithExistingResult(t *testing.T) {
 				t.Fatalf("非注入错误 panic: %v", r)
 			}
 		}()
-		svc.tickShortplayAssetAudio(context.Background())
+		shortplayDomain(t, svc).TickAssetAudio(context.Background())
 	}()
 
 	var job model.ShortplayJob
@@ -619,7 +619,7 @@ func TestW09AudioOrphanSettlesWithExistingResult(t *testing.T) {
 		submits++
 		return nil, nil
 	})
-	svc.tickShortplayAssetAudio(context.Background())
+	shortplayDomain(t, svc).TickAssetAudio(context.Background())
 
 	if err := db.Where("id = ?", queued.JobIDs[0]).First(&job).Error; err != nil {
 		t.Fatal(err)
@@ -700,7 +700,7 @@ func TestW09ImageOrphanRecoveredByAssociation(t *testing.T) {
 				t.Fatalf("非注入错误 panic: %v", r)
 			}
 		}()
-		svc.tickShortplayAssetImages(context.Background())
+		shortplayDomain(t, svc).TickAssetImages(context.Background())
 	}()
 
 	var job model.ShortplayJob
@@ -719,7 +719,7 @@ func TestW09ImageOrphanRecoveredByAssociation(t *testing.T) {
 		submits++
 		return nil, nil
 	})
-	svc.tickShortplayAssetImages(context.Background())
+	shortplayDomain(t, svc).TickAssetImages(context.Background())
 
 	if err := db.Where("id = ?", queued.JobIDs[0]).First(&job).Error; err != nil {
 		t.Fatal(err)
@@ -778,7 +778,7 @@ func TestW09OrphanWithoutTaskFailsExplicitly(t *testing.T) {
 		return nil, nil
 	})
 
-	svc.tickShortplayExtract(context.Background())
+	shortplayDomain(t, svc).TickExtract(context.Background())
 
 	var got model.ShortplayJob
 	if err := db.Where("id = ?", job.ID).First(&got).Error; err != nil {
@@ -836,7 +836,7 @@ func TestW09RestartSettlesSubmittedJob(t *testing.T) {
 		t.Fatalf("重启读回不应重新提交任务")
 		return nil, nil
 	})
-	restarted.tickShortplayExtract(context.Background())
+	shortplayDomain(t, restarted).TickExtract(context.Background())
 
 	var got model.ShortplayJob
 	if err := db.Where("id = ?", "job-w09-restart").First(&got).Error; err != nil {
@@ -915,7 +915,7 @@ func TestW09SubmissionUncertainSettlesWithoutResubmit(t *testing.T) {
 			t.Fatal(err)
 		}
 		seedTask(t, db, "task-unc-extract", job.ID)
-		svc.tickShortplayExtract(context.Background())
+		shortplayDomain(t, svc).TickExtract(context.Background())
 		assertW09SettledUnknown(t, db, job.ID)
 	})
 
@@ -931,7 +931,7 @@ func TestW09SubmissionUncertainSettlesWithoutResubmit(t *testing.T) {
 			t.Fatal(err)
 		}
 		seedTask(t, db, "task-unc-image", job.ID)
-		svc.tickShortplayAssetImages(context.Background())
+		shortplayDomain(t, svc).TickAssetImages(context.Background())
 		assertW09SettledUnknown(t, db, job.ID)
 	})
 
@@ -947,7 +947,7 @@ func TestW09SubmissionUncertainSettlesWithoutResubmit(t *testing.T) {
 			t.Fatal(err)
 		}
 		seedTask(t, db, "task-unc-audio", job.ID)
-		svc.tickShortplayAssetAudio(context.Background())
+		shortplayDomain(t, svc).TickAssetAudio(context.Background())
 		assertW09SettledUnknown(t, db, job.ID)
 	})
 }
@@ -985,7 +985,7 @@ func TestW09OrphanLinkedOnceUnderConcurrency(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			linked, err := svc.recoverShortplayJobTask(&model.ShortplayJob{
+			linked, err := shortplayDomain(t, svc).RecoverJobTask(&model.ShortplayJob{
 				ID: job.ID, ShortplayID: job.ShortplayID, Kind: job.Kind,
 			})
 			if err != nil {
@@ -1052,7 +1052,7 @@ func TestW09AmbiguousTaskCandidatesFailExplicitly(t *testing.T) {
 		return nil, nil
 	})
 
-	svc.tickShortplayExtract(context.Background())
+	shortplayDomain(t, svc).TickExtract(context.Background())
 
 	var got model.ShortplayJob
 	if err := db.Where("id = ?", job.ID).First(&got).Error; err != nil {

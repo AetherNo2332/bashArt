@@ -4,9 +4,10 @@ import (
 	"errors"
 	"os"
 	"time"
+
+	agentscheduler "yingce/backend/internal/agent/scheduler"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
@@ -19,7 +20,11 @@ type AgentSchedulerUpdate struct {
 }
 
 func (s *Service) AgentSchedulerConfig() (model.AgentSchedulerSetting, error) {
-	fallback := platform.DefaultAgentSchedulerSetting()
+	defaults := agentscheduler.DefaultSettings(os.Getenv)
+	fallback := model.AgentSchedulerSetting{
+		ID: 1, DispatchConcurrency: defaults.DispatchConcurrency, MaxResidentSessions: defaults.MaxResidentSessions,
+		MaxResidentPerUser: defaults.MaxResidentPerUser, MaxResidentPerCanvas: defaults.MaxResidentPerCanvas,
+	}
 	p, err := s.repo.AgentSchedulerSetting(fallback)
 	if err != nil {
 		return p, err
@@ -67,9 +72,10 @@ func (s *Service) AdminAgentSchedulerStatus(actor *model.User) ([]model.AgentRun
 	if err != nil {
 		return nil, err
 	}
+	now := time.Now()
 	result := make([]model.AgentRuntimeStatus, 0, len(rows))
 	for _, row := range rows {
-		result = append(result, model.AgentRuntimeStatus{AgentRuntimeInstance: row, Online: row.UpdatedAt.After(time.Now().Add(-45 * time.Second))})
+		result = append(result, model.AgentRuntimeStatus{AgentRuntimeInstance: row, Online: agentscheduler.Online(row.UpdatedAt, now)})
 	}
 	return result, nil
 }
@@ -78,25 +84,15 @@ func (s *Service) PiCapacityReport(owner string, p model.AgentCapacityReport) er
 	if p.Readiness == "" {
 		p.Readiness = "starting"
 	}
-	if !validAgentCapacityReport(owner, p) {
+	report := agentscheduler.CapacityReport{
+		Active: p.Active, Capacity: p.Capacity, ClaimReservations: p.ClaimReservations,
+		DispatchActive: p.DispatchActive, ReadyQueued: p.ReadyQueued, Draining: p.Draining,
+		Readiness: p.Readiness, ReadinessReason: p.ReadinessReason, AppliedConfigRevision: p.AppliedConfigRevision,
+	}
+	if !agentscheduler.ValidCapacityReport(owner, report) {
 		return BadAuthRequest("Invalid Agent capacity")
 	}
 	return s.repo.AgentCapacityReport(owner, p)
-}
-
-// validAgentCapacityReport bounds every worker-reported counter and accepts
-// only the known readiness states; a draining worker may exceed capacity.
-func validAgentCapacityReport(owner string, p model.AgentCapacityReport) bool {
-	if owner == "" || len(owner) > 80 || len(p.ReadinessReason) > 512 {
-		return false
-	}
-	if p.Active < 0 || p.Active > 64 || p.Capacity < 1 || p.Capacity > 64 || (p.Active > p.Capacity && !p.Draining) {
-		return false
-	}
-	if p.ClaimReservations < 0 || p.ClaimReservations > 16 || p.DispatchActive < 0 || p.DispatchActive > 16 || p.ReadyQueued < 0 || p.AppliedConfigRevision < 0 {
-		return false
-	}
-	return p.Readiness == "starting" || p.Readiness == "ready" || p.Readiness == "degraded" || p.Readiness == "draining"
 }
 
 type AgentAvailability struct {
@@ -109,33 +105,22 @@ type AgentAvailability struct {
 func (s *Service) AgentAvailability() (AgentAvailability, error) {
 	status := AgentAvailability{Configured: os.Getenv("CANVAS_AGENT_INTERNAL_TOKEN") != ""}
 	if !status.Configured {
-		status.QueueReason, status.Reason = "not_configured", "Agent 未配置：请设置 CANVAS_AGENT_INTERNAL_TOKEN 并部署 Worker"
+		computed := agentscheduler.ComputeAvailability(false, time.Now(), nil)
+		status.QueueReason, status.Reason = computed.QueueReason, computed.Reason
 		return status, nil
 	}
 	rows, err := s.repo.AgentRuntimeInstances()
 	if err != nil {
 		return status, err
 	}
-	var online, free int
+	instances := make([]agentscheduler.Instance, 0, len(rows))
 	for _, row := range rows {
-		if !row.UpdatedAt.After(time.Now().Add(-45 * time.Second)) {
-			continue
-		}
-		online++
-		if row.Readiness == "ready" && !row.Draining {
-			status.ReadyWorkers++
-			if row.Active+row.ClaimReservations < row.Capacity {
-				free++
-			}
-		}
+		instances = append(instances, agentscheduler.Instance{
+			Readiness: row.Readiness, Draining: row.Draining, Active: row.Active,
+			ClaimReservations: row.ClaimReservations, Capacity: row.Capacity, UpdatedAt: row.UpdatedAt,
+		})
 	}
-	switch {
-	case status.ReadyWorkers == 0 && online == 0:
-		status.QueueReason, status.Reason = "worker_offline", "Agent Worker 离线；请检查容器、令牌和后端连接，任务将在限定时间内等待"
-	case status.ReadyWorkers == 0:
-		status.QueueReason, status.Reason = "worker_not_ready", "Agent Worker 在线但未就绪；请检查协议、Harness 和配置"
-	case free == 0:
-		status.QueueReason, status.Reason = "capacity", "Agent Worker 已满载，任务正在排队"
-	}
+	computed := agentscheduler.ComputeAvailability(status.Configured, time.Now(), instances)
+	status.Configured, status.ReadyWorkers, status.QueueReason, status.Reason = computed.Configured, computed.ReadyWorkers, computed.QueueReason, computed.Reason
 	return status, nil
 }

@@ -1,82 +1,35 @@
 package app
 
 import (
-	"encoding/json"
-	"math"
-	"strconv"
 	"strings"
-	"unicode/utf8"
+
+	agentruntime "yingce/backend/internal/agent/runtime"
 )
 
-// 一次模型调用可用的输入预算（token 口径）。
-//
-// 口径来源与上游一致（窗口算式）：工具 schema、协议包装与兜底轮都不体现在 canonical
-// 正文里，必须按窗口比例留一份 overhead，否则大窗口模型也用不满容量。
-// 与上游的差别是我们 P2 保留的三项语义：
-//   - 输出预留自动取本步输出预算，不再读取历史手填的预留值；
-//   - 逻辑模型取**所有可用 text 路由中最小的可用输入容量**（路由交集），而不是任选一条，
-//     也不是分别取最小窗口与最小输出预留（后者会在交叉组合上高估小窗口路由）；
-//   - 窗口未知（未声明 / 越界）时 Configured=false：界面不能声称"配置了模型上限"，
-//     压缩判据也要退回字节/条数兜底，而不是拿 128k 冒充真实窗口。
+// 预算算式、派生字段与路由交集已迁 internal/agent/runtime；本文件只保留
+// "从请求/渠道/路由解析真实能力"这一层 app 编排，并把旧名字保持为薄调用。
+
 const (
-	defaultCloudAgentContextWindowTokens = 128_000
-	defaultCloudAgentMaxOutputTokens     = 16_384
-	minCloudAgentContextWindowTokens     = 4_096
-	maxCloudAgentContextWindowTokens     = 10_000_000
-	// cloudAgentBudgetMinOverheadTokens / MaxOverheadTokens 是 overhead 的夹取区间。
-	cloudAgentBudgetMinOverheadTokens = 4_096
-	cloudAgentBudgetMaxOverheadTokens = 32_768
-	cloudAgentBudgetMinInputTokens    = 1_024
-	// cloudAgentCompactionPercent 是压缩触发线（输入预算的百分比）。
-	cloudAgentCompactionPercent = 85
+	defaultCloudAgentContextWindowTokens = agentruntime.DefaultContextWindowTokens
+	defaultCloudAgentMaxOutputTokens     = agentruntime.DefaultMaxOutputTokens
+	minCloudAgentContextWindowTokens     = agentruntime.MinContextWindowTokens
+	maxCloudAgentContextWindowTokens     = agentruntime.MaxContextWindowTokens
+	cloudAgentBudgetMinOverheadTokens    = agentruntime.MinOverheadTokens
+	cloudAgentBudgetMaxOverheadTokens    = agentruntime.MaxOverheadTokens
+	cloudAgentBudgetMinInputTokens       = agentruntime.MinInputTokens
+	cloudAgentCompactionPercent          = agentruntime.CompactionPercent
 )
 
-type cloudAgentContextBudget struct {
-	Version             string `json:"version"`
-	Digest              string `json:"digest"`
-	ContextWindowTokens int    `json:"contextWindowTokens"`
-	// MaxOutputTokens is the actual request ceiling; the reserve is input-budget metadata.
-	MaxOutputTokens         int    `json:"maxOutputTokens"`
-	ReservedOutputTokens    int    `json:"reservedOutputTokens"`
-	OverheadTokens          int    `json:"overheadTokens"`
-	InputBudgetTokens       int    `json:"inputBudgetTokens"`
-	CompactAtTokens         int    `json:"compactAtTokens"`
-	CompactionReserveTokens int    `json:"compactionReserveTokens"`
-	KeepRecentTokens        int    `json:"keepRecentTokens"`
-	SummaryOutputTokens     int    `json:"summaryOutputTokens"`
-	Source                  string `json:"source"`
-	// Configured 为 false 表示没有解析到任何模型声明的窗口，这份预算是兜底默认值。
-	// 它与上游同名字段的语义一致（上游写得更细）：false 说明上面几个数都来自兜底默认值，
-	// 压力读数据此决定要不要给出窗口占用率——拿默认窗口冒充真实能力（例如给未声明窗口的
-	// 模型算一个"占满 80%"）会误导排查。
-	Configured bool `json:"configured"`
-}
-
-func (b cloudAgentContextBudget) sealed() cloudAgentContextBudget {
-	b.Version, b.Digest = "canvas-context-budget/v1", ""
-	b.CompactionReserveTokens = b.ContextWindowTokens - b.CompactAtTokens
-	b.KeepRecentTokens = min(20_000, max(1, b.InputBudgetTokens/4))
-	b.SummaryOutputTokens = min(8_192, max(1, b.InputBudgetTokens/8))
-	if b.MaxOutputTokens > 0 {
-		b.SummaryOutputTokens = min(b.SummaryOutputTokens, b.MaxOutputTokens)
-	}
-	raw, _ := json.Marshal(b)
-	b.Digest = cloudAgentTextDigest(string(raw))
-	return b
-}
+// cloudAgentContextBudget 仍是 app 内所有预算读数的类型名；定义与派生规则归 runtime。
+type cloudAgentContextBudget = agentruntime.ContextBudget
 
 func defaultCloudAgentContextBudget() cloudAgentContextBudget {
-	budget := cloudAgentContextBudgetFor(defaultCloudAgentContextWindowTokens, defaultCloudAgentMaxOutputTokens, "default")
-	budget.Configured = false
-	return budget.sealed()
+	return agentruntime.DefaultBudget()
 }
 
 // cloudAgentOverheadTokens 是工具 schema / 协议包装与兜底轮的比例预留（窗口的 4%，夹在 4K–32K）。
 func cloudAgentOverheadTokens(contextWindow int) int {
-	if contextWindow <= 0 {
-		return 0
-	}
-	return min(max(contextWindow/25, cloudAgentBudgetMinOverheadTokens), cloudAgentBudgetMaxOverheadTokens)
+	return agentruntime.OverheadTokens(contextWindow)
 }
 
 // cloudAgentEffectiveOutputReserve uses the declared output ceiling, or a bounded
@@ -85,45 +38,12 @@ func cloudAgentEffectiveOutputReserve(text *TextCapabilityConfig) int {
 	if text == nil {
 		return 0
 	}
-	if text.MaxOutputTokens > 0 {
-		return text.MaxOutputTokens
-	}
-	if text.ContextWindowTokens > 0 {
-		return min(32_768, max(1, text.ContextWindowTokens/8))
-	}
-	return defaultCloudAgentMaxOutputTokens
+	return agentruntime.EffectiveOutputReserve(text.ContextWindowTokens, text.MaxOutputTokens)
 }
 
 // cloudAgentContextBudgetFor 由窗口与输出预留算出输入预算与压缩触发线。
-//
-// 入参越界（未声明 0、或超出 4K–10M）时退回兜底默认值并把 Configured 置为 false：
-// 上游的单返回值签名要保住（压缩兜底也依赖一个可用的预算），
-// 但"这是默认值而不是真实能力"必须能被界面与判据区分出来。
 func cloudAgentContextBudgetFor(contextWindow, maxOutput int, source string) cloudAgentContextBudget {
-	configured := true
-	if contextWindow < minCloudAgentContextWindowTokens || contextWindow > maxCloudAgentContextWindowTokens {
-		contextWindow, configured = defaultCloudAgentContextWindowTokens, false
-	}
-	if maxOutput < 0 {
-		maxOutput = 0
-	}
-	// 输出预留不得吃掉整个窗口：留出至少一半给输入。
-	if maxOutput >= contextWindow {
-		maxOutput = contextWindow / 2
-	}
-	maxOutput = min(maxOutput, contextWindow-cloudAgentBudgetMinInputTokens)
-	overhead := min(cloudAgentOverheadTokens(contextWindow), contextWindow-maxOutput-cloudAgentBudgetMinInputTokens)
-	inputBudget := contextWindow - maxOutput - overhead
-	return cloudAgentContextBudget{
-		ContextWindowTokens:  contextWindow,
-		MaxOutputTokens:      maxOutput,
-		ReservedOutputTokens: maxOutput,
-		OverheadTokens:       overhead,
-		InputBudgetTokens:    inputBudget,
-		CompactAtTokens:      max(cloudAgentBudgetMinInputTokens, inputBudget*cloudAgentCompactionPercent/100),
-		Source:               source,
-		Configured:           configured,
-	}.sealed()
+	return agentruntime.BudgetFor(contextWindow, maxOutput, source)
 }
 
 // cloudAgentContextBudgetForRequest 解析"下一次文本调用真正会用的预算"。
@@ -147,7 +67,7 @@ func (s *Service) cloudAgentContextBudgetForRequest(req CloudAgentRequest) cloud
 		budget = cloudAgentContextBudgetFor(budget.ContextWindowTokens, min(budget.MaxOutputTokens, limits.OutputTokens), "default")
 		budget.Configured = false
 	}
-	return budget.sealed()
+	return budget.Seal()
 }
 
 // cloudAgentResolvedContextBudget 是"能不能给出真实窗口"的判据入口。
@@ -212,18 +132,11 @@ func (s *Service) cloudAgentChannelTextCapability(request CloudAgentRequest) *Te
 	return config.Text
 }
 
-// cloudAgentRouteIntersectionBudget 取所有可用 text 路由中**最小的可用输入容量**。
-//
-// 逐条路由先算 window - 输出预留 - overhead，再按输入预算取最小值。
-// 不能分别取"最小窗口"与"最小输出预留"：当两者落在不同路由上时，小窗口那条会被高估
-// （512k/64k 与 1M/16k 会得到 512000-16000-20480 = 475520，而 512k 路由实际只有
-// 512000-64000-20480 = 427520）。按被高估的预算装配出的请求，最终落到小窗口路由上
-// 会被上游直接拒绝——这正是"路由交集"要防的事。
+// cloudAgentRouteIntersectionBudget 把可用路由归一成 runtime 的纯数字输入。
+// 取所有 text 路由中最小的可用输入容量，而不是分别取最小窗口与最小输出：
+// 两者落在不同路由时，小窗口会被高估，按高估预算装配的请求会被上游拒绝。
 func cloudAgentRouteIntersectionBudget(routes []cachedLogicalRoute, stepOutput ...int) (cloudAgentContextBudget, bool) {
-	var budget cloudAgentContextBudget
-	found := false
-	minWindow := 0
-	minOutput := 0
+	capacities := make([]agentruntime.RouteCapacity, 0, len(routes))
 	for _, route := range routes {
 		if normalizeCapability(route.CapabilitySpec.Capability) != "text" {
 			continue
@@ -233,73 +146,26 @@ func cloudAgentRouteIntersectionBudget(routes []cachedLogicalRoute, stepOutput .
 		if err != nil || config == nil || config.Text == nil {
 			continue
 		}
-		output := cloudAgentEffectiveOutputReserve(config.Text)
-		if len(stepOutput) > 0 && stepOutput[0] > 0 {
-			output = min(output, stepOutput[0])
-		}
-		if minOutput == 0 || output < minOutput {
-			minOutput = output
-		}
-		if config.Text.ContextWindowTokens <= 0 {
-			continue
-		}
-		if minWindow == 0 || config.Text.ContextWindowTokens < minWindow {
-			minWindow = config.Text.ContextWindowTokens
-		}
-		candidate := cloudAgentContextBudgetFor(config.Text.ContextWindowTokens, output, "logical-route-intersection")
-		if !found || candidate.InputBudgetTokens < budget.InputBudgetTokens {
-			budget = candidate
-			found = true
-		}
+		capacities = append(capacities, agentruntime.RouteCapacity{
+			ContextWindowTokens: config.Text.ContextWindowTokens,
+			MaxOutputTokens:     config.Text.MaxOutputTokens,
+		})
 	}
-	if !found || minWindow < minCloudAgentContextWindowTokens {
-		return cloudAgentContextBudget{}, false
-	}
-	// The smallest input budget and smallest output ceiling may belong to different routes.
-	budget.MaxOutputTokens = minOutput
-	return budget.sealed(), true
+	return agentruntime.RouteIntersectionBudget(capacities, stepOutput...)
 }
 
-// cloudAgentEstimatedTokens is deliberately conservative for non-ASCII text.
-// It is a planning estimate, not a provider tokenizer; underestimation would
-// make a request fail only after reaching an upstream provider.
 func cloudAgentEstimatedTokens(value []byte) int {
-	if len(value) == 0 {
-		return 1
-	}
-	ascii, nonASCII := 0, 0
-	for len(value) > 0 {
-		r, size := utf8.DecodeRune(value)
-		if r == utf8.RuneError && size == 1 {
-			nonASCII++
-			value = value[1:]
-			continue
-		}
-		if r < 0x80 {
-			ascii++
-		} else {
-			nonASCII++
-		}
-		value = value[size:]
-	}
-	return max(1, int(math.Ceil(float64(ascii)/4+float64(nonASCII)*1.5)))
+	return agentruntime.EstimatedTokens(value)
 }
 
 func cloudAgentRequestEstimatedTokens(request *canonicalAgentRequest) (int, error) {
-	raw, err := json.Marshal(request)
-	if err != nil {
-		return 0, err
-	}
-	return cloudAgentEstimatedTokens(raw), nil
+	return agentruntime.EstimatedRequestTokens(request)
 }
 
 func cloudAgentContextBudgetMessage(budget cloudAgentContextBudget) string {
-	return "用户指令与当前执行事实超过模型输入预算（" + formatTokenCount(budget.InputBudgetTokens) + " Token，能力来源：" + strings.TrimSpace(budget.Source) + "），请缩小本轮范围"
+	return agentruntime.BudgetMessage(budget)
 }
 
 func formatTokenCount(value int) string {
-	if value < 1_000 {
-		return strconv.Itoa(value)
-	}
-	return strconv.Itoa(value/1_000) + "K"
+	return agentruntime.FormatTokenCount(value)
 }

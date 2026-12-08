@@ -278,6 +278,7 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	base, db := knowledgeTestService(t)
 	svc := New(base.repo, base.dataDir)
+	svc.SetTaskControl(testTaskControlGrantor{})
 	t.Cleanup(func() { _ = svc.Close() })
 	if _, err := svc.EnsureBuiltinEcommerceKnowledge(); err != nil {
 		t.Fatal(err)
