@@ -1,4 +1,5 @@
 import { recordCommittedMediaVersion } from "@/lib/canvas/canvas-media-versions";
+import { generationEffectApplied } from "@/lib/generation-consumption";
 import type { CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
 
 const completedTaskObservationKeys = [
@@ -25,7 +26,7 @@ export function completedGenerationObservationBase(baseNodes: CanvasNodeData[], 
     return baseNodes.map((base) => {
         const result = results.get(base.id);
         const saved = durable.get(base.id);
-        if (!saved || base.metadata?.taskId !== taskId || result?.metadata?.taskId !== taskId || result.metadata.taskStatus !== "succeeded" || result.metadata.status !== "success" || !result.metadata.generationEffectKeys?.includes(effectKey)) return base;
+        if (!saved || base.metadata?.taskId !== taskId || result?.metadata?.taskId !== taskId || result.metadata.taskStatus !== "succeeded" || result.metadata.status !== "success" || !generationEffectApplied(result.metadata, effectKey)) return base;
         if (saved.metadata?.taskId !== taskId) throw new Error("节点已绑定其他生成任务，旧任务结果不能覆盖当前节点");
         // UI recovery/polling can lead durable state. Only observations of this completed task
         // use the latest saved baseline; prompt, media, geometry and task identity remain fenced.

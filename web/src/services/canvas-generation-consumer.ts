@@ -7,10 +7,10 @@ import { imageLayerCompositeSignature } from "@/lib/canvas/canvas-image-layers";
 import { findCanvasNodeAsset, requiresMaterializedCanvasAsset } from "@/lib/canvas/canvas-node-asset";
 import { sameCanvasContent } from "@/lib/canvas/canvas-content";
 import { parseCanvasStorageDocument, rebaseCanvasProjects, serializeCanvasStorageDocument } from "@/lib/canvas/canvas-storage-revision";
+import { applyGenerationConsumerEffect, generationEffectApplied } from "@/lib/generation-consumption";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { getActiveUserScope } from "@/lib/user-scope";
 import type { GenerationTask, GenerationTaskOutput } from "@/services/api/task-center";
-import { generationEffectApplied } from "@/services/generation-consumer-dedupe";
 import { ensureCanvasNodeAsset } from "@/services/project-asset-sync";
 import { flushAssetStorePersistence, useAssetStore } from "@/stores/use-asset-store";
 import {
@@ -206,18 +206,18 @@ export async function persistCanvasOperationContinuationEffect(input: {
     if (!currentNode) throw new Error("画布中找不到 Agent continuation 节点");
     if (generationEffectApplied(currentNode.metadata || {}, input.effectKey) && currentNode.metadata?.agentGenerationContinuation?.status === "completed") return;
 
-    const nodes = currentNodes.map((node) =>
-        node.id === input.nodeId
-            ? {
-                  ...node,
-                  metadata: {
-                      ...node.metadata,
-                      agentGenerationContinuation: input.continuation,
-                      generationEffectKeys: Array.from(new Set([...(node.metadata?.generationEffectKeys || []), input.effectKey])),
-                  },
-              }
-            : node,
-    );
+    const nodes = currentNodes.map((node) => {
+        if (node.id !== input.nodeId) return node;
+        const stampedKeys = applyGenerationConsumerEffect({ generationEffectKeys: node.metadata?.generationEffectKeys }, input.effectKey, (current) => current).value.generationEffectKeys;
+        return {
+            ...node,
+            metadata: {
+                ...node.metadata,
+                agentGenerationContinuation: input.continuation,
+                generationEffectKeys: [...(stampedKeys || [])],
+            },
+        };
+    });
     let persistedProject: CanvasProject;
     try {
         persistedProject = await persistCanvasGenerationEffect({

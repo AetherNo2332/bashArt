@@ -17,6 +17,7 @@ import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { generationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
 import { nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
 import { generationErrorMessage, generationFailureMetadata, isResourceDeliveryFailureTerminal } from "@/lib/generation-error";
+import { applyGenerationConsumerEffect } from "@/lib/generation-consumption";
 import { runGenerationConsumer } from "@/services/generation-consumer-lifecycle";
 import { hasRemoteUserDataSyncSession } from "@/services/user-data-sync";
 import { attachNodeEffectKey } from "@/services/generation-task-materializer";
@@ -156,23 +157,22 @@ export async function recoverCanvasGenerationTaskNode(input: {
                 continuation,
                 (nextContinuation) => {
                     if (!isCurrentProject()) return;
+                    const effectKey = nextContinuation.effectKey;
                     input.setNodes((current) =>
-                        current.map((item) =>
-                            item.id === input.node.id
-                                ? {
-                                      ...item,
-                                      metadata: {
-                                          ...item.metadata,
-                                          agentGenerationContinuation: nextContinuation,
-                                          ...(nextContinuation.effectKey
-                                              ? {
-                                                    generationEffectKeys: Array.from(new Set([...(item.metadata?.generationEffectKeys || []), nextContinuation.effectKey])),
-                                                }
-                                              : {}),
-                                      },
-                                  }
-                                : item,
-                        ),
+                        current.map((item) => {
+                            if (item.id !== input.node.id) return item;
+                            const stampedKeys = effectKey
+                                ? applyGenerationConsumerEffect({ generationEffectKeys: item.metadata?.generationEffectKeys }, effectKey, (metadata) => metadata).value.generationEffectKeys
+                                : undefined;
+                            return {
+                                ...item,
+                                metadata: {
+                                    ...item.metadata,
+                                    agentGenerationContinuation: nextContinuation,
+                                    ...(effectKey ? { generationEffectKeys: [...(stampedKeys || [])] } : {}),
+                                },
+                            };
+                        }),
                     );
                 },
                 { projectId: input.projectId, nodeId: input.node.id, previousNodes: recoveryBaseNodes, nodesRef: input.nodesRef, setNodes: input.setNodes },
