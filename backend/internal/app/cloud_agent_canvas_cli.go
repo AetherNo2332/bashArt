@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -26,13 +27,7 @@ const canvasCLIEngine = "canvas-cli"
 
 // CanvasCLIResult 是一次 CLI 命令的回执。Receipt 是 canonical tool message 的
 // content 原文（等待审批等控制态除外），终端所见即 Agent 工具消息所发。
-type CanvasCLIResult struct {
-	SessionID  string `json:"sessionId"`
-	Receipt    string `json:"receipt"`
-	Status     string `json:"status,omitempty"`
-	ApprovalID string `json:"approvalId,omitempty"`
-	RunID      string `json:"runId,omitempty"`
-}
+type CanvasCLIResult = canvas.CLIResult
 
 // ExecuteCanvasCommand 执行一条用户手写的 canvas 命令或工具调用。
 //

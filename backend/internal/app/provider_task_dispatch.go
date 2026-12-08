@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/provider"
 )
 
@@ -45,7 +46,7 @@ func (s *Service) processTextGenerationTask(ctx context.Context, userID string, 
 		err = s.validateEcommerceWorkbenchResult(userID, input, result)
 	}
 	if err == nil && promptTemplateOperation != "" {
-		err = validatePromptTemplateResult(promptTemplateOperation, result)
+		err = prompts.ValidatePromptTemplateResult(promptTemplateOperation, result)
 	}
 	return result, err
 }

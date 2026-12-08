@@ -13,6 +13,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/poselibrary"
+	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 	"yingce/backend/internal/skills"
@@ -80,8 +81,17 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 	skillCatalog := skills.New(repo, dataDir, runLoop)
 	skillCatalog.StartSyncWorker(context.Background())
 	cmds, _ := svc.CanvasCommandServices()
+	canvasDomain := canvas.New(repo, svc.CanvasHost())
+	promptCatalog := prompts.New(repo, admin)
 	return handler.CanvasAPIPorts{
-		Auth: handler.AuthPorts{Auth: svc.Auth(), Runtime: svc},
+		Prompts:        handler.PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
+		UserData:       handler.UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: svc, Storyboard: svc, Prompts: promptCatalog},
+		CanvasHistory:  canvasDomain,
+		CanvasShots:    canvasDomain,
+		CanvasShares:   canvasDomain,
+		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtimeHub()),
+		CanvasCLI:      svc,
+		Auth:           handler.AuthPorts{Auth: svc.Auth(), Runtime: svc},
 		Workbench: handler.WorkbenchPorts{Catalog: workbench.New(repo, admin, svc, workbench.FeatureGateFunc(func(kind string) error {
 			feature := platform.FeatureImageWorkbench
 			if kind == workbench.KindVideo {
@@ -98,7 +108,7 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 			return svc.UploadResourceFile(userID, input.FileName, int64(len(input.Data)), "image", input.Width, input.Height, 0, bytes.NewReader(input.Data), input.UploadIdentity)
 		}),
 		SkillCuration:     skillCatalog,
-		UserSubmapPresets: canvas.New(repo, nil),
+		UserSubmapPresets: canvasDomain,
 		InspirationFeed:   feed,
 	}
 }

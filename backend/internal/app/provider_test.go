@@ -2958,10 +2958,10 @@ func TestProcessTaskValidatesInterfaceBeforeHydratingMedia(t *testing.T) {
 
 func TestResolveGenerationStyleExecutionUsesValidatedPromptAssets(t *testing.T) {
 	enabled := true
-	profile := styleProfileDocument{
+	profile := prompts.StyleProfileDocument{
 		Prompt:          "base style",
 		ExecutionPolicy: "compatible-fallback",
-		Assets: []styleProfileAsset{
+		Assets: []prompts.StyleProfileAsset{
 			{ID: "prompt-1", Kind: "prompt", Title: "色彩约束", Provider: "builtin", Enabled: &enabled, Status: "validated", PromptFragment: "muted palette", TriggerWords: []string{"soft light"}},
 			{ID: "lora-1", Kind: "lora", Title: "东方角色 LoRA", Provider: "liblib", Enabled: &enabled, Status: "validated", SourceID: "model-1"},
 		},
@@ -2976,10 +2976,10 @@ func TestResolveGenerationStyleExecutionUsesValidatedPromptAssets(t *testing.T) 
 }
 
 func TestResolveGenerationStyleExecutionStrictPolicyBlocksUnsupportedAsset(t *testing.T) {
-	profile := styleProfileDocument{
+	profile := prompts.StyleProfileDocument{
 		Prompt:          "base style",
 		ExecutionPolicy: "strict-assets",
-		Assets:          []styleProfileAsset{{ID: "reference-1", Kind: "reference", Title: "项目参考图", Provider: "project", Status: "validated", ReferenceResourceIDs: []string{"resource-1"}}},
+		Assets:          []prompts.StyleProfileAsset{{ID: "reference-1", Kind: "reference", Title: "项目参考图", Provider: "project", Status: "validated", ReferenceResourceIDs: []string{"resource-1"}}},
 	}
 	_, status, warnings := resolveGenerationStyleExecution(profile, "image-model", "openai-image")
 	if status != "blocked" || len(warnings) != 1 {
@@ -2988,10 +2988,10 @@ func TestResolveGenerationStyleExecutionStrictPolicyBlocksUnsupportedAsset(t *te
 }
 
 func TestResolveGenerationStyleExecutionSkipsPromptAssetForOtherModel(t *testing.T) {
-	profile := styleProfileDocument{
+	profile := prompts.StyleProfileDocument{
 		Prompt:          "base style",
 		ExecutionPolicy: "compatible-fallback",
-		Assets: []styleProfileAsset{{
+		Assets: []prompts.StyleProfileAsset{{
 			ID: "template-1", Kind: "template", Title: "专用模板", Provider: "workflow", Status: "validated",
 			BaseModels: []string{"supported-model"}, PromptFragment: "must not be injected",
 		}},
@@ -3004,7 +3004,7 @@ func TestResolveGenerationStyleExecutionSkipsPromptAssetForOtherModel(t *testing
 
 func TestApplyGenerationStyleProfileRebuildsStaleClientPlanForResolvedModel(t *testing.T) {
 	enabled := true
-	profile := styleProfileDocument{
+	profile := prompts.StyleProfileDocument{
 		SchemaVersion:   1,
 		PresetID:        "style-1",
 		Title:           "项目画风",
@@ -3012,7 +3012,7 @@ func TestApplyGenerationStyleProfileRebuildsStaleClientPlanForResolvedModel(t *t
 		ExecutionPolicy: "compatible-fallback",
 		Source:          "user",
 		Revision:        1,
-		Assets: []styleProfileAsset{{
+		Assets: []prompts.StyleProfileAsset{{
 			ID: "template-1", Kind: "template", Title: "旧模型模板", Provider: "workflow", Enabled: &enabled, Status: "validated",
 			BaseModels: []string{"client-model"}, PromptFragment: "client-only fragment",
 		}},

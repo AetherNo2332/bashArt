@@ -164,7 +164,7 @@ func TestDeleteUserCanvasProjectDetachesTaskScope(t *testing.T) {
 		}
 	}
 
-	if err := service.DeleteUserCanvasProject("user-1", canvas.ID); err != nil {
+	if err := service.Canvas().DeleteUserCanvasProject("user-1", canvas.ID); err != nil {
 		t.Fatal(err)
 	}
 	var storedCanvas model.CanvasProject

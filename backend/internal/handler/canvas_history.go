@@ -6,32 +6,32 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/kernel"
 )
 
-func RegisterCanvasHistoryRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterCanvasHistoryRoutes(r *gin.RouterGroup, identity CurrentUserReader, history CanvasHistoryPort, runtime RuntimePolicyReader) {
 	r.GET("/canvas-projects/:id/history", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		history, err := svc.CanvasHistory(user.ID, c.Param("id"))
+		result, err := history.CanvasHistory(user.ID, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		c.Header("Cache-Control", "private, no-store")
-		ok(c, history)
+		ok(c, result)
 	})
 
 	r.GET("/canvas-projects/:id/history/:snapshotId", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		snapshot, err := svc.CanvasHistorySnapshot(user.ID, c.Param("id"), c.Param("snapshotId"))
+		snapshot, err := history.CanvasHistorySnapshot(user.ID, c.Param("id"), c.Param("snapshotId"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -41,12 +41,12 @@ func RegisterCanvasHistoryRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.POST("/canvas-projects/:id/history/:snapshotId/restore", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "canvas-history-restore:"+user.ID, policy.Request.CanvasWritePerMinute, time.Minute) {
 			return
 		}
@@ -55,14 +55,14 @@ func RegisterCanvasHistoryRoutes(r *gin.RouterGroup, svc *service.Service) {
 			Revision *int64 `json:"revision"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, service.BadAuthRequest("历史恢复请求格式错误"))
+			fail(c, http.StatusBadRequest, kernel.BadAuthRequest("历史恢复请求格式错误"))
 			return
 		}
-		if _, err := svc.RestoreCanvasHistory(user.ID, c.Param("id"), c.Param("snapshotId"), req.Revision); err != nil {
+		if _, err := history.RestoreCanvasHistory(user.ID, c.Param("id"), c.Param("snapshotId"), req.Revision); err != nil {
 			failService(c, err)
 			return
 		}
-		project, err := svc.UserCanvasProject(user.ID, c.Param("id"))
+		project, err := history.UserCanvasProject(user.ID, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return

@@ -218,7 +218,7 @@ func (s *Service) CommitCreationCanvas(userID, id string, req CreationRequest) (
 	if err := validateCreationJSON(req.Document); err != nil {
 		return nil, err
 	}
-	if err := s.validateCanvasMediaAssets(userID, req.Document); err != nil {
+	if err := s.Canvas().ValidateCanvasMediaAssets(userID, req.Document); err != nil {
 		return nil, err
 	}
 	doc, err := creationDocument(string(req.Document))

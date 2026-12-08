@@ -5,9 +5,11 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvas"
+	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/inspirations"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/poselibrary"
+	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 	"yingce/backend/internal/skills"
@@ -35,8 +37,17 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 		dataDir = dataDirs[0]
 	}
 	catalog := skills.New(repo, dataDir, nil)
+	canvasDomain := canvas.New(repo, svc.CanvasHost())
+	promptCatalog := prompts.New(repo, promptAuditGate{audit: channeladmin.New(repo, channeladmin.Deps{})})
 	return CanvasAPIPorts{
-		Auth: AuthPorts{Auth: svc.Auth(), Runtime: svc},
+		Prompts:        PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
+		UserData:       UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: svc, Storyboard: svc, Prompts: promptCatalog},
+		CanvasHistory:  canvasDomain,
+		CanvasShots:    canvasDomain,
+		CanvasShares:   canvasDomain,
+		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtimeHub()),
+		CanvasCLI:      svc,
+		Auth:           AuthPorts{Auth: svc.Auth(), Runtime: svc},
 		Workbench: WorkbenchPorts{Catalog: workbench.New(repo, nil, svc, workbench.FeatureGateFunc(func(kind string) error {
 			feature := platform.FeatureImageWorkbench
 			if kind == workbench.KindVideo {

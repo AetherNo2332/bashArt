@@ -49,7 +49,9 @@ func TestAssetBatchDeleteHTTP(t *testing.T) {
 		}
 	}
 	router := gin.New()
-	RegisterUserDataRoutes(router.Group("/api"), service.New(repository.New(db), t.TempDir()))
+	svc := service.New(repository.New(db), t.TempDir())
+	t.Cleanup(func() { svc.Close() })
+	RegisterUserDataRoutes(router.Group("/api"), svc, testCanvasAPIPorts(t, db, svc).UserData)
 	call := func(method, path, body string, authenticated bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, bytes.NewBufferString(body))
 		r.Header.Set("Content-Type", "application/json")

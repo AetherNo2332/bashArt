@@ -106,10 +106,6 @@
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
-      "id": "internal/handler/agent_cli.go:RegisterAgentCLIRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
       "id": "internal/handler/agent_conversation_scope.go:agentTargetScopeGuard",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
@@ -239,22 +235,6 @@
     },
     {
       "id": "internal/handler/auth.go:proxySystemRequestPath",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/canvas_history.go:RegisterCanvasHistoryRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/canvas_realtime.go:RegisterCanvasRealtimeRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/canvas_share.go:RegisterCanvasShareRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/canvas_shot_migration_routes.go:RegisterCanvasShotMigrationRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
@@ -591,10 +571,6 @@
     },
     {
       "id": "internal/handler/storage_guard.go:StorageReadOnlyGuard",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/style_profile.go:RegisterStyleProfileRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {

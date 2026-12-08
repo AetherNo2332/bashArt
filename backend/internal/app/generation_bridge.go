@@ -1,7 +1,6 @@
 package app
 
 import (
-	"yingce/backend/internal/tools"
 	"context"
 	"fmt"
 	"net/http"
@@ -11,7 +10,9 @@ import (
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/generation/polling"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/protocol"
+	"yingce/backend/internal/tools"
 )
 
 func newGenerationEngine(svc *Service) *generation.Engine {
@@ -197,7 +198,7 @@ func (h *generationHost) PreparePrompt(userID string, input *generation.Input) (
 	promptTemplateOperation := metadataString(input.Metadata, "promptTemplateOperation")
 	if input.Mode != "video" && promptTemplateOperation != "" {
 		values := metadataStringValues(input.Metadata["promptTemplateVariables"])
-		compiled, compileErr := h.svc.compilePrompt(userID, promptTemplateOperation, values)
+		compiled, compileErr := prompts.New(h.svc.repo, nil).CompilePrompt(userID, promptTemplateOperation, values)
 		if compileErr != nil {
 			return "", fmt.Errorf("编译用户提示词失败：%w", compileErr)
 		}
@@ -350,7 +351,7 @@ func (h *generationHost) PostProcessTextResult(userID string, input generation.I
 		}
 	}
 	if promptTemplateOperation != "" {
-		return validatePromptTemplateResult(promptTemplateOperation, result)
+		return prompts.ValidatePromptTemplateResult(promptTemplateOperation, result)
 	}
 	return nil
 }

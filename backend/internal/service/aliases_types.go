@@ -6,6 +6,7 @@ import (
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/prompts"
 )
 
 type AgentAvatarBundleManifest = app.AgentAvatarBundleManifest
@@ -97,28 +98,13 @@ type (
 	ArkPrivateAssetSettingRequest          = app.ArkPrivateAssetSettingRequest
 	ArkPrivateAssetSyncResult              = app.ArkPrivateAssetSyncResult
 	AssetCandidateInput                    = app.AssetCandidateInput
-	AssetsSyncRequest                      = app.AssetsSyncRequest
 	AuthError                              = app.AuthError
 	BillingOrderPage                       = app.BillingOrderPage
 	BindCharacterVoiceRequest              = app.BindCharacterVoiceRequest
 	BulkDisableUsersRequest                = app.BulkDisableUsersRequest
 	BulkDisableUsersResult                 = app.BulkDisableUsersResult
-	CanvasLibraryPage                      = app.CanvasLibraryPage
-	CanvasLibrarySummary                   = app.CanvasLibrarySummary
-	CanvasOperationsRequest                = app.CanvasOperationsRequest
-	CanvasReferenceMigrationPreview        = app.CanvasReferenceMigrationPreview
-	CanvasReferenceMigrationRequest        = app.CanvasReferenceMigrationRequest
-	CanvasShotMigrationPreview             = app.CanvasShotMigrationPreview
-	CanvasShotMigrationRequest             = app.CanvasShotMigrationRequest
-	CanvasShotMigrationResult              = app.CanvasShotMigrationResult
-	CanvasShotMigrationRollbackRequest     = app.CanvasShotMigrationRollbackRequest
-	CanvasShotMigrationRollbackResult      = app.CanvasShotMigrationRollbackResult
 	CanvasStoryboardSplitRequest           = app.CanvasStoryboardSplitRequest
 	CanvasStoryboardSplitResult            = app.CanvasStoryboardSplitResult
-	CanvasEditLeaseRequest                 = app.CanvasEditLeaseRequest
-	CanvasHistoryList                      = app.CanvasHistoryList
-	CanvasShareRequest                     = app.CanvasShareRequest
-	CanvasShareStatus                      = app.CanvasShareStatus
 	CapabilityMatch                        = app.CapabilityMatch
 	CapabilitySpec                         = app.CapabilitySpec
 	ChannelModelCatalogDefaultParameters   = app.ChannelModelCatalogDefaultParameters
@@ -143,7 +129,7 @@ type (
 	CharacterRepresentationInput           = app.CharacterRepresentationInput
 	CharacterRepresentationSummary         = app.CharacterRepresentationSummary
 	CharacterVoiceSummary                  = app.CharacterVoiceSummary
-	CompiledPrompt                         = app.CompiledPrompt
+	CompiledPrompt                         = prompts.CompiledPrompt
 	ConfirmProjectAssetCandidateRequest    = app.ConfirmProjectAssetCandidateRequest
 	CreateAdminUserRequest                 = app.CreateAdminUserRequest
 	CreateAnnouncementRequest              = app.CreateAnnouncementRequest
@@ -242,13 +228,12 @@ type (
 	ProjectUnitSummaries                   = app.ProjectUnitSummaries
 	ProjectUnitWorkspace                   = app.ProjectUnitWorkspace
 	ProjectWorkflowDetail                  = app.ProjectWorkflowDetail
-	PromptOperationDefinition              = app.PromptOperationDefinition
-	PromptTemplateRequest                  = app.PromptTemplateRequest
-	PromptTemplateVariable                 = app.PromptTemplateVariable
+	PromptOperationDefinition              = prompts.PromptOperationDefinition
+	PromptTemplateRequest                  = prompts.PromptTemplateRequest
+	PromptTemplateVariable                 = prompts.PromptTemplateVariable
 	ProviderTaskQueryResult                = app.ProviderTaskQueryResult
 	PublicAppearanceSetting                = app.PublicAppearanceSetting
 	PublicArkPrivateAssetSetting           = app.PublicArkPrivateAssetSetting
-	PublicCanvasShare                      = app.PublicCanvasShare
 	PublicChannelCatalog                   = app.PublicChannelCatalog
 	PublicChannelModel                     = app.PublicChannelModel
 	PublicChannelModelPrice                = app.PublicChannelModelPrice
@@ -277,6 +262,7 @@ type (
 	ResolveBillingBatchResult              = app.ResolveBillingBatchResult
 	ResolveBillingRequest                  = app.ResolveBillingRequest
 	ResourceDelivery                       = app.ResourceDelivery
+	ResourceAccessResult                   = app.ResourceAccessResult
 	ResourceAccessOptions                  = app.ResourceAccessOptions
 	ResourceAccessRequest                  = app.ResourceAccessRequest
 	ResourceAccess                         = app.ResourceAccess
@@ -295,8 +281,8 @@ type (
 	Service                                = app.Service
 	ShotRevisionInput                      = app.ShotRevisionInput
 	StorageMigrationSummary                = app.StorageMigrationSummary
-	StyleProfileFavoriteRequest            = app.StyleProfileFavoriteRequest
-	StyleProfileRequest                    = app.StyleProfileRequest
+	StyleProfileFavoriteRequest            = prompts.StyleProfileFavoriteRequest
+	StyleProfileRequest                    = prompts.StyleProfileRequest
 	SystemPerformanceCacheGroup            = app.SystemPerformanceCacheGroup
 	SystemPerformanceDisk                  = app.SystemPerformanceDisk
 	SystemPerformanceHost                  = app.SystemPerformanceHost
@@ -334,10 +320,8 @@ type (
 	UserAnnouncementFeed                   = app.UserAnnouncementFeed
 	UserAssetPage                          = app.UserAssetPage
 	UserAssetPageFilter                    = app.UserAssetPageFilter
-	UserDataSnapshot                       = app.UserDataSnapshot
-	UserDataSummary                        = app.UserDataSummary
-	UserPromptCustomizationRequest         = app.UserPromptCustomizationRequest
-	UserPromptPreference                   = app.UserPromptPreference
+	UserPromptCustomizationRequest         = prompts.UserPromptCustomizationRequest
+	UserPromptPreference                   = prompts.UserPromptPreference
 	VideoBooleanConfig                     = generation.VideoBooleanConfig
 	VideoCapabilityConfig                  = generation.VideoCapabilityConfig
 	VideoDurationConfig                    = generation.VideoDurationConfig

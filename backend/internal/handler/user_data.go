@@ -17,7 +17,19 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service, ports UserDataPorts) {
+	registerUserResourceAccessRoutes(r, svc)
+	RegisterUserPromptRoutes(r, svc, ports.Prompts)
+	registerUserOSSSettingsRoutes(r, svc)
+	registerUserResourceReadRoutes(r, svc)
+	registerUserResourceImportRoutes(r, svc)
+	registerUserResourceDeliveryRoutes(r, svc, resourceFileHandler(svc))
+	RegisterUserAssetRoutes(r, svc, ports.Assets, ports.AssetLibrary, svc)
+	RegisterUserCanvasRoutes(r, svc, ports.Canvas, svc)
+	RegisterCanvasStoryboardRoutes(r, svc, ports.Storyboard, svc)
+}
+
+func registerUserResourceAccessRoutes(r *gin.RouterGroup, svc ResourceAccessBatchPort) {
 	r.POST("/resources/access", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -37,89 +49,9 @@ func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"items": result})
 	})
-	r.POST("/assets/batch-delete", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
-		var ids []string
-		if err := c.ShouldBindJSON(&ids); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		if err := svc.PurgeUserAssets(user.ID, ids); err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"ids": ids})
-	})
-	r.POST("/assets/batch", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
-		var req struct {
-			IDs []string `json:"ids"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		assets, err := svc.UserAssetsByIDs(user.ID, req.IDs)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"assets": assets})
-	})
-	r.GET("/settings/prompt-templates", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		preferences, err := svc.UserPromptPreferences(user)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"preferences": preferences})
-	})
-	r.PATCH("/settings/prompt-templates/:operation", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.UserPromptCustomizationRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		customization, err := svc.UpdateUserPromptCustomization(user, c.Param("operation"), req)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"customization": customization})
-	})
-	r.DELETE("/settings/prompt-templates/:operation", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		if err := svc.ResetUserPromptCustomization(user, c.Param("operation")); err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"ok": true})
-	})
+}
+
+func registerUserOSSSettingsRoutes(r *gin.RouterGroup, svc UserOSSSettingsPort) {
 	r.GET("/settings/oss", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -174,6 +106,9 @@ func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, result)
 	})
+}
+
+func registerUserResourceReadRoutes(r *gin.RouterGroup, svc UserResourceReadPort) {
 	r.GET("/resources", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -205,6 +140,9 @@ func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"usage": usage})
 	})
+}
+
+func registerUserResourceImportRoutes(r *gin.RouterGroup, svc UserResourceImportPort) {
 	r.POST("/resources/:id/ark-private-asset", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -283,6 +221,9 @@ func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"resource": resource})
 	})
+}
+
+func registerUserResourceDeliveryRoutes(r *gin.RouterGroup, svc UserResourceDeliveryPort, fileHandler gin.HandlerFunc) {
 	r.GET("/resources/:id", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -296,7 +237,7 @@ func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"resource": resource})
 	})
-	r.GET("/resources/:id/file", resourceFileHandler(svc))
+	r.GET("/resources/:id/file", fileHandler)
 	publicResourceHandler := func(c *gin.Context) {
 		options := resourceAccessOptions(c)
 		delivery, err := svc.PreparePublicResourceDelivery(c.Param("id"), c.Query("expires"), c.Query("signature"), options, c.GetHeader("Range"))
@@ -312,375 +253,6 @@ func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 	// http.ServeContent 对 HEAD 只回响应头，不传正文。
 	r.HEAD("/public/resources/:id/file", publicResourceHandler)
 	r.HEAD("/public/resources/:id/file/:filename", publicResourceHandler)
-	r.GET("/assets", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		if _, paged := c.GetQuery("page"); paged || hasUserAssetPageFilters(c) {
-			page, pageSize, pageErr := parsePaginationQuery(c, 40)
-			if pageErr != nil {
-				fail(c, http.StatusBadRequest, pageErr)
-				return
-			}
-			var folderID *string
-			if value, present := c.GetQuery("folderId"); present {
-				folderID = &value
-			}
-			assets, pageErr := svc.UserAssetsPage(user.ID, page, pageSize, service.UserAssetPageFilter{
-				Kind: c.Query("kind"), Category: c.Query("category"), FolderID: folderID,
-				Uncategorized: c.Query("uncategorized") == "1", Status: c.Query("status"), Query: c.Query("q"),
-			})
-			if pageErr != nil {
-				failService(c, pageErr)
-				return
-			}
-			ok(c, assets)
-			return
-		}
-		assets, err := svc.UserAssetSummaries(user.ID)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"assets": assets})
-	})
-	r.GET("/asset-folders", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		folders, err := svc.AssetFolders(user.ID)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"folders": folders})
-	})
-	r.POST("/asset-folders", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		var req service.CreateAssetFolderRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		folder, err := svc.CreateAssetFolder(user.ID, req)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"folder": folder})
-	})
-	r.PATCH("/asset-folders/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		var req service.UpdateAssetFolderRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		folder, err := svc.UpdateAssetFolder(user.ID, c.Param("id"), req)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"folder": folder})
-	})
-	r.DELETE("/asset-folders/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		if err := svc.DeleteAssetFolder(user.ID, c.Param("id")); err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"id": c.Param("id")})
-	})
-	r.PATCH("/assets/folder", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		var req service.MoveUserAssetsRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		if err := svc.MoveUserAssetsToFolder(user.ID, req); err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"assetIds": req.AssetIDs, "folderId": req.FolderID})
-	})
-	r.GET("/user-data/snapshot", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		snapshot, err := svc.UserDataSnapshot(user.ID)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, snapshot)
-	})
-	r.GET("/assets/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		asset, err := svc.UserAsset(user.ID, c.Param("id"))
-		if err != nil {
-			fail(c, http.StatusNotFound, err)
-			return
-		}
-		ok(c, gin.H{"asset": asset})
-	})
-	r.PUT("/assets/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "assets-write:"+user.ID, policy.Request.AssetWritePerMinute, time.Minute) {
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 5<<20)
-		var req struct {
-			Asset json.RawMessage `json:"asset"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		var identity struct {
-			ID string `json:"id"`
-		}
-		if json.Unmarshal(req.Asset, &identity) != nil || identity.ID != c.Param("id") {
-			fail(c, http.StatusBadRequest, service.BadAuthRequest("素材 ID 与请求路径不一致"))
-			return
-		}
-		asset, err := svc.UpsertUserAsset(user.ID, req.Asset)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"asset": asset})
-	})
-	r.DELETE("/assets/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		if err := svc.PurgeUserAsset(user.ID, c.Param("id")); err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"id": c.Param("id")})
-	})
-	r.GET("/canvas-projects", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		if c.Query("page") != "" {
-			page, pageSize, pageErr := parsePaginationQuery(c, 40)
-			if pageErr != nil {
-				fail(c, http.StatusBadRequest, pageErr)
-				return
-			}
-			result, pageErr := svc.UserCanvasProjectsPage(user.ID, page, pageSize, c.Query("projectId"), c.Query("q"), c.Query("sort"))
-			if pageErr != nil {
-				failService(c, pageErr)
-				return
-			}
-			ok(c, result)
-			return
-		}
-		projects, err := svc.UserCanvasProjectSummaries(user.ID)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"projects": projects})
-	})
-	r.GET("/canvas-projects/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		metadata, err := svc.UserCanvasProjectMetadata(user.ID, c.Param("id"))
-		if err != nil {
-			fail(c, http.StatusNotFound, err)
-			return
-		}
-		etag := canvasProjectResponseETag(metadata)
-		c.Header("ETag", etag)
-		c.Header("Cache-Control", "private, no-cache")
-		addVaryHeader(c, "Accept-Encoding")
-		if ifNoneMatch(c.GetHeader("If-None-Match"), etag) {
-			c.Status(http.StatusNotModified)
-			return
-		}
-		project, err := svc.UserCanvasProject(user.ID, c.Param("id"))
-		if err != nil {
-			fail(c, http.StatusNotFound, err)
-			return
-		}
-		okCanvasProject(c, project)
-	})
-	r.GET("/canvas-projects/:id/sync-status", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		status, err := svc.UserCanvasSyncStatus(user.ID, c.Param("id"))
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		c.Header("Cache-Control", "no-store")
-		ok(c, status)
-	})
-	r.POST("/canvas-projects/:id/edit-lease", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		if !enforceRateLimit(c, "canvas-lease:"+user.ID, 240, time.Minute) {
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
-		var req service.CanvasEditLeaseRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, service.BadAuthRequest("编辑租约请求格式错误"))
-			return
-		}
-		result, err := svc.ChangeUserCanvasEditLease(user.ID, c.Param("id"), req)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		c.Header("Cache-Control", "no-store")
-		ok(c, result)
-	})
-	r.PATCH("/canvas-projects/:id/operations", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "canvas-write:"+user.ID, policy.Request.CanvasWritePerMinute, time.Minute) {
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 5<<20)
-		var req service.CanvasOperationsRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, service.BadAuthRequest("画布操作请求格式错误"))
-			return
-		}
-		project, err := svc.ApplyUserCanvasOperations(user.ID, c.Param("id"), req)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"project": project, "mutationId": req.MutationID})
-	})
-	// 旧版画布的一次性引用规范化：GET 预览冲突，POST 按选择写入（整份保存并留历史快照）。
-	r.GET("/canvas-projects/:id/reference-migration", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		preview, err := svc.PreviewCanvasReferenceMigration(user.ID, c.Param("id"))
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, preview)
-	})
-	r.POST("/canvas-projects/:id/reference-migration", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "canvas-write:"+user.ID, policy.Request.CanvasWritePerMinute, time.Minute) {
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
-		var req service.CanvasReferenceMigrationRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, service.BadAuthRequest("引用迁移请求格式错误"))
-			return
-		}
-		project, err := svc.MigrateCanvasReferences(user.ID, c.Param("id"), req)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"project": project})
-	})
-	// 分镜拆镜脚本：服务端从画布组装提示词并提交任务，任务结束后由画布任务写回分镜行。
-	// quoteOnly=true 只报价；rowIds 非空表示局部重拆这几行（必须连续且未锁定）。
-	r.POST("/canvas-projects/:id/storyboard/split", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "canvas-write:"+user.ID, policy.Request.CanvasWritePerMinute, time.Minute) {
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
-		var req service.CanvasStoryboardSplitRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, service.BadAuthRequest("拆镜请求格式错误"))
-			return
-		}
-		result, err := svc.SplitCanvasStoryboard(c.Request.Context(), user.ID, c.Param("id"), req)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, result)
-	})
-	r.DELETE("/canvas-projects/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		if err := svc.DeleteUserCanvasProject(user.ID, c.Param("id")); err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"id": c.Param("id")})
-	})
 }
 
 func hasUserAssetPageFilters(c *gin.Context) bool {

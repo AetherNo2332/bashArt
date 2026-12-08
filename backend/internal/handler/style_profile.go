@@ -8,14 +8,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterStyleProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterStyleProfileRoutes(r *gin.RouterGroup, users CurrentUserReader, port StyleProfilePort) {
 	r.GET("/style-profiles", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		profiles, err := svc.ListStyleProfiles(user.ID)
+		profiles, err := port.ListStyleProfiles(user.ID)
 		if err != nil {
 			failService(c, err)
 			return
@@ -23,7 +23,7 @@ func RegisterStyleProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"profiles": profiles})
 	})
 	r.POST("/style-profiles", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -34,7 +34,7 @@ func RegisterStyleProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		profile, err := svc.CreateStyleProfile(user.ID, req)
+		profile, err := port.CreateStyleProfile(user.ID, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -42,7 +42,7 @@ func RegisterStyleProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"profile": profile})
 	})
 	r.PATCH("/style-profiles/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -53,7 +53,7 @@ func RegisterStyleProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		profile, err := svc.UpdateStyleProfile(user.ID, c.Param("id"), req)
+		profile, err := port.UpdateStyleProfile(user.ID, c.Param("id"), req)
 		if service.IsProjectNotFound(err) {
 			fail(c, http.StatusNotFound, err)
 			return
@@ -65,7 +65,7 @@ func RegisterStyleProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"profile": profile})
 	})
 	r.PATCH("/style-profiles/:id/favorite", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -75,7 +75,7 @@ func RegisterStyleProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		if err := svc.SetStyleProfileFavorite(user.ID, c.Param("id"), req.Favorite); service.IsProjectNotFound(err) {
+		if err := port.SetStyleProfileFavorite(user.ID, c.Param("id"), req.Favorite); service.IsProjectNotFound(err) {
 			fail(c, http.StatusNotFound, err)
 			return
 		} else if err != nil {
@@ -85,12 +85,12 @@ func RegisterStyleProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"id": c.Param("id"), "favorite": req.Favorite})
 	})
 	r.POST("/style-profiles/:id/use", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.TouchStyleProfile(user.ID, c.Param("id")); service.IsProjectNotFound(err) {
+		if err := port.TouchStyleProfile(user.ID, c.Param("id")); service.IsProjectNotFound(err) {
 			fail(c, http.StatusNotFound, err)
 			return
 		} else if err != nil {
@@ -100,12 +100,12 @@ func RegisterStyleProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"id": c.Param("id")})
 	})
 	r.DELETE("/style-profiles/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.DeleteStyleProfile(user.ID, c.Param("id")); service.IsProjectNotFound(err) {
+		if err := port.DeleteStyleProfile(user.ID, c.Param("id")); service.IsProjectNotFound(err) {
 			fail(c, http.StatusNotFound, err)
 			return
 		} else if err != nil {

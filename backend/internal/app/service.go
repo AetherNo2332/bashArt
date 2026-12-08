@@ -24,7 +24,6 @@ import (
 	"yingce/backend/internal/observability"
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/platform"
-	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/providercatalog"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/sms"
@@ -89,7 +88,6 @@ type Service struct {
 	geminiCacheLocks         map[string]*geminiCacheKeyLock
 	routeCatalogRetryAt      time.Time
 	routeCatalogRefreshError error
-	prompts                  *prompts.Service
 	generation               *generation.Engine
 	auth                     *auth.Service
 	sms                      *sms.Service
@@ -258,7 +256,6 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.taskWorkerCoordinator = newTaskWorkerCoordinator(service)
 	service.taskLifecycleCoordinator = newTaskLifecycleCoordinator(service)
 	service.GenerationEngine()
-	service.prompts = prompts.New(service.repo, promptAdminGate{svc: service})
 	service.auth = auth.New(service.repo, authHost{svc: service}, nil)
 	service.sms = service.newSMSDomain()
 	service.auth.SetSMSDelivery(service.sms)

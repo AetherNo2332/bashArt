@@ -5,16 +5,14 @@ import (
 	"strconv"
 	"strings"
 
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/kernel"
 
 	"github.com/gin-gonic/gin"
 )
 
 // registerCanvasEventsRoute 挂载画布命令事件公共读面（PR189 D1）。
 // 由 RegisterCanvasAPI 在 canvas 路由分组（history/realtime 旁）调用一次；
-// 不放进 RegisterUserDataRoutes：该文件与其中函数的行数已被架构守卫
-// baseline 冻结，加行即违规。路由必须与 openapi.yaml 的
-// /canvas-projects/{id}/events 保持一致（合同守卫）。
+// 路由必须与 openapi.yaml 的 /canvas-projects/{id}/events 保持一致。
 func registerCanvasEventsRoute(r *gin.RouterGroup, identity CurrentUserReader, events CanvasEventsPort) {
 	r.GET("/canvas-projects/:id/events", canvasEventsHandler(identity, events))
 }
@@ -49,14 +47,14 @@ func parseCanvasEventsQuery(c *gin.Context) (after int64, epoch string, limit in
 	if raw := strings.TrimSpace(c.Query("after")); raw != "" {
 		parsed, parseErr := strconv.ParseInt(raw, 10, 64)
 		if parseErr != nil {
-			return 0, "", 0, service.BadAuthRequest("事件游标无效")
+			return 0, "", 0, kernel.BadAuthRequest("事件游标无效")
 		}
 		after = parsed
 	}
 	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
 		parsed, parseErr := strconv.Atoi(raw)
 		if parseErr != nil {
-			return 0, "", 0, service.BadAuthRequest("事件页大小无效")
+			return 0, "", 0, kernel.BadAuthRequest("事件页大小无效")
 		}
 		limit = parsed
 	}

@@ -16,7 +16,7 @@ func TestUserCanvasLibraryPageIsBoundedAndScoped(t *testing.T) {
 		seedAppCanvasDoc(t, db, &project, `{"nodes":[{"id":"image","type":"image","metadata":{"storageKey":"resource:preview","content":"secret-inline-media","prompt":"secret-prompt"}}],"chatSessions":["secret-chat"]}`)
 	}
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "foreign", UserID: "other", Title: "Foreign"}, `{}`)
-	page, err := service.UserCanvasProjectsPage("owner", 1, 999, "", "", "name")
+	page, err := service.Canvas().UserCanvasProjectsPage("owner", 1, 999, "", "", "name")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,11 +30,11 @@ func TestUserCanvasLibraryPageIsBoundedAndScoped(t *testing.T) {
 	if strings.Contains(string(encoded), "secret") || strings.Contains(string(encoded), "foreign") {
 		t.Fatal("page exposed full payload or another account")
 	}
-	last, err := service.UserCanvasProjectsPage("owner", 2, 50, "", "", "name")
+	last, err := service.Canvas().UserCanvasProjectsPage("owner", 2, 50, "", "", "name")
 	if err != nil || len(last.Projects) != 5 || last.HasMore {
 		t.Fatalf("last page: %+v %v", last, err)
 	}
-	filtered, err := service.UserCanvasProjectsPage("owner", 1, 40, "", "Title 04", "name")
+	filtered, err := service.Canvas().UserCanvasProjectsPage("owner", 1, 40, "", "Title 04", "name")
 	if err != nil || filtered.Total != 1 || filtered.Projects[0].NodeCount != 1 {
 		t.Fatalf("filter: %+v %v", filtered, err)
 	}
@@ -47,7 +47,7 @@ func TestUserAssetsBatchIsBoundedAndScoped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	assets, err := service.UserAssetsByIDs("owner", []string{"owner", "owner", "other", "missing"})
+	assets, err := service.Canvas().UserAssetsByIDs("owner", []string{"owner", "owner", "other", "missing"})
 	if err != nil || len(assets) != 1 {
 		t.Fatalf("unexpected assets: %s %v", assets, err)
 	}
@@ -58,14 +58,14 @@ func TestUserAssetsBatchIsBoundedAndScoped(t *testing.T) {
 	if _, ok := payload["tags"]; !ok {
 		t.Fatalf("client payload missing tags: %s", assets[0])
 	}
-	empty, err := service.UserAssetsByIDs("owner", nil)
+	empty, err := service.Canvas().UserAssetsByIDs("owner", nil)
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("empty IDs must not list account: %s %v", empty, err)
 	}
-	if _, err := service.UserAssetsByIDs("owner", make([]string, 101)); err == nil {
+	if _, err := service.Canvas().UserAssetsByIDs("owner", make([]string, 101)); err == nil {
 		t.Fatal("expected batch limit")
 	}
-	if _, err := service.UserAssetsByIDs("owner", []string{" "}); err == nil {
+	if _, err := service.Canvas().UserAssetsByIDs("owner", []string{" "}); err == nil {
 		t.Fatal("expected invalid ID error")
 	}
 }
@@ -83,12 +83,14 @@ func TestUploadedProjectAssetReadPathsReturnWritableDocument(t *testing.T) {
 	}
 	paths := map[string]func() ([]json.RawMessage, error){
 		"detail": func() ([]json.RawMessage, error) {
-			raw, err := service.UserAsset("owner", asset.ID)
+			raw, err := service.Canvas().UserAsset("owner", asset.ID)
 			return []json.RawMessage{raw}, err
 		},
-		"batch": func() ([]json.RawMessage, error) { return service.UserAssetsByIDs("owner", []string{asset.ID}) },
+		"batch": func() ([]json.RawMessage, error) {
+			return service.Canvas().UserAssetsByIDs("owner", []string{asset.ID})
+		},
 		"snapshot": func() ([]json.RawMessage, error) {
-			snapshot, err := service.UserDataSnapshot("owner")
+			snapshot, err := service.Canvas().UserDataSnapshot("owner")
 			return snapshot.Assets, err
 		},
 		"page": func() ([]json.RawMessage, error) {

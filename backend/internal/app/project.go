@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
 	"yingce/backend/internal/model"
 	projectmod "yingce/backend/internal/project"
+	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/repository"
-
-	"gorm.io/gorm"
 )
 
 type CreateProjectRequest struct {
@@ -233,12 +233,12 @@ func (s *Service) CreateProject(userID string, req CreateProjectRequest) (model.
 	if sourceType == "" {
 		sourceType = "blank"
 	}
-	styleProfileJSON, err := validateStyleProfileJSON(req.StyleProfileJSON)
+	styleProfileJSON, err := prompts.ValidateStyleProfileJSON(req.StyleProfileJSON)
 	if err != nil {
 		return model.Project{}, BadAuthRequest(err.Error())
 	}
 	stylePresetID := strings.TrimSpace(req.StylePresetID)
-	if err := validateStyleProfilePreset(stylePresetID, styleProfileJSON); err != nil {
+	if err := prompts.ValidateStyleProfilePreset(stylePresetID, styleProfileJSON); err != nil {
 		return model.Project{}, BadAuthRequest(err.Error())
 	}
 	now := time.Now()
@@ -311,7 +311,7 @@ func (s *Service) UpdateProject(userID string, id string, req UpdateProjectReque
 		project.StylePresetID = strings.TrimSpace(*req.StylePresetID)
 	}
 	if req.StyleProfileJSON != nil {
-		styleProfileJSON, profileErr := validateStyleProfileJSON(*req.StyleProfileJSON)
+		styleProfileJSON, profileErr := prompts.ValidateStyleProfileJSON(*req.StyleProfileJSON)
 		if profileErr != nil {
 			return model.Project{}, BadAuthRequest(profileErr.Error())
 		}
@@ -331,7 +331,7 @@ func (s *Service) UpdateProject(userID string, id string, req UpdateProjectReque
 		}
 		project.DefaultVideoModel = defaultVideoModel
 	}
-	if err := validateStyleProfilePreset(project.StylePresetID, project.StyleProfileJSON); err != nil {
+	if err := prompts.ValidateStyleProfilePreset(project.StylePresetID, project.StyleProfileJSON); err != nil {
 		return model.Project{}, BadAuthRequest(err.Error())
 	}
 	if status := model.ProjectStatus(strings.TrimSpace(req.Status)); status != "" {

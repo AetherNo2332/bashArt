@@ -19,6 +19,7 @@ import (
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/logging"
+	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 	"yingce/backend/internal/skills"
@@ -348,7 +349,7 @@ func initializeBuiltinCatalogs(svc *service.Service, repo *repository.Repository
 	if err := svc.EnsureDefaultUserGroup(); err != nil {
 		return err
 	}
-	if err := svc.EnsureDefaultPromptTemplates(); err != nil {
+	if err := prompts.New(repo, nil).EnsureDefaultPromptTemplates(); err != nil {
 		return err
 	}
 	if _, err := svc.EnsureBundledEcommerceKnowledge(); err != nil {
