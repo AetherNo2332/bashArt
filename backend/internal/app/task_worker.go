@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	taskmod "yingce/backend/internal/task"
@@ -19,6 +20,7 @@ const newAPIChannel2TaskSyncMaxAge = 5 * time.Minute
 // taskWorkerCoordinator 收敛任务领取、租约维护和执行结果落库，避免 Service 同时承担 worker 生命周期与业务命令。
 type taskWorkerCoordinator struct {
 	service *Service
+	media   *assets.MediaIngestor
 }
 
 const workerSlotLeaseDuration = time.Minute
@@ -37,6 +39,14 @@ func (s *Service) taskWorker() *taskWorkerCoordinator {
 
 func (s *Service) SetTaskWorkerDelivery(d taskmod.WorkerDelivery) {
 	s.taskWorkerDelivery = d
+}
+
+// ConfigureMediaIngestor is called by cmd/server before workers start.
+func (s *Service) ConfigureMediaIngestor(ingestor *assets.MediaIngestor) {
+	if s.taskWorkerCoordinator == nil {
+		s.taskWorkerCoordinator = newTaskWorkerCoordinator(s)
+	}
+	s.taskWorkerCoordinator.media = ingestor
 }
 
 // wakeTaskDispatcher lets newly persisted work enter execution immediately;

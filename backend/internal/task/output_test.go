@@ -10,14 +10,14 @@ import (
 func TestSummaryProjectsBillingPreviewAndContext(t *testing.T) {
 	value := model.Task{
 		ID: "task-1", Type: "canvas_video", Status: model.TaskStatusFailed, Prompt: "prompt",
-		Error: "sensitive_words_detected", ResultJSON: `{"video":"https://cdn.example/a.mp4","posterUrl":"https://cdn.example/p.jpg"}`,
+		Error: "sensitive_words_detected", ResultJSON: `{"video":"/api/resources/video-1/file","posterUrl":"/api/resources/poster-1/file"}`,
 		MediaRecoveryJSON: "{}", CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	summary := SummaryOf(value)
 	if summary.ErrorCode != ContentModerationErrorCode || !summary.CanRecoverMedia {
 		t.Fatalf("moderation/recovery not projected: %+v", summary)
 	}
-	if summary.PreviewKind != "video" || summary.PreviewURL != "https://cdn.example/a.mp4" || summary.PreviewPosterURL != "https://cdn.example/p.jpg" {
+	if summary.PreviewKind != "video" || summary.PreviewMedia == nil || summary.PreviewMedia.ResourceID != "video-1" || summary.PreviewPosterMedia == nil || summary.PreviewPosterMedia.ResourceID != "poster-1" {
 		t.Fatalf("preview not projected: %+v", summary)
 	}
 	if summary.ClientOperationID != "" {

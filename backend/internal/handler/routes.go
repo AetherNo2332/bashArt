@@ -114,7 +114,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, task)
 	})
 	r.GET("/tasks", handleTaskListRoute(svc))
-	r.GET("/tasks/:id", handleTaskDetailRoute(svc))
+	registerTaskReadRoutes(r, svc)
 	r.POST("/tasks/:id/text-deltas", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {

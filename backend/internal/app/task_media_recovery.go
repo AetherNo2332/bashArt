@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/audit"
 	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/model"
@@ -113,6 +114,9 @@ func recoverProtocolMedia(ctx context.Context, config providerConfig, mode strin
 	}
 	if task.MediaRecoveryJSON != "" {
 		result, err := s.resumeTaskMedia(ctx, task)
+		return result, true, err
+	}
+	if result, ok, err := s.planBrowserTaskMedia(ctx, task, config, mode, references); ok || err != nil {
 		return result, true, err
 	}
 	checkpoint := &mediaCheckpoint{Mode: mode, StartedAt: time.Now()}
@@ -237,7 +241,7 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 			}
 		}
 		url := resourceFileURL(resource.ID)
-		items = append(items, map[string]interface{}{"dataUrl": url, "url": url, "resourceId": resource.ID, "storageKey": "resource:" + resource.ID, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs})
+		items = append(items, map[string]interface{}{"mediaDescriptor": assets.StoredMediaDescriptor(resource), "dataUrl": url, "url": url, "resourceId": resource.ID, "storageKey": "resource:" + resource.ID, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs})
 	}
 	result = map[string]interface{}{"mode": checkpoint.Mode}
 	if checkpoint.Mode == "image" {

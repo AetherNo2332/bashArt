@@ -40,9 +40,9 @@ type Summary struct {
 	ProviderCancelRequestedAt *time.Time                 `json:"providerCancelRequestedAt,omitempty"`
 	ProviderCancelledAt       *time.Time                 `json:"providerCancelledAt,omitempty"`
 	ErrorCode                 string                     `json:"errorCode,omitempty"`
-	PreviewURL                string                     `json:"previewUrl,omitempty"`
+	PreviewMedia              *assets.MediaDescriptor    `json:"previewMedia,omitempty"`
 	PreviewKind               string                     `json:"previewKind,omitempty"`
-	PreviewPosterURL          string                     `json:"previewPosterUrl,omitempty"`
+	PreviewPosterMedia        *assets.MediaDescriptor    `json:"previewPosterMedia,omitempty"`
 	Attempts                  int                        `json:"attempts"`
 	StartedAt                 *time.Time                 `json:"startedAt"`
 	CompletedAt               *time.Time                 `json:"completedAt"`
@@ -117,7 +117,7 @@ func SummaryOf(value model.Task) Summary {
 	if IsContentModerationFailure(value.Error) {
 		errorCode = ContentModerationErrorCode
 	}
-	previewURL, previewKind, previewPosterURL := MediaPreviewWithPoster(value.ResultJSON, value.Type)
+	previewMedia, previewKind, previewPosterMedia := summaryMedia(value.ResultJSON, value.Type)
 	return Summary{
 		ID:                        value.ID,
 		ClientOperationID:         InputClientOperationID(value.InputJSON),
@@ -140,9 +140,9 @@ func SummaryOf(value model.Task) Summary {
 		ProviderCancelRequestedAt: value.ProviderCancelRequestedAt,
 		ProviderCancelledAt:       value.ProviderCancelledAt,
 		ErrorCode:                 errorCode,
-		PreviewURL:                previewURL,
+		PreviewMedia:              previewMedia,
 		PreviewKind:               previewKind,
-		PreviewPosterURL:          previewPosterURL,
+		PreviewPosterMedia:        previewPosterMedia,
 		Attempts:                  value.Attempts,
 		StartedAt:                 value.StartedAt,
 		CompletedAt:               value.CompletedAt,
@@ -246,97 +246,4 @@ func SanitizeUserVisibleError(value string) string {
 // IsContentModerationFailure 判断错误文本是否命中内容审核稳定错误码。
 func IsContentModerationFailure(value string) bool {
 	return strings.Contains(strings.ToLower(value), ContentModerationErrorCode)
-}
-
-func MediaPreview(raw string, taskType string) (string, string) {
-	previewURL, previewKind, _ := MediaPreviewWithPoster(raw, taskType)
-	return previewURL, previewKind
-}
-
-func MediaPreviewWithPoster(raw string, taskType string) (string, string, string) {
-	if strings.TrimSpace(raw) == "" {
-		return "", "", ""
-	}
-	var payload any
-	if json.Unmarshal([]byte(raw), &payload) != nil {
-		return "", "", ""
-	}
-	defaultKind := "image"
-	if strings.Contains(strings.ToLower(taskType), "video") {
-		defaultKind = "video"
-	}
-	previewURL, previewKind := findMediaPreview(payload, defaultKind)
-	posterURL := findMediaPoster(payload)
-	if previewKind == "image" && posterURL == "" {
-		posterURL = previewURL
-	}
-	return previewURL, previewKind, posterURL
-}
-
-func findMediaPoster(value any) string {
-	switch item := value.(type) {
-	case []any:
-		for _, child := range item {
-			if posterURL := findMediaPoster(child); posterURL != "" {
-				return posterURL
-			}
-		}
-	case map[string]any:
-		for _, key := range []string{"posterUrl", "posterURL", "thumbnailUrl", "thumbnailURL", "coverUrl", "coverURL", "poster", "thumbnail", "cover"} {
-			child, exists := item[key]
-			if !exists {
-				continue
-			}
-			if previewURL, previewKind := findMediaPreview(child, "image"); previewURL != "" && previewKind == "image" {
-				return previewURL
-			}
-		}
-		for _, child := range item {
-			if posterURL := findMediaPoster(child); posterURL != "" {
-				return posterURL
-			}
-		}
-	}
-	return ""
-}
-
-func findMediaPreview(value any, hint string) (string, string) {
-	switch item := value.(type) {
-	case string:
-		text := strings.TrimSpace(item)
-		if !assets.IsFileURL(text) && !strings.HasPrefix(text, "http://") && !strings.HasPrefix(text, "https://") {
-			return "", ""
-		}
-		kind := hint
-		lower := strings.ToLower(text)
-		if strings.Contains(lower, ".mp4") || strings.Contains(lower, ".webm") || strings.Contains(lower, ".mov") {
-			kind = "video"
-		} else if kind != "video" {
-			kind = "image"
-		}
-		return text, kind
-	case []any:
-		for _, child := range item {
-			if previewURL, previewKind := findMediaPreview(child, hint); previewURL != "" {
-				return previewURL, previewKind
-			}
-		}
-	case map[string]any:
-		for _, key := range []string{"images", "image", "video", "dataUrl", "url", "resultUrl", "outputUrl"} {
-			child, exists := item[key]
-			if !exists {
-				continue
-			}
-			childHint := hint
-			if key == "video" {
-				childHint = "video"
-			} else if key == "images" || key == "image" {
-				childHint = "image"
-			}
-			if previewURL, previewKind := findMediaPreview(child, childHint); previewURL != "" {
-				return previewURL, previewKind
-			}
-		}
-	}
-	return "", ""
 }

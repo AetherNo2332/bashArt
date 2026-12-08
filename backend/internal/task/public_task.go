@@ -16,6 +16,7 @@ func PublicTask(value model.Task) model.Task {
 	value.CanRecoverMedia = value.MediaRecoveryJSON != "" && value.Status == model.TaskStatusFailed
 	value.Diagnostic = ExecutionDiagnostic(&value)
 	value.InputJSON = PublicTaskInputJSON(value.InputJSON)
+	value.ResultJSON = publicTaskMediaJSON(value.ResultJSON)
 	// Task.Error 可能来自历史记录中的“前置原因；上游：原文”。
 	// 普通用户任务接口只返回可行动提示，完整上游诊断留在后台请求日志。
 	if strings.TrimSpace(value.Error) != "" {

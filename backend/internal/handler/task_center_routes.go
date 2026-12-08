@@ -8,6 +8,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func registerTaskReadRoutes(r *gin.RouterGroup, svc *service.Service) {
+	r.GET("/tasks/:id", handleTaskDetailRoute(svc))
+	r.GET("/tasks/:id/media/:outputId/key", handleTaskMediaKeyRoute(svc))
+}
+
 func handleTaskListRoute(svc *service.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -63,5 +68,26 @@ func handleTaskDetailRoute(svc *service.Service) gin.HandlerFunc {
 			return
 		}
 		ok(c, task)
+	}
+}
+
+func handleTaskMediaKeyRoute(svc *service.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		if !sameSiteResourceRequest(c.Request) {
+			failService(c, service.Forbidden("禁止跨站读取资源"))
+			return
+		}
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		key, err := svc.BrowserTaskMediaKey(user.ID, c.Param("id"), c.Param("outputId"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"key": key})
 	}
 }

@@ -148,7 +148,7 @@ func scanFrontend(root string) ([]touchpoint, error) {
 	script := filepath.Join(root, "backend/cmd/media-boundary-audit/scan-frontend.mjs")
 	args := append([]string{script, root}, frontendSymbols...)
 	command := exec.Command("node", args...)
-	command.Dir = root
+	command.Dir = filepath.Join(root, "web")
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
 	body, err := command.Output()

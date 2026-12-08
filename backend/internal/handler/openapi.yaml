@@ -3614,6 +3614,22 @@ paths:
           $ref: "#/components/responses/Error"
         "409":
           $ref: "#/components/responses/Error"
+  /tasks/{id}/media/{outputId}/key:
+    get:
+      tags: [tasks]
+      summary: 获取当前任务所有者的单产物浏览器解密密钥
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: path, name: outputId, required: true, schema: { type: string } }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "410":
+          $ref: "#/components/responses/Error"
   /tasks/{id}/recover-media:
     post:
       tags: [tasks]

@@ -154,3 +154,9 @@ P3 签名收紧（可并行）        P4 presigned 直传（最后）
 - `assets.Decide` 根据候选形态、上游鉴权、有效期和浏览器 CORS 探测结果分流。`MediaDescriptor` 使用 `direct`、`store`、`cleaned`。URL 交付封装 `sealed.iv` 和 `sealed.ciphertext`，均为无填充 base64url。AES-256-GCM 使用 96 位 IV、末尾认证标签和 AAD `bashart:media-descriptor:v1`。密文载荷含 `url`、Unix 毫秒 `expiresAt` 和随机 `nonce`。
 - 平台本地或代理路径的浏览器签名绑定会话、资源、变体和用途，浏览器资源路由检查 Referer 与 Fetch Metadata。提供给模型的链接采用独立签名域。资源策略仅签发有到期机制的 CDN 或源站地址。仅配置公开 CDN 时，公网源站可签名便回退到源站，源站私有时分发拒绝。已经公开的 CDN 地址需要由存储配置管理员撤销。
 - `MEDIA-W1-KEY`：浏览器 AES 解密原语已就绪，仍需接入专用交付密钥、非持久化字节交接与真实浏览器 CORS 验收。服务端设置加密密钥仅留在服务端。由 Wave 2/3 实现，验收须覆盖过期、跨会话和刷新丢失的路径。
+
+## 9. Wave 2 实施记录
+
+- 任务摘要使用 `previewMedia` 和 `previewPosterMedia`。任务详情过滤已知媒体结果字段内的外链与内联地址。手写图片协议把 URL 交给摄取决策和加密检查点，服务端保存走原有配额和资源链路。
+- 组合根注入 `assets.MediaIngestor`。浏览器密钥端点按账号、任务和单个产物授权。媒体架构门禁在注入后启用，S0 触点基线只减不增。
+- 首个可直取生产路径为浏览器显式声明协议支持、无项目或画布绑定的图片任务。签名和 CORS 不满足时回落长期存储。项目和画布绑定产物以及内联图片当前仍走持久资源路径。

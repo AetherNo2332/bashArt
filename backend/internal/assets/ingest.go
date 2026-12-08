@@ -21,6 +21,7 @@ type MediaCandidate struct {
 
 type IngestPolicy struct {
 	BrowserOrigin string
+	RequireStore  bool
 	// URLTTL caps delivery validity. If the provider omits expiry, a positive
 	// TTL is required and limits the descriptor's validity only.
 	URLTTL time.Duration
@@ -35,6 +36,7 @@ type DirectPlan struct {
 type StoreReason string
 
 const (
+	StoreRequired         StoreReason = "store_required"
 	StoreInvalidCandidate StoreReason = "invalid_candidate"
 	StoreHeaderAuth       StoreReason = "header_auth"
 	StorePrivateOrigin    StoreReason = "private_origin"
@@ -56,6 +58,9 @@ type IngestDecision struct {
 // Decide routes transient media without I/O. A StorePlan routes the original
 // candidate to the existing server-side path, which still validates it.
 func Decide(candidate MediaCandidate, policy IngestPolicy, now time.Time) IngestDecision {
+	if policy.RequireStore {
+		return storeMedia(StoreRequired)
+	}
 	if len(candidate.Bytes) > 0 {
 		return IngestDecision{Mode: MediaOriginDirect, Direct: &DirectPlan{Bytes: candidate.Bytes}}
 	}
