@@ -3,37 +3,12 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+
+	"yingce/backend/internal/agent/pi"
 )
 
 func decodePiNativePreparationMetadata(raw json.RawMessage, tokens int) (piNativePreparationMetadata, error) {
-	var prep piNativePreparationMetadata
-	if len(raw) > 64<<10 {
-		return prep, errPiNativePreparationTooLarge
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
-		return prep, errPiNativePreparationInvalid
-	}
-	allowed := map[string]bool{
-		"protocolVersion": true, "firstKeptEntryId": true, "tokensBefore": true, "isSplitTurn": true,
-		"messagesToSummarizeCount": true, "turnPrefixMessagesCount": true, "previousSummary": true, "fileOps": true,
-	}
-	for field := range fields {
-		if !allowed[field] {
-			return prep, errPiNativePreparationInvalid
-		}
-	}
-	for field := range allowed {
-		if _, ok := fields[field]; !ok {
-			return prep, errPiNativePreparationInvalid
-		}
-	}
-	if json.Unmarshal(raw, &prep) != nil || prep.ProtocolVersion != "canvas-pi-preparation/v1" ||
-		prep.FirstKeptEntryID == "" || prep.TokensBefore != tokens ||
-		prep.MessagesToSummarizeCount < 0 || prep.TurnPrefixMessagesCount < 0 {
-		return prep, errPiNativePreparationInvalid
-	}
-	return prep, nil
+	return pi.DecodePreparationMetadata(raw, tokens)
 }
 
 // cloudAgentNativeCompactionKeptIndex locates Pi's first kept entry among the

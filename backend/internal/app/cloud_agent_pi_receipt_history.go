@@ -2,38 +2,17 @@ package app
 
 import (
 	"encoding/json"
-	"reflect"
 
+	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/model"
 )
 
-type PiHistoricalToolReceipt struct {
-	RunID              string          `json:"runId"`
-	AssistantEntryID   string          `json:"assistantEntryId"`
-	AssistantTimestamp int64           `json:"assistantTimestamp"`
-	CallID             string          `json:"callId"`
-	Result             json.RawMessage `json:"result"`
-	IsError            bool            `json:"isError,omitempty"`
-}
+type PiHistoricalToolReceipt = pi.HistoricalToolReceipt
 
 // The assistant entry and model-task acknowledgement commit in one transaction.
 // Preserve that exact entry ID rather than guessing a batch from reused call IDs.
 func piCheckpointAssistantEntryID(input PiMessageCheckpoint) string {
-	var message any
-	if json.Unmarshal(input.Message, &message) != nil {
-		return ""
-	}
-	for _, raw := range input.SessionEntries {
-		var entry struct {
-			ID      string `json:"id"`
-			Type    string `json:"type"`
-			Message any    `json:"message"`
-		}
-		if json.Unmarshal(raw, &entry) == nil && entry.Type == "message" && reflect.DeepEqual(entry.Message, message) {
-			return entry.ID
-		}
-	}
-	return ""
+	return pi.CheckpointAssistantEntryID(input)
 }
 
 // piHistoricalFinishEnvelope is the shape of a stored Pi assistant message
@@ -97,14 +76,7 @@ func (s *Service) piHistoricalFinishReceipts(current *model.CloudAgentExecution,
 // finish_run idempotent recovery must compare the complete arguments, not just
 // the summary: a restored call cannot silently drop or rewrite continuation.
 func cloudAgentFinishArgumentsEquivalent(callArguments string, recorded json.RawMessage) bool {
-	if len(recorded) == 0 {
-		return false
-	}
-	var left, right any
-	if json.Unmarshal([]byte(callArguments), &left) != nil || json.Unmarshal(recorded, &right) != nil {
-		return false
-	}
-	return reflect.DeepEqual(left, right)
+	return pi.FinishArgumentsEquivalent(callArguments, recorded)
 }
 
 // piHistoricalRunState loads (once per run) the terminal Pi run of the same
@@ -136,40 +108,5 @@ func (s *Service) piHistoricalRunState(current *model.CloudAgentExecution, runID
 // Match results only within their assistant batch; providers can reuse call IDs
 // in later steps. Already complete history needs no database recovery or payload.
 func piMissingHistoricalFinishCalls(entries []PiAgentSessionEntry) map[string]bool {
-	missing := map[string]bool{}
-	pending := map[string]string{}
-	runID := ""
-	for _, entry := range entries {
-		var envelope struct {
-			ID      string `json:"id"`
-			Type    string `json:"type"`
-			Message struct {
-				Role       string          `json:"role"`
-				ToolCallID string          `json:"toolCallId"`
-				Content    json.RawMessage `json:"content"`
-			} `json:"message"`
-		}
-		if json.Unmarshal(entry.Entry, &envelope) != nil || envelope.Type != "message" {
-			continue
-		}
-		if envelope.Message.Role == "toolResult" && runID == entry.RunID {
-			delete(missing, pending[envelope.Message.ToolCallID])
-			continue
-		}
-		pending, runID = map[string]string{}, entry.RunID
-		if envelope.Message.Role != "assistant" {
-			continue
-		}
-		var parts []struct{ Type, ID, Name string }
-		if json.Unmarshal(envelope.Message.Content, &parts) != nil {
-			continue
-		}
-		for _, part := range parts {
-			if part.Type == "toolCall" && part.Name == "finish_run" {
-				key := entry.RunID + "\x00" + envelope.ID + "\x00" + part.ID
-				pending[part.ID], missing[key] = key, true
-			}
-		}
-	}
-	return missing
+	return pi.MissingHistoricalFinishCalls(entries)
 }

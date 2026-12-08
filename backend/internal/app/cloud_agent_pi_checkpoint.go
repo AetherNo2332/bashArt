@@ -5,20 +5,14 @@ import (
 	"reflect"
 	"strings"
 
+	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
-type PiMessageCheckpoint struct {
-	Sequence        int               `json:"sequence"`
-	Message         json.RawMessage   `json:"message"`
-	TaskID          string            `json:"taskId,omitempty"`
-	InterjectionIDs []string          `json:"interjectionIds,omitempty"`
-	SessionRevision int64             `json:"sessionRevision,omitempty"`
-	ActiveLeafID    string            `json:"activeLeafId,omitempty"`
-	SessionEntries  []json.RawMessage `json:"sessionEntries,omitempty"`
-}
+// PiMessageCheckpoint 是 Worker 提交的一条 Pi 消息检查点；定义归 internal/agent/pi。
+type PiMessageCheckpoint = pi.MessageCheckpoint
 
 type PiCheckpointMessageOutcome struct {
 	Saved           bool   `json:"saved"`
@@ -27,15 +21,8 @@ type PiCheckpointMessageOutcome struct {
 	Status          string `json:"status,omitempty"`
 }
 
-// piCheckpointMessage is the part of a Pi message checkpoint that Go validates
-// and projects into run events.
-type piCheckpointMessage struct {
-	Role         string `json:"role"`
-	Text         string `json:"text"`
-	Content      any    `json:"content"`
-	StopReason   string `json:"stopReason"`
-	ErrorMessage string `json:"errorMessage"`
-}
+// piCheckpointMessage 是检查点里 Go 需要校验并投影进运行事件的最小消息视图。
+type piCheckpointMessage = pi.CheckpointMessage
 
 // piCheckpointCommit carries one validated checkpoint into its CAS transaction
 // and returns the session revision the transaction produced.
@@ -123,41 +110,11 @@ func (s *Service) PiCheckpointMessageResult(userID, runID, owner string, input P
 
 // piValidateMessageCheckpoint checks the checkpoint envelope before any read.
 func piValidateMessageCheckpoint(input PiMessageCheckpoint) (piCheckpointMessage, error) {
-	var message piCheckpointMessage
-	if input.Sequence < 1 || input.Sequence > 1000 || len(input.Message) == 0 || len(input.Message) > 1<<20 || !json.Valid(input.Message) || len(input.SessionEntries) > 128 {
-		return message, BadAuthRequest("Pi 消息检查点无效")
+	message, err := pi.ValidateMessageCheckpoint(input)
+	if err != nil {
+		return message, BadAuthRequest(err.Error())
 	}
-	var sessionEntryBytes int
-	for _, entry := range input.SessionEntries {
-		sessionEntryBytes += len(entry)
-		if len(entry) == 0 || len(entry) > 1<<20 || !json.Valid(entry) || sessionEntryBytes > 512<<10 {
-			return message, BadAuthRequest("Pi 会话检查点无效")
-		}
-	}
-	if input.SessionRevision < 0 || input.SessionRevision > 1<<62 {
-		return message, BadAuthRequest("Pi 会话版本无效")
-	}
-	if json.Unmarshal(input.Message, &message) != nil || (message.Role != "user" && message.Role != "assistant" && message.Role != "toolResult" && message.Role != "system") {
-		return message, BadAuthRequest("Pi 消息类型无效")
-	}
-	return message, piValidateCheckpointInterjections(input, message)
-}
-
-func piValidateCheckpointInterjections(input PiMessageCheckpoint, message piCheckpointMessage) error {
-	if len(input.InterjectionIDs) > cloudAgentInterjectionIDMemory || (len(input.InterjectionIDs) > 0 && message.Role != "user") {
-		return BadAuthRequest("Pi 插话检查点无效")
-	}
-	seenInterjectionIDs := make(map[string]struct{}, len(input.InterjectionIDs))
-	for _, id := range input.InterjectionIDs {
-		if strings.TrimSpace(id) == "" {
-			return BadAuthRequest("Pi 插话检查点无效")
-		}
-		if _, duplicate := seenInterjectionIDs[id]; duplicate {
-			return BadAuthRequest("Pi 插话检查点无效")
-		}
-		seenInterjectionIDs[id] = struct{}{}
-	}
-	return nil
+	return message, nil
 }
 
 // piCheckpointSessionEntries resolves the Pi session and decodes the v3 entries

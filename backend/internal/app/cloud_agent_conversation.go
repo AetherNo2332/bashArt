@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"gorm.io/gorm"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
+	"yingce/backend/internal/agent/conversation"
 	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -25,9 +23,9 @@ import (
 //
 // taskProfile 与 prewarm 在创建准入阶段冻结；发送消息继承目标会话配置。
 const (
-	cloudAgentConversationMessageMaxRunes = 4000
-	cloudAgentConversationSummaryRunes    = 120
-	cloudAgentConversationNameMaxRunes    = 24
+	cloudAgentConversationMessageMaxRunes = conversation.MessageMaxRunes
+	cloudAgentConversationSummaryRunes    = conversation.SummaryRunes
+	cloudAgentConversationNameMaxRunes    = conversation.NameMaxRunes
 	// 目录与事件账本的单次扫描上限；会话族工具只在单画布内寻址。
 	cloudAgentConversationDirectoryLimit = 1000
 	cloudAgentConversationEventLimit     = 500
@@ -48,47 +46,22 @@ type cloudAgentConversationCreation struct {
 }
 
 func cloudAgentPermissionRank(mode string) int {
-	switch mode {
-	case "request_approval":
-		return 1
-	case "auto":
-		return 2
-	}
-	return -1
+	return conversation.PermissionRank(mode)
 }
 
 func cloudAgentConversationCreateIdempotencyKey(parentRunID, name string) string {
-	return fmt.Sprintf("conv-create:%s:%s", parentRunID, name)
+	return conversation.CreateIdempotencyKey(parentRunID, name)
 }
 
 func cloudAgentConversationMessageID(senderRunID, callID string) string {
-	return fmt.Sprintf("conv-send:%s:%s", senderRunID, callID)
+	return conversation.MessageID(senderRunID, callID)
 }
 
 // validateCloudAgentConversationName 复刻本地 model 层会话名校验。
-// 4AI model 没有这个符号，且本批次不允许改 model，因此在 app 层就地校验。
+// 4AI model 没有这个符号，且本批次不允许改 model，因此校验规则归
+// internal/agent/conversation，app 只保留旧名字。
 func validateCloudAgentConversationName(name string) error {
-	if name == "" {
-		return errors.New("会话 name 不能为空")
-	}
-	if strings.TrimSpace(name) == "" {
-		return errors.New("会话 name 不能是纯空白")
-	}
-	if count := utf8.RuneCountInString(name); count > cloudAgentConversationNameMaxRunes {
-		return fmt.Errorf("会话 name 不能超过 %d 个字符，当前 %d 个", cloudAgentConversationNameMaxRunes, count)
-	}
-	for _, r := range name {
-		switch {
-		case r == 0:
-			return errors.New("会话 name 不能包含空字符")
-		case unicode.IsControl(r):
-			return errors.New("会话 name 不能包含控制字符")
-		case r == ' ', r == '-', r == '_', unicode.IsLetter(r), unicode.IsDigit(r):
-		default:
-			return fmt.Errorf("会话 name 只允许中英文、数字、-、_ 和空格：%q 不合法", r)
-		}
-	}
-	return nil
+	return conversation.ValidateName(name)
 }
 
 func (s *Service) cloudAgentConversationIDOf(run *model.CloudAgentExecution) string {
@@ -401,34 +374,14 @@ func (s *Service) cloudAgentConversationSend(run *model.CloudAgentExecution, sta
 	return map[string]any{"conversationName": targetName, "delivered": delivery, "messageId": receipt.MessageID}, nil
 }
 
-type cloudAgentChildStatus struct {
-	Name   string
-	Status string
-	State  string
-}
+type cloudAgentChildStatus = conversation.ChildStatus
 
 func cloudAgentChildState(status string) string {
-	switch {
-	case status == "":
-		return "unknown"
-	case status == "waiting_approval":
-		return "waiting_approval"
-	case cloudAgentRunTerminal(status):
-		return "done"
-	default:
-		return "running"
-	}
+	return conversation.ChildState(status)
 }
 
 func cloudAgentChildStatusSignature(children []cloudAgentChildStatus) (signature string, pending int) {
-	parts := make([]string, 0, len(children))
-	for _, child := range children {
-		parts = append(parts, child.Status)
-		if !cloudAgentRunTerminal(child.Status) {
-			pending++
-		}
-	}
-	return strings.Join(parts, "|"), pending
+	return conversation.ChildStatusSignature(children)
 }
 
 // cloudAgentConversationStatus 实现 conversation_status：只读列出本会话创建的子会话。
