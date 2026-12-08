@@ -554,3 +554,10 @@ func containsString(values []string, target string) bool {
 	}
 	return false
 }
+
+// voiceProfileSummary 把声音档案行投影成资产面板摘要；非法兼容列表按空处理。
+func voiceProfileSummary(profile model.VoiceProfile) VoiceProfileSummary {
+	compatible := []string{}
+	_ = json.Unmarshal([]byte(profile.CompatibleModelsJSON), &compatible)
+	return VoiceProfileSummary{ID: profile.ID, Name: profile.Name, Provider: profile.Provider, VoiceKey: profile.VoiceKey, Language: profile.Language, Timbre: profile.Timbre, SampleResourceID: profile.SampleResourceID, CompatibleModels: compatible, Status: profile.Status}
+}
