@@ -142,7 +142,10 @@ func (s *Service) RequireStorageWritable(userID string) error {
 	if err != nil {
 		return err
 	}
-	return storage.StorageReadOnlyError(usage, formatStorageLimit(usage.TotalBytes))
+	if err := storage.StorageReadOnlyError(usage, formatStorageLimit(usage.TotalBytes)); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (s *Service) UserStorageGrants(actor *model.User) ([]model.UserStorageGrant, error) {

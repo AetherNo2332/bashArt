@@ -4,264 +4,104 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"time"
 
 	"yingce/backend/internal/model"
+	projectmod "yingce/backend/internal/project"
 	"yingce/backend/internal/repository"
 )
 
-const projectAssetFolderMaxDepth = 8
+// 资产的文件夹 CRUD 规则在 internal/project；这里的类型别名保持 HTTP 与 service
+// 门面稳定，Service 只提供仓储端口并收敛业务错误。
+type CreateProjectAssetFolderRequest = projectmod.CreateAssetFolderInput
+type UpdateProjectAssetFolderRequest = projectmod.UpdateAssetFolderInput
 
-type CreateProjectAssetFolderRequest struct {
-	Name     string `json:"name"`
-	ParentID string `json:"parentId"`
-	Style    string `json:"style"`
-	Theme    string `json:"theme"`
-}
-
-type UpdateProjectAssetFolderRequest struct {
-	Name     *string `json:"name"`
-	ParentID *string `json:"parentId"`
-	Style    *string `json:"style"`
-	Theme    *string `json:"theme"`
+func (s *Service) projectAssetFolders() *projectmod.AssetFolderService {
+	return projectmod.NewAssetFolderService(projectAssetFolderStore{s: s})
 }
 
 func (s *Service) ProjectAssetFolders(userID string, projectID string) ([]model.ProjectAssetFolder, error) {
-	if _, err := s.repo.ProjectForUser(userID, projectID); err != nil {
-		return nil, err
-	}
-	return s.repo.ProjectAssetFolders(projectID)
+	folders, err := s.projectAssetFolders().List(userID, projectID)
+	return folders, projectAssetFolderError(err)
 }
 
 func (s *Service) CreateProjectAssetFolder(userID string, projectID string, req CreateProjectAssetFolderRequest) (model.ProjectAssetFolder, error) {
-	if _, err := s.repo.ProjectForUser(userID, projectID); err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	folders, err := s.repo.ProjectAssetFolders(projectID)
-	if err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	name, err := validateProjectAssetFolderName(req.Name)
-	if err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	parentID := strings.TrimSpace(req.ParentID)
-	if err := validateProjectAssetFolderParent(folders, "", parentID); err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	if projectAssetFolderNameExists(folders, parentID, name, "") {
-		return model.ProjectAssetFolder{}, BadAuthRequest("同级目录下已存在同名文件夹")
-	}
-	position := nextProjectAssetFolderPosition(folders, parentID)
-	now := time.Now()
-	style, err := validateProjectAssetFolderStyle(req.Style)
-	if err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	theme, err := validateProjectAssetFolderTheme(req.Theme)
-	if err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	folder := model.ProjectAssetFolder{ID: newID(), ProjectID: projectID, ParentID: parentID, Name: name, NameKey: projectAssetFolderNameKey(name), Style: style, Theme: theme, Position: position, CreatedAt: now, UpdatedAt: now}
-	if err := s.repo.CreateProjectAssetFolder(&folder); err != nil {
-		if isProjectAssetFolderNameConflict(err) {
-			return model.ProjectAssetFolder{}, BadAuthRequest("同级目录下已存在同名文件夹")
-		}
-		return model.ProjectAssetFolder{}, err
-	}
-	return folder, nil
+	folder, err := s.projectAssetFolders().Create(userID, projectID, req)
+	return folder, projectAssetFolderError(err)
 }
 
 func (s *Service) UpdateProjectAssetFolder(userID string, projectID string, folderID string, req UpdateProjectAssetFolderRequest) (model.ProjectAssetFolder, error) {
-	if _, err := s.repo.ProjectForUser(userID, projectID); err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	folder, err := s.repo.ProjectAssetFolder(projectID, strings.TrimSpace(folderID))
-	if err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	folders, err := s.repo.ProjectAssetFolders(projectID)
-	if err != nil {
-		return model.ProjectAssetFolder{}, err
-	}
-	if req.Name != nil {
-		name, nameErr := validateProjectAssetFolderName(*req.Name)
-		if nameErr != nil {
-			return model.ProjectAssetFolder{}, nameErr
-		}
-		folder.Name = name
-		folder.NameKey = projectAssetFolderNameKey(name)
-	}
-	if req.ParentID != nil {
-		parentID := strings.TrimSpace(*req.ParentID)
-		if err := validateProjectAssetFolderParent(folders, folder.ID, parentID); err != nil {
-			return model.ProjectAssetFolder{}, err
-		}
-		if parentID != folder.ParentID {
-			folder.ParentID = parentID
-			folder.Position = nextProjectAssetFolderPosition(folders, parentID)
-		}
-	}
-	if req.Style != nil {
-		style, styleErr := validateProjectAssetFolderStyle(*req.Style)
-		if styleErr != nil {
-			return model.ProjectAssetFolder{}, styleErr
-		}
-		folder.Style = style
-	}
-	if req.Theme != nil {
-		theme, themeErr := validateProjectAssetFolderTheme(*req.Theme)
-		if themeErr != nil {
-			return model.ProjectAssetFolder{}, themeErr
-		}
-		folder.Theme = theme
-	}
-	if projectAssetFolderNameExists(folders, folder.ParentID, folder.Name, folder.ID) {
-		return model.ProjectAssetFolder{}, BadAuthRequest("同级目录下已存在同名文件夹")
-	}
-	folder.UpdatedAt = time.Now()
-	if err := s.repo.UpdateProjectAssetFolder(folder); err != nil {
-		if isProjectAssetFolderNameConflict(err) {
-			return model.ProjectAssetFolder{}, BadAuthRequest("同级目录下已存在同名文件夹")
-		}
-		return model.ProjectAssetFolder{}, err
-	}
-	return *folder, nil
+	folder, err := s.projectAssetFolders().Update(userID, projectID, folderID, req)
+	return folder, projectAssetFolderError(err)
 }
 
 func (s *Service) DeleteProjectAssetFolder(userID string, projectID string, folderID string) error {
-	if _, err := s.repo.ProjectForUser(userID, projectID); err != nil {
-		return err
-	}
-	err := s.repo.DeleteProjectAssetFolder(projectID, strings.TrimSpace(folderID))
-	if errors.Is(err, repository.ErrProjectAssetFolderNotEmpty) {
-		return BadAuthRequest("文件夹非空，请先移动其中的素材和子文件夹")
-	}
-	return err
+	return projectAssetFolderError(s.projectAssetFolders().Delete(userID, projectID, folderID))
 }
 
 func (s *Service) resolveProjectAssetFolderID(projectID string, requested *string) (string, error) {
-	if requested == nil || strings.TrimSpace(*requested) == "" {
-		return "", nil
-	}
-	folderID := strings.TrimSpace(*requested)
-	if _, err := s.repo.ProjectAssetFolder(projectID, folderID); err != nil {
-		return "", BadAuthRequest("目标文件夹不存在或不属于当前素材库")
-	}
-	return folderID, nil
+	folderID, err := s.projectAssetFolders().ResolveID(projectID, requested)
+	return folderID, projectAssetFolderError(err)
 }
 
-func validateProjectAssetFolderStyle(value string) (string, error) {
-	style := strings.TrimSpace(value)
-	if style == "" {
-		return "glass", nil
-	}
-	switch style {
-	case "glass", "stacked", "midnight", "paper", "cinema", "compact":
-		return style, nil
+// projectAssetFolderError 把域内校验错误与存储端口归一冲突映射为 400；归属与存储错误原样返回。
+func projectAssetFolderError(err error) error {
+	var invalid *projectmod.ValidationError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &invalid):
+		return BadAuthRequest(invalid.Error())
+	case errors.Is(err, projectmod.ErrAssetFolderNameConflict):
+		return BadAuthRequest("同级目录下已存在同名文件夹")
+	case errors.Is(err, projectmod.ErrAssetFolderNotEmpty):
+		return BadAuthRequest("文件夹非空，请先移动其中的素材和子文件夹")
 	default:
-		return "", BadAuthRequest("不支持的文件夹样式")
+		return err
 	}
 }
 
-func validateProjectAssetFolderTheme(value string) (string, error) {
-	theme := strings.TrimSpace(value)
-	if theme == "" {
-		return "aurora", nil
-	}
-	switch theme {
-	case "aurora", "obsidian", "ember", "pearl":
-		return theme, nil
-	default:
-		return "", BadAuthRequest("不支持的文件夹主题")
-	}
+// projectAssetFolderStore 实现 project.AssetFolderStore：查询按用户过滤，唯一索引与
+// 非空删除在这里归一为域内哨兵错误，域包不解释数据库错误文本。
+type projectAssetFolderStore struct{ s *Service }
+
+func (a projectAssetFolderStore) ProjectForUser(userID, projectID string) (*model.Project, error) {
+	return a.s.repo.ProjectForUser(userID, projectID)
 }
 
-func validateProjectAssetFolderName(value string) (string, error) {
-	name := strings.TrimSpace(value)
-	if name == "" {
-		return "", BadAuthRequest("文件夹名称不能为空")
-	}
-	if len([]rune(name)) > 60 {
-		return "", BadAuthRequest("文件夹名称不能超过 60 个字符")
-	}
-	return name, nil
+func (a projectAssetFolderStore) AssetFolders(projectID string) ([]model.ProjectAssetFolder, error) {
+	return a.s.repo.ProjectAssetFolders(projectID)
 }
 
-func validateProjectAssetFolderParent(folders []model.ProjectAssetFolder, folderID string, parentID string) error {
-	byID := make(map[string]model.ProjectAssetFolder, len(folders))
-	for _, folder := range folders {
-		byID[folder.ID] = folder
-	}
-	ancestorDepth := 0
-	currentID := parentID
-	seen := make(map[string]struct{}, projectAssetFolderMaxDepth)
-	for currentID != "" {
-		if currentID == folderID && folderID != "" {
-			return BadAuthRequest("文件夹不能移动到自身或其子目录")
+func (a projectAssetFolderStore) AssetFolder(projectID, folderID string) (*model.ProjectAssetFolder, error) {
+	return a.s.repo.ProjectAssetFolder(projectID, folderID)
+}
+
+func (a projectAssetFolderStore) CreateAssetFolder(folder *model.ProjectAssetFolder) error {
+	if err := a.s.repo.CreateProjectAssetFolder(folder); err != nil {
+		if isProjectAssetFolderNameConflict(err) {
+			return projectmod.ErrAssetFolderNameConflict
 		}
-		if _, exists := seen[currentID]; exists {
-			return BadAuthRequest("文件夹目录关系存在循环")
-		}
-		seen[currentID] = struct{}{}
-		current, ok := byID[currentID]
-		if !ok {
-			return BadAuthRequest("父文件夹不存在或不属于当前项目")
-		}
-		ancestorDepth++
-		currentID = current.ParentID
-	}
-	subtreeHeight := projectAssetFolderSubtreeHeight(folders, folderID)
-	if ancestorDepth+subtreeHeight > projectAssetFolderMaxDepth {
-		return BadAuthRequest("文件夹层级不能超过 8 层")
+		return err
 	}
 	return nil
 }
 
-func projectAssetFolderSubtreeHeight(folders []model.ProjectAssetFolder, folderID string) int {
-	if folderID == "" {
-		return 1
-	}
-	maxDepth := 1
-	queue := []struct {
-		id    string
-		depth int
-	}{{id: folderID, depth: 1}}
-	seen := map[string]struct{}{folderID: {}}
-	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
-		if current.depth > maxDepth {
-			maxDepth = current.depth
+func (a projectAssetFolderStore) UpdateAssetFolder(folder *model.ProjectAssetFolder) error {
+	if err := a.s.repo.UpdateProjectAssetFolder(folder); err != nil {
+		if isProjectAssetFolderNameConflict(err) {
+			return projectmod.ErrAssetFolderNameConflict
 		}
-		for _, folder := range folders {
-			if folder.ParentID != current.id {
-				continue
-			}
-			if _, exists := seen[folder.ID]; exists {
-				continue
-			}
-			seen[folder.ID] = struct{}{}
-			queue = append(queue, struct {
-				id    string
-				depth int
-			}{id: folder.ID, depth: current.depth + 1})
-		}
+		return err
 	}
-	return maxDepth
+	return nil
 }
 
-func projectAssetFolderNameExists(folders []model.ProjectAssetFolder, parentID string, name string, excludeID string) bool {
-	for _, folder := range folders {
-		if folder.ID != excludeID && folder.ParentID == parentID && strings.EqualFold(folder.Name, name) {
-			return true
-		}
+func (a projectAssetFolderStore) DeleteAssetFolder(projectID, folderID string) error {
+	err := a.s.repo.DeleteProjectAssetFolder(projectID, folderID)
+	if errors.Is(err, repository.ErrProjectAssetFolderNotEmpty) {
+		return projectmod.ErrAssetFolderNotEmpty
 	}
-	return false
-}
-
-func projectAssetFolderNameKey(name string) string {
-	return strings.ToLower(strings.TrimSpace(name))
+	return err
 }
 
 func isProjectAssetFolderNameConflict(err error) bool {
@@ -270,16 +110,6 @@ func isProjectAssetFolderNameConflict(err error) bool {
 	}
 	message := strings.ToLower(err.Error())
 	return strings.Contains(message, "idx_project_asset_folders_sibling_name") || strings.Contains(message, "unique constraint") || strings.Contains(message, "duplicate key")
-}
-
-func nextProjectAssetFolderPosition(folders []model.ProjectAssetFolder, parentID string) int {
-	position := 0
-	for _, folder := range folders {
-		if folder.ParentID == parentID && folder.Position >= position {
-			position = folder.Position + 1
-		}
-	}
-	return position
 }
 
 func (s *Service) projectAssetSummary(userID string, projectID string, asset *model.Asset) (ProjectAssetSummary, error) {
@@ -295,7 +125,7 @@ func (s *Service) projectAssetSummary(userID string, projectID string, asset *mo
 	if err != nil {
 		return ProjectAssetSummary{}, err
 	}
-	storageKey, previewText, source, durationMs := projectAssetPreview(asset.PayloadJSON)
+	storageKey, previewText, source, durationMs := projectmod.AssetPreview(asset.PayloadJSON)
 	summary := ProjectAssetSummary{ID: asset.ID, Title: asset.Title, MediaType: asset.Kind, Category: asset.Category, Status: asset.Status, PrimaryVersionID: asset.PrimaryVersionID, VersionCount: len(versions), Usages: usages, FolderID: link.FolderID, Position: link.Position, StorageKey: storageKey, PreviewText: previewText, DurationMs: durationMs, UpdatedAt: asset.UpdatedAt, Source: source}
 	if asset.Category == model.AssetCategoryCharacter && asset.PrimaryVersionID != "" {
 		card, cardErr := s.characterCard(userID, asset)

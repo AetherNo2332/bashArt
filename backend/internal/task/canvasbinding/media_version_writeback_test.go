@@ -58,7 +58,11 @@ func TestMediaVersionWritebackKeepsManualAdoptionDuringGeneration(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	replaceNode(snap.Document, adopted)
+	// The materializer's replaceNode helper lives in the canvas domain now;
+	// copying the adopted fields into the existing node map has the same effect.
+	for key, value := range adopted {
+		findNode(snap.Document, "target")[key] = value
+	}
 	if err = repo.UpsertCanvasDocument(row, snap.Document); err != nil {
 		t.Fatal(err)
 	}

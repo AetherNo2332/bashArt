@@ -1,6 +1,19 @@
 # CHANGELOG
 
-## v1.8.3(5228a45)
+## v1.8.3(49f8e1d)
+
+- Phase 2 Stage 2 进度：`internal/agent` 第三根 + `context`/`memory`/`profiles`/`receipt` 落地；`ark` 2 条 O3 清零；`task` 画布物化器迁入 `internal/canvas/materializer`；新增 `canvas/agentadapter`、`canvas/storyboard`、`provider` 视觉规则、`tools` 搜索协议、`logicalmodel` 选择句柄、`generation` 媒体 operation；drama/shortplay/ecommerce/creation+project 首批 app 清理。
+- 架构账：capability 基线 76 → 66，app 生产文件 603 → 589，`app_shrink` 589；**未达 Stage 2 目标（~224），Stage 3 未开始**。
+- 未完成：A 方向约 127 个 `cloud_*`/`agent_*` 文件、drama/ecommerce 提交 binding、drama materializer、`internal/app` 清零；详见 `docs/design/phase2-stage2-progress-2026-12-08.md`。
+
+## v1.8.3(e300d93)
+
+- 架构守卫升级：一级包细分 `foundation`/`capability`/`business_domain`/`agent`，新增 `capability_dependency_baseline.json` 独立棘轮；capability 不得回流业务域/Agent/repository，Agent 不得依赖业务域，`internal/agent` 与 `internal/drama` 零豁免；`logicalmodel` 移除 `creationplatform` 依赖。
+- 专题 D/E Stage 1：新建 `internal/drama`、`internal/project`；补齐 `internal/shortplay` 设置/资产衍生/任务参数/工作台；ecommerce 18 个 app 文件迁入 `ecommerceagent`/`catalog`/`knowledge`/`skills`；`creationplatform` 收口提交/报价/费用/事件合同；`task` 新增 `WorkerClaim`/Store Port 与 task grant 签发/轮换，`cmd/server` 可显式切换 control 领取；`ark` 5/7 O3 清零。
+- 架构账：capability 基线 83 → 76，app 生产文件 624 → 606，project baseline 3 条下调/删除；短剧 materializer 接入生产 `SinkRouter`。
+- 未完成：`internal/agent` 未落地、`internal/app` 未清零、真实 PostgreSQL/Redis 与浏览器验收未跑；Stage 2/3 见 `docs/design/phase2-o3-de-stage0-stage1-closeout-2026-12-08.md`。
+
+## v1.8.3(47cdaf2)
 
 - 修复两处 CI 基线红灯：`cmd/migrate-sqlite-postgres` 补齐 `task_control_bindings`、`task_idempotency` 表清单；Web 两份 Agent 面板 harness 改为引入真实 `user-data-sync` 再覆写，恢复 `runCanvasEventCatchUp` 导出。SQLite 迁移列表用例与两份面板测试转绿；PG 集成用例因本机无 DSN 仍跳过。
 - `canvas` 成为 `task` 控制面首个真实消费者：命令提交声明 `TargetRef{canvas}`，经 `GrantForTarget` 铸造 grant，`tasks` 与 `task_control_bindings` 同事务落库；跨账号/授权失败不落 task 行。

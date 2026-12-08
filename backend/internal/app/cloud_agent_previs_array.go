@@ -4,75 +4,12 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+
+	"yingce/backend/internal/canvas/previs"
 )
 
 // object_array_add：一次把同一个道具按 一排/方阵/环形/散布 摆 N 个（例如「三栋 12 层楼」）。
 // 规则与 web/src/lib/canvas/previs/previs-array.ts 一致：间距缺省为占地+2m，错落只浮动层数/高度类参数。
-const cloudAgentPrevisArrayMax = 30
-
-var cloudAgentPrevisArrayVaryKeys = map[string]bool{"floors": true, "tiers": true, "height": true, "bays": true, "steps": true}
-
-func cloudAgentPrevisArrayOffsets(pattern string, count, columns int, spacing float64, seed int64) [][2]float64 {
-	offsets := make([][2]float64, 0, count)
-	switch pattern {
-	case "grid":
-		if columns <= 0 {
-			columns = int(math.Ceil(math.Sqrt(float64(count))))
-		}
-		rows := int(math.Ceil(float64(count) / float64(columns)))
-		for index := 0; index < count; index++ {
-			offsets = append(offsets, [2]float64{(float64(index%columns) - float64(columns-1)/2) * spacing, (float64(index/columns) - float64(rows-1)/2) * spacing})
-		}
-	case "ring":
-		radius := 0.0
-		if count > 1 {
-			radius = math.Max(spacing, float64(count)*spacing/(2*math.Pi))
-		}
-		for index := 0; index < count; index++ {
-			angle := float64(index) / float64(count) * 2 * math.Pi
-			offsets = append(offsets, [2]float64{math.Sin(angle) * radius, math.Cos(angle) * radius})
-		}
-	case "scatter":
-		random := rand.New(rand.NewSource(seed))
-		half := spacing * math.Sqrt(float64(count)) * 1.3 / 2
-		for attempt := 0; len(offsets) < count && attempt < count*40; attempt++ {
-			candidate := [2]float64{(random.Float64()*2 - 1) * half, (random.Float64()*2 - 1) * half}
-			ok := true
-			for _, point := range offsets {
-				if math.Hypot(point[0]-candidate[0], point[1]-candidate[1]) < spacing*0.85 {
-					ok = false
-					break
-				}
-			}
-			if ok {
-				offsets = append(offsets, candidate)
-			}
-		}
-		for len(offsets) < count {
-			offsets = append(offsets, [2]float64{(float64(len(offsets)) - float64(count)/2) * spacing, half + spacing})
-		}
-	default:
-		for index := 0; index < count; index++ {
-			offsets = append(offsets, [2]float64{(float64(index) - float64(count-1)/2) * spacing, 0})
-		}
-	}
-	return offsets
-}
-
-// cloudAgentPrevisArraySpacing 缺省间距：参数化组件按宽/深/长参数，其余按目录占地。
-func cloudAgentPrevisArraySpacing(propID string, params map[string]any) float64 {
-	size := cloudAgentPrevisFootprints[propID]
-	for _, key := range []string{"width", "depth", "length"} {
-		if value, ok := params[key]; ok {
-			size = math.Max(size, numberValue(value, 0))
-		}
-	}
-	if propID == "road" || propID == "wall" || propID == "fence_line" {
-		// 线性组件首尾相接更常用：沿长度方向排布时间距取长度本身。
-		return math.Max(1, size)
-	}
-	return math.Max(1, size+2)
-}
 
 // cloudAgentPrevisApplyArrayAdd 展开为 N 个独立 prop 对象，ID 为 `${id}-1..N`。
 func cloudAgentPrevisApplyArrayAdd(objects *[]map[string]any, operation cloudAgentPrevisPatchOperation, index int) (cloudAgentApprovalPreviewItem, error) {
@@ -105,8 +42,8 @@ func cloudAgentPrevisPrepareArrayAdd(existingCount int, operation cloudAgentPrev
 	if operation.Count != nil {
 		config.count = *operation.Count
 	}
-	if config.count < 1 || config.count > cloudAgentPrevisArrayMax {
-		return config, BadAuthRequest(fmt.Sprintf("object_array_add count 范围 1-%d", cloudAgentPrevisArrayMax))
+	if config.count < 1 || config.count > previs.ArrayMax {
+		return config, BadAuthRequest(fmt.Sprintf("object_array_add count 范围 1-%d", previs.ArrayMax))
 	}
 	if existingCount+config.count > cloudAgentPrevisMaxObjects {
 		return config, BadAuthRequest(fmt.Sprintf("场景对象最多 %d 个；成片建筑请改用 kind=layout", cloudAgentPrevisMaxObjects))
@@ -132,12 +69,12 @@ func cloudAgentPrevisPrepareArrayAdd(existingCount int, operation cloudAgentPrev
 	if err := cloudAgentPrevisFiniteInRange(config.vary, "vary", 0, 1); err != nil {
 		return config, err
 	}
-	params, err := cloudAgentPrevisNormalizeParams(operation.PropID, nil, operation.Params)
+	params, err := previs.NormalizeParams(operation.PropID, nil, operation.Params)
 	if err != nil {
-		return config, err
+		return config, cloudAgentPrevisError(err)
 	}
 	config.params = params
-	config.spacing = cloudAgentPrevisArraySpacing(operation.PropID, params)
+	config.spacing = previs.ArraySpacing(operation.PropID, params)
 	if operation.Spacing != nil {
 		config.spacing = *operation.Spacing
 	}
@@ -180,7 +117,7 @@ func cloudAgentPrevisBuildArrayItems(objects []map[string]any, operation cloudAg
 	for _, object := range objects {
 		existing[stringValue(object["id"])] = true
 	}
-	offsets := cloudAgentPrevisArrayOffsets(config.pattern, config.count, config.columns, config.spacing, config.seed)
+	offsets := previs.ArrayOffsets(config.pattern, config.count, config.columns, config.spacing, config.seed)
 	items := objects
 	for itemIndex, offset := range offsets {
 		id := operation.ID
@@ -231,8 +168,8 @@ func cloudAgentPrevisVaryParams(propID string, params map[string]any, vary float
 	if vary <= 0 {
 		return next
 	}
-	for _, spec := range cloudAgentPrevisPropParams[propID] {
-		if len(spec.Options) > 0 || !cloudAgentPrevisArrayVaryKeys[spec.Key] {
+	for _, spec := range previs.PropParams[propID] {
+		if len(spec.Options) > 0 || !previs.ArrayVaryKeys[spec.Key] {
 			continue
 		}
 		value := numberValue(next[spec.Key], spec.Default) * (1 + (random.Float64()*2-1)*0.45*vary)

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/correlation"
+	canvascmd "yingce/backend/internal/canvas/commands"
+	canvasmaterializer "yingce/backend/internal/canvas/materializer"
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
@@ -244,7 +246,7 @@ func unsafeCanvasTaskInput(v any) bool {
 }
 
 func (s *Service) CanvasTaskOptions() tasks.ServiceOptions {
-	return tasks.ServiceOptions{PrepareStoryboardInput: prepareCanvasStoryboardInput, PrepareOutput: s.prepareCanvasTaskOutput, ValidateOutputs: func(ctx context.Context, tx *repository.Repository, owner string, count int, bytes int64) error {
+	options := tasks.ServiceOptions{PrepareStoryboardInput: prepareCanvasStoryboardInput, PrepareOutput: s.prepareCanvasTaskOutput, ValidateOutputs: func(ctx context.Context, tx *repository.Repository, owner string, count int, bytes int64) error {
 		domain := platform.New(tx, s.coordinator, platformHost{svc: s})
 		policy, err := domain.RuntimePolicy()
 		if err != nil {
@@ -259,6 +261,12 @@ func (s *Service) CanvasTaskOptions() tasks.ServiceOptions {
 		}
 		return validateStructuredStorageQuotaWithPolicy(usage, "asset", true, bytes, policy.Resource)
 	}}
+	options.MaterializerFactory = func(repo *repository.Repository, cs *canvascmd.Service, materializer tasks.MaterializerOptions) tasks.MaterializerPort {
+		return canvasmaterializer.New(repo, cs, canvasmaterializer.Options{
+			PrepareOutput: materializer.PrepareOutput, ValidateOutputs: materializer.ValidateOutputs,
+		})
+	}
+	return options
 }
 func (s *Service) startCanvasMaterializer() {
 	if s.canvasTasks == nil {

@@ -7,6 +7,7 @@ import (
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/task"
 )
 
 type TaskRequest struct {
@@ -64,3 +65,26 @@ type TaskSubmitter interface {
 	Commit(context.Context, *repository.Repository, PreparedTask) error
 	Wake()
 }
+
+// MaterializerOptions forwards the application hooks the canvas materializer
+// needs. It mirrors ServiceOptions so one configuration surface drives both
+// packages.
+type MaterializerOptions struct {
+	PrepareOutput   func(context.Context, model.Task, model.CanvasTaskBinding) (model.Task, error)
+	ValidateOutputs func(context.Context, *repository.Repository, string, int, int64) error
+}
+
+// MaterializerPort is the canvas-domain materialization engine. The canvas
+// package owns the implementation; internal/task holds only this contract so the
+// capability package never imports the canvas domain or repository layer.
+type MaterializerPort interface {
+	Materialize(context.Context, string) error
+	DrainMaterializations(context.Context) error
+	MaterializeLeased(context.Context, task.ExecutionLease) error
+}
+
+// MaterializerFactory builds MaterializerPort with this package's repository,
+// command service and materialization hooks. The composition root supplies it,
+// which keeps the dependency direction capability -> business_domain out of the
+// task package.
+type MaterializerFactory func(*repository.Repository, *commands.Service, MaterializerOptions) MaterializerPort

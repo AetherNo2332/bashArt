@@ -1,19 +1,16 @@
 package app
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"sort"
-	"strconv"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/ecommerceknowledge"
+	"yingce/backend/internal/ecommerceskills"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -24,92 +21,31 @@ import (
 // written by the bootstrap, which lets an upgrade detect local edits.
 const ecommerceBuiltinKnowledgePrefix = ecommerceknowledge.BuiltinSourcePrefix
 
-type ecommerceBuiltinSourceSpec struct {
-	Domain, Name, URL string
-}
+type ecommerceBuiltinSourceSpec = ecommerceknowledge.BuiltinSourceSpec
 
-var ecommerceBuiltinSourceSpecs = []ecommerceBuiltinSourceSpec{
-	{"KB01", "电商 KB01 商品行业知识库", "builtin://meiyeai/kb01-product-industry"},
-	{"KB02", "电商 KB02 营销卖点知识库", "builtin://meiyeai/kb02-marketing-strategy"},
-	{"KB03", "电商 KB03 高级视觉设计知识库", "builtin://meiyeai/kb03-visual-design"},
-	{"KB04", "电商 KB04 主图与详情页排版知识库", "builtin://meiyeai/kb04-layout-composition"},
-	{"KB05", "电商 KB05 商业文案知识库", "builtin://meiyeai/kb05-copywriting"},
-	{"KB06", "电商 KB06 商业产品摄影知识库", "builtin://meiyeai/kb06-product-photography"},
-	{"KB07", "电商 KB07 模特与场景知识库", "builtin://meiyeai/kb07-model-scene"},
-	{"KB08", "电商 KB08 电商平台知识库", "builtin://meiyeai/kb08-platform-rules"},
-	{"KB09", "电商 KB09 设计趋势知识库", "builtin://meiyeai/kb09-design-trends"},
-	{"KB10", "电商 KB10 一致性与质量控制知识库", "builtin://meiyeai/kb10-quality-control"},
-	{"KB11", "品类专属叙事", "builtin://meiyeai/kb11-product-design"},
-	{"KB12", "字体与信息组件", "builtin://meiyeai/kb12-product-design"},
-	{"KB13", "人物摄影真实性", "builtin://meiyeai/kb13-product-design"},
-	{"KB14", "功能与规格表达", "builtin://meiyeai/kb14-product-design"},
-	{"KB15", "可调用技能方法", "builtin://meiyeai/kb15-managed-skills"},
-	{"KB16", "图像执行策略", "builtin://meiyeai/kb16-managed-skills"},
-	{"KB17", "生成结果验收", "builtin://meiyeai/kb17-managed-skills"},
-	{"KB19", "行业与子品类创作路由", "builtin://meiyeai/kb19-industry-methods"},
-}
+var ecommerceBuiltinSourceSpecs = ecommerceknowledge.BuiltinSourceSpecs
 
 func ecommerceBuiltinSourceID(domain string) string {
-	return ecommerceBuiltinKnowledgePrefix + strings.TrimPrefix(strings.ToLower(domain), "kb")
+	return ecommerceknowledge.BuiltinSourceID(domain)
 }
 
 // ecommerceBuiltinKnowledgeEntries returns normalized KB01-KB10 entries.
 // Timestamps are left zero; the bootstrap assigns them at write time.
 func ecommerceBuiltinKnowledgeEntries() []model.EcommerceKnowledgeEntry {
-	groups := [][]model.EcommerceKnowledgeEntry{
-		kb01ProductIndustryKnowledge(), kb02MarketingStrategyKnowledge(), kb03AdvancedVisualDesignKnowledge(),
-		kb04LayoutCompositionKnowledge(), kb05CommercialCopywritingKnowledge(), kb06ProductPhotographyKnowledge(),
-		kb07ModelSceneKnowledge(), kb08PlatformRulesKnowledge(), kb09DesignTrendsKnowledge(), kb10QualityControlKnowledge(),
-		ecommerceProductDesignKnowledge(),
-		ecommerceManagedSkillKnowledge(),
+	return ecommerceknowledge.NormalizeEntries(
+		ecommerceknowledge.BuiltinDomainEntries(),
+		ecommerceagent.ProductDesignKnowledge(),
+		ecommerceskills.ManagedKnowledgeEntries(),
 		industryBranchKnowledge(),
-	}
-	entries := make([]model.EcommerceKnowledgeEntry, 0, 112)
-	for _, group := range groups {
-		for _, entry := range group {
-			for _, field := range []*string{&entry.PlatformsJSON, &entry.LanguagesJSON, &entry.RegionsJSON, &entry.TagsJSON} {
-				if *field == "" {
-					*field = "[]"
-				}
-			}
-			entry.ReviewStatus, entry.TrustLevel = "approved", "first_party"
-			entry.DedupHash = ecommerceKnowledgeContentHash(entry)
-			entries = append(entries, entry)
-		}
-	}
-	return entries
+	)
 }
 
-// ecommerceKnowledgeContentHash covers every field the bootstrap owns. The ID
-// is included so two domains can never collide on the unique hash index.
 func ecommerceKnowledgeContentHash(entry model.EcommerceKnowledgeEntry) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{entry.ID, entry.SourceID, entry.KnowledgeDomain, entry.KnowledgeType, entry.Category, entry.Title, entry.ContentJSON, entry.PlatformsJSON, entry.LanguagesJSON, entry.RegionsJSON, entry.TagsJSON}, "\x1f")))
-	return hex.EncodeToString(sum[:])
+	return ecommerceknowledge.ContentHash(entry)
 }
 
-var ecommerceKnowledgeRevision = regexp.MustCompile(`-v(\d+)-(\d{8})$`)
-
-// ecommerceKnowledgeVersionNewer reports whether shipped is a later revision
-// than stored. Unknown formats only upgrade when the strings differ and the
-// stored value is not parseable, so a newer database is never downgraded by
-// an older binary.
 func ecommerceKnowledgeVersionNewer(shipped, stored string) bool {
-	if shipped == stored {
-		return false
-	}
-	a, b := ecommerceKnowledgeRevision.FindStringSubmatch(shipped), ecommerceKnowledgeRevision.FindStringSubmatch(stored)
-	if a == nil {
-		return false
-	}
-	if b == nil {
-		return true
-	}
-	ar, _ := strconv.Atoi(a[1])
-	br, _ := strconv.Atoi(b[1])
-	if ar != br {
-		return ar > br
-	}
-	return a[2] > b[2]
+	return ecommerceknowledge.VersionNewer(shipped, stored)
 }
 
 type EcommerceKnowledgeBootstrapReport struct {

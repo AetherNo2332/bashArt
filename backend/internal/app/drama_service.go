@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
 	"yingce/backend/internal/repository"
@@ -57,7 +59,7 @@ func (s *Service) prepareDramaCreation(userID string, projectID string, req Crea
 	if format != production.SourceNovel {
 		req.Settings.EpisodeMode, req.Settings.ChaptersPerEpisode = DramaEpisodeModeChapter, 1
 	}
-	settings := req.Settings.normalized()
+	settings := req.Settings.Normalized()
 	settings, err := s.prepareDramaCreationSettings(userID, settings, req.Start)
 	if err != nil {
 		return nil, err
@@ -211,34 +213,25 @@ func dramaSelectedChapters(indexes []int, total int) (map[int]bool, error) {
 }
 
 // groupDramaChapterEpisodes 按章节顺序每 perEpisode 章合成一集，编号从 startNumber 起；不相邻的章节（中间有未加入制作的章）
-// 不合进同一集。合并后单集原文超过上限时拒绝，提示减少每集章数。章节只需 ID、标题、位置与字数。
+// 不合进同一集。规则本体在 internal/drama，这里只把领域校验错误映射成请求错误。
 func groupDramaChapterEpisodes(projectID string, startNumber int, chapters []model.ProjectUnit, perEpisode int, format string, now time.Time) ([]model.DramaEpisode, error) {
-	perEpisode = max(1, min(dramaMaxChaptersPerEpisode, perEpisode))
-	episodes := make([]model.DramaEpisode, 0, (len(chapters)+perEpisode-1)/perEpisode)
-	for start := 0; start < len(chapters); {
-		end := start + 1
-		for end < len(chapters) && end-start < perEpisode && chapters[end].Position == chapters[end-1].Position+1 {
-			end++
-		}
-		group := chapters[start:end]
-		start = end
-		if len(group) == 1 {
-			episodes = append(episodes, newDramaChapterEpisode(projectID, startNumber+len(episodes), group[0], format, now))
-			continue
-		}
-		ids, runes := make([]string, 0, len(group)), 0
-		for _, chapter := range group {
-			ids = append(ids, chapter.ID)
-			runes += chapter.WordCount
-		}
-		first, last := group[0].Position+1, group[len(group)-1].Position+1
-		if runes > dramaEpisodeSourceRunes {
-			return nil, BadAuthRequest(fmt.Sprintf("第 %d–%d 章合计 %d 字，每集原文不超过 %d 字，请减少每集章数", first, last, runes, dramaEpisodeSourceRunes))
-		}
-		title := truncateRunes(group[0].Title, 40) + fmt.Sprintf(" 等 %d 章", len(group))
-		episodes = append(episodes, model.DramaEpisode{ID: newID(), ProjectID: projectID, Number: startNumber + len(episodes), Title: truncateRunes(title, 60), ChapterIDsJSON: encodeStringList(ids), SourceFormat: format, Stage: model.DramaEpisodeQueued, Revision: 1, CreatedAt: now, UpdatedAt: now})
+	episodes, err := dramadomain.GroupChapterEpisodes(projectID, startNumber, chapters, perEpisode, format, now, newID)
+	if err != nil {
+		return nil, dramaDomainError(err)
 	}
 	return episodes, nil
+}
+
+// dramaDomainError 把 internal/drama 的校验错误映射成 app 的请求错误；其他错误原样返回。
+func dramaDomainError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var validation *dramadomain.ValidationError
+	if errors.As(err, &validation) {
+		return BadAuthRequest(validation.Message)
+	}
+	return err
 }
 
 func itoa(value int) string {
@@ -291,8 +284,8 @@ func buildDramaCreationChapters(req CreateDramaRequest, project model.Project, s
 }
 
 func (s *Service) prepareDramaCreationSettings(userID string, settings DramaSettings, start bool) (DramaSettings, error) {
-	if err := settings.TextThinking.validate(); err != nil {
-		return DramaSettings{}, err
+	if err := settings.TextThinking.Validate(); err != nil {
+		return DramaSettings{}, BadAuthRequest(err.Error())
 	}
 	if !production.ValidAspectRatio(settings.AspectRatio) {
 		return DramaSettings{}, BadAuthRequest("不支持的画幅：" + settings.AspectRatio)

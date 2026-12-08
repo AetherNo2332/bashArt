@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/canvas/materializer"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -16,7 +17,7 @@ import (
 func seedLeaseMaterialization(t *testing.T) (*Service, *gorm.DB, *repository.Repository, taskcontract.ExecutionLease) {
 	t.Helper()
 	_, db, repo, cs, p, req, _ := taskFixture(t)
-	if _, err := NewService(repo, cs, &stubSubmitter{}).Submit(context.Background(), p, req); err != nil {
+	if _, err := NewService(repo, cs, &stubSubmitter{}, testMaterializerOptions()).Submit(context.Background(), p, req); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(&model.TaskControlBinding{}); err != nil {
@@ -40,7 +41,7 @@ func seedLeaseMaterialization(t *testing.T) (*Service, *gorm.DB, *repository.Rep
 		Epoch:        1,
 		ExpiresAt:    time.Now().UTC().Add(time.Hour),
 	}
-	return NewService(repo, cs, &stubSubmitter{}), db, repo, lease
+	return NewService(repo, cs, &stubSubmitter{}, testMaterializerOptions()), db, repo, lease
 }
 
 func leaseControlBinding(lease taskcontract.ExecutionLease) *model.TaskControlBinding {
@@ -57,8 +58,8 @@ func TestMaterializeLeasedRejectsMissingControlBinding(t *testing.T) {
 	if _, err := repo.TaskControlBindingForTask(string(lease.TaskID)); err == nil {
 		t.Fatal("fixture unexpectedly has a control binding")
 	}
-	if err := svc.MaterializeLeased(context.Background(), lease); !errors.Is(err, ErrLeaseAuthority) {
-		t.Fatalf("error = %v, want ErrLeaseAuthority", err)
+	if err := svc.MaterializeLeased(context.Background(), lease); !errors.Is(err, materializer.ErrLeaseAuthority) {
+		t.Fatalf("error = %v, want materializer.ErrLeaseAuthority", err)
 	}
 }
 
@@ -86,8 +87,8 @@ func TestMaterializeLeasedRejectsMismatchedControlBinding(t *testing.T) {
 			if err := db.Create(binding).Error; err != nil {
 				t.Fatal(err)
 			}
-			if err := svc.MaterializeLeased(context.Background(), lease); !errors.Is(err, ErrLeaseAuthority) {
-				t.Fatalf("error = %v, want ErrLeaseAuthority", err)
+			if err := svc.MaterializeLeased(context.Background(), lease); !errors.Is(err, materializer.ErrLeaseAuthority) {
+				t.Fatalf("error = %v, want materializer.ErrLeaseAuthority", err)
 			}
 		})
 	}
@@ -101,16 +102,16 @@ func TestMaterializeLeasedRejectsCanvasBindingMismatch(t *testing.T) {
 	if err := db.Model(&model.CanvasTaskBinding{}).Where("task_id = ?", string(lease.TaskID)).Update("owner_id", "other").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.MaterializeLeased(context.Background(), lease); !errors.Is(err, ErrLeaseAuthority) {
-		t.Fatalf("error = %v, want ErrLeaseAuthority", err)
+	if err := svc.MaterializeLeased(context.Background(), lease); !errors.Is(err, materializer.ErrLeaseAuthority) {
+		t.Fatalf("error = %v, want materializer.ErrLeaseAuthority", err)
 	}
 }
 
 func TestMaterializeLeasedRequiresReadAndWriteCapabilities(t *testing.T) {
 	svc, _, _, lease := seedLeaseMaterialization(t)
 	lease.Capabilities = identity.NewCapabilitySet(identity.CapabilityRead)
-	if err := svc.MaterializeLeased(context.Background(), lease); !errors.Is(err, ErrLeaseAuthority) {
-		t.Fatalf("error = %v, want ErrLeaseAuthority", err)
+	if err := svc.MaterializeLeased(context.Background(), lease); !errors.Is(err, materializer.ErrLeaseAuthority) {
+		t.Fatalf("error = %v, want materializer.ErrLeaseAuthority", err)
 	}
 }
 
@@ -121,8 +122,8 @@ func TestMaterializeLeasedRejectsMalformedCapabilityJSON(t *testing.T) {
 	if err := db.Create(binding).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.MaterializeLeased(context.Background(), lease); !errors.Is(err, ErrLeaseAuthority) {
-		t.Fatalf("error = %v, want ErrLeaseAuthority", err)
+	if err := svc.MaterializeLeased(context.Background(), lease); !errors.Is(err, materializer.ErrLeaseAuthority) {
+		t.Fatalf("error = %v, want materializer.ErrLeaseAuthority", err)
 	}
 }
 
@@ -132,7 +133,7 @@ func TestMaterializeLeasedRejectsCrossOwnerTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	lease.Owner.ID = "other"
-	if err := svc.MaterializeLeased(context.Background(), lease); !errors.Is(err, ErrLeaseAuthority) {
-		t.Fatalf("error = %v, want ErrLeaseAuthority", err)
+	if err := svc.MaterializeLeased(context.Background(), lease); !errors.Is(err, materializer.ErrLeaseAuthority) {
+		t.Fatalf("error = %v, want materializer.ErrLeaseAuthority", err)
 	}
 }

@@ -4,10 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"gorm.io/gorm"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
+
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/production"
 )
 
@@ -48,7 +49,7 @@ func (s *Service) resolveDramaLogicalModel(access *userGroupAccess, id, capabili
 
 // dramaSegmentOperation 是剧情段视频在该衔接方式下的主要生成方式，用于报价与能力校验。
 func dramaSegmentOperation(settings DramaSettings, profile dramaVideoProfile) (string, map[string]int) {
-	if !settings.parallelVideo() {
+	if !settings.ParallelVideo() {
 		return "image_to_video", map[string]int{"image": 1}
 	}
 	if profile.supports("reference_to_video") {
@@ -190,7 +191,7 @@ func (s *Service) dramaChoiceIssue(access *userGroupAccess, choice DramaModelCho
 func (s *Service) validateDramaImageSettings(models DramaModels, assets production.AssetSettings) error {
 	labels := map[string]string{"character": "角色", "prop": "道具", "scene": "场景"}
 	for _, kind := range []string{"character", "prop", "scene"} {
-		choice := models.imageFor(kind)
+		choice := models.ImageFor(kind)
 		if choice.Empty() {
 			continue
 		}
@@ -292,7 +293,7 @@ func preferredDramaOption(options []DramaModelOption, settings DramaSettings) (D
 
 // 分辨率不参与挑选：先选模型，模型给不出作品分辨率时按模型默认出片。
 func dramaVideoOptionFits(option DramaModelOption, settings DramaSettings) bool {
-	return (settings.parallelVideo() || option.TailFrameChain) && slices.Contains(option.VideoRatios, settings.AspectRatio)
+	return (settings.ParallelVideo() || option.TailFrameChain) && slices.Contains(option.VideoRatios, settings.AspectRatio)
 }
 
 // dramaVideoResolutionKey 让 720、720p、720P、4k、2160p 这类写法按同一档位比较。
@@ -317,7 +318,7 @@ func setDramaModelChoice(models *DramaModels, capability string, choice DramaMod
 func (s *Service) resolveDramaModels(userID string, settings DramaSettings) (DramaModels, error) {
 	models := settings.Models
 	for _, capability := range dramaCapabilities {
-		if !models.choice(capability).Empty() {
+		if !models.ChoiceFor(capability).Empty() {
 			continue
 		}
 		options, _, err := s.dramaModelOptions(userID, capability)
@@ -335,7 +336,7 @@ func missingDramaCapabilities(models DramaModels) []string {
 	labels := map[string]string{"text": "文本", "image": "图片", "video": "视频"}
 	missing := []string{}
 	for _, capability := range dramaCapabilities {
-		if models.choice(capability).Empty() {
+		if models.ChoiceFor(capability).Empty() {
 			missing = append(missing, labels[capability])
 		}
 	}
@@ -410,7 +411,7 @@ func (p dramaVideoProfile) maxSeconds() int {
 
 // continuityIssue 返回模型不支持作品段落衔接方式的原因；空串表示可用。
 func (p dramaVideoProfile) continuityIssue(settings DramaSettings) string {
-	if !settings.parallelVideo() && !p.supports("image_to_video") {
+	if !settings.ParallelVideo() && !p.supports("image_to_video") {
 		return "所选视频模型不支持图生视频，无法用上一段尾帧续接；请在制作设置里改用“并行出片”或换用支持图生视频的模型"
 	}
 	return ""
@@ -493,43 +494,38 @@ func (s *Service) quoteDramaChoice(userID string, choice DramaModelChoice, inten
 
 // EstimateDrama 依据真实报价估算整部剧的费用区间；数量按经验比例推算，结果只用于预算决策。
 func (s *Service) EstimateDrama(userID string, req DramaEstimateRequest) (DramaEstimate, error) {
-	settings := req.Settings.normalized()
+	settings := req.Settings.Normalized()
 	models, err := s.resolveDramaModels(userID, settings)
 	if err != nil {
 		return DramaEstimate{}, err
 	}
-	chapters := max(req.ChapterCount, 1)
-	words := max(req.WordCount, chapters*1000)
-	// 竖屏短剧每集约 90 秒，对应原文 2000-3000 字；章节过短时按字数折算。
-	episodes := int(math.Round(float64(words) / 2500 * 90 / float64(settings.EpisodeSeconds)))
-	if mode := firstNonEmpty(settings.EpisodeMode, req.EpisodeMode); mode == DramaEpisodeModeChapter {
-		perEpisode := max(1, settings.ChaptersPerEpisode)
-		episodes = (chapters + perEpisode - 1) / perEpisode
-	}
-	episodes = max(episodes, 1)
-	shotsPerEpisode := settings.Storyboard.ShotTarget(settings.EpisodeSeconds)
 	profile, err := s.dramaVideoProfile(models.Video)
 	if err != nil {
 		return DramaEstimate{}, err
 	}
 	// 一个剧情段一次视频调用；智能模式按模型上限估算，是调用次数的下限。
-	segmentSeconds := max(settings.Storyboard.SegmentLimits(profile.Durations).TargetSeconds(), 1)
-	segmentsPerEpisode := max(1, int(math.Ceil(float64(settings.EpisodeSeconds)/float64(segmentSeconds))))
-	casts := min(60, 12+episodes/3)
+	segmentSeconds := settings.Storyboard.SegmentLimits(profile.Durations).TargetSeconds()
+	plan := dramadomain.CountPlan(dramadomain.PlanInput{
+		ChapterCount:   req.ChapterCount,
+		WordCount:      req.WordCount,
+		Settings:       settings,
+		EpisodeMode:    req.EpisodeMode,
+		SegmentSeconds: segmentSeconds,
+	})
 	estimate := DramaEstimate{
-		Episodes:        episodes,
-		Shots:           episodes * shotsPerEpisode,
-		Images:          casts,
-		Videos:          episodes * segmentsPerEpisode,
-		TextCalls:       1 + (chapters+9)/10 + episodes*(1+segmentsPerEpisode),
-		DurationMinutes: episodes * settings.EpisodeSeconds / 60,
+		Episodes:        plan.Episodes,
+		Shots:           plan.Shots,
+		Images:          plan.Images,
+		Videos:          plan.Videos,
+		TextCalls:       plan.TextCalls,
+		DurationMinutes: plan.DurationMinutes,
 	}
-	textCost, okText := s.quoteDramaChoice(userID, models.textFor(DramaStepScript), ModelRequestIntent{Capability: "text"})
+	textCost, okText := s.quoteDramaChoice(userID, models.TextFor(DramaStepScript), ModelRequestIntent{Capability: "text"})
 	// 参考图按每类实际提交的模型、尺寸与分辨率报价，避免按模型默认档位低估；角色、道具、场景按等量估算。
 	var imageTotal int64
 	imagePriced, okImage := 0, false
 	for _, kind := range []string{"character", "prop", "scene"} {
-		choice := models.imageFor(kind)
+		choice := models.ImageFor(kind)
 		ratio := production.AssetImageRatio
 		if kind == "character" {
 			ratio = settings.Assets.CharacterRatio
@@ -561,13 +557,12 @@ func (s *Service) EstimateDrama(userID string, req DramaEstimateRequest) (DramaE
 		screen.apply(videoOptions)
 	}
 	videoCost, okVideo := s.quoteDramaChoice(userID, models.Video, ModelRequestIntent{Capability: "video", Operation: operation, Inputs: inputs, Options: videoOptions})
-	total := int64(estimate.TextCalls)*textCost + int64(estimate.Images)*imageCost + int64(estimate.Videos)*videoCost
-	sample := textCost*int64(2+segmentsPerEpisode) + int64(casts)*imageCost + int64(segmentsPerEpisode)*videoCost
+	cost := plan.CostRange(dramadomain.Prices{Text: textCost, Image: imageCost, Video: videoCost})
 	estimate.Priced = okText || okImage || okVideo
-	estimate.MinMicrocredits = total * 9 / 10
+	estimate.MinMicrocredits = cost.MinMicrocredits
 	// 上限包含失败重试与返工的余量。
-	estimate.MaxMicrocredits = total * 14 / 10
-	estimate.SampleMicrocredit = sample
+	estimate.MaxMicrocredits = cost.MaxMicrocredits
+	estimate.SampleMicrocredit = cost.SampleMicrocredits
 	notes := []string{}
 	if !(okText && okImage && okVideo) {
 		notes = append(notes, "部分模型暂无报价，费用按已知部分估算")

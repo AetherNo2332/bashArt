@@ -16,19 +16,19 @@ const (
 // 通过后写入素材库；用户不必停留在页面上。
 func (s *Service) RunMaintenance(ctx context.Context) {
 	now := time.Now()
-	sessions, err := s.repo.ExpiredPendingArkPortraitSessions(now, 50)
+	sessions, err := s.store.ExpiredPendingArkPortraitSessions(now, 50)
 	if err != nil {
 		slog.Warn("ark portrait expired sessions load failed", "error", err)
 	}
 	for _, session := range sessions {
 		s.expireArkPortraitSession(session.ID)
 	}
-	orders, err := s.repo.StaleArkGroupBillingOrders(now.Add(-GroupOrderStaleAfter), 50)
+	orders, err := s.store.StaleArkGroupBillingOrders(now.Add(-GroupOrderStaleAfter), 50)
 	if err != nil {
 		slog.Warn("ark group stale orders load failed", "error", err)
 	}
 	for _, order := range orders {
-		if err := s.repo.RefundArkGroupBillingOrder(order.ID, "素材组创建未完成，冻结积分已自动退回"); err != nil {
+		if err := s.store.RefundArkGroupBillingOrder(order.ID, "素材组创建未完成，冻结积分已自动退回"); err != nil {
 			slog.Warn("ark group stale order refund failed", "order", order.ID, "error", err)
 		}
 	}
@@ -40,7 +40,7 @@ func (s *Service) refreshProcessingAssets(ctx context.Context) {
 	if err != nil || !setting.CredentialsReady() {
 		return
 	}
-	assets, err := s.repo.ProcessingArkPortraitAssets(portraitRefreshBatch)
+	assets, err := s.store.ProcessingArkPortraitAssets(portraitRefreshBatch)
 	if err != nil {
 		slog.Warn("ark portrait processing assets load failed", "error", err)
 		return
@@ -50,14 +50,14 @@ func (s *Service) refreshProcessingAssets(ctx context.Context) {
 			return
 		}
 		asset := &assets[index]
-		group, err := s.repo.ArkPortraitGroup(asset.GroupID)
+		group, err := s.store.ArkPortraitGroup(asset.GroupID)
 		if err != nil || !arkPortraitGroupAvailable(*group, setting) {
-			_ = s.repo.TouchArkPortraitAsset(asset.ID)
+			_ = s.store.TouchArkPortraitAsset(asset.ID)
 			continue
 		}
 		if err := s.refreshArkPortraitAssetStatus(ctx, setting, asset, *group); err != nil {
 			// 单条查询失败只推迟到下一轮，不改变素材状态。
-			_ = s.repo.TouchArkPortraitAsset(asset.ID)
+			_ = s.store.TouchArkPortraitAsset(asset.ID)
 			slog.Warn("ark portrait asset refresh failed", "asset", asset.ID, "error", safeArkPortraitError(err))
 		}
 	}

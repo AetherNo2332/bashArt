@@ -3,11 +3,11 @@ package app
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"yingce/backend/internal/model"
+	projectmod "yingce/backend/internal/project"
 	"yingce/backend/internal/repository"
 )
 
@@ -106,7 +106,7 @@ func (s *Service) CreateProjectShot(userID string, projectID string, req CreateP
 		}
 		now = existing.CreatedAt
 	}
-	if !validShotStatus(status) {
+	if !projectmod.ValidShotStatus(status) {
 		return model.Shot{}, BadAuthRequest("不支持的镜头状态")
 	}
 	updatedAt := time.Now()
@@ -245,15 +245,6 @@ func newShotRevision(userID string, shotID string, input ShotRevisionInput, fall
 	}, nil
 }
 
-func validShotStatus(status string) bool {
-	switch status {
-	case "draft", "ready", "running", "review", "completed", "failed":
-		return true
-	default:
-		return false
-	}
-}
-
 func (s *Service) LinkShotAsset(userID string, projectID string, shotID string, req LinkShotAssetRequest) (model.ShotAssetReference, error) {
 	if _, err := s.activeProjectForUser(userID, projectID); err != nil {
 		return model.ShotAssetReference{}, err
@@ -266,7 +257,7 @@ func (s *Service) LinkShotAsset(userID string, projectID string, shotID string, 
 		return model.ShotAssetReference{}, err
 	}
 	role := strings.TrimSpace(req.Role)
-	if !validShotAssetRole(role) {
+	if !projectmod.ValidShotAssetRole(role) {
 		return model.ShotAssetReference{}, BadAuthRequest("不支持的镜头素材用途")
 	}
 	now := time.Now()
@@ -314,14 +305,14 @@ func (s *Service) CreateProjectAssetCandidates(userID string, projectID string, 
 	if err != nil {
 		return nil, err
 	}
-	knownKeys := projectAssetCandidateIdentityKeys(existingCandidates, projectAssets)
+	knownKeys := projectmod.CandidateIdentityKeys(existingCandidates, projectAssets)
 	now := time.Now()
 	candidates := make([]model.ProjectAssetCandidate, 0, len(req.Candidates))
 	for _, input := range req.Candidates {
 		name := strings.TrimSpace(input.Name)
 		nameKey := model.AssetCandidateNameKey(name)
 		category := model.AssetCategory(strings.TrimSpace(input.Category))
-		if name == "" || nameKey == "" || !validAssetCategory(category) || category == model.AssetCategoryArk {
+		if name == "" || nameKey == "" || !projectmod.ValidAssetCategory(category) || category == model.AssetCategoryArk {
 			return nil, BadAuthRequest("资产候选名称或分类无效")
 		}
 		if err := s.validateAssetCandidateOrigin(projectID, source, category, input); err != nil {
@@ -331,13 +322,11 @@ func (s *Service) CreateProjectAssetCandidates(userID string, projectID string, 
 		if err != nil {
 			return nil, BadAuthRequest("资产候选详情格式无效")
 		}
-		if category == model.AssetCategoryCharacter {
-			if err := validateCharacterCandidateDetails(input.Details); err != nil {
-				return nil, err
-			}
+		if category == model.AssetCategoryCharacter && !projectmod.CharacterCandidateDetailsValid(input.Details) {
+			return nil, BadAuthRequest("角色候选必须包含剧情定位、稳定设定和声音画像")
 		}
-		identityKeys := assetCandidateInputIdentityKeys(name, input.Details)
-		if assetCandidateIdentityExists(knownKeys, category, identityKeys) {
+		identityKeys := projectmod.CandidateInputIdentityKeys(name, input.Details)
+		if projectmod.CandidateIdentityExists(knownKeys, category, identityKeys) {
 			continue
 		}
 		candidate := model.ProjectAssetCandidate{ID: newID(), ProjectID: projectID, UnitID: strings.TrimSpace(input.UnitID), ShotID: strings.TrimSpace(input.ShotID), Name: name, NameKey: nameKey, Category: category, Status: "pending_confirmation", Source: source, DetailsJSON: detailsJSON, CreatedAt: now, UpdatedAt: now}
@@ -349,7 +338,7 @@ func (s *Service) CreateProjectAssetCandidates(userID string, projectID string, 
 			continue
 		}
 		candidates = append(candidates, candidate)
-		addAssetCandidateIdentityKeys(knownKeys, category, identityKeys)
+		projectmod.AddCandidateIdentityKeys(knownKeys, category, identityKeys)
 	}
 	if len(candidates) > 0 {
 		if err := s.repo.BumpProjectRevision(projectID); err != nil {
@@ -379,113 +368,10 @@ func (s *Service) validateAssetCandidateOrigin(projectID, source string, categor
 	return nil
 }
 
-func projectAssetCandidateIdentityKeys(candidates []model.ProjectAssetCandidate, assets []model.Asset) map[string]struct{} {
-	known := make(map[string]struct{}, len(candidates)+len(assets))
-	for _, candidate := range candidates {
-		keys := []string{candidate.NameKey}
-		if strings.TrimSpace(candidate.DetailsJSON) != "" {
-			var details map[string]any
-			if json.Unmarshal([]byte(candidate.DetailsJSON), &details) == nil {
-				keys = append(keys, assetCandidateAliases(details)...)
-			}
-		}
-		addAssetCandidateIdentityKeys(known, candidate.Category, keys)
-	}
-	for _, asset := range assets {
-		keys := []string{model.AssetCandidateNameKey(asset.Title)}
-		if asset.Category == model.AssetCategoryCharacter {
-			keys = append(keys, characterAssetAliasKeys(asset.PayloadJSON)...)
-		}
-		addAssetCandidateIdentityKeys(known, asset.Category, keys)
-	}
-	return known
-}
-
-func assetCandidateInputIdentityKeys(name string, details map[string]any) []string {
-	return append([]string{model.AssetCandidateNameKey(name)}, assetCandidateAliases(details)...)
-}
-
-func assetCandidateAliases(details map[string]any) []string {
-	if details == nil {
-		return nil
-	}
-	values, ok := details["aliases"].([]any)
-	if !ok {
-		if stringsValue, stringsOK := details["aliases"].([]string); stringsOK {
-			values = make([]any, len(stringsValue))
-			for index, value := range stringsValue {
-				values[index] = value
-			}
-		}
-	}
-	keys := make([]string, 0, len(values))
-	for _, value := range values {
-		if key := model.AssetCandidateNameKey(fmt.Sprint(value)); key != "" {
-			keys = append(keys, key)
-		}
-	}
-	return keys
-}
-
-func characterAssetAliasKeys(payloadJSON string) []string {
-	var payload struct {
-		Data struct {
-			Definition map[string]any `json:"definition"`
-		} `json:"data"`
-	}
-	if json.Unmarshal([]byte(payloadJSON), &payload) != nil {
-		return nil
-	}
-	return assetCandidateAliases(payload.Data.Definition)
-}
-
-func assetCandidateIdentityExists(known map[string]struct{}, category model.AssetCategory, keys []string) bool {
-	for _, key := range keys {
-		if _, exists := known[string(category)+":"+key]; exists {
-			return true
-		}
-	}
-	return false
-}
-
-func addAssetCandidateIdentityKeys(known map[string]struct{}, category model.AssetCategory, keys []string) {
-	for _, key := range keys {
-		if key != "" {
-			known[string(category)+":"+key] = struct{}{}
-		}
-	}
-}
-
-func validShotAssetRole(role string) bool {
-	switch role {
-	case "reference", "start_frame", "end_frame", "keyframe", "storyboard", "output":
-		return true
-	default:
-		return false
-	}
-}
-
 func marshalProjectDetails(value map[string]any) (string, error) {
 	if value == nil {
 		return "{}", nil
 	}
 	encoded, err := json.Marshal(value)
 	return string(encoded), err
-}
-
-func validateCharacterCandidateDetails(details map[string]any) error {
-	text := func(key string) string {
-		value, _ := details[key].(string)
-		return strings.TrimSpace(value)
-	}
-	descriptiveCount := 0
-	for _, key := range []string{"appearance", "clothing", "physique", "personality", "consistencyPrompt", "multiViewPrompt"} {
-		if text(key) != "" {
-			descriptiveCount++
-		}
-	}
-	if text("role") == "" || descriptiveCount < 3 || text("voiceLanguage") == "" || text("voiceAge") == "" || text("voiceTimbre") == "" {
-		return BadAuthRequest("角色候选必须包含剧情定位、稳定设定和声音画像")
-	}
-	return nil
 }

@@ -8,9 +8,21 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
+	"yingce/backend/internal/repository"
 )
+
+// dramaBillingTotals 按作品汇总计费订单口径的花费：实收与冻结额分列，见 dramadomain.OrderSpend。
+func (s *Service) dramaBillingTotals(production *model.DramaProduction) (repository.DramaBillingTotals, error) {
+	totals, err := s.repo.DramaBillingTotals(production.UserID, []string{production.ProjectID})
+	if err != nil {
+		return repository.DramaBillingTotals{}, err
+	}
+	return totals[production.ProjectID], nil
+}
 
 func (s *Service) dramaForUser(userID string, projectID string) (*model.Project, *model.DramaProduction, error) {
 	project, err := s.repo.ProjectForUser(userID, strings.TrimSpace(projectID))
@@ -25,14 +37,6 @@ func (s *Service) dramaForUser(userID string, projectID string) (*model.Project,
 		return nil, nil, err
 	}
 	return project, productionRow, nil
-}
-
-// DramaListRequest 是作品列表的分页与筛选条件；status 为空表示全部。
-type DramaListRequest struct {
-	Page     int
-	PageSize int
-	Query    string
-	Status   string
 }
 
 func (s *Service) ListDramas(userID string, req DramaListRequest) (map[string]any, error) {
@@ -317,7 +321,7 @@ func (s *Service) dramaJobTarget(projectID string, job *model.DramaJob) string {
 func dramaModelLabels(models DramaModels) map[string]string {
 	labels := map[string]string{}
 	for _, capability := range dramaCapabilities {
-		choice := models.choice(capability)
+		choice := models.ChoiceFor(capability)
 		if choice.LogicalModelID != "" {
 			labels["l:"+choice.LogicalModelID] = choice.Label
 		}
@@ -464,17 +468,11 @@ func (s *Service) DeleteDrama(userID string, projectID string) error {
 }
 
 func decodeStringList(raw string) []string {
-	var values []string
-	_ = json.Unmarshal([]byte(raw), &values)
-	return values
+	return dramadomain.DecodeStringList(raw)
 }
 
 func encodeStringList(values []string) string {
-	if values == nil {
-		values = []string{}
-	}
-	encoded, _ := json.Marshal(values)
-	return string(encoded)
+	return dramadomain.EncodeStringList(values)
 }
 
 func (s *Service) fillDramaSummaryInbox(project *model.Project, productionRow *model.DramaProduction, summary *DramaSummary, casts []model.DramaCast, episodes []model.DramaEpisode, settings DramaSettings) error {

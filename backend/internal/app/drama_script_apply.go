@@ -7,6 +7,8 @@ import (
 	"gorm.io/gorm"
 	"strings"
 	"time"
+
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
 )
@@ -76,7 +78,7 @@ func (r *dramaRun) applyScriptShots(episode *model.DramaEpisode, scripted []prod
 			return ""
 		}
 		existing := looksByCharacter[characterID]
-		if id := dramaResolveShotLook(model.DramaCast{ID: characterID}, existing, chosen, chapterNumbers); id != "" {
+		if id := dramadomain.ResolveShotLook(model.DramaCast{ID: characterID}, existing, chosen, chapterNumbers); id != "" {
 			return id
 		}
 		name := strings.TrimSpace(chosen)

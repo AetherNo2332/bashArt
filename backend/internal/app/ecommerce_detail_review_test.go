@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"testing"
+	"yingce/backend/internal/ecommerceagent"
 
 	"yingce/backend/internal/model"
 )
@@ -13,7 +14,7 @@ func TestEcommerceDetailReviewDistinguishesPlanSignalsFromImageReview(t *testing
 		{Theme: "外观", Composition: "平视   大图"},
 		{Theme: "细节", Composition: "微距"},
 	}}
-	addEcommerceDetailReview(&plan)
+	ecommerceagent.AddDetailReview(&plan)
 	if len(plan.QualityChecks) != 5 || !strings.Contains(plan.QualityChecks[1], "第 1、2 张") || !strings.Contains(plan.QualityChecks[2], "人工核对") {
 		t.Fatalf("unexpected checks: %v", plan.QualityChecks)
 	}
@@ -24,7 +25,7 @@ func TestEcommerceDetailReviewDistinguishesPlanSignalsFromImageReview(t *testing
 
 func TestEcommerceDetailReviewDoesNotTreatEmptyFieldsAsDuplicates(t *testing.T) {
 	plan := model.EcommercePlan{Images: []model.EcommercePlanTask{{}, {}}}
-	addEcommerceDetailReview(&plan)
+	ecommerceagent.AddDetailReview(&plan)
 	if len(plan.QualityChecks) != 3 {
 		t.Fatalf("unexpected duplicate warning: %v", plan.QualityChecks)
 	}

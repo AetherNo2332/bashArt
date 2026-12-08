@@ -2,6 +2,7 @@ package app
 
 import (
 	"testing"
+	"yingce/backend/internal/ecommerceagent"
 
 	"yingce/backend/internal/model"
 )
@@ -34,14 +35,14 @@ func TestEcommercePageClaimsRequireUserEvidence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			draft := EcommerceDraft{Specifications: tc.evidence}
 			page := model.EcommercePlanTask{Prompt: tc.prompt, Copy: tc.copy}
-			err := validateEcommercePageClaims(draft, model.EcommercePlan{}, page, 0)
+			err := ecommerceagent.ValidatePageClaims(draft, model.EcommercePlan{}, page, 0)
 			if (err == nil) != tc.allowed {
 				t.Fatalf("allowed=%v error=%v", tc.allowed, err)
 			}
 		})
 	}
 	page := model.EcommercePlanTask{Prompt: "呈现产品材质细节与自然光影"}
-	if err := validateEcommercePageClaims(EcommerceDraft{}, model.EcommercePlan{UncertainFacts: []string{"材质", "容量"}}, page, 0); err != nil {
+	if err := ecommerceagent.ValidatePageClaims(EcommerceDraft{}, model.EcommercePlan{UncertainFacts: []string{"材质", "容量"}}, page, 0); err != nil {
 		t.Fatalf("generic unknown fields should not prevent creative planning: %v", err)
 	}
 }

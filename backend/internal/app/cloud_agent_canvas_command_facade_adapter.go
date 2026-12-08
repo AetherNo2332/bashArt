@@ -9,8 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvascommand"
 	"yingce/backend/internal/canvascommand/execute"
 	"yingce/backend/internal/canvascommand/facade"
@@ -92,18 +92,39 @@ func (s *Service) prepareCanvasOpApproval(run *model.CloudAgentExecution, curren
 	if err != nil {
 		return err
 	}
+	card, err := facadePreviewToApp(preview)
+	if err != nil {
+		return err
+	}
 	if state.Approval != nil {
-		state.Approval.Preview = facadePreviewToApp(preview)
+		state.Approval.Preview = card
 	}
 	state.CanvasPlanState = nextState
 	return cloudAgentSave(current, state)
 }
 
-// facadePreviewToApp 把模块逐 op 预览转回 4AI 审批卡数据；opId 只进审批卡，
-// 不进模型回执 / schema / prompt，不改变 4AI 审批状态机。
-func facadePreviewToApp(preview canvascommand.Preview) cloudAgentApprovalPreview {
-	out := cloudAgentApprovalPreview{Kind: preview.Kind, Title: preview.Title, Description: preview.Description}
+// facadePreviewToApp 把模块逐 op 预览转回 4AI 审批卡数据；条目先经画布域
+// 审批载荷规则校验（稳定 op 唯一、操作名非空）。opId 只进审批卡，不进模型
+// 回执 / schema / prompt，不改变 4AI 审批状态机。
+func facadePreviewToApp(preview canvascommand.Preview) (cloudAgentApprovalPreview, error) {
+	items := make([]agentadapter.ApprovalItem, 0, len(preview.Items))
 	for _, item := range preview.Items {
+		items = append(items, agentadapter.ApprovalItem{
+			OpID:      item.OpID,
+			Operation: item.Operation,
+			NodeID:    item.NodeID,
+			NodeTitle: item.NodeTitle,
+			Summary:   item.Summary,
+			Details:   append([]string{}, item.Details...),
+			Fields:    append([]string{}, item.Fields...),
+		})
+	}
+	normalized, err := agentadapter.NormalizeApprovalItems(items)
+	if err != nil {
+		return cloudAgentApprovalPreview{}, err
+	}
+	out := cloudAgentApprovalPreview{Kind: preview.Kind, Title: preview.Title, Description: preview.Description}
+	for _, item := range normalized {
 		out.Items = append(out.Items, cloudAgentApprovalPreviewItem{
 			OpID:      item.OpID,
 			Operation: item.Operation,
@@ -114,7 +135,7 @@ func facadePreviewToApp(preview canvascommand.Preview) cloudAgentApprovalPreview
 			Fields:    append([]string{}, item.Fields...),
 		})
 	}
-	return out
+	return out, nil
 }
 
 // --- CompilerPort / CatalogPort：复用 4AI 命令表与编译器 ---
@@ -172,11 +193,11 @@ func connectorFromString(connector string) canvasShellConnector {
 	}
 }
 
-func (a *canvasCommandAdapter) Known(name string) bool       { return canvasCommandKnown(name) }
-func (a *canvasCommandAdapter) Sensitive(name string) bool   { return canvasCommandSensitive(name) }
-func (a *canvasCommandAdapter) Destructive(name string) bool { return canvasCommandDestructive(name) }
-func (a *canvasCommandAdapter) ReadNames() []string          { return canvasCommandNames(false) }
-func (a *canvasCommandAdapter) Action(name string) string    { return canvasCommandAction(name) }
+func (a *canvasCommandAdapter) Known(name string) bool       { return agentadapter.Known(name) }
+func (a *canvasCommandAdapter) Sensitive(name string) bool   { return agentadapter.Sensitive(name) }
+func (a *canvasCommandAdapter) Destructive(name string) bool { return agentadapter.Destructive(name) }
+func (a *canvasCommandAdapter) ReadNames() []string          { return agentadapter.Names(false) }
+func (a *canvasCommandAdapter) Action(name string) string    { return agentadapter.Action(name) }
 
 // --- FreshnessPort：账本与 revision 都取服务端权威 ---
 
@@ -319,24 +340,10 @@ func (a *canvasCommandAdapter) Prepare(ctx context.Context, runtime canvascomman
 	return out, nil
 }
 
-// FilterPort：管道过滤段仍走 4AI 的文本口径（canvasCommandSplitLines /
-// canvasCommandNumberLines），只是输入来自前一段交付的文本而非字段文件路径。
+// FilterPort：管道过滤段走画布域的文本口径（head/tail/grep/wc），
+// 输入来自前一段交付的文本而非字段文件路径。
 func (a *canvasCommandAdapter) Filter(ctx context.Context, name string, args []string, numbered bool, source, input string) (string, error) {
-	switch name {
-	case "head", "tail":
-		return canvasCommandFilterLines(name, args, numbered, input)
-	case "grep":
-		return canvasCommandFilterGrep(args, numbered, source, input)
-	case "wc":
-		lines := canvasCommandSplitLines(input)
-		words := 0
-		for _, line := range lines {
-			words += len(strings.Fields(line))
-		}
-		return fmt.Sprintf("%d %d %d %s", len(lines), words, utf8.RuneCountInString(input), source), nil
-	default:
-		return "", canvasCommandError("command", "unsupported", fmt.Sprintf("%q 不能作为管道过滤器", name))
-	}
+	return canvasCommandFilterText(name, args, numbered, source, input)
 }
 
 // --- ReadFootprintPort / ReadLedgerPort：字段级足迹接到 4AI 读账本 ---

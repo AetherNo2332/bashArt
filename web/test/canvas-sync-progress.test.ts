@@ -51,6 +51,9 @@ const setRemote = (id, project) => { if (id === "canvas") { fixture.remote = pro
 export const useCanvasStore = createStore((set, get) => ({ projects: [], openProject: id => get().projects.find(project => project.id === id) }));
 export const useAssetStore = createStore(() => ({ assets: [] }));
 export const getActiveUserScope = () => fixture.scope;
+export class StaleSessionScopeError extends Error { constructor() { super("会话作用域已失效，拒绝旧会话写入"); this.name = "StaleSessionScopeError"; } }
+export const getActiveSessionScope = () => ({ userId: fixture.scope, generation: 1 });
+export const isSessionScopeActive = scope => !scope || scope.userId === fixture.scope;
 export const localForageStorageForScope = () => ({ getItem: async key => fixture.data.get(key) ?? null, setItem: async (key, value) => { await fixture.saveHook?.(key, value); if (fixture.setError) throw fixture.setError; fixture.data.set(key, value); }, removeItem: async key => { fixture.data.delete(key); } });
 export async function flushCanvasStorePersistence() { fixture.flushes++; const hook = fixture.beforeFlush; fixture.beforeFlush = undefined; hook?.(); if (fixture.flushError) throw fixture.flushError; }
 export const flushAssetStorePersistence = async () => {};

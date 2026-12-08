@@ -418,3 +418,9 @@ HTTP 请求 -> handler -> service（稳定导入面 / 别名）-> app（组合�
 - 支付：`internal/payment` 承接订单创建/关单、回调验签与幂等入账、商品/配置归一化、对账比较、CSV 导出与领域错误；持久化、钱包入账与设置存储经 Port 注入，app 保留 Service/HTTP/审计编排。
 - 统计：`internal/analytics` 承接只读概览、KPI/趋势、财务报表、API 调用日志脱敏/增强与 CSV 投影；不 import `task`/`repository`，积分成本函数与供应商错误语义由 app 注入。
 - 资源与 Agent：`internal/assets`（投递、生命周期、落盘、素材库、Eagle）、`internal/storage`（配额、位置、迁移）、`internal/agentprofiles`（定义注册表、能力视图）、`internal/tools`（工具目录）与 `internal/tools/workflow`（RunningHub 字段/校验/插件/产物）。
+
+## Phase 2：O3 守卫与业务域拆分（Stage 0/1）
+
+- 架构守卫：`internal/architecture` 将一级包分为 `foundation` / `capability` / `business_domain` / `agent`；`capability_dependency_baseline.json` 独立棘轮，禁止 capability → 业务域/Agent/repository 与 Agent → 业务域，`internal/agent` / `internal/drama` 零豁免。
+- 业务域：`internal/drama`（设置/状态机/分镜段/估算）、`internal/project`（项目工作流/资产树/角色负载）、`internal/shortplay`（设置/资产衍生/任务参数/工作台）、`ecommerceagent` / `ecommercecatalog` / `ecommerceknowledge` / `ecommerceskills`（电商运行、商品、知识库、技能）、`creationplatform`（提交/报价/费用/事件合同）。
+- 任务与 Ark：`internal/task` 的 `WorkerClaim`/Store Port 与 `taskadapters/workergrant`；`internal/ark` 的 Store/Policy Port；`cmd/server` 装配控制面领取与 task grant（默认 legacy，`CANVAS_TASK_CLAIM_MODE=control` 启用）。

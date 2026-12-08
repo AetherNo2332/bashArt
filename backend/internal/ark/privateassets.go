@@ -81,14 +81,14 @@ func validateSyncResource(resource *model.Resource) error {
 // EnsureAsset 确保资源在方舟可信素材库中有一条可用绑定，返回方舟素材 ID。
 // setting 会被就地更新（DefaultGroupID），以便调用方复用刚创建的素材组。
 func (s *Service) EnsureAsset(ctx context.Context, userID string, resource *model.Resource, record *model.SystemSetting, setting *Setting) (string, error) {
-	binding, err := s.repo.ArkPrivateAssetBinding(resource.ID, setting.ProjectName)
+	binding, err := s.store.ArkPrivateAssetBinding(resource.ID, setting.ProjectName)
 	if err == nil {
 		if ShouldResumePolling(binding) {
 			// 素材已创建成功，只是旧版 GetAsset 参数错误导致轮询失败；恢复轮询，
 			// 不重新上传素材，也不会创建重复的方舟资产。
 			binding.Status = PrivateAssetStatusWait
 			binding.Error = ""
-			if err := s.repo.SaveArkPrivateAssetBinding(binding); err != nil {
+			if err := s.store.SaveArkPrivateAssetBinding(binding); err != nil {
 				return "", err
 			}
 			return s.waitForAsset(ctx, binding, setting)
@@ -100,7 +100,7 @@ func (s *Service) EnsureAsset(ctx context.Context, userID string, resource *mode
 		// 审核拒绝等真实业务失败仍保持终态，避免重复上传。
 		binding.Status = PrivateAssetStatusNew
 		binding.Error = ""
-		if err := s.repo.SaveArkPrivateAssetBinding(binding); err != nil {
+		if err := s.store.SaveArkPrivateAssetBinding(binding); err != nil {
 			return "", err
 		}
 	}
@@ -115,12 +115,12 @@ func (s *Service) EnsureAsset(ctx context.Context, userID string, resource *mode
 			ProjectName: setting.ProjectName,
 			Status:      PrivateAssetStatusNew,
 		}
-		created, err := s.repo.CreateArkPrivateAssetBinding(binding)
+		created, err := s.store.CreateArkPrivateAssetBinding(binding)
 		if err != nil {
 			return "", err
 		}
 		if !created {
-			binding, err = s.repo.ArkPrivateAssetBinding(resource.ID, setting.ProjectName)
+			binding, err = s.store.ArkPrivateAssetBinding(resource.ID, setting.ProjectName)
 			if err != nil {
 				return "", err
 			}
@@ -158,7 +158,7 @@ func (s *Service) EnsureAsset(ctx context.Context, userID string, resource *mode
 	binding.ArkAssetID = assetID
 	binding.Status = PrivateAssetStatusWait
 	binding.Error = ""
-	if err := s.repo.SaveArkPrivateAssetBinding(binding); err != nil {
+	if err := s.store.SaveArkPrivateAssetBinding(binding); err != nil {
 		return "", err
 	}
 	return s.waitForAsset(ctx, binding, setting)
@@ -239,7 +239,7 @@ func (s *Service) waitForAsset(ctx context.Context, binding *model.ArkPrivateAss
 			case "active":
 				binding.Status = PrivateAssetStatusLive
 				binding.Error = ""
-				if err := s.repo.SaveArkPrivateAssetBinding(binding); err != nil {
+				if err := s.store.SaveArkPrivateAssetBinding(binding); err != nil {
 					return "", err
 				}
 				return binding.ArkAssetID, nil
@@ -247,7 +247,7 @@ func (s *Service) waitForAsset(ctx context.Context, binding *model.ArkPrivateAss
 				message := ResponseField(response, "ErrorMessage", "Message", "message")
 				binding.Status = PrivateAssetStatusFail
 				binding.Error = defaultString(message, "方舟未通过素材审核")
-				if err := s.repo.SaveArkPrivateAssetBinding(binding); err != nil {
+				if err := s.store.SaveArkPrivateAssetBinding(binding); err != nil {
 					return "", err
 				}
 				return "", fmt.Errorf("方舟可信素材审核失败：%s", binding.Error)
@@ -258,7 +258,7 @@ func (s *Service) waitForAsset(ctx context.Context, binding *model.ArkPrivateAss
 		if err := sleepContext(ctx, 2*time.Second); err != nil {
 			return "", err
 		}
-		latest, err := s.repo.ArkPrivateAssetBinding(binding.ResourceID, binding.ProjectName)
+		latest, err := s.store.ArkPrivateAssetBinding(binding.ResourceID, binding.ProjectName)
 		if err != nil {
 			return "", err
 		}
@@ -270,7 +270,7 @@ func (s *Service) waitForAsset(ctx context.Context, binding *model.ArkPrivateAss
 func (s *Service) failBinding(binding *model.ArkPrivateAssetBinding, reason error) error {
 	binding.Status = PrivateAssetStatusFail
 	binding.Error = reason.Error()
-	if err := s.repo.SaveArkPrivateAssetBinding(binding); err != nil {
+	if err := s.store.SaveArkPrivateAssetBinding(binding); err != nil {
 		return err
 	}
 	return reason

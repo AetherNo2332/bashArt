@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,8 +84,8 @@ func TestEcommerceTaskRuntimeFailsClosedWithoutRepository(t *testing.T) {
 	if _, err := empty.EcommerceTaskResultSink(); !errors.Is(err, ecommerceadapter.ErrUnavailable) {
 		t.Fatalf("result sink = %v, want ErrUnavailable", err)
 	}
-	if err := (ecommerceTaskMaterializer{}).Materialize(context.Background(), "task-1"); !errors.Is(err, ErrEcommerceMaterializerPending) {
-		t.Fatalf("nil materializer = %v, want ErrEcommerceMaterializerPending", err)
+	if err := (ecommerceTaskMaterializer{}).Materialize(context.Background(), "task-1"); !errors.Is(err, ErrEcommerceMaterializerUnavailable) {
+		t.Fatalf("nil materializer = %v, want ErrEcommerceMaterializerUnavailable", err)
 	}
 }
 
@@ -118,14 +120,84 @@ func TestEcommerceTaskResultSinkRoutesAndFailsClosed(t *testing.T) {
 	}
 }
 
-func TestEcommerceTaskMaterializerReportsPendingDebt(t *testing.T) {
-	s, _, _, _ := ecommerceCreationTestService(t)
-	if err := (ecommerceTaskMaterializer{service: s}).Materialize(context.Background(), "task-1"); !errors.Is(err, ErrEcommerceMaterializerPending) {
-		t.Fatalf("materializer = %v, want ErrEcommerceMaterializerPending", err)
+func TestEcommerceTaskMaterializerStoresPlanIdempotently(t *testing.T) {
+	s, db, _, _ := ecommerceCreationTestService(t)
+	if err := db.AutoMigrate(&model.TaskControlBinding{}); err != nil {
+		t.Fatal(err)
 	}
+	project, err := s.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := `{"productSummary":"visible product","visualStrategy":"studio","images":[{"id":"image-1","imageType":"main"}]}`
+	task := &model.Task{
+		ID: "task-materialize", UserID: "user", OwnerKind: string(identity.OwnerUser),
+		Type: "canvas_text", Status: model.TaskStatusSucceeded,
+		ConsumerKind: string(ecommerceadapter.ConsumerEcommerce), TargetKind: string(ecommerceadapter.KindEcommerceProject), TargetID: project.ID,
+		InputJSON:  `{"metadata":{"stage":"planning"}}`,
+		ResultJSON: `{"text":` + strconv.Quote(plan) + `}`,
+	}
+	if err := db.Create(task).Error; err != nil {
+		t.Fatal(err)
+	}
+	binding := &model.TaskControlBinding{
+		TaskID: task.ID, OwnerKind: string(identity.OwnerUser), OwnerID: "user",
+		TargetKind: string(ecommerceadapter.KindEcommerceProject), TargetID: project.ID,
+		ConsumerKind: string(ecommerceadapter.ConsumerEcommerce), GrantID: "grant-1", Epoch: 1,
+		GrantExpiresAt: time.Now().Add(time.Hour),
+	}
+	if err := db.Create(binding).Error; err != nil {
+		t.Fatal(err)
+	}
+	materializer := ecommerceTaskMaterializer{service: s}
+	if err := materializer.Materialize(context.Background(), task.ID); err != nil {
+		t.Fatalf("materialize plan: %v", err)
+	}
+	stored, err := s.repo.EcommerceProject("user", project.ID)
+	if err != nil || !strings.Contains(stored.PlanJSON, "image-1") || stored.Status != "awaiting_confirmation" {
+		t.Fatalf("plan was not stored: %#v %v", stored, err)
+	}
+	revision := stored.Revision
+	if err := materializer.Materialize(context.Background(), task.ID); err != nil {
+		t.Fatalf("replay materialize: %v", err)
+	}
+	again, err := s.repo.EcommerceProject("user", project.ID)
+	if err != nil || again.Revision != revision {
+		t.Fatalf("replay changed the project: revision=%d err=%v", again.Revision, err)
+	}
+	// A binding for a project owned by another account must not write.
+	foreign := &model.EcommerceProject{ID: "foreign-materialize", UserID: "other", DraftJSON: "{}", PlanJSON: "{}", Revision: 1}
+	if err := db.Create(foreign).Error; err != nil {
+		t.Fatal(err)
+	}
+	binding.TargetID = foreign.ID
+	task.TargetID = foreign.ID
+	if err := db.Save(binding).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Save(task).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := materializer.Materialize(context.Background(), task.ID); !errors.Is(err, ErrEcommerceMaterializerTask) {
+		t.Fatalf("cross-account materialize = %v, want ErrEcommerceMaterializerTask", err)
+	}
+	untouched, err := s.repo.EcommerceProject("other", foreign.ID)
+	if err != nil || untouched.PlanJSON != "{}" {
+		t.Fatalf("cross-account project changed: %#v %v", untouched, err)
+	}
+}
+
+func TestEcommerceTaskMaterializerRejectsNamelessTask(t *testing.T) {
+	s, _, _, _ := ecommerceCreationTestService(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := (ecommerceTaskMaterializer{service: s}).Materialize(ctx, "task-1"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled context = %v, want context.Canceled", err)
+	}
+	if err := (ecommerceTaskMaterializer{service: s}).Materialize(context.Background(), ""); !errors.Is(err, ErrEcommerceMaterializerTask) {
+		t.Fatalf("empty task = %v, want ErrEcommerceMaterializerTask", err)
+	}
+	if err := (ecommerceTaskMaterializer{service: s}).Materialize(context.Background(), "missing-task"); !errors.Is(err, ErrEcommerceMaterializerTask) {
+		t.Fatalf("missing task = %v, want ErrEcommerceMaterializerTask", err)
 	}
 }

@@ -7,9 +7,9 @@ import (
 	"yingce/backend/internal/task"
 )
 
-// ErrMaterializerUnwired is returned by PendingMaterializer until the
-// shortplay result write path is moved behind a validated execution lease.
-// Debt: SHORTPLAY-MATERIALIZER-01.
+// ErrMaterializerUnwired is returned by PendingMaterializer. Production wires
+// LeaseMaterializer with the domain ResultApplier; this fail-closed type stays
+// for tests and for construction paths that must never report success.
 var ErrMaterializerUnwired = errors.New("shortplay materializer: result write path is not wired")
 
 // PendingMaterializer is the fail-closed shortplay materializer placeholder. It

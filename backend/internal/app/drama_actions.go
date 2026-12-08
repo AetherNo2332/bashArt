@@ -19,9 +19,9 @@ func (s *Service) UpdateDramaSettings(userID string, projectID string, req Updat
 	fields := map[string]any{}
 	if req.Settings != nil {
 		current := parseDramaSettings(productionRow.SettingsJSON)
-		next := req.Settings.normalized()
-		if err := next.TextThinking.validate(); err != nil {
-			return DramaSummary{}, err
+		next := req.Settings.Normalized()
+		if err := next.TextThinking.Validate(); err != nil {
+			return DramaSummary{}, dramaDomainError(err)
 		}
 		if !production.ValidAspectRatio(next.AspectRatio) {
 			return DramaSummary{}, BadAuthRequest("不支持的画幅：" + next.AspectRatio)

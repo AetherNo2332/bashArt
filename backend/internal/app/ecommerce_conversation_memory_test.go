@@ -17,12 +17,12 @@ func TestEcommerceConversationMemoryKeepsSameProductCopyOnly(t *testing.T) {
 		{ID: "unsubmitted", SourceDraft: source, Copy: "不应作为已完成记忆"},
 	}})
 	project := &model.EcommerceProject{PlanJSON: string(plan)}
-	text := ecommerceConversationMemory(project, draft)
+	text := ecommerceagent.ConversationMemory(project, draft)
 	if !strings.Contains(text, "拍一拍，陪它玩一会儿") || !strings.Contains(text, draft.Instruction) || strings.Contains(text, "不应作为已完成记忆") {
 		t.Fatalf("memory=%s", text)
 	}
 	draft.References[0].ResourceID = "another-product"
-	if text := ecommerceConversationMemory(project, draft); text != "" {
+	if text := ecommerceagent.ConversationMemory(project, draft); text != "" {
 		t.Fatalf("new product inherited another product's copy: %s", text)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/model"
 )
 
@@ -17,24 +18,17 @@ const ecommerceOrchestrationSettingKey = "ecommerce_agent_orchestration_v1"
 // directions; Director writes the copy, storyboard and image prompts. Marketing
 // is the older name of the planning stage: Director may still reuse it, and a
 // planning model saved there keeps working. The legacy Enabled flag stays false.
-type EcommerceOrchestrationModel struct {
-	ChannelModelID string `json:"channelModelId,omitempty"`
-	LogicalModelID string `json:"logicalModelId,omitempty"`
-}
+//
+// DTOs and the empty-model rule are owned by ecommerceagent; the app keeps the
+// catalog validation, persistence and audit.
+type (
+	EcommerceOrchestrationModel   = ecommerceagent.OrchestrationModel
+	EcommerceOrchestrationRole    = ecommerceagent.OrchestrationRole
+	EcommerceOrchestrationSetting = ecommerceagent.OrchestrationSetting
+)
 
-type EcommerceOrchestrationRole struct {
-	Model         EcommerceOrchestrationModel `json:"model"`
-	Fallback      EcommerceOrchestrationModel `json:"fallback"`
-	Reuse         string                      `json:"reuse,omitempty"`
-	ThinkingLevel string                      `json:"thinkingLevel,omitempty"`
-}
-
-type EcommerceOrchestrationSetting struct {
-	Version   int                        `json:"version"`
-	Enabled   bool                       `json:"enabled"`
-	Vision    EcommerceOrchestrationRole `json:"vision"`
-	Marketing EcommerceOrchestrationRole `json:"marketing"`
-	Director  EcommerceOrchestrationRole `json:"director"`
+func emptyOrchestrationModel(value EcommerceOrchestrationModel) bool {
+	return ecommerceagent.EmptyOrchestrationModel(value)
 }
 
 func (s *Service) EcommerceOrchestrationSetting(actor *model.User) (EcommerceOrchestrationSetting, error) {
@@ -158,10 +152,6 @@ func (s *Service) validateEcommerceOrchestrationRole(catalog *ModelCatalogRespon
 		return BadAuthRequest(name + "的备用模型必须与主模型不同")
 	}
 	return nil
-}
-
-func emptyOrchestrationModel(value EcommerceOrchestrationModel) bool {
-	return value.ChannelModelID == "" && value.LogicalModelID == ""
 }
 
 func validateOrchestrationCatalogModel(catalog *ModelCatalogResponse, choice EcommerceOrchestrationModel, vision bool) error {

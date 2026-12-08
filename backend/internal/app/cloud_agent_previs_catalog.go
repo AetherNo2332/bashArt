@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"yingce/backend/internal/canvas/previs"
 )
 
 // 世界引擎程序化道具与布景的白名单，ID 与 web/src/lib/canvas/previs/previs-prop-catalog.ts 一一对应。
@@ -113,7 +115,7 @@ func cloudAgentPrevisCatalogGuide() map[string]any {
 	return map[string]any{
 		"props":         grouped,
 		"layouts":       strings.Join(layouts, "；"),
-		"params":        cloudAgentPrevisParamsGuide(),
+		"params":        previs.ParamsGuide(),
 		"cameraRecipes": cloudAgentPrevisCameraRecipesGuide(),
 	}
 }
@@ -221,9 +223,9 @@ func cloudAgentPrevisAddCatalogObject(operation cloudAgentPrevisPatchOperation, 
 		if operation.Color != nil {
 			color = *operation.Color
 		}
-		params, err := cloudAgentPrevisNormalizeParams(prop.ID, nil, operation.Params)
+		params, err := previs.NormalizeParams(prop.ID, nil, operation.Params)
 		if err != nil {
-			return nil, "", err
+			return nil, "", cloudAgentPrevisError(err)
 		}
 		if params != nil {
 			item["params"] = params

@@ -5,7 +5,15 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerDramaVoiceRoutes(r *gin.RouterGroup, svc *service.Service) {
+// dramaVoiceService 是声音绑定、影响面与重生成路由消费的窄接口。
+type dramaVoiceService interface {
+	dramaAuth
+	SetDramaCastVoice(userID, projectID, castID string, req service.SetDramaCastVoiceRequest, clear bool) (map[string]any, error)
+	DramaCastImpact(userID string, projectID string, castID string) (map[string]any, error)
+	RegenerateDramaCast(userID string, projectID string, castID string, restyleSegments bool) (map[string]any, error)
+}
+
+func registerDramaVoiceRoutes(r *gin.RouterGroup, svc dramaVoiceService) {
 	r.PUT("/dramas/:id/cast/:castId/voice", dramaRoute(svc, 4<<10, func(c *gin.Context, userID string) (any, error) {
 		var req service.SetDramaCastVoiceRequest
 		if err := bindDramaJSON(c, &req); err != nil {

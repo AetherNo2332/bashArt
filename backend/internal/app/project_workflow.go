@@ -10,27 +10,11 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	projectmod "yingce/backend/internal/project"
 	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
 )
-
-const builtinShortDramaWorkflowKey = "short-drama-production"
-const builtinShortDramaWorkflowVersion = 2
-
-type workflowStepDefinition struct {
-	Key  string `json:"key"`
-	Name string `json:"name"`
-}
-
-var builtinShortDramaSteps = []workflowStepDefinition{
-	{Key: "story", Name: "剧情与章节"},
-	{Key: "assets", Name: "资产拆分"},
-	{Key: "storyboard", Name: "分镜脚本"},
-	{Key: "previz", Name: "黑白动作预演"},
-	{Key: "video", Name: "视频生成"},
-	{Key: "delivery", Name: "交付与打包"},
-}
 
 type ProjectWorkflowDetail struct {
 	Instance model.WorkflowInstance       `json:"instance"`
@@ -59,21 +43,21 @@ type RegisterTaskOutputRequest struct {
 }
 
 func (s *Service) EnsureBuiltinProjectWorkflowTemplate() error {
-	if _, err := s.repo.WorkflowTemplateVersion(builtinShortDramaWorkflowKey, builtinShortDramaWorkflowVersion); err == nil {
+	if _, err := s.repo.WorkflowTemplateVersion(projectmod.BuiltinShortDramaWorkflowKey, projectmod.BuiltinShortDramaWorkflowVersion); err == nil {
 		return nil
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
-	definition, err := json.Marshal(map[string]any{"scope": []string{"project", "unit"}, "steps": builtinShortDramaSteps})
+	definition, err := json.Marshal(map[string]any{"scope": []string{"project", "unit"}, "steps": projectmod.BuiltinShortDramaSteps})
 	if err != nil {
 		return err
 	}
-	template := model.WorkflowTemplateVersion{ID: newID(), TemplateKey: builtinShortDramaWorkflowKey, Name: "短剧分镜工作流", Version: builtinShortDramaWorkflowVersion, DefinitionJSON: string(definition), CreatedAt: time.Now()}
+	template := model.WorkflowTemplateVersion{ID: newID(), TemplateKey: projectmod.BuiltinShortDramaWorkflowKey, Name: "短剧分镜工作流", Version: projectmod.BuiltinShortDramaWorkflowVersion, DefinitionJSON: string(definition), CreatedAt: time.Now()}
 	return s.repo.CreateWorkflowTemplateVersion(&template)
 }
 
 func (s *Service) createProjectWorkflow(projectID string, unitID string, scope string) (ProjectWorkflowDetail, error) {
-	template, err := s.repo.WorkflowTemplateVersion(builtinShortDramaWorkflowKey, builtinShortDramaWorkflowVersion)
+	template, err := s.repo.WorkflowTemplateVersion(projectmod.BuiltinShortDramaWorkflowKey, projectmod.BuiltinShortDramaWorkflowVersion)
 	if err != nil {
 		return ProjectWorkflowDetail{}, err
 	}
@@ -85,8 +69,8 @@ func (s *Service) createProjectWorkflow(projectID string, unitID string, scope s
 	}
 	now := time.Now()
 	instance := model.WorkflowInstance{ID: newID(), ProjectID: projectID, UnitID: unitID, TemplateVersionID: template.ID, Scope: scope, Status: model.WorkflowStatusActive, Revision: 1, CreatedAt: now, UpdatedAt: now}
-	steps := make([]model.WorkflowStepInstance, 0, len(builtinShortDramaSteps))
-	for index, definition := range builtinShortDramaSteps {
+	steps := make([]model.WorkflowStepInstance, 0, len(projectmod.BuiltinShortDramaSteps))
+	for index, definition := range projectmod.BuiltinShortDramaSteps {
 		status := model.WorkflowStepStatusPending
 		if index == 0 {
 			status = model.WorkflowStepStatusReady
@@ -137,10 +121,10 @@ func (s *Service) UpdateWorkflowStep(userID string, projectID string, stepID str
 		return model.WorkflowStepInstance{}, err
 	}
 	status := model.WorkflowStepStatus(strings.TrimSpace(req.Status))
-	if !validWorkflowStepStatus(status) {
+	if !projectmod.ValidWorkflowStepStatus(status) {
 		return model.WorkflowStepInstance{}, BadAuthRequest("不支持的工作流步骤状态")
 	}
-	if !canTransitionWorkflowStep(step.Status, status) {
+	if !projectmod.CanTransitionWorkflowStep(step.Status, status) {
 		return model.WorkflowStepInstance{}, BadAuthRequest("当前工作流步骤不能直接切换到目标状态")
 	}
 	now := time.Now()
@@ -307,7 +291,7 @@ func (s *Service) RegisterTaskOutput(userID string, projectID string, stepID str
 		if role == "" {
 			role = "output"
 		}
-		if !validShotAssetRole(role) {
+		if !projectmod.ValidShotAssetRole(role) {
 			return model.WorkflowStepInstance{}, BadAuthRequest("不支持的产物用途")
 		}
 		representation = &model.AssetRepresentation{ID: newID(), TaskID: task.ID, AssetVersionID: strings.TrimSpace(req.AssetVersionID), ResourceID: strings.TrimSpace(req.ResourceID), MediaType: strings.TrimSpace(req.MediaType), Role: role, MetadataJSON: metadata, CreatedAt: now}
@@ -315,7 +299,7 @@ func (s *Service) RegisterTaskOutput(userID string, projectID string, stepID str
 	link := &model.WorkflowStepTask{ID: newID(), WorkflowStepID: step.ID, TaskID: task.ID, CreatedAt: now}
 	artifactType := strings.TrimSpace(req.ArtifactType)
 	if artifactType == "" && shotID != "" && strings.TrimSpace(req.ResourceID) != "" {
-		artifactType = workflowArtifactType(step.StepKey)
+		artifactType = projectmod.WorkflowArtifactType(step.StepKey)
 	}
 	productionLink := &model.ProductionTaskLink{ID: newID(), TaskID: task.ID, ProjectID: projectID, CanvasID: canvasID, UnitID: unitID, ShotID: shotID, WorkflowStepID: step.ID, ArtifactType: artifactType, CreatedAt: now, UpdatedAt: now}
 	var artifact *model.ShotArtifact
@@ -402,21 +386,6 @@ func (s *Service) validateWorkflowStepCompletion(projectID string, instance *mod
 		}
 	}
 	return nil
-}
-
-func workflowArtifactType(stepKey string) string {
-	switch strings.TrimSpace(stepKey) {
-	case "storyboard":
-		return "storyboard"
-	case "previz":
-		return "action_board"
-	case "video":
-		return "video"
-	case "delivery":
-		return "delivery"
-	default:
-		return ""
-	}
 }
 
 func (s *Service) RegisterTaskOutputFromTask(task model.Task) error {
@@ -614,29 +583,4 @@ func (s *Service) ensureGeneratedProjectAsset(task model.Task, projectID string,
 func workflowGeneratedEntityID(namespace string, taskID string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(namespace) + ":" + strings.TrimSpace(taskID)))
 	return hex.EncodeToString(sum[:16])
-}
-
-func validWorkflowStepStatus(status model.WorkflowStepStatus) bool {
-	switch status {
-	case model.WorkflowStepStatusPending, model.WorkflowStepStatusReady, model.WorkflowStepStatusRunning, model.WorkflowStepStatusReview, model.WorkflowStepStatusCompleted, model.WorkflowStepStatusFailed, model.WorkflowStepStatusSkipped:
-		return true
-	default:
-		return false
-	}
-}
-
-func canTransitionWorkflowStep(current model.WorkflowStepStatus, next model.WorkflowStepStatus) bool {
-	if current == next {
-		return true
-	}
-	allowed := map[model.WorkflowStepStatus]map[model.WorkflowStepStatus]bool{
-		model.WorkflowStepStatusPending:   {model.WorkflowStepStatusReady: true, model.WorkflowStepStatusSkipped: true},
-		model.WorkflowStepStatusReady:     {model.WorkflowStepStatusRunning: true, model.WorkflowStepStatusSkipped: true},
-		model.WorkflowStepStatusRunning:   {model.WorkflowStepStatusReview: true, model.WorkflowStepStatusCompleted: true, model.WorkflowStepStatusFailed: true},
-		model.WorkflowStepStatusReview:    {model.WorkflowStepStatusRunning: true, model.WorkflowStepStatusCompleted: true, model.WorkflowStepStatusFailed: true},
-		model.WorkflowStepStatusFailed:    {model.WorkflowStepStatusReady: true, model.WorkflowStepStatusRunning: true},
-		model.WorkflowStepStatusCompleted: {model.WorkflowStepStatusRunning: true},
-		model.WorkflowStepStatusSkipped:   {model.WorkflowStepStatusReady: true},
-	}
-	return allowed[current][next]
 }

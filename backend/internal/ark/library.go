@@ -68,7 +68,7 @@ func arkCertificationPayload(asset model.ArkPortraitAsset, group model.ArkPortra
 func (s *Service) certifyArkLibraryAsset(userID string, libraryAssetID string, asset model.ArkPortraitAsset, group model.ArkPortraitGroup, resourceID string) (bool, error) {
 	s.host.LockStorage()
 	defer s.host.UnlockStorage()
-	return s.repo.UpdateUserAssetPayload(userID, libraryAssetID, func(record *model.Asset, payload map[string]any) (bool, error) {
+	return s.store.UpdateUserAssetPayload(userID, libraryAssetID, func(record *model.Asset, payload map[string]any) (bool, error) {
 		if record.Kind != "image" {
 			return false, nil
 		}
@@ -98,7 +98,7 @@ func (s *Service) createArkLibraryAsset(userID string, libraryAssetID string, re
 	if ok, err := s.certifyArkLibraryAsset(userID, libraryAssetID, asset, group, resource.ID); err != nil || ok {
 		return err
 	}
-	if _, err := s.repo.AssetForUser(userID, libraryAssetID); err == nil {
+	if _, err := s.store.AssetForUser(userID, libraryAssetID); err == nil {
 		return nil
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
@@ -121,20 +121,16 @@ func (s *Service) createArkLibraryAsset(userID string, libraryAssetID string, re
 	if err != nil {
 		return err
 	}
-	policy, err := s.host.RuntimePolicy()
-	if err != nil {
-		return err
-	}
 	s.host.LockStorage()
 	defer s.host.UnlockStorage()
-	usage, err := s.repo.UserStorageUsage(userID)
+	usage, err := s.store.UserStorageUsage(userID)
 	if err != nil {
 		return err
 	}
-	if err := s.host.ValidateAssetQuota(usage, int64(len(payload)), policy.Resource); err != nil {
+	if err := s.host.ValidateAssetQuota(usage, int64(len(payload))); err != nil {
 		return err
 	}
-	return s.repo.UpsertAsset(&model.Asset{
+	return s.store.UpsertAsset(&model.Asset{
 		ID: libraryAssetID, UserID: userID, Kind: "image", Category: model.AssetCategoryArk, Status: model.AssetVersionStatusConfirmed,
 		Title: title, PayloadJSON: string(payload), CreatedAt: now, UpdatedAt: now,
 	})
@@ -169,7 +165,7 @@ func (s *Service) syncArkLibraryAfterActive(asset *model.ArkPortraitAsset, group
 			return err
 		}
 	}
-	resource, err := s.repo.ResourceForUser(asset.UserID, asset.ResourceID)
+	resource, err := s.store.ResourceForUser(asset.UserID, asset.ResourceID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}
@@ -184,7 +180,7 @@ func (s *Service) syncArkLibraryAfterActive(asset *model.ArkPortraitAsset, group
 		return nil
 	}
 	asset.LibraryAssetID = libraryID
-	return s.repo.SetArkPortraitAssetLibraryAsset(asset.ID, libraryID)
+	return s.store.SetArkPortraitAssetLibraryAsset(asset.ID, libraryID)
 }
 
 // uncertifyArkLibraryAssets 在方舟素材被删除后取消素材库中的认证标记并恢复原分类，图片文件保留。
@@ -193,7 +189,7 @@ func (s *Service) uncertifyArkLibraryAssets(asset model.ArkPortraitAsset) {
 	if asset.LibraryAssetID != "" {
 		targets[asset.LibraryAssetID] = asset.UserID
 	}
-	copies, err := s.repo.AssetRefsByIDPrefix(OwnLibraryAssetID(asset.ID) + "-")
+	copies, err := s.store.AssetRefsByIDPrefix(OwnLibraryAssetID(asset.ID) + "-")
 	if err != nil {
 		slog.Warn("ark library copies lookup failed", "asset", asset.ID, "error", err)
 	}
@@ -210,7 +206,7 @@ func (s *Service) uncertifyArkLibraryAssets(asset model.ArkPortraitAsset) {
 func (s *Service) uncertifyArkLibraryAsset(userID string, libraryAssetID string, portraitAssetID string) error {
 	s.host.LockStorage()
 	defer s.host.UnlockStorage()
-	_, err := s.repo.UpdateUserAssetPayload(userID, libraryAssetID, func(record *model.Asset, payload map[string]any) (bool, error) {
+	_, err := s.store.UpdateUserAssetPayload(userID, libraryAssetID, func(record *model.Asset, payload map[string]any) (bool, error) {
 		certification, _ := payload["arkCertification"].(map[string]any)
 		if certification == nil {
 			return false, nil

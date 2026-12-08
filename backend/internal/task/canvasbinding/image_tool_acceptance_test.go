@@ -95,7 +95,7 @@ func TestImageToolTaskAcceptance(t *testing.T) {
 				t.Fatal("generated prompt changed before task admission")
 			}
 			submitter := &imageToolSubmitter{}
-			svc := NewService(repo, cs, submitter)
+			svc := NewService(repo, cs, submitter, testMaterializerOptions())
 			req := SubmitRequest{Command: commands.Command{Protocol: 1, CanvasID: snap.CanvasID, DocumentEpoch: snap.DocumentEpoch, ClientID: "client", OperationID: "image-tool-submit", BaseRevision: snap.Revision, ExpectedEntityVersions: snap.EntityVersions}, TargetNodeID: edit.NodeID, Task: task}
 			first, err := svc.Submit(ctx, p, req)
 			if err != nil {

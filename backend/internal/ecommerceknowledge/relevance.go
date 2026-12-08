@@ -1,12 +1,66 @@
 package ecommerceknowledge
 
 import (
+	"encoding/json"
 	"strings"
 
 	"yingce/backend/internal/model"
 )
 
 const BuiltinSourcePrefix = "meiye-kb"
+
+// ArrayContainsJSON matches value against a stored JSON string list. An empty
+// or invalid list matches everything: a missing restriction is not a mismatch.
+func ArrayContainsJSON(raw, value string) bool {
+	var values []string
+	if json.Unmarshal([]byte(raw), &values) != nil || len(values) == 0 {
+		return true
+	}
+	for _, item := range values {
+		if strings.EqualFold(item, value) {
+			return true
+		}
+	}
+	return false
+}
+
+// SelectionLimit bounds how many entries one planning context may carry.
+const SelectionLimit = 24
+
+// SelectRanked combines two layers:
+//   - the built-in KB01-KB10 library: the best entry of each KB domain, so
+//     every domain reaches the planner and an administrator can disable or
+//     reject it;
+//   - request-level original methods and reviewed community sources: at most
+//     two per type and ten in total.
+//
+// KB entries come first so direction knowledge bases prefer them.
+func SelectRanked(ranked []model.EcommerceKnowledgeEntry, limit int) []model.EcommerceKnowledgeEntry {
+	selected, domains, types := []model.EcommerceKnowledgeEntry{}, map[string]bool{}, map[string]int{}
+	originals := []model.EcommerceKnowledgeEntry{}
+	for _, entry := range ranked {
+		if !strings.HasPrefix(entry.SourceID, BuiltinSourcePrefix) {
+			if types[entry.KnowledgeType] < 2 && len(originals) < 10 {
+				originals = append(originals, entry)
+				types[entry.KnowledgeType]++
+			}
+			continue
+		}
+		domain := entry.KnowledgeDomain
+		if domain == "" {
+			domain = DomainFor(entry.KnowledgeType, entry.Category)
+		}
+		if !domains[domain] && len(selected) < limit-6 {
+			domains[domain] = true
+			selected = append(selected, entry)
+		}
+	}
+	selected = append(selected, originals...)
+	if len(selected) > limit {
+		selected = selected[:limit]
+	}
+	return selected
+}
 
 func Relevance(entry model.EcommerceKnowledgeEntry, category, loweredQuery string) int {
 	score := 1

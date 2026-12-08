@@ -12,11 +12,26 @@ import (
 	"reflect"
 	"testing"
 	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/canvas/materializer"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
+
+// testMaterializerOptions wires the real canvas-domain materializer into the
+// capability facade. The composition root owns this wiring in production; the
+// facade itself must not import the canvas domain.
+func testMaterializerOptions() ServiceOptions {
+	return ServiceOptions{MaterializerFactory: func(repo *repository.Repository, cs *commands.Service, options MaterializerOptions) MaterializerPort {
+		return materializer.New(repo, cs, materializer.Options{PrepareOutput: options.PrepareOutput, ValidateOutputs: options.ValidateOutputs})
+	}}
+}
+
+// testMaterializer returns the canvas-domain engine behind the facade.
+func testMaterializer(repo *repository.Repository, cs *commands.Service) *materializer.Service {
+	return materializer.New(repo, cs)
+}
 
 type stubSubmitter struct {
 	calls, wakes int
@@ -72,7 +87,7 @@ func seedTaskFixture(t *testing.T, db *gorm.DB) (*Service, *gorm.DB, *repository
 		t.Fatal(err)
 	}
 	submitter := &stubSubmitter{}
-	svc := NewService(repo, cs, submitter)
+	svc := NewService(repo, cs, submitter, testMaterializerOptions())
 	req := SubmitRequest{Command: commands.Command{Protocol: 1, CanvasID: snap.CanvasID, DocumentEpoch: snap.DocumentEpoch, ClientID: "client", OperationID: "submit", BaseRevision: snap.Revision}, TargetNodeID: "target", Task: TaskRequest{Mode: "text", Prompt: "hello"}}
 	return svc, db, repo, cs, p, req, submitter
 }
@@ -198,7 +213,7 @@ func TestMaterializerWithoutWindowAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Simulate a new host instance: no browser, no original service cache.
-	resumed := NewService(repo, cs, &stubSubmitter{})
+	resumed := NewService(repo, cs, &stubSubmitter{}, testMaterializerOptions())
 	if err = resumed.Materialize(context.Background(), h.TaskID); err != nil {
 		t.Fatal(err)
 	}

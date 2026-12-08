@@ -6,14 +6,15 @@ import (
 	"strings"
 
 	cp "yingce/backend/internal/creationplatform"
-	"yingce/backend/internal/model"
+	cpstore "yingce/backend/internal/creationplatform/store"
 	"yingce/backend/internal/repository"
 
 	"gorm.io/gorm"
 )
 
-// creationPlatform 是 cp.Platform 在组合根里的唯一实现：HTTP 适配层与 Go 业务编排都调用它，
-// 它再进入既有的 CreateTask 准入、计价与 worker 执行，不建立第二条执行路径。
+// creationPlatform 是 cp.Platform 在组合根里的适配器：HTTP 适配层与 Go 业务编排都调用它。
+// 生成网关（准入、计价、落库）在这里实现；读侧、等待、动作、幂等回放与 Submit/Quote/Models
+// 的合同校验由 cp.Service 经窄端口完成，不建立第二条执行路径。
 type creationPlatform struct {
 	s *Service
 }
@@ -22,21 +23,14 @@ type creationPlatform struct {
 func (s *Service) CreationPlatform() cp.Platform { return &creationPlatform{s: s} }
 
 var _ cp.Platform = (*creationPlatform)(nil)
+var _ cp.GenerationGateway = (*creationPlatform)(nil)
 
-// platformApplication 把合同 application 收敛为数据库记录值；首版只接受登记过的业务。
-func platformApplication(value string) (string, error) {
-	switch strings.TrimSpace(value) {
-	case "canvas", "drama", "ecommerce", "test":
-		return strings.TrimSpace(value), nil
-	}
-	return "", cp.NewError(cp.CodeInvalidRequest, "未登记的业务 application")
-}
-
-func requireCaller(caller cp.Caller) error {
-	if strings.TrimSpace(caller.UserID) == "" {
-		return cp.NewError(cp.CodeUnauthorized, "请先登录")
-	}
-	return nil
+// core 装配合同服务。适配器无状态，端口实现只持有 *Service，按调用装配成本可忽略。
+func (p *creationPlatform) core() *cp.Service {
+	return cp.NewService(
+		platformSubmissions{s: p.s}, platformTasks{s: p.s}, platformEventStore{s: p.s},
+		platformControl{s: p.s}, platformAccounts{s: p.s}, p,
+	)
 }
 
 // platformTaskRequest 把合同请求翻译为既有任务输入。只写入能力参数、稳定资源引用与业务元数据；
@@ -93,136 +87,47 @@ func (p *creationPlatform) platformTaskRequest(userID string, req cp.GenerationR
 	}, nil
 }
 
-func (p *creationPlatform) Submit(_ context.Context, caller cp.Caller, req cp.GenerationRequest) (cp.SubmitReceipt, error) {
-	if err := requireCaller(caller); err != nil {
-		return cp.SubmitReceipt{}, err
-	}
-	if err := req.Validate(); err != nil {
-		return cp.SubmitReceipt{}, err
-	}
-	application, err := platformApplication(req.Business.Application)
-	if err != nil {
-		return cp.SubmitReceipt{}, err
-	}
-	lookup := func() (*cp.SubmitReceipt, error) {
-		return p.existingPlatformSubmission(caller.UserID, application, req.IdempotencyKey, req.Fingerprint())
-	}
-	if replay, err := lookup(); replay != nil || err != nil {
-		return derefReceipt(replay), err
-	}
-	var task *model.Task
-	err = func() error {
-		var order *model.BillingOrder
-		var err error
-		if task, order, err = p.preparePlatformTask(caller.UserID, req); err != nil {
-			return err
-		}
-		if err := p.applyCostAuthorization(caller.UserID, req, task, order); err != nil {
-			return err
-		}
-		return p.commitPlatformTask(task, order, platformSubmissionRecord(caller.UserID, application, req))
-	}()
-	if err != nil {
-		replay, lookupErr := replayConcurrentWinner(lookup, err)
-		return derefReceipt(replay), lookupErr
-	}
-	snapshot, err := p.snapshot(caller.UserID, task.ID)
-	if err != nil {
-		return cp.SubmitReceipt{}, err
-	}
-	return cp.SubmitReceipt{Snapshot: snapshot}, nil
+// Submit、Quote 与 Models 的合同校验和幂等回放由合同服务完成；这里只保留薄调用，
+// 避免组合根出现第二条状态机。
+func (p *creationPlatform) Submit(ctx context.Context, caller cp.Caller, req cp.GenerationRequest) (cp.SubmitReceipt, error) {
+	return p.core().Submit(ctx, caller, req)
 }
 
-func (p *creationPlatform) Task(_ context.Context, caller cp.Caller, taskID string) (cp.TaskSnapshot, error) {
-	if err := requireCaller(caller); err != nil {
-		return cp.TaskSnapshot{}, err
-	}
-	return p.snapshot(caller.UserID, strings.TrimSpace(taskID))
+func (p *creationPlatform) Quote(ctx context.Context, caller cp.Caller, req cp.GenerationRequest) (cp.Quote, error) {
+	return p.core().Quote(ctx, caller, req)
 }
 
-// snapshot 只读取经平台提交、且属于调用者的任务；其他任务一律按不存在处理。
-func (p *creationPlatform) snapshot(userID, taskID string) (cp.TaskSnapshot, error) {
-	submission, err := p.s.repo.PlatformSubmissionForTask(userID, taskID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return cp.TaskSnapshot{}, cp.NewError(cp.CodeNotFound, "任务不存在")
-	}
-	if err != nil {
-		return cp.TaskSnapshot{}, err
-	}
-	// 先读 revision 再读状态：状态只会比 revision 新，不会更旧。之后任何状态变化都会产生比它大的事件，
-	// 消费者从这个 revision 续读一定能看到；反过来读会把旧状态配上新 revision，让续读永久错过终态。
-	revision, err := p.s.repo.PlatformTaskRevision(taskID)
-	if err != nil {
-		return cp.TaskSnapshot{}, err
-	}
-	task, err := p.s.repo.TaskForUser(userID, taskID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return cp.TaskSnapshot{}, cp.NewError(cp.CodeNotFound, "任务不存在")
-	}
-	if err != nil {
-		return cp.TaskSnapshot{}, err
-	}
-	var order *model.BillingOrder
-	if task.BillingOrderID != "" {
-		if order, err = p.s.repo.BillingOrder(task.BillingOrderID); err != nil {
-			return cp.TaskSnapshot{}, err
-		}
-	}
-	snapshot := platformSnapshot(*submission, *task, order)
-	snapshot.Revision = revision
-	snapshot.Actions = platformActions(*task, snapshot)
-	return snapshot, nil
+func (p *creationPlatform) Models(ctx context.Context, caller cp.Caller, capability cp.Capability) (cp.ModelCatalog, error) {
+	return p.core().Models(ctx, caller, capability)
 }
 
-func (p *creationPlatform) Quote(_ context.Context, caller cp.Caller, req cp.GenerationRequest) (cp.Quote, error) {
-	if err := requireCaller(caller); err != nil {
-		return cp.Quote{}, err
-	}
-	if strings.TrimSpace(req.IdempotencyKey) == "" {
-		req.IdempotencyKey = "quote"
-	}
-	if err := req.Validate(); err != nil {
-		return cp.Quote{}, err
-	}
-	if _, err := platformApplication(req.Business.Application); err != nil {
-		return cp.Quote{}, err
-	}
-	task, order, err := p.preparePlatformTask(caller.UserID, req)
-	if err != nil {
-		return cp.Quote{}, err
-	}
-	return p.quoteFor(caller.UserID, req, task, order)
+// 读侧、等待与动作由合同服务实现；这里只保留薄调用，避免组合根出现第二条状态机。
+func (p *creationPlatform) Task(ctx context.Context, caller cp.Caller, taskID string) (cp.TaskSnapshot, error) {
+	return p.core().Task(ctx, caller, taskID)
 }
 
-func (p *creationPlatform) Balance(_ context.Context, caller cp.Caller) (cp.CreditBalance, error) {
-	if err := requireCaller(caller); err != nil {
-		return cp.CreditBalance{}, err
-	}
-	account, err := p.s.repo.CreditAccount(caller.UserID)
-	if err != nil {
-		return cp.CreditBalance{}, err
-	}
-	return cp.CreditBalance{AvailableMicrocredits: account.AvailableMicrocredits, ReservedMicrocredits: account.ReservedMicrocredits}, nil
+func (p *creationPlatform) Events(ctx context.Context, caller cp.Caller, query cp.EventQuery) (cp.EventPage, error) {
+	return p.core().Events(ctx, caller, query)
 }
 
-func (p *creationPlatform) BillingAggregate(_ context.Context, caller cp.Caller, business cp.BusinessRef) (cp.BillingAggregate, error) {
-	if err := requireCaller(caller); err != nil {
-		return cp.BillingAggregate{}, err
-	}
-	application, err := platformApplication(business.Application)
-	if err != nil {
-		return cp.BillingAggregate{}, err
-	}
-	projectRef := strings.TrimSpace(business.ProjectID)
-	totals, err := p.s.repo.PlatformBillingTotals(caller.UserID, application, projectRef)
-	if err != nil {
-		return cp.BillingAggregate{}, err
-	}
-	return cp.BillingAggregate{
-		Application: application, ProjectID: projectRef, TaskCount: totals.TaskCount,
-		ReservedMicrocredits: totals.ReservedMicrocredits, ChargedMicrocredits: totals.ChargedMicrocredits,
-		RefundedMicrocredits: totals.RefundedMicrocredits, PendingReviewCount: totals.PendingReviewCount,
-	}, nil
+func (p *creationPlatform) Cancel(ctx context.Context, caller cp.Caller, taskID string) (cp.TaskSnapshot, error) {
+	return p.core().Cancel(ctx, caller, taskID)
+}
+
+func (p *creationPlatform) Retry(ctx context.Context, caller cp.Caller, taskID string) (cp.TaskSnapshot, error) {
+	return p.core().Retry(ctx, caller, taskID)
+}
+
+func (p *creationPlatform) RecoverMedia(ctx context.Context, caller cp.Caller, taskID string) (cp.TaskSnapshot, error) {
+	return p.core().RecoverMedia(ctx, caller, taskID)
+}
+
+func (p *creationPlatform) Balance(ctx context.Context, caller cp.Caller) (cp.CreditBalance, error) {
+	return p.core().Balance(ctx, caller)
+}
+
+func (p *creationPlatform) BillingAggregate(ctx context.Context, caller cp.Caller, business cp.BusinessRef) (cp.BillingAggregate, error) {
+	return p.core().BillingAggregate(ctx, caller, business)
 }
 
 // CreationPlatformError 供 HTTP 适配层把任意错误收敛为合同错误；无法归类时原样返回。
@@ -289,4 +194,138 @@ func platformAppError(appErr *AppError) error {
 		return cp.NewError(cp.CodeInvalidRequest, appErr.Message)
 	}
 	return nil
+}
+
+// platformActionError 把任务控制面的 4xx 拒绝收敛为 action_not_allowed；其余按合同错误映射。
+func platformActionError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var appErr *AppError
+	if errors.As(err, &appErr) && appErr != nil && appErr.Status >= 400 && appErr.Status < 500 {
+		return cp.NewError(cp.CodeActionNotAllowed, appErr.Message)
+	}
+	return platformError(err)
+}
+
+// platformSubmissions 实现 cp.SubmissionStore：读取幂等记录并解码业务归属。
+type platformSubmissions struct{ s *Service }
+
+func (a platformSubmissions) SubmissionForTask(userID, taskID string) (cp.SubmissionFacts, bool, error) {
+	record, err := a.s.repo.PlatformSubmissionForTask(userID, taskID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return cp.SubmissionFacts{}, false, nil
+	}
+	if err != nil {
+		return cp.SubmissionFacts{}, false, err
+	}
+	return cpstore.SubmissionFacts(*record), true, nil
+}
+
+func (a platformSubmissions) SubmissionByKey(userID, application, key string) (cp.SubmissionFacts, bool, error) {
+	record, err := a.s.repo.PlatformSubmissionByKey(userID, application, key)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return cp.SubmissionFacts{}, false, nil
+	}
+	if err != nil {
+		return cp.SubmissionFacts{}, false, err
+	}
+	return cpstore.SubmissionFacts(*record), true, nil
+}
+
+// platformTasks 实现 cp.TaskStore：任务与费用事实按用户过滤。
+type platformTasks struct{ s *Service }
+
+func (a platformTasks) Revision(taskID string) (int64, error) {
+	return a.s.repo.PlatformTaskRevision(taskID)
+}
+
+func (a platformTasks) FactsForUser(userID, taskID string) (cp.TaskFacts, bool, error) {
+	task, err := a.s.repo.TaskForUser(userID, taskID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return cp.TaskFacts{}, false, nil
+	}
+	if err != nil {
+		return cp.TaskFacts{}, false, err
+	}
+	return cpstore.TaskFacts(*task), true, nil
+}
+
+func (a platformTasks) BillingOrder(orderID string) (cp.BillingFacts, bool, error) {
+	order, err := a.s.repo.BillingOrder(orderID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return cp.BillingFacts{}, false, nil
+	}
+	if err != nil {
+		return cp.BillingFacts{}, false, err
+	}
+	return cpstore.BillingFacts(*order), true, nil
+}
+
+// platformEventStore 实现 cp.EventStore：事件查询始终带调用者身份。
+type platformEventStore struct{ s *Service }
+
+func (a platformEventStore) Watermarks() (int64, int64, error) {
+	return a.s.repo.PlatformEventWatermarks()
+}
+
+func (a platformEventStore) Events(scope cp.EventScope) ([]cp.EventFacts, error) {
+	rows, err := a.s.repo.PlatformEvents(repository.PlatformEventQuery{
+		UserID: scope.UserID, TaskID: scope.TaskID, Application: scope.Application,
+		ProjectRef: scope.ProjectID, After: scope.After, Limit: scope.Limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	facts := make([]cp.EventFacts, 0, len(rows))
+	for _, row := range rows {
+		facts = append(facts, cpstore.EventFacts(row))
+	}
+	return facts, nil
+}
+
+// platformControl 实现 cp.TaskControl：动作仍进入既有取消、重试与媒体恢复入口。
+type platformControl struct{ s *Service }
+
+func (a platformControl) Cancel(ctx context.Context, userID, taskID string) error {
+	_, err := a.s.CancelTask(ctx, userID, taskID)
+	return platformActionError(err)
+}
+
+func (a platformControl) Retry(_ context.Context, userID, taskID string) error {
+	_, err := a.s.RetryTask(userID, taskID)
+	return platformActionError(err)
+}
+
+func (a platformControl) RecoverMedia(_ context.Context, userID, taskID string) error {
+	_, err := a.s.RecoverTaskMedia(userID, taskID)
+	return platformActionError(err)
+}
+
+func (a platformControl) WakeDispatcher() { a.s.wakeTaskDispatcher() }
+
+// platformAccounts 实现 cp.AccountStore：额度与费用汇总都按用户范围读取。
+type platformAccounts struct{ s *Service }
+
+func (a platformAccounts) Balance(userID string) (cp.CreditBalance, error) {
+	account, err := a.s.repo.CreditAccount(userID)
+	if err != nil {
+		return cp.CreditBalance{}, platformError(err)
+	}
+	return cp.CreditBalance{
+		AvailableMicrocredits: account.AvailableMicrocredits,
+		ReservedMicrocredits:  account.ReservedMicrocredits,
+	}, nil
+}
+
+func (a platformAccounts) BillingAggregate(userID, application, projectID string) (cp.BillingAggregate, error) {
+	totals, err := a.s.repo.PlatformBillingTotals(userID, application, projectID)
+	if err != nil {
+		return cp.BillingAggregate{}, platformError(err)
+	}
+	return cp.BillingAggregate{
+		Application: application, ProjectID: projectID, TaskCount: totals.TaskCount,
+		ReservedMicrocredits: totals.ReservedMicrocredits, ChargedMicrocredits: totals.ChargedMicrocredits,
+		RefundedMicrocredits: totals.RefundedMicrocredits, PendingReviewCount: totals.PendingReviewCount,
+	}, nil
 }

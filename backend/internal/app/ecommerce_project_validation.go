@@ -2,7 +2,10 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
+
+	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/model"
 )
 
@@ -167,18 +170,11 @@ func (s *Service) validateEcommercePlanHistory(userID string, req *SaveEcommerce
 }
 
 func validateEcommerceActivePlan(plan *model.EcommercePlan) error {
-	if plan == nil {
-		return nil
-	}
-	if len(plan.PreviousImages) > 0 {
-		return BadAuthRequest("历史轮次由服务端单独保存，请刷新页面后重试")
-	}
-	seen := map[string]bool{}
-	for _, image := range plan.Images {
-		if image.ID == "" || seen[image.ID] {
-			return BadAuthRequest("画布图片ID重复或为空")
+	if err := ecommercecatalog.ValidateActivePlan(plan); err != nil {
+		if errors.Is(err, ecommercecatalog.ErrPlanInlineHistory) {
+			return BadAuthRequest("历史轮次由服务端单独保存，请刷新页面后重试")
 		}
-		seen[image.ID] = true
+		return BadAuthRequest("画布图片ID重复或为空")
 	}
 	return nil
 }
@@ -217,6 +213,17 @@ func (s *Service) validateEcommercePlannedDraft(userID string, req *SaveEcommerc
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// Creative options are persisted with the same draft snapshot consumed by
+// planning; the DTO and its value contract are owned by ecommercecatalog.
+type EcommerceCreativeOptions = ecommercecatalog.CreativeOptions
+
+func validateEcommerceCreativeOptions(options *EcommerceCreativeOptions) error {
+	if err := ecommercecatalog.ValidateCreativeOptions(options); err != nil {
+		return BadAuthRequest(err.Error())
 	}
 	return nil
 }

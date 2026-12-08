@@ -2,6 +2,8 @@ package app
 
 import (
 	"fmt"
+
+	"yingce/backend/internal/canvas/previs"
 )
 
 func cloudAgentPrevisApplyObjectPatch(objects *[]map[string]any, operation cloudAgentPrevisPatchOperation, index int) (cloudAgentApprovalPreviewItem, error) {
@@ -134,7 +136,7 @@ func cloudAgentPrevisCreateBasicObject(items []map[string]any, operation cloudAg
 	if err != nil {
 		return nil, "", "", err
 	}
-	defaultColor := cloudAgentPrevisObjectColor(items, operation.Kind)
+	defaultColor := previs.ObjectColor(items, operation.Kind)
 	item := map[string]any{"id": operation.ID, "name": name, "kind": operation.Kind, "primitive": primitive, "transform": map[string]any{"position": cloudAgentPrevisVec3(position), "rotation": cloudAgentPrevisVec3(rotation), "scale": cloudAgentPrevisVec3(scale)}, "color": defaultColor, "visible": true, "castShadow": true, "receiveShadow": true, "keyframes": []any{}}
 	if err := cloudAgentPrevisApplyBasicObjectProperties(item, operation); err != nil {
 		return nil, "", "", err
@@ -179,7 +181,7 @@ func cloudAgentPrevisApplyBasicObjectProperties(item map[string]any, operation c
 
 func cloudAgentPrevisBasicObjectFields(operation cloudAgentPrevisPatchOperation, primitive string) (position, rotation, scale []float64, err error) {
 	position, rotation, scale = []float64{0, 0.5, 0}, []float64{0, 0, 0}, []float64{1, 1, 1}
-	position = cloudAgentPrevisDefaultPosition(operation.Kind, primitive, position)
+	position = previs.DefaultPosition(operation.Kind, primitive, position)
 	if operation.Position != nil {
 		position = *operation.Position
 	}
@@ -263,9 +265,9 @@ func cloudAgentPrevisUpdateCatalogFields(existing map[string]any, operation clou
 			return BadAuthRequest("params 只适用于 kind=prop 的参数化组件")
 		}
 		base, _ := existing["params"].(map[string]any)
-		params, err := cloudAgentPrevisNormalizeParams(stringValue(existing["propId"]), base, operation.Params)
+		params, err := previs.NormalizeParams(stringValue(existing["propId"]), base, operation.Params)
 		if err != nil {
-			return err
+			return cloudAgentPrevisError(err)
 		}
 		existing["params"] = params
 	}

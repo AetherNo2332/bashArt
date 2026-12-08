@@ -1,12 +1,10 @@
 package app
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
+	"errors"
 	"strings"
 
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/repository"
 )
 
@@ -18,10 +16,7 @@ import (
 //
 // 句柄只表示选择：不锁价、不占并发、不是审批或一次性授权。价格、能力、权限和预算
 // 都在提交时重新校验。签名用与匿名资源链接同一把服务端密钥，不引入新的密钥管理。
-
-// cloudAgentSelectionClaimVersion 是句柄内容版本。旧版本句柄（只签渠道键或逻辑模型）
-// 不再接受：它们无法证明选择的是哪一条记录。
-const cloudAgentSelectionClaimVersion = 2
+// 编码与签名规则在 logicalmodel；本文件保留记录解析和 Agent 错误语义。
 
 // cloudAgentSelection 是一次模型选择的服务端表示。ChannelModelID 是记录身份；
 // ChannelID/ChannelModelKey 由解析时按记录现查填入，不接受调用方提供。
@@ -31,14 +26,6 @@ type cloudAgentSelection struct {
 	ChannelID       string `json:"-"`
 	ChannelModelKey string `json:"-"`
 }
-
-type cloudAgentSelectionClaims struct {
-	Version        int    `json:"v"`
-	UserID         string `json:"u"`
-	ChannelModelID string `json:"m"`
-}
-
-const cloudAgentSelectionSignatureDomain = "cloud-agent-selection"
 
 // cloudAgentModelQueryRequired 是「旧选择入参/旧句柄，需要重新查询」的可识别字段错误。
 // field 为模型可见参数名；没有对应入参时传空串。
@@ -51,58 +38,41 @@ func cloudAgentModelQueryRequired(field, message string) error {
 
 // issueCloudAgentSelectionID 为 model_list 的一条渠道模型记录签发选择句柄。
 func (s *Service) issueCloudAgentSelectionID(userID string, selection cloudAgentSelection) (string, error) {
-	if s == nil || strings.TrimSpace(userID) == "" {
-		return "", BadAuthRequest("模型选择句柄缺少用户身份")
-	}
-	channelModelID := strings.TrimSpace(selection.ChannelModelID)
-	if channelModelID == "" {
-		return "", BadAuthRequest("模型选择句柄缺少渠道模型记录身份")
-	}
-	claims, err := json.Marshal(cloudAgentSelectionClaims{Version: cloudAgentSelectionClaimVersion, UserID: strings.TrimSpace(userID), ChannelModelID: channelModelID})
+	key, err := s.settingsEncryptionKey()
 	if err != nil {
 		return "", err
 	}
-	payload := base64.RawURLEncoding.EncodeToString(claims)
-	signature, err := s.signCloudAgentSelection(payload)
-	if err != nil {
-		return "", err
-	}
-	return payload + "." + signature, nil
+	return logicalmodel.IssueSelectionToken(userID, selection.ChannelModelID, key)
 }
 
 // resolveCloudAgentSelectionID 校验并解开句柄，再按记录身份解析当前渠道与模型键。
 // 签名不符、被改写、不属于当前用户、记录已删除/停用或渠道不再授权都返回字段错误；
 // 旧版本句柄返回可识别的重新查询原因，不静默降级成别的模型。
 func (s *Service) resolveCloudAgentSelectionID(userID, token string, repos ...*repository.Repository) (cloudAgentSelection, error) {
-	payload, signature, ok := strings.Cut(strings.TrimSpace(token), ".")
-	if !ok || payload == "" || signature == "" {
-		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 格式无效：请原样复制 model_list 返回的 selectionId；若句柄来自旧版本，请重新查询")
-	}
-	expected, err := s.signCloudAgentSelection(payload)
+	key, err := s.settingsEncryptionKey()
 	if err != nil {
 		return cloudAgentSelection{}, err
 	}
-	if !hmac.Equal([]byte(expected), []byte(signature)) {
-		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 校验失败（被改写或不是本服务签发）：请重新调用 model_list 取新的 selectionId")
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	claims, err := logicalmodel.DecodeSelectionToken(token, userID, key)
 	if err != nil {
-		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 内容无法解析：请重新调用 model_list")
+		return cloudAgentSelection{}, cloudAgentSelectionTokenError(err)
 	}
-	var claims cloudAgentSelectionClaims
-	if err := json.Unmarshal(raw, &claims); err != nil {
-		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 内容无法解析：请重新调用 model_list")
+	return s.resolveCloudAgentSelectionRecord(userID, claims.ChannelModelID, repos...)
+}
+
+// cloudAgentSelectionTokenError keeps the Agent-facing error contract: a token
+// that belongs to another user is a field error; every other rejection tells
+// the model to query the catalog again.
+func cloudAgentSelectionTokenError(err error) error {
+	var problem *logicalmodel.SelectionTokenError
+	if errors.As(err, &problem) && problem.Problem == logicalmodel.SelectionTokenUser {
+		return cloudAgentFieldError("selectionId", "invalid_value", problem.Message)
 	}
-	if claims.Version != cloudAgentSelectionClaimVersion {
-		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 来自旧版模型合同，无法确认选择的是哪一条渠道模型记录；请重新调用 model_list")
+	message := ""
+	if errors.As(err, &problem) {
+		message = problem.Message
 	}
-	if strings.TrimSpace(claims.UserID) != strings.TrimSpace(userID) {
-		return cloudAgentSelection{}, cloudAgentFieldError("selectionId", "invalid_value", "selectionId 不属于当前用户：请用本账号重新调用 model_list")
-	}
-	if strings.TrimSpace(claims.ChannelModelID) == "" {
-		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "selectionId 缺少渠道模型记录身份：请重新调用 model_list")
-	}
-	return s.resolveCloudAgentSelectionRecord(userID, strings.TrimSpace(claims.ChannelModelID), repos...)
+	return cloudAgentModelQueryRequired("selectionId", message)
 }
 
 // resolveCloudAgentSelectionRecord 按记录身份读取当前记录、所属系统和分组权限；
@@ -153,7 +123,5 @@ func (s *Service) signCloudAgentSelection(payload string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte(cloudAgentSelectionSignatureDomain + "\n" + payload))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+	return logicalmodel.SignSelectionPayload(payload, key), nil
 }

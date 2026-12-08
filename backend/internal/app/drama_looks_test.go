@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
 )
@@ -42,11 +43,11 @@ func TestDramaExplicitBaseLookOverridesChapterLook(t *testing.T) {
 	character := model.DramaCast{ID: "hero"}
 	looks := []model.DramaCast{{ID: "night", ParentID: "hero", LookName: "夜行", LookFromChapter: 1, LookToChapter: 10}}
 	for _, name := range []string{"基础造型", "默认造型", "初始造型"} {
-		if got := dramaResolveShotLook(character, looks, name, []int{2}); got != "" {
+		if got := dramadomain.ResolveShotLook(character, looks, name, []int{2}); got != "" {
 			t.Fatalf("explicit base look %q must use the character itself, got %q", name, got)
 		}
 	}
-	if got := dramaResolveShotLook(character, looks, "", []int{2}); got != "night" {
+	if got := dramadomain.ResolveShotLook(character, looks, "", []int{2}); got != "night" {
 		t.Fatalf("unspecified look should still follow the chapter: %q", got)
 	}
 }
@@ -90,7 +91,7 @@ func TestDramaScriptDoesNotCreateDuplicateBaseLook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	looks := dramaLooksForCharacter(updated, hero.ID)
+	looks := dramadomain.LooksForCharacter(updated, hero.ID)
 	if len(looks) != 1 || looks[0].LookName != "夜行" {
 		t.Fatalf("only the distinct outfit should create a look: %+v", looks)
 	}

@@ -2,10 +2,8 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
-	"sort"
 	"strings"
 	"time"
 
@@ -188,22 +186,14 @@ func (s *Service) submitShortplayExtract(owner *model.Shortplay, project *model.
 	if strings.TrimSpace(title) == "" {
 		title = owner.ProjectID
 	}
-	prompt := shortplay.ExtractPrompt(title, settings.Settings, batch, len(episodes), shortplayAssetHints(assets), nil)
+	prompt := shortplay.ExtractPrompt(title, settings.Settings, batch, len(episodes), shortplay.AssetHints(assets), nil)
 	choice, err := s.shortplayTextModel(owner)
 	if err != nil {
 		return shortplayExtractRun{Status: shortplay.JobFailed, LastError: err.Error()}
 	}
-	// config 同时写 systemPrompt 与渠道选择：渠道模型只有 channelId + modelKey，缺了
-	// 准入会判「必须指定系统渠道和模型」。
-	config := map[string]any{"systemPrompt": shortplay.ExtractSystemPrompt}
-	applyShortplayChannelSelection(config, choice)
-	input := map[string]any{
-		"config": config,
-		"mode":   "text",
-		// 资产提取要一次读完整部正文，固定高档位思考。
-		"textOptions": map[string]any{"stream": true, "thinkingLevel": ThinkingLevelHigh, "maxOutputTokens": shortplayExtractMaxOutputTokens},
-		"metadata":    map[string]any{"source": "shortplay_extract", "domainProjectId": project.ID, "shortplayJobId": job.ID},
-	}
+	input := shortplay.ExtractTaskInput(choice, shortplay.TaskMetadata{
+		Source: "shortplay_extract", DomainProjectID: project.ID, JobID: job.ID,
+	}, ThinkingLevelHigh, shortplayExtractMaxOutputTokens)
 	_, err = s.submitShortplayTaskForJob(job, project.UserID, CreateTaskRequest{
 		ProjectID:      project.ID,
 		Type:           "canvas_text",
@@ -229,14 +219,12 @@ func (s *Service) applyShortplayExtract(owner *model.Shortplay, job *model.Short
 	if err != nil {
 		return shortplayExtractRun{}
 	}
-	switch task.Status {
-	case model.TaskStatusSucceeded:
-	case model.TaskStatusFailed, model.TaskStatusCancelled:
-		return shortplayExtractRun{Status: shortplay.JobFailed, LastError: firstNonEmpty(task.Error, "生成失败")}
-	case model.TaskStatusSubmissionUncertain:
-		return shortplayExtractRun{Status: shortplay.JobFailed, LastError: "上游提交结果待核对，未自动重发"}
-	default:
+	outcome, terminal := shortplay.TaskOutcome(task.Status)
+	if !terminal {
 		return shortplayExtractRun{}
+	}
+	if outcome.Status == shortplay.JobFailed {
+		return shortplayExtractRun{Status: shortplay.JobFailed, LastError: firstNonEmpty(outcome.LastError, task.Error, "生成失败")}
 	}
 	text := taskResultText(task.ResultJSON)
 	if strings.TrimSpace(text) == "" {
@@ -305,8 +293,8 @@ func (s *Service) applyShortplayExtractAssets(owner *model.Shortplay, job *model
 		persisted = append(persisted, row)
 	}
 	for _, episode := range batch {
-		binding := mergeShortplayInts(shortplayIntList(episode.AssetIDsJSON), episodeAssetIDs(persisted, episode.Number))
-		if err := s.repo.UpdateShortplayEpisodeAssetIDs(episode.ID, encodeShortplayInts(binding)); err != nil {
+		binding := shortplay.MergeInts(shortplayIntList(episode.AssetIDsJSON), shortplay.EpisodeAssetIDs(persisted, episode.Number))
+		if err := s.repo.UpdateShortplayEpisodeAssetIDs(episode.ID, shortplay.EncodeInts(binding)); err != nil {
 			return 0, err
 		}
 	}
@@ -319,7 +307,7 @@ func (s *Service) applyShortplayExtractAssets(owner *model.Shortplay, job *model
 // 都没选时按平台目录第一个可用项兜底。模型选择与目录解析沿用 4AI 既有合同。
 func (s *Service) shortplayTextModel(owner *model.Shortplay) (shortplayModelChoice, error) {
 	models := parseShortplaySettings(owner.SettingsJSON).Models
-	if choice := models.extractText(); !choice.empty() {
+	if choice := models.ExtractText(); !choice.Empty() {
 		return choice, nil
 	}
 	options, _, err := s.dramaModelOptions(owner.UserID, "text")
@@ -334,60 +322,4 @@ func (s *Service) shortplayTextModel(owner *model.Shortplay) (shortplayModelChoi
 		ChannelID:      options[0].Choice.ChannelID,
 		ModelKey:       options[0].Choice.ModelKey,
 	}, nil
-}
-
-// shortplayAssetHints 把现有资产压成提示词清单身份行（id/kind/name/aliases）。
-func shortplayAssetHints(assets []model.ShortplayAsset) []shortplay.AssetHint {
-	hints := make([]shortplay.AssetHint, 0, len(assets))
-	for _, row := range assets {
-		hints = append(hints, shortplay.AssetHint{
-			ID:      row.ID,
-			Kind:    row.Kind,
-			Name:    row.Name,
-			Aliases: shortplay.SplitAliasesJSON(row.AliasesJSON),
-		})
-	}
-	return hints
-}
-
-// episodeAssetIDs 取出「这一集绑定了」的资产序号：按计划行里的分集绑定判断。
-func episodeAssetIDs(rows []model.ShortplayAsset, episodeNumber int) []int {
-	ids := make([]int, 0, len(rows))
-	for _, row := range rows {
-		for _, number := range shortplay.SplitEpisodeNumbersJSON(row.EpisodeNumbersJSON) {
-			if number == episodeNumber {
-				ids = append(ids, row.ID)
-				break
-			}
-		}
-	}
-	sort.Ints(ids)
-	return ids
-}
-
-func mergeShortplayInts(existing, incoming []int) []int {
-	seen := make(map[int]struct{}, len(existing)+len(incoming))
-	result := make([]int, 0, len(existing)+len(incoming))
-	for _, group := range [][]int{existing, incoming} {
-		for _, value := range group {
-			if value <= 0 {
-				continue
-			}
-			if _, ok := seen[value]; ok {
-				continue
-			}
-			seen[value] = struct{}{}
-			result = append(result, value)
-		}
-	}
-	sort.Ints(result)
-	return result
-}
-
-func encodeShortplayInts(values []int) string {
-	raw, err := json.Marshal(values)
-	if err != nil {
-		return "[]"
-	}
-	return string(raw)
 }
