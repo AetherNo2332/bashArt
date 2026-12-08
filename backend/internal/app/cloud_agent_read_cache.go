@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
+	agentread "yingce/backend/internal/agent/read"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
@@ -15,17 +15,12 @@ import (
 // 该上限高于正常画布分页读取所需次数，但足以在异常循环继续消耗模型额度前止损。
 const cloudAgentMaxReadToolCallsPerRun = platform.DefaultRuntimeAgentReadCallsPerRun
 
+var cloudAgentCacheableReadTools = []string{"canvas_get_state", "storyboard", "canvas"}
+
 func cloudAgentReadToolCacheable(name string) bool {
-	switch name {
-	case "canvas_get_state", "storyboard", "canvas":
-		return true
 	// model_list 不再跨调用缓存：授权目录、价格档与分组权限都可能在同轮变化，
 	// 复用旧结果会让“可发现候选”与“提交时准入”看到两套事实。预算照常计入。
-	case "model_list":
-		return false
-	default:
-		return false
-	}
+	return agentread.Cacheable(name, cloudAgentCacheableReadTools)
 }
 
 func cloudAgentReadCall(call cloudAgentCall) bool {
@@ -35,35 +30,22 @@ func cloudAgentReadCall(call cloudAgentCall) bool {
 	return cloudAgentReadToolReadOnly(call.Function.Name) || (call.Function.Name == "storyboard" && !cloudAgentWriteCall(call))
 }
 
+var cloudAgentReadOnlyToolNames = []string{
+	"web_search", "canvas_get_state", "canvas_read_content", "canvas_list_assets", "shortplay_list_assets",
+	"canvas_search_nodes", "canvas_read_batch_table", "canvas_list_node_types", "model_list", "task_get", "drama_read_episode",
+}
+
 func cloudAgentReadToolReadOnly(name string) bool {
-	switch name {
-	case "web_search", "canvas_get_state", "canvas_read_content", "canvas_list_assets", "shortplay_list_assets", "canvas_search_nodes", "canvas_read_batch_table", "canvas_list_node_types", "model_list", "task_get", "drama_read_episode":
-		return true
-	default:
-		return false
-	}
+	return agentread.ReadOnly(name, cloudAgentReadOnlyToolNames)
 }
 
 func cloudAgentReadCacheKey(call cloudAgentCall) string {
-	arguments := strings.TrimSpace(call.Function.Arguments)
-	var value any
-	if err := json.Unmarshal([]byte(arguments), &value); err == nil {
-		if object, ok := value.(map[string]any); ok {
-			switch call.Function.Name {
-			case "canvas_get_state", "storyboard", "canvas_read_batch_table":
-				for _, field := range []string{"offset", "connectionOffset", "storyboardOffset"} {
-					if _, exists := object[field]; !exists {
-						object[field] = float64(0)
-					}
-				}
-			}
-			value = object
-		}
-		if normalized, err := json.Marshal(value); err == nil {
-			arguments = string(normalized)
-		}
+	var zeroFields []string
+	switch call.Function.Name {
+	case "canvas_get_state", "storyboard", "canvas_read_batch_table":
+		zeroFields = []string{"offset", "connectionOffset", "storyboardOffset"}
 	}
-	return call.Function.Name + ":" + arguments
+	return agentread.CacheKey(call.Function.Name, call.Function.Arguments, zeroFields)
 }
 
 func cloudAgentReadCacheKeyForState(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall) string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	agentread "yingce/backend/internal/agent/read"
 	"yingce/backend/internal/canvascommand/facade"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
@@ -202,7 +203,7 @@ func cloudAgentCanvasStateDepth(args cloudAgentCanvasStateReadArgs) (int, bool, 
 	if len(args.FocusNodeIDs) > 0 && args.Depth == nil {
 		depth = 1
 	}
-	if args.Offset < 0 || args.ConnectionOffset < 0 || args.StoryboardOffset < 0 {
+	if err := agentread.ValidateOffsets(args.Offset, args.ConnectionOffset, args.StoryboardOffset); err != nil {
 		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：offset、connectionOffset、storyboardOffset 必须是非负整数")}
 	}
 	if len(args.NodeIDs) > 8 || len(args.FocusNodeIDs) > 8 {
