@@ -32,7 +32,8 @@ import { createWorkbenchTask } from "@/services/api/workbench";
 import { materializeGenerationTaskAssets } from "@/services/project-asset-sync";
 import { getRemoteAsset } from "@/services/api/user-data";
 import { useCommerceAdminModels } from "./admin-models";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { getActiveSessionScope, getActiveUserScope, isSessionScopeActive } from "@/lib/user-scope";
+import type { SessionScope } from "@/lib/session-scope";
 import { useUserStore } from "@/stores/use-user-store";
 import {
     createEcommerceSession,
@@ -145,6 +146,15 @@ const mergeTaskAssets = (incoming: GenerationTask, previous?: GenerationTask): G
     outputs: incoming.outputs?.map((output) => ({ ...output, materializedAssetId: output.materializedAssetId || previous?.outputs?.find((item) => item.outputIndex === output.outputIndex)?.materializedAssetId })) || previous?.outputs,
 });
 
+/**
+ * Keep existing behavior when no session snapshot exists; once captured,
+ * stale writes from a switched account or a same-account re-login are dropped.
+ */
+function isTrackedSessionScopeCurrent(scope: SessionScope | null): boolean {
+    if (!scope) return true;
+    return isSessionScopeActive(scope);
+}
+
 export default function EcommercePage() {
     const scope = useUserStore((state) => state.user?.id) || getActiveUserScope();
     return scope === "guest" ? null : <EcommerceWorkspace key={scope} scope={scope} />;
@@ -170,11 +180,13 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const [, refreshSession] = useState(0);
     const [restoreVersion, setRestoreVersion] = useState(0);
     const sessionRef = useRef(session);
+    const sessionScopeRef = useRef(getActiveSessionScope());
     const mounted = useRef(false);
     const hydrated = useRef(false);
     const [restoring, setRestoring] = useState(true);
     const [cacheError, setCacheError] = useState("");
-    const isCurrent = (owner: EcommerceSession) => mounted.current && sessionRef.current === owner && getActiveUserScope() === scope;
+    const isCurrent = (owner: EcommerceSession) =>
+        mounted.current && sessionRef.current === owner && getActiveUserScope() === scope && isTrackedSessionScopeCurrent(sessionScopeRef.current);
     const activateSession = (owner: EcommerceSession) => {
         if (sessionRef.current !== owner) {
             uploadLock.current = false;
@@ -332,7 +344,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     useEffect(() => {
         const failed = (event: Event) => {
             const detail = (event as CustomEvent<{ owner: string; message: string }>).detail;
-            if (detail?.owner !== scope || getActiveUserScope() !== scope) return;
+            if (detail?.owner !== scope || getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) return;
             setDownloadError(detail.message);
             message.error(detail.message);
         };
@@ -559,7 +571,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 }
             }
             roundsModeRef.current = roundsMode;
-            if (cancelled || getActiveUserScope() !== scope) return;
+            if (cancelled || getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) return;
             if (saved) {
                 owner.adopt(saved);
                 saved = owner.project;
@@ -769,7 +781,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             if (isCurrent(owner)) message.error(errorText(cause));
         } finally {
             submissionLock.current = false;
-            if (mounted.current && getActiveUserScope() === scope) setBusy(false);
+            if (mounted.current && getActiveUserScope() === scope && isTrackedSessionScopeCurrent(sessionScopeRef.current)) setBusy(false);
         }
     };
 
@@ -1167,7 +1179,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                     .map((ref) => ({ id: ref.resourceId, name: ref.name || "商品参考图", type: "image/*", dataUrl: "", storageKey: resourceStorageKey(ref.resourceId) })),
                 metadata: { source: "ecommerce-agent", stage: "creative-directions", ecommerceProjectId: destination.id, ecommerceDraft: snapshot, ecommerceFollowupRequested: followup },
             });
-            if (getActiveUserScope() !== scope) throw new Error("登录账号已切换，已停止提交");
+            if (getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) throw new Error("登录账号已切换，已停止提交");
             const task = await createGenerationTask(input);
             const nextDraft = { ...snapshot, directionsTaskId: task.id };
             setEcommerceDirectionsReceipt(scope, destination.id, task.id);
@@ -1370,7 +1382,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 referenceImages: payload.referenceImages,
                 metadata: { source: "ecommerce-agent", ecommerceProjectId: destination.id, stage: "planning", ecommerceDraft: { ...resolvedDraft, planningTaskId: undefined } },
             });
-            if (getActiveUserScope() !== scope) throw new Error("登录账号已切换，已停止提交");
+            if (getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) throw new Error("登录账号已切换，已停止提交");
             const task = await createGenerationTask(taskInput);
             autoStartTaskRef.current = autoStartRef.current ? task.id : "";
             const nextDraft = { ...resolvedDraft, planningTaskId: task.id };
@@ -1407,7 +1419,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
 
     const startGeneration = async (selectedPlan: EcommercePlan | null = plan, selectedDraft: EcommerceDraft = draft, owner = session, alreadySubmitting = false) => {
         const destination = owner.project;
-        if (!selectedPlan || !destination || getActiveUserScope() !== scope) return;
+        if (!selectedPlan || !destination || getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) return;
         // Unsupported claims are removed from the affected pages instead of stopping the set.
         try {
             assertCommercePlanCurrent(selectedPlan, selectedDraft);
@@ -1467,7 +1479,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         for (const [index, planned] of currentPlan.images.entries()) {
             if (planned.taskId) continue;
             try {
-                if (getActiveUserScope() !== scope) throw new Error("登录账号已切换，已停止提交");
+                if (getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) throw new Error("登录账号已切换，已停止提交");
                 const profile = modelCapabilityConfigFor(config, planned.imageModel).image;
                 if (!profile || !imageModels.includes(planned.imageModel)) throw new Error("图片模型已不可用，请重新选择");
                 const refs = commerceImageReferences(selectedDraft, planned, index, false);
@@ -1508,7 +1520,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                           activeLimit: () => useUserStore.getState().runtimeLimits.activeTaskLimit,
                           listActive: (limit) => listGenerationTasks(limit, { activeOnly: true }),
                           assertCurrent: () => {
-                              if (!isCurrent(owner) || getActiveUserScope() !== scope) throw new Error("当前项目或登录账号已切换，剩余图片尚未提交");
+                              if (!isCurrent(owner) || getActiveUserScope() !== scope || !isTrackedSessionScopeCurrent(sessionScopeRef.current)) throw new Error("当前项目或登录账号已切换，剩余图片尚未提交");
                           },
                           onWaiting: (_active, limit) => setStage(`账号的 ${limit} 个任务名额正在使用，等待空位后继续第 ${index + 1} / ${currentPlan.images.length} 张；已有创作继续运行`),
                           submit: () => {
