@@ -19,13 +19,15 @@
 //     metadata.ecommerceProjectId; the app admission host resolves explicit
 //     project ownership and passes only a boolean into the generic feature
 //     gate.
-//   - ECOMMERCE-MATERIALIZER-01: the app materializer now persists a validated
-//     planning result behind the sink's lease/binding check and verifies that
-//     stored directions exist. It stays dormant until ecommerce submissions
-//     create control bindings.
-//   - ECOMMERCE-BINDING-01: NewProjectBinding is ready and tested, but
-//     production ecommerce submissions still use the legacy CreateTask/
-//     ClaimNextTask path. Writing a binding without SubmitTaskControlPlane
-//     would let both claim paths select the same task, so binding creation must
-//     move together with control-plane submission in the composition root.
+//   - ECOMMERCE-MATERIALIZER-01: closed for the planning submission path. The
+//     app materializer persists a validated planning result behind the sink's
+//     lease/binding check and verifies that stored directions exist, and
+//     cmd/server builds the sink through BuildResultSink.
+//   - ECOMMERCE-BINDING-01: closed for ecommerce-agent planning submissions
+//     (stages planning, creative-directions and product-understanding). The
+//     shared creation platform and the direct task-create path both mint
+//     GrantForTarget and write the binding plus the task-side
+//     target/consumer/grant/epoch tuple in the task transaction. Workbench
+//     image/video submissions remain legacy because the ecommerce materializer
+//     has no result stage for them.
 package ecommerce

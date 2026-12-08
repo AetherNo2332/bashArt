@@ -6,68 +6,150 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/authz"
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 	ecommerceadapter "yingce/backend/internal/taskadapters/ecommerce"
 )
 
-// The adapter owns the authorizer/sink registration; the app only caches the
-// construction result and maps principals. A missing repository is cached and
-// returned on every call so ecommerce authorization can never run half-wired.
+// The adapter owns the authorizer/sink construction; app only maps principals
+// and exposes the materializer and submission hook to the composition root.
 var (
 	ErrEcommerceMaterializerUnavailable = errors.New("ecommerce task runtime: materializer dependencies are unavailable")
 	ErrEcommerceMaterializerTask        = errors.New("ecommerce task runtime: task is not a materializable ecommerce result")
 	ErrEcommerceMaterializerResult      = errors.New("ecommerce task runtime: result is not a valid ecommerce result")
 )
 
-// EcommerceTaskTargetRegistry builds the target authorizer registry that the
-// task control plane uses for ecommerce submissions.
-func (s *Service) EcommerceTaskTargetRegistry() (*authz.Registry, error) {
-	if s.ecommerceTargetRegistry != nil {
-		return s.ecommerceTargetRegistry, nil
-	}
-	if s.ecommerceTargetErr != nil {
-		return nil, s.ecommerceTargetErr
-	}
-	if s.repo == nil {
-		s.ecommerceTargetErr = ecommerceadapter.ErrUnavailable
-		return nil, s.ecommerceTargetErr
-	}
-	registry, err := ecommerceadapter.BuildTargetRegistry(s.repo, nil, 0)
-	if err != nil {
-		s.ecommerceTargetErr = err
-		return nil, err
-	}
-	s.ecommerceTargetRegistry = registry
-	return registry, nil
+// EcommerceTaskMaterializer exposes the production ecommerce result writer so
+// the composition root builds the sink through ecommerceadapter.BuildResultSink
+// instead of caching an app-private sink and router.
+func (s *Service) EcommerceTaskMaterializer() ecommerceadapter.Materializer {
+	return ecommerceTaskMaterializer{service: s}
 }
 
-// EcommerceTaskResultSink registers the ecommerce result sink for the task
-// control plane. The sink revalidates the execution lease before delegating;
-// the router only routes by consumer kind.
-func (s *Service) EcommerceTaskResultSink() (*ecommerceadapter.ResultSink, error) {
-	if s.ecommerceResultSink != nil {
-		return s.ecommerceResultSink, nil
+// errEcommerceTaskControlUnavailable fails an ecommerce submission closed when
+// the composition root did not inject the task control plane. An ecommerce
+// submission always declares its project target, so falling back to a
+// binding-free task would silently disable result delivery.
+var errEcommerceTaskControlUnavailable = errors.New("ecommerce task control: grantor is not configured")
+
+// errEcommerceSubmissionTarget fails an ecommerce submission closed when the
+// normalized input does not name the project the task row is attributed to.
+var errEcommerceSubmissionTarget = errors.New("ecommerce task control: submission project is missing or mismatched")
+
+// EcommerceTaskSubmissionControl mints the control-plane grant for one
+// ecommerce project submission and returns the hook that writes the durable
+// binding inside the same transaction as the task row. Authority comes only
+// from the server-side principal and the registered ecommerce authorizer.
+func (s *Service) EcommerceTaskSubmissionControl(userID, projectID string) (repository.TaskCreateHook, error) {
+	if s == nil || s.repo == nil {
+		return nil, ecommerceadapter.ErrUnavailable
 	}
-	if s.ecommerceResultSinkErr != nil {
-		return nil, s.ecommerceResultSinkErr
+	if s.taskControl == nil {
+		return nil, errEcommerceTaskControlUnavailable
 	}
-	if s.repo == nil {
-		s.ecommerceResultSinkErr = ecommerceadapter.ErrUnavailable
-		return nil, s.ecommerceResultSinkErr
-	}
-	sink, router, err := ecommerceadapter.BuildResultSink(s.repo, ecommerceTaskMaterializer{service: s}, nil)
+	projectID = strings.TrimSpace(projectID)
+	principal, err := s.EcommerceTaskPrincipal(userID)
 	if err != nil {
-		s.ecommerceResultSinkErr = err
 		return nil, err
 	}
-	s.ecommerceResultRouter = router
-	s.ecommerceResultSink = sink
-	return sink, nil
+	grant, err := s.taskControl.GrantForTarget(context.Background(), principal, ecommerceadapter.ProjectTarget(projectID))
+	if err != nil {
+		return nil, err
+	}
+	return func(repo *repository.Repository, task *model.Task) error {
+		binding, bindingErr := ecommerceadapter.NewProjectBinding(ecommerceadapter.BindingRequest{
+			Task: task, Principal: principal, Grant: grant, ProjectID: projectID, Now: time.Now(),
+		})
+		if bindingErr != nil {
+			return bindingErr
+		}
+		// The task row was created before this hook runs; stamp the same
+		// authority tuple the binding carries so control-plane claim and lease
+		// fencing can read it. Binding-only writes fail TaskForExecution.
+		applyTaskControlBinding(task, binding)
+		if err := repo.Save(task); err != nil {
+			return err
+		}
+		return repo.CreateTaskControlBinding(binding)
+	}, nil
+}
+
+// applyTaskControlBinding copies the durable binding's authority tuple onto the
+// task row. Both rows are written in the same transaction.
+func applyTaskControlBinding(task *model.Task, binding *model.TaskControlBinding) {
+	if task == nil || binding == nil {
+		return
+	}
+	task.OwnerKind = binding.OwnerKind
+	task.TargetKind = binding.TargetKind
+	task.TargetID = binding.TargetID
+	task.ConsumerKind = binding.ConsumerKind
+	task.GrantID = binding.GrantID
+	task.ControlEpoch = binding.Epoch
+}
+
+// EcommercePlatformTaskHook returns the control-plane binding hook for a task
+// committed through the shared creation platform. The normalized input names
+// the ecommerce project explicitly; metadata only selects the branch, while
+// the grant is still minted by the registered authorizer from the server-side
+// principal. A declared ecommerce submission with a missing or mismatched
+// project id fails closed instead of falling back to a binding-free task.
+func (s *Service) EcommercePlatformTaskHook(task *model.Task) (repository.TaskCreateHook, error) {
+	if task == nil {
+		return nil, nil
+	}
+	projectID, ecommerce, err := ecommerceSubmissionProject(task)
+	if err != nil || !ecommerce {
+		return nil, err
+	}
+	return s.EcommerceTaskSubmissionControl(task.UserID, projectID)
+}
+
+// EcommerceCreateTaskHook returns the binding hook for a non-idempotent task
+// creation. The normalized input is the same snapshot the task row will store,
+// so detection and the eventual binding agree on the project.
+func (s *Service) EcommerceCreateTaskHook(userID, taskProjectID string, input map[string]any) (repository.TaskCreateHook, error) {
+	metadata, _ := input["metadata"].(map[string]any)
+	projectID, ecommerce, err := ecommerceSubmissionProjectMetadata(metadata, taskProjectID)
+	if err != nil || !ecommerce {
+		return nil, err
+	}
+	return s.EcommerceTaskSubmissionControl(userID, projectID)
+}
+
+func ecommerceSubmissionProject(task *model.Task) (string, bool, error) {
+	var input struct {
+		Metadata map[string]any `json:"metadata"`
+	}
+	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
+		return "", false, nil
+	}
+	return ecommerceSubmissionProjectMetadata(input.Metadata, task.ProjectID)
+}
+
+func ecommerceSubmissionProjectMetadata(metadata map[string]any, taskProjectID string) (string, bool, error) {
+	if metadata == nil || stringValue(metadata["source"]) != "ecommerce-agent" {
+		return "", false, nil
+	}
+	switch stringValue(metadata["stage"]) {
+	case "planning", "creative-directions", "product-understanding":
+	default:
+		return "", false, nil
+	}
+	projectID := strings.TrimSpace(stringValue(metadata["ecommerceProjectId"]))
+	if projectID == "" {
+		return "", true, errEcommerceSubmissionTarget
+	}
+	if declared := strings.TrimSpace(taskProjectID); declared != "" && declared != projectID {
+		return "", true, errEcommerceSubmissionTarget
+	}
+	return projectID, true, nil
 }
 
 // ecommerceTaskMaterializer writes an already validated ecommerce task result
