@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v1.8.3(fa3fc1c)
+
+- Stage 2 第二批：`internal/agent` 的 A1–A6 子包（`runtime`/`pi`/`conversation`/`tool`/`capability`/`preset`/`skill`/`prewarm`/`interjection`/`read`/`scheduler`/`queue`/`watchdog`/`worker`/`workspace`）落地；drama/ecommerce 提交同事务写 `task_control_bindings`，drama 换真实 `DramaTaskResultApplier`，ecommerce 统一 authorizer/sink；shortplay/creation/project 壳清理。
+- 架构账：app 生产文件 589 → 584，capability 基线保持 66；`service.go` 旧 ecommerce 装配字段清理。
+- 全量回归按用户决策暂缓，后续统一修；本轮只以 `go build -p 1 ./...`、`go vet ./...`、架构守卫、目标专项测试与 `git diff --check` 为准。
+- 未完成：A 方向 app 编排、`internal/app` 清零（Stage 3）；未向 GPT 提交 Stage 2 `[PASS]`，PR #6 仍停在 `805b58d`。
+
 ## v1.8.3(49f8e1d)
 
 - Phase 2 Stage 2 进度：`internal/agent` 第三根 + `context`/`memory`/`profiles`/`receipt` 落地；`ark` 2 条 O3 清零；`task` 画布物化器迁入 `internal/canvas/materializer`；新增 `canvas/agentadapter`、`canvas/storyboard`、`provider` 视觉规则、`tools` 搜索协议、`logicalmodel` 选择句柄、`generation` 媒体 operation；drama/shortplay/ecommerce/creation+project 首批 app 清理。
