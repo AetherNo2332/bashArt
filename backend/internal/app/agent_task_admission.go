@@ -1,6 +1,7 @@
 package app
 
 import (
+	"yingce/backend/internal/agent/queue"
 	"yingce/backend/internal/model"
 )
 
@@ -15,7 +16,7 @@ func (s *Service) cloudAgentTaskForAdmissionID(userID string, req CreateTaskRequ
 	if err != nil || task == nil {
 		return nil
 	}
-	if task.AgentRunID != req.admission.AgentRunID {
+	if !queue.TaskAdmissionIsCurrent(req.admission.ID, req.admission.AgentRunID, task.AgentRunID) {
 		return nil
 	}
 	return task

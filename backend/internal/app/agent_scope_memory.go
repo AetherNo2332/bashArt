@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
+	agentworkspace "yingce/backend/internal/agent/workspace"
 	"yingce/backend/internal/agentmemory"
 	"yingce/backend/internal/agentmemory/document"
 	"yingce/backend/internal/model"
@@ -38,7 +39,7 @@ func (s *Service) agentScopeMemorySnapshot(scope AgentContextScope) (cloudAgentM
 }
 
 func (s *Service) agentWriteScopeMemory(scope AgentContextScope, runID, callID string, ops []document.Operation, reason string) (document.WriteOutcome, *document.CapacityDetail, error) {
-	if runID == "" || callID == "" {
+	if err := agentworkspace.ValidateMemoryCall(runID, callID); err != nil {
 		return document.WriteOutcome{}, nil, BadAuthRequest("缺少记忆修改调用标识")
 	}
 	for attempt := 0; attempt < document.WriteAttempts; attempt++ {
