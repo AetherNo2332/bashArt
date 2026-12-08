@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v1.8.3(d6c7b3f)
+
+- Stage 2 第三批：app 生产文件 584 → 546。shortplay 删除 10 个 app 文件并落地 `internal/shortplay/service_*` + `persistence.Store`；cloud agent runtime 删除 15 个已迁空/死代码壳；ecommerce 删除 5 个（download/import/sync/bundle/taxonomy）；creation/project 删除 4 个；canvas 删除 4 个死转发/旧 preset。
+- 架构账：`app_shrink` 546，capability 基线 66；`go build -p 1 ./...`、`go vet ./...`、`check-architecture-baseline --base origin/main`、受影响域目标测试与 `git diff --check` 通过；全量分片按用户决策暂缓。
+- 未完成：drama 25、shortplay 1、ecommerce 24、creation/project 9、`cloud_*` 157 + `agent_*` 22 仍受 `app.Service` 私有运行态与冻结 baseline 阻塞；Stage 3 未开始；未 push，PR #6 仍停在 `805b58d`。
+
 ## v1.8.3(fa3fc1c)
 
 - Stage 2 第二批：`internal/agent` 的 A1–A6 子包（`runtime`/`pi`/`conversation`/`tool`/`capability`/`preset`/`skill`/`prewarm`/`interjection`/`read`/`scheduler`/`queue`/`watchdog`/`worker`/`workspace`）落地；drama/ecommerce 提交同事务写 `task_control_bindings`，drama 换真实 `DramaTaskResultApplier`，ecommerce 统一 authorizer/sink；shortplay/creation/project 壳清理。
