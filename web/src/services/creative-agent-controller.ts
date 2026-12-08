@@ -6,7 +6,7 @@ import { assertCreativeBriefSpecifications, creativeNodeId, creativeProposalOps,
 import { CREATIVE_AGENT_SYSTEM_PROMPT, CREATIVE_AGENT_TOOLS, parseCreativeToolArguments } from "@/lib/creation/creative-agent-tools";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { submittedProducedModel } from "@/lib/canvas/produced-model";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { getActiveSessionScope, isSessionScopeActive } from "@/lib/user-scope";
 import { logicalModelIDForConfig, modelDisplayName, resolveModelRequestConfig, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 import { creationRuns, type CreationGuard, type CreationRun, type CreationRunDetail, type CreationStatus, type CreationSubmission } from "./api/creation-runs";
 import { parseBackendGenerationResult, prepareBackendGenerationTask, prepareBackendToolGenerationTask } from "./api/generation-task";
@@ -21,6 +21,7 @@ import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { creativeVideoSpecificationError } from "@/lib/creation/creative-agent-state";
 import { updateCreativePlan } from "@/lib/creation/creative-plan";
 import { generationErrorMessage } from "@/lib/generation-error";
+import type { SessionScope } from "@/lib/session-scope";
 
 export type CreativeCanvasAdapter = { canvasId: string; read: () => CanvasSnapshot; apply: (ops: CanvasOperation[]) => Promise<CanvasSnapshot> };
 export type CreativeControllerView = { run?: CreationRun; state: CreativeAgentState; busy: boolean; hasControl: boolean; error?: string; quote?: CreativeQuote };
@@ -32,7 +33,7 @@ export class CreativeAgentController {
     private state = initialCreativeState();
     private submissions: CreationSubmission[] = [];
     private owner = nanoid();
-    private scope = getActiveUserScope();
+    private scope: SessionScope | null = getActiveSessionScope();
     private abort = new AbortController();
     private busy = false;
     private hasControl = false;
@@ -46,7 +47,7 @@ export class CreativeAgentController {
     constructor(private options: ControllerOptions) { this.api = options.api || creationRuns; this.waitTask = options.waitTask || waitForGenerationTask; this.queryTask = options.queryTask || queryGenerationTask; }
 
     private emit() { if (!this.disposed) this.options.onChange({ run: this.run, state: this.state, busy: this.busy, hasControl: this.hasControl, error: this.error, quote: this.quote() }); }
-    private assertLive() { if (this.disposed || this.abort.signal.aborted || this.scope !== getActiveUserScope()) throw new DOMException("执行已停止或账号已切换", "AbortError"); }
+    private assertLive() { if (this.disposed || this.abort.signal.aborted || !isTrackedSessionScopeCurrent(this.scope)) throw new DOMException("执行已停止或账号已切换", "AbortError"); }
     private guard(): CreationGuard { this.assertLive(); if (!this.run || !this.hasControl) throw new Error("请先接管当前任务，再继续操作"); return { owner: this.owner, executionEpoch: this.run.executionEpoch }; }
     private accept(detail: CreationRunDetail) { this.run = detail.run; this.state = readCreativeState(detail.run.state); this.submissions = detail.submissions || []; }
     private async save(status: CreationStatus = this.run?.status || "idle") {
@@ -56,7 +57,7 @@ export class CreativeAgentController {
     }
     private async action(operation: () => Promise<void>, takeOver = false) {
         if (this.busy) throw new Error("上一项操作仍在处理，请稍候");
-        if (this.disposed || this.scope !== getActiveUserScope()) throw new DOMException("页面已关闭", "AbortError");
+        if (this.disposed || !isTrackedSessionScopeCurrent(this.scope)) throw new DOMException("页面已关闭", "AbortError");
         this.busy = true; this.error = undefined; this.emit();
         try { if (this.run) await this.ensureControl(takeOver); await operation(); }
         catch (error) {
@@ -109,7 +110,7 @@ export class CreativeAgentController {
             return this.ensureControl(true);
         }
         this.restoring = (async () => {
-            if (this.disposed || this.scope !== getActiveUserScope()) throw new DOMException("页面已关闭", "AbortError");
+            if (this.disposed || !isTrackedSessionScopeCurrent(this.scope)) throw new DOMException("页面已关闭", "AbortError");
             if (this.abort.signal.aborted) this.abort = new AbortController();
             const detail = await this.api.get(this.run!.id, this.abort.signal);
             this.assertLive();
@@ -549,6 +550,11 @@ export class CreativeAgentController {
         await this.save("running");
         await this.prepareMediaBatch();
     }
+}
+
+// A null snapshot means no session was established; keep the legacy behavior.
+function isTrackedSessionScopeCurrent(scope: SessionScope | null): boolean {
+    return !scope || isSessionScopeActive(scope);
 }
 
 function reconcileOps(ops: CanvasOperation[], snapshot: CanvasSnapshot): CanvasOperation[] {
