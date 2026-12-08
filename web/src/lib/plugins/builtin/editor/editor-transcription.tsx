@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AudioLines, Loader2 } from "lucide-react";
 
-import { useEditorHostContext, useEditorStoreContext } from "@/components/editor/editor-context";
+import { useEditorHostContext, useEditorStoreContext } from "@/lib/editor/editor-context";
 import { getSubtitleTracks } from "@/lib/timeline/timeline-tracks";
 import { waitForGenerationTask } from "@/services/api/task-center";
 import {

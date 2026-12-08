@@ -4,7 +4,7 @@ import type { AgentCapabilities, AgentEvent, AgentRunRequest } from "@/sdk/agent
 import type { AgentConversationRecord } from "./conversation-types";
 import type { AgentPageContext } from "./business-context";
 import type { AgentReference } from "@/lib/agent/reference";
-import type { AgentPromptEditorProps } from "@/components/agent/agent-prompt-editor";
+import type { AgentPromptEditorProps } from "@/types/agent-prompt-editor";
 import type { AgentChatAttachment } from "@/lib/agent/chat-types";
 
 export type AgentPanelSelection = {

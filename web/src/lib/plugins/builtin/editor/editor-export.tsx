@@ -4,7 +4,7 @@
 import { useMemo, useState } from "react";
 import { Download, Loader2, PackageOpen, Server } from "lucide-react";
 
-import { useEditorHostContext, useEditorStoreContext } from "@/components/editor/editor-context";
+import { useEditorHostContext, useEditorStoreContext } from "@/lib/editor/editor-context";
 import { buildTimelineRenderPlan, type TimelineRenderSource } from "@/lib/timeline/timeline-to-ffmpeg";
 import { exportTimelineToMp4, type TimelineExportProgress } from "@/lib/timeline/timeline-export";
 import { resourceFileUrl } from "@/services/api/resources";
