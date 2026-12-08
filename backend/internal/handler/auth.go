@@ -465,7 +465,7 @@ func resendIfStreamUsageRejected(resp *http.Response, limit int64, resend func()
 	return resp, nil
 }
 
-func currentUser(c *gin.Context, svc *service.Service) (*model.User, error) {
+func currentUser(c *gin.Context, svc CurrentUserReader) (*model.User, error) {
 	return svc.CurrentUser(sessionCookie(c))
 }
 

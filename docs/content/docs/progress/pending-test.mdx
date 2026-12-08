@@ -3,6 +3,14 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 技能分类与个人子图预设端口接线
+
+- `skill_curation` 与 `user_submap_preset` 的 HTTP 入口改由 handler 自有窄接口接收域实现，鉴权通过 `CurrentUserReader` 获取当前用户。`cmd/server` 直接装配 `skills` 与 `canvas` 根门面，删除两个 app bridge 及对应 service 别名。
+- 个人预设的 owner 校验继续由 canvas 域执行，技能分类的管理权限、严格 JSON 解码与 revision 冲突语义沿用原契约。新增组合根 HTTP 回归覆盖匿名、普通用户、管理员、旧 revision 和跨账号修改、删除。
+- handler service 棘轮由 197 项收紧至 194 项，删除 `currentUser`、`registerSkillCurationRoutes`、`RegisterUserSubmapPresetRoutes` 三项。app 生产文件清单由 546 收紧至 544。
+- VM3 已通过整目录 gofmt、architecture/check-architecture-baseline 测试、`--base origin/main` 基线检查、handler/server/skills/canvas 全包测试、`go vet ./...` 与 `go build -p 4 ./...`。最终 handler 全包耗时 467.592 秒，两条链路的鉴权、严格请求解码、revision 冲突与跨账号预设隔离用例通过。未运行 `internal/app` 全量测试。
+- [ ] 浏览器人工确认技能分类管理与个人预设的创建、修改、删除。本次自动验证使用 SQLite，未执行这两条链路的真实 PostgreSQL 联调。
+
 ## PR #8 · 事件总线与浏览器媒体交付
 
 - 事件总线分层与 SSE 心跳已接线。待在 CDN 链路复测长时间空闲后重连、游标恢复及 ZIP 导出可解压性。

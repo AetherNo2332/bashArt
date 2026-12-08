@@ -14,8 +14,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterSkillRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerSkillCurationRoutes(r, svc)
+func RegisterSkillRoutes(r *gin.RouterGroup, svc *service.Service, curation SkillCurationPort) {
+	registerSkillCurationRoutes(r, svc, curation)
 
 	r.POST("/skills/install/preview", func(c *gin.Context) {
 		if _, err := currentUser(c, svc); err != nil {

@@ -1,0 +1,781 @@
+{
+  "version": 1,
+  "allowances": [
+    {
+      "id": "internal/handler/admin_agent_skill_defaults.go:RegisterAdminAgentSkillDefaultsRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_agent_skill_defaults.go:saveAgentSkillDefaults",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_agent_workers.go:RegisterAdminAgentWorkerRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_analytics.go:RegisterAdminAnalyticsRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_analytics.go:saveModelPricing",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_api_log_routes.go:registerAdminAPILogRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_ark_portrait_asset_session_routes.go:registerAdminArkPortraitAssetSessionRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_ark_portrait_group_routes.go:registerAdminArkPortraitGroupRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_ark_portrait_review_routes.go:registerAdminArkPortraitReviewRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_channel_routes.go:registerAdminChannelRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_login_log_routes.go:registerAdminLoginLogRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_login_log_routes.go:rejectedLoginAudit",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_pose_library_import_routes.go:registerAdminPoseLibraryImportRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_pose_library_mutation_routes.go:registerAdminPoseLibraryMutationRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_setting_routes.go:registerAdminSettingRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_skill_catalog_routes.go:registerAdminSkillCatalogRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_skill_file_routes.go:registerAdminSkillFileRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_skill_routes.go:RegisterAdminSkillRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_storage.go:RegisterAdminStorageRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_system_performance.go:RegisterAdminSystemPerformanceRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_update.go:RegisterAdminUpdateRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_user_group_routes.go:registerAdminUserGroupRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/admin_user_routes.go:registerAdminUserRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent.go:RegisterAgentRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent.go:createAgentRunHandler",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent.go:registerAgentApprovalRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent.go:registerAgentConversationRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent.go:registerAgentEventStreamRoute",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent.go:registerAgentRunControlRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent.go:registerAgentRunRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent.go:registerAgentRunStateRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent.go:registerAgentSettingsRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_cli.go:RegisterAgentCLIRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_conversation_scope.go:agentTargetScopeGuard",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_conversation_scope.go:normalizeAgentRequestScopeFromQuery",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_conversation_scope.go:normalizedAgentTargetScope",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_memory_document.go:registerAgentMemoryDocumentAdminRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_memory_document.go:registerAgentMemoryDocumentRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_message_queue.go:RegisterAgentMessageQueueRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_message_queue.go:agentMessageWriteAllowed",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_message_queue.go:registerAgentConversationQueueRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_message_queue.go:registerAgentUISettingsRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_scheduler.go:registerAgentSchedulerAdminRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_settings.go:RegisterAgentMemoryAdminRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_settings.go:RegisterAgentMemoryRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_settings.go:registerAgentSharedPreferences",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_wake_stream.go:agentWakeStream",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_wake_stream.go:type:agentWakeSSE",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_web_search.go:registerAgentWebSearchAdminRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/agent_workspace.go:RegisterAgentWorkspaceRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/announcement.go:RegisterAnnouncementRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/api.go:RegisterCanvasAPI",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/appearance.go:RegisterAppearanceRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/appearance_avatar_bundle.go:registerAgentAvatarBundleRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/appearance_live2d.go:registerLive2DRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ark_portrait_asset_routes.go:registerArkPortraitAssetRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ark_portrait_group_routes.go:registerArkPortraitGroupRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ark_portrait_session_routes.go:registerArkPortraitSessionRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ark_portraits.go:RegisterArkPortraitRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ark_portraits.go:enforceArkPortraitRate",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ark_portraits.go:registerAdminArkPortraitRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/auth.go:RegisterAdminRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/auth.go:RegisterAuthRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/auth.go:RegisterOAuthCallbackRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/auth.go:RegisterSystemProxyRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/auth.go:SystemProxyNoRouteHandler",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/auth.go:linuxDOCallbackHandler",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/auth.go:proxySystemRequest",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/auth.go:proxySystemRequestPath",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/auth_oidc.go:registerOIDCRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/auth_profile.go:registerAuthProfileRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/auth_registration.go:registerAuthRegistrationRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/canvas_events.go:canvasEventsHandler",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/canvas_events.go:registerCanvasEventsRoute",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/canvas_history.go:RegisterCanvasHistoryRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/canvas_realtime.go:RegisterCanvasRealtimeRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/canvas_share.go:RegisterCanvasShareRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/canvas_shot_migration_routes.go:RegisterCanvasShotMigrationRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/channel_models.go:RegisterChannelModelRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/channel_order.go:registerChannelOrderRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/creation.go:RegisterCreationRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/creation_platform.go:RegisterCreationPlatformRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/creation_platform.go:platformCaller",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/creation_platform.go:platformTaskAction",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/custom_proxy.go:RegisterCustomRelayRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/custom_proxy.go:interceptedRelayText",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/custom_proxy.go:proxyCustomRelayRequestWithService",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/custom_proxy.go:userFacingRelayError",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/custom_proxy.go:writeCustomRelayError",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/custom_proxy.go:writeCustomRelayResponse",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/diagnostics.go:RegisterDiagnosticsRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/drama_routes.go:registerDramaRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce.go:RegisterEcommerceRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_agent.go:RegisterEcommerceAgentRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_agent_canvas_routes.go:registerEcommerceAgentCanvasRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_agent_planning_routes.go:registerEcommerceAgentPlanningRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_agent_stream_routes.go:registerEcommerceAgentStreamRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_agent_task_routes.go:registerEcommerceAgentTaskRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_creative_routes.go:registerEcommerceCreativeRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_knowledge_routes.go:registerEcommerceKnowledgeRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_orchestration_routes.go:registerEcommerceOrchestrationRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_project_routes.go:registerEcommerceProjectRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_round_routes.go:registerEcommerceRoundRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_skill_catalog_routes.go:registerEcommerceSkillCatalogRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_skill_install_routes.go:registerEcommerceSkillInstallRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_skill_prompt_routes.go:registerEcommerceSkillPromptRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/ecommerce_task_setting_routes.go:registerEcommerceTaskSettingRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/email_routes.go:registerEmailRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/feature_availability.go:RegisterFeatureAvailabilityRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/feature_availability.go:RequireFeature",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/feedback_routes.go:RegisterFeedbackRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/finance.go:RegisterFinanceRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/finance.go:saveChannelModel",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/finance_billing_order_routes.go:registerFinanceBillingOrderRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/finance_billing_setting_routes.go:registerFinanceBillingSettingRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/finance_email_setting_routes.go:registerFinanceEmailSettingRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/finance_identity_setting_routes.go:registerFinanceIdentitySettingRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/finance_model_batch_routes.go:registerFinanceModelBatchRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/finance_model_import_routes.go:registerFinanceModelImportRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/finance_model_mutation_routes.go:registerFinanceModelMutationRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/finance_model_read_routes.go:registerFinanceModelReadRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/finance_redemption_routes.go:registerFinanceRedemptionRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/inspiration_feed.go:RegisterInspirationFeedRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/internal_agent.go:RegisterInternalAgentRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/internal_agent.go:internalAgentAuth",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/internal_agent.go:registerInternalAgentCompactionRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/internal_agent.go:registerInternalAgentLeaseRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/internal_agent.go:registerInternalAgentModelRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/internal_agent.go:registerInternalAgentRunRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/internal_agent.go:registerInternalAgentToolRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/internal_agent.go:registerInternalAgentWorkerRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/libtv.go:RegisterLibTVRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/logical_models.go:RegisterLogicalModelRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/logical_models.go:saveAdminLogicalModel",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/model_catalog.go:RegisterModelCatalogRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/notifications.go:registerNotificationRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/payment.go:RegisterPaymentRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/payment.go:writePaymentNotificationFailure",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/payment_export.go:registerPaymentExportRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/plugin.go:RegisterPluginRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/plugin.go:pluginToggle",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/plugin.go:requireEnabledPlugin",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/plugin.go:requirePluginCenterAccess",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/pose_library.go:RegisterPoseLibraryRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/pose_library.go:servePoseLibraryFile",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/project.go:RegisterLibraryRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/project.go:RegisterProjectRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/project_asset_routes.go:registerCharacterLibraryRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/project_asset_routes.go:registerProjectAssetRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/project_core_routes.go:registerProjectCoreRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/project_unit_routes.go:registerProjectUnitRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/project_workflow_routes.go:registerProjectWorkflowRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/referral.go:RegisterReferralRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/resource_delivery.go:authorizeResourceFileLink",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/resource_file.go:resourceFileHandler",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/resource_transcode.go:tryServeResourceTranscoded",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/resource_upload_session.go:RegisterChunkedUploadRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/response_interception.go:RegisterResponseInterceptionRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/routes.go:RegisterTaskRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/routes.go:handleCreateTaskRoute",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/routes.go:streamTaskTextEvents",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/runninghub.go:RegisterRunningHubRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/security.go:ConfigureRuntime",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/security.go:loadRuntimePolicy",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/shortplay_routes.go:registerShortplayRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/skills.go:RegisterSkillRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/skills.go:setSkillAdded",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/skills.go:setSkillLiked",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/storage_grants.go:RegisterStorageGrantRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/storage_guard.go:StorageReadOnlyGuard",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/style_profile.go:RegisterStyleProfileRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/system_proxy_billing.go:logSystemProxyCall",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/system_proxy_billing.go:markSystemProxyBillingUncertain",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/system_proxy_billing.go:refundSystemProxyBilling",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/system_proxy_request.go:buildSystemProxyRequest",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/tapnow.go:RegisterTapNowRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/task_center_routes.go:handleDirectOutputMediaState",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/task_center_routes.go:handleTaskDetailRoute",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/task_center_routes.go:handleTaskListRoute",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/task_center_routes.go:handleTaskMediaKeyRoute",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/task_center_routes.go:handleTaskMediaMirror",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/task_center_routes.go:handleTaskMediaScopes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/task_center_routes.go:handleTaskMediaSyncBatch",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/task_center_routes.go:handleTaskMediaSyncRule",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/task_center_routes.go:registerTaskReadRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/tools.go:RegisterToolRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/tools.go:setToolFavorite",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/user_data.go:RegisterUserDataRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/user_pose_library_routes.go:registerUserPoseLibraryRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/wallet_routes.go:registerWalletRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/workbench.go:RegisterWorkbenchRoutes",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/workbench.go:handleCreateWorkbenchTaskRoute",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/workbench.go:setWorkbenchPresetState",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    },
+    {
+      "id": "internal/handler/workbench.go:setWorkbenchToolState",
+      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
+    }
+  ]
+}

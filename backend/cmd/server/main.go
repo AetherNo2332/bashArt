@@ -106,7 +106,7 @@ func run(ctx context.Context) error {
 	api := r.Group("/api")
 	registerSystemStatusRoutes(api, status)
 	handler.RegisterOAuthCallbackRoutes(r, svc)
-	handler.RegisterCanvasAPI(api, svc)
+	handler.RegisterCanvasAPI(api, svc, newCanvasAPIPorts(repo, dataDir))
 	// Pi worker 桥接挂在 /api 之外，公网 web 代理不转发；仅 Compose 内网的 agent 服务访问。
 	handler.RegisterInternalAgentRoutes(r, svc)
 	r.NoRoute(handler.SystemProxyNoRouteHandler(svc))

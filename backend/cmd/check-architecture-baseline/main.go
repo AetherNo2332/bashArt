@@ -19,7 +19,15 @@ import (
 func main() {
 	base := flag.String("base", "", "trusted Git base revision (required)")
 	writeCapability := flag.Bool("write-capability-baseline", false, "regenerate capability_dependency_baseline.json from the current tree")
+	writeHandlerRatchet := flag.Bool("write-handler-ratchet", false, "regenerate handler_service_ratchet.json from the current tree")
 	flag.Parse()
+	if *writeHandlerRatchet {
+		if err := writeHandlerServiceRatchet(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(*base, *writeCapability); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -56,6 +64,11 @@ func run(base string, writeCapability bool) error {
 		return err
 	}
 	findings = append(findings, mediaFindings...)
+	handlerFindings, err := checkHandlerServiceRatchet(backend, base)
+	if err != nil {
+		return err
+	}
+	findings = append(findings, handlerFindings...)
 	return reportFindings(findings, appWarnings)
 }
 
@@ -215,6 +228,64 @@ func writeCapabilityDependencyBaseline() error {
 		return err
 	}
 	fmt.Printf("wrote %d capability dependency baseline entries\n", len(baseline.Allowances))
+	return nil
+}
+
+func checkHandlerServiceRatchet(backend, base string) ([]architecture.Finding, error) {
+	const rel = "internal/architecture/handler_service_ratchet.json"
+	body, err := os.ReadFile(filepath.Join(backend, rel))
+	if err != nil {
+		return nil, err
+	}
+	current, err := architecture.DecodeHandlerServiceRatchet(body)
+	if err != nil {
+		return nil, err
+	}
+	findings := []architecture.Finding{}
+	previousBody, showErr := exec.Command("git", "show", base+":backend/"+rel).Output()
+	if showErr == nil {
+		previous, decodeErr := architecture.DecodeHandlerServiceRatchet(previousBody)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		findings = append(findings, architecture.CompareHandlerServiceRatchet(previous, current)...)
+	} else if exec.Command("git", "cat-file", "-e", base+":backend/"+rel).Run() == nil {
+		return nil, fmt.Errorf("base handler service ratchet unavailable: %s", base)
+	}
+	checked, err := architecture.CheckHandlerServiceRatchet(backend, current)
+	if err != nil {
+		return nil, err
+	}
+	return append(findings, checked...), nil
+}
+
+func writeHandlerServiceRatchet() error {
+	backend, err := backendRoot()
+	if err != nil {
+		return err
+	}
+	findings, err := architecture.ScanHandlerServiceRatchet(backend)
+	if err != nil {
+		return err
+	}
+	ratchet := architecture.HandlerServiceRatchet{
+		Version:    1,
+		Allowances: make([]architecture.CapabilityDependencyAllowance, 0, len(findings)),
+	}
+	for _, finding := range findings {
+		ratchet.Allowances = append(ratchet.Allowances, architecture.CapabilityDependencyAllowance{
+			ID:     finding.ID,
+			Reason: "pre-existing handler *service.Service parameter; replace with a narrow interface port",
+		})
+	}
+	body, err := architecture.EncodeHandlerServiceRatchet(ratchet)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(backend, "internal/architecture/handler_service_ratchet.json"), body, 0o600); err != nil {
+		return err
+	}
+	fmt.Printf("wrote %d handler service ratchet entries\n", len(ratchet.Allowances))
 	return nil
 }
 

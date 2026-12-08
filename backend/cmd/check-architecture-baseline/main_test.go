@@ -50,6 +50,7 @@ func TestAppShrinkRejectsNewFileAgainstBase(t *testing.T) {
 	appBaseline := `{"version":2,"files":["internal/app/shrink.go"]}`
 	write("backend/internal/architecture/app_shrink_baseline.json", appBaseline)
 	write("backend/internal/architecture/capability_dependency_baseline.json", `{"version":1,"allowances":[]}`)
+	write("backend/internal/architecture/handler_service_ratchet.json", `{"version":1,"allowances":[]}`)
 	git("add", ".")
 	git("commit", "-m", "base")
 	base := git("rev-parse", "HEAD")
@@ -102,6 +103,7 @@ func TestAppShrinkExistingFileGrowthIsIgnored(t *testing.T) {
 	appBaseline := `{"version":2,"files":["internal/app/shrink.go"]}`
 	write("backend/internal/architecture/app_shrink_baseline.json", appBaseline)
 	write("backend/internal/architecture/capability_dependency_baseline.json", `{"version":1,"allowances":[]}`)
+	write("backend/internal/architecture/handler_service_ratchet.json", `{"version":1,"allowances":[]}`)
 	git("add", ".")
 	git("commit", "-m", "base")
 	base := git("rev-parse", "HEAD")
@@ -147,6 +149,7 @@ func TestMoveScansBothGitRevisions(t *testing.T) {
 	write("backend/go.mod", "module yingce/backend\n\ngo 1.25.0\n")
 	write("backend/internal/architecture/app_shrink_baseline.json", `{"version":1,"allowances":[]}`)
 	write("backend/internal/architecture/capability_dependency_baseline.json", `{"version":1,"allowances":[]}`)
+	write("backend/internal/architecture/handler_service_ratchet.json", `{"version":1,"allowances":[]}`)
 	code := "package canvas\n" + strings.Repeat("// existing debt\n", 600)
 	write("backend/internal/canvas/old.go", code)
 	baseline := func(file string) string {
@@ -219,6 +222,7 @@ func newRepoFixture(t *testing.T) *repoFixture {
 	f.write("backend/internal/architecture/baseline-moves.json", `[]`)
 	f.write("backend/internal/architecture/app_shrink_baseline.json", `{"version":2,"files":[]}`)
 	f.write("backend/internal/architecture/capability_dependency_baseline.json", `{"version":1,"allowances":[]}`)
+	f.write("backend/internal/architecture/handler_service_ratchet.json", `{"version":1,"allowances":[]}`)
 	before, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

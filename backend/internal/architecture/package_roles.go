@@ -65,7 +65,7 @@ var packageRoles = map[string]string{
 
 	// agent: general Agent runtime, context, memory and protocol packages. The
 	// internal/agent root is pre-registered by the Stage 2 coordinator.
-	"agent": roleAgent,
+	"agent":        roleAgent,
 	"agentcontext": roleAgent, "agentmemory": roleAgent, "agentprofiles": roleAgent,
 	"agentreceipt": roleAgent,
 }

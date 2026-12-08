@@ -40,7 +40,7 @@ func TestSkillPackageFilesEditHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	RegisterSkillRoutes(router.Group("/api"), svc)
+	RegisterSkillRoutes(router.Group("/api"), svc, testCanvasAPIPorts(t, db).SkillCuration)
 	send := func(user string, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPut, "/api/skills/"+skill.SkillID+"/files", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")

@@ -20,8 +20,8 @@ import (
 // ecommerceskills. The app keeps admin checks, GitHub discovery and the sync
 // worker; package parsing and record persistence stay behind the installer.
 const (
-	ecommerceInstalledPrefix          = ecommerceskills.InstalledPrefix
-	EcommerceSkillMaxBytes      int64 = ecommerceskills.MaxPackageBytes
+	ecommerceInstalledPrefix       = ecommerceskills.InstalledPrefix
+	EcommerceSkillMaxBytes   int64 = ecommerceskills.MaxPackageBytes
 )
 
 type ecommerceInstalledSkill = ecommerceskills.InstalledSkill

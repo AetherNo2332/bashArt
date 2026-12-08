@@ -53,7 +53,7 @@ func TestPlatformAgentHTTPContracts(t *testing.T) {
 		_ = svc.Close()
 	})
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), svc)
+	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db))
 	server := httptest.NewServer(router)
 	defer server.Close()
 

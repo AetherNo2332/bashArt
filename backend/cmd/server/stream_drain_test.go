@@ -146,7 +146,7 @@ func TestServerDrainClosesRealSSERoutesAndFinishesOrdinaryWrite(t *testing.T) {
 	router := gin.New()
 	router.Use(status.drainEventStreams)
 	api := router.Group("/api")
-	handler.RegisterCanvasAPI(api, svc)
+	handler.RegisterCanvasAPI(api, svc, newCanvasAPIPorts(repository.New(db), t.TempDir()))
 	handler.RegisterInternalAgentRoutes(router, svc)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)

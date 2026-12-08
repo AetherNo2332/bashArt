@@ -26,7 +26,9 @@ func TestEcommerceCompletedPinnedSyncUsesDatabaseEvidenceOffline(t *testing.T) {
 	transport := &commerceOfflineTransport{}
 	ecommerceknowledge.SourceSpecs = []ecommerceknowledge.SourceSpec{spec}
 	ecommerceknowledge.SourceHTTPClient = &http.Client{Transport: transport}
-	t.Cleanup(func() { ecommerceknowledge.SourceSpecs, ecommerceknowledge.SourceHTTPClient = previousSpecs, previousClient })
+	t.Cleanup(func() {
+		ecommerceknowledge.SourceSpecs, ecommerceknowledge.SourceHTTPClient = previousSpecs, previousClient
+	})
 	now := time.Now().UTC()
 	source := model.EcommerceKnowledgeSource{ID: "src-" + spec.ID, Name: spec.Name, URL: "https://github.com/test/fixture", Commit: spec.Commit, License: "MIT", LicenseText: "MIT License", Version: ecommerceknowledge.SourceImportVersion(spec), Status: "ready", LastSyncedAt: &now}
 	if err := svc.repo.UpsertEcommerceKnowledgeSource(&source); err != nil {

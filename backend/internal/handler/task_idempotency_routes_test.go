@@ -55,7 +55,7 @@ func TestCreateTaskRouteIdempotencyHeaderAndConflict(t *testing.T) {
 	ConfigureRuntime(svc)
 	t.Cleanup(func() { runtimeService = previous })
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), svc)
+	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db))
 
 	postTask := func(prompt, key string) *httptest.ResponseRecorder {
 		payload := map[string]any{
@@ -148,7 +148,7 @@ func TestCreateWorkbenchTaskRouteIdempotencyHeaderAndConflict(t *testing.T) {
 	ConfigureRuntime(svc)
 	t.Cleanup(func() { runtimeService = previous })
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), svc)
+	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db))
 
 	postWB := func(prompt, key string) *httptest.ResponseRecorder {
 		payload := map[string]any{

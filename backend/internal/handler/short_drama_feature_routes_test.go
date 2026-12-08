@@ -57,7 +57,7 @@ func TestShortDramaFeatureGateKeepsSharedLibraries(t *testing.T) {
 				t.Fatal(err)
 			}
 			router := gin.New()
-			RegisterCanvasAPI(router.Group("/api"), svc)
+			RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db))
 			call := func(method, path, body, actor string, want int) {
 				t.Helper()
 				req := httptest.NewRequest(method, "/api"+path, strings.NewReader(body))
@@ -136,7 +136,7 @@ func TestShortplayFeatureGateIsIndependentOfDrama(t *testing.T) {
 			}
 			svc := service.New(repository.New(db), t.TempDir())
 			router := gin.New()
-			RegisterCanvasAPI(router.Group("/api"), svc)
+			RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db))
 			call := func(path string, enabled bool) {
 				t.Helper()
 				want := http.StatusForbidden
