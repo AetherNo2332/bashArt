@@ -190,3 +190,29 @@ B8-B11 公共消费能力包（见 frontend-capability-package-audit-2026-12-08.
 4. **不碰 D2**：`lib/canvas` 266 文件是业务域不是能力包；事件消费是画布专属，前端不建事件总线。
 5. **B4 重定位（2026-12-08 11:40）**：previs **不能退役**——director 工具仍闭环依赖（`director_open` → `openPrevisWorkbench` → `previsSceneId`，后端 `cloud_agent_director_tool.go:445` + `canvas.default.yaml:12` 仍下发）。B4 保留拆分但须先锁定 director↔workbench 契约；详见能力包审计 §8.2。
 6. **证据纪律**：能力包审计初轮为纯 grep，codegraph 图依赖交叉排查发现 `resolveModelRequestConfig` 影响 97 符号、`PrevisShot` 影响 237 符号，grep 系统性低估间接影响面（审计 §8.1）。后续批次规划以 `codegraph impact` 为准，grep 只做定位。
+
+### 10.6 施工收尾状态（2026-12-08 下午，均本地提交未 push）
+
+| 批次 | 提交 | 结果 |
+| --- | --- | --- |
+| B1 | `ba7d409e0` | canvas 反向依赖清理 |
+| B6 | `863e7cead` | 全局反向依赖清零，editor context 下沉 lib |
+| B2 | `f3d1f7ddf` | 依赖方向守卫上线，路由注册表迁出 lib |
+| B9 | `86ca8f668` | generation-consumption 协议成包 |
+| B10 | `6ab55af65` | attachment preflight + model-config 成包 |
+| B8-B | `647955db9` | agent-budget DTO + 钳制纯规则（**消费者迁移未做**，见 D-FE-10） |
+| B11-A | `5ae830a93` | tool presentation/retry/error 三份收口 lib/agent |
+| B11-B | `e88b80c33` | api-error 纯协议下沉 lib/api-error |
+| B4 | `d3e399033` | previs 按 director 契约切片（不退役，见 §10.5-5） |
+
+**未施工 / 延期**：
+
+| 批次 | 状态 | 原因 |
+| --- | --- | --- |
+| B3' | 未施工 | 页面级上帝组件治理（project 4003 行等），需业务复审收敛后单独排期 |
+| B5 | 未施工 | lib/canvas 碎片治理，低优先可常开 |
+| B7 | 未施工 | admin / ecommerce 等非 canvas 热点 |
+| B8 消费者迁移 | 阻塞 | AgentPanelConfig 无 budgets 字段 + overlay 不透传；运行时行为变更需产品确认 + 后端联调（见能力包审计 §5 D-FE-10） |
+| B11 blob-store / completion-tracker | 延期 | scope 治理前置未满足（新 D-FE-20）；download-naming 假重复、image-geometry 已收口，均不施工 |
+
+**基线既有测试问题**（非本批引入，diff 证据确认零交集）：`provider-neutral-generation-effects.test.ts` 两个 5s 超时用例会挂住全量 `bun test`；`studio-navigation-capabilities.harness.tsx:135` 的 `/docs` 帮助链接断言失败。两者需独立排期。

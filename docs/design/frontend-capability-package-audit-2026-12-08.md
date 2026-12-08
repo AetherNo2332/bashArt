@@ -116,7 +116,7 @@
 | **B8** | budgets 消费者迁移：5 处硬编码改消费 `capabilities.budgets` + `agentDefinitionId` 下发 | `lib/agent/agent-budget.ts` DTO 先落地 | 独立排期，价值最高；不改 DTO 之外的包 |
 | **B9** | generation-consumption/protocol 成包：dedupe + lifecycle + materializer 协议 + services 门面 | 无 | 三项满分；不撞 D2 / B1 |
 | **B10** | model-config 成包 + store 门面化；attachment preflight 成包 | B2 守卫上线（防回潮） | 两个独立写域，可并行 |
-| **B11** | generation completion-tracker / blob store / download-naming / image-geometry / api-error | scope 治理（completion-tracker） | 低优先，可常开 |
+| **B11** | tool-presentation 合并 + api-error 下沉 / download-naming / image-geometry / blob store / completion-tracker | scope 治理（blob-store + completion-tracker） | **已施工**：B11-A 合并 + B11-B api-error 落地（见 §5）；download-naming 假重复、image-geometry 已收口；blob-store / completion-tracker 延期至 scope 治理（D-FE-20） |
 | B2（既有） | 全前端架构守卫 | B1 已清零基线 | 规则域 `web/src` 全体；新增"公共 lib 禁 import pages / 业务 store" |
 | B6（既有） | editor 8 处 + panel-adapters + D-FE-9 收口 | 可与 B9 并行 | D-FE-9 已纳入本审计 P1 |
 
@@ -148,9 +148,23 @@ B1（已完成）→ B2 守卫（冻结基线）→ B9 protocol 成包 → B10 m
 | D-FE-12 | 公共层（`lib/agent/model-requirements.ts`、`services/api/generation-task.ts`）反向 import 业务 store 取纯规则 | B10 | 纯规则下沉 `lib/model-config/`，store 零逻辑 re-export |
 | D-FE-13 | generation 终态判定 / effectKey 去重在 5 个页面各写一份 | B9 | 统一消费 `lib/generation-consumption/` |
 | D-FE-14 | 附件预检核心纯函数在 agent / canvas 两份实现 | B10 | 核心收口 `lib/attachment/preflight.ts`，mention token 保留各域 |
-| D-FE-15 | tool-presentation / retry / error-presentation 双份 | B11 | 合并到 `lib/agent/`，canvas 侧 re-export |
-| D-FE-16 | MIME→扩展名 + 文件名净化 3 份 | B11 | 收口 `lib/media/download-naming.ts` |
-| D-FE-17 | 本地 blob 存储双通道（file-storage / image-storage）重复，远程侧事实源已存在 | B11 | 抽 `lib/blob/scoped-media-store.ts`，注入 scope 缝 |
+| D-FE-15 | tool-presentation / retry / error-presentation 双份 | B11-A | **已销账** `5ae830a93`：合并到 `lib/agent/`，canvas 侧零逻辑 re-export |
+| D-FE-16 | MIME→扩展名 + 文件名净化 3 份 | B11-B | **侦察判定不成立，撤销条目**：6 处语义各异（替换符 `_`/`-`、上限 80/60/64/无、回退值按业务域不同、扩展名来源 MIME 大表/URL 路径兜底/blob.type 三元/includes 宽松匹配），非同一协议，合并只会变成塞参数的空壳包 |
+| D-FE-17 | 本地 blob 存储双通道（file-storage / image-storage）重复，远程侧事实源已存在 | B11 延期 | **前置 scope 治理**：重复的核心恰是模块级 `objectUrls` / `activeTasks` 隐式态 + `getActiveUserScope()` 全局读取；远程侧 `resource-blob-cache.ts` 已是单一事实源（userScope 字段 + 三级预算 + 下载队列）。抽象需先注入 scope，否则只是搬隐式态 |
+
+> **B11 施工裁决（2026-12-08，3 组并行子 agent，codegraph sync + impact 复核后派发）**：
+>
+> | 批次 | 结论 | 提交 / 证据 |
+> | --- | --- | --- |
+> | B11-A | tool presentation/retry/error 三份收口 | `5ae830a93`：canvas 版是超集（多 `drama_read_episode` + `read→读取技能`），合并进 `lib/agent` 真相源后与超集 diff=0；canvas 三文件零逻辑门面，导出面 16/4/4 全 MATCH，消费者零改动，净 -482 行 |
+> | B11-B | 3 候选中**仅 api-error 成立** | `e88b80c33`：`BackendEnvelope` + `isRetryableStatus` + `retryAfterMilliseconds` 下沉 `lib/api-error/`，`ApiError` class 与 axios 逻辑保留 `request.ts` + 门面再导出；`sdk/agent/client.ts:126` 语义非同构且夹具耦合，未迁 |
+> | B11-B | download-naming 不成立 | 6 处实现见 D-FE-16；`workbenchDownloadName` 3、`extensionFromMime` 4 符号，均为各自业务语义，未造包 |
+> | B11-B | image-geometry 已收口（债务提前销账） | `lib/canvas/image-operation-plan.ts:29-70` 已是纯规则真相源，`image-crop-selection.ts:6-54` 复用它，`canvas-image-data.ts:4-5` 零逻辑门面；审计快照写于 11:40，B9/B10 后已自然收口 |
+> | B11 延期 | blob-store / completion-tracker | 均依赖 `getActiveUserScope()` 全局读取 + 模块级集合隐式态（`activeTasks`/`announcedTaskIds`/`listeners`），抽象须先做 scope 治理；`generation-completion-tracker.ts` 4 消费者消费的是状态机副作用而非纯函数 |
+>
+> **共同裁决线索**：B11 中真正"轻、自包含、多域消费"的候选在前几批已抽完（generation-consumption / model-config / attachment / api-error / tool-presentation）；剩下的要么语义不同（假重复），要么核心价值恰在隐式状态里——后者不能靠"抽目录 + re-export 门面"解决，须先做 scope 治理。这批被标为"低优先可常开"不是被遗漏，而是被正确推迟到前置条件之后。
+>
+> B11 另立新债务：D-FE-20（scope 治理：blob 双通道与 completion-tracker 的 `getActiveUserScope()` 全局读取 + 模块级隐式态，需依赖注入化后才可成包），退出条件 = scope 注入缝落地后抽 `lib/blob/scoped-media-store.ts` 与 `lib/generation-consumption/completion-tracker.ts`。
 
 ---
 
@@ -229,4 +243,5 @@ B1（已完成）→ B2 守卫（冻结基线）→ B9 protocol 成包 → B10 m
 | ID | 债务 | 批次 | 退出条件 |
 | --- | --- | --- | --- |
 | D-FE-18 | `resolveModelRequestConfig` 等模型配置规则被 97 个符号间接消费，纯 grep 低估规模 | B10 | B10 施工前用 `codegraph impact` 重新确认全量调用点，门面保留全部语义 |
-| D-FE-19 | B4 原定位为"previs 独立域拆分"，忽略 director 运行时依赖 | B4 | 按 §8.2 锁定 `director_open` 契约后再切片 |
+| D-FE-19 | B4 原定位为"previs 独立域拆分"，忽略 director 运行时依赖 | B4 | **已销账** `d3e399033`：按 §8.2 锁定 `director_open` 契约后切片，`previs-viewport.tsx` 2749→2596、`canvas-previs-workbench.tsx` 2602→2543，外迁 3 个纯组件文件；director 契约符号与 `previsSceneId` 字段零改动，viewport 7 / workbench 2 导出面一致。`PrevisMannequinBody` 因 useEffect + 多依赖强耦合跳过 |
+| D-FE-20 | scope 治理缺失：blob 双通道与 completion-tracker 均直接 `getActiveUserScope()` 全局读取 + 模块级隐式态（`objectUrls` / `activeTasks` / `announcedTaskIds` / `listeners`） | B12（新，scope 治理） | scope 注入缝落地后抽 `lib/blob/scoped-media-store.ts` 与 `lib/generation-consumption/completion-tracker.ts`；远程侧 `resource-blob-cache.ts` 已是单一事实源，勿造双事实源 |
