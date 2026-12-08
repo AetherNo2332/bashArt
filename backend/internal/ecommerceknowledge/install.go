@@ -1,28 +1,32 @@
-package app
+package ecommerceknowledge
 
 import (
 	"encoding/json"
 	"fmt"
 
-	"yingce/backend/internal/ecommerceknowledge"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 )
 
-const ecommerceKnowledgeBundleReceiptKey = "ecommerce_knowledge_bundle_receipt"
+// BundleReceiptKey is the system setting that records the installed bundle
+// digest so a process restart never re-imports the same reference data.
+const BundleReceiptKey = "ecommerce_knowledge_bundle_receipt"
 
-type EcommerceKnowledgeBundleReport struct {
+// BundleReport reports one bundle installation attempt.
+type BundleReport struct {
 	Digest           string `json:"digest"`
 	AlreadyInstalled bool   `json:"alreadyInstalled"`
 	SourcesInserted  int64  `json:"sourcesInserted"`
 	EntriesInserted  int64  `json:"entriesInserted"`
 }
 
-// EnsureBundledEcommerceKnowledge initializes global reference data once per
-// bundle version. Existing edits, review decisions and disabled sources win.
-func (s *Service) EnsureBundledEcommerceKnowledge() (*EcommerceKnowledgeBundleReport, error) {
-	report := &EcommerceKnowledgeBundleReport{Digest: ecommerceknowledge.Digest()}
-	installed, err := ecommerceKnowledgeBundleInstalled(s.repo, report.Digest)
+// EnsureBundle initializes global reference data once per bundle version.
+// Existing edits, review decisions and disabled sources win.
+func (s *Service) EnsureBundle() (*BundleReport, error) {
+	if s == nil || s.repo == nil || s.tx == nil {
+		return nil, fmt.Errorf("电商知识数据包服务不可用")
+	}
+	report := &BundleReport{Digest: Digest()}
+	installed, err := bundleInstalled(s.repo, report.Digest)
 	if err != nil {
 		return nil, err
 	}
@@ -30,12 +34,12 @@ func (s *Service) EnsureBundledEcommerceKnowledge() (*EcommerceKnowledgeBundleRe
 		report.AlreadyInstalled = true
 		return report, nil
 	}
-	snapshot, err := ecommerceknowledge.Read()
+	snapshot, err := Read()
 	if err != nil {
 		return nil, fmt.Errorf("读取内置电商知识数据包：%w", err)
 	}
-	err = s.repo.Transaction(func(tx *repository.Repository) error {
-		installed, err := ecommerceKnowledgeBundleInstalled(tx, report.Digest)
+	err = s.tx(func(tx Store) error {
+		installed, err := bundleInstalled(tx, report.Digest)
 		if err != nil {
 			return err
 		}
@@ -53,7 +57,7 @@ func (s *Service) EnsureBundledEcommerceKnowledge() (*EcommerceKnowledgeBundleRe
 		if err != nil {
 			return err
 		}
-		return tx.SaveSystemSetting(&model.SystemSetting{Key: ecommerceKnowledgeBundleReceiptKey, ValueJSON: string(receipt)})
+		return tx.SaveSystemSetting(&model.SystemSetting{Key: BundleReceiptKey, ValueJSON: string(receipt)})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("初始化内置电商知识数据包：%w", err)
@@ -61,8 +65,8 @@ func (s *Service) EnsureBundledEcommerceKnowledge() (*EcommerceKnowledgeBundleRe
 	return report, nil
 }
 
-func ecommerceKnowledgeBundleInstalled(repo *repository.Repository, digest string) (bool, error) {
-	setting, err := repo.SystemSettingOptional(ecommerceKnowledgeBundleReceiptKey)
+func bundleInstalled(store Store, digest string) (bool, error) {
+	setting, err := store.SystemSettingOptional(BundleReceiptKey)
 	if err != nil || setting == nil {
 		return false, err
 	}
