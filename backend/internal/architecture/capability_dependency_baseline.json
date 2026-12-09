@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "target": 66,
+  "target": 65,
   "allowances": [
     {
       "id": "internal/agentreceipt/canvasnew.go->yingce/backend/internal/canvascommand/execute",
