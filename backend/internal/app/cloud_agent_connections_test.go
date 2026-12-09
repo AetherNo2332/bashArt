@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/model"
 )
 
@@ -12,7 +13,7 @@ import (
 // connect_nodes／update_connection／delete_connection。端口、自环、重复边等成功语义
 // 现在只属于原生命令与手动画布路径，由 backend/internal/canvas/commands 的用例覆盖。
 func TestCloudAgentConnectionOperationsAreClosed(t *testing.T) {
-	for _, opType := range cloudAgentLegacyConnectionOperations {
+	for _, opType := range canvasruntime.CloudAgentLegacyConnectionOperations {
 		doc := map[string]any{"nodes": []any{
 			map[string]any{"id": "image", "type": "image"},
 			map[string]any{"id": "video", "type": "video"},

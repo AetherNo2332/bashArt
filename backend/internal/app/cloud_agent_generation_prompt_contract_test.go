@@ -20,7 +20,7 @@ func TestCloudAgentGenerationContinuationPrompts(t *testing.T) {
 		return strings.ReplaceAll(string(raw), "\r\n", "\n")
 	}
 
-	canonical := read("agent-tool-descriptions.md")
+	canonical := read(filepath.Join("..", "canvas", "agentadapter", "canvasruntime", "tool-descriptions.md"))
 	harnessTools := read(agentToolDescriptionsArtifactPath(t))
 	mediaPolicy := read(filepath.Join(filepath.Dir(agentToolDescriptionsArtifactPath(t)), "MEDIA_POLICY.md"))
 	systemPolicy := read(filepath.Join(filepath.Dir(agentToolDescriptionsArtifactPath(t)), "SYSTEM_POLICY.md"))

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -41,8 +42,8 @@ func TestCloudAgentNodeModelRoundTrip(t *testing.T) {
 	})
 	call := cloudAgentCall{ID: "select-node-model"}
 	call.Function.Name, call.Function.Arguments = "canvas_apply_ops", string(args)
-	models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
-	plan, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", call, &cloudAgentCanvasWriteContext{Models: models})
+	models := newCloudAgentNodeModels(s, s.repo, "user")
+	plan, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", call, &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Models: models})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,16 +56,16 @@ func TestCloudAgentNodeModelRoundTrip(t *testing.T) {
 	if strings.Contains(string(encoded), token) {
 		t.Fatal("用户绑定句柄不应进入共享文档")
 	}
-	fs, err := newCanvasCommandModelFS("agent-canvas", plan.Document, 1, models)
+	fs, err := canvasruntime.NewCanvasCommandModelFS("agent-canvas", plan.Document, 1, models)
 	if err != nil {
 		t.Fatal(err)
 	}
-	value, err := canvasCommandCat(fs, []string{"./video-1/model.txt"}, false)
+	value, err := canvasruntime.CanvasCommandCat(fs, []string{"./video-1/model.txt"}, false)
 	if err != nil || value != token {
 		t.Fatalf("回读值不是可写回的 selectionId: %q %v", value, err)
 	}
-	entry, _, _ := fs.resolveFieldPath("./video-1/model.txt")
-	if err := canvasCommandWriteField(entry, "model", value); err != nil {
+	entry, _, _ := fs.ResolveFieldPath("./video-1/model.txt")
+	if err := canvasruntime.CanvasCommandWriteField(entry, "model", value); err != nil {
 		t.Fatalf("读回的模型不能原样写回: %v", err)
 	}
 }
@@ -120,11 +121,11 @@ func TestCloudAgentNodeModelCommandWritesAndClear(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
+			models := newCloudAgentNodeModels(s, s.repo, "user")
 			text := strings.ReplaceAll(strings.ReplaceAll(command, "%old", oldToken), "%s", token)
-			call := canvasCommandCall(t, text, cloudAgentCanvasHash(doc))
+			call := canvasCommandCall(t, text, canvasruntime.CloudAgentCanvasHash(doc))
 			before := canvasPayloadJSON(t, s)
-			plan, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", call, &cloudAgentCanvasWriteContext{Models: models})
+			plan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", call, &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Models: models})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -135,8 +136,8 @@ func TestCloudAgentNodeModelCommandWritesAndClear(t *testing.T) {
 			if meta["model"] != "channel::seedance-next" {
 				t.Fatalf("命令没有切换到新的模型: %+v", meta)
 			}
-			clear := canvasCommandCall(t, "edit ./video-1/model.txt", cloudAgentCanvasHash(doc))
-			cleared, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", clear, &cloudAgentCanvasWriteContext{Models: models})
+			clear := canvasCommandCall(t, "edit ./video-1/model.txt", canvasruntime.CloudAgentCanvasHash(doc))
+			cleared, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", clear, &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Models: models})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -159,8 +160,8 @@ func TestCloudAgentNodeModelRejectsInvalidSelectionAtomically(t *testing.T) {
 		"forged": token + "x", "null": nil, "whitespace": " ",
 	} {
 		t.Run(name, func(t *testing.T) {
-			models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
-			if err := applyCloudAgentNodePatch(node, d, map[string]any{"title": "不得保留", "model": value}, models); err == nil {
+			models := newCloudAgentNodeModels(s, s.repo, "user")
+			if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"title": "不得保留", "model": value}, models); err == nil {
 				t.Fatal("非法模型被接受")
 			}
 			after, _ := json.Marshal(node)
@@ -169,19 +170,19 @@ func TestCloudAgentNodeModelRejectsInvalidSelectionAtomically(t *testing.T) {
 			}
 		})
 	}
-	other := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "other"}
-	if err := applyCloudAgentNodePatch(node, d, map[string]any{"model": token}, other); err == nil {
+	other := newCloudAgentNodeModels(s, s.repo, "other")
+	if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"model": token}, other); err == nil {
 		t.Fatal("跨用户句柄被接受")
 	}
 	image, _ := cloudAgentNodeCapabilityForType("image")
-	if err := applyCloudAgentNodePatch(node, image, map[string]any{"model": token}, &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}); err == nil {
+	if err := canvasruntime.ApplyCloudAgentNodePatch(node, image, map[string]any{"model": token}, newCloudAgentNodeModels(s, s.repo, "user")); err == nil {
 		t.Fatal("视频模型被写到图片节点")
 	}
 }
 
 func TestCloudAgentNodeModelGenerationSpecBoundary(t *testing.T) {
 	s, _, token, doc := agentNodeModelFixture(t)
-	models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
+	models := newCloudAgentNodeModels(s, s.repo, "user")
 	node := creationMaps(doc["nodes"])[0]
 	d, _ := cloudAgentNodeCapabilityForNode(node)
 	meta := cloudAgentNodeMetadata(node)
@@ -189,7 +190,7 @@ func TestCloudAgentNodeModelGenerationSpecBoundary(t *testing.T) {
 	stored["modelSelection"] = map[string]any{"kind": "logical", "logicalModelId": "keep-logical"}
 	delete(meta, "model")
 	meta["logicalModelId"] = "keep-logical"
-	projected, err := models.project(node)
+	projected, err := models.Project(node)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,17 +202,17 @@ func TestCloudAgentNodeModelGenerationSpecBoundary(t *testing.T) {
 	if spec["modelSelection"] != nil {
 		t.Fatal("读取泄露了内部模型身份")
 	}
-	if err := applyCloudAgentNodePatch(node, d, map[string]any{"generationSpec": spec}, models); err != nil {
+	if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"generationSpec": spec}, models); err != nil {
 		t.Fatal(err)
 	}
 	preserved := cloudAgentNodeMetadata(node)["generationSpec"].(map[string]any)["modelSelection"].(map[string]any)
 	if preserved["logicalModelId"] != "keep-logical" {
 		t.Fatal("参数编辑改变了逻辑模型")
 	}
-	if err := applyCloudAgentNodePatch(node, d, map[string]any{"generationSpec": stored}, models); err == nil {
+	if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"generationSpec": stored}, models); err == nil {
 		t.Fatal("嵌套模型身份绕过了句柄准入")
 	}
-	if err := applyCloudAgentNodePatch(node, d, map[string]any{"generationSpec": spec, "model": token}, models); err != nil {
+	if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"generationSpec": spec, "model": token}, models); err != nil {
 		t.Fatal(err)
 	}
 	if cloudAgentNodeMetadata(node)["model"] != "channel::seedance-test" || cloudAgentNodeMetadata(node)["logicalModelId"] != nil {
@@ -232,7 +233,7 @@ func TestCloudAgentNodeModelReadProjectionAndLivePermission(t *testing.T) {
 	if !strings.Contains(string(raw), token) || strings.Contains(string(raw), "seedance-test") || strings.Contains(string(raw), `"modelSelection"`) {
 		t.Fatalf("模型投影没有统一身份: %s", raw)
 	}
-	if result.(map[string]any)["snapshotHash"] != cloudAgentCanvasHash(doc) {
+	if result.(map[string]any)["snapshotHash"] != canvasruntime.CloudAgentCanvasHash(doc) {
 		t.Fatal("用户态模型投影改变了快照")
 	}
 	if err := db.Model(&model.ChannelModel{}).Where("id = ?", "video-cm").Update("enabled", false).Error; err != nil {
@@ -255,10 +256,10 @@ func TestCloudAgentNodeModelTransactionAdmission(t *testing.T) {
 			return err
 		}
 		repo := repository.New(tx)
-		models := &cloudAgentNodeModels{service: s, repo: repo, userID: "user"}
+		models := newCloudAgentNodeModels(s, repo, "user")
 		node := creationMaps(doc["nodes"])[0]
 		d, _ := cloudAgentNodeCapabilityForNode(node)
-		if err := applyCloudAgentNodePatch(node, d, map[string]any{"model": token}, models); err == nil {
+		if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"model": token}, models); err == nil {
 			t.Fatal("准入未读取事务内停用状态")
 		}
 		return nil
@@ -291,7 +292,7 @@ func TestCloudAgentNodeModelApprovalRecovery(t *testing.T) {
 				if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 					t.Fatal(err)
 				}
-				call := canvasCommandCall(t, "edit ./video-1/model.txt "+token, cloudAgentCanvasHash(doc))
+				call := canvasCommandCall(t, "edit ./video-1/model.txt "+token, canvasruntime.CloudAgentCanvasHash(doc))
 				if !command {
 					call.Function.Name = "canvas_apply_ops"
 					args, _ := json.Marshal(map[string]any{
@@ -386,11 +387,11 @@ func TestCloudAgentNodeModelApprovalRecovery(t *testing.T) {
 
 func TestCloudAgentNodeModelCommandBatchRollback(t *testing.T) {
 	s, _, token, doc := agentNodeModelFixture(t)
-	call := canvasCommandCall(t, "edit ./video-1/title.txt 不应保存; edit ./video-1/model.txt "+token+"x", cloudAgentCanvasHash(doc))
+	call := canvasCommandCall(t, "edit ./video-1/title.txt 不应保存; edit ./video-1/model.txt "+token+"x", canvasruntime.CloudAgentCanvasHash(doc))
 	before := canvasPayloadJSON(t, s)
-	models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
+	models := newCloudAgentNodeModels(s, s.repo, "user")
 	policy, _ := s.Platform().RuntimePolicy()
-	if _, err := applyCloudAgentCanvasCommandWithModels(s.repo, "user", "agent-canvas", call, policy, models); err == nil {
+	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Models: models}); err == nil {
 		t.Fatal("批量写入接受了伪造句柄")
 	}
 	if canvasPayloadJSON(t, s) != before {
@@ -400,18 +401,18 @@ func TestCloudAgentNodeModelCommandBatchRollback(t *testing.T) {
 
 func TestCloudAgentNodeModelConfigMode(t *testing.T) {
 	s, _, token, _ := agentNodeModelFixture(t)
-	models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
+	models := newCloudAgentNodeModels(s, s.repo, "user")
 	d, _ := cloudAgentNodeCapabilityForType("config")
 	node := map[string]any{"id": "config-1", "type": "config", "metadata": d.Metadata("draft")}
-	if err := applyCloudAgentNodePatch(node, d, map[string]any{"generationMode": "video", "model": token}, models); err != nil {
+	if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"generationMode": "video", "model": token}, models); err != nil {
 		t.Fatal(err)
 	}
-	projected, err := models.project(node)
+	projected, err := models.Project(node)
 	if err != nil || cloudAgentNodeMetadata(projected)["model"] != token {
 		t.Fatalf("动态模式的配置节点没有模型读写闭环: %+v %v", projected, err)
 	}
 	before, _ := json.Marshal(node)
-	if err := applyCloudAgentNodePatch(node, d, map[string]any{"generationMode": "image", "model": token}, models); err == nil {
+	if err := canvasruntime.ApplyCloudAgentNodePatch(node, d, map[string]any{"generationMode": "image", "model": token}, models); err == nil {
 		t.Fatal("配置节点接受了与新生成模式冲突的模型")
 	}
 	after, _ := json.Marshal(node)
@@ -432,7 +433,7 @@ func TestCloudAgentNodeModelOpsBatchRollback(t *testing.T) {
 	call.Function.Name, call.Function.Arguments = "canvas_apply_ops", string(args)
 	before := canvasPayloadJSON(t, s)
 	policy, _ := s.Platform().RuntimePolicy()
-	models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
+	models := newCloudAgentNodeModels(s, s.repo, "user")
 	if _, err := applyCloudAgentCanvasWithModels(s.repo, "user", "agent-canvas", call, policy, models); err == nil {
 		t.Fatal("批次接受了伪造模型选择")
 	}

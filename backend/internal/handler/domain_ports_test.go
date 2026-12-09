@@ -39,8 +39,9 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 	catalog := skills.New(repo, dataDir, nil)
 	canvasDomain := canvas.New(repo, svc.CanvasHost())
 	promptCatalog := prompts.New(repo, promptAuditGate{audit: channeladmin.New(repo, channeladmin.Deps{})})
+	execution := agentTestExecutionAdapter{Service: svc}
 	return CanvasAPIPorts{
-		Agent:          AgentPorts{Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: service.CloudAgentToolCount()},
+		Agent:          AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: service.CloudAgentToolCount()},
 		Platform:       PlatformPorts{Features: svc.Platform(), Policy: svc.Platform(), Runtime: svc.Platform(), Creation: svc.CreationPlatform(), CustomRelay: svc.Platform(), SystemProxy: svc.Platform()},
 		Prompts:        PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
 		UserData:       UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: svc, Storyboard: svc, Prompts: promptCatalog},
@@ -66,5 +67,14 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 		InspirationFeed:   inspirations.New(repo, nil, nil, nil),
 		SkillCuration:     catalog,
 		UserSubmapPresets: canvas.New(repo, nil),
+	}
+}
+
+func internalAgentTestPorts(svc *service.Service) InternalAgentPorts {
+	execution := agentTestExecutionAdapter{Service: svc}
+	return InternalAgentPorts{
+		Bootstrap: svc, Auth: svc, Owners: svc, Grants: svc,
+		Runtime: svc, Leases: execution, Runs: execution, Compaction: execution,
+		Models: execution, Tools: execution, Wake: svc,
 	}
 }

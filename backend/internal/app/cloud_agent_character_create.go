@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 
 	"yingce/backend/internal/canvas/layout"
 	"yingce/backend/internal/repository"
@@ -156,11 +157,11 @@ func prepareCloudAgentCharacterCreate(repo *repository.Repository, userID, canva
 		args.NodeID = cloudAgentID(userID, "character:"+canvasID+":"+call.ID)
 	}
 	if err := validateCloudAgentID(args.NodeID, "角色卡节点ID", 80); err != nil {
-		return nil, &cloudAgentArgumentError{err}
+		return nil, canvasruntime.NewArgumentError(err)
 	}
 	name, err := cloudAgentCharacterText(args.Name, 80)
 	if err != nil || name == "" {
-		return nil, &cloudAgentArgumentError{BadAuthRequest("角色名不能为空且不超过 80 字")}
+		return nil, canvasruntime.NewArgumentError(BadAuthRequest("角色名不能为空且不超过 80 字"))
 	}
 	if args.ImageNodeID != "" && (args.PrimaryImageNodeID != "" || args.TurnaroundImageNodeID != "") {
 		return nil, cloudAgentFieldError("imageNodeId", "unexpected_field", "单图模式与分别指定主图/三视图不能混用")
@@ -172,7 +173,7 @@ func prepareCloudAgentCharacterCreate(repo *repository.Repository, userID, canva
 	}
 	definition, err := args.Definition.normalized()
 	if err != nil {
-		return nil, &cloudAgentArgumentError{err}
+		return nil, canvasruntime.NewArgumentError(err)
 	}
 	_, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
@@ -183,7 +184,7 @@ func prepareCloudAgentCharacterCreate(repo *repository.Repository, userID, canva
 		return nil, err
 	}
 	if nodes[args.NodeID] != nil {
-		return nil, &cloudAgentArgumentError{BadAuthRequest("角色卡节点ID已存在，请换一个新ID")}
+		return nil, canvasruntime.NewArgumentError(BadAuthRequest("角色卡节点ID已存在，请换一个新ID"))
 	}
 	plan := &cloudAgentCharacterCreatePlan{Args: args, Definition: definition}
 	plan.Args.Name = name

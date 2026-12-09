@@ -49,12 +49,12 @@ func TestCloudAgentNodeModelUnavailableReadCannotClear(t *testing.T) {
 				delete(spec, "modelSelection")
 				delete(meta, "model")
 			}
-			models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
+			models := newCloudAgentNodeModels(s, s.repo, "user")
 			fs, err := newCanvasCommandModelFS("agent-canvas", doc, 1, models)
 			if err != nil {
 				t.Fatal(err)
 			}
-			entry, _, err := fs.resolveFieldPath("./video-1/model.txt")
+			entry, _, err := fs.ResolveFieldPath("./video-1/model.txt")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +122,7 @@ func TestCloudAgentNodeModelPostgresTransaction(t *testing.T) {
 						return err
 					}
 				}
-				models := &cloudAgentNodeModels{service: s, repo: repository.New(tx), userID: "user"}
+				models := newCloudAgentNodeModels(s, repository.New(tx), "user")
 				d, _ := cloudAgentNodeCapabilityForType("video")
 				node := map[string]any{"id": "pg-node", "type": "video", "metadata": d.Metadata("draft")}
 				before, _ := json.Marshal(node)
@@ -131,7 +131,7 @@ func TestCloudAgentNodeModelPostgresTransaction(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					projected, err := models.project(node)
+					projected, err := models.Project(node)
 					if err != nil || cloudAgentNodeMetadata(projected)["model"] != token {
 						t.Fatalf("PG 事务中不能回读模型: %+v %v", projected, err)
 					}

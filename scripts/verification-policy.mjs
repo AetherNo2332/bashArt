@@ -3,6 +3,13 @@ export const policy = {
   module: "yingce/backend",
   packages: [
     {
+      directory: "backend/internal/canvas/agentadapter/canvasruntime",
+      importPath: "yingce/backend/internal/canvas/agentadapter/canvasruntime",
+      group: "canvas-agent",
+      pattern:
+        "^(TestCanvas|TestCLI|TestCloudAgentCanvas|TestCloudAgentNode|TestCloudAgentRead|TestCloudAgentTool|TestCloudAgentEnvironment|TestCloudAgentSemantic|TestCloudAgentMigration|TestAgentToolSchemaArtifactMatchesRuntime)",
+    },
+    {
       directory: "backend/internal/canvas/previs",
       importPath: "yingce/backend/internal/canvas/previs",
       group: "previs",

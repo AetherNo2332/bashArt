@@ -434,7 +434,7 @@ func cloudAgentResolveWorkflowIDs(userID, runID string, state *cloudAgentRuntime
 		if action == "append" || action == "append_rows" {
 			// These inputs are checkpointed while approval is pending. Rebuild the
 			// seed on restart without rewriting the original, schema-validated call.
-			call.storyboardMutationID = cloudAgentID(userID, fmt.Sprintf("storyboard-append:%s:%s:%d:%s:%s", state.Request.CanvasID, runID, state.Step, state.LastStepTaskID, call.ID))
+			call.MutationID = cloudAgentID(userID, fmt.Sprintf("storyboard-append:%s:%s:%d:%s:%s", state.Request.CanvasID, runID, state.Step, state.LastStepTaskID, call.ID))
 		}
 		return call, nil
 	}

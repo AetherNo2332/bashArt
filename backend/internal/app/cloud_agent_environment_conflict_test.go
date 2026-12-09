@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -27,10 +28,7 @@ func conflictReread(run *model.CloudAgentExecution, state *cloudAgentRuntime, id
 }
 
 func staleSnapshotErr() error {
-	return &cloudAgentFieldArgumentError{
-		error: &cloudAgentArgumentError{cloudAgentSnapshotConflictError("画布已变化，本次未写入；请重新读取")},
-		Field: "snapshotHash", Issue: "stale_snapshot",
-	}
+	return canvasruntime.NewFieldArgumentError(canvasruntime.NewArgumentError(cloudAgentSnapshotConflictError("画布已变化，本次未写入；请重新读取")), "snapshotHash", "stale_snapshot")
 }
 
 func nodeLockedErr() error {

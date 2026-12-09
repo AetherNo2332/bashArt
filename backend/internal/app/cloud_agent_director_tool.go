@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	previsagent "yingce/backend/internal/canvas/agentadapter/previs"
 	previs "yingce/backend/internal/canvas/previs"
 
@@ -47,9 +48,7 @@ func cloudAgentPrevisError(err error) error {
 	if argument.Field == "" {
 		return cloudAgentJSONArgumentError(argument.Cause)
 	}
-	return &cloudAgentFieldArgumentError{
-		error: &cloudAgentArgumentError{argument.Cause}, Field: argument.Field, Issue: argument.Issue,
-	}
+	return canvasruntime.NewFieldArgumentError(canvasruntime.NewArgumentError(argument.Cause), argument.Field, argument.Issue)
 }
 
 func cloudAgentRecordDirectorRead(state *cloudAgentRuntime, fields map[string]any) {
@@ -342,7 +341,7 @@ func cloudAgentDirectorRepairError(err error) error {
 	}
 	var appErr *AppError
 	if errors.As(err, &appErr) && appErr != nil && (appErr.Status == 400 || appErr.Status == 422) {
-		return &cloudAgentArgumentError{err}
+		return canvasruntime.NewArgumentError(err)
 	}
 	return err
 }

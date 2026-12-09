@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/mediaversions"
 	"yingce/backend/internal/repository"
 )
@@ -30,13 +31,6 @@ func cloudAgentMediaVersionTargetIssue(repo *repository.Repository, userID, canv
 }
 
 // cloudAgentMediaVersionError 携带 Agent 合同里的版本操作失败原因。
-type cloudAgentMediaVersionError struct {
-	error
-	reason string
-}
-
-func (e *cloudAgentMediaVersionError) Unwrap() error { return e.error }
-
 // cloudAgentMediaVersionRetryable 对应决定 2：只有上传中或首次生成中可以稍后重试。
 func cloudAgentMediaVersionRetryable(reason string) bool { return reason == "media_version_loading" }
 
@@ -47,7 +41,7 @@ func applyCloudAgentMediaVersionOp(nodes []map[string]any, index int, op agentCa
 	wrap := func(err error) error {
 		var e *mediaversions.Error
 		if errors.As(err, &e) {
-			return &cloudAgentMediaVersionError{reason: e.Reason, error: BadAuthRequest(e.Message)}
+			return canvasruntime.NewMediaVersionError(e.Reason, BadAuthRequest(e.Message))
 		}
 		return err
 	}

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strings"
 
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvascommand"
 	"yingce/backend/internal/canvascommand/facade"
 	"yingce/backend/internal/canvascommand/plan"
@@ -22,9 +23,9 @@ import (
 // cloudAgentCanvasCall 是解释层输出的一条操作，沿用 canvas 工具名与参数形状。
 type cloudAgentCanvasCall struct {
 	Call      cloudAgentCall
-	Step      canvasShellStep
+	Step      canvasruntime.CanvasShellStep
 	Write     bool
-	Connector canvasShellConnector
+	Connector canvasruntime.CanvasShellConnector
 	Display   string
 	Intent    string
 }
@@ -48,7 +49,7 @@ type cloudAgentCanvasOpOutcome struct {
 // 它只编译，不判权限——那是执行层的事；编译本身转调门面，不再持有第二套词法。
 func cloudAgentCanvasCompile(call cloudAgentCall) (*cloudAgentCanvasProgram, error) {
 	if call.Function.Name != cloudAgentCanvasToolName {
-		return nil, canvasShellError("invalid_arguments", fmt.Sprintf(
+		return nil, canvasruntime.CanvasShellError("invalid_arguments", fmt.Sprintf(
 			"命令解释只适用于 canvas 工具；%q 没有命令面", call.Function.Name))
 	}
 	compiled, err := canvasCommandCompileFacade().Compile(context.Background(), toFacadeCall(call))
@@ -63,11 +64,11 @@ func planToProgram(p *plan.Plan, call cloudAgentCall) *cloudAgentCanvasProgram {
 	program := &cloudAgentCanvasProgram{Ops: make([]cloudAgentCanvasCall, 0, len(p.Ops)), Source: p.Source}
 	for _, op := range p.Ops {
 		opCall := call
-		opCall.Function.Arguments = canvasShellEncodeArgs(map[string]any{"command": op.Source})
-		connector := connectorFromString(op.Connector)
+		opCall.Function.Arguments = canvasruntime.CanvasShellEncodeArgs(map[string]any{"command": op.Source})
+		connector := canvasruntime.ConnectorFromString(op.Connector)
 		program.Ops = append(program.Ops, cloudAgentCanvasCall{
 			Call: opCall,
-			Step: canvasCommandStep{
+			Step: canvasruntime.CanvasCommandStep{
 				Name: op.Name, Args: append([]string{}, op.Args...),
 				Source: op.Source, Connector: connector,
 			},
@@ -90,11 +91,11 @@ func cloudAgentCanvasWriteOps(ops []cloudAgentCanvasCall) []cloudAgentCanvasCall
 }
 
 // cloudAgentCanvasShouldRun 按连接符与前一步成败决定是否执行本步。
-func cloudAgentCanvasShouldRun(connector canvasShellConnector, previousFailed bool) bool {
+func cloudAgentCanvasShouldRun(connector canvasruntime.CanvasShellConnector, previousFailed bool) bool {
 	switch connector {
-	case canvasShellAnd:
+	case canvasruntime.CanvasShellAnd:
 		return !previousFailed
-	case canvasShellOr:
+	case canvasruntime.CanvasShellOr:
 		return previousFailed
 	default:
 		return true
@@ -105,7 +106,7 @@ func cloudAgentCanvasShouldRun(connector canvasShellConnector, previousFailed bo
 // 预执行要靠它定位「哪一步、什么错误」。它只保留旧符号形状，编排语义全在模块里。
 func cloudAgentCanvasCommandRunCompiledOutcomes(repo *repository.Repository, userID, canvasID string, state *cloudAgentRuntime, call cloudAgentCall, program *cloudAgentCanvasProgram, policy RuntimePolicySetting, recorder cloudAgentMutationRecorder, services ...*Service) (any, []cloudAgentCanvasOpOutcome, error) {
 	if program == nil || len(program.Ops) == 0 {
-		return nil, nil, canvasShellError("invalid_value", "命令没有编译出任何操作；这是服务端缺陷，请报告")
+		return nil, nil, canvasruntime.CanvasShellError("invalid_value", "命令没有编译出任何操作；这是服务端缺陷，请报告")
 	}
 	adapter := &canvasCommandAdapter{
 		service: firstService(services...), state: state, call: call, repo: repo,
@@ -120,7 +121,7 @@ func cloudAgentCanvasCommandRunCompiledOutcomes(repo *repository.Repository, use
 		return nil, nil, err
 	}
 	if class != canvascommand.ClassRead {
-		return nil, nil, canvasShellError("invalid_value", "写命令不能走预执行通道；预执行必须零副作用")
+		return nil, nil, canvasruntime.CanvasShellError("invalid_value", "写命令不能走预执行通道；预执行必须零副作用")
 	}
 	runtime := canvasCommandRuntimeFor(userID, state)
 	receipt, _, err := facadeService.Execute(ctx, runtime, fc, nil)
@@ -143,7 +144,7 @@ func cloudAgentCanvasProgramReceipt(results []cloudAgentCanvasOpOutcome) (any, e
 			}
 		case item.Err != nil:
 			step["status"] = "error"
-			step["error"] = cloudAgentSafeToolError(item.Err)
+			step["error"] = canvasruntime.CloudAgentSafeToolError(item.Err)
 		default:
 			step["status"] = "ok"
 			step["output"] = cloudAgentCanvasOpText(item.Result)
@@ -167,7 +168,7 @@ func cloudAgentCanvasProgramReceipt(results []cloudAgentCanvasOpOutcome) (any, e
 		"summary": fmt.Sprintf("已执行 %d 步画布程序", len(results)),
 	}
 	if firstErr != nil {
-		receipt["error"] = cloudAgentSafeToolError(firstErr)
+		receipt["error"] = canvasruntime.CloudAgentSafeToolError(firstErr)
 	}
 	return receipt, firstErr
 }

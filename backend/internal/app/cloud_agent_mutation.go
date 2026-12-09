@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -14,18 +14,7 @@ import (
 // remain undoable. Both snapshots are bounded, never arbitrary model blobs.
 const cloudAgentMutationSnapshotLimit = 8 << 20
 
-type cloudAgentMutationInput struct {
-	RunID            string
-	UserID           string
-	CanvasID         string
-	StepID           string
-	Operation        string
-	BeforeRevision   int64
-	AfterRevision    int64
-	BeforeJSON       string
-	HasSubmittedTask bool
-	Preview          *cloudAgentApprovalPreview
-}
+type cloudAgentMutationInput = canvasruntime.Mutation
 
 func cloudAgentMutationRecorderForRun(runID string) cloudAgentMutationRecorder {
 	return func(repo *repository.Repository, input cloudAgentMutationInput) error {
@@ -34,18 +23,7 @@ func cloudAgentMutationRecorderForRun(runID string) cloudAgentMutationRecorder {
 	}
 }
 
-type cloudAgentMutationRecorder func(*repository.Repository, cloudAgentMutationInput) error
-
-func (recorder cloudAgentMutationRecorder) RecordStoryboard(repo *repository.Repository, input storyboardagent.MutationInput) error {
-	if recorder == nil {
-		return nil
-	}
-	return recorder(repo, cloudAgentMutationInput{
-		UserID: input.UserID, CanvasID: input.CanvasID, StepID: input.StepID, Operation: input.Operation,
-		BeforeRevision: input.BeforeRevision, AfterRevision: input.AfterRevision,
-		BeforeJSON: input.BeforeJSON, Preview: input.Preview,
-	})
-}
+type cloudAgentMutationRecorder = canvasruntime.MutationRecorder
 
 func recordCloudAgentCanvasMutation(repo *repository.Repository, input cloudAgentMutationInput) error {
 	if input.RunID == "" || input.UserID == "" || input.CanvasID == "" || input.StepID == "" || input.Operation == "" {

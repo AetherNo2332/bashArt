@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"gorm.io/gorm"
@@ -447,7 +448,7 @@ func storyboardAdapter() *storyboardagent.Adapter {
 	adapter, err := storyboardagent.New(storyboardagent.Host{
 		CanvasHash: cloudAgentCanvasHash, CanvasContent: cloudAgentCanvasContent,
 		FieldError: cloudAgentFieldError, JSONArgumentError: cloudAgentJSONArgumentError,
-		ArgumentError:              func(err error) error { return &cloudAgentArgumentError{err} },
+		ArgumentError:              func(err error) error { return canvasruntime.NewArgumentError(err) },
 		SnapshotConflict:           cloudAgentSnapshotConflictError,
 		ValidateReferenceMigration: validateCloudAgentReferenceMigration,
 		SaveDocument:               saveCloudAgentDocument, CreateNode: createStoryboardAdapterNode,

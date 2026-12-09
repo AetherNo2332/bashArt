@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 
 	"yingce/backend/internal/model"
 )
@@ -231,16 +232,10 @@ func cloudAgentFinishRunArguments(call cloudAgentCall) (string, *cloudAgentFinis
 	}
 	summary := strings.TrimSpace(args.Summary)
 	if summary == "" {
-		return "", nil, &cloudAgentFieldArgumentError{
-			error: &cloudAgentArgumentError{BadAuthRequest("finish_run 的 summary 是本轮给用户的最终答复，不能为空")},
-			Field: "summary", Issue: "required",
-		}
+		return "", nil, canvasruntime.NewFieldArgumentError(canvasruntime.NewArgumentError(BadAuthRequest("finish_run 的 summary 是本轮给用户的最终答复，不能为空")), "summary", "required")
 	}
 	if len(summary) > cloudAgentMaxOutputBytes {
-		return "", nil, &cloudAgentFieldArgumentError{
-			error: &cloudAgentArgumentError{BadAuthRequest("finish_run 的 summary 过长，请精简到 " + fmt.Sprint(cloudAgentMaxOutputBytes) + " 字节以内")},
-			Field: "summary", Issue: "too_long",
-		}
+		return "", nil, canvasruntime.NewFieldArgumentError(canvasruntime.NewArgumentError(BadAuthRequest("finish_run 的 summary 过长，请精简到 "+fmt.Sprint(cloudAgentMaxOutputBytes)+" 字节以内")), "summary", "too_long")
 	}
 	var continuation *cloudAgentFinishRunContinuation
 	if args.Continuation != nil {

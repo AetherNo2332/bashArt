@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -31,7 +32,7 @@ func TestCanvasWriteRollsBackWhenRecorderFails(t *testing.T) {
 	call := addNodeCall(t, "call-fail", args.SnapshotHash, "atomic-fail", "注入失败")
 	err = s.repo.MutateCloudAgent("user", run.ID, run.Revision, func(_ *model.CloudAgentExecution, repo *repository.Repository) error {
 		_, writeErr := applyCloudAgentCanvas(repo, "user", canvasID, call, policy, failRecorder)
-		if writeErr != nil && !cloudAgentToolErrorIsBusiness(writeErr) {
+		if writeErr != nil && !canvasruntime.CloudAgentToolErrorIsBusiness(writeErr) {
 			return writeErr // 与 advanceCloudAgentTool 的新分类一致
 		}
 		return nil

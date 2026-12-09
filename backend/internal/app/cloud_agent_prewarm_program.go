@@ -22,13 +22,14 @@ package app
 //     必须零副作用。
 // 命中任一条 → 建 run 时报错，指名**行号**与**命令名**。
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
+	"bytes"
 	agentprewarm "yingce/backend/internal/agent/prewarm"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 )
 
 // 4AI 基座没有 shortplay 的 internal/agent/tool 策略表；画布命令面工具名在
@@ -77,7 +78,7 @@ func (p *CloudAgentPrewarmProgram) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		var wire *agentprewarm.WireError
 		if errors.As(err, &wire) {
-			return cloudAgentFieldError(wire.Field, wire.Issue, wire.Message)
+			return canvasruntime.CloudAgentFieldError(wire.Field, wire.Issue, wire.Message)
 		}
 		return err
 	}
@@ -88,7 +89,7 @@ func (p *CloudAgentPrewarmProgram) UnmarshalJSON(data []byte) error {
 // cloudAgentPrewarmProgramStatement 是程序里的一条语句：解析出的步骤 + 它在程序里
 // 的行号（1 起）。
 type cloudAgentPrewarmProgramStatement struct {
-	Step canvasShellStep
+	Step canvasruntime.CanvasShellStep
 	Line int
 }
 
@@ -99,7 +100,7 @@ type cloudAgentPrewarmProgramStatement struct {
 // 切法与 canvasShellParseProgram 同源，语句顺序与编译出的 op 一一对应。
 func cloudAgentPrewarmProgramStatements(program string) ([]cloudAgentPrewarmProgramStatement, error) {
 	// 与画布命令面共用同一个编译器：语句切分、命令白名单与转义规则没有第二份定义。
-	steps, err := canvasCommandCompileStatements(program)
+	steps, err := canvasruntime.CanvasCommandCompileStatements(program)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +134,7 @@ func cloudAgentPrewarmProgramLineOf(program string, offset int) int {
 func cloudAgentPrewarmProgramCompile(program string) (*cloudAgentCanvasProgram, error) {
 	call := cloudAgentCall{ID: "prewarm"}
 	call.Function.Name = cloudAgentCanvasToolName
-	call.Function.Arguments = canvasShellEncodeArgs(map[string]any{"command": program})
+	call.Function.Arguments = canvasruntime.CanvasShellEncodeArgs(map[string]any{"command": program})
 	return cloudAgentCanvasCompile(call)
 }
 
@@ -147,21 +148,21 @@ func validateCloudAgentPrewarmProgram(program string) error {
 		return nil
 	}
 	if len(trimmed) > cloudAgentPrewarmProgramMaxBytes {
-		return cloudAgentFieldError("prewarm", "invalid_value",
+		return canvasruntime.CloudAgentFieldError("prewarm", "invalid_value",
 			fmt.Sprintf("预执行程序过长（上限 %d 字节）；程序是「创建方已经知道的确定性前缀」，不是搬运正文的地方", cloudAgentPrewarmProgramMaxBytes))
 	}
 	statements, err := cloudAgentPrewarmProgramStatements(trimmed)
 	if err != nil {
-		return cloudAgentFieldError("prewarm", "invalid_value",
+		return canvasruntime.CloudAgentFieldError("prewarm", "invalid_value",
 			"预执行程序语法有误："+err.Error())
 	}
 	if len(statements) > cloudAgentPrewarmProgramMaxSteps {
-		return cloudAgentFieldError("prewarm", "invalid_value",
+		return canvasruntime.CloudAgentFieldError("prewarm", "invalid_value",
 			fmt.Sprintf("预执行程序步数过多（%d 步，上限 %d 步）", len(statements), cloudAgentPrewarmProgramMaxSteps))
 	}
 	compiled, err := cloudAgentPrewarmProgramCompile(trimmed)
 	if err != nil {
-		return cloudAgentFieldError("prewarm", "invalid_value",
+		return canvasruntime.CloudAgentFieldError("prewarm", "invalid_value",
 			"预执行程序编译失败："+err.Error())
 	}
 	// 判据①：编译层 write op。op 与语句一一对应，索引即语句索引。
@@ -173,7 +174,7 @@ func validateCloudAgentPrewarmProgram(program string) error {
 		if index < len(statements) {
 			line = statements[index].Line
 		}
-		return cloudAgentFieldError("prewarm", "invalid_value",
+		return canvasruntime.CloudAgentFieldError("prewarm", "invalid_value",
 			fmt.Sprintf("预执行程序第 %d 行的 %q 是写命令。预执行发生在建 run 路径上、早于任何审批与计费，必须零副作用，写命令一条都不许进程序。程序只允许这些只读命令：%s",
 				line, op.Step.Name, strings.Join(cloudAgentPrewarmProgramReadCommands, "、")))
 	}
@@ -181,14 +182,14 @@ func validateCloudAgentPrewarmProgram(program string) error {
 	for _, statement := range statements {
 		key := cloudAgentPrewarmProgramStatementKey(statement.Step)
 		if effect, ok := cloudAgentPrewarmProgramSideEffects[key]; ok {
-			return cloudAgentFieldError("prewarm", "invalid_value",
+			return canvasruntime.CloudAgentFieldError("prewarm", "invalid_value",
 				fmt.Sprintf("预执行程序第 %d 行的 %q 有副作用（%s）。预执行必须零副作用，这类命令一条都不许进程序", statement.Line, key, effect))
 		}
 	}
 	// 命令白名单：程序里出现的每条命令都必须在只读清单内。
 	for _, statement := range statements {
 		if !cloudAgentPrewarmProgramCommandAllowed(statement.Step.Name) {
-			return cloudAgentFieldError("prewarm", "invalid_value",
+			return canvasruntime.CloudAgentFieldError("prewarm", "invalid_value",
 				fmt.Sprintf("预执行程序第 %d 行的 %q 不在允许的只读命令清单内。程序只允许这些命令：%s",
 					statement.Line, statement.Step.Name, strings.Join(cloudAgentPrewarmProgramReadCommands, "、")))
 		}
@@ -202,12 +203,12 @@ func validateCloudAgentPrewarmProgram(program string) error {
 	// 下任何路径都解析不到，会把「路径不存在」误报成「参数不完整」。
 	for _, statement := range statements {
 		for _, argument := range statement.Step.Args {
-			if normalized := canvasShellNormalizePath(argument); normalized == canvasShellSkillDir || strings.HasPrefix(normalized, canvasShellSkillDir+"/") {
-				return cloudAgentFieldError("prewarm", "invalid_value", "Skill 文本由 Worker 原生 read 读取；prewarm 仅支持画布业务数据，不支持 ./skill 路径")
+			if normalized := canvasruntime.CanvasShellNormalizePath(argument); normalized == canvasruntime.CanvasShellSkillDir || strings.HasPrefix(normalized, canvasruntime.CanvasShellSkillDir+"/") {
+				return canvasruntime.CloudAgentFieldError("prewarm", "invalid_value", "Skill 文本由 Worker 原生 read 读取；prewarm 仅支持画布业务数据，不支持 ./skill 路径")
 			}
 		}
 		if err := cloudAgentPrewarmProgramValidateArgs(statement.Step); err != nil {
-			return cloudAgentFieldError("prewarm", "invalid_value",
+			return canvasruntime.CloudAgentFieldError("prewarm", "invalid_value",
 				fmt.Sprintf("预执行程序第 %d 行的 %q 参数不完整或不受支持：%s", statement.Line, statement.Step.Name, err.Error()))
 		}
 	}
@@ -217,7 +218,7 @@ func validateCloudAgentPrewarmProgram(program string) error {
 // cloudAgentPrewarmProgramValidateArgs 检查一条语句的必填参数是否在场。
 //
 // 判据只看「这条命令自身能不能成立」，与画布内容无关（路径是否存在由执行期决定）。
-func cloudAgentPrewarmProgramValidateArgs(step canvasShellStep) error {
+func cloudAgentPrewarmProgramValidateArgs(step canvasruntime.CanvasShellStep) error {
 	switch step.Name {
 	case "cat":
 		if !canvasShellPrewarmHasPositional(step.Args) {
@@ -269,7 +270,7 @@ func canvasShellPrewarmHasPositional(args []string) bool {
 
 // cloudAgentPrewarmProgramStatementKey 取一条语句的判别键：命令名 + 首个参数
 // （`preset save` 与 `preset delete` 要能分开，所以带上子命令）。
-func cloudAgentPrewarmProgramStatementKey(step canvasShellStep) string {
+func cloudAgentPrewarmProgramStatementKey(step canvasruntime.CanvasShellStep) string {
 	if len(step.Args) == 0 {
 		return step.Name
 	}
@@ -312,7 +313,7 @@ func cloudAgentPrewarmProgramAppendCommand(program string, command string) (stri
 }
 
 // cloudAgentPrewarmProgramHasStatement 判断程序里是否已有语义相同的一条语句。
-func cloudAgentPrewarmProgramHasStatement(program string, step canvasShellStep) bool {
+func cloudAgentPrewarmProgramHasStatement(program string, step canvasruntime.CanvasShellStep) bool {
 	if strings.TrimSpace(program) == "" {
 		return false
 	}
@@ -353,7 +354,7 @@ func cloudAgentPrewarmProgramReadsNode(program string, nodeID string) bool {
 			continue
 		}
 		for _, arg := range statement.Step.Args {
-			path := canvasShellNormalizePath(arg)
+			path := canvasruntime.CanvasShellNormalizePath(arg)
 			if strings.HasPrefix(path, prefix) {
 				return true
 			}

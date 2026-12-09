@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -97,10 +98,7 @@ func prepareCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID s
 	}
 	beforeHash := cloudAgentCanvasHash(doc)
 	if beforeHash != strings.TrimSpace(args.SnapshotHash) {
-		return nil, &cloudAgentFieldArgumentError{
-			error: &cloudAgentArgumentError{creationConflict("画布已变化，本次未搭建看板；请重新读取画布后再调用")},
-			Field: "snapshotHash", Issue: "stale_snapshot",
-		}
+		return nil, canvasruntime.NewFieldArgumentError(canvasruntime.NewArgumentError(creationConflict("画布已变化，本次未搭建看板；请重新读取画布后再调用")), "snapshotHash", "stale_snapshot")
 	}
 	nodes := creationMaps(doc["nodes"])
 	edges := creationMaps(doc["connections"])

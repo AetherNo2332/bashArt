@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"yingce/backend/internal/canvas/agentadapter"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/capability"
 	"yingce/backend/internal/canvas/layout"
 	"yingce/backend/internal/canvas/references"
@@ -36,15 +37,15 @@ type cloudAgentCanvasMutationPlan struct {
 // Approval previews and the eventual write therefore share the exact same
 // parser, snapshot check and capability validation instead of drifting apart.
 func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, contexts ...*cloudAgentCanvasWriteContext) (*cloudAgentCanvasMutationPlan, error) {
-	context := firstCloudAgentCanvasWriteContext(contexts)
+	context := canvasruntime.FirstCloudAgentCanvasWriteContext(contexts)
 	models := []*cloudAgentNodeModels{context.Models}
-	args, err := decodeCloudAgentCanvasArgs(call.Function.Arguments)
+	args, err := canvasruntime.DecodeCloudAgentCanvasArgs(call.Function.Arguments)
 	if err != nil {
 		return nil, err
 	}
 
 	// 审批预览入口的守卫：关闭连线操作后，旧操作在这里就被拒绝，既不读画布也不产生审批卡。
-	if err := validateCloudAgentReferenceOperations(args.Ops); err != nil {
+	if err := canvasruntime.ValidateCloudAgentReferenceOperations(args.Ops); err != nil {
 		return nil, err
 	}
 	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
@@ -56,18 +57,18 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 		return nil, err
 	}
 	beforeDoc, _ := creationDocument(string(beforeRaw))
-	beforeHash := cloudAgentCanvasHash(doc)
+	beforeHash := canvasruntime.CloudAgentCanvasHash(doc)
 	// 服务端换权威：不再比对模型携带的版本令牌，改由读账本按读集判定这次操作依据的
 	// 版本是否仍成立。无账本的调用方（单测等直接规划）跳过新鲜度对账，落库仍由
 	// saveCreationCanvasWithHistory 的 revision CAS 串行化兜底。
 	if context.RequireRead || context.Ledger != nil {
-		if err := cloudAgentReadLedgerVerifyCanvasOps(context.Ledger, doc, canvas.Revision, args.Ops); err != nil {
+		if err := canvasruntime.CloudAgentReadLedgerVerifyCanvasOps(context.Ledger, doc, canvas.Revision, args.Ops); err != nil {
 			return nil, err
 		}
 	}
 	// 画布级前置条件：写声明式引用字段前，历史画布必须先完成一次规范化。审批预览与
 	// 实际执行共用这里，所以两侧拿到同一个 reference_migration_required。
-	if err := validateCloudAgentReferenceDocument(doc, args.Ops); err != nil {
+	if err := canvasruntime.ValidateCloudAgentReferenceDocument(doc, args.Ops); err != nil {
 		return nil, err
 	}
 	items, err := applyCloudAgentCanvasPlan(doc, args.Ops, models...)
@@ -84,7 +85,7 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 	if err := validateCloudAgentOwnedReferences(repo, userID, doc); err != nil {
 		return nil, err
 	}
-	if err := cloudAgentNodeModelPreview(items, doc, beforeDoc, firstCloudAgentNodeModels(models)); err != nil {
+	if err := canvasruntime.CloudAgentNodeModelPreview(items, doc, beforeDoc, firstCloudAgentNodeModels(models)); err != nil {
 		return nil, err
 	}
 	return &cloudAgentCanvasMutationPlan{
@@ -100,10 +101,10 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp, models ...*cloudAgentNodeModels) ([]cloudAgentApprovalPreviewItem, error) {
 	// 计划器自身也守住引用合同：调用方即使绕过预览/执行入口直接规划，也不能把旧的
 	// 连线操作、绕过 patch 或历史画布上的引用字段写入混进候选文档。
-	if err := validateCloudAgentReferenceOperations(ops); err != nil {
+	if err := canvasruntime.ValidateCloudAgentReferenceOperations(ops); err != nil {
 		return nil, err
 	}
-	if err := validateCloudAgentReferenceDocument(doc, ops); err != nil {
+	if err := canvasruntime.ValidateCloudAgentReferenceDocument(doc, ops); err != nil {
 		return nil, err
 	}
 	// The planner is also used for previews: a rejected batch must leave its
@@ -159,7 +160,7 @@ func applyCloudAgentCanvasPlanInPlace(doc map[string]any, ops []agentCanvasOp, m
 		switch op.Type {
 		case "use_media_version", "extract_media_version":
 			if index < 0 {
-				return nil, &cloudAgentMediaVersionError{reason: "media_version_missing", error: BadAuthRequest("媒体节点不存在，请重新读取画布")}
+				return nil, canvasruntime.NewMediaVersionError("media_version_missing", BadAuthRequest("媒体节点不存在，请重新读取画布"))
 			}
 			var next []map[string]any
 			item, next, err = applyCloudAgentMediaVersionOp(nodes, index, op)
@@ -250,7 +251,7 @@ func cloudAgentPlanUpdateNode(nodes []map[string]any, index int, op agentCanvasO
 		// 漏字段是模型照 schema 就能自己修好的参数错误：当成工具结果回给它重试，
 		// 而不是判整轮失败（用户只在失败提示里看到一句"必须提供 patch"）。
 		// 未知操作类型仍按准入失败终止（cloud_agent_test.go 有用例断言这一行为）。
-		return cloudAgentApprovalPreviewItem{}, &cloudAgentArgumentError{BadAuthRequest("更新节点必须提供 patch")}
+		return cloudAgentApprovalPreviewItem{}, canvasruntime.NewArgumentError(BadAuthRequest("更新节点必须提供 patch"))
 	}
 	if index < 0 {
 		return cloudAgentApprovalPreviewItem{}, BadAuthRequest("只能更新现有且受 Agent 支持的节点")
@@ -265,7 +266,7 @@ func cloudAgentPlanUpdateNode(nodes []map[string]any, index int, op agentCanvasO
 	}
 	beforeTitle := cloudAgentApprovalNodeTitle(nodes[index], capability.Label)
 	fields := cloudAgentApprovalPatchLabels(capability.PatchFields, op.Patch)
-	if err := applyCloudAgentNodePatch(nodes[index], capability, op.Patch, firstCloudAgentNodeModels(models)); err != nil {
+	if err := canvasruntime.ApplyCloudAgentNodePatch(nodes[index], capability, op.Patch, firstCloudAgentNodeModels(models)); err != nil {
 		return cloudAgentApprovalPreviewItem{}, err
 	}
 	if _, changed := op.Patch["content"]; changed && capability.Type == "text" && op.Patch["richText"] == nil {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/identity"
@@ -554,7 +555,7 @@ func shortplayAgentError(err error) error {
 	}
 	var validation *shortplay.ValidationError
 	if errors.As(err, &validation) {
-		return &cloudAgentArgumentError{BadAuthRequest(validation.Message)}
+		return canvasruntime.NewArgumentError(BadAuthRequest(validation.Message))
 	}
 	return shortplayError(err)
 }

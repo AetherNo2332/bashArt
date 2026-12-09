@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strconv"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -47,8 +48,8 @@ func cloudAgentDramaReadRange(offset, limit *int) (int, int, error) {
 		size = *limit
 	}
 	if start < 0 || size < 1 || size > cloudAgentDramaReadMaxRunes {
-		return 0, 0, &cloudAgentArgumentError{BadAuthRequest(
-			"短剧分集读取分页无效：offset 必须是非负整数，limit 必须在 1 到 " + strconv.Itoa(cloudAgentDramaReadMaxRunes) + " 之间")}
+		return 0, 0, canvasruntime.NewArgumentError(BadAuthRequest(
+			"短剧分集读取分页无效：offset 必须是非负整数，limit 必须在 1 到 " + strconv.Itoa(cloudAgentDramaReadMaxRunes) + " 之间"))
 	}
 	return start, size, nil
 }
@@ -69,7 +70,7 @@ func (s *Service) cloudAgentDramaEpisodeReadPage(userID string, state *cloudAgen
 		return empty, kernel.Forbidden("短剧分集读取只适用于短剧项目运行")
 	}
 	if err := validateCloudAgentID(args.EpisodeID, "短剧集 ID", 36); err != nil {
-		return empty, &cloudAgentArgumentError{err}
+		return empty, canvasruntime.NewArgumentError(err)
 	}
 	offset, limit, err := cloudAgentDramaReadRange(args.Offset, args.Limit)
 	if err != nil {

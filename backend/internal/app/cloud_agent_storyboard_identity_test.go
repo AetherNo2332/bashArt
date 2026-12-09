@@ -139,7 +139,7 @@ func TestStoryboardAppendIdentityScopeAndInternalBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if one.storyboardMutationID == "" {
+	if one.MutationID == "" {
 		t.Fatal("append identity was not resolved")
 	}
 	for _, scenario := range []string{"step", "task", "run"} {
@@ -157,7 +157,7 @@ func TestStoryboardAppendIdentityScopeAndInternalBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if next.storyboardMutationID == one.storyboardMutationID {
+		if next.MutationID == one.MutationID {
 			t.Fatalf("%s did not scope append identity", scenario)
 		}
 	}
@@ -169,11 +169,11 @@ func TestStoryboardAppendIdentityScopeAndInternalBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed.storyboardMutationID != one.storyboardMutationID {
+	if changed.MutationID != one.MutationID {
 		t.Fatal("snapshot refresh changed operation identity")
 	}
 	raw, _ := json.Marshal(one)
-	if strings.Contains(string(raw), one.storyboardMutationID) {
+	if strings.Contains(string(raw), one.MutationID) {
 		t.Fatal("internal identity exposed on wire")
 	}
 	for _, payload := range []string{`{"id":"repeat","storyboardMutationID":"forged","function":{"name":"canvas_edit_storyboard","arguments":"{}"}}`, `{"id":"repeat","mutationId":"forged","function":{"name":"canvas_edit_storyboard","arguments":"{}"}}`} {

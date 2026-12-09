@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/connection"
 	"yingce/backend/internal/repository"
 )
@@ -204,7 +205,7 @@ func cloudAgentPatchSchema() map[string]any {
 			}
 		}
 	}
-	properties["model"] = cloudAgentNodeModelPatchSchema("model", nil)
+	properties["model"] = canvasruntime.CloudAgentNodeModelPatchSchema("model", nil)
 	return map[string]any{"type": "object", "minProperties": 1, "properties": properties, "additionalProperties": false,
 		"description": "通过 canvas_list_node_types(nodeType) 读取完整字段合同。带 x-canvas-resettable 的字段可用 null 清除，省略则保留。"}
 }
@@ -257,7 +258,7 @@ func cloudAgentPatchMergeTypes(values []map[string]any) map[string]any {
 		case string:
 			types[kind] = true
 		default:
-			for _, name := range cloudAgentSchemaStrings(kind) {
+			for _, name := range canvasruntime.CloudAgentSchemaStrings(kind) {
 				types[name] = true
 			}
 		}
@@ -328,36 +329,9 @@ func validateCloudAgentID(value, label string, maxRunes int) error {
 	return nil
 }
 
-type agentCanvasArgs struct {
-	// 没有快照令牌：这次修改依据的版本由服务端读账本判定（见 cloud_agent_read_ledger.go）。
-	Ops []agentCanvasOp `json:"ops"`
-}
+type agentCanvasArgs = canvasruntime.CanvasArgs
 
-type agentCanvasOp struct {
-	VersionID string `json:"versionId"`
-	// NodeID 只用于 extract_media_version：取出后新节点的 ID。
-	NodeID   string         `json:"nodeId"`
-	Type     string         `json:"type"`
-	ID       string         `json:"id"`
-	NodeType string         `json:"nodeType"`
-	Title    *string        `json:"title"`
-	Content  *string        `json:"content"`
-	Patch    map[string]any `json:"patch"`
-	// X/Y 为指针：nil 表示模型没有指定坐标，服务端按画布内容自动落位（不再落到原点重叠）。
-	// 指针语义与 canvas/capability/builtin.go 的 positionPatchFields 一致（坐标是可选的数字）。
-	X            *float64 `json:"x"`
-	Y            *float64 `json:"y"`
-	FromNodeID   string   `json:"fromNodeId"`
-	ToNodeID     string   `json:"toNodeId"`
-	SourceNodeID string   `json:"sourceNodeId"`
-	ParentID     string   `json:"parentId"`
-	Match        string   `json:"match"`
-	Replacement  string   `json:"replacement"`
-	NodeIDs      []string `json:"nodeIds"`
-	RowIDs       []string `json:"rowIds"`
-	FromHandleID string   `json:"fromHandleId"`
-	ToHandleID   string   `json:"toHandleId"`
-}
+type agentCanvasOp = canvasruntime.CanvasOp
 
 // Explicit node creation and edges only; no generic metadata, media URL or deletion.
 func applyCloudAgentCanvas(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
@@ -371,11 +345,11 @@ func applyCloudAgentCanvasWithModels(repo *repository.Repository, userID, canvas
 func applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, writeCtx *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
 	// 真实执行入口的独立复核：审批记录可能是关闭连线操作之前留下的，恢复后不能靠旧批准
 	// 把已停用的操作写进画布。预览入口的校验不能替写入路径背书。
-	pending, err := decodeCloudAgentCanvasArgs(call.Function.Arguments)
+	pending, err := canvasruntime.DecodeCloudAgentCanvasArgs(call.Function.Arguments)
 	if err != nil {
 		return nil, err
 	}
-	if err = validateCloudAgentReferenceOperations(pending.Ops); err != nil {
+	if err = canvasruntime.ValidateCloudAgentReferenceOperations(pending.Ops); err != nil {
 		return nil, err
 	}
 	var out any
@@ -541,7 +515,7 @@ func cloudAgentNodeTypes() map[string]any {
 				if field.Description != "" {
 					definition["description"] = field.Description
 				}
-				definition = cloudAgentNodeModelPatchSchema(key, definition)
+				definition = canvasruntime.CloudAgentNodeModelPatchSchema(key, definition)
 				definition["label"], definition["displayOrder"] = field.Label, field.Order
 				fields[key] = definition
 			}

@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	previs "yingce/backend/internal/canvas/previs"
 
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/commands"
+	previs "yingce/backend/internal/canvas/previs"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/prompts"
 )
@@ -238,7 +239,7 @@ func TestCloudAgentCanvasOperationTraceSharesToolCallID(t *testing.T) {
 	if err = s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
-	args.SnapshotHash = cloudAgentCanvasHash(doc)
+	args.SnapshotHash = canvasruntime.CloudAgentCanvasHash(doc)
 	run, state := agentMediaRun(t, s, args, "auto")
 	call := cloudAgentCall{ID: "canvas-call"}
 	call.Function.Name = "canvas_apply_ops"

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/layout"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -36,13 +37,13 @@ func (s *Service) advanceCloudAgentMediaBatchControl(run *model.CloudAgentExecut
 	}
 	batch := state.MediaBatch
 	if batch == nil {
-		return record(nil, &cloudAgentMediaAdmissionError{Reason: "batch_not_in_run", error: BadAuthRequest("批次批准仅限当前运行。需要修改已生成的单项时，核对目标后用 generate_media 的 intent=new_version；整批重跑需申请新批准")})
+		return record(nil, canvasruntime.NewMediaAdmissionError("batch_not_in_run", "", "", BadAuthRequest("批次批准仅限当前运行。需要修改已生成的单项时，核对目标后用 generate_media 的 intent=new_version；整批重跑需申请新批准")))
 	}
 	if batch.Phase == cloudAgentMediaBatchPhaseApproval {
-		return record(nil, &cloudAgentMediaAdmissionError{Reason: "batch_awaiting_approval", error: BadAuthRequest("本轮批次尚未批准，请等待用户审批")})
+		return record(nil, canvasruntime.NewMediaAdmissionError("batch_awaiting_approval", "", "", BadAuthRequest("本轮批次尚未批准，请等待用户审批")))
 	}
 	if batch.active() {
-		return record(nil, &cloudAgentMediaAdmissionError{Reason: "batch_running", error: BadAuthRequest("批次仍在执行，等它结束后再操作")})
+		return record(nil, canvasruntime.NewMediaAdmissionError("batch_running", "", "", BadAuthRequest("批次仍在执行，等它结束后再操作")))
 	}
 	switch args.Action {
 	case "status":

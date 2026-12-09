@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/model"
 )
@@ -125,30 +126,7 @@ func (b *cloudAgentMediaBatch) nextPending() int {
 	return -1
 }
 
-type cloudAgentMediaBatchArgs struct {
-	Mode                       string `json:"mode"`
-	SelectionID                string `json:"selectionId,omitempty"`
-	ChannelModelID             string `json:"channelModelId,omitempty"`
-	LogicalModelID             string `json:"logicalModelId"`
-	ChannelID                  string `json:"channelId"`
-	ChannelModelKey            string `json:"channelModelKey"`
-	Size                       string `json:"size"`
-	Quality                    string `json:"quality"`
-	ImageResolution            string `json:"imageResolution"`
-	Duration                   int    `json:"durationSeconds"`
-	VideoGenerateAudio         *bool  `json:"videoGenerateAudio,omitempty"`
-	ImageParameters            string `json:"imageParameters,omitempty"`
-	VideoWatermark             *bool  `json:"videoWatermark,omitempty"`
-	VideoArkPrivateAssetUpload *bool  `json:"videoArkPrivateAssetUpload,omitempty"`
-	Concurrency                int    `json:"concurrency,omitempty"`
-	Canary                     bool   `json:"canary"`
-	MaxRetries                 *int   `json:"maxRetriesPerItem,omitempty"`
-	Items                      []struct {
-		NodeID   string `json:"nodeId"`
-		Prompt   string `json:"prompt"`
-		Duration int    `json:"durationSeconds"`
-	} `json:"items"`
-}
+type cloudAgentMediaBatchArgs = canvasruntime.RunBatchArgs
 
 func (s *Service) decodeCloudAgentBatchSelection(userID, raw string) (cloudAgentMediaBatchArgs, error) {
 	args, err := decodeCloudAgentMediaBatchArgs(raw)

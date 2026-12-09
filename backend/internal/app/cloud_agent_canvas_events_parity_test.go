@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
-	kernel "yingce/backend/internal/kernel"
 
+	kernel "yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 

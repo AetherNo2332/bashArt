@@ -11,6 +11,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvascommand/execute"
 	"yingce/backend/internal/model"
 )
@@ -20,7 +21,7 @@ func canvasNewReceiptViaModelOutlet(t *testing.T, command string) (map[string]an
 	s, _ := canvasCommandFixture(t)
 	state := &cloudAgentRuntime{
 		Request:    CloudAgentRequest{CanvasID: "agent-canvas", PermissionMode: "auto"},
-		CanvasRead: &cloudAgentCanvasReadLedger{Version: cloudAgentReadFreshnessVersion, Revision: 1},
+		CanvasRead: &canvasruntime.CanvasReadLedger{Version: canvasruntime.CloudAgentReadFreshnessVersion, Revision: 1},
 	}
 	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
@@ -59,7 +60,7 @@ func TestCanvasNewReceiptHidesExplicitValuesAndFullRender(t *testing.T) {
 	if strings.Contains(string(blob), secret) {
 		t.Fatalf("显式 prompt 正文回显进 agent 回执：%s", blob)
 	}
-	if strings.Contains(string(blob), canvasNewReceiptMarker) {
+	if strings.Contains(string(blob), canvasruntime.CanvasNewReceiptMarker) {
 		t.Fatalf("内部字段信封泄漏进 agent 回执：%s", blob)
 	}
 	written := canvasNewReceiptNames(t, model, "writtenFields")
@@ -89,7 +90,7 @@ func TestCanvasNewReceiptHidesExplicitValuesAndFullRender(t *testing.T) {
 		t.Fatalf("path 必须继续接管 nodeId 不变量：%q", output)
 	}
 	// 只投影，不原地改：内部回执仍带完整信封，供 SSE / 断言消费。
-	if !strings.Contains(receipt.Output, canvasNewReceiptMarker) {
+	if !strings.Contains(receipt.Output, canvasruntime.CanvasNewReceiptMarker) {
 		t.Fatal("统一出口原地改写了内部结果")
 	}
 	for _, token := range []string{"snapshotHash", "revision"} {
@@ -102,13 +103,13 @@ func TestCanvasNewReceiptHidesExplicitValuesAndFullRender(t *testing.T) {
 func TestCanvasNewReceiptDefaultFieldsTruncatedAt60Runes(t *testing.T) {
 	long := strings.Repeat("默认值正文", 40)
 	internal := execute.Receipt{
-		Output: "已创建 ./image-9（image-9）\n" + canvasNewReceiptMarker +
+		Output: "已创建 ./image-9（image-9）\n" + canvasruntime.CanvasNewReceiptMarker +
 			`{"fields":[{"name":"prompt.txt","explicit":true},` +
 			`{"name":"aspectRatio.txt","value":"` + long + `"},` +
 			`{"name":"title.txt","value":"不该出现的标题"}]}`,
 		Summary: "已执行 1 步画布程序",
 	}
-	model := cloudAgentModelToolResult("canvas", internal).(map[string]any)
+	model := canvasruntime.CloudAgentModelToolResult("canvas", internal).(map[string]any)
 	if _, exists := model["writtenFields"]; !exists {
 		t.Fatal("writtenFields 缺失")
 	}
@@ -119,7 +120,7 @@ func TestCanvasNewReceiptDefaultFieldsTruncatedAt60Runes(t *testing.T) {
 	if len(defaults) != 1 || !strings.HasPrefix(defaults[0], "aspectRatio.txt=") {
 		t.Fatalf("默认字段清单不符：%v", defaults)
 	}
-	want := "aspectRatio.txt=" + string([]rune(long)[:canvasNewFieldReceiptRunes]) + "..."
+	want := "aspectRatio.txt=" + string([]rune(long)[:canvasruntime.CanvasNewFieldReceiptRunes]) + "..."
 	if defaults[0] != want {
 		t.Fatalf("默认值截断不符：got %q runes=%d want %q", defaults[0], utf8.RuneCountInString(defaults[0]), want)
 	}
@@ -160,15 +161,15 @@ func TestCanvasNewReceiptProgramStepsProjected(t *testing.T) {
 
 	// steps[].result 形态（程序批量回执另一条出口）同样递归投影，不能只裁顶层。
 	mapReceipt := map[string]any{
-		"output": "已创建 ./text-1（text-1）\n" + canvasNewReceiptMarker + `{"fields":[{"name":"content.txt","explicit":true}]}`,
+		"output": "已创建 ./text-1（text-1）\n" + canvasruntime.CanvasNewReceiptMarker + `{"fields":[{"name":"content.txt","explicit":true}]}`,
 		"steps": []any{map[string]any{
 			"status": "ok",
 			"result": map[string]any{
-				"output": "已创建 ./text-2（text-2）\n" + canvasNewReceiptMarker + `{"fields":[{"name":"content.txt","explicit":true}]}`,
+				"output": "已创建 ./text-2（text-2）\n" + canvasruntime.CanvasNewReceiptMarker + `{"fields":[{"name":"content.txt","explicit":true}]}`,
 			},
 		}},
 	}
-	projected := cloudAgentModelToolResult("canvas", mapReceipt).(map[string]any)
+	projected := canvasruntime.CloudAgentModelToolResult("canvas", mapReceipt).(map[string]any)
 	projectedSteps, _ := projected["steps"].([]any)
 	if len(projectedSteps) != 1 {
 		t.Fatalf("map 批量回执 steps 丢失：%#v", projected)
@@ -178,10 +179,10 @@ func TestCanvasNewReceiptProgramStepsProjected(t *testing.T) {
 	if len(canvasNewReceiptNames(t, result, "writtenFields")) == 0 {
 		t.Fatalf("steps[].result 没有被递归投影：%#v", step)
 	}
-	if !strings.Contains(mapReceipt["output"].(string), canvasNewReceiptMarker) {
+	if !strings.Contains(mapReceipt["output"].(string), canvasruntime.CanvasNewReceiptMarker) {
 		t.Fatal("map 回执被原地改写")
 	}
-	other := cloudAgentModelToolResult("canvas_get_state", mapReceipt).(map[string]any)
+	other := canvasruntime.CloudAgentModelToolResult("canvas_get_state", mapReceipt).(map[string]any)
 	if _, ok := other["writtenFields"]; ok {
 		t.Fatal("非 canvas 工具不应套用 new 投影规则")
 	}

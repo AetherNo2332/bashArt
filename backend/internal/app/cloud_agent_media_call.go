@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
@@ -148,7 +149,7 @@ func cloudAgentLegacyMediaOutcome(state *cloudAgentRuntime, task *model.Task, ta
 		result["summary"] = "媒体任务未成功；任务记录保留在任务中心"
 		if task.Status == model.TaskStatusSubmissionUncertain {
 			// 上游可能已接单并计费：回执归类为不可重试，要求先核对原提交，不能重新生成。
-			toolErr = &cloudAgentMediaAdmissionError{error: BadAuthRequest("上游接单状态尚未确认，请核对原任务；不会自动重试收费生成"), Reason: "submission_uncertain", NodeID: targetNodeID, TaskID: task.ID}
+			toolErr = canvasruntime.NewMediaAdmissionError("submission_uncertain", targetNodeID, task.ID, BadAuthRequest("上游接单状态尚未确认，请核对原任务；不会自动重试收费生成"))
 			result["summary"] = "上游接单状态待核对；任务记录保留在任务中心"
 		}
 	}

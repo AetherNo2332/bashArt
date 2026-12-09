@@ -3,6 +3,14 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 画布运行规则与 Agent 执行端口
+
+- 44 个画布命令、工具、节点投影及读账本生产文件迁入 `internal/canvas/agentadapter/canvasruntime`，app 文件清单 486 → 442，桥接保持 0。原持久化、计费、模型访问、审批和运行检查点由宿主绑定，同事务保存与失败回滚仍走既有链路。
+- Agent 公开与内部执行路由改用窄端口；组合根将旧模型转换为强类型 DTO/JSON 原始对象，协议守卫和额度不放宽。handler service 棘轮 135 → 118。
+- ToolState 回归覆盖 map/slice 替换、admissions、纠错/冲突计数、scope、审批清除及图片 flush 前后消息同步；snapshot conflict sentinel 与错误 unwrap 链保持共享身份。
+- 工具 schema、描述与参数契约由迁移包统一提供，既有复杂度 43/26 仅登记原值迁移。最终提交的 VM3 实测清单记录于施工台账与 Agent HUD 回执。
+- [ ] 浏览器确认命令/工具审批、生成与读账本新鲜度、图片回执、SSE 断线续接。真实 PostgreSQL/Redis、Worker 跨进程与外部模型联调待执行；本阶段未跑 app 全量，不代表全仓库验收。
+
 ## PR #9 · 预演与分镜迁移及会话端口
 
 - 20 个预演与 12 个分镜生产文件迁入 `internal/canvas/agentadapter/previs` 与 `storyboard`。分镜生成、模型选择与拆分的三个宿主文件继续协调运行态，适配器通过显式回调接收事务仓库、权限校验、快照哈希、保存、占用检查和撤销记录。

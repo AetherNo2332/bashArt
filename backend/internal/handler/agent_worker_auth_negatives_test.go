@@ -136,7 +136,7 @@ type authNegativeResponse struct {
 
 func registerAuthNegativeRouter(svc *service.Service) http.Handler {
 	router := gin.New()
-	RegisterInternalAgentRoutes(router, svc, svc)
+	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	return router
 }
 

@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	agentread "yingce/backend/internal/agent/read"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
@@ -135,9 +136,9 @@ func cloudAgentReplayCachedRead(state *cloudAgentRuntime, key string, cached clo
 // cloudAgentReplayCachedError 依据缓存的错误分类重建参数错误：字段级问题保留
 // field/issue，rowId 类问题附带无效与重复清单。
 func cloudAgentReplayCachedError(cached cloudAgentCachedToolResult) error {
-	var err error = &cloudAgentArgumentError{BadAuthRequest(cached.Error)}
+	var err error = canvasruntime.NewArgumentError(BadAuthRequest(cached.Error))
 	if cached.Field != "" {
-		err = &cloudAgentFieldArgumentError{error: err, Field: cached.Field, Issue: cached.Issue}
+		err = canvasruntime.NewFieldArgumentError(err, cached.Field, cached.Issue)
 	}
 	if len(cached.InvalidRowIDs)+len(cached.DuplicateRowIDs) > 0 {
 		err = &storyboardagent.RowIDError{Cause: err, InvalidRowIDs: append([]string{}, cached.InvalidRowIDs...), DuplicateRowIDs: append([]string{}, cached.DuplicateRowIDs...)}
@@ -149,13 +150,13 @@ func cloudAgentReplayCachedError(cached cloudAgentCachedToolResult) error {
 // 成功结果编码后缓存。编码失败原样向上返回。
 func cloudAgentCacheReadOutcome(state *cloudAgentRuntime, key string, result any, err error) error {
 	if err != nil {
-		var argumentErr *cloudAgentArgumentError
+		var argumentErr *canvasruntime.ArgumentError
 		if errors.As(err, &argumentErr) {
 			if state.ToolReadResults == nil {
 				state.ToolReadResults = map[string]cloudAgentCachedToolResult{}
 			}
 			cached := cloudAgentCachedToolResult{Error: cloudAgentSafeToolError(err), ArgumentError: true}
-			var fieldErr *cloudAgentFieldArgumentError
+			var fieldErr *canvasruntime.FieldArgumentError
 			if errors.As(err, &fieldErr) {
 				cached.Field, cached.Issue = fieldErr.Field, fieldErr.Issue
 			}

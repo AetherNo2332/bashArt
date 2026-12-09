@@ -82,7 +82,7 @@ func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
 	svc.StartWorker()
 	router := gin.New()
 	RegisterCanvasAPI(router.Group("/api"), svc, ports)
-	RegisterInternalAgentRoutes(router, svc, svc)
+	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	server := httptest.NewServer(router)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Second)

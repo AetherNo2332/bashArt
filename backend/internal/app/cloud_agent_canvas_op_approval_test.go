@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 )
@@ -27,7 +28,7 @@ func canvasOpApprovalFixture(t *testing.T) (*Service, *model.CloudAgentExecution
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.CanvasRead = &cloudAgentCanvasReadLedger{Version: cloudAgentReadFreshnessVersion, Revision: canvas.Revision}
+	state.CanvasRead = &canvasruntime.CanvasReadLedger{Version: canvasruntime.CloudAgentReadFreshnessVersion, Revision: canvas.Revision}
 	callsBefore, err := json.Marshal(state.Calls)
 	if err != nil {
 		t.Fatal(err)

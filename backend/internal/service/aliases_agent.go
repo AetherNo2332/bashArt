@@ -5,6 +5,16 @@ import "yingce/backend/internal/app"
 // 云端 Agent 子系统（fork 维护）的稳定导入面：handler 与 cmd 只经由本包引用 app。
 
 type (
+	AgentAvailability                    = app.AgentAvailability
+	AgentSkillDefaultsSummary            = app.AgentSkillDefaultsSummary
+	AgentCapabilitiesView                = app.AgentCapabilitiesView
+	CloudAgentSkillUsage                 = app.CloudAgentSkillUsage
+	CloudAgentPendingDirectorPreviewPage = app.CloudAgentPendingDirectorPreviewPage
+	CloudAgentRun                        = app.CloudAgentRun
+	PiCheckpointMessageOutcome           = app.PiCheckpointMessageOutcome
+	PiNativeCompactionModelView          = app.PiNativeCompactionModelView
+	PiWorkerRecoveryView                 = app.PiWorkerRecoveryView
+
 	AgentConversationSelector      = app.AgentConversationSelector
 	AgentBusinessScope             = app.AgentBusinessScope
 	AgentSchedulerUpdate           = app.AgentSchedulerUpdate

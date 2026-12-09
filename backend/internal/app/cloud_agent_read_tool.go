@@ -3,9 +3,10 @@ package app
 import (
 	"context"
 	"errors"
-	agenttool "yingce/backend/internal/agent/tool"
 
 	agentread "yingce/backend/internal/agent/read"
+	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvascommand/facade"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
@@ -156,15 +157,15 @@ func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state
 		return nil, err
 	}
 	var delivered []cloudAgentDeliveredNode
-	read.revision = &canvas.Revision
-	read.delivered = func(node map[string]any, keys []string, whole bool) {
-		delivered = append(delivered, cloudAgentDeliveredNode{node, keys, whole})
+	read.Revision = &canvas.Revision
+	read.Delivered = func(node map[string]any, keys []string, whole bool) {
+		delivered = append(delivered, cloudAgentDeliveredNode{Node: node, Keys: keys, Whole: whole})
 	}
 	if includeRelated {
 		depth = 0
 	}
 	if service := firstService(services...); service != nil {
-		read.models = &cloudAgentNodeModels{service: service, repo: repo, userID: userID}
+		read.Models = newCloudAgentNodeModels(service, repo, userID)
 	}
 	result, err := cloudAgentCanvasStatePageSelected(repo, userID, state.Request.CanvasID, doc, args.Offset, args.NodeIDs, args.FocusNodeIDs, depth, includeRelated, args.StoryboardOffset, args.ConnectionOffset, 0, read)
 	if err != nil {
@@ -205,26 +206,26 @@ func cloudAgentCanvasStateDepth(args cloudAgentCanvasStateReadArgs) (int, bool, 
 		depth = 1
 	}
 	if err := agentread.ValidateOffsets(args.Offset, args.ConnectionOffset, args.StoryboardOffset); err != nil {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：offset、connectionOffset、storyboardOffset 必须是非负整数")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：offset、connectionOffset、storyboardOffset 必须是非负整数"))
 	}
 	if len(args.NodeIDs) > 8 || len(args.FocusNodeIDs) > 8 {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：nodeIds 与 focusNodeIds 最多包含8个节点ID")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：nodeIds 与 focusNodeIds 最多包含8个节点ID"))
 	}
 	if len(args.NodeIDs) > 0 && len(args.FocusNodeIDs) > 0 {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：nodeIds 与 focusNodeIds 互斥")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：nodeIds 与 focusNodeIds 互斥"))
 	}
 	if depth < 0 || depth > 3 {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：depth 必须是0到3")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：depth 必须是0到3"))
 	}
 	if len(args.FocusNodeIDs) == 0 && args.Depth != nil {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：depth 只能与 focusNodeIds 一起使用")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：depth 只能与 focusNodeIds 一起使用"))
 	}
 	includeRelated := args.IncludeRelated != nil && *args.IncludeRelated
 	if includeRelated && len(args.FocusNodeIDs) == 0 {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：includeRelated 只能与 focusNodeIds 一起使用")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：includeRelated 只能与 focusNodeIds 一起使用"))
 	}
 	if includeRelated && args.Depth != nil {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：includeRelated 与 depth 不能同时使用")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：includeRelated 与 depth 不能同时使用"))
 	}
 	return depth, includeRelated, nil
 }
@@ -306,17 +307,13 @@ func cloudAgentTaskHasScope(repo *repository.Repository, userID string, scope Ag
 	return err == nil && binding.OwnerID == userID && binding.CanvasID == scope.ID
 }
 
-type cloudAgentDeliveredNode struct {
-	node  map[string]any
-	keys  []string
-	whole bool
-}
+type cloudAgentDeliveredNode = canvasruntime.DeliveredNode
 
 func cloudAgentRecordCanvasDelivery(repo *repository.Repository, userID, canvasID string, state *cloudAgentRuntime, doc map[string]any, revision int64, args cloudAgentCanvasStateReadArgs, read cloudAgentCanvasReadOptions, delivered []cloudAgentDeliveredNode, result any) {
 	for _, item := range delivered {
-		state.CanvasRead = cloudAgentReadLedgerRecordFields(state.CanvasRead, item.node, revision, item.keys)
-		if item.whole {
-			state.CanvasRead = cloudAgentReadLedgerRecordNode(state.CanvasRead, item.node, revision)
+		state.CanvasRead = cloudAgentReadLedgerRecordFields(state.CanvasRead, item.Node, revision, item.Keys)
+		if item.Whole {
+			state.CanvasRead = cloudAgentReadLedgerRecordNode(state.CanvasRead, item.Node, revision)
 		}
 	}
 	cloudAgentRecordDeliveredRevisions(repo, userID, canvasID, state.CanvasRead, delivered)
@@ -324,7 +321,7 @@ func cloudAgentRecordCanvasDelivery(repo *repository.Repository, userID, canvasI
 	if read.Connections == "incident" && body["hasMoreConnections"] != true && args.ConnectionOffset == 0 {
 		ids := map[string]bool{}
 		for _, item := range delivered {
-			ids[stringValue(item.node["id"])] = true
+			ids[stringValue(item.Node["id"])] = true
 		}
 		state.CanvasRead = cloudAgentReadLedgerRecordEdges(state.CanvasRead, doc, revision, ids)
 	}
@@ -337,7 +334,7 @@ func cloudAgentRecordCanvasDelivery(repo *repository.Repository, userID, canvasI
 	}
 	wholeCanvas := completeIDs && len(delivered) == len(creationMaps(doc["nodes"]))
 	for _, item := range delivered {
-		wholeCanvas = wholeCanvas && item.whole
+		wholeCanvas = wholeCanvas && item.Whole
 	}
 	if wholeCanvas && state.CanvasRead != nil {
 		nodes, parseErr := creationObjects(doc["nodes"])

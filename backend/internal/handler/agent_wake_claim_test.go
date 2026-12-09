@@ -101,7 +101,7 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 		}
 		c.Next()
 	})
-	RegisterInternalAgentRoutes(router, svc, svc)
+	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	server := httptest.NewServer(router)
 	defer server.Close()
 	request := service.CloudAgentRequest{CanvasID: "claim-canvas", Prompt: "Add the authorized recovery test note.", Model: "text-e2e", ChannelID: "sdk-text", ChannelModelKey: "text-e2e", PermissionMode: "auto", ContextScope: []string{"canvas"}, IdempotencyKey: "wake-claim-recovery"}

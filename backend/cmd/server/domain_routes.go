@@ -84,8 +84,9 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 	canvasDomain := canvas.New(repo, svc.CanvasHost())
 	promptCatalog := prompts.New(repo, admin)
 	runtime := svc.Platform()
+	execution := agentExecutionAdapter{Service: svc}
 	return handler.CanvasAPIPorts{
-		Agent:          handler.AgentPorts{Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: service.CloudAgentToolCount()},
+		Agent:          handler.AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: service.CloudAgentToolCount()},
 		Platform:       handler.PlatformPorts{Features: runtime, Policy: runtime, Runtime: runtime, Creation: svc.CreationPlatform(), CustomRelay: runtime, SystemProxy: runtime},
 		Prompts:        handler.PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
 		UserData:       handler.UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: svc, Storyboard: svc, Prompts: promptCatalog},
@@ -113,5 +114,14 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 		SkillCuration:     skillCatalog,
 		UserSubmapPresets: canvasDomain,
 		InspirationFeed:   feed,
+	}
+}
+
+func internalAgentPorts(svc *service.Service) handler.InternalAgentPorts {
+	execution := agentExecutionAdapter{Service: svc}
+	return handler.InternalAgentPorts{
+		Bootstrap: svc, Auth: svc, Owners: svc, Grants: svc,
+		Runtime: svc, Leases: execution, Runs: execution, Compaction: execution,
+		Models: execution, Tools: execution, Wake: svc,
 	}
 }

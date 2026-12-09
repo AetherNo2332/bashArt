@@ -4,8 +4,9 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"yingce/backend/internal/canvascommand/execute"
 
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvascommand/execute"
 	"yingce/backend/internal/canvascommand/facade"
 )
 
@@ -52,7 +53,7 @@ func TestCanvasCommandPipelineConsumedThroughFacade(t *testing.T) {
 // heredoc 的三个挂载面都由 4AI 词法层切分：cat >、edit <字段文件>、new --prompt。
 func TestCanvasCommandHeredocMountingSurfaces(t *testing.T) {
 	editCommand := "edit ./submap-1/text-1/content.txt <<'EOF'\n第一行\n第二行\nEOF"
-	steps, err := canvasCommandCompile(editCommand)
+	steps, err := canvasruntime.CanvasCommandCompile(editCommand)
 	if err != nil || len(steps) != 1 {
 		t.Fatalf("edit heredoc 编译失败：%v %+v", err, steps)
 	}
@@ -60,7 +61,7 @@ func TestCanvasCommandHeredocMountingSurfaces(t *testing.T) {
 		t.Fatalf("edit heredoc 正文未挂载：%+v", steps[0])
 	}
 	newCommand := "new --in submap-1 image 新图 --prompt <<'EOF'\n多行提示词\n第二行\nEOF"
-	steps, err = canvasCommandCompile(newCommand)
+	steps, err = canvasruntime.CanvasCommandCompile(newCommand)
 	if err != nil || len(steps) != 1 {
 		t.Fatalf("new --prompt heredoc 编译失败：%v %+v", err, steps)
 	}
@@ -69,7 +70,7 @@ func TestCanvasCommandHeredocMountingSurfaces(t *testing.T) {
 	}
 
 	s, _ := canvasCommandFixture(t)
-	editPlan, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, editCommand, ""))
+	editPlan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, editCommand, ""), &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,7 @@ func TestCanvasCommandHeredocMountingSurfaces(t *testing.T) {
 	if got := stringValue(cloudAgentNodeMetadata(edited)["content"]); got != "第一行\n第二行" {
 		t.Fatalf("edit heredoc 未真正写字段：%q", got)
 	}
-	newPlan, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, newCommand, ""))
+	newPlan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, newCommand, ""), &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,21 +93,21 @@ func TestCanvasCommandHeredocMountingSurfaces(t *testing.T) {
 
 // 能力卡入口以 capability 声明为真源，模型可从根 README / ls --types 发现。
 func TestCanvasCommandCapabilityCardDiscovery(t *testing.T) {
-	types := canvasCommandTypes()
+	types := canvasruntime.CanvasCommandTypes()
 	for _, want := range []string{"image", "可写", "引用：", "connections"} {
 		if !strings.Contains(types, want) {
 			t.Fatalf("ls --types 缺少 %q：%s", want, types)
 		}
 	}
-	readme := canvasCommandRootReadme()
+	readme := canvasruntime.CanvasCommandRootReadme()
 	for _, want := range []string{"ls --types", "README.md", "引用关系"} {
 		if !strings.Contains(readme, want) {
 			t.Fatalf("根 README 缺少 %q：%s", want, readme)
 		}
 	}
-	fs := newCanvasCommandFS("agent-canvas", canvasCommandFixtureDoc(), 1)
-	step := canvasCommandStep{Name: "cat", Args: []string{"README.md"}}
-	out, err := canvasCommandExecRead(nil, "user", nil, fs, step, nil)
+	fs := canvasruntime.NewCanvasCommandFS("agent-canvas", canvasCommandFixtureDoc(), 1)
+	step := canvasruntime.CanvasCommandStep{Name: "cat", Args: []string{"README.md"}}
+	out, err := canvasruntime.CanvasCommandExecRead(nil, "user", nil, fs, step)
 	if err != nil || !strings.Contains(out, "能力卡入口") {
 		t.Fatalf("cat README.md 必须给出能力卡入口：%q err=%v", out, err)
 	}

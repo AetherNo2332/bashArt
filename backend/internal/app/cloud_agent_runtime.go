@@ -10,7 +10,7 @@ import (
 	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/agentcontext"
-	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/observability"
@@ -28,75 +28,9 @@ type CloudAgentEvent struct {
 	Payload   map[string]any `json:"payload"`
 	CreatedAt time.Time      `json:"createdAt"`
 }
-type cloudAgentCall struct {
-	ID string `json:"id"`
-	// Rebuilt from durable run/step context before approval and execution;
-	// never accepted from the model or serialized on the tool-call wire.
-	storyboardMutationID string
-	// Type 是 OpenAI 形态工具调用的 "function" 标记。
-	//
-	// /internal-agent 的请求解码使用 DisallowUnknownFields，而 Node 侧
-	// `PiToolCall` 由 `callsFromAssistant` 构造时**始终**带上 type:"function"。
-	// 结构体缺这个字段会让整个工具批次以空 400 被拒（实测 ~50µs，即在任何业务
-	// 逻辑之前），worker 于是无限重试并持续续租 —— 租约既不过期、看门狗也不会
-	// 触发，运行永远停在 running。这里的字段集必须与 agent/src/bridge.ts 的
-	// PiToolCall 保持一致。
-	Type string `json:"type,omitempty"`
-	// ThoughtSignature 可选：部分上游（Gemini 系）在工具调用上带回推理签名，
-	// Node 会原样转发。
-	ThoughtSignature string `json:"thoughtSignature,omitempty"`
-	Function         struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
-}
-
-func (call cloudAgentCall) StoryboardCall() storyboardagent.Call {
-	return storyboardagent.Call{
-		ID: call.ID, Name: call.Function.Name, Arguments: call.Function.Arguments,
-		MutationID: call.storyboardMutationID,
-	}
-}
-
-type cloudAgentCachedToolResult struct {
-	Result          json.RawMessage `json:"result,omitempty"`
-	Error           string          `json:"error,omitempty"`
-	ArgumentError   bool            `json:"argumentError,omitempty"`
-	Field           string          `json:"field,omitempty"`
-	Issue           string          `json:"issue,omitempty"`
-	InvalidRowIDs   []string        `json:"invalidRowIds,omitempty"`
-	DuplicateRowIDs []string        `json:"duplicateRowIds,omitempty"`
-	// ReplayCount is diagnostic only. Replaying a cached read is harmless and
-	// must not fail the run; the per-run real-read budget limits cache misses.
-	ReplayCount int `json:"replayCount,omitempty"`
-}
-
-type cloudAgentReadLoopError struct {
-	ToolName   string
-	Count      int
-	Budget     bool
-	ReasonCode string
-}
-
-func (e *cloudAgentReadLoopError) reasonCode() string {
-	if e == nil || e.ReasonCode == "" {
-		if e != nil && e.Budget {
-			return "read_budget_exceeded"
-		}
-		return "repeated_read_guard"
-	}
-	return e.ReasonCode
-}
-
-func (e *cloudAgentReadLoopError) Error() string {
-	if e == nil {
-		return "Agent 重复读取护栏已触发"
-	}
-	if e.Budget {
-		return fmt.Sprintf("Agent 本轮只读工具调用已达到安全上限（%d 次），本轮已停止；请基于已读到的内容答复，或请用户确认后开新一轮", e.Count)
-	}
-	return fmt.Sprintf("Agent 连续多次读取同一份%s且结果未变，本轮已停止；请基于已读到的内容继续", e.ToolName)
-}
+type cloudAgentCall = canvasruntime.Call
+type cloudAgentCachedToolResult = canvasruntime.CachedToolResult
+type cloudAgentReadLoopError = canvasruntime.ReadLoopError
 
 type cloudAgentApproval struct {
 	Prepared  *cloudAgentPreparedMedia  `json:"prepared,omitempty"`

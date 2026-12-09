@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/mediaversions"
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
@@ -119,15 +120,6 @@ func cloudAgentMediaTargetIssue(node map[string]any, nodeType string) (string, s
 	return "", ""
 }
 
-type cloudAgentMediaAdmissionError struct {
-	error
-	Reason string
-	NodeID string
-	TaskID string
-}
-
-func (e *cloudAgentMediaAdmissionError) Unwrap() error { return e.error }
-
 func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID string, args cloudAgentMediaArgs, transient ...map[string]cloudAgentTransientReference) (*model.CanvasProject, map[string]any, map[string]any, error) {
 	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
@@ -147,7 +139,7 @@ func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID strin
 		unchanged = dependency == args.Prepared.DependencyHash
 	}
 	if !unchanged {
-		return nil, nil, nil, &cloudAgentMediaAdmissionError{error: creationConflict("画布内容已变化，请重新读取画布并重新审批；未提交生成任务"), Reason: "snapshot_conflict", NodeID: args.NodeID}
+		return nil, nil, nil, canvasruntime.NewMediaAdmissionError("snapshot_conflict", args.NodeID, "", creationConflict("画布内容已变化，请重新读取画布并重新审批；未提交生成任务"))
 	}
 	nodes, err := creationObjects(doc["nodes"])
 	if err != nil {
@@ -168,11 +160,11 @@ func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID strin
 			if original == "" {
 				original = stringValue(existingMeta["generationTaskId"])
 			}
-			return nil, nil, nil, &cloudAgentMediaAdmissionError{error: BadAuthRequest(aIssue), Reason: aReason, NodeID: args.NodeID, TaskID: original}
+			return nil, nil, nil, canvasruntime.NewMediaAdmissionError(aReason, args.NodeID, original, BadAuthRequest(aIssue))
 		}
 		if args.Intent != "new_version" {
 			if reason, issue := cloudAgentMediaTargetIssue(existing, targetDescriptor.Type); reason != "" {
-				return nil, nil, nil, &cloudAgentMediaAdmissionError{error: BadAuthRequest(issue), Reason: reason, NodeID: args.NodeID}
+				return nil, nil, nil, canvasruntime.NewMediaAdmissionError(reason, args.NodeID, "", BadAuthRequest(issue))
 			}
 		}
 		if args.DraftRunID == "" {

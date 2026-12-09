@@ -18,15 +18,6 @@ import (
 //
 // 上下文只保存 resource:ID；任务执行前复用参考素材水合，在内存中替换为图片字节。
 // 不让模型从公网回源，也不把 base64 或签名地址写入检查点。
-type cloudAgentImageInspection struct {
-	Receipt     map[string]any
-	ImageURL    string
-	ResourceSHA string
-	Summary     map[string]any
-	// CacheKey 只在运行时使用，不写入工具回执或 Agent 检查点。
-	CacheKey string `json:"-"`
-}
-
 type cloudAgentVisionCache struct {
 	Version   int            `json:"version"`
 	SHA256    string         `json:"sha256"`

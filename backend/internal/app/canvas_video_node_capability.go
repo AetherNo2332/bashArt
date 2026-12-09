@@ -49,7 +49,7 @@ type canvasVideoNodeCapability struct {
 
 // videoCapability 从节点的 modelSelection 解析视频能力。模型缺失或未解析时返回
 // Known=false，调用方保留静态字段全集（fail-open；生成时再报 model_required）。
-func (p *canvasNodeFieldProjection) videoCapability(node map[string]any) (canvasVideoNodeCapability, error) {
+func (p *cloudAgentNodeProjectionHost) videoCapability(node map[string]any) (canvasVideoNodeCapability, error) {
 	resolved, err := p.generationCapability(node)
 	if err != nil {
 		return canvasVideoNodeCapability{}, err
@@ -511,7 +511,7 @@ func canvasVideoContainsInt(values []int, want int) bool {
 	return false
 }
 
-func (p *canvasNodeFieldProjection) videoAspectRatioRead(node map[string]any, value string) (string, bool) {
+func (p *cloudAgentNodeProjectionHost) videoAspectRatioRead(node map[string]any, value string) (string, bool) {
 	video, err := p.videoCapability(node)
 	if err != nil || !video.Known {
 		return "", false
@@ -523,7 +523,7 @@ func (p *canvasNodeFieldProjection) videoAspectRatioRead(node map[string]any, va
 	return "", false
 }
 
-func (p *canvasNodeFieldProjection) videoAspectRatioWrite(node map[string]any, width, height float64) (string, error) {
+func (p *cloudAgentNodeProjectionHost) videoAspectRatioWrite(node map[string]any, width, height float64) (string, error) {
 	video, err := p.videoCapability(node)
 	if err != nil {
 		return "", err
