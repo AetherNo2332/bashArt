@@ -16,6 +16,24 @@
 | `agent_task` 最小、最适合做第一批样板 | 1 文件 / 23 行 / 1 处 `s.repo.TaskForUser`；可先落 `TaskLookupPort` 验证整条流程 |
 | `drama` 有唯一 `*gorm.DB` 直传样本 | `drama_actions.go:243` 把 GORM 过滤回调传给仓储，必须先收口成 `FilterPort`/`StoreTxPort` |
 | 前置 Port 共 7 类 | `TaskLookupPort`、`StoreTxPort`、`ChannelAdminPort`、`ProtocolRegistryPort`、`RouteCatalogInvalidator`、`CoordinatorPort`、`StoragePolicyPort` |
+| **补：零 Port 预热批先于 W0** | `aliases_funcs.go` 约 20 条纯底座函数已可直指 `kernel`/`outbound`/`generation`，零宿主依赖、零 Port；属于三层分类的 `foundation` 层，见侦察报告 §1.1 |
+
+---
+
+### 0.1 补充批次 W0-pre：零 Port 预热（2026-12-09 追问）
+
+针对「底层 service 已有独立模块」的追问，补一个**先于 W0 的零风险预热批**：不建新模块、不抽 Port，只把纯底座函数的别名目标从 `app.X` 改指已存在的底层包。
+
+| 项 | 内容 |
+| --- | --- |
+| 范围 | `aliases_funcs.go` 里错误/出站/能力规则类纯函数（`NewAppError`/`BadAuthRequest`/`ValidateOutboundURL`/`DecodeModelCapabilityConfig` 等约 20 条）；`aliases_consts.go` 的 `Code*`/`Reason*` 常量 |
+| 目标包 | `kernel`（错误码/AppError）、`outbound`（出站 URL/HTTP client）、`generation`（能力规则，已有 3 条先例 `:24,26-28`） |
+| 为什么零 Port | 这些是纯函数与常量，无 `*Service` 字段、无 GORM/Redis/事务宿主；`app/` 对应文件已是薄壳转发（侦察报告 §1.1） |
+| 动作 | 只翻 service 别名目标 → 删 app 薄壳中对应转发 → 同 PR 收基线；handler 零改动 |
+| 验收 | `go build ./...` + `go test ./internal/service ./internal/kernel ./internal/outbound ./internal/generation` + 架构守卫绿；`app.` 引用数单调下降 |
+| 与 CM 债务表关系 | 属 `CM-BE-01`（service 别名改指）的一部分；不新建债务条目，仅在销账时标注「foundation 直指」 |
+
+**纪律不变**：即使零 Port，「翻别名 + 删 app 薄壳 + 收基线」仍须同一提交（施工手册 §2 动作 6 / §4 错配表）。
 
 ---
 

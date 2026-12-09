@@ -33,6 +33,20 @@
 
 一句话：`service` 这一层只是「指针」，`app.Service` 是「被指的那坨状态」，Port 是「把指针拆细」的工具。把指针改名不叫拆包。
 
+### 1.1 补充：底层 service 已有独立模块，不需要另建（2026-12-09 追问）
+
+针对「有些 service 是否适合作为项目底层本身的 service 单独成模块」的追问，结论是：**这类模块仓库里已经存在，而且分两层；`internal/service` 本身不该成为它**。
+
+| 层 | 包（`backend/internal/architecture/package_roles.go:35-55`） | 现状 | 是否需要 Port |
+| --- | --- | --- | --- |
+| `foundation`（纯底座） | `apierr`/`kernel`/`outbound`/`config`/`protocol`/`storage`/`observability`/`logging`/`retrypolicy` 等 14 个 | 纯函数已抽走，`app/` 只剩薄壳（`app/outbound_alias.go`、`app/error_codes.go`、`app/errors.go` 全是 `= X` 或单 return 转发） | ❌ 零 Port，别名直指即可 |
+| `capability`（平台级能力） | `auth`/`sms`/`skills`/`prompts`/`tools`/`generation`/`payment`/`billing`/`providercatalog`/`canvas` 等约 30 个 | 已是独立包、各有 `New()`；病在 `app/service.go:271-282` 用 `xxxHost{svc}` 包装注入宿主 | ⚠️ 去 wrapper + cmd 注入 |
+| `business_domain`（业务域） | `drama`/`ecommerce`/`project`/`platform`/`shortplay` 等 | 真业务编排，不属于底层 | ✅ 必须 Port |
+
+证据：`aliases_funcs.go:24,26-28` 的 `DecodeModelCapabilityConfig`/`Default*` 已改指 `generation`，`aliases_types.go` 多处已改指 `channeladmin`/`ark`/`drama`——这 80 条就是「别名直指底层模块」的成品样本，是 620 条待迁的模板。
+
+**反模式警告**：把 `internal/service` 做成能持有实例、能初始化的「底层 service 模块」会撞 `responsibilities.go:19-56`（全包禁 `func`/计算初始化/新类型），并把 handler 门面变成第二组合根，与 app 拆空方向相反。`service` 终态是**指向**这些底层模块的别名，不是底层模块本身。
+
 ---
 
 ## 2. service 别名层实测
