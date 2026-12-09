@@ -480,3 +480,20 @@ func (s *Service) AdminClosePaymentOrder(ctx context.Context, actor *model.User,
 	view := paymentOrderView(*order)
 	return &view, nil
 }
+
+const (
+	PaymentPluginWeChatNative = payment.PluginWeChatNative
+	PaymentPluginAlipayPage   = payment.PluginAlipayPage
+	PaymentPluginXunHuPay     = payment.PluginXunHuPay
+	PaymentPluginZhiFuFM      = payment.PluginZhiFuFM
+	PaymentPluginEpay         = payment.PluginEpay
+	PaymentProviderWeChat     = payment.ProviderWeChat
+	PaymentProviderAlipay     = payment.ProviderAlipay
+	PaymentProviderXunHuPay   = payment.ProviderXunHuPay
+	PaymentProviderZhiFuFM    = payment.ProviderZhiFuFM
+	PaymentProviderEpay       = payment.ProviderEpay
+)
+
+func bundledPaymentPluginManifests() []protocol.Manifest {
+	return payment.BundledPluginManifests()
+}

@@ -551,3 +551,26 @@ func cloudAgentVisionProjectionFacts(messages []map[string]any) []agentvision.Me
 	}
 	return facts
 }
+
+func cloudAgentMediaCapabilityArgumentError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var argumentErr *modelCapabilityArgumentError
+	if errors.As(err, &argumentErr) && argumentErr != nil && argumentErr.Field != "" {
+		return cloudAgentFieldError(argumentErr.Field, argumentErr.Issue, argumentErr.Error())
+	}
+	var modelErr *ModelError
+	if errors.As(err, &modelErr) && modelErr != nil {
+		field, _ := modelErr.Details["field"].(string)
+		issue, _ := modelErr.Details["issue"].(string)
+		if field != "" && issue != "" {
+			message, _ := modelErr.Details["message"].(string)
+			if message == "" {
+				message = modelErr.Error()
+			}
+			return cloudAgentFieldError(field, issue, message+"；请按本回合 model_list 返回的能力参数修正后重试")
+		}
+	}
+	return nil
+}

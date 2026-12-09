@@ -10,7 +10,7 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func refundSystemProxyBilling(svc *service.Service, billingOrderID string, reason string) {
+func refundSystemProxyBilling(svc SystemProxyBillingPort, billingOrderID string, reason string) {
 	if billingOrderID == "" {
 		return
 	}
@@ -21,7 +21,7 @@ func refundSystemProxyBilling(svc *service.Service, billingOrderID string, reaso
 	}
 }
 
-func markSystemProxyBillingUncertain(svc *service.Service, billingOrderID string, reason string) {
+func markSystemProxyBillingUncertain(svc SystemProxyBillingPort, billingOrderID string, reason string) {
 	if billingOrderID == "" {
 		return
 	}
@@ -65,7 +65,7 @@ func apiCallLog(user *model.User, channel *model.ModelChannel, billingOrderID st
 	}
 }
 
-func logSystemProxyCall(svc *service.Service, log model.ApiCallLog, responseBody []byte) error {
+func logSystemProxyCall(svc SystemProxyLogPort, log model.ApiCallLog, responseBody []byte) error {
 	log.ResponseBody = service.SanitizeAPICallPayload(responseBody, "")
 	svc.EnrichAPICallLog(&log, responseBody)
 	return svc.LogAPICall(log)

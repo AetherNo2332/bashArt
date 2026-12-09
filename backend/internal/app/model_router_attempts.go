@@ -526,3 +526,24 @@ func safeRouteRejection(err error) bool {
 	}
 	return false
 }
+
+type cachedLogicalModel struct {
+	Model       model.LogicalModel
+	Revision    model.LogicalModelRevision
+	ProductSpec CapabilitySpec
+	Defaults    map[string]any
+	Routes      []cachedLogicalRoute
+}
+
+type cachedLogicalRoute struct {
+	Route          model.LogicalModelRoute
+	CapabilitySpec CapabilitySpec
+	ChannelModel   model.ChannelModel
+}
+
+type routeCatalogSnapshot struct {
+	LoadedAt       time.Time
+	CatalogVersion int64
+	Models         map[string]cachedLogicalModel
+	Ordered        []string
+}

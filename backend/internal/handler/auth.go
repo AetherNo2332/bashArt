@@ -170,19 +170,16 @@ func linuxDOCallbackHandler(svc AuthPort) gin.HandlerFunc {
 	}
 }
 
-func RegisterAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerAdminUserRoutes(r, svc)
-	registerAdminUserGroupRoutes(r, svc)
-	registerAdminChannelRoutes(r, svc)
-	registerAdminSettingRoutes(r, svc)
-	registerAdminAPILogRoutes(r, svc)
-	registerAdminLoginLogRoutes(r, svc)
-	registerEmailRoutes(r, svc)
+func RegisterAdminRoutes(r *gin.RouterGroup, routes ...RouteRegistrar) {
+	for _, register := range routes {
+		register(r)
+	}
 }
 
-func RegisterSystemProxyRoutes(r *gin.RouterGroup, svc *service.Service, runtime SystemProxyRuntimePort) {
+func RegisterSystemProxyRoutes(r *gin.RouterGroup, ports SystemProxyPorts, runtime SystemProxyRuntimePort) {
+	svc := ports.Proxy
 	r.Any("/ai/system/:channelId/*path", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -199,14 +196,15 @@ func RegisterSystemProxyRoutes(r *gin.RouterGroup, svc *service.Service, runtime
 // SystemProxyNoRouteHandler handles the short public proxy form
 // /api/{channelId}/{providerPath}. It deliberately runs from NoRoute so it
 // cannot shadow existing business routes such as /api/tasks or /api/plugins.
-func SystemProxyNoRouteHandler(svc *service.Service, runtime SystemProxyRuntimePort) gin.HandlerFunc {
+func SystemProxyNoRouteHandler(ports SystemProxyPorts, runtime SystemProxyRuntimePort) gin.HandlerFunc {
+	svc := ports.Proxy
 	return func(c *gin.Context) {
 		channelID, providerPath, ok := shortSystemProxyPath(c.Request.URL.Path)
 		if !ok {
 			fail(c, http.StatusNotFound, errors.New("请求不存在"))
 			return
 		}
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -250,11 +248,11 @@ func isReservedAPIPathPrefix(value string) bool {
 	}
 }
 
-func proxySystemRequest(c *gin.Context, svc *service.Service, user *model.User, channel *model.ModelChannel, runtime SystemProxyRuntimePort) {
+func proxySystemRequest(c *gin.Context, svc SystemProxyPort, user *model.User, channel *model.ModelChannel, runtime SystemProxyRuntimePort) {
 	proxySystemRequestPath(c, svc, user, channel, c.Param("path"), runtime)
 }
 
-func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.User, channel *model.ModelChannel, providerPath string, runtime SystemProxyRuntimePort) {
+func proxySystemRequestPath(c *gin.Context, svc SystemProxyPort, user *model.User, channel *model.ModelChannel, providerPath string, runtime SystemProxyRuntimePort) {
 	startedAt := time.Now()
 	// 分组只能使用绑定的系统渠道；中转入口与任务准入同样失败关闭。
 	if err := svc.RequireUserChannelAccess(user, channel.ID); err != nil {
@@ -281,7 +279,7 @@ func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.Us
 	}
 	protocol := model.ChannelInterfaceType("")
 	capability := "text"
-	var channelModel *model.ChannelModel
+	var channelModel *SystemProxyModel
 	if !(c.Request.Method == http.MethodGet && path == "/models") {
 		if c.Request.Method == http.MethodGet && systemMiniMaxTaskPath.MatchString(path) && modelName == "" {
 			supported, supportErr := svc.SystemChannelHasProtocol(channel.ID, model.ChannelInterfaceMiniMaxVideo)

@@ -15,7 +15,66 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/timeline"
 )
+
+type renderClip = timeline.RenderClip
+type renderTrack = timeline.RenderTrack
+type renderProject = timeline.RenderProject
+type renderSource = timeline.RenderSource
+type renderSegment = timeline.RenderSegment
+type renderSourceRecord = timeline.RenderSourceRecord
+type aigcImplicitLabel = timeline.AIGCImplicitLabel
+
+// renderPlan retains the local size method used by the rendering host.
+type renderPlan timeline.RenderPlan
+
+const (
+	renderFitAuto          = timeline.RenderFitAuto
+	renderFitPad           = timeline.RenderFitPad
+	renderFitCrop          = timeline.RenderFitCrop
+	AIGCPlatformPropagator = timeline.AIGCPlatformPropagator
+	renderAIGCComment      = timeline.AIGCComment
+)
+
+var (
+	mediaResourceID        = timeline.MediaResourceID
+	buildRenderSubtitleSRT = timeline.BuildRenderSubtitleSRT
+	normalizeRenderFit     = timeline.NormalizeRenderFit
+	renderSegmentFit       = timeline.RenderSegmentFit
+	renderFitFilter        = timeline.RenderFitFilter
+	parseAIGCTag           = timeline.ParseAIGCTag
+	aigcField              = timeline.AIGCField
+	renderFadeFilters      = timeline.RenderFadeFilters
+)
+
+func buildRenderPlan(project renderProject) renderPlan {
+	return renderPlan(timeline.BuildRenderPlan(project))
+}
+
+func (plan renderPlan) size() (int, int) {
+	return timeline.RenderPlan(plan).Size()
+}
+
+func buildRenderFFmpegArgs(plan renderPlan, target string) []string {
+	return timeline.BuildRenderFFmpegArgs(timeline.RenderPlan(plan), target)
+}
+
+func renderSourceRecords(plan renderPlan) []renderSourceRecord {
+	return timeline.RenderSourceRecords(timeline.RenderPlan(plan))
+}
+
+func renderAIGCLabel(plan renderPlan) aigcImplicitLabel {
+	return timeline.RenderAIGCLabel(timeline.RenderPlan(plan))
+}
+
+func renderAIGCJSON(plan renderPlan) string {
+	return timeline.RenderAIGCJSON(timeline.RenderPlan(plan))
+}
+
+func planTotalSeconds(plan renderPlan) float64 {
+	return timeline.PlanTotalSeconds(timeline.RenderPlan(plan))
+}
 
 const renderFfmpegEnv = "CANVAS_FFMPEG_PATH"
 

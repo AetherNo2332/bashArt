@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"yingce/backend/internal/timeline"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -66,7 +67,7 @@ func (w *taskWorkerCoordinator) processTimelineTranscription(task *model.Task, c
 	}
 
 	client := newWhisperClient(baseURL)
-	segments, language, err := client.transcribe(ctx, wavPath, input.Language)
+	segments, language, err := client.Transcribe(ctx, wavPath, input.Language)
 	if err != nil {
 		return w.failTimelineTask(task, "转写失败", err.Error())
 	}
@@ -296,3 +297,11 @@ func (s *Service) CreateTimelineRenderTask(userID string, req TimelineRenderCrea
 	_ = s.log(userID, task.ID, "info", "时间线渲染任务已进入队列", "")
 	return taskForOutput(task), nil
 }
+
+type timelineTranscriptionSegment = timeline.TranscriptionSegment
+type timelineTranscriptionResult = timeline.TranscriptionResult
+
+var newWhisperClient = timeline.NewWhisperClient
+var decodeWhisperVerboseJSON = timeline.DecodeWhisperVerboseJSON
+var formatSRTTimestamp = timeline.FormatSRTTimestamp
+var buildTimelineSRT = timeline.BuildSRT

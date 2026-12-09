@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"yingce/backend/internal/generation"
 
 	"yingce/backend/internal/prompts"
 
@@ -258,3 +259,7 @@ func metadataStringValues(value any) map[string]string {
 	}
 	return values
 }
+
+var normalizeLegacyImageResolutionRequest = generation.NormalizeLegacyImageResolutionRequest
+
+var applyAutoDLVideoScreenSpec = generation.ApplyAutoDLVideoScreenSpec

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"yingce/backend/internal/outbound"
 	taskmod "yingce/backend/internal/task"
 
 	"yingce/backend/internal/generation"
@@ -78,7 +79,7 @@ func TestCloudAgentDNSDiagnosticSurvivesTransportWrapping(t *testing.T) {
 	dnsErr := WrapAppError(CodeBadGateway, "外部服务域名解析失败，请检查渠道域名和后端 DNS 配置", dnsCause)
 	dnsErr.Reason = ReasonUpstreamDNSFailed
 	transportErr := &url.Error{Op: "Post", URL: "https://private-sentinel.invalid?token=private-sentinel", Err: dnsErr}
-	for _, cause := range []error{mapOutboundError(dnsErr), transportErr} {
+	for _, cause := range []error{outbound.APIError(dnsErr), transportErr} {
 		if !errors.Is(cause, dnsCause) {
 			t.Fatal("internal DNS cause lost")
 		}

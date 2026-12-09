@@ -6,8 +6,13 @@ import (
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/logicalmodel"
+	"yingce/backend/internal/outbound"
 	"yingce/backend/internal/platform"
+	"yingce/backend/internal/plugincenter"
 	"yingce/backend/internal/prompts"
+	"yingce/backend/internal/task"
 )
 
 type AgentAvatarBundleManifest = app.AgentAvatarBundleManifest
@@ -83,7 +88,7 @@ type (
 	AnalyticsTrendPoint                    = app.AnalyticsTrendPoint
 	AnalyticsUserRow                       = app.AnalyticsUserRow
 	AnnouncementPage                       = app.AnnouncementPage
-	AppError                               = app.AppError
+	AppError                               = kernel.AppError
 	AppearanceSetting                      = app.AppearanceSetting
 	AppearanceSkinButtonFill               = app.AppearanceSkinButtonFill
 	AppearanceSkinButtons                  = app.AppearanceSkinButtons
@@ -99,15 +104,15 @@ type (
 	ArkPrivateAssetSettingRequest          = app.ArkPrivateAssetSettingRequest
 	ArkPrivateAssetSyncResult              = app.ArkPrivateAssetSyncResult
 	AssetCandidateInput                    = app.AssetCandidateInput
-	AuthError                              = app.AuthError
+	AuthError                              = kernel.AppError
 	BillingOrderPage                       = app.BillingOrderPage
 	BindCharacterVoiceRequest              = app.BindCharacterVoiceRequest
 	BulkDisableUsersRequest                = app.BulkDisableUsersRequest
 	BulkDisableUsersResult                 = app.BulkDisableUsersResult
 	CanvasStoryboardSplitRequest           = app.CanvasStoryboardSplitRequest
 	CanvasStoryboardSplitResult            = app.CanvasStoryboardSplitResult
-	CapabilityMatch                        = app.CapabilityMatch
-	CapabilitySpec                         = app.CapabilitySpec
+	CapabilityMatch                        = logicalmodel.CapabilityMatch
+	CapabilitySpec                         = generation.CapabilitySpec
 	ChannelModelCatalogDefaultParameters   = app.ChannelModelCatalogDefaultParameters
 	ChannelModelCatalogItem                = app.ChannelModelCatalogItem
 	ChannelModelCatalogOption              = app.ChannelModelCatalogOption
@@ -172,7 +177,7 @@ type (
 	EagleLibrary                           = app.EagleLibrary
 	EmailCodeCooldownError                 = auth.EmailCodeCooldownError
 	EmailSettingRequest                    = auth.EmailSettingRequest
-	ErrorReason                            = app.ErrorReason
+	ErrorReason                            = kernel.ErrorReason
 	FeatureAvailability                    = platform.FeatureAvailability
 	ImageCapabilityConfig                  = generation.ImageCapabilityConfig
 	ImageQualityConfig                     = generation.ImageQualityConfig
@@ -180,7 +185,7 @@ type (
 	ImageSizeConfig                        = generation.ImageSizeConfig
 	ImageSizePreset                        = generation.ImageSizePreset
 	ImportProjectUnitsRequest              = app.ImportProjectUnitsRequest
-	InputConstraint                        = app.InputConstraint
+	InputConstraint                        = generation.InputConstraint
 	LibTVImportRequest                     = auth.LibTVImportRequest
 	LibTVSettingRequest                    = auth.LibTVSettingRequest
 	LinkCanvasUnitRequest                  = app.LinkCanvasUnitRequest
@@ -193,24 +198,24 @@ type (
 	ModelCapabilityConfig                  = generation.ModelCapabilityConfig
 	ModelCatalogResponse                   = app.ModelCatalogResponse
 	ModelCatalogSource                     = app.ModelCatalogSource
-	ModelError                             = app.ModelError
-	ModelErrorCode                         = app.ModelErrorCode
+	ModelError                             = kernel.ModelError
+	ModelErrorCode                         = kernel.ModelErrorCode
 	ModelPricingRequest                    = app.ModelPricingRequest
-	ModelRequestIntent                     = app.ModelRequestIntent
+	ModelRequestIntent                     = logicalmodel.Intent
 	MoveUserAssetsRequest                  = app.MoveUserAssetsRequest
 	OSSConnectionTestResult                = app.OSSConnectionTestResult
 	OSSSettingRequest                      = app.OSSSettingRequest
-	OptionConstraint                       = app.OptionConstraint
-	OutboundHeader                         = app.OutboundHeader
+	OptionConstraint                       = generation.OptionConstraint
+	OutboundHeader                         = outbound.OutboundHeader
 	ParameterSupport                       = generation.ParameterSupport
 	PaymentCheckoutView                    = app.PaymentCheckoutView
 	PaymentOrderView                       = app.PaymentOrderView
 	PaymentProviderView                    = app.PaymentProviderView
-	PluginManagementView                   = app.PluginManagementView
-	PluginManifestView                     = app.PluginManifestView
+	PluginManagementView                   = plugincenter.PluginManagementView
+	PluginManifestView                     = plugincenter.PluginManifestView
 	PluginProviderCatalogItem              = app.PluginProviderCatalogItem
 	PluginStateView                        = app.PluginStateView
-	PluginView                             = app.PluginView
+	PluginView                             = plugincenter.PluginView
 	ProjectAssetCandidatePage              = app.ProjectAssetCandidatePage
 	ProjectAssetFilter                     = app.ProjectAssetFilter
 	ProjectAssetPage                       = app.ProjectAssetPage
@@ -272,7 +277,7 @@ type (
 	ResponseInterceptionSetting            = app.ResponseInterceptionSetting
 	RouteSimulationCandidate               = app.RouteSimulationCandidate
 	RouteSimulationResult                  = app.RouteSimulationResult
-	RoutedModel                            = app.RoutedModel
+	RoutedModel                            = logicalmodel.RoutedModel
 	RunPaymentReconciliationRequest        = app.RunPaymentReconciliationRequest
 	RunningHubWorkflowFetchRequest         = app.RunningHubWorkflowFetchRequest
 	RuntimePolicySetting                   = platform.RuntimePolicySetting
@@ -291,10 +296,10 @@ type (
 	SystemPerformanceRedis                 = app.SystemPerformanceRedis
 	SystemPerformanceRedisPool             = app.SystemPerformanceRedisPool
 	TapNowImportRequest                    = auth.TapNowImportRequest
-	TaskBillingSummary                     = app.TaskBillingSummary
-	TaskClientContext                      = app.TaskClientContext
+	TaskBillingSummary                     = task.BillingSummary
+	TaskClientContext                      = task.ClientContext
 	TaskListOptions                        = app.TaskListOptions
-	TaskSummary                            = app.TaskSummary
+	TaskSummary                            = task.Summary
 	TextCapabilityConfig                   = generation.TextCapabilityConfig
 	TextReferenceConfig                    = generation.TextReferenceConfig
 	TextReplayResult                       = app.TextReplayResult
@@ -329,7 +334,7 @@ type (
 	VideoReferenceConfig                   = generation.VideoReferenceConfig
 	VoiceProfileSummary                    = app.VoiceProfileSummary
 	WalletSummary                          = app.WalletSummary
-	WorkflowField                          = app.WorkflowField
+	WorkflowField                          = generation.WorkflowField
 )
 
 var CloudAgentCapabilitySetInfo = app.CloudAgentCapabilitySetInfo

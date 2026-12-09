@@ -3,6 +3,13 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 无 Service 依赖文件归位与领域端口
+
+- Step 11 将剩余 67 个不依赖 `*Service` 的 app 生产文件按职责迁往 kernel、outbound、billing、generation、logicalmodel、providercatalog、provider、plugincenter、task、timeline、Agent 与所属业务域。app 清单 387 → 320，桥接保持 0。
+- 任务写入、项目及素材、插件和系统代理通过窄端口接入，组合根负责强类型与 `json.RawMessage` 边界转换。系统代理请求构造同步收窄，共移除 21 处具体 Service 参数，handler 棘轮 103 → 82。
+- 模型错误及 unwrap 链沿用 kernel 身份，插件生命周期的订单与权限检查仍在宿主；旧媒体摄取入口仅随宿主迁位，不增加入口或额度。
+- [ ] 全部迁移清零前继续暂停业务重型测试与 PostgreSQL/SIGTERM 验收。本批最终提交只执行 VM3 的 gofmt、架构/基线检查、vet 和 build；业务与并发语义仍待最终统一验收。
+
 ## PR #9 · 通用 Agent 规则与 Canvas/媒体业务分流
 
 - Step 10 将剩余 55 个不依赖 `*Service` 的 cloud_agent 生产文件按职责迁出：通用运行、上下文、Pi、Skill 与模型/视觉投影归入 `internal/agent`，Canvas/Node/Board/媒体与角色编排分别进入 Canvas 和 project 适配器。app 文件清单 442 → 387，桥接保持 0。

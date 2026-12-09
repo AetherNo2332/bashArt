@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	"yingce/backend/internal/task/runtime"
 
 	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/agentmemory/document"
@@ -271,7 +272,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	pluginRuntime, pluginRuntimeErr := newPluginRuntime(dataDir)
 	paymentRegistry, _ := payment.NewRegistry()
 	if pluginRuntime != nil {
-		if dynamic := pluginRuntime.paymentRegistrySnapshot(); dynamic != nil {
+		if dynamic := pluginRuntime.PaymentRegistrySnapshot(); dynamic != nil {
 			paymentRegistry = dynamic
 		}
 	}
@@ -556,3 +557,9 @@ func defaultString(value string, fallback string) string {
 func newID() string {
 	return kernel.NewID()
 }
+
+type taskBillingRepository = taskruntime.BillingRepository
+type taskBillingCoordinator = taskruntime.BillingCoordinator
+
+var newTaskBillingCoordinator = taskruntime.NewBillingCoordinator
+var errTaskBillingReview = taskruntime.ErrBillingReview

@@ -23,7 +23,14 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service, ports CanvasA
 	RegisterAgentWorkspaceRoutes(api, ports.Agent.Identity, ports.Agent.Workspace)
 	RegisterAgentMemoryRoutes(api, ports.Agent.Identity, ports.Agent.Memory, ports.Agent.Preferences)
 	RegisterResponseInterceptionRoutes(api, svc)
-	RegisterAdminRoutes(api, svc)
+	RegisterAdminRoutes(api,
+		func(r *gin.RouterGroup) { registerAdminUserRoutes(r, svc) },
+		func(r *gin.RouterGroup) { registerAdminUserGroupRoutes(r, svc) },
+		func(r *gin.RouterGroup) { registerAdminChannelRoutes(r, svc) },
+		func(r *gin.RouterGroup) { registerAdminSettingRoutes(r, svc) },
+		func(r *gin.RouterGroup) { registerAdminAPILogRoutes(r, svc) },
+		func(r *gin.RouterGroup) { registerAdminLoginLogRoutes(r, svc) },
+		func(r *gin.RouterGroup) { registerEmailRoutes(r, svc) })
 	RegisterAgentSchedulerAdminRoutes(api, ports.Agent.Identity, ports.Agent.Scheduler, ports.Agent.ToolCount)
 	RegisterAgentWebSearchAdminRoutes(api, ports.Agent.Identity, ports.Agent.WebSearch)
 	RegisterAdminPromptRoutes(api, svc, ports.Prompts.Admin)
@@ -45,9 +52,9 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service, ports CanvasA
 	RegisterChannelModelRoutes(api, svc, ports.Platform.Features)
 	RegisterLogicalModelRoutes(api, svc)
 	RegisterModelCatalogRoutes(api, svc)
-	RegisterSystemProxyRoutes(api, svc, ports.Platform.SystemProxy)
+	RegisterSystemProxyRoutes(api, ports.SystemProxy, ports.Platform.SystemProxy)
 	RegisterCustomRelayRoutes(api, ports.CustomRelay, ports.Platform.CustomRelay)
-	RegisterTaskRoutes(api, svc, ports.Platform.Runtime, ports.TaskRead)
+	RegisterTaskRoutes(api, ports.TaskWrite, ports.Platform.Runtime, ports.TaskRead)
 	RegisterCreationPlatformRoutes(api, svc, ports.Platform.Creation, ports.Platform.Runtime)
 	RegisterWorkbenchRoutes(api, svc, ports.Workbench)
 	RegisterEcommerceRoutes(api, svc, ports.Platform.Runtime)
@@ -66,14 +73,18 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service, ports CanvasA
 	RegisterUserSubmapPresetRoutes(api, svc, ports.UserSubmapPresets)
 	RegisterChunkedUploadRoutes(api, svc, ports.Platform.Runtime)
 	RegisterDiagnosticsRoutes(api, svc)
-	RegisterPluginRoutes(api, svc, ports.Platform.Features)
-	RegisterLibraryRoutes(api, svc)
+	RegisterPluginRoutes(api, ports.Plugins, ports.Platform.Features)
+	RegisterLibraryRoutes(api, ports.Library)
 	RegisterFeedbackRoutes(api, svc)
 	RegisterStorageGrantRoutes(api, svc)
 	RegisterArkPortraitRoutes(api, svc, ports.Platform.Runtime)
 	projectAPI := api.Group("")
 	projectAPI.Use(RequireFeature(svc, ports.Platform.Features, service.FeatureShortDrama))
-	RegisterProjectRoutes(projectAPI, svc)
+	projects := ports.Projects
+	projects.Units = func(r *gin.RouterGroup) { registerProjectUnitRoutes(r, svc) }
+	projects.Workflows = func(r *gin.RouterGroup) { registerProjectWorkflowRoutes(r, svc) }
+	projects.Drama = func(r *gin.RouterGroup) { registerDramaRoutes(r, svc) }
+	RegisterProjectRoutes(projectAPI, projects)
 	// 独立短剧工作台有自己的开放开关：关掉 drama 不影响 /shortplays，反之亦然。
 	shortplayAPI := api.Group("")
 	shortplayAPI.Use(RequireFeature(svc, ports.Platform.Features, service.FeatureShortplay))

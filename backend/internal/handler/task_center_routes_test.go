@@ -55,7 +55,7 @@ func newTaskCenterFixture(t *testing.T) *taskCenterFixture {
 	t.Cleanup(func() { ConfigureTaskCenter(previous) })
 	engine := gin.New()
 	svc := service.New(repository.New(db), t.TempDir())
-	RegisterTaskRoutes(engine.Group("/api"), svc, svc.Platform(), TaskReadPorts{Identity: svc, Media: svc})
+	RegisterTaskRoutes(engine.Group("/api"), testTaskWritePorts(svc), svc.Platform(), TaskReadPorts{Identity: svc, Media: svc})
 	return &taskCenterFixture{engine: engine, db: db, user: user}
 }
 
@@ -205,7 +205,7 @@ func TestTaskCenterRoutesFailClosedWithoutPort(t *testing.T) {
 	t.Cleanup(func() { ConfigureTaskCenter(previous) })
 	engine := gin.New()
 	svc := service.New(repository.New(db), t.TempDir())
-	RegisterTaskRoutes(engine.Group("/api"), svc, svc.Platform(), TaskReadPorts{Identity: svc, Media: svc})
+	RegisterTaskRoutes(engine.Group("/api"), testTaskWritePorts(svc), svc.Platform(), TaskReadPorts{Identity: svc, Media: svc})
 	for _, path := range []string{"/api/tasks", "/api/tasks/task-a1"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.AddCookie(&http.Cookie{Name: service.SessionCookieName, Value: "sess-a.token-a"})

@@ -196,3 +196,7 @@ func quoteEstimateFromTokenBilling(estimate tokenBillingEstimate) logicalmodel.Q
 		Video: estimate.Video, ReferenceVideos: billing.ReferenceVideoUsage(estimate.ReferenceVideos), Err: estimate.Err,
 	}
 }
+
+func logicalModelBillingAmount(logicalModel *model.LogicalModel, channelModel *model.ChannelModel, capability string, quantity int64, estimate tokenBillingEstimate, groupBPS int64) (int64, int64, error) {
+	return logicalmodel.BillingAmount(logicalModel, channelModel, capability, quantity, quoteEstimateFromTokenBilling(estimate), groupBPS)
+}

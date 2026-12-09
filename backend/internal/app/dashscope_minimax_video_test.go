@@ -18,7 +18,7 @@ func TestDashscopeMiniMaxVideoRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := generation.WithProtocolRegistry(context.Background(), center.registrySnapshot())
+	ctx := generation.WithProtocolRegistry(context.Background(), center.RegistrySnapshot())
 	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, "dashscope-minimax-video")
 	if !ok {
 		t.Fatal("official MiniMax plugin was not installed")

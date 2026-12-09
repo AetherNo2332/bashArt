@@ -5,15 +5,14 @@ import (
 
 	"strconv"
 
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
 )
 
 // RegisterLibraryRoutes 注册画布和短剧共用的个人资料库（画风、声音、角色），不受短剧功能开关限制。
-func RegisterLibraryRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterLibraryRoutes(r *gin.RouterGroup, ports LibraryPorts) {
+	svc := ports.Library
 	r.GET("/voice-profiles", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -25,16 +24,16 @@ func RegisterLibraryRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"profiles": profiles})
 	})
-	registerCharacterLibraryRoutes(r, svc)
+	registerCharacterLibraryRoutes(r, ports)
 }
 
 // RegisterProjectRoutes 注册短剧项目接口，调用方负责挂短剧功能开关。
-func RegisterProjectRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerProjectCoreRoutes(r, svc)
-	registerProjectUnitRoutes(r, svc)
-	registerProjectAssetRoutes(r, svc)
-	registerProjectWorkflowRoutes(r, svc)
-	registerDramaRoutes(r, svc)
+func RegisterProjectRoutes(r *gin.RouterGroup, ports ProjectPorts) {
+	registerProjectCoreRoutes(r, ports)
+	ports.Units(r)
+	registerProjectAssetRoutes(r, ports)
+	ports.Workflows(r)
+	ports.Drama(r)
 }
 
 // parsePositiveQueryInt 解析列表查询里的正整数。分页和筛选查询名统一用 camelCase：page、pageSize、projectId、folderId、mediaType、unitId。

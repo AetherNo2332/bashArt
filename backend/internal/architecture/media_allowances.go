@@ -5,15 +5,17 @@ package architecture
 // storage aliases. A neighboring function cannot reuse the allowance.
 var scopedMediaCeilings = map[string]int{
 	// These protocol adapters hand transient references or inline bytes to ingestion.
+	// Step 11: the four legacy image touchpoints move intact to the existing
+	// generation host, with the same declaration names, symbols and ceilings.
 	"backend/internal/protocol/manifest_adapter.go:media.url-rewrite:mediaReferencesFromManifestValue:dataUrl":                          1,
 	"backend/internal/protocol/result_rules.go:media.url-rewrite:MediaResultOutput:dataUrl":                                             1,
 	"backend/internal/app/generation_engine.go:media.ingest:generationHost.DownloadExternal:getProviderExternalBinary":                  1,
 	"backend/internal/app/provider_http_client.go:media.ingest:getProviderExternalBinary:getProviderExternalBinary":                     1,
 	"backend/internal/app/provider_http_client.go:media.ingest:sameProviderOrigin:SameProviderOrigin":                                   1,
-	"backend/internal/app/provider_image.go:media.ingest:downloadLegacyImage:downloadLegacyImage":                                       1,
-	"backend/internal/app/provider_image.go:media.ingest:downloadLegacyImage:downloadTaskMedia":                                         1,
-	"backend/internal/app/provider_image.go:media.ingest:downloadLegacyImage:getProviderExternalBinary":                                 1,
-	"backend/internal/app/provider_image.go:media.ingest:finishLegacyImageResult:downloadLegacyImage":                                   1,
+	"backend/internal/app/generation_engine.go:media.ingest:downloadLegacyImage:downloadLegacyImage":                                    1,
+	"backend/internal/app/generation_engine.go:media.ingest:downloadLegacyImage:downloadTaskMedia":                                      1,
+	"backend/internal/app/generation_engine.go:media.ingest:downloadLegacyImage:getProviderExternalBinary":                              1,
+	"backend/internal/app/generation_engine.go:media.ingest:finishLegacyImageResult:downloadLegacyImage":                                1,
 	"backend/internal/app/provider_video.go:media.ingest:runVideoTaskWithPolicy:getProviderExternalBinary":                              1,
 	"backend/internal/app/resource_generated.go:media.ingest:Service.persistGeneratedMediaResult:persistGeneratedMediaResultMode":       1,
 	"backend/internal/app/resource_generated.go:media.ingest:Service.persistLegacyGeneratedMediaResult:persistGeneratedMediaResultMode": 1,

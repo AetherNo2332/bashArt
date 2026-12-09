@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"yingce/backend/internal/plugincenter"
 
 	"yingce/backend/internal/protocol"
 )
@@ -107,7 +108,7 @@ func TestBuiltInPaymentPackageUpgradeSelectsNewRuntimeDigest(t *testing.T) {
 		ID: "test-payment-runtime", Raw: oldPkg.ManifestRaw, Source: PluginOriginOfficial,
 		FileName: "test-payment-runtime.yingce-plugin", PackagePath: oldDigest + ".yingce-plugin", PackageSHA256: oldDigest,
 	}}
-	if err := (&pluginRuntime{registryPath: filepath.Join(dataDir, "plugin_registry.json")}).writeRegistry(registry); err != nil {
+	if err := plugincenter.WriteRegistry(filepath.Join(dataDir, "plugin_registry.json"), registry); err != nil {
 		t.Fatal(err)
 	}
 
@@ -122,7 +123,7 @@ func TestBuiltInPaymentPackageUpgradeSelectsNewRuntimeDigest(t *testing.T) {
 	}
 
 	assertPaymentRuntimeProvider(t, filepath.Join(packageDir, "runtime", newDigest), []byte("new-provider"))
-	for _, plugin := range center.list() {
+	for _, plugin := range center.List() {
 		if plugin.Manifest.ID == "test-payment-runtime" {
 			if plugin.SHA256 != newDigest {
 				t.Fatalf("upgraded plugin digest = %q, want %q", plugin.SHA256, newDigest)
@@ -161,7 +162,7 @@ func TestPaymentRuntimeReadyAcceptsTaggedBackend(t *testing.T) {
 	if !bytes.Equal(actual, []byte("darwin-provider")) {
 		t.Fatalf("tagged runtime provider = %q", actual)
 	}
-	if !paymentRuntimeReady(runtimeDir, pluginHash(packageData), "backend/provider") {
+	if !plugincenter.PaymentRuntimeReady(runtimeDir, pluginHash(packageData), "backend/provider") {
 		t.Fatal("tagged payment runtime was not marked ready")
 	}
 }
@@ -185,7 +186,7 @@ func TestPaymentRuntimeFromPackageExtractsOnlyHostArtifacts(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(other))); !os.IsNotExist(err) {
 		t.Fatalf("non-host provider must not be extracted: %v", err)
 	}
-	if !paymentRuntimeReady(root, digest, "backend/provider") {
+	if !plugincenter.PaymentRuntimeReady(root, digest, "backend/provider") {
 		t.Fatal("runtime must be marked ready")
 	}
 	// 就绪后即使传入损坏的包字节也直接复用：摘要与就绪标记一一对应，调用方已对原始字节校验摘要。

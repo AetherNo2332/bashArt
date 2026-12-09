@@ -2,10 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"mime"
 	"net/http"
+	"os"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/provider/legacymedia"
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/generation/polling"
@@ -354,4 +359,77 @@ func (h *generationHost) PostProcessTextResult(userID string, input generation.I
 		return prompts.ValidatePromptTemplateResult(promptTemplateOperation, result)
 	}
 	return nil
+}
+
+func providerGeneratedFileLimit(ctx context.Context) (int64, error) {
+	metadata, ok := ctx.Value(providerAnalyticsKey{}).(providerAnalyticsContext)
+	if !ok || metadata.Service == nil {
+		return maxProviderResponseBytes, nil
+	}
+	policy, err := metadata.Service.Platform().RuntimePolicy()
+	if err != nil {
+		return 0, fmt.Errorf("读取生成资源限制失败：%w", err)
+	}
+	return kernel.Megabytes(policy.Resource.GeneratedFileMB), nil
+}
+
+func validateLegacyAudioBinding(input canvasGenerationInput) error {
+	if resolved, ok := input.Metadata["resolvedCharacterVersions"].([]interface{}); ok && len(resolved) > 0 {
+		voiceKey := metadataString(input.Metadata, "resolvedCharacterVoiceKey")
+		if voiceKey == "" || strings.TrimSpace(input.Config.AudioVoice) != voiceKey {
+			return errors.New("角色配音缺少已解析的声音绑定")
+		}
+	}
+	return nil
+}
+func legacyMediaRuntime() *legacymedia.Runtime {
+	return &legacymedia.Runtime{
+		PostJSON: postJSON, GetJSON: getJSON, PostBinary: postBinary, GetBinary: getBinary, GetExternalBinary: getExternalBinary,
+		PostGeminiJSON: postGeminiJSON, PostForm: postForm, DoJSON: doJSON,
+		GeneratedFileLimit: providerGeneratedFileLimit, FormatStorageLimit: formatStorageLimit,
+		PollingDeadline: providerPollingDeadline, ResumedProviderRequestID: resumedProviderRequestID, WithProviderRequestKind: withProviderRequestKind,
+		RunDeclarative:       runDeclarativeProtocolTask,
+		RecoverProtocolMedia: recoverProtocolMedia, MaxResponseBytes: maxProviderResponseBytes,
+		FinishImageResult: finishLegacyImageResult, ValidateAudioBinding: validateLegacyAudioBinding,
+	}
+}
+
+func finishLegacyImageResult(ctx context.Context, config providerConfig, references []protocol.MediaReference) (map[string]interface{}, error) {
+	return legacyMediaRuntime().FinishLegacyImageResult(ctx, config, references, downloadLegacyImage)
+}
+
+func downloadLegacyImage(ctx context.Context, config providerConfig, value string, limit int64) ([]byte, string, error) {
+	if len(value) > 16_384 || !isPublicMediaURL(value) {
+		return nil, "", errors.New("上游图片地址无效")
+	}
+	data, mimeType, err := func() ([]byte, string, error) {
+		metadata, _ := ctx.Value(providerAnalyticsKey{}).(providerAnalyticsContext)
+		if metadata.Service == nil {
+			return getProviderExternalBinary(withProviderRequestKind(ctx, "download"), config, value)
+		}
+		name, mimeType, err := metadata.Service.downloadTaskMedia(ctx, config, value, "image")
+		if err != nil {
+			return nil, "", err
+		}
+		path := metadata.Service.mediaTempPath(name)
+		defer os.Remove(path)
+		file, err := os.Open(path)
+		if err != nil {
+			return nil, "", err
+		}
+		defer file.Close()
+		data, err := readProviderResponseBody(file, limit, mimeType, nil)
+		return data, mimeType, err
+	}()
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, "", context.DeadlineExceeded
+		}
+		return nil, "", mediaDownloadLogError(err)
+	}
+	mimeType, _, err = mime.ParseMediaType(normalizedMediaMimeType(mimeType, data))
+	if err != nil || len(data) == 0 || int64(len(data)) > limit || strings.HasPrefix(http.DetectContentType(data), "text/") || !strings.HasPrefix(mimeType, "image/") {
+		return nil, "", errors.New("上游图片结果不是有效的图片")
+	}
+	return data, mimeType, nil
 }

@@ -60,6 +60,14 @@ func (s *Service) fillDramaSegmentViews(projectID string, p *model.DramaProducti
 // dramaSegmentDraft 是一个剧情段的镜头分组与撰写素材；分段规则本体在 internal/drama。
 type dramaSegmentDraft = dramadomain.SegmentDraft
 
+// Remaining app consumers use these legacy names; the rules are owned by drama.
+var dramaTaskResource = dramadomain.TaskResource
+var dramaRenderSize = dramadomain.RenderSize
+var buildDramaTimeline = dramadomain.BuildTimeline
+var dramaMediaHeld = dramadomain.MediaHeld
+
+const dramaMaxDialogueRunes = dramadomain.MaxDialogueRunes
+
 // buildDramaSegmentDrafts 按镜头的 SegmentIndex 分段。参考图编号依次为角色、道具、场景，各自按首次出场顺序排列；
 // 用户为某段手动指定过参考图时（rows 里 reference_cast_ids_json 非空），按用户给的顺序与集合编号。
 func buildDramaSegmentDrafts(settings DramaSettings, meta dramaBibleMeta, shots []model.DramaShot, castByID map[string]model.DramaCast, rows []model.DramaSegment) []dramaSegmentDraft {
@@ -310,4 +318,90 @@ func (s *Service) fillDramaSegmentWaits(settings DramaSettings, p *model.DramaPr
 		view.VideoWait = firstNonEmpty(dramaVideoWaitReason(settings, p, &detail.Episode, rows, i, detail.Shots, lookup), "排队中，等待调度提交")
 	}
 	return nil
+}
+
+func (r *dramaRun) dispatch() error {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	return dramaTickError(tick.Dispatch())
+}
+func (r *dramaRun) handleDramaDispatchError(job *model.DramaJob, err error) (bool, error) {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	value, err := tick.HandleDramaDispatchError(job, err)
+	return value, dramaTickError(err)
+}
+func (r *dramaRun) manualMedia() bool {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	return tick.ManualMedia()
+}
+func (r *dramaRun) assetsReleased() bool {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	return tick.AssetsReleased()
+}
+func (r *dramaRun) mediaHeld(episode *model.DramaEpisode) bool {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	return tick.MediaHeld(episode)
+}
+func (r *dramaRun) sampleBlocked(episode *model.DramaEpisode) bool {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	return tick.SampleBlocked(episode)
+}
+func (r *dramaRun) advanceEpisode(e *model.DramaEpisode, loadedStage string) error {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	return dramaTickError(tick.AdvanceEpisode(e, loadedStage))
+}
+func (r *dramaRun) advanceDramaReview(e *model.DramaEpisode, segments []model.DramaSegment) error {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	return dramaTickError(tick.AdvanceDramaReview(e, segments))
+}
+func (r *dramaRun) enqueueSegmentVideos(e *model.DramaEpisode, segments []model.DramaSegment, requestedOnly bool) (bool, error) {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	value, err := tick.EnqueueSegmentVideos(e, segments, requestedOnly)
+	return value, dramaTickError(err)
+}
+func (r *dramaRun) advanceDramaPrompts(e *model.DramaEpisode, segments []model.DramaSegment) error {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	return dramaTickError(tick.AdvanceDramaPrompts(e, segments))
+}
+func (r *dramaRun) advanceDramaScript(e *model.DramaEpisode, label string) (bool, error) {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	value, err := tick.AdvanceDramaScript(e, label)
+	return value, dramaTickError(err)
+}
+func (r *dramaRun) backfillEpisodeTails(e *model.DramaEpisode, segments []model.DramaSegment) ([]model.DramaSegment, error) {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	value, err := tick.BackfillEpisodeTails(e, segments)
+	return value, dramaTickError(err)
+}
+func (r *dramaRun) enqueueParallelSegmentVideos(e *model.DramaEpisode, segments []model.DramaSegment, requestedOnly bool) (bool, error) {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	value, err := tick.EnqueueParallelSegmentVideos(e, segments, requestedOnly)
+	return value, dramaTickError(err)
+}
+func (r *dramaRun) castLookup(id string) (model.DramaCast, bool) {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	return tick.CastLookup(id)
+}
+func (r *dramaRun) markRunning(job *model.DramaJob) error {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	return dramaTickError(tick.MarkRunning(job))
+}
+func (r *dramaRun) applyJob(job *model.DramaJob, task *model.Task) error {
+	tick := r.dramaTick()
+	defer r.syncDramaTick(tick)
+	return dramaTickError(tick.ApplyJob(job, task))
 }

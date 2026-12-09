@@ -162,7 +162,7 @@ func TestRunVideoTaskUsesDeclarativeAgnesJSONProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newPluginRuntime() error = %v", err)
 	}
-	adapter, ok := center.registrySnapshot().Resolve("agnes-video")
+	adapter, ok := center.RegistrySnapshot().Resolve("agnes-video")
 	if !ok {
 		t.Fatal("declarative Agnes adapter is missing")
 	}
@@ -213,7 +213,7 @@ func TestRunVideoTaskUsesDeclarativeAgnesJSONProtocol(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ctx := generation.WithProtocolRegistry(context.Background(), center.registrySnapshot())
+	ctx := generation.WithProtocolRegistry(context.Background(), center.RegistrySnapshot())
 	result, err := runVideoTaskForTest(ctx, canvasGenerationInput{
 		Mode:            "video",
 		Prompt:          "make it move",
@@ -261,7 +261,7 @@ func TestRunVideoTaskDownloadsAuthenticatedDeclarativeResult(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ctx := generation.WithProtocolRegistry(context.Background(), center.registrySnapshot())
+	ctx := generation.WithProtocolRegistry(context.Background(), center.RegistrySnapshot())
 	result, err := runVideoTaskForTest(ctx, canvasGenerationInput{
 		Mode: "video", Prompt: "cinematic shot",
 		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", InterfaceType: "newapi", Model: "sora-2", VideoSeconds: "5", Size: "1280x720"},

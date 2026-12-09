@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"yingce/backend/internal/plugincenter"
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/protocol"
@@ -71,7 +72,7 @@ func TestGenerationEngineReadsLatestRegistrySnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := &pluginRuntime{registry: initial}
+	runtime := plugincenter.NewSnapshot(nil, initial)
 	service := &Service{pluginRuntime: runtime}
 	engine := service.GenerationEngine()
 	if engine.ProtocolRegistry() != initial {
@@ -81,15 +82,11 @@ func TestGenerationEngineReadsLatestRegistrySnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime.mu.Lock()
-	runtime.registry = replacement
-	runtime.mu.Unlock()
+	runtime.SetRegistry(replacement)
 	if service.GenerationEngine() != engine || engine.ProtocolRegistry() != replacement {
 		t.Fatal("existing engine must read the replacement registry")
 	}
-	runtime.mu.Lock()
-	runtime.registry = nil
-	runtime.mu.Unlock()
+	runtime.SetRegistry(nil)
 	if engine.ProtocolRegistry() != generation.LoadOfficialFallbackRegistry() {
 		t.Fatal("missing plugin registry must use the official fallback registry")
 	}

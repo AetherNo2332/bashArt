@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
@@ -13,10 +14,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime FeatureGate) {
+func RegisterPluginRoutes(r *gin.RouterGroup, ports PluginPorts, runtime FeatureGate) {
+	svc := ports.Management
 	statusRoutes := r.Group("/plugins")
 	statusRoutes.GET("/status", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Access)
 		if err != nil {
 			failService(c, err)
 			return
@@ -35,7 +37,7 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 	})
 	adminRoutes := r.Group("/admin/plugins")
 	adminRoutes.GET("", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Access)
 		if err != nil {
 			failService(c, err)
 			return
@@ -45,10 +47,15 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"plugins": svc.Plugins(), "states": states})
+		plugins, err := svc.PluginsRaw()
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"plugins": plugins, "states": states})
 	})
 	adminRoutes.PUT("/:id/availability", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Access)
 		if err != nil {
 			failService(c, err)
 			return
@@ -68,16 +75,16 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 		ok(c, gin.H{"state": state})
 	})
 	pluginRoutes := r.Group("/plugins")
-	pluginRoutes.Use(requirePluginCenterAccess(svc, runtime))
+	pluginRoutes.Use(requirePluginCenterAccess(ports.Access, runtime))
 	// The frontend plugin center is the single management surface. Protocol
 	// plugins are returned as kind=protocol records alongside UI plugins.
 	pluginRoutes.GET("", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Access)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		plugins, err := svc.PluginsForUser(user)
+		plugins, err := svc.PluginsForUserRaw(user)
 		if err != nil {
 			failService(c, err)
 			return
@@ -90,21 +97,26 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 		ok(c, gin.H{"plugins": plugins, "states": states})
 	})
 	pluginRoutes.GET("/catalog", func(c *gin.Context) {
-		if _, err := currentUser(c, svc); err != nil {
+		if _, err := currentUser(c, ports.Access); err != nil {
 			failService(c, err)
 			return
 		}
 		scope := strings.TrimSpace(c.DefaultQuery("scope", "user.custom-channel"))
 		capability := strings.TrimSpace(c.Query("capability"))
-		ok(c, gin.H{"providers": svc.PluginProviderCatalog(scope, capability, false)})
-	})
-	pluginRoutes.POST("", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		providers, err := svc.PluginProviderCatalogRaw(scope, capability, false)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.RequireAdmin(user); err != nil {
+		ok(c, gin.H{"providers": providers})
+	})
+	pluginRoutes.POST("", func(c *gin.Context) {
+		user, err := currentUser(c, ports.Access)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		if err := ports.Access.RequireAdmin(user); err != nil {
 			failService(c, err)
 			return
 		}
@@ -127,7 +139,7 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		plugin, err := svc.InstallPluginForAdmin(user, data, fileName)
+		plugin, err := svc.InstallPluginForAdminRaw(user, data, fileName)
 		if err != nil {
 			failService(c, err)
 			return
@@ -135,18 +147,27 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 		ok(c, gin.H{"plugin": plugin})
 	})
 	pluginRoutes.GET("/:id/package", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Access)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		visiblePlugins, err := svc.PluginsForUser(user)
+		visiblePlugins, err := svc.PluginsForUserRaw(user)
 		if err != nil {
+			failService(c, err)
+			return
+		}
+		var visibleView []struct {
+			Manifest struct {
+				ID string `json:"id"`
+			} `json:"manifest"`
+		}
+		if err := json.Unmarshal(visiblePlugins, &visibleView); err != nil {
 			failService(c, err)
 			return
 		}
 		visible := false
-		for _, plugin := range visiblePlugins {
+		for _, plugin := range visibleView {
 			if plugin.Manifest.ID == c.Param("id") {
 				visible = true
 				break
@@ -168,10 +189,10 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 		c.Header("Content-Disposition", "attachment; filename=\""+strings.ReplaceAll(fileName, "\"", "")+"\"")
 		c.Data(http.StatusOK, "application/zip", data)
 	})
-	pluginRoutes.POST("/:id/enable", pluginToggle(svc, true))
-	pluginRoutes.POST("/:id/disable", pluginToggle(svc, false))
+	pluginRoutes.POST("/:id/enable", pluginToggle(ports, true))
+	pluginRoutes.POST("/:id/disable", pluginToggle(ports, false))
 	pluginRoutes.PUT("/:id/activation", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Access)
 		if err != nil {
 			failService(c, err)
 			return
@@ -191,12 +212,12 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 		ok(c, gin.H{"state": state})
 	})
 	pluginRoutes.DELETE("/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Access)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.RequireAdmin(user); err != nil {
+		if err := ports.Access.RequireAdmin(user); err != nil {
 			failService(c, err)
 			return
 		}
@@ -207,11 +228,16 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 		ok(c, gin.H{"deleted": true})
 	})
 
+	registerEaglePluginRoutes(pluginRoutes, ports)
+}
+
+func registerEaglePluginRoutes(pluginRoutes *gin.RouterGroup, ports PluginPorts) {
+
 	pluginRoutes.GET("/eagle/library", func(c *gin.Context) {
-		if _, allowed := requireEnabledPlugin(c, svc, service.PluginEagleAssetConnector); !allowed {
+		if _, allowed := requireEnabledPlugin(c, ports.Access, service.PluginEagleAssetConnector); !allowed {
 			return
 		}
-		library, err := svc.EagleLibrary(c.Query("baseUrl"))
+		library, err := ports.Eagle.EagleLibrary(c.Query("baseUrl"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -220,12 +246,12 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 		ok(c, gin.H{"library": library})
 	})
 	pluginRoutes.GET("/eagle/items", func(c *gin.Context) {
-		if _, allowed := requireEnabledPlugin(c, svc, service.PluginEagleAssetConnector); !allowed {
+		if _, allowed := requireEnabledPlugin(c, ports.Access, service.PluginEagleAssetConnector); !allowed {
 			return
 		}
 		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "60"))
 		offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
-		items, err := svc.EagleItems(c.Query("baseUrl"), service.EagleItemQuery{FolderID: c.Query("folderId"), Keyword: c.Query("keyword"), Limit: limit, Offset: offset})
+		items, err := ports.Eagle.EagleItems(c.Query("baseUrl"), service.EagleItemQuery{FolderID: c.Query("folderId"), Keyword: c.Query("keyword"), Limit: limit, Offset: offset})
 		if err != nil {
 			failService(c, err)
 			return
@@ -233,10 +259,10 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 		ok(c, gin.H{"items": items})
 	})
 	pluginRoutes.GET("/eagle/items/:itemId/file", func(c *gin.Context) {
-		if _, allowed := requireEnabledPlugin(c, svc, service.PluginEagleAssetConnector); !allowed {
+		if _, allowed := requireEnabledPlugin(c, ports.Access, service.PluginEagleAssetConnector); !allowed {
 			return
 		}
-		file, err := svc.OpenEagleItemFile(c.Query("baseUrl"), c.Param("itemId"))
+		file, err := ports.Eagle.OpenEagleItemFile(c.Query("baseUrl"), c.Param("itemId"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -248,10 +274,10 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 		c.DataFromReader(http.StatusOK, file.Size, file.MimeType, file.Body, nil)
 	})
 	pluginRoutes.GET("/eagle/items/:itemId/thumbnail", func(c *gin.Context) {
-		if _, allowed := requireEnabledPlugin(c, svc, service.PluginEagleAssetConnector); !allowed {
+		if _, allowed := requireEnabledPlugin(c, ports.Access, service.PluginEagleAssetConnector); !allowed {
 			return
 		}
-		file, err := svc.OpenEagleItemThumbnail(c.Query("baseUrl"), c.Param("itemId"))
+		file, err := ports.Eagle.OpenEagleItemThumbnail(c.Query("baseUrl"), c.Param("itemId"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -262,7 +288,7 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 		c.DataFromReader(http.StatusOK, file.Size, file.MimeType, file.Body, nil)
 	})
 	pluginRoutes.POST("/eagle/items", func(c *gin.Context) {
-		if _, allowed := requireEnabledPlugin(c, svc, service.PluginEagleAssetConnector); !allowed {
+		if _, allowed := requireEnabledPlugin(c, ports.Access, service.PluginEagleAssetConnector); !allowed {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 160<<20)
@@ -271,7 +297,7 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		item, err := svc.AddEagleItem(c.Query("baseUrl"), request)
+		item, err := ports.Eagle.AddEagleItem(c.Query("baseUrl"), request)
 		if err != nil {
 			failService(c, err)
 			return
@@ -279,7 +305,7 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 		ok(c, gin.H{"item": item})
 	})
 	pluginRoutes.POST("/eagle/folders", func(c *gin.Context) {
-		if _, allowed := requireEnabledPlugin(c, svc, service.PluginEagleAssetConnector); !allowed {
+		if _, allowed := requireEnabledPlugin(c, ports.Access, service.PluginEagleAssetConnector); !allowed {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
@@ -291,7 +317,7 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		if err := svc.CreateEagleFolder(c.Query("baseUrl"), request.Name, request.ParentID); err != nil {
+		if err := ports.Eagle.CreateEagleFolder(c.Query("baseUrl"), request.Name, request.ParentID); err != nil {
 			failService(c, err)
 			return
 		}
@@ -299,7 +325,7 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime Feat
 	})
 }
 
-func requirePluginCenterAccess(svc *service.Service, runtime FeatureGate) gin.HandlerFunc {
+func requirePluginCenterAccess(svc CurrentUserReader, runtime FeatureGate) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -320,18 +346,18 @@ func requirePluginCenterAccess(svc *service.Service, runtime FeatureGate) gin.Ha
 	}
 }
 
-func pluginToggle(svc *service.Service, enabled bool) gin.HandlerFunc {
+func pluginToggle(ports PluginPorts, enabled bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Access)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.RequireAdmin(user); err != nil {
+		if err := ports.Access.RequireAdmin(user); err != nil {
 			failService(c, err)
 			return
 		}
-		state, err := svc.SetPluginPlatformAvailability(user, c.Param("id"), enabled)
+		state, err := ports.Management.SetPluginPlatformAvailability(user, c.Param("id"), enabled)
 		if err != nil {
 			failService(c, err)
 			return
@@ -340,7 +366,7 @@ func pluginToggle(svc *service.Service, enabled bool) gin.HandlerFunc {
 	}
 }
 
-func requireEnabledPlugin(c *gin.Context, svc *service.Service, pluginID string) (*model.User, bool) {
+func requireEnabledPlugin(c *gin.Context, svc PluginAccessPort, pluginID string) (*model.User, bool) {
 	user, err := currentUser(c, svc)
 	if err == nil {
 		err = svc.RequirePluginForUser(user.ID, pluginID)

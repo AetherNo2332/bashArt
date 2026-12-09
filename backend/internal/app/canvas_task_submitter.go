@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	canvasdomain "yingce/backend/internal/canvas"
 	canvascmd "yingce/backend/internal/canvas/commands"
 	canvasmaterializer "yingce/backend/internal/canvas/materializer"
 	"yingce/backend/internal/correlation"
@@ -286,3 +287,5 @@ func (s *Service) startCanvasMaterializer() {
 		}
 	})
 }
+
+var canvasPlatformSubmission = canvasdomain.PlatformSubmission

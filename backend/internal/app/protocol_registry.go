@@ -3,10 +3,9 @@ package app
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
+	"yingce/backend/internal/plugincenter"
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
@@ -110,7 +109,7 @@ func operationSummaryPtr(operation *protocol.ManifestOperation) string {
 
 func (s *Service) protocolRegistry() *protocol.Registry {
 	if s.pluginRuntime != nil {
-		if registry := s.pluginRuntime.registrySnapshot(); registry != nil {
+		if registry := s.pluginRuntime.RegistrySnapshot(); registry != nil {
 			return registry
 		}
 	}
@@ -146,7 +145,7 @@ func (s *Service) Plugins() []PluginView {
 	if s.pluginRuntime == nil {
 		return []PluginView{}
 	}
-	items := s.pluginRuntime.list()
+	items := s.pluginRuntime.List()
 	for index := range items {
 		items[index].Management = pluginManagementFromView(items[index])
 	}
@@ -188,7 +187,7 @@ func (s *Service) InstallPlugin(data []byte, fileName string) (PluginView, error
 	if err := s.ensurePaymentPluginLifecycle(parsed.Manifest); err != nil {
 		return PluginView{}, err
 	}
-	plugin, err := s.pluginRuntime.install(data, fileName)
+	plugin, err := s.pluginRuntime.Install(data, fileName)
 	if err == nil {
 		s.invalidateRouteCatalog()
 		s.refreshPaymentRegistry()
@@ -230,27 +229,14 @@ func (s *Service) PluginPackage(id string) ([]byte, string, error) {
 	if s.pluginRuntime == nil {
 		return nil, "", fmt.Errorf("插件运行时未初始化")
 	}
-	s.pluginRuntime.mu.RLock()
-	record, ok := s.pluginRuntime.plugins[strings.TrimSpace(id)]
-	s.pluginRuntime.mu.RUnlock()
-	if !ok {
-		return nil, "", fmt.Errorf("插件 %q 不存在", id)
-	}
-	if record.PackagePath == "" {
-		return nil, "", fmt.Errorf("插件 %q 没有可下载的包文件", id)
-	}
-	data, err := os.ReadFile(filepath.Join(s.pluginRuntime.packageDir, filepath.Base(record.PackagePath)))
-	if err != nil {
-		return nil, "", fmt.Errorf("读取插件包失败：%w", err)
-	}
-	return data, record.FileName, nil
+	return s.pluginRuntime.Package(id)
 }
 
 func (s *Service) SetPluginEnabled(id string, enabled bool) (PluginView, error) {
 	if s.pluginRuntime == nil {
 		return PluginView{}, fmt.Errorf("插件运行时未初始化")
 	}
-	plugin, err := s.pluginRuntime.setEnabled(id, enabled)
+	plugin, err := s.pluginRuntime.SetEnabled(id, enabled)
 	if err == nil {
 		s.invalidateRouteCatalog()
 		s.refreshPaymentRegistry()
@@ -265,7 +251,7 @@ func (s *Service) UninstallPlugin(id string) error {
 	if err := s.ensurePaymentPluginCanBeRemoved(id); err != nil {
 		return err
 	}
-	err := s.pluginRuntime.uninstall(id)
+	err := s.pluginRuntime.Uninstall(id)
 	if err == nil {
 		s.invalidateRouteCatalog()
 		s.refreshPaymentRegistry()
@@ -277,9 +263,7 @@ func (s *Service) ensurePaymentPluginLifecycle(next protocol.Manifest) error {
 	if s.repo == nil || s.pluginRuntime == nil || len(next.Contributes.PaymentProviders) == 0 {
 		return nil
 	}
-	s.pluginRuntime.mu.RLock()
-	current, exists := s.pluginRuntime.plugins[next.Metadata.ID]
-	s.pluginRuntime.mu.RUnlock()
+	current, exists := s.pluginRuntime.RecordSnapshot(next.Metadata.ID)
 	if !exists {
 		return nil
 	}
@@ -304,9 +288,7 @@ func (s *Service) ensurePaymentPluginCanBeRemoved(id string) error {
 	if s.repo == nil || s.pluginRuntime == nil {
 		return nil
 	}
-	s.pluginRuntime.mu.RLock()
-	record, exists := s.pluginRuntime.plugins[strings.TrimSpace(id)]
-	s.pluginRuntime.mu.RUnlock()
+	record, exists := s.pluginRuntime.RecordSnapshot(strings.TrimSpace(id))
 	if !exists {
 		return nil
 	}
@@ -331,7 +313,7 @@ func (s *Service) refreshPaymentRegistry() {
 	if s.pluginRuntime == nil {
 		return
 	}
-	if registry := s.pluginRuntime.paymentRegistrySnapshot(); registry != nil {
+	if registry := s.pluginRuntime.PaymentRegistrySnapshot(); registry != nil {
 		s.registrationMu.Lock()
 		s.paymentRegistry = registry
 		s.registrationMu.Unlock()
@@ -353,3 +335,20 @@ func (s *Service) UninstallPluginForAdmin(actor *model.User, id string) error {
 	}
 	return s.appendAdminAudit(actor, "plugin.uninstall", "plugin", id, "卸载自定义插件", nil)
 }
+
+type PluginView = plugincenter.PluginView
+type PluginManifestView = plugincenter.PluginManifestView
+type pluginRuntime = plugincenter.Runtime
+type pluginRecord = plugincenter.Record
+type pluginRegistryRecord = plugincenter.RegistryRecord
+
+const paymentRuntimeReadyFile = ".ready"
+
+var (
+	newPluginRuntime                     = plugincenter.New
+	officialPluginPackageDir             = plugincenter.OfficialPluginPackageDir
+	materializePaymentBackend            = plugincenter.MaterializePaymentBackend
+	materializePaymentBackendFromPackage = plugincenter.MaterializePaymentBackendFromPackage
+	pluginHash                           = plugincenter.PackageHash
+	isPaymentPluginManifest              = plugincenter.IsPaymentPluginManifest
+)

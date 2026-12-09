@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"yingce/backend/internal/redact"
+	"yingce/backend/internal/task/runtime"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/observability"
@@ -485,3 +487,11 @@ func boundedDiagnosticInt64(value int64, min int64, max int64) int64 {
 	}
 	return value
 }
+
+var redactDiagnosticHeaders = redact.RedactDiagnosticHeaders
+
+var (
+	upstreamAddressLinkPlaceholder = taskruntime.LinkPlaceholder
+	upstreamAddressHostPlaceholder = taskruntime.HostPlaceholder
+	redactUpstreamAddress          = taskruntime.RedactUpstreamAddress
+)

@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"testing"
+	"yingce/backend/internal/plugincenter"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
@@ -115,11 +116,13 @@ func TestPluginsForUserKeepsOfficialApplicationsAndHidesManagedPlugins(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc.pluginRuntime = &pluginRuntime{plugins: map[string]pluginRecord{
-		"bundled":  {Source: "bundled", Metadata: protocol.Metadata{ID: "bundled", Name: "系统协议", Version: "1"}},
-		"uploaded": {Source: "uploaded", Metadata: protocol.Metadata{ID: "uploaded", Name: "自定义协议", Version: "1"}},
-		"app":      {Source: "bundled", Metadata: protocol.Metadata{ID: WorkflowPluginRunningHub, Name: "官方应用", Version: "1"}},
-	}}
+	svc.pluginRuntime = plugincenter.NewSnapshot([]pluginRecord{
+		{Source: "bundled", Metadata: protocol.Metadata{ID: "bundled", Name: "系统协议", Version: "1"}},
+
+		{Source: "uploaded", Metadata: protocol.Metadata{ID: "uploaded", Name: "自定义协议", Version: "1"}},
+
+		{Source: "bundled", Metadata: protocol.Metadata{ID: WorkflowPluginRunningHub, Name: "官方应用", Version: "1"}},
+	}, nil)
 
 	visibleToUser, err := svc.PluginsForUser(&model.User{ID: "user-1", Role: model.UserRoleUser})
 	if err != nil {

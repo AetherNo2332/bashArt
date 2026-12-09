@@ -32,7 +32,7 @@ type ResolveBillingBatchResult = billing.ResolveBillingBatchResult
 type tokenBillingEstimate struct {
 	InputTokens  int64
 	OutputTokens int64
-	Video        *VideoTokenEstimate
+	Video        *billing.VideoTokenEstimate
 	// ReferenceVideos 与计费方式无关地描述参考视频，按秒和 Token 都据此决定是否计入参考视频。
 	ReferenceVideos referenceVideoUsage
 	Err             error

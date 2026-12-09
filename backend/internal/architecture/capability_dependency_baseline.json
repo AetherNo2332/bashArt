@@ -66,10 +66,6 @@
       "reason": "pre-existing O3 debt before the capability guard: capability package internal/channeladmin must not import repository package internal/repository; clear with the owning package migration"
     },
     {
-      "id": "internal/generation/types.go->yingce/backend/internal/platform",
-      "reason": "pre-existing O3 debt before the capability guard: capability package internal/generation must not import business_domain package internal/platform; clear with the owning package migration"
-    },
-    {
       "id": "internal/inspirations/service.go->yingce/backend/internal/repository",
       "reason": "pre-existing O3 debt before the capability guard: capability package internal/inspirations must not import repository package internal/repository; clear with the owning package migration"
     },

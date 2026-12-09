@@ -2,8 +2,8 @@ package logicalmodel
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"yingce/backend/internal/generation"
@@ -111,11 +111,7 @@ func mergeImageParameterDefaults(parameters []protocol.ImageParameter, defaults 
 }
 
 func resolveImageParameterValues(parameters []protocol.ImageParameter, values map[string]any) (map[string]any, error) {
-	result, violation := resolveImageParameterValuesDetailed(parameters, values)
-	if violation != nil {
-		return nil, kernel.BadAuthRequest(violation.Message)
-	}
-	return result, nil
+	return generation.ResolveImageParameterValues(parameters, values)
 }
 
 type imageParameterViolation struct {
@@ -125,77 +121,18 @@ type imageParameterViolation struct {
 }
 
 func resolveImageParameterValuesDetailed(parameters []protocol.ImageParameter, values map[string]any) (map[string]any, *imageParameterViolation) {
-	allowed := enabledImageParameters(parameters)
-	result := generation.ImageParameterDefaults(parameters)
-	for name, value := range values {
-		parameter, ok := allowed[name]
-		if !ok {
-			return nil, &imageParameterViolation{
-				Field: name, Issue: "unsupported_value",
-				Message: "当前图片模型未启用参数：" + name,
-			}
-		}
-		value = generation.ImageParameterValue(parameter, value)
-		if !parameter.Accepts(value) {
-			return nil, &imageParameterViolation{
-				Field: parameter.Name, Issue: "unsupported_value",
-				Message: imageParameterUnsupportedMessage(parameter),
-			}
-		}
-		value = parameter.CanonicalValue(value)
-		if value != nil && value != "" {
-			result[name] = value
-		}
+	result, err := generation.ResolveImageParameterValues(parameters, values)
+	if err == nil {
+		return result, nil
 	}
-	for _, parameter := range parameters {
-		if parameter.IsEnabled() && parameter.Required && (result[parameter.Name] == nil || result[parameter.Name] == "") {
-			return nil, &imageParameterViolation{
-				Field: parameter.Name, Issue: "required",
-				Message: "请填写图片参数：" + parameter.Label,
-			}
-		}
+	var modelErr *kernel.ModelError
+	if errors.As(err, &modelErr) {
+		field, _ := modelErr.Details["field"].(string)
+		issue, _ := modelErr.Details["issue"].(string)
+		message, _ := modelErr.Details["message"].(string)
+		return nil, &imageParameterViolation{Field: field, Issue: issue, Message: message}
 	}
-	return result, nil
-}
-
-func enabledImageParameters(parameters []protocol.ImageParameter) map[string]protocol.ImageParameter {
-	result := make(map[string]protocol.ImageParameter)
-	for _, parameter := range parameters {
-		if parameter.IsEnabled() {
-			result[parameter.Name] = parameter
-		}
-	}
-	return result
-}
-
-func imageParameterUnsupportedMessage(parameter protocol.ImageParameter) string {
-	message := "图片参数超出支持范围：" + parameter.Label
-	if len(parameter.Values) > 0 {
-		values := make([]string, 0, min(len(parameter.Values), 12))
-		for _, value := range parameter.Values[:min(len(parameter.Values), 12)] {
-			values = append(values, fmt.Sprint(value))
-		}
-		message += "；支持值：" + strings.Join(values, "、")
-		if len(parameter.Values) > len(values) {
-			message += "等"
-		}
-	} else if parameter.Min != nil || parameter.Max != nil {
-		message += fmt.Sprintf("；范围：%s-%s", imageParameterBound(parameter.Min), imageParameterBound(parameter.Max))
-	}
-	if parameter.Default != nil {
-		message += "；默认值：" + fmt.Sprint(parameter.Default)
-	}
-	if parameter.Binding == "aspectRatio" && parameter.Encoding == "pixels" {
-		message += "；若使用比例，按 model_list 的 imageSize.presets 选择对应像素尺寸"
-	}
-	return message
-}
-
-func imageParameterBound(value *float64) string {
-	if value == nil {
-		return "不限"
-	}
-	return strconv.FormatFloat(*value, 'f', -1, 64)
+	return nil, &imageParameterViolation{Field: "imageParameters", Message: err.Error()}
 }
 
 type NormalizeConfigFunc func(capability string, protocol string, modelName string, config *generation.ModelCapabilityConfig) (*generation.ModelCapabilityConfig, error)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"yingce/backend/internal/canvas/agentadapter"
 
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/protocol"
@@ -270,4 +271,157 @@ func (p *cloudAgentNodeProjectionHost) channelGenerationCapability(selection clo
 	return cloudAgentProjectionCapability{
 		mode: mode, spec: spec, image: image, video: video, known: true,
 	}, nil
+}
+
+type canvasVideoDurationCapability = canvasruntime.VideoDurationCapability
+type canvasVideoBooleanCapability = canvasruntime.VideoBooleanCapability
+type canvasVideoNodeCapability = canvasruntime.VideoNodeCapability
+
+var canvasVideoSemanticDuration = canvasruntime.CanvasVideoSemanticDuration
+var canvasVideoSemanticAudio = canvasruntime.CanvasVideoSemanticAudio
+var canvasVideoDurationFromConstraint = canvasruntime.CanvasVideoDurationFromConstraint
+var canvasVideoDurationFromProfile = canvasruntime.CanvasVideoDurationFromProfile
+var canvasVideoBooleanFromConstraint = canvasruntime.CanvasVideoBooleanFromConstraint
+var canvasVideoClampDuration = canvasruntime.CanvasVideoClampDuration
+var canvasVideoDurationValid = canvasruntime.CanvasVideoDurationValid
+var canvasVideoResolveRatio = canvasruntime.CanvasVideoResolveRatio
+var canvasVideoResolveResolution = canvasruntime.CanvasVideoResolveResolution
+var canvasVideoResolutionKey = canvasruntime.CanvasVideoResolutionKey
+var canvasVideoSemanticRatios = canvasruntime.CanvasVideoSemanticRatios
+var canvasVideoSemanticRatio = canvasruntime.CanvasVideoSemanticRatio
+var greatestCommonDivisor = canvasruntime.GreatestCommonDivisor
+var optionStringValues = canvasruntime.OptionStringValues
+var optionIntValues = canvasruntime.OptionIntValues
+var canvasVideoStringValues = canvasruntime.CanvasVideoStringValues
+var canvasVideoIntValues = canvasruntime.CanvasVideoIntValues
+var canvasVideoBoolValues = canvasruntime.CanvasVideoBoolValues
+var canvasVideoNumber = canvasruntime.CanvasVideoNumber
+var canvasVideoIntValue = canvasruntime.CanvasVideoIntValue
+var videoProfileDefaultRatio = canvasruntime.VideoProfileDefaultRatio
+var videoProfileDefaultResolution = canvasruntime.VideoProfileDefaultResolution
+var canvasVideoContainsInt = canvasruntime.CanvasVideoContainsInt
+var acceptedSemanticRatio = canvasruntime.AcceptedSemanticRatio
+
+func canvasVideoCapabilityFromSpec(spec CapabilitySpec, defaults map[string]any, profile *VideoCapabilityConfig) canvasVideoNodeCapability {
+	names := []string{"size", "vquality", "videoSeconds", "videoGenerateAudio", "videoWatermark"}
+	options := make([]canvasruntime.VideoModelOption, 0, len(names))
+	for _, name := range names {
+		options = append(options, canvasruntime.VideoModelOption{Name: name, Constraint: spec.Options[name], Default: defaults[name]})
+	}
+	return canvasruntime.VideoCapabilityFromOptions(options, profile)
+}
+func canvasVideoSemanticValues(spec map[string]any) map[string]any {
+	if spec == nil {
+		return nil
+	}
+	video, _ := spec["video"].(map[string]any)
+	input := canvasruntime.VideoSemanticInput{Present: true, Wrapped: video != nil}
+	var duration, audio map[string]any
+	if video != nil {
+		input.Ratios = canvasVideoStringValues(video["ratios"])
+		input.Resolutions = canvasVideoStringValues(video["resolutions"])
+		duration, _ = video["duration"].(map[string]any)
+		audio, _ = video["generateAudio"].(map[string]any)
+	} else {
+		options, _ := spec["options"].(map[string]any)
+		if options == nil {
+			options = spec
+		}
+		size, _ := options["size"].(map[string]any)
+		quality, _ := options["vquality"].(map[string]any)
+		input.Ratios = canvasVideoStringValues(size["values"])
+		input.Resolutions = canvasVideoStringValues(quality["values"])
+		duration, _ = options["videoSeconds"].(map[string]any)
+		audio, _ = options["videoGenerateAudio"].(map[string]any)
+	}
+	input.DurationValues = canvasVideoIntValues(duration["values"])
+	if value, ok := canvasVideoNumber(duration["min"]); ok {
+		input.Min = &value
+	}
+	if value, ok := canvasVideoNumber(duration["max"]); ok {
+		input.Max = &value
+	}
+	if value, ok := canvasVideoNumber(duration["step"]); ok {
+		input.Step = &value
+	}
+	input.Audio = canvasVideoBoolValues(audio["values"])
+	input.AudioSupported, _ = audio["supported"].(bool)
+	out := canvasruntime.ProjectVideoSemanticValues(input)
+	values := map[string]any{}
+	if len(out.Ratios) > 0 {
+		values["aspectRatio"] = out.Ratios
+	}
+	if len(out.Resolutions) > 0 {
+		values["vquality"] = out.Resolutions
+	}
+	if len(out.DurationValues) > 0 {
+		values["seconds"] = out.DurationValues
+	} else if out.Min != nil {
+		seconds := map[string]any{"min": *out.Min}
+		if out.Max != nil {
+			seconds["max"] = *out.Max
+		}
+		if out.Step != nil {
+			seconds["step"] = *out.Step
+		}
+		values["seconds"] = seconds
+	}
+	if out.Audio != nil {
+		values["generateAudio"] = out.Audio
+	}
+	return values
+}
+
+func mapStringValue(values map[string]any, key string) string {
+	if values == nil {
+		return ""
+	}
+	text, _ := values[key].(string)
+	return strings.TrimSpace(text)
+}
+
+func mapValue(values map[string]any, key string) any {
+	if values == nil {
+		return nil
+	}
+	return values[key]
+}
+
+var dedupeStrings = agentadapter.DedupeStrings
+
+func (p *cloudAgentNodeProjectionHost) videoCapability(node map[string]any) (canvasVideoNodeCapability, error) {
+	resolved, err := p.generationCapability(node)
+	if err != nil {
+		return canvasVideoNodeCapability{}, err
+	}
+	if !resolved.known || resolved.mode != "video" {
+		return canvasVideoNodeCapability{}, nil
+	}
+	return canvasVideoCapabilityFromSpec(resolved.spec, resolved.defaults, resolved.video), nil
+}
+
+func (p *cloudAgentNodeProjectionHost) videoAspectRatioRead(node map[string]any, value string) (string, bool) {
+	video, err := p.videoCapability(node)
+	if err != nil || !video.Known {
+		return "", false
+	}
+	ratio, ok := canvasVideoSemanticRatio(value)
+	if ok && containsString(video.Ratios, ratio) {
+		return ratio, true
+	}
+	return "", false
+}
+
+func (p *cloudAgentNodeProjectionHost) videoAspectRatioWrite(node map[string]any, width, height float64) (string, error) {
+	video, err := p.videoCapability(node)
+	if err != nil {
+		return "", err
+	}
+	if !video.Known {
+		return normalizedAspectRatio(width, height), nil
+	}
+	if ratio, ok := acceptedSemanticRatio(video.Ratios, width, height); ok {
+		return ratio, nil
+	}
+	return "", fmt.Errorf("当前模型不支持画幅比例 %s", normalizedAspectRatio(width, height))
 }

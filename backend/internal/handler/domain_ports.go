@@ -49,6 +49,11 @@ type RejectedLoginRecorder interface {
 type CanvasAPIPorts struct {
 	Agent             AgentPorts
 	TaskRead          TaskReadPorts
+	TaskWrite         TaskWritePorts
+	SystemProxy       SystemProxyPorts
+	Plugins           PluginPorts
+	Projects          ProjectPorts
+	Library           LibraryPorts
 	CustomRelay       CustomRelayPorts
 	Platform          PlatformPorts
 	Prompts           PromptsPorts

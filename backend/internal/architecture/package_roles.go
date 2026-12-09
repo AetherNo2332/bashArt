@@ -52,7 +52,7 @@ var packageRoles = map[string]string{
 	"sms": roleCapability, "systeminfo": roleCapability, "task": roleCapability,
 	"taskadapters": roleCapability, "taskcenter": roleCapability, "timeline": roleCapability,
 	"tools": roleCapability, "transcode": roleCapability, "updaterclient": roleCapability,
-	"workbench": roleCapability,
+	"workbench": roleCapability, "plugincenter": roleCapability,
 
 	// business_domain: vertical product domains. drama is pre-registered by the
 	// Stage 1 coordinator before its package lands.

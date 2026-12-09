@@ -85,7 +85,13 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 	promptCatalog := prompts.New(repo, admin)
 	runtime := svc.Platform()
 	execution := agentExecutionAdapter{Service: svc}
+	boundary := handlerBoundaryAdapter{Service: svc}
 	return handler.CanvasAPIPorts{
+		TaskWrite:      handler.TaskWritePorts{Identity: svc, Tasks: boundary},
+		SystemProxy:    handler.SystemProxyPorts{Identity: svc, Proxy: boundary},
+		Plugins:        handler.PluginPorts{Access: svc, Management: boundary, Eagle: svc},
+		Projects:       handler.ProjectPorts{Identity: svc, Core: boundary, Assets: boundary},
+		Library:        handler.LibraryPorts{Identity: svc, Library: boundary},
 		TaskRead:       handler.TaskReadPorts{Identity: svc, Media: svc},
 		CustomRelay:    handler.CustomRelayPorts{Identity: svc, Messages: svc},
 		Agent:          handler.AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: service.CloudAgentToolCount()},
