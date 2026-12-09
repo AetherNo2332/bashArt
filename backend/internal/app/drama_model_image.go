@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/production"
 	"yingce/backend/internal/shortplay"
@@ -15,33 +16,33 @@ import (
 )
 
 // dramaImageSpec 读取图片模型的能力合同；与云端 Agent 生图选项同一加载方式。
-func (s *Service) dramaImageSpec(choice DramaModelChoice) (CapabilitySpec, map[string]any, bool) {
+func (s *Service) dramaImageSpec(choice DramaModelChoice) (generation.CapabilitySpec, map[string]any, bool) {
 	defaults := map[string]any{}
 	if choice.LogicalModelID != "" {
 		snapshot, err := s.routeCatalogSnapshot()
 		if err != nil {
-			return CapabilitySpec{}, nil, false
+			return generation.CapabilitySpec{}, nil, false
 		}
 		cached, exists := snapshot.Models[choice.LogicalModelID]
 		if !exists {
-			return CapabilitySpec{}, nil, false
+			return generation.CapabilitySpec{}, nil, false
 		}
 		return cached.ProductSpec, cached.Defaults, true
 	}
 	if choice.ChannelID == "" {
-		return CapabilitySpec{}, nil, false
+		return generation.CapabilitySpec{}, nil, false
 	}
 	item, err := s.repo.ChannelModelByKey(choice.ChannelID, choice.ModelKey)
 	if err != nil {
-		return CapabilitySpec{}, nil, false
+		return generation.CapabilitySpec{}, nil, false
 	}
 	profile, err := normalizedChannelModelCapability(item, s.protocolRegistry())
 	if err != nil {
-		return CapabilitySpec{}, nil, false
+		return generation.CapabilitySpec{}, nil, false
 	}
-	spec, err := CapabilitySpecFromModelCapabilityConfig(profile, item.Capability)
+	spec, err := generation.CapabilitySpecFromModelCapabilityConfig(profile, item.Capability)
 	if err != nil {
-		return CapabilitySpec{}, nil, false
+		return generation.CapabilitySpec{}, nil, false
 	}
 	applyChannelCapabilityDefaults(defaults, "image", profile)
 	return spec, defaults, true
@@ -88,7 +89,7 @@ func (s *Service) dramaImageRequestFor(choice DramaModelChoice, ratio, tier stri
 	return dramaImageRequestForSpec(spec, defaults, ratio, tier)
 }
 
-func dramaImageRequestForSpec(spec CapabilitySpec, defaults map[string]any, ratio, tier string) dramaImageRequest {
+func dramaImageRequestForSpec(spec generation.CapabilitySpec, defaults map[string]any, ratio, tier string) dramaImageRequest {
 	target, ok := dramaRatioValue(ratio)
 	if !ok {
 		return dramaImageRequest{Issue: "参考图画幅无效：" + ratio}
@@ -105,7 +106,7 @@ func dramaImageRequestForSpec(spec CapabilitySpec, defaults map[string]any, rati
 		tier = dramaDefaultImageTier(spec, defaults)
 	}
 	request := dramaImageRequest{}
-	if constraint, independent := spec.Options["imageResolution"]; independent && tier != "" && matchOptionConstraint("imageResolution", constraint, tier) {
+	if constraint, independent := spec.Options["imageResolution"]; independent && tier != "" && generation.MatchOptionConstraint("imageResolution", constraint, tier) {
 		// 档位比较不分大小写，下发时仍用声明的原值（如 2K）。
 		request.Resolution = dramaDeclaredOptionValue(constraint, tier)
 	}
@@ -140,7 +141,7 @@ func dramaImageRequestForSpec(spec CapabilitySpec, defaults map[string]any, rati
 }
 
 // dramaDeclaredOptionValue 在声明值里查找给定档位并返回声明原值，不区分大小写。
-func dramaDeclaredOptionValue(constraint OptionConstraint, value string) string {
+func dramaDeclaredOptionValue(constraint generation.OptionConstraint, value string) string {
 	for _, candidate := range constraint.Values {
 		if text, ok := candidate.(string); ok && strings.EqualFold(strings.TrimSpace(text), value) {
 			return text
@@ -155,7 +156,7 @@ type dramaSizeCandidate struct {
 }
 
 // dramaSizeCandidates 列出模型在该档位下接受的尺寸；档位没有专属预设时使用全部声明值。
-func dramaSizeCandidates(spec CapabilitySpec, constraint OptionConstraint, tier string) []dramaSizeCandidate {
+func dramaSizeCandidates(spec generation.CapabilitySpec, constraint generation.OptionConstraint, tier string) []dramaSizeCandidate {
 	candidates := []dramaSizeCandidate{}
 	if spec.ImageSize != nil && len(spec.ImageSize.Presets) > 0 {
 		inTier := false
@@ -173,7 +174,7 @@ func dramaSizeCandidates(spec CapabilitySpec, constraint OptionConstraint, tier 
 			if spec.ImageSize.Parameter == "size" {
 				value = strings.TrimSpace(preset.Size)
 			}
-			if value != "" && matchOptionConstraint("size", constraint, value) {
+			if value != "" && generation.MatchOptionConstraint("size", constraint, value) {
 				candidates = append(candidates, dramaSizeCandidate{value: value, ratio: strings.TrimSpace(preset.Ratio)})
 			}
 		}
@@ -189,9 +190,9 @@ func dramaSizeCandidates(spec CapabilitySpec, constraint OptionConstraint, tier 
 	return candidates
 }
 
-func dramaSizeAllowsCustom(constraint OptionConstraint) bool {
+func dramaSizeAllowsCustom(constraint generation.OptionConstraint) bool {
 	for _, value := range constraint.Values {
-		if normalizedScalar(value) == "*" {
+		if generation.NormalizedScalar(value) == "*" {
 			return true
 		}
 	}
@@ -199,9 +200,9 @@ func dramaSizeAllowsCustom(constraint OptionConstraint) bool {
 }
 
 // dramaImageTierAvailable 判断模型是否提供该档位：独立分辨率参数按其取值，否则按尺寸预设的档位。
-func dramaImageTierAvailable(spec CapabilitySpec, tier string) bool {
+func dramaImageTierAvailable(spec generation.CapabilitySpec, tier string) bool {
 	if constraint, independent := spec.Options["imageResolution"]; independent {
-		return matchOptionConstraint("imageResolution", constraint, tier)
+		return generation.MatchOptionConstraint("imageResolution", constraint, tier)
 	}
 	if spec.ImageSize != nil {
 		for _, preset := range spec.ImageSize.Presets {
@@ -214,7 +215,7 @@ func dramaImageTierAvailable(spec CapabilitySpec, tier string) bool {
 }
 
 // dramaImageTiersFor 返回模型可选的分辨率档位（按 DramaImageTiers 排序）。
-func dramaImageTiersFor(spec CapabilitySpec) []string {
+func dramaImageTiersFor(spec generation.CapabilitySpec) []string {
 	tiers := []string{}
 	for _, tier := range DramaImageTiers {
 		if dramaImageTierAvailable(spec, tier) {
@@ -225,7 +226,7 @@ func dramaImageTiersFor(spec CapabilitySpec) []string {
 }
 
 // dramaDefaultImageTier 是作品未指定分辨率时的档位：模型默认分辨率，其次是默认尺寸所在的预设档位。
-func dramaDefaultImageTier(spec CapabilitySpec, defaults map[string]any) string {
+func dramaDefaultImageTier(spec generation.CapabilitySpec, defaults map[string]any) string {
 	if tier := strings.ToLower(stringValue(defaults["imageResolution"])); tier != "" && tier != "auto" && dramaImageTierAvailable(spec, tier) {
 		return tier
 	}
@@ -315,7 +316,7 @@ func (s dramaVideoScreen) apply(config map[string]any) {
 
 // dramaVideoScreenFor 只按能力合同声明的取值换算；给不出时返回原因，不让上游按默认画幅（多为横屏）出片。
 // resolution 是作品指定的分辨率档位，为空时不发分辨率，由任务准入按模型默认补齐；模型没有这一档时返回原因，不悄悄降档。
-func dramaVideoScreenFor(video *VideoCapabilityConfig, ratio string, resolution string) dramaVideoScreen {
+func dramaVideoScreenFor(video *generation.VideoCapabilityConfig, ratio string, resolution string) dramaVideoScreen {
 	target, ok := dramaRatioValue(ratio)
 	if !ok {
 		return dramaVideoScreen{Issue: "作品画幅无效：" + ratio}
@@ -329,7 +330,7 @@ func dramaVideoScreenFor(video *VideoCapabilityConfig, ratio string, resolution 
 	if len(video.Ratios) == 0 {
 		return dramaVideoScreen{Issue: "所选视频模型没有声明可选画幅，无法保证按 " + ratio + " 出片；请在后台为该模型配置画面比例，或换用其他视频模型"}
 	}
-	if !videoRatioAllowed(video.Ratios, ratio) {
+	if !generation.VideoRatioAllowed(video.Ratios, ratio) {
 		return dramaVideoScreen{Issue: fmt.Sprintf("所选视频模型不支持 %s 画幅（可选 %s），请换用支持 %s 的视频模型", ratio, strings.Join(video.Ratios, "、"), ratio)}
 	}
 	if resolution == "" {
@@ -346,7 +347,7 @@ func dramaVideoScreenFor(video *VideoCapabilityConfig, ratio string, resolution 
 
 // dramaLabeledVideoScreen 从分辨率标签里挑与作品画幅一致的一档：作品指定了分辨率时只取同档，
 // 否则优先模型默认分辨率，其次与默认同档（默认 768p横、作品竖屏时取 768p竖），再按后台配置的顺序取第一个。
-func dramaLabeledVideoScreen(video *VideoCapabilityConfig, ratio string, target float64, resolution string) dramaVideoScreen {
+func dramaLabeledVideoScreen(video *generation.VideoCapabilityConfig, ratio string, target float64, resolution string) dramaVideoScreen {
 	matches := []string{}
 	for _, label := range video.Resolutions {
 		if value, ok := dramaResolutionLabelRatio(label); ok && math.Abs(math.Log(value)-math.Log(target)) <= dramaRatioTolerance {
@@ -447,7 +448,7 @@ func (s *Service) dramaModelOption(choice DramaModelChoice, capability, label, p
 
 // dramaVideoResolutionsFor 是作品可指定的视频分辨率档位与模型默认档位。用分辨率标签区分横竖的模型
 // （fixedScreenSpec，如 768p竖 / 768p横）按清晰度合并成一档（768p），横竖由作品画幅决定。
-func dramaVideoResolutionsFor(video *VideoCapabilityConfig) ([]string, string) {
+func dramaVideoResolutionsFor(video *generation.VideoCapabilityConfig) ([]string, string) {
 	if video == nil {
 		return nil, ""
 	}
@@ -475,7 +476,7 @@ func dramaVideoResolutionsFor(video *VideoCapabilityConfig) ([]string, string) {
 
 // dramaDurationOptions 只取能力合同里生效的那组时长声明：枚举只用档位，范围只用上下限与步长。
 // 合同切换过选择方式时另一组字段可能残留旧值，混用会选出任务准入拒绝的秒数。
-func dramaDurationOptions(duration VideoDurationConfig) production.DurationOptions {
+func dramaDurationOptions(duration generation.VideoDurationConfig) production.DurationOptions {
 	switch duration.Selection {
 	case "enum":
 		return production.DurationOptions{Values: append([]int(nil), duration.Values...)}

@@ -163,10 +163,29 @@ func ensureBuiltinWorkbenchCatalog(repo *repository.Repository) error {
 }
 
 func prepareTaskServices(svc *service.Service, repo *repository.Repository, dataDir string) error {
+	settings, err := newStep14SettingsRuntime(repo, svc, dataDir)
+	if err != nil {
+		return err
+	}
+	svc.SettingsSecrets, svc.OSSSettings, svc.AgentSearchSettings = settings.Secrets, settings.OSS, settings.Search
+	analyticsRuntime, err := newStep14AnalyticsRuntime(repo, svc)
+	if err != nil {
+		return err
+	}
+	svc.AnalyticsApplication = analyticsRuntime
 	if err := prepareExtractedDomains(repo, svc); err != nil {
 		return err
 	}
+	if err := prepareStep14ModelDomain(repo, svc); err != nil {
+		return err
+	}
 	if err := prepareStep13Domains(repo, svc, dataDir); err != nil {
+		return err
+	}
+	if err := prepareStep14ChannelDomain(repo, svc); err != nil {
+		return err
+	}
+	if err := prepareStep14AdminDomains(repo, svc, dataDir); err != nil {
 		return err
 	}
 	if err := initializeBuiltinCatalogs(svc, repo, dataDir); err != nil {

@@ -4,8 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
+	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter"
+	"yingce/backend/internal/generation"
 
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/protocol"
@@ -30,9 +31,9 @@ type cloudAgentProjectionSelection struct {
 
 type cloudAgentProjectionCapability struct {
 	mode     string
-	spec     CapabilitySpec
-	image    *ImageCapabilityConfig
-	video    *VideoCapabilityConfig
+	spec     generation.CapabilitySpec
+	image    *generation.ImageCapabilityConfig
+	video    *generation.VideoCapabilityConfig
 	defaults map[string]any
 	known    bool
 }
@@ -47,13 +48,10 @@ func newCloudAgentNodeProjectionHost(repo *repository.Repository, userID string,
 	if len(services) > 0 {
 		service = services[0]
 	}
-	if repo != nil {
-		bound := &Service{repo: repo, routeCatalogTTL: time.Minute}
-		if service != nil {
-			bound.pluginRuntime = service.pluginRuntime
-		}
-		service = bound
+	if service == nil && repo != nil {
+		service = &Service{repo: repo}
 	}
+
 	return &cloudAgentNodeProjectionHost{service: service, userID: userID}
 }
 
@@ -108,9 +106,9 @@ func (p *cloudAgentNodeProjectionHost) ResolveCapability(selection canvasruntime
 	}
 	return json.Marshal(struct {
 		Mode     string
-		Spec     CapabilitySpec
-		Image    *ImageCapabilityConfig
-		Video    *VideoCapabilityConfig
+		Spec     generation.CapabilitySpec
+		Image    *generation.ImageCapabilityConfig
+		Video    *generation.VideoCapabilityConfig
 		Defaults map[string]any
 		Known    bool
 	}{
@@ -132,7 +130,7 @@ func (p *cloudAgentNodeProjectionHost) ResolveImageParameterValues(parameters, v
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := resolveImageParameterValues(schema, input)
+	resolved, err := generation.ResolveImageParameterValues(schema, input)
 	if err != nil {
 		return nil, err
 	}
@@ -255,18 +253,18 @@ func (p *cloudAgentNodeProjectionHost) channelGenerationCapability(selection clo
 	if err != nil {
 		return cloudAgentProjectionCapability{}, err
 	}
-	spec, err := CapabilitySpecFromModelCapabilityConfig(profile, item.Capability)
+	spec, err := generation.CapabilitySpecFromModelCapabilityConfig(profile, item.Capability)
 	if err != nil {
 		return cloudAgentProjectionCapability{}, err
 	}
-	var image *ImageCapabilityConfig
-	var video *VideoCapabilityConfig
+	var image *generation.ImageCapabilityConfig
+	var video *generation.VideoCapabilityConfig
 	if profile != nil {
 		image = profile.Image
 		video = profile.Video
 	}
 	if mode == "" {
-		mode = normalizeCapability(item.Capability)
+		mode = analytics.NormalizeCapability(item.Capability)
 	}
 	return cloudAgentProjectionCapability{
 		mode: mode, spec: spec, image: image, video: video, known: true,
@@ -302,7 +300,7 @@ var videoProfileDefaultResolution = canvasruntime.VideoProfileDefaultResolution
 var canvasVideoContainsInt = canvasruntime.CanvasVideoContainsInt
 var acceptedSemanticRatio = canvasruntime.AcceptedSemanticRatio
 
-func canvasVideoCapabilityFromSpec(spec CapabilitySpec, defaults map[string]any, profile *VideoCapabilityConfig) canvasVideoNodeCapability {
+func canvasVideoCapabilityFromSpec(spec generation.CapabilitySpec, defaults map[string]any, profile *generation.VideoCapabilityConfig) canvasVideoNodeCapability {
 	names := []string{"size", "vquality", "videoSeconds", "videoGenerateAudio", "videoWatermark"}
 	options := make([]canvasruntime.VideoModelOption, 0, len(names))
 	for _, name := range names {

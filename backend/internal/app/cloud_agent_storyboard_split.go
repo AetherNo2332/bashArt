@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/analytics"
 	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/canvas/previs"
@@ -350,7 +351,7 @@ func (s *Service) cloudAgentAssertSplitModelCapability(channelID, modelKey strin
 		if item.ModelKey != modelKey {
 			continue
 		}
-		if normalizeCapability(item.Capability) == "text" {
+		if analytics.NormalizeCapability(item.Capability) == "text" {
 			return nil
 		}
 		if fallback {

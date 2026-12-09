@@ -181,12 +181,12 @@ func testTaskWritePorts(svc *service.Service) TaskWritePorts {
 
 func testAdminRoutes(svc *service.Service) []RouteRegistrar {
 	return []RouteRegistrar{
-		func(r *gin.RouterGroup) { registerAdminUserRoutes(r, svc) },
-		func(r *gin.RouterGroup) { registerAdminUserGroupRoutes(r, svc) },
-		func(r *gin.RouterGroup) { registerAdminChannelRoutes(r, svc) },
-		func(r *gin.RouterGroup) { registerAdminSettingRoutes(r, svc) },
-		func(r *gin.RouterGroup) { registerAdminAPILogRoutes(r, svc) },
-		func(r *gin.RouterGroup) { registerAdminLoginLogRoutes(r, svc) },
-		func(r *gin.RouterGroup) { registerEmailRoutes(r, svc) },
+		func(r *gin.RouterGroup) { registerAdminUserRoutes(r, testStep14HTTPPorts(svc).Users) },
+		func(r *gin.RouterGroup) { registerAdminUserGroupRoutes(r, testStep14HTTPPorts(svc).UserGroups) },
+		func(r *gin.RouterGroup) { registerAdminChannelRoutes(r, testStep14HTTPPorts(svc).Channels) },
+		func(r *gin.RouterGroup) { registerAdminSettingRoutes(r, testStep14HTTPPorts(svc).Settings) },
+		func(r *gin.RouterGroup) { registerAdminAPILogRoutes(r, testStep14HTTPPorts(svc).APILogs) },
+		func(r *gin.RouterGroup) { registerAdminLoginLogRoutes(r, testStep14HTTPPorts(svc).LoginLogs) },
+		func(r *gin.RouterGroup) { registerEmailRoutes(r, testStep14HTTPPorts(svc).Email) },
 	}
 }

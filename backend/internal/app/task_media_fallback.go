@@ -14,6 +14,7 @@ import (
 	"yingce/backend/internal/assets"
 	resourceapi "yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/storage"
+	"yingce/backend/internal/systeminfo"
 
 	"yingce/backend/internal/model"
 )
@@ -121,7 +122,7 @@ func (s *Service) localFallbackRefusal(resource *model.Resource) error {
 	if used+resource.Size > localFallbackBudgetBytes {
 		return fmt.Errorf("本地兜底空间已用 %d 字节，超过上限", used)
 	}
-	disk := collectSystemDisk(s.dataDir)
+	disk := systeminfo.CollectDisk(s.dataDir)
 	if !disk.Available || !disk.Writable || int64(disk.FreeBytes)-resource.Size < localFallbackMinFreeBytes {
 		return errors.New("数据盘剩余空间不足，不做本地兜底")
 	}

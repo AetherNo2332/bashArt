@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"strconv"
+	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 )
@@ -64,7 +65,7 @@ func (s *Service) cloudAgentMediaModelDefaults(userID string, a cloudAgentMediaA
 			if item.ID != a.LogicalModelID {
 				continue
 			}
-			if !item.Available || normalizeCapability(item.Capability) != a.Mode {
+			if !item.Available || analytics.NormalizeCapability(item.Capability) != a.Mode {
 				return nil, BadAuthRequest("所选媒体模型当前不可用或能力不匹配")
 			}
 			return item.DefaultOptions, nil
@@ -83,7 +84,7 @@ func (s *Service) cloudAgentMediaModelDefaults(userID string, a cloudAgentMediaA
 			if item.ModelKey != a.ChannelModelKey {
 				continue
 			}
-			if !item.Available || normalizeCapability(item.Capability) != a.Mode {
+			if !item.Available || analytics.NormalizeCapability(item.Capability) != a.Mode {
 				return nil, BadAuthRequest("所选渠道媒体模型当前不可用或能力不匹配")
 			}
 			return item.DefaultOptions, nil

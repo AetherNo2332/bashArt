@@ -39,7 +39,9 @@ func reopenGenerationContinuationService(t *testing.T, s *Service, db *gorm.DB) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = freshConn.Close() })
-	return &Service{repo: repository.New(reopened), dataDir: s.dataDir}, reopened
+	svc := &Service{repo: repository.New(reopened), dataDir: s.dataDir}
+	injectSettingsMigrationTestRuntime(t, svc)
+	return svc, reopened
 }
 
 func TestGenerationContinuationRestartExpiredLeaseAndCompetingInstances(t *testing.T) {
@@ -100,6 +102,7 @@ func TestGenerationContinuationRestartExpiredLeaseAndCompetingInstances(t *testi
 	}
 	t.Cleanup(func() { _ = peerConn.Close() })
 	peer := &Service{repo: repository.New(peerDB), dataDir: s.dataDir}
+	injectSettingsMigrationTestRuntime(t, peer)
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	for _, instance := range []*Service{s, peer} {

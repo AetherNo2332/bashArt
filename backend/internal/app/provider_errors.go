@@ -9,12 +9,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	stdlog "log"
 	"strconv"
 	"strings"
 	"time"
+	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/analytics/recording"
 	"yingce/backend/internal/generation/polling"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/platform"
+	step14task "yingce/backend/internal/task"
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
@@ -53,7 +57,7 @@ type providerAnalyticsContext struct {
 }
 
 func withProviderAnalytics(ctx context.Context, service *Service, task model.Task) context.Context {
-	metadata := providerAnalyticsContext{Service: service, UserID: task.UserID, TaskID: task.ID, TraceID: task.TraceID, RequestID: task.RequestID, BillingOrderID: task.BillingOrderID, Capability: capabilityFromTaskType(task.Type), Operation: task.Operation, Model: task.Model, ProviderRequestID: task.ProviderRequestID}
+	metadata := providerAnalyticsContext{Service: service, UserID: task.UserID, TaskID: task.ID, TraceID: task.TraceID, RequestID: task.RequestID, BillingOrderID: task.BillingOrderID, Capability: step14task.CapabilityFromTaskType(task.Type), Operation: task.Operation, Model: task.Model, ProviderRequestID: task.ProviderRequestID}
 	if service != nil {
 		metadata.Billing = service.taskBilling()
 	}
@@ -71,7 +75,7 @@ func withProviderAnalytics(ctx context.Context, service *Service, task model.Tas
 		metadata.ChannelID = kernel.FirstNonEmpty(input.Config.ChannelID, systemChannelIDFromBaseURL(input.Config.BaseURL))
 		metadata.Model = kernel.FirstNonEmpty(input.Config.ChannelModelKey, input.Config.Model, metadata.Model)
 		metadata.VideoSeconds, _ = strconv.Atoi(input.Config.VideoSeconds)
-		if normalized := normalizeCapability(input.Mode); normalized != "" {
+		if normalized := analytics.NormalizeCapability(input.Mode); normalized != "" {
 			metadata.Capability = normalized
 		}
 		if metadata.ChannelID != "" && service != nil {
@@ -208,4 +212,18 @@ func notifyTaskVideoPollEvent(ctx context.Context, _ string, event videoPollEven
 
 func isProviderTaskNotReadyError(httpErr providerHTTPError) bool {
 	return polling.TaskNotReady(httpErr.StatusCode, httpErr.Body)
+}
+
+func recordProviderTaskTerminalFailure(ctx context.Context, failure providerTaskTerminalError) {
+	metadata, ok := ctx.Value(providerAnalyticsKey{}).(providerAnalyticsContext)
+	if !ok || metadata.Service == nil || metadata.Service.repo == nil {
+		return
+	}
+	probe := model.ApiCallLog{TaskID: metadata.TaskID, UserID: metadata.UserID, ChannelID: metadata.ChannelID, Capability: metadata.Capability, ProviderRequestID: kernel.FirstNonEmpty(failure.TaskID, metadata.ProviderRequestID)}
+	if probe.TaskID == "" && probe.ProviderRequestID == "" {
+		return
+	}
+	if err := metadata.Service.APICallRecording.MarkAPICallRootTerminalFailure(probe, recording.TerminalFailure{Status: failure.Status, Message: failure.Message}); err != nil {
+		stdlog.Printf("provider terminal state log update failed: task_id=%s provider_request_id=%s error=%v", probe.TaskID, probe.ProviderRequestID, err)
+	}
 }

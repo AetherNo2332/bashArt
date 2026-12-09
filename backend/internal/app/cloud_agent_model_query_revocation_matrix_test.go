@@ -128,6 +128,7 @@ func cloudAgentSelectionRevoker(t *testing.T, s *Service, db *gorm.DB, change st
 		if err != nil {
 			t.Fatal(err)
 		}
+		injectAdminAccountsTestRuntime(t, s)
 		if _, err := s.UpdateUser(admin, "user", UpdateUserRequest{UserGroup: &request.Code}); err != nil {
 			t.Fatal(err)
 		}

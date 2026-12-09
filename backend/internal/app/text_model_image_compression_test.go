@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"yingce/backend/internal/generation"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -215,7 +216,7 @@ func TestHydrateGenerationMediaRejectsUnreachableImageWithOriginalMessage(t *tes
 	limits := TextReferenceConfig{MaxImages: 2, MaxImageBytes: 512}
 	inspection := cloudAgentImageInspection{Receipt: map[string]any{"nodeId": "cat", "bytes": len(original)}, ImageURL: "resource:ref-tight"}
 	canonical := canonicalAgentRequest{Messages: []map[string]any{{"role": "user", "content": cloudAgentImageContentParts(inspection)}}}
-	input := canvasGenerationInput{Mode: "text", Prompt: "描述图片", ReferenceImages: []providerMedia{{StorageKey: "resource:ref-tight", MimeType: "image/png"}}, AgentRequests: &agentToolRequests{Canonical: &canonical}, Config: providerConfig{Model: "text-test", InterfaceType: string(model.ChannelInterfaceChatCompletion), APIKey: "test-only", CapabilityConfig: &ModelCapabilityConfig{Text: &TextCapabilityConfig{References: limits}}}}
+	input := canvasGenerationInput{Mode: "text", Prompt: "描述图片", ReferenceImages: []providerMedia{{StorageKey: "resource:ref-tight", MimeType: "image/png"}}, AgentRequests: &agentToolRequests{Canonical: &canonical}, Config: providerConfig{Model: "text-test", InterfaceType: string(model.ChannelInterfaceChatCompletion), APIKey: "test-only", CapabilityConfig: &generation.ModelCapabilityConfig{Text: &TextCapabilityConfig{References: limits}}}}
 	err := s.hydrateGenerationMedia("user", &input, providerMediaHydrationPolicy{})
 	if err == nil || err.Error() != "参考图片文件超过当前模型大小限制" {
 		t.Fatalf("an unreachable image must keep the original rejection: %v", err)

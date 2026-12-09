@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 	agenttool "yingce/backend/internal/agent/tool"
 
 	"gorm.io/gorm"
@@ -103,21 +102,18 @@ func TestCloudAgentProjectDefaultChannelModelFillsOnlyOmittedSelection(t *testin
 func TestCloudAgentProjectDefaultLogicalModelFillsWhenAvailable(t *testing.T) {
 	s, db, _ := agentMediaFixture(t)
 	cloudAgentProjectForDefaultModel(t, db, "logical-image")
-	s.routeCatalogTTL = time.Hour
 	imageSpec := CapabilitySpec{Version: 1, Capability: "image"}
-	s.routeCatalog = &routeCatalogSnapshot{
-		LoadedAt: time.Now(), Ordered: []string{"logical-image"}, Models: map[string]cachedLogicalModel{
-			"logical-image": {
-				Model:       model.LogicalModel{ID: "logical-image", Name: "默认逻辑图片", Capability: "image", Enabled: true, PricePolicy: "unified"},
-				ProductSpec: imageSpec,
-				Routes: []cachedLogicalRoute{{
-					Route:          model.LogicalModelRoute{ID: "logical-image-route", Enabled: true, Weight: 1},
-					CapabilitySpec: imageSpec,
-					ChannelModel:   model.ChannelModel{ID: "video-cm", ChannelID: "channel", ModelKey: "seedance-test", Capability: "image"},
-				}},
-			},
+	seedModelRouteFixture(t, s, db, map[string]cachedLogicalModel{
+		"logical-image": {
+			Model:       model.LogicalModel{ID: "logical-image", Name: "默认逻辑图片", Capability: "image", Enabled: true, PricePolicy: "unified"},
+			ProductSpec: imageSpec,
+			Routes: []cachedLogicalRoute{{
+				Route:          model.LogicalModelRoute{ID: "logical-image-route", Enabled: true, Weight: 1},
+				CapabilitySpec: imageSpec,
+				ChannelModel:   model.ChannelModel{ID: "default-image-cm", ChannelID: "channel", ModelKey: "default-image", Capability: "image"},
+			}},
 		},
-	}
+	})
 	run := &model.CloudAgentExecution{ID: "run-default-logical", UserID: "user"}
 	state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "agent-canvas"}}
 	args := cloudAgentMediaArgs{Mode: "image"}

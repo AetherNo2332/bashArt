@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"yingce/backend/internal/outbound"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
@@ -261,9 +262,9 @@ func geminiStableAgentPrefix(body map[string]any) (map[string]any, []byte, bool,
 
 func geminiAgentCacheKey(input canvasGenerationInput, userID string, stable map[string]any) (string, string, error) {
 	credentialHash := geminiCacheHash([]byte(input.Config.APIKey))
-	normalizedHeaders := make([]OutboundHeader, 0, len(input.Config.Headers))
+	normalizedHeaders := make([]outbound.OutboundHeader, 0, len(input.Config.Headers))
 	for _, header := range input.Config.Headers {
-		normalizedHeaders = append(normalizedHeaders, OutboundHeader{Name: strings.ToLower(strings.TrimSpace(header.Name)), Value: strings.TrimSpace(header.Value)})
+		normalizedHeaders = append(normalizedHeaders, outbound.OutboundHeader{Name: strings.ToLower(strings.TrimSpace(header.Name)), Value: strings.TrimSpace(header.Value)})
 	}
 	sort.Slice(normalizedHeaders, func(i, j int) bool {
 		if normalizedHeaders[i].Name == normalizedHeaders[j].Name {

@@ -24,7 +24,7 @@ func TestUpdateUserDisableRevokesSessions(t *testing.T) {
 	if err := db.AutoMigrate(&model.User{}, &model.AuthSession{}, &model.AdminAuditEvent{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{repo: repository.New(db)}
+	svc := injectAdminAccountsTestRuntime(t, &Service{repo: repository.New(db)})
 	actor := &model.User{ID: "admin", Username: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
 	user := model.User{ID: "member", Username: "member", Role: model.UserRoleUser, Status: model.UserStatusActive}
 	other := model.User{ID: "other", Username: "other", Role: model.UserRoleUser, Status: model.UserStatusActive}

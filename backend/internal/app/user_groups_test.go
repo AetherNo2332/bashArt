@@ -45,6 +45,7 @@ func TestUserGroupChannelVisibilityDiscountAndCurrencyPricing(t *testing.T) {
 		t.Fatal(err)
 	}
 	group := "vip"
+	injectAdminAccountsTestRuntime(t, s)
 	if _, err := s.UpdateUser(admin, "user", UpdateUserRequest{UserGroup: &group}); err != nil {
 		t.Fatal(err)
 	}

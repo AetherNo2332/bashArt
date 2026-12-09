@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/plugincenter"
 
 	"yingce/backend/internal/generation"
@@ -14,7 +15,7 @@ import (
 	"yingce/backend/internal/protocol"
 )
 
-func autoDLProfile(t *testing.T, subset bool) *ModelCapabilityConfig {
+func autoDLProfile(t *testing.T, subset bool) *generation.ModelCapabilityConfig {
 	t.Helper()
 	profile := DefaultModelCapabilityConfigForModel("autodl-comfyui", "minimax_h3_zm_u24")
 	profile.Video.Resolutions = []string{"480p竖", "768p竖", "480p横", "768p横", "480p(1:1)", "768p(1:1)"}
@@ -26,7 +27,7 @@ func autoDLProfile(t *testing.T, subset bool) *ModelCapabilityConfig {
 	return profile
 }
 
-func normalizeAutoDLProfile(t *testing.T, profile *ModelCapabilityConfig, name string) *ModelCapabilityConfig {
+func normalizeAutoDLProfile(t *testing.T, profile *generation.ModelCapabilityConfig, name string) *generation.ModelCapabilityConfig {
 	t.Helper()
 	result, err := NormalizeModelCapabilityConfigForModel("video", "autodl-comfyui", name, profile)
 	if err != nil {
@@ -186,13 +187,13 @@ func TestAutoDLScreenSpecSystemSaveCatalogAndExecutionIgnoreClientOverride(t *te
 		t.Fatal(err)
 	}
 	enabled := true
-	priceTiers := make([]ChannelModelPriceTierRequest, 0, 6)
+	priceTiers := make([]channeladmin.ChannelModelPriceTierRequest, 0, 6)
 	for _, resolution := range autoDLProfile(t, false).Video.Resolutions {
 		sale, cost := int64(6), int64(3)
 		if resolution[:4] == "768p" {
 			sale, cost = 8, 4
 		}
-		priceTiers = append(priceTiers, ChannelModelPriceTierRequest{Resolution: resolution, BillingMode: "per_second", UnitPriceMicrocredits: sale * CreditScale, CostPricing: model.CreditCostPricing{Configured: true, UnitPriceMicrocredits: cost * CreditScale}, PriceConfigured: true, Enabled: &enabled})
+		priceTiers = append(priceTiers, channeladmin.ChannelModelPriceTierRequest{Resolution: resolution, BillingMode: "per_second", UnitPriceMicrocredits: sale * CreditScale, CostPricing: model.CreditCostPricing{Configured: true, UnitPriceMicrocredits: cost * CreditScale}, PriceConfigured: true, Enabled: &enabled})
 	}
 	for _, subset := range []bool{true, false} {
 		profile := autoDLProfile(t, subset)
@@ -200,18 +201,18 @@ func TestAutoDLScreenSpecSystemSaveCatalogAndExecutionIgnoreClientOverride(t *te
 		if item, err := svc.repo.ChannelModelByKey(channel.ID, "minimax_h3_zm_u24"); err == nil {
 			id = item.ID
 		}
-		saved, err := svc.SaveAdminChannelModel(admin, channel.ID, id, ChannelModelRequest{
+		saved, err := svc.SaveAdminChannelModel(admin, channel.ID, id, channeladmin.ChannelModelRequest{
 			ModelKey: "minimax_h3_zm_u24", ProviderModelKey: "minimax_h3_zm_u24", Capability: "video", Protocol: "autodl-comfyui", CapabilityConfig: profile, Enabled: &enabled,
 			PriceTiers: priceTiers,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		public, err := svc.sanitizeChannelModel(saved)
+		public, err := modelSanitizeForTest(t, svc, saved)
 		if err != nil {
 			t.Fatal(err)
 		}
-		catalogSpec, err := channelModelCapabilitySpec(*saved)
+		catalogSpec, err := modelSpecForTest(*saved)
 		if err != nil {
 			t.Fatal(err)
 		}

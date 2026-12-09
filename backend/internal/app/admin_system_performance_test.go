@@ -91,15 +91,18 @@ func TestClearAdminRuntimeCacheRejectsUnknownScopeAndAuditsLocalClear(t *testing
 	}
 
 	svc.initReadCaches()
-	if _, err := svc.routeVersionReadCache.Get(context.Background(), "route-version", func(context.Context) (int64, int, error) {
-		return 7, 256, nil
+	if _, err := svc.concurrencyReadCache.Get(context.Background(), "policy", func(context.Context) (platform.RuntimeTaskPolicy, int, error) {
+		return platform.RuntimeTaskPolicy{}, 256, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc.routeHealthBlocked["route-1"] = time.Now().Add(time.Minute)
-	svc.routeCatalog = &routeCatalogSnapshot{}
-	svc.routeCatalogRetryAt = time.Now().Add(time.Minute)
-	svc.routeCatalogRefreshError = errors.New("cached refresh failure")
+	for _, taskID := range []string{"task-1", "task-2"} {
+		if _, err := svc.textReplayReadCache.Get(context.Background(), textReplayCacheKey{userID: "user-1", taskID: taskID}, func(context.Context) (*TextReplayResult, int, error) {
+			return &TextReplayResult{}, 256, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	result, err := svc.ClearAdminRuntimeCache(context.Background(), admin, AdminCacheClearRequest{Scope: "runtime"})
 	if err != nil {
@@ -111,8 +114,8 @@ func TestClearAdminRuntimeCacheRejectsUnknownScopeAndAuditsLocalClear(t *testing
 	if result.MemoryEntries != 3 {
 		t.Fatalf("memory entries = %d, want 3", result.MemoryEntries)
 	}
-	if svc.routeCatalog != nil || !svc.routeCatalogRetryAt.IsZero() || svc.routeCatalogRefreshError != nil || len(svc.routeHealthBlocked) != 0 {
-		t.Fatalf("route caches were not reset")
+	if remaining := svc.concurrencyReadCache.ClearAndCount() + svc.textReplayReadCache.ClearAndCount(); remaining != 0 {
+		t.Fatalf("host caches were not reset: %d entries remain", remaining)
 	}
 	var audit model.AdminAuditEvent
 	if err := db.Where("action = ?", "system.runtime_cache.clear").First(&audit).Error; err != nil {
@@ -127,6 +130,7 @@ func TestClearAdminRuntimeCacheUsesRedisWhitelist(t *testing.T) {
 	client := startSystemPerformanceRedis(t)
 	svc, db := newSystemPerformanceTestService(t)
 	svc.coordinator = platform.NewCoordinatorWithRedis(client, "system-performance-test")
+	injectAdminPerformanceTestRuntime(t, svc)
 	admin := &model.User{ID: "admin-redis", Role: model.UserRoleAdmin}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -189,14 +193,12 @@ func newSystemPerformanceTestService(t *testing.T) (*Service, *gorm.DB) {
 		sqlDB.SetMaxOpenConns(1)
 		t.Cleanup(func() { _ = sqlDB.Close() })
 	}
-	return &Service{
-		repo:                 repository.New(db),
-		dataDir:              dataDir,
-		coordinator:          platform.NewCoordinatorWithRedis(nil, "local-test"),
-		routeCatalogTTL:      30 * time.Second,
-		routeCatalogMaxStale: 5 * time.Minute,
-		routeHealthBlocked:   map[string]time.Time{},
-	}, db
+	svc := &Service{
+		repo:        repository.New(db),
+		dataDir:     dataDir,
+		coordinator: platform.NewCoordinatorWithRedis(nil, "local-test"),
+	}
+	return injectAdminPerformanceTestRuntime(t, svc), db
 }
 
 func startSystemPerformanceRedis(t *testing.T) *redis.Client {

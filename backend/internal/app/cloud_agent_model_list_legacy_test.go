@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"testing"
+	"yingce/backend/internal/analytics"
 )
 
 // 测试专用的旧目录形状适配器：既有用例断言的是 v1 目录项字段（selection/options/
@@ -19,8 +20,12 @@ func (s *Service) cloudAgentModelList(userID string, intent *ModelRequestIntent)
 		return nil, err
 	}
 	items := []map[string]any{}
-	for _, m := range catalog.Models {
-		if m.Available && cloudAgentGenerationModeSupported(normalizeCapability(m.Capability)) {
+	for _, raw := range catalog.Models {
+		var m PublicLogicalModel
+		if err := decodeModelHostJSON(raw, &m); err != nil {
+			return nil, err
+		}
+		if m.Available && cloudAgentGenerationModeSupported(analytics.NormalizeCapability(m.Capability)) {
 			if !cloudAgentVideoCatalogMatches(intent, m.CapabilitySpec.Operations, "") {
 				continue
 			}
@@ -35,7 +40,7 @@ func (s *Service) cloudAgentModelList(userID string, intent *ModelRequestIntent)
 	}
 	for _, channel := range catalog.Channels {
 		for _, m := range channel.Models {
-			if !m.Available || !cloudAgentGenerationModeSupported(normalizeCapability(m.Capability)) {
+			if !m.Available || !cloudAgentGenerationModeSupported(analytics.NormalizeCapability(m.Capability)) {
 				continue
 			}
 			if intent != nil && intent.Capability == "video" {

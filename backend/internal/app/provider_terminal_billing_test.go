@@ -146,24 +146,6 @@ func TestProviderTerminalStatusReleasesBillingReservation(t *testing.T) {
 	}
 }
 
-func TestEnrichAPICallLogUsesSharedTerminalStatusVocabulary(t *testing.T) {
-	for _, status := range []string{"FAILURE", "failed", "error", "expired", "canceled", "cancelled", "aborted", "TASK_STATUS_FAILED"} {
-		t.Run(status, func(t *testing.T) {
-			log := model.ApiCallLog{Capability: "video", RequestKind: "poll", Status: model.ApiCallStatusSucceeded, StatusCode: http.StatusOK}
-			(&Service{}).EnrichAPICallLog(&log, []byte(`{"code":"success","message":"","data":{"task_id":"provider-task-1","status":"`+status+`","fail_reason":"上游失败"}}`))
-			// 外层 code=success 是信封成功码，不能被记成失败日志的错误码。
-			if log.Status != model.ApiCallStatusFailed || log.Error != "上游失败" || log.ErrorCode != "" {
-				t.Fatalf("status %q produced log status %q code %q error %q, want failed with upstream reason", status, log.Status, log.ErrorCode, log.Error)
-			}
-		})
-	}
-	log := model.ApiCallLog{Capability: "video", RequestKind: "poll", Status: model.ApiCallStatusSucceeded, StatusCode: http.StatusOK}
-	(&Service{}).EnrichAPICallLog(&log, []byte(`{"code":"success","data":{"task_id":"provider-task-1","status":"IN_PROGRESS"}}`))
-	if log.Status != model.ApiCallStatusSucceeded {
-		t.Fatalf("in-progress poll marked %q", log.Status)
-	}
-}
-
 func TestProviderBusinessFailureAcceptsVolcengineVisualSuccessEnvelope(t *testing.T) {
 	for _, test := range []struct {
 		body       string

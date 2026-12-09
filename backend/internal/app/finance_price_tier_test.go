@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -48,7 +47,8 @@ func TestImageSpecificationQuoteAgreesWithTaskBilling(t *testing.T) {
 		ProductSpec: spec, Defaults: map[string]any{"quality": "2k"},
 		Routes: []cachedLogicalRoute{{Route: model.LogicalModelRoute{ID: "image-route", Enabled: true, Weight: 1}, CapabilitySpec: spec, ChannelModel: channelModel}},
 	}
-	svc := injectFinanceTestRuntime(t, &Service{repo: repository.New(db), routeCatalogTTL: time.Hour, routeCatalog: &routeCatalogSnapshot{LoadedAt: time.Now(), Models: map[string]cachedLogicalModel{"logical-image": cached}}})
+	svc := injectFinanceTestRuntime(t, &Service{repo: repository.New(db)})
+	seedModelRouteFixture(t, svc, db, map[string]cachedLogicalModel{"logical-image": cached})
 	for _, tier := range channelModel.PriceTiers {
 		selector := model.DecodeSKUSelector(tier.SelectorJSON)
 		imageCount := 0

@@ -231,3 +231,7 @@ func cloudAgentNodeTypesFiltered(nodeType string) (map[string]any, error) {
 	}
 	return result, nil
 }
+
+func (s *Service) AdminDefaultSkillIndexBytes(id, name, description string) int64 {
+	return nativeSkillIndexContextBytes(cloudAgentSkill{ID: id, Name: name, Description: description})
+}

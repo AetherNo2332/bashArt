@@ -6,6 +6,7 @@ package app
 
 import (
 	"context"
+	"yingce/backend/internal/analytics"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
@@ -18,7 +19,7 @@ var declaredTextWire = text.DeclaredTextWire
 // 浏览器直连系统代理的提示词优化、编辑器助手和美术点评按它选择 /chat/completions、/responses
 // 或 /messages；协议的 create 路径识别不出时为空，字段省略。
 func (s *Service) textModelWire(capability string, protocolID model.ChannelInterfaceType) string {
-	if normalizeCapability(capability) != "text" {
+	if analytics.NormalizeCapability(capability) != "text" {
 		return ""
 	}
 	metadata, ok := s.protocolMetadata(string(protocolID))

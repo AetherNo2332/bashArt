@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/model"
@@ -29,7 +30,26 @@ func (h *financeHTTP) AdminAllChannelModels(actor *model.User) ([]handler.Financ
 		result = make([]handler.FinanceModelListItem, 0, len(rows))
 	}
 	for _, row := range rows {
-		result = append(result, handler.FinanceModelListItem{ChannelModel: row.ChannelModel, ChannelName: row.ChannelName, ChannelEnabled: row.ChannelEnabled})
+		var item handler.FinanceModelListItem
+		decoder := json.NewDecoder(bytes.NewReader(row))
+		decoder.UseNumber()
+		if err := decoder.Decode(&item); err != nil {
+			return nil, err
+		}
+		// CostPricing is json-hidden on the persistence model. Restore it from
+		// the authenticated admin projection before the handler projects again.
+		var costs struct {
+			PriceTiers []struct {
+				CostPricing model.CreditCostPricing `json:"costPricing"`
+			} `json:"priceTiers"`
+		}
+		if err := json.Unmarshal(row, &costs); err != nil {
+			return nil, err
+		}
+		for i := range item.PriceTiers {
+			item.PriceTiers[i].CostPricing = costs.PriceTiers[i].CostPricing
+		}
+		result = append(result, item)
 	}
 	return result, nil
 }

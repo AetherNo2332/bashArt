@@ -1395,8 +1395,8 @@ func TestRunImageTaskOmitsAutomaticQualityAndSize(t *testing.T) {
 	defer server.Close()
 
 	profile := DefaultImageCapabilityConfig("openai-image", "gpt-image-2")
-	profile.Size = ImageSizeConfig{Parameter: "size", Values: []string{"auto", "1024x1024"}, Default: "1024x1024", AllowCustom: false}
-	profile.Quality = ImageQualityConfig{Supported: true, Values: []string{"auto", "low", "medium", "high"}, Default: "high"}
+	profile.Size = generation.ImageSizeConfig{Parameter: "size", Values: []string{"auto", "1024x1024"}, Default: "1024x1024", AllowCustom: false}
+	profile.Quality = generation.ImageQualityConfig{Supported: true, Values: []string{"auto", "low", "medium", "high"}, Default: "high"}
 	_, err := runImageTask(context.Background(), canvasGenerationInput{
 		Prompt:          "a product photo",
 		Config:          providerConfig{BaseURL: server.URL, APIKey: "key", Model: "gpt-image-2", InterfaceType: "openai-image", Size: "auto", Quality: "auto"},
@@ -2621,7 +2621,7 @@ func TestProtocolRequestRestoresDeclaredVideoResolutionEnum(t *testing.T) {
 			request := protocolRequestFromInput(canvasGenerationInput{
 				Mode:            "video",
 				Config:          providerConfig{VQuality: test.quality},
-				VideoCapability: &VideoCapabilityConfig{Resolutions: test.resolutions},
+				VideoCapability: &generation.VideoCapabilityConfig{Resolutions: test.resolutions},
 			})
 			if request.Resolution != test.want || request.Output.Resolution != test.want {
 				t.Fatalf("resolution = %q, output resolution = %q, want %q", request.Resolution, request.Output.Resolution, test.want)

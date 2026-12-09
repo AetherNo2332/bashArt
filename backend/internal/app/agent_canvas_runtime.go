@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/generation"
 	taskmod "yingce/backend/internal/task"
 
 	"yingce/backend/internal/canvas/commands"
@@ -68,7 +70,7 @@ func (s *Service) CanvasCommandValidation(ctx context.Context, tx *repository.Re
 	}
 	for _, channel := range catalog.Channels {
 		for _, m := range channel.Models {
-			mode := normalizeCapability(m.Capability)
+			mode := analytics.NormalizeCapability(m.Capability)
 			if !m.Available || (mode != "image" && mode != "video") {
 				continue
 			}
@@ -76,7 +78,7 @@ func (s *Service) CanvasCommandValidation(ctx context.Context, tx *repository.Re
 			if err != nil {
 				return v, err
 			}
-			var profile ModelCapabilityConfig
+			var profile generation.ModelCapabilityConfig
 			if err = json.Unmarshal(raw, &profile); err != nil {
 				return v, err
 			}

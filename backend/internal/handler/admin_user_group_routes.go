@@ -10,14 +10,16 @@ import (
 )
 
 // registerAdminUserGroupRoutes 注册用户分组管理接口；权限在 service 层校验。
-func registerAdminUserGroupRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAdminUserGroupRoutes(r *gin.RouterGroup, svc UserGroupsHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
 	r.GET("/admin/user-groups", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		groups, err := svc.AdminUserGroups(actor)
+		groups, err := svc.AdminUserGroupsRaw(actor)
 		if err != nil {
 			failService(c, err)
 			return
@@ -35,7 +37,7 @@ func registerAdminUserGroupRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, errors.New("用户分组参数格式错误"))
 			return
 		}
-		group, err := svc.CreateUserGroup(actor, req)
+		group, err := svc.CreateUserGroupRaw(actor, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -53,7 +55,7 @@ func registerAdminUserGroupRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, errors.New("用户分组参数格式错误"))
 			return
 		}
-		group, err := svc.UpdateUserGroup(actor, c.Param("id"), req)
+		group, err := svc.UpdateUserGroupRaw(actor, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return

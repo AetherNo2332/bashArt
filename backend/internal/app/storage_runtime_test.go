@@ -130,6 +130,7 @@ func newStorageTestRuntime(repo *repository.Repository, svc *Service) (*storage.
 
 func injectStorageTestRuntime(t *testing.T, svc *Service) {
 	t.Helper()
+	injectSettingsMigrationTestRuntime(t, svc)
 	runtime, err := newStorageTestRuntime(svc.repo, svc)
 	if err != nil {
 		t.Fatal(err)

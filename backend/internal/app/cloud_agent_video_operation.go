@@ -1,6 +1,9 @@
 package app
 
-import "yingce/backend/internal/generation"
+import (
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/logicalmodel"
+)
 
 // cloudAgentVideoOperation keeps the Agent-facing name; the reference-to-
 // operation rules live in the generation capability.
@@ -10,7 +13,7 @@ func cloudAgentVideoOperation(operations []string, defaultOperation string, imag
 
 // cloudAgentVideoCatalogMatches 让 Agent 的模型目录只列出能处理当前参考素材的视频模型。
 // 目录查询不知道首尾帧，按普通参考判断；之后传首尾帧时仍由 CreateTask 的统一准入校验。
-func cloudAgentVideoCatalogMatches(intent *ModelRequestIntent, operations []string, defaultOperation string) bool {
+func cloudAgentVideoCatalogMatches(intent *logicalmodel.Intent, operations []string, defaultOperation string) bool {
 	return intent == nil || intent.Capability != "video" || cloudAgentVideoOperation(operations, defaultOperation, intent.Inputs["image"], intent.Inputs["video"], intent.Inputs["audio"]) != ""
 }
 

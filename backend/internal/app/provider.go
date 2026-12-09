@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"regexp"
 	"strings"
 	"time"
+	"yingce/backend/internal/analytics"
 
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/generation"
@@ -121,7 +123,7 @@ func (s *Service) resolveProviderConfig(config providerConfig) (providerConfig, 
 	if channelModel.Protocol == "" {
 		return providerConfig{}, errors.New("当前模型尚未配置请求协议")
 	}
-	if normalizeCapability(channelModel.Capability) == "text" {
+	if analytics.NormalizeCapability(channelModel.Capability) == "text" {
 		// Admission strips client capabilities; restore the authoritative text
 		// contract for both queued tasks and Agent steps before resolving thinking.
 		config.CapabilityConfig, err = normalizedChannelModelCapability(channelModel, s.protocolRegistry())
@@ -243,7 +245,7 @@ func (s *Service) applyProviderMediaTransport(config *providerConfig, channel *m
 	if err != nil {
 		return err
 	}
-	modelCapability, err := DecodeModelCapabilityConfig(channelModel.CapabilityConfigJSON)
+	modelCapability, err := generation.DecodeModelCapabilityConfig(channelModel.CapabilityConfigJSON)
 	if err != nil {
 		return err
 	}
@@ -387,7 +389,7 @@ func providerTextRunner() text.Runner {
 		ExecuteProtocol: executeProtocolRequest, ExecuteStream: executeProtocolBinaryRequestWithConsumer,
 		DeclarativeTask: runDeclarativeProtocolTask, ExecuteCachedAgent: executeDeclarativeAgentWithGeminiCache,
 		ImageInputURL: openAIImageInputURL, VideoInputURL: openAIVideoInputURL,
-		ResponsePayloads: providerResponsePayloads,
+		ResponsePayloads: analytics.ProviderResponsePayloads,
 		ApplyStrictTools: applyAgentStrictTools, StripStrictTools: stripAgentStrictTools,
 		StrictToolsCompatibilityError: isAgentStrictToolsCompatibilityError,
 		RememberStrictToolsRejected:   cloudAgentRememberStrictToolsRejected,
@@ -511,4 +513,78 @@ func (s *Service) PostProviderForm(ctx context.Context, raw json.RawMessage, pat
 		return nil, err
 	}
 	return result, nil
+}
+
+// Main: insert into an EXISTING app host (e.g. service_exports.go).
+// Imports: bytes, context, encoding/json, errors, io;
+// internal/channeladmin, internal/generation, internal/kernel.
+// Port signature: channeladmin.ModelTestPort.RunAdminModelTest(context.Context, channeladmin.ModelTestRequest) error.
+// cmd adapter can delegate svc.RunAdminModelTest(ctx, request) without map boundaries.
+// Do not substitute Engine.Execute/RunMode: the old probe bypasses task
+// preparation and workbench postprocessing. run*Task already uses the same
+// svc.GenerationEngine through providerAnalyticsContext when needed.
+
+func (s *Service) RunAdminModelTest(ctx context.Context, req channeladmin.ModelTestRequest) error {
+	if s == nil || s.repo == nil {
+		return errors.New("未配置模型测试宿主")
+	}
+	decode := func(raw json.RawMessage, target any) error {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if err := decoder.Decode(target); err != nil {
+			return err
+		}
+		var trailing json.RawMessage
+		if err := decoder.Decode(&trailing); err != io.EOF {
+			if err != nil {
+				return err
+			}
+			return errors.New("模型测试参数包含多余 JSON")
+		}
+		return nil
+	}
+	if len(bytes.TrimSpace(req.Input)) == 0 || bytes.Equal(bytes.TrimSpace(req.Input), []byte("null")) {
+		return errors.New("模型测试缺少输入")
+	}
+	var input generation.Input
+	if err := decode(req.Input, &input); err != nil {
+		return err
+	}
+	if len(req.ImageCapability) > 0 {
+		if err := decode(req.ImageCapability, &input.ImageCapability); err != nil {
+			return err
+		}
+	}
+	if len(req.VideoCapability) > 0 {
+		if err := decode(req.VideoCapability, &input.VideoCapability); err != nil {
+			return err
+		}
+	}
+	if input.Mode != req.Capability || input.Config.ChannelID != req.ChannelID {
+		return errors.New("模型测试上下文与输入不一致")
+	}
+	registry := s.ProtocolRegistry()
+	if registry == nil {
+		return errors.New("未配置模型测试协议注册表")
+	}
+	ctx = context.WithValue(ctx, providerAnalyticsKey{}, providerAnalyticsContext{
+		Service: s, Billing: s.taskBilling(), UserID: req.UserID, ChannelID: req.ChannelID,
+		Capability: req.Capability, Operation: "admin_model_test", Model: req.Model,
+		VideoSeconds: req.VideoSeconds, ProxyURL: req.ProxyURL,
+	})
+	ctx = generation.WithProtocolRegistry(ctx, registry)
+	var err error
+	switch req.Capability {
+	case "text":
+		_, err = runTextTask(ctx, input)
+	case "image":
+		_, err = runImageTask(ctx, input)
+	case "video":
+		_, err = runVideoTask(ctx, input)
+	case "audio":
+		_, err = runAudioTask(ctx, input)
+	default:
+		return kernel.BadAuthRequest("不支持的模型测试能力")
+	}
+	return err
 }

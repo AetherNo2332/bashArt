@@ -117,7 +117,11 @@ func (m ecommerceCreativeModels) CreativeModelCatalog(actor *model.User) ([]ecom
 			result = append(result, ecommerceagent.CreativeCatalogModel{ID: item.ID, Capability: item.Capability, Available: item.Available, ImageMax: ecommerceCreativeImageMax(item.CapabilityConfig), Channel: true})
 		}
 	}
-	for _, item := range catalog.Models {
+	for _, raw := range catalog.Models {
+		var item service.PublicLogicalModel
+		if err := step14Decode(raw, &item); err != nil {
+			return nil, err
+		}
 		result = append(result, ecommerceagent.CreativeCatalogModel{ID: item.ID, Capability: item.Capability, Available: item.Available, ImageMax: item.CapabilitySpec.Inputs["image"].Max})
 	}
 	return result, nil

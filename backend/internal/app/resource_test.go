@@ -396,7 +396,7 @@ func TestPlatformProviderSwitchKeepsHistoricalCredentials(t *testing.T) {
 }
 
 func TestArchivedProviderCredentialsAreEncryptedAtRest(t *testing.T) {
-	svc := &Service{dataDir: t.TempDir()}
+	svc := newResourceTestService(t)
 	value := ossSettingValue{
 		Provider: tencentCOSProvider, AccessKeyID: "cos-id", AccessKeySecret: "cos-secret",
 		ArchivedCredentials: map[string]ossProviderCredentials{

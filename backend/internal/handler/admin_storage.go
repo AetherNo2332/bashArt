@@ -8,7 +8,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterAdminStorageRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAdminStorageRoutes(r *gin.RouterGroup, svc StorageHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
 	r.POST("/admin/resources/delete", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -20,7 +22,7 @@ func RegisterAdminStorageRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, service.BadAuthRequest("删除资源请求无效"))
 			return
 		}
-		result, err := svc.DeleteAdminResources(user, req)
+		result, err := svc.DeleteAdminResourcesRaw(user, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -34,7 +36,7 @@ func RegisterAdminStorageRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		stats, err := svc.AdminStorageStats(user)
+		stats, err := svc.AdminStorageStatsRaw(user)
 		if err != nil {
 			failService(c, err)
 			return
@@ -57,7 +59,7 @@ func RegisterAdminStorageRoutes(r *gin.RouterGroup, svc *service.Service) {
 		if userQuery == "" {
 			userQuery = c.Query("userId")
 		}
-		result, err := svc.AdminResourcePage(user, service.AdminResourceQuery{
+		result, err := svc.AdminResourcePageRaw(user, service.AdminResourceQuery{
 			Keyword: c.Query("keyword"), Kind: c.Query("kind"), Status: c.Query("status"),
 			Provider: c.Query("provider"), UserQuery: userQuery, Page: page, Limit: limit,
 		})

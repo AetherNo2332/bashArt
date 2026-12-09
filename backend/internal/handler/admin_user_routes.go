@@ -12,7 +12,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func registerAdminUserRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAdminUserRoutes(r *gin.RouterGroup, svc UsersHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
+	registerAdminUserCollectionRoutes(r, svc)
+	registerAdminUserActivityRoutes(r, svc)
+	registerAdminUserMutationRoutes(r, svc)
+}
+
+func registerAdminUserCollectionRoutes(r *gin.RouterGroup, svc UsersHTTPPort) {
 	r.GET("/admin/users", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -24,7 +32,7 @@ func registerAdminUserRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		users, err := svc.AdminUsers(user, service.AdminListQuery{Keyword: c.Query("keyword"), Type: c.Query("role"), Status: c.Query("status"), Group: c.Query("group"), Page: page, Limit: limit})
+		users, err := svc.AdminUsersRaw(user, service.AdminListQuery{Keyword: c.Query("keyword"), Type: c.Query("role"), Status: c.Query("status"), Group: c.Query("group"), Page: page, Limit: limit})
 		if err != nil {
 			failService(c, err)
 			return
@@ -43,7 +51,7 @@ func registerAdminUserRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		created, err := svc.CreateAdminUser(user, req)
+		created, err := svc.CreateAdminUserRaw(user, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -56,7 +64,7 @@ func registerAdminUserRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		data, err := svc.AdminReferences(user)
+		data, err := svc.AdminReferencesRaw(user)
 		if err != nil {
 			failService(c, err)
 			return
@@ -75,20 +83,23 @@ func registerAdminUserRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.BulkDisableUsers(user, req)
+		result, err := svc.BulkDisableUsersRaw(user, req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, result)
 	})
+}
+
+func registerAdminUserActivityRoutes(r *gin.RouterGroup, svc UsersHTTPPort) {
 	r.GET("/admin/users/:id/detail", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		result, err := svc.AdminUserDetail(user, c.Param("id"))
+		result, err := svc.AdminUserDetailRaw(user, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -106,7 +117,7 @@ func registerAdminUserRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.AdminUserLedger(user, c.Param("id"), c.Query("type"), page, limit)
+		result, err := svc.AdminUserLedgerRaw(user, c.Param("id"), c.Query("type"), page, limit)
 		if err != nil {
 			failService(c, err)
 			return
@@ -124,7 +135,7 @@ func registerAdminUserRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.AdminUserTasks(user, c.Param("id"), page, limit)
+		result, err := svc.AdminUserTasksRaw(user, c.Param("id"), page, limit)
 		if err != nil {
 			failService(c, err)
 			return
@@ -142,13 +153,16 @@ func registerAdminUserRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.AdminUserAuditEvents(user, c.Param("id"), page, limit)
+		result, err := svc.AdminUserAuditEventsRaw(user, c.Param("id"), page, limit)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, result)
 	})
+}
+
+func registerAdminUserMutationRoutes(r *gin.RouterGroup, svc UsersHTTPPort) {
 	r.PATCH("/admin/users/:id", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -160,7 +174,7 @@ func registerAdminUserRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		updated, err := svc.UpdateUser(user, c.Param("id"), req)
+		updated, err := svc.UpdateUserRaw(user, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return

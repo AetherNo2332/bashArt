@@ -6,26 +6,32 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"time"
+	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/ecommerceagent"
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/logicalmodel"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/providercatalog"
 
 	taskmod "yingce/backend/internal/task"
 )
 
-func applyChannelCapabilityDefaults(config map[string]any, capability string, profile *ModelCapabilityConfig) {
+func applyChannelCapabilityDefaults(config map[string]any, capability string, profile *generation.ModelCapabilityConfig) {
 	setDefault := func(key string, value any) {
 		if existing, exists := config[key]; !exists || existing == nil || strings.TrimSpace(fmt.Sprint(existing)) == "" {
 			// providerConfig uses string-valued controls, including booleans and counts.
 			config[key] = fmt.Sprint(value)
 		}
 	}
-	switch normalizeCapability(capability) {
+	switch analytics.NormalizeCapability(capability) {
 	case "image":
 		if profile == nil || profile.Image == nil {
 			return
 		}
 		if profile.Image.Parameters != nil {
 			for _, parameter := range profile.Image.Parameters {
-				if parameter.IsEnabled() && parameter.Default != nil && isCapabilityOptionFor("image", parameter.Name) {
+				if parameter.IsEnabled() && parameter.Default != nil && generation.IsCapabilityOptionFor("image", parameter.Name) {
 					setDefault(parameter.Name, parameter.Default)
 				}
 			}
@@ -46,7 +52,7 @@ func applyChannelCapabilityDefaults(config map[string]any, capability string, pr
 		if profile == nil || profile.Video == nil {
 			return
 		}
-		if videoDurationSupported(profile.Video) {
+		if generation.VideoDurationSupported(profile.Video) {
 			setDefault("videoSeconds", profile.Video.Duration.Default)
 		}
 		setDefault("size", profile.Video.DefaultRatio)
@@ -56,7 +62,7 @@ func applyChannelCapabilityDefaults(config map[string]any, capability string, pr
 	}
 }
 
-func capabilityOptionsFromConfig(capability string, config map[string]any, declared map[string]OptionConstraint) map[string]any {
+func capabilityOptionsFromConfig(capability string, config map[string]any, declared map[string]generation.OptionConstraint) map[string]any {
 	options := map[string]any{}
 	if capability == "image" {
 		if parameters, ok := config["imageParameters"].(map[string]any); ok {
@@ -64,8 +70,8 @@ func capabilityOptionsFromConfig(capability string, config map[string]any, decla
 		}
 	}
 	for key, value := range config {
-		canonical := canonicalCapabilityOptionName(key)
-		if !isCapabilityOptionFor(capability, canonical) || value == nil || strings.TrimSpace(fmt.Sprint(value)) == "" {
+		canonical := generation.CanonicalCapabilityOptionName(key)
+		if !generation.IsCapabilityOptionFor(capability, canonical) || value == nil || strings.TrimSpace(fmt.Sprint(value)) == "" {
 			continue
 		}
 		if declared != nil {
@@ -179,7 +185,7 @@ func validateDeclaredTaskRouteKind(routeKind string, s taskRouteSignals) (string
 	}
 }
 
-func (s *Service) prepareTaskModelRoute(userID string, req CreateTaskRequest, taskType string, normalizedInput map[string]any) (*RoutedModel, map[string]any, error) {
+func (s *Service) prepareTaskModelRoute(userID string, req CreateTaskRequest, taskType string, normalizedInput map[string]any) (*logicalmodel.RoutedModel, map[string]any, error) {
 	routeKind, err := resolveExplicitTaskRouteKind(req, normalizedInput)
 	if err != nil {
 		return nil, normalizedInput, err
@@ -270,3 +276,208 @@ func (h creationHost) PrepareEcommerceWorkbench(userID string, input map[string]
 	}
 	return updated, nil
 }
+
+type pinnedLogicalRoute = logicalmodel.PinnedRoute
+type creationTaskPreparation struct {
+	Order                            *model.BillingOrder
+	Routed                           *logicalmodel.RoutedModel
+	PinnedRoute                      *logicalmodel.PinnedRoute
+	ChannelID, ChannelModelID        string
+	ChannelModel                     *model.ChannelModel
+	ChannelUpdatedAt, ModelUpdatedAt time.Time
+}
+
+func pinnedRouteFromPreparedTask(t *model.Task, o *model.BillingOrder) *pinnedLogicalRoute {
+	return logicalmodel.PinnedRouteFromPreparedTask(t, o)
+}
+func (s *Service) resolveTaskLogicalModel(a *userGroupAccess, id string, i logicalmodel.Intent, prep ...*creationTaskPreparation) (*logicalmodel.RoutedModel, error) {
+	var pinned *logicalmodel.PinnedRoute
+	if len(prep) > 0 && prep[0] != nil {
+		pinned = prep[0].PinnedRoute
+	}
+	raw, e := json.Marshal(i)
+	if e != nil {
+		return nil, e
+	}
+	raw, e = s.ModelRuntime.ResolveTaskLogicalModelStateRaw(s.modelAccess(a), id, raw, pinned)
+	if e != nil {
+		return nil, e
+	}
+	return decodeModelHostRouted(raw)
+}
+func (s *Service) ResolveLogicalModel(a *userGroupAccess, id string, i logicalmodel.Intent) (*logicalmodel.RoutedModel, error) {
+	return s.resolveTaskLogicalModel(a, id, i)
+}
+func (s *Service) ResolvePinnedLogicalModel(a *userGroupAccess, id string, i logicalmodel.Intent, pinned logicalmodel.PinnedRoute) (*logicalmodel.RoutedModel, error) {
+	return s.resolveTaskLogicalModel(a, id, i, &creationTaskPreparation{PinnedRoute: &pinned})
+}
+func (s *Service) ValidateTaskCapability(input map[string]any) error {
+	raw, e := json.Marshal(input)
+	if e != nil {
+		return e
+	}
+	next, validationErr := s.ModelRuntime.ValidateTaskCapabilityRaw(raw)
+	// Unconditional writeback preserves normalization that occurred before a later failure.
+	if len(next) > 0 {
+		if e := replaceModelHostInput(input, next); e != nil {
+			return e
+		}
+	}
+	return validationErr
+}
+func replaceModelHostInput(input map[string]any, raw json.RawMessage) error {
+	var next map[string]any
+	if e := decodeModelHostJSON(raw, &next); e != nil {
+		return e
+	}
+	for key := range input {
+		delete(input, key)
+	}
+	for key, v := range next {
+		input[key] = v
+	}
+	return nil
+}
+func (s *Service) beginTaskRouteAttempt(t *model.Task) (*model.RouteAttempt, error) {
+	return s.ModelRuntime.BeginTaskRouteAttempt(t)
+}
+func (s *Service) markRouteAttemptDispatching(a *model.RouteAttempt) error {
+	return s.ModelRuntime.MarkRouteAttemptDispatching(a)
+}
+func (s *Service) nextRouteAttemptAfterFailure(t *model.Task, a *model.RouteAttempt, e error) (*model.RouteAttempt, error) {
+	return s.ModelRuntime.NextRouteAttemptAfterFailure(t, a, e)
+}
+func (s *Service) finishTaskRouteAttempt(a *model.RouteAttempt, t *model.Task, e error) {
+	s.ModelRuntime.FinishTaskRouteAttempt(a, t, e)
+}
+func (s *Service) prepareLogicalTaskRetry(t *model.Task, input map[string]any) error {
+	raw, e := json.Marshal(input)
+	if e != nil {
+		return e
+	}
+	next, retryErr := s.ModelRuntime.PrepareLogicalTaskRetryRaw(t, raw)
+	if len(next) > 0 {
+		if e := replaceModelHostInput(input, next); e != nil {
+			return e
+		}
+	}
+	return retryErr
+}
+func (s *Service) taskBillingOrder(id string, t *model.Task, input map[string]any) (*model.BillingOrder, error) {
+	raw, e := json.Marshal(input)
+	if e != nil {
+		return nil, e
+	}
+	return s.ModelRuntime.TaskBillingOrderRaw(id, t, raw)
+}
+func (s *Service) newBillingOrder(userID, taskID, key, channelID, modelKey, capability, scene string, q int64, e tokenBillingEstimate) (*model.BillingOrder, error) {
+	return s.ModelRuntime.NewBillingOrder(userID, taskID, key, channelID, modelKey, capability, scene, q, tokenEstimateToBilling(e))
+}
+func (s *Service) newBillingOrderWithPriceTier(userID, taskID, key, channelID, modelKey, capability, scene string, q int64, e tokenBillingEstimate, tier string, intents ...logicalmodel.Intent) (*model.BillingOrder, error) {
+	return s.newBillingOrderWithPriceTierAt(time.Now(), userID, taskID, key, channelID, modelKey, capability, scene, q, e, tier, intents...)
+}
+func (s *Service) newBillingOrderWithPriceTierAt(at time.Time, userID, taskID, key, channelID, modelKey, capability, scene string, q int64, e tokenBillingEstimate, tier string, intents ...logicalmodel.Intent) (*model.BillingOrder, error) {
+	var raw json.RawMessage
+	if len(intents) > 0 {
+		var err error
+		raw, err = json.Marshal(intents[0])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.ModelRuntime.NewBillingOrderWithPriceTierAtRaw(at, userID, taskID, key, channelID, modelKey, capability, scene, q, tokenEstimateToBilling(e), tier, raw)
+}
+func (s *Service) ModelCatalog(a *userGroupAccess, i *logicalmodel.Intent) (*providercatalog.ModelCatalogResponse, error) {
+	var raw json.RawMessage
+	var e error
+	if i != nil {
+		raw, e = json.Marshal(i)
+		if e != nil {
+			return nil, e
+		}
+	}
+	raw, e = s.ModelRuntime.ModelCatalogStateRaw(s.modelAccess(a), raw)
+	if e != nil {
+		return nil, e
+	}
+	return decodeModelHostCatalog(raw)
+}
+
+func (s *Service) publicSystemChannelCatalog(a *userGroupAccess, intent *logicalmodel.Intent) ([]providercatalog.PublicChannelCatalog, error) {
+	if s == nil || s.ModelRuntime == nil {
+		return nil, logicalmodel.ErrRuntimeUnavailable
+	}
+	var raw json.RawMessage
+	var err error
+	if intent != nil {
+		raw, err = json.Marshal(intent)
+		if err != nil {
+			return nil, err
+		}
+	}
+	raw, err = s.ModelRuntime.PublicSystemChannelCatalogStateRaw(s.modelAccess(a), raw)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := decodeModelHostCatalog(raw)
+	if err != nil {
+		return nil, err
+	}
+	return catalog.Channels, nil
+}
+func (s *Service) PublicLogicalModels(a *userGroupAccess, i *logicalmodel.Intent) ([]logicalmodel.PublicLogicalModel, error) {
+	var raw json.RawMessage
+	var e error
+	if i != nil {
+		raw, e = json.Marshal(i)
+		if e != nil {
+			return nil, e
+		}
+	}
+	raw, e = s.ModelRuntime.PublicLogicalModelsStateRaw(s.modelAccess(a), raw)
+	if e != nil {
+		return nil, e
+	}
+	var rows []logicalmodel.PublicLogicalModel
+	e = decodeModelHostJSON(raw, &rows)
+	return rows, e
+}
+func (s *Service) PublicSystemLogicalModels() ([]logicalmodel.PublicLogicalModel, error) {
+	raw, e := s.ModelRuntime.PublicSystemLogicalModelsRaw()
+	if e != nil {
+		return nil, e
+	}
+	var rows []logicalmodel.PublicLogicalModel
+	e = decodeModelHostJSON(raw, &rows)
+	return rows, e
+}
+func (s *Service) QuoteLogicalModel(id, logicalID string, i logicalmodel.Intent) (*logicalmodel.LogicalModelQuote, error) {
+	raw, e := json.Marshal(i)
+	if e != nil {
+		return nil, e
+	}
+	raw, e = s.ModelRuntime.QuoteLogicalModelRaw(id, logicalID, raw)
+	if e != nil {
+		return nil, e
+	}
+	var v logicalmodel.LogicalModelQuote
+	e = decodeModelHostJSON(raw, &v)
+	return &v, e
+}
+func (s *Service) QuoteChannelModel(id string, req logicalmodel.ChannelModelQuoteRequest) (*logicalmodel.LogicalModelQuote, error) {
+	raw, e := json.Marshal(req)
+	if e != nil {
+		return nil, e
+	}
+	raw, e = s.ModelRuntime.QuoteChannelModelRaw(id, raw)
+	if e != nil {
+		return nil, e
+	}
+	var v logicalmodel.LogicalModelQuote
+	e = decodeModelHostJSON(raw, &v)
+	return &v, e
+}
+func (s *Service) invalidateRouteCatalog() { s.ModelRuntime.InvalidateRouteCatalog() }
+
+// AdminLogicalModelsRaw/SaveAdminLogicalModelRaw/DeleteAdminLogicalModel and HTTP JSON methods
+// are promoted directly by *ModelRuntime. Prefer Raw entry points for external ports.

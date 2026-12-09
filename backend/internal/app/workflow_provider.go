@@ -14,12 +14,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
 	"strings"
 	"time"
+	"yingce/backend/internal/outbound"
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
@@ -47,6 +49,24 @@ func isWorkflowProviderInterface(value string) bool {
 	return isRunningHubInterface(value)
 }
 
+// ValidateWorkflowProviderConfigRaw keeps workflow validation at the provider host.
+func ValidateWorkflowProviderConfigRaw(mode string, raw json.RawMessage) error {
+	var config providerConfig
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&config); err != nil {
+		return err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return errors.New("workflow provider config JSON has trailing data")
+	}
+	return validateWorkflowProviderConfig(mode, config)
+}
+
 func validateWorkflowProviderConfig(mode string, config providerConfig) error {
 	if mode != "image" && mode != "video" && mode != "audio" {
 		return fmt.Errorf("工作流协议暂不支持%s生成", mode)
@@ -59,7 +79,7 @@ func validateWorkflowProviderConfig(mode string, config providerConfig) error {
 		if runningHubAPIKey(config) == "" {
 			return errors.New("RunningHub 工作流缺少积分 API Key")
 		}
-		if _, err := ValidateOutboundURL(runningHubRootURL(config.BaseURL)); err != nil {
+		if _, err := outbound.ValidateOutboundURLForAPI(runningHubRootURL(config.BaseURL)); err != nil {
 			return err
 		}
 		if strings.TrimSpace(config.WorkflowID) == "" && strings.TrimSpace(config.WebappID) == "" && strings.TrimSpace(config.Model) == "" {
@@ -281,7 +301,7 @@ func (s *Service) uploadRunningHubMedia(ctx context.Context, root string, config
 		return "", err
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
-	ApplyOutboundHeaders(req, config.Headers)
+	outbound.ApplyOutboundHeaders(req, config.Headers)
 	data, _, err := doBinary(req)
 	if err != nil {
 		if message := runningHubUploadAuthFailure(err); message != "" {

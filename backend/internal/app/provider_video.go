@@ -12,6 +12,7 @@ import (
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
+	"yingce/backend/internal/provider/legacymedia"
 )
 
 func (s *Service) validateResolvedVideoCapability(input *canvasGenerationInput) error {
@@ -22,7 +23,7 @@ func (s *Service) validateResolvedVideoCapability(input *canvasGenerationInput) 
 			if input.Config.InterfaceType != string(model.ChannelInterfaceAgnesVideo) {
 				return nil
 			}
-			profile = DefaultModelCapabilityConfigForModel(input.Config.InterfaceType, input.Config.Model)
+			profile = generation.DefaultModelCapabilityConfigForModel(input.Config.InterfaceType, input.Config.Model)
 		}
 		normalized, err := NormalizeModelCapabilityConfigForModel("video", input.Config.InterfaceType, input.Config.Model, profile)
 		if err != nil || normalized == nil || normalized.Video == nil {
@@ -31,14 +32,14 @@ func (s *Service) validateResolvedVideoCapability(input *canvasGenerationInput) 
 		input.Config.CapabilityConfig = normalized
 		input.VideoCapability = normalized.Video
 		applyAutoDLVideoScreenSpec(input, normalized.Video)
-		applyFixedVideoResolution(input, normalized.Video)
-		return validateVideoTask(normalized.Video, *input)
+		generation.ApplyFixedVideoResolution(input, normalized.Video)
+		return generation.ValidateVideoTask(normalized.Video, *input)
 	}
 	item, err := s.repo.ChannelModelByKey(channelID, providerChannelModelKey(input.Config))
 	if err != nil {
 		return errors.New("当前系统渠道模型未配置或已停用")
 	}
-	profile, err := DecodeModelCapabilityConfig(item.CapabilityConfigJSON)
+	profile, err := generation.DecodeModelCapabilityConfig(item.CapabilityConfigJSON)
 	if err != nil || profile == nil || profile.Video == nil {
 		return errors.New("当前视频模型尚未配置能力参数")
 	}
@@ -48,8 +49,8 @@ func (s *Service) validateResolvedVideoCapability(input *canvasGenerationInput) 
 	}
 	input.VideoCapability = normalized.Video
 	applyAutoDLVideoScreenSpec(input, normalized.Video)
-	applyFixedVideoResolution(input, normalized.Video)
-	return validateVideoTask(normalized.Video, *input)
+	generation.ApplyFixedVideoResolution(input, normalized.Video)
+	return generation.ValidateVideoTask(normalized.Video, *input)
 }
 
 func runVideoTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
@@ -459,7 +460,7 @@ func seedanceVideosRequestBody(input canvasGenerationInput) (seedanceVideosReque
 	}
 	videoURLs := make([]string, 0, len(input.ReferenceVideos))
 	for _, video := range input.ReferenceVideos {
-		url, err := seedanceVideosMediaURL(video)
+		url, err := legacymedia.SeedanceVideosMediaURL(video)
 		if err != nil {
 			return seedanceVideosRequest{}, err
 		}
@@ -470,7 +471,7 @@ func seedanceVideosRequestBody(input canvasGenerationInput) (seedanceVideosReque
 	}
 	audioURLs := make([]string, 0, len(input.ReferenceAudios))
 	for _, audio := range input.ReferenceAudios {
-		url, err := seedanceVideosMediaURL(audio)
+		url, err := legacymedia.SeedanceVideosMediaURL(audio)
 		if err != nil {
 			return seedanceVideosRequest{}, err
 		}
@@ -569,18 +570,6 @@ func mediaReferenceURL(media providerMedia) (string, error) {
 		return value, nil
 	}
 	return "", errors.New("参考素材需要公网 URL、asset:// 素材 ID 或 data URL")
-}
-
-func seedanceVideosMediaURL(media providerMedia) (string, error) {
-	value := strings.TrimSpace(media.DataURL)
-	if strings.HasPrefix(value, "data:") {
-		return value, nil
-	}
-	value = strings.TrimSpace(media.URL)
-	if strings.HasPrefix(value, "data:") || isPublicMediaURL(value) {
-		return value, nil
-	}
-	return "", errors.New("Seedance /videos 参考素材需要公网 URL 或 data URL")
 }
 
 func seedanceErrorMessage(state map[string]interface{}) string {

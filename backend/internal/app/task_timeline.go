@@ -235,7 +235,7 @@ func (s *Service) CreateTimelineTranscriptionTask(userID string, req TimelineTra
 		}
 		return nil, err
 	}
-	s.recordActivity(userID, "task", 1)
+	s.AnalyticsApplication.RecordActivity(userID, "task", 1)
 	_ = s.log(userID, task.ID, "info", "字幕转写任务已进入队列", "")
 	return taskForOutput(task), nil
 }
@@ -293,7 +293,7 @@ func (s *Service) CreateTimelineRenderTask(userID string, req TimelineRenderCrea
 		}
 		return nil, err
 	}
-	s.recordActivity(userID, "task", 1)
+	s.AnalyticsApplication.RecordActivity(userID, "task", 1)
 	_ = s.log(userID, task.ID, "info", "时间线渲染任务已进入队列", "")
 	return taskForOutput(task), nil
 }

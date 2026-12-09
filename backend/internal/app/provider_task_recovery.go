@@ -236,7 +236,7 @@ func (s *Service) AdminBatchQueryFailedVideoTasks(ctx context.Context, actor *mo
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
-	ids := uniqueNonEmpty(logIDs)
+	ids := kernel.UniqueNonEmpty(logIDs)
 	result := &ProviderTaskRecoveryBatchResult{Items: make([]ProviderTaskRecoveryItem, len(ids))}
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup

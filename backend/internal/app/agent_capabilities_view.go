@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"yingce/backend/internal/skills/defaults"
 
 	"yingce/backend/internal/agentprofiles"
 	"yingce/backend/internal/kernel"
@@ -42,29 +43,29 @@ type (
 )
 
 type AgentCapabilitiesView struct {
-	Version                 int                        `json:"version"`
-	Scope                   AgentBusinessScope         `json:"scope"`
-	AgentDefinitionID       string                     `json:"agentDefinitionId"`
-	AgentDefinitionVersion  int                        `json:"agentDefinitionVersion"`
-	PermissionModes         []string                   `json:"permissionModes"`
-	ContextScopes           []string                   `json:"contextScopes"`
-	Skills                  bool                       `json:"skills"`
-	AllowUserSkills         bool                       `json:"allowUserSkills"`
-	WriteTools              bool                       `json:"writeTools"`
-	BusinessTools           []string                   `json:"businessTools"`
-	Tools                   []string                   `json:"tools"`
-	DefaultSkills           AgentSkillDefaultsSummary  `json:"defaultSkills"`
-	ModelRequirements       AgentModelRequirements     `json:"modelRequirements"`
-	InteractionPolicy       string                     `json:"interactionPolicy,omitempty"`
-	MemoryPolicy            string                     `json:"memoryPolicy"`
-	Availability            AgentAvailability          `json:"availability"`
-	CapabilitySetVersion    string                     `json:"capabilitySetVersion,omitempty"`
-	CapabilitySetHash       string                     `json:"capabilitySetHash,omitempty"`
-	NodeTypes               []string                   `json:"nodeTypes,omitempty"`
-	ContextCompactionPolicy *AgentContextCompactionAPI `json:"contextCompaction,omitempty"`
-	Panel                   AgentPanelCapabilitiesView `json:"panel"`
-	Features                AgentFeaturesView          `json:"features"`
-	Budgets                 AgentBudgetsView           `json:"budgets"`
+	Version                 int                                `json:"version"`
+	Scope                   AgentBusinessScope                 `json:"scope"`
+	AgentDefinitionID       string                             `json:"agentDefinitionId"`
+	AgentDefinitionVersion  int                                `json:"agentDefinitionVersion"`
+	PermissionModes         []string                           `json:"permissionModes"`
+	ContextScopes           []string                           `json:"contextScopes"`
+	Skills                  bool                               `json:"skills"`
+	AllowUserSkills         bool                               `json:"allowUserSkills"`
+	WriteTools              bool                               `json:"writeTools"`
+	BusinessTools           []string                           `json:"businessTools"`
+	Tools                   []string                           `json:"tools"`
+	DefaultSkills           defaults.AgentSkillDefaultsSummary `json:"defaultSkills"`
+	ModelRequirements       AgentModelRequirements             `json:"modelRequirements"`
+	InteractionPolicy       string                             `json:"interactionPolicy,omitempty"`
+	MemoryPolicy            string                             `json:"memoryPolicy"`
+	Availability            AgentAvailability                  `json:"availability"`
+	CapabilitySetVersion    string                             `json:"capabilitySetVersion,omitempty"`
+	CapabilitySetHash       string                             `json:"capabilitySetHash,omitempty"`
+	NodeTypes               []string                           `json:"nodeTypes,omitempty"`
+	ContextCompactionPolicy *AgentContextCompactionAPI         `json:"contextCompaction,omitempty"`
+	Panel                   AgentPanelCapabilitiesView         `json:"panel"`
+	Features                AgentFeaturesView                  `json:"features"`
+	Budgets                 AgentBudgetsView                   `json:"budgets"`
 }
 
 // 授权是运行时状态，不放进 Profile；capabilities 只带首屏快照，写入走 /agent/scopes/.../features/...
@@ -108,7 +109,7 @@ func (s *Service) AgentCapabilities(userID string, scope AgentBusinessScope, def
 		}
 	}
 	slices.Sort(names)
-	defaultSkills := AgentSkillDefaultsSummary{Skills: []AgentSkillDefaultsSummaryItem{}}
+	defaultSkills := defaults.AgentSkillDefaultsSummary{Skills: []defaults.AgentSkillDefaultsSummaryItem{}}
 	if len(definition.DefaultSkillScopes)+len(definition.SkillIDs) > 0 {
 		summary, err := s.AgentSkillDefaultsForBusiness(userID, canonical.Type, definition.ID)
 		if err != nil {

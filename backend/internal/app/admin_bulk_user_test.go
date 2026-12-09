@@ -18,7 +18,7 @@ func TestCreateAdminUserCreatesActiveUserWithPasswordAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	created, err := (&Service{repo: repository.New(db)}).CreateAdminUser(&actor, CreateAdminUserRequest{
+	created, err := injectAdminAccountsTestRuntime(t, &Service{repo: repository.New(db)}).CreateAdminUser(&actor, CreateAdminUserRequest{
 		Username:    "new-user",
 		DisplayName: "New User",
 		Email:       "new-user@example.com",
@@ -67,7 +67,7 @@ func TestCreateAdminUserRejectsDuplicateUsername(t *testing.T) {
 	if err := db.Create(&actor).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{repo: repository.New(db)}
+	svc := injectAdminAccountsTestRuntime(t, &Service{repo: repository.New(db)})
 	input := CreateAdminUserRequest{Username: "duplicate", DisplayName: "Duplicate", Password: "strong-password", Role: model.UserRoleUser, Status: model.UserStatusActive}
 	if _, err := svc.CreateAdminUser(&actor, input); err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestBulkDisableUsersDisablesUsersSessionsAndWritesAudits(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := (&Service{repo: repository.New(db)}).BulkDisableUsers(&actor, BulkDisableUsersRequest{UserIDs: []string{"user-1", "user-2"}})
+	result, err := injectAdminAccountsTestRuntime(t, &Service{repo: repository.New(db)}).BulkDisableUsers(&actor, BulkDisableUsersRequest{UserIDs: []string{"user-1", "user-2"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestBulkDisableUsersRollsBackWhenAnyUserIsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := (&Service{repo: repository.New(db)}).BulkDisableUsers(&actor, BulkDisableUsersRequest{UserIDs: []string{"user-1", "missing"}})
+	_, err := injectAdminAccountsTestRuntime(t, &Service{repo: repository.New(db)}).BulkDisableUsers(&actor, BulkDisableUsersRequest{UserIDs: []string{"user-1", "missing"}})
 	if err == nil {
 		t.Fatal("BulkDisableUsers() error = nil")
 	}
@@ -150,7 +150,7 @@ func TestBulkDisableUsersRejectsCurrentAdmin(t *testing.T) {
 	if err := db.Create(&[]model.User{actor, otherAdmin}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&Service{repo: repository.New(db)}).BulkDisableUsers(&actor, BulkDisableUsersRequest{UserIDs: []string{actor.ID}}); err == nil {
+	if _, err := injectAdminAccountsTestRuntime(t, &Service{repo: repository.New(db)}).BulkDisableUsers(&actor, BulkDisableUsersRequest{UserIDs: []string{actor.ID}}); err == nil {
 		t.Fatal("BulkDisableUsers() error = nil")
 	}
 }

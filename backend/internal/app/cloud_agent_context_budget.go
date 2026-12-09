@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/generation"
 
 	agentruntime "yingce/backend/internal/agent/runtime"
 )
@@ -37,7 +39,7 @@ func cloudAgentOverheadTokens(contextWindow int) int {
 
 // cloudAgentEffectiveOutputReserve uses the declared output ceiling, or a bounded
 // window-based request budget when no output ceiling has been declared.
-func cloudAgentEffectiveOutputReserve(text *TextCapabilityConfig) int {
+func cloudAgentEffectiveOutputReserve(text *generation.TextCapabilityConfig) int {
 	if text == nil {
 		return 0
 	}
@@ -117,7 +119,7 @@ func (s *Service) cloudAgentResolvedContextBudget(req CloudAgentRequest) (cloudA
 
 // cloudAgentChannelTextCapability 解析这次调用所属**渠道模型**的文本能力。
 // 逻辑模型没有单一渠道模型，这里返回 nil（走路由交集那条路）。
-func (s *Service) cloudAgentChannelTextCapability(request CloudAgentRequest) *TextCapabilityConfig {
+func (s *Service) cloudAgentChannelTextCapability(request CloudAgentRequest) *generation.TextCapabilityConfig {
 	if s == nil || s.repo == nil {
 		return nil
 	}
@@ -141,7 +143,7 @@ func (s *Service) cloudAgentChannelTextCapability(request CloudAgentRequest) *Te
 func cloudAgentRouteIntersectionBudget(routes []cachedLogicalRoute, stepOutput ...int) (cloudAgentContextBudget, bool) {
 	capacities := make([]agentruntime.RouteCapacity, 0, len(routes))
 	for _, route := range routes {
-		if normalizeCapability(route.CapabilitySpec.Capability) != "text" {
+		if analytics.NormalizeCapability(route.CapabilitySpec.Capability) != "text" {
 			continue
 		}
 		channelModel := route.ChannelModel
@@ -255,4 +257,14 @@ func cloudAgentCanonicalWithPlan(state *cloudAgentRuntime) canonicalAgentRequest
 	canonical := state.Canonical
 	attachCloudAgentPlan(&canonical, state.Plan)
 	return canonical
+}
+func textVisionSupported(config *generation.TextCapabilityConfig) bool {
+	if config == nil {
+		return false
+	}
+	if config.VisionSupported != nil {
+		return *config.VisionSupported
+	}
+	// Legacy capability JSON used maxImages as the only vision signal.
+	return config.References.MaxImages > 0
 }

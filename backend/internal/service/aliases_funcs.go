@@ -55,8 +55,6 @@ var (
 	NewAppError                                = kernel.NewAppError
 	NewModelError                              = kernel.NewModelError
 	NormalizeCapabilitySpec                    = generation.NormalizeCapabilitySpec
-	NormalizeModelCapabilityConfig             = app.NormalizeModelCapabilityConfig
-	NormalizeModelCapabilityConfigForModel     = app.NormalizeModelCapabilityConfigForModel
 	NormalizeOutboundHeaders                   = outbound.NormalizeOutboundHeadersForAPI
 	NotFound                                   = kernel.NotFound
 	OutboundHTTPClient                         = outbound.OutboundHTTPClient
@@ -80,5 +78,7 @@ var (
 	ValidateOutboundHost                       = outbound.ValidateOutboundHostForAPI
 	ValidateOutboundURL                        = outbound.ValidateOutboundURLForAPI
 	ValidatePriceTierPrice                     = billing.ValidatePriceTierPrice
+	ValidateThinkingLevelRequest               = app.ValidateThinkingLevelRequest
+	ValidateWorkflowProviderConfigRaw          = app.ValidateWorkflowProviderConfigRaw
 	WrapAppError                               = kernel.WrapAppError
 )

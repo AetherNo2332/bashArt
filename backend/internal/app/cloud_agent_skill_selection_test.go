@@ -64,7 +64,9 @@ func newRunSkillSelectionService(t *testing.T) (*Service, *gorm.DB) {
 	}
 	// Skill selection uses repository/package reads, not startup workers or
 	// installation of unrelated official provider archives.
-	return &Service{repo: repository.New(db), dataDir: selectionDataDir}, db
+	svc := &Service{repo: repository.New(db), dataDir: selectionDataDir}
+	injectSettingsMigrationTestRuntime(t, svc)
+	return svc, db
 }
 
 func databaseModelsForSkillSelection() []any {

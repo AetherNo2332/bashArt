@@ -10,16 +10,28 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	recording "yingce/backend/internal/analytics/recording"
 	"yingce/backend/internal/assets"
+	adminstorage "yingce/backend/internal/assets/adminstorage"
 	"yingce/backend/internal/assets/resource"
+	loginadmin "yingce/backend/internal/auth/loginadmin"
+	"yingce/backend/internal/channeladmin"
+	accounts "yingce/backend/internal/channeladmin/accounts"
+	auditview "yingce/backend/internal/channeladmin/auditview"
+	health "yingce/backend/internal/channeladmin/health"
 	"yingce/backend/internal/ecommerceagent"
 	agentapp "yingce/backend/internal/ecommerceagent/application"
 	catalogapp "yingce/backend/internal/ecommercecatalog/application"
+	updateadmin "yingce/backend/internal/hostupdate/admin"
+	"yingce/backend/internal/logicalmodel"
+	defaults "yingce/backend/internal/skills/defaults"
 	"yingce/backend/internal/storage"
+	systeminfo "yingce/backend/internal/systeminfo"
 	"yingce/backend/internal/task/runtime"
 
 	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/agentmemory/document"
+	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/announcement"
 	"yingce/backend/internal/ark"
 	"yingce/backend/internal/auth"
@@ -36,11 +48,14 @@ import (
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/policysettings/responseinterception"
+	"yingce/backend/internal/policysettings/secret"
+	"yingce/backend/internal/policysettings/websearch"
 	"yingce/backend/internal/providercatalog"
 	"yingce/backend/internal/referral"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
 	"yingce/backend/internal/sms"
+	"yingce/backend/internal/storage/settingsapp"
 	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
@@ -64,7 +79,48 @@ type EcommerceCatalogRuntime = catalogapp.Runtime
 type EcommerceCreativeApplication = ecommerceagent.CreativeApplication
 type EcommerceAgentRuntime = agentapp.Runtime
 
+type SettingsSecrets = secret.Service
+type OSSSettings = settingsapp.Service
+type AgentSearchSettings = websearch.Service
+type AnalyticsApplication = analytics.Application
+
+type AdminAccounts = accounts.Service
+
+type AdminAuditView = auditview.Service
+
+type AdminModelHealth = health.Service
+
+type APICallRecording = recording.Service
+
+type AdminLoginLogService = loginadmin.Service
+
+type AdminResourceService = adminstorage.Service
+
+type AgentDefaultSkills = defaults.Service
+
+type AdminPerformance = systeminfo.AdminService
+
+type AdminUpdates = updateadmin.Service
+
+type ChannelRuntime = channeladmin.Runtime
+type ModelRuntime = logicalmodel.Runtime
+
 type Service struct {
+	*ChannelRuntime
+	*ModelRuntime
+	*AdminAccounts
+	*AdminAuditView
+	*AdminModelHealth
+	*APICallRecording
+	*AdminLoginLogService
+	*AdminResourceService
+	*AgentDefaultSkills
+	*AdminPerformance
+	*AdminUpdates
+	*SettingsSecrets
+	*OSSSettings
+	*AgentSearchSettings
+	*AnalyticsApplication
 	*ResourceService
 	*StorageApplication
 	*LegacyStorageMigrator
@@ -109,33 +165,22 @@ type Service struct {
 	// taskControl authorizes declared task targets at submission time. It is a
 	// narrow port over *task.ControlService; nil keeps targeted submissions
 	// fail-closed while legacy untargeted submissions keep working.
-	taskControl              taskControlGrantor
-	runtimeErr               error
-	pluginRuntime            *pluginRuntime
-	pluginRuntimeErr         error
-	workerID                 string
-	routeCatalogMu           sync.RWMutex
-	routeCatalogRefreshMu    sync.Mutex
-	routeCatalog             *routeCatalogSnapshot
-	routeCatalogTTL          time.Duration
-	routeCatalogMaxStale     time.Duration
-	routeCatalogVersion      int64
-	routeHealthMu            sync.Mutex
-	routeHealthBlocked       map[string]time.Time
-	workers                  *platform.Worker
-	updateManager            UpdateManager
-	readCachesOnce           sync.Once
-	concurrencyReadCache     *platform.BoundedReadCache[string, platform.RuntimeTaskPolicy]
-	textReplayReadCache      *platform.BoundedReadCache[textReplayCacheKey, *TextReplayResult]
-	routeVersionReadCache    *platform.BoundedReadCache[string, int64]
-	geminiCacheLocks         map[string]*geminiCacheKeyLock
-	routeCatalogRetryAt      time.Time
-	routeCatalogRefreshError error
-	generation               *generation.Engine
-	auth                     *auth.Service
-	sms                      *sms.Service
-	canvas                   *canvas.Service
-	canvasRealtime           *canvas.RealtimeHub
+	taskControl          taskControlGrantor
+	runtimeErr           error
+	pluginRuntime        *pluginRuntime
+	pluginRuntimeErr     error
+	workerID             string
+	workers              *platform.Worker
+	updateManager        updateadmin.UpdateManager
+	readCachesOnce       sync.Once
+	concurrencyReadCache *platform.BoundedReadCache[string, platform.RuntimeTaskPolicy]
+	textReplayReadCache  *platform.BoundedReadCache[textReplayCacheKey, *TextReplayResult]
+	geminiCacheLocks     map[string]*geminiCacheKeyLock
+	generation           *generation.Engine
+	auth                 *auth.Service
+	sms                  *sms.Service
+	canvas               *canvas.Service
+	canvasRealtime       *canvas.RealtimeHub
 	// 以下为云端 Agent 运行时：独立 Node Worker（agent/）领取运行，后端负责调度、
 	// 画布命令、工具操作与消息队列。
 	agentSkillDefaultsMu     sync.Mutex
@@ -162,11 +207,6 @@ type Service struct {
 	providerCatalogOnce      sync.Once
 	providerCatalog          *providercatalog.Source
 	userGroups               userGroupState
-	modelAvailabilityMu      sync.RWMutex
-	modelAvailabilityCache   map[publicModelAvailabilityKey]*PublicModelAvailability
-	modelAvailabilityAt      time.Time
-	adminModelHealthMu       sync.Mutex
-	adminModelHealthCache    *AdminChannelModelHealthReport
 	// dramaTaskHook 只在测试中替换短剧调度的任务提交，生产路径始终走 CreateTask 准入。
 	dramaTailFrameHook func(userID, resourceID string) (string, error)
 	dramaTaskHook      func(userID string, req CreateTaskRequest, timeline *renderProject) (*model.Task, error)
@@ -314,7 +354,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 		canvasRealtime.PublishCanvasChange(change)
 	})
 	pluginRuntime, pluginRuntimeErr := newPluginRuntime(dataDir)
-	service := &Service{repo: repo, dataDir: dataDir, memoryDoc: document.New(repo), activeCancels: make(map[string]context.CancelFunc), agentConflictStreak: make(map[string]int), taskDispatcherWake: make(chan struct{}, 1), coordinator: coordinator, runtimeErr: err, pluginRuntime: pluginRuntime, pluginRuntimeErr: pluginRuntimeErr, workerID: newID(), routeCatalogTTL: 30 * time.Second, routeCatalogMaxStale: 5 * time.Minute, routeHealthBlocked: make(map[string]time.Time), geminiCacheLocks: make(map[string]*geminiCacheKeyLock), observability: observability.NewAggregator(4096), observabilityExporter: observability.NewConfiguredExporter()}
+	service := &Service{repo: repo, dataDir: dataDir, memoryDoc: document.New(repo), activeCancels: make(map[string]context.CancelFunc), agentConflictStreak: make(map[string]int), taskDispatcherWake: make(chan struct{}, 1), coordinator: coordinator, runtimeErr: err, pluginRuntime: pluginRuntime, pluginRuntimeErr: pluginRuntimeErr, workerID: newID(), geminiCacheLocks: make(map[string]*geminiCacheKeyLock), observability: observability.NewAggregator(4096), observabilityExporter: observability.NewConfiguredExporter()}
 	service.agentToolWake = make(chan struct{}, 1)
 	service.agentMessageWake = make(chan struct{}, 1)
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
@@ -407,7 +447,7 @@ func (s *Service) runWorkerTask(fn func()) bool {
 func channelModelNames(channel model.ModelChannel) []string {
 	models := []string{}
 	_ = json.Unmarshal([]byte(channel.ModelsJSON), &models)
-	return uniqueNonEmpty(models)
+	return kernel.UniqueNonEmpty(models)
 }
 
 func shotIDs(prefix string, count int) []string {

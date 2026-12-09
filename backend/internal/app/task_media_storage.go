@@ -17,6 +17,7 @@ import (
 	"time"
 	"yingce/backend/internal/assets"
 	resourceapi "yingce/backend/internal/assets/resource"
+	"yingce/backend/internal/outbound"
 	"yingce/backend/internal/storage"
 	"yingce/backend/internal/transcode"
 
@@ -191,14 +192,14 @@ func (s *Service) downloadTaskMedia(ctx context.Context, config providerConfig, 
 		}
 		recordProviderRequest(logged, started, statusCode, nil, safeErr)
 	}()
-	if _, err = ValidateOutboundURL(url); err != nil {
+	if _, err = outbound.ValidateOutboundURLForAPI(url); err != nil {
 		return "", "", err
 	}
 	if sameProviderOrigin(config.BaseURL, url) {
 		applyProviderAuth(req, config)
-		ApplyOutboundHeaders(req, config.Headers)
+		outbound.ApplyOutboundHeaders(req, config.Headers)
 	}
-	ApplyDefaultOutboundHeaders(req)
+	outbound.ApplyDefaultOutboundHeaders(req)
 	// 结果文件可能托管在渠道同域（sameProviderOrigin 时还带渠道鉴权），
 	// 渠道配置了出站代理时下载必须走同一代理，否则配代理渠道的结果无法取回。
 	proxyURL := ""
@@ -211,7 +212,7 @@ func (s *Service) downloadTaskMedia(ctx context.Context, config providerConfig, 
 		}
 	}
 	// 客户端总时限与上下文一致；真正决定何时放弃的是停滞看门狗。
-	response, err := OutboundHTTPClientWithProxy(mediaDownloadMaxDuration, proxyURL).Do(req)
+	response, err := outbound.OutboundHTTPClientWithProxy(mediaDownloadMaxDuration, proxyURL).Do(req)
 	if err != nil {
 		return "", "", mediaDownloadError(downloadCtx, err)
 	}
@@ -373,7 +374,7 @@ func (s *Service) storeTaskMediaFile(task *model.Task, index int, path, mimeType
 	s.CommitUserUploadQuota(task.UserID, info.Size())
 	committed = true
 	if existing != nil {
-		s.recordActivity(task.UserID, "resource", 1)
+		s.AnalyticsApplication.RecordActivity(task.UserID, "resource", 1)
 		s.maybeStartPlaybackTranscode(resource)
 	}
 	return resource, fallbackCause, nil

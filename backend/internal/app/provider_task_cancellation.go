@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+	"yingce/backend/internal/outbound"
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
@@ -220,7 +221,7 @@ func deleteProviderTask(ctx context.Context, config providerConfig, path string)
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+config.APIKey)
-	ApplyOutboundHeaders(req, config.Headers)
+	outbound.ApplyOutboundHeaders(req, config.Headers)
 	data, _, err := doBinary(req)
 	if err != nil {
 		return err

@@ -132,7 +132,7 @@ func (s *Service) persistDramaTask(job *model.DramaJob, task *model.Task, order 
 		return nil, err
 	}
 	*job = bound
-	s.recordActivity(task.UserID, "task", 1)
+	s.AnalyticsApplication.RecordActivity(task.UserID, "task", 1)
 	_ = s.log(task.UserID, task.ID, "info", "短剧任务已进入队列并绑定作业", "")
 	s.wakeTaskDispatcher()
 	return taskForOutput(*task), nil

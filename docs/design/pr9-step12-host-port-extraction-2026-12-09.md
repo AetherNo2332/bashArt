@@ -124,3 +124,44 @@ app 清单 293 → 253，handler service 棘轮 53 → 32，bridge 保持 0。`s
 - `internal/app/upload_quota.go`
 
 验证按用户调整后的政策：最终本地提交在 VM3 执行改动 Go 文件 gofmt、架构与基线包测试、`check-architecture-baseline --base origin/main`、`go vet -p 4 ./...`、`go build -p 4 ./...`。handler/server/agent/canvas/app 业务与 PostgreSQL/SIGTERM 验收统一延后；快速必检不替代业务验收。日志和最终 commit 记录于本批 HUD 回执。
+
+## Step 14：后台管理、模型路由与设置领域续批
+
+基点 `d8b5824ed`，版本 `v1.8.3(d8b5824)`，沿用共享工作树。2026-12-09 静态复核 43 个目标生产源均已不存在，实际 app 生产 Go 文件为 210；不是按目标数直接裁剪清单。
+
+| 消费面 | 规则与状态归属 | 组合根与端口 |
+| --- | --- | --- |
+| 用户与渠道管理、模型配置、排序、导入和测试 | `channeladmin`、`channeladmin/accounts`、`channeladmin/auditview`、`channeladmin/health` | `step14_admin_runtime.go`、`step14_channel_runtime.go`；仓储事务、身份、模型测试和目录失效回调 |
+| 逻辑模型管理、目录、报价、路由选择、重试与缓存 | `logicalmodel.Runtime` | `step14_model_runtime.go`；Raw/强类型仓储事实、协调器和宿主回调；路由缓存由同一实例持有 |
+| 任务能力校验与公开目录投影 | `generation`、`providercatalog` | 调用方传入能力事实，接纳原校验写回；目录 DTO 由所属包提供 |
+| 统计、调用与登录日志、资源管理、技能默认值和系统维护 | `analytics`、`analytics/recording`、`auth/loginadmin`、`assets/adminstorage`、`skills/defaults`、`systeminfo`、`hostupdate/admin` | `step14_bootstrap.go`、`step14_analytics_runtime.go` 等组合根适配；保留鉴权、审计和 Worker 生命周期 |
+| 协议快照、出站策略、设置加密、存储与搜索设置 | `protocol`、`plugincenter`、`outbound`、`policysettings/secret`、`storage/settingsapp`、`policysettings/websearch`；Ark 设置复用 Ark | `step14_settings_runtime.go`；协议快照按调用读取，密钥、设置存储与更新能力显式注入 |
+| 上述后台与公开 HTTP 入口 | handler 自有 17 个消费接口 | `step14_http_ports.go`；20 处 Service 参数改为窄端口，动态数据以 `json.RawMessage` 跨边界 |
+
+沿用六步抽取：先定义消费面及窄端口，组合根注入适配器和共享实例，再迁规则/状态、翻别名、删除旧源并同批收紧清单。HTTP 适配保留原认证、功能门禁、错误信封及请求绑定错误链。nil/typed nil 依赖拒绝操作，原读展示降级语义不作为写入兜底。
+
+### 本次收紧
+
+- `app_shrink_baseline.json`：253 → 210，仅删除已消失的 43 个路径，与磁盘清单对齐。
+- `handler_service_ratchet.json`：32 → 12，删除本批已端口化的 20 个声明记录。剩余项为 API、appearance 三处、creation、drama、libtv、project unit/workflow、runninghub、tapnow、user data。
+- `baseline.json`：324 → 292，累计删除 32 条：三个 handler 长函数额度、随 43 源删除而失效的 28 条旧 app 额度，以及 `provider_video.go:file_lines` 602 额度。`cloud_agent_vision.go:file_lines` 从 1039 下调至 1028；权重选择算法按职责拆至 `logicalmodel/runtime_weighted_route.go`，没有新增额度。
+- `capability_dependency_baseline.json`：65 → 64，仅删除 `internal/systeminfo/types.go` 对 repository 的已消解导入条目。
+- `baseline-moves.json` 与 `media_ingest_baseline.json` 本批未改；没有迁移额度或新增 map/O3 豁免。attempts/availability 新复杂度由模型负责人修源码；`user_groups.go` 拆出 Access 后的行数由主线程统一格式化复核。
+
+迁出原文件（共 43）：
+
+- 管理 12：`admin.go`、`admin_agent_skill_defaults.go`、`admin_api_call_log.go`、`admin_audit.go`、`admin_channels.go`、`admin_channel_model_health.go`、`admin_login_logs.go`、`admin_storage.go`、`admin_storage_delete.go`、`admin_system_performance.go`、`admin_update.go`、`admin_users.go`。
+- 统计 4：`analytics.go`、`analytics_api_logs.go`、`analytics_enrich.go`、`analytics_finance.go`。
+- 渠道 12：`channel_models.go`、`channel_models_catalog.go`、`channel_models_pricing.go`、`channel_models_test_call.go`、`channel_model_catalog.go`、`channel_model_catalog_plugin.go`、`channel_model_pricing.go`、`channel_model_protocol_batch.go`、`channel_order.go`、`channel_outbound.go`、`channel_presentation.go`、`channel_transfer.go`。
+- 模型 10：`logical_models.go`、`logical_models_catalog.go`、`logical_model_quote.go`、`logical_model_source.go`、`model_availability.go`、`model_capability_validate.go`、`model_catalog.go`、`model_router.go`、`model_router_attempts.go`、`model_router_pinned.go`。
+- 协议与设置 5：`protocol_registry.go`、`settings.go`、`settings_agent_web_search.go`、`settings_ark_assets.go`、`settings_oss_public.go`。
+
+上述文件原位于 `backend/internal/app/`；测试保留原断言并随领域构造点适配，不按迁出数量认定语义已验收。
+
+### 实测与待验
+
+VM3 已统一格式化改动 Go 文件；提交前 `step14-vet-pre6.log` 与 `step14-build-pre4.log` 均 exit 0。`guard6` 的提交前 HEAD 清单差异须提交后消除；其余两项行数问题已通过拆分路由权重选择、删除 vision 未使用常量并收紧额度修复。最终提交上的五项快速必检结果由同批回执记录，日志位于 `/dev/shm/pr9-composition-guard-20261209/logs/step14-final-*`。
+
+只读复核发现并修复两项提前捕获 nil receiver：组合根改为先注入模型 Runtime 再构造电商，资源补传的日志回调改为调用时解析日志实例；渠道 Runtime 构造拒绝缺少密钥、策略、配额、备注回调的依赖。渠道专用目录直接读取原 channel-only 投影，不额外查询历史可用性。旧测试按真实领域实例、仓储与 Raw API 适配，未降低断言。
+
+禁止 push。handler/server/agent/canvas/app 业务测试、PostgreSQL/SIGTERM 继续按要求延后；管理员权限、CAS/事务回滚、错误 identity、JSON 数字精度、路由缓存与重试、设置迁移及后台生命周期仍待最终统一验收。app 测试包曾因内存限制在编译阶段被系统终止，之后使用 `GOMEMLIMIT=1300MiB GOGC=40` 完成全仓 vet；不将编译检查视作业务验收。

@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	step14task "yingce/backend/internal/task"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/provider/text"
@@ -72,7 +73,7 @@ func (s *Service) AppendTaskTextDelta(userID string, taskID string, content stri
 	if err != nil {
 		return nil, err
 	}
-	if capabilityFromTaskType(task.Type) != "text" {
+	if step14task.CapabilityFromTaskType(task.Type) != "text" {
 		return nil, BadAuthRequest("只有文本生成任务支持增量回放")
 	}
 	if strings.TrimSpace(content) == "" {

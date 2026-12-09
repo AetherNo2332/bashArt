@@ -10,6 +10,7 @@ import (
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/plugincenter"
+	"yingce/backend/internal/providercatalog"
 )
 
 const (
@@ -61,7 +62,7 @@ const (
 	FeatureVideoWorkbench              = platform.FeatureVideoWorkbench
 	FeatureEcommerce                   = platform.FeatureEcommerce
 	FeatureEcommerceVideo              = platform.FeatureEcommerceVideo
-	ModelCatalogSourceSystem           = app.ModelCatalogSourceSystem
+	ModelCatalogSourceSystem           = providercatalog.ModelCatalogSourceSystem
 	PaymentPluginAlipayPage            = payment.PluginAlipayPage
 	PaymentPluginWeChatNative          = payment.PluginWeChatNative
 	PaymentProviderAlipay              = payment.ProviderAlipay

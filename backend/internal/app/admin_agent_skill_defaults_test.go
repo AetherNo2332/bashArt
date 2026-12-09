@@ -30,7 +30,10 @@ func newAgentSkillDefaultsService(t *testing.T) (*Service, *gorm.DB) {
 	if err := db.AutoMigrate(&model.Skill{}, &model.SkillVersion{}, &model.SkillFile{}, &model.UserSkillState{}, &model.AgentSkillDefault{}, &model.SystemSetting{}); err != nil {
 		t.Fatal(err)
 	}
-	return New(repository.New(db), t.TempDir()), db
+	svc := New(repository.New(db), t.TempDir())
+	injectSettingsMigrationTestRuntime(t, svc)
+	injectAdminDefaultsTestRuntime(t, svc)
+	return svc, db
 }
 
 func adminSkillDefaultsActor() *model.User {
@@ -598,7 +601,7 @@ func TestEnsureBuiltinAgentSkillDefaultsConcurrentStartupSeedsOnce(t *testing.T)
 			seedAgentSkill(t, db, previsWorldGuideSkillID, 128, nil)
 			shared = db
 		}
-		services[i] = New(repository.New(db), t.TempDir())
+		services[i] = injectAdminDefaultsTestRuntime(t, New(repository.New(db), t.TempDir()))
 	}
 	start := make(chan struct{})
 	results := make(chan error, len(services))

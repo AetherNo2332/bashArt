@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"testing"
+	"yingce/backend/internal/providercatalog"
 
 	"yingce/backend/internal/model"
 )
@@ -15,12 +16,12 @@ func TestChannelModelTagsValidation(t *testing.T) {
 		{{Text: "特价", Color: "purple"}, {Text: " 特价 ", Color: "gold"}},
 		make([]model.ChannelModelTag, 6),
 	} {
-		if _, err := normalizeChannelModelTags(input); err == nil {
+		if _, err := providercatalog.NormalizeChannelModelTags(input); err == nil {
 			t.Fatalf("accepted invalid tags: %#v", input)
 		}
 	}
 	for _, color := range []string{"purple", "blue", "green", "gold", "orange", "pink"} {
-		if _, err := normalizeChannelModelTags([]model.ChannelModelTag{{Text: strings.Repeat("字", 12), Color: color}}); err != nil {
+		if _, err := providercatalog.NormalizeChannelModelTags([]model.ChannelModelTag{{Text: strings.Repeat("字", 12), Color: color}}); err != nil {
 			t.Fatal(err)
 		}
 	}

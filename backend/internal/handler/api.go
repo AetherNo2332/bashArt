@@ -13,7 +13,7 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service, ports CanvasA
 	// 必须先于所有业务路由挂载；Gin 只把中间件应用到之后注册的路由。
 	api.Use(StorageReadOnlyGuard(ports.Resources.Guard))
 	RegisterOpenAPIRoutes(api)
-	registerChannelOrderRoutes(api, svc)
+	registerChannelOrderRoutes(api, ports.Admin.ChannelOrder)
 	RegisterAuthRoutes(api, ports.Auth, ports.Notifications)
 	RegisterAppearanceRoutes(api, svc, ports.Platform.Runtime)
 	RegisterFeatureAvailabilityRoutes(api, svc, ports.Platform.Features)
@@ -24,24 +24,24 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service, ports CanvasA
 	RegisterAgentMemoryRoutes(api, ports.Agent.Identity, ports.Agent.Memory, ports.Agent.Preferences)
 	RegisterResponseInterceptionRoutes(api, svc)
 	RegisterAdminRoutes(api,
-		func(r *gin.RouterGroup) { registerAdminUserRoutes(r, svc) },
-		func(r *gin.RouterGroup) { registerAdminUserGroupRoutes(r, svc) },
-		func(r *gin.RouterGroup) { registerAdminChannelRoutes(r, svc) },
-		func(r *gin.RouterGroup) { registerAdminSettingRoutes(r, svc) },
-		func(r *gin.RouterGroup) { registerAdminAPILogRoutes(r, svc) },
-		func(r *gin.RouterGroup) { registerAdminLoginLogRoutes(r, svc) },
-		func(r *gin.RouterGroup) { registerEmailRoutes(r, svc) })
+		func(r *gin.RouterGroup) { registerAdminUserRoutes(r, ports.Admin.Users) },
+		func(r *gin.RouterGroup) { registerAdminUserGroupRoutes(r, ports.Admin.UserGroups) },
+		func(r *gin.RouterGroup) { registerAdminChannelRoutes(r, ports.Admin.Channels) },
+		func(r *gin.RouterGroup) { registerAdminSettingRoutes(r, ports.Admin.Settings) },
+		func(r *gin.RouterGroup) { registerAdminAPILogRoutes(r, ports.Admin.APILogs) },
+		func(r *gin.RouterGroup) { registerAdminLoginLogRoutes(r, ports.Admin.LoginLogs) },
+		func(r *gin.RouterGroup) { registerEmailRoutes(r, ports.Admin.Email) })
 	RegisterAgentSchedulerAdminRoutes(api, ports.Agent.Identity, ports.Agent.Scheduler, ports.Agent.ToolCount)
 	RegisterAgentWebSearchAdminRoutes(api, ports.Agent.Identity, ports.Agent.WebSearch)
 	RegisterAdminPromptRoutes(api, svc, ports.Prompts.Admin)
 	RegisterStyleProfileRoutes(api, svc, ports.Prompts.Style)
 	RegisterAgentMemoryAdminRoutes(api, ports.Agent.Identity, ports.Agent.Memory)
-	RegisterAdminAnalyticsRoutes(api, svc)
-	RegisterAdminAgentSkillDefaultsRoutes(api, svc)
-	RegisterAdminAgentWorkerRoutes(api, svc)
-	RegisterAdminStorageRoutes(api, svc)
-	RegisterAdminUpdateRoutes(api, svc)
-	RegisterAdminSystemPerformanceRoutes(api, svc)
+	RegisterAdminAnalyticsRoutes(api, ports.Admin.Analytics)
+	RegisterAdminAgentSkillDefaultsRoutes(api, ports.Admin.AgentSkills)
+	RegisterAdminAgentWorkerRoutes(api, ports.Admin.AgentWorkers)
+	RegisterAdminStorageRoutes(api, ports.Admin.Storage)
+	RegisterAdminUpdateRoutes(api, ports.Admin.Updates)
+	RegisterAdminSystemPerformanceRoutes(api, ports.Admin.Performance)
 	RegisterAnnouncementRoutes(api, ports.Announcement, ports.Platform.Runtime)
 	RegisterFinanceRoutes(api, ports.Finance)
 	RegisterCreationRoutes(api, svc)
@@ -49,9 +49,9 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service, ports CanvasA
 	RegisterReferralRoutes(api, ports.Referral)
 	RegisterLibTVRoutes(api, svc)
 	RegisterTapNowRoutes(api, svc)
-	RegisterChannelModelRoutes(api, svc, ports.Platform.Features)
-	RegisterLogicalModelRoutes(api, svc)
-	RegisterModelCatalogRoutes(api, svc)
+	RegisterChannelModelRoutes(api, ports.Admin.ChannelModels, ports.Platform.Features)
+	RegisterLogicalModelRoutes(api, ports.Admin.LogicalModels)
+	RegisterModelCatalogRoutes(api, ports.Admin.ModelCatalog)
 	RegisterSystemProxyRoutes(api, ports.SystemProxy, ports.Platform.SystemProxy)
 	RegisterCustomRelayRoutes(api, ports.CustomRelay, ports.Platform.CustomRelay)
 	RegisterTaskRoutes(api, ports.TaskWrite, ports.Platform.Runtime, ports.TaskRead)

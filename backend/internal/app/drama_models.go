@@ -7,7 +7,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/logicalmodel"
 
 	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/production"
@@ -17,18 +20,18 @@ var dramaCapabilities = []string{"text", "image", "video"}
 
 // dramaModelIntent 是短剧流水线对各能力的最低要求：参考图走文生图；视频只要求能生成视频，
 // 生成方式（尾帧续接需要图生视频，并行出片只需参考图生视频或文生视频）由 dramaVideoProfile 按能力合同判断。
-func dramaModelIntent(capability string) *ModelRequestIntent {
+func dramaModelIntent(capability string) *logicalmodel.Intent {
 	switch capability {
 	case "image":
-		return &ModelRequestIntent{Capability: "image", Operation: "text_to_image"}
+		return &logicalmodel.Intent{Capability: "image", Operation: "text_to_image"}
 	case "video":
-		return &ModelRequestIntent{Capability: "video"}
+		return &logicalmodel.Intent{Capability: "video"}
 	}
-	return &ModelRequestIntent{Capability: "text"}
+	return &logicalmodel.Intent{Capability: "text"}
 }
 
 // capabilityMatchNeedsImage 判断能力不匹配里是否有图片输入数量不足（模型声明了最少参考图数）。
-func capabilityMatchNeedsImage(match CapabilityMatch) bool {
+func capabilityMatchNeedsImage(match logicalmodel.CapabilityMatch) bool {
 	for _, issue := range match.Issues {
 		if issue.Kind == "input" && issue.Name == "image" {
 			return true
@@ -38,7 +41,7 @@ func capabilityMatchNeedsImage(match CapabilityMatch) bool {
 }
 
 // 目录尚未组装剧情段素材；同时接受纯文本和单张参考图入口，实际素材数量在提交时校验。
-func (s *Service) resolveDramaLogicalModel(access *userGroupAccess, id, capability string) (*RoutedModel, error) {
+func (s *Service) resolveDramaLogicalModel(access *userGroupAccess, id, capability string) (*logicalmodel.RoutedModel, error) {
 	intent := *dramaModelIntent(capability)
 	routed, err := s.ResolveLogicalModel(access, id, intent)
 	if err != nil && capability == "video" {
@@ -114,7 +117,7 @@ func (s *Service) dramaModelOptions(userID string, capability string) ([]DramaMo
 			return nil, nil, err
 		}
 		for _, item := range models {
-			if normalizeCapability(item.Capability) != capability {
+			if analytics.NormalizeCapability(item.Capability) != capability {
 				continue
 			}
 			add(DramaModelChoice{LogicalModelID: item.ID, Label: item.Name, PriceLabel: item.PriceLabel}, "l:"+item.ID, item.Name, item.PriceLabel, item.Available)
@@ -126,7 +129,7 @@ func (s *Service) dramaModelOptions(userID string, capability string) ([]DramaMo
 	}
 	for _, channel := range catalog.Channels {
 		for _, item := range channel.Models {
-			if normalizeCapability(item.Capability) != capability {
+			if analytics.NormalizeCapability(item.Capability) != capability {
 				continue
 			}
 			label := kernel.FirstNonEmpty(item.DisplayName, item.ModelKey)
@@ -148,20 +151,20 @@ func (s *Service) dramaChoiceIssue(access *userGroupAccess, choice DramaModelCho
 		if err != nil {
 			return "模型不存在或已下架"
 		}
-		if normalizeCapability(row.Capability) != "audio" {
+		if analytics.NormalizeCapability(row.Capability) != "audio" {
 			config, err := normalizedChannelModelCapability(row, s.protocolRegistry())
 			if err != nil {
 				return "模型能力配置无效：" + err.Error()
 			}
-			spec, err := CapabilitySpecFromModelCapabilityConfig(config, row.Capability)
+			spec, err := generation.CapabilitySpecFromModelCapabilityConfig(config, row.Capability)
 			if err != nil {
 				return "模型能力配置无效：" + err.Error()
 			}
-			match := MatchCapability(spec, *intent)
+			match := logicalmodel.MatchCapability(spec, *intent)
 			// 只在缺参考图时改按一张参考图再匹配；其他原因不重试，避免给不收图片的模型多报一条“不支持图片输入”。
 			if !match.Matched && capability == "video" && capabilityMatchNeedsImage(match) {
 				intent.Inputs = map[string]int{"image": 1}
-				match = MatchCapability(spec, *intent)
+				match = logicalmodel.MatchCapability(spec, *intent)
 			}
 			if !match.Matched {
 				return dramaIntentIssue(capability, strings.Join(match.Reasons, "；"))
@@ -358,7 +361,7 @@ type dramaVideoProfile struct {
 	GenerateAudio   bool
 	// PromptMaxChars 是提示词字符上限（含系统追加的参考图说明），与任务准入同一份能力合同；0 表示不限。
 	PromptMaxChars int
-	video          *VideoCapabilityConfig
+	video          *generation.VideoCapabilityConfig
 }
 
 // screen 把作品画幅与分辨率换算成本模型的画面参数，与任务准入使用同一份能力合同；resolution 为空按模型默认。
@@ -430,7 +433,7 @@ func dramaModelUnavailable(capability string, choice DramaModelChoice, reason st
 }
 
 func (s *Service) dramaVideoProfile(choice DramaModelChoice) (dramaVideoProfile, error) {
-	var capability *ModelCapabilityConfig
+	var capability *generation.ModelCapabilityConfig
 	if choice.LogicalModelID != "" {
 		// 只读取能力画像；用户授权在任务准入时按分组校验。
 		routed, err := s.resolveDramaLogicalModel(nil, choice.LogicalModelID, "video")
@@ -476,16 +479,16 @@ func (s *Service) dramaVideoProfile(choice DramaModelChoice) (dramaVideoProfile,
 	return profile, nil
 }
 
-func (s *Service) quoteDramaChoice(userID string, choice DramaModelChoice, intent ModelRequestIntent) (int64, bool) {
+func (s *Service) quoteDramaChoice(userID string, choice DramaModelChoice, intent logicalmodel.Intent) (int64, bool) {
 	if choice.Empty() {
 		return 0, false
 	}
-	var quote *LogicalModelQuote
+	var quote *logicalmodel.LogicalModelQuote
 	var err error
 	if choice.LogicalModelID != "" {
 		quote, err = s.QuoteLogicalModel(userID, choice.LogicalModelID, intent)
 	} else {
-		quote, err = s.QuoteChannelModel(userID, ChannelModelQuoteRequest{ChannelID: choice.ChannelID, ModelKey: choice.ModelKey, Intent: intent})
+		quote, err = s.QuoteChannelModel(userID, logicalmodel.ChannelModelQuoteRequest{ChannelID: choice.ChannelID, ModelKey: choice.ModelKey, Intent: intent})
 	}
 	if err != nil || quote == nil {
 		return 0, false
@@ -521,7 +524,7 @@ func (s *Service) EstimateDrama(userID string, req DramaEstimateRequest) (DramaE
 		TextCalls:       plan.TextCalls,
 		DurationMinutes: plan.DurationMinutes,
 	}
-	textCost, okText := s.quoteDramaChoice(userID, models.TextFor(DramaStepScript), ModelRequestIntent{Capability: "text"})
+	textCost, okText := s.quoteDramaChoice(userID, models.TextFor(DramaStepScript), logicalmodel.Intent{Capability: "text"})
 	// 参考图按每类实际提交的模型、尺寸与分辨率报价，避免按模型默认档位低估；角色、道具、场景按等量估算。
 	var imageTotal int64
 	imagePriced, okImage := 0, false
@@ -557,7 +560,7 @@ func (s *Service) EstimateDrama(userID string, req DramaEstimateRequest) (DramaE
 	if screen := profile.screen(settings.AspectRatio, profile.effectiveResolution(settings.VideoResolution)); screen.Issue == "" {
 		screen.apply(videoOptions)
 	}
-	videoCost, okVideo := s.quoteDramaChoice(userID, models.Video, ModelRequestIntent{Capability: "video", Operation: operation, Inputs: inputs, Options: videoOptions})
+	videoCost, okVideo := s.quoteDramaChoice(userID, models.Video, logicalmodel.Intent{Capability: "video", Operation: operation, Inputs: inputs, Options: videoOptions})
 	cost := plan.CostRange(dramadomain.Prices{Text: textCost, Image: imageCost, Video: videoCost})
 	estimate.Priced = okText || okImage || okVideo
 	estimate.MinMicrocredits = cost.MinMicrocredits

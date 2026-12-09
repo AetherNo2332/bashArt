@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"yingce/backend/internal/skills/defaults"
 
 	agentskill "yingce/backend/internal/agent/skill"
 	"yingce/backend/internal/kernel"
@@ -93,13 +94,13 @@ func (s *Service) agentDefinitionDefaultSkills(definition AgentDefinition) ([]sk
 	if len(definition.DefaultSkillScopes)+len(definition.SkillIDs) == 0 {
 		return nil, nil
 	}
-	defaults, err := s.repo.EnabledAgentSkillDefaults()
+	defaultRows, err := s.repo.EnabledAgentSkillDefaults()
 	if err != nil {
 		return nil, err
 	}
 	var selected []skills.SkillSelectionItem
-	for _, row := range defaults {
-		scope := effectiveAgentSkillDefaultScope(row.SkillID, row.Scope)
+	for _, row := range defaultRows {
+		scope := defaults.EffectiveScope(row.SkillID, row.Scope)
 		explicit := slices.Contains(definition.SkillIDs, row.SkillID) && (scope == "global" || scope == definition.BusinessType)
 		if !explicit && !slices.Contains(definition.DefaultSkillScopes, scope) {
 			continue
@@ -403,4 +404,20 @@ func cloudAgentConversationSkillRows(conversationID string, snapshots []cloudAge
 		rows = append(rows, agentSkillConversationRow(conversationID, skills.SkillSelectionItem{SkillID: snapshot.ID, VersionID: snapshot.VersionID, ContentHash: snapshot.Hash, Source: snapshot.Source}, position))
 	}
 	return rows
+}
+
+func (s *Service) AdminSelectedDefaultSkills(business, definitionID string) ([]defaults.SelectedSkill, error) {
+	definition, err := s.ResolveAgentDefinition(kernel.FirstNonEmpty(business, "canvas"), definitionID)
+	if err != nil {
+		return nil, err
+	}
+	selected, err := s.agentDefinitionDefaultSkills(definition)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]defaults.SelectedSkill, 0, len(selected))
+	for _, item := range selected {
+		result = append(result, defaults.SelectedSkill{SkillID: item.SkillID})
+	}
+	return result, nil
 }

@@ -120,7 +120,11 @@ func (m ecommerceCreativeTestModels) CreativeModelCatalog(actor *model.User) ([]
 			result = append(result, ecommerceagent.CreativeCatalogModel{ID: item.ID, Capability: item.Capability, Available: item.Available, ImageMax: ecommerceCreativeTestImageMax(item.CapabilityConfig), Channel: true})
 		}
 	}
-	for _, item := range catalog.Models {
+	for _, raw := range catalog.Models {
+		var item PublicLogicalModel
+		if err := decodeModelHostJSON(raw, &item); err != nil {
+			return nil, err
+		}
 		result = append(result, ecommerceagent.CreativeCatalogModel{ID: item.ID, Capability: item.Capability, Available: item.Available, ImageMax: item.CapabilitySpec.Inputs["image"].Max})
 	}
 	return result, nil
@@ -280,7 +284,11 @@ func validateOrchestrationCatalogModel(catalog *ModelCatalogResponse, choice Eco
 			rows = append(rows, ecommerceagent.CreativeCatalogModel{ID: item.ID, Available: item.Available, Capability: item.Capability, ImageMax: ecommerceCreativeTestImageMax(item.CapabilityConfig), Channel: true})
 		}
 	}
-	for _, item := range catalog.Models {
+	for _, raw := range catalog.Models {
+		var item PublicLogicalModel
+		if err := decodeModelHostJSON(raw, &item); err != nil {
+			return err
+		}
 		rows = append(rows, ecommerceagent.CreativeCatalogModel{ID: item.ID, Available: item.Available, Capability: item.Capability, ImageMax: item.CapabilitySpec.Inputs["image"].Max})
 	}
 	return ecommerceagent.ValidateOrchestrationCatalogModel(rows, choice, vision)

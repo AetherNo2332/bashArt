@@ -12,6 +12,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"yingce/backend/internal/generation"
+	step14task "yingce/backend/internal/task"
 
 	"yingce/backend/internal/model"
 )
@@ -90,7 +92,7 @@ func (s *Service) prepareVideoProcessingTask(userID string, input map[string]any
 	if durationMs <= 0 {
 		return nil, BadAuthRequest("无法读取源视频时长，请重新上传后再试")
 	}
-	maxSeconds := videoProcessingMaxSourceSeconds(processing)
+	maxSeconds := generation.VideoProcessingMaxSourceSeconds(processing)
 	if durationMs > int64(maxSeconds)*1000 {
 		return nil, BadAuthRequest(fmt.Sprintf("源视频时长超过 %d 秒上限，请先截取片段后再处理", maxSeconds))
 	}
@@ -159,19 +161,19 @@ func validateVideoProcessingSourceSize(width, height int) error {
 }
 
 // normalizeVideoProcessingOptions 按后台帧率策略收敛 fps，并校验码率参数；返回价格档使用的 fpsBand。
-func normalizeVideoProcessingOptions(processing *VideoProcessingConfig, options map[string]any) (string, error) {
+func normalizeVideoProcessingOptions(processing *generation.VideoProcessingConfig, options map[string]any) (string, error) {
 	band := "le30"
 	switch processing.FPSPolicy {
-	case VideoProcessingFPSKeepSource:
+	case generation.VideoProcessingFPSKeepSource:
 		// 保持原帧率：不向上游发送 fps，按 ≤30fps 档预扣。
 		delete(options, "fps")
-	case VideoProcessingFPSUserSelect:
-		fps, ok := numericScalar(options["fps"])
-		if !ok || fps != math.Trunc(fps) || !containsInt(processing.FPSOptions, int(fps)) {
+	case generation.VideoProcessingFPSUserSelect:
+		fps, ok := generation.NumericScalar(options["fps"])
+		if !ok || fps != math.Trunc(fps) || !generation.ContainsInt(processing.FPSOptions, int(fps)) {
 			return "", BadAuthRequest("请选择后台允许的输出帧率")
 		}
 		options["fps"] = int(fps)
-		band = videoFPSBand(fps)
+		band = generation.VideoFPSBand(fps)
 	default:
 		return "", BadAuthRequest("视频处理帧率策略无效，请联系管理员")
 	}
@@ -185,7 +187,7 @@ func normalizeVideoProcessingOptions(processing *VideoProcessingConfig, options 
 		delete(options, "bitrate_level")
 	}
 	if raw, exists := options["bitrate"]; exists && raw != nil && strings.TrimSpace(fmt.Sprint(raw)) != "" {
-		bitrate, ok := numericScalar(raw)
+		bitrate, ok := generation.NumericScalar(raw)
 		if !ok || bitrate != math.Trunc(bitrate) || bitrate < 10 || bitrate > 150000 {
 			return "", BadAuthRequest("精确码率需为 10-150000 之间的整数（kbps）")
 		}
@@ -205,7 +207,7 @@ func normalizeVideoProcessingOptions(processing *VideoProcessingConfig, options 
 
 // taskIsVideoProcessing 读取 admission 写入的服务端标记。
 func (s *Service) taskIsVideoProcessing(task model.Task) bool {
-	if capabilityFromTaskType(task.Type) != "video" || strings.TrimSpace(task.InputJSON) == "" {
+	if step14task.CapabilityFromTaskType(task.Type) != "video" || strings.TrimSpace(task.InputJSON) == "" {
 		return false
 	}
 	raw, err := s.decryptTaskInputJSON(task.InputJSON)
@@ -238,7 +240,7 @@ func (s *Service) VideoProcessingOutputDurationMs(task model.Task) (int64, bool,
 		Usage map[string]any `json:"usage"`
 	}
 	if json.Unmarshal([]byte(task.ResultJSON), &result) == nil {
-		if seconds, ok := numericScalar(result.Usage["outputDurationSeconds"]); ok && seconds > 0 {
+		if seconds, ok := generation.NumericScalar(result.Usage["outputDurationSeconds"]); ok && seconds > 0 {
 			return int64(math.Ceil(seconds * 1000)), true, nil
 		}
 	}

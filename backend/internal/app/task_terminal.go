@@ -93,7 +93,7 @@ func newTaskTerminalCoordinator(s *Service) *taskTerminalCoordinator {
 	adapter := serviceRuntimeAdapter{s: s}
 	return &taskTerminalCoordinator{runtime: taskruntime.NewTerminalCoordinator(
 		s.repo, s.taskBilling(), adapter, adapter, adapter,
-		func(err error) string { return s.UserFacingErrorMessage(err) }, s.ensureFailedProviderAttemptLogged, capabilityFromTaskType, providerRejectedSubmission,
+		func(err error) string { return s.UserFacingErrorMessage(err) }, s.ensureFailedProviderAttemptLogged, taskmod.CapabilityFromTaskType, providerRejectedSubmission,
 	)}
 }
 

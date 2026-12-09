@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"yingce/backend/internal/assets/adminstorage"
 
 	"yingce/backend/internal/appearance"
 	"yingce/backend/internal/assets"
@@ -257,14 +258,14 @@ func (s *Service) PrepareAppearanceAssetDelivery(slot string, options assets.Acc
 	return s.PrepareStoredResourceDelivery(resource.UserID, resource, options, rangeHeader)
 }
 
-func (s *Service) appearanceResourceReferences(resourceIDs []string) map[string][]AdminResourceReferenceView {
-	result := make(map[string][]AdminResourceReferenceView)
+func (s *Service) appearanceResourceReferences(resourceIDs []string) map[string][]adminstorage.AdminResourceReferenceView {
+	result := make(map[string][]adminstorage.AdminResourceReferenceView)
 	_, value, err := s.readAppearance()
 	if err != nil {
 		// Invalid appearance JSON must fail closed for deletion. The caller turns
 		// this sentinel into a visible blocked reference instead of deleting files.
 		for _, resourceID := range resourceIDs {
-			result[resourceID] = []AdminResourceReferenceView{{Kind: "外观", ID: appearanceSettingKey, Title: "外观配置无法读取"}}
+			result[resourceID] = []adminstorage.AdminResourceReferenceView{{Kind: "外观", ID: appearanceSettingKey, Title: "外观配置无法读取"}}
 		}
 		return result
 	}
@@ -298,7 +299,7 @@ func (s *Service) appearanceResourceReferences(resourceIDs []string) map[string]
 			continue
 		}
 		if _, exists := wanted[candidate.resourceID]; exists {
-			result[candidate.resourceID] = appendUniqueAdminResourceReference(result[candidate.resourceID], AdminResourceReferenceView{Kind: "外观", ID: appearanceSettingKey, Title: candidate.title})
+			result[candidate.resourceID] = adminstorage.AppendUniqueReference(result[candidate.resourceID], adminstorage.AdminResourceReferenceView{Kind: "外观", ID: appearanceSettingKey, Title: candidate.title})
 		}
 	}
 	return result
@@ -449,6 +450,15 @@ func (s *Service) ResourceAppearanceReferences(ids []string) []string {
 	result := make([]string, 0, len(refs))
 	for id := range refs {
 		result = append(result, id)
+	}
+	return result
+}
+
+func (s *Service) AdminAppearanceResourceReferences(ids []string) []adminstorage.ResourceReferencesGroup {
+	refs := s.appearanceResourceReferences(ids)
+	result := make([]adminstorage.ResourceReferencesGroup, 0, len(refs))
+	for id, items := range refs {
+		result = append(result, adminstorage.ResourceReferencesGroup{ResourceID: id, References: items})
 	}
 	return result
 }

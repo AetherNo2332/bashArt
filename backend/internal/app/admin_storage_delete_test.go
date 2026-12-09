@@ -167,7 +167,7 @@ func newAdminStorageDeleteTestService(t *testing.T) (*Service, *gorm.DB, string,
 		t.Fatal(err)
 	}
 	dataDir := t.TempDir()
-	svc := New(repository.New(db), dataDir)
+	svc := injectAdminStorageTestRuntime(t, New(repository.New(db), dataDir))
 	startDeletionTestWorkers(t, svc)
 	return svc, db, dataDir, admin
 }

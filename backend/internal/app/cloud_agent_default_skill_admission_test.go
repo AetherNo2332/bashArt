@@ -13,6 +13,7 @@ func TestAgentDefinitionDefaultSkillsAtAdmission(t *testing.T) {
 	for _, business := range []string{"canvas", "drama"} {
 		t.Run(business, func(t *testing.T) {
 			service, db := agentRunFixture(t)
+			injectAdminDefaultsTestRuntime(t, service)
 			selectionDataDir = service.dataDir
 			t.Cleanup(func() { selectionDataDir = "" })
 			for _, id := range []string{"shared-skill", "canvas-skill", "drama-skill", canvasToolsGuideSkillID, previsWorldGuideSkillID} {
@@ -121,6 +122,7 @@ func TestAgentMessageQueuesUnfrozenManualSkill(t *testing.T) {
 
 func TestStoryboardMessageInheritsFrozenDefaultAndManualSkills(t *testing.T) {
 	service, db := agentRunFixture(t)
+	injectAdminDefaultsTestRuntime(t, service)
 	project, err := service.repo.CanvasProjectForUser("user", "agent-canvas")
 	if err != nil {
 		t.Fatal(err)

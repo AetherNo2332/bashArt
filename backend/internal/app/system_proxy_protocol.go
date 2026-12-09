@@ -6,6 +6,7 @@ package app
 import (
 	"net/http"
 	"strings"
+	"yingce/backend/internal/generation"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
@@ -25,7 +26,7 @@ func (s *Service) SystemProxyDeclaredPostPaths(protocolID model.ChannelInterface
 		if !found || !strings.EqualFold(strings.TrimSpace(method), http.MethodPost) {
 			continue
 		}
-		if normalized := systemProxyComparablePath(path); normalized != "" && !containsCapabilityString(paths, normalized) {
+		if normalized := systemProxyComparablePath(path); normalized != "" && !generation.ContainsCapabilityString(paths, normalized) {
 			paths = append(paths, normalized)
 		}
 	}

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/provider"
 	"yingce/backend/internal/repository"
 )
@@ -281,17 +283,17 @@ func (s *Service) cloudAgentVisionEnabled(req CloudAgentRequest) bool {
 	return err == nil
 }
 
-func (s *Service) cloudAgentVisionReferences(req CloudAgentRequest) (TextReferenceConfig, error) {
+func (s *Service) cloudAgentVisionReferences(req CloudAgentRequest) (generation.TextReferenceConfig, error) {
 	if s == nil || s.repo == nil || req.ChannelID == "" || req.ChannelModelKey == "" {
-		return TextReferenceConfig{}, BadAuthRequest("看图需要指定支持图片输入的渠道模型")
+		return generation.TextReferenceConfig{}, BadAuthRequest("看图需要指定支持图片输入的渠道模型")
 	}
 	channelModel, err := s.repo.ChannelModelByKey(req.ChannelID, req.ChannelModelKey)
-	if err != nil || channelModel == nil || normalizeCapability(channelModel.Capability) != "text" {
-		return TextReferenceConfig{}, BadAuthRequest("看图渠道模型不可用")
+	if err != nil || channelModel == nil || analytics.NormalizeCapability(channelModel.Capability) != "text" {
+		return generation.TextReferenceConfig{}, BadAuthRequest("看图渠道模型不可用")
 	}
 	config, err := normalizedChannelModelCapability(channelModel)
 	if err != nil || config == nil || config.Text == nil || !textVisionSupported(config.Text) {
-		return TextReferenceConfig{}, BadAuthRequest("当前模型未声明图片输入能力")
+		return generation.TextReferenceConfig{}, BadAuthRequest("当前模型未声明图片输入能力")
 	}
 	return config.Text.References, nil
 }
@@ -319,17 +321,6 @@ func (s *Service) cloudAgentVisionBatchBudget(req CloudAgentRequest) (cloudAgent
 		cost = 16
 	}
 	return cloudAgentVisionBatchBudget{MaxImages: images, MaxCost: cost}, nil
-}
-
-func textVisionSupported(config *TextCapabilityConfig) bool {
-	if config == nil {
-		return false
-	}
-	if config.VisionSupported != nil {
-		return *config.VisionSupported
-	}
-	// Legacy capability JSON used maxImages as the only vision signal.
-	return config.References.MaxImages > 0
 }
 
 // prepareCloudAgentImageInspection 校验目标节点是可查看的图片素材，并返回资源占位。
@@ -990,8 +981,6 @@ func cloudAgentDescribeImageBatch(state *cloudAgentRuntime, receipt map[string]a
 		"本批共附上 %d 张画面（见 batchImages）。若你这次请求的张数多于 %d 张，多出来的那些没有随本请求送出，需要下一步单独查看。",
 		len(batch), len(batch))
 }
-
-const cloudAgentImageCaptionHead = provider.VisionImageCaptionHead
 
 // cloudAgentImageContentParts 把本批看图结果拼成模型可见的内容数组。
 //

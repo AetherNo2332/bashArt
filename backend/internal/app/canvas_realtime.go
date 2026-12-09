@@ -5,6 +5,7 @@ import (
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/policysettings/secret"
 	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
 )
@@ -15,14 +16,14 @@ type canvasHost struct {
 
 func (h canvasHost) EncryptSecret(value string) (string, error) {
 	if h.svc == nil {
-		return value, nil
+		return "", secret.ErrUnavailable
 	}
 	return h.svc.encryptSettingSecret(value)
 }
 
 func (h canvasHost) DecryptSecret(value string) (string, error) {
 	if h.svc == nil {
-		return value, nil
+		return "", secret.ErrUnavailable
 	}
 	return h.svc.decryptSettingSecret(value)
 }
@@ -115,7 +116,7 @@ func (h canvasHost) RecordActivity(userID, event string, count int) {
 	if h.svc == nil {
 		return
 	}
-	h.svc.recordActivity(userID, event, count)
+	h.svc.AnalyticsApplication.RecordActivity(userID, event, count)
 }
 
 func (h canvasHost) CanvasCommands() *commands.Service {

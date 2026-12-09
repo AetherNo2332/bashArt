@@ -296,6 +296,9 @@ func injectResourceTestRuntime(t *testing.T, svc *Service) *Service {
 	svc.Platform()
 	svc.Canvas()
 	svc.WorkerRuntime()
+	if svc.APICallRecording == nil {
+		injectAdminRecordingTestRuntime(t, svc)
+	}
 	runtime, err := newResourceTestRuntime(svc.repo, svc, svc.dataDir)
 	if err != nil {
 		t.Fatal(err)

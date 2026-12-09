@@ -9,7 +9,11 @@ import (
 	"strings"
 	agentmodelview "yingce/backend/internal/agent/modelview"
 	agentvision "yingce/backend/internal/agent/vision"
+	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/providercatalog"
 )
 
 const (
@@ -73,7 +77,7 @@ func parseCloudAgentModelQueryOptions(view string, offset, limit int, detailIDs 
 
 type cloudAgentCatalogEntry struct {
 	channelID string
-	model     PublicChannelModel
+	model     providercatalog.PublicChannelModel
 }
 
 func cloudAgentModelListDescription() string {
@@ -101,13 +105,13 @@ func cloudAgentModelListSchema() map[string]any {
 	}
 }
 
-func (s *Service) cloudAgentModelQuery(userID string, intent ModelRequestIntent, requested map[string]any, options cloudAgentModelQueryOptions) (*cloudAgentModelQueryResult, error) {
+func (s *Service) cloudAgentModelQuery(userID string, intent logicalmodel.Intent, requested map[string]any, options cloudAgentModelQueryOptions) (*cloudAgentModelQueryResult, error) {
 	return s.cloudAgentModelQueryWithKnown(userID, intent, requested, nil, options)
 }
 
 // cloudAgentModelQueryWithKnown 的 known 是服务端从画布事实解析出的已知规格（如分镜行时长），
 // 它既不是模型默认值，也不是调用方显式入参，只用于默认字段与来源判定。
-func (s *Service) cloudAgentModelQueryWithKnown(userID string, intent ModelRequestIntent, requested, known map[string]any, options cloudAgentModelQueryOptions) (*cloudAgentModelQueryResult, error) {
+func (s *Service) cloudAgentModelQueryWithKnown(userID string, intent logicalmodel.Intent, requested, known map[string]any, options cloudAgentModelQueryOptions) (*cloudAgentModelQueryResult, error) {
 	access, err := s.userGroupAccess(userID)
 	if err != nil {
 		return nil, err
@@ -127,7 +131,7 @@ func (s *Service) cloudAgentModelQueryWithKnown(userID string, intent ModelReque
 	return cloudAgentModelResult(intent, requested, candidates, excluded, options), nil
 }
 
-func cloudAgentCatalogEntries(catalog *ModelCatalogResponse) []cloudAgentCatalogEntry {
+func cloudAgentCatalogEntries(catalog *providercatalog.ModelCatalogResponse) []cloudAgentCatalogEntry {
 	entries := []cloudAgentCatalogEntry{}
 	for _, channel := range catalog.Channels {
 		for _, model := range channel.Models {
@@ -144,7 +148,7 @@ func cloudAgentCatalogEntries(catalog *ModelCatalogResponse) []cloudAgentCatalog
 	return entries
 }
 
-func (s *Service) cloudAgentModelEvaluateCatalog(userID string, entries []cloudAgentCatalogEntry, intent ModelRequestIntent, requested, known map[string]any) ([]cloudAgentModelCandidate, []cloudAgentModelExclusion, error) {
+func (s *Service) cloudAgentModelEvaluateCatalog(userID string, entries []cloudAgentCatalogEntry, intent logicalmodel.Intent, requested, known map[string]any) ([]cloudAgentModelCandidate, []cloudAgentModelExclusion, error) {
 	candidates := []cloudAgentModelCandidate{}
 	excluded := []cloudAgentModelExclusion{}
 	for _, entry := range entries {
@@ -163,16 +167,16 @@ func (s *Service) cloudAgentModelEvaluateCatalog(userID string, entries []cloudA
 	return candidates, excluded, nil
 }
 
-func (s *Service) cloudAgentModelEvaluateEntry(userID string, entry cloudAgentCatalogEntry, intent ModelRequestIntent, requested, known map[string]any, withDetails bool) (*cloudAgentModelCandidate, *cloudAgentModelExclusion, error) {
+func (s *Service) cloudAgentModelEvaluateEntry(userID string, entry cloudAgentCatalogEntry, intent logicalmodel.Intent, requested, known map[string]any, withDetails bool) (*cloudAgentModelCandidate, *cloudAgentModelExclusion, error) {
 	routeLabel := cloudAgentRouteLabel(entry.channelID, entry.model.ExplicitChannelLabel)
 	displayName := cloudAgentModelDisplayName(entry.model.DisplayName)
-	if normalizeCapability(entry.model.Capability) != normalizeCapability(intent.Capability) {
+	if analytics.NormalizeCapability(entry.model.Capability) != analytics.NormalizeCapability(intent.Capability) {
 		return nil, &cloudAgentModelExclusion{DisplayName: displayName, RouteLabel: routeLabel, Reasons: []cloudAgentModelExclusionReason{{Kind: "input", Field: "mode", Message: "该线路不支持当前生成模式"}}}, nil
 	}
 	if !entry.model.Available {
 		return nil, &cloudAgentModelExclusion{DisplayName: displayName, RouteLabel: routeLabel, Reasons: []cloudAgentModelExclusionReason{{Kind: "pricing_tier", Message: "未配置有效的启用价格档"}}}, nil
 	}
-	prepared, err := s.prepareChannelModelQuote(userID, ChannelModelQuoteRequest{ChannelID: entry.channelID, ModelKey: entry.model.ModelKey, Intent: intent})
+	prepared, err := s.prepareChannelModelQuote(userID, logicalmodel.ChannelModelQuoteRequest{ChannelID: entry.channelID, ModelKey: entry.model.ModelKey, Intent: intent})
 	if err != nil {
 		reasons, classified := cloudAgentModelExclusionReasonFor(err)
 		if !classified {
@@ -187,7 +191,7 @@ func (s *Service) cloudAgentModelEvaluateEntry(userID string, entry cloudAgentCa
 	}
 	candidate := &cloudAgentModelCandidate{
 		SelectionID: selectionID, DisplayName: displayName, RouteLabel: routeLabel,
-		Capability: normalizeCapability(entry.model.Capability), Tags: entry.model.Tags, Description: entry.model.Description,
+		Capability: analytics.NormalizeCapability(entry.model.Capability), Tags: entry.model.Tags, Description: entry.model.Description,
 		EffectiveSpecs: effective, DefaultedFields: cloudAgentModelDefaultedFields(effective, requested, known),
 		Quote: cloudAgentModelQuoteView(prepared.Quote, cloudAgentModelDefaultedFields(effective, requested, known)),
 	}
@@ -199,7 +203,7 @@ func (s *Service) cloudAgentModelEvaluateEntry(userID string, entry cloudAgentCa
 
 // cloudAgentModelDetailsResult 按句柄展开详情：句柄必须属于本用户、当前仍可解析，
 // 且详情只展开该记录当前的有效报价，不用历史查询结果代替。
-func (s *Service) cloudAgentModelDetailsResult(userID string, entries []cloudAgentCatalogEntry, intent ModelRequestIntent, requested, known map[string]any, detailIDs []string) (*cloudAgentModelQueryResult, error) {
+func (s *Service) cloudAgentModelDetailsResult(userID string, entries []cloudAgentCatalogEntry, intent logicalmodel.Intent, requested, known map[string]any, detailIDs []string) (*cloudAgentModelQueryResult, error) {
 	byID := map[string]cloudAgentCatalogEntry{}
 	for _, entry := range entries {
 		byID[entry.model.ID] = entry
@@ -229,7 +233,7 @@ func (s *Service) cloudAgentModelDetailsResult(userID string, entries []cloudAge
 	}, nil
 }
 
-func cloudAgentModelResult(intent ModelRequestIntent, requested map[string]any, candidates []cloudAgentModelCandidate, excluded []cloudAgentModelExclusion, options cloudAgentModelQueryOptions) *cloudAgentModelQueryResult {
+func cloudAgentModelResult(intent logicalmodel.Intent, requested map[string]any, candidates []cloudAgentModelCandidate, excluded []cloudAgentModelExclusion, options cloudAgentModelQueryOptions) *cloudAgentModelQueryResult {
 	result := &cloudAgentModelQueryResult{
 		Status: "ok", ResolvedIntent: cloudAgentResolvedIntent{Mode: intent.Capability, RequestedSpecs: requested},
 		Models: []cloudAgentModelCandidate{}, ExcludedSummary: cloudAgentModelExcludedSummary(excluded),
@@ -377,13 +381,13 @@ type cloudAgentModelCandidate struct {
 }
 
 type cloudAgentModelQuote struct {
-	Status             string               `json:"status"`
-	Basis              string               `json:"basis"`
-	Estimated          bool                 `json:"estimated"`
-	BillingMode        string               `json:"billingMode"`
-	Quantity           int64                `json:"quantity"`
-	AmountMicrocredits int64                `json:"amountMicrocredits"`
-	ReferenceVideo     *QuoteReferenceVideo `json:"referenceVideo,omitempty"`
+	Status             string                            `json:"status"`
+	Basis              string                            `json:"basis"`
+	Estimated          bool                              `json:"estimated"`
+	BillingMode        string                            `json:"billingMode"`
+	Quantity           int64                             `json:"quantity"`
+	AmountMicrocredits int64                             `json:"amountMicrocredits"`
+	ReferenceVideo     *logicalmodel.QuoteReferenceVideo `json:"referenceVideo,omitempty"`
 }
 
 type cloudAgentModelDetail struct {
@@ -443,7 +447,7 @@ func modelSpecInt(value any) (int, bool) { return agentmodelview.SpecInt(cloudAg
 func modelSpecBool(value any) (bool, bool) {
 	return agentmodelview.SpecBool(cloudAgentModelScalar(value))
 }
-func cloudAgentModelEffectiveSpecs(intent ModelRequestIntent) map[string]any {
+func cloudAgentModelEffectiveSpecs(intent logicalmodel.Intent) map[string]any {
 	options := make([]agentmodelview.Option, 0, len(intent.Options))
 	for key, value := range intent.Options {
 		options = append(options, agentmodelview.Option{Name: key, Value: cloudAgentModelScalar(value)})
@@ -473,15 +477,15 @@ func mediaDecodeDefaulted(value []string, err error) []string {
 	return value
 }
 
-func cloudAgentModelQuoteView(quote *LogicalModelQuote, defaulted []string) *cloudAgentModelQuote {
+func cloudAgentModelQuoteView(quote *logicalmodel.LogicalModelQuote, defaulted []string) *cloudAgentModelQuote {
 	return mediaDecode[*cloudAgentModelQuote](agentmodelview.QuoteView(quote, defaulted))
 }
 
-func cloudAgentModelDetails(model PublicChannelModel) *cloudAgentModelDetail {
+func cloudAgentModelDetails(model providercatalog.PublicChannelModel) *cloudAgentModelDetail {
 	input := struct {
 		Capability     string
-		CapabilitySpec *CapabilitySpec
-		PriceTiers     []PublicChannelModelPriceTier
+		CapabilitySpec *generation.CapabilitySpec
+		PriceTiers     []providercatalog.PublicChannelModelPriceTier
 	}{model.Capability, model.CapabilitySpec, model.PriceTiers}
 	return mediaDecode[*cloudAgentModelDetail](agentmodelview.Details(mediaJSON(input)))
 }
@@ -494,7 +498,7 @@ func cloudAgentModelExclusionReasonFor(err error) ([]cloudAgentModelExclusionRea
 	input := agentmodelview.ExclusionInput{Code: string(modelErr.ErrorCode), Message: modelErr.Error()}
 	input.Field, _ = modelErr.Details["field"].(string)
 	input.FieldMessage, _ = modelErr.Details["message"].(string)
-	if issues, ok := modelErr.Details["capabilityIssues"].([]CapabilityIssue); ok {
+	if issues, ok := modelErr.Details["capabilityIssues"].([]logicalmodel.CapabilityIssue); ok {
 		for _, issue := range issues {
 			input.Issues = append(input.Issues, agentmodelview.CapabilityIssue{Kind: issue.Kind, Name: issue.Name, Reason: issue.Reason})
 		}
@@ -556,7 +560,7 @@ func cloudAgentMediaCapabilityArgumentError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var argumentErr *modelCapabilityArgumentError
+	var argumentErr *generation.CapabilityArgumentError
 	if errors.As(err, &argumentErr) && argumentErr != nil && argumentErr.Field != "" {
 		return cloudAgentFieldError(argumentErr.Field, argumentErr.Issue, argumentErr.Error())
 	}

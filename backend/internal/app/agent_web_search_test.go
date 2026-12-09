@@ -16,6 +16,7 @@ func (f tavilyTestTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 
 func TestAgentWebSearchSettingsSecretAndSwitch(t *testing.T) {
 	s, _ := newAgentSkillDefaultsService(t)
+	injectSettingsMigrationTestRuntime(t, s)
 	admin := adminSkillDefaultsActor()
 	if _, err := s.AdminAgentWebSearchSetting(&model.User{ID: "ordinary", Role: model.UserRoleUser}); err == nil {
 		t.Fatal("non-admin read allowed")
@@ -60,6 +61,7 @@ func TestAgentWebSearchSettingsSecretAndSwitch(t *testing.T) {
 
 func TestAgentWebSearchExecutionAndDisclosure(t *testing.T) {
 	s, _ := newAgentSkillDefaultsService(t)
+	injectSettingsMigrationTestRuntime(t, s)
 	saved, err := s.UpdateAgentWebSearchSetting(adminSkillDefaultsActor(), AgentWebSearchSettingRequest{Enabled: true, APIKey: "tvly-test-secret"})
 	if err != nil {
 		t.Fatal(err)
@@ -111,6 +113,7 @@ func TestAgentWebSearchProviderErrorsHideSecrets(t *testing.T) {
 	for _, status := range []int{401, 429, 432, 500} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			s, _ := newAgentSkillDefaultsService(t)
+			injectSettingsMigrationTestRuntime(t, s)
 			if _, err := s.UpdateAgentWebSearchSetting(adminSkillDefaultsActor(), AgentWebSearchSettingRequest{Enabled: true, APIKey: "tvly-test-secret"}); err != nil {
 				t.Fatal(err)
 			}
@@ -127,6 +130,7 @@ func TestAgentWebSearchProviderErrorsHideSecrets(t *testing.T) {
 
 func TestAgentWebSearchRuntimeDispatchAndLiveDisable(t *testing.T) {
 	s, _, args := agentMediaFixture(t)
+	injectSettingsMigrationTestRuntime(t, s)
 	saved, err := s.UpdateAgentWebSearchSetting(adminSkillDefaultsActor(), AgentWebSearchSettingRequest{Enabled: true, APIKey: "tvly-runtime-test"})
 	if err != nil {
 		t.Fatal(err)

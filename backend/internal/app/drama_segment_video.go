@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 
 	dramadomain "yingce/backend/internal/drama"
@@ -238,11 +239,11 @@ func dramaSegmentVoicedSpeakers(shots []model.DramaShot, casts map[string]model.
 
 // dramaSegmentDurationError 用任务准入同一份时长合同核对取整后的秒数：不被接受时点名段号、秒数与可选范围，
 // 而不是提交后才收到泛化的拒绝。segmentIndex 从 0 开始。
-func dramaSegmentDurationError(segmentIndex int, seconds int, duration VideoDurationConfig) error {
-	if videoDurationAllowed(duration, seconds) {
+func dramaSegmentDurationError(segmentIndex int, seconds int, duration generation.VideoDurationConfig) error {
+	if generation.VideoDurationAllowed(duration, seconds) {
 		return nil
 	}
-	return fmt.Errorf("第 %d 段需要 %d 秒，所选模型只支持 %s；请调整分镜时长或换用其他视频模型", segmentIndex+1, seconds, videoDurationSupportLabel(duration))
+	return fmt.Errorf("第 %d 段需要 %d 秒，所选模型只支持 %s；请调整分镜时长或换用其他视频模型", segmentIndex+1, seconds, generation.VideoDurationSupportLabel(duration))
 }
 
 // dramaCastImageState 是没能随请求发送的参考图当前状态，写进段视频的限制说明。

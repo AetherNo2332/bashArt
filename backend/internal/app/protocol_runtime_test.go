@@ -949,7 +949,7 @@ func TestDeclarativeClaudeWireThinkingCapabilities(t *testing.T) {
 			input := canvasGenerationInput{Mode: "text", Prompt: "describe", Config: config, StreamText: true,
 				TextOptions: canvasTextOptions{ThinkingLevel: tt.level}}
 			if tt.capability != nil {
-				input.Config.CapabilityConfig = &ModelCapabilityConfig{Text: &TextCapabilityConfig{Thinking: tt.capability}}
+				input.Config.CapabilityConfig = &generation.ModelCapabilityConfig{Text: &TextCapabilityConfig{Thinking: tt.capability}}
 			}
 			gotBody = nil
 			result, err := runProtocolAdapterTaskWithPolicy(ctx, input, adapter, fastVideoPollPolicy())

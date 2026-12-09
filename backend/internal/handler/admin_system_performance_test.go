@@ -11,7 +11,7 @@ import (
 func TestAdminSystemPerformanceRoutesAreRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterAdminSystemPerformanceRoutes(router.Group("/api"), &service.Service{})
+	RegisterAdminSystemPerformanceRoutes(router.Group("/api"), testStep14HTTPPorts(&service.Service{}).Performance)
 	wanted := map[string]bool{
 		// 本仓库的 Agent 并发由「Agent（beta）」调度配置维护，不注册上游的 agent-limit 路由。
 		"GET /api/admin/system-performance":              false,

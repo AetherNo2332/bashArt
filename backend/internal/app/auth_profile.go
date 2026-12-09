@@ -6,6 +6,7 @@ import (
 
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/policysettings/secret"
 	"yingce/backend/internal/sms"
 )
 
@@ -37,21 +38,21 @@ func (h authHost) RequireAdmin(user *model.User) error {
 
 func (h authHost) EncryptSecret(value string) (string, error) {
 	if h.svc == nil {
-		return value, nil
+		return "", secret.ErrUnavailable
 	}
 	return h.svc.encryptSettingSecret(value)
 }
 
 func (h authHost) DecryptSecret(value string) (string, error) {
 	if h.svc == nil {
-		return value, nil
+		return "", secret.ErrUnavailable
 	}
 	return h.svc.decryptSettingSecret(value)
 }
 
 func (h authHost) SettingsEncryptionKey() ([]byte, error) {
 	if h.svc == nil {
-		return nil, nil
+		return nil, secret.ErrUnavailable
 	}
 	return h.svc.settingsEncryptionKey()
 }
@@ -78,7 +79,7 @@ func (h authHost) BindReferral(inviteeID string, code string) {
 
 func (h authHost) RecordActivity(userID string, event string, count int) {
 	if h.svc != nil {
-		h.svc.recordActivity(userID, event, count)
+		h.svc.AnalyticsApplication.RecordActivity(userID, event, count)
 	}
 }
 

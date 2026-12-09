@@ -3,6 +3,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"yingce/backend/internal/service"
@@ -10,7 +11,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAdminChannelRoutes(r *gin.RouterGroup, svc ChannelsHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
+	registerAdminChannelCRUDRoutes(r, svc)
+	registerAdminChannelTransferRoutes(r, svc)
+	registerAdminProviderCatalogRoutes(r, svc)
+}
+
+func registerAdminChannelCRUDRoutes(r *gin.RouterGroup, svc ChannelsHTTPPort) {
 	r.GET("/admin/channels", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -22,7 +31,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		channels, err := svc.AdminSystemChannelPage(user, service.AdminListQuery{Keyword: c.Query("keyword"), Status: c.Query("status"), Page: page, Limit: limit})
+		channels, err := svc.AdminSystemChannelPageRaw(user, service.AdminListQuery{Keyword: c.Query("keyword"), Status: c.Query("status"), Page: page, Limit: limit})
 		if err != nil {
 			failService(c, err)
 			return
@@ -40,7 +49,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		channel, err := svc.CreateSystemChannel(c.Request.Context(), user, req)
+		channel, err := svc.CreateSystemChannelRaw(c.Request.Context(), user, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -53,7 +62,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		channel, err := svc.DuplicateSystemChannel(c.Request.Context(), user, c.Param("id"))
+		channel, err := svc.DuplicateSystemChannelRaw(c.Request.Context(), user, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -71,7 +80,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		channel, err := svc.UpdateSystemChannel(c.Request.Context(), user, c.Param("id"), req)
+		channel, err := svc.UpdateSystemChannelRaw(c.Request.Context(), user, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -90,6 +99,9 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"ok": true})
 	})
+}
+
+func registerAdminChannelTransferRoutes(r *gin.RouterGroup, svc ChannelsHTTPPort) {
 	// 导出不含任何密钥；ids 为空时导出全部系统渠道。
 	r.POST("/admin/channels/export", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -107,7 +119,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 				return
 			}
 		}
-		exported, err := svc.ExportSystemChannels(user, req.IDs)
+		exported, err := svc.ExportSystemChannelsRaw(user, req.IDs)
 		if err != nil {
 			failService(c, err)
 			return
@@ -121,25 +133,28 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<20)
-		var req service.SystemChannelExport
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.ImportSystemChannels(c.Request.Context(), user, req)
+		result, err := svc.ImportSystemChannelsRaw(c.Request.Context(), user, req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, result)
 	})
+}
+
+func registerAdminProviderCatalogRoutes(r *gin.RouterGroup, svc ChannelsHTTPPort) {
 	r.GET("/admin/provider-catalog", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		view, err := svc.AdminProviderCatalog(c.Request.Context(), user, false)
+		view, err := svc.AdminProviderCatalogRaw(c.Request.Context(), user, false)
 		if err != nil {
 			failService(c, err)
 			return
@@ -152,7 +167,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		view, err := svc.AdminProviderCatalog(c.Request.Context(), user, true)
+		view, err := svc.AdminProviderCatalogRaw(c.Request.Context(), user, true)
 		if err != nil {
 			failService(c, err)
 			return
@@ -171,7 +186,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.VerifyProviderCatalogKey(c.Request.Context(), user, c.Param("id"), req)
+		result, err := svc.VerifyProviderCatalogKeyRaw(c.Request.Context(), user, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -190,7 +205,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		channel, err := svc.InstallProviderCatalog(c.Request.Context(), user, c.Param("id"), req)
+		channel, err := svc.InstallProviderCatalogRaw(c.Request.Context(), user, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return

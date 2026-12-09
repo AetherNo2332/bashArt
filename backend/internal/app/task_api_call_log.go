@@ -6,6 +6,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	step14task "yingce/backend/internal/task"
 
 	"yingce/backend/internal/model"
 )
@@ -34,7 +35,7 @@ func (s *Service) ensureFailedProviderAttemptLogged(task model.Task, taskErr err
 		TraceID:           task.TraceID,
 		RequestID:         task.RequestID,
 		BillingOrderID:    task.BillingOrderID,
-		Capability:        capabilityFromTaskType(task.Type),
+		Capability:        step14task.CapabilityFromTaskType(task.Type),
 		Operation:         task.Operation,
 		Model:             task.Model,
 		ProviderRequestID: task.ProviderRequestID,

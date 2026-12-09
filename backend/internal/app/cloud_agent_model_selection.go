@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"yingce/backend/internal/analytics"
 
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
@@ -71,7 +72,7 @@ func (s *Service) matchCloudAgentDefaultChannelModel(access *userGroupAccess, ch
 			continue
 		}
 		for _, channelModel := range channel.Models {
-			if channelModel.ModelKey == channelModelKey && channelModel.Available && normalizeCapability(channelModel.Capability) == a.Mode {
+			if channelModel.ModelKey == channelModelKey && channelModel.Available && analytics.NormalizeCapability(channelModel.Capability) == a.Mode {
 				a.ChannelID, a.ChannelModelKey = channelID, channelModelKey
 				return true, nil
 			}
@@ -86,7 +87,7 @@ func (s *Service) matchCloudAgentDefaultLogicalModel(access *userGroupAccess, de
 		return false, err
 	}
 	for _, logicalModel := range logicalModels {
-		if logicalModel.ID == defaultModel && logicalModel.Available && normalizeCapability(logicalModel.Capability) == a.Mode {
+		if logicalModel.ID == defaultModel && logicalModel.Available && analytics.NormalizeCapability(logicalModel.Capability) == a.Mode {
 			a.LogicalModelID = defaultModel
 			return true, nil
 		}
@@ -109,7 +110,7 @@ func (s *Service) cloudAgentMediaModelName(a cloudAgentMediaArgs) (string, error
 			return "", err
 		}
 		for _, m := range models {
-			if m.ID == a.LogicalModelID && m.Available && normalizeCapability(m.Capability) == normalizeCapability(a.Mode) {
+			if m.ID == a.LogicalModelID && m.Available && analytics.NormalizeCapability(m.Capability) == analytics.NormalizeCapability(a.Mode) {
 				return m.Name, nil
 			}
 		}
@@ -124,7 +125,7 @@ func (s *Service) cloudAgentMediaModelName(a cloudAgentMediaArgs) (string, error
 			continue
 		}
 		for _, m := range channel.Models {
-			if m.ModelKey == a.ChannelModelKey && m.Available && normalizeCapability(m.Capability) == normalizeCapability(a.Mode) {
+			if m.ModelKey == a.ChannelModelKey && m.Available && analytics.NormalizeCapability(m.Capability) == analytics.NormalizeCapability(a.Mode) {
 				return m.DisplayName, nil
 			}
 		}

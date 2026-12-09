@@ -119,6 +119,7 @@ func TestAgentMessageQueueConcurrentDispatchAndRemovedReplay(t *testing.T) {
 	}
 	finishConversationTestRun(t, db, root.ID)
 	other := &Service{repo: repository.New(db), dataDir: s.dataDir}
+	injectSettingsMigrationTestRuntime(t, other)
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	for _, svc := range []*Service{s, other} {
@@ -389,6 +390,7 @@ func TestAgentMessageQueuePromotionSurvivesBackgroundRecovery(t *testing.T) {
 				}
 			}
 			other := &Service{repo: repository.New(db), dataDir: s.dataDir}
+			injectSettingsMigrationTestRuntime(t, other)
 			if n, err := other.DispatchAgentMessages(1); err != nil || n != 1 {
 				t.Fatalf("persisted promotion was stranded: %d %v", n, err)
 			}
@@ -456,6 +458,7 @@ func TestAgentMessageQueueExplicitRecoveryRespectsLaterPause(t *testing.T) {
 				}
 			}
 			other := &Service{repo: repository.New(db), dataDir: s.dataDir}
+			injectSettingsMigrationTestRuntime(t, other)
 			if n, err := other.DispatchAgentMessages(1); err != nil || n != 0 {
 				t.Fatalf("explicit dispatch escaped a later pause: %d %v", n, err)
 			}
@@ -528,6 +531,7 @@ func TestAgentMessageQueueNewFailureRevokesEarlierExplicitDispatches(t *testing.
 				}
 			}
 			other := &Service{repo: repository.New(db), dataDir: s.dataDir}
+			injectSettingsMigrationTestRuntime(t, other)
 			if n, err := other.DispatchAgentMessages(1); err != nil || n != 0 {
 				t.Fatalf("earlier explicit intent bypassed a new failure: %d %v", n, err)
 			}

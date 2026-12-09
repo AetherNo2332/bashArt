@@ -53,7 +53,7 @@ func TestAdminStorageListStatsAndPreview(t *testing.T) {
 	if err := os.WriteFile(filePath, []byte("image-data"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	svc := New(repository.New(db), dataDir)
+	svc := injectAdminStorageTestRuntime(t, New(repository.New(db), dataDir))
 	admin := &users[0]
 
 	page, err := svc.AdminResourcePage(admin, AdminResourceQuery{Kind: "image", Provider: "local", Page: 1, Limit: 20})

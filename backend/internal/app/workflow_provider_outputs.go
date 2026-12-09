@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"yingce/backend/internal/outbound"
 
 	workflowtools "yingce/backend/internal/tools/workflow"
 )
@@ -31,7 +32,7 @@ func (s *Service) runningHubJSON(ctx context.Context, config providerConfig, end
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	ApplyOutboundHeaders(req, config.Headers)
+	outbound.ApplyOutboundHeaders(req, config.Headers)
 	data, _, err := doBinary(req)
 	if err != nil {
 		return err

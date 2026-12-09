@@ -76,7 +76,7 @@ func TestProtocolTextMultimodalGeminiTaskRouting(t *testing.T) {
 	if err := db.Model(&channelModel).Update("protocol", channelModel.Protocol).Error; err != nil {
 		t.Fatal(err)
 	}
-	profile, err := normalizedChannelModelCapability(&channelModel, center.RegistrySnapshot())
+	profile, err := channelCapabilityForTest(t, &channelModel, center.RegistrySnapshot())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestProtocolTextMultimodalGeminiTaskRouting(t *testing.T) {
 	if err := db.Model(&revision).Update("capability_spec_json", string(rejectedSpecJSON)).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc.routeCatalog = nil
+	injectModelTestRuntime(t, svc).ModelRuntime.InvalidateRouteCatalog()
 	for _, frontend := range []bool{true, false} {
 		features := platform.DefaultFeatureAvailability()
 		features.FrontendModelsEnabled = frontend

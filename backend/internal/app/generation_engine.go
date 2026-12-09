@@ -311,7 +311,7 @@ func (h *generationHost) HydrateAndPrepareMedia(ctx context.Context, userID stri
 		return err
 	}
 	if input.Mode == "video" && input.VideoCapability != nil {
-		return validateVideoTask(input.VideoCapability, *input)
+		return generation.ValidateVideoTask(input.VideoCapability, *input)
 	}
 	return nil
 }

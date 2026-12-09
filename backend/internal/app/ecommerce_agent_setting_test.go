@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/logicalmodel"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -56,8 +58,12 @@ func TestAdminCatalogKeepsHealthyModelsWhenOneRevisionIsInvalid(t *testing.T) {
 	if err := db.Create(&model.LogicalModelRevision{ID: broken.ActiveRevisionID, LogicalModelID: broken.ID, Version: 1, CapabilitySpecJSON: "{invalid", DefaultOptionsJSON: "{}"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	items, err := svc.AdminLogicalModels(&model.User{ID: "admin", Role: model.UserRoleAdmin})
+	raw, err := svc.ModelRuntime.AdminLogicalModelsRaw(&model.User{ID: "admin", Role: model.UserRoleAdmin})
 	if err != nil {
+		t.Fatal(err)
+	}
+	var items []logicalmodel.AdminLogicalModel
+	if err := decodeModelHostJSON(raw, &items); err != nil {
 		t.Fatal(err)
 	}
 	if len(items) != 2 {
@@ -177,7 +183,7 @@ func seedEcommerceLogicalImageModel(t *testing.T, s *Service, db *gorm.DB) model
 	}
 	config := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceOpenAIImage), "gpt-image-2.5-sunburst")
 	config.Image.Resolution = ImageResolutionConfig{Supported: true, Values: []string{"1k", "2k", "4k"}, Default: "1k"}
-	config.Image.Quality = ImageQualityConfig{Supported: true, Values: []string{"medium", "high", "max"}, Default: "medium"}
+	config.Image.Quality = generation.ImageQualityConfig{Supported: true, Values: []string{"medium", "high", "max"}, Default: "medium"}
 	if err := db.Create(&model.ChannelModel{ID: "agent-image-cm", ChannelID: "agent-image-channel", ModelKey: "gpt-image-2.5-sunburst", DisplayName: "Sunburst", Capability: "image", Protocol: model.ChannelInterfaceOpenAIImage, CapabilityConfigJSON: mustEncodeModelCapabilityConfig(t, config), BillingMode: "fixed_request", PriceConfigured: true, Enabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}

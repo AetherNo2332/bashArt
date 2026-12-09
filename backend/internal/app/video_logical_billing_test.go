@@ -98,7 +98,7 @@ func TestUnifiedVideoModelSaveRejectsInvalidTokenPricesBeforePersistence(t *test
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			// A nil repository proves invalid price fields fail before IDs or revisions are written.
-			_, _, _, _, err := (&Service{}).logicalModelBundle(&model.User{ID: "admin"}, "", LogicalModelRequest{
+			_, _, _, _, err := modelBundleForTest(t, &Service{}, &model.User{ID: "admin"}, "", LogicalModelRequest{
 				Code: "video-test", Name: "Video", Capability: "video", PricePolicy: "unified", BillingMode: "token",
 				CapabilitySpec:         CapabilitySpec{Version: 1, Capability: "video"},
 				InputPriceMicrocredits: test.input, OutputPriceMicrocredits: test.output, CachedPriceMicrocredits: test.cached,
@@ -117,7 +117,7 @@ func TestUnifiedVideoModelSaveAllowsFreeAndMaximumTokenPrices(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		item, _, _, _, err := svc.logicalModelBundle(&model.User{ID: "admin"}, "", LogicalModelRequest{
+		item, _, _, _, err := modelBundleForTest(t, svc, &model.User{ID: "admin"}, "", LogicalModelRequest{
 			Code: "video-test", Name: "Video", Capability: "video", PricePolicy: "unified", BillingMode: "token", Enabled: true,
 			CapabilitySpec: spec, OutputPriceMicrocredits: outputPrice,
 			Routes: []LogicalRouteRequest{{ChannelModelID: channelModel.ID, Enabled: true, Weight: 1}},

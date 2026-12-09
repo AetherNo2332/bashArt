@@ -32,7 +32,7 @@ func TestVideoPollLogSchedulesNextCheckThirtySecondsLater(t *testing.T) {
 	if err := db.Create(&root).Error; err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{repo: repository.New(db)}
+	service := injectAdminRecordingTestRuntime(t, &Service{repo: repository.New(db)})
 	startedAt := time.Now()
 	if err := service.LogAPICall(model.ApiCallLog{
 		ID: "poll-log-1", UserID: task.UserID, TaskID: task.ID, Capability: "video", RequestKind: "poll",
@@ -68,7 +68,7 @@ func TestImagePollLogMergesIntoCreateLog(t *testing.T) {
 	if err := db.Create(&model.ApiCallLog{ID: "image-create-1", UserID: task.UserID, TaskID: task.ID, Capability: "image", RequestKind: "create", ProviderRequestID: "image-provider-1", Status: model.ApiCallStatusSucceeded, CreatedAt: time.Now()}).Error; err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{repo: repository.New(db)}
+	service := injectAdminRecordingTestRuntime(t, &Service{repo: repository.New(db)})
 	if err := service.LogAPICall(model.ApiCallLog{
 		ID: "image-poll-1", UserID: task.UserID, TaskID: task.ID, Capability: "image", RequestKind: "poll",
 		ProviderRequestID: "image-provider-1", ProviderStatus: "completed", Status: model.ApiCallStatusSucceeded,
@@ -115,7 +115,7 @@ func TestEnsureFailedProviderAttemptLoggedFillsPreflightGapOnce(t *testing.T) {
 	if err := db.Create(&task).Error; err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{repo: repository.New(db)}
+	service := injectAdminRecordingTestRuntime(t, &Service{repo: repository.New(db)})
 	failure := errors.New("Agnes Video 2.5 size 必须是 720P、960P 或 2K")
 
 	service.ensureFailedProviderAttemptLogged(task, failure)
@@ -156,7 +156,7 @@ func TestEnsureFailedProviderAttemptLoggedDoesNotDuplicateHTTPLog(t *testing.T) 
 	if err := db.Create(&existing).Error; err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{repo: repository.New(db)}
+	service := injectAdminRecordingTestRuntime(t, &Service{repo: repository.New(db)})
 	service.ensureFailedProviderAttemptLogged(model.Task{ID: "task-1"}, errors.New("provider rejected request"))
 
 	var count int64
@@ -176,7 +176,7 @@ func TestRecordProviderRequestKeepsUserVisibleSpeechAndNetworkErrors(t *testing.
 	if err := db.AutoMigrate(&model.SystemSetting{}, &model.Asset{}, &model.CanvasProject{}, &model.Task{}, &model.TaskLog{}, &model.Result{}, &model.ApiCallLog{}, &model.TaskTextDelta{}, &model.ModelPricing{}); err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{repo: repository.New(db)}
+	service := injectAdminRecordingTestRuntime(t, &Service{repo: repository.New(db)})
 	speechBody := []byte(`{"code":0,"data":"AAAA"}{"header":{"code":45000030,"message":"[resource_id=volc.seedtts.default] requested resource not granted"}}`)
 	recordLoggedProviderRequest(t, service, "task-speech", http.StatusOK, speechBody, nil)
 	recordLoggedProviderRequest(t, service, "task-network", 0, nil, errors.New(`dial tcp 10.0.0.1:443: connect: connection refused`))
@@ -219,7 +219,7 @@ func TestEnsureFailedProviderAttemptLoggedRecordsFailureHiddenBySuccessLog(t *te
 	if err := db.Create(&hidden).Error; err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{repo: repository.New(db)}
+	service := injectAdminRecordingTestRuntime(t, &Service{repo: repository.New(db)})
 	service.ensureFailedProviderAttemptLogged(model.Task{ID: "task-1", UserID: "user-1", Type: "canvas_audio", Model: "seed-tts-2.0"}, errors.New("流式音频合成失败（code 45000030）：[resource_id=volc.seedtts.default] requested resource not granted"))
 	service.ensureFailedProviderAttemptLogged(model.Task{ID: "task-1", UserID: "user-1", Type: "canvas_audio", Model: "seed-tts-2.0"}, errors.New("流式音频合成失败（code 45000030）：[resource_id=volc.seedtts.default] requested resource not granted"))
 

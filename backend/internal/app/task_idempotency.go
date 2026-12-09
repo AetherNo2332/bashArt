@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"yingce/backend/internal/logicalmodel"
 
 	"yingce/backend/internal/agent/queue"
 	cp "yingce/backend/internal/creationplatform"
@@ -17,7 +18,7 @@ import (
 
 const taskIdempotencyApplication = "tasks"
 
-func recordPreparedRoutedModel(routed *RoutedModel, prep ...*creationTaskPreparation) {
+func recordPreparedRoutedModel(routed *logicalmodel.RoutedModel, prep ...*creationTaskPreparation) {
 	if len(prep) == 0 || prep[0] == nil || routed == nil {
 		return
 	}
@@ -157,7 +158,7 @@ func (h persistHost) AdmissionTaskForID(userID, taskID string) *model.Task {
 }
 
 func (h persistHost) RecordActivity(userID, activity string, count int) {
-	h.service.recordActivity(userID, activity, count)
+	h.service.AnalyticsApplication.RecordActivity(userID, activity, count)
 }
 
 func (h persistHost) Log(userID, taskID, level, message, payload string) error {

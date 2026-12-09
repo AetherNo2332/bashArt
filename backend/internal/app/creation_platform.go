@@ -6,7 +6,11 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/logicalmodel"
+	step14task "yingce/backend/internal/task"
 
 	"yingce/backend/internal/canvas/contract"
 	cp "yingce/backend/internal/creationplatform"
@@ -57,8 +61,8 @@ func (p *creationPlatform) platformTaskRequest(userID string, req cp.GenerationR
 			textOptions["stream"] = value
 		case capability == "text" && key == "systemPrompt":
 			config["systemPrompt"] = providerConfigOptionValue(value)
-		case isCapabilityOptionFor(capability, canonicalModelOptionName(capability, key)):
-			name := canonicalModelOptionName(capability, key)
+		case generation.IsCapabilityOptionFor(capability, generation.CanonicalModelOptionName(capability, key)):
+			name := generation.CanonicalModelOptionName(capability, key)
 			config[name] = providerConfigOptionValue(value)
 			options[name] = value
 		default:
@@ -362,7 +366,7 @@ func (p *creationPlatform) ModelCatalogFor(caller cp.Caller, capability cp.Capab
 	if err != nil {
 		return cp.ModelCatalog{}, platformError(err)
 	}
-	intent := &ModelRequestIntent{Capability: string(capability)}
+	intent := &logicalmodel.Intent{Capability: string(capability)}
 	catalog := cp.ModelCatalog{Models: []cp.ModelOption{}}
 	channels, err := p.s.publicSystemChannelCatalog(access, intent)
 	if err != nil {
@@ -370,7 +374,7 @@ func (p *creationPlatform) ModelCatalogFor(caller cp.Caller, capability cp.Capab
 	}
 	for _, channel := range channels {
 		for _, item := range channel.Models {
-			if normalizeCapability(item.Capability) != string(capability) {
+			if analytics.NormalizeCapability(item.Capability) != string(capability) {
 				continue
 			}
 			label := kernel.FirstNonEmpty(item.DisplayName, item.ModelKey)
@@ -392,7 +396,7 @@ func (p *creationPlatform) ModelCatalogFor(caller cp.Caller, capability cp.Capab
 		return cp.ModelCatalog{}, platformError(err)
 	}
 	for _, item := range logical {
-		if normalizeCapability(item.Capability) != string(capability) {
+		if analytics.NormalizeCapability(item.Capability) != string(capability) {
 			continue
 		}
 		catalog.Models = append(catalog.Models, cp.ModelOption{
@@ -470,7 +474,7 @@ func adapterSubmissionRecord(in adapterSubmission, application, key, fingerprint
 	business, _ := json.Marshal(in.Business)
 	return &model.PlatformSubmission{
 		UserID: in.UserID, Application: application, IdempotencyKey: key, Fingerprint: fingerprint,
-		Capability: capabilityFromTaskType(in.TaskReq.Type), BusinessJSON: string(business),
+		Capability: step14task.CapabilityFromTaskType(in.TaskReq.Type), BusinessJSON: string(business),
 		ProjectRef: in.Business.ProjectID, ObjectType: in.Business.ObjectType, ObjectID: in.Business.ObjectID, OperationID: in.Business.OperationID,
 	}
 }
@@ -531,7 +535,7 @@ func (s *Service) validateCreationTextReferences(channelID string, resolved map[
 				return err
 			}
 		}
-		profile, err := DecodeModelCapabilityConfig(cm.CapabilityConfigJSON)
+		profile, err := generation.DecodeModelCapabilityConfig(cm.CapabilityConfigJSON)
 		if err != nil || profile == nil || profile.Text == nil || profile.Text.References.MaxImages < len(typed.ReferenceImages) {
 			return BadAuthRequest("当前文本模型未配置足够的图片理解能力")
 		}

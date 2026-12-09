@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	taskmod "yingce/backend/internal/task"
 	"yingce/backend/internal/tools"
@@ -227,7 +230,7 @@ func (h mentionHost) ResolveToolMentionTokens(userID, mode, prompt string) error
 // resolveTaskModelSelection 根据请求实际携带的模型选择决定路由方式。
 // 显式系统渠道和用户自定义渠道请求不能被全局前台模型开关误判；
 // 它们仍分别进入系统目录校验或自定义渠道的功能、能力与安全校验。
-func (s *Service) resolveTaskModelSelection(userID string, input map[string]any, logicalModelID string, taskType string, operation string, frontendEnabled bool, prep ...*creationTaskPreparation) (*RoutedModel, map[string]any, error) {
+func (s *Service) resolveTaskModelSelection(userID string, input map[string]any, logicalModelID string, taskType string, operation string, frontendEnabled bool, prep ...*creationTaskPreparation) (*logicalmodel.RoutedModel, map[string]any, error) {
 	customChannelTask := taskInputUsesCustomChannel(input)
 	if frontendEnabled && !taskInputUsesSystemChannel(input) && !customChannelTask {
 		if logicalModelID == "" {
@@ -238,12 +241,12 @@ func (s *Service) resolveTaskModelSelection(userID string, input map[string]any,
 		if err != nil {
 			return nil, input, err
 		}
-		intent := ModelRequestIntentFromTaskInput(input, taskType, operation)
+		intent := logicalmodel.IntentFromTaskInput(input, taskType, operation)
 		routed, err := s.resolveTaskLogicalModel(access, logicalModelID, intent, prep...)
 		if err != nil {
 			return nil, input, err
 		}
-		if normalizeCapability(routed.Intent.Capability) == "image" && routed.Intent.Options != nil {
+		if analytics.NormalizeCapability(routed.Intent.Capability) == "image" && routed.Intent.Options != nil {
 			input["capabilityOptions"] = maps.Clone(routed.Intent.Options)
 		}
 		recordPreparedRoutedModel(routed, prep...)
@@ -269,7 +272,7 @@ func (s *Service) resolveTaskModelSelection(userID string, input map[string]any,
 	return nil, input, nil
 }
 
-func applyRoutedProviderSelection(input map[string]any, routed *RoutedModel) map[string]any {
+func applyRoutedProviderSelection(input map[string]any, routed *logicalmodel.RoutedModel) map[string]any {
 	config, _ := input["config"].(map[string]any)
 	nextConfig := make(map[string]any, len(config)+2)
 	for key, value := range config {
@@ -281,8 +284,8 @@ func applyRoutedProviderSelection(input map[string]any, routed *RoutedModel) map
 		}
 	}
 	for key, value := range routed.Defaults {
-		canonical := canonicalModelOptionName(routed.Intent.Capability, key)
-		if !isProviderCapabilityOption(canonical) {
+		canonical := generation.CanonicalModelOptionName(routed.Intent.Capability, key)
+		if !generation.IsProviderCapabilityOption(canonical) {
 			continue
 		}
 		if existing, exists := nextConfig[canonical]; !exists || existing == nil || strings.TrimSpace(fmt.Sprint(existing)) == "" {
@@ -292,8 +295,8 @@ func applyRoutedProviderSelection(input map[string]any, routed *RoutedModel) map
 	// 路由匹配和真实请求必须使用同一组参数；逻辑能力参数覆盖空的页面配置，但不携带供应链字段。
 	if options, ok := input["capabilityOptions"].(map[string]any); ok {
 		for key, value := range options {
-			canonical := canonicalModelOptionName(routed.Intent.Capability, key)
-			if isProviderCapabilityOption(canonical) {
+			canonical := generation.CanonicalModelOptionName(routed.Intent.Capability, key)
+			if generation.IsProviderCapabilityOption(canonical) {
 				nextConfig[canonical] = providerConfigOptionValue(value)
 			}
 		}
@@ -450,8 +453,8 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 	// 不能让两份客户端数据分别驱动计费与真实上游请求。
 	if options, ok := input["capabilityOptions"].(map[string]any); ok {
 		for key, value := range options {
-			canonical := canonicalModelOptionName(channelModel.Capability, key)
-			if isCapabilityOptionFor(channelModel.Capability, canonical) {
+			canonical := generation.CanonicalModelOptionName(channelModel.Capability, key)
+			if generation.IsCapabilityOptionFor(channelModel.Capability, canonical) {
 				nextConfig[canonical] = value
 			}
 		}
@@ -461,9 +464,9 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 	if err != nil {
 		return input, InvalidModelSelection("指定的模型能力配置无效，请联系管理员")
 	}
-	if legacyImageResolutionProtocol(string(channelModel.Protocol)) && capabilityConfig != nil && capabilityConfig.Image != nil && capabilityConfig.Image.Resolution.Supported {
+	if generation.LegacyImageResolutionProtocol(string(channelModel.Protocol)) && capabilityConfig != nil && capabilityConfig.Image != nil && capabilityConfig.Image.Resolution.Supported {
 		legacyQuality := strings.ToLower(strings.TrimSpace(metadataString(nextConfig, "quality")))
-		if legacyQuality != "" && legacyQuality != "<nil>" && legacyQuality != "auto" && legacyQuality != "any" && !containsCapabilityString(capabilityConfig.Image.Resolution.Values, legacyQuality) {
+		if legacyQuality != "" && legacyQuality != "<nil>" && legacyQuality != "auto" && legacyQuality != "any" && !generation.ContainsCapabilityString(capabilityConfig.Image.Resolution.Values, legacyQuality) {
 			return input, ModelCapabilityNotSupported("所选模型不支持当前图片分辨率：" + legacyQuality)
 		}
 	}
@@ -477,9 +480,9 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 	}
 	// 只有真实能力配置声明过的参数才能进入路由意图。客户端 config 可能保留
 	// 旧模型的质量/分辨率值；若直接重新汇总，会把已关闭的参数误报为“不支持”。
-	var capabilitySpec *CapabilitySpec
-	if normalizeCapability(channelModel.Capability) != "audio" {
-		spec, specErr := CapabilitySpecFromModelCapabilityConfig(capabilityConfig, channelModel.Capability)
+	var capabilitySpec *generation.CapabilitySpec
+	if analytics.NormalizeCapability(channelModel.Capability) != "audio" {
+		spec, specErr := generation.CapabilitySpecFromModelCapabilityConfig(capabilityConfig, channelModel.Capability)
 		if specErr != nil {
 			return input, InvalidModelSelection("指定的模型能力配置无效，请联系管理员")
 		}
@@ -488,23 +491,23 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 	applyChannelCapabilityDefaults(nextConfig, channelModel.Capability, capabilityConfig)
 	if capabilityConfig != nil && capabilityConfig.Image != nil && capabilityConfig.Image.Parameters != nil {
 		parameters := capabilityConfig.Image.Parameters
-		values := declaredImageParameterValues(nextConfig, parameters)
+		values := generation.DeclaredImageParameterValues(nextConfig, parameters)
 		if explicit, ok := input["capabilityOptions"].(map[string]any); ok {
 			values = explicit
 		}
-		if value, ok := values["size"]; ok && capabilitySpec != nil && capabilityImageSizePresetMatches(*capabilitySpec, value, values) {
+		if value, ok := values["size"]; ok && capabilitySpec != nil && generation.CapabilityImageSizePresetMatches(*capabilitySpec, value, values) {
 			values = maps.Clone(values)
-			if encoded := imageSizeValueForDeclaredPreset(capabilityConfig.Image, fmt.Sprint(value), stringValue(values["imageResolution"])); encoded != "" {
+			if encoded := generation.ImageSizeValueForDeclaredPreset(capabilityConfig.Image, fmt.Sprint(value), stringValue(values["imageResolution"])); encoded != "" {
 				values["size"] = encoded
 			}
 		}
-		resolved, parameterErr := resolveImageParameterValues(parameters, values)
+		resolved, parameterErr := generation.ResolveImageParameterValues(parameters, values)
 		if parameterErr != nil {
 			return input, parameterErr
 		}
 		nextConfig["imageParameters"] = resolved
 		for _, p := range parameters {
-			if value, ok := resolved[p.Name]; ok && isCapabilityOptionFor("image", p.Name) {
+			if value, ok := resolved[p.Name]; ok && generation.IsCapabilityOptionFor("image", p.Name) {
 				nextConfig[p.Name] = providerConfigOptionValue(value)
 			}
 		}
@@ -515,36 +518,36 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 		}
 	}
 	input["config"] = nextConfig
-	var declaredOptions map[string]OptionConstraint
+	var declaredOptions map[string]generation.OptionConstraint
 	if capabilitySpec != nil {
 		declaredOptions = capabilitySpec.Options
 	}
 	input["capabilityOptions"] = capabilityOptionsFromConfig(channelModel.Capability, nextConfig, declaredOptions)
 
-	intent := ModelRequestIntentFromTaskInput(input, taskType, operation)
-	if capabilitySpec != nil && normalizeCapability(intent.Capability) == "image" {
-		intent = normalizeImageSizeIntent(*capabilitySpec, intent)
+	intent := logicalmodel.IntentFromTaskInput(input, taskType, operation)
+	if capabilitySpec != nil && analytics.NormalizeCapability(intent.Capability) == "image" {
+		intent = logicalmodel.NormalizeImageSizeIntent(*capabilitySpec, intent)
 		input["capabilityOptions"] = maps.Clone(intent.Options)
 		for key, value := range intent.Options {
-			if isProviderCapabilityOption(key) {
+			if generation.IsProviderCapabilityOption(key) {
 				nextConfig[key] = providerConfigOptionValue(value)
 			}
 		}
 	}
-	if normalizeCapability(intent.Capability) != normalizeCapability(channelModel.Capability) {
+	if analytics.NormalizeCapability(intent.Capability) != analytics.NormalizeCapability(channelModel.Capability) {
 		return input, ModelCapabilityNotSupported("所选模型与任务能力不匹配")
 	}
-	if normalizeCapability(channelModel.Capability) != "audio" {
+	if analytics.NormalizeCapability(channelModel.Capability) != "audio" {
 		if capabilitySpec == nil {
 			return input, InvalidModelSelection("指定的模型能力配置无效，请联系管理员")
 		}
-		if match := MatchCapability(*capabilitySpec, intent); !match.Matched {
-			return input, modelCapabilityMismatchError(match)
+		if match := logicalmodel.MatchCapability(*capabilitySpec, intent); !match.Matched {
+			return input, logicalmodel.CapabilityMismatchError(match)
 		}
 	}
 
 	pricingIntent := intent
-	if normalizeCapability(channelModel.Capability) == "image" && (capabilityConfig == nil || capabilityConfig.Image == nil || capabilityConfig.Image.Parameters == nil) {
+	if analytics.NormalizeCapability(channelModel.Capability) == "image" && (capabilityConfig == nil || capabilityConfig.Image == nil || capabilityConfig.Image.Parameters == nil) {
 		pricingOptions := make(map[string]any, len(intent.Options)+2)
 		for k, v := range intent.Options {
 			pricingOptions[k] = v
@@ -569,13 +572,13 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 		pricingIntent.Options = pricingOptions
 	}
 
-	var pricingSpecs []CapabilitySpec
+	var pricingSpecs []generation.CapabilitySpec
 	if capabilitySpec != nil {
 		pricingSpecs = append(pricingSpecs, *capabilitySpec)
 	}
-	priceTier := channelModelPriceTierForIntent(*channelModel, pricingIntent, pricingSpecs...)
+	priceTier := logicalmodel.PriceTierForIntent(*channelModel, pricingIntent, pricingSpecs...)
 	if priceTier == nil {
-		priceTier = channelModelPriceTierForIntent(*channelModel, intent, pricingSpecs...)
+		priceTier = logicalmodel.PriceTierForIntent(*channelModel, intent, pricingSpecs...)
 	}
 	if priceTier == nil || !ValidatePriceTierPrice(priceTier, channelModel.Capability, channelModel.Protocol) {
 		return input, ModelPriceNotConfigured("指定的模型未配置当前规格的有效价格")

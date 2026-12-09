@@ -1,10 +1,12 @@
 package service
 
 import (
+	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/announcement"
 	"yingce/backend/internal/app"
 	"yingce/backend/internal/ark"
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/adminstorage"
 	"yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/billing"
@@ -12,6 +14,7 @@ import (
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/generation"
+	updateadmin "yingce/backend/internal/hostupdate/admin"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/observability"
@@ -21,7 +24,10 @@ import (
 	"yingce/backend/internal/plugincenter"
 	"yingce/backend/internal/policysettings/responseinterception"
 	"yingce/backend/internal/prompts"
+	"yingce/backend/internal/providercatalog"
 	"yingce/backend/internal/storage"
+	"yingce/backend/internal/storage/settingsapp"
+	"yingce/backend/internal/systeminfo"
 	"yingce/backend/internal/task"
 )
 
@@ -49,25 +55,25 @@ type (
 	CloudAgentMediaSettings                = app.CloudAgentMediaSettings
 	CloudAgentUndoResult                   = app.CloudAgentUndoResult
 	CloudAgentCapabilitySet                = app.CloudAgentCapabilitySet
-	APICallLogPage                         = app.APICallLogPage
-	APICallLogQuery                        = app.APICallLogQuery
+	APICallLogPage                         = analytics.LogPage
+	APICallLogQuery                        = analytics.LogQuery
 	AccountFileStorageUsage                = storage.AccountFileStorageUsage
 	AdminAppearanceSetting                 = app.AdminAppearanceSetting
 	AdminStorageGrantRequest               = storage.AdminStorageGrantRequest
 	AdminUserStorage                       = storage.AdminUserStorage
 	AdminAuditPage                         = channeladmin.AdminAuditPage
-	AdminCacheClearGroupResult             = app.AdminCacheClearGroupResult
-	AdminCacheClearRequest                 = app.AdminCacheClearRequest
-	AdminCacheClearResult                  = app.AdminCacheClearResult
+	AdminCacheClearGroupResult             = systeminfo.AdminCacheClearGroupResult
+	AdminCacheClearRequest                 = systeminfo.AdminCacheClearRequest
+	AdminCacheClearResult                  = systeminfo.AdminCacheClearResult
 	AdminChannelModelFetchResult           = channeladmin.AdminChannelModelFetchResult
 	AdminChannelModelImportRequest         = channeladmin.AdminChannelModelImportRequest
 	AdminChannelModelTestResult            = channeladmin.AdminChannelModelTestResult
-	AdminChannelPage                       = app.AdminChannelPage
-	AdminChannelReference                  = app.AdminChannelReference
+	AdminChannelPage                       = channeladmin.ChannelPage
+	AdminChannelReference                  = channeladmin.AdminChannelReference
 	AdminCreditAdjustmentRequest           = billing.AdminCreditAdjustmentRequest
-	AdminListQuery                         = app.AdminListQuery
-	AdminLogicalModel                      = app.AdminLogicalModel
-	AdminLogicalRoute                      = app.AdminLogicalRoute
+	AdminListQuery                         = channeladmin.AdminListQuery
+	AdminLogicalModel                      = logicalmodel.AdminLogicalModel
+	AdminLogicalRoute                      = logicalmodel.AdminLogicalRoute
 	AdminPaymentOrderPage                  = payment.AdminPaymentOrderPage
 	AdminPaymentProviderView               = payment.AdminPaymentProviderView
 	AdminPaymentReconciliationItemPage     = payment.AdminPaymentReconciliationItemPage
@@ -75,28 +81,28 @@ type (
 	AdminPluginStateView                   = app.AdminPluginStateView
 	AdminRedeemCodeDetail                  = billing.AdminRedeemCodeDetail
 	AdminRedeemCodePage                    = billing.AdminRedeemCodePage
-	AdminReferenceData                     = app.AdminReferenceData
-	AdminResourceDeleteBlocked             = app.AdminResourceDeleteBlocked
-	AdminResourceDeleteRequest             = app.AdminResourceDeleteRequest
-	AdminResourceDeleteResult              = app.AdminResourceDeleteResult
-	AdminResourcePage                      = app.AdminResourcePage
-	AdminResourceQuery                     = app.AdminResourceQuery
-	AdminResourceReferenceView             = app.AdminResourceReferenceView
-	AdminStorageResourceView               = app.AdminStorageResourceView
-	AdminStorageStats                      = app.AdminStorageStats
-	AdminSystemPerformance                 = app.AdminSystemPerformance
+	AdminReferenceData                     = channeladmin.AdminReferenceData
+	AdminResourceDeleteBlocked             = adminstorage.AdminResourceDeleteBlocked
+	AdminResourceDeleteRequest             = adminstorage.AdminResourceDeleteRequest
+	AdminResourceDeleteResult              = adminstorage.AdminResourceDeleteResult
+	AdminResourcePage                      = adminstorage.AdminResourcePage
+	AdminResourceQuery                     = adminstorage.AdminResourceQuery
+	AdminResourceReferenceView             = adminstorage.AdminResourceReferenceView
+	AdminStorageResourceView               = adminstorage.AdminStorageResourceView
+	AdminStorageStats                      = adminstorage.AdminStorageStats
+	AdminSystemPerformance                 = systeminfo.AdminSystemPerformance
 	AdminTaskPage                          = channeladmin.AdminTaskPage
-	AdminUser                              = app.AdminUser
+	AdminUser                              = channeladmin.AdminUser
 	AdminUserDetail                        = channeladmin.AdminUserDetail
-	AdminUserPage                          = app.AdminUserPage
-	AdminUserReference                     = app.AdminUserReference
-	AnalyticsFailureRow                    = app.AnalyticsFailureRow
-	AnalyticsKPI                           = app.AnalyticsKPI
-	AnalyticsModelRow                      = app.AnalyticsModelRow
-	AnalyticsOverview                      = app.AnalyticsOverview
-	AnalyticsQuery                         = app.AnalyticsQuery
-	AnalyticsTrendPoint                    = app.AnalyticsTrendPoint
-	AnalyticsUserRow                       = app.AnalyticsUserRow
+	AdminUserPage                          = channeladmin.AdminUserPage
+	AdminUserReference                     = channeladmin.AdminUserReference
+	AnalyticsFailureRow                    = analytics.FailureRow
+	AnalyticsKPI                           = analytics.KPI
+	AnalyticsModelRow                      = analytics.ModelRow
+	AnalyticsOverview                      = analytics.Overview
+	AnalyticsQuery                         = analytics.Query
+	AnalyticsTrendPoint                    = analytics.TrendPoint
+	AnalyticsUserRow                       = analytics.UserRow
 	AnnouncementPage                       = announcement.AnnouncementPage
 	AppError                               = kernel.AppError
 	AppearanceSetting                      = app.AppearanceSetting
@@ -117,26 +123,26 @@ type (
 	AuthError                              = kernel.AppError
 	BillingOrderPage                       = billing.BillingOrderPage
 	BindCharacterVoiceRequest              = app.BindCharacterVoiceRequest
-	BulkDisableUsersRequest                = app.BulkDisableUsersRequest
-	BulkDisableUsersResult                 = app.BulkDisableUsersResult
+	BulkDisableUsersRequest                = channeladmin.BulkDisableUsersRequest
+	BulkDisableUsersResult                 = channeladmin.BulkDisableUsersResult
 	CanvasStoryboardSplitRequest           = app.CanvasStoryboardSplitRequest
 	CanvasStoryboardSplitResult            = app.CanvasStoryboardSplitResult
 	CapabilityMatch                        = logicalmodel.CapabilityMatch
 	CapabilitySpec                         = generation.CapabilitySpec
-	ChannelModelCatalogDefaultParameters   = app.ChannelModelCatalogDefaultParameters
-	ChannelModelCatalogItem                = app.ChannelModelCatalogItem
-	ChannelModelCatalogOption              = app.ChannelModelCatalogOption
-	ChannelModelCatalogOptions             = app.ChannelModelCatalogOptions
+	ChannelModelCatalogDefaultParameters   = channeladmin.ChannelModelCatalogDefaultParameters
+	ChannelModelCatalogItem                = channeladmin.ChannelModelCatalogItem
+	ChannelModelCatalogOption              = channeladmin.ChannelModelCatalogOption
+	ChannelModelCatalogOptions             = channeladmin.ChannelModelCatalogOptions
 	ChannelModelPriceTierRequest           = channeladmin.ChannelModelPriceTierRequest
 	ChannelModelRequest                    = channeladmin.ChannelModelRequest
-	ChannelModelRepriceRequest             = app.ChannelModelRepriceRequest
-	ChannelModelQuoteRequest               = app.ChannelModelQuoteRequest
+	ChannelModelRepriceRequest             = channeladmin.ChannelModelRepriceRequest
+	ChannelModelQuoteRequest               = logicalmodel.ChannelModelQuoteRequest
 	ChannelModelSortRequest                = channeladmin.ChannelModelSortRequest
-	ChannelModelTierRepriceRequest         = app.ChannelModelTierRepriceRequest
-	ChannelModelsRequest                   = app.ChannelModelsRequest
-	ChannelOrderItem                       = app.ChannelOrderItem
-	ChannelOrderRequest                    = app.ChannelOrderRequest
-	ChannelRequest                         = app.ChannelRequest
+	ChannelModelTierRepriceRequest         = channeladmin.ChannelModelTierRepriceRequest
+	ChannelModelsRequest                   = channeladmin.ChannelModelsRequest
+	ChannelOrderItem                       = channeladmin.ChannelOrderItem
+	ChannelOrderRequest                    = channeladmin.ChannelOrderRequest
+	ChannelRequest                         = channeladmin.ChannelInput
 	SystemChannelExport                    = channeladmin.SystemChannelExport
 	SystemChannelImportResult              = channeladmin.SystemChannelImportResult
 	ProviderCatalogVerifyRequest           = app.ProviderCatalogVerifyRequest
@@ -148,7 +154,7 @@ type (
 	CharacterVoiceSummary                  = app.CharacterVoiceSummary
 	CompiledPrompt                         = prompts.CompiledPrompt
 	ConfirmProjectAssetCandidateRequest    = app.ConfirmProjectAssetCandidateRequest
-	CreateAdminUserRequest                 = app.CreateAdminUserRequest
+	CreateAdminUserRequest                 = channeladmin.CreateAdminUserRequest
 	CreateAnnouncementRequest              = announcement.CreateAnnouncementRequest
 	CreateBannerAnnouncementRequest        = announcement.CreateBannerAnnouncementRequest
 	CreateAssetCandidatesRequest           = app.CreateAssetCandidatesRequest
@@ -203,15 +209,15 @@ type (
 	LinkProjectAssetRequest                = app.LinkProjectAssetRequest
 	LinkShotAssetRequest                   = app.LinkShotAssetRequest
 	LinuxDOSettingRequest                  = auth.LinuxDOSettingRequest
-	LogicalModelQuote                      = app.LogicalModelQuote
-	LogicalModelRequest                    = app.LogicalModelRequest
-	LogicalRouteRequest                    = app.LogicalRouteRequest
+	LogicalModelQuote                      = logicalmodel.LogicalModelQuote
+	LogicalModelRequest                    = logicalmodel.LogicalModelRequest
+	LogicalRouteRequest                    = logicalmodel.LogicalRouteRequest
 	ModelCapabilityConfig                  = generation.ModelCapabilityConfig
-	ModelCatalogResponse                   = app.ModelCatalogResponse
-	ModelCatalogSource                     = app.ModelCatalogSource
+	ModelCatalogResponse                   = providercatalog.ModelCatalogResponse
+	ModelCatalogSource                     = providercatalog.ModelCatalogSource
 	ModelError                             = kernel.ModelError
 	ModelErrorCode                         = kernel.ModelErrorCode
-	ModelPricingRequest                    = app.ModelPricingRequest
+	ModelPricingRequest                    = analytics.ModelPricingRequest
 	ModelRequestIntent                     = logicalmodel.Intent
 	MoveUserAssetsRequest                  = app.MoveUserAssetsRequest
 	OSSConnectionTestResult                = storage.OSSConnectionTestResult
@@ -224,7 +230,7 @@ type (
 	PaymentProviderView                    = payment.PaymentProviderView
 	PluginManagementView                   = plugincenter.PluginManagementView
 	PluginManifestView                     = plugincenter.PluginManifestView
-	PluginProviderCatalogItem              = app.PluginProviderCatalogItem
+	PluginProviderCatalogItem              = plugincenter.ProviderCatalogItem
 	PluginStateView                        = app.PluginStateView
 	PluginView                             = plugincenter.PluginView
 	ProjectAssetCandidatePage              = app.ProjectAssetCandidatePage
@@ -251,20 +257,20 @@ type (
 	ProviderTaskQueryResult                = app.ProviderTaskQueryResult
 	PublicAppearanceSetting                = app.PublicAppearanceSetting
 	PublicArkPrivateAssetSetting           = ark.PublicSetting
-	PublicChannelCatalog                   = app.PublicChannelCatalog
-	PublicChannelModel                     = app.PublicChannelModel
-	PublicChannelModelPrice                = app.PublicChannelModelPrice
-	PublicChannelModelPriceTier            = app.PublicChannelModelPriceTier
+	PublicChannelCatalog                   = providercatalog.PublicChannelCatalog
+	PublicChannelModel                     = providercatalog.PublicChannelModel
+	PublicChannelModelPrice                = channeladmin.PublicChannelPrice
+	PublicChannelModelPriceTier            = providercatalog.PublicChannelModelPriceTier
 	PublicCreditPolicy                     = billing.PublicCreditPolicy
 	PublicDrawingEngineSetting             = app.PublicDrawingEngineSetting
 	PublicFeatureAvailability              = platform.PublicFeatureAvailability
-	PublicLogicalModel                     = app.PublicLogicalModel
-	PublicLogicalModelPriceTier            = app.PublicLogicalModelPriceTier
-	PublicModelAvailability                = app.PublicModelAvailability
-	PublicModelAvailabilityDataState       = app.PublicModelAvailabilityDataState
-	PublicModelAvailabilityDay             = app.PublicModelAvailabilityDay
-	PublicModelChannel                     = app.PublicModelChannel
-	PublicOSSSetting                       = app.PublicOSSSetting
+	PublicLogicalModel                     = logicalmodel.PublicLogicalModel
+	PublicLogicalModelPriceTier            = logicalmodel.PublicLogicalModelPriceTier
+	PublicModelAvailability                = providercatalog.PublicModelAvailability
+	PublicModelAvailabilityDataState       = providercatalog.PublicModelAvailabilityDataState
+	PublicModelAvailabilityDay             = providercatalog.PublicModelAvailabilityDay
+	PublicModelChannel                     = channeladmin.PublicChannel
+	PublicOSSSetting                       = settingsapp.PublicOSSSetting
 	PublicRuntimeLimits                    = platform.PublicRuntimeLimits
 	PublicRuntimePolicySetting             = platform.PublicRuntimePolicySetting
 	RedeemBatchPage                        = billing.RedeemBatchPage
@@ -286,8 +292,8 @@ type (
 	ResourceStream                         = assets.ResourceStream
 	ResponseInterceptionRule               = responseinterception.Rule
 	ResponseInterceptionSetting            = responseinterception.Setting
-	RouteSimulationCandidate               = app.RouteSimulationCandidate
-	RouteSimulationResult                  = app.RouteSimulationResult
+	RouteSimulationCandidate               = logicalmodel.RouteSimulationCandidate
+	RouteSimulationResult                  = logicalmodel.RouteSimulationResult
 	RoutedModel                            = logicalmodel.RoutedModel
 	RunPaymentReconciliationRequest        = payment.RunPaymentReconciliationRequest
 	RunningHubWorkflowFetchRequest         = app.RunningHubWorkflowFetchRequest
@@ -300,12 +306,12 @@ type (
 	StorageMigrationSummary                = storage.StorageMigrationSummary
 	StyleProfileFavoriteRequest            = prompts.StyleProfileFavoriteRequest
 	StyleProfileRequest                    = prompts.StyleProfileRequest
-	SystemPerformanceCacheGroup            = app.SystemPerformanceCacheGroup
-	SystemPerformanceDisk                  = app.SystemPerformanceDisk
-	SystemPerformanceHost                  = app.SystemPerformanceHost
-	SystemPerformanceMemory                = app.SystemPerformanceMemory
-	SystemPerformanceRedis                 = app.SystemPerformanceRedis
-	SystemPerformanceRedisPool             = app.SystemPerformanceRedisPool
+	SystemPerformanceCacheGroup            = systeminfo.SystemPerformanceCacheGroup
+	SystemPerformanceDisk                  = systeminfo.SystemPerformanceDisk
+	SystemPerformanceHost                  = systeminfo.SystemPerformanceHost
+	SystemPerformanceMemory                = systeminfo.SystemPerformanceMemory
+	SystemPerformanceRedis                 = systeminfo.SystemPerformanceRedis
+	SystemPerformanceRedisPool             = systeminfo.SystemPerformanceRedisPool
 	TapNowImportRequest                    = auth.TapNowImportRequest
 	TaskBillingSummary                     = task.BillingSummary
 	TaskClientContext                      = task.ClientContext
@@ -321,14 +327,14 @@ type (
 	UpdateAnnouncementRequest              = announcement.UpdateAnnouncementRequest
 	UpdateBannerAnnouncementRequest        = announcement.UpdateBannerAnnouncementRequest
 	UpdateAssetFolderRequest               = app.UpdateAssetFolderRequest
-	UpdateManager                          = app.UpdateManager
+	UpdateManager                          = updateadmin.UpdateManager
 	UpdatePaymentProviderConfigRequest     = payment.UpdatePaymentProviderConfigRequest
 	UpdateProjectAssetFolderRequest        = app.UpdateProjectAssetFolderRequest
 	UpdateProjectAssetRequest              = app.UpdateProjectAssetRequest
 	UpdateProjectCharacterRequest          = app.UpdateProjectCharacterRequest
 	UpdateProjectRequest                   = app.UpdateProjectRequest
 	UpdateProjectUnitRequest               = app.UpdateProjectUnitRequest
-	UpdateUserRequest                      = app.UpdateUserRequest
+	UpdateUserRequest                      = channeladmin.UpdateUserRequest
 	UserGroupRequest                       = app.UserGroupRequest
 	UserGroupView                          = app.UserGroupView
 	PublicUserGroup                        = app.PublicUserGroup

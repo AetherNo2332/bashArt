@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/logicalmodel"
 )
 
 // cloudAgentQueryModels 是 model_list 的入口：单意图查询与分镜多行查询共用一套结果
@@ -97,7 +98,7 @@ func (s *Service) cloudAgentQueryStoryboardModels(userID, canvasID string, args 
 	return result, nil
 }
 
-func (s *Service) cloudAgentStoryboardRowIntent(userID, projectID string, args cloudAgentModelIntentArgs, rowID string, doc map[string]any) (*ModelRequestIntent, string, error) {
+func (s *Service) cloudAgentStoryboardRowIntent(userID, projectID string, args cloudAgentModelIntentArgs, rowID string, doc map[string]any) (*logicalmodel.Intent, string, error) {
 	rowArgs := args
 	rowArgs.StoryboardRowIDs = nil
 	rowArgs.StoryboardRowID = rowID
@@ -137,7 +138,7 @@ func cloudAgentStoryboardRowArguments(args cloudAgentModelIntentArgs, rowID stri
 
 // cloudAgentStoryboardResolvedSpecs 记录该组由分镜行内容解析出的规格（行时长属于行事实，
 // 不进入模型默认字段）；组内行共享同一意图。
-func cloudAgentStoryboardResolvedSpecs(intent *ModelRequestIntent) map[string]any {
+func cloudAgentStoryboardResolvedSpecs(intent *logicalmodel.Intent) map[string]any {
 	specs := map[string]any{}
 	if intent != nil {
 		if seconds, ok := modelSpecInt(intent.Options["videoSeconds"]); ok && seconds > 0 {
@@ -164,7 +165,7 @@ func cloudAgentStoryboardQuoteStatus(catalog *cloudAgentModelQueryResult, view c
 	}
 }
 
-func cloudAgentStoryboardKnownSpecs(intent *ModelRequestIntent) map[string]any {
+func cloudAgentStoryboardKnownSpecs(intent *logicalmodel.Intent) map[string]any {
 	known := map[string]any{}
 	if intent != nil {
 		if seconds, ok := modelSpecInt(intent.Options["videoSeconds"]); ok && seconds > 0 {

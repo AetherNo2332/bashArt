@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 )
 
@@ -59,7 +60,7 @@ func (s *Service) cloudAgentStepStrictTools(state *cloudAgentRuntime) bool {
 		return false
 	}
 	channelModel, err := s.repo.ChannelModelByKey(state.Request.ChannelID, state.Request.ChannelModelKey)
-	if err != nil || channelModel == nil || normalizeCapability(channelModel.Capability) != "text" {
+	if err != nil || channelModel == nil || analytics.NormalizeCapability(channelModel.Capability) != "text" {
 		return false
 	}
 	config, err := normalizedChannelModelCapability(channelModel)

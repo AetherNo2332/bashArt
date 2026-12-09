@@ -7,6 +7,10 @@ package app
 
 import (
 	"encoding/json"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/logicalmodel"
+	"yingce/backend/internal/providercatalog"
+
 	"errors"
 	"regexp"
 	"sort"
@@ -505,7 +509,7 @@ func (s *Service) applyUserGroupRequest(group *model.UserGroup, req UserGroupReq
 	}
 	channelIDs := []string{}
 	if !req.AllChannels {
-		channelIDs = uniqueNonEmpty(req.ChannelIDs)
+		channelIDs = kernel.UniqueNonEmpty(req.ChannelIDs)
 		if len(channelIDs) > 0 {
 			channels, channelErr := s.repo.SystemChannelsByIDs(channelIDs, true)
 			if channelErr != nil {
@@ -569,7 +573,7 @@ func userGroupAuditMetadata(group *model.UserGroup, channelIDs []string) map[str
 }
 
 // ModelCatalogForUser 是 HTTP 目录入口：按登录用户的分组过滤渠道并换算价格。
-func (s *Service) ModelCatalogForUser(user *model.User, intent *ModelRequestIntent) (*ModelCatalogResponse, error) {
+func (s *Service) ModelCatalogForUser(user *model.User, intent *logicalmodel.Intent) (*providercatalog.ModelCatalogResponse, error) {
 	access, err := s.userGroupAccessForUser(user)
 	if err != nil {
 		return nil, err
@@ -578,7 +582,7 @@ func (s *Service) ModelCatalogForUser(user *model.User, intent *ModelRequestInte
 }
 
 // PublicLogicalModelsForUser 是前台模型目录的 HTTP 入口。
-func (s *Service) PublicLogicalModelsForUser(user *model.User, intent *ModelRequestIntent) ([]PublicLogicalModel, error) {
+func (s *Service) PublicLogicalModelsForUser(user *model.User, intent *logicalmodel.Intent) ([]logicalmodel.PublicLogicalModel, error) {
 	access, err := s.userGroupAccessForUser(user)
 	if err != nil {
 		return nil, err

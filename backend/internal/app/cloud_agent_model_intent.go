@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/logicalmodel"
 
 	"yingce/backend/internal/repository"
 )
@@ -54,14 +55,14 @@ func cloudAgentModelIntentSpecs(a cloudAgentModelIntentArgs) map[string]any {
 
 // cloudAgentModelIntent 保留两返回值的既有调用面；新查询用 cloudAgentModelIntentWithSpecs
 // 同时拿到显式规格，以区分“用户明确选择”和“模型默认值”。
-func (s *Service) cloudAgentModelIntent(userID, canvasID, arguments string) (*ModelRequestIntent, error) {
+func (s *Service) cloudAgentModelIntent(userID, canvasID, arguments string) (*logicalmodel.Intent, error) {
 	intent, _, err := s.cloudAgentModelIntentWithSpecs(userID, canvasID, arguments)
 	return intent, err
 }
 
 // cloudAgentModelIntentWithSpecs 把入参归一成路由意图；真实引用、规格与真实时长都在
 // 这里解析，模型给的数量不能替代画布事实。
-func (s *Service) cloudAgentModelIntentWithSpecs(userID, canvasID, arguments string) (*ModelRequestIntent, cloudAgentModelIntentArgs, error) {
+func (s *Service) cloudAgentModelIntentWithSpecs(userID, canvasID, arguments string) (*logicalmodel.Intent, cloudAgentModelIntentArgs, error) {
 	var a cloudAgentModelIntentArgs
 	if err := agenttool.DecodeJSONObject(arguments, &a); err != nil {
 		return nil, a, cloudAgentJSONArgumentError(err)
@@ -112,7 +113,7 @@ func validateCloudAgentModelIntentArgs(a cloudAgentModelIntentArgs) error {
 	return nil
 }
 
-func (s *Service) cloudAgentModelIntentFromDocumentWithArgs(userID, projectID, arguments string, a cloudAgentModelIntentArgs, doc map[string]any) (*ModelRequestIntent, error) {
+func (s *Service) cloudAgentModelIntentFromDocumentWithArgs(userID, projectID, arguments string, a cloudAgentModelIntentArgs, doc map[string]any) (*logicalmodel.Intent, error) {
 	rowDuration := 0
 	if a.StoryboardNodeID != "" {
 		referenceNodeIDs, duration, err := cloudAgentResolveModelIntentStoryboard(doc, arguments, a.Mode, a.StoryboardNodeID, a.StoryboardRowID)
@@ -140,7 +141,7 @@ func (s *Service) cloudAgentModelIntentFromDocumentWithArgs(userID, projectID, a
 	if a.Mode == "video" {
 		operation = ""
 	}
-	intent := ModelRequestIntentFromTaskInput(refs, "canvas_"+a.Mode, operation)
+	intent := logicalmodel.IntentFromTaskInput(refs, "canvas_"+a.Mode, operation)
 	// 路由意图只统计输入数；查询报价还需保留资源库已知时长。
 	// 任一时长未知时沿用报价的 estimated 合同，真实提交仍以后端实测为准。
 	if videos, ok := refs["referenceVideos"].([]any); ok {

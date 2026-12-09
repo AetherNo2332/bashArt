@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/outbound"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -151,7 +152,7 @@ func hydrateExternalProviderMedia(media *providerMedia, policy providerMediaHydr
 		if value == "" || strings.HasPrefix(value, "data:") {
 			return errors.New("URL 模式需要已上传素材或公网地址，请先把素材上传到画布")
 		}
-		if _, err := ValidateOutboundURL(value); err != nil {
+		if _, err := outbound.ValidateOutboundURLForAPI(value); err != nil {
 			return err
 		}
 		media.URL = value

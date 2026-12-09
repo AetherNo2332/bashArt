@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"yingce/backend/internal/analytics"
 
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/agentadapter"
@@ -484,7 +485,7 @@ func cloudAgentConnectionReferenceLimits(repo *repository.Repository) (map[strin
 	limits := map[string]map[string]int{}
 	for _, channel := range catalog.Channels {
 		for _, m := range channel.Models {
-			mode := normalizeCapability(m.Capability)
+			mode := analytics.NormalizeCapability(m.Capability)
 			if !m.Available || mode != "image" && mode != "video" {
 				continue
 			}

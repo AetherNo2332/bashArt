@@ -1,8 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 
 	"yingce/backend/internal/billing"
@@ -33,6 +37,24 @@ func (s *Service) estimateTaskBilling(userID string, input map[string]any, capab
 		}
 	}
 	return estimate
+}
+
+// EstimateTaskBillingRaw retains integer precision and the host's media measurement callback.
+func (s *Service) EstimateTaskBillingRaw(userID string, raw json.RawMessage, capability string) billing.TokenEstimate {
+	var input map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&input); err != nil {
+		return billing.TokenEstimate{Err: err}
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err != nil {
+			return billing.TokenEstimate{Err: err}
+		}
+		return billing.TokenEstimate{Err: errors.New("task billing input JSON has trailing data")}
+	}
+	return tokenEstimateToBilling(s.estimateTaskBilling(userID, input, capability))
 }
 
 // measureReferenceVideoMillis 用 ffprobe 测量参考视频总时长。任何一个参考视频测不出来都拒绝提交，

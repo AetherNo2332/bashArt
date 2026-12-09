@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
@@ -28,7 +29,24 @@ func (h *financeTestHTTP) AdminAllChannelModels(actor *model.User) ([]FinanceMod
 		result = make([]FinanceModelListItem, 0, len(rows))
 	}
 	for _, row := range rows {
-		result = append(result, FinanceModelListItem{ChannelModel: row.ChannelModel, ChannelName: row.ChannelName, ChannelEnabled: row.ChannelEnabled})
+		var item FinanceModelListItem
+		decoder := json.NewDecoder(bytes.NewReader(row))
+		decoder.UseNumber()
+		if err := decoder.Decode(&item); err != nil {
+			return nil, err
+		}
+		var costs struct {
+			PriceTiers []struct {
+				CostPricing model.CreditCostPricing `json:"costPricing"`
+			} `json:"priceTiers"`
+		}
+		if err := json.Unmarshal(row, &costs); err != nil {
+			return nil, err
+		}
+		for i := range item.PriceTiers {
+			item.PriceTiers[i].CostPricing = costs.PriceTiers[i].CostPricing
+		}
+		result = append(result, item)
 	}
 	return result, nil
 }

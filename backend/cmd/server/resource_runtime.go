@@ -221,7 +221,14 @@ func newResourceRuntime(repo *repository.Repository, svc *service.Service, dataD
 		SigningKey: svc.ResourceSigningKey, RuntimeSetting: svc.StorageSettingWithRuntimePolicy, OpenPlayback: svc.OpenResourcePlaybackRange,
 		StartPlayback: svc.MaybeStartPlaybackTranscode, Activity: svc.RecordResourceActivity, AppearanceReferences: svc.ResourceAppearanceReferences,
 		CleanupAnnouncementDrafts: svc.AnnouncementSupport.CleanupStaleAnnouncementImageDrafts, DeleteArchivedAsset: svc.Canvas().DeleteUserAsset,
-		RecordStorageResult: svc.RecordResourceStorageResult, LogAPICall: svc.LogAPICall, PutObjectContext: storage.PutOSSObjectContext, GetOriginObjectRange: storage.GetOriginObjectRange,
+		RecordStorageResult: svc.RecordResourceStorageResult,
+		LogAPICall: func(log model.ApiCallLog) error {
+			if svc.APICallRecording == nil {
+				return resource.ErrUnavailable
+			}
+			return svc.APICallRecording.LogAPICall(log)
+		},
+		PutObjectContext: storage.PutOSSObjectContext, GetOriginObjectRange: storage.GetOriginObjectRange,
 	})
 	if err != nil {
 		return nil, err

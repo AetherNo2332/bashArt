@@ -1,12 +1,16 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"time"
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/logicalmodel"
+	"yingce/backend/internal/providercatalog"
 
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
@@ -149,7 +153,7 @@ func (p *creationPlatform) commitPlatformTask(task *model.Task, order *model.Bil
 	if err := p.s.createTaskWithinStorageQuota(task, order, policy, controlHook, record); err != nil {
 		return err
 	}
-	p.s.recordActivity(task.UserID, "task", 1)
+	p.s.AnalyticsApplication.RecordActivity(task.UserID, "task", 1)
 	if task.Status == model.TaskStatusTextReplay {
 		_ = sLogTextReplay(p.s, task.UserID, task.ID)
 	} else {
@@ -340,4 +344,195 @@ func creationApprovalBaselineForCanvas(repo *repository.Repository, userID, canv
 		return "", err
 	}
 	return creationApprovalBaseline(string(raw), ops)
+}
+
+func decodeModelHostJSON(raw []byte, target any) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if e := d.Decode(target); e != nil {
+		return e
+	}
+	var extra any
+	if e := d.Decode(&extra); e != io.EOF {
+		return errors.New("model host JSON has trailing data")
+	}
+	return nil
+}
+
+type modelHostLogicalWire struct {
+	Record             model.LogicalModel
+	RevisionSequence   int
+	LegacyModelIDsJSON string
+	ArchivedAt         *time.Time
+}
+
+type modelHostRevisionWire struct {
+	Record                                 model.LogicalModelRevision
+	CapabilitySpecJSON, DefaultOptionsJSON string
+}
+
+type modelHostRoutedWire struct {
+	Record    logicalmodel.RoutedModel
+	Logical   modelHostLogicalWire
+	Revision  modelHostRevisionWire
+	Channel   modelHostChannelWire
+	PriceTier *modelHostTierWire
+}
+
+func modelHostRoutedFromWire(w modelHostRoutedWire) *logicalmodel.RoutedModel {
+	r := w.Record
+	r.LogicalModel = w.Logical.Record
+	r.LogicalModel.RevisionSequence = w.Logical.RevisionSequence
+	r.LogicalModel.LegacyModelIDsJSON = w.Logical.LegacyModelIDsJSON
+	r.LogicalModel.ArchivedAt = w.Logical.ArchivedAt
+	r.Revision = w.Revision.Record
+	r.Revision.CapabilitySpecJSON = w.Revision.CapabilitySpecJSON
+	r.Revision.DefaultOptionsJSON = w.Revision.DefaultOptionsJSON
+	r.ChannelModel = modelHostChannelFromWire(w.Channel)
+	if w.PriceTier != nil {
+		v := modelHostTierFromWire(*w.PriceTier)
+		r.PriceTier = &v
+	}
+	return &r
+}
+
+func modelHostTierFromWire(w modelHostTierWire) model.ChannelModelPriceTier {
+	r := w.Record
+	r.SelectorJSON = w.SelectorJSON
+	r.CostPricing = w.Cost
+	r.DeletedAt.Valid = w.Deleted
+	r.DeletedAt.Time = w.DeletedAt
+	return r
+}
+
+type modelHostCatalogWire struct {
+	Record providercatalog.ModelCatalogResponse
+	Hidden [][]modelHostCatalogHidden
+}
+
+type modelHostCatalogHidden struct {
+	ExplicitChannelLabel string
+	CapabilitySpec       json.RawMessage
+}
+
+type modelHostChannelWire struct {
+	Record         model.ChannelModel
+	CapabilityJSON string
+	Deleted        bool
+	DeletedAt      time.Time
+	Tiers          []modelHostTierWire
+}
+
+type modelHostTierWire struct {
+	Record       model.ChannelModelPriceTier
+	SelectorJSON string
+	Cost         model.CreditCostPricing
+	Deleted      bool
+	DeletedAt    time.Time
+}
+
+func modelHostChannelFromWire(w modelHostChannelWire) model.ChannelModel {
+	r := w.Record
+	r.CapabilityConfigJSON = w.CapabilityJSON
+	r.DeletedAt.Valid = w.Deleted
+	r.DeletedAt.Time = w.DeletedAt
+	r.PriceTiers = make([]model.ChannelModelPriceTier, len(w.Tiers))
+	for i, t := range w.Tiers {
+		r.PriceTiers[i] = t.Record
+		r.PriceTiers[i].SelectorJSON = t.SelectorJSON
+		r.PriceTiers[i].CostPricing = t.Cost
+		r.PriceTiers[i].DeletedAt.Valid = t.Deleted
+		r.PriceTiers[i].DeletedAt.Time = t.DeletedAt
+	}
+	return r
+}
+
+func decodeModelHostRouted(raw json.RawMessage) (*logicalmodel.RoutedModel, error) {
+	var w modelHostRoutedWire
+	if e := decodeModelHostJSON(raw, &w); e != nil {
+		return nil, e
+	}
+	return modelHostRoutedFromWire(w), nil
+}
+func decodeModelHostCatalog(raw json.RawMessage) (*providercatalog.ModelCatalogResponse, error) {
+	var w modelHostCatalogWire
+	if e := decodeModelHostJSON(raw, &w); e != nil {
+		return nil, e
+	}
+	if len(w.Hidden) != len(w.Record.Channels) {
+		return nil, errors.New("catalog state channel length mismatch")
+	}
+	for i := range w.Record.Channels {
+		if len(w.Hidden[i]) != len(w.Record.Channels[i].Models) {
+			return nil, errors.New("catalog state model length mismatch")
+		}
+		for j, h := range w.Hidden[i] {
+			m := &w.Record.Channels[i].Models[j]
+			m.ExplicitChannelLabel = h.ExplicitChannelLabel
+			if e := decodeModelHostJSON(h.CapabilitySpec, &m.CapabilitySpec); e != nil {
+				return nil, e
+			}
+		}
+	}
+	return &w.Record, nil
+}
+
+type cachedLogicalModel struct {
+	Model       model.LogicalModel
+	Revision    model.LogicalModelRevision
+	ProductSpec generation.CapabilitySpec
+	Defaults    map[string]any
+	Routes      []cachedLogicalRoute
+}
+type cachedLogicalRoute struct {
+	Route          model.LogicalModelRoute
+	CapabilitySpec generation.CapabilitySpec
+	ChannelModel   model.ChannelModel
+}
+type routeCatalogSnapshot struct {
+	LoadedAt       time.Time
+	CatalogVersion int64
+	Models         map[string]cachedLogicalModel
+	Ordered        []string
+}
+type modelHostCatalogLogicalState struct {
+	Model       modelHostLogicalWire
+	Revision    modelHostRevisionWire
+	ProductSpec generation.CapabilitySpec
+	Defaults    map[string]any
+	Routes      []modelHostCatalogRouteState
+}
+type modelHostCatalogRouteState struct {
+	Route          model.LogicalModelRoute
+	CapabilitySpec generation.CapabilitySpec
+	Channel        modelHostChannelWire
+}
+
+func (s *Service) routeCatalogSnapshot() (*routeCatalogSnapshot, error) {
+	if s == nil || s.ModelRuntime == nil {
+		return nil, logicalmodel.ErrRuntimeUnavailable
+	}
+	raw, err := s.ModelRuntime.RouteCatalogStateRaw()
+	if err != nil {
+		return nil, err
+	}
+	var wire struct {
+		LoadedAt       time.Time
+		CatalogVersion int64
+		Models         map[string]modelHostCatalogLogicalState
+		Ordered        []string
+	}
+	if err := decodeModelHostJSON(raw, &wire); err != nil {
+		return nil, err
+	}
+	out := &routeCatalogSnapshot{LoadedAt: wire.LoadedAt, CatalogVersion: wire.CatalogVersion, Ordered: wire.Ordered, Models: make(map[string]cachedLogicalModel, len(wire.Models))}
+	for id, w := range wire.Models {
+		state := modelHostRoutedFromWire(modelHostRoutedWire{Logical: w.Model, Revision: w.Revision})
+		m := cachedLogicalModel{Model: state.LogicalModel, Revision: state.Revision, ProductSpec: w.ProductSpec, Defaults: w.Defaults}
+		for _, r := range w.Routes {
+			m.Routes = append(m.Routes, cachedLogicalRoute{Route: r.Route, CapabilitySpec: r.CapabilitySpec, ChannelModel: modelHostChannelFromWire(r.Channel)})
+		}
+		out.Models[id] = m
+	}
+	return out, nil
 }

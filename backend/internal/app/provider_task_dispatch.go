@@ -19,7 +19,7 @@ func (s *Service) processWorkflowGenerationTask(ctx context.Context, userID stri
 	if err := s.RequireWorkflowPluginForInterface(input.Config.InterfaceType); err != nil {
 		return nil, err
 	}
-	if err := validateWorkflowProviderPromptLength(input); err != nil {
+	if err := generation.ValidateWorkflowProviderPromptLength(input); err != nil {
 		return nil, err
 	}
 	if err := validateWorkflowProviderConfig(input.Mode, input.Config); err != nil {

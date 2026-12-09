@@ -184,7 +184,7 @@ func TestApplyTextThinkingClaudeRemovesSamplingControls(t *testing.T) {
 		t.Run(request, func(t *testing.T) {
 			body := map[string]interface{}{"model": "claude-test", "max_tokens": 8000, "temperature": 0.7, "top_p": 0.98, "top_k": 10}
 			input := canvasGenerationInput{
-				Config:      providerConfig{CapabilityConfig: &ModelCapabilityConfig{Text: &TextCapabilityConfig{Thinking: mustThinkingPreset(t, "claude-adaptive", protocolcontract.TextWireClaude)}}},
+				Config:      providerConfig{CapabilityConfig: &generation.ModelCapabilityConfig{Text: &TextCapabilityConfig{Thinking: mustThinkingPreset(t, "claude-adaptive", protocolcontract.TextWireClaude)}}},
 				TextOptions: canvasTextOptions{ThinkingLevel: request},
 			}
 			applyTextThinking(body, input, protocolcontract.TextWireClaude)
@@ -342,7 +342,7 @@ func TestAgentThinkingAutoReplayAndAdaptiveContinuation(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = runAgentToolTask(generation.WithProtocolRegistry(context.Background(), registry), canvasGenerationInput{
-				Config:      providerConfig{BaseURL: server.URL, Model: "test-model", InterfaceType: test.wire, CapabilityConfig: &ModelCapabilityConfig{Text: &TextCapabilityConfig{Thinking: mustThinkingPreset(t, test.preset, test.wire)}}},
+				Config:      providerConfig{BaseURL: server.URL, Model: "test-model", InterfaceType: test.wire, CapabilityConfig: &generation.ModelCapabilityConfig{Text: &TextCapabilityConfig{Thinking: mustThinkingPreset(t, test.preset, test.wire)}}},
 				TextOptions: canvasTextOptions{ThinkingLevel: test.level}, AgentRequests: &agentToolRequests{Canonical: source},
 			})
 			if err != nil {
@@ -446,7 +446,7 @@ func TestCloudAgentThinkingLevelIntent(t *testing.T) {
 }
 
 func TestSystemTextThinkingSurvivesAdmissionAndProviderResolution(t *testing.T) {
-	profile := &ModelCapabilityConfig{Version: 1, Text: &TextCapabilityConfig{
+	profile := &generation.ModelCapabilityConfig{Version: 1, Text: &TextCapabilityConfig{
 		ContextWindowTokens: 128000, MaxOutputTokens: 16384,
 		References: TextReferenceConfig{PromptMaxChars: 32000},
 		Thinking:   mustThinkingPreset(t, "deepseek", protocolcontract.TextWireChatCompletion),
@@ -461,7 +461,7 @@ func TestSystemTextThinkingSurvivesAdmissionAndProviderResolution(t *testing.T) 
 	input, err := svc.resolveSystemChannelModelSelection(testGroupAccess(svc), map[string]any{
 		"mode": "text", "prompt": "test", "textOptions": map[string]any{"thinkingLevel": "max"},
 		"config": map[string]any{"channelId": channel.ID, "model": channelModel.ModelKey,
-			"capabilityConfig": &ModelCapabilityConfig{Text: &TextCapabilityConfig{Thinking: legacyTextThinkingConfig(protocolcontract.TextWireChatCompletion)}},
+			"capabilityConfig": &generation.ModelCapabilityConfig{Text: &TextCapabilityConfig{Thinking: legacyTextThinkingConfig(protocolcontract.TextWireChatCompletion)}},
 		},
 	}, "canvas_text", "")
 	if err != nil {
@@ -496,7 +496,7 @@ func TestSystemTextThinkingSurvivesAdmissionAndProviderResolution(t *testing.T) 
 		}
 	}
 	spoofed := taskInput.Config
-	spoofed.CapabilityConfig = &ModelCapabilityConfig{Text: &TextCapabilityConfig{Thinking: legacyTextThinkingConfig(protocolcontract.TextWireChatCompletion)}}
+	spoofed.CapabilityConfig = &generation.ModelCapabilityConfig{Text: &TextCapabilityConfig{Thinking: legacyTextThinkingConfig(protocolcontract.TextWireChatCompletion)}}
 	resolved, err = svc.resolveProviderConfig(spoofed)
 	if err != nil || resolved.CapabilityConfig.Text.Thinking.Preset != "deepseek" {
 		t.Fatalf("runtime failed to replace caller capability with server contract: %v", err)

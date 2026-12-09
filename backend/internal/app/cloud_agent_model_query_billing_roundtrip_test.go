@@ -40,6 +40,7 @@ func TestCloudAgentModelQueryGroupReferenceBillingRoundTrip(t *testing.T) {
 				if _, err := s.CreateUserGroup(admin, request); err != nil {
 					t.Fatal(err)
 				}
+				injectAdminAccountsTestRuntime(t, s)
 				if _, err := s.UpdateUser(admin, "user", UpdateUserRequest{UserGroup: &request.Code}); err != nil {
 					t.Fatal(err)
 				}

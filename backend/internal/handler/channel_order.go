@@ -6,7 +6,9 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerChannelOrderRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerChannelOrderRoutes(r *gin.RouterGroup, svc ChannelOrderHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
 	for _, path := range []string{"/admin/channels/order", "/admin/channels/:id/models/order"} {
 		r.GET(path, func(c *gin.Context) {
 			user, err := currentUser(c, svc)
@@ -14,7 +16,7 @@ func registerChannelOrderRoutes(r *gin.RouterGroup, svc *service.Service) {
 				failService(c, err)
 				return
 			}
-			items, err := svc.AdminChannelOrder(user, c.Param("id"))
+			items, err := svc.AdminChannelOrderRaw(user, c.Param("id"))
 			if err != nil {
 				failService(c, err)
 				return

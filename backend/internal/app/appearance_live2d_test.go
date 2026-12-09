@@ -151,6 +151,7 @@ func TestLive2DArchiveRejectsSymlinksAndEntryFlood(t *testing.T) {
 
 func TestLive2DAppearanceImportPublishAndDetach(t *testing.T) {
 	svc, _, _, admin := newAppearanceTestService(t)
+	injectAdminStorageTestRuntime(t, svc)
 	if _, err := svc.UploadLive2D(nil, nil); err == nil {
 		t.Fatal("anonymous upload accepted")
 	}

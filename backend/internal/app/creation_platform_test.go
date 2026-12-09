@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"yingce/backend/internal/generation"
 
 	"gorm.io/gorm"
 	cp "yingce/backend/internal/creationplatform"
@@ -85,8 +86,8 @@ func newPlatformImageFixtureOn(t *testing.T, db *gorm.DB) *platformImageFixture 
 	}))
 	t.Cleanup(upstream.Close)
 	profile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceOpenAIImage), "gpt-image-2")
-	profile.Image.Size = ImageSizeConfig{Parameter: "size", Values: []string{"1024x1024"}, Default: "1024x1024"}
-	profile.Image.Quality = ImageQualityConfig{Supported: false}
+	profile.Image.Size = generation.ImageSizeConfig{Parameter: "size", Values: []string{"1024x1024"}, Default: "1024x1024"}
+	profile.Image.Quality = generation.ImageQualityConfig{Supported: false}
 	profile.Image.Resolution = ImageResolutionConfig{Supported: false}
 	capabilityJSON := mustEncodeModelCapabilityConfig(t, profile)
 	spec, err := CapabilitySpecFromModelCapabilityConfig(profile, "image")

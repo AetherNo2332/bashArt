@@ -88,6 +88,7 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 	boundary := handlerBoundaryAdapter{Service: svc}
 	ecommercePorts, resourcePorts := newStep13HTTPPorts(svc)
 	return handler.CanvasAPIPorts{
+		Admin:     newStep14HTTPPorts(svc),
 		Ecommerce: ecommercePorts, Resources: resourcePorts,
 		Announcement: handler.AnnouncementPorts{Identity: svc, Announcements: svc.AnnouncementSupport},
 		Feedback:     handler.FeedbackPorts{Identity: svc, Feedback: svc.FeedbackSupport},
