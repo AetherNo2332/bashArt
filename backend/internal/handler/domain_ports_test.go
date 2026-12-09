@@ -42,6 +42,8 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 	execution := agentTestExecutionAdapter{Service: svc}
 	return CanvasAPIPorts{
 		Agent:          AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: service.CloudAgentToolCount()},
+		TaskRead:       TaskReadPorts{Identity: svc, Media: svc},
+		CustomRelay:    CustomRelayPorts{Identity: svc, Messages: svc},
 		Platform:       PlatformPorts{Features: svc.Platform(), Policy: svc.Platform(), Runtime: svc.Platform(), Creation: svc.CreationPlatform(), CustomRelay: svc.Platform(), SystemProxy: svc.Platform()},
 		Prompts:        PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
 		UserData:       UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: svc, Storyboard: svc, Prompts: promptCatalog},

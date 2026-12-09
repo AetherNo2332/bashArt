@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+	agentlimits "yingce/backend/internal/agent/limits"
 	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
@@ -29,20 +30,20 @@ const (
 // 时限是"这一次调用最多等多久"的墙钟；两者一起决定单步最坏耗时。0 在两个口径下都是"该边界不生效"：
 // 上限为 0 表示不限制输出（只由执行时限兜底），时限为 0 表示沿用文本任务超时。
 const (
-	MinRuntimeAgentStepOutputTokens     = 256
-	MaxRuntimeAgentStepOutputTokens     = 131_072
-	DefaultRuntimeAgentStepOutputTokens = 16_384
-	MinRuntimeAgentStepTimeoutSeconds   = 30
-	MaxRuntimeAgentStepTimeoutSeconds   = 3_600
-	DefaultRuntimeAgentStepTimeout      = 0
-	MinRuntimeAgentSessions             = 1
-	MaxRuntimeAgentSessions             = 64
-	DefaultRuntimeAgentSessions         = 30
-	DefaultRuntimeAgentToolCallsPerStep = 8
-	MaxRuntimeAgentToolCallsPerStep     = 64
-	DefaultRuntimeAgentReadCallsPerRun  = 32
-	MaxRuntimeAgentReadCallsPerRun      = 9_999
-	MaxRuntimeAgentStepsPerRun          = 9_999
+	MinRuntimeAgentStepOutputTokens     = agentlimits.MinRuntimeAgentStepOutputTokens
+	MaxRuntimeAgentStepOutputTokens     = agentlimits.MaxRuntimeAgentStepOutputTokens
+	DefaultRuntimeAgentStepOutputTokens = agentlimits.DefaultRuntimeAgentStepOutputTokens
+	MinRuntimeAgentStepTimeoutSeconds   = agentlimits.MinRuntimeAgentStepTimeoutSeconds
+	MaxRuntimeAgentStepTimeoutSeconds   = agentlimits.MaxRuntimeAgentStepTimeoutSeconds
+	DefaultRuntimeAgentStepTimeout      = agentlimits.DefaultRuntimeAgentStepTimeout
+	MinRuntimeAgentSessions             = agentlimits.MinRuntimeAgentSessions
+	MaxRuntimeAgentSessions             = agentlimits.MaxRuntimeAgentSessions
+	DefaultRuntimeAgentSessions         = agentlimits.DefaultRuntimeAgentSessions
+	DefaultRuntimeAgentToolCallsPerStep = agentlimits.DefaultRuntimeAgentToolCallsPerStep
+	MaxRuntimeAgentToolCallsPerStep     = agentlimits.MaxRuntimeAgentToolCallsPerStep
+	DefaultRuntimeAgentReadCallsPerRun  = agentlimits.DefaultRuntimeAgentReadCallsPerRun
+	MaxRuntimeAgentReadCallsPerRun      = agentlimits.MaxRuntimeAgentReadCallsPerRun
+	MaxRuntimeAgentStepsPerRun          = agentlimits.MaxRuntimeAgentStepsPerRun
 	defaultAgentQueuedPerConversation   = 20
 	defaultAgentQueuedPerUser           = 100
 	maxAgentQueuedMessages              = 9_999
@@ -51,10 +52,7 @@ const (
 // AgentRequestedStepLimit maps an optional run request onto the platform cap.
 // Zero means the request adds no separate limit; the active runtime policy still applies.
 func AgentRequestedStepLimit(requested int) int {
-	if requested <= 0 {
-		return 0
-	}
-	return min(requested, MaxRuntimeAgentStepsPerRun)
+	return agentlimits.AgentRequestedStepLimit(requested)
 }
 
 // agentStepMaxOutputTokensDefault 读取部署级覆盖并按同一套范围夹取；环境变量无法表达"不限制"（0），

@@ -21,9 +21,9 @@ const maxCustomRelayErrorResponseBytes int64 = 64 << 10
 
 var customRelayClient = service.CustomRelayHTTPClient
 
-func RegisterCustomRelayRoutes(r *gin.RouterGroup, svc *service.Service, runtime CustomRelayRuntimePort) {
+func RegisterCustomRelayRoutes(r *gin.RouterGroup, ports CustomRelayPorts, runtime CustomRelayRuntimePort) {
 	r.Any("/ai/custom", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -47,7 +47,7 @@ func RegisterCustomRelayRoutes(r *gin.RouterGroup, svc *service.Service, runtime
 			return
 		}
 		defer release()
-		proxyCustomRelayRequestWithService(c, policy.Request, svc)
+		proxyCustomRelayRequestWithService(c, policy.Request, ports.Messages)
 	})
 }
 
@@ -55,7 +55,7 @@ func proxyCustomRelayRequest(c *gin.Context, policy service.RuntimeRequestPolicy
 	proxyCustomRelayRequestWithService(c, policy, nil)
 }
 
-func proxyCustomRelayRequestWithService(c *gin.Context, policy service.RuntimeRequestPolicy, svc *service.Service) {
+func proxyCustomRelayRequestWithService(c *gin.Context, policy service.RuntimeRequestPolicy, svc CustomRelayMessagePort) {
 	target, err := service.ValidateCustomRelayURL(c.GetHeader("X-Canvas-Upstream-URL"))
 	if err != nil {
 		failService(c, err)
@@ -133,7 +133,7 @@ func proxyCustomRelayRequestWithService(c *gin.Context, policy service.RuntimeRe
 	writeCustomRelayResponse(c, svc, resp, apiKey, policy.CustomRelayResponseMB<<20, allowBinary)
 }
 
-func writeCustomRelayResponse(c *gin.Context, svc *service.Service, resp *http.Response, apiKey string, responseLimit int64, allowBinary bool) {
+func writeCustomRelayResponse(c *gin.Context, svc CustomRelayMessagePort, resp *http.Response, apiKey string, responseLimit int64, allowBinary bool) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
@@ -172,7 +172,7 @@ func writeCustomRelayResponse(c *gin.Context, svc *service.Service, resp *http.R
 	c.Data(resp.StatusCode, "application/json; charset=utf-8", body)
 }
 
-func writeCustomRelayError(c *gin.Context, svc *service.Service, resp *http.Response, apiKey string, mediaType string) {
+func writeCustomRelayError(c *gin.Context, svc CustomRelayMessagePort, resp *http.Response, apiKey string, mediaType string) {
 	body, err := readLimitedRelayBody(resp.Body, maxCustomRelayErrorResponseBytes)
 	if err != nil {
 		fail(c, http.StatusBadGateway, errors.New(userFacingRelayError(svc, errors.New("自定义渠道上游请求失败"))))
@@ -195,14 +195,14 @@ func writeCustomRelayError(c *gin.Context, svc *service.Service, resp *http.Resp
 	fail(c, resp.StatusCode, errors.New(userFacingRelayError(svc, fmt.Errorf("自定义渠道上游请求失败（%s）%s", resp.Status, snippet))))
 }
 
-func userFacingRelayError(svc *service.Service, err error) string {
+func userFacingRelayError(svc CustomRelayMessagePort, err error) string {
 	if svc == nil {
 		return err.Error()
 	}
 	return svc.UserFacingErrorMessage(err)
 }
 
-func interceptedRelayText(svc *service.Service, raw string) string {
+func interceptedRelayText(svc CustomRelayMessagePort, raw string) string {
 	if svc == nil {
 		return raw
 	}

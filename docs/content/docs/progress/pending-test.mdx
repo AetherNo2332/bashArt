@@ -3,6 +3,13 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 通用 Agent 规则与 Canvas/媒体业务分流
+
+- Step 10 将剩余 55 个不依赖 `*Service` 的 cloud_agent 生产文件按职责迁出：通用运行、上下文、Pi、Skill 与模型/视觉投影归入 `internal/agent`，Canvas/Node/Board/媒体与角色编排分别进入 Canvas 和 project 适配器。app 文件清单 442 → 387，桥接保持 0。
+- 任务中心媒体路由和自定义模型代理改用窄端口，由 `cmd/server` 注入身份与业务能力；handler service 棘轮 118 → 103。跨包新边界使用强类型 DTO 或 `json.RawMessage`，不增加协议 map 豁免。
+- 单步限制由 `agent/limits` 唯一声明，platform 和 runtime 引用同一份定义；通用 Agent 不直接依赖任何业务域。审批、资源归属、租约、计费与 Canvas 保存保持既有事务边界。
+- [ ] 按当前用户要求，全部迁移完成前暂停 handler/server/agent/canvas/app 业务测试与 PostgreSQL/SIGTERM 验收。本批仅对最终本地提交执行 VM3 gofmt、架构/基线检查、vet 和 build；这些检查不能替代后续完整业务验收。
+
 ## PR #9 · 画布运行规则与 Agent 执行端口
 
 - 44 个画布命令、工具、节点投影及读账本生产文件迁入 `internal/canvas/agentadapter/canvasruntime`，app 文件清单 486 → 442，桥接保持 0。原持久化、计费、模型访问、审批和运行检查点由宿主绑定，同事务保存与失败回滚仍走既有链路。

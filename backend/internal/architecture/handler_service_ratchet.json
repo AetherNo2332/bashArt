@@ -142,30 +142,6 @@
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
-      "id": "internal/handler/custom_proxy.go:RegisterCustomRelayRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/custom_proxy.go:interceptedRelayText",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/custom_proxy.go:proxyCustomRelayRequestWithService",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/custom_proxy.go:userFacingRelayError",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/custom_proxy.go:writeCustomRelayError",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/custom_proxy.go:writeCustomRelayResponse",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
       "id": "internal/handler/diagnostics.go:RegisterDiagnosticsRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
@@ -427,42 +403,6 @@
     },
     {
       "id": "internal/handler/tapnow.go:RegisterTapNowRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/task_center_routes.go:handleDirectOutputMediaState",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/task_center_routes.go:handleTaskDetailRoute",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/task_center_routes.go:handleTaskListRoute",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/task_center_routes.go:handleTaskMediaKeyRoute",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/task_center_routes.go:handleTaskMediaMirror",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/task_center_routes.go:handleTaskMediaScopes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/task_center_routes.go:handleTaskMediaSyncBatch",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/task_center_routes.go:handleTaskMediaSyncRule",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/task_center_routes.go:registerTaskReadRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {

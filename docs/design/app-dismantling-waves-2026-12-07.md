@@ -259,3 +259,18 @@ ToolState 是单次同步调用的 view，所有返回路径写回 map/slice 头
 阶段验证顺序：VM3 最小编译 → 迁入规则及事务/归属/错误链、ToolState 回归 → 守卫与基线收紧 → 本地提交 → 在最终 HEAD 上 gofmt 检查、architecture 与 check-baseline、origin/main 基线比较、handler/server/agent/canvas 定向、app 定向、vet 和 build。禁止 app 全量测试与 git push。回滚按该阶段独立提交执行，不覆盖其它阶段或用户修改；Step 10 由 Antigravity 主协调继续派发。
 
 提交前的 VM3 集成证据：canvasruntime 全包与 handler/server 最小编译通过；app 迁移、ToolState、ToolHost 与节点宿主回归通过（0.811s），扩大至画布、CLI、工具制品、节点、读账本及能力准入的定向回归通过（72.765s）；本批 155 个 Go 文件经 VM3 gofmt，格式化后的架构扫描通过（2.346s）。最终提交上的复验结果由交付回执记录。并发编译 app 测试曾被系统终止，改为 GOGC=40、单包低并发后通过，不将资源终止记作测试通过。
+
+## PR #9 Step 10 · 剩余无 Service 文件与任务读取端口
+
+起点为 Step 9 提交 `7d87f5872`，侦察确认 app 中有 55 个无 `*Service` 依赖的 cloud_agent 生产文件。现象是通用运行规则、画布规则与局部装配混在同一私有包；没有 Service receiver 并不代表规则属于通用 Agent。责任按函数语义分流：执行限制、上下文、Pi 历史和停止规则进入 Agent；节点、引用、绘图、画布预执行与读集策略进入 Canvas；角色与媒体的产品特例留相应域适配器，能力本体落既有能力包。通用 Agent 不得依赖 business_domain。
+
+本批 55 个候选生产文件已迁出，app 清单 442 → 387。原宿主只保留类型投影和必要接线；不新增 app 生产文件，不为迁移新增协议 map、依赖或复杂度额度。任务列表/详情继续使用既有 TaskCenterQuery 的主体授权；七个任务媒体方法用 assets 强类型合同，Relay 只消费身份与错误展示端口，组合根注入同一服务。handler service 棘轮 118 → 103。
+
+阶段验证按本轮最新裁决调整：全部迁移清零前暂停 handler/server/agent/canvas/app 业务套件、PostgreSQL 和 SIGTERM 验收。每批本地提交后在 VM3 执行本批文件 gofmt、architecture/check-baseline 测试、origin/main 基线比较、全仓 vet/build（并发上限 4）。业务负例与完整联调保留到汇总阶段，当前不能据快速检查宣称行为验收通过。
+
+| 债务 ID | 状态、影响与归属 | 门禁与退出 |
+| --- | --- | --- |
+| PR9-S10-ACCEPTANCE | 按用户裁决暂停业务验证；涉及 checkpoint、停止重试、画布读写和媒体合同的回归由汇总负责人承接 | 汇总阶段统一运行业务与跨账号/幂等/租约/计费负例、PostgreSQL/Redis/Worker 与进程验收；快速构建只证明可编译及静态边界 |
+| PR9-S10-INTEGRATION | 施工中：五个互斥写域的窄 DTO、别名与宿主适配，由本阶段集成者统一接入 | 所有迁出路径的生产调用能构建，守卫及累计基线通过后退出；阶段独立提交可回滚 |
+
+集成静态证据：VM3 build6 构建通过，workspace architecture 与累计 origin/main 基线检查通过。共享限制由无依赖的 agent/limits 唯一定义，runtime/platform 同源引用以消除依赖环。原 batch table 30/66/165、generation spec22、character create29 五条债务原值迁移；anchor22 因降到门限内而删除，media文件额度647 → 606。最终提交上的五项快速复验结果以完成回执为准。

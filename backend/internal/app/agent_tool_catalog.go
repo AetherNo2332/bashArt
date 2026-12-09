@@ -1,7 +1,13 @@
 package app
 
 import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
 	agentcapability "yingce/backend/internal/agent/capability"
+	agentctx "yingce/backend/internal/agent/context"
+	agentskill "yingce/backend/internal/agent/skill"
 	"yingce/backend/internal/model"
 	toolkit "yingce/backend/internal/tools"
 )
@@ -120,4 +126,114 @@ func builtinAgentToolPolicy(name string) agentToolRegistration {
 
 func agentCapabilityConfigurationError(message, tool string) error {
 	return agentcapability.NewConfigurationError(message, tool)
+}
+
+func cloudAgentCanonical(system string, history []providerTextMessage, prompt string, req CloudAgentRequest) canonicalAgentRequest {
+	return cloudAgentCanonicalWithTools(system, history, prompt, req, compileCloudAgentTools(req))
+}
+
+func cloudAgentCanonicalWithTools(system string, history []providerTextMessage, prompt string, req CloudAgentRequest, tools []map[string]any) canonicalAgentRequest {
+	messages := []map[string]any{}
+	for _, item := range agentctx.CanonicalMessages(agentctx.CanonicalInput{History: history, Prompt: prompt}) {
+		message := map[string]any{"role": item.Role, "content": item.Content}
+		if item.AgentContextSource != "" {
+			message[cloudAgentContextSourceKey] = item.AgentContextSource
+		}
+		messages = append(messages, message)
+	}
+	return canonicalAgentRequest{SystemPrompt: system, Messages: messages, Tools: tools, ToolChoice: "auto", PromptCacheKey: cloudAgentPromptCacheKey(req)}
+}
+
+func cloudAgentPromptCacheKey(req CloudAgentRequest) string {
+	scope := agentBusinessScope(req)
+	return agentctx.PromptCacheKey([]string{
+		req.CanvasID,
+		scope.Type,
+		scope.ID,
+		cloudAgentCompilerVersion,
+		cloudAgentCapabilitySetVersion,
+		req.PermissionMode,
+		cloudAgentReasoningMode(req),
+		strings.Join(req.ContextScope, ","),
+		strings.Join(sortedCloudAgentIDs(req.SkillIDs), ","),
+	})
+}
+
+// sortedCloudAgentIDs makes the cache-key inputs order-independent.
+func sortedCloudAgentIDs(ids []string) []string {
+	out := append([]string(nil), ids...)
+	sort.Strings(out)
+	return out
+}
+
+const (
+	cloudAgentPromptCacheSchemaVersion = "cloud-agent-prompt-cache/v2"
+	cloudAgentToolSchemaVersion        = "cloud-agent-tools/v31"
+)
+
+func cloudAgentPromptCacheIdentity(req CloudAgentRequest, policy cloudAgentPolicySnapshot) string {
+	parts := []string{
+		cloudAgentPromptCacheSchemaVersion, cloudAgentToolSchemaVersion, cloudAgentPromptCacheKey(req),
+		policy.SystemPolicyID, fmt.Sprint(policy.SystemPolicyVersion), policy.SystemPolicyHash,
+		policy.MediaPolicyID, fmt.Sprint(policy.MediaPolicyVersion), policy.MediaPolicyHash,
+		policy.CapabilitySetHash,
+		req.ChannelID, req.ChannelModelKey, req.Model, req.LogicalModelID,
+		strings.Join(req.ContextScope, ","), strings.Join(sortedCloudAgentIDs(req.SkillIDs), ","),
+	}
+	return strings.Join(parts, "\x00")
+}
+
+func cloudAgentPromptCacheKeyForRequest(canvasID, identity, system string, tools []map[string]any) string {
+	raw, err := json.Marshal(tools)
+	if err != nil {
+		return cloudAgentPromptCacheKey(CloudAgentRequest{CanvasID: canvasID})
+	}
+	key, err := agentctx.PromptPrefixCacheKey(identity, system, raw)
+	if err != nil {
+		return cloudAgentPromptCacheKey(CloudAgentRequest{CanvasID: canvasID})
+	}
+	return key
+}
+
+func cloudAgentTools(req CloudAgentRequest) []map[string]any {
+	return compileCloudAgentTools(req)
+}
+
+func compileCloudAgentToolsForRuntime(req CloudAgentRequest, runtimeMode string) []map[string]any {
+	tools := compileCloudAgentTools(req)
+	if runtimeMode == cloudAgentSkillRuntimeNative {
+		tools = append(tools, nativeSkillReadToolSchema())
+	}
+	return tools
+}
+
+func nativeSkillReadToolSchema() map[string]any {
+	var schema map[string]any
+	if err := json.Unmarshal(agentskill.ReadToolSchema(piNativeSkillReadMaxRunes), &schema); err != nil {
+		panic(err)
+	}
+	return schema
+}
+
+func CloudAgentSupportedToolNames() []string {
+	// 平台支持的工具全集：覆盖每个受支持业务的目录并集，含只在特定条件下暴露的工具
+	// （图片输入能力、长期记忆开启）。同一平台工具只出现一次。
+	requests := cloudAgentSchemaArtifactRequests()
+	for index := range requests {
+		requests[index].Budget.MaxGenerationTasks = 1
+	}
+	names := []string{}
+	seen := map[string]bool{}
+	for _, request := range requests {
+		for _, tool := range compileCloudAgentToolsForRuntime(request, cloudAgentSkillRuntimeNative) {
+			function, _ := tool["function"].(map[string]any)
+			name, ok := function["name"].(string)
+			if !ok || seen[name] {
+				continue
+			}
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	return names
 }

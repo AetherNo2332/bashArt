@@ -10,6 +10,8 @@ import (
 	previsagent "yingce/backend/internal/canvas/agentadapter/previs"
 	previs "yingce/backend/internal/canvas/previs"
 
+	agentread "yingce/backend/internal/agent/read"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -48,11 +50,11 @@ func prepareCloudAgentDirectorPreview(repo *repository.Repository, userID, canva
 	encoded, _ := json.Marshal(map[string]any{"sceneId": stringValue(scene["id"]), "shotId": shotID})
 	inner := cloudAgentCall{ID: call.ID}
 	inner.Function.Name, inner.Function.Arguments = cloudAgentDirectorTool, string(encoded)
-	result, err := cloudAgentPrevisAdapter.Preview(repo, userID, canvasID, previsagent.Call{ID: inner.ID, Arguments: inner.Function.Arguments})
+	rawResult, err := canvasDirectorRules.Preview(repo, userID, canvasID, inner)
 	if err != nil {
 		return nil, err
 	}
-	fields := result.(map[string]any)
+	fields := canvasReadPortObject(rawResult)
 	return &cloudAgentDirectorPreview{
 		CallID: call.ID, CanvasID: canvasID, NodeID: nodeID, SceneID: stringValue(fields["sceneId"]), ShotID: shotID,
 		Duration: previs.NumberValue(fields["duration"], 5), FPS: int(previs.NumberValue(fields["fps"], 24)),
@@ -173,4 +175,115 @@ func cloudAgentDirectorPreviewAction(call cloudAgentCall) bool {
 		Action string `json:"action"`
 	}
 	return json.Unmarshal([]byte(call.Function.Arguments), &args) == nil && args.Action == "preview"
+}
+
+type canvasDirectorHost struct{}
+
+func (canvasDirectorHost) CharacterVersion(repo *repository.Repository, userID string, node json.RawMessage) (string, error) {
+	character, err := cloudAgentResolveCharacter(repo, userID, "", canvasReadPortObject(node))
+	if err != nil {
+		return "", err
+	}
+	return character.Card.VersionID, nil
+}
+
+var canvasDirectorRules = func() *canvasruntime.DirectorRules {
+	rules, err := canvasruntime.NewDirectorRules(canvasDirectorHost{})
+	if err != nil {
+		panic(err)
+	}
+	return rules
+}()
+
+type cloudAgentDirectorArgs = canvasruntime.DirectorArgs
+type cloudAgentDirectorPreview = canvasruntime.DirectorPreview
+type cloudAgentDirectorPlan = canvasruntime.DirectorPlanSnapshot
+
+const (
+	cloudAgentDirectorTool             = canvasruntime.DirectorTool
+	cloudAgentDirectorPreviewDefault   = canvasruntime.DirectorPreviewDefault
+	cloudAgentDirectorPreviewMax       = canvasruntime.DirectorPreviewMax
+	cloudAgentDirectorViewportReason   = canvasruntime.DirectorViewportReason
+	cloudAgentDirectorPreviewNotFound  = canvasruntime.DirectorPreviewNotFound
+	cloudAgentDirectorPreviewErrorMax  = canvasruntime.DirectorPreviewErrorMax
+	cloudAgentDirectorPreviewWaitKind  = canvasruntime.DirectorPreviewWaitKind
+	cloudAgentDirectorPreviewWaitLabel = canvasruntime.DirectorPreviewWaitLabel
+)
+
+var cloudAgentDirectorPreviewTimeout = canvasruntime.DirectorPreviewTimeout
+var cloudAgentDirectorDecode = canvasruntime.DirectorDecode
+var cloudAgentDirectorRepairError = canvasruntime.DirectorRepairError
+
+func cloudAgentDirectorResolveScene(doc map[string]any, args cloudAgentDirectorArgs) (map[string]any, string, error) {
+	raw, nodeID, err := canvasruntime.DirectorResolveScene(canvasReadPortJSON(doc), args)
+	if err != nil {
+		return nil, "", err
+	}
+	if string(raw) == "null" {
+		return nil, nodeID, nil
+	}
+	return canvasReadPortObject(raw), nodeID, nil
+}
+func cloudAgentDirectorRead(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (any, error) {
+	return canvasRuleResult(canvasDirectorRules.Read(repo, userID, canvasID, call))
+}
+func prepareCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall) (*cloudAgentDirectorPlan, error) {
+	return canvasDirectorRules.PrepareMutation(repo, userID, canvasID, runID, call)
+}
+func applyCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall, policy RuntimePolicySetting, recorder cloudAgentMutationRecorder) (*cloudAgentDirectorPlan, any, error) {
+	plan, raw, err := canvasDirectorRules.ApplyMutation(repo, userID, canvasID, runID, call, canvasRuleWriter{policy}, recorder)
+	if err != nil {
+		return nil, nil, err
+	}
+	result, err := canvasRuleResult(raw, nil)
+	return plan, result, err
+}
+func cloudAgentDirectorToolSchema(readOnly bool) map[string]any {
+	return canvasReadPortObject(canvasruntime.DirectorToolSchema(readOnly))
+}
+func cloudAgentDirectorContracts(schema map[string]any) {
+	updated := canvasRuleMust[map[string]any](canvasruntime.DirectorContracts(canvasReadPortJSON(schema)))
+	clear(schema)
+	for key, value := range updated {
+		schema[key] = value
+	}
+}
+func cloudAgentDirectorOpenPayload(canvasID, nodeID, sceneID, shotID, action, requestID string) map[string]any {
+	return canvasReadPortObject(canvasruntime.DirectorOpenPayload(canvasID, nodeID, sceneID, shotID, action, requestID))
+}
+
+var cloudAgentDirectorApprovalPreview = canvasruntime.DirectorApprovalPreview
+
+func cloudAgentRecordDirectorRead(state *cloudAgentRuntime, fields map[string]any) {
+	if state == nil {
+		return
+	}
+	state.ServerSnapshotHashes = agentread.RecordDirectorRead(state.ServerSnapshotHashes, fields)
+}
+
+func cloudAgentDirectorCallWithRead(state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentCall, error) {
+	arguments, err := agentread.DirectorCallWithRead(state.ServerSnapshotHashes, call.Function.Arguments)
+	if errors.Is(err, agentread.ErrDirectorRereadRequired) {
+		return call, cloudAgentFieldError("target", "reread_required", cloudAgentRereadTargetMessage)
+	}
+	if err != nil {
+		return call, err
+	}
+	call.Function.Arguments = arguments
+	return call, nil
+}
+
+func cloudAgentDirectorApproval(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall) (cloudAgentApprovalPreview, error) {
+	if cloudAgentDirectorPreviewAction(call) {
+		preview, err := prepareCloudAgentDirectorPreview(repo, userID, canvasID, call)
+		if err != nil {
+			return cloudAgentApprovalPreview{}, err
+		}
+		return cloudAgentApprovalPreview{Kind: "director", Title: "确认导演台预演", Description: "批准后会打开导演台，在浏览器视口录制白模预演视频；页面未打开时会超时返回。", Items: []cloudAgentApprovalPreviewItem{{Operation: "director_preview", NodeID: preview.NodeID, Summary: fmt.Sprintf("预演场景 %s 的镜头 %s", preview.SceneID, preview.ShotID)}}}, nil
+	}
+	plan, err := prepareCloudAgentDirectorMutation(repo, userID, canvasID, runID, call)
+	if err != nil {
+		return cloudAgentApprovalPreview{}, err
+	}
+	return cloudAgentDirectorApprovalPreview(plan), nil
 }

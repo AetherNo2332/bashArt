@@ -7,7 +7,9 @@ import (
 	"strings"
 
 	agentcapability "yingce/backend/internal/agent/capability"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
 )
 
 const (
@@ -104,4 +106,57 @@ func marshalAgentToolSchemas(tools []map[string]any) ([]json.RawMessage, error) 
 		schemas = append(schemas, encoded)
 	}
 	return schemas, nil
+}
+
+type cloudAgentReadBudget = agentruntime.ReadBudget
+type cloudAgentCallLimits agentruntime.CallLimits
+
+func (state *cloudAgentRuntime) readBudget() cloudAgentReadBudget {
+	return agentruntime.CallLimits(state.callLimits()).ReadBudget(state.ReadToolCalls)
+}
+
+func (state *cloudAgentRuntime) withReadBudget(result any) any {
+	fields, ok := result.(map[string]any)
+	if !ok {
+		return result
+	}
+	receipt := make(map[string]any, len(fields)+3)
+	for key, value := range fields {
+		receipt[key] = value
+	}
+	budget := state.readBudget()
+	receipt["readCallsUsed"], receipt["readCallsLimit"], receipt["readCallsRemaining"] = budget.ReadCallsUsed, budget.ReadCallsLimit, budget.ReadCallsRemaining
+	return receipt
+}
+
+func cloudAgentCallLimitsForPolicy(policy platform.RuntimeTaskPolicy) cloudAgentCallLimits {
+	return cloudAgentCallLimits{
+		ToolCallsPerStep:     policy.AgentMaxToolCallsPerStep,
+		ReadCallsPerRun:      policy.AgentMaxReadToolCallsPerRun,
+		StepsPerRun:          policy.AgentMaxStepsPerRun,
+		MutationCallsPerStep: 1,
+	}
+}
+
+func (limits cloudAgentCallLimits) withDefaults() cloudAgentCallLimits {
+	return cloudAgentCallLimits(agentruntime.CallLimits(limits).WithDefaults())
+}
+
+func (limits cloudAgentCallLimits) stepLimit(req CloudAgentRequest) int {
+	return agentruntime.CallLimits(limits).StepLimit(req.Budget.MaxSteps)
+}
+
+func (state *cloudAgentRuntime) callLimits() cloudAgentCallLimits {
+	if state == nil {
+		return (cloudAgentCallLimits{}).withDefaults()
+	}
+	return state.CallLimits.withDefaults()
+}
+
+func (state *cloudAgentRuntime) callLimitFacts() map[string]any {
+	limits := state.callLimits()
+	limits.StepsPerRun = limits.stepLimit(state.Request)
+	return cloudAgentRuntimeMessage(cloudAgentRuntimeContext{
+		Kind: cloudAgentRuntimeCallLimits, CallLimits: &limits, ReadToolCalls: state.ReadToolCalls,
+	})
 }

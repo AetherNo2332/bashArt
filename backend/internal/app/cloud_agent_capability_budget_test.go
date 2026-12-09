@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -111,14 +112,25 @@ func TestAgentCapabilityRejectsUnsupportedModelBeforeAdmission(t *testing.T) {
 }
 
 func fixtureAgentTool(name, scope, description string) agentToolRegistration {
-	compiler := &cloudAgentToolCompiler{}
-	compiler.add(name, description, map[string]any{})
 	return agentToolRegistration{
-		name: name, businesses: []string{scope}, version: 1, schema: compiler.tools[0],
+		name: name, businesses: []string{scope}, version: 1,
+		schema: fixtureAgentToolSchema(name, description, json.RawMessage(`{}`)),
 		execute: func(service *Service, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, _ bool) error {
 			return service.recordCloudAgentToolReceipt(run, state, call, map[string]any{"registered": true}, nil)
 		},
 	}
+}
+
+func fixtureAgentToolSchema(name, description string, properties json.RawMessage, required ...string) map[string]any {
+	raw := canvasruntime.BuildToolSchema(cloudAgentSchemaHost{}, name, description, properties, required...)
+	var schema map[string]any
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		panic(fmt.Errorf("decode fixture agent tool schema: %w", err))
+	}
+	if schema == nil {
+		panic("fixture agent tool schema must contain a JSON object")
+	}
+	return schema
 }
 
 func TestAgentCapabilityThirdBusinessToolExecutesAndRecovers(t *testing.T) {

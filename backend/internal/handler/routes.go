@@ -52,7 +52,7 @@ func handleCreateTaskRoute(svc *service.Service, runtime RuntimePolicyReader) gi
 	}
 }
 
-func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
+func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader, reads TaskReadPorts) {
 	r.GET("/admin/text-replay-stats", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -113,8 +113,8 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service, runtime Runtim
 		}
 		ok(c, task)
 	})
-	r.GET("/tasks", handleTaskListRoute(svc))
-	registerTaskReadRoutes(r, svc, runtime)
+	r.GET("/tasks", handleTaskListRoute(reads.Identity))
+	registerTaskReadRoutes(r, reads, runtime)
 	r.POST("/tasks/:id/text-deltas", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {

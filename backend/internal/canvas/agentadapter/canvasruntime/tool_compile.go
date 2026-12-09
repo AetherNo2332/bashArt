@@ -94,6 +94,13 @@ func (c *cloudAgentToolCompiler) add(name, description string, properties map[st
 	c.tools = append(c.tools, map[string]any{"type": "function", "function": map[string]any{"name": name, "description": description, "parameters": parameters}})
 }
 
+// BuildToolSchema applies the same contracts used by the ordered catalog.
+func BuildToolSchema(schemas SchemaHost, name, description string, properties json.RawMessage, required ...string) json.RawMessage {
+	c := &cloudAgentToolCompiler{schemas: schemas}
+	c.add(name, description, decodeToolSchema[map[string]any](properties), required...)
+	return encodeToolSchema(c.tools[0])
+}
+
 func cloudAgentToolStringSchema(description string) map[string]any {
 	return map[string]any{"type": "string", "description": description}
 }

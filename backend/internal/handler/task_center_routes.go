@@ -9,24 +9,24 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func registerTaskReadRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
-	r.GET("/task-media/:outputId", handleDirectOutputMediaState(svc))
-	r.GET("/tasks/:id", handleTaskDetailRoute(svc))
-	r.GET("/tasks/:id/media/:outputId/key", handleTaskMediaKeyRoute(svc))
-	r.GET("/tasks/:id/media-sync", handleTaskMediaScopes(svc))
-	r.GET("/tasks/:id/media-sync/:scope/:scopeId/backfill", handleTaskMediaSyncBatch(svc))
-	r.Match([]string{http.MethodGet, http.MethodPut}, "/tasks/:id/media-sync/:scope/:scopeId", handleTaskMediaSyncRule(svc))
-	r.Match([]string{http.MethodGet, http.MethodPost, http.MethodDelete}, "/tasks/:id/media/:outputId/mirror", handleTaskMediaMirror(svc, runtime))
+func registerTaskReadRoutes(r *gin.RouterGroup, ports TaskReadPorts, runtime RuntimePolicyReader) {
+	r.GET("/task-media/:outputId", handleDirectOutputMediaState(ports.Identity, ports.Media))
+	r.GET("/tasks/:id", handleTaskDetailRoute(ports.Identity))
+	r.GET("/tasks/:id/media/:outputId/key", handleTaskMediaKeyRoute(ports.Identity, ports.Media))
+	r.GET("/tasks/:id/media-sync", handleTaskMediaScopes(ports.Identity, ports.Media))
+	r.GET("/tasks/:id/media-sync/:scope/:scopeId/backfill", handleTaskMediaSyncBatch(ports.Identity, ports.Media))
+	r.Match([]string{http.MethodGet, http.MethodPut}, "/tasks/:id/media-sync/:scope/:scopeId", handleTaskMediaSyncRule(ports.Identity, ports.Media))
+	r.Match([]string{http.MethodGet, http.MethodPost, http.MethodDelete}, "/tasks/:id/media/:outputId/mirror", handleTaskMediaMirror(ports.Identity, ports.Media, runtime))
 }
 
-func handleDirectOutputMediaState(svc *service.Service) gin.HandlerFunc {
+func handleDirectOutputMediaState(users CurrentUserReader, svc TaskMediaPort) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
 		if !sameSiteResourceRequest(c.Request) {
 			failService(c, service.Forbidden("禁止跨站读取作品"))
 			return
 		}
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -40,10 +40,10 @@ func handleDirectOutputMediaState(svc *service.Service) gin.HandlerFunc {
 	}
 }
 
-func handleTaskMediaSyncBatch(svc *service.Service) gin.HandlerFunc {
+func handleTaskMediaSyncBatch(users CurrentUserReader, svc TaskMediaPort) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -58,10 +58,10 @@ func handleTaskMediaSyncBatch(svc *service.Service) gin.HandlerFunc {
 	}
 }
 
-func handleTaskMediaScopes(svc *service.Service) gin.HandlerFunc {
+func handleTaskMediaScopes(users CurrentUserReader, svc TaskMediaPort) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -75,14 +75,14 @@ func handleTaskMediaScopes(svc *service.Service) gin.HandlerFunc {
 	}
 }
 
-func handleTaskMediaSyncRule(svc *service.Service) gin.HandlerFunc {
+func handleTaskMediaSyncRule(users CurrentUserReader, svc TaskMediaPort) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
 		if !sameSiteResourceRequest(c.Request) {
 			failService(c, service.Forbidden("禁止跨站修改媒体同步"))
 			return
 		}
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -109,14 +109,14 @@ func handleTaskMediaSyncRule(svc *service.Service) gin.HandlerFunc {
 	}
 }
 
-func handleTaskMediaMirror(svc *service.Service, runtime RuntimePolicyReader) gin.HandlerFunc {
+func handleTaskMediaMirror(users CurrentUserReader, svc TaskMediaPort, runtime RuntimePolicyReader) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
 		if !sameSiteResourceRequest(c.Request) {
 			failService(c, service.Forbidden("禁止跨站访问媒体副本"))
 			return
 		}
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -154,9 +154,9 @@ func handleTaskMediaMirror(svc *service.Service, runtime RuntimePolicyReader) gi
 	}
 }
 
-func handleTaskListRoute(svc *service.Service) gin.HandlerFunc {
+func handleTaskListRoute(users CurrentUserReader) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -187,9 +187,9 @@ func handleTaskListRoute(svc *service.Service) gin.HandlerFunc {
 	}
 }
 
-func handleTaskDetailRoute(svc *service.Service) gin.HandlerFunc {
+func handleTaskDetailRoute(users CurrentUserReader) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -212,14 +212,14 @@ func handleTaskDetailRoute(svc *service.Service) gin.HandlerFunc {
 	}
 }
 
-func handleTaskMediaKeyRoute(svc *service.Service) gin.HandlerFunc {
+func handleTaskMediaKeyRoute(users CurrentUserReader, svc TaskMediaPort) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
 		if !sameSiteResourceRequest(c.Request) {
 			failService(c, service.Forbidden("禁止跨站读取资源"))
 			return
 		}
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return

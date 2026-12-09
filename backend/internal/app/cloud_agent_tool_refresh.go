@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	agentreceiptcontract "yingce/backend/internal/agent/receipt"
 
 	agentcapability "yingce/backend/internal/agent/capability"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -240,3 +241,145 @@ func (s *Service) cloudAgentRefreshToolLoadout(run *model.CloudAgentExecution) (
 	}
 	return nil, creationConflict("Agent 正在更新，请重新读取工具快照")
 }
+
+func cloudAgentActivatedCategories(state *cloudAgentRuntime) []string {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentActivatedCategories(view)
+}
+
+func cloudAgentAdmissionFor(state *cloudAgentRuntime, index int) (canvasruntime.CloudAgentCallAdmission, bool) {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentAdmissionFor(view, index)
+}
+
+func cloudAgentAdvertisedTool(state *cloudAgentRuntime, name string) (map[string]any, bool) {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentAdvertisedTool(view, name)
+}
+
+func cloudAgentAdvertisedToolNames(req CloudAgentRequest) []string {
+	return canvasruntime.CloudAgentAdvertisedToolNames(cloudAgentToolRequest(req))
+}
+
+func cloudAgentArgumentFeedback(state *cloudAgentRuntime, call cloudAgentCall, detail map[string]any) {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	canvasruntime.CloudAgentArgumentFeedback(view, call, detail)
+}
+
+func cloudAgentCallPermitted(state *cloudAgentRuntime, call cloudAgentCall) bool {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentCallPermitted(view, call)
+}
+
+func cloudAgentInvalidateReadCache(state *cloudAgentRuntime) {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	canvasruntime.CloudAgentInvalidateReadCache(view)
+}
+
+func cloudAgentNextAdvertisedToolNames(state *cloudAgentRuntime) []string {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentNextAdvertisedToolNames(view)
+}
+
+func cloudAgentPlatformToolNames() map[string]bool {
+	return canvasruntime.CloudAgentPlatformToolNames(cloudAgentToolRequest(CloudAgentRequest{}).Environment)
+}
+
+func cloudAgentPreflightBatch(state *cloudAgentRuntime, calls []cloudAgentCall) []canvasruntime.CloudAgentCallAdmission {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentPreflightBatch(view, calls)
+}
+
+func cloudAgentReadOnlyDirectorWrite(state *cloudAgentRuntime, call cloudAgentCall) bool {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentReadOnlyDirectorWrite(view, call)
+}
+
+func cloudAgentReadResultInContext(state *cloudAgentRuntime, result json.RawMessage) bool {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentReadResultInContext(view, result)
+}
+
+func cloudAgentReceiptForAgentWithState(state *cloudAgentRuntime, toolName string, result any, err error) any {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentReceiptForAgentWithState(view, toolName, result, err)
+}
+
+func cloudAgentRecordToolResult(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, result any, err error) {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	canvasruntime.CloudAgentRecordToolResult(run, view, call, result, err)
+}
+
+func cloudAgentScrubModelToolResult(state *cloudAgentRuntime, toolName string, result any) any {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentScrubModelToolResult(view, toolName, result)
+}
+
+func cloudAgentSnapshotFeedback(state *cloudAgentRuntime, call cloudAgentCall, detail map[string]any) {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	canvasruntime.CloudAgentSnapshotFeedback(view, call, detail)
+}
+
+func cloudAgentToolAdvertisedForRun(state *cloudAgentRuntime, name string) bool {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentToolAdvertisedForRun(view, name)
+}
+
+func cloudAgentToolErrorClass(req CloudAgentRequest, call cloudAgentCall, err error, allowed bool) (string, bool, string) {
+	return canvasruntime.CloudAgentToolErrorClass(cloudAgentToolRequest(req), call, err, allowed)
+}
+
+func cloudAgentToolInScope(state *cloudAgentRuntime, name string) bool {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentToolInScope(view, name)
+}
+
+func cloudAgentToolParameterContracts(name string, schema map[string]any) {
+	canvasruntime.CloudAgentToolParameterContracts(cloudAgentSchemaHost{}, name, schema)
+}
+
+func cloudAgentToolResult(runID string, state *cloudAgentRuntime, call cloudAgentCall, result any, err error) bool {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentToolResult(runID, view, call, result, err)
+}
+
+func cloudAgentTrackToolRepair(runID string, state *cloudAgentRuntime, call cloudAgentCall, result any, err error, payload map[string]any) bool {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentTrackToolRepair(runID, view, call, result, err, payload)
+}
+
+func cloudAgentUnadvertisedToolAdmission(state *cloudAgentRuntime, name string) (string, string) {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentUnadvertisedToolAdmission(view, name)
+}
+
+func validateCloudAgentRuntimeEnvironmentConflicts(state *cloudAgentRuntime) error {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.ValidateCloudAgentRuntimeEnvironmentConflicts(view)
+}
+
+const cloudAgentRereadTargetMessage = canvasruntime.CloudAgentRereadTargetMessage
+
+var cloudAgentTokenKeyName = agentreceiptcontract.TokenKeyName
+var cloudAgentIsModelTokenKey = agentreceiptcontract.IsModelTokenKey
+var cloudAgentScrubModelValue = agentreceiptcontract.ScrubModelValue[any]
