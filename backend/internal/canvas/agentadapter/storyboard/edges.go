@@ -13,7 +13,7 @@ import (
 // from actual endpoints, never supplied as writable row fields by the model.
 func (a *Adapter) AttachEdge(nodes []map[string]any, edge map[string]any) error {
 	for _, side := range []string{"from", "to"} {
-		handle := kernel.StringValue(edge[side+"HandleId"])
+		handle := stringValue(edge[side+"HandleId"])
 		if !strings.HasPrefix(handle, "row:") && handle != "storyboard:context" {
 			continue
 		}
@@ -21,9 +21,9 @@ func (a *Adapter) AttachEdge(nodes []map[string]any, edge map[string]any) error 
 		if side == "from" {
 			otherSide = "to"
 		}
-		index := nodeIndex(nodes, kernel.StringValue(edge[side+"NodeId"]))
-		other := nodeIndex(nodes, kernel.StringValue(edge[otherSide+"NodeId"]))
-		if index < 0 || other < 0 || kernel.StringValue(nodes[index]["type"]) != "script" {
+		index := nodeIndex(nodes, stringValue(edge[side+"NodeId"]))
+		other := nodeIndex(nodes, stringValue(edge[otherSide+"NodeId"]))
+		if index < 0 || other < 0 || stringValue(nodes[index]["type"]) != "script" {
 			continue
 		}
 		board, _ := nodeMetadata(nodes[index])["storyboard"].(map[string]any)
@@ -32,7 +32,7 @@ func (a *Adapter) AttachEdge(nodes []map[string]any, edge map[string]any) error 
 		}
 		linked := nodes[other]
 		if handle == "storyboard:context" {
-			storyboard.AddContextReference(board, kernel.StringValue(linked["id"]))
+			storyboard.AddContextReference(board, stringValue(linked["id"]))
 			continue
 		}
 		rows := mapsOf(board["rows"])
@@ -55,8 +55,8 @@ func (a *Adapter) AttachEdge(nodes []map[string]any, edge map[string]any) error 
 // BindRowOutput records an image or video output on the
 // row; a video node also takes the row's shot metadata and composed prompt.
 func (a *Adapter) BindRowOutput(nodes []map[string]any, storyboard, row, linked map[string]any) error {
-	linkedID := kernel.StringValue(linked["id"])
-	switch kernel.StringValue(linked["type"]) {
+	linkedID := stringValue(linked["id"])
+	switch stringValue(linked["type"]) {
 	case "image":
 		row["imageNodeId"] = linkedID
 	case "video":
@@ -67,9 +67,9 @@ func (a *Adapter) BindRowOutput(nodes []map[string]any, storyboard, row, linked 
 }
 
 func (a *Adapter) PrepareVideo(nodes []map[string]any, storyboard, row, linked map[string]any) error {
-	prompt := kernel.StringValue(row["videoMotionPrompt"])
+	prompt := stringValue(row["videoMotionPrompt"])
 	if strings.TrimSpace(prompt) == "" {
-		prompt = kernel.StringValue(row["plotDescription"])
+		prompt = stringValue(row["plotDescription"])
 	}
 	meta := nodeMetadata(linked)
 	meta["workflowKind"], meta["shotIndex"], meta["generationMode"] = "shot", row["shotNumber"], "video"
@@ -80,7 +80,7 @@ func (a *Adapter) PrepareVideo(nodes []map[string]any, storyboard, row, linked m
 	if _, submitted := meta["prompt"]; !submitted {
 		meta["prompt"] = prompt
 	}
-	if kernel.StringValue(meta["videoEditOperation"]) == "" {
+	if stringValue(meta["videoEditOperation"]) == "" {
 		meta["videoEditOperation"] = "text_to_video"
 	}
 	if variables, ok := row["videoPromptTemplateVariables"].(map[string]any); ok {
@@ -94,7 +94,7 @@ func (a *Adapter) PrepareVideo(nodes []map[string]any, storyboard, row, linked m
 	if seconds := row["durationSeconds"]; seconds != nil {
 		patch["seconds"] = fmt.Sprint(seconds)
 	}
-	descriptor, _ := capability.BuiltinRegistry().ResolveNode(kernel.StringValue(linked["type"]), kernel.StringValue(nodeMetadata(linked)["workflowKind"]))
+	descriptor, _ := capability.BuiltinRegistry().ResolveNode(stringValue(linked["type"]), stringValue(nodeMetadata(linked)["workflowKind"]))
 	if err := descriptor.ApplyPatch(linked, patch); err != nil {
 		return kernel.BadAuthRequest("分镜提示词或时长与目标视频配置不一致：" + err.Error())
 	}

@@ -44,13 +44,13 @@ func (a *Adapter) ResolveBusinessReferences(doc map[string]any, refs []string) (
 			if nodeUsageStatus(node) == "archived" {
 				continue
 			}
-			id, title := kernel.StringValue(node["id"]), kernel.StringValue(node["title"])
+			id, title := stringValue(node["id"]), stringValue(node["title"])
 			if id == ref {
 				matches = []string{id}
 				break
 			}
 			meta := nodeMetadata(node)
-			if title == ref || kernel.StringValue(meta["characterName"]) == ref {
+			if title == ref || stringValue(meta["characterName"]) == ref {
 				matches = append(matches, id)
 			}
 		}
@@ -194,7 +194,7 @@ func (a *Adapter) PlanDirectWrite(doc map[string]any, rows []map[string]any, arg
 			return nil, nil, kernel.BadAuthRequest("只能删除现有分镜末尾行")
 		}
 		for index, row := range rows[start:] {
-			id := kernel.StringValue(row["id"])
+			id := stringValue(row["id"])
 			if id != args.RemoveRowIDs[index] || storyboard.RowLocked(row) || storyboard.RowLoading(row) || storyboard.RowHasBindings(doc, args.NodeID, row) {
 				return nil, nil, a.host.FieldError("removeRowIds", "protected_rows", "仅可按原顺序删除未锁定、无素材或产物关联的末尾镜头；整批未执行")
 			}
@@ -284,7 +284,7 @@ func (a *Adapter) EditSelection(next []map[string]any, args EditArgs) (map[strin
 		selected[id] = true
 	}
 	for _, row := range next {
-		if !selected[kernel.StringValue(row["id"])] || row["locked"] != true {
+		if !selected[stringValue(row["id"])] || row["locked"] != true {
 			continue
 		}
 		unlockOnly := args.Action == "update" && len(args.Patch) == 1 && args.Patch["locked"] == false
@@ -306,7 +306,7 @@ func (a *Adapter) PlanAssetDelta(doc map[string]any, next []map[string]any, args
 		return nil, err
 	}
 	for _, row := range next {
-		if selected[kernel.StringValue(row["id"])] {
+		if selected[stringValue(row["id"])] {
 			if err := a.AssetDelta(doc, row, mapsOf(normalized["assetBindings"]), args.Action); err != nil {
 				return nil, err
 			}
@@ -326,7 +326,7 @@ func PlanRemove(next []map[string]any, patch map[string]any, selected map[string
 	}
 	retained := []map[string]any{}
 	for _, row := range next {
-		if !selected[kernel.StringValue(row["id"])] {
+		if !selected[stringValue(row["id"])] {
 			retained = append(retained, row)
 		}
 	}
@@ -360,7 +360,7 @@ func (a *Adapter) PlanPatch(doc map[string]any, next []map[string]any, patch map
 		return append(next, row), fields, nil
 	}
 	for _, row := range next {
-		if !selected[kernel.StringValue(row["id"])] {
+		if !selected[stringValue(row["id"])] {
 			continue
 		}
 		if err := ApplyRowPatch(row, normalized); err != nil {
@@ -375,7 +375,7 @@ func ApplyRowPatch(row, patch map[string]any) error {
 		row[key] = value
 	}
 	// Persisted IDs, output ownership and legacy metadata are not editable fields.
-	creative := map[string]any{"durationSeconds": row["durationSeconds"], "plotDescription": kernel.StringValue(row["plotDescription"]), "videoMotionPrompt": kernel.StringValue(row["videoMotionPrompt"])}
+	creative := map[string]any{"durationSeconds": row["durationSeconds"], "plotDescription": stringValue(row["plotDescription"]), "videoMotionPrompt": stringValue(row["videoMotionPrompt"])}
 	if err := ValidateRow(creative, true); err != nil {
 		return err
 	}
@@ -397,7 +397,7 @@ func (a *Adapter) PlanBatch(doc map[string]any, rows []map[string]any, args Edit
 	}
 	byID := map[string]map[string]any{}
 	for _, row := range rows {
-		byID[kernel.StringValue(row["id"])] = row
+		byID[stringValue(row["id"])] = row
 	}
 	fields := map[string]bool{}
 	for i := 0; i < count; i++ {
@@ -469,7 +469,7 @@ func (a *Adapter) ValidateBatchIDs(rows []map[string]any, updates []RowUpdate, c
 	ids := make([]string, count)
 	known, seen := map[string]bool{}, map[string]bool{}
 	for _, row := range rows {
-		known[kernel.StringValue(row["id"])] = true
+		known[stringValue(row["id"])] = true
 	}
 	badIndex := -1
 	for i, update := range updates {
@@ -493,7 +493,7 @@ func AppendRowID(userID, nodeID, mutationID string, rows []map[string]any) strin
 	seed := fmt.Sprintf("storyboard:%s:%s:%d", nodeID, mutationID, len(rows)+1)
 	used := make(map[string]bool, len(rows))
 	for _, row := range rows {
-		used[kernel.StringValue(row["id"])] = true
+		used[stringValue(row["id"])] = true
 	}
 	for attempt := 0; ; attempt++ {
 		candidateSeed := seed

@@ -58,6 +58,12 @@ func TestNewRequiresEveryHostPolicy(t *testing.T) {
 
 func testRepository(t *testing.T) *repository.Repository {
 	t.Helper()
+	repo, _ := testRepositoryWithDB(t)
+	return repo
+}
+
+func testRepositoryWithDB(t *testing.T) (*repository.Repository, *gorm.DB) {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "storyboard.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +80,7 @@ func testRepository(t *testing.T) *repository.Repository {
 	if err := db.Create(canvas).Error; err != nil {
 		t.Fatal(err)
 	}
-	return repository.New(db)
+	return repository.New(db), db
 }
 
 func createCall(hash string) Call {

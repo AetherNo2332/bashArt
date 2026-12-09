@@ -5,7 +5,6 @@ import (
 	"sort"
 	"time"
 	"unicode/utf8"
-	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -119,7 +118,7 @@ func (a *Adapter) StoreOperation(repo *repository.Repository, userID, canvasID s
 		fields[field] = true
 	}
 	for _, created := range mapsOf(receipt["createdRows"]) {
-		ids = append(ids, kernel.StringValue(created["rowId"]))
+		ids = append(ids, stringValue(created["rowId"]))
 	}
 	if AssetAction(args.Action) {
 		fields["assets"] = true

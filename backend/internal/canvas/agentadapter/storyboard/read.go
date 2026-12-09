@@ -220,7 +220,7 @@ func (read *readPage) collect() error {
 			break
 		}
 		row := read.selected[index]
-		id := kernel.StringValue(row["id"])
+		id := stringValue(row["id"])
 		resolved := read.resolve(references.Scope{Kind: "storyboard-row", NodeID: args.NodeID, RowID: id, Mode: args.Mode})
 		item := read.rowItem(row, id, resolved)
 		rowBytes, err := read.measure(item, row, id)
@@ -251,8 +251,8 @@ func (read *readPage) collect() error {
 func (read *readPage) rowItem(row map[string]any, id string, resolved map[string]any) map[string]any {
 	args := read.args
 	item := map[string]any{"rowId": id, "shotNumber": row["shotNumber"], "assetBindings": BindingFields(row, "assetBindings"), "characters": BindingFields(row, "characters"), "references": resolved,
-		"imageNodeId": kernel.StringValue(row["imageNodeId"]), "videoNodeId": kernel.StringValue(row["videoNodeId"]),
-		"hasImagePrompt": strings.TrimSpace(kernel.StringValue(row["imageGenerationPrompt"])) != "", "hasVideoPrompt": strings.TrimSpace(kernel.StringValue(row["videoMotionPrompt"])) != ""}
+		"imageNodeId": stringValue(row["imageNodeId"]), "videoNodeId": stringValue(row["videoNodeId"]),
+		"hasImagePrompt": strings.TrimSpace(stringValue(row["imageGenerationPrompt"])) != "", "hasVideoPrompt": strings.TrimSpace(stringValue(row["videoMotionPrompt"])) != ""}
 	if args.View == "full" && len(args.Fields) == 0 {
 		page := read.adapter.host.FullState(map[string]any{"rows": []map[string]any{row}}, read.limit)
 		for _, full := range mapsOf(page["rows"]) {
@@ -343,10 +343,10 @@ func (read *readPage) summarize(row map[string]any, id string, resolved map[stri
 	if count, ok := resolved["unavailableInputs"].(int); ok && count > 0 {
 		read.unavailable = append(read.unavailable, id)
 	}
-	if kernel.StringValue(row["imageNodeId"]) == "" {
+	if stringValue(row["imageNodeId"]) == "" {
 		read.missingImage = append(read.missingImage, id)
 	}
-	if kernel.StringValue(row["videoNodeId"]) == "" {
+	if stringValue(row["videoNodeId"]) == "" {
 		read.missingVideo = append(read.missingVideo, id)
 	}
 }
@@ -356,11 +356,11 @@ func (read *readPage) result(doc, node, board map[string]any, totalRows, selecti
 	tableComplete := args.Offset == 0 && read.processed == totalRows && len(read.selected) == totalRows
 	coverage := map[string]any{"totalRows": totalRows, "selectionRows": selectionRows, "selectedRows": len(read.selected), "matchedRows": len(read.selected), "inspectedRows": read.processed, "offset": args.Offset, "complete": tableComplete, "selectionComplete": read.next == 0, "tableComplete": tableComplete, "contentTruncated": read.contentTruncated}
 	resultBoard := map[string]any{"referenceNodeIds": stringIDs(board["referenceNodeIds"]), "rows": read.rows, "visibleColumns": visibleColumns(board), "totalRows": totalRows, "nextOffset": read.next, "hasMore": read.next > 0,
-		"videoInputMode": kernel.FirstNonEmpty(kernel.StringValue(nodeMetadata(node)["storyboardVideoInputMode"]), "direct")}
+		"videoInputMode": kernel.FirstNonEmpty(stringValue(nodeMetadata(node)["storyboardVideoInputMode"]), "direct")}
 	if read.next > 0 {
 		resultBoard["nextRead"] = map[string]any{"tool": "storyboard", "arguments": read.nextArguments()}
 	}
-	return map[string]any{"nodeId": args.NodeID, "title": kernel.TruncateRunes(kernel.StringValue(node["title"]), 300), "snapshotHash": read.adapter.host.CanvasHash(doc), "view": args.View, "mode": kernel.FirstNonEmpty(args.Mode, "declared"), "storyboard": resultBoard, "coverage": coverage, "pageByteBudget": readPageBytes,
+	return map[string]any{"nodeId": args.NodeID, "title": kernel.TruncateRunes(stringValue(node["title"]), 300), "snapshotHash": read.adapter.host.CanvasHash(doc), "view": args.View, "mode": kernel.FirstNonEmpty(args.Mode, "declared"), "storyboard": resultBoard, "coverage": coverage, "pageByteBudget": readPageBytes,
 		"referenceMigration": map[string]any{"required": !references.Enabled(doc)}, "summary": map[string]any{"scope": "inspected_rows", "rowsWithoutMediaInputs": read.missingMedia, "rowsWithInvalidReferences": read.invalid, "rowsWithUnavailableInputs": read.unavailable, "rowsWithUnknownInputs": read.unknown, "rowsRequiringMigration": read.migration, "rowsWithoutImageOutput": read.missingImage, "rowsWithoutVideoOutput": read.missingVideo}}
 }
 
@@ -375,7 +375,7 @@ func (read *readPage) nextArguments() map[string]any {
 		delete(nextArgs, "offset")
 		ids := []string{}
 		for _, row := range read.selected[read.next:] {
-			ids = append(ids, kernel.StringValue(row["id"]))
+			ids = append(ids, stringValue(row["id"]))
 		}
 		nextArgs["rowIds"] = ids
 	}
@@ -389,7 +389,7 @@ func (read *readPage) nextArguments() map[string]any {
 }
 
 func CreativeRow(nodeID string, row, resolved map[string]any) map[string]any {
-	item := map[string]any{"rowId": row["id"], "shotNumber": row["shotNumber"], "durationSeconds": row["durationSeconds"], "inputs": resolved["effectiveInputs"], "inputState": resolved["state"], "imageNodeId": kernel.StringValue(row["imageNodeId"]), "videoNodeId": kernel.StringValue(row["videoNodeId"]), "hasImagePrompt": strings.TrimSpace(kernel.StringValue(row["imageGenerationPrompt"])) != "", "hasVideoPrompt": strings.TrimSpace(kernel.StringValue(row["videoMotionPrompt"])) != ""}
+	item := map[string]any{"rowId": row["id"], "shotNumber": row["shotNumber"], "durationSeconds": row["durationSeconds"], "inputs": resolved["effectiveInputs"], "inputState": resolved["state"], "imageNodeId": stringValue(row["imageNodeId"]), "videoNodeId": stringValue(row["videoNodeId"]), "hasImagePrompt": strings.TrimSpace(stringValue(row["imageGenerationPrompt"])) != "", "hasVideoPrompt": strings.TrimSpace(stringValue(row["videoMotionPrompt"])) != ""}
 	if issue := resolved["issue"]; issue != nil {
 		item["issue"] = issue
 	}
@@ -412,7 +412,7 @@ func MissingAny(row map[string]any, fields []string) bool {
 			if err := capability.ValidateEditableFields(capability.StoryboardRowFields(), map[string]any{field: row[field]}); err != nil {
 				return true
 			}
-		} else if strings.TrimSpace(kernel.StringValue(row[field])) == "" {
+		} else if strings.TrimSpace(stringValue(row[field])) == "" {
 			return true
 		}
 	}

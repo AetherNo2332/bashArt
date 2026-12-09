@@ -26,20 +26,20 @@ func SharedAction(action string) bool {
 }
 
 func LegacyAssetNode(doc, character map[string]any) string {
-	if id := kernel.StringValue(character["characterImageNodeId"]); id != "" {
+	if id := stringValue(character["characterImageNodeId"]); id != "" {
 		return id
 	}
-	assetID := kernel.StringValue(character["characterAssetId"])
+	assetID := stringValue(character["characterAssetId"])
 	if assetID == "" {
 		return ""
 	}
 	id := ""
 	for _, node := range mapsOf(doc["nodes"]) {
-		if kernel.StringValue(nodeMetadata(node)["characterAssetId"]) == assetID {
+		if stringValue(nodeMetadata(node)["characterAssetId"]) == assetID {
 			if id != "" {
 				return ""
 			}
-			id = kernel.StringValue(node["id"])
+			id = stringValue(node["id"])
 		}
 	}
 	return id
@@ -49,7 +49,7 @@ func (a *Adapter) AssetDelta(doc, row map[string]any, requested []map[string]any
 	bindings := append([]map[string]any{}, mapsOf(row["assetBindings"])...)
 	characters := append([]map[string]any{}, mapsOf(row["characters"])...)
 	for _, asset := range requested {
-		id, role := kernel.StringValue(asset["nodeId"]), kernel.StringValue(asset["role"])
+		id, role := stringValue(asset["nodeId"]), stringValue(asset["role"])
 		// Binding maps use nodeId rather than the row id consumed by nodeIndex.
 		index := BindingIndex(bindings, id)
 		updatedBindings, updatedCharacters, err := a.ApplyAssetAction(doc, bindings, characters, asset, action, id, role, index)
@@ -68,7 +68,7 @@ func (a *Adapter) AssetDelta(doc, row map[string]any, requested []map[string]any
 // BindingIndex 按 nodeId 定位已有绑定；不存在返回 -1。
 func BindingIndex(bindings []map[string]any, id string) int {
 	for i, old := range bindings {
-		if kernel.StringValue(old["nodeId"]) == id {
+		if stringValue(old["nodeId"]) == id {
 			return i
 		}
 	}
@@ -82,7 +82,7 @@ func (a *Adapter) ApplyAssetAction(doc map[string]any, bindings, characters []ma
 	switch action {
 	case "add_assets":
 		if index >= 0 {
-			if kernel.StringValue(bindings[index]["role"]) != role {
+			if stringValue(bindings[index]["role"]) != role {
 				return bindings, characters, a.host.FieldError("assets", "asset_role_conflict", "资产已有其他用途；修改用途请使用 upsert_assets")
 			}
 			return bindings, characters, nil
@@ -101,7 +101,7 @@ func (a *Adapter) ApplyAssetAction(doc map[string]any, bindings, characters []ma
 			bindings = append(bindings, asset)
 		}
 	case "remove_assets":
-		if index >= 0 && kernel.StringValue(bindings[index]["role"]) == role {
+		if index >= 0 && stringValue(bindings[index]["role"]) == role {
 			bindings = append(bindings[:index], bindings[index+1:]...)
 		}
 	}
@@ -133,7 +133,7 @@ func DeclaredAssets(doc, row map[string]any) []map[string]any {
 		}
 	}
 	for _, a := range mapsOf(row["assetBindings"]) {
-		add(kernel.StringValue(a["nodeId"]), kernel.StringValue(a["role"]))
+		add(stringValue(a["nodeId"]), stringValue(a["role"]))
 	}
 	for _, c := range mapsOf(row["characters"]) {
 		add(LegacyAssetNode(doc, c), "character")
@@ -145,7 +145,7 @@ func (a *Adapter) AssetChanges(beforeDoc, doc map[string]any, nodeID string, bef
 	changes := []any{}
 	detailBudget := 8 << 10
 	for _, row := range rows {
-		id := kernel.StringValue(row["id"])
+		id := stringValue(row["id"])
 		i := nodeIndex(beforeRows, id)
 		if i < 0 {
 			continue

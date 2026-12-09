@@ -3,7 +3,6 @@ package storyboard
 import (
 	"sort"
 	"strings"
-	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/repository"
 )
@@ -21,10 +20,10 @@ func (a *Adapter) Revision(repo *repository.Repository, userID, canvasID string,
 	}
 	for _, row := range rows {
 		for _, asset := range DeclaredAssets(doc, row) {
-			ids[kernel.StringValue(asset["nodeId"])] = true
+			ids[stringValue(asset["nodeId"])] = true
 		}
 		for _, field := range []string{"imageNodeId", "videoNodeId"} {
-			if id := kernel.StringValue(row[field]); id != "" {
+			if id := stringValue(row[field]); id != "" {
 				ids[id] = true
 			}
 		}
@@ -47,7 +46,7 @@ func (a *Adapter) Revision(repo *repository.Repository, userID, canvasID string,
 	}
 	index := map[string]map[string]any{}
 	for _, value := range mapsOf(doc["nodes"]) {
-		index[kernel.StringValue(value["id"])] = value
+		index[stringValue(value["id"])] = value
 	}
 	index[nodeID] = node
 	ordered := []string{}
@@ -74,7 +73,7 @@ func (a *Adapter) Revision(repo *repository.Repository, userID, canvasID string,
 				return "", err
 			}
 			dependency["resolvedCharacter"] = resolved
-		} else if key := kernel.StringValue(nodeMetadata(value)["storageKey"]); strings.HasPrefix(key, "resource:") {
+		} else if key := stringValue(nodeMetadata(value)["storageKey"]); strings.HasPrefix(key, "resource:") {
 			resource, err := ResourceVersion(repo, userID, strings.TrimPrefix(key, "resource:"))
 			if err != nil {
 				return "", err

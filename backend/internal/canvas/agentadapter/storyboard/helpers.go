@@ -14,6 +14,15 @@ import (
 	"yingce/backend/internal/repository"
 )
 
+// stringValue retains the app tool contract for persisted legacy values.
+func stringValue(value any) string {
+	text := strings.TrimSpace(fmt.Sprint(value))
+	if text == "<nil>" {
+		return ""
+	}
+	return text
+}
+
 func mapsOf(value any) []map[string]any {
 	result := []map[string]any{}
 	switch items := value.(type) {
@@ -70,7 +79,7 @@ func stringIDs(value any) []string {
 
 func characterNode(node map[string]any) bool {
 	meta, _ := node["metadata"].(map[string]any)
-	return kernel.StringValue(node["type"]) == "text" && kernel.StringValue(meta["workflowKind"]) == "character"
+	return stringValue(node["type"]) == "text" && stringValue(meta["workflowKind"]) == "character"
 }
 
 func nodeUsageStatus(node map[string]any) string {
@@ -151,7 +160,7 @@ func rowsWriteReferences(rows []map[string]any) bool {
 			return true
 		}
 		for _, character := range mapsOf(row["characters"]) {
-			if kernel.StringValue(character["characterImageNodeId"]) != "" || kernel.StringValue(character["characterAssetId"]) != "" {
+			if stringValue(character["characterImageNodeId"]) != "" || stringValue(character["characterAssetId"]) != "" {
 				return true
 			}
 		}
@@ -181,10 +190,10 @@ func EffectivePrompt(row map[string]any, mode string) (string, string) {
 	if mode == "video" {
 		field = "videoMotionPrompt"
 	}
-	if prompt := strings.TrimSpace(kernel.StringValue(row[field])); prompt != "" {
+	if prompt := strings.TrimSpace(stringValue(row[field])); prompt != "" {
 		return prompt, field
 	}
-	if prompt := strings.TrimSpace(kernel.StringValue(row["plotDescription"])); prompt != "" {
+	if prompt := strings.TrimSpace(stringValue(row["plotDescription"])); prompt != "" {
 		return prompt, "plotDescription"
 	}
 	return "", "none"
@@ -192,7 +201,7 @@ func EffectivePrompt(row map[string]any, mode string) (string, string) {
 
 func nodeIndex(nodes []map[string]any, id string) int {
 	for i, node := range nodes {
-		if kernel.StringValue(node["id"]) == id {
+		if stringValue(node["id"]) == id {
 			return i
 		}
 	}

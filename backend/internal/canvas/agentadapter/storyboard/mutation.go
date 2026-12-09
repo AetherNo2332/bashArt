@@ -112,8 +112,8 @@ func ValidateRow(row map[string]any, requireDescription bool) error {
 		return kernel.BadAuthRequest(err.Error())
 	}
 	if requireDescription {
-		plot := strings.TrimSpace(kernel.StringValue(row["plotDescription"]))
-		motion := strings.TrimSpace(kernel.StringValue(row["videoMotionPrompt"]))
+		plot := strings.TrimSpace(stringValue(row["plotDescription"]))
+		motion := strings.TrimSpace(stringValue(row["videoMotionPrompt"]))
 		if plot == "" && motion == "" {
 			return kernel.BadAuthRequest("新增镜头需要画面描述或视频提示词")
 		}
@@ -143,10 +143,10 @@ func NormalizeRows(rows []map[string]any, userID, nodeID, seed string) ([]any, e
 
 func NodeFromDocument(doc map[string]any, nodeID string) (map[string]any, map[string]any, []map[string]any, error) {
 	for _, node := range mapsOf(doc["nodes"]) {
-		if kernel.StringValue(node["id"]) != nodeID {
+		if stringValue(node["id"]) != nodeID {
 			continue
 		}
-		if kernel.StringValue(node["type"]) != "script" {
+		if stringValue(node["type"]) != "script" {
 			return nil, nil, nil, kernel.BadAuthRequest("目标节点不是分镜脚本节点")
 		}
 		metadata, ok := node["metadata"].(map[string]any)
@@ -163,7 +163,7 @@ func NodeFromDocument(doc map[string]any, nodeID string) (map[string]any, map[st
 		}
 		ids := map[string]bool{}
 		for _, row := range rows {
-			rowID := kernel.StringValue(row["id"])
+			rowID := stringValue(row["id"])
 			if err := validateID(rowID, "分镜行ID", 120); err != nil || ids[rowID] {
 				return nil, nil, nil, kernel.BadAuthRequest("分镜节点包含无效或重复的镜头行ID")
 			}
@@ -199,7 +199,7 @@ func (a *Adapter) PrepareCreate(repo *repository.Repository, userID, canvasID st
 		}
 	}
 	for _, node := range mapsOf(doc["nodes"]) {
-		if kernel.StringValue(node["id"]) == args.NodeID {
+		if stringValue(node["id"]) == args.NodeID {
 			return nil, kernel.BadAuthRequest("分镜节点ID已存在")
 		}
 	}
@@ -353,7 +353,7 @@ func (a *Adapter) PlanDocumentRows(repo *repository.Repository, canvas *model.Ca
 func EditPreview(node map[string]any, args EditArgs, rows []map[string]any, fields []string) agentadapter.MutationPreview {
 	details := []string{}
 	for _, row := range rows {
-		id := kernel.StringValue(row["id"])
+		id := stringValue(row["id"])
 		selected := id == args.RowID || containsString(args.RowIDs, id) || containsString(args.RemoveRowIDs, id)
 		for _, update := range args.Updates {
 			selected = selected || id == update.RowID
@@ -375,7 +375,7 @@ func EditPreview(node map[string]any, args EditArgs, rows []map[string]any, fiel
 	}
 	return agentadapter.MutationPreview{
 		Kind: "canvas_mutation", Title: "确认修改分镜", Description: "整批校验并修改所选镜头的创作内容或资产引用。",
-		Items: []agentadapter.MutationPreviewItem{{Operation: "edit_storyboard", NodeID: args.NodeID, NodeTitle: kernel.StringValue(node["title"]), NodeType: "script", NodeTypeLabel: "分镜脚本", Fields: fields, Details: details, Summary: fmt.Sprintf("%s：%s", args.Action, kernel.StringValue(node["title"]))}},
+		Items: []agentadapter.MutationPreviewItem{{Operation: "edit_storyboard", NodeID: args.NodeID, NodeTitle: stringValue(node["title"]), NodeType: "script", NodeTypeLabel: "分镜脚本", Fields: fields, Details: details, Summary: fmt.Sprintf("%s：%s", args.Action, stringValue(node["title"]))}},
 	}
 }
 
@@ -419,7 +419,7 @@ func (a *Adapter) ApplyMutationAtomic(repo *repository.Repository, userID, canva
 	if err := a.host.SaveDocument(repo, plan.Canvas, plan.Document, policy); err != nil {
 		return nil, err
 	}
-	revision, err := a.Revision(repo, userID, canvasID, plan.Document, kernel.StringValue(receipt["nodeId"]))
+	revision, err := a.Revision(repo, userID, canvasID, plan.Document, stringValue(receipt["nodeId"]))
 	if err != nil {
 		return nil, err
 	}
@@ -503,7 +503,7 @@ func RowDefaults() map[string]any {
 func ValidateReferences(doc, row map[string]any) error {
 	nodes := map[string]map[string]any{}
 	for _, node := range mapsOf(doc["nodes"]) {
-		nodes[kernel.StringValue(node["id"])] = node
+		nodes[stringValue(node["id"])] = node
 	}
 	if err := ValidateRowCharacters(nodes, row); err != nil {
 		return err
@@ -518,12 +518,12 @@ func ValidateReferences(doc, row map[string]any) error {
 // 画布内图片或绘图节点。
 func ValidateRowCharacters(nodes map[string]map[string]any, row map[string]any) error {
 	for _, character := range mapsOf(row["characters"]) {
-		if strings.TrimSpace(kernel.StringValue(character["characterName"])) == "" {
+		if strings.TrimSpace(stringValue(character["characterName"])) == "" {
 			return kernel.BadAuthRequest("分镜角色名称不能为空")
 		}
-		if id := kernel.StringValue(character["characterImageNodeId"]); id != "" {
+		if id := stringValue(character["characterImageNodeId"]); id != "" {
 			node := nodes[id]
-			if node == nil || (kernel.StringValue(node["type"]) != "image" && kernel.StringValue(node["type"]) != "drawing") {
+			if node == nil || (stringValue(node["type"]) != "image" && stringValue(node["type"]) != "drawing") {
 				return kernel.BadAuthRequest("分镜角色图片必须引用当前画布内图片或绘图节点")
 			}
 		}
@@ -536,20 +536,20 @@ func ValidateRowCharacters(nodes map[string]map[string]any, row map[string]any) 
 func ValidateRowBindings(nodes map[string]map[string]any, row map[string]any) error {
 	seen := map[string]bool{}
 	for _, binding := range mapsOf(row["assetBindings"]) {
-		id := kernel.StringValue(binding["nodeId"])
+		id := stringValue(binding["nodeId"])
 		node := nodes[id]
 		if validateID(id, "资产节点ID", 80) != nil || node == nil || seen[id] {
 			return kernel.BadAuthRequest("分镜资产引用必须是当前画布内唯一节点")
 		}
 		seen[id] = true
-		kind := kernel.StringValue(node["type"])
+		kind := stringValue(node["type"])
 		if kind == "drawing" {
 			kind = "image"
 		}
 		if characterNode(node) {
 			kind = "character"
 		}
-		if !RoleAllowsKind(kernel.StringValue(binding["role"]), kind) {
+		if !RoleAllowsKind(stringValue(binding["role"]), kind) {
 			return kernel.BadAuthRequest("分镜资产类型不符合引用角色")
 		}
 	}

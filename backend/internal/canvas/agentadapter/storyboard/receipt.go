@@ -72,7 +72,7 @@ func BeforeState(beforeDoc map[string]any, nodeID string) (map[string]any, []map
 	beforeBoard := map[string]any{}
 	beforeRows := []map[string]any{}
 	for _, node := range mapsOf(beforeDoc["nodes"]) {
-		if kernel.StringValue(node["id"]) != nodeID {
+		if stringValue(node["id"]) != nodeID {
 			continue
 		}
 		var err error
@@ -124,7 +124,7 @@ func ReceiptAssets(receipt map[string]any, assets []any, nodeID string) {
 	remaining := []string{}
 	for _, change := range mapsOf(assets) {
 		if change["detailsOmitted"] == true {
-			remaining = append(remaining, kernel.StringValue(change["rowId"]))
+			remaining = append(remaining, stringValue(change["rowId"]))
 		}
 	}
 	if len(remaining) > 0 {
