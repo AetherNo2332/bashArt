@@ -15,9 +15,6 @@ const taskControlPlaneMigrationVersion int64 = 118
 
 const taskControlPlaneChecksum = "sha256:task-control-plane-v118-20261206"
 
-// CurrentSchemaVersion is the latest additive control-plane schema.
-const CurrentSchemaVersion int64 = taskControlPlaneMigrationVersion
-
 func init() {
 	schemaMigrations = append(schemaMigrations, migration{
 		version:  taskControlPlaneMigrationVersion,

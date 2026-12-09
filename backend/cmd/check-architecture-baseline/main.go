@@ -51,6 +51,11 @@ func run(base string, writeCapability bool) error {
 		return err
 	}
 	findings = append(findings, capabilityFindings...)
+	mediaFindings, err := checkMediaIngestCeilings(backend, base)
+	if err != nil {
+		return err
+	}
+	findings = append(findings, mediaFindings...)
 	return reportFindings(findings, append(appWarnings, capabilityWarnings...))
 }
 

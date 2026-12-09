@@ -22,6 +22,11 @@ func CDNEnabled(setting Settings) bool {
 	return setting.Delivery.CDNAuthMode == "public" || setting.Delivery.CDNAuthMode == "qiniu"
 }
 
+// SignedCDNEnabled reports whether the CDN enforces the expiry in the signed URL.
+func SignedCDNEnabled(setting Settings) bool {
+	return setting.CDNBaseURL != "" && setting.Delivery.CDNAuthMode == "qiniu" && setting.Provider == qiniuKodoProvider
+}
+
 func SignCDNURL(setting Settings, objectKey string, expires time.Time) (string, error) {
 	switch setting.Delivery.CDNAuthMode {
 	case "public":

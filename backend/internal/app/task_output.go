@@ -7,7 +7,7 @@ import (
 )
 
 // TaskSummary / TaskClientContext / TaskBillingSummary 由 task 模块定义，
-// app 只做别名与适配，响应 JSON 保持逐字段一致。
+// app 只做别名与适配。
 type TaskSummary = taskmod.Summary
 
 type TaskClientContext = taskmod.ClientContext
@@ -34,12 +34,9 @@ func taskClientContext(raw string) *TaskClientContext {
 	return taskmod.ClientContextOf(raw)
 }
 
+// taskMediaPreview 为管理端日志提供站内资源路径。
 func taskMediaPreview(raw string, taskType string) (string, string) {
 	return taskmod.MediaPreview(raw, taskType)
-}
-
-func taskMediaPreviewWithPoster(raw string, taskType string) (string, string, string) {
-	return taskmod.MediaPreviewWithPoster(raw, taskType)
 }
 
 func truncateRunes(value string, limit int) string {

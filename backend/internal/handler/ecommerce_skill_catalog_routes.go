@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"yingce/backend/internal/eventbus/frame"
 	"yingce/backend/internal/service"
 )
 
@@ -32,7 +33,10 @@ func registerEcommerceSkillCatalogRoutes(r *gin.RouterGroup, svc *service.Servic
 		c.Header("X-Content-Type-Options", "nosniff")
 		c.Header("X-Accel-Buffering", "no")
 		c.Status(http.StatusOK)
-		c.Writer.Flush()
+		if err := frame.NewSSEWriter(c.Writer).Flush(); err != nil {
+			slog.Warn("ecommerce download response interrupted", "error", err)
+			return
+		}
 		if err := svc.WriteEcommerceDownload(c.Request.Context(), user.ID, files, c.Writer); err != nil {
 			slog.Warn("ecommerce download interrupted", "error", err)
 		}

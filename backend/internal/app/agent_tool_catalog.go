@@ -1,6 +1,7 @@
 package app
 
 import (
+	agentcapability "yingce/backend/internal/agent/capability"
 	"yingce/backend/internal/model"
 	toolkit "yingce/backend/internal/tools"
 )
@@ -118,5 +119,5 @@ func builtinAgentToolPolicy(name string) agentToolRegistration {
 }
 
 func agentCapabilityConfigurationError(message, tool string) error {
-	return toolkit.NewAgentCapabilityConfigurationError(message, tool)
+	return agentcapability.NewConfigurationError(message, tool)
 }

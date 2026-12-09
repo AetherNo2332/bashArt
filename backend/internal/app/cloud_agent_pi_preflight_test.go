@@ -13,7 +13,7 @@ func TestPiPreflightBudgetIdentityAndDigest(t *testing.T) {
 		if b.InputBudgetTokens+b.ReservedOutputTokens+b.OverheadTokens != window || b.CompactionReserveTokens != window-b.CompactAtTokens {
 			t.Fatalf("budget does not partition window: %+v", b)
 		}
-		if b.Digest == "" || b.Version == "" || b.sealed().Digest != b.Digest || b.KeepRecentTokens > b.InputBudgetTokens || b.SummaryOutputTokens > 512 {
+		if b.Digest == "" || b.Version == "" || b.Seal().Digest != b.Digest || b.KeepRecentTokens > b.InputBudgetTokens || b.SummaryOutputTokens > 512 {
 			t.Fatalf("invalid server plan: %+v", b)
 		}
 	}

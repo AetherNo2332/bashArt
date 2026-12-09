@@ -1,4 +1,4 @@
-import { EVENT_BUS_BACKOFF_BASE_MS, EVENT_BUS_BACKOFF_MAX_MS, EVENT_BUS_CONNECT_TIMEOUT_MS, EVENT_BUS_JITTER, EVENT_BUS_WS_HEARTBEAT_TIMEOUT_MS } from "./constants";
+import { SSE_PROTOCOL } from "./frame";
 import type { SSEConnectionState } from "./sse-transport";
 
 export type WebSocketLike = {
@@ -57,12 +57,12 @@ function detach(socket: WebSocketLike): void {
 export function createWSTransport(options: WSTransportOptions = {}): { connect(request: WSConnectRequest): WSHandle } {
     const createSocket = options.createSocket ?? defaultCreateSocket;
     const onSocket = options.onSocket;
-    const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? EVENT_BUS_WS_HEARTBEAT_TIMEOUT_MS;
+    const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? SSE_PROTOCOL.watchdogMs;
     // 建连超时默认与 watchdog 同源；显式 heartbeat 覆盖时仍沿用该覆盖值。
-    const connectTimeoutMs = options.connectTimeoutMs ?? (options.heartbeatTimeoutMs ?? EVENT_BUS_CONNECT_TIMEOUT_MS);
-    const backoffBaseMs = options.backoffBaseMs ?? EVENT_BUS_BACKOFF_BASE_MS;
-    const backoffMaxMs = options.backoffMaxMs ?? EVENT_BUS_BACKOFF_MAX_MS;
-    const jitter = typeof options.jitter === "number" && Number.isFinite(options.jitter) ? Math.min(1, Math.max(0, options.jitter)) : EVENT_BUS_JITTER;
+    const connectTimeoutMs = options.connectTimeoutMs ?? (options.heartbeatTimeoutMs ?? SSE_PROTOCOL.watchdogMs);
+    const backoffBaseMs = options.backoffBaseMs ?? SSE_PROTOCOL.retryBaseMs;
+    const backoffMaxMs = options.backoffMaxMs ?? SSE_PROTOCOL.retryMaxMs;
+    const jitter = typeof options.jitter === "number" && Number.isFinite(options.jitter) ? Math.min(1, Math.max(0, options.jitter)) : SSE_PROTOCOL.retryJitter;
     const schedule = options.schedule ?? ((callback, delay) => setTimeout(callback, delay));
     const clear = options.clear ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
     const random = options.random ?? Math.random;

@@ -209,3 +209,10 @@ bun run typecheck
 bun run lint
 bun test -- event-bus
 ```
+
+## 11. Wave 1 实施记录
+
+- 后端按 `contract`、`bus`、`frame`、`transport` 拆分，根包保留原导出。旧测试按职责迁移。双端从 `backend/internal/eventbus/frame/testdata/sse-contract.json` 校验心跳、游标和事件帧。
+- 自定义渠道和系统渠道的 SSE 中转复用 `frame.SSEWriter`。仅在完整事件边界注入空闲心跳，心跳字节不参与上游响应额度或计费内容。
+- `EB-W1-ZIP`：短剧和电商导出返回 `application/zip`，用共享 Writer 刷出响应头，归档流按 ZIP 线格式传输。若需处理 CDN 空闲中断，下载端点可采用归档预生成或下载链路专用超时。验收覆盖首字节延迟和可解压性。
+- 前端新增门面检查和裸传输 ESLint 检查。已有模型请求头、Agent 游标适配及画布 WS 构造登记在 `web/scripts/browser-boundary-baseline.json`，后续只能减少。路径 A、E4 后端守卫按 §8 排期。

@@ -1,11 +1,9 @@
 package task
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"time"
 
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/protocol"
 )
 
@@ -37,6 +35,5 @@ const (
 
 // GenerationMediaAssetID 与浏览器物化使用同一确定性键，重连画布不会重复建素材。
 func GenerationMediaAssetID(taskID string, index int) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("materialize:%s:%d", taskID, index)))
-	return "generation_" + hex.EncodeToString(sum[:])
+	return assets.GenerationOutputID(taskID, index)
 }

@@ -4,6 +4,7 @@ import { getResourceAccess, resolveResourceAccessURL, resourceIdFromStorageKey, 
 import { getActiveUserScope } from "@/lib/user-scope";
 import { resolveImageUrl } from "@/services/image-storage";
 import { prepareCanvasImage } from "@/services/canvas-image-loader";
+import { isDirectMediaStorageKey } from "@/services/resource-blob-cache";
 
 type CachedResourceImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> & {
     storageKey?: string;
@@ -22,7 +23,8 @@ type CachedResourceImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src">
 export function CachedResourceImage({ storageKey, src = "", fallback = null, loadingFallback = fallback, eager = false, variant = "original", onError, ...props }: CachedResourceImageProps) {
     const resourceId = resourceIdFromStorageKey(storageKey);
     const remoteResource = Boolean(resourceId);
-    const localImageResource = Boolean(storageKey && storageKey.startsWith("image:"));
+    const directImageResource = isDirectMediaStorageKey(storageKey);
+    const localImageResource = Boolean(storageKey && (storageKey.startsWith("image:") || directImageResource));
     const scope = getActiveUserScope();
     const identity = `${scope}:${resourceId || storageKey || src}`;
     const targetRef = useRef<HTMLSpanElement>(null);
@@ -73,14 +75,14 @@ export function CachedResourceImage({ storageKey, src = "", fallback = null, loa
                     candidate = resolveResourceAccessURL(access.url);
                 }
             } else if (localImageResource && storageKey) {
-                candidate = (await resolveImageUrl(storageKey, src)) || src;
+                candidate = (await resolveImageUrl(storageKey, src)) || (directImageResource ? "" : src);
             }
             if (!candidate) throw new Error("图片地址为空");
             try {
                 await prepareCanvasImage(candidate, controller.signal);
             } catch (error) {
                 if (!remoteResource || variant !== "thumbnail") {
-                    if (candidate !== src && src) await prepareCanvasImage(src, controller.signal);
+                    if (!directImageResource && candidate !== src && src) await prepareCanvasImage(src, controller.signal);
                     else throw error;
                 } else {
                     const access = await getResourceAccess(storageKey, "display", "original");
@@ -102,7 +104,7 @@ export function CachedResourceImage({ storageKey, src = "", fallback = null, loa
             cancelled = true;
             controller.abort();
         };
-    }, [identity, localImageResource, nearViewport, remoteResource, resourceId, scope, src, storageKey, variant]);
+    }, [directImageResource, identity, localImageResource, nearViewport, remoteResource, resourceId, scope, src, storageKey, variant]);
 
     const handleImgError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
         if (localImageResource && storageKey && cachedSrc.startsWith("blob:")) {
@@ -110,10 +112,12 @@ export function CachedResourceImage({ storageKey, src = "", fallback = null, loa
                 .then((url) => {
                     if (url && url !== cachedSrc) {
                         const controller = new AbortController();
-                        void prepareCanvasImage(url, controller.signal).then(() => setDisplayed({ identity, src: url })).catch(() => {
-                            setFailedIdentity(identity);
-                            onError?.(e);
-                        });
+                        void prepareCanvasImage(url, controller.signal)
+                            .then(() => setDisplayed({ identity, src: url }))
+                            .catch(() => {
+                                setFailedIdentity(identity);
+                                onError?.(e);
+                            });
                         return;
                     }
                     setFailedIdentity(identity);

@@ -1240,27 +1240,33 @@ func TestVolcengineArkImageBodyUpscalesPresetBelowMinimumPixels(t *testing.T) {
 	}
 }
 
-func TestVolcengineArkImageDataURLsDownloadsRemoteResult(t *testing.T) {
+func TestVolcengineArkImageDownloadsRemoteResult(t *testing.T) {
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
 	imageBytes := []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"data":[{"url":%q}]}`, "http://"+r.Host+"/generated.png?token=ark-result")
+			return
+		}
 		w.Header().Set("Content-Type", "image/png")
 		_, _ = w.Write(imageBytes)
 	}))
 	defer server.Close()
 
-	images, err := volcengineArkImageDataURLs(context.Background(), providerConfig{}, imageResponse{
-		Data: []map[string]interface{}{{"url": server.URL + "/generated.png"}},
+	result, err := runVolcengineArkImageTask(context.Background(), canvasGenerationInput{
+		Config: providerConfig{BaseURL: server.URL, Model: "doubao-seedream-test"},
 	})
 	if err != nil {
-		t.Fatalf("volcengineArkImageDataURLs() error = %v", err)
+		t.Fatalf("runVolcengineArkImageTask() error = %v", err)
 	}
+	images, _ := result["images"].([]map[string]string)
 	if len(images) != 1 || !strings.HasPrefix(images[0]["dataUrl"], "data:image/png;base64,") {
 		t.Fatalf("images = %#v", images)
 	}
 
 	svc := newResourceTestService(t)
-	stored, err := svc.persistGeneratedMediaResult("user-1", map[string]interface{}{"mode": "image", "images": images})
+	stored, err := svc.persistGeneratedMediaResult("user-1", result)
 	if err != nil {
 		t.Fatalf("persistGeneratedMediaResult() error = %v", err)
 	}
@@ -1461,11 +1467,23 @@ func TestRunGrokImageTaskUsesJSONEditContract(t *testing.T) {
 		wantDataURL    string
 	}{
 		{name: "b64_json", responseFormat: true, defaultFormat: "b64_json", wantFormat: "b64_json", reply: `{"data":[{"b64_json":"aGVsbG8="}]}`, wantDataURL: "data:image/png;base64,aGVsbG8="},
-		{name: "url", responseFormat: false, wantFormat: "url", reply: `{"data":[{"url":"https://example.com/result.png"}]}`, wantDataURL: "https://example.com/result.png"},
-		{name: "explicit_url", responseFormat: true, defaultFormat: "url", wantFormat: "url", reply: `{"data":[{"url":"https://example.com/result.png"}]}`, wantDataURL: "https://example.com/result.png"},
+		{name: "url", responseFormat: false, wantFormat: "url", wantDataURL: testGeminiReferenceImageDataURL},
+		{name: "explicit_url", responseFormat: true, defaultFormat: "url", wantFormat: "url", wantDataURL: testGeminiReferenceImageDataURL},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			_, picture, err := decodeProviderDataURL(testGeminiReferenceImageDataURL)
+			if err != nil {
+				t.Fatal(err)
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Path == "/result.png" {
+					if r.URL.Query().Get("token") != "grok-result" || r.Header.Get("Authorization") != "Bearer key" {
+						t.Error("download did not preserve same-origin authentication or signature")
+					}
+					w.Header().Set("Content-Type", "image/png")
+					_, _ = w.Write(picture)
+					return
+				}
 				if r.URL.Path != "/v1/images/edits" {
 					t.Errorf("path = %q, want /v1/images/edits", r.URL.Path)
 				}
@@ -1483,6 +1501,10 @@ func TestRunGrokImageTaskUsesJSONEditContract(t *testing.T) {
 					t.Errorf("image = %#v", body.Image)
 				}
 				w.Header().Set("Content-Type", "application/json")
+				if tc.wantFormat == "url" {
+					fmt.Fprintf(w, `{"data":[{"url":%q}]}`, "http://"+r.Host+"/result.png?token=grok-result")
+					return
+				}
 				_, _ = w.Write([]byte(tc.reply))
 			}))
 			defer server.Close()

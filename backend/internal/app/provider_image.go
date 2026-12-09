@@ -1,7 +1,5 @@
 package app
 
-// 图片生成（OpenAI / Claude / Gemini / Grok 等手写路径）。
-
 import (
 	"bytes"
 	"context"
@@ -9,13 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/protocol"
 )
 
 func runImageTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
@@ -111,11 +113,7 @@ func runImageTask(ctx context.Context, input canvasGenerationInput) (map[string]
 			return nil, err
 		}
 	}
-	images, err := imageDataURLs(payload)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]interface{}{"mode": "image", "images": images}, nil
+	return imageDataURLs(ctx, input.Config, payload)
 }
 
 // Validate before selecting the plugin so declarative and handwritten paths share
@@ -149,7 +147,6 @@ func runGeminiImageTask(ctx context.Context, input canvasGenerationInput) (map[s
 	if len(input.ReferenceVideos) > 0 || len(input.ReferenceAudios) > 0 {
 		return nil, errors.New("Gemini Images 不支持参考视频或音频")
 	}
-
 	parts := make([]geminiImageContentPart, 0, 1+len(input.ReferenceImages))
 	if prompt := strings.TrimSpace(input.Prompt); prompt != "" {
 		parts = append(parts, geminiImageContentPart{Text: prompt})
@@ -164,7 +161,6 @@ func runGeminiImageTask(ctx context.Context, input canvasGenerationInput) (map[s
 	if len(parts) == 0 {
 		return nil, errors.New("Gemini Images 请求缺少提示词或参考图")
 	}
-
 	body := geminiImageRequest{
 		Contents: []geminiImageContent{{Role: "user", Parts: parts}},
 		GenerationConfig: geminiImageGenerationConfig{
@@ -180,11 +176,11 @@ func runGeminiImageTask(ctx context.Context, input canvasGenerationInput) (map[s
 	if err := postGeminiJSON(ctx, input.Config, path, body, &payload); err != nil {
 		return nil, err
 	}
-	images, err := geminiImageDataURLs(payload)
+	images, err := geminiImageReferences(payload)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]interface{}{"mode": "image", "images": images}, nil
+	return finishLegacyImageResult(ctx, input.Config, images)
 }
 
 func geminiImageConfigFor(config providerConfig) *geminiImageConfig {
@@ -212,30 +208,19 @@ func geminiImageBytes(media providerMedia) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if len(raw) == 0 {
-		return nil, "", errors.New("参考图片数据为空")
+	detected := http.DetectContentType(raw)
+	if !strings.HasPrefix(detected, "image/") {
+		return nil, "", fmt.Errorf("参考图片 MIME 类型无效：%s", detected)
 	}
-	detected := strings.TrimSpace(strings.Split(http.DetectContentType(raw), ";")[0])
-	if !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
-		if !strings.HasPrefix(strings.ToLower(detected), "image/") {
-			return nil, "", fmt.Errorf("参考图片 MIME 类型无效：%s", defaultString(mimeType, detected))
-		}
-		mimeType = detected
-	} else if !strings.HasPrefix(strings.ToLower(detected), "image/") {
-		// 以实际字节签名为准，避免错误的 data URL MIME 把非图片内容伪装成图片。
-		return nil, "", fmt.Errorf("参考图片内容不是有效图片：%s", defaultString(detected, mimeType))
+	if strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+		return raw, mimeType, nil
 	}
-	return raw, mimeType, nil
+	return raw, detected, nil
 }
 
-func geminiImageDataURLs(payload map[string]interface{}) ([]map[string]string, error) {
-	if errorValue, ok := payload["error"].(map[string]interface{}); ok {
-		if message := stringField(errorValue, "message"); message != "" {
-			return nil, errors.New(message)
-		}
-	}
+func geminiImageReferences(payload map[string]interface{}) ([]protocol.MediaReference, error) {
 	candidates, _ := payload["candidates"].([]interface{})
-	images := make([]map[string]string, 0)
+	var images []protocol.MediaReference
 	for _, candidateValue := range candidates {
 		candidate, _ := candidateValue.(map[string]interface{})
 		content, _ := candidate["content"].(map[string]interface{})
@@ -247,34 +232,22 @@ func geminiImageDataURLs(payload map[string]interface{}) ([]map[string]string, e
 				inlineData, _ = part["inline_data"].(map[string]interface{})
 			}
 			if inlineData != nil {
-				data := strings.TrimSpace(stringField(inlineData, "data"))
-				mimeType := firstNonEmptyString(stringField(inlineData, "mimeType"), stringField(inlineData, "mime_type"))
-				if data == "" {
+				encoded := strings.TrimSpace(stringField(inlineData, "data"))
+				if encoded == "" {
 					continue
 				}
-				if mimeType == "" {
-					mimeType = "image/png"
+				mimeType, _, err := mime.ParseMediaType(firstNonEmptyString(stringField(inlineData, "mimeType"), stringField(inlineData, "mime_type"), "image/png"))
+				if err != nil || !strings.HasPrefix(mimeType, "image/") {
+					return nil, errors.New("Gemini Images 返回了非图片 MIME 类型")
 				}
-				if !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
-					return nil, fmt.Errorf("Gemini Images 返回了非图片 MIME 类型：%s", mimeType)
-				}
-				decoded, err := base64.StdEncoding.DecodeString(data)
-				if err != nil {
-					return nil, fmt.Errorf("Gemini Images 返回的图片数据无效：%w", err)
-				}
-				images = append(images, map[string]string{"dataUrl": dataURL(mimeType, decoded)})
+				images = append(images, protocol.MediaReference{DataURL: "data:" + mimeType + ";base64," + encoded})
 				continue
 			}
 			fileData, _ := part["fileData"].(map[string]interface{})
-			if fileData != nil {
-				if fileURL := firstNonEmptyString(stringField(fileData, "fileUri"), stringField(fileData, "file_uri")); fileURL != "" {
-					images = append(images, map[string]string{"dataUrl": fileURL})
-				}
+			if fileURL := firstNonEmptyString(stringField(fileData, "fileUri"), stringField(fileData, "file_uri")); fileURL != "" {
+				images = append(images, imageURLReference(fileURL))
 			}
 		}
-	}
-	if len(images) == 0 {
-		return nil, errors.New("Gemini Images 接口没有返回图片")
 	}
 	return images, nil
 }
@@ -288,11 +261,7 @@ func runGrokImageTask(ctx context.Context, input canvasGenerationInput) (map[str
 	if err := postJSON(ctx, input.Config, path, body, &payload); err != nil {
 		return nil, err
 	}
-	images, err := imageDataURLs(payload)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]interface{}{"mode": "image", "images": images}, nil
+	return imageDataURLs(ctx, input.Config, payload)
 }
 
 func grokImageRequestBody(input canvasGenerationInput) (grokImageRequest, string, error) {
@@ -382,9 +351,7 @@ func normalizeGrokImageAspectRatio(size string) string {
 		return "4:3"
 	case h*3 == w*4 || (ratio > 0.7 && ratio < 0.85):
 		return "3:4"
-	// 像素尺寸路径必须显式覆盖 2:3 / 3:2 / 1:2 / 2:1：冒号字符串能直达（见上方 switch），
-	// 但像素路径只靠 w>h 兜底会把 768x1152（2:3，ratio 0.667）错标成 9:16、
-	// 1152x768（3:2，ratio 1.5）错标成 16:9，xAI 按错比例裁切生成图。
+	// 显式匹配 2:3 / 3:2 / 1:2 / 2:1，避免 xAI 按兜底比例裁切。
 	case w*3 == h*2 || (ratio >= 0.6 && ratio < 0.72):
 		return "2:3"
 	case w*2 == h*3 || (ratio > 1.35 && ratio < 1.6):
@@ -424,41 +391,7 @@ func runVolcengineArkImageTask(ctx context.Context, input canvasGenerationInput)
 	if err := postJSON(ctx, input.Config, "/images/generations", body, &payload); err != nil {
 		return nil, err
 	}
-	images, err := volcengineArkImageDataURLs(ctx, input.Config, payload)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]interface{}{"mode": "image", "images": images}, nil
-}
-
-func volcengineArkImageDataURLs(ctx context.Context, config providerConfig, payload imageResponse) ([]map[string]string, error) {
-	images, err := imageDataURLs(payload)
-	if err != nil {
-		return nil, err
-	}
-	for _, image := range images {
-		value := strings.TrimSpace(image["dataUrl"])
-		if strings.HasPrefix(value, "data:image/") {
-			continue
-		}
-		if !isPublicMediaURL(value) {
-			return nil, errors.New("火山方舟图片接口没有返回可下载的图片")
-		}
-		// 方舟默认返回临时 CDN 地址。必须由后端下载成内联结果，后续资源持久化才能
-		// 原子地写入服务器或用户配置的对象存储，且不依赖浏览器跨域访问方舟 CDN。
-		data, mimeType, err := getProviderExternalBinary(withProviderRequestKind(ctx, "download"), config, value)
-		if err != nil {
-			return nil, fmt.Errorf("火山方舟图片结果下载失败：%w", err)
-		}
-		detected := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0]))
-		mimeType = strings.ToLower(normalizedMediaMimeType(mimeType, data))
-		if len(data) == 0 || strings.Contains(detected, "json") || strings.HasPrefix(detected, "text/") || !strings.HasPrefix(mimeType, "image/") {
-			return nil, fmt.Errorf("火山方舟图片结果无效：%s", defaultString(detected, mimeType))
-		}
-		image["dataUrl"] = dataURL(mimeType, data)
-		image["mimeType"] = mimeType
-	}
-	return images, nil
+	return imageDataURLs(ctx, input.Config, payload)
 }
 
 func volcengineArkImageBody(input canvasGenerationInput) (map[string]interface{}, error) {
@@ -535,22 +468,89 @@ func normalizeVolcengineArkImageSize(value string) string {
 	return strconv.Itoa(width) + "x" + strconv.Itoa(height)
 }
 
-func imageDataURLs(payload imageResponse) ([]map[string]string, error) {
-	if len(payload.Data) == 0 {
-		return nil, errors.New("接口没有返回图片")
-	}
-	images := make([]map[string]string, 0, len(payload.Data))
+func imageDataURLs(ctx context.Context, config providerConfig, payload imageResponse) (map[string]interface{}, error) {
+	images := make([]protocol.MediaReference, 0, min(len(payload.Data), 32))
 	for _, item := range payload.Data {
-		if b64, ok := item["b64_json"].(string); ok && b64 != "" {
-			images = append(images, map[string]string{"dataUrl": "data:image/png;base64," + b64})
-			continue
-		}
-		if url, ok := item["url"].(string); ok && url != "" {
-			images = append(images, map[string]string{"dataUrl": url})
+		if b64 := strings.TrimSpace(stringField(item, "b64_json")); b64 != "" {
+			images = append(images, protocol.MediaReference{DataURL: "data:image/png;base64," + b64})
+		} else if value := strings.TrimSpace(stringField(item, "url")); value != "" {
+			images = append(images, imageURLReference(value))
 		}
 	}
-	if len(images) == 0 {
-		return nil, errors.New("接口没有返回可用图片")
+	return finishLegacyImageResult(ctx, config, images)
+}
+
+func imageURLReference(value string) protocol.MediaReference {
+	if strings.HasPrefix(value, "data:image/") {
+		return protocol.MediaReference{DataURL: value}
 	}
-	return images, nil
+	return protocol.MediaReference{URL: value}
+}
+
+func finishLegacyImageResult(ctx context.Context, config providerConfig, references []protocol.MediaReference) (map[string]interface{}, error) {
+	// Worker URL batches enter the encrypted checkpoint before any download.
+	if slices.ContainsFunc(references, func(ref protocol.MediaReference) bool { return ref.URL != "" }) {
+		if result, handled, err := recoverProtocolMedia(ctx, config, "image", references); handled {
+			return result, err
+		}
+	}
+	if len(references) == 0 || len(references) > 32 {
+		return nil, errors.New("接口返回的图片数量无效")
+	}
+	images := make([]map[string]string, 0, len(references))
+	remaining := maxProviderResponseBytes
+	for _, ref := range references {
+		if ref.URL == "" {
+			mimeType, data, err := decodeProviderDataURL(ref.DataURL)
+			mimeType, _, mimeErr := mime.ParseMediaType(mimeType)
+			if err != nil || mimeErr != nil || !strings.HasPrefix(mimeType, "image/") || len(data) == 0 {
+				return nil, errors.New("上游返回的内嵌图片无效")
+			}
+			images = append(images, map[string]string{"dataUrl": dataURL(mimeType, data)})
+		} else {
+			data, mimeType, err := downloadLegacyImage(ctx, config, ref.URL, remaining)
+			if err != nil {
+				return nil, err
+			}
+			remaining -= int64(len(data))
+			images = append(images, map[string]string{"dataUrl": dataURL(mimeType, data), "mimeType": mimeType})
+		}
+	}
+	return map[string]interface{}{"mode": "image", "images": images}, nil
+}
+
+func downloadLegacyImage(ctx context.Context, config providerConfig, value string, limit int64) ([]byte, string, error) {
+	if len(value) > 16_384 || !isPublicMediaURL(value) {
+		return nil, "", errors.New("上游图片地址无效")
+	}
+	data, mimeType, err := func() ([]byte, string, error) {
+		metadata, _ := ctx.Value(providerAnalyticsKey{}).(providerAnalyticsContext)
+		if metadata.Service == nil {
+			return getProviderExternalBinary(withProviderRequestKind(ctx, "download"), config, value)
+		}
+		name, mimeType, err := metadata.Service.downloadTaskMedia(ctx, config, value, "image")
+		if err != nil {
+			return nil, "", err
+		}
+		path := metadata.Service.mediaTempPath(name)
+		defer os.Remove(path)
+		file, err := os.Open(path)
+		if err != nil {
+			return nil, "", err
+		}
+		defer file.Close()
+		data, err := readProviderResponseBody(file, limit, mimeType, nil)
+		return data, mimeType, err
+	}()
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, "", context.DeadlineExceeded
+		}
+		return nil, "", mediaDownloadLogError(err)
+	}
+	mimeType, _, err = mime.ParseMediaType(normalizedMediaMimeType(mimeType, data))
+	if err != nil || len(data) == 0 || int64(len(data)) > limit || strings.HasPrefix(http.DetectContentType(data), "text/") || !strings.HasPrefix(mimeType, "image/") {
+		return nil, "", errors.New("上游图片结果不是有效的图片")
+	}
+	return data, mimeType, nil
 }

@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## v1.8.3(ee482fc)
+
+- 事件流统一心跳和断线恢复协议。自定义渠道和系统渠道的 SSE 中转会在空闲时发送心跳。
+- 支持直取的生成图片保存在浏览器缓存。需要服务端保存的图片使用账号存储配额。任务详情可以按项目、画布或单图开启同步，补传本机缓存的图片，或单独删除已同步的副本。
+- 升级时执行 Schema 119，回填既有资源的原件字节数。云端副本在关闭同步后仍占用配额，直到显式删除。
+- 全尺寸画布、工作台和项目素材可读取已同步的云端图片。没有本机原件时显式删除副本，刷新或在另一设备打开仍会显示已清理。
+- 修复上传预约校验失败后，修正文件大小并重试仍被拒绝的问题。
+
+## v1.8.3(fa3fc1c)
+
+- Stage 2 第二批：`internal/agent` 的 A1–A6 子包（`runtime`/`pi`/`conversation`/`tool`/`capability`/`preset`/`skill`/`prewarm`/`interjection`/`read`/`scheduler`/`queue`/`watchdog`/`worker`/`workspace`）落地；drama/ecommerce 提交同事务写 `task_control_bindings`，drama 换真实 `DramaTaskResultApplier`，ecommerce 统一 authorizer/sink；shortplay/creation/project 壳清理。
+- 架构账：app 生产文件 589 → 584，capability 基线保持 66；`service.go` 旧 ecommerce 装配字段清理。
+- 全量回归按用户决策暂缓，后续统一修；本轮只以 `go build -p 1 ./...`、`go vet ./...`、架构守卫、目标专项测试与 `git diff --check` 为准。
+- 未完成：A 方向 app 编排、`internal/app` 清零（Stage 3）；未向 GPT 提交 Stage 2 `[PASS]`，PR #6 仍停在 `805b58d`。
+
 ## v1.8.3(49f8e1d)
 
 - Phase 2 Stage 2 进度：`internal/agent` 第三根 + `context`/`memory`/`profiles`/`receipt` 落地；`ark` 2 条 O3 清零；`task` 画布物化器迁入 `internal/canvas/materializer`；新增 `canvas/agentadapter`、`canvas/storyboard`、`provider` 视觉规则、`tools` 搜索协议、`logicalmodel` 选择句柄、`generation` 媒体 operation；drama/shortplay/ecommerce/creation+project 首批 app 清理。

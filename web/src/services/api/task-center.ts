@@ -1,4 +1,5 @@
 import { generationErrorMessage } from "@/lib/generation-error";
+import type { MediaDescriptor } from "@/lib/media-descriptor";
 import { StaleSessionScopeError, type SessionScope } from "@/lib/session-scope";
 import { http, apiBaseURL, type BackendEnvelope } from "@/services/api/request";
 import { createSSETransport, type SSEHandle, type SSEMessage } from "@/services/event-bus";
@@ -45,9 +46,9 @@ export type GenerationTask = {
     errorCode?: string;
     officialStatus?: "pending" | "processing" | "completed" | "failed" | "cancelled";
     receiptRecorded?: boolean;
-    previewUrl?: string;
+    previewMedia?: MediaDescriptor;
     previewKind?: "image" | "video";
-    previewPosterUrl?: string;
+    previewPosterMedia?: MediaDescriptor;
     inputJson?: string;
     resultJson?: string;
     resultState?: GenerationTaskResultState;
@@ -88,6 +89,20 @@ export type GenerationTask = {
     created_at?: string;
     updated_at?: string;
 };
+
+/** Task summaries resolve stored media through the same-origin resource route. */
+function storedTaskMediaURL(media?: MediaDescriptor): string | undefined {
+    if (media?.origin !== "store" || !media.resourceId?.trim()) return undefined;
+    return `/api/resources/${encodeURIComponent(media.resourceId)}/file`;
+}
+
+export function taskPreviewURL(task?: Pick<GenerationTask, "previewMedia">): string | undefined {
+    return storedTaskMediaURL(task?.previewMedia);
+}
+
+export function taskPosterURL(task?: Pick<GenerationTask, "previewPosterMedia">): string | undefined {
+    return storedTaskMediaURL(task?.previewPosterMedia);
+}
 
 export type ProviderTaskQueryResult = {
     task: GenerationTask;

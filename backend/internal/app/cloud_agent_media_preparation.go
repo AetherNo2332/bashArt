@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -207,5 +208,20 @@ func cloudAgentApplyCharacterVoice(a cloudAgentMediaArgs, characters map[string]
 		}
 		metadata["resolvedCharacterVoiceKey"] = voiceKey
 		break
+	}
+}
+
+func applyCloudAgentExtraMediaOptions(config map[string]any, a cloudAgentMediaArgs) {
+	if a.ImageResolution != "" {
+		config["imageResolution"] = a.ImageResolution
+	}
+	if a.ImageParameters != "" {
+		config["imageParameters"] = a.ImageParameters
+	}
+	if a.VideoWatermark != nil {
+		config["videoWatermark"] = strconv.FormatBool(*a.VideoWatermark)
+	}
+	if a.VideoArkPrivateAssetUpload != nil {
+		config["videoArkPrivateAssetUpload"] = strconv.FormatBool(*a.VideoArkPrivateAssetUpload)
 	}
 }

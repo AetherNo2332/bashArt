@@ -102,3 +102,11 @@ func TestNewProjectBindingRejectsMissingTask(t *testing.T) {
 		t.Fatalf("want ErrControlBindingTask, got %v", err)
 	}
 }
+
+func TestNewProjectBindingRejectsForeignTaskProject(t *testing.T) {
+	req, _ := ecommerceBindingFixture(t)
+	req.Task.ProjectID = "project-other"
+	if _, err := NewProjectBinding(req); !errors.Is(err, ErrTargetForbidden) {
+		t.Fatalf("want ErrTargetForbidden, got %v", err)
+	}
+}

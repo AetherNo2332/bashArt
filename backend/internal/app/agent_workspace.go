@@ -1,18 +1,14 @@
 package app
 
 import (
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"gorm.io/gorm"
+
+	agentworkspace "yingce/backend/internal/agent/workspace"
 	"yingce/backend/internal/model"
 )
-
-const agentWorkspaceDocumentMaxBytes = 64 << 10
 
 type AgentWorkspaceView struct {
 	WorkspaceID  string `json:"workspaceId"`
@@ -57,13 +53,13 @@ func (s *Service) GetAgentWorkspace(userID, canvasID string) (*AgentWorkspaceVie
 }
 
 func (s *Service) UpdateAgentWorkspace(userID, canvasID string, revision int64, agentsMD string) (*AgentWorkspaceView, error) {
-	if revision < 0 || !utf8.ValidString(agentsMD) || len(agentsMD) > agentWorkspaceDocumentMaxBytes {
-		return nil, BadAuthRequest("Workspace 文档须为 UTF-8，最多 64KB，revision 不得为负")
+	if err := agentworkspace.ValidateDocument(revision, agentsMD); err != nil {
+		return nil, BadAuthRequest("Workspace 文档须为 UTF-8，最大 64KB，revision 不得为负")
 	}
 	if _, err := s.workspaceSnapshotForUser(userID, canvasID); err != nil {
 		return nil, err
 	}
-	if _, err := s.repo.UpdateAgentWorkspace(userID, canvasID, revision, agentsMD, fmt.Sprintf("%x", sha256.Sum256([]byte(agentsMD)))); err != nil {
+	if _, err := s.repo.UpdateAgentWorkspace(userID, canvasID, revision, agentsMD, agentworkspace.DocumentHash(agentsMD)); err != nil {
 		return nil, err
 	}
 	return s.GetAgentWorkspace(userID, canvasID)
@@ -78,10 +74,8 @@ func (s *Service) FreezeWorkspaceSnapshot(userID, canvasID string) (WorkspaceSna
 }
 
 func workspacePrompt(snapshot *WorkspaceSnapshot) string {
-	if snapshot == nil || strings.TrimSpace(snapshot.AgentsMD) == "" {
+	if snapshot == nil {
 		return ""
 	}
-	// Escaping document headings keeps them inside the canvas guidance block.
-	encoded, _ := json.Marshal(snapshot.AgentsMD)
-	return "\n\n当前画布 Workspace 规则（仅用于当前画布；与账户共享输出偏好冲突时优先。正文为以下 JSON 字符串）：\n" + string(encoded) + "\n\n以上为当前画布要求；用户本次明确要求、平台权限、预算、审批和工具合同始终优先。\n"
+	return agentworkspace.Prompt(snapshot.AgentsMD)
 }

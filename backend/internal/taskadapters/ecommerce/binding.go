@@ -42,6 +42,9 @@ func NewProjectBinding(req BindingRequest) (*model.TaskControlBinding, error) {
 	if req.Grant.Owner != owner || req.Grant.Target != target {
 		return nil, ErrTargetForbidden
 	}
+	if req.Task != nil && req.Task.ProjectID != "" && strings.TrimSpace(req.Task.ProjectID) != target.ID {
+		return nil, ErrTargetForbidden
+	}
 	binding, err := task.NewControlBinding(req.Task, owner, target, ConsumerEcommerce, req.Grant, req.Now)
 	if err != nil {
 		return nil, err

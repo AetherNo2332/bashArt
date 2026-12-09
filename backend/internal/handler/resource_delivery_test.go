@@ -94,3 +94,24 @@ func TestServeResourceDeliveryStreamsPlatformBytesAndRangeMetadata(t *testing.T)
 		t.Fatalf("content-disposition = %q", recorder.Header().Get("Content-Disposition"))
 	}
 }
+
+func TestResourceFileRefererPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		referer string
+		site    string
+		want    bool
+	}{
+		{"https://canvas.example/workbench", "same-origin", true},
+		{"", "none", true},
+		{"https://canvas.example.other/workbench", "same-site", false},
+		{"https://canvas.example@other.example/workbench", "", false},
+		{"", "cross-site", false},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "https://canvas.example/api/resources/r/file", nil)
+		req.Header.Set("Referer", tc.referer)
+		req.Header.Set("Sec-Fetch-Site", tc.site)
+		if got := sameSiteResourceRequest(req); got != tc.want {
+			t.Errorf("referer=%q site=%q allowed=%t, want %t", tc.referer, tc.site, got, tc.want)
+		}
+	}
+}

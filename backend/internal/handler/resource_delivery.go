@@ -5,7 +5,10 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/service"
@@ -23,7 +26,40 @@ func resourceAccessOptions(c *gin.Context) service.ResourceAccessOptions {
 		Purpose:      purpose,
 		Variant:      variant,
 		DescribeOnly: c.Query("access") == "1",
+		Session:      sessionCookie(c),
 	}
+}
+
+func sameSiteResourceRequest(r *http.Request) bool {
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		return false
+	}
+	raw := r.Referer()
+	if raw == "" {
+		return true
+	}
+	referer, err := url.Parse(raw)
+	return err == nil && (referer.Scheme == "http" || referer.Scheme == "https") &&
+		referer.User == nil && strings.EqualFold(referer.Host, r.Host)
+}
+
+func authorizeResourceFileLink(c *gin.Context, svc *service.Service, options *service.ResourceAccessOptions) error {
+	if !sameSiteResourceRequest(c.Request) {
+		return service.Forbidden("禁止跨站读取资源")
+	}
+	expires, signature := c.Query("expires"), c.Query("signature")
+	if expires == "" && signature == "" {
+		return nil
+	}
+	if err := svc.VerifySessionResourceAccess(c.Param("id"), expires, signature, *options); err != nil {
+		return err
+	}
+	seconds, err := strconv.ParseInt(expires, 10, 64)
+	if err != nil {
+		return service.Forbidden("资源访问链接无效")
+	}
+	options.ExpiresAt = time.Unix(seconds, 0)
+	return nil
 }
 
 // serveResourceDelivery is the only HTTP byte/redirect executor. Authorization and

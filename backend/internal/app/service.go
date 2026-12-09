@@ -34,7 +34,6 @@ import (
 	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
-	ecommerceadapter "yingce/backend/internal/taskadapters/ecommerce"
 	"yingce/backend/internal/tools"
 	"yingce/backend/internal/workbench"
 )
@@ -121,11 +120,6 @@ type Service struct {
 	canvasResultSink         *canvasadapter.ResultSink
 	canvasResultSinkErr      error
 	canvasResultRouter       *taskmod.SinkRouter
-	ecommerceTargetRegistry  *authz.Registry
-	ecommerceTargetErr       error
-	ecommerceResultSink      *ecommerceadapter.ResultSink
-	ecommerceResultSinkErr   error
-	ecommerceResultRouter    *taskmod.SinkRouter
 	observability            *observability.Aggregator
 	observabilityExporter    *observability.Exporter
 	mediaBatchMu             sync.Mutex

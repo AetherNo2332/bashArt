@@ -518,11 +518,8 @@ func (r *Repository) DeleteAssetsAndResources(userID string, assetIDs []string, 
 		if r.Dialect() == "postgres" {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
-		if err := query.Find(&ownedAssets).Error; err != nil {
+		if err := prepareAssetDeletion(tx, query, userID, assetIDs, &ownedAssets); err != nil {
 			return err
-		}
-		if len(assetIDs) == 0 || len(ownedAssets) != len(assetIDs) {
-			return gorm.ErrRecordNotFound
 		}
 		if deleteReferencedResources {
 			// 彻底删除：移除被删资源的画布历史索引，让删除 worker 可以释放物理对象；

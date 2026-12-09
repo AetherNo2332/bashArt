@@ -1021,7 +1021,7 @@ func cloudAgentImageContentParts(inspections ...cloudAgentImageInspection) []any
 			receipt = []byte(`{"nodeId":""}`)
 		}
 		parts = append(parts,
-			map[string]any{"type": "text", "text": cloudAgentImageCaption(index) + string(receipt)},
+			map[string]any{"type": "text", "text": provider.VisionImageCaption(index) + string(receipt)},
 			map[string]any{"type": "image_url", "image_url": map[string]any{"url": inspection.ImageURL}},
 		)
 	}

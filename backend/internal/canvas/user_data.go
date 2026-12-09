@@ -124,7 +124,7 @@ func (s *Service) UpsertUserAsset(userID string, raw json.RawMessage) (UserDataS
 			return err
 		}
 		if err := s.repo.UpsertAsset(&asset); err != nil {
-			return err
+			return userAssetWriteError(err)
 		}
 		if existingErr != nil {
 			s.host.RecordActivity(userID, "asset", 1)
@@ -186,7 +186,7 @@ func (s *Service) ReplaceUserAssets(userID string, req AssetsSyncRequest) ([]jso
 			return err
 		}
 		if err := s.repo.ReplaceAssets(userID, assets); err != nil {
-			return err
+			return userAssetWriteError(err)
 		}
 		if len(assets) > 0 {
 			s.host.RecordActivity(userID, "asset", len(assets))
@@ -197,6 +197,13 @@ func (s *Service) ReplaceUserAssets(userID string, req AssetsSyncRequest) ([]jso
 		return nil, err
 	}
 	return s.UserAssets(userID)
+}
+
+func userAssetWriteError(err error) error {
+	if errors.Is(err, repository.ErrTaskMediaCleaned) {
+		return kernel.NewAppError(http.StatusGone, "作品已被用户清理")
+	}
+	return err
 }
 
 func (s *Service) UserCanvasProjects(userID string) ([]json.RawMessage, error) {

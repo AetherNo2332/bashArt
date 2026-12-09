@@ -1,4 +1,4 @@
-import type { GenerationTask } from "@/services/api/task-center";
+import { taskPosterURL, taskPreviewURL, type GenerationTask } from "@/services/api/task-center";
 
 export type GenerationNoticeKind = "image" | "video" | "audio" | "storyboard" | "render";
 
@@ -18,9 +18,8 @@ export function generationNoticeKind(task: Pick<GenerationTask, "type" | "operat
 }
 
 /** 通知缩略图：视频只用封面，不在通知里加载视频本体。 */
-export function generationNoticeThumbnail(task: Pick<GenerationTask, "previewUrl" | "previewKind" | "previewPosterUrl">) {
-    if (task.previewKind === "video") return task.previewPosterUrl || "";
-    return task.previewUrl || "";
+export function generationNoticeThumbnail(task: Pick<GenerationTask, "previewMedia" | "previewKind" | "previewPosterMedia">) {
+    return (task.previewKind === "video" ? taskPosterURL(task) : taskPreviewURL(task)) || "";
 }
 
 export function generationNoticePromptExcerpt(prompt: string | undefined, maxLength = 48) {

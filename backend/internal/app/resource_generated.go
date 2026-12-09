@@ -103,6 +103,7 @@ func (s *Service) persistGeneratedMediaValueMode(userID string, value interface{
 				item["url"] = resourceURL
 				item["storageKey"] = "resource:" + resource.ID
 				item["resourceId"] = resource.ID
+				item["mediaDescriptor"] = assets.StoredMediaDescriptor(resource)
 				item["bytes"] = resource.Size
 				item["mimeType"] = resource.MimeType
 				item["width"] = resource.Width

@@ -1,0 +1,37 @@
+{
+    "EventSource": {},
+    "WebSocket": {
+        "src/services/canvas-realtime-client.ts": 1
+    },
+    "sseAccept": {
+        "src/sdk/agent/client.ts": 1,
+        "src/services/api/agent.ts": 1,
+        "src/services/api/image-streaming.ts": 3
+    },
+    "uploadResourceFile": {
+        "src/components/canvas/canvas-character-reference-modal.tsx": 2,
+        "src/lib/plugins/builtin/editor/editor-asset-ingest.tsx": 3,
+        "src/pages/admin/workbench-tools/workbench-tools-page.tsx": 2,
+        "src/pages/canvas/index.tsx": 2,
+        "src/pages/canvas/use-canvas-upload.ts": 2,
+        "src/pages/ecommerce/image-transfer.ts": 3,
+        "src/pages/ecommerce/result-canvas.tsx": 2,
+        "src/pages/projects/studio/cast-voice.tsx": 2,
+        "src/pages/projects/studio/panels.tsx": 2,
+        "src/pages/projects/studio/segment-references.tsx": 2,
+        "src/pages/workbench/image-workbench-page.tsx": 2,
+        "src/services/agent-image-preview.ts": 2,
+        "src/services/api/generation-task.ts": 3,
+        "src/services/api/resources.ts": 1,
+        "src/services/ark-asset-upload.ts": 2,
+        "src/services/drama-asset-import.ts": 2,
+        "src/services/file-storage.ts": 2,
+        "src/services/image-storage.ts": 2,
+        "src/services/user-data-sync-media.ts": 3
+    },
+    "getResourceBlob": {
+        "src/services/api/resources.ts": 1,
+        "src/services/audio-sample-rate-probe.ts": 1,
+        "src/services/resource-blob-cache.ts": 2
+    }
+}

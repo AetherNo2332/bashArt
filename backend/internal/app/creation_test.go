@@ -33,9 +33,13 @@ func creationTestServiceOnDatabase(t *testing.T, db *gorm.DB) (*Service, *gorm.D
 	if err = db.AutoMigrate(database.Models()...); err != nil {
 		t.Fatal(err)
 	}
+	if err = db.AutoMigrate(&model.TaskControlBinding{}); err != nil {
+		t.Fatal(err)
+	}
 	s := &Service{
 		repo: repository.New(db), dataDir: t.TempDir(),
 	}
+	s.SetTaskControl(testTaskControlGrantor{})
 	t.Cleanup(func() {
 		_ = sqlDB.Close()
 	})

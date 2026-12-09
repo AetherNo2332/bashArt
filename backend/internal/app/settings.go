@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/storage"
 )
@@ -367,20 +368,15 @@ func (s *Service) encryptSettingSecret(value string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	block, err := aes.NewCipher(key)
+	return assets.SealSettingValue(key, encryptedSettingPrefix, value)
+}
+
+func (s *Service) sealTaskMedia(task *model.Task, descriptor assets.MediaDescriptor, plan assets.DirectPlan) (assets.MediaDescriptor, error) {
+	key, err := s.settingsEncryptionKey()
 	if err != nil {
-		return "", err
+		return assets.MediaDescriptor{}, err
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", err
-	}
-	ciphertext := gcm.Seal(nil, nonce, []byte(value), nil)
-	return encryptedSettingPrefix + base64.RawStdEncoding.EncodeToString(append(nonce, ciphertext...)), nil
+	return assets.SealTaskMedia(key, task.UserID, task.ID, descriptor, plan)
 }
 
 func (s *Service) decryptSettingSecret(value string) (string, error) {

@@ -30,7 +30,7 @@ func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.ResourceAccessBatch(user.ID, req)
+		result, err := svc.ResourceAccessBatch(user.ID, req, sessionCookie(c))
 		if err != nil {
 			failService(c, err)
 			return

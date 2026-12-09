@@ -25,7 +25,6 @@ type CreateProjectRequest struct {
 	DefaultImageModel string `json:"defaultImageModel"`
 	DefaultVideoModel string `json:"defaultVideoModel"`
 }
-
 type UpdateProjectRequest struct {
 	Name              string  `json:"name"`
 	Type              string  `json:"type"`
@@ -39,14 +38,12 @@ type UpdateProjectRequest struct {
 	DefaultVideoModel *string `json:"defaultVideoModel"`
 	Status            string  `json:"status"`
 }
-
 type CreateProjectUnitRequest struct {
 	Kind       string `json:"kind"`
 	Title      string `json:"title"`
 	SourceText string `json:"sourceText"`
 	Position   int    `json:"position"`
 }
-
 type UpdateProjectUnitRequest struct {
 	Title      string `json:"title"`
 	SourceText string `json:"sourceText"`
@@ -614,6 +611,9 @@ func (s *Service) UnlinkCanvasProject(userID string, projectID string, canvasID 
 func IsProjectNotFound(err error) bool {
 	return errors.Is(err, gorm.ErrRecordNotFound)
 }
+
+// Projects 返回项目域服务；镜头与素材候选规则已迁入 internal/project。
+func (s *Service) Projects() *projectmod.Service { return projectmod.NewService(s.repo) }
 
 // 任务仍以画布 ID 作为 projectId；写入前必须解析到业务项目并阻止归档项目继续生成。
 func (s *Service) ensureTaskProjectActive(userID string, canvasOrProjectID string) error {

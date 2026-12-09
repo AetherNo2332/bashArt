@@ -5,7 +5,7 @@ import { AlertCircle, RotateCcw } from "lucide-react";
 
 import { MediaPreview } from "@/components/media-preview";
 import { generationTaskShowsProgress, generationTaskStageLabel } from "@/lib/generation-task-display";
-import type { GenerationTask } from "@/services/api/task-center";
+import { taskPosterURL, taskPreviewURL, type GenerationTask } from "@/services/api/task-center";
 import type { AiConfig } from "@/stores/use-config-store";
 import { formatModelName, isTaskActive, isTaskFailed, isTaskRetryBlocked, taskAttentionReason, TaskDate, taskKindIcon, TaskStatusPill, taskTone } from "./task-shared";
 import { TaskVideoThumbnail } from "./task-video-thumbnail";
@@ -18,7 +18,8 @@ export function TaskGridCard({ task, effectiveConfig, actingId, onOpen, onRetry 
     const failed = isTaskFailed(task);
     const retryBlocked = isTaskRetryBlocked(task);
     const isVideo = task.previewKind === "video";
-    const thumbnailUrl = isVideo ? task.previewPosterUrl : task.previewUrl;
+    const previewUrl = taskPreviewURL(task);
+    const thumbnailUrl = isVideo ? taskPosterURL(task) : previewUrl;
     const stageLabel = generationTaskStageLabel(task);
     const showsProgress = generationTaskShowsProgress(task);
     const Icon = taskKindIcon(task);
@@ -27,8 +28,8 @@ export function TaskGridCard({ task, effectiveConfig, actingId, onOpen, onRetry 
             <div className="task-center-card-media">
                 {thumbnailUrl ? (
                     <MediaPreview src={thumbnailUrl} kind="image" loading="lazy" fallbackLabel={t("library.tasks.row.previewUnavailable")} />
-                ) : isVideo && task.previewUrl ? (
-                    <TaskVideoThumbnail src={task.previewUrl} />
+                ) : isVideo && previewUrl ? (
+                    <TaskVideoThumbnail src={previewUrl} />
                 ) : (
                     <span className="task-center-card-placeholder" aria-hidden="true">
                         {failed ? <AlertCircle /> : <Icon />}

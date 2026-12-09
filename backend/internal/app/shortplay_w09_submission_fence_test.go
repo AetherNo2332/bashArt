@@ -30,7 +30,7 @@ func TestW09LateSubmitFailurePreservesReplacement(t *testing.T) {
 				if err := db.Model(&job).Update("updated_at", time.Now().Add(-10*time.Minute)).Error; err != nil {
 					t.Fatal(err)
 				}
-				if err := svc.failOrphanedShortplayJob(&job, "结果待核对，未自动重发"); err != nil {
+				if err := shortplayDomain(t, svc).FailOrphanedJob(&job, "结果待核对，未自动重发"); err != nil {
 					t.Fatal(err)
 				}
 				replacement := job
@@ -48,16 +48,16 @@ func TestW09LateSubmitFailurePreservesReplacement(t *testing.T) {
 				}
 				return nil, err
 			})
-			var run shortplayImageJobRun
+			var run shortplay.JobRun
 			if kind == shortplay.JobAssetImage {
-				run = svc.runShortplayAssetImageJob(context.Background(), &job)
+				run = shortplayDomain(t, svc).RunAssetImageJob(context.Background(), &job)
 			} else {
-				run = svc.runShortplayAssetAudioJob(&job)
+				run = shortplayDomain(t, svc).RunAssetAudioJob(&job)
 			}
 			if run.Status != shortplay.JobFailed {
 				t.Fatalf("late submit = %+v", run)
 			}
-			if err := svc.finishShortplayJob(&job, run.Status, run.LastError, run.Payload); err != nil {
+			if err := shortplayDomain(t, svc).FinishJob(&job, run.Status, run.LastError, run.Payload); err != nil {
 				t.Fatal(err)
 			}
 			asset, err := svc.repo.ShortplayAssetByID(job.ShortplayID, 1)
@@ -95,9 +95,9 @@ func TestW09SubmitFailureSettlesJobAndAssetTogether(t *testing.T) {
 				return nil, errors.New("injected admission failure")
 			})
 			if kind == shortplay.JobAssetImage {
-				svc.tickShortplayAssetImages(context.Background())
+				shortplayDomain(t, svc).TickAssetImages(context.Background())
 			} else {
-				svc.tickShortplayAssetAudio(context.Background())
+				shortplayDomain(t, svc).TickAssetAudio(context.Background())
 			}
 			stored := loadShortplayJob(t, db, job.ID)
 			asset, err := svc.repo.ShortplayAssetByID(job.ShortplayID, 1)

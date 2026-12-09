@@ -1,7 +1,8 @@
 import { saveAs } from "file-saver";
 
 import { createZip } from "@/lib/zip";
-import { getResourceBlob, resolveResourceUrl, resourceFileUrl } from "@/services/api/resources";
+import { resolveResourceUrl, resourceFileUrl } from "@/services/api/resources";
+import { getImageBlob } from "@/services/image-storage";
 import { apiBaseURL } from "@/services/api/request";
 import { createClientUUID } from "@/lib/client-id";
 import { getActiveUserScope } from "@/lib/user-scope";
@@ -71,7 +72,7 @@ async function imageBlob(assetId: string): Promise<Blob> {
     const asset = useAssetStore.getState().assets.find((item) => item.id === assetId && item.kind === "image");
     if (!asset || asset.kind !== "image") throw new Error("图片尚未保存到资产库，请稍后重试");
     if (asset.data.storageKey) {
-        const stored = await getResourceBlob(asset.data.storageKey, "ecommerce-export");
+        const stored = await getImageBlob(asset.data.storageKey, "ecommerce-export");
         if (stored) return stored;
     }
     const url = asset.data.storageKey ? resolveResourceUrl(asset.data.storageKey) : asset.data.dataUrl;

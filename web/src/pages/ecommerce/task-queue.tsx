@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { parseBackendGenerationResult } from "@/services/api/generation-task";
 import { listEcommerceProjectPage, projectPlan, type EcommerceProject } from "@/services/api/ecommerce";
 import { resolveResourceVariantUrl } from "@/services/api/resources";
-import { listGenerationTasks, type GenerationTask } from "@/services/api/task-center";
+import { listGenerationTasks, taskPreviewURL, type GenerationTask } from "@/services/api/task-center";
 
 type QueueRow = { project: EcommerceProject; imageId: string; index: number; task?: GenerationTask };
 const finished = (task?: GenerationTask) => task?.status === "succeeded";
@@ -19,7 +19,7 @@ function taskThumbnail(task?: GenerationTask) {
     } catch {
         /* Older task results may not contain parseable JSON. */
     }
-    return task.previewUrl || "";
+    return taskPreviewURL(task) || "";
 }
 
 /** activeCount：当前项目正在生成的图片数，按钮角标实时显示，不必先打开面板。 */

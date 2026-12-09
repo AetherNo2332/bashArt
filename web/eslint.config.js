@@ -1,4 +1,5 @@
 import babelParser from "@babel/eslint-parser";
+import { browserBoundaryRule } from "./scripts/browser-boundary-rule.mjs";
 
 // 这不是风格检查。只锁已经退场的 AntD 用法，防止 Empty / 静态 Modal.confirm 再长回来。
 // 用 Babel 解析 TS/TSX：typescript-eslint 8 在 TypeScript 7 上会直接拒绝启动。
@@ -37,6 +38,7 @@ export default [
         files: ["src/**/*.{ts,tsx}", "test/**/*.{ts,tsx,mjs}"],
         plugins: {
             "react-hooks": commentCompatPlugin,
+            "browser-boundary": { rules: { transports: browserBoundaryRule } },
         },
         linterOptions: {
             reportUnusedDisableDirectives: "off",
@@ -54,6 +56,7 @@ export default [
             },
         },
         rules: {
+            "browser-boundary/transports": "error",
             "no-restricted-imports": [
                 "error",
                 {

@@ -2,55 +2,38 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "bun:test";
-import {
-    EVENT_BUS_BACKOFF_BASE_MS,
-    EVENT_BUS_BACKOFF_MAX_MS,
-    EVENT_BUS_CONNECT_TIMEOUT_MS,
-    EVENT_BUS_HEARTBEAT_FRAME,
-    EVENT_BUS_JITTER,
-    EVENT_BUS_RETRY_AFTER_CAP_MS,
-    EVENT_BUS_SSE_HEARTBEAT_TIMEOUT_MS,
-    EVENT_BUS_WS_HEARTBEAT_TIMEOUT_MS,
-} from "@/services/event-bus/constants";
+import { SSE_MEDIA_TYPE, SSE_PROTOCOL } from "@/services/event-bus/frame";
 import * as facade from "@/services/event-bus";
 import { createSSEParser } from "@/services/event-bus/sse-parser";
 
 describe("event-bus 跨端常量契约", () => {
-    it("默认值与 golden 快照一致（§5.3，任一侧改默认值必须同步改本测试）", () => {
-        expect(EVENT_BUS_SSE_HEARTBEAT_TIMEOUT_MS).toBe(45_000);
-        expect(EVENT_BUS_WS_HEARTBEAT_TIMEOUT_MS).toBe(45_000);
-        expect(EVENT_BUS_CONNECT_TIMEOUT_MS).toBe(45_000);
-        expect(EVENT_BUS_BACKOFF_BASE_MS).toBe(500);
-        expect(EVENT_BUS_BACKOFF_MAX_MS).toBe(30_000);
-        expect(EVENT_BUS_JITTER).toBe(0.2);
-        expect(EVENT_BUS_RETRY_AFTER_CAP_MS).toBe(300_000);
-        expect(EVENT_BUS_HEARTBEAT_FRAME).toBe(": heartbeat");
+    it("frame 协议默认值与 golden 快照一致（§5.3，任一侧改默认值必须同步改本测试）", () => {
+        expect(SSE_MEDIA_TYPE).toBe("text/event-stream");
+        expect(SSE_PROTOCOL.heartbeatIntervalMs).toBe(15_000);
+        expect(SSE_PROTOCOL.heartbeatFrame).toBe(": heartbeat\n\n");
+        expect(SSE_PROTOCOL.writeTimeoutMs).toBe(10_000);
+        expect(SSE_PROTOCOL.watchdogMs).toBe(45_000);
+        expect(SSE_PROTOCOL.retryBaseMs).toBe(500);
+        expect(SSE_PROTOCOL.retryMaxMs).toBe(30_000);
+        expect(SSE_PROTOCOL.retryJitter).toBe(0.2);
+        expect(SSE_PROTOCOL.cursorQuery).toBe("after");
+        expect(SSE_PROTOCOL.cursorHeader).toBe("Last-Event-ID");
     });
 
-    it("建连超时与 watchdog 同源", () => {
-        expect(EVENT_BUS_CONNECT_TIMEOUT_MS).toBe(EVENT_BUS_SSE_HEARTBEAT_TIMEOUT_MS);
-        expect(EVENT_BUS_CONNECT_TIMEOUT_MS).toBe(EVENT_BUS_WS_HEARTBEAT_TIMEOUT_MS);
+    it("watchdog 至少是心跳间隔的三倍，避免心跳误触发重连", () => {
+        expect(SSE_PROTOCOL.watchdogMs).toBeGreaterThanOrEqual(3 * SSE_PROTOCOL.heartbeatIntervalMs);
     });
 
-    it("门面 re-export 全部消费者入口", () => {
+    it("门面 re-export 全部消费者入口与协议常量", () => {
         expect(typeof facade.createSSETransport).toBe("function");
         expect(typeof facade.createWSTransport).toBe("function");
         expect(typeof facade.createEventBusClient).toBe("function");
-    });
-
-    it("门面 re-export 全部契约常量", () => {
-        expect(facade.EVENT_BUS_SSE_HEARTBEAT_TIMEOUT_MS).toBe(EVENT_BUS_SSE_HEARTBEAT_TIMEOUT_MS);
-        expect(facade.EVENT_BUS_WS_HEARTBEAT_TIMEOUT_MS).toBe(EVENT_BUS_WS_HEARTBEAT_TIMEOUT_MS);
-        expect(facade.EVENT_BUS_CONNECT_TIMEOUT_MS).toBe(EVENT_BUS_CONNECT_TIMEOUT_MS);
-        expect(facade.EVENT_BUS_BACKOFF_BASE_MS).toBe(EVENT_BUS_BACKOFF_BASE_MS);
-        expect(facade.EVENT_BUS_BACKOFF_MAX_MS).toBe(EVENT_BUS_BACKOFF_MAX_MS);
-        expect(facade.EVENT_BUS_JITTER).toBe(EVENT_BUS_JITTER);
-        expect(facade.EVENT_BUS_RETRY_AFTER_CAP_MS).toBe(EVENT_BUS_RETRY_AFTER_CAP_MS);
-        expect(facade.EVENT_BUS_HEARTBEAT_FRAME).toBe(EVENT_BUS_HEARTBEAT_FRAME);
+        expect(facade.SSE_MEDIA_TYPE).toBe(SSE_MEDIA_TYPE);
+        expect(facade.SSE_PROTOCOL).toBe(SSE_PROTOCOL);
     });
 
     it("心跳帧只作注释识别，不投递为业务事件", () => {
-        expect(createSSEParser().push(`${EVENT_BUS_HEARTBEAT_FRAME}\n\n`)).toEqual([]);
+        expect(createSSEParser().push(SSE_PROTOCOL.heartbeatFrame)).toEqual([]);
     });
 });
 

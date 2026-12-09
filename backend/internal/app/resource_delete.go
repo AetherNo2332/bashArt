@@ -56,8 +56,8 @@ func (s *Service) deleteUserAssetsWithResources(userID string, ids []string, pur
 
 	resourceIDs := map[string]struct{}{}
 	for _, asset := range assetRecords {
-		if err := collectOwnedAssetDocumentReferences(asset.PayloadJSON, resourceIDs); err != nil {
-			return BadAuthRequest("素材数据无法解析，已停止删除以避免误删文件")
+		if err := s.collectAssetDeletionResources(asset, resourceIDs); err != nil {
+			return err
 		}
 	}
 	for _, version := range versions {
@@ -158,6 +158,9 @@ func resourceDeletionJobs(userID string, physicalObjects map[string]*model.Resou
 	jobs := make([]model.ResourceDeletionJob, 0, len(keys))
 	for _, key := range keys {
 		resource := physicalObjects[key]
+		if !assets.HasStoredMediaObject(resource.ObjectKey, resource.IngestMode == model.ResourceIngestModeDirect) {
+			continue
+		}
 		jobs = append(jobs, model.ResourceDeletionJob{
 			ID: newID(), UserID: userID, ResourceID: resource.ID,
 			Provider: resource.Provider, Endpoint: resource.Endpoint, Bucket: resource.Bucket,

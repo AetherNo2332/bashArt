@@ -1,6 +1,7 @@
 package app
 
 import (
+	agentworkspace "yingce/backend/internal/agent/workspace"
 	"yingce/backend/internal/agentprofiles"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -29,7 +30,8 @@ func (scope AgentContextScope) memoryKey() model.AgentScopeMemoryKey {
 }
 
 func (s *Service) LoadAgentContextSnapshot(scope AgentContextScope, policy AgentContextPolicy) (AgentContextSnapshot, error) {
-	if scope.Business.ID == "" || scope.Business.Type == "" {
+	durable := agentworkspace.Scope{OwnerID: scope.UserID, BusinessType: scope.Business.Type, BusinessID: scope.Business.ID}
+	if err := durable.Validate(); err != nil {
 		return AgentContextSnapshot{}, BadAuthRequest("Agent 上下文缺少明确业务范围")
 	}
 	prefs, err := s.AgentSharedPreferences(scope.UserID)

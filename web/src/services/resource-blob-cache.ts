@@ -1,7 +1,7 @@
 import localforage from "localforage";
 
 import { getActiveUserScope } from "@/lib/user-scope";
-import { getResourceBlob, resourceIdFromStorageKey } from "@/services/api/resources";
+import { getResourceBlob, resourceIdFromStorageKey, type ResourceAccessPurpose } from "@/services/api/resources";
 
 type ResourceCacheMeta = {
     key: string;
@@ -65,6 +65,7 @@ export async function cacheResourceObjectUrl(storageKey: string) {
     if (!target) return "";
     const cached = await readCachedObjectUrl(target);
     if (cached) return cached;
+    if (isDirectMediaStorageKey(storageKey)) return "";
 
     const blob = await getOrDownloadResourceBlob(storageKey, target);
     return blob ? objectUrl(target.key, blob) : "";
@@ -98,38 +99,47 @@ export async function primeResourceBlobCache(storageKey: string, blob: Blob) {
     return url;
 }
 
-export async function getCachedResourceBlob(storageKey: string) {
+export async function getCachedResourceBlob(storageKey: string, purpose?: ResourceAccessPurpose) {
     const target = await cacheTarget(storageKey);
     if (!target) return null;
     const sessionBlob = sessionBlobs.get(target.key);
     if (sessionBlob) return sessionBlob;
-    const cached = await blobStore.getItem<Blob>(target.key);
+    const cached = await blobStore.getItem<Blob>(target.key).catch((error: unknown) => {
+        if (isDirectMediaStorageKey(storageKey)) throw error;
+        console.warn("无法读取资源缓存，将从站点读取", error);
+        return null;
+    });
     if (cached) {
         sessionBlobs.set(target.key, cached);
         touchCacheMetaSafely(target);
         return cached;
     }
-    const blob = await getOrDownloadResourceBlob(storageKey, target);
+    if (isDirectMediaStorageKey(storageKey)) return null;
+    const blob = await getOrDownloadResourceBlob(storageKey, target, purpose);
     if (blob) objectUrl(target.key, blob);
     return blob;
 }
 
-async function getOrDownloadResourceBlob(storageKey: string, target: ResourceCacheMeta) {
+export function isDirectMediaStorageKey(storageKey?: string) {
+    return Boolean(storageKey && /^direct-media:[A-Za-z0-9_-]{1,80}$/.test(storageKey));
+}
+
+async function getOrDownloadResourceBlob(storageKey: string, target: ResourceCacheMeta, purpose?: ResourceAccessPurpose) {
     const sessionBlob = sessionBlobs.get(target.key);
     if (sessionBlob) return sessionBlob;
     const pending = blobInFlight.get(target.key);
     if (pending) return pending;
 
     const generation = cacheGeneration;
-    const task = withDownloadSlot(() => downloadResourceBlob(storageKey, target, generation)).finally(() => {
+    const task = withDownloadSlot(() => downloadResourceBlob(storageKey, target, generation, purpose)).finally(() => {
         if (blobInFlight.get(target.key) === task) blobInFlight.delete(target.key);
     });
     blobInFlight.set(target.key, task);
     return task;
 }
 
-async function downloadResourceBlob(storageKey: string, target: ResourceCacheMeta, generation: number) {
-    const blob = await getResourceBlob(storageKey);
+async function downloadResourceBlob(storageKey: string, target: ResourceCacheMeta, generation: number, purpose?: ResourceAccessPurpose) {
+    const blob = await getResourceBlob(storageKey, purpose);
     if (!blob || generation !== cacheGeneration) return null;
     sessionBlobs.set(target.key, blob);
     if (blob.size <= MAX_CACHE_BYTES) await enqueuePersist(target, blob);
@@ -210,13 +220,14 @@ async function readCachedObjectUrl(target: ResourceCacheMeta) {
 }
 
 async function cacheTarget(storageKey: string): Promise<ResourceCacheMeta | null> {
-    const resourceId = resourceIdFromStorageKey(storageKey);
+    const direct = isDirectMediaStorageKey(storageKey);
+    const resourceId = direct ? storageKey.slice("direct-media:".length) : resourceIdFromStorageKey(storageKey);
     if (!resourceId) return null;
     const userScope = getActiveUserScope();
     if (userScope === "guest") throw new Error("游客不能读取远程媒体缓存");
     // resource ID 是不可变资源的稳定标识，文件接口本身负责鉴权。
     // 缓存初始化不能先对每个资源读取一遍元数据，否则首屏会重新形成 N+1 请求。
-    const version = "file";
+    const version = direct ? "direct" : "file";
     return {
         key: `${userScope}:${resourceId}:${version}`,
         userScope,

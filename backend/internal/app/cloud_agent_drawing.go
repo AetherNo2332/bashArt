@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -168,31 +167,6 @@ func prepareCloudAgentDrawing(repo *repository.Repository, userID, canvasID stri
 	}
 	preview := cloudAgentApprovalPreview{Kind: "canvas_mutation", Title: "修改绘图内容", Description: fmt.Sprintf("修改 %d 项原生绘图记录", len(args.Operations)), Items: []cloudAgentApprovalPreviewItem{{Operation: "edit_drawing", NodeID: args.NodeID, NodeType: "drawing", Summary: "修改绘图中的元素或素材"}}}
 	return &cloudAgentCanvasMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: beforeJSON, BeforeSnapshotHash: hash, Preview: preview}, nil
-}
-
-func applyCloudAgentDrawing(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder cloudAgentMutationRecorder) (any, error) {
-	var out any
-	err := repo.CanvasAtomicWrite(context.Background(), userID, canvasID, func(tx *repository.Repository) error {
-		plan, err := prepareCloudAgentDrawing(tx, userID, canvasID, call)
-		if err != nil {
-			return err
-		}
-		beforeRevision := plan.Canvas.Revision
-		if err := saveCloudAgentDocument(tx, plan.Canvas, plan.Document, policy); err != nil {
-			return err
-		}
-		if recorder != nil {
-			if err := recorder(tx, cloudAgentMutationInput{UserID: userID, CanvasID: canvasID, StepID: call.ID, Operation: call.Function.Name, BeforeJSON: plan.BeforeJSON, BeforeRevision: beforeRevision, AfterRevision: plan.Canvas.Revision, Preview: &plan.Preview}); err != nil {
-				return err
-			}
-		}
-		out = map[string]any{"accepted": true, "nodeId": plan.Preview.Items[0].NodeID, "snapshotHash": cloudAgentCanvasHash(plan.Document), "preview": plan.Preview}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func cloudAgentReadDrawing(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (any, error) {

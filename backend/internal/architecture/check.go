@@ -209,7 +209,7 @@ func Check(backendRoot string, baseline Baseline) ([]Finding, error) {
 			findings = append(findings, metric)
 			continue
 		}
-		if metric.Rule == "dependency" || metric.Rule == "package_classification" || metric.Rule == "model_gorm_write" {
+		if metric.Rule == "dependency" || metric.Rule == "package_classification" || metric.Rule == "model_gorm_write" || isMediaBoundaryRule(metric.Rule) {
 			findings = append(findings, metric)
 			continue
 		}
@@ -425,8 +425,9 @@ func Scan(backendRoot string) ([]Finding, error) {
 	for _, src := range s.files {
 		out = append(out, s.fileFindings(src)...)
 	}
+	out, err = s.appendMediaBoundaryFindings(out)
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return out, err
 }
 
 func loadSources(root string) (*scanner, error) {

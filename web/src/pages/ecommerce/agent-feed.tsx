@@ -3,7 +3,7 @@ import { Check, Images, LoaderCircle, RotateCcw, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { parseBackendGenerationResult } from "@/services/api/generation-task";
 import { resolveResourceVariantUrl, resourceIdFromStorageKey } from "@/services/api/resources";
-import type { GenerationTask } from "@/services/api/task-center";
+import { taskPreviewURL, type GenerationTask } from "@/services/api/task-center";
 import type { EcommerceCreativeDirection, EcommerceDraft, EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
 import type { AiConfig } from "@/stores/use-config-store";
 import { imageTypes, labelOf } from "./catalog";
@@ -21,7 +21,7 @@ function imageSource(task?: GenerationTask) {
     } catch {
         /* Persisted previews may be unavailable for older tasks. */
     }
-    return task.previewUrl;
+    return taskPreviewURL(task);
 }
 
 export function EcommerceAgentFeed({

@@ -576,3 +576,14 @@ func (s *Service) cloudAgentRunStoreError(draft *cloudAgentRunDraft, runtimePoli
 func cloudAgentParentDefinitionMismatch(capabilities *AgentCapabilitySnapshot, id string) bool {
 	return capabilities != nil && capabilities.DefinitionID != id
 }
+
+type cloudAgentRunScope struct {
+	Workspace             *WorkspaceSnapshot
+	Skills                []cloudAgentSkill
+	ConversationID        string
+	ParentID              string
+	Prepared              *repository.CloudAgentAdmission
+	PresetLookupSnapshots []cloudAgentSkill
+	SkillMountParentID    string
+	ConversationFacts     *cloudAgentConversationFacts
+}

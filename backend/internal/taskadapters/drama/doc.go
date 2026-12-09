@@ -24,25 +24,20 @@
 // Wiring status:
 //   - Registered: cmd/server/task_runtime.go builds this authorizer
 //     (buildTaskTargetRegistry) and registers this sink with the single
-//     SinkRouter (buildTaskSinkRouter), currently with PendingMaterializer.
-//   - Not registered: Target/Submission/Binding and LeaseMaterializer are ready
-//     for the composition root, but cmd/server is outside this change slice.
-//     Coordinator assembly: pass dramaadapter.Target / dramaadapter.Submission
-//     from the drama submit path, build the binding with
-//     dramaadapter.Binding(taskRow, grant, now) right after
-//     ControlService.GrantForTarget, write it in the same transaction as the
-//     task and DramaJob rows, and replace PendingMaterializer with
-//     dramaadapter.NewMaterializer(applier) once an app-side ResultApplier
-//     exists on the drama result path.
+//     SinkRouter (buildTaskSinkRouter) using LeaseMaterializer over the app
+//     drama ResultApplier.
+//   - Wired: the drama submit path (app.persistDramaTask) mints the grant with
+//     GrantForTarget and writes Target/Submission/Binding-shaped authority in
+//     the same transaction as the task and DramaJob rows. The task row carries
+//     the same target/consumer/grant/epoch tuple so lease fencing can read it.
 //
 // Migration debt:
-//   - DRAMA-ADAPTER-02: legacy drama submission still calls
-//     CreateTask(userID, ...) and writes DramaJob rows directly, without a
-//     TaskControlBinding. It is the drama equivalent of CANVAS-SUBMIT-01 and
-//     exits in R6 cleanup; this package must not be used to deepen that bypass.
-//     internal/drama.NewControlBinding plus GrantForTarget are the intended
-//     construction path for the replacement submission.
-//   - DRAMA-MATERIALIZER-01: PendingMaterializer fails closed until the drama
-//     result write path is moved behind ExecutionLease; the real materializer
-//     exits in R6 cleanup. Do not replace it with a success stub.
+//   - DRAMA-ADAPTER-02: legacy drama submissions still call
+//     CreateTask(userID, ...); the production path now writes a
+//     TaskControlBinding in the task transaction, but this package must not be
+//     used to deepen any binding-free bypass.
+//   - DRAMA-MATERIALIZER-01: PendingMaterializer stays as the fail-closed
+//     default for fixtures; the composition root must keep wiring
+//     LeaseMaterializer. Do not replace the fail-closed default with a success
+//     stub.
 package drama

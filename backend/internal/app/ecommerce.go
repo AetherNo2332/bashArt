@@ -1,17 +1,97 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/ecommercecatalog"
+	"yingce/backend/internal/ecommerceknowledge"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
+
+// ecommerceKnowledgeService and ecommerceDownloads build the domain services
+// per call: both are stateless apart from the repository and host ports, so the
+// facade holds no extra mutable state. Domain packages own the rules.
+func (s *Service) ecommerceKnowledgeService() *ecommerceknowledge.Service {
+	return ecommerceknowledge.NewService(s.repo, s.RequireAdmin, func(fn func(tx ecommerceknowledge.Store) error) error {
+		return s.repo.Transaction(func(tx *repository.Repository) error { return fn(tx) })
+	})
+}
+
+func (s *Service) ecommerceDownloads() *ecommercecatalog.AssetDownloads {
+	return ecommercecatalog.NewAssetDownloads(s.repo, s.OpenResource)
+}
+
+func (s *Service) EcommerceKnowledgeStats() (map[string]any, error) {
+	return s.ecommerceKnowledgeService().Stats()
+}
+
+func (s *Service) EcommerceKnowledgeEntryPage(actor *model.User, keyword, status string, page, limit int) (map[string]any, error) {
+	return s.ecommerceKnowledgeService().EntryPage(actor, keyword, status, page, limit)
+}
+
+func (s *Service) ReviewEcommerceKnowledgeEntry(actor *model.User, id, status string) error {
+	return s.ecommerceKnowledgeService().ReviewEntry(actor, id, status)
+}
+
+func (s *Service) SetEcommerceKnowledgeSourceEnabled(actor *model.User, id string, enabled bool) error {
+	return s.ecommerceKnowledgeService().SetSourceEnabled(actor, id, enabled)
+}
+
+func (s *Service) SyncEcommerceKnowledge(ctx context.Context, actor *model.User) (map[string]any, error) {
+	return s.ecommerceKnowledgeService().Sync(ctx, actor)
+}
+
+// EcommerceKnowledgeBundleReport stays an alias so cmd/server bootstrapping
+// keeps one stable report contract while the domain package owns installation.
+type EcommerceKnowledgeBundleReport = ecommerceknowledge.BundleReport
+
+const ecommerceKnowledgeBundleReceiptKey = ecommerceknowledge.BundleReceiptKey
+
+// industryTaxonomySourceID is read by the creative context and tests; the
+// catalog owns its value.
+const industryTaxonomySourceID = ecommercecatalog.TaxonomySourceID
+
+func (s *Service) EnsureBundledEcommerceKnowledge() (*EcommerceKnowledgeBundleReport, error) {
+	return s.ecommerceKnowledgeService().EnsureBundle()
+}
+
+// IndustryTaxonomyReport stays an alias so the composition root keeps one
+// bootstrap report contract while the domain package owns installation.
+type IndustryTaxonomyReport = ecommerceknowledge.IndustryTaxonomyReport
+
+// industryBranchKnowledge feeds the per-entry editorial bootstrap that stays
+// in this package; the catalog owns the shipped rows.
+func industryBranchKnowledge() []model.EcommerceKnowledgeEntry {
+	return ecommercecatalog.IndustryBranchKnowledgeEntries()
+}
+
+func (s *Service) EnsureIndustryTaxonomyKnowledge() (*IndustryTaxonomyReport, error) {
+	return s.ecommerceKnowledgeService().EnsureIndustryTaxonomy()
+}
+
+func (s *Service) EcommerceIndustryCoverage() (map[string]any, error) {
+	return s.ecommerceKnowledgeService().IndustryCoverage()
+}
+
+func (s *Service) EcommerceIndustryCategories(actor *model.User, parent, query string, page, limit int) (map[string]any, error) {
+	return s.ecommerceKnowledgeService().IndustryCategories(actor, parent, query, page, limit)
+}
+
+func (s *Service) EcommerceDownloadResources(userID string, ids []string) ([]model.Resource, error) {
+	return s.ecommerceDownloads().Resources(userID, ids)
+}
+
+func (s *Service) WriteEcommerceDownload(ctx context.Context, userID string, files []model.Resource, out io.Writer) error {
+	return s.ecommerceDownloads().WriteZIP(ctx, userID, files, out)
+}
 
 // Ecommerce project DTOs are owned by ecommercecatalog. The aliases keep the
 // service facade stable while the app package keeps only orchestration.

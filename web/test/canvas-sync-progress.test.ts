@@ -130,6 +130,8 @@ export const getRemoteAssetsByIds = async ids => ({ assets: ids.map(id => fixtur
 export const parseAssetRecordList = records => records;
 export const deleteRemoteAssets = unexpected, deleteRemoteCanvasProject = unexpected, getRemoteUserDataSnapshot = unexpected, listRemoteAssetsPage = unexpected;
 export const getImageBlob = unexpected, getMediaBlob = unexpected, rebaseAssetSnapshot = unexpected, canvasNodeToAsset = unexpected;
+export const getCachedResourceBlob = unexpected;
+export const isDirectMediaStorageKey = key => /^direct-media:[A-Za-z0-9_-]{1,80}$/.test(key);
 export function mergeThreeWayValue(current, before, after) {
     const eq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
     if (eq(before, after) || eq(current, after)) return current;

@@ -344,7 +344,7 @@ describe("ecommerce long reference media", () => {
         expect(views[0].top).toBe(0);
         expect(views.at(-1)?.bottom).toBe(1);
         expect(requests[0]).toBe("/resources/long-reference");
-        expect(fetched).toHaveLength(2);
+        expect(fetched).toHaveLength(1);
         expect(fetched[0].credentials).toBe("omit");
         expect(bitmaps).toHaveLength(2);
         expect(bitmaps.every((bitmap) => bitmap.closed)).toBe(true);

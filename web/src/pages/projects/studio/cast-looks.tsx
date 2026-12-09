@@ -4,7 +4,8 @@ import { App, Button, Input, InputNumber } from "antd";
 import { AlertCircle, Check, Pencil, Plus, Shirt, Trash2, X, Play, Upload, Library } from "lucide-react";
 
 import { addDramaCastLook, deleteDramaCastLook, updateDramaCastLook, regenerateDramaCast, setDramaCastImage, updateDramaCast, type DramaCast } from "@/services/api/drama";
-import { uploadResourceFile } from "@/services/api/resources";
+import { resourceIdFromStorageKey } from "@/services/api/resources";
+import { uploadImage } from "@/services/image-storage";
 import { CastLibraryPicker } from "./cast-library-picker";
 
 import { mediaBusy, MediaThumb } from "../drama-shared";
@@ -109,8 +110,10 @@ export function CastLooks({ projectId, character, looks, restyle, onChanged }: {
     });
     const upload = useMutation({
         mutationFn: async ({ look, file }: { look: DramaCast; file: File }) => {
-            const resource = await uploadResourceFile(file, "image", { fileName: file.name });
-            return setDramaCastImage(projectId, look.id, resource.id, restyle);
+            const image = await uploadImage(file, undefined, undefined, { requireStored: true });
+            const resourceId = resourceIdFromStorageKey(image.storageKey);
+            if (!resourceId) throw new Error("造型图上传未完成");
+            return setDramaCastImage(projectId, look.id, resourceId, restyle);
         },
         onSuccess: (result) => done("自定义造型图已保存并锁定", result.affectedSegments),
         onError: (error) => message.error(error instanceof Error ? error.message : "上传失败"),

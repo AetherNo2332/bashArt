@@ -38,6 +38,7 @@ import {
     workbenchDownloadName,
     workbenchParameterSummary,
     workbenchTaskOutputs,
+    resolveWorkbenchMedia,
     workbenchTaskSnapshot,
     type WorkbenchOutput,
     type WorkbenchTaskGroup,
@@ -453,6 +454,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             detailActiveRef.current += 1;
             detailInflightRef.current.add(id);
             queryGenerationTask(id)
+                .then(resolveWorkbenchMedia)
                 .then((task) => {
                     detailFailedRef.current.delete(id);
                     setDetails((current) => ({ ...current, [id]: task }));

@@ -1,0 +1,46 @@
+[
+  {
+    "id": "backend/internal/app/generation_bridge.go:media.ingest:persistGeneratedMediaResult",
+    "count": 1
+  },
+  {
+    "id": "backend/internal/app/provider_http_client.go:media.ingest:applyProviderAuth",
+    "count": 4
+  },
+  {
+    "id": "backend/internal/app/provider_http_client.go:media.ingest:sameProviderOrigin",
+    "count": 2
+  },
+  {
+    "id": "backend/internal/app/provider_task_recovery.go:media.ingest:downloadRemoteResource",
+    "count": 1
+  },
+  {
+    "id": "backend/internal/app/provider_task_recovery.go:media.ingest:persistGeneratedMediaResult",
+    "count": 2
+  },
+  {
+    "id": "backend/internal/app/resource_generated.go:media.ingest:downloadRemoteResource",
+    "count": 1
+  },
+  {
+    "id": "backend/internal/app/resource_generated.go:media.ingest:persistGeneratedMediaResult",
+    "count": 1
+  },
+  {
+    "id": "backend/internal/app/resource_store.go:media.ingest:downloadRemoteResource",
+    "count": 1
+  },
+  {
+    "id": "backend/internal/app/task_media_storage.go:media.ingest:applyProviderAuth",
+    "count": 1
+  },
+  {
+    "id": "backend/internal/app/task_media_storage.go:media.ingest:sameProviderOrigin",
+    "count": 1
+  },
+  {
+    "id": "backend/internal/app/task_worker.go:media.ingest:persistGeneratedMediaResult",
+    "count": 1
+  }
+]

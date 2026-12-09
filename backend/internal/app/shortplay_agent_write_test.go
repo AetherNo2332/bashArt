@@ -130,7 +130,7 @@ func countAssetCards(t *testing.T, db *gorm.DB, canvasID string) int {
 	nodes, _ := doc["nodes"].([]any)
 	count := 0
 	for _, raw := range nodes {
-		if node, ok := raw.(map[string]any); ok && node["type"] == shortplayAssetNodeType {
+		if node, ok := raw.(map[string]any); ok && node["type"] == shortplay.AssetNodeType {
 			count++
 		}
 	}
