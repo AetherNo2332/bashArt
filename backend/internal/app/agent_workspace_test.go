@@ -141,7 +141,7 @@ func TestAgentWorkspaceRunInheritsDocumentAndNativeSkills(t *testing.T) {
 	if err != nil || snapshot == nil {
 		t.Fatalf("Pi claim: %v", err)
 	}
-	if !strings.Contains(agentUserInstructionsText(snapshot.Canonical), "FROZEN_PROJECT_MARKER") || strings.Contains(agentUserInstructionsText(snapshot.Canonical), "CHANGED_PROJECT_MARKER") {
+	if !strings.Contains(agentUserInstructionsText(piSnapshotCanonicalForTest(t, snapshot)), "FROZEN_PROJECT_MARKER") || strings.Contains(agentUserInstructionsText(piSnapshotCanonicalForTest(t, snapshot)), "CHANGED_PROJECT_MARKER") {
 		t.Fatal("workspace prompt drifted")
 	}
 	page, err := s.PiSkillFile("user", run.ID, "worker-workspace", PiSkillFileRequest{NativeName: snapshot.Skills[0].NativeName, Path: "SKILL.md"})

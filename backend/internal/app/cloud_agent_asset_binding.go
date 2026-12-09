@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -27,7 +28,7 @@ func cloudAgentListAssets(repo *repository.Repository, userID string, call cloud
 		Kind  string `json:"kind"`
 		Page  int    `json:"page"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if args.Page == 0 {
@@ -73,7 +74,7 @@ func prepareCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID
 		NodeID       string `json:"nodeId"`
 		AssetID      string `json:"assetId"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	canvas, doc, beforeJSON, err := canvasDocumentMapWithJSON(repo, userID, canvasID)

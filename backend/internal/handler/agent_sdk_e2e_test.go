@@ -120,7 +120,7 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		c.Next()
 	})
 	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db, svc, dataDir))
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterInternalAgentRoutes(router, svc, svc)
 	if browserScript := os.Getenv("AGENT_SDK_BROWSER_SCRIPT"); browserScript != "" {
 		runAgentSDKBrowserSmoke(t, bun, node, agentDir, browserScript, router)
 		if pixels.Load() != 1 || leaks.Load() != 0 {

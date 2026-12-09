@@ -5,11 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"reflect"
 	"strings"
 
 	"yingce/backend/internal/kernel"
 )
+
+// GenerationAllowance returns the remaining parent-run generation budget.
+// A nonpositive limit is unlimited, as in the persisted run contract.
+func GenerationAllowance(limit, generations int) int {
+	if limit <= 0 {
+		return math.MaxInt32
+	}
+	return max(0, limit-generations)
+}
 
 // AssistantText 把 Pi 的 assistant 正文投影成纯文本：字符串原样返回，
 // 分段内容只取 text 段并按行拼接。

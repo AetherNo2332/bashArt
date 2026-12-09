@@ -8,13 +8,34 @@ import (
 	"time"
 	"unicode/utf8"
 
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 )
 
+// Project the host's provider inputs into the prompt rule's typed reference facts.
+func cloudAgentPromptReferences(refs map[string]any) agenttool.MediaPromptReferences {
+	project := func(value any) []agenttool.MediaPromptReference {
+		result := []agenttool.MediaPromptReference{}
+		for _, ref := range creationMaps(value) {
+			result = append(result, agenttool.MediaPromptReference{
+				Name:                stringValue(ref["name"]),
+				StorageKey:          stringValue(ref["storageKey"]),
+				CanvasReferenceKind: stringValue(ref["canvasReferenceKind"]),
+			})
+		}
+		return result
+	}
+	return agenttool.MediaPromptReferences{
+		Images: project(refs["referenceImages"]),
+		Videos: project(refs["referenceVideos"]),
+		Audios: project(refs["referenceAudios"]),
+	}
+}
+
 func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
 	var a cloudAgentMediaArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &a); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &a); err != nil {
 		return CreateTaskRequest{}, nil, cloudAgentJSONArgumentError(err)
 	}
 	a.ChannelModelID = ""
@@ -166,7 +187,7 @@ func cloudAgentPrepareCharacterPrompt(a cloudAgentMediaArgs, characters map[stri
 			return a, err
 		}
 	}
-	a.Prompt, err = cloudAgentMediaReferencePrompt(a.Prompt, refs)
+	a.Prompt, err = agenttool.MediaReferencePrompt(a.Prompt, cloudAgentPromptReferences(refs))
 	return a, err
 }
 

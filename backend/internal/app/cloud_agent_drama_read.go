@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"strconv"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -56,7 +57,7 @@ func cloudAgentDramaReadRange(offset, limit *int) (int, int, error) {
 // 每次调用时按真实归属校验，跨项目、跨用户和撤权都在这里拒绝。
 func (s *Service) cloudAgentReadDramaEpisode(userID string, state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentDramaEpisodeReadResult, error) {
 	var args cloudAgentDramaEpisodeReadArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return cloudAgentDramaEpisodeReadResult{}, cloudAgentJSONArgumentError(err)
 	}
 	return s.cloudAgentDramaEpisodeReadPage(userID, state, args)

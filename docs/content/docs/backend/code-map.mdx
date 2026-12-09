@@ -119,7 +119,8 @@ description: 从产品功能快速定位主要代码入口
 ## Agent 工具参数恢复
 
 - `agent/src/raw-tool-calls.ts`、`pi-stream.ts`、`runner.ts` 与 `session-tools.ts`：保留原始参数，在 Pi 的公开参数准备入口阻止坏 JSON 和非对象执行；普通工具与 native read 的历史恢复共用该投影。
-- `app/cloud_agent_pi_arguments.go`、`cloud_agent_pi_bridge.go`、`cloud_agent_tool_preflight.go` 与 `cloud_agent_runtime.go`：仅 Pi 传输层接收坏参数，严格核对成功模型任务来源、原始参数、租约与披露，再持久化拒绝和对应错误回执。普通引擎调用与合法工具执行继续严格校验。
+- `app/cloud_agent_pi_arguments.go`、`cloud_agent_pi_recovery.go`、`cloud_agent_pi_snapshot.go`、`cloud_agent_pi_checkpoint.go`、`cloud_agent_tool_preflight.go` 与 `cloud_agent_runtime.go`：Pi 传输层核对成功模型任务来源、原始参数、租约与披露，再持久化拒绝和对应错误回执。租约与消息纯规则位于 `agent/pi`，工具参数解码位于 `agent/tool`。普通引擎调用与合法工具执行继续严格校验。
+- Agent 轻量 HTTP 端口在 `handler/agent_ports.go`，由 `cmd/server/domain_routes.go` 注入。Shell 与整理规则在 `canvas/agentadapter`，导演读依据、Harness 分段与回执计量分别在 `agent/read`、`agent/context`、`agent/receipt`。任务错误分类位于 `task/user_errors.go`。
 - `app/provider_agent_protocol.go`：Claude 历史调用在派生请求中保持对象形态；Gemini 保留嵌套调用、结果配对与 thoughtSignature；canonical 与模型任务中的原始参数继续保留，不用于执行。
 - `app/cloud_agent_conversations.go`、`repository/cloud_agent_conversations.go`：会话归档与跨设备目录墓碑；`web/src/services/cloud-agent-history.ts` 合并归档标记并移除本地历史入口。
 - `repository/canvas_command_projection.go`：浏览器整份保存、operations、历史恢复与删除在同一事务里投影为 Agent 命令事件和实体版本，Agent 命令的目标版本 CAS 因此能看到手工修改；前端仍走上游 operations 同步。

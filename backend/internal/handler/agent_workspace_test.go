@@ -49,7 +49,7 @@ func workspaceHTTPFixture(t *testing.T) (func(string, string, string, bool) *htt
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "foreign", UserID: "other"}, `{"nodes":[]}`)
 	router := gin.New()
 	svc := service.New(repository.New(db), t.TempDir())
-	RegisterAgentWorkspaceRoutes(router.Group("/api"), svc)
+	RegisterAgentWorkspaceRoutes(router.Group("/api"), svc, svc)
 	RegisterAgentRoutes(router.Group("/api"), svc, svc.Platform())
 	return func(method, path, body string, authenticated bool) *httptest.ResponseRecorder {
 		url := "/api/agent/workspaces/" + path

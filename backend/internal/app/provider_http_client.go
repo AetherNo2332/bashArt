@@ -14,12 +14,12 @@ import (
 	"net/textproto"
 	"strings"
 	"time"
-
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/provider"
+	taskmod "yingce/backend/internal/task"
 )
 
 func postGeminiJSON(ctx context.Context, config providerConfig, path string, body interface{}, target interface{}) error {
@@ -518,18 +518,18 @@ func userVisibleFailureLabel(requestErr error, stored string) string {
 		if speechResourceDeniedUserMessage(text) != "" {
 			return volcengineSpeechResourceDeniedMessage
 		}
-		switch userFacingTaskError(text) {
-		case taskErrorNetworkMessage:
+		switch taskmod.UserFacingError(text) {
+		case taskmod.NetworkErrorMessage:
 			network = true
-		case taskErrorUnavailableMessage:
+		case taskmod.UnavailableErrorMessage:
 			unavailable = true
 		}
 	}
 	if network {
-		return taskErrorNetworkMessage
+		return taskmod.NetworkErrorMessage
 	}
 	if unavailable {
-		return taskErrorUnavailableMessage
+		return taskmod.UnavailableErrorMessage
 	}
 	return ""
 }

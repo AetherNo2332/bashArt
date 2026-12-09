@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/capability"
@@ -36,7 +37,7 @@ func cloudAgentCanvasCommandHasWrites(call cloudAgentCall) bool {
 	var args struct {
 		Command string `json:"command"`
 	}
-	if decodeCloudAgentJSONObject(call.Function.Arguments, &args) != nil {
+	if agenttool.DecodeJSONObject(call.Function.Arguments, &args) != nil {
 		return true
 	}
 	steps, err := canvasCommandCompile(args.Command)
@@ -55,7 +56,7 @@ func cloudAgentCanvasCommandDestructive(call cloudAgentCall) bool {
 	var args struct {
 		Command string `json:"command"`
 	}
-	if decodeCloudAgentJSONObject(call.Function.Arguments, &args) != nil {
+	if agenttool.DecodeJSONObject(call.Function.Arguments, &args) != nil {
 		return false
 	}
 	steps, err := canvasCommandCompile(args.Command)
@@ -75,7 +76,7 @@ func cloudAgentCanvasCommandReadOnlyError(call cloudAgentCall) error {
 	var args struct {
 		Command string `json:"command"`
 	}
-	_ = decodeCloudAgentJSONObject(call.Function.Arguments, &args)
+	_ = agenttool.DecodeJSONObject(call.Function.Arguments, &args)
 	name := "写命令"
 	if tokens, err := canvasCommandTokens(strings.TrimSpace(args.Command)); err == nil && len(tokens) > 0 {
 		name = tokens[0]
@@ -95,7 +96,7 @@ func prepareCloudAgentCanvasCommandPlan(repo *repository.Repository, userID, can
 	var args struct {
 		Command string `json:"command"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	steps, err := canvasCommandCompile(args.Command)

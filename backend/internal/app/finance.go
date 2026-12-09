@@ -11,6 +11,7 @@ import (
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
 )
 
 const CreditScale int64 = billing.CreditScale
@@ -48,7 +49,7 @@ func (s *Service) Wallet(user *model.User, entryType string, page int, limit int
 	if err != nil {
 		return nil, err
 	}
-	return billing.LoadWallet(s.repo, user.ID, entryType, page, limit, policy, userFacingTaskError)
+	return billing.LoadWallet(s.repo, user.ID, entryType, page, limit, policy, taskmod.UserFacingError)
 }
 
 func (s *Service) RedeemCredits(user *model.User, code string, redeemedIP string) (*model.CreditAccount, error) {
@@ -218,7 +219,6 @@ func (s *Service) ResolveBillingOrders(actor *model.User, req ResolveBillingBatc
 	if err != nil {
 		return nil, err
 	}
-
 	// 批量资金操作逐单提交并明确返回失败项，避免部分成功时给出整体成功的错误反馈。
 	result := &ResolveBillingBatchResult{Failed: make([]ResolveBillingBatchFailure, 0)}
 	for _, id := range ids {

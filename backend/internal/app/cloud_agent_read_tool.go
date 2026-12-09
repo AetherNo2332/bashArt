@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	agentread "yingce/backend/internal/agent/read"
 	"yingce/backend/internal/canvascommand/facade"
@@ -106,7 +107,7 @@ func cloudAgentReadWebSearch(service *Service, state *cloudAgentRuntime, call cl
 	var args struct {
 		Query string `json:"query"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	return service.agentWebSearch(args.Query)
@@ -116,7 +117,7 @@ func cloudAgentReadNodeTypes(call cloudAgentCall) (any, error) {
 	var args struct {
 		NodeType string `json:"nodeType"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	return cloudAgentNodeTypesFiltered(args.NodeType)
@@ -136,7 +137,7 @@ type cloudAgentCanvasStateReadArgs struct {
 
 func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
 	var args cloudAgentCanvasStateReadArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if args.View == "media_versions" {
@@ -248,7 +249,7 @@ func cloudAgentReadBatchTable(repo *repository.Repository, userID string, state 
 		NodeID string `json:"nodeId"`
 		Offset int    `json:"offset"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if err := validateCloudAgentID(args.NodeID, "批量创作表节点ID", 80); err != nil || args.Offset < 0 {
@@ -272,7 +273,7 @@ func cloudAgentReadTask(repo *repository.Repository, userID string, state *cloud
 	var args struct {
 		TaskID string `json:"taskId"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	task, err := taskmod.New(repo).Query(context.Background(), userID, args.TaskID)
@@ -283,7 +284,7 @@ func cloudAgentReadTask(repo *repository.Repository, userID string, state *cloud
 	if task.ProjectID != scope.ID || (state.Context != nil && !cloudAgentTaskHasScope(repo, userID, scope, task)) {
 		return nil, BadAuthRequest("不能读取其他业务对象的任务")
 	}
-	result := cloudAgentTaskDiagnostic(repo, task)
+	result := taskmod.Diagnostic(repo, task)
 	result["status"] = task.Status
 	result["text"] = truncateRunes(taskResultText(task.ResultJSON), 4000)
 	return result, nil

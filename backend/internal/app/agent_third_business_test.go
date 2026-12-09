@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -29,7 +30,7 @@ func TestAgentSDKThirdBusinessReadAndRecovery(t *testing.T) {
 			var args struct {
 				DocumentID string `json:"documentId"`
 			}
-			if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+			if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 				return service.recordCloudAgentToolReceipt(run, state, call, nil, cloudAgentJSONArgumentError(err))
 			}
 			if args.DocumentID != "chapter-1" {

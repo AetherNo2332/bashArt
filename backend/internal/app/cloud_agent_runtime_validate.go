@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
@@ -220,7 +221,7 @@ func validateCloudAgentRuntimeCalls(run *model.CloudAgentExecution, state *cloud
 		if len(call.Function.Arguments) > 32000 {
 			return errors.New("Agent runtime tool arguments are too large")
 		}
-		if err := decodeCloudAgentJSONObject(call.Function.Arguments, &map[string]any{}); err != nil && (run.Engine != "pi" || !piHasRejectedArgumentState(state, index)) {
+		if err := agenttool.DecodeJSONObject(call.Function.Arguments, &map[string]any{}); err != nil && (run.Engine != "pi" || !piHasRejectedArgumentState(state, index)) {
 			return errors.New("Agent runtime tool arguments are invalid")
 		}
 	}

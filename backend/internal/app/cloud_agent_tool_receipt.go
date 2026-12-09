@@ -5,11 +5,34 @@ import (
 	"errors"
 	"strings"
 
+	agentreceiptcontract "yingce/backend/internal/agent/receipt"
 	"yingce/backend/internal/agentreceipt"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
 )
+
+var (
+	cloudAgentTokenKeyName    = agentreceiptcontract.TokenKeyName
+	cloudAgentIsModelTokenKey = agentreceiptcontract.IsModelTokenKey
+	cloudAgentScrubModelValue = agentreceiptcontract.ScrubModelValue[any]
+)
+
+func cloudAgentRecordTopLevelTokens(state *cloudAgentRuntime, fields map[string]any) {
+	if state == nil {
+		return
+	}
+	for name, text := range agentreceiptcontract.TopLevelTokens(fields) {
+		if state.ServerSnapshotHashes == nil {
+			state.ServerSnapshotHashes = map[string]string{}
+		}
+		state.ServerSnapshotHashes[name] = text
+	}
+}
+
+func cloudAgentRewriteModelStale(fields map[string]any, issue string) map[string]any {
+	return agentreceiptcontract.RewriteModelStale(fields, issue, cloudAgentRereadTargetMessage, func(text string) any { return text })
+}
 
 // Only expose known failure categories; raw provider errors can contain URLs and credentials.
 func cloudAgentModelFailure(task *model.Task) (string, string) {

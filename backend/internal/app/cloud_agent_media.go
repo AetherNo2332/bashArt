@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gorm.io/gorm"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"gorm.io/gorm"
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/mediaversions"
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
@@ -504,7 +504,7 @@ func projectCloudAgentMediaNode(repo *repository.Repository, userID, canvasID st
 		return err
 	}
 	meta["status"], meta["agentDraftRunId"], meta["referenceNodeIds"] = "idle", a.DraftRunID, a.ReferenceNodeIDs
-	meta["prompt"] = cloudAgentMediaComposerPrompt(a.Prompt, refs)
+	meta["prompt"] = agenttool.MediaComposerPrompt(a.Prompt, cloudAgentPromptReferences(refs))
 	meta["composerContent"] = meta["prompt"]
 	descriptor, supported := cloudAgentNodeCapabilityForGenerationMode(a.Mode)
 	if !supported || !cloudAgentGenerationModeSupported(a.Mode) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/canvas/capability"
 	"yingce/backend/internal/canvas/references"
@@ -25,7 +26,7 @@ type cloudAgentStoryboardReadArgs struct {
 
 func cloudAgentReadStoryboard(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (any, error) {
 	var args cloudAgentStoryboardReadArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if args.Action != "" && args.Action != "read" {

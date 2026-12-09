@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"unicode/utf8"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -75,7 +76,7 @@ func cloudAgentBoardRowPrompt(row map[string]any, primary string, extras ...stri
 
 func prepareCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentBoardPlan, error) {
 	var args cloudAgentBoardArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if strings.TrimSpace(args.SnapshotHash) == "" {

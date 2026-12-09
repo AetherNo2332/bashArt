@@ -36,6 +36,31 @@ type canvasCommandNode struct {
 	readNode   map[string]any
 }
 
+type canvasShellNode = canvasCommandNode
+type canvasShellFS = canvasCommandFS
+
+func canvasShellNotFound(fs *canvasShellFS, path string) error {
+	message := fmt.Sprintf("路径 %s 不在当前画布", path)
+	if fs != nil && strings.TrimSpace(fs.canvasID) != "" {
+		message += "（画布 " + fs.canvasID + "）"
+	}
+	return canvasShellError("not_found", message)
+}
+
+func (fs *canvasCommandFS) lookupLoose(path string) (canvasShellNode, bool) {
+	if fs == nil {
+		return canvasShellNode{}, false
+	}
+	key := canvasCommandPathKey(canvasShellNormalizePath(path))
+	if index, ok := fs.byPath[key]; ok && index >= 0 && index < len(fs.nodes) {
+		return fs.nodes[index], true
+	}
+	if index, ok := fs.byID[strings.TrimSpace(path)]; ok && index >= 0 && index < len(fs.nodes) {
+		return fs.nodes[index], true
+	}
+	return canvasShellNode{}, false
+}
+
 func newCanvasCommandFS(canvasID string, doc map[string]any, revision int64, projections ...*canvasNodeFieldProjection) *canvasCommandFS {
 	fs := &canvasCommandFS{canvasID: canvasID, revision: revision, doc: doc, byID: map[string]int{}, byPath: map[string]int{}}
 	if len(projections) > 0 {

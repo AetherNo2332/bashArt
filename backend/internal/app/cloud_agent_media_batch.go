@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/model"
 )
@@ -166,7 +167,7 @@ func (s *Service) decodeCloudAgentBatchSelection(userID, raw string) (cloudAgent
 
 func decodeCloudAgentMediaBatchArgs(raw string) (cloudAgentMediaBatchArgs, error) {
 	var args cloudAgentMediaBatchArgs
-	if err := decodeCloudAgentJSONObject(raw, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(raw, &args); err != nil {
 		return args, cloudAgentJSONArgumentError(err)
 	}
 	args.Mode = strings.ToLower(strings.TrimSpace(args.Mode))

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/canvas/capability"
 
@@ -173,7 +174,7 @@ func storyboardNodeFromDocument(doc map[string]any, nodeID string) (map[string]a
 
 func prepareCloudAgentStoryboardCreate(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentStoryboardMutationPlan, error) {
 	var args cloudAgentStoryboardCreateArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, storyboardArgumentError("创建")
 	}
 	if args.NodeID == "" {
@@ -261,7 +262,7 @@ func prepareCloudAgentStoryboardCreate(repo *repository.Repository, userID, canv
 
 func prepareCloudAgentStoryboardEdit(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentStoryboardMutationPlan, error) {
 	var args cloudAgentStoryboardEditArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, storyboardArgumentError("编辑")
 	}
 	if args.Action == "update" && len(args.Updates) > 0 {

@@ -81,3 +81,50 @@ func TestPiToolBatchAcceptsThoughtSignature(t *testing.T) {
 		t.Fatalf("thoughtSignature = %q", request.Calls[0].ThoughtSignature)
 	}
 }
+
+func TestPiSnapshotPreservesCanonicalAndSchemaObjects(t *testing.T) {
+	s, _, run := piAgentTestLeasedFixture(t)
+	snapshot, err := s.PiAgentSnapshot("user", run.ID, run.LeaseOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Tools) == 0 {
+		t.Fatal("snapshot must carry eligible tools")
+	}
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Canonical map[string]json.RawMessage `json:"canonical"`
+		Tools     []struct {
+			Parameters map[string]json.RawMessage `json:"parameters"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		t.Fatalf("canonical and tool parameters must remain JSON objects: %v", err)
+	}
+	if len(wire.Canonical) == 0 || len(wire.Tools) != len(snapshot.Tools) {
+		t.Fatalf("snapshot wire fields changed: %s", data)
+	}
+	canonical := piSnapshotCanonicalForTest(t, snapshot)
+	if canonical.SystemPrompt == "" || len(canonical.Tools) == 0 {
+		t.Fatalf("canonical projection lost the frozen prompt or tools: %+v", canonical)
+	}
+	for _, tool := range wire.Tools {
+		if len(tool.Parameters) == 0 {
+			t.Fatal("tool parameters lost the frozen schema")
+		}
+	}
+}
+
+func TestPiSnapshotRejectsUnserializableSchema(t *testing.T) {
+	state := cloudAgentRuntime{Canonical: canonicalAgentRequest{
+		Tools: []map[string]any{{"function": map[string]any{
+			"name": "canvas_get_state", "parameters": map[string]any{"invalid": make(chan int)},
+		}}},
+	}}
+	if _, err := piSnapshotToolSpecs(&state); err == nil {
+		t.Fatal("invalid schemas must fail before a worker receives the snapshot")
+	}
+}

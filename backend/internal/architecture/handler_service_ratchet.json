@@ -118,14 +118,6 @@
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
-      "id": "internal/handler/agent_memory_document.go:registerAgentMemoryDocumentAdminRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_memory_document.go:registerAgentMemoryDocumentRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
       "id": "internal/handler/agent_message_queue.go:RegisterAgentMessageQueueRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
@@ -135,38 +127,6 @@
     },
     {
       "id": "internal/handler/agent_message_queue.go:registerAgentUISettingsRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_scheduler.go:registerAgentSchedulerAdminRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_settings.go:RegisterAgentMemoryAdminRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_settings.go:RegisterAgentMemoryRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_settings.go:registerAgentSharedPreferences",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_wake_stream.go:agentWakeStream",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_wake_stream.go:type:agentWakeSSE",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_web_search.go:registerAgentWebSearchAdminRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_workspace.go:RegisterAgentWorkspaceRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {

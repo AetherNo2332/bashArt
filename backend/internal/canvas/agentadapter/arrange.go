@@ -1,4 +1,4 @@
-package app
+package agentadapter
 
 import (
 	"strings"
@@ -6,7 +6,7 @@ import (
 	"yingce/backend/internal/canvas/layout"
 )
 
-func cloudAgentArrangeModeLabel(mode layout.Mode) string {
+func ArrangeModeLabel(mode layout.Mode) string {
 	switch mode {
 	case layout.ModeFlow:
 		return "按依赖分层"
@@ -23,7 +23,7 @@ func cloudAgentArrangeModeLabel(mode layout.Mode) string {
 	}
 }
 
-func cloudAgentArrangeAlignLabel(align layout.AlignMode) string {
+func ArrangeAlignLabel(align layout.AlignMode) string {
 	switch align {
 	case layout.AlignLeft:
 		return "左对齐"
@@ -46,7 +46,7 @@ func cloudAgentArrangeAlignLabel(align layout.AlignMode) string {
 	}
 }
 
-func cloudAgentArrangeMode(value string) (layout.Mode, error) {
+func ArrangeMode(value string) (layout.Mode, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", "auto":
 		return layout.ModeAuto, nil
@@ -61,17 +61,17 @@ func cloudAgentArrangeMode(value string) (layout.Mode, error) {
 	case "grid":
 		return layout.ModeGrid, nil
 	default:
-		return "", cloudAgentFieldError("mode", "invalid_value", "整理模式无效：只能是 auto、flow、byType、row、column 或 grid")
+		return "", commandError("mode", "invalid_value", "整理模式无效：只能是 auto、flow、byType、row、column 或 grid")
 	}
 }
 
-func cloudAgentArrangeAlign(value string) (layout.AlignMode, error) {
+func ArrangeAlign(value string) (layout.AlignMode, error) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "":
 		return "", nil
 	case "left", "centerx", "right", "top", "centery", "bottom", "distributex", "distributey":
 		return layout.AlignMode(strings.ToLower(strings.TrimSpace(value))), nil
 	default:
-		return "", cloudAgentFieldError("align", "invalid_value", "对齐模式无效：只能是 left、centerX、right、top、centerY、bottom、distributeX 或 distributeY")
+		return "", commandError("align", "invalid_value", "对齐模式无效：只能是 left、centerX、right、top、centerY、bottom、distributeX 或 distributeY")
 	}
 }

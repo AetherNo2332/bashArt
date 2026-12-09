@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -100,7 +101,7 @@ func commitCloudAgentLegacyMediaCompletion(repo *repository.Repository, current 
 		}
 	}
 	result := map[string]any{"phase": "completion", "taskSubmitted": true, "taskId": task.ID, "nodeId": nodeID, "targetNodeId": targetNodeID, "status": task.Status}
-	for key, value := range cloudAgentTaskDiagnostic(repo, task) {
+	for key, value := range taskmod.Diagnostic(repo, task) {
 		result[key] = value
 	}
 	toolErr, generationMessage, writebackReason := cloudAgentLegacyMediaOutcome(state, task, targetNodeID, writeErr, result)

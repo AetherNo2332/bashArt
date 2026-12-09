@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/layout"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -30,7 +31,7 @@ func (s *Service) advanceCloudAgentMediaBatchControl(run *model.CloudAgentExecut
 			return cloudAgentSave(current, state)
 		})
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return record(nil, cloudAgentJSONArgumentError(err))
 	}
 	batch := state.MediaBatch

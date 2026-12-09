@@ -11,7 +11,11 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"yingce/backend/internal/canvas/agentadapter"
 )
+
+var dedupeStrings = agentadapter.DedupeStrings
 
 type canvasVideoDurationCapability struct {
 	Supported bool

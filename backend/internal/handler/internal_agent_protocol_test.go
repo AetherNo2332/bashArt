@@ -24,7 +24,7 @@ func TestInternalAgentRequiresVersionedPiWireIdentity(t *testing.T) {
 	t.Setenv("CANVAS_AGENT_WORKER_TOKEN", strings.Repeat("w", 48))
 	router := gin.New()
 	_, svc, _ := workspaceHTTPFixture(t)
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterInternalAgentRoutes(router, svc, svc)
 
 	request := func(body string, headers map[string]string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
@@ -109,7 +109,7 @@ func TestInternalAgentEventsHideForeignRunAndTaskIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterInternalAgentRoutes(router, svc, svc)
 	server := httptest.NewServer(router)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -165,7 +165,7 @@ func TestInternalAgentRenewDistinguishesEndedLeaseFromInvalidGrant(t *testing.T)
 	t.Setenv("CANVAS_AGENT_WORKER_USER_ID", "")
 	_, svc, db := workspaceHTTPFixture(t)
 	router := gin.New()
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterInternalAgentRoutes(router, svc, svc)
 	const owner = "renew-worker:slot"
 	const epoch = int64(1)
 	expires := time.Now().UTC().Add(time.Minute)
@@ -231,7 +231,7 @@ func TestInternalAgentContextCompactionRoutesAreMounted(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv("CANVAS_AGENT_INTERNAL_TOKEN", strings.Repeat("s", 48))
 	router := gin.New()
-	RegisterInternalAgentRoutes(router, &service.Service{})
+	RegisterInternalAgentRoutes(router, &service.Service{}, &service.Service{})
 	want := map[string]bool{
 		"POST /internal-agent/runs/:id/context-compactions":                       false,
 		"GET /internal-agent/runs/:id/context-compactions/:operationId":           false,
@@ -256,7 +256,7 @@ func TestInternalAgentNativeSkillReadRouteIsMounted(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv("CANVAS_AGENT_INTERNAL_TOKEN", strings.Repeat("s", 48))
 	router := gin.New()
-	RegisterInternalAgentRoutes(router, &service.Service{})
+	RegisterInternalAgentRoutes(router, &service.Service{}, &service.Service{})
 	for _, route := range router.Routes() {
 		if route.Method == http.MethodGet && route.Path == "/internal-agent/runs/:id/skills/:nativeName/file" {
 			return

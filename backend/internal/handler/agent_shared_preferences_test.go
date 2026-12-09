@@ -13,7 +13,7 @@ import (
 func TestAgentSharedPreferencesHTTP(t *testing.T) {
 	_, svc, _ := workspaceHTTPFixture(t)
 	router := gin.New()
-	RegisterAgentMemoryRoutes(router.Group("/api"), svc)
+	RegisterAgentMemoryRoutes(router.Group("/api"), svc, svc, svc)
 	call := func(method, body string, authenticated bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/api/agent/settings/shared-preferences", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")

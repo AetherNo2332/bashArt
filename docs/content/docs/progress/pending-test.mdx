@@ -3,10 +3,18 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · Agent 首批端口与桥接清零
+
+- 调度管理、搜索配置、工作区、记忆文档与共享偏好使用 handler 自有接口，组合根分别注入身份读取与业务端口。唤醒 SSE 使用独立端口，保留游标优先级、用户作用域、重放去重与心跳。
+- 删除最后两处 cloud agent bridge，共迁出 11 个 app 生产文件，app 清单从 529 收紧至 518，handler service 棘轮从 151 收紧至 141。纯规则进入 agent、canvas/agentadapter、task 与 kernel，依赖 app 宿主的租约、快照和事务处理归入既有宿主文件。
+- Pi 快照 canonical 与工具 schema 使用 JSON 原始对象，保留模型请求的严格类型解析。两处既有架构债随代码移动登记，六处旧导出 map 豁免删除。
+- 新增回归覆盖身份注入、管理员拒绝、资源归属、配置 CAS、SSE 重放边界、Pi 对象 wire、租约解析、Shell 参数、错误展示和计量。最终提交的 VM3 实跑结果记录于本批 Agent HUD 回执。
+- [ ] 真实 PostgreSQL/Redis、Worker 跨进程与浏览器断线恢复联调。app 全量测试按本批约束留待后续。
+
 ## PR #9 · 平台与生成领域入口收口
 
 - 运行策略管理、功能开关、请求限流与渠道并发通过 handler 窄端口消费平台领域服务，由组合根注入与后台任务共享的实例。认证的账号展示能力独立注入，创作平台 HTTP 适配直接接收领域合同端口。策略和开关更新后继续刷新同一实例的读缓存。
-- 删除 `platform_bridge.go`、`generation_bridge.go`、`generation_registry_bridge.go`，app 生产文件清单由 532 收紧至 529。生成宿主保留在既有引擎装配文件中，内部注册表消费者直接调用 generation。任务准入、计费、配额、媒体摄取和事务绑定沿用既有执行链。仅余两处 cloud agent bridge。
+- 删除 `platform_bridge.go`、`generation_bridge.go`、`generation_registry_bridge.go`，本阶段 app 生产文件清单由 532 收紧至 529。生成宿主保留在既有引擎装配文件中，内部注册表消费者直接调用 generation。任务准入、计费、配额、媒体摄取和事务绑定沿用既有执行链。
 - handler service 棘轮由 159 收紧至 151 项，删除已解决的管理设置路由长函数豁免，并收紧视频提供方文件行数上限。媒体摄取条目随宿主迁移到引擎装配文件，额度保持原值。
 - 新增回归覆盖平台实例并发初始化、运行策略及功能开关缓存更新、匿名和普通用户拒绝、审计前后值、生成引擎单例与动态协议注册表。组合根 HTTP 回归确认管理请求更新的策略可由后台共享实例立即读取，创作平台端口测试覆盖身份来源、错误信封和准入失败。
 - 最终提交的 VM3 架构、handler/server/platform/generation/protocol、build、vet 与 app 定向验证结果记录于本批 Agent HUD 回执。

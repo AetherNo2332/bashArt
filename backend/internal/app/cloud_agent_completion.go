@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/model"
 )
@@ -225,7 +226,7 @@ func cloudAgentFinishRunArguments(call cloudAgentCall) (string, *cloudAgentFinis
 		Summary      string                           `json:"summary"`
 		Continuation *cloudAgentFinishRunContinuation `json:"continuation"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return "", nil, cloudAgentJSONArgumentError(err)
 	}
 	summary := strings.TrimSpace(args.Summary)
@@ -376,7 +377,7 @@ func cloudAgentToolCallSummary(call cloudAgentCall) string {
 	var args struct {
 		Summary string `json:"summary"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return ""
 	}
 	return strings.TrimSpace(args.Summary)

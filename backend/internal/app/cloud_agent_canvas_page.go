@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	taskmod "yingce/backend/internal/task"
 
 	"yingce/backend/internal/canvas/mediaversions"
 	"yingce/backend/internal/canvas/references"
@@ -430,7 +431,7 @@ func (page *cloudAgentCanvasPage) generationView(node, meta map[string]any, id s
 		generation["taskStatus"] = "unavailable"
 		task, err := page.repo.TaskForUser(page.userID, taskID)
 		if err == nil && task.ProjectID == page.canvasID {
-			for key, value := range cloudAgentTaskDiagnostic(page.repo, task) {
+			for key, value := range taskmod.Diagnostic(page.repo, task) {
 				generation[key] = value
 			}
 		}

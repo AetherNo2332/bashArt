@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/canvas/capability"
 
@@ -183,7 +184,7 @@ func validateCloudAgentBatchInputNodes(doc map[string]any, inputNodeIDs []string
 
 func prepareCloudAgentBatchTableEdit(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentBatchTableMutationPlan, error) {
 	var args cloudAgentBatchTableEditArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, batchTableArgumentError()
 	}
 	if args.SnapshotHash == "" || args.NodeID == "" {

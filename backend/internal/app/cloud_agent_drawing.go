@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -148,7 +149,7 @@ func cloudAgentDrawingRecords(wrapper map[string]any) (map[string]map[string]any
 
 func prepareCloudAgentDrawing(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentCanvasMutationPlan, error) {
 	var args cloudAgentDrawingArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	canvas, doc, beforeJSON, err := canvasDocumentMapWithJSON(repo, userID, canvasID)
@@ -175,7 +176,7 @@ func cloudAgentReadDrawing(repo *repository.Repository, userID, canvasID string,
 		Offset int    `json:"offset"`
 		Limit  int    `json:"limit"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if args.Limit == 0 {

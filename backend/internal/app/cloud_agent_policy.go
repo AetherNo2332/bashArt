@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/prompts"
 )
 
@@ -13,6 +14,17 @@ const (
 	cloudAgentCompilerVersion  = "cloud-agent-policy-compiler/v9"
 	cloudAgentDefaultReasoning = "off"
 )
+
+const cloudAgentWorkspaceSegmentMarker = agentcontext.WorkspaceSegmentMarker
+
+func cloudAgentRecordHarnessSegments(policy *cloudAgentPolicySnapshot, parts *cloudAgentHarnessSnapshot, system string) {
+	if policy == nil || parts == nil {
+		return
+	}
+	for _, segment := range agentcontext.HarnessSegments(parts.Context, system) {
+		cloudAgentRecordSystemSegment(policy, segment.Key, segment.Label, segment.Text)
+	}
+}
 
 func agentProfilePromptsEnabled() bool {
 	return os.Getenv("CANVAS_AGENT_PROFILE_PROMPTS") == "1"

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/repository"
 )
@@ -18,7 +19,7 @@ func cloudAgentPrevisSceneRead(repo *repository.Repository, userID, canvasID str
 		ObjectIDs         []string `json:"objectIds"`
 		IncludeTransforms bool     `json:"includeTransforms"` // Return exact position/rotation/fov for spatial planning
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if args.SceneID != "" {
@@ -197,7 +198,7 @@ func cloudAgentPrevisPreview(repo *repository.Repository, userID, canvasID strin
 		FPS      *int     `json:"fps"`
 		Output   string   `json:"output"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if err := validateCloudAgentID(args.SceneID, "导演场景 ID", 80); err != nil {

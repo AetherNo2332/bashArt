@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 )
 
 type cloudAgentPlanItem struct {
@@ -78,7 +79,7 @@ func cloudAgentPlanApprovalPreview(call cloudAgentCall) (cloudAgentApprovalPrevi
 	var args struct {
 		Items []cloudAgentPlanItem `json:"items"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return cloudAgentApprovalPreview{}, false
 	}
 	items := make([]cloudAgentApprovalPreviewItem, 0, len(args.Items))
@@ -104,7 +105,7 @@ func cloudAgentApplyPlanUpdate(state *cloudAgentRuntime, call cloudAgentCall) (a
 	var args struct {
 		Items []cloudAgentPlanItem `json:"items"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, BadAuthRequest("工具参数必须是只含支持字段的JSON对象")
 	}
 	if len(args.Items) > 20 {
@@ -177,7 +178,7 @@ func cloudAgentAskUser(call cloudAgentCall) (any, error) {
 		PreviousQuestionIDs []string                 `json:"previousQuestionIds"`
 		RecordDecision      bool                     `json:"recordDecision"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, BadAuthRequest("工具参数必须是只含支持字段的JSON对象")
 	}
 	question := strings.TrimSpace(args.Question)

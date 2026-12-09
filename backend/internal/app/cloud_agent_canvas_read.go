@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/capability"
@@ -25,7 +26,7 @@ func canvasCommandHandleReadSnapshot(repo *repository.Repository, userID string,
 		Command      string `json:"command"`
 		SnapshotHash string `json:"snapshotHash"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	steps, err := canvasCommandCompile(args.Command)

@@ -31,7 +31,7 @@ func TestAgentWakePostgresDisconnectFallbackAndClose(t *testing.T) {
 	svc := service.New(repository.New(db), t.TempDir())
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterInternalAgentRoutes(router, svc, svc)
 	server := httptest.NewServer(router)
 	defer server.Close()
 	closed := make(chan error, 1)
@@ -159,7 +159,7 @@ func TestAgentWakeNotifyUsesOneListenerPostgres(t *testing.T) {
 	svc := service.New(repository.New(db), t.TempDir())
 	t.Cleanup(func() { _ = svc.Close() })
 	gin.SetMode(gin.TestMode)
-	RegisterInternalAgentRoutes(gin.New(), svc)
+	RegisterInternalAgentRoutes(gin.New(), svc, svc)
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		var listeners int64

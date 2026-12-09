@@ -6,7 +6,37 @@ import (
 	"strings"
 
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/model"
 )
+
+// UserFacingFailure prefixes a task's safe error with its operation kind.
+func UserFacingFailure(task *model.Task) string {
+	if task == nil {
+		return "任务失败：" + UserFacingError("")
+	}
+	reason := UserFacingError(task.Error)
+	if task.Status == model.TaskStatusCancelled && strings.TrimSpace(task.Error) == "" {
+		reason = "任务已取消"
+	}
+	return UserFacingKind(task) + "失败：" + reason
+}
+
+// UserFacingKind classifies task types and model-call operations for display.
+func UserFacingKind(task *model.Task) string {
+	switch {
+	case task.Operation == "cloud_agent_step" || task.Operation == "cloud_agent" || task.Operation == "cloud_agent_context_compaction":
+		return "模型调用"
+	case task.Type == "canvas_image" || strings.Contains(task.Type, "image"):
+		return "图片生成"
+	case task.Type == "canvas_video" || strings.HasPrefix(task.Type, "video_") || strings.Contains(task.Type, "video"):
+		return "视频生成"
+	case strings.Contains(task.Type, "audio"):
+		return "音频生成"
+	case task.Type == "canvas_text":
+		return "文本生成"
+	}
+	return "任务"
+}
 
 // 这组函数与前端 web/src/lib/generation-error.ts 的 generationErrorMessage 保持同一套分类，
 // 让画布节点和 Agent 对同一个失败说同一句话：审核、存储、网络、HTTP 状态分别归类，

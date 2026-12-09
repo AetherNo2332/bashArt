@@ -80,7 +80,7 @@ func TestAgentWakePostgresWorkerClaimsDuringFallback(t *testing.T) {
 			claimOnce.Do(func() { close(firstClaim) })
 		}
 	})
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterInternalAgentRoutes(router, svc, svc)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	_, _, ready, _ := svc.AgentWakeSubscription("fallback-user")

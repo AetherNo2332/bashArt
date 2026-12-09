@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/agentcontext"
 	"yingce/backend/internal/canvascommand/plan"
@@ -519,7 +520,7 @@ func validateCloudAgentCalls(calls []cloudAgentCall) error {
 		if err := validateCloudAgentID(call.ID, "工具调用 ID", 160); err != nil || seen[call.ID] || call.Function.Name == "" || len(call.Function.Name) > 80 || !utf8.ValidString(call.Function.Name) {
 			return errors.New("invalid Agent tool call")
 		}
-		if err := decodeCloudAgentJSONObject(call.Function.Arguments, &map[string]any{}); err != nil || len(call.Function.Arguments) > 32000 {
+		if err := agenttool.DecodeJSONObject(call.Function.Arguments, &map[string]any{}); err != nil || len(call.Function.Arguments) > 32000 {
 			return errors.New("invalid Agent tool arguments")
 		}
 		seen[call.ID] = true

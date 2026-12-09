@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
 
@@ -331,7 +332,7 @@ func cloudAgentRecordSettledGeneration(repo *repository.Repository, run *model.C
 // cloudAgentApplyGenerationFacts 从任务诊断里取版本 ID 与采用标记，写进结果摘要；
 // 未自动采用时改写摘要，让模型知道当前版本仍由用户手动选择。
 func cloudAgentApplyGenerationFacts(repo *repository.Repository, task *model.Task, outcome *cloudAgentGenerationOutcome) {
-	facts := cloudAgentTaskDiagnostic(repo, task)
+	facts := taskmod.Diagnostic(repo, task)
 	if versionID, ok := facts["versionId"].(string); ok && versionID != "" {
 		outcome.VersionID = versionID
 	}

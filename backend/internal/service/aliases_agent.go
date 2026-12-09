@@ -11,6 +11,7 @@ type (
 	AgentSkillDefaultItem          = app.AgentSkillDefaultItem
 	AgentSharedPreferences         = app.AgentSharedPreferences
 	AgentWebSearchSettingRequest   = app.AgentWebSearchSettingRequest
+	PublicAgentWebSearchSetting    = app.PublicAgentWebSearchSetting
 	AgentWorkspaceView             = app.AgentWorkspaceView
 	CharacterListPage              = app.CharacterListPage
 	CloudAgentPermissionResult     = app.CloudAgentPermissionResult

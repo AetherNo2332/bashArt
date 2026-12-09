@@ -9,7 +9,7 @@ import (
 	"io"
 	"strings"
 	"time"
-
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/provider"
 	"yingce/backend/internal/repository"
 )
@@ -373,7 +373,7 @@ func (s *Service) prepareCloudAgentImageInspection(userID, canvasID string, stat
 		Summary map[string]any `json:"summary"`
 		SHA256  string         `json:"sha256"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, BadAuthRequest("看图工具参数无效，请按当前 schema 指定节点和观察用途")
 	}
 	if args.Purpose != "" && args.Purpose != "inspect" && args.Purpose != "compare" {

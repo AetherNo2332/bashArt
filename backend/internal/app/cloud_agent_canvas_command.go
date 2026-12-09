@@ -10,6 +10,29 @@ import (
 
 type canvasCommandSpec = agentadapter.Spec
 type canvasCommandStep = agentadapter.Step
+type canvasShellStep = canvasCommandStep
+type canvasShellConnector = agentadapter.Connector
+
+const (
+	canvasShellNone      = agentadapter.ConnectorNone
+	canvasShellAnd       = agentadapter.ConnectorAnd
+	canvasShellOr        = agentadapter.ConnectorOr
+	canvasShellSemicolon = agentadapter.ConnectorSemicolon
+	canvasShellSkillDir  = agentadapter.SkillDir
+)
+
+var (
+	canvasShellNormalizePath         = agentadapter.NormalizePath
+	canvasShellLocalID               = agentadapter.LocalID
+	canvasShellEncodeArgs            = agentadapter.EncodeArgs[any]
+	canvasShellFileNodePath          = agentadapter.FileNodePath
+	canvasShellResourceReferenceHint = agentadapter.ResourceReferenceHint
+	stringIDs                        = agentadapter.StringIDs
+)
+
+func canvasShellError(issue, message string) error {
+	return canvasCommandError("command", issue, message)
+}
 
 var canvasCommandSpecs = agentadapter.Specs()
 

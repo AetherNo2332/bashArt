@@ -7,11 +7,28 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/layout"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
+
+var (
+	cloudAgentArrangeModeLabel  = agentadapter.ArrangeModeLabel
+	cloudAgentArrangeAlignLabel = agentadapter.ArrangeAlignLabel
+)
+
+func cloudAgentArrangeMode(value string) (layout.Mode, error) {
+	mode, err := agentadapter.ArrangeMode(value)
+	return mode, canvasCommandCompatError(err)
+}
+
+func cloudAgentArrangeAlign(value string) (layout.AlignMode, error) {
+	align, err := agentadapter.ArrangeAlign(value)
+	return align, canvasCommandCompatError(err)
+}
 
 // errCloudAgentSnapshotConflict 标记"画布在模型读取之后变了"这一可恢复结果。
 //
@@ -150,7 +167,7 @@ func cloudAgentArrangePositions(doc map[string]any, args cloudAgentArrangeArgs, 
 // 它不写库；真正落库在 applyCloudAgentArrangeNodes（或在审批通过后的同一条执行路径里）。
 func prepareCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentArrangePlan, error) {
 	var args cloudAgentArrangeArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if strings.TrimSpace(args.SnapshotHash) == "" {

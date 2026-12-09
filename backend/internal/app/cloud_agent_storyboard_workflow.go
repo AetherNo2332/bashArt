@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/canvas/capability"
 	"yingce/backend/internal/canvas/storyboard"
@@ -23,7 +24,7 @@ func cloudAgentResolveWorkflowIDs(userID, runID string, state *cloudAgentRuntime
 		return call, nil
 	}
 	var fields map[string]json.RawMessage
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &fields); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &fields); err != nil {
 		return call, cloudAgentJSONArgumentError(err)
 	}
 	if call.Function.Name == "canvas_edit_storyboard" {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -260,7 +261,7 @@ func TestCloudAgentPrevisPatchLimitsAndClosedArguments(t *testing.T) {
 	call.Function.Name = "previs_apply_patch"
 	call.Function.Arguments = `{"snapshotHash":"snapshot","sceneId":"scene","operations":[{"type":"scene_update","id":"scene","rawScene":{"nodes":[]}}]}`
 	var args cloudAgentPrevisApplyPatchArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err == nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err == nil {
 		t.Fatal("raw scene replacement field was accepted")
 	}
 

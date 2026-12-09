@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvascommand"
@@ -428,7 +429,7 @@ func toFacadeCall(call cloudAgentCall) canvascommand.Call {
 		var args struct {
 			Command string `json:"command"`
 		}
-		if decodeCloudAgentJSONObject(call.Function.Arguments, &args) == nil {
+		if agenttool.DecodeJSONObject(call.Function.Arguments, &args) == nil {
 			out.Command = args.Command
 		}
 	}

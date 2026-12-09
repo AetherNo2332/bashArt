@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/model"
 )
@@ -142,7 +143,7 @@ func TestCloudAgentModelSelectionAcceptsSelectionID(t *testing.T) {
 	}
 	var args cloudAgentMediaArgs
 	raw := `{"selectionId":"` + token + `"}`
-	if err := decodeCloudAgentJSONObject(raw, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(raw, &args); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.validateCloudAgentModelSelection("user", raw, &args); err != nil {
@@ -166,7 +167,7 @@ func TestCloudAgentSelectionRejectsInvalidAndLegacy(t *testing.T) {
 		`{"channelId":"channel"}`,
 	} {
 		var args cloudAgentMediaArgs
-		if err := decodeCloudAgentJSONObject(raw, &args); err != nil {
+		if err := agenttool.DecodeJSONObject(raw, &args); err != nil {
 			t.Fatal(err)
 		}
 		err := s.validateCloudAgentModelSelection("user", raw, &args)
@@ -176,7 +177,7 @@ func TestCloudAgentSelectionRejectsInvalidAndLegacy(t *testing.T) {
 		}
 	}
 	var legacyArgs cloudAgentMediaArgs
-	if err := decodeCloudAgentJSONObject(`{"selectionId":"`+token+`","logicalModelId":"model"}`, &legacyArgs); err != nil {
+	if err := agenttool.DecodeJSONObject(`{"selectionId":"`+token+`","logicalModelId":"model"}`, &legacyArgs); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.validateCloudAgentModelSelection("user", `{"selectionId":"`+token+`","logicalModelId":"model"}`, &legacyArgs); err == nil {

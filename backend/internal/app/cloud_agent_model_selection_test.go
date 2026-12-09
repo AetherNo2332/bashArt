@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -67,7 +68,7 @@ func TestCloudAgentModelSelectionRejectsLegacyRawSelections(t *testing.T) {
 		`{}`,
 	} {
 		var args cloudAgentMediaArgs
-		if err := decodeCloudAgentJSONObject(raw, &args); err != nil {
+		if err := agenttool.DecodeJSONObject(raw, &args); err != nil {
 			t.Fatal(err)
 		}
 		err := (&Service{}).validateCloudAgentModelSelection("user", raw, &args)

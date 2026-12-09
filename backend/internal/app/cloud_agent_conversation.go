@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/agent/conversation"
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -245,7 +246,7 @@ func (s *Service) cloudAgentResolveConversationFocusTitles(userID, canvasID stri
 // 创建发生在检查点事务之外，回执由独立执行器单独落库。
 func (s *Service) cloudAgentConversationCreate(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentConversationCreation, error) {
 	var args cloudAgentConversationCreateArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return cloudAgentConversationCreation{}, cloudAgentJSONArgumentError(err)
 	}
 	name := strings.TrimSpace(args.Name)
@@ -315,7 +316,7 @@ func (s *Service) cloudAgentConversationSend(run *model.CloudAgentExecution, sta
 		Text         string `json:"text"`
 		ContinueTurn *bool  `json:"continueTurn"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	text, err := cloudAgentConversationMessageText(args.Text)

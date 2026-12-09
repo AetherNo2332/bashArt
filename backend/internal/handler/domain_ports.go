@@ -47,6 +47,7 @@ type RejectedLoginRecorder interface {
 
 // CanvasAPIPorts contains the domain routes assembled outside the app bridge.
 type CanvasAPIPorts struct {
+	Agent             AgentPorts
 	Platform          PlatformPorts
 	Prompts           PromptsPorts
 	UserData          UserDataPorts

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"time"
+	taskmod "yingce/backend/internal/task"
 
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/model"
@@ -70,7 +71,7 @@ func (s *Service) channelAdmin() *channeladmin.Service {
 				ReadOnlyAt: usage.ReadOnlyAt, ReadOnly: usage.ReadOnly,
 			}, nil
 		},
-		SanitizeTaskNote: userFacingTaskError,
+		SanitizeTaskNote: taskmod.UserFacingError,
 	})
 }
 

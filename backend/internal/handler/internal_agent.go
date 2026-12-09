@@ -24,7 +24,7 @@ const (
 // RegisterInternalAgentRoutes is mounted outside /api so the public web proxy
 // cannot expose the worker protocol. The token is additionally checked on
 // every request; user ownership is checked by the service for each leased run.
-func RegisterInternalAgentRoutes(r *gin.Engine, svc *service.Service) {
+func RegisterInternalAgentRoutes(r *gin.Engine, svc *service.Service, wake AgentWakePort) {
 	secret := os.Getenv("CANVAS_AGENT_INTERNAL_TOKEN")
 	if len(secret) < 32 {
 		return
@@ -35,7 +35,7 @@ func RegisterInternalAgentRoutes(r *gin.Engine, svc *service.Service) {
 	svc.StartAgentWakeListener()
 	group := r.Group("/internal-agent")
 	group.Use(internalAgentAuth(svc))
-	registerInternalAgentWorkerRoutes(group, svc)
+	registerInternalAgentWorkerRoutes(group, svc, wake)
 	registerInternalAgentLeaseRoutes(group, svc)
 	registerInternalAgentRunRoutes(group, svc)
 	registerInternalAgentCompactionRoutes(group, svc)
@@ -85,8 +85,8 @@ func internalAgentAuth(svc *service.Service) gin.HandlerFunc {
 }
 
 // registerInternalAgentWorkerRoutes Worker 级接口：事件流、配置与容量上报。
-func registerInternalAgentWorkerRoutes(group *gin.RouterGroup, svc *service.Service) {
-	group.GET("/events", agentWakeStream(svc))
+func registerInternalAgentWorkerRoutes(group *gin.RouterGroup, svc *service.Service, wake AgentWakePort) {
+	group.GET("/events", agentWakeStream(wake))
 	group.GET("/config", func(c *gin.Context) {
 		setting, err := svc.AgentSchedulerConfig()
 		if err != nil {

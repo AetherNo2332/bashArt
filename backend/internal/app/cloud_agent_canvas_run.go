@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/repository"
@@ -27,7 +28,7 @@ func cloudAgentCanvasRunStep(call cloudAgentCall) (canvasCommandStep, bool, erro
 		Command      string `json:"command"`
 		SnapshotHash string `json:"snapshotHash"`
 	}
-	if decodeCloudAgentJSONObject(call.Function.Arguments, &args) != nil {
+	if agenttool.DecodeJSONObject(call.Function.Arguments, &args) != nil {
 		return canvasCommandStep{}, false, nil
 	}
 	steps, err := canvasCommandCompile(args.Command)
@@ -66,7 +67,7 @@ func cloudAgentCanvasRunBatchArgs(repo *repository.Repository, userID, canvasID 
 	var envelope struct {
 		SnapshotHash string `json:"snapshotHash"`
 	}
-	_ = decodeCloudAgentJSONObject(call.Function.Arguments, &envelope)
+	_ = agenttool.DecodeJSONObject(call.Function.Arguments, &envelope)
 	if envelope.SnapshotHash != "" && envelope.SnapshotHash != cloudAgentCanvasHash(doc) {
 		return cloudAgentMediaBatchArgs{}, nil, cloudAgentFieldError("snapshotHash", "stale_snapshot", "画布已变化，本次 run 未提交；请重新读取画布")
 	}

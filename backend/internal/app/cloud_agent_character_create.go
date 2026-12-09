@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/canvas/layout"
 	"yingce/backend/internal/repository"
@@ -144,7 +145,7 @@ func cloudAgentCharacterMediaResource(repo *repository.Repository, userID string
 
 func prepareCloudAgentCharacterCreate(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentCharacterCreatePlan, error) {
 	var args cloudAgentCharacterCreateArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		var typeErr *json.UnmarshalTypeError
 		if errors.As(err, &typeErr) && typeErr.Field != "" {
 			return nil, cloudAgentFieldError(typeErr.Field, "type_mismatch", fmt.Sprintf("创建角色卡参数 %s 类型错误，需要 %s", typeErr.Field, typeErr.Type))

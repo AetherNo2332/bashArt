@@ -171,8 +171,6 @@ func linuxDOCallbackHandler(svc AuthPort) gin.HandlerFunc {
 }
 
 func RegisterAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerAgentSchedulerAdminRoutes(r, svc)
-	registerAgentWebSearchAdminRoutes(r, svc)
 	registerAdminUserRoutes(r, svc)
 	registerAdminUserGroupRoutes(r, svc)
 	registerAdminChannelRoutes(r, svc)

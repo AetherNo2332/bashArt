@@ -34,7 +34,7 @@ func recordTaskWritebackDiagnostic(task *model.Task, nodeID, outcome, reason str
 			Code:              "task_terminal",
 			Phase:             "completion",
 			TaskSubmitted:     true,
-			SubmissionOutcome: cloudAgentTaskSubmissionOutcome(task),
+			SubmissionOutcome: taskmod.SubmissionOutcome(task),
 			RetryClass:        "none",
 			DiagnosticID:      task.ID,
 		}

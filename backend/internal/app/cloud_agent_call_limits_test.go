@@ -70,7 +70,7 @@ func TestAgentCallLimitsModelEnvelopeContainsEffectiveFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step, err := s.PiModelStep("user", run.ID, run.LeaseOwner, PiModelStepRequest{Canonical: snapshot.Canonical})
+	step, err := s.PiModelStep("user", run.ID, run.LeaseOwner, PiModelStepRequest{Canonical: piSnapshotCanonicalForTest(t, snapshot)})
 	if err != nil {
 		t.Fatal(err)
 	}

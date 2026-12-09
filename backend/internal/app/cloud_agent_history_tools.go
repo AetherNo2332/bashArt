@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
@@ -24,7 +25,7 @@ func prepareCloudAgentHistory(repo *repository.Repository, userID, canvasID, run
 	var args struct {
 		SnapshotHash string `json:"snapshotHash"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)

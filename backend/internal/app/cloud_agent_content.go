@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/repository"
 )
 
@@ -71,7 +72,7 @@ func cloudAgentSearchNodes(repo *repository.Repository, userID, canvasID string,
 		Offset          int    `json:"offset"`
 		IncludeArchived bool   `json:"includeArchived"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if args.Offset < 0 || len([]rune(args.Query)) > 500 {
@@ -142,7 +143,7 @@ func cloudAgentAttachSearchReference(reader *cloudAgentReferenceReader, item map
 // cloudAgentContentTextRead 返回节点或分镜行的正文分页；rowId 续读走分镜字段源。
 func cloudAgentContentTextRead(doc map[string]any, call cloudAgentCall) (any, error) {
 	var args cloudAgentTextReadArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	content, expected, err := cloudAgentTextSource(doc, args)

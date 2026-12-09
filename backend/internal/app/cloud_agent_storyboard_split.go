@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/correlation"
 
@@ -35,7 +36,7 @@ func (s *Service) recordStoryboardResult(run *model.CloudAgentExecution, state *
 
 func storyboardArguments(call cloudAgentCall) (map[string]any, string, error) {
 	var fields map[string]any
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &fields); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &fields); err != nil {
 		return nil, "", cloudAgentJSONArgumentError(err)
 	}
 	action := stringValue(fields["action"])

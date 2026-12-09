@@ -7,6 +7,7 @@ import (
 	"testing"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
 )
 
 func storyboardSplitSelectionCall(t *testing.T, s *Service, id, arguments string) cloudAgentCall {
@@ -176,7 +177,7 @@ func TestCloudAgentStoryboardAsyncSubmitContinuation(t *testing.T) {
 		t.Fatalf("internal continuation leaked into the user queue: %+v %v", visible, err)
 	}
 	task, _ = s.repo.TaskForUser("user", taskID)
-	if facts := cloudAgentTaskDiagnostic(s.repo, task); facts["splitResult"] == nil {
+	if facts := taskmod.Diagnostic(s.repo, task); facts["splitResult"] == nil {
 		t.Fatal("task_get lost mapping")
 	}
 	rows := splitCanvasRows(t, s)

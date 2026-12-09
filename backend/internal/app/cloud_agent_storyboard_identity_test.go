@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/canvas/capability"
 )
@@ -176,7 +177,7 @@ func TestStoryboardAppendIdentityScopeAndInternalBoundary(t *testing.T) {
 	}
 	for _, payload := range []string{`{"id":"repeat","storyboardMutationID":"forged","function":{"name":"canvas_edit_storyboard","arguments":"{}"}}`, `{"id":"repeat","mutationId":"forged","function":{"name":"canvas_edit_storyboard","arguments":"{}"}}`} {
 		var forged cloudAgentCall
-		if err := decodeCloudAgentJSONObject(payload, &forged); err == nil {
+		if err := agenttool.DecodeJSONObject(payload, &forged); err == nil {
 			t.Fatal("client injected internal identity")
 		}
 	}

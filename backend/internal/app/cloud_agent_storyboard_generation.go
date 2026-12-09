@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvas/capability"
@@ -415,7 +416,7 @@ func prepareCanvasStoryboardInput(_ context.Context, repo *repository.Repository
 	if err != nil {
 		return req.Task, err
 	}
-	prompt, err = cloudAgentMediaReferencePrompt(prompt, refs)
+	prompt, err = agenttool.MediaReferencePrompt(prompt, cloudAgentPromptReferences(refs))
 	if err != nil {
 		return req.Task, err
 	}

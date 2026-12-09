@@ -10,10 +10,31 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	agenttool "yingce/backend/internal/agent/tool"
 
+	agentread "yingce/backend/internal/agent/read"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/repository"
 )
+
+func cloudAgentRecordDirectorRead(state *cloudAgentRuntime, fields map[string]any) {
+	if state == nil {
+		return
+	}
+	state.ServerSnapshotHashes = agentread.RecordDirectorRead(state.ServerSnapshotHashes, fields)
+}
+
+func cloudAgentDirectorCallWithRead(state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentCall, error) {
+	arguments, err := agentread.DirectorCallWithRead(state.ServerSnapshotHashes, call.Function.Arguments)
+	if errors.Is(err, agentread.ErrDirectorRereadRequired) {
+		return call, cloudAgentFieldError("target", "reread_required", cloudAgentRereadTargetMessage)
+	}
+	if err != nil {
+		return call, err
+	}
+	call.Function.Arguments = arguments
+	return call, nil
+}
 
 // director 是 Agent 操作导演台（浏览器预演工作台）的唯一工具。四个 action 共用一份
 // 参数合同：read 只读；create_scene / apply_patch 复用受控预演场景读写与哈希校验；
@@ -82,7 +103,7 @@ func cloudAgentDirectorPreviewTimeout() time.Duration {
 
 func cloudAgentDirectorDecode(call cloudAgentCall) (cloudAgentDirectorArgs, error) {
 	var args cloudAgentDirectorArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return args, cloudAgentJSONArgumentError(err)
 	}
 	switch args.Action {
@@ -340,7 +361,7 @@ func prepareCloudAgentDirectorPatch(repo *repository.Repository, userID, canvasI
 	var patch struct {
 		Operations json.RawMessage `json:"operations"`
 	}
-	if err := decodeCloudAgentJSONObject(string(args.Patch), &patch); err != nil {
+	if err := agenttool.DecodeJSONObject(string(args.Patch), &patch); err != nil {
 		return nil, cloudAgentFieldError("patch", "invalid_value", "patch 只能包含 operations 数组")
 	}
 	_, doc, err := cloudAgentPrevisCanvas(repo, userID, canvasID)

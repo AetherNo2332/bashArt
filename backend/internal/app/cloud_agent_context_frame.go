@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -55,7 +56,7 @@ func (s *Service) cloudAgentModelContext(run *model.CloudAgentExecution, state *
 		if task.Operation == cloudAgentOperation || task.Operation == "cloud_agent_step" {
 			continue
 		}
-		frame.Tasks = append(frame.Tasks, cloudAgentTaskDiagnostic(s.repo, task))
+		frame.Tasks = append(frame.Tasks, taskmod.Diagnostic(s.repo, task))
 	}
 	body, err := json.Marshal(frame)
 	if err != nil {

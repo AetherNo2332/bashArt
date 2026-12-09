@@ -1,13 +1,13 @@
 package service
 
-import "yingce/backend/internal/app"
+import "yingce/backend/internal/agentmemory/document"
 
 // 长期记忆文件与技能推荐的 HTTP 入参/出参。
-type AgentMemoryDocumentView = app.AgentMemoryDocumentView
-type AgentMemoryDocumentAdminView = app.AgentMemoryDocumentAdminView
-type AgentMemoryDocRevisionView = app.AgentMemoryDocRevisionView
-type AgentMemoryDocChange = app.AgentMemoryDocChange
-type AgentMemoryEntryInput = app.AgentMemoryEntryInput
-type AgentMemoryDocUpdateRequest = app.AgentMemoryDocUpdateRequest
-type AgentMemoryDocSettingsRequest = app.AgentMemoryDocSettingsRequest
-type AgentMemoryDocDecisionRequest = app.AgentMemoryDocDecisionRequest
+type AgentMemoryDocumentView = document.View
+type AgentMemoryDocumentAdminView = document.AdminView
+type AgentMemoryDocRevisionView = document.RevisionView
+type AgentMemoryDocChange = document.Change
+type AgentMemoryEntryInput = document.EntryInput
+type AgentMemoryDocUpdateRequest = document.UpdateRequest
+type AgentMemoryDocSettingsRequest = document.SettingsRequest
+type AgentMemoryDocDecisionRequest = document.DecisionRequest

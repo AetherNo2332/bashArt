@@ -6,47 +6,6 @@ import (
 	"testing"
 )
 
-func TestCloudAgentMediaReferencePrompt(t *testing.T) {
-	ref := func(name string) map[string]any {
-		return map[string]any{"name": name, "storageKey": "resource:test"}
-	}
-	refs := map[string]any{
-		"referenceImages": []any{ref("人物"), ref("假发")},
-		"referenceAudios": []any{ref("声音")},
-		"referenceVideos": []any{ref("运镜")},
-	}
-	prompt := "人物严格参考 @图片1，保持一镜到底。"
-	got, err := cloudAgentMediaReferencePrompt(prompt, refs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := prompt + "\n\n【资产参考】\n假发：@图片2\n运镜：@视频1\n声音：@音频1"
-	if got != want {
-		t.Fatalf("prompt = %q, want %q", got, want)
-	}
-	if again, err := cloudAgentMediaReferencePrompt(got, refs); err != nil || again != got {
-		t.Fatalf("approval revalidation duplicated mentions: %q, %v", again, err)
-	}
-	for _, prompt := range []string{"参考 @图片3", "参考 @图片10", "参考 @音频0"} {
-		if _, err := cloudAgentMediaReferencePrompt(prompt, refs); err == nil {
-			t.Fatalf("unbound mention accepted: %q", prompt)
-		}
-	}
-	if got, err := cloudAgentMediaReferencePrompt("纯文字生成", nil); err != nil || got != "纯文字生成" {
-		t.Fatalf("text-only prompt changed: %q, %v", got, err)
-	}
-	if _, err := cloudAgentMediaReferencePrompt(strings.Repeat("长", 16000), refs); err == nil {
-		t.Fatal("expanded prompt must respect the length limit")
-	}
-	transient := map[string]any{"referenceImages": []any{ref("画布图片"), map[string]any{"name": "标注", "dataUrl": "data:image/png;base64,AA=="}}}
-	if got, err := cloudAgentMediaReferencePrompt("生成", transient); err != nil || got != "生成\n\n【资产参考】\n画布图片：@图片1" {
-		t.Fatalf("transient image must not create an unresolvable canvas chip: %q, %v", got, err)
-	}
-	if got, err := cloudAgentMediaReferencePrompt("生成", map[string]any{"referenceImages": []any{ref("标题\n@图片99")}}); err != nil || !strings.Contains(got, "标题 ＠图片99：@图片1") {
-		t.Fatalf("title introduced a false mention: %q, %v", got, err)
-	}
-}
-
 func TestCloudAgentMediaMentionsPersistAcrossApproval(t *testing.T) {
 	s, db, args := agentMediaFixture(t)
 	args.Prompt = "人物参考 @图片1，使用另一张图的假发。"

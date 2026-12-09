@@ -162,7 +162,7 @@ func TestPiAgentOutputReserveIsAutomaticAndPolicyBounded(t *testing.T) {
 	if snapshot.ModelLimits.MaxOutputTokens != 16_384 || snapshot.ModelLimits.ReservedOutputTokens != 16_384 {
 		t.Fatalf("policy did not bound the output and reserve: %+v", snapshot.ModelLimits)
 	}
-	step, err := s.PiModelStep("user", run.ID, run.LeaseOwner, PiModelStepRequest{Canonical: snapshot.Canonical})
+	step, err := s.PiModelStep("user", run.ID, run.LeaseOwner, PiModelStepRequest{Canonical: piSnapshotCanonicalForTest(t, snapshot)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestPiStreamPublisherUpdatesActiveDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step, err := s.PiModelStep("user", run.ID, run.LeaseOwner, PiModelStepRequest{Canonical: snapshot.Canonical})
+	step, err := s.PiModelStep("user", run.ID, run.LeaseOwner, PiModelStepRequest{Canonical: piSnapshotCanonicalForTest(t, snapshot)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestPiModelStepCarriesEscalatedOutputSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step, err := s.PiModelStep("user", run.ID, leased.LeaseOwner, PiModelStepRequest{Canonical: snapshot.Canonical})
+	step, err := s.PiModelStep("user", run.ID, leased.LeaseOwner, PiModelStepRequest{Canonical: piSnapshotCanonicalForTest(t, snapshot)})
 	if err != nil {
 		t.Fatalf("升级后的 Pi 模型步骤准入失败: %v", err)
 	}

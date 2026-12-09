@@ -1,4 +1,22 @@
 [
-  {"from":"internal/app/timeline_render_plan.go:func:buildRenderFFmpegArgs:complexity","to":"internal/timeline/render_plan.go:func:BuildRenderFFmpegArgs:complexity","reason":"W11 抽取 timeline 域包，函数与分支逐字迁移"},
-  {"from":"internal/app/video_token_billing.go:func:arkVideoBillingDimensions:complexity","to":"internal/billing/video/tokens.go:func:ArkVideoBillingDimensions:complexity","reason":"W10 抽取 billing/video 子域，函数与分支逐字迁移"}
+  {
+    "from": "internal/app/timeline_render_plan.go:func:buildRenderFFmpegArgs:complexity",
+    "to": "internal/timeline/render_plan.go:func:BuildRenderFFmpegArgs:complexity",
+    "reason": "W11 抽取 timeline 域包，函数与分支逐字迁移"
+  },
+  {
+    "from": "internal/app/video_token_billing.go:func:arkVideoBillingDimensions:complexity",
+    "to": "internal/billing/video/tokens.go:func:ArkVideoBillingDimensions:complexity",
+    "reason": "W10 抽取 billing/video 子域，函数与分支逐字迁移"
+  },
+  {
+    "from": "internal/app/cloud_agent_json.go:func:decodeCloudAgentCanvasArgs:complexity",
+    "to": "internal/app/cloud_agent_tool_schema.go:func:decodeCloudAgentCanvasArgs:complexity",
+    "reason": "Step 7 删除旧桥接与混合文件，保留 app 宿主类型和参数校验，职责归入既有文件，原规则与额度保持不变"
+  },
+  {
+    "from": "internal/app/cloud_agent_pi_bridge.go:signature:PiModelStepRequest.Canonical",
+    "to": "internal/app/cloud_agent_pi_model_step.go:signature:PiModelStepRequest.Canonical",
+    "reason": "Step 7 删除旧桥接与混合文件，保留 app 宿主类型和参数校验，职责归入既有文件，原规则与额度保持不变"
+  }
 ]

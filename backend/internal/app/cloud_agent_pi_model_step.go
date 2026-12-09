@@ -7,10 +7,34 @@ import (
 	"math"
 	"strings"
 
+	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
+
+// PiModelStepRequest retains the app canonical type used by admission guards.
+type PiModelStepRequest struct {
+	Canonical canonicalAgentRequest `json:"canonical"`
+	// The first model step freezes both the Harness identity and its body.
+	// The existing admission guards verify their consistency on every step.
+	HarnessHash string                     `json:"harnessHash,omitempty"`
+	Harness     *cloudAgentHarnessSnapshot `json:"harness,omitempty"`
+	Sections    []PiSystemPromptSection    `json:"sections,omitempty"`
+}
+
+type PiSystemPromptSection = pi.SystemPromptSection
+
+type PiModelStepView struct {
+	Decision        string             `json:"decision,omitempty"`
+	ModelLimits     PiAgentModelLimits `json:"modelLimits"`
+	ProjectedTokens int                `json:"projectedTokens,omitempty"`
+	TaskID          string             `json:"taskId"`
+	Status          string             `json:"status"`
+	TextDraft       string             `json:"textDraft,omitempty"`
+	Result          json.RawMessage    `json:"result,omitempty"`
+	Error           string             `json:"error,omitempty"`
+}
 
 func (s *Service) PiModelStep(userID, runID, owner string, request PiModelStepRequest) (*PiModelStepView, error) {
 	return s.piModelStep(userID, runID, owner, request, false)

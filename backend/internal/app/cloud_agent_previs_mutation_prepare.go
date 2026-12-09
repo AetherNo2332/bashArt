@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/repository"
 )
 
@@ -98,7 +99,7 @@ func cloudAgentPrevisSceneCreateTemplate(args cloudAgentPrevisSceneCreateArgs) (
 
 func prepareCloudAgentPrevisSceneCreate(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentPrevisMutationPlan, error) {
 	var args cloudAgentPrevisSceneCreateArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if strings.TrimSpace(args.CanvasSnapshotHash) == "" {
@@ -137,7 +138,7 @@ func prepareCloudAgentPrevisSceneCreate(repo *repository.Repository, userID, can
 
 func prepareCloudAgentPrevisApplyPatch(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentPrevisMutationPlan, error) {
 	var args cloudAgentPrevisApplyPatchArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if strings.TrimSpace(args.SnapshotHash) == "" {
