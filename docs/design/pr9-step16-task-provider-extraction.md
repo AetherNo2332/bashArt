@@ -34,3 +34,17 @@ app 文件清单 168 → 119；handler allowances 保持 0；普通架构额度�
 本批所有 Go 格式化、类型检查、vet、构建与测试均在 VM3 执行。提交前 server 构建、跨版本架构扫描及全仓 `go vet -p 4 ./...` 均已通过；旧测试构造点及维护命令已完成类型适配，预检不代表最终提交通过。
 
 本地提交后，在该提交执行改动文件 gofmt 核验、architecture/check-architecture-baseline 测试、`check-architecture-baseline --base origin/main`、`go vet -p 4 ./...`、`go build -p 4 ./...`。最终结果及日志随协调回执提供；业务测试与 PostgreSQL/SIGTERM 验收按当前要求统一留到 Step 18。
+
+## VM3 实测记录
+
+实现提交：`7ca34355d265256cc2fe1518d07381ca796a05a7`。VM3 隔离目录 `/dev/shm/pr9-composition-guard-20261209/repo`，全部命令在其 `backend` 中执行，并发限制为 4。
+
+| 检查 | 结果 | 实测耗时 |
+| --- | --- | --- |
+| 本批改动 Go 文件 `gofmt -l` | exit 0，输出为空 | 0.309s |
+| `go test -p 4 -count=1 ./internal/architecture/... ./cmd/check-architecture-baseline/...` | exit 0 | 包内分别 4.833s / 0.276s；命令 5.165s |
+| `go run ./cmd/check-architecture-baseline --base origin/main` | exit 0，额度不变或减少 | 6.025s |
+| `go vet -p 4 ./...` | exit 0 | 7.552s |
+| `go build -p 4 ./...` | exit 0 | 81.018s |
+
+日志位于 VM3 `/dev/shm/pr9-composition-guard-20261209/logs/step16-7ca34355d-*.log`。回填文档的最终提交再执行同套检查，最终 HEAD 与结果由本批协调回执记录。未执行测试二进制的编译排错不计为业务回归通过。

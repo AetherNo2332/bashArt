@@ -7,7 +7,7 @@ description: 当前项目已实现功能的手工验证清单与未确认边界
 
 - 49 个非 Agent / Service 的旧 app 生产文件迁出，文件清单 168 → 119；剩余为 cloud_agent 97、agent 20 及 Service 2 个文件，handler service 棘轮保持 0。
 - 组合根构造并注入任务核心、终态、媒体恢复、文本重放、Provider 传输、生成引擎、工作流、目录及身份实例。公开提交意图使用强类型字段与原始 JSON；事务授权、回调及锁保持进程内端口，沿用配置好的仓储和配额钩子。
-- [ ] 最终本地提交上的 VM3 改动文件 gofmt、architecture/check-architecture-baseline、跨版本基线、全仓 vet 和 build。当前正在集成，尚不能据预检认定本步通过。
+- [x] 实现提交 `7ca34355d` 已在 VM3 完成改动文件 gofmt（0.309s）、architecture（4.833s）/check-architecture-baseline（0.276s）、跨版本基线（6.025s）、全仓 vet（7.552s）和 build（81.018s），均 exit 0。VERSION/CHANGELOG 指向实现提交；回填本记录后的最终 HEAD 再执行同套快速检查，结果见协调回执。未 push，未执行业务测试。
 - [ ] Step 18 统一验证任务幂等、准入、取消、租约与终态 CAS、同事务计费/业务绑定、媒体补传/恢复/配额、文本 SSE/重放/缓存、Provider 协议及工作流执行。保留已有断言并补齐生产同型 fixture；迁移完成前继续暂停业务测试与 PostgreSQL/SIGTERM 验收。
 
 ## PR #9 · 画布、创作、短剧、项目与外观媒体领域抽取（Step 15）
