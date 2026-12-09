@@ -10,9 +10,6 @@ import (
 
 const resourceStorageAccountingMigrationVersion int64 = 119
 
-// CurrentSchemaVersion is the latest supported database schema.
-const CurrentSchemaVersion int64 = resourceStorageAccountingMigrationVersion
-
 func init() {
 	schemaMigrations = append(schemaMigrations, migration{
 		version:  resourceStorageAccountingMigrationVersion,

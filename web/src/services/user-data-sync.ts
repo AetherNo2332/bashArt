@@ -26,7 +26,8 @@ import { repairMissingCanvasAssets, rebindInconsistentCanvasAssets } from "@/ser
 import { canvasNodeToAsset } from "@/lib/canvas/canvas-node-asset";
 import { canvasPromptAssetMentionIds } from "@/lib/canvas/canvas-resource-references";
 import { collectLocalMediaKeys, ensureRemoteResourceReferences, restoreRemoteTextNodeContents } from "./user-data-sync-media";
-import { submitCanvasMutationBatches, type CanvasMutationBatchState } from "./canvas-mutation-batches";
+import { submitCanvasMutationBatches } from "./canvas-mutation-batches";
+import { baselineCopy, getMutationBaseline, getMutationEditSession, getMutationEditVersions, getMutationRebaseSource, type PendingCanvasMutation as PendingCanvasMutationShape } from "@/lib/canvas/canvas-mutation-journal-shape";
 import { canvasEditLeases } from "./canvas-edit-leases";
 import { CanvasSyncPendingError, createSyncSingleFlight, waitForCanvasSync, rememberSyncRecovery } from "@/lib/canvas/sync-recovery";
 import { CanvasRemoteDeletedError, consumeCanvasEvents, disposeCanvasEventCatchUps } from "@/services/canvas-event-consumer";
@@ -66,19 +67,12 @@ let remoteOperationTail: Promise<void> = Promise.resolve();
 let subscriptionsInstalled = false;
 const remoteUserDataReadyListeners = new Set<() => void | Promise<void>>();
 let acknowledgedAssets = new Map<string, Asset>();
+// acknowledgedProjects 实为 committed 基线（已确认并落盘的画布快照）；acknowledged 是历史命名，
+// 本步保留变量名/读写链路不动，仅在此澄清语义，待历史投影 S1 化 + D2 事件替代 rebase 后另批退场。
 let acknowledgedProjects = new Map<string, CanvasProject>();
-type PendingCanvasMutation = CanvasMutationBatchState & {
-    // PR189-D2(§5/D2-7)：多批（>500 op 每批换 id）提交已发送 mutationId 台账；可选字段序列化向后兼容，追赶 ACK 等值匹配用。
-    sentMutationIds?: string[];
-    projectId: string;
-    baseline?: CanvasProject;
-    prepared: CanvasProject;
-    localPrepared?: CanvasProject;
-    rebaseSource?: CanvasProject;
-    editVersions?: Record<string, number>;
-    editSession?: string;
-    createdAt: string;
-};
+// journal 入口类型已按「投递缓冲 / 副本基线」两组拆到 canvas-mutation-journal-shape；
+// 扁平交叉类型保证历史 JSON 形状与序列化字段顺序不变，baseline 组读写一律经该门面。
+type PendingCanvasMutation = PendingCanvasMutationShape<CanvasProject>;
 const pendingCanvasMutations = new Map<string, PendingCanvasMutation>();
 const pendingCanvasMutationKey = "yingce:canvas-mutation-journal";
 // PR189-D2(BC3 改道·存储所有权)：LEGACY 域专有键（pre-D2 原数组格式）。所有权不变式=旧链代码路径只触本键，
@@ -128,7 +122,7 @@ async function loadPendingCanvasMutationJournal(scope = getActiveUserScope(), se
         if (!Array.isArray(entries)) throw new Error("画布待同步记录格式无效，已保留原记录");
         for (const entry of entries) {
             if (!(entry?.projectId && entry.request?.mutationId && Array.isArray(entry.request.operations))) throw new Error("画布待同步请求格式无效，已保留原记录");
-            const request = prepareJournalRequestForReplay(entry.request, entry.baseline, entry.prepared);
+            const request = prepareJournalRequestForReplay(entry.request, getMutationBaseline(entry), entry.prepared);
             repaired ||= request !== entry.request;
             pendingCanvasMutations.set(entry.projectId, request === entry.request ? entry : { ...entry, request });
         }
@@ -318,7 +312,8 @@ export async function initializeRemoteUserDataSession(userId: string, sessionSco
             acknowledgedProjects.set(project.id, projected === project ? project : { ...projected, remoteContentHash: await canvasContentHash(projected) });
         }
         for (const pending of pendingCanvasMutations.values()) {
-            if (pending.baseline) acknowledgedProjects.set(pending.projectId, pending.baseline);
+            const pendingBaseline = getMutationBaseline(pending);
+            if (pendingBaseline) acknowledgedProjects.set(pending.projectId, pendingBaseline);
         }
         // 导入等待素材上传时刷新，缓存中已有 assetId，但远端可能尚无记录。
         // 只重放已确认画布基线之后新增、且明确属于该导入节点的素材。
@@ -408,7 +403,7 @@ export async function loadCanvasProjectForEditing(id: string, options: { onLoad?
         let projected = remote;
         if (dirty && !sameCanvasContent(local, remote)) {
             const live = requireUnchangedLocal(local, "画布仍在更新，未确认操作已保留");
-            const baseline = acknowledgedProjects.get(id) ?? pendingCanvasMutations.get(id)?.baseline;
+            const baseline = acknowledgedProjects.get(id) ?? getMutationBaseline(pendingCanvasMutations.get(id));
             let merged: CanvasProject;
             try {
                 if (!baseline) {
@@ -825,7 +820,7 @@ export async function syncRemoteUserData(userId?: string | null) {
                     pendingCanvasMutations.set(local.id, {
                         projectId: local.id,
                         request: { mutationId: newCanvasMutationId(), ...(baseline ? { baseRevision: baseline.revision } : {}), operations },
-                        baseline,
+                        ...baselineCopy({ baseline }),
                         prepared: local,
                         localPrepared: local,
                         createdAt: new Date().toISOString(),
@@ -1427,10 +1422,10 @@ async function submitCanvasMutation(entry: PendingCanvasMutation) {
                 assertSession();
                 // Only an explicit rejection permits a new request ID/body.
                 if (!(error instanceof ApiError) || error.status !== 409 || error.reason !== "canvas_field_conflict") throw error;
-                const candidate = repairPendingCanvasMutationRequest(request, entry.baseline, entry.prepared);
+                const candidate = repairPendingCanvasMutationRequest(request, getMutationBaseline(entry), entry.prepared);
                 const baseRepaired = candidate !== request ? candidate : undefined;
-                const repaired = repairLegacyTaskIdFence(baseRepaired ?? request, entry.baseline, entry.prepared) ?? baseRepaired;
-                const fenced = fenceRejectedTaskTimestampMutation(repaired ?? request, entry.baseline, entry.prepared) ?? repaired;
+                const repaired = repairLegacyTaskIdFence(baseRepaired ?? request, getMutationBaseline(entry), entry.prepared) ?? baseRepaired;
+                const fenced = fenceRejectedTaskTimestampMutation(repaired ?? request, getMutationBaseline(entry), entry.prepared) ?? repaired;
                 if (!fenced) throw error;
                 entry.request = { ...fenced, mutationId: newCanvasMutationId() };
                 try {
@@ -1517,7 +1512,7 @@ async function reconcileCanvasLocalEdits(id: string, rejected?: PendingCanvasMut
     ensureSession();
     const local = useCanvasStore.getState().openProject(id);
     if (!local) throw new Error("画布已关闭");
-    const baseline = rejected?.baseline ?? acknowledgedProjects.get(id);
+    const baseline = getMutationBaseline(rejected) ?? acknowledgedProjects.get(id);
     let project = { ...rebaseCanvasLocalEdits(baseline, remote, local), remoteContentHash: hash };
     const acknowledged = { ...remote, remoteContentHash: hash };
     // A known rollback permits a replacement, but never an empty journal gap:
@@ -1530,12 +1525,10 @@ async function reconcileCanvasLocalEdits(id: string, rejected?: PendingCanvasMut
         const replacement: PendingCanvasMutation = {
             projectId: id,
             request: { mutationId: newCanvasMutationId(), baseRevision: remote.revision, operations: buildCanvasOperations(acknowledged, prepared) },
-            baseline: acknowledged,
+            ...baselineCopy({ baseline: acknowledged }),
             prepared,
             localPrepared: project,
-            rebaseSource: local,
-            editVersions,
-            editSession: canvasEditLeases.session(),
+            ...baselineCopy({ rebaseSource: local, editVersions, editSession: canvasEditLeases.session() }),
             createdAt: new Date().toISOString(),
         };
         pendingCanvasMutations.set(id, replacement);
@@ -1779,11 +1772,12 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
             let current = useCanvasStore.getState().openProject(source.id);
             if (!current) throw new Error("画布已关闭，停止提交操作");
             const staged = pendingCanvasMutations.get(source.id);
-            if (staged?.rebaseSource && staged.localPrepared?.remoteContentHash && current.remoteContentHash !== staged.localPrepared.remoteContentHash) {
+            const stagedRebaseSource = getMutationRebaseSource(staged);
+            if (staged && stagedRebaseSource && staged.localPrepared?.remoteContentHash && current.remoteContentHash !== staged.localPrepared.remoteContentHash) {
                 // The replacement journal commits before the projected cache.
                 // A reload in that gap still has the pre-merge draft. Reapply
                 // its staged projection once, preserving later local input.
-                const projected = rebaseCanvasLocalEdits(staged.rebaseSource, staged.localPrepared, current);
+                const projected = rebaseCanvasLocalEdits(stagedRebaseSource, staged.localPrepared, current);
                 for (const listener of agentCanvasListeners) listener(projected, current, "sync");
                 useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === source.id ? projected : item)) }));
                 await flushCanvasStorePersistence();
@@ -1803,9 +1797,9 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
             let savedRevision: number | undefined;
             let remoteSnapshot: CanvasProject | undefined;
             if (pendingJournal) {
-                acknowledgedEditVersions = pendingJournal.editSession === canvasEditLeases.session() ? pendingJournal.editVersions || {} : {};
+                acknowledgedEditVersions = getMutationEditVersions(pendingJournal, canvasEditLeases.session());
                 preparedForMutation = pendingJournal.localPrepared ?? (sameCanvasContent(prepared, pendingJournal.prepared) ? current : pendingJournal.prepared);
-                const repairedRequest = prepareJournalRequestForReplay(pendingJournal.request, pendingJournal.baseline, pendingJournal.prepared);
+                const repairedRequest = prepareJournalRequestForReplay(pendingJournal.request, getMutationBaseline(pendingJournal), pendingJournal.prepared);
                 if (repairedRequest !== pendingJournal.request) {
                     pendingJournal.request = repairedRequest;
                     await persistPendingCanvasMutationJournal();
@@ -1815,7 +1809,7 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
                 if (pendingJournal.request.operations.length) {
                     const ids = new Set([...pendingJournal.request.operations, ...(pendingJournal.remainingOperations || [])].flatMap((operation) => (operation.type === "create_node" ? [operation.node.id] : "id" in operation ? [operation.id] : [])));
                     const ownedVersions = canvasEditLeases.versions(source.id);
-                    if (pendingJournal.editSession !== canvasEditLeases.session()) {
+                    if (getMutationEditSession(pendingJournal) !== canvasEditLeases.session()) {
                         acknowledgedEditVersions = Object.fromEntries((pendingJournal.request.editProofs || []).filter((proof) => ids.has(proof.nodeId) && !(proof.nodeId in ownedVersions)).map((proof) => [proof.nodeId, 1]));
                     }
                     const proofs = await canvasEditLeases.proofs(source.id, ids, pendingJournal.request.editProofs);
@@ -1828,7 +1822,7 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
                     const response = await submitPendingCanvasMutation(pendingJournal);
                     requireCurrentSession();
                     savedRevision = Number(response.project.revision);
-                    const expectedRevision = (pendingJournal.baseline?.revision ?? 0) + 1;
+                    const expectedRevision = (getMutationBaseline(pendingJournal)?.revision ?? 0) + 1;
                     if (Number.isSafeInteger(savedRevision) && savedRevision === expectedRevision) {
                         remoteSnapshot = projectCanvasReferenceConnections({
                             ...pendingJournal.prepared,
@@ -1860,7 +1854,15 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
                         request.editProofs = await canvasEditLeases.proofs(source.id, ids);
                     }
                     requireCurrentSession();
-                    const entry: PendingCanvasMutation = { projectId: source.id, request, baseline: base, prepared, localPrepared: current, editVersions, editSession: canvasEditLeases.session(), createdAt: new Date().toISOString() };
+                    const entry: PendingCanvasMutation = {
+                        projectId: source.id,
+                        request,
+                        ...baselineCopy({ baseline: base }),
+                        prepared,
+                        localPrepared: current,
+                        ...baselineCopy({ editVersions, editSession: canvasEditLeases.session() }),
+                        createdAt: new Date().toISOString(),
+                    };
                     pendingCanvasMutations.set(source.id, entry);
                     await persistPendingCanvasMutationJournal();
                     requireCurrentSession();

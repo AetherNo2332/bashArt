@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
-import { i18n } from "@/i18n";
+import { ensureLocaleResources, i18n } from "@/i18n";
 import { AREA_CATALOGS } from "@/i18n/areas";
-import { detectBrowserLocale, matchAppLocale, SUPPORTED_LOCALES } from "@/i18n/locales";
+import { matchAppLocale, SUPPORTED_LOCALES } from "@/i18n/locales";
 import { deDE } from "@/i18n/messages/de-DE";
 import { enUS } from "@/i18n/messages/en-US";
 import { frFR } from "@/i18n/messages/fr-FR";
@@ -61,12 +61,19 @@ describe("i18n catalogs", () => {
         expect(matchAppLocale("ja-jp")).toBe("ja-JP");
         expect(matchAppLocale("zh-TW")).toBe("zh-CN");
         expect(matchAppLocale("es-ES")).toBeUndefined();
-        expect(detectBrowserLocale(["es-ES", "de-AT"])).toBe("de-DE");
-        expect(detectBrowserLocale(["pt-BR"])).toBe("zh-CN");
-        expect(detectBrowserLocale(undefined)).toBe("zh-CN");
     });
 
-    test("switching locale updates i18next and rejects unsupported values", () => {
+    test("bootstrap loads only the current locale with no fallback", () => {
+        expect(i18n.hasResourceBundle("zh-CN", "translation")).toBe(true);
+        for (const { code } of SUPPORTED_LOCALES) {
+            if (code === "zh-CN") continue;
+            expect(i18n.hasResourceBundle(code, "translation"), code).toBe(false);
+        }
+        expect(i18n.options.fallbackLng).toBe(false);
+    });
+
+    test("switching locale updates i18next and rejects unsupported values", async () => {
+        await ensureLocaleResources("ko-KR");
         useLocaleStore.getState().setLocale("ko-KR");
         expect(i18n.language).toBe("ko-KR");
         expect(i18n.t("nav.tools.canvas")).toBe("캔버스");
@@ -76,17 +83,19 @@ describe("i18n catalogs", () => {
 });
 
 describe("localized API errors", () => {
-    test("Chinese keeps the backend message; other locales translate well-defined reasons only", () => {
+    test("Chinese keeps the backend message; other locales translate well-defined reasons only", async () => {
         expect(localizedApiErrorMessage("rate_limited", "操作太频繁")).toBe("操作太频繁");
+        await ensureLocaleResources("en-US");
         useLocaleStore.getState().setLocale("en-US");
         expect(localizedApiErrorMessage("rate_limited", "操作太频繁")).toBe("Too many requests. Try again later.");
         expect(localizedApiErrorMessage("invalid_argument", "名称不能为空")).toBe("名称不能为空");
         expect(localizedApiErrorMessage(undefined, "原文")).toBe("原文");
     });
 
-    test("relative time follows the interface language", () => {
+    test("relative time follows the interface language", async () => {
         const now = Date.parse("2026-11-04T12:00:00Z");
         expect(formatRelativeTime(now - 5 * 60_000, now)).toBe("5 分钟前");
+        await ensureLocaleResources("en-US");
         useLocaleStore.getState().setLocale("en-US");
         expect(formatRelativeTime(now - 5 * 60_000, now)).toBe("5 min ago");
         expect(formatRelativeTime(undefined, now)).toBe("Unknown time");

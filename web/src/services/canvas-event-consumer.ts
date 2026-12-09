@@ -532,6 +532,7 @@ export function createCanvasConfirmPairStore(options: { locks?: CanvasPairLocks 
         input.guard?.();
         const kv = mirrorKeyValue(scope);
         const { checkpointRaw, envelope } = await readRawPair(kv, input.canvasId);
+        input.guard?.();
         const entry = envelope.canvases[input.canvasId] ?? { current: null, previous: null };
         const generation: CanvasBaselineGeneration = { remoteContentHash: input.contentHash, builtAtSeq: input.builtAtSeq, content: input.content, anchored: true };
         await kv.setItem(CANVAS_EVENT_CONFIRM_BASELINES_KEY, serializeEnvelope({ version: 2, canvases: { ...envelope.canvases, [input.canvasId]: { current: generation, previous: entry.current } } }));

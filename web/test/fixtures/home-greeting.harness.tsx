@@ -1,7 +1,7 @@
 import { afterAll, afterEach, expect, setSystemTime, test } from "bun:test";
 import { Window } from "happy-dom";
 import { I18nextProvider } from "react-i18next";
-import { i18n } from "../../src/i18n";
+import { ensureLocaleResources, i18n } from "../../src/i18n";
 import { SUPPORTED_LOCALES } from "../../src/i18n/locales";
 import { HomeGreeting } from "../../src/pages/create/home-greeting";
 import { useLocaleStore } from "../../src/stores/use-locale-store";
@@ -79,6 +79,7 @@ test("六语言切换实时更新星期和访客称呼，姓名始终是单独�
         );
     });
     for (const { code } of SUPPORTED_LOCALES) {
+        await ensureLocaleResources(code);
         await act(async () => useLocaleStore.getState().setLocale(code));
         const title = host.querySelector("h1");
         expect(host.querySelectorAll("h1")).toHaveLength(1);

@@ -1210,6 +1210,25 @@ test("R5-B 无锁能力：确认持久写入关闭（两键磁盘零写）+缝�
     expect(h2.fetchLog[0]).toEqual({ after: 1, epoch: "e1" });
 });
 
+test("P1-D2-01 residue / R5-B mirror guard after read: baseline zero write", async () => {
+    configureCanvasPairLocks(null);
+    const store = createCanvasConfirmPairStore({ scopeProvider: () => scope });
+    const doc = titled("MIRROR-GUARD-AFTER-READ");
+    const aborted = new Error("session switched after pair read");
+    let guardCalls = 0;
+    const guard = () => {
+        guardCalls += 1;
+        if (guardCalls === 2) throw aborted;
+    };
+    await expect(store.commit({ ...storeCommitArgs("canvas", doc, 1), contentHash: await hashOf(doc), guard })).rejects.toBe(aborted);
+    expect(guardCalls).toBe(2);
+    expectNoPairWrites();
+    const reloaded = await store.load("canvas");
+    expect(reloaded.paired).toBeNull();
+    expect(reloaded.survivor).toBeNull();
+    expect(reloaded.checkpoint).toBeNull();
+});
+
 test("R5-B 存储不可写：基线写失败→该 scope 持久关闭（跨运行生效）、镜像承接、两键磁盘零写", async () => {
     const h1 = harness({ pages: [pageFixture({ events: [eventFixture(1)], nextCursor: null, eventSeq: 1, revision: 1 })], disk: { failKeyIncludes: "baseline", failOnce: false } });
     await consumeCanvasEvents("canvas", h1.deps);

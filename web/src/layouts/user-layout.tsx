@@ -49,10 +49,15 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         if (leftCanvasEditor && creationWorkspace) useGlobalAgentStore.getState().closeAgent();
     }, [canvasEditor, creationWorkspace]);
     // 登录后空闲预取侧栏页面代码，首次切换页面不再闪出加载提示。
+    // 画布编辑器独占加载关键路径：canvasEditor 下不启动 11 个无关侧栏页预取，避免与主块竞争带宽。
     useEffect(() => {
-        if (userId) preloadWorkspaceNavigationPages();
-        else useCliTerminalStore.getState().reset();
-    }, [userId]);
+        if (!userId) {
+            useCliTerminalStore.getState().reset();
+            return;
+        }
+        if (canvasEditor) return;
+        preloadWorkspaceNavigationPages();
+    }, [userId, canvasEditor]);
 
     useLayoutEffect(() => {
         // Ant Design 浮层挂载在 body，必须用路由级标记隔离用户工作台与画布编辑器、运营后台。

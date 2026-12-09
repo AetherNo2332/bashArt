@@ -404,9 +404,13 @@ func persistDocumentCreateArtifacts(tx *repository.Repository, ownerID string, r
 	if err != nil {
 		return nil, Receipt{}, err
 	}
+	actionJSON, err := commitActionIntent(req, beforeDoc, opID, 0, receipt)
+	if err != nil {
+		return nil, Receipt{}, err
+	}
 	if err := tx.InsertCommandEvent(&model.CanvasCommandEvent{
 		CanvasID: row.ID, Sequence: epoch.EventSeq, OwnerID: ownerID,
-		Epoch: epoch.Epoch, OperationID: opID, EventJSON: encoded, CreatedAt: now,
+		Epoch: epoch.Epoch, OperationID: opID, EventJSON: encoded, ActionJSON: actionJSON, CreatedAt: now,
 	}); err != nil {
 		return nil, Receipt{}, err
 	}
@@ -474,9 +478,15 @@ func persistDocumentUpdateArtifacts(tx *repository.Repository, ownerID string, r
 	if err != nil {
 		return nil, Receipt{}, nil, err
 	}
+	// row.Revision is still the post-write revision here; commitActionIntent
+	// derives the pre-write CAS baseline from it before the restore below.
+	actionJSON, err := commitActionIntent(req, beforeDoc, opID, row.Revision-1, receipt)
+	if err != nil {
+		return nil, Receipt{}, nil, err
+	}
 	event := model.CanvasCommandEvent{
 		CanvasID: row.ID, Sequence: epoch.EventSeq, OwnerID: ownerID,
-		Epoch: epoch.Epoch, OperationID: opID, EventJSON: encoded, CreatedAt: now,
+		Epoch: epoch.Epoch, OperationID: opID, EventJSON: encoded, ActionJSON: actionJSON, CreatedAt: now,
 	}
 	// Restore row.Revision before SaveCanvasCommandRow checks CAS against prior.Revision.
 	row.Revision = prior.Revision

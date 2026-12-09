@@ -60,6 +60,7 @@ type CanvasCommandEvent struct {
 	Epoch       string `gorm:"index;size:80"`
 	OperationID string `gorm:"size:128"`
 	EventJSON   string `gorm:"type:text;not null"`
+	ActionJSON  string `gorm:"type:text"`
 	CreatedAt   time.Time
 }
 type CanvasActorHistory struct {
