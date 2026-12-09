@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -50,7 +52,11 @@ func (h retryHost) DecryptInput(raw string) (string, error) {
 }
 
 func (h retryHost) RequireTaskFeatures(userID, projectID, taskType, operation, workbenchKind string, input map[string]any) error {
-	return h.service.requireTaskGenerationFeatures(userID, projectID, taskType, operation, workbenchKind, input)
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	return h.service.RequireTaskGenerationFeaturesRaw(userID, projectID, taskType, operation, workbenchKind, raw)
 }
 
 func (h retryHost) PrepareLogicalRetry(value *model.Task, input map[string]any) error {
@@ -66,7 +72,7 @@ func (h retryHost) CappedRetryBillingOrder(userID string, value *model.Task, inp
 }
 
 func (h retryHost) ActiveTaskLimit() (int, error) {
-	policy, err := h.service.RuntimePolicy()
+	policy, err := h.service.Platform().RuntimePolicy()
 	if err != nil {
 		return 0, err
 	}
@@ -139,3 +145,70 @@ func (h cancelHost) RefundBilling(orderID, reason string) error {
 func (h cancelHost) MarkBillingUncertain(orderID, reason string) error {
 	return h.service.taskBilling().MarkBillingUncertain(orderID, reason)
 }
+
+func (s *Service) Tasks(userID string, limit int) ([]TaskSummary, error) {
+	return s.TasksWithOptions(userID, TaskListOptions{Limit: limit})
+}
+
+func (s *Service) TasksWithOptions(userID string, options TaskListOptions) ([]TaskSummary, error) {
+	page, err := taskmod.New(s.repo).List(context.Background(), userID, taskmod.ListFilter{
+		Limit: options.Limit, ProjectID: options.ProjectID, ActiveOnly: options.ActiveOnly, WorkbenchKind: options.WorkbenchKind,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return taskSummariesForOutputWithBilling(page.Tasks, page.Orders), nil
+}
+
+func (s *Service) Task(userID string, id string) (*model.Task, error) {
+	value, err := taskmod.New(s.repo).Query(context.Background(), userID, id)
+	if err != nil {
+		return nil, err
+	}
+	return taskForOutput(*value), nil
+}
+
+func (s *Service) hydrateTaskProviderRequestID(task *model.Task) {
+	taskmod.HydrateProviderRequestID(s.repo, task)
+}
+
+// 上游请求日志会在任务执行期间更新 provider 状态，终态保存前必须重新合并，避免旧任务对象覆盖可恢复 ID。
+func (s *Service) refreshTaskProviderState(task *model.Task) error {
+	if task == nil || task.ID == "" {
+		return errors.New("任务状态无效")
+	}
+	latest, err := s.repo.Task(task.ID)
+	if err != nil {
+		return fmt.Errorf("刷新任务上游状态失败：%w", err)
+	}
+	if latest.ProviderRequestID != "" {
+		task.ProviderRequestID = latest.ProviderRequestID
+	}
+	task.PollStage = latest.PollStage
+	task.NextPollAt = latest.NextPollAt
+	task.ProviderCancelStatus = latest.ProviderCancelStatus
+	task.ProviderCancelError = latest.ProviderCancelError
+	task.ProviderCancelAttempts = latest.ProviderCancelAttempts
+	task.ProviderCancelRequestedAt = latest.ProviderCancelRequestedAt
+	task.ProviderCancelledAt = latest.ProviderCancelledAt
+	task.ProviderCancelNextCheckAt = latest.ProviderCancelNextCheckAt
+	return nil
+}
+
+func (s *Service) RetryTask(userID string, id string) (*model.Task, error) {
+	return s.taskLifecycle().retryTask(userID, id)
+}
+
+func (s *Service) CancelTask(ctx context.Context, userID string, id string) (*model.Task, error) {
+	return s.taskLifecycle().cancelTask(ctx, userID, id)
+}
+
+func (s *Service) TaskLogs(userID string, id string) ([]model.TaskLog, error) {
+	return s.repo.TaskLogs(userID, id)
+}
+
+func (s *Service) RegisterActiveTask(id string, cancel context.CancelFunc) {
+	s.registerActiveTask(id, cancel)
+}
+func (s *Service) UnregisterActiveTask(id string) { s.unregisterActiveTask(id) }
+func (s *Service) CancelActiveTask(id string)     { s.cancelActiveTask(id) }

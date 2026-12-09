@@ -63,7 +63,7 @@ func TestEcommerceDetailReferencePersistsSourceScreensAndOwnedCrops(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := svc.ensureResourceHasNoBusinessReferences(resource); err == nil {
+		if err := configureProductTestService(svc).ensureResourceHasNoBusinessReferences(resource); err == nil {
 			t.Fatalf("saved commerce reference %s was not protected: %v", id, err)
 		}
 		snapshot, err := svc.repo.ResourceReferenceSnapshot("user", "", []string{id})
@@ -148,7 +148,7 @@ func TestEcommerceDetailReferenceRejectsInvalidOrForeignScreens(t *testing.T) {
 	plan.Images[0].ReferenceScreen.Top = .005
 	plan.Images[1].ReferenceScreen.Top = .505
 	plan.Images[1].ReferenceScreen.Bottom = .995
-	if err := svc.validateEcommerceReferencePlan("user", base, plan); err != nil {
+	if err := svc.ValidateEcommerceReferencePlan("user", base, plan); err != nil {
 		t.Fatalf("small inference rounding or pre-crop plan rejected: %v", err)
 	}
 }
@@ -222,15 +222,15 @@ func TestEcommerceInactiveReferencePreferenceCanBeRemovedWithoutTrustingForeignI
 	for _, mode := range []string{"style", "detail"} {
 		for _, role := range []string{"model", "logo"} {
 			draft := EcommerceDraft{ReferenceMode: mode, LayoutReferenceID: "removed-style", References: []EcommerceReference{{ResourceID: "removed-style", Role: role}}}
-			if err := svc.validateEcommerceReferenceDraft("user", &draft, true); err == nil {
+			if err := svc.ValidateEcommerceReferenceDraft("user", &draft, true); err == nil {
 				t.Fatalf("%s source %s accepted", mode, role)
 			}
 		}
 		draft := EcommerceDraft{ReferenceMode: mode}
-		if err := svc.validateEcommerceReferenceDraft("user", &draft, false); err != nil {
+		if err := svc.ValidateEcommerceReferenceDraft("user", &draft, false); err != nil {
 			t.Fatalf("unfinished active draft rejected: %v", err)
 		}
-		if err := svc.validateEcommerceReferenceDraft("user", &draft, true); err == nil {
+		if err := svc.ValidateEcommerceReferenceDraft("user", &draft, true); err == nil {
 			t.Fatalf("%s plan missing source accepted", mode)
 		}
 	}

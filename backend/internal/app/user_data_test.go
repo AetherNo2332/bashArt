@@ -220,7 +220,7 @@ func TestValidateCanvasMediaAssetsRejectsResourceWithoutAsset(t *testing.T) {
 		"nodes":[{"id":"node-1","type":"image","metadata":{"storageKey":"resource:resource-canvas-orphan","content":"/api/resources/resource-canvas-orphan/file"}}]
 	}`)
 
-	err := svc.validateCanvasMediaAssets("user-1", raw)
+	err := svc.Canvas().ValidateCanvasMediaAssets("user-1", raw)
 	if err == nil || !strings.Contains(err.Error(), "尚未进入素材库") {
 		t.Fatalf("validateCanvasMediaAssets() error = %v", err)
 	}
@@ -252,7 +252,7 @@ func TestValidateCanvasMediaAssetsAcceptsMatchingNodeAndTimelineAssets(t *testin
 		"timeline":{"clips":[{"id":"clip-1","directMedia":{"kind":"video","assetId":"asset-timeline","storageKey":"resource:resource-timeline"}}]}
 	}`)
 
-	if err := svc.validateCanvasMediaAssets("user-1", raw); err != nil {
+	if err := svc.Canvas().ValidateCanvasMediaAssets("user-1", raw); err != nil {
 		t.Fatalf("validateCanvasMediaAssets() error = %v", err)
 	}
 }
@@ -274,7 +274,7 @@ func TestValidateCanvasMediaAssetsRejectsMismatchedAsset(t *testing.T) {
 	}
 	raw := json.RawMessage(`{"nodes":[{"type":"image","metadata":{"assetId":"asset-wrong","storageKey":"resource:resource-canvas"}}]}`)
 
-	err := svc.validateCanvasMediaAssets("user-1", raw)
+	err := svc.Canvas().ValidateCanvasMediaAssets("user-1", raw)
 	if appErr, ok := err.(*AppError); !ok || appErr.Reason != "canvas_media_assets_pending" {
 		t.Fatalf("validateCanvasMediaAssets() error = %v", err)
 	}

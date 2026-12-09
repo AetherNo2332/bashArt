@@ -9,7 +9,10 @@ import (
 	"math"
 	"strings"
 	"time"
+	agenttool "yingce/backend/internal/agent/tool"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/canvas/previs"
 	"yingce/backend/internal/correlation"
 
 	"yingce/backend/internal/kernel"
@@ -35,7 +38,7 @@ func (s *Service) recordStoryboardResult(run *model.CloudAgentExecution, state *
 
 func storyboardArguments(call cloudAgentCall) (map[string]any, string, error) {
 	var fields map[string]any
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &fields); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &fields); err != nil {
 		return nil, "", cloudAgentJSONArgumentError(err)
 	}
 	action := stringValue(fields["action"])
@@ -78,10 +81,10 @@ func (s *Service) executeCloudAgentStoryboard(run *model.CloudAgentExecution, st
 	if replayErr != nil {
 		return s.recordStoryboardResult(run, state, call, nil, replayErr)
 	}
-	if result, found, err := cloudAgentStoryboardReplay(s.repo, run.UserID, state.Request.CanvasID, internal); found || err != nil {
+	if result, found, err := storyboardAdapter().Replay(s.repo, run.UserID, state.Request.CanvasID, internal); found || err != nil {
 		return s.recordStoryboardResult(run, state, call, result, err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}
@@ -97,7 +100,7 @@ func (s *Service) executeCloudAgentStoryboard(run *model.CloudAgentExecution, st
 			return cloudAgentSave(current, state)
 		}
 		if state.Request.PermissionMode == "request_approval" && state.Approval == nil {
-			plan, err := prepareCloudAgentStoryboardEdit(repo, run.UserID, state.Request.CanvasID, internal)
+			plan, err := storyboardAdapter().PrepareEdit(repo, run.UserID, state.Request.CanvasID, internal)
 			if err != nil {
 				if !cloudAgentToolErrorIsBusiness(err) {
 					return err
@@ -108,7 +111,7 @@ func (s *Service) executeCloudAgentStoryboard(run *model.CloudAgentExecution, st
 			requestStoryboardApproval(current, state, call, plan.Preview, "")
 			return cloudAgentSave(current, state)
 		}
-		result, err := applyCloudAgentStoryboardMutation(repo, run.UserID, state.Request.CanvasID, internal, policy, cloudAgentCanvasEventRecorder(run.ID, state))
+		result, err := storyboardAdapter().ApplyMutation(repo, run.UserID, state.Request.CanvasID, internal, policy, cloudAgentCanvasEventRecorder(run.ID, state))
 		if err != nil && !cloudAgentToolErrorIsBusiness(err) {
 			return err
 		}
@@ -127,7 +130,7 @@ func prepareStoryboardWriteCall(repo *repository.Repository, userID, canvasID st
 	if err != nil {
 		return call, err
 	}
-	_, _, rows, err := storyboardNodeFromDocument(doc, stringValue(fields["nodeId"]))
+	_, _, rows, err := storyboardagent.NodeFromDocument(doc, stringValue(fields["nodeId"]))
 	if err != nil {
 		return call, err
 	}
@@ -136,7 +139,7 @@ func prepareStoryboardWriteCall(repo *repository.Repository, userID, canvasID st
 		ids = append(ids, id)
 	}
 	ids = storyboardWriteRowIDs(fields, ids, action)
-	if cloudAgentStoryboardSharedAction(action) {
+	if storyboardagent.SharedAction(action) {
 		ids = nil
 		for _, row := range rows {
 			ids = append(ids, stringValue(row["id"]))
@@ -144,8 +147,8 @@ func prepareStoryboardWriteCall(repo *repository.Repository, userID, canvasID st
 	} else if len(ids) == 0 && action != "write_rows" {
 		return call, cloudAgentFieldError("rowIds", "required", "请指定要修改的真实镜头 ID")
 	}
-	if !cloudAgentStoryboardSharedAction(action) && len(ids) > 0 {
-		if err := validateCloudAgentStoryboardRowIDs(rows, ids, "rowIds"); err != nil {
+	if !storyboardagent.SharedAction(action) && len(ids) > 0 {
+		if err := storyboardAdapter().ValidateRowIDs(rows, ids, "rowIds"); err != nil {
 			return call, err
 		}
 	}
@@ -234,7 +237,7 @@ func (s *Service) executeCloudAgentStoryboardSplit(run *model.CloudAgentExecutio
 	if logical != "" && (channel != "" || key != "") {
 		return s.recordStoryboardResult(run, state, call, nil, cloudAgentFieldError("logicalModelId", "mutually_exclusive", "模型选择不能并用"))
 	}
-	req := CanvasStoryboardSplitRequest{NodeID: stringValue(fields["nodeId"]), RowIDs: rowIDs, Request: stringValue(fields["request"]), ShotCount: int(numberValue(fields["shotCount"], 0)), ShotDurationSeconds: int(numberValue(fields["shotDurationSeconds"], 0)), LogicalModelID: logical, Config: map[string]any{"channelId": channel, "channelModelKey": key, "model": key}, ClientID: "cloud-agent", OperationID: cloudAgentID(run.UserID, fmt.Sprintf("storyboard:%s:%d:%s", run.ID, state.Step, call.ID))}
+	req := CanvasStoryboardSplitRequest{NodeID: stringValue(fields["nodeId"]), RowIDs: rowIDs, Request: stringValue(fields["request"]), ShotCount: int(previs.NumberValue(fields["shotCount"], 0)), ShotDurationSeconds: int(previs.NumberValue(fields["shotDurationSeconds"], 0)), LogicalModelID: logical, Config: map[string]any{"channelId": channel, "channelModelKey": key, "model": key}, ClientID: "cloud-agent", OperationID: cloudAgentID(run.UserID, fmt.Sprintf("storyboard:%s:%d:%s", run.ID, state.Step, call.ID))}
 	approvalID := ""
 	if state.Approval != nil {
 		approvalID = state.Approval.ID
@@ -413,4 +416,43 @@ func cloudAgentStoryboardMarkdown(result map[string]any) string {
 		lines = append(lines, fmt.Sprintf("| %s | %s | %s | %s | %s | %s | %s | %s | %s |", cell(row["shotNumber"]), cell(row["rowId"]), cell(row["durationSeconds"]), cell(row["shotSize"]), cell(row["plotDescription"]), cell(row["dialogue"]), cell(row["characters"]), cell(row["locked"]), cell(row["mediaReview"])))
 	}
 	return strings.Join(lines, "\n")
+}
+
+func cloudAgentResolveWorkflowIDs(userID, runID string, state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentCall, error) {
+	if call.Function.Name != "canvas_create_storyboard" && call.Function.Name != "canvas_create_character" && call.Function.Name != "canvas_edit_storyboard" {
+		return call, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &fields); err != nil {
+		return call, cloudAgentJSONArgumentError(err)
+	}
+	if call.Function.Name == "canvas_edit_storyboard" {
+		var action string
+		if err := json.Unmarshal(fields["action"], &action); err != nil {
+			return call, cloudAgentJSONArgumentError(err)
+		}
+		if action == "append" || action == "append_rows" {
+			// These inputs are checkpointed while approval is pending. Rebuild the
+			// seed on restart without rewriting the original, schema-validated call.
+			call.MutationID = cloudAgentID(userID, fmt.Sprintf("storyboard-append:%s:%s:%d:%s:%s", state.Request.CanvasID, runID, state.Step, state.LastStepTaskID, call.ID))
+		}
+		return call, nil
+	}
+	var id string
+	if raw, exists := fields["nodeId"]; exists {
+		if err := json.Unmarshal(raw, &id); err != nil {
+			return call, cloudAgentJSONArgumentError(err)
+		}
+	}
+	if id != "" {
+		return call, nil
+	}
+	id = cloudAgentID(userID, fmt.Sprintf("%s:%s:%s:%d:%s:%s", call.Function.Name, state.Request.CanvasID, runID, state.Step, state.LastStepTaskID, call.ID))
+	fields["nodeId"], _ = json.Marshal(id)
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return call, err
+	}
+	call.Function.Arguments = string(raw)
+	return call, nil
 }

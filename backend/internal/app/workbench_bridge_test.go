@@ -38,7 +38,7 @@ func TestCreateWorkbenchVideoTaskUsesReferenceModeAndPrice(t *testing.T) {
 		{name: "reference image", role: "reference", operation: "reference_to_video", price: "video-image-price"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := WorkbenchTaskInput{Kind: WorkbenchKindVideo, Prompt: "Animate the subject", Model: "MiniMax-H3", ChannelID: "channel", Parameters: map[string]any{"resolution": "480P", "ratio": "16:9", "seconds": 15}}
+			req := workbench.TaskInput{Kind: workbench.KindVideo, Prompt: "Animate the subject", Model: "MiniMax-H3", ChannelID: "channel", Parameters: map[string]any{"resolution": "480P", "ratio": "16:9", "seconds": 15}}
 			if tc.role != "" {
 				req.References = []workbench.TaskReference{{ResourceID: "video-image", Kind: "image", Role: tc.role}}
 			}
@@ -93,7 +93,7 @@ func TestCreateWorkbenchVideoTaskUsesReferenceModeAndPrice(t *testing.T) {
 	if err := db.Model(&model.ChannelModel{}).Where("id = ?", "video-model").Update("capability_config_json", string(capabilityJSON)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateWorkbenchTask("user", WorkbenchTaskInput{Kind: WorkbenchKindVideo, Prompt: "Animate", Model: "MiniMax-H3", ChannelID: "channel", References: []workbench.TaskReference{{ResourceID: "video-image", Kind: "image", Role: "reference"}}}, "", ""); err == nil {
+	if _, err := s.CreateWorkbenchTask("user", workbench.TaskInput{Kind: workbench.KindVideo, Prompt: "Animate", Model: "MiniMax-H3", ChannelID: "channel", References: []workbench.TaskReference{{ResourceID: "video-image", Kind: "image", Role: "reference"}}}, "", ""); err == nil {
 		t.Fatal("unsupported reference mode must fail admission")
 	}
 	var count int64
@@ -107,14 +107,14 @@ func TestCreateWorkbenchVideoTaskUsesReferenceModeAndPrice(t *testing.T) {
 
 func TestWorkbenchPlatformTaskRequestMapsParametersAndRouteKind(t *testing.T) {
 	s, _, _, _ := creationTestService(t)
-	imageReq, err := workbenchTaskRequest(s, "user", "", WorkbenchTaskInput{Kind: WorkbenchKindImage}, &workbench.TaskResolution{
+	imageReq, err := workbenchTaskRequest(s, "user", "", workbench.TaskInput{Kind: workbench.KindImage}, &workbench.TaskResolution{
 		TaskType: "canvas_image", Operation: "image", Prompt: "draw", Model: "image-model", LogicalModelID: "logical-image",
 		Parameters: map[string]any{"size": "1024x1024", "quality": "high", "imageResolution": "2k", "count": 2},
 	}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if imageReq.RouteKind != TaskRouteLogicalModel || imageReq.workbenchKind != WorkbenchKindImage {
+	if imageReq.RouteKind != TaskRouteLogicalModel || imageReq.workbenchKind != workbench.KindImage {
 		t.Fatalf("unexpected image taskReq routeKind=%q workbenchKind=%q", imageReq.RouteKind, imageReq.workbenchKind)
 	}
 	imageCfg, _ := imageReq.Input["config"].(map[string]any)
@@ -124,14 +124,14 @@ func TestWorkbenchPlatformTaskRequestMapsParametersAndRouteKind(t *testing.T) {
 		}
 	}
 
-	videoReq, err := workbenchTaskRequest(s, "user", "", WorkbenchTaskInput{Kind: WorkbenchKindVideo}, &workbench.TaskResolution{
+	videoReq, err := workbenchTaskRequest(s, "user", "", workbench.TaskInput{Kind: workbench.KindVideo}, &workbench.TaskResolution{
 		TaskType: "canvas_video", Operation: "text_to_video", Prompt: "animate", Model: "video-model", LogicalModelID: "logical-video",
 		Parameters: map[string]any{"seconds": 8, "ratio": "9:16", "resolution": "1080P", "generateAudio": true, "watermark": false},
 	}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if videoReq.RouteKind != TaskRouteLogicalModel || videoReq.workbenchKind != WorkbenchKindVideo {
+	if videoReq.RouteKind != TaskRouteLogicalModel || videoReq.workbenchKind != workbench.KindVideo {
 		t.Fatalf("unexpected video taskReq routeKind=%q workbenchKind=%q", videoReq.RouteKind, videoReq.workbenchKind)
 	}
 	videoCfg, _ := videoReq.Input["config"].(map[string]any)
@@ -142,5 +142,24 @@ func TestWorkbenchPlatformTaskRequestMapsParametersAndRouteKind(t *testing.T) {
 		if videoCfg[key] != want {
 			t.Errorf("video config[%q] = %#v, want %#v", key, videoCfg[key], want)
 		}
+	}
+}
+
+func TestWorkbenchPlatformRequestRejectsUnavailableSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		kind     string
+		resolved *workbench.TaskResolution
+	}{
+		{name: "missing resolution", kind: workbench.KindImage},
+		{name: "invalid kind", kind: "invalid", resolved: &workbench.TaskResolution{LogicalModelID: "logical"}},
+		{name: "missing channel", kind: workbench.KindVideo, resolved: &workbench.TaskResolution{Model: "model"}},
+		{name: "missing model", kind: workbench.KindVideo, resolved: &workbench.TaskResolution{ChannelID: "channel"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := workbenchPlatformRequest("project", workbench.TaskInput{Kind: tc.kind}, tc.resolved); err == nil {
+				t.Fatal("invalid platform selection must fail")
+			}
+		})
 	}
 }

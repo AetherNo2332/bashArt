@@ -82,13 +82,13 @@ func TestAgentParityGenerationSourceTextUsesSourceCapability(t *testing.T) {
 				t.Fatal(err)
 			}
 			doc := map[string]any{"nodes": []map[string]any{{"id": "source", "type": kind, "metadata": map[string]any{"content": "source body"}}, {"id": "target", "type": "image", "metadata": map[string]any{"generationSpec": spec}}}}
-			if err := cloudAgentReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err != nil {
+			if err := storyboardAdapter().ReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err != nil {
 				t.Fatalf("source-text rejected for %s: %v", kind, err)
 			}
 			// Accepting a text source must not grant it media-reference permission.
 			spec.ReferenceBindings[0].Role = "reference"
 			cloudAgentNodeMetadata(creationMaps(doc["nodes"])[1])["generationSpec"] = spec
-			if err := cloudAgentReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err == nil {
+			if err := storyboardAdapter().ReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err == nil {
 				t.Fatal("ordinary text source gained media-reference permission")
 			}
 		})
@@ -101,7 +101,7 @@ func TestAgentParityGenerationReferenceCharacter(t *testing.T) {
 		target := creationMaps(doc["nodes"])[1]
 		target["type"] = mode
 		cloudAgentNodeMetadata(target)["generationSpec"].(map[string]any)["mode"] = mode
-		if err := cloudAgentReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err != nil {
+		if err := storyboardAdapter().ReferenceError(references.ValidateGenerationReferences(doc, "target", nil)); err != nil {
 			t.Fatalf("valid character reference rejected for %s: %v", mode, err)
 		}
 	}
@@ -120,7 +120,7 @@ func TestAgentParityStoryboardVideoDurationAndCanonicalOptions(t *testing.T) {
 			}
 			row := map[string]any{"id": "shot", "shotNumber": 1.0, "durationSeconds": 10.0, "videoMotionPrompt": "new row prompt"}
 			nodes := []map[string]any{{"id": "board", "type": "script", "metadata": map[string]any{"storyboard": map[string]any{"rows": []map[string]any{row}}}}, {"id": "video", "type": "video", "metadata": meta}}
-			err := cloudAgentAttachStoryboardEdge(nodes, map[string]any{"fromNodeId": "board", "fromHandleId": "row:shot", "toNodeId": "video"})
+			err := storyboardAdapter().AttachEdge(nodes, map[string]any{"fromNodeId": "board", "fromHandleId": "row:shot", "toNodeId": "video"})
 			if err != nil {
 				t.Fatal(err)
 			}

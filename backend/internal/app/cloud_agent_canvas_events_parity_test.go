@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	kernel "yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 
@@ -21,7 +22,7 @@ func TestAgentParityDatabaseCanvasDeletionAndReorderEmitCompleteDelta(t *testing
 	nodes := creationMaps(doc["nodes"])
 	doc["nodes"] = []map[string]any{nodes[2], nodes[0]}
 	doc["connections"] = creationMaps(doc["connections"])[1:]
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func TestAgentParityDatabaseCanvasDeletionAndReorderEmitCompleteDelta(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cs.NodeOrder != nil && !reflect.DeepEqual(cs.NodeOrder, cloudAgentObjectOrder(storedDoc["nodes"])) {
+	if cs.NodeOrder != nil && !reflect.DeepEqual(cs.NodeOrder, kernel.ObjectOrder(storedDoc["nodes"])) {
 		t.Fatal("node-order delta disagrees with the persisted order")
 	}
 	if !reflect.DeepEqual(cs.ConnectionOrder, []string{"keep-edge"}) {

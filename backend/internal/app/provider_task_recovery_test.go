@@ -82,7 +82,7 @@ func TestDownloadRemoteResourceEnforcesVideoImportBounds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("downloadRemoteResource() error = %v", err)
 	}
-	if payload.mimeType != "video/mp4" || string(payload.data) != "video" {
+	if payload.MimeType != "video/mp4" || string(payload.Data) != "video" {
 		t.Fatalf("payload = %#v, want video/mp4 body", payload)
 	}
 	if _, err := downloadRemoteResource(server.URL+"/large", 5); err == nil || !strings.Contains(err.Error(), "远程资源必须小于") {

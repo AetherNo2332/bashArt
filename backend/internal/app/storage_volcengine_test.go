@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"yingce/backend/internal/storage"
 
 	"github.com/aws/aws-sdk-go/aws/awserr"
 	"yingce/backend/internal/model"
@@ -17,8 +18,8 @@ import (
 
 func TestVolcengineTOSSettingFromRequestNormalizesEndpointAndDropsS3Options(t *testing.T) {
 	outboundtest.PublicDNS(t, "tos-s3-cn-beijing.volces.com")
-	current := ossSettingValue{Provider: aliyunOSSProvider, AccessKeyID: "aliyun-id", AccessKeySecret: "aliyun-secret"}
-	next, err := ossSettingFromRequest(OSSSettingRequest{
+	current := storage.Settings{Provider: aliyunOSSProvider, AccessKeyID: "aliyun-id", AccessKeySecret: "aliyun-secret"}
+	next, err := ossSettingFromRequest(storage.SettingsRequest{
 		Enabled: true, Provider: volcengineTOSProvider, Endpoint: "tos-cn-beijing.volces.com", Bucket: "canvas-assets",
 		AccessKeyID: "access-id", AccessKeySecret: "secret-value", SessionToken: "drop-me", PathStyle: true,
 	}, current)
@@ -38,7 +39,7 @@ func TestVolcengineTOSSettingFromRequestNormalizesEndpointAndDropsS3Options(t *t
 	if archived.ArchivedCredentials[aliyunOSSProvider].AccessKeySecret != "aliyun-secret" {
 		t.Fatalf("previous provider credentials were not archived: %#v", archived.ArchivedCredentials)
 	}
-	if _, err := ossSettingFromRequest(OSSSettingRequest{Enabled: true, Provider: volcengineTOSProvider, Region: "cn-beijing", Bucket: "b", AccessKeyID: "id"}, current); err == nil || !strings.Contains(err.Error(), "SecretKey") {
+	if _, err := ossSettingFromRequest(storage.SettingsRequest{Enabled: true, Provider: volcengineTOSProvider, Region: "cn-beijing", Bucket: "b", AccessKeyID: "id"}, current); err == nil || !strings.Contains(err.Error(), "SecretKey") {
 		t.Fatalf("switching provider must not reuse another provider secret, error = %v", err)
 	}
 }
@@ -46,17 +47,17 @@ func TestVolcengineTOSSettingFromRequestNormalizesEndpointAndDropsS3Options(t *t
 func TestVolcengineTOSSettingFromRequestRejectsInconsistentLocation(t *testing.T) {
 	outboundtest.PublicDNS(t, "tos-s3-cn-beijing.volces.com")
 	for name, item := range map[string]struct {
-		req  OSSSettingRequest
+		req  storage.SettingsRequest
 		want string
 	}{
-		"missing location": {OSSSettingRequest{Enabled: true, Provider: volcengineTOSProvider, Bucket: "b", AccessKeyID: "id", AccessKeySecret: "s"}, "Region 或 Endpoint"},
-		"region mismatch":  {OSSSettingRequest{Enabled: true, Provider: volcengineTOSProvider, Region: "cn-shanghai", Endpoint: "https://tos-s3-cn-beijing.volces.com", Bucket: "b", AccessKeyID: "id", AccessKeySecret: "s"}, "地域不一致"},
-		"bucket mismatch":  {OSSSettingRequest{Enabled: true, Provider: volcengineTOSProvider, Endpoint: "https://other.tos-cn-beijing.volces.com", Bucket: "b", AccessKeyID: "id", AccessKeySecret: "s"}, "Bucket 与配置不一致"},
-		"public http":      {OSSSettingRequest{Enabled: true, Provider: volcengineTOSProvider, Endpoint: "http://tos-s3-cn-beijing.volces.com", Bucket: "b", AccessKeyID: "id", AccessKeySecret: "s"}, "HTTP Endpoint"},
-		"custom endpoint":  {OSSSettingRequest{Enabled: true, Provider: volcengineTOSProvider, Region: "cn-beijing", Endpoint: "https://minio.example.com", Bucket: "b", AccessKeyID: "id", AccessKeySecret: "s"}, "仅支持官方 Endpoint"},
-		"bad region":       {OSSSettingRequest{Enabled: true, Provider: volcengineTOSProvider, Region: "x.evil", Bucket: "b", AccessKeyID: "id", AccessKeySecret: "s"}, "Region"},
+		"missing location": {storage.SettingsRequest{Enabled: true, Provider: volcengineTOSProvider, Bucket: "b", AccessKeyID: "id", AccessKeySecret: "s"}, "Region 或 Endpoint"},
+		"region mismatch":  {storage.SettingsRequest{Enabled: true, Provider: volcengineTOSProvider, Region: "cn-shanghai", Endpoint: "https://tos-s3-cn-beijing.volces.com", Bucket: "b", AccessKeyID: "id", AccessKeySecret: "s"}, "地域不一致"},
+		"bucket mismatch":  {storage.SettingsRequest{Enabled: true, Provider: volcengineTOSProvider, Endpoint: "https://other.tos-cn-beijing.volces.com", Bucket: "b", AccessKeyID: "id", AccessKeySecret: "s"}, "Bucket 与配置不一致"},
+		"public http":      {storage.SettingsRequest{Enabled: true, Provider: volcengineTOSProvider, Endpoint: "http://tos-s3-cn-beijing.volces.com", Bucket: "b", AccessKeyID: "id", AccessKeySecret: "s"}, "HTTP Endpoint"},
+		"custom endpoint":  {storage.SettingsRequest{Enabled: true, Provider: volcengineTOSProvider, Region: "cn-beijing", Endpoint: "https://minio.example.com", Bucket: "b", AccessKeyID: "id", AccessKeySecret: "s"}, "仅支持官方 Endpoint"},
+		"bad region":       {storage.SettingsRequest{Enabled: true, Provider: volcengineTOSProvider, Region: "x.evil", Bucket: "b", AccessKeyID: "id", AccessKeySecret: "s"}, "Region"},
 	} {
-		if _, err := ossSettingFromRequest(item.req, ossSettingValue{}); err == nil || !strings.Contains(err.Error(), item.want) {
+		if _, err := ossSettingFromRequest(item.req, storage.Settings{}); err == nil || !strings.Contains(err.Error(), item.want) {
 			t.Errorf("%s: error = %v, want %q", name, err, item.want)
 		}
 	}
@@ -71,7 +72,7 @@ func TestVolcengineTOSSettingFromRequestRejectsInconsistentLocation(t *testing.T
 func TestVolcengineTOSConnectionTestErrorsAreActionable(t *testing.T) {
 	for status, want := range map[int]string{http.StatusForbidden: "鉴权失败", http.StatusNotFound: "未找到 Bucket", http.StatusBadRequest: "请求被拒绝"} {
 		cause := fmt.Errorf("火山引擎 TOS 上传失败：%w", awserr.NewRequestFailure(awserr.New("Code", "upstream detail", nil), status, "request-id"))
-		err := storageConnectionTestError(volcengineTOSProvider, "写入", cause)
+		err := storage.ConnectionTestError(volcengineTOSProvider, "写入", cause)
 		var appErr *AppError
 		if !errors.As(err, &appErr) || appErr.Status != http.StatusBadGateway || !strings.Contains(appErr.Message, "火山引擎 TOS 写入"+want) {
 			t.Errorf("%d: error = %#v", status, err)
@@ -85,10 +86,11 @@ func TestVolcengineTOSConnectionTestErrorsAreActionable(t *testing.T) {
 // 平台 TOS 换地域后，旧资源仍按自身域名里的地域签名；资源只记录 Endpoint 与 Bucket，不记录 Region。
 func TestVolcengineTOSHistoricalResourceKeepsItsOwnRegion(t *testing.T) {
 	svc := newResourceTestService(t)
+	injectStorageTestRuntime(t, svc)
 	if err := os.WriteFile(filepath.Join(svc.dataDir, ".settings-key"), make([]byte, 32), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	setting := ossSettingValue{Enabled: true, Provider: volcengineTOSProvider, Region: "cn-shanghai", Endpoint: "https://tos-s3-cn-shanghai.volces.com", Bucket: "assets", AccessKeyID: "id", AccessKeySecret: "secret"}
+	setting := storage.Settings{Enabled: true, Provider: volcengineTOSProvider, Region: "cn-shanghai", Endpoint: "https://tos-s3-cn-shanghai.volces.com", Bucket: "assets", AccessKeyID: "id", AccessKeySecret: "secret"}
 	encoded, _ := json.Marshal(setting)
 	if err := svc.repo.SaveSystemSetting(&model.SystemSetting{Key: ossSettingKey, ValueJSON: string(encoded)}); err != nil {
 		t.Fatal(err)

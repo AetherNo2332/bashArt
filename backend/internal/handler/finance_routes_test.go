@@ -13,7 +13,7 @@ import (
 func TestFinanceRoutesExposeChannelModelBatchDelete(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterFinanceRoutes(router.Group("/api"), &service.Service{})
+	RegisterFinanceRoutes(router.Group("/api"), newFinanceTestPorts(&service.Service{}))
 
 	const wanted = "POST /api/admin/channels/:id/models/batch-delete"
 	for _, route := range router.Routes() {
@@ -27,7 +27,7 @@ func TestFinanceRoutesExposeChannelModelBatchDelete(t *testing.T) {
 func TestFinanceRoutesExposeChannelModelBatchReprice(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterFinanceRoutes(router.Group("/api"), &service.Service{})
+	RegisterFinanceRoutes(router.Group("/api"), newFinanceTestPorts(&service.Service{}))
 	const wanted = "POST /api/admin/channels/:id/models/batch-reprice"
 	found := false
 	for _, route := range router.Routes() {

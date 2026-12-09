@@ -15,7 +15,7 @@ func TestEcommerceDownloadHTTPRequiresOwnerBeforeSendingBytes(t *testing.T) {
 	}
 	svc := service.New(repository.New(db), dir)
 	t.Cleanup(func() { _ = svc.Close() })
-	RegisterEcommerceRoutes(router.Group("/api"), svc)
+	RegisterEcommerceRoutes(router.Group("/api"), testEcommercePorts(svc), svc.Platform())
 	githubSkillHTTPRequest(t, router, http.MethodGet, "/api/ecommerce/download?resourceId=foreign", "", false, http.StatusUnauthorized)
 	githubSkillHTTPRequest(t, router, http.MethodPost, "/api/ecommerce/download", "", false, http.StatusUnauthorized)
 	foreign := model.Resource{ID: "foreign", UserID: "someone-else", Kind: "image", Status: model.ResourceStatusReady, MimeType: "image/png"}

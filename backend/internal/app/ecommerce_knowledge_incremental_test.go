@@ -21,12 +21,15 @@ func (t *commerceOfflineTransport) RoundTrip(*http.Request) (*http.Response, err
 
 func TestEcommerceCompletedPinnedSyncUsesDatabaseEvidenceOffline(t *testing.T) {
 	svc, _, _, _ := creationTestService(t)
+	injectEcommerceCatalogTestRuntime(t, svc)
 	spec := ecommerceknowledge.SourceSpec{ID: "incremental-fixture", Name: "Test source", Repository: "test/fixture", Commit: strings.Repeat("a", 40), License: "MIT", Documents: []ecommerceknowledge.DocumentSpec{{Path: "guide.md", KnowledgeType: "photography", Category: "general"}}}
 	previousSpecs, previousClient := ecommerceknowledge.SourceSpecs, ecommerceknowledge.SourceHTTPClient
 	transport := &commerceOfflineTransport{}
 	ecommerceknowledge.SourceSpecs = []ecommerceknowledge.SourceSpec{spec}
 	ecommerceknowledge.SourceHTTPClient = &http.Client{Transport: transport}
-	t.Cleanup(func() { ecommerceknowledge.SourceSpecs, ecommerceknowledge.SourceHTTPClient = previousSpecs, previousClient })
+	t.Cleanup(func() {
+		ecommerceknowledge.SourceSpecs, ecommerceknowledge.SourceHTTPClient = previousSpecs, previousClient
+	})
 	now := time.Now().UTC()
 	source := model.EcommerceKnowledgeSource{ID: "src-" + spec.ID, Name: spec.Name, URL: "https://github.com/test/fixture", Commit: spec.Commit, License: "MIT", LicenseText: "MIT License", Version: ecommerceknowledge.SourceImportVersion(spec), Status: "ready", LastSyncedAt: &now}
 	if err := svc.repo.UpsertEcommerceKnowledgeSource(&source); err != nil {

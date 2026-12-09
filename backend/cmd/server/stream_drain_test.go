@@ -139,15 +139,15 @@ func TestServerDrainClosesRealSSERoutesAndFinishesOrdinaryWrite(t *testing.T) {
 
 	svc := service.New(repository.New(db), t.TempDir())
 	t.Cleanup(func() { _ = svc.Close() })
-	handler.ConfigureRuntime(svc)
+	handler.ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { handler.ConfigureRuntime(nil) })
 
 	status := newSystemStatus(db, svc)
 	router := gin.New()
 	router.Use(status.drainEventStreams)
 	api := router.Group("/api")
-	handler.RegisterCanvasAPI(api, svc)
-	handler.RegisterInternalAgentRoutes(router, svc)
+	handler.RegisterCanvasAPI(api, svc, newCanvasAPIPorts(repository.New(db), t.TempDir(), svc, nil, nil))
+	handler.RegisterInternalAgentRoutes(router, internalAgentPorts(svc))
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
@@ -473,7 +473,7 @@ func prepareDrainProcessDatabase(t *testing.T, path string, dataDir string) {
 		t.Fatal(err)
 	}
 	svc := service.New(repository.New(db), dataDir)
-	if err := initializeBuiltinCatalogs(svc); err != nil {
+	if err := initializeBuiltinCatalogs(svc, repository.New(db), dataDir); err != nil {
 		_ = svc.Close()
 		t.Fatal(err)
 	}

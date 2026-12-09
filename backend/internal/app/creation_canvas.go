@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"yingce/backend/internal/assets"
+	taskmod "yingce/backend/internal/task"
 
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/canvas/references"
@@ -171,7 +173,7 @@ func (s *Service) CreateRunCanvas(userID, id string, req CreationRequest) (map[s
 		// 新画布为空，没有需要规范化的旧连线，直接使用声明式引用。
 		doc := commands.Document{"id": cid, "referenceFieldsVersion": references.Version, "title": "智能创作", "createdAt": now.Format(time.RFC3339Nano), "updatedAt": now.Format(time.RFC3339Nano), "nodes": []any{}, "connections": []any{}, "chatSessions": []any{}, "activeChatId": nil, "backgroundMode": "dots", "showImageInfo": true, "viewport": map[string]any{"x": 0, "y": 0, "k": 1}, "previsScenes": []any{}}
 		raw, _ := json.Marshal(doc)
-		policy, err := s.RuntimePolicy()
+		policy, err := s.Platform().RuntimePolicy()
 		if err != nil {
 			return err
 		}
@@ -179,7 +181,7 @@ func (s *Service) CreateRunCanvas(userID, id string, req CreationRequest) (map[s
 		if err != nil {
 			return err
 		}
-		if err = validateStructuredStorageQuotaWithPolicy(usage, "canvas", true, int64(len(raw)), policy.Resource); err != nil {
+		if err = taskmod.ValidateStructuredQuota(usage, "canvas", true, int64(len(raw)), policy.Resource); err != nil {
 			return err
 		}
 		title := "智能创作"
@@ -218,7 +220,7 @@ func (s *Service) CommitCreationCanvas(userID, id string, req CreationRequest) (
 	if err := validateCreationJSON(req.Document); err != nil {
 		return nil, err
 	}
-	if err := s.validateCanvasMediaAssets(userID, req.Document); err != nil {
+	if err := s.Canvas().ValidateCanvasMediaAssets(userID, req.Document); err != nil {
 		return nil, err
 	}
 	doc, err := creationDocument(string(req.Document))
@@ -251,7 +253,7 @@ func (s *Service) CommitCreationCanvas(userID, id string, req CreationRequest) (
 			return err
 		}
 		previousRaw, _ := json.Marshal(before)
-		policy, err := s.RuntimePolicy()
+		policy, err := s.Platform().RuntimePolicy()
 		if err != nil {
 			return err
 		}
@@ -259,7 +261,7 @@ func (s *Service) CommitCreationCanvas(userID, id string, req CreationRequest) (
 		if err != nil {
 			return err
 		}
-		if err = validateStructuredStorageQuotaWithPolicy(usage, "canvas", false, int64(len(req.Document)-len(previousRaw)), policy.Resource); err != nil {
+		if err = taskmod.ValidateStructuredQuota(usage, "canvas", false, int64(len(req.Document)-len(previousRaw)), policy.Resource); err != nil {
 			return err
 		}
 		if err = saveCreationCanvasDocumentWithHistory(repo, canvas, before, doc); err != nil {
@@ -541,11 +543,11 @@ func validateCreationResultMetadata(repo *repository.Repository, userID, runID, 
 				return creationConflict("结果状态不匹配")
 			}
 		case "assetId":
-			assets, e := repo.AssetsForUserIDs(userID, []string{stringValue(value)})
+			items, e := repo.AssetsForUserIDs(userID, []string{stringValue(value)})
 			if e != nil {
 				return e
 			}
-			if len(assets) != 1 || !documentReferencesResources(assets[0].PayloadJSON, map[string]struct{}{resource.ID: {}}) {
+			if len(items) != 1 || !assets.DocumentReferences(items[0].PayloadJSON, map[string]struct{}{resource.ID: {}}) {
 				return creationConflict("素材记录不属于任务结果资源")
 			}
 		case "content", "storageKey", "naturalWidth", "naturalHeight", "durationMs", "bytes", "mimeType":
@@ -584,16 +586,4 @@ func creationResultContains(value any, keys []string, want any) bool {
 		}
 	}
 	return false
-}
-
-func creationApprovalBaselineForCanvas(repo *repository.Repository, userID, canvasID string, ops []CreationCanvasOp) (string, error) {
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return "", err
-	}
-	raw, err := repo.CanvasDocumentJSON(canvas)
-	if err != nil {
-		return "", err
-	}
-	return creationApprovalBaseline(string(raw), ops)
 }

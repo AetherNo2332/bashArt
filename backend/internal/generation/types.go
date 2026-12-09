@@ -9,7 +9,6 @@ import (
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/outbound"
-	"yingce/backend/internal/platform"
 	"yingce/backend/internal/protocol"
 )
 
@@ -535,7 +534,7 @@ func ChannelModelKey(config Config) string {
 
 // FirstJSONString 从候选键读取首个非空字符串；优先跳过前序错类型字段以兼容平台异构响应。
 func FirstJSONString(payload map[string]any, keys ...string) (string, error) {
-	return platform.FirstJSONString(payload, keys...)
+	return kernel.FirstJSONString(payload, keys...)
 }
 
 // ChannelAPIFormatForProtocol 根据模型协议推断请求鉴权/封装格式。

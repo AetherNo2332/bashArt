@@ -134,10 +134,10 @@ func (s *Service) dispatchAgentConversation(userID, conversationID string) (bool
 		err = creationConflict("消息身份已被其他请求使用，请核对原运行")
 	}
 	if err == nil {
-		policy, policyErr := s.RuntimePolicy()
+		policy, policyErr := s.Platform().RuntimePolicy()
 		err = policyErr
 		if err == nil {
-			err = s.repo.CommitAgentMessageAdmission(*message, admission, policy.Task.ActiveTaskLimit, policy.Resource.TaskCount, gigabytes(policy.Resource.TaskDataGB))
+			err = s.repo.CommitAgentMessageAdmission(*message, admission, policy.Task.ActiveTaskLimit, policy.Resource.TaskCount, kernel.Gigabytes(policy.Resource.TaskDataGB))
 		}
 	}
 	if err == nil {

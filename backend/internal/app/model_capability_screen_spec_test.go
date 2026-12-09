@@ -7,7 +7,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"yingce/backend/internal/plugincenter"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 )
@@ -123,11 +125,11 @@ func TestAutoDLScreenSpecUsesEachPackagedWorkflowExactly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkg, err := inspectOfficialPluginPackage(filepath.Join(dir, "autodl-comfyui.yingce-plugin"))
+	pkg, err := plugincenter.InspectOfficialPluginPackage(filepath.Join(dir, "autodl-comfyui.yingce-plugin"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, workflow := range pkg.info.Manifest.Contributes.Workflows {
+	for _, workflow := range pkg.Info.Manifest.Contributes.Workflows {
 		t.Run(workflow.ID, func(t *testing.T) {
 			for _, parameter := range workflow.Parameters {
 				if parameter.Name == "resolution" {
@@ -145,7 +147,7 @@ func TestAutoDLScreenSpecUsesEachPackagedWorkflowExactly(t *testing.T) {
 }
 
 func TestAutoDLScreenSpecSubmissionUsesSameValueAsValidation(t *testing.T) {
-	adapter, ok := loadOfficialFallbackRegistry().Resolve("autodl-comfyui")
+	adapter, ok := generation.LoadOfficialFallbackRegistry().Resolve("autodl-comfyui")
 	if !ok {
 		t.Fatal("AutoDL adapter missing")
 	}

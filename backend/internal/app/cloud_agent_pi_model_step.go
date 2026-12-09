@@ -7,10 +7,34 @@ import (
 	"math"
 	"strings"
 
+	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
+
+// PiModelStepRequest retains the app canonical type used by admission guards.
+type PiModelStepRequest struct {
+	Canonical canonicalAgentRequest `json:"canonical"`
+	// The first model step freezes both the Harness identity and its body.
+	// The existing admission guards verify their consistency on every step.
+	HarnessHash string                     `json:"harnessHash,omitempty"`
+	Harness     *cloudAgentHarnessSnapshot `json:"harness,omitempty"`
+	Sections    []PiSystemPromptSection    `json:"sections,omitempty"`
+}
+
+type PiSystemPromptSection = pi.SystemPromptSection
+
+type PiModelStepView struct {
+	Decision        string             `json:"decision,omitempty"`
+	ModelLimits     PiAgentModelLimits `json:"modelLimits"`
+	ProjectedTokens int                `json:"projectedTokens,omitempty"`
+	TaskID          string             `json:"taskId"`
+	Status          string             `json:"status"`
+	TextDraft       string             `json:"textDraft,omitempty"`
+	Result          json.RawMessage    `json:"result,omitempty"`
+	Error           string             `json:"error,omitempty"`
+}
 
 func (s *Service) PiModelStep(userID, runID, owner string, request PiModelStepRequest) (*PiModelStepView, error) {
 	return s.piModelStep(userID, runID, owner, request, false)
@@ -276,7 +300,7 @@ func (s *Service) piModelStepTaskInput(run *model.CloudAgentExecution, state *cl
 		return nil, cloudAgentContextBudget{}, kernel.BadAuthRequest(cloudAgentSafeToolError(refErr))
 	}
 	// Project only in the provider request, after the complete transcript and vision batch.
-	request.Canonical.Messages = state.CreativeAnchor.appendReferenceContext(request.Canonical.Messages)
+	request.Canonical.Messages = cloudAgentAppendReferenceContext(state.CreativeAnchor, request.Canonical.Messages)
 	// The Go vision ledger tracks images that reached this specific provider envelope,
 	// not merely images present in Pi history. Check the model's image limit before
 	// settling pending observations; all visual inputs remain intact.
@@ -295,7 +319,7 @@ func (s *Service) piModelStepTaskInput(run *model.CloudAgentExecution, state *cl
 	input := map[string]any{
 		"mode": "text", "prompt": state.Request.Prompt,
 		"agentRequests": map[string]any{"canonical": request.Canonical},
-		"config":        map[string]any{"channelId": state.Request.ChannelID, "channelModelKey": state.Request.ChannelModelKey, "model": firstNonEmpty(state.Request.ChannelModelKey, state.Request.Model)},
+		"config":        map[string]any{"channelId": state.Request.ChannelID, "channelModelKey": state.Request.ChannelModelKey, "model": kernel.FirstNonEmpty(state.Request.ChannelModelKey, state.Request.Model)},
 		"textOptions":   map[string]any{"stream": true, "thinkingLevel": stepThinking, "maxOutputTokens": stepOutputTokens},
 	}
 	if len(references) > 0 {

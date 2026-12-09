@@ -29,7 +29,7 @@ func TestCanvasHistoryProtectsMediaAndDeletionWorker(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := svc.DeleteUserAsset("user-1", asset.ID); err == nil || !strings.Contains(err.Error(), "画布历史版本") {
+	if err := svc.Canvas().DeleteUserAsset("user-1", asset.ID); err == nil || !strings.Contains(err.Error(), "画布历史版本") {
 		t.Fatalf("history reference ignored: %v", err)
 	}
 	// A previously queued physical deletion must also honor a later history reference.
@@ -89,7 +89,7 @@ func TestArchivedAssetDeletionRemovesCanvasHistoryReference(t *testing.T) {
 	}
 
 	// 回收站素材的删除不受画布历史快照拦截：历史索引被移除、快照正文保留、物理文件进入 Outbox。
-	if err := svc.DeleteUserAsset("user-1", asset.ID); err != nil {
+	if err := svc.Canvas().DeleteUserAsset("user-1", asset.ID); err != nil {
 		t.Fatalf("archived asset deletion failed: %v", err)
 	}
 	for _, check := range []struct {

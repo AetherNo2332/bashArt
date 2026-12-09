@@ -154,7 +154,7 @@ func validateCloudAgentBatchItemQuote(item cloudAgentMediaBatchItem, task *model
 
 func (s *Service) settleCloudAgentMediaBatchItem(run *model.CloudAgentExecution, state *cloudAgentRuntime, index int, task *model.Task) error {
 	item := state.MediaBatch.Items[index]
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}

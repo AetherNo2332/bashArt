@@ -31,7 +31,8 @@ func TestWelcomeAvailabilityPublicRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	RegisterFeatureAvailabilityRoutes(router.Group("/api"), service.New(repository.New(db), t.TempDir()))
+	svc := service.New(repository.New(db), t.TempDir())
+	RegisterFeatureAvailabilityRoutes(router.Group("/api"), svc, svc.Platform())
 	for _, enabled := range []bool{true, false, true} {
 		payload, _ := json.Marshal(map[string]bool{"welcomeEnabled": enabled})
 		if err := db.Save(&model.SystemSetting{Key: "feature_availability", ValueJSON: string(payload)}).Error; err != nil {

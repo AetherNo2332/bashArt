@@ -14,14 +14,32 @@ type (
 )
 
 func (s *Service) AdminArkPrivateAssetSetting(actor *model.User) (*PublicArkPrivateAssetSetting, error) {
-	return s.arkService().AdminSetting(actor)
+	if s == nil || s.ArkRuntime == nil {
+		return nil, ark.ErrUnavailable
+	}
+	if err := s.ArkRuntime.Ready(); err != nil {
+		return nil, err
+	}
+	return s.ArkRuntime.AdminSetting(actor)
 }
 
 func (s *Service) UpdateArkPrivateAssetSetting(actor *model.User, req ArkPrivateAssetSettingRequest) (*PublicArkPrivateAssetSetting, error) {
-	return s.arkService().UpdateSetting(actor, req)
+	if s == nil || s.ArkRuntime == nil {
+		return nil, ark.ErrUnavailable
+	}
+	if err := s.ArkRuntime.Ready(); err != nil {
+		return nil, err
+	}
+	return s.ArkRuntime.UpdateSetting(actor, req)
 }
 
 // readArkPrivateAssetSetting 是 ark.LoadSetting 的 app 内转发，供 provider 侧编排与测试使用。
 func (s *Service) readArkPrivateAssetSetting() (*model.SystemSetting, ark.Setting, error) {
-	return s.arkService().LoadSetting()
+	if s == nil || s.ArkRuntime == nil {
+		return nil, ark.Setting{}, ark.ErrUnavailable
+	}
+	if err := s.ArkRuntime.Ready(); err != nil {
+		return nil, ark.Setting{}, err
+	}
+	return s.ArkRuntime.LoadSetting()
 }

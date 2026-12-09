@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	"yingce/backend/internal/model"
 )
 
@@ -205,5 +207,37 @@ func TestCloudAgentReadLoopErrorStatesFactsWithoutForbiddingReads(t *testing.T) 
 	repeat := (&cloudAgentReadLoopError{ToolName: "canvas_get_state"}).Error()
 	if repeat != "Agent 连续多次读取同一份canvas_get_state且结果未变，本轮已停止；请基于已读到的内容继续" {
 		t.Fatalf("unexpected repeat guard wording: %q", repeat)
+	}
+}
+
+func TestCloudAgentReadCachePreservesMigratedErrorChain(t *testing.T) {
+	state := &cloudAgentRuntime{}
+	err := &storyboardagent.RowIDError{
+		Cause: canvasruntime.NewFieldArgumentError(
+			canvasruntime.NewArgumentError(BadAuthRequest("invalid row IDs")), "rowIds", "invalid_value"),
+		InvalidRowIDs:   []string{"missing-row"},
+		DuplicateRowIDs: []string{"duplicate-row"},
+	}
+	if cacheErr := cloudAgentCacheReadOutcome(state, "read", nil, err); cacheErr != nil {
+		t.Fatal(cacheErr)
+	}
+	cached, ok := state.ToolReadResults["read"]
+	if !ok || !cached.ArgumentError || cached.Field != "rowIds" || cached.Issue != "invalid_value" {
+		t.Fatalf("runtime error classification lost during caching: %#v", cached)
+	}
+	replayed := cloudAgentReplayCachedError(cached)
+	var argument *canvasruntime.ArgumentError
+	var field *canvasruntime.FieldArgumentError
+	var row *storyboardagent.RowIDError
+	var app *AppError
+	if !errors.As(replayed, &argument) || !errors.As(replayed, &field) || !errors.As(replayed, &row) || !errors.As(replayed, &app) {
+		t.Fatalf("runtime error chain lost during replay: %v", replayed)
+	}
+	if field.Field != "rowIds" || field.Issue != "invalid_value" || app.Status != 400 {
+		t.Fatalf("replayed error metadata changed: %#v %#v", field, app)
+	}
+	if len(row.InvalidRowIDs) != 1 || row.InvalidRowIDs[0] != "missing-row" ||
+		len(row.DuplicateRowIDs) != 1 || row.DuplicateRowIDs[0] != "duplicate-row" {
+		t.Fatalf("replayed row IDs changed: %#v", row)
 	}
 }

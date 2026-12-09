@@ -8,8 +8,13 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
+	"time"
+	"yingce/backend/internal/generation/polling"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
@@ -63,8 +68,8 @@ func withProviderAnalytics(ctx context.Context, service *Service, task model.Tas
 		Config providerConfig `json:"config"`
 	}
 	if json.Unmarshal([]byte(task.InputJSON), &input) == nil {
-		metadata.ChannelID = firstNonEmpty(input.Config.ChannelID, systemChannelIDFromBaseURL(input.Config.BaseURL))
-		metadata.Model = firstNonEmpty(input.Config.ChannelModelKey, input.Config.Model, metadata.Model)
+		metadata.ChannelID = kernel.FirstNonEmpty(input.Config.ChannelID, systemChannelIDFromBaseURL(input.Config.BaseURL))
+		metadata.Model = kernel.FirstNonEmpty(input.Config.ChannelModelKey, input.Config.Model, metadata.Model)
 		metadata.VideoSeconds, _ = strconv.Atoi(input.Config.VideoSeconds)
 		if normalized := normalizeCapability(input.Mode); normalized != "" {
 			metadata.Capability = normalized
@@ -112,4 +117,95 @@ func providerPayloadErrorCategory(raw string) (string, bool) {
 
 func providerPayloadErrorMessage(raw string) string {
 	return provider.PayloadErrorMessage(raw)
+}
+
+const defaultVideoPollInterval = polling.DefaultInterval
+
+type (
+	videoPollPolicy    = polling.Policy
+	videoPollEvent     = polling.Event
+	videoPollOutcome   = polling.Outcome
+	videoDownloadError = polling.DownloadError
+)
+
+const (
+	videoPollEventRetrying  = polling.Retrying
+	videoPollEventRecovered = polling.Recovered
+)
+
+func defaultVideoPollPolicy() videoPollPolicy {
+	return videoPollPolicy{
+		InitialDelay:          defaultVideoPollInterval,
+		Interval:              defaultVideoPollInterval,
+		MaxNotFoundMisses:     3,
+		MaxMalformedResponses: 3,
+		MaxDownloadTries:      3,
+		RetryTransient:        true,
+		Sleep:                 sleepContext,
+		Notify:                notifyTaskVideoPollEvent,
+		Translate:             translateVideoPollError,
+	}
+}
+
+func translateVideoPollError(err error) error {
+	var recovery *mediaRecoveryError
+	if errors.As(err, &recovery) {
+		return &polling.UnretryableSignal{Cause: err}
+	}
+	var httpErr providerHTTPError
+	if errors.As(err, &httpErr) {
+		return &polling.HTTPStatusError{StatusCode: httpErr.StatusCode, Status: httpErr.Status, Body: httpErr.Body, RetryAfter: httpErr.RetryAfter, Cause: err}
+	}
+	var decode providerResponseDecodeError
+	if errors.As(err, &decode) {
+		return &polling.ResponseDecodeError{Cause: err}
+	}
+	var circuit providerCircuitOpenError
+	if errors.As(err, &circuit) {
+		return &polling.RetryableSignal{Cause: err}
+	}
+	if code, _ := platform.ChannelSlotFailureDetails(err); code != "" {
+		return &polling.RetryableSignal{Cause: err}
+	}
+	return err
+}
+
+func runVideoPollLoop(ctx context.Context, taskID string, policy videoPollPolicy, query func(context.Context) (videoPollOutcome, error)) (map[string]interface{}, error) {
+	return polling.Run(ctx, taskID, policy, query)
+}
+
+var runVideoDownload = polling.Download
+
+func providerRetryAfter(err error) time.Duration {
+	var httpErr providerHTTPError
+	if errors.As(err, &httpErr) && httpErr.RetryAfter > 0 {
+		return httpErr.RetryAfter
+	}
+	return 0
+}
+
+func isTransientTransportError(err error) bool {
+	return polling.IsTransientTransport(err)
+}
+
+func notifyTaskVideoPollEvent(ctx context.Context, _ string, event videoPollEvent, eventErr error) {
+	metadata, ok := ctx.Value(providerAnalyticsKey{}).(providerAnalyticsContext)
+	if !ok || metadata.Service == nil || metadata.Service.repo == nil || metadata.TaskID == "" {
+		return
+	}
+	message := "上游视频查询暂时异常，将继续轮询原任务"
+	level := "warn"
+	payload := ""
+	if eventErr != nil {
+		payload = eventErr.Error()
+	}
+	if event == videoPollEventRecovered {
+		message = "上游视频查询已恢复"
+		level = "info"
+	}
+	_ = metadata.Service.log(metadata.UserID, metadata.TaskID, level, message, payload)
+}
+
+func isProviderTaskNotReadyError(httpErr providerHTTPError) bool {
+	return polling.TaskNotReady(httpErr.StatusCode, httpErr.Body)
 }

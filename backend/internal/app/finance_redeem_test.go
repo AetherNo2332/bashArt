@@ -26,7 +26,7 @@ func TestRedeemBatchCanBeReviewedAndRecordsAuditIP(t *testing.T) {
 	if err := db.Create(user).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{repo: repository.New(db), dataDir: t.TempDir()}
+	svc := injectFinanceTestRuntime(t, &Service{repo: repository.New(db), dataDir: t.TempDir()})
 	created, err := svc.AdminCreateRedeemBatch(admin, CreateRedeemBatchRequest{AmountMicrocredits: CreditScale, Count: 2})
 	if err != nil {
 		t.Fatal(err)

@@ -29,7 +29,7 @@ func newMediaRecoveryTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db), dataDir: t.TempDir(), activeCancels: make(map[string]context.CancelFunc)}, db
+	return injectResourceTestRuntime(t, &Service{repo: repository.New(db), dataDir: t.TempDir(), activeCancels: make(map[string]context.CancelFunc)}), db
 }
 
 func mediaTestPNG(t *testing.T) []byte {
@@ -100,7 +100,7 @@ func TestMediaRecoveryDownloadFailureResumesSameTaskAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A fresh service has no in-memory state or downloaded bytes from generation.
-	restarted := &Service{repo: s.repo, dataDir: s.dataDir, activeCancels: make(map[string]context.CancelFunc)}
+	restarted := injectResourceTestRuntime(t, &Service{repo: s.repo, dataDir: s.dataDir, activeCancels: make(map[string]context.CancelFunc)})
 	claimed, err := restarted.repo.ClaimNextTask("worker-b", time.Minute)
 	if err != nil || claimed == nil {
 		t.Fatalf("claim: %v", err)

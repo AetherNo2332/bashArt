@@ -7,6 +7,7 @@ import (
 	"testing"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
 )
 
 func storyboardSplitSelectionCall(t *testing.T, s *Service, id, arguments string) cloudAgentCall {
@@ -59,20 +60,20 @@ func TestCloudAgentStoryboardWritesConfirmedRowsWithoutSplitTask(t *testing.T) {
 	if len(rows) != 4 || rows[0]["id"] != "a" || rows[0]["plotDescription"] != "确认后对视" || rows[0]["imageNodeId"] != before[0]["imageNodeId"] || rows[2]["locked"] != true || rows[3]["plotDescription"] != "确认后离场" {
 		t.Fatalf("unexpected writeback: %#v", rows)
 	}
-	policy, _ := s.RuntimePolicy()
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", req.CanvasID, call, policy); err != nil {
+	policy, _ := s.Platform().RuntimePolicy()
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", req.CanvasID, call, policy); err != nil {
 		t.Fatalf("same operation should replay before snapshot validation: %v", err)
 	}
 	args["operationId"] = "confirmed-plan-02"
 	stale := cloudAgentStoryboardCall(t, "storyboard", "stale-rows", args)
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", req.CanvasID, stale, policy); err == nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", req.CanvasID, stale, policy); err == nil {
 		t.Fatal("new operation accepted a stale snapshot")
 	}
 	snapshot, _ := json.Marshal(splitCanvasRows(t, s))
 	args["snapshotHash"] = cloudAgentCanvasHash(mustStoryboardDocument(t, s))
 	args["updates"] = []map[string]any{{"rowId": "c", "patch": map[string]any{"dialogue": "locked"}}}
 	locked := cloudAgentStoryboardCall(t, "storyboard", "locked-rows", args)
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", req.CanvasID, locked, policy); err == nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", req.CanvasID, locked, policy); err == nil {
 		t.Fatal("locked update accepted")
 	}
 	after, _ := json.Marshal(splitCanvasRows(t, s))
@@ -176,7 +177,7 @@ func TestCloudAgentStoryboardAsyncSubmitContinuation(t *testing.T) {
 		t.Fatalf("internal continuation leaked into the user queue: %+v %v", visible, err)
 	}
 	task, _ = s.repo.TaskForUser("user", taskID)
-	if facts := cloudAgentTaskDiagnostic(s.repo, task); facts["splitResult"] == nil {
+	if facts := taskmod.Diagnostic(s.repo, task); facts["splitResult"] == nil {
 		t.Fatal("task_get lost mapping")
 	}
 	rows := splitCanvasRows(t, s)
@@ -211,15 +212,15 @@ func TestCloudAgentStoryboardLockedWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", "split-canvas", internal, policy); err != nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", "split-canvas", internal, policy); err != nil {
 		t.Fatal(err)
 	}
 	read := piAgentTestCall("read", "storyboard", `{"nodeId":"board"}`)
-	result, err := cloudAgentReadStoryboard(s.repo, "user", "split-canvas", read)
+	result, err := storyboardAdapter().ReadStoryboard(s.repo, "user", "split-canvas", read)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -198,6 +198,10 @@ func (s *Service) submitAssetImage(project *model.Project, owner *model.Shortpla
 		sourceImageID = parent.CurrentImageID
 	}
 	payload := AssetImageJobPayload{AssetID: asset.ID, SourceImageID: sourceImageID, Prompt: prompt, Appearance: appearance}
+	rawInput, err := json.Marshal(input)
+	if err != nil {
+		return JobRun{Status: JobFailed, LastError: "提交出图任务失败：" + err.Error()}
+	}
 	_, err = s.submitTaskForJob(job, project.UserID, TaskRequest{
 		ProjectID:      project.ID,
 		Type:           "canvas_image",
@@ -205,7 +209,7 @@ func (s *Service) submitAssetImage(project *model.Project, owner *model.Shortpla
 		Prompt:         prompt,
 		LogicalModelID: choice.LogicalModelID,
 		Model:          choice.ModelKey,
-		Input:          input,
+		Input:          rawInput,
 	}, payload.Encode())
 	if err != nil {
 		return JobRun{Status: JobFailed, LastError: "提交出图任务失败：" + err.Error()}

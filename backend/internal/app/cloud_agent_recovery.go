@@ -109,7 +109,7 @@ func (s *Service) finishCloudAgentCleanup(ctx context.Context, run *model.CloudA
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			mediaTask = nil
 		}
-		policy, err = s.RuntimePolicy()
+		policy, err = s.Platform().RuntimePolicy()
 		if err != nil {
 			return err
 		}

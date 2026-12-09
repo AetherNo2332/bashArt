@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gorm.io/gorm"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"gorm.io/gorm"
+	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/assets"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/mediaversions"
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
@@ -28,24 +30,6 @@ type cloudAgentMediaPlan struct {
 
 // A resumed draft's incoming edges must describe the new approved inputs,
 // rather than retaining references removed from the generation request.
-func cloudAgentMediaConnections(edges []map[string]any, a cloudAgentMediaArgs) []map[string]any {
-	incoming := map[string]map[string]any{}
-	result := make([]map[string]any, 0, len(edges))
-	for _, edge := range edges {
-		if stringValue(edge["toNodeId"]) != a.NodeID {
-			result = append(result, edge)
-		} else {
-			incoming[stringValue(edge["fromNodeId"])] = edge
-		}
-	}
-	for _, id := range append(append([]string{}, a.ReferenceNodeIDs...), a.SourceNodeID) {
-		if edge := incoming[id]; edge != nil {
-			result = append(result, edge)
-			delete(incoming, id)
-		}
-	}
-	return result
-}
 
 type cloudAgentReferenceAdapter struct {
 	PayloadField string
@@ -68,65 +52,8 @@ var cloudAgentGenerationAdapters = map[string]struct{}{
 	"image": {}, "video": {}, "audio": {},
 }
 
-func cloudAgentReferenceDescriptor(node map[string]any) (cloudAgentNodeCapability, cloudAgentReferenceAdapter, error) {
-	descriptor, known := cloudAgentNodeCapabilityForNode(node)
-	if !known || !descriptor.Connection.CanReference || descriptor.InputKind == "" {
-		return cloudAgentNodeCapability{}, cloudAgentReferenceAdapter{}, BadAuthRequest("该节点不能作为媒体参考资产")
-	}
-	adapter, supported := cloudAgentReferenceAdapters[descriptor.InputKind]
-	if !supported {
-		return cloudAgentNodeCapability{}, cloudAgentReferenceAdapter{}, BadAuthRequest("该节点的参考输入类型尚未接入媒体生成")
-	}
-	return descriptor, adapter, nil
-}
-
-func cloudAgentReference(repo *repository.Repository, userID string, node map[string]any) (map[string]any, string, error) {
-	descriptor, adapter, err := cloudAgentReferenceDescriptor(node)
-	if err != nil {
-		return nil, "", err
-	}
-	meta, _ := node["metadata"].(map[string]any)
-	key := stringValue(meta["storageKey"])
-	if !strings.HasPrefix(key, "resource:") {
-		return nil, "", BadAuthRequest("参考资产尚未保存到账号资源库，请先上传；不能用外部地址代替")
-	}
-	resource, err := repo.ResourceForUser(userID, strings.TrimPrefix(key, "resource:"))
-	if err != nil {
-		return nil, "", BadAuthRequest("参考资产不存在或不属于当前用户")
-	}
-	if resource.Status != "ready" || !strings.HasPrefix(strings.ToLower(resource.MimeType), adapter.MIMEMajor+"/") {
-		return nil, "", BadAuthRequest("参考资产尚未就绪或媒体类型不匹配")
-	}
-	return map[string]any{"id": node["id"], "name": node["title"], "storageKey": key, "type": resource.MimeType, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs, "inputKind": descriptor.InputKind}, adapter.PayloadField, nil
-}
-
 // Shared by the read projection and generation admission. Ownership of an
 // otherwise eligible draft remains a separate, transactional admission check.
-func cloudAgentMediaTargetIssue(node map[string]any, nodeType string) (string, string) {
-	meta, _ := node["metadata"].(map[string]any)
-	switch {
-	case meta["locked"] == true:
-		return "target_locked", "目标节点已锁定，不能提交生成"
-	case stringValue(meta["taskId"]) != "" || stringValue(meta["generationTaskId"]) != "":
-		return "new_version_required", "目标已有生成记录，请先核对原任务；确认重新生成后显式使用 intent=new_version"
-	case stringValue(node["type"]) != nodeType:
-		return "target_type_mismatch", "目标节点类型与生成模式不匹配"
-	case stringValue(meta["storageKey"]) != "" || stringValue(meta["content"]) != "":
-		return "new_version_required", "目标已有媒体，确认重新生成后显式使用 intent=new_version"
-	case stringValue(meta["status"]) != "idle":
-		return "target_not_idle", "目标节点不是空闲的未提交草稿，请读取节点及任务状态"
-	}
-	return "", ""
-}
-
-type cloudAgentMediaAdmissionError struct {
-	error
-	Reason string
-	NodeID string
-	TaskID string
-}
-
-func (e *cloudAgentMediaAdmissionError) Unwrap() error { return e.error }
 
 func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID string, args cloudAgentMediaArgs, transient ...map[string]cloudAgentTransientReference) (*model.CanvasProject, map[string]any, map[string]any, error) {
 	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
@@ -147,7 +74,7 @@ func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID strin
 		unchanged = dependency == args.Prepared.DependencyHash
 	}
 	if !unchanged {
-		return nil, nil, nil, &cloudAgentMediaAdmissionError{error: creationConflict("画布内容已变化，请重新读取画布并重新审批；未提交生成任务"), Reason: "snapshot_conflict", NodeID: args.NodeID}
+		return nil, nil, nil, canvasruntime.NewMediaAdmissionError("snapshot_conflict", args.NodeID, "", creationConflict("画布内容已变化，请重新读取画布并重新审批；未提交生成任务"))
 	}
 	nodes, err := creationObjects(doc["nodes"])
 	if err != nil {
@@ -168,11 +95,11 @@ func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID strin
 			if original == "" {
 				original = stringValue(existingMeta["generationTaskId"])
 			}
-			return nil, nil, nil, &cloudAgentMediaAdmissionError{error: BadAuthRequest(aIssue), Reason: aReason, NodeID: args.NodeID, TaskID: original}
+			return nil, nil, nil, canvasruntime.NewMediaAdmissionError(aReason, args.NodeID, original, BadAuthRequest(aIssue))
 		}
 		if args.Intent != "new_version" {
 			if reason, issue := cloudAgentMediaTargetIssue(existing, targetDescriptor.Type); reason != "" {
-				return nil, nil, nil, &cloudAgentMediaAdmissionError{error: BadAuthRequest(issue), Reason: reason, NodeID: args.NodeID}
+				return nil, nil, nil, canvasruntime.NewMediaAdmissionError(reason, args.NodeID, "", BadAuthRequest(issue))
 			}
 		}
 		if args.DraftRunID == "" {
@@ -504,7 +431,7 @@ func projectCloudAgentMediaNode(repo *repository.Repository, userID, canvasID st
 		return err
 	}
 	meta["status"], meta["agentDraftRunId"], meta["referenceNodeIds"] = "idle", a.DraftRunID, a.ReferenceNodeIDs
-	meta["prompt"] = cloudAgentMediaComposerPrompt(a.Prompt, refs)
+	meta["prompt"] = agenttool.MediaComposerPrompt(a.Prompt, cloudAgentPromptReferences(refs))
 	meta["composerContent"] = meta["prompt"]
 	descriptor, supported := cloudAgentNodeCapabilityForGenerationMode(a.Mode)
 	if !supported || !cloudAgentGenerationModeSupported(a.Mode) {
@@ -611,7 +538,7 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 				}
 				return stringValue(node["id"]), &cloudAgentMediaWritebackError{error: BadAuthRequest("生成结果没有可用的账号资源，未写入媒体地址"), reason: "result_resource_unavailable"}
 			}
-			meta["content"], meta["storageKey"], meta["status"] = resourceFileURL(id), "resource:"+id, "success"
+			meta["content"], meta["storageKey"], meta["status"] = assets.FileURL(id), "resource:"+id, "success"
 			meta["naturalWidth"], meta["naturalHeight"] = resource.Width, resource.Height
 			if resource.Width > 0 && resource.Height > 0 {
 				if width, ok := node["width"].(float64); ok && width > 0 {
@@ -652,4 +579,18 @@ func cloudAgentMediaVersionWriteback(repo *repository.Repository, userID, canvas
 	}
 	// 写回已提交（释放了生成标记）：返回节点让完成事件照常回放，同时报告结果未进入该节点。
 	return base.NodeID, &cloudAgentMediaWritebackError{creationConflict("输出归属已变化，作品保留在资源库"), job.Outcome}
+}
+
+func cloudAgentReference(repo *repository.Repository, userID string, node map[string]any) (map[string]any, string, error) {
+	raw, field, err := canvasruntime.MediaPlainReference(repo, userID, mediaJSON(node))
+	if err != nil {
+		return nil, "", err
+	}
+	return mediaDecode[map[string]any](raw, nil), field, nil
+}
+func cloudAgentMediaTargetIssue(node map[string]any, nodeType string) (string, string) {
+	return canvasruntime.MediaTargetIssue(mediaJSON(node), nodeType)
+}
+func cloudAgentMediaConnections(edges []map[string]any, a cloudAgentMediaArgs) []map[string]any {
+	return mediaDecode[[]map[string]any](canvasruntime.MediaConnections(mediaJSON(edges), mediaDependencyArgs(a)), nil)
 }

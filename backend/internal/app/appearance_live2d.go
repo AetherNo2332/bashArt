@@ -40,7 +40,7 @@ func (s *Service) UploadLive2D(actor *model.User, header *multipart.FileHeader) 
 		return nil, err
 	}
 	header.Header.Set("Content-Type", "application/zip")
-	resource, err := s.uploadLocalResource(actor.ID, header, "live2d", 0, 0, 0)
+	resource, err := s.UploadLocalResource(actor.ID, header, "live2d", 0, 0, 0)
 	if err != nil {
 		return nil, err
 	}

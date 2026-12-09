@@ -20,6 +20,31 @@ var systemProcessStartedAt = time.Now()
 
 const systemPerformanceTimeout = 3 * time.Second
 
+func (s *Service) ValidateRuntime() error {
+	if s == nil {
+		return nil
+	}
+	if s.pluginRuntimeErr != nil {
+		return s.pluginRuntimeErr
+	}
+	return s.runtimeErr
+}
+
+func (s *Service) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.closeCloudAgentMediaBatches()
+	if s.agentWake != nil {
+		s.agentWake.cancel()
+		<-s.agentWake.done
+	}
+	if s.coordinator == nil || !s.coordinator.HasRedis() {
+		return nil
+	}
+	return s.coordinator.Redis().Close()
+}
+
 type (
 	AdminSystemPerformance      = systeminfo.AdminSystemPerformance
 	SystemPerformanceHost       = systeminfo.SystemPerformanceHost

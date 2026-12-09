@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/feedback"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
@@ -22,7 +23,7 @@ func newTestFeedbackService(t *testing.T) (*Service, *model.User, *model.User) {
 	}
 
 	repo := repository.New(db)
-	svc := &Service{repo: repo}
+	svc := configureProductTestService(&Service{repo: repo})
 
 	admin := &model.User{ID: "admin_1", Username: "admin", Role: "admin", Status: "active", CreatedAt: time.Now()}
 	user := &model.User{ID: "user_1", Username: "testuser", Email: "test@example.com", Role: "user", Status: "active", CreatedAt: time.Now()}
@@ -68,7 +69,7 @@ func TestFeedbackSubmitAndList(t *testing.T) {
 	}
 
 	// 3. Admin view feedbacks
-	adminList, err := svc.AdminListFeedbacks(admin, repository.FeedbackFilter{Status: "pending"})
+	adminList, err := svc.AdminListFeedbacks(admin, feedback.FeedbackFilter{Status: "pending"})
 	if err != nil {
 		t.Fatalf("AdminListFeedbacks failed: %v", err)
 	}
@@ -108,13 +109,13 @@ func TestFeedbackSubmitAndList(t *testing.T) {
 
 	// 7. Verify admin filter by archived
 	archivedFilter := true
-	adminArchivedList, err := svc.AdminListFeedbacks(admin, repository.FeedbackFilter{Archived: &archivedFilter})
+	adminArchivedList, err := svc.AdminListFeedbacks(admin, feedback.FeedbackFilter{Archived: &archivedFilter})
 	if err != nil || adminArchivedList.Total != 1 {
 		t.Fatalf("expected 1 archived feedback, got %d", adminArchivedList.Total)
 	}
 
 	notArchivedFilter := false
-	adminActiveList, err := svc.AdminListFeedbacks(admin, repository.FeedbackFilter{Archived: &notArchivedFilter})
+	adminActiveList, err := svc.AdminListFeedbacks(admin, feedback.FeedbackFilter{Archived: &notArchivedFilter})
 	if err != nil || adminActiveList.Total != 0 {
 		t.Fatalf("expected 0 active feedbacks, got %d", adminActiveList.Total)
 	}

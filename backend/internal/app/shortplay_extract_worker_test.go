@@ -19,11 +19,10 @@ import (
 
 func shortplayDomain(t *testing.T, svc *Service) *shortplay.Service {
 	t.Helper()
-	sp, err := svc.shortplayService()
-	if err != nil {
-		t.Fatal(err)
+	if svc.ShortplayService == nil {
+		t.Fatal("shortplay domain was not injected")
 	}
-	return sp
+	return svc.ShortplayService
 }
 
 func newShortplayWorkflowService(t *testing.T) (*Service, *gorm.DB) {
@@ -35,7 +34,7 @@ func newShortplayWorkflowService(t *testing.T) (*Service, *gorm.DB) {
 	if sqlDB, err := db.DB(); err == nil {
 		sqlDB.SetMaxOpenConns(1)
 	}
-	if err := db.AutoMigrate(&model.Project{}, &model.Shortplay{}, &model.ShortplayEpisode{},
+	if err := db.AutoMigrate(&model.User{}, &model.TaskControlBinding{}, &model.Project{}, &model.Shortplay{}, &model.ShortplayEpisode{},
 		&model.ShortplayAsset{}, &model.ShortplayAssetImage{}, &model.ShortplayAssetAudio{},
 		&model.ShortplayJob{}, &model.Asset{}, &model.CanvasProject{}, &model.CanvasEditLease{}, &model.Task{}, &model.SystemSetting{}); err != nil {
 		t.Fatal(err)
@@ -43,12 +42,18 @@ func newShortplayWorkflowService(t *testing.T) (*Service, *gorm.DB) {
 	if err := database.MigrateCanvasCommands(db); err != nil {
 		t.Fatal(err)
 	}
-	return New(repository.New(db), t.TempDir()), db
+	svc := New(repository.New(db), t.TempDir())
+	injectShortplayTestDomain(t, svc)
+	wireShortplayTestControl(t, svc)
+	return svc, db
 }
 
 // seedShortplay 建一个两集作品；第二集提到道具，验证跨集绑定。
 func seedShortplay(t *testing.T, db *gorm.DB, owner, projectID, shortplayID string) {
 	t.Helper()
+	if err := db.FirstOrCreate(&model.User{ID: owner, Username: owner, Role: model.UserRoleUser, Status: model.UserStatusActive}, "id = ?", owner).Error; err != nil {
+		t.Fatal(err)
+	}
 	project := &model.Project{ID: projectID, UserID: owner, Name: "雨夜回眸 " + projectID, Type: "shortplay", AspectRatio: "9:16"}
 	if err := db.Create(project).Error; err != nil {
 		t.Fatal(err)

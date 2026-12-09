@@ -2,16 +2,17 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
-	"yingce/backend/internal/service"
 )
 
-func registerEcommerceOrchestrationRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEcommerceOrchestrationRoutes(r *gin.RouterGroup, svc EcommerceOrchestrationPort) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.GET("/ecommerce/agent-setting", func(c *gin.Context) {
 		if _, err := currentUser(c, svc); err != nil {
 			failService(c, err)
 			return
 		}
-		setting, err := svc.EcommerceAgentSetting()
+		setting, err := svc.EcommerceAgentSettingRaw()
 		if err != nil {
 			failService(c, err)
 			return

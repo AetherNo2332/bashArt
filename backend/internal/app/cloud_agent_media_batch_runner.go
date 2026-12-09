@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm"
 	"log"
 	"time"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -114,7 +115,11 @@ func (s *Service) startCloudAgentMediaBatchRunner(userID, runID string) {
 		if err := s.runCloudAgentMediaBatch(ctx, userID, runID); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("[Agent] media batch runner failed run=%s: %v", runID, err)
 			if run, readErr := s.repo.CloudAgent(userID, runID); readErr == nil {
-				_ = s.terminateCloudAgent(run, cloudAgentUserFailureMessage(runID, err))
+				message, logCause := agentruntime.UserFailureMessage(runID, err)
+				if logCause {
+					log.Printf("[Agent] internal failure run=%s: %v", runID, err)
+				}
+				_ = s.terminateCloudAgent(run, message)
 			}
 		}
 	}()
@@ -188,7 +193,7 @@ func (s *Service) stepCloudAgentMediaBatch(ctx context.Context, userID, runID st
 	if err := s.verifyAgentCapabilityDirectory(&state); err != nil {
 		return false, s.stopIncompatibleAgentDirectory(run, &state, err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return false, err
 	}

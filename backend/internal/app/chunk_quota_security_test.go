@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"testing"
 	"time"
+
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
 )
 
 func TestChunkQuotaRejectsSingleFileLimit(t *testing.T) {
 	svc := newResourceTestService(t)
-	if _, err := svc.reserveChunkedUploadQuota("user-1", megabytes(defaultRuntimePolicy().Resource.ResourceUploadMB)); err == nil {
+	if _, err := svc.reserveChunkedUploadQuota("user-1", kernel.Megabytes(platform.DefaultRuntimePolicy().Resource.ResourceUploadMB)); err == nil {
 		t.Fatal("chunked upload accepted a file at the exclusive single-file limit")
 	}
 }

@@ -1,93 +1,101 @@
 package service
 
-import "yingce/backend/internal/app"
+import (
+	"yingce/backend/internal/announcement"
+	"yingce/backend/internal/app"
+	"yingce/backend/internal/auth"
+	"yingce/backend/internal/billing"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/outbound"
+	"yingce/backend/internal/payment"
+	"yingce/backend/internal/platform"
+	"yingce/backend/internal/plugincenter"
+)
 
 const (
 	AgentAvatarBundleMaxBytes          = app.AgentAvatarBundleMaxBytes
 	Live2DMaxBytes                     = app.Live2DMaxBytes
-	AnnouncementImageMaxBytes          = app.AnnouncementImageMaxBytes
+	AnnouncementImageMaxBytes          = announcement.AnnouncementImageMaxBytes
 	AppearanceAssetDarkLogo            = app.AppearanceAssetDarkLogo
 	AppearanceAssetLogo                = app.AppearanceAssetLogo
 	AppearanceAssetPoster              = app.AppearanceAssetPoster
 	AppearanceAssetVideo               = app.AppearanceAssetVideo
 	AssetSourceCanvas                  = app.AssetSourceCanvas
 	AssetSourceUploaded                = app.AssetSourceUploaded
-	CodeBadGateway                     = app.CodeBadGateway
-	CodeConflict                       = app.CodeConflict
-	CodeForbidden                      = app.CodeForbidden
-	CodeIdempotencyConflict            = app.CodeIdempotencyConflict
-	CodeInternal                       = app.CodeInternal
-	CodeInvalidArgument                = app.CodeInvalidArgument
-	CodeNotFound                       = app.CodeNotFound
-	CodeOK                             = app.CodeOK
-	CodeQuotaExceeded                  = app.CodeQuotaExceeded
-	CodeRateLimited                    = app.CodeRateLimited
-	CodeTimeout                        = app.CodeTimeout
-	CodeTooManyRequests                = app.CodeTooManyRequests
-	CodeUnauthorized                   = app.CodeUnauthorized
-	CodeUnavailable                    = app.CodeUnavailable
-	CreditScale                        = app.CreditScale
-	CustomRelayHeadersHeader           = app.CustomRelayHeadersHeader
-	DefaultOutboundUserAgent           = app.DefaultOutboundUserAgent
+	CodeBadGateway                     = kernel.CodeBadGateway
+	CodeConflict                       = kernel.CodeConflict
+	CodeForbidden                      = kernel.CodeForbidden
+	CodeIdempotencyConflict            = kernel.CodeIdempotencyConflict
+	CodeInternal                       = kernel.CodeInternal
+	CodeInvalidArgument                = kernel.CodeInvalidArgument
+	CodeNotFound                       = kernel.CodeNotFound
+	CodeOK                             = kernel.CodeOK
+	CodeQuotaExceeded                  = kernel.CodeQuotaExceeded
+	CodeRateLimited                    = kernel.CodeRateLimited
+	CodeTimeout                        = kernel.CodeTimeout
+	CodeTooManyRequests                = kernel.CodeTooManyRequests
+	CodeUnauthorized                   = kernel.CodeUnauthorized
+	CodeUnavailable                    = kernel.CodeUnavailable
+	CreditScale                        = billing.CreditScale
+	CustomRelayHeadersHeader           = outbound.CustomRelayHeadersHeader
+	DefaultOutboundUserAgent           = outbound.DefaultOutboundUserAgent
 	DrawingEngineExcalidraw            = app.DrawingEngineExcalidraw
 	DrawingEngineTldraw                = app.DrawingEngineTldraw
-	ErrCodeInvalidModelSelection       = app.ErrCodeInvalidModelSelection
-	ErrCodeModelCapabilityNotSupported = app.ErrCodeModelCapabilityNotSupported
-	ErrCodeModelCatalogMismatch        = app.ErrCodeModelCatalogMismatch
-	ErrCodeModelPriceNotConfigured     = app.ErrCodeModelPriceNotConfigured
-	ErrCodeModelRouteUnavailable       = app.ErrCodeModelRouteUnavailable
-	ErrCodeProviderRequestFailed       = app.ErrCodeProviderRequestFailed
-	FeatureCredits                     = app.FeatureCredits
-	FeatureCustomChannels              = app.FeatureCustomChannels
-	FeatureFrontendModels              = app.FeatureFrontendModels
-	FeatureImageWorkbench              = app.FeatureImageWorkbench
-	FeaturePluginCenter                = app.FeaturePluginCenter
-	FeatureShortDrama                  = app.FeatureShortDrama
-	FeatureShortplay                   = app.FeatureShortplay
-	FeatureSystemPlugins               = app.FeatureSystemPlugins
-	FeatureInspirationSources          = app.FeatureInspirationSources
-	FeatureTaskCenter                  = app.FeatureTaskCenter
-	FeatureTimelineTranscription       = app.FeatureTimelineTranscription
-	FeatureVideoWorkbench              = app.FeatureVideoWorkbench
-	FeatureEcommerce                   = app.FeatureEcommerce
-	FeatureEcommerceVideo              = app.FeatureEcommerceVideo
+	ErrCodeInvalidModelSelection       = kernel.ErrCodeInvalidModelSelection
+	ErrCodeModelCapabilityNotSupported = kernel.ErrCodeModelCapabilityNotSupported
+	ErrCodeModelCatalogMismatch        = kernel.ErrCodeModelCatalogMismatch
+	ErrCodeModelPriceNotConfigured     = kernel.ErrCodeModelPriceNotConfigured
+	ErrCodeModelRouteUnavailable       = kernel.ErrCodeModelRouteUnavailable
+	ErrCodeProviderRequestFailed       = kernel.ErrCodeProviderRequestFailed
+	FeatureCredits                     = platform.FeatureCredits
+	FeatureCustomChannels              = platform.FeatureCustomChannels
+	FeatureFrontendModels              = platform.FeatureFrontendModels
+	FeatureImageWorkbench              = platform.FeatureImageWorkbench
+	FeaturePluginCenter                = platform.FeaturePluginCenter
+	FeatureShortDrama                  = platform.FeatureShortDrama
+	FeatureShortplay                   = platform.FeatureShortplay
+	FeatureSystemPlugins               = platform.FeatureSystemPlugins
+	FeatureInspirationSources          = platform.FeatureInspirationSources
+	FeatureTaskCenter                  = platform.FeatureTaskCenter
+	FeatureTimelineTranscription       = platform.FeatureTimelineTranscription
+	FeatureVideoWorkbench              = platform.FeatureVideoWorkbench
+	FeatureEcommerce                   = platform.FeatureEcommerce
+	FeatureEcommerceVideo              = platform.FeatureEcommerceVideo
 	ModelCatalogSourceSystem           = app.ModelCatalogSourceSystem
-	PaymentPluginAlipayPage            = app.PaymentPluginAlipayPage
-	PaymentPluginWeChatNative          = app.PaymentPluginWeChatNative
-	PaymentProviderAlipay              = app.PaymentProviderAlipay
-	PaymentProviderWeChat              = app.PaymentProviderWeChat
-	PluginAIArtCritique                = app.PluginAIArtCritique
-	PluginConfigurationNone            = app.PluginConfigurationNone
-	PluginConfigurationSystem          = app.PluginConfigurationSystem
-	PluginConfigurationUser            = app.PluginConfigurationUser
-	PluginEagleAssetConnector          = app.PluginEagleAssetConnector
-	PluginKindApplication              = app.PluginKindApplication
-	PluginKindPayment                  = app.PluginKindPayment
-	PluginKindProtocol                 = app.PluginKindProtocol
-	PluginMediaConversion              = app.PluginMediaConversion
-	PluginOriginOfficial               = app.PluginOriginOfficial
-	PluginOriginSystem                 = app.PluginOriginSystem
-	PluginOriginUploaded               = app.PluginOriginUploaded
-	PluginPortraitClearance            = app.PluginPortraitClearance
-	PluginPromptOptimizer              = app.PluginPromptOptimizer
-	PluginScopeSystem                  = app.PluginScopeSystem
-	PluginScopeUser                    = app.PluginScopeUser
-	ReasonBadGateway                   = app.ReasonBadGateway
-	ReasonUpstreamDNSFailed            = app.ReasonUpstreamDNSFailed
-	ReasonConflict                     = app.ReasonConflict
-	ReasonProjectNameConflict          = app.ReasonProjectNameConflict
-	ReasonFailedPrecondition           = app.ReasonFailedPrecondition
-	ReasonForbidden                    = app.ReasonForbidden
-	ReasonInternal                     = app.ReasonInternal
-	ReasonInvalidArgument              = app.ReasonInvalidArgument
-	ReasonNotFound                     = app.ReasonNotFound
-	ReasonQuotaExceeded                = app.ReasonQuotaExceeded
-	ReasonRateLimited                  = app.ReasonRateLimited
-	ReasonTimeout                      = app.ReasonTimeout
-	ReasonUnauthorized                 = app.ReasonUnauthorized
-	ReasonUnavailable                  = app.ReasonUnavailable
-	SessionCookieName                  = app.SessionCookieName
-	SkillPackageUploadMaxBytes         = app.SkillPackageUploadMaxBytes
-	SkillPackageEditMaxBytes           = app.SkillPackageEditMaxBytes
+	PaymentPluginAlipayPage            = payment.PluginAlipayPage
+	PaymentPluginWeChatNative          = payment.PluginWeChatNative
+	PaymentProviderAlipay              = payment.ProviderAlipay
+	PaymentProviderWeChat              = payment.ProviderWeChat
+	PluginAIArtCritique                = plugincenter.PluginAIArtCritique
+	PluginConfigurationNone            = plugincenter.PluginConfigurationNone
+	PluginConfigurationSystem          = plugincenter.PluginConfigurationSystem
+	PluginConfigurationUser            = plugincenter.PluginConfigurationUser
+	PluginEagleAssetConnector          = plugincenter.PluginEagleAssetConnector
+	PluginKindApplication              = plugincenter.PluginKindApplication
+	PluginKindPayment                  = plugincenter.PluginKindPayment
+	PluginKindProtocol                 = plugincenter.PluginKindProtocol
+	PluginMediaConversion              = plugincenter.PluginMediaConversion
+	PluginOriginOfficial               = plugincenter.PluginOriginOfficial
+	PluginOriginSystem                 = plugincenter.PluginOriginSystem
+	PluginOriginUploaded               = plugincenter.PluginOriginUploaded
+	PluginPortraitClearance            = plugincenter.PluginPortraitClearance
+	PluginPromptOptimizer              = plugincenter.PluginPromptOptimizer
+	PluginScopeSystem                  = plugincenter.PluginScopeSystem
+	PluginScopeUser                    = plugincenter.PluginScopeUser
+	ReasonBadGateway                   = kernel.ReasonBadGateway
+	ReasonUpstreamDNSFailed            = kernel.ReasonUpstreamDNSFailed
+	ReasonConflict                     = kernel.ReasonConflict
+	ReasonProjectNameConflict          = kernel.ReasonProjectNameConflict
+	ReasonFailedPrecondition           = kernel.ReasonFailedPrecondition
+	ReasonForbidden                    = kernel.ReasonForbidden
+	ReasonInternal                     = kernel.ReasonInternal
+	ReasonInvalidArgument              = kernel.ReasonInvalidArgument
+	ReasonNotFound                     = kernel.ReasonNotFound
+	ReasonQuotaExceeded                = kernel.ReasonQuotaExceeded
+	ReasonRateLimited                  = kernel.ReasonRateLimited
+	ReasonTimeout                      = kernel.ReasonTimeout
+	ReasonUnauthorized                 = kernel.ReasonUnauthorized
+	ReasonUnavailable                  = kernel.ReasonUnavailable
+	SessionCookieName                  = auth.SessionCookieName
 	WorkflowPluginRunningHub           = app.WorkflowPluginRunningHub
 )

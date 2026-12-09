@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/model"
@@ -93,7 +94,7 @@ func (s *Service) piHistoricalRunState(current *model.CloudAgentExecution, runID
 		}
 		return nil, err
 	}
-	if row.Engine != "pi" || !cloudAgentRunTerminal(row.Status) || firstNonEmpty(row.ConversationID, row.ID) != firstNonEmpty(current.ConversationID, current.ID) {
+	if row.Engine != "pi" || !cloudAgentRunTerminal(row.Status) || kernel.FirstNonEmpty(row.ConversationID, row.ID) != kernel.FirstNonEmpty(current.ConversationID, current.ID) {
 		states[runID] = nil
 		return nil, nil
 	}

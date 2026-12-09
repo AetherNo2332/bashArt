@@ -5,6 +5,7 @@ import (
 	"net"
 	"strings"
 	"time"
+	"yingce/backend/internal/auth"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -82,6 +83,6 @@ func (s *Service) AdminLoginLog(actor *model.User, id string) (*model.LoginLog, 
 	return event, err
 }
 
-func (s *Service) RecordRejectedLogin(method string, context LoginContext, status int) error {
-	return s.authDomain().RecordRejectedLogin(method, context, status)
+func (s *Service) RecordRejectedLogin(method string, context auth.LoginContext, status int) error {
+	return s.Auth().RecordRejectedLogin(method, context, status)
 }

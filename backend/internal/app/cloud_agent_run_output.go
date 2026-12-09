@@ -2,7 +2,12 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
+	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/prompts"
 
 	"yingce/backend/internal/model"
 )
@@ -25,7 +30,7 @@ func (s *Service) cloudAgentExecutionOutput(userID string, identity cloudAgentRu
 		state = cloudAgentRuntime{Request: initial.Request, ParentID: initial.ParentID, CreativeAnchor: initial.CreativeAnchor, Skills: initial.Skills, TaskIDs: []string{identity.ID}, Events: []CloudAgentEvent{}}
 	}
 	out := agentRunOutput(identity, initial)
-	out.ConversationID = firstNonEmpty(run.ConversationID, run.ID)
+	out.ConversationID = kernel.FirstNonEmpty(run.ConversationID, run.ID)
 	out.Status = run.Status
 	out.RuntimePhase, out.WaitKind, out.WaitID, out.WaitReason = run.RuntimePhase, run.WaitKind, run.WaitID, run.WaitReason
 	out.Revision, out.CleanupPending, out.FailureMessage = run.Revision, run.CleanupPending, run.FailureMessage
@@ -57,7 +62,7 @@ func (s *Service) cloudAgentExecutionOutput(userID string, identity cloudAgentRu
 	}
 	out.Step = state.Step
 	out.PendingDirectorPreview = cloudAgentPendingDirectorPreview(run, &state)
-	out.SkillRuntimeMode = firstNonEmpty(state.SkillRuntimeMode, cloudAgentSkillRuntimeLegacy)
+	out.SkillRuntimeMode = kernel.FirstNonEmpty(state.SkillRuntimeMode, cloudAgentSkillRuntimeLegacy)
 	if stateErr == nil && state.ActiveTaskID != "" && (run.Status == "running" || run.Status == "queued") {
 		active, err := s.repo.TaskForUser(userID, state.ActiveTaskID)
 		if err != nil {
@@ -91,7 +96,7 @@ func cloudAgentPendingDirectorPreviewFields(run *model.CloudAgentExecution, prev
 		return nil
 	}
 	return &CloudAgentPendingDirectorPreview{
-		RunID: run.ID, ConversationID: firstNonEmpty(run.ConversationID, run.ID), CanvasID: preview.CanvasID, Title: run.Title,
+		RunID: run.ID, ConversationID: kernel.FirstNonEmpty(run.ConversationID, run.ID), CanvasID: preview.CanvasID, Title: run.Title,
 		NodeID: preview.NodeID, SceneID: preview.SceneID, ShotID: preview.ShotID, RequestID: preview.RequestID,
 		Duration: preview.Duration, FPS: preview.FPS, Deadline: preview.Deadline,
 	}
@@ -215,3 +220,204 @@ func cloudAgentCompactedNodeFacts(nodes []any) []map[string]any {
 	}
 	return facts
 }
+
+func validateCloudAgentRuntime(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	if run == nil || state == nil {
+		return errors.New("Agent runtime state is missing")
+	}
+	if run.ID == "" {
+		// Package-level tool tests use an in-memory runtime without a durable
+		// execution identity. Durable rows are always validated below.
+		return nil
+	}
+	for _, check := range []func(*model.CloudAgentExecution, *cloudAgentRuntime) error{
+		validateCloudAgentRuntimeRequest,
+		validateCloudAgentRuntimeCounters,
+		validateCloudAgentRuntimeCursor,
+		validateCloudAgentRuntimeTaskHistory,
+		validateCloudAgentRuntimeAutoMedia,
+		validateCloudAgentRuntimeEvents,
+		validateCloudAgentRuntimeCalls,
+		validateCloudAgentRuntimeApproval,
+	} {
+		if err := check(run, state); err != nil {
+			return err
+		}
+	}
+	return validateCloudAgentMediaBatch(state)
+}
+
+func validateCloudAgentRuntimeRequest(_ *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	if agentTaskProjectID(state.Request) == "" || state.Request.Prompt == "" || state.Request.PermissionMode == "" {
+		return errors.New("Agent runtime request is incomplete")
+	}
+	// 运行中可以切换权限，但预算按开局请求校验（例如自动执行开局带生成预算、中途收紧为只读）。
+	startRequest := state.Request
+	startRequest.PermissionMode = cloudAgentStartPermissionMode(state)
+	if err := validateCloudAgentRequest(&startRequest); err != nil {
+		return fmt.Errorf("invalid Agent runtime request: %w", err)
+	}
+	if !cloudAgentValidPermissionMode(state.Request.PermissionMode) {
+		return errors.New("Agent runtime permission mode is invalid")
+	}
+	return validateCloudAgentPolicySnapshotStructure(state.Policy)
+}
+
+func validateCloudAgentRuntimeAutoMedia(_ *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	if state.AutoPreparedMedia == nil {
+		return nil
+	}
+	if state.AutoPreparedCallHash == "" || state.CallIndex < 0 || state.CallIndex >= len(state.Calls) {
+		return errors.New("Agent runtime auto media preparation is invalid")
+	}
+	current := state.Calls[state.CallIndex]
+	if current.Function.Name != "generate_media" {
+		return errors.New("Agent runtime auto media preparation is not attached to a media call")
+	}
+	if state.AutoPreparedCallHash != cloudAgentApprovalCallHash(current) {
+		return errors.New("Agent runtime auto media preparation does not match current call")
+	}
+	return nil
+}
+
+func validateCloudAgentExecutionPolicy(state *cloudAgentRuntime) error {
+	return validateCloudAgentPolicySnapshot(state.Policy)
+}
+
+func validateCloudAgentPolicySnapshot(snapshot cloudAgentPolicySnapshot) error {
+	if err := validateCloudAgentPolicySnapshotStructure(snapshot); err != nil {
+		return err
+	}
+	if snapshot.CompilerVersion != cloudAgentCompilerVersion {
+		return errors.New("Agent runtime policy compiler is unsupported")
+	}
+	if snapshot.CapabilitySetVersion != cloudAgentCapabilitySetVersion {
+		return errors.New("Agent runtime capability contract is unsupported")
+	}
+	if !validCloudAgentReasoningMode(snapshot.ReasoningMode) {
+		return errors.New("Agent runtime reasoning mode is invalid")
+	}
+	system, media, err := prompts.LoadAgentPolicies()
+	if err != nil {
+		return fmt.Errorf("load Agent runtime policies: %w", err)
+	}
+	general, err := prompts.LoadAgentGeneralPolicy()
+	if err != nil {
+		return fmt.Errorf("load general Agent policy: %w", err)
+	}
+	systemMatches := snapshot.SystemPolicyID == system.ID && snapshot.SystemPolicyVersion == system.Version && snapshot.SystemPolicyHash == system.Hash
+	generalMatches := snapshot.CompilerVersion == cloudAgentCompilerVersion &&
+		snapshot.SystemPolicyID == general.ID && snapshot.SystemPolicyVersion == general.Version && snapshot.SystemPolicyHash == general.Hash
+	// P3 兼容窗口：允许已开启 Profile 提示的词合同恢复运行；默认部署不会产生这类快照。
+	profileMatches := cloudAgentPolicySnapshotMatchesProfile(snapshot)
+	if (!systemMatches && !generalMatches && !profileMatches) || snapshot.MediaPolicyID != media.ID || snapshot.MediaPolicyVersion != media.Version {
+		return errors.New("Agent runtime policy version is unsupported")
+	}
+	// An existing run keeps its admitted prompt and tool schema. Never resume it
+	// against changed policies or capabilities under an unchanged version label.
+	if snapshot.MediaPolicyHash != media.Hash || snapshot.CapabilitySetHash != cloudAgentCapabilitySetHash() {
+		return errors.New("Agent runtime policy or capability contract has changed")
+	}
+	return nil
+}
+
+func cloudAgentPolicySnapshotMatchesProfile(snapshot cloudAgentPolicySnapshot) bool {
+	registry := defaultAgentProfiles()
+	if registry == nil {
+		return false
+	}
+	for _, compiled := range registry.All() {
+		if snapshot.SystemPolicyID == compiled.Profile.ID && snapshot.SystemPolicyVersion == compiled.Profile.Version &&
+			snapshot.SystemPolicyHash == compiled.ProfileHash {
+			return true
+		}
+	}
+	return false
+}
+
+func cloudAgentCheckpointValidation(state *cloudAgentRuntime) agentruntime.CheckpointValidation {
+	view := agentruntime.CheckpointValidation{
+		Step: state.Step, Generations: state.Generations, VideoSeconds: state.VideoSeconds, ImageInspectCalls: state.ImageInspectCalls, ReadToolCalls: state.ReadToolCalls,
+		CallLimits:         agentruntime.CallLimits{ToolCallsPerStep: state.CallLimits.ToolCallsPerStep, ReadCallsPerRun: state.CallLimits.ReadCallsPerRun, StepsPerRun: state.CallLimits.StepsPerRun, MutationCallsPerStep: state.CallLimits.MutationCallsPerStep},
+		ImageInspectCounts: state.ImageInspectCounts, ImageInspectionReads: state.ImageInspectionReads, ToolReadReplays: state.ToolReadReplays,
+		Budget: cloudAgentRequestValidation(&state.Request).Budget, CallIndex: state.CallIndex, ToolAttemptLimit: cloudAgentToolAttemptLimit,
+		HistoryIncludesCurrent: state.HistoryIncludesCurrent, CanonicalMessages: len(state.Canonical.Messages), TextHistory: len(state.TextHistory),
+		TaskIDs: state.TaskIDs, ActiveTaskID: state.ActiveTaskID, MediaTaskID: state.MediaTaskID,
+	}
+	view.Calls = make([]agentruntime.ValidationCall, len(state.Calls))
+	for i, c := range state.Calls {
+		view.Calls[i] = cloudAgentValidationCall(c)
+	}
+	view.ToolRepairs = make(map[string]agentruntime.ValidationRepair, len(state.ToolRepairs))
+	for name, repair := range state.ToolRepairs {
+		view.ToolRepairs[name] = agentruntime.ValidationRepair{Attempt: repair.Attempt, GroupID: repair.GroupID}
+	}
+	for _, item := range state.PendingGenerations {
+		view.PendingGenerations = append(view.PendingGenerations, agentruntime.ValidationPendingTask{TaskID: item.TaskID})
+	}
+	if state.Approval != nil {
+		view.Approval = &agentruntime.ValidationApproval{ID: state.Approval.ID, Decision: state.Approval.Decision, Call: cloudAgentValidationCall(state.Approval.Call)}
+	}
+	return view
+}
+
+func cloudAgentValidationCall(call cloudAgentCall) agentruntime.ValidationCall {
+	result := agentruntime.ValidationCall{ID: call.ID}
+	result.Function.Name = call.Function.Name
+	result.Function.Arguments = call.Function.Arguments
+	return result
+}
+
+func cloudAgentValidationExecution(run *model.CloudAgentExecution) *agentruntime.ValidationExecution {
+	return &agentruntime.ValidationExecution{ID: run.ID, Engine: run.Engine}
+}
+
+func validateCloudAgentRuntimeCounters(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	view := cloudAgentCheckpointValidation(state)
+	return agentruntime.ValidateCloudAgentRuntimeCounters(nil, &view)
+}
+
+func validateCloudAgentRuntimeHistoryCounts(state *cloudAgentRuntime) error {
+	view := cloudAgentCheckpointValidation(state)
+	return agentruntime.ValidateCloudAgentRuntimeHistoryCounts(&view)
+}
+
+func validateCloudAgentRuntimeCursor(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	view := cloudAgentCheckpointValidation(state)
+	return agentruntime.ValidateCloudAgentRuntimeCursor(nil, &view, func() error { return validateCloudAgentRuntimeEnvironmentConflicts(state) })
+}
+
+func validateCloudAgentRuntimeTaskHistory(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	view := cloudAgentCheckpointValidation(state)
+	return agentruntime.ValidateCloudAgentRuntimeTaskHistory(nil, &view, cloudAgentAwaitingFirstStep(state), func() error { return cloudAgentFirstStepWaitError(state) })
+}
+
+func validateCloudAgentRuntimeEvents(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	view := agentruntime.CheckpointValidation{DecisionsPresent: state.Decisions != nil, EventsPresent: state.Events != nil, EventSeqBase: state.EventSeqBase, EventWindowLimit: cloudAgentEventWindowSanityLimit, EventPayloadLimit: cloudAgentEventPayloadLimitBytes}
+	for _, event := range state.Events {
+		view.Events = append(view.Events, agentruntime.ValidationEvent{RunID: event.RunID, EventID: event.EventID, Type: event.Type, Seq: event.Seq, PayloadPresent: event.Payload != nil, CreatedAtZero: event.CreatedAt.IsZero()})
+	}
+	return agentruntime.ValidateCloudAgentRuntimeEvents(cloudAgentValidationExecution(run), &view, func(index int) (json.RawMessage, error) { return json.Marshal(state.Events[index].Payload) })
+}
+
+func validateCloudAgentRuntimeCalls(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	view := cloudAgentCheckpointValidation(state)
+	return agentruntime.ValidateCloudAgentRuntimeCalls(cloudAgentValidationExecution(run), &view, func(index int) bool { return piHasRejectedArgumentState(state, index) })
+}
+
+func validateCloudAgentRuntimeApproval(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	view := cloudAgentCheckpointValidation(state)
+	return agentruntime.ValidateCloudAgentRuntimeApproval(nil, &view)
+}
+
+func cloudAgentPolicyValidation(snapshot cloudAgentPolicySnapshot) agentruntime.PolicyValidation {
+	return agentruntime.PolicyValidation{SystemPolicyID: snapshot.SystemPolicyID, SystemPolicyVersion: snapshot.SystemPolicyVersion, SystemPolicyHash: snapshot.SystemPolicyHash, MediaPolicyID: snapshot.MediaPolicyID, MediaPolicyVersion: snapshot.MediaPolicyVersion, MediaPolicyHash: snapshot.MediaPolicyHash, CapabilitySetVersion: snapshot.CapabilitySetVersion, CapabilitySetHash: snapshot.CapabilitySetHash, ReasoningMode: snapshot.ReasoningMode, CompilerVersion: snapshot.CompilerVersion}
+}
+
+func validateCloudAgentPolicySnapshotStructure(snapshot cloudAgentPolicySnapshot) error {
+	return agentruntime.ValidateCloudAgentPolicySnapshotStructure(cloudAgentPolicyValidation(snapshot))
+}
+
+var cloudAgentSHA256 = agentruntime.CloudAgentSHA256
+
+var cloudAgentContainsString = agentruntime.CloudAgentContainsString

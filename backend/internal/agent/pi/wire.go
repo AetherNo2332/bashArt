@@ -10,6 +10,16 @@ import (
 	"time"
 )
 
+// ToolSpec is the frozen schema and current permission decision sent to a worker.
+// Parameters contains the JSON schema object without exposing runtime maps.
+type ToolSpec struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Parameters  json.RawMessage `json:"parameters"`
+	Category    string          `json:"category,omitempty"`
+	Allowed     bool            `json:"allowed"`
+}
+
 // PendingContextCompaction 是 Worker 可见的待压缩操作。
 type PendingContextCompaction struct {
 	OperationID     string `json:"operationId"`

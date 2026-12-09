@@ -8,11 +8,13 @@ import (
 	"log"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	taskmod "yingce/backend/internal/task"
+	"yingce/backend/internal/task/runtime"
 )
 
 const newAPIChannel2TaskSyncMaxAge = 5 * time.Minute
@@ -67,17 +69,16 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 	s.startPlatformEventPrune(ctx)
 	s.startCanvasMutationReceiptCleanup(ctx)
 	s.startProviderCancellationReconciliation(ctx)
-	s.startBillingReviewAudit(ctx)
 	s.startAgentToolOperations()
 	s.startAgentMessages()
 	s.startAgentWatchdog()
 	s.runWorkerLoop(func(ctx context.Context) {
-		slots := make(chan struct{}, maxChannelConcurrencyLimit)
+		slots := make(chan struct{}, platform.MaxChannelConcurrencyLimit)
 		dispatch := func() {
 			if ctx.Err() != nil || s.IsDraining() {
 				return
 			}
-			setting, err := s.runtimeConcurrencySetting()
+			setting, err := s.Platform().RuntimeConcurrencySetting()
 			if err != nil {
 				log.Printf("task dispatch paused: stage=runtime_policy worker_id=%s error=%v", s.workerID, err)
 				return
@@ -195,7 +196,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	finish := w.claimFinisher(task, override)
 	policyCtx, cancelPolicy := context.WithTimeout(context.Background(), 3*time.Second)
 	reader := &Service{repo: s.repo.WithContext(policyCtx)}
-	policy, err := reader.RuntimePolicy()
+	policy, err := reader.Platform().RuntimePolicy()
 	cancelPolicy()
 	if err != nil {
 		return err
@@ -324,14 +325,14 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	}
 	providerSucceeded := routeResult.providerSucceeded
 	if err == nil {
-		result, err = s.persistGeneratedMediaResult(task.UserID, result)
+		result, err = s.persistResourceResultSnapshot(task.UserID, result)
 	}
 	if err == nil {
 		_, err = s.finalizeCharacterTurnaroundTask(*task, result)
 	}
 	if err != nil {
 		channelSlotFailedBeforeRequest := false
-		if code, _ := ChannelSlotFailureDetails(err); code != "" {
+		if code, _ := platform.ChannelSlotFailureDetails(err); code != "" {
 			channelSlotFailedBeforeRequest = true
 		}
 		// 续租使用独立 context；执行超时不能覆盖真实租约失效，否则旧 worker
@@ -357,7 +358,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 				stage = "等待上游任务同步"
 				message = "上游任务状态暂未同步，将继续回查原任务"
 				if pendingErr.Detached {
-					stage = firstNonEmpty(pendingErr.Stage, "上游排队中")
+					stage = kernel.FirstNonEmpty(pendingErr.Stage, "上游排队中")
 					message = ""
 					if pendingErr.PollDelay > 0 {
 						delay = pendingErr.PollDelay
@@ -369,7 +370,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 			}
 			// 分离式回查每 15 秒一轮，逐轮写日志会淹没任务日志；只记录首次进入排队。
 			if message != "" || task.PollStage == "accepted" {
-				_ = s.log(task.UserID, task.ID, "info", firstNonEmpty(message, "上游已收单，排队期间释放执行位，按间隔回查原任务"), stage)
+				_ = s.log(task.UserID, task.ID, "info", kernel.FirstNonEmpty(message, "上游已收单，排队期间释放执行位，按间隔回查原任务"), stage)
 			}
 			return nil
 		}
@@ -422,7 +423,7 @@ func taskFailureMessage(err error) string {
 	if denied := speechResourceDeniedUserMessage(message); denied != "" {
 		return denied
 	}
-	return truncateRunes(redactUpstreamAddress(message), 2_000)
+	return truncateRunes(taskruntime.RedactUpstreamAddress(message), 2_000)
 }
 
 // taskLeaseRenewContext 给续租单独一份"不继承父 context 取消/时限"的上下文（仅 5 秒上限）。
@@ -545,7 +546,11 @@ func newAPIChannel2TaskSyncExpired(task model.Task, err error, now time.Time) bo
 
 func (s *Service) enforceClaimedTaskFeaturePolicy(task *model.Task, admissionInput map[string]any, terminal *taskTerminalCoordinator) (bool, error) {
 	if task.ProviderRequestID == "" && task.PollStage != "accepted" && task.PollStage != "poll" {
-		if featureErr := s.requireTaskGenerationFeatures(task.UserID, task.ProjectID, task.Type, task.Operation, task.WorkbenchKind, admissionInput); featureErr != nil {
+		raw, encodeErr := json.Marshal(admissionInput)
+		if encodeErr != nil {
+			return true, encodeErr
+		}
+		if featureErr := s.RequireTaskGenerationFeaturesRaw(task.UserID, task.ProjectID, task.Type, task.Operation, task.WorkbenchKind, raw); featureErr != nil {
 			attempts, readErr := s.repo.RouteAttempts(task.ID, task.RouteRun)
 			if readErr != nil {
 				return true, readErr

@@ -173,7 +173,7 @@ func TestCloudAgentBuildBoardCreatesGroupedPlaceholdersAndBindings(t *testing.T)
 	encoded, _ := json.Marshal(args)
 	call := cloudAgentCall{ID: "board-call"}
 	call.Function.Name, call.Function.Arguments = "canvas_build_board", string(encoded)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

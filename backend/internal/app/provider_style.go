@@ -9,6 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
+
+	"yingce/backend/internal/prompts"
 
 	"gorm.io/gorm"
 )
@@ -29,10 +33,10 @@ func (s *Service) applyGenerationStyleProfile(userID string, taskProjectID strin
 	if strings.TrimSpace(styleProfileJSON) == "" {
 		return nil
 	}
-	if _, err := validateStyleProfileJSON(styleProfileJSON); err != nil {
+	if _, err := prompts.ValidateStyleProfileJSON(styleProfileJSON); err != nil {
 		return fmt.Errorf("项目画风执行配置无效：%w", err)
 	}
-	var profile styleProfileDocument
+	var profile prompts.StyleProfileDocument
 	if err := json.Unmarshal([]byte(styleProfileJSON), &profile); err != nil {
 		return fmt.Errorf("项目画风执行配置解析失败：%w", err)
 	}
@@ -53,7 +57,7 @@ func (s *Service) applyGenerationStyleProfile(userID string, taskProjectID strin
 			}
 			if !matches {
 				// 项目画风可能在另一个页面更新；保存路径以服务端快照为准，生成时自动采用最新版本。
-				validatedStoredProfileJSON, validateErr := validateStyleProfileJSON(storedProfileJSON)
+				validatedStoredProfileJSON, validateErr := prompts.ValidateStyleProfileJSON(storedProfileJSON)
 				if validateErr != nil || json.Unmarshal([]byte(validatedStoredProfileJSON), &profile) != nil {
 					return errors.New("项目画风配置暂时无法读取，请在项目设置中重新保存画风后重试")
 				}
@@ -63,7 +67,7 @@ func (s *Service) applyGenerationStyleProfile(userID string, taskProjectID strin
 	// 执行计划是前端为即时预览生成的派生数据。平台模型入队后可能改选真实供应线路，
 	// 因此后端必须以最终模型重新编译，不能要求用户手动“刷新配置”来同步内部路由。
 	plan, _ := decodeStyleExecutionPlan(input.Metadata["styleExecutionPlan"])
-	stylePrompt, expectedStatus, warnings := resolveGenerationStyleExecution(profile, input.Config.Model, firstNonEmpty(input.Config.InterfaceType, input.Config.APIFormat))
+	stylePrompt, expectedStatus, warnings := resolveGenerationStyleExecution(profile, input.Config.Model, kernel.FirstNonEmpty(input.Config.InterfaceType, input.Config.APIFormat))
 	input.Prompt = reconcileGenerationStylePrompt(input.Prompt, plan.Prompt, stylePrompt)
 	if expectedStatus == "blocked" {
 		return fmt.Errorf("当前图片模型无法完整执行项目画风：%s。请切换图片模型，或在项目设置中停用对应画风资产", strings.Join(warnings, "；"))
@@ -149,7 +153,7 @@ func decodeStyleExecutionPlan(value interface{}) (styleExecutionPlanDocument, er
 	return plan, nil
 }
 
-func resolveGenerationStyleExecution(profile styleProfileDocument, generationModel string, interfaceType string) (string, string, []string) {
+func resolveGenerationStyleExecution(profile prompts.StyleProfileDocument, generationModel string, interfaceType string) (string, string, []string) {
 	fragments := []string{strings.TrimSpace(profile.Prompt)}
 	if negative := strings.TrimSpace(profile.NegativePrompt); negative != "" {
 		fragments = append(fragments, "【全局负面 Prompt】\n"+negative)
@@ -174,14 +178,14 @@ func resolveGenerationStyleExecution(profile styleProfileDocument, generationMod
 		switch asset.Kind {
 		case "prompt", "template":
 			fragments = append(fragments, strings.TrimSpace(asset.PromptFragment))
-			fragments = append(fragments, nonEmptyStyleProfileStrings(asset.TriggerWords)...)
+			fragments = append(fragments, prompts.NonEmptyStyleProfileStrings(asset.TriggerWords)...)
 		case "reference":
 			warnings = append(warnings, asset.Title+"：项目参考图自动注入适配器尚未启用")
 		case "lora":
-			warnings = append(warnings, asset.Title+"：当前 "+firstNonEmpty(interfaceType, "图片")+" 协议未启用 LoRA 适配器")
+			warnings = append(warnings, asset.Title+"：当前 "+kernel.FirstNonEmpty(interfaceType, "图片")+" 协议未启用 LoRA 适配器")
 		}
 	}
-	normalizedFragments := nonEmptyStyleProfileStrings(fragments)
+	normalizedFragments := prompts.NonEmptyStyleProfileStrings(fragments)
 	status := "ready"
 	if len(warnings) > 0 {
 		status = "degraded"
@@ -256,3 +260,7 @@ func metadataStringValues(value any) map[string]string {
 	}
 	return values
 }
+
+var normalizeLegacyImageResolutionRequest = generation.NormalizeLegacyImageResolutionRequest
+
+var applyAutoDLVideoScreenSpec = generation.ApplyAutoDLVideoScreenSpec

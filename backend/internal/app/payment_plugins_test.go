@@ -9,7 +9,7 @@ import (
 )
 
 func TestBundledPaymentPluginsMatchHostProviders(t *testing.T) {
-	manifests := bundledPaymentPluginManifests()
+	manifests := payment.BundledPluginManifests()
 	if len(manifests) != 2 {
 		t.Fatalf("payment plugin manifests = %d", len(manifests))
 	}
@@ -37,10 +37,10 @@ func TestBundledPaymentPluginsLoadFromSystemSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	plugins := make(map[string]PluginView)
-	for _, plugin := range center.list() {
+	for _, plugin := range center.List() {
 		plugins[plugin.Manifest.ID] = plugin
 	}
-	for _, manifest := range bundledPaymentPluginManifests() {
+	for _, manifest := range payment.BundledPluginManifests() {
 		plugin, ok := plugins[manifest.Metadata.ID]
 		if !ok {
 			t.Fatalf("system payment plugin %s is missing", manifest.Metadata.ID)
@@ -56,11 +56,11 @@ func TestSystemPaymentPluginsRegisterRPCProviders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := center.paymentRegistrySnapshot()
+	registry := center.PaymentRegistrySnapshot()
 	if registry == nil {
 		t.Fatal("payment registry is nil")
 	}
-	for _, providerID := range []string{PaymentProviderAlipay, PaymentProviderWeChat, "xunhupay-aggregate"} {
+	for _, providerID := range []string{payment.PaymentProviderAlipay, payment.PaymentProviderWeChat, "xunhupay-aggregate"} {
 		provider, ok := registry.Get(providerID)
 		if !ok {
 			t.Fatalf("payment provider %q is missing", providerID)
@@ -88,32 +88,19 @@ func TestPaymentRegistryFailsClosedWhenOfficialPackagesAreMissing(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := center.paymentRegistrySnapshot()
+	registry := center.PaymentRegistrySnapshot()
 	if registry == nil {
 		t.Fatal("payment registry is nil")
 	}
-	for _, providerID := range []string{PaymentProviderAlipay, PaymentProviderWeChat, "xunhupay-aggregate"} {
+	for _, providerID := range []string{payment.PaymentProviderAlipay, payment.PaymentProviderWeChat, "xunhupay-aggregate"} {
 		if _, ok := registry.Get(providerID); ok {
 			t.Fatalf("payment provider %q unexpectedly came from host fallback", providerID)
 		}
 	}
-	for _, plugin := range center.list() {
+	for _, plugin := range center.List() {
 		if plugin.Management.Kind == PluginKindPayment && plugin.Status != "invalid" {
 			t.Fatalf("missing package payment plugin %q status = %q, want invalid", plugin.Manifest.ID, plugin.Status)
 		}
-	}
-}
-
-func TestTopupProductCreditAmountStaysWithinSafeLimit(t *testing.T) {
-	if _, err := topupProductFromRequest("product", "admin", TopupProductRequest{
-		Name: "过大积分商品", AmountFen: 1, CreditsMicrocredits: maxTopupCreditsMicrocredits + 1,
-	}); err == nil {
-		t.Fatal("expected oversized top-up credits to be rejected")
-	}
-	if _, err := topupProductFromRequest("product", "admin", TopupProductRequest{
-		Name: "有效积分商品", AmountFen: 1, CreditsMicrocredits: maxTopupCreditsMicrocredits,
-	}); err != nil {
-		t.Fatalf("maximum safe top-up credits: %v", err)
 	}
 }
 
@@ -123,7 +110,7 @@ func TestXunHuPayOfficialPackageIsPaymentPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	var plugin PluginView
-	for _, item := range center.list() {
+	for _, item := range center.List() {
 		if item.Manifest.ID == "official-payment-xunhupay" {
 			plugin = item
 			plugin.Management = pluginManagementFromView(item)
@@ -139,7 +126,7 @@ func TestXunHuPayOfficialPackageIsPaymentPlugin(t *testing.T) {
 	if len(plugin.Manifest.Contributes.PaymentProviders) != 1 || plugin.Manifest.Contributes.PaymentProviders[0].ID != "xunhupay-aggregate" {
 		t.Fatalf("xunhupay contributions = %#v", plugin.Manifest.Contributes.PaymentProviders)
 	}
-	registry := center.paymentRegistrySnapshot()
+	registry := center.PaymentRegistrySnapshot()
 	if registry == nil {
 		t.Fatal("payment registry is nil")
 	}
@@ -158,7 +145,7 @@ func TestZhiFuFMOfficialPackageIsPaymentPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	var plugin PluginView
-	for _, item := range center.list() {
+	for _, item := range center.List() {
 		if item.Manifest.ID == "official-payment-zhifufm" {
 			plugin = item
 			plugin.Management = pluginManagementFromView(item)
@@ -174,7 +161,7 @@ func TestZhiFuFMOfficialPackageIsPaymentPlugin(t *testing.T) {
 	if len(plugin.Manifest.Contributes.PaymentProviders) != 1 || plugin.Manifest.Contributes.PaymentProviders[0].ID != "zhifufm-pay" {
 		t.Fatalf("zhifufm contributions = %#v", plugin.Manifest.Contributes.PaymentProviders)
 	}
-	registry := center.paymentRegistrySnapshot()
+	registry := center.PaymentRegistrySnapshot()
 	if registry == nil {
 		t.Fatal("payment registry is nil")
 	}
@@ -193,7 +180,7 @@ func TestEpayOfficialPackageIsPaymentPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	var plugin PluginView
-	for _, item := range center.list() {
+	for _, item := range center.List() {
 		if item.Manifest.ID == "official-payment-epay" {
 			plugin = item
 			plugin.Management = pluginManagementFromView(item)
@@ -209,7 +196,7 @@ func TestEpayOfficialPackageIsPaymentPlugin(t *testing.T) {
 	if len(plugin.Manifest.Contributes.PaymentProviders) != 1 || plugin.Manifest.Contributes.PaymentProviders[0].ID != "epay" {
 		t.Fatalf("epay contributions = %#v", plugin.Manifest.Contributes.PaymentProviders)
 	}
-	registry := center.paymentRegistrySnapshot()
+	registry := center.PaymentRegistrySnapshot()
 	if registry == nil {
 		t.Fatal("payment registry is nil")
 	}

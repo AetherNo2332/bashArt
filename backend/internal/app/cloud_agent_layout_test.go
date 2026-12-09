@@ -394,7 +394,7 @@ func positionOf(t *testing.T, node map[string]any) layout.Position {
 // 该文件随自研投影/正文治理一起本轮未移植），这里保留最小实现，供布局用例读取运行时策略。
 func mustRuntimePolicy(t *testing.T, s *Service) RuntimePolicySetting {
 	t.Helper()
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

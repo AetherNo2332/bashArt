@@ -142,7 +142,7 @@ func (s *Service) ReplaceAgentSkillDefaults(actor *model.User, revision int64, i
 // 版本确实属于该技能。违规统一返回 kernel.AgentSkillDefaultsInvalid，message 携带技能 ID。
 func (s *Service) validateAgentSkillDefaultItem(item AgentSkillDefaultItem) (model.AgentSkillDefault, skills.SkillCapacityFacts, error) {
 	skillID := item.SkillID
-	scope := effectiveAgentSkillDefaultScope(skillID, firstNonEmpty(item.Scope, "global"))
+	scope := effectiveAgentSkillDefaultScope(skillID, kernel.FirstNonEmpty(item.Scope, "global"))
 	if (scope != "global" && scope != "canvas" && scope != "drama") || ((skillID == canvasToolsGuideSkillID || skillID == previsWorldGuideSkillID) && scope != "canvas") {
 		return model.AgentSkillDefault{}, skills.SkillCapacityFacts{}, kernel.AgentSkillDefaultsInvalid("默认技能适用范围无效", map[string]any{"skillId": skillID})
 	}
@@ -345,7 +345,7 @@ func (s *Service) AgentSkillDefaultsForBusiness(userID, businessType, definition
 	if strings.TrimSpace(userID) == "" {
 		return nil, kernel.BadAuthRequest("用户 ID 不能为空")
 	}
-	definition, err := s.ResolveAgentDefinition(firstNonEmpty(businessType, "canvas"), definitionID)
+	definition, err := s.ResolveAgentDefinition(kernel.FirstNonEmpty(businessType, "canvas"), definitionID)
 	if err != nil {
 		return nil, err
 	}

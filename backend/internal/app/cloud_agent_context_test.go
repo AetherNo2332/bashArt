@@ -1,6 +1,7 @@
 package app
 
 import (
+	"yingce/backend/internal/skills"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -166,7 +167,7 @@ func TestCloudAgentSkillsLoadOnDemandAndPage(t *testing.T) {
 	s, _, _, _ := creationTestService(t)
 	var ids []string
 	for i := 0; i < 10; i++ {
-		skill, err := s.CreateSkill("user", SkillMutationRequest{SkillName: strings.Repeat("s", i+1), Description: "test", Instruction: "# Test\n\nDescription\n\n" + strings.Repeat("中文", 10000), Tag: "others", IsPrivate: true})
+		skill, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).CreateSkill("user", skills.SkillMutationRequest{SkillName: strings.Repeat("s", i+1), Description: "test", Instruction: "# Test\n\nDescription\n\n" + strings.Repeat("中文", 10000), Tag: "others", IsPrivate: true})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -11,6 +11,7 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
@@ -88,7 +89,7 @@ func TestRuntimeConcurrencyCacheCachesAuthoritativePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 20 {
-		if _, err := svc.runtimeConcurrencySetting(); err != nil {
+		if _, err := svc.Platform().RuntimeConcurrencySetting(); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -97,27 +98,27 @@ func TestRuntimeConcurrencyCacheCachesAuthoritativePolicy(t *testing.T) {
 	}
 	before := queries.Load()
 	for range 2 {
-		if _, err := svc.RuntimePolicy(); err != nil {
+		if _, err := svc.Platform().RuntimePolicy(); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if queries.Load() != before {
 		t.Fatalf("authoritative policy cache missed: queries=%d before=%d", queries.Load(), before)
 	}
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Task.WorkerConcurrency = 7
-	if _, err := svc.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := svc.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
-	setting, err := svc.runtimeConcurrencySetting()
+	setting, err := svc.Platform().RuntimeConcurrencySetting()
 	if err != nil || setting.WorkerConcurrency != 7 {
 		t.Fatalf("save did not invalidate: %#v %v", setting, err)
 	}
-	if _, err := svc.ResetRuntimePolicySetting(actor); err != nil {
+	if _, err := svc.Platform().ResetRuntimePolicySetting(actor); err != nil {
 		t.Fatal(err)
 	}
-	setting, err = svc.runtimeConcurrencySetting()
-	if err != nil || setting.WorkerConcurrency != defaultRuntimePolicy().Task.WorkerConcurrency {
+	setting, err = svc.Platform().RuntimeConcurrencySetting()
+	if err != nil || setting.WorkerConcurrency != platform.DefaultRuntimePolicy().Task.WorkerConcurrency {
 		t.Fatalf("reset did not invalidate: %#v %v", setting, err)
 	}
 }

@@ -26,7 +26,7 @@ func newParityHistoryFixture(t *testing.T) parityHistoryFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

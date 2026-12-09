@@ -1,9 +1,51 @@
 package app
 
 import (
+	"yingce/backend/internal/billing"
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	taskmod "yingce/backend/internal/task"
 	"yingce/backend/internal/task/runtime"
 )
+
+type TaskSummary = taskmod.Summary
+type TaskClientContext = taskmod.ClientContext
+type TaskBillingSummary = taskmod.BillingSummary
+type VideoTokenEstimate = billing.VideoTokenEstimate
+
+var (
+	taskHasAgentOrigin                = taskmod.HasAgentOrigin
+	safeTaskDiagnosticMessage         = taskruntime.SafeTaskDiagnosticMessage
+	recordTaskDiagnostic              = taskruntime.RecordTaskDiagnostic
+	taskExecutionDiagnostic           = taskmod.ExecutionDiagnostic
+	providerRejectedSubmission        = generation.ProviderRejectedSubmission
+	taskBillingSummary                = taskmod.BillingSummaryOf
+	taskSummariesForOutput            = taskmod.Summaries
+	taskSummariesForOutputWithBilling = taskmod.SummariesWithBilling
+	taskSummaryForOutput              = taskmod.SummaryOf
+	taskClientContext                 = taskmod.ClientContextOf
+	taskMediaPreview                  = taskmod.MediaPreview
+	truncateRunes                     = kernel.TruncateRunes
+	publicTaskInputJSON               = taskmod.PublicTaskInputJSON
+)
+
+func taskForOutput(task model.Task) *model.Task {
+	value := taskmod.PublicTask(task)
+	return &value
+}
+
+func recordTaskWritebackDiagnostic(task *model.Task, nodeID, outcome, reason string, cause error) {
+	taskmod.RecordWritebackDiagnostic(task, nodeID, outcome, reason, cause, cloudAgentSafeToolError)
+}
+
+func estimateArkVideoTokens(input map[string]any) tokenBillingEstimate {
+	detail, err := billing.EstimateArkVideoTokenUsage(input)
+	if err != nil {
+		return tokenBillingEstimate{Err: err}
+	}
+	return tokenBillingEstimate{OutputTokens: detail.ReservedTokens, Video: detail}
+}
 
 // 任务终态的业务策略归 internal/taskruntime 所有；这里保留既有调用点的
 // 方法名，用显式 adapter 把 Service 的文本回放、日志、产物登记与能力归类
@@ -51,7 +93,7 @@ func newTaskTerminalCoordinator(s *Service) *taskTerminalCoordinator {
 	adapter := serviceRuntimeAdapter{s: s}
 	return &taskTerminalCoordinator{runtime: taskruntime.NewTerminalCoordinator(
 		s.repo, s.taskBilling(), adapter, adapter, adapter,
-		s.UserFacingErrorMessage, s.ensureFailedProviderAttemptLogged, capabilityFromTaskType, providerRejectedSubmission,
+		func(err error) string { return s.UserFacingErrorMessage(err) }, s.ensureFailedProviderAttemptLogged, capabilityFromTaskType, providerRejectedSubmission,
 	)}
 }
 

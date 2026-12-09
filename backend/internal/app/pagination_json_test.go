@@ -1,13 +1,14 @@
 package app
 
 import (
+	"yingce/backend/internal/skills"
 	"encoding/json"
 	"testing"
 )
 
 func TestPaginationJSONUsesPageSizeCamelCase(t *testing.T) {
 	payloads := []any{
-		SkillList{TotalCount: 3, HasMore: true, NextOffset: 20, Page: 1, PageSize: 20},
+		skills.SkillList{TotalCount: 3, HasMore: true, NextOffset: 20, Page: 1, PageSize: 20},
 		AdminUserPage{Total: 1, Page: 1, Limit: 20},
 		WalletSummary{Total: 1, Page: 1, Limit: 30},
 		APICallLogPage{Total: 1, Page: 1, Limit: 50},

@@ -3,8 +3,6 @@ package app
 import (
 	"strings"
 	"testing"
-
-	"yingce/backend/internal/model"
 )
 
 // 本文件是从 dev 的 cloud_agent_context_frame_test.go 恢复过来的**可恢复子集**。
@@ -26,27 +24,6 @@ import (
 
 // 提交结果要区分"送没送到上游"：有上游任务 ID 才是 accepted；已经跑完的任务必然提交过，
 // 只是上游没回传 ID，报 completed；还在排队/执行的按本地状态报 queued/submitted。
-func TestCloudAgentTaskSubmissionOutcome(t *testing.T) {
-	tests := []struct {
-		task   *model.Task
-		expect string
-	}{
-		{nil, "unavailable"},
-		{&model.Task{Status: model.TaskStatusQueued}, "queued"},
-		{&model.Task{Status: model.TaskStatusRunning}, "submitted"},
-		{&model.Task{Status: model.TaskStatusSucceeded}, "completed"},
-		{&model.Task{Status: model.TaskStatusFailed}, "completed"},
-		{&model.Task{Status: model.TaskStatusCancelled}, "completed"},
-		{&model.Task{Status: "unknown-status"}, "unknown"},
-		{&model.Task{Status: model.TaskStatusQueued, ProviderRequestID: "ark-1"}, "accepted"},
-		{&model.Task{Status: model.TaskStatusSucceeded, ProviderRequestID: "ark-1"}, "accepted"},
-	}
-	for _, tc := range tests {
-		if got := cloudAgentTaskSubmissionOutcome(tc.task); got != tc.expect {
-			t.Fatalf("outcome for %+v = %q, want %q", tc.task, got, tc.expect)
-		}
-	}
-}
 
 func TestCloudAgentCompleteTurnTailKeepsWholePairsOnly(t *testing.T) {
 	messages := []map[string]any{

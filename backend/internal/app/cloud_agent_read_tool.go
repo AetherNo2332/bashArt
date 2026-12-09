@@ -2,9 +2,15 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
+	"yingce/backend/internal/shortplay"
+	shortplaypersist "yingce/backend/internal/shortplay/persistence"
 
 	agentread "yingce/backend/internal/agent/read"
+	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvascommand/facade"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
@@ -106,7 +112,7 @@ func cloudAgentReadWebSearch(service *Service, state *cloudAgentRuntime, call cl
 	var args struct {
 		Query string `json:"query"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	return service.agentWebSearch(args.Query)
@@ -116,7 +122,7 @@ func cloudAgentReadNodeTypes(call cloudAgentCall) (any, error) {
 	var args struct {
 		NodeType string `json:"nodeType"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	return cloudAgentNodeTypesFiltered(args.NodeType)
@@ -136,7 +142,7 @@ type cloudAgentCanvasStateReadArgs struct {
 
 func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
 	var args cloudAgentCanvasStateReadArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if args.View == "media_versions" {
@@ -155,15 +161,15 @@ func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state
 		return nil, err
 	}
 	var delivered []cloudAgentDeliveredNode
-	read.revision = &canvas.Revision
-	read.delivered = func(node map[string]any, keys []string, whole bool) {
-		delivered = append(delivered, cloudAgentDeliveredNode{node, keys, whole})
+	read.Revision = &canvas.Revision
+	read.Delivered = func(node map[string]any, keys []string, whole bool) {
+		delivered = append(delivered, cloudAgentDeliveredNode{Node: node, Keys: keys, Whole: whole})
 	}
 	if includeRelated {
 		depth = 0
 	}
 	if service := firstService(services...); service != nil {
-		read.models = &cloudAgentNodeModels{service: service, repo: repo, userID: userID}
+		read.Models = newCloudAgentNodeModels(service, repo, userID)
 	}
 	result, err := cloudAgentCanvasStatePageSelected(repo, userID, state.Request.CanvasID, doc, args.Offset, args.NodeIDs, args.FocusNodeIDs, depth, includeRelated, args.StoryboardOffset, args.ConnectionOffset, 0, read)
 	if err != nil {
@@ -204,26 +210,26 @@ func cloudAgentCanvasStateDepth(args cloudAgentCanvasStateReadArgs) (int, bool, 
 		depth = 1
 	}
 	if err := agentread.ValidateOffsets(args.Offset, args.ConnectionOffset, args.StoryboardOffset); err != nil {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：offset、connectionOffset、storyboardOffset 必须是非负整数")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：offset、connectionOffset、storyboardOffset 必须是非负整数"))
 	}
 	if len(args.NodeIDs) > 8 || len(args.FocusNodeIDs) > 8 {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：nodeIds 与 focusNodeIds 最多包含8个节点ID")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：nodeIds 与 focusNodeIds 最多包含8个节点ID"))
 	}
 	if len(args.NodeIDs) > 0 && len(args.FocusNodeIDs) > 0 {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：nodeIds 与 focusNodeIds 互斥")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：nodeIds 与 focusNodeIds 互斥"))
 	}
 	if depth < 0 || depth > 3 {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：depth 必须是0到3")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：depth 必须是0到3"))
 	}
 	if len(args.FocusNodeIDs) == 0 && args.Depth != nil {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：depth 只能与 focusNodeIds 一起使用")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：depth 只能与 focusNodeIds 一起使用"))
 	}
 	includeRelated := args.IncludeRelated != nil && *args.IncludeRelated
 	if includeRelated && len(args.FocusNodeIDs) == 0 {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：includeRelated 只能与 focusNodeIds 一起使用")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：includeRelated 只能与 focusNodeIds 一起使用"))
 	}
 	if includeRelated && args.Depth != nil {
-		return 0, false, &cloudAgentArgumentError{BadAuthRequest("画布读取参数无效：includeRelated 与 depth 不能同时使用")}
+		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：includeRelated 与 depth 不能同时使用"))
 	}
 	return depth, includeRelated, nil
 }
@@ -236,7 +242,7 @@ func cloudAgentReadStoryboardTool(repo *repository.Repository, userID string, st
 	if action != "read" {
 		return nil, BadAuthRequest("此路径只接受 storyboard.read")
 	}
-	result, readErr := cloudAgentReadStoryboard(repo, userID, state.Request.CanvasID, storyboardCallFields(call, fields, "operationIds", "nodeId", "view", "mode", "offset", "rows", "rowIds", "fields", "missingAnyFields"))
+	result, readErr := storyboardAdapter().ReadStoryboard(repo, userID, state.Request.CanvasID, storyboardCallFields(call, fields, "operationIds", "nodeId", "view", "mode", "offset", "rows", "rowIds", "fields", "missingAnyFields"))
 	if resultMap, ok := result.(map[string]any); ok && fields["view"] == nil && fields["fields"] == nil {
 		resultMap["markdown"] = cloudAgentStoryboardMarkdown(resultMap)
 	}
@@ -248,7 +254,7 @@ func cloudAgentReadBatchTable(repo *repository.Repository, userID string, state 
 		NodeID string `json:"nodeId"`
 		Offset int    `json:"offset"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if err := validateCloudAgentID(args.NodeID, "批量创作表节点ID", 80); err != nil || args.Offset < 0 {
@@ -272,7 +278,7 @@ func cloudAgentReadTask(repo *repository.Repository, userID string, state *cloud
 	var args struct {
 		TaskID string `json:"taskId"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	task, err := taskmod.New(repo).Query(context.Background(), userID, args.TaskID)
@@ -283,7 +289,7 @@ func cloudAgentReadTask(repo *repository.Repository, userID string, state *cloud
 	if task.ProjectID != scope.ID || (state.Context != nil && !cloudAgentTaskHasScope(repo, userID, scope, task)) {
 		return nil, BadAuthRequest("不能读取其他业务对象的任务")
 	}
-	result := cloudAgentTaskDiagnostic(repo, task)
+	result := taskmod.Diagnostic(repo, task)
 	result["status"] = task.Status
 	result["text"] = truncateRunes(taskResultText(task.ResultJSON), 4000)
 	return result, nil
@@ -305,17 +311,13 @@ func cloudAgentTaskHasScope(repo *repository.Repository, userID string, scope Ag
 	return err == nil && binding.OwnerID == userID && binding.CanvasID == scope.ID
 }
 
-type cloudAgentDeliveredNode struct {
-	node  map[string]any
-	keys  []string
-	whole bool
-}
+type cloudAgentDeliveredNode = canvasruntime.DeliveredNode
 
 func cloudAgentRecordCanvasDelivery(repo *repository.Repository, userID, canvasID string, state *cloudAgentRuntime, doc map[string]any, revision int64, args cloudAgentCanvasStateReadArgs, read cloudAgentCanvasReadOptions, delivered []cloudAgentDeliveredNode, result any) {
 	for _, item := range delivered {
-		state.CanvasRead = cloudAgentReadLedgerRecordFields(state.CanvasRead, item.node, revision, item.keys)
-		if item.whole {
-			state.CanvasRead = cloudAgentReadLedgerRecordNode(state.CanvasRead, item.node, revision)
+		state.CanvasRead = cloudAgentReadLedgerRecordFields(state.CanvasRead, item.Node, revision, item.Keys)
+		if item.Whole {
+			state.CanvasRead = cloudAgentReadLedgerRecordNode(state.CanvasRead, item.Node, revision)
 		}
 	}
 	cloudAgentRecordDeliveredRevisions(repo, userID, canvasID, state.CanvasRead, delivered)
@@ -323,7 +325,7 @@ func cloudAgentRecordCanvasDelivery(repo *repository.Repository, userID, canvasI
 	if read.Connections == "incident" && body["hasMoreConnections"] != true && args.ConnectionOffset == 0 {
 		ids := map[string]bool{}
 		for _, item := range delivered {
-			ids[stringValue(item.node["id"])] = true
+			ids[stringValue(item.Node["id"])] = true
 		}
 		state.CanvasRead = cloudAgentReadLedgerRecordEdges(state.CanvasRead, doc, revision, ids)
 	}
@@ -336,7 +338,7 @@ func cloudAgentRecordCanvasDelivery(repo *repository.Repository, userID, canvasI
 	}
 	wholeCanvas := completeIDs && len(delivered) == len(creationMaps(doc["nodes"]))
 	for _, item := range delivered {
-		wholeCanvas = wholeCanvas && item.whole
+		wholeCanvas = wholeCanvas && item.Whole
 	}
 	if wholeCanvas && state.CanvasRead != nil {
 		nodes, parseErr := creationObjects(doc["nodes"])
@@ -362,4 +364,108 @@ func recordCloudAgentCanvasIDs(state *cloudAgentRuntime, doc map[string]any, rev
 		state.CanvasRead.Globals = map[string]string{}
 	}
 	state.CanvasRead.Globals[cloudAgentReadSetGlobalIDUniqueness], _ = cloudAgentReadSetGlobalHash(doc, cloudAgentReadSetGlobalIDUniqueness, nodes)
+}
+
+// Read/preview tools require only the transaction-scoped store. Mutations use
+// the injected domain's runtime rebound to that same checkpoint transaction.
+func shortplayServiceForRepo(repo *repository.Repository) (*shortplay.Service, error) {
+	if repo == nil {
+		return nil, errors.New("shortplay: store is unavailable")
+	}
+	return shortplay.NewService(shortplay.ServiceOptions{Store: shortplaypersist.Store{Repository: repo}})
+}
+
+func shortplayAgentDomain(repo *repository.Repository, domains ...*shortplay.Service) (*shortplay.Service, error) {
+	if repo == nil || len(domains) == 0 || domains[0] == nil {
+		return nil, errors.New("shortplay: execution domain is not configured")
+	}
+	cmds, err := cloudAgentCanvasCommandService(repo)
+	if err != nil {
+		return nil, err
+	}
+	return domains[0].WithStore(shortplaypersist.Store{Repository: repo}, shortplaypersist.Canvas{Commands: cmds, Repository: repo})
+}
+
+type shortplayAgentAsset = shortplay.AgentAsset
+
+func cloudAgentListShortplayAssets(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
+	if state == nil || strings.TrimSpace(state.Request.CanvasID) == "" {
+		return nil, BadAuthRequest("短剧资产工具需要当前画布")
+	}
+	var query shortplay.AgentAssetQuery
+	if strings.TrimSpace(call.Function.Arguments) != "" {
+		if err := json.Unmarshal([]byte(call.Function.Arguments), &query); err != nil {
+			return nil, BadAuthRequest("短剧资产参数不是合法 JSON")
+		}
+	}
+	svc, err := shortplayServiceForRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	return svc.ListAgentAssets(userID, state.Request.CanvasID, query)
+}
+
+func (s *Service) cloudAgentShortplayCanvas(userID string, canvas *model.CanvasProject) bool {
+	if s == nil || s.ShortplayService == nil {
+		return false
+	}
+	return s.ShortplayService.CanvasIsShortplay(userID, canvas)
+}
+
+func cloudAgentShortplayAssetSchema() map[string]any {
+	return shortplay.AssetToolSchema()
+}
+
+type cloudAgentShortplayAssetPlan struct {
+	Preview cloudAgentApprovalPreview
+}
+
+func prepareCloudAgentShortplayAsset(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentShortplayAssetPlan, error) {
+	svc, err := shortplayServiceForRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := svc.PrepareAgentAsset(userID, canvasID, call.Function.Arguments)
+	if err != nil {
+		return nil, shortplayAgentError(err)
+	}
+	return &cloudAgentShortplayAssetPlan{Preview: shortplayApprovalPreview(plan.Preview)}, nil
+}
+
+func applyCloudAgentShortplayAsset(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ RuntimePolicySetting, domains ...*shortplay.Service) (any, error) {
+	svc, err := shortplayAgentDomain(repo, domains...)
+	if err != nil {
+		return nil, err
+	}
+	result, err := svc.ApplyAgentAsset(userID, canvasID, call.Function.Arguments)
+	return result, shortplayAgentError(err)
+}
+
+func shortplayApprovalPreview(preview shortplay.ApprovalPreview) cloudAgentApprovalPreview {
+	items := make([]cloudAgentApprovalPreviewItem, 0, len(preview.Items))
+	for _, item := range preview.Items {
+		items = append(items, cloudAgentApprovalPreviewItem{
+			Operation: item.Operation, NodeTitle: item.NodeTitle, NodeType: item.NodeType,
+			NodeTypeLabel: item.NodeTypeLabel, Summary: item.Summary,
+		})
+	}
+	return cloudAgentApprovalPreview{Kind: preview.Kind, Title: preview.Title, Description: preview.Description, Items: items}
+}
+
+func shortplayAgentError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var validation *shortplay.ValidationError
+	if errors.As(err, &validation) {
+		return canvasruntime.NewArgumentError(BadAuthRequest(validation.Message))
+	}
+	return shortplay.HTTPError(err)
+}
+
+func shortplayDomainFromServices(services ...*Service) *shortplay.Service {
+	if len(services) == 0 || services[0] == nil {
+		return nil
+	}
+	return services[0].ShortplayService
 }

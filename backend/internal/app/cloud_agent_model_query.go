@@ -1,9 +1,15 @@
 package app
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
+	agentmodelview "yingce/backend/internal/agent/modelview"
+	agentvision "yingce/backend/internal/agent/vision"
+	"yingce/backend/internal/model"
 )
 
 const (
@@ -333,4 +339,238 @@ func cloudAgentGroupQuote(catalog *cloudAgentModelQueryResult, rowCount int) map
 		return nil
 	}
 	return map[string]any{"rowCount": rowCount, "complete": complete, "quotes": quotes}
+}
+
+type cloudAgentModelQueryResult struct {
+	Status          string                        `json:"status"`
+	ResolvedIntent  cloudAgentResolvedIntent      `json:"resolvedIntent"`
+	Models          []cloudAgentModelCandidate    `json:"models"`
+	Page            *cloudAgentModelPage          `json:"page,omitempty"`
+	ExcludedSummary []cloudAgentModelExclusionSum `json:"excludedSummary"`
+	ExcludedModels  []cloudAgentModelExclusion    `json:"excludedModels,omitempty"`
+}
+
+type cloudAgentResolvedIntent struct {
+	Mode           string         `json:"mode"`
+	RequestedSpecs map[string]any `json:"requestedSpecs"`
+}
+
+type cloudAgentModelPage struct {
+	Offset     int  `json:"offset"`
+	Limit      int  `json:"limit"`
+	Total      int  `json:"total"`
+	HasMore    bool `json:"hasMore"`
+	NextOffset *int `json:"nextOffset,omitempty"`
+}
+
+type cloudAgentModelCandidate struct {
+	SelectionID     string                  `json:"selectionId"`
+	DisplayName     string                  `json:"displayName"`
+	RouteLabel      string                  `json:"routeLabel"`
+	Capability      string                  `json:"capability"`
+	Tags            []model.ChannelModelTag `json:"tags"`
+	Description     string                  `json:"description"`
+	EffectiveSpecs  map[string]any          `json:"effectiveSpecs"`
+	DefaultedFields []string                `json:"defaultedFields"`
+	Quote           *cloudAgentModelQuote   `json:"quote"`
+	Details         *cloudAgentModelDetail  `json:"details,omitempty"`
+}
+
+type cloudAgentModelQuote struct {
+	Status             string               `json:"status"`
+	Basis              string               `json:"basis"`
+	Estimated          bool                 `json:"estimated"`
+	BillingMode        string               `json:"billingMode"`
+	Quantity           int64                `json:"quantity"`
+	AmountMicrocredits int64                `json:"amountMicrocredits"`
+	ReferenceVideo     *QuoteReferenceVideo `json:"referenceVideo,omitempty"`
+}
+
+type cloudAgentModelDetail struct {
+	ParameterContract     string           `json:"parameterContract,omitempty"`
+	ParameterContractNote string           `json:"parameterContractNote,omitempty"`
+	SubmittableFields     []string         `json:"submittableFields"`
+	InputConstraints      any              `json:"inputConstraints,omitempty"`
+	OptionConstraints     any              `json:"optionConstraints,omitempty"`
+	ImageSize             any              `json:"imageSize,omitempty"`
+	ImageParameters       any              `json:"imageParameters,omitempty"`
+	BillableCombinations  []map[string]any `json:"billableCombinations,omitempty"`
+}
+
+type cloudAgentModelExclusionSum struct {
+	Kind  string `json:"kind"`
+	Field string `json:"field,omitempty"`
+	Count int    `json:"count"`
+}
+
+type cloudAgentModelExclusion struct {
+	DisplayName string                           `json:"displayName"`
+	RouteLabel  string                           `json:"routeLabel"`
+	Reasons     []cloudAgentModelExclusionReason `json:"reasons"`
+}
+
+type cloudAgentModelExclusionReason struct {
+	Kind    string `json:"kind"`
+	Field   string `json:"field,omitempty"`
+	Message string `json:"message"`
+}
+
+var cloudAgentRouteLabel = agentmodelview.RouteLabel
+
+var cloudAgentModelSubmittableFields = agentmodelview.SubmittableFields
+
+var cloudAgentPublicSpecName = agentmodelview.PublicSpecName
+
+func cloudAgentModelScalar(value any) agentmodelview.Scalar {
+	switch typed := value.(type) {
+	case int:
+		return agentmodelview.Scalar{Kind: "int", Int: typed}
+	case int64:
+		return agentmodelview.Scalar{Kind: "int64", Int64: typed}
+	case float64:
+		return agentmodelview.Scalar{Kind: "float64", Float64: typed}
+	case json.Number:
+		return agentmodelview.Scalar{Kind: "number", Text: string(typed)}
+	case string:
+		return agentmodelview.Scalar{Kind: "string", Text: typed}
+	case bool:
+		return agentmodelview.Scalar{Kind: "bool", Bool: typed}
+	default:
+		return agentmodelview.Scalar{}
+	}
+}
+func modelSpecInt(value any) (int, bool) { return agentmodelview.SpecInt(cloudAgentModelScalar(value)) }
+func modelSpecBool(value any) (bool, bool) {
+	return agentmodelview.SpecBool(cloudAgentModelScalar(value))
+}
+func cloudAgentModelEffectiveSpecs(intent ModelRequestIntent) map[string]any {
+	options := make([]agentmodelview.Option, 0, len(intent.Options))
+	for key, value := range intent.Options {
+		options = append(options, agentmodelview.Option{Name: key, Value: cloudAgentModelScalar(value)})
+	}
+	result := map[string]any{}
+	for _, option := range agentmodelview.EffectiveSpecs(intent.Capability, options) {
+		switch option.Value.Kind {
+		case "string":
+			result[option.Name] = option.Value.Text
+		case "int":
+			result[option.Name] = option.Value.Int
+		case "bool":
+			result[option.Name] = option.Value.Bool
+		}
+	}
+	return result
+}
+
+func cloudAgentModelDefaultedFields(effective, requested, known map[string]any) []string {
+	return mediaDecodeDefaulted(agentmodelview.DefaultedFields(mediaJSON(effective), mediaJSON(requested), mediaJSON(known)))
+}
+
+func mediaDecodeDefaulted(value []string, err error) []string {
+	if err != nil {
+		panic(err)
+	}
+	return value
+}
+
+func cloudAgentModelQuoteView(quote *LogicalModelQuote, defaulted []string) *cloudAgentModelQuote {
+	return mediaDecode[*cloudAgentModelQuote](agentmodelview.QuoteView(quote, defaulted))
+}
+
+func cloudAgentModelDetails(model PublicChannelModel) *cloudAgentModelDetail {
+	input := struct {
+		Capability     string
+		CapabilitySpec *CapabilitySpec
+		PriceTiers     []PublicChannelModelPriceTier
+	}{model.Capability, model.CapabilitySpec, model.PriceTiers}
+	return mediaDecode[*cloudAgentModelDetail](agentmodelview.Details(mediaJSON(input)))
+}
+
+func cloudAgentModelExclusionReasonFor(err error) ([]cloudAgentModelExclusionReason, bool) {
+	var modelErr *ModelError
+	if !errors.As(err, &modelErr) || modelErr == nil {
+		return nil, false
+	}
+	input := agentmodelview.ExclusionInput{Code: string(modelErr.ErrorCode), Message: modelErr.Error()}
+	input.Field, _ = modelErr.Details["field"].(string)
+	input.FieldMessage, _ = modelErr.Details["message"].(string)
+	if issues, ok := modelErr.Details["capabilityIssues"].([]CapabilityIssue); ok {
+		for _, issue := range issues {
+			input.Issues = append(input.Issues, agentmodelview.CapabilityIssue{Kind: issue.Kind, Name: issue.Name, Reason: issue.Reason})
+		}
+	}
+	raw, ok := agentmodelview.ExclusionReason(input)
+	if !ok {
+		return nil, false
+	}
+	return mediaDecode[[]cloudAgentModelExclusionReason](raw, nil), true
+}
+
+// Keep canonical fields and original part values in app; only explicit patches cross back.
+func projectCloudAgentVisionRequest(canonical canonicalAgentRequest, budget cloudAgentVisionBatchBudget, delivered ...map[string]string) (canonicalAgentRequest, []cloudAgentImageInspection) {
+	projection, batch, err := agentvision.Project(cloudAgentVisionProjectionFacts(canonical.Messages), agentvision.Budget{MaxImages: budget.MaxImages, MaxCost: budget.MaxCost}, delivered...)
+	images := mediaDecode[[]cloudAgentImageInspection](batch, err)
+	canonical.Messages = append([]map[string]any(nil), canonical.Messages...)
+	for i, message := range canonical.Messages {
+		if parts, ok := message["content"].([]any); ok {
+			copied := maps.Clone(message)
+			copied["content"] = append(make([]any, 0, len(parts)), parts...)
+			canonical.Messages[i] = copied
+		}
+	}
+	for _, replacement := range projection.Replacements {
+		parts := canonical.Messages[replacement.MessageIndex]["content"].([]any)
+		parts[replacement.PartIndex] = mediaDecode[map[string]any](replacement.Content, nil)
+	}
+	if projection.AppendMessage != nil {
+		canonical.Messages = append(canonical.Messages, mediaDecode[map[string]any](projection.AppendMessage, nil))
+	}
+	return canonical, images
+}
+
+func cloudAgentVisionProjectionFacts(messages []map[string]any) []agentvision.Message {
+	facts := make([]agentvision.Message, len(messages))
+	for i, message := range messages {
+		facts[i] = agentvision.Message{Role: stringValue(message["role"]), Content: stringValue(message["content"])}
+		parts, _ := message["content"].([]any)
+		for index, raw := range parts {
+			part, _ := raw.(map[string]any)
+			if stringValue(part["type"]) != "image_url" {
+				continue
+			}
+			caption := ""
+			if index > 0 {
+				previous, _ := parts[index-1].(map[string]any)
+				caption = stringValue(previous["text"])
+			}
+			image, _ := part["image_url"].(map[string]any)
+			receipt := agentvision.PendingReceipt(caption)
+			decoded := mediaDecode[map[string]any](receipt, nil)
+			facts[i].Parts = append(facts[i].Parts, agentvision.Part{Index: index, Kind: "image_url", URL: stringValue(image["url"]), Caption: caption, Receipt: receipt, Stats: cloudAgentVisionStats(decoded)})
+		}
+	}
+	return facts
+}
+
+func cloudAgentMediaCapabilityArgumentError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var argumentErr *modelCapabilityArgumentError
+	if errors.As(err, &argumentErr) && argumentErr != nil && argumentErr.Field != "" {
+		return cloudAgentFieldError(argumentErr.Field, argumentErr.Issue, argumentErr.Error())
+	}
+	var modelErr *ModelError
+	if errors.As(err, &modelErr) && modelErr != nil {
+		field, _ := modelErr.Details["field"].(string)
+		issue, _ := modelErr.Details["issue"].(string)
+		if field != "" && issue != "" {
+			message, _ := modelErr.Details["message"].(string)
+			if message == "" {
+				message = modelErr.Error()
+			}
+			return cloudAgentFieldError(field, issue, message+"；请按本回合 model_list 返回的能力参数修正后重试")
+		}
+	}
+	return nil
 }

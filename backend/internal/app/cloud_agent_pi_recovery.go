@@ -2,21 +2,132 @@ package app
 
 import (
 	"errors"
+	"log"
+	"strings"
 	"time"
+
+	"gorm.io/gorm"
+	"yingce/backend/internal/agent/pi"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
+
+const piAgentLeaseDuration = pi.LeaseDuration
+
+func (s *Service) ClaimPiAgent(owner string) (*PiAgentSnapshot, error) {
+	return s.claimPiAgent(owner, "")
+}
+
+func (s *Service) ClaimPiAgentForWorker(owner, userScope string) (*PiAgentSnapshot, error) {
+	return s.claimPiAgent(owner, userScope)
+}
+
+func (s *Service) claimPiAgent(owner, userScope string) (*PiAgentSnapshot, error) {
+	if owner == "" {
+		return nil, BadAuthRequest("Pi worker ID is required")
+	}
+	policy, err := s.AgentSchedulerConfig()
+	if err != nil {
+		return nil, err
+	}
+	run, err := s.repo.ClaimPiAgentFair(owner, time.Now().UTC().Add(piAgentLeaseDuration), policy, userScope)
+	if err != nil || run == nil {
+		return nil, err
+	}
+	if retiredSubagentExecutionError(run) != nil {
+		return nil, s.stopRetiredSubagentRun(run)
+	}
+	protected, err := s.repo.WorkerRecoveryProtectedWait(*run)
+	if err != nil {
+		return nil, err
+	}
+	if run.WorkerRecoveryExhausted(time.Now()) && (!protected || run.RecoveryAttempts >= model.AgentWorkerRecoveryLimit || run.RecoveryOperationAttempts >= model.AgentWorkerRecoveryLimit) {
+		err = s.mutatePiControl(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+			return failWorkerRecovery(current, "pi_worker_recovery_exhausted", "Pi worker 连续接管仍无进展，本轮已停止，请重试")
+		})
+		return nil, err
+	}
+	return s.piAgentSnapshot(run)
+}
+
+func (s *Service) RenewPiAgentLease(userID, runID, owner string) error {
+	run, err := s.piAgentLeaseRow(userID, runID, owner, false)
+	if err != nil {
+		if _, terminal := s.piTerminalRunAfterLeaseFailure(userID, runID, owner); terminal {
+			return nil
+		}
+		return err
+	}
+	if cloudAgentRunTerminal(run.Status) {
+		return nil
+	}
+	workerID, epoch, _, err := pi.ParseLeaseOwner(owner)
+	if err != nil {
+		return kernel.AgentLeaseLost("Pi Agent 运行租约无效")
+	}
+	ok, err := s.repo.RenewPiAgentLease(userID, runID, workerID, epoch, time.Now().UTC().Add(piAgentLeaseDuration))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		if _, terminal := s.piTerminalRunAfterLeaseFailure(userID, runID, owner); terminal {
+			return nil
+		}
+		return kernel.AgentLeaseLost("Pi Agent 运行租约已失效")
+	}
+	return nil
+}
+
+func (s *Service) piAgentLeasedRun(userID, runID, owner string) (*model.CloudAgentExecution, error) {
+	return s.piAgentLeaseRow(userID, runID, owner, true)
+}
+
+func (s *Service) piAgentLeaseRow(userID, runID, owner string, hydrate bool) (*model.CloudAgentExecution, error) {
+	run, err := s.repo.CloudAgentControlRow(userID, runID)
+	if hydrate {
+		run, err = s.repo.CloudAgent(userID, runID)
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, kernel.NotFound("Agent 运行不存在")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if hydrate {
+		if retiredErr := retiredSubagentExecutionError(run); retiredErr != nil {
+			if stopErr := s.stopRetiredSubagentRun(run); stopErr != nil {
+				return nil, stopErr
+			}
+			return nil, retiredErr
+		}
+	}
+	workerID, expectedEpoch, hasEpoch, tokenErr := pi.ParseLeaseOwner(owner)
+	if tokenErr != nil || run.Engine != "pi" || run.LeaseOwner != workerID || run.LeaseExpiresAt == nil || !run.LeaseExpiresAt.After(time.Now()) {
+		return nil, kernel.AgentLeaseLost("Pi Agent 运行租约无效")
+	}
+	session, err := s.repo.CloudAgentPiLease(userID, kernel.FirstNonEmpty(run.ConversationID, run.ID))
+	if err != nil || session.ActiveRunID != runID || session.LeaseOwner != workerID || session.LeaseExpiresAt == nil || !session.LeaseExpiresAt.After(time.Now()) || (hasEpoch && session.LeaseEpoch != expectedEpoch) {
+		return nil, kernel.AgentLeaseLost("Pi Agent 会话租约已失效")
+	}
+	return run, nil
+}
+
+// Compatibility for scheduler/principal/worker-recovery callers outside this slice.
+func parsePiAgentLeaseOwner(owner string) (string, int64, bool, error) {
+	return pi.ParseLeaseOwner(owner)
+}
 
 // Terminal transitions release their session lease. These idempotent worker
 // callbacks may already be in flight when that happens; a user-scoped lookup
 // is safe here because the fallback never mutates an active run.
 func (s *Service) piTerminalRunAfterLeaseFailure(userID, runID, owner string) (*model.CloudAgentExecution, bool) {
 	run, err := s.repo.CloudAgent(userID, runID)
-	workerID, expectedEpoch, hasEpoch, ownerErr := parsePiAgentLeaseOwner(owner)
+	workerID, expectedEpoch, hasEpoch, ownerErr := pi.ParseLeaseOwner(owner)
 	if err != nil || ownerErr != nil || run.Engine != "pi" || run.LeaseOwner != workerID || !cloudAgentRunTerminal(run.Status) {
 		return nil, false
 	}
-	conversationID := firstNonEmpty(run.ConversationID, run.ID)
+	conversationID := kernel.FirstNonEmpty(run.ConversationID, run.ID)
 	session, _, sessionErr := s.repo.CloudAgentPiSession(userID, conversationID)
 	if sessionErr != nil || (hasEpoch && session.LeaseEpoch != expectedEpoch) {
 		return nil, false
@@ -107,4 +218,40 @@ func (s *Service) sweepPiRuns(runs []model.CloudAgentExecution, reason, message 
 		swept++
 	}
 	return swept, nil
+}
+
+// PiFailRun accepts fatal startup failures only from the lease holder.
+// Terminal callbacks remain idempotent after the session lease is released.
+func (s *Service) PiFailRun(userID, runID, owner, reason string) error {
+	run, err := s.piAgentLeaseRow(userID, runID, owner, false)
+	if err != nil {
+		var terminal bool
+		run, terminal = s.piTerminalRunAfterLeaseFailure(userID, runID, owner)
+		if !terminal {
+			return err
+		}
+	}
+	if cloudAgentRunTerminal(run.Status) {
+		return nil
+	}
+	message := truncateRunes(strings.TrimSpace(reason), 300)
+	if message == "" {
+		message = "Pi worker 无法继续本轮（未提供原因）"
+	}
+	err = s.mutatePiControl(userID, runID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		current.Status = "failed"
+		current.FailureMessage = message
+		current.CleanupPending = true
+		return appendWorkerEvent(current, "run_failed", map[string]any{
+			"text": "Agent 运行无法继续：" + message, "reason": "pi_worker_fatal",
+		})
+	})
+	if err != nil {
+		return err
+	}
+	// Close collecting batches because a failed source cannot register finish_run.
+	if detachErr := s.repo.DetachAgentGenerationBatchBySourceRun(userID, runID); detachErr != nil {
+		log.Printf("[cloud-agent] detach generation batch for failed run %s: %v", runID, detachErr)
+	}
+	return nil
 }

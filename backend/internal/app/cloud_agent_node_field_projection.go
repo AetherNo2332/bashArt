@@ -1,42 +1,48 @@
-// 节点字段读投影：把生成合同里的「执行形态」投影成 Agent 可读的语义值。
-//
-// 两个例外必须在这里收口，而不是散落到每个读命令：
-//   - aspectRatio：本地合同 options.size 承载比例或精确像素意图。模型只该看到比例：
-//     读取 options.size，缺省时回落到旧版 metadata.size；值里带冒号按比例原样返回，
-//     是像素则按当前模型 + 当前清晰度档位反查 preset.ratio。像素本身永不进 Agent 面，
-//     写投影也只接受比例，不接受像素。
-//   - params：图片参数的 schema 只暴露中央策略白名单里的创作参数，binding / pricing /
-//     encoding / models 这类渠道与计价字段永远不进 Agent 视界。
-//
-// 模型能力解析失败时 fail-closed：比例返回空、schema 返回空列表、参数读成 {}。
-// 不猜模型、不把像素当比例、不把未声明的参数透传出去。
-//
-// 4AI 适配：模型展示名不再读任何本地展示名目录，一律从 selectionId 派生——
-// 服务端签发、用户绑定、经 model_list 目录解析，见 ModelDisplayName。
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
+	"yingce/backend/internal/canvas/agentadapter"
 
-	"yingce/backend/internal/canvas/capability"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/repository"
 )
 
-// canvasNodeFieldProjection 是节点字段读投影的依赖袋。service 可为 nil：此时只做
-// 不依赖模型目录的投影（比例字符串原样、params 原样），像素反查与 schema 返回空。
-type canvasNodeFieldProjection struct {
+type canvasNodeFieldProjection = canvasruntime.NodeFieldProjection
+
+type cloudAgentNodeProjectionHost struct {
 	service *Service
-	// userID 是 selectionId 的签发主体；只有同用户的凭证才允许解析成展示名。
-	userID string
+	userID  string
 }
 
-// newCanvasNodeFieldProjection 复用既有模型解析方法。没有显式 Service 时用
-// &Service{repo: repo}，与云 Agent 读路径的其余部分同源；routeCatalogTTL 给一分钟，
-// 避免一次 get_state 对每个节点重载整份目录。
+var _ canvasruntime.NodeProjectionHost = (*cloudAgentNodeProjectionHost)(nil)
+
+type cloudAgentProjectionSelection struct {
+	kind      string
+	logicalID string
+	channelID string
+	modelKey  string
+}
+
+type cloudAgentProjectionCapability struct {
+	mode     string
+	spec     CapabilitySpec
+	image    *ImageCapabilityConfig
+	video    *VideoCapabilityConfig
+	defaults map[string]any
+	known    bool
+}
+
 func newCanvasNodeFieldProjection(repo *repository.Repository, userID string, services ...*Service) *canvasNodeFieldProjection {
+	host := newCloudAgentNodeProjectionHost(repo, userID, services...)
+	return canvasruntime.NewNodeFieldProjection(nil, host)
+}
+
+func newCloudAgentNodeProjectionHost(repo *repository.Repository, userID string, services ...*Service) *cloudAgentNodeProjectionHost {
 	var service *Service
 	if len(services) > 0 {
 		service = services[0]
@@ -48,15 +54,10 @@ func newCanvasNodeFieldProjection(repo *repository.Repository, userID string, se
 		}
 		service = bound
 	}
-	return &canvasNodeFieldProjection{service: service, userID: userID}
+	return &cloudAgentNodeProjectionHost{service: service, userID: userID}
 }
 
-// ModelDisplayName 把 selectionId 派生成单一模型展示名。
-//
-// v3 裁决：模型引用完全不重放，4AI 走 selectionId。这里不查任何本地展示名目录，
-// 只走服务端签发的凭证解析 + 公共目录反查；签名不符、跨用户、目录变更一律返回空，
-// 由调用方 fail-closed 退回原始 selectionId 文本，绝不编造语义名。
-func (p *canvasNodeFieldProjection) ModelDisplayName(selectionID string) string {
+func (p *cloudAgentNodeProjectionHost) ModelDisplayName(selectionID string) string {
 	if p == nil || p.service == nil || strings.TrimSpace(selectionID) == "" {
 		return ""
 	}
@@ -97,92 +98,330 @@ func (p *canvasNodeFieldProjection) ModelDisplayName(selectionID string) string 
 	return ""
 }
 
-// AspectRatioRead 读节点当前画幅的语义比例。
-//
-// image：options.size 是比例就原样返回；是当前模型当前档位的 preset 像素就反查
-// preset.ratio；无模型、无预设或自定义像素返回空（像素不得漏给 Agent）。
-// video：只接受当前模型 CapabilitySpec.Options["size"] 声明过的比例，不引入像素。
-func (p *canvasNodeFieldProjection) aspectRatioRead(node map[string]any) (string, bool) {
-	options, mode := canvasNodeGenerationOptions(node)
-	value, _ := canvasNodeStoredSize(node)
-	if value == "" || strings.EqualFold(value, "auto") {
+func (p *cloudAgentNodeProjectionHost) ResolveCapability(selection canvasruntime.NodeModelSelection, mode string) (canvasruntime.NodeGenerationCapability, error) {
+	resolved, err := p.resolveGenerationCapability(cloudAgentProjectionSelection{
+		kind: selection.Kind, logicalID: selection.LogicalID,
+		channelID: selection.ChannelID, modelKey: selection.ModelKey,
+	}, mode)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Mode     string
+		Spec     CapabilitySpec
+		Image    *ImageCapabilityConfig
+		Video    *VideoCapabilityConfig
+		Defaults map[string]any
+		Known    bool
+	}{
+		Mode: resolved.mode, Spec: resolved.spec,
+		Image: resolved.image, Video: resolved.video,
+		Defaults: resolved.defaults, Known: resolved.known,
+	})
+}
+
+func (p *cloudAgentNodeProjectionHost) ResolveImageParameterValues(parameters, values json.RawMessage) (json.RawMessage, error) {
+	var schema []protocol.ImageParameter
+	if err := json.Unmarshal(parameters, &schema); err != nil {
+		return nil, fmt.Errorf("解码图片参数声明: %w", err)
+	}
+	if schema == nil {
+		return nil, fmt.Errorf("图片参数声明必须是 JSON 数组")
+	}
+	input, err := decodeCloudAgentNodeObject(values)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := resolveImageParameterValues(schema, input)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(resolved)
+}
+
+func (p *cloudAgentNodeProjectionHost) VideoAspectRatioRead(node json.RawMessage, value string) (string, bool, error) {
+	decoded, err := decodeCloudAgentNodeObject(node)
+	if err != nil {
+		return "", false, err
+	}
+	ratio, ok := p.videoAspectRatioRead(decoded, value)
+	return ratio, ok, nil
+}
+
+func (p *cloudAgentNodeProjectionHost) VideoAspectRatioWrite(node json.RawMessage, width, height float64) (string, error) {
+	decoded, err := decodeCloudAgentNodeObject(node)
+	if err != nil {
+		return "", err
+	}
+	return p.videoAspectRatioWrite(decoded, width, height)
+}
+
+func decodeCloudAgentNodeObject(raw json.RawMessage) (map[string]any, error) {
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return nil, fmt.Errorf("解码节点字段对象: %w", err)
+	}
+	if decoded == nil {
+		return nil, fmt.Errorf("节点字段必须是 JSON 对象")
+	}
+	return decoded, nil
+}
+
+func (p *cloudAgentNodeProjectionHost) generationCapability(node map[string]any) (cloudAgentProjectionCapability, error) {
+	selection := cloudAgentProjectionModelSelectionOf(node)
+	return p.resolveGenerationCapability(selection, canvasNodeGenerationMode(node))
+}
+
+func (p *cloudAgentNodeProjectionHost) resolveGenerationCapability(selection cloudAgentProjectionSelection, mode string) (cloudAgentProjectionCapability, error) {
+	if selection.kind == "" {
+		return cloudAgentProjectionCapability{}, nil
+	}
+	if p == nil || p.service == nil {
+		return cloudAgentProjectionCapability{}, fmt.Errorf("模型能力解析服务不可用")
+	}
+	access, err := cloudAgentSelectionAccess(p.service.repo, p.userID)
+	if err != nil {
+		return cloudAgentProjectionCapability{}, err
+	}
+	switch selection.kind {
+	case "logical":
+		return p.logicalGenerationCapability(selection, mode, access)
+	case "channel":
+		return p.channelGenerationCapability(selection, mode, access)
+	default:
+		return cloudAgentProjectionCapability{}, fmt.Errorf("未知模型选择类型 %q", selection.kind)
+	}
+}
+
+func cloudAgentProjectionModelSelectionOf(node map[string]any) cloudAgentProjectionSelection {
+	metadata, _ := node["metadata"].(map[string]any)
+	spec, _ := metadata["generationSpec"].(map[string]any)
+	selection, _ := spec["modelSelection"].(map[string]any)
+	return cloudAgentProjectionSelection{
+		kind:      strings.TrimSpace(stringValue(selection["kind"])),
+		logicalID: strings.TrimSpace(stringValue(selection["logicalModelId"])),
+		channelID: strings.TrimSpace(stringValue(selection["channelId"])),
+		modelKey:  strings.TrimSpace(stringValue(selection["modelKey"])),
+	}
+}
+
+func (p *cloudAgentNodeProjectionHost) logicalGenerationCapability(selection cloudAgentProjectionSelection, mode string, access *userGroupAccess) (cloudAgentProjectionCapability, error) {
+	if selection.logicalID == "" {
+		return cloudAgentProjectionCapability{}, fmt.Errorf("逻辑模型选择缺少 logicalModelId")
+	}
+	snapshot, err := p.service.routeCatalogSnapshot()
+	if err != nil {
+		return cloudAgentProjectionCapability{}, err
+	}
+	cached, ok := snapshot.Models[selection.logicalID]
+	if !ok {
+		return cloudAgentProjectionCapability{}, fmt.Errorf("逻辑模型 %s 不在路由目录中", selection.logicalID)
+	}
+	visible, err := p.service.PublicLogicalModels(access, nil)
+	if err != nil {
+		return cloudAgentProjectionCapability{}, err
+	}
+	permitted := false
+	for _, item := range visible {
+		if item.ID == selection.logicalID {
+			permitted = true
+			break
+		}
+	}
+	if !permitted {
+		return cloudAgentProjectionCapability{}, Forbidden("当前逻辑模型不可用或无权访问")
+	}
+	return cloudAgentProjectionCapability{
+		mode: mode, spec: cached.ProductSpec, defaults: cached.Defaults, known: true,
+	}, nil
+}
+
+func (p *cloudAgentNodeProjectionHost) channelGenerationCapability(selection cloudAgentProjectionSelection, mode string, access *userGroupAccess) (cloudAgentProjectionCapability, error) {
+
+	if selection.channelID == "" || selection.modelKey == "" {
+		return cloudAgentProjectionCapability{}, fmt.Errorf("渠道模型选择缺少 channelId 或 modelKey")
+	}
+	if p.service.repo == nil {
+		return cloudAgentProjectionCapability{}, fmt.Errorf("渠道模型解析缺少仓储")
+	}
+	item, err := p.service.repo.ChannelModelByKey(selection.channelID, selection.modelKey)
+	if err != nil {
+		return cloudAgentProjectionCapability{}, err
+	}
+	if !item.Enabled || !access.allowsChannel(item.ChannelID) {
+		return cloudAgentProjectionCapability{}, Forbidden("当前模型不可用或无权访问")
+	}
+	profile, err := normalizedChannelModelCapability(item, p.service.protocolRegistry())
+	if err != nil {
+		return cloudAgentProjectionCapability{}, err
+	}
+	spec, err := CapabilitySpecFromModelCapabilityConfig(profile, item.Capability)
+	if err != nil {
+		return cloudAgentProjectionCapability{}, err
+	}
+	var image *ImageCapabilityConfig
+	var video *VideoCapabilityConfig
+	if profile != nil {
+		image = profile.Image
+		video = profile.Video
+	}
+	if mode == "" {
+		mode = normalizeCapability(item.Capability)
+	}
+	return cloudAgentProjectionCapability{
+		mode: mode, spec: spec, image: image, video: video, known: true,
+	}, nil
+}
+
+type canvasVideoDurationCapability = canvasruntime.VideoDurationCapability
+type canvasVideoBooleanCapability = canvasruntime.VideoBooleanCapability
+type canvasVideoNodeCapability = canvasruntime.VideoNodeCapability
+
+var canvasVideoSemanticDuration = canvasruntime.CanvasVideoSemanticDuration
+var canvasVideoSemanticAudio = canvasruntime.CanvasVideoSemanticAudio
+var canvasVideoDurationFromConstraint = canvasruntime.CanvasVideoDurationFromConstraint
+var canvasVideoDurationFromProfile = canvasruntime.CanvasVideoDurationFromProfile
+var canvasVideoBooleanFromConstraint = canvasruntime.CanvasVideoBooleanFromConstraint
+var canvasVideoClampDuration = canvasruntime.CanvasVideoClampDuration
+var canvasVideoDurationValid = canvasruntime.CanvasVideoDurationValid
+var canvasVideoResolveRatio = canvasruntime.CanvasVideoResolveRatio
+var canvasVideoResolveResolution = canvasruntime.CanvasVideoResolveResolution
+var canvasVideoResolutionKey = canvasruntime.CanvasVideoResolutionKey
+var canvasVideoSemanticRatios = canvasruntime.CanvasVideoSemanticRatios
+var canvasVideoSemanticRatio = canvasruntime.CanvasVideoSemanticRatio
+var greatestCommonDivisor = canvasruntime.GreatestCommonDivisor
+var optionStringValues = canvasruntime.OptionStringValues
+var optionIntValues = canvasruntime.OptionIntValues
+var canvasVideoStringValues = canvasruntime.CanvasVideoStringValues
+var canvasVideoIntValues = canvasruntime.CanvasVideoIntValues
+var canvasVideoBoolValues = canvasruntime.CanvasVideoBoolValues
+var canvasVideoNumber = canvasruntime.CanvasVideoNumber
+var canvasVideoIntValue = canvasruntime.CanvasVideoIntValue
+var videoProfileDefaultRatio = canvasruntime.VideoProfileDefaultRatio
+var videoProfileDefaultResolution = canvasruntime.VideoProfileDefaultResolution
+var canvasVideoContainsInt = canvasruntime.CanvasVideoContainsInt
+var acceptedSemanticRatio = canvasruntime.AcceptedSemanticRatio
+
+func canvasVideoCapabilityFromSpec(spec CapabilitySpec, defaults map[string]any, profile *VideoCapabilityConfig) canvasVideoNodeCapability {
+	names := []string{"size", "vquality", "videoSeconds", "videoGenerateAudio", "videoWatermark"}
+	options := make([]canvasruntime.VideoModelOption, 0, len(names))
+	for _, name := range names {
+		options = append(options, canvasruntime.VideoModelOption{Name: name, Constraint: spec.Options[name], Default: defaults[name]})
+	}
+	return canvasruntime.VideoCapabilityFromOptions(options, profile)
+}
+func canvasVideoSemanticValues(spec map[string]any) map[string]any {
+	if spec == nil {
+		return nil
+	}
+	video, _ := spec["video"].(map[string]any)
+	input := canvasruntime.VideoSemanticInput{Present: true, Wrapped: video != nil}
+	var duration, audio map[string]any
+	if video != nil {
+		input.Ratios = canvasVideoStringValues(video["ratios"])
+		input.Resolutions = canvasVideoStringValues(video["resolutions"])
+		duration, _ = video["duration"].(map[string]any)
+		audio, _ = video["generateAudio"].(map[string]any)
+	} else {
+		options, _ := spec["options"].(map[string]any)
+		if options == nil {
+			options = spec
+		}
+		size, _ := options["size"].(map[string]any)
+		quality, _ := options["vquality"].(map[string]any)
+		input.Ratios = canvasVideoStringValues(size["values"])
+		input.Resolutions = canvasVideoStringValues(quality["values"])
+		duration, _ = options["videoSeconds"].(map[string]any)
+		audio, _ = options["videoGenerateAudio"].(map[string]any)
+	}
+	input.DurationValues = canvasVideoIntValues(duration["values"])
+	if value, ok := canvasVideoNumber(duration["min"]); ok {
+		input.Min = &value
+	}
+	if value, ok := canvasVideoNumber(duration["max"]); ok {
+		input.Max = &value
+	}
+	if value, ok := canvasVideoNumber(duration["step"]); ok {
+		input.Step = &value
+	}
+	input.Audio = canvasVideoBoolValues(audio["values"])
+	input.AudioSupported, _ = audio["supported"].(bool)
+	out := canvasruntime.ProjectVideoSemanticValues(input)
+	values := map[string]any{}
+	if len(out.Ratios) > 0 {
+		values["aspectRatio"] = out.Ratios
+	}
+	if len(out.Resolutions) > 0 {
+		values["vquality"] = out.Resolutions
+	}
+	if len(out.DurationValues) > 0 {
+		values["seconds"] = out.DurationValues
+	} else if out.Min != nil {
+		seconds := map[string]any{"min": *out.Min}
+		if out.Max != nil {
+			seconds["max"] = *out.Max
+		}
+		if out.Step != nil {
+			seconds["step"] = *out.Step
+		}
+		values["seconds"] = seconds
+	}
+	if out.Audio != nil {
+		values["generateAudio"] = out.Audio
+	}
+	return values
+}
+
+func mapStringValue(values map[string]any, key string) string {
+	if values == nil {
+		return ""
+	}
+	text, _ := values[key].(string)
+	return strings.TrimSpace(text)
+}
+
+func mapValue(values map[string]any, key string) any {
+	if values == nil {
+		return nil
+	}
+	return values[key]
+}
+
+var dedupeStrings = agentadapter.DedupeStrings
+
+func (p *cloudAgentNodeProjectionHost) videoCapability(node map[string]any) (canvasVideoNodeCapability, error) {
+	resolved, err := p.generationCapability(node)
+	if err != nil {
+		return canvasVideoNodeCapability{}, err
+	}
+	if !resolved.known || resolved.mode != "video" {
+		return canvasVideoNodeCapability{}, nil
+	}
+	return canvasVideoCapabilityFromSpec(resolved.spec, resolved.defaults, resolved.video), nil
+}
+
+func (p *cloudAgentNodeProjectionHost) videoAspectRatioRead(node map[string]any, value string) (string, bool) {
+	video, err := p.videoCapability(node)
+	if err != nil || !video.Known {
 		return "", false
 	}
-	switch mode {
-	case "image":
-		return p.imageAspectRatioRead(node, options, value, strings.Contains(value, ":"))
-	case "video":
-		return p.videoAspectRatioRead(node, value)
+	ratio, ok := canvasVideoSemanticRatio(value)
+	if ok && containsString(video.Ratios, ratio) {
+		return ratio, true
 	}
 	return "", false
 }
 
-// An empty projection grants a read only when the stored intent is also empty.
-// Unknown pixel presets must never acquire replacement permission as "".
-func canvasNodeStoredSize(node map[string]any) (string, bool) {
-	options, _ := canvasNodeGenerationOptions(node)
-	raw, exists := options["size"]
-	if !exists {
-		meta, _ := node["metadata"].(map[string]any)
-		raw, exists = meta["size"]
+func (p *cloudAgentNodeProjectionHost) videoAspectRatioWrite(node map[string]any, width, height float64) (string, error) {
+	video, err := p.videoCapability(node)
+	if err != nil {
+		return "", err
 	}
-	if !exists {
-		return "", true
+	if !video.Known {
+		return normalizedAspectRatio(width, height), nil
 	}
-	value, valid := raw.(string)
-	return strings.TrimSpace(value), valid
-}
-
-// ParamSchema 返回当前模型已启用、且被中央策略放行的图片参数。
-func (p *canvasNodeFieldProjection) paramSchema(node map[string]any) ([]protocol.ImageParameter, error) {
-	return p.imageParamSchema(node)
-}
-
-// ParamSchemaJSON 输出稳定 JSON：无参数时恒为 {"parameters":[]}，不输出 null。
-func (p *canvasNodeFieldProjection) paramSchemaJSON(node map[string]any) (string, error) {
-	return p.imageParamSchemaJSON(node)
-}
-
-// ParamRead 读合同里已落库的图片参数对象，并裁到当前模型 + 中央白名单的暴露面。
-func (p *canvasNodeFieldProjection) paramRead(node map[string]any) (map[string]any, error) {
-	return p.imageParamRead(node)
-}
-
-// ParamWrite 按当前模型暴露的参数 schema 校验并归一 params 对象。
-func (p *canvasNodeFieldProjection) paramWrite(node map[string]any, values, base map[string]any, pruneHidden bool) (map[string]any, error) {
-	return p.imageParamWrite(node, values, base, pruneHidden)
-}
-
-// AspectRatioWrite 校验 Agent 写入的画幅比例并返回规范值。
-//
-// 空值与 auto 表示清空、回落到创建期默认值。image 只接受当前模型 preset / size 声明
-// 过的比例，video 只接受 CapabilitySpec.Options["size"] 声明过的比例；两者都不接受
-// 像素尺寸——像素是后端按比例 + 清晰度档位换算的执行值，不进入 Agent 面。
-func (p *canvasNodeFieldProjection) aspectRatioWrite(node map[string]any, raw string) (string, error) {
-	value := strings.TrimSpace(raw)
-	if value == "" || strings.EqualFold(value, "auto") {
-		return "", nil
+	if ratio, ok := acceptedSemanticRatio(video.Ratios, width, height); ok {
+		return ratio, nil
 	}
-	width, height, ok := parseAspectRatio(value)
-	if !ok {
-		return "", fmt.Errorf("画幅比例只接受 16:9 这样的比例，不接受像素尺寸")
-	}
-	switch canvasNodeGenerationMode(node) {
-	case "image":
-		return p.imageAspectRatioWrite(node, width, height)
-	case "video":
-		return p.videoAspectRatioWrite(node, width, height)
-	default:
-		return "", fmt.Errorf("节点不是生成媒体节点，没有画幅比例字段")
-	}
-}
-
-// ActiveSpecFields 是节点级字段可见性投影。
-//
-// 4AI 适配：capability.Field 是唯一字段真源，且不暴露 shortplay 的
-// GenerationSpecKey / Field.Spec 维度标记。这里不得另造第二张字段表，
-// 故 fail-open 直接返回类型级声明全集；若将来需要在 capability 上补维度
-// 标记，应由 capability 自己提供过滤 API，而不是在 app 投影层重建一份。
-func (p *canvasNodeFieldProjection) activeSpecFields(descriptor capability.Descriptor, node map[string]any) capability.Fields {
-	return descriptor.Fields
+	return "", fmt.Errorf("当前模型不支持画幅比例 %s", normalizedAspectRatio(width, height))
 }

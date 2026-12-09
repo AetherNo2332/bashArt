@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/announcement"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -25,7 +26,7 @@ func TestAnnouncementPublishReadAndCloseLifecycle(t *testing.T) {
 	if err := db.AutoMigrate(&model.User{}, &model.Announcement{}, &model.UserAnnouncementRead{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := New(repository.New(db), t.TempDir())
+	svc := newProductTestService(repository.New(db), t.TempDir())
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
 	user := &model.User{ID: "user", Role: model.UserRoleUser, Status: model.UserStatusActive}
 
@@ -84,7 +85,7 @@ func TestAnnouncementUpdateRepublishesAndResetsReads(t *testing.T) {
 	if err := db.AutoMigrate(&model.User{}, &model.Announcement{}, &model.UserAnnouncementRead{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := New(repository.New(db), t.TempDir())
+	svc := newProductTestService(repository.New(db), t.TempDir())
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
 	user := &model.User{ID: "user", Role: model.UserRoleUser, Status: model.UserStatusActive}
 
@@ -128,7 +129,7 @@ func TestPinnedAnnouncementsAreReturnedBeforeNewerRegularAnnouncements(t *testin
 	if err := db.AutoMigrate(&model.User{}, &model.Announcement{}, &model.UserAnnouncementRead{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := New(repository.New(db), t.TempDir())
+	svc := newProductTestService(repository.New(db), t.TempDir())
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
 	user := &model.User{ID: "user", Role: model.UserRoleUser, Status: model.UserStatusActive}
 
@@ -151,7 +152,7 @@ func TestPinnedAnnouncementsAreReturnedBeforeNewerRegularAnnouncements(t *testin
 	if len(feed.Announcements) != 2 || feed.Announcements[0].ID != pinned.ID || !feed.Announcements[0].Pinned {
 		t.Fatalf("feed = %+v, want pinned announcement first", feed.Announcements)
 	}
-	page, err := svc.AdminAnnouncementPage(admin, AdminListQuery{Page: 1, Limit: 20})
+	page, err := svc.AdminAnnouncementPage(admin, announcement.ListQuery{Page: 1, Limit: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,7 +681,7 @@ func newAnnouncementImageTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err := db.AutoMigrate(database.Models()...); err != nil {
 		t.Fatal(err)
 	}
-	return New(repository.New(db), t.TempDir()), db
+	return newProductTestService(repository.New(db), t.TempDir()), db
 }
 
 func createAnnouncementImageDraft(t *testing.T, db *gorm.DB, userID string, id string) *model.Resource {

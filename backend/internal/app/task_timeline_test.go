@@ -31,7 +31,7 @@ func newTimelineTaskTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err := db.AutoMigrate(&model.TaskControlBinding{}); err != nil {
 		t.Fatalf("migrate control bindings: %v", err)
 	}
-	svc := &Service{repo: repository.New(db)}
+	svc := injectResourceTestRuntime(t, &Service{repo: repository.New(db)})
 	svc.SetTaskControl(testTaskControlGrantor{})
 	return svc, db
 }

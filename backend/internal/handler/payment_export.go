@@ -4,20 +4,20 @@ import (
 	"net/http"
 	"time"
 
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/payment"
 
 	"github.com/gin-gonic/gin"
 )
 
-func paymentOrderQuery(c *gin.Context) service.PaymentOrderQuery {
-	return service.PaymentOrderQuery{Status: c.Query("status"), Keyword: c.Query("keyword"), ProviderID: c.Query("providerId"), TimeField: c.Query("timeField"), From: c.Query("from"), To: c.Query("to")}
+func paymentOrderQuery(c *gin.Context) payment.PaymentOrderQuery {
+	return payment.PaymentOrderQuery{Status: c.Query("status"), Keyword: c.Query("keyword"), ProviderID: c.Query("providerId"), TimeField: c.Query("timeField"), From: c.Query("from"), To: c.Query("to")}
 }
 
-func paymentReconciliationQuery(c *gin.Context) service.PaymentReconciliationQuery {
-	return service.PaymentReconciliationQuery{ProviderID: c.Query("providerId"), Status: c.Query("status"), From: c.Query("from"), To: c.Query("to")}
+func paymentReconciliationQuery(c *gin.Context) payment.PaymentReconciliationQuery {
+	return payment.PaymentReconciliationQuery{ProviderID: c.Query("providerId"), Status: c.Query("status"), From: c.Query("from"), To: c.Query("to")}
 }
 
-func registerPaymentExportRoutes(admin *gin.RouterGroup, svc *service.Service) {
+func registerPaymentExportRoutes(admin *gin.RouterGroup, ports PaymentPorts) {
 	for _, spec := range []struct{ path, name string }{
 		{"/orders/export.csv", "payment-orders"},
 		{"/reconciliations/export.csv", "payment-reconciliations"},
@@ -25,7 +25,7 @@ func registerPaymentExportRoutes(admin *gin.RouterGroup, svc *service.Service) {
 	} {
 		admin.GET(spec.path, func(c *gin.Context) {
 			c.Header("Cache-Control", "no-store")
-			user, err := currentUser(c, svc)
+			user, err := currentUser(c, ports.Identity)
 			if err != nil {
 				failService(c, err)
 				return
@@ -33,11 +33,11 @@ func registerPaymentExportRoutes(admin *gin.RouterGroup, svc *service.Service) {
 			var data []byte
 			switch spec.name {
 			case "payment-orders":
-				data, err = svc.AdminPaymentOrdersCSV(c.Request.Context(), user, paymentOrderQuery(c))
+				data, err = ports.Payments.AdminPaymentOrdersCSV(c.Request.Context(), user, paymentOrderQuery(c))
 			case "payment-reconciliations":
-				data, err = svc.AdminPaymentReconciliationsCSV(c.Request.Context(), user, paymentReconciliationQuery(c))
+				data, err = ports.Payments.AdminPaymentReconciliationsCSV(c.Request.Context(), user, paymentReconciliationQuery(c))
 			default:
-				data, err = svc.AdminPaymentReconciliationItemsCSV(c.Request.Context(), user, c.Param("id"), c.Query("result"))
+				data, err = ports.Payments.AdminPaymentReconciliationItemsCSV(c.Request.Context(), user, c.Param("id"), c.Query("result"))
 			}
 			if err != nil {
 				failService(c, err)

@@ -1,6 +1,11 @@
 package app
 
 import (
+	"encoding/json"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+
+	"strings"
+
 	"fmt"
 
 	agentskill "yingce/backend/internal/agent/skill"
@@ -41,19 +46,19 @@ func (s *Service) cloudAgentSkills(userID string, ids []string) ([]cloudAgentSki
 // cloudAgentUserSkillSnapshot 冻结单个"用户技能库来源"的技能快照：要求已安装且启用，
 // 版本与内容 hash 在这里定格，正文按需读取。
 func (s *Service) cloudAgentUserSkillSnapshot(userID, id string) (cloudAgentSkillSnapshot, error) {
-	skill, err := s.SkillDetail(userID, id)
+	skill, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillDetail(userID, id)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
 	if !skill.IsAdded || skill.Status != 1 {
 		return cloudAgentSkillSnapshot{}, BadAuthRequest("只能使用用户技能库中已安装且启用的技能")
 	}
-	files, err := s.skillDomain().SkillPackageFilesAtVersion(userID, id, skill.VersionID, skill.ContentHash)
+	files, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFilesAtVersion(userID, id, skill.VersionID, skill.ContentHash)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
 	// Detect an update during package reads instead of mixing two versions.
-	latest, err := s.SkillDetail(userID, id)
+	latest, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillDetail(userID, id)
 	if err != nil {
 		return cloudAgentSkillSnapshot{}, err
 	}
@@ -118,4 +123,111 @@ func cloudAgentSkillSnapshotFromFiles(skillID string, version *model.SkillVersio
 		})
 	}
 	return snapshot, nil
+}
+
+const (
+	cloudAgentSkillRuntimeLegacy  = agentskill.RuntimeLegacy
+	cloudAgentSkillRuntimeNative  = agentskill.RuntimeNative
+	piNativeSkillNameMaxLength    = agentskill.NativeNameMaxLength
+	piNativeSkillDescriptionMax   = agentskill.DescriptionMaxRunes
+	piNativeSkillReadMaxRunes     = agentskill.ReadMaxRunes
+	piNativeSkillReadDefaultLimit = agentskill.ReadDefaultLimit
+)
+
+type PiSkillFile = agentskill.NativeFile
+type PiSkillSnapshot = agentskill.NativeSnapshot
+type PiSkillReadPage struct {
+	cloudAgentReadBudget
+	NativeName  string `json:"nativeName"`
+	SkillID     string `json:"skillId"`
+	VersionID   string `json:"versionId"`
+	ContentHash string `json:"contentHash"`
+	SHA256      string `json:"sha256"`
+	IsEntry     bool   `json:"isEntry"`
+	Path        string `json:"path"`
+	Offset      int    `json:"offset"`
+	Limit       int    `json:"limit"`
+	Content     string `json:"content"`
+	HasMore     bool   `json:"hasMore"`
+	TotalRunes  int    `json:"totalRunes"`
+}
+
+func cloudAgentAssembledPromptIdentity(state *cloudAgentRuntime, prompt string) string {
+	if state.SkillRuntimeMode == cloudAgentSkillRuntimeNative {
+		prompt = nativeSkillPromptIdentity(prompt, state.Skills)
+	}
+	return strings.TrimSpace(prompt)
+}
+func nativeSkillPromptIdentity(prompt string, skills []cloudAgentSkill) string {
+	names := make([]string, 0, len(skills))
+	for _, skill := range skills {
+		names = append(names, skill.NativeName)
+	}
+	return agentskill.PromptIdentity(prompt, names)
+}
+func nativeSkillName(displayName, skillID string) string { return agentskill.NativeName(skillID) }
+func normalizePiSkillDescription(description, fallback string) string {
+	return agentskill.NormalizeDescription(description, fallback)
+}
+func nativeSkillResolvedName(skill cloudAgentSkill) string {
+	return kernel.FirstNonEmpty(strings.TrimSpace(skill.NativeName), agentskill.NativeName(skill.ID))
+}
+func nativeSkillEntryDigest(skill cloudAgentSkill) (string, int64, error) {
+	return agentskill.EntryDigest(nativeSkillResolvedName(skill), skill.Name, skill.Description, skill.Instruction)
+}
+func normalizePiSkillEntry(skill cloudAgentSkill) (string, error) {
+	return agentskill.NormalizeEntry(nativeSkillResolvedName(skill), skill.Name, skill.Description, skill.Instruction)
+}
+func nativeSkillIndexContextBytes(skill cloudAgentSkill) int64 {
+	return agentskill.IndexContextBytes(kernel.FirstNonEmpty(skill.NativeName, agentskill.NativeName(skill.ID)), skill.Name, skill.Description)
+}
+func nativeSkillSelection(skill cloudAgentSkill) agentskill.NativeSelection {
+	value := agentskill.NativeSelection{ID: skill.ID, NativeName: skill.NativeName, Name: skill.Name, Description: skill.Description,
+		VersionID: skill.VersionID, Version: skill.Version, VersionLabel: skill.VersionLabel, Hash: skill.Hash, Instruction: skill.Instruction, NativeFiles: skill.NativeFiles}
+	for path, hash := range skill.Files {
+		value.Files = append(value.Files, PiSkillFile{Path: path, SHA256: hash})
+	}
+	return value
+}
+func makePiSkillSnapshot(skill cloudAgentSkill) (PiSkillSnapshot, error) {
+	return agentskill.MakeNativeSnapshot(nativeSkillSelection(skill))
+}
+func piSkillSnapshots(skills []cloudAgentSkill) ([]PiSkillSnapshot, error) {
+	values := make([]agentskill.NativeSelection, 0, len(skills))
+	for _, skill := range skills {
+		values = append(values, nativeSkillSelection(skill))
+	}
+	return agentskill.NativeSnapshots(values)
+}
+func isNativeSkillTextPath(path string) bool { return agentskill.IsTextPath(path) }
+func normalizeNativeSkillReadPath(value string) (string, error) {
+	result, err := agentskill.NormalizeReadPath(value)
+	if err != nil {
+		return "", BadAuthRequest(err.Error())
+	}
+	return result, nil
+}
+func nativeSkillReadPage(content string, offset, limit int) (PiSkillReadPage, error) {
+	page, err := agentskill.ReadPage(content, offset, limit)
+	if err != nil {
+		return PiSkillReadPage{}, BadAuthRequest(err.Error())
+	}
+	return PiSkillReadPage{Offset: page.Offset, Limit: page.Limit, Content: page.Content, HasMore: page.HasMore, TotalRunes: page.TotalRunes}, nil
+}
+
+func cloudAgentReferenceContractNotes() []string { return canvasruntime.ReferenceContractNotes() }
+func cloudAgentNodeTypesFiltered(nodeType string) (map[string]any, error) {
+	raw, err := json.Marshal(cloudAgentNodeTypes())
+	if err != nil {
+		return nil, err
+	}
+	raw, err = canvasruntime.NodeTypesFiltered(raw, nodeType)
+	if err != nil {
+		return nil, err
+	}
+	var result map[string]any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, err
+	}
+	return result, nil
 }

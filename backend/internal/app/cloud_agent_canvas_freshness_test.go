@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvascommand/execute"
 )
 
@@ -36,8 +37,8 @@ func TestCanvasFieldLedgerUsesDeliveredSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	write := canvasCommandCall(t, "edit ./submap-1/text-1/content.txt 不得覆盖并发值", "")
-	if _, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", write,
-		&cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true}); err == nil {
+	if _, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", write,
+		&cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Ledger: state.CanvasRead, RequireRead: true}); err == nil {
 		t.Fatal("账本把未交付的并发新值记成已读，允许了覆盖")
 	}
 }
@@ -63,8 +64,8 @@ func TestCanvasFieldWriteIgnoresUnrelatedFieldChange(t *testing.T) {
 	}
 	_ = db
 	write := canvasCommandCall(t, "edit ./submap-1/text-1/content.txt 新正文", "")
-	plan, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", write,
-		&cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true})
+	plan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", write,
+		&cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Ledger: state.CanvasRead, RequireRead: true})
 	if err != nil {
 		t.Fatalf("无关字段变化使正文写入被误拒绝: %v", err)
 	}
@@ -103,7 +104,7 @@ func TestReplayCanvasSanitizedFieldDoesNotAuthorizeReplacement(t *testing.T) {
 	}
 	write := piAgentTestCall("replace", "canvas_apply_ops", `{"ops":[{"type":"update_node","id":"panorama","patch":{"panoramaConfig":{"projection":"spherical","sourceMode":"image","smartBase":false}}}]}`)
 	if _, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", write,
-		&cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true}); err == nil {
+		&cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Ledger: state.CanvasRead, RequireRead: true}); err == nil {
 		t.Fatal("sanitized read authorized replacement of undisclosed content")
 	}
 }
@@ -117,8 +118,8 @@ func TestCanvasFilteredReadDoesNotAuthorizeWholeFieldWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 			write := canvasCommandCall(t, "edit ./submap-1/text-1/content.txt 不应写入", "")
-			_, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", write,
-				&cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true})
+			_, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", write,
+				&cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Ledger: state.CanvasRead, RequireRead: true})
 			if err == nil || !strings.Contains(err.Error(), "读") {
 				t.Fatalf("片段/带行号读取被当作完整字段授权: %v", err)
 			}
@@ -139,7 +140,7 @@ func TestCanvasStateReadAccountsOnlyDeliveredFields(t *testing.T) {
 			s, db := canvasCommandFixture(t)
 			if tc.long {
 				doc, _ := canvasCommandReload(t, s)
-				canvasCommandTestNode(doc, tc.target)["metadata"].(map[string]any)["content"] = strings.Repeat("x", cloudAgentDetailTextLimit+50)
+				canvasCommandTestNode(doc, tc.target)["metadata"].(map[string]any)["content"] = strings.Repeat("x", canvasruntime.CloudAgentDetailTextLimit+50)
 				canvasRow, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
 				if err != nil {
 					t.Fatal(err)
@@ -161,7 +162,7 @@ func TestCanvasStateReadAccountsOnlyDeliveredFields(t *testing.T) {
 			}
 			write := piAgentTestCall("write", "canvas_apply_ops", `{"ops":[{"type":"update_node","id":"`+tc.target+`","patch":{"content":"不能覆盖"}}]}`)
 			if _, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", write,
-				&cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true}); err == nil {
+				&cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Ledger: state.CanvasRead, RequireRead: true}); err == nil {
 				t.Fatal("未交付/截断的字段被记成完整已读")
 			}
 		})

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -91,7 +92,7 @@ func cloudAgentPreflightReferences(repo *repository.Repository, userID, projectI
 			counts[field]++
 		}
 	}
-	for _, mention := range cloudAgentMediaMention.FindAllString(a.Prompt, -1) {
+	for _, mention := range agenttool.MediaMentions(a.Prompt) {
 		field := map[string]string{"图片": "referenceImages", "视频": "referenceVideos", "音频": "referenceAudios"}
 		for label, key := range field {
 			if strings.HasPrefix(mention, "@"+label) {

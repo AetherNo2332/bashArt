@@ -9,7 +9,7 @@ import (
 	"io"
 	"strings"
 	"time"
-
+	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/provider"
 	"yingce/backend/internal/repository"
 )
@@ -18,15 +18,6 @@ import (
 //
 // 上下文只保存 resource:ID；任务执行前复用参考素材水合，在内存中替换为图片字节。
 // 不让模型从公网回源，也不把 base64 或签名地址写入检查点。
-type cloudAgentImageInspection struct {
-	Receipt     map[string]any
-	ImageURL    string
-	ResourceSHA string
-	Summary     map[string]any
-	// CacheKey 只在运行时使用，不写入工具回执或 Agent 检查点。
-	CacheKey string `json:"-"`
-}
-
 type cloudAgentVisionCache struct {
 	Version   int            `json:"version"`
 	SHA256    string         `json:"sha256"`
@@ -373,7 +364,7 @@ func (s *Service) prepareCloudAgentImageInspection(userID, canvasID string, stat
 		Summary map[string]any `json:"summary"`
 		SHA256  string         `json:"sha256"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, BadAuthRequest("看图工具参数无效，请按当前 schema 指定节点和观察用途")
 	}
 	if args.Purpose != "" && args.Purpose != "inspect" && args.Purpose != "compare" {

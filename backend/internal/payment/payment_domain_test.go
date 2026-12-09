@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"gorm.io/gorm"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -43,13 +42,13 @@ func (s *fakeStore) PaymentOrder(id string) (*model.PaymentOrder, error) {
 			return order, nil
 		}
 	}
-	return nil, gorm.ErrRecordNotFound
+	return nil, ErrNotFound
 }
 
 func (s *fakeStore) PaymentOrderByMerchant(providerID, merchantOrderNo string) (*model.PaymentOrder, error) {
 	order, ok := s.orders[merchantOrderNo]
 	if !ok || order.ProviderID != providerID {
-		return nil, gorm.ErrRecordNotFound
+		return nil, ErrNotFound
 	}
 	return order, nil
 }
@@ -84,7 +83,7 @@ func (s *fakeStore) RecordPaymentQuery(string, string) error { return nil }
 func (s *fakeStore) PaymentProviderConfig(id string) (*model.PaymentProviderConfig, error) {
 	config, ok := s.configs[id]
 	if !ok {
-		return nil, gorm.ErrRecordNotFound
+		return nil, ErrNotFound
 	}
 	return config, nil
 }
@@ -108,7 +107,7 @@ func (s *fakeStore) RetryPaymentNotification(string, string, time.Time) error {
 func (s *fakeStore) TopupProduct(id string) (*model.TopupProduct, error) {
 	product, ok := s.products[id]
 	if !ok {
-		return nil, gorm.ErrRecordNotFound
+		return nil, ErrNotFound
 	}
 	return product, nil
 }

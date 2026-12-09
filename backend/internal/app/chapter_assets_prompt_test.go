@@ -21,7 +21,7 @@ func TestChapterAssetsPromptContract(t *testing.T) {
 		{`{"characters":[],"scenes":[{"name":"车站"}],"props":[]}`, false},
 		{`{"characters":[{"name":"张三"}],"scenes":[],"props":[]}`, false},
 	} {
-		err := validatePromptTemplateResult(promptOperationChapterAssetsExtract, map[string]interface{}{"text": tc.text})
+		err := prompts.ValidatePromptTemplateResult(prompts.OperationChapterAssetsExtract, map[string]interface{}{"text": tc.text})
 		if (err == nil) != tc.valid {
 			t.Fatalf("valid=%v err=%v", tc.valid, err)
 		}

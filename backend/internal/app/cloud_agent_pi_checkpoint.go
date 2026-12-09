@@ -14,6 +14,46 @@ import (
 // PiMessageCheckpoint 是 Worker 提交的一条 Pi 消息检查点；定义归 internal/agent/pi。
 type PiMessageCheckpoint = pi.MessageCheckpoint
 
+// Compatibility for existing app callers outside the Pi slice.
+func piAssistantText(content any) string {
+	return pi.AssistantText(content)
+}
+
+// cloudAgentCommitPiInterjections acknowledges delivery only inside the same
+// transaction as the Pi user checkpoint and its session entries.
+func cloudAgentCommitPiInterjections(runID string, state *cloudAgentRuntime, ids []string, content any) error {
+	if state == nil || len(ids) == 0 {
+		return nil
+	}
+	messageText := pi.AssistantText(content)
+	requested := make(map[string]cloudAgentInterjection, len(ids))
+	for _, id := range ids {
+		for _, item := range state.PendingInterjections {
+			if item.ID == id {
+				requested[id] = item
+				break
+			}
+		}
+		item, ok := requested[id]
+		if !ok || !strings.Contains(messageText, cloudAgentInterjectionContent(item)) {
+			return kernel.Forbidden("Pi 用户消息与待送插话不匹配")
+		}
+	}
+	remaining := make([]cloudAgentInterjection, 0, len(state.PendingInterjections)-len(requested))
+	for _, item := range state.PendingInterjections {
+		if _, delivered := requested[item.ID]; delivered {
+			state.event(runID, cloudAgentInterjectionSource(item)+"_delivered", map[string]any{"messageId": item.ID, "text": item.Text})
+			cloudAgentRememberInterjectionID(state, item.ID)
+			continue
+		}
+		remaining = append(remaining, item)
+	}
+	state.PendingInterjections = remaining
+	state.CompletionNudgeAttempt, state.CompletionNudges, state.CompletionNudgeFingerprint = 0, 0, ""
+	state.Canonical.ToolChoice = "auto"
+	return nil
+}
+
 type PiCheckpointMessageOutcome struct {
 	Saved           bool   `json:"saved"`
 	SessionRevision int64  `json:"sessionRevision,omitempty"`
@@ -85,7 +125,7 @@ func (s *Service) PiCheckpointMessageResult(userID, runID, owner string, input P
 	// 过程说明，见 cloud_agent_runtime.go 的 result.Text != "" 分支）。Pi 路径原先只在
 	// PiNoToolTurn（无工具调用的收尾步骤）发这条事件，模型"边做边说"时前端会丢掉过程消息。
 	// 这里与检查点同事务补发，payload 与旧路径保持一致。
-	assistantText := piAssistantText(message.Content)
+	assistantText := pi.AssistantText(message.Content)
 	if message.Text != "" {
 		assistantText = message.Text
 	}
@@ -93,7 +133,7 @@ func (s *Service) PiCheckpointMessageResult(userID, runID, owner string, input P
 		userID: userID, runID: runID, input: input, message: message, sessionEntries: sessionEntries,
 		assistantText: assistantText,
 		// 推理正文同样有既有 SSE 事件（cloud_agent_runtime.go 的 reasoning_message）。
-		reasoningText: piReasoningText(message.Content),
+		reasoningText: pi.ReasoningText(message.Content),
 		// Billed steps without tools are published by PiNoToolTurn after its completion
 		// gate. Publishing them here first duplicates candidates and leaks rejected or
 		// truncated text before that gate has classified the provider stop reason.
@@ -122,7 +162,7 @@ func piValidateMessageCheckpoint(input PiMessageCheckpoint) (piCheckpointMessage
 func (s *Service) piCheckpointSessionEntries(userID, runID string, run *model.CloudAgentExecution, input PiMessageCheckpoint) ([]model.CloudAgentPiEntry, error) {
 	var piSessionID string
 	if len(input.SessionEntries) > 0 {
-		session, _, err := s.repo.CloudAgentPiSession(userID, firstNonEmpty(run.ConversationID, run.ID))
+		session, _, err := s.repo.CloudAgentPiSession(userID, kernel.FirstNonEmpty(run.ConversationID, run.ID))
 		if err != nil {
 			return nil, err
 		}
@@ -279,7 +319,7 @@ func (s *Service) piCheckpointNativeSkillRead(repo *repository.Repository, curre
 	}
 	if skill != nil {
 		payload["skillId"], payload["nativeName"], payload["skillName"] = skill.ID, skill.NativeName, skill.Name
-		payload["path"], payload["version"] = path, firstNonEmpty(skill.VersionLabel, skill.Version)
+		payload["path"], payload["version"] = path, kernel.FirstNonEmpty(skill.VersionLabel, skill.Version)
 	}
 	state.event(commit.runID, kind, payload)
 	return nil
@@ -346,7 +386,7 @@ func piPublishCheckpointMessages(current *model.CloudAgentExecution, state *clou
 	if commit.message.Role != "assistant" {
 		return nil
 	}
-	messageID := taskIDForPiMessage(commit.input, commit.runID)
+	messageID := pi.MessageTaskID(commit.input, commit.runID)
 	changed := false
 	if strings.TrimSpace(commit.reasoningText) != "" {
 		state.event(commit.runID, "reasoning_message", map[string]any{

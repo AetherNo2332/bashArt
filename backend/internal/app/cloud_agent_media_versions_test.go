@@ -136,7 +136,7 @@ func TestCloudAgentNewMediaVersionKeepsCurrentUntilApprovedAndFinished(t *testin
 				selectCall.Function.Name = "canvas_apply_ops"
 				body, _ := json.Marshal(map[string]any{"ops": []any{map[string]any{"type": "use_media_version", "id": "hero", "versionId": "manual-v1"}}})
 				selectCall.Function.Arguments = string(body)
-				policy, err := s.RuntimePolicy()
+				policy, err := s.Platform().RuntimePolicy()
 				if err != nil {
 					t.Fatal(err)
 				}

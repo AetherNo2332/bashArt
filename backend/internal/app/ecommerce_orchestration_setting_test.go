@@ -26,6 +26,7 @@ func TestOrchestrationCatalogRejectsMissingVisionAndPrivateModel(t *testing.T) {
 
 func TestOrchestrationSettingSaveIsAdminOnlyAndRequiresImageModels(t *testing.T) {
 	svc, db, _, _ := creationTestService(t)
+	injectEcommerceCreativeTestRuntime(t, svc)
 	admin := &model.User{ID: "admin", Username: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
 	if err := db.Create(admin).Error; err != nil {
 		t.Fatal(err)

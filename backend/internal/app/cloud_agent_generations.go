@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
+	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
 
@@ -76,7 +78,7 @@ func cloudAgentGenerationSubmittedReceipt(item cloudAgentPendingGeneration, pend
 func cloudAgentEnsureGenerationBatch(repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, taskID, nodeID, mode, title string) (*model.AgentGenerationBatch, error) {
 	batch, _, err := repo.EnsureAgentGenerationBatchTask(model.AgentGenerationBatch{
 		ID: newID(), UserID: run.UserID, CanvasID: state.Request.CanvasID,
-		ConversationID: firstNonEmpty(run.ConversationID, run.ID), SourceRunID: run.ID,
+		ConversationID: kernel.FirstNonEmpty(run.ConversationID, run.ID), SourceRunID: run.ID,
 	}, model.AgentGenerationBatchTask{TaskID: taskID, UserID: run.UserID, NodeID: nodeID, Mode: mode, Title: title})
 	return batch, err
 }
@@ -209,7 +211,7 @@ func (s *Service) settleCloudAgentPendingGenerations(run *model.CloudAgentExecut
 	if len(finished) == 0 {
 		return false, nil
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return false, err
 	}
@@ -331,7 +333,7 @@ func cloudAgentRecordSettledGeneration(repo *repository.Repository, run *model.C
 // cloudAgentApplyGenerationFacts 从任务诊断里取版本 ID 与采用标记，写进结果摘要；
 // 未自动采用时改写摘要，让模型知道当前版本仍由用户手动选择。
 func cloudAgentApplyGenerationFacts(repo *repository.Repository, task *model.Task, outcome *cloudAgentGenerationOutcome) {
-	facts := cloudAgentTaskDiagnostic(repo, task)
+	facts := taskmod.Diagnostic(repo, task)
 	if versionID, ok := facts["versionId"].(string); ok && versionID != "" {
 		outcome.VersionID = versionID
 	}

@@ -4,12 +4,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"time"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/kernel"
 )
 
-func registerWalletRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerWalletRoutes(r *gin.RouterGroup, ports FinancePorts) {
 	r.GET("/wallet", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -19,7 +19,7 @@ func registerWalletRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		wallet, err := svc.Wallet(user, c.Query("type"), page, limit)
+		wallet, err := ports.Wallet.Wallet(user, c.Query("type"), page, limit)
 		if err != nil {
 			failService(c, err)
 			return
@@ -27,7 +27,7 @@ func registerWalletRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, wallet)
 	})
 	r.POST("/wallet/redeem", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -42,7 +42,7 @@ func registerWalletRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		account, err := svc.RedeemCredits(user, req.Code, c.ClientIP())
+		account, err := ports.Wallet.RedeemCredits(user, req.Code, c.ClientIP())
 		if err != nil {
 			failService(c, err)
 			return
@@ -50,18 +50,18 @@ func registerWalletRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"account": account})
 	})
 	r.POST("/wallet/checkin", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		account, granted, err := svc.CheckinCredits(user)
+		account, granted, err := ports.Wallet.CheckinCredits(user)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		if !granted {
-			fail(c, http.StatusConflict, service.BadAuthRequest("今天已经签到过了"))
+			fail(c, http.StatusConflict, kernel.BadAuthRequest("今天已经签到过了"))
 			return
 		}
 		ok(c, gin.H{"account": account, "granted": true})

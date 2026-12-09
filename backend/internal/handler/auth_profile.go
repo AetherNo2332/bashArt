@@ -5,11 +5,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/auth"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/service"
 )
 
-func registerAuthProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAuthProfileRoutes(r *gin.RouterGroup, ports AuthPorts) {
+	svc := ports.Auth
 	profile := r.Group("/auth/profile")
 	profile.Use(func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
@@ -21,11 +23,6 @@ func registerAuthProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 		c.Set("profileActor", actor)
 	})
 	actor := func(c *gin.Context) *model.User { return c.MustGet("profileActor").(*model.User) }
-	securityWrite := func(c *gin.Context) bool {
-		policy, available := loadRuntimePolicy(c, svc)
-		return available && enforceRateLimit(c, "profile-security-ip:"+c.ClientIP(), policy.Request.LoginIPPerTenMinutes, 10*time.Minute) &&
-			enforceRateLimit(c, "profile-security-user:"+actor(c).ID, policy.Request.LoginAccountPerTenMinutes, 10*time.Minute)
-	}
 	profile.GET("", func(c *gin.Context) {
 		result, err := svc.UserProfile(actor(c), sessionCookie(c))
 		if err != nil {
@@ -34,8 +31,14 @@ func registerAuthProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, result)
 	})
+	registerAuthProfileAvatarRoutes(profile, ports, actor)
+	registerAuthProfileSecurityRoutes(profile, ports, actor)
+}
+
+func registerAuthProfileAvatarRoutes(profile *gin.RouterGroup, ports AuthPorts, actor func(*gin.Context) *model.User) {
+	svc := ports.Auth
 	profile.PUT("/avatar", func(c *gin.Context) {
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, ports.Runtime)
 		if !available || !enforceRateLimit(c, "profile-avatar:"+actor(c).ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
 			return
 		}
@@ -45,7 +48,7 @@ func registerAuthProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 			defer c.Request.MultipartForm.RemoveAll()
 		}
 		if err != nil {
-			failService(c, service.BadAuthRequest("请选择不超过 5 MiB 的 PNG 或 JPEG 头像"))
+			failService(c, kernel.BadAuthRequest("请选择不超过 5 MiB 的 PNG 或 JPEG 头像"))
 			return
 		}
 		result, err := svc.UpdateProfileAvatar(actor(c), file)
@@ -85,7 +88,7 @@ func registerAuthProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 			Preset string `json:"preset"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("系统头像选择参数无效"))
+			failService(c, kernel.BadAuthRequest("系统头像选择参数无效"))
 			return
 		}
 		result, err := svc.SelectDefaultProfileAvatar(actor(c), req.Preset)
@@ -95,14 +98,23 @@ func registerAuthProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"user": result})
 	})
+}
+
+func registerAuthProfileSecurityRoutes(profile *gin.RouterGroup, ports AuthPorts, actor func(*gin.Context) *model.User) {
+	svc := ports.Auth
+	securityWrite := func(c *gin.Context) bool {
+		policy, available := loadRuntimePolicy(c, ports.Runtime)
+		return available && enforceRateLimit(c, "profile-security-ip:"+c.ClientIP(), policy.Request.LoginIPPerTenMinutes, 10*time.Minute) &&
+			enforceRateLimit(c, "profile-security-user:"+actor(c).ID, policy.Request.LoginAccountPerTenMinutes, 10*time.Minute)
+	}
 	profile.POST("/password", func(c *gin.Context) {
 		if !securityWrite(c) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
-		var req service.ProfilePasswordRequest
+		var req auth.ProfilePasswordRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("密码修改参数无效"))
+			failService(c, kernel.BadAuthRequest("密码修改参数无效"))
 			return
 		}
 		if err := svc.ChangeProfilePassword(actor(c), sessionCookie(c), req); err != nil {
@@ -116,14 +128,14 @@ func registerAuthProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 		if !securityWrite(c) {
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, ports.Runtime)
 		if !available || !enforceRateLimit(c, "profile-email-code:"+actor(c).ID, policy.Request.EmailCodePerHour, time.Hour) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
-		var req service.ProfileEmailCodeRequest
+		var req auth.ProfileEmailCodeRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("邮箱验证参数无效"))
+			failService(c, kernel.BadAuthRequest("邮箱验证参数无效"))
 			return
 		}
 		result, err := svc.SendProfileEmailCode(c.Request.Context(), actor(c), sessionCookie(c), req)
@@ -138,9 +150,9 @@ func registerAuthProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
-		var req service.ProfileEmailChangeRequest
+		var req auth.ProfileEmailChangeRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("邮箱修改参数无效"))
+			failService(c, kernel.BadAuthRequest("邮箱修改参数无效"))
 			return
 		}
 		result, err := svc.ChangeProfileEmail(actor(c), sessionCookie(c), req)

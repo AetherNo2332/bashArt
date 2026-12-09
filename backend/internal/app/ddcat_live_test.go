@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"yingce/backend/internal/generation"
 )
 
 // Opt-in only: this test makes two paid requests and never logs credentials or payloads.
@@ -20,7 +22,7 @@ func TestDDCatLiveImageRoundTrip(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	ctx = withProtocolRegistry(ctx, loadOfficialFallbackRegistry())
+	ctx = generation.WithProtocolRegistry(ctx, generation.LoadOfficialFallbackRegistry())
 	input := canvasGenerationInput{Mode: "image", Prompt: "A single blue ceramic cup on a plain white background, no text.", Config: providerConfig{BaseURL: "https://api.ddcat.pronhubcn.com/v1", APIKey: key, Model: "gpt-image-2.5", InterfaceType: "openai-image", Size: "1:1"}}
 	for _, mode := range []string{"generate", "edit"} {
 		result, err := runImageTask(ctx, input)

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"yingce/backend/internal/authz"
+	previsagent "yingce/backend/internal/canvas/agentadapter/previs"
 	"yingce/backend/internal/canvas/commands"
 )
 
@@ -13,7 +14,7 @@ func TestPrevisSceneUpdateParity(t *testing.T) {
 	title, color, active := "新场景", "#aabbcc", "scene-shot-1"
 	intensity := 1.5
 	grid := false
-	scene, err := cloudAgentPrevisSceneCreateTemplate(cloudAgentPrevisSceneCreateArgs{SceneID: "scene", Title: "原场景", TemplateID: "empty"})
+	scene, err := previsagent.SceneCreateTemplate(previsagent.SceneCreateArgs{SceneID: "scene", Title: "原场景", TemplateID: "empty"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,8 +23,8 @@ func TestPrevisSceneUpdateParity(t *testing.T) {
 	if err = json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	op := cloudAgentPrevisPatchOperation{Type: "scene_update", ID: "scene", Title: &title, Background: &color, EnvironmentIntensity: &intensity, GridVisible: &grid, ActiveShotID: &active}
-	item, err := cloudAgentPrevisApplyPatchOperation(scene, op, 0)
+	op := previsagent.PatchOperation{Type: "scene_update", ID: "scene", Title: &title, Background: &color, EnvironmentIntensity: &intensity, GridVisible: &grid, ActiveShotID: &active}
+	item, err := previsagent.ApplyPatchOperation(scene, op, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"yingce/backend/internal/kernel"
 
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/model"
@@ -481,7 +482,7 @@ func applyCloudAgentContextCheckpoint(runID string, current *model.CloudAgentExe
 	retainedTurns := cloudAgentRetainedTurnCount(recent)
 	droppedTurns := max(0, turnsBefore-retainedTurns)
 	state.event(runID, "context_transition", map[string]any{
-		"kind": "semantic_compaction", "reason": firstNonEmpty(reason, "semantic_compaction"),
+		"kind": "semantic_compaction", "reason": kernel.FirstNonEmpty(reason, "semantic_compaction"),
 		"before": map[string]any{"sourceBytes": beforeBytes, "estimatedTokens": beforeTokens, "historyMessages": beforeMessages, "turns": turnsBefore},
 		"after":  map[string]any{"sourceBytes": afterBytes, "estimatedTokens": afterTokens, "historyMessages": len(history), "turns": retainedTurns},
 	})

@@ -12,7 +12,7 @@ func loginRequestContext(c *gin.Context) service.LoginContext {
 }
 
 // 补充 JSON 校验和频控等在认证域调用之前被拒绝的请求；不读取或保存原始请求正文。
-func rejectedLoginAudit(svc *service.Service, method string) gin.HandlerFunc {
+func rejectedLoginAudit(svc RejectedLoginRecorder, method string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Next()
 		if c.Writer.Status() < 400 || c.GetBool("login_audit_handled") {

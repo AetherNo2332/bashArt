@@ -100,12 +100,12 @@ func TestCreateTaskIdempotentReplayConflictAndNoKey(t *testing.T) {
 func TestCreateTaskConcurrentIdempotency(t *testing.T) {
 	f := newPlatformImageFixture(t)
 	actor := &model.User{ID: "admin", Role: model.UserRoleAdmin}
-	policy, err := f.svc.RuntimePolicy()
+	policy, err := f.svc.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
 	policy.Task.ActiveTaskLimit = 1
-	if _, err := f.svc.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := f.svc.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
 	req := CreateTaskRequest{

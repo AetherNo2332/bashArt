@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/agentmemory/document"
 	"yingce/backend/internal/model"
@@ -60,7 +61,7 @@ func (s *Service) cloudAgentHandleMemoryUpdate(_ *repository.Repository, userID,
 		Operations []agentMemoryOperation `json:"operations"`
 		Reason     string                 `json:"reason"`
 	}
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if utf8.RuneCountInString(args.Reason) > agentMemoryReasonMaxRunes {

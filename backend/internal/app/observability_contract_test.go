@@ -103,7 +103,7 @@ func newDiagnosticPreviewTestService(t *testing.T) *Service {
 		sqlDB.SetMaxOpenConns(1)
 		t.Cleanup(func() { _ = sqlDB.Close() })
 	}
-	return &Service{repo: repository.New(db)}
+	return injectDiagnosticTestDomain(t, &Service{repo: repository.New(db)})
 }
 
 func diagnosticJSONKeys(t *testing.T, value any) []string {

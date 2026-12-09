@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"yingce/backend/internal/outbound"
+	taskmod "yingce/backend/internal/task"
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
@@ -64,7 +66,7 @@ func TestTaskDiagnosticSuccessWithoutStoredDiagnosticHasNoError(t *testing.T) {
 	task := &model.Task{ID: "success", Status: model.TaskStatusSucceeded}
 	recordTaskWritebackDiagnostic(task, "node", "succeeded", "", nil)
 	for range 2 {
-		facts := cloudAgentTaskDiagnostic(nil, task)
+		facts := taskmod.Diagnostic(nil, task)
 		if _, exists := facts["error"]; exists {
 			t.Fatalf("successful writeback fabricated an error: %#v", facts)
 		}
@@ -77,13 +79,13 @@ func TestCloudAgentDNSDiagnosticSurvivesTransportWrapping(t *testing.T) {
 	dnsErr := WrapAppError(CodeBadGateway, "外部服务域名解析失败，请检查渠道域名和后端 DNS 配置", dnsCause)
 	dnsErr.Reason = ReasonUpstreamDNSFailed
 	transportErr := &url.Error{Op: "Post", URL: "https://private-sentinel.invalid?token=private-sentinel", Err: dnsErr}
-	for _, cause := range []error{mapOutboundError(dnsErr), transportErr} {
+	for _, cause := range []error{outbound.APIError(dnsErr), transportErr} {
 		if !errors.Is(cause, dnsCause) {
 			t.Fatal("internal DNS cause lost")
 		}
 		task := &model.Task{ID: "dns-task", Status: model.TaskStatusFailed, Error: providerUserFacingErrorMessage(cause)}
 		recordTaskDiagnostic(task, "execution", "provider_execution_failed", "unknown", "reconcile_submission", cause)
-		facts := cloudAgentTaskDiagnostic(nil, task)
+		facts := taskmod.Diagnostic(nil, task)
 		if facts["diagnosticCode"] != string(ReasonUpstreamDNSFailed) || facts["submissionOutcome"] != "unknown" || facts["retryClass"] != "reconcile_submission" {
 			t.Fatalf("DNS classification or submission safety changed: %#v", facts)
 		}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
 
@@ -128,7 +129,7 @@ func (s *Service) sendAgentConversationMessage(userID, conversationID string, in
 	if input.ReplyToQuestionID != "" && (input.Mode != "interject" || validateCloudAgentID(input.ReplyToQuestionID, "问题标识", 160) != nil) {
 		return nil, BadAuthRequest("问题回答关联无效")
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +226,7 @@ func enqueueAgentConversationMessage(tx *repository.Repository, userID, conversa
 	if immediateInterjection {
 		incoming = len(row.Fingerprint)
 	}
-	if err = validateTaskDataGrowthQuotaWithPolicy(usage, int64(incoming), policy.Resource); err != nil {
+	if err = taskmod.ValidateTaskDataGrowthQuota(usage, int64(incoming), policy.Resource); err != nil {
 		return err
 	}
 	conversationLimit, userLimit := policy.Task.AgentMaxQueuedMessagesPerConversation, policy.Task.AgentMaxQueuedMessagesPerUser
@@ -390,7 +391,7 @@ func (s *Service) UpdateAgentQueuedMessage(userID, conversationID, id string, in
 			return nil, err
 		}
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +420,7 @@ func (s *Service) UpdateAgentQueuedMessage(userID, conversationID, id string, in
 			if err != nil {
 				return err
 			}
-			if err = validateTaskDataGrowthQuotaWithPolicy(usage, int64(len(raw)+len(request.Prompt)-len(row.RequestJSON)-len(row.Prompt)), policy.Resource); err != nil {
+			if err = taskmod.ValidateTaskDataGrowthQuota(usage, int64(len(raw)+len(request.Prompt)-len(row.RequestJSON)-len(row.Prompt)), policy.Resource); err != nil {
 				return err
 			}
 			if err = tx.UpdateAgentQueuedMessageBody(row, string(raw), request.Prompt); err != nil {

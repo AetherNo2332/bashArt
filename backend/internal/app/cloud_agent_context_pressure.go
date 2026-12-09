@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+	"yingce/backend/internal/kernel"
 
 	agentcontext "yingce/backend/internal/agent/context"
 )
@@ -116,12 +117,12 @@ func cloudAgentContextPressureWindow(payload map[string]any, pressure cloudAgent
 		payload["window"] = map[string]any{
 			"contextWindowTokens": pressure.ContextWindowTokens, "reservedOutputTokens": pressure.ReservedOutputTokens,
 			"usableInputTokens": pressure.UsableInputTokens, "overheadTokens": pressure.OverheadTokens,
-			"source": firstNonEmpty(pressure.BudgetSource, "channel-model"),
+			"source": kernel.FirstNonEmpty(pressure.BudgetSource, "channel-model"),
 		}
 		if pressure.UsableInputTokens > 0 {
 			payload["pressureRatio"] = pressure.PressureRatio
 		}
-		payload["budgetSource"] = firstNonEmpty(pressure.BudgetSource, "channel-model")
+		payload["budgetSource"] = kernel.FirstNonEmpty(pressure.BudgetSource, "channel-model")
 	} else if pressure.BudgetSource != "" {
 		payload["budgetSource"] = pressure.BudgetSource
 	}
@@ -359,7 +360,7 @@ func cloudAgentContextMessageSegments(messages []map[string]any, scaled func(int
 		if index == len(messages)-1 {
 			serialized = append(serialized, ']')
 		}
-		role := firstNonEmpty(stringField(message, "role"), stringField(message, "type"), "unknown")
+		role := kernel.FirstNonEmpty(stringField(message, "role"), stringField(message, "type"), "unknown")
 		key, label := fmt.Sprintf("message:%d", index), fmt.Sprintf("第 %d 条 · %s", index+1, role)
 		if source := stringField(message, cloudAgentContextSourceKey); source != "" {
 			key, label = source, source
@@ -472,7 +473,7 @@ func cloudAgentNoteContextWindowResolved(runID string, state *cloudAgentRuntime,
 		"kind": "window_resolved", "reason": "window_resolved",
 		"after": map[string]any{
 			"contextWindowTokens": pressure.ContextWindowTokens, "usableInputTokens": pressure.UsableInputTokens,
-			"source": firstNonEmpty(pressure.BudgetSource, "channel-model"),
+			"source": kernel.FirstNonEmpty(pressure.BudgetSource, "channel-model"),
 		},
 		"text": "模型窗口已识别：读数改用窗口口径，这不是上下文变少",
 	})

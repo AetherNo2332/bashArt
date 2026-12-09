@@ -12,16 +12,17 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerChannelOrderRoutes(r, svc)
-	registerNotificationRoutes(r, svc)
-	registerAuthProfileRoutes(r, svc)
+func RegisterAuthRoutes(r *gin.RouterGroup, ports AuthPorts, notifications NotificationPorts) {
+	svc := ports.Auth
+	RegisterNotificationRoutes(r, notifications)
+	registerAuthProfileRoutes(r, ports)
 	r.GET("/auth/settings", func(c *gin.Context) {
 		settings, err := svc.PublicAuthSettings()
 		if err != nil {
@@ -30,15 +31,15 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, settings)
 	})
-	registerAuthRegistrationRoutes(r, svc)
+	registerAuthRegistrationRoutes(r, ports)
 	r.POST("/auth/login", rejectedLoginAudit(svc, "password"), func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.LoginRequest
+		var req auth.LoginRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, ports.Runtime)
 		if !available || !enforceRateLimit(c, "login-ip:"+c.ClientIP(), policy.Request.LoginIPPerTenMinutes, 10*time.Minute) {
 			return
 		}
@@ -93,27 +94,27 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		limits, err := svc.PublicRuntimeLimits()
+		limits, err := ports.Runtime.PublicRuntimeLimits()
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		drawingEngine, err := svc.DrawingEngineSetting()
+		drawingEngine, err := ports.Session.DrawingEngineSetting()
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		features, err := svc.FeatureAvailability()
+		features, err := ports.Runtime.FeatureAvailability()
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		referralAvailable, err := svc.ReferralAvailable(user)
+		referralAvailable, err := ports.Session.ReferralAvailable(user)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"user": publicUser, "userGroup": svc.PublicUserGroupFor(user), "runtimeLimits": limits, "drawingEngine": drawingEngine, "features": features, "referralAvailable": referralAvailable})
+		ok(c, gin.H{"user": publicUser, "userGroup": ports.Session.PublicUserGroupFor(user), "runtimeLimits": limits, "drawingEngine": drawingEngine, "features": features, "referralAvailable": referralAvailable})
 	})
 	r.GET("/channels/system", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
@@ -121,11 +122,11 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		if err := svc.RequireAdmin(actor); err != nil {
+		if err := ports.Session.RequireAdmin(actor); err != nil {
 			failService(c, err)
 			return
 		}
-		channels, err := svc.PublicSystemChannels()
+		channels, err := ports.Session.PublicSystemChannels()
 		if err != nil {
 			failService(c, err)
 			return
@@ -135,11 +136,11 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 // 兼容已在 Linux.do OAuth 应用中登记的传统回调地址，处理逻辑与 /api/auth/linuxdo/callback 完全一致。
-func RegisterOAuthCallbackRoutes(r gin.IRoutes, svc *service.Service) {
+func RegisterOAuthCallbackRoutes(r gin.IRoutes, svc AuthPort) {
 	r.GET("/oauth/linuxdo/callback", rejectedLoginAudit(svc, "linuxdo"), linuxDOCallbackHandler(svc))
 }
 
-func linuxDOCallbackHandler(svc *service.Service) gin.HandlerFunc {
+func linuxDOCallbackHandler(svc AuthPort) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !enforceRateLimit(c, "linuxdo-callback:"+c.ClientIP(), 30, 10*time.Minute) {
 			return
@@ -169,21 +170,16 @@ func linuxDOCallbackHandler(svc *service.Service) gin.HandlerFunc {
 	}
 }
 
-func RegisterAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerAgentSchedulerAdminRoutes(r, svc)
-	registerAgentWebSearchAdminRoutes(r, svc)
-	registerAdminUserRoutes(r, svc)
-	registerAdminUserGroupRoutes(r, svc)
-	registerAdminChannelRoutes(r, svc)
-	registerAdminSettingRoutes(r, svc)
-	registerAdminAPILogRoutes(r, svc)
-	registerAdminLoginLogRoutes(r, svc)
-	registerEmailRoutes(r, svc)
+func RegisterAdminRoutes(r *gin.RouterGroup, routes ...RouteRegistrar) {
+	for _, register := range routes {
+		register(r)
+	}
 }
 
-func RegisterSystemProxyRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterSystemProxyRoutes(r *gin.RouterGroup, ports SystemProxyPorts, runtime SystemProxyRuntimePort) {
+	svc := ports.Proxy
 	r.Any("/ai/system/:channelId/*path", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -193,21 +189,22 @@ func RegisterSystemProxyRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusNotFound, errors.New("系统渠道不存在或已停用"))
 			return
 		}
-		proxySystemRequest(c, svc, user, channel)
+		proxySystemRequest(c, svc, user, channel, runtime)
 	})
 }
 
 // SystemProxyNoRouteHandler handles the short public proxy form
 // /api/{channelId}/{providerPath}. It deliberately runs from NoRoute so it
 // cannot shadow existing business routes such as /api/tasks or /api/plugins.
-func SystemProxyNoRouteHandler(svc *service.Service) gin.HandlerFunc {
+func SystemProxyNoRouteHandler(ports SystemProxyPorts, runtime SystemProxyRuntimePort) gin.HandlerFunc {
+	svc := ports.Proxy
 	return func(c *gin.Context) {
 		channelID, providerPath, ok := shortSystemProxyPath(c.Request.URL.Path)
 		if !ok {
 			fail(c, http.StatusNotFound, errors.New("请求不存在"))
 			return
 		}
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -217,7 +214,7 @@ func SystemProxyNoRouteHandler(svc *service.Service) gin.HandlerFunc {
 			fail(c, http.StatusNotFound, errors.New("系统渠道不存在或已停用"))
 			return
 		}
-		proxySystemRequestPath(c, svc, user, channel, providerPath)
+		proxySystemRequestPath(c, svc, user, channel, providerPath, runtime)
 	}
 }
 
@@ -251,18 +248,18 @@ func isReservedAPIPathPrefix(value string) bool {
 	}
 }
 
-func proxySystemRequest(c *gin.Context, svc *service.Service, user *model.User, channel *model.ModelChannel) {
-	proxySystemRequestPath(c, svc, user, channel, c.Param("path"))
+func proxySystemRequest(c *gin.Context, svc SystemProxyPort, user *model.User, channel *model.ModelChannel, runtime SystemProxyRuntimePort) {
+	proxySystemRequestPath(c, svc, user, channel, c.Param("path"), runtime)
 }
 
-func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.User, channel *model.ModelChannel, providerPath string) {
+func proxySystemRequestPath(c *gin.Context, svc SystemProxyPort, user *model.User, channel *model.ModelChannel, providerPath string, runtime SystemProxyRuntimePort) {
 	startedAt := time.Now()
 	// 分组只能使用绑定的系统渠道；中转入口与任务准入同样失败关闭。
 	if err := svc.RequireUserChannelAccess(user, channel.ID); err != nil {
 		failService(c, err)
 		return
 	}
-	policy, available := loadRuntimePolicy(c, svc)
+	policy, available := loadRuntimePolicy(c, runtime)
 	if !available || !enforceRateLimit(c, "system-proxy:"+user.ID, policy.Request.SystemRelayPerMinute, time.Minute) {
 		return
 	}
@@ -282,7 +279,7 @@ func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.Us
 	}
 	protocol := model.ChannelInterfaceType("")
 	capability := "text"
-	var channelModel *model.ChannelModel
+	var channelModel *SystemProxyModel
 	if !(c.Request.Method == http.MethodGet && path == "/models") {
 		if c.Request.Method == http.MethodGet && systemMiniMaxTaskPath.MatchString(path) && modelName == "" {
 			supported, supportErr := svc.SystemChannelHasProtocol(channel.ID, model.ChannelInterfaceMiniMaxVideo)
@@ -339,7 +336,7 @@ func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.Us
 		return
 	}
 	// 同步代理与后台任务必须共享渠道槽位，否则两条入口会共同超过供应商并发上限。
-	releaseChannel, concurrencyLimit, err := svc.AcquireChannelSlot(c.Request.Context(), channel.ID, "", 36*time.Minute)
+	releaseChannel, concurrencyLimit, err := runtime.AcquireChannelSlot(c.Request.Context(), channel.ID, "", 36*time.Minute)
 	if err != nil {
 		log := apiCallLog(user, channel, billingOrderID, capability, protocol, c.Request.Method, path, target, body, c.GetHeader("Content-Type"), model.ApiCallStatusFailed, 0, time.Since(startedAt), err.Error(), concurrencyLimit)
 		log.ErrorCode, log.Error = service.ChannelSlotFailureDetails(err)
@@ -465,12 +462,12 @@ func resendIfStreamUsageRejected(resp *http.Response, limit int64, resend func()
 	return resp, nil
 }
 
-func currentUser(c *gin.Context, svc *service.Service) (*model.User, error) {
+func currentUser(c *gin.Context, svc CurrentUserReader) (*model.User, error) {
 	return svc.CurrentUser(sessionCookie(c))
 }
 
 func sessionCookie(c *gin.Context) string {
-	value, _ := c.Cookie(service.SessionCookieName)
+	value, _ := c.Cookie(auth.SessionCookieName)
 	return value
 }
 
@@ -482,7 +479,7 @@ func passwordResetRateLimitSubject(value string) string {
 func setSessionCookie(c *gin.Context, value string, maxAge int) {
 	secure := c.Request.TLS != nil || strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     service.SessionCookieName,
+		Name:     auth.SessionCookieName,
 		Value:    value,
 		Path:     "/",
 		MaxAge:   maxAge,
@@ -495,7 +492,7 @@ func setSessionCookie(c *gin.Context, value string, maxAge int) {
 func clearSessionCookie(c *gin.Context) {
 	secure := c.Request.TLS != nil || strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     service.SessionCookieName,
+		Name:     auth.SessionCookieName,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,

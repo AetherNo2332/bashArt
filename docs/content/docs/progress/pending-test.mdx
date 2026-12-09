@@ -3,6 +3,104 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 电商与资源存储领域抽取（Step 13）
+
+- 电商 catalog/agent/creative 与资源、存储运行时由 `cmd/server` 构造并注入窄端口。JSON 边界使用强类型 DTO 或 `json.RawMessage`；任务创建与电商绑定沿用同一事务，资源写入复用事务仓库及原权限检查。
+- 删除 40 个 app 生产文件（电商 23、资源 8、存储 5、upload 1、media 3），app 清单 293 → 253；电商与资源 handler 窄端口化 21 处，service 棘轮 53 → 32。共享配额锁仍由宿主拥有，存储容量与连接状态随领域实例迁出。
+- 最终本地提交执行 VM3 gofmt、架构测试、跨版本基线、vet 与 build；实测结果由本批回执记录，禁止 push。
+- [ ] 全部迁移收口后统一验证电商分析/生成/规划/取消、知识与技能同步、资源上传幂等/配额/删除/交付签名/转存、事务回滚及 Worker 关闭。当前按用户要求不执行 handler/server/agent/canvas/app 业务测试与 PostgreSQL/SIGTERM 验收，快速检查不代表业务验收。
+
+## PR #9 · 带宿主依赖模块的窄端口抽取（Step 12）
+
+- Ark 6 个、finance/billing/credit/consumption 6 个、payment 8 个、任务重放与独立模块 7 个旧 app 生产文件迁出；app 320 → 293，handler service 棘轮 82 → 53，桥接保持 0。
+- 组合根一次构造并注入域实例，沿用原任务授权、存储锁、支付原子入账与 Worker 生命周期；短剧 job CAS、媒体状态和控制绑定仍由任务创建事务执行。跨边界使用强类型 DTO 与原始 JSON，保留整数值与错误链。
+- [ ] 全部迁移完成前继续暂停 handler/server/agent/canvas/app 业务测试及 PostgreSQL/SIGTERM 验收。本批只执行 VM3 gofmt、架构/基线、vet 和 build；不得据此认定业务与并发语义已验收。
+- [ ] 最终统一验收覆盖支付回调/幂等/对账、积分与退款、消费报告、Ark 认证/维护、公告图片锁与引用保护、短剧事务回滚/授权/恢复、诊断归属过滤、拦截规则及错误投影。
+
+## PR #9 · 无 Service 依赖文件归位与领域端口
+
+- Step 11 将剩余 67 个不依赖 `*Service` 的 app 生产文件按职责迁往 kernel、outbound、billing、generation、logicalmodel、providercatalog、provider、plugincenter、task、timeline、Agent 与所属业务域。app 清单 387 → 320，桥接保持 0。
+- 任务写入、项目及素材、插件和系统代理通过窄端口接入，组合根负责强类型与 `json.RawMessage` 边界转换。系统代理请求构造同步收窄，共移除 21 处具体 Service 参数，handler 棘轮 103 → 82。
+- 模型错误及 unwrap 链沿用 kernel 身份，插件生命周期的订单与权限检查仍在宿主；旧媒体摄取入口仅随宿主迁位，不增加入口或额度。
+- [ ] 全部迁移清零前继续暂停业务重型测试与 PostgreSQL/SIGTERM 验收。本批最终提交只执行 VM3 的 gofmt、架构/基线检查、vet 和 build；业务与并发语义仍待最终统一验收。
+
+## PR #9 · 通用 Agent 规则与 Canvas/媒体业务分流
+
+- Step 10 将剩余 55 个不依赖 `*Service` 的 cloud_agent 生产文件按职责迁出：通用运行、上下文、Pi、Skill 与模型/视觉投影归入 `internal/agent`，Canvas/Node/Board/媒体与角色编排分别进入 Canvas 和 project 适配器。app 文件清单 442 → 387，桥接保持 0。
+- 任务中心媒体路由和自定义模型代理改用窄端口，由 `cmd/server` 注入身份与业务能力；handler service 棘轮 118 → 103。跨包新边界使用强类型 DTO 或 `json.RawMessage`，不增加协议 map 豁免。
+- 单步限制由 `agent/limits` 唯一声明，platform 和 runtime 引用同一份定义；通用 Agent 不直接依赖任何业务域。审批、资源归属、租约、计费与 Canvas 保存保持既有事务边界。
+- [ ] 按当前用户要求，全部迁移完成前暂停 handler/server/agent/canvas/app 业务测试与 PostgreSQL/SIGTERM 验收。本批仅对最终本地提交执行 VM3 gofmt、架构/基线检查、vet 和 build；这些检查不能替代后续完整业务验收。
+
+## PR #9 · 画布运行规则与 Agent 执行端口
+
+- 44 个画布命令、工具、节点投影及读账本生产文件迁入 `internal/canvas/agentadapter/canvasruntime`，app 文件清单 486 → 442，桥接保持 0。原持久化、计费、模型访问、审批和运行检查点由宿主绑定，同事务保存与失败回滚仍走既有链路。
+- Agent 公开与内部执行路由改用窄端口；组合根将旧模型转换为强类型 DTO/JSON 原始对象，协议守卫和额度不放宽。handler service 棘轮 135 → 118。
+- ToolState 回归覆盖 map/slice 替换、admissions、纠错/冲突计数、scope、审批清除及图片 flush 前后消息同步；snapshot conflict sentinel 与错误 unwrap 链保持共享身份。
+- 工具 schema、描述与参数契约由迁移包统一提供，既有复杂度 43/26 仅登记原值迁移。最终提交的 VM3 实测清单记录于施工台账与 Agent HUD 回执。
+- [ ] 浏览器确认命令/工具审批、生成与读账本新鲜度、图片回执、SSE 断线续接。真实 PostgreSQL/Redis、Worker 跨进程与外部模型联调待执行；本阶段未跑 app 全量，不代表全仓库验收。
+
+## PR #9 · 预演与分镜迁移及会话端口
+
+- 20 个预演与 12 个分镜生产文件迁入 `internal/canvas/agentadapter/previs` 与 `storyboard`。分镜生成、模型选择与拆分的三个宿主文件继续协调运行态，适配器通过显式回调接收事务仓库、权限校验、快照哈希、保存、占用检查和撤销记录。
+- 共享审批 DTO 保留原 JSON 字段及省略规则。预演数字转换保留历史 float32、json.Number 与非有限值行为，并增加回归覆盖。前端预演白名单契约测试读取迁移后的源码路径。分镜字符串读取保持原首尾空白处理，回归覆盖名称解析及带空白资源键的数据库依赖版本变化。
+- 会话范围、消息队列及界面设置改由 handler 窄端口与 CurrentUserReader 接入，组合根显式注入。app 清单 518 → 486，handler service 棘轮 141 → 135，桥接文件保持清零。预演既有复杂度 25 精确迁移，分镜创建复杂度豁免随校验收敛删除。
+- VM3 执行迁入包、handler/server/agent、架构与 app 定向回归，最终提交实跑结果由本批交付记录给出。
+- [ ] 浏览器验证会话范围选择、排队/取消、预演审批及分镜创建编辑。真实 PostgreSQL/Redis、Worker 跨进程与外部模型联调待执行。
+
+## PR #9 · Agent 首批端口与桥接清零
+
+- 调度管理、搜索配置、工作区、记忆文档与共享偏好使用 handler 自有接口，组合根分别注入身份读取与业务端口。唤醒 SSE 使用独立端口，保留游标优先级、用户作用域、重放去重与心跳。
+- 删除最后两处 cloud agent bridge，共迁出 11 个 app 生产文件，app 清单从 529 收紧至 518，handler service 棘轮从 151 收紧至 141。纯规则进入 agent、canvas/agentadapter、task 与 kernel，依赖 app 宿主的租约、快照和事务处理归入既有宿主文件。
+- Pi 快照 canonical 与工具 schema 使用 JSON 原始对象，保留模型请求的严格类型解析。两处既有架构债随代码移动登记，六处旧导出 map 豁免删除。
+- 新增回归覆盖身份注入、管理员拒绝、资源归属、配置 CAS、SSE 重放边界、Pi 对象 wire、租约解析、Shell 参数、错误展示和计量。最终提交的 VM3 实跑结果记录于本批 Agent HUD 回执。
+- [ ] 真实 PostgreSQL/Redis、Worker 跨进程与浏览器断线恢复联调。app 全量测试按本批约束留待后续。
+
+## PR #9 · 平台与生成领域入口收口
+
+- 运行策略管理、功能开关、请求限流与渠道并发通过 handler 窄端口消费平台领域服务，由组合根注入与后台任务共享的实例。认证的账号展示能力独立注入，创作平台 HTTP 适配直接接收领域合同端口。策略和开关更新后继续刷新同一实例的读缓存。
+- 删除 `platform_bridge.go`、`generation_bridge.go`、`generation_registry_bridge.go`，本阶段 app 生产文件清单由 532 收紧至 529。生成宿主保留在既有引擎装配文件中，内部注册表消费者直接调用 generation。任务准入、计费、配额、媒体摄取和事务绑定沿用既有执行链。
+- handler service 棘轮由 159 收紧至 151 项，删除已解决的管理设置路由长函数豁免，并收紧视频提供方文件行数上限。媒体摄取条目随宿主迁移到引擎装配文件，额度保持原值。
+- 新增回归覆盖平台实例并发初始化、运行策略及功能开关缓存更新、匿名和普通用户拒绝、审计前后值、生成引擎单例与动态协议注册表。组合根 HTTP 回归确认管理请求更新的策略可由后台共享实例立即读取，创作平台端口测试覆盖身份来源、错误信封和准入失败。
+- 最终提交的 VM3 架构、handler/server/platform/generation/protocol、build、vet 与 app 定向验证结果记录于本批 Agent HUD 回执。
+- [ ] 浏览器确认运行策略及功能开关管理、认证会话、代理并发和生成任务。真实 PostgreSQL/Redis、跨进程及外部模型联调待执行。`internal/app` 全量测试按本批约束留待后续。
+
+## PR #9 · 提示词与画布端口接线
+
+- 提示词模板管理、个人提示词定制与画风资料库通过 handler 自有端口消费 prompts，由组合根注入管理员校验与审计。生成、项目及风格应用直接调用 prompts 域，删除 `prompts_bridge.go`。缺失管理员或审计依赖时拒绝管理操作。
+- 用户画布库、素材同步、历史恢复、分享、引用与镜头迁移、实时订阅及调试 CLI 通过窄端口接入。组合根装配带资源读取、配额、存储锁和命令服务宿主的 canvas 域；实时订阅复用既有 Hub。事务内的 Agent 写回、授权、配额和历史事件继续由既有执行链处理。删除 `canvas_bridge.go` 与实时 service 废弃别名，app 内部调用改为直接进入 canvas 域。
+- handler service 棘轮由 165 收紧至 159 项，app 生产文件清单由 534 收紧至 532。用户数据路由按资源、素材和画布职责拆分，删除两处已解决的长文件/长函数豁免，渠道路由长函数基线由 251 下调至 188。
+- VM3 预检已通过 prompts、canvas 全部子包、组合根、相关 handler 与 app 定向回归。新增回归覆盖模板创建/更新/删除审计、个人定制编译隔离、条件 GET、操作凭证与冲突响应、CLI 审批回执和实时订阅归属。最终 commit 的指定验收命令与实际输出记录在本批 Agent HUD 回执。
+- [ ] 浏览器人工验证模板管理、个人定制、风格资料、画布编辑/历史/分享、实时协作与 CLI。真实 PostgreSQL/Redis、浏览器多窗口及外部模型联调待执行。`internal/app` 全量测试按本批约束留待后续。
+
+## PR #9 · 工作台与认证端口接线
+
+- 工作台 HTTP 路由通过 `CurrentUserReader`、目录端口、任务端口和运行时策略端口接入。组合根装配工作台目录、管理员审计、资源访问签发和功能开关。项目归属、生成准入、模型选择、批次幂等及平台提交继续由现有创作平台适配器执行，纯参数和素材槽位转换进入工作台域。
+- 登录、注册、密码重置、会话、个人资料、头像及 LinuxDO/OIDC 回调通过认证端口直接调用 auth 域。认证宿主配置、短信实例和现有财务设置、导入调用所需的兼容入口收敛在既有 `auth_profile.go`。删除 `auth_bridge.go`、`workbench_bridge.go` 和无调用的 `profile_avatar.go`，app 生产文件清单由 537 收紧至 534。handler service 棘轮由 175 收紧至 165 项，并删除三处已解决的行数豁免。
+- VM3 预检已通过架构扫描、组合根、workbench/auth/identity 包测试、认证与工作台 handler 定向回归及 app 工作台定向回归。覆盖匿名与普通用户拒绝、会话展示、退出清理、OAuth 状态绑定与审计、功能开关、跨账号项目拒绝、任务幂等和素材槽位。最终 commit 的指定验收命令与实际输出记录在本批 Agent HUD 回执。
+- [ ] 浏览器人工确认登录注册、资料与头像修改、OIDC/LinuxDO 登录、工作台目录管理和生成提交。真实 PostgreSQL/Redis、外部身份提供方、邮件短信和真实模型联调待执行。`internal/app` 全量测试按本批约束留待后续。
+
+## PR #9 · 画布事件、工具与技能端口接线
+
+- 三条 HTTP 链路通过 handler 自有接口注入，`cmd/server` 组装普通技能、管理技能、工具和画布事件读面。删除 `canvas_events_bridge.go`、`tools_bridge.go`、`skills_bridge.go` 和已迁出管理权限、审计实现的 `admin_skills.go`，清理 service 中 43 个废弃再导出。handler service 棘轮从 185 收紧至 175 项，app 生产文件清单从 541 收紧至 537，删除技能路由长函数行数豁免。
+- 画布事件通过 `modelaccess` 和 `authz.Factory` 铸造只读账号身份，继续由命令服务在事务内授权，保留命令错误的 400、403、404 与 reason。工具创建在工具域执行预览资源归属、ready 和公开可见性校验。管理技能在域内校验权限并执行原审计顺序，审计失败继续向上传播。普通技能同步由组合根独立 worker 启动、排空和停止。
+- app 的非 HTTP 技能与工具调用直接构造对应域服务，使用原仓库、数据目录和 worker 依赖，保留精简 Service 测试夹具的行为。VM3 定向预检覆盖组合根 HTTP 注册、匿名和跨账号拒绝、事件参数和 reason、技能管理审计、工具资源引用保护及技能包文件编辑。最终提交的 gofmt、架构、handler/server/tools/skills/canvas、build、vet 结果由本批 Agent HUD 回执记录。未执行 `internal/app` 全量测试。
+- [ ] 浏览器人工确认技能安装、文件编辑、工具创建与预览、画布事件追赶。真实 PostgreSQL/Redis、多实例技能同步、GitHub 上游和真实模型联调仍待执行。
+
+## PR #9 · 灵感上新、通知与姿势库端口接线
+
+- 三条 HTTP 链路使用 handler 自有窄接口，由 `cmd/server` 装配域实现。删除 `inspiration_feed_bridge.go`、`notifications_bridge.go`、`pose_library_bridge.go` 及三个对应 service 别名文件。handler service 棘轮从 194 项收紧至 185 项，app 生产文件清单从 544 收紧至 541。
+- 灵感上新由组合根管理后台 worker 和同步锁，HTTP 与后台使用同一个域实例，排空阶段取消循环并等待退出。通知复用原认证和短信实例，保留插件启用校验、验证码生成、管理员审计及错误返回。姿势库通过注入的资源上传能力保留账号归属、幂等、失败重试和配额预留、提交、释放。
+- VM3 定向预检已通过组合根 HTTP 回归以及 auth、sms、poselibrary 全包测试，覆盖匿名和普通用户拒绝、管理员操作审计、灵感开关、姿势资源跨账号隔离、重复选用和真实落盘字节计费。新增通知和姿势域负例随代码入库。最终提交的架构、handler/server 和全仓 build、vet 验收结果由本批 Agent HUD 回执记录。
+- [ ] 浏览器人工确认灵感上新管理、短信和验证码策略、姿势库导入与画布选用。真实 PostgreSQL/Redis 多实例同步和真实短信供应商联调仍待执行。
+
+## PR #9 · 技能分类与个人子图预设端口接线
+
+- `skill_curation` 与 `user_submap_preset` 的 HTTP 入口改由 handler 自有窄接口接收域实现，鉴权通过 `CurrentUserReader` 获取当前用户。`cmd/server` 直接装配 `skills` 与 `canvas` 根门面，删除两个 app bridge 及对应 service 别名。
+- 个人预设的 owner 校验继续由 canvas 域执行，技能分类的管理权限、严格 JSON 解码与 revision 冲突语义沿用原契约。新增组合根 HTTP 回归覆盖匿名、普通用户、管理员、旧 revision 和跨账号修改、删除。
+- handler service 棘轮由 197 项收紧至 194 项，删除 `currentUser`、`registerSkillCurationRoutes`、`RegisterUserSubmapPresetRoutes` 三项。app 生产文件清单由 546 收紧至 544。
+- VM3 已通过整目录 gofmt、architecture/check-architecture-baseline 测试、`--base origin/main` 基线检查、handler/server/skills/canvas 全包测试、`go vet ./...` 与 `go build -p 4 ./...`。最终 handler 全包耗时 467.592 秒，两条链路的鉴权、严格请求解码、revision 冲突与跨账号预设隔离用例通过。未运行 `internal/app` 全量测试。
+- [ ] 浏览器人工确认技能分类管理与个人预设的创建、修改、删除。本次自动验证使用 SQLite，未执行这两条链路的真实 PostgreSQL 联调。
+
 ## PR #8 · 事件总线与浏览器媒体交付
 
 - 事件总线分层与 SSE 心跳已接线。待在 CDN 链路复测长时间空闲后重连、游标恢复及 ZIP 导出可解压性。

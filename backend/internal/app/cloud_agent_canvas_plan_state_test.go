@@ -1,18 +1,19 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"testing"
 
+	"bytes"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 )
 
 // canvasPlanStateFixture 构造一条走真实检查点事务的 canvas 多步写调用：
 // edit 是写、pwd 是读，编译后有两步；账本版本由参数决定成败。
-func canvasPlanStateFixture(t *testing.T, ledger *cloudAgentCanvasReadLedger) (*Service, *model.CloudAgentExecution, *cloudAgentRuntime, []byte) {
+func canvasPlanStateFixture(t *testing.T, ledger *canvasruntime.CanvasReadLedger) (*Service, *model.CloudAgentExecution, *cloudAgentRuntime, []byte) {
 	t.Helper()
 	s, db := canvasCommandFixture(t)
 	// 检查点事务会解析运行时策略；测试 Service 是字面量，需补上无 Redis 的协调器。
@@ -48,7 +49,7 @@ func requireCallsUnchanged(t *testing.T, before []byte, state *cloudAgentRuntime
 }
 
 func TestCanvasPlanStateAdvancesAfterSuccessfulCheckpoint(t *testing.T) {
-	fresh := &cloudAgentCanvasReadLedger{Version: cloudAgentReadFreshnessVersion, Revision: 1}
+	fresh := &canvasruntime.CanvasReadLedger{Version: canvasruntime.CloudAgentReadFreshnessVersion, Revision: 1}
 	s, run, state, callsBefore := canvasPlanStateFixture(t, fresh)
 	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
 	if err != nil {
@@ -80,7 +81,7 @@ func TestCanvasPlanStateAdvancesAfterSuccessfulCheckpoint(t *testing.T) {
 }
 
 func TestCanvasPlanStateUnchangedWhenCheckpointFails(t *testing.T) {
-	stale := &cloudAgentCanvasReadLedger{Version: cloudAgentReadFreshnessVersion + 1, Revision: 1}
+	stale := &canvasruntime.CanvasReadLedger{Version: canvasruntime.CloudAgentReadFreshnessVersion + 1, Revision: 1}
 	s, run, state, callsBefore := canvasPlanStateFixture(t, stale)
 	before := canvasPayloadJSON(t, s)
 	if err := s.checkpointCloudAgentToolCall(run, state, state.Calls[0], true); err != nil {

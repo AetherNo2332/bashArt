@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/model"
 )
@@ -20,7 +21,7 @@ type storyboardReceiptFixture struct {
 func newStoryboardReceiptFixture(t *testing.T, count int) *storyboardReceiptFixture {
 	t.Helper()
 	s, _, canvas := cloudAgentStoryboardFixture(t)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +36,7 @@ func newStoryboardReceiptFixture(t *testing.T, count int) *storyboardReceiptFixt
 	call := cloudAgentStoryboardCall(t, "canvas_create_storyboard", "receipt-create", map[string]any{
 		"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "receipt-board", "title": "回执测试", "rows": rows,
 	})
-	result, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy)
+	result, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, call, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func newStoryboardReceiptFixture(t *testing.T, count int) *storyboardReceiptFixt
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, storedRows, err := storyboardNodeFromDocument(doc, "receipt-board")
+	_, _, storedRows, err := storyboardagent.NodeFromDocument(doc, "receipt-board")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +59,7 @@ func (f *storyboardReceiptFixture) edit(t *testing.T, callID string, args map[st
 	}
 	args["nodeId"], args["snapshotHash"] = "receipt-board", cloudAgentCanvasHash(doc)
 	call := cloudAgentStoryboardCall(t, "storyboard", callID, args)
-	result, err := applyCloudAgentStoryboardMutation(f.service.repo, "user", f.canvas.ID, call, f.policy)
+	result, err := storyboardAdapter().ApplyMutation(f.service.repo, "user", f.canvas.ID, call, f.policy)
 	if err != nil {
 		t.Fatal(err)
 	}

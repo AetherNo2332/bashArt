@@ -152,7 +152,7 @@ func TestCloudAgentCanReadAndEditBatchTableRows(t *testing.T) {
 	if plan.Preview.Title != "确认修改批量创作表" || strings.Contains(plan.Preview.Description, "生成任务已提交") {
 		t.Fatalf("unexpected approval preview: %+v", plan.Preview)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestCloudAgentCanSetBatchTableGlobalPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

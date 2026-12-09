@@ -481,7 +481,7 @@ func TestResolveRunSkillsNewConversationIncludesPlatformGuide(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.dataDir = t.TempDir()
-	if err := s.EnsureBuiltinSkills(); err != nil {
+	if err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).EnsureBuiltinSkills(); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.EnsureBuiltinAgentSkillDefaults(); err != nil {

@@ -252,7 +252,7 @@ func (s *Service) runAgentToolOperationTask(op *model.AgentToolOperation, owner 
 		markFailed("运行已结束，本次调用没有产生回执")
 		return
 	}
-	session, _, loadErr := s.repo.CloudAgentPiSession(op.UserID, firstNonEmpty(current.ConversationID, current.ID))
+	session, _, loadErr := s.repo.CloudAgentPiSession(op.UserID, kernel.FirstNonEmpty(current.ConversationID, current.ID))
 	if loadErr != nil {
 		s.finishAgentToolOperation(op, owner, "pending", "工具执行暂时失败，等待恢复")
 		return

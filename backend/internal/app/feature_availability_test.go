@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"testing"
+	"yingce/backend/internal/plugincenter"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
@@ -13,10 +14,12 @@ import (
 	"gorm.io/gorm"
 )
 
+const featureAvailabilitySettingKey = "feature_availability"
+
 func TestFeatureAvailabilityDefaultsToDisableFrontendModels(t *testing.T) {
 	svc, _ := newFeatureAvailabilityTestService(t)
 
-	setting, err := svc.FeatureAvailability()
+	setting, err := svc.Platform().FeatureAvailability()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +41,7 @@ func TestFeatureAvailabilityLegacySettingKeepsCustomChannelsEnabled(t *testing.T
 		t.Fatal(err)
 	}
 
-	setting, err := svc.FeatureAvailability()
+	setting, err := svc.Platform().FeatureAvailability()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,10 +62,10 @@ func TestWelcomeAvailabilityCanBeDisabledAndReenabled(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		value := platform.DefaultFeatureAvailability()
 		value.WelcomeEnabled = enabled
-		if _, err := svc.UpdateFeatureAvailability(actor, value); err != nil {
+		if _, err := svc.Platform().UpdateFeatureAvailability(actor, value); err != nil {
 			t.Fatal(err)
 		}
-		setting, err := svc.FeatureAvailability()
+		setting, err := svc.Platform().FeatureAvailability()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,17 +80,17 @@ func TestUpdateFeatureAvailabilityPersistsAndAudits(t *testing.T) {
 	actor := &model.User{ID: "admin-1", Role: model.UserRoleAdmin}
 	want := FeatureAvailability{ShortDramaEnabled: false, TaskCenterEnabled: true, CreditsEnabled: false, CustomChannelsEnabled: true, PluginCenterEnabled: false, SystemPluginsVisibleToUsers: false}
 
-	setting, err := svc.UpdateFeatureAvailability(actor, want)
+	setting, err := svc.Platform().UpdateFeatureAvailability(actor, want)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !setting.Configured || setting.ShortDramaEnabled || !setting.TaskCenterEnabled || setting.CreditsEnabled || !setting.CustomChannelsEnabled || setting.PluginCenterEnabled || setting.SystemPluginsVisibleToUsers || setting.InspirationSourcesVisible {
 		t.Fatalf("UpdateFeatureAvailability() = %#v", setting)
 	}
-	if enabled, err := svc.FeatureEnabled(FeaturePluginCenter); err != nil || enabled {
+	if enabled, err := svc.Platform().FeatureEnabled(FeaturePluginCenter); err != nil || enabled {
 		t.Fatalf("FeatureEnabled(pluginCenter) = %v, %v", enabled, err)
 	}
-	if err := svc.RequireFeature(FeatureShortDrama); err == nil {
+	if err := svc.Platform().RequireFeature(FeatureShortDrama); err == nil {
 		t.Fatal("RequireFeature(shortDrama) error = nil")
 	} else {
 		var authErr *AuthError
@@ -107,17 +110,19 @@ func TestUpdateFeatureAvailabilityPersistsAndAudits(t *testing.T) {
 func TestPluginsForUserKeepsOfficialApplicationsAndHidesManagedPlugins(t *testing.T) {
 	svc, _ := newFeatureAvailabilityTestService(t)
 	admin := &model.User{ID: "admin-1", Role: model.UserRoleAdmin}
-	if _, err := svc.UpdateFeatureAvailability(admin, FeatureAvailability{
+	if _, err := svc.Platform().UpdateFeatureAvailability(admin, FeatureAvailability{
 		ShortDramaEnabled: true, TaskCenterEnabled: true, CreditsEnabled: true,
 		CustomChannelsEnabled: true, PluginCenterEnabled: true, SystemPluginsVisibleToUsers: false,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc.pluginRuntime = &pluginRuntime{plugins: map[string]pluginRecord{
-		"bundled":  {Source: "bundled", Metadata: protocol.Metadata{ID: "bundled", Name: "系统协议", Version: "1"}},
-		"uploaded": {Source: "uploaded", Metadata: protocol.Metadata{ID: "uploaded", Name: "自定义协议", Version: "1"}},
-		"app":      {Source: "bundled", Metadata: protocol.Metadata{ID: WorkflowPluginRunningHub, Name: "官方应用", Version: "1"}},
-	}}
+	svc.pluginRuntime = plugincenter.NewSnapshot([]pluginRecord{
+		{Source: "bundled", Metadata: protocol.Metadata{ID: "bundled", Name: "系统协议", Version: "1"}},
+
+		{Source: "uploaded", Metadata: protocol.Metadata{ID: "uploaded", Name: "自定义协议", Version: "1"}},
+
+		{Source: "bundled", Metadata: protocol.Metadata{ID: WorkflowPluginRunningHub, Name: "官方应用", Version: "1"}},
+	}, nil)
 
 	visibleToUser, err := svc.PluginsForUser(&model.User{ID: "user-1", Role: model.UserRoleUser})
 	if err != nil {
@@ -138,7 +143,7 @@ func TestPluginsForUserKeepsOfficialApplicationsAndHidesManagedPlugins(t *testin
 func TestCustomChannelTaskInputRequiresFeature(t *testing.T) {
 	svc, _ := newFeatureAvailabilityTestService(t)
 	actor := &model.User{ID: "admin-1", Role: model.UserRoleAdmin}
-	if _, err := svc.UpdateFeatureAvailability(actor, FeatureAvailability{ShortDramaEnabled: true, TaskCenterEnabled: true, CreditsEnabled: true, CustomChannelsEnabled: false}); err != nil {
+	if _, err := svc.Platform().UpdateFeatureAvailability(actor, FeatureAvailability{ShortDramaEnabled: true, TaskCenterEnabled: true, CreditsEnabled: true, CustomChannelsEnabled: false}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -168,7 +173,7 @@ func TestCustomChannelTaskInputRequiresFeature(t *testing.T) {
 func TestCreateTaskDoesNotClassifyCustomChannelAsMissingSystemModel(t *testing.T) {
 	svc, _ := newFeatureAvailabilityTestService(t)
 	actor := &model.User{ID: "admin-1", Role: model.UserRoleAdmin}
-	if _, err := svc.UpdateFeatureAvailability(actor, FeatureAvailability{ShortDramaEnabled: true, TaskCenterEnabled: true, CreditsEnabled: true, CustomChannelsEnabled: false, FrontendModelsEnabled: true}); err != nil {
+	if _, err := svc.Platform().UpdateFeatureAvailability(actor, FeatureAvailability{ShortDramaEnabled: true, TaskCenterEnabled: true, CreditsEnabled: true, CustomChannelsEnabled: false, FrontendModelsEnabled: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -192,7 +197,7 @@ func TestCreateTaskDoesNotClassifyCustomChannelAsMissingSystemModel(t *testing.T
 func TestTaskBillingOrderSkipsPricingWhenCreditsDisabled(t *testing.T) {
 	svc, _ := newFeatureAvailabilityTestService(t)
 	actor := &model.User{ID: "admin-1", Role: model.UserRoleAdmin}
-	if _, err := svc.UpdateFeatureAvailability(actor, FeatureAvailability{ShortDramaEnabled: true, TaskCenterEnabled: true, CreditsEnabled: false, CustomChannelsEnabled: true}); err != nil {
+	if _, err := svc.Platform().UpdateFeatureAvailability(actor, FeatureAvailability{ShortDramaEnabled: true, TaskCenterEnabled: true, CreditsEnabled: false, CustomChannelsEnabled: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -217,5 +222,5 @@ func newFeatureAvailabilityTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err := db.AutoMigrate(&model.SystemSetting{}, &model.AdminAuditEvent{}); err != nil {
 		t.Fatal(err)
 	}
-	return New(repository.New(db), t.TempDir()), db
+	return injectFinanceTestRuntime(t, New(repository.New(db), t.TempDir())), db
 }

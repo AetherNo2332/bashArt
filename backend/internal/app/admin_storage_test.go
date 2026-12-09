@@ -151,6 +151,7 @@ func TestRequireStorageWritableReturnsUntypedNilWhenWritable(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := New(repository.New(db), t.TempDir())
+	injectStorageTestRuntime(t, svc)
 	if err := svc.RequireStorageWritable("user-1"); err != nil {
 		t.Fatalf("RequireStorageWritable(user-1) = %#v, want untyped nil when under limit", err)
 	}

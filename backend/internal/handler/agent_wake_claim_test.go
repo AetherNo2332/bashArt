@@ -101,7 +101,7 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 		}
 		c.Next()
 	})
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	server := httptest.NewServer(router)
 	defer server.Close()
 	request := service.CloudAgentRequest{CanvasID: "claim-canvas", Prompt: "Add the authorized recovery test note.", Model: "text-e2e", ChannelID: "sdk-text", ChannelModelKey: "text-e2e", PermissionMode: "auto", ContextScope: []string{"canvas"}, IdempotencyKey: "wake-claim-recovery"}
@@ -122,8 +122,14 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 	if err := json.Unmarshal([]byte(admitted.StateJSON), &stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored.Canonical.SystemPrompt != winner.snapshot.Canonical.SystemPrompt {
-		t.Fatalf("claim changed frozen policy: stored=%x snapshot=%x", sha256.Sum256([]byte(stored.Canonical.SystemPrompt)), sha256.Sum256([]byte(winner.snapshot.Canonical.SystemPrompt)))
+	var snapshotCanonical struct {
+		SystemPrompt string `json:"systemPrompt"`
+	}
+	if err := json.Unmarshal(winner.snapshot.Canonical, &snapshotCanonical); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Canonical.SystemPrompt != snapshotCanonical.SystemPrompt {
+		t.Fatalf("claim changed frozen policy: stored=%x snapshot=%x", sha256.Sum256([]byte(stored.Canonical.SystemPrompt)), sha256.Sum256([]byte(snapshotCanonical.SystemPrompt)))
 	}
 	t.Logf("claim policy equals persisted policy: bytes=%d sha256=%x", len(stored.Canonical.SystemPrompt), sha256.Sum256([]byte(stored.Canonical.SystemPrompt)))
 	assertWakeClaimLease(t, db, winner, 1)

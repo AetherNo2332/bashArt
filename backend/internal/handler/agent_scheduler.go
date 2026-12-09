@@ -1,14 +1,15 @@
 package handler
 
 import (
-	"github.com/gin-gonic/gin"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
 	"yingce/backend/internal/service"
 )
 
-func registerAgentSchedulerAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAgentSchedulerAdminRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AgentSchedulerAdminPort, toolCount int) {
 	r.GET("/admin/settings/agent-scheduler", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -18,10 +19,10 @@ func registerAgentSchedulerAdminRoutes(r *gin.RouterGroup, svc *service.Service)
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"setting": setting, "toolCount": service.CloudAgentToolCount()})
+		ok(c, gin.H{"setting": setting, "toolCount": toolCount})
 	})
 	r.PUT("/admin/settings/agent-scheduler", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -40,7 +41,7 @@ func registerAgentSchedulerAdminRoutes(r *gin.RouterGroup, svc *service.Service)
 		ok(c, gin.H{"setting": setting})
 	})
 	r.GET("/admin/settings/agent-scheduler/status", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return

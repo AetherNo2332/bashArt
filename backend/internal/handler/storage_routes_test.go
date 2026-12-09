@@ -12,8 +12,8 @@ func TestStorageConnectionTestRoutesAreRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	group := router.Group("/api")
-	RegisterAdminRoutes(group, &service.Service{})
-	RegisterUserDataRoutes(group, &service.Service{})
+	RegisterAdminRoutes(group, testAdminRoutes(&service.Service{})...)
+	RegisterUserDataRoutes(group, &service.Service{}, UserDataPorts{}, nil)
 	wanted := map[string]bool{
 		"POST /api/admin/settings/oss/test": false,
 		"POST /api/settings/oss/test":       false,

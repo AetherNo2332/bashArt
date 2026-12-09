@@ -3,6 +3,7 @@ package app
 import (
 	"reflect"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/canvas/capability"
 )
@@ -47,7 +48,7 @@ func TestCloudAgentStoryboardReadExposesVisibleColumns(t *testing.T) {
 	// canvas_read_storyboard wraps the projected storyboard state, so the tool
 	// result must carry the same normalized columns.
 	view := map[string]any{"snapshotHash": "hash", "nodes": []any{map[string]any{"title": "分镜", "storyboard": cloudAgentStoryboardState(legacy, 0, cloudAgentProjectionDetail)}}}
-	result, err := cloudAgentStoryboardReadResult(view, "storyboard-1")
+	result, err := storyboardagent.ReadResult(view, "storyboard-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestCloudAgentCreateStoryboardUsesDefaultColumns(t *testing.T) {
 		"title":        "默认列分镜",
 		"rows":         []map[string]any{{"durationSeconds": 3.0, "plotDescription": "雨夜开场"}},
 	})
-	plan, err := prepareCloudAgentStoryboardCreate(s.repo, "user", canvas.ID, call)
+	plan, err := storyboardAdapter().PrepareCreate(s.repo, "user", canvas.ID, call)
 	if err != nil {
 		t.Fatal(err)
 	}

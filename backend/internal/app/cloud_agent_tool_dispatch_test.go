@@ -84,7 +84,7 @@ func TestCloudAgentToolTableMatchesRuntimeDispatch(t *testing.T) {
 // 的 range 中实际传给 add(name, …) 的注册名。无 add 调用的循环不构成注册。
 func cloudAgentRegisteredToolNames(t *testing.T) []string {
 	t.Helper()
-	file := parseCloudAgentFile(t, "cloud_agent_tool_compile.go")
+	file := parseCloudAgentFile(t, "../canvas/agentadapter/canvasruntime/tool_compile.go")
 	batch := parseCloudAgentFile(t, "cloud_agent_batch_tool_compile.go")
 	file.Decls = append(file.Decls, batch.Decls...)
 	names := map[string]bool{}

@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 )
 
 // cloudAgentQueryModels 是 model_list 的入口：单意图查询与分镜多行查询共用一套结果
 // 合同与分页校验；多行查询只按真实行意图分组，不丢行也不吞掉行级问题。
 func (s *Service) cloudAgentQueryModels(userID, canvasID, arguments string) (any, error) {
 	var args cloudAgentModelIntentArgs
-	if err := decodeCloudAgentJSONObject(arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	options, err := parseCloudAgentModelQueryOptions(args.View, args.Offset, args.Limit, args.DetailSelectionIDs)

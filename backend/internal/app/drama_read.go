@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
 
 	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
@@ -335,7 +336,7 @@ func dramaModelLabels(models DramaModels) map[string]string {
 func dramaJobTaskView(task *model.Task, labels map[string]string) *DramaJobTaskView {
 	view := &DramaJobTaskView{
 		ID: task.ID, Status: string(task.Status), Stage: task.Stage, Operation: task.Operation, Model: task.Model,
-		ModelLabel: firstNonEmpty(labels["l:"+task.LogicalModelID], labels["m:"+task.Model], task.Model),
+		ModelLabel: kernel.FirstNonEmpty(labels["l:"+task.LogicalModelID], labels["m:"+task.Model], task.Model),
 		Prompt:     truncateRunes(task.Prompt, 6000), Params: map[string]string{}, Error: task.Error, MediaStage: task.MediaStage,
 		CreatedAt: task.CreatedAt.Format(time.RFC3339),
 	}
@@ -488,7 +489,7 @@ func (s *Service) fillDramaSummaryInbox(project *model.Project, productionRow *m
 			}
 		}
 		// Title 只放名称，前端按原因把同类失败折叠成一组，不再逐条重复“参考图生成失败”。
-		summary.Inbox = append(summary.Inbox, DramaInboxItem{ID: "cast:" + cast.ID, Kind: "cast_failed", Severity: "error", Title: cast.Name, Detail: firstNonEmpty(truncateRunes(castErrors[cast.ID], 240), "参考图生成失败"), CastID: cast.ID, CastKind: cast.Kind})
+		summary.Inbox = append(summary.Inbox, DramaInboxItem{ID: "cast:" + cast.ID, Kind: "cast_failed", Severity: "error", Title: cast.Name, Detail: kernel.FirstNonEmpty(truncateRunes(castErrors[cast.ID], 240), "参考图生成失败"), CastID: cast.ID, CastKind: cast.Kind})
 	}
 	failedSegments, err := s.repo.FailedDramaSegments(project.ID, dramaInboxShotLimit)
 	if err != nil {

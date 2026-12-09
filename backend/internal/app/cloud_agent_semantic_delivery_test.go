@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/model"
 )
 
@@ -15,8 +16,8 @@ func TestReplaySizeFieldWriteKeepsCanonicalGenerationContract(t *testing.T) {
 	if _, err := cloudAgentReadCanvasCommand(s.repo, "user", state, canvasCommandCall(t, "cat ./video-1/size.txt", ""), s); err != nil {
 		t.Fatal(err)
 	}
-	models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
-	plan, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, "edit ./video-1/size.txt 9:16", ""), &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: models})
+	models := newCloudAgentNodeModels(s, s.repo, "user")
+	plan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, "edit ./video-1/size.txt 9:16", ""), &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Ledger: state.CanvasRead, RequireRead: true, Models: models})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,15 +74,15 @@ func TestReplayParamsReadWritePreservesHiddenValues(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
-			context := &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: models}
+			models := newCloudAgentNodeModels(s, s.repo, "user")
+			context := &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Ledger: state.CanvasRead, RequireRead: true, Models: models}
 			var planned map[string]any
 			value := `{"transparentBackground":true}`
 			if clear {
 				value = `{}`
 			}
 			if strings.HasSuffix(channel, "command") {
-				plan, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, `edit ./video-1/params.json '`+value+`'`, ""), context)
+				plan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, `edit ./video-1/params.json '`+value+`'`, ""), context)
 				if stale {
 					if err == nil {
 						t.Fatal("concurrent hidden parameter change was ignored")
@@ -105,7 +106,7 @@ func TestReplayParamsReadWritePreservesHiddenValues(t *testing.T) {
 				}
 				planned = plan.Document
 			}
-			parameters, _ := readCanvasNodeRawImageParameters(creationMaps(planned["nodes"])[0])
+			parameters, _ := canvasruntime.ReadCanvasNodeRawImageParameters(creationMaps(planned["nodes"])[0])
 			wantVisible := any(true)
 			if clear {
 				wantVisible = nil
@@ -136,7 +137,7 @@ func TestReplayHiddenExtensionDoesNotAuthorizeWholeNodeOperation(t *testing.T) {
 	if state.CanvasRead.Targets["submap-1__text-1"] != "" {
 		t.Fatal("unseen extension authorized whole-node operation")
 	}
-	_, err = prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, "rm ./submap-1/text-1/", ""), &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true})
+	_, err = canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, "rm ./submap-1/text-1/", ""), &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Ledger: state.CanvasRead, RequireRead: true})
 	if err == nil {
 		t.Fatal("whole-node delete accepted unseen extension")
 	}
@@ -163,8 +164,8 @@ func TestReplaySizeReadRejectsCanonicalChanges(t *testing.T) {
 			if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 				t.Fatal(err)
 			}
-			models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
-			_, err = prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, "edit ./video-1/size.txt 9:16", ""), &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: models})
+			models := newCloudAgentNodeModels(s, s.repo, "user")
+			_, err = canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, "edit ./video-1/size.txt 9:16", ""), &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Ledger: state.CanvasRead, RequireRead: true, Models: models})
 			if err == nil {
 				t.Fatal("canonical value changed after read but replacement was allowed")
 			}
@@ -260,14 +261,14 @@ func TestReplayCompleteIDReadAllowsCreationWithoutWholeNodeRead(t *testing.T) {
 			if _, err := cloudAgentReadCanvasState(s.repo, "user", state, piAgentTestCall("read", "canvas_get_state", `{"view":"edit","connections":"incident"}`), s); err != nil {
 				t.Fatal(err)
 			}
-			if state.CanvasRead == nil || state.CanvasRead.Globals[cloudAgentReadSetGlobalIDUniqueness] == "" {
+			if state.CanvasRead == nil || state.CanvasRead.Globals[canvasruntime.CloudAgentReadSetGlobalIDUniqueness] == "" {
 				t.Fatal("complete ID list was not accounted independently of authored content")
 			}
 			if !empty && state.CanvasRead.Targets["video-1"] != "" {
 				t.Fatal("hidden content granted whole-node access")
 			}
 			call := piAgentTestCall("create", "canvas_apply_ops", `{"ops":[{"type":"add_node","id":"new-node","nodeType":"text","content":"new content"}]}`)
-			if _, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", call, &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true}); err != nil {
+			if _, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", call, &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Ledger: state.CanvasRead, RequireRead: true}); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -311,10 +312,10 @@ func TestReplayModelSwitchUsesSameParameterPolicyAcrossWriteChannels(t *testing.
 	for _, channel := range []string{"command", "ops"} {
 		t.Run(channel, func(t *testing.T) {
 			s, _, _, token := replayImageTransitionFixture(t)
-			context := &cloudAgentCanvasWriteContext{Models: &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}}
+			context := &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Models: newCloudAgentNodeModels(s, s.repo, "user")}
 			var doc map[string]any
 			if channel == "command" {
-				plan, err := prepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, "edit ./video-1/model.txt "+token, ""), context)
+				plan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, "edit ./video-1/model.txt "+token, ""), context)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -331,7 +332,7 @@ func TestReplayModelSwitchUsesSameParameterPolicyAcrossWriteChannels(t *testing.
 				doc = plan.Document
 			}
 			node := creationMaps(doc["nodes"])[0]
-			parameters, err := readCanvasNodeRawImageParameters(node)
+			parameters, err := canvasruntime.ReadCanvasNodeRawImageParameters(node)
 			if err != nil {
 				t.Fatal(err)
 			}

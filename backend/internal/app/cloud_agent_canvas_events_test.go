@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/commands"
+	previs "yingce/backend/internal/canvas/previs"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/prompts"
 )
@@ -127,13 +129,13 @@ func TestCloudAgentCanvasPatchesPersistDraftSubmissionAndAllTerminalStates(t *te
 			}
 			completion := agentCanvasPatchForOperation(t, state, "generate_media_complete")
 			compChanges := agentCanvasEventChangeSet(t, completion)
-			draftRev := int64(numberValue(draft["revision"], 0))
-			subRev := int64(numberValue(submission["revision"], 0))
-			compRev := int64(numberValue(completion["revision"], 0))
+			draftRev := int64(previs.NumberValue(draft["revision"], 0))
+			subRev := int64(previs.NumberValue(submission["revision"], 0))
+			compRev := int64(previs.NumberValue(completion["revision"], 0))
 			if draftRev < 1 || subRev != draftRev+1 || compRev != subRev+1 {
 				t.Fatalf("discontinuous Agent revision: draft=%v submit=%v complete=%v", draft["revision"], submission["revision"], completion["revision"])
 			}
-			history, err := s.CanvasHistory("user", "agent-canvas")
+			history, err := s.Canvas().CanvasHistory("user", "agent-canvas")
 			if err != nil || len(history.Snapshots) == 0 || history.CurrentRevision != compRev {
 				t.Fatalf("Agent save did not retain history/revision: %+v %v", history, err)
 			}
@@ -237,7 +239,7 @@ func TestCloudAgentCanvasOperationTraceSharesToolCallID(t *testing.T) {
 	if err = s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
-	args.SnapshotHash = cloudAgentCanvasHash(doc)
+	args.SnapshotHash = canvasruntime.CloudAgentCanvasHash(doc)
 	run, state := agentMediaRun(t, s, args, "auto")
 	call := cloudAgentCall{ID: "canvas-call"}
 	call.Function.Name = "canvas_apply_ops"

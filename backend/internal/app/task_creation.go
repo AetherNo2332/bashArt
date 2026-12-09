@@ -9,6 +9,7 @@ import (
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	taskmod "yingce/backend/internal/task"
+	"yingce/backend/internal/tools"
 )
 
 // Internal admission constraints are not JSON fields. Callers cannot select a
@@ -101,7 +102,7 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		req.creationPrepare.Order = billingOrder
 		return &task, nil
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
@@ -116,11 +117,11 @@ type creationHost struct {
 }
 
 func (h creationHost) RequireFeatures(userID, projectID, taskType, operation, workbenchKind string, input map[string]any) error {
-	return h.service.requireTaskGenerationFeatures(userID, projectID, taskType, operation, workbenchKind, input)
-}
-
-func (h creationHost) PrepareEcommerceWorkbench(userID string, input map[string]any, prompt string) (string, error) {
-	return h.service.prepareEcommerceWorkbenchTask(userID, input, prompt)
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	return h.service.RequireTaskGenerationFeaturesRaw(userID, projectID, taskType, operation, workbenchKind, raw)
 }
 
 func (h creationHost) PrepareEcommerceModel(input map[string]any) error {
@@ -172,7 +173,7 @@ func (h creationHost) ValidateCapability(input map[string]any) error {
 }
 
 func (h creationHost) ActiveTaskLimit() (int, error) {
-	policy, err := h.service.RuntimePolicy()
+	policy, err := h.service.Platform().RuntimePolicy()
 	if err != nil {
 		return 0, err
 	}
@@ -184,7 +185,7 @@ func (h creationHost) ActiveTaskCount(userID string) (int64, error) {
 }
 
 func (h creationHost) RequireStorageCapacity(userID, taskType string) error {
-	policy, err := h.service.RuntimePolicy()
+	policy, err := h.service.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}
@@ -219,7 +220,7 @@ func (s *Service) validateTaskPromptMentions(userID, taskType, prompt string, in
 type mentionHost struct{ service *Service }
 
 func (h mentionHost) ResolveToolMentionTokens(userID, mode, prompt string) error {
-	_, err := h.service.ResolveToolMentionTokens(userID, mode, prompt)
+	_, err := tools.New(h.service.repo, h.service.repo).ResolveToolMentionTokens(userID, mode, prompt)
 	return err
 }
 
@@ -307,9 +308,9 @@ func applyRoutedProviderSelection(input map[string]any, routed *RoutedModel) map
 	providerModelKey := routed.ChannelModel.ProviderModelKey
 	if routed.PriceTier != nil {
 		nextConfig["priceTierId"] = routed.PriceTier.ID
-		providerModelKey = firstNonEmpty(routed.PriceTier.ProviderModelKey, providerModelKey)
+		providerModelKey = kernel.FirstNonEmpty(routed.PriceTier.ProviderModelKey, providerModelKey)
 	}
-	nextConfig["providerModelKey"] = firstNonEmpty(providerModelKey, routed.ChannelModel.ModelKey)
+	nextConfig["providerModelKey"] = kernel.FirstNonEmpty(providerModelKey, routed.ChannelModel.ModelKey)
 	if routed.Intent.Capability == "image" && routed.CapabilitySpec.ImageParameters != nil {
 		nextConfig["imageParameters"] = maps.Clone(routed.Intent.Options)
 		for _, key := range []string{"size", "quality", "imageResolution", "transparentBackground", "count"} {
@@ -363,7 +364,7 @@ func (h textReplayHost) ProtectSecrets(input map[string]any) error {
 }
 
 func (h textReplayHost) CreateWithinQuota(value *model.Task) error {
-	policy, err := h.service.RuntimePolicy()
+	policy, err := h.service.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}
@@ -395,7 +396,7 @@ func (s *Service) requireCustomChannelsForTaskInput(input map[string]any) error 
 	if !taskInputUsesCustomChannel(input) {
 		return nil
 	}
-	return s.RequireFeature(FeatureCustomChannels)
+	return s.Platform().RequireFeature(FeatureCustomChannels)
 }
 
 // resolveSystemChannelModelSelection 是系统渠道任务的 admission 边界。
@@ -584,7 +585,7 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 	nextConfig["model"] = channelModel.ModelKey
 	nextConfig["channelModelKey"] = channelModel.ModelKey
 	nextConfig["priceTierId"] = priceTier.ID
-	nextConfig["providerModelKey"] = firstNonEmpty(priceTier.ProviderModelKey, channelModel.ProviderModelKey, channelModel.ModelKey)
+	nextConfig["providerModelKey"] = kernel.FirstNonEmpty(priceTier.ProviderModelKey, channelModel.ProviderModelKey, channelModel.ModelKey)
 	nextConfig["interfaceType"], nextConfig["apiFormat"] = string(channelModel.Protocol), channelAPIFormatForProtocol(channel.APIFormat, channelModel.Protocol)
 	recordPreparedSystemChannel(*channel, *channelModel, prep...)
 	return input, nil

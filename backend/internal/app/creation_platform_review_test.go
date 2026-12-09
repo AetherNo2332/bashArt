@@ -102,7 +102,7 @@ func TestPlatformSnapshotRevisionNeverNewerThanState(t *testing.T) {
 // 不同价格线路随机选线时，未变化的价格目录与生成规格必须得到相同报价签名。
 func TestPlatformQuoteStableAcrossDifferentPriceRoutes(t *testing.T) {
 	f := newPlatformImageFixture(t)
-	if _, err := f.svc.UpdateFeatureAvailability(&model.User{ID: "admin", Role: model.UserRoleAdmin}, FeatureAvailability{TaskCenterEnabled: true, CreditsEnabled: true, FrontendModelsEnabled: true}); err != nil {
+	if _, err := f.svc.Platform().UpdateFeatureAvailability(&model.User{ID: "admin", Role: model.UserRoleAdmin}, FeatureAvailability{TaskCenterEnabled: true, CreditsEnabled: true, FrontendModelsEnabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	// 第二条线路能力相同、价格不同。
@@ -146,12 +146,12 @@ func TestPlatformQuoteStableAcrossDifferentPriceRoutes(t *testing.T) {
 func TestPlatformSameKeyLoserReplaysWinnerWhenPrepareRejects(t *testing.T) {
 	f := newPlatformImageFixture(t)
 	actor := &model.User{ID: "admin", Role: model.UserRoleAdmin}
-	policy, err := f.svc.RuntimePolicy()
+	policy, err := f.svc.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
 	policy.Task.ActiveTaskLimit = 1
-	if _, err := f.svc.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := f.svc.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
 	p := f.svc.CreationPlatform()

@@ -1,22 +1,27 @@
 package app
 
 import (
-	"encoding/json"
 	"errors"
-	"strings"
 
-	"yingce/backend/internal/canvas/capability"
-	"yingce/backend/internal/model"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/repository"
 )
 
-// The model protocol belongs to the authenticated Agent boundary. Domain
-// capabilities receive ordinary canvas selections, never user-bound tokens.
-type cloudAgentNodeModels struct {
+type cloudAgentNodeModels = canvasruntime.NodeModels
+
+type cloudAgentNodeModelHost struct {
 	service *Service
 	repo    *repository.Repository
 	userID  string
-	views   map[string]map[string]any
+}
+
+func newCloudAgentNodeModels(service *Service, repo *repository.Repository, userID string) *cloudAgentNodeModels {
+	var host canvasruntime.NodeModelHost
+	if service != nil {
+		host = &cloudAgentNodeModelHost{service: service, repo: repo, userID: userID}
+	}
+	projection := newCloudAgentNodeProjectionHost(repo, userID, service)
+	return canvasruntime.NewNodeModels(host, projection)
 }
 
 func firstCloudAgentNodeModels(models []*cloudAgentNodeModels) *cloudAgentNodeModels {
@@ -26,13 +31,13 @@ func firstCloudAgentNodeModels(models []*cloudAgentNodeModels) *cloudAgentNodeMo
 	return nil
 }
 
-func (m *cloudAgentNodeModels) resolve(token, mode string) (*model.ChannelModel, error) {
+func (m *cloudAgentNodeModelHost) Resolve(token, mode string) (*canvasruntime.NodeModelRecord, error) {
 	if m == nil || m.service == nil || m.repo == nil {
 		return nil, cloudAgentModelQueryRequired("model", "节点选模缺少服务上下文，请重新查询模型")
 	}
 	selection, err := m.service.resolveCloudAgentSelectionID(m.userID, token, m.repo)
 	if err != nil {
-		var field *cloudAgentFieldArgumentError
+		var field *canvasruntime.FieldArgumentError
 		if errors.As(err, &field) {
 			return nil, cloudAgentFieldError("model", field.Issue, err.Error())
 		}
@@ -48,136 +53,38 @@ func (m *cloudAgentNodeModels) resolve(token, mode string) (*model.ChannelModel,
 	if mode == "" || record.Capability != mode {
 		return nil, cloudAgentFieldError("model", "capability_mismatch", "所选模型不适用于目标节点的生成模式，请按节点类型重新查询 model_list")
 	}
-	return record, nil
+	return &canvasruntime.NodeModelRecord{
+		ID: record.ID, ChannelID: record.ChannelID, ModelKey: record.ModelKey,
+		DisplayName: record.DisplayName, ChannelLabel: record.ChannelLabel,
+	}, nil
 }
 
-func applyCloudAgentNodePatch(node map[string]any, d capability.Descriptor, patch map[string]any, models *cloudAgentNodeModels) error {
-	normalized, record, err := normalizeCloudAgentNodeModelPatch(node, d, patch, models)
+func (m *cloudAgentNodeModelHost) IssueSelectionID(channelModelID string) (string, error) {
+	return m.service.issueCloudAgentSelectionID(m.userID, cloudAgentSelection{ChannelModelID: channelModelID})
+}
+
+func (m *cloudAgentNodeModelHost) ChannelModelByKey(channelID, modelKey string) (*canvasruntime.NodeModelRecord, error) {
+	if m == nil || m.repo == nil {
+		return nil, cloudAgentModelQueryRequired("model", "节点选模缺少服务上下文，请重新查询模型")
+	}
+	record, err := m.repo.ChannelModelByKey(channelID, modelKey)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	staged, err := canvasCommandCloneDocument(node)
-	if err != nil {
-		return err
-	}
-	var baseParams map[string]any
-	if _, changing := patch["params"]; changing {
-		baseParams, err = readCanvasNodeRawImageParameters(node)
-		if err != nil {
-			return err
-		}
-	}
-	if err := d.ApplyPatch(staged, normalized); err != nil {
-		return cloudAgentFieldError("patch", "invalid_value", err.Error())
-	}
-	if _, changed := patch["model"]; changed {
-		meta := cloudAgentNodeMetadata(staged)
-		delete(meta, "logicalModelId")
-		delete(meta, "channelId")
-		delete(meta, "channelModelKey")
-		if record != nil {
-			meta["channelId"], meta["channelModelKey"] = record.ChannelID, record.ModelKey
-		} else {
-			delete(meta, "model")
-		}
-	}
-	if err := normalizeCloudAgentProjectedPatch(staged, d, patch, baseParams, models); err != nil {
-		return err
-	}
-	for key := range node {
-		delete(node, key)
-	}
-	for key, value := range staged {
-		node[key] = value
-	}
-	return nil
+	return &canvasruntime.NodeModelRecord{
+		ID: record.ID, ChannelID: record.ChannelID, ModelKey: record.ModelKey,
+		DisplayName: record.DisplayName, ChannelLabel: record.ChannelLabel,
+	}, nil
 }
 
-func cloudAgentNodeModelPatchSchema(key string, definition map[string]any) map[string]any {
-	switch key {
-	case "model":
-		definition = map[string]any{"type": "string", "description": "原样复制 model_list 返回的 selectionId；空字符串清除显式选择，省略则保留。不得传渠道编号、模型键或模型名。"}
-	case "generationSpec":
-		if properties, ok := definition["properties"].(map[string]any); ok {
-			delete(properties, "modelSelection")
-		}
-		definition["description"] = "生成参数与引用合同；保留当前模型，换模使用同级 model 字段的 selectionId。"
-	}
-	return definition
+func (m *cloudAgentNodeModelHost) IsMissing(err error) bool {
+	return m.repo.IsMissing(err)
 }
 
-func normalizeCloudAgentNodeModelPatch(node map[string]any, d capability.Descriptor, patch map[string]any, models *cloudAgentNodeModels) (map[string]any, *model.ChannelModel, error) {
-	raw, err := json.Marshal(patch)
-	if err != nil {
-		return nil, nil, err
-	}
-	normalized := map[string]any{}
-	if err := json.Unmarshal(raw, &normalized); err != nil {
-		return nil, nil, err
-	}
-	var record *model.ChannelModel
-	value, changing := normalized["model"]
-	if changing {
-		token, ok := value.(string)
-		if !ok {
-			return nil, nil, cloudAgentFieldError("model", "invalid_value", "model 必须为 selectionId 字符串；清除显式模型请传空字符串")
-		}
-		if token != "" {
-			record, err = models.resolve(token, cloudAgentNodeModelMode(node, d, normalized))
-			if err != nil {
-				return nil, nil, err
-			}
-			normalized["model"] = record.ChannelID + "::" + record.ModelKey
-		} else {
-			normalized["model"] = ""
-		}
-	}
-	if spec, ok := normalized["generationSpec"].(map[string]any); ok {
-		if _, exists := spec["modelSelection"]; exists {
-			return nil, nil, cloudAgentModelQueryRequired("generationSpec.modelSelection", "Agent 不能直接写模型身份；请在 model 字段传入 model_list 的 selectionId")
-		}
-		meta, _ := node["metadata"].(map[string]any)
-		if selection := cloudAgentStoredNodeSelection(meta); selection != nil {
-			spec["modelSelection"] = selection
-		}
-		if changing {
-			delete(spec, "modelSelection")
-			if record != nil {
-				spec["modelSelection"] = map[string]any{"kind": "channel", "channelId": record.ChannelID, "modelKey": record.ModelKey}
-			}
-		}
-	}
-	return normalized, record, nil
-}
+var applyCloudAgentNodePatch = canvasruntime.ApplyCloudAgentNodePatch
+var normalizeCloudAgentNodeModelPatch = canvasruntime.NormalizeCloudAgentNodeModelPatch
+var cloudAgentNodeModelPatchSchema = canvasruntime.CloudAgentNodeModelPatchSchema
+var cloudAgentNodeModelMode = canvasruntime.CloudAgentNodeModelMode
+var cloudAgentStoredNodeSelection = canvasruntime.CloudAgentStoredNodeSelection
 
-func cloudAgentNodeModelMode(node map[string]any, d capability.Descriptor, patch map[string]any) string {
-	if d.GenerationMode != "" {
-		return d.GenerationMode
-	}
-	if d.Type != "config" {
-		return ""
-	}
-	if value, exists := patch["generationMode"]; exists {
-		return stringValue(value)
-	}
-	meta, _ := node["metadata"].(map[string]any)
-	return stringValue(meta["generationMode"])
-}
-
-func cloudAgentStoredNodeSelection(meta map[string]any) map[string]any {
-	if spec, exists := meta["generationSpec"].(map[string]any); exists {
-		selection, _ := spec["modelSelection"].(map[string]any)
-		return selection
-	}
-	if logical := strings.TrimSpace(stringValue(meta["logicalModelId"])); logical != "" {
-		return map[string]any{"kind": "logical", "logicalModelId": logical}
-	}
-	channel, key := stringValue(meta["channelId"]), stringValue(meta["channelModelKey"])
-	if channel == "" {
-		channel, key, _ = strings.Cut(stringValue(meta["model"]), "::")
-	}
-	if channel == "" && key == "" {
-		return nil
-	}
-	return map[string]any{"kind": "channel", "channelId": channel, "modelKey": key}
-}
+var _ canvasruntime.NodeModelHost = (*cloudAgentNodeModelHost)(nil)

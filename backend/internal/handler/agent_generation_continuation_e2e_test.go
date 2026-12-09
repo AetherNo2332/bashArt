@@ -70,7 +70,7 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 	repo := repository.New(db)
 	svc := service.New(repo, t.TempDir())
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() {
 		runtimeService = previous
 		provider.releaseAll()
@@ -83,8 +83,8 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 	})
 	svc.StartWorker()
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), svc)
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db, svc))
+	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	server := httptest.NewServer(router)
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)

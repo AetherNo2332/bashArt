@@ -10,6 +10,7 @@ import (
 	"time"
 
 	cp "yingce/backend/internal/creationplatform"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 
@@ -440,7 +441,7 @@ func TestPlatformQuoteAuthorizationAndBillingStates(t *testing.T) {
 // S2-D2：容量不足在计费冻结前被拒绝，任务、订单、回执和账本都不留下记录。
 func TestPlatformCapacityRejectionLeavesNoWrites(t *testing.T) {
 	platformDialects(t, func(t *testing.T, f *platformImageFixture) {
-		limit := gigabytes(defaultRuntimePolicy().Resource.StoredFileGB)
+		limit := kernel.Gigabytes(platform.DefaultRuntimePolicy().Resource.StoredFileGB)
 		if err := f.db.Model(&model.Resource{}).Where("id = ?", "ref-a").Update("size", limit).Error; err != nil {
 			t.Fatal(err)
 		}

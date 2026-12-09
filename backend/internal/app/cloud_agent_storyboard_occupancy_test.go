@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
@@ -47,8 +48,8 @@ func TestAgentStoryboardOutputBindingChecksDurableOccupancy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	args := cloudAgentStoryboardEditArgs{SnapshotHash: cloudAgentCanvasHash(doc), NodeID: "board", RowID: "row", Action: "bind_output", OutputMode: "video", OutputNodeID: "output"}
-	if _, err = prepareCloudAgentStoryboardReferenceEdit(s.repo, "user", "agent-canvas", args); err == nil {
+	args := storyboardagent.EditArgs{SnapshotHash: cloudAgentCanvasHash(doc), NodeID: "board", RowID: "row", Action: "bind_output", OutputMode: "video", OutputNodeID: "output"}
+	if _, err = storyboardAdapter().PrepareReferenceEdit(s.repo, "user", "agent-canvas", args); err == nil {
 		t.Fatal("有活动任务的分镜行接受了新的产物归属")
 	} else {
 		var fieldErr *cloudAgentFieldArgumentError
@@ -64,7 +65,7 @@ func TestAgentStoryboardOutputBindingChecksDurableOccupancy(t *testing.T) {
 		t.Fatal("被拒绝的产物归属改写了画布")
 	}
 	remove := cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "remove-active", map[string]any{"nodeId": "board", "snapshotHash": cloudAgentCanvasHash(doc), "action": "remove", "rowIds": []string{"row"}})
-	if _, err = prepareCloudAgentStoryboardEdit(s.repo, "user", "agent-canvas", remove); err == nil {
+	if _, err = storyboardAdapter().PrepareEdit(s.repo, "user", "agent-canvas", remove); err == nil {
 		t.Fatal("持久活动占用被批量删除绕过")
 	}
 
@@ -72,7 +73,7 @@ func TestAgentStoryboardOutputBindingChecksDurableOccupancy(t *testing.T) {
 	if err = db.Model(&model.Task{}).Where("id = ?", "active-task").Update("status", model.TaskStatusSucceeded).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err = prepareCloudAgentStoryboardReferenceEdit(s.repo, "user", "agent-canvas", args); err != nil {
+	if _, err = storyboardAdapter().PrepareReferenceEdit(s.repo, "user", "agent-canvas", args); err != nil {
 		t.Fatalf("任务结束后仍被拒绝：%v", err)
 	}
 }

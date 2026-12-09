@@ -39,6 +39,7 @@ func creationTestServiceOnDatabase(t *testing.T, db *gorm.DB) (*Service, *gorm.D
 	s := &Service{
 		repo: repository.New(db), dataDir: t.TempDir(),
 	}
+	injectFinanceTestRuntime(t, s)
 	s.SetTaskControl(testTaskControlGrantor{})
 	t.Cleanup(func() {
 		_ = sqlDB.Close()

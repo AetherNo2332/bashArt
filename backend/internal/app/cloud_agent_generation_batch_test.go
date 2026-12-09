@@ -70,7 +70,7 @@ func TestCloudAgentGenerationBatchRejectedSubmissionRegistersNothing(t *testing.
 	}
 	agentMediaReadRun(t, s, root.ID)
 	run, _ := agentStagePiOutputForTest(t, s, db, root.ID, "", []cloudAgentCall{agentMediaPublicCall(t, s, args)})
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"yingce/backend/internal/payment"
+	"yingce/backend/internal/plugincenter"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
@@ -22,7 +24,7 @@ func newPaymentLifecycleService(t *testing.T, status model.PaymentOrderStatus) (
 	if err := db.AutoMigrate(&model.PaymentOrder{}); err != nil {
 		t.Fatal(err)
 	}
-	manifest := bundledPaymentPluginManifests()[0]
+	manifest := payment.BundledPluginManifests()[0]
 	manifest.Metadata.ID = "uploaded-payment"
 	manifest.Metadata.Version = "1.0.0"
 	manifest.Metadata.Enabled = true
@@ -30,9 +32,9 @@ func newPaymentLifecycleService(t *testing.T, status model.PaymentOrderStatus) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	center := &pluginRuntime{plugins: map[string]pluginRecord{
-		manifest.Metadata.ID: {Raw: raw, Metadata: manifest.Metadata, Source: PluginOriginUploaded},
-	}}
+	center := plugincenter.NewSnapshot([]pluginRecord{
+		{Raw: raw, Metadata: manifest.Metadata, Source: PluginOriginUploaded},
+	}, nil)
 	order := model.PaymentOrder{ID: "active-order", UserID: "user", IdempotencyKey: "key", MerchantOrderNo: "merchant", ProviderID: manifest.Contributes.PaymentProviders[0].ID, PluginID: manifest.Metadata.ID, PluginVersion: manifest.Metadata.Version, Status: status}
 	if err := db.Create(&order).Error; err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -53,7 +54,7 @@ func canvasRunFixture(t *testing.T) (*Service, *gorm.DB, string) {
 	if err := s.repo.UpsertCanvasDocument(canvasRow, doc); err != nil {
 		t.Fatal(err)
 	}
-	return s, db, cloudAgentCanvasHash(doc)
+	return s, db, canvasruntime.CloudAgentCanvasHash(doc)
 }
 
 func canvasRunCall(t *testing.T, command, snapshotHash string) cloudAgentCall {
@@ -139,7 +140,7 @@ func TestCanvasRunComposesFieldReferencesAndTextOrder(t *testing.T) {
 func TestCanvasRunExpandsToBatchWithNodeSpec(t *testing.T) {
 	s, _, hash := canvasRunFixture(t)
 	call := canvasRunCall(t, "run ./submap-1/video-1/ ./submap-2/video-1/", hash)
-	args, _, err := cloudAgentCanvasRunBatchArgs(s.repo, "user", "agent-canvas", call)
+	args, _, err := canvasruntime.CloudAgentCanvasRunBatchArgs(s.repo, "user", "agent-canvas", call)
 	if err != nil {
 		t.Fatalf("run should expand: %v", err)
 	}
@@ -157,7 +158,7 @@ func TestCanvasRunExpandsToBatchWithNodeSpec(t *testing.T) {
 func TestCanvasRunGlobAndBatchFlags(t *testing.T) {
 	s, _, hash := canvasRunFixture(t)
 	call := canvasRunCall(t, "run --glob './*/video-1/' --mode video --concurrency 2 --max-retries 2 --canary", hash)
-	args, _, err := cloudAgentCanvasRunBatchArgs(s.repo, "user", "agent-canvas", call)
+	args, _, err := canvasruntime.CloudAgentCanvasRunBatchArgs(s.repo, "user", "agent-canvas", call)
 	if err != nil {
 		t.Fatalf("glob run should expand: %v", err)
 	}
@@ -174,7 +175,7 @@ func TestCanvasRunRejectsStaleSnapshot(t *testing.T) {
 	// run 已是门面计划的普通 op：复合命令不再被拒绝，模型令牌仍由契约拒绝。
 	stale := canvasRunCall(t, "run ./submap-1/video-1/", "")
 	stale.Function.Arguments = `{"command":"run ./submap-1/video-1/","snapshotHash":"stale-hash"}`
-	if err := validateCloudAgentToolArguments(workflowTool(t, "canvas"), stale.Function.Arguments); err == nil {
+	if err := canvasruntime.ValidateCloudAgentToolArguments(workflowTool(t, "canvas"), stale.Function.Arguments); err == nil {
 		t.Fatal("模型令牌必须被契约拒绝")
 	}
 	_ = s

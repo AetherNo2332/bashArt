@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"yingce/backend/internal/generation"
 )
 
 func TestDashscopeMiniMaxVideoRuntime(t *testing.T) {
@@ -16,8 +18,8 @@ func TestDashscopeMiniMaxVideoRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := withProtocolRegistry(context.Background(), center.registrySnapshot())
-	adapter, ok := declarativeProtocolAdapterForContext(ctx, "dashscope-minimax-video")
+	ctx := generation.WithProtocolRegistry(context.Background(), center.RegistrySnapshot())
+	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, "dashscope-minimax-video")
 	if !ok {
 		t.Fatal("official MiniMax plugin was not installed")
 	}

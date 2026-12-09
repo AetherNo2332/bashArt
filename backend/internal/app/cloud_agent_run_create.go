@@ -8,8 +8,8 @@ import (
 	"log"
 	"math"
 	"strings"
+	agentruntime "yingce/backend/internal/agent/runtime"
 
-	"gorm.io/gorm"
 	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -116,38 +116,6 @@ func (s *Service) createCloudAgentRunScoped(ctx context.Context, userID string, 
 
 // checkCloudAgentRunRequest validates the request, the caller and the canvas,
 // and enforces subagent consent when the run asks for subagents.
-func (s *Service) checkCloudAgentRunRequest(draft *cloudAgentRunDraft) error {
-	// These values are resolved from installed Skills by the server. Clients
-	// cannot declare a pre-frozen preset or inject its derived notes.
-	draft.req.PresetTools, draft.req.PresetSkills, draft.req.PresetNote = nil, nil, ""
-	if draft.req.Workflow == "image_to_director" {
-		return BadAuthRequest("图片转导演台工作流已下线：请在图片工具栏使用「生成预演台」，或让 Agent 调用 director 工具")
-	}
-	if err := validateCloudAgentRequest(&draft.req); err != nil {
-		return err
-	}
-	if draft.userID == "" {
-		return kernel.Unauthorized("请先登录")
-	}
-	definition, err := s.ResolveAgentDefinition(agentBusinessScope(draft.req).Type, draft.req.AgentDefinitionID)
-	if err != nil {
-		return err
-	}
-	draft.definition = definition
-	// 只读是 profile 的内部态，不占权限模式枚举；冻结进请求供工具编译与提示词裁剪使用。
-	draft.req.readOnlyProfile = definition.ReadOnly
-	canvas, err := s.authorizeAgentDefinition(definition, draft.userID, draft.req)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return kernel.NotFound("画布不存在或尚未保存到服务端，请先完成画布同步")
-		}
-		return err
-	}
-	draft.canvas = canvas
-	// subagent 已退役：不再校验子代理授权与写入 carve；权限仅由请求自身的
-	// PermissionMode 与注册工具面决定（见 cloud_agent_permission.go）。
-	return nil
-}
 
 // inheritCloudAgentParent resolves the previous turn, archives it when its
 // contract can no longer resume, and inherits history, plan, anchor and usage.
@@ -434,7 +402,6 @@ func (s *Service) buildCloudAgentRunPrompt(draft *cloudAgentRunDraft) error {
 	draft.resolvedFingerprint = creationHash(map[string]any{"request": draft.req, "skills": draft.skillSnapshots, "capabilities": draft.capabilities})
 	return s.checkCloudAgentRunContextBudget(draft)
 }
-
 func (s *Service) checkCloudAgentRunContextBudget(draft *cloudAgentRunDraft) error {
 	toolTokens, err := cloudAgentToolDirectoryCost(draft.canonical.Tools, draft.id)
 	if err != nil {
@@ -442,7 +409,7 @@ func (s *Service) checkCloudAgentRunContextBudget(draft *cloudAgentRunDraft) err
 	}
 	content := draft.canonical
 	content.Tools = nil
-	content.Messages = draft.creativeAnchor.appendReferenceContext(content.Messages)
+	content.Messages = cloudAgentAppendReferenceContext(draft.creativeAnchor, content.Messages)
 	projected, err := cloudAgentRequestEstimatedTokens(&content)
 	if err != nil {
 		return err
@@ -474,7 +441,7 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 	outputTokens := s.cloudAgentContextBudgetForRequest(req).MaxOutputTokens
 	input := map[string]any{"mode": "text", "prompt": req.Prompt, "textHistory": draft.history, "textOptions": map[string]any{"stream": true, "thinking": cloudAgentReasoningEnabled(draft.policy.ReasoningMode), "maxOutputTokens": outputTokens}, "cloudAgent": draft.state,
 		"agentRequests": map[string]any{"canonical": draft.canonical},
-		"config":        map[string]any{"channelId": req.ChannelID, "channelModelKey": req.ChannelModelKey, "model": firstNonEmpty(req.ChannelModelKey, req.Model), "systemPrompt": draft.system}}
+		"config":        map[string]any{"channelId": req.ChannelID, "channelModelKey": req.ChannelModelKey, "model": kernel.FirstNonEmpty(req.ChannelModelKey, req.Model), "systemPrompt": draft.system}}
 	// Pi 是唯一引擎：不再有 legacy 开关，也不保留双引擎共存分支。
 	// 根任务仍然携带完整信封（system/canonical/权限/预算），Node worker 领取后独立驱动循环。
 	input["agentEngine"] = "pi"
@@ -515,7 +482,7 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 	if prepare.Order != nil {
 		task.BillingOrderID = prepare.Order.ID
 	}
-	runtimePolicy, err := s.RuntimePolicy()
+	runtimePolicy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
@@ -572,18 +539,33 @@ func (s *Service) cloudAgentRunStoreError(draft *cloudAgentRunDraft, runtimePoli
 	}
 	return nil, fmt.Errorf("cloud agent store: %w", err)
 }
+func (draft *cloudAgentRunDraft) firstStepRuntime(stepLimits cloudAgentStepLimits) cloudAgentRuntime {
+	req := draft.req
+	var workspace *WorkspaceSnapshot
+	if agentBusinessScope(req).Type == "canvas" {
+		workspace = &draft.workspace
+	}
+	contract := agentruntime.NewFirstStepContract(draft.id)
+	return cloudAgentRuntime{
+		Context:           &draft.contextSnapshot,
+		Capabilities:      &draft.capabilities,
+		ToolSchemaVersion: cloudAgentToolSchemaVersion,
 
-func cloudAgentParentDefinitionMismatch(capabilities *AgentCapabilitySnapshot, id string) bool {
-	return capabilities != nil && capabilities.DefinitionID != id
-}
-
-type cloudAgentRunScope struct {
-	Workspace             *WorkspaceSnapshot
-	Skills                []cloudAgentSkill
-	ConversationID        string
-	ParentID              string
-	Prepared              *repository.CloudAgentAdmission
-	PresetLookupSnapshots []cloudAgentSkill
-	SkillMountParentID    string
-	ConversationFacts     *cloudAgentConversationFacts
+		Workspace:    workspace,
+		RunContext:   cloudAgentRunContextForDraft(draft),
+		Rules:        draft.state.Rules,
+		RuntimeRunID: draft.id, RuntimeTraceID: draft.ids.TraceID, RuntimeRequestID: draft.ids.RequestID,
+		Request: req, Policy: draft.policy, ParentID: draft.linkedParentID, Fingerprint: draft.fingerprint,
+		SkillRuntimeMode: cloudAgentSkillRuntimeNative, CreativeAnchor: draft.creativeAnchor, TextHistory: draft.history, Skills: draft.skillSnapshots,
+		Canonical: draft.canonical, Decisions: map[string]string{}, Events: []CloudAgentEvent{},
+		ToolReadResults: draft.prewarmCache, CanvasRead: draft.prewarmLedger, ResolvedFingerprint: draft.resolvedFingerprint,
+		ServerSnapshotHashes: draft.prewarmSnapshotHashes,
+		Plan:                 draft.inheritedPlan, StepLimits: stepLimits, CallLimits: stepLimits.CallLimits,
+		VisionRequestTail:   draft.canvas != nil,
+		TokenAnchor:         draft.inheritedUsage,
+		DisclosureVersion:   cloudAgentToolDisclosureVersion,
+		AdvertisedToolNames: draft.advertisedNames,
+		ContractVersion:     contract.ContractVersion, Phase: contract.Phase,
+		Snapshot: cloudAgentContractSnapshotFor(draft.canonical.SystemPrompt, draft.canonical.Tools), PlaceholderTaskID: contract.PlaceholderTaskID,
+	}
 }

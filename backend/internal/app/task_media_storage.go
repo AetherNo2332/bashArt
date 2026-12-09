@@ -15,7 +15,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"yingce/backend/internal/assets"
+	resourceapi "yingce/backend/internal/assets/resource"
+	"yingce/backend/internal/storage"
+	"yingce/backend/internal/transcode"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 
@@ -155,11 +160,11 @@ func (s *Service) stageInlineMedia(data []byte) (string, error) {
 }
 
 func (s *Service) downloadTaskMedia(ctx context.Context, config providerConfig, url, mode string) (name, mimeType string, err error) {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return "", "", err
 	}
-	limit := min(megabytes(policy.Resource.GeneratedFileMB), mediaStagingBudget)
+	limit := min(kernel.Megabytes(policy.Resource.GeneratedFileMB), mediaStagingBudget)
 	deadlineCtx, cancelDeadline := context.WithTimeout(withProviderRequestKind(ctx, "download"), mediaDownloadMaxDuration)
 	defer cancelDeadline()
 	downloadCtx, cancelStalled := context.WithCancelCause(deadlineCtx)
@@ -320,26 +325,26 @@ func (s *Service) storeTaskMediaFile(task *model.Task, index int, path, mimeType
 		// settlement. The media can still be saved when ffprobe is unavailable;
 		// settlement then falls back to provider usage or moves the order to review.
 		// Video width/height come from the same probe; unknown stays 0, never a fake size.
-		if probed, probeErr := probeMediaFile(context.Background(), path); probeErr == nil {
+		if probed, probeErr := transcode.ProbeFile(context.Background(), path); probeErr == nil {
 			durationMs = probed.DurationMs
 			if kind == "video" {
 				width, height = probed.Width, probed.Height
 			}
 		}
 	}
-	day, err := s.reserveGeneratedResourceQuota(task.UserID, info.Size())
+	day, err := s.ReserveGeneratedResourceQuota(task.UserID, info.Size())
 	if err != nil {
 		return nil, nil, err
 	}
 	committed := false
 	defer func() {
 		if !committed {
-			s.releaseUserUploadQuota(task.UserID, day, info.Size())
+			s.ReleaseUserUploadQuota(task.UserID, day, info.Size())
 		}
 	}()
 	writeObject := s.taskMediaObjectWriter(task, path, &fallbackCause)
 	if existing == nil {
-		resource, _, err = s.storeResourceWithWriter(task.UserID, kind, "generated."+extensionFromMimeType(mimeType), mimeType, info.Size(), width, height, durationMs, file, mediaUploadKey(task.ID, index), false, writeObject)
+		resource, _, err = s.StoreResourceWithWriter(resourceapi.WriteRequest{UserID: task.UserID, Kind: kind, FileName: "generated." + assets.ExtensionFromMimeType(mimeType), MimeType: mimeType, Size: info.Size(), Width: width, Height: height, DurationMs: durationMs, UploadKey: mediaUploadKey(task.ID, index)}, file, writeObject)
 	} else {
 		// Reuse the same object key after a failed upload; no orphan per retry.
 		resource = existing
@@ -350,10 +355,10 @@ func (s *Service) storeTaskMediaFile(task *model.Task, index int, path, mimeType
 		if kind == "video" && width > 0 && height > 0 {
 			resource.Width, resource.Height = width, height
 		}
-		resource.ETag, err = writeObject(resource, "generated."+extensionFromMimeType(mimeType), file)
+		resource.ETag, err = writeObject(resource, "generated."+assets.ExtensionFromMimeType(mimeType), file)
 		if err == nil {
 			resource.Status, resource.Error, resource.UpdatedAt = model.ResourceStatusReady, "", time.Now()
-			err = s.saveResourceWithinStorageLimit(resource, "")
+			err = s.SaveResourceWithinStorageLimit(resource, "")
 		} else {
 			// 保留最近一次的存储错误，管理员排查时不必只看首次失败原因。
 			resource.Status, resource.Error, resource.UpdatedAt = model.ResourceStatusFailed, err.Error(), time.Now()
@@ -365,7 +370,7 @@ func (s *Service) storeTaskMediaFile(task *model.Task, index int, path, mimeType
 	if err != nil {
 		return nil, nil, err
 	}
-	s.commitUserUploadQuota(task.UserID, info.Size())
+	s.CommitUserUploadQuota(task.UserID, info.Size())
 	committed = true
 	if existing != nil {
 		s.recordActivity(task.UserID, "resource", 1)
@@ -377,11 +382,11 @@ func (s *Service) storeTaskMediaFile(task *model.Task, index int, path, mimeType
 // storeTaskMediaObjectContext 直传对象存储。是否改存本地由 taskMediaObjectWriter
 // 决定：只有平台存储失败才会兜底，并且总会登记补传任务，不会静默改变存储位置。
 func (s *Service) storeTaskMediaObjectContext(ctx context.Context, resource *model.Resource, body io.Reader) (string, error) {
-	setting, err := s.ossSettingForResource(resource.UserID, resource)
+	setting, err := s.OSSSettingForResource(resource.UserID, resource)
 	if err != nil {
 		return "", err
 	}
-	return putOSSObjectContext(ctx, s.storageSettingWithRuntimePolicy(setting), resource.ObjectKey, resource.MimeType, resource.Size, body)
+	return storage.PutOSSObjectContext(ctx, s.StorageSettingWithRuntimePolicy(setting), resource.ObjectKey, resource.MimeType, resource.Size, body)
 }
 
 // Cleanup is best effort only after durable completion. Expired leftovers are

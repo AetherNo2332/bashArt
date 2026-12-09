@@ -3,8 +3,11 @@ package app
 import (
 	"errors"
 	"testing"
+	taskmod "yingce/backend/internal/task"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 
 	"gorm.io/driver/sqlite"
@@ -12,12 +15,12 @@ import (
 )
 
 func TestValidateStructuredStorageQuotaRejectsBytesAndCounts(t *testing.T) {
-	policy := defaultRuntimePolicy().Resource
-	usage := repository.UserStorageUsage{AssetBytes: megabytes(policy.StructuredDataMB) - 8, AssetCount: policy.AssetCount}
-	if err := validateStructuredStorageQuotaWithPolicy(usage, "asset", false, 9, policy); err == nil {
+	policy := platform.DefaultRuntimePolicy().Resource
+	usage := repository.UserStorageUsage{AssetBytes: kernel.Megabytes(policy.StructuredDataMB) - 8, AssetCount: policy.AssetCount}
+	if err := taskmod.ValidateStructuredQuota(usage, "asset", false, 9, policy); err == nil {
 		t.Fatal("validateStructuredStorageQuota() byte error = nil")
 	}
-	err := validateStructuredStorageQuotaWithPolicy(usage, "asset", true, 0, policy)
+	err := taskmod.ValidateStructuredQuota(usage, "asset", true, 0, policy)
 	var quota *AppError
 	if err == nil || !errors.As(err, &quota) || quota.Code != CodeQuotaExceeded || quota.Status != CodeForbidden {
 		t.Fatalf("validateStructuredStorageQuota() count error = %v", err)
@@ -25,22 +28,22 @@ func TestValidateStructuredStorageQuotaRejectsBytesAndCounts(t *testing.T) {
 }
 
 func TestValidateStructuredStorageQuotaAllowsReplacementThatShrinksData(t *testing.T) {
-	policy := defaultRuntimePolicy().Resource
-	usage := repository.UserStorageUsage{AssetBytes: megabytes(policy.StructuredDataMB), AssetCount: policy.AssetCount}
-	if err := validateStructuredStorageQuotaWithPolicy(usage, "asset", false, -1, policy); err != nil {
+	policy := platform.DefaultRuntimePolicy().Resource
+	usage := repository.UserStorageUsage{AssetBytes: kernel.Megabytes(policy.StructuredDataMB), AssetCount: policy.AssetCount}
+	if err := taskmod.ValidateStructuredQuota(usage, "asset", false, -1, policy); err != nil {
 		t.Fatalf("validateStructuredStorageQuota() error = %v", err)
 	}
 }
 
 func TestValidateTaskStorageQuotaRejectsHistoryGrowth(t *testing.T) {
-	policy := defaultRuntimePolicy().Resource
-	if err := validateTaskStorageQuotaWithPolicy(repository.UserStorageUsage{TaskCount: policy.TaskCount}, 0, policy); err == nil {
+	policy := platform.DefaultRuntimePolicy().Resource
+	if err := taskmod.ValidateTaskQuota(repository.UserStorageUsage{TaskCount: policy.TaskCount}, 0, policy); err == nil {
 		t.Fatal("validateTaskStorageQuota() count error = nil")
 	}
-	if err := validateTaskStorageQuotaWithPolicy(repository.UserStorageUsage{TaskBytes: gigabytes(policy.TaskDataGB)}, 1, policy); err == nil {
+	if err := taskmod.ValidateTaskQuota(repository.UserStorageUsage{TaskBytes: kernel.Gigabytes(policy.TaskDataGB)}, 1, policy); err == nil {
 		t.Fatal("validateTaskStorageQuota() byte error = nil")
 	}
-	if err := validateAPICallLogQuotaWithPolicy(repository.UserStorageUsage{APICallCount: policy.APICallLogCount}, 0, policy); err == nil {
+	if err := taskmod.ValidateAPICallLogQuota(repository.UserStorageUsage{APICallCount: policy.APICallLogCount}, 0, policy); err == nil {
 		t.Fatal("validateAPICallLogQuota() count error = nil")
 	}
 }

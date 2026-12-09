@@ -687,21 +687,6 @@ func (s *Service) RefreshCreationSubmission(userID, id string, req CreationReque
 	return &out, nil
 }
 
-func (s *Service) validateCreationStorage(repo *repository.Repository, userID string, creating bool, delta int64) error {
-	usage, err := repo.UserStorageUsage(userID)
-	if err != nil {
-		return err
-	}
-	_, bytes, err := repo.CreationStorageUsage(userID)
-	if err != nil {
-		return err
-	}
-	policy, err := s.RuntimePolicy()
-	if err != nil {
-		return err
-	}
-	return validateStructuredStorageQuotaWithPolicy(usage, "canvas", creating, bytes+delta, policy.Resource)
-}
 func (s *Service) ApproveCreationSubmissions(userID, id string, req CreationRequest) (map[string]any, error) {
 	if len(req.SubmissionIDs) == 0 || len(req.SubmissionIDs) > 20 {
 		return nil, BadAuthRequest("请选择 1 到 20 项生成任务")
@@ -820,7 +805,7 @@ func (s *Service) ExecuteCreationSubmission(userID, id string, req CreationReque
 	if order != nil {
 		task.BillingOrderID = order.ID
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}

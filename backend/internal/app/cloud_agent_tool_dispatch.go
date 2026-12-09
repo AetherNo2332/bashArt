@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 
 	"yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/kernel"
@@ -55,10 +56,7 @@ func cloudAgentCallWithServerToken(state *cloudAgentRuntime, call cloudAgentCall
 	}
 	value := state.ServerSnapshotHashes[tokenKey]
 	if value == "" {
-		return call, &cloudAgentFieldArgumentError{
-			error: &cloudAgentArgumentError{BadAuthRequest(cloudAgentRereadTargetMessage)},
-			Field: "target", Issue: "reread_required",
-		}
+		return call, canvasruntime.NewFieldArgumentError(canvasruntime.NewArgumentError(BadAuthRequest(cloudAgentRereadTargetMessage)), "target", "reread_required")
 	}
 	args[key] = value
 	encoded, err := json.Marshal(args)
@@ -264,7 +262,7 @@ func cloudAgentToolFinished(err error) cloudAgentToolOutcome {
 
 // checkpointCloudAgentToolCall 在检查点事务里执行其余工具。
 func (s *Service) checkpointCloudAgentToolCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool) error {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return s.terminateCloudAgent(run, "Agent 运行策略不可用，本轮已停止")
 	}
@@ -335,14 +333,14 @@ func (s *Service) runCloudAgentCheckpointTool(tc *cloudAgentToolCheckpoint, curr
 // cloudAgentSkillReadChannelRejection 是对错误通道 read 调用的可纠正拒绝：既说明
 // read 的实际职责，也点名本轮可用的具名工具。
 func cloudAgentSkillReadChannelRejection() error {
-	return &cloudAgentArgumentError{BadAuthRequest(
-		"read 只读取本轮已授权 Skill 的文本文件，不接受业务内容路径；画布正文用 canvas_read_content，看图用 canvas_inspect_image，短剧分集用 drama_read_episode")}
+	return canvasruntime.NewArgumentError(BadAuthRequest(
+		"read 只读取本轮已授权 Skill 的文本文件，不接受业务内容路径；画布正文用 canvas_read_content，看图用 canvas_inspect_image，短剧分集用 drama_read_episode"))
 }
 
 // runCloudAgentCanvasWriteTool 执行写画布的工具，写入和画布事件与检查点同一事务提交；ok 为 false 表示不是这类工具。
 func runCloudAgentCanvasWriteTool(tc *cloudAgentToolCheckpoint, repo *repository.Repository, services ...*Service) (outcome cloudAgentToolOutcome, ok bool) {
 	run, state, call, policy := tc.run, tc.state, tc.call, tc.policy
-	models := &cloudAgentNodeModels{service: firstService(services...), repo: repo, userID: run.UserID}
+	models := newCloudAgentNodeModels(firstService(services...), repo, run.UserID)
 	var result any
 	var toolErr error
 	var canvasPlanState *plan.PlanState
@@ -369,7 +367,7 @@ func runCloudAgentCanvasWriteTool(tc *cloudAgentToolCheckpoint, repo *repository
 	case call.Function.Name == "canvas_create_character":
 		result, toolErr = applyCloudAgentCharacterCreate(repo, run.UserID, state.Request.CanvasID, call, policy, cloudAgentCanvasEventRecorder(run.ID, state))
 	case call.Function.Name == "shortplay_asset":
-		result, toolErr = applyCloudAgentShortplayAsset(repo, run.UserID, state.Request.CanvasID, call, policy)
+		result, toolErr = applyCloudAgentShortplayAsset(repo, run.UserID, state.Request.CanvasID, call, policy, shortplayDomainFromServices(services...))
 	case call.Function.Name == "canvas":
 		service := firstService(services...)
 		if service == nil {
@@ -460,7 +458,7 @@ func (s *Service) settleCloudAgentToolResult(tc *cloudAgentToolCheckpoint, curre
 		current.Status = "failed"
 		current.FailureMessage = truncateRunes(readLoopErr.Error(), 1000)
 		cloudAgentDropInterjections(run.ID, "本轮已结束："+truncateRunes(current.FailureMessage, 120), state)
-		reason := readLoopErr.reasonCode()
+		reason := readLoopErr.Reason()
 		state.event(run.ID, "run_failed", map[string]any{
 			"text": current.FailureMessage, "reason": reason,
 			"toolName": call.Function.Name, "readCount": readLoopErr.Count,

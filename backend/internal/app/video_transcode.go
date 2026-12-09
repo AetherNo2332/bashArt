@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"yingce/backend/internal/assets"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/transcode"
@@ -163,7 +164,7 @@ func clipText(s string, max int) string {
 
 // OpenResourcePlaybackRange 打开浏览器兼容播放副本（本地 ffmpeg 转码的 H.264）。
 // 仅当资源为本地存储且副本 ready 时可用；否则返回 ErrPlaybackNotReady，调用方回退原件。
-func (s *Service) OpenResourcePlaybackRange(userID string, resourceID string) (*ResourceStream, error) {
+func (s *Service) OpenResourcePlaybackRange(userID string, resourceID string) (*assets.ResourceStream, error) {
 	resource, err := s.repo.ResourceForUser(userID, resourceID)
 	if err != nil {
 		return nil, err
@@ -187,7 +188,7 @@ func (s *Service) OpenResourcePlaybackRange(userID string, resourceID string) (*
 	if st, err := body.Stat(); err == nil {
 		size = st.Size()
 	}
-	return &ResourceStream{Resource: &playback, Body: body, StatusCode: http.StatusOK, ContentLength: size, AcceptRanges: "bytes"}, nil
+	return &assets.ResourceStream{Resource: &playback, Body: body, StatusCode: http.StatusOK, ContentLength: size, AcceptRanges: "bytes"}, nil
 }
 
 // BackfillPlaybackTranscodes 在服务启动后扫描存量本地视频：未判定 codec 的补判定，
@@ -216,4 +217,8 @@ func (s *Service) BackfillPlaybackTranscodes() {
 			s.maybeStartPlaybackTranscode(&legacy[i])
 		}
 	}
+}
+
+func (s *Service) MaybeStartPlaybackTranscode(resource *model.Resource) {
+	s.maybeStartPlaybackTranscode(resource)
 }

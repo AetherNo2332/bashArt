@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/jianying"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 
@@ -327,8 +328,8 @@ func (s *Service) packDramaCasts(userID, projectID, root string, casts []model.D
 		}
 		label := cast.Name
 		if cast.ParentID != "" {
-			item.Name = firstNonEmpty(names[cast.ParentID], cast.Name)
-			item.LookName = firstNonEmpty(cast.LookName, cast.Name)
+			item.Name = kernel.FirstNonEmpty(names[cast.ParentID], cast.Name)
+			item.LookName = kernel.FirstNonEmpty(cast.LookName, cast.Name)
 			label = item.Name + "-" + item.LookName
 		}
 		counters[cast.Kind]++

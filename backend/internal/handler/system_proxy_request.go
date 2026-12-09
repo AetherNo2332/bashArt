@@ -9,7 +9,7 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func buildSystemProxyRequest(c *gin.Context, svc *service.Service, channel *model.ModelChannel, protocol model.ChannelInterfaceType, target string, channelHeaders []service.OutboundHeader, payload []byte) (*http.Request, error) {
+func buildSystemProxyRequest(c *gin.Context, svc SystemProxyPort, channel *model.ModelChannel, protocol model.ChannelInterfaceType, target string, channelHeaders []service.OutboundHeader, payload []byte) (*http.Request, error) {
 	upstreamReq, err := http.NewRequestWithContext(c.Request.Context(), c.Request.Method, target, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err

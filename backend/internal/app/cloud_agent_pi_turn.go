@@ -235,11 +235,11 @@ func (s *Service) PiFailModelStepResult(userID, runID, owner, taskID string) (*P
 		case piModelTaskContextOverflow(task):
 			reason = "context_overflow"
 		case cloudAgentTruncatedToolArguments(task):
-			nudge = piAssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextTruncatedArguments})["content"])
+			nudge = pi.AssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextTruncatedArguments})["content"])
 			reason = "truncated_arguments_retried"
 		case cloudAgentEmptyModelOutput(task) && state.EmptyOutputNudged < cloudAgentMaxEmptyOutputNudges:
 			state.EmptyOutputNudged++
-			nudge = piAssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextEmptyOutput})["content"])
+			nudge = pi.AssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextEmptyOutput})["content"])
 			reason = "empty_output_retried"
 		case cloudAgentEmptyModelOutput(task) && state.EmptyOutputEscalated < cloudAgentMaxEmptyOutputEscalations:
 			state.EmptyOutputEscalated++
@@ -248,7 +248,7 @@ func (s *Service) PiFailModelStepResult(userID, runID, owner, taskID string) (*P
 		case cloudAgentStreamStalled(task) && state.StreamStallRetried < cloudAgentMaxStreamStallRetries:
 			// 中转在生成长工具参数时断流：本步没有任何工具调用落地，告诉模型把大写入拆小后重发这一步。
 			state.StreamStallRetried++
-			nudge = piAssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextStreamStalled})["content"])
+			nudge = pi.AssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextStreamStalled})["content"])
 			reason = "stream_stalled_retried"
 		}
 		state.PiModelFailureTaskID, state.PiModelFailureNudge = taskID, nudge

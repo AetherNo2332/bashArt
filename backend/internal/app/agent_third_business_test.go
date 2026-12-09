@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -18,18 +19,16 @@ func TestAgentSDKThirdBusinessReadAndRecovery(t *testing.T) {
 	s, db := agentRunFixture(t)
 	scope := AgentBusinessScope{Type: "library", ID: "licensed-shelf"}
 	readCount := 0
-	compiler := &cloudAgentToolCompiler{}
-	compiler.add("library_read_document", "读取测试书架中的一份文档", map[string]any{
-		"documentId": map[string]any{"type": "string"},
-	}, "documentId")
+	schema := fixtureAgentToolSchema("library_read_document", "读取测试书架中的一份文档",
+		json.RawMessage(`{"documentId":{"type":"string"}}`), "documentId")
 	registration := agentToolRegistration{
-		name: "library_read_document", businesses: []string{"library"}, version: 1, schema: compiler.tools[0],
+		name: "library_read_document", businesses: []string{"library"}, version: 1, schema: schema,
 		execute: func(service *Service, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, _ bool) error {
 			readCount++
 			var args struct {
 				DocumentID string `json:"documentId"`
 			}
-			if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+			if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 				return service.recordCloudAgentToolReceipt(run, state, call, nil, cloudAgentJSONArgumentError(err))
 			}
 			if args.DocumentID != "chapter-1" {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/logging"
 	"yingce/backend/internal/model"
@@ -139,7 +140,7 @@ func (s *Service) publicSystemChannelCatalog(access *userGroupAccess, intent *Mo
 	if access == nil {
 		return nil, Unauthorized("请先登录")
 	}
-	policy, err := s.creditPolicy()
+	policy, err := s.CreditPolicy()
 	if err != nil {
 		return nil, err
 	}
@@ -279,7 +280,7 @@ func (s *Service) sanitizeChannelModel(cm *model.ChannelModel) (PublicChannelMod
 	return PublicChannelModel{
 		ID:                   cm.ID,
 		ModelKey:             cm.ModelKey,
-		ChannelLabel:         firstNonEmpty(cm.ChannelLabel, cm.ProviderModelKey, cm.ModelKey),
+		ChannelLabel:         kernel.FirstNonEmpty(cm.ChannelLabel, cm.ProviderModelKey, cm.ModelKey),
 		ExplicitChannelLabel: cm.ChannelLabel,
 		Tags:                 cm.Tags,
 		Description:          cm.Description,
@@ -413,6 +414,18 @@ func getChannelTierDisplayPrice(tier PublicChannelModelPriceTier) int64 {
 
 // channelModelMatchesIntent 使用与任务 admission 相同的服务端能力合同过滤目录。
 // 音频能力当前没有可编辑的细分能力 JSON，只校验能力类型；其参数仍由 provider 专用校验负责。
+func (s *Service) EcommerceChannelModelMatchesIntent(id string, vision bool) (bool, error) {
+	item, err := s.repo.ChannelModel(id)
+	if err != nil {
+		return false, err
+	}
+	intent := ModelRequestIntent{Capability: "text"}
+	if vision {
+		intent.Inputs = map[string]int{"image": 1}
+	}
+	return s.channelModelMatchesIntent(item, &intent)
+}
+
 func (s *Service) channelModelMatchesIntent(cm *model.ChannelModel, intent *ModelRequestIntent) (bool, error) {
 	if cm == nil || intent == nil {
 		return true, nil

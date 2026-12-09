@@ -46,7 +46,7 @@ func TestChannelCostHTTPAuthorizationAndPublicProjection(t *testing.T) {
 	}
 	svc := service.New(repository.New(db), t.TempDir())
 	router := gin.New()
-	RegisterFinanceRoutes(router.Group("/api"), svc)
+	RegisterFinanceRoutes(router.Group("/api"), newFinanceTestPorts(svc))
 	RegisterModelCatalogRoutes(router.Group("/api"), svc)
 	request := service.ChannelModelRequest{ModelKey: "text-model", DisplayName: "文本模型", ChannelLabel: "优惠渠道", Capability: "text", Protocol: string(model.ChannelInterfaceChatCompletion), CapabilityConfig: service.DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceChatCompletion), "text-model"), PriceTiers: []service.ChannelModelPriceTierRequest{{BillingMode: "fixed_request", UnitPriceMicrocredits: 900_000, PriceConfigured: true, CostPricing: model.CreditCostPricing{Configured: true, UnitPriceMicrocredits: 123_456}}}}
 	body, err := json.Marshal(request)

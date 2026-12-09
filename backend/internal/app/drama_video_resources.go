@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/transcode"
 )
 
 // ReprocessDramaSegmentVideo 重新处理一段已生成、但后处理失败的视频：只重放原任务结果，不重新生成、不重复扣费。
@@ -102,7 +103,7 @@ func (s *Service) inspectDramaVideo(userID string, resource *model.Resource) (dr
 			return err
 		}
 		facts.TailResourceID = tail
-		if probed := probeMediaDurationMs(input); probed > 0 {
+		if probed := transcode.ProbeDurationMs(input); probed > 0 {
 			facts.DurationMs = probed
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

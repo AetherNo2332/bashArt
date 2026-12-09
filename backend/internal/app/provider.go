@@ -3,16 +3,21 @@ package app
 // 画布生成任务调度、输入水合与跨能力共享类型/辅助函数。
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
 	"time"
 
+	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/provider"
+	"yingce/backend/internal/provider/text"
 )
 
 var sseFrameBoundaryPattern = regexp.MustCompile(`\r?\n\r?\n`)
@@ -34,7 +39,7 @@ const videoPollTimeout = time.Hour
 const maxProviderResponseBytes int64 = 64 << 20
 
 func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string, taskProjectID string, taskType string, fallbackPrompt string, rawInput string) (map[string]interface{}, error) {
-	return s.generationEngine().Execute(ctx, generation.ExecuteRequest{
+	return s.GenerationEngine().Execute(ctx, generation.ExecuteRequest{
 		UserID:         userID,
 		ProjectID:      taskProjectID,
 		TaskType:       taskType,
@@ -142,7 +147,7 @@ func (s *Service) resolveProviderConfig(config providerConfig) (providerConfig, 
 	}
 	config.ChannelModelKey = modelKey
 	config.ProviderModelKey = providerModelKey
-	config.Model = firstNonEmpty(providerModelKey, channelModel.ProviderModelKey, modelKey)
+	config.Model = kernel.FirstNonEmpty(providerModelKey, channelModel.ProviderModelKey, modelKey)
 	return config, nil
 }
 
@@ -234,7 +239,7 @@ func (s *Service) defaultProviderChannelModelKey(channel *model.ModelChannel) (s
 }
 
 func (s *Service) applyProviderMediaTransport(config *providerConfig, channel *model.ModelChannel, channelModel *model.ChannelModel) error {
-	channelTransport, err := s.channelMediaTransport(channel.ID)
+	channelTransport, err := channeladmin.New(s.repo, channeladmin.Deps{}).ChannelMediaTransport(channel.ID)
 	if err != nil {
 		return err
 	}
@@ -242,14 +247,268 @@ func (s *Service) applyProviderMediaTransport(config *providerConfig, channel *m
 	if err != nil {
 		return err
 	}
-	var modelTransport *ReferenceMediaTransport
+	var modelTransport *generation.ReferenceMediaTransport
 	if modelCapability != nil {
 		modelTransport = modelCapability.MediaTransport
 	}
-	modelTransport, err = normalizeReferenceMediaTransport(modelTransport)
+	modelTransport, err = generation.NormalizeReferenceMediaTransport(modelTransport)
 	if err != nil {
 		return err
 	}
-	config.SetMediaTransport(resolveReferenceMediaTransport(channelTransport, modelTransport))
+	config.SetMediaTransport(generation.ResolveReferenceMediaTransport(channelTransport, modelTransport))
 	return nil
+}
+
+const (
+	ThinkingLevelOff     = text.LevelOff
+	ThinkingLevelMinimal = text.LevelMinimal
+	ThinkingLevelLow     = text.LevelLow
+	ThinkingLevelMedium  = text.LevelMedium
+	ThinkingLevelHigh    = text.LevelHigh
+	ThinkingLevelMax     = text.LevelMax
+
+	// 请求侧的意图值，不是档位：auto = 用模型默认值；deep = 模型支持的最高档（不含 max）。
+	ThinkingIntentAuto = text.IntentAuto
+	ThinkingIntentDeep = text.IntentDeep
+
+	ThinkingModeNone   = text.ModeNone
+	ThinkingModeToggle = text.ModeToggle
+	ThinkingModeLevels = text.ModeLevels
+	ThinkingModeAlways = text.ModeAlways
+
+	ThinkingSwitchNone         = text.SwitchNone
+	ThinkingSwitchOmit         = text.SwitchOmit
+	ThinkingSwitchEffortNone   = text.SwitchEffortNone
+	ThinkingSwitchEnableFlag   = text.SwitchEnableFlag
+	ThinkingSwitchThinkingType = text.SwitchThinkingType
+	ThinkingSwitchBudgetZero   = text.SwitchBudgetZero
+
+	ThinkingIntensityNone        = text.IntensityNone
+	ThinkingIntensityEffort      = text.IntensityEffort
+	ThinkingIntensityBudget      = text.IntensityBudget
+	ThinkingIntensityGeminiLevel = text.IntensityGeminiLevel
+	ThinkingIntensityModelSuffix = text.IntensityModelSuffix
+
+	// thinkingWireGemini 只用于思考参数写入：Gemini generateContent 的请求和响应仍由插件映射。
+	thinkingWireGemini = text.WireGemini
+)
+
+// TextThinkingConfig 与内部子结构归属 internal/generation。
+type (
+	TextThinkingConfig      = text.Config
+	ThinkingSwitchConfig    = text.SwitchConfig
+	ThinkingIntensityConfig = text.IntensityConfig
+)
+
+// textThinkingPlan 是 app 侧沿用的思考计划名。
+type textThinkingPlan = text.Plan
+
+// textThinkingPresets 是后台快捷模板的只读快照，规则本体在 text 子包。
+var textThinkingPresets = text.Presets()
+
+const (
+	textModelImageCompressionMaxInput = text.ImageCompressionMaxInput
+	textModelImageMaxEdge             = text.ImageMaxEdge
+)
+
+type textModelImage = text.CompressedImage
+type canonicalAgentRequest = generation.CanonicalAgentRequest
+type providerTextResult = text.TextResult
+type streamingTextDeltaParser = text.StreamingTextDeltaParser
+
+var errTextModelImageLimitNeedsPixels = text.ErrImageLimitNeedsPixels
+var ErrTextModelImageOversized = text.ErrImageOversized
+
+var (
+	readableAgentToolMentions                  = text.ReadableToolMentions
+	readableAgentMessages                      = text.ReadableMessages
+	expandCanonicalAgentRequest                = text.ExpandCanonicalAgentRequest
+	canonicalAgentChatBody                     = text.CanonicalAgentChatBody
+	canonicalAgentResponsesBody                = text.CanonicalAgentResponsesBody
+	canonicalAgentGeminiBody                   = text.CanonicalAgentGeminiBody
+	canonicalAgentToolCalls                    = text.CanonicalAgentToolCalls
+	validateCanonicalAgentContent              = text.ValidateCanonicalAgentContent
+	normalizeAgentToolChoice                   = text.NormalizeAgentToolChoice
+	claudeAgentBody                            = text.ClaudeAgentBody
+	isAutoAgentToolChoice                      = text.IsAutoAgentToolChoice
+	extractTextPayload                         = text.ExtractTextPayload
+	validateTextPayload                        = text.ValidatePayload
+	parseTextEventStream                       = text.ParseTextEventStream
+	streamContentText                          = text.StreamContentText
+	newStreamingTextDeltaParser                = text.NewStreamingTextDeltaParser
+	extractResponseText                        = text.ExtractResponseText
+	extractChatCompletionText                  = text.ExtractChatCompletionText
+	extractResponseReasoning                   = text.ExtractResponseReasoning
+	interfaceSlice                             = text.InterfaceSlice
+	cloneStringAnyMap                          = text.CloneStringAnyMap
+	attachProviderPiUsage                      = text.AttachPiUsage
+	providerPiUsageFromManifestUsage           = text.ProjectManifestUsage
+	providerPiUsageFromProviderUsage           = text.ProjectProviderUsage
+	textModelImageOversizedMessage             = text.ImageOversizedMessage
+	textModelImageRejectable                   = text.ImageRejectable
+	compressImageForTextModel                  = text.CompressImage
+	compressTextModelImageDataURL              = text.CompressImageDataURL
+	EnsureChatCompletionStreamUsageRequest     = text.EnsureChatCompletionStreamUsageRequest
+	ensureChatCompletionStreamUsage            = text.EnsureChatCompletionStreamUsage
+	isThinkingLevel                            = text.IsLevel
+	legacyTextThinkingConfig                   = text.LegacyConfig
+	effectiveTextThinkingConfig                = text.EffectiveConfig
+	textThinkingWire                           = text.ThinkingWire
+	thinkingWireForProtocol                    = text.WireForProtocol
+	isGeminiGenerateContentPath                = text.IsGeminiGenerateContentPath
+	applyTextThinking                          = text.ApplyThinking
+	writeTextThinking                          = text.WriteThinking
+	intFromAny                                 = text.IntFromAny
+	markAgentReasoningWire                     = text.MarkReasoningWire
+	canonicalAssistantReasoning                = text.CanonicalAssistantReasoning
+	attachCanonicalAgentReasoning              = text.AttachCanonicalAgentReasoning
+	claudeToolLoopMissingThinking              = text.ClaudeToolLoopMissingThinking
+	providerResultUsage                        = text.ProviderResultUsage
+	providerTextTaskResult                     = text.ProviderTextTaskResult
+	applyTextOutputLimit                       = text.ApplyTextOutputLimit
+	splitDataURL                               = text.SplitDataURL
+	validatedTextHistory                       = text.ValidatedTextHistory
+	shouldFallbackTextToChat                   = text.ShouldFallbackTextToChat
+	cloudAgentOutputTokens                     = text.AgentOutputTokens
+	applyAgentOutputLimit                      = text.ApplyAgentOutputLimit
+	isAgentParallelToolCallsCompatibilityError = text.IsAgentParallelToolCallsCompatibilityError
+	agentStepOutputLimit                       = text.AgentStepOutputLimit
+	applyAgentThinking                         = text.ApplyAgentThinking
+	isAgentToolChoiceCompatibilityError        = text.IsAgentToolChoiceCompatibilityError
+	providerErrorDetail                        = generation.ErrorDetail
+	providerErrorWithDetail                    = generation.ErrorWithDetail
+	appendProviderErrorDetail                  = generation.AppendErrorDetail
+	resultString                               = generation.StringField
+)
+
+func providerTextRunner() text.Runner {
+	return text.Runner{Host: text.Host{
+		PostJSON: postJSON, PostStream: postStreamingBinary,
+		ExecuteProtocol: executeProtocolRequest, ExecuteStream: executeProtocolBinaryRequestWithConsumer,
+		DeclarativeTask: runDeclarativeProtocolTask, ExecuteCachedAgent: executeDeclarativeAgentWithGeminiCache,
+		ImageInputURL: openAIImageInputURL, VideoInputURL: openAIVideoInputURL,
+		ResponsePayloads: providerResponsePayloads,
+		ApplyStrictTools: applyAgentStrictTools, StripStrictTools: stripAgentStrictTools,
+		StrictToolsCompatibilityError: isAgentStrictToolsCompatibilityError,
+		RememberStrictToolsRejected:   cloudAgentRememberStrictToolsRejected,
+		StopReasons: text.StopReasonHooks{
+			ApplyStopReason: cloudAgentApplyStopReason, ApplyStopFacts: cloudAgentApplyStopFacts,
+			ResponsesStopReason: cloudAgentResponsesStopReason, ResponsesStatusFailed: cloudAgentResponsesStatusFailed,
+		},
+	}}
+}
+
+func runTextTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
+	return providerTextRunner().RunTextTask(ctx, input)
+}
+
+func executeProtocolCreateRequest(ctx context.Context, input canvasGenerationInput, spec protocol.RequestSpec) ([]byte, *protocol.Result, error) {
+	return providerTextRunner().ExecuteProtocolCreateRequest(ctx, input, spec)
+}
+
+func runLegacyTextTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
+	return providerTextRunner().RunLegacyTextTask(ctx, input)
+}
+
+func runResponsesTextTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
+	return providerTextRunner().RunResponsesTextTask(ctx, input)
+}
+
+func runChatCompletionsTextTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
+	return providerTextRunner().RunChatCompletionsTextTask(ctx, input)
+}
+
+func runClaudeTextTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
+	return providerTextRunner().RunClaudeTextTask(ctx, input)
+}
+
+func claudeTextContent(input canvasGenerationInput) (interface{}, error) {
+	return providerTextRunner().ClaudeTextContent(input)
+}
+
+func textResponseInput(input canvasGenerationInput) (interface{}, error) {
+	return providerTextRunner().TextResponseInput(input)
+}
+
+func textResponseContent(input canvasGenerationInput) ([]map[string]interface{}, error) {
+	return providerTextRunner().TextResponseContent(input)
+}
+
+func textChatContent(input canvasGenerationInput) (interface{}, error) {
+	return providerTextRunner().TextChatContent(input)
+}
+
+func runAgentToolTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
+	return providerTextRunner().RunAgentToolTask(ctx, input)
+}
+
+func postAgentRequest(ctx context.Context, input canvasGenerationInput, path string, body map[string]interface{}, protocol string) (map[string]interface{}, error) {
+	return providerTextRunner().PostAgentRequest(ctx, input, path, body, protocol)
+}
+
+func runDeclarativeAgentTask(ctx context.Context, input canvasGenerationInput, adapter protocol.AgentAdapter) (map[string]interface{}, error) {
+	return providerTextRunner().RunDeclarativeAgentTask(ctx, input, adapter)
+}
+
+func parseAgentToolPayload(payload map[string]interface{}, protocol string) (map[string]interface{}, error) {
+	return providerTextRunner().ParseAgentToolPayload(payload, protocol)
+}
+
+func postStreamingAgent(ctx context.Context, config providerConfig, path string, body map[string]interface{}, protocol string, onDelta func(string), onReasoning ...func(string)) (map[string]interface{}, error) {
+	return providerTextRunner().PostStreamingAgent(ctx, config, path, body, protocol, onDelta, onReasoning...)
+}
+
+func retryAgentToolCompatibility(ctx context.Context, input canvasGenerationInput, path string, body map[string]interface{}, protocol string, result map[string]interface{}, err error) (map[string]interface{}, error) {
+	return providerTextRunner().RetryAgentToolCompatibility(ctx, input, path, body, protocol, result, err)
+}
+
+func requestTextProvider(ctx context.Context, config providerConfig, path string, body map[string]interface{}, protocol string, stream bool, onDelta func(string)) (providerTextResult, error) {
+	return providerTextRunner().RequestTextProvider(ctx, config, path, body, protocol, stream, onDelta)
+}
+
+func postStreamingText(ctx context.Context, config providerConfig, path string, body map[string]interface{}, protocol string, onDelta func(string)) (string, error) {
+	return providerTextRunner().PostStreamingText(ctx, config, path, body, protocol, onDelta)
+}
+
+func postStreamingTextResult(ctx context.Context, config providerConfig, path string, body map[string]interface{}, protocol string, onDelta func(string)) (providerTextResult, error) {
+	return providerTextRunner().PostStreamingTextResult(ctx, config, path, body, protocol, onDelta)
+}
+
+func providerPiUsageFromBody(body []byte, protocol string) map[string]any {
+	return providerTextRunner().ProviderPiUsageFromBody(body, protocol)
+}
+
+// Provider snapshots cross domain ports as JSON; protocol and routing remain here.
+func (s *Service) ResolveProviderSnapshot(raw json.RawMessage) (json.RawMessage, error) {
+	var config providerConfig
+	if err := json.Unmarshal(raw, &config); err != nil {
+		return nil, err
+	}
+	resolved, err := s.resolveProviderConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(resolved)
+}
+func (s *Service) RunTextJSON(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	var input canvasGenerationInput
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return nil, err
+	}
+	result, err := runTextTask(generation.WithProtocolRegistry(ctx, s.protocolRegistry()), input)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(result)
+}
+func (s *Service) PostProviderForm(ctx context.Context, raw json.RawMessage, path, contentType string, body []byte) (json.RawMessage, error) {
+	var config providerConfig
+	if err := json.Unmarshal(raw, &config); err != nil {
+		return nil, err
+	}
+	var result json.RawMessage
+	if err := postForm(ctx, config, path, contentType, bytes.NewReader(body), &result); err != nil {
+		return nil, err
+	}
+	return result, nil
 }

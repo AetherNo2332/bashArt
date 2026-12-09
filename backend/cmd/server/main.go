@@ -19,9 +19,13 @@ import (
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/logging"
+	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
+	"yingce/backend/internal/skills"
+	"yingce/backend/internal/tools"
 	"yingce/backend/internal/updaterclient"
+	"yingce/backend/internal/workbench"
 
 	"github.com/gin-gonic/gin"
 )
@@ -89,9 +93,14 @@ func run(ctx context.Context) error {
 	if strings.TrimSpace(os.Getenv("CANVAS_AGENT_INTERNAL_TOKEN")) == "" {
 		log.Printf("CANVAS_AGENT_INTERNAL_TOKEN is empty: /internal-agent is not mounted and Cloud Agent runs stay queued until a Pi worker is configured")
 	}
-	if err := prepareTaskServices(svc, repo); err != nil {
+	if err := prepareTaskServices(svc, repo, dataDir); err != nil {
 		return err
 	}
+	domains, err := newCanvasAPIDomains(repo, dataDir, svc)
+	if err != nil {
+		return err
+	}
+	defer domains.Close()
 	r := gin.New()
 	// 访问日志：成功的查询类请求只在 debug 级别输出，避免轮询和列表查询把日志打爆。
 	r.Use(logging.AccessLog(redactCanvasSharePath), logging.Recovery())
@@ -100,16 +109,16 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	handler.ConfigureRuntime(svc)
+	handler.ConfigureRuntime(svc.Platform())
 	status := newSystemStatus(db, svc)
 	r.Use(corsMiddleware, status.drainEventStreams)
 	api := r.Group("/api")
 	registerSystemStatusRoutes(api, status)
-	handler.RegisterOAuthCallbackRoutes(r, svc)
-	handler.RegisterCanvasAPI(api, svc)
+	handler.RegisterOAuthCallbackRoutes(r, domains.ports.Auth.Auth)
+	handler.RegisterCanvasAPI(api, svc, domains.ports)
 	// Pi worker 桥接挂在 /api 之外，公网 web 代理不转发；仅 Compose 内网的 agent 服务访问。
-	handler.RegisterInternalAgentRoutes(r, svc)
-	r.NoRoute(handler.SystemProxyNoRouteHandler(svc))
+	handler.RegisterInternalAgentRoutes(r, internalAgentPorts(svc))
+	r.NoRoute(handler.SystemProxyNoRouteHandler(domains.ports.SystemProxy, svc.Platform()))
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -140,38 +149,29 @@ func run(ctx context.Context) error {
 		}
 	}
 
+	domains.worker.BeginDrain()
 	status.beginDrain()
-	var shutdownFailures []error
-	if serveFailure != nil {
-		shutdownFailures = append(shutdownFailures, serveFailure)
-	}
-	httpShutdownCtx, httpShutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer httpShutdownCancel()
-	if err := httpServer.Shutdown(httpShutdownCtx); err != nil {
-		_ = httpServer.Close()
-		shutdownFailures = append(shutdownFailures, fmt.Errorf("关闭 HTTP 服务：%w", err))
-	}
-	workerCtx, workerCancel := context.WithTimeout(context.Background(), workerTimeout)
-	defer workerCancel()
-	if err := svc.StopWorker(workerCtx); err != nil {
-		shutdownFailures = append(shutdownFailures, fmt.Errorf("等待后台任务退出：%w", err))
-	}
-	if err := errors.Join(shutdownFailures...); err != nil {
+	if err := shutdownHTTPAndWorkers(httpServer, workerTimeout, serveFailure, domains.worker.Stop, svc.StopWorker); err != nil {
 		return err
 	}
 	slog.Info("backend stopped gracefully")
 	return nil
 }
 
-func ensureBuiltinWorkbenchCatalog(svc *service.Service) error {
-	return svc.EnsureBuiltinWorkbenchCatalog()
+func ensureBuiltinWorkbenchCatalog(repo *repository.Repository) error {
+	return workbench.New(repo, nil, nil).EnsureBuiltinCatalog()
 }
 
-func prepareTaskServices(svc *service.Service, repo *repository.Repository) error {
-	if err := initializeBuiltinCatalogs(svc); err != nil {
+func prepareTaskServices(svc *service.Service, repo *repository.Repository, dataDir string) error {
+	if err := prepareExtractedDomains(repo, svc); err != nil {
 		return err
 	}
-	svc.ConfigureArkStore(newArkStore(repo))
+	if err := prepareStep13Domains(repo, svc, dataDir); err != nil {
+		return err
+	}
+	if err := initializeBuiltinCatalogs(svc, repo, dataDir); err != nil {
+		return err
+	}
 	logLegacyStorageMigration(svc)
 	taskRuntime, err := newTaskRuntime(svc, repo, time.Now)
 	if err != nil {
@@ -347,14 +347,14 @@ func allowedOriginWithPolicy(c *gin.Context, origin string, policy corsPolicy) b
 	return (host == "localhost" || host == "127.0.0.1" || host == "::1") && (parsed.Scheme == "http" || parsed.Scheme == "https")
 }
 
-func initializeBuiltinCatalogs(svc *service.Service) error {
+func initializeBuiltinCatalogs(svc *service.Service, repo *repository.Repository, dataDir string) error {
 	if err := svc.EnsureSystemChannelModels(); err != nil {
 		return err
 	}
 	if err := svc.EnsureDefaultUserGroup(); err != nil {
 		return err
 	}
-	if err := svc.EnsureDefaultPromptTemplates(); err != nil {
+	if err := prompts.New(repo, nil).EnsureDefaultPromptTemplates(); err != nil {
 		return err
 	}
 	if _, err := svc.EnsureBundledEcommerceKnowledge(); err != nil {
@@ -363,19 +363,20 @@ func initializeBuiltinCatalogs(svc *service.Service) error {
 	if err := svc.EnsureBuiltinProjectWorkflowTemplate(); err != nil {
 		return err
 	}
-	if err := svc.EnsureBuiltinSkills(); err != nil {
+	skillCatalog := skills.New(repo, dataDir, nil)
+	if err := skillCatalog.EnsureBuiltinSkills(); err != nil {
 		return err
 	}
 	if err := svc.EnsureBuiltinAgentSkillDefaults(); err != nil {
 		return err
 	}
-	if err := svc.EnsureSkillPackages(); err != nil {
+	if err := skillCatalog.EnsureSkillPackages(); err != nil {
 		return err
 	}
-	if err := svc.EnsureBuiltinTools(); err != nil {
+	if err := tools.EnsureBuiltinTools(repo); err != nil {
 		return err
 	}
-	if err := ensureBuiltinWorkbenchCatalog(svc); err != nil {
+	if err := ensureBuiltinWorkbenchCatalog(repo); err != nil {
 		return err
 	}
 	// Initialize the shipped domains and industry dictionary before accepting

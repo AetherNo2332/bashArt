@@ -6,10 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
+	"yingce/backend/internal/assets"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -127,7 +128,7 @@ func (s *Service) DramaCanvasAssets(userID, projectID string, req DramaCanvasAss
 		}
 		if (resource.Width <= 0 || resource.Height <= 0) && repairBudget > 0 && repairCtx.Err() == nil {
 			repairBudget--
-			s.repairResourceDimensions(repairCtx, &resource)
+			s.RepairResourceDimensions(repairCtx, &resource)
 		}
 		assetID := dramaCanvasAssetID(resource.ID)
 		if asset := existingByID[assetID]; asset == nil {
@@ -142,8 +143,9 @@ func (s *Service) DramaCanvasAssets(userID, projectID string, req DramaCanvasAss
 			linked[assetID] = true
 		} else if asset.Status != model.AssetVersionStatusArchived {
 			// 旧版本登记的素材缺项目归属、尺寸被写成 1×1：补齐后再确保项目链接存在。用户归档的素材保持原样。
-			if _, err := s.rewriteAssetPayload(asset, func(payload map[string]any) bool {
-				return dramaCanvasAssetRepair(payload, project, resource)
+			if _, err := s.RepairAssetDocument(asset, assets.AssetDocumentRepair{
+				Width: resource.Width, Height: resource.Height,
+				Project: &assets.AssetProjectRepair{ID: project.ID, Name: project.Name},
 			}); err != nil {
 				return nil, err
 			}
@@ -157,33 +159,6 @@ func (s *Service) DramaCanvasAssets(userID, projectID string, req DramaCanvasAss
 		items = append(items, map[string]string{"resourceId": resource.ID, "assetId": assetID})
 	}
 	return map[string]any{"assets": items}, nil
-}
-
-// dramaCanvasAssetRepair 为已登记的短剧素材补项目归属（projectIds/projectName）与真实尺寸；已正确的文档不改。
-func dramaCanvasAssetRepair(payload map[string]any, project *model.Project, resource model.Resource) bool {
-	changed := assetDataWithDimensions(payload, resource.Width, resource.Height)
-	metadata, _ := payload["metadata"].(map[string]any)
-	if metadata == nil {
-		metadata = map[string]any{}
-		payload["metadata"] = metadata
-	}
-	projectIDs := []string{}
-	if values, ok := metadata["projectIds"].([]any); ok {
-		for _, value := range values {
-			if id, ok := value.(string); ok && strings.TrimSpace(id) != "" {
-				projectIDs = append(projectIDs, id)
-			}
-		}
-	}
-	if !slices.Contains(projectIDs, project.ID) {
-		metadata["projectIds"] = append(projectIDs, project.ID)
-		changed = true
-	}
-	if name, _ := metadata["projectName"].(string); strings.TrimSpace(name) == "" && strings.TrimSpace(project.Name) != "" {
-		metadata["projectName"] = project.Name
-		changed = true
-	}
-	return changed
 }
 
 func dramaResourceMediaKind(resource model.Resource) string {
@@ -439,7 +414,7 @@ func (s *Service) applyDramaSegmentAdoption(plan *dramaSegmentAdoption, resume b
 	}
 	take := &model.DramaTake{ID: newID(), ProjectID: plan.project.ID, OwnerID: plan.segment.ID, Kind: "video", ResourceID: plan.resource.ID, Prompt: dramaTakeCanvasPrompt, DurationMs: durationMs, CreatedAt: time.Now()}
 	if plan.task != nil {
-		take.TaskID, take.Prompt = plan.task.ID, truncateRunes(firstNonEmpty(strings.TrimSpace(plan.task.Prompt), dramaTakeCanvasPrompt), 2000)
+		take.TaskID, take.Prompt = plan.task.ID, truncateRunes(kernel.FirstNonEmpty(strings.TrimSpace(plan.task.Prompt), dramaTakeCanvasPrompt), 2000)
 	}
 	if err := s.repo.CreateDramaTake(take); err != nil {
 		return nil, err

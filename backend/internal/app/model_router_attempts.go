@@ -14,8 +14,10 @@ import (
 	"log"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
@@ -315,7 +317,7 @@ func (s *Service) routeReplacementBillingOrder(task *model.Task, routed *RoutedM
 	if err != nil {
 		return nil, err
 	}
-	replacement, err := s.newBillingOrderWithPriceTierAt(current.CreatedAt, task.UserID, task.ID, "route-switch:"+task.ID+":"+routed.Route.ID, routed.ChannelModel.ChannelID, routed.ChannelModel.ModelKey, capability, firstNonEmpty(strings.TrimSpace(task.Operation), task.Type), requestedBillingQuantity(capability, config), s.estimateTaskBilling(task.UserID, input, capability), strings.TrimSpace(priceTierID), routed.Intent)
+	replacement, err := s.newBillingOrderWithPriceTierAt(current.CreatedAt, task.UserID, task.ID, "route-switch:"+task.ID+":"+routed.Route.ID, routed.ChannelModel.ChannelID, routed.ChannelModel.ModelKey, capability, kernel.FirstNonEmpty(strings.TrimSpace(task.Operation), task.Type), requestedBillingQuantity(capability, config), s.estimateTaskBilling(task.UserID, input, capability), strings.TrimSpace(priceTierID), routed.Intent)
 	if err != nil {
 		return nil, err
 	}
@@ -499,7 +501,7 @@ func (s *Service) finishTaskRouteAttempt(attempt *model.RouteAttempt, task *mode
 }
 
 func routeFailureCode(err error) string {
-	if code, _ := ChannelSlotFailureDetails(err); code != "" {
+	if code, _ := platform.ChannelSlotFailureDetails(err); code != "" {
 		return code
 	}
 	var upstream providerHTTPError
@@ -513,7 +515,7 @@ func safeRouteRejection(err error) bool {
 	if err == nil {
 		return false
 	}
-	if code, _ := ChannelSlotFailureDetails(err); code != "" {
+	if code, _ := platform.ChannelSlotFailureDetails(err); code != "" {
 		return true
 	}
 	var upstream providerHTTPError
@@ -524,4 +526,25 @@ func safeRouteRejection(err error) bool {
 		}
 	}
 	return false
+}
+
+type cachedLogicalModel struct {
+	Model       model.LogicalModel
+	Revision    model.LogicalModelRevision
+	ProductSpec CapabilitySpec
+	Defaults    map[string]any
+	Routes      []cachedLogicalRoute
+}
+
+type cachedLogicalRoute struct {
+	Route          model.LogicalModelRoute
+	CapabilitySpec CapabilitySpec
+	ChannelModel   model.ChannelModel
+}
+
+type routeCatalogSnapshot struct {
+	LoadedAt       time.Time
+	CatalogVersion int64
+	Models         map[string]cachedLogicalModel
+	Ordered        []string
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/platform"
 )
@@ -81,7 +82,7 @@ func TestCLIRegisterReceiptSameSourceAsAgent(t *testing.T) {
 			t.Fatalf("回执泄漏版本令牌字段: %s", key)
 		}
 	}
-	projected, err := json.Marshal(cloudAgentReceiptForAgent("canvas", receipt, nil))
+	projected, err := json.Marshal(canvasruntime.CloudAgentReceiptForAgent("canvas", receipt, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

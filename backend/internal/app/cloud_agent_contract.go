@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -46,10 +47,7 @@ const (
 )
 
 // cloudAgentHarnessPart 是 Harness 上下文文件的一段正文（文件名 + 内容）。
-type cloudAgentHarnessPart struct {
-	Name string `json:"name"`
-	Text string `json:"text"`
-}
+type cloudAgentHarnessPart = agentcontext.HarnessPart
 
 // cloudAgentHarnessSnapshot 是 Node 装配提示所用的 Harness 正文快照。
 //

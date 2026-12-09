@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"yingce/backend/internal/generation"
 )
 
 // TestWavespeedImageEditConformance 验证 wavespeed-image-edit 插件在宿主运行时的完整链路：
@@ -54,7 +56,7 @@ func TestWavespeedImageEditConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := center.install(testPluginPackage(t, manifest), "wavespeed-image-edit.yingce-plugin"); err != nil {
+	if _, err := center.Install(testPluginPackage(t, manifest), "wavespeed-image-edit.yingce-plugin"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -98,7 +100,7 @@ func TestWavespeedImageEditConformance(t *testing.T) {
 
 	config := providerConfig{BaseURL: server.URL, APIKey: "ws-key", Model: "openai/gpt-image-2.5-sunburst/edit", APIFormat: "openai", InterfaceType: "test-wavespeed-image-edit"}
 	ctx := context.Background()
-	ctx = withProtocolRegistry(ctx, center.registrySnapshot())
+	ctx = generation.WithProtocolRegistry(ctx, center.RegistrySnapshot())
 
 	result, err := runDeclarativeProtocolTask(ctx, canvasGenerationInput{
 		Mode:            "image",
@@ -165,7 +167,7 @@ func TestWavespeedImageEditPollFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := center.install(testPluginPackage(t, manifest), "wavespeed-image-edit.yingce-plugin"); err != nil {
+	if _, err := center.Install(testPluginPackage(t, manifest), "wavespeed-image-edit.yingce-plugin"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -185,7 +187,7 @@ func TestWavespeedImageEditPollFailure(t *testing.T) {
 
 	config := providerConfig{BaseURL: server.URL, APIKey: "ws-key", Model: "openai/gpt-image-2.5-sunburst/edit", APIFormat: "openai", InterfaceType: "test-wavespeed-image-edit"}
 	ctx := context.Background()
-	ctx = withProtocolRegistry(ctx, center.registrySnapshot())
+	ctx = generation.WithProtocolRegistry(ctx, center.RegistrySnapshot())
 
 	_, err = runDeclarativeProtocolTask(ctx, canvasGenerationInput{
 		Mode:   "image",

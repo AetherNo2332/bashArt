@@ -22,7 +22,7 @@ func newReferralTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err := db.AutoMigrate(&model.User{}, &model.SystemSetting{}, &model.ReferralProfile{}, &model.ReferralBinding{}, &model.ReferralCommission{}, &model.CreditAccount{}, &model.CreditLedgerEntry{}); err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db)}, db
+	return configureProductTestService(&Service{repo: repository.New(db)}), db
 }
 
 func saveReferralTestSetting(t *testing.T, db *gorm.DB, setting ReferralSetting) {

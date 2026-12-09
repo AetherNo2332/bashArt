@@ -11,6 +11,7 @@ import (
 	"io"
 	"strings"
 	"yingce/backend/internal/assets"
+	resourceapi "yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/model"
 	tasks "yingce/backend/internal/task/canvasbinding"
 )
@@ -28,8 +29,8 @@ func (s *Service) prepareCanvasTaskOutput(ctx context.Context, task model.Task, 
 	if err := json.Unmarshal([]byte(binding.ResultContextJSON), &edit); err != nil {
 		return task, err
 	}
-	uploadKey := normalizedResourceUploadKey([]string{"canvas-emotion-result:" + task.ID})
-	resource, err := s.resourceForUploadKey(task.UserID, uploadKey)
+	uploadKey := assets.NormalizedUploadKey([]string{"canvas-emotion-result:" + task.ID})
+	resource, err := s.ResourceForUploadKey(task.UserID, uploadKey)
 	if err != nil {
 		return task, err
 	}
@@ -69,19 +70,19 @@ func (s *Service) prepareCanvasTaskOutput(ctx context.Context, task model.Task, 
 		if err = ctx.Err(); err != nil {
 			return task, err
 		}
-		day, err := s.reserveGeneratedResourceQuota(task.UserID, int64(encoded.Len()))
+		day, err := s.ReserveGeneratedResourceQuota(task.UserID, int64(encoded.Len()))
 		if err != nil {
 			return task, err
 		}
-		saved, _, err := s.storeResourceWithWriter(task.UserID, "image", "emotion.png", "image/png", int64(encoded.Len()), combined.Bounds().Dx(), combined.Bounds().Dy(), 0, bytes.NewReader(encoded.Bytes()), uploadKey, false, s.storeResourceObject)
+		saved, _, err := s.StoreResourceWithWriter(resourceapi.WriteRequest{UserID: task.UserID, Kind: "image", FileName: "emotion.png", MimeType: "image/png", Size: int64(encoded.Len()), Width: combined.Bounds().Dx(), Height: combined.Bounds().Dy(), UploadKey: uploadKey}, bytes.NewReader(encoded.Bytes()), s.StoreResourceObject)
 		if err != nil {
-			s.releaseUserUploadQuota(task.UserID, day, int64(encoded.Len()))
+			s.ReleaseUserUploadQuota(task.UserID, day, int64(encoded.Len()))
 			return task, err
 		}
-		s.commitUserUploadQuota(task.UserID, int64(encoded.Len()))
+		s.CommitUserUploadQuota(task.UserID, int64(encoded.Len()))
 		resource = saved
 	}
-	raw, err := json.Marshal(map[string]any{"mode": "image", "images": []any{map[string]any{"storageKey": "resource:" + resource.ID, "dataUrl": resourceFileURL(resource.ID), "width": resource.Width, "height": resource.Height, "bytes": resource.Size, "mimeType": resource.MimeType}}})
+	raw, err := json.Marshal(map[string]any{"mode": "image", "images": []any{map[string]any{"storageKey": "resource:" + resource.ID, "dataUrl": assets.FileURL(resource.ID), "width": resource.Width, "height": resource.Height, "bytes": resource.Size, "mimeType": resource.MimeType}}})
 	if err != nil {
 		return task, err
 	}

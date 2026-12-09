@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/protocol"
 )
 
@@ -50,7 +51,7 @@ func TestDeclarativeChatPluginStreamsByDeclaredPath(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var deltas strings.Builder
-	result, err := runTextTask(withProtocolRegistry(ctx, loadOfficialFallbackRegistry()), canvasGenerationInput{
+	result, err := runTextTask(generation.WithProtocolRegistry(ctx, generation.LoadOfficialFallbackRegistry()), canvasGenerationInput{
 		Mode: "text", Prompt: "hello", StreamText: true,
 		TextOptions: canvasTextOptions{ThinkingLevel: "medium"},
 		Config:      providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "deepseek-reasoner", InterfaceType: "deepseek-chat"},
@@ -96,7 +97,7 @@ func TestDeclarativeTextThinkingFollowsDeclaredWire(t *testing.T) {
 		fmt.Fprint(w, `{"message":{"content":[{"type":"text","text":"hello"}]}}`)
 	}))
 	defer server.Close()
-	ctx := withProtocolRegistry(context.Background(), loadOfficialFallbackRegistry())
+	ctx := generation.WithProtocolRegistry(context.Background(), generation.LoadOfficialFallbackRegistry())
 
 	result, err := runTextTask(ctx, canvasGenerationInput{
 		Mode: "text", Prompt: "hello", TextOptions: canvasTextOptions{ThinkingLevel: "medium"},
@@ -152,7 +153,7 @@ func TestDeclarativeAgentWireFollowsDeclaredAgentPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := withProtocolRegistry(context.Background(), registry)
+	ctx := generation.WithProtocolRegistry(context.Background(), registry)
 	input := func(interfaceType string) canvasGenerationInput {
 		return canvasGenerationInput{
 			Config:      providerConfig{BaseURL: server.URL, APIKey: "key", Model: "thinking-model", InterfaceType: interfaceType},

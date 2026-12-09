@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 )
 
-func storyboardBatchArgs(t *testing.T, raw string) cloudAgentStoryboardEditArgs {
+func storyboardBatchArgs(t *testing.T, raw string) storyboardagent.EditArgs {
 	t.Helper()
-	var args cloudAgentStoryboardEditArgs
+	var args storyboardagent.EditArgs
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		t.Fatal(err)
 	}
@@ -25,23 +26,23 @@ func TestStoryboardDirectWriteRemovesOnlyUnboundTrailingRows(t *testing.T) {
 	rows = append(rows, map[string]any{"id": "r3", "durationSeconds": float64(6), "plotDescription": "trailing"})
 	doc := workflowDocument()
 	args := storyboardBatchArgs(t, `{"action":"write_rows","nodeId":"board","operationId":"remove-trailing-row","removeRowIds":["r3"]}`)
-	next, _, err := cloudAgentPlanStoryboardRows(doc, rows, args, "user", "call")
+	next, _, err := storyboardAdapter().PlanRows(doc, rows, args, "user", "call")
 	if err != nil || len(next) != 2 || next[1]["imageNodeId"] != "keep" {
 		t.Fatalf("unexpected retained rows: %v, %v", next, err)
 	}
 	args.RemoveRowIDs = []string{"r2", "r3"}
-	if _, _, err := cloudAgentPlanStoryboardRows(doc, rows, args, "user", "call"); err == nil {
+	if _, _, err := storyboardAdapter().PlanRows(doc, rows, args, "user", "call"); err == nil {
 		t.Fatal("removed an attached image")
 	}
 	args.RemoveRowIDs = []string{"r3"}
 	doc["connections"] = []any{map[string]any{"toNodeId": "board", "toHandleId": "row:r3", "fromNodeId": "source"}}
-	if _, _, err := cloudAgentPlanStoryboardRows(doc, rows, args, "user", "call"); err == nil {
+	if _, _, err := storyboardAdapter().PlanRows(doc, rows, args, "user", "call"); err == nil {
 		t.Fatal("removed a connected row")
 	}
 	args.RemoveRowIDs = nil
-	args.Updates = []cloudAgentStoryboardRowUpdate{{RowID: "r1", Patch: map[string]any{"plotDescription": "new"}}}
+	args.Updates = []storyboardagent.RowUpdate{{RowID: "r1", Patch: map[string]any{"plotDescription": "new"}}}
 	args.NewRows = []map[string]any{{"durationSeconds": float64(10), "plotDescription": "new", "assets": []any{map[string]any{"ref": "missing", "role": "prop"}}}}
-	if _, _, err := cloudAgentPlanStoryboardRows(doc, rows, args, "user", "call"); err == nil || rows[0]["plotDescription"] != "old one" {
+	if _, _, err := storyboardAdapter().PlanRows(doc, rows, args, "user", "call"); err == nil || rows[0]["plotDescription"] != "old one" {
 		t.Fatalf("invalid append did not roll back the preceding update: %v", err)
 	}
 }
@@ -49,7 +50,7 @@ func TestStoryboardDirectWriteRemovesOnlyUnboundTrailingRows(t *testing.T) {
 func TestStoryboardBatchUpdateDistinctPatches(t *testing.T) {
 	rows := storyboardBatchRows()
 	args := storyboardBatchArgs(t, `{"action":"batch_update","updates":[{"rowId":"r1","patch":{"imageGenerationPrompt":"one","motion":"pan"}},{"rowId":"r2","patch":{"videoMotionPrompt":"two","shotSize":"wide","lightingAndAtmosphere":"dawn"}}]}`)
-	next, _, err := cloudAgentPlanStoryboardRows(workflowDocument(), rows, args, "user", "call")
+	next, _, err := storyboardAdapter().PlanRows(workflowDocument(), rows, args, "user", "call")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func TestStoryboardBatchRejectsInvalidAndDuplicateRows(t *testing.T) {
 	} {
 		rows := storyboardBatchRows()
 		before, _ := json.Marshal(rows)
-		_, _, err := cloudAgentPlanStoryboardRows(workflowDocument(), rows, storyboardBatchArgs(t, `{"action":"batch_update","updates":`+sample.updates+`}`), "user", "call")
+		_, _, err := storyboardAdapter().PlanRows(workflowDocument(), rows, storyboardBatchArgs(t, `{"action":"batch_update","updates":`+sample.updates+`}`), "user", "call")
 		if err == nil || !strings.Contains(err.Error(), sample.path) {
 			t.Fatalf("expected %s error, got %v", sample.path, err)
 		}
@@ -87,28 +88,28 @@ func TestStoryboardBatchAppendAndVersionConflict(t *testing.T) {
 	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	hash := cloudAgentCanvasHash(doc)
 	call := cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "append-batch", map[string]any{"nodeId": "storyboard-1", "snapshotHash": hash, "action": "append_rows", "rows": []map[string]any{{"durationSeconds": 3.0, "plotDescription": "three"}, {"durationSeconds": 4.0, "plotDescription": "four"}}})
-	one, err := prepareCloudAgentStoryboardEdit(s.repo, "user", canvas.ID, call)
+	one, err := storyboardAdapter().PrepareEdit(s.repo, "user", canvas.ID, call)
 	if err != nil {
 		t.Fatal(err)
 	}
-	two, err := prepareCloudAgentStoryboardEdit(s.repo, "user", canvas.ID, call)
+	two, err := storyboardAdapter().PrepareEdit(s.repo, "user", canvas.ID, call)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, a, _ := storyboardNodeFromDocument(one.Document, "storyboard-1")
-	_, _, b, _ := storyboardNodeFromDocument(two.Document, "storyboard-1")
+	_, _, a, _ := storyboardagent.NodeFromDocument(one.Document, "storyboard-1")
+	_, _, b, _ := storyboardagent.NodeFromDocument(two.Document, "storyboard-1")
 	if len(a) != 4 || a[2]["id"] == a[3]["id"] || a[2]["id"] != b[2]["id"] {
 		t.Fatalf("unstable append IDs: %v", a)
 	}
-	policy, _ := s.RuntimePolicy()
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy); err != nil {
+	policy, _ := s.Platform().RuntimePolicy()
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, call, policy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy); err == nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, call, policy); err == nil {
 		t.Fatal("stale snapshot accepted")
 	}
 	_, _, storedDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
-	_, _, persisted, _ := storyboardNodeFromDocument(storedDoc, "storyboard-1")
+	_, _, persisted, _ := storyboardagent.NodeFromDocument(storedDoc, "storyboard-1")
 	if len(persisted) != 4 {
 		t.Fatalf("stale append changed rows: %d", len(persisted))
 	}
@@ -117,7 +118,7 @@ func TestStoryboardBatchAppendAndVersionConflict(t *testing.T) {
 		full[i] = map[string]any{"id": fmt.Sprint(i)}
 	}
 	args := storyboardBatchArgs(t, `{"action":"append_rows","rows":[{"durationSeconds":3,"plotDescription":"x"},{"durationSeconds":3,"plotDescription":"y"}]}`)
-	if _, _, err := cloudAgentPlanStoryboardRows(workflowDocument(), full, args, "user", "call"); err == nil {
+	if _, _, err := storyboardAdapter().PlanRows(workflowDocument(), full, args, "user", "call"); err == nil {
 		t.Fatal("capacity exceeded")
 	}
 }
@@ -129,13 +130,13 @@ func TestStoryboardBatchPersistent89DistinctPrompts(t *testing.T) {
 	for i := 0; i < 89; i++ {
 		input = append(input, map[string]any{"durationSeconds": 5.0, "plotDescription": fmt.Sprintf("shot %d", i)})
 	}
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	create := cloudAgentStoryboardCall(t, "canvas_create_storyboard", "create-89", map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "board-89", "title": "89 shots", "rows": input})
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, create, policy); err != nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, create, policy); err != nil {
 		t.Fatal(err)
 	}
 	_, _, doc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
-	_, _, rows, _ := storyboardNodeFromDocument(doc, "board-89")
+	_, _, rows, _ := storyboardagent.NodeFromDocument(doc, "board-89")
 	updates := []map[string]any{}
 	for i, row := range rows {
 		updates = append(updates, map[string]any{"rowId": row["id"], "patch": map[string]any{"imageGenerationPrompt": fmt.Sprintf("image %d", i), "videoMotionPrompt": fmt.Sprintf("video %d", i), "camera": "tracking", "motion": "pan", "shotSize": "wide", "lightingAndAtmosphere": "dawn"}})
@@ -144,11 +145,11 @@ func TestStoryboardBatchPersistent89DistinctPrompts(t *testing.T) {
 	if err := validateCloudAgentToolArguments(workflowTool(t, "canvas_edit_storyboard"), edit.Function.Arguments); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, edit, policy); err != nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, edit, policy); err != nil {
 		t.Fatal(err)
 	}
 	_, _, doc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
-	_, _, rows, _ = storyboardNodeFromDocument(doc, "board-89")
+	_, _, rows, _ = storyboardagent.NodeFromDocument(doc, "board-89")
 	for i, row := range rows {
 		if row["imageGenerationPrompt"] != fmt.Sprintf("image %d", i) || row["videoMotionPrompt"] != fmt.Sprintf("video %d", i) || row["lightingAndAtmosphere"] != "dawn" {
 			t.Fatalf("persisted row %d: %v", i, row)
@@ -157,8 +158,8 @@ func TestStoryboardBatchPersistent89DistinctPrompts(t *testing.T) {
 }
 
 func TestStoryboardCreativeFieldsContract(t *testing.T) {
-	p := cloudAgentStoryboardPatchSchema()["properties"].(map[string]any)
-	for _, field := range append([]string{"durationSeconds"}, cloudAgentStoryboardTextFields...) {
+	p := storyboardagent.PatchSchema()["properties"].(map[string]any)
+	for _, field := range append([]string{"durationSeconds"}, storyboardagent.TextFields...) {
 		if p[field] == nil {
 			t.Errorf("missing creative field %s", field)
 		}
@@ -205,7 +206,7 @@ func TestStoryboardBatchPersistentAtomicFailures(t *testing.T) {
 	rows := createCloudAgentStoryboardForTest(t, s, canvas)
 	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	hash := cloudAgentCanvasHash(doc)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	for _, bad := range []map[string]any{
 		{"rowId": "missing", "patch": map[string]any{"dialogue": "bad"}},
 		{"rowId": rows[0]["id"], "patch": map[string]any{"dialogue": "duplicate"}},
@@ -213,7 +214,7 @@ func TestStoryboardBatchPersistentAtomicFailures(t *testing.T) {
 		{"rowId": rows[1]["id"], "patch": map[string]any{"assets": []map[string]any{{"ref": "missing", "role": "character"}}}},
 	} {
 		call := cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "invalid-batch", map[string]any{"snapshotHash": hash, "nodeId": "storyboard-1", "action": "batch_update", "updates": []map[string]any{{"rowId": rows[0]["id"], "patch": map[string]any{"dialogue": "must not persist"}}, bad}})
-		if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy); err == nil {
+		if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, call, policy); err == nil {
 			t.Fatalf("accepted invalid batch: %v", bad)
 		}
 		stored, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
@@ -235,14 +236,14 @@ func TestStoryboardBatchReferenceMigrationBlocksPersistence(t *testing.T) {
 	if err := saveCreationCanvasDocumentWithHistory(s.repo, stored, beforeDoc, doc); err != nil {
 		t.Fatal(err)
 	}
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	for _, payload := range []map[string]any{
 		{"action": "batch_update", "updates": []map[string]any{{"rowId": rows[0]["id"], "patch": map[string]any{"assets": []any{}}}}},
 		{"action": "append_rows", "rows": []map[string]any{{"durationSeconds": 3.0, "plotDescription": "new", "assets": []any{}}}},
 	} {
 		payload["snapshotHash"], payload["nodeId"] = cloudAgentCanvasHash(doc), "storyboard-1"
 		call := cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "migration-batch", payload)
-		if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy); !cloudAgentReferenceMigrationBlocked(err) {
+		if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, call, policy); !cloudAgentReferenceMigrationBlocked(err) {
 			t.Fatalf("migration bypass: %v", err)
 		}
 		current, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
@@ -264,7 +265,7 @@ func TestStoryboardBatchRejectsOversizedAndInvalidAppend(t *testing.T) {
 		{"action": "append_rows", "rows": []map[string]any{{"durationSeconds": 3.0, "plotDescription": "ok"}, {"durationSeconds": 3.0, "plotDescription": "bad", "assets": []map[string]any{{"ref": "missing", "role": "character"}}}}},
 	} {
 		raw, _ := json.Marshal(payload)
-		if _, _, err := cloudAgentPlanStoryboardRows(workflowDocument(), rows, storyboardBatchArgs(t, string(raw)), "user", "call"); err == nil {
+		if _, _, err := storyboardAdapter().PlanRows(workflowDocument(), rows, storyboardBatchArgs(t, string(raw)), "user", "call"); err == nil {
 			t.Fatalf("accepted invalid batch %s", raw)
 		}
 		if len(rows) != 2 || rows[0]["dialogue"] != nil {

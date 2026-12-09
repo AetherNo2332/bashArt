@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -36,7 +37,7 @@ func (s *Service) updateCloudAgentMediaApproval(repo *repository.Repository, run
 		return BadAuthRequest("当前审批不是图片生成，不能修改生成参数")
 	}
 	var args cloudAgentMediaArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
 		return err
 	}
 	pinned, err := s.prepareCloudAgentApprovalEditSelection(run, state, call, &args, settings)

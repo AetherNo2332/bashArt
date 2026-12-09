@@ -8,14 +8,17 @@ import (
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
 
+const runtimePolicySettingKey = "runtime_policy"
+
 func TestVideoTaskTimeoutHasFiveMinuteSafetyFloor(t *testing.T) {
-	policy := defaultRuntimePolicy().Task
+	policy := platform.DefaultRuntimePolicy().Task
 	policy.VideoTimeoutMinutes = 1
 	policy.ImageTimeoutMinutes = 1
 	if got := taskExecutionTimeoutWithPolicy("canvas_video", policy); got != 5*time.Minute {
@@ -27,7 +30,7 @@ func TestVideoTaskTimeoutHasFiveMinuteSafetyFloor(t *testing.T) {
 }
 
 func TestDefaultVideoTaskTimeoutIsOneHour(t *testing.T) {
-	policy := defaultRuntimePolicy().Task
+	policy := platform.DefaultRuntimePolicy().Task
 	if policy.VideoTimeoutMinutes != 60 {
 		t.Fatalf("default video timeout = %d minutes, want 60", policy.VideoTimeoutMinutes)
 	}
@@ -184,11 +187,11 @@ func TestResumableVideoDeadlineUsesResolvedSystemChannelProtocol(t *testing.T) {
 }
 
 func TestRuntimePolicyDefaultsAndSelfUseModeValidate(t *testing.T) {
-	if err := validateRuntimePolicy(defaultRuntimePolicy()); err != nil {
+	if err := platform.ValidateRuntimePolicy(platform.DefaultRuntimePolicy()); err != nil {
 		t.Fatalf("default runtime policy error = %v", err)
 	}
-	selfUse := selfUseRuntimePolicy()
-	if err := validateRuntimePolicy(selfUse); err != nil {
+	selfUse := platform.SelfUseRuntimePolicy()
+	if err := platform.ValidateRuntimePolicy(selfUse); err != nil {
 		t.Fatalf("self-use runtime policy error = %v", err)
 	}
 	if selfUse.Task.WorkerConcurrency != 999 || selfUse.Resource.ResourceUploadMB != 999 {
@@ -197,14 +200,14 @@ func TestRuntimePolicyDefaultsAndSelfUseModeValidate(t *testing.T) {
 }
 
 func TestRuntimePolicyRejectsSingleFileAboveAccountCapacity(t *testing.T) {
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Resource.StoredFileGB = 1
 	policy.Resource.ResourceUploadMB = 999
-	if err := validateRuntimePolicy(policy); err != nil {
+	if err := platform.ValidateRuntimePolicy(policy); err != nil {
 		t.Fatalf("999MB should fit in 1GB: %v", err)
 	}
 	policy.Resource.StoredFileGB = 0
-	if err := validateRuntimePolicy(policy); err == nil {
+	if err := platform.ValidateRuntimePolicy(policy); err == nil {
 		t.Fatal("zero account capacity should be rejected")
 	}
 }
@@ -219,19 +222,19 @@ func TestRuntimePolicySaveAndResetTakeEffectImmediately(t *testing.T) {
 	}
 	svc := New(repository.New(db), t.TempDir())
 	actor := &model.User{ID: "admin", Role: model.UserRoleAdmin}
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Task.ActiveTaskLimit = 17
-	if _, err := svc.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := svc.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
-	effective, err := svc.RuntimePolicy()
+	effective, err := svc.Platform().RuntimePolicy()
 	if err != nil || effective.Task.ActiveTaskLimit != 17 {
 		t.Fatalf("effective active task limit = %d, error = %v", effective.Task.ActiveTaskLimit, err)
 	}
-	if _, err := svc.ResetRuntimePolicySetting(actor); err != nil {
+	if _, err := svc.Platform().ResetRuntimePolicySetting(actor); err != nil {
 		t.Fatal(err)
 	}
-	effective, err = svc.RuntimePolicy()
+	effective, err = svc.Platform().RuntimePolicy()
 	if err != nil || effective.Task.ActiveTaskLimit != 5 {
 		t.Fatalf("reset active task limit = %d, error = %v", effective.Task.ActiveTaskLimit, err)
 	}
@@ -245,7 +248,7 @@ func TestRuntimePolicyBackfillsRecycleBinRetentionForLegacyJSON(t *testing.T) {
 	if err := db.AutoMigrate(&model.SystemSetting{}); err != nil {
 		t.Fatal(err)
 	}
-	legacy := defaultRuntimePolicy()
+	legacy := platform.DefaultRuntimePolicy()
 	encoded, err := json.Marshal(legacy)
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +267,7 @@ func TestRuntimePolicyBackfillsRecycleBinRetentionForLegacyJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	policy, err := New(repository.New(db), t.TempDir()).RuntimePolicy()
+	policy, err := New(repository.New(db), t.TempDir()).Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"yingce/backend/internal/payment"
+	"yingce/backend/internal/plugincenter"
+	"yingce/backend/internal/sms"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/protocol"
 )
 
@@ -24,7 +28,7 @@ func TestPluginViewIncludesDocumentationForEveryOfficialProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plugins := center.list()
+	plugins := center.List()
 	pluginsByID := make(map[string]PluginView, len(plugins))
 	for _, plugin := range plugins {
 		pluginsByID[plugin.Manifest.ID] = plugin
@@ -46,7 +50,7 @@ func TestPluginViewIncludesDocumentationForEveryOfficialProtocol(t *testing.T) {
 		}
 		packageIDs[pkg.Manifest.Metadata.ID] = true
 	}
-	for _, manifest := range append(bundledPaymentPluginManifests(), bundledSMSPluginManifests()...) {
+	for _, manifest := range append(payment.BundledPluginManifests(), sms.BundledPluginManifests()...) {
 		if !packageIDs[manifest.Metadata.ID] {
 			bundledCount++
 		}
@@ -69,7 +73,7 @@ func TestPluginViewIncludesDocumentationForEveryOfficialProtocol(t *testing.T) {
 			continue
 		}
 		expectedSource := PluginOriginOfficial
-		if isSystemPaymentPluginID(plugin.Manifest.ID) {
+		if plugincenter.IsSystemPaymentPluginID(plugin.Manifest.ID) {
 			expectedSource = PluginOriginSystem
 		}
 		if plugin.Source != expectedSource {
@@ -118,7 +122,7 @@ func TestPluginRuntimeRefreshesExistingOfficialPackageDocumentation(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, plugin := range center.list() {
+	for _, plugin := range center.List() {
 		if plugin.Manifest.ID != pkg.Manifest.Metadata.ID {
 			continue
 		}
@@ -146,13 +150,13 @@ func TestBundledWorkflowPluginsControlAvailability(t *testing.T) {
 	if err := svc.RequireWorkflowPluginForInterface("runninghub-workflow-image"); err == nil {
 		t.Fatal("bundled RunningHub plugin was enabled by default")
 	}
-	if _, err := center.setEnabled(WorkflowPluginRunningHub, true); err != nil {
+	if _, err := center.SetEnabled(WorkflowPluginRunningHub, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RequireWorkflowPluginForInterface("runninghub-workflow-image"); err != nil {
 		t.Fatalf("enabled RunningHub plugin rejected: %v", err)
 	}
-	if _, err := center.setEnabled(WorkflowPluginRunningHub, false); err != nil {
+	if _, err := center.SetEnabled(WorkflowPluginRunningHub, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RequireWorkflowPluginForInterface("runninghub-workflow-video"); err == nil {
@@ -221,38 +225,38 @@ func TestPluginRuntimeIsTheProtocolSourceOfTruth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := center.registrySnapshot().List("", "", false); len(got) == 0 {
+	if got := center.RegistrySnapshot().List("", "", false); len(got) == 0 {
 		t.Fatal("bundled providers were not reconciled into the unified plugin registry")
 	}
-	if _, err := center.install([]byte(`{"apiVersion":"yingce.plugin/v1"}`), "legacy.json"); err == nil {
+	if _, err := center.Install([]byte(`{"apiVersion":"yingce.plugin/v1"}`), "legacy.json"); err == nil {
 		t.Fatal("bare JSON manifest was accepted by the upload runtime")
 	}
 	manifest := []byte(`{"apiVersion":"yingce.plugin/v1","id":"uploaded-runtime","version":"1.0.0","name":"Uploaded Runtime","author":"Test","documentation":"# Uploaded Runtime","contributes":{"providers":[{"id":"uploaded-runtime","label":"Uploaded Runtime","capabilities":["video"],"scopes":["canvas"],"create":{"method":"POST","path":"/tasks","fields":{"prompt":"request.prompt"}},"response":{"statusPaths":["status"]}}]}}`)
-	plugin, err := center.install(testPluginPackage(t, manifest), "uploaded-runtime.yingce-plugin")
+	plugin, err := center.Install(testPluginPackage(t, manifest), "uploaded-runtime.yingce-plugin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plugin.Status != "enabled" || !center.registrySnapshot().IsCapability("uploaded-runtime", protocol.CapabilityVideo) {
+	if plugin.Status != "enabled" || !center.RegistrySnapshot().IsCapability("uploaded-runtime", protocol.CapabilityVideo) {
 		t.Fatalf("installed plugin was not activated: %#v", plugin)
 	}
 	updatedManifest := []byte(`{"apiVersion":"yingce.plugin/v1","id":"uploaded-runtime","version":"2.0.0","name":"Uploaded Runtime v2","author":"Test","documentation":"# Uploaded Runtime v2","contributes":{"providers":[{"id":"uploaded-runtime","label":"Uploaded Runtime v2","capabilities":["video"],"scopes":["canvas"],"create":{"method":"POST","path":"/tasks","fields":{"prompt":"request.prompt"}},"response":{"statusPaths":["status"]}}]}}`)
-	updated, err := center.install(testPluginPackage(t, updatedManifest), "uploaded-runtime-v2.yingce-plugin")
+	updated, err := center.Install(testPluginPackage(t, updatedManifest), "uploaded-runtime-v2.yingce-plugin")
 	if err != nil || updated.Manifest.Version != "2.0.0" || updated.Manifest.Name != "Uploaded Runtime v2" {
 		t.Fatalf("plugin update = %#v, err = %v", updated, err)
 	}
-	if _, err := center.setEnabled("uploaded-runtime", false); err != nil {
+	if _, err := center.SetEnabled("uploaded-runtime", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := center.registrySnapshot().Resolve("uploaded-runtime"); !ok {
+	if _, ok := center.RegistrySnapshot().Resolve("uploaded-runtime"); !ok {
 		t.Fatal("disabled plugin was removed from registry snapshot instead of being represented as unavailable")
 	}
-	if center.registrySnapshot().IsCapability("uploaded-runtime", protocol.CapabilityVideo) {
+	if center.RegistrySnapshot().IsCapability("uploaded-runtime", protocol.CapabilityVideo) {
 		t.Fatal("disabled plugin remained selectable")
 	}
-	if err := center.uninstall("uploaded-runtime"); err != nil {
+	if err := center.Uninstall("uploaded-runtime"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := center.registrySnapshot().Resolve("uploaded-runtime"); ok {
+	if _, ok := center.RegistrySnapshot().Resolve("uploaded-runtime"); ok {
 		t.Fatal("uninstalled plugin remained selectable")
 	}
 }
@@ -271,7 +275,7 @@ func TestPluginRuntimeDropsRemovedOfficialProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := center.registrySnapshot().Resolve("removed-official-protocol"); ok {
+	if _, ok := center.RegistrySnapshot().Resolve("removed-official-protocol"); ok {
 		t.Fatal("removed official protocol survived bootstrap")
 	}
 }
@@ -290,7 +294,7 @@ func TestPluginRuntimeRejectsPersistedUploadedPaymentProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, plugin := range center.list() {
+	for _, plugin := range center.List() {
 		if plugin.Manifest.ID != "uploaded-payment-provider" {
 			continue
 		}
@@ -308,7 +312,7 @@ func TestAutoDLPluginPackageLoadsAsOfficialRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	var plugin *PluginView
-	for _, item := range center.list() {
+	for _, item := range center.List() {
 		if item.Manifest.ID == "autodl-comfyui" {
 			copy := item
 			plugin = &copy
@@ -318,7 +322,7 @@ func TestAutoDLPluginPackageLoadsAsOfficialRuntime(t *testing.T) {
 	if plugin == nil || plugin.Status != "enabled" || plugin.Source != PluginOriginOfficial || plugin.Package != protocol.PluginPackageFormat {
 		t.Fatalf("official AutoDL plugin = %#v", plugin)
 	}
-	if !center.registrySnapshot().IsCapability("autodl-comfyui", protocol.CapabilityVideo) {
+	if !center.RegistrySnapshot().IsCapability("autodl-comfyui", protocol.CapabilityVideo) {
 		t.Fatal("AutoDL package provider was not registered")
 	}
 	catalog := (&Service{pluginRuntime: center}).PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), string(protocol.CapabilityVideo), false)
@@ -347,7 +351,7 @@ func TestDeclarativeProtocolRuntimeExecutesCreatePollAndDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := center.install(testPluginPackage(t, manifest), "test-declarative-video-runtime.yingce-plugin"); err != nil {
+	if _, err := center.Install(testPluginPackage(t, manifest), "test-declarative-video-runtime.yingce-plugin"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -371,8 +375,8 @@ func TestDeclarativeProtocolRuntimeExecutesCreatePollAndDownload(t *testing.T) {
 
 	config := providerConfig{BaseURL: server.URL + "/v1", APIKey: "key", Model: "test-model", APIFormat: "openai", InterfaceType: "test-declarative-video-runtime"}
 	ctx := context.Background()
-	ctx = withProtocolRegistry(ctx, center.registrySnapshot())
-	adapter, ok := declarativeProtocolAdapterForContext(ctx, config.InterfaceType)
+	ctx = generation.WithProtocolRegistry(ctx, center.RegistrySnapshot())
+	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, config.InterfaceType)
 	if !ok {
 		t.Fatal("declarative adapter is unavailable")
 	}
@@ -548,7 +552,7 @@ func TestDeclarativeProtocolRuntimeGeneratesPerCreateIdempotencyKey(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := center.install(testPluginPackage(t, manifest), "test-idempotency-key-runtime.yingce-plugin"); err != nil {
+	if _, err := center.Install(testPluginPackage(t, manifest), "test-idempotency-key-runtime.yingce-plugin"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -585,8 +589,8 @@ func TestDeclarativeProtocolRuntimeGeneratesPerCreateIdempotencyKey(t *testing.T
 
 	config := providerConfig{BaseURL: server.URL + "/v1", APIKey: "key", Model: "test-model", APIFormat: "openai", InterfaceType: "test-idempotency-key-runtime"}
 	ctx := context.Background()
-	ctx = withProtocolRegistry(ctx, center.registrySnapshot())
-	adapter, ok := declarativeProtocolAdapterForContext(ctx, config.InterfaceType)
+	ctx = generation.WithProtocolRegistry(ctx, center.RegistrySnapshot())
+	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, config.InterfaceType)
 	if !ok {
 		t.Fatal("declarative adapter is unavailable")
 	}
@@ -780,7 +784,7 @@ func TestDeclarativeProtocolRecoveryQueriesExistingTaskWithoutCreating(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := center.install(testPluginPackage(t, manifest), "test-declarative-video-recovery.yingce-plugin"); err != nil {
+	if _, err := center.Install(testPluginPackage(t, manifest), "test-declarative-video-recovery.yingce-plugin"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -808,8 +812,8 @@ func TestDeclarativeProtocolRecoveryQueriesExistingTaskWithoutCreating(t *testin
 
 	config := providerConfig{BaseURL: server.URL + "/v1", APIKey: "key", Model: "test-model", APIFormat: "openai", InterfaceType: "test-declarative-video-recovery"}
 	ctx := context.Background()
-	ctx = withProtocolRegistry(ctx, center.registrySnapshot())
-	adapter, ok := declarativeProtocolAdapterForContext(ctx, config.InterfaceType)
+	ctx = generation.WithProtocolRegistry(ctx, center.RegistrySnapshot())
+	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, config.InterfaceType)
 	if !ok {
 		t.Fatal("declarative recovery adapter is unavailable")
 	}
@@ -833,7 +837,7 @@ func TestDeclarativeProtocolRuntimeMapsReferenceImageURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := center.install(testPluginPackage(t, manifest), "test-declarative-reference-image-runtime.yingce-plugin"); err != nil {
+	if _, err := center.Install(testPluginPackage(t, manifest), "test-declarative-reference-image-runtime.yingce-plugin"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -853,7 +857,7 @@ func TestDeclarativeProtocolRuntimeMapsReferenceImageURL(t *testing.T) {
 
 	config := providerConfig{BaseURL: server.URL + "/v1", APIKey: "key", Model: "test-model", APIFormat: "openai", InterfaceType: "test-declarative-reference-image-runtime"}
 	ctx := context.Background()
-	ctx = withProtocolRegistry(ctx, center.registrySnapshot())
+	ctx = generation.WithProtocolRegistry(ctx, center.RegistrySnapshot())
 	_, err = runDeclarativeProtocolTask(ctx, canvasGenerationInput{
 		Mode: "video", Prompt: "a clip", Config: config,
 		ReferenceImages: []providerMedia{{URL: "https://cdn.example/reference.png"}},
@@ -908,12 +912,12 @@ func TestDeclarativeClaudeWireThinkingCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := center.install(testPluginPackage(t, manifest), "test-declarative-claude-thinking.yingce-plugin"); err != nil {
+	if _, err := center.Install(testPluginPackage(t, manifest), "test-declarative-claude-thinking.yingce-plugin"); err != nil {
 		t.Fatal(err)
 	}
 	config := providerConfig{BaseURL: server.URL, APIKey: "key", Model: "deepseek-flash", APIFormat: "anthropic", InterfaceType: "test-declarative-claude-thinking"}
-	ctx := withProtocolRegistry(context.Background(), center.registrySnapshot())
-	adapter, ok := declarativeProtocolAdapterForContext(ctx, config.InterfaceType)
+	ctx := generation.WithProtocolRegistry(context.Background(), center.RegistrySnapshot())
+	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, config.InterfaceType)
 	if !ok {
 		t.Fatal("declarative adapter is unavailable")
 	}

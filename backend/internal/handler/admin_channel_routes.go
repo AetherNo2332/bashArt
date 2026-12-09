@@ -197,13 +197,16 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"channel": channel})
 	})
+}
+
+func RegisterAdminPromptRoutes(r *gin.RouterGroup, users CurrentUserReader, port AdminPromptPort) {
 	r.GET("/admin/prompt-templates", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		templates, definitions, err := svc.AdminPromptTemplates(user)
+		templates, definitions, err := port.AdminPromptTemplates(user)
 		if err != nil {
 			failService(c, err)
 			return
@@ -211,7 +214,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"templates": templates, "definitions": definitions})
 	})
 	r.POST("/admin/prompt-templates", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -222,7 +225,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		template, err := svc.CreatePromptTemplate(user, req)
+		template, err := port.CreatePromptTemplate(user, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -230,7 +233,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"template": template})
 	})
 	r.PATCH("/admin/prompt-templates/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -241,7 +244,7 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		template, err := svc.UpdatePromptTemplate(user, c.Param("id"), req)
+		template, err := port.UpdatePromptTemplate(user, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -249,12 +252,12 @@ func registerAdminChannelRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"template": template})
 	})
 	r.DELETE("/admin/prompt-templates/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.DeletePromptTemplate(user, c.Param("id")); err != nil {
+		if err := port.DeletePromptTemplate(user, c.Param("id")); err != nil {
 			failService(c, err)
 			return
 		}

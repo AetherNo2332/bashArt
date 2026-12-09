@@ -3,11 +3,16 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"time"
 
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
+	"yingce/backend/internal/workbench"
 
 	"gorm.io/gorm"
 )
@@ -105,8 +110,17 @@ func (p *creationPlatform) prepareResolvedTask(userID string, taskReq CreateTask
 // commitPlatformTask 在一个事务里冻结费用、写任务与提交记录；提交成功后才唤醒 worker。
 func (p *creationPlatform) commitPlatformTask(task *model.Task, order *model.BillingOrder, record *model.PlatformSubmission, dramaJob ...*model.DramaJob) error {
 	var input map[string]any
-	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(task.InputJSON))
+	decoder.UseNumber()
+	if err := decoder.Decode(&input); err != nil {
 		return err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return errors.New("task input contains trailing JSON")
 	}
 	if err := p.s.protectTaskSecrets(input); err != nil {
 		return err
@@ -128,7 +142,7 @@ func (p *creationPlatform) commitPlatformTask(task *model.Task, order *model.Bil
 	if order != nil {
 		task.BillingOrderID = order.ID
 	}
-	policy, err := p.s.RuntimePolicy()
+	policy, err := p.s.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}
@@ -199,4 +213,131 @@ func (s *Service) cappedRetryBillingOrder(userID string, task *model.Task, input
 		return nil, err
 	}
 	return order, s.applyPlatformRetryCap(userID, task, order)
+}
+
+func (s *Service) CreateWorkbenchTask(userID string, req workbench.TaskInput, traceID, requestID string) (*model.Task, error) {
+	projectID := strings.TrimSpace(req.EcommerceProjectID)
+	if projectID != "" {
+		if err := s.RequireOwnedEcommerceProject(userID, projectID); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.RequireTaskGenerationFeaturesRaw(userID, projectID, "canvas_"+req.Kind, "", req.Kind, nil); err != nil {
+		return nil, err
+	}
+	if req.Kind != workbench.KindImage && req.Kind != workbench.KindVideo {
+		return nil, BadAuthRequest("工作台类型无效")
+	}
+	resolved, err := workbench.New(s.repo, nil, nil).ResolveTask(userID, req)
+	if err != nil {
+		return nil, err
+	}
+	taskReq, err := workbenchTaskRequest(s, userID, projectID, req, resolved, traceID, requestID)
+	if err != nil {
+		return nil, err
+	}
+	submission := adapterSubmission{UserID: userID, TaskReq: taskReq, Business: cp.BusinessRef{Application: "ecommerce", ProjectID: projectID, ObjectType: "workbench_" + req.Kind, ObjectID: req.ToolID}}
+	// Batch retries replay accepted slots without creating tasks or freezing fees again.
+	if req.Batch != nil && workbench.ValidTaskBatch(req.Batch.ID, req.Batch.Index, req.Batch.Count) {
+		operation := fmt.Sprintf("%s:%d", req.Batch.ID, req.Batch.Index)
+		submission.Key, submission.Business.ProjectID, submission.Business.OperationID = "workbench:"+operation, req.Batch.ID, operation
+	} else if key := strings.TrimSpace(req.IdempotencyKey); key != "" {
+		submission.Key, submission.Business.OperationID = "workbench:req:"+key, key
+	}
+	task, _, err := (&creationPlatform{s: s}).submitResolved(submission)
+	return task, err
+}
+
+func (s *Service) WorkbenchTasks(userID, kind string, activeOnly bool, limit int) ([]TaskSummary, error) {
+	if kind != workbench.KindImage && kind != workbench.KindVideo {
+		return nil, BadAuthRequest("工作台类型无效")
+	}
+	return s.TasksWithOptions(userID, TaskListOptions{Limit: limit, ActiveOnly: activeOnly, WorkbenchKind: kind})
+}
+
+func workbenchTaskRequest(s *Service, userID, projectID string, req workbench.TaskInput, resolved *workbench.TaskResolution, traceID, requestID string) (CreateTaskRequest, error) {
+	platformReq, err := workbenchPlatformRequest(projectID, req, resolved)
+	if err != nil {
+		return CreateTaskRequest{}, err
+	}
+	platformReq.TraceID = traceID
+	taskReq, err := (&creationPlatform{s: s}).platformTaskRequest(userID, platformReq)
+	if err != nil {
+		return CreateTaskRequest{}, err
+	}
+	workbench.ApplyMetadataAndSlots(taskReq.Input, projectID, req, resolved)
+	taskReq.ProjectID = projectID
+	taskReq.RequestID = requestID
+	taskReq.RouteKind = TaskRouteLogicalModel
+	if platformReq.Model.LogicalModelID == "" {
+		taskReq.RouteKind = TaskRouteSystemChannel
+	}
+	taskReq.workbenchKind = req.Kind
+	if strings.TrimSpace(taskReq.Model) == "" {
+		taskReq.Model = strings.TrimSpace(resolved.Model)
+	}
+	return taskReq, nil
+}
+
+func workbenchPlatformRequest(projectID string, req workbench.TaskInput, resolved *workbench.TaskResolution) (cp.GenerationRequest, error) {
+	if resolved == nil {
+		return cp.GenerationRequest{}, BadAuthRequest("工作台任务解析失败")
+	}
+	params, err := workbench.PlatformParameters(req.Kind, resolved.Parameters)
+	if err != nil {
+		return cp.GenerationRequest{}, err
+	}
+	refs := make([]cp.ReferenceResource, 0, len(req.References))
+	for _, ref := range req.References {
+		refs = append(refs, cp.ReferenceResource{
+			ResourceID: strings.TrimSpace(ref.ResourceID),
+			Kind:       strings.TrimSpace(ref.Kind), Role: strings.TrimSpace(ref.Role),
+		})
+	}
+	selection := cp.ModelSelection{LogicalModelID: strings.TrimSpace(resolved.LogicalModelID)}
+	if selection.LogicalModelID == "" {
+		channelID := strings.TrimSpace(resolved.ChannelID)
+		modelName := strings.TrimSpace(resolved.Model)
+		if channelID == "" || modelName == "" {
+			return cp.GenerationRequest{}, BadAuthRequest("所选系统模型不可用")
+		}
+		selection = cp.ModelSelection{ChannelID: channelID, ModelKey: modelName}
+	}
+	return cp.GenerationRequest{
+		ContractVersion: cp.ContractVersion, Capability: cp.Capability(req.Kind),
+		Operation: resolved.Operation, Model: selection, Prompt: resolved.Prompt,
+		Parameters: params, References: refs,
+		Business: cp.BusinessRef{
+			Application: "ecommerce", ProjectID: projectID,
+			ObjectType: "workbench_" + req.Kind, ObjectID: req.ToolID,
+		},
+	}, nil
+}
+
+func (s *Service) validateCreationStorage(repo *repository.Repository, userID string, creating bool, delta int64) error {
+	usage, err := repo.UserStorageUsage(userID)
+	if err != nil {
+		return err
+	}
+	_, bytes, err := repo.CreationStorageUsage(userID)
+	if err != nil {
+		return err
+	}
+	policy, err := s.Platform().RuntimePolicy()
+	if err != nil {
+		return err
+	}
+	return taskmod.ValidateStructuredQuota(usage, "canvas", creating, bytes+delta, policy.Resource)
+}
+
+func creationApprovalBaselineForCanvas(repo *repository.Repository, userID, canvasID string, ops []CreationCanvasOp) (string, error) {
+	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	if err != nil {
+		return "", err
+	}
+	raw, err := repo.CanvasDocumentJSON(canvas)
+	if err != nil {
+		return "", err
+	}
+	return creationApprovalBaseline(string(raw), ops)
 }

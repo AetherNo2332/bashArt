@@ -38,9 +38,9 @@ func TestTaskMediaRecoveryHTTPAuthenticationAndOwnership(t *testing.T) {
 	router := gin.New()
 	svc := service.New(repository.New(db), t.TempDir())
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { ConfigureRuntime(previous) })
-	RegisterTaskRoutes(router.Group("/api"), svc)
+	RegisterTaskRoutes(router.Group("/api"), testTaskWritePorts(svc), svc.Platform(), TaskReadPorts{Identity: svc, Media: svc})
 	for _, tc := range []struct {
 		id   string
 		auth bool

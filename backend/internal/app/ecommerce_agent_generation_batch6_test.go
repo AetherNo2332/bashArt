@@ -5,15 +5,16 @@ import (
 	"errors"
 	"testing"
 
-	"yingce/backend/internal/ecommerceagent"
+	agentapp "yingce/backend/internal/ecommerceagent/application"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 func TestEcommerceGenerationEntryKeepsReplayOnOriginalProject(t *testing.T) {
 	svc, db := mockEcommerceAgentService(t)
 	req := mockEcommerceRequest()
 	req.IdempotencyKey = "batch6-replay"
-	view, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(ecommerceagent.Event) error { return nil })
+	view, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(agentapp.Event) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +29,7 @@ func TestEcommerceGenerationEntryKeepsReplayOnOriginalProject(t *testing.T) {
 	req.ProjectID = other.ID
 	req.Query = "同键但不同请求"
 	req.SelectedRecommendationID = "r1"
-	replayed, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(ecommerceagent.Event) error { return nil })
+	replayed, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(agentapp.Event) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestEcommerceGenerationEntryRejectsForeignProjectWithoutBilling(t *testing.
 	req := mockEcommerceRequest()
 	req.IdempotencyKey = "batch6-foreign"
 	req.ProjectID = foreign.ID
-	if _, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(ecommerceagent.Event) error { return nil }); err == nil {
+	if _, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(agentapp.Event) error { return nil }); err == nil {
 		t.Fatal("foreign project was accepted")
 	}
 
@@ -91,10 +92,10 @@ func TestEcommerceGenerationEntryRejectsForeignProjectWithoutBilling(t *testing.
 
 func TestEcommerceGenerationEntryFeatureGateDoesNotReserve(t *testing.T) {
 	svc, db := mockEcommerceAgentService(t)
-	saveAdmissionFeatures(t, svc, defaultFeatureAvailability())
+	saveAdmissionFeatures(t, svc, platform.DefaultFeatureAvailability())
 	req := mockEcommerceRequest()
 	req.IdempotencyKey = "batch6-disabled"
-	_, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(ecommerceagent.Event) error { return nil })
+	_, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(agentapp.Event) error { return nil })
 	var denied *AuthError
 	if !errors.As(err, &denied) || denied.Status != 403 {
 		t.Fatalf("disabled generation error=%v", err)
@@ -119,7 +120,7 @@ func TestEcommerceGenerationEntryRejectsStaleDirectionBeforeBilling(t *testing.T
 	req := mockEcommerceRequest()
 	req.IdempotencyKey = "batch6-stale-direction"
 	req.SelectedRecommendationID = "missing"
-	_, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(ecommerceagent.Event) error { return nil })
+	_, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(agentapp.Event) error { return nil })
 	var rejected *EcommerceAgentError
 	if !errors.As(err, &rejected) || rejected.Code != "INVALID_INPUT" {
 		t.Fatalf("stale direction error=%v", err)

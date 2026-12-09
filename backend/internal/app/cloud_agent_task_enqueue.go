@@ -144,7 +144,7 @@ func (s *Service) admitCloudAgentTaskEnqueue(enqueue *cloudAgentTaskEnqueue, rem
 	if enqueue.prepare.Order != nil {
 		task.BillingOrderID = enqueue.prepare.Order.ID
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		if media != nil {
 			return true, s.cloudAgentMediaError(run, state, "admission", false, false, err)

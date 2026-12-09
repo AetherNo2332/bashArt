@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/model"
 )
 
@@ -37,7 +38,7 @@ func TestCloudAgentReadArgumentsRejectBeforeReadingCanvas(t *testing.T) {
 			call.Function.Arguments = tt.arguments
 			// A nil repository ensures malformed arguments never trigger a read.
 			_, err := cloudAgentReadTool(nil, "user", &cloudAgentRuntime{}, call)
-			var argumentErr *cloudAgentArgumentError
+			var argumentErr *canvasruntime.ArgumentError
 			if !errors.As(err, &argumentErr) || !strings.Contains(cloudAgentSafeToolError(err), tt.message) {
 				t.Fatalf("expected correctable %q error, got %v", tt.message, err)
 			}
@@ -134,7 +135,7 @@ func TestCloudAgentCanvasReadArgumentRepairContinuesRun(t *testing.T) {
 	if _, err := cloudAgentReadTool(s.repo, "other-user", &finalState, call); err == nil {
 		t.Fatal("corrected parameters bypassed canvas ownership")
 	} else {
-		var argumentErr *cloudAgentArgumentError
+		var argumentErr *canvasruntime.ArgumentError
 		if errors.As(err, &argumentErr) {
 			t.Fatal("ownership failure was misclassified as a repairable argument error")
 		}

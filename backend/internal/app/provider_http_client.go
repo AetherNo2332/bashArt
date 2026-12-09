@@ -1,7 +1,5 @@
 package app
 
-// Provider 出站 HTTP、multipart 与媒体字节读取。
-
 import (
 	"bytes"
 	"context"
@@ -16,10 +14,12 @@ import (
 	"net/textproto"
 	"strings"
 	"time"
-
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/provider"
+	taskmod "yingce/backend/internal/task"
 )
 
 func postGeminiJSON(ctx context.Context, config providerConfig, path string, body interface{}, target interface{}) error {
@@ -300,11 +300,11 @@ func prepareProviderHTTPRequest(req *http.Request) (*http.Request, providerHTTPR
 	runtime.service = metadata.Service
 	runtime.channelID = metadata.ChannelID
 	runtime.channelProxyURL = metadata.ProxyURL
-	policy, err := metadata.Service.RuntimePolicy()
+	policy, err := metadata.Service.Platform().RuntimePolicy()
 	if err != nil {
 		return req, runtime, fmt.Errorf("读取生成资源限制失败：%w", err)
 	}
-	runtime.responseLimit = megabytes(policy.Resource.GeneratedFileMB)
+	runtime.responseLimit = kernel.Megabytes(policy.Resource.GeneratedFileMB)
 	if runtime.cacheManagement {
 		return req, runtime, nil
 	}
@@ -319,7 +319,7 @@ func prepareProviderHTTPRequest(req *http.Request) (*http.Request, providerHTTPR
 	if slotID == "" {
 		slotID = "custom:" + strings.ToLower(req.URL.Host)
 	}
-	release, concurrencyLimit, err := metadata.Service.AcquireChannelSlot(req.Context(), runtime.channelID, slotID, runtime.requestTimeout+time.Minute)
+	release, concurrencyLimit, err := metadata.Service.Platform().AcquireChannelSlot(req.Context(), runtime.channelID, slotID, runtime.requestTimeout+time.Minute)
 	metadata.ConcurrencyLimit = concurrencyLimit
 	req = req.WithContext(context.WithValue(req.Context(), providerAnalyticsKey{}, metadata))
 	runtime.release = release
@@ -355,10 +355,6 @@ func readProviderResponseBody(body io.Reader, limit int64, mimeType string, onCh
 	return buffered.Bytes(), nil
 }
 
-func providerResponseTooLargeError(limit int64) error {
-	return fmt.Errorf("上游响应超过 %s 限制", formatStorageLimit(limit))
-}
-
 func recordProviderChannelResult(ctx context.Context, runtime providerHTTPRuntime, failed bool, cause error) {
 	if runtime.service == nil || runtime.cacheManagement {
 		return
@@ -366,7 +362,7 @@ func recordProviderChannelResult(ctx context.Context, runtime providerHTTPRuntim
 	if cause != nil {
 		failed = !errors.Is(cause, context.Canceled)
 	}
-	_ = runtime.service.RecordChannelResult(ctx, runtime.channelID, failed)
+	_ = runtime.service.Platform().RecordChannelResult(ctx, runtime.channelID, failed)
 }
 
 func providerRequestKindFromContext(ctx context.Context) string {
@@ -402,7 +398,7 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 	}
 	callLog := providerCallLogFor(req, metadata, startedAt, statusCode, status, errorCode, errorText, requestKind, responseBody)
 	channelSlotFailure := false
-	if code, message := ChannelSlotFailureDetails(requestErr); code != "" {
+	if code, message := platform.ChannelSlotFailureDetails(requestErr); code != "" {
 		channelSlotFailure = true
 		callLog.ErrorCode = code
 		callLog.Error = message
@@ -444,7 +440,7 @@ func providerCallLogFor(req *http.Request, metadata providerAnalyticsContext, st
 		APIFormat: apiFormat, Method: req.Method, Path: req.URL.Path, Model: metadata.Model,
 		Status: status, StatusCode: statusCode, DurationMs: time.Since(startedAt).Milliseconds(),
 		ErrorCode: errorCode, Error: errorText, ConcurrencyLimit: metadata.ConcurrencyLimit, UpstreamURL: req.URL.Scheme + "://" + req.URL.Host + req.URL.Path,
-		ProviderRequestID: metadata.ProviderRequestID, RequestContentType: req.Header.Get("Content-Type"), RequestBody: requestPayloadForLog(req), ResponseBody: SanitizeAPICallPayload(responseBody, ""),
+		ProviderRequestID: metadata.ProviderRequestID, RequestContentType: req.Header.Get("Content-Type"), RequestBody: platform.RequestPayloadForLog(req), ResponseBody: platform.SanitizeAPICallPayload(responseBody, ""),
 	}
 }
 
@@ -518,18 +514,18 @@ func userVisibleFailureLabel(requestErr error, stored string) string {
 		if speechResourceDeniedUserMessage(text) != "" {
 			return volcengineSpeechResourceDeniedMessage
 		}
-		switch userFacingTaskError(text) {
-		case taskErrorNetworkMessage:
+		switch taskmod.UserFacingError(text) {
+		case taskmod.NetworkErrorMessage:
 			network = true
-		case taskErrorUnavailableMessage:
+		case taskmod.UnavailableErrorMessage:
 			unavailable = true
 		}
 	}
 	if network {
-		return taskErrorNetworkMessage
+		return taskmod.NetworkErrorMessage
 	}
 	if unavailable {
-		return taskErrorUnavailableMessage
+		return taskmod.UnavailableErrorMessage
 	}
 	return ""
 }

@@ -22,7 +22,7 @@ type cloudAgentMediaAdmission struct {
 // requestCloudAgentWriteApproval 处理需要审批的写入和媒体生成：媒体先做一次不扣费的准入，
 // auto 模式直接准备草稿并提交任务，其余情况生成审批预览并挂起运行。
 func (s *Service) requestCloudAgentWriteApproval(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return s.terminateCloudAgent(run, "Agent 运行策略不可用，本轮已停止")
 	}
@@ -39,7 +39,7 @@ func (s *Service) requestCloudAgentWriteApproval(run *model.CloudAgentExecution,
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-		return checkpointCloudAgentWriteApproval(current, repo, run, state, call, policy, media, &cloudAgentNodeModels{service: s, repo: repo, userID: run.UserID})
+		return s.checkpointCloudAgentWriteApproval(current, repo, run, state, call, policy, media, newCloudAgentNodeModels(s, repo, run.UserID))
 	})
 }
 
@@ -155,7 +155,7 @@ func writeCloudAgentMediaDraft(repo *repository.Repository, run *model.CloudAgen
 }
 
 // checkpointCloudAgentWriteApproval 在检查点事务里准备审批预览（媒体先写草稿和报价），记录审批并挂起运行。
-func checkpointCloudAgentWriteApproval(current *model.CloudAgentExecution, repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, policy RuntimePolicySetting, media *cloudAgentMediaAdmission, models ...*cloudAgentNodeModels) error {
+func (s *Service) checkpointCloudAgentWriteApproval(current *model.CloudAgentExecution, repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, policy RuntimePolicySetting, media *cloudAgentMediaAdmission, models ...*cloudAgentNodeModels) error {
 	var preview cloudAgentApprovalPreview
 	var preparedMedia *cloudAgentPreparedMedia
 	modelName := ""
@@ -194,11 +194,10 @@ func checkpointCloudAgentWriteApproval(current *model.CloudAgentExecution, repo 
 	}
 	state.Approval = &cloudAgentApproval{ID: fmt.Sprintf("%s-%d-%d", run.ID, state.Step, state.CallIndex), Call: call, CallHash: cloudAgentApprovalCallHash(call), Preview: preview, ModelName: modelName, Prepared: preparedMedia}
 	if call.Function.Name == "canvas" {
-		modelContext := firstCloudAgentNodeModels(models)
-		if modelContext == nil || modelContext.service == nil {
+		if s == nil {
 			return errors.New("canvas 审批缺少当前服务上下文")
 		}
-		if err := modelContext.service.prepareCanvasOpApproval(run, current, state, call, policy, repo); err != nil {
+		if err := s.prepareCanvasOpApproval(run, current, state, call, policy, repo); err != nil {
 			return err
 		}
 		preview = state.Approval.Preview

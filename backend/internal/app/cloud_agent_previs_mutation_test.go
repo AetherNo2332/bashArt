@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	agenttool "yingce/backend/internal/agent/tool"
+	previsagent "yingce/backend/internal/canvas/agentadapter/previs"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -58,7 +60,7 @@ func TestCloudAgentPrevisSceneCreateAndPatchKeepSemanticAndCanvasHashesSeparate(
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +89,7 @@ func TestCloudAgentPrevisSceneCreateAndPatchKeepSemanticAndCanvasHashesSeparate(
 	if err != nil {
 		t.Fatal(err)
 	}
-	scene, ok := findPrevisScene(creationMaps(createdDoc["previsScenes"]), "scene-1")
+	scene, ok := previsagent.FindScene(creationMaps(createdDoc["previsScenes"]), "scene-1")
 	if !ok {
 		t.Fatal("created scene missing")
 	}
@@ -122,11 +124,11 @@ func TestCloudAgentPrevisSceneCreateAndPatchKeepSemanticAndCanvasHashesSeparate(
 	if err != nil {
 		t.Fatal(err)
 	}
-	patchedScene, _ := findPrevisScene(creationMaps(patchedDoc["previsScenes"]), "scene-1")
+	patchedScene, _ := previsagent.FindScene(creationMaps(patchedDoc["previsScenes"]), "scene-1")
 	if creationHash(patchedScene) != patchedSceneHash || cloudAgentCanvasHash(patchedDoc) != patchedCanvasHash {
 		t.Fatalf("patch hashes do not match persisted values")
 	}
-	if cloudAgentPrevisFindByID(creationMaps(patchedScene["objects"]), "actor-1") == nil {
+	if previsagent.FindByID(creationMaps(patchedScene["objects"]), "actor-1") == nil {
 		t.Fatalf("semantic patch did not add actor: %#v", patchedScene["objects"])
 	}
 
@@ -165,7 +167,7 @@ func TestCloudAgentPrevisRejectsStaleSnapshotsAndCrossUserCanvas(t *testing.T) {
 		"title":              "过期",
 		"templateId":         "empty",
 	})
-	_, err = prepareCloudAgentPrevisSceneCreate(s.repo, "user", canvas.ID, staleCreate)
+	_, err = cloudAgentPrevisAdapter.PrepareSceneCreate(s.repo, "user", canvas.ID, previsagent.Call{ID: staleCreate.ID, Arguments: staleCreate.Function.Arguments})
 	var appErr *AppError
 	if !errors.As(err, &appErr) || appErr.Status != 409 {
 		t.Fatalf("stale canvas snapshot should conflict, got %v", err)
@@ -177,7 +179,7 @@ func TestCloudAgentPrevisRejectsStaleSnapshotsAndCrossUserCanvas(t *testing.T) {
 		"title":              "场景",
 		"templateId":         "empty",
 	})
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,13 +187,13 @@ func TestCloudAgentPrevisRejectsStaleSnapshotsAndCrossUserCanvas(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, storedDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
-	scene, _ := findPrevisScene(creationMaps(storedDoc["previsScenes"]), "scene-stale")
+	scene, _ := previsagent.FindScene(creationMaps(storedDoc["previsScenes"]), "scene-stale")
 	patch := previsMutationCall(t, "stale-patch", "previs_apply_patch", map[string]any{
 		"snapshotHash": strings.Repeat("1", 64),
 		"sceneId":      "scene-stale",
 		"operations":   []map[string]any{{"type": "scene_update", "id": "scene-stale", "title": "不应写入"}},
 	})
-	_, err = prepareCloudAgentPrevisApplyPatch(s.repo, "user", canvas.ID, patch)
+	_, err = cloudAgentPrevisAdapter.PrepareApplyPatch(s.repo, "user", canvas.ID, previsagent.Call{ID: patch.ID, Arguments: patch.Function.Arguments})
 	if !errors.As(err, &appErr) || appErr.Status != 409 {
 		t.Fatalf("stale scene snapshot should conflict, got %v", err)
 	}
@@ -199,43 +201,9 @@ func TestCloudAgentPrevisRejectsStaleSnapshotsAndCrossUserCanvas(t *testing.T) {
 		t.Fatalf("stale patch mutated scene in memory or persistence: %#v", scene)
 	}
 
-	_, err = prepareCloudAgentPrevisSceneCreate(s.repo, "other-user", canvas.ID, validCreate)
+	_, err = cloudAgentPrevisAdapter.PrepareSceneCreate(s.repo, "other-user", canvas.ID, previsagent.Call{ID: validCreate.ID, Arguments: validCreate.Function.Arguments})
 	if err == nil {
 		t.Fatal("cross-user canvas access was accepted")
-	}
-}
-
-func TestCloudAgentPrevisNormalizesLegacyCSSColorsBeforeValidation(t *testing.T) {
-	scene := map[string]any{
-		"id": "scene", "version": 1, "title": "场景", "background": "rgb(255, 70, 74)", "environmentIntensity": 0.7,
-		"objects":      []any{map[string]any{"id": "object", "name": "球体", "kind": "primitive", "primitive": "sphere", "color": "rgb(255,70,74)", "transform": map[string]any{"position": []any{0, 0, 0}, "rotation": []any{0, 0, 0}, "scale": []any{1, 1, 1}}}},
-		"cameras":      []any{map[string]any{"id": "camera", "name": "摄影机", "focalLength": 35, "target": []any{0, 1, 0}, "transform": map[string]any{"position": []any{0, 1, 3}, "rotation": []any{0, 0, 0}, "scale": []any{1, 1, 1}}}},
-		"lights":       []any{map[string]any{"id": "light", "name": "主光", "type": "point", "color": "rgba(255, 255, 255, 0.5)", "intensity": 1, "transform": map[string]any{"position": []any{0, 2, 0}, "rotation": []any{0, 0, 0}, "scale": []any{1, 1, 1}}}},
-		"shots":        []any{map[string]any{"id": "shot", "name": "镜头 1", "cameraId": "camera", "duration": 5, "fps": 24, "shotSize": "medium", "cameraMove": "static", "prompt": ""}},
-		"activeShotId": "shot",
-	}
-	if err := cloudAgentPrevisValidateScene(scene); err != nil {
-		t.Fatal(err)
-	}
-	if got := scene["background"]; got != "#ff464a" {
-		t.Fatalf("background = %#v, want #ff464a", got)
-	}
-	object := creationMaps(scene["objects"])[0]
-	if got := object["color"]; got != "#ff464a" {
-		t.Fatalf("object color = %#v, want #ff464a", got)
-	}
-	light := creationMaps(scene["lights"])[0]
-	if got := light["color"]; got != "#ffffff80" {
-		t.Fatalf("light color = %#v, want #ffffff80", got)
-	}
-}
-
-func TestCloudAgentPrevisColorSchemaRejectsNonHexInput(t *testing.T) {
-	if err := cloudAgentPrevisValidateColor("rgb(255,70,74)", "对象颜色"); err == nil {
-		t.Fatal("non-hex agent color was accepted")
-	}
-	if err := cloudAgentPrevisValidateColor("#ff464a", "对象颜色"); err != nil {
-		t.Fatalf("valid hex agent color rejected: %v", err)
 	}
 }
 
@@ -244,7 +212,7 @@ func TestCloudAgentPrevisHistoricalCatalogRemainsReadable(t *testing.T) {
 	catalogCall := cloudAgentCall{ID: "catalog"}
 	catalogCall.Function.Name = "previs_scene_read"
 	catalogCall.Function.Arguments = `{}`
-	result, err := cloudAgentPrevisSceneRead(s.repo, "user", canvas.ID, catalogCall)
+	result, err := cloudAgentPrevisAdapter.SceneRead(s.repo, "user", canvas.ID, previsagent.Call{ID: catalogCall.ID, Arguments: catalogCall.Function.Arguments})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,21 +227,21 @@ func TestCloudAgentPrevisPatchLimitsAndClosedArguments(t *testing.T) {
 	call := cloudAgentCall{ID: "invalid"}
 	call.Function.Name = "previs_apply_patch"
 	call.Function.Arguments = `{"snapshotHash":"snapshot","sceneId":"scene","operations":[{"type":"scene_update","id":"scene","rawScene":{"nodes":[]}}]}`
-	var args cloudAgentPrevisApplyPatchArgs
-	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err == nil {
+	var args previsagent.ApplyPatchArgs
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err == nil {
 		t.Fatal("raw scene replacement field was accepted")
 	}
 
-	operations := make([]map[string]any, cloudAgentPrevisMaxOperations+1)
+	operations := make([]map[string]any, previsagent.MaxOperations+1)
 	for index := range operations {
 		operations[index] = map[string]any{"type": "scene_update", "id": "scene"}
 	}
 	call = previsMutationCall(t, "too-many", "previs_apply_patch", map[string]any{"snapshotHash": "snapshot", "sceneId": "scene", "operations": operations})
-	if _, err := prepareCloudAgentPrevisApplyPatch(nil, "user", "canvas", call); err == nil {
+	if _, err := cloudAgentPrevisAdapter.PrepareApplyPatch(nil, "user", "canvas", previsagent.Call{ID: call.ID, Arguments: call.Function.Arguments}); err == nil {
 		t.Fatal("oversized Previs patch was accepted")
 	}
 
-	if _, err := cloudAgentPrevisSceneCreateTemplate(cloudAgentPrevisSceneCreateArgs{SceneID: "scene", Title: "场景", TemplateID: "unknown"}); err == nil {
+	if _, err := previsagent.SceneCreateTemplate(previsagent.SceneCreateArgs{SceneID: "scene", Title: "场景", TemplateID: "unknown"}); err == nil {
 		t.Fatal("unknown Previs template was accepted")
 	}
 }
@@ -283,7 +251,7 @@ func TestCloudAgentPrevisCharacterBindingAndAnimationPatch(t *testing.T) {
 	if err := s.repo.UpsertCanvasDocument(canvas, mustCreationDocument(t, `{"nodes":[{"id":"hero-card","type":"text","metadata":{"workflowKind":"character","characterAssetId":"hero-asset","characterVersionId":"hero-v1"}}],"connections":[],"previsScenes":[]}`)); err != nil {
 		t.Fatal(err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +266,7 @@ func TestCloudAgentPrevisCharacterBindingAndAnimationPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, storedDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
-	scene, _ := findPrevisScene(creationMaps(storedDoc["previsScenes"]), "binding-scene")
+	scene, _ := previsagent.FindScene(creationMaps(storedDoc["previsScenes"]), "binding-scene")
 	sceneHash := creationHash(scene)
 	patch := previsMutationCall(t, "binding-patch", "previs_apply_patch", map[string]any{
 		"snapshotHash": sceneHash, "sceneId": "binding-scene", "operations": []map[string]any{
@@ -310,8 +278,8 @@ func TestCloudAgentPrevisCharacterBindingAndAnimationPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, storedDoc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
-	scene, _ = findPrevisScene(creationMaps(storedDoc["previsScenes"]), "binding-scene")
-	actor := cloudAgentPrevisFindByID(creationMaps(scene["objects"]), "hero-actor")
+	scene, _ = previsagent.FindScene(creationMaps(storedDoc["previsScenes"]), "binding-scene")
+	actor := previsagent.FindByID(creationMaps(scene["objects"]), "hero-actor")
 	binding, ok := actor["characterBinding"].(map[string]any)
 	if !ok || stringValue(binding["characterAssetId"]) != "hero-asset" || stringValue(actor["sourceNodeId"]) != "hero-card" {
 		t.Fatalf("character binding was not persisted: %#v", actor)
@@ -327,8 +295,8 @@ func TestCloudAgentPrevisCharacterBindingAndAnimationPatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, storedDoc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
-	scene, _ = findPrevisScene(creationMaps(storedDoc["previsScenes"]), "binding-scene")
-	actor = cloudAgentPrevisFindByID(creationMaps(scene["objects"]), "hero-actor")
+	scene, _ = previsagent.FindScene(creationMaps(storedDoc["previsScenes"]), "binding-scene")
+	actor = previsagent.FindByID(creationMaps(scene["objects"]), "hero-actor")
 	if len(creationMaps(actor["keyframes"])) != 3 || actor["motionPath"] == nil {
 		t.Fatalf("animation patch was not persisted: %#v", actor)
 	}
@@ -344,7 +312,7 @@ func TestCloudAgentPrevisRejectsMismatchedCharacterBinding(t *testing.T) {
 	if err := s.repo.UpsertCanvasDocument(canvas, mustCreationDocument(t, `{"nodes":[{"id":"hero-card","type":"text","metadata":{"workflowKind":"character","characterAssetId":"hero-asset","characterVersionId":"hero-v1"}}],"connections":[],"previsScenes":[]}`)); err != nil {
 		t.Fatal(err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,71 +322,12 @@ func TestCloudAgentPrevisRejectsMismatchedCharacterBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, storedDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
-	scene, _ := findPrevisScene(creationMaps(storedDoc["previsScenes"]), "mismatch-scene")
+	scene, _ := previsagent.FindScene(creationMaps(storedDoc["previsScenes"]), "mismatch-scene")
 	patch := previsMutationCall(t, "mismatch-patch", "previs_apply_patch", map[string]any{"snapshotHash": creationHash(scene), "sceneId": "mismatch-scene", "operations": []map[string]any{{"type": "object_add", "id": "bad-actor", "kind": "actor", "characterAssetId": "other-asset", "characterVersionId": "hero-v1", "referenceNodeId": "hero-card"}}})
 	if _, err := applyCloudAgentPrevisMutation(s.repo, "user", canvas.ID, patch, policy); err == nil {
 		t.Fatal("mismatched character binding was accepted")
 	}
 }
-func TestCloudAgentPrevisAnimationOperationsRespectShotDurationAndRemoval(t *testing.T) {
-	scene, err := cloudAgentPrevisSceneCreateTemplate(cloudAgentPrevisSceneCreateArgs{SceneID: "animation-scene", Title: "动画边界", TemplateID: "monologue"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	actor := cloudAgentPrevisFindByID(creationMaps(scene["objects"]), "animation-scene-actor-1")
-	camera := cloudAgentPrevisFindByID(creationMaps(scene["cameras"]), "animation-scene-camera-1")
-	if actor == nil || camera == nil {
-		t.Fatal("animation fixture is missing actor or camera")
-	}
-
-	if _, err := cloudAgentPrevisApplyPatchOperation(scene, cloudAgentPrevisPatchOperation{
-		Type: "object_keyframe_upsert", ID: actor["id"].(string), Time: float64Ptr(5), Position: vec3Ptr([]float64{1, 0, 0}),
-	}, 0); err != nil {
-		t.Fatalf("object keyframe at shot end rejected: %v", err)
-	}
-	if _, err := cloudAgentPrevisApplyPatchOperation(scene, cloudAgentPrevisPatchOperation{
-		Type: "camera_keyframe_upsert", ID: camera["id"].(string), Time: float64Ptr(5), Position: vec3Ptr([]float64{2, 1, 4}),
-	}, 1); err != nil {
-		t.Fatalf("camera keyframe at shot end rejected: %v", err)
-	}
-	if _, err := cloudAgentPrevisApplyPatchOperation(scene, cloudAgentPrevisPatchOperation{
-		Type: "object_motion_path_set", ID: actor["id"].(string), PathPoints: [][]float64{{0, 0, 0}, {1, 0, 0}}, StartDelay: float64Ptr(5),
-	}, 2); err != nil {
-		t.Fatalf("motion path at shot end rejected: %v", err)
-	}
-
-	if _, err := cloudAgentPrevisApplyPatchOperation(scene, cloudAgentPrevisPatchOperation{
-		Type: "object_keyframe_upsert", ID: actor["id"].(string), Time: float64Ptr(5.01), Position: vec3Ptr([]float64{2, 0, 0}),
-	}, 3); err == nil {
-		t.Fatal("object keyframe beyond active shot duration was accepted")
-	}
-	if _, err := cloudAgentPrevisApplyPatchOperation(scene, cloudAgentPrevisPatchOperation{
-		Type: "camera_keyframe_upsert", ID: camera["id"].(string), Time: float64Ptr(5.01), Position: vec3Ptr([]float64{3, 1, 4}),
-	}, 4); err == nil {
-		t.Fatal("camera keyframe beyond active shot duration was accepted")
-	}
-	if _, err := cloudAgentPrevisApplyPatchOperation(scene, cloudAgentPrevisPatchOperation{
-		Type: "object_motion_path_set", ID: actor["id"].(string), PathPoints: [][]float64{{0, 0, 0}, {1, 0, 0}}, StartDelay: float64Ptr(5.01),
-	}, 5); err == nil {
-		t.Fatal("motion path beyond active shot duration was accepted")
-	}
-
-	objectKeyframeID := stringValue(creationMaps(actor["keyframes"])[0]["id"])
-	cameraKeyframeID := stringValue(creationMaps(camera["keyframes"])[0]["id"])
-	if _, err := cloudAgentPrevisApplyPatchOperation(scene, cloudAgentPrevisPatchOperation{Type: "object_keyframe_remove", ID: actor["id"].(string), KeyframeID: previsStringPtr(objectKeyframeID)}, 6); err != nil {
-		t.Fatalf("object keyframe removal failed: %v", err)
-	}
-	if _, err := cloudAgentPrevisApplyPatchOperation(scene, cloudAgentPrevisPatchOperation{Type: "camera_keyframe_remove", ID: camera["id"].(string), KeyframeID: previsStringPtr(cameraKeyframeID)}, 7); err != nil {
-		t.Fatalf("camera keyframe removal failed: %v", err)
-	}
-	if _, err := cloudAgentPrevisApplyPatchOperation(scene, cloudAgentPrevisPatchOperation{Type: "object_motion_path_clear", ID: actor["id"].(string)}, 8); err != nil {
-		t.Fatalf("motion path clear failed: %v", err)
-	}
-	if len(creationMaps(actor["keyframes"])) != 0 || len(creationMaps(camera["keyframes"])) != 0 || actor["motionPath"] != nil {
-		t.Fatalf("animation removal did not clear state: actor=%#v camera=%#v", actor, camera)
-	}
-}
-
 func float64Ptr(value float64) *float64 { return &value }
 
 func previsStringPtr(value string) *string { return &value }
@@ -510,13 +419,13 @@ func mustCreationDocument(t *testing.T, raw string) map[string]any {
 // applyCloudAgentPrevisMutation exercises the checked previs internals that
 // director create_scene/apply_patch compile into, without the director wrapper.
 func applyCloudAgentPrevisMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
-	var plan *cloudAgentPrevisMutationPlan
+	var plan *previsagent.MutationPlan
 	var err error
 	switch call.Function.Name {
 	case "previs_scene_create":
-		plan, err = prepareCloudAgentPrevisSceneCreate(repo, userID, canvasID, call)
+		plan, err = cloudAgentPrevisAdapter.PrepareSceneCreate(repo, userID, canvasID, previsagent.Call{ID: call.ID, Arguments: call.Function.Arguments})
 	case "previs_apply_patch":
-		plan, err = prepareCloudAgentPrevisApplyPatch(repo, userID, canvasID, call)
+		plan, err = cloudAgentPrevisAdapter.PrepareApplyPatch(repo, userID, canvasID, previsagent.Call{ID: call.ID, Arguments: call.Function.Arguments})
 	default:
 		return nil, BadAuthRequest("不支持的预演台写工具")
 	}
@@ -538,10 +447,10 @@ func applyCloudAgentPrevisMutation(repo *repository.Repository, userID, canvasID
 		resultSnapshotHash = plan.AfterSnapshotHash
 	}
 	result := map[string]any{"canvasId": canvasID, "sceneId": plan.SceneID, "snapshotHash": resultSnapshotHash, "canvasSnapshotHash": plan.AfterSnapshotHash, "beforeCanvasSnapshotHash": plan.BeforeSnapshotHash, "committed": true, "summary": plan.Preview.Description}
-	if scene, ok := findPrevisScene(creationMaps(plan.Document["previsScenes"]), plan.SceneID); ok {
-		if reviews := cloudAgentPrevisShotReviews(scene); len(reviews) > 0 {
+	if scene, ok := previsagent.FindScene(creationMaps(plan.Document["previsScenes"]), plan.SceneID); ok {
+		if reviews := previsagent.ShotReviews(scene); len(reviews) > 0 {
 			result["review"] = reviews
-			result["reviewGuide"] = cloudAgentPrevisReviewGuide
+			result["reviewGuide"] = previsagent.ReviewGuide
 		}
 	}
 	return result, nil

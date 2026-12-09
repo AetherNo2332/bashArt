@@ -83,7 +83,7 @@ func (s *Service) dramaSubmissionControl(job *model.DramaJob, task *model.Task) 
 }
 
 func (s *Service) persistDramaTask(job *model.DramaJob, task *model.Task, order *model.BillingOrder, submission ...*model.PlatformSubmission) (*model.Task, error) {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}

@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"yingce/backend/internal/canvas"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -26,13 +28,7 @@ const canvasCLIEngine = "canvas-cli"
 
 // CanvasCLIResult 是一次 CLI 命令的回执。Receipt 是 canonical tool message 的
 // content 原文（等待审批等控制态除外），终端所见即 Agent 工具消息所发。
-type CanvasCLIResult struct {
-	SessionID  string `json:"sessionId"`
-	Receipt    string `json:"receipt"`
-	Status     string `json:"status,omitempty"`
-	ApprovalID string `json:"approvalId,omitempty"`
-	RunID      string `json:"runId,omitempty"`
-}
+type CanvasCLIResult = canvas.CLIResult
 
 // ExecuteCanvasCommand 执行一条用户手写的 canvas 命令或工具调用。
 //
@@ -56,7 +52,7 @@ func (s *Service) ExecuteCanvasCommand(userID, canvasID, sessionID, command stri
 	if err != nil {
 		return CanvasCLIResult{}, err
 	}
-	if receipt, handled, metaErr := canvasCLIToolMeta(command); handled {
+	if receipt, handled, metaErr := canvasruntime.CanvasCLIToolMeta(command, canvasCLIHost{}); handled {
 		if metaErr != nil {
 			return CanvasCLIResult{}, metaErr
 		}
@@ -182,7 +178,7 @@ func (s *Service) canvasCLIDispatch(run *model.CloudAgentExecution, state *cloud
 	if state.Approval != nil && state.Approval.Decision == "" {
 		return canvasCLIPending(run, state.Approval), nil
 	}
-	content := canvasCLICanonicalToolContent(state, call.ID)
+	content := canvasruntime.CanvasCLICanonicalToolContent(state.Canonical.Messages, call.ID)
 	if content == "" {
 		// 没有 canonical tool message 说明这条命令未进入执行出口，按业务拒绝回执。
 		content = canvasCLIReceipt(call.Function.Name, nil, BadAuthRequest("命令未被执行"))
@@ -228,7 +224,7 @@ func canvasCLIPending(run *model.CloudAgentExecution, approval *cloudAgentApprov
 // canvasCLIReceipt 是 CLI 侧调用统一投影出口的薄封装；canonical tool message 与
 // 终端输出都经 cloudAgentReceiptForAgent，二者逐字同源。
 func canvasCLIReceipt(toolName string, result any, err error) string {
-	encoded, marshalErr := json.Marshal(cloudAgentReceiptForAgent(toolName, result, err))
+	encoded, marshalErr := json.Marshal(canvasruntime.CloudAgentReceiptForAgent(toolName, result, err))
 	if marshalErr != nil {
 		return `{"error":"工具执行失败，请检查输入或稍后重试"}`
 	}
@@ -241,8 +237,8 @@ func canvasCLICall(command string) (cloudAgentCall, bool, error) {
 	if trimmed == "" {
 		return cloudAgentCall{}, false, BadAuthRequest("命令不能为空")
 	}
-	if invocation, ok := canvasCLIResolveToolInvocation(trimmed); ok {
-		call, err := newCanvasCLIToolCall(invocation)
+	if invocation, ok := canvasruntime.CanvasCLIResolveToolInvocation(trimmed, canvasCLIHost{}); ok {
+		call, err := canvasruntime.NewCanvasCLIToolCall(invocation, canvasCLIHost{})
 		return call, err == nil, err
 	}
 	arguments, err := json.Marshal(map[string]string{"command": trimmed})
@@ -258,4 +254,35 @@ func canvasCLICall(command string) (cloudAgentCall, bool, error) {
 // canvasCLINextCallID 用现有发号源，不硬编码 canvas-cli-1。
 func canvasCLINextCallID() string {
 	return "cli-" + newID()
+}
+
+type canvasCLIHost struct{}
+
+var _ canvasruntime.CLIHost = canvasCLIHost{}
+
+func (canvasCLIHost) Tools() json.RawMessage {
+	tools := compileCloudAgentTools(CloudAgentRequest{
+		CanvasID: "cli", PermissionMode: "auto", ContextScope: []string{"canvas"},
+	})
+	raw, err := json.Marshal(tools)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+func (canvasCLIHost) Runnable(name string) bool {
+	if isCloudAgentConversationTool(name) {
+		return false
+	}
+	_, registered := agentToolRegistry[name]
+	return registered
+}
+
+func (canvasCLIHost) WriteTool(name string) bool {
+	return cloudAgentWrite(name) || cloudAgentCanvasWriteTool(name)
+}
+
+func (canvasCLIHost) NextCallID() string {
+	return canvasCLINextCallID()
 }

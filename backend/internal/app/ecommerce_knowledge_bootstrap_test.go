@@ -56,6 +56,9 @@ func knowledgeTestService(t *testing.T) (*Service, *gorm.DB) {
 		t.Fatal(err)
 	}
 	svc, db, _, _ := creationTestServiceOnDatabase(t, db)
+	injectEcommerceCatalogTestRuntime(t, svc)
+	injectEcommerceCreativeTestRuntime(t, svc)
+	injectEcommerceAgentTestRuntime(t, svc)
 	if err := db.Create(&model.User{ID: "admin", Username: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +170,7 @@ func TestEnsureBuiltinEcommerceKnowledgeImportVersioningAndRollback(t *testing.T
 		added.ID, added.Title = "kb03-upgrade-added-entry", "升级新增的视觉方法"
 		return append(entries, added)
 	})
-	report, err := svc.ensureBuiltinEcommerceKnowledge(upgrade)
+	report, err := svc.EnsureBuiltinEcommerceKnowledgeEntries(upgrade)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +219,7 @@ func TestEnsureBuiltinEcommerceKnowledgeImportVersioningAndRollback(t *testing.T
 	collider.ID = "kb03-rollback-collider"
 	collider.DedupHash = load("kb02-usp-framework").DedupHash // violates the unique hash index
 	failing = append(failing, collider)
-	if _, err := svc.ensureBuiltinEcommerceKnowledge(failing); err == nil {
+	if _, err := svc.EnsureBuiltinEcommerceKnowledgeEntries(failing); err == nil {
 		t.Fatal("unique violation was not reported")
 	} else {
 		t.Logf("expected failure: %v", err)

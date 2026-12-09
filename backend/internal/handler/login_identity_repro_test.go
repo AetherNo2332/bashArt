@@ -53,11 +53,11 @@ func testLoginIdentityAttempts(t *testing.T, accounts []string) []string {
 	}
 	svc := service.New(repository.New(db), t.TempDir())
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { runtimeService = previous })
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterAuthRoutes(router.Group("/api"), svc)
+	RegisterAuthRoutes(router.Group("/api"), AuthPorts{Auth: svc.Auth(), Runtime: svc.Platform(), Session: svc}, NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: svc, Runtime: svc.Platform()})
 	var bodies []string
 	for i, account := range accounts {
 		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(fmt.Sprintf(`{"username":%q,"password":"wrong"}`, account)))

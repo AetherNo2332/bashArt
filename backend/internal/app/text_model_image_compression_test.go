@@ -263,32 +263,3 @@ func TestHydrateGenerationMediaUnlimitedModelKeepsLargeImage(t *testing.T) {
 		t.Fatal("an unlimited model must receive the original bytes")
 	}
 }
-
-func TestEcommerceVisionImagesFollowRecognitionModelLimit(t *testing.T) {
-	original := textModelTestNoisyPNG(t, 1400, 1000, false)
-	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(original)
-	provider := providerConfig{CapabilityConfig: &ModelCapabilityConfig{Text: &TextCapabilityConfig{References: TextReferenceConfig{MaxImageBytes: 800 * 1024}}}}
-	cfg := ecommerceProviderConfig{TextProvider: &provider}
-
-	prepared := ecommerceVisionImages(cfg, []string{dataURL})
-	if len(prepared) != 1 || !strings.HasPrefix(prepared[0], "data:image/jpeg;base64,") {
-		t.Fatalf("vision copy was not compressed: %q", prepared[0][:min(len(prepared[0]), 48)])
-	}
-	decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(prepared[0], "data:image/jpeg;base64,"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if int64(len(decoded)) > 800*1024 {
-		t.Fatalf("vision copy is %d bytes", len(decoded))
-	}
-
-	// 同一条链路：上限放得比图大时不压缩，字节原样。
-	roomy := providerConfig{CapabilityConfig: &ModelCapabilityConfig{Text: &TextCapabilityConfig{References: TextReferenceConfig{MaxImageBytes: 30 << 20}}}}
-	if got := ecommerceVisionImages(ecommerceProviderConfig{TextProvider: &roomy}, []string{dataURL}); got[0] != dataURL {
-		t.Fatal("an image inside the recognition model limit must be forwarded byte for byte")
-	}
-	// 没有模型能力配置（旧的内置文本渠道）时不压缩，保持既有行为。
-	if got := ecommerceVisionImages(ecommerceProviderConfig{}, []string{dataURL}); got[0] != dataURL {
-		t.Fatal("a provider without a capability profile must keep the original data URL")
-	}
-}

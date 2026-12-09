@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvas/capability"
@@ -57,7 +60,7 @@ func resolveCloudAgentStoryboardGeneration(doc map[string]any, a cloudAgentMedia
 	}
 	resolved, err := references.Resolve(doc, references.Scope{Kind: "storyboard-row", NodeID: a.StoryboardNodeID, RowID: a.StoryboardRowID, Mode: a.Mode}, capability.BuiltinRegistry())
 	if err != nil {
-		return a, tasks.Consumer{}, cloudAgentReferenceError(err)
+		return a, tasks.Consumer{}, storyboardAdapter().ReferenceError(err)
 	}
 	a.ResolvedBindings = resolved.Bindings
 	a.ReferenceNodeIDs = []string{}
@@ -75,7 +78,7 @@ func resolveCloudAgentStoryboardGeneration(doc map[string]any, a cloudAgentMedia
 
 // cloudAgentStoryboardGenerationRow 定位分镜表与目标行，并拒绝与已有输出绑定的冲突。
 func cloudAgentStoryboardGenerationRow(doc map[string]any, a cloudAgentMediaArgs) (map[string]any, error) {
-	_, board, _, err := storyboardNodeFromDocument(doc, a.StoryboardNodeID)
+	_, board, _, err := storyboardagent.NodeFromDocument(doc, a.StoryboardNodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +186,7 @@ func cloudAgentStoryboardOutputTarget(doc map[string]any, a cloudAgentMediaArgs,
 	if a.StoryboardNodeID == "" {
 		return a, nil
 	}
-	_, _, rows, err := storyboardNodeFromDocument(doc, a.StoryboardNodeID)
+	_, _, rows, err := storyboardagent.NodeFromDocument(doc, a.StoryboardNodeID)
 	if err != nil {
 		return a, err
 	}
@@ -275,7 +278,7 @@ func registerCloudAgentStoryboardTask(repo *repository.Repository, run *model.Cl
 			return nil, nil, err
 		}
 		if plan.Args.StoryboardNodeID != "" {
-			_, _, rows, err := storyboardNodeFromDocument(doc, plan.Args.StoryboardNodeID)
+			_, _, rows, err := storyboardagent.NodeFromDocument(doc, plan.Args.StoryboardNodeID)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -370,10 +373,10 @@ func bindCloudAgentStoryboardOutput(repo *repository.Repository, userID string, 
 		return err
 	}
 	if err = references.BindStoryboardOutput(doc, a.StoryboardNodeID, a.StoryboardRowID, a.Mode, a.NodeID); err != nil {
-		return cloudAgentReferenceError(err)
+		return storyboardAdapter().ReferenceError(err)
 	}
 	if task != nil {
-		_, board, _, _ := storyboardNodeFromDocument(doc, a.StoryboardNodeID)
+		_, board, _, _ := storyboardagent.NodeFromDocument(doc, a.StoryboardNodeID)
 		for _, row := range creationMaps(board["rows"]) {
 			if stringValue(row["id"]) == a.StoryboardRowID {
 				row["taskId"], row["taskStatus"], row["status"] = task.ID, string(task.Status), "loading"
@@ -411,11 +414,11 @@ func prepareCanvasStoryboardInput(_ context.Context, repo *repository.Repository
 	if err = validateCloudAgentMediaReferences(a.Mode, refs); err != nil {
 		return req.Task, err
 	}
-	prompt, err := cloudAgentStoryboardProviderPrompt(a.Prompt, a.ResolvedBindings, refs)
+	prompt, err := storyboardAdapter().ProviderPrompt(a.Prompt, a.ResolvedBindings, refs)
 	if err != nil {
 		return req.Task, err
 	}
-	prompt, err = cloudAgentMediaReferencePrompt(prompt, refs)
+	prompt, err = agenttool.MediaReferencePrompt(prompt, cloudAgentPromptReferences(refs))
 	if err != nil {
 		return req.Task, err
 	}
@@ -439,4 +442,76 @@ func prepareCanvasStoryboardInput(_ context.Context, repo *repository.Repository
 		metadata["videoEditOperation"] = resolved.Operation
 	}
 	return resolved, nil
+}
+
+func storyboardAdapter() *storyboardagent.Adapter {
+	adapter, err := storyboardagent.New(storyboardagent.Host{
+		CanvasHash: cloudAgentCanvasHash, CanvasContent: cloudAgentCanvasContent,
+		FieldError: cloudAgentFieldError, JSONArgumentError: cloudAgentJSONArgumentError,
+		ArgumentError:              func(err error) error { return canvasruntime.NewArgumentError(err) },
+		SnapshotConflict:           cloudAgentSnapshotConflictError,
+		ValidateReferenceMigration: validateCloudAgentReferenceMigration,
+		SaveDocument:               saveCloudAgentDocument, CreateNode: createStoryboardAdapterNode,
+		ReferenceResolver: func(repo *repository.Repository, userID, canvasID string, doc map[string]any) func(references.Scope) map[string]any {
+			return newCloudAgentReferenceReader(repo, userID, canvasID, doc).resolve
+		},
+		CharacterVersion: cloudAgentStoryboardCharacterVersion,
+		FullState: func(board map[string]any, count int) map[string]any {
+			return cloudAgentStoryboardState(board, 0, cloudAgentProjectionDetail, count)
+		},
+		ComposeVideo: cloudAgentConnectionComposer,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return adapter
+}
+
+func createStoryboardAdapterNode(doc map[string]any, args storyboardagent.CreateArgs, rows []any) map[string]any {
+	position, _ := cloudAgentArrangeAddNodePosition(doc, nil, agentCanvasOp{ID: args.NodeID, NodeType: "script", X: args.X, Y: args.Y}, nil)
+	if args.X != nil {
+		position.X, position.Y = *args.X, *args.Y
+	}
+	return creationAddedNode(CreationCanvasOp{
+		Type: "add_node", ID: args.NodeID, NodeType: "script", Title: args.Title, X: &position.X, Y: &position.Y,
+		Metadata: map[string]any{"storyboard": map[string]any{
+			"rows": rows, "visibleColumns": capability.StoryboardDefaultColumnValues(), "referenceNodeIds": []any{},
+		}},
+	})
+}
+
+func cloudAgentStoryboardCharacterVersion(repo *repository.Repository, userID string, node map[string]any) (map[string]any, error) {
+	meta := cloudAgentNodeMetadata(node)
+	id := stringValue(meta["characterAssetId"])
+	state := map[string]any{"assetId": id}
+	asset, err := repo.UserCharacterAsset(userID, id)
+	if repo.IsMissing(err) {
+		state["unavailable"] = true
+		return state, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	versionID := asset.PrimaryVersionID
+	if stringValue(meta["characterVersionPolicy"]) == "pinned" {
+		versionID = stringValue(meta["characterVersionId"])
+	}
+	state["versionId"], state["name"] = versionID, asset.Title
+	character, err := cloudAgentResolveCharacter(repo, userID, "", node)
+	if err != nil {
+		if !cloudAgentToolErrorIsBusiness(err) {
+			return nil, err
+		}
+		state["unavailable"], state["issue"] = true, cloudAgentSafeToolError(err)
+		return state, nil
+	}
+	state["card"] = character.Card
+	if representation := character.imageRepresentation(); representation != nil {
+		resource, err := storyboardagent.ResourceVersion(repo, userID, representation.ResourceID)
+		if err != nil {
+			return nil, err
+		}
+		state["imageResource"] = resource
+	}
+	return state, nil
 }

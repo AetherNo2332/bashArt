@@ -4,12 +4,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"time"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/channeladmin"
 )
 
-func registerFinanceModelImportRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerFinanceModelImportRoutes(r *gin.RouterGroup, ports FinancePorts) {
 	r.POST("/admin/channels/:id/models/fetch", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -18,7 +18,7 @@ func registerFinanceModelImportRoutes(r *gin.RouterGroup, svc *service.Service) 
 			return
 		}
 		// 上游密钥只在 service 内使用；点击拉取时仅返回目录，确认后才写入渠道模型。
-		models, err := svc.PreviewAdminChannelModels(c.Request.Context(), user, c.Param("id"))
+		models, err := ports.ModelImport.PreviewAdminChannelModels(c.Request.Context(), user, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -26,7 +26,7 @@ func registerFinanceModelImportRoutes(r *gin.RouterGroup, svc *service.Service) 
 		ok(c, gin.H{"models": models})
 	})
 	r.POST("/admin/channels/:id/models/import", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -35,12 +35,12 @@ func registerFinanceModelImportRoutes(r *gin.RouterGroup, svc *service.Service) 
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.AdminChannelModelImportRequest
+		var req channeladmin.AdminChannelModelImportRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.ImportAdminChannelModels(c.Request.Context(), user, c.Param("id"), req.Models)
+		result, err := ports.ModelImport.ImportAdminChannelModels(c.Request.Context(), user, c.Param("id"), req.Models)
 		if err != nil {
 			failService(c, err)
 			return
@@ -48,7 +48,7 @@ func registerFinanceModelImportRoutes(r *gin.RouterGroup, svc *service.Service) 
 		ok(c, result)
 	})
 	r.POST("/admin/channels/:id/models/test", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -57,12 +57,12 @@ func registerFinanceModelImportRoutes(r *gin.RouterGroup, svc *service.Service) 
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.ChannelModelRequest
+		var req channeladmin.ChannelModelRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.TestAdminChannelModel(c.Request.Context(), user, c.Param("id"), req)
+		result, err := ports.ModelImport.TestAdminChannelModel(c.Request.Context(), user, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -70,10 +70,10 @@ func registerFinanceModelImportRoutes(r *gin.RouterGroup, svc *service.Service) 
 		ok(c, result)
 	})
 	r.POST("/admin/channels/:id/models", func(c *gin.Context) {
-		saveChannelModel(c, svc, "")
+		saveChannelModel(c, ports, "")
 	})
 	r.POST("/admin/channels/:id/models/batch-delete", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -86,7 +86,7 @@ func registerFinanceModelImportRoutes(r *gin.RouterGroup, svc *service.Service) 
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		deleted, err := svc.DeleteAdminChannelModels(user, c.Param("id"), req.ModelIDs)
+		deleted, err := ports.ModelImport.DeleteAdminChannelModels(user, c.Param("id"), req.ModelIDs)
 		if err != nil {
 			failService(c, err)
 			return

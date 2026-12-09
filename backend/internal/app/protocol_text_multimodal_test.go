@@ -76,7 +76,7 @@ func TestProtocolTextMultimodalGeminiTaskRouting(t *testing.T) {
 	if err := db.Model(&channelModel).Update("protocol", channelModel.Protocol).Error; err != nil {
 		t.Fatal(err)
 	}
-	profile, err := normalizedChannelModelCapability(&channelModel, center.registrySnapshot())
+	profile, err := normalizedChannelModelCapability(&channelModel, center.RegistrySnapshot())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestProtocolTextMultimodalGeminiTaskRouting(t *testing.T) {
 		{name: "frontend_models_off_direct", frontend: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			features := defaultFeatureAvailability()
+			features := platform.DefaultFeatureAvailability()
 			features.FrontendModelsEnabled = tc.frontend
 			saveAdmissionFeatures(t, svc, features)
 			config := map[string]any{}
@@ -158,7 +158,7 @@ func TestProtocolTextMultimodalGeminiTaskRouting(t *testing.T) {
 	}
 	svc.routeCatalog = nil
 	for _, frontend := range []bool{true, false} {
-		features := defaultFeatureAvailability()
+		features := platform.DefaultFeatureAvailability()
 		features.FrontendModelsEnabled = frontend
 		saveAdmissionFeatures(t, svc, features)
 		config, logicalID := map[string]any{}, logical.ID
@@ -245,7 +245,7 @@ func TestProtocolTextMultimodalOfficialPackageRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
-	for _, item := range center.list() {
+	for _, item := range center.List() {
 		if item.Manifest.ID == stale.Metadata.ID {
 			found = true
 			if item.Status != "disabled" || item.SHA256 == "" || item.SHA256 == "stale-multimodal-mapping" {
@@ -256,17 +256,17 @@ func TestProtocolTextMultimodalOfficialPackageRefresh(t *testing.T) {
 	if !found {
 		t.Fatal("refreshed official Gemini plugin is missing")
 	}
-	registry := center.registrySnapshot()
+	registry := center.RegistrySnapshot()
 	if registry.IsCapability("gemini-generate-content", protocol.CapabilityText) {
 		t.Fatal("refresh unexpectedly enabled the disabled provider")
 	}
 	// Disabled providers intentionally resolve to an unavailable adapter. Only
 	// after asserting bootstrap preserved that state, explicitly enable this
 	// isolated fixture to exercise the refreshed installed mapping.
-	if _, err := center.setEnabled(stale.Metadata.ID, true); err != nil {
+	if _, err := center.SetEnabled(stale.Metadata.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	adapter, ok := center.registrySnapshot().Resolve("gemini-generate-content")
+	adapter, ok := center.RegistrySnapshot().Resolve("gemini-generate-content")
 	if !ok {
 		t.Fatal("installed Gemini adapter is missing")
 	}

@@ -5,7 +5,7 @@
 //     代码仓库和发布镜像不携带任何姿势图片。
 //   - 图片由管理员触发同步，从导入时填写的来源地址下载到数据目录 pose-library/<条目ID>/，
 //     之后浏览、预览和选用只读本站文件，不再访问来源站点。
-//   - 用户选用时由 app 层把原图复制成该用户自己的资源，生成任务继续按资源归属校验。
+//   - 用户选用时通过组合根注入的资源导入回调复制成用户资源，生成任务继续按资源归属校验。
 package poselibrary
 
 import (
@@ -47,21 +47,22 @@ const (
 	maxPageSize         = 60
 )
 
-// AdminGate 由 app 注入：管理员校验与审计写入。
+// AdminGate 由组合根注入管理员校验与审计写入。
 type AdminGate interface {
 	RequireAdmin(*model.User) error
 	AppendAudit(actor *model.User, action, targetType, targetID, summary string, metadata any) error
 }
 
 type Service struct {
-	repo    *repository.Repository
-	dataDir string
-	admin   AdminGate
-	client  *http.Client
+	repo           *repository.Repository
+	dataDir        string
+	admin          AdminGate
+	client         *http.Client
+	importResource ResourceImporter
 }
 
-func New(repo *repository.Repository, dataDir string, admin AdminGate) *Service {
-	return &Service{repo: repo, dataDir: dataDir, admin: admin, client: outbound.OutboundHTTPClient(syncDownloadTimeout)}
+func New(repo *repository.Repository, dataDir string, admin AdminGate, importer ResourceImporter) *Service {
+	return &Service{repo: repo, dataDir: dataDir, admin: admin, client: outbound.OutboundHTTPClient(syncDownloadTimeout), importResource: importer}
 }
 
 // angleOrder 是卡片内视角切换的固定顺序；不在列表里的自定义视角排在后面。

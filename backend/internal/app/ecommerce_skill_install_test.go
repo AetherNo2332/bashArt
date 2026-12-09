@@ -30,7 +30,7 @@ type ecommerceZeroReader struct{}
 func (ecommerceZeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 
 func TestEcommerceSkillAcceptsActualPackageAbove500MB(t *testing.T) {
-	svc := &Service{dataDir: t.TempDir()}
+	dataDir := t.TempDir()
 	file, err := os.Create(filepath.Join(t.TempDir(), "large.zip"))
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestEcommerceSkillAcceptsActualPackageAbove500MB(t *testing.T) {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		t.Fatal(err)
 	}
-	item, err := svc.installEcommerceReader(file, "large.zip", "")
+	item, err := ecommerceskills.ExtractReader(dataDir, file, "large.zip", "")
 	_ = file.Close()
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +93,7 @@ func ecommerceTestUpload(t *testing.T, name, body string) *multipart.FileHeader 
 func TestEcommerceInstalledSkillPermissionsRoutingRenameAndSwitch(t *testing.T) {
 	svc, _ := knowledgeTestService(t)
 	svc.dataDir = t.TempDir()
+	injectEcommerceCatalogTestRuntime(t, svc)
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
 	user := &model.User{ID: "user", Role: model.UserRoleUser, Status: model.UserStatusActive}
 	upload := ecommerceTestUpload(t, "coffee.md", "---\nname: 咖啡策划\ndescription: 咖啡产品场景与咖啡详情设计\n---\n依据咖啡产品证据安排细节，不虚构卖点。")
@@ -102,7 +103,7 @@ func TestEcommerceInstalledSkillPermissionsRoutingRenameAndSwitch(t *testing.T) 
 	if err := svc.InstallEcommerceSkillUpload(admin, upload); err != nil {
 		t.Fatal(err)
 	}
-	installed, err := svc.ecommerceInstalledSkills()
+	installed, err := svc.InstalledSkills()
 	if err != nil || len(installed) != 1 {
 		t.Fatal(installed, err)
 	}
@@ -121,7 +122,7 @@ func TestEcommerceInstalledSkillPermissionsRoutingRenameAndSwitch(t *testing.T) 
 		t.Fatal("not enabled by default")
 	}
 	draft := EcommerceDraft{ProductName: "咖啡", Category: "咖啡", ImageType: "detail", Platform: "taobao"}
-	block, calls, err := svc.ecommerceManagedSkillBlock(draft, nil)
+	block, calls, err := svc.ManagedSkillBlock(draft, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,14 +140,14 @@ func TestEcommerceInstalledSkillPermissionsRoutingRenameAndSwitch(t *testing.T) 
 		t.Fatal(err)
 	}
 	// Simulate an upstream replacement through the same optimistic update path.
-	if err := svc.updateEcommerceInstalledSkill(id, func(item *ecommerceInstalledSkill) {
+	if err := svc.UpdateInstalledSkill(id, func(item *ecommerceInstalledSkill) {
 		item.Name = "upstream name"
 		item.Instructions = "更新后的咖啡方法"
 		item.Version = "v2"
 	}); err != nil {
 		t.Fatal(err)
 	}
-	installed, _ = svc.ecommerceInstalledSkills()
+	installed, _ = svc.InstalledSkills()
 	if installed[0].Name != "我的咖啡摄影" || installed[0].Version != "v2" {
 		t.Fatal("update lost custom name", installed)
 	}
@@ -156,11 +157,11 @@ func TestEcommerceInstalledSkillPermissionsRoutingRenameAndSwitch(t *testing.T) 
 	if err := svc.InstallEcommerceSkillUpload(admin, upload); err != nil {
 		t.Fatal(err)
 	}
-	installed, err = svc.ecommerceInstalledSkills()
+	installed, err = svc.InstalledSkills()
 	if err != nil || len(installed) != 1 || installed[0].ID != id || installed[0].Name != "我的咖啡摄影" {
 		t.Fatal("reinstall lost identity or alias", installed, err)
 	}
-	_, calls, err = svc.ecommerceManagedSkillBlock(draft, nil)
+	_, calls, err = svc.ManagedSkillBlock(draft, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

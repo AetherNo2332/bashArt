@@ -6,7 +6,6 @@
 package architecture
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -319,14 +318,7 @@ func EncodeCapabilityDependencyBaseline(baseline CapabilityDependencyBaseline) (
 			return nil, fmt.Errorf("capability dependency allowance %q needs a reason", row.ID)
 		}
 	}
-	var body bytes.Buffer
-	encoder := json.NewEncoder(&body)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(encoded); err != nil {
-		return nil, err
-	}
-	return body.Bytes(), nil
+	return marshalIndentedJSON(encoded)
 }
 
 // ScanCapabilityDependencies returns every current O3 violation without
@@ -512,6 +504,7 @@ func moduleName(root string) (string, error) {
 
 func (s *scanner) fileFindings(src *source) []Finding {
 	findings := s.dependencyFindings(src)
+	findings = append(findings, s.compositionFindings(src)...)
 	findings = append(findings, s.facadeFindings(src)...)
 	findings = append(findings, s.modelWriteFindings(src)...)
 	lines := len(strings.Split(strings.TrimSuffix(string(src.body), "\n"), "\n"))

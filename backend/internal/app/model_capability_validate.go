@@ -358,19 +358,7 @@ func qualityForImageValidation(quality string, fallback string) string {
 }
 
 func validateImagePresetSelection(profile *ImageCapabilityConfig, quality, ratio string) error {
-	if profile.Size.Parameter != "aspect_ratio" || profile.Size.AllowCustom || len(profile.Size.Presets) == 0 || ratio == "auto" {
-		return nil
-	}
-	tier := imagePresetSelectionTier(profile, quality)
-	if tier == "" {
-		return nil
-	}
-	for _, preset := range profile.Size.Presets {
-		if preset.Tier == tier && preset.Ratio == ratio {
-			return nil
-		}
-	}
-	return newModelCapabilityArgumentError("size", "unsupported_value", BadAuthRequest("当前分辨率不支持所选图片宽高比"))
+	return generation.ValidateImagePresetSelection(profile, quality, ratio)
 }
 
 func imageSizeValueForDeclaredPreset(profile *ImageCapabilityConfig, size string, quality string) string {
@@ -391,17 +379,7 @@ func imageSizeValueForDeclaredPreset(profile *ImageCapabilityConfig, size string
 // 会把画布比例换算成 preset 像素值（OpenAI Images 只收 WIDTHxHEIGHT），换算结果必须继续
 // 通过同一套尺寸与分辨率校验。只认当前档位的 preset，避免用低档价格取到高档像素。
 func imageSizeRatioForDeclaredPreset(profile *ImageCapabilityConfig, size string, quality string) string {
-	if profile == nil {
-		return ""
-	}
-	value := strings.TrimSpace(size)
-	if value == "" || !strings.ContainsAny(value, "xX") {
-		return ""
-	}
-	if preset, ok := declaredImageSizePreset(profile.Size.Presets, value, imagePresetSelectionTier(profile, quality), imagePresetDefaultTier(profile)); ok {
-		return strings.TrimSpace(preset.Ratio)
-	}
-	return ""
+	return generation.ImageSizeRatioForDeclaredPreset(profile, size, quality)
 }
 
 func declaredImageSizePreset(presets []ImageSizePreset, value string, quality string, fallbackQuality string) (ImageSizePreset, bool) {
@@ -412,63 +390,20 @@ func normalizeDeclaredImageRatio(value string) string {
 	return generation.NormalizeDeclaredImageRatio(value)
 }
 
-func imageResolutionTier(quality string) string {
-	switch strings.ToLower(strings.TrimSpace(quality)) {
-	case "1k", "low":
-		return "1k"
-	case "1.5k":
-		return "1.5k"
-	case "2k", "medium":
-		return "2k"
-	case "4k", "high":
-		return "4k"
-	default:
-		return ""
-	}
-}
+func imageResolutionTier(quality string) string { return generation.ImageResolutionTier(quality) }
 
 func declaredImageResolutionTier(value string) string {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "1k", "1.5k", "2k", "4k":
-		return strings.ToLower(strings.TrimSpace(value))
-	default:
-		return ""
-	}
+	return generation.DeclaredImageResolutionTier(value)
 }
 
 // Legacy aliases are meaningful only when the model explicitly declares resolution tiers.
 // Ordinary image quality never selects a pixel preset.
 func imagePresetSelectionTier(profile *ImageCapabilityConfig, value string) string {
-	if profile.Parameters != nil {
-		if profile.Resolution.Supported && containsCapabilityString(profile.Resolution.Values, value) {
-			return value
-		}
-		if !profile.Resolution.Supported {
-			if tier, ok := singleImageSizeTier(profile); ok {
-				return tier
-			}
-		}
-		return ""
-	}
-	if tier := declaredImageResolutionTier(value); tier != "" {
-		return tier
-	}
-	if profile.Resolution.Supported || (profile.Quality.Supported && profile.ResolutionUsesQuality) {
-		return imageResolutionTier(value)
-	}
-	for _, quality := range profile.Quality.Values {
-		if declaredImageResolutionTier(quality) != "" {
-			return imageResolutionTier(value)
-		}
-	}
-	return ""
+	return generation.ImagePresetSelectionTier(profile, value)
 }
 
 func imagePresetDefaultTier(profile *ImageCapabilityConfig) string {
-	if profile.Resolution.Supported {
-		return imagePresetSelectionTier(profile, profile.Resolution.Default)
-	}
-	return imagePresetSelectionTier(profile, profile.Quality.Default)
+	return generation.ImagePresetDefaultTier(profile)
 }
 
 // resolveImageTaskSize 把画布按比例保存的 size（如 16:9）换算成图片模型
@@ -477,124 +412,43 @@ func imagePresetDefaultTier(profile *ImageCapabilityConfig) string {
 // 换算必须在任务输入边界完成。未命中 preset 的组合不做猜测，交给能力校验给
 // 出明确错误。
 func resolveImageTaskSize(profile *ImageCapabilityConfig, interfaceType string, size string, quality string) string {
-	if profile == nil {
-		return size
-	}
-	value := strings.TrimSpace(size)
-	if value == "" || strings.EqualFold(value, "auto") {
-		return size
-	}
-	preset, ok := declaredImageSizePreset(activeImageSizePresets(profile), value, imagePresetSelectionTier(profile, quality), imagePresetDefaultTier(profile))
-	if !ok {
-		return size
-	}
-	if imageSizePixelOutbound(profile, interfaceType) {
-		return preset.Size
-	}
-	if profile.Size.Parameter == "aspect_ratio" {
-		return strings.TrimSpace(preset.Ratio)
-	}
-	return size
+	return generation.ResolveImageTaskSize(profile, interfaceType, size, quality)
 }
 
 // imageSizePixelOutbound 表示该线路出网需要像素尺寸，决定“比例 → 像素”换算是否发生。
 // parameter=size 由字段本身要求像素；aspect_ratio 只在声明式 OpenAI Images 上被翻成像素。
 func imageSizePixelOutbound(profile *ImageCapabilityConfig, protocol string) bool {
-	if profile == nil {
-		return false
-	}
-	if profile.Parameters != nil {
-		for _, p := range profile.Parameters {
-			if p.Name == "size" && p.IsEnabled() {
-				return p.Encoding == "pixels"
-			}
-		}
-		return false
-	}
-	if profile.Size.Parameter == "size" {
-		return true
-	}
-	return profile.Size.Parameter == "aspect_ratio" && strings.TrimSpace(protocol) == string(model.ChannelInterfaceOpenAIImage)
+	return generation.ImageSizePixelOutbound(profile, protocol)
 }
 
 // imageSizeClientSubmitsRatio 表示画布会按比例提交尺寸。size 字段里出现比例值属于历史
 // 遗留形态：字段名说“发送像素”，值却是比例，同样需要换算表。
 func imageSizeClientSubmitsRatio(profile *ImageCapabilityConfig) bool {
-	if profile.Size.Parameter == "aspect_ratio" || profile.Size.AllowCustom {
-		return true
-	}
-	if strings.Contains(profile.Size.Default, ":") {
-		return true
-	}
-	for _, value := range profile.Size.Values {
-		if strings.Contains(value, ":") {
-			return true
-		}
-	}
-	return false
+	return generation.ImageSizeClientSubmitsRatio(profile)
 }
 
 // imageSizePresetMissingExact 是规则本体：出网需要像素、客户端按比例提交、没有换算表、
 // 且确实有档位要被编码进尺寸。与 imageSizeResolutionEnabled 共用 imageSizePixelOutbound，
 // 保证“需要换算”只有一个判断来源。size + 像素值 + 无预设表 的线路不需要换算，不能误伤。
 func imageSizePresetMissingExact(profile *ImageCapabilityConfig, protocol string) bool {
-	return imageSizePixelOutbound(profile, protocol) && len(profile.Size.Presets) == 0 && imageSizeClientSubmitsRatio(profile)
+	return generation.ImageSizePresetMissingExact(profile, protocol)
 }
 
 // imageSizePresetMissing 在规则本体上再要求“有可解析的档位”：没有档位声明的线路（如 ark、
 // 即梦图片）档位不参与请求，用不着换算表，不能因为缺表就判为配置不完整。
 func imageSizePresetMissing(profile *ImageCapabilityConfig, protocol string) bool {
-	if !imageSizePresetMissingExact(profile, protocol) {
-		return false
-	}
-	if profile.Parameters != nil {
-		return true
-	}
-	return len(imageSizeDeclaredTiers(profile)) > 0
+	return generation.ImageSizePresetMissing(profile, protocol)
 }
 
 // imageSizeDeclaredTiers 取出该线路声明里可解析的分辨率档位。只有"档位要被编码进尺寸"的
 // 线路才需要换算表：没有质量档位声明（例如 ark / 即梦图片）时，档位不参与请求，用不着表。
 func imageSizeDeclaredTiers(profile *ImageCapabilityConfig) []string {
-	tiers := make([]string, 0, 3)
-	seen := make(map[string]bool, 3)
-	add := func(value string) {
-		tier := imageResolutionTier(value)
-		if tier == "" || seen[tier] {
-			return
-		}
-		seen[tier] = true
-		tiers = append(tiers, tier)
-	}
-	if profile.Quality.Supported {
-		for _, value := range profile.Quality.Values {
-			add(value)
-		}
-	}
-	add(profile.Quality.Default)
-	return tiers
+	return generation.ImageSizeDeclaredTiers(profile)
 }
 
 // imageSizeDeclaredRatios 取出该线路声明里按比例形式的支持值与默认值，归一化后去重。
 func imageSizeDeclaredRatios(profile *ImageCapabilityConfig) []string {
-	ratios := make([]string, 0, len(profile.Size.Values))
-	seen := make(map[string]bool, len(profile.Size.Values)+1)
-	add := func(value string) {
-		if !strings.Contains(value, ":") {
-			return
-		}
-		ratio := normalizeImageAspectRatio(value)
-		if ratio == "" || seen[ratio] {
-			return
-		}
-		seen[ratio] = true
-		ratios = append(ratios, ratio)
-	}
-	add(profile.Size.Default)
-	for _, value := range profile.Size.Values {
-		add(value)
-	}
-	return ratios
+	return generation.ImageSizeDeclaredRatios(profile)
 }
 
 // openAIImageDefaultPixelSize 从默认换算表取「比例 + 档位」对应的像素尺寸。
@@ -608,36 +462,7 @@ func openAIImageDefaultPixelSize(ratio string, tier string) (ImageSizePreset, bo
 // 而不是要求人工逐条重配。补不齐（声明了表里没有的比例）时保持原样，交给调用方拒绝。
 // 返回是否发生了补齐。
 func fillMissingImageSizePresets(profile *ImageCapabilityConfig, protocol string) bool {
-	if !imageSizePresetMissingExact(profile, protocol) {
-		return false
-	}
-	tiers := imageSizeDeclaredTiers(profile)
-	ratios := imageSizeDeclaredRatios(profile)
-	if len(tiers) == 0 || len(ratios) == 0 {
-		return false
-	}
-	presets := make([]ImageSizePreset, 0, len(tiers)*len(ratios))
-	for _, tier := range tiers {
-		for _, ratio := range ratios {
-			if preset, ok := openAIImageDefaultPixelSize(ratio, tier); ok {
-				presets = append(presets, preset)
-			}
-		}
-	}
-	if len(presets) == 0 {
-		return false
-	}
-	profile.Size.Presets = presets
-	if profile.Size.Parameter == "size" {
-		// parameter=size 的线路要求预设像素值同时出现在支持值里（validateImageCapabilityConfig），
-		// 与前端 imageSizeConfigWithPresets 的做法一致。
-		for _, preset := range presets {
-			if !containsCapabilityString(profile.Size.Values, preset.Size) {
-				profile.Size.Values = append(profile.Size.Values, preset.Size)
-			}
-		}
-	}
-	return true
+	return generation.FillMissingImageSizePresets(profile, protocol)
 }
 
 // imageSizePresetReadyError 是运行时的失败关闭点：需要把档位换算成像素、又确实没有可用的
@@ -873,3 +698,5 @@ func (s *Service) validateCustomChannelTaskCapability(input map[string]any, task
 	}
 	return validateVideoTask(normalized.Video, taskInput)
 }
+
+var newModelCapabilityArgumentError = generation.NewCapabilityArgumentError

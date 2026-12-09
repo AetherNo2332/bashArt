@@ -8,6 +8,8 @@ import (
 	"io"
 	"strconv"
 	"time"
+	resourceapi "yingce/backend/internal/assets/resource"
+	"yingce/backend/internal/kernel"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/assets"
@@ -83,7 +85,7 @@ func (s *Service) mediaSyncScopes(task *model.Task) (assets.MediaSyncScopes, err
 	if task.ProjectID == "" && task.CanvasID == "" {
 		return assets.MediaSyncScopes{}, nil
 	}
-	canvas, err := s.repo.CanvasProjectForUser(task.UserID, firstNonEmpty(task.CanvasID, task.ProjectID))
+	canvas, err := s.repo.CanvasProjectForUser(task.UserID, kernel.FirstNonEmpty(task.CanvasID, task.ProjectID))
 	if err == nil {
 		return assets.MediaSyncScopes{CanvasID: canvas.ID, ProjectID: canvas.ProjectID}, nil
 	}
@@ -239,11 +241,11 @@ func (s *Service) MirrorTaskMedia(userID, taskID, outputID string, file io.ReadS
 	if file == nil || size <= 0 {
 		return nil, BadAuthRequest("请选择需要补传的图片")
 	}
-	mimeType, err := detectUploadedMimeType(file)
-	if err != nil || uploadedResourceKind(mimeType) != "image" || !assets.InlineMediaType(mimeType) {
+	mimeType, err := resourceapi.DetectUploadedMimeType(file)
+	if err != nil || assets.UploadedResourceKind(mimeType) != "image" || !assets.InlineMediaType(mimeType) {
 		return nil, BadAuthRequest("补传内容必须是有效的图片")
 	}
-	resource, err := s.uploadResourceFile(userID, "", "generated-image", size, "image", 0, 0, 0, file, assets.MediaMirrorUploadKey(task.ID, outputID))
+	resource, err := s.UploadResourceFileWithReservation(userID, "", "generated-image", size, "image", 0, 0, 0, file, assets.MediaMirrorUploadKey(task.ID, outputID))
 	if errors.Is(err, repository.ErrTaskMediaCleaned) {
 		return nil, assets.AccessError(410, "media_cleaned", "作品已被用户清理")
 	}
@@ -269,7 +271,7 @@ func (s *Service) TaskMediaMirror(userID, taskID, outputID string, remove bool, 
 	if state == assets.MediaStateCleaned {
 		return cleanedTaskMedia(outputID), nil
 	}
-	resource, err := s.resourceForUploadKey(userID, assets.MediaMirrorUploadKey(task.ID, outputID))
+	resource, err := s.ResourceForUploadKey(userID, assets.MediaMirrorUploadKey(task.ID, outputID))
 	if err != nil {
 		return nil, err
 	}
@@ -292,22 +294,6 @@ func (s *Service) TaskMediaMirror(userID, taskID, outputID string, remove bool, 
 
 func cleanedTaskMedia(outputID string) *assets.MediaDescriptor {
 	return &assets.MediaDescriptor{Origin: assets.MediaOriginCleaned, ResourceID: outputID}
-}
-
-func (s *Service) collectAssetDeletionResources(asset model.Asset, resourceIDs map[string]struct{}) error {
-	if err := collectOwnedAssetDocumentReferences(asset.PayloadJSON, resourceIDs); err != nil {
-		return BadAuthRequest("素材数据无法解析，已停止删除以避免误删文件")
-	}
-	if taskID := assets.GenerationAssetTaskID(asset); taskID != "" {
-		resource, err := s.resourceForUploadKey(asset.UserID, assets.MediaMirrorUploadKey(taskID, asset.ID))
-		if err != nil {
-			return err
-		}
-		if resource != nil && resource.Status == model.ResourceStatusReady && resource.IngestMode == model.ResourceIngestModeDirectMirror {
-			resourceIDs[resource.ID] = struct{}{}
-		}
-	}
-	return nil
 }
 
 func (s *Service) DirectOutputMediaState(userID, outputID, taskID string) (assets.TaskMediaState, error) {
@@ -338,7 +324,7 @@ func (s *Service) DirectOutputMediaState(userID, outputID, taskID string) (asset
 
 func (s *Service) removeTaskMediaMirror(userID, taskID, outputID string, keepLocal bool, resource *model.Resource) error {
 	if resource != nil && (resource.IngestMode != model.ResourceIngestModeDirectMirror || resource.Status != model.ResourceStatusReady) {
-		return resourceUploadInProgress()
+		return resourceapi.UploadInProgress()
 	}
 	var jobs []model.ResourceDeletionJob
 	if resource != nil {
@@ -347,7 +333,7 @@ func (s *Service) removeTaskMediaMirror(userID, taskID, outputID string, keepLoc
 			return err
 		}
 		if shared == 0 {
-			jobs = resourceDeletionJobs(userID, map[string]*model.Resource{resourceStorageIdentity(resource): resource})
+			jobs = resourceapi.DeletionJobs(userID, []model.Resource{*resource})
 		}
 	}
 	if err := s.repo.DeleteTaskMediaMirror(userID, taskID, outputID, keepLocal, resource, jobs); err != nil {
@@ -355,12 +341,12 @@ func (s *Service) removeTaskMediaMirror(userID, taskID, outputID string, keepLoc
 			return BadAuthRequest("云端副本仍被引用")
 		}
 		if errors.Is(err, repository.ErrResourceCleanupSetChanged) {
-			return resourceUploadInProgress()
+			return resourceapi.UploadInProgress()
 		}
 		return err
 	}
 	if len(jobs) != 0 {
-		s.runWorkerTask(func() { s.drainResourceDeletionJobs(len(jobs)) })
+		s.runWorkerTask(func() { s.DrainResourceDeletionJobs(len(jobs)) })
 	}
 	return nil
 }
@@ -386,7 +372,7 @@ func (h mediaAssetHost) DecodeCheckpoint(value *model.Task) (*taskmod.MediaCheck
 }
 
 func (h mediaAssetHost) ResourcePolicy() (RuntimeResourcePolicy, error) {
-	policy, err := h.service.RuntimePolicy()
+	policy, err := h.service.Platform().RuntimePolicy()
 	return policy.Resource, err
 }
 

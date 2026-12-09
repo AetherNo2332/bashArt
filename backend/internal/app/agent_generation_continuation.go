@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"unicode/utf8"
+	taskmod "yingce/backend/internal/task"
 
 	agentqueue "yingce/backend/internal/agent/queue"
 	agentscheduler "yingce/backend/internal/agent/scheduler"
@@ -28,7 +29,7 @@ func (s *Service) QueueReadyGenerationContinuations(limit int) (int, error) {
 	if err != nil || len(batches) == 0 {
 		return 0, err
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return 0, err
 	}
@@ -100,7 +101,7 @@ func (s *Service) queueGenerationContinuation(batch model.AgentGenerationBatch, 
 		if err != nil {
 			return err
 		}
-		if err := validateTaskDataGrowthQuotaWithPolicy(usage, int64(len(raw)+len(prompt)+len(fingerprint)), policy.Resource); err != nil {
+		if err := taskmod.ValidateTaskDataGrowthQuota(usage, int64(len(raw)+len(prompt)+len(fingerprint)), policy.Resource); err != nil {
 			return err
 		}
 		// Internal continuations bypass ordinary pending-count limits but still

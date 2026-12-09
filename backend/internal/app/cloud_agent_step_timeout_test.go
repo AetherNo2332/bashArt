@@ -42,7 +42,7 @@ func TestCloudAgentStepOutputBudgetFollowsPolicy(t *testing.T) {
 }
 
 func TestTaskExecutionTimeoutPrefersAgentStepSeconds(t *testing.T) {
-	policy := defaultRuntimePolicy().Task
+	policy := platform.DefaultRuntimePolicy().Task
 	policy.TextTimeoutMinutes = 8
 	policy.AgentStepTimeoutSeconds = 90
 	step := &model.Task{Type: "canvas_text", Operation: cloudAgentStepOperation}
@@ -82,10 +82,10 @@ func TestCloudAgentStepLimitsFollowAdminPolicy(t *testing.T) {
 		t.Fatalf("default step limits = %+v", defaults)
 	}
 
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Task.AgentStepMaxOutputTokens = 32_768
 	policy.Task.AgentStepTimeoutSeconds = 150
-	if _, err := svc.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := svc.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := svc.cloudAgentStepLimits()
@@ -100,7 +100,7 @@ func TestCloudAgentStepLimitsFollowAdminPolicy(t *testing.T) {
 	policy.Task.AgentStepMaxOutputTokens = 0
 	policy.Task.AgentStepTimeoutSeconds = 0
 	policy.Task.TextTimeoutMinutes = 12
-	if _, err := svc.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := svc.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
 	unbounded, err := svc.cloudAgentStepLimits()
@@ -113,29 +113,29 @@ func TestCloudAgentStepLimitsFollowAdminPolicy(t *testing.T) {
 }
 
 func TestRuntimePolicyRejectsOutOfRangeAgentStepLimits(t *testing.T) {
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Task.AgentStepMaxOutputTokens = platform.MinRuntimeAgentStepOutputTokens - 1
-	if err := validateRuntimePolicy(policy); err == nil {
+	if err := platform.ValidateRuntimePolicy(policy); err == nil {
 		t.Fatal("过小的单步输出上限应被拒绝")
 	}
-	policy = defaultRuntimePolicy()
+	policy = platform.DefaultRuntimePolicy()
 	policy.Task.AgentStepMaxOutputTokens = platform.MaxRuntimeAgentStepOutputTokens + 1
-	if err := validateRuntimePolicy(policy); err == nil {
+	if err := platform.ValidateRuntimePolicy(policy); err == nil {
 		t.Fatal("过大的单步输出上限应被拒绝")
 	}
-	policy = defaultRuntimePolicy()
+	policy = platform.DefaultRuntimePolicy()
 	policy.Task.AgentStepMaxOutputTokens = 0
-	if err := validateRuntimePolicy(policy); err != nil {
+	if err := platform.ValidateRuntimePolicy(policy); err != nil {
 		t.Fatalf("0（不限制）应当合法: %v", err)
 	}
-	policy = defaultRuntimePolicy()
+	policy = platform.DefaultRuntimePolicy()
 	policy.Task.AgentStepTimeoutSeconds = platform.MinRuntimeAgentStepTimeoutSeconds - 1
-	if err := validateRuntimePolicy(policy); err == nil {
+	if err := platform.ValidateRuntimePolicy(policy); err == nil {
 		t.Fatal("过小的单步超时（非 0）应被拒绝")
 	}
-	policy = defaultRuntimePolicy()
+	policy = platform.DefaultRuntimePolicy()
 	policy.Task.AgentStepTimeoutSeconds = platform.MaxRuntimeAgentStepTimeoutSeconds + 1
-	if err := validateRuntimePolicy(policy); err == nil {
+	if err := platform.ValidateRuntimePolicy(policy); err == nil {
 		t.Fatal("过大的单步超时应被拒绝")
 	}
 }
@@ -149,7 +149,7 @@ func TestRuntimePolicyBackfillsAgentStepLimitsForLegacyJSON(t *testing.T) {
 	if err := db.AutoMigrate(&model.SystemSetting{}); err != nil {
 		t.Fatal(err)
 	}
-	legacy := defaultRuntimePolicy()
+	legacy := platform.DefaultRuntimePolicy()
 	encoded, err := json.Marshal(legacy)
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestRuntimePolicyBackfillsAgentStepLimitsForLegacyJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := New(repository.New(db), t.TempDir())
-	effective, err := svc.RuntimePolicy()
+	effective, err := svc.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func agentEventValue(state cloudAgentRuntime, eventType, key string) (any, bool)
 
 // 执行时限到点必须按失败收尾（而不是被"租约丢失"提前返回）。
 func TestAgentExecutionDeadlineCountsAsTaskFailure(t *testing.T) {
-	policy := defaultRuntimePolicy().Task
+	policy := platform.DefaultRuntimePolicy().Task
 	policy.AgentStepTimeoutSeconds = 30
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()

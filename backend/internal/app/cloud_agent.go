@@ -418,7 +418,7 @@ func (s *Service) newCloudAgentExecution(userID, id, canvasID, parentID, convers
 	if state.SkillRuntimeMode == cloudAgentSkillRuntimeNative {
 		for _, skill := range state.Skills {
 			state.event(id, "native_skill_enabled", map[string]any{"skillId": skill.ID, "nativeName": skill.NativeName,
-				"skillName": skill.Name, "version": firstNonEmpty(skill.VersionLabel, skill.Version)})
+				"skillName": skill.Name, "version": kernel.FirstNonEmpty(skill.VersionLabel, skill.Version)})
 		}
 	}
 	if err := cloudAgentSave(run, state); err != nil {

@@ -32,24 +32,24 @@ func decodeAgentMessageBody[T any](c *gin.Context, target *T) bool {
 	*target = *value
 	return true
 }
-func agentMessageWriteAllowed(c *gin.Context, svc *service.Service, userID string) bool {
-	policy, available := loadRuntimePolicy(c, svc)
+func agentMessageWriteAllowed(c *gin.Context, runtime RuntimePolicyReader, userID string) bool {
+	policy, available := loadRuntimePolicy(c, runtime)
 	return available && enforceRateLimit(c, "tasks:"+userID, policy.Request.TaskCreatePerMinute, time.Minute)
 }
-func RegisterAgentMessageQueueRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerAgentUISettingsRoutes(r, svc)
-	registerAgentConversationQueueRoutes(r, svc)
+func RegisterAgentMessageQueueRoutes(r *gin.RouterGroup, users CurrentUserReader, queue AgentMessageQueuePort, settings AgentUISettingsPort, runtime RuntimePolicyReader) {
+	registerAgentUISettingsRoutes(r, users, settings)
+	registerAgentConversationQueueRoutes(r, users, queue, runtime)
 }
 
 // registerAgentUISettingsRoutes 读取与更新 Agent 面板的发送方式等界面设置。
-func registerAgentUISettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentUISettingsRoutes(r *gin.RouterGroup, users CurrentUserReader, settings AgentUISettingsPort) {
 	r.GET("/agent/ui-settings", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		view, err := svc.AgentUISettings(user.ID)
+		view, err := settings.AgentUISettings(user.ID)
 		if err != nil {
 			failService(c, err)
 			return
@@ -57,7 +57,7 @@ func registerAgentUISettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, view)
 	})
 	r.PATCH("/agent/ui-settings", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -73,7 +73,7 @@ func registerAgentUISettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, errors.New("需要发送方式和设置版本"))
 			return
 		}
-		view, err := svc.UpdateAgentUISettings(user.ID, service.AgentUISetting{Revision: *input.Revision, DefaultSendMode: *input.DefaultSendMode})
+		view, err := settings.UpdateAgentUISettings(user.ID, service.AgentUISetting{Revision: *input.Revision, DefaultSendMode: *input.DefaultSendMode})
 		if err != nil {
 			failService(c, err)
 			return
@@ -83,9 +83,9 @@ func registerAgentUISettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 // registerAgentConversationQueueRoutes 向会话发送消息，以及读取、调整、修改和取消排队消息。
-func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentConversationQueueRoutes(r *gin.RouterGroup, users CurrentUserReader, queue AgentMessageQueuePort, runtime RuntimePolicyReader) {
 	r.POST("/agent/conversations/:id/messages", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -94,14 +94,14 @@ func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Servi
 		if !decodeAgentMessageBody(c, &input) {
 			return
 		}
-		if err := normalizeAgentRequestScopeFromQuery(c, svc, user.ID, &input.Request); err != nil {
+		if err := normalizeAgentRequestScopeFromQuery(c, queue, user.ID, &input.Request); err != nil {
 			failService(c, err)
 			return
 		}
-		if !agentMessageWriteAllowed(c, svc, user.ID) {
+		if !agentMessageWriteAllowed(c, runtime, user.ID) {
 			return
 		}
-		receipt, err := svc.SendAgentConversationMessage(user.ID, c.Param("id"), input)
+		receipt, err := queue.SendAgentConversationMessage(user.ID, c.Param("id"), input)
 		if err != nil {
 			failService(c, err)
 			return
@@ -109,12 +109,12 @@ func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Servi
 		ok(c, receipt)
 	})
 	r.GET("/agent/conversations/:id/queue", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		view, err := svc.AgentMessageQueue(user.ID, c.Param("id"))
+		view, err := queue.AgentMessageQueue(user.ID, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -122,7 +122,7 @@ func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Servi
 		ok(c, view)
 	})
 	r.PATCH("/agent/conversations/:id/queue", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -131,7 +131,7 @@ func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Servi
 		if !decodeAgentMessageBody(c, &input) {
 			return
 		}
-		view, err := svc.UpdateAgentMessageQueue(user.ID, c.Param("id"), input)
+		view, err := queue.UpdateAgentMessageQueue(user.ID, c.Param("id"), input)
 		if err != nil {
 			failService(c, err)
 			return
@@ -139,7 +139,7 @@ func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Servi
 		ok(c, view)
 	})
 	r.PATCH("/agent/conversations/:id/queue/:messageId", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -148,10 +148,10 @@ func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Servi
 		if !decodeAgentMessageBody(c, &input) {
 			return
 		}
-		if !agentMessageWriteAllowed(c, svc, user.ID) {
+		if !agentMessageWriteAllowed(c, runtime, user.ID) {
 			return
 		}
-		view, err := svc.UpdateAgentQueuedMessage(user.ID, c.Param("id"), c.Param("messageId"), input)
+		view, err := queue.UpdateAgentQueuedMessage(user.ID, c.Param("id"), c.Param("messageId"), input)
 		if err != nil {
 			failService(c, err)
 			return
@@ -159,7 +159,7 @@ func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Servi
 		ok(c, view)
 	})
 	r.DELETE("/agent/conversations/:id/queue/:messageId", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -169,7 +169,7 @@ func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Servi
 			fail(c, http.StatusBadRequest, errors.New("需要有效的消息版本"))
 			return
 		}
-		view, err := svc.CancelAgentQueuedMessage(user.ID, c.Param("id"), c.Param("messageId"), revision)
+		view, err := queue.CancelAgentQueuedMessage(user.ID, c.Param("id"), c.Param("messageId"), revision)
 		if err != nil {
 			failService(c, err)
 			return

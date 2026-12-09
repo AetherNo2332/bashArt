@@ -614,31 +614,6 @@ func TestCloudAgentContextEmptyMessageSegmentsMatchSerializedContainer(t *testin
 	}
 }
 
-// Node 拼接的 Harness 工作区文件（`## Workspace <name>`）单独登记为分段；
-// 装配层跳过的文件不能凭空计量。长期记忆不在系统提示里，不再有 memory 分段。
-func TestCloudAgentHarnessSegmentsRecordOnlyAssembledFiles(t *testing.T) {
-	body := strings.Repeat("策略正文\n", 200)
-	workspace := cloudAgentWorkspaceSegmentMarker + "SYSTEM_POLICY.md\n" + body
-	system := "策略正文" + workspace
-	policy := cloudAgentPolicySnapshot{}
-	cloudAgentRecordHarnessSegments(&policy, &cloudAgentHarnessSnapshot{
-		Context: []cloudAgentHarnessPart{{Name: "SYSTEM_POLICY.md", Text: body}},
-	}, system)
-	if len(policy.SystemSegments) != 1 {
-		t.Fatalf("工作区分段要登记：%+v", policy.SystemSegments)
-	}
-	workspaceSegment := policy.SystemSegments[0]
-	if workspaceSegment.Key != "workspace:SYSTEM_POLICY.md" || workspaceSegment.Label != "Workspace SYSTEM_POLICY.md" || workspaceSegment.Bytes != len(workspace) {
-		t.Fatalf("工作区分段不对：%+v", workspaceSegment)
-	}
-	cloudAgentRecordHarnessSegments(&policy, &cloudAgentHarnessSnapshot{
-		Context: []cloudAgentHarnessPart{{Name: "AGENTS.md", Text: "未出现在提示里的约定"}},
-	}, system)
-	if len(policy.SystemSegments) != 1 {
-		t.Fatalf("未装配的文件不应登记：%+v", policy.SystemSegments)
-	}
-}
-
 // after_request 没有真实信封可传：分布必须复用它准入时冻结的那一份，
 // 不能拿运行态 canonical（全量工具目录、没有 Harness 块）重算成另一种口径。
 func TestCloudAgentContextPressureReusesAdmittedEnvelopeBreakdown(t *testing.T) {

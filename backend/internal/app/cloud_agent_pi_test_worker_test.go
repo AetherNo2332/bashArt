@@ -9,8 +9,18 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/model"
 )
+
+func piSnapshotCanonicalForTest(t *testing.T, snapshot *PiAgentSnapshot) canonicalAgentRequest {
+	t.Helper()
+	var canonical canonicalAgentRequest
+	if err := json.Unmarshal(snapshot.Canonical, &canonical); err != nil {
+		t.Fatal(err)
+	}
+	return canonical
+}
 
 // These helpers simulate the Node worker through the public Pi bridge. Only the
 // provider response is faked; admission, checkpoints and business tools persist
@@ -74,7 +84,7 @@ func agentStartPiModelStep(t *testing.T, s *Service, runID string) (*model.Cloud
 	for _, raw := range snapshot.PiMessages {
 		var message map[string]any
 		if json.Unmarshal(raw, &message) == nil && stringField(message, "role") == "user" {
-			request.Canonical.Messages = append(request.Canonical.Messages, map[string]any{"role": "user", "content": piAssistantText(message["content"])})
+			request.Canonical.Messages = append(request.Canonical.Messages, map[string]any{"role": "user", "content": pi.AssistantText(message["content"])})
 		}
 	}
 	if _, err := s.PiModelStep("user", runID, run.LeaseOwner, request); err != nil {

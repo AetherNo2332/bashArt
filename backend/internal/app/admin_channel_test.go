@@ -13,6 +13,7 @@ import (
 	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/outbound/outboundtest"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 
 	"gorm.io/driver/sqlite"
@@ -289,7 +290,7 @@ func TestChannelFromRequestRejectsInvalidConcurrencyLimit(t *testing.T) {
 func TestRuntimeConcurrencyUsesEnvironmentFallback(t *testing.T) {
 	t.Setenv("CANVAS_CHANNEL_CONCURRENCY", "7")
 	t.Setenv("CANVAS_WORKER_CONCURRENCY", "9")
-	setting := defaultRuntimePolicy().Task
+	setting := platform.DefaultRuntimePolicy().Task
 	if setting.ChannelConcurrency != 7 || setting.WorkerConcurrency != 9 {
 		t.Fatalf("runtimeConcurrencyFromEnvironment() = %#v", setting)
 	}
@@ -640,7 +641,7 @@ func newChannelModelTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err := db.AutoMigrate(&model.ModelChannel{}, &model.ChannelModel{}, &model.ChannelModelPriceTier{}, &model.LogicalModel{}, &model.LogicalModelRevision{}, &model.LogicalModelRoute{}, &model.Task{}, &model.IDSequence{}, &model.User{}, &model.UserGroup{}, &model.UserGroupChannel{}, &model.SystemSetting{}, &model.AdminAuditEvent{}); err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db)}, db
+	return injectFinanceTestRuntime(t, &Service{repo: repository.New(db)}), db
 }
 
 func TestSystemChannelWritesCorrelatedAuditWithoutSecrets(t *testing.T) {

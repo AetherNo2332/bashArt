@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
@@ -125,7 +126,7 @@ func cloudAgentExpireTokenAnchorForSelection(runID string, state *cloudAgentRunt
 	if state == nil || state.TokenAnchor == nil {
 		return
 	}
-	model, channelID := firstNonEmpty(state.Request.ChannelModelKey, state.Request.Model), state.Request.ChannelID
+	model, channelID := kernel.FirstNonEmpty(state.Request.ChannelModelKey, state.Request.Model), state.Request.ChannelID
 	if state.Request.LogicalModelID != "" || channelID == "" {
 		model, channelID = state.TokenAnchor.Model, state.TokenAnchor.ChannelID
 	}
@@ -175,8 +176,8 @@ func (s *Service) recordCloudAgentTokenAnchorWithRepository(repo *repository.Rep
 				Config map[string]any `json:"config"`
 			}
 			if json.Unmarshal([]byte(task.InputJSON), &input) == nil {
-				state.LastStepModel = firstNonEmpty(stringValue(input.Config["model"]), state.LastStepModel)
-				state.LastStepChannelID = firstNonEmpty(stringValue(input.Config["channelId"]), state.LastStepChannelID)
+				state.LastStepModel = kernel.FirstNonEmpty(stringValue(input.Config["model"]), state.LastStepModel)
+				state.LastStepChannelID = kernel.FirstNonEmpty(stringValue(input.Config["channelId"]), state.LastStepChannelID)
 			}
 		}
 	}
@@ -201,8 +202,8 @@ func (s *Service) recordCloudAgentTokenAnchorWithRepository(repo *repository.Rep
 		return
 	}
 	// 成功回退可能改写任务线路；本次成功调用的身份和实测一起成为最新权威。
-	state.LastStepModel = firstNonEmpty(log.Model, state.LastStepModel)
-	state.LastStepChannelID = firstNonEmpty(log.ChannelID, state.LastStepChannelID)
+	state.LastStepModel = kernel.FirstNonEmpty(log.Model, state.LastStepModel)
+	state.LastStepChannelID = kernel.FirstNonEmpty(log.ChannelID, state.LastStepChannelID)
 	anchor := &cloudAgentTokenAnchor{
 		TaskID: state.LastStepTaskID, Step: state.Step, InputTokens: log.InputTokens,
 		CachedTokens: log.CachedTokens, OutputTokens: log.OutputTokens,
@@ -236,7 +237,7 @@ type cloudAgentStepLimits struct {
 // cloudAgentStepLimits 解析当前生效的单步边界。策略读取失败时返回错误（fail-closed）：
 // 退回出厂默认值可能比管理员配置更宽，等于悄悄放宽了执行边界。
 func (s *Service) cloudAgentStepLimits() (cloudAgentStepLimits, error) {
-	policy, err := s.runtimeConcurrencySetting()
+	policy, err := s.Platform().RuntimeConcurrencySetting()
 	if err != nil {
 		return cloudAgentStepLimits{}, err
 	}

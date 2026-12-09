@@ -10,35 +10,78 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/resource"
+	"yingce/backend/internal/ecommerceagent"
+	agentapp "yingce/backend/internal/ecommerceagent/application"
+	catalogapp "yingce/backend/internal/ecommercecatalog/application"
+	"yingce/backend/internal/storage"
+	"yingce/backend/internal/task/runtime"
 
 	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/agentmemory/document"
+	"yingce/backend/internal/announcement"
+	"yingce/backend/internal/ark"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/authz"
+	"yingce/backend/internal/billing"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/feedback"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/identity"
-	"yingce/backend/internal/inspirations"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/observability"
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/platform"
-	"yingce/backend/internal/poselibrary"
-	"yingce/backend/internal/prompts"
+	"yingce/backend/internal/policysettings/responseinterception"
 	"yingce/backend/internal/providercatalog"
+	"yingce/backend/internal/referral"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/skills"
+	"yingce/backend/internal/shortplay"
 	"yingce/backend/internal/sms"
 	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
-	"yingce/backend/internal/tools"
-	"yingce/backend/internal/workbench"
 )
 
+// Domain instances are created by cmd/server before requests or workers start.
+type AnnouncementSupport = announcement.Service
+type FeedbackSupport = feedback.Service
+type ReferralSupport = referral.Service
+type BillingApplication = billing.Application
+type PaymentApplication = payment.AppService
+type DiagnosticService = observability.DiagnosticService
+type ShortplayService = shortplay.Service
+type ArkRuntime = ark.Service
+type ResponseInterceptionService = responseinterception.Service
+
+type ResourceService = resource.Service
+type StorageApplication = storage.Application
+type LegacyStorageMigrator = assets.LegacyStorageMigrator
+type EcommerceCatalogRuntime = catalogapp.Runtime
+type EcommerceCreativeApplication = ecommerceagent.CreativeApplication
+type EcommerceAgentRuntime = agentapp.Runtime
+
 type Service struct {
+	*ResourceService
+	*StorageApplication
+	*LegacyStorageMigrator
+	*EcommerceCatalogRuntime
+	*EcommerceCreativeApplication
+	*EcommerceAgentRuntime
+	ResourceWriterForStore   func(*repository.Repository) (*resource.Service, error)
+	EcommerceTaskHookFactory func(agentapp.BindingHook) repository.TaskCreateHook
+	*AnnouncementSupport
+	*FeedbackSupport
+	*ReferralSupport
+	*BillingApplication
+	*PaymentApplication
+	*DiagnosticService
+	*ShortplayService
+	*ArkRuntime
+	*ResponseInterceptionService
 	agentDefinitions         *agentDefinitionRegistry
 	generationOnce           sync.Once
 	repo                     *repository.Repository
@@ -46,20 +89,15 @@ type Service struct {
 	cancelMu                 sync.Mutex
 	registrationMu           sync.Mutex
 	emailCodeMu              sync.Mutex
-	redeemBatchMu            sync.Mutex
-	billingAutoRefund        billingAutoRefundScan
 	storageMu                sync.Mutex
-	storageTestMu            sync.Mutex
+	domainWorkerStarters     []func()
 	workerRuntimeMu          sync.Mutex
 	taskDispatcherWake       chan struct{}
 	geminiCacheLockMu        sync.Mutex
 	agentConflictStreak      map[string]int
-	activeStorageTests       map[string]bool
 	characterTaskMu          sync.Mutex
 	activeCancels            map[string]context.CancelFunc
 	pendingStorage           map[string]int64
-	storageStatusMu          sync.Mutex
-	storageStatusCache       map[string]storageStatusEntry
 	coordinator              *platform.Coordinator
 	platform                 *platform.Service
 	taskBillingCoordinator   *taskBillingCoordinator
@@ -75,7 +113,6 @@ type Service struct {
 	runtimeErr               error
 	pluginRuntime            *pluginRuntime
 	pluginRuntimeErr         error
-	paymentRegistry          *payment.Registry
 	workerID                 string
 	routeCatalogMu           sync.RWMutex
 	routeCatalogRefreshMu    sync.Mutex
@@ -94,15 +131,11 @@ type Service struct {
 	geminiCacheLocks         map[string]*geminiCacheKeyLock
 	routeCatalogRetryAt      time.Time
 	routeCatalogRefreshError error
-	skills                   *skills.Service
-	tools                    *tools.Service
-	prompts                  *prompts.Service
 	generation               *generation.Engine
 	auth                     *auth.Service
 	sms                      *sms.Service
 	canvas                   *canvas.Service
 	canvasRealtime           *canvas.RealtimeHub
-	workbench                *workbench.Service
 	// 以下为云端 Agent 运行时：独立 Node Worker（agent/）领取运行，后端负责调度、
 	// 画布命令、工具操作与消息队列。
 	agentSkillDefaultsMu     sync.Mutex
@@ -126,8 +159,6 @@ type Service struct {
 	mediaBatchWg             sync.WaitGroup
 	mediaBatchWaiters        map[string]context.CancelFunc
 	mediaBatchClosed         bool
-	poseLibrary              *poselibrary.Service
-	inspirationFeed          *inspirations.Service
 	providerCatalogOnce      sync.Once
 	providerCatalog          *providercatalog.Source
 	userGroups               userGroupState
@@ -150,6 +181,35 @@ type Service struct {
 
 const taskWorkerConcurrency = 3
 const taskLogPayloadLimit = 4000
+
+type (
+	RuntimeResourcePolicy      = platform.RuntimeResourcePolicy
+	RuntimeStoragePolicy       = platform.RuntimeStoragePolicy
+	RuntimeTaskPolicy          = platform.RuntimeTaskPolicy
+	RuntimeRequestPolicy       = platform.RuntimeRequestPolicy
+	RuntimePolicySetting       = platform.RuntimePolicySetting
+	PublicRuntimePolicySetting = platform.PublicRuntimePolicySetting
+	PublicRuntimeLimits        = platform.PublicRuntimeLimits
+	FeatureAvailability        = platform.FeatureAvailability
+	PublicFeatureAvailability  = platform.PublicFeatureAvailability
+)
+
+const (
+	FeatureShortDrama            = platform.FeatureShortDrama
+	FeatureShortplay             = platform.FeatureShortplay
+	FeatureTaskCenter            = platform.FeatureTaskCenter
+	FeatureCredits               = platform.FeatureCredits
+	FeatureCustomChannels        = platform.FeatureCustomChannels
+	FeatureFrontendModels        = platform.FeatureFrontendModels
+	FeaturePluginCenter          = platform.FeaturePluginCenter
+	FeatureSystemPlugins         = platform.FeatureSystemPlugins
+	FeatureInspirationSources    = platform.FeatureInspirationSources
+	FeatureTimelineTranscription = platform.FeatureTimelineTranscription
+	FeatureImageWorkbench        = platform.FeatureImageWorkbench
+	FeatureVideoWorkbench        = platform.FeatureVideoWorkbench
+	FeatureEcommerce             = platform.FeatureEcommerce
+	FeatureEcommerceVideo        = platform.FeatureEcommerceVideo
+)
 
 const (
 	TaskRouteLogicalModel  = "logical_model"
@@ -213,6 +273,8 @@ func (s *Service) SetTaskControl(g taskControlGrantor) { s.taskControl = g }
 var (
 	errTaskPrincipalUnavailable = errors.New("task principal: repository is unavailable")
 	errTaskPrincipalAccount     = errors.New("task principal: active account is required")
+	ErrTaskPrincipalUnavailable = errTaskPrincipalUnavailable
+	ErrTaskPrincipalAccount     = errTaskPrincipalAccount
 )
 
 // TaskPrincipal mints the server-side principal for a task owner. It is the
@@ -252,15 +314,10 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 		canvasRealtime.PublishCanvasChange(change)
 	})
 	pluginRuntime, pluginRuntimeErr := newPluginRuntime(dataDir)
-	paymentRegistry, _ := payment.NewRegistry()
-	if pluginRuntime != nil {
-		if dynamic := pluginRuntime.paymentRegistrySnapshot(); dynamic != nil {
-			paymentRegistry = dynamic
-		}
-	}
-	service := &Service{repo: repo, dataDir: dataDir, memoryDoc: document.New(repo), activeStorageTests: make(map[string]bool), activeCancels: make(map[string]context.CancelFunc), agentConflictStreak: make(map[string]int), taskDispatcherWake: make(chan struct{}, 1), coordinator: coordinator, runtimeErr: err, pluginRuntime: pluginRuntime, pluginRuntimeErr: pluginRuntimeErr, paymentRegistry: paymentRegistry, workerID: newID(), routeCatalogTTL: 30 * time.Second, routeCatalogMaxStale: 5 * time.Minute, routeHealthBlocked: make(map[string]time.Time), geminiCacheLocks: make(map[string]*geminiCacheKeyLock), observability: observability.NewAggregator(4096), observabilityExporter: observability.NewConfiguredExporter()}
+	service := &Service{repo: repo, dataDir: dataDir, memoryDoc: document.New(repo), activeCancels: make(map[string]context.CancelFunc), agentConflictStreak: make(map[string]int), taskDispatcherWake: make(chan struct{}, 1), coordinator: coordinator, runtimeErr: err, pluginRuntime: pluginRuntime, pluginRuntimeErr: pluginRuntimeErr, workerID: newID(), routeCatalogTTL: 30 * time.Second, routeCatalogMaxStale: 5 * time.Minute, routeHealthBlocked: make(map[string]time.Time), geminiCacheLocks: make(map[string]*geminiCacheKeyLock), observability: observability.NewAggregator(4096), observabilityExporter: observability.NewConfiguredExporter()}
 	service.agentToolWake = make(chan struct{}, 1)
 	service.agentMessageWake = make(chan struct{}, 1)
+	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
 	service.repo.SetStructuredWriteQuota(service.structuredWriteQuota)
 	service.taskBillingCoordinator = newTaskBillingCoordinator(service.repo)
 	service.taskTerminalCoordinator = newTaskTerminalCoordinator(service)
@@ -268,18 +325,11 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.taskWorkerCoordinator = newTaskWorkerCoordinator(service)
 	service.taskLifecycleCoordinator = newTaskLifecycleCoordinator(service)
 	service.GenerationEngine()
-	service.skills = skills.New(service.repo, service.dataDir, service.runWorkerLoop)
-	service.tools = tools.New(service.repo)
-	service.prompts = prompts.New(service.repo, promptAdminGate{svc: service})
 	service.auth = auth.New(service.repo, authHost{svc: service}, nil)
 	service.sms = service.newSMSDomain()
 	service.auth.SetSMSDelivery(service.sms)
 	service.canvas = canvas.New(service.repo, canvasHost{svc: service})
 	service.canvasRealtime = canvasRealtime
-	service.workbench = workbench.New(service.repo, workbenchAdminGate{svc: service}, workbenchAdminGate{svc: service})
-	service.poseLibrary = poselibrary.New(service.repo, service.dataDir, poseLibraryAdminGate{svc: service})
-	service.inspirationFeed = inspirations.New(service.repo, inspirationFeedAdminGate{svc: service}, service.inspirationFeedLock, service.runWorkerLoop)
-	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
 	// Agent 的画布命令与任务回写链路在构造期一次性建立，避免请求并发时惰性初始化竞争。
 	service.CanvasCommandServices()
 	return service
@@ -299,21 +349,14 @@ func (s *Service) StartWorker() {
 	if !started {
 		return
 	}
+	for _, start := range s.domainWorkerStarters {
+		start()
+	}
 	s.taskWorker().start(ctx)
-	s.startResourceDeletionWorker(ctx)
-	s.startResourceOffloadWorker()
-	s.startSkillSyncWorker(ctx)
-	s.startEcommerceSkillSyncWorker(ctx)
-	s.startPaymentWorker(ctx)
-	s.startBillingAutoRefundWorker()
-	s.startArkPortraitWorker()
 	s.startDramaScheduler()
-	s.startShortplayExtractWorker()
 	if s.canvasTasks != nil {
 		s.startCanvasMaterializer()
 	}
-	s.startInspirationFeedWorker()
-	s.startConsumptionReportWorker()
 }
 
 // RecordObservability 记录 Agent 运行时的结构化观测事件（内存聚合 + 可选导出）。
@@ -365,67 +408,6 @@ func channelModelNames(channel model.ModelChannel) []string {
 	models := []string{}
 	_ = json.Unmarshal([]byte(channel.ModelsJSON), &models)
 	return uniqueNonEmpty(models)
-}
-
-func (s *Service) Tasks(userID string, limit int) ([]TaskSummary, error) {
-	return s.TasksWithOptions(userID, TaskListOptions{Limit: limit})
-}
-
-func (s *Service) TasksWithOptions(userID string, options TaskListOptions) ([]TaskSummary, error) {
-	page, err := taskmod.New(s.repo).List(context.Background(), userID, taskmod.ListFilter{
-		Limit: options.Limit, ProjectID: options.ProjectID, ActiveOnly: options.ActiveOnly, WorkbenchKind: options.WorkbenchKind,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return taskSummariesForOutputWithBilling(page.Tasks, page.Orders), nil
-}
-
-func (s *Service) Task(userID string, id string) (*model.Task, error) {
-	value, err := taskmod.New(s.repo).Query(context.Background(), userID, id)
-	if err != nil {
-		return nil, err
-	}
-	return taskForOutput(*value), nil
-}
-
-func (s *Service) hydrateTaskProviderRequestID(task *model.Task) {
-	taskmod.HydrateProviderRequestID(s.repo, task)
-}
-
-// 上游请求日志会在任务执行期间更新 provider 状态，终态保存前必须重新合并，避免旧任务对象覆盖可恢复 ID。
-func (s *Service) refreshTaskProviderState(task *model.Task) error {
-	if task == nil || task.ID == "" {
-		return errors.New("任务状态无效")
-	}
-	latest, err := s.repo.Task(task.ID)
-	if err != nil {
-		return fmt.Errorf("刷新任务上游状态失败：%w", err)
-	}
-	if latest.ProviderRequestID != "" {
-		task.ProviderRequestID = latest.ProviderRequestID
-	}
-	task.PollStage = latest.PollStage
-	task.NextPollAt = latest.NextPollAt
-	task.ProviderCancelStatus = latest.ProviderCancelStatus
-	task.ProviderCancelError = latest.ProviderCancelError
-	task.ProviderCancelAttempts = latest.ProviderCancelAttempts
-	task.ProviderCancelRequestedAt = latest.ProviderCancelRequestedAt
-	task.ProviderCancelledAt = latest.ProviderCancelledAt
-	task.ProviderCancelNextCheckAt = latest.ProviderCancelNextCheckAt
-	return nil
-}
-
-func (s *Service) RetryTask(userID string, id string) (*model.Task, error) {
-	return s.taskLifecycle().retryTask(userID, id)
-}
-
-func (s *Service) CancelTask(ctx context.Context, userID string, id string) (*model.Task, error) {
-	return s.taskLifecycle().cancelTask(ctx, userID, id)
-}
-
-func (s *Service) TaskLogs(userID string, id string) ([]model.TaskLog, error) {
-	return s.repo.TaskLogs(userID, id)
 }
 
 func shotIDs(prefix string, count int) []string {
@@ -544,6 +526,33 @@ func defaultString(value string, fallback string) string {
 	return kernel.DefaultString(value, fallback)
 }
 
+func firstNonEmpty(values ...string) string {
+	return kernel.FirstNonEmpty(values...)
+}
+
 func newID() string {
 	return kernel.NewID()
+}
+
+type taskBillingRepository = taskruntime.BillingRepository
+type taskBillingCoordinator = taskruntime.BillingCoordinator
+
+var newTaskBillingCoordinator = taskruntime.NewBillingCoordinator
+var errTaskBillingReview = taskruntime.ErrBillingReview
+
+// WorkerRuntime exposes the single lifecycle authority shared by app and domain workers.
+func (s *Service) WorkerRuntime() *platform.Worker {
+	if s == nil {
+		return nil
+	}
+	return s.backgroundWorkers()
+}
+
+// SetDomainWorkerStarters is called by the composition root before StartWorker.
+func (s *Service) SetDomainWorkerStarters(starters ...func()) {
+	s.domainWorkerStarters = append([]func(){}, starters...)
+}
+
+func (s *Service) AddDomainWorkerStarters(starters ...func()) {
+	s.domainWorkerStarters = append(s.domainWorkerStarters, starters...)
 }

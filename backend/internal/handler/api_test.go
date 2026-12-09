@@ -14,7 +14,7 @@ import (
 func TestRegisterCanvasAPIExposesOpenAPIAndProjects(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), &service.Service{})
+	RegisterCanvasAPI(router.Group("/api"), &service.Service{}, testCanvasAPIPorts(t, nil, &service.Service{}))
 
 	wanted := map[string]bool{
 		"GET /api/openapi.yaml":             false,

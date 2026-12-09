@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 )
 
 func workflowTool(t *testing.T, name string) map[string]any {
@@ -19,7 +20,7 @@ func workflowTool(t *testing.T, name string) map[string]any {
 }
 
 func TestStoryboardWorkflowCompactContract(t *testing.T) {
-	row := cloudAgentStoryboardRowSchema()["properties"].(map[string]any)
+	row := storyboardagent.RowSchema()["properties"].(map[string]any)
 	if row["assets"] == nil {
 		t.Error("creative row needs business asset references")
 	}
@@ -59,16 +60,16 @@ func workflowDocument() map[string]any {
 
 func TestStoryboardWorkflowBusinessReferences(t *testing.T) {
 	doc := workflowDocument()
-	ids, err := cloudAgentResolveBusinessReferences(doc, []string{"陈林", "hero", "教室"})
+	ids, err := storyboardAdapter().ResolveBusinessReferences(doc, []string{"陈林", "hero", "教室"})
 	if err != nil || len(ids) != 2 || ids[0] != "hero" || ids[1] != "scene" {
 		t.Fatalf("resolve: %v %v", ids, err)
 	}
 	doc["nodes"] = append(creationMaps(doc["nodes"]), map[string]any{"id": "teacher-v2", "title": "陈林", "type": "image"})
-	if _, err := cloudAgentResolveBusinessReferences(doc, []string{"陈林"}); err == nil || !strings.Contains(err.Error(), "teacher-v2") {
+	if _, err := storyboardAdapter().ResolveBusinessReferences(doc, []string{"陈林"}); err == nil || !strings.Contains(err.Error(), "teacher-v2") {
 		t.Fatalf("ambiguous name silently picked: %v", err)
 	}
 	for _, ref := range []string{"old", "不存在", ""} {
-		if _, err := cloudAgentResolveBusinessReferences(doc, []string{ref}); err == nil {
+		if _, err := storyboardAdapter().ResolveBusinessReferences(doc, []string{ref}); err == nil {
 			t.Fatalf("accepted invalid ref %q", ref)
 		}
 	}
@@ -81,7 +82,7 @@ func TestStoryboardWorkflowBatchPlanning(t *testing.T) {
 		{"id": "r2", "shotNumber": float64(2), "durationSeconds": float64(6), "plotDescription": "old", "imageNodeId": "existing", "status": "idle"},
 	}
 	before, _ := json.Marshal(rows)
-	next, _, err := cloudAgentPlanStoryboardRows(doc, rows, cloudAgentStoryboardEditArgs{Action: "set_assets", RowIDs: []string{"r1", "r2"}, Assets: []cloudAgentStoryboardAsset{{Ref: "陈林", Role: "character"}, {Ref: "教室", Role: "environment"}}}, "user", "call")
+	next, _, err := storyboardAdapter().PlanRows(doc, rows, storyboardagent.EditArgs{Action: "set_assets", RowIDs: []string{"r1", "r2"}, Assets: []storyboardagent.Asset{{Ref: "陈林", Role: "character"}, {Ref: "教室", Role: "environment"}}}, "user", "call")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,13 +98,13 @@ func TestStoryboardWorkflowBatchPlanning(t *testing.T) {
 	if string(before) != string(after) {
 		t.Fatal("planning mutated input")
 	}
-	for _, args := range []cloudAgentStoryboardEditArgs{
+	for _, args := range []storyboardagent.EditArgs{
 		{Action: "update", RowIDs: []string{"r1", "missing"}, Patch: map[string]any{"dialogue": "new"}},
 		{Action: "update", RowIDs: []string{"r1", "r1"}, Patch: map[string]any{"dialogue": "new"}},
-		{Action: "set_assets", RowIDs: []string{"r1", "r2"}, Assets: []cloudAgentStoryboardAsset{{Ref: "陈林", Role: "audio"}}},
-		{Action: "remove", RowIDs: []string{"r1"}, Assets: []cloudAgentStoryboardAsset{}},
+		{Action: "set_assets", RowIDs: []string{"r1", "r2"}, Assets: []storyboardagent.Asset{{Ref: "陈林", Role: "audio"}}},
+		{Action: "remove", RowIDs: []string{"r1"}, Assets: []storyboardagent.Asset{}},
 	} {
-		if _, _, err := cloudAgentPlanStoryboardRows(doc, rows, args, "user", "call"); err == nil {
+		if _, _, err := storyboardAdapter().PlanRows(doc, rows, args, "user", "call"); err == nil {
 			t.Fatalf("accepted invalid batch: %+v", args)
 		}
 	}
@@ -111,11 +112,11 @@ func TestStoryboardWorkflowBatchPlanning(t *testing.T) {
 	if string(before) != string(after) {
 		t.Fatal("failed batch mutated input")
 	}
-	cleared, _, err := cloudAgentPlanStoryboardRows(doc, rows, cloudAgentStoryboardEditArgs{Action: "set_assets", RowID: "r1", Assets: []cloudAgentStoryboardAsset{}}, "user", "clear")
+	cleared, _, err := storyboardAdapter().PlanRows(doc, rows, storyboardagent.EditArgs{Action: "set_assets", RowID: "r1", Assets: []storyboardagent.Asset{}}, "user", "clear")
 	if err != nil || len(creationMaps(cleared[0]["assetBindings"])) != 0 || len(creationMaps(cleared[0]["characters"])) != 0 {
 		t.Fatalf("explicit clear: %v %v", cleared, err)
 	}
-	removed, _, err := cloudAgentPlanStoryboardRows(doc, rows, cloudAgentStoryboardEditArgs{Action: "remove", RowID: "r1"}, "user", "remove")
+	removed, _, err := storyboardAdapter().PlanRows(doc, rows, storyboardagent.EditArgs{Action: "remove", RowID: "r1"}, "user", "remove")
 	if err != nil || len(removed) != 1 || removed[0]["shotNumber"] != float64(1) {
 		t.Fatalf("remove/renumber: %v %v", removed, err)
 	}
@@ -133,7 +134,7 @@ func TestStoryboardWorkflowOutputTarget(t *testing.T) {
 	if again.NodeID != first.NodeID {
 		t.Fatal("call replay chose another output")
 	}
-	_, _, rows, _ := storyboardNodeFromDocument(doc, "board")
+	_, _, rows, _ := storyboardagent.NodeFromDocument(doc, "board")
 	rows[0]["imageNodeId"] = "occupied"
 	reused, _ := cloudAgentStoryboardOutputTarget(doc, a, "user", "different-call")
 	if reused.NodeID != "occupied" {
@@ -148,7 +149,7 @@ func TestStoryboardWorkflowOutputTarget(t *testing.T) {
 
 func TestStoryboardWorkflowCreativeContinuation(t *testing.T) {
 	row := map[string]any{"id": "row", "plotDescription": strings.Repeat("镜🙂", 5000), "dialogue": "你好"}
-	item := cloudAgentStoryboardCreativeRow("board", row, map[string]any{"state": "resolved"})
+	item := storyboardagent.CreativeRow("board", row, map[string]any{"state": "resolved"})
 	if len([]rune(item["plotDescription"].(string))) != 2000 || item["plotDescriptionTruncated"] != true {
 		t.Fatal("long creative field must be bounded and flagged")
 	}

@@ -1,14 +1,16 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"yingce/backend/internal/ecommerceagent"
-	"yingce/backend/internal/service"
 )
 
-func registerEcommerceAgentCanvasRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEcommerceAgentCanvasRoutes(r *gin.RouterGroup, svc EcommerceAgentCanvasPort) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.POST("/canvas/placeholder", func(c *gin.Context) {
 		if _, err := currentUser(c, svc); err != nil {
 			failService(c, err)
@@ -44,14 +46,14 @@ func registerEcommerceAgentCanvasRoutes(r *gin.RouterGroup, svc *service.Service
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
 		var req struct {
-			ProjectID    string                      `json:"projectId"`
-			PosterCanvas ecommerceagent.PosterCanvas `json:"posterCanvas"`
+			ProjectID    string          `json:"projectId"`
+			PosterCanvas json.RawMessage `json:"posterCanvas"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		version, err := svc.SaveEcommerceAgentCanvas(user.ID, req.ProjectID, req.PosterCanvas)
+		version, err := svc.SaveEcommerceAgentCanvasRaw(user.ID, req.ProjectID, req.PosterCanvas)
 		if err != nil {
 			ecommerceAgentFailure(c, err)
 			return
@@ -64,7 +66,7 @@ func registerEcommerceAgentCanvasRoutes(r *gin.RouterGroup, svc *service.Service
 			failService(c, err)
 			return
 		}
-		view, err := svc.EcommerceAgentCanvas(user.ID, c.Param("projectId"))
+		view, err := svc.EcommerceAgentCanvasRaw(user.ID, c.Param("projectId"))
 		if err != nil {
 			ecommerceAgentFailure(c, err)
 			return

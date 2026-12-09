@@ -12,6 +12,7 @@ import (
 	"yingce/backend/internal/model"
 	projectmod "yingce/backend/internal/project"
 	taskmod "yingce/backend/internal/task"
+	"yingce/backend/internal/transcode"
 
 	"gorm.io/gorm"
 )
@@ -534,8 +535,8 @@ func (s *Service) ensureGeneratedProjectAsset(task model.Task, projectID string,
 	}
 	title += " · " + label
 	// 尺寸未知时先补探测已保存的文件；仍未知就如实写 0，不再伪造 1×1。
-	probeCtx, cancelProbe := context.WithTimeout(context.Background(), mediaProbeTimeout)
-	s.repairResourceDimensions(probeCtx, resource)
+	probeCtx, cancelProbe := context.WithTimeout(context.Background(), transcode.ProbeTimeout)
+	s.RepairResourceDimensions(probeCtx, resource)
 	cancelProbe()
 	resourceURL := "/api/resources/" + resourceID + "/file"
 	data := map[string]any{

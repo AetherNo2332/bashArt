@@ -43,7 +43,8 @@ func TestDiagnosticsExportHTTPRedactsHeaderValues(t *testing.T) {
 
 	svc := service.New(repository.New(db), t.TempDir())
 	router := gin.New()
-	RegisterDiagnosticsRoutes(router.Group("/api"), svc)
+	injectSupportTestDomains(t, repository.New(db), svc)
+	RegisterDiagnosticsRoutes(router.Group("/api"), svc.Auth(), svc.DiagnosticService)
 	requestBody, err := json.Marshal(service.DiagnosticExportRequest{
 		From: now.Add(-2 * time.Minute).Format(time.RFC3339Nano), To: now.Add(time.Minute).Format(time.RFC3339Nano), TaskID: "diagnostics-task",
 		ClientEvents: []service.DiagnosticClientEvent{{

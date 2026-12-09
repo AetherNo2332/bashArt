@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 func selectionQueryReceipt(t *testing.T, state *cloudAgentRuntime, callID string) cloudAgentModelQueryResult {
@@ -133,9 +134,9 @@ func TestCloudAgentModelSelectionCompactionRequery(t *testing.T) {
 
 func TestCloudAgentModelSelectionQueryDispatchBudget(t *testing.T) {
 	s, db, args := agentMediaFixture(t)
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Task.AgentMaxReadToolCallsPerRun = 2
-	if _, err := s.UpdateRuntimePolicySetting(&model.User{ID: "admin", Role: model.UserRoleAdmin}, policy); err != nil {
+	if _, err := s.Platform().UpdateRuntimePolicySetting(&model.User{ID: "admin", Role: model.UserRoleAdmin}, policy); err != nil {
 		t.Fatal(err)
 	}
 	run, state := agentMediaRun(t, s, args, "auto")

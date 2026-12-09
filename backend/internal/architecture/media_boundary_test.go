@@ -1,6 +1,9 @@
 package architecture
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMediaBoundaryRejectsNewTouchpoints(t *testing.T) {
 	cases := []struct {
@@ -133,4 +136,52 @@ func TestCompareMediaIngestCeilings(t *testing.T) {
 		}
 	}
 	t.Fatalf("increased ceiling was not rejected: %+v", findings)
+}
+
+func TestMediaGenerationHostAllowanceMigration(t *testing.T) {
+	previous := strings.ReplaceAll(string(mediaIngestBaseline), "app/generation_engine.go:", "app/generation_bridge.go:")
+	findings, err := CompareMediaIngestCeilings([]byte(previous))
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("unchanged host allowance must transfer: findings=%+v, error=%v", findings, err)
+	}
+	const migratedID = "backend/internal/app/generation_engine.go:media.ingest:persistGeneratedMediaResult"
+	findings, err = CompareMediaIngestCeilings([]byte(`[]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, finding := range findings {
+		if finding.ID == migratedID && finding.Value == 1 && finding.Limit == 0 {
+			return
+		}
+	}
+	t.Fatalf("migration must require a trusted allowance: %+v", findings)
+}
+
+func TestMediaGenerationHostRejectsDuplicateTrustedAllowances(t *testing.T) {
+	previous := []byte(`[
+		{"id":"backend/internal/app/generation_bridge.go:media.ingest:persistGeneratedMediaResult","count":1},
+		{"id":"backend/internal/app/generation_engine.go:media.ingest:persistGeneratedMediaResult","count":1}
+	]`)
+	if _, err := CompareMediaIngestCeilings(previous); err == nil {
+		t.Fatal("both file paths must not grant two allowances to the same host")
+	}
+}
+
+func TestMediaGenerationHostRejectsAdditionalIngest(t *testing.T) {
+	root := testBackend(t, map[string]string{
+		"internal/app/generation_engine.go": `package app
+type generationHost struct{}
+func (h *generationHost) Persist() { h.persistGeneratedMediaResult(); h.persistGeneratedMediaResult() }
+`,
+	})
+	findings, err := Check(root, Baseline{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, finding := range findings {
+		if finding.Rule == mediaIngestRule && strings.HasSuffix(finding.ID, ":persistGeneratedMediaResult") && finding.Value == 2 && finding.Limit == 1 {
+			return
+		}
+	}
+	t.Fatalf("migrated allowance must keep its original ceiling: %+v", findings)
 }

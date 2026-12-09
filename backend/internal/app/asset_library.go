@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
@@ -211,3 +212,11 @@ func normalizeAssetFolderName(value string) (string, string, error) {
 func uniqueNonemptyStrings(values []string) []string {
 	return assets.UniqueNonemptyStrings(values)
 }
+
+var (
+	clientAssetPayload         = canvas.ClientAssetPayload
+	clientAssetListPayload     = canvas.ClientAssetListPayload
+	validateSyncedPayload      = canvas.ValidateSyncedPayload
+	containsInlineMediaDataURL = canvas.ContainsInlineMediaDataURL
+	assetFromJSON              = canvas.AssetFromJSON
+)

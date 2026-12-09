@@ -14,8 +14,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-
-	"yingce/backend/internal/service"
 )
 
 // 分片上传会话：把“导入本地媒体”拆成 开始→逐片→合并 三段，单片上限 8MB，
@@ -129,14 +127,22 @@ func dropChunkSession(id string) {
 }
 
 // RegisterChunkedUploadRoutes 注册本地媒体分片上传三条接口（POST 开始 / PUT 上传片 / POST 合并）。
-func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
-	r.POST("/resources/uploads", func(c *gin.Context) {
+func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc ResourceUploadPort, runtime RuntimePolicyReader) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
+	r.POST("/resources/uploads", chunkUploadStartHandler(svc, runtime))
+	r.PUT("/resources/uploads/:id/chunks/:index", chunkUploadPartHandler(svc))
+	r.POST("/resources/uploads/:id/complete", chunkUploadCompleteHandler(svc))
+}
+
+func chunkUploadStartHandler(svc ResourceUploadPort, runtime RuntimePolicyReader) gin.HandlerFunc {
+	return func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "resources-upload:"+user.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
 			return
 		}
@@ -196,9 +202,11 @@ func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 		chunkUploadSessions.m[session.ID] = session
 		chunkUploadSessions.Unlock()
 		ok(c, gin.H{"uploadId": session.ID, "chunkSize": chunkUploadChunkSize, "chunkCount": session.ChunkCount})
-	})
+	}
+}
 
-	r.PUT("/resources/uploads/:id/chunks/:index", func(c *gin.Context) {
+func chunkUploadPartHandler(svc ResourceUploadPort) gin.HandlerFunc {
+	return func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
@@ -248,9 +256,11 @@ func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		_ = written
 		ok(c, gin.H{"index": index})
-	})
+	}
+}
 
-	r.POST("/resources/uploads/:id/complete", func(c *gin.Context) {
+func chunkUploadCompleteHandler(svc ResourceUploadPort) gin.HandlerFunc {
+	return func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
@@ -318,5 +328,5 @@ func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, gin.H{"resource": resource})
-	})
+	}
 }

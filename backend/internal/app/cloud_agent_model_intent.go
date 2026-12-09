@@ -3,6 +3,7 @@ package app
 import (
 	"strconv"
 	"strings"
+	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/repository"
 )
@@ -62,7 +63,7 @@ func (s *Service) cloudAgentModelIntent(userID, canvasID, arguments string) (*Mo
 // 这里解析，模型给的数量不能替代画布事实。
 func (s *Service) cloudAgentModelIntentWithSpecs(userID, canvasID, arguments string) (*ModelRequestIntent, cloudAgentModelIntentArgs, error) {
 	var a cloudAgentModelIntentArgs
-	if err := decodeCloudAgentJSONObject(arguments, &a); err != nil {
+	if err := agenttool.DecodeJSONObject(arguments, &a); err != nil {
 		return nil, a, cloudAgentJSONArgumentError(err)
 	}
 	if a.Mode == "" && len(a.ReferenceNodeIDs) == 0 && a.StoryboardNodeID == "" && a.StoryboardRowID == "" {

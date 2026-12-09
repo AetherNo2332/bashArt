@@ -23,7 +23,7 @@ func newBatch4ResourceStoreService(t *testing.T) (*Service, *gorm.DB) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	return New(repository.New(db), t.TempDir()), db
+	return injectResourceTestRuntime(t, New(repository.New(db), t.TempDir())), db
 }
 
 func batch4DailyUploadBytes(t *testing.T, db *gorm.DB, userID string) int64 {

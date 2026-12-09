@@ -10,12 +10,11 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"yingce/backend/internal/kernel"
-	"yingce/backend/internal/service"
 )
 
 const oidcStateCookie = "__Host-yingce-oidc-state"
 
-func registerOIDCRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerOIDCRoutes(r *gin.RouterGroup, svc AuthPort) {
 	r.GET("/auth/oidc/start", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("Referrer-Policy", "no-referrer")

@@ -4,11 +4,14 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"yingce/backend/internal/platform"
 )
 
 func TestRequireStoredFileCapacityForTaskDoesNotSelfLock(t *testing.T) {
 	svc, _ := newTimelineTaskTestService(t)
-	policy := defaultRuntimePolicy()
+	injectStorageTestRuntime(t, svc)
+	policy := platform.DefaultRuntimePolicy()
 
 	svc.storageMu.Lock()
 	locked := true
@@ -38,6 +41,7 @@ func TestRequireStoredFileCapacityForTaskDoesNotSelfLock(t *testing.T) {
 
 func TestReserveUserStoredFileQuotaDoesNotOversubscribePendingStorage(t *testing.T) {
 	svc, _ := newTimelineTaskTestService(t)
+	injectStorageTestRuntime(t, svc)
 	const (
 		userID      = "usr-pending-concurrent"
 		requested   = int64(6)
@@ -52,7 +56,7 @@ func TestReserveUserStoredFileQuotaDoesNotOversubscribePendingStorage(t *testing
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := svc.reserveUserStoredFileQuota(userID, requested, 100, 1000, storedLimit, "too large")
+			_, err := svc.ReserveUserStoredFileQuota(userID, requested, 100, 1000, storedLimit, "too large")
 			results <- err
 		}()
 	}
@@ -79,12 +83,13 @@ func TestReserveUserStoredFileQuotaDoesNotOversubscribePendingStorage(t *testing
 
 func TestReserveUserStoredFileQuotaReleasesPendingAfterDailyFailure(t *testing.T) {
 	svc, _ := newTimelineTaskTestService(t)
+	injectStorageTestRuntime(t, svc)
 	const (
 		userID = "usr-pending-daily-failure"
 		size   = int64(6)
 	)
 
-	if _, err := svc.reserveUserStoredFileQuota(userID, size, 100, 5, 100, "too large"); err == nil {
+	if _, err := svc.ReserveUserStoredFileQuota(userID, size, 100, 5, 100, "too large"); err == nil {
 		t.Fatal("reserveUserStoredFileQuota() error = nil, want daily quota rejection")
 	}
 	if got := svc.pendingStorage[userID]; got != 0 {

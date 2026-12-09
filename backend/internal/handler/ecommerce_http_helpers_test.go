@@ -41,7 +41,8 @@ func newGitHubSkillHTTPTest(t *testing.T) (*gin.Engine, *gorm.DB, string) {
 	svc := service.New(repository.New(db), dir)
 	t.Cleanup(func() { _ = svc.Close() })
 	router := gin.New()
-	RegisterSkillRoutes(router.Group("/api"), svc)
+	ports := testCanvasAPIPorts(t, db, svc, dir)
+	RegisterSkillRoutes(router.Group("/api"), svc, ports.Skills, ports.SkillCuration)
 	return router, db, dir
 }
 

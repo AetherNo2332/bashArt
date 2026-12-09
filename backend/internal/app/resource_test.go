@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/outbound/outboundtest"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/storage"
 
@@ -994,7 +996,7 @@ func newResourceTestService(t *testing.T) *Service {
 	if err := db.AutoMigrate(&model.SystemSetting{}, &model.UserOSSSetting{}, &model.StorageLocation{}, &model.UserDailyUploadUsage{}, &model.Resource{}, &model.ResourceOffloadJob{}, &model.UploadReservation{}, &model.UserStorageGrant{}, &model.UserStorageState{}); err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db), dataDir: t.TempDir()}
+	return injectResourceTestRuntime(t, &Service{repo: repository.New(db), dataDir: t.TempDir()})
 }
 
 func TestStoreResourceReusesReadyUploadIdentity(t *testing.T) {
@@ -1084,7 +1086,7 @@ func TestRetryStoredResourceReleasesDailyQuotaAfterFailure(t *testing.T) {
 }
 
 func TestLegacyMediaMigrationSkipsInvalidDataURL(t *testing.T) {
-	svc := &Service{}
+	svc := newResourceTestService(t)
 	input := map[string]interface{}{
 		"history": []interface{}{
 			map[string]interface{}{"content": "data:video/mp4;base64,broken"},
@@ -1103,7 +1105,7 @@ func TestLegacyMediaMigrationSkipsInvalidDataURL(t *testing.T) {
 }
 
 func TestGeneratedMediaRejectsInvalidDataURL(t *testing.T) {
-	svc := &Service{}
+	svc := newResourceTestService(t)
 	_, err := svc.persistGeneratedMediaResult("user-1", map[string]interface{}{
 		"content": "data:video/mp4;base64,broken",
 	})
@@ -1118,7 +1120,7 @@ func TestPersistGeneratedMediaAppliesStoredFileQuota(t *testing.T) {
 		ID:     "existing",
 		UserID: "user-1",
 		Status: model.ResourceStatusReady,
-		Size:   gigabytes(defaultRuntimePolicy().Resource.StoredFileGB) - 1,
+		Size:   kernel.Gigabytes(platform.DefaultRuntimePolicy().Resource.StoredFileGB) - 1,
 	}); err != nil {
 		t.Fatal(err)
 	}

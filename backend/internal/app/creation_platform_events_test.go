@@ -61,6 +61,7 @@ func TestPlatformEventsResumeAndReplay(t *testing.T) {
 
 		// 进程重启：新的 Service 只共享数据库，worker 完成任务。
 		restarted := &Service{repo: f.svc.repo, dataDir: f.svc.dataDir, activeCancels: f.svc.activeCancels, coordinator: f.svc.coordinator}
+		injectFinanceTestRuntime(t, restarted)
 		f.svc = restarted
 		f.runQueued(t)
 		p = restarted.CreationPlatform()
@@ -288,7 +289,7 @@ func TestPlatformPendingBillingIsNotZero(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.svc.resolveBillingOrder(&model.User{ID: "admin", Role: model.UserRoleAdmin}, order.ID, "refund", "核对后退款"); err != nil {
+		if _, err := f.svc.ResolveBillingOrder(&model.User{ID: "admin", Role: model.UserRoleAdmin}, order.ID, ResolveBillingRequest{Action: "refund", Note: "核对后退款"}); err != nil {
 			t.Fatal(err)
 		}
 		events, _ := drainEvents(t, p, caller, cp.EventQuery{TaskID: taskID, After: cursor})

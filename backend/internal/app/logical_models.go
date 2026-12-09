@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -265,4 +266,138 @@ func (p logicalModelCapabilities) DefaultsForChannelModel(channelModel model.Cha
 
 func (p logicalModelCapabilities) ProjectImageSpec(spec logicalmodel.CapabilitySpec, routes []logicalmodel.CapabilitySpec) logicalmodel.CapabilitySpec {
 	return effectiveImageParameterSpec(spec, routes)
+}
+
+type (
+	ModelCapabilityConfig = generation.ModelCapabilityConfig
+	TextCapabilityConfig  = generation.TextCapabilityConfig
+	TextReferenceConfig   = generation.TextReferenceConfig
+	ImageCapabilityConfig = generation.ImageCapabilityConfig
+	ImageReferenceConfig  = generation.ImageReferenceConfig
+	ImageSizeConfig       = generation.ImageSizeConfig
+	ImageSizePreset       = generation.ImageSizePreset
+	ImageQualityConfig    = generation.ImageQualityConfig
+	ImageResolutionConfig = generation.ImageResolutionConfig
+	ParameterSupport      = generation.ParameterSupport
+	VideoCapabilityConfig = generation.VideoCapabilityConfig
+	VideoProcessingConfig = generation.VideoProcessingConfig
+	VideoScreenSpecConfig = generation.VideoScreenSpecConfig
+	VideoReferenceConfig  = generation.VideoReferenceConfig
+	VideoDurationConfig   = generation.VideoDurationConfig
+	VideoBooleanConfig    = generation.VideoBooleanConfig
+)
+
+const (
+	VideoProcessingFPSKeepSource           = generation.VideoProcessingFPSKeepSource
+	VideoProcessingFPSUserSelect           = generation.VideoProcessingFPSUserSelect
+	DefaultVideoProcessingMaxSourceSeconds = generation.DefaultVideoProcessingMaxSourceSeconds
+	VideoProcessingOperationEnhance        = generation.VideoProcessingOperationEnhance
+	VolcengineMediaKitEnhanceVideoProtocol = generation.VolcengineMediaKitEnhanceVideoProtocol
+	DefaultVideoPromptMaxChars             = generation.DefaultVideoPromptMaxChars
+)
+
+type (
+	CapabilityView               = generation.CapabilityView
+	ModelRequestIntent           = logicalmodel.Intent
+	CapabilityIssue              = logicalmodel.CapabilityIssue
+	CapabilityMatch              = logicalmodel.CapabilityMatch
+	RoutedModel                  = logicalmodel.RoutedModel
+	CapabilityImageSizePreset    = generation.CapabilityImageSizePreset
+	CapabilityImageSize          = generation.CapabilityImageSize
+	CapabilitySpec               = generation.CapabilitySpec
+	InputConstraint              = generation.InputConstraint
+	OptionConstraint             = generation.OptionConstraint
+	modelCapabilityArgumentError = generation.CapabilityArgumentError
+)
+
+var (
+	NewCapabilityView                       = generation.NewCapabilityView
+	CapabilityViewFromModelConfig           = generation.CapabilityViewFromModelConfig
+	DecodeModelCapabilityConfig             = generation.DecodeModelCapabilityConfig
+	CapabilitySpecFromModelCapabilityConfig = generation.CapabilitySpecFromModelCapabilityConfig
+	DecodeCapabilitySpec                    = generation.DecodeCapabilitySpec
+	ValidateCapabilitySpec                  = generation.ValidateCapabilitySpec
+	NormalizeCapabilitySpec                 = generation.NormalizeCapabilitySpec
+	ModelRequestIntentFromTaskInput         = logicalmodel.IntentFromTaskInput
+	MatchCapability                         = logicalmodel.MatchCapability
+	normalizeModelRequestOption             = generation.NormalizeModelRequestOption
+	decodeLogicalDefaults                   = logicalmodel.DecodeLogicalDefaults
+	resolveModelRequestIntent               = logicalmodel.ResolveIntent
+	normalizeImageSizeIntent                = logicalmodel.NormalizeImageSizeIntent
+	capabilityImageSizePresetMatches        = generation.CapabilityImageSizePresetMatches
+	inactiveCapabilityOptionValue           = generation.InactiveCapabilityOptionValue
+	matchOptionConstraint                   = generation.MatchOptionConstraint
+	containsNormalized                      = generation.ContainsNormalized
+	normalizedScalar                        = generation.NormalizedScalar
+	numericScalar                           = generation.NumericScalar
+	capabilityOptionValuesEqual             = generation.CapabilityOptionValuesEqual
+	normalizeLegacyImageResolutionConfig    = generation.NormalizeLegacyImageResolutionConfig
+	legacyImageResolutionProtocol           = generation.LegacyImageResolutionProtocol
+	legacyImageSizeValues                   = generation.LegacyImageSizeValues
+	effectiveImageParameterSpec             = logicalmodel.EffectiveImageParameterSpec
+	validateProductSpecWithinRoutes         = logicalmodel.ValidateProductSpecWithinRoutes
+	inputConstraintCovered                  = logicalmodel.InputConstraintCovered
+	optionConstraintCovered                 = logicalmodel.OptionConstraintCovered
+	optionValueSupported                    = logicalmodel.OptionValueSupported
+	isWildcardOptionConstraint              = logicalmodel.IsWildcardOptionConstraint
+	continuousOptionRangeCovered            = logicalmodel.ContinuousOptionRangeCovered
+	anyValues                               = logicalmodel.AnyValues
+	boolValues                              = logicalmodel.BoolValues
+	numericRange                            = logicalmodel.NumericRange
+	projectImageParameters                  = generation.ProjectImageParameters
+	singleImageSizeTier                     = generation.SingleImageSizeTier
+	activeImageSizePresets                  = generation.ActiveImageSizePresets
+	imageParameterConstraints               = generation.ImageParameterConstraints
+	imageParameterDefaults                  = generation.ImageParameterDefaults
+	imageParameterValue                     = generation.ImageParameterValue
+	imageParameterUnsupportedMessage        = generation.ImageParameterUnsupportedMessage
+	formatImageParameterBound               = generation.FormatImageParameterBound
+	imageParameterAdmissionError            = generation.ImageParameterAdmissionError
+	resolveImageParameterValues             = generation.ResolveImageParameterValues
+	declaredImageParameterValues            = generation.DeclaredImageParameterValues
+	applyImageParameterValues               = generation.ApplyImageParameterValues
+	resolveImageCapabilityParameters        = generation.ResolveImageCapabilityParameters
+	validateImageParameterPriceSelector     = logicalmodel.ValidateImageParameterPriceSelector
+	imagePriceSelectorForParameters         = logicalmodel.ImagePriceSelectorForParameters
+	imagePriceParametersForChannel          = logicalmodel.ImagePriceParametersForChannel
+)
+
+var capabilityInputLabel = logicalmodel.CapabilityInputLabel
+
+var capabilityOptionLabel = logicalmodel.CapabilityOptionLabel
+
+var modelCapabilityMismatchError = logicalmodel.CapabilityMismatchError
+
+func (s *Service) RequireChannelForUser(userID, channelID string) error {
+	access, err := s.userGroupAccess(userID)
+	if err != nil {
+		return err
+	}
+	return access.requireChannel(channelID)
+}
+func (s *Service) ResolveLogicalModelRaw(userID, logicalID string, raw json.RawMessage) (json.RawMessage, error) {
+	access, err := s.userGroupAccess(userID)
+	if err != nil {
+		return nil, err
+	}
+	var intent ModelRequestIntent
+	if err := json.Unmarshal(raw, &intent); err != nil {
+		return nil, err
+	}
+	resolved, err := s.ResolveLogicalModel(access, logicalID, intent)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(resolved.ChannelModel)
+}
+func (s *Service) NormalizedChannelModelCapabilityRaw(raw json.RawMessage) (json.RawMessage, error) {
+	var selected model.ChannelModel
+	if err := json.Unmarshal(raw, &selected); err != nil {
+		return nil, err
+	}
+	capability, err := normalizedChannelModelCapability(&selected, s.protocolRegistry())
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(capability)
 }

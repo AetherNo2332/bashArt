@@ -123,7 +123,7 @@ func wakeAcceptanceServer(t *testing.T, db *gorm.DB) *httptest.Server {
 	t.Cleanup(func() { _ = svc.Close() })
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	return server

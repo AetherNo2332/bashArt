@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,9 +10,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"yingce/backend/internal/assets/resource"
 
 	"yingce/backend/internal/audit"
 	"yingce/backend/internal/correlation"
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/redact"
 	"yingce/backend/internal/repository"
@@ -188,19 +192,19 @@ func (s *Service) AdminRecoverVideoByURL(ctx context.Context, actor *model.User,
 	}
 	task.LeaseOwner = owner
 	defer func() { _ = s.repo.ReleaseTaskProviderRecovery(task.ID, owner) }()
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
-	payload, err := downloadRemoteResource(parsed.String(), megabytes(policy.Resource.GeneratedFileMB)+1)
+	payload, err := resource.DownloadRemoteResource(parsed.String(), kernel.Megabytes(policy.Resource.GeneratedFileMB)+1)
 	if err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(strings.ToLower(payload.mimeType), "video/") {
+	if !strings.HasPrefix(strings.ToLower(payload.MimeType), "video/") {
 		return nil, BadAuthRequest("上游地址返回的不是视频文件")
 	}
-	resultPayload := map[string]interface{}{"mode": "video", "video": map[string]interface{}{"dataUrl": dataURL(payload.mimeType, payload.data), "mimeType": payload.mimeType}}
-	resultPayload, err = s.persistGeneratedMediaResult(task.UserID, resultPayload)
+	resultPayload := map[string]interface{}{"mode": "video", "video": map[string]interface{}{"dataUrl": dataURL(payload.MimeType, payload.Data), "mimeType": payload.MimeType}}
+	resultPayload, err = s.persistResourceResultSnapshot(task.UserID, resultPayload)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +377,7 @@ func recoveryURLForAudit(value *url.URL) string {
 
 func (s *Service) queryFailedVideoTask(ctx context.Context, task *model.Task, claimUserID string) (*ProviderTaskQueryResult, error) {
 	billing := s.taskBilling()
-	ctx = withProtocolRegistry(ctx, s.protocolRegistry())
+	ctx = generation.WithProtocolRegistry(ctx, s.protocolRegistry())
 	if task == nil || task.ID == "" {
 		return nil, BadAuthRequest("任务不存在")
 	}
@@ -414,8 +418,8 @@ func (s *Service) queryFailedVideoTask(ctx context.Context, task *model.Task, cl
 	if err != nil {
 		return nil, err
 	}
-	ctx = ensureOfficialProtocolAdapter(ctx, config.InterfaceType)
-	adapter, declarative := declarativeProtocolAdapterForContext(ctx, config.InterfaceType)
+	ctx = generation.EnsureOfficialProtocolAdapter(ctx, config.InterfaceType)
+	adapter, declarative := generation.DeclarativeProtocolAdapterForContext(ctx, config.InterfaceType)
 	if !declarative {
 		return nil, BadAuthRequest("该任务的请求协议不支持安全查询上游状态")
 	}
@@ -455,7 +459,7 @@ func (s *Service) queryFailedVideoTask(ctx context.Context, task *model.Task, cl
 		return &ProviderTaskQueryResult{Task: taskForOutput(*task), ProviderStatus: providerStatus, Recovered: false}, nil
 	}
 
-	result, err = s.persistGeneratedMediaResult(task.UserID, result)
+	result, err = s.persistResourceResultSnapshot(task.UserID, result)
 	if err != nil {
 		_ = s.log(task.UserID, task.ID, "error", "人工查询已取得视频，但结果保存失败", err.Error())
 		return nil, err
@@ -497,4 +501,22 @@ func (s *Service) queryFailedVideoTask(ctx context.Context, task *model.Task, cl
 
 func providerTaskRecoveryContext(parent context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(parent), providerTaskRecoveryLeaseDuration)
+}
+
+func (s *Service) persistResourceResultSnapshot(userID string, result map[string]any) (map[string]any, error) {
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return nil, err
+	}
+	raw, err = s.PersistGeneratedMediaResultRaw(userID, raw, false)
+	if err != nil {
+		return nil, err
+	}
+	var value map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	return value, nil
 }

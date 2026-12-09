@@ -35,7 +35,7 @@ func TestEcommerceManagedSkillSwitchPersistsAndControlsPromptAndKnowledge(t *tes
 		t.Fatal(err)
 	}
 	draft := EcommerceDraft{ProductName: "榨汁机", Category: "家电", Platform: "taobao", ImageType: "detail", Count: 9, ReferenceMode: "detail"}
-	block, calls, err := svc.ecommerceManagedSkillBlock(draft, nil)
+	block, calls, err := svc.ManagedSkillBlock(draft, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,14 +48,22 @@ func TestEcommerceManagedSkillSwitchPersistsAndControlsPromptAndKnowledge(t *tes
 	if err := svc.SetEcommerceManagedSkillEnabled(admin, "ecom-fruit-preparation", false); err != nil {
 		t.Fatal(err)
 	}
-	policy, err := svc.ecommerceManagedSkillPolicy()
+	switches, err := svc.ManagedSkillPolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if policy["ecom-fruit-preparation"] {
+	enabled := false
+	policy := make(map[string]bool, len(switches))
+	for _, item := range switches {
+		policy[item.ID] = item.Enabled
+		if item.ID == "ecom-fruit-preparation" {
+			enabled = item.Enabled
+		}
+	}
+	if enabled {
 		t.Fatal("switch not persisted")
 	}
-	block, calls, err = svc.ecommerceManagedSkillBlock(draft, nil)
+	block, calls, err = svc.ManagedSkillBlock(draft, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

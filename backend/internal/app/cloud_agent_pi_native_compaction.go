@@ -266,7 +266,7 @@ func (s *Service) piEnqueueNativeCompactionCall(run *model.CloudAgentExecution, 
 		"agentRequests": map[string]any{"canonical": map[string]any{"systemPrompt": input.SystemPrompt,
 			"messages": []map[string]any{{"role": "user", "content": input.Prompt}}, "tools": []any{}, "toolChoice": "auto"}},
 		"config": map[string]any{"channelId": state.Request.ChannelID, "channelModelKey": state.Request.ChannelModelKey,
-			"model": firstNonEmpty(state.Request.ChannelModelKey, state.Request.Model), "systemPrompt": input.SystemPrompt},
+			"model": kernel.FirstNonEmpty(state.Request.ChannelModelKey, state.Request.Model), "systemPrompt": input.SystemPrompt},
 		"textOptions": map[string]any{"stream": false, "thinking": false, "maxOutputTokens": input.MaxTokens}}
 	req := CreateTaskRequest{ProjectID: agentTaskProjectID(state.Request), Type: "canvas_text", Operation: cloudAgentContextCompactionOperation,
 		Prompt: input.Prompt, Model: state.Request.Model, LogicalModelID: state.Request.LogicalModelID, Input: taskInput}
@@ -296,7 +296,7 @@ func nativeSummaryText(task *model.Task) (string, error) {
 	if json.Unmarshal([]byte(task.ResultJSON), &result) != nil {
 		return "", fmt.Errorf("invalid summary result")
 	}
-	stop := firstNonEmpty(result.StopKind, normalizeCloudAgentStopReason(result.StopReason))
+	stop := kernel.FirstNonEmpty(result.StopKind, normalizeCloudAgentStopReason(result.StopReason))
 	if (stop != "" && stop != "stop") || len(result.Calls)+len(result.LegacyCalls) > 0 || strings.TrimSpace(result.Text) == "" {
 		return "", fmt.Errorf("incomplete or tool-bearing summary")
 	}

@@ -121,7 +121,7 @@ func assetMedia(resourceID, status string) (string, string) {
 
 // InjectAssetCards 把该作品各集已绑定的资产投成卡；幂等，失败只记录。
 func (s *Service) InjectAssetCards(shortplayID string) {
-	if s.runtime == nil {
+	if s == nil || nilDependency(s.runtime) {
 		return
 	}
 	owner, err := s.store.ShortplayByID(shortplayID)

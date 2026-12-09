@@ -119,7 +119,7 @@ func (s *Service) AdminStorageStats(actor *model.User) (*AdminStorageStats, erro
 	return &AdminStorageStats{ResourceStorageSummary: summary, ByKind: byKind, ByProvider: byProvider, Offload: offload}, nil
 }
 
-func (s *Service) OpenResourceRangeAsAdmin(actor *model.User, id string, rangeHeader string) (*ResourceStream, error) {
+func (s *Service) OpenResourceRangeAsAdmin(actor *model.User, id string, rangeHeader string) (*assets.ResourceStream, error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
@@ -131,10 +131,10 @@ func (s *Service) OpenResourceRangeAsAdmin(actor *model.User, id string, rangeHe
 		return nil, err
 	}
 	resource.Provider = normalizedResourceProvider(resource.Provider)
-	return s.openResourceRange(resource.UserID, resource, rangeHeader)
+	return s.OpenStoredResourceRange(resource.UserID, resource, rangeHeader)
 }
 
-func (s *Service) PrepareResourceDeliveryAsAdmin(actor *model.User, id string, options ResourceAccessOptions, rangeHeader string) (*ResourceDelivery, error) {
+func (s *Service) PrepareResourceDeliveryAsAdmin(actor *model.User, id string, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
@@ -149,7 +149,7 @@ func (s *Service) PrepareResourceDeliveryAsAdmin(actor *model.User, id string, o
 	if options.Purpose == "" {
 		options.Purpose = assets.PurposeDisplay
 	}
-	return s.prepareResourceDelivery(resource.UserID, resource, options, rangeHeader)
+	return s.PrepareStoredResourceDelivery(resource.UserID, resource, options, rangeHeader)
 }
 
 func normalizeAdminResourceQuery(query AdminResourceQuery) (repository.AdminResourceFilter, int, int, error) {

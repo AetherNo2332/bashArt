@@ -9,12 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"yingce/backend/internal/storage"
 
 	"gorm.io/gorm"
 
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/audit"
 	"yingce/backend/internal/correlation"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/redact"
@@ -131,11 +133,11 @@ func recoverProtocolMedia(ctx context.Context, config providerConfig, mode strin
 			if decodeErr != nil {
 				return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: decodeErr}
 			}
-			policy, policyErr := s.RuntimePolicy()
+			policy, policyErr := s.Platform().RuntimePolicy()
 			if policyErr != nil {
 				return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: policyErr}
 			}
-			if int64(len(data)) > min(megabytes(policy.Resource.GeneratedFileMB), mediaStagingBudget) || !strings.HasPrefix(mimeType, mode+"/") {
+			if int64(len(data)) > min(kernel.Megabytes(policy.Resource.GeneratedFileMB), mediaStagingBudget) || !strings.HasPrefix(mimeType, mode+"/") {
 				return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: errors.New("生成文件类型或大小不符合限制")}
 			}
 			item.TempName, err = s.stageInlineMedia(data)
@@ -193,7 +195,7 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 		if err := ctx.Err(); err != nil {
 			return nil, &mediaRecoveryError{stage: task.MediaStage, retryable: true, cause: err}
 		}
-		resource, err := s.resourceForUploadKey(task.UserID, mediaUploadKey(task.ID, index))
+		resource, err := s.ResourceForUploadKey(task.UserID, mediaUploadKey(task.ID, index))
 		if err != nil {
 			return nil, &mediaRecoveryError{stage: "register", retryable: true, cause: err}
 		}
@@ -203,7 +205,7 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 				return nil, err
 			}
 			stage := "local_save"
-			_, _, oss, settingErr := s.activeResourceOSSSetting(task.UserID)
+			_, _, oss, settingErr := s.ActiveResourceOSSSetting(task.UserID)
 			if settingErr != nil {
 				return nil, &mediaRecoveryError{stage: "upload", cause: settingErr}
 			}
@@ -240,7 +242,7 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 				_ = s.log(task.UserID, task.ID, "warn", "清理作品暂存文件失败", "")
 			}
 		}
-		url := resourceFileURL(resource.ID)
+		url := assets.FileURL(resource.ID)
 		items = append(items, map[string]interface{}{"mediaDescriptor": assets.StoredMediaDescriptor(resource), "dataUrl": url, "url": url, "resourceId": resource.ID, "storageKey": "resource:" + resource.ID, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs})
 	}
 	result = map[string]interface{}{"mode": checkpoint.Mode}
@@ -266,7 +268,7 @@ func retryableMediaRecovery(err error) bool {
 		return true
 	}
 	// 对象存储的 503 / 限流 / 超时由各家 SDK 的错误类型表达，不是 providerHTTPError。
-	if classifyStorageError(err).Transient {
+	if storage.ClassifyError(err).Transient {
 		return true
 	}
 	var upstream providerHTTPError
@@ -507,7 +509,7 @@ func (s *Service) logMediaStage(task model.Task, stage string, started time.Time
 		code = "media_" + stage + "_failed"
 		message = mediaStageLabel(stage)
 		// 只附加存储服务返回的错误码和状态码，不写对象路径、URL 或凭据。
-		if label := classifyStorageError(err).Label(); label != "" {
+		if label := storage.ClassifyError(err).Label(); label != "" {
 			message += "（存储返回 " + label + "）"
 		} else if errors.Is(err, errStorageCircuitOpen) {
 			message += "（存储熔断中，未直传）"

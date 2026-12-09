@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	agenttool "yingce/backend/internal/agent/tool"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/canvas/capability"
 )
@@ -14,10 +16,10 @@ func TestStoryboardAppendIdentitySurvivesRepeatedProviderIDs(t *testing.T) {
 		for _, removedIndex := range []int{0, 2} {
 			t.Run(fmt.Sprintf("%s/remove-%d", action, removedIndex), func(t *testing.T) {
 				s, _, canvas := cloudAgentStoryboardFixture(t)
-				policy, _ := s.RuntimePolicy()
+				policy, _ := s.Platform().RuntimePolicy()
 				_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 				create := cloudAgentStoryboardCall(t, "canvas_create_storyboard", "repeat", map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "identity-board", "title": "identity", "rows": []map[string]any{{"durationSeconds": 3.0, "plotDescription": "one"}, {"durationSeconds": 3.0, "plotDescription": "two"}, {"durationSeconds": 3.0, "plotDescription": "three"}}})
-				if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, create, policy); err != nil {
+				if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, create, policy); err != nil {
 					t.Fatal(err)
 				}
 				load := func() (map[string]any, []map[string]any) {
@@ -26,7 +28,7 @@ func TestStoryboardAppendIdentitySurvivesRepeatedProviderIDs(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					_, _, rows, err := storyboardNodeFromDocument(d, "identity-board")
+					_, _, rows, err := storyboardagent.NodeFromDocument(d, "identity-board")
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -35,7 +37,7 @@ func TestStoryboardAppendIdentitySurvivesRepeatedProviderIDs(t *testing.T) {
 				doc, rows := load()
 				retiredID := rows[removedIndex]["id"]
 				remove := cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "remove", map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "identity-board", "action": "remove", "rowId": retiredID})
-				if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, remove, policy); err != nil {
+				if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, remove, policy); err != nil {
 					t.Fatal(err)
 				}
 				doc, _ = load()
@@ -56,11 +58,11 @@ func TestStoryboardAppendIdentitySurvivesRepeatedProviderIDs(t *testing.T) {
 				if resolved.Function.Arguments != original.Function.Arguments || resolved.ID != original.ID {
 					t.Fatal("resolution changed original wire call")
 				}
-				preview, err := prepareCloudAgentStoryboardEdit(s.repo, "user", canvas.ID, resolved)
+				preview, err := storyboardAdapter().PrepareEdit(s.repo, "user", canvas.ID, resolved)
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, _, planned, _ := storyboardNodeFromDocument(preview.Document, "identity-board")
+				_, _, planned, _ := storyboardagent.NodeFromDocument(preview.Document, "identity-board")
 				if len(planned) != 3 {
 					t.Fatalf("invalid planned append: %v", planned)
 				}
@@ -76,15 +78,15 @@ func TestStoryboardAppendIdentitySurvivesRepeatedProviderIDs(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				replayPlan, err := prepareCloudAgentStoryboardEdit(s.repo, "user", canvas.ID, replayed)
+				replayPlan, err := storyboardAdapter().PrepareEdit(s.repo, "user", canvas.ID, replayed)
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, _, replayRows, _ := storyboardNodeFromDocument(replayPlan.Document, "identity-board")
+				_, _, replayRows, _ := storyboardagent.NodeFromDocument(replayPlan.Document, "identity-board")
 				if replayRows[2]["id"] != planned[2]["id"] {
 					t.Fatal("checkpoint replay changed row identity")
 				}
-				if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, replayed, policy); err != nil {
+				if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, replayed, policy); err != nil {
 					t.Fatalf("repeated provider ID collided: %v", err)
 				}
 				doc, rows = load()
@@ -93,7 +95,7 @@ func TestStoryboardAppendIdentitySurvivesRepeatedProviderIDs(t *testing.T) {
 				}
 				oldFreshID := rows[2]["id"]
 				remove = cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "remove-2", map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "identity-board", "action": "remove", "rowId": oldFreshID})
-				if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, remove, policy); err != nil {
+				if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, remove, policy); err != nil {
 					t.Fatal(err)
 				}
 				doc, _ = load()
@@ -104,11 +106,11 @@ func TestStoryboardAppendIdentitySurvivesRepeatedProviderIDs(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				nextPlan, err := prepareCloudAgentStoryboardEdit(s.repo, "user", canvas.ID, nextCall)
+				nextPlan, err := storyboardAdapter().PrepareEdit(s.repo, "user", canvas.ID, nextCall)
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, _, nextRows, _ := storyboardNodeFromDocument(nextPlan.Document, "identity-board")
+				_, _, nextRows, _ := storyboardagent.NodeFromDocument(nextPlan.Document, "identity-board")
 				if nextRows[2]["id"] == oldFreshID {
 					t.Fatal("new model step reused previous operation identity")
 				}
@@ -137,7 +139,7 @@ func TestStoryboardAppendIdentityScopeAndInternalBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if one.storyboardMutationID == "" {
+	if one.MutationID == "" {
 		t.Fatal("append identity was not resolved")
 	}
 	for _, scenario := range []string{"step", "task", "run"} {
@@ -155,7 +157,7 @@ func TestStoryboardAppendIdentityScopeAndInternalBoundary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if next.storyboardMutationID == one.storyboardMutationID {
+		if next.MutationID == one.MutationID {
 			t.Fatalf("%s did not scope append identity", scenario)
 		}
 	}
@@ -167,16 +169,16 @@ func TestStoryboardAppendIdentityScopeAndInternalBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed.storyboardMutationID != one.storyboardMutationID {
+	if changed.MutationID != one.MutationID {
 		t.Fatal("snapshot refresh changed operation identity")
 	}
 	raw, _ := json.Marshal(one)
-	if strings.Contains(string(raw), one.storyboardMutationID) {
+	if strings.Contains(string(raw), one.MutationID) {
 		t.Fatal("internal identity exposed on wire")
 	}
 	for _, payload := range []string{`{"id":"repeat","storyboardMutationID":"forged","function":{"name":"canvas_edit_storyboard","arguments":"{}"}}`, `{"id":"repeat","mutationId":"forged","function":{"name":"canvas_edit_storyboard","arguments":"{}"}}`} {
 		var forged cloudAgentCall
-		if err := decodeCloudAgentJSONObject(payload, &forged); err == nil {
+		if err := agenttool.DecodeJSONObject(payload, &forged); err == nil {
 			t.Fatal("client injected internal identity")
 		}
 	}
@@ -185,21 +187,21 @@ func TestStoryboardAppendIdentityScopeAndInternalBoundary(t *testing.T) {
 func TestStoryboardAppendDefensiveCollisionAllocation(t *testing.T) {
 	for _, action := range []string{"append", "append_rows"} {
 		rows := []map[string]any{{"id": cloudAgentID("user", "storyboard:board:seed:2"), "durationSeconds": 3.0, "plotDescription": "existing"}}
-		args := cloudAgentStoryboardEditArgs{NodeID: "board", Action: action}
+		args := storyboardagent.EditArgs{NodeID: "board", Action: action}
 		row := map[string]any{"durationSeconds": 3.0, "plotDescription": "new"}
 		if action == "append" {
 			args.Patch = row
 		} else {
 			args.Rows = []map[string]any{row}
 		}
-		next, _, err := cloudAgentPlanStoryboardRows(workflowDocument(), rows, args, "user", "seed")
+		next, _, err := storyboardAdapter().PlanRows(workflowDocument(), rows, args, "user", "seed")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if next[0]["id"] == next[1]["id"] {
 			t.Fatal("defensive allocation retained duplicate ID")
 		}
-		replay, _, err := cloudAgentPlanStoryboardRows(workflowDocument(), rows, args, "user", "seed")
+		replay, _, err := storyboardAdapter().PlanRows(workflowDocument(), rows, args, "user", "seed")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,7 +213,7 @@ func TestStoryboardAppendDefensiveCollisionAllocation(t *testing.T) {
 
 func TestStoryboardCreativeFieldPersistenceParity(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	content := func(stage string) map[string]any {
 		row := map[string]any{"durationSeconds": float64(len(stage))}
 		for field, contract := range capability.StoryboardRowFields() {
@@ -230,11 +232,11 @@ func TestStoryboardCreativeFieldPersistenceParity(t *testing.T) {
 		if err := validateCloudAgentToolArguments(workflowTool(t, call.Function.Name), call.Function.Arguments); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy); err != nil {
+		if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, call, policy); err != nil {
 			t.Fatal(err)
 		}
 		_, _, doc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
-		_, _, rows, err := storyboardNodeFromDocument(doc, "parity-board")
+		_, _, rows, err := storyboardagent.NodeFromDocument(doc, "parity-board")
 		if err != nil {
 			t.Fatal(err)
 		}

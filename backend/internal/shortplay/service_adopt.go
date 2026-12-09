@@ -1,6 +1,7 @@
 package shortplay
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -148,7 +149,7 @@ func (s *Service) placeCardsOnCanvas(userID, canvasID string, cards []CardSnapsh
 	if err := s.runtime.Canvas().InjectCards(userID, canvasID, cards); err != nil {
 		return nil, err
 	}
-	doc, err := s.store.CanvasDocumentMap(userID, canvasID)
+	doc, err := s.canvasDocument(userID, canvasID)
 	if errors.Is(err, ErrNotFound) {
 		return nil, &ConflictError{Message: "目标集画布尚未建好，请先进入画布后再投送"}
 	}
@@ -241,7 +242,7 @@ func (s *Service) adoptInputs(userID string, owner *model.Shortplay, req AdoptAs
 	} else if linked {
 		return adoptSource{}, nil, validation("这张卡已经在集画布上，直接复制粘贴到目标集即可，不需要收录")
 	}
-	doc, err := s.store.CanvasDocumentForProject(canvas)
+	doc, err := s.canvasProjectDocument(canvas)
 	if err != nil {
 		return adoptSource{}, nil, validation("源画布内容无法解析，无法收录")
 	}
@@ -475,3 +476,27 @@ func stringValue(value any) string {
 }
 
 var _ = time.Now
+
+func (s *Service) canvasDocument(userID, canvasID string) (map[string]any, error) {
+	raw, err := s.store.CanvasDocumentRaw(userID, canvasID)
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+func (s *Service) canvasProjectDocument(canvas *model.CanvasProject) (map[string]any, error) {
+	raw, err := s.store.CanvasDocumentForProjectRaw(canvas)
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}

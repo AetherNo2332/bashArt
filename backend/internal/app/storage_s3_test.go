@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"yingce/backend/internal/storage"
 )
 
 func TestS3ObjectOperationsUsePathStyleSessionTokenAndNoManagedHeaders(t *testing.T) {
@@ -48,12 +49,12 @@ func TestS3ObjectOperationsUsePathStyleSessionTokenAndNoManagedHeaders(t *testin
 	}))
 	defer server.Close()
 
-	setting := ossSettingValue{Provider: s3Provider, Region: "us-east-1", Endpoint: server.URL, Bucket: "bucket", AccessKeyID: "access-id", AccessKeySecret: "secret-value", SessionToken: "session-token"}
-	etag, err := putS3Object(setting, "prefix/object.txt", "text/plain", 7, bytes.NewReader([]byte("payload")))
+	setting := storage.Settings{Provider: s3Provider, Region: "us-east-1", Endpoint: server.URL, Bucket: "bucket", AccessKeyID: "access-id", AccessKeySecret: "secret-value", SessionToken: "session-token"}
+	etag, err := storage.PutS3Object(setting, "prefix/object.txt", "text/plain", 7, bytes.NewReader([]byte("payload")))
 	if err != nil || etag != "etag-value" {
-		t.Fatalf("putS3Object() = %q, %v", etag, err)
+		t.Fatalf("storage.PutS3Object() = %q, %v", etag, err)
 	}
-	stream, err := getS3ObjectRange(setting, "prefix/object.txt", "bytes=0-3")
+	stream, err := storage.GetS3ObjectRange(setting, "prefix/object.txt", "bytes=0-3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +63,8 @@ func TestS3ObjectOperationsUsePathStyleSessionTokenAndNoManagedHeaders(t *testin
 	if stream.StatusCode != http.StatusPartialContent || stream.ContentRange != "bytes 0-3/7" || string(data) != "payl" {
 		t.Fatalf("stream = %#v, body = %q", stream, data)
 	}
-	if err := deleteS3Object(setting, "prefix/object.txt"); err != nil {
-		t.Fatalf("deleteS3Object(404) error = %v", err)
+	if err := storage.DeleteS3Object(setting, "prefix/object.txt"); err != nil {
+		t.Fatalf("storage.DeleteS3Object(404) error = %v", err)
 	}
 	if strings.Join(methods, ",") != "PUT,GET,DELETE" {
 		t.Fatalf("methods = %v", methods)
@@ -74,7 +75,7 @@ func TestSignedS3ObjectURLUsesSDKPresignAndSessionToken(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
-	value, err := signedS3ObjectURL(ossSettingValue{
+	value, err := storage.SignedS3ObjectURL(storage.Settings{
 		Provider: s3Provider, Region: "us-east-1", Endpoint: server.URL, Bucket: "bucket",
 		AccessKeyID: "access-id", AccessKeySecret: "secret-value", SessionToken: "session-token",
 	}, "folder/object.png", time.Now().Add(time.Minute))
@@ -95,31 +96,31 @@ func TestSignedS3ObjectURLUsesSDKPresignAndSessionToken(t *testing.T) {
 
 func TestS3EndpointAndDigestsEnforceStorageContract(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "storage.internal")
-	if _, err := validateStorageEndpoint("https://example.com/path"); err == nil {
-		t.Fatal("validateStorageEndpoint() accepted a path")
+	if _, err := storage.ValidateStorageEndpoint("https://example.com/path"); err == nil {
+		t.Fatal("storage.ValidateStorageEndpoint() accepted a path")
 	}
-	if _, err := validateStorageEndpoint("http://example.com"); err == nil {
-		t.Fatal("validateStorageEndpoint() accepted public HTTP")
+	if _, err := storage.ValidateStorageEndpoint("http://example.com"); err == nil {
+		t.Fatal("storage.ValidateStorageEndpoint() accepted public HTTP")
 	}
-	base := ossSettingValue{Provider: s3Provider, Region: "us-east-1", Endpoint: "https://s3.example.com", Bucket: "bucket", PathPrefix: "assets", AccessKeyID: "id", AccessKeySecret: "secret"}
+	base := storage.Settings{Provider: s3Provider, Region: "us-east-1", Endpoint: "https://s3.example.com", Bucket: "bucket", PathPrefix: "assets", AccessKeyID: "id", AccessKeySecret: "secret"}
 	rotated := base
 	rotated.AccessKeySecret = "rotated"
 	moved := base
 	moved.PathPrefix = "other"
-	if storageLocationDigest(base) != storageLocationDigest(rotated) {
+	if storage.LocationDigest(base) != storage.LocationDigest(rotated) {
 		t.Fatal("credential rotation changed the location digest")
 	}
-	if storageTestDigest(base) == storageTestDigest(rotated) {
+	if storage.TestDigest(base) == storage.TestDigest(rotated) {
 		t.Fatal("credential rotation did not invalidate the tested digest")
 	}
-	if storageLocationDigest(base) == storageLocationDigest(moved) {
+	if storage.LocationDigest(base) == storage.LocationDigest(moved) {
 		t.Fatal("location change did not create a different digest")
 	}
 }
 
 func TestOSSSettingKeepsS3SecretsWhenLocationChanges(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	current := ossSettingValue{
+	current := storage.Settings{
 		Provider:        s3Provider,
 		Region:          "us-east-1",
 		Endpoint:        "https://127.0.0.1",
@@ -129,7 +130,7 @@ func TestOSSSettingKeepsS3SecretsWhenLocationChanges(t *testing.T) {
 		SessionToken:    "session-token",
 		PathPrefix:      defaultOSSPathPrefix,
 	}
-	next, err := ossSettingFromRequest(OSSSettingRequest{
+	next, err := ossSettingFromRequest(storage.SettingsRequest{
 		Enabled:     true,
 		Provider:    s3Provider,
 		S3Preset:    "custom",
@@ -148,14 +149,14 @@ func TestOSSSettingKeepsS3SecretsWhenLocationChanges(t *testing.T) {
 }
 
 func TestDefaultOSSPathPrefix(t *testing.T) {
-	value := normalizeOSSSetting(ossSettingValue{})
+	value := storage.NormalizeSettings(storage.Settings{})
 	if value.PathPrefix != defaultOSSPathPrefix || defaultOSSSetting().PathPrefix != defaultOSSPathPrefix {
 		t.Fatalf("default path prefix = %q, default setting = %q", value.PathPrefix, defaultOSSSetting().PathPrefix)
 	}
 }
 
 func TestResourceObjectKeyPreservesOrInfersExtension(t *testing.T) {
-	setting := ossSettingValue{PathPrefix: "assets"}
+	setting := storage.Settings{PathPrefix: "assets"}
 	now := time.Date(2026, time.August, 27, 20, 31, 0, 0, time.UTC)
 
 	for _, test := range []struct {

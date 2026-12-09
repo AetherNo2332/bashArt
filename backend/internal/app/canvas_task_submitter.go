@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"yingce/backend/internal/correlation"
+	canvasdomain "yingce/backend/internal/canvas"
 	canvascmd "yingce/backend/internal/canvas/commands"
 	canvasmaterializer "yingce/backend/internal/canvas/materializer"
+	"yingce/backend/internal/correlation"
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
@@ -103,7 +104,7 @@ func (d *canvasTaskSubmitter) Prepare(ctx context.Context, p identity.Principal,
 	if preparation.Order != nil {
 		task.BillingOrderID = preparation.Order.ID
 	}
-	policy, err := d.s.RuntimePolicy()
+	policy, err := d.s.Platform().RuntimePolicy()
 	if err != nil {
 		return tasks.PreparedTask{}, err
 	}
@@ -141,7 +142,7 @@ func (d *canvasTaskSubmitter) Commit(ctx context.Context, tx *repository.Reposit
 		return err
 	}
 	bytes := int64(len(prepared.Task.Prompt) + len(prepared.Task.InputJSON))
-	if err = validateTaskStorageQuotaWithPolicy(usage, bytes, policy.Resource); err != nil {
+	if err = taskmod.ValidateTaskQuota(usage, bytes, policy.Resource); err != nil {
 		return err
 	}
 	if policy.Task.ActiveTaskLimit < 1 {
@@ -259,7 +260,7 @@ func (s *Service) CanvasTaskOptions() tasks.ServiceOptions {
 		if usage.AssetCount+int64(count) > policy.Resource.AssetCount {
 			return QuotaExceeded("本地素材数量已达到上限，请清理或调整存储限制")
 		}
-		return validateStructuredStorageQuotaWithPolicy(usage, "asset", true, bytes, policy.Resource)
+		return taskmod.ValidateStructuredQuota(usage, "asset", true, bytes, policy.Resource)
 	}}
 	options.MaterializerFactory = func(repo *repository.Repository, cs *canvascmd.Service, materializer tasks.MaterializerOptions) tasks.MaterializerPort {
 		return canvasmaterializer.New(repo, cs, canvasmaterializer.Options{
@@ -285,4 +286,14 @@ func (s *Service) startCanvasMaterializer() {
 			}
 		}
 	})
+}
+
+var canvasPlatformSubmission = canvasdomain.PlatformSubmission
+
+// GrantTaskTarget delegates to the one injected task control authority.
+func (s *Service) GrantTaskTarget(ctx context.Context, principal identity.Principal, target taskmod.TargetRef) (identity.Grant, error) {
+	if s == nil || s.taskControl == nil {
+		return identity.Grant{}, errTaskControlUnavailable
+	}
+	return s.taskControl.GrantForTarget(ctx, principal, target)
 }

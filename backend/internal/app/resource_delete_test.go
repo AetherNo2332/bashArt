@@ -100,7 +100,9 @@ func TestDeleteLocalResourceObjectRemovesOnlyResourceDirectoryFile(t *testing.T)
 	if err := os.WriteFile(resourcePath, []byte("image"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{dataDir: dataDir}
+	service := newResourceTestService(t)
+	service.dataDir = dataDir
+	injectResourceTestRuntime(t, service)
 	if err := service.deleteLocalResourceObject("users/user-1/image/asset.png"); err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +176,7 @@ func TestDeleteAssetKeepsResourceSharedByIndependentAsset(t *testing.T) {
 		}
 	}
 
-	if err := svc.DeleteUserAsset("user-1", target.ID); err != nil {
+	if err := svc.Canvas().DeleteUserAsset("user-1", target.ID); err != nil {
 		t.Fatalf("DeleteUserAsset() error = %v", err)
 	}
 
@@ -208,7 +210,7 @@ func TestDeleteAssetStillRejectsLiveCanvasResourceReference(t *testing.T) {
 		}
 	}
 
-	err := svc.DeleteUserAsset("user-1", asset.ID)
+	err := svc.Canvas().DeleteUserAsset("user-1", asset.ID)
 	if err == nil || !strings.Contains(err.Error(), "画布「仍在使用的画布」") {
 		t.Fatalf("DeleteUserAsset() error = %v, want live canvas reference", err)
 	}
@@ -273,7 +275,7 @@ func TestDeleteGeneratedAssetTaskReferences(t *testing.T) {
 			if err != nil || len(remaining) != 1 {
 				t.Fatalf("automatic cleanup must keep task output: resources=%v, error=%v", remaining, err)
 			}
-			err = svc.DeleteUserAsset("user-1", asset.ID)
+			err = svc.Canvas().DeleteUserAsset("user-1", asset.ID)
 			if (err != nil) != tc.block {
 				t.Fatalf("DeleteUserAsset() = %v, want blocked=%v", err, tc.block)
 			}
@@ -323,7 +325,7 @@ func TestPurgeConfirmedAssetIgnoresTaskReferences(t *testing.T) {
 	}
 
 	// 用户确认的彻底删除不受任务引用拦截；任务记录本身保留，其中的媒体链接随之失效。
-	if err := svc.PurgeUserAsset("user-1", asset.ID); err != nil {
+	if err := svc.Canvas().PurgeUserAsset("user-1", asset.ID); err != nil {
 		t.Fatalf("PurgeUserAsset() error = %v", err)
 	}
 	for _, check := range []struct {
@@ -541,7 +543,7 @@ func newResourceDeletionTestService(t *testing.T) (*Service, *gorm.DB, string) {
 		t.Fatal(err)
 	}
 	dataDir := t.TempDir()
-	svc := New(repository.New(db), dataDir)
+	svc := injectResourceTestRuntime(t, New(repository.New(db), dataDir))
 	startDeletionTestWorkers(t, svc)
 	return svc, db, dataDir
 }

@@ -21,7 +21,7 @@ import (
 func TestAppearanceRoutesAreRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterAppearanceRoutes(router.Group("/api"), &service.Service{})
+	RegisterAppearanceRoutes(router.Group("/api"), &service.Service{}, nil)
 	wanted := map[string]bool{
 		"GET /api/public/appearance/updates/:id":              false,
 		"GET /api/admin/settings/appearance/updates/:id":      false,
@@ -82,7 +82,7 @@ func TestAppearanceUpdateAnnouncementMediaRangeAndDisabledAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	RegisterAppearanceRoutes(router.Group("/api"), svc)
+	RegisterAppearanceRoutes(router.Group("/api"), svc, svc.Platform())
 	req := httptest.NewRequest(http.MethodGet, "/api/public/appearance/updates/fixture-video", nil)
 	req.Header.Set("Range", "bytes=0-3")
 	rec := httptest.NewRecorder()

@@ -25,9 +25,9 @@ func TestCloudAgentHeadlessReferenceEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "headless", map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "storyboard-1", "rowId": rows[0]["id"], "action": "update", "patch": map[string]any{"assetBindings": []any{map[string]any{"nodeId": "asset", "role": "style", "priority": 80}}}})
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	if err := func() error {
-		_, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy)
+		_, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, call, policy)
 		return err
 	}(); err != nil {
 		t.Fatal(err)

@@ -6,10 +6,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"yingce/backend/internal/platform"
 )
 
 func TestStoryboardMutationLimitFacts(t *testing.T) {
-	for _, limits := range []cloudAgentCallLimits{{}, cloudAgentCallLimitsForPolicy(defaultRuntimePolicy().Task)} {
+	for _, limits := range []cloudAgentCallLimits{{}, cloudAgentCallLimitsForPolicy(platform.DefaultRuntimePolicy().Task)} {
 		state := &cloudAgentRuntime{CallLimits: limits}
 		message := state.callLimitFacts()
 		var facts struct {

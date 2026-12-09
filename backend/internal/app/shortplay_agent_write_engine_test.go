@@ -16,6 +16,7 @@ import (
 func shortplayRunFixture(t *testing.T, action string, extra string) (*Service, *gorm.DB, *model.CloudAgentExecution, *cloudAgentRuntime, cloudAgentCall) {
 	t.Helper()
 	s, db, run := piAgentTestFixture(t)
+	injectShortplayTestDomain(t, s)
 	if err := db.Model(&model.CanvasProject{}).Where("id = ?", run.CanvasID).Update("project_id", "p-run").Error; err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func TestCloudAgentShortplayPlaceTwiceRefreshesSameCard(t *testing.T) {
 	call.Function.Name = "shortplay_asset"
 	call.Function.Arguments = `{"action":"place","assetIds":[1]}`
 	for round := 0; round < 2; round++ {
-		if _, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-place2-c1", call, RuntimePolicySetting{}); err != nil {
+		if _, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-place2-c1", call, RuntimePolicySetting{}, svc.ShortplayService); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -99,11 +100,11 @@ func TestCloudAgentShortplayImageQueueReplayReusesJob(t *testing.T) {
 	call := cloudAgentCall{ID: "call-image"}
 	call.Function.Name = "shortplay_asset"
 	call.Function.Arguments = `{"action":"image","assetIds":[1]}`
-	first, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-img2-c1", call, RuntimePolicySetting{})
+	first, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-img2-c1", call, RuntimePolicySetting{}, svc.ShortplayService)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-img2-c1", call, RuntimePolicySetting{})
+	second, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-img2-c1", call, RuntimePolicySetting{}, svc.ShortplayService)
 	if err != nil {
 		t.Fatal(err)
 	}

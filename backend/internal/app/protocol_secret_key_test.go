@@ -4,13 +4,14 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 )
 
 // 第二把密钥只看插件 auth.secretField 声明：即梦、腾讯混元、AWS Bedrock 都要 Secret Key，
 // 普通 Bearer 插件不要。
 func TestChannelModelContractRequiresSecretKeyFromDeclaredAuth(t *testing.T) {
-	registry := loadOfficialFallbackRegistry()
+	registry := generation.LoadOfficialFallbackRegistry()
 	withoutSecret := &model.ModelChannel{APIKey: "access-key"}
 	withSecret := &model.ModelChannel{APIKey: "access-key", SecretKey: "secret-key"}
 	for _, test := range []struct {

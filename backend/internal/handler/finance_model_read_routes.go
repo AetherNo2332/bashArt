@@ -4,17 +4,16 @@ import (
 	"errors"
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"yingce/backend/internal/service"
 )
 
-func registerFinanceModelReadRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerFinanceModelReadRoutes(r *gin.RouterGroup, ports FinancePorts) {
 	r.GET("/admin/channels/:id/models", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		items, err := svc.AdminChannelModels(user, c.Param("id"))
+		items, err := ports.ModelRead.AdminChannelModels(user, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -27,12 +26,12 @@ func registerFinanceModelReadRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 	// 跨渠道模型列表：用于按模型名称在全部系统渠道中筛选。
 	r.GET("/admin/channel-models", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		items, err := svc.AdminAllChannelModels(user)
+		items, err := ports.ModelRead.AdminAllChannelModels(user)
 		if err != nil {
 			failService(c, err)
 			return
@@ -44,12 +43,12 @@ func registerFinanceModelReadRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"models": models})
 	})
 	r.GET("/admin/channel-models/health", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		report, err := svc.AdminChannelModelHealth(user, c.Query("channelId"))
+		report, err := ports.ModelRead.AdminChannelModelHealth(user, c.Query("channelId"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -57,7 +56,7 @@ func registerFinanceModelReadRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, report)
 	})
 	r.PATCH("/admin/channels/:id/models/:modelId/enabled", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -69,7 +68,7 @@ func registerFinanceModelReadRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, errors.New("请提供 enabled"))
 			return
 		}
-		item, err := svc.SetAdminChannelModelEnabled(user, c.Param("id"), c.Param("modelId"), *req.Enabled)
+		item, err := ports.ModelRead.SetAdminChannelModelEnabled(user, c.Param("id"), c.Param("modelId"), *req.Enabled)
 		if err != nil {
 			failService(c, err)
 			return

@@ -3,13 +3,25 @@ package handler
 import (
 	"net/http"
 
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/policysettings"
 
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterResponseInterceptionRoutes(r *gin.RouterGroup, svc *service.Service) {
+type ResponseInterceptionPort interface {
+	CurrentUserReader
+	AdminResponseInterceptionSetting(*model.User) (*policysettings.ResponseInterceptionSetting, error)
+	UpdateResponseInterceptionSetting(*model.User, policysettings.ResponseInterceptionSetting) (*policysettings.ResponseInterceptionSetting, error)
+}
+
+func RegisterResponseInterceptionRoutes(r *gin.RouterGroup, svc ResponseInterceptionPort) {
 	r.GET("/admin/settings/response-interception", func(c *gin.Context) {
+		if svc == nil {
+			failService(c, kernel.NewAppError(http.StatusServiceUnavailable, policysettings.ResponseInterceptionUnavailableMessage))
+			return
+		}
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
@@ -24,13 +36,17 @@ func RegisterResponseInterceptionRoutes(r *gin.RouterGroup, svc *service.Service
 	})
 
 	r.PATCH("/admin/settings/response-interception", func(c *gin.Context) {
+		if svc == nil {
+			failService(c, kernel.NewAppError(http.StatusServiceUnavailable, policysettings.ResponseInterceptionUnavailableMessage))
+			return
+		}
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var value service.ResponseInterceptionSetting
+		var value policysettings.ResponseInterceptionSetting
 		if err := c.ShouldBindJSON(&value); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return

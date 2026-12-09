@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"yingce/backend/internal/assets"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -100,8 +101,8 @@ func (s *Service) bindProjectAssetImage(userID, projectID, assetID string, req B
 		return false, BadAuthRequest("资产内容无效")
 	}
 	payload["kind"], payload["primaryVersionId"], payload["status"] = "image", version.ID, model.AssetVersionStatusConfirmed
-	payload["coverUrl"], payload["updatedAt"] = resourceFileURL(resource.ID), now.Format(time.RFC3339Nano)
-	payload["data"] = map[string]any{"dataUrl": resourceFileURL(resource.ID), "storageKey": "resource:" + resource.ID, "width": resource.Width, "height": resource.Height, "bytes": resource.Size, "mimeType": resource.MimeType}
+	payload["coverUrl"], payload["updatedAt"] = assets.FileURL(resource.ID), now.Format(time.RFC3339Nano)
+	payload["data"] = map[string]any{"dataUrl": assets.FileURL(resource.ID), "storageKey": "resource:" + resource.ID, "width": resource.Width, "height": resource.Height, "bytes": resource.Size, "mimeType": resource.MimeType}
 	imageReferences, err := s.repo.ProjectAssetImageReferences(userID, []string{asset.ID})
 	if err != nil {
 		return false, err

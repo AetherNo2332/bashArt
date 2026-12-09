@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"gorm.io/gorm"
-
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -413,7 +411,7 @@ func (s *Service) AdminDeleteArkPortraitAsset(ctx context.Context, actor *model.
 		return err
 	}
 	asset, err := s.store.ArkPortraitAsset(strings.TrimSpace(id))
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		return kernel.NotFound("素材不存在")
 	}
 	if err != nil {
@@ -432,7 +430,7 @@ func (s *Service) AdminDeleteArkPortraitAsset(ctx context.Context, actor *model.
 // AdminArkReviewQueue 返回待审核（默认）或已驳回的用户上传。
 func (s *Service) adminArkGroup(id string) (*model.ArkPortraitGroup, error) {
 	group, err := s.store.ArkPortraitGroup(strings.TrimSpace(id))
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		return nil, kernel.NotFound("素材组不存在")
 	}
 	return group, err

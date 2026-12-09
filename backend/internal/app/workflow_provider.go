@@ -1,9 +1,7 @@
 // RunningHub 的云端工作流协议适配集中在这里：提交流程、上传媒体、组装节点输入。
 //
-// 同一协议的其余部分按职责拆分在：
-//   - workflow_provider_field.go   字段定义的兼容解析（类型已归 internal/generation）
-//   - workflow_provider_values.go  管理端字段采集与取值规则的窄转发
-//   - workflow_provider_outputs.go 轮询、输出下载与错误码翻译
+// 字段类型归 internal/generation；本文件保留管理端字段采集与取值规则接线。
+// 轮询、输出下载与错误码翻译在 workflow_provider_outputs.go。
 //
 // 字段取值换算、严格校验、插件登记与提交/产物解析的规则在 internal/tools/workflow；
 // 本文件只做 I/O 编排与任务状态写回。
@@ -23,9 +21,23 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	workflowtools "yingce/backend/internal/tools/workflow"
 )
+
+type WorkflowField = generation.WorkflowField
+
+var (
+	runningHubPromptFallback  = workflowtools.RunningHubPromptFallback
+	isWorkflowLinkValue       = workflowtools.IsWorkflowLinkValue
+	isWorkflowPromptFieldName = workflowtools.IsWorkflowPromptFieldName
+	workflowNodeMetaTitle     = workflowtools.WorkflowNodeMetaTitle
+)
+
+func workflowFieldsFromManagement(workflow map[string]interface{}, mode string) ([]WorkflowField, error) {
+	return workflowtools.DecodeWorkflowFields(collectManagementWorkflowFields(workflow, mode))
+}
 
 func isRunningHubInterface(value string) bool {
 	return workflowtools.IsRunningHubInterface(value)

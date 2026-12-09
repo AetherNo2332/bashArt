@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	previs "yingce/backend/internal/canvas/previs"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvas/commands"
@@ -94,7 +95,7 @@ func TestCloudAgentMediaCompletionReplaysCommittedResultAfterBackgroundAndCheckp
 			}
 			_, state = agentInterjectionState(t, s, run.ID)
 			event := agentCanvasPatchForOperation(t, state, "generate_media_complete")
-			if rev := int64(numberValue(event["revision"], 0)); rev != resultRevision {
+			if rev := int64(previs.NumberValue(event["revision"], 0)); rev != resultRevision {
 				t.Fatalf("completion used a later canvas: %+v (want rev %d)", event, resultRevision)
 			}
 			changes := agentCanvasEventChangeSet(t, event)

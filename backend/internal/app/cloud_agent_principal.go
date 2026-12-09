@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/authz"
@@ -99,7 +100,7 @@ func cloudAgentPiSessionLease(repo *repository.Repository, run *model.CloudAgent
 	if err != nil || workerID == "" {
 		return nil, Forbidden("Agent 运行租约无效")
 	}
-	conversationID := firstNonEmpty(run.ConversationID, run.ID)
+	conversationID := kernel.FirstNonEmpty(run.ConversationID, run.ID)
 	session, err := repo.CloudAgentPiLease(run.UserID, conversationID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, Forbidden("Agent 会话租约不存在")

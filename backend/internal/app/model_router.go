@@ -14,6 +14,7 @@ import (
 
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 func (s *Service) invalidateRouteCatalog() {
@@ -26,7 +27,7 @@ func (s *Service) invalidateRouteCatalog() {
 	s.routeCatalogMu.Unlock()
 	s.routeCatalogRefreshMu.Unlock()
 	if s.coordinator != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), runtimeCoordinationTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), platform.CoordinationTimeout)
 		defer cancel()
 		if err := s.coordinator.BumpRouteCatalogVersion(ctx); err != nil {
 			log.Printf("logical model route catalog distributed invalidation failed: %v", err)
@@ -93,9 +94,9 @@ func (s *Service) currentRouteCatalogVersion() int64 {
 		return localVersion
 	}
 	s.initReadCaches()
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeCoordinationTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), platform.CoordinationTimeout)
 	defer cancel()
-	version, err := s.routeVersionReadCache.Get(ctx, routeCatalogVersionKey, func(ctx context.Context) (int64, int, error) {
+	version, err := s.routeVersionReadCache.Get(ctx, platform.RouteCatalogVersionKey, func(ctx context.Context) (int64, int, error) {
 		value, err := s.coordinator.RouteCatalogVersion(ctx)
 		if err != nil {
 			log.Printf("logical model route catalog distributed version check failed: %v", err)

@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 // Directions tasks read the saved project draft before the model check in
@@ -78,6 +79,7 @@ func stageModelFixture(t *testing.T) (*Service, *gorm.DB, *model.User) {
 	t.Helper()
 	t.Setenv("AI_MODE", "disabled")
 	svc, db, _, _ := creationTestService(t)
+	injectEcommerceCreativeTestRuntime(t, svc)
 	admin := &model.User{ID: "admin", Username: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
 	if err := db.Create(admin).Error; err != nil {
 		t.Fatal(err)
@@ -112,7 +114,7 @@ func stageModelSetting() EcommerceOrchestrationSetting {
 // and each analysis stage is bound to its own model.
 func TestEcommerceStageSettingDrivesAgentModels(t *testing.T) {
 	svc, db, admin := stageModelFixture(t)
-	features := defaultFeatureAvailability()
+	features := platform.DefaultFeatureAvailability()
 	features.EcommerceEnabled = true
 	saveAdmissionFeatures(t, svc, features)
 	project, err := svc.CreateEcommerceProject("user")
@@ -124,7 +126,7 @@ func TestEcommerceStageSettingDrivesAgentModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	setting, err := svc.EcommerceAgentSetting()
-	if err != nil || setting.planningRef().ChannelModelID != "planner-b" || setting.planningRef().ModelKey != "planner-b" || setting.visionRef().ChannelModelID != "vision-a" || setting.visionRef().ChannelID != "stage-channel" {
+	if err != nil || setting.PlanningRef().ChannelModelID != "planner-b" || setting.PlanningRef().ModelKey != "planner-b" || setting.VisionRef().ChannelModelID != "vision-a" || setting.VisionRef().ChannelID != "stage-channel" {
 		t.Fatalf("resolved stage models = %#v, %v", setting, err)
 	}
 	task := func(stage, modelKey string) error {
@@ -144,7 +146,7 @@ func TestEcommerceStageSettingDrivesAgentModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	setting, err = svc.EcommerceAgentSetting()
-	if err != nil || setting.visionRef().ChannelModelID != "fallback-f" || setting.planningRef().ChannelModelID != "planner-b" {
+	if err != nil || setting.VisionRef().ChannelModelID != "fallback-f" || setting.PlanningRef().ChannelModelID != "planner-b" {
 		t.Fatalf("disabled vision model did not fall back: %#v, %v", setting, err)
 	}
 }

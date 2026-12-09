@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/model"
 )
 
@@ -20,9 +21,9 @@ func TestRenderSaveFailureMessages(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"oss EOF", &resourceObjectWriteError{provider: "oss", err: &url.Error{Op: "Put", URL: "https://private.example/video?token=secret", Err: io.EOF}}, "上传对象存储（OSS/S3）失败：传输连接意外中断（EOF）"},
+		{"oss EOF", resource.NewObjectWriteError("oss", &url.Error{Op: "Put", URL: "https://private.example/video?token=secret", Err: io.EOF}), "上传对象存储（OSS/S3）失败：传输连接意外中断（EOF）"},
 		{"timeout", fmt.Errorf("upload: %w", context.DeadlineExceeded), "请求超时"},
-		{"disk full", &resourceObjectWriteError{provider: "local", err: &os.PathError{Op: "write", Path: "/private/render.mp4", Err: syscall.ENOSPC}}, "写入服务器本地存储失败：服务器磁盘空间不足"},
+		{"disk full", resource.NewObjectWriteError("local", &os.PathError{Op: "write", Path: "/private/render.mp4", Err: syscall.ENOSPC}), "写入服务器本地存储失败：服务器磁盘空间不足"},
 		{"permission", os.ErrPermission, "文件访问权限不足"},
 		{"database", errors.New("database is locked"), "保存成片失败：数据库正忙"},
 		{"sqlite busy", fmt.Errorf("create resource: %w", errors.New("database is locked (5) (SQLITE_BUSY)")), "保存成片失败：数据库正忙"},
@@ -47,11 +48,13 @@ func TestRenderSaveFailureMessages(t *testing.T) {
 
 func TestRenderStorageFailureRetainsCauseAndTaskMessage(t *testing.T) {
 	svc, db := newTimelineTaskTestService(t)
-	_, _, err := svc.storeResourceWithWriter("usr-render-test", "media", "render.mp4", "video/mp4", 1, 1, 1, 1,
-		strings.NewReader("x"), nil, true, func(_ *model.Resource, _ string, _ io.Reader) (string, error) {
-			return "", io.ErrUnexpectedEOF
-		})
-	var writeErr *resourceObjectWriteError
+	_, _, err := svc.StoreResourceWithWriter(resource.WriteRequest{
+		UserID: "usr-render-test", Kind: "media", FileName: "render.mp4", MimeType: "video/mp4",
+		Size: 1, Width: 1, Height: 1, DurationMs: 1, ForceLocal: true,
+	}, strings.NewReader("x"), func(_ *model.Resource, _ string, _ io.Reader) (string, error) {
+		return "", io.ErrUnexpectedEOF
+	})
+	var writeErr *resource.ObjectWriteError
 	if !errors.As(err, &writeErr) || !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("lost storage error cause: %v", err)
 	}

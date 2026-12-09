@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/model"
 )
@@ -23,7 +24,7 @@ func storyboardFieldReadFixture(t *testing.T, rows []map[string]any) (*Service, 
 func storyboardFieldRead(t *testing.T, s *Service, canvas *model.CanvasProject, args map[string]any) map[string]any {
 	t.Helper()
 	args["nodeId"] = "board"
-	result, err := cloudAgentReadStoryboard(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", "read", args))
+	result, err := storyboardAdapter().ReadStoryboard(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", "read", args))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func TestStoryboardReadMissingFields(t *testing.T) {
 	}
 	for _, key := range []string{"fields", "missingAnyFields"} {
 		for _, value := range []any{[]string{}, nil, []string{"status"}, []string{"imageGenerationPrompt", "imageGenerationPrompt"}} {
-			_, err := cloudAgentReadStoryboard(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", "bad", map[string]any{"nodeId": "board", key: value}))
+			_, err := storyboardAdapter().ReadStoryboard(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", "bad", map[string]any{"nodeId": "board", key: value}))
 			if err == nil {
 				t.Fatalf("accepted %s=%v", key, value)
 			}
@@ -169,13 +170,13 @@ func TestStoryboardReadSelectionCoverage(t *testing.T) {
 
 func TestStoryboardReadFieldProjectionBudget(t *testing.T) {
 	row := map[string]any{"id": "many-fields", "shotNumber": 1, "durationSeconds": 5}
-	for _, field := range cloudAgentStoryboardTextFields {
+	for _, field := range storyboardagent.TextFields {
 		row[field] = strings.Repeat("镜🙂", 7000)
 	}
 	s, canvas := storyboardFieldReadFixture(t, []map[string]any{row})
-	result := storyboardFieldRead(t, s, canvas, map[string]any{"fields": cloudAgentStoryboardTextFields})
+	result := storyboardFieldRead(t, s, canvas, map[string]any{"fields": storyboardagent.TextFields})
 	projected := creationMaps(result["storyboard"].(map[string]any)["rows"])[0]
-	for _, field := range cloudAgentStoryboardTextFields {
+	for _, field := range storyboardagent.TextFields {
 		text := projected[field].(string)
 		if text == "" || projected[field+"Truncated"] != true {
 			t.Fatalf("unusable preview for %s", field)

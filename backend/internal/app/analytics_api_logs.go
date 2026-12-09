@@ -95,15 +95,15 @@ func taskRefs(tasks []model.Task) map[string]analytics.TaskRef {
 }
 
 // 管理员媒体读取必须同时校验日志、任务和资源归属，不能绕过用户资源边界按资源 ID 任意读取。
-func (s *Service) OpenAdminAPICallLogMediaRange(actor *model.User, logID string, rangeHeader string) (*ResourceStream, error) {
+func (s *Service) OpenAdminAPICallLogMediaRange(actor *model.User, logID string, rangeHeader string) (*assets.ResourceStream, error) {
 	userID, resource, err := s.adminAPICallLogMediaResource(actor, logID)
 	if err != nil {
 		return nil, err
 	}
-	return s.openResourceRange(userID, resource, rangeHeader)
+	return s.OpenStoredResourceRange(userID, resource, rangeHeader)
 }
 
-func (s *Service) PrepareAdminAPICallLogMediaDelivery(actor *model.User, logID string, options ResourceAccessOptions, rangeHeader string) (*ResourceDelivery, error) {
+func (s *Service) PrepareAdminAPICallLogMediaDelivery(actor *model.User, logID string, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
 	userID, resource, err := s.adminAPICallLogMediaResource(actor, logID)
 	if err != nil {
 		return nil, err
@@ -111,7 +111,7 @@ func (s *Service) PrepareAdminAPICallLogMediaDelivery(actor *model.User, logID s
 	if options.Purpose == "" {
 		options.Purpose = assets.PurposeDisplay
 	}
-	return s.prepareResourceDelivery(userID, resource, options, rangeHeader)
+	return s.PrepareStoredResourceDelivery(userID, resource, options, rangeHeader)
 }
 
 func (s *Service) adminAPICallLogMediaResource(actor *model.User, logID string) (string, *model.Resource, error) {
@@ -133,7 +133,7 @@ func (s *Service) adminAPICallLogMediaResource(actor *model.User, logID string) 
 		return "", nil, BadAuthRequest("请求与媒体归属不一致")
 	}
 	previewURL, _ := taskMediaPreview(task.ResultJSON, task.Type)
-	resourceID := canvasResourceID(previewURL)
+	resourceID := assets.ResourceID(previewURL)
 	if resourceID == "" {
 		return "", nil, BadAuthRequest("该请求没有已持久化媒体")
 	}

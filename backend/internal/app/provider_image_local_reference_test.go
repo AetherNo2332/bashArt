@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"testing"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 )
@@ -17,7 +18,7 @@ func TestOpenAIImageLocalReferencesWithoutPublicURL(t *testing.T) {
 		Config:          providerConfig{InterfaceType: string(model.ChannelInterfaceOpenAIImage), Model: "test-image"},
 		ReferenceImages: []providerMedia{{ID: "character", StorageKey: "resource:ref-one"}},
 	}
-	ctx := ensureOfficialProtocolAdapter(context.Background(), input.Config.InterfaceType)
+	ctx := generation.EnsureOfficialProtocolAdapter(context.Background(), input.Config.InterfaceType)
 	policy := providerMediaHydrationPolicyFor(ctx, input)
 	if policy.requireURL {
 		t.Fatal("local OpenAI image references must not require a public URL")
@@ -29,7 +30,7 @@ func TestOpenAIImageLocalReferencesWithoutPublicURL(t *testing.T) {
 	if input.ReferenceImages[0].DataURL != want || input.ReferenceImages[0].URL != "" {
 		t.Fatal("reference did not hydrate from the authorized local resource")
 	}
-	adapter, ok := declarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType)
+	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType)
 	if !ok {
 		t.Fatal("OpenAI image adapter is missing")
 	}

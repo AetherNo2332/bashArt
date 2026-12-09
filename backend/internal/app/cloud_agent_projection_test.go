@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/model"
 )
@@ -433,7 +434,7 @@ func TestCloudAgentStaleSnapshotIsRecoverableToolFailure(t *testing.T) {
 	}
 	// 真正冲突必须触及本次写集；其他节点的并发编辑不应阻塞字段级写入。
 	stored, _, edited, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
-	_, _, editedRows, _ := storyboardNodeFromDocument(edited, "storyboard-1")
+	_, _, editedRows, _ := storyboardagent.NodeFromDocument(edited, "storyboard-1")
 	editedRows[0]["dialogue"] = "用户在审批期间修改"
 	if err := saveCloudAgentDocument(s.repo, stored, edited, mustRuntimePolicy(t, s)); err != nil {
 		t.Fatal(err)
@@ -535,7 +536,7 @@ func TestCloudAgentSequentialRebaseStillRejectsThirdPartyEdit(t *testing.T) {
 	}
 	// 第三方并发改动：直接覆盖画布（模拟浏览器保存）
 	stored, _, edited, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
-	_, _, editedRows, _ := storyboardNodeFromDocument(edited, "storyboard-1")
+	_, _, editedRows, _ := storyboardagent.NodeFromDocument(edited, "storyboard-1")
 	editedRows[1]["dialogue"] = "用户在浏览器里修改目标台词"
 	if err := saveCloudAgentDocument(s.repo, stored, edited, mustRuntimePolicy(t, s)); err != nil {
 		t.Fatal(err)
