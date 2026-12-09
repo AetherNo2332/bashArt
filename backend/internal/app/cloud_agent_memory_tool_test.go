@@ -33,10 +33,10 @@ func TestMemoryUpdateToolVisibilityFollowsModeAndPermission(t *testing.T) {
 		{"off", func(r *CloudAgentRequest) { r.MemoryMode = model.AgentMemoryDocumentModeOff }, false},
 		{"not derived", func(r *CloudAgentRequest) { r.MemoryMode = "" }, false},
 		{"read only", func(r *CloudAgentRequest) {
-			r.MemoryMode, r.readOnlyProfile = model.AgentMemoryDocumentModeAuto, true
+			r.MemoryMode, r.ReadOnlyProfile = model.AgentMemoryDocumentModeAuto, true
 		}, false},
 		{"read only in review", func(r *CloudAgentRequest) {
-			r.MemoryMode, r.readOnlyProfile = model.AgentMemoryDocumentModeReview, true
+			r.MemoryMode, r.ReadOnlyProfile = model.AgentMemoryDocumentModeReview, true
 		}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -300,10 +300,10 @@ func TestMemoryUpdateRejectedInReadOnlyRun(t *testing.T) {
 	state := *decoded
 	state.ActiveTaskID = ""
 	state.PiToolBatchTaskID = state.LastStepTaskID
-	state.Request.readOnlyProfile = true
+	state.Request.ReadOnlyProfile = true
 	state.Capabilities.ReadOnly = true
-	if !state.Request.readOnlyProfile || state.Request.MemoryMode != model.AgentMemoryDocumentModeAuto {
-		t.Fatalf("fixture: readOnly=%v memory=%q", state.Request.readOnlyProfile, state.Request.MemoryMode)
+	if !state.Request.ReadOnlyProfile || state.Request.MemoryMode != model.AgentMemoryDocumentModeAuto {
+		t.Fatalf("fixture: readOnly=%v memory=%q", state.Request.ReadOnlyProfile, state.Request.MemoryMode)
 	}
 	if cloudAgentToolAllowed(state.Request, "memory_update") {
 		t.Fatal("read-only run exposed memory_update")

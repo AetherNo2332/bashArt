@@ -4,15 +4,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
+	"yingce/backend/internal/agent/checkpointpatch"
+	"yingce/backend/internal/agent/sessionevent"
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/provider"
 	"yingce/backend/internal/provider/text"
 
+	agentscheduler "yingce/backend/internal/agent/scheduler"
+	agentworkspace "yingce/backend/internal/agent/workspace"
 	"yingce/backend/internal/agentcontext"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvascommand/plan"
@@ -22,7 +27,7 @@ import (
 )
 
 // A deterministic checkpoint failure must not be retried forever like a transient DB error.
-var errCloudAgentCheckpoint = errors.New("invalid Agent checkpoint")
+var errCloudAgentCheckpoint = sessionevent.ErrCheckpoint
 
 type providerTextMessage = generation.TextMessage
 type providerMedia = generation.Media
@@ -391,7 +396,7 @@ func cloudAgentDecode(run *model.CloudAgentExecution) (cloudAgentRuntime, error)
 	state.RuntimeRunID = run.ID
 
 	// 只读态从冻结目录重建：它不进 wire/StateJSON，续轮必须按原配置恢复。
-	state.Request.readOnlyProfile = state.Capabilities != nil && state.Capabilities.ReadOnly
+	state.Request.ReadOnlyProfile = state.Capabilities != nil && state.Capabilities.ReadOnly
 	if run.CheckpointVersion >= cloudAgentCheckpointVersion {
 		if err := cloudAgentRestoreTranscript(run, &state); err != nil {
 			return state, err
@@ -535,4 +540,51 @@ func failCloudAgentAdmission(current *model.CloudAgentExecution, state *cloudAge
 		"reason": "tool_admission_failed",
 	})
 	return cloudAgentSave(current, state)
+}
+
+type AgentWorkspaceView = agentworkspace.View
+type WorkspaceSnapshot = agentworkspace.Snapshot
+type AgentSharedPreferences = model.AgentSharedPreferences
+type AgentSchedulerUpdate = agentscheduler.AgentSchedulerUpdate
+type AgentAvailability = agentscheduler.AgentAvailability
+
+var workspaceView = agentworkspace.ViewOf
+var workspacePrompt = agentworkspace.SnapshotPrompt
+
+func cloudAgentCheckpointStateWithPatch(state *cloudAgentRuntime, updated json.RawMessage, changes []checkpointpatch.Change) (cloudAgentRuntime, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(updated, &fields); err != nil {
+		return cloudAgentRuntime{}, err
+	}
+	next := *state
+	value := reflect.ValueOf(&next).Elem()
+	touched := make(map[string]bool)
+	for _, change := range changes {
+		touched[change.Path[0]] = true
+	}
+	for index := 0; index < value.NumField(); index++ {
+		field := value.Type().Field(index)
+		key := strings.Split(field.Tag.Get("json"), ",")[0]
+		if !touched[key] || !value.Field(index).CanSet() {
+			continue
+		}
+		delete(touched, key)
+		item := fields[key]
+		if item == nil {
+			value.Field(index).SetZero()
+			continue
+		}
+		decoded := reflect.New(field.Type)
+		if err := json.Unmarshal(item, decoded.Interface()); err != nil {
+			return cloudAgentRuntime{}, err
+		}
+		value.Field(index).Set(decoded.Elem())
+	}
+	if len(touched) != 0 {
+		return cloudAgentRuntime{}, errors.New("Agent checkpoint patch contains an unsupported field")
+	}
+	// The request has process-local fields as well as checkpoint fields.
+	next.Request.ReadOnlyProfile = state.Request.ReadOnlyProfile
+	next.Request.PrewarmItems = state.Request.PrewarmItems
+	return next, nil
 }

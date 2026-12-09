@@ -50,7 +50,7 @@ func TestAgentParityPiRepairScopeKeepsEligibleCatalogAndRestrictsExecution(t *te
 			request := state.Canonical
 			switch kind {
 			case "readonly":
-				state.Request.readOnlyProfile = true
+				state.Request.ReadOnlyProfile = true
 				state.Capabilities.ReadOnly = true
 			case "unknown tool":
 				request.Tools = []map[string]any{{"type": "function", "function": map[string]any{"name": "invented_tool", "parameters": map[string]any{"type": "object"}}}}

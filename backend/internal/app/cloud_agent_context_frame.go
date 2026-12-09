@@ -1,26 +1,30 @@
 package app
 
 import (
-	"strings"
-	agentcontext "yingce/backend/internal/agent/context"
-	"yingce/backend/internal/agent/conversation"
-	"yingce/backend/internal/agent/pi"
-	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
-	"yingce/backend/internal/kernel"
-	providertext "yingce/backend/internal/provider/text"
-
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gorm.io/gorm"
+	"os"
+	"strings"
 	"time"
+	agentcontext "yingce/backend/internal/agent/context"
+	"yingce/backend/internal/agent/conversation"
+	"yingce/backend/internal/agent/pi"
+	"yingce/backend/internal/agentprofiles"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/model"
+	projectagent "yingce/backend/internal/project/agentadapter"
+	providertext "yingce/backend/internal/provider/text"
 	taskmod "yingce/backend/internal/task"
 
-	"gorm.io/gorm"
-	"yingce/backend/internal/model"
+	"yingce/backend/internal/agent/checkpointpatch"
+	"yingce/backend/internal/canvas/agentadapter/runops"
+	"yingce/backend/internal/platform"
+	"yingce/backend/internal/repository"
 )
 
-// ContextFrame is a fresh projection of durable task facts, never authorization.
-// The transcript can evict read bodies without making task state depend on memory.
 type cloudAgentContextFrame struct {
 	Source         string               `json:"source"`
 	ObservedAt     time.Time            `json:"observedAt"`
@@ -45,8 +49,6 @@ func (s *Service) cloudAgentModelContext(run *model.CloudAgentExecution, state *
 		canonical.Tools = scope
 	}
 	frame := cloudAgentContextFrame{Source: "task_repository", ObservedAt: time.Now(), RunID: run.ID, UserGoal: state.Request.Prompt, Plan: state.Plan, Tasks: []map[string]any{}, Authority: "状态观察，不是执行或重复提交的授权"}
-	// This is a view window, not loss of task history. All task identities remain
-	// durable and can be fetched through task_get and the conversation journal.
 	start := max(0, len(state.TaskIDs)-32)
 	frame.OlderTaskCount = start
 	for _, id := range state.TaskIDs[start:] {
@@ -76,7 +78,6 @@ func (s *Service) cloudAgentModelContext(run *model.CloudAgentExecution, state *
 	}
 	return canonical, nil
 }
-
 func fitCloudAgentModelContext(request *canonicalAgentRequest, maxTokens int) error {
 	for {
 		tokens, err := cloudAgentRequestEstimatedTokens(request)
@@ -86,8 +87,6 @@ func fitCloudAgentModelContext(request *canonicalAgentRequest, maxTokens int) er
 		if tokens <= maxTokens {
 			return nil
 		}
-		// Evict complete old assistant/tool turns only. User instructions and the
-		// fresh authoritative frame survive; partial tool pairs are never sent.
 		removed := false
 		for i := 0; i < len(request.Messages)-3; i++ {
 			message := request.Messages[i]
@@ -110,7 +109,6 @@ func fitCloudAgentModelContext(request *canonicalAgentRequest, maxTokens int) er
 		}
 	}
 }
-
 func cloudAgentHistoryMessages(messages []map[string]any) []agentcontext.HistoryMessage {
 	result := make([]agentcontext.HistoryMessage, 0, len(messages))
 	for _, message := range messages {
@@ -148,7 +146,6 @@ type cloudAgentPiCompactionSource struct {
 	SourceBytes        int
 	CompactedTurnCount int
 }
-
 type cloudAgentPiCompactionEntry = pi.CompactionEntry
 
 func cloudAgentPiActiveBranch(entries []model.CloudAgentPiEntry, leaf string) ([]cloudAgentPiCompactionEntry, error) {
@@ -255,8 +252,6 @@ func cloudAgentContinuationChanges(run *CloudAgentRun) ([]cloudAgentContinuation
 }
 func cloudAgentContinuationReply(task *model.Task, run *CloudAgentRun) (string, string, error) {
 	text := ""
-	// task 为 nil 表示上一轮是 P1.5 之后的新形态（没有根任务，只有执行记录）；
-	// 上一轮的答复本来就以事件里的最终 assistant 正文为准，这里跳过任务结果即可。
 	if task != nil && task.Status == model.TaskStatusSucceeded {
 		text = providertext.TaskResultText(task.ResultJSON)
 	}
@@ -270,9 +265,6 @@ func cloudAgentContinuationReply(task *model.Task, run *CloudAgentRun) (string, 
 		seen[id] = true
 		submitted = append(submitted, id)
 	}
-	// 上一轮的"答复"以**最终答复**为准（final=true 的 assistant 消息）：工作项 A 之后
-	// 模型边做边说的过程说明也会落 assistant_message（final=false），拿最后一条当答复会
-	// 把中间稿交给下一轮。没有最终答复（失败/被拦下）时退回最后一条正文，保持既有口径。
 	final, anyText := "", ""
 	for _, event := range run.Events {
 		if event.Type == "assistant_message" {
@@ -298,7 +290,6 @@ func cloudAgentContinuationReply(task *model.Task, run *CloudAgentRun) (string, 
 	context := cloudAgentContinuationContext(run, submitted)
 	return text, context, nil
 }
-
 func cloudAgentContinuationContext(run *CloudAgentRun, submitted []string) string {
 	if run == nil {
 		return ""
@@ -325,7 +316,6 @@ func cloudAgentContinuationContext(run *CloudAgentRun, submitted []string) strin
 	}
 	return cloudAgentRuntimeContextMarker + cloudAgentEncodeContinuationFrame(frame)
 }
-
 func cloudAgentContinuationFailureReason(run *CloudAgentRun) string {
 	reason := strings.TrimSpace(run.FailureMessage)
 	if reason == "" {
@@ -335,4 +325,261 @@ func cloudAgentContinuationFailureReason(run *CloudAgentRun) string {
 		return "上一轮未成功（详情见任务中心与诊断包）"
 	}
 	return kernel.TruncateRunes(reason, 240)
+}
+
+const agentContextVersion = agentprofiles.ContextContractVersion
+const (
+	agentRunContextVersion             = 1
+	agentContextSourceUserInstructions = "agent_user_instructions"
+	agentContextSourceExecution        = "execution_snapshot"
+)
+
+type cloudAgentRunContextSnapshot struct {
+	Version          int                           `json:"version"`
+	UserInstructions *agentUserInstructionSnapshot `json:"userInstructions,omitempty"`
+	CanvasCatalog    string                        `json:"canvasCatalog,omitempty"`
+	DramaEpisodeID   string                        `json:"dramaEpisodeId,omitempty"`
+	Memory           cloudAgentMemorySnapshot      `json:"memory,omitempty"`
+	Conversation     *cloudAgentConversationFacts  `json:"conversation,omitempty"`
+}
+
+func cloudAgentRunContextForDraft(draft *cloudAgentRunDraft) *cloudAgentRunContextSnapshot {
+	if draft == nil {
+		return nil
+	}
+	var override *cloudAgentConversationFacts
+	if draft.scope != nil {
+		override = draft.scope.ConversationFacts
+	}
+	v := agentcontext.FreezeDraft(agentcontext.DraftFacts[cloudAgentConversationFacts, cloudAgentMemorySnapshot]{UserID: draft.userID, Business: agentBusinessScope(draft.req), CanvasCatalog: draft.canvasSummary, DramaEpisodeID: draft.req.DramaEpisodeID, Memory: draft.contextSnapshot.Memory, Conversation: draft.conversationFacts, Override: override, Preferences: draft.contextSnapshot.Preferences, WorkspaceRevision: draft.workspace.Revision, WorkspaceText: draft.workspace.AgentsMD})
+	return &cloudAgentRunContextSnapshot{Version: v.Version, UserInstructions: agentUserInstructionsFromOwner(v.UserInstructions), CanvasCatalog: v.CanvasCatalog, DramaEpisodeID: v.DramaEpisodeID, Memory: v.Memory, Conversation: v.Conversation}
+}
+func renderCloudAgentExecutionSnapshot(state *cloudAgentRuntime) string {
+	if state == nil {
+		return ""
+	}
+	req := state.Request
+	var conversation *cloudAgentConversationFacts
+	if state.RunContext != nil {
+		conversation = state.RunContext.Conversation
+	}
+	return agentcontext.RenderExecution(agentcontext.ExecutionPayload[cloudAgentConversationFacts]{PermissionMode: req.PermissionMode, ReasoningMode: cloudAgentReasoningMode(req), BusinessType: agentBusinessScope(req).Type, Budget: agentcontext.ExecutionBudget{MaxCredits: req.Budget.MaxCredits, MaxGenerationTasks: req.Budget.MaxGenerationTasks, MaxVideoSeconds: req.Budget.MaxVideoSeconds, MaxSteps: req.Budget.MaxSteps}, DramaEpisodeID: req.DramaEpisodeID, SkillRuntimeMode: state.SkillRuntimeMode, MaxOutputBytes: cloudAgentMaxOutputBytes, Conversation: conversation})
+}
+func agentUserInstructionsText(canonical canonicalAgentRequest) string {
+	for _, message := range canonical.Messages {
+		if stringField(message, cloudAgentContextSourceKey) == agentContextSourceUserInstructions {
+			return stringField(message, "content")
+		}
+	}
+	return ""
+}
+func projectCloudAgentRunContext(state *cloudAgentRuntime, canonical canonicalAgentRequest) (canonicalAgentRequest, error) {
+	if state == nil || state.RunContext == nil {
+		return canonical, nil
+	}
+	expected := cloudAgentRunContextContents(state)
+	if err := agentcontext.VerifyRunContext(agentRunContextMessageFacts(canonical), expected); err != nil {
+		return canonical, err
+	}
+	return assembleCloudAgentRunContext(canonical, expected), nil
+}
+func cloudAgentRunContextContents(state *cloudAgentRuntime) map[string]string {
+	if state == nil || state.RunContext == nil {
+		return map[string]string{}
+	}
+	return agentcontext.RunContents(agentUserInstructionsToOwner(state.RunContext.UserInstructions), state.RunContext.CanvasCatalog, state.RunContext.DramaEpisodeID, state.RunContext.Memory.Text, state.Memory.Text, renderCloudAgentExecutionSnapshot(state))
+}
+
+var agentContentHash = agentcontext.ContentHash
+var renderCloudAgentCanvasCatalog = agentcontext.RenderCanvasCatalog
+var renderCloudAgentDramaEpisode = agentcontext.RenderDramaEpisode
+var classifyAgentContextSource = agentcontext.ClassifySource
+var isAgentRunContextProtectedSource = agentcontext.IsRunContextProtectedSource
+var isTransientAgentContextSource = agentcontext.IsTransientSource
+
+type agentContextLifecycle = agentcontext.SourceLifecycle
+
+const (
+	agentContextLifecycleConversation    = agentcontext.LifecycleConversation
+	agentContextLifecycleRunSnapshot     = agentcontext.LifecycleRunSnapshot
+	agentContextLifecyclePerStepSnapshot = agentcontext.LifecyclePerStepSnapshot
+	agentContextLifecycleHandoff         = agentcontext.LifecycleHandoff
+)
+
+var agentRunContextProtectedSources = agentcontext.RunContextProtectedSources
+
+func verifyPiSystemPromptSections(request PiModelStepRequest) error {
+	sections := make([]string, 0, len(request.Sections))
+	for _, section := range request.Sections {
+		sections = append(sections, section.Text)
+	}
+	return agentcontext.VerifySystemPromptSections(sections, request.Canonical.SystemPrompt)
+}
+func agentRunContextMessageFacts(canonical canonicalAgentRequest) []agentcontext.RunContextMessage {
+	facts := make([]agentcontext.RunContextMessage, 0, len(canonical.Messages))
+	for _, message := range canonical.Messages {
+		facts = append(facts, agentcontext.RunContextMessage{Source: stringField(message, cloudAgentContextSourceKey), Role: stringField(message, "role"), Content: stringField(message, "content")})
+	}
+	return facts
+}
+func assembleCloudAgentRunContext(canonical canonicalAgentRequest, contents map[string]string) canonicalAgentRequest {
+	steps := agentcontext.AssembleRunContext(agentRunContextMessageFacts(canonical), contents)
+	messages := make([]map[string]any, 0, len(steps))
+	for _, step := range steps {
+		if step.OriginalIndex >= 0 {
+			messages = append(messages, canonical.Messages[step.OriginalIndex])
+			continue
+		}
+		messages = append(messages, map[string]any{"role": "user", "content": step.Content, cloudAgentContextSourceKey: step.Source})
+	}
+	canonical.Messages = messages
+	return canonical
+}
+
+const cloudAgentCompilerVersion = agentcontext.PolicyCompilerVersion
+const cloudAgentDefaultReasoning = agentcontext.DefaultReasoning
+const cloudAgentWorkspaceSegmentMarker = agentcontext.WorkspaceSegmentMarker
+
+type cloudAgentPolicySnapshot = agentcontext.PolicySnapshot
+type cloudAgentContextSegment = agentcontext.PolicySegment
+
+func cloudAgentRecordSystemSegment(policy *cloudAgentPolicySnapshot, key, label, text string) {
+	agentcontext.RecordSystemSegment(policy, key, label, text, estimateCloudAgentTokens)
+}
+func cloudAgentReasoningMode(req CloudAgentRequest) string {
+	return agentcontext.ReasoningMode(req.ReasoningMode)
+}
+func validCloudAgentReasoningMode(mode string) bool { return agentcontext.ValidReasoningMode(mode) }
+func cloudAgentReasoningEnabled(mode string) bool   { return agentcontext.ReasoningEnabled(mode) }
+func cloudAgentThinkingLevel(mode string, forceOff bool) string {
+	return agentcontext.ThinkingLevel(mode, forceOff)
+}
+func cloudAgentCapabilityGuide() string { return canvasruntime.CapabilityGuide() }
+func cloudAgentRecordHarnessSegments(policy *cloudAgentPolicySnapshot, parts *cloudAgentHarnessSnapshot, system string) {
+	if policy == nil || parts == nil {
+		return
+	}
+	for _, segment := range agentcontext.HarnessSegments(parts.Context, system) {
+		cloudAgentRecordSystemSegment(policy, segment.Key, segment.Label, segment.Text)
+	}
+}
+func agentProfilePromptsEnabled() bool {
+	return os.Getenv("CANVAS_AGENT_PROFILE_PROMPTS") == "1"
+}
+func compileCloudAgentPolicies(req CloudAgentRequest, skills []cloudAgentSkill, canvasSummary string) (string, cloudAgentPolicySnapshot, error) {
+	return compileCloudAgentPoliciesForRuntime(req, skills, canvasSummary, cloudAgentSkillRuntimeNative)
+}
+func compileCloudAgentPoliciesForRuntime(req CloudAgentRequest, skills []cloudAgentSkill, canvasSummary, skillMode string) (string, cloudAgentPolicySnapshot, error) {
+	return canvasruntime.CompileSessionPolicies(req, cloudAgentCapabilitySetVersion, cloudAgentCapabilitySetHash(), estimateCloudAgentTokens)
+}
+
+// Shared checkpoint/wire adapters; domain decisions execute through injected owners.
+func cloudAgentCharacterSourceCandidates(view, doc map[string]any) {
+	raw := canvasruntime.MediaCharacterSourceCandidates(mediaJSON(view), mediaJSON(doc))
+	var projected struct {
+		Representations []map[string]any `json:"representations"`
+		ResolvedImage   map[string]any   `json:"resolvedImage"`
+	}
+	if err := json.Unmarshal(raw, &projected); err != nil {
+		panic(err)
+	}
+	if existing, ok := view["representations"].([]map[string]any); ok {
+		for index, item := range existing {
+			if index < len(projected.Representations) {
+				for key, value := range projected.Representations[index] {
+					item[key] = value
+				}
+			}
+		}
+	}
+	if selected, ok := view["resolvedImage"].(map[string]any); ok {
+		for key, value := range projected.ResolvedImage {
+			selected[key] = value
+		}
+	}
+}
+
+func (s *Service) canvasFacadeSession(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, policy platform.RuntimePolicySetting, runIDs ...string) (*runops.CommandSession, *runops.FacadeState, json.RawMessage, error) {
+	if s == nil || s.AgentCanvasFacadeForStore == nil || repo == nil || state == nil {
+		return nil, nil, nil, runops.ErrUnavailable
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var owned runops.FacadeState
+	if err = json.Unmarshal(raw, &owned); err != nil {
+		return nil, nil, nil, err
+	}
+	scope := runops.FacadeScope{UserID: userID, CanvasID: state.Request.CanvasID, RunID: state.RuntimeRunID, PermissionMode: state.Request.PermissionMode, Call: call, Step: state.Step, CallIndex: state.CallIndex, Checkpoint: raw, Policy: policy}
+	if len(runIDs) > 0 && runIDs[0] != "" {
+		scope.RunID = runIDs[0]
+	}
+	ports, err := s.AgentCanvasFacadeForStore(repo, scope, &owned)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return runops.NewCommandSession(scope, &owned, ports), &owned, raw, nil
+}
+
+func applyCanvasFacadeEffects(state *cloudAgentRuntime, before json.RawMessage, owned *runops.FacadeState) error {
+	changes, err := runops.FacadeChanges(before, owned)
+	if err != nil {
+		return err
+	}
+	payloads := make([]map[string]any, len(owned.Events))
+	for i, event := range owned.Events {
+		if err = json.Unmarshal(event.Payload, &payloads[i]); err != nil {
+			return err
+		}
+	}
+	current, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	if _, err = checkpointpatch.Apply(current, changes); err != nil {
+		return err
+	}
+	if err = cloudAgentApplyCheckpointChanges(state, changes[1:]); err != nil {
+		return err
+	}
+	for i, event := range owned.Events {
+		state.event(event.RunID, event.Kind, payloads[i])
+	}
+	return nil
+}
+
+func (character *cloudAgentCharacter) domain() *projectagent.Character {
+	return mediaDecode[*projectagent.Character](json.Marshal(character))
+}
+
+// Shared checkpoint and wire conversion; rules and IO execute in their owners.
+const cloudAgentDramaReadMaxRunes = runops.DramaReadMaxRunes
+
+type cloudAgentDramaEpisodeReadArgs = runops.DramaReadArgs
+type cloudAgentDramaEpisodeReadResult = runops.DramaReadResult
+
+var cloudAgentDramaReadRange = runops.DramaReadRange
+
+func (s *Service) cloudAgentReadDramaEpisode(userID string, state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentDramaEpisodeReadResult, error) {
+	if s == nil {
+		return cloudAgentDramaEpisodeReadResult{}, runops.ErrUnavailable
+	}
+	var scope runops.Scope
+	if state != nil {
+		current := agentBusinessScope(state.Request)
+		scope = runops.Scope{Type: current.Type, ID: current.ID}
+	}
+	return runops.ReadDramaEpisode(s.DramaApplication, userID, scope, call.Function.Arguments)
+}
+func (s *Service) cloudAgentDramaEpisodeReadPage(userID string, state *cloudAgentRuntime, args cloudAgentDramaEpisodeReadArgs) (cloudAgentDramaEpisodeReadResult, error) {
+	if s == nil {
+		return cloudAgentDramaEpisodeReadResult{}, runops.ErrUnavailable
+	}
+	var scope runops.Scope
+	if state != nil {
+		current := agentBusinessScope(state.Request)
+		scope = runops.Scope{Type: current.Type, ID: current.ID}
+	}
+	return runops.ReadDramaEpisodePage(s.DramaApplication, userID, scope, args)
 }

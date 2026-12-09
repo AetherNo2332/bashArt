@@ -103,7 +103,7 @@ func TestCloudAgentPermissionChangeDoesNotGrantNewWrites(t *testing.T) {
 // 只读是 profile 内部态而非权限模式：冻结目录一旦标记只读，写工具与画布写一律拒绝。
 func TestCloudAgentPermissionReadOnlyProfileRejectsWrites(t *testing.T) {
 	state := &cloudAgentRuntime{
-		Request:      CloudAgentRequest{PermissionMode: "request_approval", readOnlyProfile: true, ContextScope: []string{"canvas"}},
+		Request:      CloudAgentRequest{PermissionMode: "request_approval", ReadOnlyProfile: true, ContextScope: []string{"canvas"}},
 		Capabilities: &AgentCapabilitySnapshot{ReadOnly: true, WriteTools: []string{"canvas_apply_ops"}},
 	}
 	if cloudAgentRunAllowsTool(state, "canvas_apply_ops") {
@@ -360,7 +360,7 @@ func TestCloudAgentPermissionApproveAfterTighteningIsRefused(t *testing.T) {
 	// 使卡片上的写调用在决定与执行前共用判据里失去授权。
 	setReadOnlyProfile := func(readonly bool) {
 		run, current := agentInterjectionState(t, s, root.ID)
-		current.Request.readOnlyProfile = readonly
+		current.Request.ReadOnlyProfile = readonly
 		rebuildFrozenCapabilities(t, s, &current, len(current.Skills) > 0)
 		if current.Capabilities != nil {
 			current.Capabilities.ReadOnly = readonly
@@ -395,7 +395,7 @@ func TestCloudAgentPermissionApproveAfterTighteningIsRefused(t *testing.T) {
 // 审批决定与执行前检查共用 cloudAgentCallPermitted：只读下 director 仍列出（仅 read），
 // 待批准的 director 写入必须判为不允许，不能“批准后再失败”。
 func TestCloudAgentCallPermittedTreatsReadOnlyDirectorWritesAsForbidden(t *testing.T) {
-	state := &cloudAgentRuntime{Request: CloudAgentRequest{PermissionMode: "request_approval", readOnlyProfile: true, ContextScope: []string{"canvas"}},
+	state := &cloudAgentRuntime{Request: CloudAgentRequest{PermissionMode: "request_approval", ReadOnlyProfile: true, ContextScope: []string{"canvas"}},
 		Capabilities: &AgentCapabilitySnapshot{ReadOnly: true}}
 	write := directorTestCall("director-write", map[string]any{"action": "create_scene", "template": "empty"})
 	read := directorTestCall("director-read", map[string]any{"action": "read"})
@@ -406,7 +406,7 @@ func TestCloudAgentCallPermittedTreatsReadOnlyDirectorWritesAsForbidden(t *testi
 		t.Fatal("read-only profile must still permit director read")
 	}
 	// 解除只读 = 清掉内部只读 profile 标志与冻结目录的 ReadOnly（等价于基线的 read_only→auto）。
-	state.Request.readOnlyProfile = false
+	state.Request.ReadOnlyProfile = false
 	state.Capabilities.ReadOnly = false
 	if !cloudAgentCallPermitted(state, write) {
 		t.Fatal("non-read-only profile must permit a director write")

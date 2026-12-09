@@ -412,11 +412,7 @@ func cloudAgentReadLedgerVerifyTargetFields(ledger *CanvasReadLedger, node map[s
 // 变化的是文案从「被修改过」变成具体指出哪部分变了。field 由调用方给出：有入参可指的
 // 工具（canvas_apply_ops）写参数名，已经不需要版本参数的工具传空串。
 func cloudAgentStaleReadError(field, message string) error {
-	return &FieldArgumentError{
-		error: &ArgumentError{creationConflict(message)},
-		Field: field,
-		Issue: "stale_snapshot",
-	}
+	return NewFieldArgumentError(NewArgumentError(creationConflict(message)), field, "stale_snapshot")
 }
 
 // cloudAgentReadSetReadAction 给出「要让这份读集站得住，模型该先调哪个读工具」。

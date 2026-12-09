@@ -2,8 +2,13 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
+	"log/slog"
+	agentRuntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/platform"
 	taskmod "yingce/backend/internal/task"
@@ -11,6 +16,9 @@ import (
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/commands"
 )
 
 // DrainPendingPiAgentCleanups 补做"已进入终态、但收尾还没跑"的运行清理。
@@ -130,7 +138,7 @@ func (s *Service) finishCloudAgentCleanup(ctx context.Context, run *model.CloudA
 			if taskContext := taskmod.ClientContextOf(mediaTask.InputJSON); taskContext != nil {
 				targetNodeID = taskContext.NodeID
 			}
-			if _, err := completeCloudAgentMediaNode(repo, run.UserID, canvasID, targetNodeID, mediaTask, policy); err != nil {
+			if _, err := completeCloudAgentMediaNode(repo, run.UserID, canvasID, targetNodeID, mediaTask, policy, s); err != nil {
 				var appErr *kernel.AppError
 				if !errors.Is(err, gorm.ErrRecordNotFound) && !(errors.As(err, &appErr) && (appErr.Status == 400 || appErr.Status == 409)) {
 					return err
@@ -228,3 +236,319 @@ func (s *Service) cancelCloudAgentCleanupTasks(ctx context.Context, run *model.C
 	}
 	return seen, nil
 }
+
+// Media runtime lifecycle adapters share the original recovery and cancellation authority.
+func (s *Service) StartAgentMediaRunner(userID, runID string, execute func(context.Context) error) error {
+	if s == nil || runID == "" || execute == nil {
+		return mediaflow.ErrUnavailable
+	}
+	key := "batch:" + runID
+	ctx, cancel := context.WithCancel(context.Background())
+	s.mediaBatchMu.Lock()
+	if s.mediaBatchClosed {
+		s.mediaBatchMu.Unlock()
+		cancel()
+		return mediaflow.ErrUnavailable
+	}
+	if s.mediaBatchWaiters == nil {
+		s.mediaBatchWaiters = make(map[string]context.CancelFunc)
+	}
+	if _, exists := s.mediaBatchWaiters[key]; exists {
+		s.mediaBatchMu.Unlock()
+		cancel()
+		return nil
+	}
+	s.mediaBatchWaiters[key] = cancel
+	s.mediaBatchWg.Add(1)
+	s.mediaBatchMu.Unlock()
+	go func() {
+		defer func() {
+			cancel()
+			s.mediaBatchMu.Lock()
+			delete(s.mediaBatchWaiters, key)
+			s.mediaBatchMu.Unlock()
+			s.mediaBatchWg.Done()
+		}()
+		if err := execute(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			slog.Error("Agent media runner failed", "run", runID, "error", err)
+			if run, readErr := s.repo.CloudAgent(userID, runID); readErr == nil {
+				message, _ := agentRuntime.UserFailureMessage(runID, err)
+				_ = s.terminateCloudAgent(run, message)
+			}
+		}
+	}()
+	return nil
+}
+
+func (s *Service) VerifyAgentMediaDirectory(run mediaflow.Run) error {
+	if s == nil {
+		return mediaflow.ErrUnavailable
+	}
+	row, err := s.repo.CloudAgent(run.UserID, run.RunID)
+	if err != nil {
+		return err
+	}
+	state, err := cloudAgentDecode(row)
+	if err != nil {
+		return err
+	}
+	if err := s.verifyAgentCapabilityDirectory(&state); err != nil {
+		return s.stopIncompatibleAgentDirectory(row, &state, err)
+	}
+	return nil
+}
+
+func (s *Service) TerminateAgentMedia(run mediaflow.Run, message string) error {
+	if s == nil {
+		return mediaflow.ErrUnavailable
+	}
+	row, err := s.repo.CloudAgent(run.UserID, run.RunID)
+	if err != nil {
+		return err
+	}
+	return s.terminateCloudAgent(row, message)
+}
+
+func (s *Service) FinishAgentMediaCleanup(ctx context.Context, run mediaflow.Run) error {
+	if s == nil {
+		return mediaflow.ErrUnavailable
+	}
+	row, err := s.repo.CloudAgent(run.UserID, run.RunID)
+	if err != nil {
+		return err
+	}
+	return s.finishCloudAgentCleanup(ctx, row)
+}
+
+// Project only owned storyboard fields; keep canonical runtime objects live.
+func cloudAgentApplyStoryboardCommit(current *model.CloudAgentExecution, state *cloudAgentRuntime, commit runops.StoryboardCommit) error {
+	var payload map[string]any
+	if len(commit.Event) > 0 {
+		if err := json.Unmarshal(commit.Event, &payload); err != nil {
+			return err
+		}
+	}
+	var result any
+	if commit.HasReceipt && len(commit.Result) > 0 {
+		if commit.SplitReceipt {
+			var receipt runops.SplitReceipt
+			if err := json.Unmarshal(commit.Result, &receipt); err != nil {
+				return err
+			}
+			result = map[string]any{"status": receipt.Status, "taskSubmitted": receipt.TaskSubmitted, "taskId": receipt.TaskID, "nodeId": receipt.NodeID, "action": receipt.Action, "partial": receipt.Partial, "rowIds": receipt.RowIDs, "pendingGenerations": receipt.Pending, "generationBatchId": receipt.BatchID, "batchTaskCount": receipt.BatchTasks, "modelFallback": receipt.Fallback, "next": receipt.Next}
+		} else if err := json.Unmarshal(commit.Result, &result); err != nil {
+			return err
+		}
+	}
+	if err := cloudAgentApplyCheckpointChanges(state, commit.Changes); err != nil {
+		return err
+	}
+	if commit.WaitingApproval {
+		current.Status = "waiting_approval"
+	}
+	if commit.EventKind != "" {
+		state.event(current.ID, commit.EventKind, payload)
+	}
+	if commit.HasReceipt {
+		cloudAgentRecordToolResult(current, state, commit.Call, result, commit.Cause)
+	}
+	return cloudAgentSave(current, state)
+}
+func (s *Service) cloudAgentStoryboardOperation(run *model.CloudAgentExecution, state *cloudAgentRuntime) (runops.StoryboardExecution, error) {
+	if s == nil || run == nil || state == nil || s.AgentStoryboard == nil {
+		return nil, runops.ErrUnavailable
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return nil, err
+	}
+	return s.AgentStoryboard(run, raw, runops.StoryboardBridge{
+		Read: func(call cloudAgentCall) (json.RawMessage, error) {
+			result, err := cloudAgentReadToolCached(s.repo, run.UserID, state, call, s)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(result)
+		},
+		Commit: func(current *model.CloudAgentExecution, commit runops.StoryboardCommit) error {
+			return cloudAgentApplyStoryboardCommit(current, state, commit)
+		},
+		Recorder: cloudAgentCanvasEventRecorder(run.ID, state),
+	})
+}
+func (s *Service) executeCloudAgentStoryboard(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
+	op, err := s.cloudAgentStoryboardOperation(run, state)
+	if err != nil {
+		return err
+	}
+	return runops.ExecuteStoryboard(op, runops.StoryboardMode{ReadOnly: state.Request.ReadOnlyProfile, RequestApproval: state.Request.PermissionMode == "request_approval", HasApproval: state.Approval != nil}, call)
+}
+func (s *Service) recordStoryboardResult(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, result any, cause error) error {
+	op, err := s.cloudAgentStoryboardOperation(run, state)
+	if err != nil {
+		return err
+	}
+	var raw json.RawMessage
+	if result != nil {
+		raw, err = json.Marshal(result)
+		if err != nil {
+			return err
+		}
+	}
+	return op.Record(call, raw, cause)
+}
+func cloudAgentResolveWorkflowIDs(userID, runID string, state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentCall, error) {
+	if state == nil {
+		return call, runops.ErrUnavailable
+	}
+	return runops.ResolveWorkflowIDs(userID, runID, runops.WorkflowFacts{CanvasID: state.Request.CanvasID, Step: state.Step, LastStepTaskID: state.LastStepTaskID}, call)
+}
+func cloudAgentMediaCallArguments(args cloudAgentMediaArgs) ([]byte, error) {
+	next, err := cloudAgentMediaDomainArgs(args)
+	if err != nil {
+		return nil, err
+	}
+	return mediaflow.StoryboardMediaCallArguments(next)
+}
+func (s *Service) registerCloudAgentStoryboardTask(tx *repository.Repository, run *model.CloudAgentExecution, canvasID string, plan *cloudAgentMediaPlan, task *model.Task) error {
+	if s == nil || s.AgentStoryboardTasks == nil {
+		return mediaflow.ErrUnavailable
+	}
+	host, err := s.AgentStoryboardTasks(tx)
+	if err != nil {
+		return err
+	}
+	if !mediaflow.StoryboardTasksAvailable(host) {
+		return mediaflow.ErrUnavailable
+	}
+	next, err := cloudAgentMediaDomainPlan(plan)
+	if err != nil {
+		return err
+	}
+	return host.Register(run, canvasID, next, task)
+}
+func (s *Service) materializeCloudAgentStoryboardTask(task *model.Task) error {
+	if s == nil || s.AgentStoryboardTasks == nil {
+		return mediaflow.ErrUnavailable
+	}
+	host, err := s.AgentStoryboardTasks(s.repo)
+	if err != nil {
+		return err
+	}
+	if !mediaflow.StoryboardTasksAvailable(host) {
+		return mediaflow.ErrUnavailable
+	}
+	return host.Materialize(task)
+}
+
+// Shared checkpoint/wire adapters; domain decisions execute through injected owners.
+type canvasDocumentWriter struct {
+	policy  platform.RuntimePolicySetting
+	service *Service
+}
+
+type canvasRuntimeState struct {
+	state *cloudAgentRuntime
+}
+
+func (host canvasRuntimeState) SnapshotHashes() map[string]string {
+	return host.state.ServerSnapshotHashes
+}
+
+func canvasRuntimeContext(userID string, state *cloudAgentRuntime) canvasruntime.Context {
+	ctx := canvasruntime.Context{UserID: userID}
+	if state == nil {
+		return ctx
+	}
+	ctx.CanvasID, ctx.RunID = state.Request.CanvasID, state.RuntimeRunID
+	ctx.PermissionMode, ctx.State = state.Request.PermissionMode, canvasRuntimeState{state: state}
+	ctx.HasCall = state.CallIndex >= 0 && state.CallIndex < len(state.Calls)
+	if ctx.HasCall {
+		ctx.CallID = state.Calls[state.CallIndex].ID
+	}
+	return ctx
+}
+
+func canvasRuntimeEventRecorder(runID string, state *cloudAgentRuntime) cloudAgentMutationRecorder {
+	ctx := canvasRuntimeContext("", state)
+	ctx.RunID = runID
+	return canvasruntime.CloudAgentCanvasEventRecorder(runID, ctx, cloudAgentMutationRecorderForRun(runID))
+}
+
+func (s *Service) RecordAgentMediaCanvasMutation(tx *repository.Repository, run *model.CloudAgentExecution, input canvasruntime.Mutation) error {
+	if s == nil || tx == nil || run == nil || !tx.InTransaction() {
+		return runops.ErrUnavailable
+	}
+	if input.RunID != run.ID || input.UserID != run.UserID || input.CanvasID != run.CanvasID {
+		return runops.ErrUnavailable
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return err
+	}
+	if err = canvasRuntimeEventRecorder(run.ID, &state)(tx, input); err != nil {
+		return err
+	}
+	return cloudAgentSave(run, &state)
+}
+
+func (s *Service) RecordAgentMediaCompletion(tx *repository.Repository, run *model.CloudAgentExecution, taskID, before string) error {
+	if s == nil || tx == nil || run == nil || !tx.InTransaction() {
+		return runops.ErrUnavailable
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return err
+	}
+	ctx := canvasRuntimeContext(run.UserID, &state)
+	ctx.RunID = run.ID
+	if err = canvasruntime.EmitMediaCompletion(tx, run, ctx, taskID, before); err != nil {
+		return err
+	}
+	return cloudAgentSave(run, &state)
+}
+
+func (s *Service) ResolveAgentCanvasNodeSelection(tx *repository.Repository, userID, token string) (runops.NodeSelection, error) {
+	if s == nil || tx == nil {
+		return runops.NodeSelection{}, runops.ErrUnavailable
+	}
+	selection, err := s.resolveCloudAgentSelectionID(userID, token, tx)
+	return runops.NodeSelection{LogicalModelID: selection.LogicalModelID, ChannelModelID: selection.ChannelModelID, ChannelID: selection.ChannelID, ModelKey: selection.ChannelModelKey}, err
+}
+
+func (s *Service) IssueAgentCanvasNodeSelection(userID, id string) (string, error) {
+	if s == nil {
+		return "", runops.ErrUnavailable
+	}
+	return s.issueCloudAgentSelectionID(userID, cloudAgentSelection{ChannelModelID: id})
+}
+
+func cloudAgentCanvasEventRecorder(runID string, state *cloudAgentRuntime) cloudAgentMutationRecorder {
+	return canvasRuntimeEventRecorder(runID, state)
+}
+
+func emitCloudAgentCanvasChange(repo *repository.Repository, runID string, state *cloudAgentRuntime, input cloudAgentMutationInput) error {
+	return canvasruntime.EmitCloudAgentCanvasChange(repo, runID, canvasRuntimeContext(input.UserID, state), input)
+}
+
+func emitCloudAgentCanvasDocuments(runID string, state *cloudAgentRuntime, input cloudAgentMutationInput, before, after map[string]any, revision int64) error {
+	return canvasruntime.EmitCloudAgentCanvasDocuments(runID, canvasRuntimeContext(input.UserID, state), input, before, after, revision)
+}
+
+func emitCloudAgentCanvasChangeSet(runID string, state *cloudAgentRuntime, input cloudAgentMutationInput, before, after map[string]any, revision int64, changes commands.ChangeSet, extras map[string]any) error {
+	return canvasruntime.EmitCloudAgentCanvasChangeSet(runID, canvasRuntimeContext(input.UserID, state), input, before, after, revision, changes, extras)
+}
+
+func (writer canvasDocumentWriter) SaveDocument(tx *repository.Repository, row *model.CanvasProject, raw json.RawMessage) error {
+	return saveCanvasAgentPort(writer.service, tx, row, nil, raw, true)
+}
+func (host canvasRuntimeState) Event(runID, kind string, payload json.RawMessage) {
+	var fields map[string]any
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		panic(err)
+	}
+	host.state.event(runID, kind, fields)
+}
+
+var _ canvasruntime.DocumentWriter = canvasDocumentWriter{}
+var _ canvasruntime.State = canvasRuntimeState{}

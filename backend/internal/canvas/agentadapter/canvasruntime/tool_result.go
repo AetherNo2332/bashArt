@@ -91,10 +91,7 @@ func cloudAgentUpgradeMissingArgumentError(state *cloudAgentRuntime, call cloudA
 	if missing := cloudAgentMissingRequiredArguments(cloudAgentAdvertisedTools(state), call); len(missing) > 0 &&
 		!errors.As(err, &existingArgumentErr) &&
 		errors.As(err, &appErr) && appErr != nil && (appErr.Status == 400 || appErr.Status == 422) {
-		return &FieldArgumentError{
-			error: &ArgumentError{err},
-			Field: strings.Join(missing, ","), Issue: "required",
-		}
+		return NewFieldArgumentError(NewArgumentError(err), strings.Join(missing, ","), "required")
 	}
 	return err
 }

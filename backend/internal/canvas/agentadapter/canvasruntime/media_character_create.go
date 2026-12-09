@@ -93,10 +93,10 @@ func prepareCloudAgentCharacterCreate(repo *repository.Repository, userID, canva
 		return nil, cloudAgentFieldError("imageNodeId", "required", "先指定一张就绪形象图片，或分别提供主图和三视图")
 	}
 	definitionRaw, err := args.Definition.Normalized()
-	definition := mediaObject(definitionRaw)
 	if err != nil {
 		return nil, NewArgumentError(err)
 	}
+	definition := mediaObject(definitionRaw)
 	_, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		return nil, err

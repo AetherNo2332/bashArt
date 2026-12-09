@@ -42,7 +42,7 @@ func directorFixture(t *testing.T, permission string, payload string, call cloud
 	state.Request.PermissionMode = permission
 	if permission == "read_only" {
 		state.Request.PermissionMode = "request_approval"
-		state.Request.readOnlyProfile = true
+		state.Request.ReadOnlyProfile = true
 	}
 	// 夹具换了权限模式：冻结目录必须按新模式重编，否则只读/可写工具集会与目录不一致。
 	rebuildFrozenCapabilities(t, s, &state, len(state.Skills) > 0)
@@ -178,7 +178,7 @@ func directorToolMessage(t *testing.T, state *cloudAgentRuntime, callID string) 
 func TestDirectorToolSchemaSingleEntry(t *testing.T) {
 	catalogs := map[string][]string{
 		"supported": CloudAgentSupportedToolNames(),
-		"artifact":  cloudAgentToolNames(CloudAgentToolSchemaArtifact().Tools),
+		"artifact":  cloudAgentToolNames(backendToolArtifact().Tools),
 	}
 	for label, names := range catalogs {
 		found := 0
@@ -398,7 +398,7 @@ func TestDirectorInvalidPatchKeepsRunRecoverable(t *testing.T) {
 func TestDirectorReadAllowedReadOnly(t *testing.T) {
 	req := tierAutoRequest()
 	req.PermissionMode = "request_approval"
-	req.readOnlyProfile = true
+	req.ReadOnlyProfile = true
 	if !cloudAgentToolAllowed(req, "director") {
 		t.Fatal("read_only must keep director for action=read")
 	}
@@ -959,7 +959,7 @@ func TestDirectorPreviewThroughPiToolAdvance(t *testing.T) {
 // The shared schema (Go preflight and Pi) must carry the per-action required fields.
 func TestDirectorSchemaRequiresActionFields(t *testing.T) {
 	var parameters map[string]any
-	for _, tool := range CloudAgentToolSchemaArtifact().Tools {
+	for _, tool := range backendToolArtifact().Tools {
 		function := tool["function"].(map[string]any)
 		if function["name"] == "director" {
 			parameters = function["parameters"].(map[string]any)

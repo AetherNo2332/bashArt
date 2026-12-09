@@ -4,28 +4,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"strings"
-	"yingce/backend/internal/billing"
-
 	"yingce/backend/internal/agent/pi"
+	"yingce/backend/internal/agent/sessiontask"
+	"yingce/backend/internal/billing"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	canvasapp "yingce/backend/internal/canvas/application"
+	cpapp "yingce/backend/internal/creationplatform/application"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
+	taskapp "yingce/backend/internal/task/application"
 )
 
-// PiModelStepRequest retains the app canonical type used by admission guards.
 type PiModelStepRequest struct {
-	Canonical canonicalAgentRequest `json:"canonical"`
-	// The first model step freezes both the Harness identity and its body.
-	// The existing admission guards verify their consistency on every step.
+	Canonical   canonicalAgentRequest      `json:"canonical"`
 	HarnessHash string                     `json:"harnessHash,omitempty"`
 	Harness     *cloudAgentHarnessSnapshot `json:"harness,omitempty"`
 	Sections    []PiSystemPromptSection    `json:"sections,omitempty"`
 }
-
 type PiSystemPromptSection = pi.SystemPromptSection
-
 type PiModelStepView struct {
 	Decision        string             `json:"decision,omitempty"`
 	ModelLimits     PiAgentModelLimits `json:"modelLimits"`
@@ -40,12 +42,9 @@ type PiModelStepView struct {
 func (s *Service) PiModelStep(userID, runID, owner string, request PiModelStepRequest) (*PiModelStepView, error) {
 	return s.piModelStep(userID, runID, owner, request, false)
 }
-
-// Preflight validates the same envelope as admission, without creating a task or order.
 func (s *Service) PiModelPreflight(userID, runID, owner string, request PiModelStepRequest) (*PiModelStepView, error) {
 	return s.piModelStep(userID, runID, owner, request, true)
 }
-
 func (s *Service) piModelStep(userID, runID, owner string, request PiModelStepRequest, preflight bool) (*PiModelStepView, error) {
 	run, view, err := s.piModelStepLeasedRun(userID, runID, owner)
 	if run == nil || err != nil {
@@ -55,8 +54,6 @@ func (s *Service) piModelStep(userID, runID, owner string, request PiModelStepRe
 	if err != nil {
 		return nil, err
 	}
-	// 在 fingerprint/resume、预算与准入之前，先从 Run 冻结快照权威重建受保护来源；
-	// 客户端发来的保留来源消息只在内容一致时被替换为规范投影，不一致则拒绝。
 	if err := normalizePiModelStepCanonical(&state, &request); err != nil {
 		return nil, err
 	}
@@ -88,8 +85,6 @@ func (s *Service) piModelStep(userID, runID, owner string, request PiModelStepRe
 	cloudAgentExpireTokenAnchorForSelection(run.ID, &state)
 	projected, _ := cloudAgentProjectedInputTokens(pressure, &state)
 	view = &PiModelStepView{Status: "ready", Decision: "model", ModelLimits: modelBudget, ProjectedTokens: projected}
-	// Pi owns the trigger. Go only blocks ordinary requests while an existing
-	// persisted compaction operation is being recovered or committed.
 	if state.ContextCompaction != nil {
 		view.Status, view.Decision = "waiting_compaction", "compact"
 		return view, nil
@@ -99,9 +94,6 @@ func (s *Service) piModelStep(userID, runID, owner string, request PiModelStepRe
 	}
 	return s.piModelStepEnqueue(userID, runID, owner, run, &state, input)
 }
-
-// normalizePiModelStepCanonical 让 preflight 与正式步共用同一份 Go 权威投影：
-// 缺失补齐、重复规整、内容不一致拒绝，避免 Worker 自报的临时消息进入 fingerprint。
 func normalizePiModelStepCanonical(state *cloudAgentRuntime, request *PiModelStepRequest) error {
 	canonical, err := projectCloudAgentRunContext(state, request.Canonical)
 	if err != nil {
@@ -110,9 +102,6 @@ func normalizePiModelStepCanonical(state *cloudAgentRuntime, request *PiModelSte
 	request.Canonical = canonical
 	return nil
 }
-
-// piModelStepLeasedRun returns the leased run, or a terminal view (with a nil
-// run) when the run already ended or the lease lost to a terminal transition.
 func (s *Service) piModelStepLeasedRun(userID, runID, owner string) (*model.CloudAgentExecution, *PiModelStepView, error) {
 	run, err := s.piAgentLeasedRun(userID, runID, owner)
 	if err != nil {
@@ -128,9 +117,6 @@ func (s *Service) piModelStepLeasedRun(userID, runID, owner string) (*model.Clou
 	}
 	return run, nil, nil
 }
-
-// piModelStepState decodes the run and loads the step limits. A run on a retired
-// policy contract is archived instead of continuing.
 func (s *Service) piModelStepState(run *model.CloudAgentExecution) (cloudAgentRuntime, error) {
 	state, err := cloudAgentDecode(run)
 	if err != nil {
@@ -154,9 +140,6 @@ func (s *Service) piModelStepState(run *model.CloudAgentExecution) (cloudAgentRu
 	state.CallLimits = state.StepLimits.CallLimits
 	return state, nil
 }
-
-// piModelStepResume answers a repeated request for an in-flight or just finished
-// step without admitting a new task. resumed reports whether it answered.
 func (s *Service) piModelStepResume(userID, runID, owner string, state *cloudAgentRuntime, fingerprint string) (*PiModelStepView, bool, error) {
 	if state.ActiveTaskID != "" {
 		if state.ContextCompaction != nil {
@@ -174,9 +157,6 @@ func (s *Service) piModelStepResume(userID, runID, owner string, state *cloudAge
 	}
 	return nil, false, nil
 }
-
-// piModelStepGate rejects a new step when the run cannot continue or the request
-// envelope is out of bounds.
 func (s *Service) piModelStepGate(run *model.CloudAgentExecution, state *cloudAgentRuntime, request PiModelStepRequest) error {
 	if err := s.authorizeRegisteredAgentRun(run, state); err != nil {
 		return err
@@ -196,17 +176,7 @@ func (s *Service) piModelStepGate(run *model.CloudAgentExecution, state *cloudAg
 	}
 	return nil
 }
-
-// piModelStepCheckDisclosure verifies the server policy and the tool loadout the
-// worker assembled against what Go disclosed for this run.
 func piModelStepCheckDisclosure(state *cloudAgentRuntime, request PiModelStepRequest) error {
-	// 服务端策略是不可移除的强制层：Node 负责装配（策略前缀 + Harness 文件），
-	// 但**不允许**把策略整段丢掉或改写。没有这条校验时，一个缺陷或篡改的 worker
-	// 只要少发一段 system prompt，就能解除服务端对工具权限、能力边界与安全规则的约束 ——
-	// 而 Go 此前只校验了长度。
-	//
-	// 判据用"包含"而不是"前缀"：Node 的装配结果以服务端策略开头（见 system-prompt.ts
-	// 的 renderSystemPrompt），但先按包含校验可以容忍未来在策略前插入版本头等合法包装。
 	if policy := strings.TrimSpace(state.Canonical.SystemPrompt); policy != "" {
 		if !strings.Contains(request.Canonical.SystemPrompt, policy) {
 			return kernel.Forbidden("Pi 模型请求缺少服务端策略")
@@ -220,9 +190,6 @@ func piModelStepCheckDisclosure(state *cloudAgentRuntime, request PiModelStepReq
 	}
 	requestedNames := cloudAgentToolNames(request.Canonical.Tools)
 	for _, previous := range state.AdvertisedToolNames {
-		// A recovered batch may finish before the worker reads a fresh snapshot.
-		// Retired tools can leave the next model loadout only after that batch
-		// settles; current tools and all new calls retain normal disclosure checks.
 		if state.CallIndex >= len(state.Calls) && !cloudAgentRunAllowsTool(state, previous) {
 			continue
 		}
@@ -230,14 +197,11 @@ func piModelStepCheckDisclosure(state *cloudAgentRuntime, request PiModelStepReq
 			return kernel.Forbidden("Pi 模型请求不能移除已披露工具")
 		}
 	}
-	// 名字一致不等于同一份工具：同名不同参数结构足以让一次调用被服务端按另一套语义解读
-	// （例如只读工具被改写成带可写参数）。这里与 Go 目录逐字段比对参数结构。
 	if err := cloudAgentToolSchemaDrift(state.Canonical.Tools, request.Canonical.Tools); err != nil {
 		return kernel.Forbidden(err.Error())
 	}
 	return nil
 }
-
 func piModelStepMatchesFrozenTools(state *cloudAgentRuntime, requested []map[string]any) error {
 	expected := agentSchemasByName(cloudAgentToolsNamed(state.Canonical.Tools, cloudAgentNextAdvertisedToolNames(state)))
 	if len(requested) != len(expected) {
@@ -254,15 +218,12 @@ func piModelStepMatchesFrozenTools(state *cloudAgentRuntime, requested []map[str
 	}
 	return nil
 }
-
 func piModelStepRequestedToolsDisclosed(state *cloudAgentRuntime, request PiModelStepRequest) error {
 	allowed := map[string]bool{}
 	nextNames := state.AdvertisedToolNames
 	if len(nextNames) == 0 {
 		nextNames = cloudAgentToolNames(state.Canonical.Tools)
 	}
-	// Only concrete tools offered at this model boundary may enter the request.
-	// Repair scope remains a separate restriction on execution.
 	for _, tool := range cloudAgentToolsNamed(state.Canonical.Tools, nextNames) {
 		function, _ := tool["function"].(map[string]any)
 		allowed[stringField(function, "name")] = true
@@ -276,35 +237,16 @@ func piModelStepRequestedToolsDisclosed(state *cloudAgentRuntime, request PiMode
 	}
 	return nil
 }
-
-// piModelStepTaskInput projects the request for this provider envelope and builds
-// the model task input. It records the disclosed loadout and delivered images and
-// returns the model budget the step was sized against.
 func (s *Service) piModelStepTaskInput(run *model.CloudAgentExecution, state *cloudAgentRuntime, request *PiModelStepRequest) (map[string]any, cloudAgentContextBudget, error) {
 	request.Canonical.PromptCacheKey = cloudAgentPromptCacheKeyForRequest(state.Request.CanvasID, cloudAgentPromptCacheIdentity(cloudAgentCacheRequest(state), state.Policy), state.Canonical.SystemPrompt, request.Canonical.Tools)
 	request.Canonical.Messages = append(request.Canonical.Messages, state.callLimitFacts())
 	state.DisclosureVersion = cloudAgentToolDisclosureVersion
 	state.AdvertisedToolNames = cloudAgentToolNames(request.Canonical.Tools)
-	// 看图结果按参考素材水合：上下文里只有 `resource:<id>`，真实图片字节在**请求期**才进到
-	// referenceImages，不进检查点，也不要求上游能访问部署地址。
-	//
-	// 迁移前 Go 组装器会先水合请求里的资源引用；Pi 路径曾漏掉它。后果是
-	// provider.go 的 resolveAgentResourcePlaceholders 扫到 canonical 里的 `resource:`
-	// 却在 referenceImages 里找不到白名单条目，直接 BadAuthRequest("模型协议引用了未获准的
-	// 图片") —— 也就是"看过图之后的下一步必然失败"。
-	//
-	// 容量不足必须拒绝，不能为了满足上限把任何历史图片换成文字。
 	references, refErr := s.piModelStepImageReferences(run, state, &request.Canonical)
 	if refErr != nil {
-		// 水合失败按安全文案转成可见错误，由 worker 上报为运行失败，
-		// 不把资源 ID 或上游地址写进失败原因。
 		return nil, cloudAgentContextBudget{}, kernel.BadAuthRequest(cloudAgentSafeToolError(refErr))
 	}
-	// Project only in the provider request, after the complete transcript and vision batch.
 	request.Canonical.Messages = cloudAgentAppendReferenceContext(state.CreativeAnchor, request.Canonical.Messages)
-	// The Go vision ledger tracks images that reached this specific provider envelope,
-	// not merely images present in Pi history. Check the model's image limit before
-	// settling pending observations; all visual inputs remain intact.
 	deliveredNodes := deliveredImageNodeIDs(request.Canonical)
 	state.cloudAgentSettleImageDelivery(deliveredNodes, len(deliveredNodes))
 	remaining := int64(math.Floor(state.Request.Budget.MaxCredits * float64(billing.CreditScale)))
@@ -328,15 +270,6 @@ func (s *Service) piModelStepTaskInput(run *model.CloudAgentExecution, state *cl
 	}
 	return input, modelBudget, nil
 }
-
-// piModelStepVerifyContract 提示合同（Harness 身份）在首个模型步冻结，之后只比对。
-//
-// 为什么是"拒绝"而不是"用新的"：Node 只有当前磁盘上的 Harness，无法重建旧内容；
-// 静默换提示会让同一轮运行的系统提示中途改变，比明确失败更难排查。
-// 与工具 schema 漂移的既有处理一致（那一条也是 FatalWorkerError 明确停止）。
-//
-// 三条分支的区别只在合同版本：版本 2 的运行按冻结快照核验（首步连正文一起冻结），
-// 迁移前的运行保持原有"首个哈希胜出"的语义 —— 旧运行没有快照，不能因为升级被拒绝。
 func piModelStepVerifyContract(state *cloudAgentRuntime, request PiModelStepRequest, preflight bool) error {
 	if err := verifyPiSystemPromptSections(request); err != nil {
 		return err
@@ -375,20 +308,12 @@ func piModelStepVerifyContract(state *cloudAgentRuntime, request PiModelStepRequ
 	}
 	return nil
 }
-
-// piModelStepEnqueue admits the model task and returns the view of the persisted task.
 func (s *Service) piModelStepEnqueue(userID, runID, owner string, run *model.CloudAgentExecution, state *cloudAgentRuntime, input map[string]any) (*PiModelStepView, error) {
 	req := CreateTaskRequest{ProjectID: agentTaskProjectID(state.Request), Type: "canvas_text", Operation: cloudAgentStepOperation, Prompt: state.Request.Prompt, Model: state.Request.Model, LogicalModelID: state.Request.LogicalModelID, Input: input}
 	firstStep := cloudAgentAwaitingFirstStep(state)
-	// The recovery user entry is already durable in the Pi message tree when a
-	// retry is admitted. Clear one-shot nudges so later steps and restarts do not
-	// replay the same timeout/empty-output instruction.
 	state.PiNoToolTaskID, state.PiNoToolNudge = "", ""
 	state.PiModelFailureNudge = ""
 	if err := s.enqueueCloudAgentTask(run, state, req, nil); err != nil {
-		// 首步准入失败时运行仍停在 awaiting_first_step，本轮不会有任何模型调用：
-		// 必须当场给出确定终态并退还占位预留，而不是等看门狗超时把它当成"卡住"。
-		// CAS 冲突例外 —— 那说明另一方已经推进了这一行，不是准入失败。
 		if firstStep && !errors.Is(err, repository.ErrCreationConflict) {
 			if failErr := s.failCloudAgentFirstStepAdmission(run, state, err); failErr != nil && !errors.Is(failErr, repository.ErrCreationConflict) {
 				return nil, err
@@ -405,7 +330,6 @@ func (s *Service) piModelStepEnqueue(userID, runID, owner string, run *model.Clo
 	}
 	return s.PiModelStepView(userID, runID, owner, latest.ActiveTaskID)
 }
-
 func (s *Service) PiModelStepView(userID, runID, owner, taskID string) (*PiModelStepView, error) {
 	run, err := s.piAgentLeasedRun(userID, runID, owner)
 	if err != nil {
@@ -428,8 +352,6 @@ func (s *Service) PiModelStepView(userID, runID, owner, taskID string) (*PiModel
 	if err != nil {
 		return nil, err
 	}
-	// Worker 将 failed 查询结果作为终止信号，不一定再调用失败上报。
-	// 因此超时必须在返回任务状态前持久化整轮失败。
 	if cloudAgentTaskTerminal(task.Status) && cloudAgentStepTimedOut(task) {
 		if err := s.failCloudAgentStepTimeout(run, &state, task); err != nil {
 			return nil, err
@@ -445,7 +367,6 @@ func (s *Service) PiModelStepView(userID, runID, owner, taskID string) (*PiModel
 		if err := json.Unmarshal([]byte(task.ResultJSON), &output); err != nil {
 			return nil, err
 		}
-		// Count native reads before Worker filters them out of canvas batches.
 		if message := cloudAgentOutputViolation("", max(len(output.Calls), len(output.Legacy)), state.callLimits()); message != "" {
 			if err := s.failCloudAgent(run, &state, message); err != nil {
 				return nil, err
@@ -455,8 +376,6 @@ func (s *Service) PiModelStepView(userID, runID, owner, taskID string) (*PiModel
 	}
 	draft := state.ActiveTextDraft
 	if draft == "" {
-		// Legacy runs persisted the draft on the Task row before the runtime
-		// source became authoritative.
 		draft = task.TextDraft
 	}
 	view := &PiModelStepView{TaskID: task.ID, Status: string(task.Status), TextDraft: draft}
@@ -465,4 +384,181 @@ func (s *Service) PiModelStepView(userID, runID, owner, taskID string) (*PiModel
 		view.Error = task.Error
 	}
 	return view, nil
+}
+
+type cloudAgentTaskEnqueue struct {
+	documentsForStore  func(*repository.Repository) (canvasapp.AgentDocumentPort, error)
+	RegisterStoryboard func(*repository.Repository, *model.CloudAgentExecution, string, *cloudAgentMediaPlan, *model.Task) error
+	run                *model.CloudAgentExecution
+	state              *cloudAgentRuntime
+	req                CreateTaskRequest
+	media              *cloudAgentMediaPlan
+	prepared           *cloudAgentPreparedMedia
+	approvalID         string
+	generationID       string
+	prepare            *creationTaskPreparation
+	task               *model.Task
+	input              sessiontask.Input
+	contextPressure    *cloudAgentContextPressure
+	requestCanonical   canonicalAgentRequest
+	policy             platform.RuntimePolicySetting
+}
+
+func (s *Service) enqueueCloudAgentTask(run *model.CloudAgentExecution, state *cloudAgentRuntime, req CreateTaskRequest, media *cloudAgentMediaPlan) error {
+	if s == nil || run == nil || state == nil {
+		return sessiontask.ErrUnavailable
+	}
+	enqueue := &cloudAgentTaskEnqueue{run: run, state: state, req: req, media: media, documentsForStore: s.AgentCanvasDocumentPortForStore, RegisterStoryboard: s.registerCloudAgentStoryboardTask}
+	return sessiontask.Enqueue(sessiontask.EnqueuePorts{
+		Orders: func() (map[string]model.BillingOrder, error) {
+			return s.repo.BillingOrdersByTaskIDs(run.UserID, state.TaskIDs)
+		},
+		Exhausted:    func() error { return s.failCloudAgent(run, state, "Agent 累计预算已耗尽") },
+		PrepareMedia: func() (bool, error) { return s.prepareCloudAgentTaskEnqueueMedia(enqueue) },
+		Admit:        func(remaining int64) (bool, error) { return s.admitCloudAgentTaskEnqueue(enqueue, remaining) },
+		Atomic:       func(apply func() error) error { s.storageMu.Lock(); defer s.storageMu.Unlock(); return apply() },
+		Commit: func() error {
+			return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+				return enqueue.commit(current, repo, s.CommitTransactionTask)
+			})
+		},
+		RollbackMedia: func(cause error) error {
+			latest, err := s.repo.CloudAgent(run.UserID, run.ID)
+			if err != nil || latest.Revision != run.Revision {
+				return cause
+			}
+			fresh, err := cloudAgentDecode(latest)
+			if err != nil {
+				return err
+			}
+			return s.cloudAgentMediaError(latest, &fresh, "admission", false, false, cause)
+		},
+	}, sessiontask.Admission{Media: media != nil, MaxCredits: state.Request.Budget.MaxCredits, CreditScale: billing.CreditScale})
+}
+func (s *Service) prepareCloudAgentTaskEnqueueMedia(enqueue *cloudAgentTaskEnqueue) (bool, error) {
+	run, state := enqueue.run, enqueue.state
+	var approved *cloudAgentPreparedMedia
+	approvalID := ""
+	if state.Approval != nil {
+		approved = state.Approval.Prepared
+		approvalID = state.Approval.ID
+	}
+	choice, ok := canvasruntime.ChoosePrepared(enqueue.media.Prepared, approved, approvalID)
+	if !ok {
+		return true, s.cloudAgentMediaError(run, state, "admission", false, false, cpapp.CreationConflict("缺少已批准的生成准备态，请重新申请审批；未提交任务"))
+	}
+	enqueue.prepared = choice.Prepared
+	enqueue.approvalID = choice.ApprovalID
+	enqueue.generationID = choice.Prepared.GenerationID
+	refs, err := cloudAgentPreparedReferences(s.repo, run.UserID, choice.Prepared)
+	if err != nil {
+		return true, s.cloudAgentMediaError(run, state, "admission", false, false, err)
+	}
+	if enqueue.req.Input == nil {
+		enqueue.req.Input = map[string]any{}
+	}
+	for _, field := range canvasruntime.PreparedReferenceFields() {
+		delete(enqueue.req.Input, field)
+	}
+	for field, value := range refs {
+		enqueue.req.Input[field] = value
+	}
+	return false, nil
+}
+func (s *Service) admitCloudAgentTaskEnqueue(enqueue *cloudAgentTaskEnqueue, remaining int64) (bool, error) {
+	run, state := enqueue.run, enqueue.state
+	var route *pinnedLogicalRoute
+	if enqueue.prepared != nil {
+		route = enqueue.prepared.PinnedRoute
+	}
+	admitted, err := sessiontask.Admit(sessiontask.AdmitFacts{UserID: run.UserID, RunID: run.ID, Operation: enqueue.req.Operation,
+		GenerationID: enqueue.generationID, ApprovalID: enqueue.approvalID, TaskCount: len(state.TaskIDs), Remaining: remaining, Media: enqueue.media != nil, PinnedRoute: route}, sessiontask.AdmitPorts{
+		Create: func(admission *taskapp.Admission, preparation *taskapp.Preparation) (*model.Task, error) {
+			enqueue.prepare = preparation
+			enqueue.req.admission = admission
+			enqueue.req.creationPrepare = preparation
+			task, err := s.CreateTask(run.UserID, enqueue.req)
+			enqueue.task = task
+			return task, err
+		},
+		Failed:  func(err error) error { return s.cloudAgentTaskCreateFailure(enqueue, err) },
+		Protect: func(task *model.Task) (sessiontask.Input, error) { return s.protectCloudAgentTaskInput(enqueue) },
+		Pressure: func(raw json.RawMessage) error {
+			var canonical canonicalAgentRequest
+			if err := json.Unmarshal(raw, &canonical); err != nil {
+				return err
+			}
+			enqueue.requestCanonical = canonical
+			value := s.cloudAgentContextPressure(canonical, state.Request.Prompt, state.Request)
+			enqueue.contextPressure = &value
+			return nil
+		},
+		Policy: func() error {
+			policy, err := s.Platform().RuntimePolicy()
+			if err == nil {
+				enqueue.policy = policy
+			}
+			return err
+		},
+		MediaError: func(err error) error { return s.cloudAgentMediaError(run, state, "admission", false, false, err) },
+	})
+	if err != nil || admitted.Stopped {
+		return true, err
+	}
+	enqueue.task = admitted.Task
+	enqueue.prepare = admitted.Preparation
+	enqueue.input = admitted.Input
+	return false, nil
+}
+func (s *Service) cloudAgentTaskCreateFailure(enqueue *cloudAgentTaskEnqueue, cause error) error {
+	run, state := enqueue.run, enqueue.state
+	return sessiontask.CreateFailure(sessiontask.FailureFacts{Media: enqueue.media != nil, FirstStep: cloudAgentAwaitingFirstStep(state)}, sessiontask.FailurePorts{
+		Media:    func(err error) error { return s.cloudAgentMediaError(run, state, "admission", false, false, err) },
+		Refund:   func(err error) error { return s.failCloudAgentFirstStepAdmission(run, state, err) },
+		Conflict: func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) },
+		Log:      func(err error) { log.Printf("agent first-step admission refund: run=%s %v", run.ID, err) },
+		Fail:     func(err error) error { return s.failCloudAgent(run, state, cloudAgentSafeToolError(err)) },
+	}, cause)
+}
+func (s *Service) protectCloudAgentTaskInput(enqueue *cloudAgentTaskEnqueue) (sessiontask.Input, error) {
+	run, state, task := enqueue.run, enqueue.state, enqueue.task
+	requestedConfig, _ := enqueue.req.Input["config"].(map[string]any)
+	requested, err := json.Marshal(requestedConfig)
+	if err != nil {
+		return sessiontask.Input{}, err
+	}
+	input, err := sessiontask.ProtectInput(json.RawMessage(task.InputJSON), requested, enqueue.media != nil, sessiontask.InputPorts{
+		ValidateMedia: mediaflow.ValidateResolvedOptions,
+		Protect:       s.SettingsSecrets.ProtectTaskSecretsRaw,
+		MediaError:    func(err error) error { return s.cloudAgentMediaError(run, state, "admission", false, false, err) },
+	})
+	if err == nil && !input.Stopped {
+		task.InputJSON = string(input.Raw)
+	}
+	return input, err
+}
+
+// Shared checkpoint and wire conversion; rules and IO execute in their owners.
+func cloudAgentNodeMetadata(node map[string]any) map[string]any {
+	meta, _ := node["metadata"].(map[string]any)
+	if meta == nil {
+		meta = map[string]any{}
+		node["metadata"] = meta
+	}
+	return meta
+}
+func creationMaps(value any) []map[string]any {
+	switch values := value.(type) {
+	case []map[string]any:
+		return values
+	case []any:
+		out := []map[string]any{}
+		for _, entry := range values {
+			if object, ok := entry.(map[string]any); ok {
+				out = append(out, object)
+			}
+		}
+		return out
+	}
+	return []map[string]any{}
 }

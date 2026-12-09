@@ -4,18 +4,21 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	agentpreset "yingce/backend/internal/agent/preset"
+	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/agent/sessionpreset"
+	"yingce/backend/internal/agent/sessionskill"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
-
-	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/platform"
+	"yingce/backend/internal/repository"
+	"yingce/backend/internal/skills"
 )
-
-// 预算算式、派生字段与路由交集已迁 internal/agent/runtime；本文件只保留
-// "从请求/渠道/路由解析真实能力"这一层 app 编排，并把旧名字保持为薄调用。
 
 const (
 	defaultCloudAgentContextWindowTokens = agentruntime.DefaultContextWindowTokens
@@ -28,41 +31,27 @@ const (
 	cloudAgentCompactionPercent          = agentruntime.CompactionPercent
 )
 
-// cloudAgentContextBudget 仍是 app 内所有预算读数的类型名；定义与派生规则归 runtime。
 type cloudAgentContextBudget = agentruntime.ContextBudget
 
 func defaultCloudAgentContextBudget() cloudAgentContextBudget {
 	return agentruntime.DefaultBudget()
 }
-
-// cloudAgentOverheadTokens 是工具 schema / 协议包装与兜底轮的比例预留（窗口的 4%，夹在 4K–32K）。
 func cloudAgentOverheadTokens(contextWindow int) int {
 	return agentruntime.OverheadTokens(contextWindow)
 }
-
-// cloudAgentEffectiveOutputReserve uses the declared output ceiling, or a bounded
-// window-based request budget when no output ceiling has been declared.
 func cloudAgentEffectiveOutputReserve(text *generation.TextCapabilityConfig) int {
 	if text == nil {
 		return 0
 	}
 	return agentruntime.EffectiveOutputReserve(text.ContextWindowTokens, text.MaxOutputTokens)
 }
-
-// cloudAgentContextBudgetFor 由窗口与输出预留算出输入预算与压缩触发线。
 func cloudAgentContextBudgetFor(contextWindow, maxOutput int, source string) cloudAgentContextBudget {
 	return agentruntime.BudgetFor(contextWindow, maxOutput, source)
 }
-
-// cloudAgentContextBudgetForRequest 解析"下一次文本调用真正会用的预算"。
-// 解析不到真实能力时返回兜底默认预算（Configured=false），调用方据此退回字节兜底。
 func (s *Service) cloudAgentContextBudgetForRequest(req CloudAgentRequest) cloudAgentContextBudget {
 	if s == nil || s.repo == nil {
 		return defaultCloudAgentContextBudget()
 	}
-	// 保留我方的入口（内部走 cloudAgentResolvedContextBudget）：它多一条"逻辑模型按所有可用
-	// text 路由取窗口/输出交集"的路径与 IncludingDisabled 的渠道模型解析；上游这里是内联版，
-	// 只覆盖渠道模型那一支，取能力字段也没算 effectiveOutputReserve，合并后按我方为准。
 	if budget, ok := s.cloudAgentResolvedContextBudget(req); ok {
 		return budget
 	}
@@ -77,16 +66,6 @@ func (s *Service) cloudAgentContextBudgetForRequest(req CloudAgentRequest) cloud
 	}
 	return budget.Seal()
 }
-
-// cloudAgentResolvedContextBudget 是"能不能给出真实窗口"的判据入口。
-//
-//   - 逻辑模型：分别保留最小可用输入容量与最小输出上限。为什么取交集而不是
-//     "随便挑一条"：路由选择发生在上下文装配之后，装配按大窗口做、执行落到小窗口的路由时，
-//     请求会被上游直接拒（或者被悄悄截断）。窗口未知（0）的路由不参与；
-//     一条可用 text 路由都没有时返回 false，让调用方退回字节/条数兜底。
-//   - 渠道模型：任务行的 channel_model_id 在画布 Agent 上一直是空的（实测 82 个 agent 任务全为空），
-//     所以必须能从请求里的渠道 + 模型键兜底解析，否则模型窗口占比永远显示不出来、
-//     压缩判据也只能退回字节口径。
 func (s *Service) cloudAgentResolvedContextBudget(req CloudAgentRequest) (cloudAgentContextBudget, bool) {
 	if s == nil || s.repo == nil {
 		return cloudAgentContextBudget{}, false
@@ -121,9 +100,6 @@ func (s *Service) cloudAgentResolvedContextBudget(req CloudAgentRequest) (cloudA
 	}
 	return budget, true
 }
-
-// cloudAgentChannelTextCapability 解析这次调用所属**渠道模型**的文本能力。
-// 逻辑模型没有单一渠道模型，这里返回 nil（走路由交集那条路）。
 func (s *Service) cloudAgentChannelTextCapability(request CloudAgentRequest) *generation.TextCapabilityConfig {
 	if s == nil || s.repo == nil {
 		return nil
@@ -141,10 +117,6 @@ func (s *Service) cloudAgentChannelTextCapability(request CloudAgentRequest) *ge
 	}
 	return config.Text
 }
-
-// cloudAgentRouteIntersectionBudget 把可用路由归一成 runtime 的纯数字输入。
-// 取所有 text 路由中最小的可用输入容量，而不是分别取最小窗口与最小输出：
-// 两者落在不同路由时，小窗口会被高估，按高估预算装配的请求会被上游拒绝。
 func cloudAgentRouteIntersectionBudget(routes []logicalmodel.CachedLogicalRoute, normalize func(*model.ChannelModel) (*generation.ModelCapabilityConfig, error), stepOutput ...int) (cloudAgentContextBudget, bool) {
 	if normalize == nil {
 		return cloudAgentContextBudget{}, false
@@ -166,19 +138,15 @@ func cloudAgentRouteIntersectionBudget(routes []logicalmodel.CachedLogicalRoute,
 	}
 	return agentruntime.RouteIntersectionBudget(capacities, stepOutput...)
 }
-
 func cloudAgentEstimatedTokens(value []byte) int {
 	return agentruntime.EstimatedTokens(value)
 }
-
 func cloudAgentRequestEstimatedTokens(request *canonicalAgentRequest) (int, error) {
 	return agentruntime.EstimatedRequestTokens(request)
 }
-
 func cloudAgentContextBudgetMessage(budget cloudAgentContextBudget) string {
 	return agentruntime.BudgetMessage(budget)
 }
-
 func formatTokenCount(value int) string {
 	return agentruntime.FormatTokenCount(value)
 }
@@ -214,14 +182,12 @@ func stripCloudAgentPlanBlock(system string) string {
 	}
 	return system
 }
-
 func isCloudAgentRuntimeContextMessage(message map[string]any) bool {
 	if stringField(message, "role") != "user" {
 		return false
 	}
 	return stringField(message, cloudAgentContextSourceKey) == "runtime"
 }
-
 func stripCloudAgentRuntimeContext(messages []map[string]any) []map[string]any {
 	if len(messages) == 0 || !isCloudAgentRuntimeContextMessage(messages[len(messages)-1]) {
 		return messages
@@ -233,7 +199,6 @@ func stripCloudAgentRuntimeContext(messages []map[string]any) []map[string]any {
 	}
 	return messages[:len(messages)-1]
 }
-
 func attachCloudAgentPlan(canonical *canonicalAgentRequest, plan []cloudAgentPlanItem) {
 	if canonical == nil {
 		return
@@ -245,22 +210,19 @@ func attachCloudAgentPlan(canonical *canonicalAgentRequest, plan []cloudAgentPla
 	}
 	canonical.Messages = append(slices.Clone(canonical.Messages), cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextPlan, Items: plan}))
 }
-
 func cloudAgentPlanRequiresFirstApproval(state *cloudAgentRuntime, call cloudAgentCall) bool {
-	if state == nil || state.Approval != nil || len(state.Plan) != 0 || state.Request.readOnlyProfile || state.Request.PermissionMode != "request_approval" {
+	if state == nil || state.Approval != nil || len(state.Plan) != 0 || state.Request.ReadOnlyProfile || state.Request.PermissionMode != "request_approval" {
 		return false
 	}
 	_, ok := cloudAgentPlanApprovalPreview(call)
 	return ok
 }
-
 func skipRemainingCloudAgentCalls(runID string, state *cloudAgentRuntime) {
 	for index := state.CallIndex; index < len(state.Calls); index++ {
 		cloudAgentToolResult(runID, state, state.Calls[index], map[string]any{"skipped": true}, kernel.BadAuthRequest("本轮已结束（等待用户决定），该调用未执行"))
 	}
 	cloudAgentFlushPendingImages(state)
 }
-
 func cloudAgentCanonicalWithPlan(state *cloudAgentRuntime) canonicalAgentRequest {
 	canonical := state.Canonical
 	attachCloudAgentPlan(&canonical, state.Plan)
@@ -273,6 +235,340 @@ func textVisionSupported(config *generation.TextCapabilityConfig) bool {
 	if config.VisionSupported != nil {
 		return *config.VisionSupported
 	}
-	// Legacy capability JSON used maxImages as the only vision signal.
 	return config.References.MaxImages > 0
+}
+
+const (
+	cloudAgentPresetFileName    = agentpreset.FileName
+	cloudAgentPresetFileVersion = agentpreset.FileVersion
+)
+
+type cloudAgentPreset = agentpreset.Preset
+type cloudAgentPresetFile = agentpreset.File
+
+func cloudAgentParsePresetFile(raw string) (cloudAgentPresetFile, error) {
+	return agentpreset.ParseFile(raw)
+}
+func (s *Service) cloudAgentResolvePreset(userID string, snapshots []cloudAgentSkill, name string) (preset *cloudAgentPreset, sourceSkill string, reason string) {
+	projected, err := sessionPresetSnapshots(snapshots)
+	if err != nil {
+		return nil, "", err.Error()
+	}
+	return s.sessionPresetEngine().ResolvePreset(userID, projected, name)
+}
+func cloudAgentUnknownDeclaredTools(declared []string) []string {
+	return agentpreset.UnknownToolNames(declared, cloudAgentPlatformToolNames())
+}
+func cloudAgentOrderDeclaredTools(declared []string) []string {
+	return agentpreset.OrderToolNames(declared, CloudAgentSupportedToolNames())
+}
+func cloudAgentPresetPrewarmCommands(preset cloudAgentPreset, sourceSkill string) ([]string, error) {
+	return (&sessionpreset.Engine{}).PresetPrewarmCommands(preset, sourceSkill)
+}
+func cloudAgentPresetPrewarmCommand(item CloudAgentPrewarmTool, sourceSkill string) (string, error) {
+	return (&sessionpreset.Engine{}).PresetPrewarmCommand(item, sourceSkill)
+}
+func cloudAgentPresetPrewarmTools(commands []string, nodeTypes bool) []string {
+	return sessionpreset.PresetPrewarmTools(commands, nodeTypes)
+}
+
+const cloudAgentPresetSelfToken = "@self"
+
+func cloudAgentPresetNodeTypesPrewarm(nodeTypes []string) (CloudAgentPrewarmTool, bool) {
+	return sessionpreset.PresetNodeTypesPrewarm(nodeTypes)
+}
+func (s *Service) cloudAgentApplyPreset(userID string, req *CloudAgentRequest, lookupSkills []cloudAgentSkill, firstRun bool) error {
+	projected, err := sessionPresetSnapshots(lookupSkills)
+	if err != nil {
+		return err
+	}
+	return s.sessionPresetEngine().ApplyPreset(userID, req, projected, firstRun)
+}
+func cloudAgentPresetNameList(names []string, limit int) string {
+	return agentpreset.NameList(names, limit)
+}
+func cloudAgentUnavailablePresetTools(compiled map[string]bool, declared, prewarm []string) []string {
+	return agentpreset.Unavailable(compiled, declared, prewarm)
+}
+
+type cloudAgentPresetCompiler struct{ service *Service }
+
+func (cloudAgentPresetCompiler) SupportedTools() []string { return CloudAgentSupportedToolNames() }
+func (cloudAgentPresetCompiler) CompiledTools(req agentruntime.CloudAgentRequest) []string {
+	names := cloudAgentToolNameSet(req)
+	result := make([]string, 0, len(names))
+	for _, name := range CloudAgentSupportedToolNames() {
+		if names[name] {
+			result = append(result, name)
+		}
+	}
+	return result
+}
+func (p cloudAgentPresetCompiler) VisionEnabled(req agentruntime.CloudAgentRequest) bool {
+	return p.service != nil && p.service.cloudAgentVisionEnabled(req)
+}
+
+type cloudAgentPresetPrograms struct{}
+
+func (cloudAgentPresetPrograms) AppendCommand(source, command string) (string, error) {
+	return cloudAgentPrewarmProgramAppendCommand(source, command)
+}
+func (s *Service) sessionPresetEngine() *sessionpreset.Engine {
+	var files sessionpreset.Files
+	if s != nil && s.AgentSessionSkills != nil {
+		files = s.AgentSessionSkills
+	}
+	return &sessionpreset.Engine{Files: files, Tools: cloudAgentPresetCompiler{service: s}, Programs: cloudAgentPresetPrograms{}}
+}
+func sessionPresetSnapshots(snapshots []cloudAgentSkill) ([]sessionskill.Snapshot, error) {
+	raw, err := json.Marshal(snapshots)
+	if err != nil {
+		return nil, err
+	}
+	var result []sessionskill.Snapshot
+	err = json.Unmarshal(raw, &result)
+	return result, err
+}
+
+type sessionPresetNoFiles struct{}
+
+func (sessionPresetNoFiles) FrozenFile(string, sessionskill.Snapshot, string) (*skills.SkillPackageFileContent, error) {
+	return nil, sessionpreset.ErrUnavailable
+}
+
+type cloudAgentMainSessionSource = sessionpreset.MainSource
+
+func (s *Service) cloudAgentMainSessionPresets(userID string, snapshots []cloudAgentSkill) ([]cloudAgentMainSessionSource, []string, error) {
+	projected, err := sessionPresetSnapshots(snapshots)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.sessionPresetEngine().MainSessionPresets(userID, projected)
+}
+func cloudAgentMainSessionPresetOf(skillID string, mains []cloudAgentPreset) (cloudAgentPreset, bool, error) {
+	return sessionpreset.MainSessionPresetOf(skillID, mains)
+}
+func (s *Service) cloudAgentApplyMainSessionPreset(userID string, req *CloudAgentRequest, parentID string, snapshots []cloudAgentSkill) error {
+	projected, err := sessionPresetSnapshots(snapshots)
+	if err != nil {
+		return err
+	}
+	return s.sessionPresetEngine().ApplyMainSessionPreset(userID, req, parentID, projected)
+}
+func (s *Service) cloudAgentMergeMainSessionPreset(req *CloudAgentRequest, sources []cloudAgentMainSessionSource, notes []string, firstRun bool) error {
+	return s.sessionPresetEngine().MergeMainSessionPreset(req, sources, notes, firstRun)
+}
+func (s *Service) cloudAgentNarrowMainSessionTools(req *CloudAgentRequest) error {
+	return s.sessionPresetEngine().NarrowMainSessionTools(req)
+}
+func (s *Service) cloudAgentPresetFreeze(draft *cloudAgentRunDraft) error {
+	current, err := sessionPresetSnapshots(draft.skillSnapshots)
+	if err != nil {
+		return err
+	}
+	var extra []sessionskill.Snapshot
+	if draft.scope != nil {
+		extra, err = sessionPresetSnapshots(draft.scope.PresetLookupSnapshots)
+		if err != nil {
+			return err
+		}
+	}
+	frozen, err := s.sessionPresetEngine().Freeze(s.AgentSessionSkills, draft.userID, draft.parentID, &draft.req, current, extra)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(frozen)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, &draft.skillSnapshots); err != nil {
+		return err
+	}
+	draft.definition = cloudAgentPresetTrimDefinition(draft.definition, draft.req)
+	return nil
+}
+func (s *Service) cloudAgentMountPresetSources(draft *cloudAgentRunDraft, lookup []cloudAgentSkill) error {
+	current, err := sessionPresetSnapshots(draft.skillSnapshots)
+	if err != nil {
+		return err
+	}
+	available, err := sessionPresetSnapshots(lookup)
+	if err != nil {
+		return err
+	}
+	frozen, err := s.sessionPresetEngine().MountSources(s.AgentSessionSkills, draft.userID, current, available, draft.req.PresetSkills)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(frozen)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, &draft.skillSnapshots)
+}
+func cloudAgentToolGateReason(req CloudAgentRequest, name string) string {
+	if !cloudAgentPlatformToolNames()[name] {
+		return "（平台已不支持该工具）"
+	}
+	if !cloudAgentToolNameSet(req)[name] {
+		return "（本轮门控不可用：未绑定画布 / 未挂载技能 / 模型不支持看图等）"
+	}
+	return ""
+}
+func cloudAgentToolNameSet(req CloudAgentRequest) map[string]bool {
+	names := make(map[string]bool)
+	for _, tool := range compileCloudAgentToolsForRuntime(req, cloudAgentSkillRuntimeNative) {
+		function, _ := tool["function"].(map[string]any)
+		if name, _ := function["name"].(string); name != "" {
+			names[name] = true
+		}
+	}
+	return names
+}
+func validateCloudAgentDeclaredTools(req *CloudAgentRequest) (map[string]bool, error) {
+	engine := &sessionpreset.Engine{Files: sessionPresetNoFiles{}, Tools: cloudAgentPresetCompiler{}, Programs: cloudAgentPresetPrograms{}}
+	names, err := engine.ValidateDeclared(req)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]bool, len(names))
+	for _, name := range names {
+		result[name] = true
+	}
+	return result, nil
+}
+func cloudAgentPresetToolNames(names []string) []string {
+	return agentpreset.NormalizeToolNames(names)
+}
+func cloudAgentPresetMissingTools(preset cloudAgentPreset, tools []string) []string {
+	return agentpreset.MissingTools(preset.Tools, tools)
+}
+func cloudAgentPresetContains(names []string, want string) bool {
+	return agentpreset.Contains(names, want)
+}
+func cloudAgentRetiredToolName(name string) bool {
+	switch name {
+	case "spawn_subagent", "wait_subagents", "message_subagent", "subagent_status", "send_parent_message", "finish_subagent", "skill_read_file", "skill_search", "generate_media_batch":
+		return true
+	}
+	return false
+}
+func cloudAgentPresetDropRetiredTools(declared []string) (active, dropped []string) {
+	return agentpreset.DropRetired(declared, cloudAgentRetiredToolName)
+}
+func cloudAgentPresetAppendNote(existing, note string) string {
+	return agentpreset.AppendNote(existing, note)
+}
+func cloudAgentPresetTrimDefinition(definition AgentDefinition, req CloudAgentRequest) AgentDefinition {
+	if len(req.PresetTools) == 0 && req.TaskProfile == "" && req.PresetNote == "" {
+		return definition
+	}
+	definition.BusinessTools = agentpreset.FilterTools(definition.BusinessTools, req.PresetTools, []string{cloudAgentCanvasToolName, "canvas_get_state", "canvas_list_node_types"})
+	return definition
+}
+
+type cloudAgentReadBudget = agentruntime.ReadBudget
+type cloudAgentCallLimits agentruntime.CallLimits
+
+func (state *cloudAgentRuntime) readBudget() cloudAgentReadBudget {
+	return agentruntime.CallLimits(state.callLimits()).ReadBudget(state.ReadToolCalls)
+}
+func (state *cloudAgentRuntime) withReadBudget(result any) any {
+	fields, ok := result.(map[string]any)
+	if !ok {
+		return result
+	}
+	receipt := make(map[string]any, len(fields)+3)
+	for key, value := range fields {
+		receipt[key] = value
+	}
+	budget := state.readBudget()
+	receipt["readCallsUsed"], receipt["readCallsLimit"], receipt["readCallsRemaining"] = budget.ReadCallsUsed, budget.ReadCallsLimit, budget.ReadCallsRemaining
+	return receipt
+}
+func cloudAgentCallLimitsForPolicy(policy platform.RuntimeTaskPolicy) cloudAgentCallLimits {
+	return cloudAgentCallLimits{
+		ToolCallsPerStep:     policy.AgentMaxToolCallsPerStep,
+		ReadCallsPerRun:      policy.AgentMaxReadToolCallsPerRun,
+		StepsPerRun:          policy.AgentMaxStepsPerRun,
+		MutationCallsPerStep: 1,
+	}
+}
+func (limits cloudAgentCallLimits) withDefaults() cloudAgentCallLimits {
+	return cloudAgentCallLimits(agentruntime.CallLimits(limits).WithDefaults())
+}
+func (limits cloudAgentCallLimits) stepLimit(req CloudAgentRequest) int {
+	return agentruntime.CallLimits(limits).StepLimit(req.Budget.MaxSteps)
+}
+func (state *cloudAgentRuntime) callLimits() cloudAgentCallLimits {
+	if state == nil {
+		return (cloudAgentCallLimits{}).withDefaults()
+	}
+	return state.CallLimits.withDefaults()
+}
+func (state *cloudAgentRuntime) callLimitFacts() map[string]any {
+	limits := state.callLimits()
+	limits.StepsPerRun = limits.stepLimit(state.Request)
+	return cloudAgentRuntimeMessage(cloudAgentRuntimeContext{
+		Kind: cloudAgentRuntimeCallLimits, CallLimits: &limits, ReadToolCalls: state.ReadToolCalls,
+	})
+}
+
+// Shared checkpoint and wire conversion; rules and IO execute in their owners.
+
+func cloudAgentReadTool(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
+	if state == nil {
+		return nil, runops.ErrUnavailable
+	}
+	svc := firstService(services...)
+	var actual any
+	bind := func(fn func(cloudAgentCall) (any, error)) func(cloudAgentCall) (json.RawMessage, error) {
+		return func(c cloudAgentCall) (json.RawMessage, error) {
+			value, err := fn(c)
+			actual = value
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(value)
+		}
+	}
+	routes := runops.ReadToolFunctions{
+		"canvas_preflight": bind(func(c cloudAgentCall) (any, error) {
+			return cloudAgentHandleCanvasPreflight(repo, userID, state, c, services...)
+		}),
+		"director": bind(func(c cloudAgentCall) (any, error) {
+			return cloudAgentReadDirector(repo, userID, state, c, services...)
+		}),
+		"web_search":             bind(func(c cloudAgentCall) (any, error) { return cloudAgentReadWebSearch(svc, state, c) }),
+		"plan_update":            bind(func(c cloudAgentCall) (any, error) { return cloudAgentApplyPlanUpdate(state, c) }),
+		"ask_user":               bind(cloudAgentAskUser),
+		"canvas_list_node_types": bind(cloudAgentReadNodeTypes),
+		"canvas_list_assets":     bind(func(c cloudAgentCall) (any, error) { return cloudAgentReadMediaAssets(svc, repo, userID, state, c) }),
+		"shortplay_list_assets": bind(func(c cloudAgentCall) (any, error) {
+			return cloudAgentListShortplayAssets(repo, userID, state, c, services...)
+		}),
+		"canvas_read_content": bind(func(c cloudAgentCall) (any, error) {
+			return cloudAgentContentRead(repo, userID, state.Request.CanvasID, c)
+		}),
+		"canvas_search_nodes": bind(func(c cloudAgentCall) (any, error) {
+			return cloudAgentContentRead(repo, userID, state.Request.CanvasID, c)
+		}),
+		"canvas_get_state": bind(func(c cloudAgentCall) (any, error) {
+			return cloudAgentReadCanvasState(repo, userID, state, c, services...)
+		}),
+		"canvas": bind(func(c cloudAgentCall) (any, error) {
+			return cloudAgentReadCanvasCommand(repo, userID, state, c, services...)
+		}),
+		"storyboard": bind(func(c cloudAgentCall) (any, error) {
+			return cloudAgentReadStoryboardTool(repo, userID, state, c, services...)
+		}),
+		"canvas_read_batch_table": bind(func(c cloudAgentCall) (any, error) {
+			return cloudAgentReadBatchTable(repo, userID, state, c, services...)
+		}),
+		"model_list":         bind(func(c cloudAgentCall) (any, error) { return cloudAgentReadModels(svc, userID, state, c) }),
+		"task_get":           bind(func(c cloudAgentCall) (any, error) { return cloudAgentReadTask(repo, userID, state, c, services...) }),
+		"drama_read_episode": bind(func(c cloudAgentCall) (any, error) { return cloudAgentReadDramaEpisodeTool(svc, userID, state, c) }),
+	}
+	_, err := runops.DispatchReadTool(routes, call)
+	return actual, err
 }

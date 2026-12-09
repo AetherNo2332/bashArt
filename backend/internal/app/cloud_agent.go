@@ -5,80 +5,160 @@ import (
 	"encoding/json"
 	"errors"
 	"gorm.io/gorm"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/agent/sessioncontrol"
+	"yingce/backend/internal/agent/sessionmemory"
+	agentwake "yingce/backend/internal/agent/wake"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 
 const cloudAgentOperation = "cloud_agent"
 
+// These methods keep the existing canonical checkpoint and row-CAS authority
+// behind the composition root's session-control adapter.
+func (s *Service) RequireAgentControlRun(userID, runID string) error {
+	if s == nil || s.repo == nil {
+		return sessioncontrol.ErrUnavailable
+	}
+	_, err := s.cloudAgentRunRefFor(userID, runID)
+	return err
+}
+
+func (s *Service) ResolveAgentConversationBinding(userID string, selector AgentConversationSelector) (model.AgentConversationBinding, error) {
+	if s == nil {
+		return model.AgentConversationBinding{}, sessioncontrol.ErrUnavailable
+	}
+	return s.agentConversationBinding(userID, selector)
+}
+
+func (s *Service) AgentControlSnapshot(run *model.CloudAgentExecution, operation string) (sessioncontrol.Run, error) {
+	if s == nil || run == nil {
+		return sessioncontrol.Run{}, sessioncontrol.ErrUnavailable
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return sessioncontrol.Run{}, err
+	}
+	raw, err := json.Marshal(&state)
+	if err != nil {
+		return sessioncontrol.Run{}, err
+	}
+	return sessioncontrol.Run{Status: run.Status, Checkpoint: raw,
+		PermissionAllowed:     agentRunPermissionPermitted(&state, "request_approval"),
+		AutoPermissionAllowed: agentRunPermissionPermitted(&state, "auto")}, nil
+}
+
+func (s *Service) AuthorizeAgentControlRun(run *model.CloudAgentExecution) error {
+	if s == nil || run == nil {
+		return sessioncontrol.ErrUnavailable
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return err
+	}
+	return s.authorizeRegisteredAgentRun(run, &state)
+}
+
+func (s *Service) ApplyAgentControlDecision(run *model.CloudAgentExecution, decision sessioncontrol.Decision) error {
+	if s == nil || run == nil {
+		return sessioncontrol.ErrUnavailable
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return err
+	}
+	if err := cloudAgentApplyCheckpointChanges(&state, decision.Changes); err != nil {
+		return err
+	}
+	for _, event := range decision.Events {
+		var payload map[string]any
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			return err
+		}
+		state.event(run.ID, event.Kind, payload)
+	}
+	return cloudAgentSave(run, &state)
+}
+
+func (s *Service) AgentMediaSnapshot(run *model.CloudAgentExecution) (mediaflow.Run, error) {
+	if s == nil || run == nil {
+		return mediaflow.Run{}, mediaflow.ErrUnavailable
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return mediaflow.Run{}, err
+	}
+	raw, err := json.Marshal(&state)
+	if err != nil {
+		return mediaflow.Run{}, err
+	}
+	return mediaflow.Run{Identity: mediaflow.Identity{UserID: run.UserID, RunID: run.ID, Revision: run.Revision},
+		CanvasID: state.Request.CanvasID, ConversationID: run.ConversationID, Status: run.Status, Checkpoint: raw}, nil
+}
+
+func (s *Service) ApplyAgentMediaCommit(run *model.CloudAgentExecution, commit mediaflow.Commit) error {
+	if s == nil || run == nil {
+		return mediaflow.ErrUnavailable
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return err
+	}
+	if err := cloudAgentApplyCheckpointChanges(&state, commit.Changes); err != nil {
+		return err
+	}
+	for _, receipt := range commit.Receipts {
+		var result any
+		if len(receipt.Result) > 0 {
+			if err := json.Unmarshal(receipt.Result, &result); err != nil {
+				return err
+			}
+		}
+		cloudAgentRecordToolResult(run, &state, receipt.Call, result, receipt.Cause)
+	}
+	for _, event := range commit.Events {
+		var payload map[string]any
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			return err
+		}
+		state.event(run.ID, event.Kind, payload)
+	}
+	if len(commit.GenerationOutcomes) > 0 {
+		var outcomes []cloudAgentGenerationOutcome
+		if err := json.Unmarshal(commit.GenerationOutcomes, &outcomes); err != nil {
+			return err
+		}
+		if err := cloudAgentQueueGenerationNotice(&state, outcomes); err != nil {
+			return err
+		}
+	}
+	if commit.InvalidateCanvasRead {
+		cloudAgentInvalidateReadCache(&state)
+	}
+	if commit.Resume {
+		run.RuntimePhase, run.WaitKind, run.WaitID, run.WaitReason = "", "", "", ""
+	}
+	if commit.Status != "" {
+		run.Status = commit.Status
+	}
+	if commit.FailureMessage != "" {
+		run.FailureMessage = commit.FailureMessage
+	}
+	return cloudAgentSave(run, &state)
+}
+
 // A run is one immutable, durable model turn backed by a normal task. Subsequent
 // turns reference the previous run, not a mutable in-memory conversation. This
 // reuses transactional billing, worker leases, cancellation and text replay.
-type CloudAgentRequest struct {
-	AgentDefinitionID string              `json:"agentDefinitionId,omitempty"`
-	DramaEpisodeID    string              `json:"dramaEpisodeId,omitempty"`
-	Scope             *AgentBusinessScope `json:"scope,omitempty"`
-
-	ReasoningMode string `json:"reasoningMode,omitempty"`
-	CanvasID      string `json:"canvasId"`
-	Prompt        string `json:"prompt"`
-	Workflow      string `json:"workflow,omitempty"`
-
-	// ShortplayEnabled 由服务端在建 run 时按画布反查短剧作品后定格：只有短剧工作台的
-	// 集画布才披露 shortplay_asset / shortplay_list_assets，自由画布不占用工具目录预算。
-	ShortplayEnabled bool   `json:"shortplayEnabled,omitempty"`
-	Model            string `json:"model,omitempty"`
-	LogicalModelID   string `json:"logicalModelId,omitempty"`
-	ChannelID        string `json:"channelId,omitempty"`
-	ChannelModelKey  string `json:"channelModelKey,omitempty"`
-	// VisionEnabled is server-derived from the selected model input contract and persisted for the run.
-	VisionEnabled bool `json:"visionEnabled,omitempty"`
-	// MemoryMode 是建 run 时从用户记忆文件冻结的模式（auto / review / off），服务端推导，
-	// 客户端传入值一律被覆盖；为空或 off 时不暴露 memory_update，也不注入记忆快照。
-	MemoryMode string `json:"memoryMode,omitempty"`
-	// WebSearchEnabled is server-derived; no provider credentials enter the run.
-	WebSearchEnabled bool   `json:"webSearchEnabled,omitempty"`
-	PermissionMode   string `json:"permissionMode"`
-	// readOnlyProfile 是服务端从 Agent 配置冻结的内部只读态：它不是权限模式枚举值，
-	// 不进 wire / 指纹 / 缓存键；建 run 时由 definition.ReadOnly 写入，
-	// cloudAgentDecode 时从冻结目录重建。只读行为的所有判据都取这一态。
-	readOnlyProfile bool     `json:"-"`
-	SkillIDs        []string `json:"skillIds,omitempty"`
-	ContextScope    []string `json:"contextScope"`
-	FocusNodeIDs    []string `json:"focusNodeIds,omitempty"`
-	// SkillMountChange 显式声明续轮技能挂载变更；正文仍由 Worker 原生 read 按冻结授权读取。
-	// 首轮不承认（建 run 入口会拒绝）。见 cloud_agent_prewarm.go。
-	SkillMountChange *CloudAgentSkillMountChange `json:"skillMountChange,omitempty"`
-	// Prewarm 是创建方指定的首轮预执行程序（一段 canvas 只读命令），结果在首条模型
-	// 请求前由服务端执行并注入首轮上下文；续轮在 CreateCloudAgentRun 入口清空。
-	Prewarm CloudAgentPrewarmProgram `json:"prewarm,omitempty"`
-	// PrewarmItems 是服务端派生的内部只读预执行项（聚焦节点正文、nodeTypes 能力卡），
-	// 不进 wire、不进指纹，由建 run 路径派生。
-	PrewarmItems []CloudAgentPrewarmTool `json:"-"`
-	// TaskProfile / PresetTools / PresetSkills / PresetNote 是技能配方裁剪的冻结面：
-	// TaskProfile 按名在挂载技能里查配方，PresetTools 冻结扩展域工具声明，
-	// 声明随 scope declared 进 registry definitions，裁剪后仅暴露"基础集 ∪ 声明"。
-	TaskProfile  string   `json:"taskProfile,omitempty"`
-	PresetTools  []string `json:"presetTools,omitempty"`
-	PresetSkills []string `json:"presetSkills,omitempty"`
-	PresetNote   string   `json:"presetNote,omitempty"`
-	Budget       struct {
-		MaxCredits         float64 `json:"maxCredits"`
-		MaxGenerationTasks int     `json:"maxGenerationTasks,omitempty"`
-		MaxVideoSeconds    int     `json:"maxVideoSeconds,omitempty"`
-		// 0 = 请求不另设模型步数限制；仍受后台执行策略约束。正数夹到参数上界。
-		MaxSteps int `json:"maxSteps,omitempty"`
-	} `json:"budget"`
-	IdempotencyKey string `json:"idempotencyKey"`
-	// VisionEnabled 决定是否给模型暴露看图工具，由服务端在创建 run 时按渠道模型合同
-	// （text.references.maxImages > 0）重新推导并覆盖，客户端传入值一律被忽略；
-	// 必须持久化：工具授权校验每步都从落库状态重建，丢掉这个标记会让模型看得见工具
-	// 却被判为"未获本轮权限授权"。
-}
+type CloudAgentRequest = agentruntime.CloudAgentRequest
 
 type cloudAgentState struct {
 	Capabilities *AgentCapabilitySnapshot `json:"capabilities,omitempty"`
@@ -469,4 +549,38 @@ func cloudAgentContinuationHistory(history []providerTextMessage, state cloudAge
 		}
 	}
 	return history
+}
+
+// SaveLegacyCanvasDocument uses the same revision/history writer as creation.
+func (s *Service) SaveLegacyCanvasDocument(userID, id string, before, after json.RawMessage) error {
+	if s == nil || s.AgentCanvasDocuments == nil {
+		return canvasapp.ErrUnavailable
+	}
+	return s.AgentCanvasDocuments.SaveLegacyCanvasDocument(userID, id, before, after)
+}
+
+func (s *Service) workspaceSnapshotForUser(userID, canvasID string) (*model.AgentWorkspaceSnapshot, error) {
+	return s.AgentWorkspaceRuntime.SnapshotForUser(userID, canvasID)
+}
+func (s *Service) StartAgentWakeListener() {
+	if err := s.AgentWakeRuntime.Start(); err != nil {
+		slog.Error("agent wake start failed", "error", err)
+	}
+}
+func (s *Service) RestartAgentWakeListener(ctx context.Context) error {
+	return s.AgentWakeRuntime.Restart(ctx)
+}
+func (s *Service) StopAgentWakeListener(ctx context.Context) error {
+	return s.AgentWakeRuntime.Stop(ctx)
+}
+func (s *Service) currentAgentWakeHub() *agentwake.Hub { return s.AgentWakeRuntime.Current() }
+func (s *Service) AgentWakeSubscription(scope string) (<-chan model.AgentWakeEvent, int64, <-chan struct{}, func()) {
+	return s.AgentWakeRuntime.Subscribe(scope)
+}
+
+func (s *Service) AdminAgentMemoryDocuments(userID string, limit int) ([]AgentMemoryDocumentAdminView, error) {
+	if s == nil {
+		return nil, sessionmemory.ErrUnavailable
+	}
+	return sessionmemory.AdminDocuments(s.AgentSessionMemoryAdmin, s.memoryDocuments(), userID, limit)
 }

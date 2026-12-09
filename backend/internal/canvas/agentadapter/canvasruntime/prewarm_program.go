@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	agentprewarm "yingce/backend/internal/agent/prewarm"
+	agentruntime "yingce/backend/internal/agent/runtime"
 )
 
 // 4AI 基座没有 shortplay 的 internal/agent/tool 策略表；画布命令面工具名在
@@ -36,20 +37,7 @@ var cloudAgentPrewarmProgramSideEffects = map[string]string{
 
 // CloudAgentPrewarmProgram 是一段预执行程序（canvas 命令文本）。wire 形态与
 // 旧条目数组的拒绝规则在 internal/agent/prewarm；这里保留字段级错误翻译。
-type CloudAgentPrewarmProgram string
-
-func (p *CloudAgentPrewarmProgram) UnmarshalJSON(data []byte) error {
-	program, err := agentprewarm.ParseProgramTransport(data)
-	if err != nil {
-		var wire *agentprewarm.WireError
-		if errors.As(err, &wire) {
-			return CloudAgentFieldError(wire.Field, wire.Issue, wire.Message)
-		}
-		return err
-	}
-	*p = CloudAgentPrewarmProgram(program)
-	return nil
-}
+type CloudAgentPrewarmProgram = agentruntime.CloudAgentPrewarmProgram
 
 // CloudAgentPrewarmProgramStatement 是程序里的一条语句：解析出的步骤 + 它在程序里
 // 的行号（1 起）。

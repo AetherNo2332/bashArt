@@ -210,7 +210,7 @@ func TestStoryboardWorkflowLoadoutStaysStableAcrossBoundaries(t *testing.T) {
 	state.ActiveTaskID = ""
 	state.Calls = nil
 	state.Request.PermissionMode = "request_approval"
-	state.Request.readOnlyProfile = true
+	state.Request.ReadOnlyProfile = true
 	if !containsToolName(cloudAgentNextAdvertisedToolNames(&state), "storyboard") {
 		t.Fatal("read-only mode removed the unified read-capable storyboard tool")
 	}

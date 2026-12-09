@@ -2,6 +2,7 @@ package service
 
 import (
 	"yingce/backend/internal/access/modelaccess"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/announcement"
 	"yingce/backend/internal/app"
@@ -13,6 +14,8 @@ import (
 	"yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/billing"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/channeladmin"
 	creationplatform "yingce/backend/internal/creationplatform/application"
@@ -62,11 +65,11 @@ type (
 	BindProjectAssetImageRequest           = projectapplication.BindProjectAssetImageRequest
 	PaymentOrderQuery                      = payment.PaymentOrderQuery
 	PaymentReconciliationQuery             = payment.PaymentReconciliationQuery
-	CloudAgentRequest                      = app.CloudAgentRequest
+	CloudAgentRequest                      = agentruntime.CloudAgentRequest
 	CloudAgentRunViewOptions               = app.CloudAgentRunViewOptions
 	CloudAgentMediaSettings                = app.CloudAgentMediaSettings
-	CloudAgentUndoResult                   = app.CloudAgentUndoResult
-	CloudAgentCapabilitySet                = app.CloudAgentCapabilitySet
+	CloudAgentUndoResult                   = runops.UndoResult
+	CloudAgentCapabilitySet                = canvasruntime.CapabilitySet
 	APICallLogPage                         = analytics.LogPage
 	APICallLogQuery                        = analytics.LogQuery
 	AccountFileStorageUsage                = storage.AccountFileStorageUsage
@@ -366,5 +369,5 @@ type (
 	WorkflowField                          = generation.WorkflowField
 )
 
-var CloudAgentCapabilitySetInfo = app.CloudAgentCapabilitySetInfo
+var CloudAgentCapabilitySetInfo = canvasruntime.CapabilitySetInfo
 var CloudAgentSupportedToolNames = app.CloudAgentSupportedToolNames

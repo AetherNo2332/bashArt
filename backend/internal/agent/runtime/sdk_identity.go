@@ -4,14 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"yingce/backend/internal/agent/scope"
 )
 
 const SDKContractVersion = "agent-sdk/v1"
 
-type BusinessScope struct {
-	Type string `json:"type"`
-	ID   string `json:"id"`
-}
+type BusinessScope = scope.BusinessScope
 type RuleSnapshot struct {
 	Source   string `json:"source"`
 	Revision int64  `json:"revision"`

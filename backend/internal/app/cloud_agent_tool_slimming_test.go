@@ -13,7 +13,7 @@ func TestCloudAgentRetiredImageToolsAreNotCallable(t *testing.T) {
 		req.PermissionMode = permission
 		if permission == "read_only" {
 			req.PermissionMode = "request_approval"
-			req.readOnlyProfile = true
+			req.ReadOnlyProfile = true
 		}
 		for _, mode := range []string{cloudAgentSkillRuntimeLegacy, cloudAgentSkillRuntimeNative} {
 			names := cloudAgentToolNames(compileCloudAgentToolsForRuntime(req, mode))
@@ -25,7 +25,7 @@ func TestCloudAgentRetiredImageToolsAreNotCallable(t *testing.T) {
 		}
 	}
 	for _, name := range retired {
-		if containsToolName(CloudAgentSupportedToolNames(), name) || containsToolName(cloudAgentToolNames(CloudAgentToolSchemaArtifact().Tools), name) {
+		if containsToolName(CloudAgentSupportedToolNames(), name) || containsToolName(cloudAgentToolNames(backendToolArtifact().Tools), name) {
 			t.Fatalf("retired tool %s remains in the shared catalog", name)
 		}
 	}
@@ -48,7 +48,7 @@ func TestCloudAgentRetiredDirectorToolsAreNotCallable(t *testing.T) {
 		req.PermissionMode = permission
 		if permission == "read_only" {
 			req.PermissionMode = "request_approval"
-			req.readOnlyProfile = true
+			req.ReadOnlyProfile = true
 		}
 		for _, runtimeMode := range []string{cloudAgentSkillRuntimeLegacy, cloudAgentSkillRuntimeNative} {
 			names := cloudAgentToolNames(compileCloudAgentToolsForRuntime(req, runtimeMode))
@@ -79,7 +79,7 @@ func TestCloudAgentRetiredDirectorToolsAreNotCallable(t *testing.T) {
 		}
 	}
 	for _, name := range tools {
-		if containsToolName(CloudAgentSupportedToolNames(), name) || containsToolName(cloudAgentToolNames(CloudAgentToolSchemaArtifact().Tools), name) {
+		if containsToolName(CloudAgentSupportedToolNames(), name) || containsToolName(cloudAgentToolNames(backendToolArtifact().Tools), name) {
 			t.Fatalf("retired tool %s remains in the shared catalog", name)
 		}
 	}

@@ -65,7 +65,7 @@ func TestCloudAgentMigrationSnapshotConflictErrorClass(t *testing.T) {
 func TestCloudAgentMigrationToolRequest(t *testing.T) {
 	req := CloudAgentRequest{
 		ContextScope: []string{"canvas"}, MemoryMode: "review", VisionEnabled: true,
-		WebSearchEnabled: true, readOnlyProfile: true, PermissionMode: "request_approval",
+		WebSearchEnabled: true, ReadOnlyProfile: true, PermissionMode: "request_approval",
 		Scope: &AgentBusinessScope{Type: "drama", ID: "drama"},
 	}
 	request := cloudAgentToolRequest(req)
@@ -74,7 +74,7 @@ func TestCloudAgentMigrationToolRequest(t *testing.T) {
 	}
 	if !reflect.DeepEqual(request.ContextScope, req.ContextScope) || request.MemoryMode != req.MemoryMode ||
 		request.VisionEnabled != req.VisionEnabled || request.WebSearchEnabled != req.WebSearchEnabled ||
-		request.ReadOnlyProfile != req.readOnlyProfile || request.PermissionMode != req.PermissionMode || request.BusinessScopeType != "drama" {
+		request.ReadOnlyProfile != req.ReadOnlyProfile || request.PermissionMode != req.PermissionMode || request.BusinessScopeType != "drama" {
 		t.Fatalf("tool request lost frozen request facts: %+v", request)
 	}
 	req.ContextScope[0] = "changed"

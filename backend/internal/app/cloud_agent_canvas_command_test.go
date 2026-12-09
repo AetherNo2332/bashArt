@@ -389,7 +389,7 @@ func TestCanvasCommandApprovalReplayAndReadOnlyRejection(t *testing.T) {
 }
 
 func TestCanvasCommandExposedByToolPolicy(t *testing.T) {
-	readOnly := agentSchemasByName(compileCloudAgentTools(CloudAgentRequest{PermissionMode: "request_approval", readOnlyProfile: true, ContextScope: []string{"canvas"}}))
+	readOnly := agentSchemasByName(compileCloudAgentTools(CloudAgentRequest{PermissionMode: "request_approval", ReadOnlyProfile: true, ContextScope: []string{"canvas"}}))
 	auto := agentSchemasByName(compileCloudAgentTools(CloudAgentRequest{PermissionMode: "auto", ContextScope: []string{"canvas"}}))
 	if readOnly["canvas"] == nil || auto["canvas"] == nil {
 		t.Fatal("canvas 工具必须在只读与写入模式都披露")

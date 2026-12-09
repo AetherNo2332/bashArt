@@ -177,6 +177,9 @@ func prepareTaskServices(svc *service.Service, repo *repository.Repository, data
 	if err := prepareStep16Foundation(repo, svc, dataDir); err != nil {
 		return err
 	}
+	if err := prepareStep17AgentFoundation(repo, svc, dataDir); err != nil {
+		return err
+	}
 	analyticsRuntime, err := newStep14AnalyticsRuntime(repo, svc)
 	if err != nil {
 		return err
@@ -256,6 +259,9 @@ func prepareTaskExecutionServices(svc *service.Service, repo *repository.Reposit
 		return err
 	}
 	if err := prepareStep16TaskRuntime(step16TaskBootstrapOptions{Repository: repo, Service: svc, Generation: func() *step16GenerationRuntime { return execution }, AgentOperation: svc.AgentTaskModelOperation, AgentTimeoutMessage: svc.AgentTaskTimeoutMessage()}); err != nil {
+		return err
+	}
+	if err := prepareStep17MediaFoundation(repo, svc); err != nil {
 		return err
 	}
 	if err := initializeBuiltinCatalogs(svc, repo, dataDir); err != nil {

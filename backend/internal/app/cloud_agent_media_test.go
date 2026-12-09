@@ -655,7 +655,7 @@ func TestCloudAgentMediaDraftReuseLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			a.DraftRunID, a.SnapshotHash = "next-run", cloudAgentCanvasHash(doc)
-			_, _, _, err := cloudAgentMediaDocument(s.repo, "user", "agent-canvas", a)
+			_, _, _, err := cloudAgentMediaDocument(s.repo, "user", "agent-canvas", a, nil, s)
 			if (err == nil) != tc.allowed {
 				t.Fatalf("allowed=%v error=%v", tc.allowed, err)
 			}

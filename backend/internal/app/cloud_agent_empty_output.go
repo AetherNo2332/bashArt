@@ -1,12 +1,16 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"unicode/utf8"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/logicalmodel"
 
 	"strings"
 
@@ -302,3 +306,203 @@ func cloudAgentToolCallSummary(call cloudAgentCall) string {
 	}
 	return strings.TrimSpace(args.Summary)
 }
+
+type cloudAgentSelection struct {
+	ChannelModelID  string `json:"m,omitempty"`
+	LogicalModelID  string `json:"-"`
+	ChannelID       string `json:"-"`
+	ChannelModelKey string `json:"-"`
+}
+
+func cloudAgentModelQueryRequired(field, message string) error {
+	return mediaflow.ModelQueryRequired(field, message)
+}
+
+func (s *Service) issueCloudAgentSelectionID(userID string, selection cloudAgentSelection) (string, error) {
+	key, err := s.SettingsEncryptionKey()
+	if err != nil {
+		return "", err
+	}
+	return logicalmodel.IssueSelectionToken(userID, selection.ChannelModelID, key)
+}
+
+func (s *Service) resolveCloudAgentSelectionID(userID, token string, repos ...*repository.Repository) (cloudAgentSelection, error) {
+	runtime, err := s.cloudAgentSelectionRuntime(repos...)
+	if err != nil {
+		return cloudAgentSelection{}, err
+	}
+	selection, err := runtime.ResolveSelection(userID, token)
+	return cloudAgentSelection(selection), err
+}
+
+func (s *Service) cloudAgentSelectionRuntime(repos ...*repository.Repository) (*mediaflow.Runtime, error) {
+	if s == nil {
+		return nil, mediaflow.ErrUnavailable
+	}
+	if len(repos) > 0 && repos[0] != nil {
+		if s.AgentMediaForStore == nil {
+			return nil, mediaflow.ErrUnavailable
+		}
+		return s.AgentMediaForStore(repos[0])
+	}
+	if s.AgentMedia == nil {
+		return nil, mediaflow.ErrUnavailable
+	}
+	return s.AgentMedia, nil
+}
+
+func (s *Service) ResolveAgentCanvasSplitSelection(userID, token string) (runops.SplitSelection, error) {
+	runtime, err := s.cloudAgentSelectionRuntime()
+	if err != nil {
+		return runops.SplitSelection{}, err
+	}
+	selection, err := runtime.ResolveSelection(userID, token)
+	if err != nil {
+		return runops.SplitSelection{}, err
+	}
+	return runops.SplitSelection{LogicalModelID: selection.LogicalModelID, ChannelID: selection.ChannelID, ModelKey: selection.ChannelModelKey}, nil
+}
+
+func (s *Service) resolveCloudAgentSelectionRecord(userID, recordID string, repos ...*repository.Repository) (cloudAgentSelection, error) {
+	runtime, err := s.cloudAgentSelectionRuntime(repos...)
+	if err != nil {
+		return cloudAgentSelection{}, err
+	}
+	selection, err := runtime.ResolveSelectionRecord(userID, recordID)
+	return cloudAgentSelection(selection), err
+}
+
+func (s *Service) signCloudAgentSelection(payload string) (string, error) {
+	key, err := s.SettingsEncryptionKey()
+	if err != nil {
+		return "", err
+	}
+	return logicalmodel.SignSelectionPayload(payload, key), nil
+}
+
+var cloudAgentCanvasMediaInputIDs = canvasruntime.CloudAgentCanvasMediaInputIDs
+
+var cloudAgentCanvasTextInputIDs = canvasruntime.CloudAgentCanvasTextInputIDs
+
+var cloudAgentSafeMediaTaskError = canvasruntime.CloudAgentSafeMediaTaskError
+
+var cloudAgentSafeUserMessage = canvasruntime.CloudAgentSafeUserMessage
+
+var cloudAgentModelFailure = canvasruntime.CloudAgentModelFailure
+
+type CloudAgentMediaSettings struct {
+	ImageResolution            string `json:"imageResolution,omitempty"`
+	ImageParameters            string `json:"imageParameters,omitempty"`
+	DurationSeconds            *int   `json:"durationSeconds,omitempty"`
+	VideoGenerateAudio         *bool  `json:"videoGenerateAudio,omitempty"`
+	VideoWatermark             *bool  `json:"videoWatermark,omitempty"`
+	VideoArkPrivateAssetUpload *bool  `json:"videoArkPrivateAssetUpload,omitempty"`
+	LogicalModelID             string `json:"logicalModelId,omitempty"`
+	ChannelID                  string `json:"channelId,omitempty"`
+	ChannelModelKey            string `json:"channelModelKey,omitempty"`
+	Size                       string `json:"size"`
+	Quality                    string `json:"quality"`
+}
+
+func (s *Service) updateCloudAgentMediaApproval(repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, settings CloudAgentMediaSettings) error {
+	if s == nil || s.AgentMediaForStore == nil {
+		return mediaflow.ErrUnavailable
+	}
+	runtime, err := s.AgentMediaForStore(repo)
+	if err != nil {
+		return err
+	}
+	if runtime == nil {
+		return mediaflow.ErrUnavailable
+	}
+	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
+	if err != nil {
+		return err
+	}
+	commit, err := runtime.EditBoundApproval(snapshot, mediaflow.CloudAgentMediaSettings(settings))
+	if err != nil {
+		return err
+	}
+	return cloudAgentApplyCheckpointChanges(state, commit.Changes)
+}
+
+func validateCloudAgentResolvedMediaOptions(requested, resolved map[string]any) error {
+	before, err := json.Marshal(requested)
+	if err != nil {
+		return err
+	}
+	after, err := json.Marshal(resolved)
+	if err != nil {
+		return err
+	}
+	return mediaflow.ValidateResolvedOptions(before, after)
+}
+
+var cloudAgentModelSelectionDescription = cloudAgentToolText("model_selection")
+
+var cloudAgentModelSelectionProvided = logicalmodel.SelectionProvided
+
+func (s *Service) applyCloudAgentProjectDefaultModel(run *model.CloudAgentExecution, state *cloudAgentRuntime, raw string, a *cloudAgentMediaArgs) (bool, error) {
+	if s == nil || run == nil || state == nil || a == nil {
+		return false, mediaflow.ErrUnavailable
+	}
+	if cloudAgentModelSelectionProvided(raw) {
+		return false, nil
+	}
+	if s.AgentMedia == nil {
+		return false, mediaflow.ErrUnavailable
+	}
+	args, err := cloudAgentMediaDomainArgs(*a)
+	if err != nil {
+		return false, err
+	}
+	args.Mode = strings.ToLower(strings.TrimSpace(args.Mode))
+	next, used, err := s.AgentMedia.ProjectDefault(mediaflow.Run{Identity: mediaflow.Identity{UserID: run.UserID, RunID: run.ID}, CanvasID: state.Request.CanvasID}, raw, args)
+	if err != nil {
+		return false, err
+	}
+	return used, cloudAgentMediaAdoptDomainArgs(a, next)
+}
+
+func (s *Service) cloudAgentMediaModelName(a cloudAgentMediaArgs) (string, error) {
+	if s == nil || s.AgentMedia == nil {
+		return "", mediaflow.ErrUnavailable
+	}
+	args, err := cloudAgentMediaDomainArgs(a)
+	if err != nil {
+		return "", err
+	}
+	return s.AgentMedia.ModelName(args)
+}
+
+func (s *Service) validateCloudAgentModelSelection(userID, raw string, a *cloudAgentMediaArgs, flags ...bool) error {
+	if a == nil {
+		return mediaflow.ErrUnavailable
+	}
+	args, err := cloudAgentMediaDomainArgs(*a)
+	if err != nil {
+		return err
+	}
+	var runtime *mediaflow.Runtime
+	if s != nil {
+		runtime = s.AgentMedia
+	}
+	next, err := runtime.ValidateSelection(userID, raw, args, len(flags) > 0 && flags[0])
+	if err != nil {
+		return err
+	}
+	return cloudAgentMediaAdoptDomainArgs(a, next)
+}
+
+func validateCloudAgentResolvedSelection(a *cloudAgentMediaArgs) error {
+	if a == nil {
+		return mediaflow.ErrUnavailable
+	}
+	args, err := cloudAgentMediaDomainArgs(*a)
+	if err != nil {
+		return err
+	}
+	return mediaflow.ValidateResolvedSelection(args)
+}
+
+var cloudAgentCanvasComposePrompt = canvasruntime.CloudAgentCanvasComposePrompt

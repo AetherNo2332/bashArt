@@ -16,8 +16,8 @@ import (
 // 的工具表里没有它的 schema，运行期的审批/执行分派也没有它的分支，于是模型永远看不到这个工具，
 // 而全套测试仍然全绿。这类退化必须在 CI 立刻变红。
 //
-// 实现方式与取舍：`executeCloudAgentToolCall` 的分派是写在事务闭包里的 switch，没有可注入的
-// 分派表，无法用纯行为断言覆盖"这个工具名有没有分支"；因此这里**用 go/ast 读源码**
+// 实现方式与取舍：执行分派由 Pi 接线、sessiontools 路由和 canvas owner 共同承担，
+// 没有统一可注入的分派表；因此这里**用 go/ast 读真实 owner 的分派函数源码**
 // 抽取三条集合，再做集合断言（用户已允许在结构做不到纯断言时退一步做源码级断言）。
 // 读源码的好处是它检查的正是"分派有没有写"，而不会被运行期提前 return 掩盖。
 func TestCloudAgentToolTableMatchesRuntimeDispatch(t *testing.T) {
@@ -27,7 +27,7 @@ func TestCloudAgentToolTableMatchesRuntimeDispatch(t *testing.T) {
 	for _, req := range []CloudAgentRequest{
 		{PermissionMode: "auto", ContextScope: []string{"canvas"}},
 		{PermissionMode: "request_approval", ContextScope: []string{"canvas"}},
-		{PermissionMode: "request_approval", ContextScope: []string{"canvas"}, readOnlyProfile: true},
+		{PermissionMode: "request_approval", ContextScope: []string{"canvas"}, ReadOnlyProfile: true},
 	} {
 		for _, tool := range cloudAgentTools(req) {
 			supported = append(supported, stringField(tool["function"].(map[string]any), "name"))
@@ -85,7 +85,7 @@ func TestCloudAgentToolTableMatchesRuntimeDispatch(t *testing.T) {
 func cloudAgentRegisteredToolNames(t *testing.T) []string {
 	t.Helper()
 	file := parseCloudAgentFile(t, "../canvas/agentadapter/canvasruntime/tool_compile.go")
-	batch := parseCloudAgentFile(t, "cloud_agent_batch_tool_compile.go")
+	batch := parseCloudAgentFile(t, "../canvas/agentadapter/canvasruntime/canvas_batch_catalog.go")
 	file.Decls = append(file.Decls, batch.Decls...)
 	names := map[string]bool{}
 	ast.Inspect(file, func(node ast.Node) bool {
@@ -139,7 +139,7 @@ func cloudAgentToolAddCall(call *ast.CallExpr) bool {
 // cloudAgentCanvasWriteToolNames 收集 cloudAgentCanvasWriteTool 的 case 字面量。
 func cloudAgentCanvasWriteToolNames(t *testing.T) []string {
 	t.Helper()
-	file := parseCloudAgentFile(t, "cloud_agent_tools.go")
+	file := parseCloudAgentFile(t, "../canvas/agentadapter/canvasruntime/canvas_tool_rules.go")
 	names := map[string]bool{}
 	ast.Inspect(file, func(node ast.Node) bool {
 		decl, ok := node.(*ast.FuncDecl)
@@ -155,44 +155,44 @@ func cloudAgentCanvasWriteToolNames(t *testing.T) []string {
 	return sortedKeys(names)
 }
 
-// cloudAgentDispatchedToolNames 收集运行期两条分派路径覆盖的工具名：
-// executeCloudAgentToolCall（含审批预演、主执行 switch 与媒体/看图等特例分支）与
-// cloudAgentReadTool（默认读取分派）。
+// cloudAgentDispatchedToolNames 只扫描真实分派函数，不把工具分类表或支持集合当作执行证据。
+// Step17 将按工具名的路由拆到 sessiontools 和 canvasruntime；app 保留消费端接线、
+// 默认读取和会话分派。selector 明确每个 owner 的工具名表达式，避免收集其他状态分支。
 func cloudAgentDispatchedToolNames(t *testing.T) []string {
 	t.Helper()
 	names := map[string]bool{}
-	// 写工具审批与执行分派按职责拆在两个文件里：整份文件的函数都算分派，读取分派仍只看 cloudAgentReadTool。
-	for _, file := range []string{"cloud_agent_tool_dispatch.go", "cloud_agent_write_approval.go"} {
-		parsed := parseCloudAgentFile(t, file)
-		found := false
-		for _, decl := range parsed.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
-				found = found || fn.Name.Name == "executeCloudAgentToolCallAttempt" || fn.Name.Name == "requestCloudAgentWriteApproval"
-				collectToolNameBranches(fn.Body, names)
-			}
-		}
-		if !found {
-			t.Fatalf("%s 里找不到工具执行或审批分派入口：分派实现被重命名或搬走了，守卫需要同步更新", file)
-		}
-	}
 	for _, target := range []struct {
-		file string
-		fn   string
+		file     string
+		fn       string
+		selector string
 	}{
-		{"cloud_agent_read_tool.go", "cloudAgentReadTool"},
-		{"cloud_agent_conversation.go", "dispatchCloudAgentConversationTool"},
+		{"cloud_agent_pi_turn.go", "routeCloudAgentToolCall", ""},
+		{"../canvas/agentadapter/runops/approval_request.go", "RequestWriteApproval", ""},
+		{"../canvas/agentadapter/runops/read_dispatch.go", "DispatchReadTool", ""},
+		{"cloud_agent_pi_snapshot.go", "dispatchCloudAgentConversationTool", ""},
+		{"../agent/sessiontools/dispatch.go", "SelectRoute", "f.Name"},
+		{"../agent/sessiontools/dispatch.go", "AdmittedRoute", "f.Name"},
+		{"../agent/sessiontools/checkpoint.go", "SelectControl", "name"},
+		{"../agent/sessiontools/checkpoint.go", "CheckpointTool", "name"},
+		{"../canvas/agentadapter/canvasruntime/session_dispatch.go", "ClassifyWriteTool", "name"},
 	} {
 		file := parseCloudAgentFile(t, target.file)
 		found := false
-		ast.Inspect(file, func(node ast.Node) bool {
+		for _, node := range file.Decls {
 			decl, ok := node.(*ast.FuncDecl)
 			if !ok || decl.Name.Name != target.fn || decl.Body == nil {
-				return true
+				continue
 			}
 			found = true
-			collectToolNameBranches(decl.Body, names)
-			return false
-		})
+			branches := map[string]bool{}
+			collectToolNameBranches(decl.Body, branches, target.selector)
+			if len(branches) == 0 {
+				t.Fatalf("%s 的 %s 没有工具名分派分支：守卫需要同步更新", target.file, target.fn)
+			}
+			for name := range branches {
+				names[name] = true
+			}
+		}
 		if !found {
 			t.Fatalf("%s 里找不到 %s：分派实现被重命名或搬走了，守卫需要同步更新", target.file, target.fn)
 		}
@@ -203,21 +203,20 @@ func cloudAgentDispatchedToolNames(t *testing.T) []string {
 	return sortedKeys(names)
 }
 
-// collectToolNameBranches 收集两处分派写法涉及的工具名字面量：
-//   - `call.Function.Name == "x"`（含嵌套在 && / || 里的）
-//   - `switch call.Function.Name { case "x", "y": … }`
-func collectToolNameBranches(body *ast.BlockStmt, out map[string]bool) {
+// collectToolNameBranches 收集工具名相等比较和 switch case 中的字面量。
+// selector 为空时匹配 X.Function.Name，否则只匹配指定的 owner 参数表达式。
+func collectToolNameBranches(body *ast.BlockStmt, out map[string]bool, selector string) {
 	ast.Inspect(body, func(node ast.Node) bool {
 		switch typed := node.(type) {
 		case *ast.BinaryExpr:
 			if typed.Op != token.EQL {
 				return true
 			}
-			if literal, ok := comparedToolName(typed); ok {
+			if literal, ok := comparedToolName(typed, selector); ok {
 				out[literal] = true
 			}
 		case *ast.SwitchStmt:
-			if !isFunctionNameSelector(typed.Tag) {
+			if !isCloudAgentToolNameExpression(typed.Tag, selector) {
 				return true
 			}
 			for _, item := range typed.Body.List {
@@ -232,10 +231,10 @@ func collectToolNameBranches(body *ast.BlockStmt, out map[string]bool) {
 	})
 }
 
-// comparedToolName 判断 `X == "name"` 形式里 X 是不是 `…Function.Name`，返回字面量。
-func comparedToolName(binary *ast.BinaryExpr) (string, bool) {
+// comparedToolName 判断相等比较的一端是否是当前分派函数的工具名表达式。
+func comparedToolName(binary *ast.BinaryExpr, selector string) (string, bool) {
 	for _, pair := range [][2]ast.Expr{{binary.X, binary.Y}, {binary.Y, binary.X}} {
-		if !isFunctionNameSelector(pair[0]) {
+		if !isCloudAgentToolNameExpression(pair[0], selector) {
 			continue
 		}
 		if literal, ok := pair[1].(*ast.BasicLit); ok && literal.Kind == token.STRING {
@@ -243,6 +242,21 @@ func comparedToolName(binary *ast.BinaryExpr) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func isCloudAgentToolNameExpression(node ast.Node, selector string) bool {
+	if selector == "" {
+		return isFunctionNameSelector(node)
+	}
+	if ident, ok := node.(*ast.Ident); ok {
+		return ident.Name == selector
+	}
+	if field, ok := node.(*ast.SelectorExpr); ok {
+		if receiver, ok := field.X.(*ast.Ident); ok {
+			return receiver.Name+"."+field.Sel.Name == selector
+		}
+	}
+	return false
 }
 
 // isFunctionNameSelector 判断表达式是否是 `X.Function.Name`（工具调用名的统一读法）。

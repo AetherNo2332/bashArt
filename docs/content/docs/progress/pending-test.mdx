@@ -3,6 +3,16 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · Agent 会话、画布与媒体宿主抽取（Step 17）
+
+- 本批全部 83 个原 app 生产文件迁出，清单 119 → 36；普通架构额度 242 → 228，仅删除 14 项，新增/增长为 0。精确删除及 Step18 剩余清单见 `docs/design/pr9-step17-agent-extraction.md`。
+
+- 通用调度、消息、身份、技能、会话历史与事件规则归入 Agent 能力包；画布、导演、分镜、媒体与视觉规则归入所属业务适配器。组合根绑定配置好的仓储、权限、模型、配额和共享取消注册表，缺失端口拒绝执行。
+- 媒体 mutation 与完成事件写回同一事务中的当前运行记录，再合并媒体操作持有的字段；checkpoint 采用比较原值的字段补丁，保留新 canonical 消息、事件和进程内状态。错误分类保留原 unwrap 链与冲突 sentinel 身份。
+- [ ] 最终本地提交在 VM3 完成改动文件 gofmt、architecture/check-architecture-baseline、跨版本基线、全仓 vet 与 build（并发 4）；精确提交与结果由本批回执记录。handler service 棘轮保持 0，不增加或迁移架构豁免，禁止 push。
+- [ ] Step 18 清零剩余核心 Pi/Run/Recovery/Context、Service 和 service 别名后，统一执行业务回归与 PostgreSQL/SIGTERM 验收。覆盖审批 pending/mismatch/Allowed 次序、读账本与 snapshot token、媒体计费及画布原子写入、完成事件累计与回滚、取消/关闭竞争、会话技能和记忆隔离、消息/唤醒重放与 SSE。
+- [ ] 原测试保留断言并适配真实 owner；当前快速检查仅确认类型与静态边界，不能确认裸 `service.New` fixture 已完成生产同型 bootstrap。最终运行测试前须补齐 fixture 领域注入，不能以跳过断言或宽松默认实例掩盖缺失端口。
+
 ## PR #9 · 任务、Provider、工作流与文本执行领域抽取（Step 16）
 
 - 49 个非 Agent / Service 的旧 app 生产文件迁出，文件清单 168 → 119；剩余为 cloud_agent 97、agent 20 及 Service 2 个文件，handler service 棘轮保持 0。

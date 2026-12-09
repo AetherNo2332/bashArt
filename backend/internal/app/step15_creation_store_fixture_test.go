@@ -15,7 +15,6 @@ import (
 
 	"gorm.io/gorm"
 	taskmod "yingce/backend/internal/task"
-	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
 
 type step15CreationStore struct {
@@ -117,11 +116,11 @@ func (s step15CreationStore) CommitCreationTask(task *model.Task, order *model.B
 	return step15CreationError(s.Repository.CreateTaskWithActiveLimit(task, policy.Task.ActiveTaskLimit))
 }
 func step15StrictCanvasCommands(repo *repository.Repository, svc *Service) (*commands.Service, error) {
-	a, e := canvasadapter.NewAuthorizer(canvasadapter.AuthorizerOptions{Repository: repo})
-	if e != nil {
-		return nil, e
+	host, err := newStep17CanvasHostForService(repo, svc)
+	if err != nil {
+		return nil, err
 	}
-	return commands.NewServiceStrict(repo, commands.ServiceOptions{Authorize: canvasadapter.CommandAuthorizer(a), Validation: svc.CanvasCommandValidation})
+	return host.strictCommands(repo)
 }
 func (s step15CreationStore) CreateCreationCanvas(principal identity.Principal, id, title string, raw json.RawMessage) error {
 	cs, e := step15StrictCanvasCommands(s.Repository, s.svc)

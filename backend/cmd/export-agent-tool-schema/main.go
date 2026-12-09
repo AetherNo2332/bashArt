@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -13,7 +14,14 @@ import (
 func main() {
 	output := flag.String("output", "", "destination JSON file; stdout when omitted")
 	flag.Parse()
-	body, err := json.MarshalIndent(service.CloudAgentToolSchemaArtifact(), "", "  ")
+	raw, err := service.CloudAgentToolSchemaArtifact()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	var formatted bytes.Buffer
+	err = json.Indent(&formatted, raw, "", "  ")
+	body := formatted.Bytes()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

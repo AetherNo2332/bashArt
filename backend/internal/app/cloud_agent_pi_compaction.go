@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"yingce/backend/internal/canvas/agentadapter/runops"
+	"yingce/backend/internal/platform"
+	"yingce/backend/internal/shortplay"
 
 	"yingce/backend/internal/agentcontext"
 	"yingce/backend/internal/kernel"
@@ -448,4 +451,74 @@ func piCompactionViewFromEntry(entry piCompactionEntry, revision int64) *PiConte
 		CheckpointDigest: details.CheckpointDigest, SessionRevision: revision,
 		Details: map[string]any{"protocolVersion": details.ProtocolVersion, "operationId": details.OperationID,
 			"sourceDigest": details.SourceDigest, "checkpointDigest": details.CheckpointDigest}}
+}
+
+// Shared checkpoint and wire conversion; rules and IO execute in their owners.
+
+type shortplayAgentAsset = shortplay.AgentAsset
+
+func cloudAgentListShortplayAssets(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
+	if state == nil || strings.TrimSpace(state.Request.CanvasID) == "" {
+		return nil, kernel.BadAuthRequest("短剧资产工具需要当前画布")
+	}
+	port, err := agentBusinessRead(firstService(services...), repo)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := port.ListShortplayAssets(userID, state.Request.CanvasID, call.Function.Arguments)
+	if err != nil {
+		return nil, err
+	}
+	var result map[string]any
+	if err = json.Unmarshal(raw, &result); err != nil {
+		return nil, err
+	}
+	var fields struct {
+		Assets []shortplay.AgentAsset `json:"assets"`
+	}
+	if err = json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	result["assets"] = fields.Assets
+	return result, nil
+}
+func (s *Service) applyCloudAgentShortplayAsset(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ platform.RuntimePolicySetting, _ ...*shortplay.Service) (any, error) {
+	port, err := agentBusinessRead(s, repo)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := port.ApplyShortplayAsset(userID, canvasID, call.Function.Arguments)
+	if err != nil {
+		return nil, err
+	}
+	value, err := canvasRuleResult(raw, nil)
+	if err != nil {
+		return nil, err
+	}
+	var wire struct {
+		AssetID *int `json:"assetId"`
+	}
+	if err = json.Unmarshal(raw, &wire); err != nil {
+		return nil, err
+	}
+	if wire.AssetID != nil {
+		result, ok := value.(map[string]any)
+		if !ok || result == nil {
+			return nil, runops.ErrUnavailable
+		}
+		result["assetId"] = *wire.AssetID
+	}
+	return value, nil
+}
+func (s *Service) cloudAgentShortplayCanvas(userID string, canvas *model.CanvasProject) bool {
+	if s == nil || s.ShortplayService == nil {
+		return false
+	}
+	return s.ShortplayService.CanvasIsShortplay(userID, canvas)
+}
+func shortplayDomainFromServices(services ...*Service) *shortplay.Service {
+	if len(services) == 0 || services[0] == nil {
+		return nil
+	}
+	return services[0].ShortplayService
 }

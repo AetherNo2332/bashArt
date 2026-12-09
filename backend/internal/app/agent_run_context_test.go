@@ -10,7 +10,7 @@ func testAgentRunContextState() *cloudAgentRuntime {
 	request := CloudAgentRequest{
 		Scope:          &AgentBusinessScope{Type: "canvas", ID: "canvas-1"},
 		CanvasID:       "canvas-1",
-		PermissionMode: "request_approval", readOnlyProfile: true,
+		PermissionMode: "request_approval", ReadOnlyProfile: true,
 		ReasoningMode: "off",
 	}
 	request.Budget.MaxCredits = 200

@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"reflect"
 	"strings"
 	"sync"
-	"time"
 	recording "yingce/backend/internal/analytics/recording"
 	"yingce/backend/internal/assets"
 	adminstorage "yingce/backend/internal/assets/adminstorage"
@@ -31,6 +29,21 @@ import (
 	taskruntime "yingce/backend/internal/task/runtime"
 
 	"yingce/backend/internal/access/modelaccess"
+	"yingce/backend/internal/agent/message"
+	agentscheduler "yingce/backend/internal/agent/scheduler"
+	"yingce/backend/internal/agent/scopememory"
+	"yingce/backend/internal/agent/sessioncontrol"
+	"yingce/backend/internal/agent/sessionconversation"
+	"yingce/backend/internal/agent/sessionevent"
+	"yingce/backend/internal/agent/sessionmemory"
+	"yingce/backend/internal/agent/sessionpresence"
+	"yingce/backend/internal/agent/sessionprincipal"
+	"yingce/backend/internal/agent/sessionskill"
+	"yingce/backend/internal/agent/vision"
+	agentwake "yingce/backend/internal/agent/wake"
+	agentsearch "yingce/backend/internal/agent/websearch"
+	agentworker "yingce/backend/internal/agent/worker"
+	agentworkspace "yingce/backend/internal/agent/workspace"
 	"yingce/backend/internal/agentmemory/document"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/announcement"
@@ -41,6 +54,10 @@ import (
 	"yingce/backend/internal/authz"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/canvas"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/runops"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
 	cp "yingce/backend/internal/creationplatform"
@@ -101,18 +118,20 @@ type AgentSearchSettings = websearch.Service
 type AnalyticsApplication = analytics.Application
 
 type AdminAccounts = accounts.Service
-
 type AdminAuditView = auditview.Service
-
 type AdminModelHealth = health.Service
-
 type APICallRecording = recording.Service
-
 type AdminLoginLogService = loginadmin.Service
-
 type AdminResourceService = adminstorage.Service
-
 type AgentDefaultSkills = defaults.Service
+type AgentWorkspaceRuntime = agentworkspace.Service
+type AgentSchedulerRuntime = agentscheduler.PolicyService
+type AgentWakeRuntime = agentwake.Runtime
+type AgentScopeMemoryRuntime = scopememory.Service
+type AgentWorkerRuntime = agentworker.Service
+type AgentWebSearchRuntime = agentsearch.Service
+type AgentMessageRuntime = message.Service
+type AgentOperationsRuntime = agentscheduler.Operations
 
 type AdminPerformance = systeminfo.AdminService
 
@@ -164,9 +183,15 @@ type Service struct {
 	*CreationApplication
 	CreationCatalog
 	*CanvasStoryboard
-	CreationGeneration         *cpapp.GenerationRuntime
-	CreationPlatformRuntime    cp.Platform
-	SubmitCanvasStoryboardInTx func(context.Context, *repository.Repository, *canvasapp.StoryboardSplitPlan) (tasks.TaskHandle, error)
+	AgentCanvasDocuments            *canvasapp.AgentDocumentApplication
+	AgentCanvasDocumentPort         canvasapp.AgentDocumentPort
+	AgentCanvasDocumentPortForStore func(*repository.Repository) (canvasapp.AgentDocumentPort, error)
+	AgentMedia                      *mediaflow.Runtime
+	AgentMediaForStore              func(*repository.Repository) (*mediaflow.Runtime, error)
+	CreateCloudAgentHoldingRun      func(*model.CloudAgentExecution, *model.Task, *model.BillingOrder, platform.RuntimePolicySetting, ...[]model.AgentConversationSkill) error
+	CreationGeneration              *cpapp.GenerationRuntime
+	CreationPlatformRuntime         cp.Platform
+	SubmitCanvasStoryboardInTx      func(context.Context, *repository.Repository, *canvasapp.StoryboardSplitPlan) (tasks.TaskHandle, error)
 	*ProjectRuntime
 	*DramaApplication
 	ProjectLegacy         *projectmod.Service
@@ -226,7 +251,42 @@ type Service struct {
 	*ShortplayService
 	*ArkRuntime
 	*ResponseInterceptionService
-	agentDefinitions       *agentDefinitionRegistry
+	agentDefinitions *agentDefinitionRegistry
+	*AgentWorkspaceRuntime
+	*AgentSchedulerRuntime
+	*AgentWakeRuntime
+	*AgentScopeMemoryRuntime
+	*AgentWorkerRuntime
+	*AgentWebSearchRuntime
+	AgentSessionSkills              *sessionskill.Service
+	AgentSessionControl             sessioncontrol.Store
+	AgentSessionMemoryAdmin         sessionmemory.AdminStore
+	AgentPrincipalStoreForStore     func(*repository.Repository) (sessionprincipal.Store, error)
+	AgentCanvasCommandsForStore     func(*repository.Repository) (*commands.Service, error)
+	AgentSessionEvents              *sessionevent.Service
+	AgentSessionHistory             *sessionconversation.History
+	AgentPresencePublisher          sessionpresence.Publisher
+	AgentCanvasDirectorRuns         runops.PendingDirectorReader
+	AgentCanvasCLI                  *runops.CLI
+	AgentCanvasStateReadForStore    func(*repository.Repository, string, string, *canvasruntime.NodeModels) (runops.CanvasStatePort, error)
+	AgentCanvasReadRevisionForStore func(*repository.Repository) (runops.CanvasRevisionReader, error)
+	AgentBusinessReadForStore       func(*repository.Repository) (runops.BusinessReadPort, error)
+	AgentMediaDraftForStore         func(*repository.Repository, mediaflow.Run, mediaflow.Call, mediaflow.WriteAdmission, canvasruntime.MutationRecorder) (mediaflow.WriteDraft, error)
+	AgentStoryboard                 func(*model.CloudAgentExecution, json.RawMessage, runops.StoryboardBridge) (runops.StoryboardExecution, error)
+	AgentStoryboardTasks            func(*repository.Repository) (mediaflow.StoryboardTaskHost, error)
+	AgentStoryboardAdapter          *storyboardagent.Adapter
+	AgentCanvasFacadeForStore       func(*repository.Repository, runops.FacadeScope, *runops.FacadeState) (runops.FacadePorts, error)
+	AgentApprovalTransaction        func(runops.ApprovalRun, func(*model.CloudAgentExecution, *repository.Repository) error) error
+	AgentApprovalCanvasForStore     func(*repository.Repository, canvasruntime.WritePreviewScope) (runops.ApprovalCanvas, error)
+	AgentCanvasDirector             runops.DirectorOperation
+	AgentCanvasDirectorForStore     func(*repository.Repository) (runops.DirectorCanvas, error)
+	AgentCanvasMediaLibraryForStore func(*repository.Repository) (runops.MediaLibrary, error)
+	AgentCanvasSplitModels          func(string) runops.SplitModelReader
+	AgentCanvasUndo                 runops.UndoOperation
+	AgentCanvasNodeHosts            func(*repository.Repository, string) (canvasruntime.NodeModelHost, canvasruntime.NodeProjectionHost, error)
+	*AgentMessageRuntime
+	AgentImageRuntime *vision.ScopedRuntime
+	*AgentOperationsRuntime
 	repo                   *repository.Repository
 	dataDir                string
 	storageMu              sync.Mutex
@@ -258,28 +318,20 @@ type Service struct {
 	canvasRealtime       *canvas.RealtimeHub
 	// 以下为云端 Agent 运行时：独立 Node Worker（agent/）领取运行，后端负责调度、
 	// 画布命令、工具操作与消息队列。
-	agentSkillDefaultsMu     sync.Mutex
-	agentToolWake            chan struct{}
-	agentWakeOnce            sync.Once
-	agentWakeMu              sync.Mutex
-	agentWake                *agentWakeHub
-	agentMessageWake         chan struct{}
-	agentEventPurgeAt        time.Time
-	agentWebSearchHTTPClient *http.Client
-	canvasCommands           *commands.Service
-	canvasTasks              *tasks.Service
-	canvasCommandMode        bool
-	canvasCommandErr         error
-	canvasResultSink         *canvasadapter.ResultSink
-	canvasResultSinkErr      error
-	canvasResultRouter       *taskmod.SinkRouter
-	observability            *observability.Aggregator
-	observabilityExporter    *observability.Exporter
-	mediaBatchMu             sync.Mutex
-	mediaBatchWg             sync.WaitGroup
-	mediaBatchWaiters        map[string]context.CancelFunc
-	mediaBatchClosed         bool
-	memoryDoc                *document.Service
+	agentSkillDefaultsMu  sync.Mutex
+	canvasCommands        *commands.Service
+	canvasTasks           *tasks.Service
+	canvasCommandMode     bool
+	canvasCommandErr      error
+	canvasResultSink      *canvasadapter.ResultSink
+	canvasResultRouter    *taskmod.SinkRouter
+	observability         *observability.Aggregator
+	observabilityExporter *observability.Exporter
+	mediaBatchMu          sync.Mutex
+	mediaBatchWg          sync.WaitGroup
+	mediaBatchWaiters     map[string]context.CancelFunc
+	mediaBatchClosed      bool
+	memoryDoc             *document.Service
 	// shortplayTaskHook 仅用于测试注入任务提交；生产路径走 CreateTask 准入 + 唤醒执行器。
 	shortplayTaskMu   sync.Mutex
 	shortplayTaskHook func(userID string, req CreateTaskRequest) (*model.Task, error)
@@ -397,10 +449,8 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 		canvasRealtime.PublishCanvasChange(change)
 	})
 	service := &Service{repo: repo, dataDir: dataDir, memoryDoc: document.New(repo), agentConflictStreak: make(map[string]int), taskDispatcherWake: make(chan struct{}, 1), coordinator: coordinator, runtimeErr: err, workerID: kernel.NewID(), observability: observability.NewAggregator(4096), observabilityExporter: observability.NewConfiguredExporter()}
-	service.agentToolWake = make(chan struct{}, 1)
-	service.agentMessageWake = make(chan struct{}, 1)
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
-	service.repo.SetStructuredWriteQuota(service.structuredWriteQuota)
+	service.repo.SetStructuredWriteQuota(func(_ *repository.Repository, _, _ string, _, _ int64) error { return canvasapp.ErrUnavailable })
 	service.taskBillingCoordinator = taskruntime.NewBillingCoordinator(service.repo)
 	service.canvasRealtime = canvasRealtime
 	return service
@@ -500,7 +550,7 @@ func (s *Service) SetCanvasRuntime(cmds *commands.Service, ts *tasks.Service, si
 	}
 	s.canvasCommands, s.canvasTasks, s.canvasResultSink, s.canvasResultRouter = cmds, ts, sink, router
 	s.canvas, s.canvasHost, s.canvasRealtime = domain, host, hub
-	s.canvasCommandMode, s.canvasCommandErr, s.canvasResultSinkErr = true, nil, nil
+	s.canvasCommandMode, s.canvasCommandErr = true, nil
 	return nil
 }
 
@@ -517,4 +567,30 @@ func (s *Service) AgentTextHooks() text.Host {
 		StrictToolsCompatibilityError: isAgentStrictToolsCompatibilityError, RememberStrictToolsRejected: cloudAgentRememberStrictToolsRejected,
 		StopReasons: text.StopReasonHooks{ApplyStopReason: cloudAgentApplyStopReason, ApplyStopFacts: cloudAgentApplyStopFacts,
 			ResponsesStopReason: cloudAgentResponsesStopReason, ResponsesStatusFailed: cloudAgentResponsesStatusFailed}}
+}
+
+func (s *Service) Canvas() *canvas.Service {
+	if s == nil {
+		return nil
+	}
+	return s.canvas
+}
+func (s *Service) CanvasHost() canvas.Host {
+	if s == nil {
+		return nil
+	}
+	return s.canvasHost
+}
+func (s *Service) CanvasRealtimeHub() *canvas.RealtimeHub {
+	if s == nil {
+		return nil
+	}
+	return s.canvasRealtime
+}
+
+func (s *Service) GrantTaskTarget(ctx context.Context, p identity.Principal, target taskmod.TargetRef) (identity.Grant, error) {
+	if s == nil || s.taskControl == nil {
+		return identity.Grant{}, errTaskControlUnavailable
+	}
+	return s.taskControl.GrantForTarget(ctx, p, target)
 }

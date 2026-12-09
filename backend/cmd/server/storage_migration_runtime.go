@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"yingce/backend/internal/assets"
+	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
@@ -47,7 +48,10 @@ func (h legacyMigrationHost) PublicTaskInputJSON(raw string) string {
 	return taskmod.PublicTaskInputJSON(raw)
 }
 func (h legacyMigrationHost) SaveLegacyCanvasDocument(userID, id string, before, after json.RawMessage) error {
-	return h.svc.SaveLegacyCanvasDocument(userID, id, before, after)
+	if h.svc == nil || h.svc.AgentCanvasDocuments == nil {
+		return canvasapp.ErrUnavailable
+	}
+	return h.svc.AgentCanvasDocuments.SaveLegacyCanvasDocument(userID, id, before, after)
 }
 func newLegacyStorageMigrator(repo *repository.Repository, svc *service.Service, dataDir string) (*assets.LegacyStorageMigrator, error) {
 	if repo == nil || svc == nil || svc.ResourceService == nil {

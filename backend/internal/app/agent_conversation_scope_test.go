@@ -104,7 +104,7 @@ func TestAgentConversationScope(t *testing.T) {
 			t.Fatal(err)
 		}
 		history, err := s.CloudAgentConversationRuns("user", other.ConversationID, "", 30)
-		if err != nil || len(history.Items) != 1 || history.Items[0].ID != other.ID || other.ConversationID == dramaRun.ConversationID {
+		if err != nil || len(history.Items) != 1 || conversationHistoryRun(t, history.Items[0]).ID != other.ID || other.ConversationID == dramaRun.ConversationID {
 			t.Fatalf("separate conversations were merged: %+v %v", history, err)
 		}
 	})

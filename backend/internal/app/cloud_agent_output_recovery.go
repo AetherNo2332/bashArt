@@ -2,11 +2,18 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	agentcontext "yingce/backend/internal/agent/context"
+	agentread "yingce/backend/internal/agent/read"
 	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/generation"
+	projectagent "yingce/backend/internal/project/agentadapter"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -271,4 +278,299 @@ func cloudAgentEscalateTruncatedStep(runID string, state *cloudAgentRuntime) {
 	if runID != "" {
 		state.event(runID, "model_failure_recovered", map[string]any{"reason": "truncated_output_escalated", "text": "上一步输出达到输出上限被截断；已关闭思考并放大输出预算重试同一步"})
 	}
+}
+
+func cloudAgentDirectorPreviewPending(state *cloudAgentRuntime, call cloudAgentCall) bool {
+	return state != nil && state.DirectorPreview != nil && state.DirectorPreview.CallID == call.ID && call.Function.Name == cloudAgentDirectorTool
+}
+
+func applyCloudAgentDirectorTransition(current *model.CloudAgentExecution, state *cloudAgentRuntime, transition runops.DirectorTransition) error {
+	if err := cloudAgentApplyCheckpointChanges(state, transition.Changes); err != nil {
+		return err
+	}
+	current.RuntimePhase, current.WaitKind, current.WaitID, current.WaitReason = transition.Phase, transition.WaitKind, transition.WaitID, transition.WaitReason
+	for _, event := range transition.Events {
+		state.event(current.ID, event.Kind, canvasReadPortObject(event.Payload))
+	}
+	return nil
+}
+
+// startCloudAgentDirectorPreview 发出 director_open 并把调用挂起为 awaiting_viewport。
+// 等待只在检查点里：浏览器回传或超时都由下一次推进处理。
+
+func (s *Service) startCloudAgentDirectorPreview(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
+	if s == nil || state == nil {
+		return runops.ErrUnavailable
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	requestID := runops.DirectorRequestID(run.UserID, run.ID, state.PiToolBatchTaskID, state.Step, call.ID)
+	return runops.StartDirectorOperation(s.AgentCanvasDirector, runops.DirectorRun{UserID: run.UserID, RunID: run.ID, CanvasID: run.CanvasID, Status: run.Status, Revision: run.Revision, Checkpoint: raw}, call, requestID, canvasruntime.DirectorPreviewTimeout())
+}
+
+// advanceCloudAgentDirectorPreview 只处理超时：未到期时什么都不写，保持挂起。
+
+func (s *Service) advanceCloudAgentDirectorPreview(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
+	if s == nil || state == nil {
+		return runops.ErrUnavailable
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return runops.AdvanceDirectorOperation(s.AgentCanvasDirector, runops.DirectorRun{UserID: run.UserID, RunID: run.ID, CanvasID: run.CanvasID, Status: run.Status, Revision: run.Revision, Checkpoint: raw}, call)
+}
+
+// SubmitCloudAgentDirectorPreview 接收浏览器导演台的录制结果并恢复挂起的 director 调用。
+// 运行归属、requestId 与资源归属都在这里校验；videoResourceId 与 errorMessage 必须二选一。
+
+func (s *Service) SubmitCloudAgentDirectorPreview(userID, runID, requestID, resourceID, message string) error {
+	if s == nil {
+		return runops.ErrUnavailable
+	}
+	return runops.SubmitDirectorOperation(s.AgentCanvasDirector, userID, runID, requestID, resourceID, message)
+}
+
+var cloudAgentDirectorPreviewAction = runops.DirectorPreviewAction
+
+type cloudAgentDirectorPreview = canvasruntime.DirectorPreview
+
+type cloudAgentDirectorPlan = canvasruntime.DirectorPlanSnapshot
+
+func cloudAgentDirectorToolSchema(readOnly bool) map[string]any {
+	return canvasReadPortObject(canvasruntime.DirectorToolSchema(readOnly))
+}
+
+func cloudAgentDirectorContracts(schema map[string]any) {
+	updated := canvasRuleMust[map[string]any](canvasruntime.DirectorContracts(canvasReadPortJSON(schema)))
+	clear(schema)
+	for key, value := range updated {
+		schema[key] = value
+	}
+}
+
+func cloudAgentDirectorOpenPayload(canvasID, nodeID, sceneID, shotID, action, requestID string) map[string]any {
+	return canvasReadPortObject(canvasruntime.DirectorOpenPayload(canvasID, nodeID, sceneID, shotID, action, requestID))
+}
+
+func cloudAgentRecordDirectorRead(state *cloudAgentRuntime, fields map[string]any) {
+	if state == nil {
+		return
+	}
+	state.ServerSnapshotHashes = agentread.RecordDirectorRead(state.ServerSnapshotHashes, fields)
+}
+
+func cloudAgentDirectorCallWithRead(state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentCall, error) {
+	arguments, err := agentread.DirectorCallWithRead(state.ServerSnapshotHashes, call.Function.Arguments)
+	if errors.Is(err, agentread.ErrDirectorRereadRequired) {
+		return call, cloudAgentFieldError("target", "reread_required", cloudAgentRereadTargetMessage)
+	}
+	if err != nil {
+		return call, err
+	}
+	call.Function.Arguments = arguments
+	return call, nil
+}
+
+func (s *Service) AgentCanvasDirectorSnapshot(row *model.CloudAgentExecution) (json.RawMessage, error) {
+	if s == nil {
+		return nil, runops.ErrUnavailable
+	}
+	state, err := cloudAgentDecode(row)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(state)
+}
+
+func (s *Service) ApplyAgentCanvasDirectorCommit(row *model.CloudAgentExecution, commit runops.DirectorCommit) error {
+	if s == nil || row == nil {
+		return runops.ErrUnavailable
+	}
+	state, err := cloudAgentDecode(row)
+	if err != nil {
+		return err
+	}
+	transition := commit.Transition
+	if len(transition.Changes) > 0 {
+		if err = applyCloudAgentDirectorTransition(row, &state, transition); err != nil {
+			return err
+		}
+	}
+	if commit.Call != nil {
+		var result any
+		if len(transition.Result) > 0 {
+			if err = json.Unmarshal(transition.Result, &result); err != nil {
+				return err
+			}
+		}
+		cloudAgentRecordToolResult(row, &state, *commit.Call, result, commit.ToolError)
+	}
+	return cloudAgentSave(row, &state)
+}
+
+func (s *Service) PrepareAgentCanvasDirectorPreview(tx *repository.Repository, userID, canvasID string, call canvasruntime.Call) (*canvasruntime.DirectorPreview, error) {
+	owner, err := agentDirectorCanvas(s, tx)
+	if err != nil {
+		return nil, err
+	}
+	return owner.Preview(userID, canvasID, call)
+}
+
+func (s *Service) AgentCanvasDirectorBusinessError(err error) bool {
+	return cloudAgentToolErrorIsBusiness(err)
+}
+
+func (s *Service) WakeAgentCanvasDirector() {
+	if s != nil {
+		s.wakeAgentTools()
+	}
+}
+
+func agentDirectorCanvas(s *Service, tx *repository.Repository) (runops.DirectorCanvas, error) {
+	if s == nil || tx == nil || s.AgentCanvasDirectorForStore == nil {
+		return nil, runops.ErrUnavailable
+	}
+	owner, err := s.AgentCanvasDirectorForStore(tx)
+	if err != nil {
+		return nil, err
+	}
+	if owner == nil {
+		return nil, runops.ErrUnavailable
+	}
+	return owner, nil
+}
+
+const cloudAgentDirectorTool = canvasruntime.DirectorTool
+
+// The complete rollback/CAS state machine is runops.ExecuteWithEditLease. This
+// adapter alone restores process-only runtime fields with the shared codec.
+type cloudAgentLeaseAttempt struct {
+	service *Service
+	run     *model.CloudAgentExecution
+	state   *cloudAgentRuntime
+}
+
+func (h cloudAgentLeaseAttempt) Presence() {
+	if h.run != nil && h.state != nil && h.state.CallIndex >= 0 && h.state.CallIndex < len(h.state.Calls) && (h.run.Status == "running" || h.run.Status == "queued") {
+		h.service.publishCloudAgentToolPresence(h.run, h.state, h.state.Calls[h.state.CallIndex])
+	}
+}
+func (h cloudAgentLeaseAttempt) GuardedWrite() bool {
+	return h.run != nil && h.state != nil && h.state.CallIndex >= 0 && h.state.CallIndex < len(h.state.Calls) && cloudAgentWriteCall(h.state.Calls[h.state.CallIndex])
+}
+func (h cloudAgentLeaseAttempt) Attempt() error {
+	return h.service.executeCloudAgentToolCallAttempt(h.run, h.state)
+}
+func (h cloudAgentLeaseAttempt) EditLease(err error) bool {
+	var lease *repository.CanvasEditLeaseError
+	return errors.As(err, &lease)
+}
+func (h cloudAgentLeaseAttempt) Snapshot() (func(error) error, error) {
+	baseline := *h.state
+	encoded, err := json.Marshal(h.state)
+	if err != nil {
+		return nil, err
+	}
+	call := h.state.Calls[h.state.CallIndex]
+	return func(cause error) error {
+		var lease *repository.CanvasEditLeaseError
+		if !errors.As(cause, &lease) {
+			return cause
+		}
+		restored := cloudAgentRuntime{RuntimeRunID: baseline.RuntimeRunID, StepLimits: baseline.StepLimits, EventSeqBase: baseline.EventSeqBase, readCacheExecution: baseline.readCacheExecution}
+		if err := json.Unmarshal(encoded, &restored); err != nil {
+			return err
+		}
+		restored.Request.ReadOnlyProfile = baseline.Request.ReadOnlyProfile
+		restored.Request.PrewarmItems = baseline.Request.PrewarmItems
+		err := h.service.persistCloudAgentLeaseRejection(h.run, &restored, call, lease)
+		if err == nil {
+			*h.state = restored
+		}
+		return err
+	}, nil
+}
+func (s *Service) executeCloudAgentToolCall(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	return runops.ExecuteWithEditLease(cloudAgentLeaseAttempt{s, run, state})
+}
+func (s *Service) persistCloudAgentLeaseRejection(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, lease *repository.CanvasEditLeaseError) error {
+	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		cloudAgentRecordToolResult(current, state, call, nil, lease)
+		return cloudAgentSave(current, state)
+	})
+}
+
+func cloudAgentMediaApprovalPreview(plan *cloudAgentMediaPlan, modelName string) cloudAgentApprovalPreview {
+	a := plan.Args
+	return canvasruntime.MediaApprovalPreview(canvasruntime.MediaApprovalInput{Mode: a.Mode, Title: a.Title, NodeID: a.NodeID, Intent: a.Intent, ReferenceNodeIDs: a.ReferenceNodeIDs, Duration: a.Duration, Size: a.Size, Quality: a.Quality, VideoGenerateAudio: a.VideoGenerateAudio, CurrentTitle: plan.CurrentTitle, CurrentVersion: plan.CurrentVersion, Consumers: plan.Consumers}, modelName)
+}
+
+// Shared checkpoint and wire conversion; rules and IO execute in their owners.
+
+func canvasReadAdapter() canvasruntime.ReadAdapter {
+	return canvasruntime.ReadAdapter{Host: canvasReadProjection()}
+}
+func canvasReadProjection() canvasruntime.ReadProjection {
+	return canvasruntime.ReadProjection{Characters: projectagent.CharacterReadHost{}, Observed: func(raw json.RawMessage) bool {
+		cache, ok := mediaflow.DecodeVisionCache(raw)
+		var v struct {
+			Stale bool `json:"stale"`
+		}
+		return ok && json.Unmarshal(cache, &v) == nil && !v.Stale
+	}}
+}
+
+func firstService(services ...*Service) *Service {
+	if len(services) > 0 {
+		return services[0]
+	}
+	return nil
+}
+func canvasReadPortObject(raw json.RawMessage) map[string]any {
+	var object map[string]any
+	if err := json.Unmarshal(raw, &object); err != nil {
+		panic(err)
+	}
+	return object
+}
+func canvasReadPortJSON(value any) json.RawMessage {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+func canvasRuleResult(raw json.RawMessage, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	var result any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+func canvasRuleMust[T any](raw json.RawMessage, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	var result T
+	if err := json.Unmarshal(raw, &result); err != nil {
+		panic(err)
+	}
+	return result
+}
+func nilReadPort(value any) bool {
+	if value == nil {
+		return true
+	}
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	}
+	return false
 }

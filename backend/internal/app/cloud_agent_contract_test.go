@@ -216,7 +216,7 @@ func TestCloudAgentImageWorkUsesSharedMultimodalAndGenerationTools(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			req := tierAutoRequest()
 			req.PermissionMode = "auto"
-			req.readOnlyProfile = tc.readOnly
+			req.ReadOnlyProfile = tc.readOnly
 			names := cloudAgentToolNames(cloudAgentTools(req))
 			if !containsToolName(names, "canvas_inspect_image") {
 				t.Fatal("multimodal inspection missing")

@@ -1,10 +1,17 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"maps"
 	"strings"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	projectagent "yingce/backend/internal/project/agentadapter"
+	projectapplication "yingce/backend/internal/project/application"
+	"yingce/backend/internal/repository"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/provider"
@@ -194,11 +201,18 @@ func (s *Service) verifyPiVisionGroup(userID, projectID string, group cloudAgent
 		if state.cloudAgentImageInspectionCount(nodeID) >= cloudAgentMaxImageInspectionsPerRun {
 			return fmt.Sprintf("本组未附图：节点 %s 已达到本轮附图上限。", nodeID)
 		}
-		ref, _, err := cloudAgentMediaReference(s.repo, userID, projectID, nodes[nodeID])
-		if err != nil || stringField(ref, "storageKey") != item.ImageURL {
+		raw, _, err := canvasruntime.ReadMediaReference(s.repo, userID, projectID, mediaJSON(nodes[nodeID]))
+		var ref struct {
+			StorageKey string `json:"storageKey"`
+			Bytes      int64  `json:"bytes"`
+		}
+		if err == nil {
+			err = json.Unmarshal(raw, &ref)
+		}
+		if err != nil || ref.StorageKey != item.ImageURL {
 			return fmt.Sprintf("本组未附图：节点 %s 的图片已更换、解绑或不可用。需要观察时请重新读取目标节点。", nodeID)
 		}
-		if size, ok := ref["bytes"].(int64); !ok || provider.ValidateVisionImageSize(size, maxBytes) != nil {
+		if provider.ValidateVisionImageSize(ref.Bytes, maxBytes) != nil {
 			return fmt.Sprintf("本组未附图：节点 %s 超出当前渠道图片大小限制或大小不可用。", nodeID)
 		}
 	}
@@ -231,4 +245,297 @@ func selectPiVisionTail(groups []cloudAgentVisionGroup, budget cloudAgentVisionB
 		consumed++
 	}
 	return batch, notes, consumed
+}
+
+func cloudAgentStripInternalSelection(fields map[string]json.RawMessage) error {
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	next, err := mediaflow.StripInternalSelection(raw)
+	if err != nil {
+		return err
+	}
+	clear(fields)
+	return json.Unmarshal(next, &fields)
+}
+
+func cloudAgentMediaBatchCallArguments(args cloudAgentMediaBatchArgs) ([]byte, error) {
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	return mediaflow.StripInternalSelection(raw)
+}
+
+type cloudAgentMediaSelection struct {
+	LogicalModelID string `json:"logicalModelId,omitempty"`
+	ChannelModelID string `json:"channelModelId,omitempty"`
+}
+
+func (s *Service) prepareCloudAgentInternalMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, args cloudAgentMediaArgs) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
+	if s == nil || s.AgentMedia == nil {
+		return CreateTaskRequest{}, nil, mediaflow.ErrUnavailable
+	}
+	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
+	if err != nil {
+		return CreateTaskRequest{}, nil, err
+	}
+	input, err := cloudAgentMediaDomainArgs(args)
+	if err != nil {
+		return CreateTaskRequest{}, nil, err
+	}
+	request, plan, err := s.AgentMedia.PrepareInternal(snapshot, call, input)
+	if err != nil {
+		return CreateTaskRequest{}, nil, err
+	}
+	return s.cloudAgentMediaLegacyPreparation(request, plan)
+}
+
+func (s *Service) bindCloudAgentInternalSelection(userID string, args *cloudAgentMediaArgs) error {
+	if s == nil || s.AgentMedia == nil || args == nil {
+		return mediaflow.ErrUnavailable
+	}
+	input, err := cloudAgentMediaDomainArgs(*args)
+	if err != nil {
+		return err
+	}
+	next, err := s.AgentMedia.BindSelection(userID, input)
+	if err != nil {
+		return err
+	}
+	return cloudAgentMediaAdoptDomainArgs(args, next)
+}
+
+func applyCloudAgentResolvedMediaDefaults(req *CreateTaskRequest, plan *cloudAgentMediaPlan, task *model.Task) error {
+	if req == nil || plan == nil || task == nil {
+		return mediaflow.ErrUnavailable
+	}
+	next, err := cloudAgentMediaDomainPlan(plan)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(req.Input)
+	if err != nil {
+		return err
+	}
+	request, next, err := mediaflow.ApplyResolvedDefaults(mediaflow.TaskRequest{Input: raw, Prompt: req.Prompt}, next, task)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(request.Input, &req.Input); err != nil {
+		return err
+	}
+	req.Prompt = request.Prompt
+	return cloudAgentMediaAdoptDomainArgs(&plan.Args, next.Args)
+}
+
+func (s *Service) advanceCloudAgentMediaBatchControl(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
+	if s == nil || s.AgentMedia == nil {
+		return mediaflow.ErrUnavailable
+	}
+	snapshot, err := s.AgentMediaSnapshot(run)
+	if err != nil {
+		return err
+	}
+	return s.AgentMedia.ControlBatch(snapshot, call)
+}
+
+func validateCloudAgentMediaBatch(state *cloudAgentRuntime) error {
+	if state == nil {
+		return mediaflow.ErrUnavailable
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return mediaflow.ValidateBatch(raw)
+}
+
+func (s *Service) startCloudAgentMediaBatch(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
+	if s == nil || s.AgentMedia == nil {
+		return mediaflow.ErrUnavailable
+	}
+	snapshot, err := s.AgentMediaSnapshot(run)
+	if err != nil {
+		return err
+	}
+	return s.AgentMedia.StartApprovedBatch(snapshot, call)
+}
+
+func (s *Service) startCloudAgentMediaBatchRunner(userID, runID string) {
+	if s == nil || s.AgentMedia == nil {
+		return
+	}
+	if err := s.AgentMedia.StartBatchRunner(userID, runID); err != nil {
+		log.Printf("[Agent] media runner registration failed run=%s: %v", runID, err)
+	}
+}
+
+func (s *Service) runCloudAgentMediaBatch(ctx context.Context, userID, runID string) error {
+	if s == nil || s.AgentMedia == nil {
+		return mediaflow.ErrUnavailable
+	}
+	return s.AgentMedia.RunBatch(ctx, userID, runID)
+}
+
+func (s *Service) stepCloudAgentMediaBatch(ctx context.Context, userID, runID string) (bool, error) {
+	if s == nil || s.AgentMedia == nil {
+		return false, mediaflow.ErrUnavailable
+	}
+	return s.AgentMedia.StepBatch(ctx, userID, runID)
+}
+
+func (s *Service) prepareCloudAgentBatchItems(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, args cloudAgentMediaBatchArgs, doc map[string]any) ([]cloudAgentMediaBatchPrepared, int64, int, error) {
+	if s == nil || s.AgentMedia == nil {
+		return nil, 0, 0, mediaflow.ErrUnavailable
+	}
+	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	items, total, seconds, err := s.AgentMedia.PrepareItems(snapshot, call, args, raw)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	result := make([]cloudAgentMediaBatchPrepared, 0, len(items))
+	for _, item := range items {
+		entry, err := s.cloudAgentLegacyPreparedItem(item)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		result = append(result, entry)
+	}
+	return result, total, seconds, nil
+}
+func (s *Service) prepareCloudAgentGenerateItem(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, index int, args cloudAgentMediaArgs) (cloudAgentMediaBatchPrepared, error) {
+	if s == nil || s.AgentMedia == nil {
+		return cloudAgentMediaBatchPrepared{}, mediaflow.ErrUnavailable
+	}
+	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
+	if err != nil {
+		return cloudAgentMediaBatchPrepared{}, err
+	}
+	input, err := cloudAgentMediaDomainArgs(args)
+	if err != nil {
+		return cloudAgentMediaBatchPrepared{}, err
+	}
+	item, err := s.AgentMedia.PrepareItem(snapshot, call, index, input)
+	if err != nil {
+		return cloudAgentMediaBatchPrepared{}, err
+	}
+	return s.cloudAgentLegacyPreparedItem(item)
+}
+func (s *Service) cloudAgentLegacyPreparedItem(item mediaflow.PreparedItem) (cloudAgentMediaBatchPrepared, error) {
+	var entry cloudAgentMediaBatchPrepared
+	entry.model = item.ModelName
+	if err := json.Unmarshal(item.Item, &entry.item); err != nil {
+		return entry, err
+	}
+	_, plan, err := s.cloudAgentMediaLegacyPreparation(mediaflow.TaskRequest{Input: json.RawMessage(`{}`)}, item.Plan)
+	entry.plan = plan
+	return entry, err
+}
+
+var cloudAgentBatchConcurrency = mediaflow.BatchConcurrency
+
+func (character *cloudAgentCharacter) definition() map[string]any {
+	return mediaDecode[map[string]any](character.domain().Definition(), nil)
+}
+
+func (character *cloudAgentCharacter) read(precise bool) (map[string]any, error) {
+	raw := character.domain().Read(precise)
+	var view map[string]any
+	if err := json.Unmarshal(raw, &view); err != nil {
+		return nil, err
+	}
+	if precise {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return nil, err
+		}
+		var roles []string
+		if err := json.Unmarshal(fields["representationRoles"], &roles); err != nil {
+			return nil, err
+		}
+		view["representationRoles"] = roles
+		var representations []map[string]any
+		if err := json.Unmarshal(fields["representations"], &representations); err != nil {
+			return nil, err
+		}
+		view["representations"] = representations
+	}
+	return view, nil
+}
+
+func (character *cloudAgentCharacter) prompt() string { return character.domain().Prompt() }
+
+func (character *cloudAgentCharacter) imageRepresentation() *projectapplication.CharacterRepresentationSummary {
+	value := character.domain().ImageRepresentation()
+	if value == nil {
+		return nil
+	}
+	converted := projectapplication.CharacterRepresentationSummary(*value)
+	return &converted
+}
+
+func cloudAgentVisionNumber(value any) float64 {
+	switch raw := value.(type) {
+	case int:
+		return float64(raw)
+	case int64:
+		return float64(raw)
+	case float64:
+		return raw
+	case float32:
+		return float64(raw)
+	default:
+		return 0
+	}
+}
+
+func projectCharacterReadView(character *projectagent.Character, precise bool) (map[string]any, error) {
+	raw := character.Read(precise)
+	var view map[string]any
+	if err := json.Unmarshal(raw, &view); err != nil {
+		return nil, err
+	}
+	if precise {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return nil, err
+		}
+		var roles []string
+		if err := json.Unmarshal(fields["representationRoles"], &roles); err != nil {
+			return nil, err
+		}
+		view["representationRoles"] = roles
+		var representations []map[string]any
+		if err := json.Unmarshal(fields["representations"], &representations); err != nil {
+			return nil, err
+		}
+		view["representations"] = representations
+	}
+	return view, nil
+}
+
+// Shared checkpoint and wire conversion; rules and IO execute in their owners.
+
+type cloudAgentCreativeAnchor = canvasruntime.CreativeAnchor
+type cloudAgentReferenceAnchor = canvasruntime.ReferenceAnchor
+
+const cloudAgentRuntimeReferenceAnchorVersion = 3
+
+func cloudAgentCreativeAnchorForCanvas(repo *repository.Repository, userID string, canvas *model.CanvasProject, prompt string, inherited *cloudAgentCreativeAnchor) (cloudAgentCreativeAnchor, error) {
+	return canvasruntime.CreativeAnchorForCanvas(repo, userID, canvas, prompt, inherited, canvasReadProjection())
+}
+func cloudAgentContentRead(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (any, error) {
+	return canvasRuleResult(canvasruntime.ContentRead(repo, userID, canvasID, call, canvasReadProjection()))
+}
+func cloudAgentSearchNodes(repo *repository.Repository, userID, canvasID string, doc map[string]any, call cloudAgentCall) (any, error) {
+	return canvasRuleResult(canvasruntime.SearchNodes(repo, userID, canvasID, canvasReadPortJSON(doc), call, canvasReadProjection()))
 }

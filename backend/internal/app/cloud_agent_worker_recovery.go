@@ -6,8 +6,13 @@ import (
 	"math/rand/v2"
 	"strings"
 	"time"
+	"yingce/backend/internal/agent/checkpointpatch"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
@@ -286,4 +291,201 @@ func (s *Service) SweepWorkerRecoveries() (int, error) {
 		}
 	}
 	return count, nil
+}
+
+// Approval adapters expose only this call's facts and checkpoint codec. All
+// admission, preview, request routing and rollback decisions live in owners.
+func (s *Service) requestCloudAgentWriteApproval(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
+	if s == nil || run == nil || state == nil || s.AgentMedia == nil || s.AgentApprovalTransaction == nil || s.AgentApprovalCanvasForStore == nil {
+		return runops.ErrUnavailable
+	}
+	return runops.RequestWriteApproval(call, state.Request.PermissionMode == "auto", runops.ApprovalRequestPort[mediaflow.WriteAdmission]{
+		Policy:      func() error { _, err := s.Platform().RuntimePolicy(); return err },
+		Unavailable: func() error { return s.terminateCloudAgent(run, "Agent 运行策略不可用，本轮已停止") },
+		Admit: func() (mediaflow.WriteAdmission, error) {
+			snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
+			if err != nil {
+				return mediaflow.WriteAdmission{}, err
+			}
+			return s.AgentMedia.AdmitWrite(snapshot, call)
+		},
+		MediaFailure: func(err error) error { return s.cloudAgentMediaError(run, state, "admission", false, false, err) },
+		Auto: func(media mediaflow.WriteAdmission) error {
+			return s.cloudAgentAutoApprovalBinding(run, state, call, media)
+		},
+		Checkpoint: func(media mediaflow.WriteAdmission, isMedia bool) error {
+			return s.AgentApprovalTransaction(runops.ApprovalRun{UserID: run.UserID, RunID: run.ID, Revision: run.Revision}, func(current *model.CloudAgentExecution, tx *repository.Repository) error {
+				return s.cloudAgentApprovalBinding(current, tx, run, state, call, media, isMedia)
+			})
+		},
+	})
+}
+
+func (s *Service) cloudAgentApprovalBinding(current *model.CloudAgentExecution, tx *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, media mediaflow.WriteAdmission, isMedia bool) error {
+	ledger, err := json.Marshal(state.CanvasRead)
+	if err != nil {
+		return err
+	}
+	canvas, err := s.AgentApprovalCanvasForStore(tx, canvasruntime.WritePreviewScope{UserID: run.UserID, CanvasID: state.Request.CanvasID, RunID: run.ID, Isolated: state.Context != nil, Ledger: ledger})
+	if err != nil {
+		return err
+	}
+	return runops.CheckpointApproval(runops.ApprovalBinding{Canvas: canvas,
+		Media: func(c cloudAgentCall) (runops.ApprovalPreparation, error) {
+			draft, err := s.cloudAgentApprovalDraft(tx, run, state, c, media)
+			return draft.Preparation, err
+		},
+		State: runops.ApprovalStatePort{
+			Checkpoint: func() (json.RawMessage, error) { return json.Marshal(state) },
+			Apply:      func(changes []checkpointpatch.Change) error { return cloudAgentApplyCheckpointChanges(state, changes) },
+			CanvasOperations: func(c cloudAgentCall) (cloudAgentApprovalPreview, error) {
+				policy, err := s.Platform().RuntimePolicy()
+				if err != nil {
+					return cloudAgentApprovalPreview{}, err
+				}
+				if err := s.prepareCanvasOpApproval(run, current, state, c, policy, tx); err != nil {
+					return cloudAgentApprovalPreview{}, err
+				}
+				return state.Approval.Preview, nil
+			},
+			Requested: func(raw json.RawMessage) error {
+				var payload map[string]any
+				if err := json.Unmarshal(raw, &payload); err != nil {
+					return err
+				}
+				current.Status = "waiting_approval"
+				state.event(run.ID, "approval_requested", payload)
+				return nil
+			},
+			Save: func() error { return cloudAgentSave(current, state) },
+			Failure: func(c cloudAgentCall, cause error) error {
+				return cloudAgentApprovalFailureBinding(current, run, state, c, cause)
+			},
+		},
+	}, run.ID, call, isMedia)
+}
+
+func (s *Service) cloudAgentApprovalDraft(tx *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, admission mediaflow.WriteAdmission) (mediaflow.WriteDraft, error) {
+	if s == nil || tx == nil || !tx.InTransaction() || run == nil || state == nil || s.AgentMediaDraftForStore == nil {
+		return mediaflow.WriteDraft{}, runops.ErrUnavailable
+	}
+	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
+	if err != nil {
+		return mediaflow.WriteDraft{}, err
+	}
+	draft, err := s.AgentMediaDraftForStore(tx, snapshot, call, admission, cloudAgentCanvasEventRecorder(run.ID, state))
+	if err != nil {
+		return mediaflow.WriteDraft{}, err
+	}
+	if state.ServerSnapshotHashes == nil {
+		state.ServerSnapshotHashes = map[string]string{}
+	}
+	state.ServerSnapshotHashes["mediasnapshothash"] = draft.SnapshotHash
+	return draft, nil
+}
+
+func cloudAgentApprovalFailureBinding(current, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, cause error) error {
+	return runops.FailApprovalPreview(cause, runops.ApprovalFailurePort{
+		Argument: func() error {
+			cloudAgentRecordToolResult(current, state, call, nil, cause)
+			return cloudAgentSave(current, state)
+		},
+		Stale: func() error {
+			cloudAgentToolResult(run.ID, state, call, nil, cause)
+			return cloudAgentSave(current, state)
+		},
+		Admission: func() error { return failCloudAgentAdmission(current, state, run.ID, cause) },
+	})
+}
+
+func (s *Service) cloudAgentAutoApprovalBinding(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, media mediaflow.WriteAdmission) error {
+	return runops.SubmitAutoMedia(runops.AutoMediaPort{Reuse: media.Plan.Prepared != nil,
+		Prepare: func() error {
+			return s.AgentApprovalTransaction(runops.ApprovalRun{UserID: run.UserID, RunID: run.ID, Revision: run.Revision}, func(current *model.CloudAgentExecution, tx *repository.Repository) error {
+				draft, err := s.cloudAgentApprovalDraft(tx, run, state, call, media)
+				if err != nil {
+					return err
+				}
+				media.Plan = draft.Plan
+				var prepared cloudAgentPreparedMedia
+				if err := json.Unmarshal(draft.Preparation.Prepared, &prepared); err != nil {
+					return err
+				}
+				state.Calls[state.CallIndex] = draft.Preparation.Call
+				state.AutoPreparedMedia = &prepared
+				state.AutoPreparedCallHash = cloudAgentApprovalCallHash(draft.Preparation.Call)
+				return cloudAgentSave(current, state)
+			})
+		},
+		Enqueue: func() error {
+			latest, err := s.repo.CloudAgent(run.UserID, run.ID)
+			if err != nil {
+				return err
+			}
+			fresh, err := cloudAgentDecode(latest)
+			if err != nil {
+				return err
+			}
+			request, plan, err := s.cloudAgentMediaLegacyPreparation(media.Request, media.Plan)
+			if err != nil {
+				return err
+			}
+			if media.Plan.Prepared != nil {
+				var prepared cloudAgentPreparedMedia
+				raw, err := json.Marshal(media.Plan.Prepared)
+				if err != nil {
+					return err
+				}
+				if err := json.Unmarshal(raw, &prepared); err != nil {
+					return err
+				}
+				plan.Prepared = &prepared
+			}
+			return s.enqueueCloudAgentTask(latest, &fresh, request, plan)
+		},
+		Rollback: func(cause error) error {
+			latest, err := s.repo.CloudAgent(run.UserID, run.ID)
+			if err != nil || latest.Revision != run.Revision {
+				return cause
+			}
+			fresh, err := cloudAgentDecode(latest)
+			if err != nil {
+				return err
+			}
+			return s.cloudAgentMediaError(latest, &fresh, "admission", false, false, cause)
+		},
+	})
+}
+
+// Shared checkpoint and wire conversion; rules and IO execute in their owners.
+
+type canvasRuleWriter struct {
+	policy  platform.RuntimePolicySetting
+	service *Service
+}
+
+func (w canvasRuleWriter) SaveDocument(tx *repository.Repository, row *model.CanvasProject, raw json.RawMessage) error {
+	return saveCanvasAgentPort(w.service, tx, row, nil, raw, true)
+}
+func saveCanvasAgentPort(s *Service, tx *repository.Repository, row *model.CanvasProject, before, desired json.RawMessage, reconcile bool) error {
+	if s == nil || tx == nil || row == nil || s.AgentCanvasDocumentPortForStore == nil || !tx.InTransaction() {
+		return runops.ErrUnavailable
+	}
+	port, err := s.AgentCanvasDocumentPortForStore(tx)
+	if err != nil {
+		return err
+	}
+	return runops.SaveCanvasDocument(port, row, before, desired, reconcile)
+}
+func (s *Service) applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, writeCtx *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return canvasRuleResult(canvasruntime.ApplyCanvasWithContext(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, writeCtx, recorder...))
+}
+func (s *Service) applyCloudAgentBatchTableMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return canvasRuleResult(canvasruntime.ApplyBatchTableMutation(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))
+}
+func (s *Service) applyCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return canvasRuleResult(canvasruntime.ApplyArrangeNodes(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))
+}
+func (s *Service) applyCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return canvasRuleResult(canvasruntime.ApplyBuildBoard(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))
 }

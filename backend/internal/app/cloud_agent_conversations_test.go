@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -75,14 +76,14 @@ func TestCloudAgentConversationHistoryRestoresTurnsAndOwnership(t *testing.T) {
 	}
 	// subagent 已退役：动态子代理链接不再产生，会话目录只保留顶层会话。
 	first, err := s.CloudAgentConversationRuns("user", root.ID, "", 1)
-	if err != nil || len(first.Items) != 1 || first.Items[0].ID != root.ID || first.NextCursor == "" {
+	if err != nil || len(first.Items) != 1 || conversationHistoryRun(t, first.Items[0]).ID != root.ID || first.NextCursor == "" {
 		t.Fatalf("first run page: %+v %v", first, err)
 	}
 	second, err := s.CloudAgentConversationRuns("user", root.ID, first.NextCursor, 1)
-	if err != nil || len(second.Items) != 1 || second.Items[0].ID != child.ID || second.NextCursor != "" {
+	if err != nil || len(second.Items) != 1 || conversationHistoryRun(t, second.Items[0]).ID != child.ID || second.NextCursor != "" {
 		t.Fatalf("second run page: %+v %v", second, err)
 	}
-	if second.Items[0].ParentID != root.ID || second.Items[0].ConversationID != root.ID || second.Items[0].UserPrompt != req.Prompt {
+	if conversationHistoryRun(t, second.Items[0]).ParentID != root.ID || conversationHistoryRun(t, second.Items[0]).ConversationID != root.ID || conversationHistoryRun(t, second.Items[0]).UserPrompt != req.Prompt {
 		t.Fatalf("child history was not restored: %+v", second.Items[0])
 	}
 	for _, query := range []func() error{
@@ -198,4 +199,13 @@ func TestCloudAgentHistoryFromStartPagesPastEventWindow(t *testing.T) {
 	if err != nil || len(next.Events) != 61 || next.Events[0].Seq != 501 || next.LatestSeq != total {
 		t.Fatalf("history second page lost events: %+v %v", next, err)
 	}
+}
+
+func conversationHistoryRun(t *testing.T, raw json.RawMessage) CloudAgentRun {
+	t.Helper()
+	var run CloudAgentRun
+	if err := json.Unmarshal(raw, &run); err != nil {
+		t.Fatal(err)
+	}
+	return run
 }

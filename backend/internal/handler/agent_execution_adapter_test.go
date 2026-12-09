@@ -91,7 +91,7 @@ func (a agentTestExecutionAdapter) UndoCloudAgentRun(userID, runID, reason strin
 }
 
 func (a agentTestExecutionAdapter) PiControl(userID, runID, owner string) (json.RawMessage, error) {
-	return agentTestExecutionJSON(a.Service.PiControl(userID, runID, owner))
+	return a.Service.PiControl(userID, runID, owner)
 }
 
 func (a agentTestExecutionAdapter) ClaimPiAgentForWorker(owner, userScope string) (json.RawMessage, error) {

@@ -270,10 +270,10 @@ func TestAgentMessageQueueFullStillAllowsAnInterjection(t *testing.T) {
 }
 
 func TestAgentMessageQueueFailureTextIsActionableAndPrivate(t *testing.T) {
-	if got := agentMessageFailureText(repository.ErrInsufficientCredits); got != "积分不足，请补充额度" {
+	if got := ownerFailureText(t, repository.ErrInsufficientCredits); got != "积分不足，请补充额度" {
 		t.Fatalf("credit guidance: %q", got)
 	}
-	if got := agentMessageFailureText(errors.New("SQL connection contains private file path")); got != "暂时无法发送，请稍后重试" {
+	if got := ownerFailureText(t, errors.New("SQL connection contains private file path")); got != "暂时无法发送，请稍后重试" {
 		t.Fatalf("private storage detail exposed: %q", got)
 	}
 }

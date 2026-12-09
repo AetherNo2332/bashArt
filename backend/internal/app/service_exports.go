@@ -14,6 +14,7 @@ import (
 	"yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/audit"
 	"yingce/backend/internal/auth"
+	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/channeladmin"
 	cp "yingce/backend/internal/creationplatform"
@@ -36,6 +37,7 @@ import (
 	taskapp "yingce/backend/internal/task/application"
 	tasks "yingce/backend/internal/task/canvasbinding"
 	taskruntime "yingce/backend/internal/task/runtime"
+	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
 
 func EcommerceAgentNotFound(err error) bool        { return errors.Is(err, gorm.ErrRecordNotFound) }
@@ -86,7 +88,31 @@ func (s *Service) TaskBillingRuntime() *taskruntime.BillingCoordinator {
 }
 
 func (s *Service) PrepareCanvasStoryboardInput(ctx context.Context, txRepo *repository.Repository, p identity.Principal, doc commands.Document, req tasks.SubmitRequest) (tasks.TaskRequest, error) {
-	return prepareCanvasStoryboardInput(ctx, txRepo, p, doc, req)
+	if s == nil || txRepo == nil || s.AgentStoryboardTasks == nil {
+		return tasks.TaskRequest{}, canvasapp.ErrUnavailable
+	}
+	host, err := s.AgentStoryboardTasks(txRepo)
+	if err != nil {
+		return tasks.TaskRequest{}, err
+	}
+	if host == nil {
+		return tasks.TaskRequest{}, canvasapp.ErrUnavailable
+	}
+	document, err := json.Marshal(doc)
+	if err != nil {
+		return tasks.TaskRequest{}, err
+	}
+	request, err := json.Marshal(req)
+	if err != nil {
+		return tasks.TaskRequest{}, err
+	}
+	raw, err := host.PrepareInput(ctx, p, document, request)
+	if err != nil {
+		return tasks.TaskRequest{}, err
+	}
+	var result tasks.TaskRequest
+	err = json.Unmarshal(raw, &result)
+	return result, err
 }
 
 func (s *Service) NormalizeUserGroupCode(code string) string {
@@ -148,9 +174,10 @@ func (s *Service) Close() error {
 		return nil
 	}
 	s.closeCloudAgentMediaBatches()
-	if s.agentWake != nil {
-		s.agentWake.cancel()
-		<-s.agentWake.done
+	if s.AgentWakeRuntime != nil {
+		if err := s.AgentWakeRuntime.Stop(context.Background()); err != nil {
+			return err
+		}
 	}
 	if s.coordinator == nil || !s.coordinator.HasRedis() {
 		return nil
@@ -508,4 +535,64 @@ func (s *Service) ConfigureGenerationTextStreaming(ctx context.Context, taskType
 		}
 		output.Close()
 	}, nil
+}
+
+const AgentPlatformBusinessType = platform.AgentPlatformBusinessType
+const AgentPlatformSelfScopeID = platform.AgentPlatformSelfScopeID
+
+var NormalizeAgentBusinessScope = platform.NormalizeAgentBusinessScope
+var PublicAgentBusinessScope = platform.PublicAgentBusinessScope
+
+func normalizeAgentRequestScope(userID string, req *CloudAgentRequest) error {
+	if req == nil || req.Scope == nil {
+		return nil
+	}
+	scope, err := platform.NormalizeAgentBusinessScope(userID, *req.Scope)
+	if err != nil {
+		return err
+	}
+	req.Scope = &scope
+	return nil
+}
+func (s *Service) NormalizeAgentRequestScope(userID string, req *CloudAgentRequest) error {
+	return normalizeAgentRequestScope(userID, req)
+}
+func (s *Service) NormalizeAgentConversationSelector(userID string, selector AgentConversationSelector) (AgentConversationSelector, error) {
+	scope, err := platform.NormalizeAgentBusinessScope(userID, selector.Scope)
+	if err != nil {
+		return AgentConversationSelector{}, err
+	}
+	selector.Scope = scope
+	return selector, nil
+}
+
+func (s *Service) CanvasCommandServices() (*commands.Service, *tasks.Service) {
+	if s == nil {
+		return nil, nil
+	}
+	return s.canvasCommands, s.canvasTasks
+}
+func (s *Service) CanvasCommandServicesStrict() (*commands.Service, *tasks.Service, error) {
+	if s == nil {
+		return nil, nil, canvasapp.ErrUnavailable
+	}
+	if s.canvasCommandErr != nil {
+		return nil, nil, s.canvasCommandErr
+	}
+	if s.repo == nil {
+		return nil, nil, commands.ErrRepositoryRequired
+	}
+	if s.canvasCommands == nil || s.canvasTasks == nil || s.canvasResultSink == nil || s.canvasResultRouter == nil || s.canvas == nil {
+		return nil, nil, canvasapp.ErrUnavailable
+	}
+	return s.canvasCommands, s.canvasTasks, nil
+}
+func (s *Service) CanvasTaskResultSink() (*canvasadapter.ResultSink, error) {
+	if s == nil {
+		return nil, canvasapp.ErrUnavailable
+	}
+	if s.canvasResultSink == nil {
+		return nil, canvasapp.ErrUnavailable
+	}
+	return s.canvasResultSink, nil
 }

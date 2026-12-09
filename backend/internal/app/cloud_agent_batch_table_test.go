@@ -85,7 +85,7 @@ func TestCloudAgentBatchTableCapabilityMatchesCanvasComponent(t *testing.T) {
 func TestCloudAgentBatchTableToolsAreScopedAndStructured(t *testing.T) {
 	readOnly := agentTestRequest()
 	readOnly.ContextScope = []string{"canvas"}
-	readOnly.readOnlyProfile = true
+	readOnly.ReadOnlyProfile = true
 	readNames := map[string]bool{}
 	for _, tool := range cloudAgentTools(readOnly) {
 		name := tool["function"].(map[string]any)["name"].(string)
@@ -97,7 +97,7 @@ func TestCloudAgentBatchTableToolsAreScopedAndStructured(t *testing.T) {
 
 	writable := readOnly
 	writable.PermissionMode = "auto"
-	writable.readOnlyProfile = false
+	writable.ReadOnlyProfile = false
 	functions := map[string]map[string]any{}
 	for _, tool := range cloudAgentTools(writable) {
 		function := tool["function"].(map[string]any)

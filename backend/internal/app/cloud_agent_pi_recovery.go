@@ -1,15 +1,25 @@
 package app
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"gorm.io/gorm"
 	"log"
 	"strings"
 	"time"
-
-	"gorm.io/gorm"
+	"unicode/utf8"
+	"yingce/backend/internal/agent/message"
 	"yingce/backend/internal/agent/pi"
+	"yingce/backend/internal/agent/sessionprincipal"
+	"yingce/backend/internal/agent/sessiontools"
+	agentworker "yingce/backend/internal/agent/worker"
+	"yingce/backend/internal/canvas/agentadapter/runops"
+	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
@@ -18,11 +28,9 @@ const piAgentLeaseDuration = pi.LeaseDuration
 func (s *Service) ClaimPiAgent(owner string) (*PiAgentSnapshot, error) {
 	return s.claimPiAgent(owner, "")
 }
-
 func (s *Service) ClaimPiAgentForWorker(owner, userScope string) (*PiAgentSnapshot, error) {
 	return s.claimPiAgent(owner, userScope)
 }
-
 func (s *Service) claimPiAgent(owner, userScope string) (*PiAgentSnapshot, error) {
 	if owner == "" {
 		return nil, kernel.BadAuthRequest("Pi worker ID is required")
@@ -50,7 +58,6 @@ func (s *Service) claimPiAgent(owner, userScope string) (*PiAgentSnapshot, error
 	}
 	return s.piAgentSnapshot(run)
 }
-
 func (s *Service) RenewPiAgentLease(userID, runID, owner string) error {
 	run, err := s.piAgentLeaseRow(userID, runID, owner, false)
 	if err != nil {
@@ -78,11 +85,9 @@ func (s *Service) RenewPiAgentLease(userID, runID, owner string) error {
 	}
 	return nil
 }
-
 func (s *Service) piAgentLeasedRun(userID, runID, owner string) (*model.CloudAgentExecution, error) {
 	return s.piAgentLeaseRow(userID, runID, owner, true)
 }
-
 func (s *Service) piAgentLeaseRow(userID, runID, owner string, hydrate bool) (*model.CloudAgentExecution, error) {
 	run, err := s.repo.CloudAgentControlRow(userID, runID)
 	if hydrate {
@@ -112,15 +117,9 @@ func (s *Service) piAgentLeaseRow(userID, runID, owner string, hydrate bool) (*m
 	}
 	return run, nil
 }
-
-// Compatibility for scheduler/principal/worker-recovery callers outside this slice.
 func parsePiAgentLeaseOwner(owner string) (string, int64, bool, error) {
 	return pi.ParseLeaseOwner(owner)
 }
-
-// Terminal transitions release their session lease. These idempotent worker
-// callbacks may already be in flight when that happens; a user-scoped lookup
-// is safe here because the fallback never mutates an active run.
 func (s *Service) piTerminalRunAfterLeaseFailure(userID, runID, owner string) (*model.CloudAgentExecution, bool) {
 	run, err := s.repo.CloudAgent(userID, runID)
 	workerID, expectedEpoch, hasEpoch, ownerErr := pi.ParseLeaseOwner(owner)
@@ -135,34 +134,9 @@ func (s *Service) piTerminalRunAfterLeaseFailure(userID, runID, owner string) (*
 	return run, true
 }
 
-// piStalledLeasePeriods 是"多久没进展就判定 worker 已死"的租约倍数。留出足够余量，
-// 避免把正常的慢步骤（长模型调用、等待审批）误判为停滞。
 const piStalledLeasePeriods = 6
-
-// piUnclaimedRunTimeout 是"从未被任何 worker 领取"的运行在被判失败前的等待时间。
-//
-// 与 piStalledLeasePeriods 分开，是因为两者的语义完全不同：
-//   - 租约过期 = worker 领取后失联，4.5 分钟内就能确定；
-//   - 从未领取 = 根本没有 worker（未部署、token 未配置、容器在重启/重建镜像），
-//     这是**部署状态**而不是崩溃。本地镜像重建实测要几分钟，重启也可能更久，
-//     用 4.5 分钟会误杀，用 30 分钟既容忍重启又能让配置错误在可接受时间内暴露。
-//
-// 为什么不干脆让它永远排队：前端把 queued 与 running 渲染成同一种"运行中"，
-// 永远排队就等于重现"Agent 一直显示运行中"——那正是看门狗存在的理由。
 const piUnclaimedRunTimeout = 30 * time.Minute
 
-// SweepStalledPiAgentRuns 终结"已领取但租约早已过期、无人推进"的 Pi 运行。
-//
-// 为什么必须有它：ClaimPiAgent 只靠 lease_expires_at 让运行被反复领取。当 worker
-// 崩溃或配置错误（例如启动期校验失败）时，它会每 45 秒领回来、立刻失败、再等过期，
-// 无限重复，而运行没有任何一方写入终态 —— 前端因此永远显示"Agent 正在运行"。
-// 本轮真实事故（TOOL_SCHEMA 制品缺失导致每次领取都失败）就是这样卡了 50 分钟。
-//
-// 只处理**被领取过**的运行（lease_expires_at 非空）。从未领取的运行交给
-// SweepUnclaimedPiAgentRuns，用不同阈值与不同原因，避免把"没有 worker"误报成"worker 失联"。
-//
-// 系统级动作：不要求租约归属，但只处理租约已过期远超一个周期的运行，避免与活跃
-// worker 竞争。已终态的运行会被忽略（幂等）。
 func (s *Service) SweepStalledPiAgentRuns() (int, error) {
 	cutoff := time.Now().UTC().Add(-piStalledLeasePeriods * piAgentLeaseDuration)
 	runs, err := s.repo.StalledPiAgentRuns(cutoff, 50)
@@ -172,11 +146,6 @@ func (s *Service) SweepStalledPiAgentRuns() (int, error) {
 	return s.sweepPiRuns(runs, "pi_worker_stalled",
 		"Pi worker 长时间未推进本轮（租约过期且无进展），已停止；请检查 agent 服务日志后重试")
 }
-
-// SweepUnclaimedPiAgentRuns 终结"长时间没有任何 worker 领取"的 Pi 运行。
-//
-// 与 SweepStalledPiAgentRuns 的区别只有两点：阈值更长、失败原因不同。原因必须不同，
-// 否则运维无法区分"agent 服务没起来"与"agent 服务跑挂了"。
 func (s *Service) SweepUnclaimedPiAgentRuns() (int, error) {
 	cutoff := time.Now().Add(-piUnclaimedRunTimeout)
 	runs, err := s.repo.UnclaimedPiAgentRuns(cutoff, 50)
@@ -186,12 +155,6 @@ func (s *Service) SweepUnclaimedPiAgentRuns() (int, error) {
 	return s.sweepPiRuns(runs, "pi_worker_unavailable",
 		"本轮长时间没有 Pi worker 领取，已停止；请确认 agent 服务已启动且 CANVAS_AGENT_INTERNAL_TOKEN 与后端一致，然后重试")
 }
-
-// sweepPiRuns 是两种清扫共用的终结逻辑。
-//
-// 必须同时置 CleanupPending：finishCloudAgentCleanup 的入口条件是
-// `CleanupPending && 终态`。此前只写 failed，于是被判停的运行既不取消在跑的子任务、
-// 也不回写已完成的媒体结果 —— 那部分工作会永久丢失。
 func (s *Service) sweepPiRuns(runs []model.CloudAgentExecution, reason, message string) (int, error) {
 	swept := 0
 	for index := range runs {
@@ -219,9 +182,6 @@ func (s *Service) sweepPiRuns(runs []model.CloudAgentExecution, reason, message 
 	}
 	return swept, nil
 }
-
-// PiFailRun accepts fatal startup failures only from the lease holder.
-// Terminal callbacks remain idempotent after the session lease is released.
 func (s *Service) PiFailRun(userID, runID, owner, reason string) error {
 	run, err := s.piAgentLeaseRow(userID, runID, owner, false)
 	if err != nil {
@@ -249,9 +209,315 @@ func (s *Service) PiFailRun(userID, runID, owner, reason string) error {
 	if err != nil {
 		return err
 	}
-	// Close collecting batches because a failed source cannot register finish_run.
 	if detachErr := s.repo.DetachAgentGenerationBatchBySourceRun(userID, runID); detachErr != nil {
 		log.Printf("[cloud-agent] detach generation batch for failed run %s: %v", runID, detachErr)
 	}
 	return nil
+}
+
+var generationContinuationInstructionLimit = message.InstructionLimit
+var cloudAgentGenerationContinuationPrompt = message.ContinuationPrompt
+
+func (s *Service) generationContinuationRequest(batch model.AgentGenerationBatch) (CloudAgentRequest, error) {
+	return s.AgentMessageRuntime.ContinuationRequest(batch)
+}
+func (s *Service) detachTerminatedGenerationBatch(tx *repository.Repository, userID, runID string) error {
+	if tx == nil {
+		return nil
+	}
+	return tx.DetachAgentGenerationBatchBySourceRun(userID, runID)
+}
+func runeCount(value string) int {
+	return utf8.RuneCountInString(value)
+}
+
+type AgentConversationMessageRequest = message.AgentConversationMessageRequest
+type AgentMessageReceipt = message.AgentMessageReceipt
+type AgentMessageQueueView = message.AgentMessageQueueView
+type AgentQueuedMessageUpdate = message.AgentQueuedMessageUpdate
+type AgentMessageQueueUpdate = message.AgentMessageQueueUpdate
+type AgentUISetting = model.AgentUISetting
+type agentMessageStoredRequest = message.StoredRequest
+
+var agentMessageError = message.Error
+
+func (s *Service) sendAgentConversationMessage(userID, conversationID string, input AgentConversationMessageRequest) (*AgentMessageReceipt, error) {
+	return s.AgentMessageRuntime.Send(userID, conversationID, input)
+}
+func (s *Service) agentMessageReceipt(userID, conversationID, id string) (*AgentMessageReceipt, error) {
+	return s.AgentMessageRuntime.Receipt(userID, conversationID, id)
+}
+func (s *Service) requireAgentQueueOwner(userID, conversationID string) error {
+	return s.AgentMessageRuntime.RequireOwner(userID, conversationID)
+}
+func (s *Service) PrepareAgentMessageRun(ctx context.Context, userID string, request CloudAgentRequest, parentID, origin string) (message.Admission, error) {
+	var admission repository.CloudAgentAdmission
+	_, err := s.createCloudAgentRunScoped(ctx, userID, request, parentID, &cloudAgentRunScope{Prepared: &admission, SkillMountParentID: origin})
+	return message.Admission{Execution: admission.Execution, Task: admission.Task, Order: admission.Order, Skills: admission.Skills}, err
+}
+func (s *Service) FrozenAgentMessageRequest(run *model.CloudAgentExecution) (CloudAgentRequest, error) {
+	state, err := cloudAgentDecode(run)
+	return state.Request, err
+}
+func (s *Service) AuthorizeAgentMessage(userID string, request CloudAgentRequest) (string, error) {
+	definition, err := s.ResolveAgentDefinition(agentBusinessScope(request).Type, request.AgentDefinitionID)
+	if err != nil {
+		return "", err
+	}
+	_, err = s.authorizeAgentDefinition(definition, userID, request)
+	return definition.ID, err
+}
+func (s *Service) ValidateAgentMessageRequest(request *CloudAgentRequest, inherited bool) error {
+	if !inherited {
+		return validateCloudAgentRequest(request)
+	}
+	for _, validate := range []func(*CloudAgentRequest) error{validateAgentBusinessScope, validateCloudAgentRequestBasics, validateCloudAgentRequestFocus} {
+		if err := validate(request); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (s *Service) AgentOperationLeaseRow(userID, runID, owner string, strict bool) (*model.CloudAgentExecution, error) {
+	return s.piAgentLeaseRow(userID, runID, owner, strict)
+}
+func (s *Service) AgentOperationLeasedRun(userID, runID, owner string) (*model.CloudAgentExecution, error) {
+	return s.piAgentLeasedRun(userID, runID, owner)
+}
+func (s *Service) AgentOperationTerminal(userID, runID, owner string) (*model.CloudAgentExecution, bool) {
+	return s.piTerminalRunAfterLeaseFailure(userID, runID, owner)
+}
+
+type AgentRunGrant = agentworker.AgentRunGrant
+
+func (s *Service) cloudAgentPrincipal(repo *repository.Repository, run *model.CloudAgentExecution, caps ...identity.Capability) (identity.Principal, error) {
+	if s == nil || repo == nil || s.AgentPrincipalStoreForStore == nil {
+		return identity.Principal{}, sessionprincipal.ErrUnavailable
+	}
+	port, err := s.AgentPrincipalStoreForStore(repo)
+	if err != nil {
+		return identity.Principal{}, err
+	}
+	return sessionprincipal.ForRun(port, run, caps...)
+}
+func (s *Service) cloudAgentRunPrincipal(repo *repository.Repository, state *cloudAgentRuntime, userID string, caps ...identity.Capability) (identity.Principal, error) {
+	if s == nil || repo == nil || state == nil || s.AgentPrincipalStoreForStore == nil {
+		return identity.Principal{}, sessionprincipal.ErrUnavailable
+	}
+	port, err := s.AgentPrincipalStoreForStore(repo)
+	if err != nil {
+		return identity.Principal{}, err
+	}
+	return sessionprincipal.ForState(port, userID, state.RuntimeRunID, caps...)
+}
+func (s *Service) cloudAgentCanvasCommandService(repo *repository.Repository) (*commands.Service, error) {
+	if s == nil || repo == nil || s.AgentCanvasCommandsForStore == nil {
+		return nil, sessionprincipal.ErrUnavailable
+	}
+	return s.AgentCanvasCommandsForStore(repo)
+}
+
+type cloudAgentToolOutsideReads struct {
+	inspectionResult any
+	inspectionErr    error
+	skillResult      any
+	skillErr         error
+}
+type cloudAgentToolCheckpoint struct {
+	run                *model.CloudAgentExecution
+	state              *cloudAgentRuntime
+	call               cloudAgentCall
+	allowed            bool
+	policy             platform.RuntimePolicySetting
+	outside            cloudAgentToolOutsideReads
+	repo               *repository.Repository
+	finishContinuation *cloudAgentFinishRunContinuation
+	finishBatch        *model.AgentGenerationBatch
+}
+
+func (s *Service) checkpointCloudAgentToolCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool) error {
+	policy, err := s.Platform().RuntimePolicy()
+	if err != nil {
+		return s.terminateCloudAgent(run, "Agent 运行策略不可用，本轮已停止")
+	}
+	state.CallLimits = cloudAgentCallLimitsForPolicy(policy.Task)
+	outside, budgetExhausted := s.readCloudAgentToolOutsideCheckpoint(run, state, call, allowed)
+	if budgetExhausted {
+		return s.failCloudAgent(run, state, cloudAgentImageInspectionBudgetMessage)
+	}
+	s.storageMu.Lock()
+	defer s.storageMu.Unlock()
+	tc := &cloudAgentToolCheckpoint{run: run, state: state, call: call, allowed: allowed, policy: policy, outside: outside, repo: s.repo}
+	checkpoint := func(dbRepo *repository.Repository) error {
+		tc.repo = dbRepo
+		return dbRepo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+			tc.repo = repo
+			outcome := s.runCloudAgentCheckpointTool(tc, current, repo)
+			if outcome.finished {
+				return outcome.err
+			}
+			return s.settleCloudAgentToolResult(tc, current, outcome)
+		})
+	}
+	return checkpoint(s.repo)
+}
+func (s *Service) readCloudAgentToolOutsideCheckpoint(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool) (reads cloudAgentToolOutsideReads, budgetExhausted bool) {
+	if allowed && call.Function.Name == "canvas_inspect_image" && state.Request.VisionEnabled {
+		reads.inspectionResult, reads.inspectionErr = s.prepareCloudAgentImageInspection(run.UserID, state.Request.CanvasID, state, call)
+		if errors.Is(reads.inspectionErr, errCloudAgentImageInspectionBudget) {
+			return reads, true
+		}
+	}
+	if allowed && sessiontools.OutsideRead(call.Function.Name) {
+		reads.skillResult, reads.skillErr = cloudAgentReadToolCached(s.repo, run.UserID, state, call, s)
+	}
+	if allowed && call.Function.Name == "memory_update" {
+		reads.skillResult, reads.skillErr = s.cloudAgentHandleMemoryUpdate(s.repo, run.UserID, run.ID, state, call)
+	}
+	return reads, false
+}
+func (s *Service) runCloudAgentCheckpointTool(tc *cloudAgentToolCheckpoint, current *model.CloudAgentExecution, repo *repository.Repository) cloudAgentToolOutcome {
+	outcome, err := sessiontools.CheckpointTool(tc.call.Function.Name, tc.allowed, sessiontools.CheckpointPorts[cloudAgentToolOutcome]{
+		NativeRead: func() cloudAgentToolOutcome {
+			return cloudAgentToolOutcome{toolErr: cloudAgentSkillReadChannelRejection()}
+		},
+		Unadvertised: func() cloudAgentToolOutcome {
+			_, message := cloudAgentUnadvertisedToolAdmission(tc.state, tc.call.Function.Name)
+			return cloudAgentToolOutcome{toolErr: kernel.BadAuthRequest(message)}
+		},
+		Business: func() (cloudAgentToolOutcome, bool) { return runCloudAgentCanvasWriteTool(tc, repo, s) },
+		Control:  func() cloudAgentToolOutcome { return s.runCloudAgentControlTool(tc, current, repo) },
+	})
+	if err != nil {
+		return cloudAgentToolFinished(err)
+	}
+	return outcome
+}
+
+var cloudAgentSkillReadChannelRejection = sessiontools.SkillReadChannelRejection
+
+func (s *Service) runCloudAgentControlTool(tc *cloudAgentToolCheckpoint, current *model.CloudAgentExecution, repo *repository.Repository) cloudAgentToolOutcome {
+	run, state, call := tc.run, tc.state, tc.call
+	switch sessiontools.SelectControl(call.Function.Name) {
+	case sessiontools.ControlCategory:
+		state.SelectedToolCategory = call.Function.Name
+		state.ActivatedToolCategories = cloudAgentAppendActivatedCategory(state.ActivatedToolCategories, call.Function.Name)
+		return cloudAgentToolOutcome{result: map[string]any{"category": call.Function.Name, "tools": cloudAgentCategoryChildren(state.Canonical.Tools, call.Function.Name)}}
+	case sessiontools.ControlInspection:
+		return s.settleCloudAgentImageInspection(tc, repo)
+	case sessiontools.ControlFinish:
+		result, err := cloudAgentFinishRun(tc, current, call)
+		return cloudAgentToolOutcome{result: result, toolErr: err}
+	case sessiontools.ControlOutside:
+		return cloudAgentToolOutcome{result: tc.outside.skillResult, toolErr: tc.outside.skillErr}
+	}
+	result, err := cloudAgentReadToolCached(repo, run.UserID, state, call, s)
+	return cloudAgentToolOutcome{result: result, toolErr: err}
+}
+func (s *Service) settleCloudAgentImageInspection(tc *cloudAgentToolCheckpoint, repo *repository.Repository) cloudAgentToolOutcome {
+	run, state := tc.run, tc.state
+	result, toolErr := tc.outside.inspectionResult, tc.outside.inspectionErr
+	inspection, ok := result.(cloudAgentImageInspection)
+	err := sessiontools.SettleInspection(sessiontools.Inspection{Valid: ok, Present: result != nil, Error: toolErr, Summary: inspection.Summary != nil,
+		Attached: strings.TrimSpace(inspection.ImageURL) != "", VisionTail: state.VisionRequestTail, CacheKey: inspection.CacheKey,
+		NodeID: stringValue(inspection.Receipt["nodeId"]), Short: stringValue(inspection.Summary["short"]), Signature: stringValue(inspection.Receipt["contentSignature"])}, sessiontools.InspectionPorts{
+		Persist: func() error {
+			return s.persistCloudAgentVisionCache(repo, run.UserID, state.Request.CanvasID, inspection, tc.policy)
+		},
+		Observe: func(text string, hasCalls bool) { state.cloudAgentRecordImageObservations(text, hasCalls) },
+		Mark:    state.markCanvasImageInspection,
+		Count: func(key string) {
+			if state.ImageInspectionReads == nil {
+				state.ImageInspectionReads = map[string]int{}
+			}
+			state.ImageInspectionReads[key]++
+		},
+	})
+	return cloudAgentToolOutcome{result: result, toolErr: err}
+}
+
+// Shared checkpoint and wire conversion; rules and IO execute in their owners.
+const cloudAgentMaxReadToolCallsPerRun = platform.DefaultRuntimeAgentReadCallsPerRun
+
+var cloudAgentCacheableReadTools = runops.CacheableReadTools
+var cloudAgentReadOnlyToolNames = runops.ReadOnlyToolNames
+var cloudAgentReadToolCacheable = runops.ReadToolCacheable
+var cloudAgentReadCall = runops.ReadCall
+var cloudAgentReadToolReadOnly = runops.ReadToolReadOnly
+var cloudAgentReadCacheKey = runops.ReadCacheKey
+var cloudAgentReplayCachedError = runops.ReplayCachedError
+
+func cloudAgentReadCacheKeyForState(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) string {
+	if state == nil {
+		return runops.ReadCacheKey(call)
+	}
+	svc := firstService(services...)
+	if svc == nil || repo == nil || svc.AgentCanvasReadRevisionForStore == nil {
+		return runops.ReadCacheKey(call)
+	}
+	reader, err := svc.AgentCanvasReadRevisionForStore(repo)
+	if err != nil || nilReadPort(reader) {
+		return runops.ReadCacheKey(call)
+	}
+	return runops.ReadCacheKeyForCanvas(reader, userID, state.Request.CanvasID, call)
+}
+func cloudAgentCacheView(state *cloudAgentRuntime) *runops.ReadCacheView {
+	if state == nil {
+		return nil
+	}
+	return &runops.ReadCacheView{ToolReadResults: state.ToolReadResults, ToolReadReplays: state.ToolReadReplays, ReadToolCalls: state.ReadToolCalls, Limit: state.callLimits().ReadCallsPerRun, InContext: func(raw json.RawMessage) bool { return cloudAgentReadResultInContext(state, raw) }}
+}
+func cloudAgentSyncCacheView(state *cloudAgentRuntime, view *runops.ReadCacheView) {
+	if state == nil || view == nil {
+		return
+	}
+	state.ToolReadResults, state.ToolReadReplays, state.ReadToolCalls = view.ToolReadResults, view.ToolReadReplays, view.ReadToolCalls
+}
+
+type cloudAgentCacheReadOperation struct {
+	read func(bool) (json.RawMessage, error)
+}
+
+func (h cloudAgentCacheReadOperation) Read(cache bool) (json.RawMessage, error) { return h.read(cache) }
+func cloudAgentReadToolCached(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
+	view := cloudAgentCacheView(state)
+	defer func() { cloudAgentSyncCacheView(state, view) }()
+	live := firstService(services...) != nil && (call.Function.Name == "canvas" || call.Function.Name == "canvas_get_state")
+	key := cloudAgentReadCacheKeyForState(repo, userID, state, call, services...)
+	var actual any
+	called := false
+	operation := cloudAgentCacheReadOperation{read: func(cache bool) (json.RawMessage, error) {
+		called = true
+		if state != nil && view != nil {
+			state.ReadToolCalls = view.ReadToolCalls
+			state.readCacheExecution = cache
+			defer func() { state.readCacheExecution = false }()
+		}
+		result, err := cloudAgentReadTool(repo, userID, state, call, services...)
+		actual = result
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(result)
+	}}
+	raw, err := runops.ReadCached(view, call, key, live, operation)
+	if called {
+		return actual, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	var result any
+	err = json.Unmarshal(raw, &result)
+	return result, err
+}
+func cloudAgentReplayCachedRead(state *cloudAgentRuntime, key string, cached cloudAgentCachedToolResult) (any, bool, error) {
+	view := cloudAgentCacheView(state)
+	defer func() { cloudAgentSyncCacheView(state, view) }()
+	return runops.ReplayCachedRead(view, key, cached)
+}
+func cloudAgentCacheReadOutcome(state *cloudAgentRuntime, key string, result any, err error) error {
+	view := cloudAgentCacheView(state)
+	defer func() { cloudAgentSyncCacheView(state, view) }()
+	return runops.CacheReadOutcome(view, key, result, err)
 }

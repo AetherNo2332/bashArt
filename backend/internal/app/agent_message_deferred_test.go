@@ -11,7 +11,7 @@ func TestAgentMessageDeferredWaitsForTargetActivation(t *testing.T) {
 	s, db, root := reliableAgentRoot(t)
 	finishConversationTestRun(t, db, root.ID)
 	input := queueTestInput(root.ID, "deferred-message", "interject")
-	input.InheritRunConfiguration, input.deferUntilNextTurn = true, true
+	input.InheritRunConfiguration, input.DeferUntilNextTurn = true, true
 	receipt, err := s.sendAgentConversationMessage("user", root.ID, input)
 	if err != nil {
 		t.Fatal(err)

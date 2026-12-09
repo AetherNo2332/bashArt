@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	agentsearch "yingce/backend/internal/agent/websearch"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/policysettings/secret"
+	searchsettings "yingce/backend/internal/policysettings/websearch"
 )
 
 type tavilyTestTransport func(*http.Request) (*http.Response, error)
@@ -17,6 +20,7 @@ func (f tavilyTestTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 func TestAgentWebSearchSettingsSecretAndSwitch(t *testing.T) {
 	s, _ := newAgentSkillDefaultsService(t)
 	injectSettingsMigrationTestRuntime(t, s)
+	injectAgentSearchTestRuntime(t, s, nil)
 	admin := adminSkillDefaultsActor()
 	if _, err := s.AdminAgentWebSearchSetting(&model.User{ID: "ordinary", Role: model.UserRoleUser}); err == nil {
 		t.Fatal("non-admin read allowed")
@@ -67,7 +71,7 @@ func TestAgentWebSearchExecutionAndDisclosure(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	s.agentWebSearchHTTPClient = &http.Client{Transport: tavilyTestTransport(func(r *http.Request) (*http.Response, error) {
+	injectAgentSearchTestRuntime(t, s, &http.Client{Transport: tavilyTestTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		if r.URL.String() != "https://api.tavily.com/search" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer tvly-test-secret" {
 			t.Fatal("wrong Tavily request")
@@ -80,7 +84,7 @@ func TestAgentWebSearchExecutionAndDisclosure(t *testing.T) {
 			t.Fatalf("wrong search options: %v", body)
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"query":"latest film news","results":[{"title":"News","url":"https://example.com/news","content":"A source summary"},{"title":"Unsafe","url":"javascript:alert(1)","content":"bad"}]}`)), Header: make(http.Header)}, nil
-	})}
+	})})
 	for _, req := range []CloudAgentRequest{{WebSearchEnabled: true, PermissionMode: "request_approval"}, {WebSearchEnabled: true, PermissionMode: "auto"}} {
 		if !cloudAgentToolAllowed(req, "web_search") {
 			t.Fatal("search missing from parent/child tool catalog")
@@ -117,9 +121,9 @@ func TestAgentWebSearchProviderErrorsHideSecrets(t *testing.T) {
 			if _, err := s.UpdateAgentWebSearchSetting(adminSkillDefaultsActor(), AgentWebSearchSettingRequest{Enabled: true, APIKey: "tvly-test-secret"}); err != nil {
 				t.Fatal(err)
 			}
-			s.agentWebSearchHTTPClient = &http.Client{Transport: tavilyTestTransport(func(*http.Request) (*http.Response, error) {
+			injectAgentSearchTestRuntime(t, s, &http.Client{Transport: tavilyTestTransport(func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("tvly-test-secret raw error")), Header: make(http.Header)}, nil
-			})}
+			})})
 			_, err := s.agentWebSearch("query")
 			if err == nil || strings.Contains(err.Error(), "tvly-test-secret") || strings.Contains(err.Error(), "raw error") {
 				t.Fatalf("unsafe provider error: %v", err)
@@ -136,10 +140,10 @@ func TestAgentWebSearchRuntimeDispatchAndLiveDisable(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	s.agentWebSearchHTTPClient = &http.Client{Transport: tavilyTestTransport(func(*http.Request) (*http.Response, error) {
+	injectAgentSearchTestRuntime(t, s, &http.Client{Transport: tavilyTestTransport(func(*http.Request) (*http.Response, error) {
 		calls++
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"results":[{"title":"Source","url":"https://example.com/source","content":"Verified summary"}]}`)), Header: make(http.Header)}, nil
-	})}
+	})})
 	run, state := agentMediaRun(t, s, args, "auto")
 	if !state.Request.WebSearchEnabled {
 		t.Fatal("server did not derive search capability")
@@ -168,4 +172,37 @@ func TestAgentWebSearchRuntimeDispatchAndLiveDisable(t *testing.T) {
 	if calls != 1 || detail["error"] == nil {
 		t.Fatalf("disabled old run reused search: calls=%d payload=%v", calls, payload)
 	}
+}
+
+// This fixture uses the same settings/secret ports as cmd composition. The
+// injected HTTP client belongs to the real search owner, including live reads.
+func injectAgentSearchTestRuntime(t *testing.T, s *Service, client *http.Client) {
+	t.Helper()
+	injectSettingsMigrationTestRuntime(t, s)
+	if s.AgentSearchSettings == nil || s.SettingsSecrets == nil {
+		t.Fatal("search fixture requires settings and secret owners")
+	}
+	s.AgentWebSearchRuntime = agentsearch.New(agentSearchTestSettings{
+		settings: s.AgentSearchSettings,
+		secrets:  s.SettingsSecrets,
+	}, client)
+	if err := s.AgentWebSearchRuntime.Ready(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type agentSearchTestSettings struct {
+	settings *searchsettings.Service
+	secrets  *secret.Service
+}
+
+var _ agentsearch.Settings = agentSearchTestSettings{}
+
+func (p agentSearchTestSettings) ReadSearchSetting() (agentsearch.Setting, error) {
+	_, setting, err := p.settings.ReadSetting()
+	return agentsearch.Setting{Enabled: setting.Enabled, EncryptedAPIKey: setting.EncryptedAPIKey}, err
+}
+
+func (p agentSearchTestSettings) DecryptSettingSecret(value string) (string, error) {
+	return p.secrets.DecryptSettingSecret(value)
 }

@@ -142,7 +142,7 @@ func TestCloudAgentMediaAdmissionReportsTaskBinding(t *testing.T) {
 	if err := db.Create(&model.Task{ID: "original-task", UserID: "user", ProjectID: "agent-canvas", Status: model.TaskStatusFailed}).Error; err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, err = cloudAgentMediaDocument(s.repo, "user", "agent-canvas", args)
+	_, _, _, err = cloudAgentMediaDocument(s.repo, "user", "agent-canvas", args, nil, s)
 	if err == nil {
 		t.Fatal("existing task overwritten")
 	}

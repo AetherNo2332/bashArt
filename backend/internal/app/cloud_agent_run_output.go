@@ -4,20 +4,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gorm.io/gorm"
 	"time"
+	"yingce/backend/internal/agent/conversation"
 	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/agent/sessionconversation"
 	"yingce/backend/internal/billing"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/kernel"
-	"yingce/backend/internal/prompts"
-
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/prompts"
+	"yingce/backend/internal/repository"
 )
 
-// cloudAgentExecutionOutput 只依赖运行的归属与 ID，不再要求一条根任务行。
-//
-// 迁移背景：阶段 2 之后的新 run 由 Go 直接创建（run + 预授权 + 不可变快照），
-// **不再有根任务**，因此这里不能再从 *model.Task 取身份。旧 run 的调用方传
-// 根任务的 ID 即可，语义完全不变（旧的 runID 就等于根任务 ID）。
 func (s *Service) cloudAgentExecutionOutput(userID string, identity cloudAgentRunIdentity, initial cloudAgentState, options ...CloudAgentRunViewOptions) (*CloudAgentRun, error) {
 	run, err := s.repo.CloudAgent(userID, identity.ID)
 	if err != nil {
@@ -25,9 +24,6 @@ func (s *Service) cloudAgentExecutionOutput(userID string, identity cloudAgentRu
 	}
 	state, stateErr := cloudAgentDecode(run)
 	if stateErr != nil {
-		// A terminal failed run must remain readable even if its durable runtime
-		// blob was damaged. Do not invent permissions or approval state; expose
-		// only the identity available from the original task input.
 		state = cloudAgentRuntime{Request: initial.Request, ParentID: initial.ParentID, CreativeAnchor: initial.CreativeAnchor, Skills: initial.Skills, TaskIDs: []string{identity.ID}, Events: []CloudAgentEvent{}}
 	}
 	out := agentRunOutput(identity, initial)
@@ -40,12 +36,7 @@ func (s *Service) cloudAgentExecutionOutput(userID string, identity cloudAgentRu
 	if len(options) > 0 {
 		view = options[0]
 	}
-	// 事件已全量落库，运行详情只返回一页：默认是尾部窗口，sinceSeq 只取增量。
-	// 四个位置字段与 events 一起返回，客户端据此判断"是否还有更早的记录"。
 	out.Events = s.cloudAgentRunEventsForView(userID, run, &state, view.SinceSeq, view.EventLimit, view.FromStart)
-	// EventSeqBase 必须与真正返回的这一页对齐（eventLimit 把它收窄时也一样），
-	// 不变量 events[i].seq == eventSeqBase + i + 1 才成立。页为空时退回窗口水位：
-	// 那时没有"首条事件"，但仍然要能说明窗口在整条日志里的位置。
 	out.EventSeqBase = state.EventSeqBase
 	if len(out.Events) > 0 {
 		out.EventSeqBase = out.Events[0].Seq - 1
@@ -81,16 +72,14 @@ func (s *Service) cloudAgentExecutionOutput(userID string, identity cloudAgentRu
 	out.SpentCredits = cloudAgentRunSpentCredits(out.SpentCredits, orders)
 	return out, nil
 }
-
 func cloudAgentPendingDirectorPreview(run *model.CloudAgentExecution, state *cloudAgentRuntime) *CloudAgentPendingDirectorPreview {
 	if run == nil || state == nil {
 		return nil
 	}
 	return cloudAgentPendingDirectorPreviewFields(run, state.DirectorPreview)
 }
-
 func cloudAgentPendingDirectorPreviewFields(run *model.CloudAgentExecution, preview *cloudAgentDirectorPreview) *CloudAgentPendingDirectorPreview {
-	if run == nil || preview == nil || run.WaitKind != cloudAgentDirectorPreviewWaitKind || run.WaitID != preview.RequestID || cloudAgentRunTerminal(run.Status) {
+	if run == nil || preview == nil || run.WaitKind != canvasruntime.DirectorPreviewWaitKind || run.WaitID != preview.RequestID || cloudAgentRunTerminal(run.Status) {
 		return nil
 	}
 	if !time.Now().UTC().Before(preview.Deadline) {
@@ -102,12 +91,9 @@ func cloudAgentPendingDirectorPreviewFields(run *model.CloudAgentExecution, prev
 		Duration: preview.Duration, FPS: preview.FPS, Deadline: preview.Deadline,
 	}
 }
-
 func cloudAgentRunActiveMessage(state *cloudAgentRuntime, active *model.Task) map[string]string {
 	draft := state.ActiveTextDraft
 	if draft == "" {
-		// Legacy runs have no runtime draft; keep their task-level replay
-		// value visible while new runs use the CAS-updated runtime source.
 		draft = active.TextDraft
 	}
 	if draft == "" {
@@ -115,7 +101,6 @@ func cloudAgentRunActiveMessage(state *cloudAgentRuntime, active *model.Task) ma
 	}
 	return map[string]string{"messageId": active.ID, "text": draft}
 }
-
 func cloudAgentRunPublicSkills(skills []cloudAgentSkill) []cloudAgentSkill {
 	out := make([]cloudAgentSkill, 0, len(skills))
 	for _, skill := range skills {
@@ -126,24 +111,14 @@ func cloudAgentRunPublicSkills(skills []cloudAgentSkill) []cloudAgentSkill {
 	}
 	return out
 }
-
-// cloudAgentRunSpentCredits adds settled amounts onto spent. The orders map has
-// no stable order, so it adds onto the caller's running total exactly as the
-// original loop added onto out.SpentCredits.
 func cloudAgentRunSpentCredits(spent float64, orders map[string]model.BillingOrder) float64 {
 	for _, order := range orders {
-		// AmountMicrocredits is the reservation/quote, not necessarily the amount
-		// finally charged. A run can reserve 100000 microcredits and settle at
-		// 100000 microcredits (= 0.1 credits), or be refunded altogether. Never
-		// expose the reservation as spend, otherwise the Agent claims a charge
-		// that did not happen and budget/usage copy diverges from billing.
 		if order.Status == model.BillingStatusSettled {
 			spent += float64(order.ActualAmountMicrocredits) / float64(billing.CreditScale)
 		}
 	}
 	return spent
 }
-
 func compactCloudAgentContext(request *canonicalAgentRequest, budget cloudAgentContextBudget) bool {
 	if request == nil {
 		return false
@@ -152,8 +127,6 @@ func compactCloudAgentContext(request *canonicalAgentRequest, budget cloudAgentC
 	if err != nil || tokens < budget.CompactAtTokens {
 		return false
 	}
-	// Retain the latest complete tool turn. Never remove call/result envelopes,
-	// user instructions, call arguments or write receipts to fabricate a summary.
 	cut := len(request.Messages) - 1
 	for cut > 0 && stringField(request.Messages[cut], "role") == "tool" {
 		cut--
@@ -166,9 +139,6 @@ func compactCloudAgentContext(request *canonicalAgentRequest, budget cloudAgentC
 	}
 	return changed
 }
-
-// cloudAgentCompactToolMessage replaces one historical tool result with its
-// structured facts when that makes the message shorter.
 func cloudAgentCompactToolMessage(message map[string]any) bool {
 	if stringField(message, "role") != "tool" {
 		return false
@@ -177,8 +147,6 @@ func cloudAgentCompactToolMessage(message map[string]any) bool {
 	if json.Unmarshal([]byte(stringField(message, "content")), &result) != nil || result["contextCompacted"] == true {
 		return false
 	}
-	// Only omit re-readable bodies. Preserve IDs, errors, generation status,
-	// approvals and all other structured facts verbatim.
 	omitted := false
 	if nodes, ok := result["nodes"].([]any); ok {
 		if facts := cloudAgentCompactedNodeFacts(nodes); len(facts) > 0 {
@@ -203,7 +171,6 @@ func cloudAgentCompactToolMessage(message map[string]any) bool {
 	message["content"] = string(body)
 	return true
 }
-
 func cloudAgentCompactedNodeFacts(nodes []any) []map[string]any {
 	facts := make([]map[string]any, 0, len(nodes))
 	for _, value := range nodes {
@@ -221,14 +188,11 @@ func cloudAgentCompactedNodeFacts(nodes []any) []map[string]any {
 	}
 	return facts
 }
-
 func validateCloudAgentRuntime(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	if run == nil || state == nil {
 		return errors.New("Agent runtime state is missing")
 	}
 	if run.ID == "" {
-		// Package-level tool tests use an in-memory runtime without a durable
-		// execution identity. Durable rows are always validated below.
 		return nil
 	}
 	for _, check := range []func(*model.CloudAgentExecution, *cloudAgentRuntime) error{
@@ -247,12 +211,10 @@ func validateCloudAgentRuntime(run *model.CloudAgentExecution, state *cloudAgent
 	}
 	return validateCloudAgentMediaBatch(state)
 }
-
 func validateCloudAgentRuntimeRequest(_ *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	if agentTaskProjectID(state.Request) == "" || state.Request.Prompt == "" || state.Request.PermissionMode == "" {
 		return errors.New("Agent runtime request is incomplete")
 	}
-	// 运行中可以切换权限，但预算按开局请求校验（例如自动执行开局带生成预算、中途收紧为只读）。
 	startRequest := state.Request
 	startRequest.PermissionMode = cloudAgentStartPermissionMode(state)
 	if err := validateCloudAgentRequest(&startRequest); err != nil {
@@ -263,7 +225,6 @@ func validateCloudAgentRuntimeRequest(_ *model.CloudAgentExecution, state *cloud
 	}
 	return validateCloudAgentPolicySnapshotStructure(state.Policy)
 }
-
 func validateCloudAgentRuntimeAutoMedia(_ *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	if state.AutoPreparedMedia == nil {
 		return nil
@@ -280,11 +241,9 @@ func validateCloudAgentRuntimeAutoMedia(_ *model.CloudAgentExecution, state *clo
 	}
 	return nil
 }
-
 func validateCloudAgentExecutionPolicy(state *cloudAgentRuntime) error {
 	return validateCloudAgentPolicySnapshot(state.Policy)
 }
-
 func validateCloudAgentPolicySnapshot(snapshot cloudAgentPolicySnapshot) error {
 	if err := validateCloudAgentPolicySnapshotStructure(snapshot); err != nil {
 		return err
@@ -309,19 +268,15 @@ func validateCloudAgentPolicySnapshot(snapshot cloudAgentPolicySnapshot) error {
 	systemMatches := snapshot.SystemPolicyID == system.ID && snapshot.SystemPolicyVersion == system.Version && snapshot.SystemPolicyHash == system.Hash
 	generalMatches := snapshot.CompilerVersion == cloudAgentCompilerVersion &&
 		snapshot.SystemPolicyID == general.ID && snapshot.SystemPolicyVersion == general.Version && snapshot.SystemPolicyHash == general.Hash
-	// P3 兼容窗口：允许已开启 Profile 提示的词合同恢复运行；默认部署不会产生这类快照。
 	profileMatches := cloudAgentPolicySnapshotMatchesProfile(snapshot)
 	if (!systemMatches && !generalMatches && !profileMatches) || snapshot.MediaPolicyID != media.ID || snapshot.MediaPolicyVersion != media.Version {
 		return errors.New("Agent runtime policy version is unsupported")
 	}
-	// An existing run keeps its admitted prompt and tool schema. Never resume it
-	// against changed policies or capabilities under an unchanged version label.
 	if snapshot.MediaPolicyHash != media.Hash || snapshot.CapabilitySetHash != cloudAgentCapabilitySetHash() {
 		return errors.New("Agent runtime policy or capability contract has changed")
 	}
 	return nil
 }
-
 func cloudAgentPolicySnapshotMatchesProfile(snapshot cloudAgentPolicySnapshot) bool {
 	registry := defaultAgentProfiles()
 	if registry == nil {
@@ -335,7 +290,6 @@ func cloudAgentPolicySnapshotMatchesProfile(snapshot cloudAgentPolicySnapshot) b
 	}
 	return false
 }
-
 func cloudAgentCheckpointValidation(state *cloudAgentRuntime) agentruntime.CheckpointValidation {
 	view := agentruntime.CheckpointValidation{
 		Step: state.Step, Generations: state.Generations, VideoSeconds: state.VideoSeconds, ImageInspectCalls: state.ImageInspectCalls, ReadToolCalls: state.ReadToolCalls,
@@ -361,38 +315,31 @@ func cloudAgentCheckpointValidation(state *cloudAgentRuntime) agentruntime.Check
 	}
 	return view
 }
-
 func cloudAgentValidationCall(call cloudAgentCall) agentruntime.ValidationCall {
 	result := agentruntime.ValidationCall{ID: call.ID}
 	result.Function.Name = call.Function.Name
 	result.Function.Arguments = call.Function.Arguments
 	return result
 }
-
 func cloudAgentValidationExecution(run *model.CloudAgentExecution) *agentruntime.ValidationExecution {
 	return &agentruntime.ValidationExecution{ID: run.ID, Engine: run.Engine}
 }
-
 func validateCloudAgentRuntimeCounters(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	view := cloudAgentCheckpointValidation(state)
 	return agentruntime.ValidateCloudAgentRuntimeCounters(nil, &view)
 }
-
 func validateCloudAgentRuntimeHistoryCounts(state *cloudAgentRuntime) error {
 	view := cloudAgentCheckpointValidation(state)
 	return agentruntime.ValidateCloudAgentRuntimeHistoryCounts(&view)
 }
-
 func validateCloudAgentRuntimeCursor(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	view := cloudAgentCheckpointValidation(state)
 	return agentruntime.ValidateCloudAgentRuntimeCursor(nil, &view, func() error { return validateCloudAgentRuntimeEnvironmentConflicts(state) })
 }
-
 func validateCloudAgentRuntimeTaskHistory(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	view := cloudAgentCheckpointValidation(state)
 	return agentruntime.ValidateCloudAgentRuntimeTaskHistory(nil, &view, cloudAgentAwaitingFirstStep(state), func() error { return cloudAgentFirstStepWaitError(state) })
 }
-
 func validateCloudAgentRuntimeEvents(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	view := agentruntime.CheckpointValidation{DecisionsPresent: state.Decisions != nil, EventsPresent: state.Events != nil, EventSeqBase: state.EventSeqBase, EventWindowLimit: cloudAgentEventWindowSanityLimit, EventPayloadLimit: cloudAgentEventPayloadLimitBytes}
 	for _, event := range state.Events {
@@ -400,25 +347,225 @@ func validateCloudAgentRuntimeEvents(run *model.CloudAgentExecution, state *clou
 	}
 	return agentruntime.ValidateCloudAgentRuntimeEvents(cloudAgentValidationExecution(run), &view, func(index int) (json.RawMessage, error) { return json.Marshal(state.Events[index].Payload) })
 }
-
 func validateCloudAgentRuntimeCalls(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	view := cloudAgentCheckpointValidation(state)
 	return agentruntime.ValidateCloudAgentRuntimeCalls(cloudAgentValidationExecution(run), &view, func(index int) bool { return piHasRejectedArgumentState(state, index) })
 }
-
 func validateCloudAgentRuntimeApproval(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	view := cloudAgentCheckpointValidation(state)
 	return agentruntime.ValidateCloudAgentRuntimeApproval(nil, &view)
 }
-
 func cloudAgentPolicyValidation(snapshot cloudAgentPolicySnapshot) agentruntime.PolicyValidation {
 	return agentruntime.PolicyValidation{SystemPolicyID: snapshot.SystemPolicyID, SystemPolicyVersion: snapshot.SystemPolicyVersion, SystemPolicyHash: snapshot.SystemPolicyHash, MediaPolicyID: snapshot.MediaPolicyID, MediaPolicyVersion: snapshot.MediaPolicyVersion, MediaPolicyHash: snapshot.MediaPolicyHash, CapabilitySetVersion: snapshot.CapabilitySetVersion, CapabilitySetHash: snapshot.CapabilitySetHash, ReasoningMode: snapshot.ReasoningMode, CompilerVersion: snapshot.CompilerVersion}
 }
-
 func validateCloudAgentPolicySnapshotStructure(snapshot cloudAgentPolicySnapshot) error {
 	return agentruntime.ValidateCloudAgentPolicySnapshotStructure(cloudAgentPolicyValidation(snapshot))
 }
 
 var cloudAgentSHA256 = agentruntime.CloudAgentSHA256
-
 var cloudAgentContainsString = agentruntime.CloudAgentContainsString
+
+type CloudAgentConversation = sessionconversation.Conversation
+type AgentConversationSelector = agentruntime.AgentConversationSelector
+type CloudAgentConversationPage = sessionconversation.Page
+type CloudAgentConversationRunPage = sessionconversation.RunPage
+
+func cloudAgentHistoryCursor(value string, limit int) (*repository.CloudAgentHistoryCursor, error) {
+	cursor, err := sessionconversation.DecodeCursor(value, limit)
+	if err != nil || cursor == nil {
+		return nil, err
+	}
+	return &repository.CloudAgentHistoryCursor{CreatedAt: cursor.CreatedAt, ID: cursor.ID}, nil
+}
+func encodeCloudAgentHistoryCursor(run model.CloudAgentExecution) string {
+	return sessionconversation.EncodeCursor(run)
+}
+func (s *Service) CloudAgentConversations(userID, canvasID, before string, limit int) (*CloudAgentConversationPage, error) {
+	return s.ScopedCloudAgentConversations(userID, AgentConversationSelector{Scope: AgentBusinessScope{Type: "canvas", ID: canvasID}}, before, limit)
+}
+func (s *Service) agentConversationBinding(userID string, selector AgentConversationSelector) (model.AgentConversationBinding, error) {
+	var definition AgentDefinition
+	return sessionconversation.ResolveBinding(sessionconversation.BindingPorts{
+		Normalize: s.NormalizeAgentConversationSelector,
+		Definition: func(business, id string) (sessionconversation.BindingDefinition, error) {
+			var err error
+			definition, err = s.ResolveAgentDefinition(business, id)
+			return sessionconversation.BindingDefinition{ID: definition.ID, ReadOnly: definition.ReadOnly}, err
+		},
+		Authorize: func(userID string, req CloudAgentRequest) error {
+			_, err := s.authorizeAgentDefinition(definition, userID, req)
+			return err
+		},
+	}, userID, selector)
+}
+func (s *Service) RequireAgentTargetScope(userID, id string, conversation bool, selector AgentConversationSelector) error {
+	if s == nil || s.AgentSessionHistory == nil {
+		return sessionconversation.ErrUnavailable
+	}
+	return s.AgentSessionHistory.RequireTarget(userID, id, conversation, selector)
+}
+func (s *Service) ScopedCloudAgentConversations(userID string, selector AgentConversationSelector, before string, limit int) (*CloudAgentConversationPage, error) {
+	if s == nil || s.AgentSessionHistory == nil {
+		return nil, sessionconversation.ErrUnavailable
+	}
+	return s.AgentSessionHistory.Conversations(userID, selector, before, limit)
+}
+func (s *Service) ArchiveCloudAgentConversation(userID, conversationID string) error {
+	if s == nil || s.AgentSessionHistory == nil {
+		return sessionconversation.ErrUnavailable
+	}
+	return s.AgentSessionHistory.Archive(userID, conversationID)
+}
+func (s *Service) CloudAgentConversationRuns(userID, conversationID, after string, limit int) (*CloudAgentConversationRunPage, error) {
+	if s == nil || s.AgentSessionHistory == nil {
+		return nil, sessionconversation.ErrUnavailable
+	}
+	return s.AgentSessionHistory.Runs(userID, conversationID, after, limit)
+}
+
+func (s *Service) cloudAgentConversationCreateRequest(run *model.CloudAgentExecution, state *cloudAgentRuntime, args cloudAgentConversationCreateArgs, name, prompt string) (CloudAgentRequest, error) {
+	if state == nil || run == nil {
+		return CloudAgentRequest{}, sessionconversation.ErrUnavailable
+	}
+	return sessionconversation.CreateRequest(cloudAgentFocusResolver{s}, run.UserID, run.ID, state.Request, args, name, prompt)
+}
+func cloudAgentConversationSelectModel(req *CloudAgentRequest, args cloudAgentConversationCreateArgs) {
+	sessionconversation.SelectModel(req, args)
+}
+func cloudAgentConversationMessageText(raw string) (string, error) {
+	text, err := conversation.MessageText(raw)
+	if err != nil {
+		return "", kernel.BadAuthRequest(err.Error())
+	}
+	return text, nil
+}
+
+const AgentSDKContractVersion = agentruntime.SDKContractVersion
+
+type AgentBusinessScope = agentruntime.BusinessScope
+type AgentRuleSnapshot = agentruntime.RuleSnapshot
+
+var cloudAgentID = agentruntime.ExecutionID
+
+func cloudAgentFingerprint(req CloudAgentRequest, parent string) string {
+	return agentruntime.Fingerprint(req, parent)
+}
+func agentBusinessScope(req CloudAgentRequest) AgentBusinessScope {
+	return agentruntime.BusinessScopeFor(req)
+}
+func validateAgentBusinessScope(req *CloudAgentRequest) error {
+	return agentruntime.ValidateBusinessScope(req)
+}
+func validAgentScopedRequest(req *CloudAgentRequest) bool {
+	return agentruntime.ValidScopedRequest(req)
+}
+func agentSDKAdmissionEnabled(req CloudAgentRequest) error {
+	return agentruntime.SDKAdmissionEnabled(req)
+}
+func agentTaskProjectID(req CloudAgentRequest) string { return agentruntime.TaskProjectID(req) }
+func agentIdempotencyConflict(message string) error   { return agentruntime.IdempotencyConflict(message) }
+func validateCloudAgentRequestModelIDs(req *CloudAgentRequest) error {
+	return agentruntime.ValidateRequestModelIDs(req)
+}
+func validateCloudAgentRequestModelRoute(req *CloudAgentRequest) error {
+	return agentruntime.ValidateRequestModelRoute(req)
+}
+func validateCloudAgentRequestBudgetBounds(req *CloudAgentRequest) error {
+	return agentruntime.ValidateRequestBudgetBounds(req)
+}
+func validateCloudAgentRequestSkills(req *CloudAgentRequest) error {
+	return agentruntime.ValidateRequestSkills(req)
+}
+func validateCloudAgentRequest(req *CloudAgentRequest) error {
+	if req == nil {
+		return kernel.BadAuthRequest("请求不能为空")
+	}
+	for _, check := range []func(*CloudAgentRequest) error{
+		validateAgentBusinessScope,
+		validateCloudAgentRequestBasics,
+		validateCloudAgentRequestModelIDs,
+		validateCloudAgentRequestFocus,
+		validateCloudAgentRequestModelRoute,
+		validateCloudAgentRequestBudgetBounds,
+		validateCloudAgentRequestSkills,
+		validateCloudAgentRequestScope,
+	} {
+		if err := check(req); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func validateCloudAgentRequestBasics(req *CloudAgentRequest) error {
+	return agentruntime.ValidateRequestBasics(req)
+}
+func validateCloudAgentRequestFocus(req *CloudAgentRequest) error {
+	view := canvasruntime.RequestContextValidation{ReasoningMode: req.ReasoningMode, ReasoningModeValid: validCloudAgentReasoningMode(req.ReasoningMode), FocusNodeIDs: req.FocusNodeIDs, ContextScope: req.ContextScope, MaxCredits: req.Budget.MaxCredits}
+	err := canvasruntime.ValidateCloudAgentRequestFocus(&view)
+	req.FocusNodeIDs = view.FocusNodeIDs
+	req.ContextScope = view.ContextScope
+	return err
+}
+func validateCloudAgentRequestScope(req *CloudAgentRequest) error {
+	view := canvasruntime.RequestContextValidation{ReasoningMode: req.ReasoningMode, ReasoningModeValid: validCloudAgentReasoningMode(req.ReasoningMode), FocusNodeIDs: req.FocusNodeIDs, ContextScope: req.ContextScope, MaxCredits: req.Budget.MaxCredits}
+	err := canvasruntime.ValidateCloudAgentRequestScope(&view)
+	req.FocusNodeIDs = view.FocusNodeIDs
+	req.ContextScope = view.ContextScope
+	return err
+}
+func cloudAgentRequestValidation(req *CloudAgentRequest) agentruntime.RequestValidation {
+	return agentruntime.RequestValidationFor(req)
+}
+func cloudAgentParentDefinitionMismatch(capabilities *AgentCapabilitySnapshot, id string) bool {
+	return capabilities != nil && capabilities.DefinitionID != id
+}
+
+type cloudAgentRunScope struct {
+	Workspace             *WorkspaceSnapshot
+	Skills                []cloudAgentSkill
+	ConversationID        string
+	ParentID              string
+	Prepared              *repository.CloudAgentAdmission
+	PresetLookupSnapshots []cloudAgentSkill
+	SkillMountParentID    string
+	ConversationFacts     *cloudAgentConversationFacts
+}
+
+func (s *Service) checkCloudAgentRunRequest(draft *cloudAgentRunDraft) error {
+	draft.req.PresetTools, draft.req.PresetSkills, draft.req.PresetNote = nil, nil, ""
+	if draft.req.Workflow == "image_to_director" {
+		return kernel.BadAuthRequest("图片转导演台工作流已下线：请在图片工具栏使用「生成预演台」，或让 Agent 调用 director 工具")
+	}
+	if err := validateCloudAgentRequest(&draft.req); err != nil {
+		return err
+	}
+	if draft.userID == "" {
+		return kernel.Unauthorized("请先登录")
+	}
+	definition, err := s.ResolveAgentDefinition(agentBusinessScope(draft.req).Type, draft.req.AgentDefinitionID)
+	if err != nil {
+		return err
+	}
+	draft.definition = definition
+	draft.req.ReadOnlyProfile = definition.ReadOnly
+	canvas, err := s.authorizeAgentDefinition(definition, draft.userID, draft.req)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return kernel.NotFound("画布不存在或尚未保存到服务端，请先完成画布同步")
+		}
+		return err
+	}
+	draft.canvas = canvas
+	return nil
+}
+
+type cloudAgentFocusResolver struct{ svc *Service }
+
+func (r cloudAgentFocusResolver) ResolveFocusTitles(userID, scopeID string, titles []string) ([]string, error) {
+	if r.svc == nil {
+		return nil, sessionconversation.ErrUnavailable
+	}
+	return r.svc.cloudAgentResolveConversationFocusTitles(userID, scopeID, titles)
+}
+
+type cloudAgentConversationCreateArgs = sessionconversation.CreateArgs

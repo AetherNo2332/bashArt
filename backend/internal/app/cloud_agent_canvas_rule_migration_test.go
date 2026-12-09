@@ -37,7 +37,6 @@ func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp, models .
 }
 
 var cloudAgentCanvasApprovalPreview = canvasruntime.CanvasApprovalPreview
-var errCloudAgentSnapshotConflict = canvasruntime.ErrCloudAgentSnapshotConflict
 var cloudAgentBatchTableState = canvasruntime.CloudAgentBatchTableState
 var cloudAgentPatchSchema = canvasruntime.CloudAgentPatchSchema
 
@@ -197,7 +196,7 @@ var cloudAgentPrevisAdapter = func() *previsagent.Adapter {
 		CanvasHash: cloudAgentCanvasHash,
 		AdaptError: canvasruntime.PrevisError,
 		ResolveCharacterVersion: func(repo *repository.Repository, userID string, node map[string]any) (string, error) {
-			return (canvasDirectorHost{}).CharacterVersion(repo, userID, canvasReadPortJSON(node))
+			return (step17FixtureDirectorCharacter{}).CharacterVersion(repo, userID, canvasReadPortJSON(node))
 		},
 	})
 	if err != nil {

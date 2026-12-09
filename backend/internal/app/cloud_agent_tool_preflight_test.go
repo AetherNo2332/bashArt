@@ -238,7 +238,7 @@ func TestCloudAgentPreflightExplainsKnownButNotAdvertisedTool(t *testing.T) {
 		t.Fatalf("known tool should point to the current tool list: %+v", admission)
 	}
 	state.Request.PermissionMode = "request_approval"
-	state.Request.readOnlyProfile = true
+	state.Request.ReadOnlyProfile = true
 	admission = cloudAgentPreflightBatch(state, []cloudAgentCall{categoryCall("canvas_apply_ops")})[0]
 	if admission.Allowed || admission.Issue != cloudAgentAdmissionPermission {
 		t.Fatalf("ineligible child should be a permission error: %+v", admission)

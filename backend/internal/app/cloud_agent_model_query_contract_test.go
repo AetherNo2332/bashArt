@@ -176,7 +176,7 @@ func TestCloudAgentModelQueryReadOnly(t *testing.T) {
 
 	req.PermissionMode = "request_approval"
 
-	req.readOnlyProfile = true
+	req.ReadOnlyProfile = true
 
 	names := map[string]bool{}
 
