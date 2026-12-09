@@ -7,6 +7,7 @@ import (
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/kernel"
+	providertext "yingce/backend/internal/provider/text"
 
 	"encoding/json"
 	"errors"
@@ -58,7 +59,7 @@ func (s *Service) cloudAgentModelContext(run *model.CloudAgentExecution, state *
 			return canonical, err
 		}
 		if task.ProjectID != state.Request.CanvasID {
-			return canonical, BadAuthRequest("运行关联任务不属于当前画布")
+			return canonical, kernel.BadAuthRequest("运行关联任务不属于当前画布")
 		}
 		if task.Operation == cloudAgentOperation || task.Operation == "cloud_agent_step" {
 			continue
@@ -105,7 +106,7 @@ func fitCloudAgentModelContext(request *canonicalAgentRequest, maxTokens int) er
 			break
 		}
 		if !removed {
-			return WrapAppError(400, fmt.Sprintf("用户指令与当前执行事实超过模型输入预算（%d Token），请缩小本轮范围", maxTokens), errCloudAgentContextOverBudget)
+			return kernel.WrapAppError(400, fmt.Sprintf("用户指令与当前执行事实超过模型输入预算（%d Token），请缩小本轮范围", maxTokens), errCloudAgentContextOverBudget)
 		}
 	}
 }
@@ -257,7 +258,7 @@ func cloudAgentContinuationReply(task *model.Task, run *CloudAgentRun) (string, 
 	// task 为 nil 表示上一轮是 P1.5 之后的新形态（没有根任务，只有执行记录）；
 	// 上一轮的答复本来就以事件里的最终 assistant 正文为准，这里跳过任务结果即可。
 	if task != nil && task.Status == model.TaskStatusSucceeded {
-		text = taskResultText(task.ResultJSON)
+		text = providertext.TaskResultText(task.ResultJSON)
 	}
 	submitted := make([]string, 0)
 	seen := map[string]bool{}
@@ -333,5 +334,5 @@ func cloudAgentContinuationFailureReason(run *CloudAgentRun) string {
 	if !cloudAgentSafeUserMessage(reason) {
 		return "上一轮未成功（详情见任务中心与诊断包）"
 	}
-	return truncateRunes(reason, 240)
+	return kernel.TruncateRunes(reason, 240)
 }

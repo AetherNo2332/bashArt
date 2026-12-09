@@ -9,6 +9,8 @@ import (
 	"time"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
 	taskmod "yingce/backend/internal/task"
 
 	"yingce/backend/internal/canvas"
@@ -23,7 +25,7 @@ import (
 
 // createCloudAgentRunWithinStorageQuota 是"建 run"的存储配额边界。占位任务、报价预留与
 // 执行记录必须在同一事务里提交，所以配额校验与写入共用同一个 storageMu 临界区。
-func (s *Service) createCloudAgentRunWithinStorageQuota(run *model.CloudAgentExecution, task *model.Task, billingOrder *model.BillingOrder, policy RuntimePolicySetting, skillRows ...[]model.AgentConversationSkill) error {
+func (s *Service) createCloudAgentRunWithinStorageQuota(run *model.CloudAgentExecution, task *model.Task, billingOrder *model.BillingOrder, policy platform.RuntimePolicySetting, skillRows ...[]model.AgentConversationSkill) error {
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 	usage, err := s.repo.UserStorageUsage(task.UserID)
@@ -63,11 +65,11 @@ func (s *Service) structuredWriteQuota(tx *repository.Repository, ownerID, kind 
 func (s *Service) CanvasCommandValidation(ctx context.Context, tx *repository.Repository, p identity.Principal) (commands.ValidationContext, error) {
 	v := commands.ValidationContext{Principal: p, ModelInputLimits: map[string]map[string]int{}}
 	// 只读取参考素材上限，不做授权；授权在任务准入和账单预留中按用户分组完成。
-	access, err := s.systemGroupAccess()
+	access, err := s.ModelSystemAccess()
 	if err != nil {
 		return v, err
 	}
-	catalog, err := s.ModelCatalog(access, nil)
+	catalog, err := agentModelCatalog(s, access)
 	if err != nil {
 		return v, err
 	}
@@ -124,7 +126,7 @@ func newStrictCanvasCommands(repo *repository.Repository, validation func(contex
 // 统一经过 commands.Service.CommitDocument 写入 S1 字段行并记录历史快照与变更事件。
 func saveCreationCanvasDocumentWithHistory(repo *repository.Repository, project *model.CanvasProject, current, desired map[string]any) error {
 	if desired == nil {
-		return BadAuthRequest("画布数据格式无效")
+		return kernel.BadAuthRequest("画布数据格式无效")
 	}
 	// 主体只能由 authz 铸造；这里复用 app 的单一 TaskPrincipal 入口，账号缺失
 	// 或不可用时 fail closed，不再从 userID 自造 owner 主体。
@@ -202,7 +204,7 @@ func canvasDocumentMapWithJSON(repo *repository.Repository, userID, canvasID str
 	return canvas, doc, string(raw), nil
 }
 
-func saveCloudAgentDocument(repo *repository.Repository, canvas *model.CanvasProject, doc map[string]any, policy RuntimePolicySetting) error {
+func saveCloudAgentDocument(repo *repository.Repository, canvas *model.CanvasProject, doc map[string]any, policy platform.RuntimePolicySetting) error {
 	beforeDoc, _, err := repo.CanvasDocumentForProject(canvas)
 	if err == nil {
 		err = storyboardAdapter().ReconcileReferenceFieldsDoc(doc, beforeDoc)
@@ -219,7 +221,7 @@ func saveCloudAgentDocument(repo *repository.Repository, canvas *model.CanvasPro
 		return err
 	}
 	if len(raw) > 8<<20 {
-		return BadAuthRequest("画布大小超限")
+		return kernel.BadAuthRequest("画布大小超限")
 	}
 	beforeRaw, _ := json.Marshal(beforeDoc)
 	usage, err := repo.UserStorageUsage(canvas.UserID)

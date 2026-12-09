@@ -44,7 +44,7 @@ func (s *Service) PiToolBatch(userID, runID, owner string, batch PiToolBatchRequ
 	}
 	batch.TaskID = strings.TrimSpace(batch.TaskID)
 	if batch.TaskID == "" {
-		return BadAuthRequest("Pi 工具调用批次缺少模型步骤 ID")
+		return kernel.BadAuthRequest("Pi 工具调用批次缺少模型步骤 ID")
 	}
 	if state.PiToolBatchTaskID == batch.TaskID && piSameCalls(state.Calls, batch.Calls) {
 		return nil
@@ -99,10 +99,10 @@ func (s *Service) piAdmitToolBatchEnvelope(userID string, state *cloudAgentRunti
 	}
 	state.CallLimits = limits.CallLimits
 	if err := validatePiToolBatchEnvelope(batch.Calls); err != nil || len(batch.Calls) == 0 {
-		return "", BadAuthRequest("Pi 工具调用批次无效")
+		return "", kernel.BadAuthRequest("Pi 工具调用批次无效")
 	}
 	if len(batch.Calls) > state.callLimits().ToolCallsPerStep {
-		return "", BadAuthRequest(fmt.Sprintf("单步工具调用数量 %d 超过后台配置上限 %d", len(batch.Calls), state.callLimits().ToolCallsPerStep))
+		return "", kernel.BadAuthRequest(fmt.Sprintf("单步工具调用数量 %d 超过后台配置上限 %d", len(batch.Calls), state.callLimits().ToolCallsPerStep))
 	}
 	// The worker can only submit calls that the billed model step actually emitted.
 	if state.LastStepTaskID != batch.TaskID {
@@ -136,7 +136,7 @@ func (s *Service) piAdmitToolBatchEnvelope(userID string, state *cloudAgentRunti
 		expected = modelOutput.Legacy
 	}
 	if len(expected) > state.callLimits().ToolCallsPerStep {
-		return "", BadAuthRequest(fmt.Sprintf("模型回复包含 %d 个工具调用，超过后台配置上限 %d", len(expected), state.callLimits().ToolCallsPerStep))
+		return "", kernel.BadAuthRequest(fmt.Sprintf("模型回复包含 %d 个工具调用，超过后台配置上限 %d", len(expected), state.callLimits().ToolCallsPerStep))
 	}
 	if state.SkillRuntimeMode == cloudAgentSkillRuntimeNative {
 		canvasCalls := make([]cloudAgentCall, 0, len(expected))

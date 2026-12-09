@@ -9,7 +9,9 @@ import (
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/layout"
 	cpapp "yingce/backend/internal/creationplatform/application"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
@@ -38,13 +40,13 @@ func (s *Service) advanceCloudAgentMediaBatchControl(run *model.CloudAgentExecut
 	}
 	batch := state.MediaBatch
 	if batch == nil {
-		return record(nil, canvasruntime.NewMediaAdmissionError("batch_not_in_run", "", "", BadAuthRequest("批次批准仅限当前运行。需要修改已生成的单项时，核对目标后用 generate_media 的 intent=new_version；整批重跑需申请新批准")))
+		return record(nil, canvasruntime.NewMediaAdmissionError("batch_not_in_run", "", "", kernel.BadAuthRequest("批次批准仅限当前运行。需要修改已生成的单项时，核对目标后用 generate_media 的 intent=new_version；整批重跑需申请新批准")))
 	}
 	if batch.Phase == cloudAgentMediaBatchPhaseApproval {
-		return record(nil, canvasruntime.NewMediaAdmissionError("batch_awaiting_approval", "", "", BadAuthRequest("本轮批次尚未批准，请等待用户审批")))
+		return record(nil, canvasruntime.NewMediaAdmissionError("batch_awaiting_approval", "", "", kernel.BadAuthRequest("本轮批次尚未批准，请等待用户审批")))
 	}
 	if batch.active() {
-		return record(nil, canvasruntime.NewMediaAdmissionError("batch_running", "", "", BadAuthRequest("批次仍在执行，等它结束后再操作")))
+		return record(nil, canvasruntime.NewMediaAdmissionError("batch_running", "", "", kernel.BadAuthRequest("批次仍在执行，等它结束后再操作")))
 	}
 	switch args.Action {
 	case "status":
@@ -145,10 +147,10 @@ func (s *Service) advanceCloudAgentMediaBatchControl(run *model.CloudAgentExecut
 
 // cloudAgentPrepareMediaBatchRetry 为重跑准备目标节点：失败节点没有产物，重置为本轮草稿再用；
 // 已成功的节点保留原结果，在旁边新建同款占位节点承接重跑，不覆盖用户已有的成品。
-func cloudAgentPrepareMediaBatchRetry(repo *repository.Repository, userID, canvasID, runID string, item *cloudAgentMediaBatchItem, prompt string, policy RuntimePolicySetting, recorder cloudAgentMutationRecorder) error {
+func cloudAgentPrepareMediaBatchRetry(repo *repository.Repository, userID, canvasID, runID string, item *cloudAgentMediaBatchItem, prompt string, policy platform.RuntimePolicySetting, recorder cloudAgentMutationRecorder) error {
 	var a cloudAgentMediaArgs
 	if err := json.Unmarshal([]byte(item.Arguments), &a); err != nil {
-		return BadAuthRequest("批次条目参数无效")
+		return kernel.BadAuthRequest("批次条目参数无效")
 	}
 	if len([]rune(prompt)) > 16000 {
 		return cloudAgentFieldError("items.prompt", "length_exceeded", "重跑提示词超过 16000 字符")
@@ -191,7 +193,7 @@ func cloudAgentPrepareMediaBatchRetry(repo *repository.Repository, userID, canva
 		slot := layout.FreeSlot(width, height, lane, cloudAgentLayoutNodes(doc), &layout.Position{X: x + width + 24, Y: y}, 24)
 		siblingID := cloudAgentID(userID, fmt.Sprintf("%s:retry:%s:%d", runID, item.NodeID, item.Attempts+1))
 		spec, _ := meta["generationSpec"]
-		sibling := creationAddedNode(cpapp.CreationCanvasOp{Type: "add_node", ID: siblingID, NodeType: stringValue(original["type"]), Title: truncateRunes(stringValue(original["title"]), 200) + fmt.Sprintf(" · 重试%d", item.Attempts+1), X: &slot.X, Y: &slot.Y, Width: &width, Height: &height, Metadata: mediaJSON(map[string]any{"status": "idle", "content": "", "agentDraftRunId": runID, "generationSpec": spec})})
+		sibling := creationAddedNode(cpapp.CreationCanvasOp{Type: "add_node", ID: siblingID, NodeType: stringValue(original["type"]), Title: kernel.TruncateRunes(stringValue(original["title"]), 200) + fmt.Sprintf(" · 重试%d", item.Attempts+1), X: &slot.X, Y: &slot.Y, Width: &width, Height: &height, Metadata: mediaJSON(map[string]any{"status": "idle", "content": "", "agentDraftRunId": runID, "generationSpec": spec})})
 		nodes = append(nodes, sibling)
 		edges := creationMaps(doc["connections"])
 		edges = cloudAgentRetryConnections(edges, doc, item.NodeID, siblingID)
@@ -270,7 +272,7 @@ func validateCloudAgentMediaBatch(state *cloudAgentRuntime) error {
 func cloudAgentRetryConnections(edges []map[string]any, doc map[string]any, nodeID, siblingID string) []map[string]any {
 	for _, edge := range creationMaps(doc["connections"]) {
 		if stringValue(edge["toNodeId"]) == nodeID && stringValue(edge["toHandleId"]) == "" && stringValue(edge["fromHandleId"]) == "" {
-			edges = append(edges, map[string]any{"id": "agent-" + newID(), "fromNodeId": edge["fromNodeId"], "toNodeId": siblingID})
+			edges = append(edges, map[string]any{"id": "agent-" + kernel.NewID(), "fromNodeId": edge["fromNodeId"], "toNodeId": siblingID})
 		}
 	}
 

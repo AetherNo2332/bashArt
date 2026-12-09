@@ -43,7 +43,7 @@ func TestCloudAgentNodeModelRoundTrip(t *testing.T) {
 	call := cloudAgentCall{ID: "select-node-model"}
 	call.Function.Name, call.Function.Arguments = "canvas_apply_ops", string(args)
 	models := newCloudAgentNodeModels(s, s.repo, "user")
-	plan, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", call, &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Models: models})
+	plan, err := prepareCloudAgentCanvasMutation(s.repo, "user", "agent-canvas", call, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Models: models})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestCloudAgentNodeModelCommandWritesAndClear(t *testing.T) {
 			text := strings.ReplaceAll(strings.ReplaceAll(command, "%old", oldToken), "%s", token)
 			call := canvasCommandCall(t, text, canvasruntime.CloudAgentCanvasHash(doc))
 			before := canvasPayloadJSON(t, s)
-			plan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", call, &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Models: models})
+			plan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", call, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Models: models})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -137,7 +137,7 @@ func TestCloudAgentNodeModelCommandWritesAndClear(t *testing.T) {
 				t.Fatalf("命令没有切换到新的模型: %+v", meta)
 			}
 			clear := canvasCommandCall(t, "edit ./video-1/model.txt", canvasruntime.CloudAgentCanvasHash(doc))
-			cleared, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", clear, &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Models: models})
+			cleared, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", clear, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Models: models})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -391,7 +391,7 @@ func TestCloudAgentNodeModelCommandBatchRollback(t *testing.T) {
 	before := canvasPayloadJSON(t, s)
 	models := newCloudAgentNodeModels(s, s.repo, "user")
 	policy, _ := s.Platform().RuntimePolicy()
-	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection, Models: models}); err == nil {
+	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Models: models}); err == nil {
 		t.Fatal("批量写入接受了伪造句柄")
 	}
 	if canvasPayloadJSON(t, s) != before {

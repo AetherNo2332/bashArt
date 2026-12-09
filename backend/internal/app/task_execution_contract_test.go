@@ -92,7 +92,7 @@ func TestTaskCancellationPersistsFirstSourceAndDiagnostic(t *testing.T) {
 	if err := db.Create(&task).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.taskLifecycle().cancelTaskWithIntent(context.Background(), "user", task.ID, model.TaskCancellationIntent{Source: model.TaskCancellationParentFailed}); err != nil {
+	if _, err := s.TaskApplication.CancelTaskWithIntent(context.Background(), "user", task.ID, model.TaskCancellationIntent{Source: model.TaskCancellationParentFailed}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CancelTask(context.Background(), "user", task.ID); err != nil {
@@ -149,7 +149,7 @@ func TestRetryTaskReleasesLeftoverReservationBeforeNewSuccess(t *testing.T) {
 				}
 				failure = providerTaskTerminalError{TaskID: task.ProviderRequestID, Status: status, Message: "upstream timeout"}
 			}
-			if err := s.terminalCoordinator().handleExecutionFailure(task, failure, false, notSubmitted); err == nil || !strings.Contains(err.Error(), "refund unavailable") {
+			if err := s.TaskApplication.HandleExecutionFailure(task, failure, false, notSubmitted); err == nil || !strings.Contains(err.Error(), "refund unavailable") {
 				t.Fatalf("terminal error=%v", err)
 			}
 			stored, err := s.repo.Task(task.ID)

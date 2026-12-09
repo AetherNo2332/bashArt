@@ -113,7 +113,7 @@ func TestCloudAgentApprovalSpecEditRejectsPinnedRouteDrift(t *testing.T) {
 			if err := db.Model(&model.LogicalModelRoute{}).Where("id = ?", original[0].RouteID).Update("enabled", false).Error; err != nil {
 				t.Fatal(err)
 			}
-			s.invalidateRouteCatalog()
+			modelHostForTest(t, s).ModelRuntime.InvalidateRouteCatalog()
 			before := cloudAgentRevocationCounts(t, db)
 			settings := CloudAgentMediaSettings{Size: "1024x1024"}
 			err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", "", &settings)
@@ -152,7 +152,7 @@ func TestCloudAgentApprovalSpecEditRequotesPinnedRoute(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			s.invalidateRouteCatalog()
+			modelHostForTest(t, s).ModelRuntime.InvalidateRouteCatalog()
 			before := cloudAgentRevocationCounts(t, db)
 			settings := CloudAgentMediaSettings{Size: "1024x1024"}
 			if err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", "", &settings); err != nil {

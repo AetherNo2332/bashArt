@@ -107,7 +107,7 @@ func (s *Service) dispatchAgentConversation(userID, conversationID string) (bool
 			interjected, err = dispatchAgentMessageInterjection(tx, q, latest, candidate)
 			return err
 		}
-		if err = tx.ClaimAgentQueuedMessage(candidate, newID(), latest.ID, time.Now().UTC().Add(time.Minute)); err != nil {
+		if err = tx.ClaimAgentQueuedMessage(candidate, kernel.NewID(), latest.ID, time.Now().UTC().Add(time.Minute)); err != nil {
 			if errors.Is(err, repository.ErrCreationConflict) {
 				return nil
 			}
@@ -207,7 +207,7 @@ func agentMessageFailureText(cause error) string {
 	}
 	var appErr *kernel.AppError
 	if errors.As(cause, &appErr) && appErr.Status >= 400 && appErr.Status < 500 {
-		return truncateRunes(appErr.Message, 300)
+		return kernel.TruncateRunes(appErr.Message, 300)
 	}
 	return "暂时无法发送，请稍后重试"
 }

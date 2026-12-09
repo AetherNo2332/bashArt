@@ -21,6 +21,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/repository"
+	taskapp "yingce/backend/internal/task/application"
 )
 
 func newMediaRecoveryTestService(t *testing.T) (*Service, *gorm.DB) {
@@ -29,7 +30,7 @@ func newMediaRecoveryTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	return injectAdminRecordingTestRuntime(t, injectResourceTestRuntime(t, &Service{repo: repository.New(db), dataDir: t.TempDir(), activeCancels: make(map[string]context.CancelFunc)})), db
+	return injectStep16MediaFixture(t, injectAdminRecordingTestRuntime(t, injectResourceTestRuntime(t, &Service{repo: repository.New(db), dataDir: t.TempDir()}))), db
 }
 
 func mediaTestPNG(t *testing.T) []byte {
@@ -74,7 +75,7 @@ func TestMediaRecoveryDownloadFailureResumesSameTaskAfterRestart(t *testing.T) {
 	defer server.Close()
 	config := providerConfig{BaseURL: server.URL}
 	task := seedMediaTask(t, db, config)
-	ctx := context.WithValue(withProviderAnalytics(context.Background(), s, *task), mediaExecutionTaskKey{}, *task)
+	ctx := withProviderAnalytics(context.Background(), s, *task)
 	_, handled, failure := recoverProtocolMedia(ctx, config, "image", []protocol.MediaReference{{URL: server.URL + "/result?token=private-test-token"}})
 	if !handled || failure == nil {
 		t.Fatalf("handled=%v failure=%v", handled, failure)
@@ -100,7 +101,10 @@ func TestMediaRecoveryDownloadFailureResumesSameTaskAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A fresh service has no in-memory state or downloaded bytes from generation.
-	restarted := injectResourceTestRuntime(t, &Service{repo: s.repo, dataDir: s.dataDir, activeCancels: make(map[string]context.CancelFunc)})
+	restarted := injectStep16MediaFixture(t, injectResourceTestRuntime(t, &Service{repo: s.repo, dataDir: s.dataDir}))
+	if restarted.TaskApplication == s.TaskApplication || restarted.TaskMediaRuntime == s.TaskMediaRuntime {
+		t.Fatal("restart must construct fresh task and media owners")
+	}
 	claimed, err := restarted.repo.ClaimNextTask("worker-b", time.Minute)
 	if err != nil || claimed == nil {
 		t.Fatalf("claim: %v", err)
@@ -174,7 +178,7 @@ func TestMediaRecoveryUploadFailureReusesStagedFileAndResource(t *testing.T) {
 	}
 	_, failure := s.materializeTaskMedia(context.Background(), task, providerConfig{}, checkpoint)
 	var delivery *mediaRecoveryError
-	if !errors.As(failure, &delivery) || delivery.stage != "upload" {
+	if !errors.As(failure, &delivery) || delivery.Stage() != "upload" {
 		t.Fatalf("expected OSS failure, got %v", failure)
 	}
 	resource, err := s.resourceForUploadKey(task.UserID, mediaUploadKey(task.ID, 0))
@@ -236,6 +240,10 @@ func TestMediaRecoveryRegistrationRollbackAndRetryWithoutDownload(t *testing.T) 
 	if saved.Status != model.TaskStatusRunning || saved.ResultJSON != "" {
 		t.Fatal("false succeeded task escaped transaction")
 	}
+	var registered int64
+	if err := db.Model(&model.Asset{}).Where("user_id = ?", task.UserID).Count(&registered).Error; err != nil || registered != 0 {
+		t.Fatalf("asset registration escaped rollback: count=%d err=%v", registered, err)
+	}
 	if err := db.Exec(`DROP TRIGGER reject_media_asset`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -286,9 +294,9 @@ func TestMediaRecoveryFencesLeasesCancellationAndManualRetries(t *testing.T) {
 }
 
 func TestMediaRecoveryDoesNotFailOverGenerationRoute(t *testing.T) {
-	p := &taskRouteExecutionPortStub{nextAttempts: map[string]*model.RouteAttempt{"first": {RouteID: "second"}}, processResults: map[string]taskRouteExecutionStubResult{"first": {err: &mediaRecoveryError{stage: "download", retryable: true, cause: errors.New("connection reset")}}}}
-	result, err := (&taskRouteExecutor{port: p}).execute(context.Background(), &model.Task{RouteID: "first"}, &model.RouteAttempt{RouteID: "first"})
-	if err != nil || !result.providerSucceeded || len(p.processCalls) != 1 || p.finished[0] != "first:succeeded" {
+	p := &taskRouteExecutionPortStub{nextAttempts: map[string]*model.RouteAttempt{"first": {RouteID: "second"}}, processResults: map[string]taskRouteExecutionStubResult{"first": {err: taskapp.NewMediaRecoveryError("download", true, errors.New("connection reset"))}}}
+	result, err := step16RouteExecutor(t, p).Execute(context.Background(), &model.Task{RouteID: "first"}, &model.RouteAttempt{RouteID: "first"})
+	if err != nil || !result.ProviderSucceeded || len(p.processCalls) != 1 || p.finished[0] != "first:succeeded" {
 		t.Fatalf("delivery entered model failover: %+v %v", result, err)
 	}
 }
@@ -301,9 +309,9 @@ func TestMediaRecoveryTerminalStagesLimitsAndPublicList(t *testing.T) {
 		age      time.Duration
 		failure  *mediaRecoveryError
 	}{
-		{"permanent", 0, 0, &mediaRecoveryError{stage: "upload", cause: providerHTTPError{StatusCode: 403}}},
-		{"budget", 4, 0, &mediaRecoveryError{stage: "download", retryable: true, cause: errors.New("reset")}},
-		{"expired", 0, time.Hour, &mediaRecoveryError{stage: "register", retryable: true, cause: errors.New("database unavailable")}},
+		{"permanent", 0, 0, taskapp.NewMediaRecoveryError("upload", false, providerHTTPError{StatusCode: 403})},
+		{"budget", 4, 0, taskapp.NewMediaRecoveryError("download", true, errors.New("reset"))},
+		{"expired", 0, time.Hour, taskapp.NewMediaRecoveryError("register", true, errors.New("database unavailable"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			task := seedMediaTask(t, db, providerConfig{})
@@ -315,7 +323,7 @@ func TestMediaRecoveryTerminalStagesLimitsAndPublicList(t *testing.T) {
 				t.Fatal("terminal failure swallowed")
 			}
 			saved, err := s.repo.Task(task.ID)
-			if err != nil || saved.Status != model.TaskStatusFailed || saved.MediaStage != tc.failure.stage {
+			if err != nil || saved.Status != model.TaskStatusFailed || saved.MediaStage != tc.failure.Stage() {
 				t.Fatalf("terminal stage: %+v %v", saved, err)
 			}
 			if !strings.Contains(saved.Error, "作品已生成") {
@@ -328,7 +336,7 @@ func TestMediaRecoveryTerminalStagesLimitsAndPublicList(t *testing.T) {
 			found := false
 			for _, item := range taskSummariesForOutput(listed) {
 				if item.ID == task.ID {
-					found = item.CanRecoverMedia && item.MediaStage == tc.failure.stage
+					found = item.CanRecoverMedia && item.MediaStage == tc.failure.Stage()
 				}
 			}
 			if !found {
@@ -446,7 +454,7 @@ func TestMediaRecoveryAudioKeepsAllReturnedResults(t *testing.T) {
 	if err := db.Create(task).Error; err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.WithValue(withProviderAnalytics(context.Background(), s, *task), mediaExecutionTaskKey{}, *task)
+	ctx := withProviderAnalytics(context.Background(), s, *task)
 	result, handled, recoveryErr := recoverProtocolMedia(ctx, providerConfig{BaseURL: server.URL}, "audio", []protocol.MediaReference{
 		{URL: server.URL + "/voice.wav", MIMEType: "audio/mpeg"},
 		{URL: server.URL + "/emotion.wav", MIMEType: "audio/mpeg"},

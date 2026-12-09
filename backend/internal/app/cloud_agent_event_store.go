@@ -8,6 +8,8 @@ import (
 	"os"
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/repository"
 
@@ -300,7 +302,7 @@ func cloudAgentApplySaveIndexes(run *model.CloudAgentExecution, state *cloudAgen
 		run.WaitReason = "等待用户审批"
 	}
 	if run.Title == "" {
-		run.Title = truncateRunes(state.Request.Prompt, 80)
+		run.Title = kernel.TruncateRunes(state.Request.Prompt, 80)
 	}
 }
 
@@ -356,7 +358,7 @@ func cloudAgentEncodeTranscript(run *model.CloudAgentExecution, state *cloudAgen
 func prepareCloudAgentHistory(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall) (*canvasruntime.HistoryPlan, error) {
 	return canvasruntime.PrepareHistory(repo, userID, canvasID, runID, call)
 }
-func applyCloudAgentHistory(repo *repository.Repository, userID, canvasID, runID string, state *cloudAgentRuntime, call cloudAgentCall, policy RuntimePolicySetting) (any, error) {
+func applyCloudAgentHistory(repo *repository.Repository, userID, canvasID, runID string, state *cloudAgentRuntime, call cloudAgentCall, policy platform.RuntimePolicySetting) (any, error) {
 	return canvasruntime.ApplyHistory(repo, userID, canvasID, runID, call, canvasDocumentWriter{policy: policy}, func(tx *repository.Repository, input canvasruntime.Mutation) error {
 		return emitCloudAgentCanvasChange(tx, runID, state, input)
 	})

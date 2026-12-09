@@ -19,6 +19,7 @@ import (
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 	taskmod "yingce/backend/internal/task"
+	taskapp "yingce/backend/internal/task/application"
 	tasks "yingce/backend/internal/task/canvasbinding"
 )
 
@@ -43,7 +44,8 @@ func (d *step15CanvasSubmitter) Prepare(ctx context.Context, p identity.Principa
 	}
 	ids := correlation.IDsFrom(ctx)
 	wire.TraceID, wire.RequestID = ids.TraceID, ids.RequestID
-	prepared, err := d.svc.PrepareCreationTask(p.OwnerID, wire, d.admission, req.CanvasID)
+	ports := step16CreationTasks{svc: d.svc, Runtime: func() *taskapp.Runtime { return d.svc.TaskApplication }}
+	prepared, err := ports.PrepareCreationTask(p.OwnerID, wire, d.admission, req.CanvasID)
 	if err != nil {
 		return tasks.PreparedTask{}, err
 	}

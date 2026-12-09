@@ -70,7 +70,7 @@ func TestCanvasCommandHeredocMountingSurfaces(t *testing.T) {
 	}
 
 	s, _ := canvasCommandFixture(t)
-	editPlan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, editCommand, ""), &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection})
+	editPlan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, editCommand, ""), &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestCanvasCommandHeredocMountingSurfaces(t *testing.T) {
 	if got := stringValue(cloudAgentNodeMetadata(edited)["content"]); got != "第一行\n第二行" {
 		t.Fatalf("edit heredoc 未真正写字段：%q", got)
 	}
-	newPlan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, newCommand, ""), &cloudAgentCanvasWriteContext{NewFieldProjection: canvasReceiptProjection})
+	newPlan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(s.repo, "user", "agent-canvas", canvasCommandCall(t, newCommand, ""), &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection})
 	if err != nil {
 		t.Fatal(err)
 	}

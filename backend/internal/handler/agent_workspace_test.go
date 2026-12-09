@@ -49,6 +49,7 @@ func workspaceHTTPFixture(t *testing.T) (func(string, string, string, bool) *htt
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "foreign", UserID: "other"}, `{"nodes":[]}`)
 	router := gin.New()
 	svc := service.New(repository.New(db), t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	RegisterAgentWorkspaceRoutes(router.Group("/api"), svc, svc)
 	execution := agentTestExecutionAdapter{Service: svc}
 	RegisterAgentRoutes(router.Group("/api"), svc, svc.Platform(), AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc})

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
@@ -30,7 +31,7 @@ func (s *Service) applyCloudAgentProjectDefaultModel(run *model.CloudAgentExecut
 	if err != nil || defaultModel == "" {
 		return false, err
 	}
-	access, err := s.userGroupAccess(run.UserID)
+	access, err := s.ModelUserAccess(run.UserID)
 	if err != nil {
 		return false, err
 	}
@@ -62,8 +63,8 @@ func (s *Service) cloudAgentDefaultModelFor(userID, canvasID, mode string) (stri
 	return defaultModel, nil
 }
 
-func (s *Service) matchCloudAgentDefaultChannelModel(access *userGroupAccess, channelID, channelModelKey string, a *cloudAgentMediaArgs) (bool, error) {
-	catalog, catalogErr := s.ModelCatalog(access, nil)
+func (s *Service) matchCloudAgentDefaultChannelModel(access *logicalmodel.Access, channelID, channelModelKey string, a *cloudAgentMediaArgs) (bool, error) {
+	catalog, catalogErr := agentModelCatalog(s, access)
 	if catalogErr != nil {
 		return false, catalogErr
 	}
@@ -81,8 +82,8 @@ func (s *Service) matchCloudAgentDefaultChannelModel(access *userGroupAccess, ch
 	return false, fmt.Errorf("项目默认%s模型不可用或能力不匹配，请在项目设置中重新选择模型", cloudAgentModeLabel(a.Mode))
 }
 
-func (s *Service) matchCloudAgentDefaultLogicalModel(access *userGroupAccess, defaultModel string, a *cloudAgentMediaArgs) (bool, error) {
-	logicalModels, err := s.PublicLogicalModels(access, nil)
+func (s *Service) matchCloudAgentDefaultLogicalModel(access *logicalmodel.Access, defaultModel string, a *cloudAgentMediaArgs) (bool, error) {
+	logicalModels, err := agentPublicLogicalModels(s, access)
 	if err != nil {
 		return false, err
 	}
@@ -97,15 +98,15 @@ func (s *Service) matchCloudAgentDefaultLogicalModel(access *userGroupAccess, de
 
 func (s *Service) cloudAgentMediaModelName(a cloudAgentMediaArgs) (string, error) {
 	if !cloudAgentGenerationModeSupported(a.Mode) {
-		return "", BadAuthRequest("生成模式当前不受 Agent 支持")
+		return "", kernel.BadAuthRequest("生成模式当前不受 Agent 支持")
 	}
 	// 只把模型标识翻译成展示名，不做授权；授权在任务准入和账单预留中按用户分组完成。
-	access, err := s.systemGroupAccess()
+	access, err := s.ModelSystemAccess()
 	if err != nil {
 		return "", err
 	}
 	if a.LogicalModelID != "" {
-		models, err := s.PublicLogicalModels(access, nil)
+		models, err := agentPublicLogicalModels(s, access)
 		if err != nil {
 			return "", err
 		}
@@ -114,9 +115,9 @@ func (s *Service) cloudAgentMediaModelName(a cloudAgentMediaArgs) (string, error
 				return m.Name, nil
 			}
 		}
-		return "", BadAuthRequest("模型目录已变化，请重新读取目录并询问用户选择模型")
+		return "", kernel.BadAuthRequest("模型目录已变化，请重新读取目录并询问用户选择模型")
 	}
-	catalog, err := s.ModelCatalog(access, nil)
+	catalog, err := agentModelCatalog(s, access)
 	if err != nil {
 		return "", err
 	}
@@ -130,7 +131,7 @@ func (s *Service) cloudAgentMediaModelName(a cloudAgentMediaArgs) (string, error
 			}
 		}
 	}
-	return "", BadAuthRequest("模型目录已变化，请重新读取目录并询问用户选择模型")
+	return "", kernel.BadAuthRequest("模型目录已变化，请重新读取目录并询问用户选择模型")
 }
 
 func cloudAgentModelSelectionProvided(raw string) bool {

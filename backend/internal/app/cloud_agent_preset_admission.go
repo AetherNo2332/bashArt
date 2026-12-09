@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	agentpreset "yingce/backend/internal/agent/preset"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/skills"
 )
 
@@ -69,7 +70,7 @@ func (s *Service) cloudAgentMountPresetSources(draft *cloudAgentRunDraft, lookup
 			}
 		}
 		if !found {
-			return BadAuthRequest("配方来源技能不在本轮授权快照中：" + id)
+			return kernel.BadAuthRequest("配方来源技能不在本轮授权快照中：" + id)
 		}
 	}
 	if appendedSource {
@@ -130,9 +131,9 @@ func validateCloudAgentDeclaredTools(req *CloudAgentRequest) (map[string]bool, e
 	if err := agentpreset.ValidateScope(declared, cloudAgentPlatformToolNames()); err != nil {
 		var out *agentpreset.OutOfScopeError
 		if errors.As(err, &out) {
-			return nil, BadAuthRequest("配方声明了平台没有的工具：" + strings.Join(out.Tools, "、") + "。工具名以 /agent/capabilities 的 baseTools 与 extensionTools 为准")
+			return nil, kernel.BadAuthRequest("配方声明了平台没有的工具：" + strings.Join(out.Tools, "、") + "。工具名以 /agent/capabilities 的 baseTools 与 extensionTools 为准")
 		}
-		return nil, BadAuthRequest(err.Error())
+		return nil, kernel.BadAuthRequest(err.Error())
 	}
 	// 画布域等形态门控由 4AI 的 compileCloudAgentTools 单点裁决：未绑定画布时这类工具
 	// 根本不进本轮编译结果，下面的 "编译不出来" 检查会逐名点名拒绝。这里不照搬
@@ -149,7 +150,7 @@ func validateCloudAgentDeclaredTools(req *CloudAgentRequest) (map[string]bool, e
 		}
 	}
 	if len(missing) > 0 {
-		return nil, BadAuthRequest("配方声明的工具在本轮编译不出来：" + strings.Join(missing, "、") + "。常见原因：未绑定画布、未挂载技能、模型不支持看图或内部只读配置禁用写工具")
+		return nil, kernel.BadAuthRequest("配方声明的工具在本轮编译不出来：" + strings.Join(missing, "、") + "。常见原因：未绑定画布、未挂载技能、模型不支持看图或内部只读配置禁用写工具")
 	}
 	return compiled, nil
 }

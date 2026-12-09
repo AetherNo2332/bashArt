@@ -8,7 +8,10 @@ import (
 	"time"
 	"unicode/utf8"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/provider"
+	"yingce/backend/internal/provider/text"
 
 	"yingce/backend/internal/agentcontext"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -20,6 +23,19 @@ import (
 
 // A deterministic checkpoint failure must not be retried forever like a transient DB error.
 var errCloudAgentCheckpoint = errors.New("invalid Agent checkpoint")
+
+type providerTextMessage = generation.TextMessage
+type providerMedia = generation.Media
+type canonicalAgentRequest = generation.CanonicalAgentRequest
+type providerPayloadError = provider.PayloadError
+type providerHTTPError = provider.HTTPError
+
+const textModelImageCompressionMaxInput = text.ImageCompressionMaxInput
+
+var cloneStringAnyMap = text.CloneStringAnyMap
+var textModelImageOversizedMessage = text.ImageOversizedMessage
+var textModelImageRejectable = text.ImageRejectable
+var stringField = generation.StringField
 
 type CloudAgentEvent struct {
 	EventID   string         `json:"eventId"`
@@ -402,10 +418,10 @@ func cloudAgentDecodeForExecution(run *model.CloudAgentExecution) (cloudAgentRun
 	}
 	state, err := cloudAgentDecode(run)
 	if err != nil {
-		return state, WrapAppError(409, "Agent 运行记录无法安全恢复；请新建一轮消息", err)
+		return state, kernel.WrapAppError(409, "Agent 运行记录无法安全恢复；请新建一轮消息", err)
 	}
 	if err := validateCloudAgentExecutionPolicy(&state); err != nil {
-		return state, WrapAppError(409, "Agent 运行使用旧版执行合同，无法继续原运行；请新建一轮消息", err)
+		return state, kernel.WrapAppError(409, "Agent 运行使用旧版执行合同，无法继续原运行；请新建一轮消息", err)
 	}
 	return state, nil
 }
@@ -431,7 +447,7 @@ func cloudAgentBoundEventPayload(payload map[string]any) map[string]any {
 	bounded := map[string]any{"requiresRefresh": true, "payloadSlimmedBytes": len(raw)}
 	for _, key := range []string{"canvasId", "operation", "callId", "text"} {
 		if value, ok := payload[key].(string); ok && strings.TrimSpace(value) != "" {
-			bounded[key] = truncateRunes(value, 400)
+			bounded[key] = kernel.TruncateRunes(value, 400)
 		}
 	}
 	if _, ok := bounded["text"]; !ok {
@@ -494,13 +510,13 @@ func (s *Service) failCloudAgent(run *model.CloudAgentExecution, state *cloudAge
 	s.RecordObservability(observability.Event{TaskID: run.ActiveTaskID, RunID: run.ID, TraceID: cloudAgentRuntimeTraceID(state), Kind: observability.KindTask, Status: observability.StatusFailed, EndedAt: time.Now().UTC(), Reason: message})
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		current.Status = "failed"
-		current.FailureMessage = truncateRunes(message, 1000)
+		current.FailureMessage = kernel.TruncateRunes(message, 1000)
 		// 终态必须携带收尾标记：首步之前失败时，本轮还压着一笔占位预留，
 		// 而退它是收尾路径的职责（见 cloudAgentRefundHoldingReservation）。
 		// 只写 failed 会让那笔钱一直冻在账上 —— 没有任何一方会回来退它。
 		// 换单之后的失败再走一次收尾是幂等的：占位订单已退，退款直接 no-op。
 		current.CleanupPending = true
-		cloudAgentDropInterjections(run.ID, "本轮已结束："+truncateRunes(message, 120), state)
+		cloudAgentDropInterjections(run.ID, "本轮已结束："+kernel.TruncateRunes(message, 120), state)
 		state.event(run.ID, "run_failed", map[string]any{"text": message})
 		return cloudAgentSave(current, state)
 	})

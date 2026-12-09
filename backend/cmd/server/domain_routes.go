@@ -100,7 +100,7 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 		Payment:        handler.PaymentPorts{Identity: svc, Payments: svc.PaymentApplication},
 		TaskWrite:      handler.TaskWritePorts{Identity: svc, Tasks: boundary},
 		SystemProxy:    handler.SystemProxyPorts{Identity: svc, Proxy: boundary},
-		Plugins:        handler.PluginPorts{Access: svc, Management: boundary, Eagle: svc},
+		Plugins:        handler.PluginPorts{Access: svc, Management: boundary, Eagle: newStep16EagleRuntime()},
 		Projects:       handler.ProjectPorts{Identity: svc, Core: boundary, Assets: boundary},
 		Library:        handler.LibraryPorts{Identity: svc, Library: boundary},
 		TaskRead:       handler.TaskReadPorts{Identity: svc, Media: svc},
@@ -108,7 +108,7 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 		Agent:          handler.AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: service.CloudAgentToolCount()},
 		Platform:       handler.PlatformPorts{Features: runtime, Policy: runtime, Runtime: runtime, Creation: svc.CreationPlatform(), CustomRelay: runtime, SystemProxy: runtime},
 		Prompts:        handler.PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
-		UserData:       handler.UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: svc, Storyboard: svc, Prompts: promptCatalog},
+		UserData:       handler.UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: boundary, Storyboard: svc, Prompts: promptCatalog},
 		CanvasHistory:  canvasDomain,
 		CanvasShots:    canvasDomain,
 		CanvasShares:   canvasDomain,
@@ -126,7 +126,7 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 		Tools:         tools.New(repo, repo),
 		Skills:        skillCatalog,
 		AdminSkills:   skills.NewAdminService(skillCatalog, admin),
-		Notifications: handler.NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: svc, Runtime: runtime},
+		Notifications: handler.NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: step16NotificationIdentity{identity: svc.Auth()}, Runtime: runtime},
 		PoseLibrary: poselibrary.New(repo, dataDir, admin, func(userID string, input poselibrary.ResourceImportRequest) (*model.Resource, error) {
 			return svc.UploadResourceFile(userID, input.FileName, int64(len(input.Data)), "image", input.Width, input.Height, 0, bytes.NewReader(input.Data), input.UploadIdentity)
 		}),

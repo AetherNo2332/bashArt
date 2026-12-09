@@ -6,16 +6,15 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/provider/text"
 	"yingce/backend/internal/repository"
 )
 
 // Publish upstream deltas to the same durable, revisioned transcript used by
 // Agent SSE/replay. Each flush re-reads state; never overwrite a scheduler's
 // checkpoint with the snapshot from when the model request started.
-func newCloudAgentStreamPublisher(s *Service, userID, taskID, kind string) *taskTextStreamPublisher {
-	p := newTaskTextStreamPublisher(s, userID, taskID)
-	written := 0
-	p.sink = func(delta string) error {
+func newCloudAgentStreamPublisher(s *Service, userID, taskID, kind string) *text.Publisher {
+	appendDelta := func(delta string) error {
 		if delta == "" {
 			return nil
 		}
@@ -27,7 +26,6 @@ func newCloudAgentStreamPublisher(s *Service, userID, taskID, kind string) *task
 			if err != nil {
 				return err
 			}
-			writtenDelta := 0
 			err = s.repo.MutateCloudAgent(userID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 				state, err := cloudAgentDecode(current)
 				if err != nil {
@@ -38,13 +36,10 @@ func newCloudAgentStreamPublisher(s *Service, userID, taskID, kind string) *task
 				}
 				persisted := delta
 				if kind == "assistant_delta" {
-					if written == 0 && state.ActiveTextDraft != "" {
-						// A worker restart can recreate the publisher while the same
-						// model task is still active. Continue the byte budget from the
-						// durable draft instead of allowing a second 32 KiB window.
-						written = len([]byte(state.ActiveTextDraft))
-					}
-					remaining := 32000 - written
+					// Use the draft protected by this revision, including deltas
+					// from another publisher or a resumed worker. A local count
+					// becomes stale even when the revision retry itself succeeds.
+					remaining := 32000 - len(state.ActiveTextDraft)
 					if remaining <= 0 {
 						return nil
 					}
@@ -66,18 +61,16 @@ func newCloudAgentStreamPublisher(s *Service, userID, taskID, kind string) *task
 				if kind == "assistant_delta" {
 					state.ActiveTextDraft += persisted
 				}
-				writtenDelta = len([]byte(persisted))
 				return cloudAgentSave(current, &state)
 			})
 			if errors.Is(err, repository.ErrCreationConflict) {
 				continue
 			}
-			if err == nil {
-				written += writtenDelta
-			}
 			return err
 		}
 		return repository.ErrCreationConflict
 	}
-	return p
+	return text.NewPublisher(text.PublisherOptions{Append: appendDelta, Warn: func(err error) {
+		_ = s.ProjectLog(userID, taskID, "warn", "文本流持久化已降级", err.Error())
+	}})
 }

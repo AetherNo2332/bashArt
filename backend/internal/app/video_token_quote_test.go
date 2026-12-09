@@ -90,7 +90,7 @@ func TestVideoTokenChannelQuoteAgreesWithTaskBilling(t *testing.T) {
 
 			}
 
-			order, err := svc.taskBillingOrder("quote-user", &model.Task{ID: "video-task", Type: "canvas_video"}, resolved)
+			order, err := taskBillingOrderForTest(t, svc, "quote-user", &model.Task{ID: "video-task", Type: "canvas_video"}, resolved)
 
 			if err != nil {
 
@@ -175,7 +175,7 @@ func TestVideoTokenLogicalQuoteAgreesWithSystemChannel(t *testing.T) {
 
 			intent := ModelRequestIntent{Capability: "video"}
 
-			logicalQuote, err := svc.QuoteLogicalModel(testGroupUserID(svc), logical.ID, intent)
+			logicalQuote, err := quoteLogicalModelForTest(t, svc, testGroupUserID(svc), logical.ID, intent)
 
 			if err != nil {
 
@@ -284,7 +284,7 @@ func TestVideoTokenQuoteRejectsInvalidReferenceCounts(t *testing.T) {
 
 				}
 
-				if quote, err := svc.QuoteLogicalModel(testGroupUserID(svc), "logical-video", intent); err == nil || quote != nil {
+				if quote, err := quoteLogicalModelForTest(t, svc, testGroupUserID(svc), "logical-video", intent); err == nil || quote != nil {
 
 					t.Fatalf("logical quote must reject invalid count: quote=%#v error=%v", quote, err)
 

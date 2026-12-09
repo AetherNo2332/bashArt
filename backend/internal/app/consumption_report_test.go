@@ -44,7 +44,7 @@ func newConsumptionReportTestService(t *testing.T) (*Service, *gorm.DB, *[]repor
 		*mails = append(*mails, reportMail{recipient, subject, body})
 		return nil
 	})
-	return injectFinanceTestRuntime(t, &Service{repo: repo, coordinator: coordinator, auth: domain}), db, mails
+	return injectFinanceTestRuntime(t, &Service{repo: repo, coordinator: coordinator, AuthApplication: domain}), db, mails
 }
 
 func TestConsumptionReportSendsOnceAt2359ForSubscribedSpenders(t *testing.T) {

@@ -1,11 +1,8 @@
 package app
 
 import (
-	"context"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -13,65 +10,6 @@ import (
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
-
-func TestCachedTextReplayIsolatesUsersCursorsAndCopies(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+newID()+"?mode=memory&cache=shared"), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&model.Task{}, &model.TaskTextDelta{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&model.Task{ID: "task", UserID: "user", Type: "canvas_text", Status: model.TaskStatusRunning}).Error; err != nil {
-		t.Fatal(err)
-	}
-	for i, content := range []string{"one", "two"} {
-		if err := db.Create(&model.TaskTextDelta{ID: content, UserID: "user", TaskID: "task", Sequence: int64(i + 1), Content: content, ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	svc := &Service{repo: repository.New(db)}
-	var queries atomic.Int32
-	if err := db.Callback().Query().Before("gorm:query").Register("cache-count", func(*gorm.DB) { queries.Add(1) }); err != nil {
-		t.Fatal(err)
-	}
-	var wg sync.WaitGroup
-	for range 50 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			result, err := svc.CachedTaskTextReplay(context.Background(), "user", "task", 0)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			if len(result.Deltas) != 2 || result.Deltas[0].Content != "one" {
-				t.Errorf("unexpected replay: %#v", result)
-				return
-			}
-			result.Deltas[0].Content = "caller mutation"
-		}()
-	}
-	wg.Wait()
-	if queries.Load() != 2 {
-		t.Fatalf("expected one task+delta query, got %d queries", queries.Load())
-	}
-	if _, err := svc.CachedTaskTextReplay(context.Background(), "other", "task", 0); err == nil {
-		t.Fatal("cross-user cache leak")
-	}
-	result, err := svc.CachedTaskTextReplay(context.Background(), "user", "task", 1)
-	if err != nil || len(result.Deltas) != 1 || result.Deltas[0].Sequence != 2 {
-		t.Fatalf("cursor isolation: %#v %v", result, err)
-	}
-	svc.textReplayReadCache.Clear()
-	if err := db.Model(&model.Task{}).Where("id = ?", "task").Update("status", model.TaskStatusSucceeded).Error; err != nil {
-		t.Fatal(err)
-	}
-	result, err = svc.CachedTaskTextReplay(context.Background(), "user", "task", 0)
-	if err != nil || !result.Complete {
-		t.Fatalf("terminal refresh: %#v %v", result, err)
-	}
-}
 
 func TestRuntimeConcurrencyCacheCachesAuthoritativePolicy(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})

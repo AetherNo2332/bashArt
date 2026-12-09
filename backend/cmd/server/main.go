@@ -174,6 +174,9 @@ func prepareTaskServices(svc *service.Service, repo *repository.Repository, data
 		return err
 	}
 	svc.SettingsSecrets, svc.OSSSettings, svc.AgentSearchSettings = settings.Secrets, settings.OSS, settings.Search
+	if err := prepareStep16Foundation(repo, svc, dataDir); err != nil {
+		return err
+	}
 	analyticsRuntime, err := newStep14AnalyticsRuntime(repo, svc)
 	if err != nil {
 		return err
@@ -229,10 +232,18 @@ func prepareTaskServices(svc *service.Service, repo *repository.Repository, data
 	if err := prepareStep15ContentRuntimes(repo, svc, dataDir); err != nil {
 		return err
 	}
-	if err := initializeBuiltinCatalogs(svc, repo, dataDir); err != nil {
+	return prepareTaskExecutionServices(svc, repo, dataDir)
+}
+
+// The control plane is installed before core construction, so its worker uses
+// the same delivery/grant authority from its first claim onward.
+func prepareTaskExecutionServices(svc *service.Service, repo *repository.Repository, dataDir string) error {
+	if err := prepareStep16Execution(repo, svc, dataDir); err != nil {
 		return err
 	}
-	logLegacyStorageMigration(svc)
+	if err := prepareStep16Support(repo, svc, dataDir); err != nil {
+		return err
+	}
 	taskRuntime, err := newTaskRuntime(svc, repo, time.Now)
 	if err != nil {
 		return err
@@ -240,6 +251,17 @@ func prepareTaskServices(svc *service.Service, repo *repository.Repository, data
 	svc.SetTaskWorkerDelivery(taskRuntime)
 	svc.SetTaskControl(taskRuntime.Control)
 	handler.ConfigureTaskCenter(taskRuntime.Center)
+	execution, err := step16Execution(svc)
+	if err != nil {
+		return err
+	}
+	if err := prepareStep16TaskRuntime(step16TaskBootstrapOptions{Repository: repo, Service: svc, Generation: func() *step16GenerationRuntime { return execution }, AgentOperation: svc.AgentTaskModelOperation, AgentTimeoutMessage: svc.AgentTaskTimeoutMessage()}); err != nil {
+		return err
+	}
+	if err := initializeBuiltinCatalogs(svc, repo, dataDir); err != nil {
+		return err
+	}
+	logLegacyStorageMigration(svc)
 	return nil
 }
 

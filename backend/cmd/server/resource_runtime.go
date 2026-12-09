@@ -221,7 +221,11 @@ func newResourceRuntime(repo *repository.Repository, svc *service.Service, dataD
 		SigningKey: svc.ResourceSigningKey, RuntimeSetting: svc.StorageSettingWithRuntimePolicy, OpenPlayback: svc.OpenResourcePlaybackRange,
 		StartPlayback: svc.MaybeStartPlaybackTranscode, Activity: svc.RecordResourceActivity, AppearanceReferences: svc.ResourceAppearanceReferences,
 		CleanupAnnouncementDrafts: svc.AnnouncementSupport.CleanupStaleAnnouncementImageDrafts, DeleteArchivedAsset: svc.Canvas().DeleteUserAsset,
-		RecordStorageResult: svc.RecordResourceStorageResult,
+		RecordStorageResult: func(key string, err error) {
+			if svc.GeneratedMediaFallback != nil {
+				svc.GeneratedMediaFallback.RecordResourceStorageResult(key, err)
+			}
+		},
 		LogAPICall: func(log model.ApiCallLog) error {
 			if svc.APICallRecording == nil {
 				return resource.ErrUnavailable

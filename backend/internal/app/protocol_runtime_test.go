@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/plugincenter"
 	"yingce/backend/internal/sms"
@@ -146,17 +147,21 @@ func TestBundledWorkflowPluginsControlAvailability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{pluginRuntime: center}
+	svc := step16PluginStateTestService(t, center)
+	admin := &model.User{ID: "workflow-admin", Role: model.UserRoleAdmin}
+	if _, err := svc.SetPluginPlatformAvailability(admin, WorkflowPluginRunningHub, false); err != nil {
+		t.Fatal(err)
+	}
 	if err := svc.RequireWorkflowPluginForInterface("runninghub-workflow-image"); err == nil {
 		t.Fatal("bundled RunningHub plugin was enabled by default")
 	}
-	if _, err := center.SetEnabled(WorkflowPluginRunningHub, true); err != nil {
+	if _, err := svc.SetPluginPlatformAvailability(admin, WorkflowPluginRunningHub, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RequireWorkflowPluginForInterface("runninghub-workflow-image"); err != nil {
 		t.Fatalf("enabled RunningHub plugin rejected: %v", err)
 	}
-	if _, err := center.SetEnabled(WorkflowPluginRunningHub, false); err != nil {
+	if _, err := svc.SetPluginPlatformAvailability(admin, WorkflowPluginRunningHub, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RequireWorkflowPluginForInterface("runninghub-workflow-video"); err == nil {

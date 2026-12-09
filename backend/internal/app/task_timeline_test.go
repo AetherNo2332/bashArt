@@ -33,7 +33,7 @@ func newTimelineTaskTestService(t *testing.T) (*Service, *gorm.DB) {
 	}
 	svc := injectResourceTestRuntime(t, &Service{repo: repository.New(db)})
 	svc.SetTaskControl(testTaskControlGrantor{})
-	return svc, db
+	return injectStep16TimelineTestRuntime(t, svc), db
 }
 
 func seedRunningTimelineTask(t *testing.T, db *gorm.DB, inputJSON string) *model.Task {
@@ -55,10 +55,9 @@ func seedRunningTimelineTask(t *testing.T, db *gorm.DB, inputJSON string) *model
 func TestTimelineTranscriptionFailsFastWhenWhisperUnconfigured(t *testing.T) {
 	svc, db := newTimelineTaskTestService(t)
 	task := seedRunningTimelineTask(t, db, `{"resourceId":"res-1","language":""}`)
-	w := newTaskWorkerCoordinator(svc)
 
 	t.Setenv(whisperLangEnv, "")
-	err := w.processTimelineTranscription(task, context.Background())
+	err := svc.TimelineApplication.ProcessTimelineTranscription(task, context.Background())
 	if err != nil {
 		t.Fatalf("process: want nil (task terminal handled internally), got %v", err)
 	}
@@ -77,10 +76,9 @@ func TestTimelineTranscriptionFailsFastWhenWhisperUnconfigured(t *testing.T) {
 func TestTimelineTranscriptionRejectsMissingResourceRef(t *testing.T) {
 	svc, db := newTimelineTaskTestService(t)
 	task := seedRunningTimelineTask(t, db, `{"resourceId":"  "}`)
-	w := newTaskWorkerCoordinator(svc)
 
 	t.Setenv(whisperLangEnv, "http://127.0.0.1:9999")
-	err := w.processTimelineTranscription(task, context.Background())
+	err := svc.TimelineApplication.ProcessTimelineTranscription(task, context.Background())
 	if err != nil {
 		t.Fatalf("process: want nil (task terminal handled internally), got %v", err)
 	}

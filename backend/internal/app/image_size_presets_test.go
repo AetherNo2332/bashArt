@@ -304,7 +304,7 @@ func TestValidateTaskCapabilityRewritesRatioSizeToPixelPreset(t *testing.T) {
 
 			}
 
-			if err := (&Service{}).ValidateTaskCapability(normalized); err != nil {
+			if err := validateModelCapabilityForTest(t, nil, normalized); err != nil {
 
 				t.Fatalf("ValidateTaskCapability() error = %v", err)
 
@@ -347,7 +347,7 @@ func TestValidateTaskCapabilityRewritesRatioSizeToPixelPreset(t *testing.T) {
 
 		}
 
-		err = (&Service{}).ValidateTaskCapability(normalized)
+		err = validateModelCapabilityForTest(t, nil, normalized)
 
 		if err == nil || !strings.Contains(err.Error(), "支持范围") {
 
@@ -421,7 +421,7 @@ func TestValidateTaskCapabilityRewritesOpenAIAspectPresetToPixelSize(t *testing.
 
 	}
 
-	if err := (&Service{}).ValidateTaskCapability(normalized); err != nil {
+	if err := validateModelCapabilityForTest(t, nil, normalized); err != nil {
 
 		t.Fatalf("ValidateTaskCapability() error = %v", err)
 

@@ -12,18 +12,16 @@ import (
 	"time"
 )
 
-func withMediaDownloadTimeouts(t *testing.T, maxDuration, stall time.Duration) {
+func withMediaDownloadTimeouts(t *testing.T, s *Service, maxDuration, stall time.Duration) {
 	t.Helper()
-	previousMax, previousStall := mediaDownloadMaxDuration, mediaDownloadStallTimeout
-	mediaDownloadMaxDuration, mediaDownloadStallTimeout = maxDuration, stall
-	t.Cleanup(func() { mediaDownloadMaxDuration, mediaDownloadStallTimeout = previousMax, previousStall })
+	s.TaskMediaRuntime.ConfigureDownloadTimeouts(maxDuration, stall)
 }
 
 // 慢速结果服务器：总耗时远超停滞阈值，但每段之间都有进度，必须完整下载而不是被总时限截断。
 func TestDownloadTaskMediaFinishesSlowButSteadyUpstream(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	withMediaDownloadTimeouts(t, 10*time.Second, 300*time.Millisecond)
 	s, _ := newMediaRecoveryTestService(t)
+	withMediaDownloadTimeouts(t, s, 10*time.Second, 300*time.Millisecond)
 	picture := mediaTestPNG(t)
 	padded := append(append([]byte{}, picture...), bytes.Repeat([]byte{0}, 4096)...)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -44,7 +42,7 @@ func TestDownloadTaskMediaFinishesSlowButSteadyUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("slow but steady download failed: %v", err)
 	}
-	if elapsed := time.Since(started); elapsed < 3*mediaDownloadStallTimeout {
+	if elapsed := time.Since(started); elapsed < 3*300*time.Millisecond {
 		t.Fatalf("fixture finished too fast to prove the stall guard resets: %s", elapsed)
 	}
 	if mimeType != "image/png" {
@@ -59,8 +57,8 @@ func TestDownloadTaskMediaFinishesSlowButSteadyUpstream(t *testing.T) {
 // 上游发出响应头和部分内容后不再传输：按停滞放弃，错误可重试，且不必等满总时限。
 func TestDownloadTaskMediaStopsStalledUpstreamAsRetryable(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	withMediaDownloadTimeouts(t, 10*time.Second, 200*time.Millisecond)
 	s, _ := newMediaRecoveryTestService(t)
+	withMediaDownloadTimeouts(t, s, 10*time.Second, 200*time.Millisecond)
 	picture := mediaTestPNG(t)
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -97,8 +95,8 @@ func TestDownloadTaskMediaStopsStalledUpstreamAsRetryable(t *testing.T) {
 // 任务租约失效、服务停止等外部取消不能被说成上游卡住。
 func TestDownloadTaskMediaKeepsExternalCancellation(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	withMediaDownloadTimeouts(t, 10*time.Second, 5*time.Second)
 	s, _ := newMediaRecoveryTestService(t)
+	withMediaDownloadTimeouts(t, s, 10*time.Second, 5*time.Second)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		w.WriteHeader(http.StatusOK)

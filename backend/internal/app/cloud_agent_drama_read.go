@@ -48,7 +48,7 @@ func cloudAgentDramaReadRange(offset, limit *int) (int, int, error) {
 		size = *limit
 	}
 	if start < 0 || size < 1 || size > cloudAgentDramaReadMaxRunes {
-		return 0, 0, canvasruntime.NewArgumentError(BadAuthRequest(
+		return 0, 0, canvasruntime.NewArgumentError(kernel.BadAuthRequest(
 			"短剧分集读取分页无效：offset 必须是非负整数，limit 必须在 1 到 " + strconv.Itoa(cloudAgentDramaReadMaxRunes) + " 之间"))
 	}
 	return start, size, nil

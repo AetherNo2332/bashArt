@@ -13,12 +13,15 @@ import (
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/canvas/layout"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
 	projectagent "yingce/backend/internal/project/agentadapter"
 	projectapplication "yingce/backend/internal/project/application"
 	"yingce/backend/internal/repository"
 
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/identity"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 )
 
@@ -77,7 +80,7 @@ func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *
 
 func (s *Service) prepareCloudAgentResolvedMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, a cloudAgentMediaArgs) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
 	if run == nil || state == nil {
-		return CreateTaskRequest{}, nil, BadAuthRequest("媒体生成缺少运行状态")
+		return CreateTaskRequest{}, nil, kernel.BadAuthRequest("媒体生成缺少运行状态")
 	}
 	if err := s.bindCloudAgentInternalSelection(run.UserID, &a); err != nil {
 		return CreateTaskRequest{}, nil, err
@@ -122,7 +125,7 @@ func (s *Service) prepareCloudAgentResolvedMedia(run *model.CloudAgentExecution,
 		return CreateTaskRequest{}, nil, err
 	}
 	if operation == "" {
-		return CreateTaskRequest{}, nil, BadAuthRequest("生成模式尚未实现媒体任务适配器")
+		return CreateTaskRequest{}, nil, kernel.BadAuthRequest("生成模式尚未实现媒体任务适配器")
 	}
 	if a.Mode == "video" {
 		metadata["videoEditOperation"] = operation
@@ -187,7 +190,7 @@ func cloudAgentPrepareCharacterPrompt(a cloudAgentMediaArgs, characters map[stri
 		}
 	}
 	if utf8.RuneCountInString(a.Prompt) > 16000 {
-		return a, BadAuthRequest("角色卡设定与生成提示词合计超过16000字符，请精简后重新提交")
+		return a, kernel.BadAuthRequest("角色卡设定与生成提示词合计超过16000字符，请精简后重新提交")
 	}
 	var err error
 	if a.StoryboardNodeID != "" {
@@ -234,7 +237,7 @@ func cloudAgentApplyCharacterVoice(a cloudAgentMediaArgs, characters map[string]
 			config["audioVoice"] = voiceKey
 		}
 		if strings.TrimSpace(stringValue(config["audioInstructions"])) == "" && strings.TrimSpace(voice.Instructions) != "" {
-			config["audioInstructions"] = truncateRunes(voice.Instructions, 2000)
+			config["audioInstructions"] = kernel.TruncateRunes(voice.Instructions, 2000)
 		}
 		metadata["resolvedCharacterVoiceKey"] = voiceKey
 		break
@@ -332,7 +335,7 @@ func cloudAgentPreparedReferences(repo *repository.Repository, userID string, pr
 	return mediaDecode[map[string]any](raw, nil), nil
 }
 func prepareCloudAgentMediaApproval(repo *repository.Repository, userID string, doc map[string]any, plan *cloudAgentMediaPlan, request CreateTaskRequest, task *model.Task, order *model.BillingOrder) (*cloudAgentPreparedMedia, error) {
-	prepared, err := canvasruntime.PrepareMediaApproval(repo, userID, mediaJSON(doc), mediaDependencyArgs(plan.Args), request.Input, task, order, pinnedRouteFromPreparedTask(task, order), &cloudAgentMediaSelection{LogicalModelID: plan.Args.LogicalModelID, ChannelModelID: plan.Args.ChannelModelID})
+	prepared, err := canvasruntime.PrepareMediaApproval(repo, userID, mediaJSON(doc), mediaDependencyArgs(plan.Args), request.Input, task, order, logicalmodel.PinnedRouteFromPreparedTask(task, order), &cloudAgentMediaSelection{LogicalModelID: plan.Args.LogicalModelID, ChannelModelID: plan.Args.ChannelModelID})
 	return (*cloudAgentPreparedMedia)(prepared), err
 }
 func pinCloudAgentPreparedMedia(repo *repository.Repository, userID, runID, approvalID string, prepared *cloudAgentPreparedMedia) error {
@@ -486,7 +489,7 @@ func prepareCloudAgentCharacterCreate(repo *repository.Repository, userID, canva
 	}
 	return mediaDecode[*cloudAgentCharacterCreatePlan](raw, nil), nil
 }
-func applyCloudAgentCharacterCreate(svc *Service, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+func applyCloudAgentCharacterCreate(svc *Service, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
 	if svc == nil || svc.ProjectWriterForStore == nil || repo == nil {
 		return nil, projectapplication.ErrUnavailable
 	}
@@ -557,7 +560,7 @@ func prepareCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID
 	}
 	return &cloudAgentCanvasMutationPlan{Canvas: mediaDecode[*model.CanvasProject](plan.Canvas, nil), Document: doc, BeforeJSON: plan.BeforeJSON, BeforeSnapshotHash: plan.BeforeSnapshotHash, Preview: plan.Preview}, nil
 }
-func applyCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder cloudAgentMutationRecorder, isolated ...bool) (any, error) {
+func applyCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder cloudAgentMutationRecorder, isolated ...bool) (any, error) {
 	raw, err := canvasruntime.ApplyMediaAssetBinding(repo, userID, canvasID, call, canvasDocumentWriter{policy: policy}, recorder, isolated...)
 	if err != nil {
 		return nil, err
@@ -582,11 +585,11 @@ func cloudAgentMediaApprovalPreview(plan *cloudAgentMediaPlan, modelName string)
 func cloudAgentReferenceDescriptor(node map[string]any) (cloudAgentNodeCapability, cloudAgentReferenceAdapter, error) {
 	descriptor, known := cloudAgentNodeCapabilityForNode(node)
 	if !known || !descriptor.Connection.CanReference || descriptor.InputKind == "" {
-		return cloudAgentNodeCapability{}, cloudAgentReferenceAdapter{}, BadAuthRequest("该节点不能作为媒体参考资产")
+		return cloudAgentNodeCapability{}, cloudAgentReferenceAdapter{}, kernel.BadAuthRequest("该节点不能作为媒体参考资产")
 	}
 	adapter, supported := cloudAgentReferenceAdapters[descriptor.InputKind]
 	if !supported {
-		return cloudAgentNodeCapability{}, cloudAgentReferenceAdapter{}, BadAuthRequest("该节点的参考输入类型尚未接入媒体生成")
+		return cloudAgentNodeCapability{}, cloudAgentReferenceAdapter{}, kernel.BadAuthRequest("该节点的参考输入类型尚未接入媒体生成")
 	}
 	return descriptor, adapter, nil
 }

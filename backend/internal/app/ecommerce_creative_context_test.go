@@ -84,12 +84,12 @@ func TestEcommerceCreativeAdmissionPreservesOwnershipChargesAndSelectedStyle(t *
 	}
 	var before, after int64
 	db.Model(&model.BillingOrder{}).Count(&before)
-	if _, err := svc.CreateEcommercePlanningTask("other", project.ID, creationTextRequest()); err == nil {
+	if _, err := step16CreateEcommercePlanningTaskForTest(svc, "other", project.ID, creationTextRequest()); err == nil {
 		t.Fatal("cross-owner task admitted")
 	}
 	bad := creationTextRequest()
 	bad.Type = "canvas_image"
-	if _, err := svc.CreateEcommercePlanningTask("user", project.ID, bad); err == nil {
+	if _, err := step16CreateEcommercePlanningTaskForTest(svc, "user", project.ID, bad); err == nil {
 		t.Fatal("image accepted by text-only admission")
 	}
 	db.Model(&model.BillingOrder{}).Count(&after)
@@ -98,7 +98,7 @@ func TestEcommerceCreativeAdmissionPreservesOwnershipChargesAndSelectedStyle(t *
 	}
 	req := creationTextRequest()
 	req.Input["metadata"] = map[string]any{"source": "untrusted-client", "stage": "planning", "ecommerceProjectId": "untrusted-project"}
-	task, err := svc.CreateEcommercePlanningTask("user", project.ID, req)
+	task, err := step16CreateEcommercePlanningTaskForTest(svc, "user", project.ID, req)
 	if err != nil {
 		t.Fatal(err)
 	}

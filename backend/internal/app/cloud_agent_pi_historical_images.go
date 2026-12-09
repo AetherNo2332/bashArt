@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"strings"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/model"
@@ -77,7 +78,7 @@ func (s *Service) piHistoricalCanvasImages(run *model.CloudAgentExecution) (map[
 		return nil, err
 	}
 	if session.AgentConversationBinding != run.AgentConversationBinding || session.CanvasID != run.CanvasID {
-		return nil, BadAuthRequest("Pi 会话与当前业务范围不一致")
+		return nil, kernel.BadAuthRequest("Pi 会话与当前业务范围不一致")
 	}
 	branch, err := cloudAgentPiActiveBranch(entries, session.ActiveLeafID)
 	if err != nil {

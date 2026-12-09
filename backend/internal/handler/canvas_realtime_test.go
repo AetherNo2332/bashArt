@@ -46,6 +46,7 @@ func TestCanvasRealtimeHTTPAuthorizationBroadcastAndInvalidation(t *testing.T) {
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, Title: "Canvas"}, `{"id":"canvas","title":"Canvas","nodes":[],"connections":[]}`)
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "foreign", UserID: "other", Revision: 1}, `{}`)
 	svc := service.New(repository.New(db), t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	router := gin.New()
 	RegisterCanvasRealtimeRoutes(router.Group("/api"), svc, canvas.NewRealtimeAPI(svc.Canvas(), svc.CanvasRealtimeHub()))
 	server := httptest.NewServer(router)

@@ -398,7 +398,7 @@ func TestPlatformQuoteAuthorizationAndBillingStates(t *testing.T) {
 		if err := f.db.Model(&model.ChannelModelPriceTier{}).Where("id = ?", "platform-tier").Updates(map[string]any{"unit_price_microcredits": 150_000, "price_version": 2}).Error; err != nil {
 			t.Fatal(err)
 		}
-		f.svc.invalidateRouteCatalog()
+		modelHostForTest(t, f.svc).ModelRuntime.InvalidateRouteCatalog()
 		stale := req
 		stale.IdempotencyKey = "quote-stale"
 		stale.Cost.QuoteHash = quote.QuoteHash

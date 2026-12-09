@@ -2,11 +2,16 @@ package main
 
 import (
 	"encoding/json"
+	"yingce/backend/internal/assets"
+	libraryapp "yingce/backend/internal/assets/library/application"
 	"yingce/backend/internal/handler"
+	pluginapp "yingce/backend/internal/plugincenter/application"
 	projectapp "yingce/backend/internal/project/application"
+	timelineapp "yingce/backend/internal/timeline/application"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
+	taskapp "yingce/backend/internal/task/application"
 )
 
 // handlerBoundaryAdapter converts transport JSON at the composition root.
@@ -17,11 +22,12 @@ var (
 	_ handler.SystemProxyPort      = handlerBoundaryAdapter{}
 	_ handler.TaskWritePort        = handlerBoundaryAdapter{}
 	_ handler.PluginManagementPort = handlerBoundaryAdapter{}
+	_ handler.UserAssetLibraryPort = handlerBoundaryAdapter{}
 	_ handler.ProjectCorePort      = handlerBoundaryAdapter{}
 	_ handler.ProjectAssetPort     = handlerBoundaryAdapter{}
 	_ handler.CharacterLibraryPort = handlerBoundaryAdapter{}
 	_ handler.PluginAccessPort     = (*service.Service)(nil)
-	_ handler.EaglePort            = (*service.Service)(nil)
+	_ handler.EaglePort            = (*step16EagleRuntime)(nil)
 )
 
 func handlerBoundaryJSON[T any](value T, err error) (json.RawMessage, error) {
@@ -40,12 +46,15 @@ func (a handlerBoundaryAdapter) SystemChannelModel(channelID, modelKey string) (
 }
 
 func (a handlerBoundaryAdapter) SubmitTaskRaw(userID string, raw json.RawMessage, traceID, requestID string) (*model.Task, error) {
-	var request service.CreateTaskRequest
-	if err := json.Unmarshal(raw, &request); err != nil {
+	if a.Service == nil || a.Service.TaskApplication == nil {
+		return nil, taskapp.ErrUnavailable
+	}
+	var request taskapp.TaskIntent
+	if err := decodeStep16TaskWire(raw, &request); err != nil {
 		return nil, err
 	}
 	request.TraceID, request.RequestID = traceID, requestID
-	return a.Service.SubmitTask(userID, request)
+	return a.Service.TaskApplication.SubmitTask(userID, request, taskapp.SubmissionAuthority{})
 }
 
 func (a handlerBoundaryAdapter) AdminTextReplayStats(actor *model.User) (json.RawMessage, error) {
@@ -53,27 +62,42 @@ func (a handlerBoundaryAdapter) AdminTextReplayStats(actor *model.User) (json.Ra
 }
 
 func (a handlerBoundaryAdapter) CreateTimelineRenderTaskRaw(userID string, raw json.RawMessage) (*model.Task, error) {
-	var request service.TimelineRenderCreateRequest
+	if a.Service == nil {
+		return nil, timelineapp.ErrUnavailable
+	}
+	var request timelineapp.TimelineRenderCreateRequest
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return nil, err
 	}
-	return a.Service.CreateTimelineRenderTask(userID, request)
+	return a.Service.TimelineApplication.CreateTimelineRenderTask(userID, request)
 }
 
 func (a handlerBoundaryAdapter) PluginsRaw() (json.RawMessage, error) {
-	return json.Marshal(a.Service.Plugins())
+	if a.Service == nil {
+		return nil, pluginapp.ErrUnavailable
+	}
+	return a.Service.PluginApplication.PluginsRaw()
 }
 
 func (a handlerBoundaryAdapter) PluginsForUserRaw(actor *model.User) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.PluginsForUser(actor))
+	if a.Service == nil {
+		return nil, pluginapp.ErrUnavailable
+	}
+	return a.Service.PluginApplication.PluginsForUserRaw(actor)
 }
 
 func (a handlerBoundaryAdapter) PluginProviderCatalogRaw(scope, capability string, includeUnavailable bool) (json.RawMessage, error) {
-	return json.Marshal(a.Service.PluginProviderCatalog(scope, capability, includeUnavailable))
+	if a.Service == nil {
+		return nil, pluginapp.ErrUnavailable
+	}
+	return a.Service.PluginApplication.PluginProviderCatalogRaw(scope, capability, includeUnavailable)
 }
 
 func (a handlerBoundaryAdapter) InstallPluginForAdminRaw(actor *model.User, data []byte, fileName string) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.InstallPluginForAdmin(actor, data, fileName))
+	if a.Service == nil {
+		return nil, pluginapp.ErrUnavailable
+	}
+	return a.Service.PluginApplication.InstallPluginForAdminRaw(actor, data, fileName)
 }
 
 func (a handlerBoundaryAdapter) ProjectDetailRaw(userID, id string) (json.RawMessage, error) {
@@ -181,4 +205,18 @@ func (a handlerBoundaryAdapter) CreateProject(userID string, req service.CreateP
 		return model.Project{}, projectapp.ErrUnavailable
 	}
 	return a.ProjectRuntime.CreateProject(userID, req)
+}
+
+// This transport's existing typed port is decoded only here; the domain exports Raw.
+func (a handlerBoundaryAdapter) UserAssetsPage(user string, page, size int, filter assets.UserAssetPageFilter) (assets.UserAssetPage, error) {
+	if a.Service == nil {
+		return assets.UserAssetPage{}, libraryapp.ErrUnavailable
+	}
+	raw, err := a.Service.LibraryApplication.UserAssetsPageRaw(user, page, size, filter)
+	if err != nil {
+		return assets.UserAssetPage{}, err
+	}
+	var result assets.UserAssetPage
+	err = json.Unmarshal(raw, &result)
+	return result, err
 }

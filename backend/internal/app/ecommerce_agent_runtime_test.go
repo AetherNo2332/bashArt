@@ -208,6 +208,8 @@ func (e ecommerceAgentTestMappedError) Is(target error) bool { return target == 
 
 func injectEcommerceAgentTestRuntime(t *testing.T, s *Service) {
 	t.Helper()
+	injectModelTestRuntime(t, s)
+	injectStep16ProviderTestExecution(t, s)
 	s.EcommerceTaskHookFactory = ecommerceAgentTestRepositoryHook
 	if s.EcommerceAgentRuntime != nil {
 		return
@@ -234,12 +236,19 @@ func injectEcommerceAgentTestRuntime(t *testing.T, s *Service) {
 			}
 			return s.EcommerceCreativeApplication.EcommerceAgentSetting()
 		},
-		RequireUserAccess:     func(owner string) error { _, err := s.userGroupAccess(owner); return err },
-		RequireChannelForUser: s.RequireChannelForUser, ResolveLogicalModelRaw: s.ResolveLogicalModelRaw,
-		ResolveProviderSnapshot: s.ResolveProviderSnapshot, NormalizedChannelModelCapabilityRaw: s.NormalizedChannelModelCapabilityRaw,
-		RunTextJSON: s.RunTextJSON, PostProviderForm: s.PostProviderForm,
+		RequireUserAccess:     func(owner string) error { _, err := s.ModelUserAccess(owner); return err },
+		RequireChannelForUser: s.ModelRuntime.RequireChannelForUser, ResolveLogicalModelRaw: s.ModelRuntime.ResolveLogicalModelRaw,
+		ResolveProviderSnapshot: func(raw json.RawMessage) (json.RawMessage, error) { return step16TestResolveProviderSnapshot(s, raw) }, NormalizedChannelModelCapabilityRaw: s.ModelRuntime.NormalizedChannelModelCapabilityRaw,
+		RunTextJSON: func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+			return step16TestRunTextJSON(s, ctx, raw)
+		},
+		PostProviderForm: func(ctx context.Context, raw json.RawMessage, path, contentType string, body []byte) (json.RawMessage, error) {
+			return step16TestPostProviderForm(s, ctx, raw, path, contentType, body)
+		},
 		NewEcommerceBillingDraft: s.NewEcommerceBillingDraft, MarkBillingRunning: s.repo.MarkBillingRunning,
-		RegisterActiveTask: s.RegisterActiveTask, UnregisterActiveTask: s.UnregisterActiveTask, CancelActiveTask: s.CancelActiveTask,
+		RegisterActiveTask:   func(id string, cancel context.CancelFunc) { s.TaskApplication.RegisterActiveTask(id, cancel) },
+		UnregisterActiveTask: func(id string) { s.TaskApplication.UnregisterActiveTask(id) },
+		CancelActiveTask:     func(id string) { s.TaskApplication.CancelActiveTask(id) },
 		TaskPrincipal: func(owner string) (identity.Principal, error) {
 			principal, err := s.TaskPrincipal(owner)
 			switch {

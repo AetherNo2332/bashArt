@@ -81,7 +81,7 @@ func perSecondReferenceOrder(t *testing.T, svc *Service, channel model.ModelChan
 	t.Helper()
 	intent := ModelRequestIntent{Capability: "video", Inputs: map[string]int{"video": 1}, Options: map[string]any{"vquality": "720p", "size": "16:9", "videoSeconds": 5, "videoGenerateAudio": true}}
 	estimate := tokenBillingEstimate{ReferenceVideos: referenceVideoUsage{Count: 1, RecordedMillis: 3_000, RecordedKnown: true, Measure: measure}}
-	return svc.newBillingOrderWithPriceTier("quote-user", "task", "reference-test", channel.ID, channelModel.ModelKey, "video", "test", 5, estimate, "", intent)
+	return newBillingOrderWithPriceTierForTest(t, svc, "quote-user", "task", "reference-test", channel.ID, channelModel.ModelKey, "video", "test", 5, estimate, "", intent)
 }
 
 func TestPerSecondReferenceBillingAddsMeasuredSeconds(t *testing.T) {
@@ -135,7 +135,7 @@ func TestPerSecondReferenceBillingTaskPathRejectsReferenceOutsideResourceLibrary
 	}
 	// 客户端声明的 durationMs 不能替代后端实测。
 	resolved["referenceVideos"] = []any{map[string]any{"url": "https://example.com/reference.mp4", "durationMs": 3000}}
-	_, err = svc.taskBillingOrder("quote-user", &model.Task{ID: "video-task", Type: "canvas_video"}, resolved)
+	_, err = taskBillingOrderForTest(t, svc, "quote-user", &model.Task{ID: "video-task", Type: "canvas_video"}, resolved)
 	if err == nil || !strings.Contains(err.Error(), "无法测量时长") {
 		t.Fatalf("reference outside resource library must be rejected, got %v", err)
 	}
@@ -269,7 +269,7 @@ func TestTokenReferenceSnapshotSkipsEstimatedDuration(t *testing.T) {
 	}{{nil, 0}, {[]int64{8_000}, 8_000}} {
 		intent := ModelRequestIntent{Capability: "video", Inputs: map[string]int{"video": 1}, ReferenceVideoDurationsMs: tc.durations, Options: map[string]any{"vquality": "720p", "size": "16:9", "videoSeconds": 5, "videoGenerateAudio": true}}
 		estimate := estimateTaskBillingTokens(quoteInput(intent, channelModel.ModelKey), "video")
-		order, err := svc.newBillingOrderWithPriceTier("quote-user", "task", "reference-token", channel.ID, channelModel.ModelKey, "video", "test", 5, estimate, "", intent)
+		order, err := newBillingOrderWithPriceTierForTest(t, svc, "quote-user", "task", "reference-token", channel.ID, channelModel.ModelKey, "video", "test", 5, estimate, "", intent)
 		if err != nil {
 			t.Fatal(err)
 		}

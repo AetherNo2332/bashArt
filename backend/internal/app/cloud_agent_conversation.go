@@ -233,10 +233,10 @@ func (s *Service) cloudAgentResolveConversationFocusTitles(userID, canvasID stri
 			}
 		}
 		if len(ids) == 0 {
-			return nil, BadAuthRequest("找不到标题为「" + title + "」的节点；候选：" + strings.Join(names, "、"))
+			return nil, kernel.BadAuthRequest("找不到标题为「" + title + "」的节点；候选：" + strings.Join(names, "、"))
 		}
 		if len(ids) > 1 {
-			return nil, BadAuthRequest("标题「" + title + "」有歧义，请写完整后再试；候选 ID：" + strings.Join(ids, "、"))
+			return nil, kernel.BadAuthRequest("标题「" + title + "」有歧义，请写完整后再试；候选 ID：" + strings.Join(ids, "、"))
 		}
 		resolved = append(resolved, ids[0])
 	}
@@ -252,10 +252,10 @@ func (s *Service) cloudAgentConversationCreate(run *model.CloudAgentExecution, s
 	}
 	name := strings.TrimSpace(args.Name)
 	if name == "" {
-		return cloudAgentConversationCreation{}, BadAuthRequest("conversation_create 必须提供 name：语义化短名（≤24 字符，例：第一场分镜处理），不接受随机字符串")
+		return cloudAgentConversationCreation{}, kernel.BadAuthRequest("conversation_create 必须提供 name：语义化短名（≤24 字符，例：第一场分镜处理），不接受随机字符串")
 	}
 	if err := validateCloudAgentConversationName(name); err != nil {
-		return cloudAgentConversationCreation{}, BadAuthRequest("会话 name 无效：" + err.Error())
+		return cloudAgentConversationCreation{}, kernel.BadAuthRequest("会话 name 无效：" + err.Error())
 	}
 	prompt := strings.TrimSpace(args.Prompt)
 	if err := validateCloudAgentPrompt(args.Prompt, 16000); err != nil {
@@ -272,10 +272,10 @@ func (s *Service) cloudAgentConversationCreate(run *model.CloudAgentExecution, s
 				ConversationID: s.cloudAgentConversationIDOf(existing),
 				Name:           name,
 				RunID:          existing.ID,
-				PromptSummary:  truncateRunes(prompt, cloudAgentConversationSummaryRunes),
+				PromptSummary:  kernel.TruncateRunes(prompt, cloudAgentConversationSummaryRunes),
 			}, nil
 		}
-		return cloudAgentConversationCreation{}, BadAuthRequest("会话 name「" + name + "」在本画布已存在；换一个更具体的名字（例如补上场次或环节）后重试")
+		return cloudAgentConversationCreation{}, kernel.BadAuthRequest("会话 name「" + name + "」在本画布已存在；换一个更具体的名字（例如补上场次或环节）后重试")
 	}
 	req, err := s.cloudAgentConversationCreateRequest(run, state, args, name, prompt)
 	if err != nil {
@@ -299,7 +299,7 @@ func (s *Service) cloudAgentConversationCreate(run *model.CloudAgentExecution, s
 	if childConversationID == "" {
 		childConversationID = child.ID
 	}
-	summary := truncateRunes(prompt, cloudAgentConversationSummaryRunes)
+	summary := kernel.TruncateRunes(prompt, cloudAgentConversationSummaryRunes)
 	state.event(run.ID, "conversation_created", map[string]any{
 		"name":           name,
 		"conversationId": childConversationID,
@@ -326,21 +326,21 @@ func (s *Service) cloudAgentConversationSend(run *model.CloudAgentExecution, sta
 	}
 	targetName := strings.TrimSpace(args.To)
 	if targetName != "" && args.ToParent {
-		return nil, BadAuthRequest("to 与 toParent 只能给一个")
+		return nil, kernel.BadAuthRequest("to 与 toParent 只能给一个")
 	}
 	targetID := ""
 	if args.ToParent {
 		targetID = s.cloudAgentConversationParentID(run, state)
 		if targetID == "" {
-			return nil, BadAuthRequest("本会话不是由其他会话创建的，没有父会话可发送；请改用 to 指定目标会话 name")
+			return nil, kernel.BadAuthRequest("本会话不是由其他会话创建的，没有父会话可发送；请改用 to 指定目标会话 name")
 		}
 	}
 	if targetID == "" && targetName == "" {
-		return nil, BadAuthRequest("需要 to（目标会话 name）或 toParent: true")
+		return nil, kernel.BadAuthRequest("需要 to（目标会话 name）或 toParent: true")
 	}
 	ownName := s.cloudAgentConversationNameOf(run)
 	if ownName != "" && targetName == ownName {
-		return nil, BadAuthRequest("不能给自己发消息")
+		return nil, kernel.BadAuthRequest("不能给自己发消息")
 	}
 	latest, err := s.cloudAgentConversationSendTarget(run, state, targetID, targetName)
 	if err != nil {
@@ -353,7 +353,7 @@ func (s *Service) cloudAgentConversationSend(run *model.CloudAgentExecution, sta
 		targetName = s.cloudAgentConversationNameOf(latest)
 	}
 	if targetID == s.cloudAgentConversationIDOf(run) {
-		return nil, BadAuthRequest("不能给自己发消息")
+		return nil, kernel.BadAuthRequest("不能给自己发消息")
 	}
 	continueTurn := args.ContinueTurn == nil || *args.ContinueTurn
 	input := AgentConversationMessageRequest{
@@ -452,9 +452,9 @@ func (s *Service) cloudAgentConversationSendTarget(run *model.CloudAgentExecutio
 	}
 	if latest == nil {
 		if targetName != "" {
-			return nil, BadAuthRequest("本画布内不存在会话 name「" + targetName + "」")
+			return nil, kernel.BadAuthRequest("本画布内不存在会话 name「" + targetName + "」")
 		}
-		return nil, BadAuthRequest("本画布内不存在目标会话")
+		return nil, kernel.BadAuthRequest("本画布内不存在目标会话")
 	}
 	if latest.UserID != run.UserID || latest.CanvasID != state.Request.CanvasID {
 		return nil, kernel.Forbidden("不能跨画布或跨用户发送消息")

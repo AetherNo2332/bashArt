@@ -16,6 +16,7 @@ func TestEcommerceManagedSkillsHTTPRequiresAdministratorAndPersistsSwitch(t *tes
 		t.Fatal(err)
 	}
 	svc := service.New(repository.New(db), dir)
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	t.Cleanup(func() { _ = svc.Close() })
 	RegisterEcommerceRoutes(router.Group("/api"), testEcommercePorts(svc), svc.Platform())
 	const endpoint = "/api/admin/ecommerce/skills"

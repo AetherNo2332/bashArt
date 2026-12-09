@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 
 	"yingce/backend/internal/repository"
@@ -224,7 +225,7 @@ func cloudAgentCollectModelIntentReferences(repo *repository.Repository, userID,
 	seen := map[string]bool{}
 	for _, id := range referenceNodeIDs {
 		if id == "" || seen[id] || nodes[id] == nil {
-			return nil, BadAuthRequest("参考节点不存在或重复")
+			return nil, kernel.BadAuthRequest("参考节点不存在或重复")
 		}
 		seen[id] = true
 		ref, field, err := cloudAgentMediaReference(repo, userID, projectID, nodes[id])

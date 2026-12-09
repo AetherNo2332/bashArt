@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"yingce/backend/internal/ark"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 )
 
@@ -101,10 +102,10 @@ func TestCallArkPrivateAssetAPIUsesIDForGetAsset(t *testing.T) {
 }
 
 func TestArkPrivateAssetControlPlaneDisablesGenerationAnalytics(t *testing.T) {
-	ctx := context.WithValue(context.Background(), providerAnalyticsKey{}, providerAnalyticsContext{Service: &Service{}, Capability: "video"})
+	ctx := generation.WithExecution(context.Background(), generation.ExecutionMetadata{Capability: "video"}, generation.Effects{})
 	ctx = withoutProviderAnalytics(ctx)
-	metadata, ok := ctx.Value(providerAnalyticsKey{}).(providerAnalyticsContext)
-	if !ok || metadata.Service != nil || metadata.Capability != "" {
+	metadata, effects, ok := generation.ExecutionFromContext(ctx)
+	if !ok || !effects.SuppressTransportEffects || metadata.Capability != "" {
 		t.Fatalf("provider analytics = %#v, %v", metadata, ok)
 	}
 }
@@ -123,20 +124,21 @@ func TestArkPrivateAssetAutomaticSyncIsOptionalWhenSettingDisabled(t *testing.T)
 
 func TestArkPrivateAssetSettingsEncryptSecret(t *testing.T) {
 	svc := &Service{dataDir: t.TempDir()}
+	injectStep16SecretTestRuntime(t, svc)
 	value, err := ark.New(nil, &ark.Host{}).SettingFromRequest(ArkPrivateAssetSettingRequest{
 		Enabled: true, Region: "test-region", ProjectName: "project-test", AccessKeyID: "test-access-key", AccessKeySecret: "test-secret-key",
 	}, ark.DefaultSetting())
 	if err != nil {
 		t.Fatalf("SettingFromRequest() error = %v", err)
 	}
-	ciphertext, err := svc.encryptSettingSecret(value.AccessKeySecret)
+	ciphertext, err := svc.EncryptSettingSecret(value.AccessKeySecret)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(ciphertext, encryptedSettingPrefix) || strings.Contains(ciphertext, value.AccessKeySecret) {
 		t.Fatalf("encrypted secret = %q", ciphertext)
 	}
-	plaintext, err := svc.decryptSettingSecret(ciphertext)
+	plaintext, err := svc.DecryptSettingSecret(ciphertext)
 	if err != nil || plaintext != value.AccessKeySecret {
 		t.Fatalf("decryptSettingSecret() = %q, %v", plaintext, err)
 	}

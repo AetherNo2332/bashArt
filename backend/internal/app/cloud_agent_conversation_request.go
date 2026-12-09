@@ -36,15 +36,15 @@ func (s *Service) cloudAgentConversationCreateRequest(run *model.CloudAgentExecu
 	permissionMode := state.Request.PermissionMode
 	if args.PermissionMode != "" {
 		if cloudAgentPermissionRank(args.PermissionMode) < 0 {
-			return CloudAgentRequest{}, BadAuthRequest("子会话 permissionMode 无效")
+			return CloudAgentRequest{}, kernel.BadAuthRequest("子会话 permissionMode 无效")
 		}
 		if cloudAgentPermissionRank(args.PermissionMode) > cloudAgentPermissionRank(state.Request.PermissionMode) {
-			return CloudAgentRequest{}, BadAuthRequest("子会话权限不得高于本会话（本会话为 " + state.Request.PermissionMode + "）")
+			return CloudAgentRequest{}, kernel.BadAuthRequest("子会话权限不得高于本会话（本会话为 " + state.Request.PermissionMode + "）")
 		}
 		permissionMode = args.PermissionMode
 	}
 	if args.ReasoningMode != "" && args.ReasoningMode != "off" && args.ReasoningMode != "auto" && args.ReasoningMode != "deep" {
-		return CloudAgentRequest{}, BadAuthRequest("无效的 Agent 推理模式")
+		return CloudAgentRequest{}, kernel.BadAuthRequest("无效的 Agent 推理模式")
 	}
 	req := state.Request
 	req.Prompt = prompt
@@ -73,7 +73,7 @@ func (s *Service) cloudAgentConversationCreateRequest(run *model.CloudAgentExecu
 	req.FocusNodeIDs = nil
 	if len(args.FocusNodeTitles) > 0 {
 		if state.Request.CanvasID == "" {
-			return CloudAgentRequest{}, BadAuthRequest("conversation_create 不能用 focusNodeTitles：本会话未绑定画布")
+			return CloudAgentRequest{}, kernel.BadAuthRequest("conversation_create 不能用 focusNodeTitles：本会话未绑定画布")
 		}
 		focusNodeIDs, err := s.cloudAgentResolveConversationFocusTitles(run.UserID, state.Request.CanvasID, args.FocusNodeTitles)
 		if err != nil {
@@ -110,7 +110,7 @@ func cloudAgentConversationSelectModel(req *CloudAgentRequest, args cloudAgentCo
 func cloudAgentConversationMessageText(raw string) (string, error) {
 	text, err := conversation.MessageText(raw)
 	if err != nil {
-		return "", BadAuthRequest(err.Error())
+		return "", kernel.BadAuthRequest(err.Error())
 	}
 	return text, nil
 }
@@ -228,7 +228,7 @@ func validateCloudAgentRequestSkills(req *CloudAgentRequest) error {
 
 func validateCloudAgentRequest(req *CloudAgentRequest) error {
 	if req == nil {
-		return BadAuthRequest("请求不能为空")
+		return kernel.BadAuthRequest("请求不能为空")
 	}
 	// Checks run in this fixed order; the first failing one is reported.
 	for _, check := range []func(*CloudAgentRequest) error{
@@ -255,7 +255,7 @@ func validateCloudAgentRequestBasics(req *CloudAgentRequest) error {
 		return err
 	}
 	if req.AgentDefinitionID != "" && validateCloudAgentID(req.AgentDefinitionID, "Agent 配置 ID", 80) != nil {
-		return BadAuthRequest("Agent 配置 ID 无效")
+		return kernel.BadAuthRequest("Agent 配置 ID 无效")
 	}
 	req.CanvasID = strings.TrimSpace(req.CanvasID)
 	if err := validateCloudAgentPrompt(req.Prompt, cloudAgentPromptMaxRunes); err != nil {
@@ -264,13 +264,13 @@ func validateCloudAgentRequestBasics(req *CloudAgentRequest) error {
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	// Historical runs must remain readable and cancellable after workflow retirement.
 	if req.Workflow != "" && req.Workflow != "image_to_director" {
-		return BadAuthRequest("无效的 Agent 工作流")
+		return kernel.BadAuthRequest("无效的 Agent 工作流")
 	}
 	if err := validateCloudAgentID(req.IdempotencyKey, "幂等键", 128); err != nil || utf8.RuneCountInString(req.IdempotencyKey) < 8 {
-		return BadAuthRequest("需要 8–128 个字符的幂等键")
+		return kernel.BadAuthRequest("需要 8–128 个字符的幂等键")
 	}
 	if req.PermissionMode != "request_approval" && req.PermissionMode != "auto" {
-		return BadAuthRequest("无效的 Agent 执行权限")
+		return kernel.BadAuthRequest("无效的 Agent 执行权限")
 	}
 	return nil
 }
@@ -315,7 +315,7 @@ func (s *Service) checkCloudAgentRunRequest(draft *cloudAgentRunDraft) error {
 	// cannot declare a pre-frozen preset or inject its derived notes.
 	draft.req.PresetTools, draft.req.PresetSkills, draft.req.PresetNote = nil, nil, ""
 	if draft.req.Workflow == "image_to_director" {
-		return BadAuthRequest("图片转导演台工作流已下线：请在图片工具栏使用「生成预演台」，或让 Agent 调用 director 工具")
+		return kernel.BadAuthRequest("图片转导演台工作流已下线：请在图片工具栏使用「生成预演台」，或让 Agent 调用 director 工具")
 	}
 	if err := validateCloudAgentRequest(&draft.req); err != nil {
 		return err

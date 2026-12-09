@@ -12,10 +12,10 @@ import (
 )
 
 func TestTaskWritesAreRejectedDuringDrain(t *testing.T) {
-	runtime := &platform.Worker{}
+	svc, _ := newTimelineTaskTestService(t)
+	runtime := svc.WorkerRuntime()
 	runtime.Start()
 	runtime.BeginDrain()
-	svc := &Service{workers: runtime}
 
 	if _, err := svc.CreateTask("user-1", CreateTaskRequest{}); !isAppErrorStatus(err, 503) {
 		t.Fatalf("CreateTask during drain error = %v, want 503", err)

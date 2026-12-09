@@ -24,7 +24,7 @@ func (s *Service) agentWebSearch(query string) (*agentWebSearchResult, error) {
 	if !setting.Enabled || setting.EncryptedAPIKey == "" {
 		return nil, kernel.Forbidden("联网搜索已关闭或未配置 Tavily API Key")
 	}
-	key, err := s.decryptSettingSecret(setting.EncryptedAPIKey)
+	key, err := s.DecryptSettingSecret(setting.EncryptedAPIKey)
 	if err != nil {
 		return nil, errors.New("Tavily 密钥读取失败，请管理员重新配置")
 	}

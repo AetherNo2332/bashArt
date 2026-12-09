@@ -28,7 +28,7 @@ func TestAllVideoProtocolsQuoteReserveAndSettleWithoutProviderUsage(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			order, err := svc.taskBillingOrder("quote-user", &model.Task{ID: "generic-video", Type: "canvas_video"}, input)
+			order, err := taskBillingOrderForTest(t, svc, "quote-user", &model.Task{ID: "generic-video", Type: "canvas_video"}, input)
 			if err != nil {
 				t.Fatal(err)
 			}

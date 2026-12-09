@@ -67,10 +67,10 @@ func (s *Service) PiBeginContextCompaction(userID, runID, owner string, input Pi
 		return nil, err
 	}
 	if input.SessionRevision < 1 || input.TokensBefore < 0 || input.TokensBefore > 10_000_000 {
-		return nil, BadAuthRequest("Pi 压缩会话版本或 token 读数无效")
+		return nil, kernel.BadAuthRequest("Pi 压缩会话版本或 token 读数无效")
 	}
 	if input.Reason != "manual" && input.Reason != "threshold" && input.Reason != "overflow" {
-		return nil, BadAuthRequest("Pi 压缩原因无效")
+		return nil, kernel.BadAuthRequest("Pi 压缩原因无效")
 	}
 	session, entries, err := s.repo.CloudAgentPiSession(userID, run.ConversationID)
 	if err != nil {
@@ -139,7 +139,7 @@ func (s *Service) piStartCompactionSource(run *model.CloudAgentExecution, entrie
 	var start piStartCompaction
 	branch, err := cloudAgentPiActiveBranch(entries, input.ActiveLeafID)
 	if err != nil {
-		return start, BadAuthRequest("Pi 压缩活动分支无效")
+		return start, kernel.BadAuthRequest("Pi 压缩活动分支无效")
 	}
 	start.state, err = cloudAgentDecode(run)
 	if err != nil {
@@ -148,7 +148,7 @@ func (s *Service) piStartCompactionSource(run *model.CloudAgentExecution, entrie
 	start.budget = s.cloudAgentContextBudgetForRequest(start.state.Request)
 	start.source, err = cloudAgentPiCompactionSourceForBranch(branch, input.ActiveLeafID, start.budget.KeepRecentTokens)
 	if err != nil {
-		return start, BadAuthRequest("Pi 压缩上下文无效")
+		return start, kernel.BadAuthRequest("Pi 压缩上下文无效")
 	}
 	start.native, start.nativeFallback, err = piNativeCompactionForStart(input, &start.source, branch)
 	return start, err
@@ -292,22 +292,22 @@ func validatePiCompactionCommitEntry(operationID string, input PiContextCompacti
 	var entry piCompactionEntry
 	var details piCompactionDetails
 	if input.SessionRevision < 1 || len(input.Entry) == 0 || len(input.Entry) > 1<<20 || !json.Valid(input.Entry) {
-		return entry, details, BadAuthRequest("Pi 压缩检查点无效")
+		return entry, details, kernel.BadAuthRequest("Pi 压缩检查点无效")
 	}
 	if err := json.Unmarshal(input.Entry, &entry); err != nil || entry.Type != "compaction" || strings.TrimSpace(entry.ID) == "" || len(entry.ID) > 160 {
-		return entry, details, BadAuthRequest("Pi 压缩条目格式无效")
+		return entry, details, kernel.BadAuthRequest("Pi 压缩条目格式无效")
 	}
 	if entry.ParentID == nil {
-		return entry, details, BadAuthRequest("Pi 压缩条目缺少父节点")
+		return entry, details, kernel.BadAuthRequest("Pi 压缩条目缺少父节点")
 	}
 	if err := json.Unmarshal(entry.Details, &details); err != nil || details.ProtocolVersion != cloudAgentPiCompactionProtocol || details.OperationID != operationID {
-		return entry, details, BadAuthRequest("Pi 压缩操作身份无效")
+		return entry, details, kernel.BadAuthRequest("Pi 压缩操作身份无效")
 	}
 	if details.CheckpointDigest != cloudAgentTextDigest(entry.Summary) {
-		return entry, details, BadAuthRequest("Pi 压缩检查点摘要校验失败")
+		return entry, details, kernel.BadAuthRequest("Pi 压缩检查点摘要校验失败")
 	}
 	if _, err := agentcontext.ParseFrame(entry.Summary); err != nil {
-		return entry, details, BadAuthRequest("Pi 压缩检查点不符合服务端合同")
+		return entry, details, kernel.BadAuthRequest("Pi 压缩检查点不符合服务端合同")
 	}
 	return entry, details, nil
 }
@@ -397,7 +397,7 @@ func piCompactionCommitExpected(state *cloudAgentRuntime, entry piCompactionEntr
 	compaction := state.ContextCompaction
 	if compaction.PiNative != nil {
 		if compaction.PiNative.Checkpoint == nil {
-			return agentcontext.Checkpoint{}, "", "", BadAuthRequest("Pi 原生摘要尚未完成")
+			return agentcontext.Checkpoint{}, "", "", kernel.BadAuthRequest("Pi 原生摘要尚未完成")
 		}
 		if !cloudAgentNativeUsageMatches(entry.Usage, compaction.PiNative.Usage) {
 			return agentcontext.Checkpoint{}, "", "", kernel.Forbidden("Pi 摘要 usage 与模型任务记录不一致")

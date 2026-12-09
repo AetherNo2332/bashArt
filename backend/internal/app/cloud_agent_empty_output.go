@@ -6,6 +6,7 @@ import (
 	agentruntime "yingce/backend/internal/agent/runtime"
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/kernel"
 
 	"strings"
 
@@ -168,10 +169,10 @@ func cloudAgentFinishRunArguments(call cloudAgentCall) (string, *cloudAgentFinis
 	}
 	summary := strings.TrimSpace(args.Summary)
 	if summary == "" {
-		return "", nil, canvasruntime.NewFieldArgumentError(canvasruntime.NewArgumentError(BadAuthRequest("finish_run 的 summary 是本轮给用户的最终答复，不能为空")), "summary", "required")
+		return "", nil, canvasruntime.NewFieldArgumentError(canvasruntime.NewArgumentError(kernel.BadAuthRequest("finish_run 的 summary 是本轮给用户的最终答复，不能为空")), "summary", "required")
 	}
 	if len(summary) > cloudAgentMaxOutputBytes {
-		return "", nil, canvasruntime.NewFieldArgumentError(canvasruntime.NewArgumentError(BadAuthRequest("finish_run 的 summary 过长，请精简到 "+fmt.Sprint(cloudAgentMaxOutputBytes)+" 字节以内")), "summary", "too_long")
+		return "", nil, canvasruntime.NewFieldArgumentError(canvasruntime.NewArgumentError(kernel.BadAuthRequest("finish_run 的 summary 过长，请精简到 "+fmt.Sprint(cloudAgentMaxOutputBytes)+" 字节以内")), "summary", "too_long")
 	}
 	var continuation *cloudAgentFinishRunContinuation
 	if args.Continuation != nil {
@@ -266,8 +267,8 @@ func cloudAgentFinishRunExhausted(result any) bool {
 func cloudAgentFailBlockedCompletion(current *model.CloudAgentExecution, state *cloudAgentRuntime, runID string, block cloudAgentCompletionBlock) error {
 	message := cloudAgentCompletionExhaustedMessage(block)
 	current.Status = "failed"
-	current.FailureMessage = truncateRunes(message, 1000)
-	cloudAgentDropInterjections(runID, "本轮已结束："+truncateRunes(message, 120), state)
+	current.FailureMessage = kernel.TruncateRunes(message, 1000)
+	cloudAgentDropInterjections(runID, "本轮已结束："+kernel.TruncateRunes(message, 120), state)
 	state.event(runID, "run_failed", map[string]any{
 		"text": message, "reason": cloudAgentCompletionBlockedReason,
 		"blockers": block.Blockers, "attempts": block.Attempt,

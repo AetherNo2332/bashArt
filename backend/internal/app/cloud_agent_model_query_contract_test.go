@@ -1540,7 +1540,7 @@ func TestCloudAgentSparseImagePresetQueryMatchesSubmit(t *testing.T) {
 
 	input["config"].(map[string]any)["channelId"] = "channel"
 
-	if err := s.ValidateTaskCapability(input); err == nil {
+	if err := validateModelCapabilityForTest(t, s, input); err == nil {
 
 		t.Fatal("submit-path capability validation accepted the missing preset pairing")
 
@@ -1717,7 +1717,7 @@ func TestCloudAgentImageCapabilityNormalizationEvidence(t *testing.T) {
 
 	}
 
-	access, err := s.userGroupAccess("user")
+	access, err := s.ModelUserAccess("user")
 
 	if err != nil {
 
@@ -1753,7 +1753,7 @@ func TestCloudAgentImageCapabilityNormalizationEvidence(t *testing.T) {
 
 	configAfterResolve, optionsAfterResolve := snapshot(resolved)
 
-	if err := s.ValidateTaskCapability(resolved); err != nil {
+	if err := validateModelCapabilityForTest(t, s, resolved); err != nil {
 
 		t.Fatalf("capability validation failed: %v", err)
 
@@ -1761,7 +1761,7 @@ func TestCloudAgentImageCapabilityNormalizationEvidence(t *testing.T) {
 
 	configAfterValidate, optionsAfterValidate := snapshot(resolved)
 
-	prepared, err := s.prepareChannelModelQuote("user", ChannelModelQuoteRequest{ChannelID: "channel", ModelKey: "evidence-image", Intent: intent})
+	prepared, err := prepareChannelModelQuoteForTest(t, s, "user", ChannelModelQuoteRequest{ChannelID: "channel", ModelKey: "evidence-image", Intent: intent})
 
 	if err != nil {
 

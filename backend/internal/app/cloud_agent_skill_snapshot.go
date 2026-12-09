@@ -52,7 +52,7 @@ func (s *Service) cloudAgentUserSkillSnapshot(userID, id string) (cloudAgentSkil
 		return cloudAgentSkillSnapshot{}, err
 	}
 	if !skill.IsAdded || skill.Status != 1 {
-		return cloudAgentSkillSnapshot{}, BadAuthRequest("只能使用用户技能库中已安装且启用的技能")
+		return cloudAgentSkillSnapshot{}, kernel.BadAuthRequest("只能使用用户技能库中已安装且启用的技能")
 	}
 	files, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFilesAtVersion(userID, id, skill.VersionID, skill.ContentHash)
 	if err != nil {
@@ -204,14 +204,14 @@ func isNativeSkillTextPath(path string) bool { return agentskill.IsTextPath(path
 func normalizeNativeSkillReadPath(value string) (string, error) {
 	result, err := agentskill.NormalizeReadPath(value)
 	if err != nil {
-		return "", BadAuthRequest(err.Error())
+		return "", kernel.BadAuthRequest(err.Error())
 	}
 	return result, nil
 }
 func nativeSkillReadPage(content string, offset, limit int) (PiSkillReadPage, error) {
 	page, err := agentskill.ReadPage(content, offset, limit)
 	if err != nil {
-		return PiSkillReadPage{}, BadAuthRequest(err.Error())
+		return PiSkillReadPage{}, kernel.BadAuthRequest(err.Error())
 	}
 	return PiSkillReadPage{Offset: page.Offset, Limit: page.Limit, Content: page.Content, HasMore: page.HasMore, TotalRunes: page.TotalRunes}, nil
 }

@@ -10,6 +10,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
+	taskapp "yingce/backend/internal/task/application"
 )
 
 type step15GenerationStore struct{ *repository.Repository }
@@ -36,11 +37,13 @@ func newStep15CreationRuntime(repo *repository.Repository, svc *service.Service,
 	}
 	slot := &step15GenerationSlot{}
 	core := cp.NewService(platformSubmissions{repo, svc}, platformTasks{repo, svc}, platformEventStore{repo, svc}, platformControl{repo, svc}, platformAccounts{repo, svc}, slot)
-	gen, e := cpapp.NewGenerationRuntime(cpapp.GenerationOptions{Store: step15GenerationStore{repo}, Prepare: svc, Commit: svc, Catalog: svc, References: cp.NewReferenceService(step15PlatformResources{repo}), Secrets: svc, Core: core, Workbench: step15Workbench{svc, repo}})
+	taskPorts := step16CreationTasks{svc: svc, Runtime: func() *taskapp.Runtime { return svc.TaskApplication }}
+	gen, e := cpapp.NewGenerationRuntime(cpapp.GenerationOptions{Store: step15GenerationStore{repo}, Prepare: taskPorts, Commit: taskPorts, Catalog: step16CreationCatalog{svc}, References: cp.NewReferenceService(step15PlatformResources{repo}), Secrets: svc, Core: core, Workbench: step15Workbench{svc, repo}})
 	if e != nil {
 		return nil, e
 	}
 	slot.GenerationGateway = gen
+	svc.CreationCatalog = step16CreationCatalog{svc}
 	start := func() {
 		svc.WorkerRuntime().GoLoop(func(ctx context.Context) {
 			ticker := time.NewTicker(time.Hour)

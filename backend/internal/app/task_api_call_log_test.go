@@ -1,12 +1,12 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+	"yingce/backend/internal/generation"
 	taskmod "yingce/backend/internal/task"
 
 	"yingce/backend/internal/model"
@@ -118,8 +118,8 @@ func TestEnsureFailedProviderAttemptLoggedFillsPreflightGapOnce(t *testing.T) {
 	service := injectAdminRecordingTestRuntime(t, &Service{repo: repository.New(db)})
 	failure := errors.New("Agnes Video 2.5 size 必须是 720P、960P 或 2K")
 
-	service.ensureFailedProviderAttemptLogged(task, failure)
-	service.ensureFailedProviderAttemptLogged(task, failure)
+	ensureStep16FailedAttempt(step16FailedAttemptOptionsForTest(service), task, failure)
+	ensureStep16FailedAttempt(step16FailedAttemptOptionsForTest(service), task, failure)
 
 	var logs []model.ApiCallLog
 	if err := db.Find(&logs).Error; err != nil {
@@ -157,7 +157,7 @@ func TestEnsureFailedProviderAttemptLoggedDoesNotDuplicateHTTPLog(t *testing.T) 
 		t.Fatal(err)
 	}
 	service := injectAdminRecordingTestRuntime(t, &Service{repo: repository.New(db)})
-	service.ensureFailedProviderAttemptLogged(model.Task{ID: "task-1"}, errors.New("provider rejected request"))
+	ensureStep16FailedAttempt(step16FailedAttemptOptionsForTest(service), model.Task{ID: "task-1"}, errors.New("provider rejected request"))
 
 	var count int64
 	if err := db.Model(&model.ApiCallLog{}).Count(&count).Error; err != nil {
@@ -220,8 +220,8 @@ func TestEnsureFailedProviderAttemptLoggedRecordsFailureHiddenBySuccessLog(t *te
 		t.Fatal(err)
 	}
 	service := injectAdminRecordingTestRuntime(t, &Service{repo: repository.New(db)})
-	service.ensureFailedProviderAttemptLogged(model.Task{ID: "task-1", UserID: "user-1", Type: "canvas_audio", Model: "seed-tts-2.0"}, errors.New("流式音频合成失败（code 45000030）：[resource_id=volc.seedtts.default] requested resource not granted"))
-	service.ensureFailedProviderAttemptLogged(model.Task{ID: "task-1", UserID: "user-1", Type: "canvas_audio", Model: "seed-tts-2.0"}, errors.New("流式音频合成失败（code 45000030）：[resource_id=volc.seedtts.default] requested resource not granted"))
+	ensureStep16FailedAttempt(step16FailedAttemptOptionsForTest(service), model.Task{ID: "task-1", UserID: "user-1", Type: "canvas_audio", Model: "seed-tts-2.0"}, errors.New("流式音频合成失败（code 45000030）：[resource_id=volc.seedtts.default] requested resource not granted"))
+	ensureStep16FailedAttempt(step16FailedAttemptOptionsForTest(service), model.Task{ID: "task-1", UserID: "user-1", Type: "canvas_audio", Model: "seed-tts-2.0"}, errors.New("流式音频合成失败（code 45000030）：[resource_id=volc.seedtts.default] requested resource not granted"))
 
 	var logs []model.ApiCallLog
 	if err := db.Where("request_kind <> ?", "poll").Order("created_at asc").Find(&logs).Error; err != nil {
@@ -241,8 +241,8 @@ func recordLoggedProviderRequest(t *testing.T, service *Service, taskID string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	request = request.WithContext(context.WithValue(request.Context(), providerAnalyticsKey{}, providerAnalyticsContext{
-		Service: service, UserID: "user-1", TaskID: taskID, ChannelID: "channel-1", Capability: "audio", Model: "seed-tts-2.0", RequestKind: "create",
-	}))
-	recordProviderRequest(request, time.Now(), statusCode, body, requestErr)
+	metadata := generation.ExecutionMetadata{UserID: "user-1", TaskID: taskID, ChannelID: "channel-1", Capability: "audio", Model: "seed-tts-2.0", RequestKind: "create"}
+	effects := step16FixtureTransportEffects{service}
+	request = request.WithContext(generation.WithExecution(request.Context(), metadata, generation.Effects{Transport: effects}))
+	effects.RecordRequest(request.Context(), metadata, generation.RequestObservation{Request: request, StartedAt: time.Now(), StatusCode: statusCode, Body: body, Err: requestErr})
 }

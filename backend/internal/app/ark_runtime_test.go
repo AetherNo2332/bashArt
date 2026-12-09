@@ -16,6 +16,7 @@ import (
 
 func injectArkTestRuntime(t *testing.T, s *Service) {
 	t.Helper()
+	injectStep16SecretTestRuntime(t, s)
 	runtime, err := ark.NewChecked(&arkTestStore{repo: s.repo}, arkTestHost(s))
 	if err != nil {
 		t.Fatal(err)
@@ -26,8 +27,8 @@ func injectArkTestRuntime(t *testing.T, s *Service) {
 func arkTestHost(s *Service) *ark.Host {
 	return &ark.Host{
 		FeatureEnabled: s.Platform().FeatureEnabled,
-		EncryptSecret:  s.encryptSettingSecret,
-		DecryptSecret:  s.decryptSettingSecret,
+		EncryptSecret:  s.EncryptSettingSecret,
+		DecryptSecret:  s.DecryptSettingSecret,
 		RequireAdmin:   s.RequireAdmin,
 		AppendAdminAudit: func(actor *model.User, action, targetType, targetID, summary string, metadata any) error {
 			return s.appendAdminAudit(actor, action, targetType, targetID, summary, metadata)
@@ -38,7 +39,7 @@ func arkTestHost(s *Service) *ark.Host {
 		LockStorage:    s.storageMu.Lock,
 		UnlockStorage:  s.storageMu.Unlock,
 		Resource:       s.Resource,
-		ResourceURL:    s.providerResourceURL,
+		ResourceURL:    s.ProviderResourceURL,
 		OpenResource: func(userID, id string) (*model.Resource, io.ReadCloser, error) {
 			return s.OpenResource(userID, id)
 		},

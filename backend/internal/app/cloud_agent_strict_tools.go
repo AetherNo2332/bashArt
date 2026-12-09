@@ -63,7 +63,7 @@ func (s *Service) cloudAgentStepStrictTools(state *cloudAgentRuntime) bool {
 	if err != nil || channelModel == nil || analytics.NormalizeCapability(channelModel.Capability) != "text" {
 		return false
 	}
-	config, err := normalizedChannelModelCapability(channelModel)
+	config, err := agentNormalizedCapability(s.ModelRuntime, channelModel)
 	if err != nil || config == nil || config.Text == nil || config.Text.StrictTools == nil {
 		return false
 	}

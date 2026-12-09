@@ -4,6 +4,7 @@ import (
 	"errors"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/service"
 
 	"gorm.io/gorm"
@@ -104,10 +105,21 @@ type ecommerceCreativeModels struct{ svc *service.Service }
 var _ ecommerceagent.CreativeModelPort = ecommerceCreativeModels{}
 
 func (m ecommerceCreativeModels) CreativeModelCatalog(actor *model.User) ([]ecommerceagent.CreativeCatalogModel, error) {
-	if m.svc == nil {
+	if m.svc == nil || m.svc.ModelRuntime == nil {
 		return nil, kernel.NewAppError(503, "电商模型目录未配置")
 	}
-	catalog, err := m.svc.ModelCatalogForUser(actor, nil)
+	if actor == nil {
+		return nil, kernel.Unauthorized("请先登录")
+	}
+	access, err := m.svc.ModelUserAccess(actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := m.svc.ModelRuntime.ModelCatalogStateRaw(access, nil)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := logicalmodel.DecodeCatalogState(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -127,11 +139,15 @@ func (m ecommerceCreativeModels) CreativeModelCatalog(actor *model.User) ([]ecom
 	return result, nil
 }
 func (m ecommerceCreativeModels) CreativeDefaultVisionModels() ([]ecommerceagent.CreativeCatalogModel, error) {
-	if m.svc == nil {
+	if m.svc == nil || m.svc.ModelRuntime == nil {
 		return nil, kernel.NewAppError(503, "电商模型目录未配置")
 	}
-	models, err := m.svc.PublicSystemLogicalModels()
+	raw, err := m.svc.ModelRuntime.PublicSystemLogicalModelsRaw()
 	if err != nil {
+		return nil, err
+	}
+	var models []logicalmodel.PublicLogicalModel
+	if err := logicalmodel.DecodeStateJSON(raw, &models); err != nil {
 		return nil, err
 	}
 	result := make([]ecommerceagent.CreativeCatalogModel, 0, len(models))
@@ -144,7 +160,7 @@ func (m ecommerceCreativeModels) CreativeChannelMatches(id string, vision bool) 
 	if m.svc == nil {
 		return false, kernel.NewAppError(503, "电商模型目录未配置")
 	}
-	return m.svc.EcommerceChannelModelMatchesIntent(id, vision)
+	return m.svc.ModelRuntime.EcommerceChannelModelMatchesIntent(id, vision)
 }
 func ecommerceCreativeImageMax(config map[string]any) int {
 	text, _ := config["text"].(map[string]any)

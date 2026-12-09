@@ -121,6 +121,7 @@ func TestLoginLogsRejectedJSONAndSessionRefresh(t *testing.T) {
 func TestLoginLogsAdminAccessAndFailedLogin(t *testing.T) {
 	router, db, cookie := profileHandlerFixture(t)
 	svc := service.New(repository.New(db), t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	t.Cleanup(func() { _ = svc.Close() })
 	RegisterAdminRoutes(router.Group("/api"), testAdminRoutes(svc)...)
 	for _, path := range []string{"/api/admin/login-logs", "/api/admin/login-logs/missing"} {

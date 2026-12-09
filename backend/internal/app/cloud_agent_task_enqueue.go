@@ -9,6 +9,7 @@ import (
 	"time"
 	"yingce/backend/internal/billing"
 	cpapp "yingce/backend/internal/creationplatform/application"
+	"yingce/backend/internal/platform"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -31,7 +32,7 @@ type cloudAgentTaskEnqueue struct {
 	input            map[string]any
 	contextPressure  *cloudAgentContextPressure
 	requestCanonical canonicalAgentRequest
-	policy           RuntimePolicySetting
+	policy           platform.RuntimePolicySetting
 }
 
 func (s *Service) enqueueCloudAgentTask(run *model.CloudAgentExecution, state *cloudAgentRuntime, req CreateTaskRequest, media *cloudAgentMediaPlan) error {
@@ -60,7 +61,7 @@ func (s *Service) enqueueCloudAgentTask(run *model.CloudAgentExecution, state *c
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 	err = s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-		return enqueue.commit(current, repo)
+		return enqueue.commit(current, repo, s.CommitTransactionTask)
 	})
 	if err != nil && media != nil {
 		// Rollback may have happened after checkpoint edits. Reload before recording
@@ -193,7 +194,7 @@ func (s *Service) protectCloudAgentTaskInput(enqueue *cloudAgentTaskEnqueue) (bo
 			return true, s.cloudAgentMediaError(run, state, "admission", false, false, err)
 		}
 	}
-	if err := s.protectTaskSecrets(input); err != nil {
+	if err := s.SettingsSecrets.ProtectTaskSecrets(input); err != nil {
 		if media != nil {
 			return true, s.cloudAgentMediaError(run, state, "admission", false, false, err)
 		}
@@ -212,7 +213,10 @@ func (s *Service) protectCloudAgentTaskInput(enqueue *cloudAgentTaskEnqueue) (bo
 
 // commit runs inside the checkpoint transaction: billed insert (or first-step
 // holding swap), canvas registration, resource leases and runtime state.
-func (enqueue *cloudAgentTaskEnqueue) commit(current *model.CloudAgentExecution, repo *repository.Repository) error {
+func (enqueue *cloudAgentTaskEnqueue) commit(current *model.CloudAgentExecution, repo *repository.Repository, commit func(*repository.Repository, *model.Task, *model.BillingOrder, platform.RuntimePolicySetting, repository.TaskCreateHook, ...*model.PlatformSubmission) error) error {
+	if commit == nil {
+		return errors.New("task transaction commit is not configured")
+	}
 	run, state, media, task := enqueue.run, enqueue.state, enqueue.media, enqueue.task
 	if media != nil {
 		_, _, doc, err := repo.CanvasDocumentMap(run.UserID, state.Request.CanvasID)
@@ -223,7 +227,7 @@ func (enqueue *cloudAgentTaskEnqueue) commit(current *model.CloudAgentExecution,
 			return err
 		}
 	}
-	if err := enqueue.insertTask(repo); err != nil {
+	if err := enqueue.insertTask(repo, commit); err != nil {
 		return err
 	}
 	if media != nil {
@@ -242,7 +246,7 @@ func (enqueue *cloudAgentTaskEnqueue) commit(current *model.CloudAgentExecution,
 	return cloudAgentSave(current, state)
 }
 
-func (enqueue *cloudAgentTaskEnqueue) insertTask(repo *repository.Repository) error {
+func (enqueue *cloudAgentTaskEnqueue) insertTask(repo *repository.Repository, commit func(*repository.Repository, *model.Task, *model.BillingOrder, platform.RuntimePolicySetting, repository.TaskCreateHook, ...*model.PlatformSubmission) error) error {
 	run, state, task := enqueue.run, enqueue.state, enqueue.task
 	// 只有真正的首个**模型步**才允许换掉占位预留并推进相位。压缩摘要等内部任务
 	// 也走这条入队路径：若把它们当成首步，占位预留会被消耗、相位被清空，而
@@ -265,7 +269,10 @@ func (enqueue *cloudAgentTaskEnqueue) insertTask(repo *repository.Repository) er
 		state.Phase = ""
 		return nil
 	}
-	return createTaskWithStorageQuotaRepository(repo, task, enqueue.prepare.Order, enqueue.policy, nil)
+	if commit == nil {
+		return errors.New("task transaction commit is not configured")
+	}
+	return commit(repo, task, enqueue.prepare.Order, enqueue.policy, nil)
 }
 
 // registerMediaTask binds the billed task to the canvas draft, emits the canvas

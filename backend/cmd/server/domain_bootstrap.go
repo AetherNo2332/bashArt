@@ -37,7 +37,7 @@ func prepareExtractedDomains(repo *repository.Repository, svc *service.Service) 
 	if err != nil {
 		return err
 	}
-	support, err := newSupportRuntime(repo, cmds, svc.WorkerRuntime(), svc)
+	support, err := newSupportRuntime(repo, cmds, svc.WorkerRuntime(), step16TaskSupportHost{svc})
 	if err != nil {
 		return err
 	}

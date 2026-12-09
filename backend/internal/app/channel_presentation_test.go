@@ -87,7 +87,7 @@ func TestChannelPresentationUsesModelLabelsAndPublicOrder(t *testing.T) {
 
 	}
 
-	catalog, err := svc.publicSystemChannelCatalog(testGroupAccess(svc), nil)
+	catalog, err := publicSystemChannelCatalogForTest(t, svc, testGroupAccess(svc), nil)
 
 	if err != nil {
 
@@ -143,7 +143,7 @@ func TestChannelPresentationUsesModelLabelsAndPublicOrder(t *testing.T) {
 
 	}
 
-	catalog, err = svc.publicSystemChannelCatalog(testGroupAccess(svc), nil)
+	catalog, err = publicSystemChannelCatalogForTest(t, svc, testGroupAccess(svc), nil)
 
 	if err != nil || catalog[0].Name != "" || catalog[0].DisplayName != "" {
 
@@ -246,7 +246,7 @@ func TestChannelModelSortPreservesConfigurationAndOwnership(t *testing.T) {
 
 	}
 
-	catalog, err := svc.publicSystemChannelCatalog(testGroupAccess(svc), nil)
+	catalog, err := publicSystemChannelCatalogForTest(t, svc, testGroupAccess(svc), nil)
 
 	if err != nil || len(catalog) != 1 || catalog[0].Models[2].ModelKey != "z" {
 

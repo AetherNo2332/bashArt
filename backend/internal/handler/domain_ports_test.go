@@ -21,11 +21,24 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 	t.Helper()
 	var repo *repository.Repository
 	if db != nil {
-		repo = repository.New(db)
+		repo = svc.HostRepository()
+		if repo == nil {
+			t.Fatal("handler fixture requires the configured host repository")
+		}
+	}
+	if repo != nil {
+		installStep16IdentityFixture(t, repo, svc)
+		if svc.LibraryApplication == nil {
+			library, err := newStep16LibraryRuntime(repo, svc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.LibraryApplication = library
+		}
 	}
 	var notifications NotificationPorts
 	if db != nil {
-		notifications = NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: svc, Runtime: svc.Platform()}
+		notifications = NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: step16NotificationIdentity{identity: svc.Auth()}, Runtime: svc.Platform()}
 	}
 	var events CanvasEventsPort
 	if db != nil {
@@ -49,13 +62,13 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 		TaskRead:       TaskReadPorts{Identity: svc, Media: svc},
 		TaskWrite:      testTaskWritePorts(svc),
 		SystemProxy:    SystemProxyPorts{Identity: svc, Proxy: boundaryTestAdapter{Service: svc}},
-		Plugins:        PluginPorts{Access: svc, Management: boundaryTestAdapter{Service: svc}, Eagle: svc},
+		Plugins:        PluginPorts{Access: svc, Management: boundaryTestAdapter{Service: svc}, Eagle: newStep16TestEagleRuntime()},
 		Projects:       ProjectPorts{Identity: svc, Core: boundaryTestAdapter{Service: svc}, Assets: boundaryTestAdapter{Service: svc}},
 		Library:        LibraryPorts{Identity: svc, Library: boundaryTestAdapter{Service: svc}},
 		CustomRelay:    CustomRelayPorts{Identity: svc, Messages: svc},
 		Platform:       PlatformPorts{Features: svc.Platform(), Policy: svc.Platform(), Runtime: svc.Platform(), Creation: svc.CreationPlatform(), CustomRelay: svc.Platform(), SystemProxy: svc.Platform()},
 		Prompts:        PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
-		UserData:       UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: svc, Storyboard: svc, Prompts: promptCatalog},
+		UserData:       UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: boundaryTestAdapter{Service: svc}, Storyboard: svc, Prompts: promptCatalog},
 		CanvasHistory:  canvasDomain,
 		CanvasShots:    canvasDomain,
 		CanvasShares:   canvasDomain,

@@ -118,9 +118,9 @@ func (o *taskTerminalOutputStub) RegisterTaskOutputFromTask(model.Task) error {
 
 // newTaskTerminalCoordinatorForTest 组合 app 编排使用的终态协调器；与生产路径
 // 相同的 adapter 接线，只是注入 stub 依赖。
-func newTaskTerminalCoordinatorForTest(repo taskTerminalRepository, billing *taskTerminalBillingStub, replay *taskTerminalReplayStub, logger *taskTerminalLoggerStub, outputs *taskTerminalOutputStub) *taskTerminalCoordinator {
-	return &taskTerminalCoordinator{runtime: taskruntime.NewTerminalCoordinator(
+func newTaskTerminalCoordinatorForTest(repo taskruntime.TerminalRepository, billing *taskTerminalBillingStub, replay *taskTerminalReplayStub, logger *taskTerminalLoggerStub, outputs *taskTerminalOutputStub) *taskruntime.TerminalCoordinator {
+	return taskruntime.NewTerminalCoordinator(
 		repo, billing, replay, logger, outputs,
 		func(err error) string { return "public: " + err.Error() }, nil, nil, nil,
-	)}
+	)
 }

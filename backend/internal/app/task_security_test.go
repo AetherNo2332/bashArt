@@ -35,7 +35,7 @@ func TestNormalizeTaskInputMakesTypedProviderConfigBillable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	order, err := svc.taskBillingOrder("user-1", &model.Task{ID: "task-1", Type: "canvas_text"}, input)
+	order, err := taskBillingOrderForTest(t, svc, "user-1", &model.Task{ID: "task-1", Type: "canvas_text"}, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,9 +56,12 @@ func TestNormalizeTaskInputStillAllowsSecretProtection(t *testing.T) {
 		t.Fatalf("normalized config = %#v", input["config"])
 	}
 	svc := &Service{dataDir: t.TempDir()}
-	if err := svc.protectTaskSecrets(input); err != nil {
+	injectStep16SecretTestRuntime(t, svc)
+	input, err = step16ProtectTestInput(svc, input)
+	if err != nil {
 		t.Fatal(err)
 	}
+	config = input["config"].(map[string]any)
 	protected, _ := config["apiKey"].(string)
 	if protected == "private-key" || !strings.HasPrefix(protected, encryptedSettingPrefix) {
 		t.Fatalf("protected apiKey = %q", protected)

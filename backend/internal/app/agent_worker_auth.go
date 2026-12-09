@@ -2,6 +2,7 @@ package app
 
 import (
 	"os"
+	"yingce/backend/internal/kernel"
 
 	agentworker "yingce/backend/internal/agent/worker"
 	"yingce/backend/internal/identity/worker"
@@ -39,7 +40,7 @@ func (s *Service) AdminProvisionAgentWorker(actor *model.User, id, userID string
 		return "", err
 	}
 	if !agentworker.ValidID(id) {
-		return "", BadAuthRequest("invalid worker ID")
+		return "", kernel.BadAuthRequest("invalid worker ID")
 	}
 	return s.workerRegistry().Provision(id, userID)
 }

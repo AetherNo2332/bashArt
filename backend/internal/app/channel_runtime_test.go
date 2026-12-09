@@ -27,6 +27,20 @@ import (
 
 type channelFixtureChannelStore struct{ repo *repository.Repository }
 
+type channelFixtureRegistry struct{ svc *Service }
+
+func (h channelFixtureRegistry) ProtocolRegistry() *protocol.Registry {
+	if h.svc != nil {
+		if h.svc.PluginApplication != nil {
+			return h.svc.PluginApplication.ProtocolRegistry()
+		}
+		if h.svc.pluginRuntime != nil {
+			return h.svc.pluginRuntime.RegistrySnapshot()
+		}
+	}
+	return generation.LoadOfficialFallbackRegistry()
+}
+
 var _ channeladmin.StorePort = channelFixtureChannelStore{}
 
 type channelFixtureChannelError struct{ cause, domain error }
@@ -58,8 +72,9 @@ func injectChannelTestRuntime(t *testing.T, svc *Service) *Service {
 		t.Fatal("channel fixture requires repository")
 	}
 
+	injectStep16SecretTestRuntime(t, svc)
 	legacy := channeladmin.New(svc.repo, channeladmin.Deps{
-		EncryptSecret: svc.encryptSettingSecret, DecryptSecret: svc.decryptSettingSecret, RuntimePolicy: svc.Platform().RuntimePolicy,
+		EncryptSecret: svc.EncryptSettingSecret, DecryptSecret: svc.DecryptSettingSecret, RuntimePolicy: svc.Platform().RuntimePolicy,
 		StorageUsage: func(userID string, now time.Time, observe bool) (*channeladmin.StorageUsage, error) {
 			if svc.StorageApplication == nil {
 				return nil, channeladmin.ErrRuntimeUnavailable
@@ -75,12 +90,13 @@ func injectChannelTestRuntime(t *testing.T, svc *Service) *Service {
 
 	host := channelFixtureChannelHost{svc: svc}
 
-	runtime, err := channeladmin.NewRuntime(legacy, channeladmin.RuntimeDependencies{Store: channelFixtureChannelStore{svc.repo}, Registry: svc, Routes: channelFixtureRoutes{svc}, ModelTests: host, Catalog: host, Pricing: channelFixtureChannelPricing{}, ScreenSpec: host})
+	runtime, err := channeladmin.NewRuntime(legacy, channeladmin.RuntimeDependencies{Store: channelFixtureChannelStore{svc.repo}, Registry: channelFixtureRegistry{svc}, Routes: channelFixtureRoutes{svc}, ModelTests: host, Catalog: host, Pricing: channelFixtureChannelPricing{}, ScreenSpec: host})
 
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc.ChannelRuntime = runtime
+	injectStep16ProviderTestExecution(t, svc)
 	return svc
 
 }
@@ -103,7 +119,7 @@ func (h channelFixtureChannelHost) RunAdminModelTest(ctx context.Context, req ch
 	if h.svc == nil {
 		return channeladmin.ErrRuntimeUnavailable
 	}
-	return h.svc.RunAdminModelTest(ctx, req)
+	return step16TestRunAdminModelTest(h.svc, ctx, req)
 }
 
 func (h channelFixtureChannelHost) FetchChannelCatalog(ctx context.Context, req channeladmin.CatalogHTTPRequest) ([]byte, error) {
@@ -396,7 +412,7 @@ func channelPublicForTest(t *testing.T, channel model.ModelChannel, admin bool, 
 	t.Helper()
 	svc, _ := newChannelModelTestService(t)
 
-	raw, err := encodeCatalogChannelModels(models)
+	raw, err := channeladmin.EncodeCatalogModels(models)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +428,7 @@ func channelPublicForTest(t *testing.T, channel model.ModelChannel, admin bool, 
 	}
 
 	var result channeladmin.PublicChannel
-	if err := decodeCatalogChannelJSON(raw, &result); err != nil {
+	if err := logicalmodel.DecodeStateJSON(raw, &result); err != nil {
 		t.Fatal(err)
 	}
 	return result
@@ -439,7 +455,7 @@ func channelTierSelectorForTest(t *testing.T, capability string, req channeladmi
 		VideoSeconds int
 	}
 
-	if err := decodeCatalogChannelJSON(raw, &result); err != nil {
+	if err := logicalmodel.DecodeStateJSON(raw, &result); err != nil {
 		return nil, "", 0, err
 	}
 	return result.Selector, result.Resolution, result.VideoSeconds, nil
@@ -507,23 +523,28 @@ func channelCapabilityForTest(t *testing.T, item *model.ChannelModel, registry *
 
 	t.Helper()
 	svc, _ := newChannelModelTestService(t)
-	var wire *catalogChannelModelWire
+	raw := json.RawMessage("null")
 	if item != nil {
-		value := catalogChannelSnapshot(*item)
-		wire = &value
+		rows, err := channeladmin.EncodeCatalogModels([]model.ChannelModel{*item})
+		if err != nil {
+			return nil, err
+		}
+		var snapshots []json.RawMessage
+		if err := json.Unmarshal(rows, &snapshots); err != nil {
+			return nil, err
+		}
+		if len(snapshots) != 1 {
+			return nil, channeladmin.ErrRuntimeUnavailable
+		}
+		raw = snapshots[0]
 	}
-
-	raw, err := json.Marshal(wire)
-	if err != nil {
-		return nil, err
-	}
-	raw, err = svc.ChannelRuntime.NormalizedChannelModelCapabilityRaw(raw, registry)
+	raw, err := svc.ChannelRuntime.NormalizedChannelModelCapabilityRaw(raw, registry)
 	if err != nil {
 		return nil, err
 	}
 
 	var result *generation.ModelCapabilityConfig
-	if err := decodeCatalogChannelJSON(raw, &result); err != nil {
+	if err := logicalmodel.DecodeStateJSON(raw, &result); err != nil {
 		return nil, err
 	}
 	return result, nil

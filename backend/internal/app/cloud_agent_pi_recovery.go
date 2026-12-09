@@ -25,7 +25,7 @@ func (s *Service) ClaimPiAgentForWorker(owner, userScope string) (*PiAgentSnapsh
 
 func (s *Service) claimPiAgent(owner, userScope string) (*PiAgentSnapshot, error) {
 	if owner == "" {
-		return nil, BadAuthRequest("Pi worker ID is required")
+		return nil, kernel.BadAuthRequest("Pi worker ID is required")
 	}
 	policy, err := s.AgentSchedulerConfig()
 	if err != nil {
@@ -234,7 +234,7 @@ func (s *Service) PiFailRun(userID, runID, owner, reason string) error {
 	if cloudAgentRunTerminal(run.Status) {
 		return nil
 	}
-	message := truncateRunes(strings.TrimSpace(reason), 300)
+	message := kernel.TruncateRunes(strings.TrimSpace(reason), 300)
 	if message == "" {
 		message = "Pi worker 无法继续本轮（未提供原因）"
 	}

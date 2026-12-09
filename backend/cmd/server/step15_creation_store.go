@@ -15,6 +15,7 @@ import (
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 	taskmod "yingce/backend/internal/task"
+	taskapp "yingce/backend/internal/task/application"
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
 
@@ -215,5 +216,5 @@ func newStep15CreationApplication(repo *repository.Repository, svc *service.Serv
 	if repo == nil || svc == nil || validate == nil {
 		return nil, cp.ErrApplicationUnavailable
 	}
-	return cp.NewApplication(cp.ApplicationOptions{Store: step15CreationStore{repo, svc}, Prepare: svc, Secrets: svc, Policy: svc.Platform(), Canvas: step15CreationCanvas{svc, validate}, Locker: svc.ResourceStorageLocker(), References: cp.NewReferenceService(step15PlatformResources{repo}), Wake: svc.WakeTaskDispatcher})
+	return cp.NewApplication(cp.ApplicationOptions{Store: step15CreationStore{repo, svc}, Prepare: step16CreationTasks{svc: svc, Runtime: func() *taskapp.Runtime { return svc.TaskApplication }}, Secrets: svc, Policy: svc.Platform(), Canvas: step15CreationCanvas{svc, validate}, Locker: svc.ResourceStorageLocker(), References: cp.NewReferenceService(step15PlatformResources{repo}), Wake: svc.WakeTaskDispatcher})
 }

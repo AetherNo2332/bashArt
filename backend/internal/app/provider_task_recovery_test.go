@@ -13,7 +13,6 @@ import (
 	"gorm.io/gorm"
 	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 )
 
 func TestProviderTaskRecoveryContextSurvivesClientCancellation(t *testing.T) {
@@ -48,7 +47,12 @@ func TestSettleRecoveredBillingIsIdempotent(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := &taskBillingRepositoryStub{order: &model.BillingOrder{Status: tt.status}}
-			svc := &Service{taskBillingCoordinator: newTaskBillingCoordinator(repo)}
+			svc, _ := newMediaRecoveryTestService(t)
+			svc.taskBillingCoordinator = newTaskBillingCoordinator(repo)
+			svc.VideoProcessingRuntime = nil
+			injectStep15MediaTestRuntime(t, svc)
+			svc.TaskMediaRuntime = nil
+			injectStep16MediaFixture(t, svc)
 			if err := svc.settleRecoveredBilling(&model.Task{BillingOrderID: "order-1"}, "provider-1"); err != nil {
 				t.Fatalf("settleRecoveredBilling() error = %v", err)
 			}
@@ -94,7 +98,7 @@ func TestDownloadRemoteResourceEnforcesVideoImportBounds(t *testing.T) {
 }
 
 func TestAdminVideoRecoveryRequiresAdmin(t *testing.T) {
-	service := &Service{}
+	service, _ := newMediaRecoveryTestService(t)
 	methods := map[string]func(*model.User) error{
 		"query": func(actor *model.User) error {
 			_, err := service.AdminQueryFailedVideoTask(context.Background(), actor, "log-1", "provider-1")
@@ -143,11 +147,7 @@ func TestRetryableProtocolMediaDownload(t *testing.T) {
 
 func newProviderRecoveryTestService(t *testing.T) (*Service, *gorm.DB) {
 	t.Helper()
-	db := newSQLiteTestDB(t)
-	if err := db.AutoMigrate(&model.ApiCallLog{}, &model.Task{}, &model.BillingOrder{}, &model.AdminAuditEvent{}); err != nil {
-		t.Fatal(err)
-	}
-	return &Service{repo: repository.New(db), dataDir: t.TempDir()}, db
+	return newMediaRecoveryTestService(t)
 }
 
 func seedProviderRecoveryLog(t *testing.T, db *gorm.DB, id string, capability string, taskID string) {

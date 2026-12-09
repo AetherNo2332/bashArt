@@ -59,11 +59,11 @@ func TestImageSpecificationQuoteAgreesWithTaskBilling(t *testing.T) {
 			"channelId": channelModel.ChannelID, "model": channelModel.ModelKey, "quality": strings.ToUpper(selector["quality"]),
 		}}
 		intent := ModelRequestIntentFromTaskInput(input, "canvas_image", "image")
-		quote, err := svc.QuoteLogicalModel(testGroupUserID(svc), "logical-image", intent)
+		quote, err := quoteLogicalModelForTest(t, svc, testGroupUserID(svc), "logical-image", intent)
 		if err != nil {
 			t.Fatalf("quote %s: %v", tier.ID, err)
 		}
-		order, err := svc.taskBillingOrder("user", &model.Task{ID: "task", Type: "canvas_image", Operation: "image"}, input)
+		order, err := taskBillingOrderForTest(t, svc, "user", &model.Task{ID: "task", Type: "canvas_image", Operation: "image"}, input)
 		if err != nil {
 			t.Fatalf("billing %s: %v", tier.ID, err)
 		}
@@ -71,11 +71,11 @@ func TestImageSpecificationQuoteAgreesWithTaskBilling(t *testing.T) {
 			t.Fatalf("tier %s: quote=%#v order=%#v", tier.ID, quote, order)
 		}
 	}
-	quote, err := svc.QuoteLogicalModel(testGroupUserID(svc), "logical-image", ModelRequestIntent{Capability: "image"})
+	quote, err := quoteLogicalModelForTest(t, svc, testGroupUserID(svc), "logical-image", ModelRequestIntent{Capability: "image"})
 	if err != nil || quote.AmountMicrocredits != 2_000_000 {
 		t.Fatalf("default resolution quote=%#v error=%v", quote, err)
 	}
-	if _, err := svc.QuoteLogicalModel(testGroupUserID(svc), "logical-image", ModelRequestIntent{Capability: "image", Options: map[string]any{"quality": "8k"}}); err == nil {
+	if _, err := quoteLogicalModelForTest(t, svc, testGroupUserID(svc), "logical-image", ModelRequestIntent{Capability: "image", Options: map[string]any{"quality": "8k"}}); err == nil {
 		t.Fatal("unconfigured resolution must not be quoted")
 	}
 }
@@ -107,7 +107,7 @@ func TestTaskBillingOrderMatchesSystemImagePriceTierFromRequestedSpec(t *testing
 	}
 
 	svc := injectFinanceTestRuntime(t, New(repository.New(db), t.TempDir()))
-	order, err := svc.taskBillingOrder("user-1", &model.Task{ID: "task-1", Type: "canvas_image", Operation: "image"}, map[string]any{
+	order, err := taskBillingOrderForTest(t, svc, "user-1", &model.Task{ID: "task-1", Type: "canvas_image", Operation: "image"}, map[string]any{
 		"mode": "image",
 		"config": map[string]any{
 			"channelId": "channel-1",

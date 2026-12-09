@@ -320,7 +320,7 @@ func failStepTask(t *testing.T, db *gorm.DB, taskID string) {
 
 func stepTaskTextOptions(t *testing.T, s *Service, task *model.Task) map[string]any {
 	t.Helper()
-	decrypted, err := s.decryptTaskInputJSON(task.InputJSON)
+	decrypted, err := s.DecryptTaskInputJSON(task.InputJSON)
 	if err != nil {
 		t.Fatal(err)
 	}

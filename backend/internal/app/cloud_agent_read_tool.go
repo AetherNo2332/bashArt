@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/shortplay"
 	shortplaypersist "yingce/backend/internal/shortplay/persistence"
 
@@ -15,6 +16,7 @@ import (
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	providertext "yingce/backend/internal/provider/text"
 	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
 )
@@ -61,14 +63,14 @@ func cloudAgentReadTool(repo *repository.Repository, userID string, state *cloud
 	case "drama_read_episode":
 		return cloudAgentReadDramaEpisodeTool(service, userID, state, call)
 	}
-	return nil, BadAuthRequest("未知工具")
+	return nil, kernel.BadAuthRequest("未知工具")
 }
 
 // cloudAgentReadDirector 保留 director 只读通道原有的 nil 与写操作守卫；抽成函数只为让
 // 主派发函数的圈复杂度留在上限内，行为与内联版本逐条一致。
 func cloudAgentReadDirector(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
 	if state == nil || cloudAgentWriteCall(call) {
-		return nil, BadAuthRequest("director 写操作不能走只读通道")
+		return nil, kernel.BadAuthRequest("director 写操作不能走只读通道")
 	}
 	return cloudAgentDirectorRead(repo, userID, state.Request.CanvasID, call)
 }
@@ -182,7 +184,7 @@ func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state
 
 func cloudAgentReadMediaVersions(repo *repository.Repository, userID string, state *cloudAgentRuntime, args cloudAgentCanvasStateReadArgs, services ...*Service) (any, error) {
 	if len(args.NodeIDs) != 1 || len(args.FocusNodeIDs) != 0 || args.Depth != nil || args.Offset != 0 || args.ConnectionOffset != 0 || args.StoryboardOffset != 0 || args.IncludeRelated != nil || args.Connections != "" {
-		return nil, BadAuthRequest("media_versions 需要一个 nodeIds，不接收画布分页或连线参数")
+		return nil, kernel.BadAuthRequest("media_versions 需要一个 nodeIds，不接收画布分页或连线参数")
 	}
 	principal, err := cloudAgentRunPrincipal(repo, state, userID, identity.CapabilityRead)
 	if err != nil {
@@ -194,7 +196,7 @@ func cloudAgentReadMediaVersions(repo *repository.Repository, userID string, sta
 	}
 	page, err := cs.ReadMediaVersions(context.Background(), principal, state.Request.CanvasID, args.NodeIDs[0])
 	if err != nil {
-		return nil, BadAuthRequest(err.Error())
+		return nil, kernel.BadAuthRequest(err.Error())
 	}
 	return map[string]any{"nodeId": args.NodeIDs[0], "mediaVersions": page}, nil
 }
@@ -210,26 +212,26 @@ func cloudAgentCanvasStateDepth(args cloudAgentCanvasStateReadArgs) (int, bool, 
 		depth = 1
 	}
 	if err := agentread.ValidateOffsets(args.Offset, args.ConnectionOffset, args.StoryboardOffset); err != nil {
-		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：offset、connectionOffset、storyboardOffset 必须是非负整数"))
+		return 0, false, canvasruntime.NewArgumentError(kernel.BadAuthRequest("画布读取参数无效：offset、connectionOffset、storyboardOffset 必须是非负整数"))
 	}
 	if len(args.NodeIDs) > 8 || len(args.FocusNodeIDs) > 8 {
-		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：nodeIds 与 focusNodeIds 最多包含8个节点ID"))
+		return 0, false, canvasruntime.NewArgumentError(kernel.BadAuthRequest("画布读取参数无效：nodeIds 与 focusNodeIds 最多包含8个节点ID"))
 	}
 	if len(args.NodeIDs) > 0 && len(args.FocusNodeIDs) > 0 {
-		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：nodeIds 与 focusNodeIds 互斥"))
+		return 0, false, canvasruntime.NewArgumentError(kernel.BadAuthRequest("画布读取参数无效：nodeIds 与 focusNodeIds 互斥"))
 	}
 	if depth < 0 || depth > 3 {
-		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：depth 必须是0到3"))
+		return 0, false, canvasruntime.NewArgumentError(kernel.BadAuthRequest("画布读取参数无效：depth 必须是0到3"))
 	}
 	if len(args.FocusNodeIDs) == 0 && args.Depth != nil {
-		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：depth 只能与 focusNodeIds 一起使用"))
+		return 0, false, canvasruntime.NewArgumentError(kernel.BadAuthRequest("画布读取参数无效：depth 只能与 focusNodeIds 一起使用"))
 	}
 	includeRelated := args.IncludeRelated != nil && *args.IncludeRelated
 	if includeRelated && len(args.FocusNodeIDs) == 0 {
-		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：includeRelated 只能与 focusNodeIds 一起使用"))
+		return 0, false, canvasruntime.NewArgumentError(kernel.BadAuthRequest("画布读取参数无效：includeRelated 只能与 focusNodeIds 一起使用"))
 	}
 	if includeRelated && args.Depth != nil {
-		return 0, false, canvasruntime.NewArgumentError(BadAuthRequest("画布读取参数无效：includeRelated 与 depth 不能同时使用"))
+		return 0, false, canvasruntime.NewArgumentError(kernel.BadAuthRequest("画布读取参数无效：includeRelated 与 depth 不能同时使用"))
 	}
 	return depth, includeRelated, nil
 }
@@ -240,7 +242,7 @@ func cloudAgentReadStoryboardTool(repo *repository.Repository, userID string, st
 		return nil, err
 	}
 	if action != "read" {
-		return nil, BadAuthRequest("此路径只接受 storyboard.read")
+		return nil, kernel.BadAuthRequest("此路径只接受 storyboard.read")
 	}
 	result, readErr := storyboardAdapter().ReadStoryboard(repo, userID, state.Request.CanvasID, storyboardCallFields(call, fields, "operationIds", "nodeId", "view", "mode", "offset", "rows", "rowIds", "fields", "missingAnyFields"))
 	if resultMap, ok := result.(map[string]any); ok && fields["view"] == nil && fields["fields"] == nil {
@@ -258,7 +260,7 @@ func cloudAgentReadBatchTable(repo *repository.Repository, userID string, state 
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if err := validateCloudAgentID(args.NodeID, "批量创作表节点ID", 80); err != nil || args.Offset < 0 {
-		return nil, BadAuthRequest("批量创作表节点ID或分页参数无效")
+		return nil, kernel.BadAuthRequest("批量创作表节点ID或分页参数无效")
 	}
 	_, _, doc, err := repo.CanvasDocumentMap(userID, state.Request.CanvasID)
 	if err != nil {
@@ -287,11 +289,11 @@ func cloudAgentReadTask(repo *repository.Repository, userID string, state *cloud
 	}
 	scope := agentBusinessScope(state.Request)
 	if task.ProjectID != scope.ID || (state.Context != nil && !cloudAgentTaskHasScope(repo, userID, scope, task)) {
-		return nil, BadAuthRequest("不能读取其他业务对象的任务")
+		return nil, kernel.BadAuthRequest("不能读取其他业务对象的任务")
 	}
 	result := taskmod.Diagnostic(repo, task)
 	result["status"] = task.Status
-	result["text"] = truncateRunes(taskResultText(task.ResultJSON), 4000)
+	result["text"] = kernel.TruncateRunes(providertext.TaskResultText(task.ResultJSON), 4000)
 	return result, nil
 }
 
@@ -390,12 +392,12 @@ type shortplayAgentAsset = shortplay.AgentAsset
 
 func cloudAgentListShortplayAssets(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
 	if state == nil || strings.TrimSpace(state.Request.CanvasID) == "" {
-		return nil, BadAuthRequest("短剧资产工具需要当前画布")
+		return nil, kernel.BadAuthRequest("短剧资产工具需要当前画布")
 	}
 	var query shortplay.AgentAssetQuery
 	if strings.TrimSpace(call.Function.Arguments) != "" {
 		if err := json.Unmarshal([]byte(call.Function.Arguments), &query); err != nil {
-			return nil, BadAuthRequest("短剧资产参数不是合法 JSON")
+			return nil, kernel.BadAuthRequest("短剧资产参数不是合法 JSON")
 		}
 	}
 	svc, err := shortplayServiceForRepo(repo)
@@ -432,7 +434,7 @@ func prepareCloudAgentShortplayAsset(repo *repository.Repository, userID, canvas
 	return &cloudAgentShortplayAssetPlan{Preview: shortplayApprovalPreview(plan.Preview)}, nil
 }
 
-func applyCloudAgentShortplayAsset(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ RuntimePolicySetting, domains ...*shortplay.Service) (any, error) {
+func applyCloudAgentShortplayAsset(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ platform.RuntimePolicySetting, domains ...*shortplay.Service) (any, error) {
 	svc, err := shortplayAgentDomain(repo, domains...)
 	if err != nil {
 		return nil, err
@@ -458,7 +460,7 @@ func shortplayAgentError(err error) error {
 	}
 	var validation *shortplay.ValidationError
 	if errors.As(err, &validation) {
-		return canvasruntime.NewArgumentError(BadAuthRequest(validation.Message))
+		return canvasruntime.NewArgumentError(kernel.BadAuthRequest(validation.Message))
 	}
 	return shortplay.HTTPError(err)
 }

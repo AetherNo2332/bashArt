@@ -55,6 +55,7 @@ func newTaskCenterFixture(t *testing.T) *taskCenterFixture {
 	t.Cleanup(func() { ConfigureTaskCenter(previous) })
 	engine := gin.New()
 	svc := service.New(repository.New(db), t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	RegisterTaskRoutes(engine.Group("/api"), testTaskWritePorts(svc), svc.Platform(), TaskReadPorts{Identity: svc, Media: svc})
 	return &taskCenterFixture{engine: engine, db: db, user: user}
 }

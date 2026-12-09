@@ -7,7 +7,9 @@ import (
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
+	"yingce/backend/internal/model"
 
 	agentruntime "yingce/backend/internal/agent/runtime"
 )
@@ -94,9 +96,11 @@ func (s *Service) cloudAgentResolvedContextBudget(req CloudAgentRequest) (cloudA
 		return cloudAgentContextBudget{}, false
 	}
 	if id := strings.TrimSpace(req.LogicalModelID); id != "" {
-		if snapshot, err := s.routeCatalogSnapshot(); err == nil && snapshot != nil {
+		if snapshot, err := agentRouteCatalog(s.ModelRuntime); err == nil && snapshot != nil {
 			if entry, ok := snapshot.Models[id]; ok {
-				if budget, ok := cloudAgentRouteIntersectionBudget(entry.Routes, limits.OutputTokens); ok {
+				if budget, ok := cloudAgentRouteIntersectionBudget(entry.Routes, func(item *model.ChannelModel) (*generation.ModelCapabilityConfig, error) {
+					return agentNormalizedCapability(s.ModelRuntime, item)
+				}, limits.OutputTokens); ok {
 					return budget, true
 				}
 			}
@@ -131,7 +135,7 @@ func (s *Service) cloudAgentChannelTextCapability(request CloudAgentRequest) *ge
 	if err != nil || channelModel == nil {
 		return nil
 	}
-	config, err := normalizedChannelModelCapability(channelModel)
+	config, err := agentNormalizedCapability(s.ModelRuntime, channelModel)
 	if err != nil || config == nil || config.Text == nil {
 		return nil
 	}
@@ -141,14 +145,17 @@ func (s *Service) cloudAgentChannelTextCapability(request CloudAgentRequest) *ge
 // cloudAgentRouteIntersectionBudget 把可用路由归一成 runtime 的纯数字输入。
 // 取所有 text 路由中最小的可用输入容量，而不是分别取最小窗口与最小输出：
 // 两者落在不同路由时，小窗口会被高估，按高估预算装配的请求会被上游拒绝。
-func cloudAgentRouteIntersectionBudget(routes []logicalmodel.CachedLogicalRoute, stepOutput ...int) (cloudAgentContextBudget, bool) {
+func cloudAgentRouteIntersectionBudget(routes []logicalmodel.CachedLogicalRoute, normalize func(*model.ChannelModel) (*generation.ModelCapabilityConfig, error), stepOutput ...int) (cloudAgentContextBudget, bool) {
+	if normalize == nil {
+		return cloudAgentContextBudget{}, false
+	}
 	capacities := make([]agentruntime.RouteCapacity, 0, len(routes))
 	for _, route := range routes {
 		if analytics.NormalizeCapability(route.CapabilitySpec.Capability) != "text" {
 			continue
 		}
 		channelModel := route.ChannelModel
-		config, err := normalizedChannelModelCapability(&channelModel)
+		config, err := normalize(&channelModel)
 		if err != nil || config == nil || config.Text == nil {
 			continue
 		}
@@ -249,7 +256,7 @@ func cloudAgentPlanRequiresFirstApproval(state *cloudAgentRuntime, call cloudAge
 
 func skipRemainingCloudAgentCalls(runID string, state *cloudAgentRuntime) {
 	for index := state.CallIndex; index < len(state.Calls); index++ {
-		cloudAgentToolResult(runID, state, state.Calls[index], map[string]any{"skipped": true}, BadAuthRequest("本轮已结束（等待用户决定），该调用未执行"))
+		cloudAgentToolResult(runID, state, state.Calls[index], map[string]any{"skipped": true}, kernel.BadAuthRequest("本轮已结束（等待用户决定），该调用未执行"))
 	}
 	cloudAgentFlushPendingImages(state)
 }

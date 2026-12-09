@@ -306,16 +306,16 @@ func cloudAgentFallbackCheckpoint(state *cloudAgentRuntime) agentcontext.Checkpo
 			}
 		}
 		if (role == "user" || role == "assistant") && content != "" {
-			history = append(history, role+": "+truncateRunes(content, 1800))
+			history = append(history, role+": "+kernel.TruncateRunes(content, 1800))
 		}
 	}
 	if len(history) > 8 {
 		history = history[len(history)-8:]
 	}
 	currentHistory := strings.Join(history, "\n")
-	checkpoint.HistorySummary = truncateRunes(strings.TrimSpace(checkpoint.HistorySummary+"\n"+currentHistory), 10000)
-	checkpoint.ScriptDesign = truncateRunes(strings.TrimSpace(checkpoint.ScriptDesign+"\n"+state.CreativeAnchor.UserPrompt+"\n"+currentHistory), 10000)
-	checkpoint.CurrentWork = truncateRunes(state.Request.Prompt, 3000)
+	checkpoint.HistorySummary = kernel.TruncateRunes(strings.TrimSpace(checkpoint.HistorySummary+"\n"+currentHistory), 10000)
+	checkpoint.ScriptDesign = kernel.TruncateRunes(strings.TrimSpace(checkpoint.ScriptDesign+"\n"+state.CreativeAnchor.UserPrompt+"\n"+currentHistory), 10000)
+	checkpoint.CurrentWork = kernel.TruncateRunes(state.Request.Prompt, 3000)
 	checkpoint.NextStep = "继续当前工作；执行前重新读取画布和任务状态，并优先处理未完成任务。"
 	// 视觉事实不跨轮继承（上游 acbb354e 口径）：确认过的画面不写回锚点，旧检查点里的
 	// `inspected` 标记与正文摘录也不再带进收束摘要——普通正文不等于识别成功，节点也可能换图。
@@ -331,10 +331,10 @@ func cloudAgentFallbackCheckpoint(state *cloudAgentRuntime) agentcontext.Checkpo
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		checkpoint.Decisions = append(checkpoint.Decisions, key+": "+truncateRunes(state.Decisions[key], 1200))
+		checkpoint.Decisions = append(checkpoint.Decisions, key+": "+kernel.TruncateRunes(state.Decisions[key], 1200))
 	}
 	for _, fact := range cloudAgentContextFacts(state.Events) {
-		encoded := truncateRunes(cloudAgentJSON(fact), 1200)
+		encoded := kernel.TruncateRunes(cloudAgentJSON(fact), 1200)
 		checkpoint.OperationHistory = append(checkpoint.OperationHistory, encoded)
 		if fact["event"] == "generation_task_created" || stringValue(fact["status"]) == "running" {
 			checkpoint.PendingTasks = append(checkpoint.PendingTasks, encoded)
@@ -352,17 +352,17 @@ func cloudAgentFallbackCheckpoint(state *cloudAgentRuntime) agentcontext.Checkpo
 // cloudAgentBoundCheckpoint 把检查点压进固定预算：它是"省上下文"的手段，自己不能变成
 // 新的超预算输入。只截断、不新增事实。
 func cloudAgentBoundCheckpoint(checkpoint agentcontext.Checkpoint) agentcontext.Checkpoint {
-	checkpoint.HistorySummary = truncateRunes(checkpoint.HistorySummary, 3000)
-	checkpoint.ScriptDesign = truncateRunes(checkpoint.ScriptDesign, 4000)
-	checkpoint.CurrentWork = truncateRunes(checkpoint.CurrentWork, 800)
-	checkpoint.NextStep = truncateRunes(checkpoint.NextStep, 500)
+	checkpoint.HistorySummary = kernel.TruncateRunes(checkpoint.HistorySummary, 3000)
+	checkpoint.ScriptDesign = kernel.TruncateRunes(checkpoint.ScriptDesign, 4000)
+	checkpoint.CurrentWork = kernel.TruncateRunes(checkpoint.CurrentWork, 800)
+	checkpoint.NextStep = kernel.TruncateRunes(checkpoint.NextStep, 500)
 	bound := func(values []string, maxItems, maxRunes int) []string {
 		if len(values) > maxItems {
 			values = values[len(values)-maxItems:]
 		}
 		result := make([]string, 0, len(values))
 		for _, value := range values {
-			result = append(result, truncateRunes(value, maxRunes))
+			result = append(result, kernel.TruncateRunes(value, maxRunes))
 		}
 		return result
 	}

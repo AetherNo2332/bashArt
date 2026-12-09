@@ -215,5 +215,5 @@ func newStep15CreationApplication(repo *repository.Repository, svc *Service, val
 	if repo == nil || svc == nil || validate == nil {
 		return nil, cp.ErrApplicationUnavailable
 	}
-	return cp.NewApplication(cp.ApplicationOptions{Store: step15CreationStore{repo, svc}, Prepare: svc, Secrets: svc, Policy: svc.Platform(), Canvas: step15CreationCanvas{svc, validate}, Locker: svc.ResourceStorageLocker(), References: cp.NewReferenceService(step15PlatformResources{repo}), Wake: svc.WakeTaskDispatcher})
+	return cp.NewApplication(cp.ApplicationOptions{Store: step15CreationStore{repo, svc}, Prepare: step16CreationTasks{svc: svc}, Secrets: svc, Policy: svc.Platform(), Canvas: step15CreationCanvas{svc, validate}, Locker: svc.ResourceStorageLocker(), References: cp.NewReferenceService(step15PlatformResources{repo}), Wake: svc.WakeTaskDispatcher})
 }

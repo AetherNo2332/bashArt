@@ -6,20 +6,10 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
-
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 )
 
 func TestCancelTaskCancelsRunningTask(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+newID()+"?mode=memory&cache=shared"), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&model.Task{}); err != nil {
-		t.Fatal(err)
-	}
+	svc, db := newTimelineTaskTestService(t)
 	startedAt := time.Now()
 	task := model.Task{
 		ID:        "running-task",
@@ -32,7 +22,6 @@ func TestCancelTaskCancelsRunningTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc := &Service{repo: repository.New(db)}
 	cancelled, err := svc.CancelTask(context.Background(), task.UserID, task.ID)
 	if err != nil {
 		t.Fatalf("CancelTask() error = %v", err)
@@ -53,19 +42,12 @@ func TestCancelTaskCancelsRunningTask(t *testing.T) {
 func TestCancelTaskRejectsUserCancellationAfterProviderStageStarts(t *testing.T) {
 	for _, stage := range []string{"调用生成模型", "正在连接上游", "上游生成中", "后台仍在生成", "等待上游任务同步", "generating", "submitting", "submitted", "submission_unknown", "provider_processing", "作品已生成，正在保存"} {
 		t.Run(stage, func(t *testing.T) {
-			db, err := gorm.Open(sqlite.Open("file:"+newID()+"?mode=memory&cache=shared"), &gorm.Config{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := db.AutoMigrate(&model.Task{}); err != nil {
-				t.Fatal(err)
-			}
+			svc, db := newTimelineTaskTestService(t)
 			task := model.Task{ID: "provider-stage-task", UserID: "user-1", Status: model.TaskStatusRunning, Stage: stage}
 			if err := db.Create(&task).Error; err != nil {
 				t.Fatal(err)
 			}
 
-			svc := &Service{repo: repository.New(db)}
 			if _, err := svc.CancelTask(context.Background(), task.UserID, task.ID); err == nil || err.Error() != "第三方请求已提交，任务不可取消" {
 				t.Fatalf("CancelTask() error = %v", err)
 			}
@@ -74,39 +56,25 @@ func TestCancelTaskRejectsUserCancellationAfterProviderStageStarts(t *testing.T)
 }
 
 func TestCancelTaskRejectsUserCancellationDuringMediaMaterialization(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+newID()+"?mode=memory&cache=shared"), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&model.Task{}); err != nil {
-		t.Fatal(err)
-	}
+	svc, db := newTimelineTaskTestService(t)
 	task := model.Task{ID: "media-stage-task", UserID: "user-1", Status: model.TaskStatusRunning, Stage: "作品已生成，正在保存", MediaStage: "upload"}
 	if err := db.Create(&task).Error; err != nil {
 		t.Fatal(err)
 	}
 
-	svc := &Service{repo: repository.New(db)}
 	if _, err := svc.CancelTask(context.Background(), task.UserID, task.ID); err == nil || err.Error() != "第三方请求已提交，任务不可取消" {
 		t.Fatalf("CancelTask() error = %v", err)
 	}
 }
 
 func TestInternalCancellationStillCoordinatesSubmittedTask(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+newID()+"?mode=memory&cache=shared"), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&model.Task{}); err != nil {
-		t.Fatal(err)
-	}
+	svc, db := newTimelineTaskTestService(t)
 	task := model.Task{ID: "submitted-child", UserID: "user-1", Status: model.TaskStatusRunning, Stage: "上游生成中", ProviderRequestID: "provider-request-1"}
 	if err := db.Create(&task).Error; err != nil {
 		t.Fatal(err)
 	}
 
-	svc := &Service{repo: repository.New(db)}
-	cancelled, err := svc.taskLifecycle().cancelTaskWithIntent(context.Background(), task.UserID, task.ID, model.TaskCancellationIntent{Source: model.TaskCancellationParentFailed})
+	cancelled, err := svc.TaskApplication.CancelTaskWithIntent(context.Background(), task.UserID, task.ID, model.TaskCancellationIntent{Source: model.TaskCancellationParentFailed})
 	if err != nil {
 		t.Fatalf("internal cancel error = %v", err)
 	}
@@ -116,19 +84,12 @@ func TestInternalCancellationStillCoordinatesSubmittedTask(t *testing.T) {
 }
 
 func TestCancelTaskCancelsQueuedTask(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+newID()+"?mode=memory&cache=shared"), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&model.Task{}); err != nil {
-		t.Fatal(err)
-	}
+	svc, db := newTimelineTaskTestService(t)
 	task := model.Task{ID: "queued-task", UserID: "user-1", Status: model.TaskStatusQueued, Stage: "等待队列调度"}
 	if err := db.Create(&task).Error; err != nil {
 		t.Fatal(err)
 	}
 
-	svc := &Service{repo: repository.New(db)}
 	cancelled, err := svc.CancelTask(context.Background(), task.UserID, task.ID)
 	if err != nil {
 		t.Fatalf("CancelTask() error = %v", err)
@@ -149,13 +110,7 @@ func TestCancelTaskCancelsQueuedTask(t *testing.T) {
 func TestCancelTaskRejectsTaskWithProviderRequestID(t *testing.T) {
 	for _, status := range []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning} {
 		t.Run(string(status), func(t *testing.T) {
-			db, err := gorm.Open(sqlite.Open("file:"+newID()+"?mode=memory&cache=shared"), &gorm.Config{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := db.AutoMigrate(&model.Task{}); err != nil {
-				t.Fatal(err)
-			}
+			svc, db := newTimelineTaskTestService(t)
 			task := model.Task{
 				ID:                "submitted-" + string(status),
 				UserID:            "user-1",
@@ -166,7 +121,6 @@ func TestCancelTaskRejectsTaskWithProviderRequestID(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			svc := &Service{repo: repository.New(db)}
 			if _, err := svc.CancelTask(context.Background(), task.UserID, task.ID); err == nil || err.Error() != "第三方请求已提交，任务不可取消" {
 				t.Fatalf("CancelTask() error = %v", err)
 			}

@@ -11,6 +11,7 @@ import (
 	agentvision "yingce/backend/internal/agent/vision"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/providercatalog"
@@ -112,11 +113,11 @@ func (s *Service) cloudAgentModelQuery(userID string, intent logicalmodel.Intent
 // cloudAgentModelQueryWithKnown 的 known 是服务端从画布事实解析出的已知规格（如分镜行时长），
 // 它既不是模型默认值，也不是调用方显式入参，只用于默认字段与来源判定。
 func (s *Service) cloudAgentModelQueryWithKnown(userID string, intent logicalmodel.Intent, requested, known map[string]any, options cloudAgentModelQueryOptions) (*cloudAgentModelQueryResult, error) {
-	access, err := s.userGroupAccess(userID)
+	access, err := s.ModelUserAccess(userID)
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := s.ModelCatalog(access, nil)
+	catalog, err := agentModelCatalog(s, access)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +177,7 @@ func (s *Service) cloudAgentModelEvaluateEntry(userID string, entry cloudAgentCa
 	if !entry.model.Available {
 		return nil, &cloudAgentModelExclusion{DisplayName: displayName, RouteLabel: routeLabel, Reasons: []cloudAgentModelExclusionReason{{Kind: "pricing_tier", Message: "未配置有效的启用价格档"}}}, nil
 	}
-	prepared, err := s.prepareChannelModelQuote(userID, logicalmodel.ChannelModelQuoteRequest{ChannelID: entry.channelID, ModelKey: entry.model.ModelKey, Intent: intent})
+	prepared, err := s.ModelRuntime.PrepareChannelModelQuote(userID, logicalmodel.ChannelModelQuoteRequest{ChannelID: entry.channelID, ModelKey: entry.model.ModelKey, Intent: intent})
 	if err != nil {
 		reasons, classified := cloudAgentModelExclusionReasonFor(err)
 		if !classified {
@@ -491,7 +492,7 @@ func cloudAgentModelDetails(model providercatalog.PublicChannelModel) *cloudAgen
 }
 
 func cloudAgentModelExclusionReasonFor(err error) ([]cloudAgentModelExclusionReason, bool) {
-	var modelErr *ModelError
+	var modelErr *kernel.ModelError
 	if !errors.As(err, &modelErr) || modelErr == nil {
 		return nil, false
 	}
@@ -564,7 +565,7 @@ func cloudAgentMediaCapabilityArgumentError(err error) error {
 	if errors.As(err, &argumentErr) && argumentErr != nil && argumentErr.Field != "" {
 		return cloudAgentFieldError(argumentErr.Field, argumentErr.Issue, argumentErr.Error())
 	}
-	var modelErr *ModelError
+	var modelErr *kernel.ModelError
 	if errors.As(err, &modelErr) && modelErr != nil {
 		field, _ := modelErr.Details["field"].(string)
 		issue, _ := modelErr.Details["issue"].(string)

@@ -49,18 +49,18 @@ type CloudAgentConversationRunPage struct {
 
 func cloudAgentHistoryCursor(value string, limit int) (*repository.CloudAgentHistoryCursor, error) {
 	if limit < 1 || limit > 100 {
-		return nil, BadAuthRequest("会话页大小必须是 1–100 之间的整数")
+		return nil, kernel.BadAuthRequest("会话页大小必须是 1–100 之间的整数")
 	}
 	if value == "" {
 		return nil, nil
 	}
 	if len(value) > 512 {
-		return nil, BadAuthRequest("会话分页游标无效")
+		return nil, kernel.BadAuthRequest("会话分页游标无效")
 	}
 	data, err := base64.RawURLEncoding.DecodeString(value)
 	var cursor repository.CloudAgentHistoryCursor
 	if err != nil || json.Unmarshal(data, &cursor) != nil || cursor.CreatedAt.IsZero() || validateCloudAgentID(cursor.ID, "轮次 ID", 80) != nil {
-		return nil, BadAuthRequest("会话分页游标无效")
+		return nil, kernel.BadAuthRequest("会话分页游标无效")
 	}
 	return &cursor, nil
 }
@@ -86,7 +86,7 @@ func (s *Service) agentConversationBinding(userID string, selector AgentConversa
 	}
 	scope := selector.Scope
 	if validateCloudAgentID(scope.Type, "业务类型", 40) != nil || validateCloudAgentID(scope.ID, "业务对象 ID", 80) != nil {
-		return binding, BadAuthRequest("需要有效的业务类型和对象 ID")
+		return binding, kernel.BadAuthRequest("需要有效的业务类型和对象 ID")
 	}
 	definition, err := s.ResolveAgentDefinition(scope.Type, selector.AgentDefinitionID)
 	if err != nil {

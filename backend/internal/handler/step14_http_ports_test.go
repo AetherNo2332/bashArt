@@ -307,7 +307,7 @@ func (h *testStep14HTTP) InstallProviderCatalogRaw(ctx context.Context, actor *m
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.InstallProviderCatalog(ctx, actor, id, req))
+	return h.Service.ProviderCatalogApplication.InstallProviderCatalogRaw(ctx, actor, id, req)
 }
 
 var _ PerformanceHTTPPort = (*testStep14HTTP)(nil)

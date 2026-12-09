@@ -2,16 +2,16 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
-	"yingce/backend/internal/plugincenter"
-
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 )
 
 func TestGenerationEngineWiresFallbackRegistry(t *testing.T) {
-	service := &Service{}
+	service := step16GenerationServiceForTest()
 	engine := service.GenerationEngine()
 	if engine == nil || engine.ProtocolRegistry() == nil {
 		t.Fatalf("engine = %#v", engine)
@@ -19,17 +19,17 @@ func TestGenerationEngineWiresFallbackRegistry(t *testing.T) {
 	if again := service.GenerationEngine(); again != engine {
 		t.Fatal("generation engine must be constructed once")
 	}
-	if (&Service{repo: nil}).GenerationEngine() == nil {
-		t.Fatal("engine must be available for test services without repo")
+	if (&Service{repo: nil}).GenerationEngine() != nil {
+		t.Fatal("missing injection must fail closed")
 	}
-	ctx := context.WithValue(context.Background(), providerAnalyticsKey{}, providerAnalyticsContext{Service: service})
+	ctx := generation.WithExecution(context.Background(), generation.ExecutionMetadata{}, generation.Effects{Engine: engine})
 	if generationEngineForContext(ctx) != engine {
 		t.Fatal("context execution must share the publicly exposed engine")
 	}
 }
 
 func TestGenerationEngineConcurrentInitialization(t *testing.T) {
-	service := &Service{}
+	service := step16GenerationServiceForTest()
 	engines := make(chan *generation.Engine, 32)
 	var workers sync.WaitGroup
 	for i := 0; i < cap(engines); i++ {
@@ -49,21 +49,13 @@ func TestGenerationEngineConcurrentInitialization(t *testing.T) {
 	}
 }
 
-func TestGenerationEngineNilReceiverUsesStandalone(t *testing.T) {
+func TestGenerationEngineNilReceiverFailsClosed(t *testing.T) {
 	var service *Service
-	engine := service.GenerationEngine()
-	if engine == nil || engine != standaloneGenerationEngine() {
-		t.Fatal("nil receiver must use the standalone engine")
+	if service.GenerationEngine() != nil {
+		t.Fatal("nil Service must not construct another Engine")
 	}
-	if generationEngineForContext(context.Background()) != engine {
-		t.Fatal("context without a service must use the standalone engine")
-	}
-	ctx := context.WithValue(context.Background(), providerAnalyticsKey{}, providerAnalyticsContext{})
-	if generationEngineForContext(ctx) != engine {
-		t.Fatal("context with a nil service must use the standalone engine")
-	}
-	if engine.ProtocolRegistry() == nil {
-		t.Fatal("standalone engine must retain the fallback registry")
+	if (&Service{}).GenerationEngine() != nil {
+		t.Fatal("unconfigured Service must fail closed")
 	}
 }
 
@@ -72,8 +64,8 @@ func TestGenerationEngineReadsLatestRegistrySnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := plugincenter.NewSnapshot(nil, initial)
-	service := &Service{pluginRuntime: runtime}
+	current := initial
+	service := &Service{GenerationExecution: step16InjectedExecution{generation.NewEngine(generation.Deps{RegistryFn: func() *protocol.Registry { return current }})}}
 	engine := service.GenerationEngine()
 	if engine.ProtocolRegistry() != initial {
 		t.Fatal("engine must read the initial plugin registry")
@@ -82,12 +74,31 @@ func TestGenerationEngineReadsLatestRegistrySnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime.SetRegistry(replacement)
+	current = replacement
 	if service.GenerationEngine() != engine || engine.ProtocolRegistry() != replacement {
 		t.Fatal("existing engine must read the replacement registry")
 	}
-	runtime.SetRegistry(nil)
+	current = nil
 	if engine.ProtocolRegistry() != generation.LoadOfficialFallbackRegistry() {
 		t.Fatal("missing plugin registry must use the official fallback registry")
 	}
+}
+
+type step16InjectedExecution struct{ engine *generation.Engine }
+
+func (p step16InjectedExecution) Engine() *generation.Engine { return p.engine }
+func (p step16InjectedExecution) ResolveConfig(c generation.Config) (generation.Config, error) {
+	return c, generation.ErrExecutionUnavailable
+}
+func (p step16InjectedExecution) WithTask(ctx context.Context, t model.Task) context.Context {
+	return generation.WithExecution(ctx, generation.ExecutionMetadata{Task: &t, TaskID: t.ID}, generation.Effects{Engine: p.engine})
+}
+func (p step16InjectedExecution) RunMode(context.Context, generation.Input) (json.RawMessage, error) {
+	return nil, generation.ErrExecutionUnavailable
+}
+func (p step16InjectedExecution) Hydrate(string, *generation.Input, generation.MediaHydrationPolicy) error {
+	return generation.ErrExecutionUnavailable
+}
+func step16GenerationServiceForTest() *Service {
+	return &Service{GenerationExecution: step16InjectedExecution{generation.NewEngine(generation.Deps{})}}
 }

@@ -354,7 +354,7 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 		req.Prompt, req.Input["prompt"] = prompt, prompt
 		req.Input["metadata"] = map[string]any{"source": "ecommerce-agent", "stage": stage, "ecommerceProjectId": project.ID}
 		req.Input["textOptions"] = map[string]any{"stream": false}
-		task, err := svc.CreateEcommercePlanningTask("user", project.ID, req)
+		task, err := step16CreateEcommercePlanningTaskForTest(svc, "user", project.ID, req)
 		if err != nil {
 			t.Fatalf("%s admission: %v", stage, err)
 		}

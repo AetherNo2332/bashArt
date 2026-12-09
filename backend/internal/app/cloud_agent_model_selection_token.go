@@ -38,7 +38,7 @@ func cloudAgentModelQueryRequired(field, message string) error {
 
 // issueCloudAgentSelectionID 为 model_list 的一条渠道模型记录签发选择句柄。
 func (s *Service) issueCloudAgentSelectionID(userID string, selection cloudAgentSelection) (string, error) {
-	key, err := s.settingsEncryptionKey()
+	key, err := s.SettingsEncryptionKey()
 	if err != nil {
 		return "", err
 	}
@@ -49,7 +49,7 @@ func (s *Service) issueCloudAgentSelectionID(userID string, selection cloudAgent
 // 签名不符、被改写、不属于当前用户、记录已删除/停用或渠道不再授权都返回字段错误；
 // 旧版本句柄返回可识别的重新查询原因，不静默降级成别的模型。
 func (s *Service) resolveCloudAgentSelectionID(userID, token string, repos ...*repository.Repository) (cloudAgentSelection, error) {
-	key, err := s.settingsEncryptionKey()
+	key, err := s.SettingsEncryptionKey()
 	if err != nil {
 		return cloudAgentSelection{}, err
 	}
@@ -112,14 +112,14 @@ func (s *Service) resolveCloudAgentSelectionRecord(userID, channelModelID string
 	if err != nil {
 		return cloudAgentSelection{}, err
 	}
-	if err := access.requireChannel(channel.ID); err != nil {
+	if access == nil || access.AllowsChannel == nil || !access.AllowsChannel(channel.ID) {
 		return cloudAgentSelection{}, cloudAgentModelQueryRequired("selectionId", "当前账号分组已无权使用该模型线路：请重新调用 model_list")
 	}
 	return cloudAgentSelection{ChannelModelID: channelModel.ID, ChannelID: channelModel.ChannelID, ChannelModelKey: channelModel.ModelKey}, nil
 }
 
 func (s *Service) signCloudAgentSelection(payload string) (string, error) {
-	key, err := s.settingsEncryptionKey()
+	key, err := s.SettingsEncryptionKey()
 	if err != nil {
 		return "", err
 	}

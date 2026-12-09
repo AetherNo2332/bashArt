@@ -90,11 +90,11 @@ func TestLegacyImageURLWorkerCheckpointRecoversWithoutResubmission(t *testing.T)
 	defer server.Close()
 	config := providerConfig{BaseURL: server.URL}
 	task := seedMediaTask(t, db, config)
-	ctx := context.WithValue(withProviderAnalytics(context.Background(), svc, *task), mediaExecutionTaskKey{}, *task)
+	ctx := withProviderAnalytics(context.Background(), svc, *task)
 	resultURL := server.URL + resultPath
 	result, err := imageDataURLs(ctx, config, imageResponse{Data: []map[string]interface{}{{"url": resultURL}}})
 	var delivery *mediaRecoveryError
-	if result != nil || !errors.As(err, &delivery) || !delivery.retryable {
+	if result != nil || !errors.As(err, &delivery) || !delivery.Retryable() {
 		t.Fatalf("expected retryable media delivery failure, got %v, %v", result, err)
 	}
 	saved, err := svc.repo.Task(task.ID)

@@ -8,6 +8,7 @@ import (
 	"log"
 	"time"
 	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -19,12 +20,12 @@ func cloudAgentMediaBatchSummary(batch *cloudAgentMediaBatch, includeAll bool) m
 		if !includeAll && item.Status == cloudAgentMediaBatchItemPending && len(batch.Items) > 12 {
 			continue
 		}
-		entry := map[string]any{"index": index, "nodeId": item.NodeID, "title": truncateRunes(item.Title, 60), "status": item.Status}
+		entry := map[string]any{"index": index, "nodeId": item.NodeID, "title": kernel.TruncateRunes(item.Title, 60), "status": item.Status}
 		if taskID := item.taskID(); taskID != "" {
 			entry["taskId"] = taskID
 		}
 		if item.Error != "" {
-			entry["error"] = truncateRunes(item.Error, 90)
+			entry["error"] = kernel.TruncateRunes(item.Error, 90)
 		}
 		if item.Attempts > 0 {
 			entry["attempts"] = item.Attempts

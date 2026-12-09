@@ -42,6 +42,7 @@ func TestDiagnosticsExportHTTPRedactsHeaderValues(t *testing.T) {
 	}
 
 	svc := service.New(repository.New(db), t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	router := gin.New()
 	injectSupportTestDomains(t, repository.New(db), svc)
 	RegisterDiagnosticsRoutes(router.Group("/api"), svc.Auth(), svc.DiagnosticService)

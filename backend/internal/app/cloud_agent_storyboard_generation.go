@@ -12,6 +12,7 @@ import (
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	cpapp "yingce/backend/internal/creationplatform/application"
+	"yingce/backend/internal/kernel"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvas/capability"
@@ -53,7 +54,7 @@ func resolveCloudAgentStoryboardGeneration(doc map[string]any, a cloudAgentMedia
 		return a, tasks.Consumer{}, cloudAgentFieldError("storyboardNodeId", "reference_migration_required", "请先在画布中规范化历史引用")
 	}
 	if a.StoryboardNodeID == "" || a.StoryboardRowID == "" || (a.Mode != "image" && a.Mode != "video") {
-		return a, tasks.Consumer{}, BadAuthRequest("分镜生成需要表、行及 image/video 模式")
+		return a, tasks.Consumer{}, kernel.BadAuthRequest("分镜生成需要表、行及 image/video 模式")
 	}
 	row, err := cloudAgentStoryboardGenerationRow(doc, a)
 	if err != nil {
@@ -91,7 +92,7 @@ func cloudAgentStoryboardGenerationRow(doc map[string]any, a cloudAgentMediaArgs
 		}
 	}
 	if row == nil {
-		return nil, BadAuthRequest("分镜行不存在")
+		return nil, kernel.BadAuthRequest("分镜行不存在")
 	}
 	if bound := stringValue(row[a.Mode+"NodeId"]); a.NodeID != "" && bound != "" && bound != a.NodeID {
 		return nil, cloudAgentFieldError(a.Mode+"NodeId", "output_binding_conflict", "分镜已有输出归属，请续用空闲草稿或先明确解除原输出绑定")
@@ -110,7 +111,7 @@ func cloudAgentApplyStoryboardBindings(doc map[string]any, a cloudAgentMediaArgs
 		if binding.Role == "first-frame" {
 			status := stringValue(cloudAgentNodeMetadata(nodes[binding.NodeID])["status"])
 			if status == "loading" || status == "error" {
-				return a, BadAuthRequest("分镜首帧尚未就绪")
+				return a, kernel.BadAuthRequest("分镜首帧尚未就绪")
 			}
 		}
 		if binding.Role == "source-text" {
@@ -123,7 +124,7 @@ func cloudAgentApplyStoryboardBindings(doc map[string]any, a cloudAgentMediaArgs
 		}
 	}
 	if len(a.ReferenceNodeIDs) > 16 {
-		return a, BadAuthRequest("参考节点最多 16 个；请在分镜中调整素材")
+		return a, kernel.BadAuthRequest("参考节点最多 16 个；请在分镜中调整素材")
 	}
 	return a, nil
 }
@@ -193,7 +194,7 @@ func cloudAgentStoryboardOutputTarget(doc map[string]any, a cloudAgentMediaArgs,
 	}
 	index := cloudAgentNodeIndex(rows, a.StoryboardRowID)
 	if index < 0 {
-		return a, BadAuthRequest("分镜行不存在")
+		return a, kernel.BadAuthRequest("分镜行不存在")
 	}
 	row := rows[index]
 	if a.NodeID == "" {
@@ -268,11 +269,11 @@ func registerCloudAgentStoryboardTask(repo *repository.Repository, run *model.Cl
 			return nil, nil, err
 		}
 		if err = mediaversions.CheckAdmission(tx, scope, node, plan.Args.Intent, task.ID); err != nil {
-			return nil, nil, BadAuthRequest(err.Error())
+			return nil, nil, kernel.BadAuthRequest(err.Error())
 		}
 		base, err := mediaversions.Begin(node, *task, creationMaps(doc["nodes"]))
 		if err != nil {
-			return nil, nil, BadAuthRequest(err.Error())
+			return nil, nil, kernel.BadAuthRequest(err.Error())
 		}
 		// 提交时冻结当前版本：写回时若用户期间手动换过版本，新结果只进入历史（决定 3）。
 		if err = tx.UpdateCanvasTaskBindingMediaVersion(task.ID, run.UserID, base.Encode()); err != nil {
@@ -320,7 +321,7 @@ func (s *Service) materializeCloudAgentStoryboardTask(task *model.Task) error {
 		return err
 	}
 	if binding.OwnerID != task.UserID {
-		return BadAuthRequest("任务画布归属不一致")
+		return kernel.BadAuthRequest("任务画布归属不一致")
 	}
 	if _, lookupErr := s.repo.CanvasProjectForUser(task.UserID, binding.CanvasID); s.repo.IsMissing(lookupErr) {
 		// Canvas deleted after submission: keep the result in the task center and

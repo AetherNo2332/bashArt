@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"log"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
+	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -99,7 +102,7 @@ func (s *Service) finishCloudAgentCleanup(ctx context.Context, run *model.CloudA
 	// A damaged/oversized transcript cannot record another tool event. The
 	// control-plane CAS and canvas terminal write must still be able to commit.
 	var mediaTask *model.Task
-	var policy RuntimePolicySetting
+	var policy platform.RuntimePolicySetting
 	if mediaID != "" && canvasID != "" {
 		var err error
 		mediaTask, err = s.repo.TaskForUser(run.UserID, mediaID)
@@ -124,11 +127,11 @@ func (s *Service) finishCloudAgentCleanup(ctx context.Context, run *model.CloudA
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 		if mediaTask != nil {
 			targetNodeID := ""
-			if taskContext := taskClientContext(mediaTask.InputJSON); taskContext != nil {
+			if taskContext := taskmod.ClientContextOf(mediaTask.InputJSON); taskContext != nil {
 				targetNodeID = taskContext.NodeID
 			}
 			if _, err := completeCloudAgentMediaNode(repo, run.UserID, canvasID, targetNodeID, mediaTask, policy); err != nil {
-				var appErr *AppError
+				var appErr *kernel.AppError
 				if !errors.Is(err, gorm.ErrRecordNotFound) && !(errors.As(err, &appErr) && (appErr.Status == 400 || appErr.Status == 409)) {
 					return err
 				}
@@ -176,7 +179,7 @@ func (s *Service) cleanupCloudAgentMediaBatch(ctx context.Context, run *model.Cl
 		if run.Status == "cancelled" {
 			source = model.TaskCancellationParentCancelled
 		}
-		if _, err = s.taskLifecycle().cancelTaskWithIntent(ctx, run.UserID, id, model.TaskCancellationIntent{Source: source}); err != nil {
+		if _, err = s.TaskApplication.CancelTaskWithIntent(ctx, run.UserID, id, model.TaskCancellationIntent{Source: source}); err != nil {
 			latest, readErr := s.repo.TaskForUser(run.UserID, id)
 			if readErr != nil || !cloudAgentTaskTerminal(latest.Status) {
 				return false, err
@@ -213,7 +216,7 @@ func (s *Service) cancelCloudAgentCleanupTasks(ctx context.Context, run *model.C
 			if run.Status == "cancelled" {
 				source = model.TaskCancellationParentCancelled
 			}
-			if _, err = s.taskLifecycle().cancelTaskWithIntent(ctx, run.UserID, id, model.TaskCancellationIntent{Source: source}); err != nil {
+			if _, err = s.TaskApplication.CancelTaskWithIntent(ctx, run.UserID, id, model.TaskCancellationIntent{Source: source}); err != nil {
 				// Completion may win the cancellation race. Re-read rather than
 				// treating a truthful terminal result as a permanent cleanup error.
 				latest, readErr := s.repo.TaskForUser(run.UserID, id)

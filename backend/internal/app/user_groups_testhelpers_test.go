@@ -4,6 +4,8 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/access/modelaccess"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 )
 
@@ -24,13 +26,15 @@ func testGroupUserID(svc *Service) string {
 }
 
 // testGroupAccess 返回不过滤渠道的默认分组上下文。
-func testGroupAccess(svc *Service) *userGroupAccess {
-	if access, err := svc.systemGroupAccess(); err == nil {
-		return access
+func testGroupAccess(svc *Service) *logicalmodel.Access {
+	if svc != nil && svc.ModelAccessPort != nil {
+		if access, err := svc.ModelSystemAccess(); err == nil {
+			return access
+		}
 	}
 	// 部分夹具只迁移了渠道表：用内存中的默认分组，价格与未分组前一致。
-	group := &resolvedUserGroup{UserGroup: model.UserGroup{Code: model.DefaultUserGroupCode, RatioBasisPoints: 10_000, PointsPerUSD: defaultPointsPerUSDSeed, PointsPerCNY: defaultPointsPerCNYSeed, AllChannels: true}, channels: map[string]bool{}, overrides: map[string]model.UserGroupModelOverride{}}
-	return &userGroupAccess{group: group, bypassVisibility: true}
+	group := modelaccess.NewGroupAccess("", model.UserGroup{Code: model.DefaultUserGroupCode, RatioBasisPoints: 10_000, PointsPerUSD: defaultPointsPerUSDSeed, PointsPerCNY: defaultPointsPerCNYSeed, AllChannels: true}, nil, nil, true)
+	return &logicalmodel.Access{AllowsChannel: group.AllowsChannel, Pricing: group.Pricing}
 }
 
 // ensureTestUsers 为只迁移部分表的夹具补齐分组相关表和账单引用的用户。

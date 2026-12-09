@@ -10,13 +10,27 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
+	taskapp "yingce/backend/internal/task/application"
 )
 
 func prepareStep14ModelDomain(repo *repository.Repository, svc *service.Service) error {
 	if svc == nil {
 		return logicalmodel.ErrRuntimeUnavailable
 	}
-	runtime, err := newStep14ModelRuntime(repo, svc.PlatformCoordinator(), logicalmodel.RuntimeDependencies{
+	deps := step14ModelDependencies(repo, svc)
+	runtime, err := newStep14ModelRuntime(repo, svc.PlatformCoordinator(), deps)
+	if err != nil {
+		return err
+	}
+	svc.ModelRuntime = runtime
+	svc.ModelRuntimeForStore = func(tx *repository.Repository) (*logicalmodel.Runtime, error) {
+		return newStep16TransactionModelRuntime(tx, deps)
+	}
+	return nil
+}
+
+func step14ModelDependencies(repo *repository.Repository, svc *service.Service) logicalmodel.RuntimeDependencies {
+	return logicalmodel.RuntimeDependencies{
 		UserAccess: svc.ModelUserAccess, SystemAccess: svc.ModelSystemAccess, CreditPolicy: svc.CreditPolicy,
 		FeatureEnabled: svc.Platform().FeatureEnabled,
 		NormalizeCapability: func(capability, protocolID, modelName string, raw json.RawMessage) (json.RawMessage, error) {
@@ -39,13 +53,10 @@ func prepareStep14ModelDomain(repo *repository.Repository, svc *service.Service)
 		ProtectTaskSecrets: svc.ProtectTaskSecretsRaw, DecryptTaskInputJSON: svc.DecryptTaskInputJSON,
 		EstimateTaskBilling: svc.EstimateTaskBillingRaw, RequireAdmin: svc.RequireAdmin,
 		AppendAudit: svc.AppendAdminAuditRaw, NewAudit: svc.NewAdminAuditRaw,
-		CreateDirectAttempt: svc.CreateDirectTaskAttempt, FailureFacts: svc.RouteFailureFacts,
-	})
-	if err != nil {
-		return err
+		CreateDirectAttempt: func(t *model.Task) (*model.RouteAttempt, error) {
+			return taskapp.CreateDirectAttempt(step16TaskStore{Repository: repo}, t)
+		}, FailureFacts: step16TaskRouteFailureFacts,
 	}
-	svc.ModelRuntime = runtime
-	return nil
 }
 func decodeStep14ModelValue(raw json.RawMessage, value any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))

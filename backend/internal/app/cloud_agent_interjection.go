@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"time"
+	"yingce/backend/internal/kernel"
 
 	agentinterjection "yingce/backend/internal/agent/interjection"
 	"yingce/backend/internal/model"
@@ -54,8 +55,8 @@ func cloudAgentAcceptsInterjection(status string) bool {
 
 // cloudAgentInterjectionConflict 插话与撤回的 409 都带机器可读原因：前端据此区分「本轮已结束（转下一轮）」
 // 「已送达（不能撤回）」和「并发写冲突（可重试）」，不解析文案。
-func cloudAgentInterjectionConflict(reason ErrorReason, message string) error {
-	return &AppError{Status: 409, Code: 409, Reason: reason, Message: message, Retryable: reason == ReasonAgentRunStateBusy}
+func cloudAgentInterjectionConflict(reason kernel.ErrorReason, message string) error {
+	return &kernel.AppError{Status: 409, Code: 409, Reason: reason, Message: message, Retryable: reason == kernel.ReasonAgentRunStateBusy}
 }
 
 // cloudAgentInterjectionSeen 幂等判据：待送队列里有，或最近送过/丢过同一个 id。
@@ -81,15 +82,15 @@ func (s *Service) InterjectCloudAgent(userID, id, messageID, text string) (int, 
 	if err != nil {
 		switch {
 		case errors.Is(err, agentinterjection.ErrEmptyText):
-			return 0, BadAuthRequest("插话内容不能为空")
+			return 0, kernel.BadAuthRequest("插话内容不能为空")
 		case errors.Is(err, agentinterjection.ErrTextTooLong):
-			return 0, BadAuthRequest("插话内容过长")
+			return 0, kernel.BadAuthRequest("插话内容过长")
 		default:
-			return 0, BadAuthRequest("插话内容包含无效字符")
+			return 0, kernel.BadAuthRequest("插话内容包含无效字符")
 		}
 	}
 	if err := agentinterjection.ValidateID(messageID); err != nil {
-		return 0, BadAuthRequest("插话标识无效")
+		return 0, kernel.BadAuthRequest("插话标识无效")
 	}
 	// 归属校验：不是本人的运行在这里就要 404，不能靠下面的 CAS 兜底
 	// （否则错误形态会变成"冲突"，让人以为重试就好）。
@@ -141,7 +142,7 @@ func interjectCloudAgentRepository(repo *repository.Repository, userID, id, mess
 			return len(state.PendingInterjections), nil
 		}
 		if !cloudAgentAcceptsInterjection(run.Status) {
-			return 0, cloudAgentInterjectionConflict(ReasonAgentInterjectionRunFinished, "本轮已经结束，这条消息会作为下一轮发送")
+			return 0, cloudAgentInterjectionConflict(kernel.ReasonAgentInterjectionRunFinished, "本轮已经结束，这条消息会作为下一轮发送")
 		}
 		err = repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 			state.PendingInterjections = append(state.PendingInterjections, cloudAgentInterjection{ID: messageID, Text: text, CreatedAt: time.Now()})
@@ -158,7 +159,7 @@ func interjectCloudAgentRepository(repo *repository.Repository, userID, id, mess
 		}
 		return len(state.PendingInterjections), nil
 	}
-	return 0, cloudAgentInterjectionConflict(ReasonAgentRunStateBusy, "Agent 正在写入运行状态，请重试")
+	return 0, cloudAgentInterjectionConflict(kernel.ReasonAgentRunStateBusy, "Agent 正在写入运行状态，请重试")
 }
 
 // cloudAgentDrainInterjections 把待送插话注入本轮对话。

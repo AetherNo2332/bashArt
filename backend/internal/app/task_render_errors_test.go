@@ -60,7 +60,7 @@ func TestRenderStorageFailureRetainsCauseAndTaskMessage(t *testing.T) {
 	}
 	task := seedRunningRenderTask(t, db, "{}")
 	message := renderSaveFailureMessage(err)
-	if err := newTaskWorkerCoordinator(svc).failTimelineTask(task, "保存成片失败", message); err != nil {
+	if err := svc.TimelineApplication.FailTimelineTask(task, "保存成片失败", message); err != nil {
 		t.Fatal(err)
 	}
 	var stored model.Task

@@ -38,7 +38,7 @@ func (s *Service) piNoToolTurnResult(userID, taskID string) (piNoToolTurnOutput,
 		return result, "", err
 	}
 	if task.Status != model.TaskStatusSucceeded {
-		return result, "", BadAuthRequest("模型步骤尚未成功")
+		return result, "", kernel.BadAuthRequest("模型步骤尚未成功")
 	}
 	if err := json.Unmarshal([]byte(task.ResultJSON), &result); err != nil {
 		return result, "", err
@@ -106,10 +106,10 @@ func (s *Service) PiNoToolTurn(userID, runID, owner, taskID string) (*PiTurnDeci
 		if disposition == cloudAgentStepDispositionFail {
 			message := cloudAgentStepStopFailureMessage(stopKind)
 			current.Status = "failed"
-			current.FailureMessage = truncateRunes(message, 1000)
+			current.FailureMessage = kernel.TruncateRunes(message, 1000)
 			state.PiNoToolTaskID = taskID
 			state.PiNoToolNudge = ""
-			cloudAgentDropInterjections(runID, "本轮已结束："+truncateRunes(message, 120), &state)
+			cloudAgentDropInterjections(runID, "本轮已结束："+kernel.TruncateRunes(message, 120), &state)
 			state.event(runID, "run_failed", map[string]any{
 				"text": message, "reason": cloudAgentStepStopFailureReason(stopKind),
 				"stopReason": result.StopReason, "stopReasonKind": stopKind,
@@ -222,7 +222,7 @@ func (s *Service) PiFailModelStepResult(userID, runID, owner, taskID string) (*P
 		return nil, kernel.Forbidden("模型任务与当前 Pi 步骤不匹配")
 	}
 	if task.Status == model.TaskStatusQueued || task.Status == model.TaskStatusRunning {
-		return nil, BadAuthRequest("模型任务没有失败")
+		return nil, kernel.BadAuthRequest("模型任务没有失败")
 	}
 	if cloudAgentStepTimedOut(task) {
 		return &PiTurnDecision{Status: "failed"}, s.failCloudAgentStepTimeout(run, &state, task)
@@ -265,8 +265,8 @@ func (s *Service) PiFailModelStepResult(userID, runID, owner, taskID string) (*P
 		}
 		current.Status = "failed"
 		text, reason := cloudAgentModelFailure(task)
-		current.FailureMessage = truncateRunes(text, 1000)
-		cloudAgentDropInterjections(runID, "本轮已结束："+truncateRunes(text, 120), &state)
+		current.FailureMessage = kernel.TruncateRunes(text, 1000)
+		cloudAgentDropInterjections(runID, "本轮已结束："+kernel.TruncateRunes(text, 120), &state)
 		state.event(runID, "run_failed", map[string]any{"text": text, "reason": reason, "taskId": taskID})
 		decision.Status = "failed"
 		return cloudAgentSave(current, &state)
@@ -309,7 +309,7 @@ func (s *Service) PiModelStepAck(userID, runID, owner, taskID string) error {
 		return err
 	}
 	if !cloudAgentTaskTerminal(task.Status) {
-		return BadAuthRequest("模型任务尚未结束")
+		return kernel.BadAuthRequest("模型任务尚未结束")
 	}
 	return s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 		s.recordCloudAgentTokenAnchorWithRepository(repo, userID, &state)

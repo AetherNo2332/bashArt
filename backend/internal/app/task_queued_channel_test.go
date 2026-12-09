@@ -47,7 +47,9 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 			if err := s.requireCustomChannelsForTaskInput(input); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.protectTaskSecrets(input); err != nil {
+			injectStep16SecretTestRuntime(t, s)
+			input, err := step16ProtectTestInput(s, input)
+			if err != nil {
 				t.Fatal(err)
 			}
 			encoded, _ := json.Marshal(input)
@@ -93,7 +95,14 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 				t.Fatalf("claim: %v %v", claimed, err)
 			}
 			probe := &queuedChannelExecutionProbe{Service: s}
-			s.taskRouteExecutor = &taskRouteExecutor{port: probe}
+			options := step16TaskFixtureWorkerOptions(s)
+			options.ProcessGeneration = func(ctx context.Context, v model.Task) (json.RawMessage, json.RawMessage, error) {
+				_, _, err := probe.processTask(ctx, v)
+				return nil, nil, err
+			}
+			if err := configureStep16TaskWorker(options); err != nil {
+				t.Fatal(err)
+			}
 			err = s.taskWorker().processClaimedTask(claimed, nil)
 			stored, readErr := s.repo.Task(task.ID)
 			if readErr != nil {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"yingce/backend/internal/canvas/commands"
+	"yingce/backend/internal/platform"
 
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/agentadapter"
@@ -30,7 +31,7 @@ type canvasCommandAdapter struct {
 	repo     *repository.Repository
 	userID   string
 	canvasID string
-	policy   RuntimePolicySetting
+	policy   platform.RuntimePolicySetting
 	recorder cloudAgentMutationRecorder
 	services []*Service
 	reads    map[string]canvasCommandDeliveredRead
@@ -71,7 +72,7 @@ func (a *canvasCommandAdapter) container() facade.Container {
 }
 
 // canvasCommandFacadeFor 是 Service 侧构造门面的唯一入口；不往 Service 结构里塞可变状态。
-func (s *Service) canvasCommandFacadeFor(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, repo *repository.Repository, policy RuntimePolicySetting, recorder cloudAgentMutationRecorder) facade.Facade {
+func (s *Service) canvasCommandFacadeFor(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, repo *repository.Repository, policy platform.RuntimePolicySetting, recorder cloudAgentMutationRecorder) facade.Facade {
 	adapter := &canvasCommandAdapter{
 		service: s, run: run, state: state, call: call, repo: repo,
 		userID: run.UserID, canvasID: state.Request.CanvasID,
@@ -89,7 +90,7 @@ func canvasCommandCompileFacade() facade.Facade {
 // prepareCanvasOpApproval 接在 4AI checkpointCloudAgentWriteApproval 闸门之后：
 // 逐 op 出卡（稳定 op-N），准备期只生成预览和待决策状态。
 // 只写 state.Approval.Preview 与 state.CanvasPlanState，随 StateJSON 落盘，不进 state.Calls。
-func (s *Service) prepareCanvasOpApproval(run *model.CloudAgentExecution, current *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, policy RuntimePolicySetting, repo *repository.Repository) error {
+func (s *Service) prepareCanvasOpApproval(run *model.CloudAgentExecution, current *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, policy platform.RuntimePolicySetting, repo *repository.Repository) error {
 	facadeService := s.canvasCommandFacadeFor(run, state, call, repo, policy, canvasRuntimeEventRecorder(run.ID, state))
 	runtime := canvasCommandRuntimeFor(run.UserID, state)
 	preview, nextState, err := facadeService.PrepareApproval(context.Background(), runtime, toFacadeCall(call), state.CanvasPlanState)
@@ -196,7 +197,7 @@ func (a *canvasCommandAdapter) ValidateWrite(ctx context.Context, runtime canvas
 	// holds the same repository transaction through validation and execution.
 	_, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(a.repo, a.userID, a.canvasID, fromFacadeCall(call),
 		&canvasruntime.WriteContext{Ledger: a.state.CanvasRead, RequireRead: true,
-			Models: a.nodeModels(), NewFieldProjection: canvasReceiptProjection})
+			Models: a.nodeModels(), NewFieldProjection: a.receiptProjection})
 	return err
 }
 
@@ -208,7 +209,7 @@ func (a *canvasCommandAdapter) Write(ctx context.Context, runtime canvascommand.
 	// 这里不再对每一步重复比对同一账本，落库仍由 4AI 的 revision CAS 串行化兜底。
 	result, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(a.repo, a.userID, a.canvasID, fromFacadeCall(call),
 		canvasDocumentWriter{policy: a.policy},
-		&canvasruntime.WriteContext{Models: a.nodeModels(), NewFieldProjection: canvasReceiptProjection}, a.recorder)
+		&canvasruntime.WriteContext{Models: a.nodeModels(), NewFieldProjection: a.receiptProjection}, a.recorder)
 	if err == nil {
 		a.recordCreatedNode(call.ID, result)
 	}
@@ -247,7 +248,7 @@ func (a *canvasCommandAdapter) Prepare(ctx context.Context, runtime canvascomman
 		ledger = a.state.CanvasRead
 	}
 	_, preview, err := canvasruntime.ResolveCloudAgentCanvasCommandApproval(a.repo, a.userID, a.canvasID, fromFacadeCall(call),
-		&canvasruntime.WriteContext{Ledger: ledger, RequireRead: true, Models: a.nodeModels(), NewFieldProjection: canvasReceiptProjection})
+		&canvasruntime.WriteContext{Ledger: ledger, RequireRead: true, Models: a.nodeModels(), NewFieldProjection: a.receiptProjection})
 	if err != nil {
 		return canvascommand.Preview{}, err
 	}
@@ -415,7 +416,7 @@ func (a *canvasCommandAdapter) ResolveCreatedNode(ctx context.Context, runtime c
 }
 
 type canvasDocumentWriter struct {
-	policy RuntimePolicySetting
+	policy platform.RuntimePolicySetting
 }
 
 var _ canvasruntime.DocumentWriter = canvasDocumentWriter{}
@@ -469,8 +470,8 @@ func canvasRuntimeEventRecorder(runID string, state *cloudAgentRuntime) cloudAge
 	return canvasruntime.CloudAgentCanvasEventRecorder(runID, ctx, cloudAgentMutationRecorderForRun(runID))
 }
 
-func canvasReceiptProjection(repo *repository.Repository, userID string) *canvasruntime.NodeFieldProjection {
-	return newCanvasNodeFieldProjection(repo, userID)
+func (a *canvasCommandAdapter) receiptProjection(repo *repository.Repository, userID string) *canvasruntime.NodeFieldProjection {
+	return newCanvasNodeFieldProjection(repo, userID, a.service)
 }
 
 func cloudAgentCanvasEventRecorder(runID string, state *cloudAgentRuntime) cloudAgentMutationRecorder {

@@ -2,11 +2,16 @@ package handler
 
 import (
 	"encoding/json"
+	libraryapp "yingce/backend/internal/assets/library/application"
+	pluginapp "yingce/backend/internal/plugincenter/application"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	projectapp "yingce/backend/internal/project/application"
 	"yingce/backend/internal/service"
+	taskapp "yingce/backend/internal/task/application"
+	timelineapp "yingce/backend/internal/timeline/application"
 )
 
 // Tests exercise the same service entry points through the new JSON boundary.
@@ -28,7 +33,7 @@ var (
 	_ ProjectAssetPort     = boundaryTestAdapter{}
 	_ CharacterLibraryPort = boundaryTestAdapter{}
 	_ PluginAccessPort     = (*service.Service)(nil)
-	_ EaglePort            = (*service.Service)(nil)
+	_ EaglePort            = (*step16TestEagleRuntime)(nil)
 )
 
 func boundaryTestJSON[T any](value T, err error) (json.RawMessage, error) {
@@ -47,12 +52,15 @@ func (a boundaryTestAdapter) SystemChannelModel(channelID, modelKey string) (*Sy
 }
 
 func (a boundaryTestAdapter) SubmitTaskRaw(userID string, raw json.RawMessage, traceID, requestID string) (*model.Task, error) {
-	var request service.CreateTaskRequest
+	if a.Service == nil || a.Service.TaskApplication == nil {
+		return nil, taskapp.ErrUnavailable
+	}
+	var request taskapp.TaskIntent
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return nil, err
 	}
 	request.TraceID, request.RequestID = traceID, requestID
-	return a.Service.SubmitTask(userID, request)
+	return a.Service.TaskApplication.SubmitTask(userID, request, taskapp.SubmissionAuthority{})
 }
 
 func (a boundaryTestAdapter) AdminTextReplayStats(actor *model.User) (json.RawMessage, error) {
@@ -60,27 +68,42 @@ func (a boundaryTestAdapter) AdminTextReplayStats(actor *model.User) (json.RawMe
 }
 
 func (a boundaryTestAdapter) CreateTimelineRenderTaskRaw(userID string, raw json.RawMessage) (*model.Task, error) {
-	var request service.TimelineRenderCreateRequest
+	if a.Service == nil {
+		return nil, timelineapp.ErrUnavailable
+	}
+	var request timelineapp.TimelineRenderCreateRequest
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return nil, err
 	}
-	return a.Service.CreateTimelineRenderTask(userID, request)
+	return a.Service.TimelineApplication.CreateTimelineRenderTask(userID, request)
 }
 
 func (a boundaryTestAdapter) PluginsRaw() (json.RawMessage, error) {
-	return json.Marshal(a.Service.Plugins())
+	if a.Service == nil {
+		return nil, pluginapp.ErrUnavailable
+	}
+	return a.Service.PluginApplication.PluginsRaw()
 }
 
 func (a boundaryTestAdapter) PluginsForUserRaw(actor *model.User) (json.RawMessage, error) {
-	return boundaryTestJSON(a.Service.PluginsForUser(actor))
+	if a.Service == nil {
+		return nil, pluginapp.ErrUnavailable
+	}
+	return a.Service.PluginApplication.PluginsForUserRaw(actor)
 }
 
 func (a boundaryTestAdapter) PluginProviderCatalogRaw(scope, capability string, includeUnavailable bool) (json.RawMessage, error) {
-	return json.Marshal(a.Service.PluginProviderCatalog(scope, capability, includeUnavailable))
+	if a.Service == nil {
+		return nil, pluginapp.ErrUnavailable
+	}
+	return a.Service.PluginApplication.PluginProviderCatalogRaw(scope, capability, includeUnavailable)
 }
 
 func (a boundaryTestAdapter) InstallPluginForAdminRaw(actor *model.User, data []byte, fileName string) (json.RawMessage, error) {
-	return boundaryTestJSON(a.Service.InstallPluginForAdmin(actor, data, fileName))
+	if a.Service == nil {
+		return nil, pluginapp.ErrUnavailable
+	}
+	return a.Service.PluginApplication.InstallPluginForAdminRaw(actor, data, fileName)
 }
 
 func (a boundaryTestAdapter) ProjectDetailRaw(userID, id string) (json.RawMessage, error) {
@@ -197,4 +220,17 @@ func testAdminRoutes(svc *service.Service) []RouteRegistrar {
 		func(r *gin.RouterGroup) { registerAdminLoginLogRoutes(r, testStep14HTTPPorts(svc).LoginLogs) },
 		func(r *gin.RouterGroup) { registerEmailRoutes(r, testStep14HTTPPorts(svc).Email) },
 	}
+}
+
+func (a boundaryTestAdapter) UserAssetsPage(user string, page, size int, filter assets.UserAssetPageFilter) (assets.UserAssetPage, error) {
+	if a.Service == nil {
+		return assets.UserAssetPage{}, libraryapp.ErrUnavailable
+	}
+	raw, err := a.Service.LibraryApplication.UserAssetsPageRaw(user, page, size, filter)
+	if err != nil {
+		return assets.UserAssetPage{}, err
+	}
+	var result assets.UserAssetPage
+	err = json.Unmarshal(raw, &result)
+	return result, err
 }

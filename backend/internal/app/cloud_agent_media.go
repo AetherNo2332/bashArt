@@ -14,7 +14,9 @@ import (
 	"yingce/backend/internal/canvas/mediaversions"
 	cp "yingce/backend/internal/creationplatform"
 	cpapp "yingce/backend/internal/creationplatform/application"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
 )
@@ -86,7 +88,7 @@ func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID strin
 	existingMeta, _ := existing["metadata"].(map[string]any)
 	targetDescriptor, supported := cloudAgentNodeCapabilityForGenerationMode(args.Mode)
 	if !supported {
-		return nil, nil, nil, BadAuthRequest("生成模式当前不受 Agent 支持")
+		return nil, nil, nil, kernel.BadAuthRequest("生成模式当前不受 Agent 支持")
 	}
 	if err := validateCloudAgentID(args.NodeID, "生成节点 ID", 80); err != nil {
 		return nil, nil, nil, err
@@ -97,38 +99,38 @@ func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID strin
 			if original == "" {
 				original = stringValue(existingMeta["generationTaskId"])
 			}
-			return nil, nil, nil, canvasruntime.NewMediaAdmissionError(aReason, args.NodeID, original, BadAuthRequest(aIssue))
+			return nil, nil, nil, canvasruntime.NewMediaAdmissionError(aReason, args.NodeID, original, kernel.BadAuthRequest(aIssue))
 		}
 		if args.Intent != "new_version" {
 			if reason, issue := cloudAgentMediaTargetIssue(existing, targetDescriptor.Type); reason != "" {
-				return nil, nil, nil, canvasruntime.NewMediaAdmissionError(reason, args.NodeID, "", BadAuthRequest(issue))
+				return nil, nil, nil, canvasruntime.NewMediaAdmissionError(reason, args.NodeID, "", kernel.BadAuthRequest(issue))
 			}
 		}
 		if args.DraftRunID == "" {
-			return nil, nil, nil, BadAuthRequest("续用草稿缺少当前运行身份")
+			return nil, nil, nil, kernel.BadAuthRequest("续用草稿缺少当前运行身份")
 		}
 		ownerID := stringValue(existingMeta["agentDraftRunId"])
 		if args.Intent != "new_version" && ownerID != "" && ownerID != args.DraftRunID {
 			owner, err := repo.CloudAgent(userID, ownerID)
 			if err != nil {
-				return nil, nil, nil, BadAuthRequest("无法确认草稿所属运行，请停止重试并检查原草稿")
+				return nil, nil, nil, kernel.BadAuthRequest("无法确认草稿所属运行，请停止重试并检查原草稿")
 			}
 			if owner.CanvasID != canvasID || !cloudAgentRunTerminal(owner.Status) || owner.CleanupPending {
-				return nil, nil, nil, BadAuthRequest("草稿仍由另一运行处理，请先完成或取消原运行；不要另建节点绕过审批")
+				return nil, nil, nil, kernel.BadAuthRequest("草稿仍由另一运行处理，请先完成或取消原运行；不要另建节点绕过审批")
 			}
 		}
 	}
 	if args.Intent == "new_version" && existing == nil {
-		return nil, nil, nil, BadAuthRequest("新版本需要指定已有媒体节点")
+		return nil, nil, nil, kernel.BadAuthRequest("新版本需要指定已有媒体节点")
 	}
 	if args.SourceNodeID != "" && nodes[args.SourceNodeID] == nil {
-		return nil, nil, nil, BadAuthRequest("来源镜头节点不在当前画布")
+		return nil, nil, nil, kernel.BadAuthRequest("来源镜头节点不在当前画布")
 	}
 	if source := nodes[args.SourceNodeID]; source != nil {
 		descriptor, known := cloudAgentNodeCapabilityForNode(source)
 		// 角色卡作为文本来源时只取其角色设定（由 cloudAgentMediaCharacters 校验非空）。
 		if !known || !descriptor.Connection.CanSource || (descriptor.InputKind != "text" && descriptor.InputKind != "character") {
-			return nil, nil, nil, BadAuthRequest("sourceNodeId 仅接受可作为文本输入的节点；媒体资产请放入 referenceNodeIds，并将 sourceNodeId 留空，不要重复传入")
+			return nil, nil, nil, kernel.BadAuthRequest("sourceNodeId 仅接受可作为文本输入的节点；媒体资产请放入 referenceNodeIds，并将 sourceNodeId 留空，不要重复传入")
 		}
 	}
 	// Keep the media entry point subject to the same graph admission policy as
@@ -180,7 +182,7 @@ func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID strin
 	seen := map[string]bool{}
 	for _, id := range args.ReferenceNodeIDs {
 		if id == "" || seen[id] || nodes[id] == nil {
-			return nil, nil, nil, BadAuthRequest("参考节点不存在或重复")
+			return nil, nil, nil, kernel.BadAuthRequest("参考节点不存在或重复")
 		}
 		seen[id] = true
 		ref, payloadField, e := cloudAgentMediaReference(repo, userID, canvas.ProjectID, nodes[id])
@@ -198,7 +200,7 @@ func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID strin
 		for _, id := range args.ReferenceTransientIDs {
 			ref, ok := available[id]
 			if !ok || !strings.HasPrefix(ref.MIMEType, "image/") || ref.ResourceID == "" || time.Now().After(ref.ExpiresAt) {
-				return nil, nil, nil, BadAuthRequest("临时参考图不存在、类型不匹配或已过期，请重新渲染标注")
+				return nil, nil, nil, kernel.BadAuthRequest("临时参考图不存在、类型不匹配或已过期，请重新渲染标注")
 			}
 			resolved, _, err := cloudAgentReference(repo, userID, map[string]any{"id": ref.ID, "type": "image", "title": ref.Name, "metadata": map[string]any{"storageKey": "resource:" + ref.ResourceID}})
 			if err != nil {
@@ -213,22 +215,22 @@ func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID strin
 
 func validateCloudAgentMediaArgs(a cloudAgentMediaArgs, state *cloudAgentRuntime) error {
 	if a.Intent != "" && a.Intent != "create" && a.Intent != "new_version" {
-		return BadAuthRequest("intent 必须是 create 或 new_version")
+		return kernel.BadAuthRequest("intent 必须是 create 或 new_version")
 	}
 	mode := strings.ToLower(strings.TrimSpace(a.Mode))
 	if !cloudAgentGenerationModeSupported(mode) {
-		return BadAuthRequest("生成模式当前不受 Agent 支持")
+		return kernel.BadAuthRequest("生成模式当前不受 Agent 支持")
 	}
 	a.Mode = mode
 	if a.SnapshotHash == "" {
-		return BadAuthRequest("缺少画布快照，请先读取当前画布")
+		return kernel.BadAuthRequest("缺少画布快照，请先读取当前画布")
 	}
 	if len(a.SnapshotHash) != 64 {
-		return BadAuthRequest("画布快照无效，请重新读取当前画布")
+		return kernel.BadAuthRequest("画布快照无效，请重新读取当前画布")
 	}
 	for _, r := range a.SnapshotHash {
 		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
-			return BadAuthRequest("画布快照无效，请重新读取当前画布")
+			return kernel.BadAuthRequest("画布快照无效，请重新读取当前画布")
 		}
 	}
 	if err := validateCloudAgentID(a.NodeID, "生成节点 ID", 80); err != nil {
@@ -245,7 +247,7 @@ func validateCloudAgentMediaArgs(a cloudAgentMediaArgs, state *cloudAgentRuntime
 		}
 	}
 	if len(a.ReferenceTransientIDs) > 4 {
-		return BadAuthRequest("临时参考图最多 4 个")
+		return kernel.BadAuthRequest("临时参考图最多 4 个")
 	}
 	for _, id := range a.ReferenceTransientIDs {
 		if err := validateCloudAgentID(id, "临时参考图 ID", 120); err != nil {
@@ -253,51 +255,51 @@ func validateCloudAgentMediaArgs(a cloudAgentMediaArgs, state *cloudAgentRuntime
 		}
 	}
 	if strings.TrimSpace(a.Prompt) == "" {
-		return BadAuthRequest("生成提示词不能为空")
+		return kernel.BadAuthRequest("生成提示词不能为空")
 	}
 	if strings.TrimSpace(a.Title) == "" || utf8.RuneCountInString(a.Title) > 240 {
-		return BadAuthRequest("生成节点标题不能为空且不能超过 240 个字符")
+		return kernel.BadAuthRequest("生成节点标题不能为空且不能超过 240 个字符")
 	}
 	if utf8.RuneCountInString(a.Prompt) > 16000 {
-		return BadAuthRequest(fmt.Sprintf("提示词共%d字符，超过16000字符上限；请先告知用户，不要擅自删改关键内容", utf8.RuneCountInString(a.Prompt)))
+		return kernel.BadAuthRequest(fmt.Sprintf("提示词共%d字符，超过16000字符上限；请先告知用户，不要擅自删改关键内容", utf8.RuneCountInString(a.Prompt)))
 	}
 	if (mode == "image" || mode == "video") && strings.TrimSpace(a.Size) == "" {
-		return BadAuthRequest("请填写模型支持的具体画幅；用户授权默认时沿用参考图比例或目录默认画幅，无需重复询问")
+		return kernel.BadAuthRequest("请填写模型支持的具体画幅；用户授权默认时沿用参考图比例或目录默认画幅，无需重复询问")
 	}
 	if a.Duration < 0 {
-		return BadAuthRequest("生成时长不能为负数")
+		return kernel.BadAuthRequest("生成时长不能为负数")
 	}
 	switch mode {
 	case "video":
 		if a.Duration == 0 {
-			return BadAuthRequest("视频生成必须明确 durationSeconds")
+			return kernel.BadAuthRequest("视频生成必须明确 durationSeconds")
 		}
 	case "image", "audio":
 		if a.Duration != 0 {
-			return BadAuthRequest("只有视频生成允许设置 durationSeconds")
+			return kernel.BadAuthRequest("只有视频生成允许设置 durationSeconds")
 		}
 		if a.VideoGenerateAudio != nil {
-			return BadAuthRequest("videoGenerateAudio 仅适用于视频生成")
+			return kernel.BadAuthRequest("videoGenerateAudio 仅适用于视频生成")
 		}
 	}
 	if len(a.ReferenceNodeIDs) > 16 {
-		return BadAuthRequest("参考节点最多 16 个")
+		return kernel.BadAuthRequest("参考节点最多 16 个")
 	}
 	if a.SourceNodeID != "" {
 		for _, id := range a.ReferenceNodeIDs {
 			if id == a.SourceNodeID {
-				return BadAuthRequest("sourceNodeId 与 referenceNodeIds 不能重复；参考图片、视频、音频请仅保留在 referenceNodeIds 并清空 sourceNodeId，文本镜头节点则仅放 sourceNodeId")
+				return kernel.BadAuthRequest("sourceNodeId 与 referenceNodeIds 不能重复；参考图片、视频、音频请仅保留在 referenceNodeIds 并清空 sourceNodeId，文本镜头节点则仅放 sourceNodeId")
 			}
 		}
 	}
 	if state == nil {
-		return BadAuthRequest("Agent 状态无效")
+		return kernel.BadAuthRequest("Agent 状态无效")
 	}
 	if state.Request.Budget.MaxGenerationTasks > 0 && cloudAgentParentGenerationAllowance(state) <= 0 {
-		return BadAuthRequest("已达到本轮媒体生成次数上限")
+		return kernel.BadAuthRequest("已达到本轮媒体生成次数上限")
 	}
 	if mode == "video" && state.Request.Budget.MaxVideoSeconds > 0 && state.VideoSeconds > state.Request.Budget.MaxVideoSeconds-a.Duration {
-		return BadAuthRequest("已超过本轮视频时长预算")
+		return kernel.BadAuthRequest("已超过本轮视频时长预算")
 	}
 	return nil
 }
@@ -309,26 +311,26 @@ func validateCloudAgentMediaReferences(mode string, refs map[string]any) error {
 	switch mode {
 	case "image":
 		if videoCount > 0 || audioCount > 0 {
-			return BadAuthRequest("图片生成仅支持图片参考资产")
+			return kernel.BadAuthRequest("图片生成仅支持图片参考资产")
 		}
 	case "audio":
 		if videoCount > 0 {
-			return BadAuthRequest("音频生成不能使用参考视频")
+			return kernel.BadAuthRequest("音频生成不能使用参考视频")
 		}
 		if imageCount > 0 && audioCount > 0 {
-			return BadAuthRequest("参考图片和参考音频不能同时使用")
+			return kernel.BadAuthRequest("参考图片和参考音频不能同时使用")
 		}
 		if imageCount > 1 {
-			return BadAuthRequest("音频生成最多使用 1 张参考图片")
+			return kernel.BadAuthRequest("音频生成最多使用 1 张参考图片")
 		}
 		if audioCount > 3 {
-			return BadAuthRequest("音频生成最多使用 3 段参考音频")
+			return kernel.BadAuthRequest("音频生成最多使用 3 段参考音频")
 		}
 	case "video":
 		// Video reference admission is completed against the selected model's
 		// capability contract by CreateTask. Do not guess a provider operation here.
 	default:
-		return BadAuthRequest("生成模式尚未实现媒体任务适配器")
+		return kernel.BadAuthRequest("生成模式尚未实现媒体任务适配器")
 	}
 	return nil
 }
@@ -361,7 +363,7 @@ func (s *Service) fillCloudAgentMediaSnapshotHash(userID, canvasID string, a *cl
 }
 
 // Called inside the same transaction as the task, charge reservation and Agent checkpoint.
-func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID string, plan *cloudAgentMediaPlan, task *model.Task, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) error {
+func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID string, plan *cloudAgentMediaPlan, task *model.Task, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) error {
 	a := plan.Args
 	canvas, doc, refs, err := cloudAgentMediaDocument(repo, userID, canvasID, a, plan.TransientReferences)
 	if err != nil {
@@ -386,7 +388,7 @@ func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID str
 		return err
 	}
 	if len(recorder) > 0 && recorder[0] != nil {
-		stepID := firstNonEmpty(plan.CallID, a.NodeID)
+		stepID := kernel.FirstNonEmpty(plan.CallID, a.NodeID)
 		operation := "generate_media_draft"
 		if task != nil {
 			operation = "generate_media_submit"
@@ -437,7 +439,7 @@ func projectCloudAgentMediaNode(repo *repository.Repository, userID, canvasID st
 	meta["composerContent"] = meta["prompt"]
 	descriptor, supported := cloudAgentNodeCapabilityForGenerationMode(a.Mode)
 	if !supported || !cloudAgentGenerationModeSupported(a.Mode) {
-		return BadAuthRequest("生成模式当前不受 Agent 支持")
+		return kernel.BadAuthRequest("生成模式当前不受 Agent 支持")
 	}
 	node := creationAddedNode(cpapp.CreationCanvasOp{Type: "add_node", ID: a.NodeID, NodeType: descriptor.Type, Title: a.Title, X: &x, Y: &y, Metadata: mediaJSON(meta)})
 	if a.Size == "9:16" {
@@ -482,7 +484,7 @@ type cloudAgentMediaWritebackError struct {
 
 func (e *cloudAgentMediaWritebackError) Unwrap() error { return e.error }
 
-func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, targetNodeID string, task *model.Task, policy RuntimePolicySetting) (string, error) {
+func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, targetNodeID string, task *model.Task, policy platform.RuntimePolicySetting) (string, error) {
 	if binding, err := repo.CanvasTaskBinding(task.ID); err != nil && !repo.IsMissing(err) {
 		return "", err
 	} else if err == nil {
@@ -538,7 +540,7 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 				if saveErr := saveCloudAgentDocument(repo, canvas, doc, policy); saveErr != nil {
 					return stringValue(node["id"]), saveErr
 				}
-				return stringValue(node["id"]), &cloudAgentMediaWritebackError{error: BadAuthRequest("生成结果没有可用的账号资源，未写入媒体地址"), reason: "result_resource_unavailable"}
+				return stringValue(node["id"]), &cloudAgentMediaWritebackError{error: kernel.BadAuthRequest("生成结果没有可用的账号资源，未写入媒体地址"), reason: "result_resource_unavailable"}
 			}
 			meta["content"], meta["storageKey"], meta["status"] = assets.FileURL(id), "resource:"+id, "success"
 			meta["naturalWidth"], meta["naturalHeight"] = resource.Width, resource.Height

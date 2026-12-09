@@ -107,7 +107,7 @@ type ecommerceCreativeTestModels struct{ svc *Service }
 var _ ecommerceagent.CreativeModelPort = ecommerceCreativeTestModels{}
 
 func (m ecommerceCreativeTestModels) CreativeModelCatalog(actor *model.User) ([]ecommerceagent.CreativeCatalogModel, error) {
-	if m.svc == nil {
+	if m.svc == nil || m.svc.ModelRuntime == nil {
 		return nil, kernel.NewAppError(503, "电商模型目录未配置")
 	}
 	catalog, err := m.svc.ModelCatalogForUser(actor, nil)
@@ -130,11 +130,15 @@ func (m ecommerceCreativeTestModels) CreativeModelCatalog(actor *model.User) ([]
 	return result, nil
 }
 func (m ecommerceCreativeTestModels) CreativeDefaultVisionModels() ([]ecommerceagent.CreativeCatalogModel, error) {
-	if m.svc == nil {
+	if m.svc == nil || m.svc.ModelRuntime == nil {
 		return nil, kernel.NewAppError(503, "电商模型目录未配置")
 	}
-	models, err := m.svc.PublicSystemLogicalModels()
+	raw, err := m.svc.ModelRuntime.PublicSystemLogicalModelsRaw()
 	if err != nil {
+		return nil, err
+	}
+	var models []PublicLogicalModel
+	if err := decodeModelHostJSON(raw, &models); err != nil {
 		return nil, err
 	}
 	result := make([]ecommerceagent.CreativeCatalogModel, 0, len(models))
@@ -144,10 +148,10 @@ func (m ecommerceCreativeTestModels) CreativeDefaultVisionModels() ([]ecommercea
 	return result, nil
 }
 func (m ecommerceCreativeTestModels) CreativeChannelMatches(id string, vision bool) (bool, error) {
-	if m.svc == nil {
+	if m.svc == nil || m.svc.ModelRuntime == nil {
 		return false, kernel.NewAppError(503, "电商模型目录未配置")
 	}
-	return m.svc.EcommerceChannelModelMatchesIntent(id, vision)
+	return m.svc.ModelRuntime.EcommerceChannelModelMatchesIntent(id, vision)
 }
 func ecommerceCreativeTestImageMax(config map[string]any) int {
 	text, _ := config["text"].(map[string]any)
@@ -158,6 +162,7 @@ func ecommerceCreativeTestImageMax(config map[string]any) int {
 // Explicit fixture composition uses the same three domain instances as cmd.
 func injectEcommerceCreativeTestRuntime(t *testing.T, s *Service) {
 	t.Helper()
+	injectModelTestRuntime(t, s)
 	if s.EcommerceCreativeApplication != nil {
 		return
 	}
@@ -220,10 +225,29 @@ var ecommerceDraftKnowledgeRequest = ecommerceagent.DraftKnowledgeRequest
 var ecommerceWorkbenchDirectionsRequest = ecommerceagent.WorkbenchDirectionsRequest
 
 func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]any, prompt string) (string, error) {
-	return (creationHost{service: s}).PrepareEcommerceWorkbench(userID, input, prompt)
+	if s.EcommerceCreativeApplication == nil {
+		return "", agentapp.ErrUnavailable
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return "", err
+	}
+	prompt, raw, err = s.EcommerceCreativeApplication.PrepareWorkbenchTask(userID, raw, prompt)
+	if err != nil {
+		return "", err
+	}
+	next, err := normalizeTaskInputRawForFixture(raw)
+	if err != nil {
+		return "", err
+	}
+	clear(input)
+	for key, value := range next {
+		input[key] = value
+	}
+	return prompt, nil
 }
 func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGenerationInput, result map[string]any) error {
-	return s.postProcessWorkbenchResult(userID, input, result)
+	return step16TestPostProcessWorkbenchResult(s, userID, input, result)
 }
 func (s *Service) ecommerceCreativeContext(req ecommerceagent.DirectionsRequest) (string, []model.EcommerceKnowledgeEntry, error) {
 	return s.EcommerceCreativeApplication.CreativeContext(req)

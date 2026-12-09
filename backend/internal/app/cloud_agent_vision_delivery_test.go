@@ -47,6 +47,10 @@ func cloudAgentVisionFixture(t *testing.T) (*Service, *gorm.DB, []byte) {
 	t.Helper()
 
 	s, db, _ := agentMediaFixture(t)
+	if s.ArkRuntime == nil {
+		injectArkTestRuntime(t, s)
+	}
+	injectStep16ProviderTestExecution(t, s)
 
 	capability := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceChatCompletion), "text-test")
 
@@ -228,7 +232,7 @@ func TestCloudAgentVisionWorkerSendsPixelsWithoutPublicURL(t *testing.T) {
 
 			}
 
-			result, err := s.processCanvasGenerationTask(context.Background(), "user", "agent-canvas", "canvas_text", "", string(raw))
+			result, err := step16ExecuteTestGeneration(s, context.Background(), "user", "agent-canvas", "canvas_text", "", string(raw))
 
 			if err != nil {
 
@@ -423,7 +427,7 @@ func TestCloudAgentVisionMatchesConnectedTextNode(t *testing.T) {
 
 				}
 
-				result, err := s.processCanvasGenerationTask(context.Background(), "user", "agent-canvas", "canvas_text", "", string(raw))
+				result, err := step16ExecuteTestGeneration(s, context.Background(), "user", "agent-canvas", "canvas_text", "", string(raw))
 
 				if err != nil {
 

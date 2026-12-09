@@ -18,6 +18,7 @@ import (
 
 func TestTaskMediaMirrorLifecycle(t *testing.T) {
 	svc, db, _, owner := newAdminStorageDeleteTestService(t)
+	injectStep16MediaFixture(t, svc)
 	task := model.Task{ID: "media-task", UserID: owner.ID, OwnerKind: "user", Status: model.TaskStatusSucceeded, Type: "canvas_image"}
 	outputID := generationMediaAssetID(task.ID, 0)
 	sealed, err := svc.sealTaskMedia(&task, assets.MediaDescriptor{ResourceID: outputID}, assets.DirectPlan{
@@ -118,6 +119,7 @@ func assertMirrorUsage(t *testing.T, svc *Service, userID string, want int64) {
 
 func TestTaskMediaAssetPurgeBlocksRestoration(t *testing.T) {
 	svc, _, _, owner := newAdminStorageDeleteTestService(t)
+	injectStep16MediaFixture(t, svc)
 	asset := model.Asset{ID: assets.GenerationOutputID("task", 0), UserID: owner.ID, Kind: "image", PayloadJSON: `{"metadata":{"taskId":"task","outputIndex":0}}`}
 	if err := svc.repo.UpsertAsset(&asset); err != nil {
 		t.Fatal(err)
@@ -138,6 +140,7 @@ func TestTaskMediaAssetPurgeBlocksRestoration(t *testing.T) {
 
 func TestTaskMediaSyncScopePrecedence(t *testing.T) {
 	svc, db, _, owner := newAdminStorageDeleteTestService(t)
+	injectStep16MediaFixture(t, svc)
 	for _, row := range []any{
 		&model.Project{ID: "project", UserID: owner.ID, Name: "Media project"},
 		&model.CanvasProject{ID: "canvas", UserID: owner.ID, ProjectID: "project"},
@@ -164,7 +167,7 @@ func TestTaskMediaSyncScopePrecedence(t *testing.T) {
 		if _, err := svc.TaskMediaSyncRule(owner.ID, task.ID, rule, true); err != nil {
 			t.Fatal(err)
 		}
-		if enabled, err := svc.taskMediaSyncEnabled(task, "output"); err != nil || enabled != rule.Enabled {
+		if enabled, err := svc.TaskMediaRuntime.TaskMediaSyncEnabled(task, "output"); err != nil || enabled != rule.Enabled {
 			t.Fatalf("%s precedence = %v, err = %v", rule.Scope, enabled, err)
 		}
 		if rule.Scope != assets.MediaSyncResource {

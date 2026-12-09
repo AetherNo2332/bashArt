@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"yingce/backend/internal/platform"
 
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvascommand"
@@ -104,7 +105,7 @@ func cloudAgentCanvasShouldRun(connector canvasruntime.CanvasShellConnector, pre
 
 // cloudAgentCanvasCommandRunCompiledOutcomes 经门面执行计划，并额外返回未脱敏的逐步结果——
 // 预执行要靠它定位「哪一步、什么错误」。它只保留旧符号形状，编排语义全在模块里。
-func cloudAgentCanvasCommandRunCompiledOutcomes(repo *repository.Repository, userID, canvasID string, state *cloudAgentRuntime, call cloudAgentCall, program *cloudAgentCanvasProgram, policy RuntimePolicySetting, recorder cloudAgentMutationRecorder, services ...*Service) (any, []cloudAgentCanvasOpOutcome, error) {
+func cloudAgentCanvasCommandRunCompiledOutcomes(repo *repository.Repository, userID, canvasID string, state *cloudAgentRuntime, call cloudAgentCall, program *cloudAgentCanvasProgram, policy platform.RuntimePolicySetting, recorder cloudAgentMutationRecorder, services ...*Service) (any, []cloudAgentCanvasOpOutcome, error) {
 	if program == nil || len(program.Ops) == 0 {
 		return nil, nil, canvasruntime.CanvasShellError("invalid_value", "命令没有编译出任何操作；这是服务端缺陷，请报告")
 	}

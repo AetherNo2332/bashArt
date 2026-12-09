@@ -46,6 +46,7 @@ func TestEcommerceRoundRoutesConvertListAndUpdate(t *testing.T) {
 		}
 	}
 	svc := service.New(repository.New(db), t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	t.Cleanup(func() { _ = svc.Close() })
 	router := gin.New()
 	RegisterEcommerceRoutes(router.Group("/api"), testEcommercePorts(svc), svc.Platform())

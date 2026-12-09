@@ -26,7 +26,7 @@ import (
 // CLOUD-AGENT-PREWARM-01.
 func cloudAgentPrincipal(repo *repository.Repository, run *model.CloudAgentExecution, capabilities ...identity.Capability) (identity.Principal, error) {
 	if repo == nil || run == nil || strings.TrimSpace(run.ID) == "" || strings.TrimSpace(run.UserID) == "" {
-		return identity.Principal{}, Forbidden("Agent 运行身份不完整")
+		return identity.Principal{}, kernel.Forbidden("Agent 运行身份不完整")
 	}
 	requested, err := cloudAgentRequestedCapabilities(capabilities...)
 	if err != nil {
@@ -48,7 +48,7 @@ func cloudAgentPrincipal(repo *repository.Repository, run *model.CloudAgentExecu
 
 func cloudAgentRunPrincipal(repo *repository.Repository, state *cloudAgentRuntime, userID string, capabilities ...identity.Capability) (identity.Principal, error) {
 	if repo == nil || state == nil || strings.TrimSpace(state.RuntimeRunID) == "" || strings.TrimSpace(userID) == "" {
-		return identity.Principal{}, Forbidden("Agent 运行身份不完整")
+		return identity.Principal{}, kernel.Forbidden("Agent 运行身份不完整")
 	}
 	if state.RuntimeRunID == "prewarm" {
 		// Prewarm runs before a durable run/lease exists. It is the authenticated
@@ -57,10 +57,10 @@ func cloudAgentRunPrincipal(repo *repository.Repository, state *cloudAgentRuntim
 	}
 	run, err := repo.CloudAgent(userID, state.RuntimeRunID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return identity.Principal{}, Forbidden("Agent 运行不存在")
+		return identity.Principal{}, kernel.Forbidden("Agent 运行不存在")
 	}
 	if err != nil {
-		return identity.Principal{}, WrapAppError(500, "读取 Agent 运行失败", err)
+		return identity.Principal{}, kernel.WrapAppError(500, "读取 Agent 运行失败", err)
 	}
 	return cloudAgentPrincipal(repo, run, capabilities...)
 }
@@ -68,11 +68,11 @@ func cloudAgentRunPrincipal(repo *repository.Repository, state *cloudAgentRuntim
 func cloudAgentRequestedCapabilities(capabilities ...identity.Capability) (identity.CapabilitySet, error) {
 	requested := identity.NewCapabilitySet(capabilities...)
 	if requested.Empty() || !requested.Valid() {
-		return nil, Forbidden("Agent 运行未申请有效能力")
+		return nil, kernel.Forbidden("Agent 运行未申请有效能力")
 	}
 	for _, capability := range requested {
 		if capability != identity.CapabilityRead && capability != identity.CapabilityWrite {
-			return nil, Forbidden("Agent 运行申请了越权能力")
+			return nil, kernel.Forbidden("Agent 运行申请了越权能力")
 		}
 	}
 	return requested, nil
@@ -81,45 +81,45 @@ func cloudAgentRequestedCapabilities(capabilities ...identity.Capability) (ident
 func cloudAgentActiveUser(repo *repository.Repository, userID string) (*model.User, error) {
 	user, err := repo.User(userID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, Forbidden("Agent 运行账号不存在")
+		return nil, kernel.Forbidden("Agent 运行账号不存在")
 	}
 	if err != nil {
-		return nil, WrapAppError(500, "读取 Agent 运行账号失败", err)
+		return nil, kernel.WrapAppError(500, "读取 Agent 运行账号失败", err)
 	}
 	if user == nil || user.Status != model.UserStatusActive {
-		return nil, Forbidden("Agent 运行账号不可用")
+		return nil, kernel.Forbidden("Agent 运行账号不可用")
 	}
 	return user, nil
 }
 
 func cloudAgentPiSessionLease(repo *repository.Repository, run *model.CloudAgentExecution) (*model.CloudAgentPiSession, error) {
 	if strings.TrimSpace(run.LeaseOwner) == "" || run.LeaseExpiresAt == nil || !run.LeaseExpiresAt.After(time.Now()) {
-		return nil, Forbidden("Agent 运行租约无效")
+		return nil, kernel.Forbidden("Agent 运行租约无效")
 	}
 	workerID, runEpoch, runHasEpoch, err := parsePiAgentLeaseOwner(run.LeaseOwner)
 	if err != nil || workerID == "" {
-		return nil, Forbidden("Agent 运行租约无效")
+		return nil, kernel.Forbidden("Agent 运行租约无效")
 	}
 	conversationID := kernel.FirstNonEmpty(run.ConversationID, run.ID)
 	session, err := repo.CloudAgentPiLease(run.UserID, conversationID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, Forbidden("Agent 会话租约不存在")
+		return nil, kernel.Forbidden("Agent 会话租约不存在")
 	}
 	if err != nil {
-		return nil, WrapAppError(500, "读取 Agent 会话租约失败", err)
+		return nil, kernel.WrapAppError(500, "读取 Agent 会话租约失败", err)
 	}
 	if session == nil || session.ActiveRunID != run.ID || session.LeaseExpiresAt == nil || !session.LeaseExpiresAt.After(time.Now()) || session.LeaseEpoch <= 0 {
-		return nil, Forbidden("Agent 会话租约无效")
+		return nil, kernel.Forbidden("Agent 会话租约无效")
 	}
 	sessionWorkerID, sessionEpoch, sessionHasEpoch, err := parsePiAgentLeaseOwner(session.LeaseOwner)
 	if err != nil || sessionWorkerID != workerID {
-		return nil, Forbidden("Agent 会话租约不属于当前运行")
+		return nil, kernel.Forbidden("Agent 会话租约不属于当前运行")
 	}
 	if runHasEpoch && (!sessionHasEpoch || runEpoch != sessionEpoch) {
-		return nil, Forbidden("Agent 会话租约世代不匹配")
+		return nil, kernel.Forbidden("Agent 会话租约世代不匹配")
 	}
 	if sessionHasEpoch && session.LeaseEpoch != sessionEpoch {
-		return nil, Forbidden("Agent 会话租约世代不一致")
+		return nil, kernel.Forbidden("Agent 会话租约世代不一致")
 	}
 	return session, nil
 }
@@ -140,7 +140,7 @@ func cloudAgentAgentPrincipal(run *model.CloudAgentExecution, session *model.Clo
 		Capabilities: capabilities,
 	})
 	if err != nil {
-		return identity.Principal{}, Forbidden("Agent 运行能力不足")
+		return identity.Principal{}, kernel.Forbidden("Agent 运行能力不足")
 	}
 	// Legacy canvas command checks still read ID/OwnerID/Scopes during the
 	// migration. Keep only the canvas aliases already present in the minted
@@ -170,7 +170,7 @@ func cloudAgentUserPrincipal(user *model.User, clientID string, capabilities ide
 		Capabilities: capabilities,
 	})
 	if err != nil {
-		return identity.Principal{}, Forbidden("Agent 运行能力不足")
+		return identity.Principal{}, kernel.Forbidden("Agent 运行能力不足")
 	}
 	principal.Scopes = cloudAgentLegacyScopes(principal.Capabilities)
 	return principal, nil

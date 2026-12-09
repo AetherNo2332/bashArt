@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 	"yingce/backend/internal/billing"
+	"yingce/backend/internal/kernel"
 
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/model"
@@ -16,7 +17,7 @@ import (
 // cloudAgentHandleMediaBatchControlFallback 只在调度绕过批次执行器时触发：
 // media_batch_control 必须由 advanceCloudAgentMediaBatchControl 在检查点内处理。
 func cloudAgentHandleMediaBatchControlFallback(*repository.Repository, string, *cloudAgentRuntime, cloudAgentCall, ...*Service) (any, error) {
-	return nil, BadAuthRequest("批次控制只能在批次执行器里处理，请重试本次调用")
+	return nil, kernel.BadAuthRequest("批次控制只能在批次执行器里处理，请重试本次调用")
 }
 
 // cloudAgentHandleCanvasPreflight 是批量生成前的只读体检。静态检查（节点能否提交、提示词、
@@ -24,7 +25,7 @@ func cloudAgentHandleMediaBatchControlFallback(*repository.Repository, string, *
 // 体检不创建任务、不预留积分，结果只是建议；真正提交时仍以准入为准。
 func cloudAgentHandleCanvasPreflight(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
 	if len(services) == 0 || services[0] == nil || state == nil {
-		return nil, BadAuthRequest("体检服务不可用")
+		return nil, kernel.BadAuthRequest("体检服务不可用")
 	}
 	s := services[0]
 	args, err := s.decodeCloudAgentBatchSelection(userID, call.Function.Arguments)
@@ -86,7 +87,7 @@ func cloudAgentPreflightReferences(repo *repository.Repository, userID, projectI
 	counts := map[string]int{}
 	for _, refID := range a.ReferenceNodeIDs {
 		ref := nodes[refID]
-		label := truncateRunes(stringValue(ref["title"]), 30)
+		label := kernel.TruncateRunes(stringValue(ref["title"]), 30)
 		if _, field, refErr := cloudAgentMediaReference(repo, userID, projectID, ref); refErr != nil {
 			fail(fmt.Sprintf("参考《%s》还不能用：%s", label, cloudAgentSafeToolError(refErr)))
 		} else {
@@ -201,16 +202,16 @@ func (s *Service) preflightCloudAgentItem(repo *repository.Repository, run *mode
 	nodeID := args.Items[index].NodeID
 	entry := map[string]any{"index": index, "nodeId": nodeID}
 	if node := nodes[nodeID]; node != nil {
-		entry["title"] = truncateRunes(stringValue(node["title"]), 60)
+		entry["title"] = kernel.TruncateRunes(stringValue(node["title"]), 60)
 	}
 	level := "ok"
 	issues := []string{}
 	fail := func(message string) {
-		issues = append(issues, truncateRunes(message, 160))
+		issues = append(issues, kernel.TruncateRunes(message, 160))
 		level = "error"
 	}
 	warn := func(message string) {
-		issues = append(issues, truncateRunes(message, 160))
+		issues = append(issues, kernel.TruncateRunes(message, 160))
 		if level == "ok" {
 			level = "warning"
 		}

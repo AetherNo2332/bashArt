@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
 )
 
@@ -35,7 +34,12 @@ func TestClaimNextTaskUsesControlSourceWhenWired(t *testing.T) {
 	runtime := &claimSourceRuntime{claim: taskmod.ClaimedWorkerTask{
 		Task: &model.Task{ID: "control-task", LeaseOwner: "worker-1"}, Controlled: true,
 	}}
-	coordinator := newTaskWorkerCoordinator(&Service{taskWorkerDelivery: runtime})
+	s, _ := newTimelineTaskTestService(t)
+	s.taskWorkerDelivery = runtime
+	if err := configureStep16TaskWorker(step16TaskFixtureWorkerOptions(s)); err != nil {
+		t.Fatal(err)
+	}
+	coordinator := s.taskWorker()
 	claimed, err := coordinator.claimNextTask(context.Background(), "legacy-owner")
 	if err != nil {
 		t.Fatalf("claim: %v", err)
@@ -46,15 +50,11 @@ func TestClaimNextTaskUsesControlSourceWhenWired(t *testing.T) {
 }
 
 func TestClaimNextTaskKeepsLegacyQueueWithoutSource(t *testing.T) {
-	db := newSQLiteTestDB(t)
-	if err := db.AutoMigrate(&model.Task{}); err != nil {
-		t.Fatal(err)
-	}
-	repo := repository.New(db)
+	s, db := newTimelineTaskTestService(t)
 	if err := db.Create(&model.Task{ID: "legacy-task", UserID: "user", Type: "canvas_text", Status: model.TaskStatusQueued}).Error; err != nil {
 		t.Fatal(err)
 	}
-	coordinator := newTaskWorkerCoordinator(&Service{repo: repo})
+	coordinator := s.taskWorker()
 	claimed, err := coordinator.claimNextTask(context.Background(), "legacy-owner")
 	if err != nil {
 		t.Fatalf("claim: %v", err)

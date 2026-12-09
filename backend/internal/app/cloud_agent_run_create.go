@@ -11,6 +11,7 @@ import (
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/billing"
 	cpapp "yingce/backend/internal/creationplatform/application"
+	"yingce/backend/internal/platform"
 
 	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/kernel"
@@ -59,7 +60,7 @@ type cloudAgentRunDraft struct {
 func (s *Service) createCloudAgentRunScoped(ctx context.Context, userID string, req CloudAgentRequest, parentID string, scope *cloudAgentRunScope) (run *CloudAgentRun, err error) {
 	stage := "check"
 	defer func() {
-		var appErr *AppError
+		var appErr *kernel.AppError
 		if err != nil && !errors.As(err, &appErr) {
 			err = fmt.Errorf("create agent run stage=%s: %w", stage, err)
 		}
@@ -90,7 +91,7 @@ func (s *Service) createCloudAgentRunScoped(ctx context.Context, userID string, 
 		}
 		return s.CloudAgentRun(userID, ref.Identity.ID)
 	} else {
-		var appErr *AppError
+		var appErr *kernel.AppError
 		if !errors.As(lookupErr, &appErr) || appErr.Status != 404 {
 			return nil, lookupErr
 		}
@@ -163,7 +164,7 @@ func (s *Service) inheritCloudAgentParent(draft *cloudAgentRunDraft) error {
 	}
 	parentState, err := cloudAgentDecode(parentExecution)
 	if err != nil {
-		return WrapAppError(409, "上一轮 Agent 历史记录不完整，无法继续对话；请新建对话", err)
+		return kernel.WrapAppError(409, "上一轮 Agent 历史记录不完整，无法继续对话；请新建对话", err)
 	}
 	inheritCloudAgentConversationFacts(draft, &parentState)
 	if err := s.validateCloudAgentDraftSkillMount(draft, parentExecution, parentState); err != nil {
@@ -234,7 +235,7 @@ func (s *Service) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 	// 语义压缩正常情况下让这份历史远低于硬安全上限；这里只给损坏/旧记录留最终序列化边界，
 	// 不恢复过去固定的八轮产品上限。
 	if len(encodedHistory) > 192<<10 {
-		return BadAuthRequest("对话上下文超过 192KB 安全上限，请新建对话")
+		return kernel.BadAuthRequest("对话上下文超过 192KB 安全上限，请新建对话")
 	}
 	var inheritedAnchor *cloudAgentCreativeAnchor
 	if draft.creativeAnchor.Version > 0 {
@@ -473,7 +474,7 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 	}
 	// creationPrepare 只做准入计算，不落库；密钥保护与序列化仍由这里负责，
 	// 交给仓储的 InputJSON 必须是最终形态。
-	if err = s.protectTaskSecrets(input); err != nil {
+	if err = s.SettingsSecrets.ProtectTaskSecrets(input); err != nil {
 		return nil, err
 	}
 	raw, err := json.Marshal(input)
@@ -504,7 +505,7 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 
 // cloudAgentRunStoreError maps a failed store into its user-facing error. A
 // concurrent identical request that already committed still wins.
-func (s *Service) cloudAgentRunStoreError(draft *cloudAgentRunDraft, runtimePolicy RuntimePolicySetting, err error) (*CloudAgentRun, error) {
+func (s *Service) cloudAgentRunStoreError(draft *cloudAgentRunDraft, runtimePolicy platform.RuntimePolicySetting, err error) (*CloudAgentRun, error) {
 	userID, id, fingerprint := draft.userID, draft.id, draft.fingerprint
 	if errors.Is(err, repository.ErrAgentMessageQuestionPending) {
 		return nil, cpapp.CreationConflict(err.Error())
@@ -524,13 +525,13 @@ func (s *Service) cloudAgentRunStoreError(draft *cloudAgentRunDraft, runtimePoli
 		return nil, cpapp.CreationConflict("同一 Agent 对话已有新的活动运行，请刷新对话后继续")
 	}
 	if errors.Is(err, repository.ErrActiveTaskLimit) {
-		return nil, BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", runtimePolicy.Task.ActiveTaskLimit))
+		return nil, kernel.BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", runtimePolicy.Task.ActiveTaskLimit))
 	}
 	if errors.Is(err, repository.ErrInsufficientCredits) {
-		return nil, BadAuthRequest("积分不足，请先使用兑换码充值")
+		return nil, kernel.BadAuthRequest("积分不足，请先使用兑换码充值")
 	}
 	if errors.Is(err, repository.ErrLogicalModelUnavailable) {
-		return nil, BadAuthRequest("所选模型已停用、归档或配置已更新，请重新选择")
+		return nil, kernel.BadAuthRequest("所选模型已停用、归档或配置已更新，请重新选择")
 	}
 	// 同一事务里可能已经有并发请求提交成功：只有确认幂等键一致才当作命中。
 	if ref, readErr := s.cloudAgentRunRefFor(userID, id); readErr == nil {

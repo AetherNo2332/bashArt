@@ -34,7 +34,7 @@ func assertTextVideoRejected(t *testing.T, err error, issue, message string) {
 // 视频识别默认关闭：未勾选「支持视频识别」的文本模型在扣费前就拒绝参考视频。
 func TestValidateTaskCapabilityRejectsVideosUntilTextVideoUnderstandingEnabled(t *testing.T) {
 	svc, channel, channelModel := textVisionFixture(t, 4)
-	assertTextVideoRejected(t, svc.ValidateTaskCapability(textTaskWithVideos(channel.ID, channelModel.ModelKey, 1)), "unsupported_value", "当前文字模型未开启视频识别")
+	assertTextVideoRejected(t, validateModelCapabilityForTest(t, svc, textTaskWithVideos(channel.ID, channelModel.ModelKey, 1)), "unsupported_value", "当前文字模型未开启视频识别")
 
 	profile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceChatCompletion), "qwen-video")
 	profile.Text.References.MaxImages = 9
@@ -42,10 +42,10 @@ func TestValidateTaskCapabilityRejectsVideosUntilTextVideoUnderstandingEnabled(t
 	videoSvc, _, videoChannel, videoModel := createSystemChannelSelectionFixture(t, "text", model.ChannelInterfaceChatCompletion, profile, []model.ChannelModelPriceTier{
 		newSelectionPriceTier("text-video-tier", `{}`, "provider-text", "fixed_request"),
 	})
-	if err := videoSvc.ValidateTaskCapability(textTaskWithVideos(videoChannel.ID, videoModel.ModelKey, 2)); err != nil {
+	if err := validateModelCapabilityForTest(t, videoSvc, textTaskWithVideos(videoChannel.ID, videoModel.ModelKey, 2)); err != nil {
 		t.Fatalf("video-capable text model must accept up to its limit: %v", err)
 	}
-	assertTextVideoRejected(t, videoSvc.ValidateTaskCapability(textTaskWithVideos(videoChannel.ID, videoModel.ModelKey, 3)), "item_count", "最多识别 2 个参考视频")
+	assertTextVideoRejected(t, validateModelCapabilityForTest(t, videoSvc, textTaskWithVideos(videoChannel.ID, videoModel.ModelKey, 3)), "item_count", "最多识别 2 个参考视频")
 }
 
 func TestValidateTaskCapabilityChecksDeclaredCustomTextVideoCapability(t *testing.T) {
@@ -57,8 +57,8 @@ func TestValidateTaskCapabilityChecksDeclaredCustomTextVideoCapability(t *testin
 				"capabilityConfig": map[string]any{"version": 1, "text": map[string]any{"references": map[string]any{"maxVideos": maxVideos, "promptMaxChars": 32000}}}},
 		}
 	}
-	assertTextVideoRejected(t, (&Service{}).ValidateTaskCapability(declared(0)), "unsupported_value", "当前文字模型未开启视频识别")
-	if err := (&Service{}).ValidateTaskCapability(declared(1)); err != nil {
+	assertTextVideoRejected(t, validateModelCapabilityForTest(t, nil, declared(0)), "unsupported_value", "当前文字模型未开启视频识别")
+	if err := validateModelCapabilityForTest(t, nil, declared(1)); err != nil {
 		t.Fatalf("declared video understanding must pass: %v", err)
 	}
 }

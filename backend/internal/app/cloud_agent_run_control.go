@@ -34,7 +34,7 @@ func (s *Service) DecideCloudAgentApproval(userID, id, approvalID, decision, rea
 func (s *Service) DecideCloudAgentOpApproval(userID, id, parentID, opID, decision, reason string) error {
 	defer s.wakeAgentTools()
 	if parentID == "" || !plan.IsOpApprovalID(opID) {
-		return BadAuthRequest("逐项审批必须绑定当前审批卡")
+		return kernel.BadAuthRequest("逐项审批必须绑定当前审批卡")
 	}
 	for attempt := 0; attempt < cloudAgentInterjectionAttempts; attempt++ {
 		err := s.decideCloudAgentApproval(userID, id, opID, parentID, decision, reason)
@@ -205,7 +205,7 @@ func (s *Service) CancelCloudAgent(ctx context.Context, userID, id string) error
 // 因此同一批里其它 op 仍可继续逐项决策，最后由整卡 approve 一次放行。
 func (s *Service) decideCanvasOpApproval(userID, id, approvalID, decision, reason string, run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	if decision != "approve" && decision != "reject" {
-		return BadAuthRequest("无效审批决定")
+		return kernel.BadAuthRequest("无效审批决定")
 	}
 	planState := state.CanvasPlanState
 	if planState == nil || run.Status != "waiting_approval" || state.Approval == nil ||
@@ -268,19 +268,19 @@ func requireCanvasPlanOpsDecided(state *plan.PlanState) error {
 func cloudAgentApprovalDecisionArgs(decision, reason string, mediaSettings []*CloudAgentMediaSettings) (*CloudAgentMediaSettings, error) {
 	var settings *CloudAgentMediaSettings
 	if len(mediaSettings) > 1 {
-		return nil, BadAuthRequest("只能提交一组生成参数")
+		return nil, kernel.BadAuthRequest("只能提交一组生成参数")
 	}
 	if len(mediaSettings) == 1 {
 		settings = mediaSettings[0]
 	}
 	if settings != nil && decision != "approve" {
-		return nil, BadAuthRequest("仅批准生成时可修改生成参数")
+		return nil, kernel.BadAuthRequest("仅批准生成时可修改生成参数")
 	}
 	if decision != "approve" && decision != "reject" {
-		return nil, BadAuthRequest("无效审批决定")
+		return nil, kernel.BadAuthRequest("无效审批决定")
 	}
 	if len(reason) > 2000 {
-		return nil, BadAuthRequest("审批理由过长")
+		return nil, kernel.BadAuthRequest("审批理由过长")
 	}
 	return settings, nil
 }

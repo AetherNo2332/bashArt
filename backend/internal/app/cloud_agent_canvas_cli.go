@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -37,14 +38,14 @@ type CanvasCLIResult = canvas.CLIResult
 func (s *Service) ExecuteCanvasCommand(userID, canvasID, sessionID, command string) (CanvasCLIResult, error) {
 	canvasID = strings.TrimSpace(canvasID)
 	if canvasID == "" {
-		return CanvasCLIResult{}, BadAuthRequest("CLI 必须绑定画布：canvasId 不能为空")
+		return CanvasCLIResult{}, kernel.BadAuthRequest("CLI 必须绑定画布：canvasId 不能为空")
 	}
 	if utf8.RuneCountInString(command) > canvasCLICommandMaxRunes {
-		return CanvasCLIResult{}, BadAuthRequest("命令过长，最多 16000 个字符")
+		return CanvasCLIResult{}, kernel.BadAuthRequest("命令过长，最多 16000 个字符")
 	}
 	_, err := s.repo.CanvasProjectForUser(userID, canvasID)
 	if err != nil {
-		return CanvasCLIResult{}, NotFound("画布不存在或无权访问")
+		return CanvasCLIResult{}, kernel.NotFound("画布不存在或无权访问")
 	}
 
 	// 元命令（tools / tool schema）不调用工具，但同样挂到会话身份上。
@@ -72,10 +73,10 @@ func (s *Service) canvasCLISession(userID, canvasID, sessionID string) (*model.C
 	if sessionID != "" {
 		run, err := s.repo.CloudAgent(userID, sessionID)
 		if err != nil {
-			return nil, nil, NotFound("CLI 会话不存在或无权访问")
+			return nil, nil, kernel.NotFound("CLI 会话不存在或无权访问")
 		}
 		if run.Engine != canvasCLIEngine || run.CanvasID != canvasID {
-			return nil, nil, NotFound("CLI 会话不属于当前画布")
+			return nil, nil, kernel.NotFound("CLI 会话不属于当前画布")
 		}
 		state, err := cloudAgentDecodeForExecution(run)
 		if err != nil {
@@ -84,7 +85,7 @@ func (s *Service) canvasCLISession(userID, canvasID, sessionID string) (*model.C
 		return run, &state, nil
 	}
 
-	sessionKey := canvasCLIEngine + "-" + newID()
+	sessionKey := canvasCLIEngine + "-" + kernel.NewID()
 	id := cloudAgentID(userID, sessionKey)
 	state, err := s.newCanvasCLIState(userID, canvasID, id, sessionKey)
 	if err != nil {
@@ -153,7 +154,7 @@ func (s *Service) canvasCLIDispatch(run *model.CloudAgentExecution, state *cloud
 		// 审批卡里的调用 ID 由服务端在准备期确定；用户重发同一命令时 CLI 会发新 ID，
 		// 因此只比对工具名与参数，执行仍用已批准的那一条。
 		if approved.Function.Name != call.Function.Name || approved.Function.Arguments != call.Function.Arguments {
-			return CanvasCLIResult{}, BadAuthRequest("待执行操作与本次命令不一致，请重新输入确认")
+			return CanvasCLIResult{}, kernel.BadAuthRequest("待执行操作与本次命令不一致，请重新输入确认")
 		}
 		call = approved
 	}
@@ -181,7 +182,7 @@ func (s *Service) canvasCLIDispatch(run *model.CloudAgentExecution, state *cloud
 	content := canvasruntime.CanvasCLICanonicalToolContent(state.Canonical.Messages, call.ID)
 	if content == "" {
 		// 没有 canonical tool message 说明这条命令未进入执行出口，按业务拒绝回执。
-		content = canvasCLIReceipt(call.Function.Name, nil, BadAuthRequest("命令未被执行"))
+		content = canvasCLIReceipt(call.Function.Name, nil, kernel.BadAuthRequest("命令未被执行"))
 	}
 	if err := s.canvasCLICloseSession(run, state); err != nil {
 		return CanvasCLIResult{}, err
@@ -235,7 +236,7 @@ func canvasCLIReceipt(toolName string, result any, err error) string {
 func canvasCLICall(command string) (cloudAgentCall, bool, error) {
 	trimmed := strings.TrimSpace(command)
 	if trimmed == "" {
-		return cloudAgentCall{}, false, BadAuthRequest("命令不能为空")
+		return cloudAgentCall{}, false, kernel.BadAuthRequest("命令不能为空")
 	}
 	if invocation, ok := canvasruntime.CanvasCLIResolveToolInvocation(trimmed, canvasCLIHost{}); ok {
 		call, err := canvasruntime.NewCanvasCLIToolCall(invocation, canvasCLIHost{})
@@ -253,7 +254,7 @@ func canvasCLICall(command string) (cloudAgentCall, bool, error) {
 
 // canvasCLINextCallID 用现有发号源，不硬编码 canvas-cli-1。
 func canvasCLINextCallID() string {
-	return "cli-" + newID()
+	return "cli-" + kernel.NewID()
 }
 
 type canvasCLIHost struct{}

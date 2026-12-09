@@ -42,6 +42,10 @@ func creationTestServiceOnDatabase(t *testing.T, db *gorm.DB) (*Service, *gorm.D
 	injectSettingsMigrationTestRuntime(t, s)
 	injectFinanceTestRuntime(t, s)
 	injectModelTestRuntime(t, s)
+	if s.ModelRuntime == nil || s.ModelRuntimeForStore == nil {
+		t.Fatal("creation fixture requires the real model owner and transaction factory")
+	}
+	injectStep16TimelineTaskOwner(t, s)
 	s.SetTaskControl(testTaskControlGrantor{})
 	injectCanvasCreationTestRuntime(t, s)
 	t.Cleanup(func() {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
 	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
@@ -77,7 +78,7 @@ func cloudAgentGenerationSubmittedReceipt(item cloudAgentPendingGeneration, pend
 
 func cloudAgentEnsureGenerationBatch(repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, taskID, nodeID, mode, title string) (*model.AgentGenerationBatch, error) {
 	batch, _, err := repo.EnsureAgentGenerationBatchTask(model.AgentGenerationBatch{
-		ID: newID(), UserID: run.UserID, CanvasID: state.Request.CanvasID,
+		ID: kernel.NewID(), UserID: run.UserID, CanvasID: state.Request.CanvasID,
 		ConversationID: kernel.FirstNonEmpty(run.ConversationID, run.ID), SourceRunID: run.ID,
 	}, model.AgentGenerationBatchTask{TaskID: taskID, UserID: run.UserID, NodeID: nodeID, Mode: mode, Title: title})
 	return batch, err
@@ -252,7 +253,7 @@ func (s *Service) settleCloudAgentPendingGenerations(run *model.CloudAgentExecut
 
 // settleCloudAgentGeneration 回写一次已结束的生成并给出结果摘要。
 // 回写失败不再判死整轮：生成已计费，结果留在任务中心，由通知如实告诉 Agent。
-func settleCloudAgentGeneration(repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, item cloudAgentPendingGeneration, task *model.Task, policy RuntimePolicySetting) (cloudAgentGenerationOutcome, error) {
+func settleCloudAgentGeneration(repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, item cloudAgentPendingGeneration, task *model.Task, policy platform.RuntimePolicySetting) (cloudAgentGenerationOutcome, error) {
 	if item.Mode == "storyboard" {
 		return settleCloudAgentStoryboardGeneration(repo, run, state, item, task)
 	}
@@ -265,7 +266,7 @@ func settleCloudAgentGeneration(repo *repository.Repository, run *model.CloudAge
 	_, _, beforeJSON, readErr := canvasDocumentMapWithJSON(repo, run.UserID, state.Request.CanvasID)
 	nodeID, writeErr := completeCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, item.NodeID, task, policy)
 	if writeErr != nil {
-		var appErr *AppError
+		var appErr *kernel.AppError
 		if !errors.Is(writeErr, gorm.ErrRecordNotFound) && !(errors.As(writeErr, &appErr) && (appErr.Status == 400 || appErr.Status == 409)) {
 			return outcome, writeErr // 持久化失败重试，不重提已计费的生成
 		}
@@ -281,7 +282,7 @@ func settleCloudAgentGeneration(repo *repository.Repository, run *model.CloudAge
 	}
 	switch {
 	case task.Status != model.TaskStatusSucceeded:
-		message := truncateRunes(cloudAgentSafeMediaTaskError(task), 90)
+		message := kernel.TruncateRunes(cloudAgentSafeMediaTaskError(task), 90)
 		if !cloudAgentSafeUserMessage(message) {
 			message = "媒体任务未成功"
 		}
@@ -290,7 +291,7 @@ func settleCloudAgentGeneration(repo *repository.Repository, run *model.CloudAge
 			outcome.Summary = "上游接单状态待核对，请先核对原任务，不要重新生成"
 		}
 	case writeErr != nil:
-		outcome.Summary, outcome.Error = "生成成功，但画布回写未完成，作品保留在资源库", truncateRunes(cloudAgentSafeToolError(writeErr), 60)
+		outcome.Summary, outcome.Error = "生成成功，但画布回写未完成，作品保留在资源库", kernel.TruncateRunes(cloudAgentSafeToolError(writeErr), 60)
 	default:
 		cloudAgentInvalidateReadCache(state)
 		outcome.Summary = "已生成并写入画布"
@@ -358,7 +359,7 @@ func settleCloudAgentStoryboardGeneration(repo *repository.Repository, run *mode
 	}
 	switch {
 	case task.Status != model.TaskStatusSucceeded:
-		message := truncateRunes(cloudAgentSafeMediaTaskError(task), 120)
+		message := kernel.TruncateRunes(cloudAgentSafeMediaTaskError(task), 120)
 		if !cloudAgentSafeUserMessage(message) {
 			message = "拆镜任务未成功"
 		}

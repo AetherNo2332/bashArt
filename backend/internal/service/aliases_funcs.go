@@ -13,12 +13,17 @@ import (
 	projectapplication "yingce/backend/internal/project/application"
 	"yingce/backend/internal/provider"
 	providertext "yingce/backend/internal/provider/text"
+	timelineapplication "yingce/backend/internal/timeline/application"
+	workflowapplication "yingce/backend/internal/tools/workflow/application"
 	"yingce/backend/internal/transcode"
 )
 
 var (
-	RenderFFmpegBinary                         = app.RenderFFmpegBinary
-	ProbeHasAudioStream                        = app.ProbeHasAudioStream
+	NormalizeModelCapabilityConfig             = provider.NormalizeModelCapabilityConfig
+	NormalizeModelCapabilityConfigForModel     = provider.NormalizeModelCapabilityConfigForModel
+	StorageCapacityExceeded                    = kernel.StorageCapacityExceeded
+	RenderFFmpegBinary                         = timelineapplication.RenderFFmpegBinary
+	ProbeHasAudioStream                        = timelineapplication.ProbeHasAudioStream
 	ErrTaskPrincipalUnavailable                = app.ErrTaskPrincipalUnavailable
 	ErrTaskPrincipalAccount                    = app.ErrTaskPrincipalAccount
 	ErrPlaybackNotReady                        = transcode.ErrPlaybackNotReady
@@ -72,7 +77,7 @@ var (
 	ReasonForStatus                            = kernel.ReasonForStatus
 	SanitizeAPICallPayload                     = platform.SanitizeAPICallPayload
 	StreamUsageOptionRejectedResponse          = providertext.StreamUsageOptionRejectedResponse
-	SystemProxyChatCompletionPath              = app.SystemProxyChatCompletionPath
+	SystemProxyChatCompletionPath              = provider.SystemProxyChatCompletionPath
 	Unauthorized                               = kernel.Unauthorized
 	ValidateCapabilitySpec                     = generation.ValidateCapabilitySpec
 	ValidateChannelModelPrice                  = billing.ValidateChannelModelPrice
@@ -82,7 +87,7 @@ var (
 	ValidateOutboundHost                       = outbound.ValidateOutboundHostForAPI
 	ValidateOutboundURL                        = outbound.ValidateOutboundURLForAPI
 	ValidatePriceTierPrice                     = billing.ValidatePriceTierPrice
-	ValidateThinkingLevelRequest               = app.ValidateThinkingLevelRequest
-	ValidateWorkflowProviderConfigRaw          = app.ValidateWorkflowProviderConfigRaw
+	ValidateThinkingLevelRequest               = providertext.ValidateThinkingLevelRequest
+	ValidateWorkflowProviderConfigRaw          = workflowapplication.ValidateWorkflowProviderConfigRaw
 	WrapAppError                               = kernel.WrapAppError
 )

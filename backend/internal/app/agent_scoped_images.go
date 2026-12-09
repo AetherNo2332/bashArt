@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/provider"
 )
@@ -44,7 +45,7 @@ func (s *Service) cloudAgentAuthorizedImageReferences(userID string, req CloudAg
 		return nil, err
 	}
 	if len(keys) > limits.MaxImages {
-		return nil, BadAuthRequest(fmt.Sprintf("上下文包含 %d 张图片，当前模型最多支持 %d 张；原始图片不会被裁剪或移出，请选择支持更多图片的模型", len(keys), limits.MaxImages))
+		return nil, kernel.BadAuthRequest(fmt.Sprintf("上下文包含 %d 张图片，当前模型最多支持 %d 张；原始图片不会被裁剪或移出，请选择支持更多图片的模型", len(keys), limits.MaxImages))
 	}
 	refs := make([]providerMedia, 0, len(keys))
 	seen := map[string]bool{}
@@ -53,14 +54,14 @@ func (s *Service) cloudAgentAuthorizedImageReferences(userID string, req CloudAg
 			continue
 		}
 		if !strings.HasPrefix(key, "resource:") {
-			return nil, BadAuthRequest("看图记录不是账号资源引用，请重新发起本轮对话")
+			return nil, kernel.BadAuthRequest("看图记录不是账号资源引用，请重新发起本轮对话")
 		}
 		if authorized != nil && !authorized[key] {
-			return nil, BadAuthRequest("当前业务未授权图片，请重新读取当前画布中绑定的图片")
+			return nil, kernel.BadAuthRequest("当前业务未授权图片，请重新读取当前画布中绑定的图片")
 		}
 		resource, err := s.repo.ResourceForUser(userID, strings.TrimPrefix(key, "resource:"))
 		if err != nil || resource.Status != "ready" || !provider.IsVisionImageMimeType(resource.MimeType) {
-			return nil, BadAuthRequest("看图资源不可用、尚未就绪或不属于当前用户")
+			return nil, kernel.BadAuthRequest("看图资源不可用、尚未就绪或不属于当前用户")
 		}
 		if err := provider.ValidateVisionImageSize(resource.Size, limits.MaxImageBytes); err != nil {
 			return nil, err

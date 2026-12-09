@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/logicalmodel"
+	"yingce/backend/internal/platform"
 
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/agentadapter"
@@ -171,7 +174,7 @@ func canvasReadPortJSON(value any) json.RawMessage {
 }
 
 // Canvas metadata adapters encode once at the domain serialization boundary.
-type canvasRuleWriter struct{ policy RuntimePolicySetting }
+type canvasRuleWriter struct{ policy platform.RuntimePolicySetting }
 
 func (writer canvasRuleWriter) SaveDocument(repo *repository.Repository, canvas *model.CanvasProject, raw json.RawMessage) error {
 	return saveCloudAgentDocument(repo, canvas, canvasReadPortObject(raw), writer.policy)
@@ -229,22 +232,22 @@ func prepareCloudAgentBatchTableEdit(repo *repository.Repository, userID, canvas
 func prepareCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentCanvasMutationPlan, error) {
 	return canvasRulePlan(canvasruntime.PrepareArrangeNodes(repo, userID, canvasID, call))
 }
-func applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, writeCtx *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
+func applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, writeCtx *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
 	return canvasRuleResult(canvasruntime.ApplyCanvasWithContext(repo, userID, canvasID, call, canvasRuleWriter{policy}, writeCtx, recorder...))
 }
-func applyCloudAgentCanvasWithModels(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, models *cloudAgentNodeModels, recorder ...cloudAgentMutationRecorder) (any, error) {
+func applyCloudAgentCanvasWithModels(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, models *cloudAgentNodeModels, recorder ...cloudAgentMutationRecorder) (any, error) {
 	return applyCloudAgentCanvasWithContext(repo, userID, canvasID, call, policy, &cloudAgentCanvasWriteContext{Models: models}, recorder...)
 }
-func applyCloudAgentCanvas(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+func applyCloudAgentCanvas(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
 	return applyCloudAgentCanvasWithModels(repo, userID, canvasID, call, policy, nil, recorder...)
 }
-func applyCloudAgentBatchTableMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+func applyCloudAgentBatchTableMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
 	return canvasRuleResult(canvasruntime.ApplyBatchTableMutation(repo, userID, canvasID, call, canvasRuleWriter{policy}, recorder...))
 }
-func applyCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+func applyCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
 	return canvasRuleResult(canvasruntime.ApplyArrangeNodes(repo, userID, canvasID, call, canvasRuleWriter{policy}, recorder...))
 }
-func applyCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+func applyCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
 	return canvasRuleResult(canvasruntime.ApplyBuildBoard(repo, userID, canvasID, call, canvasRuleWriter{policy}, recorder...))
 }
 func (canvasReadHost) ReferenceObservation(raw json.RawMessage) bool {
@@ -445,16 +448,13 @@ type cloudAgentMutationRecorder = canvasruntime.MutationRecorder
 type cloudAgentApprovalPreview = agentadapter.MutationPreview
 type cloudAgentApprovalPreviewItem = agentadapter.MutationPreviewItem
 
-func cloudAgentSelectionAccess(repo *repository.Repository, userID string) (*userGroupAccess, error) {
+func cloudAgentSelectionAccess(repo *repository.Repository, userID string) (*logicalmodel.Access, error) {
 	access, err := canvasruntime.SelectionAccess(repo, userID)
 	if err != nil {
 		return nil, err
 	}
-	resolved := &resolvedUserGroup{UserGroup: access.Group, channels: map[string]bool{}}
-	for _, id := range access.ChannelIDs {
-		resolved.channels[id] = true
-	}
-	return &userGroupAccess{userID: access.UserID, group: resolved, bypassVisibility: access.Admin}, nil
+	snapshot := modelaccess.SelectionSnapshotAccess(access.UserID, access.Group, access.Admin, access.ChannelIDs)
+	return &logicalmodel.Access{UserID: snapshot.UserID(), AllowsChannel: snapshot.AllowsChannel, Pricing: snapshot.Pricing}, nil
 }
 
 func cloudAgentModelReferenceLimits(mode string, config map[string]any) (map[string]int, error) {
@@ -471,14 +471,70 @@ func cloudAgentModelReferenceLimits(mode string, config map[string]any) (map[str
 	}
 	return values, nil
 }
-func cloudAgentConnectionReferenceLimits(repo *repository.Repository) (map[string]map[string]int, error) {
-	// 只读取连接容量上限，不做授权；放开渠道可见性，避免按用户分组漏掉已在画布上的模型。
-	catalogService := &Service{repo: repo}
-	access, err := catalogService.systemGroupAccess()
+func agentModelRuntimeForStore(s *Service, repo *repository.Repository) (*logicalmodel.Runtime, error) {
+	if s == nil || repo == nil {
+		return nil, logicalmodel.ErrRuntimeUnavailable
+	}
+	if repo == s.repo && s.ModelRuntime != nil {
+		return s.ModelRuntime, nil
+	}
+	if s.ModelRuntimeForStore == nil {
+		return nil, logicalmodel.ErrRuntimeUnavailable
+	}
+	runtime, err := s.ModelRuntimeForStore(repo)
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := catalogService.ModelCatalog(access, nil)
+	if runtime == nil {
+		return nil, logicalmodel.ErrRuntimeUnavailable
+	}
+	return runtime, nil
+}
+
+func agentSystemSnapshotAccess(repo *repository.Repository) (*logicalmodel.Access, error) {
+	if repo == nil {
+		return nil, logicalmodel.ErrRuntimeUnavailable
+	}
+	snapshot, err := modelaccess.SystemAccessFromStore(groupSnapshotStore{repo})
+	if err != nil {
+		return nil, err
+	}
+	return &logicalmodel.Access{AllowsChannel: snapshot.AllowsChannel, Pricing: snapshot.Pricing}, nil
+}
+
+type groupSnapshotStore struct{ *repository.Repository }
+
+func (s groupSnapshotStore) User(id string) (*model.User, error) {
+	user, err := s.Repository.User(id)
+	if s.IsMissing(err) {
+		return nil, modelaccess.ErrGroupNotFound
+	}
+	return user, err
+}
+
+func (s groupSnapshotStore) UserGroupByCode(code string) (*model.UserGroup, error) {
+	group, err := s.Repository.UserGroupByCode(code)
+	if s.IsMissing(err) {
+		return nil, modelaccess.ErrGroupNotFound
+	}
+	return group, err
+}
+
+func cloudAgentConnectionReferenceLimits(repo *repository.Repository, services ...*Service) (map[string]map[string]int, error) {
+	// 只读取连接容量上限，不做授权；放开渠道可见性，避免按用户分组漏掉已在画布上的模型。
+	runtime, err := agentModelRuntimeForStore(firstService(services...), repo)
+	if err != nil {
+		return nil, err
+	}
+	access, err := agentSystemSnapshotAccess(repo)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := runtime.PublicSystemChannelCatalogStateRaw(access, nil)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := logicalmodel.DecodeCatalogState(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +561,7 @@ func cloudAgentConnectionReferenceLimits(repo *repository.Repository) (map[strin
 	}
 	return limits, nil
 }
-func validateCloudAgentConnectionCapacities(repo *repository.Repository, doc map[string]any, ops []agentCanvasOp) error {
+func validateCloudAgentConnectionCapacities(repo *repository.Repository, doc map[string]any, ops []agentCanvasOp, services ...*Service) error {
 	targets := false
 	for _, op := range ops {
 		if op.Type == "connect_nodes" {
@@ -516,7 +572,7 @@ func validateCloudAgentConnectionCapacities(repo *repository.Repository, doc map
 	if !targets {
 		return nil
 	}
-	limits, err := cloudAgentConnectionReferenceLimits(repo)
+	limits, err := cloudAgentConnectionReferenceLimits(repo, services...)
 	if err != nil {
 		return err
 	}

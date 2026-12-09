@@ -14,6 +14,7 @@ func TestEcommerceDownloadHTTPRequiresOwnerBeforeSendingBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := service.New(repository.New(db), dir)
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	t.Cleanup(func() { _ = svc.Close() })
 	RegisterEcommerceRoutes(router.Group("/api"), testEcommercePorts(svc), svc.Platform())
 	githubSkillHTTPRequest(t, router, http.MethodGet, "/api/ecommerce/download?resourceId=foreign", "", false, http.StatusUnauthorized)

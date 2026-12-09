@@ -9,6 +9,8 @@ import (
 	"gorm.io/gorm"
 	"testing"
 	"time"
+	"yingce/backend/internal/access/modelaccess"
+	"yingce/backend/internal/billing"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
@@ -16,6 +18,7 @@ import (
 	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/providercatalog"
 	"yingce/backend/internal/repository"
+	taskapp "yingce/backend/internal/task/application"
 )
 
 type modelFixtureStore struct{ repo *repository.Repository }
@@ -263,28 +266,24 @@ func injectModelTestRuntime(t *testing.T, svc *Service) *Service {
 		t.Fatal("model fixture requires repository")
 	}
 	injectStep15MediaTestRuntime(t, svc)
+	injectGroupTestRuntime(t, svc)
+	if svc.ChannelRuntime == nil {
+		injectChannelTestRuntime(t, svc)
+	}
 	if svc.ModelRuntime != nil {
 		return svc
 	}
-	runtime, err := logicalmodel.NewRuntime(logicalmodel.RuntimeDependencies{
+	deps := logicalmodel.RuntimeDependencies{
 		Store: modelFixtureStore{svc.repo}, VersionCache: platform.NewBoundedReadCache[string, int64](1, 1024, 1, 250*time.Millisecond),
 		UserAccess: svc.ModelUserAccess, SystemAccess: svc.ModelSystemAccess, CreditPolicy: svc.CreditPolicy, FeatureEnabled: svc.Platform().FeatureEnabled,
 		NormalizeCapability: func(capability, protocolID, modelName string, raw json.RawMessage) (json.RawMessage, error) {
-			var input *generation.ModelCapabilityConfig
-			if err := decodeModelHostJSON(raw, &input); err != nil {
-				return nil, err
-			}
-			output, err := NormalizeModelCapabilityConfigForModel(capability, protocolID, modelName, input, svc.protocolRegistry())
-			if err != nil {
-				return nil, err
-			}
-			return json.Marshal(output)
+			return svc.ChannelRuntime.NormalizeCapabilityRaw(capability, protocolID, modelName, raw)
 		},
 		TextWire: func(capability string, id model.ChannelInterfaceType) string {
 			if capability != "text" {
 				return ""
 			}
-			adapter, ok := svc.protocolRegistry().Resolve(string(id))
+			adapter, ok := (channelFixtureRegistry{svc}).ProtocolRegistry().Resolve(string(id))
 			if !ok {
 				return ""
 			}
@@ -293,12 +292,56 @@ func injectModelTestRuntime(t *testing.T, svc *Service) *Service {
 		ValidateThinking: ValidateThinkingLevelRequest, ValidateWorkflow: ValidateWorkflowProviderConfigRaw,
 		ProtectTaskSecrets: svc.ProtectTaskSecretsRaw, DecryptTaskInputJSON: svc.DecryptTaskInputJSON, EstimateTaskBilling: svc.EstimateTaskBillingRaw,
 		RequireAdmin: svc.RequireAdmin, AppendAudit: svc.AppendAdminAuditRaw, NewAudit: svc.NewAdminAuditRaw,
-		CreateDirectAttempt: svc.CreateDirectTaskAttempt, FailureFacts: svc.RouteFailureFacts,
-	})
+		CreateDirectAttempt: svc.CreateDirectTaskAttempt, FailureFacts: func(err error) logicalmodel.FailureFacts {
+			code, _ := platform.ChannelSlotFailureDetails(err)
+			return taskapp.RouteFailureFactsWithAdmission(err, taskapp.RouteAdmissionFailure{Code: code})
+		},
+	}
+	runtime, err := logicalmodel.NewRuntime(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc.ModelRuntime = runtime
+	svc.ModelRuntimeForStore = func(tx *repository.Repository) (*logicalmodel.Runtime, error) {
+		next := deps
+		next.Store = modelFixtureStore{tx}
+		next.CreditPolicy = func() (billing.CreditPolicy, error) { return billing.LoadCreditPolicy(tx) }
+		next.Coordinator = nil
+		next.FeatureEnabled = platform.New(tx, nil, nil).FeatureEnabled
+		next.VersionCache = platform.NewBoundedReadCache[string, int64](1, 1024, 1, 250*time.Millisecond)
+		var scoped *logicalmodel.Runtime
+		project := func(snapshot *modelaccess.GroupAccess) *logicalmodel.Access {
+			access := &logicalmodel.Access{UserID: snapshot.UserID(), AllowsChannel: snapshot.AllowsChannel, Pricing: snapshot.Pricing}
+			access.ResolveSelection = func(raw json.RawMessage, kind, op string) (json.RawMessage, error) {
+				selection, err := taskapp.NewSystemSelection(step16TimelineTaskStore{Repository: tx}, scoped.NormalizedChannelModelCapabilityRaw)
+				if err != nil {
+					return nil, err
+				}
+				return selection.ResolveRaw(access, raw, kind, op)
+			}
+			return access
+		}
+		store := groupFixtureStore{tx}
+		next.UserAccess = func(user string) (*logicalmodel.Access, error) {
+			snapshot, err := modelaccess.UserAccessFromStore(store, user)
+			if err != nil {
+				return nil, err
+			}
+			return project(snapshot), nil
+		}
+		next.SystemAccess = func() (*logicalmodel.Access, error) {
+			snapshot, err := modelaccess.SystemAccessFromStore(store)
+			if err != nil {
+				return nil, err
+			}
+			return project(snapshot), nil
+		}
+		next.CreateDirectAttempt = func(t *model.Task) (*model.RouteAttempt, error) {
+			return taskapp.CreateDirectAttempt(step16TimelineTaskStore{Repository: tx}, t)
+		}
+		scoped, err = logicalmodel.NewRuntime(next)
+		return scoped, err
+	}
 	return svc
 }
 

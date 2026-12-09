@@ -134,7 +134,7 @@ func TestEcommerceDisabledWritesKeepHistoryAndManualRetryGate(t *testing.T) {
 			return err
 		},
 		func() error {
-			_, err := s.CreateEcommercePlanningTask("user", project.ID, CreateTaskRequest{})
+			_, err := step16CreateEcommercePlanningTaskForTest(s, "user", project.ID, CreateTaskRequest{})
 			return err
 		},
 		func() error {
@@ -248,7 +248,14 @@ func TestEcommerceQueuedFeatureCheckPreservesAcceptedWork(t *testing.T) {
 				t.Fatalf("claim = %v, %v", claimed, err)
 			}
 			probe := &ecommerceQueuedExecutionProbe{Service: s}
-			s.taskRouteExecutor = &taskRouteExecutor{port: probe}
+			options := step16TaskFixtureWorkerOptions(s)
+			options.ProcessGeneration = func(ctx context.Context, v model.Task) (json.RawMessage, json.RawMessage, error) {
+				_, _, err := probe.processTask(ctx, v)
+				return nil, nil, err
+			}
+			if err := configureStep16TaskWorker(options); err != nil {
+				t.Fatal(err)
+			}
 			_ = s.taskWorker().processClaimedTask(claimed, nil)
 			stored, err := s.repo.Task(task.ID)
 			if err != nil {

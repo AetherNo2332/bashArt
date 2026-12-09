@@ -9,20 +9,22 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/billing"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
 func (s *Service) markCloudAgentMediaBatchItemFailed(run *model.CloudAgentExecution, state *cloudAgentRuntime, index int, message string) error {
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		item := &state.MediaBatch.Items[index]
-		item.Status, item.Error = cloudAgentMediaBatchItemFailed, truncateRunes(message, 200)
+		item.Status, item.Error = cloudAgentMediaBatchItemFailed, kernel.TruncateRunes(message, 200)
 		s.emitCloudAgentMediaBatchProgress(run.ID, state, index)
 		return cloudAgentSave(current, state)
 	})
 }
 
-func (s *Service) submitCloudAgentMediaBatchItem(run *model.CloudAgentExecution, state *cloudAgentRuntime, index int, policy RuntimePolicySetting) error {
+func (s *Service) submitCloudAgentMediaBatchItem(run *model.CloudAgentExecution, state *cloudAgentRuntime, index int, policy platform.RuntimePolicySetting) error {
 	batch := state.MediaBatch
 	item := batch.Items[index]
 	budget := state.Request.Budget
@@ -61,7 +63,7 @@ func (s *Service) submitCloudAgentMediaBatchItem(run *model.CloudAgentExecution,
 	req.creationPrepare = preparation
 	req.admission = &taskAdmission{
 		ID:        cloudAgentID(run.UserID, fmt.Sprintf("%s:batch:%s:%d:%d", run.ID, batch.ID, index, item.Attempts)),
-		MaxCharge: maxCharge, AgentRunID: run.ID, GenerationID: newID(), ApprovalID: batch.ID,
+		MaxCharge: maxCharge, AgentRunID: run.ID, GenerationID: kernel.NewID(), ApprovalID: batch.ID,
 	}
 	task, err := s.CreateTask(run.UserID, req)
 	if err != nil {
@@ -77,7 +79,7 @@ func (s *Service) submitCloudAgentMediaBatchItem(run *model.CloudAgentExecution,
 	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
 		return err
 	}
-	if err := s.protectTaskSecrets(input); err != nil {
+	if err := s.SettingsSecrets.ProtectTaskSecrets(input); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(input)
@@ -99,7 +101,10 @@ func (s *Service) submitCloudAgentMediaBatchItem(run *model.CloudAgentExecution,
 		if err := createCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, plan, task, policy, cloudAgentCanvasEventRecorder(run.ID, state)); err != nil {
 			return err
 		}
-		if err := createTaskWithStorageQuotaRepository(repo, task, preparation.Order, policy, nil); err != nil {
+		if s.CommitTransactionTask == nil {
+			return errors.New("task transaction commit is not configured")
+		}
+		if err := s.CommitTransactionTask(repo, task, preparation.Order, policy, nil); err != nil {
 			return err
 		}
 		if len(item.ResourceIDs) > 0 {
@@ -145,10 +150,10 @@ func (s *Service) cloudAgentBatchItemWithinBudget(run *model.CloudAgentExecution
 func validateCloudAgentBatchItemQuote(item cloudAgentMediaBatchItem, task *model.Task) error {
 	if item.PromptChanged {
 		if hash, hashErr := cloudAgentResolvedMediaSpecHash(task); hashErr != nil || hash != item.SpecHash {
-			return BadAuthRequest("模型或规格与批准时不同，未提交；需要重新申请批次")
+			return kernel.BadAuthRequest("模型或规格与批准时不同，未提交；需要重新申请批次")
 		}
 	} else if hash, hashErr := cloudAgentResolvedMediaHash(task); hashErr != nil || hash != item.ResolvedHash {
-		return BadAuthRequest("节点内容、参考或规格与批准时不同，未提交；需要重新申请批次")
+		return kernel.BadAuthRequest("节点内容、参考或规格与批准时不同，未提交；需要重新申请批次")
 	}
 	return nil
 }
@@ -171,7 +176,7 @@ func (s *Service) settleCloudAgentMediaBatchItem(run *model.CloudAgentExecution,
 		_, _, beforeJSON, readErr := canvasDocumentMapWithJSON(repo, run.UserID, state.Request.CanvasID)
 		nodeID, writeErr := completeCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, item.NodeID, task, policy)
 		if writeErr != nil {
-			var appErr *AppError
+			var appErr *kernel.AppError
 			if !errors.Is(writeErr, gorm.ErrRecordNotFound) && !(errors.As(writeErr, &appErr) && (appErr.Status == 400 || appErr.Status == 409)) {
 				return writeErr
 			}
@@ -191,10 +196,10 @@ func (s *Service) settleCloudAgentMediaBatchItem(run *model.CloudAgentExecution,
 			recordTaskWritebackDiagnostic(task, item.NodeID, "succeeded", "", nil)
 		case writeErr != nil:
 			entry.Status = cloudAgentMediaBatchItemFailed
-			entry.Error = "画布回写未完成：" + truncateRunes(cloudAgentSafeToolError(writeErr), 80)
+			entry.Error = "画布回写未完成：" + kernel.TruncateRunes(cloudAgentSafeToolError(writeErr), 80)
 			recordTaskWritebackDiagnostic(task, item.NodeID, "failed", "canvas_writeback_failed", writeErr)
 		default:
-			message := truncateRunes(cloudAgentSafeMediaTaskError(task), 90)
+			message := kernel.TruncateRunes(cloudAgentSafeMediaTaskError(task), 90)
 			if !cloudAgentSafeUserMessage(message) {
 				message = "媒体任务未成功"
 			}

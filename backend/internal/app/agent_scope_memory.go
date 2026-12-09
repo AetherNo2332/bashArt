@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 	cpapp "yingce/backend/internal/creationplatform/application"
+	"yingce/backend/internal/kernel"
 
 	"gorm.io/gorm"
 
@@ -41,7 +42,7 @@ func (s *Service) agentScopeMemorySnapshot(scope AgentContextScope) (cloudAgentM
 
 func (s *Service) agentWriteScopeMemory(scope AgentContextScope, runID, callID string, ops []document.Operation, reason string) (document.WriteOutcome, *document.CapacityDetail, error) {
 	if err := agentworkspace.ValidateMemoryCall(runID, callID); err != nil {
-		return document.WriteOutcome{}, nil, BadAuthRequest("缺少记忆修改调用标识")
+		return document.WriteOutcome{}, nil, kernel.BadAuthRequest("缺少记忆修改调用标识")
 	}
 	for attempt := 0; attempt < document.WriteAttempts; attempt++ {
 		outcome, detail, err := s.tryAgentScopeMemoryWrite(scope, runID, callID, ops, reason)

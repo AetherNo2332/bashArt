@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"yingce/backend/internal/generation"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -318,23 +319,24 @@ func TestCloudAgentReliabilityDirectChannelDispatchGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	task.Attempts = 1
-	attempt, err := s.beginTaskRouteAttempt(task)
+	runtime := modelHostForTest(t, s).ModelRuntime
+	attempt, err := runtime.BeginTaskRouteAttempt(task)
 	if err != nil || attempt == nil {
 		t.Fatalf("missing attempt %v", err)
 	}
 	stale := *attempt
-	if err = s.markRouteAttemptDispatching(attempt); err != nil {
+	if err = runtime.MarkRouteAttemptDispatching(attempt); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.markRouteAttemptDispatching(&stale); !isRouteDispatchUncertain(err) {
+	if err = runtime.MarkRouteAttemptDispatching(&stale); !isRouteDispatchUncertain(err) {
 		t.Fatalf("stale dispatch allowed: %v", err)
 	}
 	task.Attempts = 2
-	if _, err = s.beginTaskRouteAttempt(task); !isRouteDispatchUncertain(err) {
+	if _, err = runtime.BeginTaskRouteAttempt(task); !isRouteDispatchUncertain(err) {
 		t.Fatalf("ambiguous retry allowed: %v", err)
 	}
 	task.ProviderRequestID = "provider-original"
-	recovered, err := s.beginTaskRouteAttempt(task)
+	recovered, err := runtime.BeginTaskRouteAttempt(task)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +345,7 @@ func TestCloudAgentReliabilityDirectChannelDispatchGuard(t *testing.T) {
 	}
 	ctx1 := withProviderSubmissionKey(context.Background(), attempt)
 	ctx2 := withProviderSubmissionKey(context.Background(), recovered)
-	if ctx1.Value(providerSubmissionKeyContext{}) != ctx2.Value(providerSubmissionKeyContext{}) {
+	if generation.SubmissionKeyFromContext(ctx1) != generation.SubmissionKeyFromContext(ctx2) {
 		t.Fatal("recovery changed upstream key")
 	}
 }

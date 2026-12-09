@@ -14,6 +14,7 @@ import (
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	taskmod "yingce/backend/internal/task"
+	taskapp "yingce/backend/internal/task/application"
 	ecommerceadapter "yingce/backend/internal/taskadapters/ecommerce"
 )
 
@@ -60,7 +61,7 @@ func TestEcommerceSubmissionControlWritesBindingInTaskTransaction(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := svc.CreateEcommercePlanningTask("user", project.ID, ecommercePlanningRequest(project.ID))
+	task, err := step16CreateEcommercePlanningTaskForTest(svc, "user", project.ID, ecommercePlanningRequest(project.ID))
 	if err != nil {
 		t.Fatalf("create ecommerce planning task: %v", err)
 	}
@@ -90,11 +91,12 @@ func TestEcommerceSubmissionControlFailsClosedWithoutControlPlane(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain := New(svc.repo, t.TempDir())
+	plain := svc
+	plain.SetTaskControl(nil)
 	if _, err := plain.EcommerceTaskSubmissionControl("user", project.ID); !errors.Is(err, errEcommerceTaskControlUnavailable) {
 		t.Fatalf("submission without control plane = %v, want errEcommerceTaskControlUnavailable", err)
 	}
-	if _, err := plain.CreateEcommercePlanningTask("user", project.ID, ecommercePlanningRequest(project.ID)); !errors.Is(err, errEcommerceTaskControlUnavailable) {
+	if _, err := step16CreateEcommercePlanningTaskForTest(plain, "user", project.ID, ecommercePlanningRequest(project.ID)); !errors.Is(err, errEcommerceTaskControlUnavailable) {
 		t.Fatalf("planning submission without control plane = %v, want errEcommerceTaskControlUnavailable", err)
 	}
 	if got := countControlBindingRows(t, db, &model.Task{}); got != 0 {
@@ -114,7 +116,11 @@ func TestEcommercePlatformSubmissionWritesBinding(t *testing.T) {
 	req := ecommercePlanningRequest(project.ID)
 	req.ProjectID = project.ID
 	req.ClientOperationID = "ecommerce-plan:" + project.ID
-	task, err := svc.SubmitTask("user", req)
+	intent, err := step16TaskIntentForTest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := svc.TaskApplication.SubmitTask("user", intent, taskapp.SubmissionAuthority{})
 	if err != nil {
 		t.Fatalf("platform ecommerce submission: %v", err)
 	}
@@ -140,7 +146,7 @@ func TestEcommerceSubmissionControlRejectsCrossAccountTarget(t *testing.T) {
 	if _, err := svc.EcommerceTaskSubmissionControl("other", project.ID); !errors.Is(err, taskmod.ErrTargetUnauthorized) {
 		t.Fatalf("cross-account submission control = %v, want ErrTargetUnauthorized", err)
 	}
-	if _, err := svc.CreateEcommercePlanningTask("other", project.ID, ecommercePlanningRequest(project.ID)); err == nil {
+	if _, err := step16CreateEcommercePlanningTaskForTest(svc, "other", project.ID, ecommercePlanningRequest(project.ID)); err == nil {
 		t.Fatal("cross-account planning admission succeeded")
 	}
 	if got := countControlBindingRows(t, db, &model.Task{}); got != 0 {
@@ -158,7 +164,7 @@ func TestEcommerceSubmissionBindingRollsBackWithTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	drop := injectTaskControlBindingInsertFailure(t, db)
-	if _, err := svc.CreateEcommercePlanningTask("user", project.ID, ecommercePlanningRequest(project.ID)); err == nil {
+	if _, err := step16CreateEcommercePlanningTaskForTest(svc, "user", project.ID, ecommercePlanningRequest(project.ID)); err == nil {
 		t.Fatal("binding insert failure must fail the ecommerce submission")
 	}
 	drop()
@@ -176,7 +182,7 @@ func TestEcommerceBoundTaskIsNotClaimedTwice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := svc.CreateEcommercePlanningTask("user", project.ID, ecommercePlanningRequest(project.ID))
+	task, err := step16CreateEcommercePlanningTaskForTest(svc, "user", project.ID, ecommercePlanningRequest(project.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +205,7 @@ func TestEcommerceResultSinkMaterializesSubmittedTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := svc.CreateEcommercePlanningTask("user", project.ID, ecommercePlanningRequest(project.ID))
+	task, err := step16CreateEcommercePlanningTaskForTest(svc, "user", project.ID, ecommercePlanningRequest(project.ID))
 	if err != nil {
 		t.Fatal(err)
 	}

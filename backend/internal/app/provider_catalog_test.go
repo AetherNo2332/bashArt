@@ -50,7 +50,7 @@ func newProviderCatalogTestService(t *testing.T) (*Service, func()) {
 	svc, _ := newChannelModelTestService(t)
 	svc.dataDir = t.TempDir()
 	now := time.Date(2025, 6, 15, 0, 0, 0, 0, time.UTC)
-	svc.providerCatalog = providercatalog.NewSourceForTest(catalogServer.URL, "", catalogServer.Client(), filepath.Join(svc.dataDir, "catalog.json"), func() time.Time { return now })
+	injectStep16CatalogTestRuntime(t, svc, providercatalog.NewSourceForTest(catalogServer.URL, "", catalogServer.Client(), filepath.Join(svc.dataDir, "catalog.json"), func() time.Time { return now }))
 	return svc, func() { catalogServer.Close(); upstream.Close() }
 }
 
@@ -103,7 +103,7 @@ func TestAdminProviderCatalogUsesPersistedCacheAfterRefreshFailure(t *testing.T)
 	}
 
 	fail.Store(true)
-	svc.providerCatalog = providercatalog.NewSourceForTest(catalogServer.URL, "", catalogServer.Client(), path, clock)
+	injectStep16CatalogTestRuntime(t, svc, providercatalog.NewSourceForTest(catalogServer.URL, "", catalogServer.Client(), path, clock))
 	view, err := svc.AdminProviderCatalog(context.Background(), &model.User{ID: "admin", Role: model.UserRoleAdmin}, true)
 	if err != nil {
 		t.Fatal(err)

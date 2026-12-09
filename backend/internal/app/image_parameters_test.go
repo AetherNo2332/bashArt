@@ -390,7 +390,7 @@ func TestImageParametersLegacyChannelUsesLiveContractForRouteAndBilling(t *testi
 
 	}
 
-	spec, err := modelSpecForTest(*stored, svc.protocolRegistry())
+	spec, err := modelSpecForTest(*stored, (channelFixtureRegistry{svc}).ProtocolRegistry())
 
 	if err != nil {
 
@@ -412,7 +412,7 @@ func TestImageParametersLegacyChannelUsesLiveContractForRouteAndBilling(t *testi
 		}},
 	})
 
-	routed, err := svc.ResolveLogicalModel(nil, "logical", ModelRequestIntent{Capability: "image", Options: map[string]any{"imageResolution": "2k"}})
+	routed, err := resolveLogicalModelForTest(t, svc, nil, "logical", ModelRequestIntent{Capability: "image", Options: map[string]any{"imageResolution": "2k"}})
 
 	if err != nil {
 
@@ -422,7 +422,7 @@ func TestImageParametersLegacyChannelUsesLiveContractForRouteAndBilling(t *testi
 
 	input := applyRoutedProviderSelection(map[string]any{"mode": "image", "config": map[string]any{"quality": "stale", "transparentBackground": "true"}}, routed)
 
-	if err := svc.ValidateTaskCapability(input); err != nil {
+	if err := validateModelCapabilityForTest(t, svc, input); err != nil {
 
 		t.Fatal(err)
 
@@ -446,7 +446,7 @@ func TestImageParametersLegacyChannelUsesLiveContractForRouteAndBilling(t *testi
 
 	}
 
-	quote, err := svc.QuoteLogicalModel(testGroupUserID(svc), "logical", ModelRequestIntent{Capability: "image", Options: map[string]any{"imageResolution": "2k"}})
+	quote, err := quoteLogicalModelForTest(t, svc, testGroupUserID(svc), "logical", ModelRequestIntent{Capability: "image", Options: map[string]any{"imageResolution": "2k"}})
 
 	if err != nil || quote == nil || quote.AmountMicrocredits != tier.UnitPriceMicrocredits {
 
@@ -476,7 +476,7 @@ func TestImageParametersCustomChannelRejectsForgedOrOutOfRangeValues(t *testing.
 
 		input := map[string]any{"mode": "image", "config": map[string]any{"interfaceType": "gemini-image", "model": "opaque-model", "capabilityConfig": profile, "imageParameters": values}}
 
-		if err := svc.ValidateTaskCapability(input); err == nil {
+		if err := validateModelCapabilityForTest(t, svc, input); err == nil {
 
 			t.Fatalf("invalid values accepted: %#v", values)
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"yingce/backend/internal/kernel"
 
 	agentread "yingce/backend/internal/agent/read"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -136,7 +137,7 @@ func cloudAgentReplayCachedRead(state *cloudAgentRuntime, key string, cached clo
 // cloudAgentReplayCachedError 依据缓存的错误分类重建参数错误：字段级问题保留
 // field/issue，rowId 类问题附带无效与重复清单。
 func cloudAgentReplayCachedError(cached cloudAgentCachedToolResult) error {
-	var err error = canvasruntime.NewArgumentError(BadAuthRequest(cached.Error))
+	var err error = canvasruntime.NewArgumentError(kernel.BadAuthRequest(cached.Error))
 	if cached.Field != "" {
 		err = canvasruntime.NewFieldArgumentError(err, cached.Field, cached.Issue)
 	}

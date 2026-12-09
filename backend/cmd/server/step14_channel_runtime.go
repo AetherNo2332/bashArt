@@ -63,7 +63,7 @@ func (h step14ChannelHost) RunAdminModelTest(ctx context.Context, req channeladm
 	if h.svc == nil {
 		return channeladmin.ErrRuntimeUnavailable
 	}
-	return h.svc.RunAdminModelTest(ctx, req)
+	return step16RunAdminModelTest(h.svc, ctx, req)
 }
 func (h step14ChannelHost) FetchChannelCatalog(ctx context.Context, req channeladmin.CatalogHTTPRequest) ([]byte, error) {
 	if h.svc == nil {

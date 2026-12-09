@@ -96,14 +96,14 @@ func (h projectTestHost) TasksWithOptions(userID string, query projectapp.TaskQu
 	return h.svc.TasksWithOptions(userID, TaskListOptions{Limit: query.Limit, ProjectID: query.ProjectID, ActiveOnly: query.ActiveOnly, WorkbenchKind: query.WorkbenchKind})
 }
 func (h projectTestHost) DecryptTaskInputJSON(raw string) (string, error) {
-	return h.svc.decryptTaskInputJSON(raw)
+	return h.svc.DecryptTaskInputJSON(raw)
 }
 func (h projectTestHost) EnsureDramaCanvasBudget(projectID string) error {
 	return h.svc.ProjectEnsureDramaCanvasBudget(projectID)
 }
 func (h projectTestHost) CharacterTaskLocker() sync.Locker { return &h.svc.characterTaskMu }
 func (h projectTestHost) Log(userID, taskID, level, message, detail string) error {
-	return h.svc.log(userID, taskID, level, message, detail)
+	return h.svc.ProjectLog(userID, taskID, level, message, detail)
 }
 func (h projectTestHost) RepairResourceDimensions(ctx context.Context, resource *model.Resource) {
 	h.svc.RepairResourceDimensions(ctx, resource)

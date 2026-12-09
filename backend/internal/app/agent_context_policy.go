@@ -35,7 +35,7 @@ func (scope AgentContextScope) memoryKey() model.AgentScopeMemoryKey {
 func (s *Service) LoadAgentContextSnapshot(scope AgentContextScope, policy AgentContextPolicy) (AgentContextSnapshot, error) {
 	durable := agentworkspace.Scope{OwnerID: scope.UserID, BusinessType: scope.Business.Type, BusinessID: scope.Business.ID}
 	if err := durable.Validate(); err != nil {
-		return AgentContextSnapshot{}, BadAuthRequest("Agent 上下文缺少明确业务范围")
+		return AgentContextSnapshot{}, kernel.BadAuthRequest("Agent 上下文缺少明确业务范围")
 	}
 	prefs, err := s.AgentSharedPreferences(scope.UserID)
 	if err != nil {
@@ -48,7 +48,7 @@ func (s *Service) LoadAgentContextSnapshot(scope AgentContextScope, policy Agent
 	case "scope":
 		snapshot.Memory, err = s.agentScopeMemorySnapshot(scope)
 	default:
-		return AgentContextSnapshot{}, BadAuthRequest("Agent 记忆策略无效")
+		return AgentContextSnapshot{}, kernel.BadAuthRequest("Agent 记忆策略无效")
 	}
 	return snapshot, err
 }

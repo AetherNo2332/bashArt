@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"yingce/backend/internal/kernel"
 
 	agentpreset "yingce/backend/internal/agent/preset"
 )
@@ -237,7 +238,7 @@ func (s *Service) cloudAgentApplyPreset(userID string, req *CloudAgentRequest, l
 	// 是无害并集，漏声明则说明作者没核对过自己的预读清单。报错而不是悄悄放行。
 	commands, err := cloudAgentPresetPrewarmCommands(*preset, source)
 	if err != nil {
-		return BadAuthRequest("配方「" + name + "」（技能 " + source + "）的预读无法展开成程序：" + err.Error())
+		return kernel.BadAuthRequest("配方「" + name + "」（技能 " + source + "）的预读无法展开成程序：" + err.Error())
 	}
 	// The recipe belongs to an authorized frozen Skill. Mount that same
 	// snapshot for Worker-native read; canvas prewarm never reads Skill text.
@@ -252,25 +253,25 @@ func (s *Service) cloudAgentApplyPreset(userID string, req *CloudAgentRequest, l
 		hasNodeTypes = false
 	}
 	if missing := cloudAgentPresetMissingTools(*preset, cloudAgentPresetPrewarmTools(commands, hasNodeTypes)); len(missing) > 0 {
-		return BadAuthRequest("配方「" + name + "」（技能 " + source + "）的预读工具不在它自己的 tools 清单里：" + strings.Join(missing, "、") + "。预读由服务端代跑，工具不在声明里模型也无法复核：请把它们加进 tools，或删掉对应的 prewarm/nodeTypes 条目")
+		return kernel.BadAuthRequest("配方「" + name + "」（技能 " + source + "）的预读工具不在它自己的 tools 清单里：" + strings.Join(missing, "、") + "。预读由服务端代跑，工具不在声明里模型也无法复核：请把它们加进 tools，或删掉对应的 prewarm/nodeTypes 条目")
 	}
 	// 契约二：tools 不能空。声明数没有单独上限——平台可编译全集本身即上界，
 	// 声明了全集之外的工具名会被契约三的存在性校验逐个点名拒绝。
 	declared := cloudAgentPresetToolNames(preset.Tools)
 	if len(declared) == 0 {
-		return BadAuthRequest("配方「" + name + "」（技能 " + source + "）的 tools 为空：至少要声明一个工具")
+		return kernel.BadAuthRequest("配方「" + name + "」（技能 " + source + "）的 tools 为空：至少要声明一个工具")
 	}
 	// 契约三：声明校验（平台存在性、只读写工具），站不住报具体原因。
 	req.PresetTools = cloudAgentOrderDeclaredTools(declared)
 	compiled, err := validateCloudAgentDeclaredTools(req)
 	if err != nil {
-		return BadAuthRequest("配方「" + name + "」（技能 " + source + "）无法生效：" + err.Error())
+		return kernel.BadAuthRequest("配方「" + name + "」（技能 " + source + "）无法生效：" + err.Error())
 	}
 	// 契约四：声明与预读工具必须真的能编译出来（受各工具既有门控约束，如 skill 工具
 	// 需要挂载技能、只读轮不暴露写工具）。缺了就报具体名字，绝不静默下发残缺工具集。
 	unavailable := cloudAgentUnavailablePresetTools(compiled, declared, cloudAgentPresetPrewarmTools(commands, hasNodeTypes))
 	if len(unavailable) > 0 {
-		return BadAuthRequest("配方「" + name + "」（技能 " + source + "）声明的工具在本轮编译不出来：" + strings.Join(unavailable, "、") + "。常见原因：未绑定画布、未挂载技能、模型不支持看图或内部只读配置禁用写工具")
+		return kernel.BadAuthRequest("配方「" + name + "」（技能 " + source + "）声明的工具在本轮编译不出来：" + strings.Join(unavailable, "、") + "。常见原因：未绑定画布、未挂载技能、模型不支持看图或内部只读配置禁用写工具")
 	}
 	// 预读并进本轮程序：配方声明的每条命令按原文顺序追加，语义重复的跳过
 	// （创建方已经声明过同一份正文就不读第二遍）。
@@ -281,7 +282,7 @@ func (s *Service) cloudAgentApplyPreset(userID string, req *CloudAgentRequest, l
 	for _, command := range commands {
 		merged, mergeErr := cloudAgentPrewarmProgramAppendCommand(string(req.Prewarm), command)
 		if mergeErr != nil {
-			return BadAuthRequest("配方「" + name + "」（技能 " + source + "）的预读程序无法合并：" + mergeErr.Error())
+			return kernel.BadAuthRequest("配方「" + name + "」（技能 " + source + "）的预读程序无法合并：" + mergeErr.Error())
 		}
 		if merged != string(req.Prewarm) {
 			appended++

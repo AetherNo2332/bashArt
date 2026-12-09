@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"yingce/backend/internal/kernel"
 
 	"gorm.io/gorm"
 	agentcontext "yingce/backend/internal/agent/context"
@@ -323,7 +324,7 @@ func (s *Service) failCloudAgentFirstStepAdmission(run *model.CloudAgentExecutio
 			return err
 		}
 		current.Status = "failed"
-		current.FailureMessage = truncateRunes(message, 1000)
+		current.FailureMessage = kernel.TruncateRunes(message, 1000)
 		current.CleanupPending = true
 		state.event(run.ID, "run_failed", map[string]any{"text": message, "reason": "first_step_admission_failed"})
 		return cloudAgentSave(current, state)

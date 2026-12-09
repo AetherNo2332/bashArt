@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"testing"
 
+	"yingce/backend/internal/database"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
+	taskapp "yingce/backend/internal/task/application"
 )
 
 func TestUnifiedVideoQuoteAndTaskUseResolvedProviderGeneration(t *testing.T) {
@@ -36,18 +39,40 @@ func TestUnifiedVideoQuoteAndTaskUseResolvedProviderGeneration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	quote, err := svc.QuoteLogicalModel(testGroupUserID(svc), logical.ID, ModelRequestIntent{Capability: "video"})
+	quote, err := quoteLogicalModelForTest(t, svc, testGroupUserID(svc), logical.ID, ModelRequestIntent{Capability: "video"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	routed, input, err := svc.resolveTaskModelSelection(testGroupUserID(svc), map[string]any{"mode": "video", "config": map[string]any{}}, logical.ID, "canvas_video", "", true)
+	// PrepareTask runs real admission and returns the complete owner state
+	// without persisting a task or reserving credits. Its storage checks need
+	// the full schema, unlike the route-only fixture used by other quote tests.
+	if err := db.AutoMigrate(database.Models()...); err != nil {
+		t.Fatal(err)
+	}
+	injectStorageTestRuntime(t, svc)
+	injectStep16TimelineTaskOwner(t, svc)
+	prepared, err := svc.TaskApplication.PrepareTask(testGroupUserID(svc), taskapp.TaskIntent{
+		Type: "canvas_video", Prompt: "Generate an aliased provider video", LogicalModelID: logical.ID,
+		Input: json.RawMessage(`{"mode":"video","config":{}}`),
+	}, taskapp.SubmissionAuthority{})
 	if err != nil {
+		t.Fatal(err)
+	}
+	routed, err := logicalmodel.DecodeRoutedState(prepared.Preparation.Routed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if routed == nil || prepared.Task == nil {
+		t.Fatal("prepared task must include its complete routed model state")
+	}
+	var input map[string]any
+	if err := logicalmodel.DecodeStateJSON(json.RawMessage(prepared.Task.InputJSON), &input); err != nil {
 		t.Fatal(err)
 	}
 	if routed.PriceTier != nil || input["config"].(map[string]any)["providerModelKey"] != upstream {
 		t.Fatalf("unified route did not preserve its provider model: %#v", input)
 	}
-	order, err := svc.taskBillingOrder("quote-user", &model.Task{
+	order, err := taskBillingOrderForTest(t, svc, "quote-user", &model.Task{
 		ID: "aliased-video-task", Type: "canvas_video", LogicalModelID: logical.ID,
 		LogicalModelRevisionID: revision.ID, RouteID: route.ID, ChannelModelID: channelModel.ID,
 	}, input)

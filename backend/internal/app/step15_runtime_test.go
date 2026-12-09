@@ -12,7 +12,9 @@ import (
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/assets/adminstorage"
 	"yingce/backend/internal/billing"
+	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/provider/videoprocessing"
 	"yingce/backend/internal/repository"
@@ -101,15 +103,35 @@ func (h step15TestProcessingModels) ProcessingModel(channel, key string) (videop
 	if err != nil {
 		return videoprocessing.ProcessingModel{}, videoprocessing.DeferModelLookupError(err)
 	}
-	metadata, ok := h.svc.protocolMetadata(string(item.Protocol))
+	registry := (channelFixtureRegistry{h.svc}).ProtocolRegistry()
+	adapter, ok := registry.Resolve(string(item.Protocol))
 	if !ok {
 		return videoprocessing.ProcessingModel{}, nil
 	}
+	metadata := adapter.Metadata()
 	value := videoprocessing.ProcessingModel{ProtocolID: string(item.Protocol), Name: metadata.Name, Processing: metadata.Kind.IsProcessing()}
 	if !value.Processing {
 		return value, nil
 	}
-	config, err := normalizedChannelModelCapability(item, h.svc.protocolRegistry())
+	if h.svc.ChannelRuntime == nil {
+		return value, channeladmin.ErrRuntimeUnavailable
+	}
+	raw, err := channeladmin.EncodeCatalogModels([]model.ChannelModel{*item})
+	if err != nil {
+		return value, err
+	}
+	var snapshots []json.RawMessage
+	if err := logicalmodel.DecodeStateJSON(raw, &snapshots); err != nil {
+		return value, err
+	}
+	if len(snapshots) != 1 {
+		return value, channeladmin.ErrRuntimeUnavailable
+	}
+	raw, err = h.svc.ChannelRuntime.NormalizedChannelModelCapabilityRaw(snapshots[0], registry)
+	var config *generation.ModelCapabilityConfig
+	if err == nil {
+		err = logicalmodel.DecodeStateJSON(raw, &config)
+	}
 	if err == nil && config != nil {
 		value.Video = config.Video
 	}
@@ -128,6 +150,9 @@ func injectStep15MediaTestRuntime(t *testing.T, svc *Service) *Service {
 	t.Helper()
 	if svc == nil || svc.repo == nil {
 		t.Fatal("media fixture requires repository")
+	}
+	if svc.ChannelRuntime == nil {
+		injectChannelTestRuntime(t, svc)
 	}
 	if svc.PlaybackRuntime == nil {
 		value, err := transcode.NewPlayback(svc.repo, svc.dataDir)

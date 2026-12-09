@@ -11,7 +11,7 @@ import (
 // 编译，不构成模型可见的兼容层。
 
 func (s *Service) cloudAgentModelList(userID string, intent *ModelRequestIntent) (any, error) {
-	access, err := s.userGroupAccess(userID)
+	access, err := s.ModelUserAccess(userID)
 	if err != nil {
 		return nil, err
 	}

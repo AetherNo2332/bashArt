@@ -50,7 +50,7 @@ func TestCanRunProviderTaskRequiresVideoConfig(t *testing.T) {
 }
 
 func TestProcessTaskRejectsVideoTaskWithoutProviderConfig(t *testing.T) {
-	svc := &Service{}
+	svc, _ := newTimelineTaskTestService(t)
 	_, _, err := svc.processTask(context.Background(), model.Task{
 		Type:      "video_generate",
 		InputJSON: `{"mode":"video","config":{"model":""}}`,
@@ -86,7 +86,8 @@ func TestValidateTaskType(t *testing.T) {
 }
 
 func TestProcessTaskRejectsUnknownType(t *testing.T) {
-	_, _, err := (&Service{}).processTask(context.Background(), model.Task{
+	svc, _ := newTimelineTaskTestService(t)
+	_, _, err := svc.processTask(context.Background(), model.Task{
 		Type:      "workflow_router",
 		InputJSON: `{}`,
 	})

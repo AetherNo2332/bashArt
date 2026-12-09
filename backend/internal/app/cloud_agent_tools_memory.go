@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/agentmemory/document"
 	"yingce/backend/internal/model"
@@ -46,16 +47,16 @@ func memoryCapacityDetailPayload(detail *document.CapacityDetail) map[string]any
 
 func (s *Service) cloudAgentHandleMemoryUpdate(_ *repository.Repository, userID, runID string, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
 	if state == nil {
-		return nil, BadAuthRequest("当前运行状态无效")
+		return nil, kernel.BadAuthRequest("当前运行状态无效")
 	}
 	if state.Request.readOnlyProfile {
-		return nil, BadAuthRequest("只读配置不能修改长期记忆")
+		return nil, kernel.BadAuthRequest("只读配置不能修改长期记忆")
 	}
 	if mode := strings.TrimSpace(state.Request.MemoryMode); mode == "" || mode == model.AgentMemoryDocumentModeOff {
-		return nil, BadAuthRequest("本轮没有开启长期记忆，不要调用 memory_update")
+		return nil, kernel.BadAuthRequest("本轮没有开启长期记忆，不要调用 memory_update")
 	}
 	if state.MemoryWriteCalls >= agentMemoryCallsPerRun {
-		return nil, BadAuthRequest(fmt.Sprintf("本轮修改记忆已达 %d 次上限；需要的修改请合并到一次调用里", agentMemoryCallsPerRun))
+		return nil, kernel.BadAuthRequest(fmt.Sprintf("本轮修改记忆已达 %d 次上限；需要的修改请合并到一次调用里", agentMemoryCallsPerRun))
 	}
 	var args struct {
 		Operations []agentMemoryOperation `json:"operations"`
@@ -65,7 +66,7 @@ func (s *Service) cloudAgentHandleMemoryUpdate(_ *repository.Repository, userID,
 		return nil, cloudAgentJSONArgumentError(err)
 	}
 	if utf8.RuneCountInString(args.Reason) > agentMemoryReasonMaxRunes {
-		return nil, BadAuthRequest(fmt.Sprintf("reason 不超过 %d 字", agentMemoryReasonMaxRunes))
+		return nil, kernel.BadAuthRequest(fmt.Sprintf("reason 不超过 %d 字", agentMemoryReasonMaxRunes))
 	}
 	if strings.TrimSpace(args.Reason) != "" {
 		if _, err := agentMemoryValidateText(args.Reason, "reason"); err != nil {
@@ -120,7 +121,7 @@ func (s *Service) writeCloudAgentMemory(userID, runID string, state *cloudAgentR
 		return document.WriteOutcome{}, nil, err
 	}
 	if state.Context.Memory.Source != "scope" {
-		return document.WriteOutcome{}, nil, BadAuthRequest("本轮未启用业务记忆")
+		return document.WriteOutcome{}, nil, kernel.BadAuthRequest("本轮未启用业务记忆")
 	}
 	if _, err := s.agentBusinessOwner(userID, state.Request); err != nil {
 		return document.WriteOutcome{}, nil, err

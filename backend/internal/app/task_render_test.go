@@ -116,8 +116,7 @@ func TestTimelineRenderFailsFastWhenSourceUnreadable(t *testing.T) {
 	task := seedRunningRenderTask(t, db, renderInputJSON(t, renderTestProject("resource:res-missing")))
 
 	t.Setenv(renderFfmpegEnv, "/no/such/ffmpeg")
-	w := newTaskWorkerCoordinator(svc)
-	if err := w.processTimelineRender(task, context.Background()); err != nil {
+	if err := svc.TimelineApplication.ProcessTimelineRender(task, context.Background()); err != nil {
 		t.Fatalf("process: want nil (task terminal handled internally), got %v", err)
 	}
 
@@ -148,7 +147,7 @@ func TestTimelineRenderCropsNearAspectAndWritesProvenance(t *testing.T) {
 	project.Clips[0].DurationMs = 1000
 	task := seedRunningRenderTask(t, db, renderInputJSON(t, project))
 
-	if err := newTaskWorkerCoordinator(svc).processTimelineRender(task, context.Background()); err != nil {
+	if err := svc.TimelineApplication.ProcessTimelineRender(task, context.Background()); err != nil {
 		t.Fatalf("process: %v", err)
 	}
 	var stored model.Task

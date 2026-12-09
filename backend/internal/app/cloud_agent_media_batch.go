@@ -12,8 +12,11 @@ import (
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/contract"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 )
+
+type pinnedLogicalRoute = logicalmodel.PinnedRoute
 
 // 批量生成：一次审批覆盖一组占位节点的收费生成。批准后由服务端执行器按并发提交、
 // 逐条回写画布，阶段结束（试跑完成或全部结束）再把结果交回 Agent。

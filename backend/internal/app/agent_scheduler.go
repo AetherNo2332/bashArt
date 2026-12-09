@@ -77,7 +77,7 @@ func (s *Service) recordCloudAgentOperationTimeoutReceipt(op *model.AgentToolOpe
 		if receipt := piToolReceipt(&state, op.TaskID, op.CallID); receipt != nil {
 			return &cloudAgentReceiptExistsError{}
 		}
-		cloudAgentRecordToolResult(current, &state, state.Calls[state.CallIndex], nil, BadAuthRequest("工具执行超时：本次调用未完成，如需继续请重新提交"))
+		cloudAgentRecordToolResult(current, &state, state.Calls[state.CallIndex], nil, kernel.BadAuthRequest("工具执行超时：本次调用未完成，如需继续请重新提交"))
 		if err := cloudAgentSave(current, &state); err != nil {
 			return err
 		}
@@ -111,7 +111,7 @@ func (s *Service) PiRuntimePhase(userID, runID, owner string, input PiRuntimePha
 		}
 	}
 	if err := agentscheduler.ValidatePhase(agentscheduler.PhaseRequest{Phase: input.Phase, Kind: input.Kind, WaitID: input.WaitID, Reason: input.Reason}); err != nil {
-		return BadAuthRequest("Invalid Agent runtime phase")
+		return kernel.BadAuthRequest("Invalid Agent runtime phase")
 	}
 	workerID, epoch, _, err := parsePiAgentLeaseOwner(owner)
 	if err != nil {
@@ -136,7 +136,7 @@ func (s *Service) PiWakeEventsForWorker(after int64, userScope string) ([]model.
 
 func (s *Service) PiCapacity(owner string, active, capacity int) error {
 	if err := agentscheduler.ValidateClaimCapacity(owner, active, capacity); err != nil {
-		return BadAuthRequest("Invalid Agent capacity")
+		return kernel.BadAuthRequest("Invalid Agent capacity")
 	}
 	return s.repo.AgentCapacity(owner, active, capacity)
 }
@@ -356,7 +356,7 @@ func (s *Service) startAgentToolOperations() {
 					if run.Status == "waiting_approval" {
 						continue
 					}
-					owner := s.workerID + ":" + newID()
+					owner := s.workerID + ":" + kernel.NewID()
 					claimed, err := s.repo.ClaimAgentToolOperation(operation.ID, owner)
 					if err != nil || !claimed {
 						continue

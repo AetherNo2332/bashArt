@@ -45,6 +45,7 @@ func TestChannelCostHTTPAuthorizationAndPublicProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := service.New(repository.New(db), t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	router := gin.New()
 	RegisterFinanceRoutes(router.Group("/api"), newFinanceTestPorts(svc))
 	RegisterModelCatalogRoutes(router.Group("/api"), testStep14HTTPPorts(svc).ModelCatalog)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -13,9 +14,9 @@ func cloudAgentMediaBatchResult(batch *cloudAgentMediaBatch) map[string]any {
 	failed := []string{}
 	for index, item := range batch.Items {
 		if item.Status == cloudAgentMediaBatchItemFailed {
-			label := fmt.Sprintf("#%d《%s》", index+1, truncateRunes(item.Title, 30))
+			label := fmt.Sprintf("#%d《%s》", index+1, kernel.TruncateRunes(item.Title, 30))
 			if item.Error != "" {
-				label += "：" + truncateRunes(item.Error, 40)
+				label += "：" + kernel.TruncateRunes(item.Error, 40)
 			}
 			failed = append(failed, label)
 		}
@@ -34,7 +35,7 @@ func cloudAgentMediaBatchResult(batch *cloudAgentMediaBatch) map[string]any {
 		if counts[cloudAgentMediaBatchItemCancelled] > 0 {
 			summary += fmt.Sprintf("，取消 %d", counts[cloudAgentMediaBatchItemCancelled])
 		}
-		result["summary"] = truncateRunes(summary, 600)
+		result["summary"] = kernel.TruncateRunes(summary, 600)
 		result["next"] = "结果已逐条回写画布节点。可用 canvas_inspect_image 抽查画面；失败或不满意的条目可在重试额度内调用 media_batch_control（action=retry）重跑，不会再次审批"
 	}
 	return result

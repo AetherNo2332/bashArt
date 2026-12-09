@@ -46,7 +46,7 @@ func TestPlatformRetryKeepsCostCap(t *testing.T) {
 	if err := f.db.Model(&model.ChannelModelPriceTier{}).Where("id = ?", "platform-tier").Updates(map[string]any{"unit_price_microcredits": 200_000, "price_version": 2}).Error; err != nil {
 		t.Fatal(err)
 	}
-	f.svc.invalidateRouteCatalog()
+	modelHostForTest(t, f.svc).ModelRuntime.InvalidateRouteCatalog()
 	before := platformCount(t, f.db, &model.BillingOrder{}, "user_id = ?", "user-a")
 	if _, err := p.Retry(context.Background(), caller, retried.TaskID); err == nil {
 		t.Fatal("retry above the authorized cap must be refused")
@@ -119,7 +119,7 @@ func TestPlatformQuoteStableAcrossDifferentPriceRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f.svc.invalidateRouteCatalog()
+	modelHostForTest(t, f.svc).ModelRuntime.InvalidateRouteCatalog()
 	p := f.svc.CreationPlatform()
 	caller := cp.Caller{UserID: "user-a"}
 	for attempt := 0; attempt < 24; attempt++ {

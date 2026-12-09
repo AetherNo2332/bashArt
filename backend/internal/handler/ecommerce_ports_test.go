@@ -11,6 +11,7 @@ import (
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
+	taskapp "yingce/backend/internal/task/application"
 )
 
 // The only legacy JSON conversion boundary for Step13 HTTP consumers.
@@ -204,7 +205,25 @@ func (h *testStep13HTTP) CreateEcommercePlanningTaskRaw(userID, projectID string
 		return nil, kernel.BadAuthRequest("任务请求包含多余 JSON 内容")
 	}
 	req.TraceID, req.RequestID = traceID, requestID
-	return h.Service.CreateEcommercePlanningTask(userID, projectID, req)
+	return step16TestCreateEcommercePlanningTask(h.Service, userID, projectID, req)
+}
+
+// Match the cmd task consumer: creative admission owns planning validation and
+// the installed task runtime owns quota, control binding and persistence.
+func step16TestCreateEcommercePlanningTask(svc *service.Service, user, project string, req service.CreateTaskRequest) (*model.Task, error) {
+	if svc == nil || svc.TaskApplication == nil || svc.EcommerceCreativeApplication == nil {
+		return nil, taskapp.ErrUnavailable
+	}
+	raw, err := json.Marshal(req.Input)
+	if err != nil {
+		return nil, err
+	}
+	raw, err = svc.EcommerceCreativeApplication.PreparePlanningAdmission(user, project, req.Type, raw)
+	if err != nil {
+		return nil, err
+	}
+	intent := taskapp.TaskIntent{ProjectID: project, Type: req.Type, Operation: req.Operation, Prompt: req.Prompt, Provider: req.Provider, Model: req.Model, LogicalModelID: req.LogicalModelID, RouteKind: req.RouteKind, IdempotencyKey: req.IdempotencyKey, ClientOperationID: req.ClientOperationID, Input: raw, TraceID: req.TraceID, RequestID: req.RequestID}
+	return svc.TaskApplication.CreateTask(user, intent, taskapp.SubmissionAuthority{})
 }
 
 var _ EcommerceSkillInstallPort = (*testStep13HTTP)(nil)

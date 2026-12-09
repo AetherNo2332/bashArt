@@ -51,7 +51,7 @@ func TestGeminiDeclaredUltrawideRatioSurvivesAdmissionAndProvider(t *testing.T) 
 					if err != nil {
 						t.Fatal(err)
 					}
-					if err := svc.ValidateTaskCapability(resolved); err != nil {
+					if err := validateModelCapabilityForTest(t, svc, resolved); err != nil {
 						t.Fatal(err)
 					}
 					raw, _ := json.Marshal(resolved)

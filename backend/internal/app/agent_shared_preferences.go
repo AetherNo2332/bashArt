@@ -32,7 +32,7 @@ func (s *Service) UpdateAgentSharedPreferences(userID string, prefs AgentSharedP
 		Language: prefs.Language, Tone: prefs.Tone, Verbosity: prefs.Verbosity, Format: prefs.Format, Revision: prefs.Revision,
 	})
 	if err != nil {
-		return AgentSharedPreferences{}, BadAuthRequest("共享偏好的语言、语气、详略、格式或 revision 无效")
+		return AgentSharedPreferences{}, kernel.BadAuthRequest("共享偏好的语言、语气、详略、格式或 revision 无效")
 	}
 	prefs.Language, prefs.Tone, prefs.Verbosity, prefs.Format = normalized.Language, normalized.Tone, normalized.Verbosity, normalized.Format
 	saved, err := s.repo.SaveAgentSharedPreferences(userID, prefs)

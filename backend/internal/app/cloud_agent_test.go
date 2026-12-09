@@ -355,7 +355,7 @@ func TestCloudAgentAdmissionAndContinuation(t *testing.T) {
 	if err := db.Model(&model.Task{}).Where("id = ?", run.ID).Update("status", model.TaskStatusFailed).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.taskLifecycle().retryTask("user", run.ID); err == nil || !strings.Contains(err.Error(), "Agent 重试需要新的幂等键") {
+	if _, err := s.TaskApplication.RetryTask("user", run.ID); err == nil || !strings.Contains(err.Error(), "Agent 重试需要新的幂等键") {
 		t.Fatalf("Agent task retry was not blocked: %v", err)
 	}
 }

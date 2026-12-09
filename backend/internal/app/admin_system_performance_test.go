@@ -96,10 +96,15 @@ func TestClearAdminRuntimeCacheRejectsUnknownScopeAndAuditsLocalClear(t *testing
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.AutoMigrate(&model.Task{}, &model.TaskTextDelta{}); err != nil {
+		t.Fatal(err)
+	}
+	attachTextReplayTestRuntime(t, svc)
 	for _, taskID := range []string{"task-1", "task-2"} {
-		if _, err := svc.textReplayReadCache.Get(context.Background(), textReplayCacheKey{userID: "user-1", taskID: taskID}, func(context.Context) (*TextReplayResult, int, error) {
-			return &TextReplayResult{}, 256, nil
-		}); err != nil {
+		if err := db.Create(&model.Task{ID: taskID, UserID: "user-1", Type: "canvas_text", Status: model.TaskStatusRunning}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.CachedTaskTextReplay(context.Background(), "user-1", taskID, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -114,7 +119,7 @@ func TestClearAdminRuntimeCacheRejectsUnknownScopeAndAuditsLocalClear(t *testing
 	if result.MemoryEntries != 3 {
 		t.Fatalf("memory entries = %d, want 3", result.MemoryEntries)
 	}
-	if remaining := svc.concurrencyReadCache.ClearAndCount() + svc.textReplayReadCache.ClearAndCount(); remaining != 0 {
+	if remaining := svc.concurrencyReadCache.ClearAndCount() + svc.TextReplayApplication.ClearReplayCache(); remaining != 0 {
 		t.Fatalf("host caches were not reset: %d entries remain", remaining)
 	}
 	var audit model.AdminAuditEvent

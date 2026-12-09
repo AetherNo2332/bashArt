@@ -37,6 +37,7 @@ func TestTaskMediaRecoveryHTTPAuthenticationAndOwnership(t *testing.T) {
 	}
 	router := gin.New()
 	svc := service.New(repository.New(db), t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	previous := runtimeService
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { ConfigureRuntime(previous) })

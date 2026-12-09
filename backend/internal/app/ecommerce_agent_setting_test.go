@@ -211,6 +211,6 @@ func seedEcommerceLogicalImageModel(t *testing.T, s *Service, db *gorm.DB) model
 			t.Fatal(err)
 		}
 	}
-	s.invalidateRouteCatalog()
+	modelHostForTest(t, s).ModelRuntime.InvalidateRouteCatalog()
 	return imageModel
 }

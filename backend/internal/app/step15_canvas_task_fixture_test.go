@@ -43,7 +43,7 @@ func (d *step15CanvasSubmitter) Prepare(ctx context.Context, p identity.Principa
 	}
 	ids := correlation.IDsFrom(ctx)
 	wire.TraceID, wire.RequestID = ids.TraceID, ids.RequestID
-	prepared, err := d.svc.PrepareCreationTask(p.OwnerID, wire, d.admission, req.CanvasID)
+	prepared, err := (step16CreationTasks{svc: d.svc}).PrepareCreationTask(p.OwnerID, wire, d.admission, req.CanvasID)
 	if err != nil {
 		return tasks.PreparedTask{}, err
 	}

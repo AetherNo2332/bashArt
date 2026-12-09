@@ -1,6 +1,9 @@
 package app
 
-import "testing"
+import (
+	"testing"
+	"yingce/backend/internal/provider/text"
+)
 
 func TestIsTextReplayTaskRequest(t *testing.T) {
 	cases := []struct {
@@ -18,7 +21,7 @@ func TestIsTextReplayTaskRequest(t *testing.T) {
 		{"replay nil", map[string]any{"replay": nil}, false},
 	}
 	for _, tc := range cases {
-		if got := isTextReplayTaskRequest(tc.input); got != tc.want {
+		if got := text.IsReplayRequest(tc.input); got != tc.want {
 			t.Errorf("%s: isTextReplayTaskRequest(%v) = %v, want %v", tc.name, tc.input, got, tc.want)
 		}
 	}

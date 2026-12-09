@@ -161,7 +161,7 @@ func TestValidateTaskCapabilityRejectsWorkflowPromptAboveConfiguredLimit(t *test
 		},
 	}
 
-	err := (&Service{}).ValidateTaskCapability(input)
+	err := validateModelCapabilityForTest(t, nil, input)
 
 	if err == nil || !strings.Contains(err.Error(), "完整提示词为 10001 个字符") {
 
@@ -578,7 +578,7 @@ func TestNormalizeVideoCapabilityAllowsOmittedResolution(t *testing.T) {
 
 	profile.DefaultResolution = ""
 
-	result, err := NormalizeModelCapabilityConfig("video", "newapi-channel-2", &generation.ModelCapabilityConfig{Version: 1, Video: profile})
+	result, err := NormalizeModelCapabilityConfigForModel("video", "newapi-channel-2", "", &generation.ModelCapabilityConfig{Version: 1, Video: profile})
 
 	if err != nil {
 

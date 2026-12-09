@@ -51,6 +51,7 @@ func TestCanvasHistoryHTTPContract(t *testing.T) {
 		CreatedAt: now.Add(-time.Hour), UpdatedAt: now,
 	}, `{"id":"history-canvas","title":"当前版本","revision":3,"nodes":[{"id":"current-secret","type":"text"}],"connections":[]}`)
 	svc := service.New(repository.New(db), t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	previous := runtimeService
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() {

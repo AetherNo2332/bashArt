@@ -46,10 +46,10 @@ func (s *Service) UpdateAgentSchedulerSetting(actor *model.User, input AgentSche
 	}
 	p := model.AgentSchedulerSetting{ID: 1, DispatchConcurrency: input.DispatchConcurrency, MaxResidentSessions: input.MaxResidentSessions, MaxResidentPerUser: input.MaxResidentPerUser, MaxResidentPerCanvas: input.MaxResidentPerCanvas, UpdatedBy: actor.ID}
 	if input.ExpectedRevision < 0 {
-		return nil, BadAuthRequest("Invalid config revision")
+		return nil, kernel.BadAuthRequest("Invalid config revision")
 	}
 	if err := model.ValidateAgentSchedulerSetting(p); err != nil {
-		return nil, BadAuthRequest(err.Error())
+		return nil, kernel.BadAuthRequest(err.Error())
 	}
 	audit, err := newAdminAuditEvent(actor, "agent_scheduler.update", "agent_scheduler_setting", "1", "更新 Agent 调度配置", input)
 	if err != nil {
@@ -90,7 +90,7 @@ func (s *Service) PiCapacityReport(owner string, p model.AgentCapacityReport) er
 		Readiness: p.Readiness, ReadinessReason: p.ReadinessReason, AppliedConfigRevision: p.AppliedConfigRevision,
 	}
 	if !agentscheduler.ValidCapacityReport(owner, report) {
-		return BadAuthRequest("Invalid Agent capacity")
+		return kernel.BadAuthRequest("Invalid Agent capacity")
 	}
 	return s.repo.AgentCapacityReport(owner, p)
 }

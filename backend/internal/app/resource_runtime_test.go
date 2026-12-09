@@ -252,13 +252,31 @@ func newResourceTestRuntime(repo *repository.Repository, svc *Service, dataDir s
 	if svc == nil || repo == nil || svc.Platform() == nil || svc.StorageApplication == nil || svc.Canvas() == nil {
 		return nil, resource.ErrUnavailable
 	}
+	if svc.GeneratedMediaFallback == nil {
+		fallback, err := resource.NewGeneratedFallback(repo, dataDir, func(ctx context.Context, row *model.Resource, body io.Reader) (string, error) {
+			if svc.ResourceService == nil {
+				return "", resource.ErrUnavailable
+			}
+			setting, err := svc.ResourceService.OSSSettingForResource(row.UserID, row)
+			if err != nil {
+				return "", err
+			}
+			return putOSSObjectContext(ctx, svc.StorageSettingWithRuntimePolicy(setting), row.ObjectKey, row.MimeType, row.Size, body)
+		}, svc.ProjectLog)
+		if err != nil {
+			return nil, err
+		}
+		svc.GeneratedMediaFallback = fallback
+	}
 	runtime, err := resource.New(resource.Dependencies{
 		Store: newResourceTestStore(repo, svc), Settings: resourceTestSettings{repo: repo, host: svc}, Quota: resourceTestQuota{host: svc}, Policy: resourceTestPolicy{host: svc},
 		Locker: svc.ResourceStorageLocker(), Worker: svc.WorkerRuntime(), DataDir: dataDir, WorkerID: svc.ResourceWorkerID(),
 		SigningKey: svc.ResourceSigningKey, RuntimeSetting: svc.StorageSettingWithRuntimePolicy, OpenPlayback: svc.OpenResourcePlaybackRange,
 		StartPlayback: svc.MaybeStartPlaybackTranscode, Activity: svc.RecordResourceActivity, AppearanceReferences: svc.ResourceAppearanceReferences,
 		CleanupAnnouncementDrafts: func() { svc.AnnouncementSupport.CleanupStaleAnnouncementImageDrafts() }, DeleteArchivedAsset: svc.Canvas().DeleteUserAsset,
-		RecordStorageResult: svc.RecordResourceStorageResult, LogAPICall: svc.LogAPICall, PutObjectContext: func(ctx context.Context, setting storage.Settings, key, mime string, size int64, body io.Reader) (string, error) {
+		RecordStorageResult: func(key string, err error) {
+			svc.GeneratedMediaFallback.RecordResourceStorageResult(key, err)
+		}, LogAPICall: svc.LogAPICall, PutObjectContext: func(ctx context.Context, setting storage.Settings, key, mime string, size int64, body io.Reader) (string, error) {
 			return putOSSObjectContext(ctx, setting, key, mime, size, body)
 		},
 		GetOriginObjectRange: func(setting storage.Settings, key, header string) (*storage.ObjectStream, error) {

@@ -192,7 +192,7 @@ func (s *Service) piModelStepGate(run *model.CloudAgentExecution, state *cloudAg
 		return kernel.Forbidden(message)
 	}
 	if len(request.Canonical.Messages) == 0 || len(request.Canonical.Messages) > 500 || len(request.Canonical.SystemPrompt) > 128<<10 {
-		return BadAuthRequest("Pi 模型上下文无效")
+		return kernel.BadAuthRequest("Pi 模型上下文无效")
 	}
 	return nil
 }
@@ -309,7 +309,7 @@ func (s *Service) piModelStepTaskInput(run *model.CloudAgentExecution, state *cl
 	state.cloudAgentSettleImageDelivery(deliveredNodes, len(deliveredNodes))
 	remaining := int64(math.Floor(state.Request.Budget.MaxCredits * float64(billing.CreditScale)))
 	if remaining <= 0 {
-		return nil, cloudAgentContextBudget{}, BadAuthRequest("Agent 累计预算已耗尽")
+		return nil, cloudAgentContextBudget{}, kernel.BadAuthRequest("Agent 累计预算已耗尽")
 	}
 	stepThinking := cloudAgentThinkingLevel(state.Policy.ReasoningMode, state.ForceThinkingOff)
 	stepOutputTokens := cloudAgentStepOutputBudget(state.StepLimits, state.BoostStepOutputBudget)

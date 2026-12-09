@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
@@ -51,7 +52,7 @@ func notifyTestService(t *testing.T) (*Service, *gorm.DB) {
 // 该接线测试确认通知抵达现有日志入口：重试为 warn、恢复为 info。
 func TestVideoPollNotifyWritesTaskLog(t *testing.T) {
 	s, db := notifyTestService(t)
-	ctx := context.WithValue(context.Background(), providerAnalyticsKey{}, providerAnalyticsContext{Service: s, UserID: "user", TaskID: "task-1"})
+	ctx := generation.WithExecution(context.Background(), generation.ExecutionMetadata{UserID: "user", TaskID: "task-1"}, generation.Effects{Lifecycle: step16TestLifecycleEffects{s}})
 	notifyTaskVideoPollEvent(ctx, "task-1", videoPollEventRetrying, errors.New("upstream 502"))
 	notifyTaskVideoPollEvent(ctx, "task-1", videoPollEventRecovered, nil)
 	var logs []model.TaskLog

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
 	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
@@ -28,7 +30,7 @@ func (s *Service) executeCloudAgentMediaCall(run *model.CloudAgentExecution, sta
 func (s *Service) completeCloudAgentLegacyMediaCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
 	task, err := s.repo.TaskForUser(run.UserID, state.MediaTaskID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return s.cloudAgentMediaError(run, state, "completion", true, true, BadAuthRequest("媒体任务不存在或已失去归属，结果未回写画布"))
+		return s.cloudAgentMediaError(run, state, "completion", true, true, kernel.BadAuthRequest("媒体任务不存在或已失去归属，结果未回写画布"))
 	}
 	if err != nil {
 		return err
@@ -63,7 +65,7 @@ func (s *Service) cloudAgentLegacyMediaTarget(run *model.CloudAgentExecution, st
 		NodeID string `json:"nodeId"`
 	}
 	if err := json.Unmarshal([]byte(call.Function.Arguments), &target); err != nil {
-		return "", s.cloudAgentMediaError(run, state, "completion", true, true, BadAuthRequest("已提交媒体任务的目标记录无效"))
+		return "", s.cloudAgentMediaError(run, state, "completion", true, true, kernel.BadAuthRequest("已提交媒体任务的目标记录无效"))
 	}
 	if target.NodeID == "" {
 		var submitted struct {
@@ -77,16 +79,16 @@ func (s *Service) cloudAgentLegacyMediaTarget(run *model.CloudAgentExecution, st
 		target.NodeID = submitted.Metadata.NodeID
 	}
 	if validateCloudAgentID(target.NodeID, "生成节点ID", 80) != nil {
-		return "", s.cloudAgentMediaError(run, state, "completion", true, true, BadAuthRequest("已提交媒体任务的目标节点记录无效，未回写画布"))
+		return "", s.cloudAgentMediaError(run, state, "completion", true, true, kernel.BadAuthRequest("已提交媒体任务的目标节点记录无效，未回写画布"))
 	}
 	return target.NodeID, nil
 }
 
-func commitCloudAgentLegacyMediaCompletion(repo *repository.Repository, current *model.CloudAgentExecution, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, task *model.Task, targetNodeID string, policy RuntimePolicySetting) error {
+func commitCloudAgentLegacyMediaCompletion(repo *repository.Repository, current *model.CloudAgentExecution, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, task *model.Task, targetNodeID string, policy platform.RuntimePolicySetting) error {
 	_, _, beforeJSON, readErr := canvasDocumentMapWithJSON(repo, run.UserID, state.Request.CanvasID)
 	nodeID, writeErr := completeCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, targetNodeID, task, policy)
 	if writeErr != nil {
-		var appErr *AppError
+		var appErr *kernel.AppError
 		if !errors.Is(writeErr, gorm.ErrRecordNotFound) && !(errors.As(writeErr, &appErr) && (appErr.Status == 400 || appErr.Status == 409)) {
 			return writeErr // Retry persistence, never resubmit the billed generation.
 		}
@@ -140,21 +142,21 @@ func cloudAgentLegacyMediaOutcome(state *cloudAgentRuntime, task *model.Task, ta
 	generationMessage := ""
 	writebackMessage, writebackReason := "", ""
 	if task.Status != model.TaskStatusSucceeded {
-		generationMessage = truncateRunes(cloudAgentSafeMediaTaskError(task), 90)
+		generationMessage = kernel.TruncateRunes(cloudAgentSafeMediaTaskError(task), 90)
 		if !cloudAgentSafeUserMessage(generationMessage) {
 			generationMessage = "媒体任务未成功"
 		}
 		result["generationError"] = generationMessage
-		toolErr = BadAuthRequest("媒体任务未成功：" + generationMessage + "；请在任务中心查看任务详情，不会自动重试收费生成")
+		toolErr = kernel.BadAuthRequest("媒体任务未成功：" + generationMessage + "；请在任务中心查看任务详情，不会自动重试收费生成")
 		result["summary"] = "媒体任务未成功；任务记录保留在任务中心"
 		if task.Status == model.TaskStatusSubmissionUncertain {
 			// 上游可能已接单并计费：回执归类为不可重试，要求先核对原提交，不能重新生成。
-			toolErr = canvasruntime.NewMediaAdmissionError("submission_uncertain", targetNodeID, task.ID, BadAuthRequest("上游接单状态尚未确认，请核对原任务；不会自动重试收费生成"))
+			toolErr = canvasruntime.NewMediaAdmissionError("submission_uncertain", targetNodeID, task.ID, kernel.BadAuthRequest("上游接单状态尚未确认，请核对原任务；不会自动重试收费生成"))
 			result["summary"] = "上游接单状态待核对；任务记录保留在任务中心"
 		}
 	}
 	if writeErr != nil {
-		writebackMessage = truncateRunes(cloudAgentSafeToolError(writeErr), 60)
+		writebackMessage = kernel.TruncateRunes(cloudAgentSafeToolError(writeErr), 60)
 		writebackReason = "canvas_writeback_failed"
 		var writeback *cloudAgentMediaWritebackError
 		if errors.As(writeErr, &writeback) {
@@ -165,7 +167,7 @@ func cloudAgentLegacyMediaOutcome(state *cloudAgentRuntime, task *model.Task, ta
 		if generationMessage != "" {
 			message = "媒体任务未成功：" + generationMessage + "；任务状态也未回写画布：" + writebackMessage
 		}
-		toolErr = BadAuthRequest(message + "。请在任务中心查看详情，不会自动重试收费生成")
+		toolErr = kernel.BadAuthRequest(message + "。请在任务中心查看详情，不会自动重试收费生成")
 		result["summary"] = "画布回写未完成；任务记录保留在任务中心"
 	}
 	if task.Status == model.TaskStatusSucceeded && writeErr == nil {
@@ -213,4 +215,9 @@ func cloudAgentLegacyBlockingMedia(state *cloudAgentRuntime) bool {
 	return state.MediaTaskID != "" && len(state.PendingGenerations) == 0 && cloudAgentPendingGenerationIndex(state, state.MediaTaskID) < 0 &&
 		state.CallIndex >= 0 && state.CallIndex < len(state.Calls) && state.Calls[state.CallIndex].Function.Name == "generate_media" &&
 		!cloudAgentCallHasResult(state, state.Calls[state.CallIndex].ID)
+}
+
+// Agent writeback diagnostics retain the Agent-specific safe error renderer.
+func recordTaskWritebackDiagnostic(task *model.Task, nodeID, outcome, reason string, cause error) {
+	taskmod.RecordWritebackDiagnostic(task, nodeID, outcome, reason, cause, cloudAgentSafeToolError)
 }

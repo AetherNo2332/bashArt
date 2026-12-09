@@ -38,7 +38,7 @@ func (s *Service) isolatedAgentSkillSelection(draft *cloudAgentRunDraft) ([]skil
 			if slices.Contains(draft.definition.SkillIDs, id) || slices.ContainsFunc(selected, func(item skills.SkillSelectionItem) bool {
 				return item.SkillID == id && item.Source != skills.SkillSourceUser
 			}) {
-				return nil, BadAuthRequest("不能卸载 Agent 配置要求的默认技能：" + id)
+				return nil, kernel.BadAuthRequest("不能卸载 Agent 配置要求的默认技能：" + id)
 			}
 		}
 		selected = slices.DeleteFunc(selected, func(item skills.SkillSelectionItem) bool {
@@ -63,7 +63,7 @@ func validateCloudAgentSkillMount(previous []cloudAgentSkill, request CloudAgent
 	added, removed := cloudAgentSkillMountDiff(ids, request.SkillIDs)
 	change := request.SkillMountChange
 	if !cloudAgentStringSetContains(added, change.Added) || !cloudAgentStringSetContains(removed, change.Removed) {
-		return BadAuthRequest("挂载变更事件与上一轮的技能选择不一致，请刷新会话后重试")
+		return kernel.BadAuthRequest("挂载变更事件与上一轮的技能选择不一致，请刷新会话后重试")
 	}
 	return nil
 }
@@ -81,7 +81,7 @@ func (s *Service) validateCloudAgentDraftSkillMount(draft *cloudAgentRunDraft, p
 			return err
 		}
 		if kernel.FirstNonEmpty(origin.ConversationID, origin.ID) != kernel.FirstNonEmpty(parent.ConversationID, parent.ID) {
-			return BadAuthRequest("技能挂载变更不属于当前会话")
+			return kernel.BadAuthRequest("技能挂载变更不属于当前会话")
 		}
 		state, err = cloudAgentDecode(origin)
 		if err != nil {
@@ -225,7 +225,7 @@ func (s *Service) cloudAgentUserSkillItem(userID, id string) (skills.SkillSelect
 		return skills.SkillSelectionItem{}, err
 	}
 	if !detail.IsAdded || detail.Status != 1 {
-		return skills.SkillSelectionItem{}, BadAuthRequest("只能使用用户技能库中已安装且启用的技能")
+		return skills.SkillSelectionItem{}, kernel.BadAuthRequest("只能使用用户技能库中已安装且启用的技能")
 	}
 	return skills.SkillSelectionItem{
 		SkillID: id, VersionID: detail.VersionID,
@@ -298,7 +298,7 @@ func (s *Service) freezeRunSkillSnapshots(userID string, resolved []skills.Skill
 			continue
 		}
 		if item.Source != skills.SkillSourceGlobal {
-			return nil, BadAuthRequest("技能来源已停用，请通过默认技能或本轮 Skills 重新选择")
+			return nil, kernel.BadAuthRequest("技能来源已停用，请通过默认技能或本轮 Skills 重新选择")
 		}
 		version, err := s.repo.SkillVersion(item.VersionID)
 		if err != nil {

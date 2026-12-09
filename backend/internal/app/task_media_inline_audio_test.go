@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ func TestMediaRecoveryStagesInlineAudioDataURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	mp3 := silentMP3Frames(3)
-	ctx := context.WithValue(withProviderAnalytics(context.Background(), s, *task), mediaExecutionTaskKey{}, *task)
+	ctx := withProviderAnalytics(context.Background(), s, *task)
 	result, handled, failure := recoverProtocolMedia(ctx, providerConfig{}, "audio", []protocol.MediaReference{
 		{DataURL: dataURL("audio/mpeg", mp3), MIMEType: "audio/mpeg"},
 	})
@@ -50,7 +51,7 @@ func TestMediaRecoveryStagesInlineAudioDataURL(t *testing.T) {
 	if item["mimeType"] != "audio/mpeg" {
 		t.Fatalf("stored audio mime = %#v", item["mimeType"])
 	}
-	if bytes, ok := item["bytes"].(int64); !ok || bytes != int64(len(mp3)) {
+	if bytes, ok := item["bytes"].(json.Number); !ok || bytes.String() != strconv.Itoa(len(mp3)) {
 		t.Fatalf("stored audio bytes = %#v", item["bytes"])
 	}
 }

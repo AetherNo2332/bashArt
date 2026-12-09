@@ -10,6 +10,7 @@ import (
 	previsagent "yingce/backend/internal/canvas/agentadapter/previs"
 	previs "yingce/backend/internal/canvas/previs"
 	cpapp "yingce/backend/internal/creationplatform/application"
+	"yingce/backend/internal/platform"
 
 	agentread "yingce/backend/internal/agent/read"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -120,10 +121,10 @@ func (s *Service) SubmitCloudAgentDirectorPreview(userID, runID, requestID, vide
 		return notFound
 	}
 	if (videoResourceID == "") == (errorMessage == "") {
-		return BadAuthRequest("videoResourceId 与 error 必须且只能提供一个")
+		return kernel.BadAuthRequest("videoResourceId 与 error 必须且只能提供一个")
 	}
 	if utf8.RuneCountInString(errorMessage) > cloudAgentDirectorPreviewErrorMax || strings.ContainsAny(errorMessage, "\x00\r\n") {
-		return BadAuthRequest("error 无效")
+		return kernel.BadAuthRequest("error 无效")
 	}
 	defer s.wakeAgentTools()
 	// 工具推进可能同时在写同一运行；revision 冲突时重读后再试，避免把并发误报给浏览器。
@@ -155,13 +156,13 @@ func (s *Service) submitCloudAgentDirectorPreviewOnce(userID, runID, requestID, 
 	if videoResourceID != "" {
 		resource, err := s.repo.ResourceForUser(userID, videoResourceID)
 		if err != nil || resource == nil || resource.Status != model.ResourceStatusReady || resource.Size <= 0 || !strings.HasPrefix(resource.MimeType, "video/") {
-			return BadAuthRequest("预演视频资源不存在、未就绪或不属于当前账号")
+			return kernel.BadAuthRequest("预演视频资源不存在、未就绪或不属于当前账号")
 		}
 		result = cloudAgentDirectorPreviewReceipt(preview, "completed")
 		result["videoResourceId"] = resource.ID
 		result["text"] = "导演台已在浏览器视口录制白模预演并保存为视频资源"
 	} else {
-		toolErr = BadAuthRequest("导演台预演录制失败：" + errorMessage)
+		toolErr = kernel.BadAuthRequest("导演台预演录制失败：" + errorMessage)
 	}
 	return s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		state.DirectorPreview = nil
@@ -231,7 +232,7 @@ func cloudAgentDirectorRead(repo *repository.Repository, userID, canvasID string
 func prepareCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall) (*cloudAgentDirectorPlan, error) {
 	return canvasDirectorRules.PrepareMutation(repo, userID, canvasID, runID, call)
 }
-func applyCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall, policy RuntimePolicySetting, recorder cloudAgentMutationRecorder) (*cloudAgentDirectorPlan, any, error) {
+func applyCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder cloudAgentMutationRecorder) (*cloudAgentDirectorPlan, any, error) {
 	plan, raw, err := canvasDirectorRules.ApplyMutation(repo, userID, canvasID, runID, call, canvasRuleWriter{policy}, recorder)
 	if err != nil {
 		return nil, nil, err

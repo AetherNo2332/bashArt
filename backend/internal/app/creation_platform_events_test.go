@@ -9,6 +9,7 @@ import (
 
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
+	taskapp "yingce/backend/internal/task/application"
 )
 
 func platformEvents(t *testing.T, p cp.Platform, caller cp.Caller, query cp.EventQuery) cp.EventPage {
@@ -60,8 +61,13 @@ func TestPlatformEventsResumeAndReplay(t *testing.T) {
 		cursor := submitted.NextCursor
 
 		// 进程重启：新的 Service 只共享数据库，worker 完成任务。
-		restarted := &Service{repo: f.svc.repo, dataDir: f.svc.dataDir, activeCancels: f.svc.activeCancels, coordinator: f.svc.coordinator}
+		restarted := &Service{repo: f.svc.repo, dataDir: f.svc.dataDir, coordinator: f.svc.coordinator}
 		injectFinanceTestRuntime(t, restarted)
+		injectStep16TimelineTaskOwner(t, restarted)
+		if restarted.TaskApplication == f.svc.TaskApplication {
+			t.Fatal("process restart must construct a new task cancellation owner")
+		}
+		injectCanvasCreationTestRuntime(t, restarted)
 		f.svc = restarted
 		f.runQueued(t)
 		p = restarted.CreationPlatform()
@@ -243,7 +249,7 @@ func checkpointExhaust(t *testing.T, f *platformImageFixture, taskID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkpoint.Attempts = len(mediaRecoveryDelays)
+	checkpoint.Attempts = taskapp.MediaRecoveryAttemptLimit
 	if err := f.svc.saveMediaCheckpoint(task, checkpoint, "download"); err != nil {
 		t.Fatal(err)
 	}

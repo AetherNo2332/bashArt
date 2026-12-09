@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -77,7 +79,7 @@ func (s *Service) admitCloudAgentMedia(run *model.CloudAgentExecution, state *cl
 }
 
 // submitCloudAgentAutoMedia 是 auto 模式的媒体生成：服务端已准入，写入草稿和报价后直接提交任务，不经审批。
-func (s *Service) submitCloudAgentAutoMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, policy RuntimePolicySetting, media *cloudAgentMediaAdmission) error {
+func (s *Service) submitCloudAgentAutoMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, policy platform.RuntimePolicySetting, media *cloudAgentMediaAdmission) error {
 	plan := media.plan
 	if plan.Prepared != nil {
 		// The draft and quote were already checkpointed. Reuse them after a
@@ -132,7 +134,7 @@ func (s *Service) enqueueLatestCloudAgentTask(run *model.CloudAgentExecution, me
 
 // writeCloudAgentMediaDraft 在检查点事务里创建媒体草稿节点，按写入后的画布刷新快照哈希并改写调用参数，
 // 让审批、报价和最终提交校验同一份调用。返回写入后的画布文档。
-func writeCloudAgentMediaDraft(repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, call *cloudAgentCall, plan *cloudAgentMediaPlan, policy RuntimePolicySetting) (map[string]any, error) {
+func writeCloudAgentMediaDraft(repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, call *cloudAgentCall, plan *cloudAgentMediaPlan, policy platform.RuntimePolicySetting) (map[string]any, error) {
 	if err := createCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, plan, nil, policy, cloudAgentCanvasEventRecorder(run.ID, state)); err != nil {
 		return nil, err
 	}
@@ -155,7 +157,7 @@ func writeCloudAgentMediaDraft(repo *repository.Repository, run *model.CloudAgen
 }
 
 // checkpointCloudAgentWriteApproval 在检查点事务里准备审批预览（媒体先写草稿和报价），记录审批并挂起运行。
-func (s *Service) checkpointCloudAgentWriteApproval(current *model.CloudAgentExecution, repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, policy RuntimePolicySetting, media *cloudAgentMediaAdmission, models ...*cloudAgentNodeModels) error {
+func (s *Service) checkpointCloudAgentWriteApproval(current *model.CloudAgentExecution, repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, policy platform.RuntimePolicySetting, media *cloudAgentMediaAdmission, models ...*cloudAgentNodeModels) error {
 	var preview cloudAgentApprovalPreview
 	var preparedMedia *cloudAgentPreparedMedia
 	modelName := ""
@@ -284,7 +286,7 @@ func failCloudAgentApprovalPreview(current *model.CloudAgentExecution, run *mode
 		cloudAgentToolResult(run.ID, state, call, nil, mutationErr)
 		return cloudAgentSave(current, state)
 	}
-	var appErr *AppError
+	var appErr *kernel.AppError
 	if errors.As(mutationErr, &appErr) && appErr != nil {
 		return failCloudAgentAdmission(current, state, run.ID, mutationErr)
 	}

@@ -45,6 +45,7 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 		}
 	}
 	svc := service.New(repository.New(db), t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	t.Cleanup(func() { _ = svc.Close() })
 	// 写接口先经过限流协调器；本用例自行配置，不依赖同进程其它用例遗留的全局状态。
 	previous := runtimeService

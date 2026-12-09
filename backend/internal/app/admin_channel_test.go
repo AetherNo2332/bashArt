@@ -1154,7 +1154,7 @@ func TestValidateTaskCapabilityFixesSingleResolutionSKU(t *testing.T) {
 		},
 	}
 
-	if err := svc.ValidateTaskCapability(input); err != nil {
+	if err := validateModelCapabilityForTest(t, svc, input); err != nil {
 
 		t.Fatal(err)
 

@@ -36,11 +36,13 @@ func newStep15CreationRuntime(repo *repository.Repository, svc *Service, run *cp
 	}
 	slot := &step15GenerationSlot{}
 	core := cp.NewService(platformSubmissions{repo, svc}, platformTasks{repo, svc}, platformEventStore{repo, svc}, platformControl{repo, svc}, platformAccounts{repo, svc}, slot)
-	gen, e := cpapp.NewGenerationRuntime(cpapp.GenerationOptions{Store: step15GenerationStore{repo}, Prepare: svc, Commit: svc, Catalog: svc, References: cp.NewReferenceService(step15PlatformResources{repo}), Secrets: svc, Core: core, Workbench: step15Workbench{svc, repo}})
+	ports := step16CreationTasks{svc: svc}
+	gen, e := cpapp.NewGenerationRuntime(cpapp.GenerationOptions{Store: step15GenerationStore{repo}, Prepare: ports, Commit: ports, Catalog: step16CreationCatalog{svc}, References: cp.NewReferenceService(step15PlatformResources{repo}), Secrets: svc, Core: core, Workbench: step15Workbench{svc, repo}})
 	if e != nil {
 		return nil, e
 	}
 	slot.GenerationGateway = gen
+	svc.CreationCatalog = step16CreationCatalog{svc}
 	start := func() {
 		svc.WorkerRuntime().GoLoop(func(ctx context.Context) {
 			ticker := time.NewTicker(time.Hour)

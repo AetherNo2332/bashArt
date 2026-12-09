@@ -124,6 +124,12 @@ func TestPluginsForUserKeepsOfficialApplicationsAndHidesManagedPlugins(t *testin
 		{Source: "bundled", Metadata: protocol.Metadata{ID: WorkflowPluginRunningHub, Name: "官方应用", Version: "1"}},
 	}, nil)
 
+	plugins, err := newStep16PluginApplication(svc.repo, svc, svc.pluginRuntime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.PluginApplication = plugins
+
 	visibleToUser, err := svc.PluginsForUser(&model.User{ID: "user-1", Role: model.UserRoleUser})
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +207,7 @@ func TestTaskBillingOrderSkipsPricingWhenCreditsDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	order, err := svc.taskBillingOrder("user-1", &model.Task{ID: "task-1"}, map[string]any{"config": map[string]any{"channelId": "missing", "model": "missing"}})
+	order, err := taskBillingOrderForTest(t, svc, "user-1", &model.Task{ID: "task-1"}, map[string]any{"config": map[string]any{"channelId": "missing", "model": "missing"}})
 	if err != nil {
 		t.Fatal(err)
 	}

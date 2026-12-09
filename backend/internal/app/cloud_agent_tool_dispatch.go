@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/platform"
 
 	"yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/kernel"
@@ -56,7 +57,7 @@ func cloudAgentCallWithServerToken(state *cloudAgentRuntime, call cloudAgentCall
 	}
 	value := state.ServerSnapshotHashes[tokenKey]
 	if value == "" {
-		return call, canvasruntime.NewFieldArgumentError(canvasruntime.NewArgumentError(BadAuthRequest(cloudAgentRereadTargetMessage)), "target", "reread_required")
+		return call, canvasruntime.NewFieldArgumentError(canvasruntime.NewArgumentError(kernel.BadAuthRequest(cloudAgentRereadTargetMessage)), "target", "reread_required")
 	}
 	args[key] = value
 	encoded, err := json.Marshal(args)
@@ -236,7 +237,7 @@ type cloudAgentToolCheckpoint struct {
 	state   *cloudAgentRuntime
 	call    cloudAgentCall
 	allowed bool
-	policy  RuntimePolicySetting
+	policy  platform.RuntimePolicySetting
 	outside cloudAgentToolOutsideReads
 	repo    *repository.Repository
 	// finishContinuation/finishBatch 是本次 finish_run 通过闸门后要登记的生成续接。
@@ -322,7 +323,7 @@ func (s *Service) runCloudAgentCheckpointTool(tc *cloudAgentToolCheckpoint, curr
 	}
 	if !tc.allowed {
 		_, message := cloudAgentUnadvertisedToolAdmission(tc.state, tc.call.Function.Name)
-		return cloudAgentToolOutcome{toolErr: BadAuthRequest(message)}
+		return cloudAgentToolOutcome{toolErr: kernel.BadAuthRequest(message)}
 	}
 	if outcome, ok := runCloudAgentCanvasWriteTool(tc, repo, s); ok {
 		return outcome
@@ -333,7 +334,7 @@ func (s *Service) runCloudAgentCheckpointTool(tc *cloudAgentToolCheckpoint, curr
 // cloudAgentSkillReadChannelRejection 是对错误通道 read 调用的可纠正拒绝：既说明
 // read 的实际职责，也点名本轮可用的具名工具。
 func cloudAgentSkillReadChannelRejection() error {
-	return canvasruntime.NewArgumentError(BadAuthRequest(
+	return canvasruntime.NewArgumentError(kernel.BadAuthRequest(
 		"read 只读取本轮已授权 Skill 的文本文件，不接受业务内容路径；画布正文用 canvas_read_content，看图用 canvas_inspect_image，短剧分集用 drama_read_episode"))
 }
 
@@ -456,8 +457,8 @@ func (s *Service) settleCloudAgentToolResult(tc *cloudAgentToolCheckpoint, curre
 	if errors.As(toolErr, &readLoopErr) {
 		cloudAgentRecordToolResult(current, state, call, result, toolErr)
 		current.Status = "failed"
-		current.FailureMessage = truncateRunes(readLoopErr.Error(), 1000)
-		cloudAgentDropInterjections(run.ID, "本轮已结束："+truncateRunes(current.FailureMessage, 120), state)
+		current.FailureMessage = kernel.TruncateRunes(readLoopErr.Error(), 1000)
+		cloudAgentDropInterjections(run.ID, "本轮已结束："+kernel.TruncateRunes(current.FailureMessage, 120), state)
 		reason := readLoopErr.Reason()
 		state.event(run.ID, "run_failed", map[string]any{
 			"text": current.FailureMessage, "reason": reason,

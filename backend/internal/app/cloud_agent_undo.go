@@ -42,13 +42,13 @@ type cloudAgentUndoEntry struct {
 // generation tasks are never undone, cancelled or refunded here.
 func (s *Service) UndoCloudAgentRun(userID, runID, reason string) (*CloudAgentUndoResult, error) {
 	if strings.TrimSpace(userID) == "" {
-		return nil, Unauthorized("请先登录")
+		return nil, kernel.Unauthorized("请先登录")
 	}
 	if strings.TrimSpace(runID) == "" {
-		return nil, BadAuthRequest("缺少 Agent 运行 ID")
+		return nil, kernel.BadAuthRequest("缺少 Agent 运行 ID")
 	}
 	if len([]rune(reason)) > 2000 {
-		return nil, BadAuthRequest("撤销理由过长")
+		return nil, kernel.BadAuthRequest("撤销理由过长")
 	}
 
 	s.storageMu.Lock()
@@ -57,7 +57,7 @@ func (s *Service) UndoCloudAgentRun(userID, runID, reason string) (*CloudAgentUn
 	run, err := s.repo.CloudAgent(userID, runID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, NotFound("Agent 运行不存在")
+			return nil, kernel.NotFound("Agent 运行不存在")
 		}
 		return nil, err
 	}
@@ -123,14 +123,14 @@ func cloudAgentUndoMutationChain(repo *repository.Repository, userID, runID, can
 		return nil, err
 	}
 	if len(chain) == 0 {
-		return nil, NotFound("本次运行没有可撤销的画布修改")
+		return nil, kernel.NotFound("本次运行没有可撤销的画布修改")
 	}
 	for _, mutation := range chain {
 		if mutation.HasSubmittedTask {
-			return nil, BadAuthRequest("本次运行已提交生成任务，不能撤销；任务不会取消或退款")
+			return nil, kernel.BadAuthRequest("本次运行已提交生成任务，不能撤销；任务不会取消或退款")
 		}
 		if mutation.Status != "applied" || mutation.BeforeJSON == "" || mutation.AfterJSON == "" {
-			return nil, BadAuthRequest("本次运行有画布修改未保留完整撤销锚点，无法撤销")
+			return nil, kernel.BadAuthRequest("本次运行有画布修改未保留完整撤销锚点，无法撤销")
 		}
 	}
 	return chain, nil
@@ -141,7 +141,7 @@ func cloudAgentUndoLiveCanvas(repo *repository.Repository, userID, canvasID stri
 	canvas, _, live, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil, NotFound("画布不存在或无权访问")
+			return nil, nil, kernel.NotFound("画布不存在或无权访问")
 		}
 		return nil, nil, err
 	}
@@ -206,7 +206,7 @@ func cloudAgentUndoDocument(chain []model.CloudAgentCanvasMutation, live map[str
 		return nil, nil, kernel.AgentUndoConflict("Agent 修改过的内容之后又被编辑过，未执行撤销", map[string]any{"entityKeys": conflicts, "ids": ids})
 	}
 	if len(changes.Entities) == 0 && len(changes.Fields) == 0 {
-		return nil, nil, NotFound("本次运行的画布修改已经不存在，无需撤销")
+		return nil, nil, kernel.NotFound("本次运行的画布修改已经不存在，无需撤销")
 	}
 	next, err := commands.ApplyChanges(live, changes)
 	if err != nil {
@@ -232,11 +232,11 @@ func cloudAgentUndoEntriesFromChain(chain []model.CloudAgentCanvasMutation) (map
 	for index, mutation := range chain {
 		before, err := creationDocument(mutation.BeforeJSON)
 		if err != nil {
-			return nil, nil, nil, nil, BadAuthRequest("本次运行的撤销快照无效")
+			return nil, nil, nil, nil, kernel.BadAuthRequest("本次运行的撤销快照无效")
 		}
 		after, err := creationDocument(mutation.AfterJSON)
 		if err != nil {
-			return nil, nil, nil, nil, BadAuthRequest("本次运行的撤销快照无效")
+			return nil, nil, nil, nil, kernel.BadAuthRequest("本次运行的撤销快照无效")
 		}
 		if index == 0 {
 			baseOrder = cloudAgentUndoOrders(before)

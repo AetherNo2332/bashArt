@@ -53,7 +53,10 @@ func (h step15ProcessingModels) ProcessingModel(channelID, key string) (videopro
 	if err != nil {
 		return videoprocessing.ProcessingModel{}, err
 	}
-	normalized, err := h.svc.NormalizedChannelModelCapabilityRaw(raw)
+	if h.svc.ModelRuntime == nil {
+		return selected, videoprocessing.ErrRuntimeUnavailable
+	}
+	normalized, err := h.svc.ModelRuntime.NormalizedChannelModelCapabilityRaw(raw)
 	// A processing model with invalid/missing configuration remains identified;
 	// admission reports its existing actionable configuration error.
 	if err != nil {

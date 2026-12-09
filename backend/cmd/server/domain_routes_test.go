@@ -47,6 +47,9 @@ func TestCanvasAPIDomainPorts(t *testing.T) {
 	dataDir := t.TempDir()
 	svc := newAppService(repo, dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
+	if err := prepareTaskServices(svc, repo, dataDir); err != nil {
+		t.Fatal(err)
+	}
 	handler.ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { handler.ConfigureRuntime(nil) })
 	router := gin.New()

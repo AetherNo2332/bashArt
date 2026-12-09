@@ -73,13 +73,13 @@ func (s *Service) cloudAgentModelSupportsTools(req CloudAgentRequest) bool {
 	if logicalID == "" {
 		return true
 	}
-	catalog, err := s.routeCatalogSnapshot()
+	catalog, err := agentRouteCatalog(s.ModelRuntime)
 	if err != nil || catalog == nil {
 		return true
 	}
 	for _, route := range catalog.Models[logicalID].Routes {
 		channelModel := route.ChannelModel
-		config, err := normalizedChannelModelCapability(&channelModel)
+		config, err := agentNormalizedCapability(s.ModelRuntime, &channelModel)
 		if err == nil && config != nil && config.Text != nil &&
 			config.Text.ToolCallingSupported != nil && !*config.Text.ToolCallingSupported {
 			return false

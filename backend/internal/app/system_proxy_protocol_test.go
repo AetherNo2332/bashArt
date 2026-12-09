@@ -6,10 +6,11 @@ import (
 	"testing"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/provider"
 )
 
 func TestSystemProxyDeclaredPostPathsFollowInstalledPlugin(t *testing.T) {
-	s := &Service{}
+	s := newSystemProxyTestPolicy(t)
 	tests := map[model.ChannelInterfaceType][]string{
 		"deepseek-chat":   {"/chat/completions"},
 		"a6api-chat":      {"/chat/completions"},
@@ -29,7 +30,7 @@ func TestSystemProxyDeclaredPostPathsFollowInstalledPlugin(t *testing.T) {
 }
 
 func TestApplySystemProxyAuthFollowsDeclaredAuth(t *testing.T) {
-	s := &Service{}
+	s := newSystemProxyTestPolicy(t)
 	channel := &model.ModelChannel{APIKey: "api-key-value", SecretKey: "secret-value", APIFormat: "openai"}
 	tests := []struct {
 		protocol model.ChannelInterfaceType
@@ -68,8 +69,18 @@ func TestApplySystemProxyAuthFollowsDeclaredAuth(t *testing.T) {
 
 func TestSystemProxyChatCompletionPath(t *testing.T) {
 	for path, want := range map[string]bool{"/chat/completions": true, "/v1/chat/completions": true, "/responses": false, "/messages": false, "/images/generations": false} {
-		if got := SystemProxyChatCompletionPath(path); got != want {
+		if got := provider.SystemProxyChatCompletionPath(path); got != want {
 			t.Errorf("SystemProxyChatCompletionPath(%q) = %v, want %v", path, got, want)
 		}
 	}
+}
+
+func newSystemProxyTestPolicy(t *testing.T) *provider.ProxyPolicy {
+	t.Helper()
+	center, err := newPluginRuntime(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := step16PluginStateTestService(t, center)
+	return &provider.ProxyPolicy{Registry: svc.PluginApplication.ProtocolRegistry}
 }

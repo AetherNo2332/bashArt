@@ -3,6 +3,7 @@ package app
 import (
 	"strconv"
 	"strings"
+	"yingce/backend/internal/kernel"
 )
 
 type cloudAgentMainSessionSource struct {
@@ -63,7 +64,7 @@ func cloudAgentMainSessionPresetOf(skillID string, mains []cloudAgentPreset) (cl
 	for _, preset := range mains {
 		names = append(names, "「"+strings.TrimSpace(preset.Name)+"」")
 	}
-	return cloudAgentPreset{}, false, BadAuthRequest("技能 " + skillID + " 的 " + cloudAgentPresetFileName + " 声明了多份 mainSession 配方：" + strings.Join(names, "、") + "。主会话配方每份技能文件至多一份（它描述的是同一条主流程），请只保留一份")
+	return cloudAgentPreset{}, false, kernel.BadAuthRequest("技能 " + skillID + " 的 " + cloudAgentPresetFileName + " 声明了多份 mainSession 配方：" + strings.Join(names, "、") + "。主会话配方每份技能文件至多一份（它描述的是同一条主流程），请只保留一份")
 }
 
 // (s *Service) cloudAgentApplyMainSessionPreset 把技能声明的主会话配方并进本轮请求：
@@ -110,15 +111,15 @@ func (s *Service) cloudAgentMergeMainSessionPreset(req *CloudAgentRequest, sourc
 		labels = append(labels, label)
 		tools := cloudAgentPresetToolNames(source.Preset.Tools)
 		if unknown := cloudAgentUnknownDeclaredTools(tools); len(unknown) > 0 {
-			return BadAuthRequest("主会话配方" + label + "声明了平台没有的工具：" + strings.Join(unknown, "、") + "。工具名以 /agent/capabilities 的 baseTools 与 extensionTools 为准")
+			return kernel.BadAuthRequest("主会话配方" + label + "声明了平台没有的工具：" + strings.Join(unknown, "、") + "。工具名以 /agent/capabilities 的 baseTools 与 extensionTools 为准")
 		}
 		commands, err := cloudAgentPresetPrewarmCommands(source.Preset, source.Skill)
 		if err != nil {
-			return BadAuthRequest("主会话配方" + label + "的预读无法展开成程序：" + err.Error())
+			return kernel.BadAuthRequest("主会话配方" + label + "的预读无法展开成程序：" + err.Error())
 		}
 		nodeTypes, hasNodeTypes := cloudAgentPresetNodeTypesPrewarm(source.Preset.NodeTypes)
 		if missing := cloudAgentPresetMissingTools(source.Preset, cloudAgentPresetPrewarmTools(commands, hasNodeTypes)); len(missing) > 0 {
-			return BadAuthRequest("主会话配方" + label + "的预读工具不在它自己的 tools 清单里：" + strings.Join(missing, "、") + "。请把它们加进 tools，或删掉对应的 prewarm/nodeTypes 条目")
+			return kernel.BadAuthRequest("主会话配方" + label + "的预读工具不在它自己的 tools 清单里：" + strings.Join(missing, "、") + "。请把它们加进 tools，或删掉对应的 prewarm/nodeTypes 条目")
 		}
 		declared = append(declared, tools...)
 		// 预读只在首轮并入：续轮由历史与 state.PrewarmRecords 继承，同一份文档再读一遍等于重复付费。
@@ -150,7 +151,7 @@ func (s *Service) cloudAgentMergeMainSessionPreset(req *CloudAgentRequest, sourc
 	for _, command := range prewarmCommands {
 		merged, err := cloudAgentPrewarmProgramAppendCommand(string(req.Prewarm), command)
 		if err != nil {
-			return BadAuthRequest("主会话配方的预读程序无法合并：" + err.Error())
+			return kernel.BadAuthRequest("主会话配方的预读程序无法合并：" + err.Error())
 		}
 		if merged == string(req.Prewarm) {
 			continue
@@ -206,7 +207,7 @@ func (s *Service) cloudAgentNarrowMainSessionTools(req *CloudAgentRequest) error
 		req.PresetNote = cloudAgentPresetAppendNote(req.PresetNote, "已退出平台的工具声明已忽略："+strings.Join(retired, "、"))
 	}
 	if unknown := cloudAgentUnknownDeclaredTools(declared); len(unknown) > 0 {
-		return BadAuthRequest("会话声明的工具平台没有：" + strings.Join(unknown, "、") + "。工具名以 /agent/capabilities 的 baseTools 与 extensionTools 为准")
+		return kernel.BadAuthRequest("会话声明的工具平台没有：" + strings.Join(unknown, "、") + "。工具名以 /agent/capabilities 的 baseTools 与 extensionTools 为准")
 	}
 	// 识图工具的存在性取决于本轮渠道模型合同；建 run 会按同一份合同重新推导并覆盖，
 	// 这里先算出来只是为了让收窄看到本轮真实的工具集。

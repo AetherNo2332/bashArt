@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"strings"
+	"yingce/backend/internal/kernel"
 
 	"gorm.io/gorm"
 
@@ -29,11 +30,11 @@ type WorkspaceSnapshot struct {
 
 func (s *Service) workspaceSnapshotForUser(userID, canvasID string) (*model.AgentWorkspaceSnapshot, error) {
 	if strings.TrimSpace(userID) == "" || strings.TrimSpace(canvasID) == "" {
-		return nil, BadAuthRequest("用户和画布 ID 不能为空")
+		return nil, kernel.BadAuthRequest("用户和画布 ID 不能为空")
 	}
 	if _, err := s.repo.CanvasProjectForUser(userID, canvasID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, NewAppError(404, "画布不存在")
+			return nil, kernel.NewAppError(404, "画布不存在")
 		}
 		return nil, err
 	}
@@ -54,7 +55,7 @@ func (s *Service) GetAgentWorkspace(userID, canvasID string) (*AgentWorkspaceVie
 
 func (s *Service) UpdateAgentWorkspace(userID, canvasID string, revision int64, agentsMD string) (*AgentWorkspaceView, error) {
 	if err := agentworkspace.ValidateDocument(revision, agentsMD); err != nil {
-		return nil, BadAuthRequest("Workspace 文档须为 UTF-8，最大 64KB，revision 不得为负")
+		return nil, kernel.BadAuthRequest("Workspace 文档须为 UTF-8，最大 64KB，revision 不得为负")
 	}
 	if _, err := s.workspaceSnapshotForUser(userID, canvasID); err != nil {
 		return nil, err

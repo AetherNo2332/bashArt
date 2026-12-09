@@ -45,6 +45,7 @@ func TestChunkAdmissionReservesBeforeBody(t *testing.T) {
 	}
 	repo := repository.New(db)
 	svc := service.New(repo, t.TempDir())
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	previous := runtimeService
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { runtimeService = previous })

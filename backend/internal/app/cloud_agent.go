@@ -179,11 +179,11 @@ const cloudAgentPromptMaxRunes = 16000
 
 func validateCloudAgentPrompt(value string, maxRunes int) error {
 	if !utf8.ValidString(value) || strings.TrimSpace(value) == "" || utf8.RuneCountInString(strings.TrimSpace(value)) > maxRunes {
-		return BadAuthRequest("需要有效画布和 1–16000 个字符的提示词")
+		return kernel.BadAuthRequest("需要有效画布和 1–16000 个字符的提示词")
 	}
 	for _, r := range value {
 		if unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' {
-			return BadAuthRequest("提示词不能包含控制字符")
+			return kernel.BadAuthRequest("提示词不能包含控制字符")
 		}
 	}
 	return nil

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 	cpapp "yingce/backend/internal/creationplatform/application"
+	"yingce/backend/internal/platform"
 	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
@@ -68,7 +69,7 @@ func agentMessageError(err error) error {
 	case errors.Is(err, repository.ErrCreationConflict):
 		return cpapp.CreationConflict(err.Error())
 	case errors.Is(err, repository.ErrAgentMessageQueueFull), errors.Is(err, repository.ErrAgentMessageStorageLimit):
-		return QuotaExceeded(err.Error())
+		return kernel.QuotaExceeded(err.Error())
 	default:
 		return err
 	}
@@ -119,7 +120,7 @@ func (s *Service) sendAgentConversationMessage(userID, conversationID string, in
 		return nil, err
 	}
 	if input.Mode != "interject" && input.Mode != "queue" {
-		return nil, BadAuthRequest("发送方式无效")
+		return nil, kernel.BadAuthRequest("发送方式无效")
 	}
 	if err := validateAgentMessageRequest(&input); err != nil {
 		return nil, err
@@ -128,7 +129,7 @@ func (s *Service) sendAgentConversationMessage(userID, conversationID string, in
 		return nil, err
 	}
 	if input.ReplyToQuestionID != "" && (input.Mode != "interject" || validateCloudAgentID(input.ReplyToQuestionID, "问题标识", 160) != nil) {
-		return nil, BadAuthRequest("问题回答关联无效")
+		return nil, kernel.BadAuthRequest("问题回答关联无效")
 	}
 	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
@@ -198,7 +199,7 @@ func validateAgentMessageRequest(input *AgentConversationMessageRequest) error {
 // enqueueAgentConversationMessage runs inside the conversation lock: it replays
 // an identical earlier message, otherwise checks the turn, question and quota
 // state and inserts (and for a live run immediately delivers) the message.
-func enqueueAgentConversationMessage(tx *repository.Repository, userID, conversationID string, input AgentConversationMessageRequest, policy RuntimePolicySetting, row *model.AgentQueuedMessage, q *model.AgentConversationQueue, latest *model.CloudAgentExecution) error {
+func enqueueAgentConversationMessage(tx *repository.Repository, userID, conversationID string, input AgentConversationMessageRequest, policy platform.RuntimePolicySetting, row *model.AgentQueuedMessage, q *model.AgentConversationQueue, latest *model.CloudAgentExecution) error {
 	prior, lookup := tx.AgentMessageByKey(userID, row.IdempotencyKey)
 	if lookup == nil {
 		if err := agentqueue.MatchReplay(prior.Fingerprint, prior.ConversationID, row.Fingerprint, conversationID); err != nil {
@@ -317,7 +318,7 @@ func prepareAgentMessageDelivery(tx *repository.Repository, userID, conversation
 		row.Mode, row.DispatchParentID = "deferred", latest.ID
 	}
 	if input.Mode == "interject" && cloudAgentAcceptsInterjection(latest.Status) && utf8.RuneCountInString(row.Prompt) > cloudAgentInterjectionMaxRunes {
-		return false, BadAuthRequest("插话内容超过 4000 字，请改为排队")
+		return false, kernel.BadAuthRequest("插话内容超过 4000 字，请改为排队")
 	}
 	if input.InheritRunConfiguration {
 		return immediate, storeInheritedAgentMessageRequest(row, frozen.Request, input.Request)
@@ -385,7 +386,7 @@ func (s *Service) UpdateAgentQueuedMessage(userID, conversationID, id string, in
 		return nil, err
 	}
 	if input.Revision < 1 || (input.Prompt == nil) == (input.Action == "") || (input.Action != "" && input.Action != "interject") {
-		return nil, BadAuthRequest("请选择编辑或插队")
+		return nil, kernel.BadAuthRequest("请选择编辑或插队")
 	}
 	if input.Prompt != nil {
 		if err := validateCloudAgentPrompt(*input.Prompt, 16000); err != nil {
@@ -444,7 +445,7 @@ func (s *Service) UpdateAgentQueuedMessage(userID, conversationID, id string, in
 					return cpapp.CreationConflict(reason)
 				}
 				if utf8.RuneCountInString(row.Prompt) > cloudAgentInterjectionMaxRunes {
-					return BadAuthRequest("插话内容超过 4000 字")
+					return kernel.BadAuthRequest("插话内容超过 4000 字")
 				}
 				if _, err = interjectCloudAgentRepository(tx, userID, latest.ID, row.ID, row.Prompt); err != nil {
 					return err
@@ -505,7 +506,7 @@ func (s *Service) UpdateAgentMessageQueue(userID, conversationID string, input A
 		return nil, err
 	}
 	if input.Revision < 1 || (input.Action != "pause" && input.Action != "resume") {
-		return nil, BadAuthRequest("队列操作无效")
+		return nil, kernel.BadAuthRequest("队列操作无效")
 	}
 	err := s.repo.WithAgentConversation(userID, conversationID, func(tx *repository.Repository, q *model.AgentConversationQueue, latest *model.CloudAgentExecution) error {
 		if q.Revision != input.Revision {
@@ -544,7 +545,7 @@ func (s *Service) UpdateAgentUISettings(userID string, input model.AgentUISettin
 		return nil, kernel.Unauthorized("请先登录")
 	}
 	if input.Revision < 0 || (input.DefaultSendMode != "interject" && input.DefaultSendMode != "queue") {
-		return nil, BadAuthRequest("默认发送方式无效")
+		return nil, kernel.BadAuthRequest("默认发送方式无效")
 	}
 	input.UserID = userID
 	err := s.repo.SaveAgentUISettings(&input)

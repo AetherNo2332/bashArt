@@ -79,7 +79,7 @@ func setupMultiRouteLogicalAgentFixture(t *testing.T) (*Service, *gorm.DB, cloud
 
 	}
 
-	s.invalidateRouteCatalog()
+	modelHostForTest(t, s).ModelRuntime.InvalidateRouteCatalog()
 
 	cloudAgentProjectForDefaultModel(t, db, "logical-multi-image")
 
@@ -231,7 +231,7 @@ func TestCloudAgentPinnedRouteRejectsDriftBeforeEnqueue(t *testing.T) {
 
 				}
 
-				s.invalidateRouteCatalog()
+				modelHostForTest(t, s).ModelRuntime.InvalidateRouteCatalog()
 
 			},
 
@@ -313,7 +313,7 @@ func TestCloudAgentPinnedRouteRejectsDriftBeforeEnqueue(t *testing.T) {
 
 				}
 
-				s.invalidateRouteCatalog()
+				modelHostForTest(t, s).ModelRuntime.InvalidateRouteCatalog()
 
 			},
 
@@ -343,7 +343,7 @@ func TestCloudAgentPinnedRouteRejectsDriftBeforeEnqueue(t *testing.T) {
 
 				}
 
-				s.invalidateRouteCatalog()
+				modelHostForTest(t, s).ModelRuntime.InvalidateRouteCatalog()
 
 			},
 

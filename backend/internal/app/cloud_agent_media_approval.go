@@ -5,6 +5,7 @@ import (
 	"strings"
 	agenttool "yingce/backend/internal/agent/tool"
 	cpapp "yingce/backend/internal/creationplatform/application"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -35,7 +36,7 @@ func (s *Service) updateCloudAgentMediaApproval(repo *repository.Repository, run
 	}
 	call := state.Approval.Call
 	if call.Function.Name != "generate_media" {
-		return BadAuthRequest("当前审批不是图片生成，不能修改生成参数")
+		return kernel.BadAuthRequest("当前审批不是图片生成，不能修改生成参数")
 	}
 	var args cloudAgentMediaArgs
 	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
@@ -100,7 +101,7 @@ func (s *Service) updateCloudAgentMediaApproval(repo *repository.Repository, run
 
 func applyCloudAgentMediaApprovalSettings(args *cloudAgentMediaArgs, settings CloudAgentMediaSettings) error {
 	if args.Mode != "image" && args.Mode != "video" {
-		return BadAuthRequest("仅图片或视频生成审批支持修改模型和规格")
+		return kernel.BadAuthRequest("仅图片或视频生成审批支持修改模型和规格")
 	}
 	if cloudAgentMediaSettingsSelectModel(settings) {
 		args.LogicalModelID, args.ChannelID, args.ChannelModelKey = settings.LogicalModelID, settings.ChannelID, settings.ChannelModelKey
@@ -112,7 +113,7 @@ func applyCloudAgentMediaApprovalSettings(args *cloudAgentMediaArgs, settings Cl
 	if args.Mode == "video" {
 		if settings.DurationSeconds != nil {
 			if *settings.DurationSeconds < 0 {
-				return BadAuthRequest("视频时长不能为负数")
+				return kernel.BadAuthRequest("视频时长不能为负数")
 			}
 			args.Duration = *settings.DurationSeconds
 		}
@@ -121,7 +122,7 @@ func applyCloudAgentMediaApprovalSettings(args *cloudAgentMediaArgs, settings Cl
 		args.VideoArkPrivateAssetUpload = settings.VideoArkPrivateAssetUpload
 	}
 	if args.Mode == "image" && (settings.DurationSeconds != nil || settings.VideoGenerateAudio != nil || settings.VideoWatermark != nil || settings.VideoArkPrivateAssetUpload != nil) {
-		return BadAuthRequest("视频参数仅适用于视频生成审批")
+		return kernel.BadAuthRequest("视频参数仅适用于视频生成审批")
 	}
 	return nil
 }

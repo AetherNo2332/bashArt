@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
+	taskapp "yingce/backend/internal/task/application"
 
 	"yingce/backend/internal/model"
 )
@@ -73,11 +75,11 @@ func TestTaskRouteExecutorSwitchesOnlyWhenNextRouteIsAvailable(t *testing.T) {
 	}
 	task := &model.Task{ID: "task-1", UserID: "user-1", RouteID: "route-a"}
 
-	result, err := (&taskRouteExecutor{port: p}).execute(context.Background(), task, first)
+	result, err := step16RouteExecutor(t, p).Execute(context.Background(), task, first)
 	if err != nil {
 		t.Fatalf("execute() error = %v", err)
 	}
-	if !result.providerSucceeded || result.err != nil {
+	if !result.ProviderSucceeded || result.Err != nil {
 		t.Fatalf("unexpected execution result: %+v", result)
 	}
 	if len(p.processCalls) != 2 || p.processCalls[0] != "route-a" || p.processCalls[1] != "route-b" {
@@ -103,14 +105,43 @@ func TestTaskRouteExecutorStopsWhenRouteSwitchFails(t *testing.T) {
 	}
 	task := &model.Task{ID: "task-1", UserID: "user-1", RouteID: "route-a"}
 
-	result, err := (&taskRouteExecutor{port: p}).execute(context.Background(), task, first)
+	result, err := step16RouteExecutor(t, p).Execute(context.Background(), task, first)
 	if err != nil {
 		t.Fatalf("execute() error = %v", err)
 	}
-	if result.providerSucceeded || !errors.Is(result.err, p.processResults["route-a"].err) {
+	if result.ProviderSucceeded || !errors.Is(result.Err, p.processResults["route-a"].err) {
 		t.Fatalf("unexpected execution result: %+v", result)
 	}
 	if len(p.processCalls) != 1 || len(p.finished) != 1 || len(p.logs) != 1 {
 		t.Fatalf("expected one failed route and one warning, calls=%v finished=%v logs=%v", p.processCalls, p.finished, p.logs)
 	}
+}
+
+func (p *taskRouteExecutionPortStub) MarkRouteAttemptDispatching(a *model.RouteAttempt) error {
+	return p.markRouteAttemptDispatching(a)
+}
+func (p *taskRouteExecutionPortStub) FinishTaskRouteAttempt(a *model.RouteAttempt, t *model.Task, err error) {
+	p.finishTaskRouteAttempt(a, t, err)
+}
+func (p *taskRouteExecutionPortStub) NextRouteAttemptAfterFailure(t *model.Task, a *model.RouteAttempt, err error) (*model.RouteAttempt, error) {
+	return p.nextRouteAttemptAfterFailure(t, a, err)
+}
+func step16RouteExecutor(t *testing.T, p *taskRouteExecutionPortStub) *taskapp.RouteExecutor {
+	t.Helper()
+	r, err := taskapp.NewRouteExecutor(p, taskapp.RouteExecutionEffects{Process: func(ctx context.Context, v model.Task) (json.RawMessage, json.RawMessage, error) {
+		result, ops, err := p.processTask(ctx, v)
+		if err != nil {
+			return nil, nil, err
+		}
+		raw, err := json.Marshal(result)
+		if err != nil {
+			return nil, nil, err
+		}
+		wire, err := json.Marshal(ops)
+		return raw, wire, err
+	}, Refresh: p.refreshTaskProviderState, Log: p.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }

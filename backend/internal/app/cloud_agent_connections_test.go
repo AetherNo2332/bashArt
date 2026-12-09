@@ -38,8 +38,10 @@ func TestCloudAgentConnectionCatalogCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := map[string]any{"nodes": []any{map[string]any{"id": "a", "type": "image"}, map[string]any{"id": "b", "type": "image"}, map[string]any{"id": "v", "type": "video"}}, "connections": []any{map[string]any{"fromNodeId": "a", "toNodeId": "v"}, map[string]any{"fromNodeId": "b", "toNodeId": "v"}}}
-	if err := validateCloudAgentConnectionCapacities(s.repo, doc, []agentCanvasOp{{Type: "connect_nodes", ToNodeID: "v"}}); err == nil {
+	if err := validateCloudAgentConnectionCapacities(s.repo, doc, []agentCanvasOp{{Type: "connect_nodes", ToNodeID: "v"}}, s); err == nil {
 		t.Fatal("server catalog capacity ignored")
+	} else if !strings.Contains(err.Error(), "参考输入") {
+		t.Fatalf("capacity assertion was masked by an unrelated runtime failure: %v", err)
 	}
 }
 

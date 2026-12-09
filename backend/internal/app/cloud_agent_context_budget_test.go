@@ -2,6 +2,7 @@ package app
 
 import (
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/provider"
 
 	"strings"
 
@@ -200,7 +201,7 @@ func TestCloudAgentRouteIntersectionBudgetUsesPerRouteInputCapacity(t *testing.T
 		textRouteWithWindow(t, 1_000_000, 16_000),
 	}
 
-	budget, ok := cloudAgentRouteIntersectionBudget(routes)
+	budget, ok := cloudAgentRouteIntersectionBudget(routes, normalizeBudgetTextModel)
 
 	if !ok {
 
@@ -265,9 +266,9 @@ func TestCloudAgentRouteIntersectionBudgetOrderIndependent(t *testing.T) {
 
 	reverse := []cachedLogicalRoute{forward[1], forward[0]}
 
-	first, okFirst := cloudAgentRouteIntersectionBudget(forward)
+	first, okFirst := cloudAgentRouteIntersectionBudget(forward, normalizeBudgetTextModel)
 
-	second, okSecond := cloudAgentRouteIntersectionBudget(reverse)
+	second, okSecond := cloudAgentRouteIntersectionBudget(reverse, normalizeBudgetTextModel)
 
 	if !okFirst || !okSecond {
 
@@ -281,4 +282,10 @@ func TestCloudAgentRouteIntersectionBudgetOrderIndependent(t *testing.T) {
 
 	}
 
+}
+
+// These fixtures contain text-only contracts. Exercise the actual pure provider
+// normalization rule; production supplies its configured model runtime instead.
+func normalizeBudgetTextModel(item *model.ChannelModel) (*generation.ModelCapabilityConfig, error) {
+	return provider.NormalizedChannelModelCapability(item)
 }

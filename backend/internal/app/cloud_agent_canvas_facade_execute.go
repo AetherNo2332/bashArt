@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/billing"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
 
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvascommand"
@@ -19,7 +21,7 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-func (s *Service) runCanvasCommandFacade(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, repo *repository.Repository, policy RuntimePolicySetting) (any, *plan.PlanState, error) {
+func (s *Service) runCanvasCommandFacade(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, repo *repository.Repository, policy platform.RuntimePolicySetting) (any, *plan.PlanState, error) {
 	// Keep the entire program atomic even when a business refusal is recorded
 	// as a successful checkpoint containing an error receipt.
 	staged := *state
@@ -52,7 +54,7 @@ func (s *Service) runCanvasCommandFacade(run *model.CloudAgentExecution, state *
 	return receipt, cursor, nil
 }
 
-func (s *Service) executeCanvasCommandProgram(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, repo *repository.Repository, policy RuntimePolicySetting) (execute.Receipt, *plan.PlanState, error) {
+func (s *Service) executeCanvasCommandProgram(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, repo *repository.Repository, policy platform.RuntimePolicySetting) (execute.Receipt, *plan.PlanState, error) {
 	facadeService := s.canvasCommandFacadeFor(run, state, call, repo, policy, canvasRuntimeEventRecorder(run.ID, state))
 	runtime := canvasCommandRuntimeFor(run.UserID, state)
 	compiled, err := facadeService.Compile(context.Background(), toFacadeCall(call))
@@ -138,7 +140,7 @@ func (a *canvasCommandAdapter) PrepareGenerate(ctx context.Context, runtime canv
 	// 审批前先按同一套并发/预算判据拦一次，避免用户批了卡却在执行期才失败。
 	limit, _, _ := cloudAgentBatchConcurrency(a.policy, cloudAgentMediaBatchArgs{Concurrency: runArgs.Concurrency, MaxRetries: runArgs.MaxRetries})
 	if active, countErr := a.service.repo.ActiveTaskCountForUser(a.run.UserID); countErr == nil && active >= int64(limit) {
-		return canvascommand.GeneratePreview{}, BadAuthRequest(fmt.Sprintf("当前已有 %d 个任务在排队或运行，达到同时任务上限；请等它们完成后再申请批次", active))
+		return canvascommand.GeneratePreview{}, kernel.BadAuthRequest(fmt.Sprintf("当前已有 %d 个任务在排队或运行，达到同时任务上限；请等它们完成后再申请批次", active))
 	}
 	videoSeconds := 0
 	for _, entry := range prepared {
@@ -166,7 +168,7 @@ func (a *canvasCommandAdapter) SubmitGenerate(ctx context.Context, runtime canva
 	}
 	limit, _, _ := cloudAgentBatchConcurrency(a.policy, args)
 	if active, countErr := a.service.repo.ActiveTaskCountForUser(a.run.UserID); countErr == nil && active >= int64(limit) {
-		return nil, BadAuthRequest(fmt.Sprintf("当前已有 %d 个任务在排队或运行，达到同时任务上限；请等它们完成后再提交批次", active))
+		return nil, kernel.BadAuthRequest(fmt.Sprintf("当前已有 %d 个任务在排队或运行，达到同时任务上限；请等它们完成后再提交批次", active))
 	}
 	if err := a.validateGenerateBudget(args, prepared, total, videoSeconds); err != nil {
 		return nil, err
@@ -250,7 +252,7 @@ func (a *canvasCommandAdapter) prepareDeclaredGenerate(call cloudAgentCall, decl
 
 func (a *canvasCommandAdapter) simulatedNewNodeID(ref cloudAgentCall) (string, error) {
 	plan, err := canvasruntime.PrepareCloudAgentCanvasCommandPlan(a.repo, a.userID, a.canvasID, ref,
-		&canvasruntime.WriteContext{Models: a.nodeModels(), NewFieldProjection: canvasReceiptProjection})
+		&canvasruntime.WriteContext{Models: a.nodeModels(), NewFieldProjection: a.receiptProjection})
 	if err != nil {
 		return "", err
 	}
@@ -335,7 +337,7 @@ func (a *canvasCommandAdapter) validateGenerateBudget(args cloudAgentMediaBatchA
 func cloudAgentCanvasGenerateDetails(batch *cloudAgentMediaBatch, prepared []cloudAgentMediaBatchPrepared) []string {
 	details := []string{fmt.Sprintf("条目：%d", len(prepared))}
 	if batch.ModelName != "" {
-		details = append(details, "模型："+truncateRunes(batch.ModelName, 80))
+		details = append(details, "模型："+kernel.TruncateRunes(batch.ModelName, 80))
 	}
 	spec := make([]string, 0, 4)
 	if len(prepared) > 0 {

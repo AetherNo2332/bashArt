@@ -298,7 +298,7 @@ func (h *step14HTTP) InstallProviderCatalogRaw(ctx context.Context, actor *model
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step14JSON(h.Service.InstallProviderCatalog(ctx, actor, id, req))
+	return h.Service.ProviderCatalogApplication.InstallProviderCatalogRaw(ctx, actor, id, req)
 }
 
 var _ handler.PerformanceHTTPPort = (*step14HTTP)(nil)

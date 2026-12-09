@@ -29,7 +29,7 @@ var (
 	_ CanvasSharePort         = (*canvas.Service)(nil)
 	_ CanvasRealtimePort      = (*canvas.RealtimeAPI)(nil)
 	_ CanvasCLIPort           = (*service.Service)(nil)
-	_ UserAssetLibraryPort    = (*service.Service)(nil)
+	_ UserAssetLibraryPort    = boundaryTestAdapter{}
 )
 
 type canvasIdentityStub struct {

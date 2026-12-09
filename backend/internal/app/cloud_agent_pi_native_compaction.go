@@ -241,7 +241,7 @@ func validatePiNativeCompactionModelRequest(prep piNativePreparation, native *cl
 		}
 	}
 	if !allowed || input.MaxTokens < 1 || input.MaxTokens > native.MaxTokens || len(input.SystemPrompt) == 0 || len(input.SystemPrompt) > 16<<10 || len(input.Prompt) == 0 || len(input.Prompt) > 1<<20 {
-		return BadAuthRequest("Pi 摘要子调用参数无效")
+		return kernel.BadAuthRequest("Pi 摘要子调用参数无效")
 	}
 	return nil
 }
@@ -352,7 +352,7 @@ func (s *Service) PiFinishNativeContextCompaction(userID, runID, owner, operatio
 		return nil, err
 	}
 	if _, err := agentcontext.Frame(checkpoint); err != nil {
-		return nil, BadAuthRequest("Pi 摘要检查点超限")
+		return nil, kernel.BadAuthRequest("Pi 摘要检查点超限")
 	}
 	if native.Checkpoint != nil {
 		a, _ := json.Marshal(native.Checkpoint)
@@ -387,14 +387,14 @@ func (s *Service) piCollectNativeSummaries(userID string, prep piNativePreparati
 			if input.Fallback && failed {
 				break
 			}
-			return nil, false, nil, BadAuthRequest("Pi 摘要子调用尚未提交")
+			return nil, false, nil, kernel.BadAuthRequest("Pi 摘要子调用尚未提交")
 		}
 		task, e := s.repo.TaskForUser(userID, call.TaskID)
 		if e != nil {
 			return nil, false, nil, e
 		}
 		if task.Status == model.TaskStatusQueued || task.Status == model.TaskStatusRunning {
-			return nil, false, nil, BadAuthRequest("Pi 摘要子调用尚未完成")
+			return nil, false, nil, kernel.BadAuthRequest("Pi 摘要子调用尚未完成")
 		}
 		text, e := nativeSummaryText(task)
 		if e != nil {
@@ -427,12 +427,12 @@ func piNativeCompactionCheckpoint(state *cloudAgentRuntime, prep piNativePrepara
 	mode, reason := "pi-native", ""
 	if failed {
 		if !input.Fallback {
-			return checkpoint, mode, reason, BadAuthRequest("Pi 摘要结果不完整")
+			return checkpoint, mode, reason, kernel.BadAuthRequest("Pi 摘要结果不完整")
 		}
 		mode, reason = "fallback", "原生摘要未成功，已使用服务端保底检查点"
 	} else {
 		if input.Fallback {
-			return checkpoint, mode, reason, BadAuthRequest("成功摘要不能被未验证的降级请求替代")
+			return checkpoint, mode, reason, kernel.BadAuthRequest("成功摘要不能被未验证的降级请求替代")
 		}
 		expected := texts["history"]
 		if prep.IsSplitTurn && len(prep.Prefix) > 0 {
@@ -446,7 +446,7 @@ func piNativeCompactionCheckpoint(state *cloudAgentRuntime, prep piNativePrepara
 		}
 		expected += nativeFileSuffix(prep)
 		if input.Summary != expected || !utf8.ValidString(input.Summary) {
-			return checkpoint, mode, reason, BadAuthRequest("Pi 合并摘要与模型子调用结果不一致或超限")
+			return checkpoint, mode, reason, kernel.BadAuthRequest("Pi 合并摘要与模型子调用结果不一致或超限")
 		}
 		if len(input.Summary) > 32<<10 {
 			mode, reason = "fallback", "原生摘要超过检查点预算，已使用服务端保底检查点"
@@ -462,7 +462,7 @@ func piNativeCompactionCheckpoint(state *cloudAgentRuntime, prep piNativePrepara
 		checkpoint.HistorySummary = input.Summary
 		// The native narrative already carries creative history. Keep only the
 		// server anchor here, rather than duplicating the raw history in two fields.
-		checkpoint.ScriptDesign = truncateRunes(state.CreativeAnchor.UserPrompt, 1500)
+		checkpoint.ScriptDesign = kernel.TruncateRunes(state.CreativeAnchor.UserPrompt, 1500)
 	}
 	return checkpoint, mode, reason, nil
 }

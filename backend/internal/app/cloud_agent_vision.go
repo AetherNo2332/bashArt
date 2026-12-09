@@ -12,6 +12,8 @@ import (
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/provider"
 	"yingce/backend/internal/repository"
 )
@@ -49,21 +51,6 @@ func cloudAgentVisionStats(receipt map[string]any) provider.VisionImageStats {
 		Bytes:  bytes,
 		Width:  cloudAgentVisionNumber(receipt["width"]),
 		Height: cloudAgentVisionNumber(receipt["height"]),
-	}
-}
-
-func cloudAgentVisionNumber(value any) float64 {
-	switch raw := value.(type) {
-	case int:
-		return float64(raw)
-	case int64:
-		return float64(raw)
-	case float64:
-		return raw
-	case float32:
-		return float64(raw)
-	default:
-		return 0
 	}
 }
 
@@ -118,15 +105,15 @@ func normalizeCloudAgentVisionSummary(raw map[string]any) (map[string]any, error
 	}
 	encoded, err := json.Marshal(raw)
 	if err != nil || len(encoded) > 16*1024 {
-		return nil, BadAuthRequest("识图摘要过长或格式无效")
+		return nil, kernel.BadAuthRequest("识图摘要过长或格式无效")
 	}
 	if err := validateCloudAgentToolArguments(cloudAgentVisionSummarySchema(), string(encoded)); err != nil {
 		return nil, err
 	}
-	short := truncateRunes(strings.TrimSpace(stringValue(raw["short"])), 1200)
+	short := kernel.TruncateRunes(strings.TrimSpace(stringValue(raw["short"])), 1200)
 	detailed, ok := raw["detailed"].(map[string]any)
 	if short == "" || !ok {
-		return nil, BadAuthRequest("识图摘要必须包含 short 和 detailed")
+		return nil, kernel.BadAuthRequest("识图摘要必须包含 short 和 detailed")
 	}
 	result := map[string]any{"short": short, "detailed": map[string]any{}}
 	for _, key := range []string{"subjects", "composition", "lighting", "color", "style", "text", "uncertainties"} {
@@ -136,7 +123,7 @@ func normalizeCloudAgentVisionSummary(raw map[string]any) (map[string]any, error
 	}
 	encoded, err = json.Marshal(result)
 	if err != nil || len(encoded) > 16*1024 {
-		return nil, BadAuthRequest("识图摘要过长或格式无效")
+		return nil, kernel.BadAuthRequest("识图摘要过长或格式无效")
 	}
 	return result, nil
 }
@@ -144,7 +131,7 @@ func normalizeCloudAgentVisionSummary(raw map[string]any) (map[string]any, error
 func currentVisionResourceSHA(s *Service, userID, storageKey string) (string, error) {
 	resourceID := strings.TrimPrefix(storageKey, "resource:")
 	if resourceID == "" || resourceID == storageKey {
-		return "", BadAuthRequest("图片资源引用无效")
+		return "", kernel.BadAuthRequest("图片资源引用无效")
 	}
 	_, reader, err := s.OpenResource(userID, resourceID)
 	if err != nil {
@@ -158,7 +145,7 @@ func currentVisionResourceSHA(s *Service, userID, storageKey string) (string, er
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func (s *Service) persistCloudAgentVisionCache(repo *repository.Repository, userID, canvasID string, inspection cloudAgentImageInspection, policy RuntimePolicySetting) error {
+func (s *Service) persistCloudAgentVisionCache(repo *repository.Repository, userID, canvasID string, inspection cloudAgentImageInspection, policy platform.RuntimePolicySetting) error {
 	nodeID := stringValue(inspection.Receipt["nodeId"])
 	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
@@ -172,7 +159,7 @@ func (s *Service) persistCloudAgentVisionCache(repo *repository.Repository, user
 		}
 	}
 	if target == nil {
-		return BadAuthRequest("图片节点已不存在，无法保存识图摘要")
+		return kernel.BadAuthRequest("图片节点已不存在，无法保存识图摘要")
 	}
 	reference, _, err := cloudAgentReference(repo, userID, target)
 	if err != nil {
@@ -180,7 +167,7 @@ func (s *Service) persistCloudAgentVisionCache(repo *repository.Repository, user
 	}
 	currentSHA, err := currentVisionResourceSHA(s, userID, stringValue(reference["storageKey"]))
 	if err != nil || currentSHA != inspection.ResourceSHA {
-		return BadAuthRequest("图片在识别期间发生变化，旧识图摘要未写入")
+		return kernel.BadAuthRequest("图片在识别期间发生变化，旧识图摘要未写入")
 	}
 	metadata, _ := target["metadata"].(map[string]any)
 	if metadata == nil {
@@ -285,42 +272,17 @@ func (s *Service) cloudAgentVisionEnabled(req CloudAgentRequest) bool {
 
 func (s *Service) cloudAgentVisionReferences(req CloudAgentRequest) (generation.TextReferenceConfig, error) {
 	if s == nil || s.repo == nil || req.ChannelID == "" || req.ChannelModelKey == "" {
-		return generation.TextReferenceConfig{}, BadAuthRequest("看图需要指定支持图片输入的渠道模型")
+		return generation.TextReferenceConfig{}, kernel.BadAuthRequest("看图需要指定支持图片输入的渠道模型")
 	}
 	channelModel, err := s.repo.ChannelModelByKey(req.ChannelID, req.ChannelModelKey)
 	if err != nil || channelModel == nil || analytics.NormalizeCapability(channelModel.Capability) != "text" {
-		return generation.TextReferenceConfig{}, BadAuthRequest("看图渠道模型不可用")
+		return generation.TextReferenceConfig{}, kernel.BadAuthRequest("看图渠道模型不可用")
 	}
-	config, err := normalizedChannelModelCapability(channelModel)
+	config, err := agentNormalizedCapability(s.ModelRuntime, channelModel)
 	if err != nil || config == nil || config.Text == nil || !textVisionSupported(config.Text) {
-		return generation.TextReferenceConfig{}, BadAuthRequest("当前模型未声明图片输入能力")
+		return generation.TextReferenceConfig{}, kernel.BadAuthRequest("当前模型未声明图片输入能力")
 	}
 	return config.Text.References, nil
-}
-
-func (s *Service) cloudAgentVisionBatchBudget(req CloudAgentRequest) (cloudAgentVisionBatchBudget, error) {
-	if s == nil || s.repo == nil || req.ChannelID == "" || req.ChannelModelKey == "" {
-		return cloudAgentVisionBatchBudget{}, BadAuthRequest("看图需要指定支持图片输入的渠道模型")
-	}
-	channelModel, err := s.repo.ChannelModelByKey(req.ChannelID, req.ChannelModelKey)
-	if err != nil || channelModel == nil {
-		return cloudAgentVisionBatchBudget{}, BadAuthRequest("看图渠道模型不可用")
-	}
-	config, err := normalizedChannelModelCapability(channelModel)
-	if err != nil || config == nil || config.Text == nil {
-		return cloudAgentVisionBatchBudget{}, BadAuthRequest("当前模型未声明图片输入能力")
-	}
-	images, cost := config.Text.VisionMaxBatchImages, config.Text.VisionMaxBatchCost
-	if images <= 0 {
-		images = 4
-	}
-	if config.Text.References.MaxImages > 0 {
-		images = min(images, config.Text.References.MaxImages)
-	}
-	if cost <= 0 {
-		cost = 16
-	}
-	return cloudAgentVisionBatchBudget{MaxImages: images, MaxCost: cost}, nil
 }
 
 // prepareCloudAgentImageInspection 校验目标节点是可查看的图片素材，并返回资源占位。
@@ -356,7 +318,7 @@ func (s *Service) prepareCloudAgentImageInspection(userID, canvasID string, stat
 		SHA256  string         `json:"sha256"`
 	}
 	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
-		return nil, BadAuthRequest("看图工具参数无效，请按当前 schema 指定节点和观察用途")
+		return nil, kernel.BadAuthRequest("看图工具参数无效，请按当前 schema 指定节点和观察用途")
 	}
 	if args.Purpose != "" && args.Purpose != "inspect" && args.Purpose != "compare" {
 		return nil, cloudAgentFieldError("purpose", "invalid_value", "purpose 必须是 inspect 或 compare")
@@ -382,7 +344,7 @@ func (s *Service) prepareCloudAgentImageInspection(userID, canvasID string, stat
 		}
 	}
 	if node == nil {
-		return nil, BadAuthRequest("指定节点不在当前画布")
+		return nil, kernel.BadAuthRequest("指定节点不在当前画布")
 	}
 	// 角色卡查看的是其绑定的三视图/形象图；普通节点查看自身图片资源。
 	reference, _, err := cloudAgentMediaReference(s.repo, userID, canvas.ProjectID, node)
@@ -391,7 +353,7 @@ func (s *Service) prepareCloudAgentImageInspection(userID, canvasID string, stat
 	}
 	mimeType := stringValue(reference["mimeType"])
 	if !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
-		return nil, BadAuthRequest("该节点没有可查看的图片素材：只能查看已就绪的图片节点")
+		return nil, kernel.BadAuthRequest("该节点没有可查看的图片素材：只能查看已就绪的图片节点")
 	}
 	limits, err := s.cloudAgentVisionReferences(state.Request)
 	if err != nil {
@@ -399,19 +361,19 @@ func (s *Service) prepareCloudAgentImageInspection(userID, canvasID string, stat
 	}
 	resourceBytes, ok := reference["bytes"].(int64)
 	if !ok || resourceBytes < 0 {
-		return nil, BadAuthRequest("图片资源大小信息无效")
+		return nil, kernel.BadAuthRequest("图片资源大小信息无效")
 	}
 	if textModelImageRejectable(limits.MaxImageBytes) && resourceBytes > textModelImageCompressionMaxInput {
-		return nil, BadAuthRequest(textModelImageOversizedMessage())
+		return nil, kernel.BadAuthRequest(textModelImageOversizedMessage())
 	}
 	resourceSHA, err := currentVisionResourceSHA(s, userID, stringValue(reference["storageKey"]))
 	if err != nil {
-		return nil, BadAuthRequest("无法读取图片内容以校验视觉摘要")
+		return nil, kernel.BadAuthRequest("无法读取图片内容以校验视觉摘要")
 	}
 	cacheKey := cloudAgentImageInspectionCacheKey(args.NodeID, stringValue(reference["storageKey"]), canvas.Revision)
 	if summary != nil {
 		if !cloudAgentSHA256(args.SHA256) || args.SHA256 != resourceSHA || state.DeliveredImageSHAs[args.NodeID] != args.SHA256 {
-			return nil, BadAuthRequest("摘要必须绑定本轮实际附图回执的 sha256；图片已变化或未交付时，先重新读取图片")
+			return nil, kernel.BadAuthRequest("摘要必须绑定本轮实际附图回执的 sha256；图片已变化或未交付时，先重新读取图片")
 		}
 		return cloudAgentImageInspection{ResourceSHA: resourceSHA, Summary: summary, Receipt: map[string]any{
 			"nodeId": args.NodeID, "sha256": resourceSHA, "summarySaved": true, "imageAttached": false, "imageChanged": false, "visionCache": summary,
@@ -419,7 +381,7 @@ func (s *Service) prepareCloudAgentImageInspection(userID, canvasID string, stat
 		}}, nil
 	}
 	if args.SHA256 != "" {
-		return nil, BadAuthRequest("sha256 只与 summary 一起提交；读取图片只传 nodeId")
+		return nil, kernel.BadAuthRequest("sha256 只与 summary 一起提交；读取图片只传 nodeId")
 	}
 	cache, hasCache := decodeCloudAgentVisionCache(node)
 	cacheMatches := hasCache && cache.SHA256 == resourceSHA
@@ -465,9 +427,9 @@ func (s *Service) prepareCloudAgentImageInspection(userID, canvasID string, stat
 	seen := state.cloudAgentImageInspectionCount(args.NodeID)
 	sameImage := cacheMatches || state.DeliveredImageSHAs[args.NodeID] == resourceSHA
 	receipt := map[string]any{
-		"purpose": firstNonEmpty(args.Purpose, "inspect"), "forceImage": refreshImage || args.Purpose == "compare",
+		"purpose": kernel.FirstNonEmpty(args.Purpose, "inspect"), "forceImage": refreshImage || args.Purpose == "compare",
 		"nodeId":   args.NodeID,
-		"title":    truncateRunes(stringValue(node["title"]), 200),
+		"title":    kernel.TruncateRunes(stringValue(node["title"]), 200),
 		"mimeType": mimeType,
 		"width":    reference["width"], "height": reference["height"], "bytes": reference["bytes"],
 		"sha256": resourceSHA,
@@ -479,7 +441,7 @@ func (s *Service) prepareCloudAgentImageInspection(userID, canvasID string, stat
 	}
 	if receipt["forceImage"] == true {
 		// Reuse the exact-call delivery ledger for comparisons and single-image refresh.
-		receipt["comparisonId"] = firstNonEmpty(state.PiToolBatchTaskID, state.LastStepTaskID) + ":" + call.ID
+		receipt["comparisonId"] = kernel.FirstNonEmpty(state.PiToolBatchTaskID, state.LastStepTaskID) + ":" + call.ID
 	}
 	if seen >= cloudAgentMaxImageInspectionsPerRun {
 		receipt["repeat"] = true
@@ -944,7 +906,7 @@ func cloudAgentCleanObservation(sentence string) string {
 	cleaned = strings.TrimLeft(cleaned, "：:，,、-—（）()[]【】\"'“” ")
 	cleaned = strings.TrimRight(cleaned, "：:，,、-—（）()[]【】\"'“” ")
 	cleaned = strings.Join(strings.Fields(cleaned), " ")
-	return truncateRunes(cleaned, cloudAgentObservationMaxRunes)
+	return kernel.TruncateRunes(cleaned, cloudAgentObservationMaxRunes)
 }
 
 // 附图次数用于去重，不代表模型已经识别画面。

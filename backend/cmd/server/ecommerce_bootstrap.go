@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -135,14 +136,18 @@ func ecommerceAgentDependencies(svc *service.Service, creative func() *ecommerce
 			}
 			return creative().EcommerceAgentSetting()
 		},
-		RequireUserAccess:                   svc.RequireUserAccess,
-		RequireChannelForUser:               svc.RequireChannelForUser,
-		ResolveLogicalModelRaw:              svc.ResolveLogicalModelRaw,
-		ResolveProviderSnapshot:             svc.ResolveProviderSnapshot,
-		NormalizedChannelModelCapabilityRaw: svc.NormalizedChannelModelCapabilityRaw,
-		RunTextJSON:                         svc.RunTextJSON,
-		PostProviderForm:                    svc.PostProviderForm,
-		NewEcommerceBillingDraft:            svc.NewEcommerceBillingDraft,
+		RequireUserAccess:                   func(user string) error { _, err := svc.ModelUserAccess(user); return err },
+		RequireChannelForUser:               svc.ModelRuntime.RequireChannelForUser,
+		ResolveLogicalModelRaw:              svc.ModelRuntime.ResolveLogicalModelRaw,
+		ResolveProviderSnapshot:             func(raw json.RawMessage) (json.RawMessage, error) { return step16ResolveProviderSnapshot(svc, raw) },
+		NormalizedChannelModelCapabilityRaw: svc.ModelRuntime.NormalizedChannelModelCapabilityRaw,
+		RunTextJSON: func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+			return step16RunTextJSON(svc, ctx, raw)
+		},
+		PostProviderForm: func(ctx context.Context, raw json.RawMessage, path, contentType string, body []byte) (json.RawMessage, error) {
+			return step16PostProviderForm(svc, ctx, raw, path, contentType, body)
+		},
+		NewEcommerceBillingDraft: svc.NewEcommerceBillingDraft,
 		MarkBillingRunning: func(id string) error {
 			if svc.BillingApplication == nil {
 				return kernel.NewAppError(503, "计费服务未配置")

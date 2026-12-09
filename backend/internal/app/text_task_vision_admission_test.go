@@ -46,16 +46,16 @@ func assertTextVisionRejected(t *testing.T, err error) {
 
 func TestValidateTaskCapabilityRejectsImagesForNonVisionTextModel(t *testing.T) {
 	svc, channel, channelModel := textVisionFixture(t, 0)
-	assertTextVisionRejected(t, svc.ValidateTaskCapability(textTaskWithImage(channel.ID, channelModel.ModelKey)))
+	assertTextVisionRejected(t, validateModelCapabilityForTest(t, svc, textTaskWithImage(channel.ID, channelModel.ModelKey)))
 
 	plain := textTaskWithImage(channel.ID, channelModel.ModelKey)
 	delete(plain, "referenceImages")
-	if err := svc.ValidateTaskCapability(plain); err != nil {
+	if err := validateModelCapabilityForTest(t, svc, plain); err != nil {
 		t.Fatalf("text task without images must pass: %v", err)
 	}
 
 	vision, visionChannel, visionModel := textVisionFixture(t, 2)
-	if err := vision.ValidateTaskCapability(textTaskWithImage(visionChannel.ID, visionModel.ModelKey)); err != nil {
+	if err := validateModelCapabilityForTest(t, vision, textTaskWithImage(visionChannel.ID, visionModel.ModelKey)); err != nil {
 		t.Fatalf("vision text model must accept images: %v", err)
 	}
 }
@@ -67,9 +67,9 @@ func TestValidateTaskCapabilityChecksDeclaredCustomTextCapability(t *testing.T) 
 		"config": map[string]any{"interfaceType": string(model.ChannelInterfaceChatCompletion), "model": "custom-text",
 			"capabilityConfig": map[string]any{"version": 1, "text": map[string]any{"references": map[string]any{"maxImages": 0, "promptMaxChars": 32000}}}},
 	}
-	assertTextVisionRejected(t, (&Service{}).ValidateTaskCapability(declared))
+	assertTextVisionRejected(t, validateModelCapabilityForTest(t, nil, declared))
 	undeclared := map[string]any{"mode": "text", "prompt": "描述这张图", "referenceImages": declared["referenceImages"], "config": map[string]any{"interfaceType": string(model.ChannelInterfaceChatCompletion), "model": "custom-text"}}
-	if err := (&Service{}).ValidateTaskCapability(undeclared); err != nil {
+	if err := validateModelCapabilityForTest(t, nil, undeclared); err != nil {
 		t.Fatalf("custom channel without a declared capability is not inferred: %v", err)
 	}
 }

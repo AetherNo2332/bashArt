@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"yingce/backend/internal/generation/polling"
+	taskapp "yingce/backend/internal/task/application"
 )
 
 // resetConnection 读完请求后以 SO_LINGER=0 关闭连接，客户端读取响应时得到 ECONNRESET。
@@ -102,8 +103,8 @@ func TestVideoPollClassifiesTransportInterruptions(t *testing.T) {
 		"plain text":          errors.New("upstream: connection reset by peer"),
 		"bare eof":            io.EOF,
 		"http 400":            providerHTTPError{StatusCode: http.StatusBadRequest, Body: "connection reset by peer"},
-		"media recovery":      &mediaRecoveryError{stage: "download", retryable: true, cause: transport(syscall.ECONNRESET)},
-		"media recovery HTTP": &mediaRecoveryError{stage: "download", retryable: true, cause: providerHTTPError{StatusCode: 503}},
+		"media recovery":      taskapp.NewMediaRecoveryError("download", true, transport(syscall.ECONNRESET)),
+		"media recovery HTTP": taskapp.NewMediaRecoveryError("download", true, providerHTTPError{StatusCode: 503}),
 	} {
 		if retry, _ := polling.Retryable(context.Background(), translateVideoPollError(err)); retry {
 			t.Errorf("%s: retry=true, want permanent", name)

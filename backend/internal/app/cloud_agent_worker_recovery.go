@@ -138,15 +138,15 @@ func validatePiWorkerRecoveryRequest(input PiWorkerRecoveryRequest) error {
 	switch input.Class {
 	case "network", "http_5xx", "timeout", "rate_limited", "conflict", "result_unknown":
 	default:
-		return BadAuthRequest("未知 worker 恢复分类")
+		return kernel.BadAuthRequest("未知 worker 恢复分类")
 	}
 	switch input.Operation {
 	case "snapshot", "control", "checkpoint", "model", "tool", "phase", "renew", "compaction":
 	default:
-		return BadAuthRequest("未知 worker 恢复操作")
+		return kernel.BadAuthRequest("未知 worker 恢复操作")
 	}
 	if input.Revision < 1 || input.RetryAfterMS < 0 || input.RetryAfterMS > 24*60*60*1000 || len(input.TaskID) > 80 || len(input.CallID) > 160 {
-		return BadAuthRequest("无效 worker 恢复参数")
+		return kernel.BadAuthRequest("无效 worker 恢复参数")
 	}
 	return nil
 }
@@ -161,7 +161,7 @@ func (s *Service) piWorkerRecoveryStepMatches(userID, runID string, run *model.C
 		}
 		state, decodeErr := cloudAgentDecode(hydrated)
 		if decodeErr != nil || input.TaskID != state.LastStepTaskID {
-			return BadAuthRequest("恢复任务与本轮步骤不匹配")
+			return kernel.BadAuthRequest("恢复任务与本轮步骤不匹配")
 		}
 	}
 	if input.CallID != "" {
@@ -171,7 +171,7 @@ func (s *Service) piWorkerRecoveryStepMatches(userID, runID string, run *model.C
 		}
 		state, decodeErr := cloudAgentDecode(hydrated)
 		if decodeErr != nil || state.CallIndex >= len(state.Calls) || state.Calls[state.CallIndex].ID != input.CallID {
-			return BadAuthRequest("恢复调用与本轮步骤不匹配")
+			return kernel.BadAuthRequest("恢复调用与本轮步骤不匹配")
 		}
 	}
 	return nil

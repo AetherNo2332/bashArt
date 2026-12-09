@@ -345,7 +345,7 @@ func TestPublicSystemChannelCatalogIsolatesCorruptModel(t *testing.T) {
 
 	}
 
-	catalog, err := svc.publicSystemChannelCatalog(testGroupAccess(svc), nil)
+	catalog, err := publicSystemChannelCatalogForTest(t, svc, testGroupAccess(svc), nil)
 
 	if err != nil {
 

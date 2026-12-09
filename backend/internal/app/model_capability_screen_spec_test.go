@@ -246,7 +246,7 @@ func TestAutoDLScreenSpecSystemSaveCatalogAndExecutionIgnoreClientOverride(t *te
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := svc.ValidateTaskCapability(resolved); err != nil {
+		if err := validateModelCapabilityForTest(t, svc, resolved); err != nil {
 			t.Fatal(err)
 		}
 		encoded, _ := json.Marshal(resolved)
@@ -263,7 +263,7 @@ func TestAutoDLScreenSpecSystemSaveCatalogAndExecutionIgnoreClientOverride(t *te
 		if subset {
 			rejected := map[string]any{"mode": "video", "prompt": "test", "config": map[string]any{"channelId": channel.ID, "model": saved.ModelKey, "vquality": "768p竖", "videoSeconds": "6"}}
 			resolved, err = svc.resolveSystemChannelModelSelection(testGroupAccess(svc), rejected, "canvas_video", "text_to_video")
-			if err == nil && svc.ValidateTaskCapability(resolved) == nil {
+			if err == nil && validateModelCapabilityForTest(t, svc, resolved) == nil {
 				t.Fatal("unselected preset bypassed saved capability restrictions")
 			}
 		}

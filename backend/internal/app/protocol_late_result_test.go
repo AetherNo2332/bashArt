@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/protocol"
 )
 
@@ -76,7 +77,7 @@ func TestDetachedProtocolWaitsForLateResultInsideWorker(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ctx := context.WithValue(context.Background(), providerAnalyticsKey{}, providerAnalyticsContext{ProviderRequestID: "task-detached"})
+	ctx := generation.WithExecution(context.Background(), generation.ExecutionMetadata{ProviderRequestID: "task-detached"}, generation.Effects{})
 	result, err := runProtocolAdapterTaskWithPolicy(ctx, canvasGenerationInput{
 		Mode: "video", Config: providerConfig{BaseURL: server.URL + "/v1", InterfaceType: "test-late-result-wait"},
 	}, lateResultAdapter(t, true), fastVideoPollPolicy())

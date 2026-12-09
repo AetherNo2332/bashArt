@@ -2,7 +2,9 @@ package app
 
 import (
 	"encoding/json"
+	"yingce/backend/internal/platform"
 
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 )
 
@@ -71,12 +73,12 @@ func (s *Service) prepareCloudAgentGenerateItem(run *model.CloudAgentExecution, 
 	}
 	return cloudAgentMediaBatchPrepared{plan: plan, model: modelName, item: cloudAgentMediaBatchItem{
 		NodeID: plan.Args.NodeID, Title: plan.Args.Title, Arguments: string(raw), ResolvedHash: resolvedHash, SpecHash: specHash,
-		Amount: amount, Duration: plan.Args.Duration, PinnedRoute: pinnedRouteFromPreparedTask(task, preparation.Order),
+		Amount: amount, Duration: plan.Args.Duration, PinnedRoute: logicalmodel.PinnedRouteFromPreparedTask(task, preparation.Order),
 		ResourceIDs: cloudAgentMediaBatchResourceIDs(req.Input), Status: cloudAgentMediaBatchItemPending,
 	}}, nil
 }
 
-func cloudAgentBatchConcurrency(policy RuntimePolicySetting, args cloudAgentMediaBatchArgs) (int, int, int) {
+func cloudAgentBatchConcurrency(policy platform.RuntimePolicySetting, args cloudAgentMediaBatchArgs) (int, int, int) {
 	limit := policy.Task.ActiveTaskLimit
 	if limit <= 0 {
 		limit = 1

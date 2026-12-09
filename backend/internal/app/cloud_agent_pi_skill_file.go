@@ -39,7 +39,7 @@ func (s *Service) PiSkillFile(userID, runID, owner string, request PiSkillFileRe
 		return nil, err
 	}
 	if request.Offset < 0 || request.Limit < 0 || request.Limit > piNativeSkillReadMaxRunes {
-		return nil, BadAuthRequest("Skill read range is invalid")
+		return nil, kernel.BadAuthRequest("Skill read range is invalid")
 	}
 	skill, listed, err := piSkillFileTarget(&state, request.NativeName, path)
 	if err != nil {
@@ -53,7 +53,7 @@ func (s *Service) PiSkillFile(userID, runID, owner string, request PiSkillFileRe
 		return nil, err
 	}
 	if file.Binary {
-		return nil, BadAuthRequest("Only text Skill files can be read")
+		return nil, kernel.BadAuthRequest("Only text Skill files can be read")
 	}
 	if file.File.SHA256 != listed.SHA256 || file.File.Size != listed.Size {
 		return nil, kernel.Forbidden("Skill file differs from the frozen snapshot")
@@ -76,7 +76,7 @@ func piSkillFileTarget(state *cloudAgentRuntime, nativeName, path string) (*clou
 		return nil, nil, kernel.Forbidden("Skill is not enabled for this run")
 	}
 	if path != cloudAgentSkillEntryPath && !isNativeSkillTextPath(path) {
-		return nil, nil, BadAuthRequest("Only text Skill files can be read")
+		return nil, nil, kernel.BadAuthRequest("Only text Skill files can be read")
 	}
 	var listed *PiSkillFile
 	for index := range skill.NativeFiles {
@@ -158,7 +158,7 @@ func piSkillFilePage(state *cloudAgentRuntime, skill *cloudAgentSkill, path stri
 func (s *Service) piNativeSkillSnapshots(userID string, skills []cloudAgentSkill) ([]PiSkillSnapshot, error) {
 	snapshots, err := piSkillSnapshots(skills)
 	if err != nil {
-		return nil, BadAuthRequest("Invalid frozen Skill metadata")
+		return nil, kernel.BadAuthRequest("Invalid frozen Skill metadata")
 	}
 	for index, skill := range skills {
 		entry, err := s.cloudAgentFrozenSkillFile(userID, skill, cloudAgentSkillEntryPath)
@@ -166,13 +166,13 @@ func (s *Service) piNativeSkillSnapshots(userID string, skills []cloudAgentSkill
 			return nil, err
 		}
 		if entry.Binary {
-			return nil, BadAuthRequest("Skill entry file is not text")
+			return nil, kernel.BadAuthRequest("Skill entry file is not text")
 		}
 		snapshot := &snapshots[index]
 		skill.Instruction = entry.Content
 		snapshot.EntryContent, err = normalizePiSkillEntry(skill)
 		if err != nil {
-			return nil, BadAuthRequest("Invalid frozen Skill entry")
+			return nil, kernel.BadAuthRequest("Invalid frozen Skill entry")
 		}
 		for index := range snapshot.Files {
 			if snapshot.Files[index].Path != cloudAgentSkillEntryPath {

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/platform"
 
 	agentprewarm "yingce/backend/internal/agent/prewarm"
 )
@@ -194,7 +196,7 @@ func (s *Service) cloudAgentPrewarmExecute(userID string, req CloudAgentRequest,
 				return entry, nil, nil, canvasShellError("invalid_value", fmt.Sprintf(
 					"%s 是写命令，不能走预执行通道；预执行必须零副作用", writes[0].Step.Name))
 			}
-			result, outcomes, runErr := cloudAgentCanvasCommandRunCompiledOutcomes(s.repo, userID, strings.TrimSpace(req.CanvasID), attempted, call, compiled, RuntimePolicySetting{}, nil, s)
+			result, outcomes, runErr := cloudAgentCanvasCommandRunCompiledOutcomes(s.repo, userID, strings.TrimSpace(req.CanvasID), attempted, call, compiled, platform.RuntimePolicySetting{}, nil, s)
 			return entry, result, outcomes, runErr
 		}
 		result, err := cloudAgentReadToolCached(s.repo, userID, attempted, call, s)
@@ -340,7 +342,7 @@ func (s *Service) cloudAgentPrewarmBeforeFingerprint(draft *cloudAgentRunDraft) 
 		req.PrewarmItems = nil
 	} else if req.SkillMountChange != nil {
 		// 首轮没有可比较的上一轮挂载，事件既无法校验也无法执行。
-		return BadAuthRequest("skillMountChange 只能用于续轮：首轮请用 skillIds 选择技能，由原生 read 按需读取")
+		return kernel.BadAuthRequest("skillMountChange 只能用于续轮：首轮请用 skillIds 选择技能，由原生 read 按需读取")
 	}
 	// 判据要在自动补位之前取：显式声明了却跑不了是失败，服务端自动补位跑不了只跳过。
 	draft.prewarmDeclared = strings.TrimSpace(string(req.Prewarm)) != ""
@@ -376,10 +378,10 @@ func (s *Service) cloudAgentPrewarmAdmit(draft *cloudAgentRunDraft) error {
 	}
 	for _, item := range req.PrewarmItems {
 		if !cloudAgentPrewarmAllowed(item.Tool) {
-			return BadAuthRequest("预执行仅支持只读工具，" + item.Tool + " 不在允许清单内")
+			return kernel.BadAuthRequest("预执行仅支持只读工具，" + item.Tool + " 不在允许清单内")
 		}
 		if !compiled[item.Tool] {
-			return BadAuthRequest("预执行工具不在本轮工具集内：" + item.Tool + "；请在配方 tools 里声明它，或改用基础工具集内的只读工具")
+			return kernel.BadAuthRequest("预执行工具不在本轮工具集内：" + item.Tool + "；请在配方 tools 里声明它，或改用基础工具集内的只读工具")
 		}
 	}
 	return nil

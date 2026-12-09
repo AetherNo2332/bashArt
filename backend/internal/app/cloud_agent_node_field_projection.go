@@ -11,6 +11,7 @@ import (
 	"yingce/backend/internal/canvas/contract"
 	cpapp "yingce/backend/internal/creationplatform/application"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	projectagent "yingce/backend/internal/project/agentadapter"
 
@@ -40,8 +41,11 @@ func mediaDecode[T any](raw json.RawMessage, err error) T {
 }
 
 type cloudAgentNodeProjectionHost struct {
-	service *Service
-	userID  string
+	service    *Service
+	repo       *repository.Repository
+	runtime    *logicalmodel.Runtime
+	runtimeErr error
+	userID     string
 }
 
 var _ canvasruntime.NodeProjectionHost = (*cloudAgentNodeProjectionHost)(nil)
@@ -72,28 +76,30 @@ func newCloudAgentNodeProjectionHost(repo *repository.Repository, userID string,
 	if len(services) > 0 {
 		service = services[0]
 	}
-	if service == nil && repo != nil {
-		service = &Service{repo: repo}
-	}
-
-	return &cloudAgentNodeProjectionHost{service: service, userID: userID}
+	host := &cloudAgentNodeProjectionHost{service: service, repo: repo, userID: userID}
+	host.runtime, host.runtimeErr = agentModelRuntimeForStore(service, repo)
+	return host
 }
 
 func (p *cloudAgentNodeProjectionHost) ModelDisplayName(selectionID string) string {
-	if p == nil || p.service == nil || strings.TrimSpace(selectionID) == "" {
+	if p == nil || p.service == nil || p.runtimeErr != nil || strings.TrimSpace(selectionID) == "" {
 		return ""
 	}
-	selection, err := p.service.resolveCloudAgentSelectionID(p.userID, selectionID)
+	selection, err := p.service.resolveCloudAgentSelectionID(p.userID, selectionID, p.repo)
 	if err != nil {
 		return ""
 	}
-	access, err := cloudAgentSelectionAccess(p.service.repo, p.userID)
+	access, err := cloudAgentSelectionAccess(p.repo, p.userID)
 	if err != nil {
 		return ""
 	}
 	if selection.LogicalModelID != "" {
-		models, err := p.service.PublicLogicalModels(access, nil)
+		raw, err := p.runtime.PublicLogicalModelsStateRaw(access, nil)
 		if err != nil {
+			return ""
+		}
+		var models []logicalmodel.PublicLogicalModel
+		if logicalmodel.DecodeStateJSON(raw, &models) != nil {
 			return ""
 		}
 		for _, model := range models {
@@ -103,7 +109,11 @@ func (p *cloudAgentNodeProjectionHost) ModelDisplayName(selectionID string) stri
 		}
 		return ""
 	}
-	catalog, err := p.service.ModelCatalog(access, nil)
+	raw, err := p.runtime.ModelCatalogStateRaw(access, nil)
+	if err != nil {
+		return ""
+	}
+	catalog, err := logicalmodel.DecodeCatalogState(raw)
 	if err != nil {
 		return ""
 	}
@@ -201,7 +211,10 @@ func (p *cloudAgentNodeProjectionHost) resolveGenerationCapability(selection clo
 	if p == nil || p.service == nil {
 		return cloudAgentProjectionCapability{}, fmt.Errorf("模型能力解析服务不可用")
 	}
-	access, err := cloudAgentSelectionAccess(p.service.repo, p.userID)
+	if p.runtimeErr != nil {
+		return cloudAgentProjectionCapability{}, p.runtimeErr
+	}
+	access, err := cloudAgentSelectionAccess(p.repo, p.userID)
 	if err != nil {
 		return cloudAgentProjectionCapability{}, err
 	}
@@ -227,11 +240,11 @@ func cloudAgentProjectionModelSelectionOf(node map[string]any) cloudAgentProject
 	}
 }
 
-func (p *cloudAgentNodeProjectionHost) logicalGenerationCapability(selection cloudAgentProjectionSelection, mode string, access *userGroupAccess) (cloudAgentProjectionCapability, error) {
+func (p *cloudAgentNodeProjectionHost) logicalGenerationCapability(selection cloudAgentProjectionSelection, mode string, access *logicalmodel.Access) (cloudAgentProjectionCapability, error) {
 	if selection.logicalID == "" {
 		return cloudAgentProjectionCapability{}, fmt.Errorf("逻辑模型选择缺少 logicalModelId")
 	}
-	snapshot, err := p.service.routeCatalogSnapshot()
+	snapshot, err := agentRouteCatalog(p.runtime)
 	if err != nil {
 		return cloudAgentProjectionCapability{}, err
 	}
@@ -239,8 +252,12 @@ func (p *cloudAgentNodeProjectionHost) logicalGenerationCapability(selection clo
 	if !ok {
 		return cloudAgentProjectionCapability{}, fmt.Errorf("逻辑模型 %s 不在路由目录中", selection.logicalID)
 	}
-	visible, err := p.service.PublicLogicalModels(access, nil)
+	raw, err := p.runtime.PublicLogicalModelsStateRaw(access, nil)
 	if err != nil {
+		return cloudAgentProjectionCapability{}, err
+	}
+	var visible []logicalmodel.PublicLogicalModel
+	if err := logicalmodel.DecodeStateJSON(raw, &visible); err != nil {
 		return cloudAgentProjectionCapability{}, err
 	}
 	permitted := false
@@ -251,29 +268,29 @@ func (p *cloudAgentNodeProjectionHost) logicalGenerationCapability(selection clo
 		}
 	}
 	if !permitted {
-		return cloudAgentProjectionCapability{}, Forbidden("当前逻辑模型不可用或无权访问")
+		return cloudAgentProjectionCapability{}, kernel.Forbidden("当前逻辑模型不可用或无权访问")
 	}
 	return cloudAgentProjectionCapability{
 		mode: mode, spec: cached.ProductSpec, defaults: cached.Defaults, known: true,
 	}, nil
 }
 
-func (p *cloudAgentNodeProjectionHost) channelGenerationCapability(selection cloudAgentProjectionSelection, mode string, access *userGroupAccess) (cloudAgentProjectionCapability, error) {
+func (p *cloudAgentNodeProjectionHost) channelGenerationCapability(selection cloudAgentProjectionSelection, mode string, access *logicalmodel.Access) (cloudAgentProjectionCapability, error) {
 
 	if selection.channelID == "" || selection.modelKey == "" {
 		return cloudAgentProjectionCapability{}, fmt.Errorf("渠道模型选择缺少 channelId 或 modelKey")
 	}
-	if p.service.repo == nil {
+	if p.repo == nil {
 		return cloudAgentProjectionCapability{}, fmt.Errorf("渠道模型解析缺少仓储")
 	}
-	item, err := p.service.repo.ChannelModelByKey(selection.channelID, selection.modelKey)
+	item, err := p.repo.ChannelModelByKey(selection.channelID, selection.modelKey)
 	if err != nil {
 		return cloudAgentProjectionCapability{}, err
 	}
-	if !item.Enabled || !access.allowsChannel(item.ChannelID) {
-		return cloudAgentProjectionCapability{}, Forbidden("当前模型不可用或无权访问")
+	if !item.Enabled || (access == nil || access.AllowsChannel == nil || !access.AllowsChannel(item.ChannelID)) {
+		return cloudAgentProjectionCapability{}, kernel.Forbidden("当前模型不可用或无权访问")
 	}
-	profile, err := normalizedChannelModelCapability(item, p.service.protocolRegistry())
+	profile, err := agentNormalizedCapability(p.runtime, item)
 	if err != nil {
 		return cloudAgentProjectionCapability{}, err
 	}

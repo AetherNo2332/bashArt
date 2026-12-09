@@ -153,7 +153,7 @@ func (s *Service) PiCheckpointMessageResult(userID, runID, owner string, input P
 func piValidateMessageCheckpoint(input PiMessageCheckpoint) (piCheckpointMessage, error) {
 	message, err := pi.ValidateMessageCheckpoint(input)
 	if err != nil {
-		return message, BadAuthRequest(err.Error())
+		return message, kernel.BadAuthRequest(err.Error())
 	}
 	return message, nil
 }
@@ -176,7 +176,7 @@ func (s *Service) piCheckpointSessionEntries(userID, runID string, run *model.Cl
 			ParentID *string `json:"parentId"`
 		}
 		if err := json.Unmarshal(raw, &identity); err != nil || strings.TrimSpace(identity.ID) == "" {
-			return nil, BadAuthRequest("Pi 会话条目缺少 ID")
+			return nil, kernel.BadAuthRequest("Pi 会话条目缺少 ID")
 		}
 		parentID := ""
 		if identity.ParentID != nil {
@@ -301,7 +301,7 @@ func (s *Service) piCheckpointNativeSkillRead(repo *repository.Repository, curre
 		IsError    bool   `json:"isError"`
 	}
 	if json.Unmarshal(commit.input.Message, &result) != nil {
-		return BadAuthRequest("Pi Skill read result is invalid")
+		return kernel.BadAuthRequest("Pi Skill read result is invalid")
 	}
 	if result.ToolName != "read" {
 		return nil
@@ -338,7 +338,7 @@ func (s *Service) piCheckpointModelTaskOutput(repo *repository.Repository, state
 		return err
 	}
 	if task.Status != model.TaskStatusSucceeded {
-		return BadAuthRequest("模型任务尚未成功")
+		return kernel.BadAuthRequest("模型任务尚未成功")
 	}
 	var output struct {
 		Text              string           `json:"text"`
@@ -352,7 +352,7 @@ func (s *Service) piCheckpointModelTaskOutput(repo *repository.Repository, state
 		StreamDoneSeen    bool             `json:"streamDoneSeen"`
 	}
 	if err := json.Unmarshal([]byte(task.ResultJSON), &output); err != nil {
-		return BadAuthRequest("Pi 模型任务结果无效")
+		return kernel.BadAuthRequest("Pi 模型任务结果无效")
 	}
 	stopKind := strings.TrimSpace(output.StopReasonKind)
 	if stopKind == "" {
@@ -391,7 +391,7 @@ func piPublishCheckpointMessages(current *model.CloudAgentExecution, state *clou
 	changed := false
 	if strings.TrimSpace(commit.reasoningText) != "" {
 		state.event(commit.runID, "reasoning_message", map[string]any{
-			"messageId": messageID + ":reasoning", "text": truncateRunes(commit.reasoningText, 8000),
+			"messageId": messageID + ":reasoning", "text": kernel.TruncateRunes(commit.reasoningText, 8000),
 		})
 		changed = true
 	}

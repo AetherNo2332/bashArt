@@ -78,7 +78,7 @@ func TestUserGroupChannelVisibilityDiscountAndCurrencyPricing(t *testing.T) {
 	if price, _ := catalogUnitPrice(); price != 280 {
 		t.Fatalf("usd catalog price = %d; want 280", price)
 	}
-	order, err := s.newBillingOrder("user", "task", "group-test", "channel", "text-test", "text", "test", 1, tokenBillingEstimate{})
+	order, err := newBillingOrderForTest(t, s, "user", "task", "group-test", "channel", "text-test", "text", "test", 1, tokenBillingEstimate{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -109,7 +109,7 @@ func TestProviderTerminalStatusReleasesBillingReservation(t *testing.T) {
 			if creates != 1 || polls != 1 {
 				t.Fatalf("creates=%d polls=%d, want one create and one poll", creates, polls)
 			}
-			if err := s.terminalCoordinator().handleExecutionFailure(task, runErr, false, false); err == nil {
+			if err := s.TaskApplication.HandleExecutionFailure(task, runErr, false, false); err == nil {
 				t.Fatal("failure must stay visible to the worker")
 			}
 

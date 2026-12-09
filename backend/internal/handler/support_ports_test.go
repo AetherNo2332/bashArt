@@ -16,11 +16,50 @@ import (
 	"yingce/backend/internal/service"
 	"yingce/backend/internal/shortplay"
 	shortplaypersist "yingce/backend/internal/shortplay/persistence"
+	taskapp "yingce/backend/internal/task/application"
 	shortplayadapter "yingce/backend/internal/taskadapters/shortplay"
 )
 
 var _ ShortplayPort = (*shortplay.Service)(nil)
 var _ DiagnosticPort = (*observability.DiagnosticService)(nil)
+
+type supportTestTaskHost struct{ *service.Service }
+
+var _ shortplayadapter.AdmissionHost = supportTestTaskHost{}
+
+// Use the installed transaction adapter: only it can unwrap the task store's
+// concrete transaction port into the repository used by shortplay's effect.
+func (h supportTestTaskHost) CreateTaskWithCommit(user string, raw json.RawMessage, effect shortplayadapter.TaskCreatedEffect) (*model.Task, error) {
+	if h.Service == nil || h.TaskApplication == nil || h.TaskHookAdapter == nil || effect == nil {
+		return nil, taskapp.ErrUnavailable
+	}
+	var intent taskapp.TaskIntent
+	if err := json.Unmarshal(raw, &intent); err != nil {
+		return nil, err
+	}
+	applied := false
+	afterCreate := h.TaskHookAdapter(func(tx *repository.Repository, task *model.Task) error {
+		if tx == nil || task == nil {
+			return taskapp.ErrUnavailable
+		}
+		if err := effect(tx, task); err != nil {
+			return err
+		}
+		applied = true
+		return nil
+	})
+	if afterCreate == nil {
+		return nil, taskapp.ErrUnavailable
+	}
+	task, err := h.TaskApplication.CreateTask(user, intent, taskapp.SubmissionAuthority{AfterTaskCreate: afterCreate})
+	if err != nil {
+		return nil, err
+	}
+	if !applied || task == nil {
+		return nil, taskapp.ErrUnavailable
+	}
+	return task, nil
+}
 
 type supportTestBrand struct{ host *service.Service }
 
@@ -55,7 +94,7 @@ func (r supportTestRuntime) Submit(userID, shortplayID string, req shortplay.Tas
 	if err != nil {
 		return nil, err
 	}
-	return (shortplayadapter.Admission{Host: r.host}).Submit(userID, shortplayID, raw, func(tx shortplayadapter.CreationTxPort, row *model.Task) error {
+	return (shortplayadapter.Admission{Host: supportTestTaskHost{Service: r.host}}).Submit(userID, shortplayID, raw, func(tx shortplayadapter.CreationTxPort, row *model.Task) error {
 		return effect(tx, row)
 	})
 }

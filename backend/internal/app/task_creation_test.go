@@ -4,6 +4,7 @@ import (
 	"yingce/backend/internal/generation"
 
 	"encoding/json"
+	"fmt"
 
 	"strings"
 
@@ -291,6 +292,10 @@ func TestResolveTaskModelSelectionAllowsExplicitSystemChannelWhenFrontendModelsE
 	}
 
 	selectionSvc := &Service{repo: repository.New(db)}
+	injectStep16TimelineTaskOwner(t, selectionSvc)
+	if _, err := selectionSvc.Platform().UpdateFeatureAvailability(&model.User{ID: "admin", Role: model.UserRoleAdmin}, FeatureAvailability{FrontendModelsEnabled: true}); err != nil {
+		t.Fatal(err)
+	}
 
 	routed, resolvedInput, err := selectionSvc.resolveTaskModelSelection(testGroupUserID(selectionSvc), input, "", "canvas_video", "", true)
 
@@ -326,7 +331,11 @@ func TestResolveTaskModelSelectionAllowsCustomImageChannelWhenFrontendModelsEnab
 		},
 	}
 
-	routed, resolvedInput, err := (&Service{}).resolveTaskModelSelection("", input, "", "canvas_image", "image", true)
+	svc, _ := newTimelineTaskTestService(t)
+	if _, err := svc.Platform().UpdateFeatureAvailability(&model.User{ID: "admin", Role: model.UserRoleAdmin}, FeatureAvailability{FrontendModelsEnabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	routed, resolvedInput, err := svc.resolveTaskModelSelection("", input, "", "canvas_image", "image", true)
 
 	if err != nil {
 
@@ -344,7 +353,11 @@ func TestResolveTaskModelSelectionAllowsCustomImageChannelWhenFrontendModelsEnab
 
 func TestResolveTaskModelSelectionStillRequiresLogicalModelWithoutExplicitSystemChannel(t *testing.T) {
 
-	_, _, err := (&Service{}).resolveTaskModelSelection("", map[string]any{
+	svc, _ := newTimelineTaskTestService(t)
+	if _, err := svc.Platform().UpdateFeatureAvailability(&model.User{ID: "admin", Role: model.UserRoleAdmin}, FeatureAvailability{FrontendModelsEnabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := svc.resolveTaskModelSelection("", map[string]any{
 
 		"mode": "video",
 
@@ -458,7 +471,7 @@ func TestResolveSystemChannelModelSelectionRebuildsAuthoritativeExecutionSpec(t 
 
 	options := resolved["capabilityOptions"].(map[string]any)
 
-	if options["imageResolution"] != config["imageResolution"] || options["size"] != config["size"] || providerConfigOptionValue(options["count"]) != config["count"] {
+	if options["imageResolution"] != config["imageResolution"] || options["size"] != config["size"] || fmt.Sprint(options["count"]) != config["count"] {
 
 		t.Fatalf("capabilityOptions and provider config diverged: options=%#v config=%#v", options, config)
 
@@ -1191,7 +1204,7 @@ func TestOpenAIAspectPresetSystemChannelPersistsPixelExecutionSize(t *testing.T)
 
 	}
 
-	if err := svc.ValidateTaskCapability(resolved); err != nil {
+	if err := validateModelCapabilityForTest(t, svc, resolved); err != nil {
 
 		t.Fatalf("ValidateTaskCapability() error = %v", err)
 
@@ -1277,7 +1290,7 @@ func TestRoutedLogicalImageTaskWithoutClientInterfaceTypePersistsPixelSize(t *te
 
 	}
 
-	if err := svc.ValidateTaskCapability(resolved); err != nil {
+	if err := validateModelCapabilityForTest(t, svc, resolved); err != nil {
 
 		t.Fatalf("ValidateTaskCapability() error = %v", err)
 

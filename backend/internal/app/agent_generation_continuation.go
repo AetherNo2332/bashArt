@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 	cpapp "yingce/backend/internal/creationplatform/application"
+	"yingce/backend/internal/platform"
 	taskmod "yingce/backend/internal/task"
 
 	agentqueue "yingce/backend/internal/agent/queue"
@@ -65,7 +66,7 @@ func (s *Service) QueueReadyGenerationContinuations(limit int) (int, error) {
 	return queued, firstErr
 }
 
-func (s *Service) queueGenerationContinuation(batch model.AgentGenerationBatch, policy RuntimePolicySetting) (bool, error) {
+func (s *Service) queueGenerationContinuation(batch model.AgentGenerationBatch, policy platform.RuntimePolicySetting) (bool, error) {
 	request, err := s.generationContinuationRequest(batch)
 	if err != nil {
 		return false, err

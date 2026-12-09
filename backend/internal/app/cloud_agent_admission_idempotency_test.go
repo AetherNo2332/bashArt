@@ -2,6 +2,7 @@ package app
 
 import (
 	"testing"
+	"yingce/backend/internal/agent/queue"
 )
 
 // G4：Agent 的准入 ID 是确定性任务 ID。worker 在"任务已落库、运行检查点未落库"
@@ -42,7 +43,7 @@ func TestCloudAgentAdmissionIdempotentResubmission(t *testing.T) {
 	foreign := req
 	foreign.admission = &taskAdmission{ID: "generation-task", MaxCharge: 1000, AgentRunID: "other-run", GenerationID: "generation"}
 	foreign.creationPrepare = &creationTaskPreparation{}
-	if (persistHost{service: s, req: foreign}).AdmissionTaskForID(run.UserID, foreign.admission.ID) != nil {
+	if queue.TaskForAdmission(s.repo, run.UserID, queue.TaskAdmission{ID: foreign.admission.ID, AgentRunID: foreign.admission.AgentRunID}) != nil {
 		t.Fatal("跨运行 ID 的提交命中了别人登记的任务")
 	}
 	foreignTask, err := s.CreateTask(run.UserID, foreign)
@@ -56,7 +57,7 @@ func TestCloudAgentAdmissionIdempotentResubmission(t *testing.T) {
 	// admission 不完整时绝不能命中：否则任何调用方都能用空运行 ID 复用既有任务。
 	blank := req
 	blank.admission = &taskAdmission{ID: "generation-task", MaxCharge: 1000}
-	if (persistHost{service: s, req: blank}).AdmissionTaskForID(run.UserID, blank.admission.ID) != nil {
+	if queue.TaskForAdmission(s.repo, run.UserID, queue.TaskAdmission{ID: blank.admission.ID, AgentRunID: blank.admission.AgentRunID}) != nil {
 		t.Fatal("缺少 AgentRunID 的提交命中了既有任务")
 	}
 

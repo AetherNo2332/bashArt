@@ -1,6 +1,7 @@
 package service
 
 import (
+	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/announcement"
 	"yingce/backend/internal/app"
@@ -8,6 +9,7 @@ import (
 	"yingce/backend/internal/ark"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/assets/adminstorage"
+	"yingce/backend/internal/assets/eagle"
 	"yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/billing"
@@ -25,6 +27,7 @@ import (
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/plugincenter"
+	pluginapplication "yingce/backend/internal/plugincenter/application"
 	"yingce/backend/internal/policysettings/responseinterception"
 	projectmod "yingce/backend/internal/project"
 	projectapplication "yingce/backend/internal/project/application"
@@ -34,12 +37,16 @@ import (
 	"yingce/backend/internal/storage/settingsapp"
 	"yingce/backend/internal/systeminfo"
 	"yingce/backend/internal/task"
+	taskapplication "yingce/backend/internal/task/application"
+	timelineapplication "yingce/backend/internal/timeline/application"
+	workflowapplication "yingce/backend/internal/tools/workflow/application"
 )
 
 type AgentAvatarBundleManifest = appearance.AgentAvatarBundleManifest
 type AgentAvatarBundleImport = appearance.AgentAvatarBundleImport
 
 type (
+	RuntimeStoragePolicy                   = platform.RuntimeStoragePolicy
 	EcommerceAgentError                    = ecommerceagent.Error
 	SaveEcommerceProjectRequest            = ecommercecatalog.SaveProjectRequest
 	EcommerceCreativeDirectionsRequest     = ecommerceagent.DirectionsRequest
@@ -83,7 +90,7 @@ type (
 	AdminPaymentProviderView               = payment.AdminPaymentProviderView
 	AdminPaymentReconciliationItemPage     = payment.AdminPaymentReconciliationItemPage
 	AdminPaymentReconciliationPage         = payment.AdminPaymentReconciliationPage
-	AdminPluginStateView                   = app.AdminPluginStateView
+	AdminPluginStateView                   = pluginapplication.AdminPluginStateView
 	AdminRedeemCodeDetail                  = billing.AdminRedeemCodeDetail
 	AdminRedeemCodePage                    = billing.AdminRedeemCodePage
 	AdminReferenceData                     = channeladmin.AdminReferenceData
@@ -150,8 +157,8 @@ type (
 	ChannelRequest                         = channeladmin.ChannelInput
 	SystemChannelExport                    = channeladmin.SystemChannelExport
 	SystemChannelImportResult              = channeladmin.SystemChannelImportResult
-	ProviderCatalogVerifyRequest           = app.ProviderCatalogVerifyRequest
-	ProviderCatalogInstallRequest          = app.ProviderCatalogInstallRequest
+	ProviderCatalogVerifyRequest           = providercatalog.VerifyRequest
+	ProviderCatalogInstallRequest          = providercatalog.InstallRequest
 	CharacterAssetSummary                  = projectapplication.CharacterAssetSummary
 	CharacterCardSummary                   = projectapplication.CharacterCardSummary
 	CharacterRepresentationInput           = projectapplication.CharacterRepresentationInput
@@ -163,7 +170,7 @@ type (
 	CreateAnnouncementRequest              = announcement.CreateAnnouncementRequest
 	CreateBannerAnnouncementRequest        = announcement.CreateBannerAnnouncementRequest
 	CreateAssetCandidatesRequest           = projectmod.CreateAssetCandidatesRequest
-	CreateAssetFolderRequest               = app.CreateAssetFolderRequest
+	CreateAssetFolderRequest               = assets.CreateAssetFolderRequest
 	CreateAssetVersionRequest              = projectapplication.CreateAssetVersionRequest
 	CreatePaymentOrderRequest              = payment.CreatePaymentOrderRequest
 	CreateCharacterRequest                 = projectapplication.CreateCharacterRequest
@@ -190,13 +197,13 @@ type (
 	DiagnosticPreview                      = observability.DiagnosticPreview
 	DiagnosticRuntime                      = observability.DiagnosticRuntime
 	DrawingEngineSetting                   = appearance.DrawingEngineSetting
-	EagleAddItemRequest                    = app.EagleAddItemRequest
-	EagleCreatedItem                       = app.EagleCreatedItem
-	EagleFile                              = app.EagleFile
-	EagleFolder                            = app.EagleFolder
-	EagleItem                              = app.EagleItem
-	EagleItemQuery                         = app.EagleItemQuery
-	EagleLibrary                           = app.EagleLibrary
+	EagleAddItemRequest                    = eagle.AddItemRequest
+	EagleCreatedItem                       = eagle.CreatedItem
+	EagleFile                              = eagle.File
+	EagleFolder                            = eagle.Folder
+	EagleItem                              = eagle.Item
+	EagleItemQuery                         = eagle.ItemQuery
+	EagleLibrary                           = eagle.Library
 	EmailCodeCooldownError                 = auth.EmailCodeCooldownError
 	EmailSettingRequest                    = auth.EmailSettingRequest
 	ErrorReason                            = kernel.ErrorReason
@@ -224,7 +231,7 @@ type (
 	ModelErrorCode                         = kernel.ModelErrorCode
 	ModelPricingRequest                    = analytics.ModelPricingRequest
 	ModelRequestIntent                     = logicalmodel.Intent
-	MoveUserAssetsRequest                  = app.MoveUserAssetsRequest
+	MoveUserAssetsRequest                  = assets.MoveUserAssetsRequest
 	OSSConnectionTestResult                = storage.OSSConnectionTestResult
 	OSSSettingRequest                      = storage.SettingsRequest
 	OptionConstraint                       = generation.OptionConstraint
@@ -236,7 +243,7 @@ type (
 	PluginManagementView                   = plugincenter.PluginManagementView
 	PluginManifestView                     = plugincenter.PluginManifestView
 	PluginProviderCatalogItem              = plugincenter.ProviderCatalogItem
-	PluginStateView                        = app.PluginStateView
+	PluginStateView                        = pluginapplication.PluginStateView
 	PluginView                             = plugincenter.PluginView
 	ProjectAssetCandidatePage              = projectapplication.ProjectAssetCandidatePage
 	ProjectAssetFilter                     = projectapplication.ProjectAssetFilter
@@ -259,7 +266,7 @@ type (
 	PromptOperationDefinition              = prompts.PromptOperationDefinition
 	PromptTemplateRequest                  = prompts.PromptTemplateRequest
 	PromptTemplateVariable                 = prompts.PromptTemplateVariable
-	ProviderTaskQueryResult                = app.ProviderTaskQueryResult
+	ProviderTaskQueryResult                = taskapplication.ProviderTaskQueryResult
 	PublicAppearanceSetting                = appearance.PublicAppearanceSetting
 	PublicArkPrivateAssetSetting           = ark.PublicSetting
 	PublicChannelCatalog                   = providercatalog.PublicChannelCatalog
@@ -301,7 +308,7 @@ type (
 	RouteSimulationResult                  = logicalmodel.RouteSimulationResult
 	RoutedModel                            = logicalmodel.RoutedModel
 	RunPaymentReconciliationRequest        = payment.RunPaymentReconciliationRequest
-	RunningHubWorkflowFetchRequest         = app.RunningHubWorkflowFetchRequest
+	RunningHubWorkflowFetchRequest         = workflowapplication.RunningHubWorkflowFetchRequest
 	RuntimePolicySetting                   = platform.RuntimePolicySetting
 	RuntimeRequestPolicy                   = platform.RuntimeRequestPolicy
 	RuntimeResourcePolicy                  = platform.RuntimeResourcePolicy
@@ -320,18 +327,18 @@ type (
 	TapNowImportRequest                    = auth.TapNowImportRequest
 	TaskBillingSummary                     = task.BillingSummary
 	TaskClientContext                      = task.ClientContext
-	TaskListOptions                        = app.TaskListOptions
+	TaskListOptions                        = taskapplication.TaskListOptions
 	TaskSummary                            = task.Summary
 	TextCapabilityConfig                   = generation.TextCapabilityConfig
 	TextReferenceConfig                    = generation.TextReferenceConfig
-	TextReplayResult                       = app.TextReplayResult
-	TimelineRenderCreateRequest            = app.TimelineRenderCreateRequest
-	TimelineTranscriptionCreateRequest     = app.TimelineTranscriptionCreateRequest
+	TextReplayResult                       = taskapplication.TextReplayResult
+	TimelineRenderCreateRequest            = timelineapplication.TimelineRenderCreateRequest
+	TimelineTranscriptionCreateRequest     = timelineapplication.TimelineTranscriptionCreateRequest
 	RevokeStorageGrantRequest              = storage.RevokeStorageGrantRequest
 	TopupProductRequest                    = payment.TopupProductRequest
 	UpdateAnnouncementRequest              = announcement.UpdateAnnouncementRequest
 	UpdateBannerAnnouncementRequest        = announcement.UpdateBannerAnnouncementRequest
-	UpdateAssetFolderRequest               = app.UpdateAssetFolderRequest
+	UpdateAssetFolderRequest               = assets.UpdateAssetFolderRequest
 	UpdateManager                          = updateadmin.UpdateManager
 	UpdatePaymentProviderConfigRequest     = payment.UpdatePaymentProviderConfigRequest
 	UpdateProjectAssetFolderRequest        = projectapplication.UpdateProjectAssetFolderRequest
@@ -340,14 +347,14 @@ type (
 	UpdateProjectRequest                   = projectapplication.UpdateProjectRequest
 	UpdateProjectUnitRequest               = projectapplication.UpdateProjectUnitRequest
 	UpdateUserRequest                      = channeladmin.UpdateUserRequest
-	UserGroupRequest                       = app.UserGroupRequest
-	UserGroupView                          = app.UserGroupView
-	PublicUserGroup                        = app.PublicUserGroup
+	UserGroupRequest                       = modelaccess.UserGroupRequest
+	UserGroupView                          = modelaccess.UserGroupView
+	PublicUserGroup                        = modelaccess.PublicUserGroup
 	PaymentSettings                        = payment.PaymentSettings
 	UpdateWorkflowStepRequest              = projectapplication.UpdateWorkflowStepRequest
 	UserAnnouncementFeed                   = announcement.UserAnnouncementFeed
-	UserAssetPage                          = app.UserAssetPage
-	UserAssetPageFilter                    = app.UserAssetPageFilter
+	UserAssetPage                          = assets.UserAssetPage
+	UserAssetPageFilter                    = assets.UserAssetPageFilter
 	UserPromptCustomizationRequest         = prompts.UserPromptCustomizationRequest
 	UserPromptPreference                   = prompts.UserPromptPreference
 	VideoBooleanConfig                     = generation.VideoBooleanConfig

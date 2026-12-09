@@ -117,11 +117,11 @@ func cloudAgentQueuePermissionNotice(state *cloudAgentRuntime, from, to, request
 // ChangeCloudAgentPermission 在运行中切换执行权限，下一次工具调用生效。
 func (s *Service) ChangeCloudAgentPermission(userID, id, mode, requestID string) (*CloudAgentPermissionResult, error) {
 	if !cloudAgentValidPermissionMode(mode) {
-		return nil, BadAuthRequest("无效的 Agent 执行权限")
+		return nil, kernel.BadAuthRequest("无效的 Agent 执行权限")
 	}
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" || !utf8.ValidString(requestID) || utf8.RuneCountInString(requestID) > 160 || strings.ContainsRune(requestID, 0) {
-		return nil, BadAuthRequest("权限切换请求标识无效")
+		return nil, kernel.BadAuthRequest("权限切换请求标识无效")
 	}
 	// 归属校验：不是本人的运行返回 404，而不是 CAS 冲突。
 	if _, err := s.cloudAgentRunRefFor(userID, id); err != nil {

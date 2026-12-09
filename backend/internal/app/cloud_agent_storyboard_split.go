@@ -232,7 +232,7 @@ func (s *Service) executeCloudAgentStoryboardSplit(run *model.CloudAgentExecutio
 		remaining -= order.AmountMicrocredits
 	}
 	if remaining < 0 {
-		return s.recordStoryboardResult(run, state, call, nil, BadAuthRequest("Agent 累计预算已耗尽"))
+		return s.recordStoryboardResult(run, state, call, nil, kernel.BadAuthRequest("Agent 累计预算已耗尽"))
 	}
 	logical, channel, key, fallback, err := s.cloudAgentResolveSplitModelSelection(run, state, fields)
 	if err != nil {
@@ -304,7 +304,7 @@ func cloudAgentSplitRowAndBudgetGate(state *cloudAgentRuntime, action string, ro
 		return cloudAgentFieldError("rowIds", "invalid_value", "resplit 必须指定连续镜头；split 不接受 rowIds")
 	}
 	if len(state.PendingGenerations) >= cloudAgentMaxPendingGenerations || (state.Request.Budget.MaxGenerationTasks > 0 && cloudAgentParentGenerationAllowance(state) <= 0) {
-		return BadAuthRequest("本轮生成数量已达到上限，请等待已有任务完成或调整预算")
+		return kernel.BadAuthRequest("本轮生成数量已达到上限，请等待已有任务完成或调整预算")
 	}
 	return nil
 }
@@ -330,7 +330,7 @@ func (s *Service) cloudAgentResolveSplitModelSelection(run *model.CloudAgentExec
 		fallback = true
 		channel, key = state.Request.ChannelID, state.Request.ChannelModelKey
 		if channel == "" || key == "" {
-			return "", "", "", fallback, InvalidModelSelection("本轮运行缺少系统渠道模型，无法回退拆镜；请重新发起运行或显式提供文本模型凭证")
+			return "", "", "", fallback, kernel.InvalidModelSelection("本轮运行缺少系统渠道模型，无法回退拆镜；请重新发起运行或显式提供文本模型凭证")
 		}
 	}
 	if err := s.cloudAgentAssertSplitModelCapability(channel, key, fallback); err != nil {
@@ -359,12 +359,12 @@ func (s *Service) cloudAgentAssertSplitModelCapability(channelID, modelKey strin
 			return nil
 		}
 		if fallback {
-			return InvalidModelSelection(fmt.Sprintf("本轮运行的渠道模型 %s 能力是 %s，不支持文本拆镜；请确认写作模型，或显式提供文本模型凭证", modelKey, item.Capability))
+			return kernel.InvalidModelSelection(fmt.Sprintf("本轮运行的渠道模型 %s 能力是 %s，不支持文本拆镜；请确认写作模型，或显式提供文本模型凭证", modelKey, item.Capability))
 		}
 		return cloudAgentFieldError("selectionId", "capability_mismatch",
 			fmt.Sprintf("拆镜使用文本模型：渠道模型 %s 的能力是 %s；请省略模型选择由服务端使用本轮文本模型，或改用文本模型凭证", modelKey, item.Capability))
 	}
-	return InvalidModelSelection(fmt.Sprintf("渠道模型 %s 不存在或已停用，无法用于拆镜；请省略模型选择由服务端使用本轮文本模型", modelKey))
+	return kernel.InvalidModelSelection(fmt.Sprintf("渠道模型 %s 不存在或已停用，无法用于拆镜；请省略模型选择由服务端使用本轮文本模型", modelKey))
 }
 
 // cloudAgentCommitStoryboardSplitMutation 在 Agent 存储事务里落地拆镜：首次执行
