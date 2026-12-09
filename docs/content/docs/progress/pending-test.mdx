@@ -3,6 +3,13 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 带宿主依赖模块的窄端口抽取（Step 12）
+
+- Ark 6 个、finance/billing/credit/consumption 6 个、payment 8 个、任务重放与独立模块 7 个旧 app 生产文件迁出；app 320 → 293，handler service 棘轮 82 → 53，桥接保持 0。
+- 组合根一次构造并注入域实例，沿用原任务授权、存储锁、支付原子入账与 Worker 生命周期；短剧 job CAS、媒体状态和控制绑定仍由任务创建事务执行。跨边界使用强类型 DTO 与原始 JSON，保留整数值与错误链。
+- [ ] 全部迁移完成前继续暂停 handler/server/agent/canvas/app 业务测试及 PostgreSQL/SIGTERM 验收。本批只执行 VM3 gofmt、架构/基线、vet 和 build；不得据此认定业务与并发语义已验收。
+- [ ] 最终统一验收覆盖支付回调/幂等/对账、积分与退款、消费报告、Ark 认证/维护、公告图片锁与引用保护、短剧事务回滚/授权/恢复、诊断归属过滤、拦截规则及错误投影。
+
 ## PR #9 · 无 Service 依赖文件归位与领域端口
 
 - Step 11 将剩余 67 个不依赖 `*Service` 的 app 生产文件按职责迁往 kernel、outbound、billing、generation、logicalmodel、providercatalog、provider、plugincenter、task、timeline、Agent 与所属业务域。app 清单 387 → 320，桥接保持 0。

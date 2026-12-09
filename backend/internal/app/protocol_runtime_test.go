@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"yingce/backend/internal/payment"
 	"yingce/backend/internal/plugincenter"
 	"yingce/backend/internal/sms"
 
@@ -49,7 +50,7 @@ func TestPluginViewIncludesDocumentationForEveryOfficialProtocol(t *testing.T) {
 		}
 		packageIDs[pkg.Manifest.Metadata.ID] = true
 	}
-	for _, manifest := range append(bundledPaymentPluginManifests(), sms.BundledPluginManifests()...) {
+	for _, manifest := range append(payment.BundledPluginManifests(), sms.BundledPluginManifests()...) {
 		if !packageIDs[manifest.Metadata.ID] {
 			bundledCount++
 		}

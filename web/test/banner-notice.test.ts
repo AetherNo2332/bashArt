@@ -91,19 +91,19 @@ describe("emoji 图标素材库", () => {
 
 describe("与后端白名单保持一致", () => {
     test("通知类型的后端白名单逐项等于前端注册表", async () => {
-        const goSource = await readSource("../../backend/internal/app/announcement.go");
+        const goSource = await readSource("../../backend/internal/announcement/banner_rules.go");
         expect(new Set(goMapKeys(goSource, "bannerNoticeTypes"))).toEqual(new Set(BANNER_NOTICE_TYPE_VALUES));
     });
 
     test("后端默认值常量与前端一致", async () => {
-        const goSource = await readSource("../../backend/internal/app/announcement.go");
+        const goSource = await readSource("../../backend/internal/announcement/banner_rules.go");
         expect(goSource).toContain(`bannerNoticeDefaultType = "${BANNER_NOTICE_DEFAULT_TYPE}"`);
     });
 
     test("后端不保存独立图标字段：emoji 必须内嵌在标题分段里", async () => {
         const [goModel, goApp, goRepo] = await Promise.all([
             readSource("../../backend/internal/model/models_project.go"),
-            readSource("../../backend/internal/app/announcement.go"),
+            readSource("../../backend/internal/announcement/banner_rules.go"),
             readSource("../../backend/internal/repository/announcement.go"),
         ]);
         // 防止 icon 字段被加回来却没人维护白名单：图标的存储形态就是 TitleRuns 的文本。

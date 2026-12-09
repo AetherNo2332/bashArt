@@ -46,7 +46,7 @@ func TestCloudAgentShortplayAssetCreateThenReplayIsIdempotent(t *testing.T) {
 	seedShortplayCanvas(t, db, "owner", "p-w7c", "sp-w7c-c1", []map[string]any{storyInputNode()})
 	call := shortplayAssetCall("create", `,"kind":"character","name":"沈青禾","appearance":"齐肩黑发","voice":"青年女声","aliases":["青禾"]`)
 	for round := 0; round < 2; round++ {
-		raw, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-w7c-c1", call, RuntimePolicySetting{})
+		raw, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-w7c-c1", call, RuntimePolicySetting{}, svc.ShortplayService)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +78,7 @@ func TestCloudAgentShortplayAssetUpdateUnlocksAndKeepsUnsetFields(t *testing.T) 
 		t.Fatalf("seed = %v, %v", applied, err)
 	}
 	call := shortplayAssetCall("update", `,"assetId":1,"locked":false,"appearance":"黑色长发"`)
-	if _, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-w7u-c1", call, RuntimePolicySetting{}); err != nil {
+	if _, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-w7u-c1", call, RuntimePolicySetting{}, svc.ShortplayService); err != nil {
 		t.Fatal(err)
 	}
 	row, err := svc.repo.ShortplayAssetByID("sp-w7u", 1)
@@ -99,10 +99,10 @@ func TestCloudAgentShortplayAssetRejectsCrossAccountAndFreeCanvas(t *testing.T) 
 	seedShortplayCanvas(t, db, "other", "p-w7x", "sp-w7x-foreign", nil)
 	seedShortplayCanvas(t, db, "owner", "", "sp-w7x-free", nil)
 	call := shortplayAssetCall("create", `,"kind":"prop","name":"油纸伞"`)
-	if _, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-w7x-foreign", call, RuntimePolicySetting{}); err == nil {
+	if _, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-w7x-foreign", call, RuntimePolicySetting{}, svc.ShortplayService); err == nil {
 		t.Fatal("cross-account canvas write was accepted")
 	}
-	if _, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-w7x-free", call, RuntimePolicySetting{}); err == nil || !strings.Contains(err.Error(), "分集画布") {
+	if _, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-w7x-free", call, RuntimePolicySetting{}, svc.ShortplayService); err == nil || !strings.Contains(err.Error(), "分集画布") {
 		t.Fatalf("free canvas error = %v", err)
 	}
 }

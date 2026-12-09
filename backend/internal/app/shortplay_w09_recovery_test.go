@@ -513,6 +513,7 @@ func TestW09InFlightSubmitCompletesAfterDrain(t *testing.T) {
 // 任务行与 job.taskId 必须在同一次提交里出现，后续 tick 只能读回这一条任务。
 func TestW09ProductionSubmitBindsJobInTaskTransaction(t *testing.T) {
 	svc, db, _, _ := creationTestService(t)
+	injectShortplayTestDomain(t, svc)
 	seedShortplay(t, db, "user", "sp-w09-atomic", "sp-w09-atomic")
 	setShortplaySettings(t, db, "sp-w09-atomic",
 		`{"models":{"text":{"channelId":"channel","modelKey":"text-test"}}}`)
@@ -832,6 +833,7 @@ func TestW09RestartSettlesSubmittedJob(t *testing.T) {
 
 	// 新进程：同一份库上的新 Service 实例。
 	restarted := New(repository.New(db), t.TempDir())
+	injectShortplayTestDomain(t, restarted)
 	restarted.SetShortplayTaskHook(func(userID string, req CreateTaskRequest) (*model.Task, error) {
 		t.Fatalf("重启读回不应重新提交任务")
 		return nil, nil

@@ -36,6 +36,9 @@ func (s *Service) Jobs(shortplayID string, limit int) ([]model.ShortplayJob, err
 }
 
 func (s *Service) workbench() (*Workbench, error) {
+	if err := s.available(); err != nil {
+		return nil, err
+	}
 	return NewWorkbench(WorkbenchOptions{Store: s, NewID: s.newID, Now: s.now})
 }
 
@@ -45,7 +48,8 @@ func (s *Service) CreateShortplay(userID string, req CreateShortplayRequest) (Sh
 	if err != nil {
 		return ShortplaySummary{}, err
 	}
-	return workbench.Create(userID, req)
+	result, err := workbench.Create(userID, req)
+	return result, HTTPError(err)
 }
 
 // ListShortplays 返回账号下的短剧列表。
@@ -54,7 +58,8 @@ func (s *Service) ListShortplays(userID string) ([]ShortplayListItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	return workbench.List(userID)
+	result, err := workbench.List(userID)
+	return result, HTTPError(err)
 }
 
 // ShortplayDetail 返回容器、设置、全部集与最近 job。
@@ -63,7 +68,8 @@ func (s *Service) ShortplayDetail(userID, projectID string) (ShortplayDetail, er
 	if err != nil {
 		return ShortplayDetail{}, err
 	}
-	return workbench.Detail(userID, projectID)
+	result, err := workbench.Detail(userID, projectID)
+	return result, HTTPError(err)
 }
 
 // RowForUser 按 shortplayId 或 projectId 反查域配置并校验归属。

@@ -57,7 +57,7 @@ func (s *Service) prepareArkPrivateAssetReferences(ctx context.Context, userID s
 	if taskID := taskExecutionID(ctx); taskID != "" {
 		_ = s.repo.UpdateTaskProgress(taskID, "正在准备参考素材", 0)
 	}
-	arkService := s.arkService()
+	arkService := s.ArkRuntime
 	for index := range input.ReferenceImages {
 		reference := &input.ReferenceImages[index]
 		if strings.HasPrefix(strings.TrimSpace(reference.URL), "asset://") {
@@ -110,5 +110,14 @@ type ArkPrivateAssetSyncResult = ark.SyncResult
 
 // SyncResourceToArkPrivateAsset 是用户显式触发的参考图预同步入口。
 func (s *Service) SyncResourceToArkPrivateAsset(ctx context.Context, actor *model.User, resourceID string) (*ArkPrivateAssetSyncResult, error) {
-	return s.arkService().SyncResource(ctx, actor.ID, resourceID)
+	if s == nil || s.ArkRuntime == nil {
+		return nil, ark.ErrUnavailable
+	}
+	if err := s.ArkRuntime.Ready(); err != nil {
+		return nil, err
+	}
+	if actor == nil {
+		return nil, ark.ErrUnavailable
+	}
+	return s.ArkRuntime.SyncResource(ctx, actor.ID, resourceID)
 }

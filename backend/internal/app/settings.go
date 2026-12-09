@@ -646,34 +646,18 @@ func defaultOSSSetting() ossSettingValue {
 	return ossSettingValue{Provider: aliyunOSSProvider, PathPrefix: defaultOSSPathPrefix}
 }
 
-func (s *Service) publicOSSSetting(setting *model.SystemSetting, value ossSettingValue, scope string, ownerID string) (PublicOSSSetting, error) {
-	result := PublicOSSSetting{
-		Enabled:            value.Enabled,
-		Provider:           value.Provider,
-		Region:             value.Region,
-		Endpoint:           value.Endpoint,
-		CDNBaseURL:         value.CDNBaseURL,
-		Bucket:             value.Bucket,
-		AccessKeyID:        value.AccessKeyID,
-		HasAccessKeySecret: strings.TrimSpace(value.AccessKeySecret) != "",
-		PublicBaseURL:      value.PublicBaseURL,
-		PathPrefix:         value.PathPrefix,
-		S3Preset:           value.S3Preset,
-		PathStyle:          value.PathStyle,
-		HasSessionToken:    value.SessionToken != "",
-		StorageLocationID:  value.StorageLocationID,
-		AllowUserS3:        value.AllowUserS3,
-		CDNAuthMode:        value.Delivery.CDNAuthMode,
-		RequireCDN:         value.Delivery.RequireCDN,
-		AllowPrivateProxy:  value.Delivery.AllowPrivateProxy,
+// EncryptSettingSecret uses the process settings key for domain adapters.
+func (s *Service) EncryptSettingSecret(value string) (string, error) {
+	if s == nil {
+		return "", WrapAppError(503, "配置加密服务不可用", nil)
 	}
-	if setting != nil {
-		result.UpdatedBy = setting.UpdatedBy
-		result.CreatedAt = setting.CreatedAt
-		result.UpdatedAt = setting.UpdatedAt
+	return s.encryptSettingSecret(value)
+}
+
+// DecryptSettingSecret uses the same key and wire format as settings writes.
+func (s *Service) DecryptSettingSecret(value string) (string, error) {
+	if s == nil {
+		return "", WrapAppError(503, "配置解密服务不可用", nil)
 	}
-	if err := s.populateStorageLocationPublic(&result, scope, ownerID, value.StorageLocationID); err != nil {
-		return PublicOSSSetting{}, err
-	}
-	return result, nil
+	return s.decryptSettingSecret(value)
 }

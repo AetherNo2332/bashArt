@@ -166,7 +166,9 @@ func prepareTaskServices(svc *service.Service, repo *repository.Repository, data
 	if err := initializeBuiltinCatalogs(svc, repo, dataDir); err != nil {
 		return err
 	}
-	svc.ConfigureArkStore(newArkStore(repo))
+	if err := prepareExtractedDomains(repo, svc); err != nil {
+		return err
+	}
 	logLegacyStorageMigration(svc)
 	taskRuntime, err := newTaskRuntime(svc, repo, time.Now)
 	if err != nil {

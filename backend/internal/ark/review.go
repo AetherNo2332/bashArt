@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"gorm.io/gorm"
-
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -100,7 +98,7 @@ func (s *Service) approveArkAsset(ctx context.Context, actor *model.User, settin
 		return err
 	}
 	resource, err := s.store.ResourceForUser(asset.UserID, asset.ResourceID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		return errors.New("上传者已删除素材文件")
 	}
 	if err != nil {

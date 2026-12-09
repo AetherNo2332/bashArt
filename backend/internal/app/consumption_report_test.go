@@ -44,12 +44,12 @@ func newConsumptionReportTestService(t *testing.T) (*Service, *gorm.DB, *[]repor
 		*mails = append(*mails, reportMail{recipient, subject, body})
 		return nil
 	})
-	return &Service{repo: repo, coordinator: coordinator, auth: domain}, db, mails
+	return injectFinanceTestRuntime(t, &Service{repo: repo, coordinator: coordinator, auth: domain}), db, mails
 }
 
 func TestConsumptionReportSendsOnceAt2359ForSubscribedSpenders(t *testing.T) {
 	svc, db, mails := newConsumptionReportTestService(t)
-	day := time.Date(2026, 11, 6, 0, 0, 0, 0, consumptionReportLocation)
+	day := time.Date(2026, 11, 6, 0, 0, 0, 0, time.FixedZone("Asia/Shanghai", 8*60*60))
 	users := []model.User{
 		{ID: "spender", Username: "spender", DisplayName: "小王", Email: "spender@example.com", Status: model.UserStatusActive},
 		{ID: "idle", Username: "idle", Email: "idle@example.com", Status: model.UserStatusActive},
@@ -78,13 +78,13 @@ func TestConsumptionReportSendsOnceAt2359ForSubscribedSpenders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc.runConsumptionReports(t.Context(), day.Add(23*time.Hour+58*time.Minute))
+	svc.RunConsumptionReports(t.Context(), day.Add(23*time.Hour+58*time.Minute))
 	if len(*mails) != 0 {
 		t.Fatalf("reports must wait for 23:59, sent %d", len(*mails))
 	}
 	at := day.Add(23*time.Hour + 59*time.Minute + 5*time.Second)
-	svc.runConsumptionReports(t.Context(), at)
-	svc.runConsumptionReports(t.Context(), at.Add(20*time.Second))
+	svc.RunConsumptionReports(t.Context(), at)
+	svc.RunConsumptionReports(t.Context(), at.Add(20*time.Second))
 	if len(*mails) != 1 {
 		t.Fatalf("want exactly one report, got %#v", *mails)
 	}

@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"strings"
 
-	"gorm.io/gorm"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
@@ -395,7 +394,7 @@ func ValidateCloseAfterMinutes(policy protocol.ManifestPaymentExpiryPolicy, minu
 // A missing row returns an empty config so callers can build the first version.
 func LatestConfigValues(store ProviderConfigStore, providerID string, decrypt func(*model.PaymentProviderConfig) (Config, error)) (Config, error) {
 	current, err := store.LatestPaymentProviderConfig(providerID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		return Config{}, nil
 	}
 	if err != nil {

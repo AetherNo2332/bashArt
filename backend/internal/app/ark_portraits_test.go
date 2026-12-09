@@ -120,6 +120,7 @@ func arkPortraitTestService(t *testing.T, mutate ...func(*ark.Setting)) (*Servic
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
 	t.Setenv("CANVAS_PUBLIC_BASE_URL", "https://canvas.example.test")
 	s, db, _, _ := creationTestService(t)
+	injectArkTestRuntime(t, s)
 	fake := &fakeArkPortraitControlPlane{assetStatus: "Processing"}
 	server := httptest.NewServer(fake.handler(t))
 	t.Cleanup(server.Close)
@@ -134,7 +135,7 @@ func arkPortraitTestService(t *testing.T, mutate ...func(*ark.Setting)) (*Servic
 	for _, apply := range mutate {
 		apply(&setting)
 	}
-	if err := s.arkService().SaveSetting(&model.SystemSetting{Key: ark.SettingKey}, setting); err != nil {
+	if err := s.ArkRuntime.SaveSetting(&model.SystemSetting{Key: ark.SettingKey}, setting); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(s.dataDir, "resources"), 0o700); err != nil {
@@ -187,7 +188,7 @@ func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *t
 		t.Fatal(err)
 	}
 	link, _ := url.Parse(session.H5Link)
-	if session.Status != arkPortraitSessionPending || session.ReservedMicrocredits != 5*CreditScale || link.Query().Get("lng") != "en" || link.Query().Get("pl") != "abc" {
+	if session.Status != ark.PortraitSessionPending || session.ReservedMicrocredits != 5*CreditScale || link.Query().Get("lng") != "en" || link.Query().Get("pl") != "abc" {
 		t.Fatalf("session = %#v", session)
 	}
 	if account := arkTestBalance(t, db, "user"); account.AvailableMicrocredits != 3*CreditScale || account.ReservedMicrocredits != 5*CreditScale {
@@ -223,7 +224,7 @@ func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *t
 		t.Fatalf("overview = %#v", overview)
 	}
 	group := overview.Groups[0]
-	if group.GroupID != "group-20261104-abcde" || group.Kind != arkGroupKindReal || !group.Owned || !group.Available || group.ExpiresAt == nil || group.ExpiryStatus != "valid" {
+	if group.GroupID != "group-20261104-abcde" || group.Kind != ark.GroupKindReal || !group.Owned || !group.Available || group.ExpiresAt == nil || group.ExpiryStatus != "valid" {
 		t.Fatalf("group = %#v", group)
 	}
 	if other, err := s.ArkPortraitOverview(ctx, &model.User{ID: "other"}); err != nil || len(other.Groups) != 0 {
@@ -248,7 +249,7 @@ func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if asset.Status != arkPortraitAssetPendingReview || asset.ArkAssetID != "" {
+	if asset.Status != ark.PortraitAssetPendingReview || asset.ArkAssetID != "" {
 		t.Fatalf("asset must wait for platform review: %#v", asset)
 	}
 	if _, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ark.ArkAssetUploadInput{ResourceID: "portrait-res", LibraryAssetID: "library-1"}); err == nil {
@@ -267,9 +268,9 @@ func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *t
 	}
 
 	fake.setAssetStatus("Active")
-	s.runArkPortraitMaintenance(ctx)
+	s.ArkRuntime.RunMaintenance(ctx)
 	var stored model.ArkPortraitAsset
-	if err := db.First(&stored, "id = ?", asset.ID).Error; err != nil || stored.Status != arkPortraitAssetActive || stored.ArkAssetID == "" {
+	if err := db.First(&stored, "id = ?", asset.ID).Error; err != nil || stored.Status != ark.PortraitAssetActive || stored.ArkAssetID == "" {
 		t.Fatalf("stored asset = %#v, %v", stored, err)
 	}
 	var certified model.Asset
@@ -277,19 +278,19 @@ func TestArkRealGroupChargesOnVerificationReviewsUploadsAndCertifiesLibrary(t *t
 		t.Fatalf("library asset = %#v, %v", certified, err)
 	}
 
-	if err := s.validateArkPortraitReferences("user", arkTestReference(stored.ArkAssetID)); err != nil {
+	if err := s.ArkRuntime.ValidateArkPortraitReferences("user", arkTestReference(stored.ArkAssetID)); err != nil {
 		t.Fatalf("owner reference rejected: %v", err)
 	}
-	if err := s.validateArkPortraitReferences("other", arkTestReference(stored.ArkAssetID)); err == nil {
+	if err := s.ArkRuntime.ValidateArkPortraitReferences("other", arkTestReference(stored.ArkAssetID)); err == nil {
 		t.Fatal("other user must not reference someone else's portrait asset")
 	}
-	if err := s.validateArkPortraitReferences("other", arkTestReference("asset-public-avatar")); err != nil {
+	if err := s.ArkRuntime.ValidateArkPortraitReferences("other", arkTestReference("asset-public-avatar")); err != nil {
 		t.Fatalf("unregistered asset IDs stay usable: %v", err)
 	}
 	if err := db.Model(&model.ArkPortraitGroup{}).Where("id = ?", group.ID).Update("expires_at", time.Now().Add(-time.Hour)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.validateArkPortraitReferences("user", arkTestReference(stored.ArkAssetID)); err == nil || !strings.Contains(err.Error(), "过期") {
+	if err := s.ArkRuntime.ValidateArkPortraitReferences("user", arkTestReference(stored.ArkAssetID)); err == nil || !strings.Contains(err.Error(), "过期") {
 		t.Fatalf("expired real group reference = %v", err)
 	}
 
@@ -325,7 +326,7 @@ func TestArkPortraitSessionFailureExpiryAndCancelRefund(t *testing.T) {
 		t.Fatalf("failed redirect = %q", got)
 	}
 	view, err := s.CheckArkPortraitSession(ctx, user, failed.ID)
-	if err != nil || view.Status != arkPortraitSessionFailed || !strings.Contains(view.Error, "20001") {
+	if err != nil || view.Status != ark.PortraitSessionFailed || !strings.Contains(view.Error, "20001") {
 		t.Fatalf("failed session = %#v, %v", view, err)
 	}
 
@@ -339,7 +340,7 @@ func TestArkPortraitSessionFailureExpiryAndCancelRefund(t *testing.T) {
 	if _, err := s.CancelArkPortraitSession(&model.User{ID: "other"}, cancelled.ID); err == nil {
 		t.Fatal("other user must not cancel the session")
 	}
-	if view, err := s.CancelArkPortraitSession(user, cancelled.ID); err != nil || view.Status != arkPortraitSessionCancelled {
+	if view, err := s.CancelArkPortraitSession(user, cancelled.ID); err != nil || view.Status != ark.PortraitSessionCancelled {
 		t.Fatalf("cancelled session = %#v, %v", view, err)
 	}
 
@@ -350,8 +351,8 @@ func TestArkPortraitSessionFailureExpiryAndCancelRefund(t *testing.T) {
 	if err := db.Model(&model.ArkPortraitSession{}).Where("id = ?", expiring.ID).Update("expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
-	s.runArkPortraitMaintenance(ctx)
-	if view, err := s.ArkPortraitSessionStatus(user, expiring.ID); err != nil || view.Status != arkPortraitSessionExpired {
+	s.ArkRuntime.RunMaintenance(ctx)
+	if view, err := s.ArkPortraitSessionStatus(user, expiring.ID); err != nil || view.Status != ark.PortraitSessionExpired {
 		t.Fatalf("expired session = %#v, %v", view, err)
 	}
 	if account := arkTestBalance(t, db, "user"); account.AvailableMicrocredits != 3*CreditScale || account.ReservedMicrocredits != 0 {
@@ -366,7 +367,7 @@ func TestArkPortraitSessionFailureExpiryAndCancelRefund(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view, err := s.CheckArkPortraitSession(ctx, user, pending.ID); err != nil || view.Status != arkPortraitSessionVerified || view.GroupID != "group-20261104-abcde" {
+	if view, err := s.CheckArkPortraitSession(ctx, user, pending.ID); err != nil || view.Status != ark.PortraitSessionVerified || view.GroupID != "group-20261104-abcde" {
 		t.Fatalf("polled session = %#v, %v", view, err)
 	}
 	if got := s.HandleArkPortraitCallback(ctx, "not-a-valid-state", url.Values{}); got != "/ark-portrait/result?status=invalid" {
@@ -390,7 +391,7 @@ func TestArkVirtualGroupRefundsWhenCreationFailsAndRespectsLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if group.Kind != arkGroupKindVirtual || group.Source != arkGroupSourceCreated || group.ExpiresAt != nil || group.ExpiryStatus != "none" {
+	if group.Kind != ark.GroupKindVirtual || group.Source != ark.GroupSourceCreated || group.ExpiresAt != nil || group.ExpiryStatus != "none" {
 		t.Fatalf("virtual group = %#v", group)
 	}
 	if account := arkTestBalance(t, db, "user"); account.AvailableMicrocredits != 3*CreditScale || account.ReservedMicrocredits != 0 {
@@ -400,12 +401,12 @@ func TestArkVirtualGroupRefundsWhenCreationFailsAndRespectsLimit(t *testing.T) {
 		t.Fatalf("virtual group limit = %v", err)
 	}
 	asset, err := s.CreateArkPortraitAsset(ctx, user, group.ID, ark.ArkAssetUploadInput{ResourceID: "portrait-res", Name: "立绘"})
-	if err != nil || asset.Status != arkPortraitAssetProcessing {
+	if err != nil || asset.Status != ark.PortraitAssetProcessing {
 		t.Fatalf("review-free upload = %#v, %v", asset, err)
 	}
 	fake.setAssetStatus("Active")
 	refreshed, err := s.RefreshArkPortraitAsset(ctx, user, asset.ID)
-	if err != nil || refreshed.Status != arkPortraitAssetActive || !refreshed.InLibrary || refreshed.LibraryAssetID != ark.OwnLibraryAssetID(asset.ID) {
+	if err != nil || refreshed.Status != ark.PortraitAssetActive || !refreshed.InLibrary || refreshed.LibraryAssetID != ark.OwnLibraryAssetID(asset.ID) {
 		t.Fatalf("refreshed asset = %#v, %v", refreshed, err)
 	}
 	var created model.Asset
@@ -420,25 +421,25 @@ func TestArkPlatformGroupGrantsControlVisibilityAndReferences(t *testing.T) {
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
 	user := &model.User{ID: "user", Role: model.UserRoleUser}
 	other := &model.User{ID: "other", Role: model.UserRoleUser}
-	if _, err := s.AdminCreateArkGroup(ctx, user, ark.AdminArkGroupCreateRequest{Kind: arkGroupKindIP, Name: "影策猫"}); err == nil {
+	if _, err := s.AdminCreateArkGroup(ctx, user, ark.AdminArkGroupCreateRequest{Kind: ark.GroupKindIP, Name: "影策猫"}); err == nil {
 		t.Fatal("platform groups are admin only")
 	}
-	if _, err := s.AdminCreateArkGroup(ctx, admin, ark.AdminArkGroupCreateRequest{Kind: arkGroupKindReal, Name: "签约演员"}); err == nil {
+	if _, err := s.AdminCreateArkGroup(ctx, admin, ark.AdminArkGroupCreateRequest{Kind: ark.GroupKindReal, Name: "签约演员"}); err == nil {
 		t.Fatal("real platform groups need H5 verification or an existing group id")
 	}
-	group, err := s.AdminCreateArkGroup(ctx, admin, ark.AdminArkGroupCreateRequest{Kind: arkGroupKindIP, Name: "影策猫", GrantUserIDs: []string{"user"}})
+	group, err := s.AdminCreateArkGroup(ctx, admin, ark.AdminArkGroupCreateRequest{Kind: ark.GroupKindIP, Name: "影策猫", GrantUserIDs: []string{"user"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if group.Scope != arkGroupScopePlatform || len(group.GrantUsers) != 1 || group.GrantUsers[0].ID != "user" {
+	if group.Scope != ark.GroupScopePlatform || len(group.GrantUsers) != 1 || group.GrantUsers[0].ID != "user" {
 		t.Fatalf("platform group = %#v", group)
 	}
 	asset, err := s.AdminCreateArkPortraitAsset(ctx, admin, group.ID, ark.ArkAssetUploadInput{ResourceID: "admin-res", Name: "主形象"})
-	if err != nil || asset.Status != arkPortraitAssetProcessing {
+	if err != nil || asset.Status != ark.PortraitAssetProcessing {
 		t.Fatalf("admin upload = %#v, %v", asset, err)
 	}
 	fake.setAssetStatus("Active")
-	s.runArkPortraitMaintenance(ctx)
+	s.ArkRuntime.RunMaintenance(ctx)
 
 	overview, err := s.ArkPortraitOverview(ctx, user)
 	if err != nil || len(overview.Groups) != 1 || overview.Groups[0].Owned || len(overview.Groups[0].Assets) != 1 || overview.Groups[0].Assets[0].InLibrary {
@@ -448,10 +449,10 @@ func TestArkPlatformGroupGrantsControlVisibilityAndReferences(t *testing.T) {
 		t.Fatalf("ungranted user sees platform group: %#v, %v", hidden, err)
 	}
 	arkAssetID := overview.Groups[0].Assets[0].ArkAssetID
-	if err := s.validateArkPortraitReferences("user", arkTestReference(arkAssetID)); err != nil {
+	if err := s.ArkRuntime.ValidateArkPortraitReferences("user", arkTestReference(arkAssetID)); err != nil {
 		t.Fatalf("granted user reference rejected: %v", err)
 	}
-	if err := s.validateArkPortraitReferences("other", arkTestReference(arkAssetID)); err == nil {
+	if err := s.ArkRuntime.ValidateArkPortraitReferences("other", arkTestReference(arkAssetID)); err == nil {
 		t.Fatal("ungranted user must not reference the platform asset")
 	}
 	if _, err := s.AddArkPortraitAssetToLibrary(other, asset.ID); err == nil {
@@ -473,7 +474,7 @@ func TestArkPlatformGroupGrantsControlVisibilityAndReferences(t *testing.T) {
 	if _, err := s.AdminUpdateArkGroup(admin, group.ID, ark.AdminArkGroupUpdateRequest{GrantAll: &grantAll, GrantUserIDs: &[]string{}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.validateArkPortraitReferences("other", arkTestReference(arkAssetID)); err != nil {
+	if err := s.ArkRuntime.ValidateArkPortraitReferences("other", arkTestReference(arkAssetID)); err != nil {
 		t.Fatalf("grant-all reference rejected: %v", err)
 	}
 	if err := s.AdminDeleteArkGroup(ctx, admin, group.ID); err != nil {

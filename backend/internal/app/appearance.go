@@ -435,3 +435,11 @@ func validateAppearanceSkinThemes(themes []AppearanceSkinTheme, selectedID strin
 func activeAppearanceSkin(themes []AppearanceSkinTheme, id string) AppearanceSkinTheme {
 	return appearance.ActiveAppearanceSkin(themes, id)
 }
+
+// DiagnosticBrandIdentity retains the configured display fallback for diagnostic exports.
+func (s *Service) DiagnosticBrandIdentity() (string, string) {
+	if s == nil {
+		return defaultAppearanceBrandName, defaultAppearanceBrandSlug
+	}
+	return s.appearanceIdentity()
+}

@@ -55,3 +55,35 @@ func storageTestDigest(value ossSettingValue) string {
 	sum := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(sum[:])
 }
+
+func (s *Service) publicOSSSetting(setting *model.SystemSetting, value ossSettingValue, scope string, ownerID string) (PublicOSSSetting, error) {
+	result := PublicOSSSetting{
+		Enabled:            value.Enabled,
+		Provider:           value.Provider,
+		Region:             value.Region,
+		Endpoint:           value.Endpoint,
+		CDNBaseURL:         value.CDNBaseURL,
+		Bucket:             value.Bucket,
+		AccessKeyID:        value.AccessKeyID,
+		HasAccessKeySecret: strings.TrimSpace(value.AccessKeySecret) != "",
+		PublicBaseURL:      value.PublicBaseURL,
+		PathPrefix:         value.PathPrefix,
+		S3Preset:           value.S3Preset,
+		PathStyle:          value.PathStyle,
+		HasSessionToken:    value.SessionToken != "",
+		StorageLocationID:  value.StorageLocationID,
+		AllowUserS3:        value.AllowUserS3,
+		CDNAuthMode:        value.Delivery.CDNAuthMode,
+		RequireCDN:         value.Delivery.RequireCDN,
+		AllowPrivateProxy:  value.Delivery.AllowPrivateProxy,
+	}
+	if setting != nil {
+		result.UpdatedBy = setting.UpdatedBy
+		result.CreatedAt = setting.CreatedAt
+		result.UpdatedAt = setting.UpdatedAt
+	}
+	if err := s.populateStorageLocationPublic(&result, scope, ownerID, value.StorageLocationID); err != nil {
+		return PublicOSSSetting{}, err
+	}
+	return result, nil
+}

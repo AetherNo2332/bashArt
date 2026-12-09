@@ -486,3 +486,19 @@ func (s *Service) retryStoredResource(userID string, resource *model.Resource, k
 func validateResourceUploadIdentity(resource *model.Resource, kind, mimeType string, size int64) error {
 	return assets.ValidateUploadIdentity(resource, kind, mimeType, size)
 }
+
+// StoreFetchedResource keeps upload admission and storage accounting in their owner.
+func (s *Service) StoreFetchedResource(userID string, existing *model.Resource, uploadKey *string, fileName string, data []byte, width, height int, durationMs int64) (*model.Resource, error) {
+	if s == nil {
+		return nil, WrapAppError(503, "资源写入服务不可用", nil)
+	}
+	return s.storeFetchedResource(userID, existing, uploadKey, fileName, data, width, height, durationMs)
+}
+
+// ResourceForUploadKey resolves the existing per-user idempotency record.
+func (s *Service) ResourceForUploadKey(userID string, uploadKey *string) (*model.Resource, error) {
+	if s == nil {
+		return nil, WrapAppError(503, "资源查询服务不可用", nil)
+	}
+	return s.resourceForUploadKey(userID, uploadKey)
+}

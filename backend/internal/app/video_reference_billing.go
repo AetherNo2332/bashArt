@@ -90,3 +90,119 @@ func referenceVideoBillingEstimate(item *model.ChannelModel, capability string, 
 func referenceVideoPricedTier(tier *model.ChannelModelPriceTier) (*model.ChannelModelPriceTier, error) {
 	return billing.ReferenceVideoPricedTier(tier)
 }
+
+const CreditScale int64 = billing.CreditScale
+
+type WalletSummary = billing.WalletSummary
+type RedeemBatchPage = billing.RedeemBatchPage
+type AdminRedeemCodeDetail = billing.AdminRedeemCodeDetail
+type AdminRedeemCodePage = billing.AdminRedeemCodePage
+type BillingOrderPage = billing.BillingOrderPage
+type CreateRedeemBatchRequest = billing.CreateRedeemBatchRequest
+type CreateRedeemBatchResult = billing.CreateRedeemBatchResult
+type AdminCreditAdjustmentRequest = billing.AdminCreditAdjustmentRequest
+type ResolveBillingRequest = billing.ResolveBillingRequest
+type ResolveBillingBatchRequest = billing.ResolveBillingBatchRequest
+type ResolveBillingBatchFailure = billing.ResolveBillingBatchFailure
+type ResolveBillingBatchResult = billing.ResolveBillingBatchResult
+
+type tokenBillingEstimate struct {
+	InputTokens  int64
+	OutputTokens int64
+	Video        *billing.VideoTokenEstimate
+	// ReferenceVideos 与计费方式无关地描述参考视频，按秒和 Token 都据此决定是否计入参考视频。
+	ReferenceVideos referenceVideoUsage
+	Err             error
+}
+
+func estimateTaskTokens(input map[string]any) tokenBillingEstimate {
+	return tokenEstimateFromBilling(billing.EstimateTaskTokens(input))
+}
+
+func estimateTaskBillingTokens(input map[string]any, capability string) tokenBillingEstimate {
+	return tokenEstimateFromBilling(billing.EstimateTaskBillingTokens(input, capability))
+}
+
+func estimateProxyTokens(body []byte) tokenBillingEstimate {
+	return tokenEstimateFromBilling(billing.EstimateProxyTokens(body))
+}
+
+func estimatedTokens(value []byte) int64 {
+	return billing.EstimatedTokens(value)
+}
+
+func maxOutputTokens(payload map[string]any) int64 {
+	return billing.MaxOutputTokens(payload)
+}
+
+func tokenEstimateAmount(item *model.ChannelModel, estimate tokenBillingEstimate, multiplierBPS int64) (int64, error) {
+	return billing.TokenEstimateAmount(item, tokenEstimateToBilling(estimate), multiplierBPS)
+}
+
+func billingQuantity(capability string, value any) int64 {
+	return billing.BillingQuantity(capability, value)
+}
+
+func requestedBillingQuantity(capability string, config map[string]any) int64 {
+	return billing.RequestedBillingQuantity(capability, config)
+}
+
+func tokenEstimateToBilling(estimate tokenBillingEstimate) billing.TokenEstimate {
+	return billing.TokenEstimate{
+		InputTokens:     estimate.InputTokens,
+		OutputTokens:    estimate.OutputTokens,
+		Video:           estimate.Video,
+		ReferenceVideos: billing.ReferenceVideoUsage(estimate.ReferenceVideos),
+		Err:             estimate.Err,
+	}
+}
+
+func tokenEstimateFromBilling(estimate billing.TokenEstimate) tokenBillingEstimate {
+	return tokenBillingEstimate{
+		InputTokens:     estimate.InputTokens,
+		OutputTokens:    estimate.OutputTokens,
+		Video:           estimate.Video,
+		ReferenceVideos: referenceVideoUsage(estimate.ReferenceVideos),
+		Err:             estimate.Err,
+	}
+}
+func creditAmount(unitPrice int64, quantity int64, multiplierBPS int64) (int64, error) {
+	return billing.CreditAmount(unitPrice, quantity, multiplierBPS)
+}
+
+const maxChannelModelTokenPriceMicrocredits = int64(1_000_000) * CreditScale
+
+var (
+	validateTokenPrices        = billing.ValidateTokenPrices
+	ValidateChannelModelPrice  = billing.ValidateChannelModelPrice
+	ValidatePriceTierPrice     = billing.ValidatePriceTierPrice
+	ComputePriceConfigured     = billing.ComputePriceConfigured
+	ComputeTierPriceConfigured = billing.ComputeTierPriceConfigured
+	HasValidPrice              = billing.HasValidPrice
+	ValidateLogicalModelPrice  = billing.ValidateLogicalModelPrice
+)
+
+func validateCreditCostPricing(capability, billingMode string, cost model.CreditCostPricing) error {
+	return billing.ValidateCreditCostPricing(capability, billingMode, cost)
+}
+
+func snapshotCreditCost(order *model.BillingOrder, tier *model.ChannelModelPriceTier, quantity int64, estimate tokenBillingEstimate) {
+	videoFormulaTokens := int64(0)
+	if estimate.Video != nil {
+		videoFormulaTokens = estimate.Video.FormulaTokens
+	}
+	billing.SnapshotCreditCost(order, tier, quantity, videoFormulaTokens)
+}
+
+func billingCreditCost(order model.BillingOrder) (*int64, error) {
+	return billing.BillingCreditCost(order)
+}
+
+type CreditPolicy = billing.CreditPolicy
+type PublicCreditPolicy = billing.PublicCreditPolicy
+type BillingAutoRefundSetting = billing.BillingAutoRefundSetting
+type NotificationSettings = billing.NotificationSettings
+
+func (s *Service) BillingFailureRequiresReview(orderID, taskID string, err error) bool {
+	return s.taskBilling().BillingFailureRequiresReview(orderID, taskID, err)
+}

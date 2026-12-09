@@ -63,7 +63,7 @@ func TestEcommerceDetailReferencePersistsSourceScreensAndOwnedCrops(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := svc.ensureResourceHasNoBusinessReferences(resource); err == nil {
+		if err := configureProductTestService(svc).ensureResourceHasNoBusinessReferences(resource); err == nil {
 			t.Fatalf("saved commerce reference %s was not protected: %v", id, err)
 		}
 		snapshot, err := svc.repo.ResourceReferenceSnapshot("user", "", []string{id})

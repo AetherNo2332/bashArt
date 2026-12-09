@@ -2,12 +2,12 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/ark"
 )
 
-func registerAdminArkPortraitAssetSessionRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
-	r.POST("/admin/ark-portraits/groups/:id/assets", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+func registerAdminArkPortraitAssetSessionRoutes(r *gin.RouterGroup, ports ArkPorts, runtime RuntimePolicyReader) {
+	r.POST("/admin/ark-portraits/groups/:id/assets", arkPortGuard(ports.AdminGroups), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -15,31 +15,31 @@ func registerAdminArkPortraitAssetSessionRoutes(r *gin.RouterGroup, svc *service
 		if !enforceArkPortraitRate(c, runtime, "ark-portrait-admin-asset:"+user.ID) {
 			return
 		}
-		var req service.ArkAssetUploadInput
+		var req ark.ArkAssetUploadInput
 		if !bindArkJSON(c, &req) {
 			return
 		}
-		asset, err := svc.AdminCreateArkPortraitAsset(c.Request.Context(), user, c.Param("id"), req)
+		asset, err := ports.AdminGroups.AdminCreateArkPortraitAsset(c.Request.Context(), user, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"asset": asset})
 	})
-	r.DELETE("/admin/ark-portraits/assets/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+	r.DELETE("/admin/ark-portraits/assets/:id", arkPortGuard(ports.AdminGroups), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.AdminDeleteArkPortraitAsset(c.Request.Context(), user, c.Param("id")); err != nil {
+		if err := ports.AdminGroups.AdminDeleteArkPortraitAsset(c.Request.Context(), user, c.Param("id")); err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"id": c.Param("id")})
 	})
-	r.POST("/admin/ark-portraits/sessions", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+	r.POST("/admin/ark-portraits/sessions", arkPortGuard(ports.AdminGroups), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -55,7 +55,7 @@ func registerAdminArkPortraitAssetSessionRoutes(r *gin.RouterGroup, svc *service
 		if !bindArkJSON(c, &req) {
 			return
 		}
-		session, err := svc.AdminCreateArkPortraitSession(c.Request.Context(), user, req.Name, req.Description, req.Lang)
+		session, err := ports.AdminGroups.AdminCreateArkPortraitSession(c.Request.Context(), user, req.Name, req.Description, req.Lang)
 		if err != nil {
 			failService(c, err)
 			return

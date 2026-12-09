@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"yingce/backend/internal/task/runtime"
 )
 
 // taskFailureMessage 的上游地址隐藏归属在 internal/taskruntime；这里覆盖
@@ -19,7 +20,7 @@ func TestTaskFailureMessageHidesUpstreamHost(t *testing.T) {
 	if strings.Contains(got, "kccai.ai") {
 		t.Fatalf("task failure message leaked upstream host: %q", got)
 	}
-	if !strings.Contains(got, upstreamAddressLinkPlaceholder) {
+	if !strings.Contains(got, taskruntime.LinkPlaceholder) {
 		t.Fatalf("task failure message should mark the hidden link: %q", got)
 	}
 }

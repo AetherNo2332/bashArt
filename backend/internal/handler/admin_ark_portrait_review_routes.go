@@ -2,12 +2,11 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
-	"yingce/backend/internal/service"
 )
 
-func registerAdminArkPortraitReviewRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
-	r.GET("/admin/ark-portraits/reviews", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+func registerAdminArkPortraitReviewRoutes(r *gin.RouterGroup, ports ArkPorts, runtime RuntimePolicyReader) {
+	r.GET("/admin/ark-portraits/reviews", arkPortGuard(ports.Review), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -17,15 +16,15 @@ func registerAdminArkPortraitReviewRoutes(r *gin.RouterGroup, svc *service.Servi
 			failService(c, err)
 			return
 		}
-		result, err := svc.AdminArkReviewQueue(user, c.Query("status"), page, pageSize)
+		result, err := ports.Review.AdminArkReviewQueue(user, c.Query("status"), page, pageSize)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, result)
 	})
-	r.POST("/admin/ark-portraits/reviews/approve", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+	r.POST("/admin/ark-portraits/reviews/approve", arkPortGuard(ports.Review), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -39,15 +38,15 @@ func registerAdminArkPortraitReviewRoutes(r *gin.RouterGroup, svc *service.Servi
 		if !bindArkJSON(c, &req) {
 			return
 		}
-		result, err := svc.AdminApproveArkAssets(c.Request.Context(), user, req.IDs)
+		result, err := ports.Review.AdminApproveArkAssets(c.Request.Context(), user, req.IDs)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, result)
 	})
-	r.POST("/admin/ark-portraits/reviews/reject", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+	r.POST("/admin/ark-portraits/reviews/reject", arkPortGuard(ports.Review), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -59,7 +58,7 @@ func registerAdminArkPortraitReviewRoutes(r *gin.RouterGroup, svc *service.Servi
 		if !bindArkJSON(c, &req) {
 			return
 		}
-		result, err := svc.AdminRejectArkAssets(user, req.IDs, req.Reason)
+		result, err := ports.Review.AdminRejectArkAssets(user, req.IDs, req.Reason)
 		if err != nil {
 			failService(c, err)
 			return

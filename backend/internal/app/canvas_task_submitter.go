@@ -289,3 +289,11 @@ func (s *Service) startCanvasMaterializer() {
 }
 
 var canvasPlatformSubmission = canvasdomain.PlatformSubmission
+
+// GrantTaskTarget delegates to the one injected task control authority.
+func (s *Service) GrantTaskTarget(ctx context.Context, principal identity.Principal, target taskmod.TargetRef) (identity.Grant, error) {
+	if s == nil || s.taskControl == nil {
+		return identity.Grant{}, errTaskControlUnavailable
+	}
+	return s.taskControl.GrantForTarget(ctx, principal, target)
+}

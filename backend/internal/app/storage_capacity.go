@@ -236,3 +236,10 @@ func (s *Service) afterStorageOrderGranted(order *model.PaymentOrder) {
 	s.invalidateStorageStatus(order.UserID)
 	slog.Info("storage grant applied", "user", order.UserID, "order", order.ID, "bytes", order.StorageBytes, "days", order.StorageDurationDays)
 }
+
+// AfterStorageOrderGranted invalidates the same storage policy state after payment commit.
+func (s *Service) AfterStorageOrderGranted(order *model.PaymentOrder) {
+	if s != nil {
+		s.afterStorageOrderGranted(order)
+	}
+}

@@ -48,7 +48,7 @@ func TestImageSpecificationQuoteAgreesWithTaskBilling(t *testing.T) {
 		ProductSpec: spec, Defaults: map[string]any{"quality": "2k"},
 		Routes: []cachedLogicalRoute{{Route: model.LogicalModelRoute{ID: "image-route", Enabled: true, Weight: 1}, CapabilitySpec: spec, ChannelModel: channelModel}},
 	}
-	svc := &Service{repo: repository.New(db), routeCatalogTTL: time.Hour, routeCatalog: &routeCatalogSnapshot{LoadedAt: time.Now(), Models: map[string]cachedLogicalModel{"logical-image": cached}}}
+	svc := injectFinanceTestRuntime(t, &Service{repo: repository.New(db), routeCatalogTTL: time.Hour, routeCatalog: &routeCatalogSnapshot{LoadedAt: time.Now(), Models: map[string]cachedLogicalModel{"logical-image": cached}}})
 	for _, tier := range channelModel.PriceTiers {
 		selector := model.DecodeSKUSelector(tier.SelectorJSON)
 		imageCount := 0
@@ -106,7 +106,7 @@ func TestTaskBillingOrderMatchesSystemImagePriceTierFromRequestedSpec(t *testing
 		t.Fatal(err)
 	}
 
-	svc := New(repository.New(db), t.TempDir())
+	svc := injectFinanceTestRuntime(t, New(repository.New(db), t.TempDir()))
 	order, err := svc.taskBillingOrder("user-1", &model.Task{ID: "task-1", Type: "canvas_image", Operation: "image"}, map[string]any{
 		"mode": "image",
 		"config": map[string]any{

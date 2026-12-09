@@ -70,7 +70,7 @@ func TestShortplaySubmissionControlWritesBindingInTaskTransaction(t *testing.T) 
 	svc, db := newShortplayControlFixture(t)
 	seedShortplayControlOwner(t, db, "user-a", "sp-1")
 	job := &model.ShortplayJob{ID: "job-1", ShortplayID: "sp-1", Kind: shortplay.JobExtract}
-	hook, err := svc.shortplaySubmissionControl(job, "user-a")
+	hook, err := shortplaySubmissionBinding(t, svc, job, "user-a")
 	if err != nil {
 		t.Fatalf("mint submission control: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestShortplaySubmissionControlRejectsCrossAccountTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := &model.ShortplayJob{ID: "job-1", ShortplayID: "sp-1", Kind: shortplay.JobExtract}
-	hook, err := svc.shortplaySubmissionControl(job, "user-b")
+	hook, err := shortplaySubmissionBinding(t, svc, job, "user-b")
 	if err == nil {
 		t.Fatal("cross-account submission minted a grant")
 	}
@@ -120,15 +120,17 @@ func TestShortplaySubmissionControlRejectsCrossAccountTarget(t *testing.T) {
 	}
 }
 
-func TestShortplaySubmissionControlWithoutControlPlaneSkipsBinding(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := New(repository.New(db), t.TempDir())
+func TestShortplaySubmissionControlWithoutControlPlaneFailsClosed(t *testing.T) {
+	svc, db := newShortplayControlFixture(t)
+	seedShortplayControlOwner(t, db, "user-a", "sp-1")
+	svc.SetTaskControl(nil)
 	job := &model.ShortplayJob{ID: "job-1", ShortplayID: "sp-1"}
-	hook, err := svc.shortplaySubmissionControl(job, "user-a")
-	if err != nil || hook != nil {
-		t.Fatalf("legacy submission = %v, %v", hook, err)
+	hook, err := shortplaySubmissionBinding(t, svc, job, "user-a")
+	if !errors.Is(err, errTaskControlUnavailable) || hook != nil {
+		t.Fatalf("unconfigured submission = %v, %v", hook, err)
+	}
+	var count int64
+	if err := db.Model(&model.TaskControlBinding{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("bindings=%d, %v", count, err)
 	}
 }

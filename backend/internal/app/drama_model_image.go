@@ -1,7 +1,7 @@
 package app
 
 import (
-	"yingce/backend/internal/skills"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"yingce/backend/internal/production"
+	"yingce/backend/internal/shortplay"
+	"yingce/backend/internal/skills"
 )
 
 // dramaImageSpec 读取图片模型的能力合同；与云端 Agent 生图选项同一加载方式。
@@ -504,4 +506,50 @@ func (s *Service) dramaWritingSkill(userID string, ref *DramaSkillRef, label str
 		return nil, BadAuthRequest(label + "技能文件 " + ref.Path + " 不是文本或为空")
 	}
 	return &production.WritingSkill{Name: firstNonEmpty(ref.SkillName, ref.SkillID), Path: ref.Path, Content: file.Content}, nil
+}
+
+// ShortplayModelOptions projects the existing model catalog without exposing its host.
+func (s *Service) ShortplayModelOptions(userID, capability string) ([]shortplay.ModelOption, error) {
+	if s == nil || s.repo == nil {
+		return nil, errors.New("shortplay: model catalog is unavailable")
+	}
+	options, _, err := s.dramaModelOptions(userID, capability)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]shortplay.ModelOption, 0, len(options))
+	for _, option := range options {
+		choice := option.Choice
+		result = append(result, shortplay.ModelOption{Choice: shortplay.ModelChoice{LogicalModelID: choice.LogicalModelID, ChannelID: choice.ChannelID, ModelKey: choice.ModelKey, Label: choice.Label}})
+	}
+	return result, nil
+}
+
+func shortplayDramaChoice(choice shortplay.ModelChoice) DramaModelChoice {
+	return DramaModelChoice{LogicalModelID: choice.LogicalModelID, ChannelID: choice.ChannelID, ModelKey: choice.ModelKey, Label: choice.Label}
+}
+
+func (s *Service) RequireShortplayModel(userID, capability string, choice shortplay.ModelChoice) error {
+	if s == nil || s.repo == nil {
+		return errors.New("shortplay: model catalog is unavailable")
+	}
+	return s.requireDramaModelOption(userID, capability, shortplayDramaChoice(choice))
+}
+
+func (s *Service) ShortplayImageRequest(choice shortplay.ModelChoice, ratio, tier string) shortplay.ImageRequest {
+	if s == nil || s.repo == nil {
+		return shortplay.ImageRequest{Issue: "shortplay: model catalog is unavailable"}
+	}
+	req := s.dramaImageRequestFor(shortplayDramaChoice(choice), ratio, tier)
+	return shortplay.ImageRequest{Size: req.Size, Resolution: req.Resolution, Issue: req.Issue}
+}
+
+func (s *Service) ShortplayWritingSkill(userID string, ref *shortplay.SkillRef) (*production.WritingSkill, error) {
+	if s == nil || s.repo == nil {
+		return nil, fmt.Errorf("shortplay: writing skill host is unavailable")
+	}
+	if ref == nil {
+		return s.dramaWritingSkill(userID, nil, "资产提取")
+	}
+	return s.dramaWritingSkill(userID, &DramaSkillRef{SkillID: ref.SkillID, SkillName: ref.SkillName, Path: ref.Path}, "资产提取")
 }

@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"gorm.io/gorm"
-
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -46,7 +44,7 @@ func (s *Service) SyncResource(ctx context.Context, userID, resourceID string) (
 		return nil, kernel.BadAuthRequest("请选择要同步的图片素材")
 	}
 	resource, err := s.host.Resource(userID, resourceID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		return nil, kernel.NotFound("图片素材不存在或无权访问")
 	}
 	if err != nil {
@@ -105,7 +103,7 @@ func (s *Service) EnsureAsset(ctx context.Context, userID string, resource *mode
 		}
 	}
 	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		if !errors.Is(err, ErrNotFound) {
 			return "", err
 		}
 		binding = &model.ArkPrivateAssetBinding{

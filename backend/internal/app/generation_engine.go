@@ -288,7 +288,7 @@ func (h *generationHost) ValidateCapabilityAndAssets(_ context.Context, userID s
 			return err
 		}
 	}
-	return h.svc.validateArkPortraitReferences(userID, input)
+	return h.svc.ArkRuntime.ValidateArkPortraitReferences(userID, input)
 }
 
 func (h *generationHost) HydrateAndPrepareMedia(ctx context.Context, userID string, input *generation.Input, policy generation.MediaHydrationPolicy) error {

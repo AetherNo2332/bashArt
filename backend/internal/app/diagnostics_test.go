@@ -89,7 +89,7 @@ func TestExportDiagnosticBundleRedactsSensitiveValues(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc := &Service{repo: repository.New(db)}
+	svc := injectDiagnosticTestDomain(t, &Service{repo: repository.New(db)})
 	request := DiagnosticExportRequest{
 		From: now.Add(-2 * time.Minute).Format(time.RFC3339Nano), To: now.Add(time.Minute).Format(time.RFC3339Nano), TaskID: "task-1",
 		Description: "页面报错 https://fixture-user:fixture-pass@example.org/path?q=query-secret#fragment-secret", ClientEvents: []DiagnosticClientEvent{{ID: "event-1", Message: "request failed\nAuthorization: Bearer fixture-auth\nProxy-Authorization: Basic fixture-basic\nCookie: id=client-secret; sid=fixture-session\n" + `{"Set-Cookie":["fixture-cookie-one", "fixture-cookie-two"],"AuThOrIzAtIoN":"Digest fixture-digest", "stage":"fixture-safe"}`, TraceID: "trace-1"}},
@@ -176,7 +176,7 @@ func TestExportDiagnosticBundleRejectsForeignTask(t *testing.T) {
 	if err := db.Create(&model.Task{ID: "foreign-task", UserID: "user-2", CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error; err != nil {
 		t.Fatal(err)
 	}
-	_, err = (&Service{repo: repository.New(db)}).ExportDiagnosticBundle("user-1", DiagnosticExportRequest{TaskID: "foreign-task"})
+	_, err = (injectDiagnosticTestDomain(t, &Service{repo: repository.New(db)})).ExportDiagnosticBundle("user-1", DiagnosticExportRequest{TaskID: "foreign-task"})
 	if err == nil || !strings.Contains(err.Error(), "任务不存在或无权访问") {
 		t.Fatalf("foreign task error = %v", err)
 	}

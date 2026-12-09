@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/task/runtime"
 	"yingce/backend/internal/timeline"
 )
 
@@ -206,7 +207,7 @@ func renderSaveFailureMessage(err error) string {
 }
 
 func renderFailureReason(err error) string {
-	return renderFailureReasonWithFallback(err, truncateRunes(redactUpstreamAddress(safeProviderLogError(err)), 300))
+	return renderFailureReasonWithFallback(err, truncateRunes(taskruntime.RedactUpstreamAddress(safeProviderLogError(err)), 300))
 }
 
 func renderFailureReasonWithFallback(err error, fallback string) string {

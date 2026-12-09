@@ -10,6 +10,7 @@ import (
 
 	"yingce/backend/internal/app"
 	"yingce/backend/internal/auth"
+	"yingce/backend/internal/feedback"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 
@@ -48,7 +49,7 @@ func newTestFeedbackHandler(t *testing.T) (*gin.Engine, *model.User, *model.User
 
 	r := gin.New()
 	api := r.Group("/api")
-	RegisterFeedbackRoutes(api, svc)
+	RegisterFeedbackRoutes(api, FeedbackPorts{Identity: svc, Feedback: feedback.New(feedbackHTTPTestStore{Repository: repo}, nil)})
 
 	return r, admin, user
 }
@@ -141,5 +142,58 @@ func TestFeedbackHTTPEndpoints(t *testing.T) {
 
 	if wArchivedList.Code != http.StatusOK {
 		t.Fatalf("expected 200 on query archived list, got %d: %s", wArchivedList.Code, wArchivedList.Body.String())
+	}
+}
+
+type feedbackHTTPTestStore struct{ *repository.Repository }
+
+func (s feedbackHTTPTestStore) ListAllFeedbacks(f feedback.FeedbackFilter) ([]model.UserFeedback, int64, error) {
+	return s.Repository.ListAllFeedbacks(repository.FeedbackFilter{Type: f.Type, Status: f.Status, Keyword: f.Keyword, Archived: f.Archived, Page: f.Page, Limit: f.Limit})
+}
+
+// The embedded interfaces would panic if a typed nil reaches an actual call.
+type productNilIdentity struct{ CurrentUserReader }
+type productNilAnnouncement struct{ AnnouncementPort }
+type productNilFeedback struct{ FeedbackPort }
+type productNilReferral struct{ ReferralPort }
+
+func TestProductRoutesRejectTypedNilPorts(t *testing.T) {
+	var identity *productNilIdentity
+	var announcements *productNilAnnouncement
+	var feedbackPort *productNilFeedback
+	var referralPort *productNilReferral
+	cases := []struct {
+		name, path string
+		register   func(*gin.RouterGroup)
+	}{
+		{"announcement identity", "/announcements", func(r *gin.RouterGroup) {
+			RegisterAnnouncementRoutes(r, AnnouncementPorts{Identity: identity, Announcements: &productNilAnnouncement{}}, nil)
+		}},
+		{"announcement domain", "/banner-announcements", func(r *gin.RouterGroup) {
+			RegisterAnnouncementRoutes(r, AnnouncementPorts{Identity: &productNilIdentity{}, Announcements: announcements}, nil)
+		}},
+		{"feedback identity", "/feedbacks/my", func(r *gin.RouterGroup) {
+			RegisterFeedbackRoutes(r, FeedbackPorts{Identity: identity, Feedback: &productNilFeedback{}})
+		}},
+		{"feedback domain", "/feedbacks/my", func(r *gin.RouterGroup) {
+			RegisterFeedbackRoutes(r, FeedbackPorts{Identity: &productNilIdentity{}, Feedback: feedbackPort})
+		}},
+		{"referral identity", "/referral", func(r *gin.RouterGroup) {
+			RegisterReferralRoutes(r, ReferralPorts{Identity: identity, Referral: &productNilReferral{}})
+		}},
+		{"referral domain", "/referral", func(r *gin.RouterGroup) {
+			RegisterReferralRoutes(r, ReferralPorts{Identity: &productNilIdentity{}, Referral: referralPort})
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gin.New()
+			tc.register(r.Group("/api"))
+			response := httptest.NewRecorder()
+			r.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api"+tc.path, nil))
+			if response.Code != http.StatusServiceUnavailable {
+				t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+			}
+		})
 	}
 }

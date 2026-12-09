@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"yingce/backend/internal/model"
@@ -143,4 +144,12 @@ func (s *Service) saveTaskCompletionWithinStorageQuota(task *model.Task, resultJ
 	}
 	*task = completed
 	return nil
+}
+
+// ResourceStorageLocker shares the quota critical section across domain adapters.
+func (s *Service) ResourceStorageLocker() sync.Locker {
+	if s == nil {
+		return nil
+	}
+	return &s.storageMu
 }

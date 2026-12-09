@@ -9,6 +9,7 @@ import (
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/payment"
 	"yingce/backend/internal/protocol"
 )
 
@@ -310,14 +311,52 @@ func (s *Service) ensurePaymentPluginCanBeRemoved(id string) error {
 }
 
 func (s *Service) refreshPaymentRegistry() {
-	if s.pluginRuntime == nil {
+	if s == nil || s.pluginRuntime == nil || s.PaymentApplication == nil {
 		return
 	}
 	if registry := s.pluginRuntime.PaymentRegistrySnapshot(); registry != nil {
-		s.registrationMu.Lock()
-		s.paymentRegistry = registry
-		s.registrationMu.Unlock()
+		s.PaymentApplication.SetRegistry(registry)
 	}
+}
+
+// PaymentRegistrySnapshot returns the plugin runtime's immutable payment catalog.
+func (s *Service) PaymentRegistrySnapshot() *payment.Registry {
+	if s == nil || s.pluginRuntime == nil {
+		return nil
+	}
+	return s.pluginRuntime.PaymentRegistrySnapshot()
+}
+
+// PaymentPluginState exposes only the platform availability used by payment.
+func (s *Service) PaymentPluginState(pluginID string) (bool, error) {
+	if s == nil {
+		return false, fmt.Errorf("支付插件状态不可用")
+	}
+	state, err := s.pluginStateForUser(nil, pluginID, s.Plugins())
+	return state.PlatformAvailable, err
+}
+
+// PaymentPluginManifest serializes catalog data at the domain boundary.
+func (s *Service) PaymentPluginManifest(providerID string) (json.RawMessage, bool) {
+	if s == nil {
+		return nil, false
+	}
+	for _, plugin := range s.Plugins() {
+		for _, contribution := range plugin.Manifest.Contributes.PaymentProviders {
+			if contribution.ID != strings.TrimSpace(providerID) {
+				continue
+			}
+			manifest := protocol.Manifest{
+				APIVersion: plugin.Manifest.APIVersion,
+				Metadata:   protocol.Metadata{ID: plugin.Manifest.ID, Version: plugin.Manifest.Version, Name: plugin.Manifest.Name, Vendor: plugin.Manifest.Author, Description: plugin.Manifest.Description, Documentation: plugin.Manifest.Documentation},
+				Surfaces:   plugin.Manifest.Surfaces, Runtime: plugin.Manifest.Runtime,
+				Permissions: plugin.Manifest.Permissions, Configuration: plugin.Manifest.Configuration, Contributes: plugin.Manifest.Contributes,
+			}
+			raw, err := json.Marshal(manifest)
+			return raw, err == nil
+		}
+	}
+	return nil, false
 }
 
 func (s *Service) UninstallPluginForAdmin(actor *model.User, id string) error {

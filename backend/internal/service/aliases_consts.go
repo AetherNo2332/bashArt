@@ -1,8 +1,10 @@
 package service
 
 import (
+	"yingce/backend/internal/announcement"
 	"yingce/backend/internal/app"
 	"yingce/backend/internal/auth"
+	"yingce/backend/internal/billing"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/outbound"
 	"yingce/backend/internal/payment"
@@ -13,7 +15,7 @@ import (
 const (
 	AgentAvatarBundleMaxBytes          = app.AgentAvatarBundleMaxBytes
 	Live2DMaxBytes                     = app.Live2DMaxBytes
-	AnnouncementImageMaxBytes          = app.AnnouncementImageMaxBytes
+	AnnouncementImageMaxBytes          = announcement.AnnouncementImageMaxBytes
 	AppearanceAssetDarkLogo            = app.AppearanceAssetDarkLogo
 	AppearanceAssetLogo                = app.AppearanceAssetLogo
 	AppearanceAssetPoster              = app.AppearanceAssetPoster
@@ -34,7 +36,7 @@ const (
 	CodeTooManyRequests                = kernel.CodeTooManyRequests
 	CodeUnauthorized                   = kernel.CodeUnauthorized
 	CodeUnavailable                    = kernel.CodeUnavailable
-	CreditScale                        = app.CreditScale
+	CreditScale                        = billing.CreditScale
 	CustomRelayHeadersHeader           = outbound.CustomRelayHeadersHeader
 	DefaultOutboundUserAgent           = outbound.DefaultOutboundUserAgent
 	DrawingEngineExcalidraw            = app.DrawingEngineExcalidraw

@@ -16,7 +16,7 @@ func (s *Service) PublicLogicalModels(access *userGroupAccess, intent *ModelRequ
 	if access == nil {
 		return nil, Unauthorized("请先登录")
 	}
-	policy, err := s.creditPolicy()
+	policy, err := s.CreditPolicy()
 	if err != nil {
 		return nil, err
 	}

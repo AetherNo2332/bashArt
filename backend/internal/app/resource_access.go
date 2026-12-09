@@ -216,3 +216,11 @@ func (s *Service) PreparePublicResourceDelivery(id, expires, signature string, o
 	options.ExpiresAt = time.Unix(seconds, 0)
 	return s.prepareResourceDelivery(resource.UserID, resource, options, rangeHeader)
 }
+
+// PrepareStoredResourceDelivery retains the owner check for domain-selected resources.
+func (s *Service) PrepareStoredResourceDelivery(userID string, resource *model.Resource, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
+	if s == nil {
+		return nil, WrapAppError(503, "资源交付服务不可用", nil)
+	}
+	return s.prepareResourceDelivery(userID, resource, options, rangeHeader)
+}

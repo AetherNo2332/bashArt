@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"yingce/backend/internal/payment"
 	"yingce/backend/internal/plugincenter"
 
 	"yingce/backend/internal/model"
@@ -23,7 +24,7 @@ func newPaymentLifecycleService(t *testing.T, status model.PaymentOrderStatus) (
 	if err := db.AutoMigrate(&model.PaymentOrder{}); err != nil {
 		t.Fatal(err)
 	}
-	manifest := bundledPaymentPluginManifests()[0]
+	manifest := payment.BundledPluginManifests()[0]
 	manifest.Metadata.ID = "uploaded-payment"
 	manifest.Metadata.Version = "1.0.0"
 	manifest.Metadata.Enabled = true

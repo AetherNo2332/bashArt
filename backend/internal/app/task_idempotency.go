@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"yingce/backend/internal/agent/queue"
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -142,7 +143,12 @@ func (h persistHost) CreateTaskWithinQuota(value *model.Task, order *model.Billi
 }
 
 func (h persistHost) AdmissionTaskForID(userID, taskID string) *model.Task {
-	return h.service.cloudAgentTaskForAdmissionID(userID, h.req)
+	if h.service == nil || h.service.repo == nil || h.req.admission == nil || taskID != h.req.admission.ID {
+		return nil
+	}
+	return queue.TaskForAdmission(h.service.repo, userID, queue.TaskAdmission{
+		ID: h.req.admission.ID, AgentRunID: h.req.admission.AgentRunID,
+	})
 }
 
 func (h persistHost) RecordActivity(userID, activity string, count int) {

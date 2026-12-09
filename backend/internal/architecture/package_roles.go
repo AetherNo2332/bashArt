@@ -40,6 +40,7 @@ var packageRoles = map[string]string{
 	"storage": roleFoundation,
 
 	// capability: platform-wide abilities without a single product line.
+	"announcement": roleCapability, "feedback": roleCapability, "referral": roleCapability,
 	"access": roleCapability, "analytics": roleCapability, "appearance": roleCapability,
 	"ark": roleCapability, "assets": roleCapability, "audit": roleCapability,
 	"auth": roleCapability, "authz": roleCapability, "billing": roleCapability,

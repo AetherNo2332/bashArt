@@ -4,12 +4,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"time"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/billing"
 )
 
-func registerFinanceRedemptionRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerFinanceRedemptionRoutes(r *gin.RouterGroup, ports FinancePorts) {
 	r.GET("/admin/redeem-batches", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -19,7 +19,7 @@ func registerFinanceRedemptionRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		items, err := svc.AdminRedeemBatchPage(user, service.AdminListQuery{Keyword: c.Query("keyword"), Status: c.Query("validity"), Page: page, Limit: limit})
+		items, err := ports.Redemption.AdminRedeemBatchPage(user, billing.FinanceQuery{Keyword: c.Query("keyword"), Status: c.Query("validity"), Page: page, Limit: limit})
 		if err != nil {
 			failService(c, err)
 			return
@@ -27,7 +27,7 @@ func registerFinanceRedemptionRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, items)
 	})
 	r.POST("/admin/redeem-batches", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -36,12 +36,12 @@ func registerFinanceRedemptionRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.CreateRedeemBatchRequest
+		var req billing.CreateRedeemBatchRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.AdminCreateRedeemBatch(user, req)
+		result, err := ports.Redemption.AdminCreateRedeemBatch(user, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -50,7 +50,7 @@ func registerFinanceRedemptionRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, result)
 	})
 	r.GET("/admin/redeem-batches/:id/codes", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -60,7 +60,7 @@ func registerFinanceRedemptionRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.AdminRedeemCodePage(user, c.Param("id"), c.Query("status"), page, limit)
+		result, err := ports.Redemption.AdminRedeemCodePage(user, c.Param("id"), c.Query("status"), page, limit)
 		if err != nil {
 			failService(c, err)
 			return
@@ -69,12 +69,12 @@ func registerFinanceRedemptionRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, result)
 	})
 	r.POST("/admin/redeem-batches/:id/disable", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		count, err := svc.AdminDisableRedeemBatch(user, c.Param("id"))
+		count, err := ports.Redemption.AdminDisableRedeemBatch(user, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -82,12 +82,12 @@ func registerFinanceRedemptionRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"disabledCount": count})
 	})
 	r.POST("/admin/redeem-batches/:id/codes/:codeId/disable", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.AdminDisableRedeemCode(user, c.Param("id"), c.Param("codeId")); err != nil {
+		if err := ports.Redemption.AdminDisableRedeemCode(user, c.Param("id"), c.Param("codeId")); err != nil {
 			failService(c, err)
 			return
 		}

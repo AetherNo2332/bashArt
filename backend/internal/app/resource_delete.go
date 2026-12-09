@@ -3,12 +3,14 @@ package app
 import (
 	"errors"
 	"fmt"
+	"mime/multipart"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"yingce/backend/internal/announcement"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -331,4 +333,35 @@ func (s *Service) deleteLocalResourceObject(objectKey string) error {
 		return fmt.Errorf("删除服务器本地文件失败：%w", err)
 	}
 	return nil
+}
+
+// AnnouncementResourceDeps exposes only the existing storage operations needed by announcements.
+func (s *Service) AnnouncementResourceDeps() announcement.Deps {
+	if s == nil || s.repo == nil {
+		return announcement.Deps{}
+	}
+	return announcement.Deps{
+		LockImages: func() (func(), error) { s.storageMu.Lock(); return s.storageMu.Unlock, nil },
+		Upload: func(userID string, header *multipart.FileHeader, kind string) (*model.Resource, error) {
+			return s.UploadResource(userID, header, kind, 0, 0, 0)
+		},
+		DeleteObject: s.deleteStoredResourceObject,
+		DeletionJobs: func(resource *model.Resource) []model.ResourceDeletionJob {
+			if resource == nil {
+				return nil
+			}
+			return resourceDeletionJobs(resource.UserID, map[string]*model.Resource{resourceStorageIdentity(resource): resource})
+		},
+		OpenRange: s.openResourceRange, PrepareDelivery: s.prepareResourceDelivery,
+	}
+}
+func (s *Service) ensureResourceHasNoBusinessReferences(resource *model.Resource, ignored ...repository.ResourceDirectReference) error {
+	refs := make([]assets.DirectReference, 0, len(ignored))
+	for _, ref := range ignored {
+		refs = append(refs, assets.DirectReference{Kind: ref.Kind, ID: ref.ID})
+	}
+	if s == nil {
+		return NotFound("资源不存在")
+	}
+	return s.AnnouncementSupport.EnsureResourceHasNoBusinessReferences(resource, refs...)
 }

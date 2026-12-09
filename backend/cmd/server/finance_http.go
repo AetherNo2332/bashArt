@@ -1,0 +1,90 @@
+package main
+
+import (
+	"encoding/json"
+	"yingce/backend/internal/handler"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/service"
+)
+
+type financeHTTP struct{ *service.Service }
+
+func newFinancePorts(svc *service.Service) handler.FinancePorts {
+	models := &financeHTTP{Service: svc}
+	return handler.FinancePorts{
+		Identity: svc, Wallet: svc.BillingApplication, CreditPolicy: svc.BillingApplication,
+		Redemption: svc.BillingApplication, Orders: svc.BillingApplication,
+		IdentitySettings: svc.Auth(), EmailSettings: svc.Auth(),
+		ModelRead: models, ModelImport: models, ModelMutation: models, ModelBatch: models,
+	}
+}
+
+func (h *financeHTTP) AdminAllChannelModels(actor *model.User) ([]handler.FinanceModelListItem, error) {
+	rows, err := h.Service.AdminAllChannelModels(actor)
+	if err != nil {
+		return nil, err
+	}
+	var result []handler.FinanceModelListItem
+	if rows != nil {
+		result = make([]handler.FinanceModelListItem, 0, len(rows))
+	}
+	for _, row := range rows {
+		result = append(result, handler.FinanceModelListItem{ChannelModel: row.ChannelModel, ChannelName: row.ChannelName, ChannelEnabled: row.ChannelEnabled})
+	}
+	return result, nil
+}
+
+func (h *financeHTTP) AdminChannelModelHealth(actor *model.User, channelID string) (*handler.FinanceModelHealthReport, error) {
+	report, err := h.Service.AdminChannelModelHealth(actor, channelID)
+	if err != nil || report == nil {
+		return nil, err
+	}
+	result := &handler.FinanceModelHealthReport{ComputedAt: report.ComputedAt, Truncated: report.Truncated}
+	if report.Items != nil {
+		result.Items = make([]handler.FinanceModelHealth, 0, len(report.Items))
+	}
+	for _, item := range report.Items {
+		result.Items = append(result.Items, handler.FinanceModelHealth(item))
+	}
+	return result, nil
+}
+
+func financeRepriceRequests(rows []handler.FinanceModelReprice) ([]service.ChannelModelRepriceRequest, error) {
+	var result []service.ChannelModelRepriceRequest
+	if rows != nil {
+		result = make([]service.ChannelModelRepriceRequest, 0, len(rows))
+	}
+	for _, row := range rows {
+		item := service.ChannelModelRepriceRequest{ModelID: row.ModelID, PriceVersion: row.PriceVersion}
+		if row.PriceTiers != nil {
+			item.PriceTiers = make([]service.ChannelModelTierRepriceRequest, 0, len(row.PriceTiers))
+		}
+		for _, tier := range row.PriceTiers {
+			var prices map[string]*int64
+			if len(tier.Prices) != 0 {
+				if err := json.Unmarshal(tier.Prices, &prices); err != nil {
+					return nil, err
+				}
+			}
+			item.PriceTiers = append(item.PriceTiers, service.ChannelModelTierRepriceRequest{ID: tier.ID, PriceVersion: tier.PriceVersion, Prices: prices})
+		}
+		result = append(result, item)
+	}
+	return result, nil
+}
+
+func (h *financeHTTP) RepriceAdminChannelModels(actor *model.User, channelID string, rows []handler.FinanceModelReprice) (int, error) {
+	items, err := financeRepriceRequests(rows)
+	if err != nil {
+		return 0, err
+	}
+	return h.Service.RepriceAdminChannelModels(actor, channelID, items)
+}
+
+func (h *financeHTTP) RepriceAdminAllChannelModels(actor *model.User, rows []handler.FinanceModelReprice) (int, error) {
+	items, err := financeRepriceRequests(rows)
+	if err != nil {
+		return 0, err
+	}
+	return h.Service.RepriceAdminAllChannelModels(actor, items)
+}

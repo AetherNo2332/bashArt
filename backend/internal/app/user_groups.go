@@ -8,12 +8,12 @@ package app
 import (
 	"encoding/json"
 	"errors"
-	"math/big"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"yingce/backend/internal/billing"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -107,18 +107,7 @@ func storedUserGroupCode(code string) string {
 	return value
 }
 
-func normalizePriceCurrency(value string) (string, error) {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "", "CREDITS":
-		return model.PriceCurrencyCredits, nil
-	case model.PriceCurrencyUSD:
-		return model.PriceCurrencyUSD, nil
-	case model.PriceCurrencyCNY:
-		return model.PriceCurrencyCNY, nil
-	default:
-		return "", BadAuthRequest("计价货币只支持积分、USD 或 CNY")
-	}
-}
+var normalizePriceCurrency = billing.NormalizePriceCurrency
 
 // EnsureDefaultUserGroup 在启动时补齐 default 分组；它默认开放全部系统渠道，旧部署升级后目录不变。
 func (s *Service) EnsureDefaultUserGroup() error {
@@ -292,95 +281,29 @@ func (a *userGroupAccess) groupCode() string {
 }
 
 // groupPricing 是一次下单使用的分组价格因子。
-type groupPricing struct {
-	GroupCode        string
-	Currency         string
-	RateMicrocredits int64
-	MultiplierBPS    int64
-}
+type groupPricing = billing.Pricing
 
 // pricing 返回模型在当前分组下的倍率和货币兑换比例。modelKeys 按优先级匹配分组模型覆盖项。
 func (a *userGroupAccess) pricing(currency string, modelKeys ...string) (groupPricing, error) {
 	if a == nil || a.group == nil {
 		return groupPricing{}, errors.New("缺少用户分组上下文")
 	}
-	normalizedCurrency, err := normalizePriceCurrency(currency)
-	if err != nil {
+	// Preserve currency validation before examining overrides.
+	if _, err := normalizePriceCurrency(currency); err != nil {
 		return groupPricing{}, err
 	}
-	group := a.group
-	result := groupPricing{GroupCode: group.Code, Currency: normalizedCurrency, MultiplierBPS: group.RatioBasisPoints}
 	var override *model.UserGroupModelOverride
 	for _, key := range modelKeys {
-		if item, ok := group.overrides[strings.TrimSpace(key)]; ok && strings.TrimSpace(key) != "" {
+		if item, ok := a.group.overrides[strings.TrimSpace(key)]; ok && strings.TrimSpace(key) != "" {
 			override = &item
 			break
 		}
 	}
-	if override != nil && override.RatioBasisPoints > 0 {
-		result.MultiplierBPS = combineMultiplierBPS(group.RatioBasisPoints, override.RatioBasisPoints)
-	}
-	switch normalizedCurrency {
-	case model.PriceCurrencyCredits:
-		result.RateMicrocredits = CreditScale
-	case model.PriceCurrencyUSD:
-		result.RateMicrocredits = group.PointsPerUSD
-		if override != nil && override.PointsPerUSD > 0 {
-			result.RateMicrocredits = override.PointsPerUSD
-		}
-	case model.PriceCurrencyCNY:
-		result.RateMicrocredits = group.PointsPerCNY
-		if override != nil && override.PointsPerCNY > 0 {
-			result.RateMicrocredits = override.PointsPerCNY
-		}
-	}
-	if result.RateMicrocredits <= 0 {
-		return groupPricing{}, ModelPriceNotConfigured("当前账号分组尚未配置 " + normalizedCurrency + " 兑换积分比例")
-	}
-	if result.MultiplierBPS <= 0 {
-		return groupPricing{}, ModelPriceNotConfigured("当前账号分组倍率无效")
-	}
-	return result, nil
+	return billing.GroupPricing(billing.GroupPricingFacts{Code: a.group.Code, RatioBasisPoints: a.group.RatioBasisPoints, PointsPerUSD: a.group.PointsPerUSD, PointsPerCNY: a.group.PointsPerCNY}, currency, override)
 }
 
 // convertPrice 把百万分之一货币单位的价格换算成微积分并向上取整；积分计价时原样返回。
-func (p groupPricing) convertPrice(price int64) (int64, error) {
-	if price < 0 {
-		return 0, errors.New("模型价格无效")
-	}
-	if p.RateMicrocredits == CreditScale || price == 0 {
-		return price, nil
-	}
-	product := new(big.Int).Mul(big.NewInt(price), big.NewInt(p.RateMicrocredits))
-	scale := big.NewInt(CreditScale)
-	product.Add(product, new(big.Int).Sub(scale, big.NewInt(1)))
-	product.Quo(product, scale)
-	if !product.IsInt64() {
-		return 0, errors.New("模型价格换算溢出")
-	}
-	return product.Int64(), nil
-}
-
-// combineMultiplierBPS 连乘多个基点倍率并向上取整，结果至少为 1 个基点。
-func combineMultiplierBPS(values ...int64) int64 {
-	result := big.NewInt(10_000)
-	scale := big.NewInt(10_000)
-	for _, value := range values {
-		if value <= 0 {
-			continue
-		}
-		result.Mul(result, big.NewInt(value))
-		result.Add(result, big.NewInt(9_999))
-		result.Quo(result, scale)
-	}
-	if !result.IsInt64() || result.Int64() > 1<<40 {
-		return 1 << 40
-	}
-	if result.Int64() < 1 {
-		return 1
-	}
-	return result.Int64()
-}
+var combineMultiplierBPS = billing.CombineMultiplierBPS
 
 // PublicUserGroupFor 返回会话展示用的分组；分组缺失时返回 nil，不阻断登录态读取。
 func (s *Service) PublicUserGroupFor(user *model.User) *PublicUserGroup {

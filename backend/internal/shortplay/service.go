@@ -2,7 +2,9 @@ package shortplay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"time"
 
 	"yingce/backend/internal/kernel"
@@ -47,8 +49,8 @@ type Store interface {
 	UpdateProjectDefaultImageModel(userID, projectID, imageModel string) error
 
 	CanvasProjectForUser(userID, canvasID string) (*model.CanvasProject, error)
-	CanvasDocumentMap(userID, canvasID string) (map[string]any, error)
-	CanvasDocumentForProject(project *model.CanvasProject) (map[string]any, error)
+	CanvasDocumentRaw(userID, canvasID string) (json.RawMessage, error)
+	CanvasDocumentForProjectRaw(project *model.CanvasProject) (json.RawMessage, error)
 
 	EnqueueShortplayJob(row *model.ShortplayJob) (*model.ShortplayJob, bool, error)
 	ActiveShortplayJob(shortplayID, kind string) (*model.ShortplayJob, error)
@@ -74,7 +76,7 @@ type Store interface {
 type AssetImageWrite struct {
 	ResourceID    string
 	SourceImageID int
-	Prompt        string
+	Prompt        string `json:"prompt"`
 	Appearance    string
 }
 
@@ -82,7 +84,7 @@ type AssetImageWrite struct {
 type AssetAudioWrite struct {
 	ResourceID    string
 	SourceAudioID int
-	Prompt        string
+	Prompt        string `json:"prompt"`
 }
 
 // ModelOption 是模型目录里的一个可用选择。
@@ -109,13 +111,13 @@ func (r ImageRequest) Apply(config map[string]any) {
 
 // TaskRequest 是短剧提交给任务控制面的参数；转换成 app 请求由组合层完成。
 type TaskRequest struct {
-	ProjectID      string
-	Type           string
-	Operation      string
-	Prompt         string
-	LogicalModelID string
-	Model          string
-	Input          map[string]any
+	ProjectID      string          `json:"projectId"`
+	Type           string          `json:"type"`
+	Operation      string          `json:"operation"`
+	Prompt         string          `json:"prompt"`
+	LogicalModelID string          `json:"logicalModelId"`
+	Model          string          `json:"model"`
+	Input          json.RawMessage `json:"input"`
 }
 
 // CanvasCommitter 负责集画布的建行与资产卡写入。
@@ -154,8 +156,11 @@ type Service struct {
 
 // NewService validates dependencies.
 func NewService(options ServiceOptions) (*Service, error) {
-	if options.Store == nil {
+	if nilDependency(options.Store) {
 		return nil, errors.New("shortplay: store is required")
+	}
+	if options.Runtime != nil && nilDependency(options.Runtime) {
+		return nil, errors.New("shortplay: runtime is not configured")
 	}
 	newID := options.NewID
 	if newID == nil {
@@ -169,14 +174,33 @@ func NewService(options ServiceOptions) (*Service, error) {
 }
 
 func (s *Service) runtimeAvailable() error {
-	if s.runtime == nil {
+	if s == nil || nilDependency(s.runtime) || nilDependency(s.runtime.Canvas()) {
 		return errors.New("shortplay: runtime is not configured")
 	}
 	return nil
 }
 
+// WithStore binds both persistence and canvas mutations to one checkpoint.
+func (s *Service) WithStore(store Store, canvas CanvasCommitter) (*Service, error) {
+	if err := s.available(); err != nil {
+		return nil, err
+	}
+	if nilDependency(store) || nilDependency(canvas) || nilDependency(s.runtime) {
+		return nil, errors.New("shortplay: scoped store, canvas and runtime are required")
+	}
+	runtime := scopedRuntime{Runtime: s.runtime, canvas: canvas}
+	return NewService(ServiceOptions{Store: store, Runtime: runtime, NewID: s.newID, Now: s.now})
+}
+
+type scopedRuntime struct {
+	Runtime
+	canvas CanvasCommitter
+}
+
+func (r scopedRuntime) Canvas() CanvasCommitter { return r.canvas }
+
 func (s *Service) canDispatch(ctx context.Context) bool {
-	if s.runtime != nil && s.runtime.IsDraining() {
+	if s == nil || nilDependency(s.runtime) || s.runtime.IsDraining() {
 		return false
 	}
 	if ctx == nil {
@@ -188,4 +212,17 @@ func (s *Service) canDispatch(ctx context.Context) bool {
 	default:
 		return true
 	}
+}
+
+// nilDependency rejects typed nil implementations before invoking a port.
+func nilDependency(port any) bool {
+	if port == nil {
+		return true
+	}
+	value := reflect.ValueOf(port)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return value.IsNil()
+	}
+	return false
 }

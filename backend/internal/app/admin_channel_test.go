@@ -641,7 +641,7 @@ func newChannelModelTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err := db.AutoMigrate(&model.ModelChannel{}, &model.ChannelModel{}, &model.ChannelModelPriceTier{}, &model.LogicalModel{}, &model.LogicalModelRevision{}, &model.LogicalModelRoute{}, &model.Task{}, &model.IDSequence{}, &model.User{}, &model.UserGroup{}, &model.UserGroupChannel{}, &model.SystemSetting{}, &model.AdminAuditEvent{}); err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db)}, db
+	return injectFinanceTestRuntime(t, &Service{repo: repository.New(db)}), db
 }
 
 func TestSystemChannelWritesCorrelatedAuditWithoutSecrets(t *testing.T) {

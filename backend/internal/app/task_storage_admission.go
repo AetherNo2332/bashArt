@@ -1,9 +1,15 @@
 package app
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
+	"yingce/backend/internal/shortplay"
+	shortplayadapter "yingce/backend/internal/taskadapters/shortplay"
 
 	"yingce/backend/internal/kernel"
 )
@@ -96,4 +102,101 @@ func validateStoredFileCapacity(storedBytes int64, pendingBytes int64, storedLim
 		return StorageCapacityExceeded(fmt.Sprintf("账号文件容量已达到 %s 上限，请清理素材或购买存储空间后再生成", formatStorageLimit(storedLimit)))
 	}
 	return nil
+}
+
+// CreateTaskWithCommit runs a consumer's semantic effect inside the existing
+// task admission transaction. The consumer never receives the repository.
+func (s *Service) CreateTaskWithCommit(userID string, raw json.RawMessage, effect shortplayadapter.TaskCreatedEffect) (*model.Task, error) {
+	if s == nil || s.repo == nil || effect == nil {
+		return nil, errors.New("task creation: commit effect is not configured")
+	}
+	var req CreateTaskRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, err
+	}
+	if err := restoreShortplayTaskInput(raw, req.Input); err != nil {
+		return nil, err
+	}
+	applied := false
+	req.afterTaskCreate = func(tx *repository.Repository, task *model.Task) error {
+		if err := effect(tx, task); err != nil {
+			return err
+		}
+		applied = true
+		return nil
+	}
+	s.shortplayTaskMu.Lock()
+	hook := s.shortplayTaskHook
+	s.shortplayTaskMu.Unlock()
+	var task *model.Task
+	var err error
+	if hook != nil {
+		task, err = hook(userID, req)
+	} else {
+		task, err = s.CreateTask(userID, req)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !applied && hook != nil && task != nil {
+		err = s.repo.Transaction(func(tx *repository.Repository) error { return req.afterTaskCreate(tx, task) })
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !applied || task == nil {
+		return nil, errors.New("短剧任务创建未在同一事务内绑定 job")
+	}
+	if hook == nil {
+		s.wakeTaskDispatcher()
+	}
+	return task, nil
+}
+
+// Restore domain-produced integers after crossing the JSON admission boundary.
+// In particular, resource byte counts must never retain a rounded float64 value.
+func restoreShortplayTaskInput(raw json.RawMessage, input map[string]any) error {
+	var envelope struct {
+		Input json.RawMessage `json:"input"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return err
+	}
+	values, err := shortplay.DecodeTaskInputValues(envelope.Input)
+	if err != nil {
+		return err
+	}
+	if metadata, ok := input["metadata"].(map[string]any); ok && values.AssetID != nil {
+		metadata["assetId"] = *values.AssetID
+	}
+	if options, ok := input["textOptions"].(map[string]any); ok && values.MaxOutputTokens != nil {
+		options["maxOutputTokens"] = *values.MaxOutputTokens
+	}
+	references, _ := input["referenceImages"].([]any)
+	for i, value := range values.References {
+		if i >= len(references) {
+			break
+		}
+		reference, ok := references[i].(map[string]any)
+		if !ok {
+			continue
+		}
+		if value.Bytes != nil {
+			reference["bytes"] = *value.Bytes
+		}
+		if value.Width != nil {
+			reference["width"] = *value.Width
+		}
+		if value.Height != nil {
+			reference["height"] = *value.Height
+		}
+	}
+	return nil
+}
+
+// SetShortplayTaskHook is the existing test admission hook; production uses CreateTask.
+func (s *Service) SetShortplayTaskHook(hook func(userID string, req CreateTaskRequest) (*model.Task, error)) {
+	s.shortplayTaskMu.Lock()
+	defer s.shortplayTaskMu.Unlock()
+	s.shortplayTaskHook = hook
 }

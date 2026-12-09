@@ -7,6 +7,7 @@ import (
 
 	"time"
 
+	"yingce/backend/internal/ark"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/service"
 
@@ -67,37 +68,6 @@ func registerAdminSettingRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, result)
-	})
-	r.GET("/admin/settings/ark-private-assets", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		setting, err := svc.AdminArkPrivateAssetSetting(user)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"setting": setting})
-	})
-	r.PATCH("/admin/settings/ark-private-assets", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		var req service.ArkPrivateAssetSettingRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		setting, err := svc.UpdateArkPrivateAssetSetting(user, req)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, gin.H{"setting": setting})
 	})
 	r.GET("/admin/settings/drawing-engine", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -185,6 +155,40 @@ func RegisterRuntimePolicyRoutes(r *gin.RouterGroup, identity CurrentUserReader,
 			return
 		}
 		setting, err := svc.ResetRuntimePolicySetting(user)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"setting": setting})
+	})
+}
+
+func registerArkSettingRoutes(r *gin.RouterGroup, ports ArkPorts) {
+	r.GET("/admin/settings/ark-private-assets", arkPortGuard(ports.Settings), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		setting, err := ports.Settings.AdminSetting(user)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"setting": setting})
+	})
+	r.PATCH("/admin/settings/ark-private-assets", arkPortGuard(ports.Settings), func(c *gin.Context) {
+		user, err := arkCurrentUser(c, ports.Identity)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req ark.SettingRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		setting, err := ports.Settings.UpdateSetting(user, req)
 		if err != nil {
 			failService(c, err)
 			return

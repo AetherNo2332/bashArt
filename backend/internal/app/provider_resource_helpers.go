@@ -26,3 +26,11 @@ func (s *Service) providerResourceURL(resource *model.Resource, expiresAt time.T
 	}
 	return access.URL, nil
 }
+
+// ProviderResourceURL signs an already authorized resource for upstream use.
+func (s *Service) ProviderResourceURL(resource *model.Resource, expiresAt time.Time) (string, error) {
+	if s == nil {
+		return "", WrapAppError(503, "资源访问服务不可用", nil)
+	}
+	return s.providerResourceURL(resource, expiresAt)
+}

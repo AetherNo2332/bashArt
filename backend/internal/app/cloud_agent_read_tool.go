@@ -2,7 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
+	"yingce/backend/internal/shortplay"
+	shortplaypersist "yingce/backend/internal/shortplay/persistence"
 
 	agentread "yingce/backend/internal/agent/read"
 	agenttool "yingce/backend/internal/agent/tool"
@@ -360,4 +364,108 @@ func recordCloudAgentCanvasIDs(state *cloudAgentRuntime, doc map[string]any, rev
 		state.CanvasRead.Globals = map[string]string{}
 	}
 	state.CanvasRead.Globals[cloudAgentReadSetGlobalIDUniqueness], _ = cloudAgentReadSetGlobalHash(doc, cloudAgentReadSetGlobalIDUniqueness, nodes)
+}
+
+// Read/preview tools require only the transaction-scoped store. Mutations use
+// the injected domain's runtime rebound to that same checkpoint transaction.
+func shortplayServiceForRepo(repo *repository.Repository) (*shortplay.Service, error) {
+	if repo == nil {
+		return nil, errors.New("shortplay: store is unavailable")
+	}
+	return shortplay.NewService(shortplay.ServiceOptions{Store: shortplaypersist.Store{Repository: repo}})
+}
+
+func shortplayAgentDomain(repo *repository.Repository, domains ...*shortplay.Service) (*shortplay.Service, error) {
+	if repo == nil || len(domains) == 0 || domains[0] == nil {
+		return nil, errors.New("shortplay: execution domain is not configured")
+	}
+	cmds, err := cloudAgentCanvasCommandService(repo)
+	if err != nil {
+		return nil, err
+	}
+	return domains[0].WithStore(shortplaypersist.Store{Repository: repo}, shortplaypersist.Canvas{Commands: cmds, Repository: repo})
+}
+
+type shortplayAgentAsset = shortplay.AgentAsset
+
+func cloudAgentListShortplayAssets(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
+	if state == nil || strings.TrimSpace(state.Request.CanvasID) == "" {
+		return nil, BadAuthRequest("短剧资产工具需要当前画布")
+	}
+	var query shortplay.AgentAssetQuery
+	if strings.TrimSpace(call.Function.Arguments) != "" {
+		if err := json.Unmarshal([]byte(call.Function.Arguments), &query); err != nil {
+			return nil, BadAuthRequest("短剧资产参数不是合法 JSON")
+		}
+	}
+	svc, err := shortplayServiceForRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	return svc.ListAgentAssets(userID, state.Request.CanvasID, query)
+}
+
+func (s *Service) cloudAgentShortplayCanvas(userID string, canvas *model.CanvasProject) bool {
+	if s == nil || s.ShortplayService == nil {
+		return false
+	}
+	return s.ShortplayService.CanvasIsShortplay(userID, canvas)
+}
+
+func cloudAgentShortplayAssetSchema() map[string]any {
+	return shortplay.AssetToolSchema()
+}
+
+type cloudAgentShortplayAssetPlan struct {
+	Preview cloudAgentApprovalPreview
+}
+
+func prepareCloudAgentShortplayAsset(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentShortplayAssetPlan, error) {
+	svc, err := shortplayServiceForRepo(repo)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := svc.PrepareAgentAsset(userID, canvasID, call.Function.Arguments)
+	if err != nil {
+		return nil, shortplayAgentError(err)
+	}
+	return &cloudAgentShortplayAssetPlan{Preview: shortplayApprovalPreview(plan.Preview)}, nil
+}
+
+func applyCloudAgentShortplayAsset(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ RuntimePolicySetting, domains ...*shortplay.Service) (any, error) {
+	svc, err := shortplayAgentDomain(repo, domains...)
+	if err != nil {
+		return nil, err
+	}
+	result, err := svc.ApplyAgentAsset(userID, canvasID, call.Function.Arguments)
+	return result, shortplayAgentError(err)
+}
+
+func shortplayApprovalPreview(preview shortplay.ApprovalPreview) cloudAgentApprovalPreview {
+	items := make([]cloudAgentApprovalPreviewItem, 0, len(preview.Items))
+	for _, item := range preview.Items {
+		items = append(items, cloudAgentApprovalPreviewItem{
+			Operation: item.Operation, NodeTitle: item.NodeTitle, NodeType: item.NodeType,
+			NodeTypeLabel: item.NodeTypeLabel, Summary: item.Summary,
+		})
+	}
+	return cloudAgentApprovalPreview{Kind: preview.Kind, Title: preview.Title, Description: preview.Description, Items: items}
+}
+
+func shortplayAgentError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var validation *shortplay.ValidationError
+	if errors.As(err, &validation) {
+		return canvasruntime.NewArgumentError(BadAuthRequest(validation.Message))
+	}
+	return shortplay.HTTPError(err)
+}
+
+func shortplayDomainFromServices(services ...*Service) *shortplay.Service {
+	if len(services) == 0 || services[0] == nil {
+		return nil
+	}
+	return services[0].ShortplayService
 }

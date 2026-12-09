@@ -49,6 +49,7 @@ func TestShortplayAssetRoutes(t *testing.T) {
 		}
 	}
 	svc := service.New(repository.New(db), t.TempDir())
+	injectSupportTestDomains(t, repository.New(db), svc)
 	created, err := svc.CreateShortplay("owner", shortplay.CreateShortplayRequest{
 		Name: "雨夜回眸", AspectRatio: "9:16", Chapters: []shortplay.EpisodeInput{{Title: "一", Text: "沈青禾撑伞站在巷口。"}},
 	})

@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"gorm.io/gorm"
-
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -115,7 +113,7 @@ func NormalizeSetting(value Setting) Setting {
 // LoadSetting 读取并解密方舟素材库配置；历史明文 SecretKey 会就地迁移为密文。
 func (s *Service) LoadSetting() (*model.SystemSetting, Setting, error) {
 	record, err := s.store.SystemSetting(SettingKey)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		return nil, DefaultSetting(), nil
 	}
 	if err != nil {

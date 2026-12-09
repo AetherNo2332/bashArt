@@ -2,7 +2,11 @@ package app
 
 import (
 	"errors"
+	"fmt"
+	"gorm.io/gorm"
 	"strings"
+	"time"
+	"yingce/backend/internal/repository"
 
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/logicalmodel"
@@ -199,4 +203,250 @@ func quoteEstimateFromTokenBilling(estimate tokenBillingEstimate) logicalmodel.Q
 
 func logicalModelBillingAmount(logicalModel *model.LogicalModel, channelModel *model.ChannelModel, capability string, quantity int64, estimate tokenBillingEstimate, groupBPS int64) (int64, int64, error) {
 	return logicalmodel.BillingAmount(logicalModel, channelModel, capability, quantity, quoteEstimateFromTokenBilling(estimate), groupBPS)
+}
+
+func (s *Service) taskBillingOrder(userID string, task *model.Task, input map[string]any) (*model.BillingOrder, error) {
+	enabled, err := s.Platform().FeatureEnabled(FeatureCredits)
+	if err != nil {
+		return nil, err
+	}
+	if !enabled {
+		return nil, nil
+	}
+	if task.LogicalModelID != "" {
+		return s.newLogicalModelBillingOrder(userID, task, input)
+	}
+	config, _ := input["config"].(map[string]any)
+	if config == nil {
+		return nil, nil
+	}
+	channelID := strings.TrimSpace(fmt.Sprint(config["channelId"]))
+	if channelID == "" {
+		channelID = systemChannelIDFromBaseURL(fmt.Sprint(config["baseUrl"]))
+	}
+	if channelID == "" {
+		return nil, nil
+	}
+	modelKey := strings.TrimPrefix(strings.TrimSpace(fmt.Sprint(config["model"])), "models/")
+	capability := normalizeCapability(fmt.Sprint(input["mode"]))
+	if capability == "" {
+		capability = capabilityFromTaskType(task.Type)
+	}
+	scene := firstNonEmpty(strings.TrimSpace(task.Operation), task.Type)
+	intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
+	priceTierID, _ := config["priceTierId"].(string)
+	return s.newBillingOrderWithPriceTier(userID, task.ID, "task:"+task.ID+":"+newID(), channelID, modelKey, capability, scene, requestedBillingQuantity(capability, config), s.estimateTaskBilling(userID, input, capability), strings.TrimSpace(priceTierID), intent)
+}
+
+func (s *Service) newLogicalModelBillingOrder(userID string, task *model.Task, input map[string]any) (*model.BillingOrder, error) {
+	logicalModel, channelModel, err := s.logicalModelBillingSelection(task)
+	if err != nil {
+		return nil, err
+	}
+	config, _ := input["config"].(map[string]any)
+	capability := billingCapability(input, task.Type)
+	switch logicalModel.PricePolicy {
+	case "channel":
+		return s.newChannelPricedLogicalModelOrder(userID, task, input, config, capability, logicalModel, channelModel)
+	case "unified":
+		return s.newUnifiedLogicalModelOrder(userID, task, input, config, capability, logicalModel, channelModel)
+	default:
+		return nil, BadAuthRequest("当前模型价格策略无效")
+	}
+}
+
+func (s *Service) logicalModelBillingSelection(task *model.Task) (*model.LogicalModel, *model.ChannelModel, error) {
+	logicalModel, err := s.repo.LogicalModel(task.LogicalModelID)
+	if err != nil || (!logicalModel.Enabled && logicalModel.ArchivedAt == nil) || logicalModel.ActiveRevisionID != task.LogicalModelRevisionID {
+		return nil, nil, BadAuthRequest("所选模型计费配置已失效，请重新选择")
+	}
+	route, err := s.repo.LogicalModelRoute(task.RouteID)
+	if err != nil || route.LogicalModelRevisionID != task.LogicalModelRevisionID || route.ChannelModelID != task.ChannelModelID {
+		return nil, nil, BadAuthRequest("所选模型供应线路已更新，请重新选择")
+	}
+	channelModel, err := s.repo.ChannelModel(task.ChannelModelID)
+	if err != nil {
+		return nil, nil, BadAuthRequest("所选模型供应线路已更新，请重新选择")
+	}
+	return logicalModel, channelModel, nil
+}
+
+func billingCapability(input map[string]any, taskType string) string {
+	capability := normalizeCapability(fmt.Sprint(input["mode"]))
+	if capability == "" {
+		capability = capabilityFromTaskType(taskType)
+	}
+	return capability
+}
+
+func (s *Service) newChannelPricedLogicalModelOrder(userID string, task *model.Task, input map[string]any, config map[string]any, capability string, logicalModel *model.LogicalModel, channelModel *model.ChannelModel) (*model.BillingOrder, error) {
+	intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
+	priceTierID, _ := config["priceTierId"].(string)
+	order, err := s.newBillingOrderWithPriceTier(userID, task.ID, "task:"+task.ID+":"+newID(), channelModel.ChannelID, channelModel.ModelKey, capability, firstNonEmpty(strings.TrimSpace(task.Operation), task.Type), requestedBillingQuantity(capability, config), s.estimateTaskBilling(userID, input, capability), strings.TrimSpace(priceTierID), intent)
+	if err != nil {
+		return nil, err
+	}
+	// 用户账单只显示前台模型，供应线路仍保留在内部归属字段中。
+	order.Model = logicalModel.Code
+	return order, nil
+}
+
+func (s *Service) newUnifiedLogicalModelOrder(userID string, task *model.Task, input map[string]any, config map[string]any, capability string, logicalModel *model.LogicalModel, channelModel *model.ChannelModel) (*model.BillingOrder, error) {
+	// 统一价以积分配置，只叠加分组倍率（不叠加全局积分策略倍率，保持统一价语义）。
+	access, err := s.userGroupAccess(userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := access.requireChannel(channelModel.ChannelID); err != nil {
+		return nil, err
+	}
+	pricing, err := access.pricing(model.PriceCurrencyCredits, logicalModel.Code)
+	if err != nil {
+		return nil, err
+	}
+
+	estimate := estimateTaskBillingTokens(input, capability)
+	requested := requestedBillingQuantity(capability, config)
+	amount, quantity, err := logicalModelBillingAmount(logicalModel, channelModel, capability, requested, estimate, pricing.MultiplierBPS)
+	if err != nil {
+		return nil, err
+	}
+	revision, err := s.repo.LogicalModelRevision(task.LogicalModelRevisionID)
+	if err != nil {
+		return nil, err
+	}
+	intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
+	priceTierID, _ := config["priceTierId"].(string)
+	costTier, err := s.channelModelPriceTierForBilling(*channelModel, priceTierID, capability, intent)
+	if err != nil {
+		return nil, err
+	}
+	return billing.QuoteUnified(billing.UnifiedQuoteInput{
+		ID: newID(), UserID: userID, TaskID: task.ID, IdempotencyKey: "task:" + task.ID + ":" + newID(),
+		LogicalModel: logicalModel, ChannelModel: channelModel, Pricing: pricing,
+		Capability: capability, Scene: firstNonEmpty(strings.TrimSpace(task.Operation), task.Type),
+		Estimate: tokenEstimateToBilling(estimate), AmountMicrocredits: amount, BilledQuantity: quantity,
+		Quantity: requested, RevisionVersion: int64(revision.Version), CostTier: costTier,
+	})
+}
+func (s *Service) newBillingOrder(userID string, taskID string, idempotencyKey string, channelID string, modelKey string, capability string, scene string, requestedQuantity int64, tokenEstimate tokenBillingEstimate) (*model.BillingOrder, error) {
+	return s.newBillingOrderWithPriceTier(userID, taskID, idempotencyKey, channelID, modelKey, capability, scene, requestedQuantity, tokenEstimate, "")
+}
+
+func (s *Service) newBillingOrderWithPriceTier(userID string, taskID string, idempotencyKey string, channelID string, modelKey string, capability string, scene string, requestedQuantity int64, tokenEstimate tokenBillingEstimate, priceTierID string, intents ...ModelRequestIntent) (*model.BillingOrder, error) {
+	return s.newBillingOrderWithPriceTierAt(time.Now(), userID, taskID, idempotencyKey, channelID, modelKey, capability, scene, requestedQuantity, tokenEstimate, priceTierID, intents...)
+}
+
+func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID, taskID, idempotencyKey, channelID, modelKey, capability, scene string, quantity int64, estimate tokenBillingEstimate, tierID string, intents ...ModelRequestIntent) (*model.BillingOrder, error) {
+	item, err := s.repo.ChannelModelByKey(channelID, modelKey)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, BadAuthRequest("当前模型暂时不可用，请重新选择")
+	}
+	if err != nil {
+		return nil, err
+	}
+	tier, err := s.channelModelPriceTierForBilling(*item, tierID, capability, intents...)
+	if err != nil {
+		return nil, err
+	}
+	if tier == nil {
+		return nil, BadAuthRequest("当前模型尚未配置所选规格的用户积分价格")
+	}
+	return billing.QuoteChannel(billing.ChannelQuoteInput{
+		ID: newID(), UserID: userID, TaskID: taskID, IdempotencyKey: idempotencyKey,
+		ChannelID: channelID, ModelKey: modelKey, Capability: capability, Scene: scene,
+		PricedAt: pricedAt, Item: item, Tier: tier, RequestedQuantity: quantity, Estimate: tokenEstimateToBilling(estimate),
+		Prices: func(pricedTier *model.ChannelModelPriceTier) (billing.Pricing, billing.TierCreditPrices, error) {
+			access, err := s.userGroupAccess(userID)
+			if err != nil {
+				return billing.Pricing{}, billing.TierCreditPrices{}, err
+			}
+			if err := access.requireChannel(channelID); err != nil {
+				return billing.Pricing{}, billing.TierCreditPrices{}, err
+			}
+			return s.groupTierPrices(access, item, pricedTier, modelKey)
+		},
+	})
+}
+func (s *Service) channelModelPriceTierForBilling(channelModel model.ChannelModel, priceTierID string, capability string, intents ...ModelRequestIntent) (*model.ChannelModelPriceTier, error) {
+	intent := ModelRequestIntent{Capability: capability, Options: map[string]any{}}
+	if len(intents) > 0 {
+		intent = intents[0]
+		if normalizeCapability(intent.Capability) == "" {
+			intent.Capability = capability
+		}
+	}
+	var specs []CapabilitySpec
+	if normalizeCapability(capability) == "image" && strings.TrimSpace(channelModel.CapabilityConfigJSON) != "" {
+		spec, err := channelModelCapabilitySpec(channelModel, s.protocolRegistry())
+		if err != nil {
+			return nil, err
+		}
+		specs = append(specs, spec)
+		intent = normalizeImageSizeIntent(spec, intent)
+	}
+	if priceTierID != "" {
+		for index := range channelModel.PriceTiers {
+			tier := &channelModel.PriceTiers[index]
+			if tier.ID == priceTierID && tier.Enabled && tier.PriceConfigured {
+				if len(specs) > 0 && specs[0].ImageParameters != nil {
+					selector := model.DecodeSKUSelector(tier.SelectorJSON)
+					if err := validateImageParameterPriceSelector(specs[0].ImageParameters, selector); err != nil {
+						return nil, err
+					}
+					if matched, _ := matchSKUSelector(selector, imagePriceSelectorForParameters(specs[0].ImageParameters, intent)); !matched {
+						return nil, BadAuthRequest("价格档与实际图片参数不一致")
+					}
+				}
+				return tier, nil
+			}
+		}
+		return nil, nil
+	}
+	return channelModelPriceTierForIntent(channelModel, intent, specs...), nil
+}
+
+func (s *Service) ReserveProxyBilling(userID string, channelID string, modelKey string, capability string, scene string, idempotencyKey string, quantity int64) (*model.BillingOrder, error) {
+	return s.ReserveProxyBillingWithBody(userID, channelID, modelKey, capability, scene, idempotencyKey, quantity, nil)
+}
+
+func (s *Service) ReserveProxyBillingWithBody(userID string, channelID string, modelKey string, capability string, scene string, idempotencyKey string, quantity int64, requestBody []byte) (*model.BillingOrder, error) {
+	enabled, err := s.Platform().FeatureEnabled(FeatureCredits)
+	if err != nil {
+		return nil, err
+	}
+	if !enabled {
+		return nil, nil
+	}
+	if strings.TrimSpace(idempotencyKey) == "" {
+		idempotencyKey = newID()
+	}
+	order, err := s.newBillingOrder(userID, "", "proxy:"+idempotencyKey, channelID, modelKey, capability, firstNonEmpty(strings.TrimSpace(scene), "system_proxy"), quantity, estimateProxyTokens(requestBody))
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.ReserveBillingOrder(order); err != nil {
+		if errors.Is(err, repository.ErrInsufficientCredits) {
+			return nil, BadAuthRequest("积分不足，请先使用兑换码充值")
+		}
+		return nil, err
+	}
+	return order, nil
+}
+
+type tierCreditPrices = billing.TierCreditPrices
+
+func groupTierPricesWithPolicy(policy CreditPolicy, access *userGroupAccess, item *model.ChannelModel, tier *model.ChannelModelPriceTier, modelKey string) (groupPricing, tierCreditPrices, error) {
+	pricing, err := access.pricing(item.PriceCurrency, modelKey)
+	if err != nil {
+		return groupPricing{}, tierCreditPrices{}, err
+	}
+	return billing.TierPricesWithPolicy(policy, pricing, tier, modelKey)
+}
+func (s *Service) groupTierPrices(access *userGroupAccess, item *model.ChannelModel, tier *model.ChannelModelPriceTier, modelKey string) (groupPricing, tierCreditPrices, error) {
+	policy, err := s.CreditPolicy()
+	if err != nil {
+		return groupPricing{}, tierCreditPrices{}, err
+	}
+	return groupTierPricesWithPolicy(policy, access, item, tier, modelKey)
 }

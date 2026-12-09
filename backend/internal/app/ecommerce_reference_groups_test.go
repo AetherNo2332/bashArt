@@ -71,7 +71,7 @@ func TestEcommerceSeparatedReferenceGroupsPersistAndProtectAllSources(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := svc.ensureResourceHasNoBusinessReferences(resource); err == nil {
+		if err := configureProductTestService(svc).ensureResourceHasNoBusinessReferences(resource); err == nil {
 			t.Fatalf("source/crop %s lost project deletion protection", id)
 		}
 	}

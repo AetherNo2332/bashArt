@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"testing"
+	"yingce/backend/internal/billing"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -10,8 +11,8 @@ import (
 
 func TestCreditPolicyDefaultsDoNotGrantRewards(t *testing.T) {
 	db := newBulkUserTestDB(t)
-	svc := &Service{repo: repository.New(db)}
-	policy, err := svc.creditPolicy()
+	svc := injectFinanceTestRuntime(t, &Service{repo: repository.New(db)})
+	policy, err := svc.CreditPolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +20,7 @@ func TestCreditPolicyDefaultsDoNotGrantRewards(t *testing.T) {
 		t.Fatalf("default policy = %+v", policy)
 	}
 	user := &model.User{ID: "user", Role: model.UserRoleUser, Status: model.UserStatusActive}
-	if err := svc.ensureSignupBonus(user.ID); err != nil {
+	if err := svc.EnsureSignupBonus(user.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, granted, err := svc.CheckinCredits(user); err == nil || granted {
@@ -36,9 +37,9 @@ func TestCreditPolicyDefaultsDoNotGrantRewards(t *testing.T) {
 
 func TestCreditPolicyExplicitRewardsRemainIdempotent(t *testing.T) {
 	db := newBulkUserTestDB(t)
-	svc := &Service{repo: repository.New(db)}
+	svc := injectFinanceTestRuntime(t, &Service{repo: repository.New(db)})
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
-	policy := defaultCreditPolicy()
+	policy := billing.DefaultCreditPolicy()
 	policy.SignupBonusMicrocredits = 2 * CreditScale
 	policy.CheckinBonusMicrocredits = CreditScale / 2
 	if _, err := svc.UpdateCreditPolicy(admin, policy); err != nil {
@@ -46,7 +47,7 @@ func TestCreditPolicyExplicitRewardsRemainIdempotent(t *testing.T) {
 	}
 	user := &model.User{ID: "user", Role: model.UserRoleUser, Status: model.UserStatusActive}
 	for i := 0; i < 2; i++ {
-		if err := svc.ensureSignupBonus(user.ID); err != nil {
+		if err := svc.EnsureSignupBonus(user.ID); err != nil {
 			t.Fatal(err)
 		}
 		if _, granted, err := svc.CheckinCredits(user); err != nil || granted != (i == 0) {
@@ -71,10 +72,10 @@ func TestCreditPolicyExplicitRewardsRemainIdempotent(t *testing.T) {
 
 func TestCreditPolicyStopRewardsReachesOtherInstancesWithoutChangingBalances(t *testing.T) {
 	db := newBulkUserTestDB(t)
-	writer := &Service{repo: repository.New(db)}
-	reader := &Service{repo: repository.New(db)}
+	writer := injectFinanceTestRuntime(t, &Service{repo: repository.New(db)})
+	reader := injectFinanceTestRuntime(t, &Service{repo: repository.New(db)})
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
-	policy := defaultCreditPolicy()
+	policy := billing.DefaultCreditPolicy()
 	policy.SignupBonusMicrocredits = 100 * CreditScale
 	policy.CheckinBonusMicrocredits = 10 * CreditScale
 	policy.DefaultMultiplierBPS = 12_000
@@ -86,7 +87,7 @@ func TestCreditPolicyStopRewardsReachesOtherInstancesWithoutChangingBalances(t *
 	if _, _, err := reader.repo.GrantCreditsOnce(historical.ID, model.CreditLedgerPaymentTopup, 25*CreditScale, "payment:historical", "paid credits"); err != nil {
 		t.Fatal(err)
 	}
-	if err := reader.ensureSignupBonus(historical.ID); err != nil {
+	if err := reader.EnsureSignupBonus(historical.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := reader.CheckinCredits(historical); err != nil {
@@ -102,13 +103,13 @@ func TestCreditPolicyStopRewardsReachesOtherInstancesWithoutChangingBalances(t *
 		t.Fatal(err)
 	}
 	unclaimed := &model.User{ID: "unclaimed", Role: model.UserRoleUser}
-	if err := reader.ensureSignupBonus(unclaimed.ID); err != nil {
+	if err := reader.EnsureSignupBonus(unclaimed.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, granted, err := reader.CheckinCredits(unclaimed); err == nil || granted {
 		t.Fatalf("stopped checkin: granted=%t err=%v", granted, err)
 	}
-	public, err := reader.publicCreditPolicy(unclaimed.ID)
+	public, err := reader.PublicCreditPolicy(unclaimed.ID)
 	if err != nil || public.SignupBonusMicrocredits != 0 || public.CheckinBonusMicrocredits != 0 {
 		t.Fatalf("public policy = %+v, err=%v", public, err)
 	}
@@ -134,23 +135,23 @@ func TestCreditPolicyStopRewardsReachesOtherInstancesWithoutChangingBalances(t *
 
 func TestCreditPolicyDeletedSettingDoesNotRestoreOldRewards(t *testing.T) {
 	db := newBulkUserTestDB(t)
-	svc := &Service{repo: repository.New(db)}
-	policy := defaultCreditPolicy()
+	svc := injectFinanceTestRuntime(t, &Service{repo: repository.New(db)})
+	policy := billing.DefaultCreditPolicy()
 	policy.SignupBonusMicrocredits = 100 * CreditScale
 	encoded, err := json.Marshal(policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.SystemSetting{Key: creditPolicySettingKey, ValueJSON: string(encoded)}).Error; err != nil {
+	if err := db.Create(&model.SystemSetting{Key: billing.CreditPolicySettingKey, ValueJSON: string(encoded)}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.creditPolicy(); err != nil {
+	if _, err := svc.CreditPolicy(); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.repo.DeleteSystemSetting(creditPolicySettingKey); err != nil {
+	if err := svc.repo.DeleteSystemSetting(billing.CreditPolicySettingKey); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.ensureSignupBonus("user"); err != nil {
+	if err := svc.EnsureSignupBonus("user"); err != nil {
 		t.Fatal(err)
 	}
 	var count int64
@@ -166,11 +167,11 @@ func TestCreditPolicyInvalidConfigurationDoesNotGrantRewards(t *testing.T) {
 	for _, value := range []string{`{`, `{"signupBonusMicrocredits":100000000,"defaultMultiplierBasisPoints":0}`} {
 		t.Run(value, func(t *testing.T) {
 			db := newBulkUserTestDB(t)
-			svc := &Service{repo: repository.New(db)}
-			if err := db.Create(&model.SystemSetting{Key: creditPolicySettingKey, ValueJSON: value}).Error; err != nil {
+			svc := injectFinanceTestRuntime(t, &Service{repo: repository.New(db)})
+			if err := db.Create(&model.SystemSetting{Key: billing.CreditPolicySettingKey, ValueJSON: value}).Error; err != nil {
 				t.Fatal(err)
 			}
-			if err := svc.ensureSignupBonus("user"); err == nil {
+			if err := svc.EnsureSignupBonus("user"); err == nil {
 				t.Fatal("invalid reward policy did not fail")
 			}
 			var count int64

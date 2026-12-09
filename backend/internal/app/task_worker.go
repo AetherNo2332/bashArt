@@ -13,6 +13,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	taskmod "yingce/backend/internal/task"
+	"yingce/backend/internal/task/runtime"
 )
 
 const newAPIChannel2TaskSyncMaxAge = 5 * time.Minute
@@ -67,7 +68,6 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 	s.startPlatformEventPrune(ctx)
 	s.startCanvasMutationReceiptCleanup(ctx)
 	s.startProviderCancellationReconciliation(ctx)
-	s.startBillingReviewAudit(ctx)
 	s.startAgentToolOperations()
 	s.startAgentMessages()
 	s.startAgentWatchdog()
@@ -422,7 +422,7 @@ func taskFailureMessage(err error) string {
 	if denied := speechResourceDeniedUserMessage(message); denied != "" {
 		return denied
 	}
-	return truncateRunes(redactUpstreamAddress(message), 2_000)
+	return truncateRunes(taskruntime.RedactUpstreamAddress(message), 2_000)
 }
 
 // taskLeaseRenewContext 给续租单独一份"不继承父 context 取消/时限"的上下文（仅 5 秒上限）。

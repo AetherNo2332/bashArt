@@ -222,5 +222,5 @@ func newFeatureAvailabilityTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err := db.AutoMigrate(&model.SystemSetting{}, &model.AdminAuditEvent{}); err != nil {
 		t.Fatal(err)
 	}
-	return New(repository.New(db), t.TempDir()), db
+	return injectFinanceTestRuntime(t, New(repository.New(db), t.TempDir())), db
 }

@@ -67,12 +67,12 @@ func (h authHost) EnsureSignupBonus(userID string) error {
 	if h.svc == nil {
 		return nil
 	}
-	return h.svc.ensureSignupBonus(userID)
+	return h.svc.BillingApplication.EnsureSignupBonus(userID)
 }
 
 func (h authHost) BindReferral(inviteeID string, code string) {
 	if h.svc != nil {
-		h.svc.bindReferral(inviteeID, code)
+		h.svc.ReferralSupport.BindReferral(inviteeID, code)
 	}
 }
 

@@ -2,25 +2,28 @@ package service
 
 import (
 	"yingce/backend/internal/app"
+	"yingce/backend/internal/appearance"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/outbound"
+	"yingce/backend/internal/payment"
 	"yingce/backend/internal/platform"
+	"yingce/backend/internal/provider"
 	providertext "yingce/backend/internal/provider/text"
 )
 
 var (
 	ErrPlaybackNotReady                        = app.ErrPlaybackNotReady
 	AllowedPrivateUpstreamHost                 = outbound.AllowedPrivateUpstreamHost
-	AppearanceAssetMaxBytes                    = app.AppearanceAssetMaxBytes
+	AppearanceAssetMaxBytes                    = appearance.AssetMaxBytes
 	ApplyDefaultOutboundHeaders                = outbound.ApplyDefaultOutboundHeaders
 	ApplyOutboundHeaders                       = outbound.ApplyOutboundHeaders
 	BadAuthRequest                             = kernel.BadAuthRequest
 	CapabilitySpecFromModelCapabilityConfig    = generation.CapabilitySpecFromModelCapabilityConfig
-	ChannelAPIURL                              = app.ChannelAPIURL
-	ChannelAPIURLForProtocol                   = app.ChannelAPIURLForProtocol
+	ChannelAPIURL                              = provider.APIURL
+	ChannelAPIURLForProtocol                   = provider.APIURLForProtocol
 	ChannelSlotFailureDetails                  = platform.ChannelSlotFailureDetails
 	ComputePriceConfigured                     = billing.ComputePriceConfigured
 	ComputeTierPriceConfigured                 = billing.ComputeTierPriceConfigured
@@ -57,14 +60,14 @@ var (
 	OutboundHTTPClient                         = outbound.OutboundHTTPClient
 	OutboundHTTPClientWithProxy                = outbound.OutboundHTTPClientWithProxy
 	ParseOutboundHeadersJSON                   = outbound.ParseOutboundHeadersJSONForAPI
-	PaymentNotificationResponseFor             = app.PaymentNotificationResponseFor
-	PaymentNotificationResponseForWithRegistry = app.PaymentNotificationResponseForWithRegistry
+	PaymentNotificationResponseFor             = payment.PaymentNotificationResponseFor
+	PaymentNotificationResponseForWithRegistry = payment.NotificationResponseForWithRegistry
 	ProviderRequestFailed                      = kernel.ProviderRequestFailed
 	QuotaExceeded                              = kernel.QuotaExceeded
 	RateLimited                                = kernel.RateLimited
 	ReasonForStatus                            = kernel.ReasonForStatus
 	SanitizeAPICallPayload                     = platform.SanitizeAPICallPayload
-	StreamUsageOptionRejectedResponse          = app.StreamUsageOptionRejectedResponse
+	StreamUsageOptionRejectedResponse          = providertext.StreamUsageOptionRejectedResponse
 	SystemProxyChatCompletionPath              = app.SystemProxyChatCompletionPath
 	Unauthorized                               = kernel.Unauthorized
 	ValidateCapabilitySpec                     = generation.ValidateCapabilitySpec

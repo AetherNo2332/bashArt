@@ -38,12 +38,19 @@ func TestW09LateSubmitFailurePreservesReplacement(t *testing.T) {
 				if err := db.Create(&replacement).Error; err != nil {
 					t.Fatal(err)
 				}
-				if err := projectShortplayJobMediaStatus(svc.repo, &replacement, replacement.PayloadJSON, shortplay.ImageRunning); err != nil {
-					t.Fatal(err)
+				var mediaErr error
+				if kind == shortplay.JobAssetImage {
+					mediaErr = svc.repo.UpdateShortplayAssetImageStatus(replacement.ShortplayID, 1, shortplay.ImageRunning)
+				} else {
+					mediaErr = svc.repo.UpdateShortplayAssetAudioStatus(replacement.ShortplayID, 1, shortplay.ImageRunning)
 				}
+				if mediaErr != nil {
+					t.Fatal(mediaErr)
+				}
+
 				task := &model.Task{ID: "late-task", UserID: userID, ProjectID: req.ProjectID, Type: req.Type}
 				err := svc.repo.Transaction(func(tx *repository.Repository) error { return req.afterTaskCreate(tx, task) })
-				if !errors.Is(err, repository.ErrShortplayJobNotSubmitting) {
+				if !errors.Is(err, shortplay.ErrJobNotSubmitting) {
 					t.Fatalf("late binding = %v", err)
 				}
 				return nil, err

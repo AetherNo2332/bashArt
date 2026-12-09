@@ -51,7 +51,7 @@ func newPlatformImageFixtureOn(t *testing.T, db *gorm.DB) *platformImageFixture 
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{repo: repository.New(db), dataDir: t.TempDir(), activeCancels: make(map[string]context.CancelFunc), coordinator: platformTestCoordinator(t, db.Dialector.Name())}
+	svc := injectFinanceTestRuntime(t, &Service{repo: repository.New(db), dataDir: t.TempDir(), activeCancels: make(map[string]context.CancelFunc), coordinator: platformTestCoordinator(t, db.Dialector.Name())})
 	calls, failStatus := &atomic.Int32{}, &atomic.Int32{}
 	urlResults, downloadFailures, downloads := &atomic.Bool{}, &atomic.Int32{}, &atomic.Int32{}
 	picture := mediaTestPNG(t)

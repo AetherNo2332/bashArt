@@ -27,7 +27,7 @@ func TestNormalizeTaskInputMakesTypedProviderConfigBillable(t *testing.T) {
 	if err := db.Create(&channelModel).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{repo: repository.New(db)}
+	svc := injectFinanceTestRuntime(t, &Service{repo: repository.New(db)})
 	input, err := normalizeTaskInput(map[string]any{
 		"mode":   "text",
 		"config": providerConfig{ChannelID: "channel-1", Model: "text-model", APIKey: "system"},

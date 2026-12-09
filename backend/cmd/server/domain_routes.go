@@ -87,6 +87,13 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 	execution := agentExecutionAdapter{Service: svc}
 	boundary := handlerBoundaryAdapter{Service: svc}
 	return handler.CanvasAPIPorts{
+		Announcement: handler.AnnouncementPorts{Identity: svc, Announcements: svc.AnnouncementSupport},
+		Feedback:     handler.FeedbackPorts{Identity: svc, Feedback: svc.FeedbackSupport},
+		Referral:     handler.ReferralPorts{Identity: svc, Referral: svc.ReferralSupport},
+		Shortplay:    svc.ShortplayService, Diagnostics: svc.DiagnosticService,
+		Finance:        newFinancePorts(svc),
+		Ark:            handler.ArkPorts{Identity: svc, Overview: svc.ArkRuntime, Groups: svc.ArkRuntime, Assets: svc.ArkRuntime, Sessions: svc.ArkRuntime, AdminGroups: svc.ArkRuntime, Review: svc.ArkRuntime, Settings: svc.ArkRuntime},
+		Payment:        handler.PaymentPorts{Identity: svc, Payments: svc.PaymentApplication},
 		TaskWrite:      handler.TaskWritePorts{Identity: svc, Tasks: boundary},
 		SystemProxy:    handler.SystemProxyPorts{Identity: svc, Proxy: boundary},
 		Plugins:        handler.PluginPorts{Access: svc, Management: boundary, Eagle: svc},

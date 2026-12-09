@@ -139,7 +139,7 @@ func (s *Service) publicSystemChannelCatalog(access *userGroupAccess, intent *Mo
 	if access == nil {
 		return nil, Unauthorized("请先登录")
 	}
-	policy, err := s.creditPolicy()
+	policy, err := s.CreditPolicy()
 	if err != nil {
 		return nil, err
 	}
