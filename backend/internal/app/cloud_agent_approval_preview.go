@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/capability"
 	"yingce/backend/internal/canvas/layout"
 	"yingce/backend/internal/canvas/references"
@@ -19,29 +20,8 @@ import (
 // cloudAgentApprovalPreview is server-authored explanatory data. It never
 // grants capabilities: execution still validates the original call, snapshot,
 // ownership, node registry, locks and budget after approval.
-type cloudAgentApprovalPreview struct {
-	Kind        string                          `json:"kind"`
-	Title       string                          `json:"title"`
-	Description string                          `json:"description"`
-	Items       []cloudAgentApprovalPreviewItem `json:"items"`
-}
-
-type cloudAgentApprovalPreviewItem struct {
-	OpID            string   `json:"opId,omitempty"`
-	Decision        string   `json:"decision,omitempty"`
-	Operation       string   `json:"operation"`
-	NodeID          string   `json:"nodeId,omitempty"`
-	NodeTitle       string   `json:"nodeTitle,omitempty"`
-	ResultTitle     string   `json:"resultTitle,omitempty"`
-	NodeType        string   `json:"nodeType,omitempty"`
-	NodeTypeLabel   string   `json:"nodeTypeLabel,omitempty"`
-	TargetNodeID    string   `json:"targetNodeId,omitempty"`
-	TargetNodeTitle string   `json:"targetNodeTitle,omitempty"`
-	TargetNodeType  string   `json:"targetNodeType,omitempty"`
-	Fields          []string `json:"fields,omitempty"`
-	Details         []string `json:"details,omitempty"`
-	Summary         string   `json:"summary"`
-}
+type cloudAgentApprovalPreview = agentadapter.MutationPreview
+type cloudAgentApprovalPreviewItem = agentadapter.MutationPreviewItem
 
 type cloudAgentCanvasMutationPlan struct {
 	Args               agentCanvasArgs
@@ -96,7 +76,7 @@ func prepareCloudAgentCanvasMutation(repo *repository.Repository, userID, canvas
 	}
 	for _, op := range args.Ops {
 		if op.Type == "update_node" && op.Patch["generationSpec"] != nil {
-			if err := cloudAgentReferenceError(references.ValidateGenerationReferences(doc, op.ID, nil)); err != nil {
+			if err := storyboardAdapter().ReferenceError(references.ValidateGenerationReferences(doc, op.ID, nil)); err != nil {
 				return nil, err
 			}
 		}
@@ -143,7 +123,7 @@ func applyCloudAgentCanvasPlan(doc map[string]any, ops []agentCanvasOp, models .
 	if err := validateCloudAgentAssetUsage(planned, ops); err != nil {
 		return nil, err
 	}
-	if err := reconcileCloudAgentReferenceFields(planned, string(encoded)); err != nil {
+	if err := storyboardAdapter().ReconcileReferenceFields(planned, string(encoded)); err != nil {
 		return nil, err
 	}
 	for key := range doc {

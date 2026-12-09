@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/assets"
 )
@@ -312,7 +313,7 @@ func (edit *cloudAgentDrawingEdit) commit(doc map[string]any, nodeID string) err
 	delete(meta, "drawingPreviewUrl")
 	delete(meta, "drawingPreviewStorageKey")
 	delete(meta, "drawingPreviewRevision")
-	edit.next["nodes"] = mapsAsAny(edit.nodes)
+	edit.next["nodes"] = storyboardagent.MapsAsAny(edit.nodes)
 	for key := range doc {
 		delete(doc, key)
 	}

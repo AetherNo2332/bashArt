@@ -52,6 +52,9 @@ type AgentMemoryAdminPort interface {
 
 type AgentPorts struct {
 	Identity    CurrentUserReader
+	Scope       AgentScopePort
+	Queue       AgentMessageQueuePort
+	UISettings  AgentUISettingsPort
 	Scheduler   AgentSchedulerAdminPort
 	WebSearch   AgentWebSearchAdminPort
 	Workspace   AgentWorkspacePort

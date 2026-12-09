@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/canvas/commands"
@@ -191,7 +192,7 @@ func (s *Service) prepareCanvasStoryboardSplit(ctx context.Context, userID, canv
 		return nil, err
 	}
 	plan.Result.Quote = creationQuoteFor(&plan.Prepared.Task, plan.Prepared.BillingOrder, plan.Signature, time.Now().Add(5*time.Minute))
-	_, quotedBoard, _, err := storyboardNodeFromDocument(map[string]any(snapshot.Document), req.NodeID)
+	_, quotedBoard, _, err := storyboardagent.NodeFromDocument(map[string]any(snapshot.Document), req.NodeID)
 	if err != nil {
 		return nil, err
 	}

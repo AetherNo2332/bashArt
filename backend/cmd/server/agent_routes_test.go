@@ -32,4 +32,10 @@ func assertAgentDomainRoutes(t *testing.T, call func(string, string, string, str
 	}
 	call(http.MethodGet, "/api/agent/workspaces/missing-agent-canvas", "", "", http.StatusUnauthorized)
 	call(http.MethodGet, "/api/agent/workspaces/missing-agent-canvas", "", "user", http.StatusNotFound)
+	call(http.MethodGet, "/api/agent/ui-settings", "", "", http.StatusUnauthorized)
+	call(http.MethodGet, "/api/agent/ui-settings", "", "user", http.StatusOK)
+	call(http.MethodPatch, "/api/agent/ui-settings", `{"revision":0,"defaultSendMode":"queue"}`, "user", http.StatusOK)
+	call(http.MethodPatch, "/api/agent/ui-settings", `{"revision":0,"defaultSendMode":"interject"}`, "user", http.StatusConflict)
+	call(http.MethodGet, "/api/agent/conversations/missing/queue", "", "", http.StatusUnauthorized)
+	call(http.MethodGet, "/api/agent/conversations/missing/queue", "", "user", http.StatusNotFound)
 }

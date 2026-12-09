@@ -237,7 +237,7 @@ func cloudAgentReadStoryboardTool(repo *repository.Repository, userID string, st
 	if action != "read" {
 		return nil, BadAuthRequest("此路径只接受 storyboard.read")
 	}
-	result, readErr := cloudAgentReadStoryboard(repo, userID, state.Request.CanvasID, storyboardCallFields(call, fields, "operationIds", "nodeId", "view", "mode", "offset", "rows", "rowIds", "fields", "missingAnyFields"))
+	result, readErr := storyboardAdapter().ReadStoryboard(repo, userID, state.Request.CanvasID, storyboardCallFields(call, fields, "operationIds", "nodeId", "view", "mode", "offset", "rows", "rowIds", "fields", "missingAnyFields"))
 	if resultMap, ok := result.(map[string]any); ok && fields["view"] == nil && fields["fields"] == nil {
 		resultMap["markdown"] = cloudAgentStoryboardMarkdown(resultMap)
 	}

@@ -15,7 +15,7 @@ func TestStoryboardFill89RowsInChunks(t *testing.T) {
 		if err := validateCloudAgentToolArguments(workflowTool(t, call.Function.Name), call.Function.Arguments); err != nil {
 			t.Fatal(err)
 		}
-		result, err := cloudAgentReadStoryboard(f.service.repo, "user", f.canvas.ID, call)
+		result, err := storyboardAdapter().ReadStoryboard(f.service.repo, "user", f.canvas.ID, call)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -49,7 +49,7 @@ func TestStoryboardFill89RowsInChunks(t *testing.T) {
 			t.Fatal(err)
 		}
 		call = cloudAgentStoryboardCall(t, "storyboard", call.ID, map[string]any{"snapshotHash": snapshot, "nodeId": "receipt-board", "action": "update", "updates": updates})
-		result, err := applyCloudAgentStoryboardMutation(f.service.repo, "user", f.canvas.ID, call, f.policy)
+		result, err := storyboardAdapter().ApplyMutation(f.service.repo, "user", f.canvas.ID, call, f.policy)
 		if err != nil {
 			t.Fatal(err)
 		}

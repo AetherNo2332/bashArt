@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/identity"
@@ -12,7 +13,7 @@ import (
 
 func TestStoryboardStableHandlesFollowIdentityAcrossInputOrder(t *testing.T) {
 	s, _, doc, args := storyboardMediaFixture(t)
-	_, _, rows, _ := storyboardNodeFromDocument(doc, "board")
+	_, _, rows, _ := storyboardagent.NodeFromDocument(doc, "board")
 	const original = "{{ref:node:hero:reference}} 从 {{ref:node:cat:reference}} 旁经过"
 	rows[0]["videoMotionPrompt"] = original
 	for _, reordered := range []bool{false, true} {

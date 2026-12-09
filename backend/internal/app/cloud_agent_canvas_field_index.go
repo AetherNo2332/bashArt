@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	previs "yingce/backend/internal/canvas/previs"
 
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/canvas/agentadapter"
@@ -152,18 +153,18 @@ func canvasShellProductFiles(entry canvasShellNode) []canvasShellProductFile {
 	if status == "" {
 		status = "idle"
 	}
-	width := numberValue(meta["naturalWidth"], 0)
-	height := numberValue(meta["naturalHeight"], 0)
-	duration := numberValue(meta["durationMs"], 0)
+	width := previs.NumberValue(meta["naturalWidth"], 0)
+	height := previs.NumberValue(meta["naturalHeight"], 0)
+	duration := previs.NumberValue(meta["durationMs"], 0)
 	currentID := strings.TrimSpace(stringValue(meta["currentMediaVersionId"]))
 	for _, version := range creationMaps(meta["mediaVersions"]) {
 		if currentID == "" || stringValue(version["id"]) != currentID {
 			continue
 		}
 		media, _ := version["media"].(map[string]any)
-		width = numberValue(media["naturalWidth"], width)
-		height = numberValue(media["naturalHeight"], height)
-		duration = numberValue(media["durationMs"], duration)
+		width = previs.NumberValue(media["naturalWidth"], width)
+		height = previs.NumberValue(media["naturalHeight"], height)
+		duration = previs.NumberValue(media["durationMs"], duration)
 		break
 	}
 	return []canvasShellProductFile{{
@@ -363,9 +364,9 @@ func canvasShellStoredFieldText(entry canvasShellNode, file canvasShellFieldFile
 		}
 		return text, true
 	case capability.KindNumber:
-		return strconv.FormatFloat(numberValue(value, 0), 'f', -1, 64), true
+		return strconv.FormatFloat(previs.NumberValue(value, 0), 'f', -1, 64), true
 	case capability.KindBoolean:
-		return strconv.FormatBool(boolValue(value, false)), true
+		return strconv.FormatBool(previs.BoolValue(value, false)), true
 	case capability.KindStrings:
 		items := stringIDs(value)
 		return strings.Join(items, "\n"), true

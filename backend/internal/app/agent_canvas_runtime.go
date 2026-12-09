@@ -199,7 +199,7 @@ func canvasDocumentMapWithJSON(repo *repository.Repository, userID, canvasID str
 func saveCloudAgentDocument(repo *repository.Repository, canvas *model.CanvasProject, doc map[string]any, policy RuntimePolicySetting) error {
 	beforeDoc, _, err := repo.CanvasDocumentForProject(canvas)
 	if err == nil {
-		err = reconcileCloudAgentReferenceFieldsDoc(doc, beforeDoc)
+		err = storyboardAdapter().ReconcileReferenceFieldsDoc(doc, beforeDoc)
 	}
 	if err == nil {
 		err = validateCloudAgentOwnedReferences(repo, canvas.UserID, doc)

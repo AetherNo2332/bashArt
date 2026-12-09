@@ -85,7 +85,7 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 	promptCatalog := prompts.New(repo, admin)
 	runtime := svc.Platform()
 	return handler.CanvasAPIPorts{
-		Agent:          handler.AgentPorts{Identity: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: service.CloudAgentToolCount()},
+		Agent:          handler.AgentPorts{Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: service.CloudAgentToolCount()},
 		Platform:       handler.PlatformPorts{Features: runtime, Policy: runtime, Runtime: runtime, Creation: svc.CreationPlatform(), CustomRelay: runtime, SystemProxy: runtime},
 		Prompts:        handler.PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
 		UserData:       handler.UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: svc, Storyboard: svc, Prompts: promptCatalog},

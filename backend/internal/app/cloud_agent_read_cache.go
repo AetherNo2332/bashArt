@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	agentread "yingce/backend/internal/agent/read"
 	"yingce/backend/internal/platform"
@@ -139,7 +140,7 @@ func cloudAgentReplayCachedError(cached cloudAgentCachedToolResult) error {
 		err = &cloudAgentFieldArgumentError{error: err, Field: cached.Field, Issue: cached.Issue}
 	}
 	if len(cached.InvalidRowIDs)+len(cached.DuplicateRowIDs) > 0 {
-		err = &cloudAgentStoryboardRowIDError{error: err, InvalidRowIDs: append([]string{}, cached.InvalidRowIDs...), DuplicateRowIDs: append([]string{}, cached.DuplicateRowIDs...)}
+		err = &storyboardagent.RowIDError{Cause: err, InvalidRowIDs: append([]string{}, cached.InvalidRowIDs...), DuplicateRowIDs: append([]string{}, cached.DuplicateRowIDs...)}
 	}
 	return err
 }
@@ -158,7 +159,7 @@ func cloudAgentCacheReadOutcome(state *cloudAgentRuntime, key string, result any
 			if errors.As(err, &fieldErr) {
 				cached.Field, cached.Issue = fieldErr.Field, fieldErr.Issue
 			}
-			var rowErr *cloudAgentStoryboardRowIDError
+			var rowErr *storyboardagent.RowIDError
 			if errors.As(err, &rowErr) {
 				cached.InvalidRowIDs = append([]string(nil), rowErr.InvalidRowIDs...)
 				cached.DuplicateRowIDs = append([]string(nil), rowErr.DuplicateRowIDs...)

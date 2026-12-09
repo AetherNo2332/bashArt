@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 	agenttool "yingce/backend/internal/agent/tool"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/canvas/capability"
 
@@ -268,13 +269,13 @@ func prepareCloudAgentBatchTableEdit(repo *repository.Repository, userID, canvas
 			}
 			summaryVerb = "修改"
 		}
-		table["rows"] = mapsAsAny(rows)
+		table["rows"] = storyboardagent.MapsAsAny(rows)
 	case "remove":
 		if len(args.Patch) != 0 || args.Operation != "" || args.Concurrency != 0 {
 			return nil, BadAuthRequest("删除批量创作行不接受其他修改参数")
 		}
 		rows = append(rows[:index], rows[index+1:]...)
-		table["rows"] = mapsAsAny(rows)
+		table["rows"] = storyboardagent.MapsAsAny(rows)
 		fields, summaryVerb = []string{"任务行"}, "删除一行自"
 	case "set_operation":
 		if args.Operation != "try_on" && args.Operation != "creative" {
@@ -303,7 +304,7 @@ func prepareCloudAgentBatchTableEdit(repo *repository.Repository, userID, canvas
 		}
 		next := len(columns) + 1
 		columns = append(columns, map[string]any{"id": cloudAgentID(userID, fmt.Sprintf("batch-column:%s:%s:%d", args.NodeID, call.ID, next)), "label": fmt.Sprintf("参考图 %d", next)})
-		table["referenceColumns"] = mapsAsAny(columns)
+		table["referenceColumns"] = storyboardagent.MapsAsAny(columns)
 		fields = []string{"参考图列"}
 		summaryVerb = "新增参考图列到"
 	case "remove_reference_column":
@@ -317,11 +318,11 @@ func prepareCloudAgentBatchTableEdit(repo *repository.Repository, userID, canvas
 		for index, column := range columns {
 			column["label"] = fmt.Sprintf("参考图 %d", index+1)
 		}
-		table["referenceColumns"] = mapsAsAny(columns)
+		table["referenceColumns"] = storyboardagent.MapsAsAny(columns)
 		for _, row := range rows {
 			row["inputNodeIds"] = cloudAgentBatchInputIDs(row["inputNodeIds"], len(columns))
 		}
-		table["rows"] = mapsAsAny(rows)
+		table["rows"] = storyboardagent.MapsAsAny(rows)
 		fields = []string{"参考图列"}
 		summaryVerb = "减少参考图列自"
 	case "set_global_prompt":

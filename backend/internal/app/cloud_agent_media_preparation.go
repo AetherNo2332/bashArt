@@ -182,7 +182,7 @@ func cloudAgentPrepareCharacterPrompt(a cloudAgentMediaArgs, characters map[stri
 	}
 	var err error
 	if a.StoryboardNodeID != "" {
-		a.Prompt, err = cloudAgentStoryboardProviderPrompt(a.Prompt, a.ResolvedBindings, refs)
+		a.Prompt, err = storyboardAdapter().ProviderPrompt(a.Prompt, a.ResolvedBindings, refs)
 		if err != nil {
 			return a, err
 		}

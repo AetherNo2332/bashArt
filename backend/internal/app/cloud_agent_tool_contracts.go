@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/canvas/references"
@@ -136,8 +137,8 @@ func cloudAgentCanvasOpsWriteReferences(doc map[string]any, ops []agentCanvasOp)
 
 // cloudAgentStoryboardEditWritesReferences 覆盖共享引用、行素材和角色字段中的资产引用。产物归属
 // （bind_output／unbind_output）写的是历史画布同样有效的行归属字段，不在这里拦。
-func cloudAgentStoryboardEditWritesReferences(args cloudAgentStoryboardEditArgs) bool {
-	if cloudAgentStoryboardSharedAction(args.Action) || cloudAgentStoryboardAssetAction(args.Action) {
+func cloudAgentStoryboardEditWritesReferences(args storyboardagent.EditArgs) bool {
+	if storyboardagent.SharedAction(args.Action) || storyboardagent.AssetAction(args.Action) {
 		return true
 	}
 	rows := append([]map[string]any{args.Patch}, args.Rows...)
@@ -165,7 +166,7 @@ func cloudAgentStoryboardRowsWriteReferences(rows []map[string]any) bool {
 	return false
 }
 
-func cloudAgentStoryboardCreateWritesReferences(args cloudAgentStoryboardCreateArgs) bool {
+func cloudAgentStoryboardCreateWritesReferences(args storyboardagent.CreateArgs) bool {
 	return args.ReferenceNodeIDs != nil || args.References != nil || cloudAgentStoryboardRowsWriteReferences(args.Rows)
 }
 
@@ -184,7 +185,7 @@ func cloudAgentToolParameterContracts(name string, schema map[string]any) {
 	p := schema["properties"].(map[string]any)
 	switch name {
 	case "storyboard":
-		cloudAgentStoryboardContracts(schema)
+		storyboardagent.Contracts(schema)
 	case "director":
 		cloudAgentDirectorContracts(schema)
 	case "canvas_create_character":

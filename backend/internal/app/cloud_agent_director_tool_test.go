@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	previsagent "yingce/backend/internal/canvas/agentadapter/previs"
+	previs "yingce/backend/internal/canvas/previs"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -80,7 +82,7 @@ func directorFixture(t *testing.T, permission string, payload string, call cloud
 
 func directorSceneDocument(t *testing.T) string {
 	t.Helper()
-	scene, err := cloudAgentPrevisSceneCreateTemplate(cloudAgentPrevisSceneCreateArgs{SceneID: "scene", Title: "客厅", TemplateID: "dialogue"})
+	scene, err := previsagent.SceneCreateTemplate(previsagent.SceneCreateArgs{SceneID: "scene", Title: "客厅", TemplateID: "dialogue"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +94,7 @@ func directorSceneDocument(t *testing.T) string {
 
 func directorWorldSceneDocument(t *testing.T) (string, string) {
 	t.Helper()
-	scene, err := cloudAgentPrevisSceneCreateTemplate(cloudAgentPrevisSceneCreateArgs{SceneID: "scene", Title: "长街", TemplateID: "dialogue"})
+	scene, err := previsagent.SceneCreateTemplate(previsagent.SceneCreateArgs{SceneID: "scene", Title: "长街", TemplateID: "dialogue"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +122,7 @@ func directorPathSceneDocument(t *testing.T) (string, string, string) {
 	t.Helper()
 	raw, actorID := directorWorldSceneDocument(t)
 	doc := mustCreationDocument(t, raw)
-	scene, ok := findPrevisScene(creationMaps(doc["previsScenes"]), "scene")
+	scene, ok := previsagent.FindScene(creationMaps(doc["previsScenes"]), "scene")
 	if !ok {
 		t.Fatal("path fixture scene missing")
 	}
@@ -215,7 +217,7 @@ func TestDirectorCatalogTravelApprovalAndReadBack(t *testing.T) {
 	}
 	run, state = reloadPiRun(t, s, run.ID)
 	readResult := directorToolMessage(t, state, readCall.ID)
-	if len(creationMaps(readResult["scenes"])) != 1 || numberValue(readResult["count"], 0) != 1 {
+	if len(creationMaps(readResult["scenes"])) != 1 || previs.NumberValue(readResult["count"], 0) != 1 {
 		t.Fatalf("directory read missing scene: %#v", readResult)
 	}
 
@@ -290,22 +292,22 @@ func TestDirectorCatalogTravelApprovalAndReadBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := mustCreationDocument(t, mustAppCanvasJSON(t, s.repo, updated))
-	scene, ok := findPrevisScene(creationMaps(doc["previsScenes"]), "scene")
+	scene, ok := previsagent.FindScene(creationMaps(doc["previsScenes"]), "scene")
 	if !ok {
 		t.Fatal("patched scene missing")
 	}
 	world, _ := scene["world"].(map[string]any)
-	if stringValue(world["weather"]) != "snow" || numberValue(world["timeOfDay"], 0) != 6 {
+	if stringValue(world["weather"]) != "snow" || previs.NumberValue(world["timeOfDay"], 0) != 6 {
 		t.Fatalf("world fields not persisted: %#v", world)
 	}
 	objects := creationMaps(scene["objects"])
-	if willow := cloudAgentPrevisFindByID(objects, "willow"); willow == nil || stringValue(willow["propId"]) != "tree_willow" {
+	if willow := previsagent.FindByID(objects, "willow"); willow == nil || stringValue(willow["propId"]) != "tree_willow" {
 		t.Fatalf("prop not persisted: %#v", willow)
 	}
-	if house2 := cloudAgentPrevisFindByID(objects, "house-2"); house2 == nil || stringValue(house2["propId"]) != "ancient_house" {
+	if house2 := previsagent.FindByID(objects, "house-2"); house2 == nil || stringValue(house2["propId"]) != "ancient_house" {
 		t.Fatalf("array item not persisted: %#v", house2)
 	}
-	actor := cloudAgentPrevisFindByID(objects, actorID)
+	actor := previsagent.FindByID(objects, actorID)
 	if actor == nil || len(creationMaps(actor["travels"])) != 1 || len(creationMaps(actor["keyframes"])) != 2 {
 		t.Fatalf("actor travel not persisted: %#v", actor)
 	}
@@ -341,7 +343,7 @@ func TestDirectorCatalogTravelApprovalAndReadBack(t *testing.T) {
 func TestDirectorInvalidPatchKeepsRunRecoverable(t *testing.T) {
 	payload, actorID := directorWorldSceneDocument(t)
 	doc := mustCreationDocument(t, payload)
-	scene, ok := findPrevisScene(creationMaps(doc["previsScenes"]), "scene")
+	scene, ok := previsagent.FindScene(creationMaps(doc["previsScenes"]), "scene")
 	if !ok {
 		t.Fatal("scene fixture missing")
 	}
@@ -518,16 +520,16 @@ func TestDirectorPathReadApprovalAndReadBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := mustCreationDocument(t, mustAppCanvasJSON(t, s.repo, stored))
-	scene, ok := findPrevisScene(creationMaps(doc["previsScenes"]), "scene")
+	scene, ok := previsagent.FindScene(creationMaps(doc["previsScenes"]), "scene")
 	if !ok {
 		t.Fatal("path scene disappeared after approval")
 	}
-	actor := cloudAgentPrevisFindByID(creationMaps(scene["objects"]), actorID)
+	actor := previsagent.FindByID(creationMaps(scene["objects"]), actorID)
 	motionPath, ok := actor["motionPath"].(map[string]any)
-	if !ok || len(creationAnyList(motionPath["points"])) != 3 || len(creationMaps(actor["keyframes"])) < 2 {
+	if !ok || len(previs.AnyList(motionPath["points"])) != 3 || len(creationMaps(actor["keyframes"])) < 2 {
 		t.Fatalf("approved path was not persisted: %#v", actor)
 	}
-	if numberValue(motionPath["duration"], 0) != 3 || stringValue(motionPath["easing"]) != "smooth" {
+	if previs.NumberValue(motionPath["duration"], 0) != 3 || stringValue(motionPath["easing"]) != "smooth" {
 		t.Fatalf("path timing was not persisted: %#v", motionPath)
 	}
 
@@ -547,7 +549,7 @@ func TestDirectorPathReadApprovalAndReadBack(t *testing.T) {
 			continue
 		}
 		path, _ := object["motionPath"].(map[string]any)
-		found = path != nil && numberValue(path["duration"], 0) == 3 && path["points"] != nil
+		found = path != nil && previs.NumberValue(path["duration"], 0) == 3 && path["points"] != nil
 	}
 	if !found {
 		t.Fatalf("director read-back did not expose the persisted motion path: %#v", readBackObjects)
@@ -596,8 +598,8 @@ func TestDirectorInvalidPathKeepsSceneIntact(t *testing.T) {
 		t.Fatal("failed path patch partially wrote the canvas")
 	}
 	doc := mustCreationDocument(t, afterJSON)
-	scene, _ := findPrevisScene(creationMaps(doc["previsScenes"]), "scene")
-	actor := cloudAgentPrevisFindByID(creationMaps(scene["objects"]), actorID)
+	scene, _ := previsagent.FindScene(creationMaps(doc["previsScenes"]), "scene")
+	actor := previsagent.FindByID(creationMaps(scene["objects"]), actorID)
 	if actor == nil {
 		t.Fatal("actor disappeared after failed path patch")
 	}
@@ -644,8 +646,8 @@ func TestDirectorPathWriteRejectedReadOnly(t *testing.T) {
 		t.Fatal("read-only path write changed the canvas")
 	}
 	doc := mustCreationDocument(t, afterJSON)
-	scene, _ := findPrevisScene(creationMaps(doc["previsScenes"]), "scene")
-	actor := cloudAgentPrevisFindByID(creationMaps(scene["objects"]), actorID)
+	scene, _ := previsagent.FindScene(creationMaps(doc["previsScenes"]), "scene")
+	actor := previsagent.FindByID(creationMaps(scene["objects"]), actorID)
 	if actor == nil {
 		t.Fatal("actor disappeared after read-only path write")
 	}
@@ -685,7 +687,7 @@ func TestDirectorWriteNeedsApproval(t *testing.T) {
 	}
 	canvas, _ = s.repo.CanvasProjectForUser("user", run.CanvasID)
 	doc := mustCreationDocument(t, mustAppCanvasJSON(t, s.repo, canvas))
-	if _, ok := findPrevisScene(creationMaps(doc["previsScenes"]), "new-scene"); !ok {
+	if _, ok := previsagent.FindScene(creationMaps(doc["previsScenes"]), "new-scene"); !ok {
 		t.Fatal("approved scene not persisted")
 	}
 }

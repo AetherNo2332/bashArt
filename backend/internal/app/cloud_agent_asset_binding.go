@@ -7,6 +7,7 @@ import (
 	"strings"
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/assets"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -118,7 +119,7 @@ func prepareCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID
 		return nil, err
 	}
 	metadata["assetId"] = asset.ID
-	doc["nodes"] = mapsAsAny(nodes)
+	doc["nodes"] = storyboardagent.MapsAsAny(nodes)
 	preview := cloudAgentApprovalPreview{Kind: "canvas_mutation", Title: "替换节点素材", Description: "使用当前用户素材库中的内容替换目标节点。", Items: []cloudAgentApprovalPreviewItem{{Operation: "bind_asset", NodeID: args.NodeID, NodeType: kind, NodeTitle: stringValue(node["title"]), Summary: "绑定素材《" + asset.Title + "》"}}}
 	return &cloudAgentCanvasMutationPlan{Canvas: canvas, Document: doc, BeforeJSON: beforeJSON, BeforeSnapshotHash: hash, Preview: preview}, nil
 }

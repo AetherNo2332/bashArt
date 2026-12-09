@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	previs "yingce/backend/internal/canvas/previs"
 	taskmod "yingce/backend/internal/task"
 
 	"yingce/backend/internal/canvas/mediaversions"
@@ -467,7 +468,7 @@ func (page *cloudAgentCanvasPage) outputReference(item, node map[string]any) {
 	// 只给能影响下游决策的特征：画幅与时长。MIME、字节数与输入分类属于底层细节。
 	asset := map[string]any{}
 	for _, key := range []string{"width", "height", "durationMs"} {
-		if value, ok := cloudAgentSafeNumber(ref[key]); ok && numberValue(value, 0) > 0 {
+		if value, ok := cloudAgentSafeNumber(ref[key]); ok && previs.NumberValue(value, 0) > 0 {
 			asset[key] = value
 		}
 	}

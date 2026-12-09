@@ -277,7 +277,7 @@ describe("运镜段编辑", () => {
 });
 
 describe("与后端白名单一致", () => {
-    const goSource = readFileSync(join(import.meta.dir, "../../backend/internal/app/cloud_agent_previs_camera.go"), "utf8");
+    const goSource = readFileSync(join(import.meta.dir, "../../backend/internal/canvas/agentadapter/previs/camera.go"), "utf8");
     const goTechniques = goSource
         .split("\n")
         .filter((line) => line.trim().startsWith('{ID: "'))
@@ -321,7 +321,7 @@ describe("与后端白名单一致", () => {
     });
 
     test("大师手法配方 ID 与顺序一致，展开结果与共用 golden 逐项相同", () => {
-        const recipeSource = readFileSync(join(import.meta.dir, "../../backend/internal/app/cloud_agent_previs_camera_recipes.go"), "utf8");
+        const recipeSource = readFileSync(join(import.meta.dir, "../../backend/internal/canvas/agentadapter/previs/camera_recipes.go"), "utf8");
         const backendIds = [...recipeSource.matchAll(/\{Recipe: "([a-z_]+)"/g)].map((match) => match[1]);
         expect(backendIds).toEqual(PREVIS_CAMERA_RECIPES.map((item) => item.id));
         const goldenPath = join(import.meta.dir, "../../backend/internal/app/testdata/previs_camera_recipes.json");

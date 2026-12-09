@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	previsagent "yingce/backend/internal/canvas/agentadapter/previs"
+	previs "yingce/backend/internal/canvas/previs"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -22,7 +24,7 @@ func prepareCloudAgentDirectorPreview(repo *repository.Repository, userID, canva
 	if args.Template != "" || args.Title != "" || len(args.Patch) > 0 {
 		return nil, cloudAgentFieldError("patch", "unexpected_field", "preview 只接受 nodeId、sceneId、shotId")
 	}
-	_, doc, err := cloudAgentPrevisCanvas(repo, userID, canvasID)
+	_, doc, err := previsagent.Canvas(repo, userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -46,14 +48,14 @@ func prepareCloudAgentDirectorPreview(repo *repository.Repository, userID, canva
 	encoded, _ := json.Marshal(map[string]any{"sceneId": stringValue(scene["id"]), "shotId": shotID})
 	inner := cloudAgentCall{ID: call.ID}
 	inner.Function.Name, inner.Function.Arguments = cloudAgentDirectorTool, string(encoded)
-	result, err := cloudAgentPrevisPreview(repo, userID, canvasID, inner)
+	result, err := cloudAgentPrevisAdapter.Preview(repo, userID, canvasID, previsagent.Call{ID: inner.ID, Arguments: inner.Function.Arguments})
 	if err != nil {
 		return nil, err
 	}
 	fields := result.(map[string]any)
 	return &cloudAgentDirectorPreview{
 		CallID: call.ID, CanvasID: canvasID, NodeID: nodeID, SceneID: stringValue(fields["sceneId"]), ShotID: shotID,
-		Duration: numberValue(fields["duration"], 5), FPS: int(numberValue(fields["fps"], 24)),
+		Duration: previs.NumberValue(fields["duration"], 5), FPS: int(previs.NumberValue(fields["fps"], 24)),
 	}, nil
 }
 

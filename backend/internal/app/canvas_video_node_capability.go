@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	previs "yingce/backend/internal/canvas/previs"
 
 	"yingce/backend/internal/canvas/agentadapter"
 )
@@ -227,7 +228,7 @@ func canvasVideoDurationFromProfile(duration VideoDurationConfig) canvasVideoDur
 func canvasVideoBooleanFromConstraint(constraint OptionConstraint, defaultValue any) canvasVideoBooleanCapability {
 	for _, value := range constraint.Values {
 		if supported, ok := value.(bool); ok && supported {
-			return canvasVideoBooleanCapability{Supported: true, Default: boolValue(defaultValue, false)}
+			return canvasVideoBooleanCapability{Supported: true, Default: previs.BoolValue(defaultValue, false)}
 		}
 	}
 	return canvasVideoBooleanCapability{}

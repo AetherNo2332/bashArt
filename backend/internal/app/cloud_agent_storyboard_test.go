@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/database"
@@ -65,7 +66,7 @@ func createCloudAgentStoryboardForTest(t *testing.T, s *Service, canvas *model.C
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy); err != nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, call, policy); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := s.repo.CanvasProjectForUser("user", canvas.ID)
@@ -77,7 +78,7 @@ func createCloudAgentStoryboardForTest(t *testing.T, s *Service, canvas *model.C
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, rows, err := storyboardNodeFromDocument(storedDoc, "storyboard-1")
+	_, _, rows, err := storyboardagent.NodeFromDocument(storedDoc, "storyboard-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +186,7 @@ func TestCloudAgentCreatesAndReadsStructuredStoryboard(t *testing.T) {
 		"title":        "预览分镜",
 		"rows":         []map[string]any{{"durationSeconds": 3.0, "plotDescription": "雨夜开场"}},
 	})
-	plan, err := prepareCloudAgentStoryboardCreate(s.repo, "user", canvas.ID, call)
+	plan, err := storyboardAdapter().PrepareCreate(s.repo, "user", canvas.ID, call)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +233,7 @@ func TestCloudAgentStoryboardEditPreservesRowsAndRenumbers(t *testing.T) {
 
 	apply := func(call cloudAgentCall) []map[string]any {
 		t.Helper()
-		if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy); err != nil {
+		if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, call, policy); err != nil {
 			t.Fatal(err)
 		}
 		stored, err := s.repo.CanvasProjectForUser("user", canvas.ID)
@@ -241,7 +242,7 @@ func TestCloudAgentStoryboardEditPreservesRowsAndRenumbers(t *testing.T) {
 		}
 		*canvas = *stored
 		_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
-		_, _, rows, err := storyboardNodeFromDocument(doc, "storyboard-1")
+		_, _, rows, err := storyboardagent.NodeFromDocument(doc, "storyboard-1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -289,7 +290,7 @@ func TestCloudAgentStoryboardRejectsUnsafeOrStaleMutations(t *testing.T) {
 				"snapshotHash": hash, "nodeId": "storyboard-1", "action": "update", "rowId": rowID,
 				"patch": map[string]any{field: "forbidden"},
 			})
-			if _, err := prepareCloudAgentStoryboardEdit(s.repo, "user", canvas.ID, call); err == nil {
+			if _, err := storyboardAdapter().PrepareEdit(s.repo, "user", canvas.ID, call); err == nil {
 				t.Fatalf("unsafe field %s was accepted", field)
 			}
 		})
@@ -299,14 +300,14 @@ func TestCloudAgentStoryboardRejectsUnsafeOrStaleMutations(t *testing.T) {
 		"snapshotHash": "stale", "nodeId": "storyboard-1", "action": "update", "rowId": rowID,
 		"patch": map[string]any{"dialogue": "不应写入"},
 	})
-	if _, err := prepareCloudAgentStoryboardEdit(s.repo, "user", canvas.ID, stale); err == nil || !strings.Contains(err.Error(), "画布已变化") {
+	if _, err := storyboardAdapter().PrepareEdit(s.repo, "user", canvas.ID, stale); err == nil || !strings.Contains(err.Error(), "画布已变化") {
 		t.Fatalf("stale snapshot was not rejected: %v", err)
 	}
 
 	empty := cloudAgentStoryboardCall(t, "canvas_create_storyboard", "empty", map[string]any{
 		"snapshotHash": hash, "nodeId": "empty-storyboard", "title": "空分镜", "rows": []any{},
 	})
-	if _, err := prepareCloudAgentStoryboardCreate(s.repo, "user", canvas.ID, empty); err == nil {
+	if _, err := storyboardAdapter().PrepareCreate(s.repo, "user", canvas.ID, empty); err == nil {
 		t.Fatal("empty storyboard was accepted")
 	}
 
@@ -314,7 +315,7 @@ func TestCloudAgentStoryboardRejectsUnsafeOrStaleMutations(t *testing.T) {
 		"snapshotHash": hash, "nodeId": "forged-storyboard", "title": "伪造分镜",
 		"rows": []map[string]any{{"id": "forged-row", "durationSeconds": 3.0, "plotDescription": "测试"}},
 	})
-	if _, err := prepareCloudAgentStoryboardCreate(s.repo, "user", canvas.ID, forged); err == nil {
+	if _, err := storyboardAdapter().PrepareCreate(s.repo, "user", canvas.ID, forged); err == nil {
 		t.Fatal("model-supplied row ID was accepted")
 	}
 
@@ -330,7 +331,7 @@ func TestCloudAgentStoryboardRejectsUnsafeOrStaleMutations(t *testing.T) {
 		"snapshotHash": cloudAgentCanvasHash(textDoc), "nodeId": "text-1", "action": "update", "rowId": rowID,
 		"patch": map[string]any{"dialogue": "不应写入"},
 	})
-	if _, err := prepareCloudAgentStoryboardEdit(s.repo, "user", canvas.ID, wrongType); err == nil || !strings.Contains(err.Error(), "不是分镜") {
+	if _, err := storyboardAdapter().PrepareEdit(s.repo, "user", canvas.ID, wrongType); err == nil || !strings.Contains(err.Error(), "不是分镜") {
 		t.Fatalf("non-storyboard node was accepted: %v", err)
 	}
 }

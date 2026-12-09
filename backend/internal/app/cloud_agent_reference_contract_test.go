@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/canvas/references"
@@ -24,7 +25,7 @@ func TestAgentStoryboardCharacterReferencesRequireMigration(t *testing.T) {
 	for _, field := range []string{"characterImageNodeId", "characterAssetId"} {
 		t.Run(field, func(t *testing.T) {
 			patch := map[string]any{"characters": []any{map[string]any{"characterName": "主角", field: "asset"}}}
-			if !cloudAgentStoryboardEditWritesReferences(cloudAgentStoryboardEditArgs{Action: "update", Patch: patch}) {
+			if !cloudAgentStoryboardEditWritesReferences(storyboardagent.EditArgs{Action: "update", Patch: patch}) {
 				t.Fatal("角色资产 ID 绕过迁移门禁，无法派生引用连线")
 			}
 			if !cloudAgentStoryboardRowsWriteReferences([]map[string]any{patch}) {
@@ -111,7 +112,7 @@ func TestAgentReferencesApplyAfterWebMigration(t *testing.T) {
 			"characters":    []any{map[string]any{"characterName": "主角", "characterImageNodeId": "hero"}},
 		},
 	})
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy); err != nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, call, policy); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := creationDocument(agentCanvasPayload(t, s, canvas.ID))
@@ -664,12 +665,12 @@ func TestAgentLegacyStoryboardReferencesRequireMigration(t *testing.T) {
 	setReferences := cloudAgentStoryboardCall(t, "storyboard", "legacy-refs", map[string]any{
 		"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "storyboard-1", "action": "set_references", "referenceNodeIds": []any{"asset"},
 	})
-	if _, err := prepareCloudAgentStoryboardEdit(s.repo, "user", canvas.ID, setReferences); err != nil {
+	if _, err := storyboardAdapter().PrepareEdit(s.repo, "user", canvas.ID, setReferences); err != nil {
 		agentAssertMigrationRequired(t, err)
 	} else {
 		t.Fatal("审批预览接受了历史画布上的共享引用声明")
 	}
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, setReferences, policy); err != nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, setReferences, policy); err != nil {
 		agentAssertMigrationRequired(t, err)
 	} else {
 		t.Fatal("真实执行接受了历史画布上的共享引用声明")
@@ -679,7 +680,7 @@ func TestAgentLegacyStoryboardReferencesRequireMigration(t *testing.T) {
 		"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "storyboard-1", "action": "update", "rowId": rows[0]["id"],
 		"patch": map[string]any{"assetBindings": []any{map[string]any{"nodeId": "asset", "role": "style", "priority": 80}}},
 	})
-	if _, err := prepareCloudAgentStoryboardEdit(s.repo, "user", canvas.ID, rowAssets); err != nil {
+	if _, err := storyboardAdapter().PrepareEdit(s.repo, "user", canvas.ID, rowAssets); err != nil {
 		agentAssertMigrationRequired(t, err)
 	} else {
 		t.Fatal("审批预览接受了历史画布上的行素材声明")
@@ -697,21 +698,21 @@ func TestAgentLegacyStoryboardReferencesRequireMigration(t *testing.T) {
 	migrated := cloudAgentStoryboardCall(t, "storyboard", "v1-refs", map[string]any{
 		"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "storyboard-1", "action": "set_references", "referenceNodeIds": []any{"asset"},
 	})
-	plan, err := prepareCloudAgentStoryboardEdit(s.repo, "user", canvas.ID, migrated)
+	plan, err := storyboardAdapter().PrepareEdit(s.repo, "user", canvas.ID, migrated)
 	if err != nil {
 		t.Fatalf("v1 画布拒绝了同一共享引用声明：%v", err)
 	}
 	if plan == nil || plan.Preview.Kind != "canvas_mutation" {
 		t.Fatalf("v1 预览缺少审批信息：%+v", plan)
 	}
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, migrated, policy); err != nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, migrated, policy); err != nil {
 		t.Fatalf("v1 画布执行共享引用声明失败：%v", err)
 	}
 	after, err := creationDocument(agentCanvasPayload(t, s, canvas.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, board, _, err := storyboardNodeFromDocument(after, "storyboard-1")
+	_, board, _, err := storyboardagent.NodeFromDocument(after, "storyboard-1")
 	if err != nil {
 		t.Fatal(err)
 	}

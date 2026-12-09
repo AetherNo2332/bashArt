@@ -1,5 +1,7 @@
 package app
 
+import storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
+
 func (c *cloudAgentToolCompiler) addBatchProductionTools() {
 	str := cloudAgentToolStringSchema
 	batchProperties := func() map[string]any {
@@ -36,7 +38,7 @@ func (c *cloudAgentToolCompiler) addBatchProductionTools() {
 			"type": "object", "properties": map[string]any{
 				"id": str("新节点ID"), "category": map[string]any{"type": "string", "enum": []string{"character", "environment", "prop"}},
 				"title": str("资产名"), "prompt": str("资产图提示词"),
-				"rowIds": map[string]any{"type": "array", "maxItems": maxCloudAgentStoryboardRows, "items": str("用到它的 rowId")},
+				"rowIds": map[string]any{"type": "array", "maxItems": storyboardagent.MaxRows, "items": str("用到它的 rowId")},
 			}, "required": []string{"id", "category", "title", "prompt"}, "additionalProperties": false,
 		}},
 		"keyframes": map[string]any{"type": "boolean", "description": "默认 true"},
@@ -44,7 +46,7 @@ func (c *cloudAgentToolCompiler) addBatchProductionTools() {
 		"acts": map[string]any{"type": "array", "maxItems": cloudAgentBoardMaxActs, "items": map[string]any{
 			"type": "object", "properties": map[string]any{
 				"label":  str("幕名"),
-				"rowIds": map[string]any{"type": "array", "minItems": 1, "maxItems": maxCloudAgentStoryboardRows, "items": str("rowId")},
+				"rowIds": map[string]any{"type": "array", "minItems": 1, "maxItems": storyboardagent.MaxRows, "items": str("rowId")},
 			}, "required": []string{"label", "rowIds"}, "additionalProperties": false,
 		}},
 	}, "storyboardNodeId")

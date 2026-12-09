@@ -3,6 +3,13 @@ title: 代码功能地图
 description: 从产品功能快速定位主要代码入口
 ---
 
+## PR #9 会话与画布工具端口
+
+- `handler/agent_conversation_ports.go` 定义范围、消息队列和 UI 设置接口，`handler/agent_ports.go` 聚合，`cmd/server/domain_routes.go` 注入身份读取与实现。
+- `canvas/agentadapter/previs` 承接预演读取、预览与变更准备，`canvas/previs/value.go` 保留通用数值读取规则。事务保存由 `app/cloud_agent_director_tool.go` 的既有执行链处理。
+- `canvas/agentadapter/storyboard` 承接分镜读写、引用、回执、行 ID 校验与恢复规则。`app/cloud_agent_storyboard_generation.go`、`cloud_agent_storyboard_models.go`、`cloud_agent_storyboard_split.go` 负责生成运行态和宿主装配。
+- `canvas/agentadapter/mutation_preview.go` 承接原工具审批 DTO，保留 JSON 字段契约。
+
 ## Replay Agent 移植
 
 - 画布命令入口：`app/cloud_agent_canvas_command.go` 解析命令，`app/cloud_agent_canvas_command_facade_adapter.go` 接入 `internal/canvascommand` 的计划、审批与落地；逐步执行共用现有画布事务及 mutation 记录。
@@ -21,7 +28,7 @@ description: 从产品功能快速定位主要代码入口
 ## 架构守卫与验证调度
 
 - Worker 授权：`internal/identity/worker` 负责签名、实时租约校验和 Worker 管理；环境配置与管理员鉴权留 `app/agent_worker_auth.go`。
-- 预演场景设置：`internal/canvas/previs` 负责 scene_update 纯规则；`app/cloud_agent_previs_scene_update.go`、`canvas/commands/previs_scene_update.go` 各自适配错误、摘要与 ID 校验差异。
+- 预演场景设置：`internal/canvas/previs` 负责 scene_update 纯规则；`canvas/agentadapter/previs/mutation.go`、`canvas/commands/previs_scene_update.go` 各自适配错误、摘要与 ID 校验差异。
 - 验证执行：`scripts/verification-execution.mjs` 按统一计划执行与核对精确结果集合；`verification-ci.mjs` 生成 CI 分区，`go-test-shard.mjs` 保留四 app 分片。
 
 - 跨版本基线：`backend/internal/architecture/baseline_changes.go`；入口 `backend/cmd/check-architecture-baseline`，结合旧 Git 基线、迁移映射和两版源码扫描。
@@ -159,21 +166,21 @@ description: 从产品功能快速定位主要代码入口
 ## Agent 工具反馈
 
 - `backend/internal/app/cloud_agent_tool_feedback.go`：根据本轮披露契约生成精简字段提示与形状示例；快照冲突保留原操作，只替换快照占位符，大载荷不重复回传。
-- `cloud_agent_storyboard_row_ids.go`：分镜读写共用的行 ID 校验，报告全部不存在和重复 ID；写入规划仍在副本上完成。
+- `canvas/agentadapter/storyboard/row_ids.go`：分镜读写共用的行 ID 校验，报告全部不存在和重复 ID；写入规划仍在副本上完成。
 - `cloud_agent_call_limits.go`、`cloud_agent_runtime.go`：统一读取回执的实时共享预算，复制回执避免污染缓存；`cloud_agent_pi_bridge.go` 和 `agent/src/native-skills.ts` 将相同预算传给原生技能读取。
 - `agent-tool-descriptions.md`、`backend/builtin/canvas-tools-guide`：覆盖、批量、读取视图、任务成功口径与权限约束；Worker 镜像和共享 schema 由同步与导出脚本生成。
 
 ## 分镜 Agent 创作闭环
 
-- `cloud_agent_storyboard_assets.go`：行级资产增减/用途更新与行级、共享、最终绑定影响回执；显式替换保持原入口。
-- `cloud_agent_storyboard_recovery.go`：复用命令回执保存稳定批次身份、目标及结果，重放不重复落库；运行时在审批前识别已有结果。
-- `cloud_agent_storyboard_revision.go`：整表、实际依赖和持久世代版本；只为纯创作字段更新缩小冲突范围。
-- `references/prompt.go` 与 `cloud_agent_storyboard_prompt.go`：复用现有绑定 ID 形成提示词句柄，在 Agent/浏览器实际生成的最终素材槽位确定后转换，缺失引用拒绝。
+- `canvas/agentadapter/storyboard/assets.go`：行级资产增减/用途更新与行级、共享、最终绑定影响回执；显式替换保持原入口。
+- `canvas/agentadapter/storyboard/recovery.go`：复用命令回执保存稳定批次身份、目标及结果，重放不重复落库；运行时在审批前识别已有结果。
+- `canvas/agentadapter/storyboard/revision.go`：整表、实际依赖和持久世代版本；只为纯创作字段更新缩小冲突范围。
+- `references/prompt.go` 与 `canvas/agentadapter/storyboard/prompt.go`：复用现有绑定 ID 形成提示词句柄，在 Agent/浏览器实际生成的最终素材槽位确定后转换，缺失引用拒绝。
 
 以下 Go 文件位于 `backend/internal/app/`：
 
-- `cloud_agent_storyboard_workflow.go`：名称/ID 精确解析、资产用途转换、批量行副本规划、按运行与模型步骤分配创建身份。
-- `cloud_agent_storyboard.go`、`cloud_agent_storyboard_read.go`、`cloud_agent_content.go`：一次快照的创建/编辑/落库，creative/summary/bindings/full 读取及行文本续读。
+- `canvas/agentadapter/storyboard/workflow.go`：名称/ID 精确解析、资产用途转换、批量行副本规划、按运行与模型步骤分配创建身份。
+- `canvas/agentadapter/storyboard/mutation.go`、`canvas/agentadapter/storyboard/read.go`、`cloud_agent_content.go`：一次快照的创建/编辑/落库，creative/summary/bindings/full 读取及行文本续读。
 - `cloud_agent_storyboard_generation.go`、`cloud_agent_storyboard_models.go`：生成目标分配、归属与任务回填，按真实输入和时长合并选模结果。
 - `cloud_agent_tool_loadout.go`、`cloud_agent_tool_refresh.go`、`cloud_agent_pi_bridge.go` 和 `agent/src/session-tools.ts`、`runner.ts`：工具清单在建 run 时冻结为完整合格目录，每步只剔除当前权限不再允许的工具，CAS 持久化与 SDK 注册；权限和批次执行继续由 Go 校验。内置 `backend/builtin/canvas-tools-guide` 与共享 schema 同步说明合同。
 
@@ -181,11 +188,11 @@ description: 从产品功能快速定位主要代码入口
 
 - Agent 工具目录：`internal/app/agent_tool_catalog.go` 生成当前全集与工具总数，`handler/agent_scheduler.go` 向后台返回数量，`agent-settings-page.tsx` 展示；Worker 使用服务端下发定义，不登记或比对工具快照。参见 [工具目录专题](./agent-tools)。
 - 选模恢复边界：`agent_tool_catalog.go` 为不兼容的选模工具登记执行器版本 2；旧封存目录通过既有能力目录校验拒绝恢复。`cloud_agent_model_selection_recovery_test.go` 覆盖旧历史续聊与 Service 重建后的选择/固定线路，`cloud_agent_model_selection_compaction_test.go` 覆盖真实压缩、实时重查与读取预算；`scripts/verify-production-agent-smoke.py` 用隔离 PostgreSQL 和真实 Worker 容器重建检查审批选择及媒体账单不重复。
-- Agent 按需读取：`cloud_agent_read_views.go` 管理节点视图与正文续读；`cloud_agent_storyboard_read.go`、`cloud_agent_reference_read.go` 使用生成侧引用解析器检查行绑定和可用性；`cloud_agent_asset_usage.go` 处理画布节点归档用途；`cloud_agent_pi_receipt_history.go` 按精确会话条目恢复收尾回执。工具 schema 用 `cmd/export-agent-tool-schema` 导出，协议见 [读取与收尾合同](./agent-tool-reads)。
+- Agent 按需读取：`cloud_agent_read_views.go` 管理节点视图与正文续读；`canvas/agentadapter/storyboard/read.go`、`cloud_agent_reference_read.go` 使用生成侧引用解析器检查行绑定和可用性；`cloud_agent_asset_usage.go` 处理画布节点归档用途；`cloud_agent_pi_receipt_history.go` 按精确会话条目恢复收尾回执。工具 schema 用 `cmd/export-agent-tool-schema` 导出，协议见 [读取与收尾合同](./agent-tool-reads)。
 
 - 核心画布操作：`internal/canvas/capability/` 注册类型化可编辑字段；`cloud_agent_operations.go` / `cloud_agent_copy.go` 处理节点、引用与复制（连线已改由服务端按引用字段派生，Agent 连线操作停用），`cloud_agent_history_tools.go` 处理逐步撤销/重做（数据库 v58）。原生绘图同步位于 `cloud_agent_drawing.go` / `cloud_agent_tldraw_validation.go`。实现范围、边界与独立 Compose 验收见 [画布 Agent 节点与内容操作](../../../design/canvas-agent-operation-parity.md)。
 
-- 预演：画布 Agent 只注册单一 `director`，由 `cloud_agent_tool_compile.go`、`cloud_agent_director_tool.go` 和 `cloud_agent_previs_*.go` 完成 read、create_scene、apply_patch、preview 的场景投影、审批、快照校验与 review。路径、运镜、配方和镜头检查的说明正文由内置 `yingce-previs-world-guide` Skill 的受限 read 提供，不由工具 schema、场景 catalog 或 Worker 提供。前端 `web/src/components/canvas/previs/`、`web/src/lib/canvas/previs/` 负责世界渲染、路径与运镜求值；共享转码在 `web/src/lib/canvas/canvas-video-merge.ts` 串行排队并固定输出参数。
+- 预演：画布 Agent 只注册单一 `director`，由 `cloud_agent_tool_compile.go`、`cloud_agent_director_tool.go` 和 `canvas/agentadapter/previs/` 完成 read、create_scene、apply_patch、preview 的场景投影、审批、快照校验与 review。路径、运镜、配方和镜头检查的说明正文由内置 `yingce-previs-world-guide` Skill 的受限 read 提供，不由工具 schema、场景 catalog 或 Worker 提供。前端 `web/src/components/canvas/previs/`、`web/src/lib/canvas/previs/` 负责世界渲染、路径与运镜求值；共享转码在 `web/src/lib/canvas/canvas-video-merge.ts` 串行排队并固定输出参数。
 
 - Worker 恢复：`agent/src/runner.ts`、`pi-stream.ts`（当前轮工具恢复、检查点队列与 SDK 错误传播）；`worker-runtime.ts`（共享错误边界与有限上报）；`bridge.ts`（传输分类与实例暂停领取）；`backend/internal/app/cloud_agent_worker_recovery.go`（持久化预算、幂等上报、看门狗）；`backend/internal/repository/agent_worker_recovery.go`（control-only 终态事务与接管保护）。`agent/src/session-history.ts` 保留终结轮次缺失回执的模型投影；`backend/internal/platform/api_call_payload.go` 负责日志 UTF-8 截断。实施合同见 [数据库](./backend-database)、[HTTP API](./http-api) 与 [Pi worker 错误恢复](../../../design/agent-worker-recovery.md)。
 
@@ -287,7 +294,7 @@ Pi worker 的坏参数恢复见本页「Agent 工具参数恢复」。`cloud_age
 | 生成 Composer | `web/src/components/canvas/canvas-node-prompt-panel.tsx`、`canvas-config-composer.tsx` |
 | 风格中心、用户风格编辑与项目快照 | `web/src/components/canvas/canvas-style-picker-modal.tsx`、`style-profile-editor-modal.tsx`、`style-asset-binding-modal.tsx`、`web/src/lib/canvas/style-profile.ts`、`web/src/services/api/style-profiles.ts` |
 | 分镜脚本节点 | `web/src/components/canvas/canvas-script-node.tsx`；列定义 `web/src/lib/canvas/canvas-storyboard-columns.ts`（与后端 `capability/storyboard_columns.go` 一致），可见行窗口 `canvas-storyboard-layout.ts` |
-| 导演台（预演工作台） | `web/src/components/canvas/previs/`、`web/src/lib/canvas/previs/`；`previs-camera-techniques.ts` 与 Go `cloud_agent_previs_camera_recipes.go` 共用配方和 golden；`canvas-video-merge.ts` 统一预演录制与普通视频合并的 FFmpeg 队列 |
+| 导演台（预演工作台） | `web/src/components/canvas/previs/`、`web/src/lib/canvas/previs/`；`previs-camera-techniques.ts` 与 Go `canvas/agentadapter/previs/camera_recipes.go` 共用配方和 golden；`canvas-video-merge.ts` 统一预演录制与普通视频合并的 FFmpeg 队列 |
 | 摄影机控制与机位产品图 | `web/src/components/canvas/canvas-node-camera-dialog.tsx`、`web/src/lib/canvas/camera-prompt-library.ts`（含上游机位 id 别名）、`camera-wheel.ts`；产品图在 `web/public/camera-controls/` |
 | 工作台侧栏动效 | `web/src/components/layout/workspace-sidebar-motion.tsx`、`workspace-sidebar-motion.css`，挂载在 `app-top-nav.tsx` |
 | 节点生成上下文 | `web/src/components/canvas/canvas-node-generation.ts` |

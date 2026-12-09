@@ -61,19 +61,19 @@ func TestCloudAgentStoryboardWritesConfirmedRowsWithoutSplitTask(t *testing.T) {
 		t.Fatalf("unexpected writeback: %#v", rows)
 	}
 	policy, _ := s.Platform().RuntimePolicy()
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", req.CanvasID, call, policy); err != nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", req.CanvasID, call, policy); err != nil {
 		t.Fatalf("same operation should replay before snapshot validation: %v", err)
 	}
 	args["operationId"] = "confirmed-plan-02"
 	stale := cloudAgentStoryboardCall(t, "storyboard", "stale-rows", args)
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", req.CanvasID, stale, policy); err == nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", req.CanvasID, stale, policy); err == nil {
 		t.Fatal("new operation accepted a stale snapshot")
 	}
 	snapshot, _ := json.Marshal(splitCanvasRows(t, s))
 	args["snapshotHash"] = cloudAgentCanvasHash(mustStoryboardDocument(t, s))
 	args["updates"] = []map[string]any{{"rowId": "c", "patch": map[string]any{"dialogue": "locked"}}}
 	locked := cloudAgentStoryboardCall(t, "storyboard", "locked-rows", args)
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", req.CanvasID, locked, policy); err == nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", req.CanvasID, locked, policy); err == nil {
 		t.Fatal("locked update accepted")
 	}
 	after, _ := json.Marshal(splitCanvasRows(t, s))
@@ -216,11 +216,11 @@ func TestCloudAgentStoryboardLockedWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", "split-canvas", internal, policy); err != nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", "split-canvas", internal, policy); err != nil {
 		t.Fatal(err)
 	}
 	read := piAgentTestCall("read", "storyboard", `{"nodeId":"board"}`)
-	result, err := cloudAgentReadStoryboard(s.repo, "user", "split-canvas", read)
+	result, err := storyboardAdapter().ReadStoryboard(s.repo, "user", "split-canvas", read)
 	if err != nil {
 		t.Fatal(err)
 	}

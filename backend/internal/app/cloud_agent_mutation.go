@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -34,6 +35,17 @@ func cloudAgentMutationRecorderForRun(runID string) cloudAgentMutationRecorder {
 }
 
 type cloudAgentMutationRecorder func(*repository.Repository, cloudAgentMutationInput) error
+
+func (recorder cloudAgentMutationRecorder) RecordStoryboard(repo *repository.Repository, input storyboardagent.MutationInput) error {
+	if recorder == nil {
+		return nil
+	}
+	return recorder(repo, cloudAgentMutationInput{
+		UserID: input.UserID, CanvasID: input.CanvasID, StepID: input.StepID, Operation: input.Operation,
+		BeforeRevision: input.BeforeRevision, AfterRevision: input.AfterRevision,
+		BeforeJSON: input.BeforeJSON, Preview: input.Preview,
+	})
+}
 
 func recordCloudAgentCanvasMutation(repo *repository.Repository, input cloudAgentMutationInput) error {
 	if input.RunID == "" || input.UserID == "" || input.CanvasID == "" || input.StepID == "" || input.Operation == "" {

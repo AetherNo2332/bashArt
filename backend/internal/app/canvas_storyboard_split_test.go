@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/database"
@@ -71,7 +72,7 @@ func splitCanvasRows(t *testing.T, s *Service) []map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, board, rows, err := storyboardNodeFromDocument(doc, "board")
+	_, board, rows, err := storyboardagent.NodeFromDocument(doc, "board")
 	if err != nil || board == nil {
 		t.Fatalf("storyboard missing: %v", err)
 	}
@@ -265,7 +266,7 @@ func TestSplitCanvasStoryboardWritebackErrorsAreTerminal(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, _, rows, _ := storyboardNodeFromDocument(doc, "board")
+				_, _, rows, _ := storyboardagent.NodeFromDocument(doc, "board")
 				rows[1]["dialogue"] = "user edit"
 				if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 					t.Fatal(err)
@@ -288,7 +289,7 @@ func TestSplitCanvasStoryboardWritebackErrorsAreTerminal(t *testing.T) {
 				t.Fatalf("writeback did not end: %+v %v", job, err)
 			}
 			_, _, doc, _ := s.repo.CanvasDocumentMap("user", "split-canvas")
-			node, _, _, _ := storyboardNodeFromDocument(doc, "board")
+			node, _, _, _ := storyboardagent.NodeFromDocument(doc, "board")
 			meta := cloudAgentNodeMetadata(node)
 			if meta["status"] != "error" || stringValue(meta["errorDetails"]) == "" {
 				t.Fatalf("missing visible error: %+v", meta)

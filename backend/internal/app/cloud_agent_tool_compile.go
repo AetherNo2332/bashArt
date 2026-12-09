@@ -1,5 +1,7 @@
 package app
 
+import storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
+
 import "yingce/backend/internal/model"
 
 // cloudAgentToolCompiler builds the ordered tool list. Tool order is part of the
@@ -158,7 +160,7 @@ func (c *cloudAgentToolCompiler) addCanvasReadTools(req CloudAgentRequest) {
 	c.add("canvas_list_assets", "搜索当前用户素材库，返回可用于绑定的 assetId、标题和类型，不暴露下载凭证。", map[string]any{"query": str("可选搜索文字"), "kind": map[string]any{"type": "string", "enum": []string{"image", "video", "audio", "text"}}, "page": map[string]any{"type": "integer", "minimum": 1}})
 	c.add("shortplay_list_assets", "当前集画布所属短剧项目的资产库：角色/道具/场景的项目内整数 id、设定、外貌、音色与图/音状态；非集画布返回 linked=false。只读，不含下载凭证。", map[string]any{"query": str("可选搜索文字，匹配名称与别名"), "kind": map[string]any{"type": "string", "enum": []string{"character", "prop", "scene"}}, "page": map[string]any{"type": "integer", "minimum": 1}})
 	c.add("canvas_read_content", "分页读取节点正文或分镜行文本。分镜续读须同时指定 rowId 和 field。offset/limit 是 Unicode 字符计数；hasMore=false 才表示读到末尾；返回内容可用于精确编辑。", map[string]any{
-		"nodeId": str("当前画布节点 ID"), "rowId": str("分镜行 ID，普通正文省略"), "field": map[string]any{"type": "string", "enum": append([]string{"content", "composerContent"}, cloudAgentStoryboardTextFields...)},
+		"nodeId": str("当前画布节点 ID"), "rowId": str("分镜行 ID，普通正文省略"), "field": map[string]any{"type": "string", "enum": append([]string{"content", "composerContent"}, storyboardagent.TextFields...)},
 		"offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 16000},
 	}, "nodeId")
 	c.add("canvas_search_nodes", "按标题和正文搜索当前画布节点；返回基础索引和新快照。需要编辑时继续精读目标。", map[string]any{
@@ -213,7 +215,7 @@ func (c *cloudAgentToolCompiler) addStoryboardTools(req CloudAgentRequest) {
 // addStoryboardPlanTool adds only the storyboard tool itself.
 func (c *cloudAgentToolCompiler) addStoryboardPlanTool(req CloudAgentRequest) {
 	str := cloudAgentToolStringSchema
-	readFields := append([]string{"durationSeconds", "locked", "mediaReview"}, cloudAgentStoryboardTextFields...)
+	readFields := append([]string{"durationSeconds", "locked", "mediaReview"}, storyboardagent.TextFields...)
 	c.add("storyboard", "read 读取原表及当前状态。先用 ask_user 确认拆镜方案，再用 write_rows 批量写回原表，保留锁定行及产物。split/resplit 供明确要求的旧流程。", map[string]any{
 		"action": map[string]any{"type": "string", "enum": []string{"read", "write_rows", "split", "resplit", "update", "lock", "unlock", "set_assets", "add_assets", "remove_assets", "upsert_assets", "set_references", "add_references", "remove_references", "bind_output", "unbind_output"}},
 		"nodeId": str("分镜节点 ID"),
@@ -226,14 +228,14 @@ func (c *cloudAgentToolCompiler) addStoryboardPlanTool(req CloudAgentRequest) {
 		"shotCount":        map[string]any{"type": "integer", "minimum": 0, "maximum": 100}, "shotDurationSeconds": map[string]any{"type": "integer", "minimum": 0, "maximum": 60},
 		"selectionId": str(cloudAgentToolText("model_selection_id")),
 		"operationId": map[string]any{"type": "string", "minLength": 8, "maxLength": 128}, "operationIds": map[string]any{"type": "array", "minItems": 1, "maxItems": 20, "uniqueItems": true, "items": map[string]any{"type": "string", "minLength": 8, "maxLength": 128}}, "storyboardRevision": str("read 返回的表级版本"),
-		"updates":      map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": map[string]any{"type": "object", "properties": map[string]any{"rowId": str("真实镜头 ID"), "patch": cloudAgentStoryboardPatchSchema()}, "required": []string{"rowId", "patch"}, "additionalProperties": false}},
-		"newRows":      map[string]any{"type": "array", "minItems": 1, "maxItems": maxCloudAgentStoryboardRows, "items": cloudAgentStoryboardRowSchema()},
-		"removeRowIds": map[string]any{"type": "array", "minItems": 1, "maxItems": maxCloudAgentStoryboardRows, "uniqueItems": true, "items": str("已确认可删除的末尾镜头 ID")},
-		"patch":        cloudAgentStoryboardPatchSchema(), "assets": cloudAgentStoryboardAssetsSchema(), "references": map[string]any{"type": "array", "maxItems": 100, "items": str("画布节点 ID 或唯一名称")}, "referenceNodeIds": map[string]any{"type": "array", "maxItems": 100, "items": str("画布节点 ID")},
+		"updates":      map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": map[string]any{"type": "object", "properties": map[string]any{"rowId": str("真实镜头 ID"), "patch": storyboardagent.PatchSchema()}, "required": []string{"rowId", "patch"}, "additionalProperties": false}},
+		"newRows":      map[string]any{"type": "array", "minItems": 1, "maxItems": storyboardagent.MaxRows, "items": storyboardagent.RowSchema()},
+		"removeRowIds": map[string]any{"type": "array", "minItems": 1, "maxItems": storyboardagent.MaxRows, "uniqueItems": true, "items": str("已确认可删除的末尾镜头 ID")},
+		"patch":        storyboardagent.PatchSchema(), "assets": storyboardagent.AssetsSchema(), "references": map[string]any{"type": "array", "maxItems": 100, "items": str("画布节点 ID 或唯一名称")}, "referenceNodeIds": map[string]any{"type": "array", "maxItems": 100, "items": str("画布节点 ID")},
 		"outputMode": map[string]any{"type": "string", "enum": []string{"image", "video"}}, "outputNodeId": str("绑定或解除产物时的节点 ID"),
 	}, "action", "nodeId")
 	if req.readOnlyProfile {
-		cloudAgentReadOnlyStoryboardSchema(c.tools[len(c.tools)-1])
+		storyboardagent.ReadOnlySchema(c.tools[len(c.tools)-1])
 	}
 }
 

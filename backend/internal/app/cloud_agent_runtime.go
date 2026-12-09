@@ -10,6 +10,7 @@ import (
 	agenttool "yingce/backend/internal/agent/tool"
 
 	"yingce/backend/internal/agentcontext"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	"yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/observability"
@@ -48,6 +49,13 @@ type cloudAgentCall struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`
 	} `json:"function"`
+}
+
+func (call cloudAgentCall) StoryboardCall() storyboardagent.Call {
+	return storyboardagent.Call{
+		ID: call.ID, Name: call.Function.Name, Arguments: call.Function.Arguments,
+		MutationID: call.storyboardMutationID,
+	}
 }
 
 type cloudAgentCachedToolResult struct {

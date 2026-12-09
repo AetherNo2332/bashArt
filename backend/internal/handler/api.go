@@ -18,7 +18,7 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service, ports CanvasA
 	RegisterAppearanceRoutes(api, svc, ports.Platform.Runtime)
 	RegisterFeatureAvailabilityRoutes(api, svc, ports.Platform.Features)
 	RegisterRuntimePolicyRoutes(api, svc, ports.Platform.Policy)
-	RegisterAgentRoutes(api, svc, ports.Platform.Runtime)
+	RegisterAgentRoutes(api, svc, ports.Platform.Runtime, ports.Agent)
 	RegisterAgentCLIRoutes(api, svc, ports.CanvasCLI)
 	RegisterAgentWorkspaceRoutes(api, ports.Agent.Identity, ports.Agent.Workspace)
 	RegisterAgentMemoryRoutes(api, ports.Agent.Identity, ports.Agent.Memory, ports.Agent.Preferences)

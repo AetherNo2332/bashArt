@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/repository"
 )
@@ -165,7 +166,7 @@ func cloudAgentAnnotateArgumentFailure(state *cloudAgentRuntime, call cloudAgent
 		detail["field"], detail["issue"] = fieldErr.Field, fieldErr.Issue
 	}
 	cloudAgentArgumentFeedback(state, call, detail)
-	var rowErr *cloudAgentStoryboardRowIDError
+	var rowErr *storyboardagent.RowIDError
 	if errors.As(err, &rowErr) {
 		detail["invalidRowIds"], detail["duplicateRowIds"] = rowErr.InvalidRowIDs, rowErr.DuplicateRowIDs
 	}

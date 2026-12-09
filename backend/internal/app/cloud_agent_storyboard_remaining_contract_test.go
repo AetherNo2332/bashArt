@@ -37,7 +37,7 @@ func TestStoryboardRemainingSchemaContracts(t *testing.T) {
 
 func TestStoryboardEmptyOperationQueryRejected(t *testing.T) {
 	s, canvas := storyboardFieldReadFixture(t, []map[string]any{{"id": "r", "durationSeconds": 5.0, "plotDescription": "row"}})
-	if _, err := cloudAgentReadStoryboard(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", "empty-ops", map[string]any{"nodeId": "board", "operationIds": []string{}})); err == nil {
+	if _, err := storyboardAdapter().ReadStoryboard(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", "empty-ops", map[string]any{"nodeId": "board", "operationIds": []string{}})); err == nil {
 		t.Fatal("explicit empty query silently accepted")
 	}
 }
@@ -50,7 +50,7 @@ func TestStoryboardOperationQueryValidationBeforeRepository(t *testing.T) {
 					t.Fatalf("invalid query touched repository: %v", recovered)
 				}
 			}()
-			_, err := cloudAgentReadStoryboard(nil, "user", "canvas", cloudAgentStoryboardCall(t, "storyboard", "invalid-operations", map[string]any{"nodeId": "board", "operationIds": ids}))
+			_, err := storyboardAdapter().ReadStoryboard(nil, "user", "canvas", cloudAgentStoryboardCall(t, "storyboard", "invalid-operations", map[string]any{"nodeId": "board", "operationIds": ids}))
 			if err == nil {
 				t.Fatal("invalid operation query accepted")
 			}

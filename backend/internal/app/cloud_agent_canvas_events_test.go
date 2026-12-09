@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	previs "yingce/backend/internal/canvas/previs"
 
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/model"
@@ -127,9 +128,9 @@ func TestCloudAgentCanvasPatchesPersistDraftSubmissionAndAllTerminalStates(t *te
 			}
 			completion := agentCanvasPatchForOperation(t, state, "generate_media_complete")
 			compChanges := agentCanvasEventChangeSet(t, completion)
-			draftRev := int64(numberValue(draft["revision"], 0))
-			subRev := int64(numberValue(submission["revision"], 0))
-			compRev := int64(numberValue(completion["revision"], 0))
+			draftRev := int64(previs.NumberValue(draft["revision"], 0))
+			subRev := int64(previs.NumberValue(submission["revision"], 0))
+			compRev := int64(previs.NumberValue(completion["revision"], 0))
 			if draftRev < 1 || subRev != draftRev+1 || compRev != subRev+1 {
 				t.Fatalf("discontinuous Agent revision: draft=%v submit=%v complete=%v", draft["revision"], submission["revision"], completion["revision"])
 			}

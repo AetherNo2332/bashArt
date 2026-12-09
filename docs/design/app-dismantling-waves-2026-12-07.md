@@ -230,3 +230,10 @@ task 控制面 worker/delivery 切片由一个子 agent 承担，范围过大（
 | W10-BILLING-01 | `internal/billing` 目前只有 video 子域 | credit/order/payment/settlement 仍在 app，billing 尚不是完整域 | billing 专项 |
 | W8-APPEARANCE-01 | `appearance` 仍直接依赖 `model.SystemSetting` / `model.Resource`，资源上传、鉴权与存储读写留在 app 门面 | 域包只覆盖规则与校验，持久化边界未下沉 | appearance 专项 |
 | W9-SYSTEMINFO-01 | linux/darwin 采集仅交叉编译，未真实运行 | 非 Windows 平台指标正确性未验证 | 平台验证 |
+
+
+## PR #9 Step 8 · 2026-12-09 施工记录
+
+按本轮授权继续迁移消费者，20 个 cloud_agent_previs 生产文件与 12 个独立 cloud_agent_storyboard 生产文件迁入 canvas/agentadapter 子包。生成、模型选择和拆分宿主保留在 app 既有文件，权限、事务仓库、快照哈希、CAS、历史、事件和撤销通过显式端口传递。原分镜测试仍覆盖宿主集成，纯预演测试随规则迁移。适配器新增缺失依赖拒绝、归属、事务传递、错误原因链与失败回滚测试。
+
+会话范围三个函数、消息队列三个路由注册函数从 service 参数改为窄端口，实际 handler_service_ratchet 为 141 → 135。app_shrink 为 518 → 486，删除 32 个生产路径且未新增 app 生产文件。预演预览复杂度 25 精确迁移，分镜创建校验抽入适配器后移除旧复杂度豁免。最终 commit 后由 VM3 执行本轮指定检查与定向回归。

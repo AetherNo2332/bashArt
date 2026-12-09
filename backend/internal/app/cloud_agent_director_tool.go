@@ -11,11 +11,46 @@ import (
 	"time"
 	"unicode/utf8"
 	agenttool "yingce/backend/internal/agent/tool"
+	previsagent "yingce/backend/internal/canvas/agentadapter/previs"
+	previs "yingce/backend/internal/canvas/previs"
 
 	agentread "yingce/backend/internal/agent/read"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/repository"
 )
+
+var cloudAgentPrevisAdapter = newCloudAgentPrevisAdapter()
+
+func newCloudAgentPrevisAdapter() *previsagent.Adapter {
+	adapter, err := previsagent.New(previsagent.Host{
+		CanvasHash: cloudAgentCanvasHash,
+		AdaptError: cloudAgentPrevisError,
+		ResolveCharacterVersion: func(repo *repository.Repository, userID string, node map[string]any) (string, error) {
+			character, err := cloudAgentResolveCharacter(repo, userID, "", node)
+			if err != nil {
+				return "", err
+			}
+			return character.Card.VersionID, nil
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return adapter
+}
+
+func cloudAgentPrevisError(err error) error {
+	var argument *previsagent.ArgumentError
+	if !errors.As(err, &argument) {
+		return err
+	}
+	if argument.Field == "" {
+		return cloudAgentJSONArgumentError(argument.Cause)
+	}
+	return &cloudAgentFieldArgumentError{
+		error: &cloudAgentArgumentError{argument.Cause}, Field: argument.Field, Issue: argument.Issue,
+	}
+}
 
 func cloudAgentRecordDirectorRead(state *cloudAgentRuntime, fields map[string]any) {
 	if state == nil {
@@ -155,10 +190,10 @@ func cloudAgentDirectorToolSchema(readOnly bool) map[string]any {
 	}
 	if !readOnly {
 		properties["template"] = map[string]any{"type": "string", "enum": []string{"empty", "monologue", "dialogue", "blocking", "product", "action_chase", "interior", "crowd"}, "description": "create_scene 场景模板"}
-		properties["title"] = map[string]any{"type": "string", "maxLength": cloudAgentPrevisTextLimit, "description": "create_scene 场景与节点标题"}
+		properties["title"] = map[string]any{"type": "string", "maxLength": previsagent.TextLimit, "description": "create_scene 场景与节点标题"}
 		properties["patch"] = map[string]any{
 			"type": "object", "description": "apply_patch 补丁，只含 operations（1–32 项受限语义操作）",
-			"properties":           map[string]any{"operations": map[string]any{"type": "array", "minItems": 1, "maxItems": cloudAgentPrevisMaxOperations, "items": cloudAgentPrevisPatchOperationSchema()}},
+			"properties":           map[string]any{"operations": map[string]any{"type": "array", "minItems": 1, "maxItems": previsagent.MaxOperations, "items": previsagent.PatchOperationSchema()}},
 			"required":             []string{"operations"},
 			"additionalProperties": false,
 		}
@@ -208,7 +243,7 @@ func cloudAgentDirectorResolveScene(doc map[string]any, args cloudAgentDirectorA
 	if sceneID == "" {
 		return nil, "", nil
 	}
-	scene, ok := findPrevisScene(scenes, sceneID)
+	scene, ok := previsagent.FindScene(scenes, sceneID)
 	if !ok {
 		return nil, "", BadAuthRequest("导演场景不存在或不属于当前画布")
 	}
@@ -234,7 +269,7 @@ func cloudAgentDirectorRead(repo *repository.Repository, userID, canvasID string
 	if err != nil {
 		return nil, err
 	}
-	_, doc, err := cloudAgentPrevisCanvas(repo, userID, canvasID)
+	_, doc, err := previsagent.Canvas(repo, userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +288,7 @@ func cloudAgentDirectorRead(repo *repository.Repository, userID, canvasID string
 	}
 	encoded, _ := json.Marshal(payload)
 	read.Function.Arguments = string(encoded)
-	result, err := cloudAgentPrevisSceneRead(repo, userID, canvasID, read)
+	result, err := cloudAgentPrevisAdapter.SceneRead(repo, userID, canvasID, previsagent.Call{ID: read.ID, Arguments: read.Function.Arguments})
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +303,7 @@ func cloudAgentDirectorRead(repo *repository.Repository, userID, canvasID string
 }
 
 type cloudAgentDirectorPlan struct {
-	Mutation *cloudAgentPrevisMutationPlan
+	Mutation *previsagent.MutationPlan
 	Args     cloudAgentDirectorArgs
 	NodeID   string
 	SceneID  string
@@ -327,21 +362,21 @@ func prepareCloudAgentDirectorCreate(repo *repository.Repository, userID, canvas
 	if title == "" {
 		title = "导演场景"
 	}
-	canvas, doc, err := cloudAgentPrevisCanvas(repo, userID, canvasID)
+	canvas, doc, err := previsagent.Canvas(repo, userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
-	createArgs, _ := json.Marshal(cloudAgentPrevisSceneCreateArgs{CanvasSnapshotHash: cloudAgentCanvasHash(doc), SceneID: sceneID, Title: title, TemplateID: args.Template})
+	createArgs, _ := json.Marshal(previsagent.SceneCreateArgs{CanvasSnapshotHash: cloudAgentCanvasHash(doc), SceneID: sceneID, Title: title, TemplateID: args.Template})
 	inner := cloudAgentCall{ID: call.ID}
 	inner.Function.Name, inner.Function.Arguments = cloudAgentDirectorTool, string(createArgs)
-	plan, err := prepareCloudAgentPrevisSceneCreate(repo, userID, canvasID, inner)
+	plan, err := cloudAgentPrevisAdapter.PrepareSceneCreate(repo, userID, canvasID, previsagent.Call{ID: inner.ID, Arguments: inner.Function.Arguments})
 	if err != nil {
 		return nil, err
 	}
 	if plan.Canvas.Revision != canvas.Revision {
 		return nil, creationConflict("画布已变化，本次未创建导演场景；请重新读取")
 	}
-	scene, _ := findPrevisScene(creationMaps(plan.Document["previsScenes"]), sceneID)
+	scene, _ := previsagent.FindScene(creationMaps(plan.Document["previsScenes"]), sceneID)
 	nodeID, shotID, err := cloudAgentDirectorEnsureWorkstation(plan.Document, scene, args.NodeID, title)
 	if err != nil {
 		return nil, err
@@ -364,7 +399,7 @@ func prepareCloudAgentDirectorPatch(repo *repository.Repository, userID, canvasI
 	if err := agenttool.DecodeJSONObject(string(args.Patch), &patch); err != nil {
 		return nil, cloudAgentFieldError("patch", "invalid_value", "patch 只能包含 operations 数组")
 	}
-	_, doc, err := cloudAgentPrevisCanvas(repo, userID, canvasID)
+	_, doc, err := previsagent.Canvas(repo, userID, canvasID)
 	if err != nil {
 		return nil, err
 	}
@@ -382,7 +417,7 @@ func prepareCloudAgentDirectorPatch(repo *repository.Repository, userID, canvasI
 	encoded, _ := json.Marshal(map[string]any{"snapshotHash": args.ExpectedSceneHash, "sceneId": sceneID, "operations": patch.Operations})
 	inner := cloudAgentCall{ID: call.ID}
 	inner.Function.Name, inner.Function.Arguments = cloudAgentDirectorTool, string(encoded)
-	plan, err := prepareCloudAgentPrevisApplyPatch(repo, userID, canvasID, inner)
+	plan, err := cloudAgentPrevisAdapter.PrepareApplyPatch(repo, userID, canvasID, previsagent.Call{ID: inner.ID, Arguments: inner.Function.Arguments})
 	if err != nil {
 		var fieldErr *cloudAgentFieldArgumentError
 		if errors.As(err, &fieldErr) && fieldErr.Field == "snapshotHash" {
@@ -391,7 +426,7 @@ func prepareCloudAgentDirectorPatch(repo *repository.Repository, userID, canvasI
 		return nil, err
 	}
 	plan.Operation = "director_apply_patch"
-	updated, _ := findPrevisScene(creationMaps(plan.Document["previsScenes"]), sceneID)
+	updated, _ := previsagent.FindScene(creationMaps(plan.Document["previsScenes"]), sceneID)
 	shotID := args.ShotID
 	if shotID == "" {
 		shotID = stringValue(updated["activeShotId"])
@@ -424,7 +459,7 @@ func cloudAgentDirectorEnsureWorkstation(doc map[string]any, scene map[string]an
 	for _, node := range nodes {
 		metadata, _ := node["metadata"].(map[string]any)
 		if stringValue(metadata["workflowKind"]) == "shot" {
-			shotIndex = int(math.Max(float64(shotIndex), numberValue(metadata["shotIndex"], 0)+1))
+			shotIndex = int(math.Max(float64(shotIndex), previs.NumberValue(metadata["shotIndex"], 0)+1))
 		}
 	}
 	x, y := cloudAgentDirectorWorkstationPosition(nodes)
@@ -442,9 +477,9 @@ func cloudAgentDirectorWorkstationPosition(nodes []map[string]any) (float64, flo
 	right, y := math.Inf(-1), 80.0
 	for _, node := range nodes {
 		position, _ := node["position"].(map[string]any)
-		x := numberValue(position["x"], 0)
-		if edge := x + numberValue(node["width"], 340); edge > right {
-			right, y = edge, math.Max(80, numberValue(position["y"], 80))
+		x := previs.NumberValue(position["x"], 0)
+		if edge := x + previs.NumberValue(node["width"], 340); edge > right {
+			right, y = edge, math.Max(80, previs.NumberValue(position["y"], 80))
 		}
 	}
 	if math.IsInf(right, -1) {
@@ -487,11 +522,11 @@ func applyCloudAgentDirectorMutation(repo *repository.Repository, userID, canvas
 			"revision":  mutation.Canvas.Revision,
 			"committed": true, "directorOpened": true, "summary": cloudAgentDirectorApprovalPreview(plan).Description,
 		}
-		if scene, ok := findPrevisScene(creationMaps(mutation.Document["previsScenes"]), plan.SceneID); ok {
+		if scene, ok := previsagent.FindScene(creationMaps(mutation.Document["previsScenes"]), plan.SceneID); ok {
 			result["sceneHash"] = creationHash(scene)
-			if reviews := cloudAgentPrevisShotReviews(scene); len(reviews) > 0 {
+			if reviews := previsagent.ShotReviews(scene); len(reviews) > 0 {
 				result["review"] = reviews
-				result["reviewGuide"] = cloudAgentPrevisReviewGuide
+				result["reviewGuide"] = previsagent.ReviewGuide
 			}
 		}
 		committedPlan = plan

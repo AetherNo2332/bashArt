@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 )
 
 func feedbackResult(t *testing.T, state *cloudAgentRuntime, call cloudAgentCall, result any, err error) map[string]any {
@@ -119,7 +120,7 @@ func TestAgentFeedbackExamplesKeepSlotsTypesAndFields(t *testing.T) {
 func TestAgentFeedbackStoryboardInvalidRowsAreReportedAtomically(t *testing.T) {
 	rows := []map[string]any{{"id": "r1", "dialogue": "keep"}, {"id": "r2", "dialogue": "keep"}}
 	before, _ := json.Marshal(rows)
-	_, _, err := cloudAgentPlanStoryboardRows(workflowDocument(), rows, cloudAgentStoryboardEditArgs{
+	_, _, err := storyboardAdapter().PlanRows(workflowDocument(), rows, storyboardagent.EditArgs{
 		Action: "update", RowIDs: []string{"r1", "bad-a", "r1", "bad-b", "bad-a"}, Patch: map[string]any{"dialogue": "replace"},
 	}, "user", "call")
 	if err == nil {

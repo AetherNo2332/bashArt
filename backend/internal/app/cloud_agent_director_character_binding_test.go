@@ -5,12 +5,13 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	previsagent "yingce/backend/internal/canvas/agentadapter/previs"
 )
 
 func directorBindingPatchCall(t *testing.T, payload, id string, operation map[string]any) cloudAgentCall {
 	t.Helper()
 	doc := mustCreationDocument(t, payload)
-	scene, ok := findPrevisScene(creationMaps(doc["previsScenes"]), "scene")
+	scene, ok := previsagent.FindScene(creationMaps(doc["previsScenes"]), "scene")
 	if !ok {
 		t.Fatal("fixture scene missing")
 	}
@@ -53,7 +54,7 @@ func TestDirectorCharacterBindingMissingFieldIsCorrectable(t *testing.T) {
 func TestDirectorCharacterBindingAcceptsReadView(t *testing.T) {
 	s, db, run := piAgentTestFixture(t)
 	node := seedCloudAgentCharacter(t, db, run.CanvasID)
-	scene, err := cloudAgentPrevisSceneCreateTemplate(cloudAgentPrevisSceneCreateArgs{SceneID: "scene", Title: "客厅", TemplateID: "empty"})
+	scene, err := previsagent.SceneCreateTemplate(previsagent.SceneCreateArgs{SceneID: "scene", Title: "客厅", TemplateID: "empty"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,5 +18,10 @@
     "from": "internal/app/cloud_agent_pi_bridge.go:signature:PiModelStepRequest.Canonical",
     "to": "internal/app/cloud_agent_pi_model_step.go:signature:PiModelStepRequest.Canonical",
     "reason": "Step 7 删除旧桥接与混合文件，保留 app 宿主类型和参数校验，职责归入既有文件，原规则与额度保持不变"
+  },
+  {
+    "from": "internal/app/cloud_agent_previs.go:func:cloudAgentPrevisPreview:complexity",
+    "to": "internal/canvas/agentadapter/previs/scene.go:func:Adapter.preview:complexity",
+    "reason": "Step 8 将预演读取与预览规则迁入 canvas 适配器，保留原分支与复杂度额度"
   }
 ]

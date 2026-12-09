@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 
 	"yingce/backend/internal/model"
 )
@@ -51,7 +52,7 @@ func TestAgentResourceScope(t *testing.T) {
 		}
 		nodes := creationMaps(docMap["nodes"])
 		cloudAgentNodeMetadata(nodes[0])["assetId"] = asset.ID
-		docMap["nodes"] = mapsAsAny(nodes)
+		docMap["nodes"] = storyboardagent.MapsAsAny(nodes)
 		if err := s.repo.UpsertCanvasDocument(canvasRow, docMap); err != nil {
 			t.Fatal(err)
 		}

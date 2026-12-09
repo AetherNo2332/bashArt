@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	"yingce/backend/internal/model"
 )
 
@@ -14,14 +15,14 @@ func TestStoryboardRevisionTracksDatabaseCharacterVersionAndRepresentation(t *te
 	current, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	doc["referenceFieldsVersion"] = float64(1)
 	doc["nodes"] = append(creationMaps(doc["nodes"]), character)
-	_, board, _, _ := storyboardNodeFromDocument(doc, "storyboard-1")
+	_, board, _, _ := storyboardagent.NodeFromDocument(doc, "storyboard-1")
 	board["referenceNodeIds"] = []any{"character-card"}
 	if err := saveCloudAgentDocument(s.repo, current, doc, policy); err != nil {
 		t.Fatal(err)
 	}
 	read := func() map[string]any {
 		t.Helper()
-		r, err := cloudAgentReadStoryboard(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_read_storyboard", "character-read", map[string]any{"nodeId": "storyboard-1", "view": "summary"}))
+		r, err := storyboardAdapter().ReadStoryboard(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_read_storyboard", "character-read", map[string]any{"nodeId": "storyboard-1", "view": "summary"}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,7 +33,7 @@ func TestStoryboardRevisionTracksDatabaseCharacterVersionAndRepresentation(t *te
 		t.Fatal(err)
 	}
 	args := map[string]any{"snapshotHash": base["snapshotHash"], "storyboardRevision": base["storyboardRevision"], "nodeId": "storyboard-1", "action": "update", "rowId": rows[0]["id"], "patch": map[string]any{"dialogue": "based on version 2"}}
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "stale-db-version", args), policy); err == nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "stale-db-version", args), policy); err == nil {
 		t.Fatal("DB-only current version switch bypassed dependency conflict")
 	}
 	current, _, doc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
@@ -59,7 +60,7 @@ func TestStoryboardRevisionTracksDatabaseCharacterVersionAndRepresentation(t *te
 		t.Fatal(err)
 	}
 	args["snapshotHash"], args["storyboardRevision"] = base["snapshotHash"], base["storyboardRevision"]
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "stale-representation", args), policy); err == nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "stale-representation", args), policy); err == nil {
 		t.Fatal("DB-only actual image change bypassed dependency conflict")
 	}
 }
@@ -82,12 +83,12 @@ func TestStoryboardRevisionAllowsUnrelatedLayoutButRejectsDependencies(t *testin
 	mutate(func(doc map[string]any) {
 		doc["referenceFieldsVersion"] = float64(1)
 		doc["nodes"] = append(creationMaps(doc["nodes"]), map[string]any{"id": "asset", "type": "image", "metadata": map[string]any{"prompt": "original"}}, map[string]any{"id": "unrelated", "type": "text", "position": map[string]any{"x": 0.0, "y": 0.0}})
-		_, board, _, _ := storyboardNodeFromDocument(doc, "storyboard-1")
+		_, board, _, _ := storyboardagent.NodeFromDocument(doc, "storyboard-1")
 		board["referenceNodeIds"] = []any{"asset"}
 	})
 	read := func() map[string]any {
 		t.Helper()
-		result, err := cloudAgentReadStoryboard(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_read_storyboard", "read", map[string]any{"nodeId": "storyboard-1", "view": "summary"}))
+		result, err := storyboardAdapter().ReadStoryboard(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_read_storyboard", "read", map[string]any{"nodeId": "storyboard-1", "view": "summary"}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,11 +107,11 @@ func TestStoryboardRevisionAllowsUnrelatedLayoutButRejectsDependencies(t *testin
 		}
 	})
 	args := map[string]any{"snapshotHash": base["snapshotHash"], "nodeId": "storyboard-1", "action": "update", "rowId": rows[0]["id"], "patch": map[string]any{"dialogue": "scoped update"}}
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "legacy-conflict", args), policy); err == nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "legacy-conflict", args), policy); err == nil {
 		t.Fatal("full snapshot guard was disabled")
 	}
 	args["storyboardRevision"] = base["storyboardRevision"]
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "scoped", args), policy); err != nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "scoped", args), policy); err != nil {
 		t.Fatal(err)
 	}
 	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
@@ -119,7 +120,7 @@ func TestStoryboardRevisionAllowsUnrelatedLayoutButRejectsDependencies(t *testin
 	}
 	for _, change := range []func(map[string]any){
 		func(doc map[string]any) {
-			_, _, rows, _ := storyboardNodeFromDocument(doc, "storyboard-1")
+			_, _, rows, _ := storyboardagent.NodeFromDocument(doc, "storyboard-1")
 			rows[1]["dialogue"] = "human edit"
 		},
 		func(doc map[string]any) {
@@ -135,7 +136,7 @@ func TestStoryboardRevisionAllowsUnrelatedLayoutButRejectsDependencies(t *testin
 		args["snapshotHash"], args["storyboardRevision"] = base["snapshotHash"], base["storyboardRevision"]
 		before, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
 		beforeJSON := mustAppCanvasJSON(t, s.repo, before)
-		if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "must-conflict", args), policy); err == nil {
+		if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "must-conflict", args), policy); err == nil {
 			t.Fatal("scoped revision ignored a real dependency change")
 		}
 		after, _ := s.repo.CanvasProjectForUser("user", canvas.ID)
@@ -154,7 +155,7 @@ func TestStoryboardRevisionAllowsUnrelatedLayoutButRejectsDependencies(t *testin
 				kept = append(kept, n)
 			}
 		}
-		doc["nodes"] = mapsAsAny(kept)
+		doc["nodes"] = storyboardagent.MapsAsAny(kept)
 	})
 	mutate(func(doc map[string]any) {
 		var restored map[string]any
@@ -163,7 +164,7 @@ func TestStoryboardRevisionAllowsUnrelatedLayoutButRejectsDependencies(t *testin
 	})
 	latest := read()
 	args["snapshotHash"], args["storyboardRevision"] = latest["snapshotHash"], base["storyboardRevision"]
-	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "old-incarnation", args), policy); err == nil {
+	if _, err := storyboardAdapter().ApplyMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "canvas_edit_storyboard", "old-incarnation", args), policy); err == nil {
 		t.Fatal("retired storyboard incarnation accepted")
 	}
 }

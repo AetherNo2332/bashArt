@@ -3,14 +3,15 @@ package app
 import (
 	"fmt"
 	"testing"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 )
 
 func TestCloudAgentStructuredEditableRows(t *testing.T) {
 	row := map[string]any{"durationSeconds": 5.0, "plotDescription": "Editorial shot", "mustHave": []any{"costume"}, "optionalDetails": []any{"smoke"}, "characters": []any{map[string]any{"characterName": "Alice", "characterImageNodeId": "image-1"}}, "assetBindings": []any{map[string]any{"nodeId": "image-1", "role": "character", "priority": 1.0}}, "imagePromptTemplateVariables": map[string]any{"subject": "Alice"}}
-	if err := validateCloudAgentStoryboardRow(row, true); err != nil {
+	if err := storyboardagent.ValidateRow(row, true); err != nil {
 		t.Fatal(err)
 	}
-	properties := cloudAgentStoryboardPatchSchema()["properties"].(map[string]any)
+	properties := storyboardagent.PatchSchema()["properties"].(map[string]any)
 	if properties["plotDescription"] == nil || properties["assets"] == nil || properties["mustHave"] != nil || properties["characters"] != nil {
 		t.Fatal("storyboard tool schema must expose compact narrative and asset fields only")
 	}
@@ -69,11 +70,11 @@ func TestCloudAgentStructuredReadIncludesEditableCollections(t *testing.T) {
 func TestCloudAgentStructuredRowReferenceSemantics(t *testing.T) {
 	doc := map[string]any{"nodes": []any{map[string]any{"id": "image-1", "type": "image"}, map[string]any{"id": "audio-1", "type": "audio"}, map[string]any{"id": "text-1", "type": "text"}}}
 	for _, patch := range []map[string]any{{"characters": []any{map[string]any{"characterName": "Alice", "characterImageNodeId": "text-1"}}}, {"assetBindings": []any{map[string]any{"nodeId": "audio-1", "role": "environment", "priority": 1.0}}}, {"assetBindings": []any{map[string]any{"nodeId": "missing", "role": "character", "priority": 1.0}}}, {"sourceStartMs": 100.0, "sourceEndMs": 10.0}} {
-		if err := validateCloudAgentStoryboardReferences(doc, patch); err == nil {
+		if err := storyboardagent.ValidateReferences(doc, patch); err == nil {
 			t.Fatalf("invalid reference accepted: %#v", patch)
 		}
 	}
-	if err := validateCloudAgentStoryboardReferences(doc, map[string]any{"assetBindings": []any{map[string]any{"nodeId": "image-1", "role": "character", "priority": 1.0}}}); err != nil {
+	if err := storyboardagent.ValidateReferences(doc, map[string]any{"assetBindings": []any{map[string]any{"nodeId": "image-1", "role": "character", "priority": 1.0}}}); err != nil {
 		t.Fatal(err)
 	}
 	table := map[string]any{"textColumns": []any{map[string]any{"id": "col-1", "label": "Text"}}}

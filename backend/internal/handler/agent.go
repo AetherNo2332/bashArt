@@ -15,18 +15,18 @@ import (
 )
 
 // Agent orchestration is durable; the browser stream never drives execution.
-func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
-	scoped := r.Group("", agentTargetScopeGuard(svc))
-	RegisterAgentMessageQueueRoutes(scoped, svc, runtime)
-	registerAgentConversationRoutes(scoped, svc)
+func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader, ports AgentPorts) {
+	scoped := r.Group("", agentTargetScopeGuard(ports.Identity, ports.Scope))
+	RegisterAgentMessageQueueRoutes(scoped, ports.Identity, ports.Queue, ports.UISettings, runtime)
+	registerAgentConversationRoutes(scoped, svc, ports.Scope)
 	registerAgentSettingsRoutes(r, svc)
-	registerAgentRunRoutes(scoped, svc, runtime)
+	registerAgentRunRoutes(scoped, svc, runtime, ports.Scope)
 	registerAgentApprovalRoutes(scoped, svc)
 	registerAgentEventStreamRoute(scoped, svc)
 }
 
 // registerAgentConversationRoutes 会话归档、列表与按会话列出运行。
-func registerAgentConversationRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentConversationRoutes(r *gin.RouterGroup, svc *service.Service, scope AgentScopePort) {
 	r.DELETE("/agent/conversations/:id", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -50,7 +50,7 @@ func registerAgentConversationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		selector, provided, err := normalizedAgentTargetScope(c, svc, user.ID)
+		selector, provided, err := normalizedAgentTargetScope(c, scope, user.ID)
 		if err != nil {
 			failService(c, err)
 			return
@@ -162,8 +162,8 @@ func registerAgentSettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 // registerAgentRunRoutes 创建运行与追加消息、插话、切换权限、读取、取消与撤销。
-func registerAgentRunRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
-	create := createAgentRunHandler(svc, runtime)
+func registerAgentRunRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader, scope AgentScopePort) {
+	create := createAgentRunHandler(svc, runtime, scope)
 	r.POST("/agent/runs", create)
 	// Each additional message starts a new immutable turn and returns its ID.
 	r.POST("/agent/runs/:id/messages", create)
@@ -172,7 +172,7 @@ func registerAgentRunRoutes(r *gin.RouterGroup, svc *service.Service, runtime Ru
 }
 
 // createAgentRunHandler 新建运行和追加消息共用：限流、严格解码单个 JSON 对象，并检查 Agent 是否可用。
-func createAgentRunHandler(svc *service.Service, runtime RuntimePolicyReader) gin.HandlerFunc {
+func createAgentRunHandler(svc *service.Service, runtime RuntimePolicyReader, scope AgentScopePort) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -191,7 +191,7 @@ func createAgentRunHandler(svc *service.Service, runtime RuntimePolicyReader) gi
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		if err := normalizeAgentRequestScopeFromQuery(c, svc, user.ID, &req); err != nil {
+		if err := normalizeAgentRequestScopeFromQuery(c, scope, user.ID, &req); err != nil {
 			failService(c, err)
 			return
 		}

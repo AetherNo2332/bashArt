@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	agenttool "yingce/backend/internal/agent/tool"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 	"yingce/backend/internal/repository"
 )
 
@@ -16,12 +17,12 @@ type cloudAgentTextReadArgs struct {
 
 func cloudAgentTextSource(doc map[string]any, args cloudAgentTextReadArgs) (string, string, error) {
 	if args.RowID != "" {
-		_, _, rows, err := storyboardNodeFromDocument(doc, args.NodeID)
+		_, _, rows, err := storyboardagent.NodeFromDocument(doc, args.NodeID)
 		if err != nil {
 			return "", "", err
 		}
 		index := cloudAgentNodeIndex(rows, args.RowID)
-		if index < 0 || !cloudAgentStoryboardTextField(args.Field) {
+		if index < 0 || !storyboardagent.TextField(args.Field) {
 			return "", "", BadAuthRequest("分镜续读需要真实 rowId 和文本字段 field")
 		}
 		text, _ := rows[index][args.Field].(string)

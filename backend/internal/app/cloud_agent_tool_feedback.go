@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
 )
 
 func cloudAgentNodeStyleField(name string) bool {
@@ -159,13 +160,13 @@ func cloudAgentStoryboardArgumentExample(args map[string]any) map[string]any {
 		example["rowId"] = "<rowId>"
 		return example
 	case "append":
-		patch := cloudAgentPatchExample(args["patch"], cloudAgentStoryboardRowSchema())
+		patch := cloudAgentPatchExample(args["patch"], storyboardagent.RowSchema())
 		if patch == nil {
 			return nil
 		}
 		example["patch"] = patch
 	case "update":
-		patch := cloudAgentPatchExample(args["patch"], cloudAgentStoryboardPatchSchema())
+		patch := cloudAgentPatchExample(args["patch"], storyboardagent.PatchSchema())
 		if patch == nil {
 			return nil
 		}

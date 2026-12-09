@@ -106,30 +106,6 @@
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
-      "id": "internal/handler/agent_conversation_scope.go:agentTargetScopeGuard",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_conversation_scope.go:normalizeAgentRequestScopeFromQuery",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_conversation_scope.go:normalizedAgentTargetScope",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_message_queue.go:RegisterAgentMessageQueueRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_message_queue.go:registerAgentConversationQueueRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/agent_message_queue.go:registerAgentUISettingsRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
       "id": "internal/handler/announcement.go:RegisterAnnouncementRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
