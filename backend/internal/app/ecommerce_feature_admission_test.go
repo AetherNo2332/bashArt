@@ -10,6 +10,7 @@ import (
 
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 
 	"gorm.io/gorm"
 )
@@ -17,7 +18,7 @@ import (
 func ecommerceCreationTestService(t *testing.T) (*Service, *gorm.DB, string, CreationGuard) {
 	t.Helper()
 	s, db, id, guard := creationTestService(t)
-	features := defaultFeatureAvailability()
+	features := platform.DefaultFeatureAvailability()
 	features.EcommerceEnabled, features.EcommerceVideoEnabled = true, true
 	features.ImageWorkbenchEnabled, features.VideoWorkbenchEnabled = true, true
 	saveAdmissionFeatures(t, s, features)
@@ -37,18 +38,18 @@ func saveAdmissionFeatures(t *testing.T, s *Service, value FeatureAvailability) 
 
 func TestEcommerceFeatureAliasesAndJSONSchema(t *testing.T) {
 	s, _ := newFeatureAvailabilityTestService(t)
-	features := defaultFeatureAvailability()
+	features := platform.DefaultFeatureAvailability()
 	features.EcommerceEnabled, features.EcommerceVideoEnabled = true, true
 	saveAdmissionFeatures(t, s, features)
 	for _, feature := range []string{FeatureEcommerce, FeatureEcommerceVideo} {
-		if enabled, err := s.FeatureEnabled(feature); err != nil || !enabled {
+		if enabled, err := s.Platform().FeatureEnabled(feature); err != nil || !enabled {
 			t.Fatalf("feature %q = %v, %v", feature, enabled, err)
 		}
 	}
-	if _, err := s.FeatureEnabled("Ecommerce"); err == nil {
+	if _, err := s.Platform().FeatureEnabled("Ecommerce"); err == nil {
 		t.Fatal("feature names must use the canonical case")
 	}
-	public, err := s.FeatureAvailability()
+	public, err := s.Platform().FeatureAvailability()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestEcommerceTaskAdmissionUsesOwnedProjectAndMediaKind(t *testing.T) {
 		{name: "planning_without_media", taskType: "canvas_text", projectID: project.ID, ecommerce: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			features := defaultFeatureAvailability()
+			features := platform.DefaultFeatureAvailability()
 			features.EcommerceEnabled, features.ImageWorkbenchEnabled = tc.ecommerce, tc.image
 			features.VideoWorkbenchEnabled, features.EcommerceVideoEnabled = tc.video, tc.ecommerceVideo
 			saveAdmissionFeatures(t, s, features)
@@ -117,7 +118,7 @@ func TestEcommerceDisabledWritesKeepHistoryAndManualRetryGate(t *testing.T) {
 	if err := db.Create(task).Error; err != nil {
 		t.Fatal(err)
 	}
-	saveAdmissionFeatures(t, s, defaultFeatureAvailability())
+	saveAdmissionFeatures(t, s, platform.DefaultFeatureAvailability())
 	checks := []func() error{
 		func() error { _, err := s.CreateEcommerceProject("user"); return err },
 		func() error {
@@ -177,7 +178,7 @@ func TestEcommerceAcceptedResultPersistenceAndCancellationStayOpen(t *testing.T)
 	if err := db.Create(task).Error; err != nil {
 		t.Fatal(err)
 	}
-	saveAdmissionFeatures(t, s, defaultFeatureAvailability())
+	saveAdmissionFeatures(t, s, platform.DefaultFeatureAvailability())
 	platform, _ := ecommerceagent.PlatformFor("淘宝")
 	brief := ecommerceagent.Brief{Category: "耳机"}
 	analysis := ecommerceagent.Analysis{Brief: brief, Recommendations: ecommerceagent.MockStyleRecommendations(brief, platform, "main", 3, "1:1")}

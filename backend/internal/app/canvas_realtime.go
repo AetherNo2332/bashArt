@@ -56,7 +56,7 @@ func (h canvasHost) CanvasQuotaCheck(userID string) (func(*repository.Repository
 	if h.svc == nil {
 		return func(*repository.Repository, bool, int64) error { return nil }, nil
 	}
-	policy, err := h.svc.RuntimePolicy()
+	policy, err := h.svc.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +73,7 @@ func (h canvasHost) StructuredQuota(userID, kind string, creating bool, deltaByt
 	if h.svc == nil {
 		return nil
 	}
-	policy, err := h.svc.RuntimePolicy()
+	policy, err := h.svc.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}
@@ -88,7 +88,7 @@ func (h canvasHost) StructuredReplacementQuota(userID, kind string, count int, b
 	if h.svc == nil {
 		return nil
 	}
-	policy, err := h.svc.RuntimePolicy()
+	policy, err := h.svc.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}

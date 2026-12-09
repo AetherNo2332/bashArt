@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	protocolcontract "yingce/backend/internal/protocol"
 	"yingce/backend/internal/provider/text"
@@ -24,7 +25,7 @@ func textThinkingWire(ctx context.Context, interfaceType string, agent bool) str
 	if wire != "" {
 		return wire
 	}
-	if adapter, ok := declarativeProtocolAdapterForContext(ctx, interfaceType); ok {
+	if adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, interfaceType); ok {
 		summary := adapter.Metadata().Create
 		if agent {
 			summary = adapter.Metadata().Agent

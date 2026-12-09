@@ -5,10 +5,10 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	registerEcommerceSkillInstallRoutes(r, svc)
 	registerEcommerceSkillCatalogRoutes(r, svc)
-	registerEcommerceTaskSettingRoutes(r, svc)
+	registerEcommerceTaskSettingRoutes(r, svc, runtime)
 	registerEcommerceOrchestrationRoutes(r, svc)
 	registerEcommerceCreativeRoutes(r, svc)
 	registerEcommerceKnowledgeRoutes(r, svc)

@@ -15,12 +15,12 @@ import (
 )
 
 // Agent orchestration is durable; the browser stream never drives execution.
-func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	scoped := r.Group("", agentTargetScopeGuard(svc))
-	RegisterAgentMessageQueueRoutes(scoped, svc)
+	RegisterAgentMessageQueueRoutes(scoped, svc, runtime)
 	registerAgentConversationRoutes(scoped, svc)
 	registerAgentSettingsRoutes(r, svc)
-	registerAgentRunRoutes(scoped, svc)
+	registerAgentRunRoutes(scoped, svc, runtime)
 	registerAgentApprovalRoutes(scoped, svc)
 	registerAgentEventStreamRoute(scoped, svc)
 }
@@ -162,24 +162,24 @@ func registerAgentSettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 // registerAgentRunRoutes 创建运行与追加消息、插话、切换权限、读取、取消与撤销。
-func registerAgentRunRoutes(r *gin.RouterGroup, svc *service.Service) {
-	create := createAgentRunHandler(svc)
+func registerAgentRunRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
+	create := createAgentRunHandler(svc, runtime)
 	r.POST("/agent/runs", create)
 	// Each additional message starts a new immutable turn and returns its ID.
 	r.POST("/agent/runs/:id/messages", create)
-	registerAgentRunControlRoutes(r, svc)
+	registerAgentRunControlRoutes(r, svc, runtime)
 	registerAgentRunStateRoutes(r, svc)
 }
 
 // createAgentRunHandler 新建运行和追加消息共用：限流、严格解码单个 JSON 对象，并检查 Agent 是否可用。
-func createAgentRunHandler(svc *service.Service) gin.HandlerFunc {
+func createAgentRunHandler(svc *service.Service, runtime RuntimePolicyReader) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 			return
 		}
@@ -218,14 +218,14 @@ func createAgentRunHandler(svc *service.Service) gin.HandlerFunc {
 }
 
 // registerAgentRunControlRoutes 运行中的插话与执行权限切换。
-func registerAgentRunControlRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentRunControlRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	r.POST("/agent/runs/:id/interjections", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 			return
 		}
@@ -270,7 +270,7 @@ func registerAgentRunControlRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "agent-permission:"+user.ID, policy.Request.CanvasWritePerMinute, time.Minute) {
 			return
 		}

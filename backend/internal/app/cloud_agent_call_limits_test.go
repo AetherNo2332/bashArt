@@ -8,13 +8,14 @@ import (
 	"testing"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
 func TestAgentCallLimitsPolicyPersistenceDefaultsAndReset(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	actor := &model.User{ID: "admin", Role: model.UserRoleAdmin}
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	if policy.Task.AgentMaxToolCallsPerStep != 8 || policy.Task.AgentMaxReadToolCallsPerRun != 32 || policy.Task.AgentMaxStepsPerRun != 0 {
 		t.Fatalf("unexpected defaults: %+v", policy.Task)
 	}
@@ -40,14 +41,14 @@ func TestAgentCallLimitsPolicyPersistenceDefaultsAndReset(t *testing.T) {
 	policy.Task.AgentMaxToolCallsPerStep = 11
 	policy.Task.AgentMaxReadToolCallsPerRun = 53
 	policy.Task.AgentMaxStepsPerRun = 4
-	if _, err := s.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := s.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
 	limits, err = s.cloudAgentStepLimits()
 	if err != nil || limits.CallLimits != (cloudAgentCallLimits{ToolCallsPerStep: 11, ReadCallsPerRun: 53, StepsPerRun: 4, MutationCallsPerStep: 1}) {
 		t.Fatalf("saved policy not effective: %+v err=%v", limits, err)
 	}
-	if _, err := s.ResetRuntimePolicySetting(actor); err != nil {
+	if _, err := s.Platform().ResetRuntimePolicySetting(actor); err != nil {
 		t.Fatal(err)
 	}
 	limits, err = s.cloudAgentStepLimits()
@@ -58,11 +59,11 @@ func TestAgentCallLimitsPolicyPersistenceDefaultsAndReset(t *testing.T) {
 
 func TestAgentCallLimitsModelEnvelopeContainsEffectiveFacts(t *testing.T) {
 	s, _, run := piAgentTestLeasedFixture(t)
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Task.AgentMaxToolCallsPerStep = 3
 	policy.Task.AgentMaxReadToolCallsPerRun = 17
 	policy.Task.AgentMaxStepsPerRun = 5
-	if _, err := s.UpdateRuntimePolicySetting(&model.User{ID: "admin", Role: model.UserRoleAdmin}, policy); err != nil {
+	if _, err := s.Platform().UpdateRuntimePolicySetting(&model.User{ID: "admin", Role: model.UserRoleAdmin}, policy); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := s.PiAgentSnapshot("user", run.ID, run.LeaseOwner)
@@ -126,9 +127,9 @@ func TestAgentCallLimitsStepBudgetUsesStricterNonzeroLimit(t *testing.T) {
 func TestAgentCallLimitsNativeReadBudgetIsSharedAndIdempotent(t *testing.T) {
 	s, _, run, skill := nativeSkillLeasedFixture(t)
 	actor := &model.User{ID: "admin", Role: model.UserRoleAdmin}
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Task.AgentMaxReadToolCallsPerRun = 2
-	if _, err := s.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := s.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
 	request := PiSkillFileRequest{NativeName: skill.NativeName, Path: "SKILL.md", Limit: 1}
@@ -147,7 +148,7 @@ func TestAgentCallLimitsNativeReadBudgetIsSharedAndIdempotent(t *testing.T) {
 	}
 	// Raising the policy allows another page without starting a new run.
 	policy.Task.AgentMaxReadToolCallsPerRun = 3
-	if _, err := s.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := s.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
 	request.Offset = 2
@@ -221,9 +222,9 @@ func TestAgentCallLimitsNoToolTurnUsesRaisedBudget(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Task.AgentMaxStepsPerRun = 5
-	if _, err := s.UpdateRuntimePolicySetting(&model.User{ID: "admin", Role: model.UserRoleAdmin}, policy); err != nil {
+	if _, err := s.Platform().UpdateRuntimePolicySetting(&model.User{ID: "admin", Role: model.UserRoleAdmin}, policy); err != nil {
 		t.Fatal(err)
 	}
 	decision, err := s.PiNoToolTurn("user", run.ID, run.LeaseOwner, taskID)
@@ -276,9 +277,9 @@ func TestAgentCallLimitsReadBudgetWithoutDatabase(t *testing.T) {
 func TestAgentCallLimitsPiBatchRaiseLowerAndReplay(t *testing.T) {
 	s, db, run := piAgentTestLeasedFixture(t)
 	actor := &model.User{ID: "admin", Role: model.UserRoleAdmin}
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Task.AgentMaxToolCallsPerStep = 12
-	if _, err := s.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := s.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
 	calls := make([]cloudAgentCall, 9)
@@ -302,14 +303,14 @@ func TestAgentCallLimitsPiBatchRaiseLowerAndReplay(t *testing.T) {
 	}
 	batch := PiToolBatchRequest{TaskID: taskID, Calls: calls}
 	policy.Task.AgentMaxToolCallsPerStep = 2
-	if _, err := s.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := s.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.PiToolBatch("user", run.ID, run.LeaseOwner, batch); err == nil {
 		t.Fatal("batch exceeded configured limit")
 	}
 	policy.Task.AgentMaxToolCallsPerStep = 12
-	if _, err := s.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := s.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.PiToolBatch("user", run.ID, run.LeaseOwner, batch); err != nil {
@@ -320,7 +321,7 @@ func TestAgentCallLimitsPiBatchRaiseLowerAndReplay(t *testing.T) {
 		t.Fatal("admitted batch was not recoverable")
 	}
 	policy.Task.AgentMaxToolCallsPerStep = 1
-	if _, err := s.UpdateRuntimePolicySetting(actor, policy); err != nil {
+	if _, err := s.Platform().UpdateRuntimePolicySetting(actor, policy); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.PiToolBatch("user", run.ID, run.LeaseOwner, batch); err != nil {
@@ -334,9 +335,9 @@ func TestAgentCallLimitsPiBatchRaiseLowerAndReplay(t *testing.T) {
 
 func TestAgentCallLimitsPiModelCannotBypassAdminStepBudget(t *testing.T) {
 	s, db, run := piAgentTestLeasedFixture(t)
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Task.AgentMaxStepsPerRun = 1
-	if _, err := s.UpdateRuntimePolicySetting(&model.User{ID: "admin", Role: model.UserRoleAdmin}, policy); err != nil {
+	if _, err := s.Platform().UpdateRuntimePolicySetting(&model.User{ID: "admin", Role: model.UserRoleAdmin}, policy); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.repo.MutateCloudAgent("user", run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {

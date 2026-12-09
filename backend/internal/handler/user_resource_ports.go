@@ -28,7 +28,6 @@ type UserResourceReadPort interface {
 
 type UserResourceImportPort interface {
 	CurrentUserReader
-	RuntimePolicyReader
 	SyncResourceToArkPrivateAsset(context.Context, *model.User, string) (*service.ArkPrivateAssetSyncResult, error)
 	UploadResource(string, *multipart.FileHeader, string, int, int, int64, ...string) (*model.Resource, error)
 	ImportResourceURL(string, string, string, int, int, int64, ...string) (*model.Resource, error)

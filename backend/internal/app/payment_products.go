@@ -19,7 +19,7 @@ func (s *Service) TopupProducts(actor *model.User) ([]model.TopupProduct, error)
 	if actor == nil {
 		return nil, Unauthorized("请先登录")
 	}
-	creditsEnabled, err := s.FeatureEnabled(FeatureCredits)
+	creditsEnabled, err := s.Platform().FeatureEnabled(FeatureCredits)
 	if err != nil {
 		return nil, err
 	}

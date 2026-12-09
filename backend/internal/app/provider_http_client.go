@@ -1,7 +1,5 @@
 package app
 
-// Provider 出站 HTTP、multipart 与媒体字节读取。
-
 import (
 	"bytes"
 	"context"
@@ -18,7 +16,9 @@ import (
 	"time"
 
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/provider"
 )
 
@@ -300,11 +300,11 @@ func prepareProviderHTTPRequest(req *http.Request) (*http.Request, providerHTTPR
 	runtime.service = metadata.Service
 	runtime.channelID = metadata.ChannelID
 	runtime.channelProxyURL = metadata.ProxyURL
-	policy, err := metadata.Service.RuntimePolicy()
+	policy, err := metadata.Service.Platform().RuntimePolicy()
 	if err != nil {
 		return req, runtime, fmt.Errorf("读取生成资源限制失败：%w", err)
 	}
-	runtime.responseLimit = megabytes(policy.Resource.GeneratedFileMB)
+	runtime.responseLimit = kernel.Megabytes(policy.Resource.GeneratedFileMB)
 	if runtime.cacheManagement {
 		return req, runtime, nil
 	}
@@ -319,7 +319,7 @@ func prepareProviderHTTPRequest(req *http.Request) (*http.Request, providerHTTPR
 	if slotID == "" {
 		slotID = "custom:" + strings.ToLower(req.URL.Host)
 	}
-	release, concurrencyLimit, err := metadata.Service.AcquireChannelSlot(req.Context(), runtime.channelID, slotID, runtime.requestTimeout+time.Minute)
+	release, concurrencyLimit, err := metadata.Service.Platform().AcquireChannelSlot(req.Context(), runtime.channelID, slotID, runtime.requestTimeout+time.Minute)
 	metadata.ConcurrencyLimit = concurrencyLimit
 	req = req.WithContext(context.WithValue(req.Context(), providerAnalyticsKey{}, metadata))
 	runtime.release = release
@@ -366,7 +366,7 @@ func recordProviderChannelResult(ctx context.Context, runtime providerHTTPRuntim
 	if cause != nil {
 		failed = !errors.Is(cause, context.Canceled)
 	}
-	_ = runtime.service.RecordChannelResult(ctx, runtime.channelID, failed)
+	_ = runtime.service.Platform().RecordChannelResult(ctx, runtime.channelID, failed)
 }
 
 func providerRequestKindFromContext(ctx context.Context) string {
@@ -402,7 +402,7 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 	}
 	callLog := providerCallLogFor(req, metadata, startedAt, statusCode, status, errorCode, errorText, requestKind, responseBody)
 	channelSlotFailure := false
-	if code, message := ChannelSlotFailureDetails(requestErr); code != "" {
+	if code, message := platform.ChannelSlotFailureDetails(requestErr); code != "" {
 		channelSlotFailure = true
 		callLog.ErrorCode = code
 		callLog.Error = message
@@ -444,7 +444,7 @@ func providerCallLogFor(req *http.Request, metadata providerAnalyticsContext, st
 		APIFormat: apiFormat, Method: req.Method, Path: req.URL.Path, Model: metadata.Model,
 		Status: status, StatusCode: statusCode, DurationMs: time.Since(startedAt).Milliseconds(),
 		ErrorCode: errorCode, Error: errorText, ConcurrencyLimit: metadata.ConcurrencyLimit, UpstreamURL: req.URL.Scheme + "://" + req.URL.Host + req.URL.Path,
-		ProviderRequestID: metadata.ProviderRequestID, RequestContentType: req.Header.Get("Content-Type"), RequestBody: requestPayloadForLog(req), ResponseBody: SanitizeAPICallPayload(responseBody, ""),
+		ProviderRequestID: metadata.ProviderRequestID, RequestContentType: req.Header.Get("Content-Type"), RequestBody: platform.RequestPayloadForLog(req), ResponseBody: platform.SanitizeAPICallPayload(responseBody, ""),
 	}
 }
 

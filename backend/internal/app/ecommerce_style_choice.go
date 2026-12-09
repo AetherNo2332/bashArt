@@ -41,7 +41,7 @@ type ecommerceStyleSelection struct {
 // typed style is added to the recommendation as a new direction with its own
 // strategy, so planning reads it exactly like a recommended direction.
 func (s *Service) SelectEcommerceCreativeStyle(ctx context.Context, userID, recommendationID string, choice EcommerceStyleChoice) (*EcommerceCreativeDirectionSelection, error) {
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
 	}
 	choice.DirectionID, choice.Name, choice.Description = strings.TrimSpace(choice.DirectionID), strings.TrimSpace(choice.Name), strings.TrimSpace(choice.Description)

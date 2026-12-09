@@ -9,14 +9,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func registerTaskReadRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerTaskReadRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	r.GET("/task-media/:outputId", handleDirectOutputMediaState(svc))
 	r.GET("/tasks/:id", handleTaskDetailRoute(svc))
 	r.GET("/tasks/:id/media/:outputId/key", handleTaskMediaKeyRoute(svc))
 	r.GET("/tasks/:id/media-sync", handleTaskMediaScopes(svc))
 	r.GET("/tasks/:id/media-sync/:scope/:scopeId/backfill", handleTaskMediaSyncBatch(svc))
 	r.Match([]string{http.MethodGet, http.MethodPut}, "/tasks/:id/media-sync/:scope/:scopeId", handleTaskMediaSyncRule(svc))
-	r.Match([]string{http.MethodGet, http.MethodPost, http.MethodDelete}, "/tasks/:id/media/:outputId/mirror", handleTaskMediaMirror(svc))
+	r.Match([]string{http.MethodGet, http.MethodPost, http.MethodDelete}, "/tasks/:id/media/:outputId/mirror", handleTaskMediaMirror(svc, runtime))
 }
 
 func handleDirectOutputMediaState(svc *service.Service) gin.HandlerFunc {
@@ -109,7 +109,7 @@ func handleTaskMediaSyncRule(svc *service.Service) gin.HandlerFunc {
 	}
 }
 
-func handleTaskMediaMirror(svc *service.Service) gin.HandlerFunc {
+func handleTaskMediaMirror(svc *service.Service, runtime RuntimePolicyReader) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
 		if !sameSiteResourceRequest(c.Request) {
@@ -124,7 +124,7 @@ func handleTaskMediaMirror(svc *service.Service) gin.HandlerFunc {
 		taskID, outputID := c.Param("id"), c.Param("outputId")
 		var descriptor *assets.MediaDescriptor
 		if c.Request.Method == http.MethodPost {
-			policy, available := loadRuntimePolicy(c, svc)
+			policy, available := loadRuntimePolicy(c, runtime)
 			if !available {
 				return
 			}

@@ -61,7 +61,7 @@ func createCloudAgentStoryboardForTest(t *testing.T, s *Service, canvas *model.C
 			{"durationSeconds": 6.0, "videoMotionPrompt": "反派从屋顶跃下", "continuityOut": "主角转身看向屋顶"},
 		},
 	})
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestCloudAgentStoryboardEditPreservesRowsAndRenumbers(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
 	initialRows := createCloudAgentStoryboardForTest(t, s, canvas)
 	firstID, secondID := stringValue(initialRows[0]["id"]), stringValue(initialRows[1]["id"])
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

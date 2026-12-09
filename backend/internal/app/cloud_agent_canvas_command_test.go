@@ -138,7 +138,7 @@ func TestCanvasCommandNewAllocatesScopedIDAndCounter(t *testing.T) {
 	if canvasCommandInt(counters["submap-1__image"]) != 2 {
 		t.Fatalf("idCounters 未推进：%+v", counters)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestCanvasCommandNewAllocatesScopedIDAndCounter(t *testing.T) {
 func TestCanvasCommandEditLockAndStaleSnapshot(t *testing.T) {
 	s, db := canvasCommandFixture(t)
 	_, hash := canvasCommandReload(t, s)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestCanvasCommandDupSubmapRemapsInternalReferences(t *testing.T) {
 	if !reflect.DeepEqual(textRefs, []string{"submap-2__text-2"}) {
 		t.Fatalf("文本引用重映射错误：%+v", textRefs)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestCanvasCommandCrossEndEditKeepsUserShot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestCanvasCommandApprovalReplayAndReadOnlyRejection(t *testing.T) {
 	if first, second := cloudAgentApprovalCallHash(resolved), cloudAgentApprovalCallHash(edit); first != second {
 		t.Fatal("审批不得固化版本参数：调用哈希不应变化")
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestCanvasCommandPresetReadCannotDeleteUserTemplate(t *testing.T) {
 func TestCanvasCommandRollsBackWhenRecorderFails(t *testing.T) {
 	s, _ := canvasCommandFixture(t)
 	_, hash := canvasCommandReload(t, s)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

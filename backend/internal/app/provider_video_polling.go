@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/generation/polling"
+	"yingce/backend/internal/platform"
 )
 
 const defaultVideoPollInterval = polling.DefaultInterval
@@ -62,7 +63,7 @@ func translateVideoPollError(err error) error {
 	if errors.As(err, &circuit) {
 		return &polling.RetryableSignal{Cause: err}
 	}
-	if code, _ := ChannelSlotFailureDetails(err); code != "" {
+	if code, _ := platform.ChannelSlotFailureDetails(err); code != "" {
 		return &polling.RetryableSignal{Cause: err}
 	}
 	return err

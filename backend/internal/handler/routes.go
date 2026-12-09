@@ -15,14 +15,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func handleCreateTaskRoute(svc *service.Service) gin.HandlerFunc {
+func handleCreateTaskRoute(svc *service.Service, runtime RuntimePolicyReader) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 			return
 		}
@@ -52,7 +52,7 @@ func handleCreateTaskRoute(svc *service.Service) gin.HandlerFunc {
 	}
 }
 
-func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	r.GET("/admin/text-replay-stats", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -66,14 +66,14 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, stats)
 	})
-	r.POST("/tasks", handleCreateTaskRoute(svc))
+	r.POST("/tasks", handleCreateTaskRoute(svc, runtime))
 	r.POST("/timeline/transcriptions", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "timeline-ts:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 			return
 		}
@@ -96,7 +96,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "timeline-render:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 			return
 		}
@@ -114,7 +114,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, task)
 	})
 	r.GET("/tasks", handleTaskListRoute(svc))
-	registerTaskReadRoutes(r, svc)
+	registerTaskReadRoutes(r, svc, runtime)
 	r.POST("/tasks/:id/text-deltas", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -190,7 +190,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "task-media-recovery:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 			return
 		}

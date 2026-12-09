@@ -59,6 +59,17 @@ func CompareMediaIngestCeilings(previous []byte) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The generation host moved intact into its existing engine file. Transfer
+	// the trusted allowance without granting an additional touchpoint.
+	const previousID = "backend/internal/app/generation_bridge.go:media.ingest:persistGeneratedMediaResult"
+	const currentID = "backend/internal/app/generation_engine.go:media.ingest:persistGeneratedMediaResult"
+	if count, ok := old[previousID]; ok {
+		if _, duplicate := old[currentID]; duplicate {
+			return nil, fmt.Errorf("duplicate media ingest allowance for the generation host")
+		}
+		old[currentID] = count
+		delete(old, previousID)
+	}
 	current, err := decodeMediaIngestCeilings(mediaIngestBaseline)
 	if err != nil {
 		return nil, err

@@ -10,14 +10,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterChannelModelRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterChannelModelRoutes(r *gin.RouterGroup, svc *service.Service, runtime FeatureGate) {
 	r.POST("/ai/models", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.RequireFeature(service.FeatureCustomChannels); err != nil {
+		if err := runtime.RequireFeature(service.FeatureCustomChannels); err != nil {
 			failService(c, err)
 			return
 		}

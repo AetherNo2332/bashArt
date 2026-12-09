@@ -39,12 +39,16 @@ type AuthPort interface {
 	ProfileAvatarContent(*model.User, string) ([]byte, error)
 }
 
-// AuthRuntimePort supplies policy and the existing session/channel display data.
+// AuthRuntimePort supplies platform policy for authentication requests.
 type AuthRuntimePort interface {
 	RuntimePolicyReader
 	PublicRuntimeLimits() (*platform.PublicRuntimeLimits, error)
-	DrawingEngineSetting() (*service.PublicDrawingEngineSetting, error)
 	FeatureAvailability() (*platform.PublicFeatureAvailability, error)
+}
+
+// AuthSessionPort supplies account and channel display data.
+type AuthSessionPort interface {
+	DrawingEngineSetting() (*service.PublicDrawingEngineSetting, error)
 	ReferralAvailable(*model.User) (bool, error)
 	PublicUserGroupFor(*model.User) *service.PublicUserGroup
 	RequireAdmin(*model.User) error
@@ -55,4 +59,5 @@ type AuthRuntimePort interface {
 type AuthPorts struct {
 	Auth    AuthPort
 	Runtime AuthRuntimePort
+	Session AuthSessionPort
 }

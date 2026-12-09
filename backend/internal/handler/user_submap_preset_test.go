@@ -41,7 +41,7 @@ func TestUserSubmapPresetHTTPContract(t *testing.T) {
 	}
 	svc := service.New(repository.New(db), t.TempDir())
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() {
 		ConfigureRuntime(previous)
 		svc.Close()

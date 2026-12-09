@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 )
@@ -26,7 +27,7 @@ func runImageTask(ctx context.Context, input canvasGenerationInput) (map[string]
 			return nil, err
 		}
 	}
-	if _, ok := declarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
+	if _, ok := generation.DeclarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
 		return runDeclarativeProtocolTask(ctx, input)
 	}
 	if input.Config.InterfaceType == string(model.ChannelInterfaceGrokImage) {

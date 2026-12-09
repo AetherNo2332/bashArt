@@ -58,7 +58,7 @@ func (s *Service) arkStore() ark.Store {
 
 func (s *Service) arkHost() *ark.Host {
 	return &ark.Host{
-		FeatureEnabled: s.FeatureEnabled,
+		FeatureEnabled: s.Platform().FeatureEnabled,
 		EncryptSecret:  s.encryptSettingSecret,
 		DecryptSecret:  s.decryptSettingSecret,
 		RequireAdmin:   s.RequireAdmin,
@@ -82,7 +82,7 @@ func (s *Service) arkHost() *ark.Host {
 			return s.prepareResourceDelivery(userID, resource, options, rangeHeader)
 		},
 		ValidateAssetQuota: func(usage ark.UserStorageUsage, deltaBytes int64) error {
-			policy, err := s.RuntimePolicy()
+			policy, err := s.Platform().RuntimePolicy()
 			if err != nil {
 				return err
 			}

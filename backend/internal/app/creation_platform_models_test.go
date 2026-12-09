@@ -38,7 +38,7 @@ func TestPlatformModelsListsSubmittableSelections(t *testing.T) {
 	if videos, err := p.Models(context.Background(), caller, cp.CapabilityVideo); err != nil || len(videos.Models) != 0 {
 		t.Fatalf("capability filter: %+v %v", videos, err)
 	}
-	if _, err := f.svc.UpdateFeatureAvailability(&model.User{ID: "admin", Role: model.UserRoleAdmin}, FeatureAvailability{TaskCenterEnabled: true, CreditsEnabled: true, FrontendModelsEnabled: true}); err != nil {
+	if _, err := f.svc.Platform().UpdateFeatureAvailability(&model.User{ID: "admin", Role: model.UserRoleAdmin}, FeatureAvailability{TaskCenterEnabled: true, CreditsEnabled: true, FrontendModelsEnabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	withLogical, err := p.Models(context.Background(), caller, cp.CapabilityImage)

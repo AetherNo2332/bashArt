@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 )
@@ -145,7 +146,7 @@ func TestAutoDLScreenSpecUsesEachPackagedWorkflowExactly(t *testing.T) {
 }
 
 func TestAutoDLScreenSpecSubmissionUsesSameValueAsValidation(t *testing.T) {
-	adapter, ok := loadOfficialFallbackRegistry().Resolve("autodl-comfyui")
+	adapter, ok := generation.LoadOfficialFallbackRegistry().Resolve("autodl-comfyui")
 	if !ok {
 		t.Fatal("AutoDL adapter missing")
 	}

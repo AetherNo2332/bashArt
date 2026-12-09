@@ -64,7 +64,7 @@ func TestCloudAgentPrevisShotReviewFlagsThinShots(t *testing.T) {
 // 检查结果随写入结果返回给 Agent，并附带说明它只是数据检查。
 func TestCloudAgentPrevisApplyPatchReturnsReview(t *testing.T) {
 	s, canvas := previsMutationFixture(t)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestCloudAgentDirectorApplyPatchReturnsReview(t *testing.T) {
 		}},
 	})
 	s, run, _ := directorFixture(t, "auto", payload, call)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -37,7 +37,7 @@ func (w *taskWorkerCoordinator) processTimelineTranscription(task *model.Task, c
 	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil || strings.TrimSpace(input.ResourceID) == "" {
 		return w.failTimelineTask(task, "转写失败", "任务缺少有效的资源引用")
 	}
-	if err := s.RequireFeature(FeatureTimelineTranscription); err != nil {
+	if err := s.Platform().RequireFeature(FeatureTimelineTranscription); err != nil {
 		return w.failTimelineTask(task, "转写失败", "字幕转写暂未开放")
 	}
 	s.logInfo(task.UserID, task.ID, "时间线转写任务开始", "")
@@ -202,7 +202,7 @@ func (s *Service) CreateTimelineTranscriptionTask(userID string, req TimelineTra
 	if s.IsDraining() {
 		return nil, &AppError{Status: 503, Code: 503, Message: "服务正在维护，暂不接受新的生成任务", Retryable: true}
 	}
-	if err := s.RequireFeature(FeatureTimelineTranscription); err != nil {
+	if err := s.Platform().RequireFeature(FeatureTimelineTranscription); err != nil {
 		return nil, err
 	}
 	resourceID := strings.TrimSpace(req.ResourceID)
@@ -216,7 +216,7 @@ func (s *Service) CreateTimelineTranscriptionTask(userID string, req TimelineTra
 	if !isTranscribableMime(resource.MimeType) {
 		return nil, BadAuthRequest("仅支持音视频文件转写")
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +271,7 @@ func (s *Service) CreateTimelineRenderTask(userID string, req TimelineRenderCrea
 	if !plan.HasMedia {
 		return nil, BadAuthRequest("时间线没有可渲染的媒体片段")
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}

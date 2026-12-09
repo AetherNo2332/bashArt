@@ -100,7 +100,7 @@ func TestAgentReferencesApplyAfterWebMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +373,7 @@ func TestAgentRejectsLegacyConnectionOperations(t *testing.T) {
 	}
 
 	s, _, _ := agentMediaFixture(t)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +460,7 @@ func TestAgentReferenceContractSnapshotDrift(t *testing.T) {
 
 	// 真实执行入口：同一批不得写入任何字段。
 	s, _, _ := agentMediaFixture(t)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -586,7 +586,7 @@ func agentCanvasPayload(t *testing.T, s *Service, canvasID string) string {
 // 文档逐字节不变；同一操作在 v1 画布上正常通过，纯画布编辑在历史画布上仍可用。
 func TestAgentLegacyCanvasRequiresMigration(t *testing.T) {
 	s, _, args := agentMediaFixtureWithReferenceVersion(t, 0)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,7 +651,7 @@ func TestAgentLegacyStoryboardReferencesRequireMigration(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
 	// 历史画布上创建不含引用的分镜仍然允许（门禁只拦引用字段）。
 	rows := createCloudAgentStoryboardForTest(t, s, canvas)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,9 +10,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterAppearanceRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerLive2DRoutes(r, svc)
-	registerAgentAvatarBundleRoutes(r, svc)
+func RegisterAppearanceRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
+	registerLive2DRoutes(r, svc, runtime)
+	registerAgentAvatarBundleRoutes(r, svc, runtime)
 	serveUpdateMedia := func(admin bool) gin.HandlerFunc {
 		return func(c *gin.Context) {
 			var actor *model.User
@@ -112,7 +112,7 @@ func RegisterAppearanceRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "admin-appearance-upload:"+actor.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
 			return
 		}

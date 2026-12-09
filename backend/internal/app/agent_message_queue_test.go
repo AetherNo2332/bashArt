@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -90,8 +91,8 @@ func TestAgentMessageQueueStopInvalidatesPreparedAdmission(t *testing.T) {
 	if err = s.CancelCloudAgent(context.Background(), "user", root.ID); err != nil {
 		t.Fatal(err)
 	}
-	policy, _ := s.RuntimePolicy()
-	if err = s.repo.CommitAgentMessageAdmission(message, admission, policy.Task.ActiveTaskLimit, policy.Resource.TaskCount, gigabytes(policy.Resource.TaskDataGB)); !errors.Is(err, repository.ErrCreationConflict) {
+	policy, _ := s.Platform().RuntimePolicy()
+	if err = s.repo.CommitAgentMessageAdmission(message, admission, policy.Task.ActiveTaskLimit, policy.Resource.TaskCount, kernel.Gigabytes(policy.Resource.TaskDataGB)); !errors.Is(err, repository.ErrCreationConflict) {
 		t.Fatalf("prepared run escaped stop: %v", err)
 	}
 	after, _ := s.repo.CreditAccount("user")
@@ -249,12 +250,12 @@ func TestAgentMessageQueueRejectsASecondPendingAnswer(t *testing.T) {
 
 func TestAgentMessageQueueFullStillAllowsAnInterjection(t *testing.T) {
 	s, _, root := reliableAgentRoot(t)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	policy.Task.AgentMaxQueuedMessagesPerConversation = 1
-	if _, err := s.UpdateRuntimePolicySetting(&model.User{ID: "admin", Role: model.UserRoleAdmin}, policy); err != nil {
+	if _, err := s.Platform().UpdateRuntimePolicySetting(&model.User{ID: "admin", Role: model.UserRoleAdmin}, policy); err != nil {
 		t.Fatal(err)
 	}
-	actual, _ := s.RuntimePolicy()
+	actual, _ := s.Platform().RuntimePolicy()
 	if actual.Task.AgentMaxQueuedMessagesPerConversation != 1 {
 		t.Fatal("test policy was not applied")
 	}
@@ -601,8 +602,8 @@ func TestAgentMessageQueueExpiredPreparationCannotOvertakePromotion(t *testing.T
 		t.Fatal(err)
 	}
 	before, _ := s.repo.CreditAccount("user")
-	policy, _ := s.RuntimePolicy()
-	if err := s.repo.CommitAgentMessageAdmission(message, admission, policy.Task.ActiveTaskLimit, policy.Resource.TaskCount, gigabytes(policy.Resource.TaskDataGB)); !errors.Is(err, repository.ErrCreationConflict) {
+	policy, _ := s.Platform().RuntimePolicy()
+	if err := s.repo.CommitAgentMessageAdmission(message, admission, policy.Task.ActiveTaskLimit, policy.Resource.TaskCount, kernel.Gigabytes(policy.Resource.TaskDataGB)); !errors.Is(err, repository.ErrCreationConflict) {
 		t.Fatalf("expired preparation overtook the new owner: %v", err)
 	}
 	after, _ := s.repo.CreditAccount("user")

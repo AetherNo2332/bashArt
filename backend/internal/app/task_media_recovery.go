@@ -15,6 +15,7 @@ import (
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/audit"
 	"yingce/backend/internal/correlation"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/redact"
@@ -131,11 +132,11 @@ func recoverProtocolMedia(ctx context.Context, config providerConfig, mode strin
 			if decodeErr != nil {
 				return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: decodeErr}
 			}
-			policy, policyErr := s.RuntimePolicy()
+			policy, policyErr := s.Platform().RuntimePolicy()
 			if policyErr != nil {
 				return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: policyErr}
 			}
-			if int64(len(data)) > min(megabytes(policy.Resource.GeneratedFileMB), mediaStagingBudget) || !strings.HasPrefix(mimeType, mode+"/") {
+			if int64(len(data)) > min(kernel.Megabytes(policy.Resource.GeneratedFileMB), mediaStagingBudget) || !strings.HasPrefix(mimeType, mode+"/") {
 				return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: errors.New("生成文件类型或大小不符合限制")}
 			}
 			item.TempName, err = s.stageInlineMedia(data)

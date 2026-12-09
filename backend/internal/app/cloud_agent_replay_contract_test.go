@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 func TestCanvasProgramExecutionFailureRollsBackCommittedSteps(t *testing.T) {
@@ -54,7 +55,7 @@ func TestCanvasProgramExecutionFailureRollsBackCommittedSteps(t *testing.T) {
 	}
 	t.Cleanup(func() { db.Callback().Update().Remove(callback) })
 	_, cursor, err := s.runCanvasCommandFacade(&model.CloudAgentExecution{ID: "rollback-run", UserID: "user"}, state,
-		canvasCommandCall(t, "new text 第一条; new text 第二条", ""), s.repo, defaultRuntimePolicy())
+		canvasCommandCall(t, "new text 第一条; new text 第二条", ""), s.repo, platform.DefaultRuntimePolicy())
 	if err == nil || !strings.Contains(err.Error(), "injected second write failure") {
 		t.Fatalf("执行期失败未传播: %v", err)
 	}

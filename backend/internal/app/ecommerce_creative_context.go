@@ -135,7 +135,7 @@ func (s *Service) ecommerceCreativeContext(req EcommerceCreativeDirectionsReques
 // Isolated admission endpoint lets the API prepare new creative prompts while
 // existing workers finish in-flight work with no restart or second paid task.
 func (s *Service) CreateEcommercePlanningTask(userID, projectID string, req CreateTaskRequest) (*model.Task, error) {
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
 	}
 	if _, err := s.EcommerceProject(userID, projectID); err != nil {

@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 // Directions tasks read the saved project draft before the model check in
@@ -112,7 +113,7 @@ func stageModelSetting() EcommerceOrchestrationSetting {
 // and each analysis stage is bound to its own model.
 func TestEcommerceStageSettingDrivesAgentModels(t *testing.T) {
 	svc, db, admin := stageModelFixture(t)
-	features := defaultFeatureAvailability()
+	features := platform.DefaultFeatureAvailability()
 	features.EcommerceEnabled = true
 	saveAdmissionFeatures(t, svc, features)
 	project, err := svc.CreateEcommerceProject("user")

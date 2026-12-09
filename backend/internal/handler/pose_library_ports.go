@@ -9,7 +9,6 @@ import (
 
 type PoseLibraryUserPort interface {
 	CurrentUserReader
-	RuntimePolicyReader
 }
 
 type PoseLibraryPort interface {

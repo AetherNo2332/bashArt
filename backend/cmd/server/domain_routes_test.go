@@ -47,7 +47,7 @@ func TestCanvasAPIDomainPorts(t *testing.T) {
 	dataDir := t.TempDir()
 	svc := newAppService(repo, dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
-	handler.ConfigureRuntime(svc)
+	handler.ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { handler.ConfigureRuntime(nil) })
 	router := gin.New()
 	worker := &platform.Worker{}
@@ -102,6 +102,7 @@ func TestCanvasAPIDomainPorts(t *testing.T) {
 	assertStep3DomainRoutes(t, db, call)
 	assertStep4DomainRoutes(t, call)
 	assertStep5DomainRoutes(t, db, call)
+	assertPlatformPolicyRoutes(t, svc.Platform(), call)
 	call(http.MethodGet, "/api/skills/curation", "", "", http.StatusUnauthorized)
 	call(http.MethodGet, "/api/skills/curation", "", "user", http.StatusOK)
 	call(http.MethodGet, "/api/admin/skill-curation", "", "user", http.StatusForbidden)

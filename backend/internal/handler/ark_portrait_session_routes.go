@@ -6,7 +6,7 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerArkPortraitSessionRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerArkPortraitSessionRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	r.GET("/ark-portraits", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -26,7 +26,7 @@ func registerArkPortraitSessionRoutes(r *gin.RouterGroup, svc *service.Service) 
 			failService(c, err)
 			return
 		}
-		if !enforceArkPortraitRate(c, svc, "ark-portrait-session:"+user.ID) {
+		if !enforceArkPortraitRate(c, runtime, "ark-portrait-session:"+user.ID) {
 			return
 		}
 		var req struct {
@@ -62,7 +62,7 @@ func registerArkPortraitSessionRoutes(r *gin.RouterGroup, svc *service.Service) 
 			failService(c, err)
 			return
 		}
-		if !enforceArkPortraitRate(c, svc, "ark-portrait-check:"+user.ID) {
+		if !enforceArkPortraitRate(c, runtime, "ark-portrait-check:"+user.ID) {
 			return
 		}
 		session, err := svc.CheckArkPortraitSession(c.Request.Context(), user, c.Param("id"))
@@ -87,7 +87,7 @@ func registerArkPortraitSessionRoutes(r *gin.RouterGroup, svc *service.Service) 
 	})
 	// 认证页完成后由终端用户浏览器打开（多为未登录的手机），只凭一次性 state 识别会话。
 	r.GET("/ark-portraits/callback/:state", func(c *gin.Context) {
-		if !enforceArkPortraitRate(c, svc, "ark-portrait-callback:"+c.ClientIP()) {
+		if !enforceArkPortraitRate(c, runtime, "ark-portrait-callback:"+c.ClientIP()) {
 			return
 		}
 		target := svc.HandleArkPortraitCallback(c.Request.Context(), c.Param("state"), c.Request.URL.Query())

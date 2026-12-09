@@ -7,6 +7,7 @@ import (
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 type CreateAdminUserRequest struct {
@@ -200,7 +201,7 @@ func (s *Service) channelFromRequest(req ChannelRequest, channel model.ModelChan
 	if req.UseGlobalConcurrency != nil && *req.UseGlobalConcurrency {
 		channel.ConcurrencyLimit = 0
 	} else if req.ConcurrencyLimit != nil {
-		if *req.ConcurrencyLimit < minChannelConcurrencyLimit || *req.ConcurrencyLimit > maxChannelConcurrencyLimit {
+		if *req.ConcurrencyLimit < platform.MinChannelConcurrencyLimit || *req.ConcurrencyLimit > platform.MaxChannelConcurrencyLimit {
 			return channel, BadAuthRequest("最大并发数必须是 1-999 的整数")
 		}
 		channel.ConcurrencyLimit = *req.ConcurrencyLimit

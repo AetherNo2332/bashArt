@@ -61,7 +61,7 @@ func TestGeneratedAssetBrowserIdentity(t *testing.T) {
 				raw, _ := json.Marshal(doc)
 				canvas := model.CanvasProject{ID: "image-canvas", UserID: task.UserID, Title: "画布"}
 				seedAppCanvasDoc(t, db, &canvas, string(raw))
-				policy, err := s.RuntimePolicy()
+				policy, err := s.Platform().RuntimePolicy()
 				if err != nil {
 					t.Fatal(err)
 				}

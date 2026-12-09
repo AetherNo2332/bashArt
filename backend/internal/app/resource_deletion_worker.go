@@ -133,7 +133,7 @@ func (s *Service) cleanupDetachedUserResources(userID string, candidates []model
 }
 
 func (s *Service) cleanupExpiredArchivedAssets() {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return
 	}

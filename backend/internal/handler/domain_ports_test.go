@@ -25,7 +25,7 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 	}
 	var notifications NotificationPorts
 	if db != nil {
-		notifications = NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: svc, Runtime: svc}
+		notifications = NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: svc, Runtime: svc.Platform()}
 	}
 	var events CanvasEventsPort
 	if db != nil {
@@ -40,6 +40,7 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 	canvasDomain := canvas.New(repo, svc.CanvasHost())
 	promptCatalog := prompts.New(repo, promptAuditGate{audit: channeladmin.New(repo, channeladmin.Deps{})})
 	return CanvasAPIPorts{
+		Platform:       PlatformPorts{Features: svc.Platform(), Policy: svc.Platform(), Runtime: svc.Platform(), Creation: svc.CreationPlatform(), CustomRelay: svc.Platform(), SystemProxy: svc.Platform()},
 		Prompts:        PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
 		UserData:       UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: svc, Storyboard: svc, Prompts: promptCatalog},
 		CanvasHistory:  canvasDomain,
@@ -47,14 +48,14 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 		CanvasShares:   canvasDomain,
 		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtimeHub()),
 		CanvasCLI:      svc,
-		Auth:           AuthPorts{Auth: svc.Auth(), Runtime: svc},
+		Auth:           AuthPorts{Auth: svc.Auth(), Runtime: svc.Platform(), Session: svc},
 		Workbench: WorkbenchPorts{Catalog: workbench.New(repo, nil, svc, workbench.FeatureGateFunc(func(kind string) error {
 			feature := platform.FeatureImageWorkbench
 			if kind == workbench.KindVideo {
 				feature = platform.FeatureVideoWorkbench
 			}
-			return svc.RequireFeature(feature)
-		})), Tasks: svc, Runtime: svc},
+			return svc.Platform().RequireFeature(feature)
+		})), Tasks: svc, Runtime: svc.Platform()},
 		CanvasEvents:      events,
 		Tools:             tools.New(repo, repo),
 		Skills:            catalog,

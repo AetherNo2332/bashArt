@@ -59,7 +59,7 @@ func TestCloudAgentStoryboardWritesConfirmedRowsWithoutSplitTask(t *testing.T) {
 	if len(rows) != 4 || rows[0]["id"] != "a" || rows[0]["plotDescription"] != "确认后对视" || rows[0]["imageNodeId"] != before[0]["imageNodeId"] || rows[2]["locked"] != true || rows[3]["plotDescription"] != "确认后离场" {
 		t.Fatalf("unexpected writeback: %#v", rows)
 	}
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", req.CanvasID, call, policy); err != nil {
 		t.Fatalf("same operation should replay before snapshot validation: %v", err)
 	}
@@ -211,7 +211,7 @@ func TestCloudAgentStoryboardLockedWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

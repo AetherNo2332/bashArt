@@ -17,16 +17,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service, ports UserDataPorts) {
+func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service, ports UserDataPorts, runtime RuntimePolicyReader) {
 	registerUserResourceAccessRoutes(r, svc)
 	RegisterUserPromptRoutes(r, svc, ports.Prompts)
 	registerUserOSSSettingsRoutes(r, svc)
 	registerUserResourceReadRoutes(r, svc)
-	registerUserResourceImportRoutes(r, svc)
+	registerUserResourceImportRoutes(r, svc, runtime)
 	registerUserResourceDeliveryRoutes(r, svc, resourceFileHandler(svc))
-	RegisterUserAssetRoutes(r, svc, ports.Assets, ports.AssetLibrary, svc)
-	RegisterUserCanvasRoutes(r, svc, ports.Canvas, svc)
-	RegisterCanvasStoryboardRoutes(r, svc, ports.Storyboard, svc)
+	RegisterUserAssetRoutes(r, svc, ports.Assets, ports.AssetLibrary, runtime)
+	RegisterUserCanvasRoutes(r, svc, ports.Canvas, runtime)
+	RegisterCanvasStoryboardRoutes(r, svc, ports.Storyboard, runtime)
 }
 
 func registerUserResourceAccessRoutes(r *gin.RouterGroup, svc ResourceAccessBatchPort) {
@@ -142,14 +142,14 @@ func registerUserResourceReadRoutes(r *gin.RouterGroup, svc UserResourceReadPort
 	})
 }
 
-func registerUserResourceImportRoutes(r *gin.RouterGroup, svc UserResourceImportPort) {
+func registerUserResourceImportRoutes(r *gin.RouterGroup, svc UserResourceImportPort, runtime RuntimePolicyReader) {
 	r.POST("/resources/:id/ark-private-asset", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "resources-ark-private-asset:"+user.ID, policy.Request.ResourceImportPerMinute, time.Minute) {
 			return
 		}
@@ -166,7 +166,7 @@ func registerUserResourceImportRoutes(r *gin.RouterGroup, svc UserResourceImport
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "resources-upload:"+user.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
 			return
 		}
@@ -198,7 +198,7 @@ func registerUserResourceImportRoutes(r *gin.RouterGroup, svc UserResourceImport
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "resources-import:"+user.ID, policy.Request.ResourceImportPerMinute, time.Minute) {
 			return
 		}

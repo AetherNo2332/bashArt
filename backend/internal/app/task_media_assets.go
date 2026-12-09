@@ -386,7 +386,7 @@ func (h mediaAssetHost) DecodeCheckpoint(value *model.Task) (*taskmod.MediaCheck
 }
 
 func (h mediaAssetHost) ResourcePolicy() (RuntimeResourcePolicy, error) {
-	policy, err := h.service.RuntimePolicy()
+	policy, err := h.service.Platform().RuntimePolicy()
 	return policy.Resource, err
 }
 

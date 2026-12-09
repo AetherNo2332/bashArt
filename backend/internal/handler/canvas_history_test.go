@@ -52,7 +52,7 @@ func TestCanvasHistoryHTTPContract(t *testing.T) {
 	}, `{"id":"history-canvas","title":"当前版本","revision":3,"nodes":[{"id":"current-secret","type":"text"}],"connections":[]}`)
 	svc := service.New(repository.New(db), t.TempDir())
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() {
 		ConfigureRuntime(previous)
 		svc.Close()
@@ -60,7 +60,7 @@ func TestCanvasHistoryHTTPContract(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 	router := gin.New()
-	RegisterCanvasHistoryRoutes(router.Group("/api"), svc, svc.Canvas(), svc)
+	RegisterCanvasHistoryRoutes(router.Group("/api"), svc, svc.Canvas(), svc.Platform())
 	call := func(method, path, body, cookie string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(method, path, strings.NewReader(body))
 		if body != "" {

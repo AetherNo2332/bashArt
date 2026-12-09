@@ -86,14 +86,14 @@ func (h authHost) AllowRequest(ctx context.Context, key string, limit int, windo
 	if h.svc == nil {
 		return true, nil
 	}
-	return h.svc.AllowRequest(ctx, key, limit, window)
+	return h.svc.Platform().AllowRequest(ctx, key, limit, window)
 }
 
 func (h authHost) RequestRetryAfter(ctx context.Context, key string, window time.Duration) time.Duration {
 	if h.svc == nil {
 		return 0
 	}
-	return h.svc.RequestRetryAfter(ctx, key, window)
+	return h.svc.Platform().RequestRetryAfter(ctx, key, window)
 }
 
 func (s *Service) newSMSDomain() *sms.Service {

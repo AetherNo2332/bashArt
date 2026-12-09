@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 )
 
@@ -120,7 +121,7 @@ func (s *Service) TestAdminChannelModel(ctx context.Context, actor *model.User, 
 		Service: s, Billing: s.taskBilling(), UserID: actor.ID, ChannelID: channel.ID, Capability: capability,
 		Operation: "admin_model_test", Model: modelKey, VideoSeconds: videoSecondsValue, ProxyURL: channel.ProxyURL,
 	})
-	testCtx = withProtocolRegistry(testCtx, s.protocolRegistry())
+	testCtx = generation.WithProtocolRegistry(testCtx, s.protocolRegistry())
 	startedAt := time.Now()
 	switch capability {
 	case "text":

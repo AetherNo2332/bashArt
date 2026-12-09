@@ -61,7 +61,7 @@ func (s *Service) LogAPICall(log model.ApiCallLog) error {
 	} else if merged {
 		return nil
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}

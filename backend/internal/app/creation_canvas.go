@@ -171,7 +171,7 @@ func (s *Service) CreateRunCanvas(userID, id string, req CreationRequest) (map[s
 		// 新画布为空，没有需要规范化的旧连线，直接使用声明式引用。
 		doc := commands.Document{"id": cid, "referenceFieldsVersion": references.Version, "title": "智能创作", "createdAt": now.Format(time.RFC3339Nano), "updatedAt": now.Format(time.RFC3339Nano), "nodes": []any{}, "connections": []any{}, "chatSessions": []any{}, "activeChatId": nil, "backgroundMode": "dots", "showImageInfo": true, "viewport": map[string]any{"x": 0, "y": 0, "k": 1}, "previsScenes": []any{}}
 		raw, _ := json.Marshal(doc)
-		policy, err := s.RuntimePolicy()
+		policy, err := s.Platform().RuntimePolicy()
 		if err != nil {
 			return err
 		}
@@ -251,7 +251,7 @@ func (s *Service) CommitCreationCanvas(userID, id string, req CreationRequest) (
 			return err
 		}
 		previousRaw, _ := json.Marshal(before)
-		policy, err := s.RuntimePolicy()
+		policy, err := s.Platform().RuntimePolicy()
 		if err != nil {
 			return err
 		}

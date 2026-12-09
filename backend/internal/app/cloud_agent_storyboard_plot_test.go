@@ -47,7 +47,7 @@ func TestCloudAgentStoryboardPlotToolRoundTrip(t *testing.T) {
 
 func TestCloudAgentStoryboardPlotCreatedThroughToolsCanSplit(t *testing.T) {
 	s, db, canvas := cloudAgentStoryboardFixture(t)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

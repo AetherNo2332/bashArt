@@ -36,7 +36,7 @@ func ecommerceKnowledgeDomain(kind, category string) string {
 }
 
 func (s *Service) RecommendEcommerceCreativeDirections(userID string, req EcommerceCreativeDirectionsRequest) (*EcommerceCreativeDirectionsResponse, error) {
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(req.ProjectID) == "" {
@@ -97,7 +97,7 @@ func ecommerceRecommendationSignature(req EcommerceCreativeDirectionsRequest) st
 }
 
 func (s *Service) SelectEcommerceCreativeDirection(userID, recommendationID, directionID string) (*EcommerceCreativeDirectionSelection, error) {
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
 	}
 	item, err := s.repo.EcommerceRecommendation(userID, recommendationID)

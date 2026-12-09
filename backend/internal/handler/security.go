@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	runtimeService             *service.Service
+	runtimeService             RequestCoordinator
 	geminiGeneratePath         = regexp.MustCompile(`^/models/([^/:]+):(generateContent|streamGenerateContent)$`)
 	customGeminiRelayPath      = regexp.MustCompile(`(?:^|/)models/[^/:]+:(generateContent|streamGenerateContent|predictLongRunning)$`)
 	customVideoTaskPath        = regexp.MustCompile(`(?:^|/)video/generations/[^/]+$`)
@@ -40,7 +40,7 @@ var (
 	}
 )
 
-func ConfigureRuntime(svc *service.Service) {
+func ConfigureRuntime(svc RequestCoordinator) {
 	runtimeService = svc
 }
 

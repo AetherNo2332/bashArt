@@ -32,13 +32,13 @@ func decodeAgentMessageBody[T any](c *gin.Context, target *T) bool {
 	*target = *value
 	return true
 }
-func agentMessageWriteAllowed(c *gin.Context, svc *service.Service, userID string) bool {
-	policy, available := loadRuntimePolicy(c, svc)
+func agentMessageWriteAllowed(c *gin.Context, runtime RuntimePolicyReader, userID string) bool {
+	policy, available := loadRuntimePolicy(c, runtime)
 	return available && enforceRateLimit(c, "tasks:"+userID, policy.Request.TaskCreatePerMinute, time.Minute)
 }
-func RegisterAgentMessageQueueRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAgentMessageQueueRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	registerAgentUISettingsRoutes(r, svc)
-	registerAgentConversationQueueRoutes(r, svc)
+	registerAgentConversationQueueRoutes(r, svc, runtime)
 }
 
 // registerAgentUISettingsRoutes 读取与更新 Agent 面板的发送方式等界面设置。
@@ -83,7 +83,7 @@ func registerAgentUISettingsRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 // registerAgentConversationQueueRoutes 向会话发送消息，以及读取、调整、修改和取消排队消息。
-func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	r.POST("/agent/conversations/:id/messages", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -98,7 +98,7 @@ func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Servi
 			failService(c, err)
 			return
 		}
-		if !agentMessageWriteAllowed(c, svc, user.ID) {
+		if !agentMessageWriteAllowed(c, runtime, user.ID) {
 			return
 		}
 		receipt, err := svc.SendAgentConversationMessage(user.ID, c.Param("id"), input)
@@ -148,7 +148,7 @@ func registerAgentConversationQueueRoutes(r *gin.RouterGroup, svc *service.Servi
 		if !decodeAgentMessageBody(c, &input) {
 			return
 		}
-		if !agentMessageWriteAllowed(c, svc, user.ID) {
+		if !agentMessageWriteAllowed(c, runtime, user.ID) {
 			return
 		}
 		view, err := svc.UpdateAgentQueuedMessage(user.ID, c.Param("id"), c.Param("messageId"), input)

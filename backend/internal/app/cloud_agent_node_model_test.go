@@ -389,7 +389,7 @@ func TestCloudAgentNodeModelCommandBatchRollback(t *testing.T) {
 	call := canvasCommandCall(t, "edit ./video-1/title.txt 不应保存; edit ./video-1/model.txt "+token+"x", cloudAgentCanvasHash(doc))
 	before := canvasPayloadJSON(t, s)
 	models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	if _, err := applyCloudAgentCanvasCommandWithModels(s.repo, "user", "agent-canvas", call, policy, models); err == nil {
 		t.Fatal("批量写入接受了伪造句柄")
 	}
@@ -431,7 +431,7 @@ func TestCloudAgentNodeModelOpsBatchRollback(t *testing.T) {
 	call := cloudAgentCall{ID: "model-ops-rollback"}
 	call.Function.Name, call.Function.Arguments = "canvas_apply_ops", string(args)
 	before := canvasPayloadJSON(t, s)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	models := &cloudAgentNodeModels{service: s, repo: s.repo, userID: "user"}
 	if _, err := applyCloudAgentCanvasWithModels(s.repo, "user", "agent-canvas", call, policy, models); err == nil {
 		t.Fatal("批次接受了伪造模型选择")

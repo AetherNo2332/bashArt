@@ -35,7 +35,7 @@ func (s *Service) createCloudAgentRunWithinStorageQuota(run *model.CloudAgentExe
 // 已加锁的事务里读取，不走根连接池。
 func (s *Service) structuredWriteQuota(tx *repository.Repository, ownerID, kind string, countDelta, deltaBytes int64) error {
 	reader := &Service{repo: tx, dataDir: s.dataDir}
-	policy, err := reader.RuntimePolicy()
+	policy, err := reader.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}

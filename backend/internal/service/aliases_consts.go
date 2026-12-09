@@ -3,6 +3,7 @@ package service
 import (
 	"yingce/backend/internal/app"
 	"yingce/backend/internal/auth"
+	"yingce/backend/internal/platform"
 )
 
 const (
@@ -40,20 +41,20 @@ const (
 	ErrCodeModelPriceNotConfigured     = app.ErrCodeModelPriceNotConfigured
 	ErrCodeModelRouteUnavailable       = app.ErrCodeModelRouteUnavailable
 	ErrCodeProviderRequestFailed       = app.ErrCodeProviderRequestFailed
-	FeatureCredits                     = app.FeatureCredits
-	FeatureCustomChannels              = app.FeatureCustomChannels
-	FeatureFrontendModels              = app.FeatureFrontendModels
-	FeatureImageWorkbench              = app.FeatureImageWorkbench
-	FeaturePluginCenter                = app.FeaturePluginCenter
-	FeatureShortDrama                  = app.FeatureShortDrama
-	FeatureShortplay                   = app.FeatureShortplay
-	FeatureSystemPlugins               = app.FeatureSystemPlugins
-	FeatureInspirationSources          = app.FeatureInspirationSources
-	FeatureTaskCenter                  = app.FeatureTaskCenter
-	FeatureTimelineTranscription       = app.FeatureTimelineTranscription
-	FeatureVideoWorkbench              = app.FeatureVideoWorkbench
-	FeatureEcommerce                   = app.FeatureEcommerce
-	FeatureEcommerceVideo              = app.FeatureEcommerceVideo
+	FeatureCredits                     = platform.FeatureCredits
+	FeatureCustomChannels              = platform.FeatureCustomChannels
+	FeatureFrontendModels              = platform.FeatureFrontendModels
+	FeatureImageWorkbench              = platform.FeatureImageWorkbench
+	FeaturePluginCenter                = platform.FeaturePluginCenter
+	FeatureShortDrama                  = platform.FeatureShortDrama
+	FeatureShortplay                   = platform.FeatureShortplay
+	FeatureSystemPlugins               = platform.FeatureSystemPlugins
+	FeatureInspirationSources          = platform.FeatureInspirationSources
+	FeatureTaskCenter                  = platform.FeatureTaskCenter
+	FeatureTimelineTranscription       = platform.FeatureTimelineTranscription
+	FeatureVideoWorkbench              = platform.FeatureVideoWorkbench
+	FeatureEcommerce                   = platform.FeatureEcommerce
+	FeatureEcommerceVideo              = platform.FeatureEcommerceVideo
 	ModelCatalogSourceSystem           = app.ModelCatalogSourceSystem
 	PaymentPluginAlipayPage            = app.PaymentPluginAlipayPage
 	PaymentPluginWeChatNative          = app.PaymentPluginWeChatNative

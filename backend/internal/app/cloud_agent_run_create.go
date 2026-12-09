@@ -515,7 +515,7 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 	if prepare.Order != nil {
 		task.BillingOrderID = prepare.Order.ID
 	}
-	runtimePolicy, err := s.RuntimePolicy()
+	runtimePolicy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}

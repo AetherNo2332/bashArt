@@ -14,7 +14,7 @@ func TestStoryboardAppendIdentitySurvivesRepeatedProviderIDs(t *testing.T) {
 		for _, removedIndex := range []int{0, 2} {
 			t.Run(fmt.Sprintf("%s/remove-%d", action, removedIndex), func(t *testing.T) {
 				s, _, canvas := cloudAgentStoryboardFixture(t)
-				policy, _ := s.RuntimePolicy()
+				policy, _ := s.Platform().RuntimePolicy()
 				_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 				create := cloudAgentStoryboardCall(t, "canvas_create_storyboard", "repeat", map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "identity-board", "title": "identity", "rows": []map[string]any{{"durationSeconds": 3.0, "plotDescription": "one"}, {"durationSeconds": 3.0, "plotDescription": "two"}, {"durationSeconds": 3.0, "plotDescription": "three"}}})
 				if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, create, policy); err != nil {
@@ -211,7 +211,7 @@ func TestStoryboardAppendDefensiveCollisionAllocation(t *testing.T) {
 
 func TestStoryboardCreativeFieldPersistenceParity(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	content := func(stage string) map[string]any {
 		row := map[string]any{"durationSeconds": float64(len(stage))}
 		for field, contract := range capability.StoryboardRowFields() {

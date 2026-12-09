@@ -25,7 +25,7 @@ func TestCloudAgentCreatesCharacterCardFromCanvasMedia(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

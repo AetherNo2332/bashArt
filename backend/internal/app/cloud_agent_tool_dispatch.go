@@ -264,7 +264,7 @@ func cloudAgentToolFinished(err error) cloudAgentToolOutcome {
 
 // checkpointCloudAgentToolCall 在检查点事务里执行其余工具。
 func (s *Service) checkpointCloudAgentToolCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool) error {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return s.terminateCloudAgent(run, "Agent 运行策略不可用，本轮已停止")
 	}

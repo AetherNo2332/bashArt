@@ -6,8 +6,42 @@ import (
 
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/protocol"
 )
+
+type platformHost struct {
+	svc *Service
+}
+
+func (h platformHost) RequireAdmin(user *model.User) error {
+	return h.svc.RequireAdmin(user)
+}
+
+func (h platformHost) AppendAudit(actor *model.User, action, targetType, targetID, summary string, metadata any) error {
+	return h.svc.appendAdminAudit(actor, action, targetType, targetID, summary, metadata)
+}
+
+func (h platformHost) ChannelConcurrencyLimit(channelID string) (int, error) {
+	channel, err := h.svc.repo.SystemChannel(channelID)
+	if err != nil {
+		return 0, err
+	}
+	return channel.ConcurrencyLimit, nil
+}
+
+// Platform shares policy caches and coordination with HTTP and background consumers.
+func (s *Service) Platform() *platform.Service {
+	if s == nil {
+		return platform.New(nil, nil, nil)
+	}
+	s.workerRuntimeMu.Lock()
+	defer s.workerRuntimeMu.Unlock()
+	if s.platform == nil {
+		s.platform = platform.New(s.repo, s.coordinator, platformHost{svc: s})
+	}
+	return s.platform
+}
 
 func (s *Service) channelAdmin() *channeladmin.Service {
 	return channeladmin.New(s.repo, channeladmin.Deps{
@@ -23,7 +57,7 @@ func (s *Service) channelAdmin() *channeladmin.Service {
 		ApplyPriceTierSummary:      s.applyChannelModelPriceTierSummary,
 		ValidateTierCapabilities:   validateChannelModelTierCapabilities,
 		ApplyReferenceVideoBilling: applyChannelModelReferenceVideoBilling,
-		RuntimePolicy:              s.RuntimePolicy,
+		RuntimePolicy:              s.Platform().RuntimePolicy,
 		StorageUsage: func(userID string, now time.Time, observe bool) (*channeladmin.StorageUsage, error) {
 			usage, err := s.computeAccountStorageStatus(userID, now, observe)
 			if err != nil {

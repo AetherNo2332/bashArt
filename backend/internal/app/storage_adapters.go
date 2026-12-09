@@ -12,7 +12,7 @@ type ossObjectStream = storage.ObjectStream
 
 func (s *Service) storageSettingWithRuntimePolicy(setting ossSettingValue) ossSettingValue {
 	setting = normalizeOSSSetting(setting)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return setting
 	}

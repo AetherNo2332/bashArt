@@ -48,7 +48,7 @@ func TestEcommerceRoundRoutesConvertListAndUpdate(t *testing.T) {
 	svc := service.New(repository.New(db), t.TempDir())
 	t.Cleanup(func() { _ = svc.Close() })
 	router := gin.New()
-	RegisterEcommerceRoutes(router.Group("/api"), svc)
+	RegisterEcommerceRoutes(router.Group("/api"), svc, svc.Platform())
 	call := func(method, path, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api/ecommerce/projects/"+path, strings.NewReader(body))

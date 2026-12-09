@@ -72,12 +72,12 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 	s.startAgentMessages()
 	s.startAgentWatchdog()
 	s.runWorkerLoop(func(ctx context.Context) {
-		slots := make(chan struct{}, maxChannelConcurrencyLimit)
+		slots := make(chan struct{}, platform.MaxChannelConcurrencyLimit)
 		dispatch := func() {
 			if ctx.Err() != nil || s.IsDraining() {
 				return
 			}
-			setting, err := s.runtimeConcurrencySetting()
+			setting, err := s.Platform().RuntimeConcurrencySetting()
 			if err != nil {
 				log.Printf("task dispatch paused: stage=runtime_policy worker_id=%s error=%v", s.workerID, err)
 				return
@@ -195,7 +195,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	finish := w.claimFinisher(task, override)
 	policyCtx, cancelPolicy := context.WithTimeout(context.Background(), 3*time.Second)
 	reader := &Service{repo: s.repo.WithContext(policyCtx)}
-	policy, err := reader.RuntimePolicy()
+	policy, err := reader.Platform().RuntimePolicy()
 	cancelPolicy()
 	if err != nil {
 		return err
@@ -331,7 +331,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	}
 	if err != nil {
 		channelSlotFailedBeforeRequest := false
-		if code, _ := ChannelSlotFailureDetails(err); code != "" {
+		if code, _ := platform.ChannelSlotFailureDetails(err); code != "" {
 			channelSlotFailedBeforeRequest = true
 		}
 		// 续租使用独立 context；执行超时不能覆盖真实租约失效，否则旧 worker

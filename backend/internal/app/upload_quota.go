@@ -6,13 +6,14 @@ import (
 	"log"
 	"time"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
 
 // 上传额度在写文件或 OSS 前原子预留，避免并发请求同时通过日限额检查。
 func (s *Service) reserveUserUploadQuota(userID string, size int64) (string, error) {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return "", err
 	}
@@ -20,7 +21,7 @@ func (s *Service) reserveUserUploadQuota(userID string, size int64) (string, err
 	if err != nil {
 		return "", err
 	}
-	return s.reserveUserStoredFileQuota(userID, size, megabytes(policy.Resource.ResourceUploadMB), megabytes(policy.Resource.DailyUploadMB), storedLimit, fmt.Sprintf("单个上传文件必须小于 %dMB", policy.Resource.ResourceUploadMB))
+	return s.reserveUserStoredFileQuota(userID, size, kernel.Megabytes(policy.Resource.ResourceUploadMB), kernel.Megabytes(policy.Resource.DailyUploadMB), storedLimit, fmt.Sprintf("单个上传文件必须小于 %dMB", policy.Resource.ResourceUploadMB))
 }
 
 // 分片和普通上传使用相同的单文件上限。
@@ -29,11 +30,11 @@ func (s *Service) reserveChunkedUploadQuota(userID string, size int64) (string, 
 }
 
 func (s *Service) ReserveChunkUploadSession(userID, id string, size int64, expires time.Time, maxSessions int) error {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}
-	if size <= 0 || size >= megabytes(policy.Resource.ResourceUploadMB) {
+	if size <= 0 || size >= kernel.Megabytes(policy.Resource.ResourceUploadMB) {
 		return BadAuthRequest(fmt.Sprintf("单个上传文件必须小于 %dMB", policy.Resource.ResourceUploadMB))
 	}
 	if !expires.After(time.Now()) || maxSessions <= 0 {
@@ -43,7 +44,7 @@ func (s *Service) ReserveChunkUploadSession(userID, id string, size int64, expir
 	if err != nil {
 		return err
 	}
-	err = s.repo.ReserveUploadSession(&model.UploadReservation{ID: id, UserID: userID, Size: size, Day: time.Now().UTC().Format("2006-01-02"), ExpiresAt: expires}, megabytes(policy.Resource.DailyUploadMB), storedLimit, maxSessions)
+	err = s.repo.ReserveUploadSession(&model.UploadReservation{ID: id, UserID: userID, Size: size, Day: time.Now().UTC().Format("2006-01-02"), ExpiresAt: expires}, kernel.Megabytes(policy.Resource.DailyUploadMB), storedLimit, maxSessions)
 	return uploadReservationError(err)
 }
 
@@ -68,7 +69,7 @@ func uploadReservationError(err error) error {
 }
 
 func (s *Service) saveResourceWithinStorageLimit(resource *model.Resource, reservationID string) error {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}
@@ -76,11 +77,11 @@ func (s *Service) saveResourceWithinStorageLimit(resource *model.Resource, reser
 	if err != nil {
 		return err
 	}
-	return uploadReservationError(s.repo.SaveResourceWithinStorageLimit(resource, storedLimit, megabytes(policy.Resource.DailyUploadMB), reservationID))
+	return uploadReservationError(s.repo.SaveResourceWithinStorageLimit(resource, storedLimit, kernel.Megabytes(policy.Resource.DailyUploadMB), reservationID))
 }
 
 func (s *Service) reserveGeneratedResourceQuota(userID string, size int64) (string, error) {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return "", err
 	}
@@ -88,27 +89,27 @@ func (s *Service) reserveGeneratedResourceQuota(userID string, size int64) (stri
 	if err != nil {
 		return "", err
 	}
-	return s.reserveUserStoredFileQuota(userID, size, megabytes(policy.Resource.GeneratedFileMB)+1, megabytes(policy.Resource.DailyUploadMB), storedLimit, fmt.Sprintf("单个生成文件不能超过 %dMB", policy.Resource.GeneratedFileMB))
+	return s.reserveUserStoredFileQuota(userID, size, kernel.Megabytes(policy.Resource.GeneratedFileMB)+1, kernel.Megabytes(policy.Resource.DailyUploadMB), storedLimit, fmt.Sprintf("单个生成文件不能超过 %dMB", policy.Resource.GeneratedFileMB))
 }
 
 // 失败资源的记录已经计入账号存储用量；重试只重新预留当日上传额度，避免重复计算存储容量。
 func (s *Service) reserveRetryUploadQuota(userID string, size int64) (string, error) {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return "", err
 	}
 	if size <= 0 {
 		return "", BadAuthRequest("上传文件不能为空")
 	}
-	if size >= megabytes(policy.Resource.ResourceUploadMB) {
+	if size >= kernel.Megabytes(policy.Resource.ResourceUploadMB) {
 		return "", BadAuthRequest(fmt.Sprintf("单个上传文件必须小于 %dMB", policy.Resource.ResourceUploadMB))
 	}
 	day := time.Now().UTC().Format("2006-01-02")
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
-	if err := s.repo.ReserveDailyUpload(userID, day, size, megabytes(policy.Resource.DailyUploadMB)); err != nil {
+	if err := s.repo.ReserveDailyUpload(userID, day, size, kernel.Megabytes(policy.Resource.DailyUploadMB)); err != nil {
 		if errors.Is(err, repository.ErrDailyUploadLimitExceeded) {
-			return "", QuotaExceeded(fmt.Sprintf("每个账号 UTC 自然日上传总量必须小于 %s", formatStorageLimit(megabytes(policy.Resource.DailyUploadMB))))
+			return "", QuotaExceeded(fmt.Sprintf("每个账号 UTC 自然日上传总量必须小于 %s", formatStorageLimit(kernel.Megabytes(policy.Resource.DailyUploadMB))))
 		}
 		return "", err
 	}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
@@ -499,7 +500,7 @@ func (s *Service) finishTaskRouteAttempt(attempt *model.RouteAttempt, task *mode
 }
 
 func routeFailureCode(err error) string {
-	if code, _ := ChannelSlotFailureDetails(err); code != "" {
+	if code, _ := platform.ChannelSlotFailureDetails(err); code != "" {
 		return code
 	}
 	var upstream providerHTTPError
@@ -513,7 +514,7 @@ func safeRouteRejection(err error) bool {
 	if err == nil {
 		return false
 	}
-	if code, _ := ChannelSlotFailureDetails(err); code != "" {
+	if code, _ := platform.ChannelSlotFailureDetails(err); code != "" {
 		return true
 	}
 	var upstream providerHTTPError

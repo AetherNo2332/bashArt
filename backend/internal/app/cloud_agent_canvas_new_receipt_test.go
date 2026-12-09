@@ -22,7 +22,7 @@ func canvasNewReceiptViaModelOutlet(t *testing.T, command string) (map[string]an
 		Request:    CloudAgentRequest{CanvasID: "agent-canvas", PermissionMode: "auto"},
 		CanvasRead: &cloudAgentCanvasReadLedger{Version: cloudAgentReadFreshnessVersion, Revision: 1},
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

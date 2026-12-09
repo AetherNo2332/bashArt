@@ -143,7 +143,7 @@ func TestCloudAgentVisionSummarySubmissionBypassesReadGuard(t *testing.T) {
 	if saved.ImageURL != "" || saved.Summary == nil || saved.Receipt["summarySaved"] != true {
 		t.Fatalf("invalid save receipt: %+v", saved)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

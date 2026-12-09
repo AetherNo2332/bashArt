@@ -338,7 +338,7 @@ func TestCloudAgentPrevisCameraMoveContract(t *testing.T) {
 // 走完整的审批写入路径：JSON 严格解码能识别 technique / subjectId / params，结果落到画布文档。
 func TestCloudAgentPrevisCameraMoveThroughApplyPatch(t *testing.T) {
 	s, canvas := previsMutationFixture(t)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -97,7 +97,7 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "sdk-canvas-two", UserID: "sdk-user", Title: "SDK canvas two"}, `{"referenceFieldsVersion":1,"nodes":[{"id":"two-text","type":"text","title":"第二张画布","metadata":{"content":"SECOND_CANVAS"}}],"connections":[],"chatSessions":[],"activeChatId":null,"previsScenes":[],"viewport":{"x":0,"y":0,"k":1}}`)
 	}
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { runtimeService = previous })
 	svc.StartWorker()
 	t.Cleanup(func() {

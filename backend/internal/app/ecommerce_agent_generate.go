@@ -146,10 +146,10 @@ func (s *Service) prepareEcommerceGeneration(userID string, req ecommerceagent.R
 	if err := s.authorizeEcommerceGenerationProject(userID, req.ProjectID); err != nil {
 		return ecommerceagent.Platform{}, ecommerceProviderConfig{}, err
 	}
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return ecommerceagent.Platform{}, ecommerceProviderConfig{}, err
 	}
-	if err := s.RequireFeature(FeatureImageWorkbench); err != nil {
+	if err := s.Platform().RequireFeature(FeatureImageWorkbench); err != nil {
 		return ecommerceagent.Platform{}, ecommerceProviderConfig{}, err
 	}
 	p, err := validateEcommerceAgentRequest(req, true)

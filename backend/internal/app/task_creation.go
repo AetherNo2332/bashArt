@@ -1,7 +1,6 @@
 package app
 
 import (
-	"yingce/backend/internal/tools"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +9,7 @@ import (
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	taskmod "yingce/backend/internal/task"
+	"yingce/backend/internal/tools"
 )
 
 // Internal admission constraints are not JSON fields. Callers cannot select a
@@ -102,7 +102,7 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		req.creationPrepare.Order = billingOrder
 		return &task, nil
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +173,7 @@ func (h creationHost) ValidateCapability(input map[string]any) error {
 }
 
 func (h creationHost) ActiveTaskLimit() (int, error) {
-	policy, err := h.service.RuntimePolicy()
+	policy, err := h.service.Platform().RuntimePolicy()
 	if err != nil {
 		return 0, err
 	}
@@ -185,7 +185,7 @@ func (h creationHost) ActiveTaskCount(userID string) (int64, error) {
 }
 
 func (h creationHost) RequireStorageCapacity(userID, taskType string) error {
-	policy, err := h.service.RuntimePolicy()
+	policy, err := h.service.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}
@@ -364,7 +364,7 @@ func (h textReplayHost) ProtectSecrets(input map[string]any) error {
 }
 
 func (h textReplayHost) CreateWithinQuota(value *model.Task) error {
-	policy, err := h.service.RuntimePolicy()
+	policy, err := h.service.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}
@@ -396,7 +396,7 @@ func (s *Service) requireCustomChannelsForTaskInput(input map[string]any) error 
 	if !taskInputUsesCustomChannel(input) {
 		return nil
 	}
-	return s.RequireFeature(FeatureCustomChannels)
+	return s.Platform().RequireFeature(FeatureCustomChannels)
 }
 
 // resolveSystemChannelModelSelection 是系统渠道任务的 admission 边界。

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 
 	"gorm.io/driver/sqlite"
@@ -28,10 +29,10 @@ func TestRuntimeConcurrencySettingPersistsAndChannelOverrideWins(t *testing.T) {
 	}
 	svc := New(repository.New(db), t.TempDir())
 	actor := &model.User{ID: "admin-1", Role: model.UserRoleAdmin}
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Task.WorkerConcurrency = 8
 	policy.Task.ChannelConcurrency = 6
-	setting, err := svc.UpdateRuntimePolicySetting(actor, policy)
+	setting, err := svc.Platform().UpdateRuntimePolicySetting(actor, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestRuntimeConcurrencySettingPersistsAndChannelOverrideWins(t *testing.T) {
 	if err := db.Create(&channel).Error; err != nil {
 		t.Fatal(err)
 	}
-	release, limit, err := svc.AcquireChannelSlot(context.Background(), channel.ID, "", time.Minute)
+	release, limit, err := svc.Platform().AcquireChannelSlot(context.Background(), channel.ID, "", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestRuntimeConcurrencySettingPersistsAndChannelOverrideWins(t *testing.T) {
 	if err := db.Model(&channel).Update("concurrency_limit", 9).Error; err != nil {
 		t.Fatal(err)
 	}
-	release, limit, err = svc.AcquireChannelSlot(context.Background(), channel.ID, "", time.Minute)
+	release, limit, err = svc.Platform().AcquireChannelSlot(context.Background(), channel.ID, "", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

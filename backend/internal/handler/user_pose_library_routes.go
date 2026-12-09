@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func registerUserPoseLibraryRoutes(r *gin.RouterGroup, users PoseLibraryUserPort, library PoseLibraryPort) {
+func registerUserPoseLibraryRoutes(r *gin.RouterGroup, users PoseLibraryUserPort, library PoseLibraryPort, runtime RuntimePolicyReader) {
 	r.GET("/pose-library/poses", func(c *gin.Context) {
 		user, err := currentUser(c, users)
 		if err != nil {
@@ -38,7 +38,7 @@ func registerUserPoseLibraryRoutes(r *gin.RouterGroup, users PoseLibraryUserPort
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, users)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "pose-library-use:"+user.ID, policy.Request.ResourceImportPerMinute, time.Minute) {
 			return
 		}

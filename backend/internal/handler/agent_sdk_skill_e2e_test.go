@@ -69,7 +69,7 @@ func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
 	ports := testCanvasAPIPorts(t, db, svc, dataDir)
 	manual, admin := seedAgentSDKScopedSkills(t, svc, ports.Skills)
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() {
 		runtimeService = previous
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

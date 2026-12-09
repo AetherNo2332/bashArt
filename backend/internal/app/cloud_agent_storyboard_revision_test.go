@@ -9,7 +9,7 @@ import (
 func TestStoryboardRevisionTracksDatabaseCharacterVersionAndRepresentation(t *testing.T) {
 	s, db, canvas := cloudAgentStoryboardFixture(t)
 	rows := createCloudAgentStoryboardForTest(t, s, canvas)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	character := seedCloudAgentCharacter(t, db, canvas.ID)
 	current, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	doc["referenceFieldsVersion"] = float64(1)
@@ -67,7 +67,7 @@ func TestStoryboardRevisionTracksDatabaseCharacterVersionAndRepresentation(t *te
 func TestStoryboardRevisionAllowsUnrelatedLayoutButRejectsDependencies(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
 	rows := createCloudAgentStoryboardForTest(t, s, canvas)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	mutate := func(change func(map[string]any)) {
 		t.Helper()
 		current, _, doc, err := s.repo.CanvasDocumentMap("user", canvas.ID)

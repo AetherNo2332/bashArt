@@ -128,7 +128,7 @@ func (s *Service) sendAgentConversationMessage(userID, conversationID string, in
 	if input.ReplyToQuestionID != "" && (input.Mode != "interject" || validateCloudAgentID(input.ReplyToQuestionID, "问题标识", 160) != nil) {
 		return nil, BadAuthRequest("问题回答关联无效")
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +390,7 @@ func (s *Service) UpdateAgentQueuedMessage(userID, conversationID, id string, in
 			return nil, err
 		}
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}

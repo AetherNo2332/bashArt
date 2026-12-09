@@ -100,7 +100,7 @@ func TestStoryboardBatchAppendAndVersionConflict(t *testing.T) {
 	if len(a) != 4 || a[2]["id"] == a[3]["id"] || a[2]["id"] != b[2]["id"] {
 		t.Fatalf("unstable append IDs: %v", a)
 	}
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, call, policy); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestStoryboardBatchPersistent89DistinctPrompts(t *testing.T) {
 	for i := 0; i < 89; i++ {
 		input = append(input, map[string]any{"durationSeconds": 5.0, "plotDescription": fmt.Sprintf("shot %d", i)})
 	}
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	create := cloudAgentStoryboardCall(t, "canvas_create_storyboard", "create-89", map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "board-89", "title": "89 shots", "rows": input})
 	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, create, policy); err != nil {
 		t.Fatal(err)
@@ -205,7 +205,7 @@ func TestStoryboardBatchPersistentAtomicFailures(t *testing.T) {
 	rows := createCloudAgentStoryboardForTest(t, s, canvas)
 	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	hash := cloudAgentCanvasHash(doc)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	for _, bad := range []map[string]any{
 		{"rowId": "missing", "patch": map[string]any{"dialogue": "bad"}},
 		{"rowId": rows[0]["id"], "patch": map[string]any{"dialogue": "duplicate"}},
@@ -235,7 +235,7 @@ func TestStoryboardBatchReferenceMigrationBlocksPersistence(t *testing.T) {
 	if err := saveCreationCanvasDocumentWithHistory(s.repo, stored, beforeDoc, doc); err != nil {
 		t.Fatal(err)
 	}
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	for _, payload := range []map[string]any{
 		{"action": "batch_update", "updates": []map[string]any{{"rowId": rows[0]["id"], "patch": map[string]any{"assets": []any{}}}}},
 		{"action": "append_rows", "rows": []map[string]any{{"durationSeconds": 3.0, "plotDescription": "new", "assets": []any{}}}},

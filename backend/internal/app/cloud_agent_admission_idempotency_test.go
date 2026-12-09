@@ -21,7 +21,7 @@ func TestCloudAgentAdmissionIdempotentResubmission(t *testing.T) {
 		t.Fatalf("首次创建失败: %v", err)
 	}
 	// 模拟第一次提交已经把任务真正落库（同一 admission ID）。
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

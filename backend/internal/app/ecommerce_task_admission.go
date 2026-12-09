@@ -22,11 +22,11 @@ func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, ope
 		return taskRuleError(&taskmod.LifecycleError{Status: 400, Code: 400, Message: "电商任务必须关联当前用户的电商项目"})
 	}
 	if owned {
-		if err := s.RequireFeature(FeatureEcommerce); err != nil {
+		if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 			return err
 		}
 		if taskRequiresVideoGate(taskType, workbenchKind, input) {
-			if err := s.RequireFeature(FeatureEcommerceVideo); err != nil {
+			if err := s.Platform().RequireFeature(FeatureEcommerceVideo); err != nil {
 				return err
 			}
 		}
@@ -38,7 +38,9 @@ func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, ope
 // 专属开关在 requireTaskGenerationFeatures 里用显式项目事实判定。
 type admissionHost struct{ service *Service }
 
-func (h admissionHost) RequireFeature(name string) error { return h.service.RequireFeature(name) }
+func (h admissionHost) RequireFeature(name string) error {
+	return h.service.Platform().RequireFeature(name)
+}
 
 // taskMetadataSource 只用于收紧准入：来源声明为电商时必须绑定已归属的
 // 电商项目。它不是授权依据，不能凭 metadata 授予任何能力。

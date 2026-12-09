@@ -70,7 +70,7 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 	repo := repository.New(db)
 	svc := service.New(repo, t.TempDir())
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() {
 		runtimeService = previous
 		provider.releaseAll()

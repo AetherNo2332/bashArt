@@ -11,8 +11,8 @@ import (
 )
 
 // RegisterPoseLibraryRoutes 注册站点姿势库：登录用户浏览、预览和选用，管理员导入、同步和维护。
-func RegisterPoseLibraryRoutes(r *gin.RouterGroup, users PoseLibraryUserPort, library PoseLibraryPort) {
-	registerUserPoseLibraryRoutes(r, users, library)
+func RegisterPoseLibraryRoutes(r *gin.RouterGroup, users PoseLibraryUserPort, library PoseLibraryPort, runtime RuntimePolicyReader) {
+	registerUserPoseLibraryRoutes(r, users, library, runtime)
 	registerAdminPoseLibraryImportRoutes(r, users, library)
 	registerAdminPoseLibraryMutationRoutes(r, users, library)
 }

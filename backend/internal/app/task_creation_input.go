@@ -188,7 +188,7 @@ func (s *Service) prepareTaskModelRoute(userID string, req CreateTaskRequest, ta
 		return nil, normalizedInput, nil
 	}
 	// 工作流是独立执行器；普通模型仍严格使用主线的目录、FeatureFrontendModels 与路由校验。
-	frontendEnabled, err := s.FeatureEnabled(FeatureFrontendModels)
+	frontendEnabled, err := s.Platform().FeatureEnabled(FeatureFrontendModels)
 	if err != nil {
 		return nil, normalizedInput, err
 	}

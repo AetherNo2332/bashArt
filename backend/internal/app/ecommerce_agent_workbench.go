@@ -197,7 +197,7 @@ func ecommerceWorkbenchPlatform(draft EcommerceDraft) ecommerceagent.Platform {
 }
 
 func (s *Service) RecommendEcommerceCreativeDirectionsContext(ctx context.Context, userID string, req EcommerceCreativeDirectionsRequest) (*EcommerceCreativeDirectionsResponse, error) {
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
 	}
 	if req.AgentModel != nil {

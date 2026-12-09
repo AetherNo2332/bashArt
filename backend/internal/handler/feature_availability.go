@@ -3,12 +3,10 @@ package handler
 import (
 	"net/http"
 
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterFeatureAvailabilityRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterFeatureAvailabilityRoutes(r *gin.RouterGroup, identity CurrentUserReader, svc FeatureAdminPort) {
 	r.GET("/public/welcome", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		setting, err := svc.FeatureAvailability()
@@ -20,7 +18,7 @@ func RegisterFeatureAvailabilityRoutes(r *gin.RouterGroup, svc *service.Service)
 	})
 
 	r.GET("/features", func(c *gin.Context) {
-		if _, err := currentUser(c, svc); err != nil {
+		if _, err := currentUser(c, identity); err != nil {
 			failService(c, err)
 			return
 		}
@@ -33,7 +31,7 @@ func RegisterFeatureAvailabilityRoutes(r *gin.RouterGroup, svc *service.Service)
 	})
 
 	r.GET("/admin/settings/features", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -47,7 +45,7 @@ func RegisterFeatureAvailabilityRoutes(r *gin.RouterGroup, svc *service.Service)
 	})
 
 	r.PATCH("/admin/settings/features", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -73,9 +71,9 @@ func RegisterFeatureAvailabilityRoutes(r *gin.RouterGroup, svc *service.Service)
 }
 
 // 功能守卫先校验登录态再判断开放状态，避免关闭功能时改变未登录请求的认证语义。
-func RequireFeature(svc *service.Service, feature string) gin.HandlerFunc {
+func RequireFeature(identity CurrentUserReader, svc FeatureReader, feature string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if _, err := currentUser(c, svc); err != nil {
+		if _, err := currentUser(c, identity); err != nil {
 			failService(c, err)
 			c.Abort()
 			return

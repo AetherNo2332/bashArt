@@ -12,6 +12,8 @@ import (
 
 	"yingce/backend/internal/audit"
 	"yingce/backend/internal/correlation"
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/redact"
 	"yingce/backend/internal/repository"
@@ -188,11 +190,11 @@ func (s *Service) AdminRecoverVideoByURL(ctx context.Context, actor *model.User,
 	}
 	task.LeaseOwner = owner
 	defer func() { _ = s.repo.ReleaseTaskProviderRecovery(task.ID, owner) }()
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
-	payload, err := downloadRemoteResource(parsed.String(), megabytes(policy.Resource.GeneratedFileMB)+1)
+	payload, err := downloadRemoteResource(parsed.String(), kernel.Megabytes(policy.Resource.GeneratedFileMB)+1)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +375,7 @@ func recoveryURLForAudit(value *url.URL) string {
 
 func (s *Service) queryFailedVideoTask(ctx context.Context, task *model.Task, claimUserID string) (*ProviderTaskQueryResult, error) {
 	billing := s.taskBilling()
-	ctx = withProtocolRegistry(ctx, s.protocolRegistry())
+	ctx = generation.WithProtocolRegistry(ctx, s.protocolRegistry())
 	if task == nil || task.ID == "" {
 		return nil, BadAuthRequest("任务不存在")
 	}
@@ -414,8 +416,8 @@ func (s *Service) queryFailedVideoTask(ctx context.Context, task *model.Task, cl
 	if err != nil {
 		return nil, err
 	}
-	ctx = ensureOfficialProtocolAdapter(ctx, config.InterfaceType)
-	adapter, declarative := declarativeProtocolAdapterForContext(ctx, config.InterfaceType)
+	ctx = generation.EnsureOfficialProtocolAdapter(ctx, config.InterfaceType)
+	adapter, declarative := generation.DeclarativeProtocolAdapterForContext(ctx, config.InterfaceType)
 	if !declarative {
 		return nil, BadAuthRequest("该任务的请求协议不支持安全查询上游状态")
 	}

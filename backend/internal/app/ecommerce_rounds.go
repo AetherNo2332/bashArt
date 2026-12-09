@@ -54,7 +54,7 @@ func ecommerceRoundView(round *model.EcommerceRound) EcommerceRoundView {
 }
 
 func (s *Service) EcommerceRoundPage(userID, projectID string, limit, before int) (*EcommerceRoundPageResult, error) {
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
 	}
 	if limit <= 0 {
@@ -88,7 +88,7 @@ func (s *Service) EcommerceRoundPage(userID, projectID string, limit, before int
 
 func (s *Service) ConvertEcommerceRounds(userID, projectID string, expectedRevision int64) (*model.EcommerceProject, EcommerceRoundConversion, error) {
 	var conversion EcommerceRoundConversion
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return nil, conversion, err
 	}
 	project, created, err := s.repo.ConvertEcommerceProjectRounds(userID, projectID, expectedRevision)
@@ -112,7 +112,7 @@ func (s *Service) ConvertEcommerceRounds(userID, projectID string, expectedRevis
 }
 
 func (s *Service) UpdateEcommerceRoundImage(userID, projectID, roundID, imageID string, req EcommerceRoundImageUpdateRequest) (*EcommerceRoundView, error) {
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
 	}
 	if (req.Image == nil) == !req.Remove {

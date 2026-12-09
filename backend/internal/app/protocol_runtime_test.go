@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/protocol"
 )
 
@@ -371,8 +372,8 @@ func TestDeclarativeProtocolRuntimeExecutesCreatePollAndDownload(t *testing.T) {
 
 	config := providerConfig{BaseURL: server.URL + "/v1", APIKey: "key", Model: "test-model", APIFormat: "openai", InterfaceType: "test-declarative-video-runtime"}
 	ctx := context.Background()
-	ctx = withProtocolRegistry(ctx, center.registrySnapshot())
-	adapter, ok := declarativeProtocolAdapterForContext(ctx, config.InterfaceType)
+	ctx = generation.WithProtocolRegistry(ctx, center.registrySnapshot())
+	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, config.InterfaceType)
 	if !ok {
 		t.Fatal("declarative adapter is unavailable")
 	}
@@ -585,8 +586,8 @@ func TestDeclarativeProtocolRuntimeGeneratesPerCreateIdempotencyKey(t *testing.T
 
 	config := providerConfig{BaseURL: server.URL + "/v1", APIKey: "key", Model: "test-model", APIFormat: "openai", InterfaceType: "test-idempotency-key-runtime"}
 	ctx := context.Background()
-	ctx = withProtocolRegistry(ctx, center.registrySnapshot())
-	adapter, ok := declarativeProtocolAdapterForContext(ctx, config.InterfaceType)
+	ctx = generation.WithProtocolRegistry(ctx, center.registrySnapshot())
+	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, config.InterfaceType)
 	if !ok {
 		t.Fatal("declarative adapter is unavailable")
 	}
@@ -808,8 +809,8 @@ func TestDeclarativeProtocolRecoveryQueriesExistingTaskWithoutCreating(t *testin
 
 	config := providerConfig{BaseURL: server.URL + "/v1", APIKey: "key", Model: "test-model", APIFormat: "openai", InterfaceType: "test-declarative-video-recovery"}
 	ctx := context.Background()
-	ctx = withProtocolRegistry(ctx, center.registrySnapshot())
-	adapter, ok := declarativeProtocolAdapterForContext(ctx, config.InterfaceType)
+	ctx = generation.WithProtocolRegistry(ctx, center.registrySnapshot())
+	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, config.InterfaceType)
 	if !ok {
 		t.Fatal("declarative recovery adapter is unavailable")
 	}
@@ -853,7 +854,7 @@ func TestDeclarativeProtocolRuntimeMapsReferenceImageURL(t *testing.T) {
 
 	config := providerConfig{BaseURL: server.URL + "/v1", APIKey: "key", Model: "test-model", APIFormat: "openai", InterfaceType: "test-declarative-reference-image-runtime"}
 	ctx := context.Background()
-	ctx = withProtocolRegistry(ctx, center.registrySnapshot())
+	ctx = generation.WithProtocolRegistry(ctx, center.registrySnapshot())
 	_, err = runDeclarativeProtocolTask(ctx, canvasGenerationInput{
 		Mode: "video", Prompt: "a clip", Config: config,
 		ReferenceImages: []providerMedia{{URL: "https://cdn.example/reference.png"}},
@@ -912,8 +913,8 @@ func TestDeclarativeClaudeWireThinkingCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := providerConfig{BaseURL: server.URL, APIKey: "key", Model: "deepseek-flash", APIFormat: "anthropic", InterfaceType: "test-declarative-claude-thinking"}
-	ctx := withProtocolRegistry(context.Background(), center.registrySnapshot())
-	adapter, ok := declarativeProtocolAdapterForContext(ctx, config.InterfaceType)
+	ctx := generation.WithProtocolRegistry(context.Background(), center.registrySnapshot())
+	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, config.InterfaceType)
 	if !ok {
 		t.Fatal("declarative adapter is unavailable")
 	}

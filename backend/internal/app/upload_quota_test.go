@@ -4,12 +4,14 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 func TestReserveUserUploadQuotaRejectsSingleFileAtLimit(t *testing.T) {
 	svc := newResourceTestService(t)
-	_, err := svc.reserveUserUploadQuota("user-1", megabytes(defaultRuntimePolicy().Resource.ResourceUploadMB))
+	_, err := svc.reserveUserUploadQuota("user-1", kernel.Megabytes(platform.DefaultRuntimePolicy().Resource.ResourceUploadMB))
 	if err == nil || !strings.Contains(err.Error(), "小于 50MB") {
 		t.Fatalf("reserveUserUploadQuota() error = %v", err)
 	}
@@ -17,7 +19,7 @@ func TestReserveUserUploadQuotaRejectsSingleFileAtLimit(t *testing.T) {
 
 func TestReserveUserUploadQuotaRejectsDailyTotalAtLimit(t *testing.T) {
 	svc := newResourceTestService(t)
-	daily := megabytes(defaultRuntimePolicy().Resource.DailyUploadMB)
+	daily := kernel.Megabytes(platform.DefaultRuntimePolicy().Resource.DailyUploadMB)
 	chunk := int64(49 << 20)
 	for used := int64(0); used+chunk <= daily; used += chunk {
 		if _, err := svc.reserveUserUploadQuota("user-1", chunk); err != nil {
@@ -63,7 +65,7 @@ func TestCommitUserUploadQuotaKeepsDailyUsageWithoutPendingStorage(t *testing.T)
 
 func TestReserveUserUploadQuotaRejectsTotalStoredFilesAtLimit(t *testing.T) {
 	svc := newResourceTestService(t)
-	if err := svc.repo.Create(&model.Resource{ID: "resource-1", UserID: "user-1", Status: model.ResourceStatusReady, Size: gigabytes(defaultRuntimePolicy().Resource.StoredFileGB) - 1}); err != nil {
+	if err := svc.repo.Create(&model.Resource{ID: "resource-1", UserID: "user-1", Status: model.ResourceStatusReady, Size: kernel.Gigabytes(platform.DefaultRuntimePolicy().Resource.StoredFileGB) - 1}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.reserveUserUploadQuota("user-1", 1); err == nil || !strings.Contains(err.Error(), "20GB 上限") {
@@ -88,7 +90,7 @@ func TestAccountFileStorageUsageUsesStoredFilePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if usage.UsedBytes != 3<<20 || usage.TotalBytes != gigabytes(defaultRuntimePolicy().Resource.StoredFileGB) {
+	if usage.UsedBytes != 3<<20 || usage.TotalBytes != kernel.Gigabytes(platform.DefaultRuntimePolicy().Resource.StoredFileGB) {
 		t.Fatalf("AccountFileStorageUsage() = %#v", usage)
 	}
 }

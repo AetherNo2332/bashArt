@@ -6,6 +6,7 @@ import (
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/prompts"
 )
 
@@ -172,7 +173,7 @@ type (
 	EmailCodeCooldownError                 = auth.EmailCodeCooldownError
 	EmailSettingRequest                    = auth.EmailSettingRequest
 	ErrorReason                            = app.ErrorReason
-	FeatureAvailability                    = app.FeatureAvailability
+	FeatureAvailability                    = platform.FeatureAvailability
 	ImageCapabilityConfig                  = generation.ImageCapabilityConfig
 	ImageQualityConfig                     = generation.ImageQualityConfig
 	ImageReferenceConfig                   = generation.ImageReferenceConfig
@@ -240,7 +241,7 @@ type (
 	PublicChannelModelPriceTier            = app.PublicChannelModelPriceTier
 	PublicCreditPolicy                     = app.PublicCreditPolicy
 	PublicDrawingEngineSetting             = app.PublicDrawingEngineSetting
-	PublicFeatureAvailability              = app.PublicFeatureAvailability
+	PublicFeatureAvailability              = platform.PublicFeatureAvailability
 	PublicLogicalModel                     = app.PublicLogicalModel
 	PublicLogicalModelPriceTier            = app.PublicLogicalModelPriceTier
 	PublicModelAvailability                = app.PublicModelAvailability
@@ -248,8 +249,8 @@ type (
 	PublicModelAvailabilityDay             = app.PublicModelAvailabilityDay
 	PublicModelChannel                     = app.PublicModelChannel
 	PublicOSSSetting                       = app.PublicOSSSetting
-	PublicRuntimeLimits                    = app.PublicRuntimeLimits
-	PublicRuntimePolicySetting             = app.PublicRuntimePolicySetting
+	PublicRuntimeLimits                    = platform.PublicRuntimeLimits
+	PublicRuntimePolicySetting             = platform.PublicRuntimePolicySetting
 	RedeemBatchPage                        = app.RedeemBatchPage
 	RegisterTaskOutputRequest              = app.RegisterTaskOutputRequest
 	RegistrationSettingRequest             = auth.RegistrationSettingRequest
@@ -274,10 +275,10 @@ type (
 	RoutedModel                            = app.RoutedModel
 	RunPaymentReconciliationRequest        = app.RunPaymentReconciliationRequest
 	RunningHubWorkflowFetchRequest         = app.RunningHubWorkflowFetchRequest
-	RuntimePolicySetting                   = app.RuntimePolicySetting
-	RuntimeRequestPolicy                   = app.RuntimeRequestPolicy
-	RuntimeResourcePolicy                  = app.RuntimeResourcePolicy
-	RuntimeTaskPolicy                      = app.RuntimeTaskPolicy
+	RuntimePolicySetting                   = platform.RuntimePolicySetting
+	RuntimeRequestPolicy                   = platform.RuntimeRequestPolicy
+	RuntimeResourcePolicy                  = platform.RuntimeResourcePolicy
+	RuntimeTaskPolicy                      = platform.RuntimeTaskPolicy
 	Service                                = app.Service
 	ShotRevisionInput                      = app.ShotRevisionInput
 	StorageMigrationSummary                = app.StorageMigrationSummary

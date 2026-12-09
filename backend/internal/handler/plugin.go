@@ -13,7 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service, runtime FeatureGate) {
 	statusRoutes := r.Group("/plugins")
 	statusRoutes.GET("/status", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -68,7 +68,7 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"state": state})
 	})
 	pluginRoutes := r.Group("/plugins")
-	pluginRoutes.Use(requirePluginCenterAccess(svc))
+	pluginRoutes.Use(requirePluginCenterAccess(svc, runtime))
 	// The frontend plugin center is the single management surface. Protocol
 	// plugins are returned as kind=protocol records alongside UI plugins.
 	pluginRoutes.GET("", func(c *gin.Context) {
@@ -299,7 +299,7 @@ func RegisterPluginRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 }
 
-func requirePluginCenterAccess(svc *service.Service) gin.HandlerFunc {
+func requirePluginCenterAccess(svc *service.Service, runtime FeatureGate) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -311,7 +311,7 @@ func requirePluginCenterAccess(svc *service.Service) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		if err := svc.RequireFeature(service.FeaturePluginCenter); err != nil {
+		if err := runtime.RequireFeature(service.FeaturePluginCenter); err != nil {
 			failService(c, err)
 			c.Abort()
 			return

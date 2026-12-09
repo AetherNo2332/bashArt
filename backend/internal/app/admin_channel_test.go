@@ -13,6 +13,7 @@ import (
 	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/outbound/outboundtest"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 
 	"gorm.io/driver/sqlite"
@@ -289,7 +290,7 @@ func TestChannelFromRequestRejectsInvalidConcurrencyLimit(t *testing.T) {
 func TestRuntimeConcurrencyUsesEnvironmentFallback(t *testing.T) {
 	t.Setenv("CANVAS_CHANNEL_CONCURRENCY", "7")
 	t.Setenv("CANVAS_WORKER_CONCURRENCY", "9")
-	setting := defaultRuntimePolicy().Task
+	setting := platform.DefaultRuntimePolicy().Task
 	if setting.ChannelConcurrency != 7 || setting.WorkerConcurrency != 9 {
 		t.Fatalf("runtimeConcurrencyFromEnvironment() = %#v", setting)
 	}

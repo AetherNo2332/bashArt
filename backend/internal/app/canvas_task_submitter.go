@@ -103,7 +103,7 @@ func (d *canvasTaskSubmitter) Prepare(ctx context.Context, p identity.Principal,
 	if preparation.Order != nil {
 		task.BillingOrderID = preparation.Order.ID
 	}
-	policy, err := d.s.RuntimePolicy()
+	policy, err := d.s.Platform().RuntimePolicy()
 	if err != nil {
 		return tasks.PreparedTask{}, err
 	}

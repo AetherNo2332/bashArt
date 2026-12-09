@@ -5,7 +5,7 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerAdminArkPortraitReviewRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAdminArkPortraitReviewRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	r.GET("/admin/ark-portraits/reviews", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -30,7 +30,7 @@ func registerAdminArkPortraitReviewRoutes(r *gin.RouterGroup, svc *service.Servi
 			failService(c, err)
 			return
 		}
-		if !enforceArkPortraitRate(c, svc, "ark-portrait-review:"+user.ID) {
+		if !enforceArkPortraitRate(c, runtime, "ark-portrait-review:"+user.ID) {
 			return
 		}
 		var req struct {

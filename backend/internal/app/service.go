@@ -139,6 +139,35 @@ type Service struct {
 const taskWorkerConcurrency = 3
 const taskLogPayloadLimit = 4000
 
+type (
+	RuntimeResourcePolicy      = platform.RuntimeResourcePolicy
+	RuntimeStoragePolicy       = platform.RuntimeStoragePolicy
+	RuntimeTaskPolicy          = platform.RuntimeTaskPolicy
+	RuntimeRequestPolicy       = platform.RuntimeRequestPolicy
+	RuntimePolicySetting       = platform.RuntimePolicySetting
+	PublicRuntimePolicySetting = platform.PublicRuntimePolicySetting
+	PublicRuntimeLimits        = platform.PublicRuntimeLimits
+	FeatureAvailability        = platform.FeatureAvailability
+	PublicFeatureAvailability  = platform.PublicFeatureAvailability
+)
+
+const (
+	FeatureShortDrama            = platform.FeatureShortDrama
+	FeatureShortplay             = platform.FeatureShortplay
+	FeatureTaskCenter            = platform.FeatureTaskCenter
+	FeatureCredits               = platform.FeatureCredits
+	FeatureCustomChannels        = platform.FeatureCustomChannels
+	FeatureFrontendModels        = platform.FeatureFrontendModels
+	FeaturePluginCenter          = platform.FeaturePluginCenter
+	FeatureSystemPlugins         = platform.FeatureSystemPlugins
+	FeatureInspirationSources    = platform.FeatureInspirationSources
+	FeatureTimelineTranscription = platform.FeatureTimelineTranscription
+	FeatureImageWorkbench        = platform.FeatureImageWorkbench
+	FeatureVideoWorkbench        = platform.FeatureVideoWorkbench
+	FeatureEcommerce             = platform.FeatureEcommerce
+	FeatureEcommerceVideo        = platform.FeatureEcommerceVideo
+)
+
 const (
 	TaskRouteLogicalModel  = "logical_model"
 	TaskRouteSystemChannel = "system_channel"
@@ -249,6 +278,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service := &Service{repo: repo, dataDir: dataDir, memoryDoc: document.New(repo), activeStorageTests: make(map[string]bool), activeCancels: make(map[string]context.CancelFunc), agentConflictStreak: make(map[string]int), taskDispatcherWake: make(chan struct{}, 1), coordinator: coordinator, runtimeErr: err, pluginRuntime: pluginRuntime, pluginRuntimeErr: pluginRuntimeErr, paymentRegistry: paymentRegistry, workerID: newID(), routeCatalogTTL: 30 * time.Second, routeCatalogMaxStale: 5 * time.Minute, routeHealthBlocked: make(map[string]time.Time), geminiCacheLocks: make(map[string]*geminiCacheKeyLock), observability: observability.NewAggregator(4096), observabilityExporter: observability.NewConfiguredExporter()}
 	service.agentToolWake = make(chan struct{}, 1)
 	service.agentMessageWake = make(chan struct{}, 1)
+	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
 	service.repo.SetStructuredWriteQuota(service.structuredWriteQuota)
 	service.taskBillingCoordinator = newTaskBillingCoordinator(service.repo)
 	service.taskTerminalCoordinator = newTaskTerminalCoordinator(service)
@@ -261,7 +291,6 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.auth.SetSMSDelivery(service.sms)
 	service.canvas = canvas.New(service.repo, canvasHost{svc: service})
 	service.canvasRealtime = canvasRealtime
-	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
 	// Agent 的画布命令与任务回写链路在构造期一次性建立，避免请求并发时惰性初始化竞争。
 	service.CanvasCommandServices()
 	return service

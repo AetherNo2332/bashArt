@@ -10,7 +10,7 @@ import (
 func TestAgentRulesRetiredConfigurationRoutesAreAbsent(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterAgentRoutes(router.Group("/api"), nil)
+	RegisterAgentRoutes(router.Group("/api"), nil, nil)
 	RegisterAgentWorkspaceRoutes(router.Group("/api"), nil)
 	found := map[string]bool{}
 	for _, route := range router.Routes() {

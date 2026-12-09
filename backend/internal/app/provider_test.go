@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/protocol"
@@ -26,7 +27,7 @@ const testGeminiReferenceImageDataURL = "data:image/png;base64,iVBORw0KGgoAAAANS
 
 func officialVideoCreateBody(t *testing.T, input canvasGenerationInput) map[string]any {
 	t.Helper()
-	adapter, ok := loadOfficialFallbackRegistry().Resolve(strings.TrimSpace(input.Config.InterfaceType))
+	adapter, ok := generation.LoadOfficialFallbackRegistry().Resolve(strings.TrimSpace(input.Config.InterfaceType))
 	if !ok {
 		t.Fatalf("official adapter %s missing", input.Config.InterfaceType)
 	}
@@ -212,7 +213,7 @@ func TestRunVideoTaskUsesDeclarativeAgnesJSONProtocol(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ctx := withProtocolRegistry(context.Background(), center.registrySnapshot())
+	ctx := generation.WithProtocolRegistry(context.Background(), center.registrySnapshot())
 	result, err := runVideoTaskForTest(ctx, canvasGenerationInput{
 		Mode:            "video",
 		Prompt:          "make it move",
@@ -260,7 +261,7 @@ func TestRunVideoTaskDownloadsAuthenticatedDeclarativeResult(t *testing.T) {
 	}))
 	defer server.Close()
 
-	ctx := withProtocolRegistry(context.Background(), center.registrySnapshot())
+	ctx := generation.WithProtocolRegistry(context.Background(), center.registrySnapshot())
 	result, err := runVideoTaskForTest(ctx, canvasGenerationInput{
 		Mode: "video", Prompt: "cinematic shot",
 		Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", InterfaceType: "newapi", Model: "sora-2", VideoSeconds: "5", Size: "1280x720"},
@@ -643,7 +644,7 @@ func TestRunDeclarativeAgentTaskOmitsToolChoiceBeforeThinkingRequest(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := runAgentToolTask(withProtocolRegistry(context.Background(), registry), canvasGenerationInput{
+	result, err := runAgentToolTask(generation.WithProtocolRegistry(context.Background(), registry), canvasGenerationInput{
 		Config:      providerConfig{BaseURL: server.URL, APIKey: "key", Model: "thinking-model", InterfaceType: "chat-completion"},
 		TextOptions: canvasTextOptions{ThinkingLevel: "medium"},
 		AgentRequests: &agentToolRequests{ChatCompletion: map[string]interface{}{
@@ -1172,8 +1173,12 @@ func TestProviderPayloadErrorCategoryPrefersProviderCodeOverModerationWording(t 
 }
 
 func TestRunVideoTaskRequiresOfficialPluginWhenRegistryEmpty(t *testing.T) {
-	ctx := withProtocolRegistry(context.Background(), emptyProtocolRegistry)
-	_, err := runVideoTaskForTest(ctx, canvasGenerationInput{
+	registry, err := protocol.NewRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := generation.WithProtocolRegistry(context.Background(), registry)
+	_, err = runVideoTaskForTest(ctx, canvasGenerationInput{
 		Prompt: "make it move",
 		Config: providerConfig{BaseURL: "https://example.com", APIKey: "key", Model: "MiniMax-H3", InterfaceType: "minimax-video"},
 	})
@@ -2639,7 +2644,7 @@ func TestVolcengineArkDeclarativeRequestUsesResolutionSuffix(t *testing.T) {
 		},
 		VideoCapability: profile,
 	})
-	adapter, ok := loadOfficialFallbackRegistry().Resolve("volcengine-ark-video")
+	adapter, ok := generation.LoadOfficialFallbackRegistry().Resolve("volcengine-ark-video")
 	if !ok {
 		t.Fatal("Volcengine Ark declarative adapter is unavailable")
 	}

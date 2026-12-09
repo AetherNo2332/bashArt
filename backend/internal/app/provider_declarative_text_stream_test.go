@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"yingce/backend/internal/generation"
 )
 
 func TestDeclarativeTextStreaming(t *testing.T) {
@@ -92,7 +94,7 @@ func TestDeclarativeTextStreaming(t *testing.T) {
 						}
 					},
 				}
-				result, err := runTextTask(withProtocolRegistry(ctx, loadOfficialFallbackRegistry()), input)
+				result, err := runTextTask(generation.WithProtocolRegistry(ctx, generation.LoadOfficialFallbackRegistry()), input)
 				if calls.Load() != 1 {
 					t.Fatalf("upstream calls = %d, want exactly one", calls.Load())
 				}

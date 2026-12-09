@@ -696,7 +696,7 @@ func (s *Service) validateCreationStorage(repo *repository.Repository, userID st
 	if err != nil {
 		return err
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}
@@ -820,7 +820,7 @@ func (s *Service) ExecuteCreationSubmission(userID, id string, req CreationReque
 	if order != nil {
 		task.BillingOrderID = order.ID
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}

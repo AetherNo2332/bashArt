@@ -17,7 +17,7 @@ func TestEcommerceCategoriesHTTPRequiresAdministratorAndBrowsesHierarchy(t *test
 	}
 	svc := service.New(repository.New(db), dir)
 	t.Cleanup(func() { _ = svc.Close() })
-	RegisterEcommerceRoutes(router.Group("/api"), svc)
+	RegisterEcommerceRoutes(router.Group("/api"), svc, svc.Platform())
 	const endpoint = "/api/admin/ecommerce/categories"
 	githubSkillHTTPRequest(t, router, http.MethodGet, endpoint, "", false, http.StatusUnauthorized)
 	githubSkillHTTPRequest(t, router, http.MethodGet, endpoint, "", true, http.StatusForbidden)

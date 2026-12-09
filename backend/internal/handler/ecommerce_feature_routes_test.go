@@ -48,20 +48,20 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 	t.Cleanup(func() { _ = svc.Close() })
 	// 写接口先经过限流协调器；本用例自行配置，不依赖同进程其它用例遗留的全局状态。
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { ConfigureRuntime(previous) })
 	router := gin.New()
 	group := router.Group("/api")
-	RegisterEcommerceRoutes(group, svc)
+	RegisterEcommerceRoutes(group, svc, svc.Platform())
 	RegisterWorkbenchRoutes(group, svc, WorkbenchPorts{
 		Catalog: workbench.New(repository.New(db), nil, svc, workbench.FeatureGateFunc(func(kind string) error {
 			feature := platform.FeatureImageWorkbench
 			if kind == workbench.KindVideo {
 				feature = platform.FeatureVideoWorkbench
 			}
-			return svc.RequireFeature(feature)
+			return svc.Platform().RequireFeature(feature)
 		})),
-		Tasks: svc, Runtime: svc,
+		Tasks: svc, Runtime: svc.Platform(),
 	})
 	for _, tc := range []struct {
 		method, path, body string

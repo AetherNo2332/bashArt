@@ -99,7 +99,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, ports AuthPorts, notifications Notif
 			failService(c, err)
 			return
 		}
-		drawingEngine, err := ports.Runtime.DrawingEngineSetting()
+		drawingEngine, err := ports.Session.DrawingEngineSetting()
 		if err != nil {
 			failService(c, err)
 			return
@@ -109,12 +109,12 @@ func RegisterAuthRoutes(r *gin.RouterGroup, ports AuthPorts, notifications Notif
 			failService(c, err)
 			return
 		}
-		referralAvailable, err := ports.Runtime.ReferralAvailable(user)
+		referralAvailable, err := ports.Session.ReferralAvailable(user)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"user": publicUser, "userGroup": ports.Runtime.PublicUserGroupFor(user), "runtimeLimits": limits, "drawingEngine": drawingEngine, "features": features, "referralAvailable": referralAvailable})
+		ok(c, gin.H{"user": publicUser, "userGroup": ports.Session.PublicUserGroupFor(user), "runtimeLimits": limits, "drawingEngine": drawingEngine, "features": features, "referralAvailable": referralAvailable})
 	})
 	r.GET("/channels/system", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
@@ -122,11 +122,11 @@ func RegisterAuthRoutes(r *gin.RouterGroup, ports AuthPorts, notifications Notif
 			failService(c, err)
 			return
 		}
-		if err := ports.Runtime.RequireAdmin(actor); err != nil {
+		if err := ports.Session.RequireAdmin(actor); err != nil {
 			failService(c, err)
 			return
 		}
-		channels, err := ports.Runtime.PublicSystemChannels()
+		channels, err := ports.Session.PublicSystemChannels()
 		if err != nil {
 			failService(c, err)
 			return
@@ -182,7 +182,7 @@ func RegisterAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
 	registerEmailRoutes(r, svc)
 }
 
-func RegisterSystemProxyRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterSystemProxyRoutes(r *gin.RouterGroup, svc *service.Service, runtime SystemProxyRuntimePort) {
 	r.Any("/ai/system/:channelId/*path", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -194,14 +194,14 @@ func RegisterSystemProxyRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusNotFound, errors.New("系统渠道不存在或已停用"))
 			return
 		}
-		proxySystemRequest(c, svc, user, channel)
+		proxySystemRequest(c, svc, user, channel, runtime)
 	})
 }
 
 // SystemProxyNoRouteHandler handles the short public proxy form
 // /api/{channelId}/{providerPath}. It deliberately runs from NoRoute so it
 // cannot shadow existing business routes such as /api/tasks or /api/plugins.
-func SystemProxyNoRouteHandler(svc *service.Service) gin.HandlerFunc {
+func SystemProxyNoRouteHandler(svc *service.Service, runtime SystemProxyRuntimePort) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		channelID, providerPath, ok := shortSystemProxyPath(c.Request.URL.Path)
 		if !ok {
@@ -218,7 +218,7 @@ func SystemProxyNoRouteHandler(svc *service.Service) gin.HandlerFunc {
 			fail(c, http.StatusNotFound, errors.New("系统渠道不存在或已停用"))
 			return
 		}
-		proxySystemRequestPath(c, svc, user, channel, providerPath)
+		proxySystemRequestPath(c, svc, user, channel, providerPath, runtime)
 	}
 }
 
@@ -252,18 +252,18 @@ func isReservedAPIPathPrefix(value string) bool {
 	}
 }
 
-func proxySystemRequest(c *gin.Context, svc *service.Service, user *model.User, channel *model.ModelChannel) {
-	proxySystemRequestPath(c, svc, user, channel, c.Param("path"))
+func proxySystemRequest(c *gin.Context, svc *service.Service, user *model.User, channel *model.ModelChannel, runtime SystemProxyRuntimePort) {
+	proxySystemRequestPath(c, svc, user, channel, c.Param("path"), runtime)
 }
 
-func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.User, channel *model.ModelChannel, providerPath string) {
+func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.User, channel *model.ModelChannel, providerPath string, runtime SystemProxyRuntimePort) {
 	startedAt := time.Now()
 	// 分组只能使用绑定的系统渠道；中转入口与任务准入同样失败关闭。
 	if err := svc.RequireUserChannelAccess(user, channel.ID); err != nil {
 		failService(c, err)
 		return
 	}
-	policy, available := loadRuntimePolicy(c, svc)
+	policy, available := loadRuntimePolicy(c, runtime)
 	if !available || !enforceRateLimit(c, "system-proxy:"+user.ID, policy.Request.SystemRelayPerMinute, time.Minute) {
 		return
 	}
@@ -340,7 +340,7 @@ func proxySystemRequestPath(c *gin.Context, svc *service.Service, user *model.Us
 		return
 	}
 	// 同步代理与后台任务必须共享渠道槽位，否则两条入口会共同超过供应商并发上限。
-	releaseChannel, concurrencyLimit, err := svc.AcquireChannelSlot(c.Request.Context(), channel.ID, "", 36*time.Minute)
+	releaseChannel, concurrencyLimit, err := runtime.AcquireChannelSlot(c.Request.Context(), channel.ID, "", 36*time.Minute)
 	if err != nil {
 		log := apiCallLog(user, channel, billingOrderID, capability, protocol, c.Request.Method, path, target, body, c.GetHeader("Content-Type"), model.ApiCallStatusFailed, 0, time.Since(startedAt), err.Error(), concurrencyLimit)
 		log.ErrorCode, log.Error = service.ChannelSlotFailureDetails(err)

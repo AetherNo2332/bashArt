@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/provider"
 )
@@ -91,7 +92,7 @@ func (s *Service) hydrateProviderMedia(userID string, media *providerMedia, poli
 		return fmt.Errorf("读取任务参考资源失败：%w", err)
 	}
 	defer body.Close()
-	runtimePolicy, err := s.RuntimePolicy()
+	runtimePolicy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}
@@ -170,7 +171,7 @@ func hydrateExternalProviderMedia(media *providerMedia, policy providerMediaHydr
 }
 
 func providerMediaReadLimit(uploadMB int64, policy providerMediaHydrationPolicy) int64 {
-	resourceLimit := megabytes(uploadMB)
+	resourceLimit := kernel.Megabytes(uploadMB)
 	if !policy.imageOnly && policy.maxBytes > 0 {
 		resourceLimit = min(resourceLimit, policy.maxBytes)
 	}

@@ -935,7 +935,7 @@ func TestCloudAgentStoryboardPrecisionAndPermission(t *testing.T) {
 
 func TestCloudAgentCanvasCreatesTypedNodes(t *testing.T) {
 	s, _, _ := agentMediaFixture(t)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -963,7 +963,7 @@ func TestCloudAgentCanvasCreatesTypedNodes(t *testing.T) {
 
 func TestCloudAgentCanvasUpdatesExistingVideoDraftThroughCapabilityContract(t *testing.T) {
 	s, _, _ := agentMediaFixture(t)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

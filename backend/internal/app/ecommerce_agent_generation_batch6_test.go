@@ -7,6 +7,7 @@ import (
 
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 func TestEcommerceGenerationEntryKeepsReplayOnOriginalProject(t *testing.T) {
@@ -91,7 +92,7 @@ func TestEcommerceGenerationEntryRejectsForeignProjectWithoutBilling(t *testing.
 
 func TestEcommerceGenerationEntryFeatureGateDoesNotReserve(t *testing.T) {
 	svc, db := mockEcommerceAgentService(t)
-	saveAdmissionFeatures(t, svc, defaultFeatureAvailability())
+	saveAdmissionFeatures(t, svc, platform.DefaultFeatureAvailability())
 	req := mockEcommerceRequest()
 	req.IdempotencyKey = "batch6-disabled"
 	_, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(ecommerceagent.Event) error { return nil })

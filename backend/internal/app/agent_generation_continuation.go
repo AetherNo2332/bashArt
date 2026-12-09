@@ -28,7 +28,7 @@ func (s *Service) QueueReadyGenerationContinuations(limit int) (int, error) {
 	if err != nil || len(batches) == 0 {
 		return 0, err
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return 0, err
 	}

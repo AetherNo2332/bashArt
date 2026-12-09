@@ -5,14 +5,14 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerArkPortraitAssetRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerArkPortraitAssetRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	r.POST("/ark-portraits/groups/:id/assets", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if !enforceArkPortraitRate(c, svc, "ark-portrait-asset:"+user.ID) {
+		if !enforceArkPortraitRate(c, runtime, "ark-portrait-asset:"+user.ID) {
 			return
 		}
 		var req service.ArkAssetUploadInput
@@ -32,7 +32,7 @@ func registerArkPortraitAssetRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		if !enforceArkPortraitRate(c, svc, "ark-portrait-refresh:"+user.ID) {
+		if !enforceArkPortraitRate(c, runtime, "ark-portrait-refresh:"+user.ID) {
 			return
 		}
 		asset, err := svc.RefreshArkPortraitAsset(c.Request.Context(), user, c.Param("id"))
@@ -80,5 +80,5 @@ func registerArkPortraitAssetRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		serveResourceDelivery(c, delivery, "private, no-cache", "")
 	})
-	registerAdminArkPortraitRoutes(r, svc)
+	registerAdminArkPortraitRoutes(r, svc, runtime)
 }

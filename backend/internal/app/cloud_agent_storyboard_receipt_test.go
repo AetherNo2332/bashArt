@@ -20,7 +20,7 @@ type storyboardReceiptFixture struct {
 func newStoryboardReceiptFixture(t *testing.T, count int) *storyboardReceiptFixture {
 	t.Helper()
 	s, _, canvas := cloudAgentStoryboardFixture(t)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

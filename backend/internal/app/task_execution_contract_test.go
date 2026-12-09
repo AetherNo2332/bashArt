@@ -161,7 +161,7 @@ func TestRetryTaskReleasesLeftoverReservationBeforeNewSuccess(t *testing.T) {
 				t.Fatal(err)
 			}
 			if mode == "free_retry" {
-				if _, err := s.UpdateFeatureAvailability(&model.User{ID: "admin", Role: model.UserRoleAdmin}, FeatureAvailability{TaskCenterEnabled: true, CustomChannelsEnabled: true}); err != nil {
+				if _, err := s.Platform().UpdateFeatureAvailability(&model.User{ID: "admin", Role: model.UserRoleAdmin}, FeatureAvailability{TaskCenterEnabled: true, CustomChannelsEnabled: true}); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -382,7 +382,7 @@ func (p *creationPlatform) ModelCatalogFor(caller cp.Caller, capability cp.Capab
 			})
 		}
 	}
-	frontend, err := p.s.FeatureEnabled(FeatureFrontendModels)
+	frontend, err := p.s.Platform().FeatureEnabled(FeatureFrontendModels)
 	if err != nil || !frontend {
 		return catalog, err
 	}

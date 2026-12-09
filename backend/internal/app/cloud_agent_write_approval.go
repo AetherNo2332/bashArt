@@ -22,7 +22,7 @@ type cloudAgentMediaAdmission struct {
 // requestCloudAgentWriteApproval 处理需要审批的写入和媒体生成：媒体先做一次不扣费的准入，
 // auto 模式直接准备草稿并提交任务，其余情况生成审批预览并挂起运行。
 func (s *Service) requestCloudAgentWriteApproval(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return s.terminateCloudAgent(run, "Agent 运行策略不可用，本轮已停止")
 	}

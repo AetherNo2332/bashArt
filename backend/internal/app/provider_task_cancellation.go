@@ -199,15 +199,15 @@ func supportsProviderCancellation(interfaceType string) bool {
 }
 
 func (s *Service) supportsProviderCancellation(interfaceType string) bool {
-	return s.generationEngine().SupportsCancellation(context.Background(), interfaceType)
+	return s.GenerationEngine().SupportsCancellation(context.Background(), interfaceType)
 }
 
 func (s *Service) cancelProviderTask(ctx context.Context, input canvasGenerationInput, providerRequestID string) error {
-	return s.generationEngine().CancelProviderTask(ctx, input, providerRequestID)
+	return s.GenerationEngine().CancelProviderTask(ctx, input, providerRequestID)
 }
 
 func (s *Service) queryProviderCancellation(ctx context.Context, input canvasGenerationInput, providerRequestID string) (providerCancellationOutcome, string, error) {
-	return s.generationEngine().QueryProviderCancellation(ctx, input, providerRequestID)
+	return s.GenerationEngine().QueryProviderCancellation(ctx, input, providerRequestID)
 }
 
 func cancelProviderTask(ctx context.Context, config providerConfig, providerRequestID string) error {

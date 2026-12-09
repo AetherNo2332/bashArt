@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterAnnouncementRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAnnouncementRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	r.GET("/banner-announcements", func(c *gin.Context) {
 		banners, err := svc.ActiveBannerAnnouncements()
 		if err != nil {
@@ -110,7 +110,7 @@ func RegisterAnnouncementRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "admin-announcement-image-upload:"+user.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
 			return
 		}

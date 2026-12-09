@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"yingce/backend/internal/kernel"
 )
 
 // 产出媒体文件的任务类型：这些任务成功后必须把结果回存为资源文件。
@@ -81,8 +83,8 @@ func (s *Service) requireStoredFileCapacityWhileLocked(userID string, taskType s
 	if err != nil {
 		return err
 	}
-	dailyLimit := megabytes(policy.Resource.DailyUploadMB)
-	generatedFileBytes := megabytes(policy.Resource.GeneratedFileMB)
+	dailyLimit := kernel.Megabytes(policy.Resource.DailyUploadMB)
+	generatedFileBytes := kernel.Megabytes(policy.Resource.GeneratedFileMB)
 	if dailyLimit-dailyBytes <= generatedFileBytes {
 		return QuotaExceeded(fmt.Sprintf("每个账号 UTC 自然日上传额度不足以容纳一个最大生成文件（%dMB）", policy.Resource.GeneratedFileMB))
 	}

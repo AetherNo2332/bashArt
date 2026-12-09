@@ -105,7 +105,7 @@ func TestProtocolTextMultimodalGeminiTaskRouting(t *testing.T) {
 		{name: "frontend_models_off_direct", frontend: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			features := defaultFeatureAvailability()
+			features := platform.DefaultFeatureAvailability()
 			features.FrontendModelsEnabled = tc.frontend
 			saveAdmissionFeatures(t, svc, features)
 			config := map[string]any{}
@@ -158,7 +158,7 @@ func TestProtocolTextMultimodalGeminiTaskRouting(t *testing.T) {
 	}
 	svc.routeCatalog = nil
 	for _, frontend := range []bool{true, false} {
-		features := defaultFeatureAvailability()
+		features := platform.DefaultFeatureAvailability()
 		features.FrontendModelsEnabled = frontend
 		saveAdmissionFeatures(t, svc, features)
 		config, logicalID := map[string]any{}, logical.ID

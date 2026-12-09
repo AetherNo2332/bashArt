@@ -46,11 +46,11 @@ func TestChunkAdmissionReservesBeforeBody(t *testing.T) {
 	repo := repository.New(db)
 	svc := service.New(repo, t.TempDir())
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { runtimeService = previous })
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterChunkedUploadRoutes(router.Group("/api"), svc)
+	RegisterChunkedUploadRoutes(router.Group("/api"), svc, svc.Platform())
 	call := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")

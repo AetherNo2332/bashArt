@@ -4,11 +4,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"yingce/backend/internal/platform"
 )
 
 func TestRequireStoredFileCapacityForTaskDoesNotSelfLock(t *testing.T) {
 	svc, _ := newTimelineTaskTestService(t)
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 
 	svc.storageMu.Lock()
 	locked := true

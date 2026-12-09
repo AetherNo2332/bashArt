@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/kernel"
 )
 
 func localObjectKey(userID string, kind string, fileName string, mimeType string, now time.Time) string {
@@ -129,11 +130,11 @@ func inlineMediaValue(item map[string]interface{}) string {
 
 func (s *Service) decodeDataURL(value string) (string, []byte, error) {
 	return assets.DecodeDataURL(value, func() (int64, error) {
-		policy, err := s.RuntimePolicy()
+		policy, err := s.Platform().RuntimePolicy()
 		if err != nil {
 			return 0, err
 		}
-		return megabytes(policy.Resource.GeneratedFileMB), nil
+		return kernel.Megabytes(policy.Resource.GeneratedFileMB), nil
 	})
 }
 

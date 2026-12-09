@@ -13,11 +13,14 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 func runAudioTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {
-	if _, ok := declarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
+	if _, ok := generation.DeclarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
 		return runDeclarativeProtocolTask(ctx, input)
 	}
 	if resolved, ok := input.Metadata["resolvedCharacterVersions"].([]interface{}); ok && len(resolved) > 0 {
@@ -62,7 +65,7 @@ func runAsyncAudioTask(ctx context.Context, input canvasGenerationInput, body ma
 			return nil, err
 		}
 		state = asyncAudioPayload(state)
-		extracted, err := firstJSONString(state, "id", "task_id", "request_id")
+		extracted, err := platform.FirstJSONString(state, "id", "task_id", "request_id")
 		if err != nil {
 			return nil, fmt.Errorf("异步音频接口任务 ID 无效：%w", err)
 		}
@@ -184,11 +187,11 @@ func providerGeneratedFileLimit(ctx context.Context) (int64, error) {
 	if !ok || metadata.Service == nil {
 		return maxProviderResponseBytes, nil
 	}
-	policy, err := metadata.Service.RuntimePolicy()
+	policy, err := metadata.Service.Platform().RuntimePolicy()
 	if err != nil {
 		return 0, fmt.Errorf("读取生成资源限制失败：%w", err)
 	}
-	return megabytes(policy.Resource.GeneratedFileMB), nil
+	return kernel.Megabytes(policy.Resource.GeneratedFileMB), nil
 }
 
 func validateGeneratedAudio(declared string, data []byte, format string) (string, error) {

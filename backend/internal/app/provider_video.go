@@ -1,7 +1,5 @@
 package app
 
-// 视频生成遗留手写路径；已有官方插件的接口类型走声明式协议。
-
 import (
 	"bytes"
 	"context"
@@ -11,7 +9,9 @@ import (
 	"strconv"
 	"strings"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 func (s *Service) validateResolvedVideoCapability(input *canvasGenerationInput) error {
@@ -62,13 +62,12 @@ func runVideoTaskWithPolicy(ctx context.Context, input canvasGenerationInput, po
 	if strings.TrimSpace(input.Mode) == "" {
 		input.Mode = "video"
 	}
-	// 已有官方声明式插件的 InterfaceType 只走适配器。未注入 registry 时补官方包，
-	// 显式空 registry 则报“插件未安装”，不再回退到手写协议。
-	ctx = ensureOfficialProtocolAdapter(ctx, input.Config.InterfaceType)
-	if adapter, ok := declarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
+	// 已有官方声明式插件只走适配器：未注入 registry 时补官方包，显式空 registry 则报“插件未安装”。
+	ctx = generation.EnsureOfficialProtocolAdapter(ctx, input.Config.InterfaceType)
+	if adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
 		return runProtocolAdapterTaskWithPolicy(ctx, input, adapter, pollPolicy)
 	}
-	if label, official := officialDeclarativeVideoInterface(input.Config.InterfaceType); official {
+	if label, official := generation.OfficialDeclarativeVideoInterface(input.Config.InterfaceType); official {
 		return nil, fmt.Errorf("%s 视频插件未安装", label)
 	}
 	if isArkPlanVideoConfig(input.Config) {
@@ -118,7 +117,7 @@ func runVideoTaskWithPolicy(ctx context.Context, input canvasGenerationInput, po
 		}
 	}
 	if id == "" {
-		extracted, err := firstJSONString(created, "id", "request_id", "task_id")
+		extracted, err := platform.FirstJSONString(created, "id", "request_id", "task_id")
 		if err != nil {
 			return nil, fmt.Errorf("视频接口任务 ID 无效：%w", err)
 		}
@@ -126,7 +125,7 @@ func runVideoTaskWithPolicy(ctx context.Context, input canvasGenerationInput, po
 	}
 	if id == "" {
 		if data, ok := created["data"].(map[string]interface{}); ok {
-			extracted, err := firstJSONString(data, "id", "request_id", "task_id")
+			extracted, err := platform.FirstJSONString(data, "id", "request_id", "task_id")
 			if err != nil {
 				return nil, fmt.Errorf("视频接口任务 ID 无效：%w", err)
 			}
@@ -243,7 +242,7 @@ func runSeedanceVideosTask(ctx context.Context, input canvasGenerationInput, pol
 		if data, ok := created["data"].(map[string]interface{}); ok {
 			created = data
 		}
-		extracted, err := firstJSONString(created, "id", "task_id")
+		extracted, err := platform.FirstJSONString(created, "id", "task_id")
 		if err != nil {
 			return nil, fmt.Errorf("Seedance 接口任务 ID 无效：%w", err)
 		}
@@ -329,7 +328,7 @@ func runSeedanceAgentPlanVideoTask(ctx context.Context, input canvasGenerationIn
 		if data, ok := created["data"].(map[string]interface{}); ok {
 			created = data
 		}
-		extracted, err := firstJSONString(created, "id")
+		extracted, err := platform.FirstJSONString(created, "id")
 		if err != nil {
 			return nil, fmt.Errorf("%s接口任务 ID 无效：%w", providerName, err)
 		}

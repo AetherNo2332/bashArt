@@ -34,7 +34,7 @@ const videoPollTimeout = time.Hour
 const maxProviderResponseBytes int64 = 64 << 20
 
 func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string, taskProjectID string, taskType string, fallbackPrompt string, rawInput string) (map[string]interface{}, error) {
-	return s.generationEngine().Execute(ctx, generation.ExecuteRequest{
+	return s.GenerationEngine().Execute(ctx, generation.ExecuteRequest{
 		UserID:         userID,
 		ProjectID:      taskProjectID,
 		TaskType:       taskType,

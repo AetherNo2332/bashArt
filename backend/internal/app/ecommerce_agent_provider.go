@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/ecommerceagent"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/protocol"
 )
 
@@ -265,7 +266,7 @@ func (s *Service) ecommerceChatJSON(ctx context.Context, cfg ecommerceProviderCo
 			input.ReferenceImages = append(input.ReferenceImages, providerMedia{DataURL: imageURL})
 		}
 		started := time.Now()
-		result, err := runTextTask(withProtocolRegistry(callCtx, s.protocolRegistry()), input)
+		result, err := runTextTask(generation.WithProtocolRegistry(callCtx, s.protocolRegistry()), input)
 		if err != nil {
 			slog.Warn("ecommerce agent text failed", "taskId", taskID, "model", provider.Model, "latencyMs", time.Since(started).Milliseconds(), "error", err)
 			return err

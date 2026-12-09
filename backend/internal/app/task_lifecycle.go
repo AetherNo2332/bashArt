@@ -66,7 +66,7 @@ func (h retryHost) CappedRetryBillingOrder(userID string, value *model.Task, inp
 }
 
 func (h retryHost) ActiveTaskLimit() (int, error) {
-	policy, err := h.service.RuntimePolicy()
+	policy, err := h.service.Platform().RuntimePolicy()
 	if err != nil {
 		return 0, err
 	}

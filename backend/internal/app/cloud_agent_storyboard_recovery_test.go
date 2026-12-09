@@ -16,7 +16,7 @@ import (
 func TestStoryboardChunkRetiredEpochCannotReplay(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
 	createCloudAgentStoryboardForTest(t, s, canvas)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	args := map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "storyboard-1", "action": "append_rows", "operationId": "old-epoch/chunk-1", "rows": []map[string]any{{"durationSeconds": 5.0, "plotDescription": "one historical append"}}}
 	if _, err := applyCloudAgentStoryboardMutation(s.repo, "user", canvas.ID, cloudAgentStoryboardCall(t, "storyboard", "old-op", args), policy); err != nil {
@@ -47,7 +47,7 @@ func TestStoryboardChunkRetiredEpochCannotReplay(t *testing.T) {
 func TestStoryboardChunkRecoveryPersistsAndDeduplicates(t *testing.T) {
 	s, db, canvas := cloudAgentStoryboardFixture(t)
 	createCloudAgentStoryboardForTest(t, s, canvas)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	var lastArgs map[string]any
 	var last map[string]any
 	for chunk := 1; chunk <= 3; chunk++ {
@@ -132,7 +132,7 @@ func TestStoryboardReplayIsNotANewWriteSnapshot(t *testing.T) {
 func TestStoryboardReplayDoesNotRequestApprovalAgain(t *testing.T) {
 	s, db, canvas := cloudAgentStoryboardFixture(t)
 	createCloudAgentStoryboardForTest(t, s, canvas)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	_, _, existing, _ := storyboardNodeFromDocument(doc, "storyboard-1")
 	args := map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "storyboard-1", "action": "update", "operationId": "approval/chunk-1", "rowId": existing[0]["id"], "patch": map[string]any{"dialogue": "once"}}
@@ -171,7 +171,7 @@ func TestStoryboardReplayDoesNotRequestApprovalAgain(t *testing.T) {
 func TestStoryboardChunkReceiptFailureRollsBackRows(t *testing.T) {
 	s, db, canvas := cloudAgentStoryboardFixture(t)
 	createCloudAgentStoryboardForTest(t, s, canvas)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	before, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	beforeJSON := mustAppCanvasJSON(t, s.repo, before)
 	if err := db.Callback().Create().Before("gorm:create").Register("test_receipt_failure", func(tx *gorm.DB) {

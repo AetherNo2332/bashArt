@@ -30,7 +30,7 @@ func TestCloudAgentBuildBoardUsesExistingKeyframesAndAssetsForNewVideos(t *testi
 	}
 	encoded, _ := json.Marshal(args)
 	call := piAgentTestCall("board-existing", "canvas_build_board", string(encoded))
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

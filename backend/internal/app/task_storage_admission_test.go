@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 func TestTaskTypeProducesStoredFile(t *testing.T) {
@@ -22,7 +24,7 @@ func TestTaskTypeProducesStoredFile(t *testing.T) {
 }
 
 func TestValidateStoredFileCapacityRejectsFullAccount(t *testing.T) {
-	limit := gigabytes(defaultRuntimePolicy().Resource.StoredFileGB)
+	limit := kernel.Gigabytes(platform.DefaultRuntimePolicy().Resource.StoredFileGB)
 	for _, test := range []struct {
 		name    string
 		stored  int64
@@ -41,16 +43,16 @@ func TestValidateStoredFileCapacityRejectsFullAccount(t *testing.T) {
 }
 
 func TestValidateStoredFileCapacityAllowsRemainingSpace(t *testing.T) {
-	limit := gigabytes(defaultRuntimePolicy().Resource.StoredFileGB)
+	limit := kernel.Gigabytes(platform.DefaultRuntimePolicy().Resource.StoredFileGB)
 	if err := validateStoredFileCapacity(limit-2, 1, limit); err != nil {
 		t.Fatalf("validateStoredFileCapacity() error = %v", err)
 	}
 }
 
 func TestRequireStoredFileCapacityForTaskChecksDailyUploadHeadroom(t *testing.T) {
-	policy := defaultRuntimePolicy()
-	dailyLimit := megabytes(policy.Resource.DailyUploadMB)
-	generatedFileBytes := megabytes(policy.Resource.GeneratedFileMB)
+	policy := platform.DefaultRuntimePolicy()
+	dailyLimit := kernel.Megabytes(policy.Resource.DailyUploadMB)
+	generatedFileBytes := kernel.Megabytes(policy.Resource.GeneratedFileMB)
 	userID := "usr-admission-daily"
 	day := time.Now().UTC().Format("2006-01-02")
 
@@ -86,11 +88,11 @@ func TestRequireStoredFileCapacityForTaskChecksAssetQuota(t *testing.T) {
 		wantErr   string
 	}{
 		{name: "asset count full", configure: func(policy *RuntimePolicySetting) { policy.Resource.AssetCount = 1 }, wantErr: "账号素材数量已达到"},
-		{name: "structured storage full", configure: func(policy *RuntimePolicySetting) { policy.Resource.StructuredDataMB = 1 }, payload: strings.Repeat("x", int(megabytes(1))+1), wantErr: "账号画布和素材数据已达到"},
+		{name: "structured storage full", configure: func(policy *RuntimePolicySetting) { policy.Resource.StructuredDataMB = 1 }, payload: strings.Repeat("x", int(kernel.Megabytes(1))+1), wantErr: "账号画布和素材数据已达到"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			svc, db := newTimelineTaskTestService(t)
-			policy := defaultRuntimePolicy()
+			policy := platform.DefaultRuntimePolicy()
 			test.configure(&policy)
 			if err := db.Create(&model.Asset{ID: "asset-admission-test", UserID: "usr-admission-asset", PayloadJSON: test.payload}).Error; err != nil {
 				t.Fatalf("seed asset: %v", err)
@@ -105,17 +107,17 @@ func TestRequireStoredFileCapacityForTaskChecksAssetQuota(t *testing.T) {
 
 func TestRequireStoredFileCapacityForTaskSkipsFileQuotasForText(t *testing.T) {
 	svc, db := newTimelineTaskTestService(t)
-	policy := defaultRuntimePolicy()
+	policy := platform.DefaultRuntimePolicy()
 	policy.Resource.AssetCount = 1
 	userID := "usr-admission-text"
 	day := time.Now().UTC().Format("2006-01-02")
 	if err := db.Create(&model.Asset{ID: "asset-admission-text", UserID: userID}).Error; err != nil {
 		t.Fatalf("seed asset: %v", err)
 	}
-	if err := db.Create(&model.UserDailyUploadUsage{ID: userID + ":" + day, UserID: userID, Day: day, Bytes: megabytes(policy.Resource.DailyUploadMB)}).Error; err != nil {
+	if err := db.Create(&model.UserDailyUploadUsage{ID: userID + ":" + day, UserID: userID, Day: day, Bytes: kernel.Megabytes(policy.Resource.DailyUploadMB)}).Error; err != nil {
 		t.Fatalf("seed daily upload usage: %v", err)
 	}
-	if err := db.Create(&model.Resource{ID: "resource-admission-text", UserID: userID, Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "admission-text.bin", Size: gigabytes(policy.Resource.StoredFileGB)}).Error; err != nil {
+	if err := db.Create(&model.Resource{ID: "resource-admission-text", UserID: userID, Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "admission-text.bin", Size: kernel.Gigabytes(policy.Resource.StoredFileGB)}).Error; err != nil {
 		t.Fatalf("seed stored resource: %v", err)
 	}
 	if err := svc.requireStoredFileCapacityForTask(userID, "text", policy); err != nil {

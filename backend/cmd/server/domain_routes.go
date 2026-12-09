@@ -83,7 +83,9 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 	cmds, _ := svc.CanvasCommandServices()
 	canvasDomain := canvas.New(repo, svc.CanvasHost())
 	promptCatalog := prompts.New(repo, admin)
+	runtime := svc.Platform()
 	return handler.CanvasAPIPorts{
+		Platform:       handler.PlatformPorts{Features: runtime, Policy: runtime, Runtime: runtime, Creation: svc.CreationPlatform(), CustomRelay: runtime, SystemProxy: runtime},
 		Prompts:        handler.PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
 		UserData:       handler.UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: svc, Storyboard: svc, Prompts: promptCatalog},
 		CanvasHistory:  canvasDomain,
@@ -91,19 +93,19 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 		CanvasShares:   canvasDomain,
 		CanvasRealtime: canvas.NewRealtimeAPI(canvasDomain, svc.CanvasRealtimeHub()),
 		CanvasCLI:      svc,
-		Auth:           handler.AuthPorts{Auth: svc.Auth(), Runtime: svc},
+		Auth:           handler.AuthPorts{Auth: svc.Auth(), Runtime: runtime, Session: svc},
 		Workbench: handler.WorkbenchPorts{Catalog: workbench.New(repo, admin, svc, workbench.FeatureGateFunc(func(kind string) error {
 			feature := platform.FeatureImageWorkbench
 			if kind == workbench.KindVideo {
 				feature = platform.FeatureVideoWorkbench
 			}
-			return svc.RequireFeature(feature)
-		})), Tasks: svc, Runtime: svc},
+			return runtime.RequireFeature(feature)
+		})), Tasks: svc, Runtime: runtime},
 		CanvasEvents:  canvas.NewEventReader(cmds),
 		Tools:         tools.New(repo, repo),
 		Skills:        skillCatalog,
 		AdminSkills:   skills.NewAdminService(skillCatalog, admin),
-		Notifications: handler.NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: svc, Runtime: svc},
+		Notifications: handler.NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: svc, Runtime: runtime},
 		PoseLibrary: poselibrary.New(repo, dataDir, admin, func(userID string, input poselibrary.ResourceImportRequest) (*model.Resource, error) {
 			return svc.UploadResourceFile(userID, input.FileName, int64(len(input.Data)), "image", input.Width, input.Height, 0, bytes.NewReader(input.Data), input.UploadIdentity)
 		}),

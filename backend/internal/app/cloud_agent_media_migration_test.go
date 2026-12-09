@@ -13,7 +13,7 @@ func TestCloudAgentMediaLegacyCanvasRequiresMigration(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			s, db, args := agentMediaFixtureWithReferenceVersion(t, 0)
 			before := agentCanvasPayload(t, s, "agent-canvas")
-			policy, err := s.RuntimePolicy()
+			policy, err := s.Platform().RuntimePolicy()
 			if err != nil {
 				t.Fatal(err)
 			}

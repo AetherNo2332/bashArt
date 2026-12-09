@@ -37,7 +37,7 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 			s, db := newMediaRecoveryTestService(t)
 			actor := &model.User{ID: "admin", Role: "admin"}
 			features := FeatureAvailability{CustomChannelsEnabled: true, TaskCenterEnabled: true, CreditsEnabled: true}
-			if _, err := s.UpdateFeatureAvailability(actor, features); err != nil {
+			if _, err := s.Platform().UpdateFeatureAvailability(actor, features); err != nil {
 				t.Fatal(err)
 			}
 			input := map[string]any{"mode": "text", "config": map[string]any{"baseUrl": "https://provider.example", "apiKey": "test-key", "model": "test"}}
@@ -85,7 +85,7 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			features.CustomChannelsEnabled = tc.enabled
-			if _, err := s.UpdateFeatureAvailability(actor, features); err != nil {
+			if _, err := s.Platform().UpdateFeatureAvailability(actor, features); err != nil {
 				t.Fatal(err)
 			}
 			claimed, err := s.repo.ClaimNextTask("worker", time.Minute)

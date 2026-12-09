@@ -13,7 +13,7 @@ import (
 func (s *Service) preparePaymentOrder(userID, productID, providerID, idempotencyKey, requestedMethod string) (*model.PaymentOrder, payment.Provider, payment.Config, error) {
 	deps := payment.OrderDeps{
 		Product:               s.repo.TopupProduct,
-		RequireCreditsFeature: func() error { return s.RequireFeature(FeatureCredits) },
+		RequireCreditsFeature: func() error { return s.Platform().RequireFeature(FeatureCredits) },
 		Provider:              func(id string) (payment.Provider, bool) { return s.paymentRegistry.Get(id) },
 		ProviderState: func(descriptor payment.Descriptor) (payment.ProviderState, error) {
 			view, config, err := s.paymentProviderView(descriptor)

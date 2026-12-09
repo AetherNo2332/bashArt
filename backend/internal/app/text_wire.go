@@ -8,13 +8,14 @@ import (
 	"context"
 	"errors"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/provider/text"
 )
 
 func declaredTextWire(ctx context.Context, interfaceType string) string {
-	adapter, ok := declarativeProtocolAdapterForContext(ctx, interfaceType)
+	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, interfaceType)
 	if !ok {
 		return ""
 	}
@@ -36,7 +37,7 @@ func (s *Service) textModelWire(capability string, protocolID model.ChannelInter
 }
 
 func declaredAgentWire(ctx context.Context, interfaceType string) string {
-	adapter, ok := declarativeProtocolAdapterForContext(ctx, interfaceType)
+	adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, interfaceType)
 	if !ok {
 		return ""
 	}

@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 
@@ -231,11 +232,11 @@ func TestContinuationScanRotatesFailedBatchesSoLaterAccountsAdvance(t *testing.T
 		Update("updated_at", base.Add(90*time.Second)).Error; err != nil {
 		t.Fatal(err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.TaskTextDelta{ID: "quota-fill-scan", UserID: "user", TaskID: "quota-fill-scan", Sequence: 1, ByteCount: gigabytes(policy.Resource.TaskDataGB)}).Error; err != nil {
+	if err := db.Create(&model.TaskTextDelta{ID: "quota-fill-scan", UserID: "user", TaskID: "quota-fill-scan", Sequence: 1, ByteCount: kernel.Gigabytes(policy.Resource.TaskDataGB)}).Error; err != nil {
 		t.Fatal(err)
 	}
 	// B 账号的批次更新时间最新，第一轮窗口装不下。
@@ -380,11 +381,11 @@ func TestDispatchContinuesAfterContinuationQuotaRejection(t *testing.T) {
 	s, db, args := agentMediaFixture(t)
 	source, batchA := queueReadyContinuationForUser(t, s, db, args, "user", "检查本批结果")
 	// A 账号任务历史额度已满：续接入队必须失败，但不能挡住 B。
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.TaskTextDelta{ID: "quota-fill", UserID: "user", TaskID: "quota-fill", Sequence: 1, ByteCount: gigabytes(policy.Resource.TaskDataGB)}).Error; err != nil {
+	if err := db.Create(&model.TaskTextDelta{ID: "quota-fill", UserID: "user", TaskID: "quota-fill", Sequence: 1, ByteCount: kernel.Gigabytes(policy.Resource.TaskDataGB)}).Error; err != nil {
 		t.Fatal(err)
 	}
 	seedAgentContinuationAccount(t, db, "user-b", "canvas-b")

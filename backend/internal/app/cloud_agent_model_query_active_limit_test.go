@@ -30,7 +30,7 @@ func cloudAgentPublicMediaCall(t *testing.T, s *Service, generate cloudAgentMedi
 // 真实 CreateTask 取证 active-limit 拒绝（不覆盖 tool_failed 分类），释放容量后同规格创建成功且预留等于报价。
 func TestCloudAgentModelQueryWhenActiveTaskLimitReached(t *testing.T) {
 	s, db, args := agentMediaFixture(t)
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"log"
 	"strings"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/provider/text"
@@ -17,7 +18,7 @@ func runAgentToolTask(ctx context.Context, input canvasGenerationInput) (map[str
 	// 浏览器持久化的是协议中立请求；资源水合和模型路由完成后才展开上游协议，
 	// 防止供应商请求体反向污染任务记录，也避免切换模型时复用错误协议。
 	if input.AgentRequests != nil && input.AgentRequests.Canonical != nil {
-		_, declarative := agentProtocolAdapterForContext(ctx, input.Config.InterfaceType)
+		_, declarative := generation.AgentProtocolAdapterForContext(ctx, input.Config.InterfaceType)
 		wire := textThinkingWire(ctx, input.Config.InterfaceType, true)
 		if wire == protocol.TextWireClaude && claudeToolLoopMissingThinking(input.AgentRequests.Canonical) {
 			// 仅旧式预算思考要求工具续轮保留思考块；adaptive 可以合法跳过思考，不能据此降档。
@@ -37,7 +38,7 @@ func runAgentToolTask(ctx context.Context, input canvasGenerationInput) (map[str
 		}
 		input.AgentRequests = requests
 	}
-	if adapter, ok := agentProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
+	if adapter, ok := generation.AgentProtocolAdapterForContext(ctx, input.Config.InterfaceType); ok {
 		return runDeclarativeAgentTask(ctx, input, adapter)
 	}
 	if input.AgentRequests == nil {

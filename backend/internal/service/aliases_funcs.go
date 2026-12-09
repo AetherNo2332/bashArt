@@ -3,6 +3,7 @@ package service
 import (
 	"yingce/backend/internal/app"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/platform"
 )
 
 var (
@@ -15,7 +16,7 @@ var (
 	CapabilitySpecFromModelCapabilityConfig    = app.CapabilitySpecFromModelCapabilityConfig
 	ChannelAPIURL                              = app.ChannelAPIURL
 	ChannelAPIURLForProtocol                   = app.ChannelAPIURLForProtocol
-	ChannelSlotFailureDetails                  = app.ChannelSlotFailureDetails
+	ChannelSlotFailureDetails                  = platform.ChannelSlotFailureDetails
 	ComputePriceConfigured                     = app.ComputePriceConfigured
 	ComputeTierPriceConfigured                 = app.ComputeTierPriceConfigured
 	CustomRelayHTTPClient                      = app.CustomRelayHTTPClient
@@ -57,7 +58,7 @@ var (
 	QuotaExceeded                              = app.QuotaExceeded
 	RateLimited                                = app.RateLimited
 	ReasonForStatus                            = app.ReasonForStatus
-	SanitizeAPICallPayload                     = app.SanitizeAPICallPayload
+	SanitizeAPICallPayload                     = platform.SanitizeAPICallPayload
 	StreamUsageOptionRejectedResponse          = app.StreamUsageOptionRejectedResponse
 	SystemProxyChatCompletionPath              = app.SystemProxyChatCompletionPath
 	Unauthorized                               = app.Unauthorized

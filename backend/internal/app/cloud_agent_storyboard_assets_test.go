@@ -28,7 +28,7 @@ func TestStoryboardIncrementalAssetsKeepsDomainCapacity(t *testing.T) {
 
 func TestStoryboardAssetReceiptBudget(t *testing.T) {
 	s, _, canvas := cloudAgentStoryboardFixture(t)
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	doc := workflowDocument()
 	doc["nodes"] = []any{}
 	rows := []any{}
@@ -111,7 +111,7 @@ func TestStoryboardIncrementalSharedReferencesAndReceipt(t *testing.T) {
 	if err := s.repo.UpsertCanvasDocument(canvas, doc); err != nil {
 		t.Fatal(err)
 	}
-	policy, _ := s.RuntimePolicy()
+	policy, _ := s.Platform().RuntimePolicy()
 	for _, action := range []string{"add_references", "remove_references"} {
 		_, _, doc, _ = s.repo.CanvasDocumentMap("user", canvas.ID)
 		call := cloudAgentStoryboardCall(t, "storyboard", action, map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "board", "action": action, "references": []string{"scene"}})

@@ -7,7 +7,7 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerEcommerceTaskSettingRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEcommerceTaskSettingRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	r.PATCH("/admin/ecommerce/skills/:id", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -42,7 +42,7 @@ func registerEcommerceTaskSettingRoutes(r *gin.RouterGroup, svc *service.Service
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 			return
 		}

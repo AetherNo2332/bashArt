@@ -169,7 +169,7 @@ func TestPlatformImageSubmitViaGoReachesWorkerAndStoredResource(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.req.Model.LogicalModelID != "" {
-				if _, err := f.svc.UpdateFeatureAvailability(&model.User{ID: "admin", Role: model.UserRoleAdmin}, FeatureAvailability{TaskCenterEnabled: true, CreditsEnabled: true, FrontendModelsEnabled: true}); err != nil {
+				if _, err := f.svc.Platform().UpdateFeatureAvailability(&model.User{ID: "admin", Role: model.UserRoleAdmin}, FeatureAvailability{TaskCenterEnabled: true, CreditsEnabled: true, FrontendModelsEnabled: true}); err != nil {
 					t.Fatal(err)
 				}
 			}

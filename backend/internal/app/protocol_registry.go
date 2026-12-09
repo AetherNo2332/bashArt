@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 )
@@ -113,7 +114,7 @@ func (s *Service) protocolRegistry() *protocol.Registry {
 			return registry
 		}
 	}
-	return loadOfficialFallbackRegistry()
+	return generation.LoadOfficialFallbackRegistry()
 }
 
 func (s *Service) protocolMetadata(id string) (protocol.Metadata, bool) {
@@ -160,7 +161,7 @@ func (s *Service) PluginsForUser(actor *model.User) ([]PluginView, error) {
 	if actor != nil && actor.Role == model.UserRoleAdmin {
 		return items, nil
 	}
-	visible, err := s.FeatureEnabled(FeatureSystemPlugins)
+	visible, err := s.Platform().FeatureEnabled(FeatureSystemPlugins)
 	if err != nil {
 		return nil, err
 	}

@@ -130,10 +130,6 @@
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
-      "id": "internal/handler/agent_message_queue.go:agentMessageWriteAllowed",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
       "id": "internal/handler/agent_message_queue.go:registerAgentConversationQueueRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
@@ -210,10 +206,6 @@
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
-      "id": "internal/handler/ark_portraits.go:enforceArkPortraitRate",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
       "id": "internal/handler/ark_portraits.go:registerAdminArkPortraitRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
@@ -247,18 +239,6 @@
     },
     {
       "id": "internal/handler/creation.go:RegisterCreationRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/creation_platform.go:RegisterCreationPlatformRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/creation_platform.go:platformCaller",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/creation_platform.go:platformTaskAction",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
@@ -355,14 +335,6 @@
     },
     {
       "id": "internal/handler/email_routes.go:registerEmailRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/feature_availability.go:RegisterFeatureAvailabilityRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/feature_availability.go:RequireFeature",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
@@ -555,10 +527,6 @@
     },
     {
       "id": "internal/handler/runninghub.go:RegisterRunningHubRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/security.go:ConfigureRuntime",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {

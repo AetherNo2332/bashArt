@@ -112,7 +112,7 @@ func (s *Service) ecommerceReference(userID, rawURL string) (string, []byte, str
 }
 
 func (s *Service) AnalyzeEcommerceAgent(ctx context.Context, userID string, req ecommerceagent.Request) (*ecommerceagent.Analysis, error) {
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
 	}
 	p, err := validateEcommerceAgentRequest(req, false)
@@ -160,7 +160,7 @@ func (s *Service) AnalyzeEcommerceAgent(ctx context.Context, userID string, req 
 }
 
 func (s *Service) HelpWriteEcommerceAgent(ctx context.Context, userID, text, platform, language string) (map[string]any, error) {
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
 	}
 	if len(text) > 4000 || strings.TrimSpace(text) == "" {
@@ -252,10 +252,10 @@ func (s *Service) ecommerceAgentOrder(userID, runID, key string, req ecommerceag
 }
 
 func (s *Service) QuoteEcommerceAgent(userID string, req ecommerceagent.Request) (map[string]any, error) {
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
 	}
-	if err := s.RequireFeature(FeatureImageWorkbench); err != nil {
+	if err := s.Platform().RequireFeature(FeatureImageWorkbench); err != nil {
 		return nil, err
 	}
 	platform, err := validateEcommerceAgentRequest(req, true)
@@ -392,7 +392,7 @@ func (s *Service) CancelEcommerceAgent(userID, runID string) (*EcommerceAgentTas
 	return s.EcommerceAgentTask(userID, runID)
 }
 func (s *Service) SaveEcommerceAgentCanvas(userID, projectID string, canvas ecommerceagent.PosterCanvas) (*model.EcommerceAgentCanvasVersion, error) {
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+	if err := s.Platform().RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
 	}
 	if canvas.CanvasProtocol != "SNAPSHOT" || len(canvas.Objects) > 500 || canvas.Width < 1 || canvas.Height < 1 {

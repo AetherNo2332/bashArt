@@ -209,7 +209,7 @@ func (s *Service) settleCloudAgentPendingGenerations(run *model.CloudAgentExecut
 	if len(finished) == 0 {
 		return false, nil
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return false, err
 	}

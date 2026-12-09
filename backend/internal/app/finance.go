@@ -41,7 +41,7 @@ func (s *Service) Wallet(user *model.User, entryType string, page int, limit int
 	if user == nil {
 		return nil, Unauthorized("请先登录")
 	}
-	if err := s.RequireFeature(FeatureCredits); err != nil {
+	if err := s.Platform().RequireFeature(FeatureCredits); err != nil {
 		return nil, err
 	}
 	policy, err := s.publicCreditPolicy(user.ID)
@@ -55,7 +55,7 @@ func (s *Service) RedeemCredits(user *model.User, code string, redeemedIP string
 	if user == nil {
 		return nil, Unauthorized("请先登录")
 	}
-	if err := s.RequireFeature(FeatureCredits); err != nil {
+	if err := s.Platform().RequireFeature(FeatureCredits); err != nil {
 		return nil, err
 	}
 	code = strings.ToLower(strings.TrimSpace(code))
@@ -281,7 +281,7 @@ func (s *Service) AdminDisableRedeemCode(actor *model.User, batchID string, code
 }
 
 func (s *Service) taskBillingOrder(userID string, task *model.Task, input map[string]any) (*model.BillingOrder, error) {
-	enabled, err := s.FeatureEnabled(FeatureCredits)
+	enabled, err := s.Platform().FeatureEnabled(FeatureCredits)
 	if err != nil {
 		return nil, err
 	}
@@ -435,7 +435,7 @@ func (s *Service) ReserveProxyBilling(userID string, channelID string, modelKey 
 }
 
 func (s *Service) ReserveProxyBillingWithBody(userID string, channelID string, modelKey string, capability string, scene string, idempotencyKey string, quantity int64, requestBody []byte) (*model.BillingOrder, error) {
-	enabled, err := s.FeatureEnabled(FeatureCredits)
+	enabled, err := s.Platform().FeatureEnabled(FeatureCredits)
 	if err != nil {
 		return nil, err
 	}

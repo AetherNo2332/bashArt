@@ -20,6 +20,7 @@ import (
 	"github.com/gabriel-vasile/mimetype"
 	"gorm.io/gorm"
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 
@@ -163,11 +164,11 @@ func (s *Service) ImportResourceURL(userID string, rawURL string, kind string, w
 	if existing != nil && existing.Status == model.ResourceStatusPending {
 		return nil, resourceUploadInProgress()
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
-	payload, err := downloadRemoteResource(rawURL, megabytes(policy.Resource.ResourceUploadMB))
+	payload, err := downloadRemoteResource(rawURL, kernel.Megabytes(policy.Resource.ResourceUploadMB))
 	if err != nil {
 		return nil, err
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/storage"
@@ -37,7 +38,7 @@ func validStorageGrantSize(bytes int64, days int) error {
 
 // storedFileLimit 是所有账号文件容量判断的唯一入口。
 func (s *Service) storedFileLimit(userID string, policy RuntimePolicySetting) (int64, error) {
-	base := gigabytes(policy.Resource.StoredFileGB)
+	base := kernel.Gigabytes(policy.Resource.StoredFileGB)
 	purchased, _, err := s.repo.UserStorageGrantSummary(userID, time.Now())
 	if err != nil {
 		return 0, err
@@ -57,7 +58,7 @@ func (s *Service) AccountFileStorageUsage(userID string) (*AccountFileStorageUsa
 
 // computeAccountStorageStatus 在 observe=true 时记录或清除超额起点；管理端查看只读不写。
 func (s *Service) computeAccountStorageStatus(userID string, now time.Time, observe bool) (*AccountFileStorageUsage, error) {
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +79,7 @@ func (s *Service) computeAccountStorageStatus(userID string, now time.Time, obse
 		since = state.OverLimitSince
 	}
 	snapshot := storage.AccountStorageSnapshot{
-		UsedBytes: used, BaseBytes: gigabytes(policy.Resource.StoredFileGB),
+		UsedBytes: used, BaseBytes: kernel.Gigabytes(policy.Resource.StoredFileGB),
 		PurchasedBytes: purchased, NextExpiresAt: nextExpiry, OverLimitSince: since, Now: now,
 	}
 	usage := storage.ComputeAccountStorageUsage(snapshot)

@@ -130,7 +130,7 @@ func (p *creationPlatform) commitPlatformTask(task *model.Task, order *model.Bil
 	if order != nil {
 		task.BillingOrderID = order.ID
 	}
-	policy, err := p.s.RuntimePolicy()
+	policy, err := p.s.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}

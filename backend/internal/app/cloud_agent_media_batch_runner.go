@@ -188,7 +188,7 @@ func (s *Service) stepCloudAgentMediaBatch(ctx context.Context, userID, runID st
 	if err := s.verifyAgentCapabilityDirectory(&state); err != nil {
 		return false, s.stopIncompatibleAgentDirectory(run, &state, err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return false, err
 	}

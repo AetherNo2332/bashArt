@@ -11,6 +11,7 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -112,11 +113,11 @@ func TestGenerationContinuationRestartExpiredLeaseAndCompetingInstances(t *testi
 			t.Fatal(err)
 		}
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.repo.CommitAgentMessageAdmission(claimed, stale, policy.Task.ActiveTaskLimit, policy.Resource.TaskCount, gigabytes(policy.Resource.TaskDataGB)); !errors.Is(err, repository.ErrCreationConflict) {
+	if err = s.repo.CommitAgentMessageAdmission(claimed, stale, policy.Task.ActiveTaskLimit, policy.Resource.TaskCount, kernel.Gigabytes(policy.Resource.TaskDataGB)); !errors.Is(err, repository.ErrCreationConflict) {
 		t.Fatalf("stale lease committed admission: %v", err)
 	}
 	stored, err := s.repo.AgentGenerationBatch("user", batch.ID)

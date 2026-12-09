@@ -37,7 +37,7 @@ func (s *Service) completeCloudAgentLegacyMediaCall(run *model.CloudAgentExecuti
 	if err := s.materializeCloudAgentStoryboardTask(task); err != nil {
 		return err
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}

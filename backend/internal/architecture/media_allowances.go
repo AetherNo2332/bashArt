@@ -7,7 +7,7 @@ var scopedMediaCeilings = map[string]int{
 	// These protocol adapters hand transient references or inline bytes to ingestion.
 	"backend/internal/protocol/manifest_adapter.go:media.url-rewrite:mediaReferencesFromManifestValue:dataUrl":                          1,
 	"backend/internal/protocol/result_rules.go:media.url-rewrite:MediaResultOutput:dataUrl":                                             1,
-	"backend/internal/app/generation_bridge.go:media.ingest:generationHost.DownloadExternal:getProviderExternalBinary":                  1,
+	"backend/internal/app/generation_engine.go:media.ingest:generationHost.DownloadExternal:getProviderExternalBinary":                  1,
 	"backend/internal/app/provider_http_client.go:media.ingest:getProviderExternalBinary:getProviderExternalBinary":                     1,
 	"backend/internal/app/provider_http_client.go:media.ingest:sameProviderOrigin:SameProviderOrigin":                                   1,
 	"backend/internal/app/provider_image.go:media.ingest:downloadLegacyImage:downloadLegacyImage":                                       1,

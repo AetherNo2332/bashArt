@@ -236,7 +236,7 @@ type cloudAgentStepLimits struct {
 // cloudAgentStepLimits 解析当前生效的单步边界。策略读取失败时返回错误（fail-closed）：
 // 退回出厂默认值可能比管理员配置更宽，等于悄悄放宽了执行边界。
 func (s *Service) cloudAgentStepLimits() (cloudAgentStepLimits, error) {
-	policy, err := s.runtimeConcurrencySetting()
+	policy, err := s.Platform().RuntimeConcurrencySetting()
 	if err != nil {
 		return cloudAgentStepLimits{}, err
 	}

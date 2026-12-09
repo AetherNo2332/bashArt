@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/outbound/outboundtest"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/storage"
 
@@ -1118,7 +1120,7 @@ func TestPersistGeneratedMediaAppliesStoredFileQuota(t *testing.T) {
 		ID:     "existing",
 		UserID: "user-1",
 		Status: model.ResourceStatusReady,
-		Size:   gigabytes(defaultRuntimePolicy().Resource.StoredFileGB) - 1,
+		Size:   kernel.Gigabytes(platform.DefaultRuntimePolicy().Resource.StoredFileGB) - 1,
 	}); err != nil {
 		t.Fatal(err)
 	}

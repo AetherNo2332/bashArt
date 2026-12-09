@@ -21,7 +21,7 @@ func TestAgentParityDatabaseCanvasDeletionAndReorderEmitCompleteDelta(t *testing
 	nodes := creationMaps(doc["nodes"])
 	doc["nodes"] = []map[string]any{nodes[2], nodes[0]}
 	doc["connections"] = creationMaps(doc["connections"])[1:]
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		t.Fatal(err)
 	}

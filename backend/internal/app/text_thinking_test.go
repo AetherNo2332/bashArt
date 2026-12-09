@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	protocolcontract "yingce/backend/internal/protocol"
 )
@@ -336,7 +337,11 @@ func TestAgentThinkingAutoReplayAndAdaptiveContinuation(t *testing.T) {
 			source := &canonicalAgentRequest{ToolChoice: "auto", Messages: []map[string]interface{}{
 				{"role": "user", "content": "lookup"}, previous, {"role": "tool", "tool_call_id": "call-1", "content": "{}"},
 			}}
-			_, err := runAgentToolTask(withProtocolRegistry(context.Background(), emptyProtocolRegistry), canvasGenerationInput{
+			registry, err := protocolcontract.NewRegistry()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = runAgentToolTask(generation.WithProtocolRegistry(context.Background(), registry), canvasGenerationInput{
 				Config:      providerConfig{BaseURL: server.URL, Model: "test-model", InterfaceType: test.wire, CapabilityConfig: &ModelCapabilityConfig{Text: &TextCapabilityConfig{Thinking: mustThinkingPreset(t, test.preset, test.wire)}}},
 				TextOptions: canvasTextOptions{ThinkingLevel: test.level}, AgentRequests: &agentToolRequests{Canonical: source},
 			})

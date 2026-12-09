@@ -4,7 +4,9 @@ import (
 	"errors"
 	"testing"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 
 	"gorm.io/driver/sqlite"
@@ -12,8 +14,8 @@ import (
 )
 
 func TestValidateStructuredStorageQuotaRejectsBytesAndCounts(t *testing.T) {
-	policy := defaultRuntimePolicy().Resource
-	usage := repository.UserStorageUsage{AssetBytes: megabytes(policy.StructuredDataMB) - 8, AssetCount: policy.AssetCount}
+	policy := platform.DefaultRuntimePolicy().Resource
+	usage := repository.UserStorageUsage{AssetBytes: kernel.Megabytes(policy.StructuredDataMB) - 8, AssetCount: policy.AssetCount}
 	if err := validateStructuredStorageQuotaWithPolicy(usage, "asset", false, 9, policy); err == nil {
 		t.Fatal("validateStructuredStorageQuota() byte error = nil")
 	}
@@ -25,19 +27,19 @@ func TestValidateStructuredStorageQuotaRejectsBytesAndCounts(t *testing.T) {
 }
 
 func TestValidateStructuredStorageQuotaAllowsReplacementThatShrinksData(t *testing.T) {
-	policy := defaultRuntimePolicy().Resource
-	usage := repository.UserStorageUsage{AssetBytes: megabytes(policy.StructuredDataMB), AssetCount: policy.AssetCount}
+	policy := platform.DefaultRuntimePolicy().Resource
+	usage := repository.UserStorageUsage{AssetBytes: kernel.Megabytes(policy.StructuredDataMB), AssetCount: policy.AssetCount}
 	if err := validateStructuredStorageQuotaWithPolicy(usage, "asset", false, -1, policy); err != nil {
 		t.Fatalf("validateStructuredStorageQuota() error = %v", err)
 	}
 }
 
 func TestValidateTaskStorageQuotaRejectsHistoryGrowth(t *testing.T) {
-	policy := defaultRuntimePolicy().Resource
+	policy := platform.DefaultRuntimePolicy().Resource
 	if err := validateTaskStorageQuotaWithPolicy(repository.UserStorageUsage{TaskCount: policy.TaskCount}, 0, policy); err == nil {
 		t.Fatal("validateTaskStorageQuota() count error = nil")
 	}
-	if err := validateTaskStorageQuotaWithPolicy(repository.UserStorageUsage{TaskBytes: gigabytes(policy.TaskDataGB)}, 1, policy); err == nil {
+	if err := validateTaskStorageQuotaWithPolicy(repository.UserStorageUsage{TaskBytes: kernel.Gigabytes(policy.TaskDataGB)}, 1, policy); err == nil {
 		t.Fatal("validateTaskStorageQuota() byte error = nil")
 	}
 	if err := validateAPICallLogQuotaWithPolicy(repository.UserStorageUsage{APICallCount: policy.APICallLogCount}, 0, policy); err == nil {

@@ -7,6 +7,7 @@ import (
 
 	"time"
 
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -129,8 +130,11 @@ func registerAdminSettingRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"setting": setting})
 	})
+}
+
+func RegisterRuntimePolicyRoutes(r *gin.RouterGroup, identity CurrentUserReader, svc RuntimePolicyAdminPort) {
 	r.GET("/admin/settings/runtime-policy", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -143,7 +147,7 @@ func registerAdminSettingRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"setting": setting})
 	})
 	r.GET("/admin/settings/runtime-policy/self-use", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -156,13 +160,13 @@ func registerAdminSettingRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"setting": setting})
 	})
 	r.PUT("/admin/settings/runtime-policy", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.RuntimePolicySetting
+		var req platform.RuntimePolicySetting
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
@@ -175,7 +179,7 @@ func registerAdminSettingRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"setting": setting})
 	})
 	r.DELETE("/admin/settings/runtime-policy", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return

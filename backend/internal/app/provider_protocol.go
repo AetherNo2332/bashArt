@@ -52,7 +52,7 @@ func validateGenerationInterface(mode string, interfaceType string) error {
 }
 
 func (s *Service) validateGenerationInterface(mode string, interfaceType string) error {
-	return s.generationEngine().ValidateInterface(mode, interfaceType)
+	return s.GenerationEngine().ValidateInterface(mode, interfaceType)
 }
 
 func validateGenerationInterfaceWithRegistry(registry *protocol.Registry, mode string, interfaceType string) error {

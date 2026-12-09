@@ -1,6 +1,6 @@
 [
   {
-    "id": "backend/internal/app/generation_bridge.go:media.ingest:persistGeneratedMediaResult",
+    "id": "backend/internal/app/generation_engine.go:media.ingest:persistGeneratedMediaResult",
     "count": 1
   },
   {

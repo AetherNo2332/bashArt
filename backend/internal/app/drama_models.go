@@ -103,7 +103,7 @@ func (s *Service) dramaModelOptions(userID string, capability string) ([]DramaMo
 		}
 		options = append(options, s.dramaModelOption(choice, capability, label, priceLabel))
 	}
-	frontendEnabled, err := s.FeatureEnabled(FeatureFrontendModels)
+	frontendEnabled, err := s.Platform().FeatureEnabled(FeatureFrontendModels)
 	if err != nil {
 		return nil, nil, err
 	}

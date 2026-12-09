@@ -81,7 +81,7 @@ func (s *Service) executeCloudAgentStoryboard(run *model.CloudAgentExecution, st
 	if result, found, err := cloudAgentStoryboardReplay(s.repo, run.UserID, state.Request.CanvasID, internal); found || err != nil {
 		return s.recordStoryboardResult(run, state, call, result, err)
 	}
-	policy, err := s.RuntimePolicy()
+	policy, err := s.Platform().RuntimePolicy()
 	if err != nil {
 		return err
 	}

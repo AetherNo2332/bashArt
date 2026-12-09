@@ -5,14 +5,14 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerArkPortraitGroupRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerArkPortraitGroupRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
 	r.POST("/ark-portraits/groups", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if !enforceArkPortraitRate(c, svc, "ark-portrait-group:"+user.ID) {
+		if !enforceArkPortraitRate(c, runtime, "ark-portrait-group:"+user.ID) {
 			return
 		}
 		var req struct {
