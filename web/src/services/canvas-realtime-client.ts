@@ -1,4 +1,4 @@
-import { createWSTransport, type WebSocketLike, type WSHandle } from "@/services/event-bus/ws-transport";
+import { createWSTransport, type WebSocketLike, type WSHandle } from "@/services/event-bus";
 
 export type PresencePoint = { x: number; y: number };
 export type PresenceNode = PresencePoint & { id: string; width: number; height: number };
@@ -78,11 +78,11 @@ export function createCanvasRealtimeClient(options: { url: string; socket?: (url
     let presence: { cursor: PresencePoint | null; drag: PresenceNode[] | null } = { cursor: null, drag: null };
     let currentSocket: CanvasSocket | undefined;
 
+    const injectedSocket = options.socket;
     const transport = createWSTransport({
-        createSocket: (url) => {
-            const socket = (options.socket ?? ((target: string) => new WebSocket(target)))(url);
+        ...(injectedSocket ? { createSocket: (url: string) => injectedSocket(url) as unknown as WebSocketLike } : {}),
+        onSocket: (socket) => {
             currentSocket = socket as unknown as CanvasSocket;
-            return socket as unknown as WebSocketLike;
         },
         schedule: (callback, delay) => schedule(callback, delay),
         clear: (timer) => clear(timer as Timer),

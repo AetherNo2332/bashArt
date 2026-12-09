@@ -6,6 +6,7 @@
 > 修订一（同 PR 追加 commit，不撤回重发）：分层从「业务域包 / 模块门面域包」二元改为**三层**——业务编排 / 特例中间层（消费者侧）/ 基础能力（单调）；generation、billing 归位基础能力；编排留业务模块、不新设 usecase 层；补 capability 门面化对 canvas 前端的跨端契约影响。
 > 修订二（同 PR 追加 commit）：按后续 11 份侦察/洞察报告把**特例中间层从「正式一层」更正为「拆解归位、不设顶层包」**（判别式 D/S/M；见 `special-case-layer-cutover-implementation.md`）；统一 service 双口径；去重表补施工文档；补 P5 门面形态原则（跨包必过门面 / 越窄越好 / 业务语义互不透明）、B2/B4a 细化引用与上游同型结论。本文与同 PR 施工文档冲突时，**以施工文档为准**。
 > 修订三（本次，同 PR 第 5 个 commit）：两份文档统一 service 数字口径——施工文档旧稿「21 文件」订正为实测 **22 文件 / 827 行 / 0 func / 679 别名 / 686 处 `app.` 引用**，本文随之移除「以本口径为准」的旧对照注记。仅数字订正，裁决、边界与分批路线不变。
+> **口径对齐（2026-12-07 审计 §12 / 12-08 设计；见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）**：本文标题「app 拆空规划」与 §0「app 必须拆空、真组合根在 `cmd/server`」的结论仍成立；补充现行口径——`internal/app` 不是架构必需，是迁移债务容器、终态清零；`cmd/server` 是唯一组合根、基础能力装配归它；能力/功能独立成包 + 门面消费，业务包直接 import 能力包门面；目录三分（业务域 / 能力域 / `internal/agent`）+ `foundation/protocol`，O3 依赖方向守卫。文中 2026-12-05/12-06 的文件数与实测均为历史快照。
 
 ## 2026-12-06 裁决
 
@@ -24,7 +25,7 @@
 
 | 结论 | 落地口径 |
 | --- | --- |
-| app 必须拆空，不是保留为底座 | 真组合根已是 `backend/cmd/server/main.go:78` 的 `service.New(repo, dataDir)`，全文件无 `internal/app` import；app 是 628 生产文件 / 154,533 行、508 测试文件 / 103,234 行的业务实现大杂烩，不是可复用底座。 |
+| app 必须拆空，不是保留为底座 | 唯一组合根是 `backend/cmd/server/main.go:78` 的 `service.New(repo, dataDir)`，全文件无 `internal/app` import（2026-12-05 实测快照）；app 是迁移债务容器（628 生产文件 / 154,533 行、508 测试文件 / 103,234 行的未迁实现），终态清零，不是可复用底座。 |
 | handler 零改动 | `internal/service` 是 22 文件 / 827 行、0 个 `func` 声明、**679 条 `= app.X` 别名 / 686 处 `app.` 引用**（两个口径都对：前者数别名定义、后者数引用总量）；203 个 handler 中 187 个 import service、仅 2 个测试文件 import app。迁移只把别名目标从 `app.X` 换成 `<业务域包>.X` / `<基础能力域包>.X`。 |
 | 依赖方向不反转 | 业务模块消费模块门面，模块门面消费底座；域包间调用本就合法。反转成「域包 import app」会改 `architecture/check.go:140-152` 的 `layerViolation`，拆掉打洞守卫第一道防线，与用户诉求相反。 |
 | 三层分类（修订二更正） | ①业务编排（drama / ecommerce / shortplay / cloudagent）持状态机与 runtime 循环；②特例——**不再是正式一层**：`taskruntime` / `canvas/tasks` 经判别式 D/S/M 判定 D=1，**拆解归位**（终态机→`task/runtime`、订单级计费→billing、`canvas/tasks` 整包→`task/canvasbinding` 私有子包、纯规则下沉），不设顶层包；③基础能力（generation / billing / task.Facade / canvas.RW / provider / media）只出单调能力、不记「谁在用」。generation、billing 属③。**判别式与逐处表见同 PR 施工文档，本文只给批次落点**。 |

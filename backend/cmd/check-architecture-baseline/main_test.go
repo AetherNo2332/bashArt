@@ -276,6 +276,37 @@ func TestCapabilityDependencyRejectsNewEntryAgainstBase(t *testing.T) {
 	}
 }
 
+func TestTargetSentinelsAreEnforcedAcrossRevisions(t *testing.T) {
+	f := newRepoFixture(t)
+	f.write("backend/internal/architecture/app_shrink_baseline.json",
+		`{"version":2,"target":1,"files":["internal/app/shrink.go"]}`)
+	f.write("backend/internal/app/shrink.go", "package app\n")
+	o3Baseline := `{"version":1,"target":1,"allowances":[{"id":"internal/task/legacy.go->yingce/backend/internal/repository","reason":"existing"}]}`
+	f.write("backend/internal/architecture/capability_dependency_baseline.json", o3Baseline)
+	f.write("backend/internal/task/legacy.go", "package task\nimport _ \"yingce/backend/internal/repository\"\n")
+	base := f.commit()
+	if err := run(base, false); err != nil {
+		t.Fatalf("targets at current counts must pass: %v", err)
+	}
+	f.write("backend/internal/architecture/app_shrink_baseline.json",
+		`{"version":2,"target":2,"files":["internal/app/shrink.go"]}`)
+	if err := run(base, false); err == nil {
+		t.Fatal("raised app target passed the cross-revision check")
+	}
+	f.write("backend/internal/architecture/app_shrink_baseline.json",
+		`{"version":2,"target":0,"files":["internal/app/shrink.go"]}`)
+	if err := run(base, false); err == nil {
+		t.Fatal("app count above the lowered target passed the check")
+	}
+	f.write("backend/internal/architecture/app_shrink_baseline.json",
+		`{"version":2,"target":1,"files":["internal/app/shrink.go"]}`)
+	f.write("backend/internal/architecture/capability_dependency_baseline.json",
+		`{"version":1,"allowances":[{"id":"internal/task/legacy.go->yingce/backend/internal/repository","reason":"existing"}]}`)
+	if err := run(base, false); err == nil {
+		t.Fatal("removed O3 target passed the cross-revision check")
+	}
+}
+
 func TestWriteCapabilityBaselineWritesOnlyO3File(t *testing.T) {
 	f := newRepoFixture(t)
 	f.write("backend/internal/task/legacy.go", "package task\nimport _ \"yingce/backend/internal/repository\"\n")
@@ -295,8 +326,21 @@ func TestWriteCapabilityBaselineWritesOnlyO3File(t *testing.T) {
 	if len(current.Allowances) != 1 || current.Allowances[0].ID != "internal/task/legacy.go->yingce/backend/internal/repository" {
 		t.Fatalf("generated baseline = %+v", current)
 	}
+	if current.Target == nil || *current.Target != 1 {
+		t.Fatalf("generated target must come from the real scan: %+v", current)
+	}
 	baselineBody, err := os.ReadFile(filepath.Join(f.root, "backend/internal/architecture/baseline.json"))
 	if err != nil || string(baselineBody) != sentinel {
 		t.Fatalf("--write-capability-baseline touched baseline.json: %q, %v", baselineBody, err)
+	}
+}
+
+func TestWriteCapabilityBaselineRefusesToRaiseTarget(t *testing.T) {
+	f := newRepoFixture(t)
+	f.write("backend/internal/task/legacy.go", "package task\nimport _ \"yingce/backend/internal/repository\"\n")
+	f.write("backend/internal/architecture/capability_dependency_baseline.json",
+		`{"version":1,"target":0,"allowances":[{"id":"internal/task/legacy.go->yingce/backend/internal/repository","reason":"existing"}]}`)
+	if err := run("", true); err == nil {
+		t.Fatal("generator raised the O3 target without refusing")
 	}
 }

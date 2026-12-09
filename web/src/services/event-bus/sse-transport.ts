@@ -1,3 +1,4 @@
+import { EVENT_BUS_BACKOFF_BASE_MS, EVENT_BUS_BACKOFF_MAX_MS, EVENT_BUS_CONNECT_TIMEOUT_MS, EVENT_BUS_JITTER, EVENT_BUS_RETRY_AFTER_CAP_MS, EVENT_BUS_SSE_HEARTBEAT_TIMEOUT_MS } from "./constants";
 import { createSSEParser, type SSEMessage } from "./sse-parser";
 
 export type SSEConnectionState = "connecting" | "connected" | "reconnecting" | "disconnected";
@@ -85,13 +86,14 @@ async function cancelBody(response: Response): Promise<void> {
 
 export function createSSETransport(options: SSETransportOptions = {}): { subscribe(request: SSESubscribeRequest): SSEHandle } {
     const fetchImpl = options.fetch ?? fetch;
-    const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 45_000;
-    const connectTimeoutMs = options.connectTimeoutMs ?? heartbeatTimeoutMs;
+    const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? EVENT_BUS_SSE_HEARTBEAT_TIMEOUT_MS;
+    // 建连超时默认与 watchdog 同源；显式 heartbeat 覆盖时仍沿用该覆盖值。
+    const connectTimeoutMs = options.connectTimeoutMs ?? (options.heartbeatTimeoutMs ?? EVENT_BUS_CONNECT_TIMEOUT_MS);
     const maxRetries = typeof options.maxRetries === "number" && options.maxRetries >= 0 ? options.maxRetries : Number.POSITIVE_INFINITY;
-    const backoffBaseMs = options.backoffBaseMs ?? 500;
-    const backoffMaxMs = options.backoffMaxMs ?? 30_000;
-    const jitter = typeof options.jitter === "number" && Number.isFinite(options.jitter) ? Math.min(1, Math.max(0, options.jitter)) : 0.2;
-    const retryAfterCapMs = options.retryAfterCapMs ?? 300_000;
+    const backoffBaseMs = options.backoffBaseMs ?? EVENT_BUS_BACKOFF_BASE_MS;
+    const backoffMaxMs = options.backoffMaxMs ?? EVENT_BUS_BACKOFF_MAX_MS;
+    const jitter = typeof options.jitter === "number" && Number.isFinite(options.jitter) ? Math.min(1, Math.max(0, options.jitter)) : EVENT_BUS_JITTER;
+    const retryAfterCapMs = options.retryAfterCapMs ?? EVENT_BUS_RETRY_AFTER_CAP_MS;
     const schedule = options.schedule ?? ((callback, delay) => setTimeout(callback, delay));
     const clear = options.clear ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
     const now = options.now ?? Date.now;

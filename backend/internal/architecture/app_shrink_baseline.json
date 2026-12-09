@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "target": 589,
   "files": [
     "internal/app/admin.go",
     "internal/app/admin_agent_skill_defaults.go",

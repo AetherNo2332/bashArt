@@ -1,5 +1,5 @@
 import { http, apiBaseURL, compactApiParams, ApiError, isRetryableStatus } from "@/services/api/request";
-import { createSSETransport, type SSEHandle } from "@/services/event-bus/sse-transport";
+import { createSSETransport, type SSEHandle } from "@/services/event-bus";
 import { createAgentClient, AgentRequestError } from "@/sdk/agent/client";
 import { agentWebTransport } from "@/sdk/agent/http-transport";
 import type { AgentBusinessScope, AgentCapabilities, AgentConversationQueue, AgentEvent as SDKAgentEvent, AgentQueuedMessage, AgentRunRequest, AgentRunSnapshot, AgentUISettings } from "@/sdk/agent/contract";

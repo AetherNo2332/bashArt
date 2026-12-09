@@ -1,3 +1,4 @@
+import { EVENT_BUS_BACKOFF_BASE_MS, EVENT_BUS_BACKOFF_MAX_MS, EVENT_BUS_CONNECT_TIMEOUT_MS, EVENT_BUS_JITTER, EVENT_BUS_WS_HEARTBEAT_TIMEOUT_MS } from "./constants";
 import type { SSEConnectionState } from "./sse-transport";
 
 export type WebSocketLike = {
@@ -12,6 +13,7 @@ export type WebSocketLike = {
 
 export type WSTransportOptions = {
     createSocket?: (url: string) => WebSocketLike;
+    onSocket?: (socket: WebSocketLike) => void;
     heartbeatTimeoutMs?: number;
     connectTimeoutMs?: number;
     backoffBaseMs?: number;
@@ -54,11 +56,13 @@ function detach(socket: WebSocketLike): void {
 
 export function createWSTransport(options: WSTransportOptions = {}): { connect(request: WSConnectRequest): WSHandle } {
     const createSocket = options.createSocket ?? defaultCreateSocket;
-    const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 45_000;
-    const connectTimeoutMs = options.connectTimeoutMs ?? heartbeatTimeoutMs;
-    const backoffBaseMs = options.backoffBaseMs ?? 500;
-    const backoffMaxMs = options.backoffMaxMs ?? 30_000;
-    const jitter = typeof options.jitter === "number" && Number.isFinite(options.jitter) ? Math.min(1, Math.max(0, options.jitter)) : 0.2;
+    const onSocket = options.onSocket;
+    const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? EVENT_BUS_WS_HEARTBEAT_TIMEOUT_MS;
+    // 建连超时默认与 watchdog 同源；显式 heartbeat 覆盖时仍沿用该覆盖值。
+    const connectTimeoutMs = options.connectTimeoutMs ?? (options.heartbeatTimeoutMs ?? EVENT_BUS_CONNECT_TIMEOUT_MS);
+    const backoffBaseMs = options.backoffBaseMs ?? EVENT_BUS_BACKOFF_BASE_MS;
+    const backoffMaxMs = options.backoffMaxMs ?? EVENT_BUS_BACKOFF_MAX_MS;
+    const jitter = typeof options.jitter === "number" && Number.isFinite(options.jitter) ? Math.min(1, Math.max(0, options.jitter)) : EVENT_BUS_JITTER;
     const schedule = options.schedule ?? ((callback, delay) => setTimeout(callback, delay));
     const clear = options.clear ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
     const random = options.random ?? Math.random;
@@ -212,6 +216,7 @@ export function createWSTransport(options: WSTransportOptions = {}): { connect(r
                     return;
                 }
                 socket = current;
+                onSocket?.(current);
                 armConnectTimeout(current);
                 current.onopen = () => {
                     if (closed || socket !== current) return;
