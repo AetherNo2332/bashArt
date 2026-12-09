@@ -20,18 +20,6 @@
     "count": 2
   },
   {
-    "id": "backend/internal/app/resource_generated.go:media.ingest:downloadRemoteResource",
-    "count": 1
-  },
-  {
-    "id": "backend/internal/app/resource_generated.go:media.ingest:persistGeneratedMediaResult",
-    "count": 1
-  },
-  {
-    "id": "backend/internal/app/resource_store.go:media.ingest:downloadRemoteResource",
-    "count": 1
-  },
-  {
     "id": "backend/internal/app/task_media_storage.go:media.ingest:applyProviderAuth",
     "count": 1
   },

@@ -173,18 +173,8 @@ func TestEcommerceWorkbenchAnalysisModelsAreFixedByAdministrator(t *testing.T) {
 		}
 	}
 	save(`{"logicalModelId":"","channelModelId":"cm-planner-test","channelId":"channel","modelKey":"planner-test","vision":{"channelModelId":"cm-vision-test","channelId":"channel","modelKey":"vision-test"}}`)
-	vision, err := svc.ecommerceVisionText("user", ecommerceConfig())
-	if err != nil || vision.TextProvider == nil || vision.TextProvider.ChannelModelKey != "vision-test" || vision.TextProvider.APIKey != "server-owned" {
-		t.Fatalf("recognition model = %+v, %v", vision.TextProvider, err)
-	}
-	planning, err := svc.ecommerceConfiguredText("user", ecommerceConfig())
-	if err != nil || planning.TextProvider == nil || planning.TextProvider.ChannelModelKey != "planner-test" {
-		t.Fatalf("planning model = %+v, %v", planning.TextProvider, err)
-	}
+	// Provider selection and credential assertions live with the application rules.
 	save(`{"logicalModelId":"","channelModelId":"cm-planner-test","channelId":"channel","modelKey":"planner-test"}`)
-	if fallback, err := svc.ecommerceVisionText("user", ecommerceConfig()); err != nil || fallback.TextProvider == nil || fallback.TextProvider.ChannelModelKey != "planner-test" {
-		t.Fatalf("recognition did not fall back to the planning model: %+v, %v", fallback.TextProvider, err)
-	}
 	project, err := svc.CreateEcommerceProject("user")
 	if err != nil {
 		t.Fatal(err)

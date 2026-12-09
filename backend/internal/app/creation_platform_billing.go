@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
 	"yingce/backend/internal/workbench"
 
 	"gorm.io/gorm"
@@ -107,8 +110,17 @@ func (p *creationPlatform) prepareResolvedTask(userID string, taskReq CreateTask
 // commitPlatformTask 在一个事务里冻结费用、写任务与提交记录；提交成功后才唤醒 worker。
 func (p *creationPlatform) commitPlatformTask(task *model.Task, order *model.BillingOrder, record *model.PlatformSubmission, dramaJob ...*model.DramaJob) error {
 	var input map[string]any
-	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(task.InputJSON))
+	decoder.UseNumber()
+	if err := decoder.Decode(&input); err != nil {
 		return err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return errors.New("task input contains trailing JSON")
 	}
 	if err := p.s.protectTaskSecrets(input); err != nil {
 		return err
@@ -206,11 +218,11 @@ func (s *Service) cappedRetryBillingOrder(userID string, task *model.Task, input
 func (s *Service) CreateWorkbenchTask(userID string, req workbench.TaskInput, traceID, requestID string) (*model.Task, error) {
 	projectID := strings.TrimSpace(req.EcommerceProjectID)
 	if projectID != "" {
-		if err := s.requireOwnedEcommerceProject(userID, projectID); err != nil {
+		if err := s.RequireOwnedEcommerceProject(userID, projectID); err != nil {
 			return nil, err
 		}
 	}
-	if err := s.requireTaskGenerationFeatures(userID, projectID, "canvas_"+req.Kind, "", req.Kind, nil); err != nil {
+	if err := s.RequireTaskGenerationFeaturesRaw(userID, projectID, "canvas_"+req.Kind, "", req.Kind, nil); err != nil {
 		return nil, err
 	}
 	if req.Kind != workbench.KindImage && req.Kind != workbench.KindVideo {
@@ -300,4 +312,32 @@ func workbenchPlatformRequest(projectID string, req workbench.TaskInput, resolve
 			ObjectType: "workbench_" + req.Kind, ObjectID: req.ToolID,
 		},
 	}, nil
+}
+
+func (s *Service) validateCreationStorage(repo *repository.Repository, userID string, creating bool, delta int64) error {
+	usage, err := repo.UserStorageUsage(userID)
+	if err != nil {
+		return err
+	}
+	_, bytes, err := repo.CreationStorageUsage(userID)
+	if err != nil {
+		return err
+	}
+	policy, err := s.Platform().RuntimePolicy()
+	if err != nil {
+		return err
+	}
+	return taskmod.ValidateStructuredQuota(usage, "canvas", creating, bytes+delta, policy.Resource)
+}
+
+func creationApprovalBaselineForCanvas(repo *repository.Repository, userID, canvasID string, ops []CreationCanvasOp) (string, error) {
+	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
+	if err != nil {
+		return "", err
+	}
+	raw, err := repo.CanvasDocumentJSON(canvas)
+	if err != nil {
+		return "", err
+	}
+	return creationApprovalBaseline(string(raw), ops)
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
 	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
@@ -77,7 +78,7 @@ func cloudAgentGenerationSubmittedReceipt(item cloudAgentPendingGeneration, pend
 func cloudAgentEnsureGenerationBatch(repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, taskID, nodeID, mode, title string) (*model.AgentGenerationBatch, error) {
 	batch, _, err := repo.EnsureAgentGenerationBatchTask(model.AgentGenerationBatch{
 		ID: newID(), UserID: run.UserID, CanvasID: state.Request.CanvasID,
-		ConversationID: firstNonEmpty(run.ConversationID, run.ID), SourceRunID: run.ID,
+		ConversationID: kernel.FirstNonEmpty(run.ConversationID, run.ID), SourceRunID: run.ID,
 	}, model.AgentGenerationBatchTask{TaskID: taskID, UserID: run.UserID, NodeID: nodeID, Mode: mode, Title: title})
 	return batch, err
 }

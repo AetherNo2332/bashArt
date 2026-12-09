@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"yingce/backend/internal/service"
 
 	// 资源可能以 PNG/WebP 存储；注册解码器供 image.Decode 使用。
 	_ "image/png"
@@ -21,17 +20,17 @@ import (
 const convertibleSourceSize = int64(32 * 1024 * 1024)
 
 // Reading and conversion failures fall back to the original resource delivery.
-func tryServeResourceTranscoded(c *gin.Context, svc *service.Service, userID, resourceID string) bool {
+func tryServeResourceTranscoded(c *gin.Context, svc ResourceContentPort, userID, resourceID string) bool {
 	targetFormat := strings.ToLower(strings.TrimSpace(c.Query("format")))
-	if targetFormat != "jpeg" {
+	if targetFormat != "jpeg" || arkPortMissing(svc) {
 		return false
 	}
 	resource, err := svc.Resource(userID, resourceID)
-	if err != nil || !imageTranscodeEligible(resource.MimeType, resource.Size, targetFormat) {
+	if err != nil || resource == nil || !imageTranscodeEligible(resource.MimeType, resource.Size, targetFormat) {
 		return false
 	}
 	stream, err := svc.OpenResourceRange(userID, resource.ID, "")
-	if err != nil {
+	if err != nil || stream == nil || stream.Body == nil {
 		return false
 	}
 	defer stream.Body.Close()

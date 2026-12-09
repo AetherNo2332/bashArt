@@ -996,7 +996,7 @@ func newResourceTestService(t *testing.T) *Service {
 	if err := db.AutoMigrate(&model.SystemSetting{}, &model.UserOSSSetting{}, &model.StorageLocation{}, &model.UserDailyUploadUsage{}, &model.Resource{}, &model.ResourceOffloadJob{}, &model.UploadReservation{}, &model.UserStorageGrant{}, &model.UserStorageState{}); err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db), dataDir: t.TempDir()}
+	return injectResourceTestRuntime(t, &Service{repo: repository.New(db), dataDir: t.TempDir()})
 }
 
 func TestStoreResourceReusesReadyUploadIdentity(t *testing.T) {
@@ -1086,7 +1086,7 @@ func TestRetryStoredResourceReleasesDailyQuotaAfterFailure(t *testing.T) {
 }
 
 func TestLegacyMediaMigrationSkipsInvalidDataURL(t *testing.T) {
-	svc := &Service{}
+	svc := newResourceTestService(t)
 	input := map[string]interface{}{
 		"history": []interface{}{
 			map[string]interface{}{"content": "data:video/mp4;base64,broken"},
@@ -1105,7 +1105,7 @@ func TestLegacyMediaMigrationSkipsInvalidDataURL(t *testing.T) {
 }
 
 func TestGeneratedMediaRejectsInvalidDataURL(t *testing.T) {
-	svc := &Service{}
+	svc := newResourceTestService(t)
 	_, err := svc.persistGeneratedMediaResult("user-1", map[string]interface{}{
 		"content": "data:video/mp4;base64,broken",
 	})

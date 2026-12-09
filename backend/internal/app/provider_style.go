@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/prompts"
 
@@ -66,7 +67,7 @@ func (s *Service) applyGenerationStyleProfile(userID string, taskProjectID strin
 	// 执行计划是前端为即时预览生成的派生数据。平台模型入队后可能改选真实供应线路，
 	// 因此后端必须以最终模型重新编译，不能要求用户手动“刷新配置”来同步内部路由。
 	plan, _ := decodeStyleExecutionPlan(input.Metadata["styleExecutionPlan"])
-	stylePrompt, expectedStatus, warnings := resolveGenerationStyleExecution(profile, input.Config.Model, firstNonEmpty(input.Config.InterfaceType, input.Config.APIFormat))
+	stylePrompt, expectedStatus, warnings := resolveGenerationStyleExecution(profile, input.Config.Model, kernel.FirstNonEmpty(input.Config.InterfaceType, input.Config.APIFormat))
 	input.Prompt = reconcileGenerationStylePrompt(input.Prompt, plan.Prompt, stylePrompt)
 	if expectedStatus == "blocked" {
 		return fmt.Errorf("当前图片模型无法完整执行项目画风：%s。请切换图片模型，或在项目设置中停用对应画风资产", strings.Join(warnings, "；"))
@@ -181,7 +182,7 @@ func resolveGenerationStyleExecution(profile prompts.StyleProfileDocument, gener
 		case "reference":
 			warnings = append(warnings, asset.Title+"：项目参考图自动注入适配器尚未启用")
 		case "lora":
-			warnings = append(warnings, asset.Title+"：当前 "+firstNonEmpty(interfaceType, "图片")+" 协议未启用 LoRA 适配器")
+			warnings = append(warnings, asset.Title+"：当前 "+kernel.FirstNonEmpty(interfaceType, "图片")+" 协议未启用 LoRA 适配器")
 		}
 	}
 	normalizedFragments := prompts.NonEmptyStyleProfileStrings(fragments)

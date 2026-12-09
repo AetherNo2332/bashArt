@@ -67,7 +67,7 @@ func newResourceOffloadFixture(t *testing.T, settingJSON, endpoint, bucket strin
 	); err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{repo: repository.New(db), dataDir: t.TempDir()}
+	service := injectResourceTestRuntime(t, &Service{repo: repository.New(db), dataDir: t.TempDir()})
 	setting := model.UserOSSSetting{ID: newID(), UserID: "user-1", Enabled: true, ValueJSON: settingJSON}
 	if err := db.Create(&setting).Error; err != nil {
 		t.Fatal(err)

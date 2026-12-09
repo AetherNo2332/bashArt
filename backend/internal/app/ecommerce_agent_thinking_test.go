@@ -1,12 +1,8 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"testing"
-	"time"
 
 	"yingce/backend/internal/model"
 )
@@ -56,41 +52,5 @@ func TestEcommerceWorkbenchTasksUseAdminThinkingIntent(t *testing.T) {
 				t.Fatalf("queued stage did not preserve admin intent and stream setting: %#v", options)
 			}
 		})
-	}
-}
-
-func TestEcommerceChatJSONUsesConfiguredStageThinkingLevel(t *testing.T) {
-	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	var received map[string]any
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
-			t.Errorf("decode request: %v", err)
-			return
-		}
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{}"}}]}`))
-	}))
-	defer server.Close()
-
-	svc, _, _, _ := creationTestService(t)
-	// 官方插件包在测试进程首次使用时才加载，属于准备阶段，不占用上游请求时限。
-	svc.protocolRegistry()
-	profile := &ModelCapabilityConfig{Text: &TextCapabilityConfig{Thinking: &TextThinkingConfig{
-		Mode: ThinkingModeLevels, Levels: []string{"off", "low", "high"}, Default: ThinkingLevelLow,
-		Switch:    ThinkingSwitchConfig{Kind: ThinkingSwitchOmit},
-		Intensity: ThinkingIntensityConfig{Kind: ThinkingIntensityEffort},
-	}}}
-	cfg := ecommerceProviderConfig{
-		TextTimeout:       time.Second,
-		TextThinkingLevel: "deep",
-		TextProvider: &providerConfig{
-			BaseURL: server.URL, APIKey: "test-key", Model: "vision-model", InterfaceType: "chat-completion", CapabilityConfig: profile,
-		},
-	}
-	var result map[string]any
-	if err := svc.ecommerceChatJSON(context.Background(), cfg, "task", "system", "prompt", nil, &result); err != nil {
-		t.Fatal(err)
-	}
-	if received["reasoning_effort"] != "high" {
-		t.Fatalf("stage deep intent was not resolved against the selected model: %#v", received)
 	}
 }

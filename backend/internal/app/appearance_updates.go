@@ -55,7 +55,7 @@ func publicUpdateAnnouncement(value UpdateAnnouncement, revision string) UpdateA
 
 // Public delivery is limited to the currently enabled announcement references.
 // Draft previews require an administrator and never expose unrelated resources.
-func (s *Service) PrepareUpdateAnnouncementDelivery(actor *model.User, id string, options ResourceAccessOptions, rangeHeader string) (*ResourceDelivery, error) {
+func (s *Service) PrepareUpdateAnnouncementDelivery(actor *model.User, id string, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
 	if actor != nil {
 		if err := s.RequireAdmin(actor); err != nil {
 			return nil, err
@@ -85,5 +85,5 @@ func (s *Service) PrepareUpdateAnnouncementDelivery(actor *model.User, id string
 	if options.Purpose == "" {
 		options.Purpose = assets.PurposeDisplay
 	}
-	return s.prepareResourceDelivery(resource.UserID, resource, options, rangeHeader)
+	return s.PrepareStoredResourceDelivery(resource.UserID, resource, options, rangeHeader)
 }

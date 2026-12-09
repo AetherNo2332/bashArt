@@ -60,3 +60,67 @@
 在本批本地提交后，仅在 VM3 对最终提交执行改动 Go 格式检查、architecture/check-architecture-baseline 测试、`--base origin/main` 基线比较、`go vet -p 4 ./...` 和 `go build -p 4 ./...`。实测日志与提交标识由本批 Agent HUD 完成回执记录。
 
 依用户当前要求，没有执行 handler/server/agent/canvas/app 业务测试、PostgreSQL 或 SIGTERM 验收。迁移的原断言与新增 nil、错误链、整数精度、短剧事务回滚测试均保留，待全部迁移清零后统一执行；本批快速检查不代表业务验收完成。runninghub.go/plugin.go 在当前 app 中无对应生产源，本批没有构造替代文件。
+
+
+## Step 13：电商与资源存储领域续批
+
+基点 `64c646e9615282d12061878ecee297cd436c6106`，沿用原工作树；禁止 push。
+
+| 消费面 | 规则与状态归属 | 注入边界 |
+| --- | --- | --- |
+| 电商目录、知识与技能、轮次与项目 | `ecommercecatalog/application`、`ecommerceknowledge` | StoreTxPort、Host；组合根映射事务仓库与错误 sentinel |
+| 电商分析生成、任务绑定与结果物化 | `ecommerceagent/application` | StoreTxPort、模型/计费/控制面端口；任务 hook 使用调用方事务 |
+| 电商创意与编排设置、工作台 | `ecommerceagent.CreativeApplication` | CreativeStore、CreativeDeps，动态协议使用 RawMessage |
+| 资源写入、删除、转存、媒体探测与交付 | `assets/resource` 与 `assets` | Store、QuotaPort、PolicyReader、SettingsPort；共享配额锁、签名密钥与 Worker 由组合根注入 |
+| 存储策略、位置、配额、连接与容量状态 | `storage.Application` | ApplicationDeps、共享宿主锁与 pending bytes 状态；迁移编排归 `assets.LegacyStorageMigrator` |
+
+六步闭环：先定义消费面和窄端口，再在 `cmd/server` 写适配器和实例注入，迁移规则与状态，最后翻指 `internal/service` 别名、删除 app 实现并收紧基线。端口拒绝 nil/typed nil，域签名不接受 Service、Repository、GORM 或 Redis。O3 与协议 map 守卫强度不变。
+
+资源写入的任务完成路径通过 `ResourceWriterForStore` 把资源 Store 重新绑定到原事务；电商 task hook 通过组合根适配器在同一事务写 binding、费用和任务。资产文档修复使用强类型 patch 与原 CAS，保留未知 JSON 整数、原错误文本和 unwrap 链。媒体结果同时输出 descriptor 与既有平台资源 locator；不把上游临时 URL 填入 dataUrl。支付存储授予回调延迟读取领域实例，避免注入前捕获空 receiver。
+
+app 清单 293 → 253，handler service 棘轮 53 → 32，bridge 保持 0。`service.go` 删除存储容量/连接测试的锁、缓存与旧 worker 启动，领域 worker 加入现有 Worker 生命周期。宿主原有 quota 锁与 pending map 继续共享；typed task wrapper 留在既有任务宿主文件，删除 ecommerce 独立文件。架构 baseline 仅下调或删除已改善条目，不新增迁移额度。
+
+本批迁出清单：
+
+- `internal/app/ecommerce.go`
+- `internal/app/ecommerce_agent.go`
+- `internal/app/ecommerce_agent_analysis.go`
+- `internal/app/ecommerce_agent_generate.go`
+- `internal/app/ecommerce_agent_page_generation.go`
+- `internal/app/ecommerce_agent_provider.go`
+- `internal/app/ecommerce_agent_setting.go`
+- `internal/app/ecommerce_agent_workbench.go`
+- `internal/app/ecommerce_creative_context.go`
+- `internal/app/ecommerce_knowledge.go`
+- `internal/app/ecommerce_knowledge_bootstrap.go`
+- `internal/app/ecommerce_managed_skills.go`
+- `internal/app/ecommerce_orchestration_setting.go`
+- `internal/app/ecommerce_project_validation.go`
+- `internal/app/ecommerce_reference.go`
+- `internal/app/ecommerce_rounds.go`
+- `internal/app/ecommerce_skill_context.go`
+- `internal/app/ecommerce_skill_install.go`
+- `internal/app/ecommerce_style_choice.go`
+- `internal/app/ecommerce_task_admission.go`
+- `internal/app/ecommerce_task_runtime.go`
+- `internal/app/ecommerce_workbench_result.go`
+- `internal/app/ecommerce_workbench_task.go`
+- `internal/app/media_dimension_repair.go`
+- `internal/app/media_probe.go`
+- `internal/app/media_transport.go`
+- `internal/app/resource.go`
+- `internal/app/resource_access.go`
+- `internal/app/resource_delete.go`
+- `internal/app/resource_deletion_worker.go`
+- `internal/app/resource_generated.go`
+- `internal/app/resource_offload_worker.go`
+- `internal/app/resource_oss.go`
+- `internal/app/resource_store.go`
+- `internal/app/storage_adapters.go`
+- `internal/app/storage_capacity.go`
+- `internal/app/storage_location.go`
+- `internal/app/storage_migration.go`
+- `internal/app/storage_quota.go`
+- `internal/app/upload_quota.go`
+
+验证按用户调整后的政策：最终本地提交在 VM3 执行改动 Go 文件 gofmt、架构与基线包测试、`check-architecture-baseline --base origin/main`、`go vet -p 4 ./...`、`go build -p 4 ./...`。handler/server/agent/canvas/app 业务与 PostgreSQL/SIGTERM 验收统一延后；快速必检不替代业务验收。日志和最终 commit 记录于本批 HUD 回执。

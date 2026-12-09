@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	"yingce/backend/internal/kernel"
 
 	"gorm.io/gorm"
 	dramadomain "yingce/backend/internal/drama"
@@ -212,7 +213,7 @@ func (s *Service) SetDramaCastVoice(userID, projectID, castID string, req SetDra
 	}
 	fields := map[string]any{"voice_profile_id": "", "voice_sample_resource_id": ""}
 	if !clear {
-		profile, err := s.resolveVoiceProfile(userID, req.VoiceProfileID, req.SampleResourceID, firstNonEmpty(req.VoiceName, cast.Name+"的声音"))
+		profile, err := s.resolveVoiceProfile(userID, req.VoiceProfileID, req.SampleResourceID, kernel.FirstNonEmpty(req.VoiceName, cast.Name+"的声音"))
 		if err != nil {
 			return nil, err
 		}

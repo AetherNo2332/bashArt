@@ -60,7 +60,7 @@ func (s *Service) channelAdmin() *channeladmin.Service {
 		ApplyReferenceVideoBilling: applyChannelModelReferenceVideoBilling,
 		RuntimePolicy:              s.Platform().RuntimePolicy,
 		StorageUsage: func(userID string, now time.Time, observe bool) (*channeladmin.StorageUsage, error) {
-			usage, err := s.computeAccountStorageStatus(userID, now, observe)
+			usage, err := s.ComputeAccountStorageStatus(userID, now, observe)
 			if err != nil {
 				return nil, err
 			}

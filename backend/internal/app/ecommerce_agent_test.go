@@ -17,8 +17,8 @@ import (
 	"gorm.io/gorm"
 	_ "modernc.org/sqlite"
 	"yingce/backend/internal/ecommerceagent"
+	agentapp "yingce/backend/internal/ecommerceagent/application"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/outbound/outboundtest"
 	"yingce/backend/internal/repository"
 )
 
@@ -43,7 +43,9 @@ func mockEcommerceAgentService(t *testing.T) (*Service, *gorm.DB) {
 	if err := db.Create(&model.SystemSetting{Key: featureAvailabilitySettingKey, ValueJSON: `{"ecommerceEnabled":true,"imageWorkbenchEnabled":true}`}).Error; err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db), dataDir: t.TempDir(), activeCancels: make(map[string]context.CancelFunc)}, db
+	svc := &Service{repo: repository.New(db), dataDir: t.TempDir(), activeCancels: make(map[string]context.CancelFunc)}
+	injectEcommerceCreativeTestRuntime(t, svc)
+	return svc, db
 }
 
 func TestEcommerceAgentVisionFailureFallsBackWithoutCaching(t *testing.T) {
@@ -101,81 +103,6 @@ func TestEcommerceAgentVisionFailureFallsBackWithoutCaching(t *testing.T) {
 	}
 }
 
-func TestEcommerceAgentLiveTextUsesAdminChannelWithoutEnvKey(t *testing.T) {
-	svc, db := mockEcommerceAgentService(t)
-	t.Setenv("AI_MODE", "live")
-	t.Setenv("TEXT_API_KEY", "")
-	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer fixture-key" {
-			t.Errorf("text channel request path=%q auth=%q", r.URL.Path, r.Header.Get("Authorization"))
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": `{"category":"耳机"}`}}}})
-	}))
-	defer upstream.Close()
-	channel := model.ModelChannel{ID: "agent-text-channel", Scope: model.ChannelScopeSystem, Enabled: true, Name: "Agent text", BaseURL: upstream.URL + "/v1", APIKey: "fixture-key", APIFormat: "openai"}
-	selected := model.ChannelModel{ID: "agent-text-model", ChannelID: channel.ID, ModelKey: "gpt-4o-mini", ProviderModelKey: "gpt-4o-mini", Capability: "text", Protocol: model.ChannelInterfaceChatCompletion, Enabled: true, PriceConfigured: true}
-	profile := DefaultModelCapabilityConfigForModel(string(selected.Protocol), selected.ModelKey)
-	profile.Text.References.MaxImages = 1
-	selected.CapabilityConfigJSON = mustEncodeModelCapabilityConfig(t, profile)
-	if err := db.Create(&channel).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.repo.SaveChannelModel(&selected); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.repo.SaveSystemSetting(&model.SystemSetting{Key: ecommerceAgentSettingKey, ValueJSON: `{"channelModelId":"agent-text-model","channelId":"agent-text-channel","modelKey":"gpt-4o-mini"}`}); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := svc.ecommerceConfiguredText("owner", ecommerceConfig())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cfg.validate(); err != nil {
-		t.Fatal(err)
-	}
-	if cfg.TextProvider == nil || cfg.TextProvider.Model != "gpt-4o-mini" || cfg.TextProvider.APIKey != "fixture-key" {
-		t.Fatalf("admin text channel was not selected: %+v", cfg.TextProvider)
-	}
-	var result struct {
-		Category string `json:"category"`
-	}
-	if err := svc.ecommerceChatJSON(context.Background(), cfg, "text-test", "system", "describe", []string{"data:image/png;base64,aGVsbG8="}, &result); err != nil || result.Category != "耳机" {
-		t.Fatalf("admin text channel response=%+v err=%v", result, err)
-	}
-}
-
-func TestEcommerceAgentLiveImageUsesConfiguredChannelModel(t *testing.T) {
-	outboundtest.PublicDNS(t, "example.com")
-	svc, db := mockEcommerceAgentService(t)
-	t.Setenv("AI_MODE", "live")
-	t.Setenv("ECOMMERCE_PROMOTION_CHANNEL_ID", "image-channel")
-	channel := model.ModelChannel{ID: "image-channel", Scope: model.ChannelScopeSystem, Enabled: true, Name: "Image fixture", BaseURL: "https://example.com/v1", APIKey: "fixture-key", APIFormat: "openai"}
-	selected := model.ChannelModel{ID: "image-model", ChannelID: channel.ID, ModelKey: "gpt-image-2", ProviderModelKey: "gpt-image-2", Capability: "image", Protocol: model.ChannelInterfaceOpenAIImage, Enabled: true, PriceConfigured: true}
-	profile := DefaultModelCapabilityConfigForModel(string(selected.Protocol), selected.ModelKey)
-	encodedProfile, err := json.Marshal(profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	selected.CapabilityConfigJSON = string(encodedProfile)
-	if err := db.Create(&channel).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.repo.SaveChannelModel(&selected); err != nil {
-		t.Fatal(err)
-	}
-	req := mockEcommerceRequest()
-	req.ModelKey = selected.ModelKey
-	cfg, err := svc.ecommerceLiveImageConfig(req, ecommerceConfig())
-	if err != nil || cfg.ImageProvider == nil || cfg.ImageProvider.ChannelID != channel.ID || cfg.ImageProvider.CapabilityConfig == nil {
-		t.Fatalf("live image channel=%+v err=%v", cfg.ImageProvider, err)
-	}
-	req.ModelKey = "gpt-image-2-1K"
-	if _, err := svc.ecommerceLiveImageConfig(req, ecommerceConfig()); err == nil {
-		t.Fatal("unconfigured model alias was accepted")
-	}
-}
-
 func mockEcommerceRequest() ecommerceagent.Request {
 	return ecommerceagent.Request{FileInfoList: []ecommerceagent.FileInfo{{URL: "https://example.invalid/product.png"}}, Query: "蓝牙耳机外观", Platform: "Amazon", Language: "英语", GenerateType: 200, ImageCount: 5, SelectedRecommendationID: "r4", ModelKey: "gpt-image-2-1K", Channel: "promotion", IdempotencyKey: "mock-e2e"}
 }
@@ -183,8 +110,8 @@ func mockEcommerceRequest() ecommerceagent.Request {
 func TestEcommerceAgentMockFullChainAndReplay(t *testing.T) {
 	svc, _ := mockEcommerceAgentService(t)
 	req := mockEcommerceRequest()
-	events := make([]ecommerceagent.Event, 0)
-	view, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(e ecommerceagent.Event) error { events = append(events, e); return nil })
+	events := make([]agentapp.Event, 0)
+	view, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(e agentapp.Event) error { events = append(events, e); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +122,11 @@ func TestEcommerceAgentMockFullChainAndReplay(t *testing.T) {
 		t.Fatalf("event order=%v", events)
 	}
 	images := 0
-	for _, object := range view.PosterCanvas.Objects {
+	var poster ecommerceagent.PosterCanvas
+	if err := json.Unmarshal(view.PosterCanvas, &poster); err != nil {
+		t.Fatal(err)
+	}
+	for _, object := range poster.Objects {
 		if object.Type == "image" {
 			images++
 		}
@@ -210,8 +141,8 @@ func TestEcommerceAgentMockFullChainAndReplay(t *testing.T) {
 	if account.AvailableMicrocredits != 840_000 || account.ReservedMicrocredits != 0 {
 		t.Fatalf("account=%+v", account)
 	}
-	replayed := make([]ecommerceagent.Event, 0)
-	other, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(e ecommerceagent.Event) error { replayed = append(replayed, e); return nil })
+	replayed := make([]agentapp.Event, 0)
+	other, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(e agentapp.Event) error { replayed = append(replayed, e); return nil })
 	if err != nil || other.Run.ID != view.Run.ID || len(replayed) != 7 {
 		t.Fatalf("replay=%+v events=%d err=%v", other, len(replayed), err)
 	}
@@ -227,7 +158,7 @@ func TestEcommerceAgentDisconnectRefundsUndeliveredPages(t *testing.T) {
 	req.IdempotencyKey = "disconnect"
 	var runID string
 	completed := 0
-	_, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(e ecommerceagent.Event) error {
+	_, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(e agentapp.Event) error {
 		if e.Event == "workflow_started" {
 			runID = e.TaskID
 		}
@@ -261,7 +192,7 @@ func TestEcommerceAgentCancelRecordsRemainingPagesAndRefunds(t *testing.T) {
 	req.IdempotencyKey = "cancel-partial"
 	var runID string
 	completed := 0
-	_, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(e ecommerceagent.Event) error {
+	_, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(e agentapp.Event) error {
 		if e.Event == "workflow_started" {
 			runID = e.TaskID
 		}
@@ -303,7 +234,7 @@ func TestEcommerceAgentTimeoutRecordsAllPagesAndRefunds(t *testing.T) {
 	req := mockEcommerceRequest()
 	req.IdempotencyKey = "timeout-before-render"
 	var runID string
-	_, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(e ecommerceagent.Event) error {
+	_, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(e agentapp.Event) error {
 		if e.Event == "workflow_started" {
 			runID = e.TaskID
 			time.Sleep(1100 * time.Millisecond)
@@ -344,7 +275,11 @@ func TestEcommerceAgentCanvasSaveAndReopen(t *testing.T) {
 		},
 		Meta: map[string]any{"source": "s12", "platform": "Amazon"},
 	}
-	version, err := svc.SaveEcommerceAgentCanvas("owner", "ecommerce-project", canvas)
+	raw, err := json.Marshal(canvas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := svc.SaveEcommerceAgentCanvas("owner", "ecommerce-project", raw)
 	if err != nil || version.Version != 1 {
 		t.Fatalf("save version=%+v err=%v", version, err)
 	}
@@ -352,7 +287,11 @@ func TestEcommerceAgentCanvasSaveAndReopen(t *testing.T) {
 	if err != nil || view.PosterCanvas == nil || len(view.Versions) != 1 {
 		t.Fatalf("reopen view=%+v err=%v", view, err)
 	}
-	if len(view.PosterCanvas.Objects) != 2 || view.PosterCanvas.Objects[1].Text != "S12 电商画布" || view.PosterCanvas.Meta["platform"] != "Amazon" {
+	var poster ecommerceagent.PosterCanvas
+	if err := json.Unmarshal(view.PosterCanvas, &poster); err != nil {
+		t.Fatal(err)
+	}
+	if len(poster.Objects) != 2 || poster.Objects[1].Text != "S12 电商画布" || poster.Meta["platform"] != "Amazon" {
 		t.Fatalf("poster canvas lost objects or metadata: %+v", view.PosterCanvas)
 	}
 	if _, err := svc.EcommerceAgentCanvas("other", "ecommerce-project"); err == nil {

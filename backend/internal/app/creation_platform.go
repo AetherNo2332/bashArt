@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/canvas/contract"
 	cp "yingce/backend/internal/creationplatform"
@@ -372,8 +373,8 @@ func (p *creationPlatform) ModelCatalogFor(caller cp.Caller, capability cp.Capab
 			if normalizeCapability(item.Capability) != string(capability) {
 				continue
 			}
-			label := firstNonEmpty(item.DisplayName, item.ModelKey)
-			if name := strings.TrimSpace(firstNonEmpty(channel.DisplayName, channel.Name)); name != "" {
+			label := kernel.FirstNonEmpty(item.DisplayName, item.ModelKey)
+			if name := strings.TrimSpace(kernel.FirstNonEmpty(channel.DisplayName, channel.Name)); name != "" {
 				label = name + " · " + label
 			}
 			catalog.Models = append(catalog.Models, cp.ModelOption{
@@ -396,7 +397,7 @@ func (p *creationPlatform) ModelCatalogFor(caller cp.Caller, capability cp.Capab
 		}
 		catalog.Models = append(catalog.Models, cp.ModelOption{
 			Selection: cp.ModelSelection{LogicalModelID: item.ID}, Capability: capability,
-			Label: firstNonEmpty(item.Name, item.Code), BillingMode: item.BillingMode, Available: true,
+			Label: kernel.FirstNonEmpty(item.Name, item.Code), BillingMode: item.BillingMode, Available: true,
 		})
 	}
 	return catalog, nil

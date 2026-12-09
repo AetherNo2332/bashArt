@@ -3,10 +3,12 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/ecommerceagent"
 )
 
-func registerEcommerceCreativeRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEcommerceCreativeRoutes(r *gin.RouterGroup, svc EcommerceCreativePort) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.PUT("/ecommerce/knowledge/orchestration", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -18,7 +20,7 @@ func registerEcommerceCreativeRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
-		var req service.EcommerceOrchestrationSetting
+		var req ecommerceagent.OrchestrationSetting
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
@@ -37,12 +39,12 @@ func registerEcommerceCreativeRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.EcommerceCreativeDirectionsRequest
+		var req ecommerceagent.DirectionsRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		response, err := svc.RecommendEcommerceCreativeDirectionsContext(c.Request.Context(), user.ID, req)
+		response, err := svc.RecommendEcommerceCreativeDirectionsRaw(c.Request.Context(), user.ID, req)
 		if err != nil {
 			failService(c, err)
 			return

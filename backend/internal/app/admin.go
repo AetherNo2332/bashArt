@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"yingce/backend/internal/generation"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -94,17 +95,17 @@ type AdminReferenceData struct {
 }
 
 type ChannelRequest struct {
-	MediaTransport       *ReferenceMediaTransport `json:"mediaTransport"`
-	Name                 string                   `json:"name"`
-	SortOrder            *int                     `json:"sortOrder"`
-	BaseURL              string                   `json:"baseUrl"`
-	APIKey               string                   `json:"apiKey"`
-	SecretKey            string                   `json:"secretKey"`
-	ConcurrencyLimit     *int                     `json:"concurrencyLimit"`
-	UseGlobalConcurrency *bool                    `json:"useGlobalConcurrency"`
-	Models               []string                 `json:"models"`
-	Headers              []OutboundHeader         `json:"headers"`
-	Enabled              *bool                    `json:"enabled"`
+	MediaTransport       *generation.ReferenceMediaTransport `json:"mediaTransport"`
+	Name                 string                              `json:"name"`
+	SortOrder            *int                                `json:"sortOrder"`
+	BaseURL              string                              `json:"baseUrl"`
+	APIKey               string                              `json:"apiKey"`
+	SecretKey            string                              `json:"secretKey"`
+	ConcurrencyLimit     *int                                `json:"concurrencyLimit"`
+	UseGlobalConcurrency *bool                               `json:"useGlobalConcurrency"`
+	Models               []string                            `json:"models"`
+	Headers              []OutboundHeader                    `json:"headers"`
+	Enabled              *bool                               `json:"enabled"`
 	// ProxyURL 指针语义：nil = 请求未提交该字段（更新时保持渠道现有值），
 	// 指向空串 = 显式清空渠道代理。此前用 string 类型导致「删掉代理保存」
 	// 被 mergeChannelRequest 回填旧值，永远清不掉。
@@ -112,26 +113,26 @@ type ChannelRequest struct {
 }
 
 type PublicModelChannel struct {
-	MediaTransport   *ReferenceMediaTransport  `json:"mediaTransport,omitempty"`
-	ID               string                    `json:"id"`
-	UserID           string                    `json:"userId"`
-	Scope            model.ChannelScope        `json:"scope"`
-	Enabled          bool                      `json:"enabled"`
-	Name             string                    `json:"name"`
-	SortOrder        int                       `json:"sortOrder"`
-	BaseURL          string                    `json:"baseUrl"`
-	APIKey           string                    `json:"apiKey"`
-	APIFormat        string                    `json:"apiFormat"`
-	ConcurrencyLimit int                       `json:"concurrencyLimit"`
-	ProxyURL         string                    `json:"proxyUrl"`
-	Models           []string                  `json:"models"`
-	ModelCosts       []PublicChannelModelPrice `json:"modelCosts"`
-	Headers          []OutboundHeader          `json:"headers,omitempty"`
-	HasAPIKey        bool                      `json:"hasApiKey"`
-	HasSecretKey     bool                      `json:"hasSecretKey"`
-	CatalogProvider  string                    `json:"catalogProviderId,omitempty"`
-	CreatedAt        time.Time                 `json:"createdAt"`
-	UpdatedAt        time.Time                 `json:"updatedAt"`
+	MediaTransport   *generation.ReferenceMediaTransport `json:"mediaTransport,omitempty"`
+	ID               string                              `json:"id"`
+	UserID           string                              `json:"userId"`
+	Scope            model.ChannelScope                  `json:"scope"`
+	Enabled          bool                                `json:"enabled"`
+	Name             string                              `json:"name"`
+	SortOrder        int                                 `json:"sortOrder"`
+	BaseURL          string                              `json:"baseUrl"`
+	APIKey           string                              `json:"apiKey"`
+	APIFormat        string                              `json:"apiFormat"`
+	ConcurrencyLimit int                                 `json:"concurrencyLimit"`
+	ProxyURL         string                              `json:"proxyUrl"`
+	Models           []string                            `json:"models"`
+	ModelCosts       []PublicChannelModelPrice           `json:"modelCosts"`
+	Headers          []OutboundHeader                    `json:"headers,omitempty"`
+	HasAPIKey        bool                                `json:"hasApiKey"`
+	HasSecretKey     bool                                `json:"hasSecretKey"`
+	CatalogProvider  string                              `json:"catalogProviderId,omitempty"`
+	CreatedAt        time.Time                           `json:"createdAt"`
+	UpdatedAt        time.Time                           `json:"updatedAt"`
 }
 
 type PublicChannelModelPrice struct {
@@ -157,7 +158,7 @@ func channelFromRequest(req ChannelRequest, channel model.ModelChannel) (model.M
 }
 
 func (s *Service) channelFromRequest(req ChannelRequest, channel model.ModelChannel) (model.ModelChannel, error) {
-	if _, err := normalizeReferenceMediaTransport(req.MediaTransport); err != nil {
+	if _, err := generation.NormalizeReferenceMediaTransport(req.MediaTransport); err != nil {
 		return channel, err
 	}
 	name := strings.TrimSpace(req.Name)
@@ -254,7 +255,7 @@ func publicChannel(channel model.ModelChannel, admin bool, channelModels []model
 		if item.Enabled && item.PriceConfigured {
 			capabilityConfig, decodeErr := DecodeModelCapabilityConfig(item.CapabilityConfigJSON)
 			if decodeErr == nil && capabilityConfig != nil {
-				if normalized, normalizeErr := NormalizeModelCapabilityConfigForModel(item.Capability, string(item.Protocol), firstNonEmpty(item.ProviderModelKey, item.ModelKey), capabilityConfig); normalizeErr == nil {
+				if normalized, normalizeErr := NormalizeModelCapabilityConfigForModel(item.Capability, string(item.Protocol), kernel.FirstNonEmpty(item.ProviderModelKey, item.ModelKey), capabilityConfig); normalizeErr == nil {
 					capabilityConfig = normalized
 				}
 			}

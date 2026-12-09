@@ -319,7 +319,7 @@ func (s *Service) piModelStepTaskInput(run *model.CloudAgentExecution, state *cl
 	input := map[string]any{
 		"mode": "text", "prompt": state.Request.Prompt,
 		"agentRequests": map[string]any{"canonical": request.Canonical},
-		"config":        map[string]any{"channelId": state.Request.ChannelID, "channelModelKey": state.Request.ChannelModelKey, "model": firstNonEmpty(state.Request.ChannelModelKey, state.Request.Model)},
+		"config":        map[string]any{"channelId": state.Request.ChannelID, "channelModelKey": state.Request.ChannelModelKey, "model": kernel.FirstNonEmpty(state.Request.ChannelModelKey, state.Request.Model)},
 		"textOptions":   map[string]any{"stream": true, "thinkingLevel": stepThinking, "maxOutputTokens": stepOutputTokens},
 	}
 	if len(references) > 0 {

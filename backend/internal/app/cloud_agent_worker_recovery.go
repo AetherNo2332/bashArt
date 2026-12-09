@@ -100,7 +100,7 @@ func (s *Service) PiWorkerRecovery(userID, runID, owner string, input PiWorkerRe
 	if err != nil {
 		return nil, err
 	}
-	session, err := s.repo.CloudAgentPiLease(userID, firstNonEmpty(run.ConversationID, run.ID))
+	session, err := s.repo.CloudAgentPiLease(userID, kernel.FirstNonEmpty(run.ConversationID, run.ID))
 	if err != nil || session.LeaseEpoch != epoch || run.LeaseOwner != worker || run.Engine != "pi" {
 		return nil, kernel.AgentLeaseLost("恢复上报租约已失效")
 	}

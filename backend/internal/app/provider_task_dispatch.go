@@ -1,11 +1,14 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
 	"yingce/backend/internal/ecommerceagent"
+	ecommerceapp "yingce/backend/internal/ecommercecatalog/application"
 	"yingce/backend/internal/generation"
+	taskmod "yingce/backend/internal/task"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/prompts"
@@ -47,7 +50,7 @@ func (s *Service) processTextGenerationTask(ctx context.Context, userID string, 
 		result, err = runTextTask(ctx, input)
 	}
 	if err == nil {
-		err = s.validateEcommerceWorkbenchResult(userID, input, result)
+		err = s.postProcessWorkbenchResult(userID, input, result)
 	}
 	if err == nil && promptTemplateOperation != "" {
 		err = prompts.ValidatePromptTemplateResult(promptTemplateOperation, result)
@@ -92,6 +95,8 @@ func resolveAgentResourcePlaceholders(input canvasGenerationInput, hydrate bool)
 
 var splitCreationDataURL = generation.SplitResourceImageDataURL
 
+type EcommerceDraft = ecommerceapp.EcommerceDraft
+
 func ecommercePlanningBatchable(input canvasGenerationInput) (EcommerceDraft, bool) {
 	raw, _ := json.Marshal(input.Metadata)
 	return ecommerceagent.PlanningBatchEligible(input.Mode, input.AgentRequests != nil, raw)
@@ -109,4 +114,34 @@ func runEcommercePlanningBatches(ctx context.Context, input canvasGenerationInpu
 		return nil, err
 	}
 	return map[string]interface{}{"mode": "text", "text": text}, nil
+}
+
+func (s *Service) postProcessWorkbenchResult(userID string, input canvasGenerationInput, result map[string]any) error {
+	metadata, err := json.Marshal(input.Metadata)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	updated, err := s.ValidateWorkbenchResult(userID, ecommerceagent.WorkbenchInput{Metadata: metadata, Model: input.Config.Model}, raw)
+	if err != nil {
+		return err
+	}
+	var values map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(updated))
+	decoder.UseNumber()
+	if err := decoder.Decode(&values); err != nil {
+		return err
+	}
+	values, err = taskmod.NormalizeInput(values)
+	if err != nil {
+		return err
+	}
+	clear(result)
+	for key, value := range values {
+		result[key] = value
+	}
+	return nil
 }

@@ -163,10 +163,13 @@ func ensureBuiltinWorkbenchCatalog(repo *repository.Repository) error {
 }
 
 func prepareTaskServices(svc *service.Service, repo *repository.Repository, dataDir string) error {
-	if err := initializeBuiltinCatalogs(svc, repo, dataDir); err != nil {
+	if err := prepareExtractedDomains(repo, svc); err != nil {
 		return err
 	}
-	if err := prepareExtractedDomains(repo, svc); err != nil {
+	if err := prepareStep13Domains(repo, svc, dataDir); err != nil {
+		return err
+	}
+	if err := initializeBuiltinCatalogs(svc, repo, dataDir); err != nil {
 		return err
 	}
 	logLegacyStorageMigration(svc)

@@ -142,7 +142,7 @@ func (d *canvasTaskSubmitter) Commit(ctx context.Context, tx *repository.Reposit
 		return err
 	}
 	bytes := int64(len(prepared.Task.Prompt) + len(prepared.Task.InputJSON))
-	if err = validateTaskStorageQuotaWithPolicy(usage, bytes, policy.Resource); err != nil {
+	if err = taskmod.ValidateTaskQuota(usage, bytes, policy.Resource); err != nil {
 		return err
 	}
 	if policy.Task.ActiveTaskLimit < 1 {
@@ -260,7 +260,7 @@ func (s *Service) CanvasTaskOptions() tasks.ServiceOptions {
 		if usage.AssetCount+int64(count) > policy.Resource.AssetCount {
 			return QuotaExceeded("本地素材数量已达到上限，请清理或调整存储限制")
 		}
-		return validateStructuredStorageQuotaWithPolicy(usage, "asset", true, bytes, policy.Resource)
+		return taskmod.ValidateStructuredQuota(usage, "asset", true, bytes, policy.Resource)
 	}}
 	options.MaterializerFactory = func(repo *repository.Repository, cs *canvascmd.Service, materializer tasks.MaterializerOptions) tasks.MaterializerPort {
 		return canvasmaterializer.New(repo, cs, canvasmaterializer.Options{

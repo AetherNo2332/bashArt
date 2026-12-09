@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/agentcontext"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -297,7 +298,7 @@ func (s *Service) ensureCloudAgentExecution(task *model.Task, initial cloudAgent
 	advertisedNames := cloudAgentToolNames(canonical.Tools)
 	// Rebuild the complete eligible catalog for server-side authorization. The
 	// root task contains only the parent schemas sent to the model.
-	canonical.Tools = compileRegisteredAgentTools(initial.Request, firstNonEmpty(initial.SkillRuntimeMode, cloudAgentSkillRuntimeLegacy), initial.Capabilities)
+	canonical.Tools = compileRegisteredAgentTools(initial.Request, kernel.FirstNonEmpty(initial.SkillRuntimeMode, cloudAgentSkillRuntimeLegacy), initial.Capabilities)
 	stepLimits, err := s.cloudAgentStepLimits()
 	if err != nil {
 		return err

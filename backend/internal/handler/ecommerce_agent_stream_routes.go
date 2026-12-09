@@ -9,10 +9,11 @@ import (
 	"sync"
 	"time"
 	"yingce/backend/internal/ecommerceagent"
-	"yingce/backend/internal/service"
 )
 
-func registerEcommerceAgentStreamRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEcommerceAgentStreamRoutes(r *gin.RouterGroup, svc EcommerceAgentStreamPort) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.POST("/agent/generate/stream", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -32,7 +33,7 @@ func registerEcommerceAgentStreamRoutes(r *gin.RouterGroup, svc *service.Service
 		c.Status(http.StatusOK)
 		var mu sync.Mutex
 		started := false
-		write := func(event ecommerceagent.Event) error {
+		write := func(event EcommerceAgentEvent) error {
 			data, err := json.Marshal(event)
 			if err != nil {
 				return err
@@ -68,23 +69,28 @@ func registerEcommerceAgentStreamRoutes(r *gin.RouterGroup, svc *service.Service
 					}
 					mu.Unlock()
 					if ready {
-						_ = write(ecommerceagent.Event{Event: "PING"})
+						_ = write(EcommerceAgentEvent{Event: "PING"})
 					}
 				}
 			}
 		}()
-		_, err = svc.GenerateEcommerceAgent(c.Request.Context(), user.ID, req, write)
+		_, err = svc.GenerateEcommerceAgentRaw(c.Request.Context(), user.ID, req, write)
 		if err != nil {
 			code := "UPSTREAM_ERROR"
 			message := "生成失败"
-			var ae *service.EcommerceAgentError
+			var ae *ecommerceagent.Error
 			if errors.As(err, &ae) {
 				code, message = ae.Code, ae.Message
 			}
 			if errors.Is(err, c.Request.Context().Err()) {
 				code, message = "CANCELLED", "任务已取消"
 			}
-			_ = write(ecommerceagent.Event{Event: "message", Answer: "ERROR: " + message, Data: gin.H{"done": true, "error": true, "code": code}})
+			errorData, _ := json.Marshal(struct {
+				Done  bool   `json:"done"`
+				Error bool   `json:"error"`
+				Code  string `json:"code"`
+			}{Done: true, Error: true, Code: code})
+			_ = write(EcommerceAgentEvent{Event: "message", Answer: "ERROR: " + message, Data: errorData})
 		}
 	})
 }

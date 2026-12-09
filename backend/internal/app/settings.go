@@ -37,25 +37,7 @@ func supportedOSSProvider(provider string) bool {
 	return oneOf(provider, aliyunOSSProvider, tencentCOSProvider, qiniuKodoProvider, volcengineTOSProvider, s3Provider)
 }
 
-type OSSSettingRequest struct {
-	Enabled           bool   `json:"enabled"`
-	Provider          string `json:"provider"`
-	Region            string `json:"region"`
-	Endpoint          string `json:"endpoint"`
-	CDNBaseURL        string `json:"cdnBaseUrl"`
-	Bucket            string `json:"bucket"`
-	AccessKeyID       string `json:"accessKeyId"`
-	AccessKeySecret   string `json:"accessKeySecret"`
-	PublicBaseURL     string `json:"publicBaseUrl"`
-	PathPrefix        string `json:"pathPrefix"`
-	S3Preset          string `json:"s3Preset"`
-	PathStyle         bool   `json:"pathStyle"`
-	SessionToken      string `json:"sessionToken"`
-	AllowUserS3       bool   `json:"allowUserS3"`
-	CDNAuthMode       string `json:"cdnAuthMode"`
-	RequireCDN        bool   `json:"requireCDN"`
-	AllowPrivateProxy bool   `json:"allowPrivateProxy"`
-}
+type OSSSettingRequest = storage.SettingsRequest
 
 type PublicOSSSetting struct {
 	Enabled                 bool       `json:"enabled"`
@@ -116,18 +98,18 @@ func (s *Service) UpdateOSSSetting(actor *model.User, req OSSSettingRequest) (*P
 		if next.PublicBaseURL == "" {
 			return nil, BadAuthRequest("服务器本地存储需要填写服务器访问地址")
 		}
-		if _, err := validatePublicResourceBaseURL(next.PublicBaseURL); err != nil {
+		if _, err := assets.ValidatePublicResourceBaseURL(next.PublicBaseURL); err != nil {
 			return nil, fmt.Errorf("服务器访问地址无效：%w", err)
 		}
 	}
 	next = archiveOSSProviderCredentials(next, currentValue)
 	if next.Provider == s3Provider && next.Enabled {
-		location, err := s.requireTestedS3Location("platform", "", next)
+		location, err := s.StorageApplication.RequireTestedS3Location("platform", "", next)
 		if err != nil {
 			return nil, err
 		}
 		next.StorageLocationID = location.ID
-	} else if next.Provider == s3Provider && storageLocationDigest(next) == storageLocationDigest(currentValue) {
+	} else if next.Provider == s3Provider && storage.LocationDigest(next) == storage.LocationDigest(currentValue) {
 		next.StorageLocationID = currentValue.StorageLocationID
 	}
 	stored, err := s.encryptOSSSettingSecrets(next)
@@ -204,12 +186,12 @@ func (s *Service) UpdateUserOSSSetting(actor *model.User, req OSSSettingRequest)
 		return nil, Forbidden("平台管理员尚未允许个人 S3 兼容存储")
 	}
 	if next.Provider == s3Provider && next.Enabled {
-		location, err := s.requireTestedS3Location("user", actor.ID, next)
+		location, err := s.StorageApplication.RequireTestedS3Location("user", actor.ID, next)
 		if err != nil {
 			return nil, err
 		}
 		next.StorageLocationID = location.ID
-	} else if next.Provider == s3Provider && storageLocationDigest(next) == storageLocationDigest(currentValue) {
+	} else if next.Provider == s3Provider && storage.LocationDigest(next) == storage.LocationDigest(currentValue) {
 		next.StorageLocationID = currentValue.StorageLocationID
 	}
 	stored, err := s.encryptOSSSettingSecrets(next)
@@ -241,98 +223,98 @@ func (s *Service) UpdateUserOSSSetting(actor *model.User, req OSSSettingRequest)
 	return &public, nil
 }
 
-func (s *Service) readOSSSetting() (*model.SystemSetting, ossSettingValue, error) {
+func (s *Service) readOSSSetting() (*model.SystemSetting, storage.Settings, error) {
 	setting, err := s.repo.SystemSetting(ossSettingKey)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, normalizeOSSSetting(defaultOSSSetting()), nil
+		return nil, storage.NormalizeSettings(defaultOSSSetting()), nil
 	}
 	if err != nil {
-		return nil, ossSettingValue{}, err
+		return nil, storage.Settings{}, err
 	}
 	value := defaultOSSSetting()
 	if strings.TrimSpace(setting.ValueJSON) != "" {
 		if err := json.Unmarshal([]byte(setting.ValueJSON), &value); err != nil {
-			return nil, ossSettingValue{}, errors.New("平台 OSS 配置格式无效")
+			return nil, storage.Settings{}, errors.New("平台 OSS 配置格式无效")
 		}
 	}
 	needsMigration, err := s.decryptOSSSettingSecrets(&value)
 	if err != nil {
-		return nil, ossSettingValue{}, err
+		return nil, storage.Settings{}, err
 	}
 	if needsMigration {
 		migrated, err := s.encryptOSSSettingSecrets(value)
 		if err != nil {
-			return nil, ossSettingValue{}, err
+			return nil, storage.Settings{}, err
 		}
 		encoded, err := json.Marshal(migrated)
 		if err != nil {
-			return nil, ossSettingValue{}, err
+			return nil, storage.Settings{}, err
 		}
 		setting.ValueJSON = string(encoded)
 		if err := s.repo.SaveSystemSetting(setting); err != nil {
-			return nil, ossSettingValue{}, err
+			return nil, storage.Settings{}, err
 		}
 	}
-	return setting, normalizeOSSSetting(value), nil
+	return setting, storage.NormalizeSettings(value), nil
 }
 
-func (s *Service) readUserOSSSetting(userID string) (*model.UserOSSSetting, ossSettingValue, error) {
+func (s *Service) readUserOSSSetting(userID string) (*model.UserOSSSetting, storage.Settings, error) {
 	setting, err := s.repo.LatestUserOSSSetting(userID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, normalizeOSSSetting(defaultOSSSetting()), nil
+		return nil, storage.NormalizeSettings(defaultOSSSetting()), nil
 	}
 	if err != nil {
-		return nil, ossSettingValue{}, err
+		return nil, storage.Settings{}, err
 	}
 	value, err := s.userOSSSettingValue(setting)
 	return setting, value, err
 }
 
-func (s *Service) readUserOSSSettingByID(userID string, id string) (*model.UserOSSSetting, ossSettingValue, error) {
+func (s *Service) readUserOSSSettingByID(userID string, id string) (*model.UserOSSSetting, storage.Settings, error) {
 	setting, err := s.repo.UserOSSSettingForUser(userID, id)
 	if err != nil {
-		return nil, ossSettingValue{}, err
+		return nil, storage.Settings{}, err
 	}
 	value, err := s.userOSSSettingValue(setting)
 	return setting, value, err
 }
 
-func (s *Service) userOSSSettingValue(setting *model.UserOSSSetting) (ossSettingValue, error) {
+func (s *Service) userOSSSettingValue(setting *model.UserOSSSetting) (storage.Settings, error) {
 	value := defaultOSSSetting()
 	if strings.TrimSpace(setting.ValueJSON) != "" {
 		if err := json.Unmarshal([]byte(setting.ValueJSON), &value); err != nil {
-			return ossSettingValue{}, errors.New("用户 OSS 配置格式无效")
+			return storage.Settings{}, errors.New("用户 OSS 配置格式无效")
 		}
 	}
 	if _, err := s.decryptOSSSettingSecrets(&value); err != nil {
-		return ossSettingValue{}, err
+		return storage.Settings{}, err
 	}
 	value.Enabled = setting.Enabled
-	return normalizeOSSSetting(value), nil
+	return storage.NormalizeSettings(value), nil
 }
 
-func (s *Service) encryptOSSSettingSecrets(value ossSettingValue) (ossSettingValue, error) {
+func (s *Service) encryptOSSSettingSecrets(value storage.Settings) (storage.Settings, error) {
 	var err error
 	value.AccessKeySecret, err = s.encryptSettingSecret(value.AccessKeySecret)
 	if err != nil {
-		return ossSettingValue{}, err
+		return storage.Settings{}, err
 	}
 	value.SessionToken, err = s.encryptSettingSecret(value.SessionToken)
 	if err != nil {
-		return ossSettingValue{}, err
+		return storage.Settings{}, err
 	}
-	value.ArchivedCredentials = cloneOSSProviderCredentials(value.ArchivedCredentials)
+	value.ArchivedCredentials = storage.CloneCredentials(value.ArchivedCredentials)
 	for provider, credentials := range value.ArchivedCredentials {
 		credentials.AccessKeySecret, err = s.encryptSettingSecret(credentials.AccessKeySecret)
 		if err != nil {
-			return ossSettingValue{}, err
+			return storage.Settings{}, err
 		}
 		value.ArchivedCredentials[provider] = credentials
 	}
 	return value, nil
 }
 
-func (s *Service) decryptOSSSettingSecrets(value *ossSettingValue) (bool, error) {
+func (s *Service) decryptOSSSettingSecrets(value *storage.Settings) (bool, error) {
 	needsMigration := value.AccessKeySecret != "" && !strings.HasPrefix(value.AccessKeySecret, encryptedSettingPrefix)
 	secret, err := s.decryptSettingSecret(value.AccessKeySecret)
 	if err != nil {
@@ -346,7 +328,7 @@ func (s *Service) decryptOSSSettingSecrets(value *ossSettingValue) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	value.ArchivedCredentials = cloneOSSProviderCredentials(value.ArchivedCredentials)
+	value.ArchivedCredentials = storage.CloneCredentials(value.ArchivedCredentials)
 	for provider, credentials := range value.ArchivedCredentials {
 		if credentials.AccessKeySecret != "" && !strings.HasPrefix(credentials.AccessKeySecret, encryptedSettingPrefix) {
 			needsMigration = true
@@ -528,8 +510,8 @@ func isTaskSecretField(key string) bool {
 	}
 }
 
-func ossSettingFromRequest(req OSSSettingRequest, current ossSettingValue) (ossSettingValue, error) {
-	next := normalizeOSSSetting(ossSettingValue{
+func ossSettingFromRequest(req OSSSettingRequest, current storage.Settings) (storage.Settings, error) {
+	next := storage.NormalizeSettings(storage.Settings{
 		Enabled:         req.Enabled,
 		Provider:        strings.TrimSpace(req.Provider),
 		Region:          strings.TrimSpace(req.Region),
@@ -559,7 +541,7 @@ func ossSettingFromRequest(req OSSSettingRequest, current ossSettingValue) (ossS
 			return next, BadAuthRequest("S3 预设无效")
 		}
 	}
-	current = normalizeOSSSetting(current)
+	current = storage.NormalizeSettings(current)
 	// 同一云厂商修改存储位置时，留空仍表示保留现有密钥；切换厂商时不能复用。
 	if next.AccessKeySecret == "" && next.Provider == current.Provider {
 		next.AccessKeySecret = current.AccessKeySecret
@@ -578,7 +560,7 @@ func ossSettingFromRequest(req OSSSettingRequest, current ossSettingValue) (ossS
 		}
 		var endpointErr error
 		if next.Provider == s3Provider || next.Provider == volcengineTOSProvider {
-			_, endpointErr = validateStorageEndpoint(next.Endpoint)
+			_, endpointErr = storage.ValidateStorageEndpoint(next.Endpoint)
 		} else {
 			_, endpointErr = ValidateOutboundURL(next.Endpoint)
 		}
@@ -586,7 +568,7 @@ func ossSettingFromRequest(req OSSSettingRequest, current ossSettingValue) (ossS
 			return next, endpointErr
 		}
 		if next.CDNBaseURL != "" {
-			if _, err := ossCDNBaseURL(next.CDNBaseURL); err != nil {
+			if _, err := storage.OssCDNBaseURL(next.CDNBaseURL); err != nil {
 				return next, BadAuthRequest(err.Error())
 			}
 			if _, err := ValidateOutboundURL(next.CDNBaseURL); err != nil {
@@ -603,7 +585,7 @@ func ossSettingFromRequest(req OSSSettingRequest, current ossSettingValue) (ossS
 	return next, nil
 }
 
-func validateOSSSettingLocation(value ossSettingValue) error {
+func validateOSSSettingLocation(value storage.Settings) error {
 	if value.Bucket == "" {
 		return BadAuthRequest("请填写对象存储 Bucket")
 	}
@@ -625,25 +607,25 @@ func validateOSSSettingLocation(value ossSettingValue) error {
 		return BadAuthRequest("请填写 S3 Region")
 	}
 	if value.Provider == volcengineTOSProvider {
-		return validateTOSLocation(value)
+		return storage.ValidateVolcengineTOSLocation(value)
 	}
 	return nil
 }
 
-func archiveOSSProviderCredentials(next ossSettingValue, current ossSettingValue) ossSettingValue {
-	next.ArchivedCredentials = cloneOSSProviderCredentials(current.ArchivedCredentials)
+func archiveOSSProviderCredentials(next storage.Settings, current storage.Settings) storage.Settings {
+	next.ArchivedCredentials = storage.CloneCredentials(current.ArchivedCredentials)
 	if current.Provider != next.Provider && (current.AccessKeyID != "" || current.AccessKeySecret != "") {
 		if next.ArchivedCredentials == nil {
-			next.ArchivedCredentials = make(map[string]ossProviderCredentials)
+			next.ArchivedCredentials = make(map[string]storage.Credentials)
 		}
-		next.ArchivedCredentials[current.Provider] = ossProviderCredentials{AccessKeyID: current.AccessKeyID, AccessKeySecret: current.AccessKeySecret}
+		next.ArchivedCredentials[current.Provider] = storage.Credentials{AccessKeyID: current.AccessKeyID, AccessKeySecret: current.AccessKeySecret}
 	}
 	delete(next.ArchivedCredentials, next.Provider)
 	return next
 }
 
-func defaultOSSSetting() ossSettingValue {
-	return ossSettingValue{Provider: aliyunOSSProvider, PathPrefix: defaultOSSPathPrefix}
+func defaultOSSSetting() storage.Settings {
+	return storage.Settings{Provider: aliyunOSSProvider, PathPrefix: defaultOSSPathPrefix}
 }
 
 // EncryptSettingSecret uses the process settings key for domain adapters.

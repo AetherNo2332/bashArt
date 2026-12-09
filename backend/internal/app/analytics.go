@@ -173,3 +173,7 @@ func (s *Service) recordActivity(userID string, event string, count int) {
 		log.Printf("record user activity failed: event=%s count=%d error=%v", event, count, err)
 	}
 }
+
+func (s *Service) RecordResourceActivity(userID, kind string, count int) {
+	s.recordActivity(userID, kind, count)
+}

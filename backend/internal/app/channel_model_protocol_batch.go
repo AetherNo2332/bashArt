@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"yingce/backend/internal/kernel"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -96,7 +97,7 @@ func (s *Service) applyChannelModelsProtocol(actor *model.User, items []model.Ch
 		if !selected[item.ID] || channel == nil {
 			continue
 		}
-		name := firstNonEmpty(item.DisplayName, item.ModelKey)
+		name := kernel.FirstNonEmpty(item.DisplayName, item.ModelKey)
 		_, providerModelKey, capability, protocol, contractErr := s.normalizeChannelModelContract(channel, ChannelModelRequest{
 			ModelKey: item.ModelKey, ProviderModelKey: item.ProviderModelKey, Capability: item.Capability, Protocol: protocolID,
 		})

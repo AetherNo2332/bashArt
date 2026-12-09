@@ -19,6 +19,7 @@ func TestMissingOSSSettingsReturnNormalizedDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := New(repository.New(db), t.TempDir())
+	injectStorageTestRuntime(t, svc)
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
 
 	platformSetting, err := svc.AdminOSSSetting(admin)

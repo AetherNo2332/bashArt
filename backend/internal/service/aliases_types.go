@@ -4,9 +4,13 @@ import (
 	"yingce/backend/internal/announcement"
 	"yingce/backend/internal/app"
 	"yingce/backend/internal/ark"
+	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/channeladmin"
+	"yingce/backend/internal/ecommerceagent"
+	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
@@ -17,6 +21,7 @@ import (
 	"yingce/backend/internal/plugincenter"
 	"yingce/backend/internal/policysettings/responseinterception"
 	"yingce/backend/internal/prompts"
+	"yingce/backend/internal/storage"
 	"yingce/backend/internal/task"
 )
 
@@ -24,18 +29,18 @@ type AgentAvatarBundleManifest = app.AgentAvatarBundleManifest
 type AgentAvatarBundleImport = app.AgentAvatarBundleImport
 
 type (
-	EcommerceAgentError                    = app.EcommerceAgentError
-	SaveEcommerceProjectRequest            = app.SaveEcommerceProjectRequest
-	EcommerceCreativeDirectionsRequest     = app.EcommerceCreativeDirectionsRequest
-	EcommerceStyleChoice                   = app.EcommerceStyleChoice
-	EcommerceAgentSetting                  = app.EcommerceAgentSetting
-	EcommerceOrchestrationSetting          = app.EcommerceOrchestrationSetting
-	EcommerceCreativeDirection             = app.EcommerceCreativeDirection
-	EcommerceCreativeDirectionsResponse    = app.EcommerceCreativeDirectionsResponse
-	EcommerceCreativeDirectionSelection    = app.EcommerceCreativeDirectionSelection
-	EcommerceKnowledgeEvidence             = app.EcommerceKnowledgeEvidence
-	DeleteEcommerceProjectsRequest         = app.DeleteEcommerceProjectsRequest
-	EcommerceRoundImageUpdateRequest       = app.EcommerceRoundImageUpdateRequest
+	EcommerceAgentError                    = ecommerceagent.Error
+	SaveEcommerceProjectRequest            = ecommercecatalog.SaveProjectRequest
+	EcommerceCreativeDirectionsRequest     = ecommerceagent.DirectionsRequest
+	EcommerceStyleChoice                   = ecommerceagent.EcommerceStyleChoice
+	EcommerceAgentSetting                  = ecommerceagent.AgentSetting
+	EcommerceOrchestrationSetting          = ecommerceagent.OrchestrationSetting
+	EcommerceCreativeDirection             = ecommerceagent.Direction
+	EcommerceCreativeDirectionsResponse    = ecommerceagent.DirectionsResponse
+	EcommerceCreativeDirectionSelection    = ecommerceagent.DirectionSelection
+	EcommerceKnowledgeEvidence             = ecommerceagent.KnowledgeEvidence
+	DeleteEcommerceProjectsRequest         = ecommercecatalog.DeleteProjectsRequest
+	EcommerceRoundImageUpdateRequest       = ecommercecatalog.RoundImageUpdateRequest
 	BindProjectAssetImageRequest           = app.BindProjectAssetImageRequest
 	PaymentOrderQuery                      = payment.PaymentOrderQuery
 	PaymentReconciliationQuery             = payment.PaymentReconciliationQuery
@@ -46,10 +51,10 @@ type (
 	CloudAgentCapabilitySet                = app.CloudAgentCapabilitySet
 	APICallLogPage                         = app.APICallLogPage
 	APICallLogQuery                        = app.APICallLogQuery
-	AccountFileStorageUsage                = app.AccountFileStorageUsage
+	AccountFileStorageUsage                = storage.AccountFileStorageUsage
 	AdminAppearanceSetting                 = app.AdminAppearanceSetting
-	AdminStorageGrantRequest               = app.AdminStorageGrantRequest
-	AdminUserStorage                       = app.AdminUserStorage
+	AdminStorageGrantRequest               = storage.AdminStorageGrantRequest
+	AdminUserStorage                       = storage.AdminUserStorage
 	AdminAuditPage                         = channeladmin.AdminAuditPage
 	AdminCacheClearGroupResult             = app.AdminCacheClearGroupResult
 	AdminCacheClearRequest                 = app.AdminCacheClearRequest
@@ -209,8 +214,8 @@ type (
 	ModelPricingRequest                    = app.ModelPricingRequest
 	ModelRequestIntent                     = logicalmodel.Intent
 	MoveUserAssetsRequest                  = app.MoveUserAssetsRequest
-	OSSConnectionTestResult                = app.OSSConnectionTestResult
-	OSSSettingRequest                      = app.OSSSettingRequest
+	OSSConnectionTestResult                = storage.OSSConnectionTestResult
+	OSSSettingRequest                      = storage.SettingsRequest
 	OptionConstraint                       = generation.OptionConstraint
 	OutboundHeader                         = outbound.OutboundHeader
 	ParameterSupport                       = generation.ParameterSupport
@@ -273,12 +278,12 @@ type (
 	ResolveBillingBatchRequest             = billing.ResolveBillingBatchRequest
 	ResolveBillingBatchResult              = billing.ResolveBillingBatchResult
 	ResolveBillingRequest                  = billing.ResolveBillingRequest
-	ResourceDelivery                       = app.ResourceDelivery
-	ResourceAccessResult                   = app.ResourceAccessResult
-	ResourceAccessOptions                  = app.ResourceAccessOptions
-	ResourceAccessRequest                  = app.ResourceAccessRequest
-	ResourceAccess                         = app.ResourceAccess
-	ResourceStream                         = app.ResourceStream
+	ResourceDelivery                       = assets.ResourceDelivery
+	ResourceAccessResult                   = resource.ResourceAccessResult
+	ResourceAccessOptions                  = assets.AccessOptions
+	ResourceAccessRequest                  = assets.AccessRequest
+	ResourceAccess                         = assets.ResourceAccess
+	ResourceStream                         = assets.ResourceStream
 	ResponseInterceptionRule               = responseinterception.Rule
 	ResponseInterceptionSetting            = responseinterception.Setting
 	RouteSimulationCandidate               = app.RouteSimulationCandidate
@@ -292,7 +297,7 @@ type (
 	RuntimeTaskPolicy                      = platform.RuntimeTaskPolicy
 	Service                                = app.Service
 	ShotRevisionInput                      = app.ShotRevisionInput
-	StorageMigrationSummary                = app.StorageMigrationSummary
+	StorageMigrationSummary                = storage.StorageMigrationSummary
 	StyleProfileFavoriteRequest            = prompts.StyleProfileFavoriteRequest
 	StyleProfileRequest                    = prompts.StyleProfileRequest
 	SystemPerformanceCacheGroup            = app.SystemPerformanceCacheGroup
@@ -311,7 +316,7 @@ type (
 	TextReplayResult                       = app.TextReplayResult
 	TimelineRenderCreateRequest            = app.TimelineRenderCreateRequest
 	TimelineTranscriptionCreateRequest     = app.TimelineTranscriptionCreateRequest
-	RevokeStorageGrantRequest              = app.RevokeStorageGrantRequest
+	RevokeStorageGrantRequest              = storage.RevokeStorageGrantRequest
 	TopupProductRequest                    = payment.TopupProductRequest
 	UpdateAnnouncementRequest              = announcement.UpdateAnnouncementRequest
 	UpdateBannerAnnouncementRequest        = announcement.UpdateBannerAnnouncementRequest

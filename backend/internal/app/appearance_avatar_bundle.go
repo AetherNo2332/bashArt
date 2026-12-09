@@ -67,7 +67,7 @@ func (s *Service) UploadAgentAvatarBundle(actor *model.User, header *multipart.F
 		header.Header = make(map[string][]string)
 	}
 	header.Header.Set("Content-Type", "application/zip")
-	resource, err := s.uploadLocalResource(actor.ID, header, agentAvatarBundleResourceKind, 0, 0, 0)
+	resource, err := s.UploadLocalResource(actor.ID, header, agentAvatarBundleResourceKind, 0, 0, 0)
 	if err != nil {
 		return nil, err
 	}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/production"
 	"yingce/backend/internal/shortplay"
 	"yingce/backend/internal/skills"
@@ -111,13 +112,13 @@ func dramaImageRequestForSpec(spec CapabilitySpec, defaults map[string]any, rati
 	candidates := dramaSizeCandidates(spec, constraint, tier)
 	best, bestRatio, bestScore := "", "", math.Inf(1)
 	for _, candidate := range candidates {
-		value, ok := dramaRatioValue(firstNonEmpty(candidate.ratio, candidate.value))
+		value, ok := dramaRatioValue(kernel.FirstNonEmpty(candidate.ratio, candidate.value))
 		if !ok {
 			continue
 		}
 		score := math.Abs(math.Log(value) - math.Log(target))
 		if score < bestScore-1e-9 {
-			best, bestRatio, bestScore = candidate.value, firstNonEmpty(candidate.ratio, candidate.value), score
+			best, bestRatio, bestScore = candidate.value, kernel.FirstNonEmpty(candidate.ratio, candidate.value), score
 		}
 	}
 	if best != "" && bestScore <= dramaRatioTolerance {
@@ -500,12 +501,12 @@ func (s *Service) dramaWritingSkill(userID string, ref *DramaSkillRef, label str
 	}
 	file, err := skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFile(userID, ref.SkillID, ref.Path)
 	if err != nil {
-		return nil, BadAuthRequest(label + "技能「" + firstNonEmpty(ref.SkillName, ref.SkillID) + "」不可用：" + err.Error())
+		return nil, BadAuthRequest(label + "技能「" + kernel.FirstNonEmpty(ref.SkillName, ref.SkillID) + "」不可用：" + err.Error())
 	}
 	if file.Binary || strings.TrimSpace(file.Content) == "" {
 		return nil, BadAuthRequest(label + "技能文件 " + ref.Path + " 不是文本或为空")
 	}
-	return &production.WritingSkill{Name: firstNonEmpty(ref.SkillName, ref.SkillID), Path: ref.Path, Content: file.Content}, nil
+	return &production.WritingSkill{Name: kernel.FirstNonEmpty(ref.SkillName, ref.SkillID), Path: ref.Path, Content: file.Content}, nil
 }
 
 // ShortplayModelOptions projects the existing model catalog without exposing its host.

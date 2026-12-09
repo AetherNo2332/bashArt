@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/generation/polling"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/platform"
 
 	"yingce/backend/internal/generation"
@@ -67,8 +68,8 @@ func withProviderAnalytics(ctx context.Context, service *Service, task model.Tas
 		Config providerConfig `json:"config"`
 	}
 	if json.Unmarshal([]byte(task.InputJSON), &input) == nil {
-		metadata.ChannelID = firstNonEmpty(input.Config.ChannelID, systemChannelIDFromBaseURL(input.Config.BaseURL))
-		metadata.Model = firstNonEmpty(input.Config.ChannelModelKey, input.Config.Model, metadata.Model)
+		metadata.ChannelID = kernel.FirstNonEmpty(input.Config.ChannelID, systemChannelIDFromBaseURL(input.Config.BaseURL))
+		metadata.Model = kernel.FirstNonEmpty(input.Config.ChannelModelKey, input.Config.Model, metadata.Model)
 		metadata.VideoSeconds, _ = strconv.Atoi(input.Config.VideoSeconds)
 		if normalized := normalizeCapability(input.Mode); normalized != "" {
 			metadata.Capability = normalized

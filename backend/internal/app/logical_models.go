@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -366,3 +367,37 @@ var capabilityInputLabel = logicalmodel.CapabilityInputLabel
 var capabilityOptionLabel = logicalmodel.CapabilityOptionLabel
 
 var modelCapabilityMismatchError = logicalmodel.CapabilityMismatchError
+
+func (s *Service) RequireChannelForUser(userID, channelID string) error {
+	access, err := s.userGroupAccess(userID)
+	if err != nil {
+		return err
+	}
+	return access.requireChannel(channelID)
+}
+func (s *Service) ResolveLogicalModelRaw(userID, logicalID string, raw json.RawMessage) (json.RawMessage, error) {
+	access, err := s.userGroupAccess(userID)
+	if err != nil {
+		return nil, err
+	}
+	var intent ModelRequestIntent
+	if err := json.Unmarshal(raw, &intent); err != nil {
+		return nil, err
+	}
+	resolved, err := s.ResolveLogicalModel(access, logicalID, intent)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(resolved.ChannelModel)
+}
+func (s *Service) NormalizedChannelModelCapabilityRaw(raw json.RawMessage) (json.RawMessage, error) {
+	var selected model.ChannelModel
+	if err := json.Unmarshal(raw, &selected); err != nil {
+		return nil, err
+	}
+	capability, err := normalizedChannelModelCapability(&selected, s.protocolRegistry())
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(capability)
+}

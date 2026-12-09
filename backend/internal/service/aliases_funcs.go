@@ -15,6 +15,8 @@ import (
 )
 
 var (
+	ErrTaskPrincipalUnavailable                = app.ErrTaskPrincipalUnavailable
+	ErrTaskPrincipalAccount                    = app.ErrTaskPrincipalAccount
 	ErrPlaybackNotReady                        = app.ErrPlaybackNotReady
 	AllowedPrivateUpstreamHost                 = outbound.AllowedPrivateUpstreamHost
 	AppearanceAssetMaxBytes                    = appearance.AssetMaxBytes

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
@@ -374,7 +375,7 @@ func (s *Service) InsertDramaShot(userID, projectID, shotID string, req InsertDr
 	now := time.Now()
 	shot := model.DramaShot{
 		ID: newID(), ProjectID: project.ID, EpisodeID: anchor.EpisodeID, Position: position, SegmentIndex: anchor.SegmentIndex, SegmentTitle: anchor.SegmentTitle,
-		Scene: anchor.Scene, SceneCastID: anchor.SceneCastID, CastIDsJSON: firstNonEmpty(anchor.CastIDsJSON, "[]"), PropIDsJSON: "[]",
+		Scene: anchor.Scene, SceneCastID: anchor.SceneCastID, CastIDsJSON: kernel.FirstNonEmpty(anchor.CastIDsJSON, "[]"), PropIDsJSON: "[]",
 		ShotSize: anchor.ShotSize, Camera: "固定", Transition: production.TransitionCut, DurationMs: settings.Storyboard.ShotMs(0, ""), CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.checkDramaSegmentDuration(project.ID, productionRow, shot, shot.DurationMs); err != nil {
@@ -458,7 +459,7 @@ func (s *Service) SetDramaCastImage(userID, projectID, castID string, req SetDra
 	if source == "canvas" {
 		take.Prompt = dramaTakeCanvasPrompt
 		if task := s.dramaCanvasSourceTask(userID, req.TaskID, resource.ID); task != nil {
-			take.TaskID, take.Prompt = task.ID, truncateRunes(firstNonEmpty(strings.TrimSpace(task.Prompt), dramaTakeCanvasPrompt), 2000)
+			take.TaskID, take.Prompt = task.ID, truncateRunes(kernel.FirstNonEmpty(strings.TrimSpace(task.Prompt), dramaTakeCanvasPrompt), 2000)
 		}
 	}
 	if err := s.repo.CreateDramaTake(take); err != nil {

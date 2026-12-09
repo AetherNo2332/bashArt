@@ -3,6 +3,13 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 电商与资源存储领域抽取（Step 13）
+
+- 电商 catalog/agent/creative 与资源、存储运行时由 `cmd/server` 构造并注入窄端口。JSON 边界使用强类型 DTO 或 `json.RawMessage`；任务创建与电商绑定沿用同一事务，资源写入复用事务仓库及原权限检查。
+- 删除 40 个 app 生产文件（电商 23、资源 8、存储 5、upload 1、media 3），app 清单 293 → 253；电商与资源 handler 窄端口化 21 处，service 棘轮 53 → 32。共享配额锁仍由宿主拥有，存储容量与连接状态随领域实例迁出。
+- 最终本地提交执行 VM3 gofmt、架构测试、跨版本基线、vet 与 build；实测结果由本批回执记录，禁止 push。
+- [ ] 全部迁移收口后统一验证电商分析/生成/规划/取消、知识与技能同步、资源上传幂等/配额/删除/交付签名/转存、事务回滚及 Worker 关闭。当前按用户要求不执行 handler/server/agent/canvas/app 业务测试与 PostgreSQL/SIGTERM 验收，快速检查不代表业务验收。
+
 ## PR #9 · 带宿主依赖模块的窄端口抽取（Step 12）
 
 - Ark 6 个、finance/billing/credit/consumption 6 个、payment 8 个、任务重放与独立模块 7 个旧 app 生产文件迁出；app 320 → 293，handler service 棘轮 82 → 53，桥接保持 0。

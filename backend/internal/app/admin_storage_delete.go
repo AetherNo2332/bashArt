@@ -4,6 +4,8 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/resource"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -125,21 +127,21 @@ func (s *Service) DeleteAdminResources(actor *model.User, req AdminResourceDelet
 	physicalObjects := map[string]*model.Resource{}
 	checkedPhysical := map[string]bool{}
 	for index := range deletable {
-		resource := &deletable[index]
-		if strings.TrimSpace(resource.ObjectKey) == "" {
+		item := &deletable[index]
+		if strings.TrimSpace(item.ObjectKey) == "" {
 			continue
 		}
-		identity := resourceStorageIdentity(resource)
+		identity := resource.StorageIdentity(item)
 		if checkedPhysical[identity] {
 			continue
 		}
 		checkedPhysical[identity] = true
-		sharedCount, countErr := s.repo.ResourceStorageReferenceCount(resource, deletableIDs)
+		sharedCount, countErr := s.repo.ResourceStorageReferenceCount(item, deletableIDs)
 		if countErr != nil {
 			return nil, countErr
 		}
 		if sharedCount == 0 {
-			physicalObjects[identity] = resource
+			physicalObjects[identity] = item
 		}
 	}
 	deletionJobs := resourceDeletionJobsForResources(physicalObjects)
@@ -165,7 +167,7 @@ func (s *Service) DeleteAdminResources(actor *model.User, req AdminResourceDelet
 		return nil, err
 	}
 	if len(deletionJobs) > 0 {
-		s.runWorkerTask(func() { s.drainResourceDeletionJobs(len(deletionJobs)) })
+		s.runWorkerTask(func() { s.DrainResourceDeletionJobs(len(deletionJobs)) })
 	}
 
 	result := &AdminResourceDeleteResult{Deleted: []string{}, Blocked: []AdminResourceDeleteBlocked{}}
@@ -215,7 +217,7 @@ func adminResourceReferences(snapshot repository.ResourceReferenceSnapshot, reso
 	for _, resource := range resources {
 		candidate := map[string]struct{}{resource.ID: {}}
 		for _, document := range snapshot.Documents {
-			if documentReferencesResources(document.PrimaryJSON, candidate) || documentReferencesResources(document.SecondaryJSON, candidate) {
+			if assets.DocumentReferences(document.PrimaryJSON, candidate) || assets.DocumentReferences(document.SecondaryJSON, candidate) {
 				appendAdminResourceReference(result, seen, resource.ID, AdminResourceReferenceView{Kind: document.Kind, ID: document.ID, Title: document.Title})
 			}
 		}
@@ -276,7 +278,11 @@ func resourceDeletionJobsForResources(physicalObjects map[string]*model.Resource
 	sort.Strings(userIDs)
 	jobs := []model.ResourceDeletionJob{}
 	for _, userID := range userIDs {
-		jobs = append(jobs, resourceDeletionJobs(userID, resourcesByUser[userID])...)
+		rows := make([]model.Resource, 0, len(resourcesByUser[userID]))
+		for _, item := range resourcesByUser[userID] {
+			rows = append(rows, *item)
+		}
+		jobs = append(jobs, resource.DeletionJobs(userID, rows)...)
 	}
 	return jobs
 }

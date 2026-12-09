@@ -55,7 +55,7 @@ func prepareExtractedDomains(repo *repository.Repository, svc *service.Service) 
 		RequireCredits: func() error { return svc.Platform().RequireFeature(platform.FeatureCredits) },
 		Encrypt:        svc.EncryptSettingSecret, Decrypt: svc.DecryptSettingSecret,
 		PluginState: svc.PaymentPluginState, PluginManifest: svc.PaymentPluginManifest,
-		AfterStorageGranted: svc.AfterStorageOrderGranted,
+		AfterStorageGranted: func(order *model.PaymentOrder) { svc.StorageApplication.AfterStorageOrderGranted(order) },
 		ReferralCommission:  func(order *model.PaymentOrder) { svc.ReferralSupport.GrantReferralCommission(order) },
 		StartWorker:         svc.WorkerRuntime().GoLoop,
 	})

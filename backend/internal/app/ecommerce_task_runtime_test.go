@@ -146,7 +146,7 @@ func TestEcommerceTaskMaterializerStoresPlanIdempotently(t *testing.T) {
 	if err := db.Create(binding).Error; err != nil {
 		t.Fatal(err)
 	}
-	materializer := ecommerceTaskMaterializer{service: s}
+	materializer := s.EcommerceTaskMaterializer()
 	if err := materializer.Materialize(context.Background(), task.ID); err != nil {
 		t.Fatalf("materialize plan: %v", err)
 	}
@@ -188,13 +188,13 @@ func TestEcommerceTaskMaterializerRejectsNamelessTask(t *testing.T) {
 	s, _, _, _ := ecommerceCreationTestService(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := (ecommerceTaskMaterializer{service: s}).Materialize(ctx, "task-1"); !errors.Is(err, context.Canceled) {
+	if err := s.EcommerceTaskMaterializer().Materialize(ctx, "task-1"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled context = %v, want context.Canceled", err)
 	}
-	if err := (ecommerceTaskMaterializer{service: s}).Materialize(context.Background(), ""); !errors.Is(err, ErrEcommerceMaterializerTask) {
+	if err := s.EcommerceTaskMaterializer().Materialize(context.Background(), ""); !errors.Is(err, ErrEcommerceMaterializerTask) {
 		t.Fatalf("empty task = %v, want ErrEcommerceMaterializerTask", err)
 	}
-	if err := (ecommerceTaskMaterializer{service: s}).Materialize(context.Background(), "missing-task"); !errors.Is(err, ErrEcommerceMaterializerTask) {
+	if err := s.EcommerceTaskMaterializer().Materialize(context.Background(), "missing-task"); !errors.Is(err, ErrEcommerceMaterializerTask) {
 		t.Fatalf("missing task = %v, want ErrEcommerceMaterializerTask", err)
 	}
 }

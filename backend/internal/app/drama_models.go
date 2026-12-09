@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"yingce/backend/internal/kernel"
 
 	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/production"
@@ -128,7 +129,7 @@ func (s *Service) dramaModelOptions(userID string, capability string) ([]DramaMo
 			if normalizeCapability(item.Capability) != capability {
 				continue
 			}
-			label := firstNonEmpty(item.DisplayName, item.ModelKey)
+			label := kernel.FirstNonEmpty(item.DisplayName, item.ModelKey)
 			add(DramaModelChoice{ChannelID: channel.ID, ModelKey: item.ModelKey, Label: label, PriceLabel: item.PriceLabel}, "c:"+channel.ID+":"+item.ModelKey, label, item.PriceLabel, item.Available)
 		}
 	}
@@ -421,7 +422,7 @@ func (p dramaVideoProfile) continuityIssue(settings DramaSettings) string {
 // 流水线和制作台不能只显示数据库的 record not found。
 func dramaModelUnavailable(capability string, choice DramaModelChoice, reason string) error {
 	label := map[string]string{"text": "文本", "image": "图片", "video": "视频"}[capability]
-	message := fmt.Sprintf("%s模型「%s」%s，请在制作设置里改选", label, firstNonEmpty(choice.ModelKey, choice.LogicalModelID, choice.Label), reason)
+	message := fmt.Sprintf("%s模型「%s」%s，请在制作设置里改选", label, kernel.FirstNonEmpty(choice.ModelKey, choice.LogicalModelID, choice.Label), reason)
 	if capability == "video" {
 		message += "；单独指定过视频模型的剧情段需重新选择"
 	}

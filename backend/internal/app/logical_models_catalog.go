@@ -10,6 +10,14 @@ type (
 	PublicLogicalModelPriceTier = logicalmodel.PublicLogicalModelPriceTier
 )
 
+func (s *Service) PublicSystemLogicalModels() ([]PublicLogicalModel, error) {
+	access, err := s.systemGroupAccess()
+	if err != nil {
+		return nil, err
+	}
+	return s.PublicLogicalModels(access, nil)
+}
+
 // PublicLogicalModels projects the domain catalog through the current user's
 // group visibility and price conversion.
 func (s *Service) PublicLogicalModels(access *userGroupAccess, intent *ModelRequestIntent) ([]PublicLogicalModel, error) {

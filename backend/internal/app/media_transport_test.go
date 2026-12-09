@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"yingce/backend/internal/generation"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -14,15 +15,15 @@ import (
 )
 
 func TestReferenceTransportInheritanceAndValidation(t *testing.T) {
-	channel := &ReferenceMediaTransport{Image: "url", Audio: "base64", Video: "url"}
-	got := resolveReferenceMediaTransport(channel, &ReferenceMediaTransport{Image: "base64", Audio: "inherit", Video: "protocol"})
+	channel := &generation.ReferenceMediaTransport{Image: "url", Audio: "base64", Video: "url"}
+	got := generation.ResolveReferenceMediaTransport(channel, &generation.ReferenceMediaTransport{Image: "base64", Audio: "inherit", Video: "protocol"})
 	if got.Image != "base64" || got.Audio != "base64" || got.Video != "" {
 		t.Fatalf("inheritance=%#v", got)
 	}
-	if resolveReferenceMediaTransport(nil, nil) != (ReferenceMediaTransport{}) {
+	if generation.ResolveReferenceMediaTransport(nil, nil) != (generation.ReferenceMediaTransport{}) {
 		t.Fatal("empty settings changed defaults")
 	}
-	if _, err := normalizeReferenceMediaTransport(&ReferenceMediaTransport{Video: "automatic-retry"}); err == nil {
+	if _, err := generation.NormalizeReferenceMediaTransport(&generation.ReferenceMediaTransport{Video: "automatic-retry"}); err == nil {
 		t.Fatal("invalid transport accepted")
 	}
 	for _, pair := range []struct{ capability, protocol string }{{"text", "chat-completion"}, {"image", "openai-image"}, {"video", "xai-video"}} {
@@ -39,7 +40,7 @@ func TestReferenceTransportChannelPersistenceAtomicityAndAdminAuthority(t *testi
 	s, db := newChannelModelTestService(t)
 	s.dataDir = t.TempDir()
 	admin := &model.User{ID: "synthetic-admin", Role: model.UserRoleAdmin}
-	channel, err := s.CreateSystemChannel(context.Background(), admin, ChannelRequest{Name: "Synthetic transport", BaseURL: "https://8.8.8.8/v1", APIKey: "synthetic-key", MediaTransport: &ReferenceMediaTransport{Image: "url", Audio: "base64"}})
+	channel, err := s.CreateSystemChannel(context.Background(), admin, ChannelRequest{Name: "Synthetic transport", BaseURL: "https://8.8.8.8/v1", APIKey: "synthetic-key", MediaTransport: &generation.ReferenceMediaTransport{Image: "url", Audio: "base64"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,11 +50,11 @@ func TestReferenceTransportChannelPersistenceAtomicityAndAdminAuthority(t *testi
 	if _, err = s.UpdateSystemChannel(context.Background(), admin, channel.ID, ChannelRequest{Name: "Synthetic renamed"}); err != nil {
 		t.Fatal(err)
 	}
-	value, err := s.channelMediaTransport(channel.ID)
+	value, err := s.channelAdmin().ChannelMediaTransport(channel.ID)
 	if err != nil || value.Image != "url" {
 		t.Fatal("unrelated edit cleared policy", err)
 	}
-	if _, err = s.UpdateSystemChannel(context.Background(), &model.User{ID: "synthetic-user", Role: model.UserRoleUser}, channel.ID, ChannelRequest{MediaTransport: &ReferenceMediaTransport{Image: "base64"}}); err == nil {
+	if _, err = s.UpdateSystemChannel(context.Background(), &model.User{ID: "synthetic-user", Role: model.UserRoleUser}, channel.ID, ChannelRequest{MediaTransport: &generation.ReferenceMediaTransport{Image: "base64"}}); err == nil {
 		t.Fatal("non-admin changed policy")
 	}
 	duplicate, err := s.DuplicateSystemChannel(context.Background(), admin, channel.ID)
@@ -72,7 +73,7 @@ func TestReferenceTransportChannelPersistenceAtomicityAndAdminAuthority(t *testi
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.UpdateSystemChannel(context.Background(), admin, channel.ID, ChannelRequest{Name: "Must roll back", MediaTransport: &ReferenceMediaTransport{Image: "base64"}}); !errors.Is(err, marker) {
+	if _, err = s.UpdateSystemChannel(context.Background(), admin, channel.ID, ChannelRequest{Name: "Must roll back", MediaTransport: &generation.ReferenceMediaTransport{Image: "base64"}}); !errors.Is(err, marker) {
 		t.Fatal("expected transactional error", err)
 	}
 	db.Callback().Update().Remove("synthetic:transport-failure")
@@ -80,11 +81,11 @@ func TestReferenceTransportChannelPersistenceAtomicityAndAdminAuthority(t *testi
 	if err != nil || stored.Name != "Synthetic renamed" {
 		t.Fatal("channel changed without its policy", err)
 	}
-	if _, err = s.UpdateSystemChannel(context.Background(), admin, channel.ID, ChannelRequest{MediaTransport: &ReferenceMediaTransport{}}); err != nil {
+	if _, err = s.UpdateSystemChannel(context.Background(), admin, channel.ID, ChannelRequest{MediaTransport: &generation.ReferenceMediaTransport{}}); err != nil {
 		t.Fatal(err)
 	}
-	value, err = s.channelMediaTransport(channel.ID)
-	if err != nil || *value != (ReferenceMediaTransport{}) {
+	value, err = s.channelAdmin().ChannelMediaTransport(channel.ID)
+	if err != nil || *value != (generation.ReferenceMediaTransport{}) {
 		t.Fatal("explicit reset failed", err)
 	}
 }
@@ -94,10 +95,10 @@ func TestReferenceTransportResolutionDoesNotTrustTaskConfig(t *testing.T) {
 	s.dataDir = t.TempDir()
 	admin := &model.User{ID: "synthetic-admin", Role: model.UserRoleAdmin}
 	channelID := seedTransferChannel(t, s, admin)
-	if _, err := s.UpdateSystemChannel(context.Background(), admin, channelID, ChannelRequest{MediaTransport: &ReferenceMediaTransport{Image: "url", Audio: "base64"}}); err != nil {
+	if _, err := s.UpdateSystemChannel(context.Background(), admin, channelID, ChannelRequest{MediaTransport: &generation.ReferenceMediaTransport{Image: "url", Audio: "base64"}}); err != nil {
 		t.Fatal(err)
 	}
-	config := providerConfig{ChannelID: channelID, Model: "gpt-test", CapabilityConfig: &ModelCapabilityConfig{MediaTransport: &ReferenceMediaTransport{Image: "base64"}}}
+	config := providerConfig{ChannelID: channelID, Model: "gpt-test", CapabilityConfig: &ModelCapabilityConfig{MediaTransport: &generation.ReferenceMediaTransport{Image: "base64"}}}
 	resolved, err := s.resolveProviderConfig(config)
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +111,7 @@ func TestReferenceTransportResolutionDoesNotTrustTaskConfig(t *testing.T) {
 	if err = json.Unmarshal([]byte(`{"mediaTransport":{"image":"url"}}`), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded.MediaTransport() != (ReferenceMediaTransport{}) {
+	if decoded.MediaTransport() != (generation.ReferenceMediaTransport{}) {
 		t.Fatal("internal policy deserialized from task")
 	}
 }
@@ -125,7 +126,7 @@ func TestReferenceTransportLocalResourceURLBase64AndOwnership(t *testing.T) {
 	}
 	original := providerMedia{StorageKey: "resource:" + resource.ID, URL: "https://wrong.example.com/stale.png", DataURL: "data:image/png;base64,c3RhbGU="}
 	var urlCfg providerConfig
-	urlCfg.SetMediaTransport(ReferenceMediaTransport{Image: "url"})
+	urlCfg.SetMediaTransport(generation.ReferenceMediaTransport{Image: "url"})
 	input := canvasGenerationInput{Mode: "image", Config: urlCfg, ReferenceImages: []providerMedia{original}}
 	if err = s.hydrateGenerationMedia("synthetic-owner", &input, providerMediaHydrationPolicy{}); err != nil {
 		t.Fatal(err)
@@ -133,7 +134,7 @@ func TestReferenceTransportLocalResourceURLBase64AndOwnership(t *testing.T) {
 	if !strings.HasPrefix(input.ReferenceImages[0].URL, "https://canvas.example.com/api/public/resources/") || input.ReferenceImages[0].DataURL != "" {
 		t.Fatal("local resource did not become a signed URL")
 	}
-	input.Config.SetMediaTransport(ReferenceMediaTransport{Image: "base64"})
+	input.Config.SetMediaTransport(generation.ReferenceMediaTransport{Image: "base64"})
 	input.ReferenceImages = []providerMedia{original}
 	if err = s.hydrateGenerationMedia("synthetic-owner", &input, providerMediaHydrationPolicy{preferURL: true}); err != nil {
 		t.Fatal(err)
@@ -150,7 +151,7 @@ func TestReferenceTransportLocalResourceURLBase64AndOwnership(t *testing.T) {
 func TestReferenceTransportIndependentKindsAndNoPaidFallback(t *testing.T) {
 	s := &Service{}
 	var cfg providerConfig
-	cfg.SetMediaTransport(ReferenceMediaTransport{Image: "base64", Audio: "base64"})
+	cfg.SetMediaTransport(generation.ReferenceMediaTransport{Image: "base64", Audio: "base64"})
 	input := canvasGenerationInput{Mode: "video", Config: cfg, ReferenceImages: []providerMedia{{DataURL: testReferenceImageDataURL, URL: "https://example.com/stale"}}, ReferenceAudios: []providerMedia{{DataURL: "data:audio/wav;base64,YQ==", URL: "https://example.com/stale.wav"}}}
 	if err := s.hydrateGenerationMedia("synthetic-user", &input, providerMediaHydrationPolicy{}); err != nil {
 		t.Fatal(err)
@@ -164,13 +165,13 @@ func TestReferenceTransportIndependentKindsAndNoPaidFallback(t *testing.T) {
 	if _, err := referenceMediaPolicy(providerMediaHydrationPolicy{}, "url", true); err == nil {
 		t.Fatal("mask file protocol accepted forced URL")
 	}
-	if err := validateMediaTransportRequest(protocol.RequestSpec{ContentType: "multipart/form-data"}, input); err == nil {
+	if err := generation.ValidateMediaTransportRequest(protocol.RequestSpec{ContentType: "multipart/form-data"}, input); err == nil {
 		t.Fatal("multipart silently overrode setting")
 	}
-	if err := validateMediaTransportRequest(protocol.RequestSpec{ContentType: "application/json"}, input); err != nil {
+	if err := generation.ValidateMediaTransportRequest(protocol.RequestSpec{ContentType: "application/json"}, input); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateReferenceTransportProtocol(context.Background(), canvasGenerationInput{}); err != nil {
+	if err := generation.ValidateReferenceTransportProtocol(context.Background(), canvasGenerationInput{}); err != nil {
 		t.Fatal("default protocol was restricted")
 	}
 }

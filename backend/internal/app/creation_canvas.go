@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"yingce/backend/internal/assets"
+	taskmod "yingce/backend/internal/task"
 
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/canvas/references"
@@ -179,7 +181,7 @@ func (s *Service) CreateRunCanvas(userID, id string, req CreationRequest) (map[s
 		if err != nil {
 			return err
 		}
-		if err = validateStructuredStorageQuotaWithPolicy(usage, "canvas", true, int64(len(raw)), policy.Resource); err != nil {
+		if err = taskmod.ValidateStructuredQuota(usage, "canvas", true, int64(len(raw)), policy.Resource); err != nil {
 			return err
 		}
 		title := "智能创作"
@@ -259,7 +261,7 @@ func (s *Service) CommitCreationCanvas(userID, id string, req CreationRequest) (
 		if err != nil {
 			return err
 		}
-		if err = validateStructuredStorageQuotaWithPolicy(usage, "canvas", false, int64(len(req.Document)-len(previousRaw)), policy.Resource); err != nil {
+		if err = taskmod.ValidateStructuredQuota(usage, "canvas", false, int64(len(req.Document)-len(previousRaw)), policy.Resource); err != nil {
 			return err
 		}
 		if err = saveCreationCanvasDocumentWithHistory(repo, canvas, before, doc); err != nil {
@@ -541,11 +543,11 @@ func validateCreationResultMetadata(repo *repository.Repository, userID, runID, 
 				return creationConflict("结果状态不匹配")
 			}
 		case "assetId":
-			assets, e := repo.AssetsForUserIDs(userID, []string{stringValue(value)})
+			items, e := repo.AssetsForUserIDs(userID, []string{stringValue(value)})
 			if e != nil {
 				return e
 			}
-			if len(assets) != 1 || !documentReferencesResources(assets[0].PayloadJSON, map[string]struct{}{resource.ID: {}}) {
+			if len(items) != 1 || !assets.DocumentReferences(items[0].PayloadJSON, map[string]struct{}{resource.ID: {}}) {
 				return creationConflict("素材记录不属于任务结果资源")
 			}
 		case "content", "storageKey", "naturalWidth", "naturalHeight", "durationMs", "bytes", "mimeType":
@@ -584,16 +586,4 @@ func creationResultContains(value any, keys []string, want any) bool {
 		}
 	}
 	return false
-}
-
-func creationApprovalBaselineForCanvas(repo *repository.Repository, userID, canvasID string, ops []CreationCanvasOp) (string, error) {
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	if err != nil {
-		return "", err
-	}
-	raw, err := repo.CanvasDocumentJSON(canvas)
-	if err != nil {
-		return "", err
-	}
-	return creationApprovalBaseline(string(raw), ops)
 }

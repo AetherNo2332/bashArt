@@ -21,6 +21,7 @@ func (t *commerceOfflineTransport) RoundTrip(*http.Request) (*http.Response, err
 
 func TestEcommerceCompletedPinnedSyncUsesDatabaseEvidenceOffline(t *testing.T) {
 	svc, _, _, _ := creationTestService(t)
+	injectEcommerceCatalogTestRuntime(t, svc)
 	spec := ecommerceknowledge.SourceSpec{ID: "incremental-fixture", Name: "Test source", Repository: "test/fixture", Commit: strings.Repeat("a", 40), License: "MIT", Documents: []ecommerceknowledge.DocumentSpec{{Path: "guide.md", KnowledgeType: "photography", Category: "general"}}}
 	previousSpecs, previousClient := ecommerceknowledge.SourceSpecs, ecommerceknowledge.SourceHTTPClient
 	transport := &commerceOfflineTransport{}

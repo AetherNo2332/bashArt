@@ -90,66 +90,6 @@
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
-      "id": "internal/handler/ecommerce.go:RegisterEcommerceRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_agent.go:RegisterEcommerceAgentRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_agent_canvas_routes.go:registerEcommerceAgentCanvasRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_agent_planning_routes.go:registerEcommerceAgentPlanningRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_agent_stream_routes.go:registerEcommerceAgentStreamRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_agent_task_routes.go:registerEcommerceAgentTaskRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_creative_routes.go:registerEcommerceCreativeRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_knowledge_routes.go:registerEcommerceKnowledgeRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_orchestration_routes.go:registerEcommerceOrchestrationRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_project_routes.go:registerEcommerceProjectRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_round_routes.go:registerEcommerceRoundRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_skill_catalog_routes.go:registerEcommerceSkillCatalogRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_skill_install_routes.go:registerEcommerceSkillInstallRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_skill_prompt_routes.go:registerEcommerceSkillPromptRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/ecommerce_task_setting_routes.go:registerEcommerceTaskSettingRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
       "id": "internal/handler/email_routes.go:registerEmailRoutes",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
@@ -178,31 +118,7 @@
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {
-      "id": "internal/handler/resource_delivery.go:authorizeResourceFileLink",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/resource_file.go:resourceFileHandler",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/resource_transcode.go:tryServeResourceTranscoded",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/resource_upload_session.go:RegisterChunkedUploadRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
       "id": "internal/handler/runninghub.go:RegisterRunningHubRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/storage_grants.go:RegisterStorageGrantRoutes",
-      "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
-    },
-    {
-      "id": "internal/handler/storage_guard.go:StorageReadOnlyGuard",
       "reason": "pre-existing handler *service.Service parameter; replace with a narrow interface port"
     },
     {

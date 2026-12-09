@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	taskmod "yingce/backend/internal/task"
 
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/identity"
@@ -25,7 +26,7 @@ func (s *Service) createCloudAgentRunWithinStorageQuota(run *model.CloudAgentExe
 		return err
 	}
 	incomingBytes := int64(len([]byte(task.Prompt)) + len([]byte(task.InputJSON)) + len([]byte(task.Error)))
-	if err := validateTaskStorageQuotaWithPolicy(usage, incomingBytes, policy.Resource); err != nil {
+	if err := taskmod.ValidateTaskQuota(usage, incomingBytes, policy.Resource); err != nil {
 		return err
 	}
 	return s.repo.CreateCloudAgentHoldingTask(task, billingOrder, run, policy.Task.ActiveTaskLimit, skillRows...)
@@ -44,13 +45,13 @@ func (s *Service) structuredWriteQuota(tx *repository.Repository, ownerID, kind 
 		return err
 	}
 	if countDelta <= 0 {
-		return validateStructuredStorageQuotaWithPolicy(usage, kind, false, deltaBytes, policy.Resource)
+		return taskmod.ValidateStructuredQuota(usage, kind, false, deltaBytes, policy.Resource)
 	}
 	count, bytes := usage.CanvasCount+countDelta, usage.CanvasBytes+deltaBytes
 	if kind == "asset" {
 		count, bytes = usage.AssetCount+countDelta, usage.AssetBytes+deltaBytes
 	}
-	return validateStructuredReplacementQuotaWithPolicy(usage, kind, int(count), bytes, policy.Resource)
+	return taskmod.ValidateStructuredReplacementQuota(usage, kind, int(count), bytes, policy.Resource)
 }
 
 // CanvasCommandValidation 汇总当前可用媒体模型的参考素材上限，供画布命令校验 Agent 写入的生成配置。
@@ -218,7 +219,7 @@ func saveCloudAgentDocument(repo *repository.Repository, canvas *model.CanvasPro
 	beforeRaw, _ := json.Marshal(beforeDoc)
 	usage, err := repo.UserStorageUsage(canvas.UserID)
 	if err == nil {
-		err = validateStructuredStorageQuotaWithPolicy(usage, "canvas", false, int64(len(raw)-len(beforeRaw)), policy.Resource)
+		err = taskmod.ValidateStructuredQuota(usage, "canvas", false, int64(len(raw)-len(beforeRaw)), policy.Resource)
 	}
 	if err != nil {
 		return err
@@ -234,4 +235,20 @@ func withoutCanvasBookkeeping(doc map[string]any) map[string]any {
 		}
 	}
 	return out
+}
+
+// SaveLegacyCanvasDocument uses the same revision/history writer as creation.
+func (s *Service) SaveLegacyCanvasDocument(userID, id string, before, after json.RawMessage) error {
+	canvas, err := s.repo.CanvasProjectForUser(userID, id)
+	if err != nil {
+		return err
+	}
+	var current, desired map[string]any
+	if err := json.Unmarshal(before, &current); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(after, &desired); err != nil {
+		return err
+	}
+	return saveCreationCanvasDocumentWithHistory(s.repo, canvas, current, desired)
 }

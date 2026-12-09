@@ -14,6 +14,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
@@ -316,7 +317,7 @@ func (s *Service) routeReplacementBillingOrder(task *model.Task, routed *RoutedM
 	if err != nil {
 		return nil, err
 	}
-	replacement, err := s.newBillingOrderWithPriceTierAt(current.CreatedAt, task.UserID, task.ID, "route-switch:"+task.ID+":"+routed.Route.ID, routed.ChannelModel.ChannelID, routed.ChannelModel.ModelKey, capability, firstNonEmpty(strings.TrimSpace(task.Operation), task.Type), requestedBillingQuantity(capability, config), s.estimateTaskBilling(task.UserID, input, capability), strings.TrimSpace(priceTierID), routed.Intent)
+	replacement, err := s.newBillingOrderWithPriceTierAt(current.CreatedAt, task.UserID, task.ID, "route-switch:"+task.ID+":"+routed.Route.ID, routed.ChannelModel.ChannelID, routed.ChannelModel.ModelKey, capability, kernel.FirstNonEmpty(strings.TrimSpace(task.Operation), task.Type), requestedBillingQuantity(capability, config), s.estimateTaskBilling(task.UserID, input, capability), strings.TrimSpace(priceTierID), routed.Intent)
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"strings"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
 )
@@ -119,7 +120,7 @@ func (s *Service) ImportAdminChannelModels(ctx context.Context, actor *model.Use
 	}
 	known := make(map[string]struct{}, len(existing))
 	for _, item := range existing {
-		providerKey := firstNonEmpty(item.ProviderModelKey, item.ModelKey)
+		providerKey := kernel.FirstNonEmpty(item.ProviderModelKey, item.ModelKey)
 		known[channelModelCatalogKey(providerKey)] = struct{}{}
 	}
 	retired := retiredChannelModelKeys(channel.RetiredModelsJSON)

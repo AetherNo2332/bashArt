@@ -280,6 +280,7 @@ func TestEcommerceSelectedDirectionFlowsToPlanningAndImageTask(t *testing.T) {
 	base, db := knowledgeTestService(t)
 	svc := New(base.repo, base.dataDir)
 	svc.SetTaskControl(testTaskControlGrantor{})
+	injectEcommerceCreativeTestRuntime(t, svc)
 	t.Cleanup(func() { _ = svc.Close() })
 	if _, err := svc.EnsureBuiltinEcommerceKnowledge(); err != nil {
 		t.Fatal(err)

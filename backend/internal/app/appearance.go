@@ -199,7 +199,7 @@ func (s *Service) UploadAppearanceAsset(actor *model.User, slot string, header *
 	// persistent resource directory so their availability and cost do not
 	// depend on the administrator's currently selected object storage.
 	if slot == AppearanceAssetLogo || slot == AppearanceAssetDarkLogo {
-		resource, err = s.uploadLocalResource(actor.ID, header, kind, 0, 0, 0)
+		resource, err = s.UploadLocalResource(actor.ID, header, kind, 0, 0, 0)
 	} else {
 		resource, err = s.UploadResource(actor.ID, header, kind, 0, 0, 0)
 	}
@@ -210,7 +210,7 @@ func (s *Service) UploadAppearanceAsset(actor *model.User, slot string, header *
 	return resource, nil
 }
 
-func (s *Service) OpenAppearanceAsset(slot string, rangeHeader string) (*ResourceStream, error) {
+func (s *Service) OpenAppearanceAsset(slot string, rangeHeader string) (*assets.ResourceStream, error) {
 	_, value, err := s.readAppearance()
 	if err != nil {
 		return nil, err
@@ -229,10 +229,10 @@ func (s *Service) OpenAppearanceAsset(slot string, rangeHeader string) (*Resourc
 	if err := appearance.ValidateResourceType(slot, resource); err != nil {
 		return nil, err
 	}
-	return s.openResourceRange(resource.UserID, resource, rangeHeader)
+	return s.OpenStoredResourceRange(resource.UserID, resource, rangeHeader)
 }
 
-func (s *Service) PrepareAppearanceAssetDelivery(slot string, options ResourceAccessOptions, rangeHeader string) (*ResourceDelivery, error) {
+func (s *Service) PrepareAppearanceAssetDelivery(slot string, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
 	_, value, err := s.readAppearance()
 	if err != nil {
 		return nil, err
@@ -254,7 +254,7 @@ func (s *Service) PrepareAppearanceAssetDelivery(slot string, options ResourceAc
 	if options.Purpose == "" {
 		options.Purpose = assets.PurposeDisplay
 	}
-	return s.prepareResourceDelivery(resource.UserID, resource, options, rangeHeader)
+	return s.PrepareStoredResourceDelivery(resource.UserID, resource, options, rangeHeader)
 }
 
 func (s *Service) appearanceResourceReferences(resourceIDs []string) map[string][]AdminResourceReferenceView {
@@ -442,4 +442,13 @@ func (s *Service) DiagnosticBrandIdentity() (string, string) {
 		return defaultAppearanceBrandName, defaultAppearanceBrandSlug
 	}
 	return s.appearanceIdentity()
+}
+
+func (s *Service) ResourceAppearanceReferences(ids []string) []string {
+	refs := s.appearanceResourceReferences(ids)
+	result := make([]string, 0, len(refs))
+	for id := range refs {
+		result = append(result, id)
+	}
+	return result
 }

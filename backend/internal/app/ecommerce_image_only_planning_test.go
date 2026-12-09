@@ -24,7 +24,7 @@ func TestImageOnlyDetailPlanningUsesObservedCategoryAndPreservesNinePages(t *tes
 			draft := EcommerceDraft{ImageType: "detail", Count: 9, Platform: "taobao", Language: "zh-CN", ImageModel: "selected", Ratio: "3:4", Resolution: "2k", References: []EcommerceReference{{ResourceID: "product", Role: "primary"}}}
 			p := ecommerceWorkbenchPlatform(draft)
 			brief := ecommerceagent.Brief{Category: tc.category}
-			directions, err := svc.storeEcommerceWorkbenchDirections("owner", project.ID, draft, ecommerceagent.Analysis{Brief: brief, Recommendations: ecommerceagent.MockStyleRecommendations(brief, p, "detail", 9, "3:4")})
+			directions, err := storeEcommerceTestDirections(svc, "owner", project.ID, draft, ecommerceagent.Analysis{Brief: brief, Recommendations: ecommerceagent.MockStyleRecommendations(brief, p, "detail", 9, "3:4")})
 			if err != nil {
 				t.Fatal(err)
 			}

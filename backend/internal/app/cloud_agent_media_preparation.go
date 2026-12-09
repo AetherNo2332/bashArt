@@ -583,3 +583,15 @@ func cloudAgentMediaApprovalPreview(plan *cloudAgentMediaPlan, modelName string)
 func (character *cloudAgentCharacter) domain() *projectagent.Character {
 	return mediaDecode[*projectagent.Character](json.Marshal(character))
 }
+
+func cloudAgentReferenceDescriptor(node map[string]any) (cloudAgentNodeCapability, cloudAgentReferenceAdapter, error) {
+	descriptor, known := cloudAgentNodeCapabilityForNode(node)
+	if !known || !descriptor.Connection.CanReference || descriptor.InputKind == "" {
+		return cloudAgentNodeCapability{}, cloudAgentReferenceAdapter{}, BadAuthRequest("该节点不能作为媒体参考资产")
+	}
+	adapter, supported := cloudAgentReferenceAdapters[descriptor.InputKind]
+	if !supported {
+		return cloudAgentNodeCapability{}, cloudAgentReferenceAdapter{}, BadAuthRequest("该节点的参考输入类型尚未接入媒体生成")
+	}
+	return descriptor, adapter, nil
+}

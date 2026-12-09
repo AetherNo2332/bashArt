@@ -31,7 +31,7 @@ func newResourceFallbackTestService(t *testing.T) (*Service, *gorm.DB) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db), dataDir: t.TempDir()}, db
+	return injectResourceTestRuntime(t, &Service{repo: repository.New(db), dataDir: t.TempDir()}), db
 }
 
 // TestStoreResourceFailsWhenOSSUnavailable ensures an enabled object-storage

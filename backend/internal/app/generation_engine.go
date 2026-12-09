@@ -11,6 +11,7 @@ import (
 	"time"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/provider/legacymedia"
+	"yingce/backend/internal/storage"
 
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/generation/polling"
@@ -152,7 +153,7 @@ func (h *generationHost) PersistGeneratedMediaResult(_ context.Context, userID, 
 	if h.svc == nil {
 		return result, nil
 	}
-	return h.svc.persistGeneratedMediaResult(userID, result)
+	return h.svc.persistResourceResultSnapshot(userID, result)
 }
 
 func (h *generationHost) Do(_ context.Context, req *http.Request) ([]byte, string, error) {
@@ -351,7 +352,7 @@ func (h *generationHost) RunLegacyMode(ctx context.Context, userID string, input
 
 func (h *generationHost) PostProcessTextResult(userID string, input generation.Input, promptTemplateOperation string, result map[string]interface{}) error {
 	if h.svc != nil {
-		if err := h.svc.validateEcommerceWorkbenchResult(userID, input, result); err != nil {
+		if err := h.svc.postProcessWorkbenchResult(userID, input, result); err != nil {
 			return err
 		}
 	}
@@ -386,7 +387,7 @@ func legacyMediaRuntime() *legacymedia.Runtime {
 	return &legacymedia.Runtime{
 		PostJSON: postJSON, GetJSON: getJSON, PostBinary: postBinary, GetBinary: getBinary, GetExternalBinary: getExternalBinary,
 		PostGeminiJSON: postGeminiJSON, PostForm: postForm, DoJSON: doJSON,
-		GeneratedFileLimit: providerGeneratedFileLimit, FormatStorageLimit: formatStorageLimit,
+		GeneratedFileLimit: providerGeneratedFileLimit, FormatStorageLimit: storage.FormatStorageLimit,
 		PollingDeadline: providerPollingDeadline, ResumedProviderRequestID: resumedProviderRequestID, WithProviderRequestKind: withProviderRequestKind,
 		RunDeclarative:       runDeclarativeProtocolTask,
 		RecoverProtocolMedia: recoverProtocolMedia, MaxResponseBytes: maxProviderResponseBytes,

@@ -7,6 +7,8 @@ import (
 	"errors"
 	stdlog "log"
 	"time"
+	"yingce/backend/internal/kernel"
+	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
@@ -72,7 +74,7 @@ func (s *Service) LogAPICall(log model.ApiCallLog) error {
 		return err
 	}
 	incomingBytes := int64(len(log.Path) + len(log.Model) + len(log.ProviderRequestID) + len(log.ErrorCode) + len(log.Error) + len(log.UpstreamURL) + len(log.RequestContentType) + len(log.RequestBody) + len(log.ResponseBody))
-	if err := validateAPICallLogQuotaWithPolicy(usage, incomingBytes, policy.Resource); err != nil {
+	if err := taskmod.ValidateAPICallLogQuota(usage, incomingBytes, policy.Resource); err != nil {
 		return err
 	}
 	return s.repo.Create(&log)
@@ -141,7 +143,7 @@ func recordProviderTaskTerminalFailure(ctx context.Context, failure providerTask
 	if !ok || metadata.Service == nil || metadata.Service.repo == nil {
 		return
 	}
-	probe := model.ApiCallLog{TaskID: metadata.TaskID, UserID: metadata.UserID, ChannelID: metadata.ChannelID, Capability: metadata.Capability, ProviderRequestID: firstNonEmpty(failure.TaskID, metadata.ProviderRequestID)}
+	probe := model.ApiCallLog{TaskID: metadata.TaskID, UserID: metadata.UserID, ChannelID: metadata.ChannelID, Capability: metadata.Capability, ProviderRequestID: kernel.FirstNonEmpty(failure.TaskID, metadata.ProviderRequestID)}
 	if probe.TaskID == "" && probe.ProviderRequestID == "" {
 		return
 	}

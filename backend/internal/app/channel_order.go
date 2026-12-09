@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"net/http"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -39,7 +40,7 @@ func (s *Service) AdminChannelOrder(actor *model.User, channelID string) ([]Chan
 			return nil, err
 		}
 		for _, row := range rows {
-			result = append(result, ChannelOrderItem{row.ID, firstNonEmpty(row.DisplayName, row.ModelKey), row.Enabled})
+			result = append(result, ChannelOrderItem{row.ID, kernel.FirstNonEmpty(row.DisplayName, row.ModelKey), row.Enabled})
 		}
 	}
 	return result, nil

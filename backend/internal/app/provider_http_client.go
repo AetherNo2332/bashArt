@@ -355,10 +355,6 @@ func readProviderResponseBody(body io.Reader, limit int64, mimeType string, onCh
 	return buffered.Bytes(), nil
 }
 
-func providerResponseTooLargeError(limit int64) error {
-	return fmt.Errorf("上游响应超过 %s 限制", formatStorageLimit(limit))
-}
-
 func recordProviderChannelResult(ctx context.Context, runtime providerHTTPRuntime, failed bool, cause error) {
 	if runtime.service == nil || runtime.cacheManagement {
 		return

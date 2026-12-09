@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"yingce/backend/internal/storage"
 )
 
 func TestTencentCOSConnectionTestUsesStorageEndpointInsteadOfCDN(t *testing.T) {
@@ -56,7 +57,7 @@ func TestTencentCOSConnectionTestUsesStorageEndpointInsteadOfCDN(t *testing.T) {
 	}))
 	defer cdnServer.Close()
 
-	err := verifyOSSConnection(ossSettingValue{
+	err := storage.VerifyOSSConnection(storage.Settings{
 		Provider:        tencentCOSProvider,
 		Region:          "ap-guangzhou",
 		Endpoint:        storageServer.URL,
@@ -79,34 +80,34 @@ func TestTencentCOSConnectionTestUsesStorageEndpointInsteadOfCDN(t *testing.T) {
 
 func TestOSSConnectionReadAcceptsFullObjectWhenRangeIsIgnored(t *testing.T) {
 	payload := []byte("yingce-storage-test")
-	stream := &ossObjectStream{
+	stream := &storage.ObjectStream{
 		Body:          io.NopCloser(strings.NewReader(string(payload))),
 		StatusCode:    http.StatusOK,
 		ContentLength: int64(len(payload)),
 	}
-	if err := verifyOSSConnectionRead(stream, payload); err != nil {
+	if err := storage.VerifyConnectionRead(stream, payload); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestOSSConnectionReadRejectsUnexpectedContent(t *testing.T) {
 	payload := []byte("yingce-storage-test")
-	stream := &ossObjectStream{
+	stream := &storage.ObjectStream{
 		Body:          io.NopCloser(strings.NewReader("error page")),
 		StatusCode:    http.StatusOK,
 		ContentLength: 10,
 	}
-	err := verifyOSSConnectionRead(stream, payload)
+	err := storage.VerifyConnectionRead(stream, payload)
 	if err == nil {
-		t.Fatal("verifyOSSConnectionRead() error = nil")
+		t.Fatal("storage.VerifyConnectionRead() error = nil")
 	}
-	if !errors.Is(err, errOSSConnectionReadMismatch) {
-		t.Fatalf("verifyOSSConnectionRead() error = %v", err)
+	if !errors.Is(err, storage.ErrConnectionReadMismatch) {
+		t.Fatalf("storage.VerifyConnectionRead() error = %v", err)
 	}
-	publicErr := storageConnectionTestError(tencentCOSProvider, "Range 读取", err)
+	publicErr := storage.ConnectionTestError(tencentCOSProvider, "Range 读取", err)
 	var appErr *AppError
 	if !errors.As(publicErr, &appErr) || !strings.Contains(appErr.Message, "忽略、改写了 Range 请求") {
-		t.Fatalf("storageConnectionTestError() = %#v", publicErr)
+		t.Fatalf("storage.ConnectionTestError() = %#v", publicErr)
 	}
 }
 
@@ -119,7 +120,7 @@ func TestTencentCOSConnectionTestReturnsActionableAuthError(t *testing.T) {
 	}))
 	defer server.Close()
 
-	err := verifyOSSConnection(ossSettingValue{
+	err := storage.VerifyOSSConnection(storage.Settings{
 		Provider:        tencentCOSProvider,
 		Region:          "ap-guangzhou",
 		Endpoint:        server.URL,
@@ -129,7 +130,7 @@ func TestTencentCOSConnectionTestReturnsActionableAuthError(t *testing.T) {
 		PathPrefix:      defaultOSSPathPrefix,
 	}, defaultOSSPathPrefix+"/.yingce-tests/platform/test-id")
 	if err == nil {
-		t.Fatal("verifyOSSConnection() error = nil")
+		t.Fatal("storage.VerifyOSSConnection() error = nil")
 	}
 	var appErr *AppError
 	if !errors.As(err, &appErr) {

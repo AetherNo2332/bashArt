@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/prompts"
 
 	"yingce/backend/internal/model"
@@ -29,7 +30,7 @@ func (s *Service) cloudAgentExecutionOutput(userID string, identity cloudAgentRu
 		state = cloudAgentRuntime{Request: initial.Request, ParentID: initial.ParentID, CreativeAnchor: initial.CreativeAnchor, Skills: initial.Skills, TaskIDs: []string{identity.ID}, Events: []CloudAgentEvent{}}
 	}
 	out := agentRunOutput(identity, initial)
-	out.ConversationID = firstNonEmpty(run.ConversationID, run.ID)
+	out.ConversationID = kernel.FirstNonEmpty(run.ConversationID, run.ID)
 	out.Status = run.Status
 	out.RuntimePhase, out.WaitKind, out.WaitID, out.WaitReason = run.RuntimePhase, run.WaitKind, run.WaitID, run.WaitReason
 	out.Revision, out.CleanupPending, out.FailureMessage = run.Revision, run.CleanupPending, run.FailureMessage
@@ -61,7 +62,7 @@ func (s *Service) cloudAgentExecutionOutput(userID string, identity cloudAgentRu
 	}
 	out.Step = state.Step
 	out.PendingDirectorPreview = cloudAgentPendingDirectorPreview(run, &state)
-	out.SkillRuntimeMode = firstNonEmpty(state.SkillRuntimeMode, cloudAgentSkillRuntimeLegacy)
+	out.SkillRuntimeMode = kernel.FirstNonEmpty(state.SkillRuntimeMode, cloudAgentSkillRuntimeLegacy)
 	if stateErr == nil && state.ActiveTaskID != "" && (run.Status == "running" || run.Status == "queued") {
 		active, err := s.repo.TaskForUser(userID, state.ActiveTaskID)
 		if err != nil {
@@ -95,7 +96,7 @@ func cloudAgentPendingDirectorPreviewFields(run *model.CloudAgentExecution, prev
 		return nil
 	}
 	return &CloudAgentPendingDirectorPreview{
-		RunID: run.ID, ConversationID: firstNonEmpty(run.ConversationID, run.ID), CanvasID: preview.CanvasID, Title: run.Title,
+		RunID: run.ID, ConversationID: kernel.FirstNonEmpty(run.ConversationID, run.ID), CanvasID: preview.CanvasID, Title: run.Title,
 		NodeID: preview.NodeID, SceneID: preview.SceneID, ShotID: preview.ShotID, RequestID: preview.RequestID,
 		Duration: preview.Duration, FPS: preview.FPS, Deadline: preview.Deadline,
 	}

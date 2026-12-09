@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
 	protocolcontract "yingce/backend/internal/protocol"
@@ -163,7 +164,7 @@ func (s *Service) normalizeChannelModelPriceTiers(req ChannelModelRequest, capab
 			Selector:                            selector,
 			Resolution:                          resolution,
 			VideoSeconds:                        videoSeconds,
-			ProviderModelKey:                    strings.TrimPrefix(strings.TrimSpace(firstNonEmpty(input.ProviderModelKey, fallbackProviderModelKey)), "models/"),
+			ProviderModelKey:                    strings.TrimPrefix(strings.TrimSpace(kernel.FirstNonEmpty(input.ProviderModelKey, fallbackProviderModelKey)), "models/"),
 			BillingMode:                         billingMode,
 			UnitPriceMicrocredits:               input.UnitPriceMicrocredits,
 			InputTokenPriceMicrocredits:         input.InputTokenPriceMicrocredits,

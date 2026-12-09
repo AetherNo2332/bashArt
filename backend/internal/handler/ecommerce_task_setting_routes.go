@@ -1,13 +1,16 @@
 package handler
 
 import (
+	"encoding/json"
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"time"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/kernel"
 )
 
-func registerEcommerceTaskSettingRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
+func registerEcommerceTaskSettingRoutes(r *gin.RouterGroup, svc EcommercePlanningPort, runtime RuntimePolicyReader) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.PATCH("/admin/ecommerce/skills/:id", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -27,7 +30,7 @@ func registerEcommerceTaskSettingRoutes(r *gin.RouterGroup, svc *service.Service
 			return
 		}
 		if req.Enabled == nil {
-			fail(c, http.StatusBadRequest, service.BadAuthRequest("请指定 enabled"))
+			fail(c, http.StatusBadRequest, kernel.BadAuthRequest("请指定 enabled"))
 			return
 		}
 		if err := svc.SetEcommerceManagedSkillEnabled(user, c.Param("id"), *req.Enabled); err != nil {
@@ -47,13 +50,12 @@ func registerEcommerceTaskSettingRoutes(r *gin.RouterGroup, svc *service.Service
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
-		var req service.CreateTaskRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		req.TraceID, req.RequestID = TraceID(c), RequestID(c)
-		task, err := svc.CreateEcommercePlanningTask(user.ID, c.Param("id"), req)
+		task, err := svc.CreateEcommercePlanningTaskRaw(user.ID, c.Param("id"), req, TraceID(c), RequestID(c))
 		if err != nil {
 			failService(c, err)
 			return

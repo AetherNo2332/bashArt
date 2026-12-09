@@ -9,6 +9,8 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
+	"yingce/backend/internal/storage"
+	taskmod "yingce/backend/internal/task"
 	shortplayadapter "yingce/backend/internal/taskadapters/shortplay"
 
 	"yingce/backend/internal/kernel"
@@ -43,7 +45,7 @@ func (s *Service) requireStoredFileCapacityWithoutPending(userID string, taskTyp
 	if !taskTypeProducesStoredFile(taskType) {
 		return nil
 	}
-	storedLimit, err := s.storedFileLimit(userID, policy)
+	storedLimit, err := s.StoredFileLimit(userID, policy.Resource.StoredFileGB)
 	if err != nil || storedLimit <= 0 {
 		return err
 	}
@@ -61,7 +63,7 @@ func (s *Service) requireStoredFileCapacityWhileLocked(userID string, taskType s
 	if !taskTypeProducesStoredFile(taskType) {
 		return nil
 	}
-	storedLimit, err := s.storedFileLimit(userID, policy)
+	storedLimit, err := s.StoredFileLimit(userID, policy.Resource.StoredFileGB)
 	if err != nil {
 		return err
 	}
@@ -80,7 +82,7 @@ func (s *Service) requireStoredFileCapacityWhileLocked(userID string, taskType s
 	if err != nil {
 		return err
 	}
-	if err := validateStructuredStorageQuotaWithPolicy(usage, "asset", true, 0, policy.Resource); err != nil {
+	if err := taskmod.ValidateStructuredQuota(usage, "asset", true, 0, policy.Resource); err != nil {
 		return err
 	}
 
@@ -99,7 +101,7 @@ func (s *Service) requireStoredFileCapacityWhileLocked(userID string, taskType s
 
 func validateStoredFileCapacity(storedBytes int64, pendingBytes int64, storedLimit int64) error {
 	if storedLimit > 0 && storedBytes+pendingBytes >= storedLimit {
-		return StorageCapacityExceeded(fmt.Sprintf("账号文件容量已达到 %s 上限，请清理素材或购买存储空间后再生成", formatStorageLimit(storedLimit)))
+		return StorageCapacityExceeded(fmt.Sprintf("账号文件容量已达到 %s 上限，请清理素材或购买存储空间后再生成", storage.FormatStorageLimit(storedLimit)))
 	}
 	return nil
 }
@@ -199,4 +201,125 @@ func (s *Service) SetShortplayTaskHook(hook func(userID string, req CreateTaskRe
 	s.shortplayTaskMu.Lock()
 	defer s.shortplayTaskMu.Unlock()
 	s.shortplayTaskHook = hook
+}
+
+func (s *Service) createTaskWithinStorageQuota(task *model.Task, billingOrder *model.BillingOrder, policy RuntimePolicySetting, hook repository.TaskCreateHook, submission ...*model.PlatformSubmission) error {
+	s.storageMu.Lock()
+	err := func() error {
+		defer s.storageMu.Unlock()
+		return createTaskWithStorageQuotaRepository(s.repo, task, billingOrder, policy, hook, submission...)
+	}()
+	if err == nil {
+		s.wakeTaskDispatcher()
+	}
+	return err
+}
+
+func createTaskWithStorageQuotaRepository(repo *repository.Repository, task *model.Task, billingOrder *model.BillingOrder, policy RuntimePolicySetting, hook repository.TaskCreateHook, submission ...*model.PlatformSubmission) error {
+	usage, err := repo.UserStorageUsage(task.UserID)
+	if err != nil {
+		return err
+	}
+	incomingBytes := int64(len([]byte(task.Prompt)) + len([]byte(task.InputJSON)) + len([]byte(task.Error)))
+	if err := taskmod.ValidateTaskQuota(usage, incomingBytes, policy.Resource); err != nil {
+		return err
+	}
+	if billingOrder != nil {
+		if hook != nil {
+			return repo.CreateTaskWithCreditReservationAndHook(task, billingOrder, policy.Task.ActiveTaskLimit, hook, submission...)
+		}
+		return repo.CreateTaskWithCreditReservation(task, billingOrder, policy.Task.ActiveTaskLimit, submission...)
+	}
+	if hook != nil {
+		return repo.CreateTaskWithActiveLimitAndHook(task, policy.Task.ActiveTaskLimit, hook, submission...)
+	}
+	return repo.CreateTaskWithActiveLimit(task, policy.Task.ActiveTaskLimit, submission...)
+}
+
+// 任务完成会同时扩张任务历史和画布操作数据，必须在同一临界区核算并原子写入。
+func (s *Service) saveTaskCompletionWithinStorageQuota(task *model.Task, resultJSON []byte, opsJSON []byte, hasCanvasOps bool) error {
+	policy, err := s.Platform().RuntimePolicy()
+	if err != nil {
+		return err
+	}
+	s.storageMu.Lock()
+	defer s.storageMu.Unlock()
+
+	usage, err := s.repo.UserStorageUsage(task.UserID)
+	if err != nil {
+		return err
+	}
+	publicInputJSON := publicTaskInputJSON(task.InputJSON)
+	taskDelta := int64(len(resultJSON) + len(publicInputJSON) - len(task.ResultJSON) - len(task.InputJSON))
+
+	results := make([]model.Result, 0, 2)
+	structuredDelta := int64(0)
+	if hasCanvasOps {
+		results = append(results, model.Result{ID: newID(), UserID: task.UserID, TaskID: task.ID, Kind: "canvas_ops", Payload: string(opsJSON)})
+	}
+	for index := range results {
+		taskDelta += int64(len(results[index].URL) + len(results[index].Payload))
+	}
+	if err := taskmod.ValidateTaskDataGrowthQuota(usage, taskDelta, policy.Resource); err != nil {
+		return err
+	}
+	if err := taskmod.ValidateStructuredQuota(usage, "canvas", false, structuredDelta, policy.Resource); err != nil {
+		return err
+	}
+
+	expectedStatus := task.Status
+	completed := *task
+	completed.Status = model.TaskStatusSucceeded
+	completed.Stage = "任务完成"
+	completed.Progress = 100
+	completed.ResultJSON = string(resultJSON)
+	completed.InputJSON = publicInputJSON
+	completed.CompletedAt = ptr(time.Now())
+	var register func(*repository.Repository) error
+	visualImage := strings.Contains(task.InputJSON, "project_asset_image")
+	if task.MediaRecoveryJSON != "" || visualImage {
+		completed.MediaStage = "completed"
+		register = func(repo *repository.Repository) error {
+			if s.ResourceWriterForStore == nil {
+				return errors.New("task resource transaction writer is not configured")
+			}
+			scoped, err := s.ResourceWriterForStore(repo)
+			if err != nil {
+				return err
+			}
+			if scoped == nil {
+				return errors.New("task resource transaction writer is unavailable")
+			}
+			writer := &Service{repo: repo, dataDir: s.dataDir, platform: s.platform, ResourceService: scoped}
+			if visualImage {
+				var result map[string]interface{}
+				if err := json.Unmarshal(resultJSON, &result); err != nil {
+					return err
+				}
+				if _, err := writer.finalizeProjectAssetImageTask(*task, result); err != nil {
+					return err
+				}
+				encoded, err := json.Marshal(result)
+				if err != nil {
+					return err
+				}
+				if err := taskmod.ValidateTaskDataGrowthQuota(usage, taskDelta+int64(len(encoded)-len(resultJSON)), policy.Resource); err != nil {
+					return err
+				}
+				completed.ResultJSON = string(encoded)
+			}
+			if task.MediaRecoveryJSON == "" {
+				return nil
+			}
+			if err := writer.RegisterTaskOutputFromTask(completed); err != nil {
+				return err
+			}
+			return writer.registerRecoveredMediaAssets(completed)
+		}
+	}
+	if err := s.repo.SaveTaskCompletionWithRegistration(&completed, expectedStatus, results, register); err != nil {
+		return err
+	}
+	*task = completed
+	return nil
 }

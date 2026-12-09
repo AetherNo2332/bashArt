@@ -11,6 +11,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"yingce/backend/internal/generation"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -76,7 +77,7 @@ func (s *Service) hydrateProviderMedia(userID string, media *providerMedia, poli
 		}
 		media.URL = signedURL
 		media.DataURL = ""
-		media.MimeType = firstNonEmpty(media.MimeType, resource.MimeType)
+		media.MimeType = kernel.FirstNonEmpty(media.MimeType, resource.MimeType)
 		media.Bytes = resource.Size
 		media.Width = resource.Width
 		media.Height = resource.Height
@@ -107,7 +108,7 @@ func (s *Service) hydrateProviderMedia(userID string, media *providerMedia, poli
 	if policy.imageOnly && len(data) == 0 {
 		return errors.New("看图资源内容为空")
 	}
-	mimeType := normalizedMediaMimeType(firstNonEmpty(media.MimeType, resource.MimeType), data)
+	mimeType := normalizedMediaMimeType(kernel.FirstNonEmpty(media.MimeType, resource.MimeType), data)
 	width, height := resource.Width, resource.Height
 	if policy.imageOnly {
 		// 按渠道模型声明的单张图片上限决定：没超就不压缩，超了才压回上限以内。
@@ -207,4 +208,23 @@ func validateProviderMediaResource(resource *model.Resource, policy providerMedi
 		return errTextModelImageLimitNeedsPixels
 	}
 	return nil
+}
+
+func referenceMediaPolicy(policy providerMediaHydrationPolicy, mode string, hasMask bool) (providerMediaHydrationPolicy, error) {
+	updated, err := generation.ReferenceMediaPolicy(generation.MediaHydrationPolicy{
+		ForceBase64:       policy.forceBase64,
+		ExplicitTransport: policy.explicitTransport,
+		RequireURL:        policy.requireURL,
+		PreferURL:         policy.preferURL,
+		ImageOnly:         policy.imageOnly,
+		MaxBytes:          policy.maxBytes,
+	}, mode, hasMask)
+	return providerMediaHydrationPolicy{
+		forceBase64:       updated.ForceBase64,
+		explicitTransport: updated.ExplicitTransport,
+		requireURL:        updated.RequireURL,
+		preferURL:         updated.PreferURL,
+		imageOnly:         updated.ImageOnly,
+		maxBytes:          updated.MaxBytes,
+	}, err
 }

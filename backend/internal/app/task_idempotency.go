@@ -1,10 +1,15 @@
 package app
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
 	"strings"
 
 	"yingce/backend/internal/agent/queue"
 	cp "yingce/backend/internal/creationplatform"
+	agentapp "yingce/backend/internal/ecommerceagent/application"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
@@ -161,4 +166,91 @@ func (h persistHost) Log(userID, taskID, level, message, payload string) error {
 
 func taskInputClientOperationID(raw string) string {
 	return taskmod.InputClientOperationID(raw)
+}
+
+func (s *Service) EcommerceTaskSubmissionControl(userID, projectID string) (repository.TaskCreateHook, error) {
+	if s == nil || s.EcommerceAgentRuntime == nil {
+		return nil, agentapp.ErrUnavailable
+	}
+	hook, err := s.EcommerceAgentRuntime.EcommerceTaskSubmissionControl(userID, projectID)
+	if err != nil || hook == nil {
+		return nil, err
+	}
+	if s.EcommerceTaskHookFactory == nil {
+		return nil, errors.New("ecommerce task transaction adapter is not configured")
+	}
+	return s.EcommerceTaskHookFactory(hook), nil
+}
+func (s *Service) EcommercePlatformTaskHook(row *model.Task) (repository.TaskCreateHook, error) {
+	if row == nil {
+		return nil, nil
+	}
+	if s == nil || s.EcommerceAgentRuntime == nil {
+		return nil, agentapp.ErrUnavailable
+	}
+	hook, err := s.EcommerceAgentRuntime.EcommercePlatformTaskHook(row)
+	if err != nil || hook == nil {
+		return nil, err
+	}
+	if s.EcommerceTaskHookFactory == nil {
+		return nil, errors.New("ecommerce task transaction adapter is not configured")
+	}
+	return s.EcommerceTaskHookFactory(hook), nil
+}
+func (s *Service) EcommerceCreateTaskHook(userID, projectID string, input map[string]any) (repository.TaskCreateHook, error) {
+	if s == nil || s.EcommerceAgentRuntime == nil {
+		return nil, agentapp.ErrUnavailable
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	hook, err := s.EcommerceAgentRuntime.EcommerceCreateTaskHook(userID, projectID, raw)
+	if err != nil || hook == nil {
+		return nil, err
+	}
+	if s.EcommerceTaskHookFactory == nil {
+		return nil, errors.New("ecommerce task transaction adapter is not configured")
+	}
+	return s.EcommerceTaskHookFactory(hook), nil
+}
+
+// Preserve the typed request and its internal hooks through creative admission.
+func (s *Service) CreateEcommercePlanningTask(userID, projectID string, req CreateTaskRequest) (*model.Task, error) {
+	raw, err := json.Marshal(req.Input)
+	if err != nil {
+		return nil, err
+	}
+	updated, err := s.PreparePlanningAdmission(userID, projectID, req.Type, raw)
+	if err != nil {
+		return nil, err
+	}
+	var values map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(updated))
+	decoder.UseNumber()
+	if err := decoder.Decode(&values); err != nil {
+		return nil, err
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return nil, errors.New("JSON contains trailing data")
+		}
+		return nil, err
+	}
+	values, err = taskmod.NormalizeInput(values)
+	if err != nil {
+		return nil, err
+	}
+	req.Input, req.ProjectID = values, projectID
+	return s.CreateTask(userID, req)
+}
+
+// RequireUserAccess validates the account and its current group snapshot.
+func (s *Service) RequireUserAccess(userID string) error {
+	if s == nil || s.repo == nil {
+		return errTaskPrincipalUnavailable
+	}
+	_, err := s.userGroupAccess(userID)
+	return err
 }

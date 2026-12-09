@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/mediaversions"
 	cp "yingce/backend/internal/creationplatform"
@@ -537,7 +538,7 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 				}
 				return stringValue(node["id"]), &cloudAgentMediaWritebackError{error: BadAuthRequest("生成结果没有可用的账号资源，未写入媒体地址"), reason: "result_resource_unavailable"}
 			}
-			meta["content"], meta["storageKey"], meta["status"] = resourceFileURL(id), "resource:"+id, "success"
+			meta["content"], meta["storageKey"], meta["status"] = assets.FileURL(id), "resource:"+id, "success"
 			meta["naturalWidth"], meta["naturalHeight"] = resource.Width, resource.Height
 			if resource.Width > 0 && resource.Height > 0 {
 				if width, ok := node["width"].(float64); ok && width > 0 {
@@ -580,17 +581,6 @@ func cloudAgentMediaVersionWriteback(repo *repository.Repository, userID, canvas
 	return base.NodeID, &cloudAgentMediaWritebackError{creationConflict("输出归属已变化，作品保留在资源库"), job.Outcome}
 }
 
-func cloudAgentReferenceDescriptor(node map[string]any) (cloudAgentNodeCapability, cloudAgentReferenceAdapter, error) {
-	descriptor, known := cloudAgentNodeCapabilityForNode(node)
-	if !known || !descriptor.Connection.CanReference || descriptor.InputKind == "" {
-		return cloudAgentNodeCapability{}, cloudAgentReferenceAdapter{}, BadAuthRequest("该节点不能作为媒体参考资产")
-	}
-	adapter, supported := cloudAgentReferenceAdapters[descriptor.InputKind]
-	if !supported {
-		return cloudAgentNodeCapability{}, cloudAgentReferenceAdapter{}, BadAuthRequest("该节点的参考输入类型尚未接入媒体生成")
-	}
-	return descriptor, adapter, nil
-}
 func cloudAgentReference(repo *repository.Repository, userID string, node map[string]any) (map[string]any, string, error) {
 	raw, field, err := canvasruntime.MediaPlainReference(repo, userID, mediaJSON(node))
 	if err != nil {

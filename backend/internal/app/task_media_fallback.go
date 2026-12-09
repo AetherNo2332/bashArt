@@ -11,6 +11,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"yingce/backend/internal/assets"
+	resourceapi "yingce/backend/internal/assets/resource"
+	"yingce/backend/internal/storage"
 
 	"yingce/backend/internal/model"
 )
@@ -130,13 +133,13 @@ func (s *Service) localFallbackRefusal(resource *model.Resource) error {
 // 资源行保存失败时，worker 会发现资源不是这份本地文件并取消任务。
 func (s *Service) fallbackTaskMediaToLocal(task *model.Task, resource *model.Resource, stagedPath string, cause error) error {
 	now := time.Now()
-	localKey := localObjectKey(resource.UserID, resource.Kind, "generated."+extensionFromMimeType(resource.MimeType), resource.MimeType, now)
+	localKey := assets.LocalObjectKey(resource.UserID, resource.Kind, "generated."+assets.ExtensionFromMimeType(resource.MimeType), resource.MimeType, now, newID())
 	localPath := filepath.Join(s.dataDir, "resources", filepath.FromSlash(localKey))
 	source, err := os.Open(stagedPath)
 	if err != nil {
 		return err
 	}
-	err = writeLocalResourceObject(localPath, source)
+	err = resourceapi.WriteLocalResourceObject(localPath, source)
 	_ = source.Close()
 	if err == nil {
 		var info os.FileInfo
@@ -148,7 +151,7 @@ func (s *Service) fallbackTaskMediaToLocal(task *model.Task, resource *model.Res
 		_ = os.Remove(localPath)
 		return err
 	}
-	failure := classifyStorageError(cause)
+	failure := storage.ClassifyError(cause)
 	job := &model.ResourceOffloadJob{
 		ID: newID(), UserID: resource.UserID, ResourceID: resource.ID, TaskID: task.ID, Size: resource.Size,
 		LocalObjectKey: localKey, TargetProvider: resource.Provider, TargetEndpoint: resource.Endpoint, TargetBucket: resource.Bucket,
@@ -171,7 +174,7 @@ func (s *Service) fallbackTaskMediaToLocal(task *model.Task, resource *model.Res
 func (s *Service) taskMediaObjectWriter(task *model.Task, stagedPath string, fallbackCause *error) func(*model.Resource, string, io.Reader) (string, error) {
 	return func(resource *model.Resource, _ string, body io.Reader) (string, error) {
 		if resource.Provider == "local" {
-			return "", writeLocalResourceObject(filepath.Join(s.dataDir, "resources", filepath.FromSlash(resource.ObjectKey)), body)
+			return "", resourceapi.WriteLocalResourceObject(filepath.Join(s.dataDir, "resources", filepath.FromSlash(resource.ObjectKey)), body)
 		}
 		refusal := s.localFallbackRefusal(resource)
 		key := storageBreakerKey(resource)
@@ -203,4 +206,8 @@ func (s *Service) taskMediaObjectWriter(task *model.Task, stagedPath string, fal
 		*fallbackCause = err
 		return "", nil
 	}
+}
+
+func (s *Service) RecordResourceStorageResult(key string, err error) {
+	mediaStorageBreaker.record(key, err)
 }

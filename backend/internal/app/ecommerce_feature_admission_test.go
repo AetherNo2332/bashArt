@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/ecommerceagent"
+	agentapp "yingce/backend/internal/ecommerceagent/application"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 
@@ -22,6 +23,9 @@ func ecommerceCreationTestService(t *testing.T) (*Service, *gorm.DB, string, Cre
 	features.EcommerceEnabled, features.EcommerceVideoEnabled = true, true
 	features.ImageWorkbenchEnabled, features.VideoWorkbenchEnabled = true, true
 	saveAdmissionFeatures(t, s, features)
+	injectEcommerceCatalogTestRuntime(t, s)
+	injectEcommerceCreativeTestRuntime(t, s)
+	injectEcommerceAgentTestRuntime(t, s)
 	return s, db, id, guard
 }
 
@@ -100,7 +104,11 @@ func TestEcommerceTaskAdmissionUsesOwnedProjectAndMediaKind(t *testing.T) {
 			features.VideoWorkbenchEnabled, features.EcommerceVideoEnabled = tc.video, tc.ecommerceVideo
 			saveAdmissionFeatures(t, s, features)
 			input := map[string]any{"mode": tc.mode, "metadata": map[string]any{"source": tc.source, "ecommerceProjectId": tc.metadataProject}}
-			err := s.requireTaskGenerationFeatures("user", tc.projectID, tc.taskType, "", "", input)
+			raw, err := json.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = s.RequireTaskGenerationFeaturesRaw("user", tc.projectID, tc.taskType, "", "", raw)
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("admission = %v, want %q", err, tc.want)
 			}
@@ -138,7 +146,7 @@ func TestEcommerceDisabledWritesKeepHistoryAndManualRetryGate(t *testing.T) {
 			return err
 		},
 		func() error {
-			_, err := s.GenerateEcommerceAgent(context.Background(), "user", ecommerceagent.Request{}, func(ecommerceagent.Event) error { return nil })
+			_, err := s.GenerateEcommerceAgent(context.Background(), "user", ecommerceagent.Request{}, func(agentapp.Event) error { return nil })
 			return err
 		},
 		func() error { _, err := s.RetryTask("user", task.ID); return err },
@@ -182,7 +190,7 @@ func TestEcommerceAcceptedResultPersistenceAndCancellationStayOpen(t *testing.T)
 	platform, _ := ecommerceagent.PlatformFor("淘宝")
 	brief := ecommerceagent.Brief{Category: "耳机"}
 	analysis := ecommerceagent.Analysis{Brief: brief, Recommendations: ecommerceagent.MockStyleRecommendations(brief, platform, "main", 3, "1:1")}
-	if _, err := s.storeEcommerceWorkbenchDirections("user", project.ID, EcommerceDraft{ProductName: "耳机", Category: "数码", Platform: "taobao", ImageType: "main", Count: 3, Ratio: "1:1"}, analysis); err != nil {
+	if _, err := storeEcommerceTestDirections(s, "user", project.ID, EcommerceDraft{ProductName: "耳机", Category: "数码", Platform: "taobao", ImageType: "main", Count: 3, Ratio: "1:1"}, analysis); err != nil {
 		t.Fatalf("accepted result was gated: %v", err)
 	}
 	if _, err := s.CancelTask(context.Background(), "user", task.ID); err != nil {

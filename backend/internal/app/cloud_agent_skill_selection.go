@@ -78,7 +78,7 @@ func (s *Service) validateCloudAgentDraftSkillMount(draft *cloudAgentRunDraft, p
 		if err != nil {
 			return err
 		}
-		if firstNonEmpty(origin.ConversationID, origin.ID) != firstNonEmpty(parent.ConversationID, parent.ID) {
+		if kernel.FirstNonEmpty(origin.ConversationID, origin.ID) != kernel.FirstNonEmpty(parent.ConversationID, parent.ID) {
 			return BadAuthRequest("技能挂载变更不属于当前会话")
 		}
 		state, err = cloudAgentDecode(origin)
@@ -127,7 +127,7 @@ func (s *Service) cloudAgentConversationIDFor(userID, runID, parentID string) st
 		return runID
 	}
 	if parent, err := s.repo.CloudAgent(userID, parentID); err == nil {
-		return firstNonEmpty(parent.ConversationID, parentID)
+		return kernel.FirstNonEmpty(parent.ConversationID, parentID)
 	}
 	return parentID
 }
@@ -329,8 +329,8 @@ func (s *Service) freezeRunSkillSnapshots(userID string, resolved []skills.Skill
 		}
 		_, description := skills.SkillEntryMetadata(entry.Content)
 		snapshot.Source = item.Source
-		snapshot.Name = firstNonEmpty(catalog.Name, item.SkillID)
-		snapshot.Description = firstNonEmpty(description, catalog.Description)
+		snapshot.Name = kernel.FirstNonEmpty(catalog.Name, item.SkillID)
+		snapshot.Description = kernel.FirstNonEmpty(description, catalog.Description)
 		snapshots = append(snapshots, *snapshot)
 		facts = append(facts, skills.SkillCapacityFacts{SkillID: item.SkillID, FileCount: len(files), TotalBytes: version.TotalBytes, ContextBytes: nativeSkillIndexContextBytes(*snapshot)})
 	}
@@ -348,9 +348,9 @@ func (s *Service) cloudAgentFrozenSkillFile(userID string, skill cloudAgentSkill
 	// Existing runs may still carry a frozen public Workspace skill. Preserve
 	// that read contract without selecting Workspace skills for any new run.
 	if skill.Source == skills.SkillSourceGlobal || skill.Source == "workspace" {
-		return skills.New(s.repo, s.dataDir, s.runWorkerLoop).GlobalSkillPackageFileAtVersion(skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
+		return skills.New(s.repo, s.dataDir, s.runWorkerLoop).GlobalSkillPackageFileAtVersion(skill.ID, kernel.FirstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
 	}
-	return skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFileAtVersion(userID, skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
+	return skills.New(s.repo, s.dataDir, s.runWorkerLoop).SkillPackageFileAtVersion(userID, skill.ID, kernel.FirstNonEmpty(skill.VersionID, skill.Version), skill.Hash, path)
 }
 
 func (s *Service) cloudAgentUserSkillSnapshotAtSelection(userID string, item skills.SkillSelectionItem) (cloudAgentSkillSnapshot, error) {
@@ -392,8 +392,8 @@ func (s *Service) cloudAgentUserSkillSnapshotAtSelection(userID string, item ski
 	}
 	snapshot.Source = skills.SkillSourceUser
 	snapshot.Name, snapshot.Description = skills.SkillEntryMetadata(entry.Content)
-	snapshot.Name = firstNonEmpty(snapshot.Name, detail.SkillName, item.SkillID)
-	snapshot.Description = firstNonEmpty(snapshot.Description, detail.Description)
+	snapshot.Name = kernel.FirstNonEmpty(snapshot.Name, detail.SkillName, item.SkillID)
+	snapshot.Description = kernel.FirstNonEmpty(snapshot.Description, detail.Description)
 	return cloudAgentSkillSnapshot{skill: *snapshot, fileCount: len(files), totalBytes: version.TotalBytes}, nil
 }
 

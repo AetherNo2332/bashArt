@@ -3,12 +3,15 @@ package app
 // 画布生成任务调度、输入水合与跨能力共享类型/辅助函数。
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
 	"time"
 
+	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -144,7 +147,7 @@ func (s *Service) resolveProviderConfig(config providerConfig) (providerConfig, 
 	}
 	config.ChannelModelKey = modelKey
 	config.ProviderModelKey = providerModelKey
-	config.Model = firstNonEmpty(providerModelKey, channelModel.ProviderModelKey, modelKey)
+	config.Model = kernel.FirstNonEmpty(providerModelKey, channelModel.ProviderModelKey, modelKey)
 	return config, nil
 }
 
@@ -236,7 +239,7 @@ func (s *Service) defaultProviderChannelModelKey(channel *model.ModelChannel) (s
 }
 
 func (s *Service) applyProviderMediaTransport(config *providerConfig, channel *model.ModelChannel, channelModel *model.ChannelModel) error {
-	channelTransport, err := s.channelMediaTransport(channel.ID)
+	channelTransport, err := channeladmin.New(s.repo, channeladmin.Deps{}).ChannelMediaTransport(channel.ID)
 	if err != nil {
 		return err
 	}
@@ -244,15 +247,15 @@ func (s *Service) applyProviderMediaTransport(config *providerConfig, channel *m
 	if err != nil {
 		return err
 	}
-	var modelTransport *ReferenceMediaTransport
+	var modelTransport *generation.ReferenceMediaTransport
 	if modelCapability != nil {
 		modelTransport = modelCapability.MediaTransport
 	}
-	modelTransport, err = normalizeReferenceMediaTransport(modelTransport)
+	modelTransport, err = generation.NormalizeReferenceMediaTransport(modelTransport)
 	if err != nil {
 		return err
 	}
-	config.SetMediaTransport(resolveReferenceMediaTransport(channelTransport, modelTransport))
+	config.SetMediaTransport(generation.ResolveReferenceMediaTransport(channelTransport, modelTransport))
 	return nil
 }
 
@@ -473,4 +476,39 @@ func postStreamingTextResult(ctx context.Context, config providerConfig, path st
 
 func providerPiUsageFromBody(body []byte, protocol string) map[string]any {
 	return providerTextRunner().ProviderPiUsageFromBody(body, protocol)
+}
+
+// Provider snapshots cross domain ports as JSON; protocol and routing remain here.
+func (s *Service) ResolveProviderSnapshot(raw json.RawMessage) (json.RawMessage, error) {
+	var config providerConfig
+	if err := json.Unmarshal(raw, &config); err != nil {
+		return nil, err
+	}
+	resolved, err := s.resolveProviderConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(resolved)
+}
+func (s *Service) RunTextJSON(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+	var input canvasGenerationInput
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return nil, err
+	}
+	result, err := runTextTask(generation.WithProtocolRegistry(ctx, s.protocolRegistry()), input)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(result)
+}
+func (s *Service) PostProviderForm(ctx context.Context, raw json.RawMessage, path, contentType string, body []byte) (json.RawMessage, error) {
+	var config providerConfig
+	if err := json.Unmarshal(raw, &config); err != nil {
+		return nil, err
+	}
+	var result json.RawMessage
+	if err := postForm(ctx, config, path, contentType, bytes.NewReader(body), &result); err != nil {
+		return nil, err
+	}
+	return result, nil
 }

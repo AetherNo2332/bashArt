@@ -7,6 +7,7 @@ import (
 	"time"
 	"yingce/backend/internal/announcement"
 	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/feedback"
 	"yingce/backend/internal/kernel"
@@ -29,7 +30,7 @@ func newProductSupportRuntime(repo *repository.Repository, svc *service.Service)
 	}
 	store := productSupportStore{repo: repo}
 	return productSupportRuntime{
-		Announcement: announcement.New(announcementSupportStore{productSupportStore: store}, svc.AnnouncementResourceDeps()),
+		Announcement: announcement.New(announcementSupportStore{productSupportStore: store}, newAnnouncementResourceDeps(svc)),
 		Feedback:     feedback.New(feedbackSupportStore{productSupportStore: store}, feedbackUploadAdapter{svc: svc}),
 		Referral:     referral.New(referralSupportStore{productSupportStore: store}, referralSettingAudit{audit: channeladmin.New(repo, channeladmin.Deps{})}),
 	}
@@ -308,4 +309,35 @@ func (e productStoreMappedError) Error() string   { return e.cause.Error() }
 func (e productStoreMappedError) Unwrap() []error { return []error{e.cause, e.domain} }
 func mapProductStoreError(cause, domain error) error {
 	return productStoreMappedError{cause: cause, domain: domain}
+}
+
+func newAnnouncementResourceDeps(svc *service.Service) announcement.Deps {
+	return announcement.Deps{
+		LockImages: func() (func(), error) {
+			locker := svc.ResourceStorageLocker()
+			if locker == nil {
+				return nil, errors.New("resource lock is required")
+			}
+			locker.Lock()
+			return locker.Unlock, nil
+		},
+		Upload: func(userID string, header *multipart.FileHeader, kind string) (*model.Resource, error) {
+			return svc.UploadResource(userID, header, kind, 0, 0, 0)
+		},
+		DeleteObject: func(userID string, item *model.Resource) error {
+			return svc.ResourceService.DeleteStoredResourceObject(userID, item)
+		},
+		DeletionJobs: func(item *model.Resource) []model.ResourceDeletionJob {
+			if item == nil {
+				return nil
+			}
+			return resource.DeletionJobs(item.UserID, []model.Resource{*item})
+		},
+		OpenRange: func(userID string, item *model.Resource, rangeHeader string) (*assets.ResourceStream, error) {
+			return svc.ResourceService.OpenStoredResourceRange(userID, item, rangeHeader)
+		},
+		PrepareDelivery: func(userID string, item *model.Resource, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
+			return svc.ResourceService.PrepareStoredResourceDelivery(userID, item, options, rangeHeader)
+		},
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -151,7 +152,7 @@ func buildAdminChannelModelHealth(logs []model.ApiCallLog, now time.Time) *Admin
 		if !succeeded && acc.item.LastFailedAt == nil {
 			failedAt := log.CreatedAt.UTC()
 			acc.item.LastFailedAt = &failedAt
-			acc.item.LastErrorCode = firstNonEmpty(log.ErrorCode, statusCodeErrorCode(log.StatusCode))
+			acc.item.LastErrorCode = kernel.FirstNonEmpty(log.ErrorCode, statusCodeErrorCode(log.StatusCode))
 		}
 		if log.CreatedAt.Before(dayAgo) {
 			continue

@@ -52,7 +52,7 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 	t.Cleanup(func() { ConfigureRuntime(previous) })
 	router := gin.New()
 	group := router.Group("/api")
-	RegisterEcommerceRoutes(group, svc, svc.Platform())
+	RegisterEcommerceRoutes(group, testEcommercePorts(svc), svc.Platform())
 	RegisterWorkbenchRoutes(group, svc, WorkbenchPorts{
 		Catalog: workbench.New(repository.New(db), nil, svc, workbench.FeatureGateFunc(func(kind string) error {
 			feature := platform.FeatureImageWorkbench

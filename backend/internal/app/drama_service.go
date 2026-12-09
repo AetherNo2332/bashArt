@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	"yingce/backend/internal/kernel"
 
 	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
@@ -53,7 +54,7 @@ func (s *Service) prepareDramaCreation(userID string, projectID string, req Crea
 	format := production.NormalizeSourceFormat(req.SourceFormat)
 	// 分集方式随设置保存；请求顶层的 episodeMode 只在设置里没写时使用。
 	if req.Settings.EpisodeMode == "" {
-		req.Settings.EpisodeMode = firstNonEmpty(req.EpisodeMode, DramaEpisodeModeAuto)
+		req.Settings.EpisodeMode = kernel.FirstNonEmpty(req.EpisodeMode, DramaEpisodeModeAuto)
 	}
 	// 剧本与分镜本身就是按集写好的，总是每章一集。
 	if format != production.SourceNovel {

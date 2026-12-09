@@ -170,7 +170,7 @@ func normalizePiSkillDescription(description, fallback string) string {
 	return agentskill.NormalizeDescription(description, fallback)
 }
 func nativeSkillResolvedName(skill cloudAgentSkill) string {
-	return firstNonEmpty(strings.TrimSpace(skill.NativeName), agentskill.NativeName(skill.ID))
+	return kernel.FirstNonEmpty(strings.TrimSpace(skill.NativeName), agentskill.NativeName(skill.ID))
 }
 func nativeSkillEntryDigest(skill cloudAgentSkill) (string, int64, error) {
 	return agentskill.EntryDigest(nativeSkillResolvedName(skill), skill.Name, skill.Description, skill.Instruction)
@@ -179,7 +179,7 @@ func normalizePiSkillEntry(skill cloudAgentSkill) (string, error) {
 	return agentskill.NormalizeEntry(nativeSkillResolvedName(skill), skill.Name, skill.Description, skill.Instruction)
 }
 func nativeSkillIndexContextBytes(skill cloudAgentSkill) int64 {
-	return agentskill.IndexContextBytes(firstNonEmpty(skill.NativeName, agentskill.NativeName(skill.ID)), skill.Name, skill.Description)
+	return agentskill.IndexContextBytes(kernel.FirstNonEmpty(skill.NativeName, agentskill.NativeName(skill.ID)), skill.Name, skill.Description)
 }
 func nativeSkillSelection(skill cloudAgentSkill) agentskill.NativeSelection {
 	value := agentskill.NativeSelection{ID: skill.ID, NativeName: skill.NativeName, Name: skill.Name, Description: skill.Description,

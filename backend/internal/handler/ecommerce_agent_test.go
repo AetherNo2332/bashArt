@@ -45,7 +45,7 @@ func TestEcommerceAgentHTTPMockSSEAndTaskRecovery(t *testing.T) {
 	svc := service.New(repository.New(db), t.TempDir())
 	t.Cleanup(func() { svc.Close(); sqlDB, _ := db.DB(); _ = sqlDB.Close() })
 	router := gin.New()
-	RegisterEcommerceAgentRoutes(router.Group("/api"), svc)
+	RegisterEcommerceAgentRoutes(router.Group("/api"), testEcommercePorts(svc))
 	call := func(authenticated bool, method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		if body != "" {

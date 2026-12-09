@@ -8,6 +8,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
@@ -324,7 +325,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	}
 	providerSucceeded := routeResult.providerSucceeded
 	if err == nil {
-		result, err = s.persistGeneratedMediaResult(task.UserID, result)
+		result, err = s.persistResourceResultSnapshot(task.UserID, result)
 	}
 	if err == nil {
 		_, err = s.finalizeCharacterTurnaroundTask(*task, result)
@@ -357,7 +358,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 				stage = "等待上游任务同步"
 				message = "上游任务状态暂未同步，将继续回查原任务"
 				if pendingErr.Detached {
-					stage = firstNonEmpty(pendingErr.Stage, "上游排队中")
+					stage = kernel.FirstNonEmpty(pendingErr.Stage, "上游排队中")
 					message = ""
 					if pendingErr.PollDelay > 0 {
 						delay = pendingErr.PollDelay
@@ -369,7 +370,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 			}
 			// 分离式回查每 15 秒一轮，逐轮写日志会淹没任务日志；只记录首次进入排队。
 			if message != "" || task.PollStage == "accepted" {
-				_ = s.log(task.UserID, task.ID, "info", firstNonEmpty(message, "上游已收单，排队期间释放执行位，按间隔回查原任务"), stage)
+				_ = s.log(task.UserID, task.ID, "info", kernel.FirstNonEmpty(message, "上游已收单，排队期间释放执行位，按间隔回查原任务"), stage)
 			}
 			return nil
 		}
@@ -545,7 +546,11 @@ func newAPIChannel2TaskSyncExpired(task model.Task, err error, now time.Time) bo
 
 func (s *Service) enforceClaimedTaskFeaturePolicy(task *model.Task, admissionInput map[string]any, terminal *taskTerminalCoordinator) (bool, error) {
 	if task.ProviderRequestID == "" && task.PollStage != "accepted" && task.PollStage != "poll" {
-		if featureErr := s.requireTaskGenerationFeatures(task.UserID, task.ProjectID, task.Type, task.Operation, task.WorkbenchKind, admissionInput); featureErr != nil {
+		raw, encodeErr := json.Marshal(admissionInput)
+		if encodeErr != nil {
+			return true, encodeErr
+		}
+		if featureErr := s.RequireTaskGenerationFeaturesRaw(task.UserID, task.ProjectID, task.Type, task.Operation, task.WorkbenchKind, raw); featureErr != nil {
 			attempts, readErr := s.repo.RouteAttempts(task.ID, task.RouteRun)
 			if readErr != nil {
 				return true, readErr

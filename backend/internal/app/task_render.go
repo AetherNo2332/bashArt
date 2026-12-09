@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"yingce/backend/internal/assets/resource"
+	"yingce/backend/internal/transcode"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/task/runtime"
@@ -156,7 +158,7 @@ func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx cont
 	durationMs := planDurationMs(plan)
 	fileName := fmt.Sprintf("timeline-render-%s.mp4", time.Now().Format("20060102-150405"))
 	outWidth, outHeight := plan.size()
-	resource, _, err := s.storeResource(task.UserID, "media", fileName, "video/mp4", stat.Size(), outWidth, outHeight, durationMs, file, nil, false)
+	resource, _, err := s.StoreResource(resource.WriteRequest{UserID: task.UserID, Kind: "media", FileName: fileName, MimeType: "video/mp4", Size: stat.Size(), Width: outWidth, Height: outHeight, DurationMs: durationMs}, file)
 	if err != nil || resource == nil {
 		return w.failTimelineTask(task, "保存成片失败", renderSaveFailureMessage(err))
 	}
@@ -194,9 +196,9 @@ func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx cont
 
 func renderSaveFailureMessage(err error) string {
 	step := "保存成片失败"
-	var writeErr *resourceObjectWriteError
+	var writeErr *resource.ObjectWriteError
 	if errors.As(err, &writeErr) {
-		if writeErr.provider == "local" {
+		if writeErr.Provider == "local" {
 			step = "写入服务器本地存储失败"
 		} else {
 			step = "上传对象存储（OSS/S3）失败"
@@ -330,11 +332,11 @@ func materializeRenderSources(ctx context.Context, s *Service, userID string, pl
 			file.Close()
 			reader.Close()
 			entry = renderSourceFile{path: path, width: max(resource.Width, 0), height: max(resource.Height, 0)}
-			if info, probeErr := probeMediaFile(ctx, path); probeErr == nil {
+			if info, probeErr := transcode.ProbeFile(ctx, path); probeErr == nil {
 				if info.Width > 0 && info.Height > 0 {
 					entry.width, entry.height = info.Width, info.Height
 				}
-				if tag := mediaProbeTag(info.Tags, "AIGC"); len(tag) <= renderAIGCTagMaxBytes {
+				if tag := transcode.ProbeTag(info.Tags, "AIGC"); len(tag) <= renderAIGCTagMaxBytes {
 					entry.aigc = tag
 				}
 			}

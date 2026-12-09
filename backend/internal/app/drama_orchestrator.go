@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"yingce/backend/internal/kernel"
 
 	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
@@ -260,10 +261,10 @@ func (r *dramaRun) syncRunningJob(job *model.DramaJob) error {
 		job.Status, job.FinishedAt, job.Error = model.DramaJobSucceeded, &now, ""
 		return r.s.repo.SaveDramaJob(job)
 	case model.TaskStatusFailed, model.TaskStatusCancelled:
-		if err := r.settleTaskAttempt(job, task, firstNonEmpty(task.Error, "生成失败")); err != nil {
+		if err := r.settleTaskAttempt(job, task, kernel.FirstNonEmpty(task.Error, "生成失败")); err != nil {
 			return err
 		}
-		return r.failJob(job, firstNonEmpty(task.Error, "生成失败"))
+		return r.failJob(job, kernel.FirstNonEmpty(task.Error, "生成失败"))
 	}
 	return nil
 }

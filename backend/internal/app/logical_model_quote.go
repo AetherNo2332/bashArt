@@ -6,6 +6,7 @@ import (
 	"gorm.io/gorm"
 	"strings"
 	"time"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/repository"
 
 	"yingce/backend/internal/billing"
@@ -108,7 +109,7 @@ func (s *Service) QuoteLogicalModel(userID string, logicalModelID string, intent
 	input := quoteInput(resolvedIntent, routed.ChannelModel.ModelKey)
 	providerModelKey := routed.ChannelModel.ProviderModelKey
 	if routed.PriceTier != nil {
-		providerModelKey = firstNonEmpty(routed.PriceTier.ProviderModelKey, providerModelKey)
+		providerModelKey = kernel.FirstNonEmpty(routed.PriceTier.ProviderModelKey, providerModelKey)
 	}
 	input["config"].(map[string]any)["providerModelKey"] = providerModelKey
 	config, _ := input["config"].(map[string]any)
@@ -232,7 +233,7 @@ func (s *Service) taskBillingOrder(userID string, task *model.Task, input map[st
 	if capability == "" {
 		capability = capabilityFromTaskType(task.Type)
 	}
-	scene := firstNonEmpty(strings.TrimSpace(task.Operation), task.Type)
+	scene := kernel.FirstNonEmpty(strings.TrimSpace(task.Operation), task.Type)
 	intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
 	priceTierID, _ := config["priceTierId"].(string)
 	return s.newBillingOrderWithPriceTier(userID, task.ID, "task:"+task.ID+":"+newID(), channelID, modelKey, capability, scene, requestedBillingQuantity(capability, config), s.estimateTaskBilling(userID, input, capability), strings.TrimSpace(priceTierID), intent)
@@ -282,7 +283,7 @@ func billingCapability(input map[string]any, taskType string) string {
 func (s *Service) newChannelPricedLogicalModelOrder(userID string, task *model.Task, input map[string]any, config map[string]any, capability string, logicalModel *model.LogicalModel, channelModel *model.ChannelModel) (*model.BillingOrder, error) {
 	intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
 	priceTierID, _ := config["priceTierId"].(string)
-	order, err := s.newBillingOrderWithPriceTier(userID, task.ID, "task:"+task.ID+":"+newID(), channelModel.ChannelID, channelModel.ModelKey, capability, firstNonEmpty(strings.TrimSpace(task.Operation), task.Type), requestedBillingQuantity(capability, config), s.estimateTaskBilling(userID, input, capability), strings.TrimSpace(priceTierID), intent)
+	order, err := s.newBillingOrderWithPriceTier(userID, task.ID, "task:"+task.ID+":"+newID(), channelModel.ChannelID, channelModel.ModelKey, capability, kernel.FirstNonEmpty(strings.TrimSpace(task.Operation), task.Type), requestedBillingQuantity(capability, config), s.estimateTaskBilling(userID, input, capability), strings.TrimSpace(priceTierID), intent)
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +325,7 @@ func (s *Service) newUnifiedLogicalModelOrder(userID string, task *model.Task, i
 	return billing.QuoteUnified(billing.UnifiedQuoteInput{
 		ID: newID(), UserID: userID, TaskID: task.ID, IdempotencyKey: "task:" + task.ID + ":" + newID(),
 		LogicalModel: logicalModel, ChannelModel: channelModel, Pricing: pricing,
-		Capability: capability, Scene: firstNonEmpty(strings.TrimSpace(task.Operation), task.Type),
+		Capability: capability, Scene: kernel.FirstNonEmpty(strings.TrimSpace(task.Operation), task.Type),
 		Estimate: tokenEstimateToBilling(estimate), AmountMicrocredits: amount, BilledQuantity: quantity,
 		Quantity: requested, RevisionVersion: int64(revision.Version), CostTier: costTier,
 	})
@@ -421,7 +422,7 @@ func (s *Service) ReserveProxyBillingWithBody(userID string, channelID string, m
 	if strings.TrimSpace(idempotencyKey) == "" {
 		idempotencyKey = newID()
 	}
-	order, err := s.newBillingOrder(userID, "", "proxy:"+idempotencyKey, channelID, modelKey, capability, firstNonEmpty(strings.TrimSpace(scene), "system_proxy"), quantity, estimateProxyTokens(requestBody))
+	order, err := s.newBillingOrder(userID, "", "proxy:"+idempotencyKey, channelID, modelKey, capability, kernel.FirstNonEmpty(strings.TrimSpace(scene), "system_proxy"), quantity, estimateProxyTokens(requestBody))
 	if err != nil {
 		return nil, err
 	}
@@ -449,4 +450,10 @@ func (s *Service) groupTierPrices(access *userGroupAccess, item *model.ChannelMo
 		return groupPricing{}, tierCreditPrices{}, err
 	}
 	return groupTierPricesWithPolicy(policy, access, item, tier, modelKey)
+}
+
+// NewEcommerceBillingDraft assembles an order using the shared quote authority.
+func (s *Service) NewEcommerceBillingDraft(userID, runID, key, channelID, modelKey string) (*model.BillingOrder, error) {
+	intent := ModelRequestIntent{Capability: "image", Operation: "image_to_image", Inputs: map[string]int{"image": 1}, Options: map[string]any{}}
+	return s.newBillingOrderWithPriceTier(userID, runID, key, channelID, modelKey, "image", "ecommerce_agent", 1, tokenBillingEstimate{}, "", intent)
 }

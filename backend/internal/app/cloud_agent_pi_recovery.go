@@ -106,7 +106,7 @@ func (s *Service) piAgentLeaseRow(userID, runID, owner string, hydrate bool) (*m
 	if tokenErr != nil || run.Engine != "pi" || run.LeaseOwner != workerID || run.LeaseExpiresAt == nil || !run.LeaseExpiresAt.After(time.Now()) {
 		return nil, kernel.AgentLeaseLost("Pi Agent 运行租约无效")
 	}
-	session, err := s.repo.CloudAgentPiLease(userID, firstNonEmpty(run.ConversationID, run.ID))
+	session, err := s.repo.CloudAgentPiLease(userID, kernel.FirstNonEmpty(run.ConversationID, run.ID))
 	if err != nil || session.ActiveRunID != runID || session.LeaseOwner != workerID || session.LeaseExpiresAt == nil || !session.LeaseExpiresAt.After(time.Now()) || (hasEpoch && session.LeaseEpoch != expectedEpoch) {
 		return nil, kernel.AgentLeaseLost("Pi Agent 会话租约已失效")
 	}
@@ -127,7 +127,7 @@ func (s *Service) piTerminalRunAfterLeaseFailure(userID, runID, owner string) (*
 	if err != nil || ownerErr != nil || run.Engine != "pi" || run.LeaseOwner != workerID || !cloudAgentRunTerminal(run.Status) {
 		return nil, false
 	}
-	conversationID := firstNonEmpty(run.ConversationID, run.ID)
+	conversationID := kernel.FirstNonEmpty(run.ConversationID, run.ID)
 	session, _, sessionErr := s.repo.CloudAgentPiSession(userID, conversationID)
 	if sessionErr != nil || (hasEpoch && session.LeaseEpoch != expectedEpoch) {
 		return nil, false

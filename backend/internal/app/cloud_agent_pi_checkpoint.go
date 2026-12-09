@@ -162,7 +162,7 @@ func piValidateMessageCheckpoint(input PiMessageCheckpoint) (piCheckpointMessage
 func (s *Service) piCheckpointSessionEntries(userID, runID string, run *model.CloudAgentExecution, input PiMessageCheckpoint) ([]model.CloudAgentPiEntry, error) {
 	var piSessionID string
 	if len(input.SessionEntries) > 0 {
-		session, _, err := s.repo.CloudAgentPiSession(userID, firstNonEmpty(run.ConversationID, run.ID))
+		session, _, err := s.repo.CloudAgentPiSession(userID, kernel.FirstNonEmpty(run.ConversationID, run.ID))
 		if err != nil {
 			return nil, err
 		}
@@ -319,7 +319,7 @@ func (s *Service) piCheckpointNativeSkillRead(repo *repository.Repository, curre
 	}
 	if skill != nil {
 		payload["skillId"], payload["nativeName"], payload["skillName"] = skill.ID, skill.NativeName, skill.Name
-		payload["path"], payload["version"] = path, firstNonEmpty(skill.VersionLabel, skill.Version)
+		payload["path"], payload["version"] = path, kernel.FirstNonEmpty(skill.VersionLabel, skill.Version)
 	}
 	state.event(commit.runID, kind, payload)
 	return nil

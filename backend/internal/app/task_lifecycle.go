@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -51,7 +52,11 @@ func (h retryHost) DecryptInput(raw string) (string, error) {
 }
 
 func (h retryHost) RequireTaskFeatures(userID, projectID, taskType, operation, workbenchKind string, input map[string]any) error {
-	return h.service.requireTaskGenerationFeatures(userID, projectID, taskType, operation, workbenchKind, input)
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	return h.service.RequireTaskGenerationFeaturesRaw(userID, projectID, taskType, operation, workbenchKind, raw)
 }
 
 func (h retryHost) PrepareLogicalRetry(value *model.Task, input map[string]any) error {
@@ -201,3 +206,9 @@ func (s *Service) CancelTask(ctx context.Context, userID string, id string) (*mo
 func (s *Service) TaskLogs(userID string, id string) ([]model.TaskLog, error) {
 	return s.repo.TaskLogs(userID, id)
 }
+
+func (s *Service) RegisterActiveTask(id string, cancel context.CancelFunc) {
+	s.registerActiveTask(id, cancel)
+}
+func (s *Service) UnregisterActiveTask(id string) { s.unregisterActiveTask(id) }
+func (s *Service) CancelActiveTask(id string)     { s.cancelActiveTask(id) }

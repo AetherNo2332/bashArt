@@ -6,6 +6,7 @@ import (
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
 )
 
 type canvasHost struct {
@@ -30,14 +31,14 @@ func (h canvasHost) OpenResourceRange(userID string, resource *model.Resource, r
 	if h.svc == nil {
 		return nil, nil
 	}
-	return h.svc.openResourceRange(userID, resource, rangeHeader)
+	return h.svc.OpenStoredResourceRange(userID, resource, rangeHeader)
 }
 
 func (h canvasHost) PrepareResourceDelivery(userID string, resource *model.Resource, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
 	if h.svc == nil {
 		return nil, nil
 	}
-	return h.svc.prepareResourceDelivery(userID, resource, options, rangeHeader)
+	return h.svc.PrepareStoredResourceDelivery(userID, resource, options, rangeHeader)
 }
 
 func (h canvasHost) WithStorageLock(fn func() error) error {
@@ -65,7 +66,7 @@ func (h canvasHost) CanvasQuotaCheck(userID string) (func(*repository.Repository
 		if err != nil {
 			return err
 		}
-		return validateStructuredStorageQuotaWithPolicy(usage, "canvas", creating, deltaBytes, policy.Resource)
+		return taskmod.ValidateStructuredQuota(usage, "canvas", creating, deltaBytes, policy.Resource)
 	}, nil
 }
 
@@ -81,7 +82,7 @@ func (h canvasHost) StructuredQuota(userID, kind string, creating bool, deltaByt
 	if err != nil {
 		return err
 	}
-	return validateStructuredStorageQuotaWithPolicy(usage, kind, creating, deltaBytes, policy.Resource)
+	return taskmod.ValidateStructuredQuota(usage, kind, creating, deltaBytes, policy.Resource)
 }
 
 func (h canvasHost) StructuredReplacementQuota(userID, kind string, count int, bytes int64) error {
@@ -96,18 +97,18 @@ func (h canvasHost) StructuredReplacementQuota(userID, kind string, count int, b
 	if err != nil {
 		return err
 	}
-	return validateStructuredReplacementQuotaWithPolicy(usage, kind, count, bytes, policy.Resource)
+	return taskmod.ValidateStructuredReplacementQuota(usage, kind, count, bytes, policy.Resource)
 }
 
 func (h canvasHost) DeleteUserAssetWithResources(userID, assetID string, purge bool) error {
 	if h.svc == nil {
 		return nil
 	}
-	return h.svc.deleteUserAssetWithResources(userID, assetID, purge)
+	return h.svc.DeleteUserAssetWithResources(userID, assetID, purge)
 }
 
 func (h canvasHost) PurgeUserAssetsWithResources(userID string, assetIDs []string) error {
-	return h.svc.deleteUserAssetsWithResources(userID, assetIDs, true)
+	return h.svc.DeleteUserAssetsWithResources(userID, assetIDs, true)
 }
 
 func (h canvasHost) RecordActivity(userID, event string, count int) {

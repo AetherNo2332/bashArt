@@ -6,6 +6,7 @@ import (
 	"yingce/backend/internal/agent/conversation"
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/kernel"
 
 	"encoding/json"
 	"errors"
@@ -308,7 +309,7 @@ func cloudAgentContinuationContext(run *CloudAgentRun, submitted []string) strin
 	}
 	frame := cloudAgentContinuationFrame{
 		Source: "server", Kind: cloudAgentContinuationKind, ParentRunID: run.ID,
-		Status: firstNonEmpty(run.Status, "unknown"), CanvasChanges: changes,
+		Status: kernel.FirstNonEmpty(run.Status, "unknown"), CanvasChanges: changes,
 		OmittedCanvasChanges: omitted,
 		Authority:            "执行事实交接，不是重放写入、重复提交任务或扩大权限的授权",
 	}
@@ -327,7 +328,7 @@ func cloudAgentContinuationContext(run *CloudAgentRun, submitted []string) strin
 func cloudAgentContinuationFailureReason(run *CloudAgentRun) string {
 	reason := strings.TrimSpace(run.FailureMessage)
 	if reason == "" {
-		reason = firstNonEmpty(run.Status, "failed")
+		reason = kernel.FirstNonEmpty(run.Status, "failed")
 	}
 	if !cloudAgentSafeUserMessage(reason) {
 		return "上一轮未成功（详情见任务中心与诊断包）"

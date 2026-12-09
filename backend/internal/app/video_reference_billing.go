@@ -51,7 +51,7 @@ func (s *Service) measureReferenceVideoMillis(userID string, raw any) (int64, er
 			return 0, BadAuthRequest(fmt.Sprintf("第 %d 个参考视频不存在或尚未就绪，无法测量时长", index+1))
 		}
 		// probeStoredResourceMedia 自带 ffprobe 超时和远程读取看门狗。
-		info, probeErr := s.probeStoredResourceMedia(context.Background(), resource)
+		info, probeErr := s.ProbeStoredResourceMedia(context.Background(), resource)
 		if probeErr != nil || info.DurationMs <= 0 {
 			return 0, BadAuthRequest(fmt.Sprintf("第 %d 个参考视频时长无法测量，暂不能按秒计费提交，请重新上传后再试", index+1))
 		}

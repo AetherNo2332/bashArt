@@ -100,7 +100,9 @@ func TestDeleteLocalResourceObjectRemovesOnlyResourceDirectoryFile(t *testing.T)
 	if err := os.WriteFile(resourcePath, []byte("image"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	service := &Service{dataDir: dataDir}
+	service := newResourceTestService(t)
+	service.dataDir = dataDir
+	injectResourceTestRuntime(t, service)
 	if err := service.deleteLocalResourceObject("users/user-1/image/asset.png"); err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +543,7 @@ func newResourceDeletionTestService(t *testing.T) (*Service, *gorm.DB, string) {
 		t.Fatal(err)
 	}
 	dataDir := t.TempDir()
-	svc := New(repository.New(db), dataDir)
+	svc := injectResourceTestRuntime(t, New(repository.New(db), dataDir))
 	startDeletionTestWorkers(t, svc)
 	return svc, db, dataDir
 }

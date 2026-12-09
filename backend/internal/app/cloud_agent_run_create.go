@@ -441,7 +441,7 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 	outputTokens := s.cloudAgentContextBudgetForRequest(req).MaxOutputTokens
 	input := map[string]any{"mode": "text", "prompt": req.Prompt, "textHistory": draft.history, "textOptions": map[string]any{"stream": true, "thinking": cloudAgentReasoningEnabled(draft.policy.ReasoningMode), "maxOutputTokens": outputTokens}, "cloudAgent": draft.state,
 		"agentRequests": map[string]any{"canonical": draft.canonical},
-		"config":        map[string]any{"channelId": req.ChannelID, "channelModelKey": req.ChannelModelKey, "model": firstNonEmpty(req.ChannelModelKey, req.Model), "systemPrompt": draft.system}}
+		"config":        map[string]any{"channelId": req.ChannelID, "channelModelKey": req.ChannelModelKey, "model": kernel.FirstNonEmpty(req.ChannelModelKey, req.Model), "systemPrompt": draft.system}}
 	// Pi 是唯一引擎：不再有 legacy 开关，也不保留双引擎共存分支。
 	// 根任务仍然携带完整信封（system/canonical/权限/预算），Node worker 领取后独立驱动循环。
 	input["agentEngine"] = "pi"

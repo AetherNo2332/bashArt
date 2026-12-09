@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	dramadomain "yingce/backend/internal/drama"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/production"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/timeline"
@@ -35,7 +36,7 @@ func (s *Service) dramaReferenceImages(userID string, images []model.DramaRefere
 			continue
 		}
 		seen[id] = true
-		result = append(result, model.DramaReferenceImage{ResourceID: id, Name: truncateRunes(firstNonEmpty(strings.TrimSpace(image.Name), "自定义参考图"), 120)})
+		result = append(result, model.DramaReferenceImage{ResourceID: id, Name: truncateRunes(kernel.FirstNonEmpty(strings.TrimSpace(image.Name), "自定义参考图"), 120)})
 	}
 	return result, nil
 }

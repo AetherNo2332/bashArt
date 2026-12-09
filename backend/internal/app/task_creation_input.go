@@ -1,9 +1,12 @@
 package app
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"strings"
+	"yingce/backend/internal/ecommerceagent"
 
 	taskmod "yingce/backend/internal/task"
 )
@@ -207,11 +210,23 @@ func (s *Service) prepareEcommerceTaskModel(req CreateTaskRequest, normalizedInp
 			if settingErr != nil {
 				return settingErr
 			}
+			raw, encodeErr := json.Marshal(normalizedInput)
+			if encodeErr != nil {
+				return encodeErr
+			}
+			ref := setting.VisionRef()
 			if stage == "planning" {
-				if !ecommerceTaskUsesModel(setting.planningRef(), req.LogicalModelID, normalizedInput) {
+				ref = setting.PlanningRef()
+			}
+			usesModel, matchErr := ecommerceagent.TaskUsesModel(ref, req.LogicalModelID, raw)
+			if matchErr != nil {
+				return matchErr
+			}
+			if stage == "planning" {
+				if !usesModel {
 					return InvalidModelSelection("电商 Agent 策划模型已由管理员更新，请刷新页面后重试")
 				}
-			} else if !ecommerceTaskUsesModel(setting.visionRef(), req.LogicalModelID, normalizedInput) {
+			} else if !usesModel {
 				return InvalidModelSelection("电商 Agent 识图模型已由管理员更新，请刷新页面后重试")
 			}
 			// 工作台走通用任务队列，阶段思考意图同模型一样由后台配置决定，不能信任客户端覆盖。
@@ -228,4 +243,30 @@ func (s *Service) prepareEcommerceTaskModel(req CreateTaskRequest, normalizedInp
 		}
 	}
 	return nil
+}
+
+func (h creationHost) PrepareEcommerceWorkbench(userID string, input map[string]any, prompt string) (string, error) {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return "", err
+	}
+	updated, raw, err := h.service.PrepareWorkbenchTask(userID, raw, prompt)
+	if err != nil {
+		return "", err
+	}
+	var values map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&values); err != nil {
+		return "", err
+	}
+	values, err = taskmod.NormalizeInput(values)
+	if err != nil {
+		return "", err
+	}
+	clear(input)
+	for key, value := range values {
+		input[key] = value
+	}
+	return updated, nil
 }

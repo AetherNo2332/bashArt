@@ -10,6 +10,12 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	"yingce/backend/internal/assets"
+	"yingce/backend/internal/assets/resource"
+	"yingce/backend/internal/ecommerceagent"
+	agentapp "yingce/backend/internal/ecommerceagent/application"
+	catalogapp "yingce/backend/internal/ecommercecatalog/application"
+	"yingce/backend/internal/storage"
 	"yingce/backend/internal/task/runtime"
 
 	"yingce/backend/internal/access/modelaccess"
@@ -51,7 +57,22 @@ type ShortplayService = shortplay.Service
 type ArkRuntime = ark.Service
 type ResponseInterceptionService = responseinterception.Service
 
+type ResourceService = resource.Service
+type StorageApplication = storage.Application
+type LegacyStorageMigrator = assets.LegacyStorageMigrator
+type EcommerceCatalogRuntime = catalogapp.Runtime
+type EcommerceCreativeApplication = ecommerceagent.CreativeApplication
+type EcommerceAgentRuntime = agentapp.Runtime
+
 type Service struct {
+	*ResourceService
+	*StorageApplication
+	*LegacyStorageMigrator
+	*EcommerceCatalogRuntime
+	*EcommerceCreativeApplication
+	*EcommerceAgentRuntime
+	ResourceWriterForStore   func(*repository.Repository) (*resource.Service, error)
+	EcommerceTaskHookFactory func(agentapp.BindingHook) repository.TaskCreateHook
 	*AnnouncementSupport
 	*FeedbackSupport
 	*ReferralSupport
@@ -69,18 +90,14 @@ type Service struct {
 	registrationMu           sync.Mutex
 	emailCodeMu              sync.Mutex
 	storageMu                sync.Mutex
-	storageTestMu            sync.Mutex
 	domainWorkerStarters     []func()
 	workerRuntimeMu          sync.Mutex
 	taskDispatcherWake       chan struct{}
 	geminiCacheLockMu        sync.Mutex
 	agentConflictStreak      map[string]int
-	activeStorageTests       map[string]bool
 	characterTaskMu          sync.Mutex
 	activeCancels            map[string]context.CancelFunc
 	pendingStorage           map[string]int64
-	storageStatusMu          sync.Mutex
-	storageStatusCache       map[string]storageStatusEntry
 	coordinator              *platform.Coordinator
 	platform                 *platform.Service
 	taskBillingCoordinator   *taskBillingCoordinator
@@ -256,6 +273,8 @@ func (s *Service) SetTaskControl(g taskControlGrantor) { s.taskControl = g }
 var (
 	errTaskPrincipalUnavailable = errors.New("task principal: repository is unavailable")
 	errTaskPrincipalAccount     = errors.New("task principal: active account is required")
+	ErrTaskPrincipalUnavailable = errTaskPrincipalUnavailable
+	ErrTaskPrincipalAccount     = errTaskPrincipalAccount
 )
 
 // TaskPrincipal mints the server-side principal for a task owner. It is the
@@ -295,7 +314,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 		canvasRealtime.PublishCanvasChange(change)
 	})
 	pluginRuntime, pluginRuntimeErr := newPluginRuntime(dataDir)
-	service := &Service{repo: repo, dataDir: dataDir, memoryDoc: document.New(repo), activeStorageTests: make(map[string]bool), activeCancels: make(map[string]context.CancelFunc), agentConflictStreak: make(map[string]int), taskDispatcherWake: make(chan struct{}, 1), coordinator: coordinator, runtimeErr: err, pluginRuntime: pluginRuntime, pluginRuntimeErr: pluginRuntimeErr, workerID: newID(), routeCatalogTTL: 30 * time.Second, routeCatalogMaxStale: 5 * time.Minute, routeHealthBlocked: make(map[string]time.Time), geminiCacheLocks: make(map[string]*geminiCacheKeyLock), observability: observability.NewAggregator(4096), observabilityExporter: observability.NewConfiguredExporter()}
+	service := &Service{repo: repo, dataDir: dataDir, memoryDoc: document.New(repo), activeCancels: make(map[string]context.CancelFunc), agentConflictStreak: make(map[string]int), taskDispatcherWake: make(chan struct{}, 1), coordinator: coordinator, runtimeErr: err, pluginRuntime: pluginRuntime, pluginRuntimeErr: pluginRuntimeErr, workerID: newID(), routeCatalogTTL: 30 * time.Second, routeCatalogMaxStale: 5 * time.Minute, routeHealthBlocked: make(map[string]time.Time), geminiCacheLocks: make(map[string]*geminiCacheKeyLock), observability: observability.NewAggregator(4096), observabilityExporter: observability.NewConfiguredExporter()}
 	service.agentToolWake = make(chan struct{}, 1)
 	service.agentMessageWake = make(chan struct{}, 1)
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
@@ -334,9 +353,6 @@ func (s *Service) StartWorker() {
 		start()
 	}
 	s.taskWorker().start(ctx)
-	s.startResourceDeletionWorker(ctx)
-	s.startResourceOffloadWorker()
-	s.startEcommerceSkillSyncWorker(ctx)
 	s.startDramaScheduler()
 	if s.canvasTasks != nil {
 		s.startCanvasMaterializer()
@@ -510,6 +526,10 @@ func defaultString(value string, fallback string) string {
 	return kernel.DefaultString(value, fallback)
 }
 
+func firstNonEmpty(values ...string) string {
+	return kernel.FirstNonEmpty(values...)
+}
+
 func newID() string {
 	return kernel.NewID()
 }
@@ -531,4 +551,8 @@ func (s *Service) WorkerRuntime() *platform.Worker {
 // SetDomainWorkerStarters is called by the composition root before StartWorker.
 func (s *Service) SetDomainWorkerStarters(starters ...func()) {
 	s.domainWorkerStarters = append([]func(){}, starters...)
+}
+
+func (s *Service) AddDomainWorkerStarters(starters ...func()) {
+	s.domainWorkerStarters = append(s.domainWorkerStarters, starters...)
 }

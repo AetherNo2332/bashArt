@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"yingce/backend/internal/ecommerceagent"
 
 	"github.com/gin-gonic/gin"
 
@@ -10,7 +11,7 @@ import (
 )
 
 func ecommerceAgentFailure(c *gin.Context, err error) {
-	var ae *service.EcommerceAgentError
+	var ae *ecommerceagent.Error
 	if errors.As(err, &ae) {
 		status := http.StatusBadRequest
 		if ae.Code == "INSUFFICIENT_CREDITS" {
@@ -32,9 +33,9 @@ func ecommerceAgentFailure(c *gin.Context, err error) {
 	failService(c, err)
 }
 
-func RegisterEcommerceAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerEcommerceAgentPlanningRoutes(r, svc)
-	registerEcommerceAgentStreamRoutes(r, svc)
-	registerEcommerceAgentCanvasRoutes(r, svc)
-	registerEcommerceAgentTaskRoutes(r, svc)
+func RegisterEcommerceAgentRoutes(r *gin.RouterGroup, ports EcommercePorts) {
+	registerEcommerceAgentPlanningRoutes(r, ports.AgentPlanning)
+	registerEcommerceAgentStreamRoutes(r, ports.AgentStream)
+	registerEcommerceAgentCanvasRoutes(r, ports.AgentCanvas)
+	registerEcommerceAgentTaskRoutes(r, ports.AgentTasks)
 }

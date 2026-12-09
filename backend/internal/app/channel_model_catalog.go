@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/providercatalog"
@@ -170,7 +171,7 @@ func (s *Service) FetchChannelModelCatalog(ctx context.Context, actor *model.Use
 	seen := make(map[string]bool, len(items))
 	catalog := make([]ChannelModelCatalogItem, 0, len(items))
 	for _, item := range items {
-		name := providercatalog.NormalizeModelID(firstNonEmpty(item.ID, item.Name))
+		name := providercatalog.NormalizeModelID(kernel.FirstNonEmpty(item.ID, item.Name))
 		if name == "" || seen[name] {
 			continue
 		}

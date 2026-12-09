@@ -1,8 +1,8 @@
 package app
 
 import (
-	"yingce/backend/internal/skills"
 	"fmt"
+	"yingce/backend/internal/skills"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -142,7 +142,7 @@ func piSkillFilePage(state *cloudAgentRuntime, skill *cloudAgentSkill, path stri
 	}
 	page.Path = path
 	page.cloudAgentReadBudget = state.readBudget()
-	page.NativeName, page.SkillID, page.VersionID, page.ContentHash = skill.NativeName, skill.ID, firstNonEmpty(skill.VersionID, skill.Version), skill.Hash
+	page.NativeName, page.SkillID, page.VersionID, page.ContentHash = skill.NativeName, skill.ID, kernel.FirstNonEmpty(skill.VersionID, skill.Version), skill.Hash
 	page.IsEntry = path == cloudAgentSkillEntryPath
 	if page.IsEntry {
 		page.SHA256, _, err = nativeSkillEntryDigest(cloudAgentSkill{ID: skill.ID, Name: skill.Name, NativeName: skill.NativeName, Description: skill.Description, Instruction: file.Content})
