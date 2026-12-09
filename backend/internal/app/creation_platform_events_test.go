@@ -134,7 +134,7 @@ func TestPlatformEventsExpiredCursorRequiresResync(t *testing.T) {
 		if err := f.db.Model(&model.PlatformTaskEvent{}).Where("1 = 1").Update("occurred_at_ms", time.Now().Add(-30*24*time.Hour).UnixMilli()).Error; err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.svc.PrunePlatformTaskEvents(time.Now().Add(-7 * 24 * time.Hour)); err != nil {
+		if _, err := f.svc.repo.PrunePlatformTaskEvents(time.Now().Add(-7 * 24 * time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		if got := platformCount(t, f.db, &model.PlatformTaskEvent{}, "task_id = ?", receipt.Snapshot.TaskID); got != 1 {

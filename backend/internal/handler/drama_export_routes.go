@@ -7,14 +7,9 @@ import (
 )
 
 // dramaExportService 是导出路由消费的窄接口：准备归档与按清单写出分开。
-type dramaExportService interface {
-	dramaAuth
-	dramaArchiveWriter
-	PrepareDramaJianyingDraft(userID, projectID, episodeID string, req service.DramaJianyingDraftRequest) (*service.DramaArchive, error)
-	PrepareDramaAssetPackage(userID, projectID string, req service.DramaAssetPackageRequest) (*service.DramaArchive, error)
-}
 
-func registerDramaExportRoutes(r *gin.RouterGroup, svc dramaExportService) {
+func registerDramaExportRoutes(r *gin.RouterGroup, svc DramaExportHTTPPort) {
+	r = r.Group("", step14PortGuard(svc))
 	r.POST("/dramas/:id/episodes/:episodeId/jianying-draft", func(c *gin.Context) {
 		user, err := svc.CurrentUser(sessionCookie(c))
 		if err != nil {

@@ -70,14 +70,14 @@ func bindDramaJSON(c *gin.Context, target any) error {
 	return nil
 }
 
-func registerDramaRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerDramaProjectRoutes(r, svc)
-	registerDramaLifecycleRoutes(r, svc)
-	registerDramaChapterRoutes(r, svc)
-	registerDramaEpisodeRoutes(r, svc)
-	registerDramaSegmentRoutes(r, svc)
-	registerDramaCanvasRoutes(r, svc)
-	registerDramaExportRoutes(r, svc)
-	registerDramaCastRoutes(r, svc)
-	registerDramaVoiceRoutes(r, svc)
+func registerDramaRoutes(r *gin.RouterGroup, ports DramaHTTPPorts) {
+	registerDramaProjectRoutes(r, ports.Project)
+	registerDramaLifecycleRoutes(r, ports.Lifecycle)
+	registerDramaChapterRoutes(r, ports.Chapter)
+	registerDramaEpisodeRoutes(r, ports.Episode)
+	registerDramaSegmentRoutes(r, ports.Segment)
+	registerDramaCanvasRoutes(r, ports.Canvas)
+	registerDramaExportRoutes(r, ports.Export)
+	registerDramaCastRoutes(r, ports.Cast)
+	registerDramaVoiceRoutes(r, ports.Voice)
 }

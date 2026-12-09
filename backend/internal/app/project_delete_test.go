@@ -47,7 +47,7 @@ func newProjectDeleteTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err := database.MigrateCanvasCommands(db); err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db)}, db
+	return attachProjectTestRuntime(t, &Service{repo: repository.New(db)}), db
 }
 
 func TestDeleteProjectUnlinksCanvasAndKeepsIndependentRecords(t *testing.T) {

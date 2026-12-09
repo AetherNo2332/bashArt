@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	cpapp "yingce/backend/internal/creationplatform/application"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -68,7 +69,14 @@ func (h retryHost) RequireCustomChannels(input map[string]any) error {
 }
 
 func (h retryHost) CappedRetryBillingOrder(userID string, value *model.Task, input map[string]any) (*model.BillingOrder, error) {
-	return h.service.cappedRetryBillingOrder(userID, value, input)
+	order, err := h.service.taskBillingOrder(userID, value, input)
+	if err != nil {
+		return nil, err
+	}
+	if h.service.CreationGeneration == nil {
+		return nil, cpapp.ErrApplicationUnavailable
+	}
+	return order, h.service.CreationGeneration.ApplyRetryCap(userID, value, order)
 }
 
 func (h retryHost) ActiveTaskLimit() (int, error) {
@@ -80,7 +88,7 @@ func (h retryHost) ActiveTaskLimit() (int, error) {
 }
 
 func (h retryHost) EnsureProjectActive(userID, projectID string) error {
-	return h.service.ensureTaskProjectActive(userID, projectID)
+	return h.service.ProjectRuntime.EnsureTaskProjectActive(userID, projectID)
 }
 
 func (h retryHost) CheckRetryEligibility(orderID string) error {

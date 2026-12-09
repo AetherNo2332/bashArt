@@ -43,6 +43,7 @@ func creationTestServiceOnDatabase(t *testing.T, db *gorm.DB) (*Service, *gorm.D
 	injectFinanceTestRuntime(t, s)
 	injectModelTestRuntime(t, s)
 	s.SetTaskControl(testTaskControlGrantor{})
+	injectCanvasCreationTestRuntime(t, s)
 	t.Cleanup(func() {
 		_ = sqlDB.Close()
 	})
@@ -223,7 +224,7 @@ func TestCreationConcurrentExecuteChargesOnceAndRollback(t *testing.T) {
 
 func TestCreationCanvasScopeAndStableCreate(t *testing.T) {
 	s, _, id, guard := creationTestService(t)
-	ops := []CreationCanvasOp{{Type: "add_node", ID: "node", NodeType: "text", Title: "计划", Position: map[string]any{"x": float64(0), "y": float64(0)}, Metadata: map[string]any{"content": "已批准"}}}
+	ops := []CreationCanvasOp{{Type: "add_node", ID: "node", NodeType: "text", Title: "计划", Position: creationTestRaw(map[string]any{"x": float64(0), "y": float64(0)}), Metadata: creationTestRaw(map[string]any{"content": "已批准"})}}
 	if _, err := s.ChangeCreationRun("user", id, "proposal-approve", CreationRequest{CreationGuard: guard, Revision: 2, ProposalVersion: 1, Proposal: json.RawMessage(`{"title":"计划"}`), Ops: ops}); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +288,7 @@ func TestCreationResultWritesOnlyBoundResources(t *testing.T) {
 
 func TestCreationApprovedUpdateDoesNotOverwriteLaterManualEdit(t *testing.T) {
 	before := map[string]any{"id": "canvas", "nodes": []any{map[string]any{"id": "n", "type": "text", "title": "before", "metadata": map[string]any{"content": "original"}}}, "connections": []any{}}
-	ops := []CreationCanvasOp{{Type: "update_node", ID: "n", Metadata: map[string]any{"content": "approved"}}}
+	ops := []CreationCanvasOp{{Type: "update_node", ID: "n", Metadata: creationTestRaw(map[string]any{"content": "approved"})}}
 	raw, _ := json.Marshal(before)
 	baseline, err := creationApprovalBaseline(string(raw), ops)
 	if err != nil {
@@ -307,7 +308,7 @@ func TestCreationApprovedUpdateDoesNotOverwriteLaterManualEdit(t *testing.T) {
 
 func TestCreationMediaScopeRejectsChangedModelSpecAndReferences(t *testing.T) {
 	now := time.Now()
-	ops := []CreationCanvasOp{{Type: "add_node", ID: "v", NodeType: "video", Metadata: map[string]any{"prompt": "短片", "model": "managed-video", "size": "9:16", "seconds": "15", "referenceNodeIds": []any{"ref"}}}}
+	ops := []CreationCanvasOp{{Type: "add_node", ID: "v", NodeType: "video", Metadata: creationTestRaw(map[string]any{"prompt": "短片", "model": "managed-video", "size": "9:16", "seconds": "15", "referenceNodeIds": []any{"ref"}})}}
 	b, _ := json.Marshal(ops)
 	run := &model.CreationRun{CanvasID: "canvas", Status: "running", ApprovedProposalVersion: 1, ApprovedProposalHash: "hash", ApprovedOperationsJSON: string(b), ApprovedAt: &now}
 	request := CreateTaskRequest{Type: "canvas_video", ProjectID: "canvas", Prompt: "短片", Model: "managed-video", Input: map[string]any{"nodeId": "v", "config": map[string]any{"size": "9:16", "videoSeconds": "15"}, "referenceImages": []any{map[string]any{"id": "ref"}}}}

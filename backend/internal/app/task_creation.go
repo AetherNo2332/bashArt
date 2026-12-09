@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/billing"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
@@ -131,14 +132,6 @@ func (h creationHost) PrepareEcommerceModel(input map[string]any) error {
 	return h.service.prepareEcommerceTaskModel(h.req, input)
 }
 
-func (h creationHost) PrepareVideoProcessing(userID string, input map[string]any) (*taskmod.VideoProcessing, error) {
-	processing, err := h.service.prepareVideoProcessingTask(userID, input)
-	if err != nil || processing == nil {
-		return nil, err
-	}
-	return &taskmod.VideoProcessing{Prompt: processing.Prompt}, nil
-}
-
 func (h creationHost) ValidatePromptMentions(userID, taskType, prompt string, input map[string]any) error {
 	return h.service.validateTaskPromptMentions(userID, taskType, prompt, input)
 }
@@ -199,7 +192,7 @@ func (h creationHost) RequireStorageCapacity(userID, taskType string) error {
 }
 
 func (h creationHost) EnsureProjectActive(userID, projectID string) error {
-	return h.service.ensureTaskProjectActive(userID, projectID)
+	return h.service.ProjectRuntime.EnsureTaskProjectActive(userID, projectID)
 }
 
 // taskRuleError 把 task 的业务拒绝映射回既有 AppError，HTTP 状态与 reason 不变。
@@ -580,7 +573,7 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 	if priceTier == nil {
 		priceTier = logicalmodel.PriceTierForIntent(*channelModel, intent, pricingSpecs...)
 	}
-	if priceTier == nil || !ValidatePriceTierPrice(priceTier, channelModel.Capability, channelModel.Protocol) {
+	if priceTier == nil || !billing.ValidatePriceTierPrice(priceTier, channelModel.Capability, channelModel.Protocol) {
 		return input, ModelPriceNotConfigured("指定的模型未配置当前规格的有效价格")
 	}
 

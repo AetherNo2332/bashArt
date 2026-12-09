@@ -165,3 +165,70 @@ VM3 已统一格式化改动 Go 文件；提交前 `step14-vet-pre6.log` 与 `st
 只读复核发现并修复两项提前捕获 nil receiver：组合根改为先注入模型 Runtime 再构造电商，资源补传的日志回调改为调用时解析日志实例；渠道 Runtime 构造拒绝缺少密钥、策略、配额、备注回调的依赖。渠道专用目录直接读取原 channel-only 投影，不额外查询历史可用性。旧测试按真实领域实例、仓储与 Raw API 适配，未降低断言。
 
 禁止 push。handler/server/agent/canvas/app 业务测试、PostgreSQL/SIGTERM 继续按要求延后；管理员权限、CAS/事务回滚、错误 identity、JSON 数字精度、路由缓存与重试、设置迁移及后台生命周期仍待最终统一验收。app 测试包曾因内存限制在编译阶段被系统终止，之后使用 `GOMEMLIMIT=1300MiB GOGC=40` 完成全仓 vet；不将编译检查视作业务验收。
+
+## Step 15：画布、创作、短剧、项目与外观媒体领域续批
+
+2026-12-10，基点 `3bb84aa6e`，沿用共享工作树。本次文档记录源文件和端口迁移及基线静态同步；主线程仍在编译集成，未据此宣布最终架构检查或构建通过。
+
+| 消费面 | 规则与状态归属 | 组合根与宿主边界 |
+| --- | --- | --- |
+| 画布命令、实时输出、分镜拆分与任务提交 | `canvas/application` | `step15_canvas_*`；显式注入命令、任务、输出与实时运行实例，保留原授权、保存与事务回调 |
+| 创作平台提交、结果处理与工作台 | `creationplatform/application` | `step15_creation_*`；订单、计费记录、任务和短剧绑定在宿主原事务提交，敏感输入保护沿用所属 generation 链路 |
+| 短剧模型与脚本、角色、片段、媒体编排、导出与尾帧 | `drama` application/runtime | `step15_drama_*`；窄 Store、任务提交和事务端口，共享原 Worker 与控制绑定权威 |
+| 项目、素材图片、角色与工作台/工作流 | `project/application` | `step15_project_*`；权限、资源与配额事实由窄端口提供，组合根绑定仓储事务 |
+| 外观、头像、Live2D、更新资源与绘图 | `appearance` runtime/drawing | `step15_appearance_runtime.go`；能力包通过资源与配置事实工作，后台引用 DTO 在组合根转换 |
+| 视频播放转码、处理与媒体计费 | `transcode` playback、`provider/videoprocessing`、`billing` media | `step15_media_runtime.go`；探测、模型、存储及计费事实显式注入，动态输入使用 Raw/UseNumber 边界 |
+| 最后 12 处具体 Service 的 HTTP 声明 | handler 自有消费端口 | `step15_http_ports.go` 及 creation/project/drama HTTP 适配；请求绑定与响应 JSON 在边界转换 |
+
+### 源删除与基线同步
+
+静态盘点 `backend/internal/app/` 的非测试 Go 文件：原清单 210，当前磁盘 168，恰好删除 42 个旧路径，没有清单外新增生产源。按所属组列出删除源：
+
+- 外观与媒体 8：`appearance.go`、`appearance_avatar_bundle.go`、`appearance_live2d.go`、`appearance_updates.go`、`drawing_engine.go`、`video_processing.go`、`video_reference_billing.go`、`video_transcode.go`。
+- 画布 6：`canvas_command_runtime.go`、`canvas_emotion_output.go`、`canvas_mutation_receipt_cleanup.go`、`canvas_realtime.go`、`canvas_storyboard_split.go`、`canvas_task_submitter.go`。
+- 创作 4：`creation.go`、`creation_canvas.go`、`creation_platform.go`、`creation_platform_billing.go`。
+- 短剧 18：`drama_actions.go`、`drama_canvas.go`、`drama_cast_actions.go`、`drama_editing.go`、`drama_export.go`、`drama_export_jianying.go`、`drama_media_actions.go`、`drama_model_image.go`、`drama_models.go`、`drama_orchestrator.go`、`drama_read.go`、`drama_reference_controls.go`、`drama_segment_video.go`、`drama_segments.go`、`drama_service.go`、`drama_tail_worker.go`、`drama_task_persistence.go`、`drama_video_resources.go`。
+- 项目 6：`project.go`、`project_asset.go`、`project_asset_image.go`、`project_character.go`、`project_workbench_read.go`、`project_workflow.go`。
+
+本批 JSON 仅作以下收紧：
+
+- `app_shrink_baseline.json`：210 → 168，仅删除上述 42 个已不存在路径，与磁盘清单逐项相等。
+- `handler_service_ratchet.json`：12 → 0。按 handler 生产源实际导入别名进行语法树静态检查，未检出 `internal/service` 的具体 `Service` 类型引用；该结果不能替代 VM3 架构守卫。
+- `baseline.json`：292 → 262。删除 27 条所属旧 app 源已消失的额度，以及 `RegisterAppearanceRoutes`、`registerProjectUnitRoutes`、`registerProjectWorkflowRoutes` 的 3 条旧 lines 额度；现入口函数体分别为 8、6、6 行，子注册组均低于 120 行（当前静态最大 103 行，最终以 VM3 格式化及扫描计数为准）。保留项的 id、max、reason 原值不变。
+- `capability_dependency_baseline.json` 64 条、`media_ingest_baseline.json` 8 条及 `baseline-moves.json` 18 条保持原样。未新增/迁移额度，未改守卫；未凭旧源删除推断历史迁移映射失效。其余改善项待下一轮真实 guard 日志逐项核对。
+
+### guard-pre2 日志核对
+
+已逐条核对主线程拉回的 `.local/step15-guard-pre2.log`：该快照报告 46 个阻断 finding（30 条普通 stale、12 条 handler ratchet stale、4 条新 complexity），另有 app 清单中 42 个旧路径的 stale advisory；原扫描 exit status 1。30 条普通 stale 与本批已删除额度集合完全相等，12 条 handler stale 也与已清零集合完全相等，当前清单仍逐项匹配磁盘 168 个生产源，因此本轮没有额外可删除条目。日志未出现新的 O3 finding。
+
+四条新复杂度分别为 `step15CanvasSubmitter.Commit`（21）、`step15CanvasSubmitter.Prepare`（25）、`OutputProcessor.PrepareCanvasTaskOutput`（22）、`StoryboardApplication.PrepareStoryboardSplit`（22），阈值均为 20，由 canvas worker 修源码，不建立额度。源文件仍在变动，不能将本次 stale 消除推算为架构通过，须由主线程对完整最新快照重跑。
+
+### guard-pre3 阶段回执与文档冻结
+
+VM3 `guard-pre3` 的 architecture、baseline、workspace 三项及全仓 `build7` 均 exit 0；canvas/creation/drama 与 cmd/server 的定向 vet 也已 exit 0。此为当前快照的阶段结果，未据此认定最终快检完成。全仓 `vet-pre3` 暴露旧短剧私有测试类型和 Workbench fixture 接线缺口，由对应 owner 修复中。
+
+基线与版本文档写集至此正式冻结并交还 main。当前收紧值仍为 app 168、handler ratchet 0、普通 baseline 262，O3 64、媒体摄取 8、历史迁移映射 18；后续源变更及最终提交须由主线程完成统一快检、版本哈希刷新和回执回填。最终快检待验，业务验收继续按既定安排暂停。
+
+### 版本、验证状态与待验边界
+
+已先运行 `node scripts/changelog.mjs` 预览。它仅包含已提交的 Step14 记录，不能生成当前未提交 Step15 的完整变更说明，因此保留历史并单独写入本批说明。`VERSION` 与最新 CHANGELOG 标题暂记 `v1.8.3(3bb84aa)`，表示当前施工基点；主线程完成本地提交后须按项目流程刷新哈希，并复核最终提交。
+
+本 worker 仅执行静态盘点、语法树检查、JSON 解析、额度单调性/原值比对、文档检查和 Node changelog 检查；不运行 Go、gofmt、SSH、业务测试、commit 或 push。主线程独占 VM3，仍需对最终快照统一格式化并执行 architecture/check-baseline/vet/build。本批不记录未经最终日志确认的通过结论。
+
+业务测试继续暂停。最终统一验收须覆盖 JSON 大整数/空值、HTTP/SSE 与错误 identity、同事务任务/订单/计费/短剧控制绑定及回滚、资源归属与 Range/公开资源交付、nil/typed nil 拒绝，以及共享锁、缓存与 Worker 的启动/停止权威。测试构造与兼容 helper 已随领域迁移适配，是否编译及断言实际成立由后续 VM3 结果确认。
+
+### Step 18 的组合验收前置
+
+部分 handler 集成 fixture 仍以裸 `service.New` 构造，尚未安装迁出域；本批端口类型适配不能证明其业务路径已就绪。最终验收须在首次领域调用及 Worker 启动前补齐生产同型 bootstrap，保留原权限、幂等、资源交付、事务和重启断言。具体消费族及 fixture 函数已列在工作区 `.local/step15-handler-fixture-debt.md`，不得用跳过测试或把缺依赖的拒绝响应改成预期成功来消除此债务。
+
+组合复核另发现 `service.New` 的配置仓储副本与 cmd 原始仓储分离：通知器和结构化额度钩子只在副本上，原始对象被传入新 canvas/content runtime。本批统一使用已配置的宿主仓储；事务适配继续继承调用方原事务，不切换到根仓储。
+
+### 最终提交前集成结果
+
+VM3 全仓 `vet-pre12` exit 0，旧私有类型、Raw DTO 索引、同名项目方法及 workbench 端口缺口均已收口。跨版本扫描 `guard-pre4` exit 0；全仓 `build7` exit 0。357 个改动 Go 文件已在 VM3 统一格式化并拉回，本地 `git diff --check` 与 changelog 检查通过。上述均为提交前证据；提交后仍须按 HEAD 完成完整快速必检。
+
+### Step 15 提交验证
+
+实现提交 `236a314b606416bd9f8a23cc80d0d35ed9bafcb1` 已在 VM3 通过全部快速必检：改动 Go 文件 gofmt 清单为空；architecture 5.003s、check-architecture-baseline 0.315s；`--base origin/main` 5.861s；全仓 `go vet -p 4` 7.545s；全仓 `go build -p 4` 62.964s。日志 `/dev/shm/pr9-composition-guard-20261209/logs/step15-final-236a314b6.log` 末尾为 `ALL_QUICK_CHECKS_PASS`。本批无 push，业务回归与 PostgreSQL/SIGTERM 验收按政策暂停。
+
+VERSION 与 CHANGELOG 最新标题记录实现提交 `236a314`；本次回填记录形成的最终 HEAD 还需重复同套快速必检，最终回执另附精确提交和日志，不将提交前预检代替最终结果。

@@ -39,12 +39,12 @@ func recordTaskWritebackDiagnostic(task *model.Task, nodeID, outcome, reason str
 	taskmod.RecordWritebackDiagnostic(task, nodeID, outcome, reason, cause, cloudAgentSafeToolError)
 }
 
-func estimateArkVideoTokens(input map[string]any) tokenBillingEstimate {
+func estimateArkVideoTokens(input map[string]any) billing.TokenEstimate {
 	detail, err := billing.EstimateArkVideoTokenUsage(input)
 	if err != nil {
-		return tokenBillingEstimate{Err: err}
+		return billing.TokenEstimate{Err: err}
 	}
-	return tokenBillingEstimate{OutputTokens: detail.ReservedTokens, Video: detail}
+	return billing.TokenEstimate{OutputTokens: detail.ReservedTokens, Video: detail}
 }
 
 // 任务终态的业务策略归 internal/taskruntime 所有；这里保留既有调用点的
@@ -86,7 +86,7 @@ func (a serviceRuntimeAdapter) AudioOutputDurationMs(task model.Task) (int64, er
 }
 
 func (a serviceRuntimeAdapter) SettleVideoProcessingBilling(task model.Task, providerRequestID string) (bool, error) {
-	return a.s.settleVideoProcessingBilling(task, providerRequestID)
+	return a.s.VideoProcessingRuntime.SettleVideoProcessingBilling(task, providerRequestID)
 }
 
 func newTaskTerminalCoordinator(s *Service) *taskTerminalCoordinator {

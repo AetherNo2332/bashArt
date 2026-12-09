@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"testing"
+	projectapp "yingce/backend/internal/project/application"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -30,7 +31,7 @@ func newProjectAssetLinkTestService(t *testing.T) (*Service, *gorm.DB) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db)}, db
+	return attachProjectTestRuntime(t, &Service{repo: repository.New(db)}), db
 }
 
 // TestLinkProjectAssetCreatesAssetFromUploadedResource 覆盖媒体导入场景：
@@ -55,11 +56,11 @@ func TestLinkProjectAssetCreatesAssetFromUploadedResource(t *testing.T) {
 		}
 	}
 
-	summary, err := service.LinkProjectAsset("user-1", "project-1", LinkProjectAssetRequest{
+	summary, err := service.LinkProjectAsset("user-1", "project-1", projectapp.LinkProjectAssetRequest{
 		AssetID:  "resource-1",
 		Category: "",
 		Title:    "开场.mp4",
-		Source:   AssetSourceCanvas,
+		Source:   projectapp.AssetSourceCanvas,
 	})
 	if err != nil {
 		t.Fatalf("LinkProjectAsset: %v", err)
@@ -78,7 +79,7 @@ func TestLinkProjectAssetCreatesAssetFromUploadedResource(t *testing.T) {
 	if asset.Category != model.AssetCategoryMaterial {
 		t.Errorf("asset.Category = %q, want material", asset.Category)
 	}
-	if summary.Source != AssetSourceCanvas {
+	if summary.Source != projectapp.AssetSourceCanvas {
 		t.Errorf("summary.Source = %q, want canvas", summary.Source)
 	}
 	var payload struct {
@@ -89,7 +90,7 @@ func TestLinkProjectAssetCreatesAssetFromUploadedResource(t *testing.T) {
 	if err := json.Unmarshal([]byte(asset.PayloadJSON), &payload); err != nil {
 		t.Fatalf("payload unmarshal: %v", err)
 	}
-	if payload.Data.Source != AssetSourceCanvas {
+	if payload.Data.Source != projectapp.AssetSourceCanvas {
 		t.Errorf("payload.source = %q, want canvas", payload.Data.Source)
 	}
 	if _, err := assetFromJSON("user-1", json.RawMessage(asset.PayloadJSON)); err != nil {
@@ -106,7 +107,7 @@ func TestLinkProjectAssetMissingResourceKeepsFailingClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := service.LinkProjectAsset("user-2", "project-2", LinkProjectAssetRequest{
+	if _, err := service.LinkProjectAsset("user-2", "project-2", projectapp.LinkProjectAssetRequest{
 		AssetID: "no-such-resource",
 	}); err == nil {
 		t.Fatal("LinkProjectAsset succeeded for missing resource, want error")

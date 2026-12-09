@@ -8,6 +8,7 @@ import (
 	"os"
 	"testing"
 	"time"
+	projectapp "yingce/backend/internal/project/application"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -44,14 +45,14 @@ func testStructuredProjectNameConflict(t *testing.T, service *Service, db *gorm.
 		t.Fatal(err)
 	}
 
-	request := CreateProjectRequest{Name: "同名短剧", Description: "原项目内容"}
-	first, err := service.CreateProject("user-1", request)
+	request := projectapp.CreateProjectRequest{Name: "同名短剧", Description: "原项目内容"}
+	first, err := service.ProjectRuntime.CreateProject("user-1", request)
 	if err != nil {
 		t.Fatalf("create initial project: %v", err)
 	}
 
 	request.Description = "重复请求的内容"
-	_, err = service.CreateProject("user-1", request)
+	_, err = service.ProjectRuntime.CreateProject("user-1", request)
 	var conflict *AppError
 	if !errors.As(err, &conflict) {
 		t.Fatalf("duplicate project error = %v, want AppError", err)
@@ -70,11 +71,11 @@ func testStructuredProjectNameConflict(t *testing.T, service *Service, db *gorm.
 	if err := db.Model(&model.WorkflowInstance{}).Where("project_id = ?", first.ID).Count(&workflowCount).Error; err != nil || workflowCount != 1 {
 		t.Fatalf("workflow count = %d, error = %v", workflowCount, err)
 	}
-	if _, err := service.CreateProject("user-2", request); err != nil {
+	if _, err := service.ProjectRuntime.CreateProject("user-2", request); err != nil {
 		t.Fatalf("same name for another user: %v", err)
 	}
 	request.Name = "同名短剧（2）"
-	if _, err := service.CreateProject("user-1", request); err != nil {
+	if _, err := service.ProjectRuntime.CreateProject("user-1", request); err != nil {
 		t.Fatalf("retry with a new name: %v", err)
 	}
 }
@@ -116,5 +117,5 @@ func newProjectNameConflictPostgresService(t *testing.T) (*Service, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db)}, db
+	return attachProjectTestRuntime(t, &Service{repo: repository.New(db)}), db
 }

@@ -151,6 +151,7 @@ func injectFinanceTestRuntime(t *testing.T, svc *Service) *Service {
 	if svc.dataDir == "" {
 		svc.dataDir = t.TempDir()
 	}
+	injectStep15MediaTestRuntime(t, svc)
 	runtime, err := newFinanceTestRuntime(svc.repo, svc)
 	if err != nil {
 		t.Fatal(err)

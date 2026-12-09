@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+	cpapp "yingce/backend/internal/creationplatform/application"
 	taskmod "yingce/backend/internal/task"
 
 	"gorm.io/gorm"
@@ -65,7 +66,7 @@ func agentMessageError(err error) error {
 	case errors.Is(err, errAgentQuestionStale):
 		return &kernel.AppError{Status: 409, Code: 409, Reason: "agent_question_stale", Message: err.Error()}
 	case errors.Is(err, repository.ErrCreationConflict):
-		return creationConflict(err.Error())
+		return cpapp.CreationConflict(err.Error())
 	case errors.Is(err, repository.ErrAgentMessageQueueFull), errors.Is(err, repository.ErrAgentMessageStorageLimit):
 		return QuotaExceeded(err.Error())
 	default:
@@ -440,7 +441,7 @@ func (s *Service) UpdateAgentQueuedMessage(userID, conversationID, id string, in
 					return err
 				}
 				if reason := frozen.newRunReason(request, false); reason != "" {
-					return creationConflict(reason)
+					return cpapp.CreationConflict(reason)
 				}
 				if utf8.RuneCountInString(row.Prompt) > cloudAgentInterjectionMaxRunes {
 					return BadAuthRequest("插话内容超过 4000 字")

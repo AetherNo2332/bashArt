@@ -2,15 +2,19 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"strings"
+	"time"
 	"yingce/backend/internal/logicalmodel"
 
 	"yingce/backend/internal/agent/queue"
 	cp "yingce/backend/internal/creationplatform"
+	cpapp "yingce/backend/internal/creationplatform/application"
 	agentapp "yingce/backend/internal/ecommerceagent/application"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
@@ -72,12 +76,50 @@ func (s *Service) submitTaskThroughPlatform(userID string, req CreateTaskRequest
 	if req.admission == nil && (strings.HasPrefix(req.Operation, "cloud_agent") || req.Input["cloudAgent"] != nil) {
 		return nil, BadAuthRequest("Agent 任务必须通过 Agent 接口创建")
 	}
+	if s.CreationGeneration == nil {
+		return nil, cpapp.ErrApplicationUnavailable
+	}
+	fingerprint, err := taskSubmissionFingerprint(req)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(req.Input)
+	if err != nil {
+		return nil, err
+	}
 	metadata, _ := req.Input["metadata"].(map[string]any)
 	nodeID := stringValue(metadata["nodeId"])
-	task, _, err := (&creationPlatform{s: s}).submitResolved(adapterSubmission{
-		UserID:  userID,
-		Key:     key,
-		TaskReq: req,
+	task, _, err := s.CreationGeneration.SubmitResolved(cpapp.ResolvedSubmission{
+		UserID:      userID,
+		Key:         key,
+		Fingerprint: fingerprint,
+		Request: cpapp.TaskRequest{
+			ProjectID: req.ProjectID, Type: req.Type, Operation: req.Operation, Prompt: req.Prompt,
+			Provider: req.Provider, Model: req.Model, LogicalModelID: req.LogicalModelID, RouteKind: req.RouteKind,
+			IdempotencyKey: req.IdempotencyKey, ClientOperationID: req.ClientOperationID,
+			Input: raw, TraceID: req.TraceID, RequestID: req.RequestID, WorkbenchKind: req.workbenchKind,
+		},
+		Prepare: func() (cpapp.PreparedTask, error) {
+			// Copy the actual request, not its JSON projection: admission, control,
+			// transaction hooks and lock ownership are process-local authority.
+			original := req
+			prepared := &creationTaskPreparation{}
+			if req.creationPrepare != nil {
+				prepared.PinnedRoute = req.creationPrepare.PinnedRoute
+			}
+			original.creationPrepare = prepared
+			value, err := s.CreateTask(userID, original)
+			if err != nil {
+				return cpapp.PreparedTask{}, err
+			}
+			return cpapp.PreparedTask{Task: value, Order: prepared.Order, Routed: prepared.Routed,
+				PinnedRoute: prepared.PinnedRoute, ChannelID: prepared.ChannelID,
+				ChannelModelID: prepared.ChannelModelID, ChannelModel: prepared.ChannelModel,
+				ChannelUpdatedAt: prepared.ChannelUpdatedAt, ModelUpdatedAt: prepared.ModelUpdatedAt}, nil
+		},
+		Commit: func(task *model.Task, order *model.BillingOrder, record *model.PlatformSubmission, drama *model.DramaJob) error {
+			return s.commitResolvedTaskRequest(req, task, order, record, drama)
+		},
 		Business: cp.BusinessRef{
 			Application: taskIdempotencyApplication,
 			ProjectID:   strings.TrimSpace(req.ProjectID),
@@ -87,6 +129,96 @@ func (s *Service) submitTaskThroughPlatform(userID string, req CreateTaskRequest
 		},
 	})
 	return task, err
+}
+
+// canvasTaskControl is a pure declaration; authorization remains in the shared control plane.
+func canvasTaskControl(canvasID string) *taskControlSpec {
+	canvasID = strings.TrimSpace(canvasID)
+	if canvasID == "" {
+		return nil
+	}
+	return &taskControlSpec{
+		Target:   taskmod.TargetRef{Kind: identity.ResourceKind("canvas"), ID: canvasID},
+		Consumer: taskmod.ConsumerKind("canvas"),
+	}
+}
+
+// GenerationRuntime has already protected task.InputJSON before invoking Commit.
+func (s *Service) commitResolvedTaskRequest(req CreateTaskRequest, task *model.Task, order *model.BillingOrder, record *model.PlatformSubmission, drama *model.DramaJob) error {
+	if req.afterTaskCreate == nil && req.control == nil && !req.callerHoldsStorageMu {
+		return s.CommitCreationPlatformTask(task, order, record, drama)
+	}
+	if drama != nil {
+		// SubmitTask does not supply drama jobs. Reject an invalid combined
+		// authority instead of silently dropping its private transaction hooks.
+		return errors.New("resolved task request cannot combine private hooks with a drama job")
+	}
+	hook, err := s.resolvedTaskCreateHook(req, task)
+	if err != nil {
+		return err
+	}
+	if order != nil {
+		task.BillingOrderID = order.ID
+	}
+	policy, err := s.Platform().RuntimePolicy()
+	if err != nil {
+		return err
+	}
+	if req.callerHoldsStorageMu {
+		err = createTaskWithStorageQuotaRepository(s.repo, task, order, policy, hook, record)
+		if err == nil {
+			s.wakeTaskDispatcher()
+		}
+	} else {
+		err = s.createTaskWithinStorageQuota(task, order, policy, hook, record)
+	}
+	if err != nil {
+		return err
+	}
+	s.AnalyticsApplication.RecordActivity(task.UserID, "task", 1)
+	if task.Status == model.TaskStatusTextReplay {
+		_ = s.log(task.UserID, task.ID, "info", "文本持久化任务已创建（前端自管）", "")
+	} else {
+		_ = s.log(task.UserID, task.ID, "info", "任务已进入队列", "")
+	}
+	return nil
+}
+
+func (s *Service) resolvedTaskCreateHook(req CreateTaskRequest, task *model.Task) (repository.TaskCreateHook, error) {
+	hook := req.afterTaskCreate
+	if hook == nil {
+		var err error
+		hook, err = s.EcommercePlatformTaskHook(task)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if req.control == nil {
+		return hook, nil
+	}
+	if s.taskControl == nil {
+		return nil, errTaskControlUnavailable
+	}
+	principal, err := s.TaskPrincipal(task.UserID)
+	if err != nil {
+		return nil, err
+	}
+	grant, err := s.taskControl.GrantForTarget(context.Background(), principal, req.control.Target)
+	if err != nil {
+		return nil, err
+	}
+	binding, err := taskmod.NewControlBinding(task, principal.Owner, req.control.Target, req.control.Consumer, grant, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	return func(tx *repository.Repository, created *model.Task) error {
+		if hook != nil {
+			if err := hook(tx, created); err != nil {
+				return err
+			}
+		}
+		return tx.CreateTaskControlBinding(binding)
+	}, nil
 }
 
 func taskSubmissionIdempotencyKey(req CreateTaskRequest) (string, error) {

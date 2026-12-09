@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	cpapp "yingce/backend/internal/creationplatform/application"
 	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
@@ -73,7 +74,7 @@ func cloudAgentRequestSignature(state *cloudAgentRuntime, canonical canonicalAge
 		return ""
 	}
 	tools, _ := json.Marshal(canonical.Tools)
-	return creationHash(strings.Join([]string{
+	return cpapp.CreationHash(strings.Join([]string{
 		state.Request.Model, state.Request.ChannelID, state.Request.ChannelModelKey, state.Request.LogicalModelID,
 		channelID, model, canonical.SystemPrompt, string(tools),
 	}, "\u0000"))

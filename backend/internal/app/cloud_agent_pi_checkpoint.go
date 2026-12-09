@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 
 	"yingce/backend/internal/agent/pi"
@@ -243,7 +244,7 @@ func piReplayMessageCheckpoint(repo *repository.Repository, current *model.Cloud
 			return err
 		}
 		for _, id := range commit.input.InterjectionIDs {
-			if !containsString(state.InterjectionIDs, id) {
+			if !slices.Contains(state.InterjectionIDs, id) {
 				return kernel.Forbidden("Pi 插话检查点冲突")
 			}
 		}

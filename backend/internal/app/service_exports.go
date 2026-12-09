@@ -1,40 +1,220 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"gorm.io/gorm"
-	"io"
-	"net/http"
-	"net/url"
-	"path/filepath"
+	"strings"
 	"sync"
-	"time"
+	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/ark"
-	"yingce/backend/internal/assets"
 	"yingce/backend/internal/audit"
+	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/channeladmin"
 	cp "yingce/backend/internal/creationplatform"
-	"yingce/backend/internal/generation"
+	cpapp "yingce/backend/internal/creationplatform/application"
 	updateadmin "yingce/backend/internal/hostupdate/admin"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/outbound"
 	"yingce/backend/internal/platform"
-	"yingce/backend/internal/plugincenter"
 	"yingce/backend/internal/policysettings/secret"
 	"yingce/backend/internal/policysettings/websearch"
-	"yingce/backend/internal/protocol"
-	"yingce/backend/internal/providercatalog"
+	projectmod "yingce/backend/internal/project"
+	"yingce/backend/internal/repository"
 	"yingce/backend/internal/storage"
 	"yingce/backend/internal/storage/settingsapp"
+	tasks "yingce/backend/internal/task/canvasbinding"
 )
 
 func EcommerceAgentNotFound(err error) bool        { return errors.Is(err, gorm.ErrRecordNotFound) }
 func CreationPlatformFor(svc *Service) cp.Platform { return svc.CreationPlatform() }
+
+func (s *Service) BillingFailureRequiresReview(orderID, taskID string, err error) bool {
+	if s == nil {
+		return true
+	}
+	return s.taskBilling().BillingFailureRequiresReview(orderID, taskID, err)
+}
+
+func (s *Service) WakeTaskDispatcher() { s.wakeTaskDispatcher() }
+
+func (s *Service) Projects() *projectmod.Service { return s.ProjectLegacy }
+func (s *Service) ProjectDecryptTaskInputJSON(raw string) (string, error) {
+	return s.decryptTaskInputJSON(raw)
+}
+func (s *Service) ProjectEnsureDramaCanvasBudget(projectID string) error {
+	if s == nil || s.DramaApplication == nil {
+		return errors.New("drama runtime unavailable")
+	}
+	return s.DramaApplication.CheckCanvasBudget(projectID)
+}
+func (s *Service) ProjectCharacterTaskLocker() sync.Locker { return &s.characterTaskMu }
+func (s *Service) ProjectLog(userID, taskID, level, message, detail string) error {
+	return s.log(userID, taskID, level, message, detail)
+}
+
+func (s *Service) SettingsEncryptionKey() ([]byte, error) {
+	if s == nil || s.SettingsSecrets == nil {
+		return nil, secret.ErrUnavailable
+	}
+	return s.settingsEncryptionKey()
+}
+
+func (s *Service) TaskBillingRuntime() *taskBillingCoordinator {
+	return s.taskBilling()
+}
+
+// PrepareCreationTask retains host-only admission and control authority while
+// sharing the ordinary task preflight, selected records and billing order.
+func (s *Service) PrepareCreationTask(userID string, request cpapp.TaskRequest, admission *cpapp.Admission, canvasID string) (cpapp.PreparedTask, error) {
+	if s == nil || s.ModelRuntime == nil || s.VideoProcessingRuntime == nil {
+		return cpapp.PreparedTask{}, errors.New("task preparation runtime unavailable")
+	}
+	var input map[string]any
+	if err := logicalmodel.DecodeStateJSON(request.Input, &input); err != nil {
+		return cpapp.PreparedTask{}, err
+	}
+	prepared := &creationTaskPreparation{}
+	req := CreateTaskRequest{
+		ProjectID: request.ProjectID, Type: request.Type, Operation: request.Operation,
+		Prompt: request.Prompt, Provider: request.Provider, Model: request.Model,
+		LogicalModelID: request.LogicalModelID, RouteKind: request.RouteKind,
+		IdempotencyKey: request.IdempotencyKey, ClientOperationID: request.ClientOperationID,
+		Input: input, TraceID: request.TraceID, RequestID: request.RequestID,
+		workbenchKind: request.WorkbenchKind, creationPrepare: prepared,
+	}
+	if admission != nil {
+		req.admission = &taskAdmission{ID: admission.ID, MaxCharge: admission.MaxCharge,
+			AgentRunID: admission.AgentRunID, GenerationID: admission.GenerationID,
+			ApprovalID: admission.ApprovalID, Status: admission.Status, Stage: admission.Stage}
+	}
+	if canvasID != "" {
+		req.control = canvasTaskControl(canvasID)
+	}
+	task, err := s.CreateTask(userID, req)
+	if err != nil {
+		return cpapp.PreparedTask{}, err
+	}
+	return cpapp.PreparedTask{Task: task, Order: prepared.Order, Routed: prepared.Routed,
+		PinnedRoute: prepared.PinnedRoute, ChannelID: prepared.ChannelID,
+		ChannelModelID: prepared.ChannelModelID, ChannelModel: prepared.ChannelModel,
+		ChannelUpdatedAt: prepared.ChannelUpdatedAt, ModelUpdatedAt: prepared.ModelUpdatedAt}, nil
+}
+
+// CommitCreationPlatformTask receives input already protected by generation.
+// The original quota transaction owns task/order/submission/control writes and
+// wakes the dispatcher only after a successful commit.
+func (s *Service) CommitCreationPlatformTask(task *model.Task, order *model.BillingOrder, record *model.PlatformSubmission, dramaJob *model.DramaJob) error {
+	if s == nil || s.repo == nil || task == nil {
+		return cpapp.ErrApplicationUnavailable
+	}
+	if dramaJob != nil {
+		if s.DramaApplication == nil {
+			return cpapp.ErrApplicationUnavailable
+		}
+		_, err := s.DramaApplication.PersistJobTask(dramaJob, task, order, record)
+		return err
+	}
+	if s.AnalyticsApplication == nil {
+		return cpapp.ErrApplicationUnavailable
+	}
+	controlHook, err := s.EcommercePlatformTaskHook(task)
+	if err != nil {
+		return err
+	}
+	if order != nil {
+		task.BillingOrderID = order.ID
+	}
+	policy, err := s.Platform().RuntimePolicy()
+	if err != nil {
+		return err
+	}
+	if err := s.createTaskWithinStorageQuota(task, order, policy, controlHook, record); err != nil {
+		return err
+	}
+	s.AnalyticsApplication.RecordActivity(task.UserID, "task", 1)
+	if task.Status == model.TaskStatusTextReplay {
+		_ = s.log(task.UserID, task.ID, "info", "文本持久化任务已创建（前端自管）", "")
+	} else {
+		_ = s.log(task.UserID, task.ID, "info", "任务已进入队列", "")
+	}
+	return nil
+}
+
+// CreationModelCatalog projects the existing group-filtered model catalogs;
+// visibility, pricing and capability matching remain owned by ModelRuntime.
+func (s *Service) CreationModelCatalog(userID string, capability cp.Capability) (cp.ModelCatalog, error) {
+	if s == nil || s.ModelRuntime == nil {
+		return cp.ModelCatalog{}, cpapp.ErrApplicationUnavailable
+	}
+	access, err := s.ModelUserAccess(userID)
+	if err != nil {
+		return cp.ModelCatalog{}, cpapp.PlatformError(err)
+	}
+	intent, err := json.Marshal(&logicalmodel.Intent{Capability: string(capability)})
+	if err != nil {
+		return cp.ModelCatalog{}, err
+	}
+	raw, err := s.ModelRuntime.PublicSystemChannelCatalogStateRaw(access, intent)
+	if err != nil {
+		return cp.ModelCatalog{}, cpapp.PlatformError(err)
+	}
+	channels, err := logicalmodel.DecodeCatalogState(raw)
+	if err != nil {
+		return cp.ModelCatalog{}, cpapp.PlatformError(err)
+	}
+	catalog := cp.ModelCatalog{Models: []cp.ModelOption{}}
+	for _, channel := range channels.Channels {
+		for _, item := range channel.Models {
+			if analytics.NormalizeCapability(item.Capability) != string(capability) {
+				continue
+			}
+			label := kernel.FirstNonEmpty(item.DisplayName, item.ModelKey)
+			if name := strings.TrimSpace(kernel.FirstNonEmpty(channel.DisplayName, channel.Name)); name != "" {
+				label = name + " · " + label
+			}
+			catalog.Models = append(catalog.Models, cp.ModelOption{
+				Selection: cp.ModelSelection{ChannelID: channel.ID, ModelKey: item.ModelKey}, Capability: capability,
+				Label: label, BillingMode: item.PricingMode, Available: item.Available,
+			})
+		}
+	}
+	frontend, err := s.Platform().FeatureEnabled(FeatureFrontendModels)
+	if err != nil || !frontend {
+		return catalog, err
+	}
+	raw, err = s.ModelRuntime.PublicLogicalModelsStateRaw(access, intent)
+	if err != nil {
+		return cp.ModelCatalog{}, cpapp.PlatformError(err)
+	}
+	var logical []logicalmodel.PublicLogicalModel
+	if err := logicalmodel.DecodeStateJSON(raw, &logical); err != nil {
+		return cp.ModelCatalog{}, cpapp.PlatformError(err)
+	}
+	for _, item := range logical {
+		if analytics.NormalizeCapability(item.Capability) != string(capability) {
+			continue
+		}
+		catalog.Models = append(catalog.Models, cp.ModelOption{
+			Selection: cp.ModelSelection{LogicalModelID: item.ID}, Capability: capability,
+			Label: kernel.FirstNonEmpty(item.Name, item.Code), BillingMode: item.BillingMode, Available: true,
+		})
+	}
+	return catalog, nil
+}
+
+func (s *Service) PrepareCanvasStoryboardInput(ctx context.Context, txRepo *repository.Repository, p identity.Principal, doc commands.Document, req tasks.SubmitRequest) (tasks.TaskRequest, error) {
+	return prepareCanvasStoryboardInput(ctx, txRepo, p, doc, req)
+}
+
+func RenderFFmpegBinary() (string, error) { return renderFfmpegBinary() }
+
+func ProbeHasAudioStream(ctx context.Context, path string) (bool, error) {
+	return probeHasAudioStream(ctx, path)
+}
 
 func (s *Service) RequireExistingUserGroup(code string) (string, error) {
 	return s.requireExistingUserGroup(code)
@@ -227,86 +407,6 @@ var defaultOSSSetting = settingsapp.DefaultSetting
 var supportedOSSProvider = settingsapp.SupportedProvider
 var archiveOSSProviderCredentials = settingsapp.ArchiveProviderCredentials
 
-// Key acquisition keeps the original dataDir, including literal Service fixtures.
-// A local lightweight owner is safe: key bytes stay authoritative on disk and
-// creation still uses the original exclusive publication; no cached second key.
-func (s *Service) settingsSecretOwner() (*secret.Service, error) {
-	if s == nil {
-		return nil, secret.ErrUnavailable
-	}
-	if s.SettingsSecrets != nil {
-		return s.SettingsSecrets, nil
-	}
-	return secret.New(s.dataDir)
-}
-func (s *Service) settingsEncryptionKey() ([]byte, error) {
-	v, e := s.settingsSecretOwner()
-	if e != nil {
-		return nil, e
-	}
-	return v.Key()
-}
-func (s *Service) ResourceSigningKey() ([]byte, error) { return s.settingsEncryptionKey() }
-func (s *Service) encryptSettingSecret(value string) (string, error) {
-	v, e := s.settingsSecretOwner()
-	if e != nil {
-		return "", e
-	}
-	return v.EncryptSettingSecret(value)
-}
-func (s *Service) decryptSettingSecret(value string) (string, error) {
-	v, e := s.settingsSecretOwner()
-	if e != nil {
-		return "", e
-	}
-	return v.DecryptSettingSecret(value)
-}
-
-// Explicit public wrappers avoid nil promoted receiver dereference and reuse owner.
-func (s *Service) EncryptSettingSecret(value string) (string, error) {
-	return s.encryptSettingSecret(value)
-}
-func (s *Service) DecryptSettingSecret(value string) (string, error) {
-	return s.decryptSettingSecret(value)
-}
-func (s *Service) protectTaskSecrets(value any) error {
-	v, e := s.settingsSecretOwner()
-	if e != nil {
-		return e
-	}
-	return v.ProtectTaskSecrets(value)
-}
-func (s *Service) decryptTaskSecrets(value any) error {
-	v, e := s.settingsSecretOwner()
-	if e != nil {
-		return e
-	}
-	return v.DecryptTaskSecrets(value)
-}
-func (s *Service) decryptTaskInputJSON(raw string) (string, error) {
-	v, e := s.settingsSecretOwner()
-	if e != nil {
-		return "", e
-	}
-	return v.DecryptTaskInputJSON(raw)
-}
-func (s *Service) ProtectTaskSecretsRaw(raw json.RawMessage) (json.RawMessage, error) {
-	v, e := s.settingsSecretOwner()
-	if e != nil {
-		return nil, e
-	}
-	return v.ProtectTaskSecretsRaw(raw)
-}
-func (s *Service) sealTaskMedia(task *model.Task, descriptor assets.MediaDescriptor, plan assets.DirectPlan) (assets.MediaDescriptor, error) {
-	if task == nil {
-		return assets.MediaDescriptor{}, kernel.BadAuthRequest("任务不可用")
-	}
-	key, err := s.settingsEncryptionKey()
-	if err != nil {
-		return assets.MediaDescriptor{}, err
-	}
-	return assets.SealTaskMedia(key, task.UserID, task.ID, descriptor, plan)
-}
 func (s *Service) readOSSSetting() (*model.SystemSetting, storage.Settings, error) {
 	if s == nil {
 		return nil, storage.Settings{}, settingsapp.ErrUnavailable
@@ -443,151 +543,11 @@ func (s *Service) AppendAdminAuditRaw(actor *model.User, action, kind, id, summa
 	return s.appendAdminAudit(actor, action, kind, id, summary, raw)
 }
 
-// Model access captures one group snapshot for both visibility and pricing.
-func (s *Service) modelAccess(access *userGroupAccess) *logicalmodel.Access {
-	if access == nil {
+// HostRepository exposes the configured root repository to the composition root.
+// Transaction writers must continue to use the repository supplied by their caller.
+func (s *Service) HostRepository() *repository.Repository {
+	if s == nil {
 		return nil
 	}
-	return &logicalmodel.Access{UserID: access.userID, AllowsChannel: access.allowsChannel, Pricing: access.pricing,
-		ResolveSelection: func(raw json.RawMessage, kind, operation string) (json.RawMessage, error) {
-			var input map[string]any
-			decoder := json.NewDecoder(bytes.NewReader(raw))
-			decoder.UseNumber()
-			if err := decoder.Decode(&input); err != nil {
-				return nil, err
-			}
-			var extra any
-			if err := decoder.Decode(&extra); err != io.EOF {
-				return nil, BadAuthRequest("任务输入格式无效")
-			}
-			input, err := s.resolveSystemChannelModelSelection(access, input, kind, operation)
-			next, encodeErr := json.Marshal(input)
-			if encodeErr != nil {
-				return nil, encodeErr
-			}
-			return next, err
-		}}
-}
-func (s *Service) ModelUserAccess(userID string) (*logicalmodel.Access, error) {
-	access, err := s.userGroupAccess(userID)
-	if err != nil {
-		return nil, err
-	}
-	return s.modelAccess(access), nil
-}
-func (s *Service) ModelSystemAccess() (*logicalmodel.Access, error) {
-	access, err := s.systemGroupAccess()
-	if err != nil {
-		return nil, err
-	}
-	return s.modelAccess(access), nil
-}
-
-// Capability normalization composes the shared generation policy with host registry/package I/O.
-func NormalizeModelCapabilityConfig(capability, protocolID string, input *generation.ModelCapabilityConfig) (*generation.ModelCapabilityConfig, error) {
-	return NormalizeModelCapabilityConfigForModel(capability, protocolID, "", input)
-}
-func NormalizeModelCapabilityConfigForModel(capability, protocolID, modelName string, input *generation.ModelCapabilityConfig, registries ...*protocol.Registry) (*generation.ModelCapabilityConfig, error) {
-	var registry *protocol.Registry
-	if len(registries) > 0 {
-		registry = registries[0]
-	}
-	return generation.NormalizeModelCapabilityConfigWith(capability, protocolID, modelName, input, generation.CapabilityNormalization{
-		Registry: registry, NormalizeThinking: func(value *generation.TextThinkingConfig, id string, max int) (*generation.TextThinkingConfig, error) {
-			return normalizeTextThinkingConfig(value, thinkingWireForProtocol(id, registry), max)
-		}, NormalizeScreenSpec: normalizeAutoDLVideoScreenSpec,
-	})
-}
-func normalizeAutoDLVideoScreenSpec(profile *generation.VideoCapabilityConfig, modelName string) (*generation.VideoCapabilityConfig, error) {
-	dir, err := plugincenter.OfficialPluginPackageDir()
-	if err != nil {
-		return nil, kernel.BadAuthRequest("无法读取 AutoDL 工作流规格")
-	}
-	pkg, err := plugincenter.InspectOfficialPluginPackage(filepath.Join(dir, "autodl-comfyui.yingce-plugin"))
-	if err != nil {
-		return nil, kernel.BadAuthRequest("无法读取 AutoDL 工作流规格")
-	}
-	return generation.NormalizeAutoDLVideoScreenSpec(profile, modelName, pkg.Info.Manifest.Contributes.Workflows)
-}
-func normalizedChannelModelCapability(item *model.ChannelModel, registries ...*protocol.Registry) (*generation.ModelCapabilityConfig, error) {
-	var record *providercatalog.CapabilityRecord
-	if item != nil {
-		record = &providercatalog.CapabilityRecord{Capability: item.Capability, ConfigJSON: item.CapabilityConfigJSON, Protocol: string(item.Protocol), ProviderModelKey: item.ProviderModelKey, ModelKey: item.ModelKey}
-	}
-	return providercatalog.NormalizedChannelModelCapability(record, NormalizeModelCapabilityConfigForModel, registries...)
-}
-
-// ValidateChannelOutboundURL keeps all provider channels on the server-side
-// outbound policy. Local desktop endpoints are intentionally unsupported.
-func (s *Service) ValidateChannelOutboundURL(rawURL string) (*url.URL, error) {
-	return ValidateOutboundURL(rawURL)
-}
-
-// OutboundHTTPClientForChannel 返回渠道专用的出站 HTTP 客户端。
-// proxyURL 非空时使用渠道级代理（socks5/socks5h/http/https），否则回退到全局客户端。
-func (s *Service) OutboundHTTPClientForChannel(timeout time.Duration, _ *url.URL, proxyURL string) *http.Client {
-	return OutboundHTTPClientWithProxy(timeout, proxyURL)
-}
-
-type OutboundHeader = outbound.OutboundHeader
-
-const (
-	CustomRelayHeadersHeader = outbound.CustomRelayHeadersHeader
-	DefaultOutboundUserAgent = outbound.DefaultOutboundUserAgent
-)
-
-var (
-	ValidateOutboundURL         = outbound.ValidateOutboundURLForAPI
-	ValidateCustomRelayURL      = outbound.ValidateCustomRelayURLForAPI
-	ValidateProxyURL            = outbound.ValidateProxyURLForAPI
-	OutboundHTTPClient          = outbound.OutboundHTTPClient
-	OutboundHTTPClientWithProxy = outbound.OutboundHTTPClientWithProxy
-	ApplyDefaultOutboundHeaders = outbound.ApplyDefaultOutboundHeaders
-	NormalizeOutboundHeaders    = outbound.NormalizeOutboundHeadersForAPI
-	ApplyOutboundHeaders        = outbound.ApplyOutboundHeaders
-	EncodeOutboundHeadersJSON   = outbound.EncodeOutboundHeadersJSONForAPI
-	ParseOutboundHeadersJSON    = outbound.ParseOutboundHeadersJSONForAPI
-	DecodeRelayOutboundHeaders  = outbound.DecodeRelayOutboundHeadersForAPI
-	CustomRelayHTTPClient       = outbound.CustomRelayHTTPClient
-	ValidateOutboundHost        = outbound.ValidateOutboundHostForAPI
-	AllowedPrivateUpstreamHost  = outbound.AllowedPrivateUpstreamHost
-)
-
-type ModelRequestIntent = logicalmodel.Intent
-type RoutedModel = logicalmodel.RoutedModel
-type CapabilitySpec = generation.CapabilitySpec
-type LogicalModelQuote = logicalmodel.LogicalModelQuote
-type QuoteReferenceVideo = logicalmodel.QuoteReferenceVideo
-type ChannelModelQuoteRequest = logicalmodel.ChannelModelQuoteRequest
-type ModelCatalogResponse = providercatalog.ModelCatalogResponse
-type PublicLogicalModel = logicalmodel.PublicLogicalModel
-
-func (s *Service) prepareChannelModelQuote(userID string, req logicalmodel.ChannelModelQuoteRequest) (*logicalmodel.PreparedChannelModelQuote, error) {
-	if s == nil || s.ModelRuntime == nil {
-		return nil, logicalmodel.ErrRuntimeUnavailable
-	}
-	return s.ModelRuntime.PrepareChannelModelQuote(userID, req)
-}
-
-func (s *Service) SaveAdminLogicalModel(actor *model.User, id string, req logicalmodel.LogicalModelRequest) (*logicalmodel.AdminLogicalModel, error) {
-	if s == nil || s.ModelRuntime == nil {
-		return nil, logicalmodel.ErrRuntimeUnavailable
-	}
-	raw, e := json.Marshal(req)
-	if e != nil {
-		return nil, e
-	}
-	raw, e = s.ModelRuntime.SaveAdminLogicalModelStateRaw(actor, id, raw, req.SourceChannelModelID)
-	if e != nil {
-		return nil, e
-	}
-	var v logicalmodel.AdminLogicalModel
-	e = decodeModelHostJSON(raw, &v)
-	return &v, e
-}
-func (s *Service) NormalizedChannelModelCapabilityRaw(raw json.RawMessage) (json.RawMessage, error) {
-	if s == nil || s.ModelRuntime == nil {
-		return nil, logicalmodel.ErrRuntimeUnavailable
-	}
-	return s.ModelRuntime.NormalizedChannelModelCapabilityRaw(raw)
+	return s.repo
 }

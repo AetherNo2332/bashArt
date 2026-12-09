@@ -13,8 +13,10 @@ import (
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/mediaversions"
 	cp "yingce/backend/internal/creationplatform"
+	cpapp "yingce/backend/internal/creationplatform/application"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	taskmod "yingce/backend/internal/task"
 )
 
 type cloudAgentMediaPlan struct {
@@ -74,7 +76,7 @@ func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID strin
 		unchanged = dependency == args.Prepared.DependencyHash
 	}
 	if !unchanged {
-		return nil, nil, nil, canvasruntime.NewMediaAdmissionError("snapshot_conflict", args.NodeID, "", creationConflict("画布内容已变化，请重新读取画布并重新审批；未提交生成任务"))
+		return nil, nil, nil, canvasruntime.NewMediaAdmissionError("snapshot_conflict", args.NodeID, "", cpapp.CreationConflict("画布内容已变化，请重新读取画布并重新审批；未提交生成任务"))
 	}
 	nodes, err := creationObjects(doc["nodes"])
 	if err != nil {
@@ -343,7 +345,7 @@ func lenAnySlice(value any) int {
 }
 
 func cloudAgentMediaOperation(mode string, refs map[string]any) string {
-	return cp.DeriveOperation(cp.Capability(mode), "", referencesFromTaskInput(refs))
+	return cp.DeriveOperation(cp.Capability(mode), "", cp.ReferencesFromTaskInput(refs))
 }
 
 func (s *Service) fillCloudAgentMediaSnapshotHash(userID, canvasID string, a *cloudAgentMediaArgs) error {
@@ -437,7 +439,7 @@ func projectCloudAgentMediaNode(repo *repository.Repository, userID, canvasID st
 	if !supported || !cloudAgentGenerationModeSupported(a.Mode) {
 		return BadAuthRequest("生成模式当前不受 Agent 支持")
 	}
-	node := creationAddedNode(CreationCanvasOp{Type: "add_node", ID: a.NodeID, NodeType: descriptor.Type, Title: a.Title, X: &x, Y: &y, Metadata: meta})
+	node := creationAddedNode(cpapp.CreationCanvasOp{Type: "add_node", ID: a.NodeID, NodeType: descriptor.Type, Title: a.Title, X: &x, Y: &y, Metadata: mediaJSON(meta)})
 	if a.Size == "9:16" {
 		node["width"], node["height"] = float64(360), float64(640)
 	}
@@ -503,16 +505,16 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 			if job.State == "done" && job.Outcome == "applied" {
 				return consumer.OutputNodeID, nil
 			}
-			return "", &cloudAgentMediaWritebackError{creationConflict("分镜输出归属已变化，作品保留在资源库"), "output_binding_changed"}
+			return "", &cloudAgentMediaWritebackError{cpapp.CreationConflict("分镜输出归属已变化，作品保留在资源库"), "output_binding_changed"}
 		}
 	}
 	if validateCloudAgentID(targetNodeID, "生成节点ID", 80) != nil {
-		return "", &cloudAgentMediaWritebackError{error: creationConflict("任务缺少有效的目标节点记录，未回写画布"), reason: "target_node_unknown"}
+		return "", &cloudAgentMediaWritebackError{error: cpapp.CreationConflict("任务缺少有效的目标节点记录，未回写画布"), reason: "target_node_unknown"}
 	}
 	canvas, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", &cloudAgentMediaWritebackError{error: creationConflict("目标画布不存在或已不可访问，未回写任务状态"), reason: "canvas_unavailable"}
+			return "", &cloudAgentMediaWritebackError{error: cpapp.CreationConflict("目标画布不存在或已不可访问，未回写任务状态"), reason: "canvas_unavailable"}
 		}
 		return "", err
 	}
@@ -522,13 +524,13 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 		}
 		meta, _ := node["metadata"].(map[string]any)
 		if stringValue(meta["taskId"]) != task.ID {
-			return "", &cloudAgentMediaWritebackError{error: creationConflict("目标节点的任务绑定已变化，未覆盖现有内容"), reason: "task_binding_changed"}
+			return "", &cloudAgentMediaWritebackError{error: cpapp.CreationConflict("目标节点的任务绑定已变化，未覆盖现有内容"), reason: "task_binding_changed"}
 		}
 		meta["taskStatus"] = string(task.Status)
 		meta["status"] = "error"
 		meta["errorDetails"] = "媒体任务" + string(task.Status) + "：" + cloudAgentSafeMediaTaskError(task)
 		if task.Status == model.TaskStatusSucceeded {
-			id, _ := taskOutputResource(task.ResultJSON, task.Type)
+			id, _ := taskmod.OutputResource(task.ResultJSON, task.Type)
 			resource, e := repo.ResourceForUser(userID, id)
 			if e != nil || resource.Status != "ready" || !strings.HasPrefix(resource.MimeType, stringValue(node["type"])+"/") {
 				meta["status"] = "error"
@@ -549,7 +551,7 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 		}
 		return stringValue(node["id"]), saveCloudAgentDocument(repo, canvas, doc, policy)
 	}
-	return "", &cloudAgentMediaWritebackError{error: creationConflict("目标生成节点不存在，未重建节点；任务记录仍保留在任务中心"), reason: "target_node_missing"}
+	return "", &cloudAgentMediaWritebackError{error: cpapp.CreationConflict("目标生成节点不存在，未重建节点；任务记录仍保留在任务中心"), reason: "target_node_missing"}
 }
 
 // cloudAgentMediaVersionWriteback 报告节点版本任务的写回结果：由画布任务写回器完成，这里只读状态。
@@ -560,25 +562,25 @@ func cloudAgentMediaVersionWriteback(repo *repository.Repository, userID, canvas
 	}
 	_, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
 	if err != nil {
-		return "", &cloudAgentMediaWritebackError{creationConflict("目标画布不可用，作品保留在资源库"), "canvas_unavailable"}
+		return "", &cloudAgentMediaWritebackError{cpapp.CreationConflict("目标画布不可用，作品保留在资源库"), "canvas_unavailable"}
 	}
 	nodes, _ := creationObjects(doc["nodes"])
 	if nodes[base.NodeID] == nil && job.Outcome != "applied" {
-		return "", &cloudAgentMediaWritebackError{creationConflict("目标节点不存在，作品保留在资源库"), "target_node_missing"}
+		return "", &cloudAgentMediaWritebackError{cpapp.CreationConflict("目标节点不存在，作品保留在资源库"), "target_node_missing"}
 	}
 	if job.State != "done" {
-		return "", &cloudAgentMediaWritebackError{creationConflict("媒体仍待保存或写回，请恢复原任务"), "result_resource_unavailable"}
+		return "", &cloudAgentMediaWritebackError{cpapp.CreationConflict("媒体仍待保存或写回，请恢复原任务"), "result_resource_unavailable"}
 	}
 	switch job.Outcome {
 	case "applied", "selection_changed", "media_save_pending":
 		return base.NodeID, nil
 	case "target_deleted", "entity_deleted", "document_epoch_mismatch":
-		return "", &cloudAgentMediaWritebackError{creationConflict("目标节点不存在，作品保留在资源库"), "target_node_missing"}
+		return "", &cloudAgentMediaWritebackError{cpapp.CreationConflict("目标节点不存在，作品保留在资源库"), "target_node_missing"}
 	case "binding_changed":
-		return "", &cloudAgentMediaWritebackError{creationConflict("目标节点的任务绑定已变化，版本保留在节点历史或资源库"), "task_binding_changed"}
+		return "", &cloudAgentMediaWritebackError{cpapp.CreationConflict("目标节点的任务绑定已变化，版本保留在节点历史或资源库"), "task_binding_changed"}
 	}
 	// 写回已提交（释放了生成标记）：返回节点让完成事件照常回放，同时报告结果未进入该节点。
-	return base.NodeID, &cloudAgentMediaWritebackError{creationConflict("输出归属已变化，作品保留在资源库"), job.Outcome}
+	return base.NodeID, &cloudAgentMediaWritebackError{cpapp.CreationConflict("输出归属已变化，作品保留在资源库"), job.Outcome}
 }
 
 func cloudAgentReference(repo *repository.Repository, userID string, node map[string]any) (map[string]any, string, error) {

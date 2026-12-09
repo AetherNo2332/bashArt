@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"yingce/backend/internal/billing"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -124,7 +125,7 @@ func (s *Service) cloudAgentBatchItemWithinBudget(run *model.CloudAgentExecution
 	if err != nil {
 		return false, err
 	}
-	remaining := int64(math.Floor(budget.MaxCredits * float64(CreditScale)))
+	remaining := int64(math.Floor(budget.MaxCredits * float64(billing.CreditScale)))
 	batchTasks := map[string]bool{}
 	for _, entry := range batch.Items {
 		for _, id := range entry.TaskIDs {

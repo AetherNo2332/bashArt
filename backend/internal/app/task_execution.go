@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 )
 
 // processTask 是任务执行阶段唯一的类型分派入口。
@@ -66,4 +69,77 @@ func hasExecutableProviderVideoConfig(input map[string]any) bool {
 		return false
 	}
 	return stringValue(config["channelId"]) != "" || (stringValue(config["baseUrl"]) != "" && stringValue(config["apiKey"]) != "")
+}
+
+func (s *Service) log(userID string, taskID string, level string, message string, payload string) error {
+	traceID := ""
+	requestID := ""
+	if taskID != "" {
+		if task, err := s.repo.Task(taskID); err == nil {
+			traceID = task.TraceID
+			requestID = task.RequestID
+		}
+	}
+	return s.repo.Create(&model.TaskLog{ID: newID(), UserID: userID, TaskID: taskID, TraceID: traceID, RequestID: requestID, Level: level, Message: message, Payload: truncateTaskLogPayload(payload)})
+}
+
+func truncateTaskLogPayload(payload string) string {
+	if len(payload) <= taskLogPayloadLimit {
+		return payload
+	}
+	end := taskLogPayloadLimit
+	for end > 0 && !utf8.ValidString(payload[:end]) {
+		end--
+	}
+	return payload[:end] + fmt.Sprintf("\n...（日志内容已截断，原始长度 %d 字符）", len(payload))
+}
+
+func (s *Service) registerActiveTask(id string, cancel context.CancelFunc) {
+	s.cancelMu.Lock()
+	defer s.cancelMu.Unlock()
+	s.activeCancels[id] = cancel
+}
+
+func (s *Service) unregisterActiveTask(id string) {
+	s.cancelMu.Lock()
+	defer s.cancelMu.Unlock()
+	delete(s.activeCancels, id)
+}
+
+func (s *Service) cancelActiveTask(id string) {
+	s.cancelMu.Lock()
+	cancel := s.activeCancels[id]
+	s.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *Service) finalizeCharacterTaskResult(task *model.Task, result any) error {
+	if s.ProjectRuntime == nil {
+		return errors.New("project runtime unavailable")
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	_, err = s.ProjectRuntime.FinalizeCharacterTurnaroundTask(*task, raw)
+	return err
+}
+
+// WorkerRuntime exposes the single lifecycle authority shared by app and domain workers.
+func (s *Service) WorkerRuntime() *platform.Worker {
+	if s == nil {
+		return nil
+	}
+	return s.backgroundWorkers()
+}
+
+// SetDomainWorkerStarters is called by the composition root before StartWorker.
+func (s *Service) SetDomainWorkerStarters(starters ...func()) {
+	s.domainWorkerStarters = append([]func(){}, starters...)
+}
+
+func (s *Service) AddDomainWorkerStarters(starters ...func()) {
+	s.domainWorkerStarters = append(s.domainWorkerStarters, starters...)
 }

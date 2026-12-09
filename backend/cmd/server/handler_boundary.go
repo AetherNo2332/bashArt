@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"yingce/backend/internal/handler"
+	projectapp "yingce/backend/internal/project/application"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
@@ -173,4 +174,11 @@ func (a handlerBoundaryAdapter) BindCharacterVoiceRaw(userID, assetID string, re
 
 func (a handlerBoundaryAdapter) UnbindCharacterVoiceRaw(userID, assetID string) (json.RawMessage, error) {
 	return handlerBoundaryJSON(a.Service.UnbindCharacterVoice(userID, assetID))
+}
+
+func (a handlerBoundaryAdapter) CreateProject(userID string, req service.CreateProjectRequest) (model.Project, error) {
+	if a.Service == nil || a.ProjectRuntime == nil {
+		return model.Project{}, projectapp.ErrUnavailable
+	}
+	return a.ProjectRuntime.CreateProject(userID, req)
 }

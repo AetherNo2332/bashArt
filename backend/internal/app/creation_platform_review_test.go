@@ -204,7 +204,7 @@ func TestPlatformEventsDetectPruneBetweenWatermarkAndRead(t *testing.T) {
 			return
 		}
 		armed = false
-		if _, err := f.svc.PrunePlatformTaskEvents(time.Now().Add(-7 * 24 * time.Hour)); err != nil {
+		if _, err := f.svc.repo.PrunePlatformTaskEvents(time.Now().Add(-7 * 24 * time.Hour)); err != nil {
 			t.Error(err)
 		}
 	}); err != nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/billing"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/prompts"
 
@@ -137,7 +138,7 @@ func cloudAgentRunSpentCredits(spent float64, orders map[string]model.BillingOrd
 		// expose the reservation as spend, otherwise the Agent claims a charge
 		// that did not happen and budget/usage copy diverges from billing.
 		if order.Status == model.BillingStatusSettled {
-			spent += float64(order.ActualAmountMicrocredits) / float64(CreditScale)
+			spent += float64(order.ActualAmountMicrocredits) / float64(billing.CreditScale)
 		}
 	}
 	return spent

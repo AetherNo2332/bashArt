@@ -83,7 +83,7 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 	})
 	svc.StartWorker()
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), svc, testCanvasAPIPorts(t, db, svc))
+	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc))
 	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	server := httptest.NewServer(router)
 	defer server.Close()

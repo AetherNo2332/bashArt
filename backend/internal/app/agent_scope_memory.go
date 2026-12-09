@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	"gorm.io/gorm"
 
@@ -48,7 +49,7 @@ func (s *Service) agentWriteScopeMemory(scope AgentContextScope, runID, callID s
 			return outcome, detail, err
 		}
 	}
-	return document.WriteOutcome{}, nil, creationConflict("业务记忆已变化，请重试")
+	return document.WriteOutcome{}, nil, cpapp.CreationConflict("业务记忆已变化，请重试")
 }
 
 func (s *Service) tryAgentScopeMemoryWrite(scope AgentContextScope, runID, callID string, ops []document.Operation, reason string) (document.WriteOutcome, *document.CapacityDetail, error) {

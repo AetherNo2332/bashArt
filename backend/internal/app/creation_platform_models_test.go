@@ -80,7 +80,7 @@ func TestPlatformEmptyOperationUsesModelDefault(t *testing.T) {
 	f := newPlatformImageFixture(t)
 	req := f.systemRequest("operation-default")
 	req.Operation = ""
-	taskReq, err := f.svc.CreationPlatform().(*creationPlatform).platformTaskRequest("user-a", req)
+	taskReq, err := creationTestPlatformTask(f.svc, "user-a", req)
 	if err != nil {
 		t.Fatal(err)
 	}

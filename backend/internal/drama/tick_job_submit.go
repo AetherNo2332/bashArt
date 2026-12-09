@@ -4,13 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gorm.io/gorm"
 	"strings"
 	"unicode/utf8"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
-	"yingce/backend/internal/repository"
 )
 
 func (r *Tick) Submit(job *model.DramaJob) (*model.Task, bool, error) {
@@ -20,14 +18,14 @@ func (r *Tick) Submit(job *model.DramaJob) (*model.Task, bool, error) {
 	case model.DramaJobPlan:
 		return r.SubmitPlan(job)
 	case model.DramaJobScript:
-		episode, err := r.repo.DramaEpisode(r.project.ID, job.EpisodeID)
+		episode, err := r.repo.dramaEpisode(r.project.ID, job.EpisodeID)
 		if err != nil {
 			return nil, false, err
 		}
 		job.PayloadJSON = encodeRevision(episode.Revision)
 		return r.SubmitScript(job)
 	case model.DramaJobCastImage:
-		cast, err := r.repo.DramaCast(r.project.ID, job.CastID)
+		cast, err := r.repo.dramaCast(r.project.ID, job.CastID)
 		if err != nil {
 			return nil, false, err
 		}
@@ -44,7 +42,7 @@ func (r *Tick) Submit(job *model.DramaJob) (*model.Task, bool, error) {
 }
 
 func (r *Tick) SubmitSegmentPrompt(job *model.DramaJob) (*model.Task, bool, error) {
-	segment, err := r.repo.DramaSegment(r.project.ID, job.ShotID)
+	segment, err := r.repo.dramaSegment(r.project.ID, job.ShotID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -52,7 +50,7 @@ func (r *Tick) SubmitSegmentPrompt(job *model.DramaJob) (*model.Task, bool, erro
 	if segment.PromptStatus != "" {
 		return nil, true, nil
 	}
-	shots, err := r.repo.DramaShots(segment.EpisodeID)
+	shots, err := r.repo.dramaShots(segment.EpisodeID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -60,7 +58,7 @@ func (r *Tick) SubmitSegmentPrompt(job *model.DramaJob) (*model.Task, bool, erro
 	for _, cast := range r.casts {
 		castByID[cast.ID] = cast
 	}
-	rows, err := r.repo.DramaSegments(segment.EpisodeID)
+	rows, err := r.repo.dramaSegments(segment.EpisodeID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -145,18 +143,18 @@ func (r *Tick) ApplySegmentPrompt(job *model.DramaJob, task *model.Task) error {
 			return r.CondenseSegmentPrompt(job, payload, prompt, chars)
 		}
 		// 自动精简后仍超长：保存这一版供手动精简，本段标记失败；不截断，也不提交注定被拒的视频。
-		if _, err := r.repo.UpdateDramaSegmentRevision(job.ShotID, payload.Revision, map[string]any{"video_prompt": kernel.TruncateRunes(prompt, 12000), "prompt_seconds": payload.Seconds}); err != nil {
+		if _, err := r.repo.updateDramaSegmentRevision(job.ShotID, payload.Revision, map[string]any{"video_prompt": kernel.TruncateRunes(prompt, 12000), "prompt_seconds": payload.Seconds}); err != nil {
 			return err
 		}
 		return &ResultIssue{Message: fmt.Sprintf("视频提示词 %d 个字符，自动精简 %d 次后仍超过本段上限 %d 个字符（视频模型上限减去开头的参考图说明）；请手动精简后保存，或重新撰写", chars, payload.Condensed, payload.MaxChars)}
 	}
-	_, err = r.repo.UpdateDramaSegmentRevision(job.ShotID, payload.Revision, map[string]any{"video_prompt": kernel.TruncateRunes(prompt, 12000), "prompt_status": model.DramaMediaReady, "prompt_error": "", "prompt_seconds": payload.Seconds})
+	_, err = r.repo.updateDramaSegmentRevision(job.ShotID, payload.Revision, map[string]any{"video_prompt": kernel.TruncateRunes(prompt, 12000), "prompt_status": model.DramaMediaReady, "prompt_error": "", "prompt_seconds": payload.Seconds})
 	return err
 }
 
 func (r *Tick) CondenseSegmentPrompt(job *model.DramaJob, payload RevisionPayload, prompt string, chars int) error {
-	segment, err := r.repo.DramaSegment(r.project.ID, job.ShotID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	segment, err := r.repo.dramaSegment(r.project.ID, job.ShotID)
+	if errors.Is(err, ErrRecordNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -174,7 +172,7 @@ func (r *Tick) CondenseSegmentPrompt(job *model.DramaJob, payload RevisionPayloa
 	task, err := r.createTaskWith(job, r.settings.Models.TextFor(StepPrompt), "text", "text", production.SegmentCondensePrompt(prompt, payload.MaxChars), r.textInput(job, production.SegmentCondenseSystemPrompt(), StepPrompt))
 	if err != nil {
 		job.PayloadJSON = previousPayload
-		if errors.Is(err, repository.ErrDramaJobChanged) {
+		if errors.Is(err, ErrDramaJobChanged) {
 			return &SyncDeferred{cause: err}
 		}
 		return &ResultIssue{Message: fmt.Sprintf("视频提示词 %d 个字符，超过本段上限 %d 个字符，自动精简未能提交：%s", chars, payload.MaxChars, err.Error())}
@@ -209,7 +207,7 @@ func (r *Tick) createTaskWith(job *model.DramaJob, choice ModelChoice, capabilit
 	req := TaskRequest{ProjectID: r.project.ID, Type: "canvas_" + capability, Operation: operation, Prompt: prompt, LogicalModelID: choice.LogicalModelID, Model: choice.ModelKey, Input: raw}
 	task, err := r.tasks.SubmitTask(job, req)
 	var modelErr *kernel.ModelError
-	if !r.tasks.LegacyTaskHook() && errors.As(err, &modelErr) && modelErr.ErrorCode == kernel.ErrCodeInvalidModelSelection {
+	if errors.As(err, &modelErr) && modelErr.ErrorCode == kernel.ErrCodeInvalidModelSelection {
 		return nil, r.models.ModelUnavailable(capability, choice, "不可用（"+modelErr.Error()+"）")
 	}
 

@@ -1,27 +1,81 @@
 package handler
 
 import (
+	"errors"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"yingce/backend/internal/app"
+	"yingce/backend/internal/appearance"
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/database"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
-
-	"github.com/gin-gonic/gin"
 )
+
+type testAppearanceStore struct{ *repository.Repository }
+type testAppearanceMissing struct{ error }
+
+func (e testAppearanceMissing) Unwrap() error        { return e.error }
+func (e testAppearanceMissing) Is(target error) bool { return target == appearance.ErrRecordNotFound }
+func (s testAppearanceStore) SystemSetting(key string) (*model.SystemSetting, error) {
+	row, err := s.Repository.SystemSetting(key)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = testAppearanceMissing{err}
+	}
+	return row, err
+}
+
+type testAppearanceMedia struct{ dataDir string }
+
+func (testAppearanceMedia) UploadResource(string, *multipart.FileHeader, string, int, int, int64, ...string) (*model.Resource, error) {
+	return nil, kernel.NewAppError(503, "test upload unavailable")
+}
+func (testAppearanceMedia) UploadLocalResource(string, *multipart.FileHeader, string, int, int, int64, ...string) (*model.Resource, error) {
+	return nil, kernel.NewAppError(503, "test upload unavailable")
+}
+func (testAppearanceMedia) OpenResource(string, string) (*model.Resource, io.ReadCloser, error) {
+	return nil, nil, kernel.NewAppError(503, "test resource open unavailable")
+}
+func (m testAppearanceMedia) OpenStoredResourceRange(_ string, row *model.Resource, _ string) (*assets.ResourceStream, error) {
+	if row == nil {
+		return nil, kernel.NotFound("资源不存在")
+	}
+	body, err := os.Open(filepath.Join(m.dataDir, "resources", filepath.FromSlash(row.ObjectKey)))
+	if err != nil {
+		return nil, err
+	}
+	return &assets.ResourceStream{Resource: row, Body: body, StatusCode: http.StatusOK, ContentLength: row.Size, AcceptRanges: "bytes"}, nil
+}
+func (m testAppearanceMedia) PrepareStoredResourceDelivery(userID string, row *model.Resource, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
+	stream, err := m.OpenStoredResourceRange(userID, row, rangeHeader)
+	if err != nil {
+		return nil, err
+	}
+	return &assets.ResourceDelivery{Resource: row, Stream: stream, Access: &assets.ResourceAccess{ResourceID: row.ID, URL: "/api/resources/" + row.ID, Delivery: assets.DeliveryLocal, RequestedVariant: options.Variant, ActualVariant: options.Variant}}, nil
+}
+func injectTestAppearanceRuntime(t *testing.T, repo *repository.Repository, svc *service.Service, dataDir string) {
+	t.Helper()
+	value, err := appearance.New(appearance.Dependencies{Store: testAppearanceStore{repo}, Media: testAppearanceMedia{dataDir}, Admin: svc, Locker: svc.ResourceStorageLocker(), DataDir: dataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.AppearanceRuntime = value
+}
 
 func TestAppearanceRoutesAreRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterAppearanceRoutes(router.Group("/api"), &service.Service{}, nil)
+	RegisterAppearanceRoutes(router.Group("/api"), testStep15HTTPPorts(&service.Service{}).Appearance, nil)
 	wanted := map[string]bool{
 		"GET /api/public/appearance/updates/:id":              false,
 		"GET /api/admin/settings/appearance/updates/:id":      false,
@@ -72,17 +126,18 @@ func TestAppearanceUpdateAnnouncementMediaRangeAndDisabledAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := service.New(repository.New(db), dir)
+	injectTestAppearanceRuntime(t, repository.New(db), svc, dir)
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
-	setting, err := svc.AdminAppearance(admin)
+	setting, err := svc.AppearanceRuntime.AdminAppearance(admin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	setting.Updates = app.UpdateAnnouncement{Enabled: true, CurrentVersion: "v2", Releases: []app.UpdateRelease{{ID: "r1", Version: "v2", Blocks: []app.UpdateBlock{{ID: "b1", Type: "video", ResourceID: resource.ID, Layout: "full"}}}}}
-	if _, err := svc.UpdateAppearance(admin, setting.AppearanceSetting); err != nil {
+	setting.Updates = appearance.UpdateAnnouncement{Enabled: true, CurrentVersion: "v2", Releases: []appearance.UpdateRelease{{ID: "r1", Version: "v2", Blocks: []appearance.UpdateBlock{{ID: "b1", Type: "video", ResourceID: resource.ID, Layout: "full"}}}}}
+	if _, err := svc.AppearanceRuntime.UpdateAppearance(admin, setting.AppearanceSetting); err != nil {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	RegisterAppearanceRoutes(router.Group("/api"), svc, svc.Platform())
+	RegisterAppearanceRoutes(router.Group("/api"), testStep15HTTPPorts(svc).Appearance, svc.Platform())
 	req := httptest.NewRequest(http.MethodGet, "/api/public/appearance/updates/fixture-video", nil)
 	req.Header.Set("Range", "bytes=0-3")
 	rec := httptest.NewRecorder()
@@ -96,7 +151,7 @@ func TestAppearanceUpdateAnnouncementMediaRangeAndDisabledAccess(t *testing.T) {
 		t.Fatalf("anonymous admin preview: %d", preview.Code)
 	}
 	setting.Updates.Enabled = false
-	if _, err := svc.UpdateAppearance(admin, setting.AppearanceSetting); err != nil {
+	if _, err := svc.AppearanceRuntime.UpdateAppearance(admin, setting.AppearanceSetting); err != nil {
 		t.Fatal(err)
 	}
 	disabled := httptest.NewRecorder()

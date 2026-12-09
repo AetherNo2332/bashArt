@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	agenttool "yingce/backend/internal/agent/tool"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -30,7 +31,7 @@ type CloudAgentMediaSettings struct {
 // hash, resource lease set and runtime checkpoint commit atomically.
 func (s *Service) updateCloudAgentMediaApproval(repo *repository.Repository, run *model.CloudAgentExecution, state *cloudAgentRuntime, settings CloudAgentMediaSettings) error {
 	if state == nil || state.Approval == nil {
-		return creationConflict("审批不存在或已过期")
+		return cpapp.CreationConflict("审批不存在或已过期")
 	}
 	call := state.Approval.Call
 	if call.Function.Name != "generate_media" {
@@ -83,7 +84,7 @@ func (s *Service) updateCloudAgentMediaApproval(repo *repository.Repository, run
 	// generation from the canvas.
 	if previous := state.Approval.Prepared; previous != nil && previous.GenerationID != "" {
 		prepared.GenerationID = previous.GenerationID
-		prepared.Hash = creationHash(prepared)
+		prepared.Hash = cpapp.CreationHash(prepared)
 	}
 	if err := replaceCloudAgentPreparedLeases(repo, run.UserID, run.ID, state.Approval.ID, prepared); err != nil {
 		return err
@@ -140,7 +141,7 @@ func (s *Service) prepareCloudAgentApprovalEditSelection(run *model.CloudAgentEx
 		return nil, err
 	}
 	if !restored {
-		return nil, creationConflict("审批缺少原模型选择，请重新准备并批准")
+		return nil, cpapp.CreationConflict("审批缺少原模型选择，请重新准备并批准")
 	}
 	return state.Approval.Prepared.PinnedRoute, nil
 }
@@ -201,7 +202,7 @@ func validateCloudAgentResolvedMediaOptions(requested, resolved map[string]any) 
 			actual = stringValue(resolved["imageResolution"])
 		}
 		if value := stringValue(requested[key]); value != "" && !strings.EqualFold(value, actual) {
-			return creationConflict("模型解析后的生成规格与审批参数不同，请重新读取目录并审批")
+			return cpapp.CreationConflict("模型解析后的生成规格与审批参数不同，请重新读取目录并审批")
 		}
 	}
 	return nil

@@ -290,19 +290,23 @@ func (s *Service) saveTaskCompletionWithinStorageQuota(task *model.Task, resultJ
 			if scoped == nil {
 				return errors.New("task resource transaction writer is unavailable")
 			}
-			writer := &Service{repo: repo, dataDir: s.dataDir, platform: s.platform, ResourceService: scoped}
+			if s.ProjectWriterForStore == nil {
+				return errors.New("task project transaction writer is not configured")
+			}
+			projectWriter, err := s.ProjectWriterForStore(repo)
+			if err != nil {
+				return err
+			}
+			if projectWriter == nil {
+				return errors.New("task project transaction writer is unavailable")
+			}
+			writer := &Service{repo: repo, dataDir: s.dataDir, platform: s.platform, ResourceService: scoped, ProjectRuntime: projectWriter}
 			if visualImage {
-				var result map[string]interface{}
-				if err := json.Unmarshal(resultJSON, &result); err != nil {
-					return err
-				}
-				if _, err := writer.finalizeProjectAssetImageTask(*task, result); err != nil {
-					return err
-				}
-				encoded, err := json.Marshal(result)
+				finalized, err := projectWriter.FinalizeProjectAssetImageTask(*task, resultJSON)
 				if err != nil {
 					return err
 				}
+				encoded := finalized.Result
 				if err := taskmod.ValidateTaskDataGrowthQuota(usage, taskDelta+int64(len(encoded)-len(resultJSON)), policy.Resource); err != nil {
 					return err
 				}

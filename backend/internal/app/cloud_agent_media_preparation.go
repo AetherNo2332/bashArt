@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"gorm.io/gorm"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/canvas/layout"
 	projectagent "yingce/backend/internal/project/agentadapter"
+	projectapplication "yingce/backend/internal/project/application"
 	"yingce/backend/internal/repository"
 
 	agenttool "yingce/backend/internal/agent/tool"
@@ -264,7 +267,7 @@ type cloudAgentCharacter struct {
 	AssetID       string
 	Name          string
 	VersionPolicy string
-	Card          CharacterCardSummary
+	Card          projectapplication.CharacterCardSummary
 }
 type cloudAgentCharacterDefinitionArgs = projectagent.DefinitionArgs
 type cloudAgentCharacterCreateArgs struct {
@@ -282,7 +285,7 @@ type cloudAgentCharacterCreatePlan struct {
 	Args            cloudAgentCharacterCreateArgs
 	Definition      map[string]any
 	ImageResourceID string
-	Representations []CharacterRepresentationInput
+	Representations []projectapplication.CharacterRepresentationInput
 	AudioResourceID string
 	VoiceName       string
 	Position        layout.Position
@@ -292,23 +295,6 @@ type cloudAgentCharacterCreatePlan struct {
 const cloudAgentCharacterNodeWidth = 264.0
 const cloudAgentCharacterNodeHeight = 352.0
 
-func mediaJSON(value any) json.RawMessage {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		panic(fmt.Errorf("encode media adapter value: %w", err))
-	}
-	return raw
-}
-func mediaDecode[T any](raw json.RawMessage, err error) T {
-	if err != nil {
-		panic(fmt.Errorf("media projection: %w", err))
-	}
-	var value T
-	if err = json.Unmarshal(raw, &value); err != nil {
-		panic(fmt.Errorf("decode media projection: %w", err))
-	}
-	return value
-}
 func mediaDependencyArgs(a cloudAgentMediaArgs) canvasruntime.MediaDependencyInput {
 	b := canvasruntime.MediaArgs[struct{}]{ImageResolution: a.ImageResolution, ImageParameters: a.ImageParameters, VideoWatermark: a.VideoWatermark, VideoArkPrivateAssetUpload: a.VideoArkPrivateAssetUpload, VideoStartFrameNodeID: a.VideoStartFrameNodeID, VideoEndFrameNodeID: a.VideoEndFrameNodeID, Intent: a.Intent, StoryboardNodeID: a.StoryboardNodeID, StoryboardRowID: a.StoryboardRowID, ResolvedBindings: a.ResolvedBindings, DraftRunID: a.DraftRunID, CharacterVersions: a.CharacterVersions, CharacterLabels: a.CharacterLabels, Mode: a.Mode, Prompt: a.Prompt, SelectionID: a.SelectionID, ChannelModelID: a.ChannelModelID, LogicalModelID: a.LogicalModelID, ChannelID: a.ChannelID, ChannelModelKey: a.ChannelModelKey, Duration: a.Duration, Size: a.Size, Quality: a.Quality, VideoGenerateAudio: a.VideoGenerateAudio, SnapshotHash: a.SnapshotHash, NodeID: a.NodeID, Title: a.Title, SourceNodeID: a.SourceNodeID, ReferenceNodeIDs: a.ReferenceNodeIDs, ReferenceTransientIDs: a.ReferenceTransientIDs}
 	return b
@@ -356,30 +342,64 @@ func validateCloudAgentPreparedAdmission(repo *repository.Repository, userID str
 	return canvasruntime.ValidatePreparedMediaAdmission(repo, userID, prepared.domain(), task, order, mediaJSON(doc), mediaDependencyArgs(args), mediaCharacterHost{})
 }
 
-type mediaCharacterHost struct{}
+type mediaCharacterHost struct {
+	writerForStore func(*repository.Repository) (*projectapplication.Runtime, error)
+}
 
 func (mediaCharacterHost) CardVersion(repo *repository.Repository, userID string, versionID string) (projectagent.CharacterCardSummary, error) {
+	if repo == nil {
+		return projectagent.CharacterCardSummary{}, projectapplication.ErrUnavailable
+	}
 	version, err := repo.AssetVersion(versionID)
 	if err != nil {
 		return projectagent.CharacterCardSummary{}, err
 	}
-	card, err := (&Service{repo: repo}).characterCardVersion(userID, version)
+	card, err := projectapplication.ReadCharacterCardVersion(repo, userID, version, func(err error) bool { return errors.Is(err, gorm.ErrRecordNotFound) })
 	if err != nil {
 		return projectagent.CharacterCardSummary{}, err
 	}
-	return mediaDecode[projectagent.CharacterCardSummary](json.Marshal(card)), nil
+	raw, err := json.Marshal(card)
+	if err != nil {
+		return projectagent.CharacterCardSummary{}, err
+	}
+	var projected projectagent.CharacterCardSummary
+	err = json.Unmarshal(raw, &projected)
+	return projected, err
 }
-func (mediaCharacterHost) Create(repo *repository.Repository, userID string, input projectagent.CreateRequest) (projectagent.Created, error) {
-	request := CreateCharacterRequest{Name: input.Name, Definition: mediaDecode[map[string]any](input.Definition, nil), AudioResourceID: input.AudioResourceID, VoiceName: input.VoiceName}
-	request.Representations = mediaDecode[[]CharacterRepresentationInput](json.Marshal(input.Representations))
-	created, err := (&Service{repo: repo}).CreateCharacter(userID, request)
+func (h mediaCharacterHost) Create(repo *repository.Repository, userID string, input projectagent.CreateRequest) (projectagent.Created, error) {
+	if repo == nil || h.writerForStore == nil {
+		return projectagent.Created{}, projectapplication.ErrUnavailable
+	}
+	writer, err := h.writerForStore(repo)
 	if err != nil {
 		return projectagent.Created{}, err
 	}
-	return projectagent.Created{AssetID: created.Asset.ID, Character: mediaDecode[projectagent.CharacterCardSummary](json.Marshal(created.Character))}, nil
+	if writer == nil {
+		return projectagent.Created{}, projectapplication.ErrUnavailable
+	}
+	request := projectapplication.CreateCharacterRequest{Name: input.Name, Definition: input.Definition, AudioResourceID: input.AudioResourceID, VoiceName: input.VoiceName}
+	if input.Representations != nil {
+		request.Representations = make([]projectapplication.CharacterRepresentationInput, len(input.Representations))
+		for index, item := range input.Representations {
+			request.Representations[index] = projectapplication.CharacterRepresentationInput{Role: item.Role, ResourceID: item.ResourceID, Metadata: item.Metadata}
+		}
+	}
+	created, err := writer.CreateCharacter(userID, request)
+	if err != nil {
+		return projectagent.Created{}, err
+	}
+	raw, err := json.Marshal(created.Character)
+	if err != nil {
+		return projectagent.Created{}, err
+	}
+	var card projectagent.CharacterCardSummary
+	if err := json.Unmarshal(raw, &card); err != nil {
+		return projectagent.Created{}, err
+	}
+	return projectagent.Created{AssetID: created.Asset.ID, Character: card}, nil
 }
 func (mediaCharacterHost) VoiceSampleSupported(mime string) bool {
-	return isSupportedVoiceSampleMimeType(mime)
+	return projectapplication.IsSupportedVoiceSampleMimeType(mime)
 }
 func (character *cloudAgentCharacter) definition() map[string]any {
 	return mediaDecode[map[string]any](character.domain().Definition(), nil)
@@ -398,41 +418,16 @@ func (character *cloudAgentCharacter) read(precise bool) map[string]any {
 	return view
 }
 func (character *cloudAgentCharacter) prompt() string { return character.domain().Prompt() }
-func (character *cloudAgentCharacter) imageRepresentation() *CharacterRepresentationSummary {
+func (character *cloudAgentCharacter) imageRepresentation() *projectapplication.CharacterRepresentationSummary {
 	value := character.domain().ImageRepresentation()
 	if value == nil {
 		return nil
 	}
-	converted := CharacterRepresentationSummary(*value)
+	converted := projectapplication.CharacterRepresentationSummary(*value)
 	return &converted
 }
 
 var cloudAgentCharacterNode = canvasruntime.CloudAgentCharacterNode
-
-func cloudAgentCharacterSourceCandidates(view, doc map[string]any) {
-	raw := canvasruntime.MediaCharacterSourceCandidates(mediaJSON(view), mediaJSON(doc))
-	var projected struct {
-		Representations []map[string]any `json:"representations"`
-		ResolvedImage   map[string]any   `json:"resolvedImage"`
-	}
-	if err := json.Unmarshal(raw, &projected); err != nil {
-		panic(err)
-	}
-	if existing, ok := view["representations"].([]map[string]any); ok {
-		for index, item := range existing {
-			if index < len(projected.Representations) {
-				for key, value := range projected.Representations[index] {
-					item[key] = value
-				}
-			}
-		}
-	}
-	if selected, ok := view["resolvedImage"].(map[string]any); ok {
-		for key, value := range projected.ResolvedImage {
-			selected[key] = value
-		}
-	}
-}
 
 var cloudAgentCharacterText = projectagent.Text
 
@@ -463,7 +458,7 @@ func cloudAgentCharacterAudioReference(repo *repository.Repository, userID, node
 	}
 	return mediaDecode[map[string]any](raw, nil), nil
 }
-func cloudAgentCharacterRepresentationView(representation CharacterRepresentationSummary) map[string]any {
+func cloudAgentCharacterRepresentationView(representation projectapplication.CharacterRepresentationSummary) map[string]any {
 	return mediaDecode[map[string]any](projectagent.RepresentationView(projectagent.CharacterRepresentationSummary(representation)), nil)
 }
 func cloudAgentMediaReference(repo *repository.Repository, userID, projectID string, node map[string]any) (map[string]any, string, error) {
@@ -491,8 +486,12 @@ func prepareCloudAgentCharacterCreate(repo *repository.Repository, userID, canva
 	}
 	return mediaDecode[*cloudAgentCharacterCreatePlan](raw, nil), nil
 }
-func applyCloudAgentCharacterCreate(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
-	raw, err := canvasruntime.ApplyMediaCharacterCreate(repo, userID, canvasID, call, canvasDocumentWriter{policy: policy}, mediaCharacterHost{}, recorder...)
+func applyCloudAgentCharacterCreate(svc *Service, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+	if svc == nil || svc.ProjectWriterForStore == nil || repo == nil {
+		return nil, projectapplication.ErrUnavailable
+	}
+	host := mediaCharacterHost{writerForStore: svc.ProjectWriterForStore}
+	raw, err := canvasruntime.ApplyMediaCharacterCreate(repo, userID, canvasID, call, canvasDocumentWriter{policy: policy}, host, recorder...)
 	if err != nil {
 		return nil, err
 	}
@@ -578,10 +577,6 @@ func cloudAgentGenerationSpec(a cloudAgentMediaArgs, refs, resolvedConfig map[st
 func cloudAgentMediaApprovalPreview(plan *cloudAgentMediaPlan, modelName string) cloudAgentApprovalPreview {
 	a := plan.Args
 	return canvasruntime.MediaApprovalPreview(canvasruntime.MediaApprovalInput{Mode: a.Mode, Title: a.Title, NodeID: a.NodeID, Intent: a.Intent, ReferenceNodeIDs: a.ReferenceNodeIDs, Duration: a.Duration, Size: a.Size, Quality: a.Quality, VideoGenerateAudio: a.VideoGenerateAudio, CurrentTitle: plan.CurrentTitle, CurrentVersion: plan.CurrentVersion, Consumers: plan.Consumers}, modelName)
-}
-
-func (character *cloudAgentCharacter) domain() *projectagent.Character {
-	return mediaDecode[*projectagent.Character](json.Marshal(character))
 }
 
 func cloudAgentReferenceDescriptor(node map[string]any) (cloudAgentNodeCapability, cloudAgentReferenceAdapter, error) {

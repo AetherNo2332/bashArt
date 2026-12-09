@@ -19,6 +19,7 @@ import (
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/logging"
+	projectmod "yingce/backend/internal/project"
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
@@ -80,6 +81,7 @@ func run(ctx context.Context) error {
 	repo := repository.New(db)
 	addr := env("CANVAS_BACKEND_ADDR", ":8080")
 	svc := newAppService(repo, dataDir)
+	repo = svc.HostRepository()
 	if updaterToken := strings.TrimSpace(os.Getenv("CANVAS_UPDATER_TOKEN")); updaterToken != "" {
 		svc.ConfigureUpdateManager(updaterclient.New(env("CANVAS_UPDATER_SOCKET", "/run/open-ai-canvas-updater/updater.sock"), updaterToken))
 	}
@@ -115,7 +117,7 @@ func run(ctx context.Context) error {
 	api := r.Group("/api")
 	registerSystemStatusRoutes(api, status)
 	handler.RegisterOAuthCallbackRoutes(r, domains.ports.Auth.Auth)
-	handler.RegisterCanvasAPI(api, svc, domains.ports)
+	handler.RegisterCanvasAPI(api, domains.ports)
 	// Pi worker 桥接挂在 /api 之外，公网 web 代理不转发；仅 Compose 内网的 agent 服务访问。
 	handler.RegisterInternalAgentRoutes(r, internalAgentPorts(svc))
 	r.NoRoute(handler.SystemProxyNoRouteHandler(domains.ports.SystemProxy, svc.Platform()))
@@ -163,6 +165,10 @@ func ensureBuiltinWorkbenchCatalog(repo *repository.Repository) error {
 }
 
 func prepareTaskServices(svc *service.Service, repo *repository.Repository, dataDir string) error {
+	repo = svc.HostRepository()
+	if repo == nil {
+		return errors.New("configured host repository unavailable")
+	}
 	settings, err := newStep14SettingsRuntime(repo, svc, dataDir)
 	if err != nil {
 		return err
@@ -173,9 +179,41 @@ func prepareTaskServices(svc *service.Service, repo *repository.Repository, data
 		return err
 	}
 	svc.AnalyticsApplication = analyticsRuntime
+	appearanceRuntime, drawingRuntime, err := newStep15AppearanceRuntime(repo, svc, dataDir)
+	if err != nil {
+		return err
+	}
+	svc.AppearanceRuntime, svc.DrawingRuntime = appearanceRuntime, drawingRuntime
+	if svc.SettingsSecrets == nil {
+		return errors.New("settings runtime unavailable")
+	}
+	if svc.AnalyticsApplication == nil {
+		return errors.New("analytics runtime unavailable")
+	}
+	canvasRuntime, err := newStep15CanvasRuntime(repo, svc, svc.CanvasRealtimeHub())
+	if err != nil {
+		return err
+	}
+	if err := svc.SetCanvasRuntime(canvasRuntime.Commands, canvasRuntime.Tasks, canvasRuntime.Sink, canvasRuntime.Router, canvasRuntime.Domain, canvasRuntime.Host, canvasRuntime.Hub); err != nil {
+		return err
+	}
+	svc.CanvasStoryboard = canvasRuntime.Storyboard
+	svc.SubmitCanvasStoryboardInTx = canvasRuntime.SubmitStoryboardInTx
+	playbackRuntime, processingRuntime, mediaBillingRuntime, err := newStep15MediaRuntime(repo, svc, dataDir)
+	if err != nil {
+		return err
+	}
+	svc.PlaybackRuntime, svc.VideoProcessingRuntime, svc.MediaBillingRuntime = playbackRuntime, processingRuntime, mediaBillingRuntime
+	projectRuntime, err := newStep15ProjectRuntime(repo, svc)
+	if err != nil {
+		return err
+	}
+	svc.ProjectRuntime, svc.ProjectLegacy = projectRuntime, projectmod.NewService(repo)
+	svc.ProjectWriterForStore = newStep15ProjectWriterForStore(svc)
 	if err := prepareExtractedDomains(repo, svc); err != nil {
 		return err
 	}
+	svc.AddDomainWorkerStarters(canvasRuntime.StartWorkers)
 	if err := prepareStep14ModelDomain(repo, svc); err != nil {
 		return err
 	}
@@ -186,6 +224,9 @@ func prepareTaskServices(svc *service.Service, repo *repository.Repository, data
 		return err
 	}
 	if err := prepareStep14AdminDomains(repo, svc, dataDir); err != nil {
+		return err
+	}
+	if err := prepareStep15ContentRuntimes(repo, svc, dataDir); err != nil {
 		return err
 	}
 	if err := initializeBuiltinCatalogs(svc, repo, dataDir); err != nil {

@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 	recording "yingce/backend/internal/analytics/recording"
 	"yingce/backend/internal/assets"
 	adminstorage "yingce/backend/internal/assets/adminstorage"
@@ -27,18 +27,23 @@ import (
 	defaults "yingce/backend/internal/skills/defaults"
 	"yingce/backend/internal/storage"
 	systeminfo "yingce/backend/internal/systeminfo"
-	"yingce/backend/internal/task/runtime"
+	taskruntime "yingce/backend/internal/task/runtime"
 
 	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/agentmemory/document"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/announcement"
+	"yingce/backend/internal/appearance"
 	"yingce/backend/internal/ark"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/authz"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/canvas"
+	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
+	cp "yingce/backend/internal/creationplatform"
+	cpapp "yingce/backend/internal/creationplatform/application"
+	"yingce/backend/internal/drama"
 	"yingce/backend/internal/feedback"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/identity"
@@ -50,6 +55,9 @@ import (
 	"yingce/backend/internal/policysettings/responseinterception"
 	"yingce/backend/internal/policysettings/secret"
 	"yingce/backend/internal/policysettings/websearch"
+	projectmod "yingce/backend/internal/project"
+	projectapplication "yingce/backend/internal/project/application"
+	"yingce/backend/internal/provider/videoprocessing"
 	"yingce/backend/internal/providercatalog"
 	"yingce/backend/internal/referral"
 	"yingce/backend/internal/repository"
@@ -59,6 +67,7 @@ import (
 	taskmod "yingce/backend/internal/task"
 	tasks "yingce/backend/internal/task/canvasbinding"
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
+	"yingce/backend/internal/transcode"
 )
 
 // Domain instances are created by cmd/server before requests or workers start.
@@ -104,8 +113,38 @@ type AdminUpdates = updateadmin.Service
 
 type ChannelRuntime = channeladmin.Runtime
 type ModelRuntime = logicalmodel.Runtime
+type AppearanceRuntime = appearance.Service
+type DrawingRuntime = appearance.DrawingService
+type PlaybackRuntime = transcode.PlaybackService
+type VideoProcessingRuntime = videoprocessing.Service
+type MediaBillingRuntime = billing.MediaEstimator
+type ProjectRuntime = projectapplication.Runtime
+type DramaApplication = drama.Runtime
+type CreationApplication = cpapp.Application
+type CanvasStoryboard = canvasapp.StoryboardApplication
+
+type taskControlGrantor interface {
+	GrantForTarget(context.Context, identity.Principal, taskmod.TargetRef) (identity.Grant, error)
+}
+
+var errTaskControlUnavailable = errors.New("canvas task control: grantor is not configured")
 
 type Service struct {
+	*CreationApplication
+	*CanvasStoryboard
+	CreationGeneration         *cpapp.GenerationRuntime
+	CreationPlatformRuntime    cp.Platform
+	SubmitCanvasStoryboardInTx func(context.Context, *repository.Repository, *canvasapp.StoryboardSplitPlan) (tasks.TaskHandle, error)
+	*ProjectRuntime
+	*DramaApplication
+	ProjectLegacy         *projectmod.Service
+	ProjectWriterForStore func(*repository.Repository) (*projectapplication.Runtime, error)
+	canvasHost            canvas.Host
+	*AppearanceRuntime
+	*DrawingRuntime
+	*PlaybackRuntime
+	*VideoProcessingRuntime
+	*MediaBillingRuntime
 	*ChannelRuntime
 	*ModelRuntime
 	*AdminAccounts
@@ -207,13 +246,7 @@ type Service struct {
 	providerCatalogOnce      sync.Once
 	providerCatalog          *providercatalog.Source
 	userGroups               userGroupState
-	// dramaTaskHook 只在测试中替换短剧调度的任务提交，生产路径始终走 CreateTask 准入。
-	dramaTailFrameHook func(userID, resourceID string) (string, error)
-	dramaTaskHook      func(userID string, req CreateTaskRequest, timeline *renderProject) (*model.Task, error)
-	// dramaTails 跟踪调度循环之外的尾帧抽取；dramaBackgroundRunner 为空时用后台 worker，测试替换为同步执行。
-	dramaTails            dramaTailWorker
-	dramaBackgroundRunner func(fn func()) bool
-	memoryDoc             *document.Service
+	memoryDoc                *document.Service
 	// shortplayTaskHook 仅用于测试注入任务提交；生产路径走 CreateTask 准入 + 唤醒执行器。
 	shortplayTaskMu   sync.Mutex
 	shortplayTaskHook func(userID string, req CreateTaskRequest) (*model.Task, error)
@@ -368,10 +401,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.auth = auth.New(service.repo, authHost{svc: service}, nil)
 	service.sms = service.newSMSDomain()
 	service.auth.SetSMSDelivery(service.sms)
-	service.canvas = canvas.New(service.repo, canvasHost{svc: service})
 	service.canvasRealtime = canvasRealtime
-	// Agent 的画布命令与任务回写链路在构造期一次性建立，避免请求并发时惰性初始化竞争。
-	service.CanvasCommandServices()
 	return service
 }
 
@@ -393,10 +423,6 @@ func (s *Service) StartWorker() {
 		start()
 	}
 	s.taskWorker().start(ctx)
-	s.startDramaScheduler()
-	if s.canvasTasks != nil {
-		s.startCanvasMaterializer()
-	}
 }
 
 // RecordObservability 记录 Agent 运行时的结构化观测事件（内存聚合 + 可选导出）。
@@ -484,50 +510,6 @@ func stringValue(value any) string {
 	return text
 }
 
-func (s *Service) log(userID string, taskID string, level string, message string, payload string) error {
-	traceID := ""
-	requestID := ""
-	if taskID != "" {
-		if task, err := s.repo.Task(taskID); err == nil {
-			traceID = task.TraceID
-			requestID = task.RequestID
-		}
-	}
-	return s.repo.Create(&model.TaskLog{ID: newID(), UserID: userID, TaskID: taskID, TraceID: traceID, RequestID: requestID, Level: level, Message: message, Payload: truncateTaskLogPayload(payload)})
-}
-
-func truncateTaskLogPayload(payload string) string {
-	if len(payload) <= taskLogPayloadLimit {
-		return payload
-	}
-	end := taskLogPayloadLimit
-	for end > 0 && !utf8.ValidString(payload[:end]) {
-		end--
-	}
-	return payload[:end] + fmt.Sprintf("\n...（日志内容已截断，原始长度 %d 字符）", len(payload))
-}
-
-func (s *Service) registerActiveTask(id string, cancel context.CancelFunc) {
-	s.cancelMu.Lock()
-	defer s.cancelMu.Unlock()
-	s.activeCancels[id] = cancel
-}
-
-func (s *Service) unregisterActiveTask(id string) {
-	s.cancelMu.Lock()
-	defer s.cancelMu.Unlock()
-	delete(s.activeCancels, id)
-}
-
-func (s *Service) cancelActiveTask(id string) {
-	s.cancelMu.Lock()
-	cancel := s.activeCancels[id]
-	s.cancelMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-}
-
 func nodeOp(id string, nodeType string, title string, x int, y int, workflowKind string, content string) map[string]any {
 	return nodeOpWithMetadata(id, nodeType, title, x, y, map[string]any{"content": content, "workflowKind": workflowKind, "status": "idle"})
 }
@@ -580,19 +562,31 @@ type taskBillingCoordinator = taskruntime.BillingCoordinator
 var newTaskBillingCoordinator = taskruntime.NewBillingCoordinator
 var errTaskBillingReview = taskruntime.ErrBillingReview
 
-// WorkerRuntime exposes the single lifecycle authority shared by app and domain workers.
-func (s *Service) WorkerRuntime() *platform.Worker {
+// SetCanvasRuntime installs the single command/task/sink bundle built by the
+// composition root. All canvas consumers then share these instances.
+func (s *Service) SetCanvasRuntime(cmds *commands.Service, ts *tasks.Service, sink *canvasadapter.ResultSink, router *taskmod.SinkRouter, domain *canvas.Service, host canvas.Host, hub *canvas.RealtimeHub) error {
+	if s == nil || cmds == nil || ts == nil || sink == nil || router == nil || domain == nil || host == nil || hub == nil {
+		return canvasapp.ErrUnavailable
+	}
+	value := reflect.ValueOf(host)
+	if (value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface) && value.IsNil() {
+		return canvasapp.ErrUnavailable
+	}
+	if s.canvasCommands != nil || s.canvasTasks != nil || s.canvasResultSink != nil || s.canvas != nil {
+		return errors.New("canvas runtime already installed")
+	}
+	if s.canvasRealtime != nil && s.canvasRealtime != hub {
+		return errors.New("canvas realtime authority differs")
+	}
+	s.canvasCommands, s.canvasTasks, s.canvasResultSink, s.canvasResultRouter = cmds, ts, sink, router
+	s.canvas, s.canvasHost, s.canvasRealtime = domain, host, hub
+	s.canvasCommandMode, s.canvasCommandErr, s.canvasResultSinkErr = true, nil, nil
+	return nil
+}
+
+func (s *Service) CreationPlatform() cp.Platform {
 	if s == nil {
 		return nil
 	}
-	return s.backgroundWorkers()
-}
-
-// SetDomainWorkerStarters is called by the composition root before StartWorker.
-func (s *Service) SetDomainWorkerStarters(starters ...func()) {
-	s.domainWorkerStarters = append([]func(){}, starters...)
-}
-
-func (s *Service) AddDomainWorkerStarters(starters ...func()) {
-	s.domainWorkerStarters = append(s.domainWorkerStarters, starters...)
+	return s.CreationPlatformRuntime
 }

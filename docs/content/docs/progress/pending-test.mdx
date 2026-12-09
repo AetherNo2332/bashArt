@@ -3,6 +3,15 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 画布、创作、短剧、项目与外观媒体领域抽取（Step 15）
+
+- 画布与创作平台 application、短剧运行与项目工作台接入所属领域实例；外观、绘图、视频处理与媒体计费归入所属能力包，组合根提供窄端口和事务适配。
+- 静态核对 42 个旧 app 生产源已全部删除，磁盘与文件清单均为 168（原 210）；handler 生产源按实际 service 导入别名检查，未检出具体 Service 类型引用，棘轮 12 → 0。删除随源消失的 27 条普通额度，以及已拆成小注册组的 3 条 handler lines 额度，普通额度 292 → 262；O3、媒体摄取与迁移映射均未变更。
+- VM3 预检全仓 `build7`、跨版本扫描 `guard-pre4` 及全仓 `vet-pre12` 均 exit 0；此前新增复杂度及旧测试接线问题已修源码，未增加额度或删除原断言。改动 Go 文件已在 VM3 格式化并同步回来。最终提交上的快速必检仍待完成，预检不代表业务验收通过。
+- [x] 实现提交 `236a314b6` 已在 VM3 完成改动文件 gofmt、architecture（5.003s）、check-architecture-baseline（0.315s）、跨版本基线、全仓 vet（7.545s）及 build（62.964s），均 exit 0。VERSION/CHANGELOG 记录该实现提交；回填记录后的最终 HEAD 再执行同套快速检查。未 push。
+- [ ] 全部迁移收口后统一验证画布保存/输出、创作提交的订单与计费事务、短剧 job/控制绑定/尾帧恢复、项目素材归属与工作流，以及外观资源、头像/Live2D、视频探测与计费。覆盖 nil/typed nil 拒绝、原始 JSON 大整数和空值、绑定错误链、HTTP/SSE/Range 响应及共享 Worker/锁的生命周期。handler/server/agent/canvas/app 业务测试与 PostgreSQL/SIGTERM 验收按当前要求继续暂停，编译及静态检查不代表业务验收。
+- [ ] Step 18 在现有 handler 集成 fixture 中补齐生产同型 domain bootstrap，并在启动 Worker 和首次领域调用之前注入；保留原权限、幂等、事务、资源交付及重启断言。当前部分 fixture 仅裸构造 `service.New`，窄端口的类型适配不代表真实组合已就绪。
+
 ## PR #9 · 后台管理、模型路由与设置领域抽取（Step 14）
 
 - 后台账号、渠道与模型管理、统计与调用日志、资源管理、系统维护及设置按所属领域实例接入；20 处具体 Service 参数收窄为 handler 消费端口，组合根适配强类型 DTO 与 `json.RawMessage`。

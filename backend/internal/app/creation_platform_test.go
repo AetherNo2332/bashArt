@@ -115,6 +115,7 @@ func newPlatformImageFixtureOn(t *testing.T, db *gorm.DB) *platformImageFixture 
 			t.Fatal(err)
 		}
 	}
+	injectCanvasCreationTestRuntime(t, svc)
 	return f
 }
 

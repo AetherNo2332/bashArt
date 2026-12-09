@@ -3,10 +3,16 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter"
+	canvasapp "yingce/backend/internal/canvas/application"
+	"yingce/backend/internal/canvas/contract"
+	cpapp "yingce/backend/internal/creationplatform/application"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/logicalmodel"
+	projectagent "yingce/backend/internal/project/agentadapter"
 
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/protocol"
@@ -14,6 +20,24 @@ import (
 )
 
 type canvasNodeFieldProjection = canvasruntime.NodeFieldProjection
+
+func mediaJSON(value any) json.RawMessage {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		panic(fmt.Errorf("encode media adapter value: %w", err))
+	}
+	return raw
+}
+func mediaDecode[T any](raw json.RawMessage, err error) T {
+	if err != nil {
+		panic(fmt.Errorf("media projection: %w", err))
+	}
+	var value T
+	if err = logicalmodel.DecodeStateJSON(raw, &value); err != nil {
+		panic(fmt.Errorf("decode media projection: %w", err))
+	}
+	return value
+}
 
 type cloudAgentNodeProjectionHost struct {
 	service *Service
@@ -404,7 +428,7 @@ func (p *cloudAgentNodeProjectionHost) videoAspectRatioRead(node map[string]any,
 		return "", false
 	}
 	ratio, ok := canvasVideoSemanticRatio(value)
-	if ok && containsString(video.Ratios, ratio) {
+	if ok && slices.Contains(video.Ratios, ratio) {
 		return ratio, true
 	}
 	return "", false
@@ -422,4 +446,101 @@ func (p *cloudAgentNodeProjectionHost) videoAspectRatioWrite(node map[string]any
 		return ratio, nil
 	}
 	return "", fmt.Errorf("当前模型不支持画幅比例 %s", normalizedAspectRatio(width, height))
+}
+
+func (character *cloudAgentCharacter) domain() *projectagent.Character {
+	return mediaDecode[*projectagent.Character](json.Marshal(character))
+}
+
+func cloudAgentCharacterSourceCandidates(view, doc map[string]any) {
+	raw := canvasruntime.MediaCharacterSourceCandidates(mediaJSON(view), mediaJSON(doc))
+	var projected struct {
+		Representations []map[string]any `json:"representations"`
+		ResolvedImage   map[string]any   `json:"resolvedImage"`
+	}
+	if err := json.Unmarshal(raw, &projected); err != nil {
+		panic(err)
+	}
+	if existing, ok := view["representations"].([]map[string]any); ok {
+		for index, item := range existing {
+			if index < len(projected.Representations) {
+				for key, value := range projected.Representations[index] {
+					item[key] = value
+				}
+			}
+		}
+	}
+	if selected, ok := view["resolvedImage"].(map[string]any); ok {
+		for key, value := range projected.ResolvedImage {
+			selected[key] = value
+		}
+	}
+}
+
+// Codec adapters retain call-site map identity while the domain owns validation.
+func creationObjects(value any) (map[string]map[string]any, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	indexed, err := canvasapp.DomainObjects(raw)
+	if err != nil {
+		return nil, err
+	}
+	var values map[string]map[string]any
+	if err = logicalmodel.DecodeStateJSON(indexed, &values); err != nil {
+		return nil, err
+	}
+	// Domain validated each object. Return original object pointers to preserve mutation writeback.
+	objects := map[string]map[string]any{}
+	for _, item := range value.([]any) {
+		v := item.(map[string]any)
+		objects[stringValue(v["id"])] = v
+	}
+	return objects, nil
+}
+func creationDocument(raw string) (map[string]any, error) {
+	encoded, err := canvasapp.Document(json.RawMessage(raw))
+	if err != nil {
+		return nil, err
+	}
+	var value map[string]any
+	err = logicalmodel.DecodeStateJSON(encoded, &value)
+	return value, err
+}
+func creationAddedNode(op cpapp.CreationCanvasOp) map[string]any {
+	raw, err := canvasapp.AddedNode(mediaJSON(op))
+	if err != nil {
+		panic(fmt.Errorf("canvas node codec: %w", err))
+	}
+	var node map[string]any
+	if err = logicalmodel.DecodeStateJSON(raw, &node); err != nil {
+		panic(err)
+	}
+	return node
+}
+func applyStoryboardBindingMetadata(metadata, refs map[string]any, bindings []contract.ReferenceBinding) {
+	meta, resources, err := canvasapp.ApplyStoryboardBindingMetadataRaw(mediaJSON(metadata), mediaJSON(refs), bindings)
+	if err != nil {
+		panic(fmt.Errorf("storyboard binding codec: %w", err))
+	}
+	var nextMeta, nextRefs map[string]any
+	if err = logicalmodel.DecodeStateJSON(meta, &nextMeta); err != nil {
+		panic(err)
+	}
+	if err = logicalmodel.DecodeStateJSON(resources, &nextRefs); err != nil {
+		panic(err)
+	}
+	for k := range metadata {
+		delete(metadata, k)
+	}
+	for k, v := range nextMeta {
+		metadata[k] = v
+	}
+	for k := range refs {
+		delete(refs, k)
+	}
+	for k, v := range nextRefs {
+		refs[k] = v
+	}
 }

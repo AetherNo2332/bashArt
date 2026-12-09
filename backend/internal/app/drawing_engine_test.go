@@ -42,7 +42,7 @@ func TestUpdateDrawingEngineSettingKeepsDefaultEngineAndStoresTldrawLicenseSepar
 		t.Fatal(err)
 	}
 	repo := repository.New(db)
-	svc := New(repo, t.TempDir())
+	svc := injectStep15AppearanceTestRuntime(t, New(repo, t.TempDir()))
 	actor := &model.User{ID: "admin-1", Role: model.UserRoleAdmin}
 
 	setting, err := svc.UpdateDrawingEngineSetting(actor, DrawingEngineSetting{

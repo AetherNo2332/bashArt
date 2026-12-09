@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gorm.io/gorm"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +18,7 @@ func (r *Tick) ApplyScriptShots(episode *model.DramaEpisode, scripted []producti
 	if imported {
 		shotMs = r.settings.Storyboard.ImportedShotMs
 	}
-	casts, err := r.repo.DramaCasts(r.project.ID)
+	casts, err := r.repo.dramaCasts(r.project.ID)
 	if err != nil {
 		return err
 	}
@@ -140,7 +139,7 @@ func (r *Tick) DramaEpisodeChapterNumbers(episode *model.DramaEpisode) ([]int, e
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	units, err := r.repo.DramaChaptersByIDs(r.project.ID, ids)
+	units, err := r.repo.dramaChaptersByIDs(r.project.ID, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -217,18 +216,18 @@ func (r *Tick) ApplyCastImage(job *model.DramaJob, task *model.Task) error {
 		return errors.New("参考图任务没有返回图片")
 	}
 	// 版本始终入库；只有槽位仍在等待本任务时才切换当前参考图，用户期间发起的重做不会被旧结果覆盖。
-	if err := r.repo.CreateDramaTake(&model.DramaTake{ID: kernel.NewID(), ProjectID: r.project.ID, OwnerID: job.CastID, Kind: "cast", ResourceID: resourceID, TaskID: task.ID, Prompt: kernel.TruncateRunes(task.Prompt, 2000), CreatedAt: time.Now()}); err != nil {
+	if err := r.repo.createDramaTake(&model.DramaTake{ID: kernel.NewID(), ProjectID: r.project.ID, OwnerID: job.CastID, Kind: "cast", ResourceID: resourceID, TaskID: task.ID, Prompt: kernel.TruncateRunes(task.Prompt, 2000), CreatedAt: time.Now()}); err != nil {
 		return err
 	}
 	// 有的模型会无视尺寸参数出方图：画幅明显不符时不设为当前参考图（否则会带进每个剧情段），
 	// 结果保留在版本记录里，设定标记失败并写明实际尺寸。
-	if cast, err := r.repo.DramaCast(r.project.ID, job.CastID); err == nil {
+	if cast, err := r.repo.dramaCast(r.project.ID, job.CastID); err == nil {
 		ratio := r.CastImageRatio(cast.Kind)
-		if resource, err := r.repo.ResourceForUser(r.project.UserID, resourceID); err == nil && resource != nil && r.models.ImageRatioMismatch(resource.Width, resource.Height, ratio) {
+		if resource, err := r.repo.resourceForUser(r.project.UserID, resourceID); err == nil && resource != nil && r.models.ImageRatioMismatch(resource.Width, resource.Height, ratio) {
 			return &ResultIssue{Message: fmt.Sprintf("图片模型返回了 %d×%d（%s）的参考图，与要求的 %s 不符；结果已保留在版本记录中，请换用支持 %s 的图片模型后重新生成", resource.Width, resource.Height, r.models.RatioLabel(fmt.Sprintf("%dx%d", resource.Width, resource.Height)), ratio, ratio)}
 		}
 	}
-	_, err := r.repo.UpdateDramaCastIf(job.CastID, []string{model.DramaMediaRunning, model.DramaMediaQueued}, map[string]any{"image_resource_id": resourceID, "image_status": model.DramaMediaReady, "image_version": gorm.Expr("image_version + 1")})
+	_, err := r.repo.updateDramaCastIf(job.CastID, []string{model.DramaMediaRunning, model.DramaMediaQueued}, map[string]any{"image_resource_id": resourceID, "image_status": model.DramaMediaReady, "image_version": incrementValue(1)})
 	return err
 }
 
@@ -241,11 +240,11 @@ func (r *Tick) ApplyRender(job *model.DramaJob, task *model.Task) error {
 	if err := json.Unmarshal([]byte(task.ResultJSON), &result); err != nil || result.ResourceID == "" {
 		return errors.New("成片渲染没有返回视频")
 	}
-	episode, err := r.repo.DramaEpisode(r.project.ID, job.EpisodeID)
+	episode, err := r.repo.dramaEpisode(r.project.ID, job.EpisodeID)
 	if err != nil {
 		return err
 	}
-	if err := r.repo.CreateDramaTake(&model.DramaTake{ID: kernel.NewID(), ProjectID: r.project.ID, OwnerID: episode.ID, Kind: "final", ResourceID: result.ResourceID, TaskID: task.ID, DurationMs: result.DurationMs, CreatedAt: time.Now()}); err != nil {
+	if err := r.repo.createDramaTake(&model.DramaTake{ID: kernel.NewID(), ProjectID: r.project.ID, OwnerID: episode.ID, Kind: "final", ResourceID: result.ResourceID, TaskID: task.ID, DurationMs: result.DurationMs, CreatedAt: time.Now()}); err != nil {
 		return err
 	}
 	var payload RevisionPayload
@@ -253,7 +252,7 @@ func (r *Tick) ApplyRender(job *model.DramaJob, task *model.Task) error {
 	if episode.Stage != model.DramaEpisodeRender || episode.Revision != payload.Revision {
 		return nil
 	}
-	_, err = r.repo.UpdateDramaEpisodeIfRevision(episode.ID, episode.Revision, map[string]any{"final_resource_id": result.ResourceID, "subtitle_srt": result.SubtitleSRT, "final_stale": false, "duration_ms": result.DurationMs, "stage": model.DramaEpisodeDone, "error": ""})
+	_, err = r.repo.updateDramaEpisodeIfRevision(episode.ID, episode.Revision, map[string]any{"final_resource_id": result.ResourceID, "subtitle_srt": result.SubtitleSRT, "final_stale": false, "duration_ms": result.DurationMs, "stage": model.DramaEpisodeDone, "error": ""})
 	return err
 }
 
@@ -272,7 +271,7 @@ func (r *Tick) persistDramaScriptShots(episode *model.DramaEpisode, shots []mode
 		total += shots[i].DurationMs
 	}
 	AssignSegments(shots, r.settings.Storyboard.SegmentLimits(profile.Durations))
-	if err := r.repo.CreateDramaCasts(created); err != nil {
+	if err := r.repo.createDramaCasts(created); err != nil {
 		return err
 	}
 	fields := map[string]any{"shot_count": len(shots), "duration_ms": total, "stage": model.DramaEpisodePrompts, "error": "", "approved": false}
@@ -280,6 +279,6 @@ func (r *Tick) persistDramaScriptShots(episode *model.DramaEpisode, shots []mode
 		fields["synopsis"], fields["hook"], fields["cliffhanger"] = kernel.TruncateRunes(info.Synopsis, 1000), kernel.TruncateRunes(info.Hook, 300), kernel.TruncateRunes(info.Cliffhanger, 300)
 	}
 	revision := episode.Revision
-	_, err = r.repo.ApplyDramaScript(episode.ID, &revision, fields, shots)
+	_, err = r.repo.applyDramaScript(episode.ID, &revision, fields, shots)
 	return err
 }

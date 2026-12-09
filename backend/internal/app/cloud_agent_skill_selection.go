@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	cpapp "yingce/backend/internal/creationplatform/application"
 	"yingce/backend/internal/skills/defaults"
 
 	agentskill "yingce/backend/internal/agent/skill"
@@ -367,7 +368,7 @@ func (s *Service) cloudAgentUserSkillSnapshotAtSelection(userID string, item ski
 			return cloudAgentSkillSnapshot{}, err
 		}
 		if err := agentskill.RequireVersion(item.VersionID, item.ContentHash, current.skill.VersionID, current.skill.Hash); err != nil {
-			return cloudAgentSkillSnapshot{}, creationConflict("技能在读取时已更新，请重试")
+			return cloudAgentSkillSnapshot{}, cpapp.CreationConflict("技能在读取时已更新，请重试")
 		}
 		return current, nil
 	}

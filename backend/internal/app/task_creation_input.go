@@ -3,11 +3,13 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
 	"time"
 	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/billing"
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/logicalmodel"
@@ -303,7 +305,7 @@ func (s *Service) resolveTaskLogicalModel(a *userGroupAccess, id string, i logic
 	if e != nil {
 		return nil, e
 	}
-	return decodeModelHostRouted(raw)
+	return logicalmodel.DecodeRoutedState(raw)
 }
 func (s *Service) ResolveLogicalModel(a *userGroupAccess, id string, i logicalmodel.Intent) (*logicalmodel.RoutedModel, error) {
 	return s.resolveTaskLogicalModel(a, id, i)
@@ -327,7 +329,7 @@ func (s *Service) ValidateTaskCapability(input map[string]any) error {
 }
 func replaceModelHostInput(input map[string]any, raw json.RawMessage) error {
 	var next map[string]any
-	if e := decodeModelHostJSON(raw, &next); e != nil {
+	if e := logicalmodel.DecodeStateJSON(raw, &next); e != nil {
 		return e
 	}
 	for key := range input {
@@ -370,13 +372,13 @@ func (s *Service) taskBillingOrder(id string, t *model.Task, input map[string]an
 	}
 	return s.ModelRuntime.TaskBillingOrderRaw(id, t, raw)
 }
-func (s *Service) newBillingOrder(userID, taskID, key, channelID, modelKey, capability, scene string, q int64, e tokenBillingEstimate) (*model.BillingOrder, error) {
-	return s.ModelRuntime.NewBillingOrder(userID, taskID, key, channelID, modelKey, capability, scene, q, tokenEstimateToBilling(e))
+func (s *Service) newBillingOrder(userID, taskID, key, channelID, modelKey, capability, scene string, q int64, e billing.TokenEstimate) (*model.BillingOrder, error) {
+	return s.ModelRuntime.NewBillingOrder(userID, taskID, key, channelID, modelKey, capability, scene, q, e)
 }
-func (s *Service) newBillingOrderWithPriceTier(userID, taskID, key, channelID, modelKey, capability, scene string, q int64, e tokenBillingEstimate, tier string, intents ...logicalmodel.Intent) (*model.BillingOrder, error) {
+func (s *Service) newBillingOrderWithPriceTier(userID, taskID, key, channelID, modelKey, capability, scene string, q int64, e billing.TokenEstimate, tier string, intents ...logicalmodel.Intent) (*model.BillingOrder, error) {
 	return s.newBillingOrderWithPriceTierAt(time.Now(), userID, taskID, key, channelID, modelKey, capability, scene, q, e, tier, intents...)
 }
-func (s *Service) newBillingOrderWithPriceTierAt(at time.Time, userID, taskID, key, channelID, modelKey, capability, scene string, q int64, e tokenBillingEstimate, tier string, intents ...logicalmodel.Intent) (*model.BillingOrder, error) {
+func (s *Service) newBillingOrderWithPriceTierAt(at time.Time, userID, taskID, key, channelID, modelKey, capability, scene string, q int64, e billing.TokenEstimate, tier string, intents ...logicalmodel.Intent) (*model.BillingOrder, error) {
 	var raw json.RawMessage
 	if len(intents) > 0 {
 		var err error
@@ -385,7 +387,7 @@ func (s *Service) newBillingOrderWithPriceTierAt(at time.Time, userID, taskID, k
 			return nil, err
 		}
 	}
-	return s.ModelRuntime.NewBillingOrderWithPriceTierAtRaw(at, userID, taskID, key, channelID, modelKey, capability, scene, q, tokenEstimateToBilling(e), tier, raw)
+	return s.ModelRuntime.NewBillingOrderWithPriceTierAtRaw(at, userID, taskID, key, channelID, modelKey, capability, scene, q, e, tier, raw)
 }
 func (s *Service) ModelCatalog(a *userGroupAccess, i *logicalmodel.Intent) (*providercatalog.ModelCatalogResponse, error) {
 	var raw json.RawMessage
@@ -400,7 +402,7 @@ func (s *Service) ModelCatalog(a *userGroupAccess, i *logicalmodel.Intent) (*pro
 	if e != nil {
 		return nil, e
 	}
-	return decodeModelHostCatalog(raw)
+	return logicalmodel.DecodeCatalogState(raw)
 }
 
 func (s *Service) publicSystemChannelCatalog(a *userGroupAccess, intent *logicalmodel.Intent) ([]providercatalog.PublicChannelCatalog, error) {
@@ -419,7 +421,7 @@ func (s *Service) publicSystemChannelCatalog(a *userGroupAccess, intent *logical
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := decodeModelHostCatalog(raw)
+	catalog, err := logicalmodel.DecodeCatalogState(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -439,7 +441,7 @@ func (s *Service) PublicLogicalModels(a *userGroupAccess, i *logicalmodel.Intent
 		return nil, e
 	}
 	var rows []logicalmodel.PublicLogicalModel
-	e = decodeModelHostJSON(raw, &rows)
+	e = logicalmodel.DecodeStateJSON(raw, &rows)
 	return rows, e
 }
 func (s *Service) PublicSystemLogicalModels() ([]logicalmodel.PublicLogicalModel, error) {
@@ -448,7 +450,7 @@ func (s *Service) PublicSystemLogicalModels() ([]logicalmodel.PublicLogicalModel
 		return nil, e
 	}
 	var rows []logicalmodel.PublicLogicalModel
-	e = decodeModelHostJSON(raw, &rows)
+	e = logicalmodel.DecodeStateJSON(raw, &rows)
 	return rows, e
 }
 func (s *Service) QuoteLogicalModel(id, logicalID string, i logicalmodel.Intent) (*logicalmodel.LogicalModelQuote, error) {
@@ -461,7 +463,7 @@ func (s *Service) QuoteLogicalModel(id, logicalID string, i logicalmodel.Intent)
 		return nil, e
 	}
 	var v logicalmodel.LogicalModelQuote
-	e = decodeModelHostJSON(raw, &v)
+	e = logicalmodel.DecodeStateJSON(raw, &v)
 	return &v, e
 }
 func (s *Service) QuoteChannelModel(id string, req logicalmodel.ChannelModelQuoteRequest) (*logicalmodel.LogicalModelQuote, error) {
@@ -474,10 +476,42 @@ func (s *Service) QuoteChannelModel(id string, req logicalmodel.ChannelModelQuot
 		return nil, e
 	}
 	var v logicalmodel.LogicalModelQuote
-	e = decodeModelHostJSON(raw, &v)
+	e = logicalmodel.DecodeStateJSON(raw, &v)
 	return &v, e
 }
 func (s *Service) invalidateRouteCatalog() { s.ModelRuntime.InvalidateRouteCatalog() }
 
+func (s *Service) routeCatalogSnapshot() (*logicalmodel.CatalogSnapshot, error) {
+	if s == nil || s.ModelRuntime == nil {
+		return nil, logicalmodel.ErrRuntimeUnavailable
+	}
+	raw, err := s.ModelRuntime.RouteCatalogStateRaw()
+	if err != nil {
+		return nil, err
+	}
+	return logicalmodel.DecodeRouteCatalogState(raw)
+}
+
 // AdminLogicalModelsRaw/SaveAdminLogicalModelRaw/DeleteAdminLogicalModel and HTTP JSON methods
 // are promoted directly by *ModelRuntime. Prefer Raw entry points for external ports.
+
+func (h creationHost) PrepareVideoProcessing(userID string, input map[string]any) (*taskmod.VideoProcessing, error) {
+	if h.service == nil || h.service.VideoProcessingRuntime == nil {
+		return nil, errors.New("video processing runtime unavailable")
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	processing, err := h.service.VideoProcessingRuntime.PrepareRaw(userID, raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := replaceModelHostInput(input, processing.Input); err != nil {
+		return nil, err
+	}
+	if !processing.Handled {
+		return nil, err
+	}
+	return &taskmod.VideoProcessing{Prompt: processing.Prompt}, nil
+}

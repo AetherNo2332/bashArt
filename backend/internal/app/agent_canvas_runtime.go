@@ -11,10 +11,13 @@ import (
 	"yingce/backend/internal/generation"
 	taskmod "yingce/backend/internal/task"
 
+	"yingce/backend/internal/canvas"
+	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	tasks "yingce/backend/internal/task/canvasbinding"
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
 
@@ -253,4 +256,63 @@ func (s *Service) SaveLegacyCanvasDocument(userID, id string, before, after json
 		return err
 	}
 	return saveCreationCanvasDocumentWithHistory(s.repo, canvas, current, desired)
+}
+
+// Canvas accessors return only the authorities installed by cmd/server.
+func (s *Service) Canvas() *canvas.Service {
+	if s == nil {
+		return nil
+	}
+	return s.canvas
+}
+func (s *Service) CanvasHost() canvas.Host {
+	if s == nil {
+		return nil
+	}
+	return s.canvasHost
+}
+func (s *Service) CanvasRealtimeHub() *canvas.RealtimeHub {
+	if s == nil {
+		return nil
+	}
+	return s.canvasRealtime
+}
+func (s *Service) CanvasCommandServices() (*commands.Service, *tasks.Service) {
+	if s == nil {
+		return nil, nil
+	}
+	return s.canvasCommands, s.canvasTasks
+}
+func (s *Service) CanvasCommandServicesStrict() (*commands.Service, *tasks.Service, error) {
+	if s == nil {
+		return nil, nil, canvasapp.ErrUnavailable
+	}
+	if s.canvasCommandErr != nil {
+		return nil, nil, s.canvasCommandErr
+	}
+	if s.repo == nil {
+		return nil, nil, commands.ErrRepositoryRequired
+	}
+	if s.canvasCommands == nil || s.canvasTasks == nil || s.canvasResultSink == nil || s.canvasResultRouter == nil || s.canvas == nil {
+		return nil, nil, canvasapp.ErrUnavailable
+	}
+	return s.canvasCommands, s.canvasTasks, nil
+}
+func (s *Service) CanvasTaskResultSink() (*canvasadapter.ResultSink, error) {
+	if s == nil {
+		return nil, canvasapp.ErrUnavailable
+	}
+	if s.canvasResultSinkErr != nil {
+		return nil, s.canvasResultSinkErr
+	}
+	if s.canvasResultSink == nil {
+		return nil, canvasapp.ErrUnavailable
+	}
+	return s.canvasResultSink, nil
+}
+func (s *Service) GrantTaskTarget(ctx context.Context, p identity.Principal, target taskmod.TargetRef) (identity.Grant, error) {
+	if s == nil || s.taskControl == nil {
+		return identity.Grant{}, errTaskControlUnavailable
+	}
+	return s.taskControl.GrantForTarget(ctx, p, target)
 }

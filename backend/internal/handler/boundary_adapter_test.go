@@ -5,12 +5,20 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"yingce/backend/internal/model"
+	projectapp "yingce/backend/internal/project/application"
 	"yingce/backend/internal/service"
 )
 
 // Tests exercise the same service entry points through the new JSON boundary.
 // No authorization, catalog, billing or mutation rules are reproduced here.
 type boundaryTestAdapter struct{ *service.Service }
+
+func (a boundaryTestAdapter) CreateProject(userID string, req service.CreateProjectRequest) (model.Project, error) {
+	if a.Service == nil || a.ProjectRuntime == nil {
+		return model.Project{}, projectapp.ErrUnavailable
+	}
+	return a.ProjectRuntime.CreateProject(userID, req)
+}
 
 var (
 	_ SystemProxyPort      = boundaryTestAdapter{}

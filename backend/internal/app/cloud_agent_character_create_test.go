@@ -2,14 +2,24 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"yingce/backend/internal/model"
+	projectagent "yingce/backend/internal/project/agentadapter"
+	projectapplication "yingce/backend/internal/project/application"
+	"yingce/backend/internal/repository"
 )
 
 func TestCloudAgentCreatesCharacterCardFromCanvasMedia(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
+	attachProjectTestRuntime(t, s)
+	var scopedStore *repository.Repository
+	s.ProjectWriterForStore = func(tx *repository.Repository) (*projectapplication.Runtime, error) {
+		scopedStore = tx
+		return projectapplication.NewRuntime(projectTestStore{repo: tx}, projectTestHost{svc: s, repo: tx})
+	}
 	doc := map[string]any{"nodes": []any{
 		map[string]any{"id": "portrait", "type": "image", "title": "李莫愁·定妆", "position": map[string]any{"x": 0.0, "y": 0.0}, "width": 300.0, "height": 400.0, "metadata": map[string]any{"storageKey": "resource:portrait-res"}},
 		map[string]any{"id": "voice", "type": "audio", "title": "李莫愁·音色", "position": map[string]any{"x": 0.0, "y": 500.0}, "width": 340.0, "height": 120.0, "metadata": map[string]any{"storageKey": "resource:voice-res"}},
@@ -45,9 +55,12 @@ func TestCloudAgentCreatesCharacterCardFromCanvasMedia(t *testing.T) {
 		t.Fatal("preparing the approval created a character asset")
 	}
 
-	result, err := applyCloudAgentCharacterCreate(s.repo, "user", "agent-canvas", cloudAgentStoryboardCall(t, "canvas_create_character", "apply", args), policy)
+	result, err := applyCloudAgentCharacterCreate(s, s.repo, "user", "agent-canvas", cloudAgentStoryboardCall(t, "canvas_create_character", "apply", args), policy)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if scopedStore == nil || scopedStore == s.repo {
+		t.Fatal("character creation did not use the canvas transaction store")
 	}
 	summary := result.(map[string]any)
 	if summary["visualStatus"] != "ready" || summary["voiceStatus"] != "ready" {
@@ -55,7 +68,7 @@ func TestCloudAgentCreatesCharacterCardFromCanvasMedia(t *testing.T) {
 	}
 	assetID := stringValue(summary["characterAssetId"])
 	detail, err := s.Character("user", assetID)
-	if err != nil || detail.Asset.Title != "李莫愁" || detail.Character.Voice == nil || detail.Character.Voice.Profile.Name != "李莫愁·音色" || detail.Character.Definition["role"] != "赤练仙子" {
+	if err != nil || detail.Asset.Title != "李莫愁" || detail.Character.Voice == nil || detail.Character.Voice.Profile.Name != "李莫愁·音色" || projectRawFieldForTest(t, detail.Character.Definition, "role") != "赤练仙子" {
 		t.Fatalf("character asset = %#v, %v", detail, err)
 	}
 	_, _, stored, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
@@ -91,5 +104,33 @@ func TestCloudAgentCreatesCharacterCardFromCanvasMedia(t *testing.T) {
 	}
 	if !cloudAgentWrite("canvas_create_character") {
 		t.Fatal("character creation must go through the write approval path")
+	}
+}
+
+func TestMediaCharacterHostRejectsMissingWriterAndPreservesFactoryError(t *testing.T) {
+	repo := &repository.Repository{}
+	request := projectagent.CreateRequest{Name: "角色"}
+	if _, err := (mediaCharacterHost{}).Create(repo, "user", request); !errors.Is(err, projectapplication.ErrUnavailable) {
+		t.Fatalf("missing factory = %v", err)
+	}
+	failure := errors.New("scoped project runtime construction failed")
+	host := mediaCharacterHost{writerForStore: func(received *repository.Repository) (*projectapplication.Runtime, error) {
+		if received != repo {
+			t.Fatal("transaction store replaced")
+		}
+		return nil, failure
+	}}
+	if _, err := host.Create(repo, "user", request); err != failure {
+		t.Fatalf("factory cause lost: %v", err)
+	}
+	host.writerForStore = func(*repository.Repository) (*projectapplication.Runtime, error) { return nil, nil }
+	if _, err := host.Create(repo, "user", request); !errors.Is(err, projectapplication.ErrUnavailable) {
+		t.Fatalf("nil writer = %v", err)
+	}
+	if _, err := host.CardVersion(nil, "user", "version"); !errors.Is(err, projectapplication.ErrUnavailable) {
+		t.Fatalf("nil read store = %v", err)
+	}
+	if _, err := applyCloudAgentCharacterCreate(&Service{}, repo, "user", "canvas", cloudAgentCall{}, RuntimePolicySetting{}); !errors.Is(err, projectapplication.ErrUnavailable) {
+		t.Fatalf("missing creation authority = %v", err)
 	}
 }

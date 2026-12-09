@@ -285,6 +285,8 @@ func injectResourceTestRuntime(t *testing.T, svc *Service) *Service {
 	if svc.dataDir == "" {
 		svc.dataDir = t.TempDir()
 	}
+	injectStep15AppearanceTestRuntime(t, svc)
+	injectStep15MediaTestRuntime(t, svc)
 	if svc.StorageApplication == nil {
 		injectStorageTestRuntime(t, svc)
 	}
@@ -294,7 +296,7 @@ func injectResourceTestRuntime(t *testing.T, svc *Service) *Service {
 	// Platform(), Canvas() and WorkerRuntime() construct their real host-bound
 	// implementations for legacy Service literals; none are dummy ports.
 	svc.Platform()
-	svc.Canvas()
+	injectCanvasCreationTestRuntime(t, svc)
 	svc.WorkerRuntime()
 	if svc.APICallRecording == nil {
 		injectAdminRecordingTestRuntime(t, svc)

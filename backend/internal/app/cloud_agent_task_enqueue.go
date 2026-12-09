@@ -7,6 +7,8 @@ import (
 	"log"
 	"math"
 	"time"
+	"yingce/backend/internal/billing"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -37,7 +39,7 @@ func (s *Service) enqueueCloudAgentTask(run *model.CloudAgentExecution, state *c
 	if err != nil {
 		return err
 	}
-	remaining := int64(math.Floor(state.Request.Budget.MaxCredits * float64(CreditScale)))
+	remaining := int64(math.Floor(state.Request.Budget.MaxCredits * float64(billing.CreditScale)))
 	for _, order := range orders {
 		remaining -= order.AmountMicrocredits
 	}
@@ -88,7 +90,7 @@ func (s *Service) prepareCloudAgentTaskEnqueueMedia(enqueue *cloudAgentTaskEnque
 		}
 	}
 	if prepared == nil {
-		return true, s.cloudAgentMediaError(run, state, "admission", false, false, creationConflict("缺少已批准的生成准备态，请重新申请审批；未提交任务"))
+		return true, s.cloudAgentMediaError(run, state, "admission", false, false, cpapp.CreationConflict("缺少已批准的生成准备态，请重新申请审批；未提交任务"))
 	}
 	enqueue.prepared = prepared
 	enqueue.generationID = prepared.GenerationID

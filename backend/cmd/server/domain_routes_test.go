@@ -59,7 +59,7 @@ func TestCanvasAPIDomainPorts(t *testing.T) {
 			t.Errorf("inspiration worker did not stop: %v", err)
 		}
 	})
-	handler.RegisterCanvasAPI(router.Group("/api"), svc, newCanvasAPIPorts(repo, dataDir, svc, platform.NewCoordinatorWithRedis(nil, "domain-test"), worker))
+	handler.RegisterCanvasAPI(router.Group("/api"), newCanvasAPIPorts(repo, dataDir, svc, platform.NewCoordinatorWithRedis(nil, "domain-test"), worker))
 	call := func(method, path, body, userID string, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))

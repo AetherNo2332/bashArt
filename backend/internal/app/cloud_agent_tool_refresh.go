@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	agentreceiptcontract "yingce/backend/internal/agent/receipt"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	agentcapability "yingce/backend/internal/agent/capability"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -239,7 +240,7 @@ func (s *Service) cloudAgentRefreshToolLoadout(run *model.CloudAgentExecution) (
 			return nil, err
 		}
 	}
-	return nil, creationConflict("Agent 正在更新，请重新读取工具快照")
+	return nil, cpapp.CreationConflict("Agent 正在更新，请重新读取工具快照")
 }
 
 func cloudAgentActivatedCategories(state *cloudAgentRuntime) []string {

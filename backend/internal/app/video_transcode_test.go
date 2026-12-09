@@ -78,6 +78,9 @@ func TestBackfillRejudgesLegacyNoneVideos(t *testing.T) {
 	service, db := newProjectAssetLinkTestService(t)
 	dataDir := t.TempDir()
 	service.dataDir = dataDir
+	// The playback owner captures its directory; rebind after this fixture changes it.
+	service.PlaybackRuntime = nil
+	injectStep15MediaTestRuntime(t, service)
 
 	seedLegacy := func(id, fourcc string) {
 		t.Helper()
@@ -180,6 +183,7 @@ func TestPersistPlaybackResourceReturnsAfterExhaustedRetries(t *testing.T) {
 
 func TestOpenResourcePlaybackRangeReturnsNotReady(t *testing.T) {
 	service, db := newMediaRecoveryTestService(t)
+	injectStep15MediaTestRuntime(t, service)
 	cases := []model.Resource{
 		{ID: "res-processing", UserID: "user-1", Kind: "video", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "source.mp4", PlaybackStatus: model.PlaybackStatusProcessing},
 		{ID: "res-empty-key", UserID: "user-1", Kind: "video", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "source.mp4", PlaybackStatus: model.PlaybackStatusReady},

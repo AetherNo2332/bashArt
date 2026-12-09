@@ -31,7 +31,9 @@ func prepareStep14AdminDomains(repo *repository.Repository, svc *service.Service
 		DataDir: dataDir, ChannelAdmin: svc.ChannelRuntime.Legacy, Auth: svc.Auth(), Analytics: svc.AnalyticsApplication,
 		Credits: svc.BillingApplication, Groups: svc, StorageLocker: svc.ResourceStorageLocker(), SkillDefaultsLocker: svc.AgentSkillDefaultsLocker(),
 		IndexContextBytes: svc.AdminDefaultSkillIndexBytes, SelectedSkills: svc.AdminSelectedDefaultSkills,
-		RuntimePolicy: svc.Platform().RuntimePolicy, Media: svc.ResourceService, AppearanceReferences: svc.AdminAppearanceResourceReferences,
+		RuntimePolicy: svc.Platform().RuntimePolicy, Media: svc.ResourceService, AppearanceReferences: func(ids []string) []adminstorage.ResourceReferencesGroup {
+			return step15AdminAppearanceReferences(svc.AppearanceRuntime, ids)
+		},
 		KickDeletionJobs: func(limit int) {
 			svc.WorkerRuntime().GoTask(func() { svc.ResourceService.DrainResourceDeletionJobs(limit) })
 		},

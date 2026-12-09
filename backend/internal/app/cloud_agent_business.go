@@ -42,7 +42,7 @@ func agentBuiltinObjectAuthorizer(businessType string) agentObjectAuthorizer {
 
 func (s *Service) authorizeDramaAgent(userID string, req CloudAgentRequest) (*model.CanvasProject, error) {
 	scope := agentBusinessScope(req)
-	_, _, err := s.dramaForUser(userID, scope.ID)
+	_, _, err := s.OwnedDrama(userID, scope.ID)
 	if err == nil && req.DramaEpisodeID != "" {
 		_, err = s.repo.DramaEpisode(scope.ID, req.DramaEpisodeID)
 	}

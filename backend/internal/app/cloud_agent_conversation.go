@@ -10,6 +10,7 @@ import (
 	"yingce/backend/internal/agent/conversation"
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/correlation"
+	cpapp "yingce/backend/internal/creationplatform/application"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -500,7 +501,7 @@ func (s *Service) sendCloudAgentConversationToolMessage(userID, conversationID s
 	prior, err := s.repo.AgentMessageByKey(userID, input.Request.IdempotencyKey)
 	if err == nil {
 		if prior.ConversationID != conversationID {
-			return nil, creationConflict("会话消息调用已用于其他目标")
+			return nil, cpapp.CreationConflict("会话消息调用已用于其他目标")
 		}
 		return s.agentMessageReceipt(userID, conversationID, prior.ID)
 	}

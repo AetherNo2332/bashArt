@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"unicode/utf8"
+	cpapp "yingce/backend/internal/creationplatform/application"
 	taskmod "yingce/backend/internal/task"
 
 	agentqueue "yingce/backend/internal/agent/queue"
@@ -80,7 +81,7 @@ func (s *Service) queueGenerationContinuation(batch model.AgentGenerationBatch, 
 	if err != nil {
 		return false, err
 	}
-	fingerprint := creationHash(string(raw))
+	fingerprint := cpapp.CreationHash(string(raw))
 	row := &model.AgentQueuedMessage{
 		ID:     agentqueue.MessageID("am", batch.UserID, request.IdempotencyKey),
 		UserID: batch.UserID, CanvasID: batch.CanvasID, ConversationID: batch.ConversationID,

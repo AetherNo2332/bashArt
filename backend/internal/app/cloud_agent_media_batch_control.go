@@ -8,6 +8,7 @@ import (
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/layout"
+	cpapp "yingce/backend/internal/creationplatform/application"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -190,7 +191,7 @@ func cloudAgentPrepareMediaBatchRetry(repo *repository.Repository, userID, canva
 		slot := layout.FreeSlot(width, height, lane, cloudAgentLayoutNodes(doc), &layout.Position{X: x + width + 24, Y: y}, 24)
 		siblingID := cloudAgentID(userID, fmt.Sprintf("%s:retry:%s:%d", runID, item.NodeID, item.Attempts+1))
 		spec, _ := meta["generationSpec"]
-		sibling := creationAddedNode(CreationCanvasOp{Type: "add_node", ID: siblingID, NodeType: stringValue(original["type"]), Title: truncateRunes(stringValue(original["title"]), 200) + fmt.Sprintf(" · 重试%d", item.Attempts+1), X: &slot.X, Y: &slot.Y, Width: &width, Height: &height, Metadata: map[string]any{"status": "idle", "content": "", "agentDraftRunId": runID, "generationSpec": spec}})
+		sibling := creationAddedNode(cpapp.CreationCanvasOp{Type: "add_node", ID: siblingID, NodeType: stringValue(original["type"]), Title: truncateRunes(stringValue(original["title"]), 200) + fmt.Sprintf(" · 重试%d", item.Attempts+1), X: &slot.X, Y: &slot.Y, Width: &width, Height: &height, Metadata: mediaJSON(map[string]any{"status": "idle", "content": "", "agentDraftRunId": runID, "generationSpec": spec})})
 		nodes = append(nodes, sibling)
 		edges := creationMaps(doc["connections"])
 		edges = cloudAgentRetryConnections(edges, doc, item.NodeID, siblingID)

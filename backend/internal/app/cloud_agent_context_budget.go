@@ -7,6 +7,7 @@ import (
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/logicalmodel"
 
 	agentruntime "yingce/backend/internal/agent/runtime"
 )
@@ -140,7 +141,7 @@ func (s *Service) cloudAgentChannelTextCapability(request CloudAgentRequest) *ge
 // cloudAgentRouteIntersectionBudget 把可用路由归一成 runtime 的纯数字输入。
 // 取所有 text 路由中最小的可用输入容量，而不是分别取最小窗口与最小输出：
 // 两者落在不同路由时，小窗口会被高估，按高估预算装配的请求会被上游拒绝。
-func cloudAgentRouteIntersectionBudget(routes []cachedLogicalRoute, stepOutput ...int) (cloudAgentContextBudget, bool) {
+func cloudAgentRouteIntersectionBudget(routes []logicalmodel.CachedLogicalRoute, stepOutput ...int) (cloudAgentContextBudget, bool) {
 	capacities := make([]agentruntime.RouteCapacity, 0, len(routes))
 	for _, route := range routes {
 		if analytics.NormalizeCapability(route.CapabilitySpec.Capability) != "text" {

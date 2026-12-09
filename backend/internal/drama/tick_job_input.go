@@ -22,9 +22,9 @@ func (r *Tick) LoadChapters(ids []string) ([]production.Chapter, error) {
 	var units []model.ProjectUnit
 	var err error
 	if ids == nil {
-		units, err = r.repo.DramaChapters(r.project.ID)
+		units, err = r.repo.dramaChapters(r.project.ID)
 	} else {
-		units, err = r.repo.DramaChaptersByIDs(r.project.ID, ids)
+		units, err = r.repo.dramaChaptersByIDs(r.project.ID, ids)
 	}
 	if err != nil {
 		return nil, err
@@ -103,12 +103,12 @@ func (r *Tick) SubmitPlan(job *model.DramaJob) (*model.Task, bool, error) {
 	if payload.End > len(chapters) {
 		payload.End = len(chapters)
 	}
-	next, err := r.repo.MaxDramaEpisodeNumber(r.project.ID)
+	next, err := r.repo.maxDramaEpisodeNumber(r.project.ID)
 	if err != nil {
 		return nil, false, err
 	}
 	previous := ""
-	if last, err := r.repo.LastDramaEpisode(r.project.ID); err == nil && last != nil {
+	if last, err := r.repo.lastDramaEpisode(r.project.ID); err == nil && last != nil {
 		previous = last.Cliffhanger
 	}
 	prompt := production.PlanPrompt(r.project.Name, r.settings.Settings, r.BibleSummary(), chapters[payload.Start:payload.End], next+1, previous)
@@ -117,7 +117,7 @@ func (r *Tick) SubmitPlan(job *model.DramaJob) (*model.Task, bool, error) {
 }
 
 func (r *Tick) SubmitScript(job *model.DramaJob) (*model.Task, bool, error) {
-	episode, err := r.repo.DramaEpisode(r.project.ID, job.EpisodeID)
+	episode, err := r.repo.dramaEpisode(r.project.ID, job.EpisodeID)
 	if err != nil {
 		return nil, true, nil
 	}
@@ -148,7 +148,7 @@ func (r *Tick) SubmitScript(job *model.DramaJob) (*model.Task, bool, error) {
 }
 
 func (r *Tick) SubmitCastImage(job *model.DramaJob) (*model.Task, bool, error) {
-	cast, err := r.repo.DramaCast(r.project.ID, job.CastID)
+	cast, err := r.repo.dramaCast(r.project.ID, job.CastID)
 	// 槽位处于 running 可能是本工作的上一轮尝试，只有已就绪、已失败（终态）或锁定时才不再需要。
 	if err != nil || cast.Locked || cast.ImageStatus == model.DramaMediaReady || cast.ImageStatus == model.DramaMediaDraft || cast.ImageStatus == model.DramaMediaFailed {
 		return nil, true, nil
@@ -159,7 +159,7 @@ func (r *Tick) SubmitCastImage(job *model.DramaJob) (*model.Task, bool, error) {
 	var baseImage *model.DramaCast
 	operation := "text_to_image"
 	if cast.ParentID != "" {
-		base, baseErr := r.repo.DramaCast(r.project.ID, cast.ParentID)
+		base, baseErr := r.repo.dramaCast(r.project.ID, cast.ParentID)
 		if baseErr != nil {
 			return nil, false, baseErr
 		}
@@ -260,13 +260,13 @@ func BuildTimeline(segments []model.DramaSegment, aspect string) (timeline.Rende
 }
 
 func (r *Tick) SubmitRender(job *model.DramaJob) (*model.Task, bool, error) {
-	episode, err := r.repo.DramaEpisode(r.project.ID, job.EpisodeID)
+	episode, err := r.repo.dramaEpisode(r.project.ID, job.EpisodeID)
 	if err != nil || (episode.Stage != model.DramaEpisodeRender) {
 		return nil, true, nil
 	}
 	// 先记下版本：时间线装配失败时 failJob 要按这个版本把原因写到本集上，否则本集没有错误、每轮重新排队合成。
 	job.PayloadJSON = encodeRevision(episode.Revision)
-	segments, err := r.repo.DramaSegments(episode.ID)
+	segments, err := r.repo.dramaSegments(episode.ID)
 	if err != nil {
 		return nil, false, err
 	}

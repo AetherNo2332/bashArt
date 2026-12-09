@@ -106,7 +106,7 @@ func TestSettingsConsumersRejectMissingSecretHost(t *testing.T) {
 	for _, host := range []interface {
 		EncryptSecret(string) (string, error)
 		DecryptSecret(string) (string, error)
-	}{authHost{}, canvasHost{}} {
+	}{authHost{}, step15CanvasHost{}} {
 		if value, err := host.EncryptSecret("private-key"); err == nil || value != "" {
 			t.Fatal("missing host returned unprotected secret")
 		}

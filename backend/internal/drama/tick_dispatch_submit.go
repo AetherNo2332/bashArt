@@ -6,11 +6,10 @@ import (
 	"strings"
 	"time"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 )
 
 func (r *Tick) Dispatch() error {
-	queued, err := r.repo.DramaJobsByStatus(r.project.ID, model.DramaJobQueued)
+	queued, err := r.repo.dramaJobsByStatus(r.project.ID, model.DramaJobQueued)
 	if err != nil {
 		return err
 	}
@@ -39,7 +38,7 @@ func (r *Tick) Dispatch() error {
 		}
 		*r.submitting = job
 		task, skip, err := r.Submit(job)
-		if errors.Is(err, repository.ErrDramaJobChanged) {
+		if errors.Is(err, ErrDramaJobChanged) {
 			// 派发期间作业被取消或重试：任务与计费预留已随绑定一起回滚，按最新状态在下一轮处理。
 			continue
 		}
@@ -53,24 +52,17 @@ func (r *Tick) Dispatch() error {
 		if skip {
 			now := time.Now()
 			job.Status, job.FinishedAt = model.DramaJobCanceled, &now
-			if err := r.repo.SaveDramaJob(job); err != nil {
+			if err := r.repo.saveDramaJob(job); err != nil {
 				return err
 			}
 			continue
-		}
-		if r.tasks.LegacyTaskHook() {
-			now := time.Now()
-			job.Status, job.TaskID, job.StartedAt = model.DramaJobRunning, task.ID, &now
-			if err := r.repo.SaveDramaJob(job); err != nil {
-				return err
-			}
 		}
 		if err := r.MarkRunning(job); err != nil {
 			return err
 		}
 		r.running[pool]++
 		if budgeted && task.BillingOrderID != "" {
-			order, err := r.repo.BillingOrder(task.BillingOrderID)
+			order, err := r.repo.billingOrder(task.BillingOrderID)
 			if err != nil {
 				// 读不到刚提交任务的冻结额时本轮不再派发，下一轮按订单重新汇总。
 				slog.Warn("drama Dispatch billing read failed", "project", r.project.ID, "task", task.ID, "error", err)

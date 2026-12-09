@@ -17,6 +17,8 @@ import (
 	shortplayadapter "yingce/backend/internal/taskadapters/shortplay"
 )
 
+var containsString = cloudAgentContainsString
+
 type DiagnosticClientEvent = observability.DiagnosticClientEvent
 type DiagnosticRuntime = observability.DiagnosticRuntime
 type DiagnosticExportRequest = observability.DiagnosticExportRequest
@@ -33,6 +35,7 @@ func (b diagnosticTestBrand) DiagnosticBrand() (observability.DiagnosticBrand, e
 }
 func injectDiagnosticTestDomain(t *testing.T, svc *Service) *Service {
 	t.Helper()
+	injectStep15AppearanceTestRuntime(t, svc)
 	domain, err := observability.NewDiagnosticService(observability.DiagnosticOptions{Store: diagnosticpersist.Store{Repository: svc.repo}, Brand: diagnosticTestBrand{svc}})
 	if err != nil {
 		t.Fatal(err)

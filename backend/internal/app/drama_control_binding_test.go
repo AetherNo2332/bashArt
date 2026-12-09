@@ -51,6 +51,7 @@ func newDramaControlBindingFixture(t *testing.T) (*Service, *gorm.DB) {
 		t.Fatal(err)
 	}
 	svc.SetTaskControl(control)
+	attachDramaIntegrationRuntime(t, svc)
 	return svc, db
 }
 
@@ -92,7 +93,7 @@ func TestDramaSubmissionControlWritesBindingAndTaskInSameTransaction(t *testing.
 	seedDramaControlOwner(t, db, "user-a", "drama-a")
 	job, task := newQueuedDramaBindingJob(t, db, "drama-a")
 
-	stored, err := svc.persistDramaTask(job, task, nil)
+	stored, err := svc.PersistJobTask(job, task, nil)
 	if err != nil {
 		t.Fatalf("persist drama task: %v", err)
 	}
@@ -130,7 +131,8 @@ func TestDramaSubmissionControlFailsClosedWithoutControlPlane(t *testing.T) {
 	job, task := newQueuedDramaBindingJob(t, db, "drama-a")
 
 	plain := New(svc.repo, t.TempDir())
-	if _, err := plain.persistDramaTask(job, task, nil); !errors.Is(err, errDramaTaskControlUnavailable) {
+	attachDramaIntegrationRuntime(t, plain)
+	if _, err := plain.PersistJobTask(job, task, nil); !errors.Is(err, errDramaTaskControlUnavailable) {
 		t.Fatalf("persist without control plane = %v, want errDramaTaskControlUnavailable", err)
 	}
 	if got := countDramaControlRows(t, db, &model.Task{}); got != 0 {
@@ -150,7 +152,7 @@ func TestDramaSubmissionControlRejectsCrossAccountTarget(t *testing.T) {
 	job, task := newQueuedDramaBindingJob(t, db, "drama-a")
 	task.UserID = "user-b"
 
-	if _, err := svc.persistDramaTask(job, task, nil); !errors.Is(err, taskmod.ErrTargetUnauthorized) {
+	if _, err := svc.PersistJobTask(job, task, nil); !errors.Is(err, taskmod.ErrTargetUnauthorized) {
 		t.Fatalf("cross-account submission = %v, want ErrTargetUnauthorized", err)
 	}
 	if got := countDramaControlRows(t, db, &model.Task{}); got != 0 {
@@ -171,7 +173,7 @@ func TestDramaSubmissionBindingRollsBackWithTask(t *testing.T) {
 	job, task := newQueuedDramaBindingJob(t, db, "drama-a")
 
 	drop := injectTaskControlBindingInsertFailure(t, db)
-	if _, err := svc.persistDramaTask(job, task, nil); err == nil {
+	if _, err := svc.PersistJobTask(job, task, nil); err == nil {
 		t.Fatal("binding insert failure must fail the drama transaction")
 	}
 	drop()
@@ -191,7 +193,7 @@ func TestDramaBoundTaskIsNotClaimedTwice(t *testing.T) {
 	svc, db := newDramaControlBindingFixture(t)
 	seedDramaControlOwner(t, db, "user-a", "drama-a")
 	job, task := newQueuedDramaBindingJob(t, db, "drama-a")
-	if _, err := svc.persistDramaTask(job, task, nil); err != nil {
+	if _, err := svc.PersistJobTask(job, task, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -212,7 +214,7 @@ func TestDramaMaterializerAppliesBoundResult(t *testing.T) {
 	svc, db := newDramaControlBindingFixture(t)
 	seedDramaControlOwner(t, db, "user-a", "drama-a")
 	job, task := newQueuedDramaBindingJob(t, db, "drama-a")
-	if _, err := svc.persistDramaTask(job, task, nil); err != nil {
+	if _, err := svc.PersistJobTask(job, task, nil); err != nil {
 		t.Fatal(err)
 	}
 	bible := `{"logline":"少年初战","characters":[{"name":"甲"}],"props":[],"scenes":[]}`
@@ -265,7 +267,7 @@ func TestDramaMaterializerRejectsForeignLease(t *testing.T) {
 	svc, db := newDramaControlBindingFixture(t)
 	seedDramaControlOwner(t, db, "user-a", "drama-a")
 	job, task := newQueuedDramaBindingJob(t, db, "drama-a")
-	if _, err := svc.persistDramaTask(job, task, nil); err != nil {
+	if _, err := svc.PersistJobTask(job, task, nil); err != nil {
 		t.Fatal(err)
 	}
 	materializer, err := dramaadapter.NewMaterializer(svc.DramaTaskResultApplier())

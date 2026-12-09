@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	projectmod "yingce/backend/internal/project"
+	projectapp "yingce/backend/internal/project/application"
 
 	canvasdomain "yingce/backend/internal/canvas"
 	"yingce/backend/internal/model"
@@ -19,15 +21,15 @@ func TestConfirmChapterVisualAssetsKeepImageDefinitions(t *testing.T) {
 		t.Run(string(category), func(t *testing.T) {
 			svc, db := newProjectWorkflowV2TestService(t)
 			project, unit := seedWorkflowProject(t, db)
-			candidates, err := svc.Projects().CreateProjectAssetCandidates("user-1", project.ID, CreateAssetCandidatesRequest{
-				Source: assetCandidateSourceChapterCharacter,
-				Candidates: []AssetCandidateInput{{UnitID: unit.ID, Name: "藏书阁", Category: string(category),
+			candidates, err := svc.Projects().CreateProjectAssetCandidates("user-1", project.ID, projectmod.CreateAssetCandidatesRequest{
+				Source: projectmod.AssetCandidateSourceChapterCharacter,
+				Candidates: []projectmod.AssetCandidateInput{{UnitID: unit.ID, Name: "藏书阁", Category: string(category),
 					Details: map[string]any{"description": "木质书架与旧书", "prompt": "古风藏书阁，柔和光线"}}},
 			})
 			if err != nil || len(candidates) != 1 {
 				t.Fatalf("candidates: %v, %v", candidates, err)
 			}
-			summary, err := svc.ConfirmProjectAssetCandidate("user-1", project.ID, candidates[0].ID, ConfirmProjectAssetCandidateRequest{})
+			summary, err := svc.ConfirmProjectAssetCandidate("user-1", project.ID, candidates[0].ID, projectapp.ConfirmProjectAssetCandidateRequest{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -59,7 +61,7 @@ func TestConfirmChapterVisualAssetsKeepImageDefinitions(t *testing.T) {
 
 func TestProjectAssetImageReplacementKeepsExistingCanvasReferences(t *testing.T) {
 	svc, db, projectID, asset := seedProjectVisualAsset(t, model.AssetCategoryEnvironment)
-	first, err := svc.BindProjectAssetImage("user-1", projectID, asset.ID, BindProjectAssetImageRequest{ResourceID: "image-1", ExpectedVersionID: asset.PrimaryVersionID})
+	first, err := svc.BindProjectAssetImage("user-1", projectID, asset.ID, projectapp.BindProjectAssetImageRequest{ResourceID: "image-1", ExpectedVersionID: asset.PrimaryVersionID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +71,7 @@ func TestProjectAssetImageReplacementKeepsExistingCanvasReferences(t *testing.T)
 	if err := db.Create(&image2).Error; err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.BindProjectAssetImage("user-1", projectID, asset.ID, BindProjectAssetImageRequest{ResourceID: image2.ID, ExpectedVersionID: first.PrimaryVersionID})
+	_, err = svc.BindProjectAssetImage("user-1", projectID, asset.ID, projectapp.BindProjectAssetImageRequest{ResourceID: image2.ID, ExpectedVersionID: first.PrimaryVersionID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,18 +95,18 @@ func TestProjectAssetImageReplacementKeepsExistingCanvasReferences(t *testing.T)
 	}
 }
 
-func seedProjectVisualAsset(t *testing.T, category model.AssetCategory) (*Service, *gorm.DB, string, ProjectAssetSummary) {
+func seedProjectVisualAsset(t *testing.T, category model.AssetCategory) (*Service, *gorm.DB, string, projectapp.ProjectAssetSummary) {
 	t.Helper()
 	svc, db := newProjectWorkflowV2TestService(t)
 	project, unit := seedWorkflowProject(t, db)
-	candidates, err := svc.Projects().CreateProjectAssetCandidates("user-1", project.ID, CreateAssetCandidatesRequest{
-		Source:     assetCandidateSourceChapterCharacter,
-		Candidates: []AssetCandidateInput{{UnitID: unit.ID, Name: "铜印", Category: string(category), Details: map[string]any{"description": "磨损铜印", "prompt": "古代铜印特写"}}},
+	candidates, err := svc.Projects().CreateProjectAssetCandidates("user-1", project.ID, projectmod.CreateAssetCandidatesRequest{
+		Source:     projectmod.AssetCandidateSourceChapterCharacter,
+		Candidates: []projectmod.AssetCandidateInput{{UnitID: unit.ID, Name: "铜印", Category: string(category), Details: map[string]any{"description": "磨损铜印", "prompt": "古代铜印特写"}}},
 	})
 	if err != nil || len(candidates) != 1 {
 		t.Fatalf("candidates: %v %v", candidates, err)
 	}
-	asset, err := svc.ConfirmProjectAssetCandidate("user-1", project.ID, candidates[0].ID, ConfirmProjectAssetCandidateRequest{})
+	asset, err := svc.ConfirmProjectAssetCandidate("user-1", project.ID, candidates[0].ID, projectapp.ConfirmProjectAssetCandidateRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,10 +127,10 @@ func seedProjectVisualAsset(t *testing.T, category model.AssetCategory) (*Servic
 
 func TestBindProjectAssetImagePreservesIdentityAndVersions(t *testing.T) {
 	svc, _, projectID, asset := seedProjectVisualAsset(t, model.AssetCategoryProp)
-	if asset.Visual == nil || asset.Visual.Status != "missing" || asset.Visual.Definition["prompt"] != "古代铜印特写" {
+	if asset.Visual == nil || asset.Visual.Status != "missing" || projectRawFieldForTest(t, asset.Visual.Definition, "prompt") != "古代铜印特写" {
 		t.Fatalf("missing visual definition: %+v", asset)
 	}
-	bound, err := svc.BindProjectAssetImage("user-1", projectID, asset.ID, BindProjectAssetImageRequest{ResourceID: "image-1", ExpectedVersionID: asset.PrimaryVersionID})
+	bound, err := svc.BindProjectAssetImage("user-1", projectID, asset.ID, projectapp.BindProjectAssetImageRequest{ResourceID: "image-1", ExpectedVersionID: asset.PrimaryVersionID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +150,7 @@ func TestBindProjectAssetImagePreservesIdentityAndVersions(t *testing.T) {
 		t.Fatalf("image reference: %+v %v", reps, err)
 	}
 	// 再绑定产生新版本，上一张图片所属版本必须仍可用于镜头。
-	newer, err := svc.BindProjectAssetImage("user-1", projectID, asset.ID, BindProjectAssetImageRequest{ResourceID: "image-1", ExpectedVersionID: bound.PrimaryVersionID})
+	newer, err := svc.BindProjectAssetImage("user-1", projectID, asset.ID, projectapp.BindProjectAssetImageRequest{ResourceID: "image-1", ExpectedVersionID: bound.PrimaryVersionID})
 	if err != nil || newer.VersionCount != 3 {
 		t.Fatalf("next bind: %+v %v", newer, err)
 	}
@@ -179,7 +181,7 @@ func TestBindProjectAssetImageRejectsInvalidWrites(t *testing.T) {
 			if versionID == "current" {
 				versionID = asset.PrimaryVersionID
 			}
-			_, err := svc.BindProjectAssetImage(tc.userID, tc.projectID, asset.ID, BindProjectAssetImageRequest{ResourceID: tc.resourceID, ExpectedVersionID: versionID})
+			_, err := svc.BindProjectAssetImage(tc.userID, tc.projectID, asset.ID, projectapp.BindProjectAssetImageRequest{ResourceID: tc.resourceID, ExpectedVersionID: versionID})
 			if err == nil {
 				t.Fatal("invalid write accepted")
 			}
@@ -196,16 +198,16 @@ func TestFinalizeProjectAssetImageTaskIsIdempotentAndDoesNotOverwriteNewerVersio
 	input, _ := json.Marshal(map[string]any{"metadata": map[string]any{"operation": "project_asset_image", "projectAssetId": asset.ID, "projectAssetVersionId": asset.PrimaryVersionID}})
 	task := model.Task{ID: "image-task", UserID: "user-1", ProjectID: projectID, InputJSON: string(input)}
 	result := map[string]interface{}{"images": []interface{}{map[string]interface{}{"resourceId": "image-1"}}}
-	applied, err := svc.finalizeProjectAssetImageTask(task, result)
+	applied, err := finalizeProjectImageForTest(t, svc, task, result)
 	if err != nil || !applied {
 		t.Fatalf("first finalize: %v %v", applied, err)
 	}
-	applied, err = svc.finalizeProjectAssetImageTask(task, result)
+	applied, err = finalizeProjectImageForTest(t, svc, task, result)
 	if err != nil || applied || result["projectAssetImageStatus"] != "bound" {
 		t.Fatalf("replayed finalize: %v %v", applied, err)
 	}
 	task.ID = "late-task"
-	applied, err = svc.finalizeProjectAssetImageTask(task, result)
+	applied, err = finalizeProjectImageForTest(t, svc, task, result)
 	if err != nil || applied || result["projectAssetImageStatus"] != "stale" {
 		t.Fatalf("stale finalize: %v %v %+v", applied, err, result)
 	}
@@ -224,7 +226,7 @@ func TestBindProjectAssetImageRejectsForeignVersionPointer(t *testing.T) {
 	if err := db.Model(&model.Asset{}).Where("id = ?", asset.ID).Update("primary_version_id", foreign.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.BindProjectAssetImage("user-1", projectID, asset.ID, BindProjectAssetImageRequest{ResourceID: "image-1", ExpectedVersionID: foreign.ID}); err == nil {
+	if _, err := svc.BindProjectAssetImage("user-1", projectID, asset.ID, projectapp.BindProjectAssetImageRequest{ResourceID: "image-1", ExpectedVersionID: foreign.ID}); err == nil {
 		t.Fatal("copied a version from another asset")
 	}
 }

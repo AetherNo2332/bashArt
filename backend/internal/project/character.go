@@ -1,8 +1,10 @@
 package project
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"time"
 
 	"yingce/backend/internal/model"
@@ -23,8 +25,17 @@ func NormalizedCharacterDefinition(value map[string]any) (json.RawMessage, error
 // CharacterAssetPayload 生成角色素材的主版本负载：分类、状态与版本指针由服务端决定。
 func CharacterAssetPayload(assetID string, versionID string, name string, definition json.RawMessage, createdAt time.Time, updatedAt time.Time) (string, error) {
 	var value map[string]any
-	if err := json.Unmarshal(definition, &value); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(definition))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
 		return "", err
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		if err != nil {
+			return "", err
+		}
+		return "", errors.New("unexpected trailing JSON value")
 	}
 	payload, err := json.Marshal(map[string]any{
 		"id": assetID, "kind": "entity", "category": model.AssetCategoryCharacter, "status": model.AssetVersionStatusConfirmed,

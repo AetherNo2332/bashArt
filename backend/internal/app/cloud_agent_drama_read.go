@@ -77,7 +77,7 @@ func (s *Service) cloudAgentDramaEpisodeReadPage(userID string, state *cloudAgen
 		return empty, err
 	}
 	projectID := agentBusinessScope(state.Request).ID
-	if _, _, err := s.dramaForUser(userID, projectID); err != nil {
+	if _, _, err := s.OwnedDrama(userID, projectID); err != nil {
 		return empty, err
 	}
 	episode, err := s.repo.DramaEpisode(projectID, args.EpisodeID)

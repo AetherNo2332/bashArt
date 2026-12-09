@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"yingce/backend/internal/billing"
 
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/kernel"
@@ -306,7 +307,7 @@ func (s *Service) piModelStepTaskInput(run *model.CloudAgentExecution, state *cl
 	// settling pending observations; all visual inputs remain intact.
 	deliveredNodes := deliveredImageNodeIDs(request.Canonical)
 	state.cloudAgentSettleImageDelivery(deliveredNodes, len(deliveredNodes))
-	remaining := int64(math.Floor(state.Request.Budget.MaxCredits * float64(CreditScale)))
+	remaining := int64(math.Floor(state.Request.Budget.MaxCredits * float64(billing.CreditScale)))
 	if remaining <= 0 {
 		return nil, cloudAgentContextBudget{}, BadAuthRequest("Agent 累计预算已耗尽")
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/billing"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/model"
@@ -322,7 +323,7 @@ func cloudAgentMediaBatchResourceIDs(input map[string]any) []string {
 }
 
 func cloudAgentCreditsLabel(micro int64) string {
-	value := float64(micro) / float64(CreditScale)
+	value := float64(micro) / float64(billing.CreditScale)
 	text := strconv.FormatFloat(math.Round(value*100)/100, 'f', -1, 64)
 	return text + " 积分"
 }

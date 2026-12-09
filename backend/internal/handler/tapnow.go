@@ -9,7 +9,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterTapNowRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterTapNowRoutes(r *gin.RouterGroup, svc TapNowHTTPPort) {
+	r = r.Group("", step14PortGuard(svc))
 	r.POST("/canvas-projects/:id/import/tapnow", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -26,7 +27,7 @@ func RegisterTapNowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.ImportTapNow(user.ID, c.Param("id"), strings.TrimSpace(req.ShareID))
+		result, err := svc.ImportTapNowRaw(user.ID, c.Param("id"), strings.TrimSpace(req.ShareID))
 		if err != nil {
 			failService(c, err)
 			return

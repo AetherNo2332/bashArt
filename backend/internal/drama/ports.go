@@ -2,6 +2,7 @@ package drama
 
 import (
 	"context"
+	"encoding/json"
 
 	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
@@ -38,10 +39,10 @@ type Store interface {
 // scheduler round cannot overwrite a user edit made in between.
 type Tx interface {
 	Store
-	UpdateDramaEpisodeIfRevision(id string, revision int64, fields map[string]any) (bool, error)
-	UpdateDramaSegmentRevision(id string, revision int64, fields map[string]any) (bool, error)
+	UpdateDramaEpisodeIfRevision(id string, revision int64, fields json.RawMessage) (bool, error)
+	UpdateDramaSegmentRevision(id string, revision int64, fields json.RawMessage) (bool, error)
 	SaveDramaSegmentOverride(segment model.DramaSegment) error
-	SaveDramaSegmentReferenceFields(episodeID string, index int, fields map[string]any) error
+	SaveDramaSegmentReferenceFields(episodeID string, index int, fields json.RawMessage) error
 	AppendDramaEpisodes(production *model.DramaProduction, episodes []model.DramaEpisode, expectedCursor int) error
 }
 

@@ -1,8 +1,12 @@
 package app
 
 import (
+	"yingce/backend/internal/kernel"
+
 	"context"
+	"encoding/json"
 	"time"
+	"yingce/backend/internal/assets"
 
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
@@ -61,7 +65,10 @@ func (h authHost) BrandName() string {
 	if h.svc == nil {
 		return auth.DefaultBrandName
 	}
-	return h.svc.appearanceBrandName()
+	if h.svc.AppearanceRuntime == nil {
+		return auth.DefaultBrandName
+	}
+	return h.svc.AppearanceRuntime.BrandName()
 }
 
 func (h authHost) EnsureSignupBonus(userID string) error {
@@ -185,4 +192,85 @@ func (s *Service) AdminEmailLogs(actor *model.User, query auth.EmailLogQuery, pa
 
 func (s *Service) SendTestEmail(actor *model.User, recipient string) error {
 	return s.Auth().SendTestEmail(actor, recipient)
+}
+
+// Key acquisition keeps the original dataDir, including literal Service fixtures.
+// A local lightweight owner is safe: key bytes stay authoritative on disk and
+// creation still uses the original exclusive publication; no cached second key.
+func (s *Service) settingsSecretOwner() (*secret.Service, error) {
+	if s == nil {
+		return nil, secret.ErrUnavailable
+	}
+	if s.SettingsSecrets != nil {
+		return s.SettingsSecrets, nil
+	}
+	return secret.New(s.dataDir)
+}
+func (s *Service) settingsEncryptionKey() ([]byte, error) {
+	v, e := s.settingsSecretOwner()
+	if e != nil {
+		return nil, e
+	}
+	return v.Key()
+}
+func (s *Service) ResourceSigningKey() ([]byte, error) { return s.settingsEncryptionKey() }
+func (s *Service) encryptSettingSecret(value string) (string, error) {
+	v, e := s.settingsSecretOwner()
+	if e != nil {
+		return "", e
+	}
+	return v.EncryptSettingSecret(value)
+}
+func (s *Service) decryptSettingSecret(value string) (string, error) {
+	v, e := s.settingsSecretOwner()
+	if e != nil {
+		return "", e
+	}
+	return v.DecryptSettingSecret(value)
+}
+
+// Explicit public wrappers avoid nil promoted receiver dereference and reuse owner.
+func (s *Service) EncryptSettingSecret(value string) (string, error) {
+	return s.encryptSettingSecret(value)
+}
+func (s *Service) DecryptSettingSecret(value string) (string, error) {
+	return s.decryptSettingSecret(value)
+}
+func (s *Service) protectTaskSecrets(value any) error {
+	v, e := s.settingsSecretOwner()
+	if e != nil {
+		return e
+	}
+	return v.ProtectTaskSecrets(value)
+}
+func (s *Service) decryptTaskSecrets(value any) error {
+	v, e := s.settingsSecretOwner()
+	if e != nil {
+		return e
+	}
+	return v.DecryptTaskSecrets(value)
+}
+func (s *Service) decryptTaskInputJSON(raw string) (string, error) {
+	v, e := s.settingsSecretOwner()
+	if e != nil {
+		return "", e
+	}
+	return v.DecryptTaskInputJSON(raw)
+}
+func (s *Service) ProtectTaskSecretsRaw(raw json.RawMessage) (json.RawMessage, error) {
+	v, e := s.settingsSecretOwner()
+	if e != nil {
+		return nil, e
+	}
+	return v.ProtectTaskSecretsRaw(raw)
+}
+func (s *Service) sealTaskMedia(task *model.Task, descriptor assets.MediaDescriptor, plan assets.DirectPlan) (assets.MediaDescriptor, error) {
+	if task == nil {
+		return assets.MediaDescriptor{}, kernel.BadAuthRequest("任务不可用")
+	}
+	key, err := s.settingsEncryptionKey()
+	if err != nil {
+		return assets.MediaDescriptor{}, err
+	}
+	return assets.SealTaskMedia(key, task.UserID, task.ID, descriptor, plan)
 }

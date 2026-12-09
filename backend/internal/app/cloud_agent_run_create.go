@@ -9,6 +9,8 @@ import (
 	"math"
 	"strings"
 	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/billing"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/kernel"
@@ -399,7 +401,7 @@ func (s *Service) buildCloudAgentRunPrompt(draft *cloudAgentRunDraft) error {
 	}
 	// Keep retry identity tied to the submitted request, and freeze a separate
 	// identity for the fully resolved preset, Skills and capability directory.
-	draft.resolvedFingerprint = creationHash(map[string]any{"request": draft.req, "skills": draft.skillSnapshots, "capabilities": draft.capabilities})
+	draft.resolvedFingerprint = cpapp.CreationHash(map[string]any{"request": draft.req, "skills": draft.skillSnapshots, "capabilities": draft.capabilities})
 	return s.checkCloudAgentRunContextBudget(draft)
 }
 func (s *Service) checkCloudAgentRunContextBudget(draft *cloudAgentRunDraft) error {
@@ -455,7 +457,7 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 	prepare := &creationTaskPreparation{}
 	task, err := s.CreateTask(userID, CreateTaskRequest{ProjectID: agentTaskProjectID(req), Type: "canvas_text", Operation: cloudAgentHoldingOperation, Prompt: req.Prompt, Model: req.Model, LogicalModelID: req.LogicalModelID, Input: input,
 		TraceID: draft.ids.TraceID, RequestID: draft.ids.RequestID,
-		admission: &taskAdmission{ID: id, AgentRunID: id, MaxCharge: int64(math.Floor(req.Budget.MaxCredits * float64(CreditScale))),
+		admission: &taskAdmission{ID: id, AgentRunID: id, MaxCharge: int64(math.Floor(req.Budget.MaxCredits * float64(billing.CreditScale))),
 			Status: model.TaskStatusHolding, Stage: "等待首个模型步提交（本轮报价已预留）"},
 		creationPrepare: prepare})
 	if err != nil {
@@ -505,7 +507,7 @@ func (s *Service) admitCloudAgentRun(draft *cloudAgentRunDraft) (*CloudAgentRun,
 func (s *Service) cloudAgentRunStoreError(draft *cloudAgentRunDraft, runtimePolicy RuntimePolicySetting, err error) (*CloudAgentRun, error) {
 	userID, id, fingerprint := draft.userID, draft.id, draft.fingerprint
 	if errors.Is(err, repository.ErrAgentMessageQuestionPending) {
-		return nil, creationConflict(err.Error())
+		return nil, cpapp.CreationConflict(err.Error())
 	}
 	if errors.Is(err, repository.ErrCloudAgentStaleParent) {
 		// A competing identical request may have committed between the
@@ -519,7 +521,7 @@ func (s *Service) cloudAgentRunStoreError(draft *cloudAgentRunDraft, runtimePoli
 		return nil, &kernel.AppError{Status: 409, Code: 409, Reason: "agent_conversation_stale_parent", Message: repository.ErrCloudAgentStaleParent.Error()}
 	}
 	if errors.Is(err, repository.ErrCreationConflict) {
-		return nil, creationConflict("同一 Agent 对话已有新的活动运行，请刷新对话后继续")
+		return nil, cpapp.CreationConflict("同一 Agent 对话已有新的活动运行，请刷新对话后继续")
 	}
 	if errors.Is(err, repository.ErrActiveTaskLimit) {
 		return nil, BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", runtimePolicy.Task.ActiveTaskLimit))

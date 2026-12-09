@@ -1,15 +1,14 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"testing"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
-	"yingce/backend/internal/identity"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -24,7 +23,9 @@ func canvasRuntimeTestService(t *testing.T) *Service {
 	if err = db.AutoMigrate(&model.User{}, &model.CanvasProject{}, &model.Task{}); err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db)}
+	svc := &Service{repo: repository.New(db)}
+	injectCanvasCreationTestRuntime(t, svc)
+	return svc
 }
 
 func TestCanvasCommandServicesStrictRequiresRepository(t *testing.T) {
@@ -33,10 +34,10 @@ func TestCanvasCommandServicesStrictRequiresRepository(t *testing.T) {
 		t.Fatalf("nil repository error = %v, want ErrRepositoryRequired", err)
 	}
 	cmds, tasks := service.CanvasCommandServices()
-	if cmds == nil || tasks == nil {
-		t.Fatal("fail-closed services must still be returned")
+	if cmds != nil || tasks != nil {
+		t.Fatal("uninjected authorities must not be constructed")
 	}
-	if !errors.Is(service.canvasCommandErr, commands.ErrRepositoryRequired) {
+	if service.canvasCommandErr != nil {
 		t.Fatalf("cached construction error = %v", service.canvasCommandErr)
 	}
 }
@@ -68,16 +69,16 @@ func TestCanvasCommandServicesStrictWiresAuthorizerAndSink(t *testing.T) {
 func TestCanvasCommandServicesDenyAllWhenStrictConstructionFails(t *testing.T) {
 	service := &Service{}
 	cmds, _ := service.CanvasCommandServices()
-	if cmds == nil {
-		t.Fatal("fail-closed service is nil")
+	if cmds != nil {
+		t.Fatal("uninjected command service must be nil")
 	}
 	if _, _, err := service.CanvasCommandServicesStrict(); !errors.Is(err, commands.ErrRepositoryRequired) {
 		t.Fatalf("strict construction error = %v, want ErrRepositoryRequired", err)
 	}
-	if !errors.Is(service.canvasCommandErr, commands.ErrRepositoryRequired) {
+	if service.canvasCommandErr != nil {
 		t.Fatalf("cached error = %v", service.canvasCommandErr)
 	}
-	if err := denyCanvasCommand(context.Background(), nil, identity.Principal{}, "", "canvas.write"); !errors.Is(err, commands.ErrAuthorizeRequired) {
-		t.Fatalf("deny-all authorizer = %v, want ErrAuthorizeRequired", err)
+	if _, err := service.CanvasTaskResultSink(); !errors.Is(err, canvasapp.ErrUnavailable) {
+		t.Fatalf("uninjected result sink: %v", err)
 	}
 }

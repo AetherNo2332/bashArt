@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvas/commands"
@@ -61,7 +62,7 @@ func (s *Service) UndoCloudAgentRun(userID, runID, reason string) (*CloudAgentUn
 		return nil, err
 	}
 	if !cloudAgentRunFinished(run.Status) {
-		return nil, creationConflict("Agent 仍在运行，结束后才能撤销本次修改")
+		return nil, cpapp.CreationConflict("Agent 仍在运行，结束后才能撤销本次修改")
 	}
 	var result *CloudAgentUndoResult
 	err = s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
@@ -338,9 +339,9 @@ func cloudAgentUndoSame(key string, left, right cloudAgentUndoValue) bool {
 		return true
 	}
 	if strings.HasPrefix(key, "node:") {
-		return creationHash(cloudAgentUndoNodeContent(left.raw)) == creationHash(cloudAgentUndoNodeContent(right.raw))
+		return cpapp.CreationHash(cloudAgentUndoNodeContent(left.raw)) == cpapp.CreationHash(cloudAgentUndoNodeContent(right.raw))
 	}
-	return creationHash(left.raw) == creationHash(right.raw)
+	return cpapp.CreationHash(left.raw) == cpapp.CreationHash(right.raw)
 }
 
 func cloudAgentUndoNodeContent(node any) any {

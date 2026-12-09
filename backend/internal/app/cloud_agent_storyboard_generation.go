@@ -11,6 +11,7 @@ import (
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvas/capability"
@@ -366,7 +367,7 @@ func bindCloudAgentStoryboardOutput(repo *repository.Repository, userID string, 
 			var c tasks.Consumer
 			_ = json.Unmarshal([]byte(b.ConsumerJSON), &c)
 			if b.TargetNodeID == a.StoryboardNodeID && c.RowID == a.StoryboardRowID {
-				return creationConflict("该分镜行已有活动任务")
+				return cpapp.CreationConflict("该分镜行已有活动任务")
 			}
 		}
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -472,11 +473,11 @@ func createStoryboardAdapterNode(doc map[string]any, args storyboardagent.Create
 	if args.X != nil {
 		position.X, position.Y = *args.X, *args.Y
 	}
-	return creationAddedNode(CreationCanvasOp{
+	return creationAddedNode(cpapp.CreationCanvasOp{
 		Type: "add_node", ID: args.NodeID, NodeType: "script", Title: args.Title, X: &position.X, Y: &position.Y,
-		Metadata: map[string]any{"storyboard": map[string]any{
+		Metadata: mediaJSON(map[string]any{"storyboard": map[string]any{
 			"rows": rows, "visibleColumns": capability.StoryboardDefaultColumnValues(), "referenceNodeIds": []any{},
-		}},
+		}}),
 	})
 }
 

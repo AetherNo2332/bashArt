@@ -10,6 +10,14 @@ import (
 )
 
 type (
+	modelHostLogicalWire         = logicalmodel.StateLogicalWire
+	modelHostRevisionWire        = logicalmodel.StateRevisionWire
+	modelHostRoutedWire          = logicalmodel.StateRoutedWire
+	modelHostChannelWire         = logicalmodel.StateChannelWire
+	modelHostTierWire            = logicalmodel.StateTierWire
+	cachedLogicalModel           = logicalmodel.CachedLogicalModel
+	cachedLogicalRoute           = logicalmodel.CachedLogicalRoute
+	routeCatalogSnapshot         = logicalmodel.CatalogSnapshot
 	CapabilityImageSize          = generation.CapabilityImageSize
 	CapabilityImageSizePreset    = generation.CapabilityImageSizePreset
 	ImageReferenceConfig         = generation.ImageReferenceConfig
@@ -45,6 +53,12 @@ const (
 )
 
 var (
+	decodeModelHostJSON                     = logicalmodel.DecodeStateJSON
+	decodeModelHostRouted                   = logicalmodel.DecodeRoutedState
+	decodeModelHostCatalog                  = logicalmodel.DecodeCatalogState
+	modelHostRoutedFromWire                 = logicalmodel.RoutedFromState
+	modelHostChannelFromWire                = logicalmodel.ChannelModelFromState
+	modelHostTierFromWire                   = logicalmodel.PriceTierFromState
 	CapabilitySpecFromModelCapabilityConfig = generation.CapabilitySpecFromModelCapabilityConfig
 	CapabilityViewFromModelConfig           = generation.CapabilityViewFromModelConfig
 	DecodeModelCapabilityConfig             = generation.DecodeModelCapabilityConfig

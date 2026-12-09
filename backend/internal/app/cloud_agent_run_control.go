@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvascommand/plan"
@@ -25,7 +26,7 @@ func (s *Service) DecideCloudAgentApproval(userID, id, approvalID, decision, rea
 			return err
 		}
 	}
-	return creationConflict("审批状态正在更新，请重试")
+	return cpapp.CreationConflict("审批状态正在更新，请重试")
 }
 
 // Op decisions carry their parent card identity so a stale browser click cannot
@@ -41,7 +42,7 @@ func (s *Service) DecideCloudAgentOpApproval(userID, id, parentID, opID, decisio
 			return err
 		}
 	}
-	return creationConflict("审批状态正在更新，请重试")
+	return cpapp.CreationConflict("审批状态正在更新，请重试")
 }
 
 func (s *Service) decideCloudAgentApproval(userID, id, approvalID, parentID, decision, reason string, mediaSettings ...*CloudAgentMediaSettings) error {
@@ -72,18 +73,18 @@ func (s *Service) decideCloudAgentApproval(userID, id, approvalID, parentID, dec
 	// 拒绝只标该 op，不置 run 终态、不连坐其它 op；整卡 approve 才是一次放行。
 	if plan.IsOpApprovalID(approvalID) {
 		if state.Approval == nil || parentID == "" || state.Approval.ID != parentID {
-			return creationConflict("逐项审批所属卡片已过期")
+			return cpapp.CreationConflict("逐项审批所属卡片已过期")
 		}
 		return s.decideCanvasOpApproval(userID, id, approvalID, decision, reason, run, &state)
 	}
 	if previous, ok := state.Decisions[approvalID]; ok {
-		if previous == decision && (settings == nil || state.DecisionSettings[approvalID] == creationHash(settings)) {
+		if previous == decision && (settings == nil || state.DecisionSettings[approvalID] == cpapp.CreationHash(settings)) {
 			return nil
 		}
-		return creationConflict("该审批已有不同决定")
+		return cpapp.CreationConflict("该审批已有不同决定")
 	}
 	if run.Status != "waiting_approval" || state.Approval == nil || state.Approval.ID != approvalID {
-		return creationConflict("审批不存在或已过期")
+		return cpapp.CreationConflict("审批不存在或已过期")
 	}
 	// 运行中把权限收紧到只读后，卡片上的写入已不被允许：批准也不会执行，直接拒绝并说明，
 	// 不让用户先看到“已批准”再看到失败。卡片仍在，用户可改回权限后再批准，或选择拒绝。
@@ -105,7 +106,7 @@ func (s *Service) decideCloudAgentApproval(userID, id, approvalID, parentID, dec
 			if state.DecisionSettings == nil {
 				state.DecisionSettings = map[string]string{}
 			}
-			state.DecisionSettings[approvalID] = creationHash(settings)
+			state.DecisionSettings[approvalID] = cpapp.CreationHash(settings)
 		}
 		// V2 整批：整卡放行前必须所有需审批 op 都已逐项决策；否则整批零执行。
 		if decision == "approve" && state.CanvasPlanState != nil {
@@ -209,16 +210,16 @@ func (s *Service) decideCanvasOpApproval(userID, id, approvalID, decision, reaso
 	planState := state.CanvasPlanState
 	if planState == nil || run.Status != "waiting_approval" || state.Approval == nil ||
 		state.Approval.Call.Function.Name != "canvas" || planState.PlanID != state.Approval.Call.ID {
-		return creationConflict("该 op 审批不存在或已过期")
+		return cpapp.CreationConflict("该 op 审批不存在或已过期")
 	}
 	if decision == "approve" && !cloudAgentCallPermitted(state, state.Approval.Call) {
-		return creationConflict("当前执行权限不允许这次写入")
+		return cpapp.CreationConflict("当前执行权限不允许这次写入")
 	}
 	if previous := planState.DecisionFor(approvalID); previous != "" {
 		if previous == decision {
 			return nil
 		}
-		return creationConflict("该 op 已有不同决定")
+		return cpapp.CreationConflict("该 op 已有不同决定")
 	}
 	found := false
 	for _, entry := range planState.Ops {
@@ -228,7 +229,7 @@ func (s *Service) decideCanvasOpApproval(userID, id, approvalID, decision, reaso
 		}
 	}
 	if !found {
-		return creationConflict("该 op 审批不存在或已过期")
+		return cpapp.CreationConflict("该 op 审批不存在或已过期")
 	}
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
@@ -256,7 +257,7 @@ func (s *Service) decideCanvasOpApproval(userID, id, approvalID, decision, reaso
 func requireCanvasPlanOpsDecided(state *plan.PlanState) error {
 	for _, entry := range state.Ops {
 		if entry.Status == plan.StatusPending && entry.Decision == "" {
-			return creationConflict("以下 op 尚未逐项决策：" + entry.ID)
+			return cpapp.CreationConflict("以下 op 尚未逐项决策：" + entry.ID)
 		}
 	}
 	return nil

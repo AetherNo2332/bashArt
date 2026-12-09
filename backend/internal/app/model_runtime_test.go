@@ -262,6 +262,7 @@ func injectModelTestRuntime(t *testing.T, svc *Service) *Service {
 	if svc == nil || svc.repo == nil {
 		t.Fatal("model fixture requires repository")
 	}
+	injectStep15MediaTestRuntime(t, svc)
 	if svc.ModelRuntime != nil {
 		return svc
 	}

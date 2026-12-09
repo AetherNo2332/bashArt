@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -172,5 +173,5 @@ func (s *Service) ChangeCloudAgentPermission(userID, id, mode, requestID string)
 		}
 		return &CloudAgentPermissionResult{PermissionMode: mode, Changed: true}, nil
 	}
-	return nil, creationConflict("Agent 正在写入运行状态，请重试")
+	return nil, cpapp.CreationConflict("Agent 正在写入运行状态，请重试")
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"time"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	agentqueue "yingce/backend/internal/agent/queue"
 	"yingce/backend/internal/kernel"
@@ -131,7 +132,7 @@ func (s *Service) dispatchAgentConversation(userID, conversationID string) (bool
 		_, err = s.createCloudAgentRunScoped(context.Background(), userID, stored.CloudAgentRequest, message.DispatchParentID, &cloudAgentRunScope{Prepared: &admission, SkillMountParentID: stored.SkillMountParentID})
 	}
 	if err == nil && admission.Execution == nil {
-		err = creationConflict("消息身份已被其他请求使用，请核对原运行")
+		err = cpapp.CreationConflict("消息身份已被其他请求使用，请核对原运行")
 	}
 	if err == nil {
 		policy, policyErr := s.Platform().RuntimePolicy()

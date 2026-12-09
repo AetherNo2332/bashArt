@@ -15,7 +15,7 @@ func (r *Tick) enqueue(kind, episodeID, shotID, castID string, priority int, lab
 }
 func (r *Tick) CreateTask(job *model.DramaJob, choice ModelChoice, capability, operation, prompt string, raw json.RawMessage) (*model.Task, error) {
 	var input map[string]any
-	if err := json.Unmarshal(raw, &input); err != nil {
+	if err := decodeJSON(raw, &input); err != nil {
 		return nil, err
 	}
 	return r.createTaskWith(job, choice, capability, operation, prompt, input)

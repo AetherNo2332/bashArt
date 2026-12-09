@@ -11,10 +11,13 @@ import (
 	"time"
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/billing"
 	storyboardagent "yingce/backend/internal/canvas/agentadapter/storyboard"
+	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/canvas/previs"
 	"yingce/backend/internal/correlation"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -224,7 +227,7 @@ func (s *Service) executeCloudAgentStoryboardSplit(run *model.CloudAgentExecutio
 	if err != nil {
 		return err
 	}
-	remaining := int64(math.Floor(state.Request.Budget.MaxCredits * float64(CreditScale)))
+	remaining := int64(math.Floor(state.Request.Budget.MaxCredits * float64(billing.CreditScale)))
 	for _, order := range orders {
 		remaining -= order.AmountMicrocredits
 	}
@@ -238,22 +241,23 @@ func (s *Service) executeCloudAgentStoryboardSplit(run *model.CloudAgentExecutio
 	if logical != "" && (channel != "" || key != "") {
 		return s.recordStoryboardResult(run, state, call, nil, cloudAgentFieldError("logicalModelId", "mutually_exclusive", "模型选择不能并用"))
 	}
-	req := CanvasStoryboardSplitRequest{NodeID: stringValue(fields["nodeId"]), RowIDs: rowIDs, Request: stringValue(fields["request"]), ShotCount: int(previs.NumberValue(fields["shotCount"], 0)), ShotDurationSeconds: int(previs.NumberValue(fields["shotDurationSeconds"], 0)), LogicalModelID: logical, Config: map[string]any{"channelId": channel, "channelModelKey": key, "model": key}, ClientID: "cloud-agent", OperationID: cloudAgentID(run.UserID, fmt.Sprintf("storyboard:%s:%d:%s", run.ID, state.Step, call.ID))}
+	config, _ := json.Marshal(map[string]any{"channelId": channel, "channelModelKey": key, "model": key})
+	req := canvasapp.StoryboardSplitRequest{NodeID: stringValue(fields["nodeId"]), RowIDs: rowIDs, Request: stringValue(fields["request"]), ShotCount: int(previs.NumberValue(fields["shotCount"], 0)), ShotDurationSeconds: int(previs.NumberValue(fields["shotDurationSeconds"], 0)), LogicalModelID: logical, Config: config, ClientID: "cloud-agent", OperationID: cloudAgentID(run.UserID, fmt.Sprintf("storyboard:%s:%d:%s", run.ID, state.Step, call.ID))}
 	approvalID := ""
 	if state.Approval != nil {
 		approvalID = state.Approval.ID
 	}
-	admission := &taskAdmission{ID: cloudAgentID(run.UserID, fmt.Sprintf("%s:task:%d", run.ID, len(state.TaskIDs))), MaxCharge: remaining, AgentRunID: run.ID, ApprovalID: approvalID}
+	admission := &cpapp.Admission{ID: cloudAgentID(run.UserID, fmt.Sprintf("%s:task:%d", run.ID, len(state.TaskIDs))), MaxCharge: remaining, AgentRunID: run.ID, ApprovalID: approvalID}
 	prepareStart := time.Now()
 	ids := s.cloudAgentRunCorrelation(run)
 	ctx := correlation.WithRequest(context.Background(), ids)
-	plan, err := s.prepareCanvasStoryboardSplit(ctx, run.UserID, state.Request.CanvasID, req, admission)
+	plan, err := s.PrepareStoryboardSplit(ctx, run.UserID, state.Request.CanvasID, req, admission)
 	log.Printf("agent storyboard split prepare: run=%s call=%s action=%s fallback=%t duration=%s err=%v", run.ID, call.ID, action, fallback, time.Since(prepareStart), err)
 	if err != nil {
 		return s.recordStoryboardResult(run, state, call, nil, err)
 	}
 	if state.Approval != nil {
-		if err := s.verifyStoryboardQuote(state.Approval.QuoteHash, plan.quoteKey); err != nil {
+		if err := s.VerifyStoryboardQuote(state.Approval.QuoteHash, plan.QuoteKey); err != nil {
 			return s.recordStoryboardResult(run, state, call, nil, err)
 		}
 	}
@@ -365,14 +369,17 @@ func (s *Service) cloudAgentAssertSplitModelCapability(channelID, modelKey strin
 
 // cloudAgentCommitStoryboardSplitMutation 在 Agent 存储事务里落地拆镜：首次执行
 // 请求审批，已批准则提交计费任务并登记待回执生成。
-func (s *Service) cloudAgentCommitStoryboardSplitMutation(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, action string, req CanvasStoryboardSplitRequest, plan *canvasStoryboardSplitPlan, fallback bool) func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+func (s *Service) cloudAgentCommitStoryboardSplitMutation(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, action string, req canvasapp.StoryboardSplitRequest, plan *canvasapp.StoryboardSplitPlan, fallback bool) func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 	return func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 		if state.Request.PermissionMode == "request_approval" && state.Approval == nil {
-			preview := cloudAgentApprovalPreview{Kind: "canvas_mutation", Title: "确认分镜拆镜", Description: fmt.Sprintf("从画布剧情和风格执行%s，预计费用 %.4f 积分；结果由服务端写回。", action, float64(plan.Result.Quote.AmountMicrocredits)/float64(CreditScale))}
+			preview := cloudAgentApprovalPreview{Kind: "canvas_mutation", Title: "确认分镜拆镜", Description: fmt.Sprintf("从画布剧情和风格执行%s，预计费用 %.4f 积分；结果由服务端写回。", action, float64(plan.Result.Quote.AmountMicrocredits)/float64(billing.CreditScale))}
 			requestStoryboardApproval(current, state, call, preview, plan.Result.Quote.QuoteHash)
 			return cloudAgentSave(current, state)
 		}
-		handle, err := plan.submit(correlation.WithRequest(context.Background(), s.cloudAgentRunCorrelation(run)), repo, s)
+		if s.SubmitCanvasStoryboardInTx == nil {
+			return canvasapp.ErrUnavailable
+		}
+		handle, err := s.SubmitCanvasStoryboardInTx(correlation.WithRequest(context.Background(), s.cloudAgentRunCorrelation(run)), repo, plan)
 		if err != nil {
 			return err
 		}
@@ -393,7 +400,7 @@ func (s *Service) cloudAgentCommitStoryboardSplitMutation(run *model.CloudAgentE
 	}
 }
 
-func cloudAgentStoryboardSubmittedReceipt(result *CanvasStoryboardSplitResult, action, nodeID string, pending int, fallback bool, batchID string, batchTasks int) map[string]any {
+func cloudAgentStoryboardSubmittedReceipt(result *canvasapp.StoryboardSplitResult, action, nodeID string, pending int, fallback bool, batchID string, batchTasks int) map[string]any {
 	next := "拆镜在后台执行；写回后会通过系统通知告知结果。需要结果后再继续时，先完成本轮提交并用 finish_run.continuation 声明续接条件，不要轮询 task_get"
 	if fallback {
 		next = "未传模型选择，服务端使用本轮运行的文本模型拆镜。" + next

@@ -43,6 +43,7 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 	execution := agentTestExecutionAdapter{Service: svc}
 	return CanvasAPIPorts{
 		Admin:     testStep14HTTPPorts(svc),
+		Final:     testStep15HTTPPorts(svc),
 		Shortplay: svc.ShortplayService, Diagnostics: svc.DiagnosticService,
 		Agent:          AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: service.CloudAgentToolCount()},
 		TaskRead:       TaskReadPorts{Identity: svc, Media: svc},
@@ -67,7 +68,7 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 				feature = platform.FeatureVideoWorkbench
 			}
 			return svc.Platform().RequireFeature(feature)
-		})), Tasks: svc, Runtime: svc.Platform()},
+		})), Tasks: svc.CreationGeneration, Runtime: svc.Platform()},
 		CanvasEvents:      events,
 		Tools:             tools.New(repo, repo),
 		Skills:            catalog,

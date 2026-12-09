@@ -3,6 +3,7 @@ package service
 import (
 	"yingce/backend/internal/app"
 	"yingce/backend/internal/policysettings/websearch"
+	projectapplication "yingce/backend/internal/project/application"
 	"yingce/backend/internal/skills/defaults"
 )
 
@@ -27,7 +28,7 @@ type (
 	AgentWebSearchSettingRequest   = websearch.AgentWebSearchSettingRequest
 	PublicAgentWebSearchSetting    = websearch.PublicAgentWebSearchSetting
 	AgentWorkspaceView             = app.AgentWorkspaceView
-	CharacterListPage              = app.CharacterListPage
+	CharacterListPage              = projectapplication.CharacterListPage
 	CloudAgentPermissionResult     = app.CloudAgentPermissionResult
 	PiAgentSnapshot                = app.PiAgentSnapshot
 	PiContextCompactionCommit      = app.PiContextCompactionCommit

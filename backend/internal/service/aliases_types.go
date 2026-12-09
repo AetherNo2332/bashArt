@@ -4,13 +4,16 @@ import (
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/announcement"
 	"yingce/backend/internal/app"
+	"yingce/backend/internal/appearance"
 	"yingce/backend/internal/ark"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/assets/adminstorage"
 	"yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/billing"
+	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/channeladmin"
+	creationplatform "yingce/backend/internal/creationplatform/application"
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/ecommercecatalog"
 	"yingce/backend/internal/generation"
@@ -23,6 +26,8 @@ import (
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/plugincenter"
 	"yingce/backend/internal/policysettings/responseinterception"
+	projectmod "yingce/backend/internal/project"
+	projectapplication "yingce/backend/internal/project/application"
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/providercatalog"
 	"yingce/backend/internal/storage"
@@ -31,8 +36,8 @@ import (
 	"yingce/backend/internal/task"
 )
 
-type AgentAvatarBundleManifest = app.AgentAvatarBundleManifest
-type AgentAvatarBundleImport = app.AgentAvatarBundleImport
+type AgentAvatarBundleManifest = appearance.AgentAvatarBundleManifest
+type AgentAvatarBundleImport = appearance.AgentAvatarBundleImport
 
 type (
 	EcommerceAgentError                    = ecommerceagent.Error
@@ -47,7 +52,7 @@ type (
 	EcommerceKnowledgeEvidence             = ecommerceagent.KnowledgeEvidence
 	DeleteEcommerceProjectsRequest         = ecommercecatalog.DeleteProjectsRequest
 	EcommerceRoundImageUpdateRequest       = ecommercecatalog.RoundImageUpdateRequest
-	BindProjectAssetImageRequest           = app.BindProjectAssetImageRequest
+	BindProjectAssetImageRequest           = projectapplication.BindProjectAssetImageRequest
 	PaymentOrderQuery                      = payment.PaymentOrderQuery
 	PaymentReconciliationQuery             = payment.PaymentReconciliationQuery
 	CloudAgentRequest                      = app.CloudAgentRequest
@@ -58,7 +63,7 @@ type (
 	APICallLogPage                         = analytics.LogPage
 	APICallLogQuery                        = analytics.LogQuery
 	AccountFileStorageUsage                = storage.AccountFileStorageUsage
-	AdminAppearanceSetting                 = app.AdminAppearanceSetting
+	AdminAppearanceSetting                 = appearance.AdminAppearanceSetting
 	AdminStorageGrantRequest               = storage.AdminStorageGrantRequest
 	AdminUserStorage                       = storage.AdminUserStorage
 	AdminAuditPage                         = channeladmin.AdminAuditPage
@@ -105,13 +110,13 @@ type (
 	AnalyticsUserRow                       = analytics.UserRow
 	AnnouncementPage                       = announcement.AnnouncementPage
 	AppError                               = kernel.AppError
-	AppearanceSetting                      = app.AppearanceSetting
-	AppearanceSkinButtonFill               = app.AppearanceSkinButtonFill
-	AppearanceSkinButtons                  = app.AppearanceSkinButtons
-	AppearanceSkinComponentTokens          = app.AppearanceSkinComponentTokens
-	AppearanceSkinModeTokens               = app.AppearanceSkinModeTokens
-	AppearanceSkinTheme                    = app.AppearanceSkinTheme
-	AppearanceSkinTokens                   = app.AppearanceSkinTokens
+	AppearanceSetting                      = appearance.AppearanceSetting
+	AppearanceSkinButtonFill               = appearance.AppearanceSkinButtonFill
+	AppearanceSkinButtons                  = appearance.AppearanceSkinButtons
+	AppearanceSkinComponentTokens          = appearance.AppearanceSkinComponentTokens
+	AppearanceSkinModeTokens               = appearance.AppearanceSkinModeTokens
+	AppearanceSkinTheme                    = appearance.AppearanceSkinTheme
+	AppearanceSkinTokens                   = appearance.AppearanceSkinTokens
 	AdminArkGroupCreateRequest             = ark.AdminArkGroupCreateRequest
 	AdminArkGroupQuery                     = ark.AdminArkGroupQuery
 	AdminArkGroupUpdateRequest             = ark.AdminArkGroupUpdateRequest
@@ -119,14 +124,14 @@ type (
 	ArkGroupInput                          = ark.ArkGroupInput
 	ArkPrivateAssetSettingRequest          = ark.SettingRequest
 	ArkPrivateAssetSyncResult              = ark.SyncResult
-	AssetCandidateInput                    = app.AssetCandidateInput
+	AssetCandidateInput                    = projectmod.AssetCandidateInput
 	AuthError                              = kernel.AppError
 	BillingOrderPage                       = billing.BillingOrderPage
-	BindCharacterVoiceRequest              = app.BindCharacterVoiceRequest
+	BindCharacterVoiceRequest              = projectapplication.BindCharacterVoiceRequest
 	BulkDisableUsersRequest                = channeladmin.BulkDisableUsersRequest
 	BulkDisableUsersResult                 = channeladmin.BulkDisableUsersResult
-	CanvasStoryboardSplitRequest           = app.CanvasStoryboardSplitRequest
-	CanvasStoryboardSplitResult            = app.CanvasStoryboardSplitResult
+	CanvasStoryboardSplitRequest           = canvasapp.StoryboardSplitRequest
+	CanvasStoryboardSplitResult            = canvasapp.StoryboardSplitResult
 	CapabilityMatch                        = logicalmodel.CapabilityMatch
 	CapabilitySpec                         = generation.CapabilitySpec
 	ChannelModelCatalogDefaultParameters   = channeladmin.ChannelModelCatalogDefaultParameters
@@ -147,36 +152,36 @@ type (
 	SystemChannelImportResult              = channeladmin.SystemChannelImportResult
 	ProviderCatalogVerifyRequest           = app.ProviderCatalogVerifyRequest
 	ProviderCatalogInstallRequest          = app.ProviderCatalogInstallRequest
-	CharacterAssetSummary                  = app.CharacterAssetSummary
-	CharacterCardSummary                   = app.CharacterCardSummary
-	CharacterRepresentationInput           = app.CharacterRepresentationInput
-	CharacterRepresentationSummary         = app.CharacterRepresentationSummary
-	CharacterVoiceSummary                  = app.CharacterVoiceSummary
+	CharacterAssetSummary                  = projectapplication.CharacterAssetSummary
+	CharacterCardSummary                   = projectapplication.CharacterCardSummary
+	CharacterRepresentationInput           = projectapplication.CharacterRepresentationInput
+	CharacterRepresentationSummary         = projectapplication.CharacterRepresentationSummary
+	CharacterVoiceSummary                  = projectapplication.CharacterVoiceSummary
 	CompiledPrompt                         = prompts.CompiledPrompt
-	ConfirmProjectAssetCandidateRequest    = app.ConfirmProjectAssetCandidateRequest
+	ConfirmProjectAssetCandidateRequest    = projectapplication.ConfirmProjectAssetCandidateRequest
 	CreateAdminUserRequest                 = channeladmin.CreateAdminUserRequest
 	CreateAnnouncementRequest              = announcement.CreateAnnouncementRequest
 	CreateBannerAnnouncementRequest        = announcement.CreateBannerAnnouncementRequest
-	CreateAssetCandidatesRequest           = app.CreateAssetCandidatesRequest
+	CreateAssetCandidatesRequest           = projectmod.CreateAssetCandidatesRequest
 	CreateAssetFolderRequest               = app.CreateAssetFolderRequest
-	CreateAssetVersionRequest              = app.CreateAssetVersionRequest
+	CreateAssetVersionRequest              = projectapplication.CreateAssetVersionRequest
 	CreatePaymentOrderRequest              = payment.CreatePaymentOrderRequest
-	CreateCharacterRequest                 = app.CreateCharacterRequest
-	CreateProjectAssetFolderRequest        = app.CreateProjectAssetFolderRequest
-	CreateProjectCharacterRequest          = app.CreateProjectCharacterRequest
-	CreateProjectRequest                   = app.CreateProjectRequest
-	CreateProjectShotRequest               = app.CreateProjectShotRequest
-	CreateProjectUnitRequest               = app.CreateProjectUnitRequest
+	CreateCharacterRequest                 = projectapplication.CreateCharacterRequest
+	CreateProjectAssetFolderRequest        = projectapplication.CreateProjectAssetFolderRequest
+	CreateProjectCharacterRequest          = projectapplication.CreateProjectCharacterRequest
+	CreateProjectRequest                   = projectapplication.CreateProjectRequest
+	CreateProjectShotRequest               = projectmod.CreateProjectShotRequest
+	CreateProjectUnitRequest               = projectapplication.CreateProjectUnitRequest
 	CreateRedeemBatchRequest               = billing.CreateRedeemBatchRequest
 	CreateRedeemBatchResult                = billing.CreateRedeemBatchResult
 	CreateTaskRequest                      = app.CreateTaskRequest
-	CreationCanvasOp                       = app.CreationCanvasOp
-	CreationDetail                         = app.CreationDetail
-	CreationGuard                          = app.CreationGuard
-	CreationQuote                          = app.CreationQuote
-	CreationRequest                        = app.CreationRequest
-	CreationRunOutput                      = app.CreationRunOutput
-	CreationSubmissionOutput               = app.CreationSubmissionOutput
+	CreationCanvasOp                       = creationplatform.CreationCanvasOp
+	CreationDetail                         = creationplatform.CreationDetail
+	CreationGuard                          = creationplatform.CreationGuard
+	CreationQuote                          = creationplatform.CreationQuote
+	CreationRequest                        = creationplatform.CreationRequest
+	CreationRunOutput                      = creationplatform.CreationRunOutput
+	CreationSubmissionOutput               = creationplatform.CreationSubmissionOutput
 	CreditPolicy                           = billing.CreditPolicy
 	BillingAutoRefundSetting               = billing.BillingAutoRefundSetting
 	DiagnosticBundle                       = observability.DiagnosticBundle
@@ -184,7 +189,7 @@ type (
 	DiagnosticExportRequest                = observability.DiagnosticExportRequest
 	DiagnosticPreview                      = observability.DiagnosticPreview
 	DiagnosticRuntime                      = observability.DiagnosticRuntime
-	DrawingEngineSetting                   = app.DrawingEngineSetting
+	DrawingEngineSetting                   = appearance.DrawingEngineSetting
 	EagleAddItemRequest                    = app.EagleAddItemRequest
 	EagleCreatedItem                       = app.EagleCreatedItem
 	EagleFile                              = app.EagleFile
@@ -201,13 +206,13 @@ type (
 	ImageReferenceConfig                   = generation.ImageReferenceConfig
 	ImageSizeConfig                        = generation.ImageSizeConfig
 	ImageSizePreset                        = generation.ImageSizePreset
-	ImportProjectUnitsRequest              = app.ImportProjectUnitsRequest
+	ImportProjectUnitsRequest              = projectapplication.ImportProjectUnitsRequest
 	InputConstraint                        = generation.InputConstraint
 	LibTVImportRequest                     = auth.LibTVImportRequest
 	LibTVSettingRequest                    = auth.LibTVSettingRequest
-	LinkCanvasUnitRequest                  = app.LinkCanvasUnitRequest
-	LinkProjectAssetRequest                = app.LinkProjectAssetRequest
-	LinkShotAssetRequest                   = app.LinkShotAssetRequest
+	LinkCanvasUnitRequest                  = projectapplication.LinkCanvasUnitRequest
+	LinkProjectAssetRequest                = projectapplication.LinkProjectAssetRequest
+	LinkShotAssetRequest                   = projectmod.LinkShotAssetRequest
 	LinuxDOSettingRequest                  = auth.LinuxDOSettingRequest
 	LogicalModelQuote                      = logicalmodel.LogicalModelQuote
 	LogicalModelRequest                    = logicalmodel.LogicalModelRequest
@@ -233,36 +238,36 @@ type (
 	PluginProviderCatalogItem              = plugincenter.ProviderCatalogItem
 	PluginStateView                        = app.PluginStateView
 	PluginView                             = plugincenter.PluginView
-	ProjectAssetCandidatePage              = app.ProjectAssetCandidatePage
-	ProjectAssetFilter                     = app.ProjectAssetFilter
-	ProjectAssetPage                       = app.ProjectAssetPage
-	ProjectAssetSummary                    = app.ProjectAssetSummary
-	ProjectCanvasPage                      = app.ProjectCanvasPage
-	ProjectCharacterDetail                 = app.ProjectCharacterDetail
-	ProjectCore                            = app.ProjectCore
-	ProjectDetail                          = app.ProjectDetail
-	ProjectListPage                        = app.ProjectListPage
-	ProjectOverview                        = app.ProjectOverview
-	ProjectOverviewMetrics                 = app.ProjectOverviewMetrics
-	ProjectOverviewUnit                    = app.ProjectOverviewUnit
-	ProjectShotAssetReference              = app.ProjectShotAssetReference
-	ProjectShotAssetReferenceVersion       = app.ProjectShotAssetReferenceVersion
-	ProjectSummary                         = app.ProjectSummary
-	ProjectUnitSummaries                   = app.ProjectUnitSummaries
-	ProjectUnitWorkspace                   = app.ProjectUnitWorkspace
-	ProjectWorkflowDetail                  = app.ProjectWorkflowDetail
+	ProjectAssetCandidatePage              = projectapplication.ProjectAssetCandidatePage
+	ProjectAssetFilter                     = projectapplication.ProjectAssetFilter
+	ProjectAssetPage                       = projectapplication.ProjectAssetPage
+	ProjectAssetSummary                    = projectapplication.ProjectAssetSummary
+	ProjectCanvasPage                      = projectapplication.ProjectCanvasPage
+	ProjectCharacterDetail                 = projectapplication.ProjectCharacterDetail
+	ProjectCore                            = projectapplication.ProjectCore
+	ProjectDetail                          = projectapplication.ProjectDetail
+	ProjectListPage                        = projectapplication.ProjectListPage
+	ProjectOverview                        = projectapplication.ProjectOverview
+	ProjectOverviewMetrics                 = projectapplication.ProjectOverviewMetrics
+	ProjectOverviewUnit                    = projectapplication.ProjectOverviewUnit
+	ProjectShotAssetReference              = projectapplication.ProjectShotAssetReference
+	ProjectShotAssetReferenceVersion       = projectapplication.ProjectShotAssetReferenceVersion
+	ProjectSummary                         = projectapplication.ProjectSummary
+	ProjectUnitSummaries                   = projectapplication.ProjectUnitSummaries
+	ProjectUnitWorkspace                   = projectapplication.ProjectUnitWorkspace
+	ProjectWorkflowDetail                  = projectapplication.ProjectWorkflowDetail
 	PromptOperationDefinition              = prompts.PromptOperationDefinition
 	PromptTemplateRequest                  = prompts.PromptTemplateRequest
 	PromptTemplateVariable                 = prompts.PromptTemplateVariable
 	ProviderTaskQueryResult                = app.ProviderTaskQueryResult
-	PublicAppearanceSetting                = app.PublicAppearanceSetting
+	PublicAppearanceSetting                = appearance.PublicAppearanceSetting
 	PublicArkPrivateAssetSetting           = ark.PublicSetting
 	PublicChannelCatalog                   = providercatalog.PublicChannelCatalog
 	PublicChannelModel                     = providercatalog.PublicChannelModel
 	PublicChannelModelPrice                = channeladmin.PublicChannelPrice
 	PublicChannelModelPriceTier            = providercatalog.PublicChannelModelPriceTier
 	PublicCreditPolicy                     = billing.PublicCreditPolicy
-	PublicDrawingEngineSetting             = app.PublicDrawingEngineSetting
+	PublicDrawingEngineSetting             = appearance.PublicDrawingEngineSetting
 	PublicFeatureAvailability              = platform.PublicFeatureAvailability
 	PublicLogicalModel                     = logicalmodel.PublicLogicalModel
 	PublicLogicalModelPriceTier            = logicalmodel.PublicLogicalModelPriceTier
@@ -274,12 +279,12 @@ type (
 	PublicRuntimeLimits                    = platform.PublicRuntimeLimits
 	PublicRuntimePolicySetting             = platform.PublicRuntimePolicySetting
 	RedeemBatchPage                        = billing.RedeemBatchPage
-	RegisterTaskOutputRequest              = app.RegisterTaskOutputRequest
+	RegisterTaskOutputRequest              = projectapplication.RegisterTaskOutputRequest
 	RegistrationSettingRequest             = auth.RegistrationSettingRequest
-	ReorderProjectUnitsRequest             = app.ReorderProjectUnitsRequest
-	ReplaceCharacterRepresentationsRequest = app.ReplaceCharacterRepresentationsRequest
-	ReplaceProjectUnitShotInput            = app.ReplaceProjectUnitShotInput
-	ReplaceProjectUnitShotsRequest         = app.ReplaceProjectUnitShotsRequest
+	ReorderProjectUnitsRequest             = projectapplication.ReorderProjectUnitsRequest
+	ReplaceCharacterRepresentationsRequest = projectapplication.ReplaceCharacterRepresentationsRequest
+	ReplaceProjectUnitShotInput            = projectmod.ReplaceProjectUnitShotInput
+	ReplaceProjectUnitShotsRequest         = projectmod.ReplaceProjectUnitShotsRequest
 	ResolveBillingBatchFailure             = billing.ResolveBillingBatchFailure
 	ResolveBillingBatchRequest             = billing.ResolveBillingBatchRequest
 	ResolveBillingBatchResult              = billing.ResolveBillingBatchResult
@@ -302,7 +307,7 @@ type (
 	RuntimeResourcePolicy                  = platform.RuntimeResourcePolicy
 	RuntimeTaskPolicy                      = platform.RuntimeTaskPolicy
 	Service                                = app.Service
-	ShotRevisionInput                      = app.ShotRevisionInput
+	ShotRevisionInput                      = projectmod.ShotRevisionInput
 	StorageMigrationSummary                = storage.StorageMigrationSummary
 	StyleProfileFavoriteRequest            = prompts.StyleProfileFavoriteRequest
 	StyleProfileRequest                    = prompts.StyleProfileRequest
@@ -329,17 +334,17 @@ type (
 	UpdateAssetFolderRequest               = app.UpdateAssetFolderRequest
 	UpdateManager                          = updateadmin.UpdateManager
 	UpdatePaymentProviderConfigRequest     = payment.UpdatePaymentProviderConfigRequest
-	UpdateProjectAssetFolderRequest        = app.UpdateProjectAssetFolderRequest
-	UpdateProjectAssetRequest              = app.UpdateProjectAssetRequest
-	UpdateProjectCharacterRequest          = app.UpdateProjectCharacterRequest
-	UpdateProjectRequest                   = app.UpdateProjectRequest
-	UpdateProjectUnitRequest               = app.UpdateProjectUnitRequest
+	UpdateProjectAssetFolderRequest        = projectapplication.UpdateProjectAssetFolderRequest
+	UpdateProjectAssetRequest              = projectapplication.UpdateProjectAssetRequest
+	UpdateProjectCharacterRequest          = projectapplication.UpdateProjectCharacterRequest
+	UpdateProjectRequest                   = projectapplication.UpdateProjectRequest
+	UpdateProjectUnitRequest               = projectapplication.UpdateProjectUnitRequest
 	UpdateUserRequest                      = channeladmin.UpdateUserRequest
 	UserGroupRequest                       = app.UserGroupRequest
 	UserGroupView                          = app.UserGroupView
 	PublicUserGroup                        = app.PublicUserGroup
 	PaymentSettings                        = payment.PaymentSettings
-	UpdateWorkflowStepRequest              = app.UpdateWorkflowStepRequest
+	UpdateWorkflowStepRequest              = projectapplication.UpdateWorkflowStepRequest
 	UserAnnouncementFeed                   = announcement.UserAnnouncementFeed
 	UserAssetPage                          = app.UserAssetPage
 	UserAssetPageFilter                    = app.UserAssetPageFilter
@@ -349,7 +354,7 @@ type (
 	VideoCapabilityConfig                  = generation.VideoCapabilityConfig
 	VideoDurationConfig                    = generation.VideoDurationConfig
 	VideoReferenceConfig                   = generation.VideoReferenceConfig
-	VoiceProfileSummary                    = app.VoiceProfileSummary
+	VoiceProfileSummary                    = projectapplication.VoiceProfileSummary
 	WalletSummary                          = billing.WalletSummary
 	WorkflowField                          = generation.WorkflowField
 )

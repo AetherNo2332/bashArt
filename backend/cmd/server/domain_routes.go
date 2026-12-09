@@ -81,13 +81,14 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 	skillCatalog := skills.New(repo, dataDir, runLoop)
 	skillCatalog.StartSyncWorker(context.Background())
 	cmds, _ := svc.CanvasCommandServices()
-	canvasDomain := canvas.New(repo, svc.CanvasHost())
+	canvasDomain := svc.Canvas()
 	promptCatalog := prompts.New(repo, admin)
 	runtime := svc.Platform()
 	execution := agentExecutionAdapter{Service: svc}
 	boundary := handlerBoundaryAdapter{Service: svc}
 	ecommercePorts, resourcePorts := newStep13HTTPPorts(svc)
 	return handler.CanvasAPIPorts{
+		Final:     newStep15HTTPPorts(svc),
 		Admin:     newStep14HTTPPorts(svc),
 		Ecommerce: ecommercePorts, Resources: resourcePorts,
 		Announcement: handler.AnnouncementPorts{Identity: svc, Announcements: svc.AnnouncementSupport},
@@ -120,7 +121,7 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 				feature = platform.FeatureVideoWorkbench
 			}
 			return runtime.RequireFeature(feature)
-		})), Tasks: svc, Runtime: runtime},
+		})), Tasks: svc.CreationGeneration, Runtime: runtime},
 		CanvasEvents:  canvas.NewEventReader(cmds),
 		Tools:         tools.New(repo, repo),
 		Skills:        skillCatalog,

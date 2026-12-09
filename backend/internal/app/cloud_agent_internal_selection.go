@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"time"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	"yingce/backend/internal/model"
 )
@@ -57,7 +58,7 @@ func (s *Service) restoreCloudAgentPreparedSelection(run *model.CloudAgentExecut
 	}
 	selection := prepared.Selection
 	if (selection.LogicalModelID == "") == (selection.ChannelModelID == "") {
-		return false, creationConflict("审批模型选择无效，请重新准备并批准")
+		return false, cpapp.CreationConflict("审批模型选择无效，请重新准备并批准")
 	}
 	args.LogicalModelID, args.ChannelModelID = selection.LogicalModelID, selection.ChannelModelID
 	args.ChannelID, args.ChannelModelKey = "", ""
@@ -90,7 +91,7 @@ func (s *Service) prepareCloudAgentInternalMedia(run *model.CloudAgentExecution,
 func (s *Service) bindCloudAgentInternalSelection(userID string, args *cloudAgentMediaArgs) error {
 	if args.LogicalModelID != "" {
 		if args.ChannelModelID != "" {
-			return creationConflict("模型选择同时包含逻辑模型与渠道模型")
+			return cpapp.CreationConflict("模型选择同时包含逻辑模型与渠道模型")
 		}
 		return validateCloudAgentResolvedSelection(args)
 	}

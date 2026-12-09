@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	projectapplication "yingce/backend/internal/project/application"
 
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/canvas"
@@ -25,7 +26,7 @@ type UpdateAssetFolderRequest = assets.UpdateAssetFolderRequest
 type MoveUserAssetsRequest = assets.MoveUserAssetsRequest
 
 func (s *Service) UserAssetsPage(userID string, page int, pageSize int, filter UserAssetPageFilter) (UserAssetPage, error) {
-	page, pageSize = normalizeProjectPage(page, pageSize, assets.MaxAssetPageSize)
+	page, pageSize = projectapplication.NormalizeProjectPage(page, pageSize, assets.MaxAssetPageSize)
 	repoFilter := repository.UserAssetPageFilter{
 		Kind: filter.Kind, Category: filter.Category, FolderID: filter.FolderID,
 		Uncategorized: filter.Uncategorized, Status: filter.Status, Query: filter.Query,
@@ -60,7 +61,7 @@ func (s *Service) UserAssetsPage(userID string, page int, pageSize int, filter U
 // 角色资产的 payload 只存设定，形象/声音在版本表里；不补的话列表卡片和档案只能显示空图标。
 // 只下发 resource: 存储键，展示时由前端换取授权地址，不经后端中转字节。
 func (s *Service) characterAssetListPayload(userID string, asset model.Asset, raw json.RawMessage) json.RawMessage {
-	card, err := s.characterCard(userID, &asset)
+	card, err := s.ProjectRuntime.CharacterCard(userID, &asset)
 	if err != nil {
 		return raw
 	}
@@ -92,7 +93,7 @@ func (s *Service) characterAssetListPayload(userID string, asset model.Asset, ra
 	return encoded
 }
 
-func characterCoverResourceID(card CharacterCardSummary) string {
+func characterCoverResourceID(card projectapplication.CharacterCardSummary) string {
 	for _, role := range []string{"turnaround_sheet", "primary", "front"} {
 		for _, representation := range card.Representations {
 			if representation.Role == role && representation.ResourceID != "" {

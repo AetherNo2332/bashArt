@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+	projectmod "yingce/backend/internal/project"
+	projectapp "yingce/backend/internal/project/application"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -27,7 +29,7 @@ func newProjectWorkflowV2TestService(t *testing.T) (*Service, *gorm.DB) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db)}, db
+	return attachProjectTestRuntime(t, &Service{repo: repository.New(db)}), db
 }
 
 func TestRegisterTaskOutputFromTaskPersistsMediaAssetAndArtifactIdempotently(t *testing.T) {
@@ -46,12 +48,12 @@ func TestRegisterTaskOutputFromTaskPersistsMediaAssetAndArtifactIdempotently(t *
 			videoStep = step
 		}
 	}
-	shot, err := service.Projects().CreateProjectShot("user-1", project.ID, CreateProjectShotRequest{UnitID: unit.ID, Title: "SC.01", Description: "人物抬头", DurationMs: 3000})
+	shot, err := service.Projects().CreateProjectShot("user-1", project.ID, projectmod.CreateProjectShotRequest{UnitID: unit.ID, Title: "SC.01", Description: "人物抬头", DurationMs: 3000})
 	if err != nil {
 		t.Fatal(err)
 	}
 	submittedRevisionID := shot.CurrentRevisionID
-	if _, _, err = service.Projects().CreateShotRevision("user-1", project.ID, shot.ID, ShotRevisionInput{PlotDescription: "任务提交后修改的镜头", DurationMs: 3000}); err != nil {
+	if _, _, err = service.Projects().CreateShotRevision("user-1", project.ID, shot.ID, projectmod.ShotRevisionInput{PlotDescription: "任务提交后修改的镜头", DurationMs: 3000}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
@@ -71,8 +73,8 @@ func TestRegisterTaskOutputFromTaskPersistsMediaAssetAndArtifactIdempotently(t *
 	if err := service.RegisterTaskOutputFromTask(task); err != nil {
 		t.Fatal(err)
 	}
-	assetID := workflowGeneratedEntityID("asset", task.ID)
-	versionID := workflowGeneratedEntityID("version", task.ID)
+	assetID := projectapp.WorkflowGeneratedEntityID("asset", task.ID)
+	versionID := projectapp.WorkflowGeneratedEntityID("version", task.ID)
 	checks := []struct {
 		table string
 		where string
@@ -155,9 +157,9 @@ func TestShortDramaWorkflowV2UsesProductionOrder(t *testing.T) {
 func TestCreateProjectCharacterCandidatesIsIdempotentAcrossPendingAndConfirmed(t *testing.T) {
 	service, db := newProjectWorkflowV2TestService(t)
 	project, unit := seedWorkflowProject(t, db)
-	request := CreateAssetCandidatesRequest{
-		Source: assetCandidateSourceChapterCharacter,
-		Candidates: []AssetCandidateInput{{
+	request := projectmod.CreateAssetCandidatesRequest{
+		Source: projectmod.AssetCandidateSourceChapterCharacter,
+		Candidates: []projectmod.AssetCandidateInput{{
 			UnitID: unit.ID, Name: " 小红帽 ", Category: string(model.AssetCategoryCharacter),
 			Details: validCharacterCandidateDetails([]any{"小红"}),
 		}},
@@ -178,7 +180,7 @@ func TestCreateProjectCharacterCandidatesIsIdempotentAcrossPendingAndConfirmed(t
 		t.Fatalf("duplicate pending candidates = %d, want 0", len(created))
 	}
 
-	if _, err := service.ConfirmProjectAssetCandidate("user-1", project.ID, firstProjectCandidateID(t, db), ConfirmProjectAssetCandidateRequest{}); err != nil {
+	if _, err := service.ConfirmProjectAssetCandidate("user-1", project.ID, firstProjectCandidateID(t, db), projectapp.ConfirmProjectAssetCandidateRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	created, err = service.Projects().CreateProjectAssetCandidates("user-1", project.ID, request)
@@ -200,9 +202,9 @@ func TestCreateProjectCharacterCandidatesIsIdempotentAcrossPendingAndConfirmed(t
 func TestCreateProjectCharacterCandidatesRejectsNonChapterSource(t *testing.T) {
 	service, db := newProjectWorkflowV2TestService(t)
 	project, unit := seedWorkflowProject(t, db)
-	_, err := service.Projects().CreateProjectAssetCandidates("user-1", project.ID, CreateAssetCandidatesRequest{
+	_, err := service.Projects().CreateProjectAssetCandidates("user-1", project.ID, projectmod.CreateAssetCandidatesRequest{
 		Source:     "agent",
-		Candidates: []AssetCandidateInput{{UnitID: unit.ID, Name: "猎人", Category: string(model.AssetCategoryCharacter), Details: validCharacterCandidateDetails(nil)}},
+		Candidates: []projectmod.AssetCandidateInput{{UnitID: unit.ID, Name: "猎人", Category: string(model.AssetCategoryCharacter), Details: validCharacterCandidateDetails(nil)}},
 	})
 	if err == nil {
 		t.Fatal("agent source unexpectedly created a character candidate")
@@ -236,10 +238,10 @@ func TestWorkflowCompletionRequiresStageGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := workflow.Steps[0]
-	if _, err := service.UpdateWorkflowStep("user-1", project.ID, step.ID, UpdateWorkflowStepRequest{Status: "running"}); err != nil {
+	if _, err := service.UpdateWorkflowStep("user-1", project.ID, step.ID, projectapp.UpdateWorkflowStepRequest{Status: "running"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.UpdateWorkflowStep("user-1", project.ID, step.ID, UpdateWorkflowStepRequest{Status: "completed"}); err == nil {
+	if _, err := service.UpdateWorkflowStep("user-1", project.ID, step.ID, projectapp.UpdateWorkflowStepRequest{Status: "completed"}); err == nil {
 		t.Fatal("empty chapter completed story gate")
 	}
 	unit.SourceText = "第一章正文"
@@ -247,7 +249,7 @@ func TestWorkflowCompletionRequiresStageGate(t *testing.T) {
 	if err := db.Save(&unit).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.UpdateWorkflowStep("user-1", project.ID, step.ID, UpdateWorkflowStepRequest{Status: "completed"}); err != nil {
+	if _, err := service.UpdateWorkflowStep("user-1", project.ID, step.ID, projectapp.UpdateWorkflowStepRequest{Status: "completed"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -262,7 +264,7 @@ func TestCreateShotRevisionInvalidatesExistingArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shot, err := service.Projects().CreateProjectShot("user-1", project.ID, CreateProjectShotRequest{UnitID: unit.ID, Title: "SC.01", Description: "人物推门进入", DurationMs: 3000})
+	shot, err := service.Projects().CreateProjectShot("user-1", project.ID, projectmod.CreateProjectShotRequest{UnitID: unit.ID, Title: "SC.01", Description: "人物推门进入", DurationMs: 3000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +275,7 @@ func TestCreateShotRevisionInvalidatesExistingArtifacts(t *testing.T) {
 	if err := db.Create(&artifact).Error; err != nil {
 		t.Fatal(err)
 	}
-	updatedShot, revision, err := service.Projects().CreateShotRevision("user-1", project.ID, shot.ID, ShotRevisionInput{PlotDescription: "人物推门后停在门口", Action: "推门、停顿", DurationMs: 3500})
+	updatedShot, revision, err := service.Projects().CreateShotRevision("user-1", project.ID, shot.ID, projectmod.ShotRevisionInput{PlotDescription: "人物推门后停在门口", Action: "推门、停顿", DurationMs: 3500})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,8 +318,8 @@ func TestReplaceProjectUnitShotsCreatesGeneratedAssetReferencesAtomically(t *tes
 		}
 	}
 
-	shots, err := service.Projects().ReplaceProjectUnitShots("user-1", project.ID, unit.ID, ReplaceProjectUnitShotsRequest{ExpectedShotIDs: []string{}, Shots: []ReplaceProjectUnitShotInput{{
-		CreateProjectShotRequest: CreateProjectShotRequest{Title: "SC.01", Description: "人物拾起信封", DurationMs: 3000, Revision: ShotRevisionInput{PlotDescription: "人物拾起信封"}},
+	shots, err := service.Projects().ReplaceProjectUnitShots("user-1", project.ID, unit.ID, projectmod.ReplaceProjectUnitShotsRequest{ExpectedShotIDs: []string{}, Shots: []projectmod.ReplaceProjectUnitShotInput{{
+		CreateProjectShotRequest: projectmod.CreateProjectShotRequest{Title: "SC.01", Description: "人物拾起信封", DurationMs: 3000, Revision: projectmod.ShotRevisionInput{PlotDescription: "人物拾起信封"}},
 		AssetVersionIDs:          []string{version.ID, version.ID},
 	}}})
 	if err != nil {
@@ -333,15 +335,15 @@ func TestReplaceProjectUnitShotsCreatesGeneratedAssetReferencesAtomically(t *tes
 	if len(references) != 1 || references[0].AssetVersionID != version.ID || references[0].Role != "reference" {
 		t.Fatalf("references = %+v, want one generated reference", references)
 	}
-	_, err = service.Projects().ReplaceProjectUnitShots("user-1", project.ID, unit.ID, ReplaceProjectUnitShotsRequest{ExpectedShotIDs: []string{"stale-shot-id"}, Shots: []ReplaceProjectUnitShotInput{{
-		CreateProjectShotRequest: CreateProjectShotRequest{Title: "SC.02", Description: "并发替换", DurationMs: 3000},
+	_, err = service.Projects().ReplaceProjectUnitShots("user-1", project.ID, unit.ID, projectmod.ReplaceProjectUnitShotsRequest{ExpectedShotIDs: []string{"stale-shot-id"}, Shots: []projectmod.ReplaceProjectUnitShotInput{{
+		CreateProjectShotRequest: projectmod.CreateProjectShotRequest{Title: "SC.02", Description: "并发替换", DurationMs: 3000},
 	}}})
 	if err == nil || err.Error() != "本章分镜已发生变化，请刷新后重新确认" {
 		t.Fatalf("concurrent replacement error = %v", err)
 	}
 
-	_, err = service.Projects().ReplaceProjectUnitShots("user-1", project.ID, unit.ID, ReplaceProjectUnitShotsRequest{Shots: []ReplaceProjectUnitShotInput{{
-		CreateProjectShotRequest: CreateProjectShotRequest{Title: "SC.02", Description: "无效资产", DurationMs: 3000},
+	_, err = service.Projects().ReplaceProjectUnitShots("user-1", project.ID, unit.ID, projectmod.ReplaceProjectUnitShotsRequest{Shots: []projectmod.ReplaceProjectUnitShotInput{{
+		CreateProjectShotRequest: projectmod.CreateProjectShotRequest{Title: "SC.02", Description: "无效资产", DurationMs: 3000},
 		AssetVersionIDs:          []string{"missing-version"},
 	}}})
 	if err == nil {
@@ -366,7 +368,7 @@ func TestUnlinkShotAssetDeletesReferenceAndInvalidatesProduction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shot, err := service.Projects().CreateProjectShot("user-1", project.ID, CreateProjectShotRequest{UnitID: unit.ID, Title: "SC.01", Description: "人物走入画面", DurationMs: 3000})
+	shot, err := service.Projects().CreateProjectShot("user-1", project.ID, projectmod.CreateProjectShotRequest{UnitID: unit.ID, Title: "SC.01", Description: "人物走入画面", DurationMs: 3000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +428,7 @@ func TestDeleteProjectShotCleansRelationsAndCompactsPositions(t *testing.T) {
 	}
 	shots := make([]model.Shot, 0, 3)
 	for index, title := range []string{"SC.01", "SC.02", "SC.03"} {
-		shot, createErr := service.Projects().CreateProjectShot("user-1", project.ID, CreateProjectShotRequest{
+		shot, createErr := service.Projects().CreateProjectShot("user-1", project.ID, projectmod.CreateProjectShotRequest{
 			UnitID: unit.ID, Title: title, Description: "镜头画面", Position: index, DurationMs: 3000,
 		})
 		if createErr != nil {
@@ -498,7 +500,7 @@ func TestUpdateChapterSourceInvalidatesAllUnitArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shot, err := service.Projects().CreateProjectShot("user-1", project.ID, CreateProjectShotRequest{UnitID: unit.ID, Title: "SC.01", Description: "旧剧情镜头", DurationMs: 3000})
+	shot, err := service.Projects().CreateProjectShot("user-1", project.ID, projectmod.CreateProjectShotRequest{UnitID: unit.ID, Title: "SC.01", Description: "旧剧情镜头", DurationMs: 3000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -506,7 +508,7 @@ func TestUpdateChapterSourceInvalidatesAllUnitArtifacts(t *testing.T) {
 	if err := db.Create(&artifact).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.UpdateProjectUnit("user-1", project.ID, unit.ID, UpdateProjectUnitRequest{Title: unit.Title, SourceText: "修改后的章节正文"}); err != nil {
+	if _, err := service.UpdateProjectUnit("user-1", project.ID, unit.ID, projectapp.UpdateProjectUnitRequest{Title: unit.Title, SourceText: "修改后的章节正文"}); err != nil {
 		t.Fatal(err)
 	}
 	var storedArtifact model.ShotArtifact
@@ -535,7 +537,7 @@ func TestRegisterTaskOutputAcceptsLinkedCanvasAndCreatesShotArtifact(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	shot, err := service.Projects().CreateProjectShot("user-1", project.ID, CreateProjectShotRequest{UnitID: unit.ID, Title: "SC.01", Description: "人物走入画面", DurationMs: 3000})
+	shot, err := service.Projects().CreateProjectShot("user-1", project.ID, projectmod.CreateProjectShotRequest{UnitID: unit.ID, Title: "SC.01", Description: "人物走入画面", DurationMs: 3000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -548,7 +550,7 @@ func TestRegisterTaskOutputAcceptsLinkedCanvasAndCreatesShotArtifact(t *testing.
 		}
 	}
 	step := workflow.Steps[0]
-	updatedStep, err := service.RegisterTaskOutput("user-1", project.ID, step.ID, RegisterTaskOutputRequest{TaskID: task.ID, UnitID: unit.ID, ShotID: shot.ID, ArtifactType: "storyboard", ResourceID: resource.ID, MediaType: "image"})
+	updatedStep, err := service.RegisterTaskOutput("user-1", project.ID, step.ID, projectapp.RegisterTaskOutputRequest{TaskID: task.ID, UnitID: unit.ID, ShotID: shot.ID, ArtifactType: "storyboard", ResourceID: resource.ID, MediaType: "image"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -537,7 +537,12 @@ func (s *Service) finishTaskMediaRecovery(task *model.Task, result map[string]in
 		return s.handleMediaRecoveryFailure(task, err)
 	}
 	started := time.Now()
-	if _, err = s.finalizeCharacterTurnaroundTask(*task, result); err == nil {
+	var raw json.RawMessage
+	raw, err = json.Marshal(result)
+	if err == nil {
+		_, err = s.ProjectRuntime.FinalizeCharacterTurnaroundTask(*task, raw)
+	}
+	if err == nil {
 		var encoded []byte
 		encoded, err = json.Marshal(result)
 		if err == nil {

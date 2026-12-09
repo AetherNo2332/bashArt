@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 	"time"
+	projectapp "yingce/backend/internal/project/application"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -19,13 +20,13 @@ func TestIsSupportedVoiceSampleMimeType(t *testing.T) {
 		"audio/flac", "audio/x-flac", "audio/ogg", "application/ogg", "audio/opus", "audio/webm",
 		"audio/ogg; codecs=opus", "audio/webm;codecs=opus",
 	} {
-		if !isSupportedVoiceSampleMimeType(mime) {
-			t.Fatalf("isSupportedVoiceSampleMimeType(%q) = false, want true", mime)
+		if !projectapp.IsSupportedVoiceSampleMimeType(mime) {
+			t.Fatalf("projectapp.IsSupportedVoiceSampleMimeType(%q) = false, want true", mime)
 		}
 	}
 	for _, mime := range []string{"audio/aiff", "audio/amr", "audio/x-ms-wma", "video/mp4", "application/octet-stream", ""} {
-		if isSupportedVoiceSampleMimeType(mime) {
-			t.Fatalf("isSupportedVoiceSampleMimeType(%q) = true, want false", mime)
+		if projectapp.IsSupportedVoiceSampleMimeType(mime) {
+			t.Fatalf("projectapp.IsSupportedVoiceSampleMimeType(%q) = true, want false", mime)
 		}
 	}
 }
@@ -56,7 +57,7 @@ func TestBindProjectCharacterVoiceWithSampleResource(t *testing.T) {
 		}
 	}
 
-	result, err := (&Service{repo: repository.New(db)}).BindProjectCharacterVoice(project.UserID, project.ID, asset.ID, BindCharacterVoiceRequest{SampleResourceID: resource.ID, VoiceName: "张振天原声"})
+	result, err := (attachProjectTestRuntime(t, &Service{repo: repository.New(db)})).BindProjectCharacterVoice(project.UserID, project.ID, asset.ID, projectapp.BindCharacterVoiceRequest{SampleResourceID: resource.ID, VoiceName: "张振天原声"})
 	if err != nil {
 		t.Fatal(err)
 	}

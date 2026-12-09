@@ -61,7 +61,7 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 			}
 			return svc.Platform().RequireFeature(feature)
 		})),
-		Tasks: svc, Runtime: svc.Platform(),
+		Tasks: svc.CreationGeneration, Runtime: svc.Platform(),
 	})
 	for _, tc := range []struct {
 		method, path, body string

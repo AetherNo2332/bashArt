@@ -375,7 +375,7 @@ func (s *Service) storeTaskMediaFile(task *model.Task, index int, path, mimeType
 	committed = true
 	if existing != nil {
 		s.AnalyticsApplication.RecordActivity(task.UserID, "resource", 1)
-		s.maybeStartPlaybackTranscode(resource)
+		s.PlaybackRuntime.MaybeStartPlaybackTranscode(resource)
 	}
 	return resource, fallbackCause, nil
 }

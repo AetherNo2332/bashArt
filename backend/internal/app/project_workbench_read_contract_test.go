@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 	"time"
+	projectapp "yingce/backend/internal/project/application"
 
 	"yingce/backend/internal/model"
 
@@ -97,7 +98,7 @@ func TestProjectWorkbenchReadEmptyProjectKeepsEmptyCollections(t *testing.T) {
 	if overview.Units == nil || len(overview.Units) != 0 {
 		t.Fatalf("overview units = %#v, want non-nil empty slice", overview.Units)
 	}
-	if overview.Metrics != (ProjectOverviewMetrics{}) {
+	if overview.Metrics != (projectapp.ProjectOverviewMetrics{}) {
 		t.Fatalf("overview metrics = %+v, want zero values", overview.Metrics)
 	}
 
@@ -378,7 +379,7 @@ func projectWorkbenchCanvasIDs(canvases []model.CanvasProject) []string {
 	return ids
 }
 
-func projectWorkbenchAssetIDs(assets []ProjectAssetSummary) []string {
+func projectWorkbenchAssetIDs(assets []projectapp.ProjectAssetSummary) []string {
 	ids := make([]string, len(assets))
 	for index := range assets {
 		ids[index] = assets[index].ID

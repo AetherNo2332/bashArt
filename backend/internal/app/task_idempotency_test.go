@@ -211,7 +211,7 @@ func TestPlatformVideoFirstFrameMetadataPropagated(t *testing.T) {
 		Business:        cp.BusinessRef{Application: "drama", ProjectID: "p-1", ObjectType: "shot", ObjectID: "s-1", OperationID: "op-1"},
 		IdempotencyKey:  "video-frame-1",
 	}
-	taskReq, err := f.svc.CreationPlatform().(*creationPlatform).platformTaskRequest("user-a", req)
+	taskReq, err := creationTestPlatformTask(f.svc, "user-a", req)
 	if err != nil {
 		t.Fatal(err)
 	}

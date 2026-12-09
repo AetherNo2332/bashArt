@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+	"yingce/backend/internal/billing"
 
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/model"
@@ -172,7 +173,7 @@ func cloudAgentPreflightBudget(repo *repository.Repository, userID string, state
 		if err != nil {
 			return nil, err
 		}
-		remaining := int64(math.Floor(budget.MaxCredits * float64(CreditScale)))
+		remaining := int64(math.Floor(budget.MaxCredits * float64(billing.CreditScale)))
 		for _, order := range orders {
 			remaining -= order.AmountMicrocredits
 		}

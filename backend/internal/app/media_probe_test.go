@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 )
 
@@ -173,26 +175,60 @@ func TestBackfillVideoResourceDimensionsRepairsResourceAndAssets(t *testing.T) {
 	}
 }
 
+// Reuse the real resource, repository and drama adapters without starting workers.
+// Keep dataDir fixed before composing adapters that bind local resource storage.
+func newMediaProbeDramaService(t *testing.T) (*Service, *gorm.DB) {
+	t.Helper()
+	svc, db := newMediaRecoveryTestService(t)
+	attachDramaIntegrationRuntime(t, svc)
+	return svc, db
+}
+
+func seedMediaProbeDramaProject(t *testing.T, db *gorm.DB) *model.Project {
+	t.Helper()
+	project := &model.Project{ID: "media-probe-drama", UserID: "usr-drama", Name: "短剧媒体探测", Type: "drama", AspectRatio: "9:16"}
+	if err := db.Create(project).Error; err != nil {
+		t.Fatal(err)
+	}
+	production := &model.DramaProduction{ProjectID: project.ID, UserID: project.UserID, SettingsJSON: `{}`, Status: model.DramaStatusDraft}
+	if err := db.Create(production).Error; err != nil {
+		t.Fatal(err)
+	}
+	return project
+}
+
 func TestDramaCanvasAssetsLinksProjectAndRepairsLegacyAssets(t *testing.T) {
-	svc, fake := newDramaTestService(t)
-	svc.dataDir = t.TempDir()
-	drama := createTestDrama(t, svc, DramaReviewAuto)
-	userID, projectID := "usr-drama", drama.Project.ID
-	imageID := fake.resourceSized(userID, "image", "image/png", 1080, 1920)
-	videoID := fake.resource(userID, "video", "video/mp4")
+	svc, db := newMediaProbeDramaService(t)
+	project := seedMediaProbeDramaProject(t, db)
+	userID, projectID := project.UserID, project.ID
+	imageID, videoID := newID(), newID()
+	for _, resource := range []model.Resource{
+		{ID: imageID, UserID: userID, Kind: "image", Status: model.ResourceStatusReady, Provider: "local", MimeType: "image/png", Size: 10, Width: 1080, Height: 1920},
+		{ID: videoID, UserID: userID, Kind: "video", Status: model.ResourceStatusReady, Provider: "local", MimeType: "video/mp4", Size: 10, Width: 1080, Height: 1920},
+	} {
+		if err := db.Create(&resource).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	// 旧版本登记的素材：只有短剧来源、没有项目归属与项目链接。
 	legacy := model.Asset{ID: dramaCanvasAssetID(videoID), UserID: userID, Kind: "video", Category: model.AssetCategoryMaterial, Status: model.AssetVersionStatusConfirmed, Title: "旧视频",
 		PayloadJSON: legacyVideoAssetPayload(t, dramaCanvasAssetID(videoID), videoID, map[string]any{"source": "short-drama", "dramaProjectId": projectID, "resourceKey": "resource:" + videoID}), CreatedAt: time.Now(), UpdatedAt: time.Now()}
-	if err := fake.db.Create(&legacy).Error; err != nil {
+	if err := db.Create(&legacy).Error; err != nil {
 		t.Fatal(err)
 	}
-	request := DramaCanvasAssetsRequest{Resources: []DramaCanvasAssetInput{{ResourceID: imageID, Title: "设定图"}, {ResourceID: videoID}}}
+	request := dramadomain.DramaCanvasAssetsRequest{Resources: []dramadomain.DramaCanvasAssetInput{{ResourceID: imageID, Title: "设定图"}, {ResourceID: videoID}}}
 	result, err := svc.DramaCanvasAssets(userID, projectID, request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if items := result["assets"].([]map[string]string); len(items) != 2 {
-		t.Fatalf("assets = %+v", items)
+	var response struct {
+		Assets []map[string]string `json:"assets"`
+	}
+	if err := json.Unmarshal(result, &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Assets) != 2 {
+		t.Fatalf("assets = %+v", response.Assets)
 	}
 	for _, assetID := range []string{dramaCanvasAssetID(imageID), dramaCanvasAssetID(videoID)} {
 		linked, err := svc.repo.ProjectAssetLinked(projectID, assetID)
@@ -201,7 +237,7 @@ func TestDramaCanvasAssetsLinksProjectAndRepairsLegacyAssets(t *testing.T) {
 		}
 		_, metadata := assetPayloadData(t, svc, userID, assetID)
 		ids, _ := metadata["projectIds"].([]any)
-		if len(ids) != 1 || ids[0] != projectID || metadata["projectName"] != drama.Project.Name || metadata["source"] != "short-drama" {
+		if len(ids) != 1 || ids[0] != projectID || metadata["projectName"] != project.Name || metadata["source"] != "short-drama" {
 			t.Fatalf("asset %s metadata = %#v", assetID, metadata)
 		}
 	}
@@ -230,11 +266,10 @@ func TestDramaCanvasAssetsLinksProjectAndRepairsLegacyAssets(t *testing.T) {
 
 func TestDramaCanvasAssetsProbesUnknownVideoDimensions(t *testing.T) {
 	requireFFmpegTools(t)
-	svc, _ := newDramaTestService(t)
-	svc.dataDir = t.TempDir()
-	drama := createTestDrama(t, svc, DramaReviewAuto)
+	svc, db := newMediaProbeDramaService(t)
+	project := seedMediaProbeDramaProject(t, db)
 	resource := seedLocalVideoResource(t, svc, "usr-drama", 768, 1344, nil)
-	if _, err := svc.DramaCanvasAssets("usr-drama", drama.Project.ID, DramaCanvasAssetsRequest{Resources: []DramaCanvasAssetInput{{ResourceID: resource.ID}}}); err != nil {
+	if _, err := svc.DramaCanvasAssets("usr-drama", project.ID, dramadomain.DramaCanvasAssetsRequest{Resources: []dramadomain.DramaCanvasAssetInput{{ResourceID: resource.ID}}}); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := svc.repo.ResourceForUser("usr-drama", resource.ID)
@@ -249,7 +284,7 @@ func TestDramaCanvasAssetsProbesUnknownVideoDimensions(t *testing.T) {
 
 func TestDramaCanvasAssetKeepsUnknownDimensionsAsZero(t *testing.T) {
 	project := &model.Project{ID: "prj-1", Name: "短剧"}
-	asset, err := dramaCanvasAsset("usr", project, model.Resource{ID: "res-1", MimeType: "video/mp4", Size: 10}, "video", DramaCanvasAssetInput{})
+	asset, err := dramaCanvasAsset("usr", project, model.Resource{ID: "res-1", MimeType: "video/mp4", Size: 10}, "video", dramadomain.DramaCanvasAssetInput{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,8 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerAgentAvatarBundleRoutes(r *gin.RouterGroup, svc *service.Service, runtime RuntimePolicyReader) {
+func registerAgentAvatarBundleRoutes(r *gin.RouterGroup, svc AvatarBundleHTTPPort, runtime RuntimePolicyReader) {
+	r = r.Group("", step14PortGuard(svc))
 	r.POST("/admin/settings/appearance/avatar-bundles", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
 		if err != nil {
@@ -35,7 +36,7 @@ func registerAgentAvatarBundleRoutes(r *gin.RouterGroup, svc *service.Service, r
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.UploadAgentAvatarBundle(actor, file)
+		result, err := svc.UploadAgentAvatarBundleRaw(actor, file)
 		if err != nil {
 			failService(c, err)
 			return

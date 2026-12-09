@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"yingce/backend/internal/model"
+	taskmod "yingce/backend/internal/task"
 )
 
 func TestTaskForOutputRedactsRoutingAndSecrets(t *testing.T) {
@@ -181,7 +182,7 @@ func TestTaskClientContextProjectsShotWorkflow(t *testing.T) {
 }
 
 func TestTaskOutputResourceReadsPersistedMedia(t *testing.T) {
-	id, mediaType := taskOutputResource(`{"mode":"video","video":{"resourceId":"resource-1","storageKey":"resource:resource-1"}}`, "canvas_video")
+	id, mediaType := taskmod.OutputResource(`{"mode":"video","video":{"resourceId":"resource-1","storageKey":"resource:resource-1"}}`, "canvas_video")
 	if id != "resource-1" || mediaType != "video" {
 		t.Fatalf("unexpected task output resource: id=%q mediaType=%q", id, mediaType)
 	}

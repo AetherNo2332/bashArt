@@ -9,6 +9,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"yingce/backend/internal/billing"
 
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvascommand"
@@ -321,7 +322,7 @@ func (a *canvasCommandAdapter) validateGenerateBudget(args cloudAgentMediaBatchA
 	if err != nil {
 		return err
 	}
-	remaining := int64(math.Floor(budget.MaxCredits * float64(CreditScale)))
+	remaining := int64(math.Floor(budget.MaxCredits * float64(billing.CreditScale)))
 	for _, order := range orders {
 		remaining -= order.AmountMicrocredits
 	}

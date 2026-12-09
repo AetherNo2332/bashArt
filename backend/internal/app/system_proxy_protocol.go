@@ -4,9 +4,20 @@ package app
 // 内置协议沿用宿主自己的合同；其余协议只认已安装插件的声明，不再按协议 ID 放行或拼请求头。
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
 	"net/http"
+	"net/url"
+	"path/filepath"
 	"strings"
+	"time"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/logicalmodel"
+	"yingce/backend/internal/outbound"
+	"yingce/backend/internal/plugincenter"
+	"yingce/backend/internal/providercatalog"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
@@ -81,4 +92,153 @@ func applySystemProxyBuiltinAuth(req *http.Request, apiKey string, protocolID mo
 // 依据是实际转发的路径，而不是协议 ID：白名单已保证该路径属于模型协议的声明。
 func SystemProxyChatCompletionPath(path string) bool {
 	return protocol.TextWireForPath(path) == protocol.TextWireChatCompletion
+}
+
+// Model access captures one group snapshot for both visibility and pricing.
+func (s *Service) modelAccess(access *userGroupAccess) *logicalmodel.Access {
+	if access == nil {
+		return nil
+	}
+	return &logicalmodel.Access{UserID: access.userID, AllowsChannel: access.allowsChannel, Pricing: access.pricing,
+		ResolveSelection: func(raw json.RawMessage, kind, operation string) (json.RawMessage, error) {
+			var input map[string]any
+			decoder := json.NewDecoder(bytes.NewReader(raw))
+			decoder.UseNumber()
+			if err := decoder.Decode(&input); err != nil {
+				return nil, err
+			}
+			var extra any
+			if err := decoder.Decode(&extra); err != io.EOF {
+				return nil, BadAuthRequest("任务输入格式无效")
+			}
+			input, err := s.resolveSystemChannelModelSelection(access, input, kind, operation)
+			next, encodeErr := json.Marshal(input)
+			if encodeErr != nil {
+				return nil, encodeErr
+			}
+			return next, err
+		}}
+}
+func (s *Service) ModelUserAccess(userID string) (*logicalmodel.Access, error) {
+	access, err := s.userGroupAccess(userID)
+	if err != nil {
+		return nil, err
+	}
+	return s.modelAccess(access), nil
+}
+func (s *Service) ModelSystemAccess() (*logicalmodel.Access, error) {
+	access, err := s.systemGroupAccess()
+	if err != nil {
+		return nil, err
+	}
+	return s.modelAccess(access), nil
+}
+
+// Capability normalization composes the shared generation policy with host registry/package I/O.
+func NormalizeModelCapabilityConfig(capability, protocolID string, input *generation.ModelCapabilityConfig) (*generation.ModelCapabilityConfig, error) {
+	return NormalizeModelCapabilityConfigForModel(capability, protocolID, "", input)
+}
+func NormalizeModelCapabilityConfigForModel(capability, protocolID, modelName string, input *generation.ModelCapabilityConfig, registries ...*protocol.Registry) (*generation.ModelCapabilityConfig, error) {
+	var registry *protocol.Registry
+	if len(registries) > 0 {
+		registry = registries[0]
+	}
+	return generation.NormalizeModelCapabilityConfigWith(capability, protocolID, modelName, input, generation.CapabilityNormalization{
+		Registry: registry, NormalizeThinking: func(value *generation.TextThinkingConfig, id string, max int) (*generation.TextThinkingConfig, error) {
+			return normalizeTextThinkingConfig(value, thinkingWireForProtocol(id, registry), max)
+		}, NormalizeScreenSpec: normalizeAutoDLVideoScreenSpec,
+	})
+}
+func normalizeAutoDLVideoScreenSpec(profile *generation.VideoCapabilityConfig, modelName string) (*generation.VideoCapabilityConfig, error) {
+	dir, err := plugincenter.OfficialPluginPackageDir()
+	if err != nil {
+		return nil, kernel.BadAuthRequest("无法读取 AutoDL 工作流规格")
+	}
+	pkg, err := plugincenter.InspectOfficialPluginPackage(filepath.Join(dir, "autodl-comfyui.yingce-plugin"))
+	if err != nil {
+		return nil, kernel.BadAuthRequest("无法读取 AutoDL 工作流规格")
+	}
+	return generation.NormalizeAutoDLVideoScreenSpec(profile, modelName, pkg.Info.Manifest.Contributes.Workflows)
+}
+func normalizedChannelModelCapability(item *model.ChannelModel, registries ...*protocol.Registry) (*generation.ModelCapabilityConfig, error) {
+	var record *providercatalog.CapabilityRecord
+	if item != nil {
+		record = &providercatalog.CapabilityRecord{Capability: item.Capability, ConfigJSON: item.CapabilityConfigJSON, Protocol: string(item.Protocol), ProviderModelKey: item.ProviderModelKey, ModelKey: item.ModelKey}
+	}
+	return providercatalog.NormalizedChannelModelCapability(record, NormalizeModelCapabilityConfigForModel, registries...)
+}
+
+// ValidateChannelOutboundURL keeps all provider channels on the server-side
+// outbound policy. Local desktop endpoints are intentionally unsupported.
+func (s *Service) ValidateChannelOutboundURL(rawURL string) (*url.URL, error) {
+	return ValidateOutboundURL(rawURL)
+}
+
+// OutboundHTTPClientForChannel 返回渠道专用的出站 HTTP 客户端。
+// proxyURL 非空时使用渠道级代理（socks5/socks5h/http/https），否则回退到全局客户端。
+func (s *Service) OutboundHTTPClientForChannel(timeout time.Duration, _ *url.URL, proxyURL string) *http.Client {
+	return OutboundHTTPClientWithProxy(timeout, proxyURL)
+}
+
+type OutboundHeader = outbound.OutboundHeader
+
+const (
+	CustomRelayHeadersHeader = outbound.CustomRelayHeadersHeader
+	DefaultOutboundUserAgent = outbound.DefaultOutboundUserAgent
+)
+
+var (
+	ValidateOutboundURL         = outbound.ValidateOutboundURLForAPI
+	ValidateCustomRelayURL      = outbound.ValidateCustomRelayURLForAPI
+	ValidateProxyURL            = outbound.ValidateProxyURLForAPI
+	OutboundHTTPClient          = outbound.OutboundHTTPClient
+	OutboundHTTPClientWithProxy = outbound.OutboundHTTPClientWithProxy
+	ApplyDefaultOutboundHeaders = outbound.ApplyDefaultOutboundHeaders
+	NormalizeOutboundHeaders    = outbound.NormalizeOutboundHeadersForAPI
+	ApplyOutboundHeaders        = outbound.ApplyOutboundHeaders
+	EncodeOutboundHeadersJSON   = outbound.EncodeOutboundHeadersJSONForAPI
+	ParseOutboundHeadersJSON    = outbound.ParseOutboundHeadersJSONForAPI
+	DecodeRelayOutboundHeaders  = outbound.DecodeRelayOutboundHeadersForAPI
+	CustomRelayHTTPClient       = outbound.CustomRelayHTTPClient
+	ValidateOutboundHost        = outbound.ValidateOutboundHostForAPI
+	AllowedPrivateUpstreamHost  = outbound.AllowedPrivateUpstreamHost
+)
+
+type ModelRequestIntent = logicalmodel.Intent
+type RoutedModel = logicalmodel.RoutedModel
+type CapabilitySpec = generation.CapabilitySpec
+type LogicalModelQuote = logicalmodel.LogicalModelQuote
+type QuoteReferenceVideo = logicalmodel.QuoteReferenceVideo
+type ChannelModelQuoteRequest = logicalmodel.ChannelModelQuoteRequest
+type ModelCatalogResponse = providercatalog.ModelCatalogResponse
+type PublicLogicalModel = logicalmodel.PublicLogicalModel
+
+func (s *Service) prepareChannelModelQuote(userID string, req logicalmodel.ChannelModelQuoteRequest) (*logicalmodel.PreparedChannelModelQuote, error) {
+	if s == nil || s.ModelRuntime == nil {
+		return nil, logicalmodel.ErrRuntimeUnavailable
+	}
+	return s.ModelRuntime.PrepareChannelModelQuote(userID, req)
+}
+
+func (s *Service) SaveAdminLogicalModel(actor *model.User, id string, req logicalmodel.LogicalModelRequest) (*logicalmodel.AdminLogicalModel, error) {
+	if s == nil || s.ModelRuntime == nil {
+		return nil, logicalmodel.ErrRuntimeUnavailable
+	}
+	raw, e := json.Marshal(req)
+	if e != nil {
+		return nil, e
+	}
+	raw, e = s.ModelRuntime.SaveAdminLogicalModelStateRaw(actor, id, raw, req.SourceChannelModelID)
+	if e != nil {
+		return nil, e
+	}
+	var v logicalmodel.AdminLogicalModel
+	e = logicalmodel.DecodeStateJSON(raw, &v)
+	return &v, e
+}
+func (s *Service) NormalizedChannelModelCapabilityRaw(raw json.RawMessage) (json.RawMessage, error) {
+	if s == nil || s.ModelRuntime == nil {
+		return nil, logicalmodel.ErrRuntimeUnavailable
+	}
+	return s.ModelRuntime.NormalizedChannelModelCapabilityRaw(raw)
 }

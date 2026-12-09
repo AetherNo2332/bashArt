@@ -13,6 +13,7 @@ import (
 
 	"gorm.io/gorm"
 
+	dramadomain "yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 )
 
@@ -100,12 +101,11 @@ func dramaJianyingZipEntry(t *testing.T, data []byte, suffix string) []byte {
 }
 
 func TestDramaJianyingExportUsesDomainRulesAndSkipsMissingVideo(t *testing.T) {
-	svc, db := newTimelineTaskTestService(t)
-	svc.dataDir = t.TempDir()
+	svc, db := newMediaProbeDramaService(t)
 	projectID, episodeID := seedDramaJianyingProject(t, db)
 	seedDramaJianyingVideo(t, db, svc.dataDir, episodeID)
 
-	archive, err := svc.PrepareDramaJianyingDraft("user-jianying", projectID, episodeID, DramaJianyingDraftRequest{
+	archive, err := svc.PrepareDramaJianyingDraft("user-jianying", projectID, episodeID, dramadomain.DramaJianyingDraftRequest{
 		DraftRoot: t.TempDir(),
 		Captions:  true,
 	})
@@ -152,8 +152,7 @@ func TestDramaJianyingExportUsesDomainRulesAndSkipsMissingVideo(t *testing.T) {
 }
 
 func TestDramaJianyingExportRejectsInvalidInputs(t *testing.T) {
-	svc, db := newTimelineTaskTestService(t)
-	svc.dataDir = t.TempDir()
+	svc, db := newMediaProbeDramaService(t)
 	projectID, episodeID := seedDramaJianyingProject(t, db)
 
 	for _, test := range []struct {
@@ -163,7 +162,7 @@ func TestDramaJianyingExportRejectsInvalidInputs(t *testing.T) {
 		{"", "请填写剪映草稿目录"},
 		{"relative/path", "剪映草稿目录必须是绝对路径"},
 	} {
-		_, err := svc.PrepareDramaJianyingDraft("user-jianying", projectID, episodeID, DramaJianyingDraftRequest{DraftRoot: test.root})
+		_, err := svc.PrepareDramaJianyingDraft("user-jianying", projectID, episodeID, dramadomain.DramaJianyingDraftRequest{DraftRoot: test.root})
 		if err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Fatalf("root %q error = %v, want %q", test.root, err, test.want)
 		}
@@ -182,7 +181,7 @@ func TestDramaJianyingExportRejectsInvalidInputs(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	_, err := svc.PrepareDramaJianyingDraft("user-jianying", projectID, episodeID, DramaJianyingDraftRequest{DraftRoot: t.TempDir()})
+	_, err := svc.PrepareDramaJianyingDraft("user-jianying", projectID, episodeID, dramadomain.DramaJianyingDraftRequest{DraftRoot: t.TempDir()})
 	if err == nil || err.Error() != "本集还没有可导出的剧情段视频，请先生成段视频" {
 		t.Fatalf("segment without shots error = %v", err)
 	}

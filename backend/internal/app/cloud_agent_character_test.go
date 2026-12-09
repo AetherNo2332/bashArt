@@ -68,7 +68,16 @@ func TestCloudAgentCharacterReadUsesAuthorizedAssetNotEmptyTextContent(t *testin
 	meta := node["metadata"].(map[string]any)
 	meta["characterVersionPolicy"], meta["characterVersionId"] = "pinned", "character-v1"
 	pinned, err := cloudAgentResolveCharacter(service.repo, "user", "character-project", node)
-	if err != nil || pinned.Card.VersionID != "character-v1" || pinned.Card.Definition["appearance"] != "第一版红衣" {
+	if err != nil || pinned == nil {
+		t.Fatalf("pinned read = %#v, %v", pinned, err)
+	}
+	var pinnedDefinition struct {
+		Appearance string `json:"appearance"`
+	}
+	if err := json.Unmarshal(pinned.Card.Definition, &pinnedDefinition); err != nil {
+		t.Fatalf("decode pinned character definition: %v", err)
+	}
+	if pinned.Card.VersionID != "character-v1" || pinnedDefinition.Appearance != "第一版红衣" {
 		t.Fatalf("pinned read = %#v, %v", pinned, err)
 	}
 	meta["characterVersionId"] = "foreign-v1"

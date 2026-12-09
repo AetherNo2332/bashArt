@@ -27,10 +27,10 @@ import (
 const (
 	userGroupCacheTTL       = 30 * time.Second
 	maxUserGroupRatioBPS    = 1_000_000
-	maxPointsPerCurrency    = 1_000_000 * CreditScale
+	maxPointsPerCurrency    = 1_000_000 * billing.CreditScale
 	maxUserGroupOverrides   = 500
-	defaultPointsPerCNYSeed = 1 * CreditScale
-	defaultPointsPerUSDSeed = 7 * CreditScale
+	defaultPointsPerCNYSeed = 1 * billing.CreditScale
+	defaultPointsPerUSDSeed = 7 * billing.CreditScale
 )
 
 var userGroupCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)

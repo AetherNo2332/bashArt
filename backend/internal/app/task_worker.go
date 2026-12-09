@@ -66,8 +66,6 @@ func (s *Service) wakeTaskDispatcher() {
 func (w *taskWorkerCoordinator) start(ctx context.Context) {
 	s := w.service
 	s.startTextReplayCleanup(ctx)
-	s.startPlatformEventPrune(ctx)
-	s.startCanvasMutationReceiptCleanup(ctx)
 	s.startProviderCancellationReconciliation(ctx)
 	s.startAgentToolOperations()
 	s.startAgentMessages()
@@ -114,7 +112,9 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 					if err := w.processClaimedTask(task, globalSlot, w.finishClaimedTaskFunc(claim)); err != nil {
 						_ = s.log(task.UserID, task.ID, "error", "后台任务处理失败", err.Error())
 					}
-					s.wakeDramaAfterTask(task.ID, task.InputJSON)
+					if s.DramaApplication != nil {
+						s.DramaApplication.WakeAfterTask(task.ID, task.InputJSON)
+					}
 				})
 				if !started {
 					<-slots
@@ -328,7 +328,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 		result, err = s.persistResourceResultSnapshot(task.UserID, result)
 	}
 	if err == nil {
-		_, err = s.finalizeCharacterTurnaroundTask(*task, result)
+		err = s.finalizeCharacterTaskResult(task, result)
 	}
 	if err != nil {
 		channelSlotFailedBeforeRequest := false

@@ -567,5 +567,5 @@ func newAppearanceTestService(t *testing.T) (*Service, *gorm.DB, string, *model.
 		t.Fatal(err)
 	}
 	dataDir := t.TempDir()
-	return New(repository.New(db), dataDir), db, dataDir, admin
+	return injectResourceTestRuntime(t, New(repository.New(db), dataDir)), db, dataDir, admin
 }

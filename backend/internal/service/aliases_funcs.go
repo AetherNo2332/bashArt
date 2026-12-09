@@ -10,14 +10,18 @@ import (
 	"yingce/backend/internal/outbound"
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/platform"
+	projectapplication "yingce/backend/internal/project/application"
 	"yingce/backend/internal/provider"
 	providertext "yingce/backend/internal/provider/text"
+	"yingce/backend/internal/transcode"
 )
 
 var (
+	RenderFFmpegBinary                         = app.RenderFFmpegBinary
+	ProbeHasAudioStream                        = app.ProbeHasAudioStream
 	ErrTaskPrincipalUnavailable                = app.ErrTaskPrincipalUnavailable
 	ErrTaskPrincipalAccount                    = app.ErrTaskPrincipalAccount
-	ErrPlaybackNotReady                        = app.ErrPlaybackNotReady
+	ErrPlaybackNotReady                        = transcode.ErrPlaybackNotReady
 	AllowedPrivateUpstreamHost                 = outbound.AllowedPrivateUpstreamHost
 	AppearanceAssetMaxBytes                    = appearance.AssetMaxBytes
 	ApplyDefaultOutboundHeaders                = outbound.ApplyDefaultOutboundHeaders
@@ -44,7 +48,7 @@ var (
 	HasValidPrice                              = billing.HasValidPrice
 	InvalidModelSelection                      = kernel.InvalidModelSelection
 	IsModelError                               = kernel.IsModelError
-	IsProjectNotFound                          = app.IsProjectNotFound
+	IsProjectNotFound                          = projectapplication.IsProjectNotFound
 	MatchCapability                            = logicalmodel.MatchCapability
 	ModelCapabilityNotSupported                = kernel.ModelCapabilityNotSupported
 	ModelCatalogMismatch                       = kernel.ModelCatalogMismatch

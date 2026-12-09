@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	"strings"
 
@@ -63,7 +64,7 @@ func (s *Service) cloudAgentUserSkillSnapshot(userID, id string) (cloudAgentSkil
 		return cloudAgentSkillSnapshot{}, err
 	}
 	if err := agentskill.RequireVersion(skill.VersionID, skill.ContentHash, latest.VersionID, latest.ContentHash); err != nil {
-		return cloudAgentSkillSnapshot{}, creationConflict("技能在读取时已更新，请重试")
+		return cloudAgentSkillSnapshot{}, cpapp.CreationConflict("技能在读取时已更新，请重试")
 	}
 	snapshot := cloudAgentSkill{ID: id, Name: skill.SkillName, Description: skill.Description,
 		Source:  skills.SkillSourceUser,

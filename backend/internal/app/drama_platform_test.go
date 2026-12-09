@@ -6,11 +6,12 @@ import (
 	"testing"
 
 	cp "yingce/backend/internal/creationplatform"
+	"yingce/backend/internal/drama"
 	"yingce/backend/internal/model"
 )
 
-// dramaPlatformRun 构造一个只用于提交路径的短剧运行：生产路径（无 dramaTaskHook）经平台提交到真实 worker。
-func dramaPlatformRun(t *testing.T, f *platformImageFixture) (*dramaRun, *model.DramaJob) {
+// dramaPlatformRun composes the real drama owner and creation gateway with the existing image worker fixture.
+func dramaPlatformRun(t *testing.T, f *platformImageFixture) (*dramaPlatformFixture, *model.DramaJob) {
 	t.Helper()
 	f.svc.SetTaskControl(testTaskControlGrantor{})
 	project := &model.Project{ID: "drama-project", UserID: "user-a", Name: "斗破"}
@@ -18,7 +19,12 @@ func dramaPlatformRun(t *testing.T, f *platformImageFixture) (*dramaRun, *model.
 		t.Fatal(err)
 	}
 	job := &model.DramaJob{ID: "drama-job-1", ProjectID: project.ID, Kind: model.DramaJobCastImage, CastID: "cast-1", Status: model.DramaJobQueued}
-	run := &dramaRun{s: f.svc, project: project, production: &model.DramaProduction{ProjectID: project.ID, UserID: "user-a"}, settings: DramaSettings{Models: DramaModels{Image: DramaModelChoice{ChannelID: f.channelID, ModelKey: f.modelKey}}}}
+	runtime := attachDramaIntegrationRuntime(t, f.svc)
+	production := &model.DramaProduction{ProjectID: project.ID, UserID: project.UserID, SettingsJSON: "{}", Status: model.DramaStatusRunning}
+	if err := f.db.Create(production).Error; err != nil {
+		t.Fatal(err)
+	}
+	run := &dramaPlatformFixture{s: f.svc, runtime: runtime, project: project, production: production, settings: drama.Settings{Models: drama.Models{Image: drama.ModelChoice{ChannelID: f.channelID, ModelKey: f.modelKey}}}}
 	if err := f.db.Create(job).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +70,9 @@ func TestDramaPlatformJobReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 重启后的调度器只读到未更新的作业行（TaskID 为空、无历次提交），用同样的输入再次提交。
-	restarted := &dramaRun{s: &Service{repo: f.svc.repo, dataDir: f.svc.dataDir, activeCancels: f.svc.activeCancels, coordinator: f.svc.coordinator}, project: run.project, production: run.production, settings: run.settings}
+	restartedService := &Service{repo: f.svc.repo, dataDir: f.svc.dataDir, activeCancels: f.svc.activeCancels, coordinator: f.svc.coordinator}
+	restartedService.SetTaskControl(testTaskControlGrantor{})
+	restarted := &dramaPlatformFixture{s: restartedService, runtime: attachDramaIntegrationRuntime(t, restartedService), project: run.project, production: run.production, settings: run.settings}
 	restarted.s.SetTaskControl(testTaskControlGrantor{})
 	restarted.submitting = &model.DramaJob{ID: job.ID, ProjectID: job.ProjectID, Kind: job.Kind, CastID: job.CastID, Status: model.DramaJobQueued}
 	again, err := restarted.createTaskWith(restarted.submitting, run.settings.Models.Image, "image", "text_to_image", "白衣少女站在大厅中央", dramaImageInput())
@@ -81,7 +89,7 @@ func TestDramaPlatformJobReplay(t *testing.T) {
 	if err := f.db.Model(&model.Task{}).Where("id = ?", first.ID).Update("status", model.TaskStatusFailed).Error; err != nil {
 		t.Fatal(err)
 	}
-	recordDramaAttempt(restarted.submitting, first.ID, string(model.TaskStatusFailed), "上游失败", 0)
+	drama.RecordJobAttempt(restarted.submitting, first.ID, string(model.TaskStatusFailed), "上游失败", 0)
 	retry, err := restarted.createTaskWith(restarted.submitting, run.settings.Models.Image, "image", "text_to_image", "白衣少女站在大厅中央", dramaImageInput())
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +125,7 @@ func TestDramaPlatformBudgetAggregation(t *testing.T) {
 		t.Fatalf("drama aggregate: %+v", aggregate)
 	}
 	// 短剧自己的预算口径（按订单冻结 + 实收）与平台汇总一致。
-	totals, err := f.svc.dramaBillingTotals(run.production)
+	totals, err := run.runtime.BillingTotals(run.project.UserID, run.project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,14 +144,14 @@ func TestDramaPlatformCondenseContinuationReplays(t *testing.T) {
 	}
 	f.runQueued(t) // 首个任务成功，同步阶段据此提交续作。
 	// 同步阶段：每轮新建 dramaRun，派发字段为空；续作必须仍带作业身份。
-	sync := &dramaRun{s: f.svc, project: run.project, production: run.production, settings: run.settings}
+	sync := &dramaPlatformFixture{s: f.svc, runtime: run.runtime, project: run.project, production: run.production, settings: run.settings}
 	sync.submitting = &model.DramaJob{ID: job.ID, ProjectID: job.ProjectID, Kind: job.Kind, CastID: job.CastID, TaskID: first.ID, Status: model.DramaJobRunning}
 	condense, err := sync.createTaskWith(sync.submitting, run.settings.Models.Image, "image", "text_to_image", "精简", dramaImageInput())
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 崩溃：作业行没保存 TaskID=condense。下一轮同步再次处理同一个成功任务、再次提交同样的续作。
-	again := &dramaRun{s: f.svc, project: run.project, production: run.production, settings: run.settings}
+	again := &dramaPlatformFixture{s: f.svc, runtime: run.runtime, project: run.project, production: run.production, settings: run.settings}
 	again.submitting = &model.DramaJob{ID: job.ID, ProjectID: job.ProjectID, Kind: job.Kind, CastID: job.CastID, TaskID: first.ID, Status: model.DramaJobRunning}
 	replayed, err := again.createTaskWith(again.submitting, run.settings.Models.Image, "image", "text_to_image", "精简", dramaImageInput())
 	if err != nil {
@@ -159,7 +167,7 @@ func TestDramaPlatformRetryIdentityIgnoresHistoryTrim(t *testing.T) {
 	f := newPlatformImageFixture(t)
 	run, job := dramaPlatformRun(t, f)
 	for index := 0; index < 20; index++ {
-		recordDramaAttempt(job, fmt.Sprintf("old-%d", index), string(model.TaskStatusFailed), "旧失败", 0)
+		drama.RecordJobAttempt(job, fmt.Sprintf("old-%d", index), string(model.TaskStatusFailed), "旧失败", 0)
 	}
 	previous := ""
 	for round := 0; round < 3; round++ {
@@ -175,6 +183,6 @@ func TestDramaPlatformRetryIdentityIgnoresHistoryTrim(t *testing.T) {
 		if err := f.db.Model(&model.Task{}).Where("id = ?", task.ID).Update("status", model.TaskStatusFailed).Error; err != nil {
 			t.Fatal(err)
 		}
-		recordDramaAttempt(job, task.ID, string(model.TaskStatusFailed), "上游失败", 0)
+		drama.RecordJobAttempt(job, task.ID, string(model.TaskStatusFailed), "上游失败", 0)
 	}
 }

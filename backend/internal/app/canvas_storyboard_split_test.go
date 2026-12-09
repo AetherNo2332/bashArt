@@ -47,12 +47,12 @@ func TestSplitCanvasStoryboardWritesCorrelationToTask(t *testing.T) {
 	s, db := storyboardSplitTestService(t)
 	ctx := correlation.WithRequest(context.Background(), correlation.IDs{RequestID: "req-storyboard-1", TraceID: "trace-storyboard-1"})
 	config := map[string]any{"channelId": "channel", "model": "text-test"}
-	quote, err := s.SplitCanvasStoryboard(ctx, "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", RowIDs: []string{"b"}, Config: config, QuoteOnly: true})
+	quote, err := s.SplitCanvasStoryboard(ctx, "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", RowIDs: []string{"b"}, Config: creationTestRaw(config), QuoteOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, err := s.SplitCanvasStoryboard(ctx, "user", "split-canvas", CanvasStoryboardSplitRequest{
-		NodeID: "board", RowIDs: []string{"b"}, Config: config, QuoteHash: quote.Quote.QuoteHash, OperationID: "storyboard-correlation",
+		NodeID: "board", RowIDs: []string{"b"}, Config: creationTestRaw(config), QuoteHash: quote.Quote.QuoteHash, OperationID: "storyboard-correlation",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func splitCanvasRows(t *testing.T, s *Service) []map[string]any {
 func TestSplitCanvasStoryboardResplitsRangeServerSide(t *testing.T) {
 	s, db := storyboardSplitTestService(t)
 	config := map[string]any{"channelId": "channel", "model": "text-test"}
-	quote, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", RowIDs: []string{"b"}, Request: "加一个她回头的反应", Config: config, QuoteOnly: true})
+	quote, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", RowIDs: []string{"b"}, Request: "加一个她回头的反应", Config: creationTestRaw(config), QuoteOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,10 +93,10 @@ func TestSplitCanvasStoryboardResplitsRangeServerSide(t *testing.T) {
 	if !strings.Contains(quote.Prompt, "冷色调，手持摄影") || !strings.Contains(quote.Prompt, "加一个她回头的反应") || !strings.Contains(quote.Prompt, "【前一镜】") {
 		t.Fatalf("prompt must be assembled from the canvas: %s", quote.Prompt)
 	}
-	if _, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", RowIDs: []string{"c"}, Config: config}); err == nil {
+	if _, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", RowIDs: []string{"c"}, Config: creationTestRaw(config)}); err == nil {
 		t.Fatal("a locked row must not be re-split")
 	}
-	result, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", RowIDs: []string{"b"}, Request: "加一个她回头的反应", Config: config, QuoteHash: quote.Quote.QuoteHash, OperationID: "split-b"})
+	result, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", RowIDs: []string{"b"}, Request: "加一个她回头的反应", Config: creationTestRaw(config), QuoteHash: quote.Quote.QuoteHash, OperationID: "split-b"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,11 +145,11 @@ func TestSplitCanvasStoryboardAcceptsBrowserSystemConfigOnSubmit(t *testing.T) {
 		"apiFormat": "openai", "interfaceType": "openai", "apiKey": "", "baseUrl": "", "secretKey": "",
 		"capabilityConfig": map[string]any{"text": map[string]any{"maxOutputTokens": 4096}},
 	}
-	quoted, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", Config: config, QuoteOnly: true})
+	quoted, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", Config: creationTestRaw(config), QuoteOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", Config: config, QuoteHash: quoted.Quote.QuoteHash, OperationID: "browser-config-submit"})
+	result, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", Config: creationTestRaw(config), QuoteHash: quoted.Quote.QuoteHash, OperationID: "browser-config-submit"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,12 +168,12 @@ func TestSplitCanvasStoryboardAcceptsBrowserSystemConfigOnSubmit(t *testing.T) {
 func TestSplitCanvasStoryboardDirectSubmitWithoutQuote(t *testing.T) {
 	s, _ := storyboardSplitTestService(t)
 	plan, err := s.prepareCanvasStoryboardSplit(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{
-		NodeID: "board", Config: map[string]any{"channelId": "channel", "channelModelKey": "text-test", "model": "text-test"}, OperationID: "direct-submit-no-quote",
+		NodeID: "board", Config: creationTestRaw(map[string]any{"channelId": "channel", "channelModelKey": "text-test", "model": "text-test"}), OperationID: "direct-submit-no-quote",
 	}, &taskAdmission{ID: "direct-split-task", MaxCharge: 1000000})
 	if err != nil {
 		t.Fatal(err)
 	}
-	handle, err := plan.submit(context.Background(), s.repo, s)
+	handle, err := s.SubmitCanvasStoryboardInTx(context.Background(), s.repo, plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestSplitCanvasStoryboardDirectSubmitWithoutQuote(t *testing.T) {
 
 func TestSplitCanvasStoryboardQuoteGuardsAndIdempotency(t *testing.T) {
 	s, db := storyboardSplitTestService(t)
-	req := CanvasStoryboardSplitRequest{NodeID: "board", RowIDs: []string{"b"}, Config: map[string]any{"channelId": "channel", "model": "text-test"}, OperationID: "quote-guard-submit"}
+	req := CanvasStoryboardSplitRequest{NodeID: "board", RowIDs: []string{"b"}, Config: creationTestRaw(map[string]any{"channelId": "channel", "model": "text-test"}), OperationID: "quote-guard-submit"}
 	if _, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", req); err == nil {
 		t.Fatal("unconfirmed browser submission accepted")
 	}
@@ -204,7 +204,7 @@ func TestSplitCanvasStoryboardQuoteGuardsAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expired, _ := s.signStoryboardQuote(plan.quoteKey, time.Now().Add(-time.Minute))
+	expired, _ := s.signStoryboardQuote(plan.QuoteKey, time.Now().Add(-time.Minute))
 	bad := req
 	bad.QuoteHash = expired
 	if _, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", bad); err == nil {
@@ -233,7 +233,7 @@ func TestSplitCanvasStoryboardQuoteGuardsAndIdempotency(t *testing.T) {
 }
 func TestSplitCanvasStoryboardPriceChangeRejectsQuote(t *testing.T) {
 	s, db := storyboardSplitTestService(t)
-	req := CanvasStoryboardSplitRequest{NodeID: "board", Config: map[string]any{"channelId": "channel", "model": "text-test"}, QuoteOnly: true}
+	req := CanvasStoryboardSplitRequest{NodeID: "board", Config: creationTestRaw(map[string]any{"channelId": "channel", "model": "text-test"}), QuoteOnly: true}
 	quote, err := s.SplitCanvasStoryboard(context.Background(), "user", "split-canvas", req)
 	if err != nil {
 		t.Fatal(err)
@@ -251,11 +251,11 @@ func TestSplitCanvasStoryboardWritebackErrorsAreTerminal(t *testing.T) {
 	for _, edited := range []bool{false, true} {
 		t.Run(fmt.Sprint(edited), func(t *testing.T) {
 			s, db := storyboardSplitTestService(t)
-			plan, err := s.prepareCanvasStoryboardSplit(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", RowIDs: []string{"b"}, Config: map[string]any{"channelId": "channel", "model": "text-test"}}, nil)
+			plan, err := s.prepareCanvasStoryboardSplit(context.Background(), "user", "split-canvas", CanvasStoryboardSplitRequest{NodeID: "board", RowIDs: []string{"b"}, Config: creationTestRaw(map[string]any{"channelId": "channel", "model": "text-test"})}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			handle, err := plan.submit(context.Background(), s.repo, s)
+			handle, err := s.SubmitCanvasStoryboardInTx(context.Background(), s.repo, plan)
 			if err != nil {
 				t.Fatal(err)
 			}

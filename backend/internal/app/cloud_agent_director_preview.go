@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 	previsagent "yingce/backend/internal/canvas/agentadapter/previs"
 	previs "yingce/backend/internal/canvas/previs"
+	cpapp "yingce/backend/internal/creationplatform/application"
 
 	agentread "yingce/backend/internal/agent/read"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -40,7 +41,7 @@ func prepareCloudAgentDirectorPreview(repo *repository.Repository, userID, canva
 	if args.ExpectedSceneHash == "" {
 		return nil, cloudAgentFieldError("target", "reread_required", cloudAgentRereadTargetMessage)
 	}
-	if args.ExpectedSceneHash != creationHash(scene) {
+	if args.ExpectedSceneHash != cpapp.CreationHash(scene) {
 		return nil, cloudAgentStaleReadError("target", "导演场景已变化，请重新读取后再预演")
 	}
 	shotID := args.ShotID
