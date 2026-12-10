@@ -78,6 +78,13 @@
 | **G7 · 组合根禁用业务方法挂靠与复杂度豁免** | `composition_guard.go` + `ast.go` | `backend/cmd/server/bootstrap` | 组合根仅允许 `New*`/`Compose*`/`Register*` 装配函数与极薄单接口适配器（如 `ark_store.go`）；用棘轮锁死现有 `(*Host)` 方法数只减不增、禁止新增超过 5 个方法的组合根接收者，并对 `bootstrap` 全包启用函数行数/圈复杂度检查（`step*` 与 `cloud_agent_*` 现存超标随迁消减）。 |
 | **G8 · 统一跨边界扫描范围** | `check.go` (`InAgentScope`) + `composition_guard.go` | `backend/cmd/server/bootstrap` 全包 | 将 `untyped_protocol_map` 导出边界扫描、`*gorm.DB` 直传禁令及跨多域+`repository` 同时混编限制覆盖至 `cmd/server/bootstrap` 全部文件，消除 `step*` 盲区。 |
 
+### 3.1 受控语义重命名（2026-12-11 实装）
+
+- **G5 `renames`**：`cmd_bootstrap_shrink_baseline.json` 记录 `{from,to}` 文件路径迁移。校验旧路径存在于上一版、已从当前清单删除、目标为当前新文件、目标 basename 非 `step[0-9]+`、映射唯一且不可链式；文件数与 `total_lines` 不增长。证据按一次性消费：上一版已记录的映射视为历史，不再授予新文件额度，重放旧路径会按新增文件拒绝。
+- **composition `moves`**：`cmd_composition_ratchet.json` 记录 `{from,to,reason}` 债务 ID 迁移。只允许同规则种类（boundary/god_struct/receiver/untyped_protocol_map/mixed_domains）之间转移，目标额度 `max` 不得增加，旧 ID 必须删除，目标必须是 bootstrap 包或其非 step 文件；同样按一次性证据消费，历史 move 不再授权旧额度。
+- **B3a 实测应用**：按合流后的真实扫描分三批执行，共 61 个 `step13–16` 生产文件、215 条 composition ID（step13/14 32 条、step15 63 条、step16 120 条）。合流后仍为 177 文件 / 33,093 行 / Host 426 方法 / 701 条 allowance；未新增或回加额度。
+- **偏差与残量**：`step15GenerationStore` 因与 `step16GenerationStore` 目标同名改为 `creationGenerationStore`；`step15Workbench` 因与 `internal/workbench` 导入冲突改为 `creationWorkbench`。B3a 映射未覆盖的 14 个 step 生产文件与 69 个 step 标识符仍保留，需下一版映射后处理。
+
 ---
 
 ## 4. 与原 `refactor-playbook`（B1–B5）规划对照

@@ -8,9 +8,13 @@ description: 当前项目已实现功能的手工验证清单与未确认边界
 - B2 已真实删除 13 个候选生产文件（pressure、pi native compaction、pi snapshot、context compaction、historical images、vision tail、empty output、pi checkpoint、context budget、context frame、step timeout、pi compaction、pi skill file）；合并 B3a 后 bootstrap 178 文件 / 33,141 行 / Host 426 方法。剩余 B2 候选为 `pi_turn`、`output_recovery`、`usage_anchor`、`preflight`，不能用 B3a 迁出的 8 个 store 文件替代这部分 Agent 职责归位。
 - B3a 已把 `step15_drama_store*` / `step15_project_store*` 共 8 文件迁至 `internal/{drama,project}/store`，并加入 `composeDramaRuntime` / `composeProjectRuntime`；这两个 compose 入口当前只是转发包装，不代表 Host 装配已解耦。G5 删除 8 条路径，composition 删除 4 条已失效额度，总行数按 B2+B3a 合流实测重算为 33,141。
 - 架构守卫已移除单文件 600 行硬限制；函数长度/圈复杂度、G5 总体收缩、O3、协议 map 与边界约束保持。
-- B3a 第二批 7 个提交已整批合入：step14 实例注入、project host 窄端口、media/channel/settings 晚绑定修复；合流 177 文件 / 33,100 行，删除 6 条剩余 stale 额度并清理 80 行零引用别名。受控 rename 守卫与 step 符号清理尚未开始。
+- B3a 第二批 7 个提交已整批合入：step14 实例注入、project host 窄端口、media/channel/settings 晚绑定修复；合流 177 文件 / 33,100 行，删除 6 条剩余 stale 额度并清理 80 行零引用别名。受控 rename 守卫与映射内 step 债务重命名见下。
 - 已知未通过：`TestCloudAgentAskUserFormPayload`（`maxRounds` 类型退化）、`TestCloudAgentPlanUpdateAndPending`（`pendingTitles` 类型退化），以及 B3a 报告的 shortplay 绑定/回滚用例；`P2-B1-VERIFY` 的 mediaflow 原子性/回放负例仍未执行。不得据编译或五项快检宣称通过。
 - 本阶段只运行 VM3 五项快速必检；业务全量、PostgreSQL/Redis、Provider、SSE 与跨账号/租约/幂等验收留待 bootstrap 拆空后统一执行。
+- 受控 rename 守卫已落地并完成 B3a 实测映射的三批语义重命名：61 个 `step13–16` 生产文件、215 条 composition 债务 ID；G5 仍 177 文件 / 33,093 行，composition 701 条 allowance / 215 条 move。守卫要求旧路径/旧 ID 删除、目标非 step、一次性证据、文件与行数不增长、额度 max 不增。
+- 重命名实测偏差：`step15GenerationStore` → `creationGenerationStore`（避免与 step16 同名）、`step15Workbench` → `creationWorkbench`（避免与 `internal/workbench` 导入冲突）；`step16AuthHost` 改名同步调整测试 fixture 别名。
+- 剩余 step 命名：14 个未入 B3a 映射的生产文件（`step15_drama_jobs_{commit,media,tail}`、`step16_access_models`、`step16_eagle_runtime`、`step16_generation_{ark,codec,dispatch,effects,legacy}`、`step16_provider_transport_wire`、`step16_proxy_runtime`、`step16_task_host_wire`、`step16_task_media_lifecycle`）与 69 个 step 标识符（wire/error/helper 等）尚未重命名，需下一版映射后再动；不得为凑数改文件名。
+- 本批验证：完整 `go test ./internal/architecture`、`go run ./cmd/check-architecture-baseline --base origin/main`、`go build ./cmd/server/bootstrap`、`go vet ./cmd/server/bootstrap` 通过；VM3 五项快检与业务全量回归仍待执行。
 
 ## Phase 2 第一批 · 兼容投影与领域归位（未完成）
 

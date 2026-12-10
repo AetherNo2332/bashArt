@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v1.8.3(88b603e)
+
+- 受控语义重命名守卫落地：G5 新增 `renames` 文件路径证据，composition 新增 `moves` 债务 ID 转移；两者都按一次性消费处理，要求旧路径/旧 ID 删除、目标非 step、映射唯一不可重放、文件数与总行数不增长、等价额度 max 不增。
+- 按 B3a 实测映射分三批完成 61 个 `step13–16` 生产文件与 215 条 composition 债务 ID 的语义重命名；bootstrap 仍为 177 文件 / 33,093 行 / Host 426 方法 / 701 条 allowance，未新增或回加额度。
+- 实测偏差：`step15GenerationStore` 与 `step16GenerationStore` 目标同名，按职责改为 `creationGenerationStore`；`step15Workbench` 与 `internal/workbench` 导入冲突，改为 `creationWorkbench`；`step16AuthHost` 改名时同步重命名测试 fixture 别名。
+- 未完成：B2 剩 `output_recovery`、`usage_anchor`、`preflight`；仍有 14 个未入映射的 step 生产文件与 69 个 step 标识符待后续映射；`P2-B1-VERIFY`、AskUserForm/PlanUpdate 类型退化与 B3a shortplay 用例仍待处理；业务全量回归未跑。
+
 ## v1.8.3(7e6fd17)
 
 - B2 删除 `pi_turn`，组合根生产文件 178→177；B3a 第二批 7 个提交整批合入：step14 实例注入、project host 窄端口、media/channel/settings 晚绑定修复，新增 `internal/project/adapters` 与相关晚绑定测试。
