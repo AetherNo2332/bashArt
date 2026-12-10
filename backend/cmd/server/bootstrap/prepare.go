@@ -52,7 +52,7 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 		return err
 	}
 	svc.AnalyticsApplication = analyticsRuntime
-	appearanceRuntime, drawingRuntime, err := newStep15AppearanceRuntime(repo, svc, dataDir)
+	appearanceRuntime, drawingRuntime, err := newAppearanceRuntime(repo, svc, dataDir)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 	if svc.AnalyticsApplication == nil {
 		return errors.New("analytics runtime unavailable")
 	}
-	canvasRuntime, err := newStep15CanvasRuntime(repo, svc, svc.CanvasRealtimeHub())
+	canvasRuntime, err := newCanvasRuntime(repo, svc, svc.CanvasRealtimeHub())
 	if err != nil {
 		return err
 	}
@@ -72,17 +72,17 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 	}
 	svc.CanvasStoryboard = canvasRuntime.Storyboard
 	svc.SubmitCanvasStoryboardInTx = canvasRuntime.SubmitStoryboardInTx
-	playbackRuntime, processingRuntime, mediaBillingRuntime, err := newStep15MediaRuntime(repo, svc, dataDir)
+	playbackRuntime, processingRuntime, mediaBillingRuntime, err := newMediaRuntime(repo, svc, dataDir)
 	if err != nil {
 		return err
 	}
 	svc.PlaybackRuntime, svc.VideoProcessingRuntime, svc.MediaBillingRuntime = playbackRuntime, processingRuntime, mediaBillingRuntime
-	projectRuntime, err := newStep15ProjectRuntime(repo, svc)
+	projectRuntime, err := newProjectRuntime(repo, svc)
 	if err != nil {
 		return err
 	}
 	svc.ProjectRuntime, svc.ProjectLegacy = projectRuntime, projectmod.NewService(repo)
-	svc.ProjectWriterForStore = newStep15ProjectWriterForStore(svc)
+	svc.ProjectWriterForStore = newProjectWriterForStore(svc)
 	if err := prepareExtractedDomains(repo, svc); err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 	if err := composeAdminDomains(repo, svc, dataDir); err != nil {
 		return err
 	}
-	if err := prepareStep15ContentRuntimes(repo, svc, dataDir); err != nil {
+	if err := composeContentRuntimes(repo, svc, dataDir); err != nil {
 		return err
 	}
 	return prepareTaskExecutionServices(svc, repo, dataDir)

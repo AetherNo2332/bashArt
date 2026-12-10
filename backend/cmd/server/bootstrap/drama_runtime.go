@@ -11,7 +11,7 @@ import (
 	"yingce/backend/internal/skills"
 )
 
-type step15DramaOptions struct {
+type dramaOptions struct {
 	Service     *Host
 	Repository  *repository.Repository
 	Coordinator *platform.Coordinator
@@ -20,7 +20,7 @@ type step15DramaOptions struct {
 	Jobs        dramaJobsOptions
 }
 
-func newStep15DramaRuntime(o step15DramaOptions) (*drama.Runtime, error) {
+func newDramaRuntime(o dramaOptions) (*drama.Runtime, error) {
 	if o.Service == nil || o.Repository == nil || o.Coordinator == nil || o.Generation == nil || o.Skills == nil || o.Service.ModelRuntime == nil || o.Service.ProjectRuntime == nil {
 		return nil, drama.ErrRuntimeUnavailable
 	}

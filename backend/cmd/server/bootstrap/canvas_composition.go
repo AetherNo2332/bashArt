@@ -12,16 +12,16 @@ import (
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
 
-type step15CanvasMaterializer struct{ service *tasks.Service }
+type canvasMaterializer struct{ service *tasks.Service }
 
-func (m step15CanvasMaterializer) MaterializeLeased(ctx context.Context, lease taskmod.ExecutionLease) error {
+func (m canvasMaterializer) MaterializeLeased(ctx context.Context, lease taskmod.ExecutionLease) error {
 	if m.service == nil {
 		return canvasadapter.ErrMaterializerMissing
 	}
 	return m.service.MaterializeLeased(ctx, lease)
 }
-func newStep15CanvasSubmitter(svc *Host, repo *repository.Repository) *step15CanvasSubmitter {
-	return &step15CanvasSubmitter{svc: svc, repo: repo, enabled: func() bool {
+func newCanvasSubmitter(svc *Host, repo *repository.Repository) *canvasSubmitter {
+	return &canvasSubmitter{svc: svc, repo: repo, enabled: func() bool {
 		if svc == nil {
 			return false
 		}
@@ -33,5 +33,5 @@ func newCanvasLegacyRuntime(repo *repository.Repository, svc *Host, cs *commands
 	if repo == nil || svc == nil || cs == nil || svc.Platform() == nil {
 		return nil, canvasapp.ErrUnavailable
 	}
-	return canvas.New(repo, step15CanvasHost{svc: svc, repo: repo, commands: cs}), nil
+	return canvas.New(repo, canvasHost{svc: svc, repo: repo, commands: cs}), nil
 }

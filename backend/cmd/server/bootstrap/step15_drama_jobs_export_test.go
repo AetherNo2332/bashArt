@@ -28,15 +28,15 @@ func newDramaExportTestRuntime(t *testing.T) (*drama.Runtime, *gorm.DB, string) 
 	t.Helper()
 	svc, db, dataDir := newDramaExportTestService(t)
 	repo := repository.New(db)
-	creationRun, err := newStep15CreationApplication(repo, svc, svc.Canvas().ValidateCanvasMediaAssets)
+	creationRun, err := newCreationApplication(repo, svc, svc.Canvas().ValidateCanvasMediaAssets)
 	if err != nil {
 		t.Fatal(err)
 	}
-	creation, err := newStep15CreationRuntime(repo, svc, creationRun)
+	creation, err := newCreationRuntime(repo, svc, creationRun)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := newStep15DramaRuntime(step15DramaOptions{
+	runtime, err := newDramaRuntime(dramaOptions{
 		Service: svc, Repository: repo, Coordinator: svc.PlatformCoordinator(),
 		Generation: creation.Gateway, Skills: skills.New(repo, dataDir, nil),
 		Jobs: dramaExportTestJobOptions(svc, repo),
@@ -103,11 +103,11 @@ func configureDramaExportTestService(t *testing.T, repo *repository.Repository, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.AppearanceRuntime, svc.DrawingRuntime, err = newStep15AppearanceRuntime(repo, svc, dataDir)
+	svc.AppearanceRuntime, svc.DrawingRuntime, err = newAppearanceRuntime(repo, svc, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.PlaybackRuntime, svc.VideoProcessingRuntime, svc.MediaBillingRuntime, err = newStep15MediaRuntime(repo, svc, dataDir)
+	svc.PlaybackRuntime, svc.VideoProcessingRuntime, svc.MediaBillingRuntime, err = newMediaRuntime(repo, svc, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func configureDramaExportTestService(t *testing.T, repo *repository.Repository, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.ProjectRuntime, err = newStep15ProjectRuntime(repo, svc)
+	svc.ProjectRuntime, err = newProjectRuntime(repo, svc)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -35,7 +35,7 @@ func newStep16SupportTestService(t *testing.T) (*repository.Repository, *Host, s
 	if err := prepareStep16Foundation(repo, svc, dataDir); err != nil {
 		t.Fatal(err)
 	}
-	svc.ProjectRuntime, err = newStep15ProjectRuntime(repo, svc)
+	svc.ProjectRuntime, err = newProjectRuntime(repo, svc)
 	if err != nil {
 		t.Fatal(err)
 	}

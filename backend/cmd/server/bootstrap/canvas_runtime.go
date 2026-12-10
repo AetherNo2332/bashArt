@@ -13,7 +13,7 @@ import (
 	canvasadapter "yingce/backend/internal/taskadapters/canvas"
 )
 
-type step15CanvasRuntime struct {
+type canvasRuntime struct {
 	Domain     *canvas.Service
 	Host       canvas.Host
 	Commands   *commands.Service
@@ -22,17 +22,17 @@ type step15CanvasRuntime struct {
 	Router     *taskmod.SinkRouter
 	Hub        *canvas.RealtimeHub
 	Storyboard *canvasapp.StoryboardApplication
-	Submitter  *step15CanvasSubmitter
+	Submitter  *canvasSubmitter
 	Options    tasks.ServiceOptions
 	svc        *Host
 	repo       *repository.Repository
 }
 
-func newStep15CanvasRuntime(repo *repository.Repository, svc *Host, hub *canvas.RealtimeHub) (*step15CanvasRuntime, error) {
+func newCanvasRuntime(repo *repository.Repository, svc *Host, hub *canvas.RealtimeHub) (*canvasRuntime, error) {
 	if repo == nil || svc == nil || hub == nil || svc.Platform() == nil || svc.WorkerRuntime() == nil {
 		return nil, canvasapp.ErrUnavailable
 	}
-	cs, e := step15StrictCanvasCommands(repo, svc)
+	cs, e := strictCanvasCommands(repo, svc)
 	if e != nil {
 		return nil, e
 	}
@@ -40,9 +40,9 @@ func newStep15CanvasRuntime(repo *repository.Repository, svc *Host, hub *canvas.
 	if e != nil {
 		return nil, e
 	}
-	r := &step15CanvasRuntime{Commands: cs, Hub: hub, svc: svc, repo: repo}
-	r.Submitter = &step15CanvasSubmitter{svc: svc, repo: repo, enabled: func() bool { return r.Commands != nil }}
-	r.Options = step15CanvasTaskOptions(svc, output)
+	r := &canvasRuntime{Commands: cs, Hub: hub, svc: svc, repo: repo}
+	r.Submitter = &canvasSubmitter{svc: svc, repo: repo, enabled: func() bool { return r.Commands != nil }}
+	r.Options = canvasTaskOptions(svc, output)
 	r.Tasks = tasks.NewService(repo, cs, r.Submitter, r.Options)
 	r.Sink, e = canvasadapter.NewResultSink(canvasadapter.SinkOptions{Repository: repo, Materializer: r.Tasks})
 	if e != nil {
@@ -52,16 +52,16 @@ func newStep15CanvasRuntime(repo *repository.Repository, svc *Host, hub *canvas.
 	if e = r.Sink.Register(r.Router); e != nil {
 		return nil, e
 	}
-	r.Host = step15CanvasHost{svc: svc, repo: repo, commands: cs}
+	r.Host = canvasHost{svc: svc, repo: repo, commands: cs}
 	r.Domain = canvas.New(repo, r.Host)
-	r.Storyboard, e = canvasapp.NewStoryboardApplication(step15StoryboardHost{repo, svc, r})
+	r.Storyboard, e = canvasapp.NewStoryboardApplication(storyboardHost{repo, svc, r})
 	if e != nil {
 		return nil, e
 	}
 	return r, nil
 }
 
-func (r *step15CanvasRuntime) StartWorkers() {
+func (r *canvasRuntime) StartWorkers() {
 	if r == nil || r.svc == nil || r.Tasks == nil {
 		return
 	}
@@ -98,7 +98,7 @@ func (r *step15CanvasRuntime) StartWorkers() {
 		}
 	})
 }
-func (r *step15CanvasRuntime) CleanupCanvasMutationReceipts(ctx context.Context) (int64, error) {
+func (r *canvasRuntime) CleanupCanvasMutationReceipts(ctx context.Context) (int64, error) {
 	if r == nil || r.repo == nil {
 		return 0, canvasapp.ErrUnavailable
 	}

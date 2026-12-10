@@ -17,12 +17,12 @@ import (
 	taskapp "yingce/backend/internal/task/application"
 )
 
-type step15CreationStore struct {
+type creationStore struct {
 	*repository.Repository
 	svc *Host
 }
 
-var _ cp.RunStore = step15CreationStore{}
+var _ cp.RunStore = creationStore{}
 
 type step15CreationStoreError struct{ cause, semantic error }
 
@@ -43,31 +43,31 @@ func step15CreationError(err error) error {
 	return err
 }
 
-func (s step15CreationStore) CreationRun(user, id string) (*model.CreationRun, error) {
+func (s creationStore) CreationRun(user, id string) (*model.CreationRun, error) {
 	v, e := s.Repository.CreationRun(user, id)
 	return v, step15CreationError(e)
 }
-func (s step15CreationStore) CreationRunByClientKey(user, key string) (*model.CreationRun, error) {
+func (s creationStore) CreationRunByClientKey(user, key string) (*model.CreationRun, error) {
 	v, e := s.Repository.CreationRunByClientKey(user, key)
 	return v, step15CreationError(e)
 }
-func (s step15CreationStore) CreateCreationRun(v *model.CreationRun) error {
+func (s creationStore) CreateCreationRun(v *model.CreationRun) error {
 	return step15CreationError(s.Repository.CreateCreationRun(v))
 }
-func (s step15CreationStore) MutateCreationRun(user, id string, fn func(*model.CreationRun, cp.RunTx) error) error {
+func (s creationStore) MutateCreationRun(user, id string, fn func(*model.CreationRun, cp.RunTx) error) error {
 	return step15CreationError(s.Repository.MutateCreationRun(user, id, func(run *model.CreationRun, tx *repository.Repository) error {
-		return fn(run, step15CreationStore{tx, s.svc})
+		return fn(run, creationStore{tx, s.svc})
 	}))
 }
-func (s step15CreationStore) CreationSubmission(user, run, id string) (*model.CreationSubmission, error) {
+func (s creationStore) CreationSubmission(user, run, id string) (*model.CreationSubmission, error) {
 	v, e := s.Repository.CreationSubmission(user, run, id)
 	return v, step15CreationError(e)
 }
-func (s step15CreationStore) CanvasProjectForUser(user, id string) (*model.CanvasProject, error) {
+func (s creationStore) CanvasProjectForUser(user, id string) (*model.CanvasProject, error) {
 	v, e := s.Repository.CanvasProjectForUser(user, id)
 	return v, step15CreationError(e)
 }
-func (s step15CreationStore) CanvasDocument(user, id string) (*model.CanvasProject, json.RawMessage, error) {
+func (s creationStore) CanvasDocument(user, id string) (*model.CanvasProject, json.RawMessage, error) {
 	v, e := s.CanvasProjectForUser(user, id)
 	if e != nil {
 		return nil, nil, e
@@ -75,7 +75,7 @@ func (s step15CreationStore) CanvasDocument(user, id string) (*model.CanvasProje
 	raw, e := s.Repository.CanvasDocumentJSON(v)
 	return v, raw, e
 }
-func (s step15CreationStore) ValidateCreationStorage(user string, creating bool, delta int64) error {
+func (s creationStore) ValidateCreationStorage(user string, creating bool, delta int64) error {
 	usage, e := s.Repository.UserStorageUsage(user)
 	if e != nil {
 		return e
@@ -90,7 +90,7 @@ func (s step15CreationStore) ValidateCreationStorage(user string, creating bool,
 	}
 	return taskmod.ValidateStructuredQuota(usage, "canvas", creating, bytes+delta, policy.Resource)
 }
-func (s step15CreationStore) ValidateCanvasStorage(user string, creating bool, bytes int64) error {
+func (s creationStore) ValidateCanvasStorage(user string, creating bool, bytes int64) error {
 	usage, e := s.Repository.UserStorageUsage(user)
 	if e != nil {
 		return e
@@ -101,7 +101,7 @@ func (s step15CreationStore) ValidateCanvasStorage(user string, creating bool, b
 	}
 	return taskmod.ValidateStructuredQuota(usage, "canvas", creating, bytes, policy.Resource)
 }
-func (s step15CreationStore) CommitCreationTask(task *model.Task, order *model.BillingOrder, policy platform.RuntimePolicySetting) error {
+func (s creationStore) CommitCreationTask(task *model.Task, order *model.BillingOrder, policy platform.RuntimePolicySetting) error {
 	usage, e := s.Repository.UserStorageUsage(task.UserID)
 	if e != nil {
 		return e
@@ -115,15 +115,15 @@ func (s step15CreationStore) CommitCreationTask(task *model.Task, order *model.B
 	}
 	return step15CreationError(s.Repository.CreateTaskWithActiveLimit(task, policy.Task.ActiveTaskLimit))
 }
-func step15StrictCanvasCommands(repo *repository.Repository, svc *Host) (*commands.Service, error) {
+func strictCanvasCommands(repo *repository.Repository, svc *Host) (*commands.Service, error) {
 	host, err := newStep17CanvasHostForService(repo, svc)
 	if err != nil {
 		return nil, err
 	}
 	return host.strictCommands(repo)
 }
-func (s step15CreationStore) CreateCreationCanvas(principal identity.Principal, id, title string, raw json.RawMessage) error {
-	cs, e := step15StrictCanvasCommands(s.Repository, s.svc)
+func (s creationStore) CreateCreationCanvas(principal identity.Principal, id, title string, raw json.RawMessage) error {
+	cs, e := strictCanvasCommands(s.Repository, s.svc)
 	if e != nil {
 		return e
 	}
@@ -147,7 +147,7 @@ func step15CanvasComparable(doc commands.Document) commands.Document {
 	}
 	return out
 }
-func (s step15CreationStore) SaveCreationCanvas(project *model.CanvasProject, before, after json.RawMessage) error {
+func (s creationStore) SaveCreationCanvas(project *model.CanvasProject, before, after json.RawMessage) error {
 	var old, next commands.Document
 	if e := json.Unmarshal(before, &old); e != nil {
 		return e
@@ -159,7 +159,7 @@ func (s step15CreationStore) SaveCreationCanvas(project *model.CanvasProject, be
 	if e != nil {
 		return e
 	}
-	cs, e := step15StrictCanvasCommands(s.Repository, s.svc)
+	cs, e := strictCanvasCommands(s.Repository, s.svc)
 	if e != nil {
 		return e
 	}
@@ -199,20 +199,20 @@ func (s step15CreationStore) SaveCreationCanvas(project *model.CanvasProject, be
 	return nil
 }
 
-type step15CreationCanvas struct {
+type creationCanvas struct {
 	svc      *Host
 	validate func(string, json.RawMessage) error
 }
 
-func (h step15CreationCanvas) TaskPrincipal(user string) (identity.Principal, error) {
+func (h creationCanvas) TaskPrincipal(user string) (identity.Principal, error) {
 	return h.svc.TaskPrincipal(user)
 }
-func (h step15CreationCanvas) ValidateCanvasMediaAssets(user string, raw json.RawMessage) error {
+func (h creationCanvas) ValidateCanvasMediaAssets(user string, raw json.RawMessage) error {
 	return h.validate(user, raw)
 }
-func newStep15CreationApplication(repo *repository.Repository, svc *Host, validate func(string, json.RawMessage) error) (*cp.Application, error) {
+func newCreationApplication(repo *repository.Repository, svc *Host, validate func(string, json.RawMessage) error) (*cp.Application, error) {
 	if repo == nil || svc == nil || validate == nil {
 		return nil, cp.ErrApplicationUnavailable
 	}
-	return cp.NewApplication(cp.ApplicationOptions{Store: step15CreationStore{repo, svc}, Prepare: step16CreationTasks{svc: svc, Runtime: func() *taskapp.Runtime { return svc.TaskApplication }}, Secrets: svc, Policy: svc.Platform(), Canvas: step15CreationCanvas{svc, validate}, Locker: svc.ResourceStorageLocker(), References: cp.NewReferenceService(step15PlatformResources{repo}), Wake: svc.WakeTaskDispatcher})
+	return cp.NewApplication(cp.ApplicationOptions{Store: creationStore{repo, svc}, Prepare: step16CreationTasks{svc: svc, Runtime: func() *taskapp.Runtime { return svc.TaskApplication }}, Secrets: svc, Policy: svc.Platform(), Canvas: creationCanvas{svc, validate}, Locker: svc.ResourceStorageLocker(), References: cp.NewReferenceService(platformResources{repo}), Wake: svc.WakeTaskDispatcher})
 }

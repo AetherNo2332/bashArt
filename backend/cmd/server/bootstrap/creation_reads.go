@@ -147,9 +147,9 @@ func (a platformAccounts) BillingAggregate(userID, application, projectID string
 	}, nil
 }
 
-type step15PlatformResources struct{ repo *repository.Repository }
+type platformResources struct{ repo *repository.Repository }
 
-func (a step15PlatformResources) ResourceForUser(userID, resourceID string) (*model.Resource, error) {
+func (a platformResources) ResourceForUser(userID, resourceID string) (*model.Resource, error) {
 	resource, err := a.repo.ResourceForUser(userID, resourceID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, cp.ErrReferenceNotFound

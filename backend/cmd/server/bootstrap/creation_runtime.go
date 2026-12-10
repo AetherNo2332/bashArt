@@ -12,9 +12,9 @@ import (
 	taskapp "yingce/backend/internal/task/application"
 )
 
-type step15GenerationStore struct{ *repository.Repository }
+type creationGenerationStore struct{ *repository.Repository }
 
-func (s step15GenerationStore) PlatformSubmissionForTask(user, id string) (*model.PlatformSubmission, error) {
+func (s creationGenerationStore) PlatformSubmissionForTask(user, id string) (*model.PlatformSubmission, error) {
 	v, e := s.Repository.PlatformSubmissionForTask(user, id)
 	if errors.Is(e, gorm.ErrRecordNotFound) {
 		return nil, cp.ErrReferenceNotFound
@@ -30,14 +30,14 @@ type step15CreationRuntime struct {
 	start    func()
 }
 
-func newStep15CreationRuntime(repo *repository.Repository, svc *Host, run *cpapp.Application) (*step15CreationRuntime, error) {
+func newCreationRuntime(repo *repository.Repository, svc *Host, run *cpapp.Application) (*step15CreationRuntime, error) {
 	if repo == nil || svc == nil || run == nil {
 		return nil, cpapp.ErrApplicationUnavailable
 	}
 	slot := &step15GenerationSlot{}
 	core := cp.NewService(platformSubmissions{repo, svc}, platformTasks{repo, svc}, platformEventStore{repo, svc}, platformControl{repo, svc}, platformAccounts{repo, svc}, slot)
 	taskPorts := step16CreationTasks{svc: svc, Runtime: func() *taskapp.Runtime { return svc.TaskApplication }}
-	gen, e := cpapp.NewGenerationRuntime(cpapp.GenerationOptions{Store: step15GenerationStore{repo}, Prepare: taskPorts, Commit: taskPorts, Catalog: step16CreationCatalog{svc}, References: cp.NewReferenceService(step15PlatformResources{repo}), Secrets: svc, Core: core, Workbench: step15Workbench{svc, repo}})
+	gen, e := cpapp.NewGenerationRuntime(cpapp.GenerationOptions{Store: creationGenerationStore{repo}, Prepare: taskPorts, Commit: taskPorts, Catalog: step16CreationCatalog{svc}, References: cp.NewReferenceService(platformResources{repo}), Secrets: svc, Core: core, Workbench: creationWorkbench{svc, repo}})
 	if e != nil {
 		return nil, e
 	}

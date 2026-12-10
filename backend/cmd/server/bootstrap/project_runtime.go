@@ -16,7 +16,7 @@ func composeProjectRuntime(store projectapp.Store, ports projectapp.Host) (*proj
 	return projectapp.NewRuntime(store, ports)
 }
 
-func newStep15ProjectRuntime(repo *repository.Repository, svc *Host) (*projectapp.Runtime, error) {
+func newProjectRuntime(repo *repository.Repository, svc *Host) (*projectapp.Runtime, error) {
 	if repo == nil || svc == nil {
 		return nil, projectapp.ErrUnavailable
 	}
@@ -35,8 +35,8 @@ func newStep15ProjectRuntime(repo *repository.Repository, svc *Host) (*projectap
 }
 
 // The transaction store changes; the process-wide host authorities remain shared.
-func newStep15ProjectWriterForStore(svc *Host) func(*repository.Repository) (*projectapp.Runtime, error) {
+func newProjectWriterForStore(svc *Host) func(*repository.Repository) (*projectapp.Runtime, error) {
 	return func(scoped *repository.Repository) (*projectapp.Runtime, error) {
-		return newStep15ProjectRuntime(scoped, svc)
+		return newProjectRuntime(scoped, svc)
 	}
 }

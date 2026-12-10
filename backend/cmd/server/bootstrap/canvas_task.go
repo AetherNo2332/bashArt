@@ -22,14 +22,14 @@ import (
 	tasks "yingce/backend/internal/task/canvasbinding"
 )
 
-type step15CanvasSubmitter struct {
+type canvasSubmitter struct {
 	svc       *Host
 	repo      *repository.Repository
 	admission *cpapp.Admission
 	enabled   func() bool
 }
 
-func (d *step15CanvasSubmitter) Prepare(ctx context.Context, p identity.Principal, req tasks.TaskRequest) (tasks.PreparedTask, error) {
+func (d *canvasSubmitter) Prepare(ctx context.Context, p identity.Principal, req tasks.TaskRequest) (tasks.PreparedTask, error) {
 	if d == nil || d.svc == nil || d.enabled == nil {
 		return tasks.PreparedTask{}, canvasapp.ErrUnavailable
 	}
@@ -75,7 +75,7 @@ func (d *step15CanvasSubmitter) Prepare(ctx context.Context, p identity.Principa
 
 	return selection, nil
 }
-func (d *step15CanvasSubmitter) Commit(ctx context.Context, tx *repository.Repository, prepared tasks.PreparedTask) error {
+func (d *canvasSubmitter) Commit(ctx context.Context, tx *repository.Repository, prepared tasks.PreparedTask) error {
 	if d == nil || d.svc == nil || tx == nil {
 		return canvasapp.ErrUnavailable
 	}
@@ -106,10 +106,10 @@ func (d *step15CanvasSubmitter) Commit(ctx context.Context, tx *repository.Repos
 
 	return tx.InsertPlatformSubmission(canvas.PlatformSubmission(prepared.Task))
 }
-func (d *step15CanvasSubmitter) Wake() { d.svc.WakeTaskDispatcher() }
-func step15Trim(v any) string          { s, _ := v.(string); return strings.TrimSpace(s) }
+func (d *canvasSubmitter) Wake() { d.svc.WakeTaskDispatcher() }
+func step15Trim(v any) string    { s, _ := v.(string); return strings.TrimSpace(s) }
 
-func step15CanvasTaskOptions(svc *Host, output *canvasapp.OutputProcessor) tasks.ServiceOptions {
+func canvasTaskOptions(svc *Host, output *canvasapp.OutputProcessor) tasks.ServiceOptions {
 	options := tasks.ServiceOptions{PrepareStoryboardInput: svc.PrepareCanvasStoryboardInput, PrepareOutput: output.PrepareCanvasTaskOutput, ValidateOutputs: func(ctx context.Context, tx *repository.Repository, owner string, count int, bytes int64) error {
 		policy, e := platform.New(tx, svc.Platform().Coordinator, nil).RuntimePolicy()
 		if e != nil {
@@ -130,7 +130,7 @@ func step15CanvasTaskOptions(svc *Host, output *canvasapp.OutputProcessor) tasks
 	return options
 }
 
-func (d *step15CanvasSubmitter) resolveCanvasSelection(task *model.Task, prepared cpapp.PreparedTask, selection *tasks.PreparedTask) error {
+func (d *canvasSubmitter) resolveCanvasSelection(task *model.Task, prepared cpapp.PreparedTask, selection *tasks.PreparedTask) error {
 	var input map[string]any
 	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
 		return err
@@ -153,7 +153,7 @@ func (d *step15CanvasSubmitter) resolveCanvasSelection(task *model.Task, prepare
 	}
 	return nil
 }
-func (d *step15CanvasSubmitter) bindCanvasControl(ctx context.Context, p identity.Principal, canvasID string, task *model.Task, selection *tasks.PreparedTask) error {
+func (d *canvasSubmitter) bindCanvasControl(ctx context.Context, p identity.Principal, canvasID string, task *model.Task, selection *tasks.PreparedTask) error {
 	if canvasID != "" {
 		principal, e := d.svc.TaskPrincipal(p.OwnerID)
 		if e != nil {

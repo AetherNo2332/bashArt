@@ -23,7 +23,7 @@ type step15MediaTestRegistry struct{ registry *protocol.Registry }
 
 func (r step15MediaTestRegistry) ProtocolRegistry() *protocol.Registry { return r.registry }
 
-// prepare assigns ResourceService after newStep15MediaRuntime, so the probe
+// prepare assigns ResourceService after newMediaRuntime, so the probe
 // must keep resolving it per call instead of capturing a nil instance.
 func TestStep15MediaProbeResolvesResourcesPerCall(t *testing.T) {
 	calls := 0
@@ -48,7 +48,7 @@ func TestStep15MediaProbeWithoutResolverFailsClosed(t *testing.T) {
 	}
 }
 
-// prepare assigns ModelRuntime after newStep15MediaRuntime, so processing
+// prepare assigns ModelRuntime after newMediaRuntime, so processing
 // models must resolve it for every lookup and stay fail-closed when absent.
 func TestStep15ProcessingModelsResolvesModelRuntimePerCall(t *testing.T) {
 	adapter, err := protocol.LoadManifest([]byte(`{
@@ -81,7 +81,7 @@ func TestStep15ProcessingModelsResolvesModelRuntimePerCall(t *testing.T) {
 	}
 
 	calls := 0
-	models := step15ProcessingModels{
+	models := processingModels{
 		repo:         repo,
 		registry:     step15MediaTestRegistry{registry: registry},
 		modelRuntime: func() *logicalmodel.Runtime { calls++; return nil },

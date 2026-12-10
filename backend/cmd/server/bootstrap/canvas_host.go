@@ -11,41 +11,41 @@ import (
 	taskmod "yingce/backend/internal/task"
 )
 
-type step15CanvasHost struct {
+type canvasHost struct {
 	svc      *Host
 	repo     *repository.Repository
 	commands *commands.Service
 }
 
-func (h step15CanvasHost) EncryptSecret(value string) (string, error) {
+func (h canvasHost) EncryptSecret(value string) (string, error) {
 	if h.svc == nil || h.svc.SettingsSecrets == nil {
 		return "", secret.ErrUnavailable
 	}
 	return h.svc.EncryptSettingSecret(value)
 }
 
-func (h step15CanvasHost) DecryptSecret(value string) (string, error) {
+func (h canvasHost) DecryptSecret(value string) (string, error) {
 	if h.svc == nil || h.svc.SettingsSecrets == nil {
 		return "", secret.ErrUnavailable
 	}
 	return h.svc.DecryptSettingSecret(value)
 }
 
-func (h step15CanvasHost) OpenResourceRange(userID string, resource *model.Resource, rangeHeader string) (*assets.ResourceStream, error) {
+func (h canvasHost) OpenResourceRange(userID string, resource *model.Resource, rangeHeader string) (*assets.ResourceStream, error) {
 	if h.svc == nil || h.svc.ResourceService == nil {
 		return nil, canvasapp.ErrUnavailable
 	}
 	return h.svc.OpenStoredResourceRange(userID, resource, rangeHeader)
 }
 
-func (h step15CanvasHost) PrepareResourceDelivery(userID string, resource *model.Resource, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
+func (h canvasHost) PrepareResourceDelivery(userID string, resource *model.Resource, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
 	if h.svc == nil || h.svc.ResourceService == nil {
 		return nil, canvasapp.ErrUnavailable
 	}
 	return h.svc.PrepareStoredResourceDelivery(userID, resource, options, rangeHeader)
 }
 
-func (h step15CanvasHost) WithStorageLock(fn func() error) error {
+func (h canvasHost) WithStorageLock(fn func() error) error {
 	if h.svc == nil || fn == nil {
 		return canvasapp.ErrUnavailable
 	}
@@ -54,7 +54,7 @@ func (h step15CanvasHost) WithStorageLock(fn func() error) error {
 	return fn()
 }
 
-func (h step15CanvasHost) CanvasQuotaCheck(userID string) (func(*repository.Repository, bool, int64) error, error) {
+func (h canvasHost) CanvasQuotaCheck(userID string) (func(*repository.Repository, bool, int64) error, error) {
 	if h.svc == nil || h.svc.Platform() == nil {
 		return nil, canvasapp.ErrUnavailable
 	}
@@ -74,7 +74,7 @@ func (h step15CanvasHost) CanvasQuotaCheck(userID string) (func(*repository.Repo
 	}, nil
 }
 
-func (h step15CanvasHost) StructuredQuota(userID, kind string, creating bool, deltaBytes int64) error {
+func (h canvasHost) StructuredQuota(userID, kind string, creating bool, deltaBytes int64) error {
 	if h.svc == nil || h.repo == nil || h.svc.Platform() == nil {
 		return canvasapp.ErrUnavailable
 	}
@@ -89,7 +89,7 @@ func (h step15CanvasHost) StructuredQuota(userID, kind string, creating bool, de
 	return taskmod.ValidateStructuredQuota(usage, kind, creating, deltaBytes, policy.Resource)
 }
 
-func (h step15CanvasHost) StructuredReplacementQuota(userID, kind string, count int, bytes int64) error {
+func (h canvasHost) StructuredReplacementQuota(userID, kind string, count int, bytes int64) error {
 	if h.svc == nil || h.repo == nil || h.svc.Platform() == nil {
 		return canvasapp.ErrUnavailable
 	}
@@ -104,21 +104,21 @@ func (h step15CanvasHost) StructuredReplacementQuota(userID, kind string, count 
 	return taskmod.ValidateStructuredReplacementQuota(usage, kind, count, bytes, policy.Resource)
 }
 
-func (h step15CanvasHost) DeleteUserAssetWithResources(userID, assetID string, purge bool) error {
+func (h canvasHost) DeleteUserAssetWithResources(userID, assetID string, purge bool) error {
 	if h.svc == nil || h.svc.ResourceService == nil {
 		return canvasapp.ErrUnavailable
 	}
 	return h.svc.DeleteUserAssetWithResources(userID, assetID, purge)
 }
 
-func (h step15CanvasHost) PurgeUserAssetsWithResources(userID string, assetIDs []string) error {
+func (h canvasHost) PurgeUserAssetsWithResources(userID string, assetIDs []string) error {
 	if h.svc == nil || h.svc.ResourceService == nil {
 		return canvasapp.ErrUnavailable
 	}
 	return h.svc.DeleteUserAssetsWithResources(userID, assetIDs, true)
 }
 
-func (h step15CanvasHost) RecordActivity(userID, event string, count int) {
+func (h canvasHost) RecordActivity(userID, event string, count int) {
 	if h.svc == nil || h.svc.AnalyticsApplication == nil {
 		log.Printf("canvas activity owner unavailable: %v", canvasapp.ErrUnavailable)
 		return
@@ -126,4 +126,4 @@ func (h step15CanvasHost) RecordActivity(userID, event string, count int) {
 	h.svc.AnalyticsApplication.RecordActivity(userID, event, count)
 }
 
-func (h step15CanvasHost) CanvasCommands() *commands.Service { return h.commands }
+func (h canvasHost) CanvasCommands() *commands.Service { return h.commands }

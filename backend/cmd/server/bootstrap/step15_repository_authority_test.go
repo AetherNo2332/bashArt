@@ -15,7 +15,7 @@ import (
 )
 
 // Build only the storage/hub authorities; no workers, catalogs or generation run.
-func newStep15RepositoryAuthorityFixture(t *testing.T) (*repository.Repository, *step15CanvasRuntime) {
+func newStep15RepositoryAuthorityFixture(t *testing.T) (*repository.Repository, *canvasRuntime) {
 	t.Helper()
 	t.Setenv("REDIS_URL", "")
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "authority.db")), &gorm.Config{})
@@ -38,7 +38,7 @@ func newStep15RepositoryAuthorityFixture(t *testing.T) (*repository.Repository, 
 	if configured == nil || configured == original || configured != svc.HostRepository() {
 		t.Fatal("composition root did not receive the single configured repository")
 	}
-	runtime, err := newStep15CanvasRuntime(configured, svc, svc.CanvasRealtimeHub())
+	runtime, err := newCanvasRuntime(configured, svc, svc.CanvasRealtimeHub())
 	if err != nil {
 		t.Fatal(err)
 	}

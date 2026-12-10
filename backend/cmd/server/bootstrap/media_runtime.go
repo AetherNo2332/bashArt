@@ -14,17 +14,17 @@ import (
 	"yingce/backend/internal/transcode"
 )
 
-type step15ProcessingModels struct {
+type processingModels struct {
 	repo *repository.Repository
-	// prepare assigns ModelRuntime after newStep15MediaRuntime, so resolve it
+	// prepare assigns ModelRuntime after newMediaRuntime, so resolve it
 	// per lookup instead of capturing nil at construction.
 	registry     protocol.ProtocolRegistryPort
 	modelRuntime func() *logicalmodel.Runtime
 }
 
-var _ videoprocessing.ModelLookup = step15ProcessingModels{}
+var _ videoprocessing.ModelLookup = processingModels{}
 
-func (h step15ProcessingModels) ProcessingModel(channelID, key string) (videoprocessing.ProcessingModel, error) {
+func (h processingModels) ProcessingModel(channelID, key string) (videoprocessing.ProcessingModel, error) {
 	if h.repo == nil || h.registry == nil {
 		return videoprocessing.ProcessingModel{}, videoprocessing.ErrRuntimeUnavailable
 	}
@@ -79,7 +79,7 @@ func (h step15ProcessingModels) ProcessingModel(channelID, key string) (videopro
 }
 
 type step15MediaProbe struct {
-	// prepare assigns ResourceService after newStep15MediaRuntime, so resolve
+	// prepare assigns ResourceService after newMediaRuntime, so resolve
 	// it per probe instead of capturing nil at construction.
 	resources func() *resource.Service
 }
@@ -95,7 +95,7 @@ func (h step15MediaProbe) ProbeStoredResourceMedia(ctx context.Context, row *mod
 	return resources.ProbeStoredResourceMedia(ctx, row)
 }
 
-func newStep15MediaRuntime(repo *repository.Repository, svc *Host, dataDir string) (*transcode.PlaybackService, *videoprocessing.Service, *billing.MediaEstimator, error) {
+func newMediaRuntime(repo *repository.Repository, svc *Host, dataDir string) (*transcode.PlaybackService, *videoprocessing.Service, *billing.MediaEstimator, error) {
 	if repo == nil || svc == nil {
 		return nil, nil, nil, videoprocessing.ErrRuntimeUnavailable
 	}
@@ -103,7 +103,7 @@ func newStep15MediaRuntime(repo *repository.Repository, svc *Host, dataDir strin
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	processing, err := videoprocessing.New(videoprocessing.Dependencies{Models: step15ProcessingModels{repo: repo, registry: svc.PluginApplication, modelRuntime: func() *logicalmodel.Runtime { return svc.ModelRuntime }}, Resources: repo, Billing: svc.TaskBillingRuntime(), Decrypt: svc.DecryptTaskInputJSON})
+	processing, err := videoprocessing.New(videoprocessing.Dependencies{Models: processingModels{repo: repo, registry: svc.PluginApplication, modelRuntime: func() *logicalmodel.Runtime { return svc.ModelRuntime }}, Resources: repo, Billing: svc.TaskBillingRuntime(), Decrypt: svc.DecryptTaskInputJSON})
 	if err != nil {
 		return nil, nil, nil, err
 	}

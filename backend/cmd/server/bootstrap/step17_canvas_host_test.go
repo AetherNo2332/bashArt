@@ -105,7 +105,7 @@ func TestStep17CanvasBootstrapDefersModelsAndPreservesTransaction(t *testing.T) 
 	if !ok || host == nil {
 		t.Fatal("bootstrap did not install the canvas transaction host")
 	}
-	if _, err := step15StrictCanvasCommands(repo, svc); err != nil {
+	if _, err := strictCanvasCommands(repo, svc); err != nil {
 		t.Fatalf("strict command assembly eagerly required model runtime: %v", err)
 	}
 	if err := repo.CheckStructuredCanvasQuota("early-quota-owner", false, 0); err != nil {

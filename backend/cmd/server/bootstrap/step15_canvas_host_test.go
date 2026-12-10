@@ -8,7 +8,7 @@ import (
 )
 
 func TestCanvasHostMissingOwnersFailClosed(t *testing.T) {
-	for _, host := range []step15CanvasHost{{}, {svc: &Host{}}} {
+	for _, host := range []canvasHost{{}, {svc: &Host{}}} {
 		_, err := host.OpenResourceRange("owner", nil, "")
 		if !errors.Is(err, canvasapp.ErrUnavailable) {
 			t.Fatalf("open: %v", err)
@@ -32,11 +32,11 @@ func TestCanvasHostMissingOwnersFailClosed(t *testing.T) {
 		host.RecordActivity("owner", "canvas", 1)
 	}
 	called := false
-	err := (step15CanvasHost{}).WithStorageLock(func() error { called = true; return nil })
+	err := (canvasHost{}).WithStorageLock(func() error { called = true; return nil })
 	if !errors.Is(err, canvasapp.ErrUnavailable) || called {
 		t.Fatalf("missing lock ran callback: %t, %v", called, err)
 	}
-	check, err := (step15CanvasHost{}).CanvasQuotaCheck("owner")
+	check, err := (canvasHost{}).CanvasQuotaCheck("owner")
 	if !errors.Is(err, canvasapp.ErrUnavailable) || check != nil {
 		t.Fatalf("missing quota returned usable callback: %v", err)
 	}
