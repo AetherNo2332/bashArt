@@ -1,5 +1,15 @@
 package commands
 
+// 冻结代码 · N7（2026-12-10）：ProjectStrict / ProjectFromAssembly / ProjectHistory
+// 构成“后端 git 式多粒度历史重放”的投影链，用户已裁决只记录、不重放。ActionJSON
+// 在生产写路径只 append-only 落库（document_commit.go），不触发本文件任何投影；
+// 撤销与前进是前端有界 patch 栈（libtv 模式，默认 50 步、超窗固化），不是后端
+// 无界重放。禁止把本文件接进生产写核（service.go / document_commit.go）或撤销 API。
+// 唯一保留的消费者是 P5 历史快照抽屉经 history_replay_adapter.go 的只读回看，
+// 以及既有单测；保留只读语义，不新增写入或新路由。
+// 裁决依据：docs/design/canvas-field-native-write-design-2026-12-09.md §7.2、§7.5、
+// §8 N7、§11.4；docs/design/canvas-unified-action-behavior-module-design-2026-12-09.md §7 U5。
+
 import (
 	"encoding/json"
 	"fmt"

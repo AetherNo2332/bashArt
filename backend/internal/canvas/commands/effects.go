@@ -1,5 +1,15 @@
 package commands
 
+// 冻结代码 · N7（2026-12-10）：本文件的 PersistPort / ChangeDispatchPort /
+// ActionToCommand / AssertActionCAS / MergeEffects 属于“后端 git 式多粒度历史重放”
+// 的未接线语义层，用户已裁决只记录、不重放。生产写路径只在 document_commit.go
+// 把 ActionJSON / EventJSON append-only 落库，不调用 Apply / Project / MergeEffects
+// 做任何重放；撤销与前进是前端有界 patch 栈（libtv 模式，默认 50 步、超窗固化），
+// 不是后端无界重放。禁止把本文件的端口或函数接进生产写核（service.go /
+// document_commit.go）或任何撤销 API；P5 历史快照抽屉的只读回看不在冻结范围。
+// 裁决依据：docs/design/canvas-field-native-write-design-2026-12-09.md §7.2、§7.5、
+// §8 N7、§11.4；docs/design/canvas-unified-action-behavior-module-design-2026-12-09.md §7 U5。
+
 import (
 	"context"
 	"sort"
