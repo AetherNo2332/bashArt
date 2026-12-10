@@ -187,8 +187,8 @@ func TestCanvasPortOperationsReturnsReceiptWithoutInverse(t *testing.T) {
 	body := `{"mutationId":"mutation-http","operations":[]}`
 	identity := &canvasIdentityStub{}
 	port := &canvasHTTPStub{receipt: &commands.CanvasEvent{
-		DocumentEpoch: "epoch-1", OperationID: "mutation-http",
-		Revision: 8, EventSeq: 12,
+		EventWatermark: commands.NewEventWatermark("epoch-1", 8, 12),
+		OperationID:    "mutation-http",
 	}}
 	response := serveCanvasPortRequest(identity, port, canvasRuntimeStub{}, http.MethodPatch, "/api/canvas-projects/canvas-http/operations", body, "")
 	if response.Code != http.StatusOK {

@@ -92,14 +92,11 @@ func TestPublicCanvasWriteReceiptProjectsCanvasEventFieldsOnly(t *testing.T) {
 	inverse := commands.ChangeSet{Entities: []commands.EntityChange{{Key: "node:node", Delete: true}}}
 	event := publicCanvasWriteReceipt(commands.Receipt{
 		Protocol:          commands.ProtocolVersion,
-		CanvasID:          "canvas",
-		DocumentEpoch:     "epoch-1",
+		CanvasWatermark:   commands.NewCanvasWatermark("canvas", "epoch-1", 2, 3),
 		OperationID:       "mutation-1",
 		ClientID:          "browser",
 		ActorID:           "user",
 		ActorKind:         commands.ActorKindAgent,
-		Revision:          2,
-		EventSeq:          3,
 		Changes:           commands.ChangeSet{Entities: []commands.EntityChange{{Key: "node:node"}}},
 		Inverse:           &inverse,
 		EntityVersions:    map[string]int64{"node:node": 2},

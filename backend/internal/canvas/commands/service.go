@@ -81,7 +81,7 @@ func snapshot(row *model.CanvasProject, epoch *model.CanvasDocumentEpoch, versio
 		values[key] = v.Version
 		generations[key] = v.Generation
 	}
-	out := Snapshot{Protocol: ProtocolVersion, CanvasID: row.ID, DocumentEpoch: epoch.Epoch, Revision: row.Revision, EventSeq: epoch.EventSeq, Document: doc, EntityVersions: values, EntityGenerations: generations}
+	out := Snapshot{Protocol: ProtocolVersion, CanvasWatermark: NewCanvasWatermark(row.ID, epoch.Epoch, row.Revision, epoch.EventSeq), Document: doc, EntityVersions: values, EntityGenerations: generations}
 	// 历史画布在读取投影上附带一次规范化预览：只读、幂等、不写文档、不分配标识。
 	// 已规范化文档保持 nil，客户端因此能区分“不需要迁移”与“迁移后无冲突”。
 	if !references.Enabled(doc) {
@@ -559,9 +559,9 @@ func (s *Service) Execute(ctx context.Context, p identity.Principal, req Command
 				return failure("revision_conflict", "画布已变化，请读取最新版本后重试")
 			}
 			out = Receipt{
-				Protocol: ProtocolVersion, CanvasID: row.ID, DocumentEpoch: epoch.Epoch,
+				Protocol: ProtocolVersion, CanvasWatermark: NewCanvasWatermark(row.ID, epoch.Epoch, row.Revision, epoch.EventSeq),
 				OperationID: req.OperationID, ClientID: req.ClientID, ActorID: p.ID,
-				Revision: row.Revision, EventSeq: epoch.EventSeq, Changes: plan.Changes,
+				Changes: plan.Changes,
 				EntityVersions: map[string]int64{}, EntityGenerations: map[string]int64{},
 			}
 			encoded, err := canonical(out)
@@ -628,7 +628,7 @@ func (s *Service) persist(tx *repository.Repository, p identity.Principal, req C
 		receiptGenerations[key] = entityGenerations[key]
 	}
 	inverse := plan.Inverse
-	out := Receipt{Protocol: ProtocolVersion, CanvasID: row.ID, DocumentEpoch: epoch.Epoch, OperationID: req.OperationID, ClientID: req.ClientID, ActorID: p.ID, ActorKind: ActorKindAgent, Revision: row.Revision, EventSeq: epoch.EventSeq, Changes: plan.Changes, Inverse: &inverse, EntityVersions: expected, EntityGenerations: receiptGenerations}
+	out := Receipt{Protocol: ProtocolVersion, CanvasWatermark: NewCanvasWatermark(row.ID, epoch.Epoch, row.Revision, epoch.EventSeq), OperationID: req.OperationID, ClientID: req.ClientID, ActorID: p.ID, ActorKind: ActorKindAgent, Changes: plan.Changes, Inverse: &inverse, EntityVersions: expected, EntityGenerations: receiptGenerations}
 	encoded, err := canonical(out)
 	if err != nil {
 		return Receipt{}, err
@@ -638,7 +638,8 @@ func (s *Service) persist(tx *repository.Repository, p identity.Principal, req C
 	if err = tx.InsertCommandReceipt(&key); err != nil {
 		return Receipt{}, err
 	}
-	event := model.CanvasCommandEvent{CanvasID: row.ID, Sequence: epoch.EventSeq, OwnerID: p.OwnerID, Epoch: epoch.Epoch, OperationID: req.OperationID, EventJSON: encoded, CreatedAt: time.Now()}
+	wm := out.Watermark()
+	event := model.CanvasCommandEvent{CanvasID: wm.CanvasID, Sequence: wm.EventSeq, OwnerID: p.OwnerID, Epoch: wm.DocumentEpoch, OperationID: req.OperationID, EventJSON: encoded, CreatedAt: time.Now()}
 	if err = savePersistedCommandRow(tx, &prior, row, epoch, before, plan.Document, req.OperationID, plan.Changes, deltaBytes, event); err != nil {
 		return Receipt{}, err
 	}
@@ -663,7 +664,7 @@ func (s *Service) persist(tx *repository.Repository, p identity.Principal, req C
 		if err != nil {
 			return Receipt{}, err
 		}
-		err = tx.SaveActorHistory(&model.CanvasActorHistory{ID: newID(), CanvasID: row.ID, Epoch: epoch.Epoch, OwnerID: p.OwnerID, ActorID: p.ID, ClientID: req.ClientID, OperationID: req.OperationID, Sequence: epoch.EventSeq, State: "applied", ForwardJSON: forward, InverseJSON: inverse, ExpectedVersionsJSON: expect, CreatedAt: time.Now()})
+		err = tx.SaveActorHistory(&model.CanvasActorHistory{ID: newID(), CanvasID: wm.CanvasID, Epoch: wm.DocumentEpoch, OwnerID: p.OwnerID, ActorID: p.ID, ClientID: req.ClientID, OperationID: req.OperationID, Sequence: wm.EventSeq, State: "applied", ForwardJSON: forward, InverseJSON: inverse, ExpectedVersionsJSON: expect, CreatedAt: time.Now()})
 		if err != nil {
 			return Receipt{}, err
 		}

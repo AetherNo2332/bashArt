@@ -111,7 +111,7 @@ func Apply(a Action, baseline Document) (EffectSet, error) {
 		return EffectSet{}, err
 	}
 	receipt := Receipt{
-		Protocol: ProtocolVersion, CanvasID: a.CanvasID, DocumentEpoch: a.DocumentEpoch,
+		Protocol: ProtocolVersion, CanvasWatermark: NewCanvasWatermark(a.CanvasID, a.DocumentEpoch, 0, 0),
 		OperationID: a.ID, ClientID: a.ClientID, ActorID: a.Actor,
 	}
 	if a.InteractionOnly {
@@ -129,7 +129,7 @@ func Apply(a Action, baseline Document) (EffectSet, error) {
 	if err != nil {
 		return EffectSet{}, err
 	}
-	receipt.Revision = a.BaseRevision + 1
+	receipt.CanvasWatermark = NewCanvasWatermark(receipt.CanvasID, receipt.DocumentEpoch, a.BaseRevision+1, receipt.EventSeq)
 	receiptJSON, err := canonical(receipt)
 	if err != nil {
 		return EffectSet{}, err

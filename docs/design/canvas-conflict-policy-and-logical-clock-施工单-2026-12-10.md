@@ -84,6 +84,8 @@
 
 ### P2 版本号收敛（后端 + 前端类型，依赖 P1 完成，串行派）
 
+> 状态：**已完成（2026-12-10）**。落地结果：`commands/contracts.go` 落 `EventWatermark`/`CanvasWatermark` 与唯一构造函数 `NewEventWatermark`/`NewCanvasWatermark`；`Snapshot`/`Receipt`/`CanvasEvent`/`CanvasEventReset`/`CanvasEventPage` 全部从水位结构读写，`events_public.go` 两处并列拼装合并为 `NewCanvasWatermark`，`Receipt.MarshalJSON` 锁定历史扁平键顺序；`operations_apply.go` 走 `NewCanvasEvent` 公共白名单构造；前端 `canvas-events.ts` 定义单一 DTO 水位类型并由三种 DTO 复用，consumer 仅做类型别名调整，`CanvasTargetWatermark` 保持独立；补扁平 JSON/单一构造路径/no-op/restore 换代与跨 epoch 不归零守卫测试，W2 15 例矩阵不退化。epoch 作为 reset 围栏不可被逻辑时钟吸收，eventSeq 不从 revision 派生。
+
 写集：`backend/internal/canvas/commands/contracts.go`、`backend/internal/canvas/commands/events_public.go`、`backend/internal/canvas/operations_apply.go`、`backend/internal/canvas/user_data.go`、`web/src/services/api/canvas-events.ts`；**不改** consumer/lifecycle/install 的行为代码（见下）。
 
 施工内容（**收敛优先、不消灭**）：

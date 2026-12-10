@@ -18,8 +18,8 @@ func TestCommitActionIntentCarriesAttributionAndRevision(t *testing.T) {
 	req := DocumentCommitRequest{Surface: "frontend", Actor: "browser", ClientID: "client-1"}
 	before := Document{"nodes": []any{map[string]any{"id": "n1"}}}
 	receipt := Receipt{
-		CanvasID: "canvas-1", DocumentEpoch: "epoch-1", OperationID: "op-1",
-		ActorID: "browser", Revision: 4,
+		CanvasWatermark: NewCanvasWatermark("canvas-1", "epoch-1", 4, 0),
+		OperationID:     "op-1", ActorID: "browser",
 		Changes: ChangeSet{
 			Entities: []EntityChange{{Key: "node:n1", Value: map[string]any{"id": "n1"}}},
 			Fields:   map[string]FieldChange{"title": {Value: "新标题"}},
@@ -59,7 +59,7 @@ func TestCommitActionIntentCarriesAttributionAndRevision(t *testing.T) {
 
 func TestCommitActionIntentIsCanonicalAndHandlesEmptyFields(t *testing.T) {
 	before := Document{"nodes": []any{map[string]any{"id": "b"}, map[string]any{"id": "a"}}}
-	receipt := Receipt{CanvasID: "canvas-1", DocumentEpoch: "epoch-1", Changes: ChangeSet{
+	receipt := Receipt{CanvasWatermark: NewCanvasWatermark("canvas-1", "epoch-1", 0, 0), Changes: ChangeSet{
 		NodeOrder: []string{"b", "a"},
 	}}
 	first, err := commitActionIntent(DocumentCommitRequest{}, before, "op-2", 7, receipt)
@@ -95,7 +95,7 @@ func TestCommitActionIntentIsCanonicalAndHandlesEmptyFields(t *testing.T) {
 func TestCommitActionIntentKindsAndReceiptCoLocation(t *testing.T) {
 	empty := Document{}
 	withNode := Document{"nodes": []any{map[string]any{"id": "n1"}}}
-	receipt := Receipt{CanvasID: "canvas-1", Changes: ChangeSet{Entities: []EntityChange{{Key: "node:n1"}}}}
+	receipt := Receipt{CanvasWatermark: NewCanvasWatermark("canvas-1", "", 0, 0), Changes: ChangeSet{Entities: []EntityChange{{Key: "node:n1"}}}}
 	cases := []struct {
 		name   string
 		before Document

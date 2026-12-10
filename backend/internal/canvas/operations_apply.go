@@ -39,15 +39,8 @@ func publicCanvasWriteReceipt(r commands.Receipt, occurredAt time.Time) *command
 	if r.OperationID == "" {
 		return nil
 	}
-	return &commands.CanvasEvent{
-		EventSeq:      r.EventSeq,
-		DocumentEpoch: r.DocumentEpoch,
-		Revision:      r.Revision,
-		OperationID:   r.OperationID,
-		ActorKind:     r.ActorKind,
-		Changes:       r.Changes,
-		OccurredAt:    occurredAt,
-	}
+	event := commands.NewCanvasEvent(r.EventWatermark(), r.OperationID, r.ActorKind, r.Changes, occurredAt)
+	return &event
 }
 
 func validateCanvasOperationsRequest(req CanvasOperationsRequest) error {

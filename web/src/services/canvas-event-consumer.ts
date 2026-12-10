@@ -45,16 +45,16 @@ import { normalizeCanvasProject } from "@/lib/canvas/canvas-document-normalizati
 import { projectCanvasReferenceConnections } from "@/lib/canvas/canvas-reference-fields";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { getActiveUserScope } from "@/lib/user-scope";
-import { getCanvasEventPage, type CanvasEventPageDto, type CanvasEventPageQuery } from "@/services/api/canvas-events";
+import { getCanvasEventPage, type CanvasEventPageDto, type CanvasEventPageQuery, type CanvasWatermarkDto } from "@/services/api/canvas-events";
 import { ApiError } from "@/services/api/request";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 
 /** 切片 A 冻结 DTO 面（D1 §3.3/3.4 json tag 镜像）：本模块只复用不复制本地副本；可空性以切片 A 为准。 */
-export type { CanvasEventDto, CanvasEventPageDto, CanvasEventPageQuery, CanvasEventResetDto, CatchUpState } from "@/services/api/canvas-events";
+export type { CanvasEventDto, CanvasEventPageDto, CanvasEventPageQuery, CanvasEventResetDto, CanvasEventWatermarkDto, CanvasWatermarkDto, CatchUpState } from "@/services/api/canvas-events";
 
-/** 权威水位（§2）：服务端时点事实四要素，客户端不推进、不持久。 */
-export type CanvasAuthoritativeWatermark = { canvasId: string; documentEpoch: string; revision: number; eventSeq: number };
+/** 权威水位（§2）：服务端时点事实四要素，客户端不推进、不持久；直接复用 DTO 单一定义。 */
+export type CanvasAuthoritativeWatermark = CanvasWatermarkDto;
 
 /** 确认水位（§2/R1）：已完整安装的投影进度四要素；原子整体推进。 */
 export type CanvasConfirmWatermark = CanvasAuthoritativeWatermark;
@@ -74,7 +74,7 @@ export type CanvasBaselinePair = { current: CanvasBaselineGeneration | null; pre
 /** 确认检查点记录（R1 单记录整对原子提交）：四要素水位 W + 基线锚点 + 提交代次（R5-C CAS 令牌）同记录。 */
 export type CanvasConfirmCheckpoint = CanvasAuthoritativeWatermark & { generation: number; baseline: CanvasCheckpointBaselineAnchor };
 
-/** 目标水位（§2）：通知/响应即推进的进度提示，内存即可；各来源单一 max()，旧响应不回退（D2-20）。 */
+/** 目标水位（§2）：通知/响应即推进的进度提示，内存即可；各来源单一 max()，旧响应不回退（D2-20）。observedAt 是本端观察时间，不属于权威水位。 */
 export type CanvasTargetWatermark = { documentEpoch: string; revision: number; eventSeq: number; observedAt: number } | null;
 
 /**
