@@ -13,7 +13,6 @@ import (
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	projectagent "yingce/backend/internal/project/agentadapter"
 	"yingce/backend/internal/repository"
 )
 
@@ -407,7 +406,8 @@ func (s *Host) stopIncompatibleAgentDirectory(run *model.CloudAgentExecution, st
 	return cause
 }
 
-type cloudAgentSchemaHost struct{}
+type cloudAgentSchemaHost = canvasruntime.SessionSchemas
+type cloudAgentModelSchemas struct{}
 type cloudAgentToolPolicy struct{}
 
 var _ canvasruntime.SchemaHost = cloudAgentSchemaHost{}
@@ -416,7 +416,7 @@ var _ canvasruntime.ToolPolicy = cloudAgentToolPolicy{}
 func cloudAgentToolRequest(req CloudAgentRequest) canvasruntime.ToolRequest {
 	return canvasruntime.ToolRequest{
 		Environment: &canvasruntime.ToolEnvironment{
-			Schemas: cloudAgentSchemaHost{},
+			Schemas: canvasruntime.SessionSchemas{ModelSchemaPort: cloudAgentModelSchemas{}},
 			Policy:  cloudAgentToolPolicy{},
 		},
 		ContextScope:      append([]string(nil), req.ContextScope...),
@@ -438,40 +438,11 @@ func cloudAgentSchemaJSON(value any) json.RawMessage {
 	}
 	return raw
 }
-func (cloudAgentSchemaHost) DirectorToolSchema(readOnly bool) json.RawMessage {
-	return cloudAgentSchemaJSON(cloudAgentDirectorToolSchema(readOnly))
-}
-func (cloudAgentSchemaHost) DirectorContracts(schema json.RawMessage) json.RawMessage {
-	var parameters map[string]any
-	if err := json.Unmarshal(schema, &parameters); err != nil {
-		panic(fmt.Errorf("decode registered director schema: %w", err))
-	}
-	if parameters == nil {
-		panic("registered director schema must contain a JSON object")
-	}
-	cloudAgentDirectorContracts(parameters)
-	return cloudAgentSchemaJSON(parameters)
-}
-func (cloudAgentSchemaHost) ModelListDescription() string {
+func (cloudAgentModelSchemas) ModelListDescription() string {
 	return cloudAgentModelListDescription()
 }
-func (cloudAgentSchemaHost) ModelListSchema() json.RawMessage {
+func (cloudAgentModelSchemas) ModelListSchema() json.RawMessage {
 	return cloudAgentSchemaJSON(cloudAgentModelListSchema())
-}
-func (cloudAgentSchemaHost) ShortplayAssetSchema() json.RawMessage {
-	return cloudAgentSchemaJSON(cloudAgentShortplayAssetSchema())
-}
-func (cloudAgentSchemaHost) CharacterCreateSchema() json.RawMessage {
-	return projectagent.CreateSchema()
-}
-func (cloudAgentSchemaHost) BatchTablePatchSchema() json.RawMessage {
-	return cloudAgentSchemaJSON(cloudAgentBatchTablePatchSchema())
-}
-func (cloudAgentSchemaHost) PatchSchema() json.RawMessage {
-	return cloudAgentSchemaJSON(canvasruntime.CloudAgentPatchSchema())
-}
-func (cloudAgentSchemaHost) BatchProductionTools() json.RawMessage {
-	return canvasruntime.BatchProductionTools()
 }
 func (cloudAgentToolPolicy) Allowed(req canvasruntime.ToolRequest, name string) bool {
 	for _, tool := range canvasruntime.CompileCloudAgentTools(req) {

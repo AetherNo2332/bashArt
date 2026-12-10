@@ -447,7 +447,10 @@ func providerTextRunner() text.Runner {
 	return text.Runner{Host: text.Host{
 		PostJSON: legacyFixturePostJSON, PostStream: legacyFixturePostStreamingBinary,
 		ExecuteProtocol: executeProtocolRequest, ExecuteStream: executeProtocolBinaryRequestWithConsumer,
-		DeclarativeTask: runDeclarativeProtocolTask, ExecuteCachedAgent: nil,
+		DeclarativeTask: runDeclarativeProtocolTask,
+		ExecuteCachedAgent: func(ctx context.Context, input generation.Input, spec protocol.RequestSpec) ([]byte, error) {
+			return executeProtocolRequest(ctx, input.Config, spec)
+		},
 		ImageInputURL: openAIImageInputURL, VideoInputURL: openAIVideoInputURL,
 		ResponsePayloads: analytics.ProviderResponsePayloads,
 		ApplyStrictTools: applyAgentStrictTools, StripStrictTools: stripAgentStrictTools,

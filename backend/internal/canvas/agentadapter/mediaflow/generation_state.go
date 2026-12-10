@@ -34,6 +34,9 @@ type cloudAgentGenerationOutcome struct {
 
 type pendingGeneration = cloudAgentPendingGeneration
 
+// PendingGeneration exposes the existing typed checkpoint entry without copying state.
+type PendingGeneration = cloudAgentPendingGeneration
+
 func cloudAgentGenerationTerminal(status model.TaskStatus) bool {
 	return status != model.TaskStatusQueued && status != model.TaskStatusRunning
 }

@@ -43,22 +43,7 @@ func cloudAgentStreamStalled(task *model.Task) bool {
 	return task != nil && agentruntime.StreamStalled(cloudAgentFailureFacts(task))
 }
 func cloudAgentApplyOutputRecovery(runID string, state *cloudAgentRuntime, kind string) {
-	decision := agentruntime.RecoverOutput(agentruntime.RecoveryFacts{EmptyNudges: state.EmptyOutputNudged, EmptyEscalations: state.EmptyOutputEscalated, ForceThinkingOff: state.ForceThinkingOff, BoostOutput: state.BoostStepOutputBudget}, kind)
-	state.EmptyOutputNudged, state.EmptyOutputEscalated = decision.EmptyNudges, decision.EmptyEscalations
-	state.ForceThinkingOff, state.BoostStepOutputBudget = decision.ForceThinkingOff, decision.BoostOutput
-	if decision.ClearActiveTask {
-		state.ActiveTaskID = ""
-	}
-	if decision.ClearCalls {
-		state.Calls = nil
-		state.CallIndex = 0
-	}
-	if decision.ContextKind != "" {
-		state.Canonical.Messages = append(state.Canonical.Messages, cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentRuntimeContextKind(decision.ContextKind)}))
-	}
-	if decision.EventKind != "" {
-		state.event(runID, decision.EventKind, contextMetricResult(decision.EventPayload, nil))
-	}
+	_ = cloudAgentApplyRecovery(runID, state, agentruntime.RecoveryRequest{Kind: kind})
 }
 func (s *Host) correctCloudAgentEmptyOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
@@ -110,18 +95,11 @@ func cloudAgentEvaluateCompletion(state *cloudAgentRuntime) cloudAgentCompletion
 func cloudAgentBlockTruncatedCompletion(block cloudAgentCompletionBlock, stopKind string) cloudAgentCompletionBlock {
 	return agentruntime.BlockTruncatedCompletion(block, cloudAgentStopReasonTruncated(stopKind))
 }
-func cloudAgentCompletionHasBlocker(block cloudAgentCompletionBlock, kind string) bool {
-	return agentruntime.CompletionHasBlocker(block, kind)
-}
-func cloudAgentCompletionFingerprint(blockers []cloudAgentCompletionBlocker) string {
-	return agentruntime.CompletionFingerprint(blockers)
-}
-func cloudAgentCompletionBlockerText(block cloudAgentCompletionBlock) string {
-	return agentruntime.CompletionBlockerText(block)
-}
-func cloudAgentCompletionExhaustedMessage(block cloudAgentCompletionBlock) string {
-	return agentruntime.CompletionExhaustedMessage(block)
-}
+
+var cloudAgentCompletionHasBlocker = agentruntime.CompletionHasBlocker
+var cloudAgentCompletionBlockerText = agentruntime.CompletionBlockerText
+var cloudAgentCompletionExhaustedMessage = agentruntime.CompletionExhaustedMessage
+
 func cloudAgentNoteCompletionBlocked(state *cloudAgentRuntime, fingerprint string) (int, bool) {
 	value := agentruntime.CompletionNudgeState{Fingerprint: state.CompletionNudgeFingerprint, Attempt: state.CompletionNudgeAttempt, Total: state.CompletionNudges}
 	attempt, exhausted := value.NoteBlocked(fingerprint)
@@ -189,35 +167,17 @@ func cloudAgentFinishRun(tc *cloudAgentToolCheckpoint, current *model.CloudAgent
 	}
 	tc.finishContinuation = continuation
 	state := tc.state
-	if cloudAgentFinishRunAlreadyRequested(state) {
-		// 同一批里的重复申请：不重复计数、不重复回执原因，只如实告知本次未处理。
-		return map[string]any{"phase": "completion", "summary": summary, "completionBlocked": true, "duplicate": true,
-			"text": "同一批里前面已经申请过一次收尾，本次未重复处理。"}, nil
+	transition := agentruntime.PlanFinishRequest(agentruntime.CompletionNudgeState{Fingerprint: state.CompletionNudgeFingerprint, Attempt: state.CompletionNudgeAttempt, Total: state.CompletionNudges}, agentruntime.FinishRequest{Summary: summary, AlreadyRequested: cloudAgentFinishRunAlreadyRequested(state), Facts: cloudAgentCompletionFacts(state)})
+	state.CompletionNudgeFingerprint, state.CompletionNudgeAttempt, state.CompletionNudges = transition.Next.Fingerprint, transition.Next.Attempt, transition.Next.Total
+	if transition.Event != nil {
+		payload := contextMetricResult(json.Marshal(transition.Event))
+		payload["blockers"] = transition.Event.Blockers
+		state.event(current.ID, "completion_blocked", payload)
 	}
-	block := cloudAgentEvaluateCompletion(state)
-	result := map[string]any{"phase": "completion", "summary": summary, "completionBlocked": !block.Final}
-	if block.Final {
-		return result, nil
-	}
-	if block.Interjected {
-		// 用户刚插话（软阻塞）：下一步 drain 就会把它送进上下文，既不该催办也不该计额度，
-		// 与"纯文本收尾"路径保持同一口径。
-		result["blockers"] = block.Blockers
-		result["requiredAction"] = "answer_interjection"
-		result["text"] = "用户刚发来插话，还没送进上下文；下一步会先按它处理，之后再申请收尾。"
-		return result, nil
-	}
-	attempt, exhausted := cloudAgentNoteCompletionBlocked(state, block.Fingerprint)
-	block.Attempt = attempt
-	state.event(current.ID, "completion_blocked", cloudAgentCompletionPayload(block,
-		cloudAgentCompletionBlockerText(block)+"；已将阻塞原因返回 Agent。"))
-	result["blockers"] = block.Blockers
-	result["fingerprint"] = block.Fingerprint
-	result["attempt"], result["maxAttempts"] = attempt, cloudAgentCompletionNudgeLimit
-	result["requiredAction"] = "resolve_blockers"
-	result["text"] = cloudAgentCompletionBlockerText(block) + "；处理后再调用 finish_run。"
-	if exhausted {
-		result["exhausted"] = true
+	result := contextMetricResult(json.Marshal(transition.Receipt))
+	// Preserve the legacy in-process blocker slice consumed before wire encoding.
+	if len(transition.Receipt.Blockers) > 0 {
+		result["blockers"] = transition.Receipt.Blockers
 	}
 	return result, nil
 }
@@ -274,16 +234,9 @@ func cloudAgentToolCallSummary(call cloudAgentCall) string {
 	return strings.TrimSpace(args.Summary)
 }
 
-type cloudAgentSelection struct {
-	ChannelModelID  string `json:"m,omitempty"`
-	LogicalModelID  string `json:"-"`
-	ChannelID       string `json:"-"`
-	ChannelModelKey string `json:"-"`
-}
+type cloudAgentSelection = mediaflow.Selection
 
-func cloudAgentModelQueryRequired(field, message string) error {
-	return mediaflow.ModelQueryRequired(field, message)
-}
+var cloudAgentModelQueryRequired = mediaflow.ModelQueryRequired
 
 func (s *Host) issueCloudAgentSelectionID(userID string, selection cloudAgentSelection) (string, error) {
 	key, err := s.SettingsEncryptionKey()
@@ -299,7 +252,7 @@ func (s *Host) resolveCloudAgentSelectionID(userID, token string, repos ...*repo
 		return cloudAgentSelection{}, err
 	}
 	selection, err := runtime.ResolveSelection(userID, token)
-	return cloudAgentSelection(selection), err
+	return selection, err
 }
 
 func (s *Host) cloudAgentSelectionRuntime(repos ...*repository.Repository) (*mediaflow.Runtime, error) {
@@ -336,7 +289,7 @@ func (s *Host) resolveCloudAgentSelectionRecord(userID, recordID string, repos .
 		return cloudAgentSelection{}, err
 	}
 	selection, err := runtime.ResolveSelectionRecord(userID, recordID)
-	return cloudAgentSelection(selection), err
+	return selection, err
 }
 
 func (s *Host) signCloudAgentSelection(payload string) (string, error) {

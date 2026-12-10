@@ -6,7 +6,6 @@ import (
 	agentcontext "yingce/backend/internal/agent/context"
 	agentreceiptcontract "yingce/backend/internal/agent/receipt"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
-	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -65,13 +64,19 @@ func (s *Host) cloudAgentRequestCompaction(run *model.CloudAgentExecution, state
 	if run == nil || state == nil {
 		return false, nil
 	}
-	sourceBytes, _ := cloudAgentCompactionSourceFacts(state)
-	request, payload, needed := agentcontext.PlanCompaction(agentcontext.CompactionFacts{Pending: state.ContextCompaction != nil, ActiveTaskID: state.ActiveTaskID, Count: state.ContextCompactionCount, Budget: budget, EstimatedTokens: projectedTokens, Anchor: state.TokenAnchor, Messages: cloudAgentHistoryMessages(state.Canonical.Messages), SourceBytes: sourceBytes})
-	if !needed {
+	projection, err := agentcontext.ProjectCompaction(agentcontext.CompactionFacts{
+		Pending: state.ContextCompaction != nil, ActiveTaskID: state.ActiveTaskID,
+		Count: state.ContextCompactionCount, Budget: budget, EstimatedTokens: projectedTokens, Anchor: state.TokenAnchor,
+	}, mediaDecode[[]json.RawMessage](contextMetricJSON(state.Canonical.Messages), nil))
+	if err != nil {
+		return false, err
+	}
+	if !projection.Needed {
 		return false, nil
 	}
+	request := projection.Request
 	state.ContextCompaction = &cloudAgentContextCompaction{Status: request.Status, SourceBytes: request.SourceBytes, TurnCount: request.TurnCount, Resume: request.Resume, ProjectedTokens: request.ProjectedTokens, UsableInputTokens: request.UsableInputTokens, Ratio: request.Ratio, TokenSource: request.TokenSource}
-	state.event(run.ID, "context_compaction_requested", contextMetricResult(payload, nil))
+	state.event(run.ID, projection.Event.Type, contextMetricResult(projection.Event.Payload, nil))
 	return true, s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		return cloudAgentSave(current, state)
 	})
@@ -104,25 +109,28 @@ func cloudAgentJSON(value any) string {
 }
 func cloudAgentFallbackCheckpoint(state *cloudAgentRuntime) agentcontext.Checkpoint {
 	facts := agentcontext.FallbackFacts{Messages: cloudAgentHistoryMessages(state.Canonical.Messages), UserPrompt: state.CreativeAnchor.UserPrompt, CurrentPrompt: state.Request.Prompt, PermissionMode: state.Request.PermissionMode, MaxCredits: state.Request.Budget.MaxCredits}
+	var pendingTurns *int
 	if state.ContextCompaction != nil {
-		facts.Turns = state.ContextCompaction.TurnCount
+		pendingTurns = &state.ContextCompaction.TurnCount
 	}
 	for key, value := range state.Decisions {
 		facts.Decisions = append(facts.Decisions, agentcontext.DecisionFact{Key: key, Value: value})
 	}
-	for _, fact := range cloudAgentContextFacts(state.Events) {
-		facts.Events = append(facts.Events, contextMetricJSON(fact))
+	events := make([]agentcontext.EventFact, 0, len(state.Events))
+	for _, event := range state.Events {
+		events = append(events, agentcontext.EventFact{Type: event.Type, Seq: int64(event.Seq), Payload: contextMetricJSON(event.Payload)})
 	}
-	return agentcontext.FallbackCheckpoint(facts)
+	checkpoint, err := agentcontext.FallbackFromEvents(facts, events, pendingTurns)
+	if err != nil {
+		panic(err)
+	}
+	return checkpoint
 }
-func cloudAgentBoundCheckpoint(checkpoint agentcontext.Checkpoint) agentcontext.Checkpoint {
-	return agentcontext.BoundCheckpoint(checkpoint)
-}
+
+var cloudAgentBoundCheckpoint = agentcontext.BoundCheckpoint
+
 func (s *Host) completeCloudAgentContextFallback(run *model.CloudAgentExecution, state *cloudAgentRuntime, reason string) error {
 	checkpoint := cloudAgentFallbackCheckpoint(state)
-	if state.ContextCompaction != nil {
-		checkpoint.CompactedTurnCount = state.ContextCompaction.TurnCount
-	}
 	return s.persistCloudAgentContextCheckpoint(run, state, checkpoint, "fallback", reason)
 }
 func (s *Host) persistCloudAgentContextCheckpoint(run *model.CloudAgentExecution, state *cloudAgentRuntime, checkpoint agentcontext.Checkpoint, mode, reason string) error {
@@ -133,7 +141,6 @@ func (s *Host) finalizeCloudAgentInterruptedCompaction(run *model.CloudAgentExec
 		return nil
 	}
 	checkpoint := cloudAgentFallbackCheckpoint(state)
-	checkpoint.CompactedTurnCount = state.ContextCompaction.TurnCount
 	return s.writeCloudAgentContextCheckpoint(run, state, checkpoint, "fallback", reason, true)
 }
 func (s *Host) writeCloudAgentContextCheckpoint(run *model.CloudAgentExecution, state *cloudAgentRuntime, checkpoint agentcontext.Checkpoint, mode, reason string, keepTerminal bool) error {
@@ -143,69 +150,44 @@ func (s *Host) writeCloudAgentContextCheckpoint(run *model.CloudAgentExecution, 
 	})
 }
 func applyCloudAgentContextCheckpoint(runID string, current *model.CloudAgentExecution, state *cloudAgentRuntime, checkpoint agentcontext.Checkpoint, mode, reason string, keepTerminal bool) error {
-	facts := agentcontext.CheckpointTransitionFacts{Checkpoint: checkpoint, Mode: mode, Messages: cloudAgentHistoryMessages(state.Canonical.Messages), CurrentStatus: current.Status, KeepTerminal: keepTerminal}
+	facts := agentcontext.CheckpointTransitionFacts{Checkpoint: checkpoint, Mode: mode, CurrentStatus: current.Status, KeepTerminal: keepTerminal}
 	if pending := state.ContextCompaction; pending != nil {
 		facts.Pending = true
 		facts.Resume = pending.Resume
 		facts.PiOperationID = pending.PiOperationID
 		facts.FirstKeptIndex = pending.PiFirstKeptIndex
 	}
-	transition, err := agentcontext.PlanCheckpoint(facts)
+	projection, err := agentcontext.ProjectCheckpoint(agentcontext.CheckpointProjectionFacts{
+		Transition: facts, Messages: mediaDecode[[]json.RawMessage](contextMetricJSON(state.Canonical.Messages), nil), Reason: reason,
+	})
 	if err != nil {
 		return fmt.Errorf("%w: %v", errCloudAgentCheckpoint, err)
 	}
+	transition := projection.Transition
 	checkpoint = transition.Checkpoint
-	history := transition.History
-	turnsBefore := cloudAgentConversationTurnCount(state.Canonical.Messages)
-	beforeMessages := len(state.Canonical.Messages)
-	beforeRaw, _ := json.Marshal(state.Canonical.Messages)
-	beforeBytes, beforeTokens := len(beforeRaw), estimateCloudAgentTokens(beforeRaw)
-	var nativeTail []map[string]any
-	if transition.NativeTail {
-		nativeTail = append(make([]map[string]any, 0), state.Canonical.Messages[transition.TailIndex:]...)
-	}
 	state.ContextCheckpoint = &checkpoint
-	state.TextHistory = history
-	state.HistoryIncludesCurrent = true
-	state.Canonical.Messages = make([]map[string]any, 0, len(history))
-	for _, message := range history {
-		entry := map[string]any{"role": message.Role, "content": message.Content}
-		if message.AgentContextSource != "" {
-			entry[cloudAgentContextSourceKey] = message.AgentContextSource
+	state.TextHistory = projection.TextHistory
+	state.HistoryIncludesCurrent = projection.HistoryIncludesCurrent
+	original := state.Canonical.Messages
+	state.Canonical.Messages = make([]map[string]any, len(projection.Messages))
+	for index, message := range projection.Messages {
+		if transition.NativeTail && index >= 2 {
+			break
 		}
-		state.Canonical.Messages = append(state.Canonical.Messages, entry)
+		state.Canonical.Messages[index] = contextMetricResult(message, nil)
 	}
-	if nativeTail != nil {
-		state.Canonical.Messages = append(state.Canonical.Messages[:2], nativeTail...)
+	if transition.NativeTail {
+		state.Canonical.Messages = append(state.Canonical.Messages[:2:2], original[transition.TailIndex:]...)
 	}
-	afterMessages := make([]map[string]any, 0, len(history))
-	for _, message := range history {
-		afterMessages = append(afterMessages, map[string]any{"role": message.Role, "content": message.Content})
-	}
-	if nativeTail != nil {
-		afterMessages = state.Canonical.Messages
-	}
-	afterRaw, _ := json.Marshal(afterMessages)
-	afterBytes, afterTokens := len(afterRaw), estimateCloudAgentTokens(afterRaw)
 	state.SkillReads = nil
 	state.ActiveTaskID, state.ActiveTextDraft = "", ""
-	resume := transition.Resume
 	state.ContextCompaction = nil
 	state.ContextCompactionCount += transition.CountIncrement
 	current.Status = transition.Status
 	state.TokenAnchor = nil
-	retainedTurns, droppedTurns := transition.RetainedTurns, transition.DroppedTurns
-	state.event(runID, "context_transition", map[string]any{
-		"kind": "semantic_compaction", "reason": kernel.FirstNonEmpty(reason, "semantic_compaction"),
-		"before": map[string]any{"sourceBytes": beforeBytes, "estimatedTokens": beforeTokens, "historyMessages": beforeMessages, "turns": turnsBefore},
-		"after":  map[string]any{"sourceBytes": afterBytes, "estimatedTokens": afterTokens, "historyMessages": len(history), "turns": retainedTurns},
-	})
-	payload := map[string]any{"mode": mode, "resume": resume, "compactedTurnCount": checkpoint.CompactedTurnCount,
-		"historyMessages": len(history), "droppedTurns": droppedTurns}
-	if reason != "" {
-		payload["reason"] = reason
+	for _, event := range projection.Events {
+		state.event(runID, event.Type, contextMetricResult(event.Payload, nil))
 	}
-	state.event(runID, "context_compacted", payload)
 	return cloudAgentSave(current, state)
 }
 

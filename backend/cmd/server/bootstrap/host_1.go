@@ -5,8 +5,10 @@ import (
 
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
+	"yingce/backend/internal/agent/watchdog"
 
 	taskruntime "yingce/backend/internal/task/runtime"
 
@@ -86,9 +88,15 @@ func (s *Host) StartWorker() {
 	for _, start := range s.domainWorkerStarters {
 		start()
 	}
-	s.startAgentToolOperations()
-	s.startAgentMessages()
-	s.startAgentWatchdog()
+	if err := s.AgentOperationsRuntime.Start(); err != nil {
+		slog.Error("agent tools start failed", "error", err)
+	}
+	if err := s.AgentMessageRuntime.Start(); err != nil {
+		slog.Error("agent messages start failed", "error", err)
+	}
+	if err := watchdog.Start(s.WorkerRuntime(), watchdog.Binding{Retired: s.SweepRetiredSubagentRuns, Recoveries: s.SweepWorkerRecoveries, Stalled: s.SweepStalledPiAgentRuns, Unclaimed: s.SweepUnclaimedPiAgentRuns, Generations: s.SettlePendingCloudAgentGenerations, Cleanups: s.DrainPendingPiAgentCleanups}); err != nil {
+		slog.Error("agent watchdog start failed", "error", err)
+	}
 	_ = ctx
 }
 

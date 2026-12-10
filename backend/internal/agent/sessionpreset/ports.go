@@ -28,6 +28,12 @@ type Programs interface {
 	AppendCommand(source, command string) (string, error)
 }
 
+// SnapshotFreezer validates immutable package versions and aggregate capacity.
+// Recipe orchestration does not need the session skill service's other methods.
+type SnapshotFreezer interface {
+	Freeze(userID string, selections []skills.SkillSelectionItem) ([]sessionskill.Snapshot, error)
+}
+
 // Engine owns recipe rules. The three ports expose frozen files, the existing
 // tool compiler and business program composition; no aggregate runtime crosses.
 type Engine struct {

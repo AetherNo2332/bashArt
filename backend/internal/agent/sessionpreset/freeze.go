@@ -62,11 +62,11 @@ func selections(snapshots []sessionskill.Snapshot) []skills.SkillSelectionItem {
 
 // Freeze runs recipe resolution then validates newly mounted source versions
 // through the same immutable package and aggregate capacity authority.
-func (e *Engine) Freeze(skillsPort *sessionskill.Service, userID, parentID string, req *runtime.CloudAgentRequest, current, extra []sessionskill.Snapshot) ([]sessionskill.Snapshot, error) {
+func (e *Engine) Freeze(skillsPort SnapshotFreezer, userID, parentID string, req *runtime.CloudAgentRequest, current, extra []sessionskill.Snapshot) ([]sessionskill.Snapshot, error) {
 	if err := e.available(); err != nil {
 		return nil, err
 	}
-	if req == nil || skillsPort == nil {
+	if req == nil || missing(skillsPort) {
 		return nil, ErrUnavailable
 	}
 	lookup := mergeLookup(current, extra)
@@ -95,8 +95,8 @@ func (e *Engine) Freeze(skillsPort *sessionskill.Service, userID, parentID strin
 	return result, nil
 }
 
-func (e *Engine) MountSources(skillsPort *sessionskill.Service, userID string, current, lookup []sessionskill.Snapshot, ids []string) ([]sessionskill.Snapshot, error) {
-	if skillsPort == nil {
+func (e *Engine) MountSources(skillsPort SnapshotFreezer, userID string, current, lookup []sessionskill.Snapshot, ids []string) ([]sessionskill.Snapshot, error) {
+	if missing(skillsPort) {
 		return nil, ErrUnavailable
 	}
 	result, appended, err := mountSources(current, lookup, ids)

@@ -48,7 +48,8 @@ func cloudAgentHandleCanvasPreflight(repo *repository.Repository, userID string,
 }
 
 func (s *Host) cloudAgentPrewarmExecute(userID string, req CloudAgentRequest, program string, items []CloudAgentPrewarmTool, strict bool, skills []cloudAgentSkill) ([]map[string]any, map[string]cloudAgentCachedToolResult, *cloudAgentCanvasReadLedger, error) {
-	reader := &cloudAgentPrewarmReader{service: s, userID: userID, request: req, current: &cloudAgentRuntime{RuntimeRunID: "prewarm", SkillRuntimeMode: cloudAgentSkillRuntimeNative, Request: req, Skills: skills, Decisions: map[string]string{}}}
+	host := &cloudAgentPrewarmReader{service: s, userID: userID, request: req, current: &cloudAgentRuntime{RuntimeRunID: "prewarm", SkillRuntimeMode: cloudAgentSkillRuntimeNative, Request: req, Skills: skills, Decisions: map[string]string{}}}
+	reader := host.stagedReader()
 	entries, err := sessionprewarm.Execute(reader, runops.PrewarmCompiler{}, program, items, strict)
 	if err != nil {
 		return nil, nil, nil, err
@@ -70,7 +71,7 @@ func (s *Host) cloudAgentPrewarmExecute(userID string, req CloudAgentRequest, pr
 		}
 		results = append(results, result)
 	}
-	return results, reader.current.ToolReadResults, reader.current.CanvasRead, nil
+	return results, reader.Current.ToolReadResults, reader.Current.CanvasRead, nil
 }
 
 type cloudAgentPrewarmReader struct {
@@ -80,48 +81,34 @@ type cloudAgentPrewarmReader struct {
 	current *cloudAgentRuntime
 }
 
-type cloudAgentPrewarmAttempt struct {
-	reader   *cloudAgentPrewarmReader
-	next     *cloudAgentRuntime
-	result   any
-	outcomes []cloudAgentCanvasOpOutcome
-	err      error
-}
-
-func (a *cloudAgentPrewarmAttempt) Result() (json.RawMessage, error) {
-	return sessionprewarm.Marshal(a.result)
-}
-
-func (a *cloudAgentPrewarmAttempt) Failure(program string) error {
-	return runops.PrewarmFailure(program, a.outcomes, a.err)
-}
-
-func (a *cloudAgentPrewarmAttempt) Commit() { a.reader.current = a.next }
-
-func (r *cloudAgentPrewarmReader) SafeError(err error) string { return cloudAgentSafeToolError(err) }
-
-func (r *cloudAgentPrewarmReader) Read(item CloudAgentPrewarmTool, id string) (sessionprewarm.Attempt, error) {
-	attempt := &cloudAgentPrewarmAttempt{reader: r, next: &cloudAgentRuntime{}}
-	raw, err := json.Marshal(r.current)
-	if err != nil {
-		attempt.err = err
-		return attempt, err
+func (r *cloudAgentPrewarmReader) stagedReader() *sessionprewarm.StagedReader[*cloudAgentRuntime] {
+	return &sessionprewarm.StagedReader[*cloudAgentRuntime]{Current: r.current,
+		Clone: func(current *cloudAgentRuntime) (*cloudAgentRuntime, error) {
+			raw, err := json.Marshal(current)
+			if err != nil {
+				return nil, err
+			}
+			next := &cloudAgentRuntime{}
+			if err := json.Unmarshal(raw, next); err != nil {
+				return nil, err
+			}
+			next.Request.ReadOnlyProfile, next.Request.PrewarmItems = current.Request.ReadOnlyProfile, current.Request.PrewarmItems
+			return next, nil
+		},
+		Execute: func(next *cloudAgentRuntime, item CloudAgentPrewarmTool, id string) (sessionprewarm.StagedRead, error) {
+			call := cloudAgentCall{ID: id}
+			call.Function.Name, call.Function.Arguments = item.Tool, item.Arguments
+			var result any
+			var outcomes []cloudAgentCanvasOpOutcome
+			var err error
+			if item.Tool == "canvas" {
+				result, outcomes, err = r.readProgram(next, call)
+			} else {
+				result, err = cloudAgentReadToolCached(r.service.repo, r.userID, next, call, r.service)
+			}
+			return sessionprewarm.StagedRead{Result: func() (json.RawMessage, error) { return sessionprewarm.Marshal(result) }, Failure: func(program string) error { return runops.PrewarmFailure(program, outcomes, err) }}, err
+		}, CloneFailure: func(program string, err error) error { return runops.PrewarmFailure(program, nil, err) }, ProjectError: cloudAgentSafeToolError,
 	}
-	if err := json.Unmarshal(raw, attempt.next); err != nil {
-		attempt.err = err
-		return attempt, err
-	}
-	attempt.next.Request.ReadOnlyProfile = r.current.Request.ReadOnlyProfile
-	attempt.next.Request.PrewarmItems = r.current.Request.PrewarmItems
-	call := cloudAgentCall{ID: id}
-	call.Function.Name = item.Tool
-	call.Function.Arguments = item.Arguments
-	if item.Tool == "canvas" {
-		attempt.result, attempt.outcomes, attempt.err = r.readProgram(attempt.next, call)
-	} else {
-		attempt.result, attempt.err = cloudAgentReadToolCached(r.service.repo, r.userID, attempt.next, call, r.service)
-	}
-	return attempt, attempt.err
 }
 
 func (r *cloudAgentPrewarmReader) readProgram(state *cloudAgentRuntime, call cloudAgentCall) (any, []cloudAgentCanvasOpOutcome, error) {

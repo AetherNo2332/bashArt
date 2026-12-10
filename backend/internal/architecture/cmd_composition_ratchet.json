@@ -192,11 +192,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/cloud_agent_context_budget.go:func:cloudAgentAskUser:var:decoded:struct:1:cmd_god_struct",
-      "max": 13,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/cloud_agent_context_compaction.go:type:cloudAgentContextCompaction:struct:1:cmd_god_struct",
       "max": 20,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -407,11 +402,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_arguments.go:cmd_mixed_domains",
-      "max": 2,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/cloud_agent_pi_checkpoint.go:boundary:Host.piApplyCheckpointToState",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -433,11 +423,6 @@
     },
     {
       "id": "cmd/server/bootstrap/cloud_agent_pi_checkpoint.go:boundary:piAppendCheckpointSession",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_checkpoint.go:boundary:piReplayMessageCheckpoint",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -469,11 +454,6 @@
     {
       "id": "cmd/server/bootstrap/cloud_agent_pi_historical_images.go:boundary:cloudAgentMediaBatchPrepared",
       "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_historical_images.go:type:cloudAgentMediaBatchItem:struct:1:cmd_god_struct",
-      "max": 15,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -652,11 +632,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_skill_file.go:boundary:piSkillBudgetHost",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/cloud_agent_pi_skill_file.go:boundary:piSkillReadHost",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -778,11 +753,6 @@
     },
     {
       "id": "cmd/server/bootstrap/cloud_agent_preflight.go:boundary:cloudAgentMutationRecorder",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_preflight.go:boundary:cloudAgentPrewarmAttempt",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -3558,7 +3528,7 @@
     },
     {
       "id": "cmd/server/bootstrap:receiver:Host:cmd_receiver_methods",
-      "max": 475,
+      "max": 457,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -3589,11 +3559,6 @@
     {
       "id": "cmd/server/bootstrap:receiver:cloudAgentRuntime:cmd_receiver_methods",
       "max": 24,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:cloudAgentSchemaHost:cmd_receiver_methods",
-      "max": 9,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {

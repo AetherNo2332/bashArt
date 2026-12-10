@@ -81,45 +81,37 @@ func piSkillFileTarget(state *cloudAgentRuntime, nativeName, path string) (*clou
 	return nil, nil, pi.ErrRuntimeUnavailable
 }
 
-type piSkillBudgetHost struct {
-	service *Host
-	run     *model.CloudAgentExecution
-	state   *cloudAgentRuntime
-}
-
-func (h piSkillBudgetHost) Limits() error {
-	limits, err := h.service.cloudAgentStepLimits()
+func (s *Host) piChargeSkillReadBudget(userID, runID string, run *model.CloudAgentExecution, state *cloudAgentRuntime, skill *cloudAgentSkill, path string, request PiSkillFileRequest) error {
+	limits, err := s.cloudAgentStepLimits()
 	if err != nil {
 		return err
 	}
-	h.state.CallLimits = limits.CallLimits
-	return nil
-}
-func (h piSkillBudgetHost) Seen(key string) bool { return h.state.NativeReadBudgetKeys[key] }
-func (h piSkillBudgetHost) Exhausted() error {
-	if h.state.ReadToolCalls < h.state.callLimits().ReadCallsPerRun {
-		return nil
-	}
-	budgetErr := &cloudAgentReadLoopError{ToolName: "read", Count: h.state.ReadToolCalls + 1, Budget: true}
-	if err := h.service.failCloudAgent(h.run, h.state, budgetErr.Error()); err != nil {
+	state.CallLimits = limits.CallLimits
+	checkpoint, err := piStateCheckpoint(state)
+	if err != nil {
 		return err
 	}
-	return kernel.Forbidden(budgetErr.Error())
-}
-func (h piSkillBudgetHost) Charge(key string) {
-	h.state.ReadToolCalls++
-	if h.state.NativeReadBudgetKeys == nil {
-		h.state.NativeReadBudgetKeys = map[string]bool{}
+	key := pi.SkillReadBudgetKey(state.LastStepTaskID, skill.NativeName, path, request)
+	next, charged, err := pi.ChargeSkillCheckpoint(checkpoint, key, state.callLimits().ReadCallsPerRun)
+	if err != nil {
+		if _, exhausted := err.(*pi.SkillReadBudgetExhausted); !exhausted {
+			return err
+		}
+		budgetErr := &cloudAgentReadLoopError{ToolName: "read", Count: state.ReadToolCalls + 1, Budget: true}
+		if err := s.failCloudAgent(run, state, budgetErr.Error()); err != nil {
+			return err
+		}
+		return kernel.Forbidden(budgetErr.Error())
 	}
-	h.state.NativeReadBudgetKeys[key] = true
-}
-func (h piSkillBudgetHost) Save() error {
-	return h.service.repo.MutateCloudAgent(h.run.UserID, h.run.ID, h.run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-		return cloudAgentSave(current, h.state)
+	if !charged {
+		return nil
+	}
+	if err := piAdoptCheckpoint(next, piCheckpointTarget("readToolCalls", &state.ReadToolCalls), piCheckpointTarget("nativeReadBudgetKeys", &state.NativeReadBudgetKeys)); err != nil {
+		return err
+	}
+	return s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		return cloudAgentSave(current, state)
 	})
-}
-func (s *Host) piChargeSkillReadBudget(userID, runID string, run *model.CloudAgentExecution, state *cloudAgentRuntime, skill *cloudAgentSkill, path string, request PiSkillFileRequest) error {
-	return pi.ChargeSkillRead(piSkillBudgetHost{s, run, state}, pi.SkillReadBudgetKey(state.LastStepTaskID, skill.NativeName, path, request))
 }
 func piSkillFilePage(state *cloudAgentRuntime, skill *cloudAgentSkill, path string, file *skills.SkillPackageFileContent, request PiSkillFileRequest) (*PiSkillReadPage, error) {
 	return pi.MakeSkillReadPage(nativeSkillSelection(*skill), path, pi.FrozenSkillFile{Content: file.Content, SHA256: file.File.SHA256, Size: file.File.Size, Binary: file.Binary}, request, state.readBudget())
@@ -340,11 +332,7 @@ func nativeSkillReadPage(content string, offset, limit int) (PiSkillReadPage, er
 }
 func cloudAgentReferenceContractNotes() []string { return canvasruntime.ReferenceContractNotes() }
 func cloudAgentNodeTypesFiltered(nodeType string) (map[string]any, error) {
-	raw, err := json.Marshal(cloudAgentNodeTypes())
-	if err != nil {
-		return nil, err
-	}
-	raw, err = canvasruntime.NodeTypesFiltered(raw, nodeType)
+	raw, err := canvasruntime.NodeTypesFiltered(canvasruntime.NodeTypes(), nodeType)
 	if err != nil {
 		return nil, err
 	}

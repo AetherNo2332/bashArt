@@ -4,9 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"maps"
-	"strings"
 	"yingce/backend/internal/agent/pi"
+	agentvision "yingce/backend/internal/agent/vision"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/model"
@@ -172,20 +171,13 @@ func (s *Host) piProjectVisionTail(run *model.CloudAgentExecution, state *cloudA
 			}
 			state.VisionProjectedGroups = consumed
 			state.VisionProjectedImages = nil
-			if len(notes) > 0 {
-				canonical.Messages = appendVisionRuntimeData(canonical.Messages, "【本次图片交付】"+strings.Join(notes, "\n"))
+			projected, err := agentvision.AppendDeliveryMessages(mediaJSON(canonical.Messages), mediaJSON(batch), notes)
+			if err != nil {
+				return err
 			}
-			if len(batch) > 0 {
-				for index, item := range batch {
-					state.VisionProjectedImages = append(state.VisionProjectedImages, cloudAgentVisionDelivery{
-						NodeID: stringField(item.Receipt, "nodeId"), SHA256: item.ResourceSHA, Signature: stringField(item.Receipt, "contentSignature"),
-					})
-					batch[index].Receipt = maps.Clone(item.Receipt)
-					delete(batch[index].Receipt, "imagePending")
-					batch[index].Receipt["imageAttached"] = true
-					batch[index].Receipt["note"] = "本次已附送此图。观察后可提交 nodeId、sha256 和 summary 保存摘要。"
-				}
-				canonical.Messages = appendVisionRuntimeData(canonical.Messages, cloudAgentImageContentParts(batch...))
+			canonical.Messages = applyCloudAgentVisionProjection(canonical.Messages, agentvision.MessageProjection{AppendMessages: projected.AppendMessages}, nil)
+			for _, delivery := range projected.Deliveries {
+				state.VisionProjectedImages = append(state.VisionProjectedImages, cloudAgentVisionDelivery{NodeID: delivery.NodeID, SHA256: delivery.SHA256, Signature: delivery.Signature})
 			}
 			return nil
 		},
@@ -204,12 +196,6 @@ func cloudAgentVisionNodesFromDoc(doc map[string]any) map[string]map[string]any 
 		nodes[stringField(node, "id")] = node
 	}
 	return nodes
-}
-
-func appendVisionRuntimeData(messages []map[string]any, content any) []map[string]any {
-	return append(messages[:len(messages):len(messages)], map[string]any{
-		"role": "user", "content": content, cloudAgentContextSourceKey: "runtime",
-	})
 }
 
 func (s *Host) verifyPiVisionGroup(userID, projectID string, group cloudAgentVisionGroup, nodes map[string]map[string]any, maxBytes int64, state *cloudAgentRuntime) string {
@@ -327,33 +313,6 @@ func (s *Host) advanceCloudAgentMediaBatchControl(run *model.CloudAgentExecution
 	if s == nil || s.AgentMedia == nil || run == nil || state == nil {
 		return mediaflow.ErrUnavailable
 	}
-	persisted, err := cloudAgentDecode(run)
-	if err != nil {
-		return err
-	}
-	if cloudAgentHasCall(state.Calls, call.ID) && !cloudAgentHasCall(persisted.Calls, call.ID) {
-		if err := s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-			fresh, decodeErr := cloudAgentDecode(current)
-			if decodeErr != nil {
-				return decodeErr
-			}
-			fresh.Calls = append([]cloudAgentCall(nil), state.Calls...)
-			fresh.CallIndex = state.CallIndex
-			fresh.PiToolBatchTaskID = state.PiToolBatchTaskID
-			return cloudAgentSave(current, &fresh)
-		}); err != nil {
-			return err
-		}
-		run, err = s.repo.CloudAgent(run.UserID, run.ID)
-		if err != nil {
-			return err
-		}
-		persisted, err = cloudAgentDecode(run)
-		if err != nil {
-			return err
-		}
-		*state = persisted
-	}
 	snapshot, err := s.AgentMediaSnapshot(run)
 	if err != nil {
 		return err
@@ -362,8 +321,11 @@ func (s *Host) advanceCloudAgentMediaBatchControl(run *model.CloudAgentExecution
 	if err != nil {
 		return err
 	}
-	snapshot.Checkpoint = checkpoint
-	controlErr := s.AgentMedia.ControlBatch(snapshot, call)
+	dispatch, err := mediaflow.DispatchFromCheckpoint(checkpoint)
+	if err != nil {
+		return err
+	}
+	controlErr := s.AgentMedia.ControlBatchWithDispatch(snapshot, call, dispatch)
 	latest, readErr := s.repo.CloudAgent(run.UserID, run.ID)
 	if readErr == nil {
 		decoded, decodeErr := cloudAgentDecode(latest)

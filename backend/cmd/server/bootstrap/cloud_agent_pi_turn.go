@@ -3,17 +3,15 @@ package bootstrap
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"yingce/backend/internal/agent/pi"
-	"yingce/backend/internal/agent/sessiontools"
-	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	agentvision "yingce/backend/internal/agent/vision"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	commandplan "yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
-	"yingce/backend/internal/provider"
 	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
 )
@@ -210,17 +208,32 @@ func (h piFailureCommitHost) Facts() pi.FailureFacts {
 	return pi.FailureFacts{ContextOverflow: piModelTaskContextOverflow(h.task), TruncatedArguments: cloudAgentTruncatedToolArguments(h.task), EmptyOutput: cloudAgentEmptyModelOutput(h.task), StreamStalled: cloudAgentStreamStalled(h.task), TruncatedNudge: pi.AssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextTruncatedArguments})["content"]), EmptyNudge: pi.AssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextEmptyOutput})["content"]), StallNudge: pi.AssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextStreamStalled})["content"])}
 }
 func (h piFailureCommitHost) Recover(retry pi.FailureRetry, decision PiTurnDecision, clearActive bool) error {
-	h.state.EmptyOutputNudged, h.state.EmptyOutputEscalated, h.state.StreamStallRetried = retry.EmptyNudged, retry.EmptyEscalated, retry.StallRetried
-	h.state.ForceThinkingOff, h.state.BoostStepOutputBudget = retry.ForceThinkingOff, retry.BoostOutput
-	h.state.PiModelFailureTaskID, h.state.PiModelFailureNudge = h.taskID, decision.Nudge
-	if decision.Status != "continue" {
-		return nil
+	checkpoint, err := piStateCheckpoint(h.state)
+	if err != nil {
+		return err
 	}
-	if clearActive {
-		h.state.ActiveTaskID, h.state.PiModelStepFingerprint = "", ""
+	next, err := pi.ApplyFailureRecovery(checkpoint, h.taskID, retry, decision, clearActive)
+	if err != nil {
+		return err
 	}
-	h.state.Calls, h.state.CallIndex = nil, 0
-	h.state.event(h.runID, "model_failure_recovered", map[string]any{"text": decision.Nudge, "reason": decision.Reason, "taskId": h.taskID})
+	fields := []piCheckpointField{
+		piCheckpointTarget("emptyOutputNudged", &h.state.EmptyOutputNudged), piCheckpointTarget("emptyOutputEscalated", &h.state.EmptyOutputEscalated),
+		piCheckpointTarget("streamStallRetried", &h.state.StreamStallRetried), piCheckpointTarget("forceThinkingOff", &h.state.ForceThinkingOff),
+		piCheckpointTarget("boostStepOutputBudget", &h.state.BoostStepOutputBudget), piCheckpointTarget("piModelFailureTaskId", &h.state.PiModelFailureTaskID),
+		piCheckpointTarget("piModelFailureNudge", &h.state.PiModelFailureNudge),
+	}
+	if decision.Status == "continue" {
+		fields = append(fields, piCheckpointTarget("calls", &h.state.Calls), piCheckpointTarget("callIndex", &h.state.CallIndex))
+		if clearActive {
+			fields = append(fields, piCheckpointTarget("activeTaskId", &h.state.ActiveTaskID), piCheckpointTarget("piModelStepFingerprint", &h.state.PiModelStepFingerprint))
+		}
+	}
+	if err := piAdoptCheckpoint(next, fields...); err != nil {
+		return err
+	}
+	if decision.Status == "continue" {
+		h.state.event(h.runID, "model_failure_recovered", map[string]any{"text": decision.Nudge, "reason": decision.Reason, "taskId": h.taskID})
+	}
 	return nil
 }
 func (h piFailureCommitHost) Fail() error {
@@ -272,9 +285,6 @@ func (s *Host) PiModelStepAck(userID, runID, owner, taskID string) error {
 		return cloudAgentSave(current, &state)
 	})
 }
-func samePiFailure(recorded, taskError string) bool {
-	return pi.SameFailure(recorded, taskError)
-}
 func decodeCloudAgentVisionCache(node map[string]any) (*cloudAgentVisionCache, bool) {
 	raw, err := json.Marshal(node)
 	if err != nil {
@@ -313,10 +323,6 @@ func (s *Host) persistCloudAgentVisionCache(repo *repository.Repository, userID,
 }
 
 var errCloudAgentImageInspectionBudget = mediaflow.ErrInspectionBudget
-
-func cloudAgentImageInspectionCacheKey(nodeID, storageKey string, revision int64) string {
-	return provider.VisionInspectionCacheKey(nodeID, storageKey, revision)
-}
 
 const cloudAgentImageInspectionBudgetMessage = "本轮识图调用已达到安全上限（额度按画布图片节点数动态分配），为避免继续消耗模型额度，本轮已停止。请减少重复识图后重新发起。"
 
@@ -376,58 +382,15 @@ func (state *cloudAgentRuntime) noteCanvasImageAttachment(nodeID, signature stri
 	}
 	state.cloudAgentNoteImageDelivery(nodeID)
 }
-func cloudAgentReceiptNodeID(text string) string {
-	if receipt := cloudAgentImageReceipt(text); receipt != nil {
-		return stringValue(receipt["nodeId"])
-	}
-	const marker = `{"nodeId":"`
-	index := strings.Index(text, marker)
-	if index < 0 {
-		return ""
-	}
-	rest := text[index+len(marker):]
-	end := strings.Index(rest, `"`)
-	if end <= 0 {
-		return ""
-	}
-	return rest[:end]
-}
 func deliveredImageSHA256(canonical canonicalAgentRequest) map[string]string {
-	result := map[string]string{}
-	for _, message := range canonical.Messages {
-		if stringField(message, "role") != "user" {
-			continue
-		}
-		parts, _ := message["content"].([]any)
-		var receipt map[string]any
-		for _, raw := range parts {
-			part, _ := raw.(map[string]any)
-			switch stringField(part, "type") {
-			case "text":
-				receipt = cloudAgentImageReceipt(stringField(part, "text"))
-			case "image_url":
-				if nodeID, sha := stringValue(receipt["nodeId"]), stringValue(receipt["sha256"]); nodeID != "" && cloudAgentSHA256(sha) {
-					result[nodeID] = sha
-				}
-				receipt = nil
-			}
-		}
+	result, err := agentvision.DeliveredImageSHA256(mediaJSON(canonical.Messages))
+	if err != nil {
+		panic(err)
 	}
 	return result
 }
 func cloudAgentImageContentParts(inspections ...cloudAgentImageInspection) []any {
-	parts := make([]any, 0, len(inspections)*2)
-	for index, inspection := range inspections {
-		receipt, err := json.Marshal(inspection.Receipt)
-		if err != nil {
-			receipt = []byte(`{"nodeId":""}`)
-		}
-		parts = append(parts,
-			map[string]any{"type": "text", "text": provider.VisionImageCaption(index) + string(receipt)},
-			map[string]any{"type": "image_url", "image_url": map[string]any{"url": inspection.ImageURL}},
-		)
-	}
-	return parts
+	return mediaDecode[[]any](agentvision.ContentParts(mediaJSON(inspections)))
 }
 func (s *Host) executeCloudAgentMediaCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
 	if cloudAgentLegacyBlockingMedia(state) {
@@ -474,95 +437,149 @@ func recordTaskWritebackDiagnostic(task *model.Task, nodeID, outcome, reason str
 	taskmod.RecordWritebackDiagnostic(task, nodeID, outcome, reason, cause, cloudAgentSafeToolError)
 }
 func (s *Host) routeCloudAgentToolCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool) error {
-	var preview cloudAgentApprovalPreview
-	hasPreview := false
-	if call.Function.Name == "plan_update" {
-		preview, hasPreview = cloudAgentPlanApprovalPreview(call)
-	}
-	route := sessiontools.SelectRoute(sessiontools.RouteFacts{
-		Allowed: allowed, Name: call.Function.Name,
-		DirectorReadOnlyWrite: cloudAgentReadOnlyDirectorWrite(state, call), CanvasReadOnlyWrite: cloudAgentReadOnlyCanvasWrite(state, call),
-		Write: cloudAgentWriteCall(call), RequestApproval: state.Request.PermissionMode == "request_approval",
-		Destructive: cloudAgentCanvasCommandDestructiveCall(call), HasApproval: state.Approval != nil,
-		FirstPlanApproval: call.Function.Name == "plan_update" && cloudAgentPlanRequiresFirstApproval(state, call), PlanPreview: hasPreview,
+	return runops.RouteTool(call, canvasToolRouteScope(state, allowed), runops.ToolRoutePorts{
+		Receipt:       func(err error) error { return s.recordCloudAgentToolReceipt(run, state, call, nil, err) },
+		Storyboard:    func() error { return s.executeCloudAgentStoryboard(run, state, call) },
+		WriteApproval: func() error { return s.requestCloudAgentWriteApproval(run, state, call) },
+		PlanApproval: func(preview cloudAgentApprovalPreview) error {
+			return s.requestCloudAgentPlanApproval(run, state, call, preview)
+		},
+		MediaBatch:      func() error { return s.advanceCloudAgentMediaBatchControl(run, state, call) },
+		Media:           func() error { return s.executeCloudAgentMediaCall(run, state, call) },
+		DirectorPreview: func() error { return s.startCloudAgentDirectorPreview(run, state, call) },
+		Checkpoint:      func(allowed bool) error { return s.checkpointCloudAgentToolCall(run, state, call, allowed) },
 	})
-	switch route {
-	case sessiontools.RouteDirectorReadOnly:
-		return s.recordCloudAgentToolReceipt(run, state, call, nil, kernel.Forbidden("只读模式下 director 只允许 action=read"))
-	case sessiontools.RouteCanvasReadOnly:
-		return s.recordCloudAgentToolReceipt(run, state, call, nil, cloudAgentCanvasCommandReadOnlyError(call))
-	case sessiontools.RouteStoryboard:
-		return s.executeCloudAgentStoryboard(run, state, call)
-	case sessiontools.RouteWriteApproval:
-		return s.requestCloudAgentWriteApproval(run, state, call)
-	case sessiontools.RoutePlanApproval:
-		return s.requestCloudAgentPlanApproval(run, state, call, preview)
-	default:
-		return s.executeCloudAgentAdmittedToolCall(run, state, call, allowed)
-	}
 }
-func (s *Host) executeCloudAgentAdmittedToolCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool) error {
-	route := sessiontools.AdmittedRoute(sessiontools.RouteFacts{Allowed: allowed, Name: call.Function.Name,
-		Approved: state.Approval != nil && state.Approval.Decision == "approve", Write: cloudAgentWriteCall(call),
-		DirectorPreview: call.Function.Name == cloudAgentDirectorTool && cloudAgentDirectorPreviewAction(call)})
-	switch route {
-	case sessiontools.RouteMediaBatch:
-		return s.advanceCloudAgentMediaBatchControl(run, state, call)
-	case sessiontools.RouteMedia:
-		return s.executeCloudAgentMediaCall(run, state, call)
-	case sessiontools.RouteDirectorPreview:
-		return s.startCloudAgentDirectorPreview(run, state, call)
-	default:
-		return s.checkpointCloudAgentToolCall(run, state, call, allowed)
+func canvasToolRouteScope(state *cloudAgentRuntime, allowed bool) runops.ToolRouteScope {
+	scope := runops.ToolRouteScope{Allowed: allowed, ReadOnly: cloudAgentRunReadOnly(state), PlanReadOnly: state.Request.ReadOnlyProfile,
+		HasApproval: state.Approval != nil, PermissionMode: state.Request.PermissionMode, PlanItems: len(state.Plan)}
+	if state.Approval != nil {
+		scope.ApprovalDecision = state.Approval.Decision
 	}
+	return scope
 }
 func (s *Host) requestCloudAgentPlanApproval(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, preview cloudAgentApprovalPreview) error {
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-		approvalID := fmt.Sprintf("%s-%d-%d", run.ID, state.Step, state.CallIndex)
-		state.Approval = &cloudAgentApproval{ID: approvalID, Call: call, CallHash: cloudAgentApprovalCallHash(call), Preview: preview}
-		current.Status = "waiting_approval"
-		state.event(run.ID, "approval_requested", map[string]any{"approvalId": approvalID, "toolName": call.Function.Name, "arguments": json.RawMessage(call.Function.Arguments), "preview": preview, "text": preview.Description})
+		raw, err := json.Marshal(state)
+		if err != nil {
+			return err
+		}
+		transition, err := runops.RequestPlanApproval(raw, run.ID, state.Step, state.CallIndex, call, preview)
+		if err != nil {
+			return err
+		}
+		if err = cloudAgentApplyCheckpointChanges(state, transition.Changes); err != nil {
+			return err
+		}
+		current.Status = transition.Status
+		state.event(run.ID, transition.Event.Kind, canvasReadPortObject(transition.Event.Payload))
 		return cloudAgentSave(current, state)
 	})
 }
+
+type canvasWriteReads struct {
+	board, ops, history func(cloudAgentCall) (json.RawMessage, error)
+	bind                func(cloudAgentCall, bool) (json.RawMessage, error)
+	director            func(cloudAgentCall) (runops.DirectorWriteResult, error)
+}
+
+func (p canvasWriteReads) BuildBoard(c cloudAgentCall) (json.RawMessage, error) { return p.board(c) }
+func (p canvasWriteReads) Ops(c cloudAgentCall) (json.RawMessage, error)        { return p.ops(c) }
+func (p canvasWriteReads) Bind(c cloudAgentCall, bound bool) (json.RawMessage, error) {
+	return p.bind(c, bound)
+}
+func (p canvasWriteReads) History(c cloudAgentCall) (json.RawMessage, error) { return p.history(c) }
+func (p canvasWriteReads) Director(c cloudAgentCall) (runops.DirectorWriteResult, error) {
+	return p.director(c)
+}
+
+type canvasWriteMutations struct {
+	arrange, table, character, asset func(cloudAgentCall) (json.RawMessage, error)
+	facade                           func(cloudAgentCall) (json.RawMessage, *commandplan.PlanState, error)
+}
+
+func (p canvasWriteMutations) Arrange(c cloudAgentCall) (json.RawMessage, error) { return p.arrange(c) }
+func (p canvasWriteMutations) Table(c cloudAgentCall) (json.RawMessage, error)   { return p.table(c) }
+func (p canvasWriteMutations) Character(c cloudAgentCall) (json.RawMessage, error) {
+	return p.character(c)
+}
+func (p canvasWriteMutations) ShortplayAsset(c cloudAgentCall) (json.RawMessage, error) {
+	return p.asset(c)
+}
+func (p canvasWriteMutations) Facade(c cloudAgentCall) (json.RawMessage, *commandplan.PlanState, error) {
+	return p.facade(c)
+}
+
+type canvasWriteBinding struct {
+	canvasWriteReads
+	canvasWriteMutations
+}
+
+func canvasWriteJSON(value any, err error) (json.RawMessage, error) {
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(value)
+}
+
 func runCloudAgentCanvasWriteTool(tc *cloudAgentToolCheckpoint, repo *repository.Repository, services ...*Host) (outcome cloudAgentToolOutcome, ok bool) {
 	run, state, call, policy := tc.run, tc.state, tc.call, tc.policy
-	models := newCloudAgentNodeModels(firstService(services...), repo, run.UserID)
-	var result any
-	var toolErr error
-	var canvasPlanState *commandplan.PlanState
-	switch canvasruntime.ClassifyWriteTool(call.Function.Name, cloudAgentWriteCall(call)) {
-	case canvasruntime.WriteBuildBoard:
-		result, toolErr = firstService(services...).applyCloudAgentBuildBoard(repo, run.UserID, state.Request.CanvasID, call, policy, cloudAgentCanvasEventRecorder(run.ID, state))
-	case canvasruntime.WriteOps:
-		result, toolErr = firstService(services...).applyCloudAgentCanvasWithContext(repo, run.UserID, state.Request.CanvasID, call, policy, &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: models}, cloudAgentCanvasEventRecorder(run.ID, state))
-	case canvasruntime.WriteBind:
-		result, toolErr = firstService(services...).applyCloudAgentAssetBinding(repo, run.UserID, state.Request.CanvasID, call, policy, cloudAgentCanvasEventRecorder(run.ID, state), state.Context != nil)
-	case canvasruntime.WriteHistory:
-		result, toolErr = firstService(services...).applyCloudAgentHistory(repo, run.UserID, state.Request.CanvasID, run.ID, state, call, policy)
-	case canvasruntime.WriteDirector:
-		var plan *cloudAgentDirectorPlan
-		plan, result, toolErr = firstService(services...).applyCloudAgentDirectorMutation(repo, run.UserID, state.Request.CanvasID, run.ID, call, policy, cloudAgentCanvasEventRecorder(run.ID, state))
-		if toolErr == nil {
-			state.event(run.ID, "director_open", cloudAgentDirectorOpenPayload(state.Request.CanvasID, plan.NodeID, plan.SceneID, plan.ShotID, plan.Args.Action, ""))
-		}
-	case canvasruntime.WriteArrange:
-		result, toolErr = firstService(services...).applyCloudAgentArrangeNodes(repo, run.UserID, state.Request.CanvasID, call, policy, cloudAgentCanvasEventRecorder(run.ID, state))
-	case canvasruntime.WriteTable:
-		result, toolErr = firstService(services...).applyCloudAgentBatchTableMutation(repo, run.UserID, state.Request.CanvasID, call, policy, cloudAgentCanvasEventRecorder(run.ID, state))
-	case canvasruntime.WriteCharacter:
-		result, toolErr = applyCloudAgentCharacterCreate(firstService(services...), repo, run.UserID, state.Request.CanvasID, call, policy, cloudAgentCanvasEventRecorder(run.ID, state))
-	case canvasruntime.WriteShortplayAsset:
-		result, toolErr = firstService(services...).applyCloudAgentShortplayAsset(repo, run.UserID, state.Request.CanvasID, call, policy, shortplayDomainFromServices(services...))
-	case canvasruntime.WriteFacade:
-		service := firstService(services...)
-		if service == nil {
-			toolErr = errors.New("canvas service unavailable")
-		} else {
-			result, canvasPlanState, toolErr = service.runCanvasCommandFacade(run, state, call, repo, policy)
-		}
-	default:
+	s := firstService(services...)
+	models := newCloudAgentNodeModels(s, repo, run.UserID)
+	port := canvasWriteBinding{canvasWriteReads: canvasWriteReads{
+		board: func(c cloudAgentCall) (json.RawMessage, error) {
+			return canvasWriteJSON(s.applyCloudAgentBuildBoard(repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state)))
+		},
+		ops: func(c cloudAgentCall) (json.RawMessage, error) {
+			return canvasWriteJSON(s.applyCloudAgentCanvasWithContext(repo, run.UserID, state.Request.CanvasID, c, policy, &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: models}, cloudAgentCanvasEventRecorder(run.ID, state)))
+		},
+		bind: func(c cloudAgentCall, bound bool) (json.RawMessage, error) {
+			return canvasWriteJSON(s.applyCloudAgentAssetBinding(repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state), bound))
+		},
+		history: func(c cloudAgentCall) (json.RawMessage, error) {
+			return canvasWriteJSON(s.applyCloudAgentHistory(repo, run.UserID, state.Request.CanvasID, run.ID, state, c, policy))
+		},
+		director: func(c cloudAgentCall) (runops.DirectorWriteResult, error) {
+			plan, value, err := s.applyCloudAgentDirectorMutation(repo, run.UserID, state.Request.CanvasID, run.ID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state))
+			raw, err := canvasWriteJSON(value, err)
+			return runops.DirectorWriteResult{Result: raw, Plan: plan}, err
+		},
+	}, canvasWriteMutations: canvasWriteMutations{
+		arrange: func(c cloudAgentCall) (json.RawMessage, error) {
+			return canvasWriteJSON(s.applyCloudAgentArrangeNodes(repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state)))
+		},
+		table: func(c cloudAgentCall) (json.RawMessage, error) {
+			return canvasWriteJSON(s.applyCloudAgentBatchTableMutation(repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state)))
+		},
+		character: func(c cloudAgentCall) (json.RawMessage, error) {
+			return canvasWriteJSON(applyCloudAgentCharacterCreate(s, repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state)))
+		},
+		asset: func(c cloudAgentCall) (json.RawMessage, error) {
+			return canvasWriteJSON(s.applyCloudAgentShortplayAsset(repo, run.UserID, state.Request.CanvasID, c, policy, shortplayDomainFromServices(services...)))
+		},
+		facade: func(c cloudAgentCall) (json.RawMessage, *commandplan.PlanState, error) {
+			if s == nil {
+				return nil, nil, errors.New("canvas service unavailable")
+			}
+			value, cursor, err := s.runCanvasCommandFacade(run, state, c, repo, policy)
+			raw, err := canvasWriteJSON(value, err)
+			return raw, cursor, err
+		},
+	}}
+	result, handled := runops.DispatchCanvasWrite(port, runops.CanvasWriteScope{RunID: run.ID, CanvasID: state.Request.CanvasID, ContextBound: state.Context != nil}, call)
+	if !handled {
 		return cloudAgentToolOutcome{}, false
 	}
-	return cloudAgentToolOutcome{result: result, toolErr: toolErr, canvasPlanState: canvasPlanState}, true
+	if result.ToolError == nil {
+		for _, event := range result.Events {
+			state.event(event.RunID, event.Kind, canvasReadPortObject(event.Payload))
+		}
+	}
+	var value any
+	if len(result.Result) > 0 {
+		if err := json.Unmarshal(result.Result, &value); err != nil {
+			return cloudAgentToolOutcome{toolErr: err}, true
+		}
+	}
+	return cloudAgentToolOutcome{result: value, toolErr: result.ToolError, canvasPlanState: result.Cursor}, true
 }

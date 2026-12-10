@@ -20,7 +20,6 @@ import (
 	providertext "yingce/backend/internal/provider/text"
 	taskmod "yingce/backend/internal/task"
 
-	"yingce/backend/internal/agent/checkpointpatch"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
@@ -40,17 +39,22 @@ func (s *Host) cloudAgentModelContext(run *model.CloudAgentExecution, state *clo
 	} else if scope := cloudAgentScopedTools(canonical.Tools, state.ToolScope); scope != nil {
 		canonical.Tools = scope
 	}
-	frame, err := agentcontext.ObserveTaskFrame(cloudAgentTaskFrameHost{s.repo}, agentcontext.TaskFrameFacts{ObservedAt: time.Now(), RunID: run.ID, UserID: run.UserID, ScopeID: state.Request.CanvasID, UserGoal: state.Request.Prompt, Plan: contextMetricJSON(state.Plan), TaskIDs: state.TaskIDs})
+	result, err := agentcontext.BuildModelFrame(cloudAgentTaskFrameHost{s.repo}, agentcontext.ModelFrameInput{
+		Envelope: contextMetricJSON(canonical), MaxInputTokens: budget.InputBudgetTokens,
+		TaskFrame: agentcontext.TaskFrameFacts{ObservedAt: time.Now(), RunID: run.ID, UserID: run.UserID,
+			ScopeID: state.Request.CanvasID, UserGoal: state.Request.Prompt, Plan: contextMetricJSON(state.Plan), TaskIDs: state.TaskIDs},
+	})
 	if err != nil {
 		return canonical, err
 	}
-	body, err := json.Marshal(frame)
-	if err != nil {
-		return canonical, err
-	}
-	canonical.Messages = append(append([]map[string]any{}, canonical.Messages...), map[string]any{"role": "user", "content": cloudAgentRuntimeContextMarker + string(body), cloudAgentContextSourceKey: "runtime"})
-	if err := fitCloudAgentModelContext(&canonical, budget.InputBudgetTokens); err != nil {
-		return canonical, err
+	original := canonical.Messages
+	canonical.Messages = make([]map[string]any, len(result.Messages))
+	for index, message := range result.Messages {
+		if message.OriginalIndex >= 0 {
+			canonical.Messages[index] = original[message.OriginalIndex]
+		} else {
+			canonical.Messages[index] = contextMetricResult(message.Inserted, nil)
+		}
 	}
 	return canonical, nil
 }
@@ -104,12 +108,10 @@ func cloudAgentCompleteTurnTail(messages []map[string]any, pairs int) []provider
 func cloudAgentRecentConversation(messages []map[string]any, pairs int) []providerTextMessage {
 	return cloudAgentCompleteTurnTail(messages, pairs)
 }
-func cloudAgentRetainedTurnCount(retained []providerTextMessage) int {
-	return agentcontext.RetainedTurnCount(retained)
-}
-func cloudAgentCheckpointHistory(checkpoint agentcontext.Checkpoint, recent []providerTextMessage) ([]providerTextMessage, error) {
-	return agentcontext.CheckpointHistory(checkpoint, recent)
-}
+
+var cloudAgentRetainedTurnCount = agentcontext.RetainedTurnCount
+var cloudAgentCheckpointHistory = agentcontext.CheckpointHistory
+
 func cloudAgentLegacyHistory(messages []map[string]any, currentPrompt string) []providerTextMessage {
 	return agentcontext.LegacyHistory(cloudAgentHistoryMessages(messages), currentPrompt)
 }
@@ -363,8 +365,8 @@ func cloudAgentRunContextForDraft(draft *cloudAgentRunDraft) *cloudAgentRunConte
 	if draft.scope != nil {
 		override = draft.scope.ConversationFacts
 	}
-	v := agentcontext.FreezeDraft(agentcontext.DraftFacts[cloudAgentConversationFacts, cloudAgentMemorySnapshot]{UserID: draft.userID, Business: agentBusinessScope(draft.req), CanvasCatalog: draft.canvasSummary, DramaEpisodeID: draft.req.DramaEpisodeID, Memory: draft.contextSnapshot.Memory, Conversation: draft.conversationFacts, Override: override, Preferences: draft.contextSnapshot.Preferences, WorkspaceRevision: draft.workspace.Revision, WorkspaceText: draft.workspace.AgentsMD})
-	return &cloudAgentRunContextSnapshot{Version: v.Version, UserInstructions: agentUserInstructionsFromOwner(v.UserInstructions), CanvasCatalog: v.CanvasCatalog, DramaEpisodeID: v.DramaEpisodeID, Memory: v.Memory, Conversation: v.Conversation}
+	v := agentcontext.FreezeDraft(agentcontext.DraftFacts[cloudAgentConversationFacts, cloudAgentMemorySnapshot]{UserID: draft.userID, Business: agentBusinessScope(draft.req), CanvasCatalog: draft.canvasSummary, DramaEpisodeID: draft.req.DramaEpisodeID, Memory: cloudAgentMemorySnapshot(draft.contextSnapshot.Memory), Conversation: draft.conversationFacts, Override: override, Preferences: draft.contextSnapshot.Preferences, WorkspaceRevision: draft.workspace.Revision, WorkspaceText: draft.workspace.AgentsMD})
+	return &cloudAgentRunContextSnapshot{Version: v.Version, UserInstructions: v.UserInstructions, CanvasCatalog: v.CanvasCatalog, DramaEpisodeID: v.DramaEpisodeID, Memory: v.Memory, Conversation: v.Conversation}
 }
 func renderCloudAgentExecutionSnapshot(state *cloudAgentRuntime) string {
 	if state == nil {
@@ -389,17 +391,27 @@ func projectCloudAgentRunContext(state *cloudAgentRuntime, canonical canonicalAg
 	if state == nil || state.RunContext == nil {
 		return canonical, nil
 	}
-	expected := cloudAgentRunContextContents(state)
-	if err := agentcontext.VerifyRunContext(agentRunContextMessageFacts(canonical), expected); err != nil {
+	projected, err := agentcontext.ProjectRunMessageSteps(
+		mediaDecode[[]json.RawMessage](contextMetricJSON(canonical.Messages), nil), cloudAgentRunContextContents(state))
+	if err != nil {
 		return canonical, err
 	}
-	return assembleCloudAgentRunContext(canonical, expected), nil
+	original := canonical.Messages
+	canonical.Messages = make([]map[string]any, len(projected))
+	for index, message := range projected {
+		if message.OriginalIndex >= 0 {
+			canonical.Messages[index] = original[message.OriginalIndex]
+		} else {
+			canonical.Messages[index] = map[string]any{"role": "user", "content": message.Content, cloudAgentContextSourceKey: message.Source}
+		}
+	}
+	return canonical, nil
 }
 func cloudAgentRunContextContents(state *cloudAgentRuntime) map[string]string {
 	if state == nil || state.RunContext == nil {
 		return map[string]string{}
 	}
-	return agentcontext.RunContents(agentUserInstructionsToOwner(state.RunContext.UserInstructions), state.RunContext.CanvasCatalog, state.RunContext.DramaEpisodeID, state.RunContext.Memory.Text, state.Memory.Text, renderCloudAgentExecutionSnapshot(state))
+	return agentcontext.RunContents(state.RunContext.UserInstructions, state.RunContext.CanvasCatalog, state.RunContext.DramaEpisodeID, state.RunContext.Memory.Text, state.Memory.Text, renderCloudAgentExecutionSnapshot(state))
 }
 
 var agentContentHash = agentcontext.ContentHash
@@ -539,28 +551,19 @@ func (s *Host) canvasFacadeSession(repo *repository.Repository, userID string, s
 }
 
 func applyCanvasFacadeEffects(state *cloudAgentRuntime, before json.RawMessage, owned *runops.FacadeState) error {
-	changes, err := runops.FacadeChanges(before, owned)
-	if err != nil {
-		return err
-	}
-	payloads := make([]map[string]any, len(owned.Events))
-	for i, event := range owned.Events {
-		if err = json.Unmarshal(event.Payload, &payloads[i]); err != nil {
-			return err
-		}
-	}
 	current, err := json.Marshal(state)
 	if err != nil {
 		return err
 	}
-	if _, err = checkpointpatch.Apply(current, changes); err != nil {
+	effect, err := runops.PrepareFacadeEffect(before, current, owned)
+	if err != nil {
 		return err
 	}
-	if err = cloudAgentApplyCheckpointChanges(state, changes[1:]); err != nil {
+	if err = cloudAgentApplyCheckpointChanges(state, effect.Changes); err != nil {
 		return err
 	}
-	for i, event := range owned.Events {
-		state.event(event.RunID, event.Kind, payloads[i])
+	for _, event := range effect.Events {
+		state.event(event.RunID, event.Kind, canvasReadPortObject(event.Payload))
 	}
 	return nil
 }

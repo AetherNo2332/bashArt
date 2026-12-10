@@ -226,10 +226,10 @@ func TestCanvasRunApprovalSubmitsAndWritesBackPerSubmap(t *testing.T) {
 	_, submitted := agentMediaBatchState(t, s, run.ID)
 	for index, nodeID := range []string{"submap-1__video-1", "submap-2__video-1"} {
 		meta, _ := agentCanvasNode(t, s, nodeID)["metadata"].(map[string]any)
-		if stringValue(meta["taskId"]) != submitted.MediaBatch.Items[index].taskID() {
+		if stringValue(meta["taskId"]) != submitted.MediaBatch.Items[index].TaskID() {
 			t.Fatalf("%s not bound to its own task: %+v", nodeID, meta)
 		}
-		task, err := s.repo.TaskForUser("user", submitted.MediaBatch.Items[index].taskID())
+		task, err := s.repo.TaskForUser("user", submitted.MediaBatch.Items[index].TaskID())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -249,7 +249,7 @@ func TestCanvasRunApprovalSubmitsAndWritesBackPerSubmap(t *testing.T) {
 		if err := db.Create(&model.Resource{ID: resourceID, UserID: "user", Kind: "video", Status: model.ResourceStatusReady, MimeType: "video/mp4", Width: 720, Height: 1280}).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Model(&model.Task{}).Where("id = ?", submitted.MediaBatch.Items[index].taskID()).Updates(map[string]any{
+		if err := db.Model(&model.Task{}).Where("id = ?", submitted.MediaBatch.Items[index].TaskID()).Updates(map[string]any{
 			"status": model.TaskStatusSucceeded, "result_json": `{"mode":"video","video":{"storageKey":"resource:` + resourceID + `"}}`,
 		}).Error; err != nil {
 			t.Fatal(err)

@@ -190,7 +190,7 @@ func (s *Host) piModelStepGate(run *model.CloudAgentExecution, state *cloudAgent
 		return kernel.Forbidden("Agent 当前状态不允许继续请求模型")
 	}
 	if cloudAgentStepBudgetExhausted(state) {
-		message := fmt.Sprintf("达到 %d 次模型调用上限，本轮已停止", state.callLimits().stepLimit(state.Request))
+		message := fmt.Sprintf("达到 %d 次模型调用上限，本轮已停止", state.callLimits().StepLimit(state.Request.Budget.MaxSteps))
 		if err := s.failCloudAgent(run, state, message); err != nil {
 			return err
 		}

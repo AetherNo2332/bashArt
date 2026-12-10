@@ -55,36 +55,38 @@ func cloudAgentAnchorWindowTokens(budget cloudAgentContextBudget) int {
 	}
 	return budget.ContextWindowTokens
 }
+func cloudAgentApplyUsageEvents(runID string, state *cloudAgentRuntime, result agentruntime.UsageRecording) {
+	for _, event := range result.Events {
+		payload := contextMetricResult(event.Payload, nil)
+		if anchor := result.Decision.Anchor; event.Kind == "context_pressure" && anchor != nil && anchor.Accepted && anchor.InputTokens > 0 {
+			payload["pressureTokens"], payload["normalizedInputTokens"] = anchor.InputTokens, anchor.InputTokens
+			for _, key := range []string{"tokenUsage", "providerUsage"} {
+				usage, _ := payload[key].(map[string]any)
+				for field, value := range usage {
+					if integer, ok := value.(int); ok {
+						usage[field] = int64(integer)
+					}
+				}
+			}
+		}
+		state.event(runID, event.Kind, payload)
+	}
+}
 func cloudAgentExpireTokenAnchor(runID string, state *cloudAgentRuntime) {
 	if state == nil {
 		return
 	}
-	if state.LastStepModel == "" && state.LastStepChannelID == "" {
-		cloudAgentExpireTokenAnchorForSelection(runID, state)
-		return
-	}
-	signature := state.LastStepSignature
-	if signature == "" {
-		signature = cloudAgentStepSignature(state)
-	}
-	model, channelID := state.LastStepModel, state.LastStepChannelID
-	if model == "" {
-		model = state.Request.Model
-	}
-	if channelID == "" {
-		channelID = state.Request.ChannelID
-	}
-	cloudAgentExpireTokenAnchorForRequest(runID, state, state.LastStepWindowTokens, signature, model, channelID)
+	result := agentruntime.PlanAnchorExpiry(state.TokenAnchor, agentruntime.AnchorExpiryRequest{Selection: cloudAgentAnchorSelection(state.Request), LastModel: state.LastStepModel, LastChannelID: state.LastStepChannelID})
+	state.TokenAnchor = result.Decision.Anchor
+	cloudAgentApplyUsageEvents(runID, state, result)
 }
 func cloudAgentExpireTokenAnchorForSelection(runID string, state *cloudAgentRuntime) {
-	if state == nil || state.TokenAnchor == nil {
+	if state == nil {
 		return
 	}
-	model, channelID := kernel.FirstNonEmpty(state.Request.ChannelModelKey, state.Request.Model), state.Request.ChannelID
-	if state.Request.LogicalModelID != "" || channelID == "" {
-		model, channelID = state.TokenAnchor.Model, state.TokenAnchor.ChannelID
-	}
-	cloudAgentExpireTokenAnchorForRequest(runID, state, 0, "", model, channelID)
+	result := agentruntime.PlanAnchorExpiry(state.TokenAnchor, agentruntime.AnchorExpiryRequest{Selection: cloudAgentAnchorSelection(state.Request)})
+	state.TokenAnchor = result.Decision.Anchor
+	cloudAgentApplyUsageEvents(runID, state, result)
 }
 func cloudAgentExpireTokenAnchorForRequest(runID string, state *cloudAgentRuntime, _ int, _ string, model, channelID string) {
 	if state == nil {
@@ -94,12 +96,6 @@ func cloudAgentExpireTokenAnchorForRequest(runID string, state *cloudAgentRuntim
 	if changed {
 		state.event(runID, "context_transition", map[string]any{"kind": transition.Kind, "reason": transition.Reason, "text": transition.Text})
 	}
-}
-func (s *Host) recordCloudAgentTokenAnchor(userID string, state *cloudAgentRuntime) {
-	if s == nil {
-		return
-	}
-	s.recordCloudAgentTokenAnchorWithRepository(s.repo, userID, state)
 }
 
 type cloudAgentUsageHost struct {
@@ -136,27 +132,28 @@ func (h cloudAgentUsageHost) TaskUsage(taskID string) (agentruntime.UsageFact, b
 	}
 	return agentruntime.UsageFact{Model: log.Model, ChannelID: log.ChannelID, InputTokens: log.InputTokens, CachedTokens: log.CachedTokens, OutputTokens: log.OutputTokens}, true
 }
+
+type cloudAgentUsagePressure struct{ state *cloudAgentRuntime }
+
+func (h cloudAgentUsagePressure) CompletedRequestPressure(measurement agentruntime.UsageMeasurement) (json.RawMessage, error) {
+	state := *h.state
+	state.TokenAnchor = measurement.Anchor
+	pressure := cloudAgentContextPressure{EstimatedInputTokens: measurement.EstimatedInputTokens}
+	if state.LastStepPressure != nil {
+		pressure = *state.LastStepPressure
+	}
+	return json.Marshal(cloudAgentContextPressurePayload(pressure, &state))
+}
 func (s *Host) recordCloudAgentTokenAnchorWithRepository(repo *repository.Repository, userID string, state *cloudAgentRuntime) {
 	if s == nil || state == nil {
 		return
 	}
-	decision := agentruntime.UsageAnchor(cloudAgentUsageHost{repo, userID}, agentruntime.UsageRequest{TaskID: state.LastStepTaskID, Operation: state.LastStepOperation, Step: state.Step, EstimatedTokens: state.LastStepEstimate, SourceBytes: state.LastStepSourceBytes, WindowTokens: state.LastStepWindowTokens, Signature: state.LastStepSignature, Model: state.LastStepModel, ChannelID: state.LastStepChannelID, Selection: cloudAgentAnchorSelection(state.Request), Anchor: state.TokenAnchor})
-	state.LastStepModel, state.LastStepChannelID = decision.Model, decision.ChannelID
-	state.TokenAnchor = decision.Anchor
-	if decision.HasTransition {
-		state.event(state.RuntimeRunID, "context_transition", map[string]any{"kind": decision.Transition.Kind, "reason": decision.Transition.Reason, "text": decision.Transition.Text})
-	}
-	if !decision.Recorded {
+	result, err := agentruntime.PlanUsageRecording(cloudAgentUsageHost{repo, userID}, cloudAgentUsagePressure{state}, agentruntime.UsageRequest{TaskID: state.LastStepTaskID, Operation: state.LastStepOperation, Step: state.Step, EstimatedTokens: state.LastStepEstimate, SourceBytes: state.LastStepSourceBytes, WindowTokens: state.LastStepWindowTokens, Signature: state.LastStepSignature, Model: state.LastStepModel, ChannelID: state.LastStepChannelID, Selection: cloudAgentAnchorSelection(state.Request), Anchor: state.TokenAnchor})
+	if err != nil {
 		return
 	}
-	pressure := cloudAgentContextPressure{EstimatedInputTokens: state.LastStepEstimate}
-	if state.LastStepPressure != nil {
-		pressure = *state.LastStepPressure
-	}
-	payload := cloudAgentContextPressurePayload(pressure, state)
-	payload["phase"], payload["requestId"], payload["step"] = "after_request", decision.Anchor.TaskID, decision.Anchor.Step
-	payload["providerMeasurementScope"] = "completed_request"
-	state.event(state.RuntimeRunID, "context_pressure", payload)
+	state.LastStepModel, state.LastStepChannelID, state.TokenAnchor = result.Decision.Model, result.Decision.ChannelID, result.Decision.Anchor
+	cloudAgentApplyUsageEvents(state.RuntimeRunID, state, result)
 }
 
 type cloudAgentStepLimits struct {
@@ -185,15 +182,7 @@ const (
 	cloudAgentGenerationNoticeMaxEvents = 8
 )
 
-type cloudAgentPendingGeneration struct {
-	TaskID      string    `json:"taskId"`
-	BatchID     string    `json:"batchId,omitempty"`
-	NodeID      string    `json:"nodeId"`
-	CallID      string    `json:"callId"`
-	Mode        string    `json:"mode,omitempty"`
-	Title       string    `json:"title,omitempty"`
-	SubmittedAt time.Time `json:"submittedAt"`
-}
+type cloudAgentPendingGeneration = mediaflow.PendingGeneration
 type cloudAgentGenerationOutcome struct {
 	TaskID      string `json:"taskId"`
 	NodeID      string `json:"nodeId"`
@@ -303,6 +292,16 @@ func cloudAgentQueueGenerationNotice(state *cloudAgentRuntime, outcomes []cloudA
 	return nil
 }
 func (s *Host) settleCloudAgentPendingGenerations(run *model.CloudAgentExecution) (bool, error) {
+	if run == nil {
+		return false, mediaflow.ErrUnavailable
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return false, err
+	}
+	if len(state.PendingGenerations) == 0 {
+		return false, nil
+	}
 	if s == nil || s.AgentMedia == nil {
 		return false, mediaflow.ErrUnavailable
 	}

@@ -14,6 +14,10 @@ import (
 
 type pinnedLogicalRoute = logicalmodel.PinnedRoute
 type batch = cloudAgentMediaBatch
+
+// Batch and BatchItem expose the existing checkpoint state without a second owner.
+type Batch = cloudAgentMediaBatch
+type BatchItem = cloudAgentMediaBatchItem
 type cloudAgentMediaBatchArgs = canvasruntime.RunBatchArgs
 
 const (
@@ -80,10 +84,18 @@ type cloudAgentMediaBatchItem struct {
 }
 
 func (b *cloudAgentMediaBatch) active() bool {
+	return b.Active()
+}
+
+func (b *cloudAgentMediaBatch) Active() bool {
 	return b != nil && (b.Phase == cloudAgentMediaBatchPhaseCanary || b.Phase == cloudAgentMediaBatchPhaseRunning)
 }
 
 func (item cloudAgentMediaBatchItem) taskID() string {
+	return item.TaskID()
+}
+
+func (item cloudAgentMediaBatchItem) TaskID() string {
 	if len(item.TaskIDs) == 0 {
 		return ""
 	}
@@ -99,6 +111,13 @@ func (b *cloudAgentMediaBatch) counts() map[string]int {
 }
 
 func (b *cloudAgentMediaBatch) inFlight() int {
+	return b.InFlight()
+}
+
+func (b *cloudAgentMediaBatch) InFlight() int {
+	if b == nil {
+		return 0
+	}
 	count := 0
 	for _, item := range b.Items {
 		if item.Status == cloudAgentMediaBatchItemSubmitted {

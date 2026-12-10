@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"yingce/backend/internal/agent/runlife"
 	"yingce/backend/internal/model"
 )
 
@@ -33,13 +34,21 @@ func TestCloudAgentHasLiveWorkCountsUncertain(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := &model.CloudAgentExecution{ID: "run", UserID: "user"}
-	if !s.cloudAgentHasLiveWork(run, &cloudAgentRuntime{MediaTaskID: task.ID}) {
+	taskActive := func(id string) (bool, error) {
+		row, err := s.repo.TaskForUser(run.UserID, id)
+		if err != nil {
+			return false, err
+		}
+		return model.TaskStatusActive(row.Status), nil
+	}
+	progress := runlife.Progress{TaskIDs: []string{task.ID}}
+	if !runlife.HasLiveWork(progress, taskActive) {
 		t.Fatal("a run waiting on an uncertain submission still has live work")
 	}
 	if err := db.Model(&model.Task{}).Where("id = ?", task.ID).Update("status", model.TaskStatusFailed).Error; err != nil {
 		t.Fatal(err)
 	}
-	if s.cloudAgentHasLiveWork(run, &cloudAgentRuntime{MediaTaskID: task.ID}) {
+	if runlife.HasLiveWork(progress, taskActive) {
 		t.Fatal("a failed task is not live work")
 	}
 }
