@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"yingce/backend/internal/canvas/capability"
 	"yingce/backend/internal/model"
 )
 
@@ -198,6 +199,105 @@ func setCanvasPath(target map[string]any, path string, raw json.RawMessage) erro
 
 // canvasNodeBookkeepingFields 是节点顶层的写入簿记字段，补丁按后写覆盖，不参与冲突基线校验。
 var canvasNodeBookkeepingFields = map[string]struct{}{"updatedAt": {}}
+
+// canvasFieldGateRegistry 只消费 capability 的声明，写核不另建字段表。
+var canvasFieldGateRegistry = capability.BuiltinRegistry()
+
+// canvasFieldGateSystemPath 列出写核运行时必需的系统路径。它们不经过 Fields 白名单：
+// id 仍由 immutable 检查单独拒绝，updatedAt 是服务端簿记，task* 与任务结果由时间戳仲裁。
+func canvasFieldGateSystemPath(path string) bool {
+	if path == "id" {
+		return true
+	}
+	if _, bookkeeping := canvasNodeBookkeepingFields[path]; bookkeeping {
+		return true
+	}
+	return isTaskResultPath(path) || canvasFieldGateTaskProgressPath(path)
+}
+
+// 服务端任务观察者还会写 metadata.progress；它和 isTaskResultPath 覆盖的结果字段
+// 同属运行时必需的 task 结果路径，不受 Fields 白名单约束。
+func canvasFieldGateTaskProgressPath(path string) bool {
+	key, ok := strings.CutPrefix(path, "metadata.")
+	return ok && key == "progress"
+}
+
+func canvasFieldGateResolveDescriptorStrict(node map[string]any) (capability.Descriptor, error) {
+	nodeType := canvasString(node["type"])
+	if strings.TrimSpace(nodeType) == "" {
+		return capability.Descriptor{}, canvasOperationConflict("节点缺少 type，字段门拒绝写入")
+	}
+	metadata, _ := node["metadata"].(map[string]any)
+	workflowKind := ""
+	if metadata != nil {
+		workflowKind = canvasString(metadata["workflowKind"])
+	}
+	descriptor, ok := canvasFieldGateRegistry.ResolveNode(nodeType, workflowKind)
+	if !ok {
+		return capability.Descriptor{}, canvasOperationConflict("节点类型 %q 未注册，字段门拒绝写入", nodeType)
+	}
+	return descriptor, nil
+}
+
+// canvasFieldGateResolveDescriptor 是写核字段门的节点类型解析入口。生产路径始终使用
+// 严格解析；测试可通过替换该变量钉住不同场景，不改变生产代码的裁决口径。
+var canvasFieldGateResolveDescriptor = canvasFieldGateResolveDescriptorStrict
+
+// canvasWritableFieldPath 按内核声明源判定 dotted path 是否可写。集合字段按父字段的
+// Writable 放行，其 Element 声明的子路径（含递归前缀）视为该父字段的合法写入路径。
+func canvasWritableFieldPath(fields capability.Fields, path string) bool {
+	for _, field := range fields.Writable() {
+		if field.Path == path {
+			return true
+		}
+		if field.Kind == capability.KindCollection && strings.HasPrefix(path, field.Path+".") {
+			rest := strings.TrimPrefix(path, field.Path+".")
+			if canvasDeclaredElementPath(field.Element, rest) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func canvasDeclaredElementPath(fields capability.Fields, path string) bool {
+	for _, field := range fields {
+		if field.Path == path {
+			return true
+		}
+		if field.Kind == capability.KindCollection && strings.HasPrefix(path, field.Path+".") {
+			if canvasDeclaredElementPath(field.Element, strings.TrimPrefix(path, field.Path+".")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func canvasFieldGateAllowsPath(node map[string]any, path string) error {
+	if canvasFieldGateSystemPath(path) {
+		return nil
+	}
+	descriptor, err := canvasFieldGateResolveDescriptor(node)
+	if err != nil {
+		return err
+	}
+	if !canvasWritableFieldPath(descriptor.Fields, path) {
+		return canvasOperationConflict("节点字段 %q 未在 capability 中声明为可写", path)
+	}
+	return nil
+}
+
+// canvasFieldGateApplyPath 是字段门后的唯一补丁写入点，任务时间戳仍走单调合并。
+func canvasFieldGateApplyPath(node map[string]any, path string, raw json.RawMessage, mergeTaskTimestamp bool) error {
+	if err := canvasFieldGateAllowsPath(node, path); err != nil {
+		return err
+	}
+	if path == "metadata.taskUpdatedAt" && mergeTaskTimestamp {
+		return mergeTaskUpdatedAtMonotonically(node, raw)
+	}
+	return setCanvasPath(node, path, raw)
+}
 
 func canvasOperationConflict(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrCanvasOperationConflict, fmt.Sprintf(format, args...))
@@ -401,12 +501,12 @@ func applyCanvasOperations(payload map[string]json.RawMessage, operations []Canv
 			sort.Strings(keys)
 			for _, path := range keys {
 				if path == "metadata.taskUpdatedAt" && mergeTaskTimestamp {
-					if err := mergeTaskUpdatedAtMonotonically(nodes[index], op.Patch[path]); err != nil {
+					if err := canvasFieldGateApplyPath(nodes[index], path, op.Patch[path], true); err != nil {
 						return err
 					}
 					continue
 				}
-				if err := setCanvasPath(nodes[index], path, op.Patch[path]); err != nil {
+				if err := canvasFieldGateApplyPath(nodes[index], path, op.Patch[path], false); err != nil {
 					return err
 				}
 			}
