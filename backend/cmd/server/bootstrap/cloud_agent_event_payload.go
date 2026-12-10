@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/sessionevent"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/generation"
@@ -525,4 +526,52 @@ func mediaDecode[T any](raw json.RawMessage, err error) T {
 		panic(fmt.Errorf("decode media projection: %w", err))
 	}
 	return value
+}
+
+func cloudAgentContextPressurePayload(pressure cloudAgentContextPressure, state *cloudAgentRuntime, actual ...canonicalAgentRequest) map[string]any {
+	payload := contextMetricResult(agentcontext.PressurePayload(pressure, cloudAgentMetricInput(state, actual...)))
+	payload["budgetPlan"] = pressure.BudgetPlan
+	if state == nil {
+		return payload
+	}
+	if len(actual) == 0 && len(state.LastStepBreakdown) > 0 {
+		payload["breakdown"] = state.LastStepBreakdown
+	} else {
+		payload["breakdown"] = cloudAgentContextBreakdownPayload(state, actual...)
+	}
+	cloudAgentProjectProviderMetricTypes(payload, state.TokenAnchor)
+	return payload
+}
+
+func cloudAgentContextBreakdownPayload(state *cloudAgentRuntime, actual ...canonicalAgentRequest) map[string]any {
+	input := cloudAgentMetricInput(state, actual...)
+	raw, err := agentcontext.BreakdownPayload(*input)
+	if err != nil {
+		panic(err)
+	}
+	if len(actual) == 0 && state != nil && len(state.LastStepBreakdown) > 0 {
+		return state.LastStepBreakdown
+	}
+	return contextMetricBreakdown(raw)
+}
+
+func cloudAgentContextMessageSegments(messages []map[string]any, scaled func(int) int) []cloudAgentContextSegment {
+	segments, err := agentcontext.MessageSegments(contextMetricJSON(messages), 1)
+	if err != nil {
+		panic(err)
+	}
+	for i := range segments {
+		segments[i].ScaledTokens = scaled(segments[i].Tokens)
+	}
+	return segments
+}
+
+func cloudAgentNoteContextWindowResolved(runID string, state *cloudAgentRuntime, pressure cloudAgentContextPressure) {
+	if state == nil {
+		return
+	}
+	if event, ok := agentcontext.WindowResolvedEvent(runID, state.ContextWindowKnown, pressure); ok {
+		state.ContextWindowKnown = true
+		state.event(runID, event.Type, contextMetricResult(event.Payload, nil))
+	}
 }

@@ -113,6 +113,13 @@ func projectUnboundPiHistoricalImages(canonical canonicalAgentRequest, historica
 	return canonical, err
 }
 
+func projectCloudAgentVisionRequest(canonical canonicalAgentRequest, budget cloudAgentVisionBatchBudget, delivered ...map[string]string) (canonicalAgentRequest, []cloudAgentImageInspection) {
+	projection, err := agentvision.ProjectMessages(mediaJSON(canonical.Messages), agentvision.Budget{MaxImages: budget.MaxImages, MaxCost: budget.MaxCost}, delivered...)
+	images := mediaDecode[[]cloudAgentImageInspection](projection.Inspections, err)
+	canonical.Messages = applyCloudAgentVisionProjection(canonical.Messages, projection, nil)
+	return canonical, images
+}
+
 // piVisionTranscriptHost keeps the host's concrete message values intact while
 // vision owns only the positional projection rules.
 func piVisionTranscriptHost() agentvision.TranscriptHost[map[string]any] {

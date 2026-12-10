@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+	agentcontext "yingce/backend/internal/agent/context"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessiontask"
 	agenttool "yingce/backend/internal/agent/tool"
@@ -541,4 +542,56 @@ func cloudAgentReadMediaVersions(repo *repository.Repository, userID string, sta
 		return nil, err
 	}
 	return map[string]any{"nodeId": result.NodeID, "mediaVersions": result.MediaVersions}, nil
+}
+
+func (enqueue *cloudAgentTaskEnqueue) recordContextPressure() {
+	run, state, task, requestCanonical, contextPressure := enqueue.run, enqueue.state, enqueue.task, enqueue.requestCanonical, enqueue.contextPressure
+	if len(state.AdvertisedToolNames) == 0 {
+		state.AdvertisedToolNames = cloudAgentToolNames(requestCanonical.Tools)
+	}
+	model, channelID := enqueue.input.Model, enqueue.input.ChannelID
+	signature := cloudAgentRequestSignature(state, requestCanonical, channelID, model)
+	cloudAgentExpireTokenAnchorForRequest(run.ID, state, contextPressure.ContextWindowTokens, signature, model, channelID)
+	cloudAgentRecordHarnessSegments(&state.Policy, cloudAgentFrozenHarness(state.Snapshot), requestCanonical.SystemPrompt)
+	record, err := agentcontext.RecordPressure(agentcontext.PressureRecordFacts{
+		RunID: run.ID, RequestID: task.ID, Model: model, ChannelID: channelID,
+		Signature: signature, WindowKnown: state.ContextWindowKnown,
+		Pressure: *contextPressure, Metrics: *cloudAgentMetricInput(state, requestCanonical),
+	})
+	if err != nil {
+		panic(err)
+	}
+	state.LastStepBreakdown = contextMetricBreakdown(record.Breakdown)
+	state.ContextWindowKnown = record.WindowKnown
+	for _, event := range record.Events {
+		payload := contextMetricResult(event.Payload, nil)
+		if event.Type == "context_pressure" {
+			payload["budgetPlan"] = record.Pressure.BudgetPlan
+			payload["breakdown"] = state.LastStepBreakdown
+			cloudAgentProjectProviderMetricTypes(payload, state.TokenAnchor)
+		}
+		state.event(run.ID, event.Type, payload)
+	}
+	state.LastStepEstimate, state.LastStepPressure = record.Estimate, &record.Pressure
+	state.LastStepSourceBytes, state.LastStepSignature = record.SourceBytes, record.Signature
+	state.LastStepModel, state.LastStepChannelID = record.Model, record.ChannelID
+	state.LastStepWindowTokens = record.WindowTokens
+	if !state.VisionRequestTail {
+		state.cloudAgentRecordImageDeliverySHA(requestCanonical)
+	}
+}
+
+func cloudAgentProjectProviderMetricTypes(payload map[string]any, anchor *cloudAgentTokenAnchor) {
+	if anchor == nil || !anchor.Accepted || anchor.InputTokens <= 0 {
+		return
+	}
+	payload["pressureTokens"], payload["normalizedInputTokens"] = anchor.InputTokens, anchor.InputTokens
+	for _, key := range []string{"tokenUsage", "providerUsage"} {
+		usage, _ := payload[key].(map[string]any)
+		for field, value := range usage {
+			if integer, ok := value.(int); ok {
+				usage[field] = int64(integer)
+			}
+		}
+	}
 }

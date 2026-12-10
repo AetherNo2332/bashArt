@@ -381,3 +381,59 @@ func cloudAgentTranscriptValues(state *cloudAgentRuntime) ([]json.RawMessage, []
 	}
 	return canonical, history, nil
 }
+
+type cloudAgentContextPressure = agentcontext.Pressure
+
+func cloudAgentProjectedInputTokens(pressure cloudAgentContextPressure, state *cloudAgentRuntime) (int, string) {
+	var anchor *agentruntime.TokenAnchor
+	if state != nil {
+		anchor = state.TokenAnchor
+	}
+	return agentruntime.ProjectedInputTokens(pressure.EstimatedInputTokens, anchor)
+}
+
+func cloudAgentMetricInput(state *cloudAgentRuntime, actual ...canonicalAgentRequest) *agentcontext.MetricInput {
+	if state == nil {
+		return nil
+	}
+	canonical := state.Canonical
+	if len(actual) > 0 {
+		canonical = actual[0]
+	}
+	facts := &agentcontext.MetricInput{CompactionMessages: contextMetricJSON(state.Canonical.Messages), Messages: contextMetricJSON(canonical.Messages), Tools: contextMetricJSON(canonical.Tools), Envelope: contextMetricJSON(canonical), SystemPrompt: canonical.SystemPrompt, Anchor: state.TokenAnchor, Step: state.Step, OutputTokens: state.StepLimits.OutputTokens, Timeout: state.StepLimits.Timeout, SystemSegments: state.Policy.SystemSegments}
+	for _, section := range state.SystemPromptSections {
+		facts.Sections = append(facts.Sections, agentcontext.MetricSection{ID: section.ID, Label: section.Label, Text: section.Text})
+	}
+	if len(actual) == 0 && len(state.LastStepBreakdown) > 0 {
+		facts.FrozenBreakdown = contextMetricJSON(state.LastStepBreakdown)
+	}
+	return facts
+}
+
+var estimateCloudAgentTokens = agentcontext.EstimateTokens
+
+func (s *Host) cloudAgentContextPressure(canonical canonicalAgentRequest, prompt string, request CloudAgentRequest) cloudAgentContextPressure {
+	if s == nil || s.repo == nil {
+		return agentcontext.RequestPressure(nil, cloudAgentBudgetSelection(request), contextMetricJSON(canonical), prompt)
+	}
+	return agentcontext.RequestPressure(cloudAgentBudgetHost{s}, cloudAgentBudgetSelection(request), contextMetricJSON(canonical), prompt)
+}
+
+func canonicalAgentRequestFromInput(input map[string]any) (canonicalAgentRequest, bool) {
+	requests, ok := input["agentRequests"].(map[string]any)
+	if !ok {
+		return canonicalAgentRequest{}, false
+	}
+	if requests["canonical"] == nil {
+		return canonicalAgentRequest{}, false
+	}
+	raw, err := json.Marshal(requests["canonical"])
+	if err != nil {
+		return canonicalAgentRequest{}, false
+	}
+	var canonical canonicalAgentRequest
+	if json.Unmarshal(raw, &canonical) != nil {
+		return canonicalAgentRequest{}, false
+	}
+	return canonical, true
+}
