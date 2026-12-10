@@ -134,7 +134,7 @@ type cloudAgentRuntime struct {
 	Calls              []cloudAgentCall              `json:"calls"`
 	CallIndex          int                           `json:"callIndex"`
 	// DirectorPreview 是 director preview 等待浏览器视口回传的持久挂起点。
-	DirectorPreview *cloudAgentDirectorPreview `json:"directorPreview,omitempty"`
+	DirectorPreview *canvasruntime.DirectorPreview `json:"directorPreview,omitempty"`
 	// ToolRepairs is counted per tool so reads do not reset write-argument repairs.
 	ToolRepairs map[string]cloudAgentToolRepair `json:"toolRepairs,omitempty"`
 	// EnvironmentConflicts 按工具名记录画布并发冲突（过期快照 / 节点被用户占用），与 ToolRepairs 分开计数。
@@ -156,7 +156,7 @@ type cloudAgentRuntime struct {
 	TruncatedStepEscalated int `json:"truncatedStepEscalated,omitempty"`
 	// EscalationRestore 保存"升级之前"的 ForceThinkingOff / BoostStepOutputBudget，
 	// 重试被接受（或撞上别的失败阶梯）后复位，避免一次截断让本轮余下所有步骤都受开关影响。
-	EscalationRestore *cloudAgentEscalationRestore `json:"escalationRestore,omitempty"`
+	EscalationRestore *agentruntime.EscalationRestore `json:"escalationRestore,omitempty"`
 	// ForceThinkingOff 让本步请求强制关闭上游思考：思考模型偶发把整个输出预算花在推理上，
 	// 结果正文与工具调用皆空（实测 output_tokens 正好等于 maxOutputTokens）。
 	ForceThinkingOff bool `json:"forceThinkingOff,omitempty"`

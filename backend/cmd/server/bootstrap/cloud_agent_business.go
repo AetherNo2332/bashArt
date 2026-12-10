@@ -95,7 +95,7 @@ func (s *Host) publishCloudAgentToolPresence(run *model.CloudAgentExecution, sta
 		return
 	}
 	sessionpresence.Publish(s.AgentPresencePublisher, run.UserID, run.ID, state.Request.CanvasID, call.Function.Name, call.Function.Arguments,
-		sessionpresence.ToolFacts{Write: canvasruntime.WriteTool(call.Function.Name), ReadOnly: cloudAgentReadToolReadOnly(call.Function.Name), Director: call.Function.Name == cloudAgentDirectorTool, WriteCall: canvasruntime.WriteCall(call)})
+		sessionpresence.ToolFacts{Write: canvasruntime.WriteTool(call.Function.Name), ReadOnly: cloudAgentReadToolReadOnly(call.Function.Name), Director: call.Function.Name == canvasruntime.DirectorTool, WriteCall: canvasruntime.WriteCall(call)})
 }
 func (s *Host) publishCloudAgentIdle(userID, runID, canvasID string) {
 	if s == nil {

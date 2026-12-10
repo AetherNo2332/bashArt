@@ -374,13 +374,6 @@ func (state *cloudAgentRuntime) callLimits() cloudAgentCallLimits {
 	}
 	return state.CallLimits.WithDefaults()
 }
-func (state *cloudAgentRuntime) callLimitFacts() map[string]any {
-	limits := state.callLimits()
-	limits.StepsPerRun = limits.StepLimit(state.Request.Budget.MaxSteps)
-	return cloudAgentRuntimeMessage(cloudAgentRuntimeContext{
-		Kind: cloudAgentRuntimeCallLimits, CallLimits: &limits, ReadToolCalls: state.ReadToolCalls,
-	})
-}
 
 type cloudAgentContextFit struct{ request *canonicalAgentRequest }
 

@@ -4,6 +4,7 @@ import (
 	"yingce/backend/internal/agent/promptcontract"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/readprojection"
 	"yingce/backend/internal/drama"
 	"yingce/backend/internal/generation"
 
@@ -170,7 +171,7 @@ func (s *Host) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 		History: draft.history, SetHistory: func(history []generation.TextMessage) { draft.history = history },
 		FreezeAnchor: func() error {
 			var err error
-			draft.creativeAnchor, err = canvasruntime.FreezeRunAnchor(s.repo, draft.userID, draft.canvas, draft.req.Prompt, draft.creativeAnchor, canvasReadProjection())
+			draft.creativeAnchor, err = canvasruntime.FreezeRunAnchor(s.repo, draft.userID, draft.canvas, draft.req.Prompt, draft.creativeAnchor, readprojection.Default())
 			return err
 		},
 		Features: func() error {
@@ -320,7 +321,7 @@ func (s *Host) checkCloudAgentRunContextBudget(draft *cloudAgentRunDraft) error 
 	}
 	content := draft.canonical
 	content.Tools = nil
-	content.Messages = cloudAgentAppendReferenceContext(draft.creativeAnchor, content.Messages)
+	content.Messages = canvasruntime.AppendReferenceContext(draft.creativeAnchor, content.Messages)
 	projected, err := cloudAgentRequestEstimatedTokens(&content)
 	if err != nil {
 		return err

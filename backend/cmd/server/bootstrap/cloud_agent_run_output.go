@@ -13,6 +13,7 @@ import (
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/readprojection"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/prompts"
@@ -84,7 +85,7 @@ func cloudAgentPendingDirectorPreview(run *model.CloudAgentExecution, state *clo
 	}
 	return cloudAgentPendingDirectorPreviewFields(run, state.DirectorPreview)
 }
-func cloudAgentPendingDirectorPreviewFields(run *model.CloudAgentExecution, preview *cloudAgentDirectorPreview) *CloudAgentPendingDirectorPreview {
+func cloudAgentPendingDirectorPreviewFields(run *model.CloudAgentExecution, preview *canvasruntime.DirectorPreview) *CloudAgentPendingDirectorPreview {
 	if run == nil || preview == nil || run.WaitKind != canvasruntime.DirectorPreviewWaitKind || run.WaitID != preview.RequestID || cloudAgentRunTerminal(run.Status) {
 		return nil
 	}
@@ -570,7 +571,7 @@ func (s *Host) cloudAgentResolveConversationFocusTitles(userID, canvasID string,
 		call := cloudAgentCall{ID: "conv-focus"}
 		call.Function.Name = "canvas_search_nodes"
 		call.Function.Arguments = string(raw)
-		result, err := canvasRuleResult(canvasruntime.SearchNodes(s.repo, userID, canvasID, canvasReadPortJSON(doc), call, canvasReadProjection()))
+		result, err := canvasRuleResult(canvasruntime.SearchNodes(s.repo, userID, canvasID, canvasReadPortJSON(doc), call, readprojection.Default()))
 		if err != nil {
 			return nil, err
 		}

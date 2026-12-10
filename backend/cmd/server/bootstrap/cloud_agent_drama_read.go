@@ -6,6 +6,7 @@ import (
 	"yingce/backend/internal/agent/checkpointpatch"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/readprojection"
 	runops "yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/repository"
@@ -89,10 +90,10 @@ func cloudAgentReadTool(repo *repository.Repository, userID string, state *cloud
 			return cloudAgentListShortplayAssets(port, userID, state, c)
 		}),
 		"canvas_read_content": bind(func(c cloudAgentCall) (any, error) {
-			return canvasRuleResult(canvasruntime.ContentRead(repo, userID, state.Request.CanvasID, c, canvasReadProjection()))
+			return canvasRuleResult(canvasruntime.ContentRead(repo, userID, state.Request.CanvasID, c, readprojection.Default()))
 		}),
 		"canvas_search_nodes": bind(func(c cloudAgentCall) (any, error) {
-			return canvasRuleResult(canvasruntime.ContentRead(repo, userID, state.Request.CanvasID, c, canvasReadProjection()))
+			return canvasRuleResult(canvasruntime.ContentRead(repo, userID, state.Request.CanvasID, c, readprojection.Default()))
 		}),
 		"canvas_get_state": bind(func(c cloudAgentCall) (any, error) {
 			svc := firstService(services...)
@@ -189,9 +190,9 @@ func stripCloudAgentRuntimeContext(messages []map[string]any) []map[string]any {
 	if len(messages) == 0 || !isCloudAgentRuntimeContextMessage(messages[len(messages)-1]) {
 		return messages
 	}
-	var context cloudAgentRuntimeContext
+	var context canvasruntime.RuntimeContext
 	content := strings.TrimPrefix(stringField(messages[len(messages)-1], "content"), cloudAgentRuntimeContextMarker)
-	if json.Unmarshal([]byte(content), &context) != nil || context.Kind != cloudAgentContextPlan {
+	if json.Unmarshal([]byte(content), &context) != nil || context.Kind != canvasruntime.RuntimeContextPlan {
 		return messages
 	}
 	return messages[:len(messages)-1]

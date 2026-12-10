@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"reflect"
 	"strings"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/watchdog"
 
 	taskruntime "yingce/backend/internal/task/runtime"
@@ -29,6 +30,7 @@ import (
 
 	"yingce/backend/internal/platform"
 
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/provider/text"
 
 	"yingce/backend/internal/repository"
@@ -177,8 +179,8 @@ func (s *Host) CreationPlatform() cp.Platform {
 func (s *Host) AgentTextHooks() text.Host {
 	return text.Host{ApplyStrictTools: applyAgentStrictTools, StripStrictTools: stripAgentStrictTools,
 		StrictToolsCompatibilityError: isAgentStrictToolsCompatibilityError, RememberStrictToolsRejected: cloudAgentRememberStrictToolsRejected,
-		StopReasons: text.StopReasonHooks{ApplyStopReason: cloudAgentApplyStopReason, ApplyStopFacts: cloudAgentApplyStopFacts,
-			ResponsesStopReason: cloudAgentResponsesStopReason, ResponsesStatusFailed: cloudAgentResponsesStatusFailed}}
+		StopReasons: text.StopReasonHooks{ApplyStopReason: runops.ApplyStopReason, ApplyStopFacts: runops.ApplyStopFacts,
+			ResponsesStopReason: runops.ResponsesStopReason, ResponsesStatusFailed: agentruntime.CloudAgentResponsesStatusFailed}}
 }
 
 func (s *Host) Canvas() *canvas.Service {
@@ -200,4 +202,24 @@ func (s *Host) GrantTaskTarget(ctx context.Context, p identity.Principal, target
 		return identity.Grant{}, errTaskControlUnavailable
 	}
 	return s.taskControl.GrantForTarget(ctx, p, target)
+}
+
+func firstService[T any](services ...T) T {
+	if len(services) > 0 {
+		return services[0]
+	}
+	var zero T
+	return zero
+}
+
+func nilReadPort(value any) bool {
+	if value == nil {
+		return true
+	}
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	}
+	return false
 }

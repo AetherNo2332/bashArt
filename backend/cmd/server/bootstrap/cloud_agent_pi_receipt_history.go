@@ -13,6 +13,7 @@ import (
 	"yingce/backend/internal/agent/sessiontools"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/readprojection"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/canvascommand/execute"
 	"yingce/backend/internal/canvascommand/plan"
@@ -429,9 +430,9 @@ const cloudAgentProjectionDetail = canvasruntime.CloudAgentProjectionDetail
 var cloudAgentCanvasHash = canvasruntime.CloudAgentCanvasHash
 var cloudAgentMediaContentHash = canvasruntime.CloudAgentMediaContentHash
 
-var cloudAgentCanvasStatePageSelected = canvasReadAdapter().PageSelected
-var cloudAgentCanvasState = canvasReadAdapter().State
-var cloudAgentCanvasStateWithRelated = canvasReadAdapter().WithRelated
+var cloudAgentCanvasStatePageSelected = readprojection.Adapter().PageSelected
+var cloudAgentCanvasState = readprojection.Adapter().State
+var cloudAgentCanvasStateWithRelated = readprojection.Adapter().WithRelated
 
 type CanvasCLIResult = canvas.CLIResult
 type CloudAgentPrewarmTool = agentprewarm.Tool

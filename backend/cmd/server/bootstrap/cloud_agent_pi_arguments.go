@@ -14,6 +14,7 @@ import (
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/agentcontext"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -56,7 +57,7 @@ func piVerifyNativeReadRejection(store cloudAgentPiTaskStore, userID string, sta
 }
 func piNativeReadPorts(store cloudAgentPiTaskStore, userID string, state *cloudAgentRuntime) pi.NativeReadPorts {
 	return pi.NativeReadPorts{StrictArguments: cloudAgentStrictArgumentObjectError, Accepted: func(stop string) bool {
-		return cloudAgentStepStopDisposition(state, stop) == cloudAgentStepDispositionAccept
+		return cloudAgentStepStopDisposition(state, stop) == agentruntime.CloudAgentStepDispositionAccept
 	}, Task: func(id string) (pi.NativeReadTask, error) {
 		task, err := store.TaskForUser(userID, id)
 		if err != nil {
@@ -70,7 +71,7 @@ func piNativeReadRawArguments(block piNativeReadBlock, isError bool) (string, bo
 }
 func piNativeReadMatchesBilledCall(state *cloudAgentRuntime, task *model.Task, callID, raw string) bool {
 	return pi.NativeReadMatchesBilledCall(json.RawMessage(task.ResultJSON), callID, raw, func(stop string) bool {
-		return cloudAgentStepStopDisposition(state, stop) == cloudAgentStepDispositionAccept
+		return cloudAgentStepStopDisposition(state, stop) == agentruntime.CloudAgentStepDispositionAccept
 	})
 }
 
@@ -514,7 +515,7 @@ func cloudAgentEvaluateCompletion(state *cloudAgentRuntime) cloudAgentCompletion
 	return agentruntime.EvaluateCompletion(cloudAgentCompletionFacts(state))
 }
 func cloudAgentBlockTruncatedCompletion(block cloudAgentCompletionBlock, stopKind string) cloudAgentCompletionBlock {
-	return agentruntime.BlockTruncatedCompletion(block, cloudAgentStopReasonTruncated(stopKind))
+	return agentruntime.BlockTruncatedCompletion(block, agentruntime.CloudAgentStopReasonTruncated(stopKind))
 }
 
 var cloudAgentCompletionHasBlocker = agentruntime.CompletionHasBlocker
@@ -539,8 +540,8 @@ func cloudAgentCompletionPayload(block cloudAgentCompletionBlock, text string) m
 func cloudAgentCompletionBlockedNudge(runID string, state *cloudAgentRuntime, block cloudAgentCompletionBlock) {
 	text := cloudAgentCompletionBlockerText(block) + "；已将阻塞原因返回 Agent。"
 	state.event(runID, "completion_blocked", cloudAgentCompletionPayload(block, text))
-	state.Canonical.Messages = append(state.Canonical.Messages, cloudAgentRuntimeMessage(cloudAgentRuntimeContext{
-		Kind: cloudAgentContextCompletionBlocked, Detail: cloudAgentCompletionBlockerText(block),
+	state.Canonical.Messages = append(state.Canonical.Messages, canvasruntime.RuntimeContextMessage(canvasruntime.RuntimeContext{
+		Kind: canvasruntime.RuntimeContextCompletionBlocked, Detail: cloudAgentCompletionBlockerText(block),
 	}))
 }
 func cloudAgentFinishRun(tc *cloudAgentToolCheckpoint, current *model.CloudAgentExecution, call cloudAgentCall) (any, error) {
@@ -863,7 +864,7 @@ func (s *Host) piNoToolTurnResult(userID, taskID string) (piNoToolTurnOutput, st
 	}
 	stopKind := strings.TrimSpace(result.StopReasonKind)
 	if stopKind == "" {
-		stopKind = normalizeCloudAgentStopReason(result.StopReason)
+		stopKind = agentruntime.NormalizeCloudAgentStopReason(result.StopReason)
 	}
 	return result, stopKind, nil
 }
@@ -903,7 +904,7 @@ func (s *Host) PiNoToolTurn(userID, runID, owner, taskID string) (*PiTurnDecisio
 	err = s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 		value, err := pi.CompleteNoToolTurn(pi.CompletionPort{
 			RecordStop: func() error {
-				state.event(runID, "model_step_stop", cloudAgentStopReasonPayload(state.Step, taskID, result.StopReason, stopKind, cloudAgentStepStopDisposition(&state, stopKind), cloudAgentStepStopFacts{TerminalEventSeen: result.TerminalEventSeen, StopReasonPresent: result.StopReasonPresent, StreamDoneSeen: result.StreamDoneSeen}, len(result.Text), len(result.Reasoning), callCount))
+				state.event(runID, "model_step_stop", runops.StopReasonEventPayload(state.Step, taskID, result.StopReason, stopKind, cloudAgentStepStopDisposition(&state, stopKind), agentruntime.StepStopFacts{TerminalEventSeen: result.TerminalEventSeen, StopReasonPresent: result.StopReasonPresent, StreamDoneSeen: result.StreamDoneSeen}, len(result.Text), len(result.Reasoning), callCount))
 				return nil
 			},
 			Retry: func() (PiTurnDecision, error) {
@@ -913,13 +914,13 @@ func (s *Host) PiNoToolTurn(userID, runID, owner, taskID string) (*PiTurnDecisio
 				return PiTurnDecision{Status: "continue", Nudge: state.PiNoToolNudge}, cloudAgentSave(current, &state)
 			},
 			FailStop: func() (PiTurnDecision, error) {
-				message := cloudAgentStepStopFailureMessage(stopKind)
+				message := agentruntime.CloudAgentStepStopFailureMessage(stopKind)
 				current.Status = "failed"
 				current.FailureMessage = kernel.TruncateRunes(message, 1000)
 				state.PiNoToolTaskID = taskID
 				state.PiNoToolNudge = ""
 				cloudAgentDropInterjections(runID, "本轮已结束："+kernel.TruncateRunes(message, 120), &state)
-				state.event(runID, "run_failed", map[string]any{"text": message, "reason": cloudAgentStepStopFailureReason(stopKind), "stopReason": result.StopReason, "stopReasonKind": stopKind})
+				state.event(runID, "run_failed", map[string]any{"text": message, "reason": agentruntime.CloudAgentStepStopFailureReason(stopKind), "stopReason": result.StopReason, "stopReasonKind": stopKind})
 				return PiTurnDecision{Status: "failed"}, cloudAgentSave(current, &state)
 			},
 			AppendAssistant: func() (cloudAgentCompletionBlock, error) {
@@ -1013,7 +1014,7 @@ func (h piFailureCommitHost) RestoreRetry() (pi.FailureRetry, error) {
 	return pi.FailureRetry{EmptyNudged: h.state.EmptyOutputNudged, EmptyEscalated: h.state.EmptyOutputEscalated, StallRetried: h.state.StreamStallRetried, ForceThinkingOff: h.state.ForceThinkingOff, BoostOutput: h.state.BoostStepOutputBudget}, nil
 }
 func (h piFailureCommitHost) Facts() pi.FailureFacts {
-	return pi.FailureFacts{ContextOverflow: piModelTaskContextOverflow(h.task), TruncatedArguments: cloudAgentTruncatedToolArguments(h.task), EmptyOutput: cloudAgentEmptyModelOutput(h.task), StreamStalled: cloudAgentStreamStalled(h.task), TruncatedNudge: pi.AssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextTruncatedArguments})["content"]), EmptyNudge: pi.AssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextEmptyOutput})["content"]), StallNudge: pi.AssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextStreamStalled})["content"])}
+	return pi.FailureFacts{ContextOverflow: piModelTaskContextOverflow(h.task), TruncatedArguments: cloudAgentTruncatedToolArguments(h.task), EmptyOutput: cloudAgentEmptyModelOutput(h.task), StreamStalled: cloudAgentStreamStalled(h.task), TruncatedNudge: pi.AssistantText(canvasruntime.RuntimeContextMessage(canvasruntime.RuntimeContext{Kind: canvasruntime.RuntimeContextTruncatedArguments})["content"]), EmptyNudge: pi.AssistantText(canvasruntime.RuntimeContextMessage(canvasruntime.RuntimeContext{Kind: canvasruntime.RuntimeContextEmptyOutput})["content"]), StallNudge: pi.AssistantText(canvasruntime.RuntimeContextMessage(canvasruntime.RuntimeContext{Kind: canvasruntime.RuntimeContextStreamStalled})["content"])}
 }
 func (h piFailureCommitHost) Recover(retry pi.FailureRetry, decision PiTurnDecision, clearActive bool) error {
 	checkpoint, err := piStateCheckpoint(h.state)

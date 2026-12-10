@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"gorm.io/gorm"
 	"log"
 	"strings"
@@ -402,10 +403,22 @@ func agentMediaLibraryResult(repo *repository.Repository, result runops.MediaLib
 	}
 	return canvasRuleResult(result.Result, nil)
 }
-func (s *Host) applyCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall, _ platform.RuntimePolicySetting, recorder canvasruntime.MutationRecorder) (*cloudAgentDirectorPlan, any, error) {
-	owner, err := agentDirectorCanvas(s, repo)
+func (s *Host) applyCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall, _ platform.RuntimePolicySetting, recorder canvasruntime.MutationRecorder) (*canvasruntime.DirectorPlanSnapshot, any, error) {
+	if s == nil {
+		return nil, nil, fmt.Errorf("director host unavailable: %w", runops.ErrUnavailable)
+	}
+	if repo == nil {
+		return nil, nil, fmt.Errorf("director transaction unavailable: %w", runops.ErrUnavailable)
+	}
+	if s.AgentCanvasDirectorForStore == nil {
+		return nil, nil, fmt.Errorf("director store binding unavailable: %w", runops.ErrUnavailable)
+	}
+	owner, err := s.AgentCanvasDirectorForStore(repo)
 	if err != nil {
 		return nil, nil, err
+	}
+	if owner == nil {
+		return nil, nil, fmt.Errorf("director canvas unavailable: %w", runops.ErrUnavailable)
 	}
 	plan, raw, events, err := owner.Apply(userID, canvasID, runID, call)
 	if err != nil {
@@ -437,9 +450,22 @@ func cloudAgentReadDirector(repo *repository.Repository, userID string, state *c
 	if state == nil || canvasruntime.WriteCall(call) {
 		return nil, kernel.BadAuthRequest("director 写操作不能走只读通道")
 	}
-	owner, err := agentDirectorCanvas(firstService(services...), repo)
+	svc := firstService(services...)
+	if svc == nil {
+		return nil, fmt.Errorf("director host unavailable: %w", runops.ErrUnavailable)
+	}
+	if repo == nil {
+		return nil, fmt.Errorf("director transaction unavailable: %w", runops.ErrUnavailable)
+	}
+	if svc.AgentCanvasDirectorForStore == nil {
+		return nil, fmt.Errorf("director store binding unavailable: %w", runops.ErrUnavailable)
+	}
+	owner, err := svc.AgentCanvasDirectorForStore(repo)
 	if err != nil {
 		return nil, err
+	}
+	if owner == nil {
+		return nil, fmt.Errorf("director canvas unavailable: %w", runops.ErrUnavailable)
 	}
 	return canvasRuleResult(owner.Read(userID, state.Request.CanvasID, call))
 }

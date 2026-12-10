@@ -11,6 +11,7 @@ import (
 	"strings"
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/pi"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessiontask"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -246,7 +247,7 @@ func (s *Host) piModelStepTaskInput(run *model.CloudAgentExecution, state *cloud
 	if refErr != nil {
 		return nil, cloudAgentContextBudget{}, kernel.BadAuthRequest(cloudAgentSafeToolError(refErr))
 	}
-	request.Canonical.Messages = cloudAgentAppendReferenceContext(state.CreativeAnchor, request.Canonical.Messages)
+	request.Canonical.Messages = canvasruntime.AppendReferenceContext(state.CreativeAnchor, request.Canonical.Messages)
 	deliveredNodes := deliveredImageNodeIDs(request.Canonical)
 	state.cloudAgentSettleImageDelivery(deliveredNodes, len(deliveredNodes))
 	remaining := int64(math.Floor(state.Request.Budget.MaxCredits * float64(billing.CreditScale)))
@@ -371,7 +372,7 @@ func (s *Host) PiModelStepView(userID, runID, owner, taskID string) (*PiModelSte
 		if err := json.Unmarshal([]byte(task.ResultJSON), &output); err != nil {
 			return nil, err
 		}
-		if message := cloudAgentOutputViolation("", max(len(output.Calls), len(output.Legacy)), state.callLimits()); message != "" {
+		if message := agentruntime.OutputViolation("", max(len(output.Calls), len(output.Legacy)), cloudAgentMaxOutputBytes, state.callLimits()); message != "" {
 			if err := s.failCloudAgent(run, &state, message); err != nil {
 				return nil, err
 			}

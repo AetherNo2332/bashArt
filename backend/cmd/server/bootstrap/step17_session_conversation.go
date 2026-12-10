@@ -10,6 +10,7 @@ import (
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionconversation"
 	"yingce/backend/internal/agent/sessionevent"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -485,7 +486,7 @@ func (s *Host) piCheckpointModelTaskOutput(store cloudAgentPiCheckpointStore, st
 		},
 		Disposition: func(stop string) string { return cloudAgentStepStopDisposition(state, stop) }, SettleVision: state.settleVisionProjection, RestoreEscalation: func() { cloudAgentRestoreEscalationSwitches(state) },
 		StopEvent: func(stop pi.CheckpointModelStop) {
-			state.event(commit.runID, "model_step_stop", cloudAgentStopReasonPayload(stop.Step, stop.TaskID, stop.Reason, stop.Kind, stop.Disposition, cloudAgentStepStopFacts{TerminalEventSeen: stop.TerminalEventSeen, StopReasonPresent: stop.StopReasonPresent, StreamDoneSeen: stop.StreamDoneSeen}, stop.TextBytes, stop.ReasoningBytes, stop.CallCount))
+			state.event(commit.runID, "model_step_stop", runops.StopReasonEventPayload(stop.Step, stop.TaskID, stop.Reason, stop.Kind, stop.Disposition, agentruntime.StepStopFacts{TerminalEventSeen: stop.TerminalEventSeen, StopReasonPresent: stop.StopReasonPresent, StreamDoneSeen: stop.StreamDoneSeen}, stop.TextBytes, stop.ReasoningBytes, stop.CallCount))
 		},
 		Anchor: func() { s.recordCloudAgentTokenAnchorWithRepository(store, commit.userID, state) }, Acknowledge: func(taskID, entryID string) {
 			state.PiAssistantCheckpointTaskID, state.PiAssistantCheckpointEntryID, state.ActiveTaskID = taskID, entryID, ""

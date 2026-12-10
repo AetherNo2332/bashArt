@@ -170,11 +170,11 @@ func prepareStep17CanvasOperations(repo *repository.Repository, svc *Host) error
 	}
 	svc.AgentCanvasDirectorRuns = step17CanvasDirectorReader{repo: repo}
 	svc.AgentCanvasDirector = newStep17CanvasDirectorOperation(repo, step17CanvasDirectorHooks{
-		Snapshot:      svc.AgentCanvasDirectorSnapshot,
-		Apply:         svc.ApplyAgentCanvasDirectorCommit,
-		Preview:       svc.PrepareAgentCanvasDirectorPreview,
-		BusinessError: svc.AgentCanvasDirectorBusinessError,
-		Wake:          svc.WakeAgentCanvasDirector,
+		Snapshot:       snapshotDirectorExecution,
+		Apply:          applyDirectorCommit,
+		canvasForStore: svc.AgentCanvasDirectorForStore,
+		BusinessError:  cloudAgentToolErrorIsBusiness,
+		Wake:           func() { svc.AgentOperationsRuntime.Wake() },
 	})
 	svc.AgentCanvasSplitModels = newStep17CanvasSplitModels(repo, svc.ResolveAgentCanvasSplitSelection)
 	svc.AgentCanvasUndo = newStep17CanvasUndo(repo, svc.ResourceStorageLocker(), svc.AgentCanvasDocumentPortForStore, svc.RecordAgentCanvasUndo)

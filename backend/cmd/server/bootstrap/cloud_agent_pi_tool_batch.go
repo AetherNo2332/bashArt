@@ -7,6 +7,7 @@ import (
 	"strings"
 	agentcapability "yingce/backend/internal/agent/capability"
 	"yingce/backend/internal/agent/pi"
+	agentread "yingce/backend/internal/agent/read"
 	"yingce/backend/internal/agent/sessiontools"
 	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -434,7 +435,7 @@ func (host *cloudAgentToolHost) DropInterjections(runID, reason string) bool {
 }
 func (host *cloudAgentToolHost) RecordDirectorRead(fields canvasruntime.ToolDirectorRead) {
 	defer host.beforeEffect()()
-	cloudAgentRecordDirectorRead(host.state, map[string]any{
+	host.state.ServerSnapshotHashes = agentread.RecordDirectorRead(host.state.ServerSnapshotHashes, map[string]any{
 		"sceneId": fields.SceneID, "sceneHash": fields.SceneHash, "nodeId": fields.NodeID,
 	})
 }
@@ -476,10 +477,79 @@ func cloudAgentCallWithServerToken(state *cloudAgentRuntime, call cloudAgentCall
 	if state == nil {
 		return call, nil
 	}
-	if call.Function.Name == cloudAgentDirectorTool {
-		return cloudAgentDirectorCallWithRead(state, call)
+	if call.Function.Name == canvasruntime.DirectorTool {
+		arguments, err := agentread.DirectorCallWithRead(state.ServerSnapshotHashes, call.Function.Arguments)
+		if errors.Is(err, agentread.ErrDirectorRereadRequired) {
+			return call, cloudAgentFieldError("target", "reread_required", cloudAgentRereadTargetMessage)
+		}
+		if err != nil {
+			return call, err
+		}
+		call.Function.Arguments = arguments
+		return call, nil
 	}
 	return canvasruntime.CallWithServerToken(call, state.ServerSnapshotHashes)
+}
+
+func cloudAgentDirectorRun(run *model.CloudAgentExecution, state *cloudAgentRuntime) (runops.DirectorRun, error) {
+	if run == nil || state == nil {
+		return runops.DirectorRun{}, runops.ErrUnavailable
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return runops.DirectorRun{}, err
+	}
+	return runops.DirectorRunForExecution(run.UserID, run.ID, run.CanvasID, run.Status, run.Revision, raw), nil
+}
+
+func (s *Host) executeCloudAgentToolCall(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	return runops.ExecuteWithEditLease(runops.NewLeaseAttempt(runops.LeaseAttemptPorts{
+		Presence: func() {
+			if run != nil && state != nil && state.CallIndex >= 0 && state.CallIndex < len(state.Calls) && (run.Status == "running" || run.Status == "queued") {
+				s.publishCloudAgentToolPresence(run, state, state.Calls[state.CallIndex])
+			}
+		},
+		GuardedWrite: func() bool {
+			return run != nil && state != nil && state.CallIndex >= 0 && state.CallIndex < len(state.Calls) && canvasruntime.WriteCall(state.Calls[state.CallIndex])
+		},
+		Attempt: func() error { return s.executeCloudAgentToolCallAttempt(run, state) },
+		EditLease: func(err error) bool {
+			var lease *repository.CanvasEditLeaseError
+			return errors.As(err, &lease)
+		},
+		Snapshot: func() (func(error) error, error) {
+			baseline := *state
+			encoded, err := json.Marshal(state)
+			if err != nil {
+				return nil, err
+			}
+			call := state.Calls[state.CallIndex]
+			return func(cause error) error {
+				var lease *repository.CanvasEditLeaseError
+				if !errors.As(cause, &lease) {
+					return cause
+				}
+				restored := cloudAgentRuntime{RuntimeRunID: baseline.RuntimeRunID, StepLimits: baseline.StepLimits, EventSeqBase: baseline.EventSeqBase, readCacheExecution: baseline.readCacheExecution}
+				if err := json.Unmarshal(encoded, &restored); err != nil {
+					return err
+				}
+				restored.Request.ReadOnlyProfile = baseline.Request.ReadOnlyProfile
+				restored.Request.PrewarmItems = baseline.Request.PrewarmItems
+				err := s.persistCloudAgentLeaseRejection(run, &restored, call, lease)
+				if err == nil {
+					*state = restored
+				}
+				return err
+			}, nil
+		},
+	}))
+}
+
+func (s *Host) persistCloudAgentLeaseRejection(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, lease *repository.CanvasEditLeaseError) error {
+	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		cloudAgentRecordToolResult(current, state, call, nil, lease)
+		return cloudAgentSave(current, state)
+	})
 }
 func (s *Host) executeCloudAgentToolCallAttempt(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	if run == nil || state == nil || (run.Status != "running" && run.Status != "queued") {
@@ -495,7 +565,7 @@ func (s *Host) executeCloudAgentToolCallAttempt(run *model.CloudAgentExecution, 
 	return sessiontools.Execute(sessiontools.Attempt{
 		Active: run.Status == "running" || run.Status == "queued", ValidCall: valid,
 		Legacy: cloudAgentLegacyStoryboardTool(call.Function.Name), Denied: hasAdmission && !admission.Allowed,
-		PreviewPending:   cloudAgentDirectorPreviewPending(state, call),
+		PreviewPending:   runops.DirectorPreviewPending(state.DirectorPreview, call),
 		ApprovalPending:  approval != nil && approval.Decision == "",
 		ApprovalMismatch: approval != nil && approval.Decision != "" && approval.CallHash != "" && approval.CallHash != canvasruntime.ApprovalCallHash(call),
 		Allowed:          cloudAgentRunAllowsTool(state, call.Function.Name),
@@ -507,9 +577,15 @@ func (s *Host) executeCloudAgentToolCallAttempt(run *model.CloudAgentExecution, 
 		Denied: func(c cloudAgentCall) error {
 			return s.recordCloudAgentToolReceipt(run, state, c, nil, cloudAgentAdmissionError(admission))
 		},
-		Check:    func(c cloudAgentCall) error { return s.checkRegisteredAgentToolBeforeDispatch(run, state, c) },
-		Receipt:  func(c cloudAgentCall, err error) error { return s.recordCloudAgentToolReceipt(run, state, c, nil, err) },
-		Preview:  func(c cloudAgentCall) error { return s.advanceCloudAgentDirectorPreview(run, state, c) },
+		Check:   func(c cloudAgentCall) error { return s.checkRegisteredAgentToolBeforeDispatch(run, state, c) },
+		Receipt: func(c cloudAgentCall, err error) error { return s.recordCloudAgentToolReceipt(run, state, c, nil, err) },
+		Preview: func(c cloudAgentCall) error {
+			directorRun, err := cloudAgentDirectorRun(run, state)
+			if err != nil {
+				return err
+			}
+			return runops.AdvanceExecutionDirectorPreview(s.AgentCanvasDirector, directorRun, c)
+		},
 		Remember: func(c cloudAgentCall) { state.Calls[state.CallIndex] = c },
 		Terminate: func() error {
 			return s.terminateCloudAgent(run, "审批内容与待执行操作不一致，本轮已停止")
@@ -658,10 +734,16 @@ func (s *Host) routeCloudAgentToolCall(run *model.CloudAgentExecution, state *cl
 		PlanApproval: func(preview agentadapter.MutationPreview) error {
 			return s.requestCloudAgentPlanApproval(run, state, call, preview)
 		},
-		MediaBatch:      func() error { return s.advanceCloudAgentMediaBatchControl(run, state, call) },
-		Media:           func() error { return s.executeCloudAgentMediaCall(run, state, call) },
-		DirectorPreview: func() error { return s.startCloudAgentDirectorPreview(run, state, call) },
-		Checkpoint:      func(allowed bool) error { return s.checkpointCloudAgentToolCall(run, state, call, allowed) },
+		MediaBatch: func() error { return s.advanceCloudAgentMediaBatchControl(run, state, call) },
+		Media:      func() error { return s.executeCloudAgentMediaCall(run, state, call) },
+		DirectorPreview: func() error {
+			directorRun, err := cloudAgentDirectorRun(run, state)
+			if err != nil {
+				return err
+			}
+			return runops.StartExecutionDirectorPreview(s.AgentCanvasDirector, directorRun, state.PiToolBatchTaskID, state.Step, call, canvasruntime.DirectorPreviewTimeout())
+		},
+		Checkpoint: func(allowed bool) error { return s.checkpointCloudAgentToolCall(run, state, call, allowed) },
 	})
 }
 func canvasToolRouteScope(state *cloudAgentRuntime, allowed bool) runops.ToolRouteScope {

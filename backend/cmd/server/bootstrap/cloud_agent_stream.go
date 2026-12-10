@@ -10,6 +10,7 @@ import (
 	agentcapability "yingce/backend/internal/agent/capability"
 	agentctx "yingce/backend/internal/agent/context"
 	agentregistry "yingce/backend/internal/agent/registry"
+	"yingce/backend/internal/agent/runlife"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionprewarm"
 	"yingce/backend/internal/agent/sessiontools"
@@ -533,6 +534,88 @@ func cloudAgentFailureFacts(task *model.Task) agentruntime.TaskFailure {
 	return agentruntime.TaskFailure{ID: task.ID, Status: string(task.Status), Operation: task.Operation, Error: task.Error}
 }
 
+func cloudAgentTruncatedToolArguments(task *model.Task) bool {
+	return task != nil && agentruntime.TruncatedToolArguments(cloudAgentFailureFacts(task))
+}
+
+func cloudAgentStopRetryView(state *cloudAgentRuntime) *agentruntime.StopRetryState {
+	if state == nil {
+		return nil
+	}
+	return &agentruntime.StopRetryState{TruncatedStepEscalated: state.TruncatedStepEscalated, ForceThinkingOff: state.ForceThinkingOff, BoostStepOutputBudget: state.BoostStepOutputBudget, EscalationRestore: state.EscalationRestore}
+}
+
+func cloudAgentStopRetryWriteback(state *cloudAgentRuntime, view *agentruntime.StopRetryState) {
+	if state == nil || view == nil {
+		return
+	}
+	state.TruncatedStepEscalated = view.TruncatedStepEscalated
+	state.ForceThinkingOff = view.ForceThinkingOff
+	state.BoostStepOutputBudget = view.BoostStepOutputBudget
+	state.EscalationRestore = view.EscalationRestore
+}
+
+func cloudAgentStepStopDisposition(state *cloudAgentRuntime, kind string) string {
+	return agentruntime.CloudAgentStepStopDisposition(cloudAgentStopRetryView(state), kind)
+}
+
+func cloudAgentAdoptRecovery(state *cloudAgentRuntime, next agentruntime.RecoveryState) {
+	cloudAgentStopRetryWriteback(state, &next.Stop)
+	state.EmptyOutputNudged, state.EmptyOutputEscalated = next.Output.EmptyNudges, next.Output.EmptyEscalations
+	state.ForceThinkingOff, state.BoostStepOutputBudget = next.Output.ForceThinkingOff, next.Output.BoostOutput
+}
+
+func cloudAgentRecoveryPorts(state *cloudAgentRuntime) runlife.RecoveryPorts {
+	if state == nil {
+		return runlife.RecoveryPorts{}
+	}
+	return runlife.RecoveryPorts{
+		State: agentruntime.RecoveryState{
+			Output: agentruntime.RecoveryFacts{EmptyNudges: state.EmptyOutputNudged, EmptyEscalations: state.EmptyOutputEscalated, ForceThinkingOff: state.ForceThinkingOff, BoostOutput: state.BoostStepOutputBudget},
+			Stop:   *cloudAgentStopRetryView(state),
+		},
+		Adopt:           func(next agentruntime.RecoveryState) { cloudAgentAdoptRecovery(state, next) },
+		ClearActiveTask: func() { state.ActiveTaskID = "" },
+		ClearCalls:      func() { state.Calls = nil; state.CallIndex = 0 },
+		Context: func(context agentruntime.RecoveryContext) {
+			state.Canonical.Messages = append(state.Canonical.Messages, canvasruntime.RuntimeContextMessage(canvasruntime.RuntimeContext{Kind: canvasruntime.RuntimeContextKind(context.Kind), Detail: context.Detail, MaxOutputBytes: context.MaxOutputBytes, MaxToolCalls: context.MaxToolCalls}))
+		},
+		Event: func(runID, kind string, payload json.RawMessage) {
+			state.event(runID, kind, contextMetricResult(payload, nil))
+		},
+	}
+}
+
+func cloudAgentRestoreEscalationSwitches(state *cloudAgentRuntime) {
+	if state != nil {
+		runlife.RestoreRecoveredStep(cloudAgentRecoveryPorts(state))
+	}
+}
+
+func cloudAgentEscalateTruncatedStep(runID string, state *cloudAgentRuntime) {
+	if state != nil {
+		_ = runlife.EscalateTruncatedStep(runID, cloudAgentRecoveryPorts(state))
+	}
+}
+
+func (s *Host) correctCloudAgentOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime, violation string) error {
+	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		if err := runlife.ApplyOutputRecovery(run.ID, cloudAgentRecoveryPorts(state), agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryInvalidOutput, Detail: violation, MaxOutputBytes: cloudAgentMaxOutputBytes, Limits: agentruntime.CallLimits(state.callLimits())}); err != nil {
+			return err
+		}
+		return cloudAgentSave(current, state)
+	})
+}
+
+func (s *Host) correctCloudAgentTruncatedCalls(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		if err := runlife.ApplyOutputRecovery(run.ID, cloudAgentRecoveryPorts(state), agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryTruncatedArguments}); err != nil {
+			return err
+		}
+		return cloudAgentSave(current, state)
+	})
+}
+
 // cloudAgentEmptyModelOutput 判断模型任务是不是「上游成功、但正文与工具调用都为空」。
 // 开思考时偶发只流 reasoning、可见正文和工具调用都空，解析层会归为「没有返回内容」。
 func cloudAgentEmptyModelOutput(task *model.Task) bool {
@@ -545,7 +628,7 @@ func cloudAgentStreamStalled(task *model.Task) bool {
 	return task != nil && agentruntime.StreamStalled(cloudAgentFailureFacts(task))
 }
 func cloudAgentApplyOutputRecovery(runID string, state *cloudAgentRuntime, kind string) {
-	_ = cloudAgentApplyRecovery(runID, state, agentruntime.RecoveryRequest{Kind: kind})
+	_ = runlife.ApplyOutputRecovery(runID, cloudAgentRecoveryPorts(state), agentruntime.RecoveryRequest{Kind: kind})
 }
 func (s *Host) correctCloudAgentEmptyOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {

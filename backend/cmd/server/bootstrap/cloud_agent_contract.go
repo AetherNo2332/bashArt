@@ -27,6 +27,9 @@ const (
 	cloudAgentHoldingOperation         = agentruntime.HoldingOperation
 	cloudAgentContractSnapshotVersion  = 1
 	cloudAgentStepOperation            = agentruntime.StepOperation
+	cloudAgentMaxOutputBytes           = agentcontext.MaxOutputBytes
+	cloudAgentRuntimeContextMarker     = agentcontext.RuntimeContextMarker
+	cloudAgentContextSourceKey         = agentcontext.ContextSourceKey
 )
 
 type cloudAgentTokenAnchor = agentruntime.TokenAnchor
@@ -684,3 +687,11 @@ func cloudAgentNodeTypesFiltered(nodeType string) (map[string]any, error) {
 	return result, nil
 }
 func cloudAgentNodeTypes() map[string]any { return canvasReadPortObject(canvasruntime.NodeTypes()) }
+
+func (state *cloudAgentRuntime) callLimitFacts() map[string]any {
+	limits := state.callLimits()
+	limits.StepsPerRun = limits.StepLimit(state.Request.Budget.MaxSteps)
+	return canvasruntime.RuntimeContextMessage(canvasruntime.RuntimeContext{
+		Kind: canvasruntime.RuntimeContextCallLimits, CallLimits: &limits, ReadToolCalls: state.ReadToolCalls,
+	})
+}
