@@ -143,11 +143,11 @@ func TestCloudAgentVisionSummarySubmissionBypassesReadGuard(t *testing.T) {
 	if saved.ImageURL != "" || saved.Summary == nil || saved.Receipt["summarySaved"] != true {
 		t.Fatalf("invalid save receipt: %+v", saved)
 	}
-	policy, err := s.Platform().RuntimePolicy()
+	runtime, err := s.AgentMediaForStore(s.repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.persistCloudAgentVisionCache(s.repo, "user", "agent-canvas", saved, policy); err != nil {
+	if err := s.persistCloudAgentVisionCache(runtime, "user", "agent-canvas", saved); err != nil {
 		t.Fatal(err)
 	}
 	again, err := s.prepareCloudAgentImageInspection("user", "agent-canvas", &state, cloudAgentStoryboardCall(t, "canvas_inspect_image", "cached", map[string]any{"nodeId": "cat"}))

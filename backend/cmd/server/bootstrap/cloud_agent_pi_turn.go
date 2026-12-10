@@ -11,7 +11,6 @@ import (
 	commandplan "yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 	taskmod "yingce/backend/internal/task"
 )
@@ -81,7 +80,54 @@ func (s *Host) PiNoToolTurn(userID, runID, owner, taskID string) (*PiTurnDecisio
 	}
 	decision := &PiTurnDecision{}
 	err = s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-		value, err := pi.CompleteNoToolTurn(piCompletionHost{service: s, current: current, runID: runID, taskID: taskID, state: &state, result: result, stopKind: stopKind, callCount: callCount}, cloudAgentStepStopDisposition(&state, stopKind))
+		value, err := pi.CompleteNoToolTurn(pi.CompletionPort{
+			RecordStop: func() error {
+				state.event(runID, "model_step_stop", cloudAgentStopReasonPayload(state.Step, taskID, result.StopReason, stopKind, cloudAgentStepStopDisposition(&state, stopKind), cloudAgentStepStopFacts{TerminalEventSeen: result.TerminalEventSeen, StopReasonPresent: result.StopReasonPresent, StreamDoneSeen: result.StreamDoneSeen}, len(result.Text), len(result.Reasoning), callCount))
+				return nil
+			},
+			Retry: func() (PiTurnDecision, error) {
+				state.PiNoToolTaskID = taskID
+				state.PiNoToolNudge = "上一模型步骤因输出长度限制被截断；本次已关闭思考并使用可用输出预算重试。请完整处理尚未完成的用户请求，不要重复本轮已经成功的画布操作。"
+				cloudAgentEscalateTruncatedStep(runID, &state)
+				return PiTurnDecision{Status: "continue", Nudge: state.PiNoToolNudge}, cloudAgentSave(current, &state)
+			},
+			FailStop: func() (PiTurnDecision, error) {
+				message := cloudAgentStepStopFailureMessage(stopKind)
+				current.Status = "failed"
+				current.FailureMessage = kernel.TruncateRunes(message, 1000)
+				state.PiNoToolTaskID = taskID
+				state.PiNoToolNudge = ""
+				cloudAgentDropInterjections(runID, "本轮已结束："+kernel.TruncateRunes(message, 120), &state)
+				state.event(runID, "run_failed", map[string]any{"text": message, "reason": cloudAgentStepStopFailureReason(stopKind), "stopReason": result.StopReason, "stopReasonKind": stopKind})
+				return PiTurnDecision{Status: "failed"}, cloudAgentSave(current, &state)
+			},
+			AppendAssistant: func() (cloudAgentCompletionBlock, error) {
+				state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "assistant", "content": result.Text})
+				state.PiNoToolTaskID = taskID
+				completion := cloudAgentBlockTruncatedCompletion(cloudAgentEvaluateCompletion(&state), result.StopReasonKind)
+				state.event(runID, "assistant_message", map[string]any{"messageId": taskID, "text": result.Text, "final": completion.Final})
+				return completion, nil
+			},
+			Observe: func() error {
+				state.cloudAgentRecordImageObservations(result.Text, false)
+				state.cloudAgentSyncVisualAnchor()
+				return nil
+			},
+			Complete:        func() error { current.Status = "completed"; return nil },
+			BudgetExhausted: func() bool { return cloudAgentStepBudgetExhausted(&state) },
+			Attempt:         func() int { return state.CompletionNudgeAttempt },
+			NoteBlocked:     func(fingerprint string) (int, bool) { return cloudAgentNoteCompletionBlocked(&state, fingerprint) },
+			FailBlocked: func(completion cloudAgentCompletionBlock) error {
+				return cloudAgentFailBlockedCompletion(current, &state, runID, completion)
+			},
+			Nudge: func(completion cloudAgentCompletionBlock) (string, error) {
+				cloudAgentCompletionBlockedNudge(runID, &state, completion)
+				last := state.Canonical.Messages[len(state.Canonical.Messages)-1]
+				state.PiNoToolNudge = stringField(last, "content")
+				return state.PiNoToolNudge, nil
+			},
+			Save: func() error { return cloudAgentSave(current, &state) },
+		}, cloudAgentStepStopDisposition(&state, stopKind))
 		*decision = value
 		return err
 	})
@@ -90,65 +136,6 @@ func (s *Host) PiNoToolTurn(userID, runID, owner, taskID string) (*PiTurnDecisio
 	}
 	return decision, err
 }
-
-type piCompletionHost struct {
-	service       *Host
-	current       *model.CloudAgentExecution
-	runID, taskID string
-	state         *cloudAgentRuntime
-	result        piNoToolTurnOutput
-	stopKind      string
-	callCount     int
-}
-
-func (h piCompletionHost) RecordStop() error {
-	h.state.event(h.runID, "model_step_stop", cloudAgentStopReasonPayload(h.state.Step, h.taskID, h.result.StopReason, h.stopKind, cloudAgentStepStopDisposition(h.state, h.stopKind), cloudAgentStepStopFacts{TerminalEventSeen: h.result.TerminalEventSeen, StopReasonPresent: h.result.StopReasonPresent, StreamDoneSeen: h.result.StreamDoneSeen}, len(h.result.Text), len(h.result.Reasoning), h.callCount))
-	return nil
-}
-func (h piCompletionHost) Retry() (PiTurnDecision, error) {
-	h.state.PiNoToolTaskID = h.taskID
-	h.state.PiNoToolNudge = "上一模型步骤因输出长度限制被截断；本次已关闭思考并使用可用输出预算重试。请完整处理尚未完成的用户请求，不要重复本轮已经成功的画布操作。"
-	cloudAgentEscalateTruncatedStep(h.runID, h.state)
-	return PiTurnDecision{Status: "continue", Nudge: h.state.PiNoToolNudge}, h.Save()
-}
-func (h piCompletionHost) FailStop() (PiTurnDecision, error) {
-	message := cloudAgentStepStopFailureMessage(h.stopKind)
-	h.current.Status = "failed"
-	h.current.FailureMessage = kernel.TruncateRunes(message, 1000)
-	h.state.PiNoToolTaskID = h.taskID
-	h.state.PiNoToolNudge = ""
-	cloudAgentDropInterjections(h.runID, "本轮已结束："+kernel.TruncateRunes(message, 120), h.state)
-	h.state.event(h.runID, "run_failed", map[string]any{"text": message, "reason": cloudAgentStepStopFailureReason(h.stopKind), "stopReason": h.result.StopReason, "stopReasonKind": h.stopKind})
-	return PiTurnDecision{Status: "failed"}, h.Save()
-}
-func (h piCompletionHost) AppendAssistant() (cloudAgentCompletionBlock, error) {
-	h.state.Canonical.Messages = append(h.state.Canonical.Messages, map[string]any{"role": "assistant", "content": h.result.Text})
-	h.state.PiNoToolTaskID = h.taskID
-	completion := cloudAgentBlockTruncatedCompletion(cloudAgentEvaluateCompletion(h.state), h.result.StopReasonKind)
-	h.state.event(h.runID, "assistant_message", map[string]any{"messageId": h.taskID, "text": h.result.Text, "final": completion.Final})
-	return completion, nil
-}
-func (h piCompletionHost) Observe() error {
-	h.state.cloudAgentRecordImageObservations(h.result.Text, false)
-	h.state.cloudAgentSyncVisualAnchor()
-	return nil
-}
-func (h piCompletionHost) Complete() error       { h.current.Status = "completed"; return nil }
-func (h piCompletionHost) BudgetExhausted() bool { return cloudAgentStepBudgetExhausted(h.state) }
-func (h piCompletionHost) Attempt() int          { return h.state.CompletionNudgeAttempt }
-func (h piCompletionHost) NoteBlocked(fingerprint string) (int, bool) {
-	return cloudAgentNoteCompletionBlocked(h.state, fingerprint)
-}
-func (h piCompletionHost) FailBlocked(completion cloudAgentCompletionBlock) error {
-	return cloudAgentFailBlockedCompletion(h.current, h.state, h.runID, completion)
-}
-func (h piCompletionHost) Nudge(completion cloudAgentCompletionBlock) (string, error) {
-	cloudAgentCompletionBlockedNudge(h.runID, h.state, completion)
-	last := h.state.Canonical.Messages[len(h.state.Canonical.Messages)-1]
-	h.state.PiNoToolNudge = stringField(last, "content")
-	return h.state.PiNoToolNudge, nil
-}
-func (h piCompletionHost) Save() error { return cloudAgentSave(h.current, h.state) }
 
 func piModelStepFingerprint(request piModelStepRequest) (string, error) {
 	encoded, err := json.Marshal(request)
@@ -300,15 +287,8 @@ func decodeCloudAgentVisionCache(node map[string]any) (*cloudAgentVisionCache, b
 	}
 	return &cache, true
 }
-func (s *Host) persistCloudAgentVisionCache(repo *repository.Repository, userID, canvasID string, inspection cloudAgentImageInspection, policy platform.RuntimePolicySetting) error {
-	if s == nil || s.AgentMediaForStore == nil {
-		return mediaflow.ErrUnavailable
-	}
-	runtime, err := s.AgentMediaForStore(repo)
-	if err != nil {
-		return err
-	}
-	if runtime == nil {
+func (s *Host) persistCloudAgentVisionCache(runtime *mediaflow.Runtime, userID, canvasID string, inspection cloudAgentImageInspection) error {
+	if s == nil || runtime == nil {
 		return mediaflow.ErrUnavailable
 	}
 	receipt, err := json.Marshal(inspection.Receipt)

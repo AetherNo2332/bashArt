@@ -4,23 +4,31 @@ import agentruntime "yingce/backend/internal/agent/runtime"
 
 // CompletionPort is bound to the existing run CAS. Each effect updates the
 // caller's live checkpoint; no state snapshot is replaced by this owner.
-type CompletionPort interface {
-	RecordStop() error
-	Retry() (TurnDecision, error)
-	FailStop() (TurnDecision, error)
-	AppendAssistant() (agentruntime.CompletionBlock, error)
-	Observe() error
-	Complete() error
-	BudgetExhausted() bool
-	Attempt() int
-	NoteBlocked(string) (int, bool)
-	FailBlocked(agentruntime.CompletionBlock) error
-	Nudge(agentruntime.CompletionBlock) (string, error)
-	Save() error
+// Function fields keep the port narrow without a large receiver.
+type CompletionPort struct {
+	RecordStop      func() error
+	Retry           func() (TurnDecision, error)
+	FailStop        func() (TurnDecision, error)
+	AppendAssistant func() (agentruntime.CompletionBlock, error)
+	Observe         func() error
+	Complete        func() error
+	BudgetExhausted func() bool
+	Attempt         func() int
+	NoteBlocked     func(string) (int, bool)
+	FailBlocked     func(agentruntime.CompletionBlock) error
+	Nudge           func(agentruntime.CompletionBlock) (string, error)
+	Save            func() error
+}
+
+func missingCompletionPort(port CompletionPort) bool {
+	return port.RecordStop == nil || port.Retry == nil || port.FailStop == nil ||
+		port.AppendAssistant == nil || port.Observe == nil || port.Complete == nil ||
+		port.BudgetExhausted == nil || port.Attempt == nil || port.NoteBlocked == nil ||
+		port.FailBlocked == nil || port.Nudge == nil || port.Save == nil
 }
 
 func CompleteNoToolTurn(port CompletionPort, disposition string) (TurnDecision, error) {
-	if missingPort(port) {
+	if missingCompletionPort(port) {
 		return TurnDecision{}, ErrRuntimeUnavailable
 	}
 	if err := port.RecordStop(); err != nil {

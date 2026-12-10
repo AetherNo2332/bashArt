@@ -628,3 +628,18 @@ type cloudAgentMediaVersionError = canvasruntime.MediaVersionError
 type cloudAgentMediaAdmissionError = canvasruntime.MediaAdmissionError
 
 var cloudAgentStrictArgumentObjectError = canvasruntime.CloudAgentStrictArgumentObjectError
+
+const cloudAgentPrewarmResultBudgetSize = 256 << 10
+
+func cloudAgentNodeTypesFiltered(nodeType string) (map[string]any, error) {
+	raw, err := canvasruntime.NodeTypesFiltered(canvasruntime.NodeTypes(), nodeType)
+	if err != nil {
+		return nil, err
+	}
+	var result map[string]any
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+func cloudAgentNodeTypes() map[string]any { return canvasReadPortObject(canvasruntime.NodeTypes()) }

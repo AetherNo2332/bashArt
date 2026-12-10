@@ -32,11 +32,11 @@ func TestCloudAgentVisionRefreshAfterSummarySendsStoredPixels(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved := summaryResult.(cloudAgentImageInspection)
-	policy, err := s.Platform().RuntimePolicy()
+	runtime, err := s.AgentMediaForStore(s.repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.persistCloudAgentVisionCache(s.repo, "user", "agent-canvas", saved, policy); err != nil {
+	if err := s.persistCloudAgentVisionCache(runtime, "user", "agent-canvas", saved); err != nil {
 		t.Fatal(err)
 	}
 	encoded, _ := json.Marshal(saved.Receipt)

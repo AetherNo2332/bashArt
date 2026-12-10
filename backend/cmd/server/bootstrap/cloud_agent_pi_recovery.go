@@ -478,7 +478,11 @@ func (s *Host) settleCloudAgentImageInspection(tc *cloudAgentToolCheckpoint, rep
 		Attached: strings.TrimSpace(inspection.ImageURL) != "", VisionTail: state.VisionRequestTail, CacheKey: inspection.CacheKey,
 		NodeID: stringValue(inspection.Receipt["nodeId"]), Short: stringValue(inspection.Summary["short"]), Signature: stringValue(inspection.Receipt["contentSignature"])}, sessiontools.InspectionPorts{
 		Persist: func() error {
-			return s.persistCloudAgentVisionCache(repo, run.UserID, state.Request.CanvasID, inspection, tc.policy)
+			runtime, err := s.AgentMediaForStore(repo)
+			if err != nil {
+				return err
+			}
+			return s.persistCloudAgentVisionCache(runtime, run.UserID, state.Request.CanvasID, inspection)
 		},
 		Observe: func(text string, hasCalls bool) { state.cloudAgentRecordImageObservations(text, hasCalls) },
 		Mark:    state.markCanvasImageInspection,
