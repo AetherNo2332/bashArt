@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"yingce/backend/internal/drama"
+	dramastore "yingce/backend/internal/drama/store"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
@@ -73,7 +74,7 @@ func (h *dramaModels) capabilityModel(choice drama.ModelChoice) (*model.ChannelM
 			return nil, errors.New("请选择视频模型")
 		}
 		row, err := h.repo.ChannelModelByKey(choice.ChannelID, choice.ModelKey)
-		return row, dramaStoreError(err)
+		return row, dramastore.Error(err)
 	}
 	intent := logicalmodel.Intent{Capability: "video"}
 	raw, err := json.Marshal(intent)

@@ -7,6 +7,7 @@ import (
 
 	"gorm.io/gorm"
 	projectapp "yingce/backend/internal/project/application"
+	projectstore "yingce/backend/internal/project/store"
 )
 
 type projectStorageFailure struct{ detail string }
@@ -16,7 +17,7 @@ func (e *projectStorageFailure) Error() string { return e.detail }
 func TestProjectStorageMappingPreservesErrorChain(t *testing.T) {
 	detail := &projectStorageFailure{detail: "original storage detail"}
 	cause := errors.Join(detail, fmt.Errorf("lookup: %w", gorm.ErrRecordNotFound))
-	mapped := step15ProjectStoreError(cause)
+	mapped := projectstore.Error(cause)
 	if mapped.Error() != cause.Error() {
 		t.Fatalf("changed message: %q", mapped)
 	}

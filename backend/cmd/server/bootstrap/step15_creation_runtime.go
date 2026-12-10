@@ -59,6 +59,7 @@ func newStep15CreationRuntime(repo *repository.Repository, svc *Host, run *cpapp
 	}
 	return &step15CreationRuntime{Platform: core, Gateway: gen, Run: run, start: start}, nil
 }
+
 func (r *step15CreationRuntime) StartWorkers() {
 	if r != nil && r.start != nil {
 		r.start()

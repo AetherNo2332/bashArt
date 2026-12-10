@@ -3,87 +3,17 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"strings"
 	"sync"
 
-	"gorm.io/gorm"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	projectmod "yingce/backend/internal/project"
 	projectapp "yingce/backend/internal/project/application"
+	projectstore "yingce/backend/internal/project/store"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 	taskmod "yingce/backend/internal/task"
 )
-
-type step15ProjectStore struct{ repo *repository.Repository }
-
-var _ projectapp.Store = step15ProjectStore{}
-
-type step15ProjectStoreFailure struct{ cause, domain error }
-
-func (e step15ProjectStoreFailure) Error() string        { return e.cause.Error() }
-func (e step15ProjectStoreFailure) Unwrap() error        { return e.cause }
-func (e step15ProjectStoreFailure) Is(target error) bool { return target == e.domain }
-
-func step15ProjectStoreError(err error) error {
-	var domain error
-	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound):
-		domain = projectapp.ErrNotFound
-	case errors.Is(err, repository.ErrProjectNameConflict):
-		domain = projectapp.ErrProjectNameConflict
-	case errors.Is(err, repository.ErrProjectHasActiveTasks):
-		domain = projectapp.ErrProjectHasActiveTasks
-	case errors.Is(err, repository.ErrProjectAssetVersionChanged):
-		domain = projectapp.ErrProjectAssetVersionChanged
-	default:
-		return err
-	}
-	return step15ProjectStoreFailure{cause: err, domain: domain}
-}
-
-func (a step15ProjectStore) ValidateCanvasDocument(canvas *model.CanvasProject) error {
-	_, _, err := a.repo.CanvasDocumentForProject(canvas)
-	return step15ProjectStoreError(err)
-}
-func (a step15ProjectStore) CanvasProjectSnapshot(userID, canvasID string) (*model.CanvasProject, error) {
-	canvas, _, _, err := a.repo.CanvasDocumentMap(userID, canvasID)
-	return canvas, step15ProjectStoreError(err)
-}
-func (a step15ProjectStore) AssetFolders(projectID string) ([]model.ProjectAssetFolder, error) {
-	rows, err := a.repo.ProjectAssetFolders(projectID)
-	return rows, step15ProjectStoreError(err)
-}
-func (a step15ProjectStore) AssetFolder(projectID, folderID string) (*model.ProjectAssetFolder, error) {
-	row, err := a.repo.ProjectAssetFolder(projectID, folderID)
-	return row, step15ProjectStoreError(err)
-}
-func (a step15ProjectStore) CreateAssetFolder(folder *model.ProjectAssetFolder) error {
-	return step15ProjectFolderError(a.repo.CreateProjectAssetFolder(folder))
-}
-func (a step15ProjectStore) UpdateAssetFolder(folder *model.ProjectAssetFolder) error {
-	return step15ProjectFolderError(a.repo.UpdateProjectAssetFolder(folder))
-}
-func (a step15ProjectStore) DeleteAssetFolder(projectID, folderID string) error {
-	err := a.repo.DeleteProjectAssetFolder(projectID, folderID)
-	if errors.Is(err, repository.ErrProjectAssetFolderNotEmpty) {
-		return step15ProjectStoreFailure{err, projectmod.ErrAssetFolderNotEmpty}
-	}
-	return step15ProjectStoreError(err)
-}
-func step15ProjectFolderError(err error) error {
-	if err == nil {
-		return nil
-	}
-	message := strings.ToLower(err.Error())
-	if strings.Contains(message, "idx_project_asset_folders_sibling_name") || strings.Contains(message, "unique constraint") || strings.Contains(message, "duplicate key") {
-		return step15ProjectStoreFailure{err, projectmod.ErrAssetFolderNameConflict}
-	}
-	return step15ProjectStoreError(err)
-}
 
 type step15ProjectHost struct {
 	svc  *Host
@@ -146,11 +76,18 @@ func (h step15ProjectHost) ValidateCharacterRepresentationOrigin(userID, canvasI
 	return kernel.BadAuthRequest("角色形象来源节点与资源不一致")
 }
 
-func newStep15ProjectRuntime(repo *repository.Repository, svc *Host) (*projectapp.Runtime, error) {
-	if repo == nil || svc == nil {
+func composeProjectRuntime(store projectapp.Store, ports projectapp.Host) (*projectapp.Runtime, error) {
+	if store == nil || ports == nil {
 		return nil, projectapp.ErrUnavailable
 	}
-	return projectapp.NewRuntime(step15ProjectStore{repo: repo}, step15ProjectHost{svc: svc, repo: repo})
+	return projectapp.NewRuntime(store, ports)
+}
+
+func newStep15ProjectRuntime(repo *repository.Repository, svc *Host) (*projectapp.Runtime, error) {
+	if svc == nil {
+		return nil, projectapp.ErrUnavailable
+	}
+	return composeProjectRuntime(projectstore.New(repo), step15ProjectHost{svc: svc, repo: repo})
 }
 
 // The transaction store changes; the process-wide host authorities remain shared.

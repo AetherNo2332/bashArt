@@ -1,4 +1,4 @@
-package bootstrap
+package store
 
 import (
 	"bytes"
@@ -10,10 +10,13 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-type dramaStore struct{ repo *repository.Repository }
+type Store struct{ repo *repository.Repository }
 
-var _ drama.StoreTxPort = (*dramaStore)(nil)
-var _ drama.FilterPort = (*dramaStore)(nil)
+// New binds the project store to the repository it reads and writes through.
+func New(repo *repository.Repository) *Store { return &Store{repo: repo} }
+
+var _ drama.StoreTxPort = (*Store)(nil)
+var _ drama.FilterPort = (*Store)(nil)
 
 type dramaRepositoryError struct{ cause, semantic error }
 
@@ -21,7 +24,7 @@ func (e *dramaRepositoryError) Error() string        { return e.cause.Error() }
 func (e *dramaRepositoryError) Unwrap() error        { return e.cause }
 func (e *dramaRepositoryError) Is(target error) bool { return target == e.semantic }
 
-func dramaStoreError(err error) error {
+func Error(err error) error {
 	if err == nil {
 		return nil
 	}

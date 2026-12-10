@@ -4,6 +4,7 @@ import (
 	"context"
 	cp "yingce/backend/internal/creationplatform/application"
 	"yingce/backend/internal/drama"
+	dramastore "yingce/backend/internal/drama/store"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
@@ -29,8 +30,8 @@ func newStep15DramaRuntime(o step15DramaOptions) (*drama.Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	return drama.NewRuntime(drama.Dependencies{
-		Store: &dramaStore{repo: o.Repository}, Coordinator: o.Coordinator, Worker: worker,
+	return composeDramaRuntime(drama.Dependencies{
+		Store: dramastore.New(o.Repository), Coordinator: o.Coordinator, Worker: worker,
 		Models:        &dramaModels{svc: o.Service, repo: o.Repository, skills: o.Skills},
 		DeleteProject: o.Service.ProjectRuntime.DeleteProject, Jobs: jobs.Ports(),
 		PlatformTasks: &dramaPlatform{repo: o.Repository, generation: o.Generation},
@@ -44,6 +45,10 @@ type dramaWorker struct {
 }
 
 var _ drama.WorkerPort = (*dramaWorker)(nil)
+
+func composeDramaRuntime(deps drama.Dependencies) (*drama.Runtime, error) {
+	return drama.NewRuntime(deps)
+}
 
 func (w *dramaWorker) RunLoop(fn func(context.Context)) bool { return w.worker.GoLoop(fn) }
 func (w *dramaWorker) RunTask(fn func()) bool                { return w.worker.GoTask(fn) }
@@ -79,5 +84,5 @@ func (p *dramaPlatform) SubmitPlatformTask(userID string, job *model.DramaJob, r
 	row, replayed, err := p.generation.SubmitResolved(cp.ResolvedSubmission{UserID: userID, Business: business, Key: key, DramaJob: job,
 		Request: cp.TaskRequest{ProjectID: request.ProjectID, Type: request.Type, Operation: request.Operation, Prompt: request.Prompt, LogicalModelID: request.LogicalModelID, Model: request.Model, Input: request.Input},
 	})
-	return row, replayed, dramaStoreError(err)
+	return row, replayed, dramastore.Error(err)
 }
