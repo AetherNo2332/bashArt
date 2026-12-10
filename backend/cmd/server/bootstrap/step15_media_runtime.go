@@ -15,9 +15,11 @@ import (
 )
 
 type step15ProcessingModels struct {
-	repo         *repository.Repository
+	repo *repository.Repository
+	// prepare assigns ModelRuntime after newStep15MediaRuntime, so resolve it
+	// per lookup instead of capturing nil at construction.
 	registry     protocol.ProtocolRegistryPort
-	modelRuntime *logicalmodel.Runtime
+	modelRuntime func() *logicalmodel.Runtime
 }
 
 var _ videoprocessing.ModelLookup = step15ProcessingModels{}
@@ -58,7 +60,11 @@ func (h step15ProcessingModels) ProcessingModel(channelID, key string) (videopro
 	if h.modelRuntime == nil {
 		return selected, videoprocessing.ErrRuntimeUnavailable
 	}
-	normalized, err := h.modelRuntime.NormalizedChannelModelCapabilityRaw(raw)
+	modelRuntime := h.modelRuntime()
+	if modelRuntime == nil {
+		return selected, videoprocessing.ErrRuntimeUnavailable
+	}
+	normalized, err := modelRuntime.NormalizedChannelModelCapabilityRaw(raw)
 	// A processing model with invalid/missing configuration remains identified;
 	// admission reports its existing actionable configuration error.
 	if err != nil {
@@ -72,13 +78,21 @@ func (h step15ProcessingModels) ProcessingModel(channelID, key string) (videopro
 	return selected, nil
 }
 
-type step15MediaProbe struct{ resources *resource.Service }
+type step15MediaProbe struct {
+	// prepare assigns ResourceService after newStep15MediaRuntime, so resolve
+	// it per probe instead of capturing nil at construction.
+	resources func() *resource.Service
+}
 
 func (h step15MediaProbe) ProbeStoredResourceMedia(ctx context.Context, row *model.Resource) (transcode.ProbeResult, error) {
 	if h.resources == nil {
 		return transcode.ProbeResult{}, billing.ErrMediaEstimatorUnavailable
 	}
-	return h.resources.ProbeStoredResourceMedia(ctx, row)
+	resources := h.resources()
+	if resources == nil {
+		return transcode.ProbeResult{}, billing.ErrMediaEstimatorUnavailable
+	}
+	return resources.ProbeStoredResourceMedia(ctx, row)
 }
 
 func newStep15MediaRuntime(repo *repository.Repository, svc *Host, dataDir string) (*transcode.PlaybackService, *videoprocessing.Service, *billing.MediaEstimator, error) {
@@ -89,11 +103,11 @@ func newStep15MediaRuntime(repo *repository.Repository, svc *Host, dataDir strin
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	processing, err := videoprocessing.New(videoprocessing.Dependencies{Models: step15ProcessingModels{repo: repo, registry: svc.PluginApplication, modelRuntime: svc.ModelRuntime}, Resources: repo, Billing: svc.TaskBillingRuntime(), Decrypt: svc.DecryptTaskInputJSON})
+	processing, err := videoprocessing.New(videoprocessing.Dependencies{Models: step15ProcessingModels{repo: repo, registry: svc.PluginApplication, modelRuntime: func() *logicalmodel.Runtime { return svc.ModelRuntime }}, Resources: repo, Billing: svc.TaskBillingRuntime(), Decrypt: svc.DecryptTaskInputJSON})
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	estimate, err := billing.NewMediaEstimator(repo, step15MediaProbe{resources: svc.ResourceService})
+	estimate, err := billing.NewMediaEstimator(repo, step15MediaProbe{resources: func() *resource.Service { return svc.ResourceService }})
 	if err != nil {
 		return nil, nil, nil, err
 	}
