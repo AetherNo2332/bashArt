@@ -65,7 +65,7 @@
 
 ### P1 冲突策略声明化（后端，可独立派）
 
-> 状态：**已完成（2026-12-10）**。落地结果：`capability/conflict_policy.go` 单一声明顶层 document fields（含 idCounters high-water、optional 语义）与 task contract（fence/timestamp/prefix/result keys/progress）；`MergePolicy` 枚举含 exact-cas(默认)/lww-timestamp/high-water/task-fence，`Field` 携带策略与 fence/timestamp 元数据；manifest 与 registry hash 同步升 v7 并导出声明；写核按声明执行，前端从同一 manifest 读取；F4/F3 守卫与 F2 业务等价测试同步改声明驱动。P2 未动。
+> 状态：**已完成（2026-12-10）**。落地结果：`capability/conflict_policy.go` 单一声明顶层 document fields（含 idCounters high-water、optional 语义）与 task contract（fence/timestamp/prefix/result keys/progress）；`MergePolicy` 枚举含 exact-cas(默认)/lww-timestamp/high-water/task-fence，`Field` 携带策略与 fence/timestamp 元数据；manifest 与 registry hash 同步升 v7 并导出声明；写核按声明执行，前端从同一 manifest 读取；F4/F3 守卫与 F2 业务等价测试同步改声明驱动。P2 已完成，见 §3 P2。
 
 写集：`backend/internal/canvas/capability/field_contract.go`、`backend/internal/canvas/capability/` 下新增策略枚举/helper、`backend/internal/canvas/operations.go`、`backend/internal/canvas/operations_field_fence.go`、`backend/internal/canvas/capability/manifest.go` / `registry.go`（若按 §0.1 导出 MergePolicy）、`backend/cmd/export-canvas-capability-schema` 与 `web/src/lib/canvas/canvas-capability.generated.json`（schemaVersion v7 + hash 同步）、`backend/internal/canvas/commands/` 下相关测试；**不改** `field_merge.go` 的 strict/eligible 分流逻辑。
 
