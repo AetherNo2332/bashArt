@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v1.8.3(2d5fe0f)
+
+- 组合根继续拆空：删除 9 个 Step 时代 `cmd/server/bootstrap` 文件，生产文件 200→190、总行数 35,828→34,666、Host 方法 475→434；`cmd_bootstrap_shrink` 与组合根棘轮只收紧。
+- 新增并接线域契约：`checkpointpatch`、Pi checkpoint/compaction/native owner、Vision `ApplyProjection`、conversation handoff、runtime stop reason/route budget、runops facade，以及 tool/usage/pi checkpoint 窄存储接口。
+- 架构守卫移除单文件 600 行硬限制，保留函数长度与圈复杂度约束；拆解期验证仍只跑 VM3 五项快速必检，全量业务回归待 bootstrap 拆空后统一执行。
+- 未完成：P2-B2-REMAINDER 剩余 8 个候选文件；`P2-B1-VERIFY` 的 mediaflow 行为负例尚未执行，未据编译结果宣称通过。
+
 ## v1.8.3(1b05eca)
 
 - 将 Agent 工具结果的历史类型投影集中到单一兼容边界，保留报价整数精度、模型约束和既有容器形状；视觉与上下文投影保留未改动消息的原始对象。
