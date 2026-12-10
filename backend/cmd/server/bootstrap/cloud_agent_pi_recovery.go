@@ -16,6 +16,7 @@ import (
 	"yingce/backend/internal/agent/sessiontools"
 	agentworker "yingce/backend/internal/agent/worker"
 	"yingce/backend/internal/agentprofiles"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/identity"
@@ -439,7 +440,13 @@ func (s *Host) runCloudAgentCheckpointTool(tc *cloudAgentToolCheckpoint, current
 		},
 		Business: func() (cloudAgentToolOutcome, bool) {
 			run, state, policy := tc.run, tc.state, tc.policy
-			models := newCloudAgentNodeModels(s, repo, run.UserID)
+			var nodeHosts runops.NodeHostsSource
+			if s != nil && s.AgentCanvasNodeHosts != nil {
+				nodeHosts = func() (canvasruntime.NodeModelHost, canvasruntime.NodeProjectionHost, error) {
+					return s.AgentCanvasNodeHosts(repo, run.UserID)
+				}
+			}
+			models := runops.NodeModelsFrom(nodeHosts)
 			port := canvasWriteBinding{canvasWriteReads: canvasWriteReads{
 				board: func(c cloudAgentCall) (json.RawMessage, error) {
 					return canvasWriteJSON(s.applyCloudAgentBuildBoard(repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state)))

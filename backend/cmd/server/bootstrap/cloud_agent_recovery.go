@@ -415,10 +415,10 @@ func canvasRuntimeContext(userID string, state *cloudAgentRuntime) canvasruntime
 	return ctx
 }
 
-func canvasRuntimeEventRecorder(runID string, state *cloudAgentRuntime) cloudAgentMutationRecorder {
+func canvasRuntimeEventRecorder(runID string, state *cloudAgentRuntime) canvasruntime.MutationRecorder {
 	ctx := canvasRuntimeContext("", state)
 	ctx.RunID = runID
-	return canvasruntime.CloudAgentCanvasEventRecorder(runID, ctx, cloudAgentMutationRecorderForRun(runID))
+	return canvasruntime.CloudAgentCanvasEventRecorder(runID, ctx, canvasruntime.MutationRecorderForRun(runID))
 }
 
 func (s *Host) RecordAgentMediaCanvasMutation(tx *repository.Repository, run *model.CloudAgentExecution, input canvasruntime.Mutation) error {
@@ -473,19 +473,19 @@ func (s *Host) IssueAgentCanvasNodeSelection(userID, id string) (string, error) 
 	return s.issueCloudAgentSelectionID(userID, cloudAgentSelection{ChannelModelID: id})
 }
 
-func cloudAgentCanvasEventRecorder(runID string, state *cloudAgentRuntime) cloudAgentMutationRecorder {
+func cloudAgentCanvasEventRecorder(runID string, state *cloudAgentRuntime) canvasruntime.MutationRecorder {
 	return canvasRuntimeEventRecorder(runID, state)
 }
 
-func emitCloudAgentCanvasChange(repo *repository.Repository, runID string, state *cloudAgentRuntime, input cloudAgentMutationInput) error {
+func emitCloudAgentCanvasChange(repo *repository.Repository, runID string, state *cloudAgentRuntime, input canvasruntime.Mutation) error {
 	return canvasruntime.EmitCloudAgentCanvasChange(repo, runID, canvasRuntimeContext(input.UserID, state), input)
 }
 
-func emitCloudAgentCanvasDocuments(runID string, state *cloudAgentRuntime, input cloudAgentMutationInput, before, after map[string]any, revision int64) error {
+func emitCloudAgentCanvasDocuments(runID string, state *cloudAgentRuntime, input canvasruntime.Mutation, before, after map[string]any, revision int64) error {
 	return canvasruntime.EmitCloudAgentCanvasDocuments(runID, canvasRuntimeContext(input.UserID, state), input, before, after, revision)
 }
 
-func emitCloudAgentCanvasChangeSet(runID string, state *cloudAgentRuntime, input cloudAgentMutationInput, before, after map[string]any, revision int64, changes commands.ChangeSet, extras map[string]any) error {
+func emitCloudAgentCanvasChangeSet(runID string, state *cloudAgentRuntime, input canvasruntime.Mutation, before, after map[string]any, revision int64, changes commands.ChangeSet, extras map[string]any) error {
 	return canvasruntime.EmitCloudAgentCanvasChangeSet(runID, canvasRuntimeContext(input.UserID, state), input, before, after, revision, changes, extras)
 }
 

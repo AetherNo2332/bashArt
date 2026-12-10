@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"gorm.io/gorm"
+	"strings"
 	"yingce/backend/internal/agent/capabilitiesview"
 	"yingce/backend/internal/agent/capability"
+	"yingce/backend/internal/agent/checkpointpatch"
 	agentregistry "yingce/backend/internal/agent/registry"
 	"yingce/backend/internal/agent/scopememory"
 	"yingce/backend/internal/agent/sessionmemory"
@@ -17,6 +19,7 @@ import (
 	"yingce/backend/internal/agentmemory/document"
 	"yingce/backend/internal/agentprofiles"
 	"yingce/backend/internal/canvas"
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -85,14 +88,14 @@ type AgentCanvasPresence = canvas.AgentPresence
 var cloudAgentPresenceNodeIDs = func(call cloudAgentCall) []string { return sessionpresence.NodeIDs(call.Function.Arguments) }
 
 func cloudAgentPresencePhase(name string) string {
-	return sessionpresence.Phase(name, cloudAgentWrite(name), cloudAgentReadToolReadOnly(name))
+	return sessionpresence.Phase(name, canvasruntime.WriteTool(name), cloudAgentReadToolReadOnly(name))
 }
 func (s *Host) publishCloudAgentToolPresence(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) {
 	if s == nil || run == nil || state == nil {
 		return
 	}
 	sessionpresence.Publish(s.AgentPresencePublisher, run.UserID, run.ID, state.Request.CanvasID, call.Function.Name, call.Function.Arguments,
-		sessionpresence.ToolFacts{Write: cloudAgentWrite(call.Function.Name), ReadOnly: cloudAgentReadToolReadOnly(call.Function.Name), Director: call.Function.Name == cloudAgentDirectorTool, WriteCall: cloudAgentWriteCall(call)})
+		sessionpresence.ToolFacts{Write: canvasruntime.WriteTool(call.Function.Name), ReadOnly: cloudAgentReadToolReadOnly(call.Function.Name), Director: call.Function.Name == cloudAgentDirectorTool, WriteCall: canvasruntime.WriteCall(call)})
 }
 func (s *Host) publishCloudAgentIdle(userID, runID, canvasID string) {
 	if s == nil {
@@ -218,7 +221,7 @@ func (s *Host) agentCapabilitiesProjection() *capabilitiesview.Service {
 		},
 		DefaultSkills: s.AgentSkillDefaultsForBusiness, Availability: s.AgentAvailability, WebSearchEnabled: s.agentWebSearchEnabled,
 		CapabilitySet: func() capabilitiesview.CapabilitySet {
-			v := CloudAgentCapabilitySetInfo()
+			v := canvasruntime.CapabilitySetInfo()
 			return capabilitiesview.CapabilitySet{Version: v.Version, Hash: v.Hash, Nodes: v.Nodes}
 		},
 	}
@@ -484,6 +487,80 @@ func (s *Host) cloudAgentPrewarmAdmit(draft *cloudAgentRunDraft) error {
 	return sessionprewarm.Admit(&draft.req, draft.prewarmDeclared, names, readOnly)
 }
 
+func (s *Host) cloudAgentPrewarmExecute(userID string, req CloudAgentRequest, program string, items []CloudAgentPrewarmTool, strict bool, skills []cloudAgentSkill) ([]map[string]any, map[string]cloudAgentCachedToolResult, *cloudAgentCanvasReadLedger, error) {
+	canvasID := strings.TrimSpace(req.CanvasID)
+	session := runops.PrewarmSession[*cloudAgentRuntime]{
+		Current: &cloudAgentRuntime{RuntimeRunID: "prewarm", SkillRuntimeMode: cloudAgentSkillRuntimeNative, Request: req, Skills: skills, Decisions: map[string]string{}},
+		Clone: func(state *cloudAgentRuntime) (*cloudAgentRuntime, error) {
+			raw, err := json.Marshal(state)
+			if err != nil {
+				return nil, err
+			}
+			next := &cloudAgentRuntime{}
+			if err := json.Unmarshal(raw, next); err != nil {
+				return nil, err
+			}
+			next.Request.ReadOnlyProfile, next.Request.PrewarmItems = state.Request.ReadOnlyProfile, state.Request.PrewarmItems
+			return next, nil
+		},
+		Execute: func(state *cloudAgentRuntime, item CloudAgentPrewarmTool, id string) (sessionprewarm.StagedRead, error) {
+			call := cloudAgentCall{ID: id}
+			call.Function.Name, call.Function.Arguments = item.Tool, item.Arguments
+			var result any
+			var outcomes []runops.OpOutcome
+			var err error
+			if item.Tool == "canvas" {
+				var compiled *runops.Program
+				compiled, err = runops.CompileReadPrewarm(call)
+				if err == nil && (state == nil || state.Request.CanvasID != canvasID) {
+					err = runops.ErrUnavailable
+				}
+				if err == nil {
+					var checkpoint json.RawMessage
+					checkpoint, err = json.Marshal(state)
+					if err == nil {
+						ports := runops.ReadPrewarmPorts{
+							FacadePortsFactory: func(scope runops.FacadeScope, owned *runops.FacadeState) (runops.FacadePorts, error) {
+								if s == nil || s.AgentCanvasFacadeForStore == nil {
+									return runops.FacadePorts{}, runops.ErrUnavailable
+								}
+								return s.AgentCanvasFacadeForStore(s.repo, scope, owned)
+							},
+							Current: func() (json.RawMessage, error) { return json.Marshal(state) },
+							Apply:   func(changes []checkpointpatch.Change) error { return cloudAgentApplyCheckpointChanges(state, changes) },
+							Emit: func(event runops.FacadeEvent) error {
+								state.event(event.RunID, event.Kind, canvasReadPortObject(event.Payload))
+								return nil
+							},
+						}
+						scope := runops.FacadeScope{
+							UserID: userID, CanvasID: canvasID, RunID: state.RuntimeRunID,
+							PermissionMode: state.Request.PermissionMode, Call: call, Step: state.Step, CallIndex: state.CallIndex,
+							Policy: platform.RuntimePolicySetting{},
+						}
+						result, outcomes, err = runops.ExecuteReadPrewarm(context.Background(), scope, checkpoint, ports, call, compiled)
+					}
+				}
+			} else {
+				result, err = cloudAgentReadToolCached(s.repo, userID, state, call, s)
+			}
+			return sessionprewarm.StagedRead{Result: func() (json.RawMessage, error) { return sessionprewarm.Marshal(result) }, Failure: func(source string) error { return runops.PrewarmFailure(source, outcomes, err) }}, err
+		},
+		CloneFailure: func(source string, err error) error { return runops.PrewarmFailure(source, nil, err) },
+		ProjectError: cloudAgentSafeToolError,
+	}
+	reader := session.StagedReader()
+	entries, err := sessionprewarm.Execute(reader, runops.PrewarmCompiler{}, program, items, strict)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	results, err := runops.PrewarmToolResults(entries)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return results, reader.Current.ToolReadResults, reader.Current.CanvasRead, nil
+}
+
 func (s *Host) prepareCloudAgentRunPrewarm(draft *cloudAgentRunDraft) error {
 	items, cache, ledger, err := s.cloudAgentPrewarmExecute(draft.userID, draft.req,
 		string(draft.req.Prewarm), draft.req.PrewarmItems, true, draft.skillSnapshots)
@@ -537,15 +614,15 @@ func applyStoryboardBindingMetadata(metadata, refs map[string]any, bindings []co
 	}
 }
 
-func shortplayApprovalPreview(preview shortplay.ApprovalPreview) cloudAgentApprovalPreview {
-	items := make([]cloudAgentApprovalPreviewItem, 0, len(preview.Items))
+func shortplayApprovalPreview(preview shortplay.ApprovalPreview) agentadapter.MutationPreview {
+	items := make([]agentadapter.MutationPreviewItem, 0, len(preview.Items))
 	for _, item := range preview.Items {
-		items = append(items, cloudAgentApprovalPreviewItem{
+		items = append(items, agentadapter.MutationPreviewItem{
 			Operation: item.Operation, NodeTitle: item.NodeTitle, NodeType: item.NodeType,
 			NodeTypeLabel: item.NodeTypeLabel, Summary: item.Summary,
 		})
 	}
-	return cloudAgentApprovalPreview{Kind: preview.Kind, Title: preview.Title, Description: preview.Description, Items: items}
+	return agentadapter.MutationPreview{Kind: preview.Kind, Title: preview.Title, Description: preview.Description, Items: items}
 }
 
 func (s *Host) prepareCanvasOpApproval(run, current *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, policy platform.RuntimePolicySetting, repo *repository.Repository) error {

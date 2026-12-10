@@ -29,7 +29,6 @@
     "cmd/server/bootstrap/cloud_agent_pi_receipt_history.go",
     "cmd/server/bootstrap/cloud_agent_pi_recovery.go",
     "cmd/server/bootstrap/cloud_agent_pi_tool_batch.go",
-    "cmd/server/bootstrap/cloud_agent_preflight.go",
     "cmd/server/bootstrap/cloud_agent_recovery.go",
     "cmd/server/bootstrap/cloud_agent_retirement.go",
     "cmd/server/bootstrap/cloud_agent_run_control.go",
@@ -179,7 +178,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 33093,
+  "total_lines": 32930,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",

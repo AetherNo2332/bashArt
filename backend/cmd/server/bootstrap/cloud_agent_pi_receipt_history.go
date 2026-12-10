@@ -203,7 +203,7 @@ func (s *Host) settleCloudAgentToolResult(tc *cloudAgentToolCheckpoint, current 
 	var loop *cloudAgentReadLoopError
 	readLoop := errors.As(toolErr, &loop)
 	return sessiontools.Settle(sessiontools.Settlement{Name: call.Function.Name, ToolError: toolErr,
-		Write: cloudAgentWriteCall(call), ReadLoop: readLoop, BusinessError: toolErr == nil || cloudAgentToolErrorIsBusiness(toolErr), BatchPending: cloudAgentGenerateBatchPending(state, call)}, sessiontools.SettlementPorts{
+		Write: canvasruntime.WriteCall(call), ReadLoop: readLoop, BusinessError: toolErr == nil || cloudAgentToolErrorIsBusiness(toolErr), BatchPending: cloudAgentGenerateBatchPending(state, call)}, sessiontools.SettlementPorts{
 		Observe:    func() { s.observeCloudAgentDispatchedTool(run, state, call, toolErr) },
 		Invalidate: func() { cloudAgentInvalidateReadCache(state) },
 		ReadLoop: func() error {
@@ -553,7 +553,7 @@ func (s *Host) runCanvasCommandFacade(run *model.CloudAgentExecution, state *clo
 
 var toFacadeCall = runops.ToFacadeCall
 
-func receiptToApp(receipt execute.Receipt, program *cloudAgentCanvasProgram) (any, []cloudAgentCanvasOpOutcome) {
+func receiptToApp(receipt execute.Receipt, program *runops.Program) (any, []runops.OpOutcome) {
 	raw, outcomes, err := runops.FacadeReceipt(receipt, program)
 	if err != nil {
 		panic(err)

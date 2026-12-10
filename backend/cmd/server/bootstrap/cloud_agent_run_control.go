@@ -363,7 +363,7 @@ func agentMediaLibrary(s *Host, tx *repository.Repository) (runops.MediaLibrary,
 	}
 	return owner, nil
 }
-func (s *Host) applyCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ platform.RuntimePolicySetting, recorder cloudAgentMutationRecorder, isolated ...bool) (any, error) {
+func (s *Host) applyCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ platform.RuntimePolicySetting, recorder canvasruntime.MutationRecorder, isolated ...bool) (any, error) {
 	owner, err := agentMediaLibrary(s, repo)
 	if err != nil {
 		if errors.Is(err, runops.ErrUnavailable) {
@@ -374,7 +374,7 @@ func (s *Host) applyCloudAgentAssetBinding(repo *repository.Repository, userID, 
 	result, err := owner.BindAsset(userID, canvasID, call, len(isolated) > 0 && isolated[0])
 	return agentMediaLibraryResult(repo, result, err, recorder)
 }
-func applyCloudAgentCharacterCreate(s *Host, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ platform.RuntimePolicySetting, recorders ...cloudAgentMutationRecorder) (any, error) {
+func applyCloudAgentCharacterCreate(s *Host, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ platform.RuntimePolicySetting, recorders ...canvasruntime.MutationRecorder) (any, error) {
 	owner, err := agentMediaLibrary(s, repo)
 	if err != nil {
 		if errors.Is(err, runops.ErrUnavailable) {
@@ -383,13 +383,13 @@ func applyCloudAgentCharacterCreate(s *Host, repo *repository.Repository, userID
 		return nil, err
 	}
 	result, err := owner.CreateCharacter(userID, canvasID, call)
-	var recorder cloudAgentMutationRecorder
+	var recorder canvasruntime.MutationRecorder
 	if len(recorders) > 0 {
 		recorder = recorders[0]
 	}
 	return agentMediaLibraryResult(repo, result, err, recorder)
 }
-func agentMediaLibraryResult(repo *repository.Repository, result runops.MediaLibraryWrite, err error, recorder cloudAgentMutationRecorder) (any, error) {
+func agentMediaLibraryResult(repo *repository.Repository, result runops.MediaLibraryWrite, err error, recorder canvasruntime.MutationRecorder) (any, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +402,7 @@ func agentMediaLibraryResult(repo *repository.Repository, result runops.MediaLib
 	}
 	return canvasRuleResult(result.Result, nil)
 }
-func (s *Host) applyCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall, _ platform.RuntimePolicySetting, recorder cloudAgentMutationRecorder) (*cloudAgentDirectorPlan, any, error) {
+func (s *Host) applyCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall, _ platform.RuntimePolicySetting, recorder canvasruntime.MutationRecorder) (*cloudAgentDirectorPlan, any, error) {
 	owner, err := agentDirectorCanvas(s, repo)
 	if err != nil {
 		return nil, nil, err
@@ -434,7 +434,7 @@ func cloudAgentReadMediaAssets(s *Host, repo *repository.Repository, userID stri
 	return canvasRuleResult(owner.ListAssets(userID, scope, call))
 }
 func cloudAgentReadDirector(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Host) (any, error) {
-	if state == nil || cloudAgentWriteCall(call) {
+	if state == nil || canvasruntime.WriteCall(call) {
 		return nil, kernel.BadAuthRequest("director 写操作不能走只读通道")
 	}
 	owner, err := agentDirectorCanvas(firstService(services...), repo)
@@ -445,7 +445,7 @@ func cloudAgentReadDirector(repo *repository.Repository, userID string, state *c
 }
 
 // Shared checkpoint/wire adapters; domain decisions execute through injected owners.
-func (s *Host) UndoCloudAgentRun(userID, runID, reason string) (*CloudAgentUndoResult, error) {
+func (s *Host) UndoCloudAgentRun(userID, runID, reason string) (*runops.UndoResult, error) {
 	if s == nil {
 		return nil, runops.ErrUnavailable
 	}

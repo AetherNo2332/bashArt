@@ -8,6 +8,7 @@ import (
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/runlife"
 	agenttool "yingce/backend/internal/agent/tool"
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvas/agentadapter/runops"
@@ -206,7 +207,7 @@ type cloudAgentCharacterCreatePlan struct {
 	AudioResourceID string
 	VoiceName       string
 	Position        layout.Position
-	Preview         cloudAgentApprovalPreview
+	Preview         agentadapter.MutationPreview
 }
 
 func mediaDependencyArgs(a cloudAgentMediaArgs) canvasruntime.MediaDependencyInput {
@@ -558,7 +559,7 @@ func compileCloudAgentPolicies(req CloudAgentRequest, skills []cloudAgentSkill, 
 	return compileCloudAgentPoliciesForRuntime(req, skills, canvasSummary, cloudAgentSkillRuntimeNative)
 }
 func compileCloudAgentPoliciesForRuntime(req CloudAgentRequest, skills []cloudAgentSkill, canvasSummary, skillMode string) (string, cloudAgentPolicySnapshot, error) {
-	return canvasruntime.CompileSessionPolicies(req, cloudAgentCapabilitySetVersion, cloudAgentCapabilitySetHash(), estimateCloudAgentTokens)
+	return canvasruntime.CompileSessionPolicies(req, canvasruntime.CapabilitySetVersion, canvasruntime.CapabilitySetHash(), estimateCloudAgentTokens)
 }
 
 type cloudAgentFacadeStore interface {

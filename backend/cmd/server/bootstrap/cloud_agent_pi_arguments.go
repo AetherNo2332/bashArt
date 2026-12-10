@@ -134,7 +134,7 @@ func (definition AgentDefinition) toolVersionLookup() agentcapability.ToolVersio
 	return agentregistry.VersionLookup(agentRegistryTools(definition.toolRegistrations(), nil))
 }
 func compileAgentRunCapabilityDirectory(definition AgentDefinition, req CloudAgentRequest, hasSkills bool) (AgentCapabilitySnapshot, []map[string]any, error) {
-	capabilities, raw, err := agentregistry.CompileDirectory(agentRegistryDefinition(definition), AgentCapabilityAdmission{VisionEnabled: req.VisionEnabled, HasSkills: hasSkills}, req.ReadOnlyProfile, agentRegistryTools(definition.toolRegistrations(), &req), cloudAgentWrite)
+	capabilities, raw, err := agentregistry.CompileDirectory(agentRegistryDefinition(definition), AgentCapabilityAdmission{VisionEnabled: req.VisionEnabled, HasSkills: hasSkills}, req.ReadOnlyProfile, agentRegistryTools(definition.toolRegistrations(), &req), canvasruntime.WriteTool)
 	if err != nil {
 		return capabilities, nil, err
 	}
@@ -463,7 +463,7 @@ func (cloudAgentToolPolicy) SupportedToolNames() []string {
 	return CloudAgentSupportedToolNames()
 }
 func (cloudAgentToolPolicy) WriteCall(call canvasruntime.Call) bool {
-	return cloudAgentWriteCall(cloudAgentPolicyCall(call))
+	return canvasruntime.WriteCall(cloudAgentPolicyCall(call))
 }
 func (cloudAgentToolPolicy) ReadCall(call canvasruntime.Call) bool {
 	return cloudAgentReadCall(cloudAgentPolicyCall(call))
@@ -472,7 +472,7 @@ func (cloudAgentToolPolicy) ReadOnlyTool(name string) bool {
 	return cloudAgentReadToolReadOnly(name)
 }
 func (cloudAgentToolPolicy) CanvasWriteTool(name string) bool {
-	return cloudAgentCanvasWriteTool(name)
+	return canvasruntime.CanvasWriteTool(name)
 }
 func cloudAgentPolicyCall(call canvasruntime.Call) cloudAgentCall {
 	return cloudAgentCall{

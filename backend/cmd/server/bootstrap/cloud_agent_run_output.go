@@ -217,7 +217,7 @@ func validateCloudAgentRuntimeAutoMedia(_ *model.CloudAgentExecution, state *clo
 	if current.Function.Name != "generate_media" {
 		return errors.New("Agent runtime auto media preparation is not attached to a media call")
 	}
-	if state.AutoPreparedCallHash != cloudAgentApprovalCallHash(current) {
+	if state.AutoPreparedCallHash != canvasruntime.ApprovalCallHash(current) {
 		return errors.New("Agent runtime auto media preparation does not match current call")
 	}
 	return nil
@@ -227,7 +227,7 @@ func validateCloudAgentExecutionPolicy(state *cloudAgentRuntime) error {
 }
 func validateCloudAgentPolicySnapshot(snapshot cloudAgentPolicySnapshot) error {
 	view := cloudAgentPolicyValidation(snapshot)
-	if err := agentruntime.ValidatePolicyHeader(view, cloudAgentCompilerVersion, cloudAgentCapabilitySetVersion); err != nil {
+	if err := agentruntime.ValidatePolicyHeader(view, cloudAgentCompilerVersion, canvasruntime.CapabilitySetVersion); err != nil {
 		return err
 	}
 	system, media, err := prompts.LoadAgentPolicies()
@@ -239,7 +239,7 @@ func validateCloudAgentPolicySnapshot(snapshot cloudAgentPolicySnapshot) error {
 		return fmt.Errorf("load general Agent policy: %w", err)
 	}
 	return agentruntime.ValidatePolicyCompatibility(view, agentruntime.CurrentPolicy{
-		Compiler: cloudAgentCompilerVersion, CapabilityVersion: cloudAgentCapabilitySetVersion, CapabilityHash: cloudAgentCapabilitySetHash(),
+		Compiler: cloudAgentCompilerVersion, CapabilityVersion: canvasruntime.CapabilitySetVersion, CapabilityHash: canvasruntime.CapabilitySetHash(),
 		System:  agentruntime.PolicyIdentity{ID: system.ID, Version: system.Version, Hash: system.Hash},
 		General: agentruntime.PolicyIdentity{ID: general.ID, Version: general.Version, Hash: general.Hash},
 		Media:   agentruntime.PolicyIdentity{ID: media.ID, Version: media.Version, Hash: media.Hash}, Profiles: cloudAgentCurrentPolicyProfiles(),

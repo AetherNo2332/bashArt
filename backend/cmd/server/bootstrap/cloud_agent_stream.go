@@ -163,7 +163,7 @@ func cloudAgentCanonicalWithTools(system string, history []providerTextMessage, 
 	return canonicalAgentRequest{SystemPrompt: system, Messages: messages, Tools: tools, ToolChoice: "auto", PromptCacheKey: cloudAgentPromptCacheKey(req)}
 }
 func cloudAgentPromptCacheKey(req CloudAgentRequest) string {
-	return agentregistry.PromptKey(req, agentBusinessScope(req), cloudAgentCompilerVersion, cloudAgentCapabilitySetVersion, cloudAgentReasoningMode(req))
+	return agentregistry.PromptKey(req, agentBusinessScope(req), cloudAgentCompilerVersion, canvasruntime.CapabilitySetVersion, cloudAgentReasoningMode(req))
 }
 func sortedCloudAgentIDs(ids []string) []string {
 	return agentregistry.SortedIDs(ids)
@@ -280,7 +280,7 @@ func (canvasCLIHost) Runnable(name string) bool {
 	return registered
 }
 func (canvasCLIHost) WriteTool(name string) bool {
-	return cloudAgentWrite(name) || cloudAgentCanvasWriteTool(name)
+	return canvasruntime.WriteTool(name) || canvasruntime.CanvasWriteTool(name)
 }
 func (canvasCLIHost) NextCallID() string { return "cli-" + kernel.NewID() }
 
@@ -430,7 +430,7 @@ func agentRouteCatalog(runtime *logicalmodel.Runtime) (*logicalmodel.CatalogSnap
 
 // Shared checkpoint and wire conversion; rules and IO execute in their owners.
 func cloudAgentReadCanvasCommand(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Host) (any, error) {
-	if cloudAgentWriteCall(call) {
+	if canvasruntime.WriteCall(call) {
 		return nil, cloudAgentCanvasCommandReadOnlyError(call)
 	}
 	return firstService(services...).readCanvasCommandFacade(repo, userID, state, call)

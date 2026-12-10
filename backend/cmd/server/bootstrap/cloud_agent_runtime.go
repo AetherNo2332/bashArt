@@ -21,6 +21,7 @@ import (
 	agentscheduler "yingce/backend/internal/agent/scheduler"
 	agentworkspace "yingce/backend/internal/agent/workspace"
 	"yingce/backend/internal/agentcontext"
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/model"
@@ -57,15 +58,15 @@ type cloudAgentCachedToolResult = canvasruntime.CachedToolResult
 type cloudAgentReadLoopError = canvasruntime.ReadLoopError
 
 type cloudAgentApproval struct {
-	Prepared  *cloudAgentPreparedMedia  `json:"prepared,omitempty"`
-	ModelName string                    `json:"modelName,omitempty"`
-	ID        string                    `json:"approvalId"`
-	Call      cloudAgentCall            `json:"call"`
-	CallHash  string                    `json:"callHash,omitempty"`
-	Preview   cloudAgentApprovalPreview `json:"preview"`
-	Decision  string                    `json:"decision,omitempty"`
-	Reason    string                    `json:"reason,omitempty"`
-	QuoteHash string                    `json:"quoteHash,omitempty"`
+	Prepared  *cloudAgentPreparedMedia     `json:"prepared,omitempty"`
+	ModelName string                       `json:"modelName,omitempty"`
+	ID        string                       `json:"approvalId"`
+	Call      cloudAgentCall               `json:"call"`
+	CallHash  string                       `json:"callHash,omitempty"`
+	Preview   agentadapter.MutationPreview `json:"preview"`
+	Decision  string                       `json:"decision,omitempty"`
+	Reason    string                       `json:"reason,omitempty"`
+	QuoteHash string                       `json:"quoteHash,omitempty"`
 }
 type cloudAgentRuntime struct {
 	Capabilities      *AgentCapabilitySnapshot `json:"capabilities,omitempty"`

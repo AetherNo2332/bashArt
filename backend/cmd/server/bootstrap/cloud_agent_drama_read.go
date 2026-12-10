@@ -5,6 +5,7 @@ import (
 	"strings"
 	"yingce/backend/internal/agent/checkpointpatch"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	runops "yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/repository"
@@ -58,7 +59,19 @@ func cloudAgentReadTool(repo *repository.Repository, userID string, state *cloud
 	}
 	routes := runops.ReadToolFunctions{
 		"canvas_preflight": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentHandleCanvasPreflight(repo, userID, state, c, services...)
+			svc := firstService(services...)
+			if svc == nil || svc.AgentMedia == nil || state == nil {
+				return nil, kernel.BadAuthRequest("体检服务不可用")
+			}
+			run, err := repo.CloudAgent(userID, state.RuntimeRunID)
+			if err != nil {
+				return nil, err
+			}
+			checkpoint, err := json.Marshal(state)
+			if err != nil {
+				return nil, err
+			}
+			return canvasRuleLegacyPreflightResult(mediaflow.PreflightExecution(run, svc.AgentMedia, state.Request.CanvasID, checkpoint, c))
 		}),
 		"director": bind(func(c cloudAgentCall) (any, error) {
 			return cloudAgentReadDirector(repo, userID, state, c, services...)

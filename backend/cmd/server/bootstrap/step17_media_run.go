@@ -176,7 +176,7 @@ func cloudAgentModelListDescription() string {
 func cloudAgentModelListSchema() map[string]any {
 	str := cloudAgentToolStringSchema
 	return map[string]any{
-		"mode":               map[string]any{"type": "string", "enum": cloudAgentGenerationModeNames()},
+		"mode":               map[string]any{"type": "string", "enum": canvasruntime.GenerationModeNames()},
 		"referenceNodeIds":   map[string]any{"type": "array", "maxItems": 16, "items": str(cloudAgentToolText("parameter_045"))},
 		"storyboardNodeId":   str("分镜表节点 ID；与 storyboardRowId 或 storyboardRowIds 同时传入，输入与时长从行读取"),
 		"storyboardRowId":    str("单个分镜行 ID"),

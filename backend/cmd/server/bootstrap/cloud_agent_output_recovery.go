@@ -468,7 +468,7 @@ func (h cloudAgentLeaseAttempt) Presence() {
 	}
 }
 func (h cloudAgentLeaseAttempt) GuardedWrite() bool {
-	return h.run != nil && h.state != nil && h.state.CallIndex >= 0 && h.state.CallIndex < len(h.state.Calls) && cloudAgentWriteCall(h.state.Calls[h.state.CallIndex])
+	return h.run != nil && h.state != nil && h.state.CallIndex >= 0 && h.state.CallIndex < len(h.state.Calls) && canvasruntime.WriteCall(h.state.Calls[h.state.CallIndex])
 }
 func (h cloudAgentLeaseAttempt) Attempt() error {
 	return h.service.executeCloudAgentToolCallAttempt(h.run, h.state)

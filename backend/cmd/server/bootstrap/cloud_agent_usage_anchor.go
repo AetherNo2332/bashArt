@@ -391,7 +391,7 @@ func (enqueue *cloudAgentTaskEnqueue) registerMediaTask(repo *repository.Reposit
 		},
 		Register: func() error { return enqueue.RegisterStoryboard(repo, run, state.Request.CanvasID, media, task) },
 		Emit: func(before json.RawMessage) error {
-			return emitCloudAgentCanvasChange(repo, run.ID, state, cloudAgentMutationInput{UserID: run.UserID, CanvasID: state.Request.CanvasID, BeforeJSON: string(before), Operation: "generate_media_submit"})
+			return emitCloudAgentCanvasChange(repo, run.ID, state, canvasruntime.Mutation{UserID: run.UserID, CanvasID: state.Request.CanvasID, BeforeJSON: string(before), Operation: "generate_media_submit"})
 		},
 		Transfer: func() error {
 			return repo.TransferCloudAgentResourceLeases(run.UserID, enqueue.approvalID, "task:"+task.ID, task.ID, prepared.Quote.ExpiresAt)
@@ -483,7 +483,13 @@ func cloudAgentReadCanvasState(repo *repository.Repository, userID string, state
 	if svc == nil || state == nil || repo == nil || svc.AgentCanvasStateReadForStore == nil {
 		return nil, runops.ErrUnavailable
 	}
-	port, err := svc.AgentCanvasStateReadForStore(repo, userID, state.Request.CanvasID, newCloudAgentNodeModels(svc, repo, userID))
+	var nodeHosts runops.NodeHostsSource
+	if svc.AgentCanvasNodeHosts != nil {
+		nodeHosts = func() (canvasruntime.NodeModelHost, canvasruntime.NodeProjectionHost, error) {
+			return svc.AgentCanvasNodeHosts(repo, userID)
+		}
+	}
+	port, err := svc.AgentCanvasStateReadForStore(repo, userID, state.Request.CanvasID, runops.NodeModelsFrom(nodeHosts))
 	if err != nil {
 		return nil, err
 	}

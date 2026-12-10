@@ -6,6 +6,7 @@ import (
 	"time"
 	"yingce/backend/internal/agent/checkpointpatch"
 	"yingce/backend/internal/agent/pi"
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvas/agentadapter/runops"
@@ -192,13 +193,13 @@ func (s *Host) cloudAgentApprovalBinding(current *model.CloudAgentExecution, tx 
 		State: runops.ApprovalStatePort{
 			Checkpoint: func() (json.RawMessage, error) { return json.Marshal(state) },
 			Apply:      func(changes []checkpointpatch.Change) error { return cloudAgentApplyCheckpointChanges(state, changes) },
-			CanvasOperations: func(c cloudAgentCall) (cloudAgentApprovalPreview, error) {
+			CanvasOperations: func(c cloudAgentCall) (agentadapter.MutationPreview, error) {
 				policy, err := s.Platform().RuntimePolicy()
 				if err != nil {
-					return cloudAgentApprovalPreview{}, err
+					return agentadapter.MutationPreview{}, err
 				}
 				if err := s.prepareCanvasOpApproval(run, current, state, c, policy, tx); err != nil {
-					return cloudAgentApprovalPreview{}, err
+					return agentadapter.MutationPreview{}, err
 				}
 				return state.Approval.Preview, nil
 			},
@@ -267,7 +268,7 @@ func (s *Host) cloudAgentAutoApprovalBinding(run *model.CloudAgentExecution, sta
 				}
 				state.Calls[state.CallIndex] = draft.Preparation.Call
 				state.AutoPreparedMedia = &prepared
-				state.AutoPreparedCallHash = cloudAgentApprovalCallHash(draft.Preparation.Call)
+				state.AutoPreparedCallHash = canvasruntime.ApprovalCallHash(draft.Preparation.Call)
 				return cloudAgentSave(current, state)
 			})
 		},
@@ -331,15 +332,15 @@ func saveCanvasAgentPort(s *Host, tx *repository.Repository, row *model.CanvasPr
 	}
 	return runops.SaveCanvasDocument(port, row, before, desired, reconcile)
 }
-func (s *Host) applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, writeCtx *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
+func (s *Host) applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, writeCtx *cloudAgentCanvasWriteContext, recorder ...canvasruntime.MutationRecorder) (any, error) {
 	return canvasRuleResult(canvasruntime.ApplyCanvasWithContext(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, writeCtx, recorder...))
 }
-func (s *Host) applyCloudAgentBatchTableMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+func (s *Host) applyCloudAgentBatchTableMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...canvasruntime.MutationRecorder) (any, error) {
 	return canvasRuleResult(canvasruntime.ApplyBatchTableMutation(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))
 }
-func (s *Host) applyCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+func (s *Host) applyCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...canvasruntime.MutationRecorder) (any, error) {
 	return canvasRuleLegacyArrangeResult(canvasruntime.ApplyArrangeNodes(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))
 }
-func (s *Host) applyCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+func (s *Host) applyCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...canvasruntime.MutationRecorder) (any, error) {
 	return canvasRuleResult(canvasruntime.ApplyBuildBoard(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))
 }

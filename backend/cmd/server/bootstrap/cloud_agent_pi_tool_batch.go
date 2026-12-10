@@ -8,6 +8,7 @@ import (
 	agentcapability "yingce/backend/internal/agent/capability"
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/agent/sessiontools"
+	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvas/agentadapter/runops"
@@ -496,7 +497,7 @@ func (s *Host) executeCloudAgentToolCallAttempt(run *model.CloudAgentExecution, 
 		Legacy: cloudAgentLegacyStoryboardTool(call.Function.Name), Denied: hasAdmission && !admission.Allowed,
 		PreviewPending:   cloudAgentDirectorPreviewPending(state, call),
 		ApprovalPending:  approval != nil && approval.Decision == "",
-		ApprovalMismatch: approval != nil && approval.Decision != "" && approval.CallHash != "" && approval.CallHash != cloudAgentApprovalCallHash(call),
+		ApprovalMismatch: approval != nil && approval.Decision != "" && approval.CallHash != "" && approval.CallHash != canvasruntime.ApprovalCallHash(call),
 		Allowed:          cloudAgentRunAllowsTool(state, call.Function.Name),
 	}, sessiontools.AttemptPorts[cloudAgentCall]{
 		Call: call, Invalid: func() error { return s.failCloudAgent(run, state, "Agent 工具调用状态无效，本轮已停止") },
@@ -537,13 +538,13 @@ func cloudAgentRunReadOnly(state *cloudAgentRuntime) bool {
 	return state.Request.ReadOnlyProfile
 }
 func cloudAgentReadOnlyCanvasWrite(state *cloudAgentRuntime, call cloudAgentCall) bool {
-	return call.Function.Name == "canvas" && cloudAgentRunReadOnly(state) && cloudAgentWriteCall(call)
+	return call.Function.Name == "canvas" && cloudAgentRunReadOnly(state) && canvasruntime.WriteCall(call)
 }
 func cloudAgentCanvasCommandDestructiveCall(call cloudAgentCall) bool {
 	return call.Function.Name == "canvas" && cloudAgentCanvasCommandDestructive(call)
 }
 func cloudAgentPrepareExecutionCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool) (cloudAgentCall, error) {
-	return sessiontools.PrepareCall(call, allowed, cloudAgentWriteCall(call), sessiontools.PreparePorts[cloudAgentCall]{
+	return sessiontools.PrepareCall(call, allowed, canvasruntime.WriteCall(call), sessiontools.PreparePorts[cloudAgentCall]{
 		Resolve: func(c cloudAgentCall) (cloudAgentCall, error) {
 			return cloudAgentResolveWorkflowIDs(run.UserID, run.ID, state, c)
 		},
@@ -644,7 +645,7 @@ func (s *Host) routeCloudAgentToolCall(run *model.CloudAgentExecution, state *cl
 		Receipt:       func(err error) error { return s.recordCloudAgentToolReceipt(run, state, call, nil, err) },
 		Storyboard:    func() error { return s.executeCloudAgentStoryboard(run, state, call) },
 		WriteApproval: func() error { return s.requestCloudAgentWriteApproval(run, state, call) },
-		PlanApproval: func(preview cloudAgentApprovalPreview) error {
+		PlanApproval: func(preview agentadapter.MutationPreview) error {
 			return s.requestCloudAgentPlanApproval(run, state, call, preview)
 		},
 		MediaBatch:      func() error { return s.advanceCloudAgentMediaBatchControl(run, state, call) },
@@ -661,7 +662,7 @@ func canvasToolRouteScope(state *cloudAgentRuntime, allowed bool) runops.ToolRou
 	}
 	return scope
 }
-func (s *Host) requestCloudAgentPlanApproval(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, preview cloudAgentApprovalPreview) error {
+func (s *Host) requestCloudAgentPlanApproval(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, preview agentadapter.MutationPreview) error {
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
 		raw, err := json.Marshal(state)
 		if err != nil {
