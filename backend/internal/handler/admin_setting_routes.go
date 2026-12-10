@@ -14,14 +14,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func registerAdminSettingRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAdminSettingRoutes(r *gin.RouterGroup, svc SettingsHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
 	r.GET("/admin/settings/oss", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		setting, err := svc.AdminOSSSetting(user)
+		setting, err := svc.AdminOSSSettingRaw(user)
 		if err != nil {
 			failService(c, err)
 			return
@@ -40,7 +42,7 @@ func registerAdminSettingRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		setting, err := svc.UpdateOSSSetting(user, req)
+		setting, err := svc.UpdateOSSSettingRaw(user, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -62,7 +64,7 @@ func registerAdminSettingRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.TestAdminOSSSetting(user, req)
+		result, err := svc.TestAdminOSSSettingRaw(user, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -75,7 +77,7 @@ func registerAdminSettingRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		setting, err := svc.AdminDrawingEngineSetting(user)
+		setting, err := svc.AdminDrawingEngineSettingRaw(user)
 		if err != nil {
 			failService(c, err)
 			return
@@ -93,7 +95,7 @@ func registerAdminSettingRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		setting, err := svc.UpdateDrawingEngineSetting(user, req)
+		setting, err := svc.UpdateDrawingEngineSettingRaw(user, req)
 		if err != nil {
 			failService(c, err)
 			return

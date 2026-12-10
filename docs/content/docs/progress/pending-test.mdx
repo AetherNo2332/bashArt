@@ -3,6 +3,49 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 最终组合根清零（Step 18）
+
+- `internal/app` 最后 36 个生产文件已删除，原测试与 testdata 迁至组合根测试包；`internal/service` 不再导入 app，handler Service 棘轮保持 0。普通基线删除 14 条旧额度，不新增或转移额度。
+- 生产和 handler fixture 共用真实领域准备，配置后仓储与 dataDir 身份不变；工具目录由显式构造的不可变快照注入，离线导出不依赖隐式注册。
+- VM3 预检：Agent/Canvas/ecommerce application 回归通过；组合根/server/handler 测试编译通过；工作区架构预检通过。这些是施工中快照结果，不能替代最终提交验收。
+- 定向回归已修知识源声明被查询结果覆盖、宿主基础能力漏装和平台公开 scope 投影。保留原业务断言继续回归。
+- [ ] 最终本地提交上的 gofmt、architecture/check-baseline、跨版本基线、全仓 vet/build 与全部迁出领域回归。
+- [ ] PostgreSQL/Redis、SIGTERM、真实 Provider/浏览器等外部验收，按环境逐项登记通过或跳过原因。
+
+## PR #9 · Agent 会话、画布与媒体宿主抽取（Step 17）
+
+- 本批全部 83 个原 app 生产文件迁出，清单 119 → 36；普通架构额度 242 → 228，仅删除 14 项，新增/增长为 0。精确删除及 Step18 剩余清单见 `docs/design/pr9-step17-agent-extraction.md`。
+
+- 通用调度、消息、身份、技能、会话历史与事件规则归入 Agent 能力包；画布、导演、分镜、媒体与视觉规则归入所属业务适配器。组合根绑定配置好的仓储、权限、模型、配额和共享取消注册表，缺失端口拒绝执行。
+- 媒体 mutation 与完成事件写回同一事务中的当前运行记录，再合并媒体操作持有的字段；checkpoint 采用比较原值的字段补丁，保留新 canonical 消息、事件和进程内状态。错误分类保留原 unwrap 链与冲突 sentinel 身份。
+- [ ] 最终本地提交在 VM3 完成改动文件 gofmt、architecture/check-architecture-baseline、跨版本基线、全仓 vet 与 build（并发 4）；精确提交与结果由本批回执记录。handler service 棘轮保持 0，不增加或迁移架构豁免，禁止 push。
+- [ ] Step 18 清零剩余核心 Pi/Run/Recovery/Context、Service 和 service 别名后，统一执行业务回归与 PostgreSQL/SIGTERM 验收。覆盖审批 pending/mismatch/Allowed 次序、读账本与 snapshot token、媒体计费及画布原子写入、完成事件累计与回滚、取消/关闭竞争、会话技能和记忆隔离、消息/唤醒重放与 SSE。
+- [ ] 原测试保留断言并适配真实 owner；当前快速检查仅确认类型与静态边界，不能确认裸 `service.New` fixture 已完成生产同型 bootstrap。最终运行测试前须补齐 fixture 领域注入，不能以跳过断言或宽松默认实例掩盖缺失端口。
+
+## PR #9 · 任务、Provider、工作流与文本执行领域抽取（Step 16）
+
+- 49 个非 Agent / Service 的旧 app 生产文件迁出，文件清单 168 → 119；剩余为 cloud_agent 97、agent 20 及 Service 2 个文件，handler service 棘轮保持 0。
+- 组合根构造并注入任务核心、终态、媒体恢复、文本重放、Provider 传输、生成引擎、工作流、目录及身份实例。公开提交意图使用强类型字段与原始 JSON；事务授权、回调及锁保持进程内端口，沿用配置好的仓储和配额钩子。
+- [x] 实现提交 `7ca34355d` 已在 VM3 完成改动文件 gofmt（0.309s）、architecture（4.833s）/check-architecture-baseline（0.276s）、跨版本基线（6.025s）、全仓 vet（7.552s）和 build（81.018s），均 exit 0。VERSION/CHANGELOG 指向实现提交；回填本记录后的最终 HEAD 再执行同套快速检查，结果见协调回执。未 push，未执行业务测试。
+- [ ] Step 18 统一验证任务幂等、准入、取消、租约与终态 CAS、同事务计费/业务绑定、媒体补传/恢复/配额、文本 SSE/重放/缓存、Provider 协议及工作流执行。保留已有断言并补齐生产同型 fixture；迁移完成前继续暂停业务测试与 PostgreSQL/SIGTERM 验收。
+
+## PR #9 · 画布、创作、短剧、项目与外观媒体领域抽取（Step 15）
+
+- 画布与创作平台 application、短剧运行与项目工作台接入所属领域实例；外观、绘图、视频处理与媒体计费归入所属能力包，组合根提供窄端口和事务适配。
+- 静态核对 42 个旧 app 生产源已全部删除，磁盘与文件清单均为 168（原 210）；handler 生产源按实际 service 导入别名检查，未检出具体 Service 类型引用，棘轮 12 → 0。删除随源消失的 27 条普通额度，以及已拆成小注册组的 3 条 handler lines 额度，普通额度 292 → 262；O3、媒体摄取与迁移映射均未变更。
+- VM3 预检全仓 `build7`、跨版本扫描 `guard-pre4` 及全仓 `vet-pre12` 均 exit 0；此前新增复杂度及旧测试接线问题已修源码，未增加额度或删除原断言。改动 Go 文件已在 VM3 格式化并同步回来。最终提交上的快速必检仍待完成，预检不代表业务验收通过。
+- [x] 实现提交 `236a314b6` 已在 VM3 完成改动文件 gofmt、architecture（5.003s）、check-architecture-baseline（0.315s）、跨版本基线、全仓 vet（7.545s）及 build（62.964s），均 exit 0。VERSION/CHANGELOG 记录该实现提交；回填记录后的最终 HEAD 再执行同套快速检查。未 push。
+- [ ] 全部迁移收口后统一验证画布保存/输出、创作提交的订单与计费事务、短剧 job/控制绑定/尾帧恢复、项目素材归属与工作流，以及外观资源、头像/Live2D、视频探测与计费。覆盖 nil/typed nil 拒绝、原始 JSON 大整数和空值、绑定错误链、HTTP/SSE/Range 响应及共享 Worker/锁的生命周期。handler/server/agent/canvas/app 业务测试与 PostgreSQL/SIGTERM 验收按当前要求继续暂停，编译及静态检查不代表业务验收。
+- [ ] Step 18 在现有 handler 集成 fixture 中补齐生产同型 domain bootstrap，并在启动 Worker 和首次领域调用之前注入；保留原权限、幂等、事务、资源交付及重启断言。当前部分 fixture 仅裸构造 `service.New`，窄端口的类型适配不代表真实组合已就绪。
+
+## PR #9 · 后台管理、模型路由与设置领域抽取（Step 14）
+
+- 后台账号、渠道与模型管理、统计与调用日志、资源管理、系统维护及设置按所属领域实例接入；20 处具体 Service 参数收窄为 handler 消费端口，组合根适配强类型 DTO 与 `json.RawMessage`。
+- 43 个目标 app 生产源已全部删除，文件清单 253 → 210，handler service 棘轮 32 → 12。普通架构额度 324 → 292，O3 65 → 64，vision 文件额度 1039 → 1028；不迁移或新增额度。
+- VM3 提交前 `go vet -p 4 ./...` 与生产 `go build -p 4 ./...` 已通过；全部改动 Go 文件已在 VM3 格式化。旧测试保留断言并适配领域构造点及 Raw API；仅检查编译，未执行业务测试。最终五项快速必检须在本地提交后复验，结果见同批回执。
+- 组合根先注入模型 Runtime 再构造电商，避免回调持有 nil receiver；资源补传日志在调用时解析日志实例。渠道构造拒绝缺少密钥、策略、配额和备注回调的依赖，渠道专用目录查询保持原读取范围。
+- [ ] 统一验证管理员和普通用户权限、nil/typed nil 依赖拒绝、渠道配置与价格/协议 CAS、逻辑模型目录/报价/路由重试与缓存失效、设置加密与迁移、统计和日志投影、资源管理及更新维护。保留原断言与错误链、原始 JSON 数值回归；按当前要求继续暂停 handler/server/agent/canvas/app 业务测试及 PostgreSQL/SIGTERM 验收。
+
 ## PR #9 · 电商与资源存储领域抽取（Step 13）
 
 - 电商 catalog/agent/creative 与资源、存储运行时由 `cmd/server` 构造并注入窄端口。JSON 边界使用强类型 DTO 或 `json.RawMessage`；任务创建与电商绑定沿用同一事务，资源写入复用事务仓库及原权限检查。

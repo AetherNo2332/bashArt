@@ -1,10 +1,10 @@
 package handler
 
-import "yingce/backend/internal/service"
+import "yingce/backend/cmd/server/bootstrap"
 
 // These assignments keep existing service-backed fixtures honest without
 // widening the production handler contracts to the concrete service.
 var (
-	_ TaskMediaPort          = (*service.Service)(nil)
-	_ CustomRelayMessagePort = (*service.Service)(nil)
+	_ TaskMediaPort          = (*bootstrap.Host)(nil)
+	_ CustomRelayMessagePort = (*bootstrap.Host)(nil)
 )

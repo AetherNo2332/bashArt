@@ -1,23 +1,32 @@
 package service
 
 import (
-	"yingce/backend/internal/app"
 	"yingce/backend/internal/appearance"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/outbound"
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/platform"
+	projectapplication "yingce/backend/internal/project/application"
 	"yingce/backend/internal/provider"
 	providertext "yingce/backend/internal/provider/text"
+	timelineapplication "yingce/backend/internal/timeline/application"
+	workflowapplication "yingce/backend/internal/tools/workflow/application"
+	"yingce/backend/internal/transcode"
 )
 
 var (
-	ErrTaskPrincipalUnavailable                = app.ErrTaskPrincipalUnavailable
-	ErrTaskPrincipalAccount                    = app.ErrTaskPrincipalAccount
-	ErrPlaybackNotReady                        = app.ErrPlaybackNotReady
+	NormalizeModelCapabilityConfig             = provider.NormalizeModelCapabilityConfig
+	NormalizeModelCapabilityConfigForModel     = provider.NormalizeModelCapabilityConfigForModel
+	StorageCapacityExceeded                    = kernel.StorageCapacityExceeded
+	RenderFFmpegBinary                         = timelineapplication.RenderFFmpegBinary
+	ProbeHasAudioStream                        = timelineapplication.ProbeHasAudioStream
+	ErrTaskPrincipalUnavailable                = identity.ErrTaskPrincipalUnavailable
+	ErrTaskPrincipalAccount                    = identity.ErrTaskPrincipalAccount
+	ErrPlaybackNotReady                        = transcode.ErrPlaybackNotReady
 	AllowedPrivateUpstreamHost                 = outbound.AllowedPrivateUpstreamHost
 	AppearanceAssetMaxBytes                    = appearance.AssetMaxBytes
 	ApplyDefaultOutboundHeaders                = outbound.ApplyDefaultOutboundHeaders
@@ -44,19 +53,16 @@ var (
 	HasValidPrice                              = billing.HasValidPrice
 	InvalidModelSelection                      = kernel.InvalidModelSelection
 	IsModelError                               = kernel.IsModelError
-	IsProjectNotFound                          = app.IsProjectNotFound
+	IsProjectNotFound                          = projectapplication.IsProjectNotFound
 	MatchCapability                            = logicalmodel.MatchCapability
 	ModelCapabilityNotSupported                = kernel.ModelCapabilityNotSupported
 	ModelCatalogMismatch                       = kernel.ModelCatalogMismatch
 	ModelPriceNotConfigured                    = kernel.ModelPriceNotConfigured
 	ModelRequestIntentFromTaskInput            = logicalmodel.IntentFromTaskInput
 	ModelRouteUnavailable                      = kernel.ModelRouteUnavailable
-	New                                        = app.New
 	NewAppError                                = kernel.NewAppError
 	NewModelError                              = kernel.NewModelError
 	NormalizeCapabilitySpec                    = generation.NormalizeCapabilitySpec
-	NormalizeModelCapabilityConfig             = app.NormalizeModelCapabilityConfig
-	NormalizeModelCapabilityConfigForModel     = app.NormalizeModelCapabilityConfigForModel
 	NormalizeOutboundHeaders                   = outbound.NormalizeOutboundHeadersForAPI
 	NotFound                                   = kernel.NotFound
 	OutboundHTTPClient                         = outbound.OutboundHTTPClient
@@ -70,7 +76,7 @@ var (
 	ReasonForStatus                            = kernel.ReasonForStatus
 	SanitizeAPICallPayload                     = platform.SanitizeAPICallPayload
 	StreamUsageOptionRejectedResponse          = providertext.StreamUsageOptionRejectedResponse
-	SystemProxyChatCompletionPath              = app.SystemProxyChatCompletionPath
+	SystemProxyChatCompletionPath              = provider.SystemProxyChatCompletionPath
 	Unauthorized                               = kernel.Unauthorized
 	ValidateCapabilitySpec                     = generation.ValidateCapabilitySpec
 	ValidateChannelModelPrice                  = billing.ValidateChannelModelPrice
@@ -80,5 +86,7 @@ var (
 	ValidateOutboundHost                       = outbound.ValidateOutboundHostForAPI
 	ValidateOutboundURL                        = outbound.ValidateOutboundURLForAPI
 	ValidatePriceTierPrice                     = billing.ValidatePriceTierPrice
+	ValidateThinkingLevelRequest               = providertext.ValidateThinkingLevelRequest
+	ValidateWorkflowProviderConfigRaw          = workflowapplication.ValidateWorkflowProviderConfigRaw
 	WrapAppError                               = kernel.WrapAppError
 )

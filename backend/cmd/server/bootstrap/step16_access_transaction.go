@@ -1,0 +1,59 @@
+package bootstrap
+
+import (
+	"encoding/json"
+	"yingce/backend/internal/access/modelaccess"
+	"yingce/backend/internal/billing"
+	"yingce/backend/internal/logicalmodel"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
+	"yingce/backend/internal/repository"
+	taskapp "yingce/backend/internal/task/application"
+)
+
+// Transaction reads get a fresh model cache and the caller's store. They never
+// consult the root catalog/version cache or root credit-policy store.
+func newStep16TransactionModelRuntime(repo *repository.Repository, deps logicalmodel.RuntimeDependencies) (*logicalmodel.Runtime, error) {
+	if repo == nil {
+		return nil, logicalmodel.ErrRuntimeUnavailable
+	}
+	deps.CreditPolicy = func() (billing.CreditPolicy, error) { return billing.LoadCreditPolicy(repo) }
+	deps.Coordinator = nil
+	deps.FeatureEnabled = platform.New(repo, nil, nil).FeatureEnabled
+	deps.CreateDirectAttempt = func(t *model.Task) (*model.RouteAttempt, error) {
+		return taskapp.CreateDirectAttempt(step16TaskStore{Repository: repo}, t)
+	}
+	var runtime *logicalmodel.Runtime
+	project := func(snapshot *modelaccess.GroupAccess) (*logicalmodel.Access, error) {
+		access := &logicalmodel.Access{UserID: snapshot.UserID(), AllowsChannel: snapshot.AllowsChannel, Pricing: snapshot.Pricing}
+		access.ResolveSelection = func(raw json.RawMessage, kind, op string) (json.RawMessage, error) {
+			if runtime == nil {
+				return nil, logicalmodel.ErrRuntimeUnavailable
+			}
+			selection, err := taskapp.NewSystemSelection(step16TaskStore{Repository: repo}, runtime.NormalizedChannelModelCapabilityRaw)
+			if err != nil {
+				return nil, err
+			}
+			return selection.ResolveRaw(access, raw, kind, op)
+		}
+		return access, nil
+	}
+	store := step16GroupStore{repo}
+	deps.UserAccess = func(user string) (*logicalmodel.Access, error) {
+		snapshot, err := modelaccess.UserAccessFromStore(store, user)
+		if err != nil {
+			return nil, err
+		}
+		return project(snapshot)
+	}
+	deps.SystemAccess = func() (*logicalmodel.Access, error) {
+		snapshot, err := modelaccess.SystemAccessFromStore(store)
+		if err != nil {
+			return nil, err
+		}
+		return project(snapshot)
+	}
+	var err error
+	runtime, err = newStep14ModelRuntime(repo, nil, deps)
+	return runtime, err
+}

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/inspirations"
@@ -11,49 +12,61 @@ import (
 	"yingce/backend/internal/poselibrary"
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 	"yingce/backend/internal/skills"
 	"yingce/backend/internal/tools"
 	"yingce/backend/internal/workbench"
 )
 
-func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDirs ...string) CanvasAPIPorts {
+func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *bootstrap.Host, dataDirs ...string) CanvasAPIPorts {
 	t.Helper()
-	var repo *repository.Repository
-	if db != nil {
-		repo = repository.New(db)
-	}
-	var notifications NotificationPorts
-	if db != nil {
-		notifications = NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: svc, Runtime: svc.Platform()}
-	}
-	var events CanvasEventsPort
-	if db != nil {
-		cmds, _ := svc.CanvasCommandServices()
-		events = canvas.NewEventReader(cmds)
-	}
+	// Registration-only tests intentionally pass no repository and no domains.
 	dataDir := t.TempDir()
 	if len(dataDirs) != 0 {
 		dataDir = dataDirs[0]
 	}
+	var repo *repository.Repository
+	var canvasDomain *canvas.Service
+	var events CanvasEventsPort
+	var notifications NotificationPorts
+	if db != nil {
+		if svc == nil || len(dataDirs) == 0 {
+			t.Fatal("handler integration fixture requires its original host and data directory")
+		}
+		repo = svc.HostRepository()
+		prepareHandlerDomains(t, svc, repo, dataDir)
+		cmds, _, err := svc.CanvasCommandServicesStrict()
+		if err != nil {
+			t.Fatal(err)
+		}
+		canvasDomain = svc.Canvas()
+		if canvasDomain == nil || svc.LibraryApplication == nil || svc.ShortplayService == nil || svc.DiagnosticService == nil {
+			t.Fatal("handler integration bootstrap did not install required domain owners")
+		}
+		events = canvas.NewEventReader(cmds)
+		notifications = NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: step16NotificationIdentity{identity: svc.Auth()}, Runtime: svc.Platform()}
+	}
+	toolCatalog, err := bootstrap.ToolCatalog()
+	if err != nil {
+		t.Fatalf("construct handler agent tool catalog: %v", err)
+	}
 	catalog := skills.New(repo, dataDir, nil)
-	canvasDomain := canvas.New(repo, svc.CanvasHost())
 	promptCatalog := prompts.New(repo, promptAuditGate{audit: channeladmin.New(repo, channeladmin.Deps{})})
-	injectSupportTestDomains(t, repo, svc)
-	execution := agentTestExecutionAdapter{Service: svc}
+	execution := agentTestExecutionAdapter{Host: svc}
 	return CanvasAPIPorts{
+		Admin:     testStep14HTTPPorts(svc),
+		Final:     testStep15HTTPPorts(svc),
 		Shortplay: svc.ShortplayService, Diagnostics: svc.DiagnosticService,
-		Agent:          AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: service.CloudAgentToolCount()},
+		Agent:          AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: toolCatalog.Count(), SupportedToolNames: toolCatalog.SupportedToolNames()},
 		TaskRead:       TaskReadPorts{Identity: svc, Media: svc},
 		TaskWrite:      testTaskWritePorts(svc),
-		SystemProxy:    SystemProxyPorts{Identity: svc, Proxy: boundaryTestAdapter{Service: svc}},
-		Plugins:        PluginPorts{Access: svc, Management: boundaryTestAdapter{Service: svc}, Eagle: svc},
-		Projects:       ProjectPorts{Identity: svc, Core: boundaryTestAdapter{Service: svc}, Assets: boundaryTestAdapter{Service: svc}},
-		Library:        LibraryPorts{Identity: svc, Library: boundaryTestAdapter{Service: svc}},
+		SystemProxy:    SystemProxyPorts{Identity: svc, Proxy: boundaryTestAdapter{Host: svc}},
+		Plugins:        PluginPorts{Access: svc, Management: boundaryTestAdapter{Host: svc}, Eagle: newStep16TestEagleRuntime()},
+		Projects:       ProjectPorts{Identity: svc, Core: boundaryTestAdapter{Host: svc}, Assets: boundaryTestAdapter{Host: svc}},
+		Library:        LibraryPorts{Identity: svc, Library: boundaryTestAdapter{Host: svc}},
 		CustomRelay:    CustomRelayPorts{Identity: svc, Messages: svc},
 		Platform:       PlatformPorts{Features: svc.Platform(), Policy: svc.Platform(), Runtime: svc.Platform(), Creation: svc.CreationPlatform(), CustomRelay: svc.Platform(), SystemProxy: svc.Platform()},
 		Prompts:        PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
-		UserData:       UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: svc, Storyboard: svc, Prompts: promptCatalog},
+		UserData:       UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: boundaryTestAdapter{Host: svc}, Storyboard: svc, Prompts: promptCatalog},
 		CanvasHistory:  canvasDomain,
 		CanvasShots:    canvasDomain,
 		CanvasShares:   canvasDomain,
@@ -66,7 +79,7 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 				feature = platform.FeatureVideoWorkbench
 			}
 			return svc.Platform().RequireFeature(feature)
-		})), Tasks: svc, Runtime: svc.Platform()},
+		})), Tasks: svc.CreationGeneration, Runtime: svc.Platform()},
 		CanvasEvents:      events,
 		Tools:             tools.New(repo, repo),
 		Skills:            catalog,
@@ -79,8 +92,8 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *service.Service, dataDir
 	}
 }
 
-func internalAgentTestPorts(svc *service.Service) InternalAgentPorts {
-	execution := agentTestExecutionAdapter{Service: svc}
+func internalAgentTestPorts(svc *bootstrap.Host) InternalAgentPorts {
+	execution := agentTestExecutionAdapter{Host: svc}
 	return InternalAgentPorts{
 		Bootstrap: svc, Auth: svc, Owners: svc, Grants: svc,
 		Runtime: svc, Leases: execution, Runs: execution, Compaction: execution,

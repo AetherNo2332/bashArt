@@ -11,13 +11,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 // These assertions keep root-domain DTOs compatible with HTTP consumption.
@@ -28,8 +28,8 @@ var (
 	_ CanvasShotMigrationPort = (*canvas.Service)(nil)
 	_ CanvasSharePort         = (*canvas.Service)(nil)
 	_ CanvasRealtimePort      = (*canvas.RealtimeAPI)(nil)
-	_ CanvasCLIPort           = (*service.Service)(nil)
-	_ UserAssetLibraryPort    = (*service.Service)(nil)
+	_ CanvasCLIPort           = (*bootstrap.Host)(nil)
+	_ UserAssetLibraryPort    = boundaryTestAdapter{}
 )
 
 type canvasIdentityStub struct {
@@ -119,7 +119,7 @@ func TestCanvasPortOperationsPreserveEnvelopeAndFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	svc := service.New(repository.New(db), t.TempDir())
+	svc := bootstrap.New(repository.New(db), t.TempDir())
 	previous := runtimeService
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() {

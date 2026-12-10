@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -19,9 +20,9 @@ import (
 )
 
 var (
-	_ AgentScopePort        = (*service.Service)(nil)
-	_ AgentUISettingsPort   = (*service.Service)(nil)
-	_ AgentMessageQueuePort = (*service.Service)(nil)
+	_ AgentScopePort        = (*bootstrap.Host)(nil)
+	_ AgentUISettingsPort   = (*bootstrap.Host)(nil)
+	_ AgentMessageQueuePort = (*bootstrap.Host)(nil)
 )
 
 func agentPortTestUser(id string) *model.User {
@@ -176,7 +177,7 @@ func TestAgentConversationPortsQueueArgumentsAndErrorReasons(t *testing.T) {
 	} {
 		t.Run(route.operation, func(t *testing.T) {
 			users := &agentCurrentUserStub{user: agentPortTestUser("injected-user")}
-			queue := &agentQueuePortStub{AgentScopePort: &service.Service{}}
+			queue := &agentQueuePortStub{AgentScopePort: &bootstrap.Host{}}
 			router := newAgentQueuePortRouter(users, queue, nil, agentQueueRuntimeStub{})
 			response := callAgentQueuePort(router, route.method, route.path, route.body)
 			if response.Code != http.StatusOK || queue.method != route.operation || queue.userID != "injected-user" || queue.conversationID != "conversation" || users.calls != 1 {
@@ -273,7 +274,7 @@ func TestAgentConversationPortsWriteRateLimitAndRuntimeFailures(t *testing.T) {
 	} {
 		t.Run(route.method, func(t *testing.T) {
 			users := &agentCurrentUserStub{user: agentPortTestUser("injected-user")}
-			queue := &agentQueuePortStub{AgentScopePort: &service.Service{}}
+			queue := &agentQueuePortStub{AgentScopePort: &bootstrap.Host{}}
 			coordinator := &agentQueueCoordinatorStub{}
 			configureAgentQueueCoordinator(t, coordinator)
 			router := newAgentQueuePortRouter(users, queue, nil, agentQueueRuntimeStub{})

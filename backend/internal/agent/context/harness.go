@@ -1,14 +1,14 @@
 package context
 
-import "strings"
+import (
+	"strings"
+	"yingce/backend/internal/agent/promptcontract"
+)
 
 // WorkspaceSegmentMarker matches the headings appended by the Node harness.
 const WorkspaceSegmentMarker = "\n\n## Workspace "
 
-type HarnessPart struct {
-	Name string `json:"name"`
-	Text string `json:"text"`
-}
+type HarnessPart = promptcontract.HarnessPart
 
 type HarnessSegment struct {
 	Key   string

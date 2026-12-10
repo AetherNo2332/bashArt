@@ -26,7 +26,7 @@ func (r *Tick) SampleBlocked(episode *model.DramaEpisode) bool {
 
 func (r *Tick) AdvanceEpisode(e *model.DramaEpisode, loadedStage string) error {
 	label := fmt.Sprintf("第 %d 集", e.Number)
-	segments, err := r.repo.DramaSegments(e.ID)
+	segments, err := r.repo.dramaSegments(e.ID)
 	if err != nil {
 		return err
 	}
@@ -68,7 +68,7 @@ func (r *Tick) AdvanceEpisode(e *model.DramaEpisode, loadedStage string) error {
 		}
 	}
 	if e.Stage != loadedStage {
-		_, err = r.repo.UpdateDramaEpisodeIfRevision(e.ID, e.Revision, map[string]any{"stage": e.Stage})
+		_, err = r.repo.updateDramaEpisodeIfRevision(e.ID, e.Revision, map[string]any{"stage": e.Stage})
 	}
 	return err
 }
@@ -100,7 +100,7 @@ func (r *Tick) EnqueueSegmentVideos(e *model.DramaEpisode, segments []model.Dram
 			return false, nil
 		}
 		if shots == nil {
-			loaded, err := r.repo.DramaShots(e.ID)
+			loaded, err := r.repo.dramaShots(e.ID)
 			if err != nil {
 				return false, err
 			}
@@ -163,7 +163,7 @@ func (r *Tick) BackfillEpisodeTails(e *model.DramaEpisode, segments []model.Dram
 	}
 	if started {
 		// 后台执行器可能已同步跑完（测试），按最新状态推进本集。
-		if segments, err = r.repo.DramaSegments(e.ID); err != nil {
+		if segments, err = r.repo.dramaSegments(e.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -183,7 +183,7 @@ func (r *Tick) EnqueueParallelSegmentVideos(e *model.DramaEpisode, segments []mo
 			continue
 		}
 		if shots == nil {
-			loaded, err := r.repo.DramaShots(e.ID)
+			loaded, err := r.repo.dramaShots(e.ID)
 			if err != nil {
 				return false, err
 			}
@@ -210,13 +210,13 @@ func (r *Tick) MarkRunning(job *model.DramaJob) error {
 	case model.DramaJobSegmentPrompt:
 		var payload RevisionPayload
 		_ = json.Unmarshal([]byte(job.PayloadJSON), &payload)
-		_, err = r.repo.UpdateDramaSegmentRevision(job.ShotID, payload.Revision, map[string]any{"prompt_status": model.DramaMediaRunning})
+		_, err = r.repo.updateDramaSegmentRevision(job.ShotID, payload.Revision, map[string]any{"prompt_status": model.DramaMediaRunning})
 	case model.DramaJobCastImage:
-		_, err = r.repo.UpdateDramaCastIf(job.CastID, []string{"", model.DramaMediaQueued}, map[string]any{"image_status": model.DramaMediaRunning})
+		_, err = r.repo.updateDramaCastIf(job.CastID, []string{"", model.DramaMediaQueued}, map[string]any{"image_status": model.DramaMediaRunning})
 	case model.DramaJobSegmentVideo:
 		var payload RevisionPayload
 		_ = json.Unmarshal([]byte(job.PayloadJSON), &payload)
-		_, err = r.repo.UpdateDramaSegmentRevision(job.ShotID, payload.Revision, map[string]any{"video_status": model.DramaMediaRunning})
+		_, err = r.repo.updateDramaSegmentRevision(job.ShotID, payload.Revision, map[string]any{"video_status": model.DramaMediaRunning})
 	}
 	return err
 }
@@ -260,7 +260,7 @@ func (r *Tick) ApplyBible(task *model.Task) error {
 	if err != nil {
 		return fmt.Errorf("作品圣经解析失败：%w", err)
 	}
-	existing, err := r.repo.DramaCasts(r.project.ID)
+	existing, err := r.repo.dramaCasts(r.project.ID)
 	if err != nil {
 		return err
 	}
@@ -282,7 +282,7 @@ func (r *Tick) ApplyBible(task *model.Task) error {
 		for index, scene := range bible.Scenes {
 			casts = append(casts, model.DramaCast{ID: kernel.NewID(), ProjectID: r.project.ID, Kind: "scene", Name: kernel.TruncateRunes(scene.Name, 60), AliasesJSON: "[]", Description: kernel.TruncateRunes(scene.Description, 1000), Appearance: kernel.TruncateRunes(scene.Appearance, 1000), Position: index, CreatedAt: now, UpdatedAt: now})
 		}
-		if err := r.repo.CreateDramaCasts(casts); err != nil {
+		if err := r.repo.createDramaCasts(casts); err != nil {
 			return err
 		}
 	}
@@ -316,7 +316,7 @@ func (r *Tick) ApplyPlan(job *model.DramaJob, task *model.Task) error {
 	if err != nil {
 		return err
 	}
-	chapters, err := r.repo.DramaChapterSummaries(r.project.ID)
+	chapters, err := r.repo.dramaChapterSummaries(r.project.ID)
 	if err != nil {
 		return err
 	}
@@ -331,7 +331,7 @@ func (r *Tick) ApplyPlan(job *model.DramaJob, task *model.Task) error {
 	if err != nil {
 		return fmt.Errorf("分集规划解析失败：%w", err)
 	}
-	next, err := r.repo.MaxDramaEpisodeNumber(r.project.ID)
+	next, err := r.repo.maxDramaEpisodeNumber(r.project.ID)
 	if err != nil {
 		return err
 	}
@@ -348,11 +348,11 @@ func (r *Tick) ApplyPlan(job *model.DramaJob, task *model.Task) error {
 	expected := r.production.PlanCursor
 	r.production.PlanCursor = payload.End
 	r.production.PlanDone = payload.End >= len(chapters)
-	return r.repo.AppendDramaEpisodes(r.production, episodes, expected)
+	return r.repo.appendDramaEpisodes(r.production, episodes, expected)
 }
 
 func (r *Tick) GroupRemainingChapters(chapters []model.ProjectUnit) error {
-	next, err := r.repo.MaxDramaEpisodeNumber(r.project.ID)
+	next, err := r.repo.maxDramaEpisodeNumber(r.project.ID)
 	if err != nil {
 		return err
 	}
@@ -363,7 +363,7 @@ func (r *Tick) GroupRemainingChapters(chapters []model.ProjectUnit) error {
 	}
 	expected := r.production.PlanCursor
 	r.production.PlanCursor, r.production.PlanDone = len(chapters), true
-	return r.repo.AppendDramaEpisodes(r.production, episodes, expected)
+	return r.repo.appendDramaEpisodes(r.production, episodes, expected)
 }
 
 func (r *Tick) ApplyScript(job *model.DramaJob, task *model.Task) error {
@@ -375,7 +375,7 @@ func (r *Tick) ApplyScript(job *model.DramaJob, task *model.Task) error {
 	if err != nil {
 		return fmt.Errorf("分镜脚本解析失败：%w", err)
 	}
-	episode, err := r.repo.DramaEpisode(r.project.ID, job.EpisodeID)
+	episode, err := r.repo.dramaEpisode(r.project.ID, job.EpisodeID)
 	if err != nil {
 		return err
 	}
@@ -404,7 +404,7 @@ func (r *Tick) ApplyDirectStoryboard(e *model.DramaEpisode) (bool, error) {
 		return false, nil
 	}
 	if err := r.ApplyScriptShots(e, scripted, nil, production.ScriptEpisode{}, true); err != nil {
-		return true, r.repo.UpdateDramaEpisodeUser(e.ID, map[string]any{"error": "分镜导入失败：" + err.Error()})
+		return true, r.repo.updateDramaEpisodeUser(e.ID, map[string]any{"error": "分镜导入失败：" + err.Error()})
 	}
 	return true, nil
 }

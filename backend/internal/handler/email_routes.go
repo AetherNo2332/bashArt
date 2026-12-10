@@ -8,7 +8,9 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerEmailRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEmailRoutes(r *gin.RouterGroup, svc EmailHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
 	r.GET("/admin/email-logs", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
 		if err != nil {
@@ -21,7 +23,7 @@ func registerEmailRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		query := service.EmailLogQuery{Keyword: c.Query("keyword"), Purpose: c.Query("purpose"), Status: c.Query("status"), From: c.Query("from"), To: c.Query("to")}
-		result, err := svc.AdminEmailLogs(actor, query, page, limit)
+		result, err := svc.AdminEmailLogsRaw(actor, query, page, limit)
 		if err != nil {
 			failService(c, err)
 			return
@@ -57,7 +59,7 @@ func registerEmailRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		result, err := svc.UserNotificationSettings(actor)
+		result, err := svc.UserNotificationSettingsRaw(actor)
 		if err != nil {
 			failService(c, err)
 			return
@@ -78,7 +80,7 @@ func registerEmailRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, service.BadAuthRequest("请提供 consumptionReportEnabled"))
 			return
 		}
-		result, err := svc.UpdateUserNotificationSettings(actor, *req.ConsumptionReportEnabled)
+		result, err := svc.UpdateUserNotificationSettingsRaw(actor, *req.ConsumptionReportEnabled)
 		if err != nil {
 			failService(c, err)
 			return

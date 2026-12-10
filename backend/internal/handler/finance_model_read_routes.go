@@ -73,6 +73,6 @@ func registerFinanceModelReadRoutes(r *gin.RouterGroup, ports FinancePorts) {
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"model": adminChannelModel(*item)})
+		ok(c, gin.H{"model": item})
 	})
 }

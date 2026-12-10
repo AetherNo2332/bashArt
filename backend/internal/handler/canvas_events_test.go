@@ -4,9 +4,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 )
 
 // 公共读面路由与查询解析（PR189 D1）：路由必须与 openapi.yaml 的
@@ -16,7 +15,7 @@ import (
 func TestCanvasEventsRouteIsRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), &service.Service{}, testCanvasAPIPorts(t, nil, &service.Service{}))
+	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, nil, &bootstrap.Host{}))
 	for _, route := range router.Routes() {
 		if route.Method == "GET" && route.Path == "/api/canvas-projects/:id/events" {
 			return

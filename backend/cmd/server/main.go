@@ -15,17 +15,15 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"yingce/backend/cmd/server/bootstrap"
 
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/logging"
-	"yingce/backend/internal/prompts"
+
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
-	"yingce/backend/internal/skills"
-	"yingce/backend/internal/tools"
+
 	"yingce/backend/internal/updaterclient"
-	"yingce/backend/internal/workbench"
 
 	"github.com/gin-gonic/gin"
 )
@@ -80,6 +78,7 @@ func run(ctx context.Context) error {
 	repo := repository.New(db)
 	addr := env("CANVAS_BACKEND_ADDR", ":8080")
 	svc := newAppService(repo, dataDir)
+	repo = svc.HostRepository()
 	if updaterToken := strings.TrimSpace(os.Getenv("CANVAS_UPDATER_TOKEN")); updaterToken != "" {
 		svc.ConfigureUpdateManager(updaterclient.New(env("CANVAS_UPDATER_SOCKET", "/run/open-ai-canvas-updater/updater.sock"), updaterToken))
 	}
@@ -93,9 +92,10 @@ func run(ctx context.Context) error {
 	if strings.TrimSpace(os.Getenv("CANVAS_AGENT_INTERNAL_TOKEN")) == "" {
 		log.Printf("CANVAS_AGENT_INTERNAL_TOKEN is empty: /internal-agent is not mounted and Cloud Agent runs stay queued until a Pi worker is configured")
 	}
-	if err := prepareTaskServices(svc, repo, dataDir); err != nil {
+	if err := bootstrap.Prepare(svc, repo, dataDir); err != nil {
 		return err
 	}
+	handler.ConfigureTaskCenter(svc.TaskCenter)
 	domains, err := newCanvasAPIDomains(repo, dataDir, svc)
 	if err != nil {
 		return err
@@ -115,7 +115,7 @@ func run(ctx context.Context) error {
 	api := r.Group("/api")
 	registerSystemStatusRoutes(api, status)
 	handler.RegisterOAuthCallbackRoutes(r, domains.ports.Auth.Auth)
-	handler.RegisterCanvasAPI(api, svc, domains.ports)
+	handler.RegisterCanvasAPI(api, domains.ports)
 	// Pi worker 桥接挂在 /api 之外，公网 web 代理不转发；仅 Compose 内网的 agent 服务访问。
 	handler.RegisterInternalAgentRoutes(r, internalAgentPorts(svc))
 	r.NoRoute(handler.SystemProxyNoRouteHandler(domains.ports.SystemProxy, svc.Platform()))
@@ -158,41 +158,8 @@ func run(ctx context.Context) error {
 	return nil
 }
 
-func ensureBuiltinWorkbenchCatalog(repo *repository.Repository) error {
-	return workbench.New(repo, nil, nil).EnsureBuiltinCatalog()
-}
-
-func prepareTaskServices(svc *service.Service, repo *repository.Repository, dataDir string) error {
-	if err := prepareExtractedDomains(repo, svc); err != nil {
-		return err
-	}
-	if err := prepareStep13Domains(repo, svc, dataDir); err != nil {
-		return err
-	}
-	if err := initializeBuiltinCatalogs(svc, repo, dataDir); err != nil {
-		return err
-	}
-	logLegacyStorageMigration(svc)
-	taskRuntime, err := newTaskRuntime(svc, repo, time.Now)
-	if err != nil {
-		return err
-	}
-	svc.SetTaskWorkerDelivery(taskRuntime)
-	svc.SetTaskControl(taskRuntime.Control)
-	handler.ConfigureTaskCenter(taskRuntime.Center)
-	return nil
-}
-
-func logLegacyStorageMigration(svc *service.Service) {
-	summary, err := svc.MigrateLegacyStorage()
-	if err != nil {
-		slog.Warn("storage migration skipped after error", "error", err)
-		return
-	}
-	if summary.Backup != "" {
-		slog.Info("storage migration completed", "tasks", summary.Tasks, "assets", summary.Assets, "projects", summary.Projects, "backup", summary.Backup)
-	}
-}
+// The control plane is installed before core construction, so its worker uses
+// the same delivery/grant authority from its first claim onward.
 
 func redactCanvasSharePath(path string) string {
 	const prefix = "/api/public/canvas-shares/"
@@ -345,51 +312,4 @@ func allowedOriginWithPolicy(c *gin.Context, origin string, policy corsPolicy) b
 	}
 	host := strings.ToLower(parsed.Hostname())
 	return (host == "localhost" || host == "127.0.0.1" || host == "::1") && (parsed.Scheme == "http" || parsed.Scheme == "https")
-}
-
-func initializeBuiltinCatalogs(svc *service.Service, repo *repository.Repository, dataDir string) error {
-	if err := svc.EnsureSystemChannelModels(); err != nil {
-		return err
-	}
-	if err := svc.EnsureDefaultUserGroup(); err != nil {
-		return err
-	}
-	if err := prompts.New(repo, nil).EnsureDefaultPromptTemplates(); err != nil {
-		return err
-	}
-	if _, err := svc.EnsureBundledEcommerceKnowledge(); err != nil {
-		return err
-	}
-	if err := svc.EnsureBuiltinProjectWorkflowTemplate(); err != nil {
-		return err
-	}
-	skillCatalog := skills.New(repo, dataDir, nil)
-	if err := skillCatalog.EnsureBuiltinSkills(); err != nil {
-		return err
-	}
-	if err := svc.EnsureBuiltinAgentSkillDefaults(); err != nil {
-		return err
-	}
-	if err := skillCatalog.EnsureSkillPackages(); err != nil {
-		return err
-	}
-	if err := tools.EnsureBuiltinTools(repo); err != nil {
-		return err
-	}
-	if err := ensureBuiltinWorkbenchCatalog(repo); err != nil {
-		return err
-	}
-	// Initialize the shipped domains and industry dictionary before accepting
-	// requests so a failed upgrade cannot serve an incomplete knowledge catalog.
-	if report, err := svc.EnsureBuiltinEcommerceKnowledge(); err != nil {
-		return fmt.Errorf("initialize builtin ecommerce knowledge: %w", err)
-	} else {
-		slog.Info("builtin ecommerce knowledge ready", "shipped", report.Shipped, "inserted", len(report.Inserted), "updated", len(report.Updated), "unchanged", report.Unchanged, "preservedLocal", len(report.PreservedLocal))
-	}
-	if report, err := svc.EnsureIndustryTaxonomyKnowledge(); err != nil {
-		return fmt.Errorf("initialize industry taxonomy knowledge: %w", err)
-	} else {
-		slog.Info("industry taxonomy ready", "shipped", report.Shipped, "inserted", report.Inserted, "installed", report.AlreadyInstalled)
-	}
-	return nil
 }

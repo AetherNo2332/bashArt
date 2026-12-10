@@ -6,15 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 )
 
 func TestRegisterCanvasAPIExposesOpenAPIAndProjects(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), &service.Service{}, testCanvasAPIPorts(t, nil, &service.Service{}))
+	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, nil, &bootstrap.Host{}))
 
 	wanted := map[string]bool{
 		"GET /api/openapi.yaml":             false,

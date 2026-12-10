@@ -6,7 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/agent/promptcontract"
+	agentscope "yingce/backend/internal/agent/scope"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -27,14 +28,14 @@ const (
 var RunContextProtectedSources = []string{SourceUserInstructions, SourceExecution, "canvas_catalog", "drama_episode", "agent_memory_doc"}
 
 type InstructionScope struct {
-	UserID   string                     `json:"userId"`
-	Business agentruntime.BusinessScope `json:"business"`
+	UserID   string                   `json:"userId"`
+	Business agentscope.BusinessScope `json:"business"`
 }
 type UserInstructionSnapshot struct {
 	Version     int                          `json:"version"`
 	Scope       InstructionScope             `json:"scope"`
 	Preferences model.AgentSharedPreferences `json:"preferences"`
-	CanvasRules *agentruntime.RuleSnapshot   `json:"canvasRules,omitempty"`
+	CanvasRules *promptcontract.RuleSnapshot `json:"canvasRules,omitempty"`
 }
 
 type agentUserInstructionScope struct {

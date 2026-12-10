@@ -3,17 +3,16 @@ package handler
 import (
 	"testing"
 
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 )
 
 func TestStorageConnectionTestRoutesAreRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	group := router.Group("/api")
-	RegisterAdminRoutes(group, testAdminRoutes(&service.Service{})...)
-	RegisterUserDataRoutes(group, &service.Service{}, UserDataPorts{}, nil)
+	RegisterAdminRoutes(group, testAdminRoutes(&bootstrap.Host{})...)
+	RegisterUserDataRoutes(group, &bootstrap.Host{}, testStep15HTTPPorts(&bootstrap.Host{}).UserResources, UserDataPorts{}, nil)
 	wanted := map[string]bool{
 		"POST /api/admin/settings/oss/test": false,
 		"POST /api/settings/oss/test":       false,

@@ -19,7 +19,7 @@ func RegisterAgentRoutes(r *gin.RouterGroup, users CurrentUserReader, runtime Ru
 	scoped := r.Group("", agentTargetScopeGuard(users, ports.Scope))
 	RegisterAgentMessageQueueRoutes(scoped, users, ports.Queue, ports.UISettings, runtime)
 	registerAgentConversationRoutes(scoped, users, ports.Conversations, ports.Scope)
-	registerAgentSettingsRoutes(r, users, ports.Settings)
+	registerAgentSettingsRoutes(r, users, ports.Settings, ports.SupportedToolNames)
 	registerAgentRunRoutes(scoped, users, runtime, ports)
 	registerAgentApprovalRoutes(scoped, users, ports.Approvals)
 	registerAgentEventStreamRoute(scoped, users, ports.Events)
@@ -102,7 +102,7 @@ func registerAgentConversationRoutes(r *gin.RouterGroup, users CurrentUserReader
 }
 
 // registerAgentSettingsRoutes 技能默认值、能力与技能用量等只读或用户级设置。
-func registerAgentSettingsRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AgentSettingsPort) {
+func registerAgentSettingsRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AgentSettingsPort, supportedToolNames []string) {
 	r.GET("/agent/skill-defaults", func(c *gin.Context) {
 		user, err := currentUser(c, users)
 		if err != nil {
@@ -142,7 +142,7 @@ func registerAgentSettingsRoutes(r *gin.RouterGroup, users CurrentUserReader, sv
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"version": 2, "permissionModes": []string{"request_approval", "auto"}, "contextScopes": []string{"canvas"}, "skills": true, "writeTools": true, "billing": "fixed_request", "maxHistoryPairs": 10, "maxHistoryBytes": 64000, "maxSteps": 0, "tools": service.CloudAgentSupportedToolNames(), "capabilitySetVersion": capabilities.Version, "capabilitySetHash": capabilities.Hash, "nodeTypes": capabilities.Nodes, "availability": availability})
+		ok(c, gin.H{"version": 2, "permissionModes": []string{"request_approval", "auto"}, "contextScopes": []string{"canvas"}, "skills": true, "writeTools": true, "billing": "fixed_request", "maxHistoryPairs": 10, "maxHistoryBytes": 64000, "maxSteps": 0, "tools": supportedToolNames, "capabilitySetVersion": capabilities.Version, "capabilitySetHash": capabilities.Hash, "nodeTypes": capabilities.Nodes, "availability": availability})
 	})
 	// Skill usage is derived from the caller's own journal receipts, so it stays
 	// read-only and never exposes another user's runs.

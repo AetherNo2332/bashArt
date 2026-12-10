@@ -51,21 +51,22 @@ type AgentMemoryAdminPort interface {
 }
 
 type AgentPorts struct {
-	Conversations AgentConversationPort
-	Settings      AgentSettingsPort
-	RunCreation   AgentRunCreationPort
-	RunControl    AgentRunControlPort
-	RunState      AgentRunStatePort
-	Approvals     AgentApprovalPort
-	Events        AgentEventStreamPort
-	Identity      CurrentUserReader
-	Scope         AgentScopePort
-	Queue         AgentMessageQueuePort
-	UISettings    AgentUISettingsPort
-	Scheduler     AgentSchedulerAdminPort
-	WebSearch     AgentWebSearchAdminPort
-	Workspace     AgentWorkspacePort
-	Memory        AgentMemoryPort
-	Preferences   AgentSharedPreferencesPort
-	ToolCount     int
+	Conversations      AgentConversationPort
+	Settings           AgentSettingsPort
+	RunCreation        AgentRunCreationPort
+	RunControl         AgentRunControlPort
+	RunState           AgentRunStatePort
+	Approvals          AgentApprovalPort
+	Events             AgentEventStreamPort
+	Identity           CurrentUserReader
+	Scope              AgentScopePort
+	Queue              AgentMessageQueuePort
+	UISettings         AgentUISettingsPort
+	Scheduler          AgentSchedulerAdminPort
+	WebSearch          AgentWebSearchAdminPort
+	Workspace          AgentWorkspacePort
+	Memory             AgentMemoryPort
+	Preferences        AgentSharedPreferencesPort
+	ToolCount          int
+	SupportedToolNames []string
 }

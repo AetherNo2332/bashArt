@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	agentruntime "yingce/backend/internal/agent/runtime"
 	agenttool "yingce/backend/internal/agent/tool"
 )
 
@@ -120,22 +121,12 @@ func parseCloudAgentToolText(markdown string) map[string]string {
 
 // Only explicitly classified input errors may be repaired by the model;
 // authorization and unsupported mutations still fail before any write/approval.
-type ArgumentError struct{ error }
+type ArgumentError = agentruntime.ArgumentError
 
-func (e *ArgumentError) Unwrap() error { return e.error }
-
-type FieldArgumentError struct {
-	error
-	Field string
-	Issue string
-}
-
-func (e *FieldArgumentError) Unwrap() error { return e.error }
+type FieldArgumentError = agentruntime.FieldArgumentError
 
 func cloudAgentFieldError(field, issue, message string) error {
-	return &FieldArgumentError{
-		error: &ArgumentError{BadAuthRequest(message)}, Field: field, Issue: issue,
-	}
+	return agentruntime.NewFieldArgumentError(agentruntime.NewArgumentError(BadAuthRequest(message)), field, issue)
 }
 
 // Decode operations individually so feedback identifies the failing array item.
@@ -251,15 +242,5 @@ func decodeCloudAgentCanvasArgs(raw string) (agentCanvasArgs, error) {
 // Report the failure category without echoing model-controlled keys or values.
 // The runtime attaches compact hints from the advertised contract.
 func cloudAgentJSONArgumentError(err error) error {
-	message := "工具参数 JSON 格式无效，请按参数规范修正后重试"
-	var typeErr *json.UnmarshalTypeError
-	switch {
-	case errors.Is(err, agenttool.ErrJSONSingleObject):
-		message = "工具参数必须是单个 JSON 对象，不能是字符串、数组、null 或多个对象；无参数时传 {}"
-	case errors.As(err, &typeErr):
-		message = "工具参数字段类型不匹配，请按参数规范使用整数、字符串或数组，不要把数字或数组写成字符串"
-	case strings.HasPrefix(err.Error(), "json: unknown field "):
-		message = "工具参数含有不支持的字段，请移除参数规范以外的字段后重试"
-	}
-	return &ArgumentError{BadAuthRequest(message)}
+	return agentruntime.JSONArgumentError(err)
 }

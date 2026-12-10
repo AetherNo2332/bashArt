@@ -2,25 +2,33 @@ package main
 
 import (
 	"encoding/json"
+	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/assets"
+	libraryapp "yingce/backend/internal/assets/library/application"
 	"yingce/backend/internal/handler"
+	pluginapp "yingce/backend/internal/plugincenter/application"
+	projectapp "yingce/backend/internal/project/application"
+	timelineapp "yingce/backend/internal/timeline/application"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
+	taskapp "yingce/backend/internal/task/application"
 )
 
 // handlerBoundaryAdapter converts transport JSON at the composition root.
 // Service entry points retain authorization, billing and mutation ownership.
-type handlerBoundaryAdapter struct{ *service.Service }
+type handlerBoundaryAdapter struct{ *bootstrap.Host }
 
 var (
 	_ handler.SystemProxyPort      = handlerBoundaryAdapter{}
 	_ handler.TaskWritePort        = handlerBoundaryAdapter{}
 	_ handler.PluginManagementPort = handlerBoundaryAdapter{}
+	_ handler.UserAssetLibraryPort = handlerBoundaryAdapter{}
 	_ handler.ProjectCorePort      = handlerBoundaryAdapter{}
 	_ handler.ProjectAssetPort     = handlerBoundaryAdapter{}
 	_ handler.CharacterLibraryPort = handlerBoundaryAdapter{}
-	_ handler.PluginAccessPort     = (*service.Service)(nil)
-	_ handler.EaglePort            = (*service.Service)(nil)
+	_ handler.PluginAccessPort     = (*bootstrap.Host)(nil)
+	_ handler.EaglePort            = (*step16EagleRuntime)(nil)
 )
 
 func handlerBoundaryJSON[T any](value T, err error) (json.RawMessage, error) {
@@ -31,7 +39,7 @@ func handlerBoundaryJSON[T any](value T, err error) (json.RawMessage, error) {
 }
 
 func (a handlerBoundaryAdapter) SystemChannelModel(channelID, modelKey string) (*handler.SystemProxyModel, error) {
-	value, err := a.Service.SystemChannelModel(channelID, modelKey)
+	value, err := a.Host.SystemChannelModel(channelID, modelKey)
 	if err != nil || value == nil {
 		return nil, err
 	}
@@ -39,56 +47,74 @@ func (a handlerBoundaryAdapter) SystemChannelModel(channelID, modelKey string) (
 }
 
 func (a handlerBoundaryAdapter) SubmitTaskRaw(userID string, raw json.RawMessage, traceID, requestID string) (*model.Task, error) {
-	var request service.CreateTaskRequest
-	if err := json.Unmarshal(raw, &request); err != nil {
+	if a.Host == nil || a.Host.TaskApplication == nil {
+		return nil, taskapp.ErrUnavailable
+	}
+	var request taskapp.TaskIntent
+	if err := decodeStep16TaskWire(raw, &request); err != nil {
 		return nil, err
 	}
 	request.TraceID, request.RequestID = traceID, requestID
-	return a.Service.SubmitTask(userID, request)
+	return a.Host.TaskApplication.SubmitTask(userID, request, taskapp.SubmissionAuthority{})
 }
 
 func (a handlerBoundaryAdapter) AdminTextReplayStats(actor *model.User) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.AdminTextReplayStats(actor))
+	return handlerBoundaryJSON(a.Host.AdminTextReplayStats(actor))
 }
 
 func (a handlerBoundaryAdapter) CreateTimelineRenderTaskRaw(userID string, raw json.RawMessage) (*model.Task, error) {
-	var request service.TimelineRenderCreateRequest
+	if a.Host == nil {
+		return nil, timelineapp.ErrUnavailable
+	}
+	var request timelineapp.TimelineRenderCreateRequest
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return nil, err
 	}
-	return a.Service.CreateTimelineRenderTask(userID, request)
+	return a.Host.TimelineApplication.CreateTimelineRenderTask(userID, request)
 }
 
 func (a handlerBoundaryAdapter) PluginsRaw() (json.RawMessage, error) {
-	return json.Marshal(a.Service.Plugins())
+	if a.Host == nil {
+		return nil, pluginapp.ErrUnavailable
+	}
+	return a.Host.PluginApplication.PluginsRaw()
 }
 
 func (a handlerBoundaryAdapter) PluginsForUserRaw(actor *model.User) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.PluginsForUser(actor))
+	if a.Host == nil {
+		return nil, pluginapp.ErrUnavailable
+	}
+	return a.Host.PluginApplication.PluginsForUserRaw(actor)
 }
 
 func (a handlerBoundaryAdapter) PluginProviderCatalogRaw(scope, capability string, includeUnavailable bool) (json.RawMessage, error) {
-	return json.Marshal(a.Service.PluginProviderCatalog(scope, capability, includeUnavailable))
+	if a.Host == nil {
+		return nil, pluginapp.ErrUnavailable
+	}
+	return a.Host.PluginApplication.PluginProviderCatalogRaw(scope, capability, includeUnavailable)
 }
 
 func (a handlerBoundaryAdapter) InstallPluginForAdminRaw(actor *model.User, data []byte, fileName string) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.InstallPluginForAdmin(actor, data, fileName))
+	if a.Host == nil {
+		return nil, pluginapp.ErrUnavailable
+	}
+	return a.Host.PluginApplication.InstallPluginForAdminRaw(actor, data, fileName)
 }
 
 func (a handlerBoundaryAdapter) ProjectDetailRaw(userID, id string) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.ProjectDetail(userID, id))
+	return handlerBoundaryJSON(a.Host.ProjectDetail(userID, id))
 }
 
 func (a handlerBoundaryAdapter) BindProjectAssetImageRaw(userID, projectID, assetID string, request service.BindProjectAssetImageRequest) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.BindProjectAssetImage(userID, projectID, assetID, request))
+	return handlerBoundaryJSON(a.Host.BindProjectAssetImage(userID, projectID, assetID, request))
 }
 
 func (a handlerBoundaryAdapter) ProjectAssetsPageRaw(userID, projectID string, page, pageSize int, category, mediaType, status string, folderID *string, query string) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.ProjectAssetsPage(userID, projectID, page, pageSize, category, mediaType, status, folderID, query))
+	return handlerBoundaryJSON(a.Host.ProjectAssetsPage(userID, projectID, page, pageSize, category, mediaType, status, folderID, query))
 }
 
 func (a handlerBoundaryAdapter) FilterProjectAssetsRaw(userID, projectID string, filter service.ProjectAssetFilter) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.FilterProjectAssets(userID, projectID, filter))
+	return handlerBoundaryJSON(a.Host.FilterProjectAssets(userID, projectID, filter))
 }
 
 func (a handlerBoundaryAdapter) CreateProjectCharacterRaw(userID, projectID string, raw json.RawMessage) (json.RawMessage, error) {
@@ -96,11 +122,11 @@ func (a handlerBoundaryAdapter) CreateProjectCharacterRaw(userID, projectID stri
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return nil, err
 	}
-	return handlerBoundaryJSON(a.Service.CreateProjectCharacter(userID, projectID, request))
+	return handlerBoundaryJSON(a.Host.CreateProjectCharacter(userID, projectID, request))
 }
 
 func (a handlerBoundaryAdapter) ProjectCharacterRaw(userID, projectID, assetID string) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.ProjectCharacter(userID, projectID, assetID))
+	return handlerBoundaryJSON(a.Host.ProjectCharacter(userID, projectID, assetID))
 }
 
 func (a handlerBoundaryAdapter) UpdateProjectCharacterRaw(userID, projectID, assetID string, raw json.RawMessage) (json.RawMessage, error) {
@@ -108,7 +134,7 @@ func (a handlerBoundaryAdapter) UpdateProjectCharacterRaw(userID, projectID, ass
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return nil, err
 	}
-	return handlerBoundaryJSON(a.Service.UpdateProjectCharacter(userID, projectID, assetID, request))
+	return handlerBoundaryJSON(a.Host.UpdateProjectCharacter(userID, projectID, assetID, request))
 }
 
 func (a handlerBoundaryAdapter) ReplaceProjectCharacterRepresentationsRaw(userID, projectID, assetID string, raw json.RawMessage) (json.RawMessage, error) {
@@ -116,27 +142,27 @@ func (a handlerBoundaryAdapter) ReplaceProjectCharacterRepresentationsRaw(userID
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return nil, err
 	}
-	return handlerBoundaryJSON(a.Service.ReplaceProjectCharacterRepresentations(userID, projectID, assetID, request))
+	return handlerBoundaryJSON(a.Host.ReplaceProjectCharacterRepresentations(userID, projectID, assetID, request))
 }
 
 func (a handlerBoundaryAdapter) BindProjectCharacterVoiceRaw(userID, projectID, assetID string, request service.BindCharacterVoiceRequest) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.BindProjectCharacterVoice(userID, projectID, assetID, request))
+	return handlerBoundaryJSON(a.Host.BindProjectCharacterVoice(userID, projectID, assetID, request))
 }
 
 func (a handlerBoundaryAdapter) UnbindProjectCharacterVoiceRaw(userID, projectID, assetID string) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.UnbindProjectCharacterVoice(userID, projectID, assetID))
+	return handlerBoundaryJSON(a.Host.UnbindProjectCharacterVoice(userID, projectID, assetID))
 }
 
 func (a handlerBoundaryAdapter) LinkProjectAssetRaw(userID, projectID string, request service.LinkProjectAssetRequest) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.LinkProjectAsset(userID, projectID, request))
+	return handlerBoundaryJSON(a.Host.LinkProjectAsset(userID, projectID, request))
 }
 
 func (a handlerBoundaryAdapter) UpdateProjectAssetRaw(userID, projectID, assetID string, request service.UpdateProjectAssetRequest) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.UpdateProjectAsset(userID, projectID, assetID, request))
+	return handlerBoundaryJSON(a.Host.UpdateProjectAsset(userID, projectID, assetID, request))
 }
 
 func (a handlerBoundaryAdapter) ListCharactersRaw(userID, query string, page, pageSize int, ids []string) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.ListCharacters(userID, query, page, pageSize, ids))
+	return handlerBoundaryJSON(a.Host.ListCharacters(userID, query, page, pageSize, ids))
 }
 
 func (a handlerBoundaryAdapter) CreateCharacterRaw(userID string, raw json.RawMessage) (json.RawMessage, error) {
@@ -144,11 +170,11 @@ func (a handlerBoundaryAdapter) CreateCharacterRaw(userID string, raw json.RawMe
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return nil, err
 	}
-	return handlerBoundaryJSON(a.Service.CreateCharacter(userID, request))
+	return handlerBoundaryJSON(a.Host.CreateCharacter(userID, request))
 }
 
 func (a handlerBoundaryAdapter) CharacterRaw(userID, assetID string) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.Character(userID, assetID))
+	return handlerBoundaryJSON(a.Host.Character(userID, assetID))
 }
 
 func (a handlerBoundaryAdapter) UpdateCharacterRaw(userID, assetID string, raw json.RawMessage) (json.RawMessage, error) {
@@ -156,7 +182,7 @@ func (a handlerBoundaryAdapter) UpdateCharacterRaw(userID, assetID string, raw j
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return nil, err
 	}
-	return handlerBoundaryJSON(a.Service.UpdateCharacter(userID, assetID, request))
+	return handlerBoundaryJSON(a.Host.UpdateCharacter(userID, assetID, request))
 }
 
 func (a handlerBoundaryAdapter) ReplaceCharacterRepresentationsRaw(userID, assetID string, raw json.RawMessage) (json.RawMessage, error) {
@@ -164,13 +190,34 @@ func (a handlerBoundaryAdapter) ReplaceCharacterRepresentationsRaw(userID, asset
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return nil, err
 	}
-	return handlerBoundaryJSON(a.Service.ReplaceCharacterRepresentations(userID, assetID, request))
+	return handlerBoundaryJSON(a.Host.ReplaceCharacterRepresentations(userID, assetID, request))
 }
 
 func (a handlerBoundaryAdapter) BindCharacterVoiceRaw(userID, assetID string, request service.BindCharacterVoiceRequest) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.BindCharacterVoice(userID, assetID, request))
+	return handlerBoundaryJSON(a.Host.BindCharacterVoice(userID, assetID, request))
 }
 
 func (a handlerBoundaryAdapter) UnbindCharacterVoiceRaw(userID, assetID string) (json.RawMessage, error) {
-	return handlerBoundaryJSON(a.Service.UnbindCharacterVoice(userID, assetID))
+	return handlerBoundaryJSON(a.Host.UnbindCharacterVoice(userID, assetID))
+}
+
+func (a handlerBoundaryAdapter) CreateProject(userID string, req service.CreateProjectRequest) (model.Project, error) {
+	if a.Host == nil || a.ProjectRuntime == nil {
+		return model.Project{}, projectapp.ErrUnavailable
+	}
+	return a.ProjectRuntime.CreateProject(userID, req)
+}
+
+// This transport's existing typed port is decoded only here; the domain exports Raw.
+func (a handlerBoundaryAdapter) UserAssetsPage(user string, page, size int, filter assets.UserAssetPageFilter) (assets.UserAssetPage, error) {
+	if a.Host == nil {
+		return assets.UserAssetPage{}, libraryapp.ErrUnavailable
+	}
+	raw, err := a.Host.LibraryApplication.UserAssetsPageRaw(user, page, size, filter)
+	if err != nil {
+		return assets.UserAssetPage{}, err
+	}
+	var result assets.UserAssetPage
+	err = json.Unmarshal(raw, &result)
+	return result, err
 }

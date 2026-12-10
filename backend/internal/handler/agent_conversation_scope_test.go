@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/service"
 )
@@ -51,7 +52,7 @@ func TestAgentConversationPortsScopeGuardIdentityAndTargetKind(t *testing.T) {
 	for _, kind := range []string{"conversations", "runs"} {
 		t.Run(kind, func(t *testing.T) {
 			users := &agentCurrentUserStub{user: agentPortTestUser("injected-user")}
-			scope := &agentScopePortStub{AgentScopePort: &service.Service{}}
+			scope := &agentScopePortStub{AgentScopePort: &bootstrap.Host{}}
 			router := gin.New()
 			router.GET("/api/agent/"+kind+"/:id", agentTargetScopeGuard(users, scope), func(c *gin.Context) { ok(c, "reached") })
 			response := callAgentQueuePort(router, "GET", "/api/agent/"+kind+"/target?scopeType=platform&scopeId=self&agentDefinitionId=platform.default&userId=foreign", "")
@@ -81,7 +82,7 @@ func TestAgentConversationPortsScopeGuardRejectsIdentityAndScopeErrors(t *testin
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			users := &agentCurrentUserStub{user: agentPortTestUser("injected-user"), err: test.identityErr}
-			scope := &agentScopePortStub{AgentScopePort: &service.Service{}, selectorErr: test.selectorErr, targetErr: test.targetErr}
+			scope := &agentScopePortStub{AgentScopePort: &bootstrap.Host{}, selectorErr: test.selectorErr, targetErr: test.targetErr}
 			router := gin.New()
 			router.GET("/api/agent/conversations/:id", agentTargetScopeGuard(users, scope), func(c *gin.Context) { ok(c, "reached") })
 			response := callAgentQueuePort(router, "GET", "/api/agent/conversations/target"+test.query, "")
@@ -130,7 +131,7 @@ func TestAgentConversationPortsBodyQueryScopeConsistency(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			coordinator := &agentQueueCoordinatorStub{allowed: true}
 			configureAgentQueueCoordinator(t, coordinator)
-			scope := &agentScopePortStub{AgentScopePort: &service.Service{}}
+			scope := &agentScopePortStub{AgentScopePort: &bootstrap.Host{}}
 			queue := &agentQueuePortStub{AgentScopePort: scope}
 			router := newAgentQueuePortRouter(&agentCurrentUserStub{user: agentPortTestUser("injected-user")}, queue, nil, agentQueueRuntimeStub{})
 			response := callAgentQueuePort(router, "POST", "/api/agent/conversations/target/messages"+test.query, test.body)
@@ -151,7 +152,7 @@ func TestAgentConversationPortsBodyQueryScopeConsistency(t *testing.T) {
 func TestAgentConversationPortsNormalizationErrorsStopBeforeWrite(t *testing.T) {
 	for _, stage := range []string{"request", "selector"} {
 		t.Run(stage, func(t *testing.T) {
-			scope := &agentScopePortStub{AgentScopePort: &service.Service{}}
+			scope := &agentScopePortStub{AgentScopePort: &bootstrap.Host{}}
 			err := &kernel.AppError{Status: 403, Code: 403, Reason: "scope_policy_denied", Message: "scope denied"}
 			if stage == "request" {
 				scope.requestErr = err

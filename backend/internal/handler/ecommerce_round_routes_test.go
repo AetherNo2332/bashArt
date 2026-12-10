@@ -12,7 +12,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
+	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
@@ -30,7 +32,7 @@ func TestEcommerceRoundRoutesConvertListAndUpdate(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.AuthSession{}, &model.SystemSetting{}, &model.Task{}, &model.EcommerceProject{}, &model.EcommerceRound{}); err != nil {
+	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
 	for _, value := range []any{
@@ -45,7 +47,9 @@ func TestEcommerceRoundRoutesConvertListAndUpdate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
 	router := gin.New()
 	RegisterEcommerceRoutes(router.Group("/api"), testEcommercePorts(svc), svc.Platform())

@@ -20,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -47,7 +48,9 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	svc.StartWorker()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -87,10 +90,13 @@ func runWakeClaimRecovery(t *testing.T, mode string) {
 			body, _ := io.ReadAll(io.LimitReader(c.Request.Body, 2<<20))
 			c.Request.Body = io.NopCloser(bytes.NewReader(body))
 			var input service.PiModelStepRequest
+			var canonical struct {
+				SystemPrompt string `json:"systemPrompt"`
+			}
 			var execution model.CloudAgentExecution
 			var state struct{ Canonical struct{ SystemPrompt string } }
-			if json.Unmarshal(body, &input) == nil && db.First(&execution, "id = ?", c.Param("id")).Error == nil && json.Unmarshal([]byte(execution.StateJSON), &state) == nil {
-				expected, actual := strings.TrimSpace(state.Canonical.SystemPrompt), input.Canonical.SystemPrompt
+			if json.Unmarshal(body, &input) == nil && json.Unmarshal(input.Canonical, &canonical) == nil && db.First(&execution, "id = ?", c.Param("id")).Error == nil && json.Unmarshal([]byte(execution.StateJSON), &state) == nil {
+				expected, actual := strings.TrimSpace(state.Canonical.SystemPrompt), canonical.SystemPrompt
 				prefix := 0
 				for prefix < min(len(expected), len(actual)) && expected[prefix] == actual[prefix] {
 					prefix++

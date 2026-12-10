@@ -1,47 +1,58 @@
 package service
 
-import "yingce/backend/internal/app"
-
-// 云端 Agent 子系统（fork 维护）的稳定导入面：handler 与 cmd 只经由本包引用 app。
-
-type (
-	AgentAvailability                    = app.AgentAvailability
-	AgentSkillDefaultsSummary            = app.AgentSkillDefaultsSummary
-	AgentCapabilitiesView                = app.AgentCapabilitiesView
-	CloudAgentSkillUsage                 = app.CloudAgentSkillUsage
-	CloudAgentPendingDirectorPreviewPage = app.CloudAgentPendingDirectorPreviewPage
-	CloudAgentRun                        = app.CloudAgentRun
-	PiCheckpointMessageOutcome           = app.PiCheckpointMessageOutcome
-	PiNativeCompactionModelView          = app.PiNativeCompactionModelView
-	PiWorkerRecoveryView                 = app.PiWorkerRecoveryView
-
-	AgentConversationSelector      = app.AgentConversationSelector
-	AgentBusinessScope             = app.AgentBusinessScope
-	AgentSchedulerUpdate           = app.AgentSchedulerUpdate
-	AgentSkillDefaultItem          = app.AgentSkillDefaultItem
-	AgentSharedPreferences         = app.AgentSharedPreferences
-	AgentWebSearchSettingRequest   = app.AgentWebSearchSettingRequest
-	PublicAgentWebSearchSetting    = app.PublicAgentWebSearchSetting
-	AgentWorkspaceView             = app.AgentWorkspaceView
-	CharacterListPage              = app.CharacterListPage
-	CloudAgentPermissionResult     = app.CloudAgentPermissionResult
-	PiAgentSnapshot                = app.PiAgentSnapshot
-	PiContextCompactionCommit      = app.PiContextCompactionCommit
-	PiContextCompactionStart       = app.PiContextCompactionStart
-	PiContextCompactionView        = app.PiContextCompactionView
-	PiMessageCheckpoint            = app.PiMessageCheckpoint
-	PiModelStepRequest             = app.PiModelStepRequest
-	PiModelStepView                = app.PiModelStepView
-	PiNativeCompactionComplete     = app.PiNativeCompactionComplete
-	PiNativeCompactionModelRequest = app.PiNativeCompactionModelRequest
-	PiRuntimePhaseRequest          = app.PiRuntimePhaseRequest
-	PiSkillFileRequest             = app.PiSkillFileRequest
-	PiSkillReadPage                = app.PiSkillReadPage
-	PiSkillSnapshot                = app.PiSkillSnapshot
-	PiToolBatchRequest             = app.PiToolBatchRequest
-	PiToolReceipt                  = app.PiToolReceipt
-	PiTurnDecision                 = app.PiTurnDecision
-	PiWorkerRecoveryRequest        = app.PiWorkerRecoveryRequest
+import (
+	"yingce/backend/internal/agent/capabilitiesview"
+	"yingce/backend/internal/agent/pi"
+	agentruntime "yingce/backend/internal/agent/runtime"
+	agentscheduler "yingce/backend/internal/agent/scheduler"
+	"yingce/backend/internal/agent/sessioncontrol"
+	"yingce/backend/internal/agent/sessionskill"
+	agentskill "yingce/backend/internal/agent/skill"
+	agentworkspace "yingce/backend/internal/agent/workspace"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/policysettings/websearch"
+	projectapplication "yingce/backend/internal/project/application"
+	"yingce/backend/internal/skills/defaults"
 )
 
-const ()
+// Stable Agent import names alias their final owners' public DTOs directly.
+
+type (
+	AgentAvailability                    = agentscheduler.AgentAvailability
+	AgentSkillDefaultsSummary            = defaults.AgentSkillDefaultsSummary
+	AgentCapabilitiesView                = capabilitiesview.AgentCapabilitiesView
+	CloudAgentSkillUsage                 = sessionskill.Usage
+	CloudAgentPendingDirectorPreviewPage = agentruntime.CloudAgentPendingDirectorPreviewPage
+	CloudAgentRun                        = agentruntime.CloudAgentRun
+	PiCheckpointMessageOutcome           = pi.CheckpointOutcome
+	PiNativeCompactionModelView          = pi.NativeModelView
+	PiWorkerRecoveryView                 = pi.WorkerRecoveryView
+
+	AgentConversationSelector      = agentruntime.AgentConversationSelector
+	AgentBusinessScope             = agentruntime.BusinessScope
+	AgentSchedulerUpdate           = agentscheduler.AgentSchedulerUpdate
+	AgentSkillDefaultItem          = defaults.AgentSkillDefaultItem
+	AgentSharedPreferences         = model.AgentSharedPreferences
+	AgentWebSearchSettingRequest   = websearch.AgentWebSearchSettingRequest
+	PublicAgentWebSearchSetting    = websearch.PublicAgentWebSearchSetting
+	AgentWorkspaceView             = agentworkspace.View
+	CharacterListPage              = projectapplication.CharacterListPage
+	CloudAgentPermissionResult     = sessioncontrol.PermissionResult
+	PiAgentSnapshot                = pi.Snapshot
+	PiContextCompactionCommit      = pi.CompactionCommitRequest
+	PiContextCompactionStart       = pi.CompactionStart
+	PiContextCompactionView        = pi.CompactionView
+	PiMessageCheckpoint            = pi.MessageCheckpoint
+	PiModelStepRequest             = pi.ModelStepRequest
+	PiModelStepView                = pi.ModelStepView
+	PiNativeCompactionComplete     = pi.NativeComplete
+	PiNativeCompactionModelRequest = pi.NativeModelRequest
+	PiRuntimePhaseRequest          = agentscheduler.RuntimePhaseRequest
+	PiSkillFileRequest             = pi.SkillFileRequest
+	PiSkillReadPage                = pi.SkillReadPage
+	PiSkillSnapshot                = agentskill.NativeSnapshot
+	PiToolBatchRequest             = pi.ToolBatchRequest
+	PiToolReceipt                  = pi.ToolReceipt
+	PiTurnDecision                 = pi.TurnDecision
+	PiWorkerRecoveryRequest        = pi.WorkerRecoveryRequest
+)

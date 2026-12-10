@@ -1,16 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
 
-type financeHTTP struct{ *service.Service }
+type financeHTTP struct{ *bootstrap.Host }
 
-func newFinancePorts(svc *service.Service) handler.FinancePorts {
-	models := &financeHTTP{Service: svc}
+func newFinancePorts(svc *bootstrap.Host) handler.FinancePorts {
+	models := &financeHTTP{Host: svc}
 	return handler.FinancePorts{
 		Identity: svc, Wallet: svc.BillingApplication, CreditPolicy: svc.BillingApplication,
 		Redemption: svc.BillingApplication, Orders: svc.BillingApplication,
@@ -20,7 +22,7 @@ func newFinancePorts(svc *service.Service) handler.FinancePorts {
 }
 
 func (h *financeHTTP) AdminAllChannelModels(actor *model.User) ([]handler.FinanceModelListItem, error) {
-	rows, err := h.Service.AdminAllChannelModels(actor)
+	rows, err := h.Host.AdminAllChannelModels(actor)
 	if err != nil {
 		return nil, err
 	}
@@ -29,13 +31,32 @@ func (h *financeHTTP) AdminAllChannelModels(actor *model.User) ([]handler.Financ
 		result = make([]handler.FinanceModelListItem, 0, len(rows))
 	}
 	for _, row := range rows {
-		result = append(result, handler.FinanceModelListItem{ChannelModel: row.ChannelModel, ChannelName: row.ChannelName, ChannelEnabled: row.ChannelEnabled})
+		var item handler.FinanceModelListItem
+		decoder := json.NewDecoder(bytes.NewReader(row))
+		decoder.UseNumber()
+		if err := decoder.Decode(&item); err != nil {
+			return nil, err
+		}
+		// CostPricing is json-hidden on the persistence model. Restore it from
+		// the authenticated admin projection before the handler projects again.
+		var costs struct {
+			PriceTiers []struct {
+				CostPricing model.CreditCostPricing `json:"costPricing"`
+			} `json:"priceTiers"`
+		}
+		if err := json.Unmarshal(row, &costs); err != nil {
+			return nil, err
+		}
+		for i := range item.PriceTiers {
+			item.PriceTiers[i].CostPricing = costs.PriceTiers[i].CostPricing
+		}
+		result = append(result, item)
 	}
 	return result, nil
 }
 
 func (h *financeHTTP) AdminChannelModelHealth(actor *model.User, channelID string) (*handler.FinanceModelHealthReport, error) {
-	report, err := h.Service.AdminChannelModelHealth(actor, channelID)
+	report, err := h.Host.AdminChannelModelHealth(actor, channelID)
 	if err != nil || report == nil {
 		return nil, err
 	}
@@ -78,7 +99,7 @@ func (h *financeHTTP) RepriceAdminChannelModels(actor *model.User, channelID str
 	if err != nil {
 		return 0, err
 	}
-	return h.Service.RepriceAdminChannelModels(actor, channelID, items)
+	return h.Host.RepriceAdminChannelModels(actor, channelID, items)
 }
 
 func (h *financeHTTP) RepriceAdminAllChannelModels(actor *model.User, rows []handler.FinanceModelReprice) (int, error) {
@@ -86,5 +107,5 @@ func (h *financeHTTP) RepriceAdminAllChannelModels(actor *model.User, rows []han
 	if err != nil {
 		return 0, err
 	}
-	return h.Service.RepriceAdminAllChannelModels(actor, items)
+	return h.Host.RepriceAdminAllChannelModels(actor, items)
 }

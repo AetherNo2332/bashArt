@@ -14,6 +14,7 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/database"
@@ -45,7 +46,9 @@ func TestCanvasRealtimeHTTPAuthorizationBroadcastAndInvalidation(t *testing.T) {
 	}
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "canvas", UserID: "user", Revision: 1, Title: "Canvas"}, `{"id":"canvas","title":"Canvas","nodes":[],"connections":[]}`)
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "foreign", UserID: "other", Revision: 1}, `{}`)
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	router := gin.New()
 	RegisterCanvasRealtimeRoutes(router.Group("/api"), svc, canvas.NewRealtimeAPI(svc.Canvas(), svc.CanvasRealtimeHub()))
 	server := httptest.NewServer(router)

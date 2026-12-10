@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/production"
-	"yingce/backend/internal/repository"
 	"yingce/backend/internal/timeline"
 )
 
@@ -54,7 +53,7 @@ type JobTarget struct {
 	Label     string
 	Payload   json.RawMessage
 }
-type TickState struct {
+type tickState struct {
 	Production *model.DramaProduction
 	Project    *model.Project
 	Settings   Settings
@@ -84,8 +83,7 @@ type TaskHost interface {
 	Enqueue(JobTarget) bool
 	FailJob(*model.DramaJob, string) error
 	RecordAttempt(*model.DramaJob, string, string, string, int64)
-	BillingTotals(*model.DramaProduction) (repository.DramaBillingTotals, error)
-	LegacyTaskHook() bool
+	BillingTotals(*model.DramaProduction) (DramaBillingTotals, error)
 }
 type TailHost interface {
 	StartTail(string, func() error) bool
@@ -94,7 +92,7 @@ type TailHost interface {
 
 // Tick uses the caller's authorized production/workset; it never creates a second transaction path.
 type Tick struct {
-	repo       *repository.Repository
+	repo       *store
 	production *model.DramaProduction
 	project    *model.Project
 	settings   Settings
@@ -110,7 +108,7 @@ type Tick struct {
 	tails      TailHost
 }
 
-func NewTick(repo *repository.Repository, state TickState, models ModelHost, tasks TaskHost, tails TailHost) *Tick {
+func newTick(repo *store, state tickState, models ModelHost, tasks TaskHost, tails TailHost) *Tick {
 	return &Tick{repo: repo, production: state.Production, project: state.Project, settings: state.Settings, meta: state.Meta, casts: state.Casts, castByID: state.CastByID, active: state.Active, running: state.Running, imageSizes: state.ImageSizes, submitting: state.Submitting, models: models, tasks: tasks, tails: tails}
 }
 

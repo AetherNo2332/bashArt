@@ -2,6 +2,7 @@ package canvasruntime
 
 import (
 	"fmt"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/canvas/agentadapter"
 )
 
@@ -30,11 +31,11 @@ func (e *ReadLoopError) Error() string {
 }
 
 func NewArgumentError(cause error) *ArgumentError {
-	return &ArgumentError{error: cause}
+	return agentruntime.NewArgumentError(cause)
 }
 
 func NewFieldArgumentError(cause error, field, issue string) *FieldArgumentError {
-	return &FieldArgumentError{error: cause, Field: field, Issue: issue}
+	return agentruntime.NewFieldArgumentError(cause, field, issue)
 }
 
 func NewCallAdmissionError(cause error, admission, field string) *CallAdmissionError {

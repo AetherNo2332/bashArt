@@ -1,0 +1,17 @@
+package bootstrap
+
+var DecodeStep16TaskWire = decodeStep16TaskWire
+var EnsureBuiltinWorkbenchCatalog = ensureBuiltinWorkbenchCatalog
+var NewAppService = newAppService
+var NewPaymentRuntime = newPaymentRuntime
+var NewStep14SettingsRuntime = newStep14SettingsRuntime
+var NewStep15ProjectRuntime = newStep15ProjectRuntime
+var NewStep16EagleRuntime = newStep16EagleRuntime
+var PrepareStep14ChannelDomain = prepareStep14ChannelDomain
+var PrepareStep14ModelDomain = prepareStep14ModelDomain
+var PrepareStep16Foundation = prepareStep16Foundation
+var PrepareStep16Support = prepareStep16Support
+var PrepareTaskServices = prepareTaskServices
+var Step16CreateEcommercePlanningTask = step16CreateEcommercePlanningTask
+
+type Step16EagleRuntime = step16EagleRuntime

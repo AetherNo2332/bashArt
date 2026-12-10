@@ -4,10 +4,10 @@ import (
 	"context"
 	"net/http"
 	"sync/atomic"
+	"yingce/backend/cmd/server/bootstrap"
 
 	"yingce/backend/internal/buildinfo"
 	"yingce/backend/internal/database"
-	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -17,7 +17,7 @@ type systemStatus struct {
 	streamContext context.Context
 	stopStreams   context.CancelFunc
 	db            *gorm.DB
-	service       *service.Service
+	service       *bootstrap.Host
 	started       atomic.Bool
 	draining      atomic.Bool
 }
@@ -39,7 +39,7 @@ type systemStatusChecks struct {
 	Schema   bool `json:"schema"`
 }
 
-func newSystemStatus(db *gorm.DB, svc *service.Service) *systemStatus {
+func newSystemStatus(db *gorm.DB, svc *bootstrap.Host) *systemStatus {
 	streamContext, stopStreams := context.WithCancel(context.Background())
 	return &systemStatus{db: db, service: svc, streamContext: streamContext, stopStreams: stopStreams}
 }

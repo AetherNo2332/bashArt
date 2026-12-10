@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
@@ -23,11 +24,11 @@ var (
 	_ AgentRunStatePort         = agentTestExecutionAdapter{}
 	_ AgentApprovalPort         = agentTestExecutionAdapter{}
 	_ AgentEventStreamPort      = agentTestExecutionAdapter{}
-	_ AgentWorkerBootstrapPort  = (*service.Service)(nil)
-	_ AgentWorkerAuthPort       = (*service.Service)(nil)
-	_ AgentWorkerOwnerPort      = (*service.Service)(nil)
-	_ AgentRunGrantIssuer       = (*service.Service)(nil)
-	_ AgentWorkerRuntimePort    = (*service.Service)(nil)
+	_ AgentWorkerBootstrapPort  = (*bootstrap.Host)(nil)
+	_ AgentWorkerAuthPort       = (*bootstrap.Host)(nil)
+	_ AgentWorkerOwnerPort      = (*bootstrap.Host)(nil)
+	_ AgentRunGrantIssuer       = (*bootstrap.Host)(nil)
+	_ AgentWorkerRuntimePort    = (*bootstrap.Host)(nil)
 	_ AgentWorkerLeasePort      = agentTestExecutionAdapter{}
 	_ AgentWorkerRunPort        = agentTestExecutionAdapter{}
 	_ AgentWorkerCompactionPort = agentTestExecutionAdapter{}
@@ -498,7 +499,14 @@ func TestInternalAgentExecutionModelRawBoundaryKeepsStrictDecode(t *testing.T) {
 				t.Fatalf("model boundary arguments changed: status=%d port=%#v", response.Code, port)
 			}
 			var request service.PiModelStepRequest
-			if err := json.Unmarshal(port.request, &request); err != nil || request.Canonical.Messages == nil || request.Canonical.Tools == nil {
+			if err := json.Unmarshal(port.request, &request); err != nil {
+				t.Fatalf("decode model request: %s %v", port.request, err)
+			}
+			var canonical struct {
+				Messages []json.RawMessage `json:"messages"`
+				Tools    []json.RawMessage `json:"tools"`
+			}
+			if err := json.Unmarshal(request.Canonical, &canonical); err != nil || canonical.Messages == nil || canonical.Tools == nil {
 				t.Fatalf("model request lost typed values: %s %v", port.request, err)
 			}
 			if !strings.Contains(response.Body.String(), `"result":{"integer":9007199254740993}`) {

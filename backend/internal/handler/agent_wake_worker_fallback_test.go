@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -37,7 +38,9 @@ func TestAgentWakePostgresWorkerClaimsDuringFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := repository.New(db)
-	svc := service.New(repo, t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repo, dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	svc.StartWorker()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

@@ -6,13 +6,12 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 func TestWelcomeAvailabilityPublicRoute(t *testing.T) {
@@ -31,7 +30,8 @@ func TestWelcomeAvailabilityPublicRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	svc := service.New(repository.New(db), t.TempDir())
+	svc := bootstrap.New(repository.New(db), t.TempDir())
+	t.Cleanup(func() { _ = svc.Close() })
 	RegisterFeatureAvailabilityRoutes(router.Group("/api"), svc, svc.Platform())
 	for _, enabled := range []bool{true, false, true} {
 		payload, _ := json.Marshal(map[string]bool{"welcomeEnabled": enabled})

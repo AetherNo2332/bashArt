@@ -17,16 +17,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service, ports UserDataPorts, runtime RuntimePolicyReader) {
-	registerUserResourceAccessRoutes(r, svc)
-	RegisterUserPromptRoutes(r, svc, ports.Prompts)
-	registerUserOSSSettingsRoutes(r, svc)
-	registerUserResourceReadRoutes(r, svc)
-	registerUserResourceImportRoutes(r, svc, runtime)
-	registerUserResourceDeliveryRoutes(r, svc, resourceFileHandler(svc))
-	RegisterUserAssetRoutes(r, svc, ports.Assets, ports.AssetLibrary, runtime)
-	RegisterUserCanvasRoutes(r, svc, ports.Canvas, runtime)
-	RegisterCanvasStoryboardRoutes(r, svc, ports.Storyboard, runtime)
+func RegisterUserDataRoutes(r *gin.RouterGroup, identity CurrentUserReader, resources UserResourceHTTPPorts, ports UserDataPorts, runtime RuntimePolicyReader) {
+	registerUserResourceAccessRoutes(r.Group("", step14PortGuard(resources.Access)), resources.Access)
+	RegisterUserPromptRoutes(r, identity, ports.Prompts)
+	registerUserOSSSettingsRoutes(r.Group("", step14PortGuard(resources.Settings)), resources.Settings)
+	registerUserResourceReadRoutes(r.Group("", step14PortGuard(resources.Read)), resources.Read)
+	registerUserResourceImportRoutes(r.Group("", step14PortGuard(resources.Import)), resources.Import, runtime)
+	registerUserResourceDeliveryRoutes(r.Group("", step14PortGuard(resources.Delivery), step14PortGuard(resources.Files)), resources.Delivery, resourceFileHandler(resources.Files))
+	RegisterUserAssetRoutes(r, identity, ports.Assets, ports.AssetLibrary, runtime)
+	RegisterUserCanvasRoutes(r, identity, ports.Canvas, runtime)
+	RegisterCanvasStoryboardRoutes(r, identity, ports.Storyboard, runtime)
 }
 
 func registerUserResourceAccessRoutes(r *gin.RouterGroup, svc ResourceAccessBatchPort) {

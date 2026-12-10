@@ -1,14 +1,15 @@
 package service
 
 import (
-	"yingce/backend/internal/app"
+	"yingce/backend/internal/agent/message"
+	"yingce/backend/internal/model"
 )
 
 type (
-	AgentConversationMessageRequest = app.AgentConversationMessageRequest
-	AgentMessageReceipt             = app.AgentMessageReceipt
-	AgentMessageQueueView           = app.AgentMessageQueueView
-	AgentQueuedMessageUpdate        = app.AgentQueuedMessageUpdate
-	AgentMessageQueueUpdate         = app.AgentMessageQueueUpdate
-	AgentUISetting                  = app.AgentUISetting
+	AgentConversationMessageRequest = message.AgentConversationMessageRequest
+	AgentMessageReceipt             = message.AgentMessageReceipt
+	AgentMessageQueueView           = message.AgentMessageQueueView
+	AgentQueuedMessageUpdate        = message.AgentQueuedMessageUpdate
+	AgentMessageQueueUpdate         = message.AgentMessageQueueUpdate
+	AgentUISetting                  = model.AgentUISetting
 )

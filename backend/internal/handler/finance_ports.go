@@ -94,7 +94,7 @@ type FinanceModelReadPort interface {
 	AdminChannelModels(*model.User, string) ([]model.ChannelModel, error)
 	AdminAllChannelModels(*model.User) ([]FinanceModelListItem, error)
 	AdminChannelModelHealth(*model.User, string) (*FinanceModelHealthReport, error)
-	SetAdminChannelModelEnabled(*model.User, string, string, bool) (*model.ChannelModel, error)
+	SetAdminChannelModelEnabled(*model.User, string, string, bool) (json.RawMessage, error)
 }
 
 type FinanceModelImportPort interface {

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "target": 65,
+  "target": 64,
   "allowances": [
     {
       "id": "internal/agentreceipt/canvasnew.go->yingce/backend/internal/canvascommand/execute",
@@ -117,10 +117,6 @@
     {
       "id": "internal/sms/service.go->yingce/backend/internal/repository",
       "reason": "pre-existing O3 debt before the capability guard: capability package internal/sms must not import repository package internal/repository; clear with the owning package migration"
-    },
-    {
-      "id": "internal/systeminfo/types.go->yingce/backend/internal/repository",
-      "reason": "pre-existing O3 debt before the capability guard: capability package internal/systeminfo must not import repository package internal/repository; clear with the owning package migration"
     },
     {
       "id": "internal/task/admission.go->yingce/backend/internal/platform",

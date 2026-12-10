@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
 	"github.com/goccy/go-yaml"
+	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/service"
 )
 
 var ginParameter = regexp.MustCompile(`[:*]([A-Za-z][A-Za-z0-9_]*)`)
@@ -76,7 +76,7 @@ func openAPIRouteDiff(spec []byte, routes gin.RoutesInfo) ([]string, []string, e
 func TestOpenAPIRouteContract(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), &service.Service{}, testCanvasAPIPorts(t, nil, &service.Service{}))
+	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, nil, &bootstrap.Host{}))
 	missing, stale, err := openAPIRouteDiff(openAPISpec, router.Routes())
 	if err != nil {
 		t.Fatal(err)
