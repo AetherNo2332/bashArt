@@ -11,9 +11,10 @@ import (
 // Resolve it at each call so construction order does not freeze a nil owner.
 func TestStep14SettingsLocationsResolveStorageAtCall(t *testing.T) {
 	calls := 0
+	var installed *storage.Application
 	locations := step14SettingsLocations{storage: func() *storage.Application {
 		calls++
-		return nil
+		return installed
 	}}
 	if calls != 0 {
 		t.Fatalf("storage resolved during construction: %d", calls)
@@ -29,5 +30,9 @@ func TestStep14SettingsLocationsResolveStorageAtCall(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("storage resolver calls = %d, want 2", calls)
+	}
+	installed = &storage.Application{}
+	if got := locations.app(); got != installed {
+		t.Fatalf("late storage installation not observed: got=%p want=%p", got, installed)
 	}
 }
