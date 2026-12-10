@@ -69,6 +69,16 @@ func run(base string, writeCapability bool) error {
 		return err
 	}
 	findings = append(findings, handlerFindings...)
+	cmdBootstrapFindings, err := checkCmdBootstrapShrink(backend, base)
+	if err != nil {
+		return err
+	}
+	findings = append(findings, cmdBootstrapFindings...)
+	cmdCompositionFindings, err := checkCmdComposition(backend, base)
+	if err != nil {
+		return err
+	}
+	findings = append(findings, cmdCompositionFindings...)
 	return reportFindings(findings, appWarnings)
 }
 

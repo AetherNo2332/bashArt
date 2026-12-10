@@ -3,6 +3,8 @@ title: 代码功能地图
 description: 从产品功能快速定位主要代码入口
 ---
 
+组合根防膨胀守卫位于 `backend/internal/architecture/cmd_bootstrap_shrink.go`、`cmd_composition.go` 与 `cmd_boundary.go`：分别检查 bootstrap 文件/总行数、结构体/接收者规模，以及协议和持久化边界。`backend/cmd/check-architecture-baseline/cmd_guards.go` 将两份独立棘轮与可信 Git 基准比较；首次引入从已审核的 Step 18 源码快照计算历史额度，不能同步新增代码和放宽初始基线。
+
 ## PR #9 会话与画布工具端口
 
 - `handler/agent_conversation_ports.go` 定义范围、消息队列和 UI 设置接口，`handler/agent_ports.go` 聚合，`cmd/server/domain_routes.go` 注入身份读取与实现。

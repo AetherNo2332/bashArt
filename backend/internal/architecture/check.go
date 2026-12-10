@@ -92,6 +92,9 @@ func InScope(rel string) bool {
 func InAgentScope(rel string) bool {
 	rel = filepath.ToSlash(rel)
 	dir, base := path.Dir(rel), path.Base(rel)
+	if isBootstrapSource(rel) {
+		return true
+	}
 	base = strings.TrimSuffix(base, "_test.go")
 	if !strings.HasSuffix(base, ".go") {
 		base += ".go"
@@ -102,9 +105,6 @@ func InAgentScope(rel string) bool {
 	}
 	switch dir {
 	case "internal/app":
-		return base == "cloud_agent.go" || match("cloud_agent_*.go") || match("agent_*.go")
-	case "cmd/server/bootstrap":
-		// Final host adapters retain the protocol guard after app is deleted.
 		return base == "cloud_agent.go" || match("cloud_agent_*.go") || match("agent_*.go")
 	case "internal/handler":
 		return match("agent*.go") || base == "internal_agent.go"
@@ -205,6 +205,9 @@ func Check(backendRoot string, baseline Baseline) ([]Finding, error) {
 	}
 	findings := []Finding{}
 	for _, metric := range metrics {
+		if isCmdCompositionMetric(metric) {
+			continue
+		}
 		row, ok := allowed[metric.ID]
 		delete(allowed, metric.ID)
 		if !ok {
@@ -435,6 +438,7 @@ func Scan(backendRoot string) ([]Finding, error) {
 		return nil, err
 	}
 	out := s.packageClassificationFindings()
+	out = append(out, s.cmdCompositionFindings()...)
 	for _, src := range s.files {
 		out = append(out, s.fileFindings(src)...)
 	}

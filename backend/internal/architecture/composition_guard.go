@@ -38,7 +38,11 @@ func isProtectedConsumerTargetRole(role string) bool {
 
 func (s *scanner) compositionFindings(src *source) []Finding {
 	if isCmdServerSource(src.path) {
-		return s.cmdServerImportFindings(src)
+		findings := s.cmdServerImportFindings(src)
+		if isBootstrapSource(src.path) {
+			findings = append(findings, s.cmdBoundaryFindings(src)...)
+		}
+		return findings
 	}
 	if layerOf(src.path) != roleHandler {
 		return nil
