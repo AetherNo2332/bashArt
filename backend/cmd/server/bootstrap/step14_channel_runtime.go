@@ -45,13 +45,15 @@ func step14ChannelStoreError(err error) error {
 	}
 }
 
+// step14ChannelPorts carries callbacks only: the generation engine is resolved
+// when a catalog fetch runs, not when the channel runtime is assembled.
 type step14ChannelPorts struct {
 	RunModelTest func(context.Context, channeladmin.ModelTestRequest) error
-	Engine       *generation.Engine
+	FetchCatalog func(context.Context, channeladmin.CatalogHTTPRequest) ([]byte, error)
 }
 
 func newStep14ChannelRuntime(repo *repository.Repository, registry protocol.ProtocolRegistryPort, routes channeladmin.RouteCatalogInvalidator, legacyDeps channeladmin.Deps, ports step14ChannelPorts) (*channeladmin.Runtime, error) {
-	if repo == nil || registry == nil || routes == nil || ports.RunModelTest == nil || ports.Engine == nil {
+	if repo == nil || registry == nil || routes == nil || ports.RunModelTest == nil || ports.FetchCatalog == nil {
 		return nil, channeladmin.ErrRuntimeUnavailable
 	}
 	legacy := channeladmin.New(repo, legacyDeps)
@@ -71,13 +73,16 @@ func (h step14ChannelHost) RunAdminModelTest(ctx context.Context, req channeladm
 	return h.ports.RunModelTest(ctx, req)
 }
 func (h step14ChannelHost) FetchChannelCatalog(ctx context.Context, req channeladmin.CatalogHTTPRequest) ([]byte, error) {
-	if h.ports.Engine == nil {
+	if h.ports.FetchCatalog == nil {
 		return nil, channeladmin.ErrRuntimeUnavailable
 	}
-	return step14FetchChannelCatalog(h.ports.Engine, ctx, req)
+	return h.ports.FetchCatalog(ctx, req)
 }
 
 func step14FetchChannelCatalog(engine *generation.Engine, ctx context.Context, req channeladmin.CatalogHTTPRequest) ([]byte, error) {
+	if engine == nil {
+		return nil, channeladmin.ErrRuntimeUnavailable
+	}
 	u, err := url.Parse(req.URL)
 	if err != nil {
 		return nil, err

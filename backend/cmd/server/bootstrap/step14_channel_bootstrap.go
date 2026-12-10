@@ -23,7 +23,9 @@ func prepareStep14ChannelDomain(repo *repository.Repository, svc *Host) error {
 		RunModelTest: func(ctx context.Context, req channeladmin.ModelTestRequest) error {
 			return step16RunAdminModelTest(svc, ctx, req)
 		},
-		Engine: svc.GenerationEngine(),
+		FetchCatalog: func(ctx context.Context, req channeladmin.CatalogHTTPRequest) ([]byte, error) {
+			return step14FetchChannelCatalog(svc.GenerationEngine(), ctx, req)
+		},
 	})
 	if err != nil {
 		return err
