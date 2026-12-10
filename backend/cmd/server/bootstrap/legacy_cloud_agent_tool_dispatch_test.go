@@ -166,7 +166,6 @@ func cloudAgentDispatchedToolNames(t *testing.T) []string {
 		fn       string
 		selector string
 	}{
-		{"cloud_agent_pi_turn.go", "routeCloudAgentToolCall", ""},
 		{"../../../internal/canvas/agentadapter/runops/approval_request.go", "RequestWriteApproval", ""},
 		{"../../../internal/canvas/agentadapter/runops/read_dispatch.go", "DispatchReadTool", ""},
 		{"step17_session_conversation.go", "dispatchCloudAgentConversationTool", ""},

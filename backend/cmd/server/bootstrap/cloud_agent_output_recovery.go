@@ -527,11 +527,12 @@ func canvasReadProjection() canvasruntime.ReadProjection {
 	}}
 }
 
-func firstService(services ...*Host) *Host {
+func firstService[T any](services ...T) T {
 	if len(services) > 0 {
 		return services[0]
 	}
-	return nil
+	var zero T
+	return zero
 }
 func nilReadPort(value any) bool {
 	if value == nil {

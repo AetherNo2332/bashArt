@@ -268,14 +268,6 @@ func validateCloudAgentPreparedAdmission(repo *repository.Repository, userID str
 	return canvasruntime.ValidatePreparedMediaAdmission(repo, userID, prepared.domain(), task, order, mediaJSON(doc), mediaDependencyArgs(args), projectagent.CharacterReadHost{})
 }
 
-type cloudAgentVisionCache struct {
-	Version   int            `json:"version"`
-	SHA256    string         `json:"sha256"`
-	Stale     bool           `json:"stale"`
-	Summary   map[string]any `json:"summary"`
-	UpdatedAt string         `json:"updatedAt,omitempty"`
-}
-
 type cloudAgentVisionBatchBudget struct {
 	MaxImages int `json:"maxImages"`
 	MaxCost   int `json:"maxCost"`
