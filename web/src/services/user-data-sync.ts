@@ -1,5 +1,6 @@
 import { canonicalize } from "json-canonicalize";
 import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
+import { diffCanvasFields } from "@/lib/canvas/canvas-field-patch";
 import { deleteRemoteAssets, deleteRemoteCanvasProject, applyRemoteCanvasOperations, getRemoteAsset, getRemoteAssetsByIds, getRemoteCanvasProject, getRemoteUserDataSnapshot, listRemoteAssetsPage, upsertRemoteAsset } from "@/services/api/user-data";
 import type { CanvasOperation, CanvasOperationsRequest } from "@/services/api/user-data";
 import type { CanvasEventDto } from "@/services/api/canvas-events";
@@ -176,7 +177,7 @@ export function repairPendingCanvasMutationRequest(request: CanvasOperationsRequ
                 // 空补丁或空基线必然被服务端拒绝且没有成功回执，沿用原 mutationId 安全重试。
                 // 缺少原快照时不猜测旧值；有效请求不重新生成，以免改变已确认请求的摘要。
                 if (beforeNode && afterNode) {
-                    const diff = diffCanvasObject(beforeNode as unknown as Record<string, unknown>, afterNode as unknown as Record<string, unknown>);
+                    const diff = diffCanvasFields(beforeNode as unknown as Record<string, unknown>, afterNode as unknown as Record<string, unknown>);
                     changed = true;
                     if (!Object.keys(diff.patch).length) return undefined;
                     return { ...operation, patch: diff.patch, before: diff.previous };
@@ -1260,32 +1261,6 @@ function canvasOperationValueEqual(left: unknown, right: unknown) {
     return canonicalize(left) === canonicalize(right);
 }
 
-function diffCanvasObject(before: Record<string, unknown>, after: Record<string, unknown>, prefix = "") {
-    const patch: Record<string, unknown> = {};
-    const previous: Record<string, unknown> = {};
-    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
-    for (const key of keys) {
-        const path = prefix ? `${prefix}.${key}` : key;
-        const hasBefore = Object.prototype.hasOwnProperty.call(before, key);
-        const hasAfter = Object.prototype.hasOwnProperty.call(after, key);
-        const oldValue = before[key];
-        const newValue = after[key];
-        if (oldValue === undefined && newValue === undefined) continue;
-        if (hasBefore && hasAfter && oldValue && newValue && typeof oldValue === "object" && typeof newValue === "object" && !Array.isArray(oldValue) && !Array.isArray(newValue)) {
-            const nested = diffCanvasObject(oldValue as Record<string, unknown>, newValue as Record<string, unknown>, path);
-            Object.assign(patch, nested.patch);
-            Object.assign(previous, nested.previous);
-            continue;
-        }
-        // undefined 在对象 JSON 中会被丢弃，导致 before 或 patch 为空。
-        // 服务端用 null 表示不存在/删除；缺省字段与 undefined 之间不需要发送修改。
-        if (canvasOperationValueEqual(canvasOperationValue(oldValue), canvasOperationValue(newValue))) continue;
-        previous[path] = canvasOperationValue(oldValue);
-        patch[path] = canvasOperationValue(newValue);
-    }
-    return { patch, previous };
-}
-
 function canvasOperationValue(value: unknown) {
     return value === undefined ? null : value;
 }
@@ -1334,7 +1309,7 @@ export function buildCanvasOperations(base: CanvasProject | undefined, next: Can
             operations.push({ type: "create_node", node });
             continue;
         }
-        const diff = diffCanvasObject(previous as unknown as Record<string, unknown>, node as unknown as Record<string, unknown>);
+        const diff = diffCanvasFields(previous as unknown as Record<string, unknown>, node as unknown as Record<string, unknown>);
         if (Object.keys(diff.patch).length) {
             const taskTime = diff.patch["metadata.taskUpdatedAt"];
             const taskId = previous.metadata?.taskId;
