@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/pi"
 	agentruntime "yingce/backend/internal/agent/runtime"
@@ -562,4 +563,67 @@ func validateCloudAgentRuntimeEnvironmentConflicts(state *cloudAgentRuntime) err
 	view, writeback := cloudAgentToolState(state)
 	defer writeback()
 	return canvasruntime.ValidateCloudAgentRuntimeEnvironmentConflicts(view)
+}
+
+// Shortplay asset tools bridge shared Agent tool dispatch to the shortplay
+// business port; the shortplay service keeps canvas ownership checks.
+
+type shortplayAgentAsset = shortplay.AgentAsset
+
+func cloudAgentListShortplayAssets(port runops.BusinessReadPort, userID string, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
+	if port == nil {
+		return nil, runops.ErrUnavailable
+	}
+	if state == nil || strings.TrimSpace(state.Request.CanvasID) == "" {
+		return nil, kernel.BadAuthRequest("短剧资产工具需要当前画布")
+	}
+	raw, err := port.ListShortplayAssets(userID, state.Request.CanvasID, call.Function.Arguments)
+	if err != nil {
+		return nil, err
+	}
+	var result map[string]any
+	if err = json.Unmarshal(raw, &result); err != nil {
+		return nil, err
+	}
+	var fields struct {
+		Assets []shortplay.AgentAsset `json:"assets"`
+	}
+	if err = json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	result["assets"] = fields.Assets
+	return result, nil
+}
+func applyCloudAgentShortplayAsset(port runops.BusinessReadPort, userID, canvasID string, call cloudAgentCall) (any, error) {
+	if port == nil {
+		return nil, runops.ErrUnavailable
+	}
+	raw, err := port.ApplyShortplayAsset(userID, canvasID, call.Function.Arguments)
+	if err != nil {
+		return nil, err
+	}
+	value, err := canvasRuleResult(raw, nil)
+	if err != nil {
+		return nil, err
+	}
+	var wire struct {
+		AssetID *int `json:"assetId"`
+	}
+	if err = json.Unmarshal(raw, &wire); err != nil {
+		return nil, err
+	}
+	if wire.AssetID != nil {
+		result, ok := value.(map[string]any)
+		if !ok || result == nil {
+			return nil, runops.ErrUnavailable
+		}
+		result["assetId"] = *wire.AssetID
+	}
+	return value, nil
+}
+func (s *Host) cloudAgentShortplayCanvas(userID string, canvas *model.CanvasProject) bool {
+	if s == nil || s.ShortplayService == nil {
+		return false
+	}
+	return s.ShortplayService.CanvasIsShortplay(userID, canvas)
 }

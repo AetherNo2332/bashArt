@@ -16,6 +16,7 @@ import (
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/canvascommand/plan"
+	cp "yingce/backend/internal/creationplatform"
 	cpapp "yingce/backend/internal/creationplatform/application"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -491,4 +492,27 @@ func (s *Host) PendingCloudAgentDirectorPreviews(userID string) (*CloudAgentPend
 	var result CloudAgentPendingDirectorPreviewPage
 	err = json.Unmarshal(raw, &result)
 	return &result, err
+}
+
+const (
+	defaultCloudAgentContextWindowTokens = agentruntime.DefaultContextWindowTokens
+	defaultCloudAgentMaxOutputTokens     = agentruntime.DefaultMaxOutputTokens
+)
+
+type cloudAgentContextBudget = agentruntime.ContextBudget
+
+var defaultCloudAgentContextBudget = agentruntime.DefaultBudget
+var cloudAgentContextBudgetFor = agentruntime.BudgetFor
+
+func cloudAgentCallLimitsForPolicy(policy platform.RuntimeTaskPolicy) cloudAgentCallLimits {
+	return cloudAgentCallLimits{
+		ToolCallsPerStep:     policy.AgentMaxToolCallsPerStep,
+		ReadCallsPerRun:      policy.AgentMaxReadToolCallsPerRun,
+		StepsPerRun:          policy.AgentMaxStepsPerRun,
+		MutationCallsPerStep: 1,
+	}
+}
+
+func cloudAgentMediaOperation(mode string, refs map[string]any) string {
+	return cp.DeriveOperation(cp.Capability(mode), "", cp.ReferencesFromTaskInput(refs))
 }

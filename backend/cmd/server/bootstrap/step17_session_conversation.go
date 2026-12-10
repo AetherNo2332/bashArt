@@ -13,7 +13,6 @@ import (
 	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 )
 
@@ -25,7 +24,7 @@ func (h *step17SessionConversationHost) ConversationBinding(userID string, selec
 	return h.svc.ResolveAgentConversationBinding(userID, selector)
 }
 func (h *step17SessionConversationHost) PublicScope(scope agentruntime.BusinessScope) agentruntime.BusinessScope {
-	return platform.PublicAgentBusinessScope(scope)
+	return cloudAgentPublicBusinessScope(scope)
 }
 func (h *step17SessionConversationHost) RunJSON(userID, id string) (json.RawMessage, error) {
 	view, err := h.svc.CloudAgentRun(userID, id)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -578,4 +579,127 @@ func piNativeReadSkills(state *cloudAgentRuntime) []pi.NativeSkillReadView {
 		values = append(values, item)
 	}
 	return values
+}
+
+type cloudAgentMediaPlan struct {
+	Args                cloudAgentMediaArgs
+	CallID              string
+	TransientReferences map[string]cloudAgentTransientReference
+	CurrentTitle        string   `json:"currentTitle,omitempty"`
+	CurrentVersion      string   `json:"currentVersion,omitempty"`
+	Consumers           []string `json:"consumers,omitempty"`
+	// Prepared is checkpointed separately for auto mode and approval mode.
+	Prepared *cloudAgentPreparedMedia `json:"-"`
+}
+
+func validateCloudAgentMediaArgs(a cloudAgentMediaArgs, state *cloudAgentRuntime) error {
+	if state == nil {
+		return mediaflow.ErrUnavailable
+	}
+	args, err := cloudAgentMediaDomainArgs(a)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return mediaflow.ValidateArgs(args, raw)
+}
+func validateCloudAgentMediaReferences(mode string, refs map[string]any) error {
+	raw, err := json.Marshal(refs)
+	if err != nil {
+		return err
+	}
+	return mediaflow.ValidateReferences(mode, raw)
+}
+
+func lenAnySlice(value any) int {
+	switch items := value.(type) {
+	case []any:
+		return len(items)
+	case []map[string]any:
+		return len(items)
+	default:
+		return 0
+	}
+}
+
+func cloudAgentMediaTargetIssue(node map[string]any, nodeType string) (string, string) {
+	return canvasruntime.MediaTargetIssue(mediaJSON(node), nodeType)
+}
+func cloudAgentMediaConnections(edges []map[string]any, a cloudAgentMediaArgs) []map[string]any {
+	return mediaDecode[[]map[string]any](canvasruntime.MediaConnections(mediaJSON(edges), mediaDependencyArgs(a)), nil)
+}
+
+func cloudAgentMediaDomainArgs(a cloudAgentMediaArgs) (mediaflow.Args, error) {
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return mediaflow.Args{}, err
+	}
+	var next mediaflow.Args
+	if err := json.Unmarshal(raw, &next); err != nil {
+		return next, err
+	}
+	next.DraftRunID, next.ResolvedBindings = a.DraftRunID, a.ResolvedBindings
+	for id, version := range a.CharacterVersions {
+		next.Characters = append(next.Characters, mediaflow.Character{NodeID: id, VersionID: version})
+	}
+	if a.Prepared != nil {
+		raw, err := json.Marshal(a.Prepared)
+		if err != nil {
+			return next, err
+		}
+		next.Prepared = &mediaflow.Prepared{}
+		if err := json.Unmarshal(raw, next.Prepared); err != nil {
+			return next, err
+		}
+	}
+	return next, nil
+}
+func cloudAgentMediaDomainPlan(plan *cloudAgentMediaPlan) (mediaflow.Plan, error) {
+	if plan == nil {
+		return mediaflow.Plan{}, mediaflow.ErrUnavailable
+	}
+	args, err := cloudAgentMediaDomainArgs(plan.Args)
+	if err != nil {
+		return mediaflow.Plan{}, err
+	}
+	transient, err := json.Marshal(plan.TransientReferences)
+	if err != nil {
+		return mediaflow.Plan{}, err
+	}
+	return mediaflow.Plan{Args: args, CallID: plan.CallID, TransientReferences: transient, CurrentTitle: plan.CurrentTitle, CurrentVersion: plan.CurrentVersion, Consumers: plan.Consumers}, nil
+}
+
+func cloudAgentMediaAdoptDomainArgs(target *cloudAgentMediaArgs, next mediaflow.Args) error {
+	if target == nil {
+		return mediaflow.ErrUnavailable
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, target); err != nil {
+		return err
+	}
+	target.DraftRunID, target.ResolvedBindings = next.DraftRunID, next.ResolvedBindings
+	target.CharacterVersions = map[string]string{}
+	target.CharacterLabels = nil
+	for _, character := range next.Characters {
+		target.CharacterVersions[character.NodeID] = character.VersionID
+		target.CharacterLabels = append(target.CharacterLabels, fmt.Sprintf("%s（第%d版）", character.Name, character.Version))
+	}
+	target.Prepared = nil
+	if next.Prepared != nil {
+		raw, err := json.Marshal(next.Prepared)
+		if err != nil {
+			return err
+		}
+		target.Prepared = &cloudAgentPreparedMedia{}
+		if err := json.Unmarshal(raw, target.Prepared); err != nil {
+			return err
+		}
+	}
+	return nil
 }

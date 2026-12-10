@@ -10,8 +10,10 @@ import (
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/runlife"
 	agentRuntime "yingce/backend/internal/agent/runtime"
+	agentscheduler "yingce/backend/internal/agent/scheduler"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvas/agentadapter/runops"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/platform"
 	taskmod "yingce/backend/internal/task"
 
@@ -590,4 +592,97 @@ func cloudAgentUnadvertisedToolAdmission(state *cloudAgentRuntime, name string) 
 	view, writeback := cloudAgentToolState(state)
 	defer writeback()
 	return canvasruntime.CloudAgentUnadvertisedToolAdmission(view, name)
+}
+
+// cloudAgentStepTimeoutError 是一次画布 Agent 模型调用被单步墙钟掐断时写进任务错误的标记。
+// 秒级超时与文本任务超时使用同一标记，运行期据此终止整轮 Agent。
+const cloudAgentStepTimeoutError = agentRuntime.StepTimeoutMessage
+
+func (s *Host) AgentTaskModelOperation(task *model.Task) bool {
+	return cloudAgentModelOperation(task)
+}
+func (s *Host) AgentTaskTimeoutMessage() string { return cloudAgentStepTimeoutError }
+
+// cloudAgentModelOperation 判断任务是不是"画布 Agent 的一次模型调用"：根任务（第一步）、
+// 后续每一步、以及上下文压缩调用都属于同一类，都要按单步口径计时（压缩调用同样可能
+// 卡在长时间无输出上，不能没有墙钟）。
+func cloudAgentModelOperation(task *model.Task) bool {
+	return task != nil && agentRuntime.ModelOperation(task.Operation)
+}
+func cloudAgentStepTimedOut(task *model.Task) bool {
+	return task != nil && agentRuntime.StepTimedOut(cloudAgentFailureFacts(task))
+}
+
+// 普通模型步超时终止运行，保留清理标记以收尾子任务与预留额度。
+// Pi 原生摘要超时由压缩完成路径提交确定性裁切检查点。
+func (s *Host) failCloudAgentStepTimeout(run *model.CloudAgentExecution, state *cloudAgentRuntime, task *model.Task) error {
+	text, reason := cloudAgentModelFailure(task)
+	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		transition := agentRuntime.PlanStepTimeout(task.ID, text, reason)
+		decision := transition.Decision
+		current.Status, current.FailureMessage, current.CleanupPending = decision.Status, decision.FailureMessage, decision.CleanupPending
+		state.PiModelFailureTaskID, state.PiModelFailureNudge = decision.FailureTaskID, decision.FailureNudge
+		if transition.ClearApproval {
+			state.Approval = nil
+		}
+		cloudAgentDropInterjections(run.ID, decision.DropInterjectionReason, state)
+		state.event(run.ID, transition.Event.Kind, contextMetricResult(transition.Event.Payload, nil))
+		return cloudAgentSave(current, state)
+	})
+}
+
+func (s *Host) recordCloudAgentOperationTimeoutReceipt(op *model.AgentToolOperation) bool {
+	return s.AgentOperationsRuntime.RecordTimeout(op)
+}
+
+type cloudAgentReceiptExistsError struct {
+}
+
+func (e *cloudAgentReceiptExistsError) Error() string {
+	return "tool receipt already exists"
+}
+
+func (s *Host) AgentOperationTimeoutReceipt(op *model.AgentToolOperation) bool {
+	if op == nil {
+		return false
+	}
+	run, err := s.repo.CloudAgent(op.UserID, op.RunID)
+	if err != nil || !agentscheduler.TimeoutRunEligible(run.Status) {
+		return false
+	}
+	written := false
+	_ = s.repo.MutateCloudAgent(op.UserID, op.RunID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		state, err := cloudAgentDecode(current)
+		if err != nil {
+			return err
+		}
+		if !agentscheduler.TimeoutCallEligible(agentOperationView(&state, op.TaskID, op.CallID), op) {
+			return &cloudAgentReceiptExistsError{}
+		}
+		cloudAgentRecordToolResult(current, &state, state.Calls[state.CallIndex], nil, kernel.BadAuthRequest("工具执行超时：本次调用未完成，如需继续请重新提交"))
+		if err := cloudAgentSave(current, &state); err != nil {
+			return err
+		}
+		written = true
+		return nil
+	})
+	return written
+}
+
+type cloudAgentMediaWritebackError struct {
+	error
+	reason string
+}
+
+func (e *cloudAgentMediaWritebackError) Unwrap() error { return e.error }
+
+func completeCloudAgentMediaNode(runtime *mediaflow.Runtime, userID, canvasID, targetNodeID string, task *model.Task) (string, error) {
+	if runtime == nil {
+		return "", mediaflow.ErrUnavailable
+	}
+	nodeID, err := runtime.CompleteBoundNode(userID, canvasID, targetNodeID, task)
+	if reason := mediaflow.WritebackReason(err); reason != "" {
+		return nodeID, &cloudAgentMediaWritebackError{error: err, reason: reason}
+	}
+	return nodeID, err
 }

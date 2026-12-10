@@ -580,3 +580,7 @@ func (s *Host) cloudAgentProtectHoldingTask(input map[string]any, task *model.Ta
 	}
 	return nil
 }
+
+func cloudAgentPublicBusinessScope(scope agentruntime.BusinessScope) agentruntime.BusinessScope {
+	return platform.PublicAgentBusinessScope(scope)
+}

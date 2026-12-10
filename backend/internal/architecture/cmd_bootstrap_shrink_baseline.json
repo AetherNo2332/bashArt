@@ -6,13 +6,11 @@
     "cmd/server/bootstrap/ark_store.go",
     "cmd/server/bootstrap/cloud_agent.go",
     "cmd/server/bootstrap/cloud_agent_business.go",
-    "cmd/server/bootstrap/cloud_agent_context_frame.go",
     "cmd/server/bootstrap/cloud_agent_contract.go",
     "cmd/server/bootstrap/cloud_agent_drama_read.go",
     "cmd/server/bootstrap/cloud_agent_event_payload.go",
     "cmd/server/bootstrap/cloud_agent_output_recovery.go",
     "cmd/server/bootstrap/cloud_agent_pi_arguments.go",
-    "cmd/server/bootstrap/cloud_agent_pi_compaction.go",
     "cmd/server/bootstrap/cloud_agent_pi_model_step.go",
     "cmd/server/bootstrap/cloud_agent_pi_receipt_history.go",
     "cmd/server/bootstrap/cloud_agent_pi_recovery.go",
@@ -26,7 +24,6 @@
     "cmd/server/bootstrap/cloud_agent_run_create.go",
     "cmd/server/bootstrap/cloud_agent_run_output.go",
     "cmd/server/bootstrap/cloud_agent_runtime.go",
-    "cmd/server/bootstrap/cloud_agent_step_timeout.go",
     "cmd/server/bootstrap/cloud_agent_stream.go",
     "cmd/server/bootstrap/cloud_agent_usage_anchor.go",
     "cmd/server/bootstrap/cloud_agent_worker_recovery.go",
@@ -192,5 +189,5 @@
     "cmd/server/bootstrap/support_runtime.go",
     "cmd/server/bootstrap/task_runtime.go"
   ],
-  "total_lines": 34666
+  "total_lines": 34493
 }

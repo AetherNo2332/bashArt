@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"yingce/backend/internal/agent/checkpointpatch"
+	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/runlife"
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -534,4 +536,73 @@ func (s *Host) signCloudAgentSelection(payload string) (string, error) {
 		return "", err
 	}
 	return logicalmodel.SignSelectionPayload(payload, key), nil
+}
+
+type cloudAgentContextFrame = agentcontext.TaskFrame
+
+func (character *cloudAgentCharacter) domain() *projectagent.Character {
+	return mediaDecode[*projectagent.Character](json.Marshal(character))
+}
+
+func cloudAgentContinuationChanges(source []cloudAgentContinuationEvent) ([]cloudAgentContinuationChange, int) {
+	events := make([]canvasruntime.HandoffEvent, 0, len(source))
+	for _, event := range source {
+		if event.Type != "canvas_updated" {
+			continue
+		}
+		actions := make([]canvasruntime.HandoffAction, 0)
+		for _, action := range creationMaps(event.Payload["actions"]) {
+			actions = append(actions, canvasruntime.HandoffAction{NodeID: stringValue(action["nodeId"]), TargetNodeID: stringValue(action["targetNodeId"]), Title: stringValue(action["title"]), TargetTitle: stringValue(action["targetTitle"])})
+		}
+		events = append(events, canvasruntime.HandoffEvent{Type: event.Type, Operation: stringValue(event.Payload["operation"]), Actions: actions})
+	}
+	changes, omitted := canvasruntime.ContinuationChanges(events)
+	return changes, omitted
+}
+
+func cloudAgentCapabilityGuide() string { return canvasruntime.CapabilityGuide() }
+
+func compileCloudAgentPolicies(req CloudAgentRequest, skills []cloudAgentSkill, canvasSummary string) (string, cloudAgentPolicySnapshot, error) {
+	return compileCloudAgentPoliciesForRuntime(req, skills, canvasSummary, cloudAgentSkillRuntimeNative)
+}
+func compileCloudAgentPoliciesForRuntime(req CloudAgentRequest, skills []cloudAgentSkill, canvasSummary, skillMode string) (string, cloudAgentPolicySnapshot, error) {
+	return canvasruntime.CompileSessionPolicies(req, cloudAgentCapabilitySetVersion, cloudAgentCapabilitySetHash(), estimateCloudAgentTokens)
+}
+
+type cloudAgentFacadeStore interface {
+	Ports(scope runops.FacadeScope, owned *runops.FacadeState) (runops.FacadePorts, error)
+}
+
+type cloudAgentFacadeStoreFunc func(runops.FacadeScope, *runops.FacadeState) (runops.FacadePorts, error)
+
+func (f cloudAgentFacadeStoreFunc) Ports(scope runops.FacadeScope, owned *runops.FacadeState) (runops.FacadePorts, error) {
+	return f(scope, owned)
+}
+
+func (s *Host) canvasFacadeSession(userID string, state *cloudAgentRuntime, call cloudAgentCall, policy cloudAgentFacadePolicy, store cloudAgentFacadeStore, runIDs ...string) (*runops.CommandSession, *runops.FacadeState, json.RawMessage, error) {
+	if s == nil || store == nil || state == nil {
+		return nil, nil, nil, runops.ErrUnavailable
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	scope := runops.FacadeScope{UserID: userID, CanvasID: state.Request.CanvasID, RunID: state.RuntimeRunID, PermissionMode: state.Request.PermissionMode, Call: call, Step: state.Step, CallIndex: state.CallIndex, Policy: policy}
+	if len(runIDs) > 0 && runIDs[0] != "" {
+		scope.RunID = runIDs[0]
+	}
+	return runops.NewFacadeSessionFromCheckpoint(scope, raw, store.Ports)
+}
+
+func applyCanvasFacadeEffects(state *cloudAgentRuntime, before json.RawMessage, owned *runops.FacadeState) error {
+	current, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return runops.ApplyFacadeEffect(before, current, owned,
+		func(changes []checkpointpatch.Change) error { return cloudAgentApplyCheckpointChanges(state, changes) },
+		func(event runops.FacadeEvent) error {
+			state.event(event.RunID, event.Kind, canvasReadPortObject(event.Payload))
+			return nil
+		})
 }

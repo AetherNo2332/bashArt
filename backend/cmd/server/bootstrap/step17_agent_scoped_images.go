@@ -6,7 +6,10 @@ import (
 	"strings"
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/agent/vision"
+	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
@@ -467,4 +470,211 @@ func (s *Host) verifyPiVisionGroup(userID, projectID string, group cloudAgentVis
 		err = json.Unmarshal(raw, &ref)
 		return pi.VisionBinding{StorageKey: ref.StorageKey, Bytes: ref.Bytes}, err
 	}})
+}
+
+func (s *Host) cloudAgentVisionReferences(req CloudAgentRequest) (generation.TextReferenceConfig, error) {
+	if s == nil || s.repo == nil || req.ChannelID == "" || req.ChannelModelKey == "" {
+		return generation.TextReferenceConfig{}, kernel.BadAuthRequest("看图需要指定支持图片输入的渠道模型")
+	}
+	channelModel, err := s.repo.ChannelModelByKey(req.ChannelID, req.ChannelModelKey)
+	if err != nil || channelModel == nil || analytics.NormalizeCapability(channelModel.Capability) != "text" {
+		return generation.TextReferenceConfig{}, kernel.BadAuthRequest("看图渠道模型不可用")
+	}
+	config, err := agentNormalizedCapability(s.ModelRuntime, channelModel)
+	if err != nil || config == nil || config.Text == nil || !textVisionSupported(config.Text) {
+		return generation.TextReferenceConfig{}, kernel.BadAuthRequest("当前模型未声明图片输入能力")
+	}
+	return config.Text.References, nil
+}
+
+func (state *cloudAgentRuntime) markCanvasImageInspection(nodeID string, attached bool, signature string) {
+	if state == nil {
+		return
+	}
+	ledger := state.mediaVisionLedger()
+	ledger.Mark(nodeID, attached, signature)
+	state.adoptMediaVisionLedger(ledger)
+	if attached {
+		state.noteCanvasImageAttachment(nodeID, signature)
+	}
+}
+
+func (state *cloudAgentRuntime) countCanvasImageAttachment(nodeID string) {
+	if state == nil {
+		return
+	}
+	ledger := state.mediaVisionLedger()
+	ledger.CountAttachment(nodeID)
+	state.adoptMediaVisionLedger(ledger)
+}
+
+func (state *cloudAgentRuntime) cloudAgentNoteImageDelivery(nodeID string) {
+	if state == nil {
+		return
+	}
+	ledger := state.mediaVisionLedger()
+	ledger.NoteDelivery(nodeID)
+	state.adoptMediaVisionLedger(ledger)
+}
+
+func (state *cloudAgentRuntime) cloudAgentRecordImageObservations(text string, hasToolCalls bool) int {
+	if state == nil {
+		return 0
+	}
+	ledger := state.mediaVisionLedger()
+	count := ledger.Record(text, hasToolCalls)
+	state.adoptMediaVisionLedger(ledger)
+	return count
+}
+
+func (state *cloudAgentRuntime) cloudAgentImageObservation(nodeID string) string {
+	return state.cloudAgentImageObservationFor(nodeID, "")
+}
+
+func (state *cloudAgentRuntime) cloudAgentImageObservationFor(nodeID, signature string) string {
+	if state == nil {
+		return ""
+	}
+	ledger := state.mediaVisionLedger()
+	observation := ledger.Observe(nodeID, signature)
+	state.adoptMediaVisionLedger(ledger)
+	return observation
+}
+
+func (state *cloudAgentRuntime) cloudAgentImageObservations() map[string]string {
+	notes := state.mediaVisionLedger().Notes()
+	if notes == nil {
+		return nil
+	}
+	result := make(map[string]string, len(notes))
+	for _, note := range notes {
+		result[note.NodeID] = note.Text
+	}
+	return result
+}
+
+func (state *cloudAgentRuntime) cloudAgentSettleImageDelivery(delivered map[string]bool, images int) {
+	if state == nil {
+		return
+	}
+	ledger := state.mediaVisionLedger()
+	ids := make([]string, 0, len(delivered))
+	for id, attached := range delivered {
+		if attached {
+			ids = append(ids, id)
+		}
+	}
+	ledger.SettleDelivery(ids, images)
+	state.adoptMediaVisionLedger(ledger)
+}
+
+func (state *cloudAgentRuntime) cloudAgentSingleImageBatch() bool {
+	if state == nil || len(state.PendingImageObservations) != 1 {
+		return false
+	}
+	return state.AgentImagesInContext <= 1
+}
+
+func cloudAgentImageReceipt(text string) map[string]any {
+	start := strings.Index(text, "{")
+	if start < 0 {
+		return nil
+	}
+	var receipt map[string]any
+	if json.NewDecoder(strings.NewReader(text[start:])).Decode(&receipt) != nil {
+		return nil
+	}
+	return receipt
+}
+
+func (state *cloudAgentRuntime) cloudAgentRecordImageDeliverySHA(canonical canonicalAgentRequest) {
+	if state.DeliveredImageSHAs == nil {
+		state.DeliveredImageSHAs = map[string]string{}
+	}
+	for nodeID, sha := range deliveredImageSHA256(canonical) {
+		state.DeliveredImageSHAs[nodeID] = sha
+	}
+	if state.DeliveredImageComparisons == nil {
+		state.DeliveredImageComparisons = map[string]string{}
+	}
+	for _, message := range canonical.Messages {
+		if stringValue(message["role"]) != "user" {
+			continue
+		}
+		parts, _ := message["content"].([]any)
+		for index, raw := range parts {
+			part, _ := raw.(map[string]any)
+			if index == 0 || stringValue(part["type"]) != "image_url" {
+				continue
+			}
+			caption, _ := parts[index-1].(map[string]any)
+			receipt := cloudAgentImageReceipt(stringValue(caption["text"]))
+			if id, sha := stringValue(receipt["comparisonId"]), stringValue(receipt["sha256"]); id != "" && receipt["forceImage"] == true && cloudAgentSHA256(sha) {
+				state.DeliveredImageComparisons[id] = sha
+			}
+		}
+	}
+}
+
+func cloudAgentStageImageInspection(state *cloudAgentRuntime, inspection cloudAgentImageInspection) {
+	if state == nil {
+		return
+	}
+	state.PendingImageInspections = append(state.PendingImageInspections, inspection)
+}
+
+func (state *cloudAgentRuntime) mediaVisionLedger() *mediaflow.ObservationLedger {
+	if state == nil {
+		return nil
+	}
+	snapshot := mediaflow.ObservationSnapshot{Calls: state.ImageInspectCalls, Pending: state.PendingImageObservations, ImagesInContext: state.AgentImagesInContext}
+	if state.ImageInspectCounts != nil {
+		snapshot.Counts = make([]mediaflow.ObservationCount, 0, len(state.ImageInspectCounts))
+	}
+	for id, count := range state.ImageInspectCounts {
+		snapshot.Counts = append(snapshot.Counts, mediaflow.ObservationCount{NodeID: id, Count: count})
+	}
+	if state.ImageObservations != nil {
+		snapshot.Observations = make([]mediaflow.ObservationEntry, 0, len(state.ImageObservations))
+	}
+	for id, observation := range state.ImageObservations {
+		snapshot.Observations = append(snapshot.Observations, mediaflow.ObservationEntry{NodeID: id, Observation: observation})
+	}
+	if state.ImageObservationSignatures != nil {
+		snapshot.Signatures = make([]mediaflow.ObservationSignature, 0, len(state.ImageObservationSignatures))
+	}
+	for id, signature := range state.ImageObservationSignatures {
+		snapshot.Signatures = append(snapshot.Signatures, mediaflow.ObservationSignature{NodeID: id, Signature: signature})
+	}
+	return mediaflow.NewObservationLedger(snapshot)
+}
+
+func (state *cloudAgentRuntime) adoptMediaVisionLedger(ledger *mediaflow.ObservationLedger) {
+	if state == nil || ledger == nil {
+		return
+	}
+	snapshot := ledger.Snapshot()
+	state.ImageInspectCounts = nil
+	if snapshot.Counts != nil {
+		state.ImageInspectCounts = make(map[string]int, len(snapshot.Counts))
+	}
+	for _, entry := range snapshot.Counts {
+		state.ImageInspectCounts[entry.NodeID] = entry.Count
+	}
+	state.ImageObservations = nil
+	if snapshot.Observations != nil {
+		state.ImageObservations = make(map[string]cloudAgentImageObservation, len(snapshot.Observations))
+	}
+	for _, entry := range snapshot.Observations {
+		state.ImageObservations[entry.NodeID] = entry.Observation
+	}
+	state.ImageObservationSignatures = nil
+	if snapshot.Signatures != nil {
+		state.ImageObservationSignatures = make(map[string]string, len(snapshot.Signatures))
+	}
+	for _, entry := range snapshot.Signatures {
+		state.ImageObservationSignatures[entry.NodeID] = entry.Signature
+	}
+	state.ImageInspectCalls = snapshot.Calls
+	state.PendingImageObservations, state.AgentImagesInContext = snapshot.Pending, snapshot.ImagesInContext
 }

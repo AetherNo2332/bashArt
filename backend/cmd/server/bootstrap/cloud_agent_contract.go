@@ -42,6 +42,52 @@ type PiAgentModelLimits = cloudAgentContextBudget
 type PiRunContextMessage = pi.RunContextMessage
 type PiAgentSnapshot = pi.Snapshot
 
+// Pi compaction wire contract. The worker submits only boundary metadata and
+// the server rebuilds message bodies from the Pi session tree.
+const cloudAgentPiCompactionProtocol = "canvas-pi-compaction/v1"
+
+type PiContextCompactionStart = pi.CompactionStart
+type PiContextCompactionView = pi.CompactionView
+type PiContextCompactionCommit = pi.CompactionCommitRequest
+
+type piCompactionEntry = pi.CompactionCommitEntry
+type piCompactionDetails = pi.CompactionDetails
+
+type cloudAgentPiCompactionStore interface {
+	CloudAgentPiSession(userID, conversationID string) (*model.CloudAgentPiSession, []model.CloudAgentPiEntry, error)
+	AppendCloudAgentPiSessionEntries(userID, conversationID, runID string, expectedRevision int64, activeLeafID string, entries []model.CloudAgentPiEntry) (int64, error)
+}
+
+func piCompactionSession(session *model.CloudAgentPiSession) pi.CompactionSession {
+	return pi.CompactionSession{ID: session.ID, ActiveRunID: session.ActiveRunID, ActiveLeafID: session.ActiveLeafID, Revision: session.Revision}
+}
+func piCompactionBoundary(c *cloudAgentContextCompaction) *pi.CompactionBoundary {
+	if c == nil {
+		return nil
+	}
+	return &pi.CompactionBoundary{OperationID: c.PiOperationID, SourceLeafID: c.PiSourceLeafID, FirstKeptEntryID: c.PiFirstKeptEntryID, SourceDigest: c.PiSourceDigest, SessionRevision: c.PiSessionRevision, TokensBefore: c.PiTokensBefore}
+}
+func cloudAgentPiCompactionOperationID(sessionID, runID string, input PiContextCompactionStart, sourceDigest string) string {
+	return pi.CompactionOperationID(sessionID, runID, input, sourceDigest)
+}
+func cloudAgentPiCompactionEntryForOperation(entries []model.CloudAgentPiEntry, operationID string) (piCompactionEntry, bool) {
+	raw := make([]json.RawMessage, 0, len(entries))
+	for _, entry := range entries {
+		raw = append(raw, json.RawMessage(entry.EntryJSON))
+	}
+	return pi.FindCompactionEntry(raw, operationID)
+}
+
+// piCompactionCommit carries one compaction commit into its checkpoint
+// transaction; updatedRevision receives the appended session revision.
+type piCompactionCommit struct {
+	userID, runID, operationID string
+	input                      PiContextCompactionCommit
+	entry                      piCompactionEntry
+	details                    piCompactionDetails
+	updatedRevision            *int64
+}
+
 type AgentContextScope = agentcontext.ContextScope
 type AgentContextPolicy = agentcontext.ContextPolicy
 type AgentContextSnapshot = agentcontext.ContextSnapshot
