@@ -2,6 +2,7 @@ import { canonicalize } from "json-canonicalize";
 import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { deleteRemoteAssets, deleteRemoteCanvasProject, applyRemoteCanvasOperations, getRemoteAsset, getRemoteAssetsByIds, getRemoteCanvasProject, getRemoteUserDataSnapshot, listRemoteAssetsPage, upsertRemoteAsset } from "@/services/api/user-data";
 import type { CanvasOperation, CanvasOperationsRequest } from "@/services/api/user-data";
+import type { CanvasEventDto } from "@/services/api/canvas-events";
 import { ApiError } from "@/services/api/request";
 import { canvasContentHash, sameCanvasContent } from "@/lib/canvas/canvas-content";
 import type { CanvasChangeSet } from "@/lib/canvas/canvas-changes";
@@ -27,11 +28,11 @@ import { repairMissingCanvasAssets, rebindInconsistentCanvasAssets } from "@/ser
 import { canvasNodeToAsset } from "@/lib/canvas/canvas-node-asset";
 import { canvasPromptAssetMentionIds } from "@/lib/canvas/canvas-resource-references";
 import { collectLocalMediaKeys, ensureRemoteResourceReferences, restoreRemoteTextNodeContents } from "./user-data-sync-media";
-import { submitCanvasMutationBatches } from "./canvas-mutation-batches";
+import { matchCanvasReceiptSelfAck, submitCanvasMutationBatches } from "./canvas-mutation-batches";
 import { baselineCopy, getMutationBaseline, getMutationEditSession, getMutationEditVersions, getMutationRebaseSource, type PendingCanvasMutation as PendingCanvasMutationShape } from "@/lib/canvas/canvas-mutation-journal-shape";
 import { canvasEditLeases } from "./canvas-edit-leases";
 import { CanvasSyncPendingError, createSyncSingleFlight, waitForCanvasSync, rememberSyncRecovery } from "@/lib/canvas/sync-recovery";
-import { CanvasRemoteDeletedError, consumeCanvasEvents, disposeCanvasEventCatchUps } from "@/services/canvas-event-consumer";
+import { CanvasRemoteDeletedError, consumeCanvasEvents, disposeCanvasEventCatchUps, readCanvasEventConfirmCheckpoint } from "@/services/canvas-event-consumer";
 
 const syncSingleFlight = createSyncSingleFlight();
 
@@ -508,7 +509,7 @@ export async function runCanvasEventCatchUp(canvasId: string) {
                         const entry = pendingCanvasMutations.get(id);
                         return entry ? [entry.request.mutationId, ...(entry.sentMutationIds || [])] : [];
                     },
-                    onSelfAck: () => scheduleRemoteUserDataSync(),
+                    onSelfAck: scheduleCanvasSelfWriteAck,
                 },
                 // R1/R2 确认基线锚：contentHash=配对校验；content=P 构造基（确认基线内容，协议层禁止取渲染 store 当前态）。
                 confirmBaselineAnchor: (id) => {
@@ -1386,6 +1387,34 @@ class CanvasMutationRejectedError extends Error {
     }
 }
 
+/**
+ * W1(E-A)：与 consumer 的 onSelfAck 同一收尾动作（排程既有回执复核/保存），
+ * 只由「operationId 等值 + 确认基线 epoch 等值」的证据触发。
+ * 不安装 receipt.changes、不触碰 store/acknowledgedProjects/确认检查点两键、不伪造时间戳或水位。
+ */
+function scheduleCanvasSelfWriteAck(_canvasId: string, _matchedOperationIds: readonly string[]) {
+    scheduleRemoteUserDataSync();
+}
+
+/**
+ * receipt → 自写 ACK 等值证据的可测缝（同步、零 store 写入）。
+ * 命中返回 true 并只回调 onSelfAck；null/错 id/异 epoch 一律返回 false，退回事件页 ACK。
+ * 排程保存前 assertSession：切号/超时后的迟到回执不写旧代内存。
+ */
+export function acknowledgeCanvasWriteReceipt(
+    canvasId: string,
+    receipt: CanvasEventDto | null | undefined,
+    knownMutationIds: readonly string[],
+    deps: { assertSession: () => void; baselineDocumentEpoch?: string; onSelfAck: (canvasId: string, matchedOperationIds: readonly string[]) => void },
+): boolean {
+    if (!receipt) return false;
+    const matched = matchCanvasReceiptSelfAck(receipt, knownMutationIds, deps.baselineDocumentEpoch);
+    if (!matched) return false;
+    deps.assertSession();
+    deps.onSelfAck(canvasId, [matched]);
+    return true;
+}
+
 async function submitPendingCanvasMutation(entry: PendingCanvasMutation) {
     try {
         return await submitCanvasMutation(entry);
@@ -1408,8 +1437,9 @@ async function submitCanvasMutation(entry: PendingCanvasMutation) {
         send: async (request) => {
             // PR189-D2(§5)：多批提交每批 mutationId 不同；发送时登记本批 id 供追赶 ACK 等值匹配（回执路径为准，不改 id 纪律不变）。
             entry.sentMutationIds = [...new Set([...(entry.sentMutationIds || []), request.mutationId])];
+            const knownMutationIds = [...new Set([request.mutationId, ...(entry.sentMutationIds || [])])];
             try {
-                return await applyCanvasOperationsReplayingConcurrentWrites(entry.projectId, request, assertSession);
+                return await applyCanvasOperationsReplayingConcurrentWrites(entry.projectId, request, assertSession, knownMutationIds, scheduleCanvasSelfWriteAck);
             } catch (error) {
                 assertSession();
                 // Only an explicit rejection permits a new request ID/body.
@@ -1427,7 +1457,7 @@ async function submitCanvasMutation(entry: PendingCanvasMutation) {
                     throw storageError;
                 }
                 assertSession();
-                return applyCanvasOperationsReplayingConcurrentWrites(entry.projectId, entry.request, assertSession);
+                return applyCanvasOperationsReplayingConcurrentWrites(entry.projectId, entry.request, assertSession, [entry.request.mutationId, ...(entry.sentMutationIds || [])], scheduleCanvasSelfWriteAck);
             }
         },
     });
@@ -1437,10 +1467,29 @@ const CANVAS_CONCURRENT_WRITE_REPLAY_DELAYS_MS = [250, 600, 1200];
 
 // canvas_concurrent_write 表示事务已回滚、写入身份未被占用：按原 mutationId 和原请求体短暂重放，
 // 不重建基线，也不把这种瞬时并发上报成画布冲突。
-async function applyCanvasOperationsReplayingConcurrentWrites(projectId: string, request: CanvasOperationsRequest, assertSession: () => void) {
+async function applyCanvasOperationsReplayingConcurrentWrites(
+    projectId: string,
+    request: CanvasOperationsRequest,
+    assertSession: () => void,
+    knownMutationIds: readonly string[],
+    onSelfAck: (canvasId: string, matchedOperationIds: readonly string[]) => void,
+) {
     for (let attempt = 0; ; attempt++) {
         try {
-            return await applyRemoteCanvasOperations(projectId, request);
+            const response = await applyRemoteCanvasOperations(projectId, request);
+            assertSession();
+            if (response.receipt) {
+                let baselineDocumentEpoch: string | undefined;
+                try {
+                    baselineDocumentEpoch = (await readCanvasEventConfirmCheckpoint(projectId))?.documentEpoch;
+                } catch {
+                    // 检查点不可读=无法证明同 epoch：保守退回事件页 ACK，不据 receipt 收尾、不伪造水位。
+                    return response;
+                }
+                assertSession();
+                acknowledgeCanvasWriteReceipt(projectId, response.receipt, knownMutationIds, { assertSession, baselineDocumentEpoch, onSelfAck });
+            }
+            return response;
         } catch (error) {
             if (!(error instanceof ApiError) || error.reason !== "canvas_concurrent_write" || attempt >= CANVAS_CONCURRENT_WRITE_REPLAY_DELAYS_MS.length) throw error;
             await new Promise((resolve) => setTimeout(resolve, CANVAS_CONCURRENT_WRITE_REPLAY_DELAYS_MS[attempt]));
