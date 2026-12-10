@@ -3,24 +3,27 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
+	"yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/protocol"
 	"yingce/backend/internal/provider/videoprocessing"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/transcode"
 )
 
 type step15ProcessingModels struct {
-	repo *repository.Repository
-	svc  *Host
+	repo         *repository.Repository
+	registry     protocol.ProtocolRegistryPort
+	modelRuntime *logicalmodel.Runtime
 }
 
 var _ videoprocessing.ModelLookup = step15ProcessingModels{}
 
 func (h step15ProcessingModels) ProcessingModel(channelID, key string) (videoprocessing.ProcessingModel, error) {
-	if h.repo == nil || h.svc == nil {
+	if h.repo == nil || h.registry == nil {
 		return videoprocessing.ProcessingModel{}, videoprocessing.ErrRuntimeUnavailable
 	}
 	item, err := h.repo.ChannelModelByKey(channelID, key)
@@ -30,7 +33,7 @@ func (h step15ProcessingModels) ProcessingModel(channelID, key string) (videopro
 	if item == nil {
 		return videoprocessing.ProcessingModel{}, videoprocessing.ErrRuntimeUnavailable
 	}
-	registry := h.svc.ProtocolRegistry()
+	registry := h.registry.ProtocolRegistry()
 	if registry == nil {
 		return videoprocessing.ProcessingModel{}, videoprocessing.ErrRuntimeUnavailable
 	}
@@ -52,10 +55,10 @@ func (h step15ProcessingModels) ProcessingModel(channelID, key string) (videopro
 	if err != nil {
 		return videoprocessing.ProcessingModel{}, err
 	}
-	if h.svc.ModelRuntime == nil {
+	if h.modelRuntime == nil {
 		return selected, videoprocessing.ErrRuntimeUnavailable
 	}
-	normalized, err := h.svc.ModelRuntime.NormalizedChannelModelCapabilityRaw(raw)
+	normalized, err := h.modelRuntime.NormalizedChannelModelCapabilityRaw(raw)
 	// A processing model with invalid/missing configuration remains identified;
 	// admission reports its existing actionable configuration error.
 	if err != nil {
@@ -69,13 +72,13 @@ func (h step15ProcessingModels) ProcessingModel(channelID, key string) (videopro
 	return selected, nil
 }
 
-type step15MediaProbe struct{ svc *Host }
+type step15MediaProbe struct{ resources *resource.Service }
 
 func (h step15MediaProbe) ProbeStoredResourceMedia(ctx context.Context, row *model.Resource) (transcode.ProbeResult, error) {
-	if h.svc == nil || h.svc.ResourceService == nil {
+	if h.resources == nil {
 		return transcode.ProbeResult{}, billing.ErrMediaEstimatorUnavailable
 	}
-	return h.svc.ResourceService.ProbeStoredResourceMedia(ctx, row)
+	return h.resources.ProbeStoredResourceMedia(ctx, row)
 }
 
 func newStep15MediaRuntime(repo *repository.Repository, svc *Host, dataDir string) (*transcode.PlaybackService, *videoprocessing.Service, *billing.MediaEstimator, error) {
@@ -86,11 +89,11 @@ func newStep15MediaRuntime(repo *repository.Repository, svc *Host, dataDir strin
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	processing, err := videoprocessing.New(videoprocessing.Dependencies{Models: step15ProcessingModels{repo: repo, svc: svc}, Resources: repo, Billing: svc.TaskBillingRuntime(), Decrypt: svc.DecryptTaskInputJSON})
+	processing, err := videoprocessing.New(videoprocessing.Dependencies{Models: step15ProcessingModels{repo: repo, registry: svc.PluginApplication, modelRuntime: svc.ModelRuntime}, Resources: repo, Billing: svc.TaskBillingRuntime(), Decrypt: svc.DecryptTaskInputJSON})
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	estimate, err := billing.NewMediaEstimator(repo, step15MediaProbe{svc: svc})
+	estimate, err := billing.NewMediaEstimator(repo, step15MediaProbe{resources: svc.ResourceService})
 	if err != nil {
 		return nil, nil, nil, err
 	}
