@@ -43,7 +43,7 @@ func TestTaskDiagnosticKeepsExecutionAndWritebackFailuresSeparate(t *testing.T) 
 			}
 			call := cloudAgentCall{ID: "task-query"}
 			call.Function.Name, call.Function.Arguments = "task_get", `{"taskId":"`+task.ID+`"}`
-			result, err := cloudAgentReadTool(s.repo, "user", &cloudAgentRuntime{Request: agentTestRequest()}, call)
+			result, err := cloudAgentReadTool(s.repo, "user", &cloudAgentRuntime{Request: agentTestRequest()}, call, s)
 			if err != nil {
 				t.Fatal(err)
 			}

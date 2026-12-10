@@ -186,7 +186,9 @@ func (s *Host) StartAgentMediaRunner(userID, runID string, execute func(context.
 	if s.mediaBatchClosed {
 		s.mediaBatchMu.Unlock()
 		cancel()
-		return mediaflow.ErrUnavailable
+		// A control verb may commit its state just as the host closes; refusing
+		// the runner would turn a successful checkpoint into a failed request.
+		return nil
 	}
 	if s.mediaBatchWaiters == nil {
 		s.mediaBatchWaiters = make(map[string]context.CancelFunc)

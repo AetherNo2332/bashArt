@@ -425,6 +425,7 @@ func TestPiModelStepUsesGoWorkerAndPersistsProviderResponse(t *testing.T) {
 	defer upstream.Close()
 	s, db, _, _ := creationTestService(t)
 	s = New(s.repo, s.dataDir)
+	prepareAgentTestHost(t, s)
 	t.Cleanup(func() { _ = s.Close() })
 	if err := db.Model(&model.ModelChannel{}).Where("id = ?", "channel").Updates(map[string]any{"base_url": upstream.URL, "api_key": "test-only"}).Error; err != nil {
 		t.Fatal(err)
@@ -456,7 +457,9 @@ func TestPiModelStepUsesGoWorkerAndPersistsProviderResponse(t *testing.T) {
 		t.Fatalf("Pi placeholder became claimable or was overwritten: %s", reservation.Status)
 	}
 	if err := s.taskWorker().processNextTask(); err != nil {
-		t.Fatal(err)
+		var failed model.Task
+		_ = db.First(&failed, "id = ?", step.TaskID).Error
+		t.Fatalf("process Pi model task: %T %#v: %v (status=%s stage=%s error=%s diagnostic=%s)", err, err, err, failed.Status, failed.Stage, failed.Error, failed.ExecutionDiagnosticJSON)
 	}
 	var task model.Task
 	if err := db.First(&task, "id = ?", step.TaskID).Error; err != nil {

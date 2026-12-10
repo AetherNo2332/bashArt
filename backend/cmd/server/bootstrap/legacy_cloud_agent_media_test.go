@@ -219,8 +219,22 @@ func TestCloudAgentMediaApprovalCreatesNodeReferencesAndResult(t *testing.T) {
 	}
 	run, _ = s.repo.CloudAgent("user", run.ID)
 	state, _ = cloudAgentDecode(run)
-	if err = agentPiExecuteCallForTest(t, s, run.ID, "media-call"); err != nil {
+	receipt, err := s.PiToolAdvance("user", run.ID, run.LeaseOwner, firstNonEmpty(state.PiToolBatchTaskID, state.LastStepTaskID), "media-call")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if receipt == nil || receipt.Pending || receipt.IsError {
+		t.Fatalf("approved media call was not submitted: receipt=%+v", receipt)
+	}
+	var mediaCall cloudAgentCall
+	for _, candidate := range state.Calls {
+		if candidate.ID == "media-call" {
+			mediaCall = candidate
+			break
+		}
+	}
+	if !cloudAgentRunTerminal(run.Status) {
+		agentPiCheckpointToolReceiptForTest(t, s, run.ID, mediaCall, receipt)
 	}
 	run, _ = s.repo.CloudAgent("user", run.ID)
 	state, _ = cloudAgentDecode(run)
@@ -923,7 +937,8 @@ func TestCloudAgentStoryboardPrecisionAndPermission(t *testing.T) {
 		t.Fatal("storyboard context missing full prompt, pagination or privacy boundary")
 	}
 	next := cloudAgentStoryboardState(storyboard, 1, cloudAgentProjectionDetail)
-	if next["hasMore"] != false || next["rows"].([]any)[0].(map[string]any)["rowId"] != "shot-2" || next["rows"].([]any)[0].(map[string]any)["id"] != nil {
+	nextRows := next["rows"].([]map[string]any)
+	if next["hasMore"] != false || nextRows[0]["rowId"] != "shot-2" || nextRows[0]["id"] != nil {
 		t.Fatal("storyboard pagination failed")
 	}
 	req := agentTestRequest()
@@ -946,7 +961,7 @@ func TestCloudAgentCanvasCreatesTypedNodes(t *testing.T) {
 	}}
 	raw, _ := json.Marshal(args)
 	call.Function.Arguments = string(raw)
-	if _, err = applyCloudAgentCanvas(s.repo, "user", "agent-canvas", call, policy); err != nil {
+	if _, err = applyCloudAgentCanvas(s, s.repo, "user", "agent-canvas", call, policy); err != nil {
 		t.Fatal(err)
 	}
 	_, _, doc, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
@@ -993,7 +1008,7 @@ func TestCloudAgentCanvasUpdatesExistingVideoDraftThroughCapabilityContract(t *t
 		}},
 	})
 	call.Function.Arguments = string(arguments)
-	if _, err := applyCloudAgentCanvas(s.repo, "user", canvas.ID, call, policy); err != nil {
+	if _, err := applyCloudAgentCanvas(s, s.repo, "user", canvas.ID, call, policy); err != nil {
 		t.Fatal(err)
 	}
 

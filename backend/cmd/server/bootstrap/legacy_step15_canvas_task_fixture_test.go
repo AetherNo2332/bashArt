@@ -65,11 +65,11 @@ func (d *legacyFixtureStep15CanvasSubmitter) Prepare(ctx context.Context, p iden
 	}
 	policy, err := d.svc.Platform().RuntimePolicy()
 	if err != nil {
-		return selection, err
+		return tasks.PreparedTask{}, err
 	}
 	selection.Task, selection.BillingOrder, selection.ActiveTaskLimit = *task, prepared.Order, policy.Task.ActiveTaskLimit
 	if err := d.bindCanvasControl(ctx, p, req.CanvasID, task, &selection); err != nil {
-		return selection, err
+		return tasks.PreparedTask{}, err
 	}
 
 	return selection, nil

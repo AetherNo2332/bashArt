@@ -41,6 +41,7 @@ func reopenGenerationContinuationService(t *testing.T, s *Host, db *gorm.DB) (*H
 	t.Cleanup(func() { _ = freshConn.Close() })
 	svc := &Host{repo: repository.New(reopened), dataDir: s.dataDir}
 	injectSettingsMigrationTestRuntime(t, svc)
+	injectAgentRunTestOwners(t, svc)
 	return svc, reopened
 }
 
@@ -103,6 +104,7 @@ func TestGenerationContinuationRestartExpiredLeaseAndCompetingInstances(t *testi
 	t.Cleanup(func() { _ = peerConn.Close() })
 	peer := &Host{repo: repository.New(peerDB), dataDir: s.dataDir}
 	injectSettingsMigrationTestRuntime(t, peer)
+	injectAgentRunTestOwners(t, peer)
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	for _, instance := range []*Host{s, peer} {

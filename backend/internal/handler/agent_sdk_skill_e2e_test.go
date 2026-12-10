@@ -105,7 +105,11 @@ func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
 	agentSDKWaitSkillRun(t, ctx, worker, server, drama.ID)
 	assertAgentSDKSkillIndex(t, nextAgentSDKSkillModelRequest(t, modelRequests), []string{"SDK_INDEX_DRAMA"}, []string{"SDK_INDEX_CANVAS", "SDK_INDEX_MANUAL", "SDK_BODY_DRAMA"})
 
-	if _, err := svc.ReplaceAgentSkillDefaults(admin, 1, nil); err != nil {
+	defaultsView, err := svc.AdminAgentSkillDefaults(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReplaceAgentSkillDefaults(admin, defaultsView.Revision, nil); err != nil {
 		t.Fatal(err)
 	}
 	send := service.AgentConversationMessageRequest{Mode: "queue", ExpectedRunID: canvas.ID, InheritRunConfiguration: true,
@@ -132,7 +136,11 @@ func seedAgentSDKScopedSkills(t *testing.T, svc *bootstrap.Host, catalog SkillsP
 			t.Fatal(err)
 		}
 		if item.scope == "" {
-			if _, err := svc.ReplaceAgentSkillDefaults(admin, 0, defaults); err != nil {
+			defaultsView, err := svc.AdminAgentSkillDefaults(admin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.ReplaceAgentSkillDefaults(admin, defaultsView.Revision, defaults); err != nil {
 				t.Fatal(err)
 			}
 			return skill.SkillID, admin

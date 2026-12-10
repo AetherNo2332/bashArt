@@ -487,6 +487,7 @@ func TestArkPlatformGroupGrantsControlVisibilityAndReferences(t *testing.T) {
 
 func TestArkPortraitDisabledOverview(t *testing.T) {
 	s, _, _, _ := creationTestService(t)
+	injectArkTestRuntime(t, s)
 	overview, err := s.ArkPortraitOverview(context.Background(), &model.User{ID: "user"})
 	if err != nil || overview.Enabled || overview.Groups == nil {
 		t.Fatalf("overview = %#v, %v", overview, err)

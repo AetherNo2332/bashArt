@@ -338,7 +338,7 @@ func (s *Host) applyCloudAgentBatchTableMutation(repo *repository.Repository, us
 	return canvasRuleResult(canvasruntime.ApplyBatchTableMutation(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))
 }
 func (s *Host) applyCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
-	return canvasRuleResult(canvasruntime.ApplyArrangeNodes(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))
+	return canvasRuleLegacyArrangeResult(canvasruntime.ApplyArrangeNodes(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))
 }
 func (s *Host) applyCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
 	return canvasRuleResult(canvasruntime.ApplyBuildBoard(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: s}, recorder...))

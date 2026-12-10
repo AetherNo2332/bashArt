@@ -2,6 +2,7 @@ package mediaversions
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"sort"
 	"strings"
@@ -18,6 +19,12 @@ type Error struct{ Reason, Message string }
 
 func (e *Error) Error() string          { return e.Message }
 func fail(reason, message string) error { return &Error{reason, message} }
+
+// ErrScopeNotInitialized marks a legacy document whose command projection has
+// not observed the node yet. Callers creating a first version may establish a
+// zero-generation scope; deleted projections still use target_deleted.
+var ErrScopeNotInitialized = errors.New("canvas media scope not initialized")
+
 func metadata(node map[string]any) map[string]any {
 	m, _ := node["metadata"].(map[string]any)
 	if m == nil {
@@ -40,7 +47,10 @@ func ScopeForNode(repo *repository.Repository, owner, canvas, nodeID string) (Sc
 		return Scope{}, err
 	}
 	v, ok := versions["node:"+nodeID]
-	if !ok || v.Deleted {
+	if !ok {
+		return Scope{}, ErrScopeNotInitialized
+	}
+	if v.Deleted {
 		return Scope{}, fail("target_deleted", "目标节点已删除或重建")
 	}
 	return Scope{OwnerID: owner, CanvasID: canvas, Epoch: epoch.Epoch, NodeID: nodeID, Generation: v.Generation}, nil

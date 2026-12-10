@@ -53,6 +53,7 @@ func newPlatformImageFixtureOn(t *testing.T, db *gorm.DB) *platformImageFixture 
 		t.Fatal(err)
 	}
 	svc := injectFinanceTestRuntime(t, &Host{repo: repository.New(db), dataDir: t.TempDir(), coordinator: platformTestCoordinator(t, db.Dialector.Name())})
+	injectResourceTestRuntime(t, svc)
 	injectStep16TimelineTaskOwner(t, svc)
 	calls, failStatus := &atomic.Int32{}, &atomic.Int32{}
 	urlResults, downloadFailures, downloads := &atomic.Bool{}, &atomic.Int32{}, &atomic.Int32{}

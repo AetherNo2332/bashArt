@@ -3,14 +3,20 @@ package drama
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/production"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/skills"
 )
 
-type fixtureModels struct{ repo *repository.Repository }
+type fixtureModels struct {
+	repo   *repository.Repository
+	skills *skills.Service
+}
 
 var _ ModelPort = fixtureModels{}
 
@@ -85,11 +91,18 @@ func (fixtureModels) QuoteChannelModelRaw(string, json.RawMessage) (json.RawMess
 	return nil, fmt.Errorf("fixture has no channel pricing")
 }
 func (fixtureModels) FrontendModelsEnabled() (bool, error) { return false, nil }
-func (fixtureModels) WritingSkill(_ string, ref *SkillRef, _ string) (*production.WritingSkill, error) {
+func (f fixtureModels) WritingSkill(userID string, ref *SkillRef, label string) (*production.WritingSkill, error) {
 	if ref == nil {
 		return nil, nil
 	}
-	return nil, fmt.Errorf("fixture has no writing skills")
+	file, err := f.skills.SkillPackageFile(userID, ref.SkillID, ref.Path)
+	if err != nil {
+		return nil, kernel.BadAuthRequest(label + "技能「" + kernel.FirstNonEmpty(ref.SkillName, ref.SkillID) + "」不可用：" + err.Error())
+	}
+	if file.Binary || strings.TrimSpace(file.Content) == "" {
+		return nil, kernel.BadAuthRequest(label + "技能文件 " + ref.Path + " 不是文本或为空")
+	}
+	return &production.WritingSkill{Name: kernel.FirstNonEmpty(ref.SkillName, ref.SkillID), Path: ref.Path, Content: file.Content}, nil
 }
 
 type VideoDurationConfig = generation.VideoDurationConfig

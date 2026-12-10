@@ -78,7 +78,7 @@ func TestCloudAgentArrangeNodesLaysOutByLane(t *testing.T) {
 	s, doc := layoutFixture(t, nodes)
 	policy := mustRuntimePolicy(t, s)
 
-	result, err := applyCloudAgentArrangeNodes(s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
+	result, err := applyCloudAgentArrangeNodes(s, s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
 		"snapshotHash": creationHash(doc),
 		"mode":         "byType",
 	}), policy)
@@ -126,7 +126,7 @@ func TestCloudAgentArrangeNodesKeepsLockedAndContainers(t *testing.T) {
 	s, doc := layoutFixture(t, nodes)
 	policy := mustRuntimePolicy(t, s)
 
-	result, err := applyCloudAgentArrangeNodes(s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
+	result, err := applyCloudAgentArrangeNodes(s, s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
 		"snapshotHash": creationHash(doc),
 		"mode":         "byType",
 	}), policy)
@@ -163,7 +163,7 @@ func TestCloudAgentArrangeNodesGroupsMakeBands(t *testing.T) {
 	s, doc := layoutFixture(t, nodes)
 	policy := mustRuntimePolicy(t, s)
 
-	result, err := applyCloudAgentArrangeNodes(s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
+	result, err := applyCloudAgentArrangeNodes(s, s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
 		"snapshotHash": creationHash(doc),
 		"groups": []any{
 			map[string]any{"label": "A 场景", "nodeIds": []any{"a-1", "a-2"}, "mode": "grid"},
@@ -195,7 +195,7 @@ func TestCloudAgentArrangeNodesIgnoresInvalidModeOnEmptyGroup(t *testing.T) {
 		layoutNode("locked-1", "text", 400, 400, map[string]any{"locked": true}),
 	}
 	s, doc := layoutFixture(t, nodes)
-	result, err := applyCloudAgentArrangeNodes(s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
+	result, err := applyCloudAgentArrangeNodes(s, s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
 		"snapshotHash": creationHash(doc),
 		"groups": []any{
 			map[string]any{"label": "有效组", "nodeIds": []any{"text-1", "text-2"}, "mode": "row"},
@@ -217,7 +217,7 @@ func TestCloudAgentArrangeNodesDryRunDoesNotWrite(t *testing.T) {
 	s, doc := layoutFixture(t, nodes)
 	policy := mustRuntimePolicy(t, s)
 
-	result, err := applyCloudAgentArrangeNodes(s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
+	result, err := applyCloudAgentArrangeNodes(s, s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
 		"snapshotHash": creationHash(doc),
 		"mode":         "row",
 		"dryRun":       true,
@@ -247,7 +247,7 @@ func TestCloudAgentArrangeNodesRejectsStaleSnapshotAndTooManyNodes(t *testing.T)
 	// "重新读取再申请审批"的可恢复分支），并归类成字段错误 issue=stale_snapshot（模型据此
 	// 知道是哪个字段过期）。缺任一条都会让这次调用落进准入失败、判死整轮。
 	var staleErr *cloudAgentFieldArgumentError
-	if _, err := applyCloudAgentArrangeNodes(s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
+	if _, err := applyCloudAgentArrangeNodes(s, s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
 		"snapshotHash": "stale-hash",
 		"mode":         "row",
 	}), policy); err == nil || !cloudAgentSnapshotConflict(err) ||
@@ -263,7 +263,7 @@ func TestCloudAgentArrangeNodesRejectsStaleSnapshotAndTooManyNodes(t *testing.T)
 	// 参数契约类错误一律按字段错误归类：模型因此拿到"哪个字段错、怎么改"的可纠正回执，
 	// 而不是被走准入失败分支判死整轮。
 	var countErr *cloudAgentFieldArgumentError
-	if _, err := applyCloudAgentArrangeNodes(s2.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
+	if _, err := applyCloudAgentArrangeNodes(s2, s2.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
 		"snapshotHash": creationHash(doc2),
 		"mode":         "row",
 	}), mustRuntimePolicy(t, s2)); err == nil || !strings.Contains(err.Error(), "最多整理") ||
@@ -277,7 +277,7 @@ func TestCloudAgentArrangeNodesRejectsUnknownNodeReference(t *testing.T) {
 	s, doc := layoutFixture(t, nodes)
 
 	var fieldErr *cloudAgentFieldArgumentError
-	_, err := applyCloudAgentArrangeNodes(s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
+	_, err := applyCloudAgentArrangeNodes(s, s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
 		"snapshotHash": creationHash(doc),
 		"nodeIds":      []any{"text-1", "missing"},
 	}), mustRuntimePolicy(t, s))
@@ -292,7 +292,7 @@ func TestCloudAgentArrangeNodesRejectsEmptyGroupsAndHandlesNoConnections(t *test
 	policy := mustRuntimePolicy(t, s)
 
 	var fieldErr *cloudAgentFieldArgumentError
-	_, err := applyCloudAgentArrangeNodes(s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
+	_, err := applyCloudAgentArrangeNodes(s, s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
 		"snapshotHash": creationHash(doc),
 		"groups":       []any{map[string]any{"label": "空组", "nodeIds": []any{}}},
 	}), policy)
@@ -300,7 +300,7 @@ func TestCloudAgentArrangeNodesRejectsEmptyGroupsAndHandlesNoConnections(t *test
 		t.Fatalf("空分组应按 groups/invalid_value 归类：%v", err)
 	}
 
-	result, err := applyCloudAgentArrangeNodes(s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
+	result, err := applyCloudAgentArrangeNodes(s, s.repo, "user", "layout-canvas", arrangeCall(t, map[string]any{
 		"snapshotHash": creationHash(doc),
 		"mode":         "auto",
 	}), policy)

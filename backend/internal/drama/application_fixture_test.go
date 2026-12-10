@@ -13,6 +13,7 @@ import (
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/skills"
 	"yingce/backend/internal/timeline"
 )
 
@@ -44,7 +45,7 @@ func newFixtureRuntime(t *testing.T, fake *fakeDramaBackend) *runtimeFixture {
 	worker := &fixtureWorker{wake: make(chan struct{}, 1)}
 	runtime, err := NewRuntime(Dependencies{
 		Store: &runtimeFixtureStore{repo: repo}, Coordinator: fixtureCoordinator{}, Worker: worker,
-		Models: fixtureModels{repo: repo}, DeleteProject: func(user, id string) error { return fmt.Errorf("fixture deletion is not configured") },
+		Models: fixtureModels{repo: repo, skills: skills.New(repo, t.TempDir(), nil)}, DeleteProject: func(user, id string) error { return fmt.Errorf("fixture deletion is not configured") },
 		Jobs: JobPorts{Tasks: jobs, Media: jobs, Canvas: jobs, Tails: jobs}, PlatformTasks: jobs,
 	})
 	if err != nil {

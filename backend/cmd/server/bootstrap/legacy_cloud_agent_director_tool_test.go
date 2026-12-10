@@ -56,7 +56,7 @@ func directorFixture(t *testing.T, permission string, payload string, call cloud
 	_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 	if (stringValue(args["action"]) == "apply_patch" || stringValue(args["action"]) == "preview") && (stringValue(args["sceneId"]) != "" || stringValue(args["nodeId"]) != "") {
 		read := directorTestCall("director-fixture-read", map[string]any{"action": "read", "sceneId": args["sceneId"], "nodeId": args["nodeId"]})
-		result, err := cloudAgentReadDirector(s.repo, run.UserID, &state, read)
+		result, err := cloudAgentReadDirector(s.repo, run.UserID, &state, read, s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -316,7 +316,7 @@ func TestDirectorCatalogTravelApprovalAndReadBack(t *testing.T) {
 		t.Fatalf("markers changed during Agent patch: %#v", scene["markers"])
 	}
 
-	readBackRaw, err := cloudAgentDirectorRead(s.repo, "user", run.CanvasID, sceneReadCall)
+	readBackRaw, err := cloudAgentDirectorRead(s.repo, "user", run.CanvasID, sceneReadCall, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +533,7 @@ func TestDirectorPathReadApprovalAndReadBack(t *testing.T) {
 		t.Fatalf("path timing was not persisted: %#v", motionPath)
 	}
 
-	readBackRaw, err := cloudAgentDirectorRead(s.repo, "user", run.CanvasID, directorTestCall("director-path-read-back", map[string]any{"action": "read", "sceneId": "scene"}))
+	readBackRaw, err := cloudAgentDirectorRead(s.repo, "user", run.CanvasID, directorTestCall("director-path-read-back", map[string]any{"action": "read", "sceneId": "scene"}), s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -907,7 +907,7 @@ func TestDirectorPreviewThroughPiToolAdvance(t *testing.T) {
 	updateAppCanvasDoc(t, db, canvas, directorSceneDocument(t))
 	_, state := reloadPiRun(t, s, run.ID)
 	read := directorTestCall("pi-scene-read", map[string]any{"action": "read", "nodeId": "shot-node"})
-	readResult, readErr := cloudAgentReadDirector(s.repo, "user", state, read)
+	readResult, readErr := cloudAgentReadDirector(s.repo, "user", state, read, s)
 	if readErr != nil {
 		t.Fatal(readErr)
 	}

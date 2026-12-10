@@ -364,6 +364,7 @@ func TestCloudAgentNodeModelApprovalRecovery(t *testing.T) {
 					}
 				}
 				restarted := New(s.repo, s.dataDir)
+				prepareAgentTestHost(t, restarted)
 				restarted.mediaBatchClosed = true
 				run, state = agentMediaBatchState(t, restarted, run.ID)
 				if err := restarted.executeCloudAgentToolCall(run, &state); err != nil {
@@ -391,7 +392,7 @@ func TestCloudAgentNodeModelCommandBatchRollback(t *testing.T) {
 	before := canvasPayloadJSON(t, s)
 	models := newCloudAgentNodeModels(s, s.repo, "user")
 	policy, _ := s.Platform().RuntimePolicy()
-	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Models: models}); err == nil {
+	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy, service: s}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Models: models}); err == nil {
 		t.Fatal("批量写入接受了伪造句柄")
 	}
 	if canvasPayloadJSON(t, s) != before {
@@ -434,7 +435,7 @@ func TestCloudAgentNodeModelOpsBatchRollback(t *testing.T) {
 	before := canvasPayloadJSON(t, s)
 	policy, _ := s.Platform().RuntimePolicy()
 	models := newCloudAgentNodeModels(s, s.repo, "user")
-	if _, err := applyCloudAgentCanvasWithModels(s.repo, "user", "agent-canvas", call, policy, models); err == nil {
+	if _, err := applyCloudAgentCanvasWithModels(s, s.repo, "user", "agent-canvas", call, policy, models); err == nil {
 		t.Fatal("批次接受了伪造模型选择")
 	}
 	if canvasPayloadJSON(t, s) != before {

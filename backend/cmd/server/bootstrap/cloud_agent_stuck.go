@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"log/slog"
+	"math"
 	"time"
 	"yingce/backend/internal/agent/runlife"
 	agentscheduler "yingce/backend/internal/agent/scheduler"
@@ -70,7 +71,7 @@ func (s *Host) dispatchAgentConversation(userID, conversationID string) (bool, e
 }
 
 func (s *Host) recoverAgentMessageClaim(row model.AgentQueuedMessage, cause error) error {
-	return s.AgentMessageRuntime.RecoverClaim(row, cause)
+	return s.AgentMessageRuntime.RecoverClaim(row, step17AgentMessageError(cause))
 }
 
 func (s *Host) pauseAgentMessagesForStop(userID string, run *model.CloudAgentExecution) (*model.CloudAgentExecution, error) {
@@ -120,6 +121,7 @@ func decodeCloudAgentQuery[T any](raw json.RawMessage) (any, error) {
 	if _, multi := fields["groups"]; !multi {
 		var result T
 		err = json.Unmarshal(raw, &result)
+		normalizeCloudAgentModelQuery(any(&result))
 		return &result, err
 	}
 	var result map[string]any
@@ -137,6 +139,7 @@ func decodeCloudAgentQuery[T any](raw json.RawMessage) (any, error) {
 			Group, RowCount int
 			RowIDs          []string `json:"rowIds"`
 			Catalog         T
+			Quote           *legacyStoryboardGroupQuote `json:"quote"`
 		}
 		if err = json.Unmarshal(body, &group); err != nil {
 			return nil, err
@@ -144,7 +147,14 @@ func decodeCloudAgentQuery[T any](raw json.RawMessage) (any, error) {
 		if err = json.Unmarshal(body, &encoded); err != nil {
 			return nil, err
 		}
+		normalizeCloudAgentModelQuery(any(&encoded.Catalog))
 		group["group"], group["rowCount"], group["rowIds"], group["catalog"] = encoded.Group, encoded.RowCount, encoded.RowIDs, &encoded.Catalog
+		if specs, ok := group["resolvedSpecs"].(map[string]any); ok {
+			group["resolvedSpecs"] = legacyIntegralNumbers(specs)
+		}
+		if encoded.Quote != nil {
+			group["quote"] = encoded.Quote.compatibilityValue()
+		}
 		values = append(values, group)
 	}
 	result["groups"] = values
@@ -165,4 +175,78 @@ func decodeCloudAgentQuery[T any](raw json.RawMessage) (any, error) {
 		}
 	}
 	return result, nil
+}
+
+// normalizeCloudAgentModelQuery restores the typed detail fields that the
+// historical query projection returned before the domain port switched to
+// json.RawMessage.
+func normalizeCloudAgentModelQuery(value any) {
+	result, ok := value.(*cloudAgentModelQueryResult)
+	if !ok || result == nil {
+		return
+	}
+	for index := range result.Models {
+		detail := result.Models[index].Details
+		if detail == nil {
+			continue
+		}
+		for _, combination := range detail.BillableCombinations {
+			selector, ok := combination["selector"].(map[string]any)
+			if !ok {
+				continue
+			}
+			typed := make(map[string]string, len(selector))
+			for key, item := range selector {
+				if text, ok := item.(string); ok {
+					typed[key] = text
+				}
+			}
+			combination["selector"] = typed
+		}
+	}
+}
+
+// legacyIntegralNumbers restores the concrete number types that the historical
+// query projection used before the domain port switched to json.RawMessage.
+func legacyIntegralNumbers(value any) any {
+	switch item := value.(type) {
+	case map[string]any:
+		for key, field := range item {
+			item[key] = legacyIntegralNumbers(field)
+		}
+		return item
+	case []any:
+		for index, field := range item {
+			item[index] = legacyIntegralNumbers(field)
+		}
+		return item
+	case float64:
+		if item == math.Trunc(item) && item >= math.MinInt32 && item <= math.MaxInt32 {
+			return int(item)
+		}
+		return item
+	}
+	return value
+}
+
+type legacyStoryboardGroupQuote struct {
+	RowCount int  `json:"rowCount"`
+	Complete bool `json:"complete"`
+	Quotes   []struct {
+		SelectionID        string `json:"selectionId"`
+		RowCount           int    `json:"rowCount"`
+		AmountMicrocredits int64  `json:"amountMicrocredits"`
+		Estimated          bool   `json:"estimated"`
+	} `json:"quotes"`
+}
+
+func (quote legacyStoryboardGroupQuote) compatibilityValue() map[string]any {
+	values := make([]map[string]any, 0, len(quote.Quotes))
+	for _, item := range quote.Quotes {
+		values = append(values, map[string]any{
+			"selectionId": item.SelectionID, "rowCount": item.RowCount,
+			"amountMicrocredits": item.AmountMicrocredits, "estimated": item.Estimated,
+		})
+	}
+	return map[string]any{"rowCount": quote.RowCount, "complete": quote.Complete, "quotes": values}
 }

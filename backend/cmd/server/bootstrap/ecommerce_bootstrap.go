@@ -153,9 +153,13 @@ func ecommerceAgentDependencies(svc *Host, creative func() *ecommerceagent.Creat
 			}
 			return svc.BillingApplication.MarkBillingRunning(id)
 		},
-		RegisterActiveTask:   svc.RegisterActiveTask,
-		UnregisterActiveTask: svc.UnregisterActiveTask,
-		CancelActiveTask:     svc.CancelActiveTask,
+		// TaskApplication is installed after ecommerce. Resolve the shared owner
+		// when invoked; a promoted method value here captures its current nil pointer.
+		RegisterActiveTask: func(id string, cancel context.CancelFunc) {
+			svc.TaskApplication.RegisterActiveTask(id, cancel)
+		},
+		UnregisterActiveTask: func(id string) { svc.TaskApplication.UnregisterActiveTask(id) },
+		CancelActiveTask:     func(id string) { svc.TaskApplication.CancelActiveTask(id) },
 		TaskPrincipal: func(userID string) (identity.Principal, error) {
 			principal, err := svc.TaskPrincipal(userID)
 			switch {

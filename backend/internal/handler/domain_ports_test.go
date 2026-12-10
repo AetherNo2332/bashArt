@@ -52,10 +52,18 @@ func testCanvasAPIPorts(t *testing.T, db *gorm.DB, svc *bootstrap.Host, dataDirs
 	catalog := skills.New(repo, dataDir, nil)
 	promptCatalog := prompts.New(repo, promptAuditGate{audit: channeladmin.New(repo, channeladmin.Deps{})})
 	execution := agentTestExecutionAdapter{Host: svc}
+	ecommercePorts, resourcePorts := testStep13HTTPPorts(svc)
 	return CanvasAPIPorts{
 		Admin:     testStep14HTTPPorts(svc),
 		Final:     testStep15HTTPPorts(svc),
-		Shortplay: svc.ShortplayService, Diagnostics: svc.DiagnosticService,
+		Ecommerce: ecommercePorts, Resources: resourcePorts,
+		Announcement: AnnouncementPorts{Identity: svc, Announcements: svc.AnnouncementSupport},
+		Feedback:     FeedbackPorts{Identity: svc, Feedback: svc.FeedbackSupport},
+		Referral:     ReferralPorts{Identity: svc, Referral: svc.ReferralSupport},
+		Finance:      newFinanceTestPorts(svc),
+		Ark:          ArkPorts{Identity: svc, Overview: svc.ArkRuntime, Groups: svc.ArkRuntime, Assets: svc.ArkRuntime, Sessions: svc.ArkRuntime, AdminGroups: svc.ArkRuntime, Review: svc.ArkRuntime, Settings: svc.ArkRuntime},
+		Payment:      PaymentPorts{Identity: svc, Payments: svc.PaymentApplication},
+		Shortplay:    svc.ShortplayService, Diagnostics: svc.DiagnosticService,
 		Agent:          AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: toolCatalog.Count(), SupportedToolNames: toolCatalog.SupportedToolNames()},
 		TaskRead:       TaskReadPorts{Identity: svc, Media: svc},
 		TaskWrite:      testTaskWritePorts(svc),

@@ -11,6 +11,7 @@ import (
 
 func TestAgentContextIsolation(t *testing.T) {
 	s, db := agentRunFixture(t)
+	attachDramaIntegrationRuntime(t, s)
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "context-canvas-b", UserID: "user"}, `{"nodes":[]}`)
 	for _, row := range []any{
 		&model.Project{ID: "context-drama", UserID: "user", Name: "Context drama", Status: model.ProjectStatusActive},

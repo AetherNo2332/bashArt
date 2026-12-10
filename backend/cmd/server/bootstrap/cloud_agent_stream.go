@@ -477,14 +477,14 @@ func cloudAgentReadStoryboardTool(repo *repository.Repository, userID string, st
 }
 func agentBusinessRead(s *Host, repo *repository.Repository) (runops.BusinessReadPort, error) {
 	if s == nil || repo == nil || s.AgentBusinessReadForStore == nil {
-		return nil, runops.ErrUnavailable
+		return nil, fmt.Errorf("agent business read binding: %w", runops.ErrUnavailable)
 	}
 	port, err := s.AgentBusinessReadForStore(repo)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("agent business read factory: %w", err)
 	}
 	if nilReadPort(port) {
-		return nil, runops.ErrUnavailable
+		return nil, fmt.Errorf("agent business read factory returned nil: %w", runops.ErrUnavailable)
 	}
 	return port, nil
 }

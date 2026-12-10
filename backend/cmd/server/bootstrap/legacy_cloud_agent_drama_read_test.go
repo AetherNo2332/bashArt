@@ -16,6 +16,7 @@ import (
 func dramaReadFixture(t *testing.T) (*Host, *gorm.DB, AgentBusinessScope) {
 	t.Helper()
 	s, db, _, _ := creationTestService(t)
+	attachDramaIntegrationRuntime(t, s)
 	scope := AgentBusinessScope{Type: "drama", ID: "drama-project"}
 	for _, row := range []any{
 		&model.Project{ID: scope.ID, UserID: "user", Name: "短剧项目", Status: model.ProjectStatusActive},

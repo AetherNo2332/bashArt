@@ -27,7 +27,7 @@ func TestAgentResourceScope(t *testing.T) {
 		}
 	}
 	t.Run("task from another business with the same object ID", func(t *testing.T) {
-		if _, err := cloudAgentReadTask(s.repo, "user", &state, piAgentTestCall("task", "task_get", `{"taskId":"private-task"}`)); err == nil {
+		if _, err := cloudAgentReadTask(s.repo, "user", &state, piAgentTestCall("task", "task_get", `{"taskId":"private-task"}`), s); err == nil {
 			t.Fatal("object ID equality granted access to an unrelated task")
 		}
 	})
@@ -68,7 +68,7 @@ func TestAgentResourceScope(t *testing.T) {
 		if err := db.Create(&model.CanvasTaskBinding{TaskID: bound.ID, OwnerID: "user", CanvasID: req.CanvasID}).Error; err != nil {
 			t.Fatal(err)
 		}
-		value, err := cloudAgentReadTask(s.repo, "user", &state, piAgentTestCall("task", "task_get", `{"taskId":"bound-task"}`))
+		value, err := cloudAgentReadTask(s.repo, "user", &state, piAgentTestCall("task", "task_get", `{"taskId":"bound-task"}`), s)
 		raw, _ = json.Marshal(value)
 		if err != nil || !strings.Contains(string(raw), "BOUND_TASK") {
 			t.Fatalf("bound task visibility: %s %v", raw, err)

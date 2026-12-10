@@ -191,6 +191,13 @@ func (s *Host) fillCloudAgentMediaSnapshotHash(userID, canvasID string, a *cloud
 
 // Called inside the same transaction as the task, charge reservation and Agent checkpoint.
 func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID string, plan *cloudAgentMediaPlan, task *model.Task, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) error {
+	_, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
+	if err != nil {
+		return err
+	}
+	if err := canvasruntime.ValidateCloudAgentReferenceMigration(doc); err != nil {
+		return err
+	}
 	if plan == nil || plan.service == nil || plan.service.AgentMediaForStore == nil {
 		return mediaflow.ErrUnavailable
 	}

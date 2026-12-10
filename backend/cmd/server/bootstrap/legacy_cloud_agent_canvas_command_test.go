@@ -143,7 +143,7 @@ func TestCanvasCommandNewAllocatesScopedIDAndCounter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection}); err != nil {
+	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy, service: s}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection}); err != nil {
 		t.Fatal(err)
 	}
 	persisted, _ := canvasCommandReload(t, s)
@@ -160,7 +160,7 @@ func TestCanvasCommandEditLockAndStaleSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := canvasCommandCall(t, "edit ./submap-1/text-1/content.txt 新正文", hash)
-	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection}); err != nil {
+	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy, service: s}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection}); err != nil {
 		t.Fatal(err)
 	}
 	doc, hash := canvasCommandReload(t, s)
@@ -228,7 +228,7 @@ func TestCanvasCommandDupSubmapRemapsInternalReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection}); err != nil {
+	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy, service: s}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection}); err != nil {
 		t.Fatal(err)
 	}
 	persisted, _ := canvasCommandReload(t, s)
@@ -281,7 +281,7 @@ func TestCanvasCommandCrossEndEditKeepsUserShot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", agentCall, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Ledger: agentLedger}); err == nil {
+	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", agentCall, canvasDocumentWriter{policy: policy, service: s}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Ledger: agentLedger}); err == nil {
 		t.Fatal("用户已改镜头 B 后，Agent 旧账本必须冲突")
 	}
 	freshDoc, _ := canvasCommandReload(t, s)
@@ -299,7 +299,7 @@ func TestCanvasCommandCrossEndEditKeepsUserShot(t *testing.T) {
 	}
 	freshLedger := &canvasruntime.CanvasReadLedger{Version: canvasruntime.CloudAgentReadFreshnessVersion, Revision: canvas.Revision}
 	retry := canvasCommandCall(t, "edit ./submap-1/text-1/content.txt Agent 改镜头A", "")
-	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", retry, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Ledger: freshLedger}); err != nil {
+	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", retry, canvasDocumentWriter{policy: policy, service: s}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Ledger: freshLedger}); err != nil {
 		t.Fatal(err)
 	}
 	finalDoc, finalHash := canvasCommandReload(t, s)
@@ -310,7 +310,7 @@ func TestCanvasCommandCrossEndEditKeepsUserShot(t *testing.T) {
 		t.Fatalf("Agent 写入不得覆盖镜头 B：%q", got)
 	}
 	// 重放沿用同一份账本：画布 revision 已推进，账本失效，不得二次写入。
-	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", retry, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Ledger: freshLedger}); err == nil {
+	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", retry, canvasDocumentWriter{policy: policy, service: s}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Ledger: freshLedger}); err == nil {
 		t.Fatal("同一账本重放必须按陈旧读取拒绝")
 	}
 	replayedDoc, replayedHash := canvasCommandReload(t, s)
@@ -376,10 +376,10 @@ func TestCanvasCommandApprovalReplayAndReadOnlyRejection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", resolved, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Ledger: approvalLedger}); err != nil {
+	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", resolved, canvasDocumentWriter{policy: policy, service: s}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Ledger: approvalLedger}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", resolved, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Ledger: approvalLedger}); err == nil {
+	if _, err := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(s.repo, "user", "agent-canvas", resolved, canvasDocumentWriter{policy: policy, service: s}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection, Ledger: approvalLedger}); err == nil {
 		t.Fatal("同一账本重放必须按陈旧读取拒绝")
 	}
 	state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: "agent-canvas", PermissionMode: "request_approval"}}
@@ -452,7 +452,7 @@ func TestCanvasCommandRollsBackWhenRecorderFails(t *testing.T) {
 	recorderErr := errors.New("injected command recorder failure")
 	failRecorder := func(*repository.Repository, cloudAgentMutationInput) error { return recorderErr }
 	err = s.repo.MutateCloudAgent("user", run.ID, run.Revision, func(_ *model.CloudAgentExecution, repo *repository.Repository) error {
-		_, writeErr := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection}, failRecorder)
+		_, writeErr := canvasruntime.ApplyCloudAgentCanvasCommandWithContext(repo, "user", "agent-canvas", call, canvasDocumentWriter{policy: policy, service: s}, &cloudAgentCanvasWriteContext{NewFieldProjection: (&canvasCommandAdapter{service: s}).receiptProjection}, failRecorder)
 		return writeErr
 	})
 	if !errors.Is(err, recorderErr) {

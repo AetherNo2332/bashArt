@@ -38,7 +38,7 @@ func workspaceHTTPFixture(t *testing.T) (func(string, string, string, bool) *htt
 		t.Fatal(err)
 	}
 	for _, row := range []any{
-		&model.User{ID: "workspace-user", Username: "workspace-user", Status: model.UserStatusActive},
+		&model.User{ID: "workspace-user", Username: "workspace-user", Role: model.UserRoleUser, Status: model.UserStatusActive},
 		&model.AuthSession{ID: "workspace-session", UserID: "workspace-user", TokenHash: auth.HashToken("token"), ExpiresAt: time.Now().Add(time.Hour)},
 		&model.SystemSetting{Key: "feature_availability", ValueJSON: `{}`},
 	} {

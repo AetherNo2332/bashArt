@@ -71,7 +71,7 @@ func TestCloudAgentDirectorApplyPatchReturnsReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, result, err := applyCloudAgentDirectorMutation(s.repo, run.UserID, run.CanvasID, run.ID, call, policy, nil); err != nil {
+	if _, result, err := applyCloudAgentDirectorMutation(s.repo, run.UserID, run.CanvasID, run.ID, call, policy, nil, s); err != nil {
 		t.Fatal(err)
 	} else {
 		fields := result.(map[string]any)

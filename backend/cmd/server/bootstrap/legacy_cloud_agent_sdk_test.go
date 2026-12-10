@@ -96,6 +96,7 @@ func TestAgentSDKSharedContractFixtures(t *testing.T) {
 
 func TestAgentSDKDramaUsesRealProjectWithoutCanvas(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
+	attachDramaIntegrationRuntime(t, s)
 	for _, row := range []any{
 		&model.Project{ID: "drama-project", UserID: "user", Name: "SDK drama", Status: model.ProjectStatusActive},
 		&model.DramaProduction{ProjectID: "drama-project", UserID: "user", Status: "paused", Stage: "script"},
@@ -130,7 +131,7 @@ func TestAgentSDKDramaUsesRealProjectWithoutCanvas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cloudAgentReadTool(s.repo, "user", &state, piAgentTestCall("read-own-task", "task_get", `{"taskId":"`+run.ID+`"}`)); err != nil {
+	if _, err := cloudAgentReadTool(s.repo, "user", &state, piAgentTestCall("read-own-task", "task_get", `{"taskId":"`+run.ID+`"}`), s); err != nil {
 		t.Fatalf("drama could not read its existing platform task: %v", err)
 	}
 	for _, name := range cloudAgentToolNames(state.Canonical.Tools) {

@@ -9,11 +9,14 @@ import (
 )
 
 func cloudAgentMediaVersionTargetIssue(repo *repository.Repository, userID, canvasID string, node map[string]any, args MediaDependencyInput) (string, string) {
+	if args.NodeID == "" {
+		args.NodeID = stringValue(node["id"])
+	}
 	if stringValue(node["type"]) != args.Mode {
 		return "target_type_mismatch", "目标节点类型与生成模式不匹配"
 	}
 	scope, err := mediaversions.ScopeForNode(repo, userID, canvasID, args.NodeID)
-	if err != nil && repo.IsMissing(err) && args.Intent != "new_version" {
+	if err != nil && (repo.IsMissing(err) || errors.Is(err, mediaversions.ErrScopeNotInitialized)) && args.Intent != "new_version" {
 		scope, err = mediaversions.Scope{OwnerID: userID, CanvasID: canvasID, NodeID: args.NodeID}, nil
 	}
 	if err == nil {

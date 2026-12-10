@@ -3,12 +3,14 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"sync"
 	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/authz"
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/identity"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -72,11 +74,11 @@ func step17CanvasPrincipal(ctx context.Context, tx *repository.Repository, owner
 	}
 	facts, err := modelaccess.AccountFacts(user, modelaccess.DefaultCapabilities())
 	if err != nil {
-		return identity.Principal{}, err
+		return identity.Principal{}, step17CanvasPrincipalError(err)
 	}
 	principal, err := authz.NewFactory().User(facts)
 	if err != nil {
-		return identity.Principal{}, err
+		return identity.Principal{}, step17CanvasPrincipalError(err)
 	}
 	authorizer, err := canvasadapter.NewAuthorizer(canvasadapter.AuthorizerOptions{Repository: tx})
 	if err != nil {
@@ -84,6 +86,13 @@ func step17CanvasPrincipal(ctx context.Context, tx *repository.Repository, owner
 	}
 	_, err = authorizer.Authorize(ctx, principal, requested, identity.ResourceRef{Kind: canvasadapter.KindCanvas, ID: canvasID})
 	return principal, err
+}
+
+func step17CanvasPrincipalError(err error) error {
+	if errors.Is(err, modelaccess.ErrAccountRequired) || errors.Is(err, modelaccess.ErrUnsupportedRole) || errors.Is(err, authz.ErrInvalidUserFacts) || errors.Is(err, authz.ErrAccountNotActive) {
+		return kernel.WrapAppError(403, "当前账号无法访问画布", err)
+	}
+	return err
 }
 
 func step17CanvasSnapshot(row *model.CanvasProject, raw json.RawMessage) canvasapp.AgentDocumentSnapshot {

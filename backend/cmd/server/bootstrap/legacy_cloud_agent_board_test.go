@@ -34,11 +34,11 @@ func TestCloudAgentBuildBoardUsesExistingKeyframesAndAssetsForNewVideos(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := applyCloudAgentBuildBoard(s.repo, "user", "agent-canvas", call, policy)
+	result, err := applyCloudAgentBuildBoard(s, s.repo, "user", "agent-canvas", call, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := result.(map[string]any)["rows"].([]map[string]any)
+	rows := creationMaps(result.(map[string]any)["rows"])
 	if len(rows) != 1 || stringValue(rows[0]["keyframeNodeId"]) != "hero" {
 		t.Fatalf("board receipt omitted existing keyframe: %+v", rows)
 	}
@@ -65,11 +65,11 @@ func TestCloudAgentBuildBoardUsesExistingKeyframesAndAssetsForNewVideos(t *testi
 	args["snapshotHash"] = cloudAgentCanvasHash(after)
 	encoded, _ = json.Marshal(args)
 	call.Function.Arguments = string(encoded)
-	repeated, err := applyCloudAgentBuildBoard(s.repo, "user", "agent-canvas", call, policy)
+	repeated, err := applyCloudAgentBuildBoard(s, s.repo, "user", "agent-canvas", call, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	repeatedRows := repeated.(map[string]any)["rows"].([]map[string]any)
+	repeatedRows := creationMaps(repeated.(map[string]any)["rows"])
 	if len(repeatedRows) != 1 || repeatedRows[0]["keyframeNodeId"] != "hero" || repeatedRows[0]["videoNodeId"] != videoID {
 		t.Fatalf("replayed board receipt lost output identities: %+v", repeatedRows)
 	}

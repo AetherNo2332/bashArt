@@ -121,6 +121,9 @@ func (h *step16ProviderTestExecution) ValidateCapabilityAndAssets(_ context.Cont
 		}
 	}
 	if h.svc.ArkRuntime == nil {
+		if input.Mode == "text" {
+			return nil
+		}
 		return generation.ErrExecutionUnavailable
 	}
 	return h.svc.ArkRuntime.ValidateArkPortraitReferences(user, input)

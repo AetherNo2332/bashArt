@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/database"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -58,6 +59,12 @@ func newRunSkillSelectionService(t *testing.T) (*Host, *gorm.DB) {
 	if err := db.AutoMigrate(databaseModelsForSkillSelection()...); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.AutoMigrate(database.Models()...); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.TaskControlBinding{}); err != nil {
+		t.Fatal(err)
+	}
 	if selectionDataDir == "" {
 		selectionDataDir = t.TempDir()
 		t.Cleanup(func() { selectionDataDir = "" })
@@ -66,6 +73,7 @@ func newRunSkillSelectionService(t *testing.T) (*Host, *gorm.DB) {
 	// installation of unrelated official provider archives.
 	svc := &Host{repo: repository.New(db), dataDir: selectionDataDir}
 	injectSettingsMigrationTestRuntime(t, svc)
+	injectAgentRunTestOwners(t, svc)
 	return svc, db
 }
 

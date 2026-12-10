@@ -247,11 +247,11 @@ func TestAgentCallLimitsReadBudgetCoversCachedAndUncachedTools(t *testing.T) {
 				if tool == "canvas_get_state" {
 					args = fmt.Sprintf(`{"offset":%d}`, index)
 				}
-				if _, err := cloudAgentReadToolCached(s.repo, "user", state, piAgentTestCall(fmt.Sprint(index), tool, args)); err != nil {
+				if _, err := cloudAgentReadToolCached(s.repo, "user", state, piAgentTestCall(fmt.Sprint(index), tool, args), s); err != nil {
 					t.Fatal(err)
 				}
 			}
-			_, err := cloudAgentReadToolCached(s.repo, "user", state, piAgentTestCall("over", tool, `{}`))
+			_, err := cloudAgentReadToolCached(s.repo, "user", state, piAgentTestCall("over", tool, `{}`), s)
 			var budgetErr *cloudAgentReadLoopError
 			if !errors.As(err, &budgetErr) || !budgetErr.Budget || state.ReadToolCalls != 2 {
 				t.Fatalf("configured read budget not enforced: count=%d err=%v", state.ReadToolCalls, err)

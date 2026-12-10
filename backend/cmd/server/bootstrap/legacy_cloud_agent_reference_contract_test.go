@@ -388,7 +388,7 @@ func TestAgentRejectsLegacyConnectionOperations(t *testing.T) {
 		call.Function.Name = "canvas_apply_ops"
 		call.Function.Arguments = fmt.Sprintf(`{"ops":[{"type":%q,"id":"edge","fromNodeId":"cat","toNodeId":"blank-video"}]}`, legacy)
 		// 真实执行入口。
-		if _, err := applyCloudAgentCanvas(s.repo, "user", "agent-canvas", call, policy); err != nil {
+		if _, err := applyCloudAgentCanvas(s, s.repo, "user", "agent-canvas", call, policy); err != nil {
 			agentAssertConnectionOpsDisabled(t, err)
 		} else {
 			t.Fatalf("执行入口接受了旧连线操作 %s", legacy)
@@ -416,7 +416,7 @@ func TestAgentRejectsLegacyConnectionOperations(t *testing.T) {
 		raw, _ := json.Marshal(map[string]any{"snapshotHash": cloudAgentCanvasHash(doc), "ops": []map[string]any{{"type": "update_node", "id": "cat", "patch": patch}}})
 		call := cloudAgentCall{ID: "bypass-call"}
 		call.Function.Name, call.Function.Arguments = "canvas_apply_ops", string(raw)
-		if _, err := applyCloudAgentCanvas(s.repo, "user", "agent-canvas", call, policy); err == nil {
+		if _, err := applyCloudAgentCanvas(s, s.repo, "user", "agent-canvas", call, policy); err == nil {
 			t.Fatalf("通用 patch 绕过字段未被拒绝：%v", patch)
 		}
 	}
@@ -472,7 +472,7 @@ func TestAgentReferenceContractSnapshotDrift(t *testing.T) {
 	call := cloudAgentCall{ID: "mixed-call"}
 	call.Function.Name = "canvas_apply_ops"
 	call.Function.Arguments = `{"ops":[{"type":"update_node","id":"cat","patch":{"title":"改名未生效"}},{"type":"connect_nodes","id":"edge","fromNodeId":"cat","toNodeId":"hero"}]}`
-	if _, err := applyCloudAgentCanvas(s.repo, "user", "agent-canvas", call, policy); err != nil {
+	if _, err := applyCloudAgentCanvas(s, s.repo, "user", "agent-canvas", call, policy); err != nil {
 		agentAssertConnectionOpsDisabled(t, err)
 	} else {
 		t.Fatal("执行入口接受了混有旧连线操作的批次")
@@ -600,7 +600,7 @@ func TestAgentLegacyCanvasRequiresMigration(t *testing.T) {
 	} else {
 		t.Fatal("审批预览接受了历史画布上的引用字段写入")
 	}
-	if _, err := applyCloudAgentCanvas(s.repo, "user", "agent-canvas", call, policy); err != nil {
+	if _, err := applyCloudAgentCanvas(s, s.repo, "user", "agent-canvas", call, policy); err != nil {
 		agentAssertMigrationRequired(t, err)
 	} else {
 		t.Fatal("真实执行接受了历史画布上的引用字段写入")
@@ -613,7 +613,7 @@ func TestAgentLegacyCanvasRequiresMigration(t *testing.T) {
 	plain := agentCanvasOpsCall(t, "legacy-plain", args.SnapshotHash, []map[string]any{
 		{"type": "update_node", "id": "cat", "patch": map[string]any{"title": "历史画布改名"}},
 	})
-	if _, err := applyCloudAgentCanvas(s.repo, "user", "agent-canvas", plain, policy); err != nil {
+	if _, err := applyCloudAgentCanvas(s, s.repo, "user", "agent-canvas", plain, policy); err != nil {
 		t.Fatalf("历史画布上的普通编辑被过度拦截：%v", err)
 	}
 
@@ -628,7 +628,7 @@ func TestAgentLegacyCanvasRequiresMigration(t *testing.T) {
 	}
 	args.SnapshotHash = cloudAgentCanvasHash(doc)
 	migrated := agentCanvasOpsCall(t, "v1-field", args.SnapshotHash, agentReferenceFieldOps())
-	if _, err := applyCloudAgentCanvas(s.repo, "user", "agent-canvas", migrated, policy); err != nil {
+	if _, err := applyCloudAgentCanvas(s, s.repo, "user", "agent-canvas", migrated, policy); err != nil {
 		t.Fatalf("v1 画布拒绝了同一引用字段操作：%v", err)
 	}
 	after, err := creationDocument(agentCanvasPayload(t, s, "agent-canvas"))

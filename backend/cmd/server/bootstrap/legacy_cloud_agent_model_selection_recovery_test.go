@@ -128,6 +128,7 @@ func TestCloudAgentModelSelectionLegacyFrozenExecution(t *testing.T) {
 			}
 			beforeTasks, beforeOrders := selectionRecoveryMediaCounts(t, db)
 			restarted := New(s.repo, s.dataDir)
+			prepareAgentTestHost(t, restarted)
 			restarted.mediaBatchClosed = true
 			if _, err := restarted.PiAgentSnapshot("user", run.ID, run.LeaseOwner); err == nil {
 				t.Fatal("old selection executor version was resumed under a new tool contract")
@@ -185,6 +186,8 @@ func TestCloudAgentModelSelectionServiceRestart(t *testing.T) {
 						}
 					}
 					restarted := New(s.repo, s.dataDir)
+					prepareAgentTestHost(t, restarted)
+					attachDramaIntegrationRuntime(t, restarted)
 					restarted.mediaBatchClosed = true
 					run, state = agentMediaBatchState(t, restarted, run.ID)
 					if !reflect.DeepEqual(original, cloudAgentSelectionEditRoutes(t, &state, batch)) {

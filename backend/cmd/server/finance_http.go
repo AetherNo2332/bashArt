@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/handler"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
@@ -84,7 +85,7 @@ func financeRepriceRequests(rows []handler.FinanceModelReprice) ([]service.Chann
 			var prices map[string]*int64
 			if len(tier.Prices) != 0 {
 				if err := json.Unmarshal(tier.Prices, &prices); err != nil {
-					return nil, err
+					return nil, kernel.WrapAppError(400, "规格价格必须是整数或 null", err)
 				}
 			}
 			item.PriceTiers = append(item.PriceTiers, service.ChannelModelTierRepriceRequest{ID: tier.ID, PriceVersion: tier.PriceVersion, Prices: prices})

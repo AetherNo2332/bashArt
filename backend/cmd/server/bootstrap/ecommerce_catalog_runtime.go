@@ -32,7 +32,11 @@ type ecommerceCatalogError struct{ cause, target error }
 func (e *ecommerceCatalogError) Error() string { return e.cause.Error() }
 func (e *ecommerceCatalogError) Unwrap() error { return e.cause }
 func (e *ecommerceCatalogError) Is(target error) bool {
-	return target == e.target || (e.target == catalogapp.ErrNotFound && target == ecommerceknowledge.ErrNotFound)
+	if (e.target == catalogapp.ErrNotFound || e.target == ecommerceknowledge.ErrNotFound) &&
+		(target == catalogapp.ErrNotFound || target == ecommerceknowledge.ErrNotFound) {
+		return true
+	}
+	return target == e.target
 }
 func ecommerceCatalogStoreError(err error) error {
 	var target error

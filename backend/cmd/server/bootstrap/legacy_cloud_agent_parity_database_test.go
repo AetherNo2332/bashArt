@@ -86,20 +86,20 @@ func TestAgentParityDatabaseHistoryRedoAndConflict(t *testing.T) {
 	_, _, doc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	before := cloudAgentCanvasHash(doc)
 	call := parityCall("canvas_apply_ops", map[string]any{"ops": []any{map[string]any{"type": "add_node", "id": "note", "nodeType": "text", "content": "Original"}}})
-	if _, err := applyCloudAgentCanvas(s.repo, "user", canvas.ID, call, policy, cloudAgentMutationRecorderForRun(run.ID)); err != nil {
+	if _, err := applyCloudAgentCanvas(s, s.repo, "user", canvas.ID, call, policy, cloudAgentMutationRecorderForRun(run.ID)); err != nil {
 		t.Fatal(err)
 	}
 	_, _, afterDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
 	after := cloudAgentCanvasHash(afterDoc)
 	state := &cloudAgentRuntime{Request: agentTestRequest()}
-	if _, err := applyCloudAgentHistory(s.repo, "other", canvas.ID, run.ID, state, parityCall("canvas_undo", map[string]any{"snapshotHash": after}), policy); err == nil {
+	if _, err := applyCloudAgentHistory(s.repo, "other", canvas.ID, run.ID, state, parityCall("canvas_undo", map[string]any{"snapshotHash": after}), policy, s); err == nil {
 		t.Fatal("foreign undo accepted")
 	}
-	if _, err := applyCloudAgentHistory(s.repo, "user", canvas.ID, run.ID, state, parityCall("canvas_undo", map[string]any{"snapshotHash": "stale"}), policy); err == nil {
+	if _, err := applyCloudAgentHistory(s.repo, "user", canvas.ID, run.ID, state, parityCall("canvas_undo", map[string]any{"snapshotHash": "stale"}), policy, s); err == nil {
 		t.Fatal("stale undo accepted")
 	}
 	for _, step := range []struct{ name, hash, want string }{{"canvas_undo", after, before}, {"canvas_redo", before, after}, {"canvas_undo", after, before}} {
-		result, err := applyCloudAgentHistory(s.repo, "user", canvas.ID, run.ID, state, parityCall(step.name, map[string]any{"snapshotHash": step.hash}), policy)
+		result, err := applyCloudAgentHistory(s.repo, "user", canvas.ID, run.ID, state, parityCall(step.name, map[string]any{"snapshotHash": step.hash}), policy, s)
 		if err != nil {
 			t.Fatal(err)
 		}

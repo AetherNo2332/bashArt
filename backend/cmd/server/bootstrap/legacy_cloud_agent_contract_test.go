@@ -160,7 +160,7 @@ func TestCloudAgentToolsFollowCanvasCapabilityRegistry(t *testing.T) {
 		t.Fatalf("node types differ from registry: %v", got)
 	}
 	patch := ops["patch"].(map[string]any)["properties"].(map[string]any)
-	nodeTypes := cloudAgentNodeTypes()["nodes"].([]map[string]any)
+	nodeTypes := creationMaps(cloudAgentNodeTypes()["nodes"])
 	nodeTypeDefinitions := map[string]map[string]any{}
 	for _, item := range nodeTypes {
 		nodeTypeDefinitions[item["type"].(string)] = item

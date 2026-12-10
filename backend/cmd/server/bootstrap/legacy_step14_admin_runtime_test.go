@@ -23,6 +23,7 @@ import (
 	"yingce/backend/internal/observability"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/skills"
 	"yingce/backend/internal/skills/defaults"
 	"yingce/backend/internal/systeminfo"
 	taskmod "yingce/backend/internal/task"
@@ -552,6 +553,7 @@ var _ health.Store = step14TestAdminHealthStore{}
 func injectAdminAccountsTestRuntime(t *testing.T, svc *Host) *Host {
 
 	t.Helper()
+	injectGroupTestRuntime(t, svc)
 	if svc.BillingApplication == nil {
 		injectFinanceTestRuntime(t, svc)
 	}
@@ -568,6 +570,16 @@ func injectAdminAccountsTestRuntime(t *testing.T, svc *Host) *Host {
 func injectAdminDefaultsTestRuntime(t *testing.T, svc *Host) *Host {
 
 	t.Helper()
+	if svc == nil || svc.repo == nil {
+		t.Fatal("agent defaults fixture requires repository")
+	}
+	if svc.AgentSessionSkills == nil {
+		runtime, err := newStep17SessionSkill(svc.repo, skills.New(svc.repo, svc.dataDir, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.AgentSessionSkills = runtime
+	}
 	store := step14TestAdminDefaultsStore{Repository: svc.repo}
 	domain, err := defaults.New(defaults.Options{Store: store, Transactions: store, Locker: svc.AgentSkillDefaultsLocker(), IndexContextBytes: svc.AdminDefaultSkillIndexBytes, SelectedSkills: svc.AdminSelectedDefaultSkills})
 	if err != nil {
