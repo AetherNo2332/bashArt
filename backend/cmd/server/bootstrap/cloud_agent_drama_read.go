@@ -2,8 +2,11 @@ package bootstrap
 
 import (
 	"encoding/json"
+	"strings"
+	"yingce/backend/internal/agent/checkpointpatch"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	runops "yingce/backend/internal/canvas/agentadapter/runops"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/repository"
 )
 
@@ -96,4 +99,108 @@ func cloudAgentReadTool(repo *repository.Repository, userID string, state *cloud
 	}
 	_, err := runops.DispatchReadTool(routes, call)
 	return actual, err
+}
+
+type cloudAgentPlanItem = canvasruntime.PlanItem
+
+var cloudAgentPendingPlanItems = canvasruntime.PendingPlanItems
+var cloudAgentPlanApprovalPreview = canvasruntime.PlanApprovalPreview
+
+const cloudAgentPlanBlockMarker = "\n\n## 本轮待办清单\n\n"
+const cloudAgentAskUserMaxRounds = 2
+
+func cloudAgentApplyPlanUpdate(state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return nil, err
+	}
+	changes, receipt, err := canvasruntime.PlanUpdateChanges(raw, call)
+	if err != nil {
+		return nil, err
+	}
+	if err := cloudAgentApplyCheckpointChanges(state, changes); err != nil {
+		return nil, err
+	}
+	return canvasRuleResult(receipt, nil)
+}
+func cloudAgentAskUser(call cloudAgentCall) (any, error) {
+	return canvasRuleResult(canvasruntime.AskUser(call))
+}
+func isCloudAgentRuntimeContextMessage(message map[string]any) bool {
+	if stringField(message, "role") != "user" {
+		return false
+	}
+	return stringField(message, cloudAgentContextSourceKey) == "runtime"
+}
+
+func stripCloudAgentPlanBlock(system string) string {
+	if index := strings.Index(system, cloudAgentPlanBlockMarker); index >= 0 {
+		return system[:index]
+	}
+	return system
+}
+
+func stripCloudAgentRuntimeContext(messages []map[string]any) []map[string]any {
+	if len(messages) == 0 || !isCloudAgentRuntimeContextMessage(messages[len(messages)-1]) {
+		return messages
+	}
+	var context cloudAgentRuntimeContext
+	content := strings.TrimPrefix(stringField(messages[len(messages)-1], "content"), cloudAgentRuntimeContextMarker)
+	if json.Unmarshal([]byte(content), &context) != nil || context.Kind != cloudAgentContextPlan {
+		return messages
+	}
+	return messages[:len(messages)-1]
+}
+func attachCloudAgentPlan(canonical *canonicalAgentRequest, plan []cloudAgentPlanItem) {
+	if canonical == nil {
+		return
+	}
+	raw, err := json.Marshal(struct {
+		Canonical canonicalAgentRequest `json:"canonical"`
+	}{*canonical})
+	if err != nil {
+		panic(err)
+	}
+	changes, err := canvasruntime.PlanContext(raw, plan)
+	if err != nil {
+		panic(err)
+	}
+	patched, err := checkpointpatch.Apply(raw, changes)
+	if err != nil {
+		panic(err)
+	}
+	var owned struct {
+		Canonical struct {
+			SystemPrompt string            `json:"systemPrompt"`
+			Messages     []json.RawMessage `json:"messages"`
+		} `json:"canonical"`
+	}
+	if err := json.Unmarshal(patched, &owned); err != nil {
+		panic(err)
+	}
+	canonical.SystemPrompt = owned.Canonical.SystemPrompt
+	canonical.Messages = make([]map[string]any, len(owned.Canonical.Messages))
+	for index, message := range owned.Canonical.Messages {
+		canonical.Messages[index] = contextMetricResult(message, nil)
+	}
+}
+func cloudAgentPlanRequiresFirstApproval(state *cloudAgentRuntime, call cloudAgentCall) bool {
+	if state == nil {
+		return false
+	}
+	return runops.FirstPlanApproval(runops.ToolRouteScope{
+		HasApproval: state.Approval != nil, PlanItems: len(state.Plan),
+		PlanReadOnly: state.Request.ReadOnlyProfile, PermissionMode: state.Request.PermissionMode,
+	}, call)
+}
+func skipRemainingCloudAgentCalls(runID string, state *cloudAgentRuntime) {
+	for index := state.CallIndex; index < len(state.Calls); index++ {
+		cloudAgentToolResult(runID, state, state.Calls[index], map[string]any{"skipped": true}, kernel.BadAuthRequest("本轮已结束（等待用户决定），该调用未执行"))
+	}
+	cloudAgentFlushPendingImages(state)
+}
+func cloudAgentCanonicalWithPlan(state *cloudAgentRuntime) canonicalAgentRequest {
+	canonical := state.Canonical
+	attachCloudAgentPlan(&canonical, state.Plan)
+	return canonical
 }

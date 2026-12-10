@@ -61,11 +61,11 @@ func TestGeneratedAssetBrowserIdentity(t *testing.T) {
 				raw, _ := json.Marshal(doc)
 				canvas := model.CanvasProject{ID: "image-canvas", UserID: task.UserID, Title: "画布"}
 				seedAppCanvasDoc(t, db, &canvas, string(raw))
-				policy, err := s.Platform().RuntimePolicy()
-				if err != nil {
-					t.Fatal(err)
+				runtime, runtimeErr := s.AgentMediaForStore(s.repo)
+				if runtimeErr != nil {
+					t.Fatal(runtimeErr)
 				}
-				if _, err := completeCloudAgentMediaNode(s.repo, task.UserID, canvas.ID, "image-node", completed, policy); err != nil {
+				if _, err := completeCloudAgentMediaNode(runtime, task.UserID, canvas.ID, "image-node", completed); err != nil {
 					t.Fatal(err)
 				}
 				written, err := s.repo.CanvasProjectForUser(task.UserID, canvas.ID)

@@ -552,7 +552,12 @@ func (s *Host) prepareCanvasOpApproval(run, current *model.CloudAgentExecution, 
 	if run == nil || current == nil {
 		return runops.ErrUnavailable
 	}
-	session, _, _, err := s.canvasFacadeSession(repo, run.UserID, state, call, policy, run.ID)
+	session, _, _, err := s.canvasFacadeSession(run.UserID, state, call, policy, cloudAgentFacadeStoreFunc(func(scope runops.FacadeScope, owned *runops.FacadeState) (runops.FacadePorts, error) {
+		if s.AgentCanvasFacadeForStore == nil {
+			return runops.FacadePorts{}, runops.ErrUnavailable
+		}
+		return s.AgentCanvasFacadeForStore(repo, scope, owned)
+	}), run.ID)
 	if err != nil {
 		return err
 	}

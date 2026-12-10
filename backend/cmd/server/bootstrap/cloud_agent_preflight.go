@@ -296,7 +296,13 @@ func cloudAgentCanvasCommandRunCompiledOutcomes(repo *repository.Repository, use
 	if state == nil || state.Request.CanvasID != canvasID {
 		return nil, nil, runops.ErrUnavailable
 	}
-	session, owned, before, err := firstService(services...).canvasFacadeSession(repo, userID, state, call, policy)
+	svc := firstService(services...)
+	session, owned, before, err := svc.canvasFacadeSession(userID, state, call, policy, cloudAgentFacadeStoreFunc(func(scope runops.FacadeScope, owned *runops.FacadeState) (runops.FacadePorts, error) {
+		if svc.AgentCanvasFacadeForStore == nil {
+			return runops.FacadePorts{}, runops.ErrUnavailable
+		}
+		return svc.AgentCanvasFacadeForStore(repo, scope, owned)
+	}))
 	if err != nil {
 		return nil, nil, err
 	}

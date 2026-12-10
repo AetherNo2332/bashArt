@@ -12,7 +12,6 @@ import (
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
-	"yingce/backend/internal/platform"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -106,41 +105,6 @@ type cloudAgentMediaPlan struct {
 	Prepared *cloudAgentPreparedMedia `json:"-"`
 }
 
-func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID string, args cloudAgentMediaArgs, transient map[string]cloudAgentTransientReference, services ...*Host) (*model.CanvasProject, map[string]any, map[string]any, error) {
-	svc := firstService(services...)
-	if svc == nil || svc.AgentMediaForStore == nil {
-		return nil, nil, nil, mediaflow.ErrUnavailable
-	}
-	runtime, err := svc.AgentMediaForStore(repo)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if runtime == nil {
-		return nil, nil, nil, mediaflow.ErrUnavailable
-	}
-	next, err := cloudAgentMediaDomainArgs(args)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	raw, err := json.Marshal(transient)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	document, references, err := runtime.AdmitDocument(userID, canvasID, next, raw)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	var doc, refs map[string]any
-	if err := json.Unmarshal(document.Raw, &doc); err != nil {
-		return nil, nil, nil, err
-	}
-	if err := json.Unmarshal(references, &refs); err != nil {
-		return nil, nil, nil, err
-	}
-	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
-	return canvas, doc, refs, err
-}
-
 func validateCloudAgentMediaArgs(a cloudAgentMediaArgs, state *cloudAgentRuntime) error {
 	if state == nil {
 		return mediaflow.ErrUnavailable
@@ -197,15 +161,7 @@ type cloudAgentMediaWritebackError struct {
 
 func (e *cloudAgentMediaWritebackError) Unwrap() error { return e.error }
 
-func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, targetNodeID string, task *model.Task, policy platform.RuntimePolicySetting, services ...*Host) (string, error) {
-	svc := firstService(services...)
-	if svc == nil || svc.AgentMediaForStore == nil {
-		return "", mediaflow.ErrUnavailable
-	}
-	runtime, err := svc.AgentMediaForStore(repo)
-	if err != nil {
-		return "", err
-	}
+func completeCloudAgentMediaNode(runtime *mediaflow.Runtime, userID, canvasID, targetNodeID string, task *model.Task) (string, error) {
 	if runtime == nil {
 		return "", mediaflow.ErrUnavailable
 	}
@@ -216,15 +172,6 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 	return nodeID, err
 }
 
-func cloudAgentReference(repo *repository.Repository, userID string, node map[string]any) (map[string]any, string, error) {
-	raw, field, err := canvasruntime.MediaPlainReference(repo, userID, mediaJSON(node))
-	if err != nil {
-		return nil, "", err
-	}
-	var result map[string]any
-	err = json.Unmarshal(raw, &result)
-	return result, field, err
-}
 func cloudAgentMediaTargetIssue(node map[string]any, nodeType string) (string, string) {
 	return canvasruntime.MediaTargetIssue(mediaJSON(node), nodeType)
 }

@@ -4,7 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
+	agentcontext "yingce/backend/internal/agent/context"
+	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/logicalmodel"
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	projectmod "yingce/backend/internal/project"
 	"yingce/backend/internal/prompts"
@@ -203,3 +209,162 @@ func Prepare(svc *Host, repo *repository.Repository, dataDir string) error {
 	return nil
 }
 func (s *Host) RuntimePolicyReader() *platform.Service { return s.Platform() }
+
+const (
+	defaultCloudAgentContextWindowTokens = agentruntime.DefaultContextWindowTokens
+	defaultCloudAgentMaxOutputTokens     = agentruntime.DefaultMaxOutputTokens
+)
+
+type cloudAgentContextBudget = agentruntime.ContextBudget
+
+var defaultCloudAgentContextBudget = agentruntime.DefaultBudget
+var cloudAgentContextBudgetFor = agentruntime.BudgetFor
+
+func cloudAgentBudgetSelection(request CloudAgentRequest) agentcontext.BudgetSelection {
+	return agentcontext.BudgetSelection{LogicalModelID: request.LogicalModelID, ChannelID: request.ChannelID, ChannelModelKey: request.ChannelModelKey}
+}
+
+type cloudAgentBudgetHost struct {
+	stepOutput      func() (int, error)
+	channelCapacity func(channel, key string) (agentcontext.TextCapacity, bool)
+	logicalRoutes   func(id string) ([]agentruntime.RouteCapacity, error)
+}
+
+func (h cloudAgentBudgetHost) StepOutputLimit() (int, error) { return h.stepOutput() }
+func (h cloudAgentBudgetHost) ChannelCapacity(channel, key string) (agentcontext.TextCapacity, bool) {
+	return h.channelCapacity(channel, key)
+}
+func (h cloudAgentBudgetHost) LogicalRouteCapacities(id string) ([]agentruntime.RouteCapacity, error) {
+	return h.logicalRoutes(id)
+}
+func (s *Host) newCloudAgentBudgetHost() cloudAgentBudgetHost {
+	return cloudAgentBudgetHost{
+		stepOutput: func() (int, error) {
+			limits, err := s.cloudAgentStepLimits()
+			return limits.OutputTokens, err
+		},
+		channelCapacity: func(channel, key string) (agentcontext.TextCapacity, bool) {
+			text := s.cloudAgentChannelTextCapability(CloudAgentRequest{ChannelID: channel, ChannelModelKey: key})
+			if text == nil {
+				return agentcontext.TextCapacity{}, false
+			}
+			return agentcontext.TextCapacity{ContextWindowTokens: text.ContextWindowTokens, MaxOutputTokens: text.MaxOutputTokens, PromptMaxChars: text.References.PromptMaxChars}, true
+		},
+		logicalRoutes: func(id string) ([]agentruntime.RouteCapacity, error) {
+			snapshot, err := agentRouteCatalog(s.ModelRuntime)
+			if err != nil || snapshot == nil {
+				return nil, err
+			}
+			entry, ok := snapshot.Models[id]
+			if !ok {
+				return nil, nil
+			}
+			return cloudAgentRouteCapacities(entry.Routes, func(item *model.ChannelModel) (*generation.ModelCapabilityConfig, error) {
+				return agentNormalizedCapability(s.ModelRuntime, item)
+			}), nil
+		},
+	}
+}
+
+func (s *Host) cloudAgentContextBudgetForRequest(request CloudAgentRequest) cloudAgentContextBudget {
+	if s == nil || s.repo == nil {
+		return defaultCloudAgentContextBudget()
+	}
+	return agentcontext.RequestBudget(s.newCloudAgentBudgetHost(), cloudAgentBudgetSelection(request))
+}
+func (s *Host) cloudAgentChannelTextCapability(request CloudAgentRequest) *generation.TextCapabilityConfig {
+	if s == nil || s.repo == nil {
+		return nil
+	}
+	if strings.TrimSpace(request.ChannelID) == "" || strings.TrimSpace(request.ChannelModelKey) == "" {
+		return nil
+	}
+	channelModel, err := s.repo.ChannelModelByKeyIncludingDisabled(request.ChannelID, request.ChannelModelKey)
+	if err != nil || channelModel == nil {
+		return nil
+	}
+	config, err := agentNormalizedCapability(s.ModelRuntime, channelModel)
+	if err != nil || config == nil || config.Text == nil {
+		return nil
+	}
+	return config.Text
+}
+
+// cloudAgentRouteFacts 把缓存路由投影为 runtime 的中立事实；resolver 与 facts
+// 必须来自同一份 routes，Index 是该契约的一部分。
+func cloudAgentRouteFacts(routes []logicalmodel.CachedLogicalRoute) []agentruntime.LogicalRouteFact {
+	facts := make([]agentruntime.LogicalRouteFact, len(routes))
+	for i, route := range routes {
+		facts[i] = agentruntime.LogicalRouteFact{Capability: route.CapabilitySpec.Capability, Index: i}
+	}
+	return facts
+}
+
+func cloudAgentRouteCapacityResolver(routes []logicalmodel.CachedLogicalRoute, normalize func(*model.ChannelModel) (*generation.ModelCapabilityConfig, error)) agentruntime.RouteCapacityResolver {
+	if normalize == nil {
+		return nil
+	}
+	return func(fact agentruntime.LogicalRouteFact) (agentruntime.RouteCapacity, bool) {
+		if fact.Index < 0 || fact.Index >= len(routes) {
+			return agentruntime.RouteCapacity{}, false
+		}
+		item := routes[fact.Index].ChannelModel
+		config, err := normalize(&item)
+		if err != nil || config == nil || config.Text == nil {
+			return agentruntime.RouteCapacity{}, false
+		}
+		return agentruntime.RouteCapacity{ContextWindowTokens: config.Text.ContextWindowTokens, MaxOutputTokens: config.Text.MaxOutputTokens}, true
+	}
+}
+
+func cloudAgentRouteCapacities(routes []logicalmodel.CachedLogicalRoute, normalize func(*model.ChannelModel) (*generation.ModelCapabilityConfig, error)) []agentruntime.RouteCapacity {
+	return agentruntime.LogicalRouteCapacities(cloudAgentRouteFacts(routes), cloudAgentRouteCapacityResolver(routes, normalize))
+}
+
+func cloudAgentRouteIntersectionBudget(routes []logicalmodel.CachedLogicalRoute, normalize func(*model.ChannelModel) (*generation.ModelCapabilityConfig, error), stepOutput ...int) (cloudAgentContextBudget, bool) {
+	return agentruntime.LogicalRouteIntersectionBudget(cloudAgentRouteFacts(routes), cloudAgentRouteCapacityResolver(routes, normalize), stepOutput...)
+}
+
+var cloudAgentEstimatedTokens = agentruntime.EstimatedTokens
+
+func cloudAgentRequestEstimatedTokens(request *canonicalAgentRequest) (int, error) {
+	return agentruntime.EstimatedRequestTokens(request)
+}
+
+func textVisionSupported(config *generation.TextCapabilityConfig) bool {
+	if config == nil {
+		return false
+	}
+	if config.VisionSupported != nil {
+		return *config.VisionSupported
+	}
+	return config.References.MaxImages > 0
+}
+
+type cloudAgentReadBudget = agentruntime.ReadBudget
+type cloudAgentCallLimits = agentruntime.CallLimits
+
+func (state *cloudAgentRuntime) readBudget() cloudAgentReadBudget {
+	return state.callLimits().ReadBudget(state.ReadToolCalls)
+}
+func cloudAgentCallLimitsForPolicy(policy platform.RuntimeTaskPolicy) cloudAgentCallLimits {
+	return cloudAgentCallLimits{
+		ToolCallsPerStep:     policy.AgentMaxToolCallsPerStep,
+		ReadCallsPerRun:      policy.AgentMaxReadToolCallsPerRun,
+		StepsPerRun:          policy.AgentMaxStepsPerRun,
+		MutationCallsPerStep: 1,
+	}
+}
+func (state *cloudAgentRuntime) callLimits() cloudAgentCallLimits {
+	if state == nil {
+		return (cloudAgentCallLimits{}).WithDefaults()
+	}
+	return state.CallLimits.WithDefaults()
+}
+func (state *cloudAgentRuntime) callLimitFacts() map[string]any {
+	limits := state.callLimits()
+	limits.StepsPerRun = limits.StepLimit(state.Request.Budget.MaxSteps)
+	return cloudAgentRuntimeMessage(cloudAgentRuntimeContext{
+		Kind: cloudAgentRuntimeCallLimits, CallLimits: &limits, ReadToolCalls: state.ReadToolCalls,
+	})
+}

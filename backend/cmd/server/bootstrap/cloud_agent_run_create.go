@@ -283,7 +283,12 @@ func (s *Host) buildCloudAgentRunPrompt(draft *cloudAgentRunDraft) error {
 		},
 		Plan: func() error { attachCloudAgentPlan(&draft.canonical, draft.inheritedPlan); return nil },
 		Project: func() error {
-			view := cloudAgentRuntime{Request: draft.req, SkillRuntimeMode: cloudAgentSkillRuntimeNative, RunContext: cloudAgentRunContextForDraft(draft), Memory: cloudAgentMemorySnapshot(draft.contextSnapshot.Memory)}
+			view := cloudAgentRuntime{Request: draft.req, SkillRuntimeMode: cloudAgentSkillRuntimeNative, RunContext: cloudAgentRunContextForDraft(cloudAgentRunContextFacts{userID: draft.userID, request: draft.req, canvasSummary: draft.canvasSummary, contextSnapshot: draft.contextSnapshot, conversation: draft.conversationFacts, override: func() *cloudAgentConversationFacts {
+				if draft.scope != nil {
+					return draft.scope.ConversationFacts
+				}
+				return nil
+			}(), workspace: draft.workspace}), Memory: cloudAgentMemorySnapshot(draft.contextSnapshot.Memory)}
 			var err error
 			draft.canonical, err = projectCloudAgentRunContext(&view, draft.canonical)
 			return err
@@ -395,9 +400,14 @@ func (draft *cloudAgentRunDraft) firstStepRuntime(stepLimits cloudAgentStepLimit
 		Capabilities:      &draft.capabilities,
 		ToolSchemaVersion: cloudAgentToolSchemaVersion,
 		Workspace:         workspace,
-		RunContext:        cloudAgentRunContextForDraft(draft),
-		Rules:             draft.state.Rules,
-		RuntimeRunID:      draft.id, RuntimeTraceID: draft.ids.TraceID, RuntimeRequestID: draft.ids.RequestID,
+		RunContext: cloudAgentRunContextForDraft(cloudAgentRunContextFacts{userID: draft.userID, request: draft.req, canvasSummary: draft.canvasSummary, contextSnapshot: draft.contextSnapshot, conversation: draft.conversationFacts, override: func() *cloudAgentConversationFacts {
+			if draft.scope != nil {
+				return draft.scope.ConversationFacts
+			}
+			return nil
+		}(), workspace: draft.workspace}),
+		Rules:        draft.state.Rules,
+		RuntimeRunID: draft.id, RuntimeTraceID: draft.ids.TraceID, RuntimeRequestID: draft.ids.RequestID,
 		Request: req, Policy: draft.policy, ParentID: draft.linkedParentID, Fingerprint: draft.fingerprint,
 		SkillRuntimeMode: cloudAgentSkillRuntimeNative, CreativeAnchor: draft.creativeAnchor, TextHistory: draft.history, Skills: draft.skillSnapshots,
 		Canonical: draft.canonical, Decisions: map[string]string{}, Events: []cloudAgentEvent{},

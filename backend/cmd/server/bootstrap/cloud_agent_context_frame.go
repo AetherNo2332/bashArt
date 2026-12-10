@@ -23,7 +23,6 @@ import (
 
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/platform"
-	"yingce/backend/internal/repository"
 )
 
 type cloudAgentContextFrame = agentcontext.TaskFrame
@@ -40,7 +39,19 @@ func (s *Host) cloudAgentModelContext(run *model.CloudAgentExecution, state *clo
 	} else if scope := cloudAgentScopedTools(canonical.Tools, state.ToolScope); scope != nil {
 		canonical.Tools = scope
 	}
-	result, err := agentcontext.BuildModelFrame(cloudAgentTaskFrameHost{s.repo}, agentcontext.ModelFrameInput{
+	result, err := agentcontext.BuildModelFrame(cloudAgentTaskFrameHost{observe: func(userID, taskID string) (agentcontext.TaskObservation, error) {
+		task, err := s.repo.TaskForUser(userID, taskID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return agentcontext.TaskObservation{}, nil
+		}
+		if err != nil {
+			return agentcontext.TaskObservation{}, err
+		}
+		if task == nil {
+			return agentcontext.TaskObservation{}, agentcontext.ErrFrameUnavailable
+		}
+		return agentcontext.TaskObservation{Found: true, ProjectID: task.ProjectID, Operation: task.Operation, Diagnostic: contextMetricJSON(taskmod.Diagnostic(s.repo, task))}, nil
+	}}, agentcontext.ModelFrameInput{
 		Envelope: contextMetricJSON(canonical), MaxInputTokens: budget.InputBudgetTokens,
 		TaskFrame: agentcontext.TaskFrameFacts{ObservedAt: time.Now(), RunID: run.ID, UserID: run.UserID,
 			ScopeID: state.Request.CanvasID, UserGoal: state.Request.Prompt, Plan: contextMetricJSON(state.Plan), TaskIDs: state.TaskIDs},
@@ -60,20 +71,16 @@ func (s *Host) cloudAgentModelContext(run *model.CloudAgentExecution, state *clo
 	return canonical, nil
 }
 
-type cloudAgentTaskFrameHost struct{ repo *repository.Repository }
+type cloudAgentTaskStore interface {
+	TaskForUser(userID, id string) (*model.Task, error)
+}
+
+type cloudAgentTaskFrameHost struct {
+	observe func(userID, taskID string) (agentcontext.TaskObservation, error)
+}
 
 func (h cloudAgentTaskFrameHost) ObserveTask(userID, taskID string) (agentcontext.TaskObservation, error) {
-	task, err := h.repo.TaskForUser(userID, taskID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return agentcontext.TaskObservation{}, nil
-	}
-	if err != nil {
-		return agentcontext.TaskObservation{}, err
-	}
-	if task == nil {
-		return agentcontext.TaskObservation{}, agentcontext.ErrFrameUnavailable
-	}
-	return agentcontext.TaskObservation{Found: true, ProjectID: task.ProjectID, Operation: task.Operation, Diagnostic: contextMetricJSON(taskmod.Diagnostic(h.repo, task))}, nil
+	return h.observe(userID, taskID)
 }
 
 type cloudAgentContextFit struct{ request *canonicalAgentRequest }
@@ -342,17 +349,21 @@ type cloudAgentRunContextSnapshot struct {
 	Conversation     *cloudAgentConversationFacts  `json:"conversation,omitempty"`
 }
 
-func cloudAgentRunContextForDraft(draft *cloudAgentRunDraft) *cloudAgentRunContextSnapshot {
-	if draft == nil {
-		return nil
-	}
-	var override *cloudAgentConversationFacts
-	if draft.scope != nil {
-		override = draft.scope.ConversationFacts
-	}
-	v := agentcontext.FreezeDraft(agentcontext.DraftFacts[cloudAgentConversationFacts, cloudAgentMemorySnapshot]{UserID: draft.userID, Business: agentBusinessScope(draft.req), CanvasCatalog: draft.canvasSummary, DramaEpisodeID: draft.req.DramaEpisodeID, Memory: cloudAgentMemorySnapshot(draft.contextSnapshot.Memory), Conversation: draft.conversationFacts, Override: override, Preferences: draft.contextSnapshot.Preferences, WorkspaceRevision: draft.workspace.Revision, WorkspaceText: draft.workspace.AgentsMD})
+type cloudAgentRunContextFacts struct {
+	userID          string
+	request         CloudAgentRequest
+	canvasSummary   string
+	contextSnapshot AgentContextSnapshot
+	conversation    *cloudAgentConversationFacts
+	override        *cloudAgentConversationFacts
+	workspace       WorkspaceSnapshot
+}
+
+func cloudAgentRunContextForDraft(facts cloudAgentRunContextFacts) *cloudAgentRunContextSnapshot {
+	v := agentcontext.FreezeDraft(agentcontext.DraftFacts[cloudAgentConversationFacts, cloudAgentMemorySnapshot]{UserID: facts.userID, Business: agentBusinessScope(facts.request), CanvasCatalog: facts.canvasSummary, DramaEpisodeID: facts.request.DramaEpisodeID, Memory: cloudAgentMemorySnapshot(facts.contextSnapshot.Memory), Conversation: facts.conversation, Override: facts.override, Preferences: facts.contextSnapshot.Preferences, WorkspaceRevision: facts.workspace.Revision, WorkspaceText: facts.workspace.AgentsMD})
 	return &cloudAgentRunContextSnapshot{Version: v.Version, UserInstructions: v.UserInstructions, CanvasCatalog: v.CanvasCatalog, DramaEpisodeID: v.DramaEpisodeID, Memory: v.Memory, Conversation: v.Conversation}
 }
+
 func renderCloudAgentExecutionSnapshot(state *cloudAgentRuntime) string {
 	if state == nil {
 		return ""
@@ -512,8 +523,18 @@ func cloudAgentCharacterSourceCandidates(view, doc map[string]any) {
 	}
 }
 
-func (s *Host) canvasFacadeSession(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, policy platform.RuntimePolicySetting, runIDs ...string) (*runops.CommandSession, *runops.FacadeState, json.RawMessage, error) {
-	if s == nil || s.AgentCanvasFacadeForStore == nil || repo == nil || state == nil {
+type cloudAgentFacadeStore interface {
+	Ports(scope runops.FacadeScope, owned *runops.FacadeState) (runops.FacadePorts, error)
+}
+
+type cloudAgentFacadeStoreFunc func(runops.FacadeScope, *runops.FacadeState) (runops.FacadePorts, error)
+
+func (f cloudAgentFacadeStoreFunc) Ports(scope runops.FacadeScope, owned *runops.FacadeState) (runops.FacadePorts, error) {
+	return f(scope, owned)
+}
+
+func (s *Host) canvasFacadeSession(userID string, state *cloudAgentRuntime, call cloudAgentCall, policy platform.RuntimePolicySetting, store cloudAgentFacadeStore, runIDs ...string) (*runops.CommandSession, *runops.FacadeState, json.RawMessage, error) {
+	if s == nil || store == nil || state == nil {
 		return nil, nil, nil, runops.ErrUnavailable
 	}
 	raw, err := json.Marshal(state)
@@ -524,9 +545,7 @@ func (s *Host) canvasFacadeSession(repo *repository.Repository, userID string, s
 	if len(runIDs) > 0 && runIDs[0] != "" {
 		scope.RunID = runIDs[0]
 	}
-	return runops.NewFacadeSessionFromCheckpoint(scope, raw, func(scope runops.FacadeScope, owned *runops.FacadeState) (runops.FacadePorts, error) {
-		return s.AgentCanvasFacadeForStore(repo, scope, owned)
-	})
+	return runops.NewFacadeSessionFromCheckpoint(scope, raw, store.Ports)
 }
 
 func applyCanvasFacadeEffects(state *cloudAgentRuntime, before json.RawMessage, owned *runops.FacadeState) error {

@@ -76,7 +76,6 @@ func (s *Host) commitCloudAgentCleanup(run *model.CloudAgentExecution, state *cl
 	// A damaged/oversized transcript cannot record another tool event. The
 	// control-plane CAS and canvas terminal write must still be able to commit.
 	var mediaTask *model.Task
-	var policy platform.RuntimePolicySetting
 	if mediaflow.CleanupNeedsMedia(mediaID, canvasID) {
 		var err error
 		mediaTask, err = s.repo.TaskForUser(run.UserID, mediaID)
@@ -85,10 +84,6 @@ func (s *Host) commitCloudAgentCleanup(run *model.CloudAgentExecution, state *cl
 		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			mediaTask = nil
-		}
-		policy, err = s.Platform().RuntimePolicy()
-		if err != nil {
-			return err
 		}
 	}
 	if mediaTask != nil {
@@ -107,7 +102,14 @@ func (s *Host) commitCloudAgentCleanup(run *model.CloudAgentExecution, state *cl
 						if taskContext := taskmod.ClientContextOf(mediaTask.InputJSON); taskContext != nil {
 							targetNodeID = taskContext.NodeID
 						}
-						_, err := completeCloudAgentMediaNode(repo, run.UserID, canvasID, targetNodeID, mediaTask, policy, s)
+						if s == nil || s.AgentMediaForStore == nil {
+							return mediaflow.ErrUnavailable
+						}
+						runtime, runtimeErr := s.AgentMediaForStore(repo)
+						if runtimeErr != nil {
+							return runtimeErr
+						}
+						_, err := completeCloudAgentMediaNode(runtime, run.UserID, canvasID, targetNodeID, mediaTask)
 						return err
 					},
 					Missing:   func(err error) bool { return errors.Is(err, gorm.ErrRecordNotFound) },
