@@ -8,7 +8,9 @@
  * - `character` 在 manifest 里是 variant 条目（type = "character", variant = "character"，
  *   baseType = "text"），不能把它当成 base type 直接并入可选类型；
  * - `script` / `batch-table` / `frame` 是 visualOnly，进全量 types 但不进 agentTypes；
- * - manifest 只覆盖 builtin，plugin 侧字符串类型仍由 types/canvas.ts 的扩展联合承载。
+ * - manifest 只覆盖 builtin，plugin 侧字符串类型仍由 types/canvas.ts 的扩展联合承载；
+ * - 与 generation-contract.generated.ts 分工明确：后者是生成入参/输出合同的独立单一事实源，
+ *   有自己的导出链与 CI 比对；本模块只读 capability golden 的节点能力/字段枚举，两者不合并生成链。
  */
 import manifestJson from "./canvas-capability.generated.json";
 
@@ -51,6 +53,12 @@ export type CanvasCapabilityField = {
     default?: unknown;
 };
 
+/** legacy PatchFields JSON schema 的只读投影：只为读取 fields 尚未声明的枚举（如 visibleColumns.items.enum）。 */
+type CanvasCapabilityPatchFieldSchema = {
+    enum?: Array<string | null>;
+    items?: { enum?: string[] };
+};
+
 export type CanvasCapabilityType = {
     type: string;
     variant: string;
@@ -65,6 +73,7 @@ export type CanvasCapabilityType = {
     summaryFields: string[];
     detailFields: string[];
     fields?: Record<string, CanvasCapabilityField>;
+    patchFields?: Record<string, CanvasCapabilityPatchFieldSchema>;
 };
 
 type CapabilityManifest = {
@@ -181,9 +190,9 @@ export function isFieldEditable(type: string, path: string, variant?: string): b
 }
 
 /**
- * script 的字段面与 visibleColumns 容量来自 manifest；列名、中文标签、列顺序与 legacy 集
- * manifest 暂缺字段（storyboard column list / labels / order / legacy sets），待 B1 扩展，
- * 仍由前端 UI 协议维护（canvas-storyboard-columns.ts）。
+ * script 的字段面与 visibleColumns 容量来自 manifest；中文标签、默认列与 legacy 集
+ * manifest 暂缺字段（storyboard column labels / default sets / legacy sets），待 B1 扩展，
+ * 仍由前端 UI 协议维护（canvas-storyboard-columns.ts）。列值集合见 getStoryboardVisibleColumnEnum。
  */
 export function getStoryboardColumnMetadata() {
     const script = getManifestType("script");
@@ -192,6 +201,19 @@ export function getStoryboardColumnMetadata() {
         detailFields: [...(script?.detailFields ?? [])],
         visibleColumnsField: script?.fields?.visibleColumns,
     };
+}
+
+/**
+ * 剧情列值集合：优先走 M1 的 getFieldEnum（fields.visibleColumns.enum，B1 扩展后自动生效）；
+ * 当前 golden 未在 fields 声明该 enum，实际声明在 patchFields.visibleColumns.items.enum
+ * （后端 storyboard_columns.go 的 storyboardColumnNames 生成物），顺序即后端列顺序。
+ * manifest 暂缺 enum storyboardColumnLabels/DefaultColumnNames/LegacyDefaultColumnSets，待后端声明。
+ */
+export function getStoryboardVisibleColumnEnum(): string[] | undefined {
+    const fromFields = getFieldEnum("script", "metadata.storyboard.visibleColumns");
+    if (fromFields?.length) return fromFields;
+    const fromPatch = getManifestType("script")?.patchFields?.visibleColumns?.items?.enum;
+    return fromPatch ? [...fromPatch] : undefined;
 }
 
 /** 参考字段边的输入类别——与生成输入的 InputKind 同口径，来自 manifest.inputKind。 */

@@ -54,8 +54,8 @@ const VIDEO_OPERATION_LABELS: Record<CanvasVideoEditOperation, string> = {
     concat: "视频拼接",
     enhance: "画质增强",
 };
-// manifest 暂缺 enhance 的 videoEditOperation 枚举声明，待后端声明；此处不生成该选项。
-const videoOperationOptions: Array<{ label: string; value: CanvasVideoEditOperation }> = (getFieldEnum("video", "metadata.videoEditOperation") ?? [])
+// manifest 暂缺 enum videoEditOperation=enhance，待后端声明；保留控件与其余选项，不删功能。
+export const videoOperationOptions: Array<{ label: string; value: CanvasVideoEditOperation }> = (getFieldEnum("video", "metadata.videoEditOperation") ?? [])
     .filter((value): value is CanvasVideoEditOperation => value in VIDEO_OPERATION_LABELS)
     .map((value) => ({ label: VIDEO_OPERATION_LABELS[value], value }));
 
@@ -64,6 +64,18 @@ const GENERATION_MODE_UI: Record<string, { label: string; icon: ReactNode }> = {
     video: { label: "视频", icon: <Video className="size-3.5" /> },
     audio: { label: "音频", icon: <Music2 className="size-3.5" /> },
 };
+
+/** 配置面板枚举控件选项：值只来自 manifest，图标/中文标签/运行时过滤仍是 UI 专有口径。 */
+export function configEnumOptions(runninghubEnabled: boolean) {
+    // manifest 已声明 text；该面板没有 text 模式入口，按 UI 口径过滤，保留 image/video/audio 控件。
+    const generationModeOptions = (getFieldEnum("config", "metadata.generationMode") ?? [])
+        .filter((value): value is CanvasGenerationMode => value in GENERATION_MODE_UI)
+        .map((value) => ({ value, label: <span className="inline-flex items-center gap-1">{GENERATION_MODE_UI[value].icon}{GENERATION_MODE_UI[value].label}</span> }));
+    const workflowProviderOptions = (getFieldEnum("config", "metadata.workflowProvider") ?? [])
+        .filter((value) => value === "model" || (value === "runninghub" && runninghubEnabled))
+        .map((value) => ({ label: value === "model" ? "模型" : "RunningHub", value }));
+    return { generationModeOptions, workflowProviderOptions };
+}
 
 function capabilityLabel(capability: RunningHubCapability) {
     return capability === "video" ? "视频" : capability === "audio" ? "音频" : "图片";
@@ -170,14 +182,8 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
     const generationModeEditable = isFieldEditable("config", "metadata.generationMode");
     const workflowProviderVisible = isFieldVisible("config", "metadata.workflowProvider");
     const workflowProviderEditable = isFieldEditable("config", "metadata.workflowProvider");
-    // manifest 的 generationMode 枚举还含 text，但本面板没有该模式的 UI 入口，沿用 image/video/audio 三种。
-    const generationModeOptions = (getFieldEnum("config", "metadata.generationMode") ?? [])
-        .filter((value): value is CanvasGenerationMode => value in GENERATION_MODE_UI)
-        .map((value) => ({ value, label: <span className="inline-flex items-center gap-1">{GENERATION_MODE_UI[value].icon}{GENERATION_MODE_UI[value].label}</span> }));
     // RunningHub 选项是否出现还受插件启用状态约束；枚举值本身来自 manifest。
-    const workflowProviderOptions = (getFieldEnum("config", "metadata.workflowProvider") ?? [])
-        .filter((value) => value === "model" || (value === "runninghub" && workflowProviderPluginEnabled(runtimeStatuses, "runninghub")))
-        .map((value) => ({ label: value === "model" ? "模型" : "RunningHub", value }));
+    const { generationModeOptions, workflowProviderOptions } = configEnumOptions(workflowProviderPluginEnabled(runtimeStatuses, "runninghub"));
 
     return (
         <div className="canvas-config-node-panel thin-scrollbar flex h-full w-full cursor-move flex-col gap-4 overflow-y-auto px-4 pb-4 pt-8 text-sm" style={{ color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
