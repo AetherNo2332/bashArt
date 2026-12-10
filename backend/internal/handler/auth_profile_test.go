@@ -17,11 +17,11 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 func profileHandlerFixture(t *testing.T) (*gin.Engine, *gorm.DB, string) {
@@ -49,8 +49,8 @@ func profileHandlerFixture(t *testing.T) (*gin.Engine, *gorm.DB, string) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), dir)
-	installStep16IdentityFixture(t, svc.HostRepository(), svc)
+	svc := bootstrap.New(repository.New(db), dir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dir)
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { ConfigureRuntime(nil); svc.Close(); sqlDB, _ := db.DB(); _ = sqlDB.Close() })
 	router := gin.New()

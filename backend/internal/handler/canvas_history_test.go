@@ -13,11 +13,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 func TestCanvasHistoryHTTPContract(t *testing.T) {
@@ -50,8 +50,9 @@ func TestCanvasHistoryHTTPContract(t *testing.T) {
 		ID: "history-canvas", UserID: "history-owner", Title: "当前版本", Revision: 3,
 		CreatedAt: now.Add(-time.Hour), UpdatedAt: now,
 	}, `{"id":"history-canvas","title":"当前版本","revision":3,"nodes":[{"id":"current-secret","type":"text"}],"connections":[]}`)
-	svc := service.New(repository.New(db), t.TempDir())
-	installStep16IdentityFixture(t, svc.HostRepository(), svc)
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	previous := runtimeService
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() {

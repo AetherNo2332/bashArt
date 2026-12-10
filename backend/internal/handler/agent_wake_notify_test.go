@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 func TestAgentWakePostgresDisconnectFallbackAndClose(t *testing.T) {
@@ -28,7 +28,9 @@ func TestAgentWakePostgresDisconnectFallbackAndClose(t *testing.T) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
@@ -156,7 +158,9 @@ func TestAgentWakeNotifyUsesOneListenerPostgres(t *testing.T) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
 	gin.SetMode(gin.TestMode)
 	RegisterInternalAgentRoutes(gin.New(), internalAgentTestPorts(svc))

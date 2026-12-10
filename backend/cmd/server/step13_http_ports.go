@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"yingce/backend/cmd/server/bootstrap"
 
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/handler"
@@ -15,10 +16,10 @@ import (
 )
 
 // The only legacy JSON conversion boundary for Step13 HTTP consumers.
-type step13HTTP struct{ *service.Service }
+type step13HTTP struct{ *bootstrap.Host }
 
 func (h *step13HTTP) Ready() error {
-	if h == nil || h.Service == nil {
+	if h == nil || h.Host == nil {
 		return kernel.NewAppError(http.StatusServiceUnavailable, "服务暂不可用")
 	}
 	return nil
@@ -43,8 +44,8 @@ func (h *step13HTTPScope) Ready() error {
 	}
 	return nil
 }
-func newStep13HTTPPorts(svc *service.Service) (handler.EcommercePorts, handler.ResourcePorts) {
-	h := &step13HTTP{Service: svc}
+func newStep13HTTPPorts(svc *bootstrap.Host) (handler.EcommercePorts, handler.ResourcePorts) {
+	h := &step13HTTP{Host: svc}
 	catalog := &step13HTTPScope{step13HTTP: h, available: func() bool { return svc != nil && svc.EcommerceCatalogRuntime != nil }}
 	creative := &step13HTTPScope{step13HTTP: h, available: func() bool { return svc != nil && svc.EcommerceCreativeApplication != nil }}
 	agent := &step13HTTPScope{step13HTTP: h, available: func() bool { return svc != nil && svc.EcommerceAgentRuntime != nil }}
@@ -76,69 +77,69 @@ func (h *step13HTTP) EcommerceIndustryCategoriesRaw(actor *model.User, parent, q
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step13JSON(h.Service.EcommerceIndustryCategories(actor, parent, query, page, limit))
+	return step13JSON(h.Host.EcommerceIndustryCategories(actor, parent, query, page, limit))
 }
 
 func (h *step13HTTP) EcommerceManagedSkillsRaw(actor *model.User) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step13JSON(h.Service.EcommerceManagedSkills(actor))
+	return step13JSON(h.Host.EcommerceManagedSkills(actor))
 }
 
 func (h *step13HTTP) EcommerceKnowledgeStatsRaw() (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step13JSON(h.Service.EcommerceKnowledgeStats())
+	return step13JSON(h.Host.EcommerceKnowledgeStats())
 }
 
 func (h *step13HTTP) SyncEcommerceKnowledgeRaw(ctx context.Context, actor *model.User) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step13JSON(h.Service.SyncEcommerceKnowledge(ctx, actor))
+	return step13JSON(h.Host.SyncEcommerceKnowledge(ctx, actor))
 }
 
 func (h *step13HTTP) EcommerceKnowledgeEntryPageRaw(actor *model.User, keyword, status string, page, limit int) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step13JSON(h.Service.EcommerceKnowledgeEntryPage(actor, keyword, status, page, limit))
+	return step13JSON(h.Host.EcommerceKnowledgeEntryPage(actor, keyword, status, page, limit))
 }
 
 func (h *step13HTTP) EcommerceAgentSettingRaw() (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step13JSON(h.Service.EcommerceAgentSetting())
+	return step13JSON(h.Host.EcommerceAgentSetting())
 }
 
 func (h *step13HTTP) QuoteEcommerceAgentRaw(userID string, req ecommerceagent.Request) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return h.Service.EcommerceAgentRuntime.QuoteEcommerceAgentRaw(userID, req)
+	return h.Host.EcommerceAgentRuntime.QuoteEcommerceAgentRaw(userID, req)
 }
 
 func (h *step13HTTP) HelpWriteEcommerceAgentRaw(ctx context.Context, userID, text, platform, language string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return h.Service.EcommerceAgentRuntime.HelpWriteEcommerceAgentRaw(ctx, userID, text, platform, language)
+	return h.Host.EcommerceAgentRuntime.HelpWriteEcommerceAgentRaw(ctx, userID, text, platform, language)
 }
 
 func (h *step13HTTP) GenerateEcommerceAgentRaw(ctx context.Context, userID string, req ecommerceagent.Request, emit func(handler.EcommerceAgentEvent) error) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	if h.Service.EcommerceAgentRuntime == nil {
+	if h.Host.EcommerceAgentRuntime == nil {
 		return nil, kernel.NewAppError(http.StatusServiceUnavailable, "电商 Agent 服务未配置")
 	}
 	if emit == nil {
 		return nil, kernel.BadAuthRequest("电商事件接收器不能为空")
 	}
-	return h.Service.EcommerceAgentRuntime.GenerateEcommerceAgentRaw(ctx, userID, req, func(raw json.RawMessage) error {
+	return h.Host.EcommerceAgentRuntime.GenerateEcommerceAgentRaw(ctx, userID, req, func(raw json.RawMessage) error {
 		var event handler.EcommerceAgentEvent
 		if err := json.Unmarshal(raw, &event); err != nil {
 			return err
@@ -151,35 +152,35 @@ func (h *step13HTTP) EcommerceAgentCanvasRaw(userID, projectID string) (json.Raw
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step13JSON(h.Service.EcommerceAgentRuntime.EcommerceAgentCanvas(userID, projectID))
+	return step13JSON(h.Host.EcommerceAgentRuntime.EcommerceAgentCanvas(userID, projectID))
 }
 
 func (h *step13HTTP) EcommerceAgentTaskRaw(userID, runID string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step13JSON(h.Service.EcommerceAgentRuntime.EcommerceAgentTask(userID, runID))
+	return step13JSON(h.Host.EcommerceAgentRuntime.EcommerceAgentTask(userID, runID))
 }
 
 func (h *step13HTTP) LatestEcommerceAgentProjectTaskRaw(userID, projectID string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step13JSON(h.Service.EcommerceAgentRuntime.LatestEcommerceAgentProjectTask(userID, projectID))
+	return step13JSON(h.Host.EcommerceAgentRuntime.LatestEcommerceAgentProjectTask(userID, projectID))
 }
 
 func (h *step13HTTP) CancelEcommerceAgentRaw(userID, runID string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step13JSON(h.Service.EcommerceAgentRuntime.CancelEcommerceAgent(userID, runID))
+	return step13JSON(h.Host.EcommerceAgentRuntime.CancelEcommerceAgent(userID, runID))
 }
 
 func (h *step13HTTP) RecommendEcommerceCreativeDirectionsRaw(ctx context.Context, userID string, req ecommerceagent.DirectionsRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step13JSON(h.Service.RecommendEcommerceCreativeDirectionsContext(ctx, userID, req))
+	return step13JSON(h.Host.RecommendEcommerceCreativeDirectionsContext(ctx, userID, req))
 }
 
 func (h *step13HTTP) SelectEcommerceCreativeStyleRaw(ctx context.Context, userID, id string, req ecommerceagent.EcommerceStyleChoice) (json.RawMessage, error) {
@@ -187,7 +188,7 @@ func (h *step13HTTP) SelectEcommerceCreativeStyleRaw(ctx context.Context, userID
 		return nil, err
 	}
 	choice := service.EcommerceStyleChoice{DirectionID: req.DirectionID, Name: req.Name, Description: req.Description}
-	return step13JSON(h.Service.SelectEcommerceCreativeStyle(ctx, userID, id, choice))
+	return step13JSON(h.Host.SelectEcommerceCreativeStyle(ctx, userID, id, choice))
 }
 
 func (h *step13HTTP) CreateEcommercePlanningTaskRaw(userID, projectID string, raw json.RawMessage, traceID, requestID string) (*model.Task, error) {
@@ -205,7 +206,7 @@ func (h *step13HTTP) CreateEcommercePlanningTaskRaw(userID, projectID string, ra
 		return nil, kernel.BadAuthRequest("任务请求包含多余 JSON 内容")
 	}
 	req.TraceID, req.RequestID = traceID, requestID
-	return step16CreateEcommercePlanningTask(h.Service, userID, projectID, req)
+	return step16CreateEcommercePlanningTask(h.Host, userID, projectID, req)
 }
 
 var _ handler.EcommerceSkillInstallPort = (*step13HTTP)(nil)
@@ -268,7 +269,7 @@ func (h *step13HTTP) SaveEcommerceAgentCanvasRaw(userID, projectID string, raw j
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	if h.Service.EcommerceAgentRuntime == nil {
+	if h.Host.EcommerceAgentRuntime == nil {
 		return nil, kernel.NewAppError(http.StatusServiceUnavailable, "电商 Agent 服务未配置")
 	}
 	// Preserve the former HTTP typed binding: missing canvas means its zero value,
@@ -280,15 +281,15 @@ func (h *step13HTTP) SaveEcommerceAgentCanvasRaw(userID, projectID string, raw j
 	if err := json.Unmarshal(raw, &canvas); err != nil {
 		return nil, kernel.BadAuthRequest(err.Error())
 	}
-	return h.Service.EcommerceAgentRuntime.SaveEcommerceAgentCanvasRaw(userID, projectID, raw)
+	return h.Host.EcommerceAgentRuntime.SaveEcommerceAgentCanvasRaw(userID, projectID, raw)
 }
 
 func (h *step13HTTP) AnalyzeEcommerceAgent(ctx context.Context, userID string, req ecommerceagent.Request) (*ecommerceagent.Analysis, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	if h.Service.EcommerceAgentRuntime == nil {
+	if h.Host.EcommerceAgentRuntime == nil {
 		return nil, kernel.NewAppError(http.StatusServiceUnavailable, "电商 Agent 服务未配置")
 	}
-	return h.Service.EcommerceAgentRuntime.AnalyzeEcommerceAgent(ctx, userID, req)
+	return h.Host.EcommerceAgentRuntime.AnalyzeEcommerceAgent(ctx, userID, req)
 }

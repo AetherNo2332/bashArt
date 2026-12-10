@@ -3,14 +3,16 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
 
-type financeTestHTTP struct{ *service.Service }
+type financeTestHTTP struct{ *bootstrap.Host }
 
-func newFinanceTestPorts(svc *service.Service) FinancePorts {
-	models := &financeTestHTTP{Service: svc}
+func newFinanceTestPorts(svc *bootstrap.Host) FinancePorts {
+	models := &financeTestHTTP{Host: svc}
 	return FinancePorts{
 		Identity: svc, Wallet: svc.BillingApplication, CreditPolicy: svc.BillingApplication,
 		Redemption: svc.BillingApplication, Orders: svc.BillingApplication,
@@ -20,7 +22,7 @@ func newFinanceTestPorts(svc *service.Service) FinancePorts {
 }
 
 func (h *financeTestHTTP) AdminAllChannelModels(actor *model.User) ([]FinanceModelListItem, error) {
-	rows, err := h.Service.AdminAllChannelModels(actor)
+	rows, err := h.Host.AdminAllChannelModels(actor)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +54,7 @@ func (h *financeTestHTTP) AdminAllChannelModels(actor *model.User) ([]FinanceMod
 }
 
 func (h *financeTestHTTP) AdminChannelModelHealth(actor *model.User, channelID string) (*FinanceModelHealthReport, error) {
-	report, err := h.Service.AdminChannelModelHealth(actor, channelID)
+	report, err := h.Host.AdminChannelModelHealth(actor, channelID)
 	if err != nil || report == nil {
 		return nil, err
 	}
@@ -95,7 +97,7 @@ func (h *financeTestHTTP) RepriceAdminChannelModels(actor *model.User, channelID
 	if err != nil {
 		return 0, err
 	}
-	return h.Service.RepriceAdminChannelModels(actor, channelID, items)
+	return h.Host.RepriceAdminChannelModels(actor, channelID, items)
 }
 
 func (h *financeTestHTTP) RepriceAdminAllChannelModels(actor *model.User, rows []FinanceModelReprice) (int, error) {
@@ -103,5 +105,5 @@ func (h *financeTestHTTP) RepriceAdminAllChannelModels(actor *model.User, rows [
 	if err != nil {
 		return 0, err
 	}
-	return h.Service.RepriceAdminAllChannelModels(actor, items)
+	return h.Host.RepriceAdminAllChannelModels(actor, items)
 }

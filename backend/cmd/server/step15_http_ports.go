@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/gin-gonic/gin/binding"
 	"mime/multipart"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -12,12 +13,12 @@ import (
 )
 
 type step15HTTP struct {
-	*service.Service
+	*bootstrap.Host
 	available func() bool
 }
 
 func (h *step15HTTP) Ready() error {
-	if h == nil || h.Service == nil {
+	if h == nil || h.Host == nil {
 		return kernel.NewAppError(503, "服务暂不可用")
 	}
 	if h.available != nil && !h.available() {
@@ -29,7 +30,7 @@ func (h *step15HTTP) CurrentUser(cookie string) (*model.User, error) {
 	if e := h.Ready(); e != nil {
 		return nil, e
 	}
-	return h.Service.CurrentUser(cookie)
+	return h.Host.CurrentUser(cookie)
 }
 func step15JSON(value any, err error) (json.RawMessage, error) {
 	if err != nil {
@@ -47,16 +48,16 @@ func step15Decode(raw json.RawMessage, value any, message string) error {
 	return nil
 }
 
-func newStep15HTTPPorts(svc *service.Service) handler.Step15Ports {
-	h := &step15HTTP{Service: svc}
-	appearance := &step15HTTP{Service: svc, available: func() bool { return svc != nil && svc.AppearanceRuntime != nil }}
-	creation := &step15HTTP{Service: svc, available: func() bool { return svc != nil && svc.CreationApplication != nil }}
-	drama := &step15HTTP{Service: svc, available: func() bool { return svc != nil && svc.DramaApplication != nil }}
-	project := &step15HTTP{Service: svc, available: func() bool { return svc != nil && svc.ProjectRuntime != nil && svc.ProjectLegacy != nil }}
-	resources := &step15HTTP{Service: svc, available: func() bool { return svc != nil && svc.ResourceService != nil }}
-	reads := &step15HTTP{Service: svc, available: func() bool { return svc != nil && svc.ResourceService != nil && svc.StorageApplication != nil }}
-	settings := &step15HTTP{Service: svc, available: func() bool { return svc != nil && svc.OSSSettings != nil }}
-	response := &step15HTTP{Service: svc, available: func() bool { return svc != nil && svc.ResponseInterceptionService != nil }}
+func newStep15HTTPPorts(svc *bootstrap.Host) handler.Step15Ports {
+	h := &step15HTTP{Host: svc}
+	appearance := &step15HTTP{Host: svc, available: func() bool { return svc != nil && svc.AppearanceRuntime != nil }}
+	creation := &step15HTTP{Host: svc, available: func() bool { return svc != nil && svc.CreationApplication != nil }}
+	drama := &step15HTTP{Host: svc, available: func() bool { return svc != nil && svc.DramaApplication != nil }}
+	project := &step15HTTP{Host: svc, available: func() bool { return svc != nil && svc.ProjectRuntime != nil && svc.ProjectLegacy != nil }}
+	resources := &step15HTTP{Host: svc, available: func() bool { return svc != nil && svc.ResourceService != nil }}
+	reads := &step15HTTP{Host: svc, available: func() bool { return svc != nil && svc.ResourceService != nil && svc.StorageApplication != nil }}
+	settings := &step15HTTP{Host: svc, available: func() bool { return svc != nil && svc.OSSSettings != nil }}
+	response := &step15HTTP{Host: svc, available: func() bool { return svc != nil && svc.ResponseInterceptionService != nil }}
 	return handler.Step15Ports{
 		Appearance:   handler.AppearancePorts{Settings: appearance, Avatar: appearance, Live2D: appearance},
 		Creation:     creation,
@@ -71,42 +72,42 @@ func (h *step15HTTP) UploadAgentAvatarBundleRaw(actor *model.User, file *multipa
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.UploadAgentAvatarBundle(actor, file))
+	return step15JSON(h.Host.UploadAgentAvatarBundle(actor, file))
 }
 
 func (h *step15HTTP) UploadLive2DRaw(actor *model.User, file *multipart.FileHeader) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.UploadLive2D(actor, file))
+	return step15JSON(h.Host.UploadLive2D(actor, file))
 }
 
 func (h *step15HTTP) ImportLibTVRaw(userID, canvasID, value string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ImportLibTV(userID, canvasID, value))
+	return step15JSON(h.Host.ImportLibTV(userID, canvasID, value))
 }
 
 func (h *step15HTTP) ImportTapNowRaw(userID, canvasID, value string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ImportTapNow(userID, canvasID, value))
+	return step15JSON(h.Host.ImportTapNow(userID, canvasID, value))
 }
 
 func (h *step15HTTP) FetchRunningHubAppInfoRaw(ctx context.Context, req service.RunningHubWorkflowFetchRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.FetchRunningHubAppInfo(ctx, req))
+	return step15JSON(h.Host.FetchRunningHubAppInfo(ctx, req))
 }
 
 func (h *step15HTTP) FetchRunningHubWorkflowInfoRaw(ctx context.Context, req service.RunningHubWorkflowFetchRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.FetchRunningHubWorkflowInfo(ctx, req))
+	return step15JSON(h.Host.FetchRunningHubWorkflowInfo(ctx, req))
 }
 
 var (

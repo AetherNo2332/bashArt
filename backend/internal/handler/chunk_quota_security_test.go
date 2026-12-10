@@ -13,7 +13,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
+	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
@@ -28,7 +30,7 @@ func TestChunkAdmissionReservesBeforeBody(t *testing.T) {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.AuthSession{}, &model.SystemSetting{}, &model.Resource{}, &model.UploadReservation{}, &model.UserDailyUploadUsage{}, &model.UserStorageGrant{}, &model.UserStorageState{}, &model.StorageLocation{}, &model.UserOSSSetting{}, &model.UserDailyActivity{}); err != nil {
+	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.User{ID: "chunk-user", Username: "chunk-user", Status: model.UserStatusActive}).Error; err != nil {
@@ -44,8 +46,9 @@ func TestChunkAdmissionReservesBeforeBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := repository.New(db)
-	svc := service.New(repo, t.TempDir())
-	installStep16IdentityFixture(t, svc.HostRepository(), svc)
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repo, dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	previous := runtimeService
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { runtimeService = previous })

@@ -10,16 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"yingce/backend/internal/model"
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/model"
 )
 
 func TestUserDataIncrementalRoutesAreRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterUserDataRoutes(router.Group("/api"), &service.Service{}, testStep15HTTPPorts(&service.Service{}).UserResources, UserDataPorts{}, nil)
+	RegisterUserDataRoutes(router.Group("/api"), &bootstrap.Host{}, testStep15HTTPPorts(&bootstrap.Host{}).UserResources, UserDataPorts{}, nil)
 	wanted := map[string]bool{
 		"GET /api/canvas-projects":      false,
 		"GET /api/canvas-projects/:id":  false,

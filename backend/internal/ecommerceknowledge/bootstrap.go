@@ -105,7 +105,7 @@ func ensureBuiltinSources(tx BootstrapStoreTxPort, versions map[string]string, n
 		if spec.Domain == "KB15" || spec.Domain == "KB16" || spec.Domain == "KB17" {
 			source.License = "MIT / MeiYeAI Original"
 		}
-		source, sourceErr := tx.EcommerceKnowledgeSource(id)
+		stored, sourceErr := tx.EcommerceKnowledgeSource(id)
 		if errors.Is(sourceErr, gorm.ErrRecordNotFound) {
 			if err := tx.CreateEcommerceKnowledgeSource(source); err != nil {
 				return fmt.Errorf("创建知识源 %s：%w", id, err)
@@ -113,7 +113,7 @@ func ensureBuiltinSources(tx BootstrapStoreTxPort, versions map[string]string, n
 			report.SourcesCreated = append(report.SourcesCreated, id)
 		} else if sourceErr != nil {
 			return sourceErr
-		} else if source == nil {
+		} else if stored == nil {
 			return fmt.Errorf("读取知识源 %s 返回空记录", id)
 		} else if err := tx.UpdateBuiltinEcommerceKnowledgeSource(source); err != nil {
 			return fmt.Errorf("更新知识源 %s：%w", id, err)

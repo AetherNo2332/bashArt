@@ -3,14 +3,15 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/assets"
 	libraryapp "yingce/backend/internal/assets/library/application"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/model"
 	projectapp "yingce/backend/internal/project/application"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 type step16LibraryStore struct{ repo *repository.Repository }
@@ -68,7 +69,7 @@ func (s step16LibraryStore) MoveUserAssetsToFolder(user string, ids []string, fo
 	return step16LibraryError(s.repo.MoveUserAssetsToFolder(user, ids, folder))
 }
 
-type step16LibraryProjection struct{ svc *service.Service }
+type step16LibraryProjection struct{ svc *bootstrap.Host }
 
 func (h step16LibraryProjection) ListPayload(asset model.Asset) json.RawMessage {
 	return canvas.ClientAssetListPayload(asset)
@@ -140,7 +141,7 @@ func characterCoverResourceID(card projectapp.CharacterCardSummary) string {
 	return ""
 }
 
-func newStep16LibraryRuntime(repo *repository.Repository, svc *service.Service) (*libraryapp.Service, error) {
+func newStep16LibraryRuntime(repo *repository.Repository, svc *bootstrap.Host) (*libraryapp.Service, error) {
 	if repo == nil || svc == nil {
 		return nil, libraryapp.ErrUnavailable
 	}

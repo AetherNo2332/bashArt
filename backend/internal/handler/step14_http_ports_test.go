@@ -4,21 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/gin-gonic/gin"
-	"github.com/gin-gonic/gin/binding"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
 
-type testStep14HTTP struct{ *service.Service }
+type testStep14HTTP struct{ *bootstrap.Host }
 
 func (h *testStep14HTTP) Ready() error {
-	if h == nil || h.Service == nil {
+	if h == nil || h.Host == nil {
 		return kernel.NewAppError(503, "服务暂不可用")
 	}
 	return nil
@@ -27,7 +29,7 @@ func (h *testStep14HTTP) modelReady() error {
 	if err := h.Ready(); err != nil {
 		return err
 	}
-	if h.Service.ModelRuntime == nil {
+	if h.Host.ModelRuntime == nil {
 		return kernel.NewAppError(503, "领域服务未配置")
 	}
 	return nil
@@ -36,10 +38,10 @@ func (h *testStep14HTTP) CurrentUser(cookie string) (*model.User, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return h.Service.CurrentUser(cookie)
+	return h.Host.CurrentUser(cookie)
 }
-func testStep14HTTPPorts(svc *service.Service) Step14Ports {
-	return step14PortsForTest(&testStep14HTTP{Service: svc})
+func testStep14HTTPPorts(svc *bootstrap.Host) Step14Ports {
+	return step14PortsForTest(&testStep14HTTP{Host: svc})
 }
 
 type step14AllTestPorts interface {
@@ -109,13 +111,13 @@ func (h *testStep14HTTP) AdminModelPricingsRaw(actor *model.User) (json.RawMessa
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminModelPricings(actor))
+	return testStep14JSON(h.Host.AdminModelPricings(actor))
 }
 func (h *testStep14HTTP) SaveModelPricingRaw(actor *model.User, id string, req service.ModelPricingRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.SaveModelPricing(actor, id, req))
+	return testStep14JSON(h.Host.SaveModelPricing(actor, id, req))
 }
 
 var _ AgentSkillsHTTPPort = (*testStep14HTTP)(nil)
@@ -124,7 +126,7 @@ func (h *testStep14HTTP) AdminAgentSkillDefaultsRaw(actor *model.User) (json.Raw
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminAgentSkillDefaults(actor))
+	return testStep14JSON(h.Host.AdminAgentSkillDefaults(actor))
 }
 
 var _ LoginLogsHTTPPort = (*testStep14HTTP)(nil)
@@ -133,13 +135,13 @@ func (h *testStep14HTTP) AdminLoginLogsRaw(actor *model.User, query service.Logi
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminLoginLogs(actor, query, page, limit))
+	return testStep14JSON(h.Host.AdminLoginLogs(actor, query, page, limit))
 }
 func (h *testStep14HTTP) AdminLoginLogRaw(actor *model.User, id string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminLoginLog(actor, id))
+	return testStep14JSON(h.Host.AdminLoginLog(actor, id))
 }
 
 var _ SettingsHTTPPort = (*testStep14HTTP)(nil)
@@ -148,34 +150,34 @@ func (h *testStep14HTTP) AdminOSSSettingRaw(actor *model.User) (json.RawMessage,
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminOSSSetting(actor))
+	return testStep14JSON(h.Host.AdminOSSSetting(actor))
 }
 func (h *testStep14HTTP) UpdateOSSSettingRaw(actor *model.User, req service.OSSSettingRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.UpdateOSSSetting(actor, req))
+	return testStep14JSON(h.Host.UpdateOSSSetting(actor, req))
 }
 func (h *testStep14HTTP) TestAdminOSSSettingRaw(actor *model.User, req service.OSSSettingRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	if h.Service.StorageApplication == nil {
+	if h.Host.StorageApplication == nil {
 		return nil, kernel.NewAppError(503, "领域服务未配置")
 	}
-	return testStep14JSON(h.Service.TestAdminOSSSetting(actor, req))
+	return testStep14JSON(h.Host.TestAdminOSSSetting(actor, req))
 }
 func (h *testStep14HTTP) AdminDrawingEngineSettingRaw(actor *model.User) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminDrawingEngineSetting(actor))
+	return testStep14JSON(h.Host.AdminDrawingEngineSetting(actor))
 }
 func (h *testStep14HTTP) UpdateDrawingEngineSettingRaw(actor *model.User, req service.DrawingEngineSetting) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.UpdateDrawingEngineSetting(actor, req))
+	return testStep14JSON(h.Host.UpdateDrawingEngineSetting(actor, req))
 }
 
 var _ StorageHTTPPort = (*testStep14HTTP)(nil)
@@ -184,19 +186,19 @@ func (h *testStep14HTTP) DeleteAdminResourcesRaw(actor *model.User, req service.
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.DeleteAdminResources(actor, req))
+	return testStep14JSON(h.Host.DeleteAdminResources(actor, req))
 }
 func (h *testStep14HTTP) AdminStorageStatsRaw(actor *model.User) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminStorageStats(actor))
+	return testStep14JSON(h.Host.AdminStorageStats(actor))
 }
 func (h *testStep14HTTP) AdminResourcePageRaw(actor *model.User, query service.AdminResourceQuery) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminResourcePage(actor, query))
+	return testStep14JSON(h.Host.AdminResourcePage(actor, query))
 }
 
 var _ AgentWorkersHTTPPort = (*testStep14HTTP)(nil)
@@ -205,7 +207,7 @@ func (h *testStep14HTTP) AdminAgentWorkersRaw(actor *model.User) (json.RawMessag
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminAgentWorkers(actor))
+	return testStep14JSON(h.Host.AdminAgentWorkers(actor))
 }
 
 var _ APILogsHTTPPort = (*testStep14HTTP)(nil)
@@ -214,38 +216,38 @@ func (h *testStep14HTTP) AdminAPICallLogsRaw(actor *model.User, query service.AP
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminAPICallLogs(actor, query))
+	return testStep14JSON(h.Host.AdminAPICallLogs(actor, query))
 }
 
 func (h *testStep14HTTP) AdminAPICallLogRaw(actor *model.User, id string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminAPICallLog(actor, id))
+	return testStep14JSON(h.Host.AdminAPICallLog(actor, id))
 }
 func (h *testStep14HTTP) AdminQueryFailedVideoTaskRaw(ctx context.Context, actor *model.User, id string, providerID string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminQueryFailedVideoTask(ctx, actor, id, providerID))
+	return testStep14JSON(h.Host.AdminQueryFailedVideoTask(ctx, actor, id, providerID))
 }
 func (h *testStep14HTTP) AdminRecoverVideoByURLRaw(ctx context.Context, actor *model.User, id string, url string, providerID string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminRecoverVideoByURL(ctx, actor, id, url, providerID))
+	return testStep14JSON(h.Host.AdminRecoverVideoByURL(ctx, actor, id, url, providerID))
 }
 func (h *testStep14HTTP) AdminRecoverTaskMediaRaw(ctx context.Context, actor *model.User, id string, refundedBilling string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminRecoverTaskMedia(ctx, actor, id, refundedBilling))
+	return testStep14JSON(h.Host.AdminRecoverTaskMedia(ctx, actor, id, refundedBilling))
 }
 func (h *testStep14HTTP) AdminBatchQueryFailedVideoTasksRaw(ctx context.Context, actor *model.User, ids []string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminBatchQueryFailedVideoTasks(ctx, actor, ids))
+	return testStep14JSON(h.Host.AdminBatchQueryFailedVideoTasks(ctx, actor, ids))
 }
 
 var _ ChannelsHTTPPort = (*testStep14HTTP)(nil)
@@ -254,32 +256,32 @@ func (h *testStep14HTTP) AdminSystemChannelPageRaw(actor *model.User, query serv
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminSystemChannelPage(actor, query))
+	return testStep14JSON(h.Host.AdminSystemChannelPage(actor, query))
 }
 func (h *testStep14HTTP) CreateSystemChannelRaw(ctx context.Context, actor *model.User, req service.ChannelRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.CreateSystemChannel(ctx, actor, req))
+	return testStep14JSON(h.Host.CreateSystemChannel(ctx, actor, req))
 }
 func (h *testStep14HTTP) DuplicateSystemChannelRaw(ctx context.Context, actor *model.User, id string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.DuplicateSystemChannel(ctx, actor, id))
+	return testStep14JSON(h.Host.DuplicateSystemChannel(ctx, actor, id))
 }
 func (h *testStep14HTTP) UpdateSystemChannelRaw(ctx context.Context, actor *model.User, id string, req service.ChannelRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.UpdateSystemChannel(ctx, actor, id, req))
+	return testStep14JSON(h.Host.UpdateSystemChannel(ctx, actor, id, req))
 }
 
 func (h *testStep14HTTP) ExportSystemChannelsRaw(actor *model.User, ids []string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.ExportSystemChannels(actor, ids))
+	return testStep14JSON(h.Host.ExportSystemChannels(actor, ids))
 }
 func (h *testStep14HTTP) ImportSystemChannelsRaw(ctx context.Context, actor *model.User, raw json.RawMessage) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
@@ -289,25 +291,25 @@ func (h *testStep14HTTP) ImportSystemChannelsRaw(ctx context.Context, actor *mod
 	if err := testStep14Decode(raw, &decoded); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.ImportSystemChannels(ctx, actor, decoded))
+	return testStep14JSON(h.Host.ImportSystemChannels(ctx, actor, decoded))
 }
 func (h *testStep14HTTP) AdminProviderCatalogRaw(ctx context.Context, actor *model.User, refresh bool) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminProviderCatalog(ctx, actor, refresh))
+	return testStep14JSON(h.Host.AdminProviderCatalog(ctx, actor, refresh))
 }
 func (h *testStep14HTTP) VerifyProviderCatalogKeyRaw(ctx context.Context, actor *model.User, id string, req service.ProviderCatalogVerifyRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.VerifyProviderCatalogKey(ctx, actor, id, req))
+	return testStep14JSON(h.Host.VerifyProviderCatalogKey(ctx, actor, id, req))
 }
 func (h *testStep14HTTP) InstallProviderCatalogRaw(ctx context.Context, actor *model.User, id string, req service.ProviderCatalogInstallRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return h.Service.ProviderCatalogApplication.InstallProviderCatalogRaw(ctx, actor, id, req)
+	return h.Host.ProviderCatalogApplication.InstallProviderCatalogRaw(ctx, actor, id, req)
 }
 
 var _ PerformanceHTTPPort = (*testStep14HTTP)(nil)
@@ -316,13 +318,13 @@ func (h *testStep14HTTP) AdminSystemPerformanceRaw(ctx context.Context, actor *m
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminSystemPerformance(ctx, actor))
+	return testStep14JSON(h.Host.AdminSystemPerformance(ctx, actor))
 }
 func (h *testStep14HTTP) ClearAdminRuntimeCacheRaw(ctx context.Context, actor *model.User, req service.AdminCacheClearRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.ClearAdminRuntimeCache(ctx, actor, req))
+	return testStep14JSON(h.Host.ClearAdminRuntimeCache(ctx, actor, req))
 }
 
 var _ UpdatesHTTPPort = (*testStep14HTTP)(nil)
@@ -331,25 +333,25 @@ func (h *testStep14HTTP) AdminUpdateStatusRaw(ctx context.Context, actor *model.
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminUpdateStatus(ctx, actor))
+	return testStep14JSON(h.Host.AdminUpdateStatus(ctx, actor))
 }
 func (h *testStep14HTTP) AdminCheckUpdateRaw(ctx context.Context, actor *model.User) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminCheckUpdate(ctx, actor))
+	return testStep14JSON(h.Host.AdminCheckUpdate(ctx, actor))
 }
 func (h *testStep14HTTP) AdminStartUpdateRaw(ctx context.Context, actor *model.User, targetVersion string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminStartUpdate(ctx, actor, targetVersion))
+	return testStep14JSON(h.Host.AdminStartUpdate(ctx, actor, targetVersion))
 }
 func (h *testStep14HTTP) AdminRollbackUpdateRaw(ctx context.Context, actor *model.User, reason string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminRollbackUpdate(ctx, actor, reason))
+	return testStep14JSON(h.Host.AdminRollbackUpdate(ctx, actor, reason))
 }
 
 var _ UserGroupsHTTPPort = (*testStep14HTTP)(nil)
@@ -358,19 +360,19 @@ func (h *testStep14HTTP) AdminUserGroupsRaw(actor *model.User) (json.RawMessage,
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminUserGroups(actor))
+	return testStep14JSON(h.Host.AdminUserGroups(actor))
 }
 func (h *testStep14HTTP) CreateUserGroupRaw(actor *model.User, req service.UserGroupRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.CreateUserGroup(actor, req))
+	return testStep14JSON(h.Host.CreateUserGroup(actor, req))
 }
 func (h *testStep14HTTP) UpdateUserGroupRaw(actor *model.User, id string, req service.UserGroupRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.UpdateUserGroup(actor, id, req))
+	return testStep14JSON(h.Host.UpdateUserGroup(actor, id, req))
 }
 
 var _ UsersHTTPPort = (*testStep14HTTP)(nil)
@@ -379,55 +381,55 @@ func (h *testStep14HTTP) AdminUsersRaw(actor *model.User, query service.AdminLis
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminUsers(actor, query))
+	return testStep14JSON(h.Host.AdminUsers(actor, query))
 }
 func (h *testStep14HTTP) CreateAdminUserRaw(actor *model.User, req service.CreateAdminUserRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.CreateAdminUser(actor, req))
+	return testStep14JSON(h.Host.CreateAdminUser(actor, req))
 }
 func (h *testStep14HTTP) AdminReferencesRaw(actor *model.User) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminReferences(actor))
+	return testStep14JSON(h.Host.AdminReferences(actor))
 }
 func (h *testStep14HTTP) BulkDisableUsersRaw(actor *model.User, req service.BulkDisableUsersRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.BulkDisableUsers(actor, req))
+	return testStep14JSON(h.Host.BulkDisableUsers(actor, req))
 }
 func (h *testStep14HTTP) AdminUserDetailRaw(actor *model.User, id string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminUserDetail(actor, id))
+	return testStep14JSON(h.Host.AdminUserDetail(actor, id))
 }
 func (h *testStep14HTTP) AdminUserLedgerRaw(actor *model.User, id string, entryType string, page int, limit int) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminUserLedger(actor, id, entryType, page, limit))
+	return testStep14JSON(h.Host.AdminUserLedger(actor, id, entryType, page, limit))
 }
 func (h *testStep14HTTP) AdminUserTasksRaw(actor *model.User, id string, page int, limit int) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminUserTasks(actor, id, page, limit))
+	return testStep14JSON(h.Host.AdminUserTasks(actor, id, page, limit))
 }
 func (h *testStep14HTTP) AdminUserAuditEventsRaw(actor *model.User, id string, page int, limit int) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminUserAuditEvents(actor, id, page, limit))
+	return testStep14JSON(h.Host.AdminUserAuditEvents(actor, id, page, limit))
 }
 func (h *testStep14HTTP) UpdateUserRaw(actor *model.User, id string, req service.UpdateUserRequest) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.UpdateUser(actor, id, req))
+	return testStep14JSON(h.Host.UpdateUser(actor, id, req))
 }
 
 var _ ChannelModelsHTTPPort = (*testStep14HTTP)(nil)
@@ -436,7 +438,7 @@ func (h *testStep14HTTP) FetchChannelModelCatalogRaw(ctx context.Context, actor 
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.FetchChannelModelCatalog(ctx, actor, req))
+	return testStep14JSON(h.Host.FetchChannelModelCatalog(ctx, actor, req))
 }
 
 var _ ChannelOrderHTTPPort = (*testStep14HTTP)(nil)
@@ -445,7 +447,7 @@ func (h *testStep14HTTP) AdminChannelOrderRaw(actor *model.User, id string) (jso
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminChannelOrder(actor, id))
+	return testStep14JSON(h.Host.AdminChannelOrder(actor, id))
 }
 
 var _ LogicalModelsHTTPPort = (*testStep14HTTP)(nil)
@@ -460,7 +462,7 @@ func (h *testStep14HTTP) PublicLogicalModelsForUserRaw(actor *model.User, raw js
 			return nil, err
 		}
 	}
-	return h.Service.ModelRuntime.PublicLogicalModelsForUserRaw(actor, raw)
+	return h.Host.ModelRuntime.PublicLogicalModelsForUserRaw(actor, raw)
 }
 func (h *testStep14HTTP) QuoteLogicalModelRaw(userID string, id string, raw json.RawMessage) (json.RawMessage, error) {
 	if err := h.modelReady(); err != nil {
@@ -472,13 +474,13 @@ func (h *testStep14HTTP) QuoteLogicalModelRaw(userID string, id string, raw json
 			return nil, err
 		}
 	}
-	return h.Service.ModelRuntime.QuoteLogicalModelRaw(userID, id, raw)
+	return h.Host.ModelRuntime.QuoteLogicalModelRaw(userID, id, raw)
 }
 func (h *testStep14HTTP) AdminLogicalModelsRaw(actor *model.User) (json.RawMessage, error) {
 	if err := h.modelReady(); err != nil {
 		return nil, err
 	}
-	return h.Service.ModelRuntime.AdminLogicalModelsRaw(actor)
+	return h.Host.ModelRuntime.AdminLogicalModelsRaw(actor)
 }
 
 func (h *testStep14HTTP) SimulateLogicalModelRouteRaw(actor *model.User, id string, raw json.RawMessage) (json.RawMessage, error) {
@@ -491,7 +493,7 @@ func (h *testStep14HTTP) SimulateLogicalModelRouteRaw(actor *model.User, id stri
 			return nil, err
 		}
 	}
-	return h.Service.ModelRuntime.SimulateLogicalModelRouteRaw(actor, id, raw)
+	return h.Host.ModelRuntime.SimulateLogicalModelRouteRaw(actor, id, raw)
 }
 func (h *testStep14HTTP) SaveAdminLogicalModelRaw(actor *model.User, id string, raw json.RawMessage) (json.RawMessage, error) {
 	if err := h.modelReady(); err != nil {
@@ -503,7 +505,7 @@ func (h *testStep14HTTP) SaveAdminLogicalModelRaw(actor *model.User, id string, 
 			return nil, err
 		}
 	}
-	return h.Service.ModelRuntime.SaveAdminLogicalModelRaw(actor, id, raw)
+	return h.Host.ModelRuntime.SaveAdminLogicalModelRaw(actor, id, raw)
 }
 
 var _ ModelCatalogHTTPPort = (*testStep14HTTP)(nil)
@@ -518,7 +520,7 @@ func (h *testStep14HTTP) QuoteChannelModelRaw(userID string, raw json.RawMessage
 			return nil, err
 		}
 	}
-	return h.Service.ModelRuntime.QuoteChannelModelRaw(userID, raw)
+	return h.Host.ModelRuntime.QuoteChannelModelRaw(userID, raw)
 }
 func (h *testStep14HTTP) ModelCatalogForUserRaw(actor *model.User, raw json.RawMessage) (json.RawMessage, error) {
 	if err := h.modelReady(); err != nil {
@@ -530,7 +532,7 @@ func (h *testStep14HTTP) ModelCatalogForUserRaw(actor *model.User, raw json.RawM
 			return nil, err
 		}
 	}
-	return h.Service.ModelRuntime.ModelCatalogForUserRaw(actor, raw)
+	return h.Host.ModelRuntime.ModelCatalogForUserRaw(actor, raw)
 }
 
 var _ EmailHTTPPort = (*testStep14HTTP)(nil)
@@ -539,26 +541,26 @@ func (h *testStep14HTTP) AdminEmailLogsRaw(actor *model.User, query service.Emai
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return testStep14JSON(h.Service.AdminEmailLogs(actor, query, page, limit))
+	return testStep14JSON(h.Host.AdminEmailLogs(actor, query, page, limit))
 }
 
 func (h *testStep14HTTP) UserNotificationSettingsRaw(actor *model.User) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	if h.Service.BillingApplication == nil {
+	if h.Host.BillingApplication == nil {
 		return nil, kernel.NewAppError(503, "领域服务未配置")
 	}
-	return testStep14JSON(h.Service.UserNotificationSettings(actor))
+	return testStep14JSON(h.Host.UserNotificationSettings(actor))
 }
 func (h *testStep14HTTP) UpdateUserNotificationSettingsRaw(actor *model.User, enabled bool) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	if h.Service.BillingApplication == nil {
+	if h.Host.BillingApplication == nil {
 		return nil, kernel.NewAppError(503, "领域服务未配置")
 	}
-	return testStep14JSON(h.Service.UpdateUserNotificationSettings(actor, enabled))
+	return testStep14JSON(h.Host.UpdateUserNotificationSettings(actor, enabled))
 }
 
 func step14RegisterTestRoutes(r *gin.RouterGroup, p Step14Ports) {

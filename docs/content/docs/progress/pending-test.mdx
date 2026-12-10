@@ -3,6 +3,15 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## PR #9 · 最终组合根清零（Step 18）
+
+- `internal/app` 最后 36 个生产文件已删除，原测试与 testdata 迁至组合根测试包；`internal/service` 不再导入 app，handler Service 棘轮保持 0。普通基线删除 14 条旧额度，不新增或转移额度。
+- 生产和 handler fixture 共用真实领域准备，配置后仓储与 dataDir 身份不变；工具目录由显式构造的不可变快照注入，离线导出不依赖隐式注册。
+- VM3 预检：Agent/Canvas/ecommerce application 回归通过；组合根/server/handler 测试编译通过；工作区架构预检通过。这些是施工中快照结果，不能替代最终提交验收。
+- 定向回归已修知识源声明被查询结果覆盖、宿主基础能力漏装和平台公开 scope 投影。保留原业务断言继续回归。
+- [ ] 最终本地提交上的 gofmt、architecture/check-baseline、跨版本基线、全仓 vet/build 与全部迁出领域回归。
+- [ ] PostgreSQL/Redis、SIGTERM、真实 Provider/浏览器等外部验收，按环境逐项登记通过或跳过原因。
+
 ## PR #9 · Agent 会话、画布与媒体宿主抽取（Step 17）
 
 - 本批全部 83 个原 app 生产文件迁出，清单 119 → 36；普通架构额度 242 → 228，仅删除 14 项，新增/增长为 0。精确删除及 Step18 剩余清单见 `docs/design/pr9-step17-agent-extraction.md`。

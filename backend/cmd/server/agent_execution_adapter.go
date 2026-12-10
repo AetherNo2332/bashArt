@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"yingce/backend/cmd/server/bootstrap"
 
 	"yingce/backend/internal/handler"
 	"yingce/backend/internal/service"
@@ -14,7 +15,7 @@ import (
 // agentExecutionAdapter serializes legacy service values at the HTTP port boundary.
 // Embedding retains the unchanged, strongly typed authorization and write ports.
 type agentExecutionAdapter struct {
-	*service.Service
+	*bootstrap.Host
 }
 
 var (
@@ -44,39 +45,39 @@ func agentExecutionJSON[T any](value T, err error) (json.RawMessage, error) {
 }
 
 func (a agentExecutionAdapter) ScopedCloudAgentConversations(userID string, selector service.AgentConversationSelector, before string, limit int) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.ScopedCloudAgentConversations(userID, selector, before, limit))
+	return agentExecutionJSON(a.Host.ScopedCloudAgentConversations(userID, selector, before, limit))
 }
 
 func (a agentExecutionAdapter) PendingCloudAgentDirectorPreviews(userID string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PendingCloudAgentDirectorPreviews(userID))
+	return agentExecutionJSON(a.Host.PendingCloudAgentDirectorPreviews(userID))
 }
 
 func (a agentExecutionAdapter) CloudAgentConversationRuns(userID, conversationID, after string, limit int) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.CloudAgentConversationRuns(userID, conversationID, after, limit))
+	return agentExecutionJSON(a.Host.CloudAgentConversationRuns(userID, conversationID, after, limit))
 }
 
 func (a agentExecutionAdapter) AgentSkillDefaultsForBusiness(userID, businessType, definitionID string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.AgentSkillDefaultsForBusiness(userID, businessType, definitionID))
+	return agentExecutionJSON(a.Host.AgentSkillDefaultsForBusiness(userID, businessType, definitionID))
 }
 
 func (a agentExecutionAdapter) AgentCapabilities(userID string, scope service.AgentBusinessScope, definitionID string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.AgentCapabilities(userID, scope, definitionID))
+	return agentExecutionJSON(a.Host.AgentCapabilities(userID, scope, definitionID))
 }
 
 func (a agentExecutionAdapter) CloudAgentSkillUsage(userID string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.CloudAgentSkillUsage(userID))
+	return agentExecutionJSON(a.Host.CloudAgentSkillUsage(userID))
 }
 
 func (a agentExecutionAdapter) CreateCloudAgentRun(ctx context.Context, userID string, request service.CloudAgentRequest, parentID string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.CreateCloudAgentRun(ctx, userID, request, parentID))
+	return agentExecutionJSON(a.Host.CreateCloudAgentRun(ctx, userID, request, parentID))
 }
 
 func (a agentExecutionAdapter) CloudAgentRun(userID, id string, options ...service.CloudAgentRunViewOptions) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.CloudAgentRun(userID, id, options...))
+	return agentExecutionJSON(a.Host.CloudAgentRun(userID, id, options...))
 }
 
 func (a agentExecutionAdapter) CloudAgentRunIfChanged(userID, id string, revision int64, options ...service.CloudAgentRunViewOptions) (json.RawMessage, error) {
-	value, err := a.Service.CloudAgentRunIfChanged(userID, id, revision, options...)
+	value, err := a.Host.CloudAgentRunIfChanged(userID, id, revision, options...)
 	if err != nil || value == nil {
 		return nil, err
 	}
@@ -84,19 +85,19 @@ func (a agentExecutionAdapter) CloudAgentRunIfChanged(userID, id string, revisio
 }
 
 func (a agentExecutionAdapter) ChangeCloudAgentPermission(userID, id, mode, requestID string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.ChangeCloudAgentPermission(userID, id, mode, requestID))
+	return agentExecutionJSON(a.Host.ChangeCloudAgentPermission(userID, id, mode, requestID))
 }
 
 func (a agentExecutionAdapter) UndoCloudAgentRun(userID, runID, reason string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.UndoCloudAgentRun(userID, runID, reason))
+	return agentExecutionJSON(a.Host.UndoCloudAgentRun(userID, runID, reason))
 }
 
 func (a agentExecutionAdapter) PiControl(userID, runID, owner string) (json.RawMessage, error) {
-	return a.Service.PiControl(userID, runID, owner)
+	return a.Host.PiControl(userID, runID, owner)
 }
 
 func (a agentExecutionAdapter) ClaimPiAgentForWorker(owner, userScope string) (json.RawMessage, error) {
-	value, err := a.Service.ClaimPiAgentForWorker(owner, userScope)
+	value, err := a.Host.ClaimPiAgentForWorker(owner, userScope)
 	if err != nil || value == nil {
 		return nil, err
 	}
@@ -104,35 +105,35 @@ func (a agentExecutionAdapter) ClaimPiAgentForWorker(owner, userScope string) (j
 }
 
 func (a agentExecutionAdapter) PiAgentSnapshot(userID, runID, owner string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PiAgentSnapshot(userID, runID, owner))
+	return agentExecutionJSON(a.Host.PiAgentSnapshot(userID, runID, owner))
 }
 
 func (a agentExecutionAdapter) PiSkillFile(userID, runID, owner string, request service.PiSkillFileRequest) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PiSkillFile(userID, runID, owner, request))
+	return agentExecutionJSON(a.Host.PiSkillFile(userID, runID, owner, request))
 }
 
 func (a agentExecutionAdapter) PiCheckpointMessageOutcome(userID, runID, owner string, input service.PiMessageCheckpoint) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PiCheckpointMessageOutcome(userID, runID, owner, input))
+	return agentExecutionJSON(a.Host.PiCheckpointMessageOutcome(userID, runID, owner, input))
 }
 
 func (a agentExecutionAdapter) PiBeginContextCompaction(userID, runID, owner string, input service.PiContextCompactionStart) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PiBeginContextCompaction(userID, runID, owner, input))
+	return agentExecutionJSON(a.Host.PiBeginContextCompaction(userID, runID, owner, input))
 }
 
 func (a agentExecutionAdapter) PiContextCompaction(userID, runID, owner, operationID string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PiContextCompaction(userID, runID, owner, operationID))
+	return agentExecutionJSON(a.Host.PiContextCompaction(userID, runID, owner, operationID))
 }
 
 func (a agentExecutionAdapter) PiNativeContextCompactionModel(userID, runID, owner, operationID string, input service.PiNativeCompactionModelRequest) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PiNativeContextCompactionModel(userID, runID, owner, operationID, input))
+	return agentExecutionJSON(a.Host.PiNativeContextCompactionModel(userID, runID, owner, operationID, input))
 }
 
 func (a agentExecutionAdapter) PiFinishNativeContextCompaction(userID, runID, owner, operationID string, input service.PiNativeCompactionComplete) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PiFinishNativeContextCompaction(userID, runID, owner, operationID, input))
+	return agentExecutionJSON(a.Host.PiFinishNativeContextCompaction(userID, runID, owner, operationID, input))
 }
 
 func (a agentExecutionAdapter) PiNoToolTurn(userID, runID, owner, taskID string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PiNoToolTurn(userID, runID, owner, taskID))
+	return agentExecutionJSON(a.Host.PiNoToolTurn(userID, runID, owner, taskID))
 }
 
 func decodeAgentModelRequest(raw json.RawMessage) (service.PiModelStepRequest, error) {
@@ -153,7 +154,7 @@ func (a agentExecutionAdapter) PiModelPreflight(userID, runID, owner string, raw
 	if err != nil {
 		return nil, err
 	}
-	return agentExecutionJSON(a.Service.PiModelPreflight(userID, runID, owner, request))
+	return agentExecutionJSON(a.Host.PiModelPreflight(userID, runID, owner, request))
 }
 
 func (a agentExecutionAdapter) PiModelStep(userID, runID, owner string, raw json.RawMessage) (json.RawMessage, error) {
@@ -161,21 +162,21 @@ func (a agentExecutionAdapter) PiModelStep(userID, runID, owner string, raw json
 	if err != nil {
 		return nil, err
 	}
-	return agentExecutionJSON(a.Service.PiModelStep(userID, runID, owner, request))
+	return agentExecutionJSON(a.Host.PiModelStep(userID, runID, owner, request))
 }
 
 func (a agentExecutionAdapter) PiModelStepView(userID, runID, owner, taskID string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PiModelStepView(userID, runID, owner, taskID))
+	return agentExecutionJSON(a.Host.PiModelStepView(userID, runID, owner, taskID))
 }
 
 func (a agentExecutionAdapter) PiFailModelStepResult(userID, runID, owner, taskID string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PiFailModelStepResult(userID, runID, owner, taskID))
+	return agentExecutionJSON(a.Host.PiFailModelStepResult(userID, runID, owner, taskID))
 }
 
 func (a agentExecutionAdapter) PiWorkerRecovery(userID, runID, owner string, input service.PiWorkerRecoveryRequest) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PiWorkerRecovery(userID, runID, owner, input))
+	return agentExecutionJSON(a.Host.PiWorkerRecovery(userID, runID, owner, input))
 }
 
 func (a agentExecutionAdapter) PiToolAdvanceAsync(userID, runID, owner, taskID, callID string) (json.RawMessage, error) {
-	return agentExecutionJSON(a.Service.PiToolAdvanceAsync(userID, runID, owner, taskID, callID))
+	return agentExecutionJSON(a.Host.PiToolAdvanceAsync(userID, runID, owner, taskID, callID))
 }

@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v1.8.3(51b98a9)
+
+- PR #9 最终拆除 internal/app，Pi、上下文、运行恢复、授权及媒体投影由所属 owner 承担；server/bootstrap 负责窄端口、事务与生命周期装配。
+- internal/service 清除 app 引用，handler Service 棘轮保持 0；公开协议采用强类型与 Raw JSON，保留 CAS、租约、计费事务和错误身份。
+- handler fixture 复用真实领域装配，离线工具目录显式编译；修复知识源初始化覆盖声明的问题。最终提交的 VM3 全套验收状态见 pending-test 与 Step 18 施工记录。
+
 ## v1.8.3(2e5045c)
 
 - Agent 调度、消息、身份、技能、会话历史与事件存储归入各自能力包；画布、导演、分镜、媒体任务和视觉准备由业务适配器承载，组合根注入窄端口。

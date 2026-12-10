@@ -103,6 +103,9 @@ func InAgentScope(rel string) bool {
 	switch dir {
 	case "internal/app":
 		return base == "cloud_agent.go" || match("cloud_agent_*.go") || match("agent_*.go")
+	case "cmd/server/bootstrap":
+		// Final host adapters retain the protocol guard after app is deleted.
+		return base == "cloud_agent.go" || match("cloud_agent_*.go") || match("agent_*.go")
 	case "internal/handler":
 		return match("agent*.go") || base == "internal_agent.go"
 	case "internal/canvas/connection":

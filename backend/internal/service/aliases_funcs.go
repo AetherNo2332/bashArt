@@ -1,10 +1,10 @@
 package service
 
 import (
-	"yingce/backend/internal/app"
 	"yingce/backend/internal/appearance"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/generation"
+	"yingce/backend/internal/identity"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/outbound"
@@ -24,8 +24,8 @@ var (
 	StorageCapacityExceeded                    = kernel.StorageCapacityExceeded
 	RenderFFmpegBinary                         = timelineapplication.RenderFFmpegBinary
 	ProbeHasAudioStream                        = timelineapplication.ProbeHasAudioStream
-	ErrTaskPrincipalUnavailable                = app.ErrTaskPrincipalUnavailable
-	ErrTaskPrincipalAccount                    = app.ErrTaskPrincipalAccount
+	ErrTaskPrincipalUnavailable                = identity.ErrTaskPrincipalUnavailable
+	ErrTaskPrincipalAccount                    = identity.ErrTaskPrincipalAccount
 	ErrPlaybackNotReady                        = transcode.ErrPlaybackNotReady
 	AllowedPrivateUpstreamHost                 = outbound.AllowedPrivateUpstreamHost
 	AppearanceAssetMaxBytes                    = appearance.AssetMaxBytes
@@ -60,7 +60,6 @@ var (
 	ModelPriceNotConfigured                    = kernel.ModelPriceNotConfigured
 	ModelRequestIntentFromTaskInput            = logicalmodel.IntentFromTaskInput
 	ModelRouteUnavailable                      = kernel.ModelRouteUnavailable
-	New                                        = app.New
 	NewAppError                                = kernel.NewAppError
 	NewModelError                              = kernel.NewModelError
 	NormalizeCapabilitySpec                    = generation.NormalizeCapabilitySpec

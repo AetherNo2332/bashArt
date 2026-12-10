@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"yingce/backend/internal/auth"
-	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/auth"
+	"yingce/backend/internal/database"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
+	"yingce/backend/internal/service"
 )
 
 // 角色库、我的画风、声音是画布与短剧共用的个人资料库，短剧关闭时不能一起被拦截；
@@ -35,11 +36,7 @@ func TestShortDramaFeatureGateKeepsSharedLibraries(t *testing.T) {
 			}
 			sqlDB.SetMaxOpenConns(1)
 			t.Cleanup(func() { _ = sqlDB.Close() })
-			if err := db.AutoMigrate(&model.User{}, &model.AuthSession{}, &model.SystemSetting{}, &model.UserStorageGrant{}, &model.UserStorageState{},
-				&model.Asset{}, &model.AssetVersion{}, &model.AssetRepresentation{}, &model.CharacterVoiceBinding{},
-				&model.VoiceProfile{}, &model.StyleProfile{}, &model.Project{}, &model.ProjectAssetLink{},
-				&model.ProjectAssetFolder{}, &model.Resource{}, &model.Shot{}, &model.ShotAssetReference{},
-				&model.ProjectUnit{}, &model.CanvasProject{}); err != nil {
+			if err := database.MigrateSchema(db); err != nil {
 				t.Fatal(err)
 			}
 			for _, record := range []any{
@@ -51,13 +48,16 @@ func TestShortDramaFeatureGateKeepsSharedLibraries(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			svc := service.New(repository.New(db), t.TempDir())
+			dataDir := t.TempDir()
+			svc := bootstrap.New(repository.New(db), dataDir)
+			t.Cleanup(func() { _ = svc.Close() })
+			prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 			character, err := svc.CreateCharacter("owner", service.CreateCharacterRequest{Name: "Existing character"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			router := gin.New()
-			RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc))
+			RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc, dataDir))
 			call := func(method, path, body, actor string, want int) {
 				t.Helper()
 				req := httptest.NewRequest(method, "/api"+path, strings.NewReader(body))
@@ -120,9 +120,7 @@ func TestShortplayFeatureGateIsIndependentOfDrama(t *testing.T) {
 			}
 			sqlDB.SetMaxOpenConns(1)
 			t.Cleanup(func() { _ = sqlDB.Close() })
-			if err := db.AutoMigrate(&model.User{}, &model.AuthSession{}, &model.SystemSetting{},
-				&model.Project{}, &model.Shortplay{}, &model.ShortplayEpisode{}, &model.ShortplayAsset{},
-				&model.ShortplayAssetImage{}, &model.ShortplayAssetAudio{}, &model.ShortplayJob{}); err != nil {
+			if err := database.MigrateSchema(db); err != nil {
 				t.Fatal(err)
 			}
 			for _, record := range []any{
@@ -134,9 +132,12 @@ func TestShortplayFeatureGateIsIndependentOfDrama(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			svc := service.New(repository.New(db), t.TempDir())
+			dataDir := t.TempDir()
+			svc := bootstrap.New(repository.New(db), dataDir)
+			t.Cleanup(func() { _ = svc.Close() })
+			prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 			router := gin.New()
-			RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc))
+			RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc, dataDir))
 			call := func(path string, enabled bool) {
 				t.Helper()
 				want := http.StatusForbidden

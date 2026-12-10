@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
@@ -44,7 +45,7 @@ func TestAgentMessageQueueHTTPStrictSettingsAndOwnership(t *testing.T) {
 	}
 }
 
-func seedAgentQueuePortConversation(t *testing.T) *service.Service {
+func seedAgentQueuePortConversation(t *testing.T) *bootstrap.Host {
 	t.Helper()
 	_, svc, db := workspaceHTTPFixture(t)
 	for _, row := range []any{

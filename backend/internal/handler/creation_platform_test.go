@@ -13,16 +13,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	cp "yingce/backend/internal/creationplatform"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
-
-	"github.com/gin-gonic/gin"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 )
 
 type platformEnvelope[T any] struct {
@@ -78,7 +78,9 @@ func TestPlatformImageSubmitViaHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	previous := runtimeService
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { runtimeService = previous })
@@ -89,7 +91,7 @@ func TestPlatformImageSubmitViaHTTP(t *testing.T) {
 		_ = svc.StopWorker(ctx)
 	})
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc))
+	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc, dataDir))
 	call := func(method, path string, body any, cookie string) *httptest.ResponseRecorder {
 		var reader *bytes.Reader
 		if body != nil {

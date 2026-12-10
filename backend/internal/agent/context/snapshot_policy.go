@@ -4,15 +4,16 @@ import (
 	"encoding/json"
 	"strings"
 	"yingce/backend/internal/agent/profiles"
-	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/agent/promptcontract"
+	agentscope "yingce/backend/internal/agent/scope"
 	"yingce/backend/internal/agent/workspace"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 
 type ContextScope struct {
-	UserID   string                     `json:"userId"`
-	Business agentruntime.BusinessScope `json:"business"`
+	UserID   string                   `json:"userId"`
+	Business agentscope.BusinessScope `json:"business"`
 }
 type ContextPolicy struct{ MemoryPolicy string }
 type MemorySnapshot struct {
@@ -53,7 +54,7 @@ func LoadContext(scope ContextScope, policy ContextPolicy, prefs func(string) (m
 	}
 	return snapshot, err
 }
-func RequireIsolated(snapshot *ContextSnapshot, userID string, scope agentruntime.BusinessScope) error {
+func RequireIsolated(snapshot *ContextSnapshot, userID string, scope agentscope.BusinessScope) error {
 	if snapshot != nil {
 		isolated := profiles.ContextSnapshotScope{Version: snapshot.Version, UserID: snapshot.Scope.UserID, BusinessType: snapshot.Scope.Business.Type, BusinessID: snapshot.Scope.Business.ID}
 		if isolated.MatchesIsolatedContext(userID, scope.Type, scope.ID) {
@@ -75,7 +76,7 @@ type DraftSnapshot[C, M any] struct {
 }
 type DraftFacts[C, M any] struct {
 	UserID                        string
-	Business                      agentruntime.BusinessScope
+	Business                      agentscope.BusinessScope
 	CanvasCatalog, DramaEpisodeID string
 	Memory                        M
 	Conversation, Override        *C
@@ -91,9 +92,9 @@ func FreezeDraft[C, M any](f DraftFacts[C, M]) *DraftSnapshot[C, M] {
 	}
 	p := f.Preferences
 	p.Revision = 0
-	var rules *agentruntime.RuleSnapshot
+	var rules *promptcontract.RuleSnapshot
 	if strings.TrimSpace(f.WorkspaceText) != "" {
-		rules = &agentruntime.RuleSnapshot{Source: "canvas", Revision: f.WorkspaceRevision, Text: f.WorkspaceText}
+		rules = &promptcontract.RuleSnapshot{Source: "canvas", Revision: f.WorkspaceRevision, Text: f.WorkspaceText}
 	}
 	if p != (model.AgentSharedPreferences{}) || rules != nil {
 		s.UserInstructions = &UserInstructionSnapshot{Version: RunContextVersion, Scope: InstructionScope{UserID: f.UserID, Business: f.Business}, Preferences: p, CanvasRules: rules}

@@ -5,7 +5,9 @@ import (
 	"context"
 	"log/slog"
 	"time"
+	"yingce/backend/cmd/server/bootstrap"
 
+	agentregistry "yingce/backend/internal/agent/registry"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/handler"
@@ -15,7 +17,6 @@ import (
 	"yingce/backend/internal/poselibrary"
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 	"yingce/backend/internal/skills"
 	"yingce/backend/internal/tools"
 	"yingce/backend/internal/workbench"
@@ -27,7 +28,11 @@ type canvasAPIDomains struct {
 	coordinator *platform.Coordinator
 }
 
-func newCanvasAPIDomains(repo *repository.Repository, dataDir string, svc *service.Service) (*canvasAPIDomains, error) {
+func newCanvasAPIDomains(repo *repository.Repository, dataDir string, svc *bootstrap.Host) (*canvasAPIDomains, error) {
+	catalog, err := bootstrap.ToolCatalog()
+	if err != nil {
+		return nil, err
+	}
 	coordinator, err := platform.NewCoordinator(repo.Dialect())
 	if err != nil {
 		if coordinator.HasRedis() {
@@ -37,7 +42,7 @@ func newCanvasAPIDomains(repo *repository.Repository, dataDir string, svc *servi
 	}
 	domains := &canvasAPIDomains{coordinator: coordinator}
 	domains.worker.Start()
-	domains.ports = newCanvasAPIPorts(repo, dataDir, svc, coordinator, &domains.worker)
+	domains.ports = newCanvasAPIPortsWithCatalog(repo, dataDir, svc, coordinator, &domains.worker, catalog)
 	return domains, nil
 }
 
@@ -64,7 +69,15 @@ func (g domainAdminGate) AppendAudit(actor *model.User, action, targetType, targ
 	return g.audit.AppendAdminAudit(actor, action, targetType, targetID, summary, metadata)
 }
 
-func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service.Service, coordinator *platform.Coordinator, worker *platform.Worker) handler.CanvasAPIPorts {
+func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *bootstrap.Host, coordinator *platform.Coordinator, worker *platform.Worker) handler.CanvasAPIPorts {
+	catalog, err := bootstrap.ToolCatalog()
+	if err != nil {
+		panic(err)
+	}
+	return newCanvasAPIPortsWithCatalog(repo, dataDir, svc, coordinator, worker, catalog)
+}
+
+func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, svc *bootstrap.Host, coordinator *platform.Coordinator, worker *platform.Worker, catalog *agentregistry.Catalog) handler.CanvasAPIPorts {
 	admin := domainAdminGate{audit: channeladmin.New(repo, channeladmin.Deps{})}
 	var lock inspirations.Locker
 	var runLoop func(func(context.Context)) bool
@@ -84,8 +97,8 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 	canvasDomain := svc.Canvas()
 	promptCatalog := prompts.New(repo, admin)
 	runtime := svc.Platform()
-	execution := agentExecutionAdapter{Service: svc}
-	boundary := handlerBoundaryAdapter{Service: svc}
+	execution := agentExecutionAdapter{Host: svc}
+	boundary := handlerBoundaryAdapter{Host: svc}
 	ecommercePorts, resourcePorts := newStep13HTTPPorts(svc)
 	return handler.CanvasAPIPorts{
 		Final:     newStep15HTTPPorts(svc),
@@ -105,7 +118,7 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 		Library:        handler.LibraryPorts{Identity: svc, Library: boundary},
 		TaskRead:       handler.TaskReadPorts{Identity: svc, Media: svc},
 		CustomRelay:    handler.CustomRelayPorts{Identity: svc, Messages: svc},
-		Agent:          handler.AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: service.CloudAgentToolCount()},
+		Agent:          handler.AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc, Scheduler: svc, WebSearch: svc, Workspace: svc, Memory: svc, Preferences: svc, ToolCount: catalog.Count(), SupportedToolNames: catalog.SupportedToolNames()},
 		Platform:       handler.PlatformPorts{Features: runtime, Policy: runtime, Runtime: runtime, Creation: svc.CreationPlatform(), CustomRelay: runtime, SystemProxy: runtime},
 		Prompts:        handler.PromptsPorts{Admin: promptCatalog, User: promptCatalog, Style: promptCatalog},
 		UserData:       handler.UserDataPorts{Canvas: canvasDomain, Assets: canvasDomain, AssetLibrary: boundary, Storyboard: svc, Prompts: promptCatalog},
@@ -136,8 +149,8 @@ func newCanvasAPIPorts(repo *repository.Repository, dataDir string, svc *service
 	}
 }
 
-func internalAgentPorts(svc *service.Service) handler.InternalAgentPorts {
-	execution := agentExecutionAdapter{Service: svc}
+func internalAgentPorts(svc *bootstrap.Host) handler.InternalAgentPorts {
+	execution := agentExecutionAdapter{Host: svc}
 	return handler.InternalAgentPorts{
 		Bootstrap: svc, Auth: svc, Owners: svc, Grants: svc,
 		Runtime: svc, Leases: execution, Runs: execution, Compaction: execution,

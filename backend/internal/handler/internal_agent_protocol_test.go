@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/service"
 )
 
 func TestInternalAgentRequiresVersionedPiWireIdentity(t *testing.T) {
@@ -227,11 +227,22 @@ func TestInternalAgentProtocolIdentityMatchesSharedArtifact(t *testing.T) {
 	}
 }
 
+// Mount-only tests exercise route registration without a worker repository or
+// listener. Request-level and missing-port tests retain their own port wiring.
+type agentRouteRegistrationBootstrap struct{}
+
+var _ AgentWorkerBootstrapPort = agentRouteRegistrationBootstrap{}
+
+func (agentRouteRegistrationBootstrap) SeedAgentWorker() error  { return nil }
+func (agentRouteRegistrationBootstrap) StartAgentWakeListener() {}
+
 func TestInternalAgentContextCompactionRoutesAreMounted(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv("CANVAS_AGENT_INTERNAL_TOKEN", strings.Repeat("s", 48))
 	router := gin.New()
-	RegisterInternalAgentRoutes(router, internalAgentTestPorts(&service.Service{}))
+	ports := internalAgentTestPorts(&bootstrap.Host{})
+	ports.Bootstrap = agentRouteRegistrationBootstrap{}
+	RegisterInternalAgentRoutes(router, ports)
 	want := map[string]bool{
 		"POST /internal-agent/runs/:id/context-compactions":                       false,
 		"GET /internal-agent/runs/:id/context-compactions/:operationId":           false,
@@ -256,7 +267,9 @@ func TestInternalAgentNativeSkillReadRouteIsMounted(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv("CANVAS_AGENT_INTERNAL_TOKEN", strings.Repeat("s", 48))
 	router := gin.New()
-	RegisterInternalAgentRoutes(router, internalAgentTestPorts(&service.Service{}))
+	ports := internalAgentTestPorts(&bootstrap.Host{})
+	ports.Bootstrap = agentRouteRegistrationBootstrap{}
+	RegisterInternalAgentRoutes(router, ports)
 	for _, route := range router.Routes() {
 		if route.Method == http.MethodGet && route.Path == "/internal-agent/runs/:id/skills/:nativeName/file" {
 			return

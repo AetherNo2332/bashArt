@@ -7,14 +7,19 @@ import (
 	"fmt"
 	"os"
 
-	"yingce/backend/internal/service"
+	"yingce/backend/cmd/server/bootstrap"
 )
 
 // Export the runtime catalog without starting the server or executing tests.
 func main() {
 	output := flag.String("output", "", "destination JSON file; stdout when omitted")
 	flag.Parse()
-	raw, err := service.CloudAgentToolSchemaArtifact()
+	catalog, err := bootstrap.ToolCatalog()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	raw, err := catalog.Artifact()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

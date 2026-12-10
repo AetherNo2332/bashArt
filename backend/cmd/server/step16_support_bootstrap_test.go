@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"yingce/backend/cmd/server/bootstrap"
 
 	"yingce/backend/internal/assets"
 	libraryapp "yingce/backend/internal/assets/library/application"
@@ -16,11 +17,10 @@ import (
 	"yingce/backend/internal/policysettings/secret"
 	"yingce/backend/internal/providercatalog"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 	timelineapp "yingce/backend/internal/timeline/application"
 )
 
-func newStep16SupportTestService(t *testing.T) (*repository.Repository, *service.Service, string) {
+func newStep16SupportTestService(t *testing.T) (*repository.Repository, *bootstrap.Host, string) {
 	t.Helper()
 	t.Setenv("REDIS_URL", "")
 	t.Setenv("CANVAS_PROVIDER_CATALOG_DISABLED", "1")
@@ -153,8 +153,8 @@ func TestStep16NotificationIdentityUsesInstalledAuthOwner(t *testing.T) {
 }
 
 func TestStep16SupportBoundariesRejectMissingOwners(t *testing.T) {
-	for _, svc := range []*service.Service{nil, {}} {
-		boundary := handlerBoundaryAdapter{Service: svc}
+	for _, svc := range []*bootstrap.Host{nil, {}} {
+		boundary := handlerBoundaryAdapter{Host: svc}
 		if _, err := boundary.UserAssetsPage("owner", 1, 40, assets.UserAssetPageFilter{}); !errors.Is(err, libraryapp.ErrUnavailable) {
 			t.Fatalf("library without owner = %v", err)
 		}

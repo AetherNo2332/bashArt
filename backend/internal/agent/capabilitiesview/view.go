@@ -139,6 +139,9 @@ func (s *Service) AgentCapabilities(userID string, scope agentruntime.BusinessSc
 		view.ModelRequirements.Vision = true
 	}
 	view.Panel, view.Features, view.Budgets = agentPanelSurface(s, definition, canonical, permissionModes)
+	if s.PublicScope != nil {
+		view.Scope = s.PublicScope(canonical)
+	}
 	return view, nil
 }
 
@@ -249,6 +252,7 @@ type CapabilitySet struct {
 	Nodes         []string
 }
 type Service struct {
+	PublicScope         func(agentruntime.BusinessScope) agentruntime.BusinessScope
 	NormalizeScope      func(string, agentruntime.BusinessScope) (agentruntime.BusinessScope, error)
 	ResolveDefinition   func(string, string) (agentprofiles.Definition, error)
 	AuthorizeDefinition func(string, string, agentruntime.CloudAgentRequest) error

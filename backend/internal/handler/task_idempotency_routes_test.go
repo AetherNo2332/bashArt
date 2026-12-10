@@ -8,15 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
-
-	"github.com/gin-gonic/gin"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 )
 
 func TestCreateTaskRouteIdempotencyHeaderAndConflict(t *testing.T) {
@@ -50,12 +50,15 @@ func TestCreateTaskRouteIdempotencyHeaderAndConflict(t *testing.T) {
 		}
 	}
 
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	t.Cleanup(func() { _ = svc.Close() })
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	previous := runtimeService
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { runtimeService = previous })
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc))
+	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc, dataDir))
 
 	postTask := func(prompt, key string) *httptest.ResponseRecorder {
 		payload := map[string]any{
@@ -143,12 +146,15 @@ func TestCreateWorkbenchTaskRouteIdempotencyHeaderAndConflict(t *testing.T) {
 		}
 	}
 
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	t.Cleanup(func() { _ = svc.Close() })
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	previous := runtimeService
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { runtimeService = previous })
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc))
+	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc, dataDir))
 
 	postWB := func(prompt, key string) *httptest.ResponseRecorder {
 		payload := map[string]any{

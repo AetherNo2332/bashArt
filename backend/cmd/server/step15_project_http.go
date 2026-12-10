@@ -14,28 +14,28 @@ func (h *step15HTTP) CreateProjectUnitRaw(userID, projectID string, raw json.Raw
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectRuntime.CreateProjectUnit(userID, projectID, req))
+	return step15JSON(h.Host.ProjectRuntime.CreateProjectUnit(userID, projectID, req))
 }
 
 func (h *step15HTTP) ProjectUnitSummariesRaw(userID, projectID string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectRuntime.ProjectUnitSummaries(userID, projectID))
+	return step15JSON(h.Host.ProjectRuntime.ProjectUnitSummaries(userID, projectID))
 }
 
 func (h *step15HTTP) GetProjectUnitRaw(userID, projectID, id string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectRuntime.GetProjectUnit(userID, projectID, id))
+	return step15JSON(h.Host.ProjectRuntime.GetProjectUnit(userID, projectID, id))
 }
 
 func (h *step15HTTP) ProjectUnitWorkspaceRaw(userID, projectID, id string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectRuntime.ProjectUnitWorkspace(userID, projectID, id))
+	return step15JSON(h.Host.ProjectRuntime.ProjectUnitWorkspace(userID, projectID, id))
 }
 
 func (h *step15HTTP) ImportProjectUnitsRaw(userID, projectID string, raw json.RawMessage) ([]model.ProjectUnit, error) {
@@ -46,7 +46,7 @@ func (h *step15HTTP) ImportProjectUnitsRaw(userID, projectID string, raw json.Ra
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return h.Service.ProjectRuntime.ImportProjectUnits(userID, projectID, req)
+	return h.Host.ProjectRuntime.ImportProjectUnits(userID, projectID, req)
 }
 
 func (h *step15HTTP) ReorderProjectUnitsRaw(userID, projectID string, raw json.RawMessage) ([]string, error) {
@@ -57,7 +57,7 @@ func (h *step15HTTP) ReorderProjectUnitsRaw(userID, projectID string, raw json.R
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	if err := h.Service.ProjectRuntime.ReorderProjectUnits(userID, projectID, req); err != nil {
+	if err := h.Host.ProjectRuntime.ReorderProjectUnits(userID, projectID, req); err != nil {
 		return nil, err
 	}
 	return req.UnitIDs, nil
@@ -71,7 +71,7 @@ func (h *step15HTTP) UpdateProjectUnitRaw(userID, projectID, id string, raw json
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectRuntime.UpdateProjectUnit(userID, projectID, id, req))
+	return step15JSON(h.Host.ProjectRuntime.UpdateProjectUnit(userID, projectID, id, req))
 }
 
 func (h *step15HTTP) LinkCanvasUnitRaw(userID, projectID string, raw json.RawMessage) (json.RawMessage, error) {
@@ -82,21 +82,21 @@ func (h *step15HTTP) LinkCanvasUnitRaw(userID, projectID string, raw json.RawMes
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectRuntime.LinkCanvasUnit(userID, projectID, req))
+	return step15JSON(h.Host.ProjectRuntime.LinkCanvasUnit(userID, projectID, req))
 }
 
 func (h *step15HTTP) ProjectCanvasesPageRaw(userID, projectID string, page, pageSize int) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectRuntime.ProjectCanvasesPage(userID, projectID, page, pageSize))
+	return step15JSON(h.Host.ProjectRuntime.ProjectCanvasesPage(userID, projectID, page, pageSize))
 }
 
 func (h *step15HTTP) CreateUnitWorkflowRaw(userID, projectID, unitID string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectRuntime.CreateUnitWorkflow(userID, projectID, unitID))
+	return step15JSON(h.Host.ProjectRuntime.CreateUnitWorkflow(userID, projectID, unitID))
 }
 
 func (h *step15HTTP) UpdateWorkflowStepRaw(userID, projectID, id string, raw json.RawMessage) (json.RawMessage, error) {
@@ -107,7 +107,7 @@ func (h *step15HTTP) UpdateWorkflowStepRaw(userID, projectID, id string, raw jso
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectRuntime.UpdateWorkflowStep(userID, projectID, id, req))
+	return step15JSON(h.Host.ProjectRuntime.UpdateWorkflowStep(userID, projectID, id, req))
 }
 
 func (h *step15HTTP) RegisterTaskOutputRaw(userID, projectID, id string, raw json.RawMessage) (json.RawMessage, error) {
@@ -118,7 +118,7 @@ func (h *step15HTTP) RegisterTaskOutputRaw(userID, projectID, id string, raw jso
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectRuntime.RegisterTaskOutput(userID, projectID, id, req))
+	return step15JSON(h.Host.ProjectRuntime.RegisterTaskOutput(userID, projectID, id, req))
 }
 
 func (h *step15HTTP) CreateProjectShotRaw(userID, projectID string, raw json.RawMessage) (json.RawMessage, error) {
@@ -129,7 +129,7 @@ func (h *step15HTTP) CreateProjectShotRaw(userID, projectID string, raw json.Raw
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectLegacy.CreateProjectShot(userID, projectID, req))
+	return step15JSON(h.Host.ProjectLegacy.CreateProjectShot(userID, projectID, req))
 }
 
 func (h *step15HTTP) ReplaceProjectUnitShotsRaw(userID, projectID, id string, raw json.RawMessage) (json.RawMessage, error) {
@@ -140,7 +140,7 @@ func (h *step15HTTP) ReplaceProjectUnitShotsRaw(userID, projectID, id string, ra
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectLegacy.ReplaceProjectUnitShots(userID, projectID, id, req))
+	return step15JSON(h.Host.ProjectLegacy.ReplaceProjectUnitShots(userID, projectID, id, req))
 }
 
 func (h *step15HTTP) CreateShotRevisionRaw(userID, projectID, id string, raw json.RawMessage) (json.RawMessage, json.RawMessage, error) {
@@ -151,7 +151,7 @@ func (h *step15HTTP) CreateShotRevisionRaw(userID, projectID, id string, raw jso
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, nil, err
 	}
-	shot, revision, err := h.Service.ProjectLegacy.CreateShotRevision(userID, projectID, id, req)
+	shot, revision, err := h.Host.ProjectLegacy.CreateShotRevision(userID, projectID, id, req)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -171,7 +171,7 @@ func (h *step15HTTP) LinkShotAssetRaw(userID, projectID, id string, raw json.Raw
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectLegacy.LinkShotAsset(userID, projectID, id, req))
+	return step15JSON(h.Host.ProjectLegacy.LinkShotAsset(userID, projectID, id, req))
 }
 
 func (h *step15HTTP) CreateProjectAssetCandidatesRaw(userID, projectID string, raw json.RawMessage) (json.RawMessage, error) {
@@ -182,14 +182,14 @@ func (h *step15HTTP) CreateProjectAssetCandidatesRaw(userID, projectID string, r
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectLegacy.CreateProjectAssetCandidates(userID, projectID, req))
+	return step15JSON(h.Host.ProjectLegacy.CreateProjectAssetCandidates(userID, projectID, req))
 }
 
 func (h *step15HTTP) ProjectAssetCandidatesPageRaw(userID, projectID string, page, pageSize int, unitID, status, category, query string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectRuntime.ProjectAssetCandidatesPage(userID, projectID, page, pageSize, unitID, status, category, query))
+	return step15JSON(h.Host.ProjectRuntime.ProjectAssetCandidatesPage(userID, projectID, page, pageSize, unitID, status, category, query))
 }
 
 func (h *step15HTTP) ConfirmProjectAssetCandidateRaw(userID, projectID, id string, raw json.RawMessage) (json.RawMessage, error) {
@@ -200,19 +200,19 @@ func (h *step15HTTP) ConfirmProjectAssetCandidateRaw(userID, projectID, id strin
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.ProjectRuntime.ConfirmProjectAssetCandidate(userID, projectID, id, req))
+	return step15JSON(h.Host.ProjectRuntime.ConfirmProjectAssetCandidate(userID, projectID, id, req))
 }
 
 func (h *step15HTTP) DeleteProjectShot(userID, projectID, id string) error {
 	if err := h.Ready(); err != nil {
 		return err
 	}
-	return h.Service.ProjectLegacy.DeleteProjectShot(userID, projectID, id)
+	return h.Host.ProjectLegacy.DeleteProjectShot(userID, projectID, id)
 }
 
 func (h *step15HTTP) UnlinkShotAsset(userID, projectID, id, referenceID string) error {
 	if err := h.Ready(); err != nil {
 		return err
 	}
-	return h.Service.ProjectLegacy.UnlinkShotAsset(userID, projectID, id, referenceID)
+	return h.Host.ProjectLegacy.UnlinkShotAsset(userID, projectID, id, referenceID)
 }

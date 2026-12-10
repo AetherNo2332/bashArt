@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"yingce/backend/internal/app"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/feedback"
 	"yingce/backend/internal/model"
@@ -31,7 +30,9 @@ func newTestFeedbackHandler(t *testing.T) (*gin.Engine, *model.User, *model.User
 	}
 
 	repo := repository.New(db)
-	svc := app.New(repo, t.TempDir())
+	// These routes need only persisted sessions and feedback, not the full host.
+	identity := auth.New(repo, nil, nil)
+	t.Cleanup(func() { sqlDB, _ := db.DB(); _ = sqlDB.Close() })
 
 	admin := &model.User{ID: "admin_u1", Username: "admin", Role: "admin", Status: "active", CreatedAt: time.Now()}
 	user := &model.User{ID: "normal_u1", Username: "normal", Email: "normal@example.com", Role: "user", Status: "active", CreatedAt: time.Now()}
@@ -49,7 +50,7 @@ func newTestFeedbackHandler(t *testing.T) (*gin.Engine, *model.User, *model.User
 
 	r := gin.New()
 	api := r.Group("/api")
-	RegisterFeedbackRoutes(api, FeedbackPorts{Identity: svc, Feedback: feedback.New(feedbackHTTPTestStore{Repository: repo}, nil)})
+	RegisterFeedbackRoutes(api, FeedbackPorts{Identity: identity, Feedback: feedback.New(feedbackHTTPTestStore{Repository: repo}, nil)})
 
 	return r, admin, user
 }

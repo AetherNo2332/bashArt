@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/model"
@@ -11,13 +13,12 @@ import (
 	pluginapp "yingce/backend/internal/plugincenter/application"
 	"yingce/backend/internal/policysettings/secret"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 	"yingce/backend/internal/sms"
 )
 
 type step16NotificationIdentity struct{ identity *auth.Service }
 
-func installStep16IdentityFixture(t *testing.T, repo *repository.Repository, svc *service.Service) {
+func installStep16IdentityFixture(t *testing.T, repo *repository.Repository, svc *bootstrap.Host) {
 	t.Helper()
 	if repo == nil || svc == nil || svc.HostRepository() != repo {
 		t.Fatal("identity fixture requires the configured host repository")
@@ -83,7 +84,7 @@ func (h step16NotificationIdentity) RequireAdmin(actor *model.User) error {
 }
 
 type step16AuthHost struct {
-	svc *service.Service
+	svc *bootstrap.Host
 }
 
 func (h step16AuthHost) RequireAdmin(user *model.User) error {
@@ -157,7 +158,7 @@ func (h step16AuthHost) RequestRetryAfter(ctx context.Context, key string, windo
 	return h.svc.Platform().RequestRetryAfter(ctx, key, window)
 }
 
-func newStep16IdentityRuntime(repo *repository.Repository, svc *service.Service, plugins *pluginapp.Service) (*auth.Service, *sms.Service, error) {
+func newStep16IdentityRuntime(repo *repository.Repository, svc *bootstrap.Host, plugins *pluginapp.Service) (*auth.Service, *sms.Service, error) {
 	if repo == nil || svc == nil || plugins == nil {
 		return nil, nil, secret.ErrUnavailable
 	}

@@ -5,7 +5,6 @@ import (
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/announcement"
-	"yingce/backend/internal/app"
 	"yingce/backend/internal/appearance"
 	"yingce/backend/internal/ark"
 	"yingce/backend/internal/assets"
@@ -15,6 +14,7 @@ import (
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/channeladmin"
@@ -66,8 +66,8 @@ type (
 	PaymentOrderQuery                      = payment.PaymentOrderQuery
 	PaymentReconciliationQuery             = payment.PaymentReconciliationQuery
 	CloudAgentRequest                      = agentruntime.CloudAgentRequest
-	CloudAgentRunViewOptions               = app.CloudAgentRunViewOptions
-	CloudAgentMediaSettings                = app.CloudAgentMediaSettings
+	CloudAgentRunViewOptions               = agentruntime.CloudAgentRunViewOptions
+	CloudAgentMediaSettings                = mediaflow.CloudAgentMediaSettings
 	CloudAgentUndoResult                   = runops.UndoResult
 	CloudAgentCapabilitySet                = canvasruntime.CapabilitySet
 	APICallLogPage                         = analytics.LogPage
@@ -184,7 +184,7 @@ type (
 	CreateProjectUnitRequest               = projectapplication.CreateProjectUnitRequest
 	CreateRedeemBatchRequest               = billing.CreateRedeemBatchRequest
 	CreateRedeemBatchResult                = billing.CreateRedeemBatchResult
-	CreateTaskRequest                      = app.CreateTaskRequest
+	CreateTaskRequest                      = taskapplication.WireRequest
 	CreationCanvasOp                       = creationplatform.CreationCanvasOp
 	CreationDetail                         = creationplatform.CreationDetail
 	CreationGuard                          = creationplatform.CreationGuard
@@ -316,7 +316,6 @@ type (
 	RuntimeRequestPolicy                   = platform.RuntimeRequestPolicy
 	RuntimeResourcePolicy                  = platform.RuntimeResourcePolicy
 	RuntimeTaskPolicy                      = platform.RuntimeTaskPolicy
-	Service                                = app.Service
 	ShotRevisionInput                      = projectmod.ShotRevisionInput
 	StorageMigrationSummary                = storage.StorageMigrationSummary
 	StyleProfileFavoriteRequest            = prompts.StyleProfileFavoriteRequest
@@ -370,4 +369,3 @@ type (
 )
 
 var CloudAgentCapabilitySetInfo = canvasruntime.CapabilitySetInfo
-var CloudAgentSupportedToolNames = app.CloudAgentSupportedToolNames

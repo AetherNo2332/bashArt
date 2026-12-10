@@ -18,15 +18,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
-
-	"github.com/gin-gonic/gin"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 )
 
 // TestPlatformSDKFourCapabilitiesAgainstRealBackend 启动真实路由与后台 worker，上游是本地确定性假服务，
@@ -61,7 +61,9 @@ func TestPlatformSDKFourCapabilitiesAgainstRealBackend(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	previous := runtimeService
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { runtimeService = previous })
@@ -72,7 +74,7 @@ func TestPlatformSDKFourCapabilitiesAgainstRealBackend(t *testing.T) {
 		_ = svc.StopWorker(ctx)
 	})
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc))
+	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc, dataDir))
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

@@ -2,13 +2,14 @@ package handler
 
 import (
 	"encoding/json"
+
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/plugincenter"
 	pluginapp "yingce/backend/internal/plugincenter/application"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 type step16PluginStore struct{ *repository.Repository }
@@ -24,7 +25,7 @@ func (s step16PluginStore) EnabledPluginUserCounts() ([]pluginapp.UserCount, err
 	}
 	return rows, nil
 }
-func newStep16PluginApplication(repo *repository.Repository, svc *service.Service, runtime *plugincenter.Runtime) (*pluginapp.Service, error) {
+func newStep16PluginApplication(repo *repository.Repository, svc *bootstrap.Host, runtime *plugincenter.Runtime) (*pluginapp.Service, error) {
 	if repo == nil || svc == nil {
 		return nil, pluginapp.ErrUnavailable
 	}

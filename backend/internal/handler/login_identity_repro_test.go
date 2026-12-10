@@ -11,10 +11,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 func TestLoginIdentityAliasSharesThrottle(t *testing.T) {
@@ -51,7 +51,7 @@ func testLoginIdentityAttempts(t *testing.T, accounts []string) []string {
 	if err := db.Create(&model.SystemSetting{Key: "runtime_policy", ValueJSON: string(data)}).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	svc := bootstrap.New(repository.New(db), t.TempDir())
 	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	previous := runtimeService
 	ConfigureRuntime(svc.Platform())

@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
@@ -68,7 +69,9 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 	}
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "sdk-canvas", UserID: "sdk-user"}, `{"referenceFieldsVersion":1,"nodes":[],"connections":[]}`)
 	repo := repository.New(db)
-	svc := service.New(repo, t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repo, dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	previous := runtimeService
 	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() {
@@ -83,7 +86,7 @@ func TestAgentGenerationContinuationRealPiDynamicBatch(t *testing.T) {
 	})
 	svc.StartWorker()
 	router := gin.New()
-	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc))
+	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc, dataDir))
 	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	server := httptest.NewServer(router)
 	defer server.Close()

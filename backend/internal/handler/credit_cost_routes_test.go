@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"yingce/backend/internal/auth"
-	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/auth"
+	"yingce/backend/internal/database"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
+	"yingce/backend/internal/service"
 )
 
 func TestChannelCostHTTPAuthorizationAndPublicProjection(t *testing.T) {
@@ -28,7 +29,7 @@ func TestChannelCostHTTPAuthorizationAndPublicProjection(t *testing.T) {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.UserGroup{}, &model.UserGroupChannel{}, &model.AuthSession{}, &model.ModelChannel{}, &model.ChannelModel{}, &model.ChannelModelPriceTier{}, &model.IDSequence{}, &model.SystemSetting{}); err != nil {
+	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
 	for _, role := range []model.UserRole{model.UserRoleAdmin, model.UserRoleUser} {
@@ -44,8 +45,9 @@ func TestChannelCostHTTPAuthorizationAndPublicProjection(t *testing.T) {
 	if err := db.Create(&channel).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
-	installStep16IdentityFixture(t, svc.HostRepository(), svc)
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	router := gin.New()
 	RegisterFinanceRoutes(router.Group("/api"), newFinanceTestPorts(svc))
 	RegisterModelCatalogRoutes(router.Group("/api"), testStep14HTTPPorts(svc).ModelCatalog)

@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
@@ -23,7 +24,7 @@ func workspaceHTTP(t *testing.T) func(string, string, string, bool) *httptest.Re
 	return call
 }
 
-func workspaceHTTPFixture(t *testing.T) (func(string, string, string, bool) *httptest.ResponseRecorder, *service.Service, *gorm.DB) {
+func workspaceHTTPFixture(t *testing.T) (func(string, string, string, bool) *httptest.ResponseRecorder, *bootstrap.Host, *gorm.DB) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -48,10 +49,12 @@ func workspaceHTTPFixture(t *testing.T) (func(string, string, string, bool) *htt
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "own", UserID: "workspace-user"}, `{"nodes":[]}`)
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "foreign", UserID: "other"}, `{"nodes":[]}`)
 	router := gin.New()
-	svc := service.New(repository.New(db), t.TempDir())
-	installStep16IdentityFixture(t, svc.HostRepository(), svc)
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	t.Cleanup(func() { _ = svc.Close() })
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	RegisterAgentWorkspaceRoutes(router.Group("/api"), svc, svc)
-	execution := agentTestExecutionAdapter{Service: svc}
+	execution := agentTestExecutionAdapter{Host: svc}
 	RegisterAgentRoutes(router.Group("/api"), svc, svc.Platform(), AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc})
 	return func(method, path, body string, authenticated bool) *httptest.ResponseRecorder {
 		url := "/api/agent/workspaces/" + path

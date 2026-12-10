@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
@@ -65,7 +66,8 @@ func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
 	}
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "sdk-canvas", UserID: "sdk-user"}, `{"nodes":[{"id":"board","type":"script"}]}`)
 	dataDir := t.TempDir()
-	svc := service.New(repository.New(db), dataDir)
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	ports := testCanvasAPIPorts(t, db, svc, dataDir)
 	manual, admin := seedAgentSDKScopedSkills(t, svc, ports.Skills)
 	previous := runtimeService
@@ -117,7 +119,7 @@ func TestAgentSDKNativeSkillsHTTP(t *testing.T) {
 	assertAgentSDKSkillIndex(t, nextAgentSDKSkillModelRequest(t, modelRequests), []string{"SDK_INDEX_CANVAS", "SDK_INDEX_MANUAL"}, []string{"SDK_INDEX_DRAMA", "SDK_BODY_MANUAL"})
 }
 
-func seedAgentSDKScopedSkills(t *testing.T, svc *service.Service, catalog SkillsPort) (string, *model.User) {
+func seedAgentSDKScopedSkills(t *testing.T, svc *bootstrap.Host, catalog SkillsPort) (string, *model.User) {
 	t.Helper()
 	admin := &model.User{ID: "sdk-admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
 	var defaults []service.AgentSkillDefaultItem

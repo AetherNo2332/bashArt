@@ -9,21 +9,21 @@ func (h *step15HTTP) ListCreationRunsRaw(userID string) (json.RawMessage, error)
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.CreationApplication.ListCreationRuns(userID))
+	return step15JSON(h.Host.CreationApplication.ListCreationRuns(userID))
 }
 
 func (h *step15HTTP) GetCreationRunRaw(userID, id string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.CreationApplication.GetCreationRun(userID, id))
+	return step15JSON(h.Host.CreationApplication.GetCreationRun(userID, id))
 }
 
 func (h *step15HTTP) CreationCanvasSnapshotRaw(userID, id string) (json.RawMessage, error) {
 	if err := h.Ready(); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.CreationApplication.CreationCanvasSnapshot(userID, id))
+	return step15JSON(h.Host.CreationApplication.CreationCanvasSnapshot(userID, id))
 }
 
 func (h *step15HTTP) CreateCreationRunRaw(userID string, raw json.RawMessage) (json.RawMessage, error) {
@@ -34,7 +34,7 @@ func (h *step15HTTP) CreateCreationRunRaw(userID string, raw json.RawMessage) (j
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.CreationApplication.CreateCreationRun(userID, req))
+	return step15JSON(h.Host.CreationApplication.CreateCreationRun(userID, req))
 }
 
 func (h *step15HTTP) PrepareCreationSubmissionRaw(userID, id string, raw json.RawMessage) (json.RawMessage, error) {
@@ -45,7 +45,7 @@ func (h *step15HTTP) PrepareCreationSubmissionRaw(userID, id string, raw json.Ra
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.CreationApplication.PrepareCreationSubmission(userID, id, req))
+	return step15JSON(h.Host.CreationApplication.PrepareCreationSubmission(userID, id, req))
 }
 
 func (h *step15HTTP) ApproveCreationSubmissionsRaw(userID, id string, raw json.RawMessage) (json.RawMessage, error) {
@@ -56,7 +56,7 @@ func (h *step15HTTP) ApproveCreationSubmissionsRaw(userID, id string, raw json.R
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.CreationApplication.ApproveCreationSubmissions(userID, id, req))
+	return step15JSON(h.Host.CreationApplication.ApproveCreationSubmissions(userID, id, req))
 }
 
 func (h *step15HTTP) RefreshCreationSubmissionRaw(userID, id string, raw json.RawMessage) (json.RawMessage, error) {
@@ -67,7 +67,7 @@ func (h *step15HTTP) RefreshCreationSubmissionRaw(userID, id string, raw json.Ra
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.CreationApplication.RefreshCreationSubmission(userID, id, req))
+	return step15JSON(h.Host.CreationApplication.RefreshCreationSubmission(userID, id, req))
 }
 
 func (h *step15HTTP) ExecuteCreationSubmissionRaw(userID, id string, raw json.RawMessage) (json.RawMessage, error) {
@@ -78,7 +78,7 @@ func (h *step15HTTP) ExecuteCreationSubmissionRaw(userID, id string, raw json.Ra
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.CreationApplication.ExecuteCreationSubmission(userID, id, req))
+	return step15JSON(h.Host.CreationApplication.ExecuteCreationSubmission(userID, id, req))
 }
 
 func (h *step15HTTP) CreateRunCanvasRaw(userID, id string, raw json.RawMessage) (json.RawMessage, error) {
@@ -89,7 +89,7 @@ func (h *step15HTTP) CreateRunCanvasRaw(userID, id string, raw json.RawMessage) 
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.CreationApplication.CreateRunCanvas(userID, id, req))
+	return step15JSON(h.Host.CreationApplication.CreateRunCanvas(userID, id, req))
 }
 
 func (h *step15HTTP) CommitCreationCanvasRaw(userID, id string, raw json.RawMessage) (json.RawMessage, error) {
@@ -100,7 +100,7 @@ func (h *step15HTTP) CommitCreationCanvasRaw(userID, id string, raw json.RawMess
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.CreationApplication.CommitCreationCanvas(userID, id, req))
+	return step15JSON(h.Host.CreationApplication.CommitCreationCanvas(userID, id, req))
 }
 
 func (h *step15HTTP) ChangeCreationRunRaw(userID, id, action string, raw json.RawMessage) (json.RawMessage, error) {
@@ -111,5 +111,5 @@ func (h *step15HTTP) ChangeCreationRunRaw(userID, id, action string, raw json.Ra
 	if err := step15Decode(raw, &req, ""); err != nil {
 		return nil, err
 	}
-	return step15JSON(h.Service.CreationApplication.ChangeCreationRun(userID, id, action, req))
+	return step15JSON(h.Host.CreationApplication.ChangeCreationRun(userID, id, action, req))
 }
