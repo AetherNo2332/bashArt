@@ -37,7 +37,8 @@ func prepareStep14AdminDomains(repo *repository.Repository, svc *Host, dataDir s
 		KickDeletionJobs: func(limit int) {
 			svc.WorkerRuntime().GoTask(func() { svc.ResourceService.DrainResourceDeletionJobs(limit) })
 		},
-		PerformanceHost: svc, Coordinator: svc.PlatformCoordinator(), UpdateManager: svc.ConfiguredUpdateManager(),
+		PerformanceHost: step14PerformanceHost{validate: svc.ValidateRuntime, activeWorkers: svc.ActiveWorkerTasks, clearCaches: svc.ClearAdminMemoryCaches},
+		Coordinator:     svc.PlatformCoordinator(), UpdateManager: svc.ConfiguredUpdateManager(),
 		SyncChannelModelNames: func(id string) error {
 			channel, err := repo.AdminSystemChannel(id)
 			if err != nil {
@@ -67,6 +68,33 @@ func (g step14AdminGroups) RequireExistingUserGroup(code string) (string, error)
 }
 func (g step14AdminGroups) NormalizeUserGroupCode(code string) string {
 	return modelaccess.NormalizeUserGroupCode(code)
+}
+
+// step14PerformanceHost scopes systeminfo to the three runtime facts it needs;
+// the admin runtime no longer receives the whole Host aggregate.
+type step14PerformanceHost struct {
+	validate      func() error
+	activeWorkers func() int64
+	clearCaches   func() int
+}
+
+func (h step14PerformanceHost) ValidateRuntime() error {
+	if h.validate == nil {
+		return errors.New("runtime validation unavailable")
+	}
+	return h.validate()
+}
+func (h step14PerformanceHost) ActiveWorkerTasks() int64 {
+	if h.activeWorkers == nil {
+		return 0
+	}
+	return h.activeWorkers()
+}
+func (h step14PerformanceHost) ClearAdminMemoryCaches() int {
+	if h.clearCaches == nil {
+		return 0
+	}
+	return h.clearCaches()
 }
 
 // step14AdminOptions contains already-created authorities; no domain owns a second coordinator/lock.
