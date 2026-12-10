@@ -310,3 +310,30 @@ func assertCmdCompositionCheck(t *testing.T, root string, baseline Baseline, rul
 		t.Fatalf("want %s value=%d, got %+v", rule, value, findings)
 	}
 }
+
+func TestCmdCompositionMoveEvidence(t *testing.T) {
+	const oldID = "cmd/server/bootstrap/step14_channel_runtime.go:boundary:step14ChannelHost"
+	const newID = "cmd/server/bootstrap/channel_runtime.go:boundary:channelHost"
+	previous := Baseline{Version: 1, Allowances: []Allowance{{ID: oldID, Max: 2, Reason: "existing"}}}
+	valid := Baseline{Version: 1, Allowances: []Allowance{{ID: newID, Max: 2, Reason: "existing"}}, Moves: []BaselineMove{{From: oldID, To: newID, Reason: "rename"}}}
+	if got := CompareCmdCompositionBaselines(previous, valid); len(got) != 0 {
+		t.Fatalf("valid move rejected: %+v", got)
+	}
+	for _, tc := range []struct {
+		name    string
+		current Baseline
+		rule    string
+	}{
+		{"missing move", Baseline{Version: 1, Allowances: []Allowance{{ID: newID, Max: 2, Reason: "existing"}}}, "baseline_change"},
+		{"increased", Baseline{Version: 1, Allowances: []Allowance{{ID: newID, Max: 3, Reason: "existing"}}, Moves: []BaselineMove{{From: oldID, To: newID, Reason: "rename"}}}, "baseline_change"},
+		{"step target", Baseline{Version: 1, Allowances: []Allowance{{ID: "cmd/server/bootstrap/step15_runtime.go:boundary:x", Max: 2, Reason: "existing"}}, Moves: []BaselineMove{{From: oldID, To: "cmd/server/bootstrap/step15_runtime.go:boundary:x", Reason: "rename"}}}, "baseline_change"},
+		{"outside target", Baseline{Version: 1, Allowances: []Allowance{{ID: "internal/x.go:boundary:x", Max: 2, Reason: "existing"}}, Moves: []BaselineMove{{From: oldID, To: "internal/x.go:boundary:x", Reason: "rename"}}}, "baseline_change"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := CompareCmdCompositionBaselines(previous, tc.current)
+			if !hasRule(got, tc.rule) {
+				t.Fatalf("want %s, got %+v", tc.rule, got)
+			}
+		})
+	}
+}

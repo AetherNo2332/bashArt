@@ -40,8 +40,9 @@ type Allowance struct {
 }
 
 type Baseline struct {
-	Version    int         `json:"version"`
-	Allowances []Allowance `json:"allowances"`
+	Version    int            `json:"version"`
+	Allowances []Allowance    `json:"allowances"`
+	Moves      []BaselineMove `json:"moves,omitempty"`
 }
 
 type source struct {

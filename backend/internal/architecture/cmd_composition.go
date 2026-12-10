@@ -103,9 +103,77 @@ func checkCmdRatchetFindings(current []Finding, baseline Baseline) []Finding {
 }
 
 // CompareCmdCompositionBaselines also checks a trusted revision so code and its
-// allowance cannot grow together. Relocations are not allowed for this ratchet.
+// allowance cannot grow together. Moves must be explicit, one-to-one, preserve
+// the rule kind, and may only point at a non-step bootstrap path.
 func CompareCmdCompositionBaselines(previous, current Baseline) []Finding {
-	return CompareBaselines(previous, current, nil)
+	if previous.Version != 1 || current.Version != 1 {
+		return []Finding{baselineFinding("baseline", "both baseline versions must be 1", 0, 1)}
+	}
+	out := []Finding{}
+	old, next := allowanceIndex(previous), allowanceIndex(current)
+	mapped := map[string]Allowance{}
+	sources, targets := map[string]bool{}, map[string]bool{}
+	seenFrom, seenTo := map[string]bool{}, map[string]bool{}
+	for _, move := range current.Moves {
+		if validCmdCompositionMove(move, old, next, sources, targets, seenFrom, seenTo) {
+			mapped[move.To] = old[move.From]
+		} else {
+			out = append(out, baselineFinding(move.To, "invalid composition move from "+move.From+": one-to-one, same rule kind, no growth, source removed, non-step target", next[move.To].Max, old[move.From].Max))
+		}
+		sources[move.From], targets[move.To] = true, true
+		seenFrom[move.From], seenTo[move.To] = true, true
+	}
+	return append(out, cmdCompositionAllowanceFindings(current, old, mapped)...)
+}
+
+func validCmdCompositionMove(move BaselineMove, old, next map[string]Allowance, sources, targets, seenFrom, seenTo map[string]bool) bool {
+	source, sourceOK := old[move.From]
+	target, targetOK := next[move.To]
+	_, sourceRemains := next[move.From]
+	_, targetExisted := old[move.To]
+	targetPath := strings.SplitN(move.To, ":", 2)[0]
+	return sourceOK && targetOK && !sourceRemains && !targetExisted &&
+		!seenFrom[move.From] && !seenTo[move.To] && !sources[move.To] && !targets[move.From] &&
+		strings.TrimSpace(move.Reason) != "" && move.From != move.To &&
+		ruleKind(move.From) == ruleKind(move.To) && ruleKind(move.To) != "dependency" &&
+		target.Max <= source.Max &&
+		strings.HasPrefix(targetPath, cmdBootstrapShrinkDir+"/") &&
+		!cmdBootstrapStepFile.MatchString(path.Base(targetPath))
+}
+
+func cmdCompositionAllowanceFindings(current Baseline, old, mapped map[string]Allowance) []Finding {
+	out := []Finding{}
+	for _, allowance := range current.Allowances {
+		source, ok := old[allowance.ID]
+		if !ok {
+			source, ok = mapped[allowance.ID]
+		}
+		if !ok || allowance.Max > source.Max {
+			out = append(out, baselineFinding(allowance.ID, "new or increased allowance", allowance.Max, source.Max))
+		}
+	}
+	return out
+}
+
+// ruleKind collapses a cmd debt ID to its guarded rule class so a reviewed
+// semantic rename may change the symbol name but never the rule or debt kind.
+func ruleKind(id string) string {
+	switch {
+	case strings.Contains(id, ":signature:"):
+		return "untyped_protocol_map"
+	case strings.Contains(id, ":import:"):
+		return "dependency"
+	case strings.Contains(id, ":boundary:"):
+		return "boundary"
+	case strings.Contains(id, ":type:"):
+		return "god_struct"
+	case strings.Contains(id, ":receiver:"):
+		return "receiver_methods"
+	case strings.HasSuffix(id, ":cmd_mixed_domains"):
+		return "mixed_domains"
+	default:
+		return ruleSuffix(id)
+	}
 }
 
 // cmdCompositionFindings is package-wide: invoke it once per scan, rather than
