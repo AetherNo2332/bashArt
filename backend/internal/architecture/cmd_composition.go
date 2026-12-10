@@ -35,7 +35,31 @@ func DecodeCmdCompositionBaseline(body []byte) (Baseline, error) {
 		}
 		seen[row.ID] = true
 	}
+	if err := validateCmdCompositionMoves(baseline.Moves); err != nil {
+		return baseline, err
+	}
 	return baseline, nil
+}
+
+func validateCmdCompositionMoves(moves []BaselineMove) error {
+	froms, tos := make(map[string]bool, len(moves)), make(map[string]bool, len(moves))
+	for _, move := range moves {
+		target := strings.SplitN(move.To, ":", 2)[0]
+		if move.From == "" || move.To == "" || move.From == move.To || strings.TrimSpace(move.Reason) == "" ||
+			!strings.HasPrefix(target, cmdBootstrapShrinkDir+"/") || cmdBootstrapStepFile.MatchString(path.Base(target)) {
+			return fmt.Errorf("invalid cmd composition move %q -> %q", move.From, move.To)
+		}
+		if froms[move.From] || tos[move.To] {
+			return fmt.Errorf("duplicate cmd composition move %q -> %q", move.From, move.To)
+		}
+		froms[move.From], tos[move.To] = true, true
+	}
+	for from := range froms {
+		if tos[from] {
+			return fmt.Errorf("chained cmd composition move source %q", from)
+		}
+	}
+	return nil
 }
 
 // ScanCmdComposition returns G6/G7 metrics without applying allowances. Size and
@@ -114,7 +138,17 @@ func CompareCmdCompositionBaselines(previous, current Baseline) []Finding {
 	mapped := map[string]Allowance{}
 	sources, targets := map[string]bool{}, map[string]bool{}
 	seenFrom, seenTo := map[string]bool{}, map[string]bool{}
+	// Moves are one-shot evidence: a pair already recorded by the previous
+	// baseline is history and grants no allowance here. Only pairs new to this
+	// revision are validated and may relocate a debt ID.
+	previousMoves := make(map[[2]string]bool, len(previous.Moves))
+	for _, move := range previous.Moves {
+		previousMoves[[2]string{move.From, move.To}] = true
+	}
 	for _, move := range current.Moves {
+		if previousMoves[[2]string{move.From, move.To}] {
+			continue
+		}
 		if validCmdCompositionMove(move, old, next, sources, targets, seenFrom, seenTo) {
 			mapped[move.To] = old[move.From]
 		} else {

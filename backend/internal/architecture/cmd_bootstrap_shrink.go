@@ -221,8 +221,18 @@ func CompareCmdBootstrapShrinkBaselines(previous, current CmdBootstrapShrinkBase
 	for _, file := range current.Files {
 		currentFiles[file] = true
 	}
+	// Renames are one-shot evidence: a pair already recorded by the previous
+	// baseline is history and grants nothing here. Only pairs new to this
+	// revision are validated and may justify a new path.
+	previousRenames := make(map[[2]string]bool, len(previous.Renames))
+	for _, rename := range previous.Renames {
+		previousRenames[[2]string{rename.From, rename.To}] = true
+	}
 	renameTargets := make(map[string]bool, len(current.Renames))
 	for _, rename := range current.Renames {
+		if previousRenames[[2]string{rename.From, rename.To}] {
+			continue
+		}
 		valid := previousFiles[rename.From] && !currentFiles[rename.From] && !previousFiles[rename.To] && currentFiles[rename.To]
 		if !valid {
 			out = append(out, Finding{ID: cmdBootstrapShrinkDir + ":rename", Rule: cmdBootstrapShrinkStaleRule,

@@ -258,6 +258,14 @@ func TestCmdBootstrapShrinkRenameEvidence(t *testing.T) {
 	if got := CompareCmdBootstrapShrinkBaselines(previous, valid); len(got) != 0 {
 		t.Fatalf("valid rename rejected: %+v", got)
 	}
+	historical := CmdBootstrapShrinkBaseline{Version: 1, Files: []string{next}, TotalLines: 100, Renames: []CmdBootstrapRename{{From: old, To: next}}}
+	if got := CompareCmdBootstrapShrinkBaselines(historical, historical); len(got) != 0 {
+		t.Fatalf("historical rename revalidated: %+v", got)
+	}
+	replayed := CmdBootstrapShrinkBaseline{Version: 1, Files: []string{old}, TotalLines: 100, Renames: []CmdBootstrapRename{{From: old, To: next}}}
+	if got := CompareCmdBootstrapShrinkBaselines(historical, replayed); !hasRule(got, cmdBootstrapShrinkFileRule) {
+		t.Fatalf("replayed rename must not justify the old path: %+v", got)
+	}
 	for _, tc := range []struct {
 		name    string
 		current CmdBootstrapShrinkBaseline

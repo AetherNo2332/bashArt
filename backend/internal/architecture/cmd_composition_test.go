@@ -319,6 +319,14 @@ func TestCmdCompositionMoveEvidence(t *testing.T) {
 	if got := CompareCmdCompositionBaselines(previous, valid); len(got) != 0 {
 		t.Fatalf("valid move rejected: %+v", got)
 	}
+	historical := Baseline{Version: 1, Allowances: []Allowance{{ID: newID, Max: 2, Reason: "existing"}}, Moves: []BaselineMove{{From: oldID, To: newID, Reason: "rename"}}}
+	if got := CompareCmdCompositionBaselines(historical, historical); len(got) != 0 {
+		t.Fatalf("historical move revalidated: %+v", got)
+	}
+	replayed := Baseline{Version: 1, Allowances: []Allowance{{ID: oldID, Max: 2, Reason: "existing"}, {ID: newID, Max: 2, Reason: "existing"}}, Moves: []BaselineMove{{From: oldID, To: newID, Reason: "rename"}}}
+	if got := CompareCmdCompositionBaselines(historical, replayed); !hasRule(got, "baseline_change") {
+		t.Fatalf("replayed move must not justify the old allowance: %+v", got)
+	}
 	for _, tc := range []struct {
 		name    string
 		current Baseline
