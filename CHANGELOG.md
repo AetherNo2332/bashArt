@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v1.8.3(f41fb79)
+
+- B2 续批删除 13 个 Step 时代 bootstrap 候选文件，合流 B3a 后生产文件 178、总行数 33,141、Host 方法 426；G5 清单与组合根棘轮继续只收紧。
+- B3a 将 8 个 drama/project 持久化适配文件迁至 `internal/{drama,project}/store`，新增 `composeDramaRuntime` / `composeProjectRuntime` 转发入口，并恢复 project runtime 的 nil 仓储校验；compose 包装不代表 Host 装配已解耦。
+- 架构守卫移除单文件 600 行硬限制，保留函数长度与圈复杂度约束；B2 剩余 `pi_turn`、`output_recovery`、`usage_anchor`、`preflight` 四个候选。
+- 未完成：`P2-B1-VERIFY` 行为负例、`TestCloudAgentAskUserFormPayload` / `TestCloudAgentPlanUpdateAndPending` 类型退化与 B3a shortplay 绑定用例；全量业务回归待 bootstrap 拆空后统一执行。
+
 ## v1.8.3(2d5fe0f)
 
 - 组合根继续拆空：删除 9 个 Step 时代 `cmd/server/bootstrap` 文件，生产文件 200→190、总行数 35,828→34,666、Host 方法 475→434；`cmd_bootstrap_shrink` 与组合根棘轮只收紧。

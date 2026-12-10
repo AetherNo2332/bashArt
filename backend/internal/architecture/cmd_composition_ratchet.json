@@ -1802,11 +1802,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/step15_drama_store.go:boundary:dramaStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/step15_media_runtime.go:boundary:newStep15MediaRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1833,11 +1828,6 @@
     },
     {
       "id": "cmd/server/bootstrap/step15_project_runtime.go:boundary:step15ProjectHost",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step15_project_runtime.go:boundary:step15ProjectStore",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -3272,11 +3262,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap:receiver:dramaStore:cmd_receiver_methods",
-      "max": 87,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap:receiver:dramaWorker:cmd_receiver_methods",
       "max": 6,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3399,11 +3384,6 @@
     {
       "id": "cmd/server/bootstrap:receiver:step15ProjectHost:cmd_receiver_methods",
       "max": 8,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:step15ProjectStore:cmd_receiver_methods",
-      "max": 110,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {

@@ -72,16 +72,8 @@
     "cmd/server/bootstrap/step15_drama_jobs_tail.go",
     "cmd/server/bootstrap/step15_drama_models.go",
     "cmd/server/bootstrap/step15_drama_runtime.go",
-    "cmd/server/bootstrap/step15_drama_store.go",
-    "cmd/server/bootstrap/step15_drama_store_0.go",
-    "cmd/server/bootstrap/step15_drama_store_1.go",
-    "cmd/server/bootstrap/step15_drama_store_2.go",
-    "cmd/server/bootstrap/step15_drama_store_3.go",
     "cmd/server/bootstrap/step15_media_runtime.go",
     "cmd/server/bootstrap/step15_project_runtime.go",
-    "cmd/server/bootstrap/step15_project_store_1.go",
-    "cmd/server/bootstrap/step15_project_store_2.go",
-    "cmd/server/bootstrap/step15_project_store_3.go",
     "cmd/server/bootstrap/step16_access_groups.go",
     "cmd/server/bootstrap/step16_access_models.go",
     "cmd/server/bootstrap/step16_access_transaction.go",
@@ -188,5 +180,5 @@
     "cmd/server/bootstrap/support_runtime.go",
     "cmd/server/bootstrap/task_runtime.go"
   ],
-  "total_lines": 34350
+  "total_lines": 33141
 }
