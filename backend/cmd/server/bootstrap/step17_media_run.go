@@ -8,8 +8,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"yingce/backend/internal/agent/pi"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -452,4 +455,127 @@ func (s *Host) validateCloudAgentModelSelection(userID, raw string, a *cloudAgen
 		return err
 	}
 	return cloudAgentMediaAdoptDomainArgs(a, next)
+}
+
+// Checkpoints are read-only projections; adoption names only operation-owned fields.
+func piStateCheckpoint(state *cloudAgentRuntime) (agentruntime.Checkpoint, error) {
+	raw, err := json.Marshal(state)
+	return agentruntime.Checkpoint{Raw: raw}, err
+}
+
+type piCheckpointField struct {
+	path   string
+	decode func(json.RawMessage) (func(), error)
+}
+
+func piCheckpointTarget[T any](path string, target *T) piCheckpointField {
+	return piCheckpointField{path: path, decode: func(raw json.RawMessage) (func(), error) {
+		var value T
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, err
+		}
+		return func() { *target = value }, nil
+	}}
+}
+
+func piAdoptCheckpoint(checkpoint agentruntime.Checkpoint, fields ...piCheckpointField) error {
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(checkpoint.Raw, &root); err != nil {
+		return err
+	}
+	apply := make([]func(), 0, len(fields))
+	for _, field := range fields {
+		object := root
+		parts := strings.Split(field.path, ".")
+		for _, part := range parts[:len(parts)-1] {
+			var nested map[string]json.RawMessage
+			if err := json.Unmarshal(object[part], &nested); err != nil {
+				return err
+			}
+			object = nested
+		}
+		commit, err := field.decode(object[parts[len(parts)-1]])
+		if err != nil {
+			return err
+		}
+		apply = append(apply, commit)
+	}
+	for _, commit := range apply {
+		commit()
+	}
+	return nil
+}
+
+// piApplyCheckpointToState updates run state for a new checkpoint before its
+// transcript row is appended.
+func (s *Host) piApplyCheckpointToState(store cloudAgentPiCheckpointStore, current *model.CloudAgentExecution, state *cloudAgentRuntime, commit *piCheckpointCommit) error {
+	return pi.ApplyCheckpoint(commit.input, commit.message, state.SkillRuntimeMode == cloudAgentSkillRuntimeNative, pi.CheckpointApplyPorts{
+		RecoverOverflow: func() error {
+			checkpoint, err := piStateCheckpoint(state)
+			if err != nil {
+				return err
+			}
+			next, err := pi.RecoverOverflowCheckpoint(checkpoint, func(id string) (pi.NativeTask, string, error) {
+				task, err := store.TaskForUser(commit.userID, id)
+				if err != nil {
+					return pi.NativeTask{}, "", err
+				}
+				return piNativeTaskView(task), task.Error, nil
+			})
+			if err != nil {
+				return err
+			}
+			return piAdoptCheckpoint(next, piCheckpointTarget("activeTaskId", &state.ActiveTaskID), piCheckpointTarget("piModelStepFingerprint", &state.PiModelStepFingerprint))
+		},
+		SettleRejected: func() { piSettleLocallyRejectedTool(current, state, commit.input.Message) }, NativeSkillRead: func() error { return s.piCheckpointNativeSkillRead(store, current, state, commit) }, ModelTaskOutput: func() error { return s.piCheckpointModelTaskOutput(store, state, commit) },
+	})
+}
+
+// piCheckpointNativeSkillRead validates a native Skill read result and records
+// its success or failure event.
+func (s *Host) piCheckpointNativeSkillRead(store cloudAgentPiCheckpointStore, current *model.CloudAgentExecution, state *cloudAgentRuntime, commit *piCheckpointCommit) error {
+	return pi.CheckpointNativeRead(commit.input.Message, pi.NativeReadResultPorts{
+		Validate: func(result pi.NativeReadResult) error {
+			return s.validatePiNativeRawRead(store, commit.userID, state, current.Transcript, result.ToolCallID, result.IsError)
+		},
+		Resolve: func(callID string, require bool) (pi.NativeReadSelection, error) {
+			return pi.NativeReadCheckpointCall(pi.Messages(current.Transcript), callID, func(raw json.RawMessage) (pi.NativeReadSelection, error) {
+				return pi.NativeReadFile(piNativeReadSkills(state), raw, require, normalizeNativeSkillReadPath)
+			})
+		},
+		Publish: func(event pi.NativeReadEvent) error {
+			payload := map[string]any{"toolName": "read"}
+			if event.Selection.Index >= 0 {
+				skill := state.Skills[event.Selection.Index]
+				payload["skillId"], payload["nativeName"], payload["skillName"] = skill.ID, skill.NativeName, skill.Name
+				payload["path"], payload["version"] = event.Selection.Path, kernel.FirstNonEmpty(skill.VersionLabel, skill.Version)
+			}
+			state.event(commit.runID, event.Kind, payload)
+			return nil
+		},
+	})
+}
+
+func nativeReadCheckpointCall(state *cloudAgentRuntime, transcript []model.CloudAgentMessageRecord, callID string, requireFile bool) (*cloudAgentSkill, string, error) {
+	selection, err := pi.NativeReadCheckpointCall(pi.Messages(transcript), callID, func(raw json.RawMessage) (pi.NativeReadSelection, error) {
+		return pi.NativeReadFile(piNativeReadSkills(state), raw, requireFile, normalizeNativeSkillReadPath)
+	})
+	if err != nil || selection.Index < 0 {
+		return nil, "", err
+	}
+	return &state.Skills[selection.Index], selection.Path, nil
+}
+
+func piNativeReadSkills(state *cloudAgentRuntime) []pi.NativeSkillReadView {
+	values := make([]pi.NativeSkillReadView, 0, len(state.Skills))
+	for _, skill := range state.Skills {
+		item := pi.NativeSkillReadView{ID: skill.ID, Name: skill.Name, NativeName: skill.NativeName}
+		for _, file := range skill.NativeFiles {
+			if file.Text {
+				item.TextPaths = append(item.TextPaths, file.Path)
+			}
+		}
+		values = append(values, item)
+	}
+	return values
 }

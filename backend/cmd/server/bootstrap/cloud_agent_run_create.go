@@ -178,8 +178,20 @@ func (s *Host) freezeCloudAgentRunInputs(draft *cloudAgentRunDraft) error {
 			draft.req.ShortplayEnabled = s.cloudAgentShortplayCanvas(draft.userID, draft.canvas)
 			return nil
 		},
-		Workspace:       func() error { return s.freezeCloudAgentRunWorkspace(draft) },
-		Preset:          func() error { return s.cloudAgentPresetFreeze(draft) },
+		Workspace: func() error { return s.freezeCloudAgentRunWorkspace(draft) },
+		Preset: func() error {
+			var scopeSnapshots []cloudAgentSkill
+			if draft.scope != nil {
+				scopeSnapshots = draft.scope.PresetLookupSnapshots
+			}
+			snapshots, tools, err := s.cloudAgentPresetFreeze(cloudAgentPresetFreezeFacts{userID: draft.userID, parentID: draft.parentID, request: draft.req, skillSnapshots: draft.skillSnapshots, scopeSnapshots: scopeSnapshots, businessTools: draft.definition.BusinessTools})
+			if err != nil {
+				return err
+			}
+			draft.skillSnapshots = snapshots
+			draft.definition.BusinessTools = tools
+			return nil
+		},
 		ValidatePrewarm: func() error { return validateCloudAgentPrewarmProgram(string(draft.req.Prewarm)) },
 		Context: func() error {
 			context, err := s.LoadAgentContextSnapshot(AgentContextScope{UserID: draft.userID, Business: agentBusinessScope(draft.req)}, AgentContextPolicy{MemoryPolicy: draft.definition.MemoryPolicy})

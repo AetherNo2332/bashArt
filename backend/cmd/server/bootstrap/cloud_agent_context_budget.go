@@ -48,37 +48,53 @@ func cloudAgentBudgetSelection(request CloudAgentRequest) agentcontext.BudgetSel
 	return agentcontext.BudgetSelection{LogicalModelID: request.LogicalModelID, ChannelID: request.ChannelID, ChannelModelKey: request.ChannelModelKey}
 }
 
-type cloudAgentBudgetHost struct{ service *Host }
-
-func (h cloudAgentBudgetHost) StepOutputLimit() (int, error) {
-	limits, err := h.service.cloudAgentStepLimits()
-	return limits.OutputTokens, err
+type cloudAgentBudgetHost struct {
+	stepOutput      func() (int, error)
+	channelCapacity func(channel, key string) (agentcontext.TextCapacity, bool)
+	logicalRoutes   func(id string) ([]agentruntime.RouteCapacity, error)
 }
+
+func (h cloudAgentBudgetHost) StepOutputLimit() (int, error) { return h.stepOutput() }
 func (h cloudAgentBudgetHost) ChannelCapacity(channel, key string) (agentcontext.TextCapacity, bool) {
-	text := h.service.cloudAgentChannelTextCapability(CloudAgentRequest{ChannelID: channel, ChannelModelKey: key})
-	if text == nil {
-		return agentcontext.TextCapacity{}, false
-	}
-	return agentcontext.TextCapacity{ContextWindowTokens: text.ContextWindowTokens, MaxOutputTokens: text.MaxOutputTokens, PromptMaxChars: text.References.PromptMaxChars}, true
+	return h.channelCapacity(channel, key)
 }
 func (h cloudAgentBudgetHost) LogicalRouteCapacities(id string) ([]agentruntime.RouteCapacity, error) {
-	snapshot, err := agentRouteCatalog(h.service.ModelRuntime)
-	if err != nil || snapshot == nil {
-		return nil, err
-	}
-	entry, ok := snapshot.Models[id]
-	if !ok {
-		return nil, nil
-	}
-	return cloudAgentRouteCapacities(entry.Routes, func(item *model.ChannelModel) (*generation.ModelCapabilityConfig, error) {
-		return agentNormalizedCapability(h.service.ModelRuntime, item)
-	}), nil
+	return h.logicalRoutes(id)
 }
+func (s *Host) newCloudAgentBudgetHost() cloudAgentBudgetHost {
+	return cloudAgentBudgetHost{
+		stepOutput: func() (int, error) {
+			limits, err := s.cloudAgentStepLimits()
+			return limits.OutputTokens, err
+		},
+		channelCapacity: func(channel, key string) (agentcontext.TextCapacity, bool) {
+			text := s.cloudAgentChannelTextCapability(CloudAgentRequest{ChannelID: channel, ChannelModelKey: key})
+			if text == nil {
+				return agentcontext.TextCapacity{}, false
+			}
+			return agentcontext.TextCapacity{ContextWindowTokens: text.ContextWindowTokens, MaxOutputTokens: text.MaxOutputTokens, PromptMaxChars: text.References.PromptMaxChars}, true
+		},
+		logicalRoutes: func(id string) ([]agentruntime.RouteCapacity, error) {
+			snapshot, err := agentRouteCatalog(s.ModelRuntime)
+			if err != nil || snapshot == nil {
+				return nil, err
+			}
+			entry, ok := snapshot.Models[id]
+			if !ok {
+				return nil, nil
+			}
+			return cloudAgentRouteCapacities(entry.Routes, func(item *model.ChannelModel) (*generation.ModelCapabilityConfig, error) {
+				return agentNormalizedCapability(s.ModelRuntime, item)
+			}), nil
+		},
+	}
+}
+
 func (s *Host) cloudAgentContextBudgetForRequest(request CloudAgentRequest) cloudAgentContextBudget {
 	if s == nil || s.repo == nil {
 		return defaultCloudAgentContextBudget()
 	}
-	return agentcontext.RequestBudget(cloudAgentBudgetHost{s}, cloudAgentBudgetSelection(request))
+	return agentcontext.RequestBudget(s.newCloudAgentBudgetHost(), cloudAgentBudgetSelection(request))
 }
 func (s *Host) cloudAgentChannelTextCapability(request CloudAgentRequest) *generation.TextCapabilityConfig {
 	if s == nil || s.repo == nil {
@@ -272,13 +288,6 @@ type cloudAgentPresetFile = agentpreset.File
 func cloudAgentParsePresetFile(raw string) (cloudAgentPresetFile, error) {
 	return agentpreset.ParseFile(raw)
 }
-func (s *Host) cloudAgentResolvePreset(userID string, snapshots []cloudAgentSkill, name string) (preset *cloudAgentPreset, sourceSkill string, reason string) {
-	projected, err := sessionPresetSnapshots(snapshots)
-	if err != nil {
-		return nil, "", err.Error()
-	}
-	return s.sessionPresetEngine().ResolvePreset(userID, projected, name)
-}
 func cloudAgentUnknownDeclaredTools(declared []string) []string {
 	return agentpreset.UnknownToolNames(declared, cloudAgentPlatformToolNames())
 }
@@ -314,7 +323,9 @@ func cloudAgentUnavailablePresetTools(compiled map[string]bool, declared, prewar
 	return agentpreset.Unavailable(compiled, declared, prewarm)
 }
 
-type cloudAgentPresetCompiler struct{ service *Host }
+type cloudAgentPresetCompiler struct {
+	visionEnabled func(agentruntime.CloudAgentRequest) bool
+}
 
 func (cloudAgentPresetCompiler) SupportedTools() []string { return CloudAgentSupportedToolNames() }
 func (cloudAgentPresetCompiler) CompiledTools(req agentruntime.CloudAgentRequest) []string {
@@ -328,7 +339,7 @@ func (cloudAgentPresetCompiler) CompiledTools(req agentruntime.CloudAgentRequest
 	return result
 }
 func (p cloudAgentPresetCompiler) VisionEnabled(req agentruntime.CloudAgentRequest) bool {
-	return p.service != nil && p.service.cloudAgentVisionEnabled(req)
+	return p.visionEnabled != nil && p.visionEnabled(req)
 }
 
 type cloudAgentPresetPrograms struct{}
@@ -341,7 +352,7 @@ func (s *Host) sessionPresetEngine() *sessionpreset.Engine {
 	if s != nil && s.AgentSessionSkills != nil {
 		files = s.AgentSessionSkills
 	}
-	return &sessionpreset.Engine{Files: files, Tools: cloudAgentPresetCompiler{service: s}, Programs: cloudAgentPresetPrograms{}}
+	return &sessionpreset.Engine{Files: files, Tools: cloudAgentPresetCompiler{visionEnabled: s.cloudAgentVisionEnabled}, Programs: cloudAgentPresetPrograms{}}
 }
 func sessionPresetSnapshots(snapshots []cloudAgentSkill) ([]sessionskill.Snapshot, error) {
 	raw, err := json.Marshal(snapshots)
@@ -361,55 +372,48 @@ func (sessionPresetNoFiles) FrozenFile(string, sessionskill.Snapshot, string) (*
 
 type cloudAgentMainSessionSource = sessionpreset.MainSource
 
-func (s *Host) cloudAgentMainSessionPresets(userID string, snapshots []cloudAgentSkill) ([]cloudAgentMainSessionSource, []string, error) {
-	projected, err := sessionPresetSnapshots(snapshots)
-	if err != nil {
-		return nil, nil, err
-	}
-	return s.sessionPresetEngine().MainSessionPresets(userID, projected)
-}
 func cloudAgentMainSessionPresetOf(skillID string, mains []cloudAgentPreset) (cloudAgentPreset, bool, error) {
 	return sessionpreset.MainSessionPresetOf(skillID, mains)
-}
-func (s *Host) cloudAgentApplyMainSessionPreset(userID string, req *CloudAgentRequest, parentID string, snapshots []cloudAgentSkill) error {
-	projected, err := sessionPresetSnapshots(snapshots)
-	if err != nil {
-		return err
-	}
-	return s.sessionPresetEngine().ApplyMainSessionPreset(userID, req, parentID, projected)
-}
-func (s *Host) cloudAgentMergeMainSessionPreset(req *CloudAgentRequest, sources []cloudAgentMainSessionSource, notes []string, firstRun bool) error {
-	return s.sessionPresetEngine().MergeMainSessionPreset(req, sources, notes, firstRun)
 }
 func (s *Host) cloudAgentNarrowMainSessionTools(req *CloudAgentRequest) error {
 	return s.sessionPresetEngine().NarrowMainSessionTools(req)
 }
-func (s *Host) cloudAgentPresetFreeze(draft *cloudAgentRunDraft) error {
-	current, err := sessionPresetSnapshots(draft.skillSnapshots)
+
+type cloudAgentPresetFreezeFacts struct {
+	userID, parentID string
+	request          CloudAgentRequest
+	skillSnapshots   []cloudAgentSkill
+	scopeSnapshots   []cloudAgentSkill
+	businessTools    []string
+}
+
+func (s *Host) cloudAgentPresetFreeze(facts cloudAgentPresetFreezeFacts) ([]cloudAgentSkill, []string, error) {
+	current, err := sessionPresetSnapshots(facts.skillSnapshots)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	var extra []sessionskill.Snapshot
-	if draft.scope != nil {
-		extra, err = sessionPresetSnapshots(draft.scope.PresetLookupSnapshots)
+	if len(facts.scopeSnapshots) > 0 {
+		extra, err = sessionPresetSnapshots(facts.scopeSnapshots)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
-	frozen, err := s.sessionPresetEngine().Freeze(s.AgentSessionSkills, draft.userID, draft.parentID, &draft.req, current, extra)
+	frozen, err := s.sessionPresetEngine().Freeze(s.AgentSessionSkills, facts.userID, facts.parentID, &facts.request, current, extra)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	raw, err := json.Marshal(frozen)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	if err := json.Unmarshal(raw, &draft.skillSnapshots); err != nil {
-		return err
+	var snapshots []cloudAgentSkill
+	if err := json.Unmarshal(raw, &snapshots); err != nil {
+		return nil, nil, err
 	}
-	draft.definition = cloudAgentPresetTrimDefinition(draft.definition, draft.req)
-	return nil
+	return snapshots, cloudAgentPresetTrimBusinessTools(facts.businessTools, facts.request), nil
 }
+
 func cloudAgentToolGateReason(req CloudAgentRequest, name string) string {
 	if !cloudAgentPlatformToolNames()[name] {
 		return "（平台已不支持该工具）"
@@ -463,12 +467,11 @@ func cloudAgentPresetDropRetiredTools(declared []string) (active, dropped []stri
 func cloudAgentPresetAppendNote(existing, note string) string {
 	return agentpreset.AppendNote(existing, note)
 }
-func cloudAgentPresetTrimDefinition(definition AgentDefinition, req CloudAgentRequest) AgentDefinition {
+func cloudAgentPresetTrimBusinessTools(tools []string, req CloudAgentRequest) []string {
 	if len(req.PresetTools) == 0 && req.TaskProfile == "" && req.PresetNote == "" {
-		return definition
+		return tools
 	}
-	definition.BusinessTools = agentpreset.FilterTools(definition.BusinessTools, req.PresetTools, []string{cloudAgentCanvasToolName, "canvas_get_state", "canvas_list_node_types"})
-	return definition
+	return agentpreset.FilterTools(tools, req.PresetTools, []string{cloudAgentCanvasToolName, "canvas_get_state", "canvas_list_node_types"})
 }
 
 type cloudAgentReadBudget = agentruntime.ReadBudget

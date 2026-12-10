@@ -461,7 +461,7 @@ func (s *Host) cloudAgentContextPressure(canonical canonicalAgentRequest, prompt
 	if s == nil || s.repo == nil {
 		return agentcontext.RequestPressure(nil, cloudAgentBudgetSelection(request), contextMetricJSON(canonical), prompt)
 	}
-	return agentcontext.RequestPressure(cloudAgentBudgetHost{s}, cloudAgentBudgetSelection(request), contextMetricJSON(canonical), prompt)
+	return agentcontext.RequestPressure(s.newCloudAgentBudgetHost(), cloudAgentBudgetSelection(request), contextMetricJSON(canonical), prompt)
 }
 
 func canonicalAgentRequestFromInput(input map[string]any) (canonicalAgentRequest, bool) {
