@@ -36,10 +36,10 @@
 // - B2/死锁防护（改道后口径）：PAIRING 两键公开持锁函数（load/commit）互不互调，锁内仅走无锁私有路径；验收缝（runSeam）
 //   运行于锁内临界区——缝内禁止调用 PAIRING 域任何持久函数；缝内允许 LEGACY 域直写（persistConfirmedCanvasBaselines=
 //   旧链 direct localforage 路径，与配对锁域零交集，无嵌套取锁）。
-// - 旧链零触碰：refreshRemoteCanvas/rebaseCanvasLocalEdits/applyAgentCanvasChange/refreshCanvasAfterAgent 导出面与行为原样；
+// - 旧链零触碰：refreshRemoteCanvas/rebaseCanvasLocalEdits/refreshCanvasAfterAgent 导出面与行为原样；
 //   本模块不清空、不改写 journal。
 
-import { applyCanvasChangeSet, type CanvasChangeSet, type CanvasChangeSetApplication } from "@/lib/canvas/canvas-changes";
+import { applyCanvasChangeSet, mergeCanvasChangeSets, type CanvasChangeSet, type CanvasChangeSetApplication } from "@/lib/canvas/canvas-changes";
 import { canvasContentHash, sameCanvasContent } from "@/lib/canvas/canvas-content";
 import { normalizeCanvasProject } from "@/lib/canvas/canvas-document-normalization";
 import { projectCanvasReferenceConnections } from "@/lib/canvas/canvas-reference-fields";
@@ -102,6 +102,11 @@ export type CanvasCatchUpProjectionInput = {
     previous: CanvasProject | null;
     kind: "incremental" | "reset";
     watermark: CanvasAuthoritativeWatermark;
+    /**
+     * 本次 P 所属事件页的同源同序 delta（§3.2 E2）：页内逐事件 changes 按 mergeCanvasChangeSets 折叠。
+     * 只覆盖构造本次 P 的那一页，不跨页累积、不取顶层水位；reset 路径与零事件页缺省（调用方走全量安装）。
+     */
+    changes?: CanvasChangeSet;
 };
 
 /** 内存纯远端基线读取钩子（R4 重建基链兜底）：返回确认基线层（acknowledgedProjects）视图；渲染 store 永远不是合法基源。 */
@@ -921,9 +926,12 @@ async function runCatchUp(canvasId: string, deps: CanvasEventConsumerDeps, conte
         const inFlight = deps.journal?.inFlightMutationIds(canvasId) ?? [];
         if (!sessionAlive()) return;
         const matched: string[] = [];
+        // E2：delta 严格按本次页的事件序列聚合——每页新数组，不跨页累积、不取顶层水位。
+        const pageChanges: CanvasChangeSet[] = [];
         let projected = base;
         for (const event of page.events) {
             if (event.operationId && inFlight.includes(event.operationId)) matched.push(event.operationId);
+            pageChanges.push(event.changes);
             const application = applyChanges(projected, event.changes);
             // D2-24 分类处置（禁止一律当成功、禁止凭汇总猜类型）：数据承载类（entities/fields/recreated）未安装→本页非「完整安装」，
             // 按页确认不得推进，按可观测失败处置（抛出→下次触发重试本页；同步状态不得显示已同步；连续失败→reset 核对标记触发权威核对）。
@@ -952,6 +960,8 @@ async function runCatchUp(canvasId: string, deps: CanvasEventConsumerDeps, conte
         // 确认水位 W（D2-6'/D2-21）：按页=本页最后已安装事件行四要素（不得取响应顶层拼接）；完成点=顶层四要素。
         const watermark: CanvasAuthoritativeWatermark | null = completed ? toAuthoritativeWatermark(page) : lastEvent ? { canvasId, documentEpoch: lastEvent.documentEpoch, revision: lastEvent.revision, eventSeq: lastEvent.eventSeq } : null;
         if (!watermark) return; // contiguous 零行且 nextCursor 非空=服务端不可达形态：保守退出（不推进、不解析游标）。
+        // E2：仅本页事件同源同序折叠；零事件页=undefined（投影缝走全量安装），不继承上一页或顶层水位。
+        const changes = page.events.length > 0 ? mergeCanvasChangeSets(pageChanges) : undefined;
         // P 出口统一管线（§4 规范化单点+R2-① 与加载路径同一投影）：normalize→reference 投影→哈希（与世代校验/锚点同口径）。
         const pFinal = projectCanvasReferenceConnections(normalizeCanvasProject(projected));
         const contentHash = await canvasContentHash(pFinal);
@@ -967,6 +977,7 @@ async function runCatchUp(canvasId: string, deps: CanvasEventConsumerDeps, conte
                   previous: live,
                   kind: contentChanged ? "incremental" : "reset",
                   watermark,
+                  changes,
               }
             : null;
         let result: CanvasCommitResult;

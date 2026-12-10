@@ -1,4 +1,5 @@
 import type { CanvasOperation, CanvasOperationsRequest, RemoteUserDataSummary } from "@/services/api/user-data";
+import type { CanvasEventDto } from "@/services/api/canvas-events";
 
 // ApplyUserCanvasOperations accepts at most 500 operations per transaction.
 const batchLimit = 500;
@@ -6,7 +7,7 @@ export type CanvasMutationBatchState = {
     request: CanvasOperationsRequest;
     remainingOperations?: CanvasOperation[];
 };
-type MutationResponse = { project: RemoteUserDataSummary & { revision: number }; mutationId: string };
+type MutationResponse = { project: RemoteUserDataSummary & { revision: number }; mutationId: string; receipt?: CanvasEventDto };
 
 /** Persist each exact request before sending; keep the last request until the caller acknowledges the full snapshot. */
 export async function submitCanvasMutationBatches(

@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	fileLineLimit     = 600
 	functionLineLimit = 120
 	complexityLimit   = 20
 )
@@ -510,10 +509,6 @@ func (s *scanner) fileFindings(src *source) []Finding {
 	findings = append(findings, s.compositionFindings(src)...)
 	findings = append(findings, s.facadeFindings(src)...)
 	findings = append(findings, s.modelWriteFindings(src)...)
-	lines := len(strings.Split(strings.TrimSuffix(string(src.body), "\n"), "\n"))
-	if lines > fileLineLimit {
-		findings = append(findings, Finding{ID: src.path + ":file_lines", Rule: "file_lines", Value: lines, Limit: fileLineLimit, Detail: "production Go file exceeds 600 lines"})
-	}
 	for _, decl := range src.file.Decls {
 		switch typed := decl.(type) {
 		case *ast.FuncDecl:

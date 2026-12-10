@@ -14,6 +14,7 @@ import (
 	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/canvas"
+	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
@@ -57,6 +58,7 @@ type canvasHTTPStub struct {
 	projectReads  int
 	operationRuns int
 	operations    canvas.CanvasOperationsRequest
+	receipt       *commands.CanvasEvent
 	err           error
 }
 
@@ -73,7 +75,7 @@ func (s *canvasHTTPStub) UserCanvasProject(userID, canvasID string) (json.RawMes
 func (s *canvasHTTPStub) ApplyUserCanvasOperations(userID, canvasID string, req canvas.CanvasOperationsRequest) (canvas.UserDataSummary, error) {
 	s.operationRuns++
 	s.userID, s.canvasID, s.operations = userID, canvasID, req
-	return canvas.UserDataSummary{ID: canvasID, Revision: 8}, s.err
+	return canvas.UserDataSummary{ID: canvasID, Revision: 8, Receipt: s.receipt}, s.err
 }
 
 func serveCanvasPortRequest(identity CurrentUserReader, port UserCanvasPort, runtime RuntimePolicyReader, method, path, body, etag string) *httptest.ResponseRecorder {
@@ -158,5 +160,50 @@ func TestCanvasPortOperationsPreserveEnvelopeAndFailures(t *testing.T) {
 				t.Fatalf("response = %d %s, domain calls = %d", response.Code, response.Body.String(), port.operationRuns)
 			}
 		})
+	}
+}
+
+func TestCanvasPortOperationsReturnsReceiptWithoutInverse(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv("REDIS_URL", "")
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	svc := bootstrap.New(repository.New(db), t.TempDir())
+	previous := runtimeService
+	ConfigureRuntime(svc.Platform())
+	t.Cleanup(func() {
+		ConfigureRuntime(previous)
+		svc.Close()
+		_ = sqlDB.Close()
+	})
+
+	body := `{"mutationId":"mutation-http","operations":[]}`
+	identity := &canvasIdentityStub{}
+	port := &canvasHTTPStub{receipt: &commands.CanvasEvent{
+		DocumentEpoch: "epoch-1", OperationID: "mutation-http",
+		Revision: 8, EventSeq: 12,
+	}}
+	response := serveCanvasPortRequest(identity, port, canvasRuntimeStub{}, http.MethodPatch, "/api/canvas-projects/canvas-http/operations", body, "")
+	if response.Code != http.StatusOK {
+		t.Fatalf("operations = %d %s", response.Code, response.Body.String())
+	}
+	raw := response.Body.String()
+	for _, want := range []string{
+		`"mutationId":"mutation-http"`, `"receipt":{`,
+		`"operationId":"mutation-http"`, `"eventSeq":12`, `"revision":8`, `"changes":{`,
+	} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("response missing %s: %s", want, raw)
+		}
+	}
+	if strings.Contains(raw, `"inverse"`) || strings.Contains(raw, "inverseJson") {
+		t.Fatalf("write response leaked inverse: %s", raw)
 	}
 }

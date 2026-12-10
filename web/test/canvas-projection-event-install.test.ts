@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import localforage from "localforage";
 
 import { canvasAppearanceForTheme, DEFAULT_CANVAS_BACKGROUND_MODE, normalizeCanvasAppearance } from "../src/lib/canvas/canvas-appearance";
-import { applyCanvasChangeSet } from "../src/lib/canvas/canvas-changes";
+import { applyCanvasChangeSet, type CanvasChangeSet } from "../src/lib/canvas/canvas-changes";
 import { canvasContentHash, sameCanvasContent } from "../src/lib/canvas/canvas-content";
 import { normalizeCanvasProject } from "../src/lib/canvas/canvas-document-normalization";
 import { rebaseCanvasLocalEdits } from "../src/lib/canvas/canvas-sync-rebase";
@@ -54,6 +54,8 @@ function project(patch: Partial<CanvasProject> = {}): CanvasProject {
 }
 
 const fallbackTheme = "light" as const;
+// 页面视口 ref（可能与 store 基线不同：拖动后 debounce 未落盘），harness 用它模拟 lifecycle 的 viewportRef.current。
+const PAGE_VIEWPORT = { x: 7, y: 7, k: 1.5 };
 
 describe("installCanvasProjectionEvent（source=event 完整投影安装）", () => {
     test("非节点字段事件：页面无本地编辑时完整采用 project（含 appearance/backgroundMode/chatSessions/activeChatId/showImageInfo/referenceFieldsVersion）", () => {
@@ -214,6 +216,179 @@ describe("installCanvasProjectionEvent（source=event 完整投影安装）", ()
         expect(writeBack.showImageInfo).toBe(true);
         expect(writeBack.canvasAppearance).toEqual(canvasAppearanceForTheme("dark"));
     });
+
+    test("viewport 新纳管字段：本地改 A + 本地拖动视口 + 远端增 B/改视口/改背景，交错后两侧均保留", () => {
+        const previous = project();
+        const localViewport = { x: 12, y: -4, k: 1.75 };
+        const editor = {
+            nodes: [node("a", "A-local")],
+            connections: previous.connections,
+            chatSessions: previous.chatSessions,
+            activeChatId: previous.activeChatId,
+            canvasAppearance: previous.appearance!,
+            backgroundMode: previous.backgroundMode,
+            showImageInfo: previous.showImageInfo,
+            referenceFieldsVersion: previous.referenceFieldsVersion,
+            viewport: localViewport,
+        };
+        const remote = project({
+            revision: 2,
+            nodes: [node("a", "A-remote"), node("b", "B-remote")],
+            backgroundMode: "lines",
+            viewport: { x: 99, y: 99, k: 3 },
+        });
+        const { snapshot, preservedFields, viewport, projection } = installCanvasProjectionEvent({ previous, project: remote, editor, fallbackTheme });
+        expect(preservedFields).toContain("viewport");
+        expect(viewport).toEqual(localViewport);
+        // 本地 A 与远端 B 同页安装：本地草稿不丢，远端不相交变化照常落地。
+        expect(snapshot.nodes.map((item) => [item.id, item.title])).toEqual([
+            ["a", "A-local"],
+            ["b", "B-remote"],
+        ]);
+        expect(snapshot.backgroundMode).toBe("lines");
+        // projection 仍是完整事件投影，不把本地视口混入确认基线。
+        expect((projection as unknown as { viewport?: unknown }).viewport).toBeUndefined();
+    });
+
+    test("viewport 无本地编辑时采用事件投影视口（sync/load/reset 无草稿形态）", () => {
+        const previous = project();
+        const remote = project({ revision: 3, viewport: { x: 5, y: 6, k: 2 } });
+        const editor = {
+            nodes: previous.nodes,
+            connections: previous.connections,
+            chatSessions: previous.chatSessions,
+            activeChatId: previous.activeChatId,
+            canvasAppearance: previous.appearance!,
+            backgroundMode: previous.backgroundMode,
+            showImageInfo: previous.showImageInfo,
+            referenceFieldsVersion: previous.referenceFieldsVersion,
+            viewport: previous.viewport,
+        };
+        const { preservedFields, viewport } = installCanvasProjectionEvent({ previous, project: remote, editor, fallbackTheme });
+        expect(preservedFields).not.toContain("viewport");
+        expect(viewport).toEqual(remote.viewport);
+    });
+
+    test("ChangeSet delta：远端只改字段 A，本地脏字段 B 保留（不比较 delta 未触达字段）", () => {
+        const previous = project({ backgroundMode: "dots", showImageInfo: false });
+        const remote = project({ revision: 2, backgroundMode: "lines", showImageInfo: false });
+        const changes = { entities: [], fields: { backgroundMode: { value: "lines" } } };
+        const editor = {
+            nodes: previous.nodes,
+            connections: previous.connections,
+            chatSessions: previous.chatSessions,
+            activeChatId: previous.activeChatId,
+            canvasAppearance: previous.appearance!,
+            backgroundMode: previous.backgroundMode,
+            showImageInfo: true, // 本地待同步脏字段 B，delta 未触达
+            referenceFieldsVersion: previous.referenceFieldsVersion,
+            viewport: previous.viewport,
+        };
+        const { snapshot, projection, preservedFields } = installCanvasProjectionEvent({ previous, project: remote, editor, changes, fallbackTheme });
+        expect(snapshot.backgroundMode).toBe("lines"); // A 从 delta 落地
+        expect(snapshot.showImageInfo).toBe(true); // B 保留
+        expect(snapshot.nodes).toBe(editor.nodes);
+        expect(preservedFields).not.toContain("backgroundMode");
+        expect(projection.showImageInfo).toBe(false); // 确认基线仍是纯远端投影
+    });
+
+    test("lifecycle 透传本页 delta：本地脏字段保留、viewport 纳管值不变、observed 仍是纯事件投影", () => {
+        const previous = project({ backgroundMode: "dots", showImageInfo: false });
+        const remote = project({
+            revision: 2,
+            nodes: [node("base"), node("remote", "Remote from event")],
+            backgroundMode: "lines",
+            showImageInfo: false,
+            viewport: { x: 99, y: 99, k: 3 },
+        });
+        // 模拟 lifecycle(source="event") 把 listener 第 4 参原样交给 install；sync/restore 不传 changes。
+        const changes: CanvasChangeSet = {
+            entities: [{ key: "node:remote", value: { ...node("remote", "Remote from event") } }],
+            fields: { backgroundMode: { value: "lines" } },
+            nodeOrder: ["base", "remote"],
+        };
+        const localSessions = [session("local", "Local draft")];
+        const editor = {
+            nodes: previous.nodes,
+            connections: previous.connections,
+            chatSessions: localSessions,
+            activeChatId: "local",
+            canvasAppearance: previous.appearance!,
+            backgroundMode: previous.backgroundMode,
+            showImageInfo: true, // 本地脏字段，delta 未触达
+            referenceFieldsVersion: previous.referenceFieldsVersion,
+            viewport: PAGE_VIEWPORT, // 本地拖动未落盘
+        };
+        const { snapshot, projection, viewport, preservedFields } = installCanvasProjectionEvent({ previous, project: remote, editor, changes, fallbackTheme });
+        // delta 触达项落地。
+        expect(snapshot.backgroundMode).toBe("lines");
+        expect(snapshot.nodes.map((item) => [item.id, item.title])).toEqual([
+            ["base", "base"],
+            ["remote", "Remote from event"],
+        ]);
+        // delta 未触达的本地脏字段按字段保留，不被 P 反写。
+        expect(snapshot.chatSessions).toBe(localSessions);
+        expect(snapshot.activeChatId).toBe("local");
+        expect(snapshot.showImageInfo).toBe(true);
+        // preservedFields 只登记 delta 触达且被本地草稿占用的字段；未触达字段由 editor 基值保留，无需登记。
+        expect(preservedFields).not.toContain("chatSessions");
+        expect(preservedFields).not.toContain("activeChatId");
+        expect(preservedFields).not.toContain("showImageInfo");
+        // viewport 仍由 install 返回的 installedViewport 纳管，不被事件视口覆盖。
+        expect(viewport).toEqual(PAGE_VIEWPORT);
+        expect(preservedFields).toContain("viewport");
+        // observedContentRef 仍取纯事件投影，不含本地脏字段/本地视口。
+        expect(projection.chatSessions).toBe(remote.chatSessions);
+        expect(projection.showImageInfo).toBe(false);
+        expect(projection.nodes).toBe(remote.nodes);
+        expect((projection as unknown as { viewport?: unknown }).viewport).toBeUndefined();
+    });
+
+    test("lifecycle 透传 delta 但 previous 缺失（首次/reset）：仍走全量投影谓词", () => {
+        const remote = project({ revision: 3, nodes: [node("remote")], showImageInfo: true, backgroundMode: "lines" });
+        const changes: CanvasChangeSet = { entities: [], fields: { backgroundMode: { value: "lines" } } };
+        const editor = {
+            nodes: [node("stale")],
+            connections: [],
+            chatSessions: [session("stale", "Stale")],
+            activeChatId: "stale",
+            canvasAppearance: canvasAppearanceForTheme("light"),
+            backgroundMode: "dots",
+            showImageInfo: false,
+            referenceFieldsVersion: 1,
+        };
+        const { snapshot, preservedFields, viewport } = installCanvasProjectionEvent({ previous: undefined, project: remote, editor, changes, fallbackTheme });
+        expect(preservedFields).toEqual([]);
+        expect(snapshot.nodes).toBe(remote.nodes);
+        expect(snapshot.chatSessions).toBe(remote.chatSessions);
+        expect(snapshot.showImageInfo).toBe(true);
+        expect(snapshot.backgroundMode).toBe("lines");
+        expect(viewport).toEqual(remote.viewport);
+    });
+
+    test("ChangeSet viewport-only delta：只更新视口，内容字段不变", () => {
+        const previous = project({ viewport: { x: 0, y: 0, k: 1 } });
+        const remote = project({ revision: 2, viewport: { x: 9, y: 9, k: 2 } });
+        const changes = { entities: [], fields: { viewport: { value: { x: 9, y: 9, k: 2 } } } };
+        const editor = {
+            nodes: previous.nodes,
+            connections: previous.connections,
+            chatSessions: previous.chatSessions,
+            activeChatId: previous.activeChatId,
+            canvasAppearance: previous.appearance!,
+            backgroundMode: previous.backgroundMode,
+            showImageInfo: previous.showImageInfo,
+            referenceFieldsVersion: previous.referenceFieldsVersion,
+            viewport: previous.viewport,
+        };
+        const { snapshot, viewport, preservedFields } = installCanvasProjectionEvent({ previous, project: remote, editor, changes, fallbackTheme });
+        expect(viewport).toEqual(remote.viewport);
+        expect(preservedFields).not.toContain("viewport");
+        expect(snapshot.nodes).toBe(previous.nodes);
+        expect(snapshot.chatSessions).toBe(previous.chatSessions);
+        expect(snapshot.backgroundMode).toBe(previous.backgroundMode);
+        expect(snapshot.showImageInfo).toBe(previous.showImageInfo);
+    });
 });
 
 // P2-D2-09: production install chain. Real consumer + real installCanvasProjectionEvent +
@@ -305,7 +480,7 @@ describe("production install chain (consumer -> acceptProjection -> installCanva
 
     test("zero events with independent draft: authoritative install observed/updateProject + checkpoint advance + reload idempotent", async () => {
         // Authority B from a real GET; empty event page: after=0 rebuild must still install B once.
-        const remoteB = project({ revision: 7, title: "Remote B", nodes: [node("remote")], backgroundMode: "lines", showImageInfo: true, chatSessions: [session("remote", "Remote session")], activeChatId: "remote", referenceFieldsVersion: 5 });
+        const remoteB = project({ revision: 7, title: "Remote B", nodes: [node("remote")], backgroundMode: "lines", showImageInfo: true, chatSessions: [session("remote", "Remote session")], activeChatId: "remote", referenceFieldsVersion: 5, viewport: { x: 1, y: 2, k: 2 } });
         const localDraft = project({ revision: 1, title: "Local draft", nodes: [node("base")], chatSessions: [session("local", "Local draft session")], activeChatId: "local", backgroundMode: "dots", showImageInfo: false });
         useCanvasStore.setState({ projects: [localDraft] });
         await flushCanvasStorePersistence();
@@ -334,7 +509,7 @@ describe("production install chain (consumer -> acceptProjection -> installCanva
             acceptProjection: async (input) => {
                 // Mirror production lifecycle source=event: real install decides snapshot vs projected,
                 // observed records the pure projection, writeback lands in store via updateProject-equivalent.
-                const { snapshot, projection } = installCanvasProjectionEvent({
+                const { snapshot, projection, viewport } = installCanvasProjectionEvent({
                     previous: input.previous ?? undefined,
                     project: input.projected,
                     editor: {
@@ -346,6 +521,7 @@ describe("production install chain (consumer -> acceptProjection -> installCanva
                         backgroundMode: input.previous?.backgroundMode ?? DEFAULT_CANVAS_BACKGROUND_MODE,
                         showImageInfo: input.previous?.showImageInfo ?? false,
                         referenceFieldsVersion: input.previous?.referenceFieldsVersion,
+                        viewport: PAGE_VIEWPORT,
                     },
                     fallbackTheme: "light",
                 });
@@ -356,6 +532,7 @@ describe("production install chain (consumer -> acceptProjection -> installCanva
                     ...(input.previous ?? project()),
                     ...snapshot,
                     appearance: snapshot.canvasAppearance,
+                    viewport,
                     remoteContentHash: hash,
                 };
                 writeBacks.push(next);
@@ -377,6 +554,8 @@ describe("production install chain (consumer -> acceptProjection -> installCanva
         // local draft preserved as previous at the seam (consumer never overwrote store).
         expect(observed[0]!.previous?.title).toBe("Local draft");
         expect(writeBacks).toHaveLength(1);
+        // 新纳管字段：本地视口独立承担保护，不被权威投影视口覆盖。
+        expect(writeBacks[0]!.viewport).toEqual(PAGE_VIEWPORT);
 
         const checkpoint = await readCanvasEventConfirmCheckpoint(canvasId, scope);
         expect(checkpoint).toMatchObject({ canvasId, eventSeq: 0, revision: 0, generation: 1 });
@@ -394,6 +573,7 @@ describe("production install chain (consumer -> acceptProjection -> installCanva
         expect(live).not.toBeNull();
         expect(live!.chatSessions).toEqual(remoteB.chatSessions);
         expect(live!.backgroundMode).toBe("lines");
+        expect(live!.viewport).toEqual(PAGE_VIEWPORT);
 
         // Reload: new pair-store context, zero-row idempotent recheck -> no second install, no baseline overwrite.
         disposeCanvasEventCatchUps(canvasId);

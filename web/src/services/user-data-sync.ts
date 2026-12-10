@@ -4,6 +4,7 @@ import { deleteRemoteAssets, deleteRemoteCanvasProject, applyRemoteCanvasOperati
 import type { CanvasOperation, CanvasOperationsRequest } from "@/services/api/user-data";
 import { ApiError } from "@/services/api/request";
 import { canvasContentHash, sameCanvasContent } from "@/lib/canvas/canvas-content";
+import type { CanvasChangeSet } from "@/lib/canvas/canvas-changes";
 import { normalizeCanvasProject } from "@/lib/canvas/canvas-document-normalization";
 import { projectCanvasReferenceConnections } from "@/lib/canvas/canvas-reference-fields";
 import { canvasEdgePresentationFromConnections, type CanvasEdgePresentationMap } from "@/lib/canvas/canvas-edge-presentation";
@@ -471,9 +472,10 @@ export async function loadCanvasProjectForEditing(id: string, options: { onLoad?
 // Project remote changes into the live editor while retaining authored edits.
 // PR189-D2(BC2)：source union 增 "event"=事件消费驱动的完整规范投影安装（切片 C 页面侧完整字段安装的语义位）；
 // 旧链 "sync"/"agent"/"restore" 三值语义零改动。
-const agentCanvasListeners = new Set<(project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent" | "restore" | "event") => void>();
+// 第 4 参 changes 仅 source="event" 由 consumer 投影缝透传（本次事件页级 delta）；旧链广播保持三参，不传 delta。
+const agentCanvasListeners = new Set<(project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent" | "restore" | "event", changes?: CanvasChangeSet) => void>();
 
-export function subscribeAgentCanvasRefresh(listener: (project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent" | "restore" | "event") => void) {
+export function subscribeAgentCanvasRefresh(listener: (project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent" | "restore" | "event", changes?: CanvasChangeSet) => void) {
     agentCanvasListeners.add(listener);
     return () => {
         agentCanvasListeners.delete(listener);
@@ -482,17 +484,6 @@ export function subscribeAgentCanvasRefresh(listener: (project: CanvasProject, p
 
 export async function refreshCanvasAfterAgent(id: string, source: "sync" | "agent" | "restore" = "agent") {
     return refreshRemoteCanvas(id, source);
-}
-
-/**
- * Catch up to a committed Agent revision announced over realtime. Revisions the
- * baseline already contains (e.g. applied from SSE patches) cost nothing; newer
- * ones are verified (ETag) and rebased onto local edits, never overwritten.
- */
-export async function applyAgentCanvasChange(current: CanvasProject, event: { revision: number }): Promise<CanvasProject> {
-    if (!Number.isSafeInteger(event.revision) || event.revision <= 0) throw new Error("Agent 画布变更缺少版本");
-    const projected = await refreshRemoteCanvas(current.id, "agent", event.revision);
-    return projected || useCanvasStore.getState().openProject(current.id) || current;
 }
 
 // PR189-D2(§10 切片 B/§3.2)：画布命令事件追赶入口；挂既有串行独占 tail（与保存/加载防并发写 store），旧链原样保留。
@@ -530,7 +521,7 @@ export async function runCanvasEventCatchUp(canvasId: string) {
                 // §2 条件(b)(c)/§6：验收缝=基线层提交纯远端投影+store 落点（§6.5 谓词为真经既有过渡单点合并保留草稿）+编辑面监听同步。
                 // PR189-D2(BC3 改道)：缝运行于配对锁临界区——严禁调用 PAIRING 域任何持久函数（防嵌套死锁）；LEGACY 域直写
                 // （persistConfirmedCanvasBaselines=旧链 direct localforage，与配对锁域零交集）允许，见缝尾。
-                acceptProjection: async ({ canvasId: id, projected, previous }) => {
+                acceptProjection: async ({ canvasId: id, projected, previous, changes }) => {
                     if (epoch !== sessionEpoch) return; // PR189-D2(§7⑤)：代次切换防线（consumer 缝后另有哨兵复查；此线阻断旧代写回新会话内存）。
                     const hash = await canvasContentHash(projected);
                     if (epoch !== sessionEpoch) return;
@@ -546,7 +537,8 @@ export async function runCanvasEventCatchUp(canvasId: string) {
                         draftProtected && current
                             ? { ...rebaseCanvasLocalEdits(baseline, projected, current), remoteContentHash: hash, viewport: current.viewport }
                             : { ...projected, remoteContentHash: hash, viewport: current?.viewport ?? projected.viewport };
-                    if (!current || !sameCanvasContent(current, storeProject)) for (const listener of agentCanvasListeners) listener(storeProject, current ?? undefined, "event"); // PR189-D2(BC2)：consumer 驱动的规范投影安装专用来源。
+                    // PR189-D2(BC2)：consumer 驱动的规范投影安装专用来源；第 4 参透传本次事件页 delta（reset/零事件页为 undefined）。
+                    if (!current || !sameCanvasContent(current, storeProject)) for (const listener of agentCanvasListeners) listener(storeProject, current ?? undefined, "event", changes);
                     useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === id ? storeProject : item)) }));
                     await flushCanvasStorePersistence();
                     if (epoch !== sessionEpoch) return;

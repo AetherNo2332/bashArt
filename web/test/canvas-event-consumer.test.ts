@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import localforage from "localforage";
 import { setActiveUserScope } from "../src/lib/user-scope";
 import { canvasContentHash } from "../src/lib/canvas/canvas-content";
-import type { CanvasChangeSet, CanvasChangeSetApplication } from "../src/lib/canvas/canvas-changes";
+import { applyCanvasChangeSet, mergeCanvasChangeSets, type CanvasChangeSet, type CanvasChangeSetApplication } from "../src/lib/canvas/canvas-changes";
 import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
 import { ApiError } from "../src/services/api/request";
 import { flushCanvasStorePersistence, useCanvasStore, type CanvasProject } from "../src/stores/canvas/use-canvas-store";
@@ -190,6 +190,15 @@ function expectNoPairWrites(scopePrefix: string = scope) {
 }
 async function hashOf(project: CanvasProject) {
     return canvasContentHash(project);
+}
+
+/** §3.3 同源性比较口径：事件盖章（revision/updatedAt）与视口连续性字段不参与字段终态比对。 */
+function stableFields(project: CanvasProject) {
+    const stable: Record<string, unknown> = { ...project };
+    delete stable.revision;
+    delete stable.updatedAt;
+    delete stable.viewport;
+    return stable;
 }
 
 // ===== harness =====
@@ -1710,4 +1719,83 @@ test("A′⒟ 有配对/有锚时引导读必零调用：常规增量与钩子�
     // 幸存世代承接证据：提交轮转后 previous=幸存代（基链 lineage），bootstrap 缺位。
     expect(readEnvelopeDisk().canvases["canvas"]!.previous!.content.title).toBe("SURVIVOR-BASE");
     expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: 7, generation: 2 });
+});
+
+// ===== S3/E1-E2：页级 delta 聚合与投影缝同源性（设计 §3.2/§3.3） =====
+
+test("S3/E2 页内逐事件 changes 聚合终态：acceptProjection 收到同源同序 delta，应用到 previous 与 pFinal 字段终态一致", async () => {
+    const first: CanvasChangeSet = {
+        entities: [{ key: "node:a", value: node("a", "A1") }],
+        fields: { title: { value: "A" } },
+        nodeOrder: ["a", "b"],
+        recreatedEntities: { "node:a": true },
+    };
+    const second: CanvasChangeSet = {
+        entities: [{ key: "node:a", value: node("a", "A2") }, { key: "node:b", delete: true }],
+        fields: { title: { value: "B" }, backgroundMode: { value: "grid" } },
+        nodeOrder: ["a", "b"],
+        recreatedEntities: { "node:a": true, "node:b": true },
+    };
+    const third: CanvasChangeSet = { entities: [], fields: { title: { value: "C" } }, connectionOrder: [] };
+    const h = harness({
+        pages: [pageFixture({ events: [eventFixture(1, { changes: first }), eventFixture(2, { changes: second }), eventFixture(3, { changes: third })], eventSeq: 3, revision: 3, nextCursor: null })],
+        apply: applyCanvasChangeSet,
+    });
+    await consumeCanvasEvents("canvas", h.deps);
+
+    expect(h.projections).toHaveLength(1);
+    const input = h.projections[0]!;
+    expect(input.changes).toEqual(mergeCanvasChangeSets([first, second, third]));
+    expect(input.changes?.entities.map((item) => item.key)).toEqual(["node:a", "node:a", "node:b"]);
+    expect(input.changes?.fields?.title).toEqual({ value: "C" }); // A→B→C 只把终态交给 install。
+    expect(input.changes?.nodeOrder).toEqual(["a", "b"]);
+    expect(input.changes?.recreatedEntities).toEqual({ "node:a": true, "node:b": true });
+    expect(input.projected.title).toBe("C");
+    expect(input.projected.nodes.map((item) => item.id)).toEqual(["a"]);
+    // §3.3 同源性：同一份 changes 应用到 previous（排除盖章字段）==consumer 的 pFinal 字段终态。
+    expect(stableFields(applyCanvasChangeSet(input.previous!, input.changes!).project)).toEqual(stableFields(input.projected));
+});
+
+test("S3/E2 跨页不累积：每页 changes 仅含本页事件，逐页同源性与 pFinal 一致", async () => {
+    const pageOne: CanvasChangeSet = { entities: [], fields: { title: { value: "PAGE-1" }, backgroundMode: { value: "grid" } } };
+    const pageTwo: CanvasChangeSet = { entities: [{ key: "node:b", value: node("b", "PAGE-2-B") }], fields: { title: { value: "PAGE-2" } } };
+    const h = harness({
+        server: { events: [{ seq: 1, changes: pageOne }, { seq: 2, changes: pageTwo }], pageSize: 1 },
+        apply: applyCanvasChangeSet,
+    });
+    await consumeCanvasEvents("canvas", h.deps);
+
+    expect(h.projections).toHaveLength(2);
+    expect(h.projections[0]!.changes).toEqual(pageOne);
+    expect(h.projections[1]!.changes).toEqual(pageTwo);
+    expect(h.projections[1]!.changes?.fields?.backgroundMode).toBeUndefined(); // 上一页字段未被重复携带。
+    expect(h.projections[0]!.changes?.fields?.title).toEqual({ value: "PAGE-1" });
+    expect(h.projections[1]!.changes?.fields?.title).toEqual({ value: "PAGE-2" });
+    for (const input of h.projections) {
+        expect(stableFields(applyCanvasChangeSet(input.previous!, input.changes!).project)).toEqual(stableFields(input.projected));
+    }
+});
+
+test("S3/E2 reset 路径不传 changes；零事件权威安装页 changes=undefined", async () => {
+    const ignoredDelta: CanvasChangeSet = { entities: [], fields: { title: { value: "RESET-EVENT" } } };
+    const hReset = harness({
+        pages: [
+            pageFixture({ catchUpState: "resetRequired", eventSeq: 9, revision: 9, nextCursor: null, events: [eventFixture(9, { changes: ignoredDelta })], reset: resetFixture() }),
+        ],
+        apply: applyCanvasChangeSet,
+    });
+    await consumeCanvasEvents("canvas", hReset.deps);
+    expect(hReset.projections).toHaveLength(1);
+    expect(hReset.projections[0]!.kind).toBe("reset");
+    expect(hReset.projections[0]!.changes).toBeUndefined();
+    expect(Object.hasOwn(hReset.projections[0]!, "changes")).toBe(false); // reset 整份安装，不构造页级 delta。
+    expect(hReset.projections[0]!.projected.title).toBe("T");
+
+    disposeCanvasEventCatchUps("canvas");
+    disk.clear();
+    const hEmpty = harness({ pages: [pageFixture({ events: [], eventSeq: 0, revision: 0, nextCursor: null })], apply: applyCanvasChangeSet });
+    await consumeCanvasEvents("canvas", hEmpty.deps);
+    expect(hEmpty.projections).toHaveLength(1);
+    expect(hEmpty.projections[0]!.changes).toBeUndefined(); // 空页传 undefined，install 走全量路径。
+    expect(Object.hasOwn(hEmpty.projections[0]!, "changes")).toBe(true);
 });

@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/canvas/fieldsource"
@@ -20,7 +21,6 @@ import (
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 func newCanvasHistoryP5TestRouter(t *testing.T) (*gin.Engine, *gorm.DB) {
@@ -46,9 +46,11 @@ func newCanvasHistoryP5TestRouter(t *testing.T) (*gin.Engine, *gorm.DB) {
 		ID: "canvas-p5", UserID: "p5-owner", Title: "当前版本", Revision: 3,
 		CreatedAt: now.Add(-time.Hour), UpdatedAt: now,
 	}, `{"id":"canvas-p5","title":"当前版本","revision":3,"nodes":[{"id":"current"}],"connections":[]}`)
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() {
 		ConfigureRuntime(previous)
 		svc.Close()
@@ -56,7 +58,7 @@ func newCanvasHistoryP5TestRouter(t *testing.T) (*gin.Engine, *gorm.DB) {
 		_ = sqlDB.Close()
 	})
 	router := gin.New()
-	RegisterCanvasHistoryRoutes(router.Group("/api"), svc)
+	RegisterCanvasHistoryRoutes(router.Group("/api"), svc, svc.Canvas(), svc.Platform())
 	return router, db
 }
 

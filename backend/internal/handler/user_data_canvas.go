@@ -130,7 +130,7 @@ func registerUserCanvasEdits(r *gin.RouterGroup, identity CurrentUserReader, por
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"project": project, "mutationId": req.MutationID})
+		ok(c, gin.H{"project": project, "mutationId": req.MutationID, "receipt": project.Receipt})
 	})
 }
 

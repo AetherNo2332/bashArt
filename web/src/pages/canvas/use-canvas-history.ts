@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import type { CanvasAppearance } from "@/lib/canvas/canvas-appearance";
+import { diffCanvasFields as diffEntityFields, getByPath, setByPath } from "@/lib/canvas/canvas-field-patch";
 import { projectCanvasReferenceConnections } from "@/lib/canvas/canvas-reference-fields";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ContextMenuState } from "@/types/canvas";
@@ -16,14 +17,12 @@ export type CanvasHistorySnapshot = {
     referenceFieldsVersion?: number;
 };
 
-type EntityChange<T> = {
+/** 带 id/顺序的实体补丁：patch/before 字段形态来自共享 CanvasFieldPatch（纯字段 diff）。 */
+type FieldPatch = {
     id: string;
-    before?: T;
-    after?: T;
-};
-
-type EntityPatch<T> = {
-    changes: EntityChange<T>[];
+    patch: Record<string, unknown>;
+    before: Record<string, unknown>;
+    /** 仅顺序变化时挂在首个 FieldPatch 上；纯顺序变化用一个空字段的载体条目承载。 */
     beforeOrder?: string[];
     afterOrder?: string[];
 };
@@ -34,9 +33,9 @@ type ValuePatch<T> = {
 };
 
 type CanvasHistoryPatch = {
-    nodes?: EntityPatch<CanvasNodeData>;
-    connections?: EntityPatch<CanvasConnection>;
-    chatSessions?: EntityPatch<CanvasAssistantSession>;
+    nodes?: FieldPatch[];
+    connections?: FieldPatch[];
+    chatSessions?: FieldPatch[];
     activeChatId?: ValuePatch<string | null>;
     canvasAppearance?: ValuePatch<CanvasAppearance>;
     backgroundMode?: ValuePatch<CanvasBackgroundMode>;
@@ -209,11 +208,14 @@ function snapshotsShareReferences(before: CanvasHistorySnapshot, after: CanvasHi
     );
 }
 
-function createCanvasHistoryPatch(before: CanvasHistorySnapshot, after: CanvasHistorySnapshot): CanvasHistoryPatch | null {
+export function createCanvasHistoryPatch(before: CanvasHistorySnapshot, after: CanvasHistorySnapshot): CanvasHistoryPatch | null {
     const patch: CanvasHistoryPatch = {};
-    patch.nodes = createEntityPatch(before.nodes, after.nodes);
-    patch.connections = createEntityPatch(before.connections, after.connections);
-    patch.chatSessions = createEntityPatch(before.chatSessions, after.chatSessions);
+    const nodes = createFieldEntityPatch(before.nodes, after.nodes);
+    const connections = createFieldEntityPatch(before.connections, after.connections);
+    const chatSessions = createFieldEntityPatch(before.chatSessions, after.chatSessions);
+    if (nodes) patch.nodes = nodes;
+    if (connections) patch.connections = connections;
+    if (chatSessions) patch.chatSessions = chatSessions;
     if (before.activeChatId !== after.activeChatId) patch.activeChatId = { before: before.activeChatId, after: after.activeChatId };
     if (before.canvasAppearance !== after.canvasAppearance) patch.canvasAppearance = { before: before.canvasAppearance, after: after.canvasAppearance };
     if (before.backgroundMode !== after.backgroundMode) patch.backgroundMode = { before: before.backgroundMode, after: after.backgroundMode };
@@ -221,29 +223,35 @@ function createCanvasHistoryPatch(before: CanvasHistorySnapshot, after: CanvasHi
     return Object.values(patch).some(Boolean) ? patch : null;
 }
 
-function createEntityPatch<T extends { id: string }>(before: T[], after: T[]): EntityPatch<T> | undefined {
+function createFieldEntityPatch<T extends { id: string }>(before: T[], after: T[]): FieldPatch[] | undefined {
     const beforeById = new Map(before.map((item) => [item.id, item]));
     const afterById = new Map(after.map((item) => [item.id, item]));
     const ids = new Set([...beforeById.keys(), ...afterById.keys()]);
-    const changes: EntityChange<T>[] = [];
+    const changes: FieldPatch[] = [];
     ids.forEach((id) => {
         const beforeItem = beforeById.get(id);
         const afterItem = afterById.get(id);
-        if (beforeItem !== afterItem) changes.push({ id, before: beforeItem, after: afterItem });
+        if (beforeItem === afterItem) return;
+        const diff = diffEntityFields((beforeItem ?? {}) as unknown as Record<string, unknown>, (afterItem ?? {}) as unknown as Record<string, unknown>);
+        if (!Object.keys(diff.patch).length) return;
+        changes.push({ id, patch: diff.patch, before: diff.previous });
     });
 
     const beforeOrder = before.map((item) => item.id);
     const afterOrder = after.map((item) => item.id);
     const orderChanged = beforeOrder.length !== afterOrder.length || beforeOrder.some((id, index) => id !== afterOrder[index]);
     if (!changes.length && !orderChanged) return undefined;
-    return {
-        changes,
-        beforeOrder: orderChanged ? beforeOrder : undefined,
-        afterOrder: orderChanged ? afterOrder : undefined,
-    };
+    if (orderChanged) {
+        // 顺序信息落在首个字段补丁上；纯顺序变化时借一个空字段载体条目保留 beforeOrder/afterOrder。
+        const carrier = changes[0] ?? { id: beforeOrder[0] ?? afterOrder[0] ?? "", patch: {}, before: {} };
+        carrier.beforeOrder = beforeOrder;
+        carrier.afterOrder = afterOrder;
+        if (!changes.length) changes.push(carrier);
+    }
+    return changes;
 }
 
-function applyCanvasHistoryPatch(snapshot: CanvasHistorySnapshot, patch: CanvasHistoryPatch, side: "before" | "after"): CanvasHistorySnapshot {
+export function applyCanvasHistoryPatch(snapshot: CanvasHistorySnapshot, patch: CanvasHistoryPatch, side: "before" | "after"): CanvasHistorySnapshot {
     return {
         ...snapshot,
         nodes: patch.nodes ? applyEntityPatch(snapshot.nodes, patch.nodes, side) : snapshot.nodes,
@@ -256,16 +264,26 @@ function applyCanvasHistoryPatch(snapshot: CanvasHistorySnapshot, patch: CanvasH
     };
 }
 
-function applyEntityPatch<T extends { id: string }>(current: T[], patch: EntityPatch<T>, side: "before" | "after") {
+function applyEntityPatch<T extends { id: string }>(current: T[], changes: FieldPatch[], side: "before" | "after") {
     const byId = new Map(current.map((item) => [item.id, item]));
-    patch.changes.forEach((change) => {
-        const value = change[side];
-        if (value) byId.set(change.id, value);
-        else byId.delete(change.id);
+    changes.forEach((change) => {
+        const fields = side === "before" ? change.before : change.patch;
+        // diffCanvasObject 语义：不存在的一侧 id 为 null，用它区分实体增删（而非把字段写成 null）。
+        if (getByPath(fields, "id") === null) {
+            byId.delete(change.id);
+            return;
+        }
+        const existing = byId.get(change.id) as unknown as Record<string, unknown> | undefined;
+        let next: Record<string, unknown> = existing ? { ...existing } : {};
+        Object.entries(fields).forEach(([path, value]) => {
+            next = setByPath(next, path, value);
+        });
+        byId.set(change.id, next as unknown as T);
     });
 
     // 成员增删时按补丁记录恢复精确顺序；仅内容变化时保留当前顺序，避免无意义数组抖动。
-    const order = side === "before" ? patch.beforeOrder : patch.afterOrder;
+    const carrier = changes.find((change) => (side === "before" ? change.beforeOrder : change.afterOrder));
+    const order = carrier && (side === "before" ? carrier.beforeOrder : carrier.afterOrder);
     if (!order) return current.map((item) => byId.get(item.id)).filter((item): item is T => Boolean(item));
     return order.map((id) => byId.get(id)).filter((item): item is T => Boolean(item));
 }

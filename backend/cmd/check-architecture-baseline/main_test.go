@@ -150,10 +150,10 @@ func TestMoveScansBothGitRevisions(t *testing.T) {
 	write("backend/internal/architecture/app_shrink_baseline.json", `{"version":1,"allowances":[]}`)
 	write("backend/internal/architecture/capability_dependency_baseline.json", `{"version":1,"allowances":[]}`)
 	write("backend/internal/architecture/handler_service_ratchet.json", `{"version":1,"allowances":[]}`)
-	code := "package canvas\n" + strings.Repeat("// existing debt\n", 600)
+	code := "package canvas\nfunc long() {\n" + strings.Repeat("// existing debt\n", 125) + "}\n"
 	write("backend/internal/canvas/old.go", code)
 	baseline := func(file string) string {
-		return `{"version":1,"allowances":[{"id":"internal/canvas/` + file + `.go:file_lines","max":601,"reason":"existing"}]}`
+		return `{"version":1,"allowances":[{"id":"internal/canvas/` + file + `.go:func:long:lines","max":127,"reason":"existing"}]}`
 	}
 	write("backend/internal/architecture/baseline.json", baseline("old"))
 	git("add", ".")
@@ -163,7 +163,7 @@ func TestMoveScansBothGitRevisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	write("backend/internal/architecture/baseline.json", baseline("new"))
-	write("backend/internal/architecture/baseline-moves.json", `[{"from":"internal/canvas/old.go:file_lines","to":"internal/canvas/new.go:file_lines","reason":"extract"}]`)
+	write("backend/internal/architecture/baseline-moves.json", `[{"from":"internal/canvas/old.go:func:long:lines","to":"internal/canvas/new.go:func:long:lines","reason":"extract"}]`)
 	before, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

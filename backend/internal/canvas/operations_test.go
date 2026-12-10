@@ -345,18 +345,26 @@ func TestApplyCanvasOperationsConvergesSameTaskAlreadyAppliedFields(t *testing.T
 		t.Fatalf("server task time regressed: %s", projectJSON)
 	}
 
-	for name, patch := range map[string]map[string]json.RawMessage{
-		"different content": {"metadata.content": json.RawMessage(`"other"`), "metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:04Z"`)},
-		"different prompt":  {"metadata.prompt": json.RawMessage(`"other"`), "metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:04Z"`)},
-	} {
-		t.Run(name, func(t *testing.T) {
-			bad := request
-			bad.MutationID = "different-" + name
-			bad.Operations = []CanvasOperation{{Type: "patch_node", ID: "node", Patch: patch, Before: request.Operations[0].Before}}
-			if _, err := svc.ApplyUserCanvasOperations("user", "canvas", bad); err == nil {
-				t.Fatal("different desired value was accepted")
-			}
-		})
+	// A newer taskUpdatedAt makes a different task result authoritative; an
+	// authored field in the same patch still uses strict CAS.
+	newerResult := request
+	newerResult.MutationID = "newer-result-content"
+	newerResult.Operations = []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{
+		"metadata.content":       json.RawMessage(`"other"`),
+		"metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:04Z"`),
+	}, Before: request.Operations[0].Before}}
+	if _, err := svc.ApplyUserCanvasOperations("user", "canvas", newerResult); err != nil {
+		t.Fatalf("newer task result rejected: %v", err)
+	}
+
+	badPrompt := request
+	badPrompt.MutationID = "different-prompt"
+	badPrompt.Operations = []CanvasOperation{{Type: "patch_node", ID: "node", Patch: map[string]json.RawMessage{
+		"metadata.prompt":        json.RawMessage(`"other"`),
+		"metadata.taskUpdatedAt": json.RawMessage(`"2026-04-01T00:00:04Z"`),
+	}, Before: request.Operations[0].Before}}
+	if _, err := svc.ApplyUserCanvasOperations("user", "canvas", badPrompt); err == nil {
+		t.Fatal("different authored value was accepted")
 	}
 }
 

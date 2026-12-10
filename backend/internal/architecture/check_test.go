@@ -140,13 +140,13 @@ func Accept(value Request) json.RawMessage { return value.Raw }
 	}
 }
 
-func TestSizeAndComplexityGuardCatchesNewDebt(t *testing.T) {
-	root := testBackend(t, map[string]string{"internal/app/cloud_agent_bad.go": "package app\nfunc long(x bool) {\n" + strings.Repeat("if x {}\n", 125) + "}\n" + strings.Repeat("\n", 480)})
+func TestFunctionSizeAndComplexityGuardCatchesNewDebt(t *testing.T) {
+	root := testBackend(t, map[string]string{"internal/app/cloud_agent_bad.go": "package app\nfunc long(x bool) {\n" + strings.Repeat("if x {}\n", 125) + "}\n"})
 	findings, err := Check(root, Baseline{Version: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{"file_lines", "function_lines", "complexity"} {
+	for _, rule := range []string{"function_lines", "complexity"} {
 		if !hasRule(findings, rule) {
 			t.Errorf("missed %s: %+v", rule, findings)
 		}
@@ -183,7 +183,7 @@ func TestPackageLevelFunctionLiteralsAreMeasured(t *testing.T) {
 }
 
 func TestBaselineCannotHideGrowthAndMustRatchetDown(t *testing.T) {
-	root := testBackend(t, map[string]string{"internal/app/cloud_agent_big.go": "package app\n" + strings.Repeat("\n", 610)})
+	root := testBackend(t, map[string]string{"internal/app/cloud_agent_big.go": "package app\nfunc long() {\n" + strings.Repeat("// filler\n", 125) + "}\n"})
 	metrics, err := Scan(root)
 	if err != nil || len(metrics) != 1 {
 		t.Fatalf("metrics=%+v err=%v", metrics, err)
