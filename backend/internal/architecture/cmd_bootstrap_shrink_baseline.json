@@ -7,7 +7,6 @@
     "cmd/server/bootstrap/cloud_agent.go",
     "cmd/server/bootstrap/cloud_agent_business.go",
     "cmd/server/bootstrap/cloud_agent_context_budget.go",
-    "cmd/server/bootstrap/cloud_agent_context_compaction.go",
     "cmd/server/bootstrap/cloud_agent_context_frame.go",
     "cmd/server/bootstrap/cloud_agent_contract.go",
     "cmd/server/bootstrap/cloud_agent_drama_read.go",
@@ -17,7 +16,6 @@
     "cmd/server/bootstrap/cloud_agent_pi_arguments.go",
     "cmd/server/bootstrap/cloud_agent_pi_checkpoint.go",
     "cmd/server/bootstrap/cloud_agent_pi_compaction.go",
-    "cmd/server/bootstrap/cloud_agent_pi_historical_images.go",
     "cmd/server/bootstrap/cloud_agent_pi_model_step.go",
     "cmd/server/bootstrap/cloud_agent_pi_receipt_history.go",
     "cmd/server/bootstrap/cloud_agent_pi_recovery.go",
@@ -198,5 +196,5 @@
     "cmd/server/bootstrap/support_runtime.go",
     "cmd/server/bootstrap/task_runtime.go"
   ],
-  "total_lines": 35161
+  "total_lines": 35097
 }

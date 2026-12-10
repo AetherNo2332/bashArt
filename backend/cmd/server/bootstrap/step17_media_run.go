@@ -2,9 +2,13 @@ package bootstrap
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
+	"time"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -91,3 +95,209 @@ func (r *step17MediaRunner) Start(userID, runID string, run func(context.Context
 type step17MediaCheckpointCommit func(*model.CloudAgentExecution, mediaflow.Commit) error
 
 var _ mediaflow.RunStore = (*step17MediaRunStore)(nil)
+
+type cloudAgentModelIntentArgs = mediaflow.IntentArgs
+
+func cloudAgentModelIntentSpecs(a cloudAgentModelIntentArgs) map[string]any {
+	return mediaDecode[map[string]any](mediaflow.IntentSpecs(mediaflow.IntentArgs(a)))
+}
+
+func (s *Host) cloudAgentModelIntent(userID, canvasID, arguments string) (*logicalmodel.Intent, error) {
+	intent, _, err := s.cloudAgentModelIntentWithSpecs(userID, canvasID, arguments)
+	return intent, err
+}
+
+func (s *Host) cloudAgentModelIntentWithSpecs(userID, canvasID, arguments string) (*logicalmodel.Intent, cloudAgentModelIntentArgs, error) {
+	if s == nil || s.AgentMedia == nil {
+		return nil, cloudAgentModelIntentArgs{}, mediaflow.ErrUnavailable
+	}
+	raw, args, err := s.AgentMedia.ModelIntent(userID, canvasID, arguments)
+	if err != nil || len(raw) == 0 {
+		return nil, cloudAgentModelIntentArgs(args), err
+	}
+	var intent logicalmodel.Intent
+	err = json.Unmarshal(raw, &intent)
+	return &intent, cloudAgentModelIntentArgs(args), err
+}
+
+func (s *Host) cloudAgentModelIntentFromDocumentWithArgs(userID, projectID, arguments string, a cloudAgentModelIntentArgs, doc map[string]any) (*logicalmodel.Intent, error) {
+	if s == nil || s.AgentMedia == nil {
+		return nil, mediaflow.ErrUnavailable
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	raw, err = s.AgentMedia.ModelIntentDocument(userID, projectID, arguments, mediaflow.IntentArgs(a), raw)
+	if err != nil {
+		return nil, err
+	}
+	var intent logicalmodel.Intent
+	err = json.Unmarshal(raw, &intent)
+	return &intent, err
+}
+
+const (
+	cloudAgentModelQueryDefaultLimit = 20
+	cloudAgentModelQueryMaxLimit     = 50
+	cloudAgentModelQueryMaxDetails   = 10
+)
+
+type cloudAgentModelView string
+
+const (
+	cloudAgentModelViewCandidates cloudAgentModelView = "candidates"
+	cloudAgentModelViewExcluded   cloudAgentModelView = "excluded"
+	cloudAgentModelViewDetails    cloudAgentModelView = "details"
+)
+
+type cloudAgentModelQueryOptions struct {
+	View      cloudAgentModelView
+	Offset    int
+	Limit     int
+	DetailIDs []string
+}
+
+func parseCloudAgentModelQueryOptions(view string, offset, limit int, detailIDs []string) (cloudAgentModelQueryOptions, error) {
+	next, err := mediaflow.ParseQueryOptions(view, offset, limit, detailIDs)
+	return cloudAgentModelQueryOptions{View: cloudAgentModelView(next.View), Offset: next.Offset, Limit: next.Limit, DetailIDs: next.DetailIDs}, err
+}
+
+func cloudAgentModelListDescription() string {
+	return cloudAgentToolText("model_list")
+}
+
+func cloudAgentModelListSchema() map[string]any {
+	str := cloudAgentToolStringSchema
+	return map[string]any{
+		"mode":               map[string]any{"type": "string", "enum": cloudAgentGenerationModeNames()},
+		"referenceNodeIds":   map[string]any{"type": "array", "maxItems": 16, "items": str(cloudAgentToolText("parameter_045"))},
+		"storyboardNodeId":   str("分镜表节点 ID；与 storyboardRowId 或 storyboardRowIds 同时传入，输入与时长从行读取"),
+		"storyboardRowId":    str("单个分镜行 ID"),
+		"storyboardRowIds":   map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true, "items": map[string]any{"type": "string", "minLength": 1}},
+		"size":               str("画幅或比例，与 generate_media 同名；视频必填，图片可选"),
+		"quality":            str("生成质量档位；视频表示输出分辨率"),
+		"imageResolution":    str("图片分辨率档位，与模型目录一致"),
+		"imageParameters":    str("自定义图片参数 JSON 字符串，与 generate_media 相同口径"),
+		"durationSeconds":    map[string]any{"type": "integer", "minimum": 0, "maximum": 60},
+		"videoGenerateAudio": map[string]any{"type": "boolean"},
+		"view":               map[string]any{"type": "string", "enum": []string{"candidates", "excluded", "details"}, "description": "默认 candidates"},
+		"offset":             map[string]any{"type": "integer", "minimum": 0},
+		"limit":              map[string]any{"type": "integer", "minimum": 1, "maximum": cloudAgentModelQueryMaxLimit},
+		"detailSelectionIds": map[string]any{"type": "array", "minItems": 1, "maxItems": cloudAgentModelQueryMaxDetails, "uniqueItems": true, "items": str("model_list 返回的 selectionId")},
+	}
+}
+
+func (s *Host) cloudAgentModelQuery(userID string, intent logicalmodel.Intent, requested map[string]any, options cloudAgentModelQueryOptions) (*cloudAgentModelQueryResult, error) {
+	return s.cloudAgentModelQueryWithKnown(userID, intent, requested, nil, options)
+}
+
+func (s *Host) cloudAgentModelQueryWithKnown(userID string, intent logicalmodel.Intent, requested, known map[string]any, options cloudAgentModelQueryOptions) (*cloudAgentModelQueryResult, error) {
+	if s == nil || s.AgentMedia == nil {
+		return nil, mediaflow.ErrUnavailable
+	}
+	intentRaw, err := json.Marshal(intent)
+	if err != nil {
+		return nil, err
+	}
+	requestedRaw, err := json.Marshal(requested)
+	if err != nil {
+		return nil, err
+	}
+	knownRaw, err := json.Marshal(known)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := s.AgentMedia.QueryModels(userID, intentRaw, requestedRaw, knownRaw, mediaflow.QueryOptions{View: string(options.View), Offset: options.Offset, Limit: options.Limit, DetailIDs: options.DetailIDs})
+	if err != nil {
+		return nil, err
+	}
+	var result cloudAgentModelQueryResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+func cloudAgentGroupQuote(catalog *cloudAgentModelQueryResult, rowCount int) map[string]any {
+	raw, err := json.Marshal(catalog)
+	if err != nil {
+		return nil
+	}
+	return cloudAgentLegacyGroupQuoteResult(mediaflow.GroupQuote(raw, rowCount))
+}
+
+type pinnedLogicalRoute = logicalmodel.PinnedRoute
+
+// 批量生成：一次审批覆盖一组占位节点的收费生成。批准后由服务端执行器按并发提交、
+// 逐条回写画布，阶段结束（试跑完成或全部结束）再把结果交回 Agent。
+// 每次实际提交仍走 CreateTask 的完整准入：模型能力、参考归属、额度与报价都重新校验，
+// 批次授权只放宽"每条都要用户点一次"，不放宽任何业务校验。
+const (
+	cloudAgentMediaBatchMaxItems      = 40
+	cloudAgentMediaBatchMaxRetries    = 2
+	cloudAgentMediaBatchStateLimit    = 200 << 10
+	cloudAgentMediaBatchLeaseLifetime = 24 * time.Hour
+	cloudAgentMediaBatchTaskLease     = 30 * time.Minute
+	cloudAgentMediaBatchPollInterval  = time.Second
+	cloudAgentMediaBatchDefaultSlots  = 3
+)
+
+const (
+	cloudAgentMediaBatchPhaseApproval   = "approval"
+	cloudAgentMediaBatchPhaseCanary     = "canary"
+	cloudAgentMediaBatchPhaseCanaryDone = "canary_done"
+	cloudAgentMediaBatchPhaseRunning    = "running"
+	cloudAgentMediaBatchPhaseDone       = "done"
+)
+
+const (
+	cloudAgentMediaBatchItemPending   = "pending"
+	cloudAgentMediaBatchItemSubmitted = "submitted"
+	cloudAgentMediaBatchItemSucceeded = "succeeded"
+	cloudAgentMediaBatchItemFailed    = "failed"
+	cloudAgentMediaBatchItemCancelled = "cancelled"
+)
+
+// cloudAgentPiMediaBatchPauseText 是批次在后台执行时交给运行时的占位结果；
+// 批次结束后由真实回执替换（见 cloudAgentToolResultIsPlaceholder）。
+const cloudAgentPiMediaBatchPauseText = "批次正在后台执行，完成后会把结果发给你。"
+
+var errCloudAgentMediaBatchWait = mediaflow.ErrWait
+
+type cloudAgentMediaBatch = mediaflow.Batch
+type cloudAgentMediaBatchItem = mediaflow.BatchItem
+
+func cloudAgentMediaBatchActive(state *cloudAgentRuntime) bool {
+	return state != nil && state.MediaBatch.Active()
+}
+
+type cloudAgentMediaBatchArgs = canvasruntime.RunBatchArgs
+
+func (s *Host) decodeCloudAgentBatchSelection(userID, raw string) (cloudAgentMediaBatchArgs, error) {
+	args, err := mediaflow.DecodeBatchArgs(raw)
+	args.ChannelModelID = ""
+	if err != nil || !cloudAgentModelSelectionProvided(raw) {
+		return args, err
+	}
+	input := cloudAgentMediaArgs{SelectionID: args.SelectionID, LogicalModelID: args.LogicalModelID, ChannelID: args.ChannelID, ChannelModelKey: args.ChannelModelKey}
+	if err := s.validateCloudAgentModelSelection(userID, raw, &input); err != nil {
+		return args, err
+	}
+	args.ChannelModelID, args.LogicalModelID, args.ChannelID, args.ChannelModelKey = input.ChannelModelID, input.LogicalModelID, input.ChannelID, input.ChannelModelKey
+	return args, nil
+}
+
+func cloudAgentMediaBatchItemArgs(doc map[string]any, args cloudAgentMediaBatchArgs, index int) (cloudAgentMediaArgs, error) {
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return cloudAgentMediaArgs{}, err
+	}
+	next, err := mediaflow.BatchItemArgs(raw, args, index)
+	if err != nil {
+		return cloudAgentMediaArgs{}, err
+	}
+	var result cloudAgentMediaArgs
+	err = cloudAgentMediaAdoptDomainArgs(&result, next)
+	return result, err
+}

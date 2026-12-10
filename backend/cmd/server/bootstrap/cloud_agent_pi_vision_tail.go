@@ -12,7 +12,6 @@ import (
 	projectagent "yingce/backend/internal/project/agentadapter"
 	projectapplication "yingce/backend/internal/project/application"
 	"yingce/backend/internal/provider"
-	"yingce/backend/internal/repository"
 )
 
 // Groups survive process recovery. A comparison is admitted as a unit.
@@ -463,7 +462,3 @@ type cloudAgentCreativeAnchor = canvasruntime.CreativeAnchor
 type cloudAgentReferenceAnchor = canvasruntime.ReferenceAnchor
 
 const cloudAgentRuntimeReferenceAnchorVersion = 3
-
-func cloudAgentSearchNodes(repo *repository.Repository, userID, canvasID string, doc map[string]any, call cloudAgentCall) (any, error) {
-	return canvasRuleResult(canvasruntime.SearchNodes(repo, userID, canvasID, canvasReadPortJSON(doc), call, canvasReadProjection()))
-}

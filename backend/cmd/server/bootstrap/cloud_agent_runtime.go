@@ -585,3 +585,13 @@ func cloudAgentCheckpointStateWithPatch(state *cloudAgentRuntime, updated json.R
 	next.Request.PrewarmItems = state.Request.PrewarmItems
 	return next, nil
 }
+
+func (s *Host) closeCloudAgentMediaBatches() {
+	s.mediaBatchMu.Lock()
+	s.mediaBatchClosed = true
+	for _, cancel := range s.mediaBatchWaiters {
+		cancel()
+	}
+	s.mediaBatchMu.Unlock()
+	s.mediaBatchWg.Wait()
+}

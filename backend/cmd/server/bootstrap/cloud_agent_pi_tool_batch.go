@@ -549,3 +549,49 @@ func cloudAgentPrepareExecutionCall(run *model.CloudAgentExecution, state *cloud
 		Inject:   func(c cloudAgentCall) (cloudAgentCall, error) { return cloudAgentCallWithServerToken(state, c) },
 	})
 }
+
+func cloudAgentAdmissionFor(state *cloudAgentRuntime, index int) (canvasruntime.CloudAgentCallAdmission, bool) {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentAdmissionFor(view, index)
+}
+func cloudAgentArgumentFeedback(state *cloudAgentRuntime, call cloudAgentCall, detail map[string]any) {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	canvasruntime.CloudAgentArgumentFeedback(view, call, detail)
+}
+func cloudAgentCallPermitted(state *cloudAgentRuntime, call cloudAgentCall) bool {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentCallPermitted(view, call)
+}
+func cloudAgentInvalidateReadCache(state *cloudAgentRuntime) {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	canvasruntime.CloudAgentInvalidateReadCache(view)
+}
+func cloudAgentNextAdvertisedToolNames(state *cloudAgentRuntime) []string {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentNextAdvertisedToolNames(view)
+}
+func cloudAgentPreflightBatch(state *cloudAgentRuntime, calls []cloudAgentCall) []canvasruntime.CloudAgentCallAdmission {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentPreflightBatch(view, calls)
+}
+func cloudAgentReceiptForAgentWithState(state *cloudAgentRuntime, toolName string, result any, err error) any {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentReceiptForAgentWithState(view, toolName, result, err)
+}
+func cloudAgentRecordToolResult(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, result any, err error) {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	canvasruntime.CloudAgentRecordToolResult(run, view, call, result, err)
+}
+func cloudAgentToolResult(runID string, state *cloudAgentRuntime, call cloudAgentCall, result any, err error) bool {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentToolResult(runID, view, call, result, err)
+}

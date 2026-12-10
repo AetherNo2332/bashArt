@@ -10,10 +10,12 @@ import (
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/conversation"
 	"yingce/backend/internal/agent/pi"
+	agentreceiptcontract "yingce/backend/internal/agent/receipt"
 	"yingce/backend/internal/agent/runlife"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionconversation"
 	"yingce/backend/internal/agent/sessionevent"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -505,3 +507,78 @@ type PiNativeCompactionModelRequest = pi.NativeModelRequest
 type PiNativeCompactionModelView = pi.NativeModelView
 
 type PiNativeCompactionComplete = pi.NativeComplete
+
+const cloudAgentContextCompactionOperation = agentcontext.CompactionOperation
+const (
+	cloudAgentMaxCompactionsPerRun = agentcontext.MaxCompactionsPerRun
+	cloudAgentContextKeepPairs     = agentcontext.KeepContextPairs
+)
+
+type cloudAgentContextCompaction = pi.ContextCompaction
+type cloudAgentPressureReading = agentcontext.PressureReading
+
+const cloudAgentRereadTargetMessage = canvasruntime.CloudAgentRereadTargetMessage
+
+var cloudAgentScrubModelValue = agentreceiptcontract.ScrubModelValue[any]
+
+const cloudAgentAdmissionBatchCancel = canvasruntime.CloudAgentAdmissionBatchCancel
+
+var cloudAgentAdmissionError = canvasruntime.CloudAgentAdmissionError
+
+const cloudAgentAdmissionInvalidOutput = canvasruntime.CloudAgentAdmissionInvalidOutput
+const cloudAgentAdmissionPermission = canvasruntime.CloudAgentAdmissionPermission
+const cloudAgentAdmissionSingleWrite = canvasruntime.CloudAgentAdmissionSingleWrite
+
+var cloudAgentAppendActivatedCategory = canvasruntime.CloudAgentAppendActivatedCategory
+var cloudAgentCanvasCommandDestructive = canvasruntime.CloudAgentCanvasCommandDestructive
+var cloudAgentCanvasCommandReadOnlyError = canvasruntime.CloudAgentCanvasCommandReadOnlyError
+var cloudAgentCanvasSummaryFromRaw = canvasruntime.CloudAgentCanvasSummaryFromRaw
+var cloudAgentCategoryChildren = canvasruntime.CloudAgentCategoryChildren
+var cloudAgentFieldError = canvasruntime.CloudAgentFieldError
+var cloudAgentIsToolCategory = canvasruntime.CloudAgentIsToolCategory
+var cloudAgentJSONArgumentError = canvasruntime.CloudAgentJSONArgumentError
+var cloudAgentLegacyStoryboardTool = canvasruntime.CloudAgentLegacyStoryboardTool
+var cloudAgentMissingRequiredArguments = canvasruntime.CloudAgentMissingRequiredArguments
+var cloudAgentProjectNodeFields = canvasruntime.CloudAgentProjectNodeFields
+var cloudAgentReceiptForAgent = canvasruntime.CloudAgentReceiptForAgent
+var cloudAgentReferenceMigrationRequired = canvasruntime.CloudAgentReferenceMigrationRequired
+var cloudAgentSafeToolError = canvasruntime.CloudAgentSafeToolError
+var cloudAgentScopedTools = canvasruntime.CloudAgentScopedTools
+var cloudAgentSelectAdvertisedTools = canvasruntime.CloudAgentSelectAdvertisedTools
+
+const cloudAgentToolAttemptLimit = canvasruntime.CloudAgentToolAttemptLimit
+
+var cloudAgentToolCategory = canvasruntime.CloudAgentToolCategory
+
+const cloudAgentToolDisclosureVersion = canvasruntime.CloudAgentToolDisclosureVersion
+const cloudAgentToolErrorCallSkipped = canvasruntime.CloudAgentToolErrorCallSkipped
+const cloudAgentToolErrorInvalidModelOutput = canvasruntime.CloudAgentToolErrorInvalidModelOutput
+
+var cloudAgentToolErrorIsBusiness = canvasruntime.CloudAgentToolErrorIsBusiness
+var cloudAgentToolErrorLabel = canvasruntime.CloudAgentToolErrorLabel
+
+const cloudAgentToolErrorPermission = canvasruntime.CloudAgentToolErrorPermission
+const cloudAgentToolErrorSchemaError = canvasruntime.CloudAgentToolErrorSchemaError
+const cloudAgentToolErrorStateConflict = canvasruntime.CloudAgentToolErrorStateConflict
+const cloudAgentToolErrorUnknown = canvasruntime.CloudAgentToolErrorUnknown
+const cloudAgentToolErrorUpstream = canvasruntime.CloudAgentToolErrorUpstream
+
+var cloudAgentToolNames = canvasruntime.CloudAgentToolNames
+var cloudAgentToolStringSchema = canvasruntime.CloudAgentToolStringSchema
+var cloudAgentToolText = canvasruntime.CloudAgentToolText
+var cloudAgentToolsNamed = canvasruntime.CloudAgentToolsNamed
+var cloudAgentVisibleTools = canvasruntime.CloudAgentVisibleTools
+var cloudAgentVisibleToolsForCategories = canvasruntime.CloudAgentVisibleToolsForCategories
+var errCloudAgentSnapshotConflict = canvasruntime.ErrCloudAgentSnapshotConflict
+var validateCloudAgentToolArguments = canvasruntime.ValidateCloudAgentToolArguments
+
+type cloudAgentCallAdmission = canvasruntime.CloudAgentCallAdmission
+type cloudAgentToolRepair = canvasruntime.CloudAgentToolRepair
+type cloudAgentEnvironmentConflict = canvasruntime.CloudAgentEnvironmentConflict
+type cloudAgentCallAdmissionError = canvasruntime.CallAdmissionError
+type cloudAgentArgumentError = canvasruntime.ArgumentError
+type cloudAgentFieldArgumentError = canvasruntime.FieldArgumentError
+type cloudAgentMediaVersionError = canvasruntime.MediaVersionError
+type cloudAgentMediaAdmissionError = canvasruntime.MediaAdmissionError
+
+var cloudAgentStrictArgumentObjectError = canvasruntime.CloudAgentStrictArgumentObjectError

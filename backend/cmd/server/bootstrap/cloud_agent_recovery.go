@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"log/slog"
+	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/runlife"
 	agentRuntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
@@ -492,3 +494,94 @@ func (host canvasRuntimeState) Event(runID, kind string, payload json.RawMessage
 
 var _ canvasruntime.DocumentWriter = canvasDocumentWriter{}
 var _ canvasruntime.State = canvasRuntimeState{}
+
+func cloudAgentFallbackCheckpoint(state *cloudAgentRuntime) agentcontext.Checkpoint {
+	facts := agentcontext.FallbackFacts{Messages: cloudAgentHistoryMessages(state.Canonical.Messages), UserPrompt: state.CreativeAnchor.UserPrompt, CurrentPrompt: state.Request.Prompt, PermissionMode: state.Request.PermissionMode, MaxCredits: state.Request.Budget.MaxCredits}
+	var pendingTurns *int
+	if state.ContextCompaction != nil {
+		pendingTurns = &state.ContextCompaction.TurnCount
+	}
+	for key, value := range state.Decisions {
+		facts.Decisions = append(facts.Decisions, agentcontext.DecisionFact{Key: key, Value: value})
+	}
+	events := make([]agentcontext.EventFact, 0, len(state.Events))
+	for _, event := range state.Events {
+		events = append(events, agentcontext.EventFact{Type: event.Type, Seq: int64(event.Seq), Payload: contextMetricJSON(event.Payload)})
+	}
+	checkpoint, err := agentcontext.FallbackFromEvents(facts, events, pendingTurns)
+	if err != nil {
+		panic(err)
+	}
+	return checkpoint
+}
+
+var cloudAgentBoundCheckpoint = agentcontext.BoundCheckpoint
+
+func (s *Host) persistCloudAgentContextCheckpoint(run *model.CloudAgentExecution, state *cloudAgentRuntime, checkpoint agentcontext.Checkpoint, mode, reason string) error {
+	return s.writeCloudAgentContextCheckpoint(run, state, checkpoint, mode, reason, false)
+}
+func (s *Host) finalizeCloudAgentInterruptedCompaction(run *model.CloudAgentExecution, state *cloudAgentRuntime, reason string) error {
+	if run == nil || state == nil || state.ContextCompaction == nil {
+		return nil
+	}
+	checkpoint := cloudAgentFallbackCheckpoint(state)
+	return s.writeCloudAgentContextCheckpoint(run, state, checkpoint, "fallback", reason, true)
+}
+func (s *Host) writeCloudAgentContextCheckpoint(run *model.CloudAgentExecution, state *cloudAgentRuntime, checkpoint agentcontext.Checkpoint, mode, reason string, keepTerminal bool) error {
+	checkpoint = cloudAgentBoundCheckpoint(checkpoint)
+	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		return applyCloudAgentContextCheckpoint(run.ID, current, state, checkpoint, mode, reason, keepTerminal)
+	})
+}
+func applyCloudAgentContextCheckpoint(runID string, current *model.CloudAgentExecution, state *cloudAgentRuntime, checkpoint agentcontext.Checkpoint, mode, reason string, keepTerminal bool) error {
+	facts := agentcontext.CheckpointTransitionFacts{Checkpoint: checkpoint, Mode: mode, CurrentStatus: current.Status, KeepTerminal: keepTerminal}
+	if pending := state.ContextCompaction; pending != nil {
+		facts.Pending = true
+		facts.Resume = pending.Resume
+		facts.PiOperationID = pending.PiOperationID
+		facts.FirstKeptIndex = pending.PiFirstKeptIndex
+	}
+	projection, err := agentcontext.ProjectCheckpoint(agentcontext.CheckpointProjectionFacts{
+		Transition: facts, Messages: mediaDecode[[]json.RawMessage](contextMetricJSON(state.Canonical.Messages), nil), Reason: reason,
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %v", errCloudAgentCheckpoint, err)
+	}
+	transition := projection.Transition
+	checkpoint = transition.Checkpoint
+	state.ContextCheckpoint = &checkpoint
+	state.TextHistory = projection.TextHistory
+	state.HistoryIncludesCurrent = projection.HistoryIncludesCurrent
+	original := state.Canonical.Messages
+	state.Canonical.Messages = make([]map[string]any, len(projection.Messages))
+	for index, message := range projection.Messages {
+		if transition.NativeTail && index >= 2 {
+			break
+		}
+		state.Canonical.Messages[index] = contextMetricResult(message, nil)
+	}
+	if transition.NativeTail {
+		state.Canonical.Messages = append(state.Canonical.Messages[:2:2], original[transition.TailIndex:]...)
+	}
+	state.SkillReads = nil
+	state.ActiveTaskID, state.ActiveTextDraft = "", ""
+	state.ContextCompaction = nil
+	state.ContextCompactionCount += transition.CountIncrement
+	current.Status = transition.Status
+	state.TokenAnchor = nil
+	for _, event := range projection.Events {
+		state.event(runID, event.Type, contextMetricResult(event.Payload, nil))
+	}
+	return cloudAgentSave(current, state)
+}
+
+func cloudAgentReadResultInContext(state *cloudAgentRuntime, result json.RawMessage) bool {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentReadResultInContext(view, result)
+}
+func cloudAgentUnadvertisedToolAdmission(state *cloudAgentRuntime, name string) (string, string) {
+	view, writeback := cloudAgentToolState(state)
+	defer writeback()
+	return canvasruntime.CloudAgentUnadvertisedToolAdmission(view, name)
+}

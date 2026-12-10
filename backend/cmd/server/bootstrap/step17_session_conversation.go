@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"gorm.io/gorm"
-	"strings"
 	"yingce/backend/internal/agent/profiles"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionconversation"
@@ -179,42 +178,6 @@ func cloudAgentConversationFact(state *cloudAgentRuntime) *sessionconversation.F
 }
 func (s *Host) cloudAgentConversationParentID(run *model.CloudAgentExecution, state *cloudAgentRuntime) string {
 	return s.sessionConversationFamily().ParentID(run, cloudAgentFamilyEvents(state), cloudAgentConversationFact(state))
-}
-func (s *Host) cloudAgentResolveConversationFocusTitles(userID, canvasID string, titles []string) ([]string, error) {
-	_, _, doc, err := s.repo.CanvasDocumentMap(userID, canvasID)
-	if err != nil {
-		return nil, err
-	}
-	resolved := make([]string, 0, len(titles))
-	for _, title := range titles {
-		raw, err := json.Marshal(map[string]any{"query": title})
-		if err != nil {
-			return nil, err
-		}
-		call := cloudAgentCall{ID: "conv-focus"}
-		call.Function.Name = "canvas_search_nodes"
-		call.Function.Arguments = string(raw)
-		result, err := cloudAgentSearchNodes(s.repo, userID, canvasID, doc, call)
-		if err != nil {
-			return nil, err
-		}
-		payload, _ := result.(map[string]any)
-		var ids, names []string
-		for _, node := range creationMaps(payload["nodes"]) {
-			names = append(names, stringField(node, "title"))
-			if stringField(node, "title") == title {
-				ids = append(ids, stringField(node, "id"))
-			}
-		}
-		if len(ids) == 0 {
-			return nil, kernel.BadAuthRequest("找不到标题为「" + title + "」的节点；候选：" + strings.Join(names, "、"))
-		}
-		if len(ids) > 1 {
-			return nil, kernel.BadAuthRequest("标题「" + title + "」有歧义，请写完整后再试；候选 ID：" + strings.Join(ids, "、"))
-		}
-		resolved = append(resolved, ids[0])
-	}
-	return resolved, nil
 }
 func (s *Host) cloudAgentConversationCreate(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentConversationCreation, error) {
 	if state == nil {
