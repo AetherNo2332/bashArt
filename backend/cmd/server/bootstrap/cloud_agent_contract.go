@@ -108,17 +108,8 @@ const (
 	cloudAgentConversationEventLimit      = sessionconversation.EventLimit
 )
 
-type cloudAgentChildConversation = sessionconversation.Child
 type cloudAgentConversationCreation = sessionconversation.Creation
 type cloudAgentConversationFacts = sessionconversation.Facts
-type cloudAgentChildStatus = conversation.ChildStatus
-
-var cloudAgentPermissionRank = conversation.PermissionRank
-var cloudAgentConversationCreateIdempotencyKey = conversation.CreateIdempotencyKey
-var cloudAgentConversationMessageID = conversation.MessageID
-var validateCloudAgentConversationName = conversation.ValidateName
-var cloudAgentChildState = conversation.ChildState
-var cloudAgentChildStatusSignature = conversation.ChildStatusSignature
 
 func cloudAgentAwaitingFirstStep(state *cloudAgentRuntime) bool {
 	return agentruntime.AwaitingFirstStep(cloudAgentFirstStepView(state))
@@ -159,8 +150,6 @@ func cloudAgentToolSchemaValues(tools []map[string]any) []agentruntime.ToolSchem
 }
 
 var cloudAgentHarnessMatchesSnapshot = agentruntime.HarnessMatchesSnapshot
-var cloudAgentHarnessEqual = agentruntime.HarnessEqual
-var cloudAgentOptionalTextEqual = agentruntime.OptionalTextEqual
 
 func (s *Host) cloudAgentHoldingTask(userID, runID, placeholderTaskID string) (*model.Task, error) {
 	return cloudAgentHoldingTaskFrom(s.repo, userID, runID, placeholderTaskID)
@@ -546,8 +535,6 @@ type piNativePreparationMetadata = pi.PreparationMetadata
 
 type piNativePreparation = pi.NativePreparation
 
-type piNativePreparationSettings = pi.NativePreparationSettings
-
 type PiNativeCompactionModelRequest = pi.NativeModelRequest
 
 type PiNativeCompactionModelView = pi.NativeModelView
@@ -621,11 +608,8 @@ var validateCloudAgentToolArguments = canvasruntime.ValidateCloudAgentToolArgume
 type cloudAgentCallAdmission = canvasruntime.CloudAgentCallAdmission
 type cloudAgentToolRepair = canvasruntime.CloudAgentToolRepair
 type cloudAgentEnvironmentConflict = canvasruntime.CloudAgentEnvironmentConflict
-type cloudAgentCallAdmissionError = canvasruntime.CallAdmissionError
 type cloudAgentArgumentError = canvasruntime.ArgumentError
 type cloudAgentFieldArgumentError = canvasruntime.FieldArgumentError
-type cloudAgentMediaVersionError = canvasruntime.MediaVersionError
-type cloudAgentMediaAdmissionError = canvasruntime.MediaAdmissionError
 
 var cloudAgentStrictArgumentObjectError = canvasruntime.CloudAgentStrictArgumentObjectError
 

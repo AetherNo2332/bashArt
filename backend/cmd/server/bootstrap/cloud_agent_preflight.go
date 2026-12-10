@@ -114,19 +114,8 @@ func (r *cloudAgentPrewarmReader) readProgram(state *cloudAgentRuntime, call clo
 }
 
 // Direct canvas owner aliases shared by runtime and command consumers.
-type cloudAgentCanvasCall = runops.ProgramCall
 type cloudAgentCanvasProgram = runops.Program
 type cloudAgentCanvasOpOutcome = runops.OpOutcome
-
-var planToProgram = runops.PlanToProgram
-var cloudAgentCanvasWriteOps = runops.WriteOps
-var cloudAgentCanvasShouldRun = runops.ShouldRun
-var cloudAgentCanvasProgramReceipt = runops.ProgramReceipt
-var cloudAgentCanvasOpText = runops.OpText
-var cloudAgentCanvasNoProgress = runops.NoProgress
-var cloudAgentCanvasAllReads = runops.AllReads
-var cloudAgentCanvasJoinReadOutputs = runops.JoinReadOutputs
-var cloudAgentCanvasFirstError = runops.FirstError
 
 type cloudAgentNodeCapability = capability.Descriptor
 
@@ -142,22 +131,15 @@ func cloudAgentNodeCapabilityForGenerationMode(mode string) (cloudAgentNodeCapab
 	return canvasCapabilityRegistry.ResolveGenerationMode(mode)
 }
 
-var cloudAgentNodeTypeNames = canvasCapabilityRegistry.Types
 var cloudAgentGenerationModeNames = canvasruntime.GenerationModeNames
 var cloudAgentGenerationModeSupported = canvasruntime.GenerationModeSupported
 var cloudAgentCapabilitySetHash = canvasruntime.CapabilitySetHash
 
-type CloudAgentCapabilitySet = canvasruntime.CapabilitySet
-
 var CloudAgentCapabilitySetInfo = canvasruntime.CapabilitySetInfo
-var cloudAgentPreviewBuildBoard = canvasruntime.PreviewBuildBoard
 var cloudAgentApprovalCallHash = canvasruntime.ApprovalCallHash
-var cloudAgentLayoutLane = canvasruntime.LayoutLane
-var cloudAgentAddedNodeSize = canvasruntime.AddedNodeSize
 var cloudAgentSnapshotConflictError = canvasruntime.SnapshotConflictError
 var cloudAgentSnapshotConflict = canvasruntime.SnapshotConflict
 var cloudAgentMutationRecorderForRun = canvasruntime.MutationRecorderForRun
-var recordCloudAgentCanvasMutation = canvasruntime.RecordCanvasMutation
 var cloudAgentWriteCall = canvasruntime.WriteCall
 var cloudAgentWrite = canvasruntime.WriteTool
 var cloudAgentCanvasWriteTool = canvasruntime.CanvasWriteTool
@@ -172,40 +154,10 @@ type cloudAgentApprovalPreviewItem = agentadapter.MutationPreviewItem
 type canvasNodeFieldProjection = canvasruntime.NodeFieldProjection
 type cloudAgentNodeModels = canvasruntime.NodeModels
 
-var dedupeStrings = agentadapter.DedupeStrings
 var applyCloudAgentNodePatch = canvasruntime.ApplyCloudAgentNodePatch
-var normalizeCloudAgentNodeModelPatch = canvasruntime.NormalizeCloudAgentNodeModelPatch
-var cloudAgentNodeModelPatchSchema = canvasruntime.CloudAgentNodeModelPatchSchema
-var cloudAgentNodeModelMode = canvasruntime.CloudAgentNodeModelMode
-var cloudAgentStoredNodeSelection = canvasruntime.CloudAgentStoredNodeSelection
 
-type canvasVideoDurationCapability = canvasruntime.VideoDurationCapability
-type canvasVideoBooleanCapability = canvasruntime.VideoBooleanCapability
 type canvasVideoNodeCapability = canvasruntime.VideoNodeCapability
 
-var canvasVideoSemanticDuration = canvasruntime.CanvasVideoSemanticDuration
-var canvasVideoSemanticAudio = canvasruntime.CanvasVideoSemanticAudio
-var canvasVideoDurationFromConstraint = canvasruntime.CanvasVideoDurationFromConstraint
-var canvasVideoDurationFromProfile = canvasruntime.CanvasVideoDurationFromProfile
-var canvasVideoBooleanFromConstraint = canvasruntime.CanvasVideoBooleanFromConstraint
-var canvasVideoClampDuration = canvasruntime.CanvasVideoClampDuration
-var canvasVideoDurationValid = canvasruntime.CanvasVideoDurationValid
-var canvasVideoResolveRatio = canvasruntime.CanvasVideoResolveRatio
-var canvasVideoResolveResolution = canvasruntime.CanvasVideoResolveResolution
-var canvasVideoResolutionKey = canvasruntime.CanvasVideoResolutionKey
-var canvasVideoSemanticRatios = canvasruntime.CanvasVideoSemanticRatios
-var canvasVideoSemanticRatio = canvasruntime.CanvasVideoSemanticRatio
-var greatestCommonDivisor = canvasruntime.GreatestCommonDivisor
-var optionStringValues = canvasruntime.OptionStringValues
-var optionIntValues = canvasruntime.OptionIntValues
-var canvasVideoStringValues = canvasruntime.CanvasVideoStringValues
-var canvasVideoIntValues = canvasruntime.CanvasVideoIntValues
-var canvasVideoBoolValues = canvasruntime.CanvasVideoBoolValues
-var canvasVideoNumber = canvasruntime.CanvasVideoNumber
-var canvasVideoIntValue = canvasruntime.CanvasVideoIntValue
-var videoProfileDefaultRatio = canvasruntime.VideoProfileDefaultRatio
-var videoProfileDefaultResolution = canvasruntime.VideoProfileDefaultResolution
-var canvasVideoContainsInt = canvasruntime.CanvasVideoContainsInt
 var acceptedSemanticRatio = canvasruntime.AcceptedSemanticRatio
 
 type CloudAgentUndoResult = runops.UndoResult

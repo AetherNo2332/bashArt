@@ -99,8 +99,6 @@ func (s *Host) piAgentLeaseRow(userID, runID, owner string, hydrate bool) (*mode
 	return pi.LeasedRun(piLeaseHost{s}, userID, runID, owner, hydrate)
 }
 
-var parsePiAgentLeaseOwner = pi.ParseLeaseOwner
-
 func (s *Host) piTerminalRunAfterLeaseFailure(userID, runID, owner string) (*model.CloudAgentExecution, bool) {
 	return pi.TerminalRunAfterLeaseFailure(piLeaseHost{s}, userID, runID, owner)
 }
@@ -283,8 +281,6 @@ type AgentQueuedMessageUpdate = message.AgentQueuedMessageUpdate
 type AgentMessageQueueUpdate = message.AgentMessageQueueUpdate
 type AgentUISetting = model.AgentUISetting
 type agentMessageStoredRequest = message.StoredRequest
-
-var agentMessageError = message.Error
 
 func (s *Host) sendAgentConversationMessage(userID, conversationID string, input AgentConversationMessageRequest) (*AgentMessageReceipt, error) {
 	return s.AgentMessageRuntime.Send(userID, conversationID, input)
@@ -548,8 +544,6 @@ func (s *Host) settleCloudAgentImageInspection(tc *cloudAgentToolCheckpoint, rep
 // Shared checkpoint and wire conversion; rules and IO execute in their owners.
 const cloudAgentMaxReadToolCallsPerRun = platform.DefaultRuntimeAgentReadCallsPerRun
 
-var cloudAgentCacheableReadTools = runops.CacheableReadTools
-var cloudAgentReadOnlyToolNames = runops.ReadOnlyToolNames
 var cloudAgentReadToolCacheable = runops.ReadToolCacheable
 var cloudAgentReadCall = runops.ReadCall
 var cloudAgentReadToolReadOnly = runops.ReadToolReadOnly

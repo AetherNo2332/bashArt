@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v1.8.3(7e6fd17)
+
+- B2 删除 `pi_turn`，组合根生产文件 178→177；B3a 第二批 7 个提交整批合入：step14 实例注入、project host 窄端口、media/channel/settings 晚绑定修复，新增 `internal/project/adapters` 与相关晚绑定测试。
+- 合流实测 177 文件 / 33,100 行 / Host 426；G5 删除 6 条剩余已解额度，并清理 80 行零引用别名，总行数不增长。
+- 未完成：B2 剩 `output_recovery`、`usage_anchor`、`preflight` 三个候选；受控 rename 守卫与 step 符号清理未开始；`P2-B1-VERIFY`、AskUserForm/PlanUpdate 类型退化与 B3a shortplay 用例仍待处理。
+
 ## v1.8.3(f41fb79)
 
 - B2 续批删除 13 个 Step 时代 bootstrap 候选文件，合流 B3a 后生产文件 178、总行数 33,141、Host 方法 426；G5 清单与组合根棘轮继续只收紧。

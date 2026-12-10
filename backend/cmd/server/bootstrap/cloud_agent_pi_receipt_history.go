@@ -421,22 +421,13 @@ type cloudAgentCanvasReadLedger = canvasruntime.CanvasReadLedger
 type cloudAgentCanvasWriteContext = canvasruntime.WriteContext
 type cloudAgentProjectionMode = canvasruntime.CloudAgentProjectionMode
 type cloudAgentImageInspection = canvasruntime.ImageInspection
-type cloudAgentCanvasReadOptions = canvasruntime.CanvasReadOptions
 
-const cloudAgentReadFreshnessVersion = canvasruntime.CloudAgentReadFreshnessVersion
 const cloudAgentProjectionIndex = canvasruntime.CloudAgentProjectionIndex
 const cloudAgentProjectionPage = canvasruntime.CloudAgentProjectionPage
 const cloudAgentProjectionDetail = canvasruntime.CloudAgentProjectionDetail
 
-var canvasShellError = canvasruntime.CanvasShellError
-var cloudAgentCanvasReadView = canvasruntime.CloudAgentCanvasReadView
 var cloudAgentCanvasHash = canvasruntime.CloudAgentCanvasHash
-var cloudAgentCanvasContent = canvasruntime.CloudAgentCanvasContent
 var cloudAgentMediaContentHash = canvasruntime.CloudAgentMediaContentHash
-var validateCloudAgentReferenceMigration = canvasruntime.ValidateCloudAgentReferenceMigration
-var cloudAgentRecordDeliveredRevisions = canvasruntime.CloudAgentRecordDeliveredRevisions
-var resolveCloudAgentCanvasCommandApproval = canvasruntime.ResolveCloudAgentCanvasCommandApproval
-var prepareCloudAgentCanvasCommandPlan = canvasruntime.PrepareCloudAgentCanvasCommandPlan
 
 var cloudAgentCanvasStatePageSelected = canvasReadAdapter().PageSelected
 var cloudAgentCanvasState = canvasReadAdapter().State
@@ -560,11 +551,7 @@ func (s *Host) runCanvasCommandFacade(run *model.CloudAgentExecution, state *clo
 	return receipt, result.Cursor, nil
 }
 
-var canvasCommandCompileFacade = runops.CompileFacade
-
 var toFacadeCall = runops.ToFacadeCall
-
-var fromFacadeCall = runops.FromFacadeCall
 
 func receiptToApp(receipt execute.Receipt, program *cloudAgentCanvasProgram) (any, []cloudAgentCanvasOpOutcome) {
 	raw, outcomes, err := runops.FacadeReceipt(receipt, program)

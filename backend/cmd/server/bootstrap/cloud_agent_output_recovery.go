@@ -78,15 +78,11 @@ func (s *Host) correctCloudAgentTruncatedCalls(run *model.CloudAgentExecution, s
 
 var isCloudAgentContinuationMessage = agentcontext.IsCloudAgentContinuationMessage
 
-var isCloudAgentLegacyRuntimeFrame = agentcontext.IsCloudAgentLegacyRuntimeFrame
-
 var isCloudAgentRuntimeFrame = agentcontext.IsCloudAgentRuntimeFrame
 
 var cloudAgentHistoryUserInstructionCount = agentcontext.CloudAgentHistoryUserInstructionCount
 
 var cloudAgentHistoryJSONSize = agentcontext.CloudAgentHistoryJSONSize
-
-var dropOldestCloudAgentHistoryRound = agentcontext.DropOldestCloudAgentHistoryRound
 
 var trimCloudAgentTextHistory = agentcontext.TrimCloudAgentTextHistory
 
@@ -175,8 +171,6 @@ const cloudAgentStepDispositionRetry = agentruntime.CloudAgentStepDispositionRet
 
 const cloudAgentStepDispositionFail = agentruntime.CloudAgentStepDispositionFail
 
-const cloudAgentTruncatedStepReason = agentruntime.CloudAgentTruncatedStepReason
-
 type cloudAgentStepStopFacts = agentruntime.StepStopFacts
 
 type cloudAgentEscalationRestore = agentruntime.EscalationRestore
@@ -196,8 +190,6 @@ func cloudAgentResponsesStopReason(status string, response map[string]interface{
 }
 
 var cloudAgentStopReasonTruncated = agentruntime.CloudAgentStopReasonTruncated
-
-var cloudAgentStopReasonLabel = agentruntime.CloudAgentStopReasonLabel
 
 func cloudAgentApplyStopReason(result map[string]interface{}, raw string) {
 	if result == nil {
@@ -327,8 +319,6 @@ func (s *Host) SubmitCloudAgentDirectorPreview(userID, runID, requestID, resourc
 	}
 	return runops.SubmitDirectorOperation(s.AgentCanvasDirector, userID, runID, requestID, resourceID, message)
 }
-
-var cloudAgentDirectorPreviewAction = runops.DirectorPreviewAction
 
 type cloudAgentDirectorPreview = canvasruntime.DirectorPreview
 
