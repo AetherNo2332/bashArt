@@ -1,9 +1,7 @@
 import { canonicalize } from "json-canonicalize";
 
 // 上行字段补丁：单一事实源，镜像后端 commands.CanvasOperation.Patch/Before
-// 与前端 user-data-sync.ts:1262 diffCanvasObject 的 {patch,previous} 形态。
-// 迁移登记：user-data-sync.ts:1262 diffCanvasObject 为后续迁移项（并发热区本批不动），
-// 迁移时删除其本地实现改 import 本模块。
+// 的 {patch,previous} 形态；user-data-sync 与 use-canvas-history 的字段 diff 均已收敛到此。
 // 本模块零副作用：只依赖 json-canonicalize 与纯函数，不 import services/react/store。
 
 /** 上行字段补丁：patch/previous 均为 dotted-path 字段集合（镜像 CanvasOperation.Patch/Before）。 */
@@ -21,8 +19,7 @@ function canvasOperationValueEqual(left: unknown, right: unknown) {
 }
 
 /**
- * 与 user-data-sync.ts:1262 diffCanvasObject 语义完全一致：递归对象、数组当标量、
- * key 排序、undefined→null、canonical 相等跳过。
+ * 字段级 diff：递归对象、数组当标量、key 排序、undefined→null、canonical 相等跳过。
  * canonical 一律用 json-canonicalize 包，与上行链路同源。
  */
 export function diffCanvasFields(before: Record<string, unknown>, after: Record<string, unknown>, prefix = ""): CanvasFieldPatch {

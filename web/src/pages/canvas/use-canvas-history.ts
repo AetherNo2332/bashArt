@@ -268,7 +268,7 @@ function applyEntityPatch<T extends { id: string }>(current: T[], changes: Field
     const byId = new Map(current.map((item) => [item.id, item]));
     changes.forEach((change) => {
         const fields = side === "before" ? change.before : change.patch;
-        // diffCanvasObject 语义：不存在的一侧 id 为 null，用它区分实体增删（而非把字段写成 null）。
+        // 字段 diff 语义：不存在的一侧 id 为 null，用它区分实体增删（而非把字段写成 null）。
         if (getByPath(fields, "id") === null) {
             byId.delete(change.id);
             return;
