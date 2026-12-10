@@ -266,7 +266,7 @@ var cloudAgentGenerationContinuationPrompt = message.ContinuationPrompt
 func (s *Host) generationContinuationRequest(batch model.AgentGenerationBatch) (CloudAgentRequest, error) {
 	return s.AgentMessageRuntime.ContinuationRequest(batch)
 }
-func (s *Host) detachTerminatedGenerationBatch(tx *repository.Repository, userID, runID string) error {
+func (s *Host) detachTerminatedGenerationBatch(tx cloudAgentToolStore, userID, runID string) error {
 	if tx == nil {
 		return nil
 	}
@@ -368,6 +368,17 @@ type cloudAgentToolOutsideReads struct {
 	skillResult      any
 	skillErr         error
 }
+
+// cloudAgentToolStore is the narrow persistence capability a tool checkpoint
+// needs. Keeping it GORM-free prevents the checkpoint from becoming a
+// composition-boundary carrier.
+type cloudAgentToolStore interface {
+	AgentGenerationBatchBySourceRun(userID, sourceRunID string) (*model.AgentGenerationBatch, error)
+	ArmAgentGenerationBatch(userID, batchID, when, instruction, requestJSON string) (*model.AgentGenerationBatch, error)
+	DetachAgentGenerationBatch(userID, batchID string) error
+	DetachAgentGenerationBatchBySourceRun(userID, sourceRunID string) error
+}
+
 type cloudAgentToolCheckpoint struct {
 	run                *model.CloudAgentExecution
 	state              *cloudAgentRuntime
@@ -375,7 +386,7 @@ type cloudAgentToolCheckpoint struct {
 	allowed            bool
 	policy             platform.RuntimePolicySetting
 	outside            cloudAgentToolOutsideReads
-	repo               *repository.Repository
+	repo               cloudAgentToolStore
 	finishContinuation *cloudAgentFinishRunContinuation
 	finishBatch        *model.AgentGenerationBatch
 }

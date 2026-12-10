@@ -96,7 +96,6 @@ func (s *Host) AgentOperationTimeoutReceipt(op *model.AgentToolOperation) bool {
 }
 
 type cloudAgentMediaPlan struct {
-	service             *Host
 	Args                cloudAgentMediaArgs
 	CallID              string
 	TransientReferences map[string]cloudAgentTransientReference
@@ -188,71 +187,6 @@ func (s *Host) fillCloudAgentMediaSnapshotHash(userID, canvasID string, a *cloud
 		return err
 	}
 	a.SnapshotHash = cloudAgentMediaContentHash(doc)
-	return nil
-}
-
-// Called inside the same transaction as the task, charge reservation and Agent checkpoint.
-func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID string, plan *cloudAgentMediaPlan, task *model.Task, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) error {
-	_, _, doc, err := repo.CanvasDocumentMap(userID, canvasID)
-	if err != nil {
-		return err
-	}
-	if err := canvasruntime.ValidateCloudAgentReferenceMigration(doc); err != nil {
-		return err
-	}
-	if plan == nil || plan.service == nil || plan.service.AgentMediaForStore == nil {
-		return mediaflow.ErrUnavailable
-	}
-	runtime, err := plan.service.AgentMediaForStore(repo)
-	if err != nil {
-		return err
-	}
-	if runtime == nil {
-		return mediaflow.ErrUnavailable
-	}
-	next, err := cloudAgentMediaDomainPlan(plan)
-	if err != nil {
-		return err
-	}
-	return runtime.CreateBoundNode(userID, canvasID, next, task)
-}
-
-// Project approved config and task state into the caller's command document.
-func projectCloudAgentMediaNode(repo *repository.Repository, userID, canvasID string, doc, refs map[string]any, plan *cloudAgentMediaPlan, task *model.Task) error {
-	if plan == nil || plan.service == nil || plan.service.AgentMediaForStore == nil {
-		return mediaflow.ErrUnavailable
-	}
-	runtime, err := plan.service.AgentMediaForStore(repo)
-	if err != nil {
-		return err
-	}
-	if runtime == nil {
-		return mediaflow.ErrUnavailable
-	}
-	next, err := cloudAgentMediaDomainPlan(plan)
-	if err != nil {
-		return err
-	}
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		return err
-	}
-	references, err := json.Marshal(refs)
-	if err != nil {
-		return err
-	}
-	result, err := runtime.ProjectBoundDocument(userID, canvasID, raw, references, next, task)
-	if err != nil {
-		return err
-	}
-	var updated map[string]any
-	if err := json.Unmarshal(result, &updated); err != nil {
-		return err
-	}
-	clear(doc)
-	for key, value := range updated {
-		doc[key] = value
-	}
 	return nil
 }
 

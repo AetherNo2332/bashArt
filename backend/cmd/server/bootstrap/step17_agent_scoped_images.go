@@ -10,6 +10,7 @@ import (
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/provider"
 	"yingce/backend/internal/repository"
 )
 
@@ -273,4 +274,197 @@ func applyCloudAgentVisionProjection(messages []map[string]any, projection visio
 		panic(err)
 	}
 	return next
+}
+
+// Groups survive process recovery. A comparison is admitted as a unit.
+type cloudAgentVisionGroup struct {
+	Images []cloudAgentImageInspection `json:"images,omitempty"`
+	Issue  string                      `json:"issue,omitempty"`
+}
+
+type cloudAgentVisionDelivery = pi.VisionDelivery
+
+func cloudAgentFlushPendingImages(state *cloudAgentRuntime) bool {
+	if state == nil {
+		return false
+	}
+	plan := pi.PlanVisionFlush(pi.VisionFlushFacts{Available: true, Tail: state.VisionRequestTail, Pending: len(state.PendingImageInspections), BatchID: state.PiToolBatchTaskID, QueuedBatchID: state.VisionQueuedBatchID})
+	if !plan.ClearPending {
+		return false
+	}
+	inspections := state.PendingImageInspections
+	state.PendingImageInspections = nil
+	if plan.Queue {
+		state.VisionQueuedBatchID = plan.QueuedBatchID
+		return state.queueVisionBatch(inspections)
+	}
+	if !plan.Legacy {
+		return false
+	}
+	for _, batch := range planCloudAgentVisionBatches(inspections, state.VisionBatchBudget) {
+		state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "user", "content": cloudAgentImageContentParts(batch...)})
+	}
+	return true
+}
+
+func (state *cloudAgentRuntime) queueVisionBatch(inspections []cloudAgentImageInspection) bool {
+	facts := make([]pi.VisionImageFacts, 0, len(inspections))
+	for _, item := range inspections {
+		facts = append(facts, piVisionFacts(item))
+	}
+	plan, changed := pi.QueueVision(facts, cloudAgentVisionComparisonTargets(state.Calls))
+	for _, group := range plan {
+		next := cloudAgentVisionGroup{Issue: group.Issue}
+		for _, index := range group.Indices {
+			next.Images = append(next.Images, inspections[index])
+		}
+		state.VisionQueue = append(state.VisionQueue, next)
+	}
+	return changed
+}
+
+func piVisionFacts(item cloudAgentImageInspection) pi.VisionImageFacts {
+	return pi.VisionImageFacts{NodeID: stringField(item.Receipt, "nodeId"), SHA256: item.ResourceSHA, Purpose: stringField(item.Receipt, "purpose"), URL: item.ImageURL, Cost: cloudAgentVisionImageCost(item)}
+}
+
+func piVisionGroupFacts(group cloudAgentVisionGroup) pi.VisionGroupFacts {
+	facts := pi.VisionGroupFacts{Issue: group.Issue}
+	for _, item := range group.Images {
+		facts.Images = append(facts.Images, piVisionFacts(item))
+	}
+	return facts
+}
+
+func piVisionCalls(calls []cloudAgentCall) []pi.ToolCall {
+	out := make([]pi.ToolCall, 0, len(calls))
+	for _, call := range calls {
+		var item pi.ToolCall
+		item.ID = call.ID
+		item.Function.Name = call.Function.Name
+		item.Function.Arguments = call.Function.Arguments
+		out = append(out, item)
+	}
+	return out
+}
+
+func cloudAgentVisionComparisonTargets(calls []cloudAgentCall) map[string]bool {
+	return pi.VisionComparisonTargets(piVisionCalls(calls))
+}
+
+func (state *cloudAgentRuntime) settleVisionProjection(accepted bool) {
+	consumed := pi.SettleVisionProjection(len(state.VisionQueue), state.VisionProjectedGroups, state.VisionProjectedImages, accepted, func(image pi.VisionDelivery) {
+		if state.DeliveredImageSHAs == nil {
+			state.DeliveredImageSHAs = map[string]string{}
+		}
+		state.countCanvasImageAttachment(image.NodeID)
+		state.noteCanvasImageAttachment(image.NodeID, image.Signature)
+		state.DeliveredImageSHAs[image.NodeID] = image.SHA256
+	})
+	state.VisionQueue = state.VisionQueue[consumed:]
+	state.VisionProjectedGroups = 0
+	state.VisionProjectedImages = nil
+}
+
+// Model-facing attachments come from server-owned tool results. Recheck the
+// current node binding because a user can replace or unlink it while a run waits.
+func (s *Host) piProjectVisionTail(run *model.CloudAgentExecution, state *cloudAgentRuntime, canonical *canonicalAgentRequest) ([]providerMedia, error) {
+	groups := make([]pi.VisionGroupFacts, 0, len(state.VisionQueue))
+	for _, group := range state.VisionQueue {
+		groups = append(groups, piVisionGroupFacts(group))
+	}
+	var refs []providerMedia
+	var nodes map[string]map[string]any
+	var projectID string
+	var maxBytes int64
+	err := pi.ProjectVisionTail(groups, len(cloudAgentCanonicalImageKeys(canonical)), pi.VisionTailPorts{
+		Legacy: func() error {
+			var err error
+			refs, err = s.piLegacyModelStepImageReferences(run, state, canonical)
+			return err
+		},
+		Load: func() error {
+			canvas, _, doc, err := s.repo.CanvasDocumentMap(run.UserID, state.Request.CanvasID)
+			if err != nil {
+				return err
+			}
+			nodes = cloudAgentVisionNodesFromDoc(doc)
+			projectID = canvas.ProjectID
+			return nil
+		},
+		Budget: func() (pi.VisionBudget, error) {
+			budget, err := s.cloudAgentVisionBatchBudget(state.Request)
+			return pi.VisionBudget{MaxImages: budget.MaxImages, MaxCost: budget.MaxCost}, err
+		},
+		LegacyUsage: func() (int, int, error) {
+			legacy, err := s.piLegacyModelStepImageReferences(run, state, canonical)
+			if err != nil {
+				return 0, 0, err
+			}
+			cost := 0
+			for _, image := range legacy {
+				cost += cloudAgentVisionImageCost(cloudAgentImageInspection{Receipt: map[string]any{"bytes": image.Bytes, "width": image.Width, "height": image.Height}})
+			}
+			return len(cloudAgentCanonicalImageKeys(canonical)), cost, nil
+		},
+		Limits: func() error {
+			limits, err := s.cloudAgentVisionReferences(state.Request)
+			if err == nil {
+				maxBytes = limits.MaxImageBytes
+			}
+			return err
+		},
+		Validate: func(index int) string {
+			return s.verifyPiVisionGroup(run.UserID, projectID, state.VisionQueue[index], nodes, maxBytes, state)
+		},
+		Apply: func(positions []pi.VisionImagePosition, notes []string, consumed int) error {
+			var batch []cloudAgentImageInspection
+			for _, position := range positions {
+				batch = append(batch, state.VisionQueue[position.Group].Images[position.Image])
+			}
+			state.VisionProjectedGroups = consumed
+			state.VisionProjectedImages = nil
+			projected, err := vision.AppendDeliveryMessages(mediaJSON(canonical.Messages), mediaJSON(batch), notes)
+			if err != nil {
+				return err
+			}
+			next, err := vision.ApplyProjection(canonical.Messages, vision.MessageProjection{AppendMessages: projected.AppendMessages}, piVisionTranscriptHost())
+			if err != nil {
+				return err
+			}
+			canonical.Messages = next
+			for _, delivery := range projected.Deliveries {
+				state.VisionProjectedImages = append(state.VisionProjectedImages, cloudAgentVisionDelivery{NodeID: delivery.NodeID, SHA256: delivery.SHA256, Signature: delivery.Signature})
+			}
+			return nil
+		},
+		Resolve: func() error {
+			var err error
+			refs, err = s.cloudAgentAuthorizedImageReferences(run.UserID, state.Request, canonical, nil)
+			return err
+		},
+	})
+	return refs, err
+}
+
+func cloudAgentVisionNodesFromDoc(doc map[string]any) map[string]map[string]any {
+	nodes := map[string]map[string]any{}
+	for _, node := range creationMaps(doc["nodes"]) {
+		nodes[stringField(node, "id")] = node
+	}
+	return nodes
+}
+
+func (s *Host) verifyPiVisionGroup(userID, projectID string, group cloudAgentVisionGroup, nodes map[string]map[string]any, maxBytes int64, state *cloudAgentRuntime) string {
+	return pi.VerifyVisionGroup(piVisionGroupFacts(group), maxBytes, cloudAgentMaxImageInspectionsPerRun, pi.VisionVerificationPorts{Count: state.cloudAgentImageInspectionCount, ValidateSize: provider.ValidateVisionImageSize, Read: func(nodeID string) (pi.VisionBinding, error) {
+		raw, _, err := canvasruntime.ReadMediaReference(s.repo, userID, projectID, mediaJSON(nodes[nodeID]))
+		if err != nil {
+			return pi.VisionBinding{}, err
+		}
+		var ref struct {
+			StorageKey string `json:"storageKey"`
+			Bytes      int64  `json:"bytes"`
+		}
+		err = json.Unmarshal(raw, &ref)
+		return pi.VisionBinding{StorageKey: ref.StorageKey, Bytes: ref.Bytes}, err
+	}})
 }

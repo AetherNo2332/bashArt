@@ -152,7 +152,7 @@ func (s *Host) cloudAgentMediaLegacyPreparation(request mediaflow.TaskRequest, p
 	if err := json.Unmarshal(request.Input, &input); err != nil {
 		return CreateTaskRequest{}, nil, err
 	}
-	next := &cloudAgentMediaPlan{service: s, CallID: plan.CallID, CurrentTitle: plan.CurrentTitle, CurrentVersion: plan.CurrentVersion, Consumers: plan.Consumers}
+	next := &cloudAgentMediaPlan{CallID: plan.CallID, CurrentTitle: plan.CurrentTitle, CurrentVersion: plan.CurrentVersion, Consumers: plan.Consumers}
 	if err := cloudAgentMediaAdoptDomainArgs(&next.Args, plan.Args); err != nil {
 		return CreateTaskRequest{}, nil, err
 	}
@@ -282,6 +282,21 @@ func cloudAgentVisionImageCost(inspection cloudAgentImageInspection) int {
 	return provider.VisionImageCost(cloudAgentVisionStats(inspection.Receipt))
 }
 
+func cloudAgentVisionNumber(value any) float64 {
+	switch raw := value.(type) {
+	case int:
+		return float64(raw)
+	case int64:
+		return float64(raw)
+	case float64:
+		return raw
+	case float32:
+		return float64(raw)
+	default:
+		return 0
+	}
+}
+
 func cloudAgentVisionStats(receipt map[string]any) provider.VisionImageStats {
 	bytes := int64(0)
 	if raw, ok := receipt["bytes"].(int64); ok {
@@ -379,6 +394,12 @@ func (s *Host) prepareCloudAgentImageInspection(userID, canvasID string, state *
 	inspection.ImageURL, inspection.ResourceSHA, inspection.CacheKey = result.ImageURL, result.ResourceSHA, result.CacheKey
 	return inspection, nil
 }
+
+// Shared checkpoint and wire conversion; rules and IO execute in their owners.
+type cloudAgentCreativeAnchor = canvasruntime.CreativeAnchor
+type cloudAgentReferenceAnchor = canvasruntime.ReferenceAnchor
+
+const cloudAgentRuntimeReferenceAnchorVersion = 3
 
 type cloudAgentVisualAnchorProjection struct{ state *cloudAgentRuntime }
 

@@ -13,23 +13,27 @@ func TestCloudAgentMediaLegacyCanvasRequiresMigration(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			s, db, args := agentMediaFixtureWithReferenceVersion(t, 0)
 			before := agentCanvasPayload(t, s, "agent-canvas")
-			policy, err := s.Platform().RuntimePolicy()
-			if err != nil {
-				t.Fatal(err)
-			}
 			if stage == "prepare" {
 				run, state := agentMediaPiRun(t, s, db, args, "auto")
-				_, _, err = s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, args))
+				_, _, err := s.prepareCloudAgentMedia(run, &state, agentMediaPublicCall(t, s, args))
+				agentAssertMigrationRequired(t, err)
 			} else {
 				args.DraftRunID = "prepared-before-undo"
-				err = createCloudAgentMediaNode(s.repo, "user", "agent-canvas", &cloudAgentMediaPlan{Args: args}, nil, policy)
+				runtime, err := s.AgentMediaForStore(s.repo)
+				if err != nil {
+					t.Fatal(err)
+				}
+				plan, err := cloudAgentMediaDomainPlan(&cloudAgentMediaPlan{Args: args})
+				if err != nil {
+					t.Fatal(err)
+				}
+				agentAssertMigrationRequired(t, runtime.CreateBoundNode("user", "agent-canvas", plan, nil))
 			}
-			agentAssertMigrationRequired(t, err)
 			if got := agentCanvasPayload(t, s, "agent-canvas"); got != before {
 				t.Fatal("rejected generation changed the legacy document")
 			}
 			var count int64
-			if err = db.Model(&model.Task{}).Where("type IN ?", []string{"canvas_image", "canvas_video", "canvas_audio"}).Count(&count).Error; err != nil {
+			if err := db.Model(&model.Task{}).Where("type IN ?", []string{"canvas_image", "canvas_video", "canvas_audio"}).Count(&count).Error; err != nil {
 				t.Fatal(err)
 			}
 			if count != 0 {

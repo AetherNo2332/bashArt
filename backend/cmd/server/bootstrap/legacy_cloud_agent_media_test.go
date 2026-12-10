@@ -313,7 +313,7 @@ func TestCloudAgentMediaReferenceAndSnapshotGuards(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			bad := a
 			test.change(&bad)
-			if _, _, err := s.prepareCloudAgentInternalMedia(run, &state, agentMediaCall(bad), bad); err == nil {
+			if _, err := prepareCloudAgentInternalMediaForTest(s, run, &state, agentMediaCall(bad), bad); err == nil {
 				t.Fatal("invalid request accepted")
 			}
 		})

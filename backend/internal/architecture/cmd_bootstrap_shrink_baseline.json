@@ -22,7 +22,6 @@
     "cmd/server/bootstrap/cloud_agent_pi_skill_file.go",
     "cmd/server/bootstrap/cloud_agent_pi_tool_batch.go",
     "cmd/server/bootstrap/cloud_agent_pi_turn.go",
-    "cmd/server/bootstrap/cloud_agent_pi_vision_tail.go",
     "cmd/server/bootstrap/cloud_agent_preflight.go",
     "cmd/server/bootstrap/cloud_agent_recovery.go",
     "cmd/server/bootstrap/cloud_agent_retirement.go",
@@ -196,5 +195,5 @@
     "cmd/server/bootstrap/support_runtime.go",
     "cmd/server/bootstrap/task_runtime.go"
   ],
-  "total_lines": 35097
+  "total_lines": 34880
 }

@@ -2066,7 +2066,7 @@ func TestCloudAgentSparsePresetRealPrepareRejects(t *testing.T) {
 
 	}
 
-	request, _, prepErr := s.prepareCloudAgentInternalMedia(run, &state, agentMediaCall(args), args)
+	request, prepErr := prepareCloudAgentInternalMediaForTest(s, run, &state, agentMediaCall(args), args)
 
 	if prepErr != nil {
 

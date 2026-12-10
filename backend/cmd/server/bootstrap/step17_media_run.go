@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"sync"
 	"time"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -300,4 +301,90 @@ func cloudAgentMediaBatchItemArgs(doc map[string]any, args cloudAgentMediaBatchA
 	var result cloudAgentMediaArgs
 	err = cloudAgentMediaAdoptDomainArgs(&result, next)
 	return result, err
+}
+
+func cloudAgentMediaBatchCallArguments(args cloudAgentMediaBatchArgs) ([]byte, error) {
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return nil, err
+	}
+	return mediaflow.StripInternalSelection(raw)
+}
+
+type cloudAgentMediaSelection struct {
+	LogicalModelID string `json:"logicalModelId,omitempty"`
+	ChannelModelID string `json:"channelModelId,omitempty"`
+}
+
+func (s *Host) bindCloudAgentInternalSelection(userID string, args *cloudAgentMediaArgs) error {
+	if s == nil || s.AgentMedia == nil || args == nil {
+		return mediaflow.ErrUnavailable
+	}
+	input, err := cloudAgentMediaDomainArgs(*args)
+	if err != nil {
+		return err
+	}
+	next, err := s.AgentMedia.BindSelection(userID, input)
+	if err != nil {
+		return err
+	}
+	return cloudAgentMediaAdoptDomainArgs(args, next)
+}
+
+func (s *Host) advanceCloudAgentMediaBatchControl(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
+	if s == nil || s.AgentMedia == nil || run == nil || state == nil {
+		return mediaflow.ErrUnavailable
+	}
+	snapshot, err := s.AgentMediaSnapshot(run)
+	if err != nil {
+		return err
+	}
+	checkpoint, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	dispatch, err := mediaflow.DispatchFromCheckpoint(checkpoint)
+	if err != nil {
+		return err
+	}
+	controlErr := s.AgentMedia.ControlBatchWithDispatch(snapshot, call, dispatch)
+	latest, readErr := s.repo.CloudAgent(run.UserID, run.ID)
+	if readErr == nil {
+		decoded, decodeErr := cloudAgentDecode(latest)
+		if decodeErr == nil {
+			*state = decoded
+		} else if controlErr == nil {
+			controlErr = decodeErr
+		}
+	} else if controlErr == nil {
+		controlErr = readErr
+	}
+	return controlErr
+}
+
+func validateCloudAgentMediaBatch(state *cloudAgentRuntime) error {
+	if state == nil {
+		return mediaflow.ErrUnavailable
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return mediaflow.ValidateBatch(raw)
+}
+
+func (s *Host) startCloudAgentMediaBatchRunner(userID, runID string) {
+	if s == nil || s.AgentMedia == nil {
+		return
+	}
+	if err := s.AgentMedia.StartBatchRunner(userID, runID); err != nil {
+		log.Printf("[Agent] media runner registration failed run=%s: %v", runID, err)
+	}
+}
+
+func (s *Host) stepCloudAgentMediaBatch(ctx context.Context, userID, runID string) (bool, error) {
+	if s == nil || s.AgentMedia == nil {
+		return false, mediaflow.ErrUnavailable
+	}
+	return s.AgentMedia.StepBatch(ctx, userID, runID)
 }
