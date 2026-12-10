@@ -5,6 +5,11 @@ import type { StoryboardColumn } from "@/types/canvas";
  *
  * 新建节点、历史默认迁移、生成结果回写和 Agent 读取的缺省值都以这里为准；
  * 默认值只在这一处维护，其他调用方从这里 import。
+ *
+ * capability manifest 提供 script 的 summaryFields/detailFields 与 visibleColumns 容量
+ * （见 capability-manifest.ts 的 getStoryboardColumnMetadata），但暂缺列名、中文标签、列顺序
+ * 与 legacy 集这四类字段——manifest 暂缺字段 storyboard column list/labels/order/legacy sets，
+ * 待 B1 扩展；下列 UI 协议表原样保留，避免收敛时改变剧情列显示。
  */
 export const DEFAULT_STORYBOARD_COLUMNS: readonly StoryboardColumn[] = ["shotNumber", "durationSeconds", "plotDescription", "shotSize", "motion", "assets"];
 

@@ -1,6 +1,7 @@
 import { nanoid } from "nanoid";
 
 import { attachNodeToStoryboardRow } from "@/lib/canvas/canvas-project-domain";
+import { REFERENCE_INPUT_KINDS_BY_TYPE, REFERENCE_SOURCE_POLICIES, REFERENCE_TARGET_POLICIES, type CanvasReferenceInputKind } from "@/lib/canvas/capability-manifest";
 import { canvasGenerationMode, readNodeGenerationSpec, validateGenerationSpec, type GenerationSpec, type ReferenceBinding } from "@/lib/canvas/generation-contract";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
 
@@ -18,7 +19,7 @@ export type ReferenceGraph = { nodes: CanvasNodeData[]; connections: CanvasConne
 export type ReferenceConnectionChange = { kind: "add" | "remove"; connection: CanvasConnection };
 type Line = Omit<ReferenceConnection, "id">;
 type LineBinding = Pick<ReferenceBinding, "id" | "nodeId" | "role">;
-type InputKind = "text" | "image" | "video" | "audio" | "character";
+type InputKind = CanvasReferenceInputKind;
 type LineId = (line: Line) => string;
 
 /** Same refusals as the fork editor: the line is drawn by another field, so deleting it here would only redraw it. */
@@ -31,44 +32,12 @@ export class ReferenceLineOwnedError extends Error {
     }
 }
 
-// Mirrors backend capability.BuiltinRegistry: InputKind, CanSource / CanReference and the target policy.
-// generation-contract.generated.ts carries no per-node slot table, and web/ cannot import backend files at build time.
-const SOURCE_KINDS: Record<string, { kind: InputKind; canSource: boolean; canReference: boolean }> = {
-    text: { kind: "text", canSource: true, canReference: false },
-    markdown: { kind: "text", canSource: true, canReference: false },
-    skill: { kind: "text", canSource: true, canReference: false },
-    svg: { kind: "text", canSource: true, canReference: false },
-    html: { kind: "text", canSource: true, canReference: false },
-    image: { kind: "image", canSource: true, canReference: true },
-    video: { kind: "video", canSource: true, canReference: true },
-    audio: { kind: "audio", canSource: true, canReference: true },
-    character: { kind: "character", canSource: true, canReference: true },
-};
-// backend InputKind after completeBuiltinEditableFields; storyboard scopes bind any node that has one.
-const INPUT_KINDS: Record<string, InputKind> = {
-    ...Object.fromEntries(Object.entries(SOURCE_KINDS).map(([type, item]) => [type, item.kind])),
-    chart: "text",
-    script: "text",
-    "batch-table": "text",
-    drawing: "image",
-    panorama: "image",
-    compare: "image",
-    colorgrade: "image",
-    "media-conversion": "image",
-};
-const TARGETS: Record<string, { field: "generation" | "node"; accepts: InputKind[]; max?: number }> = {
-    image: { field: "generation", accepts: ["text", "image", "character"] },
-    video: { field: "generation", accepts: ["text", "image", "video", "audio", "character"] },
-    audio: { field: "generation", accepts: ["text", "character"], max: 1 },
-    config: { field: "generation", accepts: ["text", "image", "video", "audio", "character"] },
-    svg: { field: "node", accepts: ["text"] },
-    html: { field: "node", accepts: ["text"] },
-    chart: { field: "node", accepts: ["text"] },
-    panorama: { field: "node", accepts: ["image"], max: 1 },
-    compare: { field: "node", accepts: ["image"], max: 2 },
-    colorgrade: { field: "node", accepts: ["image"], max: 1 },
-    "media-conversion": { field: "node", accepts: ["image", "video"], max: 1 },
-};
+// 单一事实源：canvas-capability.generated.json（B2 golden，CI 比对）。
+// InputKind / canSource / canReference / acceptedInputKinds / maxInputCount 全部经 capability-manifest 从生成物派生；
+// 这里只保留参考字段协议覆盖范围（哪些类型参与），不再手写能力镜像。
+const SOURCE_KINDS: Readonly<Record<string, { kind: InputKind; canSource: boolean; canReference: boolean }>> = REFERENCE_SOURCE_POLICIES;
+const INPUT_KINDS: Readonly<Record<string, InputKind>> = REFERENCE_INPUT_KINDS_BY_TYPE;
+const TARGETS: Readonly<Record<string, { field: "generation" | "node"; accepts: InputKind[]; max?: number }>> = REFERENCE_TARGET_POLICIES;
 
 export function referenceFieldsEnabled(version: unknown) {
     return version === REFERENCE_FIELDS_VERSION;
