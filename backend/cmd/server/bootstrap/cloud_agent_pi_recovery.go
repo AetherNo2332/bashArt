@@ -441,8 +441,57 @@ func (s *Host) runCloudAgentCheckpointTool(tc *cloudAgentToolCheckpoint, current
 			_, message := cloudAgentUnadvertisedToolAdmission(tc.state, tc.call.Function.Name)
 			return cloudAgentToolOutcome{toolErr: kernel.BadAuthRequest(message)}
 		},
-		Business: func() (cloudAgentToolOutcome, bool) { return runCloudAgentCanvasWriteTool(tc, repo, s) },
-		Control:  func() cloudAgentToolOutcome { return s.runCloudAgentControlTool(tc, current, repo) },
+		Business: func() (cloudAgentToolOutcome, bool) {
+			run, state, policy := tc.run, tc.state, tc.policy
+			models := newCloudAgentNodeModels(s, repo, run.UserID)
+			port := canvasWriteBinding{canvasWriteReads: canvasWriteReads{
+				board: func(c cloudAgentCall) (json.RawMessage, error) {
+					return canvasWriteJSON(s.applyCloudAgentBuildBoard(repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state)))
+				},
+				ops: func(c cloudAgentCall) (json.RawMessage, error) {
+					return canvasWriteJSON(s.applyCloudAgentCanvasWithContext(repo, run.UserID, state.Request.CanvasID, c, policy, &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: models}, cloudAgentCanvasEventRecorder(run.ID, state)))
+				},
+				bind: func(c cloudAgentCall, bound bool) (json.RawMessage, error) {
+					return canvasWriteJSON(s.applyCloudAgentAssetBinding(repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state), bound))
+				},
+				history: func(c cloudAgentCall) (json.RawMessage, error) {
+					return canvasWriteJSON(s.applyCloudAgentHistory(repo, run.UserID, state.Request.CanvasID, run.ID, state, c, policy))
+				},
+				director: func(c cloudAgentCall) (runops.DirectorWriteResult, error) {
+					plan, value, err := s.applyCloudAgentDirectorMutation(repo, run.UserID, state.Request.CanvasID, run.ID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state))
+					raw, err := canvasWriteJSON(value, err)
+					return runops.DirectorWriteResult{Result: raw, Plan: plan}, err
+				},
+			}, canvasWriteMutations: canvasWriteMutations{
+				arrange: func(c cloudAgentCall) (json.RawMessage, error) {
+					return canvasWriteJSON(s.applyCloudAgentArrangeNodes(repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state)))
+				},
+				table: func(c cloudAgentCall) (json.RawMessage, error) {
+					return canvasWriteJSON(s.applyCloudAgentBatchTableMutation(repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state)))
+				},
+				character: func(c cloudAgentCall) (json.RawMessage, error) {
+					return canvasWriteJSON(applyCloudAgentCharacterCreate(s, repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state)))
+				},
+				asset: func(c cloudAgentCall) (json.RawMessage, error) {
+					port, err := agentBusinessRead(s, repo)
+					if err != nil {
+						return nil, err
+					}
+					return canvasWriteJSON(applyCloudAgentShortplayAsset(port, run.UserID, state.Request.CanvasID, c))
+				},
+				facade: func(c cloudAgentCall) (json.RawMessage, *canvasWritePlanState, error) {
+					if s == nil {
+						return nil, nil, errors.New("canvas service unavailable")
+					}
+					value, cursor, err := s.runCanvasCommandFacade(run, state, c, repo, policy)
+					raw, err := canvasWriteJSON(value, err)
+					return raw, cursor, err
+				},
+			}}
+
+			return runCloudAgentCanvasWriteTool(tc, port)
+		},
+		Control: func() cloudAgentToolOutcome { return s.runCloudAgentControlTool(tc, current, repo) },
 	})
 	if err != nil {
 		return cloudAgentToolFinished(err)

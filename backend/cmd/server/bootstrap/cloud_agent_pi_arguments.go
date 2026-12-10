@@ -835,3 +835,261 @@ func piCompactionCommitExpected(state *cloudAgentRuntime, entry piCompactionEntr
 	}
 	return pi.ExpectedCompactionCheckpoint(c.PiNative, c.PiFallbackCheckpoint, c.PiFallbackReason, entry)
 }
+
+type PiTurnDecision = pi.TurnDecision
+type piNoToolTurnOutput struct {
+	Text              string           `json:"text"`
+	Reasoning         string           `json:"reasoning"`
+	ToolCalls         []cloudAgentCall `json:"toolCalls"`
+	LegacyCalls       []cloudAgentCall `json:"tool_calls"`
+	StopReasonKind    string           `json:"stopReasonKind"`
+	StopReason        string           `json:"stopReason"`
+	TerminalEventSeen bool             `json:"terminalEventSeen"`
+	StopReasonPresent bool             `json:"stopReasonPresent"`
+	StreamDoneSeen    bool             `json:"streamDoneSeen"`
+}
+
+func (s *Host) piNoToolTurnResult(userID, taskID string) (piNoToolTurnOutput, string, error) {
+	var result piNoToolTurnOutput
+	task, err := s.repo.TaskForUser(userID, taskID)
+	if err != nil {
+		return result, "", err
+	}
+	if task.Status != model.TaskStatusSucceeded {
+		return result, "", kernel.BadAuthRequest("模型步骤尚未成功")
+	}
+	if err := json.Unmarshal([]byte(task.ResultJSON), &result); err != nil {
+		return result, "", err
+	}
+	stopKind := strings.TrimSpace(result.StopReasonKind)
+	if stopKind == "" {
+		stopKind = normalizeCloudAgentStopReason(result.StopReason)
+	}
+	return result, stopKind, nil
+}
+func (s *Host) PiNoToolTurn(userID, runID, owner, taskID string) (*PiTurnDecision, error) {
+	run, err := s.piAgentLeasedRun(userID, runID, owner)
+	if err != nil {
+		var terminal bool
+		run, terminal = s.piTerminalRunAfterLeaseFailure(userID, runID, owner)
+		if !terminal {
+			return nil, err
+		}
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return nil, err
+	}
+	if cloudAgentRunTerminal(run.Status) {
+		return &PiTurnDecision{Status: run.Status}, nil
+	}
+	limits, err := s.cloudAgentStepLimits()
+	if err != nil {
+		return nil, err
+	}
+	state.CallLimits = limits.CallLimits
+	if replay, err := pi.AdmitNoToolTurn(pi.NoToolTurnFacts{Status: run.Status, RecordedTaskID: state.PiNoToolTaskID, RecordedNudge: state.PiNoToolNudge, ActiveTaskID: state.ActiveTaskID, PendingCalls: state.CallIndex < len(state.Calls), LastTaskID: state.LastStepTaskID}, taskID); err != nil || replay != nil {
+		return replay, err
+	}
+	result, stopKind, err := s.piNoToolTurnResult(userID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	callCount := max(len(result.ToolCalls), len(result.LegacyCalls))
+	if err := pi.ValidateNoToolResult(callCount, cloudAgentStepStopDisposition(&state, stopKind)); err != nil {
+		return nil, err
+	}
+	decision := &PiTurnDecision{}
+	err = s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+		value, err := pi.CompleteNoToolTurn(pi.CompletionPort{
+			RecordStop: func() error {
+				state.event(runID, "model_step_stop", cloudAgentStopReasonPayload(state.Step, taskID, result.StopReason, stopKind, cloudAgentStepStopDisposition(&state, stopKind), cloudAgentStepStopFacts{TerminalEventSeen: result.TerminalEventSeen, StopReasonPresent: result.StopReasonPresent, StreamDoneSeen: result.StreamDoneSeen}, len(result.Text), len(result.Reasoning), callCount))
+				return nil
+			},
+			Retry: func() (PiTurnDecision, error) {
+				state.PiNoToolTaskID = taskID
+				state.PiNoToolNudge = "上一模型步骤因输出长度限制被截断；本次已关闭思考并使用可用输出预算重试。请完整处理尚未完成的用户请求，不要重复本轮已经成功的画布操作。"
+				cloudAgentEscalateTruncatedStep(runID, &state)
+				return PiTurnDecision{Status: "continue", Nudge: state.PiNoToolNudge}, cloudAgentSave(current, &state)
+			},
+			FailStop: func() (PiTurnDecision, error) {
+				message := cloudAgentStepStopFailureMessage(stopKind)
+				current.Status = "failed"
+				current.FailureMessage = kernel.TruncateRunes(message, 1000)
+				state.PiNoToolTaskID = taskID
+				state.PiNoToolNudge = ""
+				cloudAgentDropInterjections(runID, "本轮已结束："+kernel.TruncateRunes(message, 120), &state)
+				state.event(runID, "run_failed", map[string]any{"text": message, "reason": cloudAgentStepStopFailureReason(stopKind), "stopReason": result.StopReason, "stopReasonKind": stopKind})
+				return PiTurnDecision{Status: "failed"}, cloudAgentSave(current, &state)
+			},
+			AppendAssistant: func() (cloudAgentCompletionBlock, error) {
+				state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "assistant", "content": result.Text})
+				state.PiNoToolTaskID = taskID
+				completion := cloudAgentBlockTruncatedCompletion(cloudAgentEvaluateCompletion(&state), result.StopReasonKind)
+				state.event(runID, "assistant_message", map[string]any{"messageId": taskID, "text": result.Text, "final": completion.Final})
+				return completion, nil
+			},
+			Observe: func() error {
+				state.cloudAgentRecordImageObservations(result.Text, false)
+				state.cloudAgentSyncVisualAnchor()
+				return nil
+			},
+			Complete:        func() error { current.Status = "completed"; return nil },
+			BudgetExhausted: func() bool { return cloudAgentStepBudgetExhausted(&state) },
+			Attempt:         func() int { return state.CompletionNudgeAttempt },
+			NoteBlocked:     func(fingerprint string) (int, bool) { return cloudAgentNoteCompletionBlocked(&state, fingerprint) },
+			FailBlocked: func(completion cloudAgentCompletionBlock) error {
+				return cloudAgentFailBlockedCompletion(current, &state, runID, completion)
+			},
+			Nudge: func(completion cloudAgentCompletionBlock) (string, error) {
+				cloudAgentCompletionBlockedNudge(runID, &state, completion)
+				last := state.Canonical.Messages[len(state.Canonical.Messages)-1]
+				state.PiNoToolNudge = stringField(last, "content")
+				return state.PiNoToolNudge, nil
+			},
+			Save: func() error { return cloudAgentSave(current, &state) },
+		}, cloudAgentStepStopDisposition(&state, stopKind))
+		*decision = value
+		return err
+	})
+	if err == nil && cloudAgentRunTerminal(decision.Status) {
+		s.publishCloudAgentIdle(userID, runID, state.Request.CanvasID)
+	}
+	return decision, err
+}
+
+func piModelStepFingerprint(request piModelStepRequest) (string, error) {
+	encoded, err := json.Marshal(request)
+	if err != nil {
+		return "", err
+	}
+	return cloudAgentTextDigest(string(encoded)), nil
+}
+func (s *Host) PiFailModelStep(userID, runID, owner, taskID string) error {
+	_, err := s.PiFailModelStepResult(userID, runID, owner, taskID)
+	return err
+}
+func (s *Host) PiFailModelStepResult(userID, runID, owner, taskID string) (*PiTurnDecision, error) {
+	run, err := s.piAgentLeasedRun(userID, runID, owner)
+	if err != nil {
+		var terminal bool
+		run, terminal = s.piTerminalRunAfterLeaseFailure(userID, runID, owner)
+		if !terminal {
+			return nil, err
+		}
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return nil, err
+	}
+	task, err := s.repo.TaskForUser(userID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if replay, err := pi.AdmitFailure(pi.FailureAdmission{Status: run.Status, ActiveTaskID: state.ActiveTaskID, FailureTaskID: state.PiModelFailureTaskID, FailureNudge: state.PiModelFailureNudge, FailureMessage: run.FailureMessage, TaskID: taskID, TaskStatus: string(task.Status), TaskError: task.Error, ContextOverflow: piModelTaskContextOverflow(task)}); err != nil || replay != nil {
+		return replay, err
+	}
+	if cloudAgentStepTimedOut(task) {
+		return &PiTurnDecision{Status: "failed"}, s.failCloudAgentStepTimeout(run, &state, task)
+	}
+	decision := &PiTurnDecision{}
+	err = s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		value, err := pi.CommitModelFailure(piFailureCommitHost{current: current, state: &state, runID: runID, taskID: taskID, task: task})
+		*decision = value
+		return err
+	})
+	return decision, err
+}
+
+type piFailureCommitHost struct {
+	current       *model.CloudAgentExecution
+	state         *cloudAgentRuntime
+	runID, taskID string
+	task          *model.Task
+}
+
+func (h piFailureCommitHost) RestoreRetry() (pi.FailureRetry, error) {
+	cloudAgentRestoreEscalationSwitches(h.state)
+	return pi.FailureRetry{EmptyNudged: h.state.EmptyOutputNudged, EmptyEscalated: h.state.EmptyOutputEscalated, StallRetried: h.state.StreamStallRetried, ForceThinkingOff: h.state.ForceThinkingOff, BoostOutput: h.state.BoostStepOutputBudget}, nil
+}
+func (h piFailureCommitHost) Facts() pi.FailureFacts {
+	return pi.FailureFacts{ContextOverflow: piModelTaskContextOverflow(h.task), TruncatedArguments: cloudAgentTruncatedToolArguments(h.task), EmptyOutput: cloudAgentEmptyModelOutput(h.task), StreamStalled: cloudAgentStreamStalled(h.task), TruncatedNudge: pi.AssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextTruncatedArguments})["content"]), EmptyNudge: pi.AssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextEmptyOutput})["content"]), StallNudge: pi.AssistantText(cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextStreamStalled})["content"])}
+}
+func (h piFailureCommitHost) Recover(retry pi.FailureRetry, decision PiTurnDecision, clearActive bool) error {
+	checkpoint, err := piStateCheckpoint(h.state)
+	if err != nil {
+		return err
+	}
+	next, err := pi.ApplyFailureRecovery(checkpoint, h.taskID, retry, decision, clearActive)
+	if err != nil {
+		return err
+	}
+	fields := []piCheckpointField{
+		piCheckpointTarget("emptyOutputNudged", &h.state.EmptyOutputNudged), piCheckpointTarget("emptyOutputEscalated", &h.state.EmptyOutputEscalated),
+		piCheckpointTarget("streamStallRetried", &h.state.StreamStallRetried), piCheckpointTarget("forceThinkingOff", &h.state.ForceThinkingOff),
+		piCheckpointTarget("boostStepOutputBudget", &h.state.BoostStepOutputBudget), piCheckpointTarget("piModelFailureTaskId", &h.state.PiModelFailureTaskID),
+		piCheckpointTarget("piModelFailureNudge", &h.state.PiModelFailureNudge),
+	}
+	if decision.Status == "continue" {
+		fields = append(fields, piCheckpointTarget("calls", &h.state.Calls), piCheckpointTarget("callIndex", &h.state.CallIndex))
+		if clearActive {
+			fields = append(fields, piCheckpointTarget("activeTaskId", &h.state.ActiveTaskID), piCheckpointTarget("piModelStepFingerprint", &h.state.PiModelStepFingerprint))
+		}
+	}
+	if err := piAdoptCheckpoint(next, fields...); err != nil {
+		return err
+	}
+	if decision.Status == "continue" {
+		h.state.event(h.runID, "model_failure_recovered", map[string]any{"text": decision.Nudge, "reason": decision.Reason, "taskId": h.taskID})
+	}
+	return nil
+}
+func (h piFailureCommitHost) Fail() error {
+	h.current.Status = "failed"
+	text, reason := cloudAgentModelFailure(h.task)
+	h.current.FailureMessage = kernel.TruncateRunes(text, 1000)
+	cloudAgentDropInterjections(h.runID, "本轮已结束："+kernel.TruncateRunes(text, 120), h.state)
+	h.state.event(h.runID, "run_failed", map[string]any{"text": text, "reason": reason, "taskId": h.taskID})
+	return nil
+}
+func (h piFailureCommitHost) Save() error { return cloudAgentSave(h.current, h.state) }
+func piModelTaskContextOverflow(task *model.Task) bool {
+	if task == nil {
+		return false
+	}
+	return pi.ModelTaskContextOverflow(string(task.Status), task.Error)
+}
+func (s *Host) PiModelStepAck(userID, runID, owner, taskID string) error {
+	run, err := s.piAgentLeasedRun(userID, runID, owner)
+	if err != nil {
+		if _, terminal := s.piTerminalRunAfterLeaseFailure(userID, runID, owner); terminal {
+			return nil
+		}
+		return err
+	}
+	if cloudAgentRunTerminal(run.Status) {
+		return nil
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return err
+	}
+	if state.ActiveTaskID == "" {
+		return nil
+	}
+	if state.ActiveTaskID != taskID {
+		return kernel.Forbidden("模型任务与当前 Pi 步骤不匹配")
+	}
+	task, err := s.repo.TaskForUser(userID, taskID)
+	if err != nil {
+		return err
+	}
+	if !cloudAgentTaskTerminal(task.Status) {
+		return kernel.BadAuthRequest("模型任务尚未结束")
+	}
+	return s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+		s.recordCloudAgentTokenAnchorWithRepository(repo, userID, &state)
+		state.ActiveTaskID = ""
+		return cloudAgentSave(current, &state)
+	})
+}

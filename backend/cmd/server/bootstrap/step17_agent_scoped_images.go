@@ -678,3 +678,74 @@ func (state *cloudAgentRuntime) adoptMediaVisionLedger(ledger *mediaflow.Observa
 	state.ImageInspectCalls = snapshot.Calls
 	state.PendingImageObservations, state.AgentImagesInContext = snapshot.Pending, snapshot.ImagesInContext
 }
+
+var errCloudAgentImageInspectionBudget = mediaflow.ErrInspectionBudget
+
+const cloudAgentImageInspectionBudgetMessage = "本轮识图调用已达到安全上限（额度按画布图片节点数动态分配），为避免继续消耗模型额度，本轮已停止。请减少重复识图后重新发起。"
+
+func cloudAgentImageMessageNodeIDs(message map[string]any) []string {
+	parts, ok := message["content"].([]any)
+	if !ok {
+		return nil
+	}
+	nodes := make([]string, 0, len(parts))
+	for _, value := range parts {
+		part, _ := value.(map[string]any)
+		text := stringField(part, "text")
+		index := strings.Index(text, `"nodeId":"`)
+		if index < 0 {
+			continue
+		}
+		rest := text[index+len(`"nodeId":"`):]
+		end := strings.Index(rest, `"`)
+		if end <= 0 {
+			continue
+		}
+		nodeID := rest[:end]
+		if nodeID == "" || cloudAgentContainsString(nodes, nodeID) {
+			continue
+		}
+		nodes = append(nodes, nodeID)
+	}
+	return nodes
+}
+func (state *cloudAgentRuntime) cloudAgentImageInspectionCalls() int {
+	return state.mediaVisionLedger().InspectionCalls()
+}
+func (state *cloudAgentRuntime) noteCanvasImageAttachment(nodeID, signature string) {
+	state.cloudAgentImageObservationFor(nodeID, signature)
+	if signature != "" {
+		if state.ImageObservationSignatures == nil {
+			state.ImageObservationSignatures = map[string]string{}
+		}
+		state.ImageObservationSignatures[nodeID] = signature
+	}
+	for index := range state.CreativeAnchor.ReferenceAssets {
+		asset := &state.CreativeAnchor.ReferenceAssets[index]
+		if asset.NodeID != nodeID {
+			continue
+		}
+		if observation := state.cloudAgentImageObservationFor(nodeID, signature); observation != "" {
+			asset.VisualIdentity = "inspected"
+			asset.RequiresVisualInspection = false
+			asset.ObservationStatus = "observed"
+			asset.VisualNote = observation
+			continue
+		}
+		asset.VisualIdentity = "unknown"
+		asset.RequiresVisualInspection = true
+		asset.ObservationStatus = "unobserved"
+		asset.VisualNote = ""
+	}
+	state.cloudAgentNoteImageDelivery(nodeID)
+}
+func deliveredImageSHA256(canonical canonicalAgentRequest) map[string]string {
+	result, err := vision.DeliveredImageSHA256(mediaJSON(canonical.Messages))
+	if err != nil {
+		panic(err)
+	}
+	return result
+}
+func cloudAgentImageContentParts(inspections ...cloudAgentImageInspection) []any {
+	return mediaDecode[[]any](vision.ContentParts(mediaJSON(inspections)))
+}

@@ -686,3 +686,7 @@ func completeCloudAgentMediaNode(runtime *mediaflow.Runtime, userID, canvasID, t
 	}
 	return nodeID, err
 }
+
+func recordTaskWritebackDiagnostic(task *model.Task, nodeID, outcome, reason string, cause error) {
+	taskmod.RecordWritebackDiagnostic(task, nodeID, outcome, reason, cause, cloudAgentSafeToolError)
+}

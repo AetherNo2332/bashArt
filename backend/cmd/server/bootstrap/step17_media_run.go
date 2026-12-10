@@ -703,3 +703,18 @@ func cloudAgentMediaAdoptDomainArgs(target *cloudAgentMediaArgs, next mediaflow.
 	}
 	return nil
 }
+
+func (s *Host) persistCloudAgentVisionCache(runtime *mediaflow.Runtime, userID, canvasID string, inspection cloudAgentImageInspection) error {
+	if s == nil || runtime == nil {
+		return mediaflow.ErrUnavailable
+	}
+	receipt, err := json.Marshal(inspection.Receipt)
+	if err != nil {
+		return err
+	}
+	summary, err := json.Marshal(inspection.Summary)
+	if err != nil {
+		return err
+	}
+	return runtime.PersistVisionCache(userID, canvasID, mediaflow.Inspection{Receipt: receipt, Summary: summary, ResourceSHA: inspection.ResourceSHA})
+}

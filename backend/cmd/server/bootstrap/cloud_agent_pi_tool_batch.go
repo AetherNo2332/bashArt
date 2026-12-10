@@ -9,6 +9,8 @@ import (
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/agent/sessiontools"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -594,4 +596,86 @@ func cloudAgentToolResult(runID string, state *cloudAgentRuntime, call cloudAgen
 	view, writeback := cloudAgentToolState(state)
 	defer writeback()
 	return canvasruntime.CloudAgentToolResult(runID, view, call, result, err)
+}
+
+func (s *Host) executeCloudAgentMediaCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
+	if cloudAgentLegacyBlockingMedia(state) {
+		return s.completeCloudAgentLegacyMediaCall(run, state, call)
+	}
+	req, plan, err := s.prepareCloudAgentMedia(run, state, call)
+	if err != nil {
+		return s.cloudAgentMediaError(run, state, "admission", false, false, err)
+	}
+	return s.enqueueCloudAgentTask(run, state, req, plan)
+}
+func (s *Host) completeCloudAgentLegacyMediaCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
+	if s == nil || s.AgentMedia == nil {
+		return mediaflow.ErrUnavailable
+	}
+	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
+	if err != nil {
+		return err
+	}
+	return s.AgentMedia.CompleteLegacy(snapshot, call)
+}
+func (s *Host) cloudAgentMediaError(run *model.CloudAgentExecution, state *cloudAgentRuntime, phase string, submitted, terminal bool, cause error) error {
+	var lease *repository.CanvasEditLeaseError
+	if errors.As(cause, &lease) {
+		return cause
+	}
+	if s == nil || s.AgentMedia == nil {
+		return mediaflow.ErrUnavailable
+	}
+	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
+	if err != nil {
+		return err
+	}
+	return s.AgentMedia.RecordFailure(snapshot, phase, submitted, terminal, cause)
+}
+func cloudAgentLegacyBlockingMedia(state *cloudAgentRuntime) bool {
+	if state == nil || state.CallIndex < 0 || state.CallIndex >= len(state.Calls) {
+		return false
+	}
+	call := state.Calls[state.CallIndex]
+	return mediaflow.LegacyBlocking(state.MediaTaskID, len(state.PendingGenerations), call, cloudAgentCallHasResult(state, call.ID))
+}
+func (s *Host) routeCloudAgentToolCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool) error {
+	return runops.RouteTool(call, canvasToolRouteScope(state, allowed), runops.ToolRoutePorts{
+		Receipt:       func(err error) error { return s.recordCloudAgentToolReceipt(run, state, call, nil, err) },
+		Storyboard:    func() error { return s.executeCloudAgentStoryboard(run, state, call) },
+		WriteApproval: func() error { return s.requestCloudAgentWriteApproval(run, state, call) },
+		PlanApproval: func(preview cloudAgentApprovalPreview) error {
+			return s.requestCloudAgentPlanApproval(run, state, call, preview)
+		},
+		MediaBatch:      func() error { return s.advanceCloudAgentMediaBatchControl(run, state, call) },
+		Media:           func() error { return s.executeCloudAgentMediaCall(run, state, call) },
+		DirectorPreview: func() error { return s.startCloudAgentDirectorPreview(run, state, call) },
+		Checkpoint:      func(allowed bool) error { return s.checkpointCloudAgentToolCall(run, state, call, allowed) },
+	})
+}
+func canvasToolRouteScope(state *cloudAgentRuntime, allowed bool) runops.ToolRouteScope {
+	scope := runops.ToolRouteScope{Allowed: allowed, ReadOnly: cloudAgentRunReadOnly(state), PlanReadOnly: state.Request.ReadOnlyProfile,
+		HasApproval: state.Approval != nil, PermissionMode: state.Request.PermissionMode, PlanItems: len(state.Plan)}
+	if state.Approval != nil {
+		scope.ApprovalDecision = state.Approval.Decision
+	}
+	return scope
+}
+func (s *Host) requestCloudAgentPlanApproval(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, preview cloudAgentApprovalPreview) error {
+	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		raw, err := json.Marshal(state)
+		if err != nil {
+			return err
+		}
+		transition, err := runops.RequestPlanApproval(raw, run.ID, state.Step, state.CallIndex, call, preview)
+		if err != nil {
+			return err
+		}
+		if err = cloudAgentApplyCheckpointChanges(state, transition.Changes); err != nil {
+			return err
+		}
+		current.Status = transition.Status
+		state.event(run.ID, transition.Event.Kind, canvasReadPortObject(transition.Event.Payload))
+		return cloudAgentSave(current, state)
+	})
 }
