@@ -12,6 +12,7 @@ import { defaultModelCapabilityConfig, modelCapabilityConfigFor, normalizeImageV
 import { defaultImageParamsForModel, modelCompatibilityError, modelRequestOptions, resolveCompatibleModel, resolveModelGenerationDefaults, type ModelRequirements } from "@/lib/model-selection";
 import { resolveCanvasWorkflowProvider } from "@/lib/canvas/canvas-workflow";
 import { canonicalGenerationMetadata, nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
+import { getFieldEnum, isFieldEditable, isFieldVisible } from "@/lib/canvas/capability-manifest";
 import type { CanvasAudioSettingKey } from "./canvas-audio-settings-popover";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { workflowProviderPluginEnabled } from "@/lib/plugins/builtin/workflows";
@@ -38,18 +39,31 @@ type WorkflowSelectOption = {
     options?: WorkflowSelectOption[];
 };
 
-const videoOperationOptions: Array<{ label: string; value: CanvasVideoEditOperation }> = [
-    { label: "文生视频", value: "text_to_video" },
-    { label: "图生视频", value: "image_to_video" },
-    { label: "全模态参考", value: "reference_to_video" },
-    { label: "视频续写", value: "extend" },
-    { label: "局部修改", value: "inpaint" },
-    { label: "元素替换", value: "replace_element" },
-    { label: "运镜调整", value: "camera_motion" },
-    { label: "风格迁移", value: "style_transfer" },
-    { label: "音频生视频", value: "audio_to_video" },
-    { label: "版本对比", value: "compare_versions" },
-];
+// 中文文案是前端专有 UI 元数据；选项值来自 manifest.enum，不再手写第二张枚举表。
+const VIDEO_OPERATION_LABELS: Record<CanvasVideoEditOperation, string> = {
+    text_to_video: "文生视频",
+    image_to_video: "图生视频",
+    reference_to_video: "全模态参考",
+    extend: "视频续写",
+    inpaint: "局部修改",
+    replace_element: "元素替换",
+    camera_motion: "运镜调整",
+    style_transfer: "风格迁移",
+    audio_to_video: "音频生视频",
+    compare_versions: "版本对比",
+    concat: "视频拼接",
+    enhance: "画质增强",
+};
+// manifest 暂缺 enhance 的 videoEditOperation 枚举声明，待后端声明；此处不生成该选项。
+const videoOperationOptions: Array<{ label: string; value: CanvasVideoEditOperation }> = (getFieldEnum("video", "metadata.videoEditOperation") ?? [])
+    .filter((value): value is CanvasVideoEditOperation => value in VIDEO_OPERATION_LABELS)
+    .map((value) => ({ label: VIDEO_OPERATION_LABELS[value], value }));
+
+const GENERATION_MODE_UI: Record<string, { label: string; icon: ReactNode }> = {
+    image: { label: "生图", icon: <ImageIcon className="size-3.5" /> },
+    video: { label: "视频", icon: <Video className="size-3.5" /> },
+    audio: { label: "音频", icon: <Music2 className="size-3.5" /> },
+};
 
 function capabilityLabel(capability: RunningHubCapability) {
     return capability === "video" ? "视频" : capability === "audio" ? "音频" : "图片";
@@ -151,46 +165,31 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
         ? (!workflowProviderPluginEnabled(runtimeStatuses, "runninghub") ? "RunningHub 工作流插件未启用" : !globalConfig.runningHub.enabled ? "请先在设置中启用 RunningHub" : !node.metadata?.runningHubWorkflowId ? `请选择${capabilityLabel(workflowCapability)}工作流或 App` : !selectedRunningHubWorkflow ? "当前画布引用的 RunningHub 条目已不存在，请重新选择" : selectedRunningHubCapability !== workflowCapability ? `当前条目用途为${capabilityLabel(selectedRunningHubCapability || "image")}，请切换画布模式或重新选择条目` : undefined)
         : undefined);
     const canGenerate = (hasComposerContent || (mode === "audio" ? inputSummary.textCount > 0 : hasAnyInput)) && !capabilityError;
+    // 控件可见性与是否可编辑读 manifest；图标/中文文案/布局仍是面板专有元数据。
+    const generationModeVisible = isFieldVisible("config", "metadata.generationMode");
+    const generationModeEditable = isFieldEditable("config", "metadata.generationMode");
+    const workflowProviderVisible = isFieldVisible("config", "metadata.workflowProvider");
+    const workflowProviderEditable = isFieldEditable("config", "metadata.workflowProvider");
+    // manifest 的 generationMode 枚举还含 text，但本面板没有该模式的 UI 入口，沿用 image/video/audio 三种。
+    const generationModeOptions = (getFieldEnum("config", "metadata.generationMode") ?? [])
+        .filter((value): value is CanvasGenerationMode => value in GENERATION_MODE_UI)
+        .map((value) => ({ value, label: <span className="inline-flex items-center gap-1">{GENERATION_MODE_UI[value].icon}{GENERATION_MODE_UI[value].label}</span> }));
+    // RunningHub 选项是否出现还受插件启用状态约束；枚举值本身来自 manifest。
+    const workflowProviderOptions = (getFieldEnum("config", "metadata.workflowProvider") ?? [])
+        .filter((value) => value === "model" || (value === "runninghub" && workflowProviderPluginEnabled(runtimeStatuses, "runninghub")))
+        .map((value) => ({ label: value === "model" ? "模型" : "RunningHub", value }));
 
     return (
         <div className="canvas-config-node-panel thin-scrollbar flex h-full w-full cursor-move flex-col gap-4 overflow-y-auto px-4 pb-4 pt-8 text-sm" style={{ color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
             <div className="flex min-h-9 items-center justify-between gap-3">
                 <div className="shrink-0 text-sm font-semibold">{simpleMode ? "快速生成" : workflowProvider === "model" ? "生成配置" : "工作流生成"}</div>
-                {simpleMode ? <span className="rounded-md px-2 py-1 text-[var(--fs-tiny)]" style={{ background: theme.node.fill, color: theme.node.muted }}>自动配置</span> : <div className="cursor-default" data-canvas-no-zoom onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+                {simpleMode || !generationModeVisible || !generationModeEditable ? <span className="rounded-md px-2 py-1 text-[var(--fs-tiny)]" style={{ background: theme.node.fill, color: theme.node.muted }}>自动配置</span> : <div className="cursor-default" data-canvas-no-zoom onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
                     <Segmented
                         size="small"
                         className="canvas-config-mode !rounded-md !p-0.5"
                         value={mode}
                         onChange={(value) => onConfigChange(node.id, { generationMode: value as CanvasGenerationMode, runningHubWorkflowId: undefined, runningHubWorkflowKind: undefined, workflowParameters: {} })}
-                        options={[
-                            {
-                                value: "image",
-                                label: (
-                                    <span className="inline-flex items-center gap-1">
-                                        <ImageIcon className="size-3.5" />
-                                        生图
-                                    </span>
-                                ),
-                            },
-                            {
-                                value: "video",
-                                label: (
-                                    <span className="inline-flex items-center gap-1">
-                                        <Video className="size-3.5" />
-                                        视频
-                                    </span>
-                                ),
-                            },
-                            {
-                                value: "audio",
-                                label: (
-                                    <span className="inline-flex items-center gap-1">
-                                        <Music2 className="size-3.5" />
-                                        音频
-                                    </span>
-                                ),
-                            },
-                        ]}
+                        options={generationModeOptions}
                     />
                 </div>}
             </div>
@@ -228,29 +227,29 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
                 <div className="rounded-lg px-3 py-2 text-[var(--fs-label)]" style={{ background: theme.node.fill, color: theme.node.muted }}>将使用当前默认模型与生成参数</div>
             ) : (
                 <div className="flex min-w-0 flex-col gap-3">
-                    <div className="flex items-center gap-3" data-canvas-no-zoom onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-                        <span className="shrink-0 text-[var(--fs-tiny)] font-medium" style={{ color: theme.node.muted }}>生成来源</span>
-                        <Segmented
-                            block
-                            size="small"
-                            className="canvas-config-provider min-w-0 flex-1"
-                            value={workflowProvider}
-                            options={[
-                                { label: "模型", value: "model" },
-                                ...(workflowProviderPluginEnabled(runtimeStatuses, "runninghub") ? [{ label: "RunningHub", value: "runninghub" }] : []),
-                            ]}
-                            onChange={(value) => {
-                                const nextProvider = value as "model" | "runninghub";
-                                if (nextProvider === "model") {
-                                    onConfigChange(node.id, { workflowProvider: "model", workflowTitle: undefined, runningHubWorkflowId: undefined, runningHubWorkflowKind: undefined, workflowParameters: {} });
-                                    return;
-                                }
-                                if (nextProvider === "runninghub") {
-                                    onConfigChange(node.id, { workflowProvider: "runninghub", workflowTitle: "RunningHub 工作流", workflowParameters: {} });
-                                }
-                            }}
-                        />
-                    </div>
+                    {workflowProviderVisible && workflowProviderEditable ? (
+                        <div className="flex items-center gap-3" data-canvas-no-zoom onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+                            <span className="shrink-0 text-[var(--fs-tiny)] font-medium" style={{ color: theme.node.muted }}>生成来源</span>
+                            <Segmented
+                                block
+                                size="small"
+                                className="canvas-config-provider min-w-0 flex-1"
+                                value={workflowProvider}
+                                options={workflowProviderOptions}
+                                onChange={(value) => {
+                                    const nextProvider = value as "model" | "runninghub";
+                                    if (nextProvider === "model") {
+                                        onConfigChange(node.id, { workflowProvider: "model", workflowTitle: undefined, runningHubWorkflowId: undefined, runningHubWorkflowKind: undefined, workflowParameters: {} });
+                                        return;
+                                    }
+                                    if (nextProvider === "runninghub") {
+                                        onConfigChange(node.id, { workflowProvider: "runninghub", workflowTitle: "RunningHub 工作流", workflowParameters: {} });
+                                    }
+                                }}
+                            />
+                        </div>
+                    ) : null}
+                    {/* manifest 暂缺 RunningHub 工作流条目清单（运行时数据），待后端声明；选项继续来自用户配置。 */}
                     <div data-canvas-no-zoom className="grid min-w-0 cursor-default items-center gap-3" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
                     {workflowProvider === "runninghub" ? (
                         <Select<string, WorkflowSelectOption>

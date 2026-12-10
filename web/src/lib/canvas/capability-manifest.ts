@@ -23,13 +23,32 @@ export type CanvasCapabilityConnection = {
     maxInputCount: number;
 };
 
+/**
+ * 与后端 ManifestField（capability/manifest.go）逐字段对齐；只做类型化读取。
+ * 必选项是 golden 中每个字段（含 element 子项）实际都带的值，其余是 omitempty 项。
+ */
 export type CanvasCapabilityField = {
-    path?: string;
-    kind?: string;
-    label?: string;
-    order?: number;
+    path: string;
+    kind: string;
+    label: string;
+    description?: string;
+    order: number;
+    addressName?: string;
+    maxRunes?: number;
+    bounds?: { min: number; max: number; exclusiveMin: boolean };
     maxItems?: number;
     enum?: string[];
+    element?: Record<string, CanvasCapabilityField>;
+    writable: boolean;
+    editable: boolean;
+    duplicable: boolean;
+    projected: boolean;
+    summary: boolean;
+    searchable: boolean;
+    secret: boolean;
+    reference: boolean;
+    wrap: boolean;
+    default?: unknown;
 };
 
 export type CanvasCapabilityType = {
@@ -83,6 +102,82 @@ export function getConnectionPolicy(type: string, variant?: string): CanvasCapab
 export function getDefaultSize(type: string, variant?: string): { width: number; height: number } | undefined {
     const size = getManifestType(type, variant)?.defaultSize;
     return size ? { width: size.width, height: size.height } : undefined;
+}
+
+function declaredFields(entry: CanvasCapabilityType | undefined): Array<[string, CanvasCapabilityField]> {
+    return entry?.fields ? Object.entries(entry.fields) : [];
+}
+
+/** 与后端 kernelFieldListed 同口径：summaryFields/detailFields 里的名字可能是字段 key、path 或 metadata.path。 */
+function fieldListed(fieldKey: string, field: CanvasCapabilityField, listed: string[] | undefined): boolean {
+    const barePath = field.path.startsWith("metadata.") ? field.path.slice("metadata.".length) : field.path;
+    return Boolean(listed?.some((name) => name === fieldKey || name === barePath || name === field.path || name === `metadata.${fieldKey}` || name === `metadata.${field.path}`));
+}
+
+function byFieldOrder(left: [string, CanvasCapabilityField], right: [string, CanvasCapabilityField]): number {
+    return left[1].order - right[1].order || left[0].localeCompare(right[0]);
+}
+
+/**
+ * 可见字段：manifest 声明的 Fields.Projected/Summary 为真，或名字被 summaryFields/detailFields 列出。
+ * 只返回 fields 中真实声明的字段；列在 summary/detail 但没有字段声明的名字由 UI 专有层保留并注释。
+ */
+export function getVisibleFields(type: string, variant?: string): CanvasCapabilityField[] {
+    const entry = getManifestType(type, variant);
+    return declaredFields(entry)
+        .filter(([key, field]) => field.projected || field.summary || fieldListed(key, field, entry?.summaryFields) || fieldListed(key, field, entry?.detailFields))
+        .sort(byFieldOrder)
+        .map(([, field]) => field);
+}
+
+/** 可写字段面：Fields.Editable && Writable（不含只可读/只在 UI 编辑的字段，如 text.content）。 */
+export function getEditableFields(type: string, variant?: string): CanvasCapabilityField[] {
+    return declaredFields(getManifestType(type, variant))
+        .filter(([, field]) => field.editable && field.writable)
+        .sort(byFieldOrder)
+        .map(([, field]) => field);
+}
+
+function findInElement(element: Record<string, CanvasCapabilityField> | undefined, rest: string[]): CanvasCapabilityField | undefined {
+    if (!element || rest.length === 0) return undefined;
+    const [head, ...tail] = rest;
+    const child = element[head];
+    if (!child) return undefined;
+    return tail.length === 0 ? child : findInElement(child.element, tail);
+}
+
+/** 按字段 key、完整 path 或集合元素 path 读取声明；plugin 类型/manifest 未声明的字段返回 undefined。 */
+export function getFieldSpec(type: string, path: string, variant?: string): CanvasCapabilityField | undefined {
+    const fields = getManifestType(type, variant)?.fields;
+    if (!fields) return undefined;
+    const direct = fields[path] ?? Object.values(fields).find((field) => field.path === path || `metadata.${field.path}` === path || (path.startsWith("metadata.") && field.path === path.slice("metadata.".length)));
+    if (direct) return direct;
+    for (const field of Object.values(fields)) {
+        const prefixes = [field.path, field.path.startsWith("metadata.") ? field.path.slice("metadata.".length) : `metadata.${field.path}`];
+        for (const prefix of prefixes) {
+            if (path.startsWith(`${prefix}.`)) {
+                const nested = findInElement(field.element, path.slice(prefix.length + 1).split("."));
+                if (nested) return nested;
+            }
+        }
+    }
+    return undefined;
+}
+
+/** 枚举值来自 manifest；返回副本，调用方改动不会污染 golden 读取。 */
+export function getFieldEnum(type: string, path: string, variant?: string): string[] | undefined {
+    const values = getFieldSpec(type, path, variant)?.enum;
+    return values ? [...values] : undefined;
+}
+
+export function isFieldVisible(type: string, path: string, variant?: string): boolean {
+    const spec = getFieldSpec(type, path, variant);
+    return Boolean(spec && getVisibleFields(type, variant).some((field) => field.path === spec.path));
+}
+
+export function isFieldEditable(type: string, path: string, variant?: string): boolean {
+    const spec = getFieldSpec(type, path, variant);
+    return Boolean(spec?.editable && spec.writable);
 }
 
 /**
