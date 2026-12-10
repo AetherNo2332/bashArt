@@ -1,14 +1,15 @@
 package handler
 
 import (
-	"github.com/gin-gonic/gin"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
 	"yingce/backend/internal/service"
 )
 
-func registerAgentWebSearchAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAgentWebSearchAdminRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AgentWebSearchAdminPort) {
 	r.GET("/admin/settings/agent-web-search", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -21,7 +22,7 @@ func registerAgentWebSearchAdminRoutes(r *gin.RouterGroup, svc *service.Service)
 		ok(c, gin.H{"setting": setting})
 	})
 	r.PUT("/admin/settings/agent-web-search", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return

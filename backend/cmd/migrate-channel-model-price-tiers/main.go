@@ -12,10 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/cmd/internal/modelmigration"
 	"yingce/backend/internal/database"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 
 	"gorm.io/gorm"
 )
@@ -73,36 +74,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	svc := service.New(repo, os.Getenv("CANVAS_BACKEND_DATA_DIR"))
-	for _, plan := range plans {
-		// 已规范化且没有遗留 SKU 的家族只参与 dry-run 报告，不能在每次迁移时重发 revision，
-		// 否则会无意义地改动已经稳定的前台能力和路由快照。
-		if plan.alreadySynced && !plan.creatingLogical && len(plan.legacyLogicalModelIDs) == 0 && len(plan.legacyChannelModelIDs) == 0 {
-			log.Printf("跳过已规范化模型家族 %s", plan.logicalModel.Code)
-			continue
-		}
-		if !plan.alreadySynced {
-			if err := repo.SaveChannelModelWithPriceTiers(&plan.channelModel, plan.priceTiers); err != nil {
-				log.Fatalf("保存 %s 价格档失败：%v", plan.logicalModel.Code, err)
-			}
-		}
-		logicalModelID := plan.logicalModel.ID
-		if plan.creatingLogical {
-			logicalModelID = ""
-		}
-		if !plan.alreadySynced || plan.creatingLogical {
-			if _, err := svc.SaveAdminLogicalModel(actor, logicalModelID, service.LogicalModelRequest{
-				Code: plan.logicalModel.Code, Name: plan.logicalModel.Name, Icon: plan.logicalModel.Icon, Description: plan.logicalModel.Description,
-				Capability: plan.channelModel.Capability, Enabled: plan.logicalModel.Enabled, SortOrder: plan.logicalModel.SortOrder,
-				LegacyModelIDs: append(decodeLegacyModelIDs(plan.logicalModel.LegacyModelIDsJSON), plan.legacyLogicalModelIDs...), SourceChannelModelID: plan.channelModel.ID,
-			}); err != nil {
-				log.Fatalf("同步前台模型 %s 失败：%v", plan.logicalModel.Code, err)
-			}
-		}
-		if err := deleteLegacySKURecords(db, plan); err != nil {
-			log.Fatalf("删除 %s 的旧 SKU 失败：%v", plan.logicalModel.Code, err)
-		}
-		log.Printf("已同步 %s 到系统模型 %s", plan.logicalModel.Code, plan.channelModel.ModelKey)
+	svc, err := modelmigration.New(repo, os.Getenv("CANVAS_BACKEND_DATA_DIR"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer svc.Close()
+	if err := applyPriceTierPlans(db, repo, svc, actor, plans); err != nil {
+		log.Fatal(err)
 	}
 	log.Print("迁移完成：新任务将按系统模型规格价格档结算；旧 SKU 已从配置目录删除，历史任务与账务快照保持不变")
 }
@@ -520,14 +498,14 @@ func decodeRetiredModelKeys(raw string) map[string]string {
 }
 
 func mergedVideoCapabilityConfig(items []model.ChannelModel) (string, error) {
-	config, err := service.DecodeModelCapabilityConfig(items[0].CapabilityConfigJSON)
+	config, err := generation.DecodeModelCapabilityConfig(items[0].CapabilityConfigJSON)
 	if err != nil || config == nil || config.Video == nil {
 		return "", errors.New("首个旧 SKU 缺少视频能力配置")
 	}
 	resolutions := make(map[string]bool)
 	durations := make(map[int]bool)
 	for _, item := range items {
-		candidate, decodeErr := service.DecodeModelCapabilityConfig(item.CapabilityConfigJSON)
+		candidate, decodeErr := generation.DecodeModelCapabilityConfig(item.CapabilityConfigJSON)
 		if decodeErr != nil || candidate == nil || candidate.Video == nil {
 			return "", fmt.Errorf("渠道模型 %s 的视频能力无效", item.ModelKey)
 		}
@@ -588,7 +566,7 @@ func priceTiersFromLegacy(repo *repository.Repository, items []model.ChannelMode
 func legacyTierDimensions(item model.ChannelModel) (string, int) {
 	resolution := "*"
 	seconds := 0
-	config, _ := service.DecodeModelCapabilityConfig(item.CapabilityConfigJSON)
+	config, _ := generation.DecodeModelCapabilityConfig(item.CapabilityConfigJSON)
 	if config != nil && config.Video != nil {
 		if len(config.Video.Resolutions) == 1 {
 			resolution = strings.ToLower(config.Video.Resolutions[0])

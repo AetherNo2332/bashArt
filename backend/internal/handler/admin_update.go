@@ -3,19 +3,19 @@ package handler
 import (
 	"net/http"
 
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterAdminUpdateRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAdminUpdateRoutes(r *gin.RouterGroup, svc UpdatesHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
 	r.GET("/admin/system-update", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		status, err := svc.AdminUpdateStatus(c.Request.Context(), actor)
+		status, err := svc.AdminUpdateStatusRaw(c.Request.Context(), actor)
 		if err != nil {
 			failService(c, err)
 			return
@@ -28,7 +28,7 @@ func RegisterAdminUpdateRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		status, err := svc.AdminCheckUpdate(c.Request.Context(), actor)
+		status, err := svc.AdminCheckUpdateRaw(c.Request.Context(), actor)
 		if err != nil {
 			failService(c, err)
 			return
@@ -49,7 +49,7 @@ func RegisterAdminUpdateRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		status, err := svc.AdminStartUpdate(c.Request.Context(), actor, request.TargetVersion)
+		status, err := svc.AdminStartUpdateRaw(c.Request.Context(), actor, request.TargetVersion)
 		if err != nil {
 			failService(c, err)
 			return
@@ -70,7 +70,7 @@ func RegisterAdminUpdateRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		status, err := svc.AdminRollbackUpdate(c.Request.Context(), actor, request.Reason)
+		status, err := svc.AdminRollbackUpdateRaw(c.Request.Context(), actor, request.Reason)
 		if err != nil {
 			failService(c, err)
 			return

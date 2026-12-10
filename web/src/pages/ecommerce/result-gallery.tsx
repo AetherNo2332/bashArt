@@ -8,7 +8,7 @@ import { systemModelQuoteRequest } from "@/lib/model-pricing";
 import { quoteModel } from "@/services/api/logical-models";
 import { parseBackendGenerationResult } from "@/services/api/generation-task";
 import { resolveResourceVariantUrl, resourceIdFromStorageKey } from "@/services/api/resources";
-import type { GenerationTask } from "@/services/api/task-center";
+import { taskPreviewURL, type GenerationTask } from "@/services/api/task-center";
 import type { EcommerceDraft, EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
 import type { AiConfig } from "@/stores/use-config-store";
 import { imageSizeLabel, imageTypes, labelOf } from "./catalog";
@@ -272,7 +272,7 @@ export function EcommerceResultGallery({
                         }
                     })();
                     const resourceId = resourceIdFromStorageKey(output?.storageKey);
-                    const src = output?.storageKey ? resolveResourceVariantUrl(output.storageKey, "thumbnail") : output?.dataUrl || task?.previewUrl;
+                    const src = output?.storageKey ? resolveResourceVariantUrl(output.storageKey, "thumbnail") : output?.dataUrl || taskPreviewURL(task);
                     const displaySrc = src || (working ? regenerationPreviews[image.id] : undefined);
                     const frameSize = frameSizes[image.id];
                     return (

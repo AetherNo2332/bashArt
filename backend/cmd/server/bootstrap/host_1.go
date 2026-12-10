@@ -1,0 +1,195 @@
+package bootstrap
+
+import (
+	"context"
+
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+
+	taskruntime "yingce/backend/internal/task/runtime"
+
+	"yingce/backend/internal/authz/taskprincipal"
+
+	"yingce/backend/internal/agentmemory/document"
+
+	"yingce/backend/internal/canvas"
+
+	canvasapp "yingce/backend/internal/canvas/application"
+	"yingce/backend/internal/canvas/commands"
+	cp "yingce/backend/internal/creationplatform"
+
+	"yingce/backend/internal/identity"
+	"yingce/backend/internal/kernel"
+
+	"yingce/backend/internal/observability"
+
+	"yingce/backend/internal/platform"
+
+	"yingce/backend/internal/provider/text"
+
+	"yingce/backend/internal/repository"
+
+	taskmod "yingce/backend/internal/task"
+
+	tasks "yingce/backend/internal/task/canvasbinding"
+	canvasadapter "yingce/backend/internal/taskadapters/canvas"
+)
+
+func (s *Host) TaskPrincipal(userID string) (identity.Principal, error) {
+	if s == nil || s.repo == nil {
+		return taskprincipal.Resolve(nil, userID)
+	}
+	return taskprincipal.Resolve(s.repo.User, userID)
+}
+
+func (s *Host) memoryDocuments() *document.Service {
+	if s.memoryDoc == nil {
+		s.memoryDoc = document.New(s.repo)
+	}
+	return s.memoryDoc
+}
+
+func newService(repo *repository.Repository, dataDir string) *Host {
+	if repo == nil {
+		return &Host{dataDir: dataDir, runtimeErr: errors.New("bootstrap repository required")}
+	}
+	coordinator, err := platform.NewCoordinator(repo.Dialect())
+	canvasRealtime := canvas.NewRealtimeHub(coordinator.Redis())
+	repo = repo.WithCanvasChangeNotifier(func(change repository.CanvasChange) {
+		canvasRealtime.PublishCanvasChange(change)
+	})
+	service := &Host{repo: repo, dataDir: dataDir, memoryDoc: document.New(repo), agentConflictStreak: make(map[string]int), taskDispatcherWake: make(chan struct{}, 1), coordinator: coordinator, runtimeErr: err, workerID: kernel.NewID(), observability: observability.NewAggregator(4096), observabilityExporter: observability.NewConfiguredExporter()}
+	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
+	service.repo.SetStructuredWriteQuota(func(_ *repository.Repository, _, _ string, _, _ int64) error { return canvasapp.ErrUnavailable })
+	service.taskBillingCoordinator = taskruntime.NewBillingCoordinator(service.repo)
+	service.canvasRealtime = canvasRealtime
+	configureHostFoundation(service, service.repo)
+	return service
+}
+
+func (s *Host) taskBilling() *taskruntime.BillingCoordinator {
+	if s.taskBillingCoordinator != nil {
+		return s.taskBillingCoordinator
+	}
+	// 部分单元测试直接构造 Host 字面量；延迟创建保持这些测试和内部工具兼容。
+	return taskruntime.NewBillingCoordinator(s.repo)
+}
+
+func (s *Host) StartWorker() {
+	runtime := s.backgroundWorkers()
+	ctx, started := runtime.Start()
+	if !started {
+		return
+	}
+	for _, start := range s.domainWorkerStarters {
+		start()
+	}
+	s.startAgentToolOperations()
+	s.startAgentMessages()
+	s.startAgentWatchdog()
+	_ = ctx
+}
+
+func (s *Host) RecordObservability(event observability.Event) {
+	if s == nil {
+		return
+	}
+	if s.observability == nil {
+		s.observability = observability.NewAggregator(4096)
+	}
+	s.observability.Record(event)
+	if s.observabilityExporter != nil {
+		_ = s.observabilityExporter.Emit(event)
+	}
+}
+
+func (s *Host) BeginDrain() { s.backgroundWorkers().BeginDrain() }
+
+func (s *Host) StopWorker(ctx context.Context) error {
+	err := s.backgroundWorkers().Stop(ctx)
+	if s.observabilityExporter != nil {
+		s.observabilityExporter.CloseContext(ctx)
+	}
+	return err
+}
+
+func (s *Host) IsDraining() bool { return s.backgroundWorkers().IsDraining() }
+
+func (s *Host) ActiveWorkerTasks() int64 { return s.backgroundWorkers().ActiveTaskCount() }
+
+func (s *Host) backgroundWorkers() *platform.Worker {
+	s.workerRuntimeMu.Lock()
+	defer s.workerRuntimeMu.Unlock()
+	if s.workers == nil {
+		s.workers = &platform.Worker{}
+	}
+	return s.workers
+}
+
+func (s *Host) runWorkerLoop(fn func(context.Context)) bool {
+	return s.backgroundWorkers().GoLoop(fn)
+}
+
+func stringValue(value any) string {
+	text := strings.TrimSpace(fmt.Sprint(value))
+	if text == "<nil>" {
+		return ""
+	}
+	return text
+}
+
+func (s *Host) SetCanvasRuntime(cmds *commands.Service, ts *tasks.Service, sink *canvasadapter.ResultSink, router *taskmod.SinkRouter, domain *canvas.Service, host canvas.Host, hub *canvas.RealtimeHub) error {
+	if s == nil || cmds == nil || ts == nil || sink == nil || router == nil || domain == nil || host == nil || hub == nil {
+		return canvasapp.ErrUnavailable
+	}
+	value := reflect.ValueOf(host)
+	if (value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface) && value.IsNil() {
+		return canvasapp.ErrUnavailable
+	}
+	if s.canvasCommands != nil || s.canvasTasks != nil || s.canvasResultSink != nil || s.canvas != nil {
+		return errors.New("canvas runtime already installed")
+	}
+	if s.canvasRealtime != nil && s.canvasRealtime != hub {
+		return errors.New("canvas realtime authority differs")
+	}
+	s.canvasCommands, s.canvasTasks, s.canvasResultSink, s.canvasResultRouter = cmds, ts, sink, router
+	s.canvas, s.canvasHost, s.canvasRealtime = domain, host, hub
+	return nil
+}
+
+func (s *Host) CreationPlatform() cp.Platform {
+	if s == nil {
+		return nil
+	}
+	return s.CreationPlatformRuntime
+}
+
+func (s *Host) AgentTextHooks() text.Host {
+	return text.Host{ApplyStrictTools: applyAgentStrictTools, StripStrictTools: stripAgentStrictTools,
+		StrictToolsCompatibilityError: isAgentStrictToolsCompatibilityError, RememberStrictToolsRejected: cloudAgentRememberStrictToolsRejected,
+		StopReasons: text.StopReasonHooks{ApplyStopReason: cloudAgentApplyStopReason, ApplyStopFacts: cloudAgentApplyStopFacts,
+			ResponsesStopReason: cloudAgentResponsesStopReason, ResponsesStatusFailed: cloudAgentResponsesStatusFailed}}
+}
+
+func (s *Host) Canvas() *canvas.Service {
+	if s == nil {
+		return nil
+	}
+	return s.canvas
+}
+
+func (s *Host) CanvasRealtimeHub() *canvas.RealtimeHub {
+	if s == nil {
+		return nil
+	}
+	return s.canvasRealtime
+}
+
+func (s *Host) GrantTaskTarget(ctx context.Context, p identity.Principal, target taskmod.TargetRef) (identity.Grant, error) {
+	if s == nil || s.taskControl == nil {
+		return identity.Grant{}, errTaskControlUnavailable
+	}
+	return s.taskControl.GrantForTarget(ctx, p, target)
+}

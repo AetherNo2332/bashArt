@@ -4,13 +4,14 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/service"
 )
 
 // RegisterUserSubmapPresetRoutes exposes user-private submap presets. Ownership
 // is enforced from the authenticated user on every operation; no route accepts
 // a user id from the body or path.
-func RegisterUserSubmapPresetRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterUserSubmapPresetRoutes(r *gin.RouterGroup, users CurrentUserReader, presets UserSubmapPresetPort) {
 	// manifestJson embeds the JSON document as a string, so quote-heavy snapshots
 	// can roughly double in transport. Keep the accepted document limit at 512 KiB
 	// while allowing that envelope overhead.
@@ -18,32 +19,32 @@ func RegisterUserSubmapPresetRoutes(r *gin.RouterGroup, svc *service.Service) {
 
 	r.GET("/user-submap-presets", func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		presets, err := svc.ListUserSubmapPresets(user.ID)
+		items, err := presets.ListUserSubmapPresets(user.ID)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"presets": presets})
+		ok(c, gin.H{"presets": items})
 	})
 	r.POST("/user-submap-presets", func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)
-		var req service.UserSubmapPresetRequest
+		var req canvas.UserSubmapPresetRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, service.BadAuthRequest("预制请求格式错误"))
 			return
 		}
-		preset, err := svc.CreateUserSubmapPreset(user.ID, req)
+		preset, err := presets.CreateUserSubmapPreset(user.ID, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -52,18 +53,18 @@ func RegisterUserSubmapPresetRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 	r.PATCH("/user-submap-presets/:id", func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)
-		var req service.UserSubmapPresetRequest
+		var req canvas.UserSubmapPresetRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, service.BadAuthRequest("预制请求格式错误"))
 			return
 		}
-		preset, err := svc.UpdateUserSubmapPreset(user.ID, c.Param("id"), req)
+		preset, err := presets.UpdateUserSubmapPreset(user.ID, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -72,12 +73,12 @@ func RegisterUserSubmapPresetRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 	r.DELETE("/user-submap-presets/:id", func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.DeleteUserSubmapPreset(user.ID, c.Param("id")); err != nil {
+		if err := presets.DeleteUserSubmapPreset(user.ID, c.Param("id")); err != nil {
 			failService(c, err)
 			return
 		}

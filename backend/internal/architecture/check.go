@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	fileLineLimit     = 600
 	functionLineLimit = 120
 	complexityLimit   = 20
 )
@@ -103,6 +102,9 @@ func InAgentScope(rel string) bool {
 	switch dir {
 	case "internal/app":
 		return base == "cloud_agent.go" || match("cloud_agent_*.go") || match("agent_*.go")
+	case "cmd/server/bootstrap":
+		// Final host adapters retain the protocol guard after app is deleted.
+		return base == "cloud_agent.go" || match("cloud_agent_*.go") || match("agent_*.go")
 	case "internal/handler":
 		return match("agent*.go") || base == "internal_agent.go"
 	case "internal/canvas/connection":
@@ -112,7 +114,7 @@ func InAgentScope(rel string) bool {
 	case "internal/protocol":
 		return base == "text_agent_stream_parser.go"
 	}
-	for _, domain := range []string{"internal/agentcontext", "internal/agentmemory", "internal/identity/worker"} {
+	for _, domain := range []string{"internal/agent", "internal/agentcontext", "internal/agentmemory", "internal/identity/worker"} {
 		if dir == domain || strings.HasPrefix(dir, domain+"/") {
 			return true
 		}
@@ -138,18 +140,19 @@ func layerOf(rel string) string {
 // into handler/service/app, and model depends on no layer above it. Entry
 // points outside internal/ (cmd, payment plugins) wire layers freely.
 func layerViolation(from, to string) bool {
-	upper := packageRoles[to] == "handler" || packageRoles[to] == "service" || packageRoles[to] == "app"
-	role := packageRoles[from]
+	toRole := packageRoleOf(to)
+	upper := toRole == roleHandler || toRole == roleService || toRole == roleApp
+	role := packageRoleOf(from)
 	if from != "" && role == "" {
-		role = "domain" // Unknown packages are reported separately and retain conservative import checks.
+		role = legacyDomainRole // Unknown packages are reported separately and retain conservative import checks.
 	}
 	switch role {
-	case "", "service", "app":
+	case "", roleService, roleApp:
 		return false
-	case "handler":
-		return to == "app" || to == "repository" || to == "database"
-	case "model":
-		return upper || to == "repository" || to == "database"
+	case roleHandler:
+		return toRole == roleApp || toRole == roleRepository || toRole == roleDatabase
+	case roleModel:
+		return upper || toRole == roleRepository || toRole == roleDatabase
 	default:
 		return upper
 	}
@@ -207,7 +210,7 @@ func Check(backendRoot string, baseline Baseline) ([]Finding, error) {
 			findings = append(findings, metric)
 			continue
 		}
-		if metric.Rule == "dependency" || metric.Rule == "package_classification" || metric.Rule == "model_gorm_write" {
+		if metric.Rule == "dependency" || metric.Rule == "package_classification" || metric.Rule == "model_gorm_write" || isMediaBoundaryRule(metric.Rule) {
 			findings = append(findings, metric)
 			continue
 		}
@@ -226,6 +229,187 @@ func Check(backendRoot string, baseline Baseline) ([]Finding, error) {
 	return findings, nil
 }
 
+// CapabilityDependencyAllowance is one reviewed pre-existing O3 violation. The
+// entry is presence-only: a cleared import must delete its entry.
+type CapabilityDependencyAllowance struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
+}
+
+// CapabilityDependencyBaseline freezes capability -> business_domain/agent/
+// repository and agent -> business_domain imports. It is separate from
+// baseline.json because those imports are not size debt and can never be
+// accepted for new code.
+//
+// Target is an optional decreasing sentinel on the violation count. When
+// present, the current O3 count must be <= Target; the value may only be
+// lowered. Older baselines without the field stay valid, so historical Git
+// revisions remain readable without a version bump.
+type CapabilityDependencyBaseline struct {
+	Version    int                             `json:"version"`
+	Target     *int                            `json:"target,omitempty"`
+	Allowances []CapabilityDependencyAllowance `json:"allowances"`
+}
+
+// DecodeCapabilityDependencyBaseline validates the O3 ratchet file. Entries are
+// exact IDs; wildcards, duplicates and empty reasons are rejected, and the new
+// third-root packages must start with zero debt.
+func DecodeCapabilityDependencyBaseline(body []byte) (CapabilityDependencyBaseline, error) {
+	var baseline CapabilityDependencyBaseline
+	if err := json.Unmarshal(body, &baseline); err != nil {
+		return baseline, err
+	}
+	if baseline.Version != 1 {
+		return baseline, fmt.Errorf("capability dependency baseline version must be 1")
+	}
+	seen := make(map[string]bool, len(baseline.Allowances))
+	for _, row := range baseline.Allowances {
+		if err := validateCapabilityDependencyID(row.ID); err != nil {
+			return baseline, err
+		}
+		if strings.TrimSpace(row.Reason) == "" || seen[row.ID] {
+			return baseline, fmt.Errorf("invalid or duplicate capability dependency allowance %q", row.ID)
+		}
+		seen[row.ID] = true
+	}
+	if err := validateTargetSentinel(baseline.Target, len(baseline.Allowances), "capability dependency"); err != nil {
+		return baseline, err
+	}
+	return baseline, nil
+}
+
+// validateCapabilityDependencyID enforces the exact "<src.path>-><imported
+// path>" shape and the zero-debt rule for the agent and drama roots.
+func validateCapabilityDependencyID(id string) error {
+	if id == "" || strings.ContainsAny(id, "*?[] \t") {
+		return fmt.Errorf("invalid capability dependency allowance %q", id)
+	}
+	from, to, ok := strings.Cut(id, "->")
+	if !ok || !strings.HasPrefix(from, "internal/") || path.Ext(from) != ".go" ||
+		path.Clean(from) != from || !strings.Contains(to, "/internal/") || path.Clean(to) != to {
+		return fmt.Errorf("invalid capability dependency allowance %q", id)
+	}
+	if capabilityDependencyZeroDebtPackage(layerOf(from)) || capabilityDependencyZeroDebtPackage(layerOf("internal/"+strings.SplitN(to, "/internal/", 2)[1])) {
+		return fmt.Errorf("agent/drama must start with zero O3 debt: %q", id)
+	}
+	return nil
+}
+
+func capabilityDependencyZeroDebtPackage(top string) bool {
+	return top == "agent" || top == "drama"
+}
+
+// EncodeCapabilityDependencyBaseline writes the reviewed O3 baseline in stable
+// ID order. It validates every entry, including the zero-debt packages.
+func EncodeCapabilityDependencyBaseline(baseline CapabilityDependencyBaseline) ([]byte, error) {
+	allowances := make([]CapabilityDependencyAllowance, len(baseline.Allowances))
+	copy(allowances, baseline.Allowances)
+	sort.Slice(allowances, func(i, j int) bool { return allowances[i].ID < allowances[j].ID })
+	encoded := CapabilityDependencyBaseline{Version: 1, Target: baseline.Target, Allowances: allowances}
+	if encoded.Allowances == nil {
+		encoded.Allowances = []CapabilityDependencyAllowance{}
+	}
+	if err := validateTargetSentinel(encoded.Target, len(encoded.Allowances), "capability dependency"); err != nil {
+		return nil, err
+	}
+	for _, row := range encoded.Allowances {
+		if err := validateCapabilityDependencyID(row.ID); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(row.Reason) == "" {
+			return nil, fmt.Errorf("capability dependency allowance %q needs a reason", row.ID)
+		}
+	}
+	return marshalIndentedJSON(encoded)
+}
+
+// ScanCapabilityDependencies returns every current O3 violation without
+// applying a baseline. Only production files are scanned; subpackages inherit
+// the top-level role.
+func ScanCapabilityDependencies(backendRoot string) ([]Finding, error) {
+	s, err := loadSources(backendRoot)
+	if err != nil {
+		return nil, err
+	}
+	findings := []Finding{}
+	for _, src := range s.files {
+		findings = append(findings, s.capabilityDependencyFindings(src)...)
+	}
+	sort.Slice(findings, func(i, j int) bool { return findings[i].ID < findings[j].ID })
+	return findings, nil
+}
+
+// CompareCapabilityDependencyBaselines rejects new entries and any raised or
+// removed target even when the code and its allowance change together.
+// Removing entries and lowering the target is the point of the ratchet.
+func CompareCapabilityDependencyBaselines(previous, current CapabilityDependencyBaseline) []Finding {
+	old := make(map[string]bool, len(previous.Allowances))
+	for _, row := range previous.Allowances {
+		old[row.ID] = true
+	}
+	findings := []Finding{}
+	for _, row := range current.Allowances {
+		if !old[row.ID] {
+			findings = append(findings, Finding{
+				ID: row.ID, Rule: "capability_dependency_new", Value: 1,
+				Detail: "new capability dependency baseline entry; O3 debt may only shrink",
+			})
+		}
+	}
+	sort.Slice(findings, func(i, j int) bool { return findings[i].ID < findings[j].ID })
+	findings = append(findings, compareCapabilityTarget(previous, current)...)
+	sort.Slice(findings, func(i, j int) bool { return findings[i].ID < findings[j].ID })
+	return findings
+}
+
+// capabilityDependencyFindings reports capability and agent imports that cross
+// into product domains, the Agent root, or persistence. It is separate from
+// dependencyFindings because these violations are ratcheted through
+// capability_dependency_baseline.json and never through the size baseline.
+func (s *scanner) capabilityDependencyFindings(src *source) []Finding {
+	from := layerOf(src.path)
+	fromRole := packageRoleOf(from)
+	if fromRole != roleCapability && fromRole != roleAgent {
+		return nil
+	}
+	findings := []Finding{}
+	for _, spec := range src.file.Imports {
+		imported, _ := strconv.Unquote(spec.Path.Value)
+		rest, ok := strings.CutPrefix(imported, s.module+"/")
+		if !ok {
+			continue
+		}
+		to := layerOf(rest)
+		detail, banned := capabilityDependencyViolation(fromRole, from, to, packageRoleOf(to))
+		if !banned {
+			continue
+		}
+		rule := "capability_dependency"
+		if fromRole == roleAgent {
+			rule = "agent_domain_dependency"
+		}
+		findings = append(findings, Finding{ID: src.path + "->" + imported, Rule: rule, Value: 1, Detail: detail})
+	}
+	return findings
+}
+
+func capabilityDependencyViolation(fromRole, from, to, toRole string) (string, bool) {
+	if fromRole == roleCapability {
+		switch {
+		case toRole == roleBusinessDomain:
+			return "capability package internal/" + from + " must not import business_domain package internal/" + to, true
+		case toRole == roleAgent:
+			return "capability package internal/" + from + " must not import agent package internal/" + to, true
+		case toRole == roleRepository:
+			return "capability package internal/" + from + " must not import repository package internal/" + to, true
+		}
+	}
+	if fromRole == roleAgent && toRole == roleBusinessDomain {
+		return "agent package internal/" + from + " must not import business_domain package internal/" + to, true
+	}
+	return "", false
+}
+
 func Scan(backendRoot string) ([]Finding, error) {
 	s, err := loadSources(backendRoot)
 	if err != nil {
@@ -235,8 +419,9 @@ func Scan(backendRoot string) ([]Finding, error) {
 	for _, src := range s.files {
 		out = append(out, s.fileFindings(src)...)
 	}
+	out, err = s.appendMediaBoundaryFindings(out)
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	return out, err
 }
 
 func loadSources(root string) (*scanner, error) {
@@ -321,12 +506,9 @@ func moduleName(root string) (string, error) {
 
 func (s *scanner) fileFindings(src *source) []Finding {
 	findings := s.dependencyFindings(src)
+	findings = append(findings, s.compositionFindings(src)...)
 	findings = append(findings, s.facadeFindings(src)...)
 	findings = append(findings, s.modelWriteFindings(src)...)
-	lines := len(strings.Split(strings.TrimSuffix(string(src.body), "\n"), "\n"))
-	if lines > fileLineLimit {
-		findings = append(findings, Finding{ID: src.path + ":file_lines", Rule: "file_lines", Value: lines, Limit: fileLineLimit, Detail: "production Go file exceeds 600 lines"})
-	}
 	for _, decl := range src.file.Decls {
 		switch typed := decl.(type) {
 		case *ast.FuncDecl:

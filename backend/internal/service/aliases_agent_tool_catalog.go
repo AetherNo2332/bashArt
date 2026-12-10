@@ -1,8 +1,7 @@
 package service
 
-import "yingce/backend/internal/app"
+import (
+	"yingce/backend/internal/tools"
+)
 
-type AgentToolSchemaArtifact = app.AgentToolSchemaArtifact
-
-var CloudAgentToolSchemaArtifact = app.CloudAgentToolSchemaArtifact
-var CloudAgentToolCount = app.CloudAgentToolCount
+type AgentToolSchemaArtifact = tools.AgentToolSchemaArtifact

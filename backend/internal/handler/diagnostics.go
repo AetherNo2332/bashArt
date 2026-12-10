@@ -4,20 +4,25 @@ import (
 	"fmt"
 	"net/http"
 
-	"yingce/backend/internal/service"
+	"errors"
+	"yingce/backend/internal/observability"
 
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterDiagnosticsRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterDiagnosticsRoutes(r *gin.RouterGroup, identity CurrentUserReader, svc DiagnosticPort) {
 	r.POST("/diagnostics/preview", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		if productSupportPortMissing(identity) || productSupportPortMissing(svc) {
+			failService(c, errors.New("diagnostics: routes are not configured"))
+			return
+		}
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20)
-		var req service.DiagnosticExportRequest
+		var req observability.DiagnosticExportRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
@@ -31,13 +36,17 @@ func RegisterDiagnosticsRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.POST("/diagnostics/export", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		if productSupportPortMissing(identity) || productSupportPortMissing(svc) {
+			failService(c, errors.New("diagnostics: routes are not configured"))
+			return
+		}
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20)
-		var req service.DiagnosticExportRequest
+		var req observability.DiagnosticExportRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
@@ -45,6 +54,10 @@ func RegisterDiagnosticsRoutes(r *gin.RouterGroup, svc *service.Service) {
 		bundle, err := svc.ExportDiagnosticBundle(user.ID, req)
 		if err != nil {
 			failService(c, err)
+			return
+		}
+		if bundle == nil {
+			failService(c, errors.New("diagnostics: export returned no bundle"))
 			return
 		}
 		c.Header("Cache-Control", "private, no-store")

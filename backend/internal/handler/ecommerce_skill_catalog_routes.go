@@ -6,10 +6,12 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/eventbus/frame"
 )
 
-func registerEcommerceSkillCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEcommerceSkillCatalogRoutes(r *gin.RouterGroup, svc EcommerceCatalogPort) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.Match([]string{http.MethodGet, http.MethodPost}, "/ecommerce/download", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -32,7 +34,10 @@ func registerEcommerceSkillCatalogRoutes(r *gin.RouterGroup, svc *service.Servic
 		c.Header("X-Content-Type-Options", "nosniff")
 		c.Header("X-Accel-Buffering", "no")
 		c.Status(http.StatusOK)
-		c.Writer.Flush()
+		if err := frame.NewSSEWriter(c.Writer).Flush(); err != nil {
+			slog.Warn("ecommerce download response interrupted", "error", err)
+			return
+		}
 		if err := svc.WriteEcommerceDownload(c.Request.Context(), user.ID, files, c.Writer); err != nil {
 			slog.Warn("ecommerce download interrupted", "error", err)
 		}
@@ -45,7 +50,7 @@ func registerEcommerceSkillCatalogRoutes(r *gin.RouterGroup, svc *service.Servic
 		}
 		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
-		data, err := svc.EcommerceIndustryCategories(user, c.Query("parentId"), c.Query("q"), page, limit)
+		data, err := svc.EcommerceIndustryCategoriesRaw(user, c.Query("parentId"), c.Query("q"), page, limit)
 		if err != nil {
 			failService(c, err)
 			return
@@ -59,7 +64,7 @@ func registerEcommerceSkillCatalogRoutes(r *gin.RouterGroup, svc *service.Servic
 			failService(c, err)
 			return
 		}
-		items, err := svc.EcommerceManagedSkills(user)
+		items, err := svc.EcommerceManagedSkillsRaw(user)
 		if err != nil {
 			failService(c, err)
 			return

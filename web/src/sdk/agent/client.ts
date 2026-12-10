@@ -19,6 +19,7 @@ import type {
     AgentUISettings,
 } from "./contract";
 import type { AgentTransport, AgentTransportRequest } from "./transport";
+import { createSSETransport, type SSEHandle, type SSEMessage } from "@/services/event-bus";
 
 export class AgentRequestError extends Error {
     constructor(
@@ -39,6 +40,31 @@ const runPath = (id: string) => `/agent/runs/${encodeURIComponent(id)}`;
 const conversationPath = (id: string) => `/agent/conversations/${encodeURIComponent(id)}`;
 const isTerminal = (run: AgentRunSnapshot) => !run.cleanupPending && ["completed", "failed", "cancelled", "rejected"].includes(run.status);
 const sameScope = (left: AgentBusinessScope, right: AgentBusinessScope) => left.type === right.type && left.id === right.id;
+
+type StreamAttempt = {
+    status?: number;
+    retryAfterMs: number;
+    ended: boolean;
+    invalid: boolean;
+    failure?: unknown;
+};
+
+/** The SSE transport owns retry timing, but the Agent cursor stays authoritative. */
+function streamURL(url: string, cursor: number): string {
+    const hashIndex = url.indexOf("#");
+    const hash = hashIndex >= 0 ? url.slice(hashIndex) : "";
+    const withoutHash = hashIndex >= 0 ? url.slice(0, hashIndex) : url;
+    const queryIndex = withoutHash.indexOf("?");
+    const path = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
+    const params = new URLSearchParams(queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : "");
+    params.set("after", String(cursor));
+    return `${path}?${params.toString()}${hash}`;
+}
+
+function parseRetryAfter(header: string | null): number {
+    if (!header) return 0;
+    return /^\d+(?:\.\d+)?$/.test(header.trim()) ? Math.max(0, Number(header) * 1000) : Math.max(0, Date.parse(header) - Date.now()) || 0;
+}
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
@@ -151,104 +177,144 @@ export function createAgentClient<R extends AgentRunSnapshot = AgentRunSnapshot>
     ): Promise<void> {
         let cursor = opts.after ?? 0;
         if (!Number.isSafeInteger(cursor) || cursor < 0) throw new RangeError("Invalid Agent event cursor");
+        if (opts.signal?.aborted) return;
+        const idleTimeoutMs = opts.idleTimeoutMs ?? 45_000;
         let failures = 0;
-        while (!opts.signal?.aborted) {
-            let terminal = false;
-            let response: Response | undefined;
-            let retryAfterMs = 0;
-            const attempt = new AbortController();
-            const signal = opts.signal ? AbortSignal.any([opts.signal, attempt.signal]) : attempt.signal;
-            let watchdog: ReturnType<typeof setTimeout>;
-            const touch = () => {
-                clearTimeout(watchdog);
-                watchdog = setTimeout(() => attempt.abort(), opts.idleTimeoutMs ?? 45_000);
+        let generation = 0;
+        let currentAttempt: StreamAttempt | undefined;
+        let pendingRetryDelay: number | undefined;
+        await new Promise<void>((resolve, reject) => {
+            let settled = false;
+            let handle: SSEHandle | undefined;
+            const finish = (done: () => void) => {
+                if (settled) return;
+                settled = true;
+                opts.signal?.removeEventListener("abort", onAbort);
+                handle?.close();
+                done();
             };
-            touch();
-            try {
-                response = await options.transport.openEvents({
-                    method: "GET",
-                    path: scopedPath(`${runPath(runId)}/events?after=${cursor}`),
-                    signal,
-                    headers: { Accept: "text/event-stream", "Last-Event-ID": String(cursor) },
-                });
-                if (!response.ok) {
-                    const header = response.headers.get("retry-after");
-                    retryAfterMs = header ? (/^\d+(\.\d+)?$/.test(header) ? Number(header) * 1000 : Math.max(0, Date.parse(header) - Date.now())) || 0 : 0;
-                    throw new AgentRequestError(response.status, response.status, `http_${response.status}`, "Agent 事件流不可用", response.status >= 500 || [408, 429].includes(response.status), retryAfterMs);
+            const onAbort = () => finish(resolve);
+            const streamError = (): Error => {
+                const attempt = currentAttempt;
+                if (attempt?.status !== undefined && (attempt.status < 200 || attempt.status >= 300)) {
+                    const status = attempt.status;
+                    return new AgentRequestError(status, status, `http_${status}`, "Agent 事件流不可用", status >= 500 || [408, 429].includes(status), attempt.retryAfterMs);
                 }
-                if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
-                    throw new AgentRequestError(502, 502, "agent_stream_invalid", "Agent 事件流格式无效", false);
-                }
-                const reader = response.body.getReader();
-                touch();
-                const decoder = new TextDecoder();
-                let buffer = "",
-                    eventType = "",
-                    data: string[] = [];
-                const dispatch = () => {
-                    signal.throwIfAborted();
-                    if (!data.length) {
-                        eventType = "";
+                if (attempt?.invalid) return new AgentRequestError(502, 502, "agent_stream_invalid", "Agent 事件流格式无效", false);
+                if (attempt?.failure !== undefined) return attempt.failure instanceof Error ? attempt.failure : new Error("Agent 事件流读取失败");
+                if (attempt?.ended) return new AgentRequestError(0, 0, "agent_stream_ended", "Agent 事件连接中断，可用当前游标继续读取", true);
+                return new AgentRequestError(0, 0, "agent_stream_timeout", "Agent 事件连接中断，可用当前游标继续读取", true);
+            };
+            const transport = createSSETransport({
+                fetch: async (input, init) => {
+                    const attempt: StreamAttempt = { retryAfterMs: 0, ended: false, invalid: false };
+                    const attemptGeneration = ++generation;
+                    currentAttempt = attempt;
+                    const isCurrent = () => attemptGeneration === generation && !settled;
+                    const path = streamURL(String(input), cursor);
+                    const headers = { ...(init?.headers as Record<string, string> | undefined), "Last-Event-ID": String(cursor) };
+                    try {
+                        const response = await options.transport.openEvents({ method: "GET", path, headers, signal: init?.signal ?? undefined });
+                        if (!isCurrent()) {
+                            // A superseded attempt may only release its own body.
+                            await response.body?.cancel().catch(() => undefined);
+                            throw new Error("Agent event attempt superseded");
+                        }
+                        attempt.status = response.status;
+                        attempt.retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
+                        const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+                        if (!response.ok || !response.body || !contentType.includes("text/event-stream")) {
+                            if (response.ok) attempt.invalid = true;
+                            return response;
+                        }
+                        const reader = response.body.getReader();
+                        const body = new ReadableStream<Uint8Array>({
+                            async pull(controller) {
+                                try {
+                                    const { value, done } = await reader.read();
+                                    if (!isCurrent()) {
+                                        await reader.cancel().catch(() => undefined);
+                                        controller.close();
+                                        return;
+                                    }
+                                    if (done) {
+                                        attempt.ended = true;
+                                        controller.close();
+                                        return;
+                                    }
+                                    controller.enqueue(value);
+                                } catch (error) {
+                                    if (isCurrent()) attempt.failure = error;
+                                    controller.error(error);
+                                }
+                            },
+                            cancel(reason) {
+                                return reader.cancel(reason);
+                            },
+                        });
+                        return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+                    } catch (error) {
+                        if (isCurrent() && !init?.signal?.aborted) attempt.failure = error;
+                        throw error;
+                    }
+                },
+                heartbeatTimeoutMs: idleTimeoutMs,
+                connectTimeoutMs: idleTimeoutMs,
+                maxRetries: Number.POSITIVE_INFINITY,
+                backoffBaseMs: 1_000,
+                backoffMaxMs: 15_000,
+                jitter: 0.25,
+                schedule: (callback, delay) => {
+                    // The transport notifies "reconnecting" immediately before arming its retry timer.
+                    const wait = pendingRetryDelay ?? delay;
+                    pendingRetryDelay = undefined;
+                    return setTimeout(callback, wait);
+                },
+            });
+            opts.signal?.addEventListener("abort", onAbort, { once: true });
+            handle = transport.subscribe({
+                url: scopedPath(`${runPath(runId)}/events?after=${cursor}`),
+                cursor: String(cursor),
+                headers: { Accept: "text/event-stream", "Last-Event-ID": String(cursor) },
+                signal: opts.signal,
+                onMessage(message: SSEMessage) {
+                    try {
+                        const value: unknown = JSON.parse(message.data);
+                        if (message.event === "run_snapshot") {
+                            const run = value as R;
+                            if (run?.id !== runId) throw new Error("Agent snapshot identity mismatch");
+                            opts.onSnapshot?.(run);
+                            if (isTerminal(run)) finish(resolve);
+                            return;
+                        }
+                        if (message.event === "error") throw new Error("Agent event read failed");
+                        const event = value as AgentEvent;
+                        if (event.runId === runId && Number.isSafeInteger(event.seq) && event.seq > cursor) {
+                            onEvent(event);
+                            cursor = event.seq;
+                            failures = 0;
+                        }
+                    } catch (error) {
+                        if (currentAttempt) currentAttempt.failure = error;
+                        throw error;
+                    }
+                },
+                onConnectionChange(state) {
+                    if (state !== "reconnecting" || settled) return;
+                    failures += 1;
+                    const retryAfterMs = currentAttempt?.retryAfterMs ?? 0;
+                    if (retryAfterMs > 10_000 || failures > maxRetries) {
+                        finish(() => reject(streamError()));
                         return;
                     }
-                    const value = JSON.parse(data.join("\n"));
-                    if (eventType === "run_snapshot") {
-                        const run = value as R;
-                        if (run?.id !== runId) throw new Error("Agent snapshot identity mismatch");
-                        opts.onSnapshot?.(run);
-                        terminal = isTerminal(run);
-                    } else if (eventType === "error") {
-                        throw new Error("Agent event read failed");
-                    } else if (value.runId === runId && Number.isSafeInteger(value.seq) && value.seq > cursor) {
-                        onEvent(value as AgentEvent);
-                        cursor = value.seq;
-                        failures = 0;
-                    }
-                    data = [];
-                    eventType = "";
-                };
-                const abort = () => {
-                    void reader.cancel().catch(() => undefined);
-                };
-                signal.addEventListener("abort", abort, { once: true });
-                try {
-                    while (!signal.aborted) {
-                        const { value, done } = await reader.read();
-                        if (value?.length) touch();
-                        buffer += decoder.decode(value, { stream: !done });
-                        // Process lines instead of normalizing chunks: CRLF may straddle chunks.
-                        let end: number;
-                        while ((end = buffer.indexOf("\n")) >= 0) {
-                            const line = buffer.slice(0, end).replace(/\r$/, "");
-                            buffer = buffer.slice(end + 1);
-                            if (!line) dispatch();
-                            else if (line.startsWith("event:")) eventType = line.slice(6).trim();
-                            else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
-                        }
-                        if (done) break;
-                    }
-                } finally {
-                    signal.removeEventListener("abort", abort);
-                    await reader.cancel().catch(() => undefined);
-                    reader.releaseLock();
-                }
-                if (terminal || opts.signal?.aborted) return;
-                throw new AgentRequestError(0, 0, attempt.signal.aborted ? "agent_stream_timeout" : "agent_stream_ended", "Agent 事件连接中断，可用当前游标继续读取", true);
-            } catch (error) {
-                if (opts.signal?.aborted) return;
-                await response?.body?.cancel().catch(() => undefined);
-                if (error instanceof AgentRequestError && (!error.retryable || (error.retryAfterMs ?? 0) > 10_000)) throw error;
-                if (++failures > maxRetries) throw error;
-            } finally {
-                clearTimeout(watchdog!);
-            }
-            try {
-                await sleep(Math.max(retryDelay(failures), retryAfterMs), opts.signal);
-            } catch (error) {
-                if (opts.signal?.aborted) return;
-                throw error;
-            }
-        }
+                    pendingRetryDelay = Math.max(retryDelay(failures), retryAfterMs);
+                },
+                onError() {
+                    finish(() => reject(streamError()));
+                },
+            });
+            if (opts.signal?.aborted) finish(resolve);
+        });
     }
     return {
         startRun: (input: AgentRunRequest, signal?: AbortSignal) =>

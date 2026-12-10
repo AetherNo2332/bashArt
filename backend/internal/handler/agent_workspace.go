@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"yingce/backend/internal/service"
 )
 
 // Agent configuration writes reject missing revision, unknown fields and trailing JSON.
@@ -26,9 +25,9 @@ func decodeAgentConfiguration(c *gin.Context, target any) bool {
 	return true
 }
 
-func RegisterAgentWorkspaceRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAgentWorkspaceRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AgentWorkspacePort) {
 	r.GET("/agent/workspaces/:canvasId", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -41,7 +40,7 @@ func RegisterAgentWorkspaceRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, view)
 	})
 	r.PATCH("/agent/workspaces/:canvasId", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return

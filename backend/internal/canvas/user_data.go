@@ -37,6 +37,9 @@ type UserDataSummary struct {
 	UpdatedAt time.Time        `json:"updatedAt"`
 	Revision  int64            `json:"revision,omitempty"`
 	SaveAudit *CanvasSaveAudit `json:"-"`
+	// Receipt 只由 ApplyUserCanvasOperations 填充并供写响应顶层的 receipt 使用；
+	// json:"-" 保证它不混入 summary/project 等其他消费面。
+	Receipt *commands.CanvasEvent `json:"-"`
 }
 
 type CanvasSaveAudit struct {
@@ -124,7 +127,7 @@ func (s *Service) UpsertUserAsset(userID string, raw json.RawMessage) (UserDataS
 			return err
 		}
 		if err := s.repo.UpsertAsset(&asset); err != nil {
-			return err
+			return userAssetWriteError(err)
 		}
 		if existingErr != nil {
 			s.host.RecordActivity(userID, "asset", 1)
@@ -186,7 +189,7 @@ func (s *Service) ReplaceUserAssets(userID string, req AssetsSyncRequest) ([]jso
 			return err
 		}
 		if err := s.repo.ReplaceAssets(userID, assets); err != nil {
-			return err
+			return userAssetWriteError(err)
 		}
 		if len(assets) > 0 {
 			s.host.RecordActivity(userID, "asset", len(assets))
@@ -197,6 +200,13 @@ func (s *Service) ReplaceUserAssets(userID string, req AssetsSyncRequest) ([]jso
 		return nil, err
 	}
 	return s.UserAssets(userID)
+}
+
+func userAssetWriteError(err error) error {
+	if errors.Is(err, repository.ErrTaskMediaCleaned) {
+		return kernel.NewAppError(http.StatusGone, "作品已被用户清理")
+	}
+	return err
 }
 
 func (s *Service) UserCanvasProjects(userID string) ([]json.RawMessage, error) {
@@ -277,6 +287,10 @@ func (s *Service) upsertUserCanvasProjectWithHistory(userID string, raw json.Raw
 		var changed bool
 		title, projectID := project.Title, project.ProjectID
 		res, commitErr := s.commandService().CommitDocument(context.Background(), commands.DocumentCommitRequest{
+			// 统一身份口径：主体只能由 authz 铸造，或由 task.ExecutionLease 派生；
+			// 消费端不得从 userID/binding/metadata/请求体/cookie/持久化记录临时构造 Principal，
+			// 缺失权威必须 fail closed。本直调点仍属 ID-08 迁移债务，退出阶段 R6
+			// （见 docs/design/task-control-plane-construction.md §13.9.7 与 ADAPTER-01）。
 			Principal:        identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
 			CanvasID:         project.ID,
 			ClientID:         "browser",

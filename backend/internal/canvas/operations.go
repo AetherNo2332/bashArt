@@ -380,7 +380,7 @@ func applyCanvasOperations(payload map[string]json.RawMessage, operations []Canv
 				// Task timestamps are produced by independent task observers. When the
 				// task identity is fenced by the same operation's before map, merge the
 				// timestamp monotonically instead of treating observer order as content.
-				if path == "metadata.taskUpdatedAt" && mergeTaskTimestamp {
+				if mergeTaskTimestamp && (path == "metadata.taskUpdatedAt" || (taskResultPatchIsNewer(nodes[index], op.Patch) && isTaskResultPath(path))) {
 					continue
 				}
 				actual, exists := canvasPathValue(nodes[index], path)
@@ -513,14 +513,14 @@ func applyCanvasOperations(payload map[string]json.RawMessage, operations []Canv
 				beforeValue = json.RawMessage("null")
 			}
 			current, exists := rawJSON(payload[op.Field]), payload[op.Field] != nil
-			if !canvasExpectedValueMatches(current, exists, beforeValue) && !canvasExpectedValueMatches(current, exists, value) {
-				return canvasOperationConflict("画布字段 %q 已被其他写入修改", op.Field)
+			// idCounters is a monotonic high water, not a replaceable scalar.
+			// The helper merges before/current/value per prefix and rejects malformed input;
+			// all other fields keep whole-value CAS unchanged. Replay stays a
+			// mutationId/receipt concern and is never hidden by the max merge.
+			if err := applyCanvasSetField(payload, op.Field, value, beforeValue, current, exists); err != nil {
+				return err
 			}
-			if string(value) == "null" {
-				delete(payload, op.Field)
-			} else {
-				payload[op.Field] = append(json.RawMessage(nil), value...)
-			}
+
 		default:
 			return fmt.Errorf("不支持的画布操作")
 		}

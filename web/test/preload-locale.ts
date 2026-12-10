@@ -3,3 +3,7 @@
 import { useLocaleStore } from "@/stores/use-locale-store";
 
 useLocaleStore.setState({ locale: "zh-CN" });
+
+// 生产由 main.tsx 的 boot() gate；测试没有入口，需在加载任何 fixture 前显式 await i18nReady。
+const { i18nReady } = await import("@/i18n");
+await i18nReady;

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/redact"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -20,23 +21,23 @@ const maxCustomRelayErrorResponseBytes int64 = 64 << 10
 
 var customRelayClient = service.CustomRelayHTTPClient
 
-func RegisterCustomRelayRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterCustomRelayRoutes(r *gin.RouterGroup, ports CustomRelayPorts, runtime CustomRelayRuntimePort) {
 	r.Any("/ai/custom", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		if err := svc.RequireFeature(service.FeatureCustomChannels); err != nil {
+		if err := runtime.RequireFeature(service.FeatureCustomChannels); err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "custom-relay:"+user.ID, policy.Request.CustomRelayPerMinute, time.Minute) {
 			return
 		}
 		ttl := time.Duration(policy.Request.CustomRelayTimeoutMinutes+1) * time.Minute
-		release, acquired, err := svc.AcquireCustomRelaySlot(c.Request.Context(), user.ID, policy.Request.CustomRelayConcurrency, ttl)
+		release, acquired, err := runtime.AcquireCustomRelaySlot(c.Request.Context(), user.ID, policy.Request.CustomRelayConcurrency, ttl)
 		if err != nil {
 			fail(c, http.StatusServiceUnavailable, errors.New("自定义渠道并发协调服务不可用"))
 			return
@@ -46,7 +47,7 @@ func RegisterCustomRelayRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		defer release()
-		proxyCustomRelayRequestWithService(c, policy.Request, svc)
+		proxyCustomRelayRequestWithService(c, policy.Request, ports.Messages)
 	})
 }
 
@@ -54,7 +55,7 @@ func proxyCustomRelayRequest(c *gin.Context, policy service.RuntimeRequestPolicy
 	proxyCustomRelayRequestWithService(c, policy, nil)
 }
 
-func proxyCustomRelayRequestWithService(c *gin.Context, policy service.RuntimeRequestPolicy, svc *service.Service) {
+func proxyCustomRelayRequestWithService(c *gin.Context, policy service.RuntimeRequestPolicy, svc CustomRelayMessagePort) {
 	target, err := service.ValidateCustomRelayURL(c.GetHeader("X-Canvas-Upstream-URL"))
 	if err != nil {
 		failService(c, err)
@@ -132,7 +133,7 @@ func proxyCustomRelayRequestWithService(c *gin.Context, policy service.RuntimeRe
 	writeCustomRelayResponse(c, svc, resp, apiKey, policy.CustomRelayResponseMB<<20, allowBinary)
 }
 
-func writeCustomRelayResponse(c *gin.Context, svc *service.Service, resp *http.Response, apiKey string, responseLimit int64, allowBinary bool) {
+func writeCustomRelayResponse(c *gin.Context, svc CustomRelayMessagePort, resp *http.Response, apiKey string, responseLimit int64, allowBinary bool) {
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
@@ -171,7 +172,7 @@ func writeCustomRelayResponse(c *gin.Context, svc *service.Service, resp *http.R
 	c.Data(resp.StatusCode, "application/json; charset=utf-8", body)
 }
 
-func writeCustomRelayError(c *gin.Context, svc *service.Service, resp *http.Response, apiKey string, mediaType string) {
+func writeCustomRelayError(c *gin.Context, svc CustomRelayMessagePort, resp *http.Response, apiKey string, mediaType string) {
 	body, err := readLimitedRelayBody(resp.Body, maxCustomRelayErrorResponseBytes)
 	if err != nil {
 		fail(c, http.StatusBadGateway, errors.New(userFacingRelayError(svc, errors.New("自定义渠道上游请求失败"))))
@@ -194,14 +195,14 @@ func writeCustomRelayError(c *gin.Context, svc *service.Service, resp *http.Resp
 	fail(c, resp.StatusCode, errors.New(userFacingRelayError(svc, fmt.Errorf("自定义渠道上游请求失败（%s）%s", resp.Status, snippet))))
 }
 
-func userFacingRelayError(svc *service.Service, err error) string {
+func userFacingRelayError(svc CustomRelayMessagePort, err error) string {
 	if svc == nil {
 		return err.Error()
 	}
 	return svc.UserFacingErrorMessage(err)
 }
 
-func interceptedRelayText(svc *service.Service, raw string) string {
+func interceptedRelayText(svc CustomRelayMessagePort, raw string) string {
 	if svc == nil {
 		return raw
 	}
@@ -209,7 +210,12 @@ func interceptedRelayText(svc *service.Service, raw string) string {
 }
 
 func copyCustomRelayStream(c *gin.Context, source io.Reader, apiKey string, maxBytes int64) {
-	redactor := newRelayStreamRedactor(apiKey)
+	writer, stop := newRelaySSE(c, source)
+	defer stop()
+	if err := writer.Flush(); err != nil {
+		return
+	}
+	redactor := redact.NewStream(apiKey)
 	buffer := make([]byte, 32<<10)
 	var written int64
 	for written < maxBytes {
@@ -221,10 +227,9 @@ func copyCustomRelayStream(c *gin.Context, source io.Reader, apiKey string, maxB
 			}
 			chunk := redactor.Push(buffer[:read], false)
 			if len(chunk) > 0 {
-				if _, writeErr := c.Writer.Write(chunk); writeErr != nil {
+				if _, writeErr := writer.Write(chunk); writeErr != nil {
 					return
 				}
-				c.Writer.Flush()
 			}
 			written += int64(read)
 		}
@@ -233,8 +238,7 @@ func copyCustomRelayStream(c *gin.Context, source io.Reader, apiKey string, maxB
 		}
 	}
 	if tail := redactor.Push(nil, true); len(tail) > 0 {
-		_, _ = c.Writer.Write(tail)
-		c.Writer.Flush()
+		_, _ = writer.Write(tail)
 	}
 }
 
@@ -262,47 +266,5 @@ func redactRelaySecret(body []byte, apiKey string) []byte {
 	if apiKey == "" {
 		return body
 	}
-	return bytes.ReplaceAll(body, []byte(apiKey), []byte("[REDACTED]"))
-}
-
-type relayStreamRedactor struct {
-	secret  []byte
-	pending []byte
-}
-
-func newRelayStreamRedactor(secret string) *relayStreamRedactor {
-	return &relayStreamRedactor{secret: []byte(secret)}
-}
-
-func (r *relayStreamRedactor) Push(chunk []byte, final bool) []byte {
-	r.pending = append(r.pending, chunk...)
-	if len(r.secret) == 0 {
-		result := append([]byte(nil), r.pending...)
-		r.pending = r.pending[:0]
-		return result
-	}
-	r.pending = bytes.ReplaceAll(r.pending, r.secret, []byte("[REDACTED]"))
-	if final {
-		result := append([]byte(nil), r.pending...)
-		r.pending = r.pending[:0]
-		return result
-	}
-	keep := relaySecretPrefixSuffixLength(r.pending, r.secret)
-	cut := len(r.pending) - keep
-	result := append([]byte(nil), r.pending[:cut]...)
-	r.pending = append(r.pending[:0], r.pending[cut:]...)
-	return result
-}
-
-func relaySecretPrefixSuffixLength(data []byte, secret []byte) int {
-	limit := len(secret) - 1
-	if len(data) < limit {
-		limit = len(data)
-	}
-	for length := limit; length > 0; length-- {
-		if bytes.Equal(data[len(data)-length:], secret[:length]) {
-			return length
-		}
-	}
-	return 0
+	return bytes.ReplaceAll(body, []byte(apiKey), []byte(redact.Placeholder))
 }

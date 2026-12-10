@@ -3,7 +3,7 @@ import { useEffect } from "react";
 
 import { getAuthSession, type AuthSessionPayload } from "@/services/api/auth";
 import { FullScreenLoader } from "@/components/ui/aceternity/full-screen-loader";
-import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
+import { preloadWorkspaceRoute } from "@/routes/workspace-route-modules";
 import { useUserStore } from "@/stores/use-user-store";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 
@@ -14,6 +14,10 @@ export function AuthSessionHydrator({ children }: { children: ReactNode }) {
         let cancelled = false;
         const startedAt = performance.now();
         recordDiagnosticEvent({ category: "navigation", level: "info", code: "startup.auth_session_started", message: "开始恢复认证会话" });
+        // 本组件在 i18nReady 之后才挂载（main.tsx 的 boot gate），此处预取不会固化 translate() key。
+        // 把当前路由主块提前到 /auth/session 之前发起，与鉴权和本地 hydrate 重叠；预取自身吞错、幂等，
+        // 也不参与下面 getAuthSession 链的 cancelled 取消分支。
+        preloadWorkspaceRoute(window.location.pathname);
         getAuthSession()
             .then(async (payload) => {
                 if (cancelled) return;
@@ -46,7 +50,6 @@ export function AuthSessionHydrator({ children }: { children: ReactNode }) {
                     message: "登录工作区已解除启动阻塞",
                     durationMs: performance.now() - startedAt,
                 });
-                preloadWorkspaceRoute(window.location.pathname);
             })
             .catch(async () => {
                 if (!cancelled) {

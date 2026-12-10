@@ -35,6 +35,21 @@ describe("画布资源引用同步", () => {
         expect(synced.metadata.content).toContain("/resources/image-file/file");
     });
 
+    test("直取节点同步稳定引用，剥离内联数据及临时地址", async () => {
+        const metadata = {
+            storageKey: "direct-media:output-1",
+            content: "blob:local-image",
+            dataUrl: "data:image/png;base64,AA==",
+            url: "https://cdn.example.com/temporary.png",
+            coverUrl: "blob:local-cover",
+            previewContent: "blob:local-preview",
+        };
+
+        const synced = await ensureRemoteResourceReferences({ type: "image", metadata });
+
+        expect(synced.metadata).toEqual({ storageKey: metadata.storageKey, content: "", dataUrl: "", url: "", coverUrl: "", previewContent: "" });
+    });
+
     test("加载旧画布时恢复已被保存成资源 URL 的文本正文", async () => {
         const project = {
             nodes: [

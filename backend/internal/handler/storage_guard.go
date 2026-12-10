@@ -4,8 +4,6 @@ import (
 	"net/http"
 	"strings"
 
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
 )
 
@@ -71,11 +69,23 @@ func storageReadOnlyExempt(method, fullPath string) bool {
 
 // StorageReadOnlyGuard 在账号超出文件容量且 7 天宽限期结束后拒绝内容写入。
 // 未登录请求直接放行，由具体 handler 返回 401。
-func StorageReadOnlyGuard(svc *service.Service) gin.HandlerFunc {
+func StorageReadOnlyGuard(svc StorageGuardPort) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if storageReadOnlyExempt(c.Request.Method, c.FullPath()) {
 			c.Next()
 			return
+		}
+		if arkPortMissing(svc) {
+			failService(c, step13Unavailable())
+			c.Abort()
+			return
+		}
+		if ready, ok := svc.(interface{ Ready() error }); ok {
+			if err := ready.Ready(); err != nil {
+				failService(c, err)
+				c.Abort()
+				return
+			}
 		}
 		user, err := currentUser(c, svc)
 		if err != nil || user == nil {

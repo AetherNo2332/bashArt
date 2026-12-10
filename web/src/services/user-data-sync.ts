@@ -1,15 +1,19 @@
 import { canonicalize } from "json-canonicalize";
 import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
+import { diffCanvasFields } from "@/lib/canvas/canvas-field-patch";
 import { deleteRemoteAssets, deleteRemoteCanvasProject, applyRemoteCanvasOperations, getRemoteAsset, getRemoteAssetsByIds, getRemoteCanvasProject, getRemoteUserDataSnapshot, listRemoteAssetsPage, upsertRemoteAsset } from "@/services/api/user-data";
 import type { CanvasOperation, CanvasOperationsRequest } from "@/services/api/user-data";
+import type { CanvasEventDto } from "@/services/api/canvas-events";
 import { ApiError } from "@/services/api/request";
 import { canvasContentHash, sameCanvasContent } from "@/lib/canvas/canvas-content";
+import type { CanvasChangeSet } from "@/lib/canvas/canvas-changes";
 import { normalizeCanvasProject } from "@/lib/canvas/canvas-document-normalization";
 import { projectCanvasReferenceConnections } from "@/lib/canvas/canvas-reference-fields";
 import { canvasEdgePresentationFromConnections, type CanvasEdgePresentationMap } from "@/lib/canvas/canvas-edge-presentation";
 import { rebaseCanvasLocalEdits } from "@/lib/canvas/canvas-sync-rebase";
 import { fenceRejectedTaskTimestampMutation, repairLegacyTaskIdFence } from "@/lib/canvas/canvas-task-mutation";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { StaleSessionScopeError, type SessionScope } from "@/lib/session-scope";
+import { getActiveSessionScope, getActiveUserScope, isSessionScopeActive } from "@/lib/user-scope";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { appQueryClient } from "@/lib/query-client";
 import { parseAssetRecordList } from "@/lib/asset-record";
@@ -25,13 +29,33 @@ import { repairMissingCanvasAssets, rebindInconsistentCanvasAssets } from "@/ser
 import { canvasNodeToAsset } from "@/lib/canvas/canvas-node-asset";
 import { canvasPromptAssetMentionIds } from "@/lib/canvas/canvas-resource-references";
 import { collectLocalMediaKeys, ensureRemoteResourceReferences, restoreRemoteTextNodeContents } from "./user-data-sync-media";
-import { submitCanvasMutationBatches, type CanvasMutationBatchState } from "./canvas-mutation-batches";
+import { matchCanvasReceiptSelfAck, submitCanvasMutationBatches } from "./canvas-mutation-batches";
+import { baselineCopy, getMutationBaseline, getMutationEditSession, getMutationEditVersions, getMutationRebaseSource, type PendingCanvasMutation as PendingCanvasMutationShape } from "@/lib/canvas/canvas-mutation-journal-shape";
 import { canvasEditLeases } from "./canvas-edit-leases";
 import { CanvasSyncPendingError, createSyncSingleFlight, waitForCanvasSync, rememberSyncRecovery } from "@/lib/canvas/sync-recovery";
+import { CanvasRemoteDeletedError, consumeCanvasEvents, disposeCanvasEventCatchUps, readCanvasEventConfirmCheckpoint } from "@/services/canvas-event-consumer";
 
 const syncSingleFlight = createSyncSingleFlight();
 
 export { numberValue } from "./user-data-sync-media";
+// PR189-D2(§10 切片 B)：事件消费对外面（通知零副作用入口/确认检查点窄读/降级可观测/处置协作点/三标志派生与诊断）；
+// 页面接线（切片 C）依赖此导出面——C 不得本地复制派生逻辑（漂移风险），一律经此消费。
+export {
+    notifyCanvasEventChange,
+    disposeCanvasEventCatchUps,
+    hasCanvasEventResetCheck,
+    isCanvasEventPersistenceDegraded,
+    readCanvasEventConfirmCheckpoint,
+    // 追加令（切片 C 依赖面）：派生相位纯函数（入参=三独立标志+必要信号，出参=六态枚举，无副作用）/目标水位读取/诊断读取。
+    deriveCanvasSyncPhase,
+    getCanvasTargetWatermark,
+    getCanvasCatchUpDiagnostics,
+    type CanvasConfirmCheckpoint,
+    type CanvasConfirmWatermark,
+    type CanvasTargetWatermark,
+    type CanvasSyncDisplayPhase,
+    type CanvasCatchUpDiagnostics,
+} from "@/services/canvas-event-consumer";
 
 let activeRemoteUserId = "";
 type RemoteUserDataPhase = "inactive" | "hydrating" | "ready" | "failed";
@@ -46,19 +70,16 @@ let remoteOperationTail: Promise<void> = Promise.resolve();
 let subscriptionsInstalled = false;
 const remoteUserDataReadyListeners = new Set<() => void | Promise<void>>();
 let acknowledgedAssets = new Map<string, Asset>();
+// acknowledgedProjects 实为 committed 基线（已确认并落盘的画布快照）；acknowledged 是历史命名，
+// 本步保留变量名/读写链路不动，仅在此澄清语义，待历史投影 S1 化 + D2 事件替代 rebase 后另批退场。
 let acknowledgedProjects = new Map<string, CanvasProject>();
-type PendingCanvasMutation = CanvasMutationBatchState & {
-    projectId: string;
-    baseline?: CanvasProject;
-    prepared: CanvasProject;
-    localPrepared?: CanvasProject;
-    rebaseSource?: CanvasProject;
-    editVersions?: Record<string, number>;
-    editSession?: string;
-    createdAt: string;
-};
+// journal 入口类型已按「投递缓冲 / 副本基线」两组拆到 canvas-mutation-journal-shape；
+// 扁平交叉类型保证历史 JSON 形状与序列化字段顺序不变，baseline 组读写一律经该门面。
+type PendingCanvasMutation = PendingCanvasMutationShape<CanvasProject>;
 const pendingCanvasMutations = new Map<string, PendingCanvasMutation>();
 const pendingCanvasMutationKey = "yingce:canvas-mutation-journal";
+// PR189-D2(BC3 改道·存储所有权)：LEGACY 域专有键（pre-D2 原数组格式）。所有权不变式=旧链代码路径只触本键，
+// 配对协议两键（canvas-event-confirm-*，consumer PAIRING 域）旧链永不读写；本键跨标签并发=pre-D2 既有口径，随旧链退役。
 const confirmedCanvasBaselineKey = "yingce:canvas-confirmed-baselines";
 const unbasedProjects = new Set<string>();
 let syncFirstQueuedAt = 0;
@@ -66,6 +87,7 @@ let pendingJournalScope = "";
 let pendingJournalLoaded = false;
 let incrementalSession = false;
 let sessionEpoch = 0;
+let pendingJournalSessionScope: SessionScope | null = null;
 const verifiedProjects = new Set<string>();
 const remoteDeletedProjects = new Set<string>();
 const verifiedAssets = new Set<string>();
@@ -79,14 +101,20 @@ export function remoteUserDataRetryDelay(attempt: number, retryAfterMs = 0) {
     return Math.max(delay, retryAfterMs);
 }
 
-async function loadPendingCanvasMutationJournal(scope = getActiveUserScope()) {
+/**
+ * 会话代次（SessionScope.generation）只做内存内的迟到写回判定，不参与持久化分区。
+ * journal/确认基线必须按 userId 分区：若把 generation 编进键，刷新页面或同账号重登
+ * 会读不到上一会话未提交的草稿，直接丢用户数据。
+ */
+async function loadPendingCanvasMutationJournal(scope = getActiveUserScope(), sessionScope = getActiveSessionScope()) {
     if (pendingJournalLoaded && pendingJournalScope === scope) return;
     pendingJournalScope = scope;
+    pendingJournalSessionScope = sessionScope;
     pendingJournalLoaded = false;
     pendingCanvasMutations.clear();
     const epoch = sessionEpoch;
     const raw = await localForageStorageForScope(scope).getItem(pendingCanvasMutationKey);
-    if (epoch !== sessionEpoch || scope !== getActiveUserScope()) return;
+    if (epoch !== sessionEpoch || scope !== getActiveUserScope() || !isJournalSessionCurrent(sessionScope)) return;
     if (!raw) {
         pendingJournalLoaded = true;
         return;
@@ -97,7 +125,7 @@ async function loadPendingCanvasMutationJournal(scope = getActiveUserScope()) {
         if (!Array.isArray(entries)) throw new Error("画布待同步记录格式无效，已保留原记录");
         for (const entry of entries) {
             if (!(entry?.projectId && entry.request?.mutationId && Array.isArray(entry.request.operations))) throw new Error("画布待同步请求格式无效，已保留原记录");
-            const request = prepareJournalRequestForReplay(entry.request, entry.baseline, entry.prepared);
+            const request = prepareJournalRequestForReplay(entry.request, getMutationBaseline(entry), entry.prepared);
             repaired ||= request !== entry.request;
             pendingCanvasMutations.set(entry.projectId, request === entry.request ? entry : { ...entry, request });
         }
@@ -107,6 +135,15 @@ async function loadPendingCanvasMutationJournal(scope = getActiveUserScope()) {
         pendingJournalLoaded = false;
         throw error;
     }
+}
+
+function isJournalSessionCurrent(sessionScope: SessionScope | null): boolean {
+    if (!sessionScope) return true;
+    return isSessionScopeActive(sessionScope);
+}
+
+function assertJournalSessionCurrent(): void {
+    if (!isJournalSessionCurrent(pendingJournalSessionScope)) throw new StaleSessionScopeError();
 }
 
 /**
@@ -140,7 +177,7 @@ export function repairPendingCanvasMutationRequest(request: CanvasOperationsRequ
                 // 空补丁或空基线必然被服务端拒绝且没有成功回执，沿用原 mutationId 安全重试。
                 // 缺少原快照时不猜测旧值；有效请求不重新生成，以免改变已确认请求的摘要。
                 if (beforeNode && afterNode) {
-                    const diff = diffCanvasObject(beforeNode as unknown as Record<string, unknown>, afterNode as unknown as Record<string, unknown>);
+                    const diff = diffCanvasFields(beforeNode as unknown as Record<string, unknown>, afterNode as unknown as Record<string, unknown>);
                     changed = true;
                     if (!Object.keys(diff.patch).length) return undefined;
                     return { ...operation, patch: diff.patch, before: diff.previous };
@@ -211,11 +248,13 @@ export function prepareJournalRequestForReplay(request: CanvasOperationsRequest,
 
 async function persistPendingCanvasMutationJournal() {
     if (!pendingJournalScope) return;
+    assertJournalSessionCurrent();
     const storage = localForageStorageForScope(pendingJournalScope);
     if (!pendingCanvasMutations.size) {
         await storage.removeItem(pendingCanvasMutationKey);
         return;
     }
+    assertJournalSessionCurrent();
     await storage.setItem(pendingCanvasMutationKey, JSON.stringify([...pendingCanvasMutations.values()]));
 }
 
@@ -224,11 +263,13 @@ function newCanvasMutationId() {
     return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+// PR189-D2(BC3 改道)：恢复 pre-D2 原实现（00bcbb672 对照逐字一致）——LEGACY 域 direct localforage 数组直读+哈希校验失配即弃；
+// 配对有效性只由 PAIRING 域两键判定（与本函数无关）；confirmBaselineAnchor 内存基线仅为 R4 构造 bootstrap 读取。
 async function loadConfirmedCanvasBaselines() {
     const scope = getActiveUserScope();
     const epoch = sessionEpoch;
     const raw = await localForageStorageForScope(scope).getItem(confirmedCanvasBaselineKey);
-    if (!raw || scope !== getActiveUserScope() || epoch !== sessionEpoch) return;
+    if (!raw || scope !== getActiveUserScope() || epoch !== sessionEpoch || !isJournalSessionCurrent(pendingJournalSessionScope)) return;
     let projects: CanvasProject[];
     try {
         const parsed: unknown = JSON.parse(raw);
@@ -249,7 +290,9 @@ async function loadConfirmedCanvasBaselines() {
     }
 }
 
+// PR189-D2(BC3 改道)：恢复 pre-D2 原实现（LEGACY 域 direct 写；无锁环境照旧磁盘闭环=core-recheck 回归面）。
 async function persistConfirmedCanvasBaselines() {
+    assertJournalSessionCurrent();
     await localForageStorageForScope(getActiveUserScope()).setItem(confirmedCanvasBaselineKey, JSON.stringify([...acknowledgedProjects.values()]));
 }
 
@@ -259,11 +302,11 @@ function rebaseCanvas(baseline: CanvasProject | undefined, remote: CanvasProject
     return rebaseCanvasLocalEdits(baseline, remote, local);
 }
 
-export async function initializeRemoteUserDataSession(userId: string) {
+export async function initializeRemoteUserDataSession(userId: string, sessionScope: SessionScope | null = getActiveSessionScope()) {
     await withRemoteUserDataSyncExclusive(async () => {
         resetRemoteUserDataSync();
         activeRemoteUserId = userId;
-        await loadPendingCanvasMutationJournal();
+        await loadPendingCanvasMutationJournal(getActiveUserScope(), sessionScope);
         incrementalSession = true;
         await loadConfirmedCanvasBaselines();
         for (const project of useCanvasStore.getState().projects) {
@@ -272,7 +315,8 @@ export async function initializeRemoteUserDataSession(userId: string) {
             acknowledgedProjects.set(project.id, projected === project ? project : { ...projected, remoteContentHash: await canvasContentHash(projected) });
         }
         for (const pending of pendingCanvasMutations.values()) {
-            if (pending.baseline) acknowledgedProjects.set(pending.projectId, pending.baseline);
+            const pendingBaseline = getMutationBaseline(pending);
+            if (pendingBaseline) acknowledgedProjects.set(pending.projectId, pendingBaseline);
         }
         // 导入等待素材上传时刷新，缓存中已有 assetId，但远端可能尚无记录。
         // 只重放已确认画布基线之后新增、且明确属于该导入节点的素材。
@@ -362,7 +406,7 @@ export async function loadCanvasProjectForEditing(id: string, options: { onLoad?
         let projected = remote;
         if (dirty && !sameCanvasContent(local, remote)) {
             const live = requireUnchangedLocal(local, "画布仍在更新，未确认操作已保留");
-            const baseline = acknowledgedProjects.get(id) ?? pendingCanvasMutations.get(id)?.baseline;
+            const baseline = acknowledgedProjects.get(id) ?? getMutationBaseline(pendingCanvasMutations.get(id));
             let merged: CanvasProject;
             try {
                 if (!baseline) {
@@ -428,9 +472,12 @@ export async function loadCanvasProjectForEditing(id: string, options: { onLoad?
 }
 
 // Project remote changes into the live editor while retaining authored edits.
-const agentCanvasListeners = new Set<(project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent" | "restore") => void>();
+// PR189-D2(BC2)：source union 增 "event"=事件消费驱动的完整规范投影安装（切片 C 页面侧完整字段安装的语义位）；
+// 旧链 "sync"/"agent"/"restore" 三值语义零改动。
+// 第 4 参 changes 仅 source="event" 由 consumer 投影缝透传（本次事件页级 delta）；旧链广播保持三参，不传 delta。
+const agentCanvasListeners = new Set<(project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent" | "restore" | "event", changes?: CanvasChangeSet) => void>();
 
-export function subscribeAgentCanvasRefresh(listener: (project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent" | "restore") => void) {
+export function subscribeAgentCanvasRefresh(listener: (project: CanvasProject, previous: CanvasProject | undefined, source?: "sync" | "agent" | "restore" | "event", changes?: CanvasChangeSet) => void) {
     agentCanvasListeners.add(listener);
     return () => {
         agentCanvasListeners.delete(listener);
@@ -441,15 +488,82 @@ export async function refreshCanvasAfterAgent(id: string, source: "sync" | "agen
     return refreshRemoteCanvas(id, source);
 }
 
-/**
- * Catch up to a committed Agent revision announced over realtime. Revisions the
- * baseline already contains (e.g. applied from SSE patches) cost nothing; newer
- * ones are verified (ETag) and rebased onto local edits, never overwritten.
- */
-export async function applyAgentCanvasChange(current: CanvasProject, event: { revision: number }): Promise<CanvasProject> {
-    if (!Number.isSafeInteger(event.revision) || event.revision <= 0) throw new Error("Agent 画布变更缺少版本");
-    const projected = await refreshRemoteCanvas(current.id, "agent", event.revision);
-    return projected || useCanvasStore.getState().openProject(current.id) || current;
+// PR189-D2(§10 切片 B/§3.2)：画布命令事件追赶入口；挂既有串行独占 tail（与保存/加载防并发写 store），旧链原样保留。
+// 画布删除=既有「云端画布已删除」口径(§6.4/R13)，不清草稿不发明 403 分支；网络/ignored 数据承载失败=保留确认检查点等触发点重试（D2-24 禁止静默已同步）。
+export async function runCanvasEventCatchUp(canvasId: string) {
+    const epoch = sessionEpoch;
+    return withRemoteUserDataSyncExclusive(async () => {
+        // §7 审计点⑥：代次切换=退出而非 throw；会话未就绪不消费（通知排程仅在入口注册后生效）。
+        if (epoch !== sessionEpoch || remoteUserDataPhase !== "ready") return;
+        // PR189-D2(I-3/D2-16)：journal 在飞不跳过消费——他人事件须照常安装推进（交错矩阵 #6），且自身 ACK 依赖事件被消费才能触发
+        // 回执侧收尾（跳过=自锁死）；草稿保护由验收缝 §6.5 三谓词+过渡单点合并承担（wip 草稿的 pending-skip 粗粒度逻辑属 §9 退役对象口径，移除）。
+        try {
+            await consumeCanvasEvents(canvasId, {
+                scope: getActiveUserScope,
+                epochProvider: () => sessionEpoch,
+                // PR189-D2(BC1)：消费侧调度经共用独占 tail（与保存同队）——40ms 合并批/合并续跑不绕过串行队列并发写 store；
+                // 本入口本体已持 tail，内部首轮=直接执行（serialize 只被 consumer 的计时/续跑路径调用=单次入队，无嵌套再入队死锁）。
+                serialize: (task) => withRemoteUserDataSyncExclusive(task),
+                // §5-I-5(D2-16)：ACK 等值命中→原键原体排程保存（服务端回执复核=回执侧收尾），journal 写面零改动；消费端命中不跳过安装。
+                journal: {
+                    inFlightMutationIds: (id) => {
+                        const entry = pendingCanvasMutations.get(id);
+                        return entry ? [entry.request.mutationId, ...(entry.sentMutationIds || [])] : [];
+                    },
+                    onSelfAck: scheduleCanvasSelfWriteAck,
+                },
+                // R1/R2 确认基线锚：contentHash=配对校验；content=P 构造基（确认基线内容，协议层禁止取渲染 store 当前态）。
+                confirmBaselineAnchor: (id) => {
+                    const baseline = acknowledgedProjects.get(id);
+                    return baseline ? { remoteContentHash: baseline.remoteContentHash, content: baseline } : null;
+                },
+                // PR189-D2(A′/D2-29)：权威引导读=R4 基链最后兜底——直调远端项目 API（不读渲染 store、不依赖 acknowledgedProjects
+                // 播种，journal+pendingLocal 提前返回场景依然独立可用）；引导内容经 consumer 侧同一管线（normalize→reference）后作为重建基。
+                bootstrapProject: async (id) => (await getRemoteCanvasProject(id)).project,
+                // §2 条件(b)(c)/§6：验收缝=基线层提交纯远端投影+store 落点（§6.5 谓词为真经既有过渡单点合并保留草稿）+编辑面监听同步。
+                // PR189-D2(BC3 改道)：缝运行于配对锁临界区——严禁调用 PAIRING 域任何持久函数（防嵌套死锁）；LEGACY 域直写
+                // （persistConfirmedCanvasBaselines=旧链 direct localforage，与配对锁域零交集）允许，见缝尾。
+                acceptProjection: async ({ canvasId: id, projected, previous, changes }) => {
+                    if (epoch !== sessionEpoch) return; // PR189-D2(§7⑤)：代次切换防线（consumer 缝后另有哨兵复查；此线阻断旧代写回新会话内存）。
+                    const hash = await canvasContentHash(projected);
+                    if (epoch !== sessionEpoch) return;
+                    // 哈希/等锁期间用户仍可继续编辑；以安装时刻的最新 store 作为草稿输入，避免旧快照覆盖。
+                    const current = useCanvasStore.getState().openProject(id) ?? previous;
+                    const baseline = acknowledgedProjects.get(id);
+                    // §6.5/D2-18 草稿保护谓词（三取或，本缝求值）：journal 有条目 ∨ store≠确认基线（含 debounce 未落盘窗口；
+                    // 基线缺失=无法证明一致，按草稿论——I-1 保守方向）∨ 在途存在（⊆ journal 持有）。
+                    const draftProtected = pendingCanvasMutations.has(id) || Boolean(current && (!baseline || !sameCanvasContent(current, baseline)));
+                    // store 落点：谓词为真→以新基线为 remote 走既有过渡单点合并保留草稿（退役对象复用，§9；baseline 缺省=两方合并先例同口径）；
+                    // 为假→直接安装（视口连续性保留本地值）。基线层与 store 落点分离：基线恒=纯 P，草稿只进 store/journal（三态不混同）。
+                    const storeProject =
+                        draftProtected && current
+                            ? { ...rebaseCanvasLocalEdits(baseline, projected, current), remoteContentHash: hash, viewport: current.viewport }
+                            : { ...projected, remoteContentHash: hash, viewport: current?.viewport ?? projected.viewport };
+                    // PR189-D2(BC2)：consumer 驱动的规范投影安装专用来源；第 4 参透传本次事件页 delta（reset/零事件页为 undefined）。
+                    if (!current || !sameCanvasContent(current, storeProject)) for (const listener of agentCanvasListeners) listener(storeProject, current ?? undefined, "event", changes);
+                    useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === id ? storeProject : item)) }));
+                    await flushCanvasStorePersistence();
+                    if (epoch !== sessionEpoch) return;
+                    // §4：确认基线层（内存）恒提交纯远端投影 P；本地未确认编辑留 journal/pending 层。
+                    acknowledgedProjects.set(id, { ...projected, remoteContentHash: hash });
+                    verifiedProjects.add(id);
+                    unbasedProjects.delete(id);
+                    // PR189-D2(BC3 改道)：LEGACY 域磁盘落写（direct localforage，与 PAIRING 锁域零交集——缝运行于配对锁内
+                    // 不构成嵌套取锁；PAIRING 两键仍只由 consumer 配对提交写）。重载后旧链视图不含本轮消费进度=陈旧方向
+                    // 安全（over-dirty→重放收敛），登记报告待复审。
+                    await persistConfirmedCanvasBaselines();
+                },
+            });
+        } catch (error) {
+            if (epoch !== sessionEpoch) return;
+            if (error instanceof CanvasRemoteDeletedError) {
+                remoteDeletedProjects.add(canvasId);
+                useSyncProgressStore.getState().setProjectProgress(canvasId, { phase: "error", errorKind: "conflict", pendingChanges: 0, message: "云端画布已删除，无法保存" });
+                return;
+            }
+            console.warn("画布事件追赶失败，保留确认检查点等待下次触发", error);
+        }
+    });
 }
 
 async function refreshRemoteCanvas(id: string, source: "sync" | "agent" | "restore", minRevision?: number) {
@@ -700,7 +814,7 @@ export async function syncRemoteUserData(userId?: string | null) {
                     pendingCanvasMutations.set(local.id, {
                         projectId: local.id,
                         request: { mutationId: newCanvasMutationId(), ...(baseline ? { baseRevision: baseline.revision } : {}), operations },
-                        baseline,
+                        ...baselineCopy({ baseline }),
                         prepared: local,
                         localPrepared: local,
                         createdAt: new Date().toISOString(),
@@ -797,6 +911,8 @@ export function installRemoteUserDataAutoSync() {
 
 export function resetRemoteUserDataSync() {
     sessionEpoch += 1;
+    // PR189-D2(§7 审计点⑥)：中止在途画布事件追赶并注销消费上下文；确认水位持久值按 scope 隔离不受影响。
+    disposeCanvasEventCatchUps();
     // Old operations retain their epoch guards, but must never hold the next
     // account behind a stalled IndexedDB/network promise.
     remoteOperationTail = Promise.resolve();
@@ -1145,32 +1261,6 @@ function canvasOperationValueEqual(left: unknown, right: unknown) {
     return canonicalize(left) === canonicalize(right);
 }
 
-function diffCanvasObject(before: Record<string, unknown>, after: Record<string, unknown>, prefix = "") {
-    const patch: Record<string, unknown> = {};
-    const previous: Record<string, unknown> = {};
-    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
-    for (const key of keys) {
-        const path = prefix ? `${prefix}.${key}` : key;
-        const hasBefore = Object.prototype.hasOwnProperty.call(before, key);
-        const hasAfter = Object.prototype.hasOwnProperty.call(after, key);
-        const oldValue = before[key];
-        const newValue = after[key];
-        if (oldValue === undefined && newValue === undefined) continue;
-        if (hasBefore && hasAfter && oldValue && newValue && typeof oldValue === "object" && typeof newValue === "object" && !Array.isArray(oldValue) && !Array.isArray(newValue)) {
-            const nested = diffCanvasObject(oldValue as Record<string, unknown>, newValue as Record<string, unknown>, path);
-            Object.assign(patch, nested.patch);
-            Object.assign(previous, nested.previous);
-            continue;
-        }
-        // undefined 在对象 JSON 中会被丢弃，导致 before 或 patch 为空。
-        // 服务端用 null 表示不存在/删除；缺省字段与 undefined 之间不需要发送修改。
-        if (canvasOperationValueEqual(canvasOperationValue(oldValue), canvasOperationValue(newValue))) continue;
-        previous[path] = canvasOperationValue(oldValue);
-        patch[path] = canvasOperationValue(newValue);
-    }
-    return { patch, previous };
-}
-
 function canvasOperationValue(value: unknown) {
     return value === undefined ? null : value;
 }
@@ -1219,7 +1309,7 @@ export function buildCanvasOperations(base: CanvasProject | undefined, next: Can
             operations.push({ type: "create_node", node });
             continue;
         }
-        const diff = diffCanvasObject(previous as unknown as Record<string, unknown>, node as unknown as Record<string, unknown>);
+        const diff = diffCanvasFields(previous as unknown as Record<string, unknown>, node as unknown as Record<string, unknown>);
         if (Object.keys(diff.patch).length) {
             const taskTime = diff.patch["metadata.taskUpdatedAt"];
             const taskId = previous.metadata?.taskId;
@@ -1272,6 +1362,34 @@ class CanvasMutationRejectedError extends Error {
     }
 }
 
+/**
+ * W1(E-A)：与 consumer 的 onSelfAck 同一收尾动作（排程既有回执复核/保存），
+ * 只由「operationId 等值 + 确认基线 epoch 等值」的证据触发。
+ * 不安装 receipt.changes、不触碰 store/acknowledgedProjects/确认检查点两键、不伪造时间戳或水位。
+ */
+function scheduleCanvasSelfWriteAck(_canvasId: string, _matchedOperationIds: readonly string[]) {
+    scheduleRemoteUserDataSync();
+}
+
+/**
+ * receipt → 自写 ACK 等值证据的可测缝（同步、零 store 写入）。
+ * 命中返回 true 并只回调 onSelfAck；null/错 id/异 epoch 一律返回 false，退回事件页 ACK。
+ * 排程保存前 assertSession：切号/超时后的迟到回执不写旧代内存。
+ */
+export function acknowledgeCanvasWriteReceipt(
+    canvasId: string,
+    receipt: CanvasEventDto | null | undefined,
+    knownMutationIds: readonly string[],
+    deps: { assertSession: () => void; baselineDocumentEpoch?: string; onSelfAck: (canvasId: string, matchedOperationIds: readonly string[]) => void },
+): boolean {
+    if (!receipt) return false;
+    const matched = matchCanvasReceiptSelfAck(receipt, knownMutationIds, deps.baselineDocumentEpoch);
+    if (!matched) return false;
+    deps.assertSession();
+    deps.onSelfAck(canvasId, [matched]);
+    return true;
+}
+
 async function submitPendingCanvasMutation(entry: PendingCanvasMutation) {
     try {
         return await submitCanvasMutation(entry);
@@ -1292,16 +1410,19 @@ async function submitCanvasMutation(entry: PendingCanvasMutation) {
         assertSession,
         newId: newCanvasMutationId,
         send: async (request) => {
+            // PR189-D2(§5)：多批提交每批 mutationId 不同；发送时登记本批 id 供追赶 ACK 等值匹配（回执路径为准，不改 id 纪律不变）。
+            entry.sentMutationIds = [...new Set([...(entry.sentMutationIds || []), request.mutationId])];
+            const knownMutationIds = [...new Set([request.mutationId, ...(entry.sentMutationIds || [])])];
             try {
-                return await applyCanvasOperationsReplayingConcurrentWrites(entry.projectId, request, assertSession);
+                return await applyCanvasOperationsReplayingConcurrentWrites(entry.projectId, request, assertSession, knownMutationIds, scheduleCanvasSelfWriteAck);
             } catch (error) {
                 assertSession();
                 // Only an explicit rejection permits a new request ID/body.
                 if (!(error instanceof ApiError) || error.status !== 409 || error.reason !== "canvas_field_conflict") throw error;
-                const candidate = repairPendingCanvasMutationRequest(request, entry.baseline, entry.prepared);
+                const candidate = repairPendingCanvasMutationRequest(request, getMutationBaseline(entry), entry.prepared);
                 const baseRepaired = candidate !== request ? candidate : undefined;
-                const repaired = repairLegacyTaskIdFence(baseRepaired ?? request, entry.baseline, entry.prepared) ?? baseRepaired;
-                const fenced = fenceRejectedTaskTimestampMutation(repaired ?? request, entry.baseline, entry.prepared) ?? repaired;
+                const repaired = repairLegacyTaskIdFence(baseRepaired ?? request, getMutationBaseline(entry), entry.prepared) ?? baseRepaired;
+                const fenced = fenceRejectedTaskTimestampMutation(repaired ?? request, getMutationBaseline(entry), entry.prepared) ?? repaired;
                 if (!fenced) throw error;
                 entry.request = { ...fenced, mutationId: newCanvasMutationId() };
                 try {
@@ -1311,7 +1432,7 @@ async function submitCanvasMutation(entry: PendingCanvasMutation) {
                     throw storageError;
                 }
                 assertSession();
-                return applyCanvasOperationsReplayingConcurrentWrites(entry.projectId, entry.request, assertSession);
+                return applyCanvasOperationsReplayingConcurrentWrites(entry.projectId, entry.request, assertSession, [entry.request.mutationId, ...(entry.sentMutationIds || [])], scheduleCanvasSelfWriteAck);
             }
         },
     });
@@ -1321,10 +1442,29 @@ const CANVAS_CONCURRENT_WRITE_REPLAY_DELAYS_MS = [250, 600, 1200];
 
 // canvas_concurrent_write 表示事务已回滚、写入身份未被占用：按原 mutationId 和原请求体短暂重放，
 // 不重建基线，也不把这种瞬时并发上报成画布冲突。
-async function applyCanvasOperationsReplayingConcurrentWrites(projectId: string, request: CanvasOperationsRequest, assertSession: () => void) {
+async function applyCanvasOperationsReplayingConcurrentWrites(
+    projectId: string,
+    request: CanvasOperationsRequest,
+    assertSession: () => void,
+    knownMutationIds: readonly string[],
+    onSelfAck: (canvasId: string, matchedOperationIds: readonly string[]) => void,
+) {
     for (let attempt = 0; ; attempt++) {
         try {
-            return await applyRemoteCanvasOperations(projectId, request);
+            const response = await applyRemoteCanvasOperations(projectId, request);
+            assertSession();
+            if (response.receipt) {
+                let baselineDocumentEpoch: string | undefined;
+                try {
+                    baselineDocumentEpoch = (await readCanvasEventConfirmCheckpoint(projectId))?.documentEpoch;
+                } catch {
+                    // 检查点不可读=无法证明同 epoch：保守退回事件页 ACK，不据 receipt 收尾、不伪造水位。
+                    return response;
+                }
+                assertSession();
+                acknowledgeCanvasWriteReceipt(projectId, response.receipt, knownMutationIds, { assertSession, baselineDocumentEpoch, onSelfAck });
+            }
+            return response;
         } catch (error) {
             if (!(error instanceof ApiError) || error.reason !== "canvas_concurrent_write" || attempt >= CANVAS_CONCURRENT_WRITE_REPLAY_DELAYS_MS.length) throw error;
             await new Promise((resolve) => setTimeout(resolve, CANVAS_CONCURRENT_WRITE_REPLAY_DELAYS_MS[attempt]));
@@ -1388,7 +1528,7 @@ async function reconcileCanvasLocalEdits(id: string, rejected?: PendingCanvasMut
     ensureSession();
     const local = useCanvasStore.getState().openProject(id);
     if (!local) throw new Error("画布已关闭");
-    const baseline = rejected?.baseline ?? acknowledgedProjects.get(id);
+    const baseline = getMutationBaseline(rejected) ?? acknowledgedProjects.get(id);
     let project = { ...rebaseCanvasLocalEdits(baseline, remote, local), remoteContentHash: hash };
     const acknowledged = { ...remote, remoteContentHash: hash };
     // A known rollback permits a replacement, but never an empty journal gap:
@@ -1401,12 +1541,10 @@ async function reconcileCanvasLocalEdits(id: string, rejected?: PendingCanvasMut
         const replacement: PendingCanvasMutation = {
             projectId: id,
             request: { mutationId: newCanvasMutationId(), baseRevision: remote.revision, operations: buildCanvasOperations(acknowledged, prepared) },
-            baseline: acknowledged,
+            ...baselineCopy({ baseline: acknowledged }),
             prepared,
             localPrepared: project,
-            rebaseSource: local,
-            editVersions,
-            editSession: canvasEditLeases.session(),
+            ...baselineCopy({ rebaseSource: local, editVersions, editSession: canvasEditLeases.session() }),
             createdAt: new Date().toISOString(),
         };
         pendingCanvasMutations.set(id, replacement);
@@ -1650,11 +1788,12 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
             let current = useCanvasStore.getState().openProject(source.id);
             if (!current) throw new Error("画布已关闭，停止提交操作");
             const staged = pendingCanvasMutations.get(source.id);
-            if (staged?.rebaseSource && staged.localPrepared?.remoteContentHash && current.remoteContentHash !== staged.localPrepared.remoteContentHash) {
+            const stagedRebaseSource = getMutationRebaseSource(staged);
+            if (staged && stagedRebaseSource && staged.localPrepared?.remoteContentHash && current.remoteContentHash !== staged.localPrepared.remoteContentHash) {
                 // The replacement journal commits before the projected cache.
                 // A reload in that gap still has the pre-merge draft. Reapply
                 // its staged projection once, preserving later local input.
-                const projected = rebaseCanvasLocalEdits(staged.rebaseSource, staged.localPrepared, current);
+                const projected = rebaseCanvasLocalEdits(stagedRebaseSource, staged.localPrepared, current);
                 for (const listener of agentCanvasListeners) listener(projected, current, "sync");
                 useCanvasStore.setState((state) => ({ projects: state.projects.map((item) => (item.id === source.id ? projected : item)) }));
                 await flushCanvasStorePersistence();
@@ -1674,9 +1813,9 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
             let savedRevision: number | undefined;
             let remoteSnapshot: CanvasProject | undefined;
             if (pendingJournal) {
-                acknowledgedEditVersions = pendingJournal.editSession === canvasEditLeases.session() ? pendingJournal.editVersions || {} : {};
+                acknowledgedEditVersions = getMutationEditVersions(pendingJournal, canvasEditLeases.session());
                 preparedForMutation = pendingJournal.localPrepared ?? (sameCanvasContent(prepared, pendingJournal.prepared) ? current : pendingJournal.prepared);
-                const repairedRequest = prepareJournalRequestForReplay(pendingJournal.request, pendingJournal.baseline, pendingJournal.prepared);
+                const repairedRequest = prepareJournalRequestForReplay(pendingJournal.request, getMutationBaseline(pendingJournal), pendingJournal.prepared);
                 if (repairedRequest !== pendingJournal.request) {
                     pendingJournal.request = repairedRequest;
                     await persistPendingCanvasMutationJournal();
@@ -1686,7 +1825,7 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
                 if (pendingJournal.request.operations.length) {
                     const ids = new Set([...pendingJournal.request.operations, ...(pendingJournal.remainingOperations || [])].flatMap((operation) => (operation.type === "create_node" ? [operation.node.id] : "id" in operation ? [operation.id] : [])));
                     const ownedVersions = canvasEditLeases.versions(source.id);
-                    if (pendingJournal.editSession !== canvasEditLeases.session()) {
+                    if (getMutationEditSession(pendingJournal) !== canvasEditLeases.session()) {
                         acknowledgedEditVersions = Object.fromEntries((pendingJournal.request.editProofs || []).filter((proof) => ids.has(proof.nodeId) && !(proof.nodeId in ownedVersions)).map((proof) => [proof.nodeId, 1]));
                     }
                     const proofs = await canvasEditLeases.proofs(source.id, ids, pendingJournal.request.editProofs);
@@ -1699,7 +1838,7 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
                     const response = await submitPendingCanvasMutation(pendingJournal);
                     requireCurrentSession();
                     savedRevision = Number(response.project.revision);
-                    const expectedRevision = (pendingJournal.baseline?.revision ?? 0) + 1;
+                    const expectedRevision = (getMutationBaseline(pendingJournal)?.revision ?? 0) + 1;
                     if (Number.isSafeInteger(savedRevision) && savedRevision === expectedRevision) {
                         remoteSnapshot = projectCanvasReferenceConnections({
                             ...pendingJournal.prepared,
@@ -1731,7 +1870,15 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
                         request.editProofs = await canvasEditLeases.proofs(source.id, ids);
                     }
                     requireCurrentSession();
-                    const entry: PendingCanvasMutation = { projectId: source.id, request, baseline: base, prepared, localPrepared: current, editVersions, editSession: canvasEditLeases.session(), createdAt: new Date().toISOString() };
+                    const entry: PendingCanvasMutation = {
+                        projectId: source.id,
+                        request,
+                        ...baselineCopy({ baseline: base }),
+                        prepared,
+                        localPrepared: current,
+                        ...baselineCopy({ editVersions, editSession: canvasEditLeases.session() }),
+                        createdAt: new Date().toISOString(),
+                    };
                     pendingCanvasMutations.set(source.id, entry);
                     await persistPendingCanvasMutationJournal();
                     requireCurrentSession();

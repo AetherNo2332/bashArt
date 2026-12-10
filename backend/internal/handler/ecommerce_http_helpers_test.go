@@ -1,19 +1,22 @@
 package handler
 
 import (
-	"github.com/gin-gonic/gin"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
+	"yingce/backend/internal/skills"
 )
 
 func newGitHubSkillHTTPTest(t *testing.T) (*gin.Engine, *gorm.DB, string) {
@@ -38,10 +41,12 @@ func newGitHubSkillHTTPTest(t *testing.T) (*gin.Engine, *gorm.DB, string) {
 	if err := db.Create(&model.AuthSession{ID: "github-session", UserID: "github-owner", TokenHash: auth.HashToken("github-test-token"), ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), dir)
+	svc := bootstrap.New(repository.New(db), dir)
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
 	t.Cleanup(func() { _ = svc.Close() })
 	router := gin.New()
-	RegisterSkillRoutes(router.Group("/api"), svc)
+	catalog := skills.New(svc.HostRepository(), dir, nil)
+	RegisterSkillRoutes(router.Group("/api"), svc, catalog, catalog)
 	return router, db, dir
 }
 

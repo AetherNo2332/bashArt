@@ -7,7 +7,6 @@ import (
 
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -20,8 +19,7 @@ func TestEnsureBuiltinWorkbenchCatalogStartupWiring(t *testing.T) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
-	if err := ensureBuiltinWorkbenchCatalog(svc); err != nil {
+	if err := ensureBuiltinWorkbenchCatalog(repository.New(db)); err != nil {
 		t.Fatal(err)
 	}
 	tools, err := repository.New(db).WorkbenchTools("image", true)

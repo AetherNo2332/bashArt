@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"strconv"
+	"strings"
 )
 
 // gormWriteMethods are the GORM APIs that change stored rows or execute
@@ -24,7 +26,7 @@ var gormWriteMethods = map[string]bool{
 // GORM writes. Model files may declare structs, tags and read-only hooks; the
 // persistence itself belongs to internal/database or internal/repository.
 func (s *scanner) modelWriteFindings(src *source) []Finding {
-	if layerOf(src.path) != "model" {
+	if layerOf(src.path) != "model" && !isCmdServerSource(src.path) {
 		return nil
 	}
 	aliases, dotImported := gormImports(src)
@@ -239,13 +241,20 @@ func (s *scanner) gormWriteFindings(src *source, node ast.Node, handles, fields,
 			if !isGormValue(selector.X, handles, fields, aliases, dotImported) {
 				return true
 			}
+			if isCmdServerHealthPing(src.path, selector.Sel.Name, typed) {
+				return true
+			}
 			line := s.fset.Position(typed.Pos()).Line
+			area := "internal/model"
+			if isCmdServerSource(src.path) {
+				area = "cmd/server"
+			}
 			findings = append(findings, Finding{
 				ID:     fmt.Sprintf("%s:%d:model_gorm_write", src.path, line),
 				Rule:   "model_gorm_write",
 				Value:  1,
 				Limit:  0,
-				Detail: fmt.Sprintf("%s calls GORM %s; move persistence out of internal/model into internal/database or internal/repository", site(src.path, line), selector.Sel.Name),
+				Detail: fmt.Sprintf("%s calls GORM %s; move persistence out of %s into internal/database or internal/repository", site(src.path, line), selector.Sel.Name, area),
 			})
 		}
 		return true
@@ -255,6 +264,18 @@ func (s *scanner) gormWriteFindings(src *source, node ast.Node, handles, fields,
 
 func site(path string, line int) string {
 	return fmt.Sprintf("%s:%d", path, line)
+}
+
+func isCmdServerHealthPing(rel, method string, call *ast.CallExpr) bool {
+	if !isCmdServerSource(rel) || method != "Exec" || len(call.Args) != 1 {
+		return false
+	}
+	lit, ok := call.Args[0].(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return false
+	}
+	query, err := strconv.Unquote(lit.Value)
+	return err == nil && strings.EqualFold(strings.TrimSpace(query), "SELECT 1")
 }
 
 func isGormHandleType(expr ast.Expr, aliases map[string]bool, dotImported bool) bool {

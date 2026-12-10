@@ -3,12 +3,13 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/skills"
 )
 
-func registerAdminSkillCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAdminSkillCatalogRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AdminSkillsPort) {
 	r.GET("/admin/skills", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -18,7 +19,7 @@ func registerAdminSkillCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		list, err := svc.AdminSkills(user, service.AdminSkillListRequest{
+		list, err := svc.AdminSkills(user, skills.AdminSkillListRequest{
 			Page: page, PageSize: pageSize, Keyword: c.Query("keyword"), Status: c.Query("status"), SourceType: c.Query("sourceType"), Tag: c.Query("tag"),
 		})
 		if err != nil {
@@ -30,7 +31,7 @@ func registerAdminSkillCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.GET("/admin/skills/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -45,15 +46,15 @@ func registerAdminSkillCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.PUT("/admin/skills/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.AdminSkillInfoRequest
+		var req skills.AdminSkillInfoRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			failService(c, service.BadAuthRequest("技能信息格式无效"))
+			failService(c, kernel.BadAuthRequest("技能信息格式无效"))
 			return
 		}
 		skill, err := svc.AdminUpdateSkillInfo(user, c.Param("id"), req)
@@ -65,7 +66,7 @@ func registerAdminSkillCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.PATCH("/admin/skills/:id/status", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -75,7 +76,7 @@ func registerAdminSkillCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			Enabled *bool `json:"enabled"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil || req.Enabled == nil {
-			failService(c, service.BadAuthRequest("请指定 enabled"))
+			failService(c, kernel.BadAuthRequest("请指定 enabled"))
 			return
 		}
 		skill, err := svc.AdminSetSkillEnabled(user, c.Param("id"), *req.Enabled)
@@ -87,7 +88,7 @@ func registerAdminSkillCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.DELETE("/admin/skills/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return

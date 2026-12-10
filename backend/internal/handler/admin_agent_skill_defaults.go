@@ -8,14 +8,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterAdminAgentSkillDefaultsRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAdminAgentSkillDefaultsRoutes(r *gin.RouterGroup, svc AgentSkillsHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
 	r.GET("/admin/agent/skill-defaults", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		view, err := svc.AdminAgentSkillDefaults(user)
+		view, err := svc.AdminAgentSkillDefaultsRaw(user)
 		if err != nil {
 			failService(c, err)
 			return
@@ -27,7 +29,11 @@ func RegisterAdminAgentSkillDefaultsRoutes(r *gin.RouterGroup, svc *service.Serv
 	})
 }
 
-func saveAgentSkillDefaults(c *gin.Context, svc *service.Service) {
+func saveAgentSkillDefaults(c *gin.Context, svc AgentSkillsHTTPPort) {
+	if err := step14PortError(svc); err != nil {
+		failService(c, err)
+		return
+	}
 	user, err := currentUser(c, svc)
 	if err != nil {
 		failService(c, err)

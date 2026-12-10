@@ -1,4 +1,5 @@
-import { buildNodeGenerationContext, type NodeGenerationContext } from "@/components/canvas/canvas-node-generation";
+import { buildNodeGenerationContext } from "@/lib/canvas/canvas-generation-contract";
+import type { NodeGenerationContext } from "@/types/canvas";
 import { canvasGenerationInputPrompt } from "@/lib/canvas/canvas-generation-input-prompt";
 import { nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
 import type { Asset } from "@/stores/use-asset-store";

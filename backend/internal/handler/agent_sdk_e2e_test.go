@@ -25,6 +25,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
@@ -83,7 +84,8 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "sdk-canvas", UserID: "sdk-user", Title: "SDK canvas"}, `{"referenceFieldsVersion":1,"nodes":[{"id":"cat","type":"image","title":"SDK image","position":{"x":200,"y":200},"width":240,"height":240,"metadata":{"status":"success","storageKey":"resource:sdk-image"}},{"id":"sdk-board","type":"script","title":"SDK storyboard","position":{"x":450,"y":140},"width":650,"height":480,"metadata":{"storyboardShotCount":"3","storyboardShotDuration":"10","storyboard":{"rows":[{"id":"sdk-locked","shotNumber":1,"durationSeconds":10,"plotDescription":"SDK_LOCKED_SHOT","locked":true},{"id":"sdk-media-row","shotNumber":2,"durationSeconds":5,"plotDescription":"SDK_OLD_SHOT","imageNodeId":"cat"}],"referenceNodeIds":[]}}}],"connections":[],"chatSessions":[],"activeChatId":null,"previsScenes":[],"viewport":{"x":0,"y":0,"k":1}}`)
 	dataDir := t.TempDir()
 	agentSDKSeedImage(t, db, dataDir)
-	svc := service.New(repository.New(db), dataDir)
+	svc := bootstrap.New(repository.New(db), dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	agentSDKSeedIsolation(t, db, svc)
 	if agentContextCaptureEnabled() || agentContextServeEnabled() {
 		if _, err := svc.UpdateAgentWorkspace("sdk-user", "sdk-canvas", 0, "CAPTURE_CANVAS_RULE_MARKER"); err != nil {
@@ -91,13 +93,13 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		}
 	}
 	if agentContextCaptureEnabled() || agentContextServeEnabled() {
-		seedAgentSDKScopedSkills(t, svc)
+		seedAgentSDKScopedSkills(t, svc, testCanvasAPIPorts(t, db, svc, dataDir).Skills)
 	}
 	if agentContextServeEnabled() {
 		seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "sdk-canvas-two", UserID: "sdk-user", Title: "SDK canvas two"}, `{"referenceFieldsVersion":1,"nodes":[{"id":"two-text","type":"text","title":"第二张画布","metadata":{"content":"SECOND_CANVAS"}}],"connections":[],"chatSessions":[],"activeChatId":null,"previsScenes":[],"viewport":{"x":0,"y":0,"k":1}}`)
 	}
 	previous := runtimeService
-	ConfigureRuntime(svc)
+	ConfigureRuntime(svc.Platform())
 	t.Cleanup(func() { runtimeService = previous })
 	svc.StartWorker()
 	t.Cleanup(func() {
@@ -119,8 +121,8 @@ func TestAgentSDKRealHTTPWorkerRestart(t *testing.T) {
 		}
 		c.Next()
 	})
-	RegisterCanvasAPI(router.Group("/api"), svc)
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterCanvasAPI(router.Group("/api"), testCanvasAPIPorts(t, db, svc, dataDir))
+	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	if browserScript := os.Getenv("AGENT_SDK_BROWSER_SCRIPT"); browserScript != "" {
 		runAgentSDKBrowserSmoke(t, bun, node, agentDir, browserScript, router)
 		if pixels.Load() != 1 || leaks.Load() != 0 {
@@ -410,7 +412,7 @@ func agentSDKSeedImage(t *testing.T, db *gorm.DB, dir string) {
 	}
 }
 
-func agentSDKSeedIsolation(t *testing.T, db *gorm.DB, svc *service.Service) {
+func agentSDKSeedIsolation(t *testing.T, db *gorm.DB, svc *bootstrap.Host) {
 	t.Helper()
 	for userIndex, userID := range []string{"sdk-user", "sdk-user-two"} {
 		preference := []string{"ja-JP", "en-US"}[userIndex]

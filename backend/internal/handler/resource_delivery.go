@@ -5,31 +5,70 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
+	"time"
+	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/assets"
-	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
 
-func resourceAccessOptions(c *gin.Context) service.ResourceAccessOptions {
+func resourceAccessOptions(c *gin.Context) assets.AccessOptions {
 	purpose := assets.AccessPurpose(strings.TrimSpace(c.Query("purpose")))
 	if purpose == "" && c.Query("download") == "1" {
 		purpose = assets.PurposeDownload
 	}
 	variant := assets.ResourceVariant(strings.TrimSpace(c.Query("variant")))
-	return service.ResourceAccessOptions{
+	return assets.AccessOptions{
 		Purpose:      purpose,
 		Variant:      variant,
 		DescribeOnly: c.Query("access") == "1",
+		Session:      sessionCookie(c),
 	}
 }
 
+func sameSiteResourceRequest(r *http.Request) bool {
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		return false
+	}
+	raw := r.Referer()
+	if raw == "" {
+		return true
+	}
+	referer, err := url.Parse(raw)
+	return err == nil && (referer.Scheme == "http" || referer.Scheme == "https") &&
+		referer.User == nil && strings.EqualFold(referer.Host, r.Host)
+}
+
+func authorizeResourceFileLink(c *gin.Context, svc ResourceLinkPort, options *assets.AccessOptions) error {
+	if !sameSiteResourceRequest(c.Request) {
+		return kernel.Forbidden("禁止跨站读取资源")
+	}
+	expires, signature := c.Query("expires"), c.Query("signature")
+	if expires == "" && signature == "" {
+		return nil
+	}
+	if arkPortMissing(svc) {
+		return step13Unavailable()
+	}
+	if err := svc.VerifySessionResourceAccess(c.Param("id"), expires, signature, *options); err != nil {
+		return err
+	}
+	seconds, err := strconv.ParseInt(expires, 10, 64)
+	if err != nil {
+		return kernel.Forbidden("资源访问链接无效")
+	}
+	options.ExpiresAt = time.Unix(seconds, 0)
+	return nil
+}
+
 // serveResourceDelivery is the only HTTP byte/redirect executor. Authorization and
-// delivery selection happen in app; this function only applies the already-resolved
+// delivery selection happen in the domain; this function only applies the already-resolved
 // contract to an HTTP response.
-func serveResourceDelivery(c *gin.Context, delivery *service.ResourceDelivery, cacheControl string, disposition string) {
+func serveResourceDelivery(c *gin.Context, delivery *assets.ResourceDelivery, cacheControl string, disposition string) {
 	if delivery == nil || delivery.Access == nil {
 		fail(c, http.StatusServiceUnavailable, fmt.Errorf("资源分发结果无效"))
 		return

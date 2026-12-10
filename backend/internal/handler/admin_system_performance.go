@@ -8,14 +8,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterAdminSystemPerformanceRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAdminSystemPerformanceRoutes(r *gin.RouterGroup, svc PerformanceHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
 	r.GET("/admin/system-performance", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		result, err := svc.AdminSystemPerformance(c.Request.Context(), actor)
+		result, err := svc.AdminSystemPerformanceRaw(c.Request.Context(), actor)
 		if err != nil {
 			failService(c, err)
 			return
@@ -35,7 +37,7 @@ func RegisterAdminSystemPerformanceRoutes(r *gin.RouterGroup, svc *service.Servi
 			failService(c, service.BadAuthRequest("缓存清理请求无效"))
 			return
 		}
-		result, err := svc.ClearAdminRuntimeCache(c.Request.Context(), actor, request)
+		result, err := svc.ClearAdminRuntimeCacheRaw(c.Request.Context(), actor, request)
 		if err != nil {
 			failService(c, err)
 			return

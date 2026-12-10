@@ -1,18 +1,21 @@
 package handler
 
 import (
-	"github.com/gin-gonic/gin"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
+	"yingce/backend/internal/skills"
 )
 
 func TestSkillCurationHTTP(t *testing.T) {
@@ -36,7 +39,12 @@ func TestSkillCurationHTTP(t *testing.T) {
 		db.Create(&model.AuthSession{ID: string(role), UserID: string(role), TokenHash: auth.HashToken("test-token"), ExpiresAt: time.Now().Add(time.Hour)})
 	}
 	router := gin.New()
-	RegisterSkillRoutes(router.Group("/api"), service.New(repository.New(db), t.TempDir()))
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	installStep16IdentityFixture(t, svc.HostRepository(), svc)
+	t.Cleanup(func() { _ = svc.Close() })
+	catalog := skills.New(svc.HostRepository(), dataDir, nil)
+	RegisterSkillRoutes(router.Group("/api"), svc, catalog, catalog)
 	for _, tc := range []struct {
 		role, method, path, body string
 		status                   int

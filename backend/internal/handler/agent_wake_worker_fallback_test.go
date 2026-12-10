@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -37,7 +38,9 @@ func TestAgentWakePostgresWorkerClaimsDuringFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := repository.New(db)
-	svc := service.New(repo, t.TempDir())
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repo, dataDir)
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
 	svc.StartWorker()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -80,7 +83,7 @@ func TestAgentWakePostgresWorkerClaimsDuringFallback(t *testing.T) {
 			claimOnce.Do(func() { close(firstClaim) })
 		}
 	})
-	RegisterInternalAgentRoutes(router, svc)
+	RegisterInternalAgentRoutes(router, internalAgentTestPorts(svc))
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	_, _, ready, _ := svc.AgentWakeSubscription("fallback-user")
@@ -127,7 +130,7 @@ func TestAgentWakePostgresWorkerClaimsDuringFallback(t *testing.T) {
 	started := time.Now()
 	request := service.CloudAgentRequest{CanvasID: "fallback-canvas", Prompt: "Reply with one sentence.", Model: "text-e2e", ChannelID: "sdk-text", ChannelModelKey: "text-e2e", PermissionMode: "auto", ContextScope: []string{"canvas"}, IdempotencyKey: "worker-disconnect-fallback"}
 	request.Budget.MaxCredits = 1
-	run, err := svc.CreateCloudAgentRun("fallback-user", request, "")
+	run, err := svc.CreateCloudAgentRun(context.Background(), "fallback-user", request, "")
 	if err != nil {
 		t.Fatal(err)
 	}

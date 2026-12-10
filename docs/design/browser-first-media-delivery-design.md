@@ -5,6 +5,9 @@
 > 前置：`docs/design/desktop-media-residency.md`（降压分析，已从 shortplay 分支回迁）、`canvas-structured-source-cutover-plan.md`（R1–R4 字段行真相源，裁决已定但代码未落地）。  
 > 证据：2026-12-05 四路只读子 agent 当前工作树取证；未改生产代码、未提交、未 push。
 
+> **2026-12-08 口径修订（裁决更新，以此为准）**：本文是设计取证与原始裁决，保留不改。① 验收口径修订为 **「direct 分支零字节 + store 分支明确标注」**（原「默认态全量零字节」因 CORS / 鉴权两道卡点不可达；TTL 不再是卡点，后端兜底为长期存储）。② 新增「指针 = 签过名的 media 内容」三态模型（纯前端 / 后端兜底 / 已清理）。③ **§3.3 / §5 裁决 3 的「24h 缓冲、不计配额、到期自动删」作废**——后端兜底改为长期存储、不限时间、计入用户配额，且必须消费/扩充现成能力包（`storeResourceWithWriter` / `storage` / `upload_quota` / `resource_delete` / `assets.ResolveAccess` + 307），不自造媒体存储实现。执行排期、现状基线与验收清单见 `docs/design/browser-first-media-execution-plan-2026-12-08.md`。
+> **口径对齐（2026-12-07 审计 §12 / 12-08 设计，仅针对 app 组合根表述）**：本文 2026-12-05 原文中的「app 组合根之一 / 复合根之一」为历史快照；现行唯一组合根是 `cmd/server`，`internal/app` 是迁移债务容器、终态清零，媒体决策收口到 `assets` 门面并由业务包直接消费（见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）。其余裁决与证据保留。
+
 ---
 
 ## 0. 结论先行
@@ -18,7 +21,7 @@
 | **云同步 opt-in** | 服务端/OSS 是否保存字节副本取决于用户是否开启"同步到云端"；**只有开启同步的媒体才计入用户服务端存储配额**                         |
 | **隐身目标降级**     | "常规查看（前端持久化层）看不到上游域名"成立；"DevTools 网络面板完全看不到"不成立，不作验收标准                             |
 | **上游域名只暴露一次**  | 前端最终只看到"取完后"的链接（本地 storage / 服务器 / 用户 OSS / 项目 CDN）；上游 model 明文 URL 只在摄取那次网络请求出现，不写画布/任务结果/持久化层 |
-| **媒体服务模块标准化** | 作为 app 组合根之一纳入统一模块边界，梳理清与【项目 OSS / 用户 OSS / 项目 CDN / 上游 model URL】四类出口关系；复用 `assets` + `storage` 现成域，不新增大 service |
+| **媒体服务模块标准化** | 作为统一模块边界纳入（2026-12-05 原文为「app 组合根之一」，历史快照；现行唯一组合根在 `cmd/server`，app 终态清零），梳理清与【项目 OSS / 用户 OSS / 项目 CDN / 上游 model URL】四类出口关系；复用 `assets` + `storage` 现成域，不新增大 service |
 | **触点扫描 + 门面消费 + 架构首位** | 脚本盘点当前所有媒体触点；后续统一消费媒体模块门面、禁止各处自行写实现；在架构守卫里登记为首位保护对象（绕过门面即 CI 失败），沿用 `capability-facade` 既有机制（§2.6） |
 | **Wails 不纳入**  | 防误删的"落盘到用户文件夹"方案本次只作为浏览器能力评估，桌面壳另案                                                 |
 
@@ -129,7 +132,9 @@
 
 ## 2.5 统一媒体模块边界（复合根之一）
 
-用户裁决：多媒体相关服务作为 app 组合根之一，模块化标准化，梳理清与四类出口的关系。**不新增包罗万象的大 service**——项目已有三个现成归属点，缺的是把它们串成单一决策入口。
+> 历史快照（2026-12-05）：标题中的「复合根之一」与下文「app 组合根之一」指当时 app 内的装配单元；现行唯一组合根在 `cmd/server`，`app` 是迁移债务容器、终态清零，媒体决策收口到 `assets` 门面（见文首口径对齐注记）。
+
+用户裁决：多媒体相关服务作为 app 组合根之一（历史快照；现行口径：组合根在 `cmd/server`，app 终态清零），模块化标准化，梳理清与四类出口的关系。**不新增包罗万象的大 service**——项目已有三个现成归属点，缺的是把它们串成单一决策入口。
 
 ### 现成归属点（取证）
 
@@ -161,9 +166,9 @@
   DirectPlan：产出明文 URL + TTL（不写持久化）
   StorePlan：委托现有 task_media_storage + storage 适配器
 
-组合根 wiring：
+组合根（`cmd/server`）wiring：
   provider_* / task_media_* 不再各自判断，统一调 assets.Decide
-  app 只注入能力（OSS 配置读取、HTTP fetch、密钥），域包不 import app
+  由组合根注入能力（OSS 配置读取、HTTP fetch、密钥）：迁移期现状在 app，终态随 app 清零；域包不 import app
 ```
 
 ### 依赖方向守卫
@@ -223,7 +228,7 @@
 ```
 业务模块（provider_*/task_*/画布/短片）
   → assets 媒体门面（Decide / ResolveDelivery，纯决策）
-  → app 组合根注入的窄能力接口（StoreCapability / DeliveryCapability）
+  → cmd/server 组合根注入的窄能力接口（StoreCapability / DeliveryCapability；迁移期经 app 适配，终态清零）
   → storage 包函数 + app 存储入口（storeResourceWithWriter）
   → local 盘 / 用户 OSS / 平台 OSS / CDN
 ```
@@ -246,8 +251,8 @@
 
 ### 2.7.3 低耦合的三个具体手法
 
-1. **窄能力接口 + 组合根注入（不 import）**：在 `assets` 定义 `StoreCapability{Put/OpenRange/Sign}`（签名复用现有 storage 类型），app 组合根写适配器把 `storeResourceWithWriter` / `SignCDNURL` 等现有函数合成实现注入。`assets` 只认接口、不认 OSS SDK；`storage` 只做字节、不认媒体决策——换 OSS 厂商不影响媒体模块。
-2. **决策纯函数化**：`assets.Decide(candidate, policy, now)` 返回 `DirectPlan | StorePlan`，无 I/O、不 import app，可单测、可被 §2.6.3 架构守卫约束；执行副作用全在 app 组合根。
+1. **窄能力接口 + 组合根注入（不 import）**：在 `assets` 定义 `StoreCapability{Put/OpenRange/Sign}`（签名复用现有 storage 类型），由 `cmd/server` 组合根写适配器把 `storeResourceWithWriter` / `SignCDNURL` 等现有函数合成实现注入（迁移期现状在 app，属待清零债务）。`assets` 只认接口、不认 OSS SDK；`storage` 只做字节、不认媒体决策——换 OSS 厂商不影响媒体模块。
+2. **决策纯函数化**：`assets.Decide(candidate, policy, now)` 返回 `DirectPlan | StorePlan`，无 I/O、不 import app，可单测、可被 §2.6.3 架构守卫约束；执行副作用全在组合根适配层（`cmd/server`；迁移期在 app，终态清零）。
 3. **回传复用既有上传口**：opt-in 云同步不是新链路——前端把字节 POST 到既有上传端点，落 `storeResourceWithWriter`，复用配额预留 / 删除 / 签名全套。媒体模块只在 `Resource` 上记 `ingest_mode=direct+mirror`，不新增存储写路径。
 
 ### 2.7.4 必须先补的三个缺口
@@ -303,7 +308,7 @@
 
 **前置与守卫阶段（配合 §2.6，不改动上表编号）**：
 - **S0 触点盘点**（先于 P0）：新增 `backend/cmd/media-boundary-audit` 只读报表，跑出 §2.6.1 四类触点表；冻结 `media.ingest` 存量为 baseline。脚本不进门禁。
-- **S1 门面接线 + 守卫**（门面进组合根后，先于开零容忍规则）：`assets.Decide` 接进组合根 → 在 `capabilityRules` 登记 media 能力 → CI 冻结存量。验收：负例测试证明绕过门面即失败、baseline 只减不增（沿用 `capability-facade...:149-157` 的分期纪律）。
+- **S1 门面接线 + 守卫**（门面进 `cmd/server` 组合根后，先于开零容忍规则）：`assets.Decide` 接进组合根 → 在 `capabilityRules` 登记 media 能力 → CI 冻结存量。验收：负例测试证明绕过门面即失败、baseline 只减不增（沿用 `capability-facade...:149-157` 的分期纪律）。
 
 **不做的**：Wails 桌面壳（另案）；前端完全隐藏上游域名（DevTools 层不可达）；服务端默认保存所有媒体字节（违背裁决）。
 

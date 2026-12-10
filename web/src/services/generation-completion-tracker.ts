@@ -1,12 +1,21 @@
-import { getActiveUserScope } from "@/lib/user-scope";
+import type { SessionScope } from "@/lib/session-scope";
+import { getActiveSessionScope, isSessionScopeActive } from "@/lib/user-scope";
 import type { GenerationTask } from "@/services/api/task-center";
 
-type ActiveEntry = { scope: string; seenAt: number; firstSeenAt: number };
+type ActiveEntry = { scope: SessionScope | null; seenAt: number; firstSeenAt: number };
 
 const activeTasks = new Map<string, ActiveEntry>();
 const announcedTaskIds = new Set<string>();
 const listeners = new Set<(task: GenerationTask) => void>();
 const MAX_ANNOUNCED = 500;
+
+/**
+ * 未建立会话快照时保持既有行为；一旦捕获 scope，切号或同账号重新登录都要隔离旧任务。
+ */
+function isTrackedSessionScopeCurrent(scope: SessionScope | null): boolean {
+    if (!scope) return true;
+    return isSessionScopeActive(scope);
+}
 
 /**
  * 所有读到任务状态的地方（创建、详情、列表、订阅）都汇到这里。只有本标签页见过排队/运行中的任务
@@ -15,15 +24,15 @@ const MAX_ANNOUNCED = 500;
 export function observeGenerationTaskStatus(task: GenerationTask | undefined | null) {
     if (!task?.id) return;
     const now = Date.now();
-    const scope = getActiveUserScope();
+    const scope = getActiveSessionScope();
     if (task.status === "queued" || task.status === "running") {
         const previous = activeTasks.get(task.id);
-        activeTasks.set(task.id, { scope, seenAt: now, firstSeenAt: previous?.scope === scope ? previous.firstSeenAt : now });
+        activeTasks.set(task.id, { scope, seenAt: now, firstSeenAt: previous && isTrackedSessionScopeCurrent(previous.scope) ? previous.firstSeenAt : now });
         return;
     }
     const entry = activeTasks.get(task.id);
     activeTasks.delete(task.id);
-    if (task.status !== "succeeded" || !entry || entry.scope !== scope || announcedTaskIds.has(task.id)) return;
+    if (task.status !== "succeeded" || !entry || !isTrackedSessionScopeCurrent(entry.scope) || announcedTaskIds.has(task.id)) return;
     announcedTaskIds.add(task.id);
     if (announcedTaskIds.size > MAX_ANNOUNCED) announcedTaskIds.delete(announcedTaskIds.values().next().value as string);
     for (const listener of listeners) listener(task);
@@ -46,10 +55,9 @@ export function subscribeGenerationTaskSuccess(listener: (task: GenerationTask) 
  */
 export function staleActiveGenerationTaskIds(staleMs: number, maxAgeMs: number, limit: number) {
     const now = Date.now();
-    const scope = getActiveUserScope();
     const ids: string[] = [];
     for (const [id, entry] of activeTasks) {
-        if (entry.scope !== scope || now - entry.firstSeenAt > maxAgeMs) {
+        if (!isTrackedSessionScopeCurrent(entry.scope) || now - entry.firstSeenAt > maxAgeMs) {
             activeTasks.delete(id);
             continue;
         }

@@ -1,15 +1,12 @@
 package platform
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
-	"strings"
 	"time"
-	"yingce/backend/internal/kernel"
 
 	"yingce/backend/internal/model"
-
-	"gorm.io/gorm"
+	"yingce/backend/internal/policysettings"
 )
 
 const featureAvailabilitySettingKey = "feature_availability"
@@ -51,9 +48,11 @@ type FeatureAvailability struct {
 
 type PublicFeatureAvailability struct {
 	FeatureAvailability
-	Configured bool      `json:"configured"`
-	UpdatedBy  string    `json:"updatedBy,omitempty"`
-	UpdatedAt  time.Time `json:"updatedAt,omitempty"`
+	Configured bool                  `json:"configured"`
+	UpdatedBy  string                `json:"updatedBy,omitempty"`
+	UpdatedAt  time.Time             `json:"updatedAt,omitempty"`
+	Revision   int64                 `json:"revision"`
+	Catalog    []FeatureCatalogEntry `json:"catalog"`
 }
 
 func DefaultFeatureAvailability() FeatureAvailability {
@@ -111,6 +110,7 @@ func (s *Service) UpdateFeatureAvailability(actor *model.User, value FeatureAvai
 	if err := s.repo.SaveSystemSetting(&setting); err != nil {
 		return nil, err
 	}
+	s.clearPolicyCaches()
 	if err := s.appendAdminAudit(actor, "feature_availability.update", "system_setting", featureAvailabilitySettingKey, "更新功能开放配置", map[string]any{"before": before, "after": value}); err != nil {
 		return nil, err
 	}
@@ -118,45 +118,22 @@ func (s *Service) UpdateFeatureAvailability(actor *model.User, value FeatureAvai
 }
 
 func (s *Service) FeatureEnabled(feature string) (bool, error) {
+	definition, ok := featureDefinitionFor(feature)
+	if !ok {
+		return false, unknownFeatureError(feature)
+	}
 	_, value, err := s.readFeatureAvailability()
 	if err != nil {
 		return false, err
 	}
-	switch feature {
-	case FeatureShortDrama:
-		return value.ShortDramaEnabled, nil
-	case FeatureShortplay:
-		return value.ShortplayEnabled, nil
-	case FeatureTaskCenter:
-		return value.TaskCenterEnabled, nil
-	case FeatureCredits:
-		return value.CreditsEnabled, nil
-	case FeatureCustomChannels:
-		return value.CustomChannelsEnabled, nil
-	case FeatureFrontendModels:
-		return value.FrontendModelsEnabled, nil
-	case FeaturePluginCenter:
-		return value.PluginCenterEnabled, nil
-	case FeatureSystemPlugins:
-		return value.SystemPluginsVisibleToUsers, nil
-	case FeatureInspirationSources:
-		return value.InspirationSourcesVisible, nil
-	case FeatureTimelineTranscription:
-		return value.TimelineTranscriptionEnabled, nil
-	case FeatureImageWorkbench:
-		return value.ImageWorkbenchEnabled, nil
-	case FeatureVideoWorkbench:
-		return value.VideoWorkbenchEnabled, nil
-	case FeatureEcommerce:
-		return value.EcommerceEnabled, nil
-	case FeatureEcommerceVideo:
-		return value.EcommerceVideoEnabled, nil
-	default:
-		return false, errors.New("未知功能开放配置")
-	}
+	return definition.get(value), nil
 }
 
 func (s *Service) RequireFeature(feature string) error {
+	definition, ok := featureDefinitionFor(feature)
+	if !ok {
+		return unknownFeatureError(feature)
+	}
 	enabled, err := s.FeatureEnabled(feature)
 	if err != nil {
 		return err
@@ -164,52 +141,17 @@ func (s *Service) RequireFeature(feature string) error {
 	if enabled {
 		return nil
 	}
-	switch feature {
-	case FeatureShortDrama:
-		return kernel.Forbidden("短剧创作暂未开放")
-	case FeatureShortplay:
-		return kernel.Forbidden("短剧工作台暂未开放")
-	case FeatureTaskCenter:
-		return kernel.Forbidden("任务中心暂未开放")
-	case FeatureCredits:
-		return kernel.Forbidden("积分功能暂未开放")
-	case FeatureCustomChannels:
-		return kernel.Forbidden("自定义渠道暂未开放")
-	case FeatureFrontendModels:
-		return kernel.Forbidden("前台模型目录暂未开放")
-	case FeaturePluginCenter:
-		return kernel.Forbidden("插件中心暂未开放")
-	case FeatureSystemPlugins:
-		return kernel.Forbidden("系统插件暂未向普通用户展示")
-	case FeatureInspirationSources:
-		return kernel.Forbidden("素材来源说明暂未开放")
-	case FeatureTimelineTranscription:
-		return kernel.Forbidden("字幕转写暂未开放")
-	case FeatureImageWorkbench:
-		return kernel.Forbidden("生图暂未开放")
-	case FeatureVideoWorkbench:
-		return kernel.Forbidden("视频暂未开放")
-	case FeatureEcommerce:
-		return kernel.Forbidden("电商创作暂未开放")
-	case FeatureEcommerceVideo:
-		return kernel.Forbidden("电商视频暂未开放")
-	default:
-		return kernel.Forbidden("该功能暂未开放")
-	}
+	return featureDisabledError(definition)
 }
 
 func (s *Service) readFeatureAvailability() (*model.SystemSetting, FeatureAvailability, error) {
-	setting, err := s.repo.SystemSetting(featureAvailabilitySettingKey)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, DefaultFeatureAvailability(), nil
-	}
+	setting, err := s.repo.SystemSettingOptional(featureAvailabilitySettingKey)
 	if err != nil {
 		return nil, FeatureAvailability{}, err
 	}
-	// 以全开放默认值为基底，避免已有三字段配置在升级后因缺少新字段而意外关闭功能。
-	value := DefaultFeatureAvailability()
-	if strings.TrimSpace(setting.ValueJSON) == "" || json.Unmarshal([]byte(setting.ValueJSON), &value) != nil {
-		return nil, FeatureAvailability{}, errors.New("功能开放配置格式无效")
+	value, err := decodeFeatureAvailability(setting)
+	if err != nil {
+		return nil, FeatureAvailability{}, err
 	}
 	return setting, value, nil
 }
@@ -220,7 +162,28 @@ func publicFeatureAvailability(setting *model.SystemSetting, value FeatureAvaila
 		result.UpdatedBy = setting.UpdatedBy
 		result.UpdatedAt = setting.UpdatedAt
 	}
+	result.Catalog = featureCatalog(value, result.Revision)
 	return result
+}
+
+// featureAvailabilityDefinition is the registered policysettings contract for
+// the feature_availability row. Default is the merge base so legacy partial
+// rows keep the documented defaults for fields they never stored.
+var featureAvailabilityDefinition = policysettings.Definition[FeatureAvailability]{
+	Key:     featureAvailabilitySettingKey,
+	Default: DefaultFeatureAvailability,
+	Validate: func(context.Context, FeatureAvailability) error {
+		return validateFeatureRegistry()
+	},
+	AuditAction: "feature_availability.update",
+}
+
+func decodeFeatureAvailability(setting *model.SystemSetting) (FeatureAvailability, error) {
+	var raw []byte
+	if setting != nil {
+		raw = []byte(setting.ValueJSON)
+	}
+	return featureAvailabilityDefinition.Decode(context.Background(), raw)
 }
 
 // PublicFeatureAvailability projects the persisted feature flags without

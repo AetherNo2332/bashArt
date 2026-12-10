@@ -9,19 +9,18 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/service"
 )
 
 type agentWakeSSE struct {
 	ctx        *gin.Context
-	svc        *service.Service
+	svc        AgentWakePort
 	after      int64
 	scope      string
 	heartbeat  *time.Ticker
 	controller *http.ResponseController
 }
 
-func agentWakeStream(svc *service.Service) gin.HandlerFunc {
+func agentWakeStream(svc AgentWakePort) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		after, err := strconv.ParseInt(firstAgentCursor(ctx), 10, 64)
 		if err != nil || after < 0 {

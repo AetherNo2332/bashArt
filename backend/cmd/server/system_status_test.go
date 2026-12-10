@@ -4,12 +4,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"yingce/backend/internal/database"
-	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
+	"yingce/backend/cmd/server/bootstrap"
 
 	"github.com/gin-gonic/gin"
+	"yingce/backend/internal/database"
+	"yingce/backend/internal/repository"
 )
 
 func TestSystemReadinessTracksStartupAndDrain(t *testing.T) {
@@ -21,7 +20,7 @@ func TestSystemReadinessTracksStartupAndDrain(t *testing.T) {
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	svc := bootstrap.New(repository.New(db), t.TempDir())
 	status := newSystemStatus(db, svc)
 	router := gin.New()
 	registerSystemStatusRoutes(router.Group("/api"), status)
@@ -41,7 +40,7 @@ func TestSystemReadinessRejectsMissingSchemaVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	svc := bootstrap.New(repository.New(db), t.TempDir())
 	status := newSystemStatus(db, svc)
 	status.markStarted()
 	router := gin.New()

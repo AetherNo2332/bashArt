@@ -5,10 +5,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"net/http"
 	"strconv"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/ecommercecatalog"
+	"yingce/backend/internal/kernel"
 )
 
-func registerEcommerceProjectRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerEcommerceProjectRoutes(r *gin.RouterGroup, svc EcommerceProjectPort) {
+	r = r.Group("")
+	r.Use(step13PortGuard(svc))
 	r.POST("/ecommerce/skills/prompt", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -56,7 +59,7 @@ func registerEcommerceProjectRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 80<<10)
-		var req service.DeleteEcommerceProjectsRequest
+		var req ecommercecatalog.DeleteProjectsRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
@@ -101,11 +104,11 @@ func registerEcommerceProjectRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<20)
-		var req service.SaveEcommerceProjectRequest
+		var req ecommercecatalog.SaveProjectRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
-				fail(c, http.StatusRequestEntityTooLarge, service.BadAuthRequest("保存内容超过 4 MiB 上限，请减少当前轮图片或参数后重试"))
+				fail(c, http.StatusRequestEntityTooLarge, kernel.BadAuthRequest("保存内容超过 4 MiB 上限，请减少当前轮图片或参数后重试"))
 				return
 			}
 			fail(c, http.StatusBadRequest, err)

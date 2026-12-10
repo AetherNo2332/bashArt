@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"yingce/backend/cmd/server/bootstrap"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
@@ -23,7 +24,7 @@ func workspaceHTTP(t *testing.T) func(string, string, string, bool) *httptest.Re
 	return call
 }
 
-func workspaceHTTPFixture(t *testing.T) (func(string, string, string, bool) *httptest.ResponseRecorder, *service.Service, *gorm.DB) {
+func workspaceHTTPFixture(t *testing.T) (func(string, string, string, bool) *httptest.ResponseRecorder, *bootstrap.Host, *gorm.DB) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -39,7 +40,7 @@ func workspaceHTTPFixture(t *testing.T) (func(string, string, string, bool) *htt
 	for _, row := range []any{
 		&model.User{ID: "workspace-user", Username: "workspace-user", Status: model.UserStatusActive},
 		&model.AuthSession{ID: "workspace-session", UserID: "workspace-user", TokenHash: auth.HashToken("token"), ExpiresAt: time.Now().Add(time.Hour)},
-		&model.SystemSetting{Key: "feature_availability", ValueJSON: `{"agentSubagentsEnabled":true}`},
+		&model.SystemSetting{Key: "feature_availability", ValueJSON: `{}`},
 	} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatal(err)
@@ -48,9 +49,13 @@ func workspaceHTTPFixture(t *testing.T) (func(string, string, string, bool) *htt
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "own", UserID: "workspace-user"}, `{"nodes":[]}`)
 	seedHandlerCanvasDoc(t, db, &model.CanvasProject{ID: "foreign", UserID: "other"}, `{"nodes":[]}`)
 	router := gin.New()
-	svc := service.New(repository.New(db), t.TempDir())
-	RegisterAgentWorkspaceRoutes(router.Group("/api"), svc)
-	RegisterAgentRoutes(router.Group("/api"), svc)
+	dataDir := t.TempDir()
+	svc := bootstrap.New(repository.New(db), dataDir)
+	t.Cleanup(func() { _ = svc.Close() })
+	prepareHandlerDomains(t, svc, svc.HostRepository(), dataDir)
+	RegisterAgentWorkspaceRoutes(router.Group("/api"), svc, svc)
+	execution := agentTestExecutionAdapter{Host: svc}
+	RegisterAgentRoutes(router.Group("/api"), svc, svc.Platform(), AgentPorts{Conversations: execution, Settings: execution, RunCreation: execution, RunControl: execution, RunState: execution, Approvals: execution, Events: execution, Identity: svc, Scope: svc, Queue: svc, UISettings: svc})
 	return func(method, path, body string, authenticated bool) *httptest.ResponseRecorder {
 		url := "/api/agent/workspaces/" + path
 		if strings.HasPrefix(path, "/api/") {

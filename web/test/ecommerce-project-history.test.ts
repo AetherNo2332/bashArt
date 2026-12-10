@@ -32,7 +32,7 @@ const task = (id: string, status: GenerationTask["status"]): GenerationTask => (
     attempts: 1,
     createdAt: "2026-10-25",
     updatedAt: "2026-10-25",
-    previewUrl: `/preview-${id}.png`,
+    previewMedia: { origin: "store", resourceId: `preview-${id}` },
     resultJson: JSON.stringify({ images: [{ storageKey: `resource:${id}` }] }),
 });
 
@@ -49,6 +49,11 @@ describe("电商历史项目封面", () => {
         expect(ecommerceHistoryCovers(project, {})).toEqual([expect.stringContaining("/resources/product-photo/file")]);
         const onlyStyle = { ...project, draftJson: JSON.stringify({ ...emptyEcommerceDraft(), references: [{ role: "style", resourceId: "template" }] }) };
         expect(ecommerceHistoryCovers(onlyStyle, {})).toEqual([]);
+    });
+    test("仅有任务摘要时使用已存储的任务预览", () => {
+        const success = { ...task("success", "succeeded"), resultJson: undefined };
+        expect(ecommerceHistoryCovers(project, { success })[0]).toBe("/api/resources/preview-success/file");
+        expect(ecommerceHistoryCovers(project, { success: { ...success, previewMedia: { origin: "direct", resourceId: "preview-success" } } })).toEqual([expect.stringContaining("/resources/product-photo/file")]);
     });
     test("历史方案损坏仍可显示商品封面，缺失资料提供空封面", () => {
         expect(ecommerceHistoryCovers({ ...project, planJson: "broken" }, {})).toHaveLength(1);

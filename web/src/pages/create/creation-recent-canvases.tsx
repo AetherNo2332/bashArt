@@ -7,7 +7,7 @@ import { Link, useNavigate } from "react-router";
 
 import { ProjectPreview } from "@/components/canvas/canvas-project-card";
 import { getActiveUserScope } from "@/lib/user-scope";
-import { loadCanvasProjectPage } from "@/lib/workspace-route-modules";
+import { loadCanvasProjectPage } from "@/routes/workspace-route-modules";
 import { listRemoteCanvasProjectsPage, type CanvasLibrarySummary } from "@/services/api/user-data";
 import { createCanvasProjectWithRemoteSync } from "@/services/user-data-sync";
 import { flushCanvasStorePersistence, useCanvasStore } from "@/stores/canvas/use-canvas-store";

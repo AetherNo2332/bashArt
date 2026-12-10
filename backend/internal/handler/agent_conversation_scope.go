@@ -15,20 +15,20 @@ func agentTargetScope(c *gin.Context) (service.AgentConversationSelector, bool) 
 	return service.AgentConversationSelector{Scope: scope, AgentDefinitionID: query.Get("agentDefinitionId")}, provided
 }
 
-func normalizedAgentTargetScope(c *gin.Context, svc *service.Service, userID string) (service.AgentConversationSelector, bool, error) {
+func normalizedAgentTargetScope(c *gin.Context, scope AgentScopePort, userID string) (service.AgentConversationSelector, bool, error) {
 	selector, provided := agentTargetScope(c)
 	if !provided {
 		return selector, false, nil
 	}
-	selector, err := svc.NormalizeAgentConversationSelector(userID, selector)
+	selector, err := scope.NormalizeAgentConversationSelector(userID, selector)
 	return selector, true, err
 }
 
-func normalizeAgentRequestScopeFromQuery(c *gin.Context, svc *service.Service, userID string, req *service.CloudAgentRequest) error {
-	if err := svc.NormalizeAgentRequestScope(userID, req); err != nil {
+func normalizeAgentRequestScopeFromQuery(c *gin.Context, scope AgentScopePort, userID string, req *service.CloudAgentRequest) error {
+	if err := scope.NormalizeAgentRequestScope(userID, req); err != nil {
 		return err
 	}
-	selector, provided, err := normalizedAgentTargetScope(c, svc, userID)
+	selector, provided, err := normalizedAgentTargetScope(c, scope, userID)
 	if err != nil || !provided {
 		return err
 	}
@@ -52,21 +52,21 @@ func normalizeAgentRequestScopeFromQuery(c *gin.Context, svc *service.Service, u
 	return nil
 }
 
-func agentTargetScopeGuard(svc *service.Service) gin.HandlerFunc {
+func agentTargetScopeGuard(users CurrentUserReader, scope AgentScopePort) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.Param("id") == "" {
 			c.Next()
 			return
 		}
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			c.Abort()
 			return
 		}
-		selector, provided, scopeErr := normalizedAgentTargetScope(c, svc, user.ID)
+		selector, provided, scopeErr := normalizedAgentTargetScope(c, scope, user.ID)
 		if scopeErr == nil && provided {
-			err = svc.RequireAgentTargetScope(user.ID, c.Param("id"), strings.Contains(c.FullPath(), "/agent/conversations/"), selector)
+			err = scope.RequireAgentTargetScope(user.ID, c.Param("id"), strings.Contains(c.FullPath(), "/agent/conversations/"), selector)
 		} else if scopeErr != nil {
 			err = scopeErr
 		}

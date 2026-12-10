@@ -18,7 +18,7 @@ describe("workspace route loading", () => {
     });
 
     test("preloads the reported workspace routes before navigation", () => {
-        const modules = source("../src/lib/workspace-route-modules.ts");
+        const modules = source("../src/routes/workspace-route-modules.ts");
         const navigation = source("../src/components/layout/workspace-sidebar-nav.tsx");
 
         for (const route of ["projects", "canvas", "assets", "create"]) {
@@ -71,7 +71,7 @@ describe("workspace route loading", () => {
     });
 
     test("preloads canvas detail and paints opening feedback before navigation", () => {
-        const modules = source("../src/lib/workspace-route-modules.ts");
+        const modules = source("../src/routes/workspace-route-modules.ts");
         const router = source("../src/router.tsx");
         const canvasLibrary = source("../src/pages/canvas/index.tsx");
         const canvasCard = source("../src/components/canvas/canvas-folder-card.tsx");
@@ -135,7 +135,7 @@ describe("workspace route loading", () => {
 describe("workspace wallet entry", () => {
     test("opens the credits modal instead of a dedicated wallet page", () => {
         const router = source("../src/router.tsx");
-        const modules = source("../src/lib/workspace-route-modules.ts");
+        const modules = source("../src/routes/workspace-route-modules.ts");
         const host = source("../src/components/layout/workspace-wallet-modal.tsx");
         const palette = source("../src/components/layout/workspace-command-palette.tsx");
         const canvasTopBar = source("../src/pages/canvas/canvas-project-top-bar.tsx");

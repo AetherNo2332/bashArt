@@ -15,14 +15,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func handleCreateTaskRoute(svc *service.Service) gin.HandlerFunc {
+func handleCreateTaskRoute(ports TaskWritePorts, runtime RuntimePolicyReader) gin.HandlerFunc {
+	svc := ports.Tasks
 	return func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 			return
 		}
@@ -37,7 +38,11 @@ func handleCreateTaskRoute(svc *service.Service) gin.HandlerFunc {
 		if strings.TrimSpace(req.IdempotencyKey) == "" {
 			req.IdempotencyKey = strings.TrimSpace(c.GetHeader("Idempotency-Key"))
 		}
-		task, err := svc.SubmitTask(user.ID, req)
+		raw, encoded := marshalHandlerRequest(c, req)
+		if !encoded {
+			return
+		}
+		task, err := svc.SubmitTaskRaw(user.ID, raw, req.TraceID, req.RequestID)
 		if err != nil {
 			var appErr *service.AppError
 			var modelErr *service.ModelError
@@ -52,9 +57,10 @@ func handleCreateTaskRoute(svc *service.Service) gin.HandlerFunc {
 	}
 }
 
-func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterTaskRoutes(r *gin.RouterGroup, ports TaskWritePorts, runtime RuntimePolicyReader, reads TaskReadPorts) {
+	svc := ports.Tasks
 	r.GET("/admin/text-replay-stats", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -66,90 +72,12 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, stats)
 	})
-	r.POST("/tasks", handleCreateTaskRoute(svc))
-	r.POST("/timeline/transcriptions", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "timeline-ts:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
-		var req service.TimelineTranscriptionCreateRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		task, err := svc.CreateTimelineTranscriptionTask(user.ID, req)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, task)
-	})
-	r.POST("/timeline/renders", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "timeline-render:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<20)
-		var req service.TimelineRenderCreateRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		task, err := svc.CreateTimelineRenderTask(user.ID, req)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, task)
-	})
-	r.GET("/tasks", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		pageSize, err := parsePositiveQueryInt(c.Query("pageSize"), 50)
-		if err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		tasks, err := svc.TasksWithOptions(user.ID, service.TaskListOptions{
-			Limit:      pageSize,
-			ProjectID:  c.Query("projectId"),
-			ActiveOnly: c.Query("activeOnly") == "true",
-		})
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, tasks)
-	})
-	r.GET("/tasks/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		task, err := svc.Task(user.ID, c.Param("id"))
-		if err != nil {
-			fail(c, http.StatusNotFound, err)
-			return
-		}
-		ok(c, task)
-	})
+	r.POST("/tasks", handleCreateTaskRoute(ports, runtime))
+	registerTimelineTaskRoutes(r, ports, runtime)
+	r.GET("/tasks", handleTaskListRoute(reads.Identity))
+	registerTaskReadRoutes(r, reads, runtime)
 	r.POST("/tasks/:id/text-deltas", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -169,7 +97,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, item)
 	})
 	r.GET("/tasks/:id/text-deltas", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -187,7 +115,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, result)
 	})
 	r.GET("/tasks/:id/text-events", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -205,7 +133,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		streamTaskTextEvents(c, svc, user.ID, c.Param("id"), after, initial)
 	})
 	r.POST("/tasks/:id/retry", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -218,12 +146,12 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, task)
 	})
 	r.POST("/tasks/:id/recover-media", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "task-media-recovery:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 			return
 		}
@@ -235,7 +163,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, task)
 	})
 	r.POST("/tasks/:id/query-provider", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -248,7 +176,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, result)
 	})
 	r.POST("/tasks/:id/cancel", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -261,7 +189,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, task)
 	})
 	r.POST("/tasks/:id/text-replay-complete", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -281,7 +209,7 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, task)
 	})
 	r.GET("/tasks/:id/logs", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -319,7 +247,7 @@ func taskTextEventCursor(c *gin.Context) (int64, error) {
 	return cursor, nil
 }
 
-func streamTaskTextEvents(c *gin.Context, svc *service.Service, userID string, taskID string, after int64, replay *service.TextReplayResult) {
+func streamTaskTextEvents(c *gin.Context, svc TaskTextReplayPort, userID string, taskID string, after int64, replay *service.TextReplayResult) {
 	c.Header("Content-Type", "text/event-stream; charset=utf-8")
 	c.Header("Cache-Control", "no-cache, no-transform")
 	c.Header("Connection", "keep-alive")
@@ -380,4 +308,59 @@ func writeTaskTextSSE(c *gin.Context, event string, id int64, value any) {
 	}
 	_, _ = fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, data)
 	c.Writer.Flush()
+}
+
+func registerTimelineTaskRoutes(r *gin.RouterGroup, ports TaskWritePorts, runtime RuntimePolicyReader) {
+	svc := ports.Tasks
+
+	r.POST("/timeline/transcriptions", func(c *gin.Context) {
+		user, err := currentUser(c, ports.Identity)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, runtime)
+		if !available || !enforceRateLimit(c, "timeline-ts:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+		var req service.TimelineTranscriptionCreateRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		task, err := svc.CreateTimelineTranscriptionTask(user.ID, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, task)
+	})
+	r.POST("/timeline/renders", func(c *gin.Context) {
+		user, err := currentUser(c, ports.Identity)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, runtime)
+		if !available || !enforceRateLimit(c, "timeline-render:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<20)
+		var req service.TimelineRenderCreateRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		raw, encoded := marshalHandlerRequest(c, req)
+		if !encoded {
+			return
+		}
+		task, err := svc.CreateTimelineRenderTaskRaw(user.ID, raw)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, task)
+	})
 }

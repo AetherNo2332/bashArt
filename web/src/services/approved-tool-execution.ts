@@ -3,8 +3,9 @@ import { creationRuns, type CreationRun, type CreationSubmission } from "./api/c
 import { prepareBackendToolGenerationTask, parseBackendGenerationResult, runBackendToolGenerationTask } from "./api/generation-task";
 import { waitForGenerationTask } from "./api/task-center";
 import type { CreativeQuote } from "@/lib/creation/creative-agent-contract";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { getActiveSessionScope, isSessionScopeActive } from "@/lib/user-scope";
 import { logicalModelIDForConfig, resolveModelRequestConfig } from "@/stores/use-config-store";
+import type { SessionScope } from "@/lib/session-scope";
 
 type Request = Parameters<typeof runBackendToolGenerationTask>[0];
 type Pending = { submission: CreationSubmission; externalBilling: boolean; resolve: () => void; reject: (error: Error) => void };
@@ -14,7 +15,7 @@ export type ApprovedToolExecutionState = { quote?: CreativeQuote; busy: boolean;
 export class ApprovedToolExecution {
     private run?: CreationRun;
     private owner = `plugin:${nanoid()}`;
-    private scope = getActiveUserScope();
+    private scope: SessionScope | null = getActiveSessionScope();
     private pending = new Map<string, Pending>();
     private heartbeat?: ReturnType<typeof setInterval>;
     private disposed = false;
@@ -33,7 +34,7 @@ export class ApprovedToolExecution {
     }
 
     private assertLive() {
-        if (this.disposed || this.options.signal.aborted || this.scope !== getActiveUserScope() || this.controller.signal.aborted) throw new DOMException(this.stopReason || "分析已停止，请重新打开后继续", "AbortError");
+        if (this.disposed || this.options.signal.aborted || !isTrackedSessionScopeCurrent(this.scope) || this.controller.signal.aborted) throw new DOMException(this.stopReason || "分析已停止，请重新打开后继续", "AbortError");
     }
     private guard() { return { owner: this.owner, executionEpoch: this.run!.executionEpoch }; }
     private initialize() {
@@ -59,7 +60,7 @@ export class ApprovedToolExecution {
             this.abort(error);
             throw new DOMException(error instanceof Error ? error.message : "分析提交失败，请重新打开后继续", "AbortError");
         });
-        if (this.scope === getActiveUserScope()) request.onTaskCreated?.(task);
+        if (isTrackedSessionScopeCurrent(this.scope)) request.onTaskCreated?.(task);
         this.assertLive();
         const completed = await this.waitTask(task.id, { initialTask: task, signal: this.controller.signal, onTextDelta: request.onDelta });
         this.assertLive();
@@ -136,7 +137,7 @@ export class ApprovedToolExecution {
     }
 
     private emit() {
-        if (this.disposed || this.scope !== getActiveUserScope()) return;
+        if (this.disposed || !isTrackedSessionScopeCurrent(this.scope)) return;
         const items = [...this.pending.entries()].filter(([, item]) => !item.submission.approvedAt).map(([stage, item]) => ({ ...item.submission, stage }));
         const externalBilling = [...this.pending.values()].some((item) => !item.submission.approvedAt && item.externalBilling);
         const estimated = items.some((item) => item.quote.estimated);
@@ -160,8 +161,13 @@ export class ApprovedToolExecution {
         this.disposed = true; this.abort();
         if (this.heartbeat) clearInterval(this.heartbeat);
         this.options.signal.removeEventListener("abort", this.abort);
-        if (this.run && this.scope === getActiveUserScope()) void this.api.release(this.run.id, this.guard()).catch(() => { /* Lease expiry releases an offline owner. */ });
+        if (this.run && isTrackedSessionScopeCurrent(this.scope)) void this.api.release(this.run.id, this.guard()).catch(() => { /* Lease expiry releases an offline owner. */ });
     }
+}
+
+// A null snapshot means no session was established; keep the legacy behavior.
+function isTrackedSessionScopeCurrent(scope: SessionScope | null): boolean {
+    return !scope || isSessionScopeActive(scope);
 }
 
 function stageLabel(key: string) {

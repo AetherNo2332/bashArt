@@ -11,9 +11,9 @@ import (
 )
 
 // registerAgentMemoryDocumentRoutes 注册用户长期记忆文件接口；归属校验和容量、泄露检查都在 service 层。
-func registerAgentMemoryDocumentRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentMemoryDocumentRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AgentMemoryDocumentPort) {
 	r.GET("/agent/memory", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -26,7 +26,7 @@ func registerAgentMemoryDocumentRoutes(r *gin.RouterGroup, svc *service.Service)
 		ok(c, view)
 	})
 	r.PUT("/agent/memory", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -44,7 +44,7 @@ func registerAgentMemoryDocumentRoutes(r *gin.RouterGroup, svc *service.Service)
 		ok(c, view)
 	})
 	r.PATCH("/agent/memory/settings", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -62,7 +62,7 @@ func registerAgentMemoryDocumentRoutes(r *gin.RouterGroup, svc *service.Service)
 		ok(c, view)
 	})
 	r.GET("/agent/memory/revisions", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -76,7 +76,7 @@ func registerAgentMemoryDocumentRoutes(r *gin.RouterGroup, svc *service.Service)
 		ok(c, gin.H{"revisions": revisions})
 	})
 	r.POST("/agent/memory/revisions/:revisionId/undo", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -89,7 +89,7 @@ func registerAgentMemoryDocumentRoutes(r *gin.RouterGroup, svc *service.Service)
 		ok(c, view)
 	})
 	r.POST("/agent/memory/revisions/:revisionId/decide", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -109,9 +109,9 @@ func registerAgentMemoryDocumentRoutes(r *gin.RouterGroup, svc *service.Service)
 }
 
 // registerAgentMemoryDocumentAdminRoutes 让管理员按用户只读查看记忆文件正文。
-func registerAgentMemoryDocumentAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAgentMemoryDocumentAdminRoutes(r *gin.RouterGroup, users CurrentUserReader, svc AgentMemoryAdminPort) {
 	r.GET("/admin/agent-memory-documents", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return

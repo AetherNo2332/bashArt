@@ -202,8 +202,14 @@ export const frFR: DeepStringRecord<typeof zhCN> = {
     },
     syncStatus: {
         syncing: "Synchronisation du canevas",
-        synced: "Synchronisé",
+        synced: "Enregistré dans le cloud",
         notSynced: "Pas encore synchronisé",
+        pendingLocal: "Modifications en attente d'enregistrement",
+        submitting: "Envoi en cours",
+        catchingUp: "Synchronisation des mises à jour cloud",
+        resetting: "Alignement du canevas cloud",
+        conflict: "Conflit de synchronisation",
+        sessionOnly: "Synchronisé dans cette session uniquement, non persistant",
     },
     selectionToolbar: {
         ariaLabel: "Outils de disposition de la sélection multiple",

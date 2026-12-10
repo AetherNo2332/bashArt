@@ -2,17 +2,16 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
-	"yingce/backend/internal/service"
 )
 
-func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerEcommerceSkillInstallRoutes(r, svc)
-	registerEcommerceSkillCatalogRoutes(r, svc)
-	registerEcommerceTaskSettingRoutes(r, svc)
-	registerEcommerceOrchestrationRoutes(r, svc)
-	registerEcommerceCreativeRoutes(r, svc)
-	registerEcommerceKnowledgeRoutes(r, svc)
-	registerEcommerceSkillPromptRoutes(r, svc)
-	registerEcommerceProjectRoutes(r, svc)
-	registerEcommerceRoundRoutes(r, svc)
+func RegisterEcommerceRoutes(r *gin.RouterGroup, ports EcommercePorts, runtime RuntimePolicyReader) {
+	registerEcommerceSkillInstallRoutes(r, ports.Skills)
+	registerEcommerceSkillCatalogRoutes(r, ports.Catalog)
+	registerEcommerceTaskSettingRoutes(r, ports.Planning, runtime)
+	registerEcommerceOrchestrationRoutes(r, ports.Orchestration)
+	registerEcommerceCreativeRoutes(r, ports.Creative)
+	registerEcommerceKnowledgeRoutes(r, ports.Knowledge)
+	registerEcommerceSkillPromptRoutes(r, ports.Review)
+	registerEcommerceProjectRoutes(r, ports.Projects)
+	registerEcommerceRoundRoutes(r, ports.Rounds)
 }

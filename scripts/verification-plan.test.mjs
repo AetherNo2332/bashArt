@@ -59,6 +59,21 @@ test("Agent contracts, runtime and lockfiles retain cross-process coverage", () 
       assert.ok(selected.includes(id), file + " missing " + id);
   }
 });
+test("Canvas capability manifest artifact guard stays in tool contract group", () => {
+  const check = plan(["backend/internal/app/service.go"]).selectedChecks.find(
+    (c) => c.id === "backend:tool-contract",
+  );
+  assert.ok(check, "backend:tool-contract missing");
+  assert.ok(check.args.includes("./cmd/server/bootstrap"), "bootstrap package missing");
+  assert.ok(!check.args.includes("./internal/app"), "stale app package in tool contract group");
+  const pattern = new RegExp(check.args[check.args.indexOf("-run") + 1]);
+  for (const name of [
+    "TestAgentToolSchemaArtifactMatchesRuntime",
+    "TestCanvasCapabilityManifestArtifactMatchesExporter",
+    "TestCanvasCapabilityManifestArtifactDetectsDrift",
+  ])
+    assert.match(name, pattern);
+});
 test("mapped Go internals retain formatting, vet and static checks", () => {
   const selected = ids(plan(["backend/internal/generation/polling/poll.go"]));
   for (const id of ["backend:gofmt", "backend:vet", "backend:agent-lint"])

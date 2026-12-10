@@ -3,17 +3,18 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"yingce/backend/internal/service"
 )
 
-func RegisterAdminAgentWorkerRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAdminAgentWorkerRoutes(r *gin.RouterGroup, svc AgentWorkersHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
 	r.GET("/admin/agent/workers", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		workers, err := svc.AdminAgentWorkers(actor)
+		workers, err := svc.AdminAgentWorkersRaw(actor)
 		if err != nil {
 			failService(c, err)
 			return

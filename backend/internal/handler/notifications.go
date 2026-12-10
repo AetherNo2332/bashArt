@@ -1,29 +1,37 @@
 package handler
 
 import (
-	"github.com/gin-gonic/gin"
 	"net/http"
 	"time"
+
+	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/sms"
+
+	"github.com/gin-gonic/gin"
 )
 
-func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterNotificationRoutes(r *gin.RouterGroup, ports NotificationPorts) {
+	registerNotificationVerificationRoutes(r, ports)
+	registerNotificationAdminRoutes(r, ports)
+}
+
+func registerNotificationVerificationRoutes(r *gin.RouterGroup, ports NotificationPorts) {
 	r.POST("/auth/verification", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
-		var req service.VerificationRequest
+		var req auth.VerificationRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, 400, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, ports.Runtime)
 		if !available || !enforceRateLimit(c, "verification-send:"+c.ClientIP(), policy.Request.EmailCodePerHour, time.Hour) {
 			return
 		}
 		var actor *model.User
 		if req.Purpose == "bind" {
 			var err error
-			actor, err = currentUser(c, svc)
+			actor, err = currentUser(c, ports.Identity)
 			if err != nil {
 				failService(c, err)
 				return
@@ -32,16 +40,16 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 				return
 			}
 		}
-		result, err := svc.StartVerification(c.Request.Context(), actor, req)
+		result, err := ports.Verification.StartVerification(c.Request.Context(), actor, req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, result)
 	})
-	r.POST("/auth/verification/login", rejectedLoginAudit(svc, "verification"), func(c *gin.Context) {
+	r.POST("/auth/verification/login", rejectedLoginAudit(ports.Identity, "verification"), func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
-		var req service.VerificationConfirm
+		var req auth.VerificationConfirm
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, 400, err)
 			return
@@ -51,7 +59,7 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		req.LoginContext = loginRequestContext(c)
 		c.Set("login_audit_handled", true)
-		result, err := svc.LoginVerification(req)
+		result, err := ports.Verification.LoginVerification(req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -60,13 +68,13 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"user": result.User})
 	})
 	r.POST("/auth/verification/bind", func(c *gin.Context) {
-		actor, err := currentUser(c, svc)
+		actor, err := currentUser(c, ports.Identity)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
-		var req service.VerificationConfirm
+		var req auth.VerificationConfirm
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, 400, err)
 			return
@@ -74,18 +82,21 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		if !enforceRateLimit(c, "verification-bind-confirm:"+actor.ID, 30, time.Hour) {
 			return
 		}
-		result, err := svc.BindVerification(actor, req)
+		result, err := ports.Verification.BindVerification(actor, req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"user": result})
 	})
+}
+
+func registerNotificationAdminRoutes(r *gin.RouterGroup, ports NotificationPorts) {
 	admin := r.Group("/admin")
 	admin.Use(func(c *gin.Context) {
-		actor, err := currentUser(c, svc)
+		actor, err := currentUser(c, ports.Identity)
 		if err == nil {
-			err = svc.RequireAdmin(actor)
+			err = ports.Identity.RequireAdmin(actor)
 		}
 		if err != nil {
 			failService(c, err)
@@ -95,9 +106,17 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		c.Set("notificationActor", actor)
 		c.Next()
 	})
-	actor := func(c *gin.Context) *model.User { return c.MustGet("notificationActor").(*model.User) }
+	registerNotificationPolicyRoutes(admin, ports.Verification)
+	registerNotificationSMSRoutes(admin, ports.SMS)
+}
+
+func notificationActor(c *gin.Context) *model.User {
+	return c.MustGet("notificationActor").(*model.User)
+}
+
+func registerNotificationPolicyRoutes(admin *gin.RouterGroup, verification VerificationPort) {
 	admin.GET("/settings/auth-policy", func(c *gin.Context) {
-		result, err := svc.AdminVerificationPolicy(actor(c))
+		result, err := verification.AdminVerificationPolicy(notificationActor(c))
 		if err != nil {
 			failService(c, err)
 			return
@@ -106,20 +125,23 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 	admin.PUT("/settings/auth-policy", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
-		var req service.VerificationPolicy
+		var req auth.VerificationPolicy
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, 400, err)
 			return
 		}
-		result, err := svc.UpdateVerificationPolicy(actor(c), req)
+		result, err := verification.UpdateVerificationPolicy(notificationActor(c), req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, result)
 	})
+}
+
+func registerNotificationSMSRoutes(admin *gin.RouterGroup, channels SMSChannelPort) {
 	admin.GET("/sms/channels", func(c *gin.Context) {
-		result, err := svc.AdminSMSChannels(actor(c))
+		result, err := channels.Channels(notificationActor(c))
 		if err != nil {
 			failService(c, err)
 			return
@@ -128,12 +150,12 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 	save := func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
-		var req service.SMSChannelRequest
+		var req sms.ChannelRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, 400, err)
 			return
 		}
-		result, err := svc.SaveSMSChannel(actor(c), c.Param("id"), req)
+		result, err := channels.SaveChannel(notificationActor(c), c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -143,7 +165,7 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 	admin.POST("/sms/channels", save)
 	admin.PUT("/sms/channels/:id", save)
 	admin.DELETE("/sms/channels/:id", func(c *gin.Context) {
-		if err := svc.DeleteSMSChannel(actor(c), c.Param("id")); err != nil {
+		if err := channels.DeleteChannel(notificationActor(c), c.Param("id")); err != nil {
 			failService(c, err)
 			return
 		}
@@ -159,10 +181,10 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, 400, err)
 			return
 		}
-		if !enforceRateLimit(c, "sms-test:"+actor(c).ID, 5, time.Hour) {
+		if !enforceRateLimit(c, "sms-test:"+notificationActor(c).ID, 5, time.Hour) {
 			return
 		}
-		result, err := svc.TestSMSChannel(actor(c), c.Request.Context(), c.Param("id"), req.Purpose, req.Phone)
+		result, err := channels.TestChannel(notificationActor(c), c.Request.Context(), c.Param("id"), req.Purpose, req.Phone)
 		if err != nil {
 			failService(c, err)
 			return
@@ -175,7 +197,7 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, 400, err)
 			return
 		}
-		result, err := svc.AdminSMSRecords(actor(c), c.Query("channelId"), c.Query("state"), page, size)
+		result, err := channels.Records(notificationActor(c), c.Query("channelId"), c.Query("state"), page, size)
 		if err != nil {
 			failService(c, err)
 			return

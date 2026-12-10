@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Button, Checkbox, Typography } from "antd";
 import { ArrowDownToLine, Clapperboard, Image as ImageIcon, RotateCcw, Trash2 } from "lucide-react";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
-import type { GenerationTask } from "@/services/api/task-center";
+import { taskPreviewURL, type GenerationTask } from "@/services/api/task-center";
 import type { EcommerceDraft, EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
 import type { AiConfig } from "@/stores/use-config-store";
 import { parseBackendGenerationResult } from "@/services/api/generation-task";
@@ -353,13 +353,15 @@ function OutputCard({
 
 function outputSource(image: EcommercePlanImage, tasks: Record<string, GenerationTask>) {
     const task = image.taskId ? tasks[image.taskId] : undefined;
+    const previewUrl = taskPreviewURL(task);
     try {
         const output = task?.status === "succeeded" ? parseBackendGenerationResult(task)?.images?.[0] : undefined;
         if (output?.storageKey) return resolveResourceVariantUrl(output.storageKey, "thumbnail");
-        if (output?.dataUrl || task?.previewUrl) return output?.dataUrl || task?.previewUrl;
+        const src = output?.dataUrl || previewUrl;
+        if (src) return src;
         if (image.resourceId) return resolveResourceVariantUrl(image.resourceId, "thumbnail");
     } catch {
-        if (task?.previewUrl) return task.previewUrl;
+        return previewUrl;
     }
     return undefined;
 }

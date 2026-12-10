@@ -9,7 +9,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterLibTVRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterLibTVRoutes(r *gin.RouterGroup, svc LibTVHTTPPort) {
+	r = r.Group("", step14PortGuard(svc))
 	r.GET("/admin/settings/libtv", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -76,7 +77,7 @@ func RegisterLibTVRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.ImportLibTV(user.ID, c.Param("id"), strings.TrimSpace(req.UUID))
+		result, err := svc.ImportLibTVRaw(user.ID, c.Param("id"), strings.TrimSpace(req.UUID))
 		if err != nil {
 			failService(c, err)
 			return

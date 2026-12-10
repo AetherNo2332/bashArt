@@ -36,6 +36,8 @@ const (
 	ReasonProjectNameConflict    ErrorReason = "project_name_conflict"
 	ReasonSkillVersionConflict   ErrorReason = "skill_version_conflict"
 	ReasonCanvasResourcesMissing ErrorReason = "canvas_history_resources_missing"
+	ReasonFeatureUnknown         ErrorReason = "feature_unknown"
+	ReasonFeatureDisabled        ErrorReason = "feature_disabled"
 	ReasonFailedPrecondition     ErrorReason = "failed_precondition"
 	ReasonQuotaExceeded          ErrorReason = "quota_exceeded"
 	// 账号文件容量不足：前端据此展示扩容入口，与每日上传量等其它额度区分。

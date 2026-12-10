@@ -140,9 +140,15 @@ func TestUploadReservationCommitAndExpiry(t *testing.T) {
 	if err := r.SaveResourceWithinStorageLimit(&resource, 100, 1000, lease.ID); !errors.Is(err, ErrUploadReservationExpired) {
 		t.Fatalf("mismatched lease: %v", err)
 	}
+	if resource.StoredBytes != 0 || resource.IngestMode != "" {
+		t.Fatalf("rejected write changed input accounting: bytes=%d mode=%q", resource.StoredBytes, resource.IngestMode)
+	}
 	resource.Size = 60
 	if err := r.SaveResourceWithinStorageLimit(&resource, 100, 1000, lease.ID); err != nil {
 		t.Fatal(err)
+	}
+	if resource.StoredBytes != 60 || resource.IngestMode != model.ResourceIngestModeStore {
+		t.Fatalf("committed accounting: bytes=%d mode=%q", resource.StoredBytes, resource.IngestMode)
 	}
 	if err := peer.ReleaseUploadSession("user", lease.ID); err != nil {
 		t.Fatal(err)

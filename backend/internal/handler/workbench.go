@@ -8,24 +8,25 @@ import (
 	"strings"
 	"time"
 
-	"yingce/backend/internal/service"
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/workbench"
 
 	"github.com/gin-gonic/gin"
 )
 
-func handleCreateWorkbenchTaskRoute(svc *service.Service) gin.HandlerFunc {
+func handleCreateWorkbenchTaskRoute(users CurrentUserReader, ports WorkbenchPorts) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, ports.Runtime)
 		if !available || !enforceRateLimit(c, "tasks:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<20)
-		var req service.WorkbenchTaskInput
+		var req workbench.TaskInput
 		if err := decodeWorkbenchJSON(c, &req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
@@ -33,7 +34,7 @@ func handleCreateWorkbenchTaskRoute(svc *service.Service) gin.HandlerFunc {
 		if strings.TrimSpace(req.IdempotencyKey) == "" {
 			req.IdempotencyKey = strings.TrimSpace(c.GetHeader("Idempotency-Key"))
 		}
-		task, err := svc.CreateWorkbenchTask(user.ID, req, TraceID(c), RequestID(c))
+		task, err := ports.Tasks.CreateWorkbenchTask(user.ID, req, TraceID(c), RequestID(c))
 		if err != nil {
 			failService(c, err)
 			return
@@ -42,14 +43,14 @@ func handleCreateWorkbenchTaskRoute(svc *service.Service) gin.HandlerFunc {
 	}
 }
 
-func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterWorkbenchRoutes(r *gin.RouterGroup, users CurrentUserReader, ports WorkbenchPorts) {
 	r.GET("/workbench/tools", func(c *gin.Context) {
-		if _, err := currentUser(c, svc); err != nil {
+		if _, err := currentUser(c, users); err != nil {
 			failService(c, err)
 			return
 		}
 		kind := c.Query("kind")
-		tools, err := svc.PublicWorkbenchTools(kind)
+		tools, err := ports.Catalog.PublicTools(kind)
 		if err != nil {
 			failService(c, err)
 			return
@@ -57,7 +58,7 @@ func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"tools": tools})
 	})
 	r.GET("/workbench/tasks", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
@@ -67,22 +68,25 @@ func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		tasks, err := svc.WorkbenchTasks(user.ID, c.Query("kind"), c.Query("activeOnly") == "true", limit)
+		tasks, err := ports.Tasks.WorkbenchTasks(user.ID, c.Query("kind"), c.Query("activeOnly") == "true", limit)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, tasks)
 	})
-	r.POST("/workbench/tasks", handleCreateWorkbenchTaskRoute(svc))
-	admin := r.Group("/admin/workbench/tools")
+	r.POST("/workbench/tasks", handleCreateWorkbenchTaskRoute(users, ports))
+	registerWorkbenchAdminRoutes(r.Group("/admin/workbench/tools"), users, ports.Catalog)
+}
+
+func registerWorkbenchAdminRoutes(admin *gin.RouterGroup, users CurrentUserReader, catalog WorkbenchCatalogPort) {
 	admin.GET("", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		items, err := svc.AdminWorkbenchTools(user, c.Query("kind"))
+		items, err := catalog.AdminTools(user, c.Query("kind"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -90,17 +94,17 @@ func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"tools": items})
 	})
 	admin.POST("", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		var req service.WorkbenchToolInput
+		var req workbench.ToolInput
 		if err := decodeWorkbenchJSON(c, &req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		item, err := svc.CreateWorkbenchTool(user, req)
+		item, err := catalog.CreateTool(user, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -108,42 +112,46 @@ func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"tool": item})
 	})
 	admin.PATCH("/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		var req service.WorkbenchToolInput
+		var req workbench.ToolInput
 		if err := decodeWorkbenchJSON(c, &req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		item, err := svc.UpdateWorkbenchTool(user, c.Param("id"), req)
+		item, err := catalog.UpdateTool(user, c.Param("id"), req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"tool": item})
 	})
-	admin.POST("/:id/publish", func(c *gin.Context) { setWorkbenchToolState(c, svc, true) })
-	admin.POST("/:id/unpublish", func(c *gin.Context) { setWorkbenchToolState(c, svc, false) })
+	admin.POST("/:id/publish", func(c *gin.Context) { setWorkbenchToolState(c, users, catalog, true) })
+	admin.POST("/:id/unpublish", func(c *gin.Context) { setWorkbenchToolState(c, users, catalog, false) })
+	registerWorkbenchPresetRoutes(admin, users, catalog)
+}
+
+func registerWorkbenchPresetRoutes(admin *gin.RouterGroup, users CurrentUserReader, catalog WorkbenchCatalogPort) {
 	admin.POST("/:id/presets", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
-		var req service.WorkbenchPresetInput
+		var req workbench.PresetInput
 		if err := decodeWorkbenchJSON(c, &req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
 		if req.ToolID != c.Param("id") {
-			failService(c, service.BadAuthRequest("预设所属工具与路径不匹配"))
+			failService(c, kernel.BadAuthRequest("预设所属工具与路径不匹配"))
 			return
 		}
-		item, err := svc.CreateWorkbenchPreset(user, req)
+		item, err := catalog.CreatePreset(user, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -151,46 +159,46 @@ func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"preset": item})
 	})
 	admin.PATCH("/:id/presets/:presetId", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, users)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		var req service.WorkbenchPresetInput
+		var req workbench.PresetInput
 		if err := decodeWorkbenchJSON(c, &req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		item, err := svc.UpdateWorkbenchPreset(user, c.Param("presetId"), req)
+		item, err := catalog.UpdatePreset(user, c.Param("presetId"), req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"preset": item})
 	})
-	admin.POST("/:id/presets/:presetId/publish", func(c *gin.Context) { setWorkbenchPresetState(c, svc, true) })
-	admin.POST("/:id/presets/:presetId/unpublish", func(c *gin.Context) { setWorkbenchPresetState(c, svc, false) })
+	admin.POST("/:id/presets/:presetId/publish", func(c *gin.Context) { setWorkbenchPresetState(c, users, catalog, true) })
+	admin.POST("/:id/presets/:presetId/unpublish", func(c *gin.Context) { setWorkbenchPresetState(c, users, catalog, false) })
 }
 
-func setWorkbenchToolState(c *gin.Context, svc *service.Service, enabled bool) {
-	user, err := currentUser(c, svc)
+func setWorkbenchToolState(c *gin.Context, users CurrentUserReader, catalog WorkbenchCatalogPort, enabled bool) {
+	user, err := currentUser(c, users)
 	if err != nil {
 		failService(c, err)
 		return
 	}
-	if err := svc.SetWorkbenchToolEnabled(user, c.Param("id"), enabled); err != nil {
+	if err := catalog.SetToolEnabled(user, c.Param("id"), enabled); err != nil {
 		failService(c, err)
 		return
 	}
 	ok(c, gin.H{"id": c.Param("id"), "enabled": enabled})
 }
-func setWorkbenchPresetState(c *gin.Context, svc *service.Service, enabled bool) {
-	user, err := currentUser(c, svc)
+func setWorkbenchPresetState(c *gin.Context, users CurrentUserReader, catalog WorkbenchCatalogPort, enabled bool) {
+	user, err := currentUser(c, users)
 	if err != nil {
 		failService(c, err)
 		return
 	}
-	if err := svc.SetWorkbenchPresetEnabled(user, c.Param("presetId"), enabled); err != nil {
+	if err := catalog.SetPresetEnabled(user, c.Param("presetId"), enabled); err != nil {
 		failService(c, err)
 		return
 	}

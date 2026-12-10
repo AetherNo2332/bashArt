@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 )
 
@@ -45,6 +46,21 @@ func (r *Repository) AssetsForUserIDs(userID string, ids []string) ([]model.Asse
 }
 
 func (r *Repository) UpsertAsset(asset *model.Asset) error {
+	if assets.GenerationAssetTaskID(*asset) == "" {
+		return r.upsertAsset(asset)
+	}
+	return r.Transaction(func(repo *Repository) error {
+		if err := lockUploadStorage(repo.db, asset.UserID); err != nil {
+			return err
+		}
+		if err := repo.rejectCleanedAsset(*asset); err != nil {
+			return err
+		}
+		return repo.upsertAsset(asset)
+	})
+}
+
+func (r *Repository) upsertAsset(asset *model.Asset) error {
 	result := r.db.Model(&model.Asset{}).
 		Where("id = ? AND user_id = ?", asset.ID, asset.UserID).
 		Updates(map[string]any{"folder_id": asset.FolderID, "kind": asset.Kind, "category": asset.Category, "status": asset.Status, "primary_version_id": asset.PrimaryVersionID, "title": asset.Title, "payload_json": asset.PayloadJSON, "updated_at": asset.UpdatedAt})
@@ -72,6 +88,14 @@ func (r *Repository) FindExpiredArchivedAssets(cutoff time.Time, limit int) ([]m
 
 func (r *Repository) ReplaceAssets(userID string, assets []model.Asset) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockUploadStorage(tx, userID); err != nil {
+			return err
+		}
+		for _, asset := range assets {
+			if err := New(tx).rejectCleanedAsset(asset); err != nil {
+				return err
+			}
+		}
 		if err := tx.Delete(&model.Asset{}, "user_id = ?", userID).Error; err != nil {
 			return err
 		}

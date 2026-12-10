@@ -5,7 +5,7 @@ import { AppModal } from "@/components/ui/product/app-modal";
 import { deleteEcommerceProjects, listEcommerceProjectPage, projectDraft, projectPlan, type EcommerceProject } from "@/services/api/ecommerce";
 import { parseBackendGenerationResult } from "@/services/api/generation-task";
 import { resourceStorageKey, resolveResourceVariantUrl } from "@/services/api/resources";
-import type { GenerationTask } from "@/services/api/task-center";
+import { taskPreviewURL, type GenerationTask } from "@/services/api/task-center";
 
 const statusLabels: Record<string, string> = {
     draft: "草稿",
@@ -32,7 +32,7 @@ export function ecommerceHistoryCovers(project: EcommerceProject, tasks: Record<
         } catch {
             /* A completed task may expose only its persisted preview. */
         }
-        const src = output?.storageKey ? resolveResourceVariantUrl(output.storageKey, "thumbnail") : task.previewKind !== "video" ? task.previewUrl || output?.dataUrl : undefined;
+        const src = output?.storageKey ? resolveResourceVariantUrl(output.storageKey, "thumbnail") : task.previewKind !== "video" ? taskPreviewURL(task) || output?.dataUrl : undefined;
         return src ? [src] : [];
     });
     const references = projectDraft(project).references;

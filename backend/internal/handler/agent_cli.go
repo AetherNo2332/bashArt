@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"unicode/utf8"
 
-	"yingce/backend/internal/service"
-
 	"github.com/gin-gonic/gin"
 )
 
@@ -17,9 +15,9 @@ const agentCLICommandMaxRunes = 16000
 // 认证只有「登录 + app 层 CanvasProjectForUser 归属判据」；会话身份、审批、
 // 幂等与审计全部由 app 层复用 4AI 现有 run / canvascommand 门面能力，
 // handler 不引入也不转发第二套机制。
-func RegisterAgentCLIRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterAgentCLIRoutes(r *gin.RouterGroup, identity CurrentUserReader, commands CanvasCLIPort) {
 	r.POST("/agent/canvas-cli/execute", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		user, err := currentUser(c, identity)
 		if err != nil {
 			failService(c, err)
 			return
@@ -38,7 +36,7 @@ func RegisterAgentCLIRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, errors.New("命令过长，最多 16000 个字符"))
 			return
 		}
-		result, err := svc.ExecuteCanvasCommand(user.ID, req.CanvasID, req.SessionID, req.Command)
+		result, err := commands.ExecuteCanvasCommand(user.ID, req.CanvasID, req.SessionID, req.Command)
 		if err != nil {
 			failService(c, err)
 			return

@@ -10,9 +10,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterAppearanceRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerLive2DRoutes(r, svc)
-	registerAgentAvatarBundleRoutes(r, svc)
+func RegisterAppearanceRoutes(r *gin.RouterGroup, ports AppearancePorts, runtime RuntimePolicyReader) {
+	registerLive2DRoutes(r, ports.Live2D, runtime)
+	registerAgentAvatarBundleRoutes(r, ports.Avatar, runtime)
+	svc := ports.Settings
+	r = r.Group("", step14PortGuard(svc))
+	registerAppearancePublicRoutes(r, svc)
+	registerAppearanceAdminRoutes(r, svc, runtime)
+}
+
+func registerAppearancePublicRoutes(r *gin.RouterGroup, svc AppearanceSettingHTTPPort) {
 	serveUpdateMedia := func(admin bool) gin.HandlerFunc {
 		return func(c *gin.Context) {
 			var actor *model.User
@@ -52,6 +59,10 @@ func RegisterAppearanceRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		serveResourceDelivery(c, delivery, "public, no-cache", "")
 	})
+
+}
+
+func registerAppearanceAdminRoutes(r *gin.RouterGroup, svc AppearanceSettingHTTPPort, runtime RuntimePolicyReader) {
 
 	r.GET("/admin/settings/appearance", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
@@ -112,7 +123,7 @@ func RegisterAppearanceRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "admin-appearance-upload:"+actor.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
 			return
 		}

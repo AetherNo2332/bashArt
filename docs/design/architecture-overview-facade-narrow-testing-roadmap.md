@@ -3,6 +3,7 @@
 > 只读侦察 + 总纲，未改生产代码、未 git add/commit/push。当前分支 `replay-4ai-base` / HEAD `6a461bdfd`。
 > 本文是**索引与收口**：把今天已产出的十几份细分文档串成一张图、一条路线。细分边界与证据以各自文档为准，本文不重复论证。
 > 14:35 追加两个架构裁决（组合根定位、capability 规则归属）见 `composition-root-and-capability-placement.md`；本文 §1/§3 的「门面收口」按其裁决细化为「app 拆空 + capability 注册表」。
+> **口径对齐（2026-12-07 审计 §12 / 12-08 设计；见 `agent-cloudagent-capability-split-audit-2026-12-07.md` §12 与 `AGENTS.md` §3）**：`internal/app` 是迁移债务容器、终态清零；`cmd/server` 是唯一组合根，基础能力装配归它；业务包直接 import 能力包门面；目录三分（业务域 / 能力域 / `internal/agent`）+ `foundation/protocol` 底座，O3 依赖方向守卫。本文 §1/§3 把 app 称作「组合根」的措辞为 2026-12-05 历史快照，现行口径按本节理解。
 > codegraph 索引新鲜：4,788 文件 / 81,897 节点 / 291,783 边，`[OK] up to date`。
 
 ## 0. 结论先行
@@ -19,7 +20,7 @@
 | 层 | 构成 | 实测规模 | 状态 |
 | --- | --- | --- | --- |
 | 入口 | `web/`（React 19）、`handler/`（67 测试文件）、`agent/`（Pi Worker） | 3 类消费者 | 稳定 |
-| 组合根 | `internal/app` | **628 生产 / 508 测试文件** | 事实上的巨型域包，最大瓶颈 |
+| 迁移债务容器（2026-12-05 快照：当时事实上的巨型域包 / 组合瓶颈） | `internal/app` | **628 生产 / 508 测试文件** | 终态清零；唯一组合根是 `cmd/server`，不是 app |
 | 门面层 | `service` 别名（全包单 return 透传守卫）+ 在建门面 | 17 个已登记 group pattern | 收口进行中，多数未接生产 |
 | 域包层 | 47 个顶层包（43 个 domain） | 被 app 消费集中在 5 个包 | 铺设完成，消费不均 |
 | 底座 | `repository` / `model` / `database` / migration v114 | repository 2147 次调用 | 稳定 |
@@ -72,7 +73,7 @@
 | app 分片 | `scripts/go-test-shard.mjs` | 按测试名排序取模分 4 片 + rest | 机械分片，非主题分片；只跑单片仍是 1/4 app 测试 |
 | 不命中即全量 | `verification-plan.mjs:250-252` | `!owner` → `global()` | app 普通文件改动全部落这里 |
 
-**因果链**：app 内文件没有 directory owner（owner 都是 `internal/<域包>/`）→ `!owner` 命中 → `global()` → 全量回归。所以「总是跑全量」不是测试框架笨，是**组合根没有边界**的直接后果。门面收口把主题簇抽成域包后，它们自然获得 directory → group 映射，affected 模式自动能窄跑。
+**因果链**：app 内文件没有 directory owner（owner 都是 `internal/<域包>/`）→ `!owner` 命中 → `global()` → 全量回归。所以「总是跑全量」不是测试框架笨，是**app 这个迁移债务容器没有边界**的直接后果（2026-12-05 快照当时称其为「组合根没有边界」；现行组合根已收口到 `cmd/server`）。门面收口把主题簇抽成域包后，它们自然获得 directory → group 映射，affected 模式自动能窄跑。
 
 ## 4. 窄测试落地方案（随门面收口分期推进，不另起框架）
 
@@ -80,14 +81,14 @@
 | --- | --- | --- | --- |
 | N0 | 保持 `full` 作为发布门禁、`fast` 作开发反馈，不动现有三模式 | 无 | 现有 CI 全绿 |
 | N1 | 每抽一个域包（task / canvas / generation / billing / ark），同步在 `policy.packages` 登记 `directory → group + 测试名 pattern`，测试随包搬迁并更名 | 对应门面接进生产组合根 | 改该包只触发 `backend:app:<group>` + `backend:package:*`，不触发 `backend:full` |
-| N2 | 域包测试稳定后，从 `backendShared` 移除 `app/task_`（task 已成包）；`app/service.go` 视组合根变薄程度评估是否保留 | task 门面落地 | 改 task 相关文件不再 `global()` |
+| N2 | 域包测试稳定后，从 `backendShared` 移除 `app/task_`（task 已成包）；`app/service.go` 视 app 拆解进度评估是否保留（终态随 app 清零移除） | task 门面落地 | 改 task 相关文件不再 `global()` |
 | N3 | 用 `capabilityRules`（P0 已设计）冻结「禁止绕过门面直调 repository/域包符号」存量，只减不增；每减一处，对应 app 文件才允许填进 `appFiles` 做窄跑 | 守卫 P0–P2 | baseline 数字单调下降；新增直调即失败 |
 | N4 | `go-test-shard.mjs` 的 app 分片从「机械取模」评估改为「按收口后的门面主题分片」 | app 剩余文件已按主题归类 | 剩余 app 测试可按主题窄跑 |
 
 **关键纪律**：
 - 窄测试**不是**取消全量测试。`full` 继续作为发布/跨进程 smoke 门禁；日常 `affected` 才收窄。
 - 契约测试先行：门面搬迁时先补 JSON round-trip / 行为契约测试（generation 分析已列第一步），否则窄跑会漏掉跨模块语义漂移。
-- `backendShared` 缩减要保守：`app/service.go` 是组合根装配，改它确实影响全局，变薄前保留合理。
+- `backendShared` 缩减要保守：`app/service.go` 是迁移期 app 内部装配（唯一组合根在 `cmd/server`），改它确实影响全局，变薄前保留合理；终态随 app 清零移除。
 
 ## 5. 与已有文档的关系（不重复、不冲突）
 

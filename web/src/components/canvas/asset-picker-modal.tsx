@@ -11,28 +11,11 @@ import { ASSET_CATEGORY_LABELS, normalizeAssetCategory } from "@/lib/asset-categ
 import type { ExternalAssetPickerReference } from "@/lib/plugins/plugin-types";
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
 
-type InsertableAsset = Extract<Asset, { kind: "text" | "image" | "video" | "audio" }>;
+import type { InsertAssetPayload } from "@/types/canvas";
 
-export type InsertAssetPayload =
-    | { kind: "text"; content: string; title: string; assetId?: string }
-    | { kind: "image"; dataUrl: string; title: string; url?: string; storageKey?: string; width?: number; height?: number; bytes?: number; mimeType?: string; assetId?: string }
-    | { kind: "video"; url: string; title: string; storageKey?: string; width?: number; height?: number; durationMs?: number; hasAudio?: boolean; bytes?: number; mimeType?: string; assetId?: string }
-    | { kind: "audio"; url: string; title: string; storageKey?: string; durationMs?: number; bytes?: number; mimeType?: string; assetId?: string }
-    | {
-          kind: "character";
-          title: string;
-          assetId: string;
-          versionId: string;
-          prompt: string;
-          aliases: string[];
-          definition: Record<string, unknown>;
-          coverUrl?: string;
-          visualStatus: string;
-          voiceStatus: string;
-          voiceName?: string;
-          voiceProfile?: { name: string; provider: string; language: string; timbre: string };
-          voiceInstructions?: string;
-      };
+export type { InsertAssetPayload } from "@/types/canvas";
+
+type InsertableAsset = Extract<Asset, { kind: "text" | "image" | "video" | "audio" }>;
 
 type Props = {
     open: boolean;

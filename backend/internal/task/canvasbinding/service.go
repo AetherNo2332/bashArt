@@ -3,9 +3,9 @@ package canvasbinding
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/canvas/commands"
@@ -16,17 +16,22 @@ import (
 )
 
 type Service struct {
-	repo          *repository.Repository
-	commands      *commands.Service
-	submitter     TaskSubmitter
-	options       ServiceOptions
-	materializeMu sync.Mutex
+	repo      *repository.Repository
+	commands  *commands.Service
+	submitter TaskSubmitter
+	options   ServiceOptions
+	// engine is the canvas-domain materializer. internal/task never imports that
+	// package; the composition root injects it through MaterializerFactory.
+	engine MaterializerPort
 }
 
 type ServiceOptions struct {
 	PrepareStoryboardInput func(context.Context, *repository.Repository, identity.Principal, commands.Document, SubmitRequest) (TaskRequest, error)
 	ValidateOutputs        func(context.Context, *repository.Repository, string, int, int64) error
 	PrepareOutput          func(context.Context, model.Task, model.CanvasTaskBinding) (model.Task, error)
+	// MaterializerFactory builds the canvas materializer with this package's
+	// repository, command service and the two materialization hooks above.
+	MaterializerFactory MaterializerFactory
 }
 
 func NewService(repo *repository.Repository, cs *commands.Service, submitter TaskSubmitter, options ...ServiceOptions) *Service {
@@ -34,7 +39,20 @@ func NewService(repo *repository.Repository, cs *commands.Service, submitter Tas
 	if len(options) > 0 {
 		s.options = options[0]
 	}
+	if s.options.MaterializerFactory != nil {
+		s.engine = s.options.MaterializerFactory(repo, cs, MaterializerOptions{PrepareOutput: s.options.PrepareOutput, ValidateOutputs: s.options.ValidateOutputs})
+	}
 	return s
+}
+
+// mediaVersionError maps media version failures onto the canvas command error
+// contract so clients keep the machine-readable reason.
+func mediaVersionError(err error) error {
+	var version *mediaversions.Error
+	if errors.As(err, &version) {
+		return &commands.Error{Reason: version.Reason, Message: version.Message}
+	}
+	return err
 }
 func (s *Service) ReadSubmission(ctx context.Context, p identity.Principal, canvas, epoch, client, op string) (TaskHandle, error) {
 	receipt, err := s.commands.GetReceipt(ctx, p, canvas, epoch, client, op)
@@ -160,7 +178,7 @@ func (s *Service) Submit(ctx context.Context, p identity.Principal, req SubmitRe
 			batchContextJSON = string(raw)
 		}
 		serverTask := req.Task
-		serverTask.Input = input
+		serverTask.Input, serverTask.CanvasID = input, req.Command.CanvasID
 		taskMetadata, _ := input["metadata"].(map[string]any)
 		if taskMetadata == nil {
 			taskMetadata = map[string]any{}

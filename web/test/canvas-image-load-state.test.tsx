@@ -52,13 +52,22 @@ for (const [key, value] of Object.entries({
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { apiClient } = await import("../src/services/api/request");
-const { RetainedCanvasImage } = await import("../src/components/canvas/canvas-node-media-content");
+const { ImageContent, RetainedCanvasImage } = await import("../src/components/canvas/canvas-node-media-content");
 const { canvasThemes } = await import("../src/lib/canvas-theme");
+const { setActiveUserScope } = await import("../src/lib/user-scope");
+const { CanvasNodeType } = await import("../src/types/canvas");
 
 const accessRequests: unknown[] = [];
+const stateRequests: string[] = [];
+let deliveryOrigin: "store" | "cleaned" = "store";
 let nextAccessUrl = "https://cdn.example.com/fresh.png";
 const previousAdapter = apiClient.defaults.adapter;
 apiClient.defaults.adapter = async (config) => {
+    if (config.url?.startsWith("/task-media/")) {
+        stateRequests.push(config.url);
+        const resourceId = `mirror-${config.url.split("/").at(-1)}`;
+        return { config, status: 200, statusText: "OK", headers: {}, data: { code: 0, data: { mediaDescriptor: { origin: deliveryOrigin, resourceId } } } };
+    }
     const payload = JSON.parse(String(config.data || "[]")) as Array<{ resourceId: string }>;
     accessRequests.push(...payload);
     const items = payload.map((item) => ({ access: { resourceId: item.resourceId, url: nextAccessUrl, delivery: "cdn", actualVariant: "original", requestedVariant: "original", issuedAt: new Date().toISOString() } }));
@@ -77,6 +86,8 @@ afterAll(() => {
 beforeEach(() => {
     failingUrls.clear();
     accessRequests.length = 0;
+    stateRequests.length = 0;
+    deliveryOrigin = "store";
     nextAccessUrl = "https://cdn.example.com/fresh.png";
 });
 
@@ -89,11 +100,88 @@ async function mount(props: { src: string; storageKey?: string; accessFailed?: b
     document.body.append(host);
     const root = createRoot(host);
     await act(async () => {
-        root.render(<RetainedCanvasImage {...props} fallbackSrc="" originalSize={{}} fitToImage={() => {}} className="" loading={false} theme={canvasThemes.dark} />);
+        root.render(<RetainedCanvasImage {...props} originalSize={{}} fitToImage={() => {}} className="" loading={false} theme={canvasThemes.dark} />);
     });
     await settle();
     return { host, unmount: () => act(() => root.unmount()) };
 }
+
+async function mountDirectImage(outputId: string) {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const node = { id: outputId, type: CanvasNodeType.Image, title: "直取图片", width: 300, height: 200, position: { x: 0, y: 0 }, metadata: { content: "https://provider.example.com/obsolete.png", storageKey: `direct-media:${outputId}` } };
+    setActiveUserScope("canvas-media-owner");
+    try {
+        await act(() => root.render(<ImageContent node={node} theme={canvasThemes.dark} isBatchRoot={false} batchCount={0} batchExpanded={false} batchOpening={false} batchRecovering={false} />));
+        await settle();
+        return {
+            host,
+            unmount: async () => {
+                await act(() => root.unmount());
+                setActiveUserScope(null);
+                host.remove();
+            },
+        };
+    } catch (error) {
+        await act(() => root.unmount());
+        setActiveUserScope(null);
+        host.remove();
+        throw error;
+    }
+}
+
+test("全尺寸画布用云端副本展示只有直取键的图片", async () => {
+    nextAccessUrl = "https://cdn.example.com/direct-mirror.png";
+    const view = await mountDirectImage("canvas-mirror");
+    try {
+        expect(stateRequests).toEqual(["/task-media/canvas-mirror"]);
+        expect(accessRequests).toEqual([expect.objectContaining({ resourceId: "mirror-canvas-mirror", variant: "thumbnail" })]);
+        expect(view.host.querySelector("img")?.getAttribute("src")).toBe(nextAccessUrl);
+    } finally {
+        await view.unmount();
+    }
+});
+
+test("全尺寸画布尊重清理终态并忽略陈旧内容地址", async () => {
+    deliveryOrigin = "cleaned";
+    const view = await mountDirectImage("canvas-cleaned");
+    try {
+        expect(stateRequests).toEqual(["/task-media/canvas-cleaned"]);
+        expect(view.host.querySelector('[data-state="cleaned"]')?.textContent).toContain("图片已被用户清理");
+        expect(view.host.querySelector("img")?.getAttribute("src")).toBeNull();
+        expect(view.host.querySelector("button")).toBeNull();
+        expect(accessRequests).toHaveLength(0);
+    } finally {
+        await view.unmount();
+    }
+});
+
+test("全尺寸画布在原图重试前重新检查直取交付状态", async () => {
+    nextAccessUrl = "https://cdn.example.com/deleted-mirror.png";
+    failingUrls.add(nextAccessUrl);
+    const previous = Object.getOwnPropertyDescriptor(FakeImage.prototype, "src")!;
+    Object.defineProperty(FakeImage.prototype, "src", {
+        ...previous,
+        set(value: string) {
+            if (value === nextAccessUrl) deliveryOrigin = "cleaned";
+            previous.set!.call(this, value);
+        },
+    });
+    try {
+        const view = await mountDirectImage("canvas-deleted-during-load");
+        try {
+            expect(stateRequests).toEqual(["/task-media/canvas-deleted-during-load", "/task-media/canvas-deleted-during-load"]);
+            expect(accessRequests).toHaveLength(1);
+            expect(view.host.querySelector('[data-state="cleaned"]')).not.toBeNull();
+            expect(view.host.querySelector("img")?.getAttribute("src")).toBeNull();
+        } finally {
+            await view.unmount();
+        }
+    } finally {
+        Object.defineProperty(FakeImage.prototype, "src", previous);
+    }
+});
 
 test("首次地址失败时强制重签原图地址并自动重试一次", async () => {
     failingUrls.add("https://cdn.example.com/stale.png");

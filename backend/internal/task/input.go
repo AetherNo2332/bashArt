@@ -1,9 +1,12 @@
 package task
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"math/big"
 	"strings"
 
 	"yingce/backend/internal/model"
@@ -48,7 +51,12 @@ func NormalizeInput(input map[string]any) (map[string]any, error) {
 		return nil, invalidInput("任务输入格式无效")
 	}
 	var normalized map[string]any
-	if err := json.Unmarshal(encoded, &normalized); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	if err := decoder.Decode(&normalized); err != nil {
+		return nil, invalidInput("任务输入格式无效")
+	}
+	if _, err := normalizeInputNumbers(normalized); err != nil {
 		return nil, invalidInput("任务输入格式无效")
 	}
 	if config, ok := normalized["config"].(map[string]any); ok {
@@ -64,6 +72,41 @@ func NormalizeInput(input map[string]any) (map[string]any, error) {
 		normalized["canvasSnapshot"] = CompactPersistedValue(snapshot)
 	}
 	return normalized, nil
+}
+
+// Keep legacy float64 values except integers outside the exact JSON safe range.
+func normalizeInputNumbers(value any) (any, error) {
+	switch item := value.(type) {
+	case json.Number:
+		number, err := item.Float64()
+		if err != nil {
+			return nil, err
+		}
+		if math.Abs(number) >= 1<<53 {
+			exact, ok := new(big.Rat).SetString(item.String())
+			if ok && exact.IsInt() && new(big.Int).Abs(exact.Num()).Cmp(big.NewInt(1<<53)) > 0 {
+				return item, nil
+			}
+		}
+		return number, nil
+	case map[string]any:
+		for key, child := range item {
+			normalized, err := normalizeInputNumbers(child)
+			if err != nil {
+				return nil, err
+			}
+			item[key] = normalized
+		}
+	case []any:
+		for index, child := range item {
+			normalized, err := normalizeInputNumbers(child)
+			if err != nil {
+				return nil, err
+			}
+			item[index] = normalized
+		}
+	}
+	return value, nil
 }
 
 // WorkbenchKind 只从受信 metadata 推导工作台归档类型；mode 不一致时不归档。

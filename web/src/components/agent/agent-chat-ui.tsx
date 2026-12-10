@@ -44,21 +44,7 @@ export type CloudAgentPlanItem = AgentPlanItem;
 export type CloudAgentUserQuestion = AgentUserQuestion;
 export type CloudAgentChatMessage = AgentChatRecord;
 
-/**
- * 助手正文的收尾语义（工作项 A）：final=false 是过程说明，true / 缺省是结论。
- * 缺省按"结论"处理是为了兼容升级前的后端事件——那时所有正文都按最终正文展示。
- */
-export function agentAssistantFinality(payload: Record<string, unknown>): boolean {
-    return payload.final !== false;
-}
-
-/**
- * 服务端控制消息（例如运行时的收尾闸门 `completion_blocked`）在时间线里的表示：
- * 它是服务端说明，不是用户发言，所以走 system 行——绝不能渲染成真人 user 气泡。
- */
-export function agentControlMessage(id: string, text: string, meta?: string): CloudAgentChatMessage {
-    return { id, role: "system", text, meta };
-}
+export { agentAssistantFinality, agentControlMessage } from "@/lib/agent/chat-types";
 
 /**
  * 类别的图标语言：清单用节点网格（读到存在与规模）、信息用文档、画面用眼睛（图片字节真的

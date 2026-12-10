@@ -13,7 +13,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func registerAdminAPILogRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerAdminAPILogRoutes(r *gin.RouterGroup, svc APILogsHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
+	registerAdminAPILogReadRoutes(r, svc)
+	registerAdminAPILogRecoveryRoutes(r, svc)
+	registerAdminAPILogExportRoute(r, svc)
+}
+
+func registerAdminAPILogReadRoutes(r *gin.RouterGroup, svc APILogsHTTPPort) {
 	r.GET("/admin/api-logs", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -25,7 +33,7 @@ func registerAdminAPILogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		logs, err := svc.AdminAPICallLogs(user, service.APICallLogQuery{AnalyticsQuery: analyticsQuery(c), RecordType: c.Query("recordType"), Keyword: c.Query("keyword"), Status: c.Query("status"), Page: page, Limit: limit})
+		logs, err := svc.AdminAPICallLogsRaw(user, service.APICallLogQuery{AnalyticsQuery: analyticsQuery(c), RecordType: c.Query("recordType"), Keyword: c.Query("keyword"), Status: c.Query("status"), Page: page, Limit: limit})
 		if err != nil {
 			failService(c, err)
 			return
@@ -55,13 +63,16 @@ func registerAdminAPILogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		log, err := svc.AdminAPICallLog(user, c.Param("id"))
+		log, err := svc.AdminAPICallLogRaw(user, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"log": log})
 	})
+}
+
+func registerAdminAPILogRecoveryRoutes(r *gin.RouterGroup, svc APILogsHTTPPort) {
 	r.POST("/admin/api-logs/:id/query-task", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -77,7 +88,7 @@ func registerAdminAPILogRoutes(r *gin.RouterGroup, svc *service.Service) {
 				return
 			}
 		}
-		result, err := svc.AdminQueryFailedVideoTask(c.Request.Context(), user, c.Param("id"), req.ProviderRequestID)
+		result, err := svc.AdminQueryFailedVideoTaskRaw(c.Request.Context(), user, c.Param("id"), req.ProviderRequestID)
 		if err != nil {
 			failService(c, err)
 			return
@@ -98,7 +109,7 @@ func registerAdminAPILogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.AdminRecoverVideoByURL(c.Request.Context(), user, c.Param("id"), req.URL, req.ProviderRequestID)
+		result, err := svc.AdminRecoverVideoByURLRaw(c.Request.Context(), user, c.Param("id"), req.URL, req.ProviderRequestID)
 		if err != nil {
 			failService(c, err)
 			return
@@ -121,7 +132,7 @@ func registerAdminAPILogRoutes(r *gin.RouterGroup, svc *service.Service) {
 				return
 			}
 		}
-		task, err := svc.AdminRecoverTaskMedia(user, c.Param("id"), req.RefundedBilling)
+		task, err := svc.AdminRecoverTaskMediaRaw(c.Request.Context(), user, c.Param("id"), req.RefundedBilling)
 		if err != nil {
 			failService(c, err)
 			return
@@ -141,13 +152,16 @@ func registerAdminAPILogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.AdminBatchQueryFailedVideoTasks(c.Request.Context(), user, req.IDs)
+		result, err := svc.AdminBatchQueryFailedVideoTasksRaw(c.Request.Context(), user, req.IDs)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, result)
 	})
+}
+
+func registerAdminAPILogExportRoute(r *gin.RouterGroup, svc APILogsHTTPPort) {
 	r.GET("/admin/api-logs-export.csv", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {

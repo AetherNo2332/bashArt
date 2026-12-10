@@ -6,17 +6,16 @@ import (
 	"strings"
 
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 )
 
 // Service 是 task 模块对 app 暴露的最小查询门面。当前只收单任务读取；
 // 列表与 Agent 事实投影在后续 Step 1 子步迁入，避免一次搬运过多 app 依赖。
 type Service struct {
-	repo *repository.Repository
+	repo TaskReadStore
 }
 
-// New 构造查询门面；repo 为空时所有查询显式失败，不做默认放行。
-func New(repo *repository.Repository) *Service {
+// New 构造查询门面；store 为空时所有查询显式失败，不做默认放行。
+func New(repo TaskReadStore) *Service {
 	return &Service{repo: repo}
 }
 
@@ -106,7 +105,7 @@ func billingTaskIDs(tasks []model.Task) []string {
 
 // HydrateProviderRequestID 在任务行尚未写回上游请求 ID 时，从账务订单与
 // 请求日志补齐；它只填补空值，不覆盖任务行已有的事实。
-func HydrateProviderRequestID(repo *repository.Repository, value *model.Task) {
+func HydrateProviderRequestID(repo ProviderRequestIDStore, value *model.Task) {
 	if value == nil || value.ProviderRequestID != "" || repo == nil {
 		return
 	}

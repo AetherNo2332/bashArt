@@ -10,7 +10,8 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func registerLive2DRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerLive2DRoutes(r *gin.RouterGroup, svc Live2DHTTPPort, runtime RuntimePolicyReader) {
+	r = r.Group("", step14PortGuard(svc))
 	r.POST("/admin/settings/appearance/live2d", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)
 		if err != nil {
@@ -21,7 +22,7 @@ func registerLive2DRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		policy, available := loadRuntimePolicy(c, svc)
+		policy, available := loadRuntimePolicy(c, runtime)
 		if !available || !enforceRateLimit(c, "admin-live2d-upload:"+actor.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
 			return
 		}
@@ -34,7 +35,7 @@ func registerLive2DRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.UploadLive2D(actor, file)
+		result, err := svc.UploadLive2DRaw(actor, file)
 		if err != nil {
 			failService(c, err)
 			return

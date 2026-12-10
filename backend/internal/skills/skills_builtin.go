@@ -44,7 +44,18 @@ type builtinSkillPackage struct {
 
 // EnsureBuiltinSkills syncs embedded Markdown packages to the catalog and version tables.
 // User relationships remain in their own table and are not changed by catalog updates.
+// Presets and recommendations are validated after the package synchronization.
 func (s *Service) EnsureBuiltinSkills() error {
+	if err := s.ensureBuiltinSkills(); err != nil {
+		return err
+	}
+	if _, err := s.SkillPresets(); err != nil {
+		return err
+	}
+	return ValidateSkillRecommendations()
+}
+
+func (s *Service) ensureBuiltinSkills() error {
 	packages, err := loadBuiltinSkillPackages(s.repo)
 	if err != nil {
 		return err

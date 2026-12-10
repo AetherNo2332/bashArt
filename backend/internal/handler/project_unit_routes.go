@@ -3,6 +3,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"yingce/backend/internal/service"
@@ -10,7 +11,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func registerProjectUnitRoutes(r *gin.RouterGroup, svc *service.Service) {
+func registerProjectUnitRoutes(r *gin.RouterGroup, svc ProjectUnitHTTPPort) {
+	r = r.Group("", step14PortGuard(svc))
+	registerProjectUnitCoreRoutes(r, svc)
+	registerProjectUnitBatchRoutes(r, svc)
+	registerProjectCanvasLinkRoutes(r, svc)
+}
+
+func registerProjectUnitCoreRoutes(r *gin.RouterGroup, svc ProjectUnitHTTPPort) {
 	r.POST("/projects/:id/units", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -18,12 +26,12 @@ func registerProjectUnitRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
-		var req service.CreateProjectUnitRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		unit, err := svc.CreateProjectUnit(user.ID, c.Param("id"), req)
+		unit, err := svc.CreateProjectUnitRaw(user.ID, c.Param("id"), req)
 		if err != nil {
 			if service.IsProjectNotFound(err) {
 				fail(c, http.StatusNotFound, err)
@@ -40,7 +48,7 @@ func registerProjectUnitRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		units, err := svc.ProjectUnitSummaries(user.ID, c.Param("id"))
+		units, err := svc.ProjectUnitSummariesRaw(user.ID, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -53,7 +61,7 @@ func registerProjectUnitRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		unit, err := svc.GetProjectUnit(user.ID, c.Param("id"), c.Param("unitId"))
+		unit, err := svc.GetProjectUnitRaw(user.ID, c.Param("id"), c.Param("unitId"))
 		if err != nil {
 			if service.IsProjectNotFound(err) {
 				fail(c, http.StatusNotFound, err)
@@ -70,13 +78,17 @@ func registerProjectUnitRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		workspace, err := svc.ProjectUnitWorkspace(user.ID, c.Param("id"), c.Param("unitId"))
+		workspace, err := svc.ProjectUnitWorkspaceRaw(user.ID, c.Param("id"), c.Param("unitId"))
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, workspace)
 	})
+
+}
+
+func registerProjectUnitBatchRoutes(r *gin.RouterGroup, svc ProjectUnitHTTPPort) {
 	r.POST("/projects/:id/units/import", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -85,12 +97,12 @@ func registerProjectUnitRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		// 长篇小说可能包含两千章以上，限制请求体防止滥用的同时为整本原子导入留足空间。
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<20)
-		var req service.ImportProjectUnitsRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		units, err := svc.ImportProjectUnits(user.ID, c.Param("id"), req)
+		units, err := svc.ImportProjectUnitsRaw(user.ID, c.Param("id"), req)
 		if err != nil {
 			if service.IsProjectNotFound(err) {
 				fail(c, http.StatusNotFound, err)
@@ -112,12 +124,13 @@ func registerProjectUnitRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
-		var req service.ReorderProjectUnitsRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		if err := svc.ReorderProjectUnits(user.ID, c.Param("id"), req); err != nil {
+		unitIDs, err := svc.ReorderProjectUnitsRaw(user.ID, c.Param("id"), req)
+		if err != nil {
 			if service.IsProjectNotFound(err) {
 				fail(c, http.StatusNotFound, err)
 				return
@@ -125,7 +138,7 @@ func registerProjectUnitRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"unitIds": req.UnitIDs})
+		ok(c, gin.H{"unitIds": unitIDs})
 	})
 	r.PATCH("/projects/:id/units/:unitId", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -134,12 +147,12 @@ func registerProjectUnitRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
-		var req service.UpdateProjectUnitRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		unit, err := svc.UpdateProjectUnit(user.ID, c.Param("id"), c.Param("unitId"), req)
+		unit, err := svc.UpdateProjectUnitRaw(user.ID, c.Param("id"), c.Param("unitId"), req)
 		if err != nil {
 			if service.IsProjectNotFound(err) {
 				fail(c, http.StatusNotFound, err)
@@ -150,6 +163,10 @@ func registerProjectUnitRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"unit": unit})
 	})
+
+}
+
+func registerProjectCanvasLinkRoutes(r *gin.RouterGroup, svc ProjectUnitHTTPPort) {
 	r.DELETE("/projects/:id/units/:unitId", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -173,12 +190,12 @@ func registerProjectUnitRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.LinkCanvasUnitRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		link, err := svc.LinkCanvasUnit(user.ID, c.Param("id"), req)
+		link, err := svc.LinkCanvasUnitRaw(user.ID, c.Param("id"), req)
 		if err != nil {
 			if service.IsProjectNotFound(err) {
 				fail(c, http.StatusNotFound, err)
@@ -237,7 +254,7 @@ func registerProjectUnitRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.ProjectCanvasesPage(user.ID, c.Param("id"), page, pageSize)
+		result, err := svc.ProjectCanvasesPageRaw(user.ID, c.Param("id"), page, pageSize)
 		if err != nil {
 			failService(c, err)
 			return

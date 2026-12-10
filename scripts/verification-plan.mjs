@@ -85,9 +85,9 @@ export function buildVerificationPlan({
       "go",
       [
         "test",
-        "./internal/app",
+        "./cmd/server/bootstrap",
         "-run",
-        "^(TestCloudAgent(PatchSchema|ToolsFollowCanvasCapabilityRegistry|FunctionSchemasAreWellFormed|ToolArgumentValidation)|TestAgent(ToolSchemaArtifactMatchesRuntime|CapabilityDirectorySizes|DefinitionRegistry))",
+        "^(TestCloudAgent(PatchSchema|ToolsFollowCanvasCapabilityRegistry|FunctionSchemasAreWellFormed|ToolArgumentValidation)|TestAgent(ToolSchemaArtifactMatchesRuntime|CapabilityDirectorySizes|DefinitionRegistry)|TestCanvasCapabilityManifestArtifact)",
         "-count=1",
       ],
       why,
@@ -103,6 +103,7 @@ export function buildVerificationPlan({
   const web = (why) => {
     for (const script of ["typecheck", "lint", "test"])
       add(`web:${script}`, "web", "bun", ["run", script], why);
+    add("web:architecture", "web", "bun", ["run", "architecture:check", "--", "--base", base], why);
     add(
       "web:format",
       "web",

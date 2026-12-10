@@ -26,12 +26,3 @@ export function matchAppLocale(value: string | undefined | null): AppLocale | un
     const primary = normalized.split(/[-_]/)[0];
     return SUPPORTED_LOCALES.find((locale) => locale.code.toLowerCase().split("-")[0] === primary)?.code;
 }
-
-/** 首次访问时按浏览器语言偏好选择界面语言，都不支持时回退简体中文。 */
-export function detectBrowserLocale(languages: readonly string[] | undefined = typeof navigator === "undefined" ? undefined : navigator.languages): AppLocale {
-    for (const language of languages || []) {
-        const matched = matchAppLocale(language);
-        if (matched) return matched;
-    }
-    return DEFAULT_LOCALE;
-}

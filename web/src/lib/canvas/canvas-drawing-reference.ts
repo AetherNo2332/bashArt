@@ -1,5 +1,6 @@
 import { loadCanvasDrawingRender, saveCanvasDrawingRenderPublication } from "@/lib/canvas/canvas-drawing-storage";
-import { resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
+import { resourceIdFromStorageKey } from "@/services/api/resources";
+import { uploadImage } from "@/services/image-storage";
 import type { ReferenceImage } from "@/types/image";
 
 export async function resolveCanvasDrawingReference(projectId: string, image: ReferenceImage): Promise<ReferenceImage> {
@@ -23,16 +24,10 @@ export async function resolveCanvasDrawingReference(projectId: string, image: Re
     }
 
     try {
-        const resource = await uploadResourceFile(render.blob, "image", {
-            width: render.width,
-            height: render.height,
-            fileName: `drawing-${source.drawingId}-r${source.revision}.png`,
-        });
-        const storageKey = resourceStorageKey(resource.id);
-        const url = resource.publicUrl || resourceFileUrl(resource.id);
+        const { storageKey, url, mimeType } = await uploadImage(render.blob, undefined, render, { fileName: `drawing-${source.drawingId}-r${source.revision}.png`, requireStored: true });
         const saved = await saveCanvasDrawingRenderPublication(projectId, source.drawingId, source.revision, { storageKey, url });
         if (!saved) throw new Error("绘图在上传期间发生了修改，请重新生成");
-        return { ...image, dataUrl: "", url, storageKey, type: resource.mimeType || render.mimeType };
+        return { ...image, dataUrl: "", url, storageKey, type: mimeType };
     } catch (error) {
         if (error instanceof Error && error.message === "绘图在上传期间发生了修改，请重新生成") throw error;
         throw new Error(error instanceof Error ? `绘图参考图上传失败：${error.message}` : "绘图参考图上传失败");

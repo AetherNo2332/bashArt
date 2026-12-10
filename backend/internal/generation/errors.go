@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/redact"
 )
 
 const (
@@ -22,7 +23,6 @@ const (
 )
 
 var (
-	errorURLPattern       = regexp.MustCompile(`(?i)https?://[^\s<>"'，。；）]+`)
 	errorSensitivePattern = regexp.MustCompile(`(?i)余额|额度|配额|欠费|账单|充值|计费|密钥|密码|令牌|balance|quota|billing|credit|payment|funds|wallet|api[ _-]?key|authorization|bearer|cookie|(?:access|refresh|auth|session)[ _-]?token|token\s*[=:]|secret|password|credential|sk-[a-z0-9]|tenant|trace[ _-]?id|request[ _-]?id|internal stack|stack\s*trace|dial tcp|no such host|prompt\s*[=:]`)
 )
 
@@ -205,7 +205,7 @@ func ErrorDetail(raw string) string {
 	if strings.HasPrefix(raw, "{") || strings.HasPrefix(raw, "[") || strings.ContainsAny(raw, "<>") || errorSensitivePattern.MatchString(raw) {
 		return ""
 	}
-	raw = errorURLPattern.ReplaceAllString(raw, "[链接已隐藏]")
+	raw = redact.UserText(raw)
 	return kernel.TruncateRunes(strings.Join(strings.Fields(raw), " "), 1_500)
 }
 

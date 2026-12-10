@@ -1,5 +1,15 @@
 package commands
 
+// 冻结代码 · N7（2026-12-10）：ReadHistoryState / Undo / Redo / changeHistory 与
+// CanvasActorHistory 的 Forward/Inverse 属于“后端 git 式多粒度历史重放”，用户已
+// 裁决只记录、不重放。生产写核仍在 service.go 记录 Forward/Inverse（可审计回看），
+// 但 Undo/Redo 没有 HTTP 路由、只有既有单测调用；禁止把它们接进生产写核
+// （service.go / document_commit.go）或新增撤销 API。撤销与前进是前端有界 patch
+// 栈（libtv 模式，默认 50 步、超窗固化），不是后端无界重放；P5 历史快照抽屉的
+// 只读回看不在冻结范围。本文件保持原签名与行为，不删测试仍在调用的函数。
+// 裁决依据：docs/design/canvas-field-native-write-design-2026-12-09.md §7.2、§7.5、
+// §8 N7、§11.4；docs/design/canvas-unified-action-behavior-module-design-2026-12-09.md §7 U5。
+
 import (
 	"context"
 	"encoding/json"

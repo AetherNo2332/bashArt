@@ -10,8 +10,8 @@ import (
 func TestAgentRulesRetiredConfigurationRoutesAreAbsent(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterAgentRoutes(router.Group("/api"), nil)
-	RegisterAgentWorkspaceRoutes(router.Group("/api"), nil)
+	RegisterAgentRoutes(router.Group("/api"), nil, nil, AgentPorts{})
+	RegisterAgentWorkspaceRoutes(router.Group("/api"), nil, nil)
 	found := map[string]bool{}
 	for _, route := range router.Routes() {
 		if route.Path == "/api/agent/profile" || strings.HasSuffix(route.Path, "/workspaces/:canvasId/skills") {

@@ -13,7 +13,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { GenerationTask } from "@/services/api/task-center";
-import { useCanvasWorkspaceTasks } from "@/pages/canvas/use-canvas-workspace-tasks";
+import { useCanvasWorkspaceTasks } from "@/hooks/use-canvas-workspace-tasks";
 import { CanvasWorkspaceNodeListPanel } from "./canvas-workspace-node-list-panel";
 import { CanvasWorkspaceTaskPanel } from "./canvas-workspace-task-panel";
 import "./canvas-workspace-panel.css";

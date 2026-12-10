@@ -6,7 +6,7 @@ import { Loader2, RotateCcw, Send, ShieldAlert, Orbit } from "lucide-react";
 import { requestImageQuestion } from "@/services/api/image";
 import type { AiTextMessage } from "@/services/api/image-contracts";
 import { useConfigStore, useEffectiveConfig, modelOptionLabel } from "@/stores/use-config-store";
-import { useEditorStoreContext } from "@/components/editor/editor-context";
+import { useEditorStoreContext } from "@/lib/editor/editor-context";
 import { summarizeTimeline } from "@/lib/timeline/timeline-summary";
 import {
     buildAiEditingSystemPrompt,

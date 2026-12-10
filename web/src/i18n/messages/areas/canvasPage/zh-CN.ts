@@ -201,8 +201,14 @@ export const zhCN = {
     },
     syncStatus: {
         syncing: "正在同步画布",
-        synced: "已同步",
+        synced: "已保存到云端",
         notSynced: "尚未同步",
+        pendingLocal: "有修改等待保存",
+        submitting: "正在提交",
+        catchingUp: "正在同步云端更新",
+        resetting: "正在对齐云端画布",
+        conflict: "同步冲突",
+        sessionOnly: "本会话已同步，尚未持久保存",
     },
     selectionToolbar: {
         ariaLabel: "多选节点布局工具",

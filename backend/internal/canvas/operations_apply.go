@@ -31,6 +31,25 @@ func decodeCanvasMutationReceipt(raw string, result *UserDataSummary) error {
 	return json.Unmarshal([]byte(raw), result)
 }
 
+// publicCanvasWriteReceipt 把一次写产生的内部 Receipt 投影为公共事件结构
+// commands.CanvasEvent，与 GET /canvas-projects/:id/events 的读面同一 schema。
+// occurredAt 取本次 commit 的 row.UpdatedAt（与事件行 CreatedAt 同源），不新造时钟；
+// 幂等重放的零值 Receipt 返回 nil，不伪造事件或时间戳。
+func publicCanvasWriteReceipt(r commands.Receipt, occurredAt time.Time) *commands.CanvasEvent {
+	if r.OperationID == "" {
+		return nil
+	}
+	return &commands.CanvasEvent{
+		EventSeq:      r.EventSeq,
+		DocumentEpoch: r.DocumentEpoch,
+		Revision:      r.Revision,
+		OperationID:   r.OperationID,
+		ActorKind:     r.ActorKind,
+		Changes:       r.Changes,
+		OccurredAt:    occurredAt,
+	}
+}
+
 func validateCanvasOperationsRequest(req CanvasOperationsRequest) error {
 	if req.MutationID == "" || len(req.MutationID) > 160 || len(req.Operations) == 0 || len(req.Operations) > 500 {
 		return kernel.BadAuthRequest("画布操作请求 ID、操作内容或批次大小无效")
@@ -70,11 +89,18 @@ func (s *Service) ApplyUserCanvasOperations(userID, canvasID string, req CanvasO
 	}
 	digest := CanvasOperationsDigest(req)
 	var result UserDataSummary
+	var committed commands.DocumentCommitResult
 	err = s.host.WithStorageLock(func() error {
-		_, err := s.commandService().CommitDocument(context.Background(), s.browserOperationsCommitRequest(userID, canvasID, req, digest, quota, &result))
+		var err error
+		committed, err = s.commandService().CommitDocument(context.Background(), s.browserOperationsCommitRequest(userID, canvasID, req, digest, quota, &result))
 		return err
 	})
 	if err == nil {
+		var occurredAt time.Time
+		if committed.Row != nil {
+			occurredAt = committed.Row.UpdatedAt
+		}
+		result.Receipt = publicCanvasWriteReceipt(committed.Receipt, occurredAt)
 		return result, nil
 	}
 	switch {
@@ -96,6 +122,10 @@ func (s *Service) ApplyUserCanvasOperations(userID, canvasID string, req CanvasO
 func (s *Service) browserOperationsCommitRequest(userID, canvasID string, req CanvasOperationsRequest, digest string, quota func(*repository.Repository, bool, int64) error, result *UserDataSummary) commands.DocumentCommitRequest {
 	candidate := &model.CanvasMutationReceipt{ID: kernel.NewID(), UserID: userID, CanvasID: canvasID, MutationID: req.MutationID, PayloadDigest: digest}
 	return commands.DocumentCommitRequest{
+		// 统一身份口径：主体只能由 authz 铸造，或由 task.ExecutionLease 派生；
+		// 消费端不得从 userID/binding/metadata/请求体/cookie/持久化记录临时构造 Principal，
+		// 缺失权威必须 fail closed。本直调点仍属 ID-08 迁移债务，退出阶段 R6
+		// （见 docs/design/task-control-plane-construction.md §13.9.7 与 ADAPTER-01）。
 		Principal:       identity.Principal{ID: userID, OwnerID: userID, Role: "owner", Scopes: []string{"canvas.read", "canvas.write"}},
 		CanvasID:        canvasID,
 		OperationID:     req.MutationID,

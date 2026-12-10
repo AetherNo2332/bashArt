@@ -28,8 +28,8 @@ func TestAgentMemoryDocumentHTTPOwnershipAndAdmin(t *testing.T) {
 		}
 	}
 	router := gin.New()
-	RegisterAgentMemoryRoutes(router.Group("/api"), svc)
-	RegisterAgentMemoryAdminRoutes(router.Group("/api"), svc)
+	RegisterAgentMemoryRoutes(router.Group("/api"), svc, svc, svc)
+	RegisterAgentMemoryAdminRoutes(router.Group("/api"), svc, svc)
 	call := func(method, path, body, session string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")

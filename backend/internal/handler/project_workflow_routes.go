@@ -3,14 +3,38 @@
 package handler
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 
+	projectmod "yingce/backend/internal/project"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
 
-func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
+// failProject 把项目域校验与未找到错误收敛为既有信封错误；其余错误交给统一信封。
+func failProject(c *gin.Context, err error) {
+	var invalid *projectmod.ValidationError
+	var missing *projectmod.NotFoundError
+	switch {
+	case errors.As(err, &invalid):
+		failService(c, service.BadAuthRequest(invalid.Error()))
+	case errors.As(err, &missing):
+		failService(c, service.NotFound(missing.Error()))
+	default:
+		failService(c, err)
+	}
+}
+
+func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc ProjectWorkflowHTTPPort) {
+	r = r.Group("", step14PortGuard(svc))
+	registerProjectWorkflowStepRoutes(r, svc)
+	registerProjectShotRoutes(r, svc)
+	registerProjectCandidateRoutes(r, svc)
+}
+
+func registerProjectWorkflowStepRoutes(r *gin.RouterGroup, svc ProjectWorkflowHTTPPort) {
 	r.POST("/projects/:id/workflows", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -25,7 +49,7 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		workflow, err := svc.CreateUnitWorkflow(user.ID, c.Param("id"), req.UnitID)
+		workflow, err := svc.CreateUnitWorkflowRaw(user.ID, c.Param("id"), req.UnitID)
 		if err != nil {
 			failService(c, err)
 			return
@@ -39,12 +63,12 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
-		var req service.UpdateWorkflowStepRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		step, err := svc.UpdateWorkflowStep(user.ID, c.Param("id"), c.Param("stepId"), req)
+		step, err := svc.UpdateWorkflowStepRaw(user.ID, c.Param("id"), c.Param("stepId"), req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -58,18 +82,22 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
-		var req service.RegisterTaskOutputRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		step, err := svc.RegisterTaskOutput(user.ID, c.Param("id"), c.Param("stepId"), req)
+		step, err := svc.RegisterTaskOutputRaw(user.ID, c.Param("id"), c.Param("stepId"), req)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"step": step})
 	})
+
+}
+
+func registerProjectShotRoutes(r *gin.RouterGroup, svc ProjectWorkflowHTTPPort) {
 	r.POST("/projects/:id/shots", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -77,14 +105,14 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
-		var req service.CreateProjectShotRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		shot, err := svc.CreateProjectShot(user.ID, c.Param("id"), req)
+		shot, err := svc.CreateProjectShotRaw(user.ID, c.Param("id"), req)
 		if err != nil {
-			failService(c, err)
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"shot": shot})
@@ -96,14 +124,14 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<20)
-		var req service.ReplaceProjectUnitShotsRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		shots, err := svc.ReplaceProjectUnitShots(user.ID, c.Param("id"), c.Param("unitId"), req)
+		shots, err := svc.ReplaceProjectUnitShotsRaw(user.ID, c.Param("id"), c.Param("unitId"), req)
 		if err != nil {
-			failService(c, err)
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"shots": shots})
@@ -115,14 +143,14 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
-		var req service.ShotRevisionInput
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		shot, revision, err := svc.CreateShotRevision(user.ID, c.Param("id"), c.Param("shotId"), req)
+		shot, revision, err := svc.CreateShotRevisionRaw(user.ID, c.Param("id"), c.Param("shotId"), req)
 		if err != nil {
-			failService(c, err)
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"shot": shot, "revision": revision})
@@ -134,7 +162,7 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		if err := svc.DeleteProjectShot(user.ID, c.Param("id"), c.Param("shotId")); err != nil {
-			failService(c, err)
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"deleted": true})
@@ -146,14 +174,14 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.LinkShotAssetRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		reference, err := svc.LinkShotAsset(user.ID, c.Param("id"), c.Param("shotId"), req)
+		reference, err := svc.LinkShotAssetRaw(user.ID, c.Param("id"), c.Param("shotId"), req)
 		if err != nil {
-			failService(c, err)
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"reference": reference})
@@ -165,11 +193,15 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		if err := svc.UnlinkShotAsset(user.ID, c.Param("id"), c.Param("shotId"), c.Param("referenceId")); err != nil {
-			failService(c, err)
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"unlinked": true})
 	})
+
+}
+
+func registerProjectCandidateRoutes(r *gin.RouterGroup, svc ProjectWorkflowHTTPPort) {
 	r.POST("/projects/:id/asset-candidates", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -177,14 +209,14 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 512<<10)
-		var req service.CreateAssetCandidatesRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		candidates, err := svc.CreateProjectAssetCandidates(user.ID, c.Param("id"), req)
+		candidates, err := svc.CreateProjectAssetCandidatesRaw(user.ID, c.Param("id"), req)
 		if err != nil {
-			failService(c, err)
+			failProject(c, err)
 			return
 		}
 		ok(c, gin.H{"candidates": candidates})
@@ -205,7 +237,7 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		result, err := svc.ProjectAssetCandidatesPage(user.ID, c.Param("id"), page, pageSize, c.Query("unitId"), c.Query("status"), c.Query("category"), c.Query("q"))
+		result, err := svc.ProjectAssetCandidatesPageRaw(user.ID, c.Param("id"), page, pageSize, c.Query("unitId"), c.Query("status"), c.Query("category"), c.Query("q"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -219,12 +251,12 @@ func registerProjectWorkflowRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
-		var req service.ConfirmProjectAssetCandidateRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		asset, err := svc.ConfirmProjectAssetCandidate(user.ID, c.Param("id"), c.Param("candidateId"), req)
+		asset, err := svc.ConfirmProjectAssetCandidateRaw(user.ID, c.Param("id"), c.Param("candidateId"), req)
 		if err != nil {
 			failService(c, err)
 			return

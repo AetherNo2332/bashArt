@@ -1,28 +1,29 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
-
-	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
 
 // RegisterModelCatalogRoutes 注册统一模型目录路由
-func RegisterModelCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
+func RegisterModelCatalogRoutes(r *gin.RouterGroup, svc ModelCatalogHTTPPort) {
+	r = r.Group("")
+	r.Use(step14PortGuard(svc))
 	r.POST("/model-catalog/quote", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		var req service.ChannelModelQuoteRequest
+		var req json.RawMessage
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, errors.New("模型报价请求格式错误"))
 			return
 		}
-		quote, err := svc.QuoteChannelModel(user.ID, req)
+		quote, err := svc.QuoteChannelModelRaw(user.ID, req)
 		if err != nil {
 			failService(c, err)
 			return
@@ -35,7 +36,7 @@ func RegisterModelCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		catalog, err := svc.ModelCatalogForUser(user, nil)
+		catalog, err := svc.ModelCatalogForUserRaw(user, nil)
 		if err != nil {
 			failService(c, err)
 			return
@@ -49,12 +50,12 @@ func RegisterModelCatalogRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		var intent service.ModelRequestIntent
+		var intent json.RawMessage
 		if err := c.ShouldBindJSON(&intent); err != nil {
 			fail(c, http.StatusBadRequest, errors.New("模型能力请求格式错误"))
 			return
 		}
-		catalog, err := svc.ModelCatalogForUser(user, &intent)
+		catalog, err := svc.ModelCatalogForUserRaw(user, intent)
 		if err != nil {
 			failService(c, err)
 			return

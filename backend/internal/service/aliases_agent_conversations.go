@@ -1,9 +1,11 @@
 package service
 
-import "yingce/backend/internal/app"
+import (
+	"yingce/backend/internal/agent/sessionconversation"
+)
 
 type (
-	CloudAgentConversation        = app.CloudAgentConversation
-	CloudAgentConversationPage    = app.CloudAgentConversationPage
-	CloudAgentConversationRunPage = app.CloudAgentConversationRunPage
+	CloudAgentConversation        = sessionconversation.Conversation
+	CloudAgentConversationPage    = sessionconversation.Page
+	CloudAgentConversationRunPage = sessionconversation.RunPage
 )

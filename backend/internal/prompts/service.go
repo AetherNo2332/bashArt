@@ -1,6 +1,8 @@
 package prompts
 
 import (
+	"errors"
+
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -22,14 +24,14 @@ func New(repo *repository.Repository, admin AdminGate) *Service {
 
 func (s *Service) requireAdmin(user *model.User) error {
 	if s == nil || s.admin == nil {
-		return nil
+		return errors.New("prompts admin gate is unavailable")
 	}
 	return s.admin.RequireAdmin(user)
 }
 
 func (s *Service) appendAdminAudit(actor *model.User, action, targetType, targetID, summary string, metadata any) error {
 	if s == nil || s.admin == nil {
-		return nil
+		return errors.New("prompts audit gate is unavailable")
 	}
 	return s.admin.AppendAudit(actor, action, targetType, targetID, summary, metadata)
 }

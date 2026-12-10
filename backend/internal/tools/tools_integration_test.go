@@ -22,7 +22,7 @@ func TestToolsVisibilityTokensSeedAndReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := repository.New(db)
-	svc := tools.New(repo)
+	svc := tools.New(repo, repo)
 	for range 2 {
 		if err := tools.EnsureBuiltinTools(repo); err != nil {
 			t.Fatal(err)

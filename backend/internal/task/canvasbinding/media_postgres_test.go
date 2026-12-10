@@ -71,7 +71,7 @@ func TestCanvasMediaAdmissionPostgres(t *testing.T) {
 	req.Task.Mode = "image"
 	otherRepo := repository.New(secondDB)
 	two := &stubSubmitter{}
-	second := NewService(otherRepo, commands.NewService(otherRepo, commands.ServiceOptions{}), two)
+	second := NewService(otherRepo, commands.NewService(otherRepo, commands.ServiceOptions{}), two, testMaterializerOptions())
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	go func() { <-start; _, err := first.Submit(context.Background(), p, req); results <- err }()

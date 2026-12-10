@@ -9,10 +9,12 @@ import (
 	"log"
 	"os"
 	"time"
+	composition "yingce/backend/cmd/server/bootstrap"
+	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/database"
+	catalogapp "yingce/backend/internal/ecommercecatalog/application"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"yingce/backend/internal/service"
 )
 
 func main() {
@@ -42,8 +44,10 @@ func main() {
 	}
 	defer sqlDB.Close()
 	repo := repository.New(db)
-	svc := service.New(repo, dir)
-	defer svc.Close()
+	svc, err := composition.NewKnowledgeMaintenance(repo, dir)
+	if err != nil {
+		log.Fatal(err)
+	}
 	var actor *model.User
 	if *bootstrap || *bundled || *sync {
 		actor, err = knowledgeWriteActor(repo, svc, *adminID)
@@ -62,13 +66,7 @@ func main() {
 		}
 	}
 	if *sync {
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-		defer cancel()
-		result, err := svc.SyncEcommerceKnowledge(ctx, actor)
-		if err != nil {
-			log.Fatal(err)
-		}
-		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		if err := syncKnowledge(svc, actor); err != nil {
 			log.Fatal(err)
 		}
 	}
@@ -81,15 +79,25 @@ func main() {
 	}
 }
 
-func knowledgeWriteActor(repo *repository.Repository, svc *service.Service, id string) (*model.User, error) {
+func syncKnowledge(svc *catalogapp.Runtime, actor *model.User) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	result, err := svc.SyncEcommerceKnowledge(ctx, actor)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(result)
+}
+
+func knowledgeWriteActor(repo *repository.Repository, svc *catalogapp.Runtime, id string) (*model.User, error) {
 	actor, err := repo.User(id)
-	if err != nil || svc.RequireAdmin(actor) != nil {
+	if err != nil || channeladmin.RequireAdmin(actor) != nil {
 		return nil, errors.New("an existing administrator is required for knowledge writes")
 	}
 	return actor, nil
 }
 
-func bootstrapKnowledge(svc *service.Service) error {
+func bootstrapKnowledge(svc *catalogapp.Runtime) error {
 	report, err := svc.EnsureBuiltinEcommerceKnowledge()
 	if err != nil {
 		return err
@@ -107,7 +115,7 @@ func bootstrapKnowledge(svc *service.Service) error {
 	return nil
 }
 
-func bootstrapBundledKnowledge(svc *service.Service) error {
+func bootstrapBundledKnowledge(svc *catalogapp.Runtime) error {
 	report, err := svc.EnsureBundledEcommerceKnowledge()
 	if err != nil {
 		return err
