@@ -79,7 +79,7 @@ func TestDirectorCharacterBindingAcceptsReadView(t *testing.T) {
 			"type": "object_add", "id": "hero-actor", "kind": "actor", "primitive": "character",
 			"characterAssetId": character["assetId"], "characterVersionId": versionID, "referenceNodeId": read["id"],
 		})
-		_, err := prepareCloudAgentDirectorMutation(s.repo, "user", run.CanvasID, run.ID, call)
+		_, err := prepareCloudAgentDirectorMutation(s.repo, "user", run.CanvasID, run.ID, call, s)
 		return err
 	}
 	if err := bind(stringValue(character["versionId"])); err != nil {

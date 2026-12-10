@@ -2,6 +2,7 @@ package canvasruntime
 
 import (
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -98,6 +99,9 @@ func scopedCloudAgentMediaDependency(repo *repository.Repository, userID, canvas
 		return dependency, err
 	}
 	scope, err := mediaversions.ScopeForNode(repo, userID, canvasID, args.NodeID)
+	if errors.Is(err, mediaversions.ErrScopeNotInitialized) {
+		scope, err = mediaversions.Scope{OwnerID: userID, CanvasID: canvasID, NodeID: args.NodeID}, nil
+	}
 	if err != nil {
 		return "", creationConflict("目标节点生命周期已变化，请重新准备并批准")
 	}

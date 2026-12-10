@@ -571,31 +571,3 @@ func (character *cloudAgentCharacter) domain() *projectagent.Character {
 
 // Shared checkpoint and wire conversion; rules and IO execute in their owners.
 const cloudAgentDramaReadMaxRunes = runops.DramaReadMaxRunes
-
-type cloudAgentDramaEpisodeReadArgs = runops.DramaReadArgs
-type cloudAgentDramaEpisodeReadResult = runops.DramaReadResult
-
-var cloudAgentDramaReadRange = runops.DramaReadRange
-
-func (s *Host) cloudAgentReadDramaEpisode(userID string, state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentDramaEpisodeReadResult, error) {
-	if s == nil {
-		return cloudAgentDramaEpisodeReadResult{}, runops.ErrUnavailable
-	}
-	var scope runops.Scope
-	if state != nil {
-		current := agentBusinessScope(state.Request)
-		scope = runops.Scope{Type: current.Type, ID: current.ID}
-	}
-	return runops.ReadDramaEpisode(s.DramaApplication, userID, scope, call.Function.Arguments)
-}
-func (s *Host) cloudAgentDramaEpisodeReadPage(userID string, state *cloudAgentRuntime, args cloudAgentDramaEpisodeReadArgs) (cloudAgentDramaEpisodeReadResult, error) {
-	if s == nil {
-		return cloudAgentDramaEpisodeReadResult{}, runops.ErrUnavailable
-	}
-	var scope runops.Scope
-	if state != nil {
-		current := agentBusinessScope(state.Request)
-		scope = runops.Scope{Type: current.Type, ID: current.ID}
-	}
-	return runops.ReadDramaEpisodePage(s.DramaApplication, userID, scope, args)
-}

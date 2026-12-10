@@ -43,26 +43,50 @@ func prepareCloudAgentBatchTableEdit(repo *repository.Repository, userID, canvas
 func prepareCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (*cloudAgentCanvasMutationPlan, error) {
 	return canvasRulePlan(canvasruntime.PrepareArrangeNodes(repo, userID, canvasID, call))
 }
-func applyCloudAgentCanvasWithContext(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, writeCtx *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
-	return canvasRuleResult(canvasruntime.ApplyCanvasWithContext(repo, userID, canvasID, call, canvasRuleWriter{policy: policy}, writeCtx, recorder...))
+func applyCloudAgentCanvasWithContext(service *Host, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, writeCtx *cloudAgentCanvasWriteContext, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return canvasRuleResult(canvasruntime.ApplyCanvasWithContext(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: service}, writeCtx, recorder...))
 }
-func applyCloudAgentCanvasWithModels(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, models *cloudAgentNodeModels, recorder ...cloudAgentMutationRecorder) (any, error) {
-	return applyCloudAgentCanvasWithContext(repo, userID, canvasID, call, policy, &cloudAgentCanvasWriteContext{Models: models}, recorder...)
+func applyCloudAgentCanvasWithModels(service *Host, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, models *cloudAgentNodeModels, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return applyCloudAgentCanvasWithContext(service, repo, userID, canvasID, call, policy, &cloudAgentCanvasWriteContext{Models: models}, recorder...)
 }
-func applyCloudAgentCanvas(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
-	return applyCloudAgentCanvasWithModels(repo, userID, canvasID, call, policy, nil, recorder...)
+func applyCloudAgentCanvas(service *Host, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return applyCloudAgentCanvasWithModels(service, repo, userID, canvasID, call, policy, nil, recorder...)
 }
-func applyCloudAgentBatchTableMutation(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
-	return canvasRuleResult(canvasruntime.ApplyBatchTableMutation(repo, userID, canvasID, call, canvasRuleWriter{policy: policy}, recorder...))
+func applyCloudAgentBatchTableMutation(service *Host, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return canvasRuleResult(canvasruntime.ApplyBatchTableMutation(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: service}, recorder...))
 }
-func applyCloudAgentArrangeNodes(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
-	return canvasRuleResult(canvasruntime.ApplyArrangeNodes(repo, userID, canvasID, call, canvasRuleWriter{policy: policy}, recorder...))
+func applyCloudAgentArrangeNodes(service *Host, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return canvasRuleLegacyArrangeResult(canvasruntime.ApplyArrangeNodes(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: service}, recorder...))
 }
-func applyCloudAgentBuildBoard(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
-	return canvasRuleResult(canvasruntime.ApplyBuildBoard(repo, userID, canvasID, call, canvasRuleWriter{policy: policy}, recorder...))
+func applyCloudAgentBuildBoard(service *Host, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder ...cloudAgentMutationRecorder) (any, error) {
+	return canvasRuleResult(canvasruntime.ApplyBuildBoard(repo, userID, canvasID, call, canvasRuleWriter{policy: policy, service: service}, recorder...))
 }
 func cloudAgentStoryboardState(board map[string]any, offset int, mode cloudAgentProjectionMode, rows ...int) map[string]any {
-	return canvasRuleMust[map[string]any](canvasruntime.StoryboardState(canvasReadPortJSON(board), offset, mode, rows...))
+	raw, err := canvasruntime.StoryboardState(canvasReadPortJSON(board), offset, mode, rows...)
+	if err != nil {
+		panic(err)
+	}
+	var value struct {
+		VisibleColumns   []any            `json:"visibleColumns"`
+		ReferenceNodeIDs []string         `json:"referenceNodeIds"`
+		Rows             []map[string]any `json:"rows"`
+		TotalRows        int              `json:"totalRows"`
+		NextOffset       int              `json:"nextOffset"`
+		HasMore          bool             `json:"hasMore"`
+		RowIDSource      string           `json:"rowIdSource,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &value); err != nil {
+		panic(err)
+	}
+	result := map[string]any{
+		"visibleColumns": value.VisibleColumns, "referenceNodeIds": value.ReferenceNodeIDs,
+		"rows": value.Rows, "totalRows": value.TotalRows, "nextOffset": value.NextOffset,
+		"hasMore": value.HasMore,
+	}
+	if value.RowIDSource != "" {
+		result["rowIdSource"] = value.RowIDSource
+	}
+	return result
 }
 func cloudAgentConnectionComposer(script, row map[string]any, nodes []map[string]any, prompt string) string {
 	value, err := canvasruntime.ConnectionComposer(canvasReadPortJSON(script), canvasReadPortJSON(row), canvasReadPortJSON(nodes), prompt)

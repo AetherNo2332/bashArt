@@ -20,6 +20,7 @@ import (
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
+	projectapp "yingce/backend/internal/project/application"
 	"yingce/backend/internal/repository"
 )
 
@@ -360,6 +361,9 @@ func agentMediaLibrary(s *Host, tx *repository.Repository) (runops.MediaLibrary,
 func (s *Host) applyCloudAgentAssetBinding(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ platform.RuntimePolicySetting, recorder cloudAgentMutationRecorder, isolated ...bool) (any, error) {
 	owner, err := agentMediaLibrary(s, repo)
 	if err != nil {
+		if errors.Is(err, runops.ErrUnavailable) {
+			return nil, projectapp.ErrUnavailable
+		}
 		return nil, err
 	}
 	result, err := owner.BindAsset(userID, canvasID, call, len(isolated) > 0 && isolated[0])
@@ -368,6 +372,9 @@ func (s *Host) applyCloudAgentAssetBinding(repo *repository.Repository, userID, 
 func applyCloudAgentCharacterCreate(s *Host, repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ platform.RuntimePolicySetting, recorders ...cloudAgentMutationRecorder) (any, error) {
 	owner, err := agentMediaLibrary(s, repo)
 	if err != nil {
+		if errors.Is(err, runops.ErrUnavailable) {
+			return nil, projectapp.ErrUnavailable
+		}
 		return nil, err
 	}
 	result, err := owner.CreateCharacter(userID, canvasID, call)

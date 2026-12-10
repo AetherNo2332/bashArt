@@ -177,12 +177,12 @@ func TestCloudAgentBuildBoardCreatesGroupedPlaceholdersAndBindings(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := applyCloudAgentBuildBoard(s.repo, "user", "agent-canvas", call, policy)
+	result, err := applyCloudAgentBuildBoard(s, s.repo, "user", "agent-canvas", call, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	counts := result.(map[string]any)["counts"].(map[string]int)
-	if counts["keyframes"] != 3 || counts["videos"] != 3 || counts["assets"] != 1 || counts["overview"] != 1 {
+	counts := result.(map[string]any)["counts"].(map[string]any)
+	if canvasCommandInt(counts["keyframes"]) != 3 || canvasCommandInt(counts["videos"]) != 3 || canvasCommandInt(counts["assets"]) != 1 || canvasCommandInt(counts["overview"]) != 1 {
 		t.Fatalf("board did not create every placeholder: %#v", counts)
 	}
 	_, _, after, _ := s.repo.CanvasDocumentMap("user", "agent-canvas")
@@ -207,7 +207,7 @@ func TestCloudAgentBuildBoardCreatesGroupedPlaceholdersAndBindings(t *testing.T)
 	args["snapshotHash"] = cloudAgentCanvasHash(after)
 	encoded, _ = json.Marshal(args)
 	call.Function.Arguments = string(encoded)
-	again, err := applyCloudAgentBuildBoard(s.repo, "user", "agent-canvas", call, policy)
+	again, err := applyCloudAgentBuildBoard(s, s.repo, "user", "agent-canvas", call, policy)
 	if err != nil {
 		t.Fatal(err)
 	}

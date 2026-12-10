@@ -10,6 +10,7 @@ import (
 
 func TestAgentConversationScope(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
+	attachDramaIntegrationRuntime(t, s)
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "agent-canvas", UserID: "user"}, `{"nodes":[]}`)
 	seedAppCanvasDoc(t, db, &model.CanvasProject{ID: "other-canvas", UserID: "user"}, `{"nodes":[]}`)
 	for _, row := range []any{

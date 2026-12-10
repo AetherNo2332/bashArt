@@ -3,6 +3,8 @@ package bootstrap
 import (
 	"encoding/json"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -10,8 +12,10 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
+	projectapp "yingce/backend/internal/project/application"
 	"yingce/backend/internal/repository"
 )
 
@@ -42,12 +46,18 @@ func creationTestServiceOnDatabase(t *testing.T, db *gorm.DB) (*Host, *gorm.DB, 
 	injectSettingsMigrationTestRuntime(t, s)
 	injectFinanceTestRuntime(t, s)
 	injectModelTestRuntime(t, s)
+	injectGroupTestRuntime(t, s)
+	injectResourceTestRuntime(t, s)
 	if s.ModelRuntime == nil || s.ModelRuntimeForStore == nil {
 		t.Fatal("creation fixture requires the real model owner and transaction factory")
 	}
 	injectStep16TimelineTaskOwner(t, s)
 	s.SetTaskControl(testTaskControlGrantor{})
 	injectCanvasCreationTestRuntime(t, s)
+	injectAgentRunTestOwners(t, s)
+	injectAdminDefaultsTestRuntime(t, s)
+	injectArkTestRuntime(t, s)
+	attachDramaIntegrationRuntime(t, s)
 	t.Cleanup(func() {
 		_ = sqlDB.Close()
 	})
@@ -67,6 +77,90 @@ func creationTestServiceOnDatabase(t *testing.T, db *gorm.DB) (*Host, *gorm.DB, 
 	}
 	return s, db, id, CreationGuard{ExecutionEpoch: 1, Owner: "page"}
 }
+
+// Agent admission fixtures use the same Step17 owners as production while
+// retaining the caller's repository and any test-specific host adapters.
+func injectAgentRunTestOwners(t *testing.T, svc *Host) {
+	t.Helper()
+	if svc == nil || svc.repo == nil {
+		t.Fatal("agent run fixture requires repository")
+	}
+	if svc.workerID == "" {
+		svc.workerID = "agent-test-worker"
+	}
+	if svc.TaskApplication == nil {
+		injectSettingsMigrationTestRuntime(t, svc)
+		injectFinanceTestRuntime(t, svc)
+		injectModelTestRuntime(t, svc)
+		injectResourceTestRuntime(t, svc)
+		injectStep16TimelineTaskOwner(t, svc)
+		svc.SetTaskControl(testTaskControlGrantor{})
+	}
+	if svc.ResourceService == nil || svc.StorageApplication == nil {
+		injectResourceTestRuntime(t, svc)
+	}
+	if svc.ShortplayService == nil {
+		injectShortplayTestDomain(t, svc)
+	}
+	if svc.ProjectWriterForStore == nil {
+		svc.ProjectWriterForStore = func(tx *repository.Repository) (*projectapp.Runtime, error) {
+			return projectapp.NewRuntime(projectTestStore{repo: tx}, projectTestHost{svc: svc, repo: tx})
+		}
+	}
+	restore := preserveAgentRunTestOverrides(svc)
+	if err := prepareStep17AgentFoundation(svc.repo, svc, svc.dataDir); err != nil {
+		t.Fatal(err)
+	}
+	// Rebind operations after restoring custom authorities: several production
+	// factories capture the document/principal ports at composition time.
+	restore()
+	if err := prepareStep17CanvasOperations(svc.repo, svc); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareStep17MediaFoundation(svc.repo, svc); err != nil {
+		t.Fatal(err)
+	}
+	if svc.AgentBusinessReadForStore == nil {
+		svc.AgentBusinessReadForStore = func(tx *repository.Repository) (runops.BusinessReadPort, error) {
+			return newStep17BusinessRead(tx, svc.AgentPrincipalStoreForStore, svc.AgentCanvasCommandsForStore, svc.ShortplayService)
+		}
+	}
+}
+
+func prepareAgentTestHost(t *testing.T, svc *Host) *Host {
+	t.Helper()
+	injectAgentRunTestOwners(t, svc)
+	injectStep16ProviderTestExecution(t, svc)
+	injectAdminDefaultsTestRuntime(t, svc)
+	return svc
+}
+
+// Preserve only explicitly installed Agent ports, never a copy of Host (which
+// owns mutexes and workers). The production root remains the binding inventory;
+// this fixture does not maintain a second list of domain factories.
+func preserveAgentRunTestOverrides(svc *Host) func() {
+	value := reflect.ValueOf(svc).Elem()
+	var restore []func()
+	for i := 0; i < value.NumField(); i++ {
+		name := value.Type().Field(i).Name
+		if !strings.HasPrefix(name, "Agent") && name != "CreateCloudAgentHoldingRun" {
+			continue
+		}
+		field := value.Field(i)
+		if !field.CanSet() || field.IsZero() {
+			continue
+		}
+		saved := reflect.New(field.Type()).Elem()
+		saved.Set(field)
+		restore = append(restore, func() { field.Set(saved) })
+	}
+	return func() {
+		for _, apply := range restore {
+			apply()
+		}
+	}
+}
+
 func creationTextRequest() CreateTaskRequest {
 	return CreateTaskRequest{Type: "canvas_text", Prompt: "只输出测试", Model: "text-test", Input: map[string]any{"mode": "text", "prompt": "只输出测试", "config": map[string]any{"channelId": "channel", "model": "text-test"}}}
 }

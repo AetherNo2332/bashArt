@@ -46,7 +46,7 @@ func (f parityHistoryFixture) add(t *testing.T, id string) string {
 	t.Helper()
 	call := parityCall("canvas_apply_ops", map[string]any{"ops": []any{map[string]any{"type": "add_node", "id": id, "nodeType": "text", "content": id}}})
 	call.ID = "add-" + id
-	if _, err := applyCloudAgentCanvas(f.s.repo, "user", f.canvasID, call, f.policy, cloudAgentMutationRecorderForRun(f.runID)); err != nil {
+	if _, err := applyCloudAgentCanvas(f.s, f.s.repo, "user", f.canvasID, call, f.policy, cloudAgentMutationRecorderForRun(f.runID)); err != nil {
 		t.Fatal(err)
 	}
 	return f.hash(t)
@@ -54,7 +54,7 @@ func (f parityHistoryFixture) add(t *testing.T, id string) string {
 
 func (f parityHistoryFixture) history(t *testing.T, name, want string) {
 	t.Helper()
-	result, err := applyCloudAgentHistory(f.s.repo, "user", f.canvasID, f.runID, f.state, parityCall(name, map[string]any{"snapshotHash": f.hash(t)}), f.policy)
+	result, err := applyCloudAgentHistory(f.s.repo, "user", f.canvasID, f.runID, f.state, parityCall(name, map[string]any{"snapshotHash": f.hash(t)}), f.policy, f.s)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}

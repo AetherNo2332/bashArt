@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	agentcontext "yingce/backend/internal/agent/context"
@@ -428,15 +429,21 @@ func (s *Host) WakeAgentCanvasDirector() {
 }
 
 func agentDirectorCanvas(s *Host, tx *repository.Repository) (runops.DirectorCanvas, error) {
-	if s == nil || tx == nil || s.AgentCanvasDirectorForStore == nil {
-		return nil, runops.ErrUnavailable
+	if s == nil {
+		return nil, fmt.Errorf("director host unavailable: %w", runops.ErrUnavailable)
+	}
+	if tx == nil {
+		return nil, fmt.Errorf("director transaction unavailable: %w", runops.ErrUnavailable)
+	}
+	if s.AgentCanvasDirectorForStore == nil {
+		return nil, fmt.Errorf("director store binding unavailable: %w", runops.ErrUnavailable)
 	}
 	owner, err := s.AgentCanvasDirectorForStore(tx)
 	if err != nil {
 		return nil, err
 	}
 	if owner == nil {
-		return nil, runops.ErrUnavailable
+		return nil, fmt.Errorf("director canvas unavailable: %w", runops.ErrUnavailable)
 	}
 	return owner, nil
 }
@@ -551,6 +558,7 @@ func canvasRuleResult(raw json.RawMessage, err error) (any, error) {
 	}
 	return result, nil
 }
+
 func canvasRuleMust[T any](raw json.RawMessage, err error) T {
 	if err != nil {
 		panic(err)

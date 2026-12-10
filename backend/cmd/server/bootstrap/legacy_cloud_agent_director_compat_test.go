@@ -223,7 +223,7 @@ func cloudAgentDirectorRead(repo *repository.Repository, userID, canvasID string
 	if err != nil {
 		return nil, err
 	}
-	return canvasRuleResult(owner.Read(userID, canvasID, call))
+	return canvasRuleLegacyResult(owner.Read(userID, canvasID, call))
 }
 func prepareCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall, services ...*Host) (*cloudAgentDirectorPlan, error) {
 	owner, err := agentDirectorCanvas(firstService(services...), repo)
@@ -259,8 +259,8 @@ func cloudAgentBoundAssetIDs(doc map[string]any) []string {
 	return canvasruntime.BoundMediaAssetIDs(mediaJSON(doc))
 }
 
-func applyCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder cloudAgentMutationRecorder) (*cloudAgentDirectorPlan, any, error) {
-	return (*Host)(nil).applyCloudAgentDirectorMutation(repo, userID, canvasID, runID, call, policy, recorder)
+func applyCloudAgentDirectorMutation(repo *repository.Repository, userID, canvasID, runID string, call cloudAgentCall, policy platform.RuntimePolicySetting, recorder cloudAgentMutationRecorder, services ...*Host) (*cloudAgentDirectorPlan, any, error) {
+	return firstService(services...).applyCloudAgentDirectorMutation(repo, userID, canvasID, runID, call, policy, recorder)
 }
 
 const (

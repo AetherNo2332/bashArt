@@ -324,14 +324,67 @@ func applyCloudAgentResolvedMediaDefaults(req *CreateTaskRequest, plan *cloudAge
 }
 
 func (s *Host) advanceCloudAgentMediaBatchControl(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
-	if s == nil || s.AgentMedia == nil {
+	if s == nil || s.AgentMedia == nil || run == nil || state == nil {
 		return mediaflow.ErrUnavailable
+	}
+	persisted, err := cloudAgentDecode(run)
+	if err != nil {
+		return err
+	}
+	if cloudAgentHasCall(state.Calls, call.ID) && !cloudAgentHasCall(persisted.Calls, call.ID) {
+		if err := s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+			fresh, decodeErr := cloudAgentDecode(current)
+			if decodeErr != nil {
+				return decodeErr
+			}
+			fresh.Calls = append([]cloudAgentCall(nil), state.Calls...)
+			fresh.CallIndex = state.CallIndex
+			fresh.PiToolBatchTaskID = state.PiToolBatchTaskID
+			return cloudAgentSave(current, &fresh)
+		}); err != nil {
+			return err
+		}
+		run, err = s.repo.CloudAgent(run.UserID, run.ID)
+		if err != nil {
+			return err
+		}
+		persisted, err = cloudAgentDecode(run)
+		if err != nil {
+			return err
+		}
+		*state = persisted
 	}
 	snapshot, err := s.AgentMediaSnapshot(run)
 	if err != nil {
 		return err
 	}
-	return s.AgentMedia.ControlBatch(snapshot, call)
+	checkpoint, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	snapshot.Checkpoint = checkpoint
+	controlErr := s.AgentMedia.ControlBatch(snapshot, call)
+	latest, readErr := s.repo.CloudAgent(run.UserID, run.ID)
+	if readErr == nil {
+		decoded, decodeErr := cloudAgentDecode(latest)
+		if decodeErr == nil {
+			*state = decoded
+		} else if controlErr == nil {
+			controlErr = decodeErr
+		}
+	} else if controlErr == nil {
+		controlErr = readErr
+	}
+	return controlErr
+}
+
+func cloudAgentHasCall(calls []cloudAgentCall, callID string) bool {
+	for _, call := range calls {
+		if call.ID == callID {
+			return true
+		}
+	}
+	return false
 }
 
 func validateCloudAgentMediaBatch(state *cloudAgentRuntime) error {

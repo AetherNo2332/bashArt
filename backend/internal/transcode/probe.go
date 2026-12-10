@@ -52,7 +52,7 @@ func ProbeFile(ctx context.Context, path string) (ProbeResult, error) {
 	defer cancel()
 	output, err := exec.CommandContext(ctx, bin,
 		"-v", "error", "-select_streams", "v:0",
-		"-show_entries", "stream=width,height:stream_side_data=rotation:format=duration:format_tags",
+		"-show_format", "-show_streams",
 		"-of", "json", path).Output()
 	if err != nil {
 		return ProbeResult{}, fmt.Errorf("媒体探测失败：%w", err)

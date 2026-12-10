@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -55,7 +56,12 @@ func TestCloudAgentCreatesCharacterCardFromCanvasMedia(t *testing.T) {
 		t.Fatal("preparing the approval created a character asset")
 	}
 
-	result, err := applyCloudAgentCharacterCreate(s, s.repo, "user", "agent-canvas", cloudAgentStoryboardCall(t, "canvas_create_character", "apply", args), policy)
+	var result any
+	err = s.repo.CanvasAtomicWrite(context.Background(), "user", "agent-canvas", func(tx *repository.Repository) error {
+		var applyErr error
+		result, applyErr = applyCloudAgentCharacterCreate(s, tx, "user", "agent-canvas", cloudAgentStoryboardCall(t, "canvas_create_character", "apply", args), policy)
+		return applyErr
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

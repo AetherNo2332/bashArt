@@ -140,7 +140,7 @@ func TestCloudAgentNewMediaVersionKeepsCurrentUntilApprovedAndFinished(t *testin
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err = applyCloudAgentCanvas(s.repo, "user", "agent-canvas", selectCall, policy); err != nil {
+				if _, err = applyCloudAgentCanvas(s, s.repo, "user", "agent-canvas", selectCall, policy); err != nil {
 					t.Fatal(err)
 				}
 			}

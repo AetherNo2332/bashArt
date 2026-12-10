@@ -93,6 +93,7 @@ func TestPiNativeCompactionLiveGPUStack(t *testing.T) {
 			// This is a fixture budget, not a claim about the remote model's actual window.
 			declareTestChannelWindow(t, db, 64000, 1024)
 			s = New(s.repo, s.dataDir)
+			prepareAgentTestHost(t, s)
 			t.Cleanup(func() { _ = s.Close() })
 			_, state := reloadPiRun(t, s, run.ID)
 			state.Request.ChannelModelKey, state.Request.Model = modelName, modelName

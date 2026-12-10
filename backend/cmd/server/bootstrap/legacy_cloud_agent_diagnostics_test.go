@@ -116,7 +116,7 @@ func TestCloudAgentGenerationDiagnosticsSeparateOutputAndTask(t *testing.T) {
 			}
 			call := cloudAgentCall{ID: "query"}
 			call.Function.Name, call.Function.Arguments = "task_get", `{"taskId":"`+task.ID+`"}`
-			result, err := cloudAgentReadTool(s.repo, "user", &cloudAgentRuntime{Request: agentTestRequest()}, call)
+			result, err := cloudAgentReadTool(s.repo, "user", &cloudAgentRuntime{Request: agentTestRequest()}, call, s)
 			if tc.visible {
 				if err != nil || result.(map[string]any)["error"] != generation["error"] {
 					t.Fatalf("task_get lost diagnostic: %+v %v", result, err)

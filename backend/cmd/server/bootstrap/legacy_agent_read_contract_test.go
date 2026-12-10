@@ -97,14 +97,18 @@ func TestAgentBusinessReadCannotUseReadTool(t *testing.T) {
 // TestAgentToolCatalogMatchesFrontendNames 把离线工具全集、前端已知工具名和按业务
 // 过滤后的目录钉在一起：新增或改名工具时三处必须同步。
 func TestAgentToolCatalogMatchesFrontendNames(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "web", "src", "lib", "canvas", "agent-tool-presentation.ts"))
+	// The canvas module re-exports this owner; inspect its actual tool list.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "web", "src", "lib", "agent", "agent-tool-presentation.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	source := string(raw)
 	start := strings.Index(source, "export const AGENT_TOOL_NAMES = [")
+	if start < 0 {
+		t.Fatal("web AGENT_TOOL_NAMES list not found")
+	}
 	end := strings.Index(source[start:], "] as const;")
-	if start < 0 || end < 0 {
+	if end < 0 {
 		t.Fatal("web AGENT_TOOL_NAMES list not found")
 	}
 	frontend := map[string]bool{}

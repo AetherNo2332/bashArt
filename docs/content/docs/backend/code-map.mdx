@@ -3,6 +3,8 @@ title: 代码功能地图
 description: 从产品功能快速定位主要代码入口
 ---
 
+组合根防膨胀守卫位于 `backend/internal/architecture/cmd_bootstrap_shrink.go`、`cmd_composition.go` 与 `cmd_boundary.go`：分别检查 bootstrap 文件/总行数、结构体/接收者规模，以及协议和持久化边界。`backend/cmd/check-architecture-baseline/cmd_guards.go` 将两份独立棘轮与可信 Git 基准比较；首次引入从已审核的 Step 18 源码快照计算历史额度，不能同步新增代码和放宽初始基线。
+
 ## PR #9 会话与画布工具端口
 
 - `handler/agent_conversation_ports.go` 定义范围、消息队列和 UI 设置接口，`handler/agent_ports.go` 聚合，`cmd/server/domain_routes.go` 注入身份读取与实现。
@@ -322,12 +324,12 @@ Pi worker 的坏参数恢复见本页「Agent 工具参数恢复」。`cloud_age
 AutoDL 画面规格由 `app/model_capability_screen_spec.go` 读取官方插件工作流合同（精确工作流优先，未声明的 ID 回退到 `*` 默认预设），校验所选分辨率及默认值，允许自定义标签；`task_creation.go` 在价格选择之前归一化，任务校验与 `provider_video.go` 再次使用同一规则。前端 `lib/video-screen-specs.ts` 管理插件预设、所选规格与工作流切换，`ModelCapabilityEditor` 复用到系统及自定义渠道；无开关或独立草稿。
 
 ```text
-HTTP 请求 -> handler -> service（稳定导入面 / 别名）-> app（组合根）-> 业务域包 -> repository/model
+HTTP 请求 -> handler -> service（域包别名）-> cmd/server/bootstrap（组合根）-> 业务域包 -> repository/model
                                                                      |
                                                                      -> protocol / payment / generation / outbound
 ```
 
-`internal/service` 只再导出 `internal/app` 的类型、常量和包级函数，handler/cmd 仍 import `internal/service`。组合根和尚未拆出的业务实现在 `internal/app`。已抽出的域包不得 import `service` 或 `app`（防回环），由 `internal/architecture` 的依赖规则强制。共享错误码与 ID/字符串工具在 `internal/kernel`。
+`internal/service` 只做域包类型、常量和包级函数的直接别名，handler/cmd 仍 import `internal/service`。`internal/app` 已清空退役，组合根唯一在 `cmd/server`，装配与生命周期适配在 `cmd/server/bootstrap`。已抽出的域包不得 import `service`（防回环），由 `internal/architecture` 的依赖规则强制。共享错误码与 ID/字符串工具在 `internal/kernel`。
 
 创作平台：TS SDK 在 `web/src/sdk/creation-platform`（`contract.ts` 合同与校验、`transport.ts` 可注入传输与 fetch 实现、`client.ts` 提交重投、等待与动作；`http-transport.ts` 是唯一依赖应用 `http.raw` 的适配）；合同与端口在 `internal/creationplatform`（不导入 app/service/repository/model）；组合根实现在 `app/creation_platform.go`（合同 → 既有 `CreateTask` 输入、错误映射）与 `app/creation_platform_snapshot.go`（任务行 + 费用订单 → 快照）；报价、费用上限与幂等回放在 `app/creation_platform_billing.go`（准备阶段复用 `CreateTask` 的不落库模式，提交阶段显式写库）；提交记录与按归属汇总在 `repository/creation_platform.go`，经 `CreateTaskWithCreditReservation` / `CreateTaskWithActiveLimit` 与任务同事务写入；业务接入：适配器入口 `app/creation_platform_adapter.go`（`submitResolved`：已解析请求 → 幂等、准入、单事务提交）；电商工作台在 `workbench_bridge.go` 以“批次 ID + 序号”为键接入；短剧在 `drama_platform.go` 以“作业 ID + 已提交次数”为键接入；画布命令提交在 `canvas_task_submitter.go` 的 Commit 里与画布绑定同事务登记平台记录（`canvas_platform.go`）。事件读取、游标、清理与允许动作在 `app/creation_platform_events.go` 与 `repository/creation_platform_events.go`，事件由 `database/migrations_creation_platform.go` 的触发器写入；HTTP 适配在 `handler/creation_platform.go`。
 
@@ -336,10 +338,10 @@ HTTP 请求 -> handler -> service（稳定导入面 / 别名）-> app（组合�
 | 域包 | 职责 | 现状 |
 | --- | --- | --- |
 | `service` | HTTP 稳定导入面 | **已变薄**：仅 `aliases_*.go` / `doc.go`（4 个文件） |
-| `app` | 组合根、跨域编排、尚未拆出的业务实现 | **承接原 service 实现**：`provider_*`、`task_*`、`project_*`、OSS/配额、渠道、管理后台等 |
+| `app` | 已退役 | **清空**：生产文件 0；组合根与装配在 `cmd/server`（`bootstrap` 子包） |
 | `platform` | 运行时策略、功能开关、限流/并发协调、worker 与读缓存 | `internal/platform` 实现，HTTP 通过窄端口注入，后台任务通过共享实例消费 |
 | `kernel` | 结构化错误、错误码、ID 与通用字符串/配额换算 | **已抽出**：`internal/kernel` |
-| `generation` | 协议注册表和生成域边界 | **部分抽出**：`internal/generation` 提供协议注册入口；`provider_*` 执行簇仍在 `app` |
+| `generation` | 协议注册表和生成域边界 | **已抽出**：`internal/generation` 提供协议注册与协议执行；宿主负责装配 |
 | `outbound` | 出站 URL/Header 校验、SSRF 防护、HTTP 客户端 | **已抽出**：`internal/outbound` |
 | `skills` | 技能库、GitHub/ZIP 包、内置技能种子、后台同步 | **已抽出**：`internal/skills` |
 | `prompts` | 提示词模板、用户定制、风格档案、JSON 抽取 | **已抽出**：`internal/prompts` |
@@ -349,7 +351,7 @@ HTTP 请求 -> handler -> service（稳定导入面 / 别名）-> app（组合�
 | `agentcontext` | Agent 上下文检查点的编码、解析与压缩提示词（provider 中立，不含触发与调度） | **已抽出**：`internal/agentcontext`；触发、暂停与恢复在 `app/cloud_agent_context_compaction.go` |
 | `poselibrary` | 站点姿势库：导入解析、图片同步与本地文件、用户目录、后台维护 | **新建**：`internal/poselibrary`；`app/pose_library_bridge.go` 注入管理员校验与审计，并负责选用时复制为用户资源 |
 
-组合根原则：`service.New`（委托 `app.New`）组装各域服务；coordinator 不得再持有整个 `*Service` 回灌域包。
+组合根原则：`cmd/server` 组装各域实例；handler 只持有窄端口，不再回灌整个 `*Service`。
 
 | 功能 | Handler | Service / 域包 / Repository |
 | --- | --- | --- |
@@ -362,7 +364,7 @@ HTTP 请求 -> handler -> service（稳定导入面 / 别名）-> app（组合�
 | 存储空间套餐与只读 | `handler/storage_guard.go`、`handler/storage_grants.go` | `internal/app/storage_capacity.go`（有效容量、宽限期与只读、扩容赠送/撤销）、`payment_products.go`（商品类型）、`repository/storage_grants.go`、`repository/payment.go`（`grantPaymentStorage`） |
 | 推广中心 | `handler/referral.go` | `internal/app/referral.go`（`referral` 设置、`referralEligible`、注册绑定 `bindReferral`、入账后 `grantReferralCommission`）、`repository/referral.go`（`GrantReferralCommission` 同事务写返佣、流水与余额） |
 | 模型响应拦截 | `handler/response_interception.go`、`handler/custom_proxy.go` | `internal/app/response_interception.go`、`repository/repository.go` |
-| 异步任务、文本 SSE 与 Agent | `handler/routes.go` | `internal/app` 组合根（`provider_*` 仍在此）+ `internal/generation` + `internal/outbound` + `task_text_stream.go`、`text_replay.go` |
+| 异步任务、文本 SSE 与 Agent | `handler/routes.go` | `cmd/server/bootstrap` 组合根 + `internal/generation` + `internal/outbound` + `task_text_stream.go`、`text_replay.go` |
 | 用户画布与素材 | `handler/user_data.go` | `internal/canvas` |
 | 文件和 OSS | `handler/routes.go` | `internal/app/resource.go`、`settings.go` |
 | 画布分享 | `handler/canvas_share.go` | `internal/canvas` |

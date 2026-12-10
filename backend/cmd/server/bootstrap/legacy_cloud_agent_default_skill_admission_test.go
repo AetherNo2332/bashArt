@@ -37,6 +37,7 @@ func TestAgentDefinitionDefaultSkillsAtAdmission(t *testing.T) {
 			if business == "canvas" {
 				expected = append(expected, canvasToolsGuideSkillID, previsWorldGuideSkillID)
 			} else {
+				attachDramaIntegrationRuntime(t, service)
 				for _, row := range []any{
 					&model.Project{ID: "skill-test-drama", UserID: "user", Name: "Skill test", Status: model.ProjectStatusActive},
 					&model.DramaProduction{ProjectID: "skill-test-drama", UserID: "user", Status: "paused", Stage: "script"},

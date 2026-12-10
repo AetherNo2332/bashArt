@@ -12,6 +12,7 @@ import (
 
 func TestAgentMessageDramaEpisodeDelivery(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
+	attachDramaIntegrationRuntime(t, s)
 	for _, row := range []any{
 		&model.Project{ID: "drama-project", UserID: "user", Name: "Drama", Status: model.ProjectStatusActive},
 		&model.DramaProduction{ProjectID: "drama-project", UserID: "user", Status: "paused", Stage: "script"},

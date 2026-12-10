@@ -316,6 +316,7 @@ func TestPiNativeCompactionWorkerPreservesPromptAndSettlesOnce(t *testing.T) {
 	defer upstream.Close()
 	s, db, run, _, _ := smallWindowCompactionFixture(t)
 	s = New(s.repo, s.dataDir)
+	prepareAgentTestHost(t, s)
 	t.Cleanup(func() { _ = s.Close() })
 	if err := db.Model(&model.ModelChannel{}).Where("id = ?", "channel").Updates(map[string]any{"base_url": upstream.URL, "api_key": "test-only"}).Error; err != nil {
 		t.Fatal(err)
@@ -383,6 +384,7 @@ func TestPiNativeCompactionSplitRestartFallbackAndStaleSource(t *testing.T) {
 				db.Model(&model.Task{}).Where("id = ?", call.TaskID).Updates(map[string]any{"status": model.TaskStatusSucceeded, "result_json": string(result)})
 				// A new service instance must recover the same operation and billed call.
 				restarted := New(s.repo, s.dataDir)
+				prepareAgentTestHost(t, restarted)
 				t.Cleanup(func() { _ = restarted.Close() })
 				again, err := restarted.PiNativeContextCompactionModel("user", run.ID, run.LeaseOwner, op.OperationID, input)
 				if err != nil || again.TaskID != call.TaskID {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"yingce/backend/internal/auth"
 	"yingce/backend/internal/billing"
 	"yingce/backend/internal/channeladmin"
 	"yingce/backend/internal/model"
@@ -141,6 +142,9 @@ func financeTestPublicSiteURL() string {
 
 func injectFinanceTestRuntime(t *testing.T, svc *Host) *Host {
 	t.Helper()
+	if svc == nil || svc.repo == nil {
+		t.Fatal("finance fixture requires repository")
+	}
 	if svc.coordinator == nil {
 		coordinator, err := platform.NewCoordinator("sqlite")
 		if err != nil {
@@ -150,6 +154,10 @@ func injectFinanceTestRuntime(t *testing.T, svc *Host) *Host {
 	}
 	if svc.dataDir == "" {
 		svc.dataDir = t.TempDir()
+	}
+	// Auth is an injected owner now; retain callers' custom mail senders.
+	if svc.AuthApplication == nil {
+		svc.AuthApplication = auth.New(svc.repo, legacyFixtureStep16AuthHost{svc: svc}, nil)
 	}
 	injectStep15MediaTestRuntime(t, svc)
 	runtime, err := newFinanceTestRuntime(svc.repo, svc)

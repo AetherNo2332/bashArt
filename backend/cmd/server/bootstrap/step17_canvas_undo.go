@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 	"yingce/backend/internal/canvas/agentadapter/runops"
@@ -33,8 +34,23 @@ type step17CanvasUndoTx struct {
 }
 
 func (h *step17CanvasUndo) WithUndoTransaction(userID, runID string, fn func(runops.UndoRun, runops.UndoTransaction) error) error {
-	if h == nil || h.repo == nil || step17MediaNil(h.storage) || h.documents == nil || h.finish == nil || fn == nil {
-		return runops.ErrUnavailable
+	if h == nil {
+		return fmt.Errorf("undo operation unavailable: %w", runops.ErrUnavailable)
+	}
+	if h.repo == nil {
+		return fmt.Errorf("undo repository unavailable: %w", runops.ErrUnavailable)
+	}
+	if step17MediaNil(h.storage) {
+		return fmt.Errorf("undo storage lock unavailable: %w", runops.ErrUnavailable)
+	}
+	if h.documents == nil {
+		return fmt.Errorf("undo document factory unavailable: %w", runops.ErrUnavailable)
+	}
+	if h.finish == nil {
+		return fmt.Errorf("undo completion callback unavailable: %w", runops.ErrUnavailable)
+	}
+	if fn == nil {
+		return fmt.Errorf("undo application unavailable: %w", runops.ErrUnavailable)
 	}
 	h.storage.Lock()
 	defer h.storage.Unlock()

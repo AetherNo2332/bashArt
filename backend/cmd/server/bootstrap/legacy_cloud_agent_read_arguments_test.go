@@ -132,7 +132,7 @@ func TestCloudAgentCanvasReadArgumentRepairContinuesRun(t *testing.T) {
 	call := cloudAgentCall{ID: "cross-user"}
 	call.Function.Name, call.Function.Arguments = "canvas_get_state", `{}`
 	_, finalState := agentInterjectionState(t, s, root.ID)
-	if _, err := cloudAgentReadTool(s.repo, "other-user", &finalState, call); err == nil {
+	if _, err := cloudAgentReadTool(s.repo, "other-user", &finalState, call, s); err == nil {
 		t.Fatal("corrected parameters bypassed canvas ownership")
 	} else {
 		var argumentErr *canvasruntime.ArgumentError

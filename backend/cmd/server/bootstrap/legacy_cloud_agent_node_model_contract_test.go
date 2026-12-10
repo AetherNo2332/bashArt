@@ -13,7 +13,7 @@ import (
 )
 
 func TestCloudAgentNodeModelDiscoveryContract(t *testing.T) {
-	for _, item := range cloudAgentNodeTypes()["nodes"].([]map[string]any) {
+	for _, item := range creationMaps(cloudAgentNodeTypes()["nodes"]) {
 		fields, _ := item["updateFields"].(map[string]any)
 		if raw := fields["model"]; raw != nil {
 			field := raw.(map[string]any)

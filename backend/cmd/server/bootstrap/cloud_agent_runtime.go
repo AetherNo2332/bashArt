@@ -388,6 +388,7 @@ func (state *cloudAgentRuntime) event(id, kind string, payload map[string]any) {
 	seq := state.EventSeqBase + len(state.Events) + 1
 	state.Events = append(state.Events, cloudAgentEvent{EventID: fmt.Sprintf("%s:%d", id, seq), RunID: id, Seq: seq, Type: kind, Payload: cloudAgentBoundEventPayload(payload), CreatedAt: time.Now()})
 }
+
 func cloudAgentDecode(run *model.CloudAgentExecution) (cloudAgentRuntime, error) {
 	var state cloudAgentRuntime
 	if run == nil || strings.TrimSpace(run.StateJSON) == "" {
@@ -447,21 +448,6 @@ const (
 // 事件不再进检查点，但一条超限载荷仍会撞校验上限（validateCloudAgentRuntime 会判
 // "event payload is too large" 并终止整轮）。这里只保留必要的可读回执并标记
 // requiresRefresh：让前端去拉全量，而不是判死整轮。
-func cloudAgentBoundEventPayload(payload map[string]any) map[string]any {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return payload
-	}
-	bounded, err := sessionevent.BoundPayload(raw, cloudAgentEventPayloadLimitBytes)
-	if err != nil || len(raw) <= cloudAgentEventPayloadLimitBytes {
-		return payload
-	}
-	var value map[string]any
-	if json.Unmarshal(bounded, &value) != nil {
-		return payload
-	}
-	return value
-}
 
 // cloudAgentCheckpointVersion 是"消息与事件都在表里"的检查点形态版本（定义在 model 里）。
 const cloudAgentCheckpointVersion = model.CloudAgentCheckpointVersion

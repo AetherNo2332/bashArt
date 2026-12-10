@@ -156,7 +156,7 @@ func TestCloudAgentCanReadAndEditBatchTableRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := applyCloudAgentBatchTableMutation(s.repo, "user", canvas.ID, call, policy)
+	result, err := applyCloudAgentBatchTableMutation(s, s.repo, "user", canvas.ID, call, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestCloudAgentCanReadAndEditBatchTableRows(t *testing.T) {
 
 	state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: canvas.ID}}
 	readCall := cloudAgentBatchTableCall(t, "canvas_read_batch_table", "read-batch", map[string]any{"nodeId": "batch-1", "offset": 0})
-	readResult, err := cloudAgentReadTool(s.repo, "user", state, readCall)
+	readResult, err := cloudAgentReadTool(s.repo, "user", state, readCall, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestCloudAgentCanReadAndEditBatchTableRows(t *testing.T) {
 		t.Fatalf("batch row was not projected with a real rowId: %+v", row)
 	}
 	preview := table["generationPreview"].(map[string]any)
-	if preview["readyRows"] != 1 {
+	if canvasCommandInt(preview["readyRows"]) != 1 {
 		t.Fatalf("batch generation preview did not recognize ready try-on row: %+v", preview)
 	}
 
@@ -195,12 +195,12 @@ func TestCloudAgentCanReadAndEditBatchTableRows(t *testing.T) {
 		"snapshotHash": read["snapshotHash"], "nodeId": "batch-1", "action": "append",
 		"patch": map[string]any{"prompt": "沿用上一行参考图生成另一版"},
 	})
-	appendInheritedResult, err := applyCloudAgentBatchTableMutation(s.repo, "user", canvas.ID, appendInheritedCall, policy)
+	appendInheritedResult, err := applyCloudAgentBatchTableMutation(s, s.repo, "user", canvas.ID, appendInheritedCall, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
 	appendInheritedSnapshot := appendInheritedResult.(map[string]any)["snapshotHash"]
-	readInherited, err := cloudAgentReadTool(s.repo, "user", state, readCall)
+	readInherited, err := cloudAgentReadTool(s.repo, "user", state, readCall, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestCloudAgentCanReadAndEditBatchTableRows(t *testing.T) {
 		"snapshotHash": appendInheritedSnapshot, "nodeId": "batch-1", "action": "update", "rowId": rowID,
 		"patch": map[string]any{"enabled": false, "prompt": "暂停这条任务"},
 	})
-	if _, err := applyCloudAgentBatchTableMutation(s.repo, "user", canvas.ID, updateCall, policy); err != nil {
+	if _, err := applyCloudAgentBatchTableMutation(s, s.repo, "user", canvas.ID, updateCall, policy); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -232,18 +232,18 @@ func TestCloudAgentCanSetBatchTableGlobalPrompt(t *testing.T) {
 		"snapshotHash": cloudAgentCanvasHash(doc), "nodeId": "batch-1", "action": "append",
 		"patch": map[string]any{"inputNodeIds": []string{"image-1", "image-2"}, "prompt": " "},
 	})
-	appendResult, err := applyCloudAgentBatchTableMutation(s.repo, "user", canvas.ID, appendCall, policy)
+	appendResult, err := applyCloudAgentBatchTableMutation(s, s.repo, "user", canvas.ID, appendCall, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
 	state := &cloudAgentRuntime{Request: CloudAgentRequest{CanvasID: canvas.ID}}
 	readCall := cloudAgentBatchTableCall(t, "canvas_read_batch_table", "read-before-global", map[string]any{"nodeId": "batch-1", "offset": 0})
-	before, err := cloudAgentReadTool(s.repo, "user", state, readCall)
+	before, err := cloudAgentReadTool(s.repo, "user", state, readCall, s)
 	if err != nil {
 		t.Fatal(err)
 	}
 	beforePreview := before.(map[string]any)["batchTable"].(map[string]any)["generationPreview"].(map[string]any)
-	if beforePreview["readyRows"] != 0 || beforePreview["missingPromptRows"] != 1 {
+	if canvasCommandInt(beforePreview["readyRows"]) != 0 || canvasCommandInt(beforePreview["missingPromptRows"]) != 1 {
 		t.Fatalf("empty row prompt should not be ready before global prompt: %+v", beforePreview)
 	}
 
@@ -251,11 +251,11 @@ func TestCloudAgentCanSetBatchTableGlobalPrompt(t *testing.T) {
 		"snapshotHash": appendResult.(map[string]any)["snapshotHash"], "nodeId": "batch-1", "action": "set_global_prompt",
 		"globalPrompt": " 全局换装提示词 ",
 	})
-	setResult, err := applyCloudAgentBatchTableMutation(s.repo, "user", canvas.ID, setCall, policy)
+	setResult, err := applyCloudAgentBatchTableMutation(s, s.repo, "user", canvas.ID, setCall, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := cloudAgentReadTool(s.repo, "user", state, readCall)
+	after, err := cloudAgentReadTool(s.repo, "user", state, readCall, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +264,7 @@ func TestCloudAgentCanSetBatchTableGlobalPrompt(t *testing.T) {
 		t.Fatalf("global prompt was not projected: %+v", table)
 	}
 	preview := table["generationPreview"].(map[string]any)
-	if preview["readyRows"] != 1 || preview["missingPromptRows"] != 0 {
+	if canvasCommandInt(preview["readyRows"]) != 1 || canvasCommandInt(preview["missingPromptRows"]) != 0 {
 		t.Fatalf("global prompt should make the row ready: %+v", preview)
 	}
 
@@ -272,10 +272,10 @@ func TestCloudAgentCanSetBatchTableGlobalPrompt(t *testing.T) {
 		"snapshotHash": setResult.(map[string]any)["snapshotHash"], "nodeId": "batch-1", "action": "set_global_prompt",
 		"globalPrompt": "   ",
 	})
-	if _, err := applyCloudAgentBatchTableMutation(s.repo, "user", canvas.ID, clearCall, policy); err != nil {
+	if _, err := applyCloudAgentBatchTableMutation(s, s.repo, "user", canvas.ID, clearCall, policy); err != nil {
 		t.Fatal(err)
 	}
-	cleared, err := cloudAgentReadTool(s.repo, "user", state, readCall)
+	cleared, err := cloudAgentReadTool(s.repo, "user", state, readCall, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestCloudAgentCanSetBatchTableGlobalPrompt(t *testing.T) {
 		t.Fatalf("empty global prompt should be cleared: %+v", clearedTable)
 	}
 	clearedPreview := clearedTable["generationPreview"].(map[string]any)
-	if clearedPreview["readyRows"] != 0 {
+	if canvasCommandInt(clearedPreview["readyRows"]) != 0 {
 		t.Fatalf("cleared global prompt should restore missing prompt: %+v", clearedPreview)
 	}
 

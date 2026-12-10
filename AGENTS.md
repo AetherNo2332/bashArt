@@ -69,6 +69,8 @@
 - `backend/internal/database/`：数据库连接、迁移和连接池。
 - `backend/cmd/`：可执行入口、迁移和启动配置；启动参数不得绕过数据目录约束。
 
+`cmd/server/bootstrap` 额外受 G5–G8 守卫约束：`cmd_bootstrap_shrink_baseline.json` 冻结递归生产文件清单与总物理行数，只减不增，禁止新增 `stepXX` 文件；目标为不超过 20 文件、2,500 行。`cmd_composition_ratchet.json` 冻结 `cmd/server` 超过 10 字段的结构体、bootstrap 超过 5 方法的接收者与现存 Host 方法，以及 bootstrap 全包协议 map、GORM 端口和多业务域混合仓储债务。删除或降低债务必须同步收紧，跨版本检查禁止扩表或增长；函数行数和复杂度沿用全后端规则。拆解期按当前任务仅在 VM3 运行格式、architecture/check-architecture-baseline、可信基准比较、vet 和 build，业务全量留待拆解完成统一验收。
+
 调用链应保持为：`HTTP -> handler -> 窄端口 -> 域包 -> repository/model`；需要模型上游时由域包进入 `protocol` / `generation` / `outbound`。迁移期 `service` 仍是 `app` 的别名层（历史快照），终态直接别名到业务域包 / 能力包门面；`app` 是待清零的迁移债务容器，唯一组合根在 `cmd/server`。跨层调用必须有明确理由并补测试。
 
 ### Agent、插件、CI 和文档

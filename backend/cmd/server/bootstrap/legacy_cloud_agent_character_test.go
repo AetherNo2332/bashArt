@@ -57,7 +57,7 @@ func TestCloudAgentCharacterReadUsesAuthorizedAssetNotEmptyTextContent(t *testin
 	if character["imageReference"].(map[string]any)["ready"] != true || character["audioReference"].(map[string]any)["ready"] != true {
 		t.Fatalf("character media references are not ready: %#v", character)
 	}
-	representations := character["representations"].([]map[string]any)
+	representations := creationMaps(character["representations"])
 	if len(representations) != 1 || representations[0]["resourceId"] != "character-image" {
 		t.Fatalf("character representation details missing: %#v", representations)
 	}

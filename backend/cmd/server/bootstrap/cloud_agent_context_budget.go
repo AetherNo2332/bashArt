@@ -11,13 +11,11 @@ import (
 	"yingce/backend/internal/agent/sessionskill"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
-	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
-	"yingce/backend/internal/repository"
 	"yingce/backend/internal/skills"
 )
 
@@ -167,7 +165,96 @@ func cloudAgentApplyPlanUpdate(state *cloudAgentRuntime, call cloudAgentCall) (a
 	return map[string]any{"items": update.Items, "pendingTitles": update.PendingTitles}, nil
 }
 func cloudAgentAskUser(call cloudAgentCall) (any, error) {
-	return canvasRuleResult(canvasruntime.AskUser(call))
+	raw, err := canvasruntime.AskUser(call)
+	if err != nil {
+		return nil, err
+	}
+	var decoded struct {
+		Phase          string                           `json:"phase"`
+		Kind           string                           `json:"kind"`
+		Question       string                           `json:"question"`
+		Options        []map[string]any                 `json:"options"`
+		Fields         []cloudAgentAskUserResponseField `json:"fields"`
+		QuestionID     string                           `json:"questionId"`
+		Round          int                              `json:"round"`
+		MaxRounds      int                              `json:"maxRounds"`
+		AllowFreeform  bool                             `json:"allowFreeform"`
+		RecordDecision bool                             `json:"recordDecision"`
+		Defaulted      bool                             `json:"defaulted"`
+		Reason         string                           `json:"reason"`
+		Text           string                           `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return nil, err
+	}
+	body := map[string]any{
+		"phase": decoded.Phase, "kind": decoded.Kind, "question": decoded.Question,
+		"options": decoded.Options, "questionId": decoded.QuestionID, "round": decoded.Round,
+		"maxRounds": decoded.MaxRounds, "allowFreeform": decoded.AllowFreeform,
+	}
+	if len(decoded.Fields) > 0 {
+		body["fields"] = canvasruntimeFields(decoded.Fields)
+	}
+	if decoded.RecordDecision {
+		body["recordDecision"] = true
+	}
+	if decoded.Defaulted {
+		body["defaulted"] = true
+	}
+	if decoded.Reason != "" {
+		body["reason"] = decoded.Reason
+	}
+	if decoded.Text != "" {
+		body["text"] = decoded.Text
+	}
+	return body, nil
+}
+
+type cloudAgentAskUserResponseField struct {
+	ID          string                         `json:"id"`
+	Title       string                         `json:"title"`
+	Type        string                         `json:"type"`
+	Required    bool                           `json:"required"`
+	AllowCustom bool                           `json:"allowCustom"`
+	Section     string                         `json:"section"`
+	Default     json.RawMessage                `json:"defaultValue"`
+	Placeholder string                         `json:"placeholder"`
+	Options     []cloudAgentAskUserFieldOption `json:"options"`
+}
+
+func canvasruntimeFields(fields []cloudAgentAskUserResponseField) []map[string]any {
+	result := make([]map[string]any, 0, len(fields))
+	for _, field := range fields {
+		entry := map[string]any{
+			"id": field.ID, "title": field.Title, "type": field.Type,
+			"required": field.Required, "allowCustom": field.AllowCustom,
+		}
+		if field.Section != "" {
+			entry["section"] = field.Section
+		}
+		if len(field.Default) > 0 && string(field.Default) != "null" {
+			var value any
+			if json.Unmarshal(field.Default, &value) == nil {
+				entry["defaultValue"] = value
+			}
+		}
+		if field.Placeholder != "" {
+			entry["placeholder"] = field.Placeholder
+		}
+		if len(field.Options) > 0 {
+			options := make([]map[string]any, 0, len(field.Options))
+			for _, option := range field.Options {
+				item := map[string]any{"label": option.Label, "recommended": option.Recommended}
+				if option.Detail != "" {
+					item["detail"] = option.Detail
+				}
+				options = append(options, item)
+			}
+			entry["options"] = options
+		}
+		result = append(result, entry)
+	}
+	return result
 }
 func stripCloudAgentPlanBlock(system string) string {
 	if i := strings.Index(system, cloudAgentPlanBlockMarker); i >= 0 {
@@ -505,63 +592,4 @@ func (state *cloudAgentRuntime) callLimitFacts() map[string]any {
 	return cloudAgentRuntimeMessage(cloudAgentRuntimeContext{
 		Kind: cloudAgentRuntimeCallLimits, CallLimits: &limits, ReadToolCalls: state.ReadToolCalls,
 	})
-}
-
-// Shared checkpoint and wire conversion; rules and IO execute in their owners.
-
-func cloudAgentReadTool(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Host) (any, error) {
-	if state == nil {
-		return nil, runops.ErrUnavailable
-	}
-	svc := firstService(services...)
-	var actual any
-	bind := func(fn func(cloudAgentCall) (any, error)) func(cloudAgentCall) (json.RawMessage, error) {
-		return func(c cloudAgentCall) (json.RawMessage, error) {
-			value, err := fn(c)
-			actual = value
-			if err != nil {
-				return nil, err
-			}
-			return json.Marshal(value)
-		}
-	}
-	routes := runops.ReadToolFunctions{
-		"canvas_preflight": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentHandleCanvasPreflight(repo, userID, state, c, services...)
-		}),
-		"director": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentReadDirector(repo, userID, state, c, services...)
-		}),
-		"web_search":             bind(func(c cloudAgentCall) (any, error) { return cloudAgentReadWebSearch(svc, state, c) }),
-		"plan_update":            bind(func(c cloudAgentCall) (any, error) { return cloudAgentApplyPlanUpdate(state, c) }),
-		"ask_user":               bind(cloudAgentAskUser),
-		"canvas_list_node_types": bind(cloudAgentReadNodeTypes),
-		"canvas_list_assets":     bind(func(c cloudAgentCall) (any, error) { return cloudAgentReadMediaAssets(svc, repo, userID, state, c) }),
-		"shortplay_list_assets": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentListShortplayAssets(repo, userID, state, c, services...)
-		}),
-		"canvas_read_content": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentContentRead(repo, userID, state.Request.CanvasID, c)
-		}),
-		"canvas_search_nodes": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentContentRead(repo, userID, state.Request.CanvasID, c)
-		}),
-		"canvas_get_state": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentReadCanvasState(repo, userID, state, c, services...)
-		}),
-		"canvas": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentReadCanvasCommand(repo, userID, state, c, services...)
-		}),
-		"storyboard": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentReadStoryboardTool(repo, userID, state, c, services...)
-		}),
-		"canvas_read_batch_table": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentReadBatchTable(repo, userID, state, c, services...)
-		}),
-		"model_list":         bind(func(c cloudAgentCall) (any, error) { return cloudAgentReadModels(svc, userID, state, c) }),
-		"task_get":           bind(func(c cloudAgentCall) (any, error) { return cloudAgentReadTask(repo, userID, state, c, services...) }),
-		"drama_read_episode": bind(func(c cloudAgentCall) (any, error) { return cloudAgentReadDramaEpisodeTool(svc, userID, state, c) }),
-	}
-	_, err := runops.DispatchReadTool(routes, call)
-	return actual, err
 }

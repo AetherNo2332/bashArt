@@ -16,6 +16,24 @@ import (
 	"yingce/backend/internal/kernel"
 )
 
+// ValidateCallArguments decodes a media tool call without touching run state so
+// argument failures keep precedence over missing runtime dependencies.
+func ValidateCallArguments(raw string) (Args, bool, error) {
+	var args Args
+	if err := agenttool.DecodeJSONObject(raw, &args); err != nil {
+		return args, true, cloudAgentJSONArgumentError(err)
+	}
+	args.ChannelModelID = ""
+	args.Mode = strings.ToLower(strings.TrimSpace(args.Mode))
+	provided := cloudAgentModelSelectionProvided(raw) || args.LogicalModelID != "" || args.ChannelID != "" || args.ChannelModelKey != ""
+	return args, provided, nil
+}
+
+// ValidateSelectionInput checks selection shape without resolving the id.
+func ValidateSelectionInput(raw string, args Args) error {
+	return validateCloudAgentModelSelectionInput(raw, &args)
+}
+
 func (r *Runtime) Prepare(run Run, call Call) (TaskRequest, Plan, error) {
 	if r == nil {
 		return TaskRequest{}, Plan{}, ErrUnavailable

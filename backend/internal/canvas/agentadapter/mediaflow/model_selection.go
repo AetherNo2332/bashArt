@@ -5,13 +5,12 @@ import (
 	"yingce/backend/internal/logicalmodel"
 )
 
-func (s *Runtime) validateCloudAgentModelSelection(userID, raw string, a *Args, serverDefaultFlags ...bool) error {
-	serverDefault := len(serverDefaultFlags) > 0 && serverDefaultFlags[0]
+// validateCloudAgentModelSelectionInput rejects malformed or legacy selections
+// without resolving the selection id, so callers can fail closed even when the
+// runtime dependency is missing.
+func validateCloudAgentModelSelectionInput(raw string, a *Args) error {
 	if err := validateCloudAgentModelSelectionFields(raw); err != nil {
 		return err
-	}
-	if serverDefault {
-		return validateCloudAgentResolvedSelection(a)
 	}
 	if a.SelectionID == "" {
 		if legacy := firstCloudAgentLegacySelectionField(raw); legacy != "" {
@@ -21,6 +20,20 @@ func (s *Runtime) validateCloudAgentModelSelection(userID, raw string, a *Args, 
 	}
 	if a.LogicalModelID != "" || a.ChannelID != "" || a.ChannelModelKey != "" {
 		return cloudAgentFieldError("selectionId", "mutually_exclusive", "模型选择冲突：selectionId 与其他模型选择字段不得混用，只能给 selectionId")
+	}
+	return nil
+}
+
+func (s *Runtime) validateCloudAgentModelSelection(userID, raw string, a *Args, serverDefaultFlags ...bool) error {
+	serverDefault := len(serverDefaultFlags) > 0 && serverDefaultFlags[0]
+	if serverDefault {
+		if err := validateCloudAgentModelSelectionFields(raw); err != nil {
+			return err
+		}
+		return validateCloudAgentResolvedSelection(a)
+	}
+	if err := validateCloudAgentModelSelectionInput(raw, a); err != nil {
+		return err
 	}
 	selection, err := s.resolveCloudAgentSelectionID(userID, a.SelectionID)
 	if err != nil {
@@ -80,17 +93,25 @@ func (r *Runtime) ModelName(args Args) (string, error) {
 	return r.modelName(args)
 }
 func (r *Runtime) ValidateSelection(userID, raw string, args Args, serverDefault bool) (Args, error) {
-	if err := validateCloudAgentModelSelectionFields(raw); err != nil {
-		return args, err
-	}
 	if serverDefault {
+		if err := validateCloudAgentModelSelectionFields(raw); err != nil {
+			return args, err
+		}
 		return args, validateCloudAgentResolvedSelection(&args)
+	}
+	if err := validateCloudAgentModelSelectionInput(raw, &args); err != nil {
+		return args, err
 	}
 	if r == nil {
 		return args, ErrUnavailable
 	}
-	err := r.validateCloudAgentModelSelection(userID, raw, &args, serverDefault)
-	return args, err
+	selection, err := r.resolveCloudAgentSelectionID(userID, args.SelectionID)
+	if err != nil {
+		return args, err
+	}
+	args.LogicalModelID, args.ChannelID, args.ChannelModelKey = selection.LogicalModelID, selection.ChannelID, selection.ChannelModelKey
+	args.ChannelModelID = selection.ChannelModelID
+	return args, nil
 }
 func ValidateResolvedSelection(args Args) error { return validateCloudAgentResolvedSelection(&args) }
 

@@ -44,7 +44,7 @@ func TestAgentScopeMatchesForkLayout(t *testing.T) {
 		{"internal/app/cloud_agent_runtime_test.go", true},
 		{"cmd/server/bootstrap/cloud_agent_runtime.go", true},
 		{"cmd/server/bootstrap/agent_protocol.go", true},
-		{"cmd/server/bootstrap/host.go", false},
+		{"cmd/server/bootstrap/host.go", true},
 		{"internal/app/provider_text.go", false},
 		{"internal/app/canvas_storyboard_split.go", false},
 		{"internal/handler/agent.go", true},

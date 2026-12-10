@@ -68,7 +68,7 @@ func previsNormalizeRecipeMoves(t *testing.T, moves []map[string]any, subjectAli
 
 // 前端 PREVIS_CAMERA_RECIPES 生成的展开结果与后端 camera_move+recipe 写入的运镜段逐项相同。
 func TestCloudAgentPrevisCameraRecipesMatchFrontendGolden(t *testing.T) {
-	raw, err := os.ReadFile("../../../app/testdata/previs_camera_recipes.json")
+	raw, err := os.ReadFile("testdata/previs_camera_recipes.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,12 +1,20 @@
 package previs
 
+import "encoding/json"
+
 // NumberValue retains the Agent document number conversion. In particular,
-// float32 and json.Number use fallback, while float64 NaN/Inf pass through.
+// json.Number values produced by canonical JSON decoding use their numeric
+// value, while float32 remains a fallback and float64 NaN/Inf pass through.
 func NumberValue(value any, fallback float64) float64 {
 	if number, ok := safeNumber(value); ok {
 		switch typed := number.(type) {
 		case float64:
 			return typed
+		case json.Number:
+			result, err := typed.Float64()
+			if err == nil {
+				return result
+			}
 		case int:
 			return float64(typed)
 		case int64:
@@ -18,7 +26,7 @@ func NumberValue(value any, fallback float64) float64 {
 
 func safeNumber(value any) (any, bool) {
 	switch number := value.(type) {
-	case float64, float32, int, int64:
+	case float64, float32, int, int64, json.Number:
 		return number, true
 	default:
 		return nil, false

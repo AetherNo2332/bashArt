@@ -44,7 +44,7 @@ func cloudAgentHandleCanvasPreflight(repo *repository.Repository, userID string,
 	if err != nil {
 		return nil, err
 	}
-	return canvasRuleResult(s.AgentMedia.Preflight(snapshot, call))
+	return canvasRuleLegacyPreflightResult(s.AgentMedia.Preflight(snapshot, call))
 }
 
 func (s *Host) cloudAgentPrewarmExecute(userID string, req CloudAgentRequest, program string, items []CloudAgentPrewarmTool, strict bool, skills []cloudAgentSkill) ([]map[string]any, map[string]cloudAgentCachedToolResult, *cloudAgentCanvasReadLedger, error) {
@@ -153,8 +153,14 @@ var canvasCapabilityRegistry = capability.BuiltinRegistry()
 
 const cloudAgentCapabilitySetVersion = capability.SetVersion
 
-var cloudAgentNodeCapabilityForType = canvasCapabilityRegistry.Resolve
-var cloudAgentNodeCapabilityForGenerationMode = canvasCapabilityRegistry.ResolveGenerationMode
+func cloudAgentNodeCapabilityForType(nodeType string) (cloudAgentNodeCapability, bool) {
+	return canvasCapabilityRegistry.Resolve(nodeType)
+}
+
+func cloudAgentNodeCapabilityForGenerationMode(mode string) (cloudAgentNodeCapability, bool) {
+	return canvasCapabilityRegistry.ResolveGenerationMode(mode)
+}
+
 var cloudAgentNodeTypeNames = canvasCapabilityRegistry.Types
 var cloudAgentGenerationModeNames = canvasruntime.GenerationModeNames
 var cloudAgentGenerationModeSupported = canvasruntime.GenerationModeSupported

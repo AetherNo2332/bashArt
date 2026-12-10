@@ -372,8 +372,8 @@ func (host *cloudAgentToolHost) beforeEffect() func() {
 }
 func (host *cloudAgentToolHost) Event(runID, kind string, payload json.RawMessage) {
 	defer host.beforeEffect()()
-	var fields map[string]any
-	if err := json.Unmarshal(payload, &fields); err != nil {
+	fields, err := cloudAgentDecodeEventPayload(payload)
+	if err != nil {
 		panic(err) // Runtime event payloads must already be valid JSON.
 	}
 	host.state.event(runID, kind, fields)

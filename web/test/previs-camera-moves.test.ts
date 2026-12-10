@@ -324,7 +324,7 @@ describe("与后端白名单一致", () => {
         const recipeSource = readFileSync(join(import.meta.dir, "../../backend/internal/canvas/agentadapter/previs/camera_recipes.go"), "utf8");
         const backendIds = [...recipeSource.matchAll(/\{Recipe: "([a-z_]+)"/g)].map((match) => match[1]);
         expect(backendIds).toEqual(PREVIS_CAMERA_RECIPES.map((item) => item.id));
-        const goldenPath = join(import.meta.dir, "../../backend/internal/app/testdata/previs_camera_recipes.json");
+        const goldenPath = join(import.meta.dir, "../../backend/internal/canvas/agentadapter/previs/testdata/previs_camera_recipes.json");
         const expand = (input: { start: number; duration: number; subjectId: string; shotDuration: number }) =>
             Object.fromEntries(
                 PREVIS_CAMERA_RECIPES.map((recipe) => [

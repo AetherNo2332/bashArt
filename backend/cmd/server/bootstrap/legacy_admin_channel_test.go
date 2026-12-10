@@ -23,6 +23,8 @@ import (
 
 	"yingce/backend/internal/correlation"
 
+	"yingce/backend/internal/database"
+
 	"yingce/backend/internal/model"
 
 	"yingce/backend/internal/outbound/outboundtest"
@@ -1188,7 +1190,21 @@ func newChannelModelTestService(t *testing.T) (*Host, *gorm.DB) {
 
 	}
 
-	return injectModelTestRuntime(t, injectChannelTestRuntime(t, injectFinanceTestRuntime(t, &Host{repo: repository.New(db)}))), db
+	if err := db.AutoMigrate(database.Models()...); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.TaskControlBinding{}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := injectFinanceTestRuntime(t, &Host{repo: repository.New(db), dataDir: t.TempDir()})
+	svc = injectChannelTestRuntime(t, svc)
+	svc = injectModelTestRuntime(t, svc)
+	injectGroupTestRuntime(t, svc)
+	injectResourceTestRuntime(t, svc)
+	injectStep16TimelineTaskOwner(t, svc)
+	injectAdminAccountsTestRuntime(t, svc)
+	return svc, db
 
 }
 

@@ -8,6 +8,7 @@ import (
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
@@ -357,14 +358,14 @@ type cloudAgentModelQuote struct {
 }
 
 type cloudAgentModelDetail struct {
-	ParameterContract     string           `json:"parameterContract,omitempty"`
-	ParameterContractNote string           `json:"parameterContractNote,omitempty"`
-	SubmittableFields     []string         `json:"submittableFields"`
-	InputConstraints      any              `json:"inputConstraints,omitempty"`
-	OptionConstraints     any              `json:"optionConstraints,omitempty"`
-	ImageSize             any              `json:"imageSize,omitempty"`
-	ImageParameters       any              `json:"imageParameters,omitempty"`
-	BillableCombinations  []map[string]any `json:"billableCombinations,omitempty"`
+	ParameterContract     string                                 `json:"parameterContract,omitempty"`
+	ParameterContractNote string                                 `json:"parameterContractNote,omitempty"`
+	SubmittableFields     []string                               `json:"submittableFields"`
+	InputConstraints      map[string]generation.InputConstraint  `json:"inputConstraints,omitempty"`
+	OptionConstraints     map[string]generation.OptionConstraint `json:"optionConstraints,omitempty"`
+	ImageSize             *logicalmodel.CapabilityImageSize      `json:"imageSize,omitempty"`
+	ImageParameters       any                                    `json:"imageParameters,omitempty"`
+	BillableCombinations  []map[string]any                       `json:"billableCombinations,omitempty"`
 }
 
 type cloudAgentModelExclusionSum struct {

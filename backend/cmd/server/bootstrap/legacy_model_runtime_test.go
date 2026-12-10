@@ -292,7 +292,9 @@ func injectModelTestRuntime(t *testing.T, svc *Host) *Host {
 		ValidateThinking: ValidateThinkingLevelRequest, ValidateWorkflow: ValidateWorkflowProviderConfigRaw,
 		ProtectTaskSecrets: svc.ProtectTaskSecretsRaw, DecryptTaskInputJSON: svc.DecryptTaskInputJSON, EstimateTaskBilling: svc.EstimateTaskBillingRaw,
 		RequireAdmin: svc.RequireAdmin, AppendAudit: svc.AppendAdminAuditRaw, NewAudit: svc.NewAdminAuditRaw,
-		CreateDirectAttempt: svc.CreateDirectTaskAttempt, FailureFacts: func(err error) logicalmodel.FailureFacts {
+		CreateDirectAttempt: func(t *model.Task) (*model.RouteAttempt, error) {
+			return svc.CreateDirectTaskAttempt(t)
+		}, FailureFacts: func(err error) logicalmodel.FailureFacts {
 			code, _ := platform.ChannelSlotFailureDetails(err)
 			return taskapp.RouteFailureFactsWithAdmission(err, taskapp.RouteAdmissionFailure{Code: code})
 		},

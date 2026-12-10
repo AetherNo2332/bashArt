@@ -45,12 +45,24 @@ func (p dramaIntegrationPlatform) SubmitPlatformTask(user string, job *model.Dra
 
 func attachDramaIntegrationRuntime(t *testing.T, svc *Host) *drama.Runtime {
 	t.Helper()
-	injectFinanceTestRuntime(t, svc)
+	if svc == nil || svc.repo == nil {
+		t.Fatal("drama fixture requires repository")
+	}
+	if svc.DramaApplication != nil {
+		return svc.DramaApplication
+	}
+	if svc.BillingApplication == nil {
+		injectFinanceTestRuntime(t, svc)
+	}
 	if svc.AnalyticsApplication == nil {
 		injectAdminAnalyticsTestRuntime(t, svc)
 	}
-	injectResourceTestRuntime(t, svc)
-	injectModelTestRuntime(t, svc)
+	if svc.ResourceService == nil {
+		injectResourceTestRuntime(t, svc)
+	}
+	if svc.ModelRuntime == nil {
+		injectModelTestRuntime(t, svc)
+	}
 	if svc.ProjectRuntime == nil {
 		attachProjectTestRuntime(t, svc)
 	}

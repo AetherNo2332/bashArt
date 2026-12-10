@@ -75,6 +75,13 @@ func cloudAgentPromptReferences(refs map[string]any) agenttool.MediaPromptRefere
 }
 
 func (s *Host) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
+	args, provided, err := mediaflow.ValidateCallArguments(call.Function.Arguments)
+	if err != nil {
+		return CreateTaskRequest{}, nil, err
+	}
+	if err := s.preflightCloudAgentMediaSelection(run, call, args, provided); err != nil {
+		return CreateTaskRequest{}, nil, err
+	}
 	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
 	if err != nil {
 		return CreateTaskRequest{}, nil, err
@@ -87,6 +94,27 @@ func (s *Host) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *clo
 		return CreateTaskRequest{}, nil, err
 	}
 	return s.cloudAgentMediaLegacyPreparation(request, plan)
+}
+
+// preflightCloudAgentMediaSelection keeps argument and selection failures ahead
+// of run-state reads. An omitted selection may still be filled by the project
+// default inside Prepare, so it is only rejected when no runtime can resolve it.
+func (s *Host) preflightCloudAgentMediaSelection(run *model.CloudAgentExecution, call cloudAgentCall, args mediaflow.Args, provided bool) error {
+	if !provided && s != nil && s.AgentMedia != nil {
+		return nil
+	}
+	if s == nil || s.AgentMedia == nil {
+		if err := mediaflow.ValidateSelectionInput(call.Function.Arguments, args); err != nil {
+			return err
+		}
+		return mediaflow.ErrUnavailable
+	}
+	userID := ""
+	if run != nil {
+		userID = run.UserID
+	}
+	_, err := s.AgentMedia.ValidateSelection(userID, call.Function.Arguments, args, false)
+	return err
 }
 
 func (s *Host) prepareCloudAgentResolvedMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, a cloudAgentMediaArgs) (CreateTaskRequest, *cloudAgentMediaPlan, error) {

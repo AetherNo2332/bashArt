@@ -43,6 +43,11 @@ func (s *Host) processTask(ctx context.Context, t model.Task) (map[string]interf
 type step16TaskFixtureGeneration struct{ svc *Host }
 
 func (h *step16TaskFixtureGeneration) Engine() *generation.Engine {
+	if h != nil && h.svc != nil {
+		if engine := h.svc.GenerationEngine(); engine != nil {
+			return engine
+		}
+	}
 	return standaloneGenerationEngine()
 }
 func (h *step16TaskFixtureGeneration) ResolveConfig(c generation.Config) (generation.Config, error) {

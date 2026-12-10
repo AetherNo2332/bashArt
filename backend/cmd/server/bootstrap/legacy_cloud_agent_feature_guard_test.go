@@ -246,6 +246,6 @@ func agentSurfaceArtifactPath(t *testing.T, relative ...string) string {
 	if !ok {
 		t.Fatal("runtime.Caller 失败，无法定位模型可见制品")
 	}
-	parts := append([]string{filepath.Dir(thisFile), "..", "..", ".."}, relative...)
+	parts := append([]string{filepath.Dir(thisFile), "..", "..", "..", ".."}, relative...)
 	return filepath.Join(parts...)
 }

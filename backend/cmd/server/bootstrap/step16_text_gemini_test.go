@@ -113,7 +113,7 @@ func TestPrepareOfficialGeminiAgentCacheCreatesAndReusesStablePrefix(t *testing.
 	}
 	// Build the request through the shipped plugin, so the fixture cannot
 	// silently diverge from its versioned endpoint or body mapping.
-	manifest, err := os.ReadFile(filepath.Join("..", "..", "..", "plugin-packages", "google-gemini-generate-content", "manifest.json"))
+	manifest, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "plugin-packages", "google-gemini-generate-content", "manifest.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

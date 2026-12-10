@@ -129,6 +129,9 @@ func SameProviderOrigin(baseURL string, rawURL string) bool {
 
 // ApplyProviderAuth 按渠道 APIFormat 写入基础鉴权头。
 func ApplyProviderAuth(req *http.Request, config Config) {
+	if req == nil {
+		return
+	}
 	if config.APIFormat == "claude" {
 		req.Header.Set("x-api-key", config.APIKey)
 		req.Header.Set("anthropic-version", "2023-06-01")
@@ -136,6 +139,9 @@ func ApplyProviderAuth(req *http.Request, config Config) {
 	}
 	if config.APIFormat == "gemini" {
 		req.Header.Set("x-goog-api-key", config.APIKey)
+		return
+	}
+	if strings.TrimSpace(config.APIKey) == "" && strings.TrimSpace(req.Header.Get("Authorization")) != "" {
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+config.APIKey)

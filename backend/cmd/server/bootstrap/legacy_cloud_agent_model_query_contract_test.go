@@ -308,17 +308,17 @@ func TestCloudAgentModelDetailsProjectBillableCombinations(t *testing.T) {
 
 	}
 
-	inputs, ok := detail.InputConstraints.(map[string]InputConstraint)
+	inputs := detail.InputConstraints
 
-	if !ok || inputs["image"].Max <= 0 {
+	if inputs["image"].Max <= 0 {
 
 		t.Fatalf("real reference limits missing: %#v", detail.InputConstraints)
 
 	}
 
-	options, ok := detail.OptionConstraints.(map[string]OptionConstraint)
+	options := detail.OptionConstraints
 
-	if !ok || len(options) == 0 {
+	if len(options) == 0 {
 
 		t.Fatalf("real option constraints missing: %#v", detail.OptionConstraints)
 
@@ -1238,7 +1238,7 @@ func TestCloudAgentImageSizeResolutionLinkage(t *testing.T) {
 
 	detail := details.Models[0].Details
 
-	size, _ := detail.ImageSize.(*CapabilityImageSize)
+	size := detail.ImageSize
 
 	if size == nil || len(size.Presets) != 4 {
 
@@ -1411,9 +1411,9 @@ func TestCloudAgentFourCombinationOnlyOneBillableTier(t *testing.T) {
 
 	}
 
-	options, ok := detail.OptionConstraints.(map[string]OptionConstraint)
+	options := detail.OptionConstraints
 
-	if !ok {
+	if len(options) == 0 {
 
 		t.Fatalf("option constraints missing: %#v", detail.OptionConstraints)
 

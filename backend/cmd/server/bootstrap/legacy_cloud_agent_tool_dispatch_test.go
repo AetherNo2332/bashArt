@@ -84,8 +84,8 @@ func TestCloudAgentToolTableMatchesRuntimeDispatch(t *testing.T) {
 // 的 range 中实际传给 add(name, …) 的注册名。无 add 调用的循环不构成注册。
 func cloudAgentRegisteredToolNames(t *testing.T) []string {
 	t.Helper()
-	file := parseCloudAgentFile(t, "../canvas/agentadapter/canvasruntime/tool_compile.go")
-	batch := parseCloudAgentFile(t, "../canvas/agentadapter/canvasruntime/canvas_batch_catalog.go")
+	file := parseCloudAgentFile(t, "../../../internal/canvas/agentadapter/canvasruntime/tool_compile.go")
+	batch := parseCloudAgentFile(t, "../../../internal/canvas/agentadapter/canvasruntime/canvas_batch_catalog.go")
 	file.Decls = append(file.Decls, batch.Decls...)
 	names := map[string]bool{}
 	ast.Inspect(file, func(node ast.Node) bool {
@@ -139,7 +139,7 @@ func cloudAgentToolAddCall(call *ast.CallExpr) bool {
 // cloudAgentCanvasWriteToolNames 收集 cloudAgentCanvasWriteTool 的 case 字面量。
 func cloudAgentCanvasWriteToolNames(t *testing.T) []string {
 	t.Helper()
-	file := parseCloudAgentFile(t, "../canvas/agentadapter/canvasruntime/canvas_tool_rules.go")
+	file := parseCloudAgentFile(t, "../../../internal/canvas/agentadapter/canvasruntime/canvas_tool_rules.go")
 	names := map[string]bool{}
 	ast.Inspect(file, func(node ast.Node) bool {
 		decl, ok := node.(*ast.FuncDecl)
@@ -167,14 +167,14 @@ func cloudAgentDispatchedToolNames(t *testing.T) []string {
 		selector string
 	}{
 		{"cloud_agent_pi_turn.go", "routeCloudAgentToolCall", ""},
-		{"../canvas/agentadapter/runops/approval_request.go", "RequestWriteApproval", ""},
-		{"../canvas/agentadapter/runops/read_dispatch.go", "DispatchReadTool", ""},
+		{"../../../internal/canvas/agentadapter/runops/approval_request.go", "RequestWriteApproval", ""},
+		{"../../../internal/canvas/agentadapter/runops/read_dispatch.go", "DispatchReadTool", ""},
 		{"cloud_agent_pi_snapshot.go", "dispatchCloudAgentConversationTool", ""},
-		{"../agent/sessiontools/dispatch.go", "SelectRoute", "f.Name"},
-		{"../agent/sessiontools/dispatch.go", "AdmittedRoute", "f.Name"},
-		{"../agent/sessiontools/checkpoint.go", "SelectControl", "name"},
-		{"../agent/sessiontools/checkpoint.go", "CheckpointTool", "name"},
-		{"../canvas/agentadapter/canvasruntime/session_dispatch.go", "ClassifyWriteTool", "name"},
+		{"../../../internal/agent/sessiontools/dispatch.go", "SelectRoute", "f.Name"},
+		{"../../../internal/agent/sessiontools/dispatch.go", "AdmittedRoute", "f.Name"},
+		{"../../../internal/agent/sessiontools/checkpoint.go", "SelectControl", "name"},
+		{"../../../internal/agent/sessiontools/checkpoint.go", "CheckpointTool", "name"},
+		{"../../../internal/canvas/agentadapter/canvasruntime/session_dispatch.go", "ClassifyWriteTool", "name"},
 	} {
 		file := parseCloudAgentFile(t, target.file)
 		found := false
