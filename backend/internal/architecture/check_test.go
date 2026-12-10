@@ -2,6 +2,7 @@ package architecture
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,10 +147,26 @@ func TestSizeAndComplexityGuardCatchesNewDebt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{"file_lines", "function_lines", "complexity"} {
+	for _, rule := range []string{"function_lines", "complexity"} {
 		if !hasRule(findings, rule) {
 			t.Errorf("missed %s: %+v", rule, findings)
 		}
+	}
+}
+
+func TestLargeFileWithSmallFunctionsHasNoFileLineLimit(t *testing.T) {
+	var body strings.Builder
+	body.WriteString("package canvas\n")
+	for i := 0; i < 250; i++ {
+		fmt.Fprintf(&body, "func value%d() int {\nreturn %d\n}\n", i, i)
+	}
+	root := testBackend(t, map[string]string{"internal/canvas/large.go": body.String()})
+	findings, err := Check(root, Baseline{Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("file length alone must not create architecture debt: %+v", findings)
 	}
 }
 
@@ -183,7 +200,7 @@ func TestPackageLevelFunctionLiteralsAreMeasured(t *testing.T) {
 }
 
 func TestBaselineCannotHideGrowthAndMustRatchetDown(t *testing.T) {
-	root := testBackend(t, map[string]string{"internal/app/cloud_agent_big.go": "package app\n" + strings.Repeat("\n", 610)})
+	root := testBackend(t, map[string]string{"internal/app/cloud_agent_big.go": "package app\nfunc long() {\n" + strings.Repeat("println(1)\n", 125) + "}\n"})
 	metrics, err := Scan(root)
 	if err != nil || len(metrics) != 1 {
 		t.Fatalf("metrics=%+v err=%v", metrics, err)

@@ -16,6 +16,7 @@
 
 ## 契约与硬门禁
 
+- 2026-12-11 用户裁决：取消单文件 600 行硬上限及对应 `file_lines` 基线；不为文件行数拆文件或压缩排版。函数 120 行、圈复杂度 20、G5 文件清单/总行数收缩及其他边界守卫保持不变。下文快照中的 600 行处理要求仅记录历史，不再适用。
 - 现有 owner/run/revision/lease 事务验证保持；不得从请求或 checkpoint 反推全权身份。
 - dispatch attachment 比较持久基线与提议状态，核对当前 cursor、call ID 和调用正文；拒绝凭调用参数制造不存在的 dispatch。保存未知原始 call 字段和其他 checkpoint 字段。
 - 回放不得重复回执、任务、计费或重试扣减；控制失败必须回滚 attachment 和批次变化。媒体工厂失败继续 fail-closed。
