@@ -71,8 +71,8 @@ function node(type: CanvasNodeType, metadata?: CanvasNodeData["metadata"]): Canv
 
 describe("capability manifest 生成物读取", () => {
     test("schemaVersion/hash/character variant 来自生成物", () => {
-        expect(CAPABILITY_MANIFEST_SCHEMA_VERSION).toBe("canvas-capabilities/v6");
-        expect(CAPABILITY_MANIFEST_HASH).toBe("77429dfbcb7406aec777df388ec34a0b1a8bc67e017aa6a689078a6dc2089204");
+        expect(CAPABILITY_MANIFEST_SCHEMA_VERSION).toBe("canvas-capabilities/v7");
+        expect(CAPABILITY_MANIFEST_HASH).toBe("4f742cb200c07d2b4cf8af7ac2fd7d074364aebcabdb8712eaad0fe7f16d5387");
         expect(getManifestType("character")).toMatchObject({ type: "character", variant: "character", baseType: "text", visualOnly: false });
         expect(getManifestType("text")).toMatchObject({ type: "text", variant: "" });
         expect(getManifestType("text", "character")).toBeUndefined();

@@ -4,12 +4,17 @@ import manifestJson from "../src/lib/canvas/canvas-capability.generated.json";
 import {
     CAPABILITY_MANIFEST_HASH,
     CAPABILITY_MANIFEST_SCHEMA_VERSION,
+    getDocumentFieldSpec,
+    getDocumentMergePolicy,
     getEditableFields,
     getFieldEnum,
     getFieldSpec,
     getManifestType,
     getStoryboardVisibleColumnEnum,
+    getTaskContract,
     getVisibleFields,
+    isTaskResultKey,
+    isTaskResultPath,
 } from "@/lib/canvas/capability-manifest";
 
 type GoldenField = {
@@ -32,7 +37,21 @@ type GoldenType = {
     patchFields?: Record<string, GoldenPatchField>;
 };
 
-const golden = manifestJson as unknown as { schemaVersion: string; hash: string; types: GoldenType[] };
+const golden = manifestJson as unknown as {
+    schemaVersion: string;
+    hash: string;
+    documentFields: Record<string, { mergePolicy?: string; optional?: boolean }>;
+    taskContract: {
+        metadataPrefix: string;
+        fencePath: string;
+        timestampPath: string;
+        prefix: string;
+        resultKeys: string[];
+        timestampMergePolicy: string;
+        resultMergePolicy: string;
+    };
+    types: GoldenType[];
+};
 
 function goldenType(type: string, variant?: string): GoldenType {
     const entry = golden.types.find((item) => item.type === type && (variant === undefined || item.variant === variant));
@@ -68,27 +87,34 @@ function goldenFields(entry: GoldenType, face: "visible" | "editable"): GoldenFi
 }
 
 describe("三面访问器与 capability golden 对齐", () => {
-    test("版本、hash 与 mergePolicy 边界仍为 v6", () => {
-        expect(golden.schemaVersion).toBe("canvas-capabilities/v6");
-        expect(golden.hash).toBe("77429dfbcb7406aec777df388ec34a0b1a8bc67e017aa6a689078a6dc2089204");
+    test("版本、hash 与声明存在性对齐 v7 golden", () => {
+        expect(golden.schemaVersion).toBe("canvas-capabilities/v7");
+        expect(golden.hash).toBe("4f742cb200c07d2b4cf8af7ac2fd7d074364aebcabdb8712eaad0fe7f16d5387");
         expect(CAPABILITY_MANIFEST_SCHEMA_VERSION).toBe(golden.schemaVersion);
         expect(CAPABILITY_MANIFEST_HASH).toBe(golden.hash);
+        expect(golden.documentFields.idCounters?.mergePolicy).toBe("high-water");
+        expect(golden.taskContract.timestampMergePolicy).toBe("lww-timestamp");
+        expect(golden.taskContract.resultMergePolicy).toBe("task-fence");
+    });
 
-        const keys: string[] = [];
-        const walk = (value: unknown): void => {
-            if (Array.isArray(value)) {
-                value.forEach(walk);
-                return;
-            }
-            if (value && typeof value === "object") {
-                for (const [key, child] of Object.entries(value)) {
-                    keys.push(key);
-                    walk(child);
-                }
-            }
-        };
-        walk(golden);
-        expect(keys.filter((key) => key.toLowerCase() === "mergepolicy")).toEqual([]);
+    test("document field 与 task contract 三面访问器从 golden 读取声明", () => {
+        expect(getDocumentFieldSpec("idCounters")?.mergePolicy).toBe(golden.documentFields.idCounters?.mergePolicy);
+        expect(getDocumentMergePolicy("idCounters")).toBe("high-water");
+        expect(getDocumentMergePolicy("title")).toBe("exact-cas");
+        expect(getDocumentFieldSpec("edgePresentation")?.optional).toBe(true);
+        expect(getDocumentFieldSpec("title")?.optional).toBeUndefined();
+
+        expect(getTaskContract()).toEqual(golden.taskContract);
+        const contract = getTaskContract();
+
+        for (const key of contract.resultKeys) expect(isTaskResultKey(key)).toBe(true);
+        expect(isTaskResultKey(`${contract.prefix}Anything`)).toBe(true);
+        expect(isTaskResultKey("custom")).toBe(false);
+        expect(isTaskResultPath(`${contract.metadataPrefix}status`)).toBe(true);
+        expect(isTaskResultPath("title")).toBe(false);
+
+        contract.resultKeys.push("__guard_mutation__");
+        expect(getTaskContract().resultKeys).toEqual(golden.taskContract.resultKeys);
     });
 
     test("普通类型 video：可见/可写字段面与 videoEditOperation 枚举逐字段一致", () => {

@@ -12,11 +12,11 @@ import (
 	"testing"
 )
 
-// manifest_golden_guard_test.go 锁定 B1/B2 的当前契约：v6 manifest 与入库 golden
-// 同版本、同 hash、逐字段一致，且不提前引入 P1 的 mergePolicy。
+// manifest_golden_guard_test.go 锁定 B1/B2 的当前契约：v7 manifest 与入库 golden
+// 同版本、同 hash、逐字段一致，并携带 P1 的 mergePolicy 与 taskContract 声明。
 const (
-	manifestGuardSchemaVersion = "canvas-capabilities/v6"
-	manifestGuardHash          = "77429dfbcb7406aec777df388ec34a0b1a8bc67e017aa6a689078a6dc2089204"
+	manifestGuardSchemaVersion = "canvas-capabilities/v7"
+	manifestGuardHash          = "4f742cb200c07d2b4cf8af7ac2fd7d074364aebcabdb8712eaad0fe7f16d5387"
 )
 
 func manifestGuardGoldenPath(t *testing.T) string {
@@ -121,26 +121,51 @@ func TestManifestGuardMatchesGoldenFieldByField(t *testing.T) {
 	}
 }
 
-func TestManifestGuardHasNoMergePolicy(t *testing.T) {
+func TestManifestGuardDeclaresMergePolicyAndTaskContract(t *testing.T) {
 	goldenRaw, goldenDoc := manifestGuardReadGolden(t)
-	if paths := manifestGuardKeyPaths(goldenDoc, "mergePolicy"); len(paths) > 0 {
-		t.Fatalf("golden 已出现 mergePolicy（P1 冲突）: %v", paths)
+	for _, doc := range []map[string]any{goldenDoc} {
+		fields, ok := doc["documentFields"].(map[string]any)
+		if !ok {
+			t.Fatal("golden/manifest 缺少 documentFields 声明")
+		}
+		counters, ok := fields["idCounters"].(map[string]any)
+		if !ok || counters["mergePolicy"] != string(MergePolicyHighWater) {
+			t.Fatalf("idCounters high-water 声明缺失: %#v", counters)
+		}
+		contract, ok := doc["taskContract"].(map[string]any)
+		if !ok {
+			t.Fatal("golden/manifest 缺少 taskContract 声明")
+		}
+		for key, want := range map[string]any{
+			"fencePath": "metadata.taskId", "timestampPath": "metadata.taskUpdatedAt",
+			"prefix": "task", "timestampMergePolicy": string(MergePolicyLWWTimestamp),
+			"resultMergePolicy": string(MergePolicyTaskFence),
+		} {
+			if contract[key] != want {
+				t.Fatalf("taskContract.%s=%v, want %v", key, contract[key], want)
+			}
+		}
+		resultKeys, ok := contract["resultKeys"].([]any)
+		if !ok || !reflect.DeepEqual(resultKeys, []any{"status", "content", "storageKey", "assetId", "richText"}) {
+			t.Fatalf("taskContract.resultKeys=%v", contract["resultKeys"])
+		}
 	}
-	if strings.Contains(string(goldenRaw), `"mergePolicy"`) {
-		t.Fatal("golden 文本出现 mergePolicy（P1 冲突）")
+	if !strings.Contains(string(goldenRaw), `"mergePolicy"`) {
+		t.Fatal("golden 文本缺少 mergePolicy 声明")
 	}
 
 	_, builtDoc := manifestGuardBuiltDocument(t)
-	if paths := manifestGuardKeyPaths(builtDoc, "mergePolicy"); len(paths) > 0 {
-		t.Fatalf("manifest 已出现 mergePolicy（P1 冲突）: %v", paths)
+	if !reflect.DeepEqual(builtDoc["taskContract"], goldenDoc["taskContract"]) {
+		t.Fatal("manifest 与 golden 的 taskContract 不一致")
 	}
-	for _, structure := range []reflect.Type{reflect.TypeOf(Manifest{}), reflect.TypeOf(ManifestType{}), reflect.TypeOf(ManifestField{})} {
-		for index := 0; index < structure.NumField(); index++ {
-			field := structure.Field(index)
-			tag := strings.ToLower(field.Tag.Get("json"))
-			if strings.EqualFold(field.Name, "MergePolicy") || strings.Contains(tag, "mergepolicy") {
-				t.Fatalf("%s 已声明 mergePolicy 字段 %s（P1 冲突）", structure.Name(), field.Name)
-			}
+	manifestField := reflect.TypeOf(ManifestField{})
+	if _, ok := manifestField.FieldByName("MergePolicy"); !ok {
+		t.Fatal("ManifestField 未声明 MergePolicy")
+	}
+	manifest := reflect.TypeOf(Manifest{})
+	for _, name := range []string{"DocumentFields", "TaskContract"} {
+		if _, ok := manifest.FieldByName(name); !ok {
+			t.Fatalf("Manifest 未声明 %s", name)
 		}
 	}
 }

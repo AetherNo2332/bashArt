@@ -1,34 +1,37 @@
-// F3-4 task-result 前后端镜像清单 parity（纯测试断言，漂移即失败、不改生产代码）。
-// 前端：web/src/lib/canvas/canvas-sync-rebase.ts:76-86；后端：backend/internal/canvas/operations_field_fence.go:84-99。
+// F3-4 task-result parity：前后端都从 capability manifest 的 taskContract 读取，
+// 测试不再维护第二份硬编码镜像清单。漂移由 golden 守卫与下方断言共同发现。
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "bun:test";
-import { rebaseCanvasLocalEdits } from "../src/lib/canvas/canvas-sync-rebase";
+import { getTaskContract, isTaskResultKey } from "@/lib/canvas/capability-manifest";
+import { isCanvasTaskResultKey, rebaseCanvasLocalEdits } from "../src/lib/canvas/canvas-sync-rebase";
 import { CanvasNodeType } from "../src/types/canvas";
 import type { CanvasProject } from "../src/stores/canvas/use-canvas-store";
 import type { CanvasNodeMetadata } from "../src/types/canvas";
 
-/** 镜像清单的唯一测试事实源：新增/删除 key 必须同步改两侧生产实现，否则下列断言失败。 */
-const TASK_RESULT_KEYS = ["status", "content", "storageKey", "assetId", "richText"] as const;
-const TASK_PREFIX = "task";
-const BACKEND_PATH_PREFIX = "metadata.";
-
 const frontSource = readFileSync(fileURLToPath(new URL("../src/lib/canvas/canvas-sync-rebase.ts", import.meta.url)), "utf8");
 const backendSource = readFileSync(fileURLToPath(new URL("../../backend/internal/canvas/operations_field_fence.go", import.meta.url)), "utf8");
 
-test("F3-4 镜像清单：前端 task* + 五个结果字段与后端 isTaskResultPath 逐项一致", () => {
-    const frontGate = `if (!key.startsWith("${TASK_PREFIX}") && ![${TASK_RESULT_KEYS.map((key) => `"${key}"`).join(", ")}].includes(key)) continue;`;
-    expect(frontSource).toContain(frontGate);
+test("F3-4 task contract 来自 manifest，前后端生产代码不再写死镜像清单", () => {
+    const contract = getTaskContract();
+    expect(contract.fencePath).toBe("metadata.taskId");
+    expect(contract.timestampPath).toBe("metadata.taskUpdatedAt");
+    expect(contract.prefix).toBe("task");
+    expect(contract.resultKeys.length).toBeGreaterThan(0);
 
-    const start = backendSource.indexOf("func isTaskResultPath");
-    expect(start).toBeGreaterThan(-1);
-    const end = backendSource.indexOf("\n}", start);
-    const fn = backendSource.slice(start, end);
-    expect(fn).toContain(`strings.CutPrefix(path, "${BACKEND_PATH_PREFIX}")`);
-    expect(fn).toContain(`strings.HasPrefix(key, "${TASK_PREFIX}")`);
-    expect(fn).toContain(`case ${TASK_RESULT_KEYS.map((key) => `"${key}"`).join(", ")}:`);
-    const cases = [...fn.matchAll(/case\s+([^:\n]+):/g)].map((match) => match[1]);
-    expect(cases).toEqual([TASK_RESULT_KEYS.map((key) => `"${key}"`).join(", ")]);
+    for (const key of contract.resultKeys) expect(isCanvasTaskResultKey(key)).toBe(true);
+    expect(isCanvasTaskResultKey(`${contract.prefix}Anything`)).toBe(true);
+    expect(isCanvasTaskResultKey("custom")).toBe(false);
+    expect(isTaskResultKey(`${contract.prefix}Anything`)).toBe(isCanvasTaskResultKey(`${contract.prefix}Anything`));
+
+    // 生产侧只保留 manifest 读取口，不再出现硬编码 key 列表/前缀判断。
+    expect(frontSource).toContain("isCanvasTaskResultKey");
+    expect(frontSource).toContain("getTaskContract");
+    expect(frontSource).not.toContain('["status", "content", "storageKey", "assetId", "richText"]');
+    expect(frontSource).not.toContain('key.startsWith("task")');
+    expect(backendSource).toContain("capability.TaskRules()");
+    expect(backendSource).not.toContain('case "status", "content", "storageKey", "assetId", "richText":');
+    expect(backendSource).not.toContain('strings.HasPrefix(key, "task")');
 });
 
 function projectFixture(metadata: CanvasNodeMetadata, title: string): CanvasProject {
@@ -44,7 +47,8 @@ function projectFixture(metadata: CanvasNodeMetadata, title: string): CanvasProj
     } as unknown as CanvasProject;
 }
 
-test("F3-4 前端 rebase：镜像字段随新任务结果走服务端，作者字段不受污染", () => {
+test("F3-4 前端 rebase：manifest 声明的字段随新任务结果走服务端，作者字段不受污染", () => {
+    const contract = getTaskContract();
     const base = projectFixture(
         {
             taskId: "old-task",
@@ -94,19 +98,27 @@ test("F3-4 前端 rebase：镜像字段随新任务结果走服务端，作者�
 
     const merged = rebaseCanvasLocalEdits(base, remote, local).nodes[0]!;
     expect(merged.title).toBe("local title");
-    for (const key of ["taskId", "taskUpdatedAt", "taskCustom", ...TASK_RESULT_KEYS] as const) {
-        expect(merged.metadata?.[key]).toEqual(remote.nodes[0]!.metadata?.[key]);
+    const keys = [
+        contract.fencePath.slice(contract.metadataPrefix.length),
+        contract.timestampPath.slice(contract.metadataPrefix.length),
+        `${contract.prefix}Custom`,
+        ...contract.resultKeys,
+    ];
+    for (const key of keys) {
+        expect(merged.metadata?.[key as keyof CanvasNodeMetadata]).toEqual(remote.nodes[0]!.metadata?.[key as keyof CanvasNodeMetadata]);
     }
     expect(merged.metadata?.custom).toBe("local-custom");
     expect(merged.metadata?.prompt).toBe("local-prompt");
 });
 
-test("F3-4 镜像字段在服务端缺席时删除本地陈旧结果，非镜像字段保持本地草稿", () => {
-    const base = projectFixture({ taskId: "old", assetId: "asset-old", custom: "baseline" }, "base");
+test("F3-4 manifest 声明字段在服务端缺席时删除本地陈旧结果，非声明字段保持本地草稿", () => {
+    const contract = getTaskContract();
+    const resultKey = contract.resultKeys.find((key) => key === "assetId") ?? contract.resultKeys[0]!;
+    const base = projectFixture({ taskId: "old", [resultKey]: "asset-old", custom: "baseline" }, "base");
     const remote = projectFixture({ taskId: "new", custom: "remote" }, "remote");
-    const local = projectFixture({ taskId: "stale", assetId: "asset-local", custom: "local" }, "local");
+    const local = projectFixture({ taskId: "stale", [resultKey]: "asset-local", custom: "local" }, "local");
     const merged = rebaseCanvasLocalEdits(base, remote, local).nodes[0]!;
     expect(merged.metadata?.taskId).toBe("new");
-    expect(merged.metadata?.assetId).toBeUndefined();
+    expect(merged.metadata?.[resultKey as keyof CanvasNodeMetadata]).toBeUndefined();
     expect(merged.metadata?.custom).toBe("local");
 });

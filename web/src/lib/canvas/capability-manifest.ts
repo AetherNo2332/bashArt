@@ -10,7 +10,8 @@
  * - `script` / `batch-table` / `frame` 是 visualOnly，进全量 types 但不进 agentTypes；
  * - manifest 只覆盖 builtin，plugin 侧字符串类型仍由 types/canvas.ts 的扩展联合承载；
  * - 与 generation-contract.generated.ts 分工明确：后者是生成入参/输出合同的独立单一事实源，
- *   有自己的导出链与 CI 比对；本模块只读 capability golden 的节点能力/字段枚举，两者不合并生成链。
+ *   有自己的导出链与 CI 比对；本模块只读 capability golden 的节点能力/字段枚举与
+ *   顶层 documentFields / taskContract 冲突声明，两者不合并生成链。
  */
 import manifestJson from "./canvas-capability.generated.json";
 
@@ -29,6 +30,8 @@ export type CanvasCapabilityConnection = {
  * 与后端 ManifestField（capability/manifest.go）逐字段对齐；只做类型化读取。
  * 必选项是 golden 中每个字段（含 element 子项）实际都带的值，其余是 omitempty 项。
  */
+export type CanvasMergePolicy = "exact-cas" | "lww-timestamp" | "high-water" | "task-fence";
+
 export type CanvasCapabilityField = {
     path: string;
     kind: string;
@@ -41,6 +44,10 @@ export type CanvasCapabilityField = {
     maxItems?: number;
     enum?: string[];
     element?: Record<string, CanvasCapabilityField>;
+    mergePolicy?: CanvasMergePolicy;
+    optional?: boolean;
+    fencePath?: string;
+    timestampPath?: string;
     writable: boolean;
     editable: boolean;
     duplicable: boolean;
@@ -76,10 +83,25 @@ export type CanvasCapabilityType = {
     patchFields?: Record<string, CanvasCapabilityPatchFieldSchema>;
 };
 
+/** 与后端 ManifestTaskContract 逐字段对齐的任务仲裁 contract。 */
+export type CanvasTaskContract = {
+    metadataPrefix: string;
+    fencePath: string;
+    timestampPath: string;
+    prefix: string;
+    resultKeys: string[];
+    progressPath: string;
+    timestampMergePolicy: CanvasMergePolicy;
+    resultMergePolicy: CanvasMergePolicy;
+    fenceFieldPath: string;
+};
+
 type CapabilityManifest = {
     schemaVersion: string;
     hash: string;
     agentTypes: string[];
+    documentFields: Record<string, CanvasCapabilityField>;
+    taskContract: CanvasTaskContract;
     types: CanvasCapabilityType[];
 };
 
@@ -88,6 +110,38 @@ const manifest = manifestJson as unknown as CapabilityManifest;
 
 export const CAPABILITY_MANIFEST_SCHEMA_VERSION = manifest.schemaVersion;
 export const CAPABILITY_MANIFEST_HASH = manifest.hash;
+
+/** 顶层 set_field 的声明口：字段白名单、optional 语义与合并策略都从这里读。 */
+export function getDocumentFieldSpec(name: string): CanvasCapabilityField | undefined {
+    return manifest.documentFields?.[name];
+}
+
+export function getDocumentFields(): CanvasCapabilityField[] {
+    return Object.values(manifest.documentFields ?? {}).sort((left, right) => left.order - right.order || left.path.localeCompare(right.path));
+}
+
+/** 未声明字段按后端 default 走 exact-cas。 */
+export function getDocumentMergePolicy(name: string): CanvasMergePolicy {
+    return getDocumentFieldSpec(name)?.mergePolicy ?? "exact-cas";
+}
+
+/** 返回副本，调用方修改不会污染 golden 读取。 */
+export function getTaskContract(): CanvasTaskContract {
+    const contract = manifest.taskContract;
+    return { ...contract, resultKeys: [...(contract.resultKeys ?? [])] };
+}
+
+/** metadata key 是否属于 manifest 声明的任务结果命名空间。 */
+export function isTaskResultKey(key: string): boolean {
+    const contract = getTaskContract();
+    return key.startsWith(contract.prefix) || contract.resultKeys.includes(key);
+}
+
+/** 节点 dotted path 是否落在 manifest 声明的任务结果命名空间。 */
+export function isTaskResultPath(path: string): boolean {
+    const contract = getTaskContract();
+    return path.startsWith(contract.metadataPrefix) && isTaskResultKey(path.slice(contract.metadataPrefix.length));
+}
 
 /** 按 type + 可选 variant 读取；variant 省略时允许直接读 variant 条目（如 "character"）。 */
 export function getManifestType(type: string, variant?: string): CanvasCapabilityType | undefined {

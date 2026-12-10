@@ -12,9 +12,8 @@ import (
 	"yingce/backend/internal/model"
 )
 
-// 本文件锁定当前写核的冲突策略与字段门行为（characterization / regression），
-// 以 operations.go 与 operations_field_fence.go 的现有实现为准；不引入 P1 声明化重构，
-// 也不改变任何生产代码。
+// 本文件锁定写核的冲突策略与字段门行为（characterization / regression）：
+// 断言改为从 capability 声明驱动，行为口径与 P1 声明化之前逐项等价。
 
 func TestConflictPolicyFieldGateWritableAndElementPrefix(t *testing.T) {
 	// canvasWritableFieldPath 直接消费 capability.Fields：Writable 字段的 Path 放行；
@@ -100,12 +99,14 @@ func TestConflictPolicyFieldGateWritableAndElementPrefix(t *testing.T) {
 }
 
 func TestConflictPolicySetFieldWhitelistCurrentBehavior(t *testing.T) {
-	// 顶层 set_field 白名单当前硬编码在 canvasOperationFields（operations.go:17-18），
-	// 并非来自 capability；这里锁定现状，不做声明化改造。
-	for _, field := range canvasOperationFields {
+	// 顶层 set_field 白名单来自 capability.DocumentFields 声明，顺序保持原 emission 序。
+	for _, field := range capability.DocumentFields().Ordered() {
 		if !allowedCanvasOperationField(field) {
-			t.Errorf("field %q declared in canvasOperationFields but rejected", field)
+			t.Errorf("field %q declared in capability.DocumentFields but rejected", field)
 		}
+	}
+	if got := capability.DocumentFields().Ordered(); len(got) != 12 || got[0] != "title" || got[len(got)-1] != "edgePresentation" {
+		t.Fatalf("document field order drifted: %v", got)
 	}
 	for _, field := range []string{"title", "idCounters", "edgePresentation"} {
 		if !allowedCanvasOperationField(field) {
@@ -117,10 +118,13 @@ func TestConflictPolicySetFieldWhitelistCurrentBehavior(t *testing.T) {
 			t.Errorf("field %q should be rejected by current whitelist", field)
 		}
 	}
-	for field := range canvasOptionalOperationFields {
-		if !allowedCanvasOperationField(field) {
+	for field, spec := range capability.DocumentFields() {
+		if spec.Optional && !allowedCanvasOperationField(field) {
 			t.Errorf("optional field %q is not in the operation whitelist", field)
 		}
+	}
+	if counters, ok := capability.DocumentField("idCounters"); !ok || counters.MergePolicy != capability.MergePolicyHighWater {
+		t.Fatalf("idCounters high-water declaration missing: %#v, %v", counters, ok)
 	}
 
 	basePayload := func() map[string]json.RawMessage {
@@ -246,7 +250,7 @@ func TestConflictPolicyTaskTimestampHelpers(t *testing.T) {
 		}
 	})
 
-	t.Run("mergeTaskUpdatedAtMonotonically", func(t *testing.T) {
+	t.Run("mergeTimestampMonotonically", func(t *testing.T) {
 		node := func() map[string]any {
 			return map[string]any{"metadata": map[string]any{"taskUpdatedAt": "2026-04-01T00:00:02Z"}}
 		}
@@ -257,17 +261,17 @@ func TestConflictPolicyTaskTimestampHelpers(t *testing.T) {
 		}
 		// 较新（含 RFC3339Nano 小数秒）写入，且不回退。
 		fresh := node()
-		if err := mergeTaskUpdatedAtMonotonically(fresh, json.RawMessage(`"2026-04-01T00:00:03.000000001Z"`)); err != nil {
+		if err := mergeTimestampMonotonically(fresh, capability.TaskRules().TimestampPath, json.RawMessage(`"2026-04-01T00:00:03.000000001Z"`)); err != nil {
 			t.Fatalf("newer timestamp rejected: %v", err)
 		}
 		if got := current(fresh); got != "2026-04-01T00:00:03.000000001Z" {
 			t.Fatalf("newer timestamp not applied: %q", got)
 		}
 		// 旧值不回退；同值幂等。
-		if err := mergeTaskUpdatedAtMonotonically(fresh, json.RawMessage(`"2026-04-01T00:00:01Z"`)); err != nil {
+		if err := mergeTimestampMonotonically(fresh, capability.TaskRules().TimestampPath, json.RawMessage(`"2026-04-01T00:00:01Z"`)); err != nil {
 			t.Fatalf("older timestamp rejected: %v", err)
 		}
-		if err := mergeTaskUpdatedAtMonotonically(fresh, json.RawMessage(`"2026-04-01T00:00:03.000000001Z"`)); err != nil {
+		if err := mergeTimestampMonotonically(fresh, capability.TaskRules().TimestampPath, json.RawMessage(`"2026-04-01T00:00:03.000000001Z"`)); err != nil {
 			t.Fatalf("equal timestamp rejected: %v", err)
 		}
 		if got := current(fresh); got != "2026-04-01T00:00:03.000000001Z" {
@@ -282,20 +286,20 @@ func TestConflictPolicyTaskTimestampHelpers(t *testing.T) {
 			"null":        json.RawMessage(`null`),
 		} {
 			t.Run(name, func(t *testing.T) {
-				if err := mergeTaskUpdatedAtMonotonically(node(), raw); err == nil {
+				if err := mergeTimestampMonotonically(node(), capability.TaskRules().TimestampPath, raw); err == nil {
 					t.Fatalf("%s timestamp should be rejected", name)
 				}
 			})
 		}
 		// 当前值不是合法 RFC3339Nano 时同样拒绝。
 		corrupt := map[string]any{"metadata": map[string]any{"taskUpdatedAt": "not-a-time"}}
-		if err := mergeTaskUpdatedAtMonotonically(corrupt, json.RawMessage(`"2026-04-01T00:00:03Z"`)); err == nil {
+		if err := mergeTimestampMonotonically(corrupt, capability.TaskRules().TimestampPath, json.RawMessage(`"2026-04-01T00:00:03Z"`)); err == nil {
 			t.Fatal("corrupt current timestamp should be rejected")
 		}
 	})
 
-	t.Run("parseTaskTimestamp", func(t *testing.T) {
-		if ts, err := parseTaskTimestamp(json.RawMessage(`"2026-04-01T00:00:03.123456789Z"`)); err != nil || ts.IsZero() {
+	t.Run("parseTimestampValue", func(t *testing.T) {
+		if ts, err := parseTimestampValue(json.RawMessage(`"2026-04-01T00:00:03.123456789Z"`)); err != nil || ts.IsZero() {
 			t.Fatalf("RFC3339Nano parse = %v, %v", ts, err)
 		}
 		for name, raw := range map[string]json.RawMessage{
@@ -304,7 +308,7 @@ func TestConflictPolicyTaskTimestampHelpers(t *testing.T) {
 			"number":     json.RawMessage(`1`),
 		} {
 			t.Run(name, func(t *testing.T) {
-				if _, err := parseTaskTimestamp(raw); err == nil {
+				if _, err := parseTimestampValue(raw); err == nil {
 					t.Fatalf("%s timestamp should fail to parse", name)
 				}
 			})
@@ -312,16 +316,24 @@ func TestConflictPolicyTaskTimestampHelpers(t *testing.T) {
 	})
 
 	t.Run("isTaskResultPath", func(t *testing.T) {
-		for _, path := range []string{
-			"metadata.taskUpdatedAt", "metadata.taskId", "metadata.taskStatus", "metadata.taskResult",
-			"metadata.status", "metadata.content", "metadata.storageKey", "metadata.assetId", "metadata.richText",
-		} {
+		rules := capability.TaskRules()
+		if timestamp := capability.TaskTimestampField(); timestamp.MergePolicy != capability.MergePolicyLWWTimestamp || timestamp.Path != rules.TimestampPath {
+			t.Fatalf("task timestamp declaration drifted: %#v", timestamp)
+		}
+		if result := capability.TaskResultField(); result.MergePolicy != capability.MergePolicyTaskFence || result.FencePath != rules.FencePath || result.TimestampPath != rules.TimestampPath {
+			t.Fatalf("task result declaration drifted: %#v", result)
+		}
+		paths := []string{rules.TimestampPath, rules.FencePath, rules.MetadataPrefix + rules.Prefix + "Status"}
+		for _, key := range rules.ResultKeys {
+			paths = append(paths, rules.MetadataPrefix+key)
+		}
+		for _, path := range paths {
 			if !isTaskResultPath(path) {
 				t.Errorf("path %q should be a task result path", path)
 			}
 		}
 		for _, path := range []string{
-			"metadata.prompt", "metadata.locked", "metadata.inputBindings.role", "title", "taskUpdatedAt",
+			"metadata.prompt", "metadata.locked", "metadata.inputBindings.role", "title", rules.KeyOf(rules.TimestampPath),
 		} {
 			if isTaskResultPath(path) {
 				t.Errorf("path %q should not be a task result path", path)
@@ -331,7 +343,7 @@ func TestConflictPolicyTaskTimestampHelpers(t *testing.T) {
 }
 
 func TestConflictPolicyIDCountersHighWater(t *testing.T) {
-	merged, err := mergeCanvasIDCounters(
+	merged, err := mergeHighWaterCounters("idCounters",
 		json.RawMessage(`{"node":5,"edge":2}`), // current
 		json.RawMessage(`{"node":4,"shot":1}`), // stale before
 		json.RawMessage(`{"node":7,"edge":1}`), // value
@@ -344,7 +356,7 @@ func TestConflictPolicyIDCountersHighWater(t *testing.T) {
 	}
 
 	// 更旧的 before/value 不会让高水位回退。
-	noRollback, err := mergeCanvasIDCounters(
+	noRollback, err := mergeHighWaterCounters("idCounters",
 		json.RawMessage(`{"node":9}`), json.RawMessage(`{"node":8}`), json.RawMessage(`{"node":3}`),
 	)
 	if err != nil || noRollback["node"] != 9 {
@@ -352,7 +364,7 @@ func TestConflictPolicyIDCountersHighWater(t *testing.T) {
 	}
 
 	// null / 空对象 / 缺省快照不贡献计数。
-	empty, err := mergeCanvasIDCounters(json.RawMessage(`null`), json.RawMessage(`{}`), json.RawMessage(`{"node":6}`))
+	empty, err := mergeHighWaterCounters("idCounters", json.RawMessage(`null`), json.RawMessage(`{}`), json.RawMessage(`{"node":6}`))
 	if err != nil || len(empty) != 1 || empty["node"] != 6 {
 		t.Fatalf("empty merge = %v, %v; want only node=6", empty, err)
 	}
@@ -366,7 +378,7 @@ func TestConflictPolicyIDCountersHighWater(t *testing.T) {
 		"invalid json": json.RawMessage(`{bad`),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := mergeCanvasIDCounters(json.RawMessage(`{"node":5}`), raw); err == nil {
+			if _, err := mergeHighWaterCounters("idCounters", json.RawMessage(`{"node":5}`), raw); err == nil {
 				t.Fatalf("malformed %s accepted", name)
 			}
 		})
@@ -377,7 +389,11 @@ func TestConflictPolicyIDCountersHighWater(t *testing.T) {
 		"title":      json.RawMessage(`"keep"`),
 		"idCounters": json.RawMessage(`{"node":5}`),
 	}
-	if err := applyCanvasSetField(payload, "idCounters", json.RawMessage(`{"node":6}`), json.RawMessage(`{"node":4}`), rawJSON(payload["idCounters"]), true); err != nil {
+	countersSpec, ok := capability.DocumentField("idCounters")
+	if !ok {
+		t.Fatal("idCounters declaration missing")
+	}
+	if err := applyCanvasSetField(payload, countersSpec, json.RawMessage(`{"node":6}`), json.RawMessage(`{"node":4}`), rawJSON(payload["idCounters"]), true); err != nil {
 		t.Fatal(err)
 	}
 	if string(payload["title"]) != `"keep"` {

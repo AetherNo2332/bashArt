@@ -9,10 +9,10 @@ import (
 )
 
 // 在原有逐字节 artifact 测试之外，再钉住导出器与 golden 的 JSON 结构、
-// 版本/hash 常量，以及 P1 mergePolicy 的缺席边界。
+// 版本/hash 常量，以及 P1 mergePolicy/taskContract 的声明边界。
 const (
-	canvasManifestGuardSchemaVersion = "canvas-capabilities/v6"
-	canvasManifestGuardHash          = "77429dfbcb7406aec777df388ec34a0b1a8bc67e017aa6a689078a6dc2089204"
+	canvasManifestGuardSchemaVersion = "canvas-capabilities/v7"
+	canvasManifestGuardHash          = "4f742cb200c07d2b4cf8af7ac2fd7d074364aebcabdb8712eaad0fe7f16d5387"
 )
 
 func TestCanvasCapabilityManifestExporterGuardGoldenContract(t *testing.T) {
@@ -43,7 +43,17 @@ func TestCanvasCapabilityManifestExporterGuardGoldenContract(t *testing.T) {
 	if got := shape["hash"]; got != canvasManifestGuardHash {
 		t.Fatalf("导出器 hash=%v, want %s", got, canvasManifestGuardHash)
 	}
-	if strings.Contains(string(generated), `"mergePolicy"`) || strings.Contains(string(stored), `"mergePolicy"`) {
-		t.Fatal("导出器输出或 golden 已出现 mergePolicy（P1 冲突）")
+	for key := range map[string]struct{}{"documentFields": {}, "taskContract": {}} {
+		if _, ok := shape[key]; !ok {
+			t.Fatalf("导出器输出缺少 %s", key)
+		}
+	}
+	for name, raw := range map[string][]byte{"generated": generated, "stored": stored} {
+		if !strings.Contains(string(raw), `"mergePolicy"`) {
+			t.Fatalf("%s 缺少 mergePolicy 声明", name)
+		}
+		if !strings.Contains(string(raw), `"timestampMergePolicy"`) {
+			t.Fatalf("%s 缺少 taskContract 策略声明", name)
+		}
 	}
 }

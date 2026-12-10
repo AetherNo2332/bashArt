@@ -17,10 +17,26 @@ const ManifestSchemaVersion = SetVersion
 // Manifest is the top-level document. Struct fields define the stable key
 // order; all maps are emitted with sorted keys by encoding/json.
 type Manifest struct {
-	SchemaVersion string         `json:"schemaVersion"`
-	Hash          string         `json:"hash"`
-	AgentTypes    []string       `json:"agentTypes"`
-	Types         []ManifestType `json:"types"`
+	SchemaVersion  string                   `json:"schemaVersion"`
+	Hash           string                   `json:"hash"`
+	AgentTypes     []string                 `json:"agentTypes"`
+	DocumentFields map[string]ManifestField `json:"documentFields"`
+	TaskContract   ManifestTaskContract     `json:"taskContract"`
+	Types          []ManifestType           `json:"types"`
+}
+
+// ManifestTaskContract is the data-only projection of TaskContract plus the
+// Field declarations that select its merge policies.
+type ManifestTaskContract struct {
+	MetadataPrefix       string      `json:"metadataPrefix"`
+	FencePath            string      `json:"fencePath"`
+	TimestampPath        string      `json:"timestampPath"`
+	Prefix               string      `json:"prefix"`
+	ResultKeys           []string    `json:"resultKeys"`
+	ProgressPath         string      `json:"progressPath"`
+	TimestampMergePolicy MergePolicy `json:"timestampMergePolicy"`
+	ResultMergePolicy    MergePolicy `json:"resultMergePolicy"`
+	FenceFieldPath       string      `json:"fenceFieldPath"`
 }
 
 // ManifestType is one descriptor's serializable face. VisualOnly is exported
@@ -68,27 +84,31 @@ type ManifestSize struct {
 // ManifestField is the data plane of Field. Seed/Read/Store/Normalize are
 // intentionally absent: they are executable closures, not contract data.
 type ManifestField struct {
-	Path        string                   `json:"path"`
-	Kind        string                   `json:"kind"`
-	Label       string                   `json:"label"`
-	Description string                   `json:"description,omitempty"`
-	Order       int                      `json:"order"`
-	AddressName string                   `json:"addressName,omitempty"`
-	MaxRunes    int                      `json:"maxRunes,omitempty"`
-	Bounds      *ManifestNumberBounds    `json:"bounds,omitempty"`
-	MaxItems    int                      `json:"maxItems,omitempty"`
-	Enum        []string                 `json:"enum,omitempty"`
-	Element     map[string]ManifestField `json:"element,omitempty"`
-	Writable    bool                     `json:"writable"`
-	Editable    bool                     `json:"editable"`
-	Duplicable  bool                     `json:"duplicable"`
-	Projected   bool                     `json:"projected"`
-	Summary     bool                     `json:"summary"`
-	Searchable  bool                     `json:"searchable"`
-	Secret      bool                     `json:"secret"`
-	Reference   bool                     `json:"reference"`
-	Wrap        bool                     `json:"wrap"`
-	Default     any                      `json:"default,omitempty"`
+	Path          string                   `json:"path"`
+	Kind          string                   `json:"kind"`
+	Label         string                   `json:"label"`
+	Description   string                   `json:"description,omitempty"`
+	Order         int                      `json:"order"`
+	AddressName   string                   `json:"addressName,omitempty"`
+	MaxRunes      int                      `json:"maxRunes,omitempty"`
+	Bounds        *ManifestNumberBounds    `json:"bounds,omitempty"`
+	MaxItems      int                      `json:"maxItems,omitempty"`
+	Enum          []string                 `json:"enum,omitempty"`
+	Element       map[string]ManifestField `json:"element,omitempty"`
+	MergePolicy   MergePolicy              `json:"mergePolicy,omitempty"`
+	Optional      bool                     `json:"optional,omitempty"`
+	FencePath     string                   `json:"fencePath,omitempty"`
+	TimestampPath string                   `json:"timestampPath,omitempty"`
+	Writable      bool                     `json:"writable"`
+	Editable      bool                     `json:"editable"`
+	Duplicable    bool                     `json:"duplicable"`
+	Projected     bool                     `json:"projected"`
+	Summary       bool                     `json:"summary"`
+	Searchable    bool                     `json:"searchable"`
+	Secret        bool                     `json:"secret"`
+	Reference     bool                     `json:"reference"`
+	Wrap          bool                     `json:"wrap"`
+	Default       any                      `json:"default,omitempty"`
 }
 
 type ManifestNumberBounds struct {
@@ -99,19 +119,23 @@ type ManifestNumberBounds struct {
 
 // BuildManifest builds the export DTO from the builtin registry snapshot.
 //
-// Hash 口径：直接复用 Registry.Hash()，只覆盖 registry.go:296-318 的
-// registryHashItems 列明字段（Type/Version/Label/Purpose/GoodFor/NotIdealFor/
-// Tradeoffs/Actions/尺寸/InputKind/GenerationMode/Connection/CanUpdate/
-// SummaryFields/DetailFields/ProjectionKind/ProjectionField/PatchFields/
-// DeclaredFields/Variant）。不含 VisualOnly、AddressField、CreateMetadata
-// 或任何运行时状态；不要把它当成全量字段哈希。
+// Hash 口径：直接复用 Registry.Hash()，覆盖 registry.go 的 hashRegistry：
+// registryHashItems 列明的 descriptor 字段（Type/Version/Label/Purpose/
+// GoodFor/NotIdealFor/Tradeoffs/Actions/尺寸/InputKind/GenerationMode/
+// Connection/CanUpdate/SummaryFields/DetailFields/ProjectionKind/
+// ProjectionField/PatchFields/DeclaredFields/Variant），加上顶层
+// DocumentFields、TaskContract 与声明的 MergePolicy/Optional/fence/timestamp。
+// 不含 VisualOnly、AddressField、CreateMetadata 或任何运行时状态；
+// 不要把它当成全量字段哈希。
 func BuildManifest(registry *Registry) Manifest {
 	items := registry.List()
 	manifest := Manifest{
-		SchemaVersion: ManifestSchemaVersion,
-		Hash:          registry.Hash(),
-		AgentTypes:    manifestAgentTypes(registry),
-		Types:         make([]ManifestType, 0, len(items)),
+		SchemaVersion:  ManifestSchemaVersion,
+		Hash:           registry.Hash(),
+		AgentTypes:     manifestAgentTypes(registry),
+		DocumentFields: manifestFieldsOf(DocumentFields()),
+		TaskContract:   manifestTaskContractOf(),
+		Types:          make([]ManifestType, 0, len(items)),
 	}
 	for _, item := range items {
 		manifest.Types = append(manifest.Types, manifestTypeOf(item))
@@ -177,6 +201,23 @@ func manifestConnectionOf(policy ConnectionPolicy) ManifestConnection {
 	}
 }
 
+func manifestTaskContractOf() ManifestTaskContract {
+	contract := TaskRules()
+	timestamp := TaskTimestampField()
+	result := TaskResultField()
+	return ManifestTaskContract{
+		MetadataPrefix:       contract.MetadataPrefix,
+		FencePath:            contract.FencePath,
+		TimestampPath:        contract.TimestampPath,
+		Prefix:               contract.Prefix,
+		ResultKeys:           append([]string(nil), contract.ResultKeys...),
+		ProgressPath:         contract.ProgressPath,
+		TimestampMergePolicy: timestamp.MergePolicy,
+		ResultMergePolicy:    result.MergePolicy,
+		FenceFieldPath:       timestamp.FencePath,
+	}
+}
+
 func manifestStrings(values []string) []string {
 	out := make([]string, 0, len(values))
 	out = append(out, values...)
@@ -201,25 +242,29 @@ func manifestFieldsOf(fields Fields) map[string]ManifestField {
 
 func manifestFieldOf(field Field) ManifestField {
 	out := ManifestField{
-		Path:        field.Path,
-		Kind:        field.Kind,
-		Label:       field.Label,
-		Description: field.Description,
-		Order:       field.Order,
-		AddressName: field.AddressName,
-		MaxRunes:    field.MaxRunes,
-		MaxItems:    field.MaxItems,
-		Enum:        manifestStrings(field.Enum),
-		Writable:    field.Writable,
-		Editable:    field.Editable,
-		Duplicable:  field.Duplicable,
-		Projected:   field.Projected,
-		Summary:     field.Summary,
-		Searchable:  field.Searchable,
-		Secret:      field.Secret,
-		Reference:   field.Reference,
-		Wrap:        field.Wrap,
-		Default:     field.Default,
+		Path:          field.Path,
+		Kind:          field.Kind,
+		Label:         field.Label,
+		Description:   field.Description,
+		Order:         field.Order,
+		AddressName:   field.AddressName,
+		MaxRunes:      field.MaxRunes,
+		MaxItems:      field.MaxItems,
+		Enum:          manifestStrings(field.Enum),
+		MergePolicy:   field.MergePolicy,
+		Optional:      field.Optional,
+		FencePath:     field.FencePath,
+		TimestampPath: field.TimestampPath,
+		Writable:      field.Writable,
+		Editable:      field.Editable,
+		Duplicable:    field.Duplicable,
+		Projected:     field.Projected,
+		Summary:       field.Summary,
+		Searchable:    field.Searchable,
+		Secret:        field.Secret,
+		Reference:     field.Reference,
+		Wrap:          field.Wrap,
+		Default:       field.Default,
 	}
 	if field.Bounds != nil {
 		bounds := *field.Bounds
