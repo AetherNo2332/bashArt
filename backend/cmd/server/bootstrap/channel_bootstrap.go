@@ -8,8 +8,8 @@ import (
 	"yingce/backend/internal/task"
 )
 
-func prepareStep14ChannelDomain(repo *repository.Repository, svc *Host) error {
-	runtime, err := newStep14ChannelRuntime(repo, svc.PluginApplication, svc.ModelRuntime, channeladmin.Deps{
+func composeChannelRuntime(repo *repository.Repository, svc *Host) error {
+	runtime, err := newChannelRuntime(repo, svc.PluginApplication, svc.ModelRuntime, channeladmin.Deps{
 		EncryptSecret: svc.EncryptSettingSecret, DecryptSecret: svc.DecryptSettingSecret,
 		RuntimePolicy: svc.Platform().RuntimePolicy,
 		StorageUsage: func(userID string, now time.Time, observe bool) (*channeladmin.StorageUsage, error) {

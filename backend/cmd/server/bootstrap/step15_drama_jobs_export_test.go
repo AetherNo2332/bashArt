@@ -94,12 +94,12 @@ func dramaExportTestJobOptions(svc *Host, repo *repository.Repository) dramaJobs
 
 func configureDramaExportTestService(t *testing.T, repo *repository.Repository, svc *Host, dataDir string) {
 	t.Helper()
-	settings, err := newStep14SettingsRuntime(repo, svc, dataDir)
+	settings, err := newSettingsRuntime(repo, svc, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc.SettingsSecrets, svc.OSSSettings, svc.AgentSearchSettings = settings.Secrets, settings.OSS, settings.Search
-	svc.AnalyticsApplication, err = newStep14AnalyticsRuntime(repo, svc)
+	svc.AnalyticsApplication, err = newAnalyticsRuntime(repo, svc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func configureDramaExportTestService(t *testing.T, repo *repository.Repository, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareStep14ModelDomain(repo, svc); err != nil {
+	if err := composeModelRuntime(repo, svc); err != nil {
 		t.Fatal(err)
 	}
 }

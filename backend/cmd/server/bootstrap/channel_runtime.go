@@ -23,9 +23,9 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-type step14ChannelStore struct{ repo *repository.Repository }
+type channelStore struct{ repo *repository.Repository }
 
-var _ channeladmin.StorePort = step14ChannelStore{}
+var _ channeladmin.StorePort = channelStore{}
 
 type step14ChannelError struct{ cause, domain error }
 
@@ -52,13 +52,13 @@ type step14ChannelPorts struct {
 	FetchCatalog func(context.Context, channeladmin.CatalogHTTPRequest) ([]byte, error)
 }
 
-func newStep14ChannelRuntime(repo *repository.Repository, registry protocol.ProtocolRegistryPort, routes channeladmin.RouteCatalogInvalidator, legacyDeps channeladmin.Deps, ports step14ChannelPorts) (*channeladmin.Runtime, error) {
+func newChannelRuntime(repo *repository.Repository, registry protocol.ProtocolRegistryPort, routes channeladmin.RouteCatalogInvalidator, legacyDeps channeladmin.Deps, ports step14ChannelPorts) (*channeladmin.Runtime, error) {
 	if repo == nil || registry == nil || routes == nil || ports.RunModelTest == nil || ports.FetchCatalog == nil {
 		return nil, channeladmin.ErrRuntimeUnavailable
 	}
 	legacy := channeladmin.New(repo, legacyDeps)
 	host := step14ChannelHost{ports: ports}
-	return channeladmin.NewRuntime(legacy, channeladmin.RuntimeDependencies{Store: step14ChannelStore{repo}, Registry: registry, Routes: routes, ModelTests: host, Catalog: host, Pricing: step14ChannelPricing{}, ScreenSpec: host})
+	return channeladmin.NewRuntime(legacy, channeladmin.RuntimeDependencies{Store: channelStore{repo}, Registry: registry, Routes: routes, ModelTests: host, Catalog: host, Pricing: step14ChannelPricing{}, ScreenSpec: host})
 }
 
 type step14ChannelHost struct{ ports step14ChannelPorts }
@@ -211,38 +211,38 @@ func step14EncodeChannels(rows []model.ModelChannel) (json.RawMessage, error) {
 	}
 	return json.Marshal(wire)
 }
-func (s step14ChannelStore) NextPrefixedID(prefix string) (string, error) {
+func (s channelStore) NextPrefixedID(prefix string) (string, error) {
 	return s.repo.NextPrefixedID(prefix)
 }
-func (s step14ChannelStore) ChannelModels(id string, all bool) (json.RawMessage, error) {
+func (s channelStore) ChannelModels(id string, all bool) (json.RawMessage, error) {
 	rows, err := s.repo.ChannelModels(id, all)
 	if err != nil {
 		return nil, step14ChannelStoreError(err)
 	}
 	return step14EncodeChannelModels(rows)
 }
-func (s step14ChannelStore) ChannelModelsByIDs(ids []string) (json.RawMessage, error) {
+func (s channelStore) ChannelModelsByIDs(ids []string) (json.RawMessage, error) {
 	rows, err := s.repo.ChannelModelsByIDs(ids)
 	if err != nil {
 		return nil, step14ChannelStoreError(err)
 	}
 	return step14EncodeChannelModels(rows)
 }
-func (s step14ChannelStore) SystemChannels(all bool) (json.RawMessage, error) {
+func (s channelStore) SystemChannels(all bool) (json.RawMessage, error) {
 	rows, err := s.repo.SystemChannels(all)
 	if err != nil {
 		return nil, step14ChannelStoreError(err)
 	}
 	return step14EncodeChannels(rows)
 }
-func (s step14ChannelStore) SystemChannelsByIDs(ids []string, all bool) (json.RawMessage, error) {
+func (s channelStore) SystemChannelsByIDs(ids []string, all bool) (json.RawMessage, error) {
 	rows, err := s.repo.SystemChannelsByIDs(ids, all)
 	if err != nil {
 		return nil, step14ChannelStoreError(err)
 	}
 	return step14EncodeChannels(rows)
 }
-func (s step14ChannelStore) AdminSystemChannel(id string) (json.RawMessage, error) {
+func (s channelStore) AdminSystemChannel(id string) (json.RawMessage, error) {
 	row, err := s.repo.AdminSystemChannel(id)
 	if err != nil {
 		return nil, step14ChannelStoreError(err)
@@ -252,21 +252,21 @@ func (s step14ChannelStore) AdminSystemChannel(id string) (json.RawMessage, erro
 	}
 	return json.Marshal(step14SnapshotChannel(*row))
 }
-func (s step14ChannelStore) UpdateChannelModelSalePrices(raw json.RawMessage) error {
+func (s channelStore) UpdateChannelModelSalePrices(raw json.RawMessage) error {
 	rows, err := step14DecodeChannelModels(raw)
 	if err != nil {
 		return err
 	}
 	return step14ChannelStoreError(s.repo.UpdateChannelModelSalePrices(rows))
 }
-func (s step14ChannelStore) UpdateChannelModelProtocols(raw json.RawMessage) error {
+func (s channelStore) UpdateChannelModelProtocols(raw json.RawMessage) error {
 	rows, err := step14DecodeChannelModels(raw)
 	if err != nil {
 		return err
 	}
 	return step14ChannelStoreError(s.repo.UpdateChannelModelProtocols(rows))
 }
-func (s step14ChannelStore) CreateMissingChannelModels(raw json.RawMessage) (int64, error) {
+func (s channelStore) CreateMissingChannelModels(raw json.RawMessage) (int64, error) {
 	rows, err := step14DecodeChannelModels(raw)
 	if err != nil {
 		return 0, err
@@ -274,13 +274,13 @@ func (s step14ChannelStore) CreateMissingChannelModels(raw json.RawMessage) (int
 	n, err := s.repo.CreateMissingChannelModels(rows)
 	return n, step14ChannelStoreError(err)
 }
-func (s step14ChannelStore) SyncChannelModelNames(id string, now time.Time) error {
+func (s channelStore) SyncChannelModelNames(id string, now time.Time) error {
 	return step14ChannelStoreError(s.repo.SyncChannelModelNames(id, now))
 }
-func (s step14ChannelStore) SaveChannelOrder(id string, ids, expected []string) error {
+func (s channelStore) SaveChannelOrder(id string, ids, expected []string) error {
 	return step14ChannelStoreError(s.repo.SaveChannelOrder(id, ids, expected))
 }
-func (s step14ChannelStore) AppendChannelAudit(record channeladmin.AuditRecord) error {
+func (s channelStore) AppendChannelAudit(record channeladmin.AuditRecord) error {
 	event, err := channeladmin.NewAdminAuditEvent(&model.User{ID: record.ActorID}, record.Action, record.TargetType, record.TargetID, record.Summary, record.Metadata)
 	if err != nil {
 		return err

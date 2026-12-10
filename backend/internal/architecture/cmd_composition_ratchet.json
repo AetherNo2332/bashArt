@@ -2,6 +2,96 @@
   "version": 1,
   "allowances": [
     {
+      "id": "cmd/server/bootstrap/admin_bootstrap.go:boundary:adminOptions",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_bootstrap.go:boundary:composeAdminDomains",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_bootstrap.go:boundary:newAdminRuntime",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_bootstrap.go:type:adminOptions:struct:1:cmd_god_struct",
+      "max": 19,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminAccountStore",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminAuditAdapter",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminDefaultsStore",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminDefaultsTx",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminHealthChannels",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminHealthStore",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminLoginStore",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminRecordingStore",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminStorageStore",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:adminSystemStore",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/admin_runtime.go:boundary:saveAdminLogWithinQuota",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/analytics_runtime.go:boundary:analyticsMedia",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/analytics_runtime.go:boundary:analyticsStore",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/analytics_runtime.go:boundary:newAnalyticsRuntime",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
       "id": "cmd/server/bootstrap/ark_store.go:boundary:arkStore",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -13,6 +103,21 @@
     },
     {
       "id": "cmd/server/bootstrap/ark_store.go:signature:arkStore.UpdateUserAssetPayload",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/channel_bootstrap.go:boundary:composeChannelRuntime",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/channel_runtime.go:boundary:channelStore",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/channel_runtime.go:boundary:newChannelRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -1227,6 +1332,26 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
+      "id": "cmd/server/bootstrap/model_bootstrap.go:boundary:composeModelRuntime",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/model_bootstrap.go:boundary:modelDependencies",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/model_runtime.go:boundary:modelStore",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/model_runtime.go:boundary:newModelRuntime",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
       "id": "cmd/server/bootstrap/payment_runtime.go:boundary:newPaymentRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1362,142 +1487,12 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/step13_bootstrap.go:boundary:prepareStep13Domains",
+      "id": "cmd/server/bootstrap/settings_runtime.go:boundary:newSettingsRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminAccountStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminAuditAdapter",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminDefaultsStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminDefaultsTx",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminHealthChannels",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminHealthStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminLoginStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminRecordingStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminStorageStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminSystemStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:saveAdminLogWithinQuota",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_analytics_runtime.go:boundary:newStep14AnalyticsRuntime",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_analytics_runtime.go:boundary:step14AnalyticsMedia",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_analytics_runtime.go:boundary:step14AnalyticsStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_bootstrap.go:boundary:newStep14AdminRuntime",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_bootstrap.go:boundary:prepareStep14AdminDomains",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_bootstrap.go:boundary:step14AdminOptions",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_bootstrap.go:type:step14AdminOptions:struct:1:cmd_god_struct",
-      "max": 19,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_channel_bootstrap.go:boundary:prepareStep14ChannelDomain",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_channel_runtime.go:boundary:newStep14ChannelRuntime",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_channel_runtime.go:boundary:step14ChannelStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_model_bootstrap.go:boundary:prepareStep14ModelDomain",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_model_bootstrap.go:boundary:step14ModelDependencies",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_model_runtime.go:boundary:newStep14ModelRuntime",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_model_runtime.go:boundary:step14ModelStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_settings_runtime.go:boundary:newStep14SettingsRuntime",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step14_settings_runtime.go:boundary:step14SettingsStore",
+      "id": "cmd/server/bootstrap/settings_runtime.go:boundary:settingsStore",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -3097,6 +3092,11 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
+      "id": "cmd/server/bootstrap/storage_bootstrap.go:boundary:composeStorageDomains",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
       "id": "cmd/server/bootstrap/storage_migration_runtime.go:boundary:legacyMigrationHost",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3177,6 +3177,11 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
+      "id": "cmd/server/bootstrap:receiver:analyticsStore:cmd_receiver_methods",
+      "max": 10,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
       "id": "cmd/server/bootstrap:receiver:announcementSupportStore:cmd_receiver_methods",
       "max": 23,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3184,6 +3189,11 @@
     {
       "id": "cmd/server/bootstrap:receiver:arkStore:cmd_receiver_methods",
       "max": 58,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap:receiver:channelStore:cmd_receiver_methods",
+      "max": 12,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -3257,6 +3267,11 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
+      "id": "cmd/server/bootstrap:receiver:modelStore:cmd_receiver_methods",
+      "max": 27,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
       "id": "cmd/server/bootstrap:receiver:paymentStore:cmd_receiver_methods",
       "max": 42,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3302,28 +3317,13 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
+      "id": "cmd/server/bootstrap:receiver:settingsStore:cmd_receiver_methods",
+      "max": 8,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
       "id": "cmd/server/bootstrap:receiver:shortplayRuntime:cmd_receiver_methods",
       "max": 9,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:step14AnalyticsStore:cmd_receiver_methods",
-      "max": 10,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:step14ChannelStore:cmd_receiver_methods",
-      "max": 12,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:step14ModelStore:cmd_receiver_methods",
-      "max": 27,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:step14SettingsStore:cmd_receiver_methods",
-      "max": 8,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -3505,6 +3505,168 @@
       "id": "cmd/server/bootstrap:receiver:textReplayStore:cmd_receiver_methods",
       "max": 8,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    }
+  ],
+  "moves": [
+    {
+      "from": "cmd/server/bootstrap/step13_bootstrap.go:boundary:prepareStep13Domains",
+      "to": "cmd/server/bootstrap/storage_bootstrap.go:boundary:composeStorageDomains",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminAccountStore",
+      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminAccountStore",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminAuditAdapter",
+      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminAuditAdapter",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminDefaultsStore",
+      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminDefaultsStore",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminDefaultsTx",
+      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminDefaultsTx",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminHealthChannels",
+      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminHealthChannels",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminHealthStore",
+      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminHealthStore",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminLoginStore",
+      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminLoginStore",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminRecordingStore",
+      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminRecordingStore",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminStorageStore",
+      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminStorageStore",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:adminSystemStore",
+      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:adminSystemStore",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_admin_runtime.go:boundary:saveAdminLogWithinQuota",
+      "to": "cmd/server/bootstrap/admin_runtime.go:boundary:saveAdminLogWithinQuota",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_analytics_runtime.go:boundary:newStep14AnalyticsRuntime",
+      "to": "cmd/server/bootstrap/analytics_runtime.go:boundary:newAnalyticsRuntime",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_analytics_runtime.go:boundary:step14AnalyticsMedia",
+      "to": "cmd/server/bootstrap/analytics_runtime.go:boundary:analyticsMedia",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_analytics_runtime.go:boundary:step14AnalyticsStore",
+      "to": "cmd/server/bootstrap/analytics_runtime.go:boundary:analyticsStore",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_bootstrap.go:boundary:newStep14AdminRuntime",
+      "to": "cmd/server/bootstrap/admin_bootstrap.go:boundary:newAdminRuntime",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_bootstrap.go:boundary:prepareStep14AdminDomains",
+      "to": "cmd/server/bootstrap/admin_bootstrap.go:boundary:composeAdminDomains",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_bootstrap.go:boundary:step14AdminOptions",
+      "to": "cmd/server/bootstrap/admin_bootstrap.go:boundary:adminOptions",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_bootstrap.go:type:step14AdminOptions:struct:1:cmd_god_struct",
+      "to": "cmd/server/bootstrap/admin_bootstrap.go:type:adminOptions:struct:1:cmd_god_struct",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_channel_bootstrap.go:boundary:prepareStep14ChannelDomain",
+      "to": "cmd/server/bootstrap/channel_bootstrap.go:boundary:composeChannelRuntime",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_channel_runtime.go:boundary:newStep14ChannelRuntime",
+      "to": "cmd/server/bootstrap/channel_runtime.go:boundary:newChannelRuntime",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_channel_runtime.go:boundary:step14ChannelStore",
+      "to": "cmd/server/bootstrap/channel_runtime.go:boundary:channelStore",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_model_bootstrap.go:boundary:prepareStep14ModelDomain",
+      "to": "cmd/server/bootstrap/model_bootstrap.go:boundary:composeModelRuntime",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_model_bootstrap.go:boundary:step14ModelDependencies",
+      "to": "cmd/server/bootstrap/model_bootstrap.go:boundary:modelDependencies",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_model_runtime.go:boundary:newStep14ModelRuntime",
+      "to": "cmd/server/bootstrap/model_runtime.go:boundary:newModelRuntime",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_model_runtime.go:boundary:step14ModelStore",
+      "to": "cmd/server/bootstrap/model_runtime.go:boundary:modelStore",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_settings_runtime.go:boundary:newStep14SettingsRuntime",
+      "to": "cmd/server/bootstrap/settings_runtime.go:boundary:newSettingsRuntime",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_settings_runtime.go:boundary:step14SettingsStore",
+      "to": "cmd/server/bootstrap/settings_runtime.go:boundary:settingsStore",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap:receiver:step14AnalyticsStore:cmd_receiver_methods",
+      "to": "cmd/server/bootstrap:receiver:analyticsStore:cmd_receiver_methods",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap:receiver:step14ChannelStore:cmd_receiver_methods",
+      "to": "cmd/server/bootstrap:receiver:channelStore:cmd_receiver_methods",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap:receiver:step14ModelStore:cmd_receiver_methods",
+      "to": "cmd/server/bootstrap:receiver:modelStore:cmd_receiver_methods",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap:receiver:step14SettingsStore:cmd_receiver_methods",
+      "to": "cmd/server/bootstrap:receiver:settingsStore:cmd_receiver_methods",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
     }
   ]
 }

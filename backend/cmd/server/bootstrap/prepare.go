@@ -36,7 +36,7 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 	if repo == nil {
 		return errors.New("configured host repository unavailable")
 	}
-	settings, err := newStep14SettingsRuntime(repo, svc, dataDir)
+	settings, err := newSettingsRuntime(repo, svc, dataDir)
 	if err != nil {
 		return err
 	}
@@ -47,7 +47,7 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 	if err := prepareStep17AgentFoundation(repo, svc, dataDir); err != nil {
 		return err
 	}
-	analyticsRuntime, err := newStep14AnalyticsRuntime(repo, svc)
+	analyticsRuntime, err := newAnalyticsRuntime(repo, svc)
 	if err != nil {
 		return err
 	}
@@ -87,16 +87,16 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 		return err
 	}
 	svc.AddDomainWorkerStarters(canvasRuntime.StartWorkers)
-	if err := prepareStep14ModelDomain(repo, svc); err != nil {
+	if err := composeModelRuntime(repo, svc); err != nil {
 		return err
 	}
-	if err := prepareStep13Domains(repo, svc, dataDir); err != nil {
+	if err := composeStorageDomains(repo, svc, dataDir); err != nil {
 		return err
 	}
-	if err := prepareStep14ChannelDomain(repo, svc); err != nil {
+	if err := composeChannelRuntime(repo, svc); err != nil {
 		return err
 	}
-	if err := prepareStep14AdminDomains(repo, svc, dataDir); err != nil {
+	if err := composeAdminDomains(repo, svc, dataDir); err != nil {
 		return err
 	}
 	if err := prepareStep15ContentRuntimes(repo, svc, dataDir); err != nil {

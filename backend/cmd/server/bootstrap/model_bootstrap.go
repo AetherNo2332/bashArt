@@ -16,12 +16,12 @@ import (
 	taskapp "yingce/backend/internal/task/application"
 )
 
-func prepareStep14ModelDomain(repo *repository.Repository, svc *Host) error {
+func composeModelRuntime(repo *repository.Repository, svc *Host) error {
 	if svc == nil {
 		return logicalmodel.ErrRuntimeUnavailable
 	}
-	deps := step14ModelDependencies(repo, svc)
-	runtime, err := newStep14ModelRuntime(repo, svc.PlatformCoordinator(), deps)
+	deps := modelDependencies(repo, svc)
+	runtime, err := newModelRuntime(repo, svc.PlatformCoordinator(), deps)
 	if err != nil {
 		return err
 	}
@@ -32,7 +32,7 @@ func prepareStep14ModelDomain(repo *repository.Repository, svc *Host) error {
 	return nil
 }
 
-func step14ModelDependencies(repo *repository.Repository, svc *Host) logicalmodel.RuntimeDependencies {
+func modelDependencies(repo *repository.Repository, svc *Host) logicalmodel.RuntimeDependencies {
 	return logicalmodel.RuntimeDependencies{
 		UserAccess: svc.ModelAccessPort.ModelUserAccess, SystemAccess: svc.ModelAccessPort.ModelSystemAccess, CreditPolicy: svc.BillingApplication.CreditPolicy,
 		FeatureEnabled: svc.Platform().FeatureEnabled,

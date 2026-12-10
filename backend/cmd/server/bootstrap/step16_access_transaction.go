@@ -54,6 +54,6 @@ func newStep16TransactionModelRuntime(repo *repository.Repository, deps logicalm
 		return project(snapshot)
 	}
 	var err error
-	runtime, err = newStep14ModelRuntime(repo, nil, deps)
+	runtime, err = newModelRuntime(repo, nil, deps)
 	return runtime, err
 }

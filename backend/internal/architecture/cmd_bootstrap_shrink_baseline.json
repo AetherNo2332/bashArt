@@ -1,9 +1,14 @@
 {
   "version": 1,
   "files": [
+    "cmd/server/bootstrap/admin_bootstrap.go",
+    "cmd/server/bootstrap/admin_runtime.go",
     "cmd/server/bootstrap/agent_tool_catalog.go",
+    "cmd/server/bootstrap/analytics_runtime.go",
     "cmd/server/bootstrap/ark_runtime.go",
     "cmd/server/bootstrap/ark_store.go",
+    "cmd/server/bootstrap/channel_bootstrap.go",
+    "cmd/server/bootstrap/channel_runtime.go",
     "cmd/server/bootstrap/cloud_agent.go",
     "cmd/server/bootstrap/cloud_agent_business.go",
     "cmd/server/bootstrap/cloud_agent_contract.go",
@@ -38,20 +43,14 @@
     "cmd/server/bootstrap/host_adapter_1.go",
     "cmd/server/bootstrap/knowledge_maintenance.go",
     "cmd/server/bootstrap/media_ingest.go",
+    "cmd/server/bootstrap/model_bootstrap.go",
+    "cmd/server/bootstrap/model_runtime.go",
     "cmd/server/bootstrap/payment_runtime.go",
     "cmd/server/bootstrap/prepare.go",
     "cmd/server/bootstrap/product_support_runtime.go",
     "cmd/server/bootstrap/resource_runtime.go",
     "cmd/server/bootstrap/response_runtime.go",
-    "cmd/server/bootstrap/step13_bootstrap.go",
-    "cmd/server/bootstrap/step14_admin_runtime.go",
-    "cmd/server/bootstrap/step14_analytics_runtime.go",
-    "cmd/server/bootstrap/step14_bootstrap.go",
-    "cmd/server/bootstrap/step14_channel_bootstrap.go",
-    "cmd/server/bootstrap/step14_channel_runtime.go",
-    "cmd/server/bootstrap/step14_model_bootstrap.go",
-    "cmd/server/bootstrap/step14_model_runtime.go",
-    "cmd/server/bootstrap/step14_settings_runtime.go",
+    "cmd/server/bootstrap/settings_runtime.go",
     "cmd/server/bootstrap/step15_appearance_runtime.go",
     "cmd/server/bootstrap/step15_canvas_composition.go",
     "cmd/server/bootstrap/step15_canvas_host.go",
@@ -174,10 +173,49 @@
     "cmd/server/bootstrap/step17_storyboard_split.go",
     "cmd/server/bootstrap/step17_storyboard_tasks.go",
     "cmd/server/bootstrap/step17_write_approval.go",
+    "cmd/server/bootstrap/storage_bootstrap.go",
     "cmd/server/bootstrap/storage_migration_runtime.go",
     "cmd/server/bootstrap/storage_runtime.go",
     "cmd/server/bootstrap/support_runtime.go",
     "cmd/server/bootstrap/task_runtime.go"
   ],
-  "total_lines": 33093
+  "total_lines": 33093,
+  "renames": [
+    {
+      "from": "cmd/server/bootstrap/step13_bootstrap.go",
+      "to": "cmd/server/bootstrap/storage_bootstrap.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_admin_runtime.go",
+      "to": "cmd/server/bootstrap/admin_runtime.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_analytics_runtime.go",
+      "to": "cmd/server/bootstrap/analytics_runtime.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_bootstrap.go",
+      "to": "cmd/server/bootstrap/admin_bootstrap.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_channel_bootstrap.go",
+      "to": "cmd/server/bootstrap/channel_bootstrap.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_channel_runtime.go",
+      "to": "cmd/server/bootstrap/channel_runtime.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_model_bootstrap.go",
+      "to": "cmd/server/bootstrap/model_bootstrap.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_model_runtime.go",
+      "to": "cmd/server/bootstrap/model_runtime.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step14_settings_runtime.go",
+      "to": "cmd/server/bootstrap/settings_runtime.go"
+    }
+  ]
 }

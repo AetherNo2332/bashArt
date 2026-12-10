@@ -46,7 +46,7 @@ func validateCmdCompositionMoves(moves []BaselineMove) error {
 	for _, move := range moves {
 		target := strings.SplitN(move.To, ":", 2)[0]
 		if move.From == "" || move.To == "" || move.From == move.To || strings.TrimSpace(move.Reason) == "" ||
-			!strings.HasPrefix(target, cmdBootstrapShrinkDir+"/") || cmdBootstrapStepFile.MatchString(path.Base(target)) {
+			!isCmdBootstrapTarget(target) || cmdBootstrapStepFile.MatchString(path.Base(target)) {
 			return fmt.Errorf("invalid cmd composition move %q -> %q", move.From, move.To)
 		}
 		if froms[move.From] || tos[move.To] {
@@ -171,8 +171,14 @@ func validCmdCompositionMove(move BaselineMove, old, next map[string]Allowance, 
 		strings.TrimSpace(move.Reason) != "" && move.From != move.To &&
 		ruleKind(move.From) == ruleKind(move.To) && ruleKind(move.To) != "dependency" &&
 		target.Max <= source.Max &&
-		strings.HasPrefix(targetPath, cmdBootstrapShrinkDir+"/") &&
+		isCmdBootstrapTarget(targetPath) &&
 		!cmdBootstrapStepFile.MatchString(path.Base(targetPath))
+}
+
+// isCmdBootstrapTarget accepts the bootstrap package itself for package-level
+// receiver IDs and concrete files beneath it for path-scoped debt.
+func isCmdBootstrapTarget(target string) bool {
+	return target == cmdBootstrapShrinkDir || strings.HasPrefix(target, cmdBootstrapShrinkDir+"/")
 }
 
 func cmdCompositionAllowanceFindings(current Baseline, old, mapped map[string]Allowance) []Finding {

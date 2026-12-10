@@ -23,11 +23,11 @@ import (
 )
 
 // Called after storage/resources and before builtin mutations or any worker.
-func prepareStep14AdminDomains(repo *repository.Repository, svc *Host, dataDir string) error {
+func composeAdminDomains(repo *repository.Repository, svc *Host, dataDir string) error {
 	if repo == nil || svc == nil || svc.ChannelRuntime == nil || svc.ChannelRuntime.Legacy == nil || svc.ModelRuntime == nil || svc.AnalyticsApplication == nil || svc.ResourceService == nil || svc.BillingApplication == nil {
 		return errors.New("step14 admin bootstrap: authorities are not ready")
 	}
-	runtime, err := newStep14AdminRuntime(repo, step14AdminOptions{
+	runtime, err := newAdminRuntime(repo, adminOptions{
 		DataDir: dataDir, ChannelAdmin: svc.ChannelRuntime.Legacy, Auth: svc.Auth(), Analytics: svc.AnalyticsApplication,
 		Credits: svc.BillingApplication, Groups: step14AdminGroups{svc.GroupService}, StorageLocker: svc.ResourceStorageLocker(), SkillDefaultsLocker: svc.AgentSkillDefaultsLocker(),
 		IndexContextBytes: svc.AdminDefaultSkillIndexBytes, SelectedSkills: svc.AdminSelectedDefaultSkills,
@@ -97,8 +97,8 @@ func (h step14PerformanceHost) ClearAdminMemoryCaches() int {
 	return h.clearCaches()
 }
 
-// step14AdminOptions contains already-created authorities; no domain owns a second coordinator/lock.
-type step14AdminOptions struct {
+// adminOptions contains already-created authorities; no domain owns a second coordinator/lock.
+type adminOptions struct {
 	DataDir                string
 	ChannelAdmin           *channeladmin.Service
 	Auth                   *auth.Service
@@ -132,7 +132,7 @@ type step14AdminRuntime struct {
 	AuditWriter systeminfo.AuditPort
 }
 
-func newStep14AdminRuntime(repo *repository.Repository, o step14AdminOptions) (*step14AdminRuntime, error) {
+func newAdminRuntime(repo *repository.Repository, o adminOptions) (*step14AdminRuntime, error) {
 	if repo == nil || o.ChannelAdmin == nil || o.Auth == nil || o.Analytics == nil || nilAdminRuntime(o.StorageLocker) || nilAdminRuntime(o.SkillDefaultsLocker) || nilAdminRuntime(o.Coordinator) || o.RuntimePolicy == nil || o.SyncChannelModelNames == nil || o.InvalidateRouteCatalog == nil {
 		return nil, errors.New("admin runtime: required authority missing")
 	}

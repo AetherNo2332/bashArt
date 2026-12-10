@@ -27,7 +27,7 @@ func newStep16SupportTestService(t *testing.T) (*repository.Repository, *Host, s
 	svc := newAppService(repository.New(db), dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
 	repo := svc.HostRepository()
-	settings, err := newStep14SettingsRuntime(repo, svc, dataDir)
+	settings, err := newSettingsRuntime(repo, svc, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,10 +39,10 @@ func newStep16SupportTestService(t *testing.T) (*repository.Repository, *Host, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareStep14ModelDomain(repo, svc); err != nil {
+	if err := composeModelRuntime(repo, svc); err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareStep14ChannelDomain(repo, svc); err != nil {
+	if err := composeChannelRuntime(repo, svc); err != nil {
 		t.Fatal(err)
 	}
 	return repo, svc, dataDir

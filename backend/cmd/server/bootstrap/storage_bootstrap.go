@@ -4,7 +4,7 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-func prepareStep13Domains(repo *repository.Repository, svc *Host, dataDir string) error {
+func composeStorageDomains(repo *repository.Repository, svc *Host, dataDir string) error {
 	storageRuntime, err := newStorageRuntime(repo, svc)
 	if err != nil {
 		return err

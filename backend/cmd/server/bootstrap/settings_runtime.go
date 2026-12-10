@@ -20,7 +20,7 @@ type step14SettingsRuntime struct {
 
 // Construct before storage. Location calls resolve the single injected storage
 // application at invocation; constructor never calls a dependency not yet ready.
-func newStep14SettingsRuntime(repo *repository.Repository, svc *Host, dataDir string) (*step14SettingsRuntime, error) {
+func newSettingsRuntime(repo *repository.Repository, svc *Host, dataDir string) (*step14SettingsRuntime, error) {
 	if repo == nil || svc == nil {
 		return nil, settingsapp.ErrUnavailable
 	}
@@ -28,7 +28,7 @@ func newStep14SettingsRuntime(repo *repository.Repository, svc *Host, dataDir st
 	if err != nil {
 		return nil, err
 	}
-	store := &step14SettingsStore{repo: repo}
+	store := &settingsStore{repo: repo}
 	oss, err := settingsapp.New(store, settingsapp.Deps{Secrets: secrets, Locations: step14SettingsLocations{storage: func() *storage.Application { return svc.StorageApplication }}, RequireAdmin: svc.RequireAdmin, NewID: kernel.NewID})
 	if err != nil {
 		return nil, err
@@ -40,10 +40,10 @@ func newStep14SettingsRuntime(repo *repository.Repository, svc *Host, dataDir st
 	return &step14SettingsRuntime{Secrets: secrets, OSS: oss, Search: search}, nil
 }
 
-type step14SettingsStore struct{ repo *repository.Repository }
+type settingsStore struct{ repo *repository.Repository }
 
-var _ settingsapp.Store = (*step14SettingsStore)(nil)
-var _ websearch.Store = (*step14SettingsStore)(nil)
+var _ settingsapp.Store = (*settingsStore)(nil)
+var _ websearch.Store = (*settingsStore)(nil)
 
 // Preserve original text, Is/As traversal, and a single errors.Unwrap chain.
 type step14SettingsError struct{ cause error }
@@ -57,31 +57,31 @@ func mapStep14SettingsError(err error) error {
 	}
 	return err
 }
-func (s *step14SettingsStore) SystemSetting(key string) (*model.SystemSetting, error) {
+func (s *settingsStore) SystemSetting(key string) (*model.SystemSetting, error) {
 	v, e := s.repo.SystemSetting(key)
 	return v, mapStep14SettingsError(e)
 }
-func (s *step14SettingsStore) SaveSystemSetting(v *model.SystemSetting) error {
+func (s *settingsStore) SaveSystemSetting(v *model.SystemSetting) error {
 	return mapStep14SettingsError(s.repo.SaveSystemSetting(v))
 }
-func (s *step14SettingsStore) LatestUserOSSSetting(id string) (*model.UserOSSSetting, error) {
+func (s *settingsStore) LatestUserOSSSetting(id string) (*model.UserOSSSetting, error) {
 	v, e := s.repo.LatestUserOSSSetting(id)
 	return v, mapStep14SettingsError(e)
 }
-func (s *step14SettingsStore) UserOSSSettingForUser(user, id string) (*model.UserOSSSetting, error) {
+func (s *settingsStore) UserOSSSettingForUser(user, id string) (*model.UserOSSSetting, error) {
 	v, e := s.repo.UserOSSSettingForUser(user, id)
 	return v, mapStep14SettingsError(e)
 }
-func (s *step14SettingsStore) CreateUserOSSSetting(v *model.UserOSSSetting) error {
+func (s *settingsStore) CreateUserOSSSetting(v *model.UserOSSSetting) error {
 	return mapStep14SettingsError(s.repo.CreateUserOSSSetting(v))
 }
-func (s *step14SettingsStore) ActivateStorageLocation(scope, owner, id string, enabled bool) error {
+func (s *settingsStore) ActivateStorageLocation(scope, owner, id string, enabled bool) error {
 	return mapStep14SettingsError(s.repo.ActivateStorageLocation(scope, owner, id, enabled))
 }
-func (s *step14SettingsStore) SystemSettingOptional(key string) (*model.SystemSetting, error) {
+func (s *settingsStore) SystemSettingOptional(key string) (*model.SystemSetting, error) {
 	return s.repo.SystemSettingOptional(key)
 }
-func (s *step14SettingsStore) SaveAgentWebSearchSetting(v *model.SystemSetting, previous string) error {
+func (s *settingsStore) SaveAgentWebSearchSetting(v *model.SystemSetting, previous string) error {
 	return s.repo.SaveAgentWebSearchSetting(v, previous)
 }
 

@@ -41,7 +41,7 @@ func TestStep16TransactionModelAccessDoesNotReadRoot(t *testing.T) {
 		t.Fatalf("root access = %v, %v", root, err)
 	}
 	forbiddenRoot := errors.New("root membership callback reached")
-	deps := step14ModelDependencies(repo, svc)
+	deps := modelDependencies(repo, svc)
 	deps.UserAccess = func(string) (*logicalmodel.Access, error) { return nil, forbiddenRoot }
 	deps.SystemAccess = func() (*logicalmodel.Access, error) { return nil, forbiddenRoot }
 	rollback := errors.New("rollback tx fixture")
@@ -125,7 +125,7 @@ func TestStep16TransactionSystemAccessDoesNotReadRoot(t *testing.T) {
 	if err := svc.EnsureDefaultUserGroup(); err != nil {
 		t.Fatal(err)
 	}
-	deps := step14ModelDependencies(repo, svc)
+	deps := modelDependencies(repo, svc)
 	deps.SystemAccess = func() (*logicalmodel.Access, error) { t.Fatal("root system callback reached"); return nil, nil }
 	runtime, err := newStep16TransactionModelRuntime(repo, deps)
 	if err != nil {

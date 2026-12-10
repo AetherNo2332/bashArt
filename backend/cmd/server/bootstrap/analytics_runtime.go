@@ -15,12 +15,12 @@ import (
 
 // Repository handles remain at the composition root. Every exported domain
 // store method uses analytics-owned filters and typed read projections.
-type step14AnalyticsStore struct{ *repository.Repository }
+type analyticsStore struct{ *repository.Repository }
 
-var _ analytics.OverviewStore = (*step14AnalyticsStore)(nil)
-var _ analytics.LogStore = (*step14AnalyticsStore)(nil)
-var _ analytics.PricingStore = (*step14AnalyticsStore)(nil)
-var _ analytics.ActivityStore = (*step14AnalyticsStore)(nil)
+var _ analytics.OverviewStore = (*analyticsStore)(nil)
+var _ analytics.LogStore = (*analyticsStore)(nil)
+var _ analytics.PricingStore = (*analyticsStore)(nil)
+var _ analytics.ActivityStore = (*analyticsStore)(nil)
 
 func analyticsStoreFilter(filter analytics.Filter) repository.AnalyticsFilter {
 	return repository.AnalyticsFilter{From: filter.From, To: filter.To, UserID: filter.UserID, Model: filter.Model, ChannelID: filter.ChannelID, Capability: filter.Capability}
@@ -28,7 +28,7 @@ func analyticsStoreFilter(filter analytics.Filter) repository.AnalyticsFilter {
 func analyticsStoreLogFilter(filter analytics.LogFilter) repository.APICallLogFilter {
 	return repository.APICallLogFilter{AnalyticsFilter: analyticsStoreFilter(filter.Filter), RecordType: filter.RecordType, Keyword: filter.Keyword, Status: filter.Status, IDs: filter.IDs, Page: filter.Page, Limit: filter.Limit}
 }
-func (s *step14AnalyticsStore) AnalyticsTasks(filter analytics.Filter) ([]analytics.TaskFact, error) {
+func (s *analyticsStore) AnalyticsTasks(filter analytics.Filter) ([]analytics.TaskFact, error) {
 	rows, err := s.Repository.AnalyticsTasks(analyticsStoreFilter(filter))
 	if err != nil {
 		return nil, err
@@ -39,22 +39,22 @@ func (s *step14AnalyticsStore) AnalyticsTasks(filter analytics.Filter) ([]analyt
 	}
 	return result, nil
 }
-func (s *step14AnalyticsStore) AnalyticsAPICallLogs(filter analytics.Filter) ([]model.ApiCallLog, error) {
+func (s *analyticsStore) AnalyticsAPICallLogs(filter analytics.Filter) ([]model.ApiCallLog, error) {
 	return s.Repository.AnalyticsAPICallLogs(analyticsStoreFilter(filter))
 }
-func (s *step14AnalyticsStore) AnalyticsActivities(filter analytics.Filter) ([]model.UserDailyActivity, error) {
+func (s *analyticsStore) AnalyticsActivities(filter analytics.Filter) ([]model.UserDailyActivity, error) {
 	return s.Repository.AnalyticsActivities(analyticsStoreFilter(filter))
 }
-func (s *step14AnalyticsStore) QueryAPICallLogs(filter analytics.LogFilter) ([]model.ApiCallLog, int64, error) {
+func (s *analyticsStore) QueryAPICallLogs(filter analytics.LogFilter) ([]model.ApiCallLog, int64, error) {
 	return s.Repository.QueryAPICallLogs(analyticsStoreLogFilter(filter))
 }
-func (s *step14AnalyticsStore) ExportAPICallLogs(filter analytics.LogFilter, limit int) ([]model.ApiCallLog, error) {
+func (s *analyticsStore) ExportAPICallLogs(filter analytics.LogFilter, limit int) ([]model.ApiCallLog, error) {
 	return s.Repository.ExportAPICallLogs(analyticsStoreLogFilter(filter), limit)
 }
-func (s *step14AnalyticsStore) SaveModelPricing(row *model.ModelPricing) error {
+func (s *analyticsStore) SaveModelPricing(row *model.ModelPricing) error {
 	return s.Repository.Save(row)
 }
-func (s *step14AnalyticsStore) HistoricalChannelNames() ([]analytics.ChannelName, error) {
+func (s *analyticsStore) HistoricalChannelNames() ([]analytics.ChannelName, error) {
 	rows, err := s.Repository.HistoricalSystemChannelReferences()
 	if err != nil {
 		return nil, err
@@ -65,7 +65,7 @@ func (s *step14AnalyticsStore) HistoricalChannelNames() ([]analytics.ChannelName
 	}
 	return result, nil
 }
-func (s *step14AnalyticsStore) APICallLogTasks(ids []string) ([]analytics.TaskReference, error) {
+func (s *analyticsStore) APICallLogTasks(ids []string) ([]analytics.TaskReference, error) {
 	rows, err := s.Repository.APICallLogTasks(ids)
 	if err != nil {
 		return nil, err
@@ -77,7 +77,7 @@ func (s *step14AnalyticsStore) APICallLogTasks(ids []string) ([]analytics.TaskRe
 	}
 	return result, nil
 }
-func (s *step14AnalyticsStore) TaskMedia(id string) (analytics.TaskMedia, error) {
+func (s *analyticsStore) TaskMedia(id string) (analytics.TaskMedia, error) {
 	row, err := s.Repository.Task(id)
 	if err != nil {
 		return analytics.TaskMedia{}, err
@@ -88,7 +88,7 @@ func (s *step14AnalyticsStore) TaskMedia(id string) (analytics.TaskMedia, error)
 	preview, _ := taskmod.MediaPreview(row.ResultJSON, row.Type)
 	return analytics.TaskMedia{UserID: row.UserID, PreviewResourceID: assets.ResourceID(preview)}, nil
 }
-func (s *step14AnalyticsStore) BillingOrders(ids []string) ([]model.BillingOrder, error) {
+func (s *analyticsStore) BillingOrders(ids []string) ([]model.BillingOrder, error) {
 	rows, err := s.Repository.BillingOrdersByIDs(ids)
 	if err != nil {
 		return nil, err
@@ -104,17 +104,17 @@ func (s *step14AnalyticsStore) BillingOrders(ids []string) ([]model.BillingOrder
 // This adapter intentionally resolves the resource instance at call time.
 // Analytics is constructed first so resource's activity callback can bind it;
 // no nil resource method value is captured during that construction.
-type step14AnalyticsMedia struct{ svc *Host }
+type analyticsMedia struct{ svc *Host }
 
-var _ analytics.MediaPort = step14AnalyticsMedia{}
+var _ analytics.MediaPort = analyticsMedia{}
 
-func (h step14AnalyticsMedia) OpenStoredResourceRange(owner string, row *model.Resource, rangeHeader string) (*assets.ResourceStream, error) {
+func (h analyticsMedia) OpenStoredResourceRange(owner string, row *model.Resource, rangeHeader string) (*assets.ResourceStream, error) {
 	if h.svc == nil || h.svc.ResourceService == nil {
 		return nil, analytics.ErrUnavailable
 	}
 	return h.svc.ResourceService.OpenStoredResourceRange(owner, row, rangeHeader)
 }
-func (h step14AnalyticsMedia) PrepareStoredResourceDelivery(owner string, row *model.Resource, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
+func (h analyticsMedia) PrepareStoredResourceDelivery(owner string, row *model.Resource, options assets.AccessOptions, rangeHeader string) (*assets.ResourceDelivery, error) {
 	if h.svc == nil || h.svc.ResourceService == nil {
 		return nil, analytics.ErrUnavailable
 	}
@@ -139,10 +139,10 @@ func step14AnalyticsSemantics() analytics.ApplicationSemantics {
 	}
 }
 
-func newStep14AnalyticsRuntime(repo *repository.Repository, svc *Host) (*analytics.Application, error) {
+func newAnalyticsRuntime(repo *repository.Repository, svc *Host) (*analytics.Application, error) {
 	if repo == nil || svc == nil {
 		return nil, analytics.ErrUnavailable
 	}
-	store := &step14AnalyticsStore{Repository: repo}
-	return analytics.NewApplication(analytics.ApplicationDeps{Overview: store, Logs: store, Pricing: store, Activity: store, Media: step14AnalyticsMedia{svc: svc}, RequireAdmin: channeladmin.RequireAdmin, Semantics: step14AnalyticsSemantics()})
+	store := &analyticsStore{Repository: repo}
+	return analytics.NewApplication(analytics.ApplicationDeps{Overview: store, Logs: store, Pricing: store, Activity: store, Media: analyticsMedia{svc: svc}, RequireAdmin: channeladmin.RequireAdmin, Semantics: step14AnalyticsSemantics()})
 }
