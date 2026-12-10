@@ -633,6 +633,16 @@ func (s *Host) cloudAgentMediaError(run *model.CloudAgentExecution, state *cloud
 	}
 	return s.AgentMedia.RecordFailure(snapshot, phase, submitted, terminal, cause)
 }
+func cloudAgentCallHasResult(state *cloudAgentRuntime, callID string) bool {
+	for index := len(state.Canonical.Messages) - 1; index >= 0; index-- {
+		message := state.Canonical.Messages[index]
+		if stringField(message, "role") == "tool" && stringField(message, "tool_call_id") == callID {
+			return true
+		}
+	}
+	return false
+}
+
 func cloudAgentLegacyBlockingMedia(state *cloudAgentRuntime) bool {
 	if state == nil || state.CallIndex < 0 || state.CallIndex >= len(state.Calls) {
 		return false

@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	agentcontext "yingce/backend/internal/agent/context"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionevent"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/generation"
@@ -526,6 +527,68 @@ func mediaDecode[T any](raw json.RawMessage, err error) T {
 		panic(fmt.Errorf("decode media projection: %w", err))
 	}
 	return value
+}
+
+type cloudAgentUsagePressure struct{ state *cloudAgentRuntime }
+
+func (h cloudAgentUsagePressure) CompletedRequestPressure(measurement agentruntime.UsageMeasurement) (json.RawMessage, error) {
+	state := *h.state
+	state.TokenAnchor = measurement.Anchor
+	pressure := cloudAgentContextPressure{EstimatedInputTokens: measurement.EstimatedInputTokens}
+	if state.LastStepPressure != nil {
+		pressure = *state.LastStepPressure
+	}
+	return json.Marshal(cloudAgentContextPressurePayload(pressure, &state))
+}
+
+func cloudAgentApplyUsageEvents(runID string, state *cloudAgentRuntime, result agentruntime.UsageRecording) {
+	for _, event := range agentruntime.NormalizeUsageRecording(result) {
+		payload := contextMetricResult(event.Payload, nil)
+		if usage := event.ProviderUsage; usage != nil {
+			payload["pressureTokens"], payload["normalizedInputTokens"] = usage.PressureTokens, usage.NormalizedInputTokens
+			if _, ok := payload["tokenUsage"]; ok {
+				payload["tokenUsage"] = cloudAgentMetricMap(usage.TokenUsage)
+			}
+			if _, ok := payload["providerUsage"]; ok {
+				payload["providerUsage"] = cloudAgentMetricMap(usage.ProviderUsage)
+			}
+		}
+		state.event(runID, event.Kind, payload)
+	}
+}
+
+func cloudAgentMetricMap(values map[string]int64) map[string]any {
+	result := make(map[string]any, len(values))
+	for key, value := range values {
+		result[key] = value
+	}
+	return result
+}
+
+func (s *Host) recordCloudAgentTokenAnchorWithRepository(store agentruntime.UsageTaskStore, userID string, state *cloudAgentRuntime) {
+	if s == nil || state == nil {
+		return
+	}
+	result, err := agentruntime.PlanUsageRecording(agentruntime.NewTaskUsagePort(store, userID), cloudAgentUsagePressure{state}, agentruntime.UsageRequest{TaskID: state.LastStepTaskID, Operation: state.LastStepOperation, Step: state.Step, EstimatedTokens: state.LastStepEstimate, SourceBytes: state.LastStepSourceBytes, WindowTokens: state.LastStepWindowTokens, Signature: state.LastStepSignature, Model: state.LastStepModel, ChannelID: state.LastStepChannelID, Selection: cloudAgentAnchorSelection(state.Request), Anchor: state.TokenAnchor})
+	if err != nil {
+		return
+	}
+	state.LastStepModel, state.LastStepChannelID, state.TokenAnchor = result.Decision.Model, result.Decision.ChannelID, result.Decision.Anchor
+	cloudAgentApplyUsageEvents(state.RuntimeRunID, state, result)
+}
+
+func cloudAgentProjectProviderMetricTypes(payload map[string]any, anchor *cloudAgentTokenAnchor) {
+	usage, ok := agentruntime.ProviderUsageMetricsFor(anchor)
+	if !ok {
+		return
+	}
+	payload["pressureTokens"], payload["normalizedInputTokens"] = usage.PressureTokens, usage.NormalizedInputTokens
+	if _, ok := payload["tokenUsage"]; ok {
+		payload["tokenUsage"] = cloudAgentMetricMap(usage.TokenUsage)
+	}
+	if _, ok := payload["providerUsage"]; ok {
+		payload["providerUsage"] = cloudAgentMetricMap(usage.ProviderUsage)
+	}
 }
 
 func cloudAgentContextPressurePayload(pressure cloudAgentContextPressure, state *cloudAgentRuntime, actual ...canonicalAgentRequest) map[string]any {

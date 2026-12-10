@@ -340,6 +340,30 @@ func textVisionSupported(config *generation.TextCapabilityConfig) bool {
 type cloudAgentReadBudget = agentruntime.ReadBudget
 type cloudAgentCallLimits = agentruntime.CallLimits
 
+const (
+	cloudAgentStepMaxOutputTokens     = agentruntime.DefaultRuntimeAgentStepOutputTokens
+	cloudAgentStepBoostFallbackTokens = agentruntime.StepBoostFallbackOutputTokens
+)
+
+type cloudAgentStepLimits struct {
+	CallLimits   cloudAgentCallLimits
+	OutputTokens int
+	Timeout      time.Duration
+}
+
+func (s *Host) cloudAgentStepLimits() (cloudAgentStepLimits, error) {
+	policy, err := s.Platform().RuntimeConcurrencySetting()
+	if err != nil {
+		return cloudAgentStepLimits{}, err
+	}
+	owner := agentruntime.ResolveStepLimits(agentruntime.StepPolicy{OutputTokens: policy.AgentStepMaxOutputTokens, TimeoutSeconds: policy.AgentStepTimeoutSeconds, TextTimeoutMinutes: policy.TextTimeoutMinutes, Calls: agentruntime.CallLimits(cloudAgentCallLimitsForPolicy(policy))})
+	return cloudAgentStepLimits{CallLimits: cloudAgentCallLimits(owner.CallLimits), OutputTokens: owner.OutputTokens, Timeout: owner.Timeout}, nil
+}
+
+func cloudAgentStepOutputBudget(limits cloudAgentStepLimits, boosted bool) int {
+	return agentruntime.StepOutputBudget(limits.OutputTokens, boosted)
+}
+
 func (state *cloudAgentRuntime) readBudget() cloudAgentReadBudget {
 	return state.callLimits().ReadBudget(state.ReadToolCalls)
 }

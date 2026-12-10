@@ -18,7 +18,8 @@ type cloudAgentPendingGeneration struct {
 	SubmittedAt time.Time `json:"submittedAt"`
 }
 
-type cloudAgentGenerationOutcome struct {
+// GenerationOutcome is the durable settled-generation notice entry.
+type GenerationOutcome struct {
 	TaskID      string `json:"taskId"`
 	NodeID      string `json:"nodeId"`
 	Mode        string `json:"mode,omitempty"`
@@ -31,6 +32,8 @@ type cloudAgentGenerationOutcome struct {
 	VersionID string `json:"versionId,omitempty"`
 	Adopted   *bool  `json:"adopted,omitempty"`
 }
+
+type cloudAgentGenerationOutcome = GenerationOutcome
 
 type pendingGeneration = cloudAgentPendingGeneration
 
@@ -86,12 +89,36 @@ func SubmittedReceipt(raw json.RawMessage, pending, batchTasks int) (json.RawMes
 	if err := json.Unmarshal(raw, &item); err != nil {
 		return nil, err
 	}
+	return SubmittedReceiptFrom(item, pending, batchTasks)
+}
+
+// SubmittedReceiptFrom builds the submitted receipt directly from the typed
+// checkpoint entry without a JSON round trip.
+func SubmittedReceiptFrom(item PendingGeneration, pending, batchTasks int) (json.RawMessage, error) {
 	return json.Marshal(cloudAgentGenerationSubmittedReceipt(item, pending, batchTasks))
 }
+
 func GenerationNotice(raw json.RawMessage, remaining int) (string, error) {
-	var outcomes []cloudAgentGenerationOutcome
+	var outcomes []GenerationOutcome
 	if err := json.Unmarshal(raw, &outcomes); err != nil {
 		return "", err
 	}
-	return cloudAgentGenerationNoticeText(outcomes, remaining), nil
+	return GenerationNoticeFrom(outcomes, remaining), nil
+}
+
+// GenerationNoticeFrom renders the notice directly from typed outcomes.
+func GenerationNoticeFrom(outcomes []GenerationOutcome, remaining int) string {
+	return cloudAgentGenerationNoticeText(outcomes, remaining)
+}
+
+// MergeGenerationOutcomes keeps the newest maxEvents entries of a previous
+// notice and the current outcomes.
+func MergeGenerationOutcomes(previous, outcomes []GenerationOutcome, maxEvents int) []GenerationOutcome {
+	merged := make([]GenerationOutcome, 0, len(previous)+len(outcomes))
+	merged = append(merged, previous...)
+	merged = append(merged, outcomes...)
+	if maxEvents > 0 && len(merged) > maxEvents {
+		merged = merged[len(merged)-maxEvents:]
+	}
+	return merged
 }

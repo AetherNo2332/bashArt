@@ -36,7 +36,6 @@
     "cmd/server/bootstrap/cloud_agent_run_output.go",
     "cmd/server/bootstrap/cloud_agent_runtime.go",
     "cmd/server/bootstrap/cloud_agent_stream.go",
-    "cmd/server/bootstrap/cloud_agent_usage_anchor.go",
     "cmd/server/bootstrap/cloud_agent_worker_recovery.go",
     "cmd/server/bootstrap/content_bootstrap.go",
     "cmd/server/bootstrap/creation_catalog.go",
@@ -178,7 +177,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 32930,
+  "total_lines": 32845,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",

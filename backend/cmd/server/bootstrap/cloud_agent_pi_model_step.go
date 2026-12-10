@@ -2,12 +2,14 @@ package bootstrap
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"math"
 	"strings"
+	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/agent/sessiontask"
 	"yingce/backend/internal/billing"
@@ -389,28 +391,26 @@ func (s *Host) PiModelStepView(userID, runID, owner, taskID string) (*PiModelSte
 }
 
 type cloudAgentTaskEnqueue struct {
-	documentsForStore  func(*repository.Repository) (canvasapp.AgentDocumentPort, error)
-	RegisterStoryboard func(*repository.Repository, *model.CloudAgentExecution, string, *cloudAgentMediaPlan, *model.Task) error
-	run                *model.CloudAgentExecution
-	state              *cloudAgentRuntime
-	req                CreateTaskRequest
-	media              *cloudAgentMediaPlan
-	prepared           *cloudAgentPreparedMedia
-	approvalID         string
-	generationID       string
-	prepare            *creationTaskPreparation
-	task               *model.Task
-	input              sessiontask.Input
-	contextPressure    *cloudAgentContextPressure
-	requestCanonical   canonicalAgentRequest
-	policy             platform.RuntimePolicySetting
+	run              *model.CloudAgentExecution
+	state            *cloudAgentRuntime
+	req              CreateTaskRequest
+	media            *cloudAgentMediaPlan
+	prepared         *cloudAgentPreparedMedia
+	approvalID       string
+	generationID     string
+	prepare          *creationTaskPreparation
+	task             *model.Task
+	input            sessiontask.Input
+	contextPressure  *cloudAgentContextPressure
+	requestCanonical canonicalAgentRequest
+	policy           platform.RuntimePolicySetting
 }
 
 func (s *Host) enqueueCloudAgentTask(run *model.CloudAgentExecution, state *cloudAgentRuntime, req CreateTaskRequest, media *cloudAgentMediaPlan) error {
 	if s == nil || run == nil || state == nil {
 		return sessiontask.ErrUnavailable
 	}
-	enqueue := &cloudAgentTaskEnqueue{run: run, state: state, req: req, media: media, documentsForStore: s.AgentCanvasDocumentPortForStore, RegisterStoryboard: s.registerCloudAgentStoryboardTask}
+	enqueue := &cloudAgentTaskEnqueue{run: run, state: state, req: req, media: media}
 	return sessiontask.Enqueue(sessiontask.EnqueuePorts{
 		Orders: func() (map[string]model.BillingOrder, error) {
 			return s.repo.BillingOrdersByTaskIDs(run.UserID, state.TaskIDs)
@@ -421,7 +421,54 @@ func (s *Host) enqueueCloudAgentTask(run *model.CloudAgentExecution, state *clou
 		Atomic:       func(apply func() error) error { s.storageMu.Lock(); defer s.storageMu.Unlock(); return apply() },
 		Commit: func() error {
 			return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-				return enqueue.commit(current, repo, s.CommitTransactionTask)
+				facts := cloudAgentTaskFacts{run: run, state: state, media: media, prepared: enqueue.prepared, approvalID: enqueue.approvalID,
+					prepare: enqueue.prepare, task: enqueue.task, policy: enqueue.policy, operation: enqueue.req.Operation}
+				return cloudAgentCommitTaskEnqueue(facts, current, cloudAgentTaskTransaction{
+					validateMedia: func() error {
+						_, _, doc, err := repo.CanvasDocumentMap(run.UserID, state.Request.CanvasID)
+						if err != nil {
+							return err
+						}
+						return validateCloudAgentPreparedAdmission(repo, run.UserID, enqueue.prepared, enqueue.task, enqueue.prepare.Order, doc, media.Args)
+					},
+					commitTask: func() error {
+						return s.CommitTransactionTask(repo, enqueue.task, enqueue.prepare.Order, enqueue.policy, nil)
+					},
+					holding: func() error {
+						placeholder, err := cloudAgentHoldingTaskFrom(repo, run.UserID, run.ID, state.PlaceholderTaskID)
+						if err != nil {
+							return err
+						}
+						return repo.SwapCloudAgentHoldingForFirstStep(enqueue.task, enqueue.prepare.Order, placeholder.BillingOrderID, enqueue.policy.Task.ActiveTaskLimit)
+					},
+					readBefore: func() (json.RawMessage, error) {
+						if s.AgentCanvasDocumentPortForStore == nil {
+							return nil, sessiontask.ErrUnavailable
+						}
+						documents, err := s.AgentCanvasDocumentPortForStore(repo)
+						if err != nil {
+							return nil, err
+						}
+						_, raw, err := canvasapp.ReadAgentDocument(context.Background(), documents, run.UserID, state.Request.CanvasID)
+						return raw, err
+					},
+					register: func() error {
+						return s.registerCloudAgentStoryboardTask(repo, run, state.Request.CanvasID, enqueue.media, enqueue.task)
+					},
+					emit: func(before json.RawMessage) error {
+						return emitCloudAgentCanvasChange(repo, run.ID, state, canvasruntime.Mutation{UserID: run.UserID, CanvasID: state.Request.CanvasID, BeforeJSON: string(before), Operation: "generate_media_submit"})
+					},
+					transfer: func() error {
+						return repo.TransferCloudAgentResourceLeases(run.UserID, enqueue.approvalID, "task:"+enqueue.task.ID, enqueue.task.ID, enqueue.prepared.Quote.ExpiresAt)
+					},
+					attach: func(ids []string) error {
+						return repo.UpsertCloudAgentResourceLeases(run.UserID, run.ID, "task:"+enqueue.task.ID, ids, enqueue.prepared.Quote.ExpiresAt)
+					},
+					batch: func(taskID, nodeID, mode, title string) (*model.AgentGenerationBatch, error) {
+						return sessiontask.EnsureGenerationBatch(repo, sessiontask.GenerationBatchSeed{UserID: run.UserID, CanvasID: state.Request.CanvasID, ConversationID: run.ConversationID, SourceRunID: run.ID}, taskID, nodeID, mode, title)
+					},
+					recordModel: enqueue.recordModelTask,
+				})
 			})
 		},
 		RollbackMedia: func(cause error) error {
@@ -538,6 +585,183 @@ func (s *Host) protectCloudAgentTaskInput(enqueue *cloudAgentTaskEnqueue) (sessi
 		task.InputJSON = string(input.Raw)
 	}
 	return input, err
+}
+
+type cloudAgentTaskFacts struct {
+	run        *model.CloudAgentExecution
+	state      *cloudAgentRuntime
+	media      *cloudAgentMediaPlan
+	prepared   *cloudAgentPreparedMedia
+	approvalID string
+	prepare    *creationTaskPreparation
+	task       *model.Task
+	policy     platform.RuntimePolicySetting
+	operation  string
+}
+
+type cloudAgentTaskTransaction struct {
+	validateMedia func() error
+	commitTask    func() error
+	holding       func() error
+	readBefore    func() (json.RawMessage, error)
+	register      func() error
+	emit          func(json.RawMessage) error
+	transfer      func() error
+	attach        func([]string) error
+	batch         func(taskID, nodeID, mode, title string) (*model.AgentGenerationBatch, error)
+	recordModel   func() error
+}
+
+func cloudAgentCommitTaskEnqueue(facts cloudAgentTaskFacts, current *model.CloudAgentExecution, tx cloudAgentTaskTransaction) error {
+	if tx.commitTask == nil {
+		return errors.New("task transaction commit is not configured")
+	}
+	return sessiontask.Commit(sessiontask.CommitPorts{
+		ValidateMedia: tx.validateMedia,
+		Insert:        func() error { return cloudAgentInsertTaskEnqueue(facts, tx) },
+		RegisterMedia: func() error { return cloudAgentRegisterMediaTask(facts, tx) },
+		AppendTask:    func() { facts.state.TaskIDs = append(facts.state.TaskIDs, facts.task.ID) },
+		RecordMedia:   func() error { return cloudAgentRecordMediaSubmission(facts, tx) },
+		RecordModel:   tx.recordModel,
+		Save:          func() error { return cloudAgentSave(current, facts.state) },
+	}, facts.media != nil)
+}
+func cloudAgentInsertTaskEnqueue(facts cloudAgentTaskFacts, tx cloudAgentTaskTransaction) error {
+	return sessiontask.Insert(sessiontask.InsertPorts{
+		Holding: tx.holding,
+		Advance: func() { facts.state.Phase = "" },
+		Ordinary: func() error {
+			if tx.commitTask == nil {
+				return errors.New("task transaction commit is not configured")
+			}
+			return tx.commitTask()
+		},
+	}, cloudAgentAwaitingFirstStep(facts.state), facts.operation, cloudAgentStepOperation)
+}
+func cloudAgentRegisterMediaTask(facts cloudAgentTaskFacts, tx cloudAgentTaskTransaction) error {
+	if tx.readBefore == nil || tx.register == nil || tx.emit == nil || tx.transfer == nil || tx.attach == nil {
+		return sessiontask.ErrUnavailable
+	}
+	ids := []string{}
+	if facts.prepared != nil {
+		for id := range facts.prepared.ResourceSignatures {
+			ids = append(ids, id)
+		}
+	}
+	return canvasruntime.RegisterSessionTask(canvasruntime.Registration{Prepared: facts.prepared != nil, ApprovalID: facts.approvalID, ResourceIDs: ids}, canvasruntime.RegistrationPorts{
+		ReadBefore: tx.readBefore,
+		Register:   tx.register,
+		Emit:       tx.emit,
+		Transfer:   tx.transfer,
+		Attach:     tx.attach,
+		ClearPrepared: func() {
+			facts.state.AutoPreparedMedia = nil
+			facts.state.AutoPreparedCallHash = ""
+		},
+	})
+}
+func cloudAgentRecordMediaSubmission(facts cloudAgentTaskFacts, tx cloudAgentTaskTransaction) error {
+	run, state, media, task := facts.run, facts.state, facts.media, facts.task
+	if tx.batch == nil {
+		return sessiontask.ErrUnavailable
+	}
+	valid := state.CallIndex >= 0 && state.CallIndex < len(state.Calls)
+	var call cloudAgentCall
+	if valid {
+		call = state.Calls[state.CallIndex]
+	}
+	toPending := func(p sessiontask.Pending) cloudAgentPendingGeneration {
+		return cloudAgentPendingGeneration{TaskID: p.TaskID, BatchID: p.BatchID, NodeID: p.NodeID, CallID: p.CallID, Mode: p.Mode, Title: p.Title, SubmittedAt: p.SubmittedAt}
+	}
+	return sessiontask.RecordMedia(sessiontask.MediaState{LastTaskID: &state.MediaTaskID, Generations: &state.Generations, VideoSeconds: &state.VideoSeconds}, sessiontask.MediaRecord{
+		TaskID: task.ID, NodeID: media.Args.NodeID, Mode: media.Args.Mode, Title: media.Args.Title, CanvasID: state.Request.CanvasID,
+		ReferenceNodeIDs: media.Args.ReferenceNodeIDs, Duration: media.Args.Duration, ToolName: call.Function.Name, CallID: call.ID, HasCall: valid}, sessiontask.MediaPorts{
+		Event: func(f sessiontask.MediaRecord) {
+			state.event(run.ID, "generation_task_created", map[string]any{"toolName": f.ToolName, "taskId": f.TaskID, "nodeId": f.NodeID, "title": f.Title, "mode": f.Mode, "canvasId": f.CanvasID, "referenceNodeIds": f.ReferenceNodeIDs, "text": "媒体节点与引用连线已创建，生成任务已提交"})
+		},
+		Batch: func() (string, int, error) {
+			batch, err := tx.batch(task.ID, media.Args.NodeID, media.Args.Mode, media.Args.Title)
+			if err != nil {
+				return "", 0, err
+			}
+			return batch.ID, batch.ExpectedTasks, nil
+		},
+		Append: func(p sessiontask.Pending) int {
+			state.PendingGenerations = append(state.PendingGenerations, toPending(p))
+			return len(state.PendingGenerations)
+		},
+		Receipt: func(p sessiontask.Pending, count, expected int) error {
+			raw, err := mediaflow.SubmittedReceiptFrom(toPending(p), count, expected)
+			if err != nil {
+				return err
+			}
+			var result map[string]any
+			if err := json.Unmarshal(raw, &result); err != nil {
+				return err
+			}
+			cloudAgentToolResult(run.ID, state, call, result, nil)
+			return nil
+		},
+	})
+}
+
+func (enqueue *cloudAgentTaskEnqueue) recordModelTask() error {
+	state := enqueue.state
+	view := sessiontask.ModelState{ActiveTaskID: &state.ActiveTaskID, ActiveTextDraft: &state.ActiveTextDraft, LastStepTaskID: &state.LastStepTaskID, LastStepOperation: &state.LastStepOperation, Step: &state.Step}
+	var nativeCall cloudAgentPiNativeCall
+	nativeKey := ""
+	if state.ContextCompaction != nil {
+		view.CompactionStatus = &state.ContextCompaction.Status
+		if state.ContextCompaction.PiOperationID != "" && state.ContextCompaction.PiNative != nil {
+			nativeKey = state.ContextCompaction.PiNative.ActiveCall
+			if nativeKey != "" {
+				nativeCall = state.ContextCompaction.PiNative.Calls[nativeKey]
+				view.NativeCallTaskID = &nativeCall.TaskID
+			}
+		}
+	}
+	err := sessiontask.RecordModel(view, sessiontask.ModelRecord{TaskID: enqueue.task.ID, Operation: enqueue.req.Operation, Pressure: enqueue.contextPressure != nil}, enqueue.recordContextPressure)
+	if err == nil && view.NativeCallTaskID != nil && enqueue.req.Operation == cloudAgentContextCompactionOperation {
+		state.ContextCompaction.PiNative.Calls[nativeKey] = nativeCall
+	}
+	return err
+}
+
+func (enqueue *cloudAgentTaskEnqueue) recordContextPressure() {
+	run, state, task, requestCanonical, contextPressure := enqueue.run, enqueue.state, enqueue.task, enqueue.requestCanonical, enqueue.contextPressure
+	if len(state.AdvertisedToolNames) == 0 {
+		state.AdvertisedToolNames = cloudAgentToolNames(requestCanonical.Tools)
+	}
+	model, channelID := enqueue.input.Model, enqueue.input.ChannelID
+	signature := cloudAgentRequestSignature(state, requestCanonical, channelID, model)
+	cloudAgentExpireTokenAnchorForRequest(run.ID, state, contextPressure.ContextWindowTokens, signature, model, channelID)
+	cloudAgentRecordHarnessSegments(&state.Policy, cloudAgentFrozenHarness(state.Snapshot), requestCanonical.SystemPrompt)
+	record, err := agentcontext.RecordPressure(agentcontext.PressureRecordFacts{
+		RunID: run.ID, RequestID: task.ID, Model: model, ChannelID: channelID,
+		Signature: signature, WindowKnown: state.ContextWindowKnown,
+		Pressure: *contextPressure, Metrics: *cloudAgentMetricInput(state, requestCanonical),
+	})
+	if err != nil {
+		panic(err)
+	}
+	state.LastStepBreakdown = contextMetricBreakdown(record.Breakdown)
+	state.ContextWindowKnown = record.WindowKnown
+	for _, event := range record.Events {
+		payload := contextMetricResult(event.Payload, nil)
+		if event.Type == "context_pressure" {
+			payload["budgetPlan"] = record.Pressure.BudgetPlan
+			payload["breakdown"] = state.LastStepBreakdown
+			cloudAgentProjectProviderMetricTypes(payload, state.TokenAnchor)
+		}
+		state.event(run.ID, event.Type, payload)
+	}
+	state.LastStepEstimate, state.LastStepPressure = record.Estimate, &record.Pressure
+	state.LastStepSourceBytes, state.LastStepSignature = record.SourceBytes, record.Signature
+	state.LastStepModel, state.LastStepChannelID = record.Model, record.ChannelID
+	state.LastStepWindowTokens = record.WindowTokens
+	if !state.VisionRequestTail {
+		state.cloudAgentRecordImageDeliverySHA(requestCanonical)
+	}
 }
 
 // Shared checkpoint and wire conversion; rules and IO execute in their owners.

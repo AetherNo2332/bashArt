@@ -95,7 +95,39 @@ func cloudAgentReadTool(repo *repository.Repository, userID string, state *cloud
 			return canvasRuleResult(canvasruntime.ContentRead(repo, userID, state.Request.CanvasID, c, canvasReadProjection()))
 		}),
 		"canvas_get_state": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentReadCanvasState(repo, userID, state, c, services...)
+			svc := firstService(services...)
+			facts := runops.CanvasStateReadToolFacts{UserID: userID, CanvasID: state.Request.CanvasID, RunID: state.RuntimeRunID}
+			if state.CanvasRead != nil {
+				raw, err := json.Marshal(state.CanvasRead)
+				if err != nil {
+					return nil, err
+				}
+				facts.Ledger = raw
+			}
+			result, err := runops.ReadCanvasStateTool(runops.CanvasStateReadToolPorts{
+				State: func() (runops.CanvasStatePort, error) {
+					if svc == nil || repo == nil || svc.AgentCanvasStateReadForStore == nil {
+						return nil, runops.ErrUnavailable
+					}
+					var nodeHosts runops.NodeHostsSource
+					if svc.AgentCanvasNodeHosts != nil {
+						nodeHosts = func() (canvasruntime.NodeModelHost, canvasruntime.NodeProjectionHost, error) {
+							return svc.AgentCanvasNodeHosts(repo, userID)
+						}
+					}
+					return svc.AgentCanvasStateReadForStore(repo, userID, state.Request.CanvasID, runops.NodeModelsFrom(nodeHosts))
+				},
+				Media: func() (runops.BusinessReadPort, error) {
+					return agentBusinessRead(svc, repo)
+				},
+			}, facts, c)
+			if err != nil {
+				return nil, err
+			}
+			if result.Ledger != nil {
+				state.CanvasRead = result.Ledger
+			}
+			return result.Body, nil
 		}),
 		"canvas": bind(func(c cloudAgentCall) (any, error) {
 			return cloudAgentReadCanvasCommand(repo, userID, state, c, services...)

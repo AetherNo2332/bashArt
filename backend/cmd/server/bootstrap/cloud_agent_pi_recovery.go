@@ -115,6 +115,37 @@ func (s *Host) PiAgentSnapshot(userID, runID, owner string) (*PiAgentSnapshot, e
 	}
 	return s.piAgentSnapshot(run)
 }
+func (s *Host) repairLegacyGenerationWait(run *model.CloudAgentExecution) (*model.CloudAgentExecution, error) {
+	if run == nil || run.WaitKind != cloudAgentLegacyGenerationsWaitKind {
+		return run, nil
+	}
+	var repaired *model.CloudAgentExecution
+	err := s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		state, err := cloudAgentDecode(current)
+		if err != nil {
+			return err
+		}
+		current.RuntimePhase, current.WaitKind, current.WaitID, current.WaitReason = "running", "", "", ""
+		if state.CallIndex >= 0 && state.CallIndex < len(state.Calls) && state.Calls[state.CallIndex].Function.Name == "wait_generations" {
+			call := state.Calls[state.CallIndex]
+			cloudAgentToolResult(current.ID, &state, call, map[string]any{
+				"removed": true, "pending": len(state.PendingGenerations), "results": []any{},
+				"next": "wait_generations 已移除；生成任务仍在后台执行并回写画布。请根据当前事实调用 finish_run 结束本轮；如需生成完成后再继续，请在 finish_run.continuation 中声明 all_generations_terminal。",
+			}, nil)
+			state.PiToolBatchTaskID = ""
+		}
+		if err := cloudAgentSave(current, &state); err != nil {
+			return err
+		}
+		repaired = current
+		return nil
+	})
+	if errors.Is(err, repository.ErrCreationConflict) {
+		return s.repo.CloudAgent(run.UserID, run.ID)
+	}
+	return repaired, err
+}
+
 func (s *Host) piAgentSnapshot(run *model.CloudAgentExecution) (*PiAgentSnapshot, error) {
 	repaired, err := s.repairLegacyGenerationWait(run)
 	if err != nil {

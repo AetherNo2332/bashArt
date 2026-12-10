@@ -16,9 +16,89 @@ import (
 	canvasapp "yingce/backend/internal/canvas/application"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 const cloudAgentOperation = "cloud_agent"
+
+const (
+	cloudAgentGenerationSource          = "generation"
+	cloudAgentLegacyGenerationsWaitKind = "generations"
+	cloudAgentMaxPendingGenerations     = 16
+	cloudAgentGenerationNoticeMaxEvents = 8
+)
+
+type cloudAgentPendingGeneration = mediaflow.PendingGeneration
+type cloudAgentGenerationOutcome = mediaflow.GenerationOutcome
+
+func cloudAgentQueueGenerationNotice(state *cloudAgentRuntime, outcomes []cloudAgentGenerationOutcome) error {
+	if len(outcomes) == 0 {
+		return nil
+	}
+	merged := outcomes
+	kept := state.PendingInterjections[:0]
+	for _, item := range state.PendingInterjections {
+		if item.Source == cloudAgentGenerationSource {
+			var previous []cloudAgentGenerationOutcome
+			if json.Unmarshal([]byte(item.PermissionFrom), &previous) == nil {
+				merged = mediaflow.MergeGenerationOutcomes(previous, outcomes, cloudAgentGenerationNoticeMaxEvents)
+			}
+			continue
+		}
+		kept = append(kept, item)
+	}
+	merged = mediaflow.MergeGenerationOutcomes(nil, merged, cloudAgentGenerationNoticeMaxEvents)
+	if len(merged) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		return err
+	}
+	text := mediaflow.GenerationNoticeFrom(merged, len(state.PendingGenerations))
+	state.PendingInterjections = append(kept, cloudAgentInterjection{
+		ID: "generation:" + merged[len(merged)-1].TaskID, Text: text,
+		Source: cloudAgentGenerationSource, PermissionFrom: string(encoded), CreatedAt: time.Now(),
+	})
+	return nil
+}
+
+func (s *Host) settleCloudAgentPendingGenerations(run *model.CloudAgentExecution) (bool, error) {
+	if run == nil {
+		return false, mediaflow.ErrUnavailable
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return false, err
+	}
+	if len(state.PendingGenerations) == 0 {
+		return false, nil
+	}
+	if s == nil || s.AgentMedia == nil {
+		return false, mediaflow.ErrUnavailable
+	}
+	snapshot, err := s.AgentMediaSnapshot(run)
+	if err != nil {
+		return false, err
+	}
+	return s.AgentMedia.SettlePending(snapshot)
+}
+func (s *Host) settleCloudAgentGenerationsAndReload(run *model.CloudAgentExecution) (*model.CloudAgentExecution, error) {
+	changed, err := s.settleCloudAgentPendingGenerations(run)
+	if errors.Is(err, repository.ErrCreationConflict) {
+		return nil, nil
+	}
+	if err != nil || !changed {
+		return nil, err
+	}
+	return s.repo.CloudAgent(run.UserID, run.ID)
+}
+func (s *Host) SettlePendingCloudAgentGenerations() (int, error) {
+	if s == nil || s.AgentMedia == nil {
+		return 0, mediaflow.ErrUnavailable
+	}
+	return s.AgentMedia.SettleAllPending(20)
+}
 
 // These methods keep the existing canonical checkpoint and row-CAS authority
 // behind the composition root's session-control adapter.

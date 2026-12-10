@@ -603,7 +603,7 @@
     },
     {
       "id": "cmd/server/bootstrap/cloud_agent_pi_model_step.go:type:cloudAgentTaskEnqueue:struct:1:cmd_god_struct",
-      "max": 15,
+      "max": 13,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -1039,46 +1039,6 @@
     {
       "id": "cmd/server/bootstrap/cloud_agent_stream.go:boundary:newCloudAgentStreamPublisher",
       "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_usage_anchor.go:boundary:cloudAgentEnsureGenerationBatch",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_usage_anchor.go:boundary:cloudAgentReadCanvasState",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_usage_anchor.go:boundary:cloudAgentReadMediaVersions",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_usage_anchor.go:boundary:cloudAgentTaskEnqueue.commit",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_usage_anchor.go:boundary:cloudAgentTaskEnqueue.insertTask",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_usage_anchor.go:boundary:cloudAgentTaskEnqueue.recordMediaSubmission",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_usage_anchor.go:boundary:cloudAgentTaskEnqueue.registerMediaTask",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_usage_anchor.go:cmd_mixed_domains",
-      "max": 2,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -3184,11 +3144,6 @@
     {
       "id": "cmd/server/bootstrap:receiver:cloudAgentRuntime:cmd_receiver_methods",
       "max": 23,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:cloudAgentTaskEnqueue:cmd_receiver_methods",
-      "max": 6,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {

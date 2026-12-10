@@ -26,7 +26,64 @@ const (
 	cloudAgentPhaseAwaitingFirstStep   = "awaiting_first_step"
 	cloudAgentHoldingOperation         = agentruntime.HoldingOperation
 	cloudAgentContractSnapshotVersion  = 1
+	cloudAgentStepOperation            = agentruntime.StepOperation
 )
+
+type cloudAgentTokenAnchor = agentruntime.TokenAnchor
+
+func cloudAgentAnchorSelection(request CloudAgentRequest) agentruntime.ModelSelection {
+	return agentruntime.SelectionFor(request)
+}
+func cloudAgentInheritedTokenAnchor(parent *cloudAgentRuntime, request CloudAgentRequest) *cloudAgentTokenAnchor {
+	if parent == nil {
+		return nil
+	}
+	return agentruntime.InheritTokenAnchor(parent.TokenAnchor, cloudAgentAnchorSelection(parent.Request), cloudAgentAnchorSelection(request))
+}
+func cloudAgentRequestSignature(state *cloudAgentRuntime, canonical canonicalAgentRequest, channelID, model string) string {
+	if state == nil {
+		return ""
+	}
+	tools, _ := json.Marshal(canonical.Tools)
+	return agentruntime.RequestSignature(cloudAgentAnchorSelection(state.Request), channelID, model, canonical.SystemPrompt, tools)
+}
+func cloudAgentStepSignature(state *cloudAgentRuntime) string {
+	if state == nil {
+		return ""
+	}
+	return cloudAgentRequestSignature(state, state.Canonical, "", "")
+}
+func cloudAgentExpireTokenAnchor(runID string, state *cloudAgentRuntime) {
+	if state == nil {
+		return
+	}
+	result := agentruntime.PlanAnchorExpiry(state.TokenAnchor, agentruntime.AnchorExpiryRequest{Selection: cloudAgentAnchorSelection(state.Request), LastModel: state.LastStepModel, LastChannelID: state.LastStepChannelID})
+	state.TokenAnchor = result.Decision.Anchor
+	cloudAgentApplyUsageEvents(runID, state, result)
+}
+func cloudAgentExpireTokenAnchorForSelection(runID string, state *cloudAgentRuntime) {
+	if state == nil {
+		return
+	}
+	result := agentruntime.PlanAnchorExpiry(state.TokenAnchor, agentruntime.AnchorExpiryRequest{Selection: cloudAgentAnchorSelection(state.Request)})
+	state.TokenAnchor = result.Decision.Anchor
+	cloudAgentApplyUsageEvents(runID, state, result)
+}
+func cloudAgentExpireTokenAnchorForRequest(runID string, state *cloudAgentRuntime, _ int, _ string, model, channelID string) {
+	if state == nil {
+		return
+	}
+	transition, changed := agentruntime.ExpireTokenAnchor(state.TokenAnchor, model, channelID)
+	if changed {
+		state.event(runID, "context_transition", map[string]any{"kind": transition.Kind, "reason": transition.Reason, "text": transition.Text})
+	}
+}
+func cloudAgentPendingGenerationIndexID(state *cloudAgentRuntime) string {
+	if len(state.PendingGenerations) == 0 {
+		return ""
+	}
+	return state.PendingGenerations[0].TaskID
+}
 
 type cloudAgentHarnessPart = agentcontext.HarnessPart
 type cloudAgentHarnessSnapshot = agentruntime.HarnessSnapshot
