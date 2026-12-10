@@ -84,7 +84,7 @@ func composeProjectRuntime(store projectapp.Store, ports projectapp.Host) (*proj
 }
 
 func newStep15ProjectRuntime(repo *repository.Repository, svc *Host) (*projectapp.Runtime, error) {
-	if svc == nil {
+	if repo == nil || svc == nil {
 		return nil, projectapp.ErrUnavailable
 	}
 	return composeProjectRuntime(projectstore.New(repo), step15ProjectHost{svc: svc, repo: repo})

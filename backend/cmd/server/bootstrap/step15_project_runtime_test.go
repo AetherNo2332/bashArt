@@ -14,6 +14,13 @@ type projectStorageFailure struct{ detail string }
 
 func (e *projectStorageFailure) Error() string { return e.detail }
 
+func TestNewStep15ProjectRuntimeRejectsNilRepository(t *testing.T) {
+	runtime, err := newStep15ProjectRuntime(nil, &Host{})
+	if err == nil || runtime != nil {
+		t.Fatalf("nil repository accepted: runtime=%v err=%v", runtime, err)
+	}
+}
+
 func TestProjectStorageMappingPreservesErrorChain(t *testing.T) {
 	detail := &projectStorageFailure{detail: "original storage detail"}
 	cause := errors.Join(detail, fmt.Errorf("lookup: %w", gorm.ErrRecordNotFound))

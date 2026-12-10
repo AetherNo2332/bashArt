@@ -12,7 +12,7 @@ import (
 
 type Store struct{ repo *repository.Repository }
 
-// New binds the project store to the repository it reads and writes through.
+// New binds the drama store to the repository it reads and writes through.
 func New(repo *repository.Repository) *Store { return &Store{repo: repo} }
 
 var _ drama.StoreTxPort = (*Store)(nil)
