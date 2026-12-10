@@ -32,6 +32,7 @@ import {
     getCanvasTargetWatermark,
     hasCanvasEventResetCheck,
     isCanvasEventPersistenceDegraded,
+    isWatermarkCovered,
     notifyCanvasEventChange,
     readCanvasEventConfirmCheckpoint,
     type CanvasCatchUpProjectionInput,
@@ -1798,4 +1799,110 @@ test("S3/E2 reset 路径不传 changes；零事件权威安装页 changes=undefi
     expect(hEmpty.projections).toHaveLength(1);
     expect(hEmpty.projections[0]!.changes).toBeUndefined(); // 空页传 undefined，install 走全量路径。
     expect(Object.hasOwn(hEmpty.projections[0]!, "changes")).toBe(true);
+});
+
+// ===== E-B/W2（2026-12-10）通知入口水位已覆盖早退：只省零事件页 GET，权威安装缝不变 =====
+
+test("E-B/W2 纯函数 isWatermarkCovered 边界：仅同 epoch 且 seq≤确认位点返回 true，其余一律 false", () => {
+    const committed: CanvasConfirmCheckpoint = { canvasId: "canvas", documentEpoch: "e1", revision: 2, eventSeq: 2, generation: 1, baseline: { builtAtSeq: 2, contentHash: "h2" } };
+    expect(isWatermarkCovered({ documentEpoch: "e1", eventSeq: 2 }, committed)).toBe(true);
+    expect(isWatermarkCovered({ documentEpoch: "e1", eventSeq: 1, revision: 9 }, committed)).toBe(true);
+    expect(isWatermarkCovered({ documentEpoch: "e1", eventSeq: 3 }, committed)).toBe(false);
+    expect(isWatermarkCovered({ documentEpoch: "e2", eventSeq: 1 }, committed)).toBe(false);
+    expect(isWatermarkCovered({ documentEpoch: "e1" }, committed)).toBe(false);
+    expect(isWatermarkCovered({ eventSeq: 1 }, committed)).toBe(false);
+    expect(isWatermarkCovered({ documentEpoch: "e1", eventSeq: Number.MAX_SAFE_INTEGER + 1 }, committed)).toBe(false);
+    expect(isWatermarkCovered({ documentEpoch: "e1", eventSeq: 1 }, null)).toBe(false);
+});
+
+test("E-B/W2(a) 同 epoch 且 hint.seq <= lastCommitted.seq → 早退：零 fetch / 零 store 写入 / 零检查点推进 / 零 changes 应用", async () => {
+    const h = harness({ server: { events: [{ seq: 1 }, { seq: 2 }], pageSize: 200 } });
+    await consumeCanvasEvents("canvas", h.deps);
+    const checkpointBefore = readCheckpointDisk()["canvas"];
+    expect(checkpointBefore).toMatchObject({ documentEpoch: "e1", eventSeq: 2 });
+    const pairBefore = JSON.stringify([disk.get(checkpointDiskKey()) ?? null, disk.get(baselineDiskKey()) ?? null]);
+    const titleBefore = live()?.title;
+    const fetchBefore = h.fetchLog.length;
+    const projectionsBefore = h.projections.length;
+    const appliedBefore = h.applied.length;
+
+    notifyCanvasEventChange("canvas", { revision: 2, documentEpoch: "e1", eventSeq: 2 }); // 恰等于确认位点
+    notifyCanvasEventChange("canvas", { documentEpoch: "e1", eventSeq: 1 }); // 陈旧迟到帧
+    expect(h.fetchLog).toHaveLength(fetchBefore); // 回调同步零网络
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80); // 跨过合并批窗口仍不排程
+
+    expect(h.fetchLog).toHaveLength(fetchBefore);
+    expect(h.projections).toHaveLength(projectionsBefore);
+    expect(h.applied).toHaveLength(appliedBefore);
+    expect(JSON.stringify([disk.get(checkpointDiskKey()) ?? null, disk.get(baselineDiskKey()) ?? null])).toBe(pairBefore);
+    expect(readCheckpointDisk()["canvas"]).toEqual(checkpointBefore); // 检查点代次/水位均未推进
+    expect(live()?.title).toBe(titleBefore); // store 未被写入
+    expect(hasCanvasEventResetCheck("canvas")).toBe(false);
+    expect(getCanvasTargetWatermark("canvas")?.eventSeq).toBe(2); // target 单调不回退
+});
+
+test("E-B/W2(b) hint.seq > lastCommitted.seq → 照常排程权威核对（真实新事件不跳过）", async () => {
+    const h = harness({ server: { events: [{ seq: 1 }], pageSize: 200 } });
+    await consumeCanvasEvents("canvas", h.deps);
+    expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: 1 });
+    const before = h.fetchLog.length;
+    notifyCanvasEventChange("canvas", { revision: 2, documentEpoch: "e1", eventSeq: 2 });
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+    expect(h.fetchLog.length).toBeGreaterThan(before);
+    expect(h.fetchLog[before]).toEqual({ after: 1, epoch: "e1" });
+});
+
+test("E-B/W2(c) 异 documentEpoch（D2-20）→ 置 reset 标记，帧 seq 虽被覆盖仍排程权威核对", async () => {
+    const h = harness({ server: { events: [{ seq: 1 }], pageSize: 200 } });
+    await consumeCanvasEvents("canvas", h.deps);
+    const before = h.fetchLog.length;
+    notifyCanvasEventChange("canvas", { documentEpoch: "e2", eventSeq: 1 });
+    expect(hasCanvasEventResetCheck("canvas")).toBe(true);
+    expect(getCanvasTargetWatermark("canvas")).toMatchObject({ documentEpoch: "e1", eventSeq: 1 }); // 不被异 epoch 覆盖
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+    expect(h.fetchLog.length).toBeGreaterThan(before);
+    expect(h.fetchLog[before]).toEqual({ after: 1, epoch: "e1" });
+    expect(hasCanvasEventResetCheck("canvas")).toBe(false); // 完成收口清标记
+});
+
+test("E-B/W2(d) resetCheckRequired=true 时即便帧水位被覆盖也必须排程（早退例外）", async () => {
+    const h = harness({ pages: [pageFixture({ events: [eventFixture(1)], eventSeq: 1, revision: 1, nextCursor: null })] });
+    await consumeCanvasEvents("canvas", h.deps);
+    expect(readCheckpointDisk()["canvas"]).toMatchObject({ eventSeq: 1 });
+    // 异 epoch 置位 reset 标记；其后的权威核对因预置页耗尽而失败，标记保留（不完成收口）。
+    notifyCanvasEventChange("canvas", { documentEpoch: "e2", eventSeq: 1 });
+    expect(hasCanvasEventResetCheck("canvas")).toBe(true);
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+    expect(hasCanvasEventResetCheck("canvas")).toBe(true);
+
+    const before = h.fetchLog.length;
+    notifyCanvasEventChange("canvas", { documentEpoch: "e1", eventSeq: 1 }); // 同 epoch 且 seq 已被确认覆盖
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+    expect(h.fetchLog.length).toBeGreaterThan(before); // 有 reset 需求→不得早退
+});
+
+test("E-B/W2(e) lastCommitted=null / hint 无 seq / seq 非安全整数 / 无 epoch → 一律保守排程", async () => {
+    const noCommit = harness({ pages: [new Error("首次核对失败，零提交")] });
+    await consumeCanvasEvents("canvas", noCommit.deps).catch(() => undefined);
+    expect(getCanvasCatchUpDiagnostics("canvas")?.lastCommitted).toBeNull();
+    const beforeNoCommit = noCommit.fetchLog.length;
+    notifyCanvasEventChange("canvas", { documentEpoch: "e1", eventSeq: 1 });
+    await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+    expect(noCommit.fetchLog.length).toBeGreaterThan(beforeNoCommit);
+
+    disposeCanvasEventCatchUps("canvas");
+    disk.clear();
+    useCanvasStore.setState({ projects: [canvasFixture()] });
+    const h = harness({ server: { events: [{ seq: 1 }], pageSize: 200 } });
+    await consumeCanvasEvents("canvas", h.deps);
+    for (const hint of [
+        { documentEpoch: "e1" },
+        { documentEpoch: "e1", eventSeq: Number.MAX_SAFE_INTEGER + 1 },
+        { eventSeq: 1 },
+    ]) {
+        const before = h.fetchLog.length;
+        notifyCanvasEventChange("canvas", hint);
+        await sleep(CANVAS_EVENT_NOTIFY_BATCH_MS + 80);
+        expect(h.fetchLog.length).toBeGreaterThan(before);
+    }
 });

@@ -690,6 +690,22 @@ type CanvasCatchUpContext = {
 const catchUpContexts = new Map<string, CanvasCatchUpContext>();
 
 /**
+ * E-B/W2（2026-12-10 水位等值早退）纯判定：仅当能证明「帧水位 ≤ 已确认水位且同 documentEpoch」时返回 true。
+ * 任何不确定（无确认检查点 / hint 缺 epoch 或缺 eventSeq / seq 非安全整数 / 异 epoch）一律 false=保守排程权威核对。
+ * 零副作用：只读入参；不碰 store / 网络 / 检查点；D5 不变——changes 字段仍不安装，判定只用 epoch+seq 水位。
+ */
+export function isWatermarkCovered(
+    hint: { revision?: number; documentEpoch?: string; eventSeq?: number },
+    lastCommitted: CanvasConfirmCheckpoint | null,
+): boolean {
+    if (!lastCommitted) return false;
+    if (typeof hint.documentEpoch !== "string" || !hint.documentEpoch) return false;
+    if (hint.documentEpoch !== lastCommitted.documentEpoch) return false;
+    if (typeof hint.eventSeq !== "number" || !Number.isSafeInteger(hint.eventSeq)) return false;
+    return hint.eventSeq <= lastCommitted.eventSeq;
+}
+
+/**
  * 通知入口（§3.1 去 actor 特判：frontend/agent/program 任意面同一判据）。
  * 零副作用纪律（§2）：回调内只做目标水位 max 推进/标记 + 合并排程；零 await、零网络、零 store 写入。
  * D2-20 观察时点限定：epoch 不按字符串比较——异 epoch 迟到通知不覆盖已知更新世代，只置「需 reset 核对」标记。
@@ -711,6 +727,10 @@ export function notifyCanvasEventChange(canvasId: string, hint: { revision?: num
             context.resetCheckRequired = true;
         }
     }
+    // E-B/W2 水位已覆盖则跳过事件页往返（纯 AS-IS 早退）：上面 target/reset 标记已按原逻辑推进，早退不回退任何水位。
+    // 仅省「零事件的事件页 GET」：只有同 epoch 且帧 seq ≤ 已确认 seq 才成立；reset 需求 / 异 epoch（上已置标记）/
+    // 无 seq / 无确认检查点 / flight 在途（保留合并逻辑）一律照常排程权威核对，真实新事件绝不跳过。
+    if (!context.resetCheckRequired && !context.flight && isWatermarkCovered(hint, context.lastCommitted)) return;
     scheduleCatchUpRun(canvasId, context);
 }
 
