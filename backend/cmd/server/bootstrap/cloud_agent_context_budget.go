@@ -80,13 +80,6 @@ func (s *Host) cloudAgentContextBudgetForRequest(request CloudAgentRequest) clou
 	}
 	return agentcontext.RequestBudget(cloudAgentBudgetHost{s}, cloudAgentBudgetSelection(request))
 }
-func (s *Host) cloudAgentResolvedContextBudget(request CloudAgentRequest) (cloudAgentContextBudget, bool) {
-	if s == nil || s.repo == nil {
-		return cloudAgentContextBudget{}, false
-	}
-	return agentcontext.ResolvedBudget(cloudAgentBudgetHost{s}, cloudAgentBudgetSelection(request))
-}
-
 func (s *Host) cloudAgentChannelTextCapability(request CloudAgentRequest) *generation.TextCapabilityConfig {
 	if s == nil || s.repo == nil {
 		return nil
@@ -416,25 +409,6 @@ func (s *Host) cloudAgentPresetFreeze(draft *cloudAgentRunDraft) error {
 	}
 	draft.definition = cloudAgentPresetTrimDefinition(draft.definition, draft.req)
 	return nil
-}
-func (s *Host) cloudAgentMountPresetSources(draft *cloudAgentRunDraft, lookup []cloudAgentSkill) error {
-	current, err := sessionPresetSnapshots(draft.skillSnapshots)
-	if err != nil {
-		return err
-	}
-	available, err := sessionPresetSnapshots(lookup)
-	if err != nil {
-		return err
-	}
-	frozen, err := s.sessionPresetEngine().MountSources(s.AgentSessionSkills, draft.userID, current, available, draft.req.PresetSkills)
-	if err != nil {
-		return err
-	}
-	raw, err := json.Marshal(frozen)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(raw, &draft.skillSnapshots)
 }
 func cloudAgentToolGateReason(req CloudAgentRequest, name string) string {
 	if !cloudAgentPlatformToolNames()[name] {

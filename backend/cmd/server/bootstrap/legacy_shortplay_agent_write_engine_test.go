@@ -76,7 +76,7 @@ func TestCloudAgentShortplayPlaceTwiceRefreshesSameCard(t *testing.T) {
 	call.Function.Name = "shortplay_asset"
 	call.Function.Arguments = `{"action":"place","assetIds":[1]}`
 	for round := 0; round < 2; round++ {
-		if _, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-place2-c1", call, RuntimePolicySetting{}, svc.ShortplayService); err != nil {
+		if _, err := applyCloudAgentShortplayAssetForTest(t, svc, "owner", "sp-place2-c1", call); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -100,11 +100,11 @@ func TestCloudAgentShortplayImageQueueReplayReusesJob(t *testing.T) {
 	call := cloudAgentCall{ID: "call-image"}
 	call.Function.Name = "shortplay_asset"
 	call.Function.Arguments = `{"action":"image","assetIds":[1]}`
-	first, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-img2-c1", call, RuntimePolicySetting{}, svc.ShortplayService)
+	first, err := applyCloudAgentShortplayAssetForTest(t, svc, "owner", "sp-img2-c1", call)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := applyCloudAgentShortplayAsset(svc.repo, "owner", "sp-img2-c1", call, RuntimePolicySetting{}, svc.ShortplayService)
+	second, err := applyCloudAgentShortplayAssetForTest(t, svc, "owner", "sp-img2-c1", call)
 	if err != nil {
 		t.Fatal(err)
 	}

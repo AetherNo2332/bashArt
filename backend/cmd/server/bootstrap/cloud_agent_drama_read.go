@@ -66,7 +66,11 @@ func cloudAgentReadTool(repo *repository.Repository, userID string, state *cloud
 		"canvas_list_node_types": bind(cloudAgentReadNodeTypes),
 		"canvas_list_assets":     bind(func(c cloudAgentCall) (any, error) { return cloudAgentReadMediaAssets(svc, repo, userID, state, c) }),
 		"shortplay_list_assets": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentListShortplayAssets(repo, userID, state, c, services...)
+			port, err := agentBusinessRead(svc, repo)
+			if err != nil {
+				return nil, err
+			}
+			return cloudAgentListShortplayAssets(port, userID, state, c)
 		}),
 		"canvas_read_content": bind(func(c cloudAgentCall) (any, error) {
 			return canvasRuleResult(canvasruntime.ContentRead(repo, userID, state.Request.CanvasID, c, canvasReadProjection()))

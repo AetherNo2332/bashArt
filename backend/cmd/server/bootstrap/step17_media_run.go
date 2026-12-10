@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"strings"
 	"sync"
 	"time"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -387,4 +388,68 @@ func (s *Host) stepCloudAgentMediaBatch(ctx context.Context, userID, runID strin
 		return false, mediaflow.ErrUnavailable
 	}
 	return s.AgentMedia.StepBatch(ctx, userID, runID)
+}
+
+type cloudAgentSelection = mediaflow.Selection
+
+type CloudAgentMediaSettings = mediaflow.CloudAgentMediaSettings
+
+func (s *Host) updateCloudAgentMediaApproval(runtime *mediaflow.Runtime, run *model.CloudAgentExecution, state *cloudAgentRuntime, settings CloudAgentMediaSettings) error {
+	if s == nil || runtime == nil {
+		return mediaflow.ErrUnavailable
+	}
+	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
+	if err != nil {
+		return err
+	}
+	commit, err := runtime.EditBoundApproval(snapshot, mediaflow.CloudAgentMediaSettings(settings))
+	if err != nil {
+		return err
+	}
+	return cloudAgentApplyCheckpointChanges(state, commit.Changes)
+}
+
+var cloudAgentModelSelectionDescription = cloudAgentToolText("model_selection")
+
+var cloudAgentModelSelectionProvided = logicalmodel.SelectionProvided
+
+func (s *Host) applyCloudAgentProjectDefaultModel(run *model.CloudAgentExecution, state *cloudAgentRuntime, raw string, a *cloudAgentMediaArgs) (bool, error) {
+	if s == nil || run == nil || state == nil || a == nil {
+		return false, mediaflow.ErrUnavailable
+	}
+	if cloudAgentModelSelectionProvided(raw) {
+		return false, nil
+	}
+	if s.AgentMedia == nil {
+		return false, mediaflow.ErrUnavailable
+	}
+	args, err := cloudAgentMediaDomainArgs(*a)
+	if err != nil {
+		return false, err
+	}
+	args.Mode = strings.ToLower(strings.TrimSpace(args.Mode))
+	next, used, err := s.AgentMedia.ProjectDefault(mediaflow.Run{Identity: mediaflow.Identity{UserID: run.UserID, RunID: run.ID}, CanvasID: state.Request.CanvasID}, raw, args)
+	if err != nil {
+		return false, err
+	}
+	return used, cloudAgentMediaAdoptDomainArgs(a, next)
+}
+
+func (s *Host) validateCloudAgentModelSelection(userID, raw string, a *cloudAgentMediaArgs, flags ...bool) error {
+	if a == nil {
+		return mediaflow.ErrUnavailable
+	}
+	args, err := cloudAgentMediaDomainArgs(*a)
+	if err != nil {
+		return err
+	}
+	var runtime *mediaflow.Runtime
+	if s != nil {
+		runtime = s.AgentMedia
+	}
+	next, err := runtime.ValidateSelection(userID, raw, args, len(flags) > 0 && flags[0])
+	if err != nil {
+		return err
+	}
+	return cloudAgentMediaAdoptDomainArgs(a, next)
 }

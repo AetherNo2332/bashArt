@@ -87,8 +87,12 @@ func (s *Host) decideCloudAgentApproval(userID, id, approvalID, parentID, decisi
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 	return s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+		runtime, err := s.AgentMediaForStore(repo)
+		if err != nil {
+			return err
+		}
 		return runops.ApplyApprovalDecision(request, runops.DecisionCommit{
-			Settings: func() error { return s.updateCloudAgentMediaApproval(repo, run, &state, *settings) },
+			Settings: func() error { return s.updateCloudAgentMediaApproval(runtime, run, &state, *settings) },
 			Read:     func() (json.RawMessage, error) { return json.Marshal(&state) },
 			Apply:    func(changes []checkpointpatch.Change) error { return cloudAgentApplyCheckpointChanges(&state, changes) },
 			Status: func(status string) {

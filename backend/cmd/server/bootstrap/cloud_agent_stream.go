@@ -17,6 +17,7 @@ import (
 	agentstream "yingce/backend/internal/agent/stream"
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/analytics"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/generation"
@@ -522,3 +523,56 @@ func cloudAgentReadTask(repo *repository.Repository, userID string, state *cloud
 		return runops.Scope{Type: current.Type, ID: current.ID}, err
 	}))
 }
+
+const cloudAgentMaxEmptyOutputNudges = agentruntime.MaxEmptyOutputNudges
+
+func cloudAgentFailureFacts(task *model.Task) agentruntime.TaskFailure {
+	if task == nil {
+		return agentruntime.TaskFailure{}
+	}
+	return agentruntime.TaskFailure{ID: task.ID, Status: string(task.Status), Operation: task.Operation, Error: task.Error}
+}
+
+// cloudAgentEmptyModelOutput 判断模型任务是不是「上游成功、但正文与工具调用都为空」。
+// 开思考时偶发只流 reasoning、可见正文和工具调用都空，解析层会归为「没有返回内容」。
+func cloudAgentEmptyModelOutput(task *model.Task) bool {
+	return task != nil && agentruntime.EmptyModelOutput(cloudAgentFailureFacts(task))
+}
+
+// cloudAgentStreamStalled 判断模型步是不是被中转在流中途掐断：中转以 200 开流，模型在生成长工具参数时
+// 长时间没有输出，中转超过空闲时限后在流内回一条错误。请求已发出且无工具调用落地，重发同一步是安全的。
+func cloudAgentStreamStalled(task *model.Task) bool {
+	return task != nil && agentruntime.StreamStalled(cloudAgentFailureFacts(task))
+}
+func cloudAgentApplyOutputRecovery(runID string, state *cloudAgentRuntime, kind string) {
+	_ = cloudAgentApplyRecovery(runID, state, agentruntime.RecoveryRequest{Kind: kind})
+}
+func (s *Host) correctCloudAgentEmptyOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
+	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+		cloudAgentApplyOutputRecovery(run.ID, state, "empty_output")
+		return cloudAgentSave(current, state)
+	})
+}
+func cloudAgentToolCallSummary(call cloudAgentCall) string {
+	var args struct {
+		Summary string `json:"summary"`
+	}
+	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &args); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(args.Summary)
+}
+func cloudAgentFailBlockedCompletion(current *model.CloudAgentExecution, state *cloudAgentRuntime, runID string, block cloudAgentCompletionBlock) error {
+	message := cloudAgentCompletionExhaustedMessage(block)
+	current.Status = "failed"
+	current.FailureMessage = kernel.TruncateRunes(message, 1000)
+	cloudAgentDropInterjections(runID, "本轮已结束："+kernel.TruncateRunes(message, 120), state)
+	state.event(runID, "run_failed", map[string]any{
+		"text": message, "reason": cloudAgentCompletionBlockedReason,
+		"blockers": block.Blockers, "attempts": block.Attempt,
+	})
+	return cloudAgentSave(current, state)
+}
+
+var cloudAgentSafeUserMessage = canvasruntime.CloudAgentSafeUserMessage
+var cloudAgentModelFailure = canvasruntime.CloudAgentModelFailure

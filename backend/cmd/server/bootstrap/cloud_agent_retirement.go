@@ -8,6 +8,7 @@ import (
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/canvas/layout"
 	"yingce/backend/internal/logicalmodel"
 	projectagent "yingce/backend/internal/project/agentadapter"
@@ -483,4 +484,54 @@ func cloudAgentDescribeImageBatch(state *cloudAgentRuntime, receipt map[string]a
 	}
 	host := &cloudAgentBatchDescription{cloudAgentInspectionProjection: cloudAgentInspectionProjection{inspections: state.PendingImageInspections}, receipt: receipt}
 	mediaflow.DescribeInspectionBatch(host)
+}
+
+func (s *Host) issueCloudAgentSelectionID(userID string, selection cloudAgentSelection) (string, error) {
+	key, err := s.SettingsEncryptionKey()
+	if err != nil {
+		return "", err
+	}
+	return logicalmodel.IssueSelectionToken(userID, selection.ChannelModelID, key)
+}
+
+func (s *Host) resolveCloudAgentSelectionID(userID, token string, runtime ...*mediaflow.Runtime) (cloudAgentSelection, error) {
+	r, err := s.cloudAgentSelectionRuntime(runtime...)
+	if err != nil {
+		return cloudAgentSelection{}, err
+	}
+	selection, err := r.ResolveSelection(userID, token)
+	return selection, err
+}
+
+func (s *Host) cloudAgentSelectionRuntime(runtime ...*mediaflow.Runtime) (*mediaflow.Runtime, error) {
+	if s == nil {
+		return nil, mediaflow.ErrUnavailable
+	}
+	if len(runtime) > 0 && runtime[0] != nil {
+		return runtime[0], nil
+	}
+	if s.AgentMedia == nil {
+		return nil, mediaflow.ErrUnavailable
+	}
+	return s.AgentMedia, nil
+}
+
+func (s *Host) ResolveAgentCanvasSplitSelection(userID, token string) (runops.SplitSelection, error) {
+	runtime, err := s.cloudAgentSelectionRuntime()
+	if err != nil {
+		return runops.SplitSelection{}, err
+	}
+	selection, err := runtime.ResolveSelection(userID, token)
+	if err != nil {
+		return runops.SplitSelection{}, err
+	}
+	return runops.SplitSelection{LogicalModelID: selection.LogicalModelID, ChannelID: selection.ChannelID, ModelKey: selection.ChannelModelKey}, nil
+}
+
+func (s *Host) signCloudAgentSelection(payload string) (string, error) {
+	key, err := s.SettingsEncryptionKey()
+	if err != nil {
+		return "", err
+	}
+	return logicalmodel.SignSelectionPayload(payload, key), nil
 }

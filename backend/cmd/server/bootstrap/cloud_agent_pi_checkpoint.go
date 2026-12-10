@@ -223,9 +223,15 @@ func (s *Host) piCheckpointSessionEntries(userID, runID string, run *model.Cloud
 	return rows, nil
 }
 
+type cloudAgentPiCheckpointStore interface {
+	cloudAgentPiTaskStore
+	AppendCloudAgentPiSessionEntries(userID, conversationID, runID string, expectedRevision int64, activeLeafID string, entries []model.CloudAgentPiEntry) (int64, error)
+	APICallLogUsageForTask(userID, taskID string) (model.ApiCallLog, bool, error)
+}
+
 // piCommitMessageCheckpoint runs inside MutateCloudAgent. A retry of a stored
 // sequence is only re-verified; a new sequence updates state and appends.
-func (s *Host) piCommitMessageCheckpoint(repo *repository.Repository, current *model.CloudAgentExecution, commit *piCheckpointCommit) error {
+func (s *Host) piCommitMessageCheckpoint(store cloudAgentPiCheckpointStore, current *model.CloudAgentExecution, commit *piCheckpointCommit) error {
 	records := make([]pi.CheckpointRecord, 0, len(current.Transcript))
 	for _, record := range current.Transcript {
 		if record.Kind == cloudAgentMessageKindPi {
@@ -240,7 +246,7 @@ func (s *Host) piCommitMessageCheckpoint(repo *repository.Repository, current *m
 			if err != nil {
 				return err
 			}
-			return s.piApplyCheckpointToState(repo, current, &state, commit)
+			return s.piApplyCheckpointToState(store, current, &state, commit)
 		},
 		AcknowledgeInterjections: func() error {
 			if len(commit.input.InterjectionIDs) == 0 {
@@ -253,7 +259,7 @@ func (s *Host) piCommitMessageCheckpoint(repo *repository.Repository, current *m
 			current.Transcript = append(current.Transcript, model.CloudAgentMessageRecord{RunID: commit.runID, UserID: commit.userID, Kind: cloudAgentMessageKindPi, Sequence: commit.input.Sequence, MessageJSON: string(commit.input.Message)})
 			current.MessageCount = len(current.Transcript)
 		},
-		Publish: func() error { return piPublishCheckpointMessages(current, &state, commit) }, AppendSession: func() error { return piAppendCheckpointSession(repo, current, commit) },
+		Publish: func() error { return piPublishCheckpointMessages(current, &state, commit) }, AppendSession: func() error { return piAppendCheckpointSession(store, current, commit) },
 		DeliveredInterjections: func() ([]string, error) {
 			decoded, err := cloudAgentDecode(current)
 			return decoded.InterjectionIDs, err
@@ -262,10 +268,10 @@ func (s *Host) piCommitMessageCheckpoint(repo *repository.Repository, current *m
 }
 
 // piAppendCheckpointSession advances the Pi session tree in the same transaction.
-func piAppendCheckpointSession(repo *repository.Repository, current *model.CloudAgentExecution, commit *piCheckpointCommit) error {
+func piAppendCheckpointSession(store cloudAgentPiCheckpointStore, current *model.CloudAgentExecution, commit *piCheckpointCommit) error {
 	input := commit.input
 	if input.SessionRevision > 0 || len(input.SessionEntries) > 0 || input.ActiveLeafID != "" {
-		revision, err := repo.AppendCloudAgentPiSessionEntries(
+		revision, err := store.AppendCloudAgentPiSessionEntries(
 			commit.userID, current.ConversationID, commit.runID, input.SessionRevision, input.ActiveLeafID, commit.sessionEntries,
 		)
 		if err != nil {
@@ -278,7 +284,7 @@ func piAppendCheckpointSession(repo *repository.Repository, current *model.Cloud
 
 // piApplyCheckpointToState updates run state for a new checkpoint before its
 // transcript row is appended.
-func (s *Host) piApplyCheckpointToState(repo *repository.Repository, current *model.CloudAgentExecution, state *cloudAgentRuntime, commit *piCheckpointCommit) error {
+func (s *Host) piApplyCheckpointToState(store cloudAgentPiCheckpointStore, current *model.CloudAgentExecution, state *cloudAgentRuntime, commit *piCheckpointCommit) error {
 	return pi.ApplyCheckpoint(commit.input, commit.message, state.SkillRuntimeMode == cloudAgentSkillRuntimeNative, pi.CheckpointApplyPorts{
 		RecoverOverflow: func() error {
 			checkpoint, err := piStateCheckpoint(state)
@@ -286,7 +292,7 @@ func (s *Host) piApplyCheckpointToState(repo *repository.Repository, current *mo
 				return err
 			}
 			next, err := pi.RecoverOverflowCheckpoint(checkpoint, func(id string) (pi.NativeTask, string, error) {
-				task, err := repo.TaskForUser(commit.userID, id)
+				task, err := store.TaskForUser(commit.userID, id)
 				if err != nil {
 					return pi.NativeTask{}, "", err
 				}
@@ -297,16 +303,16 @@ func (s *Host) piApplyCheckpointToState(repo *repository.Repository, current *mo
 			}
 			return piAdoptCheckpoint(next, piCheckpointTarget("activeTaskId", &state.ActiveTaskID), piCheckpointTarget("piModelStepFingerprint", &state.PiModelStepFingerprint))
 		},
-		SettleRejected: func() { piSettleLocallyRejectedTool(current, state, commit.input.Message) }, NativeSkillRead: func() error { return s.piCheckpointNativeSkillRead(repo, current, state, commit) }, ModelTaskOutput: func() error { return s.piCheckpointModelTaskOutput(repo, state, commit) },
+		SettleRejected: func() { piSettleLocallyRejectedTool(current, state, commit.input.Message) }, NativeSkillRead: func() error { return s.piCheckpointNativeSkillRead(store, current, state, commit) }, ModelTaskOutput: func() error { return s.piCheckpointModelTaskOutput(store, state, commit) },
 	})
 }
 
 // piCheckpointNativeSkillRead validates a native Skill read result and records
 // its success or failure event.
-func (s *Host) piCheckpointNativeSkillRead(repo *repository.Repository, current *model.CloudAgentExecution, state *cloudAgentRuntime, commit *piCheckpointCommit) error {
+func (s *Host) piCheckpointNativeSkillRead(store cloudAgentPiCheckpointStore, current *model.CloudAgentExecution, state *cloudAgentRuntime, commit *piCheckpointCommit) error {
 	return pi.CheckpointNativeRead(commit.input.Message, pi.NativeReadResultPorts{
 		Validate: func(result pi.NativeReadResult) error {
-			return s.validatePiNativeRawRead(repo, commit.userID, state, current.Transcript, result.ToolCallID, result.IsError)
+			return s.validatePiNativeRawRead(store, commit.userID, state, current.Transcript, result.ToolCallID, result.IsError)
 		},
 		Resolve: func(callID string, require bool) (pi.NativeReadSelection, error) {
 			return pi.NativeReadCheckpointCall(pi.Messages(current.Transcript), callID, func(raw json.RawMessage) (pi.NativeReadSelection, error) {
@@ -328,10 +334,10 @@ func (s *Host) piCheckpointNativeSkillRead(repo *repository.Repository, current 
 
 // piCheckpointModelTaskOutput binds the assistant checkpoint to its succeeded
 // model task and decides whether the process text is published.
-func (s *Host) piCheckpointModelTaskOutput(repo *repository.Repository, state *cloudAgentRuntime, commit *piCheckpointCommit) error {
+func (s *Host) piCheckpointModelTaskOutput(store cloudAgentPiCheckpointStore, state *cloudAgentRuntime, commit *piCheckpointCommit) error {
 	publish, err := pi.ApplyModelCheckpoint(commit.input, pi.CheckpointModelFacts{ActiveTaskID: state.ActiveTaskID, Role: commit.message.Role, Step: state.Step}, pi.CheckpointModelPorts{
 		Read: func(id string) (pi.NativeTask, error) {
-			task, err := repo.TaskForUser(commit.userID, id)
+			task, err := store.TaskForUser(commit.userID, id)
 			if err != nil {
 				return pi.NativeTask{}, err
 			}
@@ -341,7 +347,7 @@ func (s *Host) piCheckpointModelTaskOutput(repo *repository.Repository, state *c
 		StopEvent: func(stop pi.CheckpointModelStop) {
 			state.event(commit.runID, "model_step_stop", cloudAgentStopReasonPayload(stop.Step, stop.TaskID, stop.Reason, stop.Kind, stop.Disposition, cloudAgentStepStopFacts{TerminalEventSeen: stop.TerminalEventSeen, StopReasonPresent: stop.StopReasonPresent, StreamDoneSeen: stop.StreamDoneSeen}, stop.TextBytes, stop.ReasoningBytes, stop.CallCount))
 		},
-		Anchor: func() { s.recordCloudAgentTokenAnchorWithRepository(repo, commit.userID, state) }, Acknowledge: func(taskID, entryID string) {
+		Anchor: func() { s.recordCloudAgentTokenAnchorWithRepository(store, commit.userID, state) }, Acknowledge: func(taskID, entryID string) {
 			state.PiAssistantCheckpointTaskID, state.PiAssistantCheckpointEntryID, state.ActiveTaskID = taskID, entryID, ""
 		},
 	})

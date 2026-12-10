@@ -20,8 +20,6 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-const cloudAgentCompactionRatio = 0.85
-const cloudAgentRequestHardLimitBytes = 192 << 10
 const cloudAgentStepOperation = "cloud_agent_step"
 const cloudAgentStepMaxOutputTokens = platform.DefaultRuntimeAgentStepOutputTokens
 const cloudAgentStepBoostFallbackTokens = 32_768
@@ -93,8 +91,13 @@ func cloudAgentExpireTokenAnchorForRequest(runID string, state *cloudAgentRuntim
 	}
 }
 
+type cloudAgentUsageStore interface {
+	TaskForUser(userID, id string) (*model.Task, error)
+	APICallLogUsageForTask(userID, taskID string) (model.ApiCallLog, bool, error)
+}
+
 type cloudAgentUsageHost struct {
-	repo   *repository.Repository
+	repo   cloudAgentUsageStore
 	userID string
 }
 
@@ -139,7 +142,7 @@ func (h cloudAgentUsagePressure) CompletedRequestPressure(measurement agentrunti
 	}
 	return json.Marshal(cloudAgentContextPressurePayload(pressure, &state))
 }
-func (s *Host) recordCloudAgentTokenAnchorWithRepository(repo *repository.Repository, userID string, state *cloudAgentRuntime) {
+func (s *Host) recordCloudAgentTokenAnchorWithRepository(repo cloudAgentUsageStore, userID string, state *cloudAgentRuntime) {
 	if s == nil || state == nil {
 		return
 	}

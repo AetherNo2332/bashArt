@@ -454,7 +454,11 @@ func (s *Host) ResolveAgentCanvasNodeSelection(tx *repository.Repository, userID
 	if s == nil || tx == nil {
 		return runops.NodeSelection{}, runops.ErrUnavailable
 	}
-	selection, err := s.resolveCloudAgentSelectionID(userID, token, tx)
+	runtime, err := s.AgentMediaForStore(tx)
+	if err != nil {
+		return runops.NodeSelection{}, err
+	}
+	selection, err := s.resolveCloudAgentSelectionID(userID, token, runtime)
 	return runops.NodeSelection{LogicalModelID: selection.LogicalModelID, ChannelModelID: selection.ChannelModelID, ChannelID: selection.ChannelID, ModelKey: selection.ChannelModelKey}, err
 }
 

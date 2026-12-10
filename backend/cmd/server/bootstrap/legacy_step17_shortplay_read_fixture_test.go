@@ -3,9 +3,9 @@ package bootstrap
 import (
 	"encoding/json"
 	"errors"
+	"testing"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/kernel"
-	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
 	shortplaypersist "yingce/backend/internal/shortplay/persistence"
@@ -37,8 +37,13 @@ func shortplayAgentError(err error) error {
 	}
 	return shortplay.HTTPError(err)
 }
-func applyCloudAgentShortplayAsset(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ platform.RuntimePolicySetting, domains ...*shortplay.Service) (any, error) {
-	return (*Host)(nil).applyCloudAgentShortplayAsset(repo, userID, canvasID, call, platform.RuntimePolicySetting{}, domains...)
+func applyCloudAgentShortplayAssetForTest(t *testing.T, s *Host, userID, canvasID string, call cloudAgentCall) (any, error) {
+	t.Helper()
+	port, err := agentBusinessRead(s, s.repo)
+	if err != nil {
+		return nil, err
+	}
+	return applyCloudAgentShortplayAsset(port, userID, canvasID, call)
 }
 
 type cloudAgentShortplayAssetPlan struct{ Preview cloudAgentApprovalPreview }

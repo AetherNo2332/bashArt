@@ -9,11 +9,11 @@ import (
 	agentcapability "yingce/backend/internal/agent/capability"
 	"yingce/backend/internal/agent/pi"
 	agentregistry "yingce/backend/internal/agent/registry"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/repository"
 )
 
 func validatePiToolBatchEnvelope(calls []cloudAgentCall) error {
@@ -41,17 +41,21 @@ func piHasRejectedArgumentState(state *cloudAgentRuntime, index int) bool {
 
 type piNativeReadBlock = pi.NativeReadBlock
 
-func (s *Host) validatePiNativeRawRead(repo *repository.Repository, userID string, state *cloudAgentRuntime, transcript []model.CloudAgentMessageRecord, callID string, isError bool) error {
-	return pi.ValidateNativeRawRead(pi.Messages(transcript), state.PiAssistantCheckpointTaskID, agentTaskProjectID(state.Request), callID, isError, piNativeReadPorts(repo, userID, state))
+type cloudAgentPiTaskStore interface {
+	TaskForUser(userID, id string) (*model.Task, error)
 }
-func piVerifyNativeReadRejection(repo *repository.Repository, userID string, state *cloudAgentRuntime, block piNativeReadBlock, callID string, isError bool) error {
-	return pi.VerifyNativeReadRejection(block, state.PiAssistantCheckpointTaskID, agentTaskProjectID(state.Request), callID, isError, piNativeReadPorts(repo, userID, state))
+
+func (s *Host) validatePiNativeRawRead(store cloudAgentPiTaskStore, userID string, state *cloudAgentRuntime, transcript []model.CloudAgentMessageRecord, callID string, isError bool) error {
+	return pi.ValidateNativeRawRead(pi.Messages(transcript), state.PiAssistantCheckpointTaskID, agentTaskProjectID(state.Request), callID, isError, piNativeReadPorts(store, userID, state))
 }
-func piNativeReadPorts(repo *repository.Repository, userID string, state *cloudAgentRuntime) pi.NativeReadPorts {
+func piVerifyNativeReadRejection(store cloudAgentPiTaskStore, userID string, state *cloudAgentRuntime, block piNativeReadBlock, callID string, isError bool) error {
+	return pi.VerifyNativeReadRejection(block, state.PiAssistantCheckpointTaskID, agentTaskProjectID(state.Request), callID, isError, piNativeReadPorts(store, userID, state))
+}
+func piNativeReadPorts(store cloudAgentPiTaskStore, userID string, state *cloudAgentRuntime) pi.NativeReadPorts {
 	return pi.NativeReadPorts{StrictArguments: cloudAgentStrictArgumentObjectError, Accepted: func(stop string) bool {
 		return cloudAgentStepStopDisposition(state, stop) == cloudAgentStepDispositionAccept
 	}, Task: func(id string) (pi.NativeReadTask, error) {
-		task, err := repo.TaskForUser(userID, id)
+		task, err := store.TaskForUser(userID, id)
 		if err != nil {
 			return pi.NativeReadTask{}, err
 		}
@@ -472,4 +476,123 @@ func cloudAgentPolicyCall(call canvasruntime.Call) cloudAgentCall {
 		ID: call.ID, Type: call.Type, ThoughtSignature: call.ThoughtSignature,
 		Function: call.Function,
 	}
+}
+
+const (
+	cloudAgentCompletionNudgeLimit    = agentruntime.CompletionNudgeLimit
+	cloudAgentCompletionBlockedReason = agentruntime.CompletionBlockedReason
+	cloudAgentCompletionTruncatedKind = agentruntime.CompletionTruncatedKind
+)
+
+type cloudAgentCompletionBlocker = agentruntime.CompletionBlocker
+type cloudAgentCompletionBlock = agentruntime.CompletionBlock
+
+func cloudAgentCompletionFacts(state *cloudAgentRuntime) agentruntime.CompletionFacts {
+	var facts agentruntime.CompletionFacts
+	if state == nil {
+		return facts
+	}
+	facts.PendingImages = state.VisionRequestTail && (len(state.VisionQueue) > 0 || len(state.PendingImageInspections) > 0)
+	for _, item := range state.PendingInterjections {
+		if item.Source != cloudAgentPermissionSource && item.Source != cloudAgentGenerationSource {
+			facts.PendingInterjection = true
+			break
+		}
+	}
+	return facts
+}
+func cloudAgentCompletionBlockers(state *cloudAgentRuntime) []cloudAgentCompletionBlocker {
+	if state == nil {
+		return nil
+	}
+	return agentruntime.CompletionBlockers(cloudAgentCompletionFacts(state))
+}
+func cloudAgentEvaluateCompletion(state *cloudAgentRuntime) cloudAgentCompletionBlock {
+	return agentruntime.EvaluateCompletion(cloudAgentCompletionFacts(state))
+}
+func cloudAgentBlockTruncatedCompletion(block cloudAgentCompletionBlock, stopKind string) cloudAgentCompletionBlock {
+	return agentruntime.BlockTruncatedCompletion(block, cloudAgentStopReasonTruncated(stopKind))
+}
+
+var cloudAgentCompletionHasBlocker = agentruntime.CompletionHasBlocker
+var cloudAgentCompletionBlockerText = agentruntime.CompletionBlockerText
+var cloudAgentCompletionExhaustedMessage = agentruntime.CompletionExhaustedMessage
+
+func cloudAgentNoteCompletionBlocked(state *cloudAgentRuntime, fingerprint string) (int, bool) {
+	value := agentruntime.CompletionNudgeState{Fingerprint: state.CompletionNudgeFingerprint, Attempt: state.CompletionNudgeAttempt, Total: state.CompletionNudges}
+	attempt, exhausted := value.NoteBlocked(fingerprint)
+	state.CompletionNudgeFingerprint, state.CompletionNudgeAttempt, state.CompletionNudges = value.Fingerprint, value.Attempt, value.Total
+	return attempt, exhausted
+}
+func cloudAgentCompletionPayload(block cloudAgentCompletionBlock, text string) map[string]any {
+	return map[string]any{
+		"blockers":    block.Blockers,
+		"attempt":     block.Attempt,
+		"maxAttempts": block.MaxAttempts,
+		"fingerprint": block.Fingerprint,
+		"text":        text,
+	}
+}
+func cloudAgentCompletionBlockedNudge(runID string, state *cloudAgentRuntime, block cloudAgentCompletionBlock) {
+	text := cloudAgentCompletionBlockerText(block) + "；已将阻塞原因返回 Agent。"
+	state.event(runID, "completion_blocked", cloudAgentCompletionPayload(block, text))
+	state.Canonical.Messages = append(state.Canonical.Messages, cloudAgentRuntimeMessage(cloudAgentRuntimeContext{
+		Kind: cloudAgentContextCompletionBlocked, Detail: cloudAgentCompletionBlockerText(block),
+	}))
+}
+func cloudAgentFinishRun(tc *cloudAgentToolCheckpoint, current *model.CloudAgentExecution, call cloudAgentCall) (any, error) {
+	summary, continuation, err := cloudAgentFinishRunArguments(call)
+	if err != nil {
+		return nil, err
+	}
+	if continuation != nil {
+		if tc.repo == nil || current == nil {
+			return nil, cloudAgentFieldError("continuation", "unavailable", "当前运行无法登记生成续接")
+		}
+		batch, lookupErr := tc.repo.AgentGenerationBatchBySourceRun(current.UserID, current.ID)
+		if lookupErr != nil || batch.ExpectedTasks == 0 {
+			return nil, cloudAgentFieldError("continuation", "no_generation_batch", "本轮没有成功提交的生成任务，不能登记 all_generations_terminal 续接")
+		}
+		if batch.Status == model.AgentGenerationBatchDetached {
+			return nil, cloudAgentFieldError("continuation", "detached", "本轮生成批次已结束且未登记续接")
+		}
+		// 续接提示词由后端拼装，必须与运行提示词共用同一长度预算；否则指令合法
+		// 但拼装后必然 400，source run 已 completed，内部项只能被停派。
+		if limit := generationContinuationInstructionLimit(batch.ExpectedTasks); runeCount(continuation.Instruction) > limit {
+			return nil, cloudAgentFieldError("continuation.instruction", "too_long",
+				fmt.Sprintf("continuation.instruction 过长：本批次 %d 个任务最多 %d 字（续接提示词与运行提示词共用 %d 字上限）", batch.ExpectedTasks, limit, cloudAgentPromptMaxRunes))
+		}
+		tc.finishBatch = batch
+	}
+	tc.finishContinuation = continuation
+	state := tc.state
+	transition := agentruntime.PlanFinishRequest(agentruntime.CompletionNudgeState{Fingerprint: state.CompletionNudgeFingerprint, Attempt: state.CompletionNudgeAttempt, Total: state.CompletionNudges}, agentruntime.FinishRequest{Summary: summary, AlreadyRequested: cloudAgentFinishRunAlreadyRequested(state), Facts: cloudAgentCompletionFacts(state)})
+	state.CompletionNudgeFingerprint, state.CompletionNudgeAttempt, state.CompletionNudges = transition.Next.Fingerprint, transition.Next.Attempt, transition.Next.Total
+	if transition.Event != nil {
+		payload := contextMetricResult(json.Marshal(transition.Event))
+		payload["blockers"] = transition.Event.Blockers
+		state.event(current.ID, "completion_blocked", payload)
+	}
+	result := contextMetricResult(json.Marshal(transition.Receipt))
+	// Preserve the legacy in-process blocker slice consumed before wire encoding.
+	if len(transition.Receipt.Blockers) > 0 {
+		result["blockers"] = transition.Receipt.Blockers
+	}
+	return result, nil
+}
+func cloudAgentCompleteByFinishRun(current *model.CloudAgentExecution, state *cloudAgentRuntime, runID string, call cloudAgentCall, result any) error {
+	summary := cloudAgentToolCallSummary(call)
+	if receipt, ok := result.(map[string]any); ok {
+		receipt["runId"], receipt["finalMessageId"] = runID, call.ID
+		receipt["committed"], receipt["terminalStatus"] = true, "completed"
+	}
+	cloudAgentRecordToolResult(current, state, call, result, nil)
+	// 同批剩下的调用与"纯文本收尾"的路径一样收成回执：本轮已经结束，它们不会被执行。
+	skipRemainingCloudAgentCalls(runID, state)
+	if summary != "" {
+		state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{"role": "assistant", "content": summary})
+		state.event(runID, "assistant_message", map[string]any{"messageId": call.ID, "text": summary, "final": true, "via": "finish_run"})
+	}
+	current.Status = "completed"
+	return cloudAgentSave(current, state)
 }

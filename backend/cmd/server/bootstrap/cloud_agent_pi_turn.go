@@ -555,7 +555,11 @@ func runCloudAgentCanvasWriteTool(tc *cloudAgentToolCheckpoint, repo *repository
 			return canvasWriteJSON(applyCloudAgentCharacterCreate(s, repo, run.UserID, state.Request.CanvasID, c, policy, cloudAgentCanvasEventRecorder(run.ID, state)))
 		},
 		asset: func(c cloudAgentCall) (json.RawMessage, error) {
-			return canvasWriteJSON(s.applyCloudAgentShortplayAsset(repo, run.UserID, state.Request.CanvasID, c, policy, shortplayDomainFromServices(services...)))
+			port, err := agentBusinessRead(s, repo)
+			if err != nil {
+				return nil, err
+			}
+			return canvasWriteJSON(applyCloudAgentShortplayAsset(port, run.UserID, state.Request.CanvasID, c))
 		},
 		facade: func(c cloudAgentCall) (json.RawMessage, *commandplan.PlanState, error) {
 			if s == nil {

@@ -10,7 +10,6 @@ import (
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
-	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
 )
@@ -237,7 +236,7 @@ type piCompactionCommit struct {
 // piCommitCompactionInState runs inside the checkpoint transaction: it checks
 // the entry against the server source, appends it to the Pi session and
 // applies the checkpoint to the run.
-func piCommitCompactionInState(current *model.CloudAgentExecution, repo *repository.Repository, commit piCompactionCommit) error {
+func piCommitCompactionInState(current *model.CloudAgentExecution, store cloudAgentPiCompactionStore, commit piCompactionCommit) error {
 	state, err := cloudAgentDecode(current)
 	if err != nil {
 		return err
@@ -247,7 +246,7 @@ func piCommitCompactionInState(current *model.CloudAgentExecution, repo *reposit
 			return piCompactionCommitExpected(&state, entry)
 		},
 		Session: func() (pi.CompactionSession, error) {
-			session, _, err := repo.CloudAgentPiSession(commit.userID, current.ConversationID)
+			session, _, err := store.CloudAgentPiSession(commit.userID, current.ConversationID)
 			if err != nil {
 				return pi.CompactionSession{}, err
 			}
@@ -255,7 +254,7 @@ func piCommitCompactionInState(current *model.CloudAgentExecution, repo *reposit
 		},
 		Append: func(session pi.CompactionSession, entry pi.CompactionCommitEntry) (int64, error) {
 			row := model.CloudAgentPiEntry{SessionID: session.ID, EntryID: entry.ID, ParentID: *entry.ParentID, UserID: commit.userID, RunID: commit.runID, EntryJSON: string(commit.input.Entry)}
-			return repo.AppendCloudAgentPiSessionEntries(commit.userID, current.ConversationID, commit.runID, commit.input.SessionRevision, entry.ID, []model.CloudAgentPiEntry{row})
+			return store.AppendCloudAgentPiSessionEntries(commit.userID, current.ConversationID, commit.runID, commit.input.SessionRevision, entry.ID, []model.CloudAgentPiEntry{row})
 		},
 		Apply: func(checkpoint agentcontext.Checkpoint, mode, reason string) error {
 			return applyCloudAgentContextCheckpoint(commit.runID, current, &state, checkpoint, mode, reason, false)
@@ -294,15 +293,19 @@ func cloudAgentPiCompactionEntryForOperation(entries []model.CloudAgentPiEntry, 
 
 // Shared checkpoint and wire conversion; rules and IO execute in their owners.
 
+type cloudAgentPiCompactionStore interface {
+	CloudAgentPiSession(userID, conversationID string) (*model.CloudAgentPiSession, []model.CloudAgentPiEntry, error)
+	AppendCloudAgentPiSessionEntries(userID, conversationID, runID string, expectedRevision int64, activeLeafID string, entries []model.CloudAgentPiEntry) (int64, error)
+}
+
 type shortplayAgentAsset = shortplay.AgentAsset
 
-func cloudAgentListShortplayAssets(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Host) (any, error) {
+func cloudAgentListShortplayAssets(port runops.BusinessReadPort, userID string, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
+	if port == nil {
+		return nil, runops.ErrUnavailable
+	}
 	if state == nil || strings.TrimSpace(state.Request.CanvasID) == "" {
 		return nil, kernel.BadAuthRequest("短剧资产工具需要当前画布")
-	}
-	port, err := agentBusinessRead(firstService(services...), repo)
-	if err != nil {
-		return nil, err
 	}
 	raw, err := port.ListShortplayAssets(userID, state.Request.CanvasID, call.Function.Arguments)
 	if err != nil {
@@ -321,10 +324,9 @@ func cloudAgentListShortplayAssets(repo *repository.Repository, userID string, s
 	result["assets"] = fields.Assets
 	return result, nil
 }
-func (s *Host) applyCloudAgentShortplayAsset(repo *repository.Repository, userID, canvasID string, call cloudAgentCall, _ platform.RuntimePolicySetting, _ ...*shortplay.Service) (any, error) {
-	port, err := agentBusinessRead(s, repo)
-	if err != nil {
-		return nil, err
+func applyCloudAgentShortplayAsset(port runops.BusinessReadPort, userID, canvasID string, call cloudAgentCall) (any, error) {
+	if port == nil {
+		return nil, runops.ErrUnavailable
 	}
 	raw, err := port.ApplyShortplayAsset(userID, canvasID, call.Function.Arguments)
 	if err != nil {
@@ -354,10 +356,4 @@ func (s *Host) cloudAgentShortplayCanvas(userID string, canvas *model.CanvasProj
 		return false
 	}
 	return s.ShortplayService.CanvasIsShortplay(userID, canvas)
-}
-func shortplayDomainFromServices(services ...*Host) *shortplay.Service {
-	if len(services) == 0 || services[0] == nil {
-		return nil
-	}
-	return services[0].ShortplayService
 }

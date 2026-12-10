@@ -8,6 +8,7 @@ import (
 	"yingce/backend/internal/agent/checkpointpatch"
 	"yingce/backend/internal/agent/pi"
 	agentprewarm "yingce/backend/internal/agent/prewarm"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	agentscheduler "yingce/backend/internal/agent/scheduler"
 	"yingce/backend/internal/agent/sessiontools"
 	"yingce/backend/internal/canvas"
@@ -565,4 +566,33 @@ func receiptToApp(receipt execute.Receipt, program *cloudAgentCanvasProgram) (an
 		panic(err)
 	}
 	return value, outcomes
+}
+
+type cloudAgentFinishRunContinuation = agentruntime.FinishContinuation
+
+func cloudAgentFinishRunAlreadyRequested(state *cloudAgentRuntime) bool {
+	if state == nil {
+		return false
+	}
+	limit := min(state.CallIndex, len(state.Calls))
+	for _, call := range state.Calls[:max(0, limit)] {
+		if call.Function.Name == "finish_run" {
+			return true
+		}
+	}
+	return false
+}
+func cloudAgentFinishRunArguments(call cloudAgentCall) (string, *cloudAgentFinishRunContinuation, error) {
+	return agentruntime.FinishRunArguments(call.Function.Arguments, cloudAgentMaxOutputBytes)
+}
+func cloudAgentFinishRunAccepted(result any) bool {
+	detail, ok := result.(map[string]any)
+	if !ok {
+		return false
+	}
+	return detail["completionBlocked"] != true
+}
+func cloudAgentFinishRunExhausted(result any) bool {
+	detail, ok := result.(map[string]any)
+	return ok && detail["exhausted"] == true
 }
