@@ -57,6 +57,12 @@
 - **规则下沉**：将 35 个 `cloud_agent_*` 中的状态机、上下文裁剪、错误映射、JSON 编解码迁入对应域包（严守 **O3：`internal/agent` 零 `business_domain` 依赖**）。
 - **薄适配器留守**：`cmd/server` 仅保留参照 `cmd/server/ark_store.go` 范式的几十行级 repo 适配器实现。
 
+### 2.1 执行进展（2026-12-11）
+
+- B2 的 17 个候选已全部迁出；`cmd/server/bootstrap` 降至 **174 个生产文件 / 32,584 行 / Host 418 方法 / 678 条 composition allowance**。
+- 最后三批：preflight（prewarm/read/node models → `runops`，preflight execution → `mediaflow`，纯 codec → `creationplatform/application`）、usage_anchor（usage store/events → `agent/runtime`，generation batch → `sessiontask`，canvas read → `runops`）、output_recovery（runtime context → `canvasruntime`，read projection → `readprojection`，director/stop/lease → `runops`，recovery ports → `runlife`）。
+- 剩余 B3 目标：销毁 `Host`、把 14 个未入映射的 step 生产文件与 68 个 step 标识符按职责合并/重命名；完整业务回归、`P2-B1-VERIFY` 与已知测试债仍待收敛。
+
 ### 阶段 B3：销毁 `type Host struct`，按域拆散 `step14–17_*`
 - **取消 `Host` 聚合**：将 `host_0.go` 中 50+ 个域实例字段拆成彼此独立的领域装配单元（`composeAgentRuntime`、`composeCanvasRuntime`、`composeTaskRuntime`、`composeEcommerceRuntime`、`composeChannelModel` 等），彼此仅通过窄端口接口传递能力，彻底删除 `type Host struct` 与 `NewHost()`。
 - **合并并重命名 `step13–17_*`**：将 139 个按流水号命名的适配器按真实领域职责合并归位，删除纯粹因中转 `*Host` 而存在的薄包装，不再保留 `stepXX_*` 文件名。

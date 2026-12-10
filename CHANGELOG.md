@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## v1.8.3(d73f464)
+
+- B2 收口：删除最后 3 个候选 `cloud_agent_preflight.go`（270 行）、`cloud_agent_usage_anchor.go`（606 行）、`cloud_agent_output_recovery.go`（547 行），17/17 候选全部迁出；组合根净降至 174 文件 / 32,584 行 / Host 418 方法 / 678 条 composition allowance。
+- 域归位：prewarm/compiled read/node models/canvas read 归 `runops`，preflight execution 归 `mediaflow`，usage store/events 归 `agent/runtime`，generation batch 归 `sessiontask`，runtime context 归 `canvasruntime`，read projection 归 `readprojection`，stop/director/lease 归 `runops`，recovery ports 归 `runlife`；新增 test-only shims，不新增 bootstrap 生产文件。
+- 行为约束保留：租约快照/恢复、director 审批端口、生成终态 fast path、画布读取 media_versions 分支与 wire JSON 键；`handler.AgentApprovalPort` 由 `cmd/server` 适配器继续满足。
+- 测试：build/vet、目标域测试与测试包编译通过；完整 bootstrap 仍有 9 个既有失败（已在 pristine HEAD 复现），业务全量回归未跑。
+- 未完成：14 个未入映射的 step 生产文件、68 个 step 标识符待第二版映射；`P2-B1-VERIFY`、AskUserForm/PlanUpdate、B3a shortplay 用例未关闭。
+
 ## v1.8.3(88b603e)
 
 - 受控语义重命名守卫落地：G5 新增 `renames` 文件路径证据，composition 新增 `moves` 债务 ID 转移；两者都按一次性消费处理，要求旧路径/旧 ID 删除、目标非 step、映射唯一不可重放、文件数与总行数不增长、等价额度 max 不增。
