@@ -33,7 +33,7 @@ func TestCachedTextReplayIsolatesUsersCursorsAndCopies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc, err := newStep16TextReplay(repository.New(db), replayTestEffects())
+	svc, err := newTextReplay(repository.New(db), replayTestEffects())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestReplayAppendChecksOwnershipBeforeContentAndPreservesStoreErrors(t *test
 	if err := db.Create(&model.Task{ID: "task", UserID: "user", Type: "canvas_text", Status: model.TaskStatusTextReplay}).Error; err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := newStep16TextReplay(repository.New(db), replayTestEffects())
+	runtime, err := newTextReplay(repository.New(db), replayTestEffects())
 	if err != nil {
 		t.Fatal(err)
 	}

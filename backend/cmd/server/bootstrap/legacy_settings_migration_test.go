@@ -106,7 +106,7 @@ func TestSettingsConsumersRejectMissingSecretHost(t *testing.T) {
 	for _, host := range []interface {
 		EncryptSecret(string) (string, error)
 		DecryptSecret(string) (string, error)
-	}{authHost{}, legacyFixtureStep15CanvasHost{}} {
+	}{legacyAuthHost{}, legacyFixtureStep15CanvasHost{}} {
 		if value, err := host.EncryptSecret("private-key"); err == nil || value != "" {
 			t.Fatal("missing host returned unprotected secret")
 		}
@@ -114,7 +114,7 @@ func TestSettingsConsumersRejectMissingSecretHost(t *testing.T) {
 			t.Fatal("missing host returned plaintext")
 		}
 	}
-	if key, err := (authHost{}).SettingsEncryptionKey(); err == nil || key != nil {
+	if key, err := (legacyAuthHost{}).SettingsEncryptionKey(); err == nil || key != nil {
 		t.Fatal("missing auth host returned key success")
 	}
 }

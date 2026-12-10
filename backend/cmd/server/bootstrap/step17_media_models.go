@@ -35,9 +35,9 @@ func (h *step17MediaModels) access(userID string, system bool) (*logicalmodel.Ac
 	var snapshot *modelaccess.GroupAccess
 	var err error
 	if system {
-		snapshot, err = modelaccess.SystemAccessFromStore(step16GroupStore{h.repo})
+		snapshot, err = modelaccess.SystemAccessFromStore(groupStore{h.repo})
 	} else {
-		snapshot, err = modelaccess.UserAccessFromStore(step16GroupStore{h.repo}, userID)
+		snapshot, err = modelaccess.UserAccessFromStore(groupStore{h.repo}, userID)
 	}
 	if err != nil {
 		return nil, err

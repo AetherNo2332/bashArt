@@ -27,7 +27,7 @@ func composeModelRuntime(repo *repository.Repository, svc *Host) error {
 	}
 	svc.ModelRuntime = runtime
 	svc.ModelRuntimeForStore = func(tx *repository.Repository) (*logicalmodel.Runtime, error) {
-		return newStep16TransactionModelRuntime(tx, deps)
+		return newTransactionModelRuntime(tx, deps)
 	}
 	return nil
 }
@@ -59,7 +59,7 @@ func modelDependencies(repo *repository.Repository, svc *Host) logicalmodel.Runt
 			return channeladmin.NewAdminAuditEvent(actor, action, kind, id, summary, raw)
 		},
 		CreateDirectAttempt: func(t *model.Task) (*model.RouteAttempt, error) {
-			return taskapp.CreateDirectAttempt(step16TaskStore{Repository: repo}, t)
+			return taskapp.CreateDirectAttempt(taskStore{Repository: repo}, t)
 		}, FailureFacts: step16TaskRouteFailureFacts,
 	}
 }

@@ -43,7 +43,7 @@ func (d *canvasSubmitter) Prepare(ctx context.Context, p identity.Principal, req
 	}
 	ids := correlation.IDsFrom(ctx)
 	wire.TraceID, wire.RequestID = ids.TraceID, ids.RequestID
-	ports := step16CreationTasks{svc: d.svc, Runtime: func() *taskapp.Runtime { return d.svc.TaskApplication }}
+	ports := creationTasks{svc: d.svc, Runtime: func() *taskapp.Runtime { return d.svc.TaskApplication }}
 	prepared, err := ports.PrepareCreationTask(p.OwnerID, wire, d.admission, req.CanvasID)
 	if err != nil {
 		return tasks.PreparedTask{}, err

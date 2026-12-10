@@ -28,7 +28,7 @@ func (h *step17CanvasHost) commandValidation(ctx context.Context, tx *repository
 	if runtime == nil {
 		return v, logicalmodel.ErrRuntimeUnavailable
 	}
-	snapshot, err := modelaccess.SystemAccessFromStore(step16GroupStore{store})
+	snapshot, err := modelaccess.SystemAccessFromStore(groupStore{store})
 	if err != nil {
 		return v, err
 	}

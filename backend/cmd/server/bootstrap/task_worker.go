@@ -1,0 +1,142 @@
+package bootstrap
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+	"yingce/backend/internal/generation"
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
+	"yingce/backend/internal/repository"
+	taskapp "yingce/backend/internal/task/application"
+	workflowtools "yingce/backend/internal/tools/workflow"
+)
+
+type taskWorkerStore struct{ *repository.Repository }
+
+func (s taskWorkerStore) ClaimNextTask(ctx context.Context, owner string, d time.Duration) (*model.Task, error) {
+	return s.Repository.WithContext(ctx).ClaimNextTask(owner, d)
+}
+func (s taskWorkerStore) RenewTaskLease(ctx context.Context, id, owner string, d time.Duration) error {
+	return s.Repository.WithContext(ctx).RenewTaskLease(id, owner, d)
+}
+
+type workerHost struct {
+	svc          *Host
+	generation   func() *generationRuntime
+	agent        func(*model.Task) bool
+	agentMessage string
+}
+
+func (h workerHost) RunLoop(run func(context.Context)) bool {
+	return h.svc.WorkerRuntime().GoLoop(run)
+}
+func (h workerHost) RunTask(run func()) bool { return h.svc.WorkerRuntime().GoTask(run) }
+func (h workerHost) AcquireSlot(ctx context.Context, limit int) (taskapp.WorkerLease, bool, error) {
+	v, ok, e := h.svc.PlatformCoordinator().AcquireLease(ctx, "workers", limit, time.Minute)
+	if e != nil || !ok {
+		return nil, ok, e
+	}
+	return v, ok, nil
+}
+func (h workerHost) Concurrency() (int, error) {
+	s, e := h.svc.Platform().RuntimeConcurrencySetting()
+	return s.WorkerConcurrency, e
+}
+func (h workerHost) Wake()                        { h.svc.WakeTaskDispatcher() }
+func (h workerHost) WakeChannel() <-chan struct{} { return h.svc.TaskDispatcherWake() }
+func (h workerHost) WorkerID() string             { return h.svc.ResourceWorkerID() }
+func (h workerHost) ExecutionContext(ctx context.Context, t model.Task) context.Context {
+	metadata, _, _ := generation.ExecutionFromContext(ctx)
+	ctx = h.generation().WithTask(ctx, t)
+	if metadata.SubmissionKey != "" {
+		next, _, _ := generation.ExecutionFromContext(ctx)
+		next.SubmissionKey = metadata.SubmissionKey
+		ctx = generation.WithExecutionMetadata(ctx, next)
+	}
+	return ctx
+}
+func (h workerHost) AgentOperation(t *model.Task) bool { return h.agent != nil && h.agent(t) }
+func (h workerHost) AgentTimeoutMessage() string       { return h.agentMessage }
+func (h workerHost) ChannelSlotFailure(e error) bool {
+	code, _ := platform.ChannelSlotFailureDetails(e)
+	return code != ""
+}
+
+type taskWorkerOptions struct {
+	Repository          *repository.Repository
+	Service             *Host
+	Runtime             *taskapp.Runtime
+	Generation          func() *generationRuntime
+	Media               func() *taskapp.MediaRuntime
+	Timeline            func(context.Context, *model.Task) error
+	Replay              func() *taskapp.ReplayService
+	AgentOperation      func(*model.Task) bool
+	AgentTimeoutMessage string
+}
+
+func configureTaskWorker(o taskWorkerOptions) error {
+	s, r := o.Service, o.Runtime
+	if s == nil || r == nil || o.Repository == nil || o.Generation == nil || o.Media == nil || o.Timeline == nil || o.Replay == nil {
+		return taskapp.ErrUnavailable
+	}
+	effects := taskapp.ExecutionEffects{DecryptInput: s.DecryptTaskInputJSON,
+		ProcessGeneration: func(ctx context.Context, t model.Task) (json.RawMessage, json.RawMessage, error) {
+			if o.Generation() == nil {
+				return nil, nil, taskapp.ErrUnavailable
+			}
+			v, e := o.Generation().Engine().Execute(ctx, generation.ExecuteRequest{UserID: t.UserID, ProjectID: t.ProjectID, TaskType: t.Type, FallbackPrompt: t.Prompt, RawInput: t.InputJSON})
+			if e != nil {
+				return nil, nil, e
+			}
+			raw, e := json.Marshal(v)
+			return raw, nil, e
+		},
+		Timeline: o.Timeline, ResumeMedia: func(ctx context.Context, t *model.Task) (json.RawMessage, error) {
+			if o.Media() == nil || o.Generation() == nil || t == nil {
+				return nil, taskapp.ErrMediaUnavailable
+			}
+			// Checkpoint resume bypasses normal generation execution. Restore the
+			// same task context for download proxy routing and request observation.
+			ctx = o.Generation().WithTask(ctx, *t)
+			return o.Media().ResumeTaskMediaRaw(ctx, t)
+		},
+		FinishMedia: func(t *model.Task, raw json.RawMessage, e error) error {
+			if o.Media() == nil {
+				return taskapp.ErrMediaUnavailable
+			}
+			return o.Media().FinishTaskMediaRecovery(t, raw, e)
+		},
+		PersistResourceResult: func(user string, raw json.RawMessage) (json.RawMessage, error) {
+			return s.ResourceService.PersistGeneratedMediaResultRaw(user, raw, false)
+		},
+		FinalizeCharacter: func(t *model.Task, raw json.RawMessage) error {
+			_, e := s.ProjectRuntime.FinalizeCharacterTurnaroundTask(*t, raw)
+			return e
+		}, MarkBillingRunning: s.TaskBillingRuntime().MarkBillingRunning, BillingReview: s.TaskBillingRuntime().BillingFailureRequiresReview,
+		ProtocolFacts: func(id string) (taskapp.ProtocolFacts, bool) {
+			adapter, ok := s.PluginApplication.ProtocolRegistry().Get(id)
+			if !ok {
+				return taskapp.ProtocolFacts{}, false
+			}
+			m := adapter.Metadata()
+			return taskapp.ProtocolFacts{DetachedPolling: m.DetachedPolling, Poll: m.Poll, Execution: m.Execution}, true
+		},
+		ResolveConfig: func(v generation.Config) (generation.Config, error) {
+			if o.Generation() == nil {
+				return generation.Config{}, taskapp.ErrUnavailable
+			}
+			return o.Generation().ResolveConfig(v)
+		},
+		WakeAfterTask: func(id, raw string) {
+			if s.DramaApplication != nil {
+				s.DramaApplication.WakeAfterTask(id, raw)
+			}
+		},
+	}
+	if err := r.ConfigureWorker(taskapp.WorkerDependencies{Store: taskWorkerStore{o.Repository}, Host: workerHost{s, o.Generation, o.AgentOperation, o.AgentTimeoutMessage}, Delivery: s.TaskWorkerDelivery(), Effects: effects, MaxSlots: platform.MaxChannelConcurrencyLimit}); err != nil {
+		return err
+	}
+	return r.ConfigureLifecycle(taskLifecycle{repo: o.Repository, svc: s, runtime: r, Replay: o.Replay})
+}
+func isStep16Workflow(id string) bool { return workflowtools.IsRunningHubInterface(id) }

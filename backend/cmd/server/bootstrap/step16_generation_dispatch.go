@@ -15,7 +15,7 @@ import (
 
 type EcommerceDraft = ecommerceapp.EcommerceDraft
 
-func (s *step16GenerationRuntime) processWorkflowGenerationTask(ctx context.Context, userID string, input generation.Input) (map[string]interface{}, error) {
+func (s *generationRuntime) processWorkflowGenerationTask(ctx context.Context, userID string, input generation.Input) (map[string]interface{}, error) {
 	if err := s.workflow.RequireWorkflowPluginForInterface(input.Config.InterfaceType); err != nil {
 		return nil, err
 	}
@@ -40,7 +40,7 @@ func (s *step16GenerationRuntime) processWorkflowGenerationTask(ctx context.Cont
 	return result, err
 }
 
-func (s *step16GenerationRuntime) processTextGenerationTask(ctx context.Context, userID string, input generation.Input, promptTemplateOperation string) (map[string]interface{}, error) {
+func (s *generationRuntime) processTextGenerationTask(ctx context.Context, userID string, input generation.Input, promptTemplateOperation string) (map[string]interface{}, error) {
 	if input.AgentRequests != nil {
 		resolved, err := generation.ResolveAgentResourcePlaceholders(input, true)
 		if err != nil {
@@ -69,7 +69,7 @@ func ecommercePlanningBatchable(input generation.Input) (EcommerceDraft, bool) {
 	return ecommerceagent.PlanningBatchEligible(input.Mode, input.AgentRequests != nil, raw)
 }
 
-func (s *step16GenerationRuntime) runEcommercePlanningBatches(ctx context.Context, input generation.Input, draft EcommerceDraft) (map[string]interface{}, error) {
+func (s *generationRuntime) runEcommercePlanningBatches(ctx context.Context, input generation.Input, draft EcommerceDraft) (map[string]interface{}, error) {
 	request := ecommerceagent.PlanningBatchInput{Prompt: input.Prompt, Outline: ecommerceagent.DetailOutline(input.Metadata, draft.Count), Count: draft.Count}
 	text, err := ecommerceagent.RunPlanningBatches(ctx, request, func(ctx context.Context, prompt string) (string, error) {
 		batch := input
@@ -84,7 +84,7 @@ func (s *step16GenerationRuntime) runEcommercePlanningBatches(ctx context.Contex
 	return map[string]interface{}{"mode": "text", "text": text}, nil
 }
 
-func (s *step16GenerationRuntime) postProcessWorkbenchResult(userID string, input generation.Input, result map[string]any) error {
+func (s *generationRuntime) postProcessWorkbenchResult(userID string, input generation.Input, result map[string]any) error {
 	metadata, err := json.Marshal(input.Metadata)
 	if err != nil {
 		return err

@@ -32,7 +32,7 @@ func newStep16SupportTestService(t *testing.T) (*repository.Repository, *Host, s
 		t.Fatal(err)
 	}
 	svc.SettingsSecrets, svc.OSSSettings, svc.AgentSearchSettings = settings.Secrets, settings.OSS, settings.Search
-	if err := prepareStep16Foundation(repo, svc, dataDir); err != nil {
+	if err := composeFoundation(repo, svc, dataDir); err != nil {
 		t.Fatal(err)
 	}
 	svc.ProjectRuntime, err = newProjectRuntime(repo, svc)

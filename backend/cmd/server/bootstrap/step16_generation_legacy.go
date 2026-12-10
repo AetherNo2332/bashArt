@@ -15,7 +15,7 @@ import (
 	taskapp "yingce/backend/internal/task/application"
 )
 
-func (r *step16GenerationRuntime) legacyMediaRuntime() *legacymedia.Runtime {
+func (r *generationRuntime) legacyMediaRuntime() *legacymedia.Runtime {
 	return &legacymedia.Runtime{
 		PostJSON: postJSON, GetJSON: getJSON, PostBinary: postBinary, GetBinary: getBinary, GetExternalBinary: getExternalBinary,
 		PostGeminiJSON: postGeminiJSON, PostForm: postForm, DoJSON: doJSON,
@@ -27,7 +27,7 @@ func (r *step16GenerationRuntime) legacyMediaRuntime() *legacymedia.Runtime {
 	}
 }
 
-func (r *step16GenerationRuntime) generatedFileLimit(ctx context.Context) (int64, error) {
+func (r *generationRuntime) generatedFileLimit(ctx context.Context) (int64, error) {
 	if !r.ready() {
 		return 0, generation.ErrExecutionUnavailable
 	}
@@ -39,13 +39,13 @@ func providerPollingDeadline(ctx context.Context) time.Time {
 	}
 	return time.Now().Add(time.Hour)
 }
-func (r *step16GenerationRuntime) finishLegacyImageResult(ctx context.Context, config generation.Config, references []protocol.MediaReference) (map[string]interface{}, error) {
+func (r *generationRuntime) finishLegacyImageResult(ctx context.Context, config generation.Config, references []protocol.MediaReference) (map[string]interface{}, error) {
 	if r == nil || r.legacy == nil || r.transport == nil || r.transport.Ingestor == nil || r.media == nil {
 		return nil, generation.ErrExecutionUnavailable
 	}
 	return r.legacy.FinishLegacyImageResult(ctx, config, references, r.readStagedImage)
 }
-func (r *step16GenerationRuntime) readStagedImage(ctx context.Context, config generation.Config, value string, limit int64) ([]byte, string, error) {
+func (r *generationRuntime) readStagedImage(ctx context.Context, config generation.Config, value string, limit int64) ([]byte, string, error) {
 	if r == nil || r.transport == nil || r.transport.Ingestor == nil || r.media == nil {
 		return nil, "", generation.ErrExecutionUnavailable
 	}
@@ -72,7 +72,7 @@ func (r *step16GenerationRuntime) readStagedImage(ctx context.Context, config ge
 	})
 }
 
-func (r *step16GenerationRuntime) downloadMedia(ctx context.Context, config generation.Config, url, mode string) (string, string, error) {
+func (r *generationRuntime) downloadMedia(ctx context.Context, config generation.Config, url, mode string) (string, string, error) {
 	raw, err := json.Marshal(config)
 	if err != nil {
 		return "", "", err

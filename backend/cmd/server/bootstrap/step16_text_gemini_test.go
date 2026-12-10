@@ -84,7 +84,7 @@ func TestPrepareOfficialGeminiAgentCacheCreatesAndReusesStablePrefix(t *testing.
 	if err := db.AutoMigrate(&model.SystemSetting{}, &model.ApiCallLog{}, &model.CloudAgentGeminiCache{}); err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := newStep16GeminiCache(repository.New(db), nil)
+	runtime, err := newGeminiCache(repository.New(db), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

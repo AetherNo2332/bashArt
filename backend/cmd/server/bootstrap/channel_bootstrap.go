@@ -21,7 +21,7 @@ func composeChannelRuntime(repo *repository.Repository, svc *Host) error {
 		}, SanitizeTaskNote: task.UserFacingError,
 	}, step14ChannelPorts{
 		RunModelTest: func(ctx context.Context, req channeladmin.ModelTestRequest) error {
-			return step16RunAdminModelTest(svc, ctx, req)
+			return runAdminModelTest(svc, ctx, req)
 		},
 		FetchCatalog: func(ctx context.Context, req channeladmin.CatalogHTTPRequest) ([]byte, error) {
 			return step14FetchChannelCatalog(svc.GenerationEngine(), ctx, req)

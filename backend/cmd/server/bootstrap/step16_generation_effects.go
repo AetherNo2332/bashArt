@@ -21,7 +21,7 @@ import (
 	taskapp "yingce/backend/internal/task/application"
 )
 
-func (r *step16GenerationRuntime) Metadata(task model.Task) generation.ExecutionMetadata {
+func (r *generationRuntime) Metadata(task model.Task) generation.ExecutionMetadata {
 	metadata := generation.ExecutionMetadata{Task: &task, UserID: task.UserID, TaskID: task.ID, TraceID: task.TraceID, RequestID: task.RequestID, BillingOrderID: task.BillingOrderID, Capability: taskmod.CapabilityFromTaskType(task.Type), Operation: task.Operation, Model: task.Model, ProviderRequestID: task.ProviderRequestID}
 	if r == nil || r.svc == nil || r.svc.HostRepository() == nil {
 		return metadata
@@ -97,7 +97,7 @@ func notifyTaskVideoPollEvent(ctx context.Context, _ string, event polling.Event
 	}
 	effects.Lifecycle.NotifyPoll(ctx, string(event), eventErr)
 }
-func (r *step16GenerationRuntime) NotifyPoll(ctx context.Context, event string, eventErr error) {
+func (r *generationRuntime) NotifyPoll(ctx context.Context, event string, eventErr error) {
 	if !r.ready() {
 		return
 	}
@@ -115,7 +115,7 @@ func (r *step16GenerationRuntime) NotifyPoll(ctx context.Context, event string, 
 	}
 	_ = r.svc.ProjectLog(metadata.UserID, metadata.TaskID, level, message, payload)
 }
-func (r *step16GenerationRuntime) RecordProviderTask(ctx context.Context, id string, next time.Time) error {
+func (r *generationRuntime) RecordProviderTask(ctx context.Context, id string, next time.Time) error {
 	if !r.ready() {
 		return generation.ErrExecutionUnavailable
 	}
@@ -131,7 +131,7 @@ func (r *step16GenerationRuntime) RecordProviderTask(ctx context.Context, id str
 	}
 	return r.svc.HostRepository().UpdateBillingProviderRequestID(metadata.BillingOrderID, strings.TrimSpace(id))
 }
-func (r *step16GenerationRuntime) RecordTerminalFailure(ctx context.Context, failure generation.TerminalError) {
+func (r *generationRuntime) RecordTerminalFailure(ctx context.Context, failure generation.TerminalError) {
 	metadata, _, ok := generation.ExecutionFromContext(ctx)
 	if !ok || !r.ready() || r.svc.APICallRecording == nil {
 		return

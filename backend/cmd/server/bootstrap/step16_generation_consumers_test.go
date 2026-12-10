@@ -19,7 +19,7 @@ func TestStep16RunTextJSONPreservesSuppression(t *testing.T) {
 	for _, suppressed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "execution", true: "suppressed"}[suppressed], func(t *testing.T) {
 			calls := 0
-			runtime := &step16GenerationRuntime{text: &text.Runner{Host: text.Host{StopReasons: text.StopReasonHooks{
+			runtime := &generationRuntime{text: &text.Runner{Host: text.Host{StopReasons: text.StopReasonHooks{
 				ApplyStopReason:       func(map[string]interface{}, string) {},
 				ApplyStopFacts:        func(map[string]interface{}, bool, bool, bool) {},
 				ResponsesStopReason:   func(string, map[string]interface{}) string { return "stop" },
@@ -51,7 +51,7 @@ func TestStep16RunTextJSONPreservesSuppression(t *testing.T) {
 				ctx = generation.WithoutExecutionEffects(ctx)
 			}
 			raw := json.RawMessage(`{"mode":"text","prompt":"hello","config":{"model":"model"}}`)
-			result, err := step16RunTextJSON(svc, ctx, raw)
+			result, err := runTextJSON(svc, ctx, raw)
 			if err != nil || calls != 1 {
 				t.Fatalf("result=%s calls=%d error=%v", result, calls, err)
 			}
@@ -84,16 +84,16 @@ func TestStep16PostProviderFormSuppressionUsesStandaloneTransport(t *testing.T) 
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	defer server.Close()
-	svc := &Host{GenerationExecution: &step16GenerationRuntime{}}
+	svc := &Host{GenerationExecution: &generationRuntime{}}
 	raw, err := json.Marshal(generation.Config{BaseURL: server.URL, APIKey: "key"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := generation.WithExecution(context.Background(), generation.ExecutionMetadata{TaskID: "task", BillingOrderID: "bill"}, generation.Effects{})
-	if _, err := step16PostProviderForm(svc, ctx, raw, "/upload", "application/test-form", []byte("original-form")); !errors.Is(err, generation.ErrExecutionUnavailable) || calls != 0 {
+	if _, err := postProviderForm(svc, ctx, raw, "/upload", "application/test-form", []byte("original-form")); !errors.Is(err, generation.ErrExecutionUnavailable) || calls != 0 {
 		t.Fatalf("unconfigured normal execution calls=%d error=%v", calls, err)
 	}
-	result, err := step16PostProviderForm(svc, generation.WithoutExecutionEffects(ctx), raw, "/upload", "application/test-form", []byte("original-form"))
+	result, err := postProviderForm(svc, generation.WithoutExecutionEffects(ctx), raw, "/upload", "application/test-form", []byte("original-form"))
 	if err != nil || calls != 1 || string(result) != `{"ok":true}` {
 		t.Fatalf("result=%s calls=%d error=%v", result, calls, err)
 	}

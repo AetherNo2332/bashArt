@@ -9,9 +9,9 @@ var NewStep15ProjectRuntime = newProjectRuntime
 var NewStep16EagleRuntime = newStep16EagleRuntime
 var PrepareStep14ChannelDomain = composeChannelRuntime
 var PrepareStep14ModelDomain = composeModelRuntime
-var PrepareStep16Foundation = prepareStep16Foundation
-var PrepareStep16Support = prepareStep16Support
+var PrepareStep16Foundation = composeFoundation
+var PrepareStep16Support = composeSupportRuntime
 var PrepareTaskServices = prepareTaskServices
-var Step16CreateEcommercePlanningTask = step16CreateEcommercePlanningTask
+var Step16CreateEcommercePlanningTask = createEcommercePlanningTask
 
-type Step16EagleRuntime = step16EagleRuntime
+type Step16EagleRuntime = eagleRuntime

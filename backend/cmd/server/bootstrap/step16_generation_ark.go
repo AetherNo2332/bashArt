@@ -12,7 +12,7 @@ import (
 	"yingce/backend/internal/provider"
 )
 
-func (s *step16GenerationRuntime) prepareArkPrivateAssetReferences(ctx context.Context, userID string, input *generation.Input) error {
+func (s *generationRuntime) prepareArkPrivateAssetReferences(ctx context.Context, userID string, input *generation.Input) error {
 	// 可信素材 asset:// 仅方舟视频协议支持；Agent Plan Seedream 等图片渠道不能上传或改写。
 	if input == nil || input.Mode != "video" || !isArkPrivateAssetVideoConfig(input.Config) || !generation.ParseBool(input.Config.ArkPrivateAssetUpload, true) {
 		return nil
@@ -51,7 +51,7 @@ func (s *step16GenerationRuntime) prepareArkPrivateAssetReferences(ctx context.C
 
 // syncArkReference owns resource authorization/validation and mutates a reference
 // only after the existing Ark service has successfully synchronized that image.
-func (s *step16GenerationRuntime) syncArkReference(ctx context.Context, userID string, reference *generation.Media, record *model.SystemSetting, setting *ark.Setting) error {
+func (s *generationRuntime) syncArkReference(ctx context.Context, userID string, reference *generation.Media, record *model.SystemSetting, setting *ark.Setting) error {
 	if strings.HasPrefix(strings.TrimSpace(reference.URL), "asset://") {
 		return nil
 	}

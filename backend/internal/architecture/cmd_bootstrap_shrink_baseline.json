@@ -1,6 +1,8 @@
 {
   "version": 1,
   "files": [
+    "cmd/server/bootstrap/access_groups.go",
+    "cmd/server/bootstrap/access_transaction.go",
     "cmd/server/bootstrap/admin_bootstrap.go",
     "cmd/server/bootstrap/admin_runtime.go",
     "cmd/server/bootstrap/agent_tool_catalog.go",
@@ -38,6 +40,7 @@
     "cmd/server/bootstrap/cloud_agent_usage_anchor.go",
     "cmd/server/bootstrap/cloud_agent_worker_recovery.go",
     "cmd/server/bootstrap/content_bootstrap.go",
+    "cmd/server/bootstrap/creation_catalog.go",
     "cmd/server/bootstrap/creation_reads.go",
     "cmd/server/bootstrap/creation_runtime.go",
     "cmd/server/bootstrap/creation_store.go",
@@ -53,70 +56,48 @@
     "cmd/server/bootstrap/ecommerce_creative_runtime.go",
     "cmd/server/bootstrap/entrypoints.go",
     "cmd/server/bootstrap/finance_runtime.go",
+    "cmd/server/bootstrap/foundation_bootstrap.go",
+    "cmd/server/bootstrap/generation_bootstrap.go",
+    "cmd/server/bootstrap/generation_consumers.go",
+    "cmd/server/bootstrap/generation_host.go",
+    "cmd/server/bootstrap/generation_runtime.go",
+    "cmd/server/bootstrap/generation_store.go",
+    "cmd/server/bootstrap/generation_text.go",
     "cmd/server/bootstrap/host_0.go",
     "cmd/server/bootstrap/host_1.go",
     "cmd/server/bootstrap/host_adapter_0.go",
     "cmd/server/bootstrap/host_adapter_1.go",
+    "cmd/server/bootstrap/identity_runtime.go",
     "cmd/server/bootstrap/knowledge_maintenance.go",
+    "cmd/server/bootstrap/library_runtime.go",
     "cmd/server/bootstrap/media_ingest.go",
     "cmd/server/bootstrap/media_runtime.go",
     "cmd/server/bootstrap/model_bootstrap.go",
     "cmd/server/bootstrap/model_runtime.go",
     "cmd/server/bootstrap/payment_runtime.go",
+    "cmd/server/bootstrap/plugin_runtime.go",
     "cmd/server/bootstrap/prepare.go",
     "cmd/server/bootstrap/product_support_runtime.go",
     "cmd/server/bootstrap/project_runtime.go",
+    "cmd/server/bootstrap/provider_catalog_runtime.go",
+    "cmd/server/bootstrap/provider_transport_effects.go",
     "cmd/server/bootstrap/resource_runtime.go",
     "cmd/server/bootstrap/response_runtime.go",
     "cmd/server/bootstrap/settings_runtime.go",
     "cmd/server/bootstrap/step15_drama_jobs_commit.go",
     "cmd/server/bootstrap/step15_drama_jobs_media.go",
     "cmd/server/bootstrap/step15_drama_jobs_tail.go",
-    "cmd/server/bootstrap/step16_access_groups.go",
     "cmd/server/bootstrap/step16_access_models.go",
-    "cmd/server/bootstrap/step16_access_transaction.go",
-    "cmd/server/bootstrap/step16_bootstrap.go",
-    "cmd/server/bootstrap/step16_creation_catalog.go",
     "cmd/server/bootstrap/step16_eagle_runtime.go",
     "cmd/server/bootstrap/step16_generation_ark.go",
-    "cmd/server/bootstrap/step16_generation_bootstrap.go",
     "cmd/server/bootstrap/step16_generation_codec.go",
-    "cmd/server/bootstrap/step16_generation_consumers.go",
     "cmd/server/bootstrap/step16_generation_dispatch.go",
     "cmd/server/bootstrap/step16_generation_effects.go",
-    "cmd/server/bootstrap/step16_generation_host.go",
     "cmd/server/bootstrap/step16_generation_legacy.go",
-    "cmd/server/bootstrap/step16_generation_runtime.go",
-    "cmd/server/bootstrap/step16_generation_store.go",
-    "cmd/server/bootstrap/step16_generation_text.go",
-    "cmd/server/bootstrap/step16_identity_runtime.go",
-    "cmd/server/bootstrap/step16_library_runtime.go",
-    "cmd/server/bootstrap/step16_plugin_runtime.go",
-    "cmd/server/bootstrap/step16_provider_catalog_runtime.go",
-    "cmd/server/bootstrap/step16_provider_transport_effects.go",
     "cmd/server/bootstrap/step16_provider_transport_wire.go",
     "cmd/server/bootstrap/step16_proxy_runtime.go",
-    "cmd/server/bootstrap/step16_support_bootstrap.go",
-    "cmd/server/bootstrap/step16_task_bootstrap.go",
-    "cmd/server/bootstrap/step16_task_core.go",
-    "cmd/server/bootstrap/step16_task_host_cancellation.go",
-    "cmd/server/bootstrap/step16_task_host_consumers.go",
-    "cmd/server/bootstrap/step16_task_host_creation.go",
-    "cmd/server/bootstrap/step16_task_host_lifecycle.go",
-    "cmd/server/bootstrap/step16_task_host_terminal.go",
-    "cmd/server/bootstrap/step16_task_host_transaction.go",
     "cmd/server/bootstrap/step16_task_host_wire.go",
     "cmd/server/bootstrap/step16_task_media_lifecycle.go",
-    "cmd/server/bootstrap/step16_task_media_provider.go",
-    "cmd/server/bootstrap/step16_task_media_registration.go",
-    "cmd/server/bootstrap/step16_task_media_runtime.go",
-    "cmd/server/bootstrap/step16_task_media_store.go",
-    "cmd/server/bootstrap/step16_task_store.go",
-    "cmd/server/bootstrap/step16_task_worker.go",
-    "cmd/server/bootstrap/step16_text_gemini.go",
-    "cmd/server/bootstrap/step16_text_replay.go",
-    "cmd/server/bootstrap/step16_timeline_runtime.go",
-    "cmd/server/bootstrap/step16_workflow_runtime.go",
     "cmd/server/bootstrap/step17_agent_message.go",
     "cmd/server/bootstrap/step17_agent_operations.go",
     "cmd/server/bootstrap/step17_agent_scheduler_policy.go",
@@ -176,8 +157,27 @@
     "cmd/server/bootstrap/storage_bootstrap.go",
     "cmd/server/bootstrap/storage_migration_runtime.go",
     "cmd/server/bootstrap/storage_runtime.go",
+    "cmd/server/bootstrap/support_bootstrap.go",
     "cmd/server/bootstrap/support_runtime.go",
-    "cmd/server/bootstrap/task_runtime.go"
+    "cmd/server/bootstrap/task_bootstrap.go",
+    "cmd/server/bootstrap/task_cancellation.go",
+    "cmd/server/bootstrap/task_consumers.go",
+    "cmd/server/bootstrap/task_core.go",
+    "cmd/server/bootstrap/task_creation.go",
+    "cmd/server/bootstrap/task_lifecycle.go",
+    "cmd/server/bootstrap/task_media_provider.go",
+    "cmd/server/bootstrap/task_media_registration.go",
+    "cmd/server/bootstrap/task_media_runtime.go",
+    "cmd/server/bootstrap/task_media_store.go",
+    "cmd/server/bootstrap/task_runtime.go",
+    "cmd/server/bootstrap/task_store.go",
+    "cmd/server/bootstrap/task_terminal.go",
+    "cmd/server/bootstrap/task_transaction.go",
+    "cmd/server/bootstrap/task_worker.go",
+    "cmd/server/bootstrap/text_gemini.go",
+    "cmd/server/bootstrap/text_replay.go",
+    "cmd/server/bootstrap/timeline_runtime.go",
+    "cmd/server/bootstrap/workflow_runtime.go"
   ],
   "total_lines": 33093,
   "renames": [
@@ -288,6 +288,142 @@
     {
       "from": "cmd/server/bootstrap/step15_project_runtime.go",
       "to": "cmd/server/bootstrap/project_runtime.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_access_groups.go",
+      "to": "cmd/server/bootstrap/access_groups.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_access_transaction.go",
+      "to": "cmd/server/bootstrap/access_transaction.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_bootstrap.go",
+      "to": "cmd/server/bootstrap/foundation_bootstrap.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_creation_catalog.go",
+      "to": "cmd/server/bootstrap/creation_catalog.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_bootstrap.go",
+      "to": "cmd/server/bootstrap/generation_bootstrap.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_consumers.go",
+      "to": "cmd/server/bootstrap/generation_consumers.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go",
+      "to": "cmd/server/bootstrap/generation_host.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_runtime.go",
+      "to": "cmd/server/bootstrap/generation_runtime.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_store.go",
+      "to": "cmd/server/bootstrap/generation_store.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_text.go",
+      "to": "cmd/server/bootstrap/generation_text.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_identity_runtime.go",
+      "to": "cmd/server/bootstrap/identity_runtime.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_library_runtime.go",
+      "to": "cmd/server/bootstrap/library_runtime.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_plugin_runtime.go",
+      "to": "cmd/server/bootstrap/plugin_runtime.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_provider_catalog_runtime.go",
+      "to": "cmd/server/bootstrap/provider_catalog_runtime.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_provider_transport_effects.go",
+      "to": "cmd/server/bootstrap/provider_transport_effects.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_support_bootstrap.go",
+      "to": "cmd/server/bootstrap/support_bootstrap.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_bootstrap.go",
+      "to": "cmd/server/bootstrap/task_bootstrap.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_core.go",
+      "to": "cmd/server/bootstrap/task_core.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_host_cancellation.go",
+      "to": "cmd/server/bootstrap/task_cancellation.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_host_consumers.go",
+      "to": "cmd/server/bootstrap/task_consumers.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_host_creation.go",
+      "to": "cmd/server/bootstrap/task_creation.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_host_lifecycle.go",
+      "to": "cmd/server/bootstrap/task_lifecycle.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_host_terminal.go",
+      "to": "cmd/server/bootstrap/task_terminal.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_host_transaction.go",
+      "to": "cmd/server/bootstrap/task_transaction.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_media_provider.go",
+      "to": "cmd/server/bootstrap/task_media_provider.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_media_registration.go",
+      "to": "cmd/server/bootstrap/task_media_registration.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_media_runtime.go",
+      "to": "cmd/server/bootstrap/task_media_runtime.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_media_store.go",
+      "to": "cmd/server/bootstrap/task_media_store.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_store.go",
+      "to": "cmd/server/bootstrap/task_store.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_task_worker.go",
+      "to": "cmd/server/bootstrap/task_worker.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_text_gemini.go",
+      "to": "cmd/server/bootstrap/text_gemini.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_text_replay.go",
+      "to": "cmd/server/bootstrap/text_replay.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_timeline_runtime.go",
+      "to": "cmd/server/bootstrap/timeline_runtime.go"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_workflow_runtime.go",
+      "to": "cmd/server/bootstrap/workflow_runtime.go"
     }
   ]
 }

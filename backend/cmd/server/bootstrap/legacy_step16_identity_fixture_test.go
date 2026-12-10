@@ -113,4 +113,4 @@ func legacyFixtureNewStep16IdentityRuntime(repo *repository.Repository, svc *Hos
 	return domain, delivery, nil
 }
 
-type authHost = legacyFixtureStep16AuthHost
+type legacyAuthHost = legacyFixtureStep16AuthHost

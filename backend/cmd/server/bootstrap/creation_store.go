@@ -214,5 +214,5 @@ func newCreationApplication(repo *repository.Repository, svc *Host, validate fun
 	if repo == nil || svc == nil || validate == nil {
 		return nil, cp.ErrApplicationUnavailable
 	}
-	return cp.NewApplication(cp.ApplicationOptions{Store: creationStore{repo, svc}, Prepare: step16CreationTasks{svc: svc, Runtime: func() *taskapp.Runtime { return svc.TaskApplication }}, Secrets: svc, Policy: svc.Platform(), Canvas: creationCanvas{svc, validate}, Locker: svc.ResourceStorageLocker(), References: cp.NewReferenceService(platformResources{repo}), Wake: svc.WakeTaskDispatcher})
+	return cp.NewApplication(cp.ApplicationOptions{Store: creationStore{repo, svc}, Prepare: creationTasks{svc: svc, Runtime: func() *taskapp.Runtime { return svc.TaskApplication }}, Secrets: svc, Policy: svc.Platform(), Canvas: creationCanvas{svc, validate}, Locker: svc.ResourceStorageLocker(), References: cp.NewReferenceService(platformResources{repo}), Wake: svc.WakeTaskDispatcher})
 }

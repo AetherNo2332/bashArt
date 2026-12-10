@@ -41,7 +41,7 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 		return err
 	}
 	svc.SettingsSecrets, svc.OSSSettings, svc.AgentSearchSettings = settings.Secrets, settings.OSS, settings.Search
-	if err := prepareStep16Foundation(repo, svc, dataDir); err != nil {
+	if err := composeFoundation(repo, svc, dataDir); err != nil {
 		return err
 	}
 	if err := prepareStep17AgentFoundation(repo, svc, dataDir); err != nil {
@@ -106,10 +106,10 @@ func prepareTaskServices(svc *Host, repo *repository.Repository, dataDir string)
 }
 
 func prepareTaskExecutionServices(svc *Host, repo *repository.Repository, dataDir string) error {
-	if err := prepareStep16Execution(repo, svc, dataDir); err != nil {
+	if err := composeGenerationExecution(repo, svc, dataDir); err != nil {
 		return err
 	}
-	if err := prepareStep16Support(repo, svc, dataDir); err != nil {
+	if err := composeSupportRuntime(repo, svc, dataDir); err != nil {
 		return err
 	}
 	taskRuntime, err := newTaskRuntime(svc, repo, time.Now)
@@ -119,11 +119,11 @@ func prepareTaskExecutionServices(svc *Host, repo *repository.Repository, dataDi
 	svc.SetTaskWorkerDelivery(taskRuntime)
 	svc.SetTaskControl(taskRuntime.Control)
 	svc.TaskCenter = taskRuntime.Center
-	execution, err := step16Execution(svc)
+	execution, err := execution(svc)
 	if err != nil {
 		return err
 	}
-	if err := prepareStep16TaskRuntime(step16TaskBootstrapOptions{Repository: repo, Service: svc, Generation: func() *step16GenerationRuntime { return execution }, AgentOperation: svc.AgentTaskModelOperation, AgentTimeoutMessage: svc.AgentTaskTimeoutMessage()}); err != nil {
+	if err := composeTaskRuntime(taskBootstrapOptions{Repository: repo, Service: svc, Generation: func() *generationRuntime { return execution }, AgentOperation: svc.AgentTaskModelOperation, AgentTimeoutMessage: svc.AgentTaskTimeoutMessage()}); err != nil {
 		return err
 	}
 	if err := prepareStep17MediaFoundation(repo, svc); err != nil {
