@@ -1,6 +1,6 @@
 # Canvas 冲突策略声明化与逻辑时钟收敛施工单（2026-12-10）
 
-> 状态：施工定稿，可派发。基线 HEAD `eb6abdd55`（M1/M2/M3 已落地）。
+> 状态：已收口。基线 HEAD `eb6abdd55`（M1/M2/M3 已落地），终审基线 HEAD `5532b75d5`。
 > 前提：纯新项目 fresh cut，无历史画布数据兼容负担（沿用 `canvas-three-facade-field-contract-completion-2026-12-10.md` 已确认前提）。
 > 本文只定义"还能派什么"，已完成项如实登记、不重复派工。
 
@@ -122,3 +122,42 @@
 - Loro 官方"requires strong consistency → consider alternatives"、WASM ≈970KB gzip → 佐证不迁库。
 - Event Sourcing append-only log → 当前 `canvas_command_events` 已采用，N7 冻结重放已落地。
 - 市面共识：覆盖型字段→LWW、计数→原子增、集合→OR-Set、互斥→拒绝重试 → 佐证 P1 的策略枚举方向。
+
+## 7. 最终收口登记（2026-12-10）
+
+> 终审性质：只读核验 + 本施工单收口。未改代码、测试、golden，未触碰 `docs/design/pr9-step18-final-composition.md`。终审基线 HEAD `5532b75d5`，7 个相关提交均在 `codex/local-changes-bundle-pr9`，未 push。状态由"施工定稿，可派发"改为"已收口"。
+
+### 7.1 提交登记
+
+| 批次/用途 | commit | 登记 |
+| --- | --- | --- |
+| F3 前端测试 | `21178c7a4` | task-result/mirror、事件链、字段草稿测试；只加测试不改生产链 |
+| F2 后端测试 | `125a2273a` | 冲突策略 characterization 回归，钉住 LWW/high-water/CAS 旧行为 |
+| F4 manifest 守卫 | `56cec9f2a` | exporter/golden/front accessor 一致性守卫 |
+| 派前口径修订 | `31768bac2` | §0.1/§0.2 收紧 top-level set_field 与水位口径 |
+| P1 冲突策略声明化 | `7bd3288cf` | capability v7 + documentFields/taskContract/mergePolicy 单一声明源与写核/前端同源 |
+| P2 watermark 收敛 | `d9fba977e` | 水位单一结构/构造函数、扁平 JSON、白名单事件构造与 no-op/restore/跨 epoch 守卫 |
+| P2 勘误 | `5532b75d5` | 修正施工单中 P2 未动的过期表述 |
+
+### 7.2 关键落地与终审结论
+
+- **P1 PASS**：`capability/conflict_policy.go:41-90` 声明 `TaskContract`/document fields；`capability/merge_policy.go:10-24` 定义策略枚举；`capability/field_contract.go:53-62` 让 `Field` 携带 `MergePolicy/FencePath/TimestampPath`；`capability/manifest.go:19-40,84-112` 与 `capability/registry.go:251-293,443-457` 把声明进导出面与 hash。写核 `operations.go:83-87,287-304,596-665` 与 `operations_field_fence.go:12-96` 均从 capability 读取策略，旧的 `task/idCounters` 字面判断和 `mergeTaskTimestamp bool` 调用参数已删除；前端 `capability-manifest.ts:86-144` 与 `canvas-sync-rebase.ts:12-15,82-103` 从同一 manifest task contract 推导 rebase。`canvas-capability.generated.json:2-3,23-227` 为 `canvas-capabilities/v7`，hash/字段/taskContract 同源。
+- **P2 PASS**：`commands/contracts.go:13-96` 定义 `EventWatermark`/`CanvasWatermark` 与唯一构造函数；`commands/events_public.go:65-79,148-158,214-244` 与 `operations_apply.go:39-46` 通过 `NewCanvasWatermark`/`NewEventWatermark`/`NewCanvasEvent` 出口，AST 守卫 `commands/watermark_test.go:57-107` 禁止散拼水位字段。扁平 JSON 字节、`CanvasEvent` 白名单、no-op/restore/跨 epoch 不变量分别由 `commands/watermark_test.go:17-55,109-165` 与 `web/test/canvas-event-watermark-dto.test.ts:12-37` 锁定。口径以 §0.1/§3 P2 与本登记为准：`eventSeq` 不从 `revision` 派生，§1 的早期目标表述作废。
+- **事件链/changes PASS**：`canvas-event-consumer.ts:949-1000` 逐事件 `applyChanges(projected, event.changes)` 并仅按本页聚合 delta；`user-data-sync.ts:526-555` 转交 `acceptProjection`，由 `install-canvas-projection-event.ts:127-211` 用 `applyCanvasChangeSet` 做字段级增量安装并保护本地脏字段。WS/receipt 只作水位与 ACK 等值信号，不直接安装；`F3-1` 测试用毒药 `receipt.changes` 验证不落 store。
+- **BYPASS 未发现**：顶层 `set_field` 白名单、node 字段门、task 结果范围均从 capability manifest 读取；未发现三面写绕过 `CommitDocument` / `UpsertCanvasProject` / `DeleteCanvasProject`，N7 后端历史重放仍冻结、未接生产写核。
+
+### 7.3 验收结果
+
+| 验收 | 结果 |
+| --- | --- |
+| `git status --short --branch`（终审前） | 仅 `docs/design/pr9-step18-final-composition.md` 被并发 session 修改；无未提交代码，7 个提交均存在 |
+| `cd backend && go test ./internal/canvas/... ./internal/architecture/... -count=1` | canvas/capability/commands/architecture 等包全绿；唯一 FAIL 见 §7.4 |
+| `cd web && bun run typecheck` | PASS，0 error |
+| `bun test test/canvas-capability-accessors-guard.test.ts ... test/canvas-field-draft-undo.test.ts` | 6 文件 30 pass / 0 fail |
+| `bun test test/canvas-projection-event-install.test.ts ... test/canvas-event-authority-probe.test.ts` | 5 文件 105 pass / 0 fail（含 W2 早退例外、changes 安装链、本地脏字段保护、W3 心率解耦） |
+
+### 7.4 已知非本批失败 / 未决风险（不自行修代码）
+
+- **非本批 FAIL**：`TestCloudAgentPrevisCameraRecipesMatchFrontendGolden` 读取 `app/testdata/previs_camera_recipes.json` 失败（系统找不到路径）。该测试与 testdata 均不在本批写集，本批未改、不作为 P1/P2 验收阻塞。
+- **证据缺口**：事件套件注明 `P2-D2-09/D2-15' browser-UI evidence gap harness`——真实 `useCanvasProjectLifecycle` 未挂载，真实 Web Locks + 双标签 UI 未由该 harness 证明；现有替代证据为 install-chain test 与 real-wiring script。登记为既有证据边界，不宣称浏览器 UI 双标签验收。
+- **代码 GAP**：本批未发现；不因上述非本批失败扩大写集。
