@@ -6,7 +6,6 @@ import { DEFAULT_LOCALE } from "@/i18n/locales";
  * 页面应按 reason / code 分支，不要解析 msg。
  */
 export const API_ERROR_REASONS = {
-    agentUndoConflict: "agent_undo_conflict",
     directorPreviewNotFound: "director_preview_not_found",
     agentRunFinished: "agent_run_finished",
     agentApprovalNotPermitted: "agent_approval_not_permitted",

@@ -23,13 +23,9 @@ describe("Agent tool presentation", () => {
     it("classifies asset lookup/binding, history and character creation accurately", () => {
         expect(agentToolCategory("canvas_list_assets")).toBe("read");
         expect(agentToolCategory("canvas_bind_asset")).toBe("operate");
-        expect(agentToolCategory("canvas_undo")).toBe("operate");
-        expect(agentToolCategory("canvas_redo")).toBe("operate");
         expect(agentToolCategory("canvas_create_character")).toBe("create");
         expect(friendlyAgentToolSummary("canvas_list_assets", "", { result: { assets: [{ assetId: "a" }], hasMore: true } })).toBe("已查询素材库（本页 1 项，尚有后续）");
         expect(friendlyAgentToolSummary("canvas_bind_asset", "", { eventType: "tool_completed" })).toBe("节点素材已替换并保存至服务端");
-        expect(friendlyAgentToolSummary("canvas_undo", "", { eventType: "tool_completed" })).toBe("已撤销画布操作并保存至服务端");
-        expect(friendlyAgentToolSummary("canvas_redo", "", { eventType: "tool_completed" })).toBe("已重做画布操作并保存至服务端");
         expect(friendlyAgentToolSummary("canvas_create_character", "", { eventType: "tool_completed" })).toBe("角色卡已创建并保存至角色库和画布");
     });
     it("presents native read rejection as failure with metadata only", () => {

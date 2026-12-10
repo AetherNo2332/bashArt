@@ -13,7 +13,7 @@ const canvasActionLogMigrationVersion int64 = 120
 const canvasActionLogChecksum = "sha256:canvas-action-log-v120-20261209"
 
 // CurrentSchemaVersion chains to the newest migration declared in this package.
-const CurrentSchemaVersion int64 = canvasSnapshotBaselineMigrationVersion
+const CurrentSchemaVersion int64 = removeAgentUndoMigrationVersion
 
 func init() {
 	schemaMigrations = append(schemaMigrations, migration{

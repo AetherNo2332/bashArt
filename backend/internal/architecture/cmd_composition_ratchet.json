@@ -527,11 +527,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_receipt_history.go:boundary:Host.applyCloudAgentHistory",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/cloud_agent_pi_receipt_history.go:boundary:Host.readCanvasCommandFacade",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -552,11 +547,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_receipt_history.go:boundary:applyCloudAgentHistory",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/cloud_agent_pi_receipt_history.go:boundary:cloudAgentCLICheckpoint",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -573,11 +563,6 @@
     },
     {
       "id": "cmd/server/bootstrap/cloud_agent_pi_receipt_history.go:boundary:piHistoricalFinishHost",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_receipt_history.go:boundary:prepareCloudAgentHistory",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -1463,7 +1448,7 @@
     },
     {
       "id": "cmd/server/bootstrap/host_0.go:type:Host:struct:1:cmd_god_struct",
-      "max": 144,
+      "max": 143,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -3142,21 +3127,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/step17_canvas_undo.go:boundary:newStep17CanvasUndo",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step17_canvas_undo.go:boundary:step17CanvasUndo",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/step17_canvas_undo.go:boundary:step17CanvasUndoTx",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/step17_media_admission.go:boundary:step17MediaAdmission",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -3558,7 +3528,7 @@
     },
     {
       "id": "cmd/server/bootstrap:receiver:Host:cmd_receiver_methods",
-      "max": 475,
+      "max": 472,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {

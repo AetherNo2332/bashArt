@@ -77,7 +77,7 @@ func recordDirectorRead(state *ToolState, fields map[string]any) {
 
 func canvasWriteTool(name string) bool {
 	switch name {
-	case "canvas_apply_ops", "canvas_undo", "canvas_redo", "canvas_bind_asset", "canvas_arrange_nodes", "storyboard", "canvas_edit_batch_table", "canvas_create_character":
+	case "canvas_apply_ops", "canvas_bind_asset", "canvas_arrange_nodes", "storyboard", "canvas_edit_batch_table", "canvas_create_character":
 		return true
 	default:
 		return false
@@ -110,7 +110,7 @@ func cloudAgentWriteCall(call cloudAgentCall) bool {
 }
 
 func cloudAgentWrite(name string) bool {
-	if name == "canvas_build_board" || name == "canvas_undo" || name == "canvas_redo" || name == "canvas_bind_asset" {
+	if name == "canvas_build_board" || name == "canvas_bind_asset" {
 		return true
 	}
 	return name == "canvas_apply_ops" || name == "canvas_arrange_nodes" || name == "generate_media" || name == "storyboard" || name == "canvas_edit_batch_table" || name == "canvas_create_character" || name == "shortplay_asset" || name == cloudAgentDirectorTool

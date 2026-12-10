@@ -19,9 +19,7 @@ tools:
     - canvas_read_batch_table
     - task_get
     - canvas_inspect_image
-    - canvas_undo
     - canvas
-    - canvas_redo
     - canvas_bind_asset
     - shortplay_asset
     - model_list

@@ -4,7 +4,6 @@ import { notifyAgentApproval } from "@/lib/canvas/agent-browser-notifications";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { createAgentCanvasSync } from "@/services/agent-canvas-sync";
 import { canvasRealtimeConnected } from "@/services/canvas-realtime";
-import { undoAgentRun } from "@/services/api/agent";
 import { refreshCanvasAfterAgent, runCanvasEventCatchUp, saveRemoteUserDataNow } from "@/services/user-data-sync";
 import type { AgentPanelAdapter, AgentPanelBindings, AgentPanelPrefill } from "@/services/agent/panel-adapters";
 import { settleAgentPrefill, takeAgentPrefill, useGlobalAgentStore } from "@/stores/use-global-agent-store";
@@ -102,10 +101,6 @@ function useCanvasAgentBindings(): AgentPanelBindings {
         },
         addFiles,
         prepareSubmission,
-        undoRun: async (runId) => {
-            await undoAgentRun(runId);
-            await refreshCanvasAfterAgent(canvasId);
-        },
         promptEditor: CanvasAgentPromptEditor,
         onEvent: (event) => {
             dispatchDirectorOpen(event);

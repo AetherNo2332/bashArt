@@ -34,12 +34,11 @@ import { AgentPanelSettings } from "./agent-panel-settings";
 import { AgentImageApprovalSettings } from "./agent-image-approval-settings";
 import { AgentMessageQueueList } from "./agent-message-queue";
 import { CanvasAgentSkillLibraryModal as AgentSkillLibraryModal } from "./agent-skill-library-modal";
-import { AgentChatComposer, AgentMessageList, AgentPlanBar, AgentQuestionBar, AgentRunUndoAction, AgentWorkingMessage, type CloudAgentChatMessage } from "./agent-chat-ui";
+import { AgentChatComposer, AgentMessageList, AgentPlanBar, AgentQuestionBar, AgentWorkingMessage, type CloudAgentChatMessage } from "./agent-chat-ui";
 import { AgentMediaBatchBar } from "./agent-media-batch-bar";
 import { AgentWelcome } from "./agent-welcome";
 import { DEFAULT_CANVAS_APPEARANCE } from "@/lib/agent/agent-appearance";
 import { latestAgentMediaBatch } from "@/lib/agent/cloud-agent-media-batch";
-import { agentRunUndoOffer } from "@/lib/agent/agent-run-undo";
 import { agentModelFilter } from "@/lib/agent/model-requirements";
 import { agentPanelDefaultModel, agentPanelModelRoute } from "@/services/agent/panel-model-selection";
 import { agentImageApproval } from "@/lib/agent/agent-media-approval";
@@ -278,7 +277,6 @@ export function AgentPanel({
     const [uiSettings, setUiSettings] = useState<{ defaultSendMode: "queue" | "interject"; revision: number } | null>(null);
     const [sendModeSaving, setSendModeSaving] = useState(false);
     const [sendModeError, setSendModeError] = useState("");
-    const [undoingRunId, setUndoingRunId] = useState("");
     const [localAttachments, setLocalAttachments] = useState<Array<CloudAgentChatAttachment & { file?: File }>>([]);
     const localAttachmentsRef = useRef(localAttachments);
     localAttachmentsRef.current = localAttachments;
@@ -345,7 +343,6 @@ export function AgentPanel({
     const statusColor = status === "failed" ? "#e66b6b" : status === "rejected" || status === "cancelled" ? theme.node.muted : status === "waiting_approval" ? "#d6a24a" : status === "running" || status === "queued" ? "#69c29b" : theme.node.muted;
     const messages = state.messages as CloudAgentChatMessage[];
     const mediaBatch = latestAgentMediaBatch(state.messages);
-    const undoOffer = agentRunUndoOffer(state.run, state.messages);
     const references = useMemo(() => {
         const availableSkills = allowUserSkills ? skills : skills.filter((skill) => defaultSkillIds.has(skill.skillId));
         return [...(bindings.references || []), ...buildSkillMentionReferences(availableSkills)];
@@ -748,18 +745,6 @@ export function AgentPanel({
         }
     };
 
-    const undoRun = async (runId: string) => {
-        if (!bindingsRef.current.undoRun || undoingRunId) return;
-        setUndoingRunId(runId);
-        try {
-            await bindingsRef.current.undoRun(runId);
-        } catch (cause) {
-            void message.error(cause instanceof Error ? cause.message : "撤销失败");
-        } finally {
-            setUndoingRunId("");
-        }
-    };
-
     const changePermission = async (mode: AgentPermissionMode) => {
         setPermissionMode(mode);
         if (!controller || !running) return;
@@ -970,7 +955,6 @@ export function AgentPanel({
                     ) : null}
                     {state.busy && !state.approval && state.messages.at(-1)?.role !== "assistant" ? <AgentWorkingMessage label="正在发送消息" /> : null}
                     {bindings.conversationFooter}
-                    {undoOffer && bindings.undoRun && !state.busy ? <AgentRunUndoAction theme={theme} pending={undoingRunId === undoOffer} onUndo={() => void undoRun(undoOffer)} /> : null}
                 </div>
             </div>
             {planItems.length ? <AgentPlanBar items={planItems} theme={theme} minimized={planMinimized} terminal={planTerminal} onToggle={() => setPlanMinimized((value) => !value)} /> : null}

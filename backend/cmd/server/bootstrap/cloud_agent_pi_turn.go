@@ -538,8 +538,6 @@ func runCloudAgentCanvasWriteTool(tc *cloudAgentToolCheckpoint, repo *repository
 		result, toolErr = firstService(services...).applyCloudAgentCanvasWithContext(repo, run.UserID, state.Request.CanvasID, call, policy, &cloudAgentCanvasWriteContext{Ledger: state.CanvasRead, RequireRead: true, Models: models}, cloudAgentCanvasEventRecorder(run.ID, state))
 	case canvasruntime.WriteBind:
 		result, toolErr = firstService(services...).applyCloudAgentAssetBinding(repo, run.UserID, state.Request.CanvasID, call, policy, cloudAgentCanvasEventRecorder(run.ID, state), state.Context != nil)
-	case canvasruntime.WriteHistory:
-		result, toolErr = firstService(services...).applyCloudAgentHistory(repo, run.UserID, state.Request.CanvasID, run.ID, state, call, policy)
 	case canvasruntime.WriteDirector:
 		var plan *cloudAgentDirectorPlan
 		plan, result, toolErr = firstService(services...).applyCloudAgentDirectorMutation(repo, run.UserID, state.Request.CanvasID, run.ID, call, policy, cloudAgentCanvasEventRecorder(run.ID, state))

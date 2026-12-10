@@ -170,7 +170,6 @@
     "cmd/server/bootstrap/step17_canvas_read.go",
     "cmd/server/bootstrap/step17_canvas_read_projection.go",
     "cmd/server/bootstrap/step17_canvas_split_models.go",
-    "cmd/server/bootstrap/step17_canvas_undo.go",
     "cmd/server/bootstrap/step17_canvas_video_models.go",
     "cmd/server/bootstrap/step17_error.go",
     "cmd/server/bootstrap/step17_media_admission.go",
@@ -202,5 +201,5 @@
     "cmd/server/bootstrap/support_runtime.go",
     "cmd/server/bootstrap/task_runtime.go"
   ],
-  "total_lines": 35828
+  "total_lines": 35651
 }

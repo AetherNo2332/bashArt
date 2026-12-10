@@ -372,14 +372,6 @@ Tavily 公开网页搜索，query 用问题或关键词，最多5条标题/URL/�
 
 使用本人assetId替换同类型节点，需先读取当前画布状态；运行中任务不可替换。
 
-## canvas_undo
-
-逐步撤销本run的画布操作；后续变化返回冲突，不撤销已提交任务或费用。
-
-## canvas_redo
-
-逐步重做本run已撤销操作；新分支或后续变化不可重做。
-
 ## memory_update_id
 
 replace/remove 必填：条目 ID

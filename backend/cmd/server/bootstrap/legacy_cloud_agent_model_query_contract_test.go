@@ -194,7 +194,7 @@ func TestCloudAgentModelQueryReadOnly(t *testing.T) {
 
 	}
 
-	for _, write := range []string{"generate_media", "canvas_apply_ops", "canvas_undo", "canvas_bind_asset"} {
+	for _, write := range []string{"generate_media", "canvas_apply_ops", "canvas_bind_asset"} {
 
 		if names[write] {
 

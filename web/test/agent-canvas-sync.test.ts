@@ -70,18 +70,6 @@ test("fallback snapshots obey the configured minimum refresh interval", async ()
     }
 });
 
-test("canvas_undone always refreshes even when realtime channel is connected", async () => {
-    const refresh = mock(async () => {});
-    const sync = createAgentCanvasSync({ canvasId: "canvas", refresh, realtimeConnected: () => true, onError: () => {}, batchMs: 0, refreshIntervalMs: 0 });
-    sync.receive(event("canvas_updated", { canvasId: "canvas" }));
-    await sleep();
-    expect(refresh).not.toHaveBeenCalled();
-    sync.receive(event("canvas_undone", { canvasId: "canvas" }));
-    await sleep();
-    expect(refresh).toHaveBeenCalledTimes(1);
-    sync.dispose();
-});
-
 test("director writes and director_open refresh the canvas; director reads do not", async () => {
     const refresh = mock(async () => {});
     const sync = createAgentCanvasSync({ canvasId: "canvas", refresh, onError: () => {}, batchMs: 0, refreshIntervalMs: 0 });

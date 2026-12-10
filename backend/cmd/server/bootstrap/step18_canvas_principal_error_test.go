@@ -18,9 +18,9 @@ func TestCanvasPrincipalDenialPreservesCause(t *testing.T) {
 			t.Fatalf("denial %v: %v", cause, err)
 		}
 	}
-	conflict := kernel.AgentUndoConflict("conflict", nil)
+	conflict := kernel.BadAuthRequest("conflict")
 	if step17CanvasPrincipalError(conflict) != conflict {
-		t.Fatal("undo conflict identity changed")
+		t.Fatal("business conflict identity changed")
 	}
 	cause := errors.New("database failure")
 	if step17CanvasPrincipalError(cause) != cause {

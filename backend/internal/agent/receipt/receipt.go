@@ -31,8 +31,6 @@ const (
 // 在投影出口补 applied/outcome。
 var writeTools = map[string]bool{
 	"canvas_apply_ops":        true,
-	"canvas_undo":             true,
-	"canvas_redo":             true,
 	"canvas_bind_asset":       true,
 	"canvas_arrange_nodes":    true,
 	"canvas_edit_batch_table": true,

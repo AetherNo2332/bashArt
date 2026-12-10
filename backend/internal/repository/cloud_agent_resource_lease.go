@@ -91,7 +91,7 @@ func uniqueSortedStrings(values []string) []string {
 
 func (r *Repository) CloudAgentCanvasMutationChain(userID, runID, canvasID string) ([]model.CloudAgentCanvasMutation, error) {
 	var records []model.CloudAgentCanvasMutation
-	err := r.db.Where("user_id = ? AND run_id = ? AND canvas_id = ? AND status IN ?", userID, runID, canvasID, []string{"applied", "not_undoable"}).Order("created_at, id").Find(&records).Error
+	err := r.db.Where("user_id = ? AND run_id = ? AND canvas_id = ? AND status = ?", userID, runID, canvasID, "applied").Order("created_at, id").Find(&records).Error
 	return records, err
 }
 
@@ -100,6 +100,6 @@ func (r *Repository) CloudAgentCanvasMutationChain(userID, runID, canvasID strin
 // comparing the row's after hash with the live document then rejects them too.
 func (r *Repository) LatestCloudAgentCanvasMutationForCanvas(userID, canvasID string) (*model.CloudAgentCanvasMutation, error) {
 	var mutation model.CloudAgentCanvasMutation
-	err := r.db.Where("user_id = ? AND canvas_id = ? AND status IN ?", userID, canvasID, []string{"applied", "not_undoable"}).Order("created_at DESC, id DESC").First(&mutation).Error
+	err := r.db.Where("user_id = ? AND canvas_id = ? AND status = ?", userID, canvasID, "applied").Order("created_at DESC, id DESC").First(&mutation).Error
 	return &mutation, err
 }

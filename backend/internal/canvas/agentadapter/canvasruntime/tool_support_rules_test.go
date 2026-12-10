@@ -54,7 +54,7 @@ func TestToolRouteLabelHistoricalRules(t *testing.T) {
 
 func TestToolWriteCallHistoricalRules(t *testing.T) {
 	writes := []string{
-		"canvas_build_board", "canvas_undo", "canvas_redo", "canvas_bind_asset",
+		"canvas_build_board", "canvas_bind_asset",
 		"canvas_apply_ops", "canvas_arrange_nodes", "generate_media", "canvas_edit_batch_table",
 		"canvas_create_character", "shortplay_asset",
 	}
@@ -120,7 +120,7 @@ func TestToolSupportReadAndWriteSets(t *testing.T) {
 			t.Errorf("read tool classification changed: %s", name)
 		}
 	}
-	for _, name := range []string{"canvas_apply_ops", "canvas_undo", "canvas_redo", "canvas_bind_asset", "canvas_arrange_nodes", "storyboard", "canvas_edit_batch_table", "canvas_create_character"} {
+	for _, name := range []string{"canvas_apply_ops", "canvas_bind_asset", "canvas_arrange_nodes", "storyboard", "canvas_edit_batch_table", "canvas_create_character"} {
 		if !canvasWriteTool(name) || readOnlyTool(name) {
 			t.Errorf("canvas write classification changed: %s", name)
 		}

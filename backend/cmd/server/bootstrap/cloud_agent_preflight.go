@@ -227,8 +227,6 @@ var videoProfileDefaultResolution = canvasruntime.VideoProfileDefaultResolution
 var canvasVideoContainsInt = canvasruntime.CanvasVideoContainsInt
 var acceptedSemanticRatio = canvasruntime.AcceptedSemanticRatio
 
-type CloudAgentUndoResult = runops.UndoResult
-
 // Shared checkpoint/wire adapters; domain decisions execute through injected owners.
 func newCloudAgentNodeModels(s *Host, tx *repository.Repository, userID string) *cloudAgentNodeModels {
 	var identity canvasruntime.NodeModelHost

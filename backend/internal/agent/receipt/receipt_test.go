@@ -27,7 +27,7 @@ func TestWriteFamilyKeepsOnlyDoneAndRequiredIDs(t *testing.T) {
 }
 
 func TestWriteFamilyFailureKeepsOnlyShortError(t *testing.T) {
-	projected := DefaultRegistry().Project("canvas_undo", map[string]any{
+	projected := DefaultRegistry().Project("canvas_bind_asset", map[string]any{
 		"error": "没有可撤销的变更", "errorClass": "state_conflict", "requiredAction": "reread",
 		"guidance": strings.Repeat("长引导", 100),
 	}).(map[string]any)

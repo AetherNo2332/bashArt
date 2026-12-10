@@ -85,24 +85,18 @@ type CloudAgentMessageRecord struct {
 	MessageJSON string `gorm:"type:text;not null"`
 }
 
-// CloudAgentCanvasMutation records one atomic canvas change made by an Agent.
-// BeforeJSON is intentionally bounded by the application layer; mutations that
-// cannot retain a safe snapshot are marked not_undoable instead of truncating it.
+// CloudAgentCanvasMutation records one atomic canvas change made by an Agent
+// for audit and freshness checks. Snapshots are not retained: Agent writes are
+// final and later values overwrite earlier ones.
 type CloudAgentCanvasMutation struct {
-	ID                 string     `json:"id" gorm:"primaryKey;size:80"`
-	RunID              string     `json:"runId" gorm:"index;size:80"`
-	UserID             string     `json:"userId" gorm:"index;size:36"`
-	CanvasID           string     `json:"canvasId" gorm:"index;size:80"`
-	StepID             string     `json:"stepId" gorm:"index;size:160"`
-	Operation          string     `json:"operation" gorm:"size:64"`
-	BeforeRevision     int64      `json:"beforeRevision" gorm:"not null;default:0"`
-	AfterRevision      int64      `json:"afterRevision" gorm:"not null;default:0"`
-	BeforeJSON         string     `json:"-" gorm:"type:text"`
-	AfterJSON          string     `json:"-" gorm:"type:text"`
-	BeforeSnapshotHash string     `json:"-" gorm:"size:64"`
-	AfterSnapshotHash  string     `json:"-" gorm:"size:64"`
-	HasSubmittedTask   bool       `json:"hasSubmittedTask"`
-	Status             string     `json:"status" gorm:"index;size:24"`
-	CreatedAt          time.Time  `json:"createdAt" gorm:"index"`
-	UndoneAt           *time.Time `json:"undoneAt,omitempty"`
+	ID             string    `json:"id" gorm:"primaryKey;size:80"`
+	RunID          string    `json:"runId" gorm:"index;size:80"`
+	UserID         string    `json:"userId" gorm:"index;size:36"`
+	CanvasID       string    `json:"canvasId" gorm:"index;size:80"`
+	StepID         string    `json:"stepId" gorm:"index;size:160"`
+	Operation      string    `json:"operation" gorm:"size:64"`
+	BeforeRevision int64     `json:"beforeRevision" gorm:"not null;default:0"`
+	AfterRevision  int64     `json:"afterRevision" gorm:"not null;default:0"`
+	Status         string    `json:"status" gorm:"index;size:24"`
+	CreatedAt      time.Time `json:"createdAt" gorm:"index"`
 }

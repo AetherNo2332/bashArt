@@ -41,12 +41,6 @@ func PrepareWritePreview(repo *repository.Repository, scope WritePreviewScope, c
 			return agentadapter.MutationPreview{}, err
 		}
 		return plan.Preview, nil
-	case "canvas_undo", "canvas_redo":
-		plan, err := prepareCloudAgentHistory(repo, scope.UserID, scope.CanvasID, scope.RunID, call)
-		if err != nil {
-			return agentadapter.MutationPreview{}, err
-		}
-		return plan.Preview, nil
 	case "canvas_edit_batch_table":
 		plan, err := prepareCloudAgentBatchTableEdit(repo, scope.UserID, scope.CanvasID, call)
 		if err != nil {

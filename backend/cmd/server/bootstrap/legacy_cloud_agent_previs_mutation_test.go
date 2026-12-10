@@ -146,13 +146,6 @@ func TestCloudAgentPrevisSceneCreateAndPatchKeepSemanticAndCanvasHashesSeparate(
 	if err := s.repo.MarkCloudAgentCancelled("user", run.ID, execution.Revision); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.UndoCloudAgentRun("user", run.ID, "测试撤销"); err != nil {
-		t.Fatal(err)
-	}
-	_, _, undoneDoc, _ := s.repo.CanvasDocumentMap("user", canvas.ID)
-	if cloudAgentCanvasHash(undoneDoc) != beforeCanvasHash {
-		t.Fatalf("run undo did not restore the canvas before the previs run")
-	}
 }
 
 func TestCloudAgentPrevisRejectsStaleSnapshotsAndCrossUserCanvas(t *testing.T) {
