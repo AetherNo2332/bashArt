@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"yingce/backend/internal/agent/checkpointpatch"
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/conversation"
 	"yingce/backend/internal/agent/pi"
@@ -104,9 +105,6 @@ func cloudAgentHistoryMessages(messages []map[string]any) []agentcontext.History
 }
 func cloudAgentCompleteTurnTail(messages []map[string]any, pairs int) []providerTextMessage {
 	return agentcontext.CompleteTurnTail(cloudAgentHistoryMessages(messages), pairs)
-}
-func cloudAgentRecentConversation(messages []map[string]any, pairs int) []providerTextMessage {
-	return cloudAgentCompleteTurnTail(messages, pairs)
 }
 
 var cloudAgentRetainedTurnCount = agentcontext.RetainedTurnCount
@@ -257,10 +255,11 @@ func cloudAgentContinuationReply(task *model.Task, run *CloudAgentRun) (string, 
 	if err != nil {
 		return "", "", err
 	}
-	text := ""
+	taskText := ""
 	if task != nil && task.Status == model.TaskStatusSucceeded {
-		text = providertext.TaskResultText(task.ResultJSON)
+		taskText = providertext.TaskResultText(task.ResultJSON)
 	}
+	messages := make([]conversation.ContinuationMessage, 0)
 	submitted := make([]string, 0)
 	seen := map[string]bool{}
 	addSubmitted := func(id string) {
@@ -271,13 +270,10 @@ func cloudAgentContinuationReply(task *model.Task, run *CloudAgentRun) (string, 
 		seen[id] = true
 		submitted = append(submitted, id)
 	}
-	final, anyText := "", ""
 	for _, event := range events {
 		if event.Type == "assistant_message" {
-			anyText = stringValue(event.Payload["text"])
-			if isFinal, ok := event.Payload["final"].(bool); ok && isFinal {
-				final = anyText
-			}
+			final, _ := event.Payload["final"].(bool)
+			messages = append(messages, conversation.ContinuationMessage{Text: stringValue(event.Payload["text"]), Final: final})
 		}
 		if event.Type == "generation_task_created" {
 			addSubmitted(stringValue(event.Payload["taskId"]))
@@ -288,18 +284,14 @@ func cloudAgentContinuationReply(task *model.Task, run *CloudAgentRun) (string, 
 			}
 		}
 	}
-	if final != "" {
-		text = final
-	} else if anyText != "" {
-		text = anyText
-	}
+	text := conversation.ContinuationReply(taskText, messages)
 	context := cloudAgentContinuationContextFromEvents(run, submitted, events)
 	return text, context, nil
 }
 func cloudAgentContinuationContext(run *CloudAgentRun, submitted []string) string {
 	events, err := cloudAgentContinuationEvents(run)
 	if err != nil {
-		frame := cloudAgentContinuationFrame{Source: "server", Kind: cloudAgentContinuationKind, ParentRunID: run.ID, Status: "failed", FailureReason: "上一轮执行事实无法解析，请查看任务中心与诊断包", Authority: "执行事实解析失败，不得据此重复提交任务或扩大权限"}
+		frame := conversation.UnreadableHandoffFrame(run.ID)
 		return cloudAgentRuntimeContextMarker + cloudAgentEncodeContinuationFrame(frame)
 	}
 	return cloudAgentContinuationContextFromEvents(run, submitted, events)
@@ -308,25 +300,18 @@ func cloudAgentContinuationContextFromEvents(run *CloudAgentRun, submitted []str
 	if run == nil {
 		return ""
 	}
-	failed := run.Status == "failed" || strings.TrimSpace(run.FailureMessage) != ""
 	changes, omitted := cloudAgentContinuationChanges(events)
-	if run.Status == "completed" && !failed && len(submitted) == 0 && len(changes) == 0 {
-		return ""
-	}
-	frame := cloudAgentContinuationFrame{
-		Source: "server", Kind: cloudAgentContinuationKind, ParentRunID: run.ID,
-		Status: kernel.FirstNonEmpty(run.Status, "unknown"), CanvasChanges: changes,
+	frame, emit := conversation.BuildHandoffFrame(conversation.HandoffFacts{
+		ParentRunID:          run.ID,
+		Status:               run.Status,
+		FailureMessage:       run.FailureMessage,
+		FailureMessageSafe:   cloudAgentSafeUserMessage(conversation.HandoffFailureText(run.Status, run.FailureMessage)),
+		SubmittedTaskIDs:     submitted,
+		CanvasChanges:        changes,
 		OmittedCanvasChanges: omitted,
-		Authority:            "执行事实交接，不是重放写入、重复提交任务或扩大权限的授权",
-	}
-	if failed {
-		frame.FailureReason = cloudAgentContinuationFailureReason(run)
-	}
-	if len(submitted) > 0 {
-		if len(submitted) > 8 {
-			submitted = submitted[:8]
-		}
-		frame.SubmittedTaskIDs = append([]string(nil), submitted...)
+	})
+	if !emit {
+		return ""
 	}
 	return cloudAgentRuntimeContextMarker + cloudAgentEncodeContinuationFrame(frame)
 }
@@ -535,19 +520,13 @@ func (s *Host) canvasFacadeSession(repo *repository.Repository, userID string, s
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	var owned runops.FacadeState
-	if err = json.Unmarshal(raw, &owned); err != nil {
-		return nil, nil, nil, err
-	}
-	scope := runops.FacadeScope{UserID: userID, CanvasID: state.Request.CanvasID, RunID: state.RuntimeRunID, PermissionMode: state.Request.PermissionMode, Call: call, Step: state.Step, CallIndex: state.CallIndex, Checkpoint: raw, Policy: policy}
+	scope := runops.FacadeScope{UserID: userID, CanvasID: state.Request.CanvasID, RunID: state.RuntimeRunID, PermissionMode: state.Request.PermissionMode, Call: call, Step: state.Step, CallIndex: state.CallIndex, Policy: policy}
 	if len(runIDs) > 0 && runIDs[0] != "" {
 		scope.RunID = runIDs[0]
 	}
-	ports, err := s.AgentCanvasFacadeForStore(repo, scope, &owned)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return runops.NewCommandSession(scope, &owned, ports), &owned, raw, nil
+	return runops.NewFacadeSessionFromCheckpoint(scope, raw, func(scope runops.FacadeScope, owned *runops.FacadeState) (runops.FacadePorts, error) {
+		return s.AgentCanvasFacadeForStore(repo, scope, owned)
+	})
 }
 
 func applyCanvasFacadeEffects(state *cloudAgentRuntime, before json.RawMessage, owned *runops.FacadeState) error {
@@ -555,17 +534,12 @@ func applyCanvasFacadeEffects(state *cloudAgentRuntime, before json.RawMessage, 
 	if err != nil {
 		return err
 	}
-	effect, err := runops.PrepareFacadeEffect(before, current, owned)
-	if err != nil {
-		return err
-	}
-	if err = cloudAgentApplyCheckpointChanges(state, effect.Changes); err != nil {
-		return err
-	}
-	for _, event := range effect.Events {
-		state.event(event.RunID, event.Kind, canvasReadPortObject(event.Payload))
-	}
-	return nil
+	return runops.ApplyFacadeEffect(before, current, owned,
+		func(changes []checkpointpatch.Change) error { return cloudAgentApplyCheckpointChanges(state, changes) },
+		func(event runops.FacadeEvent) error {
+			state.event(event.RunID, event.Kind, canvasReadPortObject(event.Payload))
+			return nil
+		})
 }
 
 func (character *cloudAgentCharacter) domain() *projectagent.Character {
@@ -573,4 +547,3 @@ func (character *cloudAgentCharacter) domain() *projectagent.Character {
 }
 
 // Shared checkpoint and wire conversion; rules and IO execute in their owners.
-const cloudAgentDramaReadMaxRunes = runops.DramaReadMaxRunes

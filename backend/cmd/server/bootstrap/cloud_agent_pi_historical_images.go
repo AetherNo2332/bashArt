@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 	"yingce/backend/internal/agent/pi"
 	agentvision "yingce/backend/internal/agent/vision"
@@ -34,8 +35,8 @@ func (s *Host) piLegacyModelStepImageReferences(run *model.CloudAgentExecution, 
 			if err != nil {
 				return err
 			}
-			*canonical = projectUnboundPiHistoricalImages(*canonical, historical, authorized)
-			return nil
+			*canonical, err = projectUnboundPiHistoricalImages(*canonical, historical, authorized)
+			return err
 		},
 		Budget: func() (pi.VisionBudget, error) {
 			budget, err := s.cloudAgentVisionBatchBudget(state.Request)
@@ -99,14 +100,55 @@ func (s *Host) piHistoricalCanvasImages(run *model.CloudAgentExecution) (map[piH
 	return historical, nil
 }
 
-func projectUnboundPiHistoricalImages(canonical canonicalAgentRequest, historical map[piHistoricalImage]bool, authorized map[string]bool) canonicalAgentRequest {
+func projectUnboundPiHistoricalImages(canonical canonicalAgentRequest, historical map[piHistoricalImage]bool, authorized map[string]bool) (canonicalAgentRequest, error) {
 	values := make(map[agentvision.HistoricalImage]bool, len(historical))
 	for image, value := range historical {
 		values[agentvision.HistoricalImage{Key: image.key, Caption: image.caption}] = value
 	}
 	projected, err := agentvision.ProjectHistoricalMessages(mediaJSON(canonical.Messages), values, authorized)
-	canonical.Messages = applyCloudAgentVisionProjection(canonical.Messages, projected, err)
-	return canonical
+	if err != nil {
+		return canonical, err
+	}
+	canonical.Messages, err = agentvision.ApplyProjection(canonical.Messages, projected, piVisionTranscriptHost())
+	return canonical, err
+}
+
+// piVisionTranscriptHost keeps the host's concrete message values intact while
+// vision owns only the positional projection rules.
+func piVisionTranscriptHost() agentvision.TranscriptHost[map[string]any] {
+	return agentvision.TranscriptHost[map[string]any]{
+		Clone: func(message map[string]any) map[string]any {
+			clone := make(map[string]any, len(message))
+			for key, value := range message {
+				clone[key] = value
+			}
+			if parts, ok := message["content"].([]any); ok {
+				clone["content"] = append([]any(nil), parts...)
+			}
+			return clone
+		},
+		PartCount: func(message map[string]any) int {
+			parts, _ := message["content"].([]any)
+			return len(parts)
+		},
+		ReplacePart: func(message map[string]any, index int, content json.RawMessage) (map[string]any, error) {
+			parts, ok := message["content"].([]any)
+			if !ok || index < 0 || index >= len(parts) {
+				return nil, fmt.Errorf("vision part index %d is not a content part", index)
+			}
+			var part map[string]any
+			if err := logicalmodel.DecodeStateJSON(content, &part); err != nil {
+				return nil, err
+			}
+			parts[index] = part
+			return message, nil
+		},
+		DecodeMessage: func(raw json.RawMessage) (map[string]any, error) {
+			var message map[string]any
+			err := logicalmodel.DecodeStateJSON(raw, &message)
+			return message, err
+		},
+	}
 }
 
 type cloudAgentModelIntentArgs struct {
@@ -132,33 +174,11 @@ func applyCloudAgentVisionProjection(messages []map[string]any, projection agent
 	if err != nil {
 		panic(err)
 	}
-	if len(projection.Replacements) == 0 && len(projection.AppendMessages) == 0 {
-		return messages
+	next, err := agentvision.ApplyProjection(messages, projection, piVisionTranscriptHost())
+	if err != nil {
+		panic(err)
 	}
-	projected := make([]map[string]any, len(messages), len(messages)+len(projection.AppendMessages))
-	copy(projected, messages)
-	copied := make(map[int]bool)
-	for _, replacement := range projection.Replacements {
-		index := replacement.MessageIndex
-		if !copied[index] {
-			message := make(map[string]any, len(messages[index]))
-			for key, value := range messages[index] {
-				message[key] = value
-			}
-			parts := messages[index]["content"].([]any)
-			cloned := make([]any, len(parts))
-			copy(cloned, parts)
-			message["content"] = cloned
-			projected[index] = message
-			copied[index] = true
-		}
-		parts := projected[index]["content"].([]any)
-		parts[replacement.PartIndex] = mediaDecode[map[string]any](replacement.Content, nil)
-	}
-	for _, raw := range projection.AppendMessages {
-		projected = append(projected, mediaDecode[map[string]any](raw, nil))
-	}
-	return projected
+	return next
 }
 
 func cloudAgentModelIntentSpecs(a cloudAgentModelIntentArgs) map[string]any {

@@ -188,23 +188,11 @@ func cloudAgentResponsesStopReason(status string, response map[string]interface{
 	if status == "" {
 		status = strings.ToLower(strings.TrimSpace(stringField(response, "status")))
 	}
-	switch status {
-	case "incomplete":
-		// `incomplete_details.reason` 才是截断与内容过滤的区分点（如 max_output_tokens / content_filter）。
-		if details, ok := response["incomplete_details"].(map[string]interface{}); ok {
-			if reason := strings.TrimSpace(stringField(details, "reason")); reason != "" {
-				return reason
-			}
-		}
-		return "incomplete"
-	case "completed":
-		return "completed"
-	case "failed", "cancelled", "canceled", "queued", "in_progress":
-		// 这些不是"说完了"：返回值刻意不等于 completed，交给归一化落到 unknown。
-		return status
-	default:
-		return status
+	reason := ""
+	if details, ok := response["incomplete_details"].(map[string]interface{}); ok {
+		reason = stringField(details, "reason")
 	}
+	return agentruntime.CloudAgentResponsesStopReason(agentruntime.ResponsesStopFacts{Status: status, IncompleteReason: reason})
 }
 
 var cloudAgentStopReasonTruncated = agentruntime.CloudAgentStopReasonTruncated
@@ -215,9 +203,9 @@ func cloudAgentApplyStopReason(result map[string]interface{}, raw string) {
 	if result == nil {
 		return
 	}
-	raw = strings.TrimSpace(raw)
-	result["stopReason"] = raw
-	result["stopReasonKind"] = normalizeCloudAgentStopReason(raw)
+	reason := agentruntime.ResolveStopReason(raw)
+	result["stopReason"] = reason.Raw
+	result["stopReasonKind"] = reason.Kind
 }
 
 func cloudAgentApplyStopFacts(result map[string]interface{}, terminalEventSeen, stopReasonPresent, streamDoneSeen bool) {
@@ -236,20 +224,30 @@ var cloudAgentStepStopFailureReason = agentruntime.CloudAgentStepStopFailureReas
 var cloudAgentStepStopFailureMessage = agentruntime.CloudAgentStepStopFailureMessage
 
 func cloudAgentStopReasonPayload(step int, taskID, raw, kind, disposition string, facts cloudAgentStepStopFacts, textBytes, reasoningBytes, toolCalls int) map[string]any {
+	payload := agentruntime.CloudAgentStopReasonPayload(agentruntime.StopReasonPayloadInput{
+		Step:           step,
+		TaskID:         taskID,
+		Reason:         agentruntime.StopReason{Raw: raw, Kind: kind},
+		Disposition:    disposition,
+		Facts:          facts,
+		TextBytes:      textBytes,
+		ReasoningBytes: reasoningBytes,
+		ToolCalls:      toolCalls,
+	})
 	return map[string]any{
-		"step":              step,
-		"taskId":            taskID,
-		"stopReason":        raw,
-		"stopReasonKind":    kind,
-		"terminalEventSeen": facts.TerminalEventSeen,
-		"stopReasonPresent": facts.StopReasonPresent,
-		"streamDoneSeen":    facts.StreamDoneSeen,
-		"truncated":         cloudAgentStopReasonTruncated(kind),
-		"partialAnswer":     cloudAgentStopReasonPartialAnswer(kind),
-		"disposition":       disposition,
-		"textBytes":         textBytes,
-		"reasoningBytes":    reasoningBytes,
-		"toolCalls":         toolCalls,
+		"step":              payload.Step,
+		"taskId":            payload.TaskID,
+		"stopReason":        payload.StopReason,
+		"stopReasonKind":    payload.StopReasonKind,
+		"terminalEventSeen": payload.TerminalEventSeen,
+		"stopReasonPresent": payload.StopReasonPresent,
+		"streamDoneSeen":    payload.StreamDoneSeen,
+		"truncated":         payload.Truncated,
+		"partialAnswer":     payload.PartialAnswer,
+		"disposition":       payload.Disposition,
+		"textBytes":         payload.TextBytes,
+		"reasoningBytes":    payload.ReasoningBytes,
+		"toolCalls":         payload.ToolCalls,
 	}
 }
 
@@ -522,11 +520,6 @@ func (s *Host) persistCloudAgentLeaseRejection(run *model.CloudAgentExecution, s
 		cloudAgentRecordToolResult(current, state, call, nil, lease)
 		return cloudAgentSave(current, state)
 	})
-}
-
-func cloudAgentMediaApprovalPreview(plan *cloudAgentMediaPlan, modelName string) cloudAgentApprovalPreview {
-	a := plan.Args
-	return canvasruntime.MediaApprovalPreview(canvasruntime.MediaApprovalInput{Mode: a.Mode, Title: a.Title, NodeID: a.NodeID, Intent: a.Intent, ReferenceNodeIDs: a.ReferenceNodeIDs, Duration: a.Duration, Size: a.Size, Quality: a.Quality, VideoGenerateAudio: a.VideoGenerateAudio, CurrentTitle: plan.CurrentTitle, CurrentVersion: plan.CurrentVersion, Consumers: plan.Consumers}, modelName)
 }
 
 // Shared checkpoint and wire conversion; rules and IO execute in their owners.

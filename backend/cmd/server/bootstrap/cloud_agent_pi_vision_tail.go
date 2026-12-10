@@ -175,7 +175,11 @@ func (s *Host) piProjectVisionTail(run *model.CloudAgentExecution, state *cloudA
 			if err != nil {
 				return err
 			}
-			canonical.Messages = applyCloudAgentVisionProjection(canonical.Messages, agentvision.MessageProjection{AppendMessages: projected.AppendMessages}, nil)
+			next, err := agentvision.ApplyProjection(canonical.Messages, agentvision.MessageProjection{AppendMessages: projected.AppendMessages}, piVisionTranscriptHost())
+			if err != nil {
+				return err
+			}
+			canonical.Messages = next
 			for _, delivery := range projected.Deliveries {
 				state.VisionProjectedImages = append(state.VisionProjectedImages, cloudAgentVisionDelivery{NodeID: delivery.NodeID, SHA256: delivery.SHA256, Signature: delivery.Signature})
 			}

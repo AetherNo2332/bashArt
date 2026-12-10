@@ -22,12 +22,6 @@ import (
 	"yingce/backend/internal/logicalmodel"
 )
 
-// cloudAgentHandleMediaBatchControlFallback 只在调度绕过批次执行器时触发：
-// media_batch_control 必须由 advanceCloudAgentMediaBatchControl 在检查点内处理。
-func cloudAgentHandleMediaBatchControlFallback(*repository.Repository, string, *cloudAgentRuntime, cloudAgentCall, ...*Host) (any, error) {
-	return nil, kernel.BadAuthRequest("批次控制只能在批次执行器里处理，请重试本次调用")
-}
-
 // cloudAgentHandleCanvasPreflight 是批量生成前的只读体检。静态检查（节点能否提交、提示词、
 // 参考就绪、@标签）总会执行；带模型选择时再逐条做无扣费准入，核对能力、报价与本轮预算。
 // 体检不创建任务、不预留积分，结果只是建议；真正提交时仍以准入为准。
@@ -229,13 +223,6 @@ func newCloudAgentNodeModels(s *Host, tx *repository.Repository, userID string) 
 		}
 	}
 	return canvasruntime.NewNodeModels(identity, projection)
-}
-
-func firstCloudAgentNodeModels(values []*cloudAgentNodeModels) *cloudAgentNodeModels {
-	if len(values) > 0 {
-		return values[0]
-	}
-	return nil
 }
 
 func newCloudAgentNodeProjectionHost(tx *repository.Repository, userID string, services ...*Host) canvasruntime.NodeProjectionHost {

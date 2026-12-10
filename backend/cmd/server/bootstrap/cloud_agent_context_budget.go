@@ -9,7 +9,6 @@ import (
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionpreset"
 	"yingce/backend/internal/agent/sessionskill"
-	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/generation"
@@ -105,26 +104,40 @@ func (s *Host) cloudAgentChannelTextCapability(request CloudAgentRequest) *gener
 	}
 	return config.Text
 }
-func cloudAgentRouteCapacities(routes []logicalmodel.CachedLogicalRoute, normalize func(*model.ChannelModel) (*generation.ModelCapabilityConfig, error)) []agentruntime.RouteCapacity {
-	var capacities []agentruntime.RouteCapacity
-	for _, route := range routes {
-		if analytics.NormalizeCapability(route.CapabilitySpec.Capability) != "text" {
-			continue
+
+// cloudAgentRouteFacts 把缓存路由投影为 runtime 的中立事实；resolver 与 facts
+// 必须来自同一份 routes，Index 是该契约的一部分。
+func cloudAgentRouteFacts(routes []logicalmodel.CachedLogicalRoute) []agentruntime.LogicalRouteFact {
+	facts := make([]agentruntime.LogicalRouteFact, len(routes))
+	for i, route := range routes {
+		facts[i] = agentruntime.LogicalRouteFact{Capability: route.CapabilitySpec.Capability, Index: i}
+	}
+	return facts
+}
+
+func cloudAgentRouteCapacityResolver(routes []logicalmodel.CachedLogicalRoute, normalize func(*model.ChannelModel) (*generation.ModelCapabilityConfig, error)) agentruntime.RouteCapacityResolver {
+	if normalize == nil {
+		return nil
+	}
+	return func(fact agentruntime.LogicalRouteFact) (agentruntime.RouteCapacity, bool) {
+		if fact.Index < 0 || fact.Index >= len(routes) {
+			return agentruntime.RouteCapacity{}, false
 		}
-		item := route.ChannelModel
+		item := routes[fact.Index].ChannelModel
 		config, err := normalize(&item)
 		if err != nil || config == nil || config.Text == nil {
-			continue
+			return agentruntime.RouteCapacity{}, false
 		}
-		capacities = append(capacities, agentruntime.RouteCapacity{ContextWindowTokens: config.Text.ContextWindowTokens, MaxOutputTokens: config.Text.MaxOutputTokens})
+		return agentruntime.RouteCapacity{ContextWindowTokens: config.Text.ContextWindowTokens, MaxOutputTokens: config.Text.MaxOutputTokens}, true
 	}
-	return capacities
 }
+
+func cloudAgentRouteCapacities(routes []logicalmodel.CachedLogicalRoute, normalize func(*model.ChannelModel) (*generation.ModelCapabilityConfig, error)) []agentruntime.RouteCapacity {
+	return agentruntime.LogicalRouteCapacities(cloudAgentRouteFacts(routes), cloudAgentRouteCapacityResolver(routes, normalize))
+}
+
 func cloudAgentRouteIntersectionBudget(routes []logicalmodel.CachedLogicalRoute, normalize func(*model.ChannelModel) (*generation.ModelCapabilityConfig, error), stepOutput ...int) (cloudAgentContextBudget, bool) {
-	if normalize == nil {
-		return cloudAgentContextBudget{}, false
-	}
-	return agentruntime.RouteIntersectionBudget(cloudAgentRouteCapacities(routes, normalize), stepOutput...)
+	return agentruntime.LogicalRouteIntersectionBudget(cloudAgentRouteFacts(routes), cloudAgentRouteCapacityResolver(routes, normalize), stepOutput...)
 }
 
 var cloudAgentEstimatedTokens = agentruntime.EstimatedTokens

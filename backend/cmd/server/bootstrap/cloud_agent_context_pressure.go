@@ -3,7 +3,6 @@ package bootstrap
 import (
 	"encoding/json"
 	"errors"
-	"strings"
 	agentcontext "yingce/backend/internal/agent/context"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	agentvision "yingce/backend/internal/agent/vision"
@@ -190,9 +189,3 @@ func cloudAgentProjectProviderMetricTypes(payload map[string]any, anchor *cloudA
 }
 
 // Shared checkpoint/wire adapters; domain decisions execute through injected owners.
-func mapStringValue(values map[string]any, key string) string {
-	value, _ := values[key].(string)
-	return strings.TrimSpace(value)
-}
-
-func mapValue(values map[string]any, key string) any { return values[key] }

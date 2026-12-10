@@ -49,12 +49,6 @@ func cloudAgentStepSignature(state *cloudAgentRuntime) string {
 	}
 	return cloudAgentRequestSignature(state, state.Canonical, "", "")
 }
-func cloudAgentAnchorWindowTokens(budget cloudAgentContextBudget) int {
-	if !budget.Configured {
-		return 0
-	}
-	return budget.ContextWindowTokens
-}
 func cloudAgentApplyUsageEvents(runID string, state *cloudAgentRuntime, result agentruntime.UsageRecording) {
 	for _, event := range result.Events {
 		payload := contextMetricResult(event.Payload, nil)
@@ -196,17 +190,6 @@ type cloudAgentGenerationOutcome struct {
 	Adopted     *bool  `json:"adopted,omitempty"`
 }
 
-func cloudAgentGenerationTerminal(status model.TaskStatus) bool {
-	return status != model.TaskStatusQueued && status != model.TaskStatusRunning
-}
-func cloudAgentPendingGenerationIndex(state *cloudAgentRuntime, taskID string) int {
-	for index, item := range state.PendingGenerations {
-		if item.TaskID == taskID {
-			return index
-		}
-	}
-	return -1
-}
 func cloudAgentGenerationSubmittedReceipt(item cloudAgentPendingGeneration, pending, batchTasks int) (json.RawMessage, error) {
 	raw, err := json.Marshal(item)
 	if err != nil {

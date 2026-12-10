@@ -13,7 +13,6 @@ import (
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/platform"
-	"yingce/backend/internal/provider"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -424,13 +423,6 @@ func (state *cloudAgentRuntime) cloudAgentRecordImageObservations(text string, h
 	count := ledger.Record(text, hasToolCalls)
 	state.adoptMediaVisionLedger(ledger)
 	return count
-}
-
-func cloudAgentObservationSignature(reference map[string]any) string {
-	if reference == nil {
-		return ""
-	}
-	return provider.VisionObservationSignature(stringValue(reference["storageKey"]), reference["width"], reference["height"])
 }
 
 func (state *cloudAgentRuntime) cloudAgentImageObservation(nodeID string) string {

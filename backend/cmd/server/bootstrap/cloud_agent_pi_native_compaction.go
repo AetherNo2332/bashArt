@@ -28,10 +28,6 @@ type piNativePreparation = pi.NativePreparation
 
 type piNativePreparationSettings = pi.NativePreparationSettings
 
-func cloudAgentNativeUsageMatches(sent, stored json.RawMessage) bool {
-	return pi.NativeUsageMatches(sent, stored)
-}
-
 func cloudAgentPrepareNativeCompaction(raw json.RawMessage, tokens int, source *cloudAgentPiCompactionSource, branch []cloudAgentPiCompactionEntry) (*cloudAgentPiNativeCompaction, error) {
 	sourceRaw, err := json.Marshal(source)
 	if err != nil {
@@ -122,9 +118,6 @@ func (s *Host) piEnqueueNativeCompactionCall(run *model.CloudAgentExecution, sta
 
 type PiNativeCompactionComplete = pi.NativeComplete
 
-func nativeSummaryText(task *model.Task) (string, error) {
-	return pi.NativeSummaryText(piNativeTaskView(task))
-}
 func piNativeTaskView(task *model.Task) pi.NativeTask {
 	return pi.NativeTask{ID: task.ID, Status: string(task.Status), Result: json.RawMessage(task.ResultJSON)}
 }
@@ -137,8 +130,6 @@ func (s *Host) piNativeTaskReader(userID string) func(string) (pi.NativeTask, er
 		return piNativeTaskView(task), nil
 	}
 }
-
-func nativeFileSuffix(prep piNativePreparation) string { return pi.NativeFileSuffix(prep) }
 
 func (s *Host) PiFinishNativeContextCompaction(userID, runID, owner, operationID string, input PiNativeCompactionComplete) (*PiContextCompactionView, error) {
 	run, state, err := s.piNativeCompactionRun(userID, runID, owner, operationID)

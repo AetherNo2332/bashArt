@@ -306,8 +306,6 @@ func validateCloudAgentRuntimeEnvironmentConflicts(state *cloudAgentRuntime) err
 
 const cloudAgentRereadTargetMessage = canvasruntime.CloudAgentRereadTargetMessage
 
-var cloudAgentTokenKeyName = agentreceiptcontract.TokenKeyName
-var cloudAgentIsModelTokenKey = agentreceiptcontract.IsModelTokenKey
 var cloudAgentScrubModelValue = agentreceiptcontract.ScrubModelValue[any]
 
 const cloudAgentAdmissionBatchCancel = canvasruntime.CloudAgentAdmissionBatchCancel
@@ -321,7 +319,6 @@ const cloudAgentAdmissionSingleWrite = canvasruntime.CloudAgentAdmissionSingleWr
 var cloudAgentAppendActivatedCategory = canvasruntime.CloudAgentAppendActivatedCategory
 var cloudAgentCanvasCommandDestructive = canvasruntime.CloudAgentCanvasCommandDestructive
 var cloudAgentCanvasCommandReadOnlyError = canvasruntime.CloudAgentCanvasCommandReadOnlyError
-var cloudAgentCanvasSummaryForRepo = canvasruntime.CloudAgentCanvasSummaryForRepo
 var cloudAgentCanvasSummaryFromRaw = canvasruntime.CloudAgentCanvasSummaryFromRaw
 var cloudAgentCategoryChildren = canvasruntime.CloudAgentCategoryChildren
 var cloudAgentFieldError = canvasruntime.CloudAgentFieldError
@@ -359,7 +356,6 @@ var cloudAgentToolText = canvasruntime.CloudAgentToolText
 var cloudAgentToolsNamed = canvasruntime.CloudAgentToolsNamed
 var cloudAgentVisibleTools = canvasruntime.CloudAgentVisibleTools
 var cloudAgentVisibleToolsForCategories = canvasruntime.CloudAgentVisibleToolsForCategories
-var cloudAgentVisionSummarySchema = canvasruntime.CloudAgentVisionSummarySchema
 var errCloudAgentSnapshotConflict = canvasruntime.ErrCloudAgentSnapshotConflict
 var validateCloudAgentToolArguments = canvasruntime.ValidateCloudAgentToolArguments
 
