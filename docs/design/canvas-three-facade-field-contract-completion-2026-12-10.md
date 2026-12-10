@@ -44,7 +44,7 @@
 - 在 `setCanvasPath` 之前（`operations.go:394-409` patch 循环内）按 node type 解析 capability registry：dotted path 必须以 `Fields` 中某字段的 path 前缀匹配（含 `Element` 递归），且该字段 `Writable=true`；否则返回 `ErrCanvasOperationConflict` 类错误（字段级 409，与既有 CAS 冲突同口径）。
 - **fresh cut 纪律**：未知字段一律拒绝，不写"宽容未知字段"降级路径。保留三类系统例外（不是历史兼容，是运行时必需）：`id`、`canvasNodeBookkeepingFields`（`updatedAt`）、task 结果/时间戳路径（`metadata.taskId`/`taskUpdatedAt` 等，见 `:244-297,383-388`）。这些例外需在测试里逐一钉住。
 - node type 从实体取；取不到 type 时保守拒绝并返回明确错误（fresh cut 下不应出现无 type 节点）。
-- 双表 parity：新增测试断言对每个 builtin descriptor，`PatchFields` 的 key 集合与 `Fields` 中 `Writable` 字段 path 集合等价；不等价即失败（不做豁免、不抬基线）。若发现不等价是真实声明缺口，停下报告，不擅自改 descriptor。
+- **字段门只按 `Fields.Writable`（内核声明源），不要求与 legacy `PatchFields` 逐 key 等价。** 2026-12-10 首派 M2 时发现 21 个 descriptor 两表全不等价而停下；复核确认这是迁移期合法状态，不是声明缺陷：`descriptor.go:87` 明写 `PatchFields` 是增量迁移期保留的 4AI legacy 表；`field_bridge.go:255-257` 明写 enrich 时"不改动 current commands 仍在消费的 legacy PatchFields，显式声明覆盖转换字段"；`kernelFieldFromPatch:100` 默认 `Writable:true`，随后由显式声明覆盖。`Fields` 是 `PatchFields` 派生 + 显式声明的结果，是内核写门的正确口径；`PatchFields` 仍是 Agent 命令门面的输入表，两者职责不同、无需 parity。测试改为断言：每个 builtin descriptor 的 `Fields.Writable()` 非空且 path 唯一、可门控（不需要与 PatchFields 对齐）。
 - 不动 handler、不动 `document_commit.go` 事务结构、不动事件投影；不改导出签名；不碰 `internal/app`（已归零）。
 
 ### M3 枚举收口（前后端，依赖 M1 的类型扩展，串行派）
