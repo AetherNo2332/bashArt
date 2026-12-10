@@ -13,7 +13,6 @@ type StoryboardInputPort interface {
 	StoryboardProject(userID, canvasID string) (string, error)
 	Reference(userID, projectID string, node json.RawMessage) (json.RawMessage, string, error)
 }
-
 func storyboardInputRaw(value any) json.RawMessage { raw, _ := json.Marshal(value); return raw }
 func storyboardInputReference(port StoryboardInputPort, userID, projectID string, node map[string]any) (map[string]any, string, error) {
 	raw, field, err := port.Reference(userID, projectID, storyboardInputRaw(node))
@@ -111,3 +110,4 @@ func prepareStoryboardInput(port StoryboardInputPort, userID, canvasID string, d
 	}
 	return resolved, nil
 }
+

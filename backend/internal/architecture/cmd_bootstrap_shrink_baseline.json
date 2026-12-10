@@ -37,7 +37,6 @@
     "cmd/server/bootstrap/cloud_agent_runtime.go",
     "cmd/server/bootstrap/cloud_agent_step_timeout.go",
     "cmd/server/bootstrap/cloud_agent_stream.go",
-    "cmd/server/bootstrap/cloud_agent_stuck.go",
     "cmd/server/bootstrap/cloud_agent_usage_anchor.go",
     "cmd/server/bootstrap/cloud_agent_worker_recovery.go",
     "cmd/server/bootstrap/domain_bootstrap.go",
@@ -202,5 +201,5 @@
     "cmd/server/bootstrap/support_runtime.go",
     "cmd/server/bootstrap/task_runtime.go"
   ],
-  "total_lines": 35828
+  "total_lines": 35457
 }

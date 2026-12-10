@@ -14,7 +14,6 @@ import (
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/canvascommand/execute"
-	"yingce/backend/internal/canvascommand/facade"
 	"yingce/backend/internal/canvascommand/plan"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -239,7 +238,7 @@ func (s *Host) observeCloudAgentDispatchedTool(run *model.CloudAgentExecution, s
 	s.RecordObservability(observability.Event{TaskID: run.ActiveTaskID, RunID: run.ID, TraceID: cloudAgentRuntimeTraceID(state), Kind: observability.KindTool, ToolType: call.Function.Name, Status: status, StartedAt: time.Now().UTC(), EndedAt: time.Now().UTC(), Reason: reason})
 }
 func cloudAgentGenerateBatchPending(state *cloudAgentRuntime, call cloudAgentCall) bool {
-	return state != nil && call.Function.Name == "canvas" && state.MediaBatch.active() && state.MediaBatch.CallID == call.ID
+	return state != nil && call.Function.Name == "canvas" && state.MediaBatch.Active() && state.MediaBatch.CallID == call.ID
 }
 func saveCloudAgentToolCheckpoint(current *model.CloudAgentExecution, state *cloudAgentRuntime, outcome cloudAgentToolOutcome) error {
 	if outcome.toolErr == nil && outcome.canvasPlanState != nil {
@@ -356,12 +355,11 @@ type cloudAgentCLICheckpoint struct {
 
 func (h *cloudAgentCLICheckpoint) RunID() string { return h.run.ID }
 func (h *cloudAgentCLICheckpoint) Approval() (*runops.CLIApproval, error) {
-	if h.state.Approval == nil {
-		return nil, nil
+	raw, err := json.Marshal(h.state)
+	if err != nil {
+		return nil, err
 	}
-	approval := h.state.Approval
-	raw, err := json.Marshal(approval.Preview)
-	return &runops.CLIApproval{ID: approval.ID, Decision: approval.Decision, Call: approval.Call, Preview: raw}, err
+	return runops.CLIApprovalFromCheckpoint(raw)
 }
 func (h *cloudAgentCLICheckpoint) Checkpoint() (json.RawMessage, error) { return json.Marshal(h.state) }
 func (h *cloudAgentCLICheckpoint) ApplyCheckpoint(changes []checkpointpatch.Change) error {
@@ -459,15 +457,47 @@ func (s *Host) readCanvasCommandFacade(repo *repository.Repository, userID strin
 	if err != nil {
 		return nil, err
 	}
-	receipt, err := facade.New(session.Container()).Read(context.Background(), session.Context(), toFacadeCall(call))
+	current, err := json.Marshal(state)
 	if err != nil {
 		return nil, err
 	}
-	if err = applyCanvasFacadeEffects(state, before, owned); err != nil {
+	raw, effect, err := runops.ReadFacadeOperation(context.Background(), session, owned, before, current, call)
+	if err != nil {
 		return nil, err
 	}
-	result, _ := receiptToApp(receipt, nil)
-	return result, nil
+	if err = cloudAgentApplyCheckpointChanges(state, effect.Changes); err != nil {
+		return nil, err
+	}
+	for _, event := range effect.Events {
+		state.event(event.RunID, event.Kind, canvasReadPortObject(event.Payload))
+	}
+	return canvasRuleResult(raw, nil)
+}
+
+type canvasFacadeTransactionBinding struct {
+	open    func() (*runops.CommandSession, *runops.FacadeState, json.RawMessage, error)
+	current func() (json.RawMessage, error)
+	stage   func(runops.FacadeEffect) error
+}
+
+func (p canvasFacadeTransactionBinding) Session() (*runops.CommandSession, *runops.FacadeState, json.RawMessage, error) {
+	return p.open()
+}
+func (p canvasFacadeTransactionBinding) CurrentCheckpoint() (json.RawMessage, error) {
+	return p.current()
+}
+func (p canvasFacadeTransactionBinding) StageEffects(e runops.FacadeEffect) error { return p.stage(e) }
+
+type canvasFacadeOperationBinding struct {
+	transaction func(func(runops.FacadeTransaction) error) error
+	publish     func(runops.FacadeEffect) error
+}
+
+func (p canvasFacadeOperationBinding) WithTransaction(f func(runops.FacadeTransaction) error) error {
+	return p.transaction(f)
+}
+func (p canvasFacadeOperationBinding) PublishFacadeEffects(e runops.FacadeEffect) error {
+	return p.publish(e)
 }
 
 func (s *Host) runCanvasCommandFacade(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, repo *repository.Repository, policy platform.RuntimePolicySetting) (any, *plan.PlanState, error) {
@@ -477,31 +507,46 @@ func (s *Host) runCanvasCommandFacade(run *model.CloudAgentExecution, state *clo
 	// Only the shared codec stages runtime effects; command rules never receive a runtime copy.
 	staged := *state
 	staged.Events = append([]cloudAgentEvent(nil), state.Events...)
-	var receipt execute.Receipt
-	var cursor *plan.PlanState
-	err := repo.Transaction(func(tx *repository.Repository) error {
-		session, owned, before, err := s.canvasFacadeSession(tx, run.UserID, state, call, policy, run.ID)
-		if err != nil {
-			return err
-		}
-		view := runops.CommandView{Cursor: state.CanvasPlanState}
-		if state.Approval != nil {
-			view.ApprovalDecision, view.ApprovalCallHash = state.Approval.Decision, state.Approval.CallHash
-		}
-		receipt, cursor, err = runops.ExecuteCommand(context.Background(), facade.New(session.Container()), session.Context(), call, view)
-		if err != nil {
-			return err
-		}
-		// Apply against current shared state inside the transaction, including canonical CAS.
-		staged = *state
-		staged.Events = append([]cloudAgentEvent(nil), state.Events...)
-		return applyCanvasFacadeEffects(&staged, before, owned)
-	})
+	view := runops.CommandView{Cursor: state.CanvasPlanState}
+	if state.Approval != nil {
+		view.ApprovalDecision, view.ApprovalCallHash = state.Approval.Decision, state.Approval.CallHash
+	}
+	operation := canvasFacadeOperationBinding{
+		transaction: func(apply func(runops.FacadeTransaction) error) error {
+			return repo.Transaction(func(tx *repository.Repository) error {
+				return apply(canvasFacadeTransactionBinding{
+					open: func() (*runops.CommandSession, *runops.FacadeState, json.RawMessage, error) {
+						return s.canvasFacadeSession(tx, run.UserID, state, call, policy, run.ID)
+					},
+					current: func() (json.RawMessage, error) { return json.Marshal(state) },
+					stage: func(effect runops.FacadeEffect) error {
+						staged = *state
+						staged.Events = append([]cloudAgentEvent(nil), state.Events...)
+						if err := cloudAgentApplyCheckpointChanges(&staged, effect.Changes); err != nil {
+							return err
+						}
+						for _, event := range effect.Events {
+							staged.event(event.RunID, event.Kind, canvasReadPortObject(event.Payload))
+						}
+						return nil
+					},
+				})
+			})
+		},
+		publish: func(runops.FacadeEffect) error {
+			state.Events, state.CanvasRead, state.MediaBatch, state.ServerSnapshotHashes = staged.Events, staged.CanvasRead, staged.MediaBatch, staged.ServerSnapshotHashes
+			return nil
+		},
+	}
+	result, err := runops.ExecuteFacadeOperation(context.Background(), operation, call, view)
 	if err != nil {
 		return nil, nil, err
 	}
-	state.Events, state.CanvasRead, state.MediaBatch, state.ServerSnapshotHashes = staged.Events, staged.CanvasRead, staged.MediaBatch, staged.ServerSnapshotHashes
-	return receipt, cursor, nil
+	var receipt execute.Receipt
+	if err := json.Unmarshal(result.Receipt, &receipt); err != nil {
+		return nil, nil, err
+	}
+	return receipt, result.Cursor, nil
 }
 
 var canvasCommandCompileFacade = runops.CompileFacade

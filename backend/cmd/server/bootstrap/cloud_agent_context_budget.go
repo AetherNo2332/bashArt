@@ -2,8 +2,8 @@ package bootstrap
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
+	"yingce/backend/internal/agent/checkpointpatch"
 	agentcontext "yingce/backend/internal/agent/context"
 	agentpreset "yingce/backend/internal/agent/preset"
 	agentruntime "yingce/backend/internal/agent/runtime"
@@ -11,6 +11,7 @@ import (
 	"yingce/backend/internal/agent/sessionskill"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
@@ -32,21 +33,18 @@ const (
 
 type cloudAgentContextBudget = agentruntime.ContextBudget
 
-func defaultCloudAgentContextBudget() cloudAgentContextBudget {
-	return agentruntime.DefaultBudget()
-}
-func cloudAgentOverheadTokens(contextWindow int) int {
-	return agentruntime.OverheadTokens(contextWindow)
-}
+var defaultCloudAgentContextBudget = agentruntime.DefaultBudget
+var cloudAgentOverheadTokens = agentruntime.OverheadTokens
+
 func cloudAgentEffectiveOutputReserve(text *generation.TextCapabilityConfig) int {
 	if text == nil {
 		return 0
 	}
 	return agentruntime.EffectiveOutputReserve(text.ContextWindowTokens, text.MaxOutputTokens)
 }
-func cloudAgentContextBudgetFor(contextWindow, maxOutput int, source string) cloudAgentContextBudget {
-	return agentruntime.BudgetFor(contextWindow, maxOutput, source)
-}
+
+var cloudAgentContextBudgetFor = agentruntime.BudgetFor
+
 func cloudAgentBudgetSelection(request CloudAgentRequest) agentcontext.BudgetSelection {
 	return agentcontext.BudgetSelection{LogicalModelID: request.LogicalModelID, ChannelID: request.ChannelID, ChannelModelKey: request.ChannelModelKey}
 }
@@ -129,18 +127,14 @@ func cloudAgentRouteIntersectionBudget(routes []logicalmodel.CachedLogicalRoute,
 	return agentruntime.RouteIntersectionBudget(cloudAgentRouteCapacities(routes, normalize), stepOutput...)
 }
 
-func cloudAgentEstimatedTokens(value []byte) int {
-	return agentruntime.EstimatedTokens(value)
-}
+var cloudAgentEstimatedTokens = agentruntime.EstimatedTokens
+
 func cloudAgentRequestEstimatedTokens(request *canonicalAgentRequest) (int, error) {
 	return agentruntime.EstimatedRequestTokens(request)
 }
-func cloudAgentContextBudgetMessage(budget cloudAgentContextBudget) string {
-	return agentruntime.BudgetMessage(budget)
-}
-func formatTokenCount(value int) string {
-	return agentruntime.FormatTokenCount(value)
-}
+
+var cloudAgentContextBudgetMessage = agentruntime.BudgetMessage
+var formatTokenCount = agentruntime.FormatTokenCount
 
 type cloudAgentPlanItem = canvasruntime.PlanItem
 type cloudAgentAskUserField = canvasruntime.AskUserField
@@ -157,110 +151,21 @@ const cloudAgentAskUserMaxFields = 16
 const cloudAgentAskUserMaxFieldOptions = 8
 
 func cloudAgentApplyPlanUpdate(state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
-	update, err := canvasruntime.ParsePlanUpdate(call)
+	raw, err := json.Marshal(state)
 	if err != nil {
 		return nil, err
 	}
-	state.Plan = update.Items
-	return map[string]any{"items": update.Items, "pendingTitles": update.PendingTitles}, nil
+	changes, receipt, err := canvasruntime.PlanUpdateChanges(raw, call)
+	if err != nil {
+		return nil, err
+	}
+	if err := cloudAgentApplyCheckpointChanges(state, changes); err != nil {
+		return nil, err
+	}
+	return canvasRuleResult(receipt, nil)
 }
 func cloudAgentAskUser(call cloudAgentCall) (any, error) {
-	raw, err := canvasruntime.AskUser(call)
-	if err != nil {
-		return nil, err
-	}
-	var decoded struct {
-		Phase          string                           `json:"phase"`
-		Kind           string                           `json:"kind"`
-		Question       string                           `json:"question"`
-		Options        []map[string]any                 `json:"options"`
-		Fields         []cloudAgentAskUserResponseField `json:"fields"`
-		QuestionID     string                           `json:"questionId"`
-		Round          int                              `json:"round"`
-		MaxRounds      int                              `json:"maxRounds"`
-		AllowFreeform  bool                             `json:"allowFreeform"`
-		RecordDecision bool                             `json:"recordDecision"`
-		Defaulted      bool                             `json:"defaulted"`
-		Reason         string                           `json:"reason"`
-		Text           string                           `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return nil, err
-	}
-	body := map[string]any{
-		"phase": decoded.Phase, "kind": decoded.Kind, "question": decoded.Question,
-		"options": decoded.Options, "questionId": decoded.QuestionID, "round": decoded.Round,
-		"maxRounds": decoded.MaxRounds, "allowFreeform": decoded.AllowFreeform,
-	}
-	if len(decoded.Fields) > 0 {
-		body["fields"] = canvasruntimeFields(decoded.Fields)
-	}
-	if decoded.RecordDecision {
-		body["recordDecision"] = true
-	}
-	if decoded.Defaulted {
-		body["defaulted"] = true
-	}
-	if decoded.Reason != "" {
-		body["reason"] = decoded.Reason
-	}
-	if decoded.Text != "" {
-		body["text"] = decoded.Text
-	}
-	return body, nil
-}
-
-type cloudAgentAskUserResponseField struct {
-	ID          string                         `json:"id"`
-	Title       string                         `json:"title"`
-	Type        string                         `json:"type"`
-	Required    bool                           `json:"required"`
-	AllowCustom bool                           `json:"allowCustom"`
-	Section     string                         `json:"section"`
-	Default     json.RawMessage                `json:"defaultValue"`
-	Placeholder string                         `json:"placeholder"`
-	Options     []cloudAgentAskUserFieldOption `json:"options"`
-}
-
-func canvasruntimeFields(fields []cloudAgentAskUserResponseField) []map[string]any {
-	result := make([]map[string]any, 0, len(fields))
-	for _, field := range fields {
-		entry := map[string]any{
-			"id": field.ID, "title": field.Title, "type": field.Type,
-			"required": field.Required, "allowCustom": field.AllowCustom,
-		}
-		if field.Section != "" {
-			entry["section"] = field.Section
-		}
-		if len(field.Default) > 0 && string(field.Default) != "null" {
-			var value any
-			if json.Unmarshal(field.Default, &value) == nil {
-				entry["defaultValue"] = value
-			}
-		}
-		if field.Placeholder != "" {
-			entry["placeholder"] = field.Placeholder
-		}
-		if len(field.Options) > 0 {
-			options := make([]map[string]any, 0, len(field.Options))
-			for _, option := range field.Options {
-				item := map[string]any{"label": option.Label, "recommended": option.Recommended}
-				if option.Detail != "" {
-					item["detail"] = option.Detail
-				}
-				options = append(options, item)
-			}
-			entry["options"] = options
-		}
-		result = append(result, entry)
-	}
-	return result
-}
-func stripCloudAgentPlanBlock(system string) string {
-	if i := strings.Index(system, cloudAgentPlanBlockMarker); i >= 0 {
-		return system[:i]
-	}
-	return system
+	return canvasRuleResult(canvasruntime.AskUser(call))
 }
 func isCloudAgentRuntimeContextMessage(message map[string]any) bool {
 	if stringField(message, "role") != "user" {
@@ -268,6 +173,14 @@ func isCloudAgentRuntimeContextMessage(message map[string]any) bool {
 	}
 	return stringField(message, cloudAgentContextSourceKey) == "runtime"
 }
+
+func stripCloudAgentPlanBlock(system string) string {
+	if index := strings.Index(system, cloudAgentPlanBlockMarker); index >= 0 {
+		return system[:index]
+	}
+	return system
+}
+
 func stripCloudAgentRuntimeContext(messages []map[string]any) []map[string]any {
 	if len(messages) == 0 || !isCloudAgentRuntimeContextMessage(messages[len(messages)-1]) {
 		return messages
@@ -283,19 +196,43 @@ func attachCloudAgentPlan(canonical *canonicalAgentRequest, plan []cloudAgentPla
 	if canonical == nil {
 		return
 	}
-	canonical.SystemPrompt = stripCloudAgentPlanBlock(canonical.SystemPrompt)
-	canonical.Messages = stripCloudAgentRuntimeContext(canonical.Messages)
-	if len(plan) == 0 {
-		return
+	raw, err := json.Marshal(struct {
+		Canonical canonicalAgentRequest `json:"canonical"`
+	}{*canonical})
+	if err != nil {
+		panic(err)
 	}
-	canonical.Messages = append(slices.Clone(canonical.Messages), cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextPlan, Items: plan}))
+	changes, err := canvasruntime.PlanContext(raw, plan)
+	if err != nil {
+		panic(err)
+	}
+	patched, err := checkpointpatch.Apply(raw, changes)
+	if err != nil {
+		panic(err)
+	}
+	var owned struct {
+		Canonical struct {
+			SystemPrompt string            `json:"systemPrompt"`
+			Messages     []json.RawMessage `json:"messages"`
+		} `json:"canonical"`
+	}
+	if err := json.Unmarshal(patched, &owned); err != nil {
+		panic(err)
+	}
+	canonical.SystemPrompt = owned.Canonical.SystemPrompt
+	canonical.Messages = make([]map[string]any, len(owned.Canonical.Messages))
+	for index, message := range owned.Canonical.Messages {
+		canonical.Messages[index] = contextMetricResult(message, nil)
+	}
 }
 func cloudAgentPlanRequiresFirstApproval(state *cloudAgentRuntime, call cloudAgentCall) bool {
-	if state == nil || state.Approval != nil || len(state.Plan) != 0 || state.Request.ReadOnlyProfile || state.Request.PermissionMode != "request_approval" {
+	if state == nil {
 		return false
 	}
-	_, ok := cloudAgentPlanApprovalPreview(call)
-	return ok
+	return runops.FirstPlanApproval(runops.ToolRouteScope{
+		HasApproval: state.Approval != nil, PlanItems: len(state.Plan),
+		PlanReadOnly: state.Request.ReadOnlyProfile, PermissionMode: state.Request.PermissionMode,
+	}, call)
 }
 func skipRemainingCloudAgentCalls(runID string, state *cloudAgentRuntime) {
 	for index := state.CallIndex; index < len(state.Calls); index++ {
@@ -548,10 +485,10 @@ func cloudAgentPresetTrimDefinition(definition AgentDefinition, req CloudAgentRe
 }
 
 type cloudAgentReadBudget = agentruntime.ReadBudget
-type cloudAgentCallLimits agentruntime.CallLimits
+type cloudAgentCallLimits = agentruntime.CallLimits
 
 func (state *cloudAgentRuntime) readBudget() cloudAgentReadBudget {
-	return agentruntime.CallLimits(state.callLimits()).ReadBudget(state.ReadToolCalls)
+	return state.callLimits().ReadBudget(state.ReadToolCalls)
 }
 func (state *cloudAgentRuntime) withReadBudget(result any) any {
 	fields, ok := result.(map[string]any)
@@ -574,21 +511,15 @@ func cloudAgentCallLimitsForPolicy(policy platform.RuntimeTaskPolicy) cloudAgent
 		MutationCallsPerStep: 1,
 	}
 }
-func (limits cloudAgentCallLimits) withDefaults() cloudAgentCallLimits {
-	return cloudAgentCallLimits(agentruntime.CallLimits(limits).WithDefaults())
-}
-func (limits cloudAgentCallLimits) stepLimit(req CloudAgentRequest) int {
-	return agentruntime.CallLimits(limits).StepLimit(req.Budget.MaxSteps)
-}
 func (state *cloudAgentRuntime) callLimits() cloudAgentCallLimits {
 	if state == nil {
-		return (cloudAgentCallLimits{}).withDefaults()
+		return (cloudAgentCallLimits{}).WithDefaults()
 	}
-	return state.CallLimits.withDefaults()
+	return state.CallLimits.WithDefaults()
 }
 func (state *cloudAgentRuntime) callLimitFacts() map[string]any {
 	limits := state.callLimits()
-	limits.StepsPerRun = limits.stepLimit(state.Request)
+	limits.StepsPerRun = limits.StepLimit(state.Request.Budget.MaxSteps)
 	return cloudAgentRuntimeMessage(cloudAgentRuntimeContext{
 		Kind: cloudAgentRuntimeCallLimits, CallLimits: &limits, ReadToolCalls: state.ReadToolCalls,
 	})

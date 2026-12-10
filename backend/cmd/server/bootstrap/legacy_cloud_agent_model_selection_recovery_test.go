@@ -214,8 +214,8 @@ func TestCloudAgentModelSelectionServiceRestart(t *testing.T) {
 					if batch {
 						ids = nil
 						for _, item := range state.MediaBatch.Items {
-							if item.taskID() != "" {
-								ids = append(ids, item.taskID())
+							if item.TaskID() != "" {
+								ids = append(ids, item.TaskID())
 							}
 						}
 					}

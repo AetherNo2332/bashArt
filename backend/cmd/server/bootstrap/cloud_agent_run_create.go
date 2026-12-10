@@ -269,7 +269,7 @@ func (s *Host) buildCloudAgentRunPrompt(draft *cloudAgentRunDraft) error {
 		},
 		Plan: func() error { attachCloudAgentPlan(&draft.canonical, draft.inheritedPlan); return nil },
 		Project: func() error {
-			view := cloudAgentRuntime{Request: draft.req, SkillRuntimeMode: cloudAgentSkillRuntimeNative, RunContext: cloudAgentRunContextForDraft(draft), Memory: draft.contextSnapshot.Memory}
+			view := cloudAgentRuntime{Request: draft.req, SkillRuntimeMode: cloudAgentSkillRuntimeNative, RunContext: cloudAgentRunContextForDraft(draft), Memory: cloudAgentMemorySnapshot(draft.contextSnapshot.Memory)}
 			var err error
 			draft.canonical, err = projectCloudAgentRunContext(&view, draft.canonical)
 			return err

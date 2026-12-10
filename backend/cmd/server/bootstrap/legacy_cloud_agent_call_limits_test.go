@@ -113,7 +113,7 @@ func TestAgentCallLimitsStepBudgetUsesStricterNonzeroLimit(t *testing.T) {
 		t.Run(fmt.Sprintf("%d/%d", tc.admin, tc.request), func(t *testing.T) {
 			state := &cloudAgentRuntime{CallLimits: cloudAgentCallLimits{StepsPerRun: tc.admin}}
 			state.Request.Budget.MaxSteps = tc.request
-			if got := state.callLimits().stepLimit(state.Request); got != tc.want {
+			if got := state.callLimits().StepLimit(state.Request.Budget.MaxSteps); got != tc.want {
 				t.Fatalf("effective steps = %d, want %d", got, tc.want)
 			}
 			state.Step = tc.want

@@ -20,12 +20,19 @@ type batchControlArgs struct {
 }
 
 func (r *Runtime) ControlBatch(run Run, call Call) error {
-	s, err := decodeState(run.Checkpoint)
+	return r.controlBatch(run, call, nil)
+}
+
+func (r *Runtime) controlBatch(run Run, call Call, facts *DispatchFacts) error {
+	if r == nil || missing(r.deps.Runs) {
+		return ErrUnavailable
+	}
+	s, err := batchControlState(run, call, facts)
 	if err != nil {
 		return err
 	}
 	record := func(result any, cause error) error {
-		return r.deps.Runs.MutateRun(run.Identity, func(tx Transaction) error { s.receipt(call, result, cause); return save(tx, s) })
+		return r.mutateBatchControl(run, s, func(tx Transaction) error { s.receipt(call, result, cause); return save(tx, s) })
 	}
 	var a batchControlArgs
 	if err := agenttool.DecodeJSONObject(call.Function.Arguments, &a); err != nil {
@@ -34,6 +41,9 @@ func (r *Runtime) ControlBatch(run Run, call Call) error {
 	b := s.MediaBatch
 	if b == nil {
 		return record(nil, canvasruntime.NewMediaAdmissionError("batch_not_in_run", "", "", kernel.BadAuthRequest("批次批准仅限当前运行。需要修改已生成的单项时，核对目标后用 generate_media 的 intent=new_version；整批重跑需申请新批准")))
+	}
+	if b.CallID == call.ID {
+		return r.replayBatchControl(run, s, call)
 	}
 	if b.Phase == cloudAgentMediaBatchPhaseApproval {
 		return record(nil, canvasruntime.NewMediaAdmissionError("batch_awaiting_approval", "", "", kernel.BadAuthRequest("本轮批次尚未批准，请等待用户审批")))
@@ -57,26 +67,29 @@ func (r *Runtime) ControlBatch(run Run, call Call) error {
 	default:
 		return record(nil, cloudAgentFieldError("action", "invalid_value", "action 只能是 continue、retry、cancel 或 status"))
 	}
-	err = r.deps.Runs.MutateRun(run.Identity, func(tx Transaction) error { return r.applyBatchControl(tx, run, s, call, a) })
+	err = r.mutateBatchControl(run, s, func(tx Transaction) error { return r.applyBatchControl(tx, run, s, call, a) })
 	if err != nil {
-		var argumentErr *cloudAgentArgumentError
-		if !errors.As(err, &argumentErr) {
-			return err
-		}
-		latest, readErr := r.deps.Runs.ReadRun(run.UserID, run.RunID)
-		if readErr != nil {
-			return err
-		}
-		fresh, decodeErr := decodeState(latest.Checkpoint)
-		if decodeErr != nil {
-			return err
-		}
-		return r.deps.Runs.MutateRun(latest.Identity, func(tx Transaction) error { fresh.receipt(call, nil, err); return save(tx, fresh) })
+		return r.recordBatchControlFailure(run, call, facts, err)
 	}
 	return r.StartBatchRunner(run.UserID, run.RunID)
 }
+
+func (r *Runtime) recordBatchControlFailure(run Run, call Call, facts *DispatchFacts, cause error) error {
+	var argumentErr *cloudAgentArgumentError
+	if !errors.As(cause, &argumentErr) {
+		return cause
+	}
+	fresh, err := batchControlState(run, call, facts)
+	if err != nil {
+		return cause
+	}
+	return r.mutateBatchControl(run, fresh, func(tx Transaction) error {
+		fresh.receipt(call, nil, cause)
+		return save(tx, fresh)
+	})
+}
 func (r *Runtime) cancelBatch(run Run, s *mediaState, call Call) error {
-	return r.deps.Runs.MutateRun(run.Identity, func(tx Transaction) error {
+	return r.mutateBatchControl(run, s, func(tx Transaction) error {
 		b := s.MediaBatch
 		changed := []int{}
 		for index := range b.Items {

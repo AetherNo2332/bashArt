@@ -3,16 +3,12 @@ package bootstrap
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"maps"
 	"strings"
 	agentcontext "yingce/backend/internal/agent/context"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	agentvision "yingce/backend/internal/agent/vision"
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
-
-	"yingce/backend/internal/logicalmodel"
 )
 
 type cloudAgentContextPressure = agentcontext.Pressure
@@ -23,78 +19,6 @@ func cloudAgentProjectedInputTokens(pressure cloudAgentContextPressure, state *c
 		anchor = state.TokenAnchor
 	}
 	return agentruntime.ProjectedInputTokens(pressure.EstimatedInputTokens, anchor)
-}
-func contextMetricJSON(value any) json.RawMessage {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		panic(err)
-	}
-	return raw
-}
-func contextMetricResult(raw json.RawMessage, err error) map[string]any {
-	if err != nil {
-		panic(err)
-	}
-	var fields map[string]json.RawMessage
-	if err = json.Unmarshal(raw, &fields); err != nil {
-		panic(err)
-	}
-	result := make(map[string]any, len(fields))
-	for key, value := range fields {
-		result[key] = contextMetricValue(value)
-	}
-	return result
-}
-func contextMetricValue(raw json.RawMessage) any {
-	var value any
-	decoder := json.NewDecoder(strings.NewReader(string(raw)))
-	decoder.UseNumber()
-	if err := decoder.Decode(&value); err != nil {
-		panic(err)
-	}
-	return contextMetricNumber(value)
-}
-func contextMetricNumber(value any) any {
-	switch item := value.(type) {
-	case json.Number:
-		if integer, err := item.Int64(); err == nil {
-			return int(integer)
-		}
-		number, err := item.Float64()
-		if err != nil {
-			panic(err)
-		}
-		return number
-	case map[string]any:
-		for key, child := range item {
-			item[key] = contextMetricNumber(child)
-		}
-	case []any:
-		for index, child := range item {
-			item[index] = contextMetricNumber(child)
-		}
-	}
-	return value
-}
-func contextMetricBreakdown(raw json.RawMessage) map[string]any {
-	result := contextMetricResult(raw, nil)
-	for _, key := range []string{"systemSegments", "messageSegments"} {
-		if value, ok := result[key]; ok {
-			var segments []cloudAgentContextSegment
-			if err := json.Unmarshal(contextMetricJSON(value), &segments); err != nil {
-				panic(err)
-			}
-			result[key] = segments
-		}
-	}
-	if value, ok := result["buckets"].([]any); ok {
-		buckets := make([]map[string]any, len(value))
-		for index, item := range value {
-			buckets[index] = item.(map[string]any)
-		}
-		result["buckets"] = buckets
-	}
-	return result
 }
 func cloudAgentMetricInput(state *cloudAgentRuntime, actual ...canonicalAgentRequest) *agentcontext.MetricInput {
 	if state == nil {
@@ -124,17 +48,7 @@ func cloudAgentContextPressurePayload(pressure cloudAgentContextPressure, state 
 	} else {
 		payload["breakdown"] = cloudAgentContextBreakdownPayload(state, actual...)
 	}
-	if anchor := state.TokenAnchor; anchor != nil && anchor.Accepted && anchor.InputTokens > 0 {
-		payload["pressureTokens"], payload["normalizedInputTokens"] = anchor.InputTokens, anchor.InputTokens
-		for _, key := range []string{"tokenUsage", "providerUsage"} {
-			usage, _ := payload[key].(map[string]any)
-			for field, value := range usage {
-				if integer, ok := value.(int); ok {
-					usage[field] = int64(integer)
-				}
-			}
-		}
-	}
+	cloudAgentProjectProviderMetricTypes(payload, state.TokenAnchor)
 	return payload
 }
 func cloudAgentContextBreakdownPayload(state *cloudAgentRuntime, actual ...canonicalAgentRequest) map[string]any {
@@ -158,15 +72,14 @@ func cloudAgentContextMessageSegments(messages []map[string]any, scaled func(int
 	}
 	return segments
 }
-func estimateCloudAgentTokens(value []byte) int { return agentcontext.EstimateTokens(value) }
+
+var estimateCloudAgentTokens = agentcontext.EstimateTokens
 
 func (s *Host) cloudAgentContextPressure(canonical canonicalAgentRequest, prompt string, request CloudAgentRequest) cloudAgentContextPressure {
-	promptLimit := 0
-	if text := s.cloudAgentChannelTextCapability(request); text != nil {
-		promptLimit = text.References.PromptMaxChars
+	if s == nil || s.repo == nil {
+		return agentcontext.RequestPressure(nil, cloudAgentBudgetSelection(request), contextMetricJSON(canonical), prompt)
 	}
-	resolved, ok := s.cloudAgentResolvedContextBudget(request)
-	return agentcontext.MeasurePressure(contextMetricJSON(canonical), prompt, s.cloudAgentContextBudgetForRequest(request), resolved, ok, promptLimit)
+	return agentcontext.RequestPressure(cloudAgentBudgetHost{s}, cloudAgentBudgetSelection(request), contextMetricJSON(canonical), prompt)
 }
 
 func canonicalAgentRequestFromInput(input map[string]any) (canonicalAgentRequest, bool) {
@@ -188,61 +101,19 @@ func canonicalAgentRequestFromInput(input map[string]any) (canonicalAgentRequest
 	return canonical, true
 }
 func cloudAgentNoteContextWindowResolved(runID string, state *cloudAgentRuntime, pressure cloudAgentContextPressure) {
-	if state == nil || runID == "" || !pressure.ModelLimitConfigured || state.ContextWindowKnown {
+	if state == nil {
 		return
 	}
-	state.ContextWindowKnown = true
-	state.event(runID, "context_transition", map[string]any{
-		"kind": "window_resolved", "reason": "window_resolved",
-		"after": map[string]any{
-			"contextWindowTokens": pressure.ContextWindowTokens, "usableInputTokens": pressure.UsableInputTokens,
-			"source": kernel.FirstNonEmpty(pressure.BudgetSource, "channel-model"),
-		},
-		"text": "模型窗口已识别：读数改用窗口口径，这不是上下文变少",
-	})
+	if event, ok := agentcontext.WindowResolvedEvent(runID, state.ContextWindowKnown, pressure); ok {
+		state.ContextWindowKnown = true
+		state.event(runID, event.Type, contextMetricResult(event.Payload, nil))
+	}
 }
 func projectCloudAgentVisionRequest(canonical canonicalAgentRequest, budget cloudAgentVisionBatchBudget, delivered ...map[string]string) (canonicalAgentRequest, []cloudAgentImageInspection) {
-	projection, batch, err := agentvision.Project(cloudAgentVisionProjectionFacts(canonical.Messages), agentvision.Budget{MaxImages: budget.MaxImages, MaxCost: budget.MaxCost}, delivered...)
-	images := mediaDecode[[]cloudAgentImageInspection](batch, err)
-	canonical.Messages = append([]map[string]any(nil), canonical.Messages...)
-	for i, message := range canonical.Messages {
-		if parts, ok := message["content"].([]any); ok {
-			copied := maps.Clone(message)
-			copied["content"] = append(make([]any, 0, len(parts)), parts...)
-			canonical.Messages[i] = copied
-		}
-	}
-	for _, replacement := range projection.Replacements {
-		parts := canonical.Messages[replacement.MessageIndex]["content"].([]any)
-		parts[replacement.PartIndex] = mediaDecode[map[string]any](replacement.Content, nil)
-	}
-	if projection.AppendMessage != nil {
-		canonical.Messages = append(canonical.Messages, mediaDecode[map[string]any](projection.AppendMessage, nil))
-	}
+	projection, err := agentvision.ProjectMessages(mediaJSON(canonical.Messages), agentvision.Budget{MaxImages: budget.MaxImages, MaxCost: budget.MaxCost}, delivered...)
+	images := mediaDecode[[]cloudAgentImageInspection](projection.Inspections, err)
+	canonical.Messages = applyCloudAgentVisionProjection(canonical.Messages, projection, nil)
 	return canonical, images
-}
-func cloudAgentVisionProjectionFacts(messages []map[string]any) []agentvision.Message {
-	facts := make([]agentvision.Message, len(messages))
-	for i, message := range messages {
-		facts[i] = agentvision.Message{Role: stringValue(message["role"]), Content: stringValue(message["content"])}
-		parts, _ := message["content"].([]any)
-		for index, raw := range parts {
-			part, _ := raw.(map[string]any)
-			if stringValue(part["type"]) != "image_url" {
-				continue
-			}
-			caption := ""
-			if index > 0 {
-				previous, _ := parts[index-1].(map[string]any)
-				caption = stringValue(previous["text"])
-			}
-			image, _ := part["image_url"].(map[string]any)
-			receipt := agentvision.PendingReceipt(caption)
-			decoded := mediaDecode[map[string]any](receipt, nil)
-			facts[i].Parts = append(facts[i].Parts, agentvision.Part{Index: index, Kind: "image_url", URL: stringValue(image["url"]), Caption: caption, Receipt: receipt, Stats: cloudAgentVisionStats(decoded)})
-		}
-	}
-	return facts
 }
 func cloudAgentMediaCapabilityArgumentError(err error) error {
 	if err == nil {
@@ -275,23 +146,46 @@ func (enqueue *cloudAgentTaskEnqueue) recordContextPressure() {
 	signature := cloudAgentRequestSignature(state, requestCanonical, channelID, model)
 	cloudAgentExpireTokenAnchorForRequest(run.ID, state, contextPressure.ContextWindowTokens, signature, model, channelID)
 	cloudAgentRecordHarnessSegments(&state.Policy, cloudAgentFrozenHarness(state.Snapshot), requestCanonical.SystemPrompt)
-	payload := cloudAgentContextPressurePayload(*contextPressure, state, requestCanonical)
-	payload["requestId"] = task.ID
-	payload["step"] = state.Step + 1
-	if breakdown, ok := payload["breakdown"].(map[string]any); ok {
-		state.LastStepBreakdown = breakdown
+	record, err := agentcontext.RecordPressure(agentcontext.PressureRecordFacts{
+		RunID: run.ID, RequestID: task.ID, Model: model, ChannelID: channelID,
+		Signature: signature, WindowKnown: state.ContextWindowKnown,
+		Pressure: *contextPressure, Metrics: *cloudAgentMetricInput(state, requestCanonical),
+	})
+	if err != nil {
+		panic(err)
 	}
-	cloudAgentNoteContextWindowResolved(run.ID, state, *contextPressure)
-	state.event(run.ID, "context_pressure", payload)
-	state.LastStepEstimate = contextPressure.EstimatedInputTokens
-	state.LastStepPressure = contextPressure
-	state.LastStepSourceBytes = contextPressure.SourceBytes
-	state.LastStepSignature = signature
-	state.LastStepModel = model
-	state.LastStepChannelID = channelID
-	state.LastStepWindowTokens = contextPressure.ContextWindowTokens
+	state.LastStepBreakdown = contextMetricBreakdown(record.Breakdown)
+	state.ContextWindowKnown = record.WindowKnown
+	for _, event := range record.Events {
+		payload := contextMetricResult(event.Payload, nil)
+		if event.Type == "context_pressure" {
+			payload["budgetPlan"] = record.Pressure.BudgetPlan
+			payload["breakdown"] = state.LastStepBreakdown
+			cloudAgentProjectProviderMetricTypes(payload, state.TokenAnchor)
+		}
+		state.event(run.ID, event.Type, payload)
+	}
+	state.LastStepEstimate, state.LastStepPressure = record.Estimate, &record.Pressure
+	state.LastStepSourceBytes, state.LastStepSignature = record.SourceBytes, record.Signature
+	state.LastStepModel, state.LastStepChannelID = record.Model, record.ChannelID
+	state.LastStepWindowTokens = record.WindowTokens
 	if !state.VisionRequestTail {
 		state.cloudAgentRecordImageDeliverySHA(requestCanonical)
+	}
+}
+
+func cloudAgentProjectProviderMetricTypes(payload map[string]any, anchor *cloudAgentTokenAnchor) {
+	if anchor == nil || !anchor.Accepted || anchor.InputTokens <= 0 {
+		return
+	}
+	payload["pressureTokens"], payload["normalizedInputTokens"] = anchor.InputTokens, anchor.InputTokens
+	for _, key := range []string{"tokenUsage", "providerUsage"} {
+		usage, _ := payload[key].(map[string]any)
+		for field, value := range usage {
+			if integer, ok := value.(int); ok {
+				usage[field] = int64(integer)
+			}
+		}
 	}
 }
 
@@ -302,22 +196,3 @@ func mapStringValue(values map[string]any, key string) string {
 }
 
 func mapValue(values map[string]any, key string) any { return values[key] }
-
-func mediaJSON(value any) json.RawMessage {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		panic(fmt.Errorf("encode media adapter value: %w", err))
-	}
-	return raw
-}
-
-func mediaDecode[T any](raw json.RawMessage, err error) T {
-	if err != nil {
-		panic(fmt.Errorf("media projection: %w", err))
-	}
-	var value T
-	if err = logicalmodel.DecodeStateJSON(raw, &value); err != nil {
-		panic(fmt.Errorf("decode media projection: %w", err))
-	}
-	return value
-}

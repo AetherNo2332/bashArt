@@ -218,7 +218,7 @@ func TestCanvasRunCanaryWaitsForContinue(t *testing.T) {
 	if submitted.MediaBatch.Items[0].Status != cloudAgentMediaBatchItemSubmitted || submitted.MediaBatch.Items[1].Status != cloudAgentMediaBatchItemPending {
 		t.Fatalf("canary must submit only the first item: %+v", submitted.MediaBatch.Items)
 	}
-	firstTask := submitted.MediaBatch.Items[0].taskID()
+	firstTask := submitted.MediaBatch.Items[0].TaskID()
 	if err := db.Model(&model.Task{}).Where("id = ?", firstTask).Updates(map[string]any{"status": model.TaskStatusSucceeded, "result_json": `{"mode":"video","video":{"storageKey":"resource:canary-out"}}`}).Error; err != nil {
 		t.Fatal(err)
 	}

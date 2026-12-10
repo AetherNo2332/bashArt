@@ -1,12 +1,40 @@
 package bootstrap
 
 import (
+	"errors"
+	"log"
 	"testing"
 	"time"
 
+	"yingce/backend/internal/agent/runlife"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
+
+func terminateStuckRunForTest(t *testing.T, s *Host, run *model.CloudAgentExecution) bool {
+	t.Helper()
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lastEvent time.Time
+	if len(state.Events) > 0 {
+		lastEvent = state.Events[len(state.Events)-1].CreatedAt
+	}
+	progress := runlife.Progress{CleanupPending: run.CleanupPending, Status: run.Status, LastEvent: lastEvent, BatchActive: cloudAgentMediaBatchActive(&state), TaskIDs: []string{state.ActiveTaskID, state.MediaTaskID, state.StoryboardTaskID}}
+	return runlife.TerminateStuck(run.ID, progress, time.Now(), runlife.StuckPort{
+		TaskActive: func(id string) (bool, error) {
+			task, err := s.repo.TaskForUser(run.UserID, id)
+			if err != nil {
+				return false, err
+			}
+			return model.TaskStatusActive(task.Status), nil
+		},
+		Terminate: func(message string) error { return s.terminateCloudAgent(run, message) },
+		Conflict:  func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) },
+		Log:       log.Printf,
+	})
+}
 
 func TestStuckCloudAgentIsTerminated(t *testing.T) {
 	s, db, a := agentMediaFixture(t)
@@ -29,7 +57,7 @@ func TestStuckCloudAgentIsTerminated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.terminateStuckCloudAgent(run) {
+	if !terminateStuckRunForTest(t, s, run) {
 		t.Fatal("长时间没有任何进展的运行应当被判定卡死")
 	}
 	after, err := s.repo.CloudAgent("user", run.ID)
@@ -60,7 +88,7 @@ func TestStuckDetectionLeavesActiveRunAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, _ = s.repo.CloudAgent("user", run.ID)
-	if s.terminateStuckCloudAgent(run) {
+	if terminateStuckRunForTest(t, s, run) {
 		t.Fatal("刚有进展的运行不该被判卡死")
 	}
 }
@@ -88,7 +116,7 @@ func TestStuckDetectionSkipsRunsWithLiveWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, _ = s.repo.CloudAgent("user", run.ID)
-	if s.terminateStuckCloudAgent(run) {
+	if terminateStuckRunForTest(t, s, run) {
 		t.Fatal("任务还在跑就不算卡死，不能误杀")
 	}
 }
@@ -116,7 +144,7 @@ func TestStuckDetectionTreatsTerminalTaskAsIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, _ = s.repo.CloudAgent("user", run.ID)
-	if !s.terminateStuckCloudAgent(run) {
+	if !terminateStuckRunForTest(t, s, run) {
 		t.Fatal("指向的任务已经终态时应当算没有在跑，兜底必须触发")
 	}
 }

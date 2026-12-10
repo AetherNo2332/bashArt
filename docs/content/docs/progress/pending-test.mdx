@@ -3,6 +3,13 @@ title: 待测试
 description: 当前项目已实现功能的手工验证清单与未确认边界
 ---
 
+## Phase 2 第一批 · 兼容投影与领域归位（未完成）
+
+- 历史结果类型投影集中到既有兼容边界；视觉和上下文仅替换变化部分，保留原消息对象及具体数字类型。新增纯规则测试与迁移后的视觉测试尚未执行。
+- 媒体 dispatch 附件与批次控制使用同一事务的比较式 patch；新增身份、revision、调用正文、游标、并发获胜状态、回放和失败回滚负例均未执行，不能据静态检查关闭硬门禁。
+- Context、Pi、恢复及画布规则已部分接入领域 owner，但仅实际删除 `cloud_agent_stuck.go`，bootstrap 200→199；至少 18 文件迁出的退出目标尚差 17 文件。剩余操作 owner、事务绑定和 ToolState 双向同步见 `docs/design/phase2-b1-b2-first-batch.md`。
+- 本批仅执行 VM3 五项快速检查；最终提交结果待施工记录补齐。业务全量、PostgreSQL/Redis/Provider 烟测和媒体专项行为测试未运行。
+
 ## bootstrap 防膨胀守卫（G5–G8）
 
 - Step 18 兼容与 fixture 现场已固定为 `9dfaaf359`，VM3 的格式、架构测试、跨版本基线、vet、build 五项快速必检通过；build 临时目录使用 VM3 内存盘。未执行业务全量测试。

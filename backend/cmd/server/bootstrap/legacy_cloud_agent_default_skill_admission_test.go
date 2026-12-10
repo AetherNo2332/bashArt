@@ -107,7 +107,7 @@ func TestAgentMessageQueuesUnfrozenManualSkill(t *testing.T) {
 		t.Fatal("queue promotion dropped the newly selected skill")
 	}
 	finishConversationTestRun(t, db, root.ID)
-	dispatched, err := service.dispatchAgentConversation("user", root.ID)
+	dispatched, err := service.AgentMessageRuntime.DispatchConversation("user", root.ID)
 	if err != nil || !dispatched {
 		t.Fatalf("skill request was not dispatched: %v", err)
 	}

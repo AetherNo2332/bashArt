@@ -2,13 +2,11 @@ package bootstrap
 
 import (
 	"encoding/json"
-	"strings"
 	"time"
-	agentmodelview "yingce/backend/internal/agent/modelview"
 	"yingce/backend/internal/agent/pi"
+	agentvision "yingce/backend/internal/agent/vision"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/canvas/agentadapter/mediaflow"
-	"yingce/backend/internal/generation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/logicalmodel"
 	"yingce/backend/internal/model"
@@ -70,7 +68,7 @@ func piHistoryImageAt(parts []any, index int) piHistoricalImage {
 		raw, _ := json.Marshal(part)
 		encoded = append(encoded, raw)
 	}
-	image := pi.HistoricalImageAt(encoded, index)
+	image := agentvision.HistoricalImageAt(encoded, index)
 	return piHistoricalImage{key: image.Key, caption: image.Caption}
 }
 
@@ -102,33 +100,12 @@ func (s *Host) piHistoricalCanvasImages(run *model.CloudAgentExecution) (map[piH
 }
 
 func projectUnboundPiHistoricalImages(canonical canonicalAgentRequest, historical map[piHistoricalImage]bool, authorized map[string]bool) canonicalAgentRequest {
-	values := make(map[pi.HistoricalImage]bool, len(historical))
+	values := make(map[agentvision.HistoricalImage]bool, len(historical))
 	for image, value := range historical {
-		values[pi.HistoricalImage{Key: image.key, Caption: image.caption}] = value
+		values[agentvision.HistoricalImage{Key: image.key, Caption: image.caption}] = value
 	}
-	messages := make([]pi.HistoricalMessageImages, len(canonical.Messages))
-	for index, message := range canonical.Messages {
-		messages[index].Role = stringValue(message["role"])
-		parts, _ := message["content"].([]any)
-		for part := range parts {
-			image := piHistoryImageAt(parts, part)
-			messages[index].Images = append(messages[index].Images, pi.HistoricalImagePosition{Index: part, Image: pi.HistoricalImage{Key: image.key, Caption: image.caption}})
-		}
-	}
-	projected := append([]map[string]any(nil), canonical.Messages...)
-	copied := map[int]bool{}
-	for _, change := range pi.HistoricalImageReplacements(messages, values, authorized) {
-		if !copied[change.MessageIndex] {
-			message := cloneStringAnyMap(projected[change.MessageIndex])
-			parts, _ := message["content"].([]any)
-			message["content"] = append([]any(nil), parts...)
-			projected[change.MessageIndex] = message
-			copied[change.MessageIndex] = true
-		}
-		parts := projected[change.MessageIndex]["content"].([]any)
-		parts[change.PartIndex] = map[string]any{"type": "text", "text": "这张历史图片已不再绑定于当前画布，未发送原图；需要图片时请重新读取当前节点。"}
-	}
-	canonical.Messages = projected
+	projected, err := agentvision.ProjectHistoricalMessages(mediaJSON(canonical.Messages), values, authorized)
+	canonical.Messages = applyCloudAgentVisionProjection(canonical.Messages, projected, err)
 	return canonical
 }
 
@@ -150,27 +127,42 @@ type cloudAgentModelIntentArgs struct {
 	DetailSelectionIDs []string `json:"detailSelectionIds"`
 }
 
+// Decode only newly generated values; retain concrete types in the source transcript.
+func applyCloudAgentVisionProjection(messages []map[string]any, projection agentvision.MessageProjection, err error) []map[string]any {
+	if err != nil {
+		panic(err)
+	}
+	if len(projection.Replacements) == 0 && len(projection.AppendMessages) == 0 {
+		return messages
+	}
+	projected := make([]map[string]any, len(messages), len(messages)+len(projection.AppendMessages))
+	copy(projected, messages)
+	copied := make(map[int]bool)
+	for _, replacement := range projection.Replacements {
+		index := replacement.MessageIndex
+		if !copied[index] {
+			message := make(map[string]any, len(messages[index]))
+			for key, value := range messages[index] {
+				message[key] = value
+			}
+			parts := messages[index]["content"].([]any)
+			cloned := make([]any, len(parts))
+			copy(cloned, parts)
+			message["content"] = cloned
+			projected[index] = message
+			copied[index] = true
+		}
+		parts := projected[index]["content"].([]any)
+		parts[replacement.PartIndex] = mediaDecode[map[string]any](replacement.Content, nil)
+	}
+	for _, raw := range projection.AppendMessages {
+		projected = append(projected, mediaDecode[map[string]any](raw, nil))
+	}
+	return projected
+}
+
 func cloudAgentModelIntentSpecs(a cloudAgentModelIntentArgs) map[string]any {
-	specs := map[string]any{}
-	if value := strings.TrimSpace(a.Size); value != "" {
-		specs["size"] = value
-	}
-	if value := strings.TrimSpace(a.Quality); value != "" {
-		specs["quality"] = value
-	}
-	if value := strings.TrimSpace(a.ImageResolution); value != "" {
-		specs["imageResolution"] = value
-	}
-	if value := strings.TrimSpace(a.ImageParameters); value != "" {
-		specs["imageParameters"] = value
-	}
-	if a.DurationSeconds > 0 {
-		specs["durationSeconds"] = a.DurationSeconds
-	}
-	if a.VideoGenerateAudio != nil {
-		specs["videoGenerateAudio"] = *a.VideoGenerateAudio
-	}
-	return specs
+	return mediaDecode[map[string]any](mediaflow.IntentSpecs(mediaflow.IntentArgs(a)))
 }
 
 func (s *Host) cloudAgentModelIntent(userID, canvasID, arguments string) (*logicalmodel.Intent, error) {
@@ -291,124 +283,11 @@ func (s *Host) cloudAgentModelQueryWithKnown(userID string, intent logicalmodel.
 }
 
 func cloudAgentGroupQuote(catalog *cloudAgentModelQueryResult, rowCount int) map[string]any {
-	if catalog == nil || rowCount <= 0 || len(catalog.Models) == 0 {
+	raw, err := json.Marshal(catalog)
+	if err != nil {
 		return nil
 	}
-	quotes := []map[string]any{}
-	complete := true
-	for _, model := range catalog.Models {
-		if model.Quote == nil || model.Quote.Status != "available" {
-			complete = false
-			continue
-		}
-		quotes = append(quotes, map[string]any{
-			"selectionId": model.SelectionID, "rowCount": rowCount,
-			"amountMicrocredits": model.Quote.AmountMicrocredits * int64(rowCount), "estimated": model.Quote.Estimated,
-		})
-	}
-	if len(quotes) == 0 {
-		return nil
-	}
-	return map[string]any{"rowCount": rowCount, "complete": complete, "quotes": quotes}
-}
-
-type cloudAgentModelQueryResult struct {
-	Status          string                        `json:"status"`
-	ResolvedIntent  cloudAgentResolvedIntent      `json:"resolvedIntent"`
-	Models          []cloudAgentModelCandidate    `json:"models"`
-	Page            *cloudAgentModelPage          `json:"page,omitempty"`
-	ExcludedSummary []cloudAgentModelExclusionSum `json:"excludedSummary"`
-	ExcludedModels  []cloudAgentModelExclusion    `json:"excludedModels,omitempty"`
-}
-
-type cloudAgentResolvedIntent struct {
-	Mode           string         `json:"mode"`
-	RequestedSpecs map[string]any `json:"requestedSpecs"`
-}
-
-type cloudAgentModelPage struct {
-	Offset     int  `json:"offset"`
-	Limit      int  `json:"limit"`
-	Total      int  `json:"total"`
-	HasMore    bool `json:"hasMore"`
-	NextOffset *int `json:"nextOffset,omitempty"`
-}
-
-type cloudAgentModelCandidate struct {
-	SelectionID     string                  `json:"selectionId"`
-	DisplayName     string                  `json:"displayName"`
-	RouteLabel      string                  `json:"routeLabel"`
-	Capability      string                  `json:"capability"`
-	Tags            []model.ChannelModelTag `json:"tags"`
-	Description     string                  `json:"description"`
-	EffectiveSpecs  map[string]any          `json:"effectiveSpecs"`
-	DefaultedFields []string                `json:"defaultedFields"`
-	Quote           *cloudAgentModelQuote   `json:"quote"`
-	Details         *cloudAgentModelDetail  `json:"details,omitempty"`
-}
-
-type cloudAgentModelQuote struct {
-	Status             string                            `json:"status"`
-	Basis              string                            `json:"basis"`
-	Estimated          bool                              `json:"estimated"`
-	BillingMode        string                            `json:"billingMode"`
-	Quantity           int64                             `json:"quantity"`
-	AmountMicrocredits int64                             `json:"amountMicrocredits"`
-	ReferenceVideo     *logicalmodel.QuoteReferenceVideo `json:"referenceVideo,omitempty"`
-}
-
-type cloudAgentModelDetail struct {
-	ParameterContract     string                                 `json:"parameterContract,omitempty"`
-	ParameterContractNote string                                 `json:"parameterContractNote,omitempty"`
-	SubmittableFields     []string                               `json:"submittableFields"`
-	InputConstraints      map[string]generation.InputConstraint  `json:"inputConstraints,omitempty"`
-	OptionConstraints     map[string]generation.OptionConstraint `json:"optionConstraints,omitempty"`
-	ImageSize             *logicalmodel.CapabilityImageSize      `json:"imageSize,omitempty"`
-	ImageParameters       any                                    `json:"imageParameters,omitempty"`
-	BillableCombinations  []map[string]any                       `json:"billableCombinations,omitempty"`
-}
-
-type cloudAgentModelExclusionSum struct {
-	Kind  string `json:"kind"`
-	Field string `json:"field,omitempty"`
-	Count int    `json:"count"`
-}
-
-type cloudAgentModelExclusion struct {
-	DisplayName string                           `json:"displayName"`
-	RouteLabel  string                           `json:"routeLabel"`
-	Reasons     []cloudAgentModelExclusionReason `json:"reasons"`
-}
-
-type cloudAgentModelExclusionReason struct {
-	Kind    string `json:"kind"`
-	Field   string `json:"field,omitempty"`
-	Message string `json:"message"`
-}
-
-func cloudAgentModelScalar(value any) agentmodelview.Scalar {
-	switch typed := value.(type) {
-	case int:
-		return agentmodelview.Scalar{Kind: "int", Int: typed}
-	case int64:
-		return agentmodelview.Scalar{Kind: "int64", Int64: typed}
-	case float64:
-		return agentmodelview.Scalar{Kind: "float64", Float64: typed}
-	case json.Number:
-		return agentmodelview.Scalar{Kind: "number", Text: string(typed)}
-	case string:
-		return agentmodelview.Scalar{Kind: "string", Text: typed}
-	case bool:
-		return agentmodelview.Scalar{Kind: "bool", Bool: typed}
-	default:
-		return agentmodelview.Scalar{}
-	}
-}
-
-func modelSpecInt(value any) (int, bool) { return agentmodelview.SpecInt(cloudAgentModelScalar(value)) }
-
-func modelSpecBool(value any) (bool, bool) {
-	return agentmodelview.SpecBool(cloudAgentModelScalar(value))
+	return cloudAgentLegacyGroupQuoteResult(mediaflow.GroupQuote(raw, rowCount))
 }
 
 type pinnedLogicalRoute = logicalmodel.PinnedRoute
@@ -449,51 +328,11 @@ const cloudAgentPiMediaBatchPauseText = "批次正在后台执行，完成后会
 
 var errCloudAgentMediaBatchWait = mediaflow.ErrWait
 
-type cloudAgentMediaBatch struct {
-	ID              string                     `json:"id"`
-	CallID          string                     `json:"callId"`
-	Mode            string                     `json:"mode"`
-	ModelName       string                     `json:"modelName,omitempty"`
-	Phase           string                     `json:"phase"`
-	Concurrency     int                        `json:"concurrency"`
-	Canary          bool                       `json:"canary,omitempty"`
-	MaxRetries      int                        `json:"maxRetries"`
-	CapMicrocredits int64                      `json:"capMicrocredits"`
-	Items           []cloudAgentMediaBatchItem `json:"items"`
-}
+type cloudAgentMediaBatch = mediaflow.Batch
+type cloudAgentMediaBatchItem = mediaflow.BatchItem
 
-type cloudAgentMediaBatchItem struct {
-	NodeID          string              `json:"nodeId"`
-	Title           string              `json:"title,omitempty"`
-	Arguments       string              `json:"arguments"`
-	ResolvedHash    string              `json:"resolvedHash"`
-	SpecHash        string              `json:"specHash"`
-	Amount          int64               `json:"amountMicrocredits"`
-	Duration        int                 `json:"durationSeconds,omitempty"`
-	PinnedRoute     *pinnedLogicalRoute `json:"pinnedRoute,omitempty"`
-	ResourceIDs     []string            `json:"resourceIds,omitempty"`
-	Status          string              `json:"status"`
-	TaskIDs         []string            `json:"taskIds,omitempty"`
-	Attempts        int                 `json:"attempts,omitempty"`
-	PromptChanged   bool                `json:"promptChanged,omitempty"`
-	PreviousNodeIDs []string            `json:"previousNodeIds,omitempty"`
-	Error           string              `json:"error,omitempty"`
-}
-
-func (b *cloudAgentMediaBatch) active() bool         { return b != nil && mediaflow.BatchActive(b.Phase) }
-func (item cloudAgentMediaBatchItem) taskID() string { return mediaflow.LastTaskID(item.TaskIDs) }
 func cloudAgentMediaBatchActive(state *cloudAgentRuntime) bool {
-	return state != nil && state.MediaBatch.active()
-}
-func (b *cloudAgentMediaBatch) inFlight() int {
-	if b == nil {
-		return 0
-	}
-	statuses := make([]string, 0, len(b.Items))
-	for _, item := range b.Items {
-		statuses = append(statuses, item.Status)
-	}
-	return mediaflow.BatchInFlight(statuses)
+	return state != nil && state.MediaBatch.Active()
 }
 
 type cloudAgentMediaBatchArgs = canvasruntime.RunBatchArgs

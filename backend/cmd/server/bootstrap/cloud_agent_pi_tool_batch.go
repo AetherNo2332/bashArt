@@ -195,7 +195,7 @@ func (h *piToolAdvanceHost) Open(callID string) (pi.ToolAdvanceFacts, error) {
 	}
 	h.run, h.state = run, state
 	batch := state.MediaBatch
-	return pi.ToolAdvanceFacts{BatchTaskID: state.PiToolBatchTaskID, ContainsCall: piToolBatchContainsCall(state.Calls, callID), Terminal: cloudAgentRunTerminal(run.Status), CurrentCall: state.CallIndex >= 0 && state.CallIndex < len(state.Calls) && state.Calls[state.CallIndex].ID == callID, ApprovalPending: run.Status == "waiting_approval" && state.Approval != nil && state.Approval.Decision == "", BatchPending: batch.active() && batch.CallID == callID}, nil
+	return pi.ToolAdvanceFacts{BatchTaskID: state.PiToolBatchTaskID, ContainsCall: piToolBatchContainsCall(state.Calls, callID), Terminal: cloudAgentRunTerminal(run.Status), CurrentCall: state.CallIndex >= 0 && state.CallIndex < len(state.Calls) && state.Calls[state.CallIndex].ID == callID, ApprovalPending: run.Status == "waiting_approval" && state.Approval != nil && state.Approval.Decision == "", BatchPending: batch.Active() && batch.CallID == callID}, nil
 }
 func (h *piToolAdvanceHost) Receipt(taskID, callID string) *PiToolReceipt {
 	return piToolReceipt(&h.state, taskID, callID)
@@ -521,7 +521,7 @@ func (s *Host) executeCloudAgentToolCallAttempt(run *model.CloudAgentExecution, 
 	})
 }
 func (s *Host) startGenerateBatchRunnerAfterDispatch(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, dispatchErr error) {
-	if dispatchErr == nil && state.MediaBatch.active() && state.MediaBatch.CallID == call.ID {
+	if dispatchErr == nil && state.MediaBatch.Active() && state.MediaBatch.CallID == call.ID {
 		s.startCloudAgentMediaBatchRunner(run.UserID, run.ID)
 	}
 }

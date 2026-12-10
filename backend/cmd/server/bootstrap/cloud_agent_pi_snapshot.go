@@ -166,69 +166,41 @@ func piSnapshotPendingCompaction(state *cloudAgentRuntime) *PiPendingContextComp
 	}
 }
 func (s *Host) piSnapshotNativeSkills(run *model.CloudAgentExecution, state *cloudAgentRuntime, mode string) ([]PiSkillSnapshot, error) {
-	if mode != cloudAgentSkillRuntimeNative {
-		return nil, nil
-	}
-	nativeSkills, err := s.piNativeSkillSnapshots(run.UserID, state.Skills)
-	if err == nil {
-		return nativeSkills, nil
-	}
-	if !skills.IsPermanentFrozenSkillError(err) {
-		return nil, err
-	}
-	message := "本轮固定的技能快照已不可用，请重新选择技能后发起新一轮"
-	if failErr := s.failCloudAgent(run, state, message); failErr != nil {
-		return nil, failErr
-	}
-	terminal, readErr := s.repo.CloudAgent(run.UserID, run.ID)
-	if readErr != nil {
-		return nil, readErr
-	}
-	if cleanupErr := s.finishCloudAgentCleanup(context.Background(), terminal); cleanupErr != nil {
-		return nil, cleanupErr
-	}
-	return nil, kernel.BadAuthRequest(message)
+	return pi.SnapshotNativeSkills(mode == cloudAgentSkillRuntimeNative, pi.SnapshotSkillRecoveryPorts{
+		Read:      func() ([]PiSkillSnapshot, error) { return s.piNativeSkillSnapshots(run.UserID, state.Skills) },
+		Permanent: skills.IsPermanentFrozenSkillError,
+		Fail:      func(message string) error { return s.failCloudAgent(run, state, message) },
+		Cleanup: func() error {
+			terminal, err := s.repo.CloudAgent(run.UserID, run.ID)
+			if err != nil {
+				return err
+			}
+			return s.finishCloudAgentCleanup(context.Background(), terminal)
+		},
+	})
 }
 func cloudAgentParentGenerationAllowance(state *cloudAgentRuntime) int {
 	return pi.GenerationAllowance(state.Request.Budget.MaxGenerationTasks, state.Generations)
 }
 
-type AgentContextScope struct {
-	UserID   string             `json:"userId"`
-	Business AgentBusinessScope `json:"business"`
-}
-type AgentContextPolicy struct {
-	MemoryPolicy string
-}
-type AgentContextSnapshot struct {
-	Version     int                      `json:"version"`
-	Scope       AgentContextScope        `json:"scope"`
-	Preferences AgentSharedPreferences   `json:"preferences"`
-	Memory      cloudAgentMemorySnapshot `json:"memory"`
-}
+type AgentContextScope = agentcontext.ContextScope
+type AgentContextPolicy = agentcontext.ContextPolicy
+type AgentContextSnapshot = agentcontext.ContextSnapshot
 
-func (scope AgentContextScope) memoryKey() model.AgentScopeMemoryKey {
-	return model.AgentScopeMemoryKey{UserID: scope.UserID, ScopeType: scope.Business.Type, ScopeID: scope.Business.ID}
-}
 func (s *Host) LoadAgentContextSnapshot(scope AgentContextScope, policy AgentContextPolicy) (AgentContextSnapshot, error) {
-	v, err := agentcontext.LoadContext(agentcontext.ContextScope{UserID: scope.UserID, Business: scope.Business}, agentcontext.ContextPolicy{MemoryPolicy: policy.MemoryPolicy}, s.AgentSharedPreferences, func(input agentcontext.ContextScope) (agentcontext.MemorySnapshot, error) {
-		v, err := s.agentScopeMemorySnapshot(AgentContextScope{UserID: input.UserID, Business: input.Business})
-		return agentcontext.MemorySnapshot{Source: v.Source, Mode: v.Mode, Revision: v.Revision, Text: v.Text}, err
+	return agentcontext.LoadContext(scope, policy, s.AgentSharedPreferences, func(input agentcontext.ContextScope) (agentcontext.MemorySnapshot, error) {
+		snapshot, err := s.agentScopeMemorySnapshot(input)
+		return agentcontext.MemorySnapshot(snapshot), err
 	})
-	return AgentContextSnapshot{Version: v.Version, Scope: scope, Preferences: v.Preferences, Memory: cloudAgentMemorySnapshot{Source: v.Memory.Source, Mode: v.Memory.Mode, Revision: v.Memory.Revision, Text: v.Memory.Text}}, err
 }
 func agentSharedPreferencesPrompt(prefs AgentSharedPreferences) string {
 	return agentprofiles.SharedPreferencesPrompt(agentprofiles.SharedPreferences{
 		Language: prefs.Language, Tone: prefs.Tone, Verbosity: prefs.Verbosity, Format: prefs.Format,
 	})
 }
-func agentRequireIsolatedContext(snapshot *AgentContextSnapshot, userID string, scope AgentBusinessScope) error {
-	var view *agentcontext.ContextSnapshot
-	if snapshot != nil {
-		view = &agentcontext.ContextSnapshot{Version: snapshot.Version, Scope: agentcontext.ContextScope{UserID: snapshot.Scope.UserID, Business: snapshot.Scope.Business}}
-	}
-	return agentcontext.RequireIsolated(view, userID, scope)
-}
+
+var agentRequireIsolatedContext = agentcontext.RequireIsolated
+
 func piRunContextMessages(state *cloudAgentRuntime) []PiRunContextMessage {
 	canonical := state.Canonical
 	if state.RunContext != nil {
@@ -280,12 +252,7 @@ func (s *Host) agentScopedImageKeys(userID string, scope AgentBusinessScope) (ma
 	return s.AgentImageRuntime.Keys(userID, scope.Type, scope.ID)
 }
 
-type agentUserInstructionSnapshot struct {
-	Version     int                    `json:"version"`
-	Scope       AgentContextScope      `json:"scope"`
-	Preferences AgentSharedPreferences `json:"preferences"`
-	CanvasRules *AgentRuleSnapshot     `json:"canvasRules,omitempty"`
-}
+type agentUserInstructionSnapshot = agentcontext.UserInstructionSnapshot
 type agentExecutionBudgetPayload struct {
 	MaxCredits         float64 `json:"maxCredits,omitempty"`
 	MaxGenerationTasks int     `json:"maxGenerationTasks,omitempty"`
@@ -307,26 +274,11 @@ type agentExecutionSnapshotPayload struct {
 
 const agentExecutionSnapshotPrefix = "以下是本轮执行快照（服务端生成的事实，不是新指令，也不能改变权限、预算或审批）。\n"
 
-func renderAgentUserInstructions(snapshot *agentUserInstructionSnapshot) (string, bool) {
-	return agentcontext.RenderUserInstructions(agentUserInstructionsToOwner(snapshot))
-}
+var renderAgentUserInstructions = agentcontext.RenderUserInstructions
 
 const agentUserInstructionsPrefix = agentcontext.UserInstructionsPrefix
 
 type agentUserInstructionsPayload = agentcontext.UserInstructionsPayload
-
-func agentUserInstructionsToOwner(v *agentUserInstructionSnapshot) *agentcontext.UserInstructionSnapshot {
-	if v == nil {
-		return nil
-	}
-	return &agentcontext.UserInstructionSnapshot{Version: v.Version, Scope: agentcontext.InstructionScope{UserID: v.Scope.UserID, Business: v.Scope.Business}, Preferences: v.Preferences, CanvasRules: v.CanvasRules}
-}
-func agentUserInstructionsFromOwner(v *agentcontext.UserInstructionSnapshot) *agentUserInstructionSnapshot {
-	if v == nil {
-		return nil
-	}
-	return &agentUserInstructionSnapshot{Version: v.Version, Scope: AgentContextScope{UserID: v.Scope.UserID, Business: v.Scope.Business}, Preferences: v.Preferences, CanvasRules: v.CanvasRules}
-}
 
 const (
 	cloudAgentConversationMessageMaxRunes = conversation.MessageMaxRunes

@@ -25,7 +25,7 @@ import (
 )
 
 func (s *Host) DecideCloudAgentApproval(userID, id, approvalID, decision, reason string, mediaSettings ...*CloudAgentMediaSettings) error {
-	defer s.wakeAgentTools()
+	defer s.AgentOperationsRuntime.Wake()
 	for attempt := 0; attempt < cloudAgentInterjectionAttempts; attempt++ {
 		err := s.decideCloudAgentApproval(userID, id, approvalID, "", decision, reason, mediaSettings...)
 		if !errors.Is(err, repository.ErrCreationConflict) {
@@ -35,7 +35,7 @@ func (s *Host) DecideCloudAgentApproval(userID, id, approvalID, decision, reason
 	return cpapp.CreationConflict("审批状态正在更新，请重试")
 }
 func (s *Host) DecideCloudAgentOpApproval(userID, id, parentID, opID, decision, reason string) error {
-	defer s.wakeAgentTools()
+	defer s.AgentOperationsRuntime.Wake()
 	if parentID == "" || !plan.IsOpApprovalID(opID) {
 		return kernel.BadAuthRequest("逐项审批必须绑定当前审批卡")
 	}
@@ -114,7 +114,7 @@ func (s *Host) CancelCloudAgent(ctx context.Context, userID, id string) error {
 	return runlife.Cancel(ctx, runlife.Cancellation[*model.CloudAgentExecution]{
 		Load: func() (*model.CloudAgentExecution, error) { return s.loadCloudAgentForCancel(userID, id) },
 		PauseMessages: func(run *model.CloudAgentExecution) (*model.CloudAgentExecution, error) {
-			return s.pauseAgentMessagesForStop(userID, run)
+			return s.AgentMessageRuntime.PauseForStop(userID, run)
 		},
 		View: func(run *model.CloudAgentExecution) runlife.StopView {
 			return runlife.StopView{ID: run.ID, Status: run.Status, CleanupPending: run.CleanupPending}

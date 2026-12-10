@@ -2,7 +2,9 @@ package bootstrap
 
 import (
 	"encoding/json"
+	"strings"
 	"yingce/backend/internal/agent/pi"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -26,29 +28,79 @@ func cloudAgentCommitPiInterjections(runID string, state *cloudAgentRuntime, ids
 	if err != nil {
 		return err
 	}
+	checkpoint, err := piStateCheckpoint(state)
+	if err != nil {
+		return err
+	}
 	pending := make([]pi.InterjectionDelivery, 0, len(state.PendingInterjections))
 	for _, item := range state.PendingInterjections {
 		pending = append(pending, pi.InterjectionDelivery{ID: item.ID, Text: item.Text, Content: cloudAgentInterjectionContent(item), Source: cloudAgentInterjectionSource(item)})
 	}
-	_, delivered, err := pi.AcknowledgeInterjections(ids, raw, pending)
+	next, delivered, err := pi.DeliverCheckpointInterjections(checkpoint, ids, raw, pending)
 	if err != nil {
 		return err
 	}
-	acknowledged := map[string]bool{}
+	if err := piAdoptCheckpoint(next,
+		piCheckpointTarget("pendingInterjections", &state.PendingInterjections),
+		piCheckpointTarget("interjectionIds", &state.InterjectionIDs),
+		piCheckpointTarget("completionNudgeAttempt", &state.CompletionNudgeAttempt),
+		piCheckpointTarget("completionNudges", &state.CompletionNudges),
+		piCheckpointTarget("completionNudgeFingerprint", &state.CompletionNudgeFingerprint),
+		piCheckpointTarget("canonical.toolChoice", &state.Canonical.ToolChoice)); err != nil {
+		return err
+	}
 	for _, item := range delivered {
-		acknowledged[item.ID] = true
 		state.event(runID, item.Source+"_delivered", map[string]any{"messageId": item.ID, "text": item.Text})
-		cloudAgentRememberInterjectionID(state, item.ID)
 	}
-	remaining := make([]cloudAgentInterjection, 0, len(state.PendingInterjections)-len(delivered))
-	for _, item := range state.PendingInterjections {
-		if !acknowledged[item.ID] {
-			remaining = append(remaining, item)
+	return nil
+}
+
+// Checkpoints are read-only projections; adoption names only operation-owned fields.
+func piStateCheckpoint(state *cloudAgentRuntime) (agentruntime.Checkpoint, error) {
+	raw, err := json.Marshal(state)
+	return agentruntime.Checkpoint{Raw: raw}, err
+}
+
+type piCheckpointField struct {
+	path string
+	decode func(json.RawMessage) (func(), error)
+}
+
+func piCheckpointTarget[T any](path string, target *T) piCheckpointField {
+	return piCheckpointField{path: path, decode: func(raw json.RawMessage) (func(), error) {
+		var value T
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, err
 		}
+		return func() { *target = value }, nil
+	}}
+}
+
+func piAdoptCheckpoint(checkpoint agentruntime.Checkpoint, fields ...piCheckpointField) error {
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(checkpoint.Raw, &root); err != nil {
+		return err
 	}
-	state.PendingInterjections = remaining
-	state.CompletionNudgeAttempt, state.CompletionNudges, state.CompletionNudgeFingerprint = 0, 0, ""
-	state.Canonical.ToolChoice = "auto"
+	apply := make([]func(), 0, len(fields))
+	for _, field := range fields {
+		object := root
+		parts := strings.Split(field.path, ".")
+		for _, part := range parts[:len(parts)-1] {
+			var nested map[string]json.RawMessage
+			if err := json.Unmarshal(object[part], &nested); err != nil {
+				return err
+			}
+			object = nested
+		}
+		commit, err := field.decode(object[parts[len(parts)-1]])
+		if err != nil {
+			return err
+		}
+		apply = append(apply, commit)
+	}
+	for _, commit := range apply {
+		commit()
+	}
 	return nil
 }
 
@@ -209,12 +261,6 @@ func (s *Host) piCommitMessageCheckpoint(repo *repository.Repository, current *m
 	})
 }
 
-// piReplayMessageCheckpoint accepts a retry of a stored sequence only when its
-// body and interjections match, then re-applies the session entries.
-func piReplayMessageCheckpoint(repo *repository.Repository, current *model.CloudAgentExecution, record model.CloudAgentMessageRecord, commit *piCheckpointCommit) error {
-	return pi.CommitMessage(commit.input, []pi.CheckpointRecord{{Sequence: record.Sequence, Message: json.RawMessage(record.MessageJSON)}}, pi.CheckpointCommitPorts{Apply: func() error { return pi.ErrOwnerUnavailable }, AcknowledgeInterjections: func() error { return pi.ErrOwnerUnavailable }, Save: func() error { return pi.ErrOwnerUnavailable }, AppendTranscript: func() {}, Publish: func() error { return pi.ErrOwnerUnavailable }, AppendSession: func() error { return piAppendCheckpointSession(repo, current, commit) }, DeliveredInterjections: func() ([]string, error) { state, err := cloudAgentDecode(current); return state.InterjectionIDs, err }})
-}
-
 // piAppendCheckpointSession advances the Pi session tree in the same transaction.
 func piAppendCheckpointSession(repo *repository.Repository, current *model.CloudAgentExecution, commit *piCheckpointCommit) error {
 	input := commit.input
@@ -235,12 +281,21 @@ func piAppendCheckpointSession(repo *repository.Repository, current *model.Cloud
 func (s *Host) piApplyCheckpointToState(repo *repository.Repository, current *model.CloudAgentExecution, state *cloudAgentRuntime, commit *piCheckpointCommit) error {
 	return pi.ApplyCheckpoint(commit.input, commit.message, state.SkillRuntimeMode == cloudAgentSkillRuntimeNative, pi.CheckpointApplyPorts{
 		RecoverOverflow: func() error {
-			task, err := repo.TaskForUser(commit.userID, state.PiModelFailureTaskID)
-			if err != nil || !piModelTaskContextOverflow(task) || state.ActiveTaskID != task.ID {
-				return kernel.Forbidden("Pi overflow recovery checkpoint has no matching failed task")
+			checkpoint, err := piStateCheckpoint(state)
+			if err != nil {
+				return err
 			}
-			state.ActiveTaskID, state.PiModelStepFingerprint = "", ""
-			return nil
+			next, err := pi.RecoverOverflowCheckpoint(checkpoint, func(id string) (pi.NativeTask, string, error) {
+				task, err := repo.TaskForUser(commit.userID, id)
+				if err != nil {
+					return pi.NativeTask{}, "", err
+				}
+				return piNativeTaskView(task), task.Error, nil
+			})
+			if err != nil {
+				return err
+			}
+			return piAdoptCheckpoint(next, piCheckpointTarget("activeTaskId", &state.ActiveTaskID), piCheckpointTarget("piModelStepFingerprint", &state.PiModelStepFingerprint))
 		},
 		SettleRejected: func() { piSettleLocallyRejectedTool(current, state, commit.input.Message) }, NativeSkillRead: func() error { return s.piCheckpointNativeSkillRead(repo, current, state, commit) }, ModelTaskOutput: func() error { return s.piCheckpointModelTaskOutput(repo, state, commit) },
 	})

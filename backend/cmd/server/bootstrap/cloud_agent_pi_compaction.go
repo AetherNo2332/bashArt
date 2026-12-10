@@ -3,7 +3,9 @@ package bootstrap
 import (
 	"encoding/json"
 	"strings"
+	agentcontextowner "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/pi"
+	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agentcontext"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/kernel"
@@ -56,25 +58,39 @@ func (s *Host) PiBeginContextCompaction(userID, runID, owner string, input PiCon
 					message[cloudAgentContextSourceKey] = "user_interjection"
 				}
 			}
+			checkpoint, err := piStateCheckpoint(&state)
+			if err != nil {
+				return err
+			}
+			sourceRaw, err := json.Marshal(source)
+			if err != nil {
+				return err
+			}
+			messages, err := json.Marshal(source.Messages)
+			if err != nil {
+				return err
+			}
+			plan, err := pi.RequestCompactionCheckpoint(checkpoint, input, piCompactionSession(session), operationID, sourceRaw, messages, native, nativeFallback, budget.SummaryOutputTokens, func(projected agentruntime.Checkpoint) (agentcontextowner.Checkpoint, error) {
+				state.Canonical.Messages = source.Messages
+				return cloudAgentFallbackCheckpoint(&state), nil
+			})
+			if err != nil {
+				return err
+			}
+			if err := piAdoptCheckpoint(plan.Checkpoint, piCheckpointTarget("contextCompaction", &state.ContextCompaction)); err != nil {
+				return err
+			}
+			state.ContextCompaction.PiNative = plan.Native
 			state.Canonical.Messages = source.Messages
-			state.ContextCompaction = &cloudAgentContextCompaction{
-				Status: "requested", SourceBytes: source.SourceBytes, TurnCount: source.CompactedTurnCount, Resume: true,
-				PiOperationID: operationID, PiSourceDigest: source.SourceDigest,
-				PiSessionRevision: session.Revision, PiSourceLeafID: session.ActiveLeafID,
-				PiFirstKeptEntryID: source.FirstKeptEntryID, PiFirstKeptIndex: source.FirstKeptIndex,
-				PiReason: input.Reason, PiWillRetry: input.WillRetry, PiTokensBefore: input.TokensBefore,
-				PiNative: native,
+			raw, err := json.Marshal(plan.Event)
+			if err != nil {
+				return err
 			}
-			if native == nil {
-				checkpoint := cloudAgentFallbackCheckpoint(&state)
-				checkpoint.CompactedTurnCount = state.ContextCompaction.TurnCount
-				state.ContextCompaction.PiFallbackCheckpoint = &checkpoint
-				state.ContextCompaction.PiFallbackReason = "Pi 未提供有效原生压缩边界，已使用服务端裁切检查点"
+			var payload map[string]any
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				return err
 			}
-			state.event(runID, "context_compaction_requested", piStartCompactionRequestedPayload(input, source, operationID, native, nativeFallback))
-			if native != nil {
-				native.MaxTokens = budget.SummaryOutputTokens
-			}
+			state.event(runID, "context_compaction_requested", payload)
 
 			return nil
 		},
@@ -118,15 +134,6 @@ func (s *Host) piStartCompactionSource(run *model.CloudAgentExecution, entries [
 	return start, err
 }
 
-// piStartCompactionGate checks the source session is unchanged and that no
-// other compaction runs. inProgress=true means this operation already started.
-func piStartCompactionGate(session *model.CloudAgentPiSession, state *cloudAgentRuntime, runID, operationID string, input PiContextCompactionStart) (bool, error) {
-	active := ""
-	if state.ContextCompaction != nil {
-		active = state.ContextCompaction.PiOperationID
-	}
-	return pi.CompactionStartGate(piCompactionSession(session), runID, operationID, active, state.ContextCompaction != nil, state.ContextCompactionCount, cloudAgentMaxCompactionsPerRun, input)
-}
 func piCompactionSession(session *model.CloudAgentPiSession) pi.CompactionSession {
 	return pi.CompactionSession{ID: session.ID, ActiveRunID: session.ActiveRunID, ActiveLeafID: session.ActiveLeafID, Revision: session.Revision}
 }
@@ -145,14 +152,6 @@ func piNativeCompactionForStart(input PiContextCompactionStart, source *cloudAge
 	})
 }
 
-func piStartCompactionRequestedPayload(input PiContextCompactionStart, source cloudAgentPiCompactionSource, operationID string, native *cloudAgentPiNativeCompaction, nativeFallback string) map[string]any {
-	event := pi.CompactionRequested(input, operationID, source.SourceDigest, source.SourceBytes, source.CompactedTurnCount, len(source.Messages)-source.FirstKeptIndex, native != nil, nativeFallback)
-	raw, _ := json.Marshal(event)
-	var payload map[string]any
-	_ = json.Unmarshal(raw, &payload)
-	return payload
-}
-
 func (s *Host) PiContextCompaction(userID, runID, owner, operationID string) (*PiContextCompactionView, error) {
 	run, err := s.piAgentLeasedRun(userID, runID, owner)
 	if err != nil {
@@ -165,31 +164,23 @@ func (s *Host) PiContextCompaction(userID, runID, owner, operationID string) (*P
 	if err != nil {
 		return nil, err
 	}
-	if entry, ok := cloudAgentPiCompactionEntryForOperation(entries, operationID); ok {
-		return piCompactionViewFromEntry(entry, session.Revision), nil
-	}
 	state, err := cloudAgentDecode(run)
 	if err != nil {
 		return nil, err
 	}
-	compaction := state.ContextCompaction
-	if compaction == nil || compaction.PiOperationID != operationID {
-		return nil, kernel.NotFound("Pi 压缩操作不存在")
+	checkpoint, err := piStateCheckpoint(&state)
+	if err != nil {
+		return nil, err
 	}
-	if compaction.PiNative != nil {
-		return cloudAgentNativeCompactionView(compaction)
+	rawEntries := make([]json.RawMessage, 0, len(entries))
+	for _, entry := range entries {
+		rawEntries = append(rawEntries, json.RawMessage(entry.EntryJSON))
 	}
-	if compaction.PiFallbackCheckpoint != nil {
-		return cloudAgentFallbackCompactionView(compaction)
+	var native *pi.NativeCompaction
+	if state.ContextCompaction != nil {
+		native = state.ContextCompaction.PiNative
 	}
-	return nil, kernel.NotFound("Pi 压缩检查点不存在")
-}
-
-func cloudAgentFallbackCompactionView(c *cloudAgentContextCompaction) (*PiContextCompactionView, error) {
-	if c == nil || c.PiFallbackCheckpoint == nil {
-		return nil, pi.ErrOwnerUnavailable
-	}
-	return pi.FallbackCompactionView(*piCompactionBoundary(c), *c.PiFallbackCheckpoint, c.PiFallbackReason)
+	return pi.ResolveCompactionView(checkpoint, operationID, rawEntries, session.Revision, native)
 }
 
 func (s *Host) PiCommitContextCompaction(userID, runID, owner, operationID string, input PiContextCompactionCommit) (int64, error) {
@@ -299,10 +290,6 @@ func cloudAgentPiCompactionEntryForOperation(entries []model.CloudAgentPiEntry, 
 		raw = append(raw, json.RawMessage(entry.EntryJSON))
 	}
 	return pi.FindCompactionEntry(raw, operationID)
-}
-
-func piCompactionViewFromEntry(entry piCompactionEntry, revision int64) *PiContextCompactionView {
-	return pi.CompactionViewFromEntry(entry, revision)
 }
 
 // Shared checkpoint and wire conversion; rules and IO execute in their owners.

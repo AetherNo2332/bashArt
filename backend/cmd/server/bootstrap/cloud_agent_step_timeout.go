@@ -43,12 +43,15 @@ func cloudAgentStepTimedOut(task *model.Task) bool {
 func (s *Host) failCloudAgentStepTimeout(run *model.CloudAgentExecution, state *cloudAgentRuntime, task *model.Task) error {
 	text, reason := cloudAgentModelFailure(task)
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-		decision := agentruntime.FailStepTimeout(task.ID, text, reason)
+		transition := agentruntime.PlanStepTimeout(task.ID, text, reason)
+		decision := transition.Decision
 		current.Status, current.FailureMessage, current.CleanupPending = decision.Status, decision.FailureMessage, decision.CleanupPending
 		state.PiModelFailureTaskID, state.PiModelFailureNudge = decision.FailureTaskID, decision.FailureNudge
-		state.Approval = nil
+		if transition.ClearApproval {
+			state.Approval = nil
+		}
 		cloudAgentDropInterjections(run.ID, decision.DropInterjectionReason, state)
-		state.event(run.ID, "run_failed", contextMetricResult(decision.EventPayload, nil))
+		state.event(run.ID, transition.Event.Kind, contextMetricResult(transition.Event.Payload, nil))
 		return cloudAgentSave(current, state)
 	})
 }

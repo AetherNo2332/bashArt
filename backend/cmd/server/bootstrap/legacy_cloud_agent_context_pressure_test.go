@@ -227,7 +227,7 @@ func TestCloudAgentContextPressureUsesEstimateOnFirstStepThenProviderAnchor(t *t
 	state.LastStepEstimate = 20000
 	state.LastStepSourceBytes = 40000
 	state.LastStepSignature = cloudAgentStepSignature(state)
-	service.recordCloudAgentTokenAnchor("user", state)
+	service.recordCloudAgentTokenAnchorWithRepository(service.repo, "user", state)
 	if state.TokenAnchor == nil || !state.TokenAnchor.Accepted {
 		t.Fatalf("合理的上游用量必须被采信：%+v", state.TokenAnchor)
 	}
@@ -393,7 +393,7 @@ func TestCloudAgentTokenAnchorAcceptsUsageDespiteHeuristicDisagreement(t *testin
 				LastStepEstimate: 20000, LastStepSourceBytes: 40000,
 			}
 			state.LastStepSignature = cloudAgentStepSignature(state)
-			service.recordCloudAgentTokenAnchor("user", state)
+			service.recordCloudAgentTokenAnchorWithRepository(service.repo, "user", state)
 			if state.TokenAnchor == nil || !state.TokenAnchor.Accepted {
 				t.Fatalf("有效实测必须被采信：%+v", state.TokenAnchor)
 			}
@@ -425,7 +425,7 @@ func TestCloudAgentTokenAnchorRequiresProviderReportedUsage(t *testing.T) {
 		Request: request, Step: 2, LastStepTaskID: "task-no-usage", LastStepOperation: cloudAgentStepOperation,
 		LastStepEstimate: 20000, LastStepSourceBytes: 40000,
 	}
-	service.recordCloudAgentTokenAnchor("user", state)
+	service.recordCloudAgentTokenAnchorWithRepository(service.repo, "user", state)
 	if state.TokenAnchor != nil {
 		t.Fatalf("上游没报用量就不该定锚：%+v", state.TokenAnchor)
 	}
@@ -449,7 +449,7 @@ func TestCloudAgentTokenAnchorIgnoresNonStepOperations(t *testing.T) {
 		Request: request, Step: 2, LastStepTaskID: "task-media", LastStepOperation: "cloud_agent_media",
 		LastStepEstimate: 20000, LastStepSourceBytes: 40000,
 	}
-	service.recordCloudAgentTokenAnchor("user", state)
+	service.recordCloudAgentTokenAnchorWithRepository(service.repo, "user", state)
 	if state.TokenAnchor != nil {
 		t.Fatalf("非模型调用步骤不该定锚：%+v", state.TokenAnchor)
 	}
@@ -472,7 +472,7 @@ func TestCloudAgentTokenAnchorOnlyUsesOwnedSuccessfulTextCall(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	service.recordCloudAgentTokenAnchor("user", state)
+	service.recordCloudAgentTokenAnchorWithRepository(service.repo, "user", state)
 	if state.TokenAnchor != nil {
 		t.Fatalf("foreign/failed/non-text log must not become an anchor: %+v", state.TokenAnchor)
 	}
@@ -480,13 +480,13 @@ func TestCloudAgentTokenAnchorOnlyUsesOwnedSuccessfulTextCall(t *testing.T) {
 	if err := db.Create(&valid).Error; err != nil {
 		t.Fatal(err)
 	}
-	service.recordCloudAgentTokenAnchor("user", state)
+	service.recordCloudAgentTokenAnchorWithRepository(service.repo, "user", state)
 	if state.TokenAnchor == nil || !state.TokenAnchor.Accepted {
 		t.Fatalf("owned successful text usage must be accepted: %+v", state.TokenAnchor)
 	}
 	state.TokenAnchor = nil
 	state.LastStepChannelID = "different-channel"
-	service.recordCloudAgentTokenAnchor("user", state)
+	service.recordCloudAgentTokenAnchorWithRepository(service.repo, "user", state)
 	if state.TokenAnchor == nil || state.TokenAnchor.ChannelID != valid.ChannelID || state.LastStepChannelID != valid.ChannelID {
 		t.Fatalf("successful routed call must publish its actual route: %+v", state.TokenAnchor)
 	}

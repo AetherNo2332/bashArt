@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"yingce/backend/internal/agent/checkpointpatch"
 	agentcontext "yingce/backend/internal/agent/context"
 	agentread "yingce/backend/internal/agent/read"
 	agentruntime "yingce/backend/internal/agent/runtime"
@@ -22,19 +23,42 @@ import (
 func cloudAgentOutputViolation(text string, callCount int, limits cloudAgentCallLimits) string {
 	return agentruntime.OutputViolation(text, callCount, cloudAgentMaxOutputBytes, agentruntime.CallLimits(limits))
 }
+func cloudAgentRecoveryState(state *cloudAgentRuntime) agentruntime.RecoveryState {
+	return agentruntime.RecoveryState{
+		Output: agentruntime.RecoveryFacts{EmptyNudges: state.EmptyOutputNudged, EmptyEscalations: state.EmptyOutputEscalated, ForceThinkingOff: state.ForceThinkingOff, BoostOutput: state.BoostStepOutputBudget},
+		Stop:   *cloudAgentStopRetryView(state),
+	}
+}
+func cloudAgentAdoptRecovery(state *cloudAgentRuntime, next agentruntime.RecoveryState) {
+	cloudAgentStopRetryWriteback(state, &next.Stop)
+	state.EmptyOutputNudged, state.EmptyOutputEscalated = next.Output.EmptyNudges, next.Output.EmptyEscalations
+	state.ForceThinkingOff, state.BoostStepOutputBudget = next.Output.ForceThinkingOff, next.Output.BoostOutput
+}
+func cloudAgentApplyRecovery(runID string, state *cloudAgentRuntime, request agentruntime.RecoveryRequest) error {
+	transition, err := agentruntime.PlanOutputRecovery(cloudAgentRecoveryState(state), request)
+	if err != nil {
+		return err
+	}
+	cloudAgentAdoptRecovery(state, transition.Next)
+	if transition.ClearActiveTask {
+		state.ActiveTaskID = ""
+	}
+	if transition.ClearCalls {
+		state.Calls = nil
+		state.CallIndex = 0
+	}
+	if context := transition.Context; context != nil {
+		state.Canonical.Messages = append(state.Canonical.Messages, cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentRuntimeContextKind(context.Kind), Detail: context.Detail, MaxOutputBytes: context.MaxOutputBytes, MaxToolCalls: context.MaxToolCalls}))
+	}
+	if transition.Event != nil && runID != "" {
+		state.event(runID, transition.Event.Kind, contextMetricResult(transition.Event.Payload, nil))
+	}
+	return nil
+}
 func (s *Host) correctCloudAgentOutput(run *model.CloudAgentExecution, state *cloudAgentRuntime, violation string) error {
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-		state.Canonical.Messages = append(state.Canonical.Messages, cloudAgentRuntimeMessage(cloudAgentRuntimeContext{
-			Kind: cloudAgentContextInvalidOutput, Detail: violation,
-			MaxOutputBytes: cloudAgentMaxOutputBytes, MaxToolCalls: state.callLimits().ToolCallsPerStep,
-		}))
-		decision := agentruntime.RecoverOutput(agentruntime.RecoveryFacts{}, "")
-		if decision.ClearActiveTask {
-			state.ActiveTaskID = ""
-		}
-		if decision.ClearCalls {
-			state.Calls = nil
-			state.CallIndex = 0
+		if err := cloudAgentApplyRecovery(run.ID, state, agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryInvalidOutput, Detail: violation, MaxOutputBytes: cloudAgentMaxOutputBytes, Limits: agentruntime.CallLimits(state.callLimits())}); err != nil {
+			return err
 		}
 		return cloudAgentSave(current, state)
 	})
@@ -45,14 +69,8 @@ func cloudAgentTruncatedToolArguments(task *model.Task) bool {
 }
 func (s *Host) correctCloudAgentTruncatedCalls(run *model.CloudAgentExecution, state *cloudAgentRuntime) error {
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
-		state.Canonical.Messages = append(state.Canonical.Messages, cloudAgentRuntimeMessage(cloudAgentRuntimeContext{Kind: cloudAgentContextTruncatedArguments}))
-		decision := agentruntime.RecoverOutput(agentruntime.RecoveryFacts{}, "")
-		if decision.ClearActiveTask {
-			state.ActiveTaskID = ""
-		}
-		if decision.ClearCalls {
-			state.Calls = nil
-			state.CallIndex = 0
+		if err := cloudAgentApplyRecovery(run.ID, state, agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryTruncatedArguments}); err != nil {
+			return err
 		}
 		return cloudAgentSave(current, state)
 	})
@@ -259,39 +277,19 @@ func cloudAgentStepStopDisposition(state *cloudAgentRuntime, kind string) string
 }
 
 func cloudAgentRestoreEscalationSwitches(state *cloudAgentRuntime) {
-	view := cloudAgentStopRetryView(state)
-	agentruntime.CloudAgentRestoreEscalationSwitches(view)
-	cloudAgentStopRetryWriteback(state, view)
+	if state != nil {
+		cloudAgentAdoptRecovery(state, agentruntime.AcceptRecoveredStep(cloudAgentRecoveryState(state)))
+	}
 }
 
 func cloudAgentEscalateTruncatedStep(runID string, state *cloudAgentRuntime) {
-	if state == nil {
-		return
-	}
-	view := cloudAgentStopRetryView(state)
-	agentruntime.CloudAgentEscalateTruncatedStep(view)
-	cloudAgentStopRetryWriteback(state, view)
-	state.ActiveTaskID = ""
-	state.Calls = nil
-	state.CallIndex = 0
-	if runID != "" {
-		state.event(runID, "model_failure_recovered", map[string]any{"reason": "truncated_output_escalated", "text": "上一步输出达到输出上限被截断；已关闭思考并放大输出预算重试同一步"})
+	if state != nil {
+		_ = cloudAgentApplyRecovery(runID, state, agentruntime.RecoveryRequest{Kind: agentruntime.RecoveryTruncatedStep})
 	}
 }
 
 func cloudAgentDirectorPreviewPending(state *cloudAgentRuntime, call cloudAgentCall) bool {
 	return state != nil && state.DirectorPreview != nil && state.DirectorPreview.CallID == call.ID && call.Function.Name == cloudAgentDirectorTool
-}
-
-func applyCloudAgentDirectorTransition(current *model.CloudAgentExecution, state *cloudAgentRuntime, transition runops.DirectorTransition) error {
-	if err := cloudAgentApplyCheckpointChanges(state, transition.Changes); err != nil {
-		return err
-	}
-	current.RuntimePhase, current.WaitKind, current.WaitID, current.WaitReason = transition.Phase, transition.WaitKind, transition.WaitID, transition.WaitReason
-	for _, event := range transition.Events {
-		state.event(current.ID, event.Kind, canvasReadPortObject(event.Payload))
-	}
-	return nil
 }
 
 // startCloudAgentDirectorPreview 发出 director_open 并把调用挂起为 awaiting_viewport。
@@ -392,22 +390,40 @@ func (s *Host) ApplyAgentCanvasDirectorCommit(row *model.CloudAgentExecution, co
 	if err != nil {
 		return err
 	}
-	transition := commit.Transition
-	if len(transition.Changes) > 0 {
-		if err = applyCloudAgentDirectorTransition(row, &state, transition); err != nil {
+	return runops.ApplyDirectorCommit(cloudAgentDirectorCommitCodec{row: row, state: &state}, commit)
+}
+
+type cloudAgentDirectorCommitCodec struct {
+	row   *model.CloudAgentExecution
+	state *cloudAgentRuntime
+}
+
+func (c cloudAgentDirectorCommitCodec) ApplyDirectorChanges(changes []checkpointpatch.Change) error {
+	return cloudAgentApplyCheckpointChanges(c.state, changes)
+}
+func (c cloudAgentDirectorCommitCodec) SetDirectorWait(phase, kind, id, reason string) {
+	c.row.RuntimePhase, c.row.WaitKind, c.row.WaitID, c.row.WaitReason = phase, kind, id, reason
+}
+func (c cloudAgentDirectorCommitCodec) DirectorEvent(event runops.DirectorEvent) error {
+	var payload map[string]any
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return err
+	}
+	c.state.event(c.row.ID, event.Kind, payload)
+	return nil
+}
+func (c cloudAgentDirectorCommitCodec) DirectorToolResult(call canvasruntime.Call, raw json.RawMessage, toolErr error) error {
+	var result any
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &result); err != nil {
 			return err
 		}
 	}
-	if commit.Call != nil {
-		var result any
-		if len(transition.Result) > 0 {
-			if err = json.Unmarshal(transition.Result, &result); err != nil {
-				return err
-			}
-		}
-		cloudAgentRecordToolResult(row, &state, *commit.Call, result, commit.ToolError)
-	}
-	return cloudAgentSave(row, &state)
+	cloudAgentRecordToolResult(c.row, c.state, call, result, toolErr)
+	return nil
+}
+func (c cloudAgentDirectorCommitCodec) SaveDirector() error {
+	return cloudAgentSave(c.row, c.state)
 }
 
 func (s *Host) PrepareAgentCanvasDirectorPreview(tx *repository.Repository, userID, canvasID string, call canvasruntime.Call) (*canvasruntime.DirectorPreview, error) {
@@ -424,7 +440,7 @@ func (s *Host) AgentCanvasDirectorBusinessError(err error) bool {
 
 func (s *Host) WakeAgentCanvasDirector() {
 	if s != nil {
-		s.wakeAgentTools()
+		s.AgentOperationsRuntime.Wake()
 	}
 }
 
@@ -533,41 +549,6 @@ func firstService(services ...*Host) *Host {
 		return services[0]
 	}
 	return nil
-}
-func canvasReadPortObject(raw json.RawMessage) map[string]any {
-	var object map[string]any
-	if err := json.Unmarshal(raw, &object); err != nil {
-		panic(err)
-	}
-	return object
-}
-func canvasReadPortJSON(value any) json.RawMessage {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		panic(err)
-	}
-	return raw
-}
-func canvasRuleResult(raw json.RawMessage, err error) (any, error) {
-	if err != nil {
-		return nil, err
-	}
-	var result any
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-func canvasRuleMust[T any](raw json.RawMessage, err error) T {
-	if err != nil {
-		panic(err)
-	}
-	var result T
-	if err := json.Unmarshal(raw, &result); err != nil {
-		panic(err)
-	}
-	return result
 }
 func nilReadPort(value any) bool {
 	if value == nil {

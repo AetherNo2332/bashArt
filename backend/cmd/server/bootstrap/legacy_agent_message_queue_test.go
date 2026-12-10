@@ -383,7 +383,7 @@ func TestAgentMessageQueuePromotionSurvivesBackgroundRecovery(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				if err := s.recoverAgentMessageClaim(claimed, repository.ErrActiveTaskLimit); err != nil {
+				if err := s.AgentMessageRuntime.RecoverClaim(claimed, step17AgentMessageError(repository.ErrActiveTaskLimit)); err != nil {
 					t.Fatal(err)
 				}
 				if err := db.Model(&model.AgentQueuedMessage{}).Where("id = ?", promotedID).Update("next_attempt_at", time.Now().UTC().Add(-time.Second)).Error; err != nil {
@@ -455,7 +455,7 @@ func TestAgentMessageQueueExplicitRecoveryRespectsLaterPause(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				if err := s.recoverAgentMessageClaim(claimed, repository.ErrInsufficientCredits); err != nil {
+				if err := s.AgentMessageRuntime.RecoverClaim(claimed, step17AgentMessageError(repository.ErrInsufficientCredits)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -529,7 +529,7 @@ func TestAgentMessageQueueNewFailureRevokesEarlierExplicitDispatches(t *testing.
 				}); err != nil {
 					t.Fatal(err)
 				}
-				if err := s.recoverAgentMessageClaim(claimed, repository.ErrInsufficientCredits); err != nil {
+				if err := s.AgentMessageRuntime.RecoverClaim(claimed, step17AgentMessageError(repository.ErrInsufficientCredits)); err != nil {
 					t.Fatal(err)
 				}
 			}

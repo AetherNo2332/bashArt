@@ -77,7 +77,7 @@ func TestCloudAgentPressureAcceptsSuccessfulFallbackUsage(t *testing.T) {
 			state := &cloudAgentRuntime{RuntimeRunID: "run", Request: CloudAgentRequest{LogicalModelID: "logical"},
 				LastStepTaskID: taskID, LastStepOperation: cloudAgentStepOperation,
 				LastStepModel: "primary-model", LastStepChannelID: "primary", LastStepEstimate: 99999}
-			service.recordCloudAgentTokenAnchor("user", state)
+			service.recordCloudAgentTokenAnchorWithRepository(service.repo, "user", state)
 			if state.TokenAnchor == nil || !state.TokenAnchor.Accepted || state.TokenAnchor.InputTokens != 80000 ||
 				state.TokenAnchor.Model != "fallback-model" || state.TokenAnchor.ChannelID != channel {
 				t.Fatalf("successful fallback must own the latest measurement: %+v", state.TokenAnchor)
@@ -103,7 +103,7 @@ func TestCloudAgentPressureFallbackWithoutUsageInvalidatesPreviousRoute(t *testi
 		LastStepTaskID: "fallback-no-usage", LastStepOperation: cloudAgentStepOperation,
 		LastStepModel: "primary-model", LastStepChannelID: "primary",
 		TokenAnchor: &cloudAgentTokenAnchor{Accepted: true, InputTokens: 80000, Model: "primary-model", ChannelID: "primary"}}
-	service.recordCloudAgentTokenAnchor("user", state)
+	service.recordCloudAgentTokenAnchorWithRepository(service.repo, "user", state)
 	if state.TokenAnchor.Accepted {
 		t.Fatal("a previous provider measurement cannot survive a fallback to another provider without usage")
 	}

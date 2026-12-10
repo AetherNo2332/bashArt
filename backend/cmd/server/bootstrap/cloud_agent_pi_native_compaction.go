@@ -37,19 +37,13 @@ func cloudAgentPrepareNativeCompaction(raw json.RawMessage, tokens int, source *
 	if err != nil {
 		return nil, err
 	}
-	native, err := pi.PrepareNativeCompaction(raw, tokens, sourceRaw, branch)
+	native, updated, err := pi.PreparedNativeSource(raw, tokens, sourceRaw, branch)
 	if err != nil {
 		return nil, err
 	}
-	var prep pi.NativePreparation
-	if err = json.Unmarshal(native.Preparation, &prep); err != nil {
+	if err := json.Unmarshal(updated, source); err != nil {
 		return nil, err
 	}
-	index, err := cloudAgentNativeCompactionKeptIndex(piNativePreparationMetadata{FirstKeptEntryID: prep.FirstKeptEntryID}, source, branch)
-	if err != nil {
-		return nil, err
-	}
-	source.FirstKeptEntryID, source.FirstKeptIndex = prep.FirstKeptEntryID, index
 	return native, nil
 }
 
@@ -110,19 +104,14 @@ func validatePiNativeCompactionModelRequest(prep piNativePreparation, native *cl
 // piEnqueueNativeCompactionCall records and enqueues a new native summary
 // sub-call, and returns the call with the task ID set by the enqueue.
 func (s *Host) piEnqueueNativeCompactionCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, native *cloudAgentPiNativeCompaction, input PiNativeCompactionModelRequest, fingerprint string) (cloudAgentPiNativeCall, error) {
-	// Only one active task at a time; a restart replays completed calls before
-	// advancing to the next native split-turn call.
-	if err := pi.CheckNativeCallsIdle(native, s.piNativeTaskReader(run.UserID)); err != nil {
+	raw, err := pi.PlanNativeCall(native, input, fingerprint, pi.NativeModelSelection{ChannelID: state.Request.ChannelID, ChannelModelKey: state.Request.ChannelModelKey, Model: state.Request.Model}, s.piNativeTaskReader(run.UserID))
+	if err != nil {
 		return cloudAgentPiNativeCall{}, err
 	}
-	native.ActiveCall = input.CallID
-	native.Calls[input.CallID] = cloudAgentPiNativeCall{Fingerprint: fingerprint}
-	taskInput := map[string]any{"mode": "text", "prompt": input.Prompt,
-		"agentRequests": map[string]any{"canonical": map[string]any{"systemPrompt": input.SystemPrompt,
-			"messages": []map[string]any{{"role": "user", "content": input.Prompt}}, "tools": []any{}, "toolChoice": "auto"}},
-		"config": map[string]any{"channelId": state.Request.ChannelID, "channelModelKey": state.Request.ChannelModelKey,
-			"model": kernel.FirstNonEmpty(state.Request.ChannelModelKey, state.Request.Model), "systemPrompt": input.SystemPrompt},
-		"textOptions": map[string]any{"stream": false, "thinking": false, "maxOutputTokens": input.MaxTokens}}
+	var taskInput map[string]any
+	if err := json.Unmarshal(raw, &taskInput); err != nil {
+		return cloudAgentPiNativeCall{}, err
+	}
 	req := CreateTaskRequest{ProjectID: agentTaskProjectID(state.Request), Type: "canvas_text", Operation: cloudAgentContextCompactionOperation,
 		Prompt: input.Prompt, Model: state.Request.Model, LogicalModelID: state.Request.LogicalModelID, Input: taskInput}
 	if err := s.enqueueCloudAgentTask(run, state, req, nil); err != nil {

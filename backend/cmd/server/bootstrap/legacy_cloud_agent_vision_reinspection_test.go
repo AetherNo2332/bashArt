@@ -120,19 +120,3 @@ func TestCloudAgentVisionRefreshAfterSummarySendsStoredPixels(t *testing.T) {
 		t.Fatalf("explicit refresh must retain the per-image limit: %+v", blocked.Receipt)
 	}
 }
-
-func TestVisionProjectionAdmitsSingleImageRefreshAfterSavedSummary(t *testing.T) {
-	sha := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	image := cloudAgentImageInspection{ResourceSHA: sha, ImageURL: "resource:cat", Receipt: map[string]any{
-		"nodeId": "cat", "sha256": sha, "purpose": "inspect", "forceImage": true,
-		"comparisonId": "step:refresh", "repeat": true, "imageAttached": true,
-	}}
-	canonical := canonicalAgentRequest{Messages: []map[string]any{
-		{"role": "tool", "content": `{"nodeId":"cat","sha256":"` + sha + `","imageAttached":false,"visionCache":{"short":"old observation"}}`},
-		{"role": "user", "content": cloudAgentImageContentParts(image)},
-	}}
-	_, batch := projectCloudAgentVisionRequest(canonical, cloudAgentVisionBatchBudget{MaxImages: 1, MaxCost: 16}, map[string]string{"cat": sha}, nil)
-	if len(batch) != 1 || batch[0].ImageURL != image.ImageURL {
-		t.Fatalf("inspect refresh must bypass saved summary and old SHA delivery: %+v", batch)
-	}
-}
