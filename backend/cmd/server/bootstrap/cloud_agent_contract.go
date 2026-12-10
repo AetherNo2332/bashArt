@@ -8,9 +8,11 @@ import (
 	"strconv"
 	"yingce/backend/internal/agent/checkpointpatch"
 	agentcontext "yingce/backend/internal/agent/context"
+	"yingce/backend/internal/agent/conversation"
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/agent/runlife"
 	agentruntime "yingce/backend/internal/agent/runtime"
+	"yingce/backend/internal/agent/sessionconversation"
 	"yingce/backend/internal/agent/sessionevent"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -29,6 +31,46 @@ type cloudAgentHarnessSnapshot = agentruntime.HarnessSnapshot
 type cloudAgentContractSnapshot = agentruntime.ContractSnapshot
 
 var cloudAgentTextDigest = agentruntime.TextDigest
+
+type PiAgentToolSpec = pi.ToolSpec
+type PiPendingContextCompaction = pi.PendingContextCompaction
+type PiPendingInterjection = pi.PendingInterjection
+type PiAgentSessionEntry = pi.SessionEntry
+type PiAgentModelLimits = cloudAgentContextBudget
+type PiRunContextMessage = pi.RunContextMessage
+type PiAgentSnapshot = pi.Snapshot
+
+type AgentContextScope = agentcontext.ContextScope
+type AgentContextPolicy = agentcontext.ContextPolicy
+type AgentContextSnapshot = agentcontext.ContextSnapshot
+
+type agentUserInstructionSnapshot = agentcontext.UserInstructionSnapshot
+type agentUserInstructionsPayload = agentcontext.UserInstructionsPayload
+
+const agentUserInstructionsPrefix = agentcontext.UserInstructionsPrefix
+
+var renderAgentUserInstructions = agentcontext.RenderUserInstructions
+var agentRequireIsolatedContext = agentcontext.RequireIsolated
+
+const (
+	cloudAgentConversationMessageMaxRunes = conversation.MessageMaxRunes
+	cloudAgentConversationSummaryRunes    = conversation.SummaryRunes
+	cloudAgentConversationNameMaxRunes    = conversation.NameMaxRunes
+	cloudAgentConversationDirectoryLimit  = sessionconversation.DirectoryLimit
+	cloudAgentConversationEventLimit      = sessionconversation.EventLimit
+)
+
+type cloudAgentChildConversation = sessionconversation.Child
+type cloudAgentConversationCreation = sessionconversation.Creation
+type cloudAgentConversationFacts = sessionconversation.Facts
+type cloudAgentChildStatus = conversation.ChildStatus
+
+var cloudAgentPermissionRank = conversation.PermissionRank
+var cloudAgentConversationCreateIdempotencyKey = conversation.CreateIdempotencyKey
+var cloudAgentConversationMessageID = conversation.MessageID
+var validateCloudAgentConversationName = conversation.ValidateName
+var cloudAgentChildState = conversation.ChildState
+var cloudAgentChildStatusSignature = conversation.ChildStatusSignature
 
 func cloudAgentAwaitingFirstStep(state *cloudAgentRuntime) bool {
 	return agentruntime.AwaitingFirstStep(cloudAgentFirstStepView(state))

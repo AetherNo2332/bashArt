@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
+	"yingce/backend/internal/agent/pi"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionprincipal"
 	agenttool "yingce/backend/internal/agent/tool"
@@ -17,6 +18,7 @@ import (
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/shortplay"
 	shortplaypersist "yingce/backend/internal/shortplay/persistence"
+	"yingce/backend/internal/skills"
 	taskmod "yingce/backend/internal/task"
 )
 
@@ -220,4 +222,113 @@ func step17ShortplayError(err error) error {
 		return canvasruntime.NewArgumentError(kernel.BadAuthRequest(message))
 	}
 	return other
+}
+
+func (s *Host) piAgentSnapshotSettled(run *model.CloudAgentExecution) (*PiAgentSnapshot, error) {
+	run, state, err := s.piSnapshotState(run)
+	if err != nil {
+		return nil, err
+	}
+	budget := s.cloudAgentContextBudgetForRequest(state.Request)
+	if limits, limitErr := s.cloudAgentStepLimits(); limitErr == nil {
+		if output := cloudAgentStepOutputBudget(limits, state.BoostStepOutputBudget); output > 0 {
+			budget.MaxOutputTokens = min(budget.MaxOutputTokens, output)
+		}
+	}
+	tools, err := piSnapshotToolSpecs(&state)
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := json.Marshal(state.Canonical)
+	if err != nil {
+		return nil, err
+	}
+	session, sessionEntries, err := s.repo.CloudAgentPiSession(run.UserID, kernel.FirstNonEmpty(run.ConversationID, run.ID))
+	if err != nil {
+		return nil, err
+	}
+	if session.AgentConversationBinding != run.AgentConversationBinding {
+		return nil, kernel.Forbidden("Pi 会话与运行的业务归属不一致")
+	}
+	entryViews := make([]PiAgentSessionEntry, 0, len(sessionEntries))
+	for _, entry := range sessionEntries {
+		entryViews = append(entryViews, PiAgentSessionEntry{RunID: entry.RunID, Entry: json.RawMessage(entry.EntryJSON)})
+	}
+	historicalReceipts, err := s.piHistoricalFinishReceipts(run, entryViews)
+	if err != nil {
+		return nil, err
+	}
+	pendingCompaction := piSnapshotPendingCompaction(&state)
+	mode := kernel.FirstNonEmpty(state.SkillRuntimeMode, cloudAgentSkillRuntimeLegacy)
+	nativeSkills, err := s.piSnapshotNativeSkills(run, &state, mode)
+	if err != nil {
+		return nil, err
+	}
+	pendingInterjections := make([]PiPendingInterjection, 0, len(state.PendingInterjections))
+	var visionBudget *pi.SnapshotVisionBudget
+	if state.Request.VisionEnabled {
+		budget, budgetErr := s.cloudAgentVisionBatchBudget(state.Request)
+		if budgetErr == nil {
+			visionBudget = &pi.SnapshotVisionBudget{MaxImages: budget.MaxImages, MaxCost: budget.MaxCost}
+		}
+	}
+	for _, item := range state.PendingInterjections {
+		pendingInterjections = append(pendingInterjections, PiPendingInterjection{ID: item.ID, Text: item.Text, Source: item.Source, CreatedAt: item.CreatedAt})
+	}
+	var pendingBatch *PiToolBatchRequest
+	if state.PiToolBatchTaskID != "" && len(state.Calls) > 0 {
+		pendingBatch = &PiToolBatchRequest{TaskID: state.PiToolBatchTaskID, Calls: piWorkerCalls(state.Calls)}
+	}
+	return &PiAgentSnapshot{
+		RunID: run.ID, UserID: run.UserID, Revision: run.Revision, Status: run.Status,
+		PiSessionID: session.ID, PiSessionRevision: session.Revision, PiSessionLeaseEpoch: session.LeaseEpoch, PiSessionHeader: json.RawMessage(session.HeaderJSON),
+		PiSessionEntries: entryViews, HistoricalToolReceipts: historicalReceipts, PiActiveLeafID: session.ActiveLeafID,
+		Request: state.Request, ModelLimits: budget, Canonical: canonical, RunContext: piRunContextMessages(&state), ActiveTask: state.ActiveTaskID, LastTaskID: state.LastStepTaskID, NoToolTaskID: state.PiNoToolTaskID, NoToolNudge: state.PiNoToolNudge, ModelFailureTaskID: state.PiModelFailureTaskID, ModelFailureNudge: state.PiModelFailureNudge, PendingInterjections: pendingInterjections, PendingContextCompaction: pendingCompaction, Tools: tools, ToolCatalog: cloudAgentToolNames(state.Canonical.Tools),
+		CapabilityDirectory: piAgentCapabilityDirectory(&state),
+		Opened:              state.ActivatedToolCategories, PiMessages: pi.Messages(run.Transcript),
+		PendingToolBatch: pendingBatch,
+		SkillRuntimeMode: mode, Skills: nativeSkills,
+		VisionBatchBudget: visionBudget,
+		VisionRequestTail: state.VisionRequestTail,
+		Harness:           cloudAgentFrozenHarness(state.Snapshot),
+	}, nil
+}
+
+type piSnapshotToolsHost struct{ state *cloudAgentRuntime }
+
+func (h piSnapshotToolsHost) Allowed(name string) bool {
+	return cloudAgentRunAllowsTool(h.state, name) && cloudAgentToolAdvertisedForRun(h.state, name)
+}
+func (h piSnapshotToolsHost) Category(name string) string { return cloudAgentToolCategory(name) }
+func piSnapshotToolSpecs(state *cloudAgentRuntime) ([]PiAgentToolSpec, error) {
+	raw, err := json.Marshal(state.Canonical.Tools)
+	if err != nil {
+		return nil, err
+	}
+	return pi.SnapshotToolSpecs(raw, piSnapshotToolsHost{state})
+}
+func piSnapshotPendingCompaction(state *cloudAgentRuntime) *PiPendingContextCompaction {
+	compaction := state.ContextCompaction
+	if compaction == nil || compaction.PiOperationID == "" {
+		return nil
+	}
+	return &PiPendingContextCompaction{
+		OperationID: compaction.PiOperationID, SessionRevision: compaction.PiSessionRevision,
+		ActiveLeafID: compaction.PiSourceLeafID, Reason: compaction.PiReason,
+		WillRetry: compaction.PiWillRetry, TokensBefore: compaction.PiTokensBefore,
+	}
+}
+func (s *Host) piSnapshotNativeSkills(run *model.CloudAgentExecution, state *cloudAgentRuntime, mode string) ([]PiSkillSnapshot, error) {
+	return pi.SnapshotNativeSkills(mode == cloudAgentSkillRuntimeNative, pi.SnapshotSkillRecoveryPorts{
+		Read:      func() ([]PiSkillSnapshot, error) { return s.piNativeSkillSnapshots(run.UserID, state.Skills) },
+		Permanent: skills.IsPermanentFrozenSkillError,
+		Fail:      func(message string) error { return s.failCloudAgent(run, state, message) },
+		Cleanup: func() error {
+			terminal, err := s.repo.CloudAgent(run.UserID, run.ID)
+			if err != nil {
+				return err
+			}
+			return s.finishCloudAgentCleanup(context.Background(), terminal)
+		},
+	})
 }

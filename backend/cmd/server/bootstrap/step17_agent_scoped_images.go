@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"encoding/json"
 	"strings"
+	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/agent/vision"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/repository"
@@ -85,4 +86,40 @@ func newStep17AgentImages(repo *repository.Repository, character func(*repositor
 	}
 	store := &step17AgentImageStore{repo: repo, character: character}
 	return vision.NewScopedRuntime(store, store), nil
+}
+
+func cloudAgentCanonicalImageKeys(canonical *canonicalAgentRequest) []string {
+	if canonical == nil {
+		return nil
+	}
+	raw, err := json.Marshal(canonical)
+	if err != nil {
+		return nil
+	}
+	return pi.CanonicalImageKeys(raw)
+}
+func (s *Host) cloudAgentImageReferences(userID string, req CloudAgentRequest, canonical *canonicalAgentRequest, isolated ...bool) ([]providerMedia, error) {
+	var authorized map[string]bool
+	if len(isolated) > 0 && isolated[0] && len(cloudAgentCanonicalImageKeys(canonical)) > 0 {
+		var err error
+		authorized, err = s.agentScopedImageKeys(userID, agentBusinessScope(req))
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.cloudAgentAuthorizedImageReferences(userID, req, canonical, authorized)
+}
+func (s *Host) cloudAgentAuthorizedImageReferences(userID string, req CloudAgentRequest, canonical *canonicalAgentRequest, authorized map[string]bool) ([]providerMedia, error) {
+	keys := cloudAgentCanonicalImageKeys(canonical)
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	limits, err := s.cloudAgentVisionReferences(req)
+	if err != nil {
+		return nil, err
+	}
+	return s.AgentImageRuntime.References(userID, keys, authorized, vision.ImageLimits{MaxImages: limits.MaxImages, MaxImageBytes: limits.MaxImageBytes})
+}
+func (s *Host) agentScopedImageKeys(userID string, scope AgentBusinessScope) (map[string]bool, error) {
+	return s.AgentImageRuntime.Keys(userID, scope.Type, scope.ID)
 }

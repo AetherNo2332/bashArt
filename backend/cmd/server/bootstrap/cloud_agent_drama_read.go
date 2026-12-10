@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"encoding/json"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	runops "yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/repository"
 )
@@ -68,10 +69,10 @@ func cloudAgentReadTool(repo *repository.Repository, userID string, state *cloud
 			return cloudAgentListShortplayAssets(repo, userID, state, c, services...)
 		}),
 		"canvas_read_content": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentContentRead(repo, userID, state.Request.CanvasID, c)
+			return canvasRuleResult(canvasruntime.ContentRead(repo, userID, state.Request.CanvasID, c, canvasReadProjection()))
 		}),
 		"canvas_search_nodes": bind(func(c cloudAgentCall) (any, error) {
-			return cloudAgentContentRead(repo, userID, state.Request.CanvasID, c)
+			return canvasRuleResult(canvasruntime.ContentRead(repo, userID, state.Request.CanvasID, c, canvasReadProjection()))
 		}),
 		"canvas_get_state": bind(func(c cloudAgentCall) (any, error) {
 			return cloudAgentReadCanvasState(repo, userID, state, c, services...)

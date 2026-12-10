@@ -192,11 +192,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/cloud_agent_context_compaction.go:type:cloudAgentContextCompaction:struct:1:cmd_god_struct",
-      "max": 20,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/cloud_agent_context_frame.go:boundary:Host.canvasFacadeSession",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -447,16 +442,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_historical_images.go:boundary:cloudAgentMediaBatchPrepared",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_historical_images.go:type:cloudAgentModelIntentArgs:struct:1:cmd_god_struct",
-      "max": 15,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/cloud_agent_pi_model_step.go:boundary:Host.admitCloudAgentTaskEnqueue",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -647,11 +632,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_snapshot.go:boundary:inheritCloudAgentConversationFacts",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/cloud_agent_pi_tool_batch.go:boundary:piBatchHost",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -687,37 +667,7 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_vision_tail.go:boundary:Host.cloudAgentLegacyPreparedItem",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_vision_tail.go:boundary:Host.prepareCloudAgentBatchItems",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_vision_tail.go:boundary:Host.prepareCloudAgentGenerateItem",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/cloud_agent_pi_vision_tail.go:boundary:Host.prepareCloudAgentInternalMedia",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_vision_tail.go:boundary:applyCloudAgentResolvedMediaDefaults",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_vision_tail.go:boundary:cloudAgentContentRead",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/cloud_agent_pi_vision_tail.go:boundary:cloudAgentCreativeAnchorForCanvas",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -3518,7 +3468,7 @@
     },
     {
       "id": "cmd/server/bootstrap:receiver:Host:cmd_receiver_methods",
-      "max": 456,
+      "max": 447,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {

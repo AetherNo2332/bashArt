@@ -123,7 +123,9 @@ func (s *Host) inheritCloudAgentParent(draft *cloudAgentRunDraft) error {
 	if err != nil {
 		return kernel.WrapAppError(409, "上一轮 Agent 历史记录不完整，无法继续对话；请新建对话", err)
 	}
-	inheritCloudAgentConversationFacts(draft, &parentState)
+	if parentState.RunContext != nil {
+		draft.conversationFacts = parentState.RunContext.Conversation
+	}
 	if err := s.validateCloudAgentDraftSkillMount(draft, parentExecution, parentState); err != nil {
 		return err
 	}

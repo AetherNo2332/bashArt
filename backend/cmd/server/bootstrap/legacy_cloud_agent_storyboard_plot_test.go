@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 
 	"yingce/backend/internal/model"
 )
@@ -63,7 +64,7 @@ func TestCloudAgentStoryboardPlotCreatedThroughToolsCanSplit(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := piAgentTestCall("read-plot", "canvas_read_content", `{"nodeId":"board","field":"composerContent"}`)
-	result, err := cloudAgentContentRead(s.repo, "user", canvas.ID, read)
+	result, err := canvasRuleResult(canvasruntime.ContentRead(s.repo, "user", canvas.ID, read, canvasReadProjection()))
 	if err != nil || result.(map[string]any)["content"] != "雨夜，她推开书店的门。" {
 		t.Fatalf("persisted plot unreadable: %+v %v", result, err)
 	}

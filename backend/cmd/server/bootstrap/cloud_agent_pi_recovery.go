@@ -9,11 +9,13 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/message"
 	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/agent/sessionprincipal"
 	"yingce/backend/internal/agent/sessiontools"
 	agentworker "yingce/backend/internal/agent/worker"
+	"yingce/backend/internal/agentprofiles"
 	"yingce/backend/internal/canvas/agentadapter/runops"
 	"yingce/backend/internal/canvas/commands"
 	"yingce/backend/internal/identity"
@@ -101,6 +103,84 @@ var parsePiAgentLeaseOwner = pi.ParseLeaseOwner
 
 func (s *Host) piTerminalRunAfterLeaseFailure(userID, runID, owner string) (*model.CloudAgentExecution, bool) {
 	return pi.TerminalRunAfterLeaseFailure(piLeaseHost{s}, userID, runID, owner)
+}
+
+func (s *Host) PiAgentSnapshot(userID, runID, owner string) (*PiAgentSnapshot, error) {
+	run, err := s.piAgentLeasedRun(userID, runID, owner)
+	if err != nil {
+		var terminal bool
+		run, terminal = s.piTerminalRunAfterLeaseFailure(userID, runID, owner)
+		if !terminal {
+			return nil, err
+		}
+	}
+	return s.piAgentSnapshot(run)
+}
+func (s *Host) piAgentSnapshot(run *model.CloudAgentExecution) (*PiAgentSnapshot, error) {
+	repaired, err := s.repairLegacyGenerationWait(run)
+	if err != nil {
+		return nil, err
+	}
+	if repaired != nil {
+		run = repaired
+	}
+	if run, err := s.settleCloudAgentGenerationsAndReload(run); err != nil {
+		return nil, err
+	} else if run != nil {
+		return s.piAgentSnapshotSettled(run)
+	}
+	return s.piAgentSnapshotSettled(run)
+}
+func (s *Host) piSnapshotState(run *model.CloudAgentExecution) (*model.CloudAgentExecution, cloudAgentRuntime, error) {
+	run, err := s.cloudAgentRefreshToolLoadout(run)
+	if err != nil {
+		return nil, cloudAgentRuntime{}, err
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return nil, state, err
+	}
+	if !cloudAgentRunTerminal(run.Status) {
+		if err := s.authorizeRegisteredAgentRun(run, &state); err != nil {
+			var denied *kernel.AppError
+			if errors.As(err, &denied) && denied.Reason == "agent_capability_directory_unavailable" {
+				return nil, state, s.stopIncompatibleAgentDirectory(run, &state, err)
+			}
+			return nil, state, err
+		}
+	}
+	return run, state, nil
+}
+func cloudAgentParentGenerationAllowance(state *cloudAgentRuntime) int {
+	return pi.GenerationAllowance(state.Request.Budget.MaxGenerationTasks, state.Generations)
+}
+
+func (s *Host) LoadAgentContextSnapshot(scope AgentContextScope, policy AgentContextPolicy) (AgentContextSnapshot, error) {
+	return agentcontext.LoadContext(scope, policy, s.AgentSharedPreferences, func(input agentcontext.ContextScope) (agentcontext.MemorySnapshot, error) {
+		snapshot, err := s.agentScopeMemorySnapshot(input)
+		return agentcontext.MemorySnapshot(snapshot), err
+	})
+}
+func agentSharedPreferencesPrompt(prefs AgentSharedPreferences) string {
+	return agentprofiles.SharedPreferencesPrompt(agentprofiles.SharedPreferences{
+		Language: prefs.Language, Tone: prefs.Tone, Verbosity: prefs.Verbosity, Format: prefs.Format,
+	})
+}
+
+func piRunContextMessages(state *cloudAgentRuntime) []PiRunContextMessage {
+	canonical := state.Canonical
+	if state.RunContext != nil {
+		canonical = assembleCloudAgentRunContext(canonical, cloudAgentRunContextContents(state))
+	}
+	raw, err := json.Marshal(canonical.Messages)
+	if err != nil {
+		return nil
+	}
+	messages, err := pi.RunContextMessages(raw, cloudAgentContextSourceKey)
+	if err != nil {
+		return nil
+	}
+	return messages
 }
 
 const piStalledLeasePeriods = 6

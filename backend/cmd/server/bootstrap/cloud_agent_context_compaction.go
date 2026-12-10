@@ -18,28 +18,7 @@ const (
 	cloudAgentContextKeepPairs     = agentcontext.KeepContextPairs
 )
 
-type cloudAgentContextCompaction struct {
-	Status               string                        `json:"status"`
-	SourceBytes          int                           `json:"sourceBytes"`
-	TurnCount            int                           `json:"turnCount"`
-	PiOperationID        string                        `json:"piOperationId,omitempty"`
-	PiSourceDigest       string                        `json:"piSourceDigest,omitempty"`
-	PiSessionRevision    int64                         `json:"piSessionRevision,omitempty"`
-	PiSourceLeafID       string                        `json:"piSourceLeafId,omitempty"`
-	PiFirstKeptEntryID   string                        `json:"piFirstKeptEntryId,omitempty"`
-	PiFirstKeptIndex     int                           `json:"piFirstKeptIndex,omitempty"`
-	PiReason             string                        `json:"piReason,omitempty"`
-	PiWillRetry          bool                          `json:"piWillRetry,omitempty"`
-	PiTokensBefore       int                           `json:"piTokensBefore,omitempty"`
-	PiNative             *cloudAgentPiNativeCompaction `json:"piNative,omitempty"`
-	PiFallbackCheckpoint *agentcontext.Checkpoint      `json:"piFallbackCheckpoint,omitempty"`
-	PiFallbackReason     string                        `json:"piFallbackReason,omitempty"`
-	Resume               bool                          `json:"resume,omitempty"`
-	ProjectedTokens      int                           `json:"projectedTokens,omitempty"`
-	UsableInputTokens    int                           `json:"usableInputTokens,omitempty"`
-	Ratio                float64                       `json:"ratio,omitempty"`
-	TokenSource          string                        `json:"tokenSource,omitempty"`
-}
+type cloudAgentContextCompaction = pi.ContextCompaction
 type cloudAgentPressureReading = agentcontext.PressureReading
 
 func cloudAgentCompactionReadingFor(budget cloudAgentContextBudget, projectedTokens int, state *cloudAgentRuntime) (cloudAgentPressureReading, bool) {

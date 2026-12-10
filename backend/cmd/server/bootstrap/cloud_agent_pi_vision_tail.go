@@ -290,29 +290,6 @@ func (s *Host) bindCloudAgentInternalSelection(userID string, args *cloudAgentMe
 	return cloudAgentMediaAdoptDomainArgs(args, next)
 }
 
-func applyCloudAgentResolvedMediaDefaults(req *CreateTaskRequest, plan *cloudAgentMediaPlan, task *model.Task) error {
-	if req == nil || plan == nil || task == nil {
-		return mediaflow.ErrUnavailable
-	}
-	next, err := cloudAgentMediaDomainPlan(plan)
-	if err != nil {
-		return err
-	}
-	raw, err := json.Marshal(req.Input)
-	if err != nil {
-		return err
-	}
-	request, next, err := mediaflow.ApplyResolvedDefaults(mediaflow.TaskRequest{Input: raw, Prompt: req.Prompt}, next, task)
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(request.Input, &req.Input); err != nil {
-		return err
-	}
-	req.Prompt = request.Prompt
-	return cloudAgentMediaAdoptDomainArgs(&plan.Args, next.Args)
-}
-
 func (s *Host) advanceCloudAgentMediaBatchControl(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
 	if s == nil || s.AgentMedia == nil || run == nil || state == nil {
 		return mediaflow.ErrUnavailable
@@ -396,61 +373,6 @@ func (s *Host) stepCloudAgentMediaBatch(ctx context.Context, userID, runID strin
 		return false, mediaflow.ErrUnavailable
 	}
 	return s.AgentMedia.StepBatch(ctx, userID, runID)
-}
-
-func (s *Host) prepareCloudAgentBatchItems(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, args cloudAgentMediaBatchArgs, doc map[string]any) ([]cloudAgentMediaBatchPrepared, int64, int, error) {
-	if s == nil || s.AgentMedia == nil {
-		return nil, 0, 0, mediaflow.ErrUnavailable
-	}
-	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	items, total, seconds, err := s.AgentMedia.PrepareItems(snapshot, call, args, raw)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	result := make([]cloudAgentMediaBatchPrepared, 0, len(items))
-	for _, item := range items {
-		entry, err := s.cloudAgentLegacyPreparedItem(item)
-		if err != nil {
-			return nil, 0, 0, err
-		}
-		result = append(result, entry)
-	}
-	return result, total, seconds, nil
-}
-func (s *Host) prepareCloudAgentGenerateItem(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, index int, args cloudAgentMediaArgs) (cloudAgentMediaBatchPrepared, error) {
-	if s == nil || s.AgentMedia == nil {
-		return cloudAgentMediaBatchPrepared{}, mediaflow.ErrUnavailable
-	}
-	snapshot, err := cloudAgentMediaOperationSnapshot(run, state)
-	if err != nil {
-		return cloudAgentMediaBatchPrepared{}, err
-	}
-	input, err := cloudAgentMediaDomainArgs(args)
-	if err != nil {
-		return cloudAgentMediaBatchPrepared{}, err
-	}
-	item, err := s.AgentMedia.PrepareItem(snapshot, call, index, input)
-	if err != nil {
-		return cloudAgentMediaBatchPrepared{}, err
-	}
-	return s.cloudAgentLegacyPreparedItem(item)
-}
-func (s *Host) cloudAgentLegacyPreparedItem(item mediaflow.PreparedItem) (cloudAgentMediaBatchPrepared, error) {
-	var entry cloudAgentMediaBatchPrepared
-	entry.model = item.ModelName
-	if err := json.Unmarshal(item.Item, &entry.item); err != nil {
-		return entry, err
-	}
-	_, plan, err := s.cloudAgentMediaLegacyPreparation(mediaflow.TaskRequest{Input: json.RawMessage(`{}`)}, item.Plan)
-	entry.plan = plan
-	return entry, err
 }
 
 var cloudAgentBatchConcurrency = mediaflow.BatchConcurrency
@@ -542,12 +464,6 @@ type cloudAgentReferenceAnchor = canvasruntime.ReferenceAnchor
 
 const cloudAgentRuntimeReferenceAnchorVersion = 3
 
-func cloudAgentCreativeAnchorForCanvas(repo *repository.Repository, userID string, canvas *model.CanvasProject, prompt string, inherited *cloudAgentCreativeAnchor) (cloudAgentCreativeAnchor, error) {
-	return canvasruntime.CreativeAnchorForCanvas(repo, userID, canvas, prompt, inherited, canvasReadProjection())
-}
-func cloudAgentContentRead(repo *repository.Repository, userID, canvasID string, call cloudAgentCall) (any, error) {
-	return canvasRuleResult(canvasruntime.ContentRead(repo, userID, canvasID, call, canvasReadProjection()))
-}
 func cloudAgentSearchNodes(repo *repository.Repository, userID, canvasID string, doc map[string]any, call cloudAgentCall) (any, error) {
 	return canvasRuleResult(canvasruntime.SearchNodes(repo, userID, canvasID, canvasReadPortJSON(doc), call, canvasReadProjection()))
 }

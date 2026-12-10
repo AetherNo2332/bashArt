@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
 	"yingce/backend/internal/generation"
 
 	"bytes"
@@ -642,7 +643,7 @@ func TestCloudAgentVisionLimitsAndUnconfirmedState(t *testing.T) {
 
 	}
 
-	anchor, err := cloudAgentCreativeAnchorForCanvas(s.repo, "user", canvas, "描述实际背景", &inherited)
+	anchor, err := canvasruntime.CreativeAnchorForCanvas(s.repo, "user", canvas, "描述实际背景", &inherited, canvasReadProjection())
 
 	if err != nil {
 

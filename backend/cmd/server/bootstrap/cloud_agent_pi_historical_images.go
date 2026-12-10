@@ -158,23 +158,7 @@ func piVisionTranscriptHost() agentvision.TranscriptHost[map[string]any] {
 	}
 }
 
-type cloudAgentModelIntentArgs struct {
-	Mode               string   `json:"mode"`
-	ReferenceNodeIDs   []string `json:"referenceNodeIds"`
-	StoryboardNodeID   string   `json:"storyboardNodeId"`
-	StoryboardRowID    string   `json:"storyboardRowId"`
-	StoryboardRowIDs   []string `json:"storyboardRowIds"`
-	Size               string   `json:"size"`
-	Quality            string   `json:"quality"`
-	ImageResolution    string   `json:"imageResolution"`
-	ImageParameters    string   `json:"imageParameters"`
-	DurationSeconds    int      `json:"durationSeconds"`
-	VideoGenerateAudio *bool    `json:"videoGenerateAudio"`
-	View               string   `json:"view"`
-	Offset             int      `json:"offset"`
-	Limit              int      `json:"limit"`
-	DetailSelectionIDs []string `json:"detailSelectionIds"`
-}
+type cloudAgentModelIntentArgs = mediaflow.IntentArgs
 
 // Decode only newly generated values; retain concrete types in the source transcript.
 func applyCloudAgentVisionProjection(messages []map[string]any, projection agentvision.MessageProjection, err error) []map[string]any {
@@ -406,14 +390,6 @@ func cloudAgentMediaBatchProbeState(state *cloudAgentRuntime) *cloudAgentRuntime
 	probe.AutoPreparedMedia = nil
 	probe.AutoPreparedCallHash = ""
 	return &probe
-}
-
-var cloudAgentCreditsLabel = mediaflow.CreditsLabel
-
-type cloudAgentMediaBatchPrepared struct {
-	plan  *cloudAgentMediaPlan
-	item  cloudAgentMediaBatchItem
-	model string
 }
 
 func (s *Host) closeCloudAgentMediaBatches() {

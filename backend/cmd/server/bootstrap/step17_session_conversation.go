@@ -1,13 +1,16 @@
 package bootstrap
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"gorm.io/gorm"
+	"strings"
 	"yingce/backend/internal/agent/profiles"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionconversation"
 	"yingce/backend/internal/agent/sessionevent"
+	"yingce/backend/internal/correlation"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
@@ -144,4 +147,141 @@ func (s *step17SessionFamilyStore) MessageByKey(userID, key string) (*model.Agen
 }
 func (s *step17SessionFamilyStore) Missing(err error) bool {
 	return errors.Is(err, gorm.ErrRecordNotFound)
+}
+
+func (s *Host) sessionConversationFamily() sessionconversation.Family {
+	family := sessionconversation.Family{Focus: cloudAgentFocusResolver{s}}
+	if s != nil && s.AgentSessionHistory != nil {
+		family.Store = s.AgentSessionHistory.Family
+	}
+	if s != nil {
+		family.Host.Send = s.sendAgentConversationMessage
+		family.Host.Receipt = s.agentMessageReceipt
+	}
+	return family
+}
+func cloudAgentFamilyEvents(state *cloudAgentRuntime) []sessionconversation.FamilyEvent {
+	if state == nil {
+		return nil
+	}
+	events := make([]sessionconversation.FamilyEvent, 0, len(state.Events))
+	for _, event := range state.Events {
+		payload := event.Payload
+		events = append(events, sessionconversation.FamilyEvent{ID: event.EventID, Kind: event.Type, Payload: sessionconversation.FamilyPayload{ConversationID: stringField(payload, "conversationId"), ChildID: stringField(payload, "childId"), Name: stringField(payload, "name"), RunID: stringField(payload, "runId"), ParentID: stringField(payload, "parentConversationId"), ChildConversationID: stringField(payload, "childConversationId")}, CreatedAt: event.CreatedAt})
+	}
+	return events
+}
+func cloudAgentConversationFact(state *cloudAgentRuntime) *sessionconversation.Facts {
+	if state != nil && state.RunContext != nil {
+		return state.RunContext.Conversation
+	}
+	return nil
+}
+func (s *Host) cloudAgentConversationParentID(run *model.CloudAgentExecution, state *cloudAgentRuntime) string {
+	return s.sessionConversationFamily().ParentID(run, cloudAgentFamilyEvents(state), cloudAgentConversationFact(state))
+}
+func (s *Host) cloudAgentResolveConversationFocusTitles(userID, canvasID string, titles []string) ([]string, error) {
+	_, _, doc, err := s.repo.CanvasDocumentMap(userID, canvasID)
+	if err != nil {
+		return nil, err
+	}
+	resolved := make([]string, 0, len(titles))
+	for _, title := range titles {
+		raw, err := json.Marshal(map[string]any{"query": title})
+		if err != nil {
+			return nil, err
+		}
+		call := cloudAgentCall{ID: "conv-focus"}
+		call.Function.Name = "canvas_search_nodes"
+		call.Function.Arguments = string(raw)
+		result, err := cloudAgentSearchNodes(s.repo, userID, canvasID, doc, call)
+		if err != nil {
+			return nil, err
+		}
+		payload, _ := result.(map[string]any)
+		var ids, names []string
+		for _, node := range creationMaps(payload["nodes"]) {
+			names = append(names, stringField(node, "title"))
+			if stringField(node, "title") == title {
+				ids = append(ids, stringField(node, "id"))
+			}
+		}
+		if len(ids) == 0 {
+			return nil, kernel.BadAuthRequest("找不到标题为「" + title + "」的节点；候选：" + strings.Join(names, "、"))
+		}
+		if len(ids) > 1 {
+			return nil, kernel.BadAuthRequest("标题「" + title + "」有歧义，请写完整后再试；候选 ID：" + strings.Join(ids, "、"))
+		}
+		resolved = append(resolved, ids[0])
+	}
+	return resolved, nil
+}
+func (s *Host) cloudAgentConversationCreate(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) (cloudAgentConversationCreation, error) {
+	if state == nil {
+		return cloudAgentConversationCreation{}, sessionconversation.ErrUnavailable
+	}
+	family := s.sessionConversationFamily()
+	family.Host.Create = func(req CloudAgentRequest, facts sessionconversation.Facts) (sessionconversation.Creation, error) {
+		ctx := context.Background()
+		if parentTask, err := s.repo.TaskForUser(run.UserID, state.ActiveTaskID); err == nil && parentTask != nil {
+			ctx = correlation.WithRequest(ctx, correlation.IDs{RequestID: parentTask.RequestID, TraceID: parentTask.TraceID})
+		}
+		child, err := s.createCloudAgentRunScoped(ctx, run.UserID, req, "", &cloudAgentRunScope{PresetLookupSnapshots: append([]cloudAgentSkill(nil), state.Skills...), ConversationFacts: &facts})
+		if err != nil {
+			return sessionconversation.Creation{}, err
+		}
+		return sessionconversation.Creation{ConversationID: child.ConversationID, RunID: child.ID}, nil
+	}
+	created, err := family.Create(run, state.Request, call.Function.Arguments)
+	if err != nil {
+		return cloudAgentConversationCreation{}, err
+	}
+	if created.Fresh {
+		value := created.Creation
+		state.event(run.ID, "conversation_created", map[string]any{"name": value.Name, "conversationId": value.ConversationID, "runId": value.RunID, "promptSummary": value.PromptSummary})
+	}
+	return created.Creation, nil
+}
+func (s *Host) cloudAgentConversationSend(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) (any, error) {
+	if state == nil {
+		return nil, sessionconversation.ErrUnavailable
+	}
+	result, err := s.sessionConversationFamily().Send(run, state.Request, cloudAgentFamilyEvents(state), cloudAgentConversationFact(state), call.ID, call.Function.Arguments)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"conversationName": result.ConversationName, "delivered": result.Delivered, "messageId": result.MessageID}, nil
+}
+func (s *Host) cloudAgentConversationStatus(run *model.CloudAgentExecution, state *cloudAgentRuntime) (any, error) {
+	items, err := s.sessionConversationFamily().Status(run, cloudAgentFamilyEvents(state))
+	if err != nil {
+		return nil, err
+	}
+	projected := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		projected = append(projected, map[string]any{"name": item.Name, "state": item.State})
+	}
+	return map[string]any{"conversations": projected}, nil
+}
+func (s *Host) dispatchCloudAgentConversationTool(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall, allowed bool) error {
+	if !allowed {
+		return nil
+	}
+	var result any
+	var err error
+	switch call.Function.Name {
+	case "conversation_status":
+		result, err = s.cloudAgentConversationStatus(run, state)
+	case "conversation_create":
+		var value cloudAgentConversationCreation
+		value, err = s.cloudAgentConversationCreate(run, state, call)
+		if err == nil {
+			result = map[string]any{"conversationName": value.Name}
+		}
+	case "conversation_send":
+		result, err = s.cloudAgentConversationSend(run, state, call)
+	default:
+		err = agentCapabilityConfigurationError("会话工具执行器不匹配", call.Function.Name)
+	}
+	return s.recordCloudAgentToolReceipt(run, state, call, result, err)
 }

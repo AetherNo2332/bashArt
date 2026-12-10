@@ -169,7 +169,7 @@ func cloudAgentDispatchedToolNames(t *testing.T) []string {
 		{"cloud_agent_pi_turn.go", "routeCloudAgentToolCall", ""},
 		{"../../../internal/canvas/agentadapter/runops/approval_request.go", "RequestWriteApproval", ""},
 		{"../../../internal/canvas/agentadapter/runops/read_dispatch.go", "DispatchReadTool", ""},
-		{"cloud_agent_pi_snapshot.go", "dispatchCloudAgentConversationTool", ""},
+		{"step17_session_conversation.go", "dispatchCloudAgentConversationTool", ""},
 		{"../../../internal/agent/sessiontools/dispatch.go", "SelectRoute", "f.Name"},
 		{"../../../internal/agent/sessiontools/dispatch.go", "AdmittedRoute", "f.Name"},
 		{"../../../internal/agent/sessiontools/checkpoint.go", "SelectControl", "name"},
