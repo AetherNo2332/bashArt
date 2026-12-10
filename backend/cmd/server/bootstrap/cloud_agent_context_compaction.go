@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	agentcontext "yingce/backend/internal/agent/context"
+	"yingce/backend/internal/agent/pi"
 	agentreceiptcontract "yingce/backend/internal/agent/receipt"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -369,3 +371,126 @@ type cloudAgentMediaVersionError = canvasruntime.MediaVersionError
 type cloudAgentMediaAdmissionError = canvasruntime.MediaAdmissionError
 
 var cloudAgentStrictArgumentObjectError = canvasruntime.CloudAgentStrictArgumentObjectError
+
+func cloudAgentPrepareNativeCompaction(raw json.RawMessage, tokens int, source *cloudAgentPiCompactionSource, branch []cloudAgentPiCompactionEntry) (*cloudAgentPiNativeCompaction, error) {
+	sourceRaw, err := json.Marshal(source)
+	if err != nil {
+		return nil, err
+	}
+	native, updated, err := pi.PreparedNativeSource(raw, tokens, sourceRaw, branch)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(updated, source); err != nil {
+		return nil, err
+	}
+	return native, nil
+}
+
+func cloudAgentNativeCompactionView(c *cloudAgentContextCompaction) (*PiContextCompactionView, error) {
+	if c == nil {
+		return nil, pi.ErrOwnerUnavailable
+	}
+	return pi.NativeCompactionView(*piCompactionBoundary(c), c.PiNative)
+}
+
+func (s *Host) piNativeCompactionRun(userID, runID, owner, operationID string) (*model.CloudAgentExecution, cloudAgentRuntime, error) {
+	run, err := s.piAgentLeasedRun(userID, runID, owner)
+	if err != nil {
+		return nil, cloudAgentRuntime{}, err
+	}
+	if cloudAgentRunTerminal(run.Status) {
+		return nil, cloudAgentRuntime{}, kernel.Forbidden("Agent 运行已结束")
+	}
+	state, err := cloudAgentDecode(run)
+	if err != nil {
+		return nil, state, err
+	}
+	c := state.ContextCompaction
+	if c == nil || c.PiOperationID != operationID || c.PiNative == nil {
+		return nil, state, kernel.NotFound("Pi 原生压缩操作不存在")
+	}
+	session, _, err := s.repo.CloudAgentPiSession(userID, run.ConversationID)
+	if err != nil {
+		return nil, state, err
+	}
+	if err := pi.ValidateNativeSession(piCompactionSession(session), *piCompactionBoundary(c), runID); err != nil {
+		return nil, state, err
+	}
+	return run, state, nil
+}
+
+func nativeCompactionCallIDs(prep piNativePreparation) []string { return pi.NativeCallIDs(prep) }
+
+func (s *Host) PiNativeContextCompactionModel(userID, runID, owner, operationID string, input PiNativeCompactionModelRequest) (*PiNativeCompactionModelView, error) {
+	run, state, err := s.piNativeCompactionRun(userID, runID, owner, operationID)
+	if err != nil {
+		return nil, err
+	}
+	native := state.ContextCompaction.PiNative
+	return pi.ExecuteNativeModel(native, input, pi.NativeModelPorts{Read: s.piNativeTaskReader(userID), Enqueue: func(request pi.NativeModelRequest, fingerprint string) (pi.NativeCall, error) {
+		return s.piEnqueueNativeCompactionCall(run, &state, native, request, fingerprint)
+	}})
+}
+
+func validatePiNativeCompactionModelRequest(prep piNativePreparation, native *cloudAgentPiNativeCompaction, input PiNativeCompactionModelRequest) error {
+	return pi.ValidateNativeModelRequest(prep, native, input)
+}
+
+// piEnqueueNativeCompactionCall records and enqueues a new native summary
+// sub-call, and returns the call with the task ID set by the enqueue.
+func (s *Host) piEnqueueNativeCompactionCall(run *model.CloudAgentExecution, state *cloudAgentRuntime, native *cloudAgentPiNativeCompaction, input PiNativeCompactionModelRequest, fingerprint string) (cloudAgentPiNativeCall, error) {
+	raw, err := pi.PlanNativeCall(native, input, fingerprint, pi.NativeModelSelection{ChannelID: state.Request.ChannelID, ChannelModelKey: state.Request.ChannelModelKey, Model: state.Request.Model}, s.piNativeTaskReader(run.UserID))
+	if err != nil {
+		return cloudAgentPiNativeCall{}, err
+	}
+	var taskInput map[string]any
+	if err := json.Unmarshal(raw, &taskInput); err != nil {
+		return cloudAgentPiNativeCall{}, err
+	}
+	req := CreateTaskRequest{ProjectID: agentTaskProjectID(state.Request), Type: "canvas_text", Operation: cloudAgentContextCompactionOperation,
+		Prompt: input.Prompt, Model: state.Request.Model, LogicalModelID: state.Request.LogicalModelID, Input: taskInput}
+	if err := s.enqueueCloudAgentTask(run, state, req, nil); err != nil {
+		return cloudAgentPiNativeCall{}, err
+	}
+	return native.Calls[input.CallID], nil
+}
+
+func piNativeTaskView(task *model.Task) pi.NativeTask {
+	return pi.NativeTask{ID: task.ID, Status: string(task.Status), Result: json.RawMessage(task.ResultJSON)}
+}
+func (s *Host) piNativeTaskReader(userID string) func(string) (pi.NativeTask, error) {
+	return func(id string) (pi.NativeTask, error) {
+		task, err := s.repo.TaskForUser(userID, id)
+		if err != nil {
+			return pi.NativeTask{}, err
+		}
+		return piNativeTaskView(task), nil
+	}
+}
+
+func (s *Host) PiFinishNativeContextCompaction(userID, runID, owner, operationID string, input PiNativeCompactionComplete) (*PiContextCompactionView, error) {
+	run, state, err := s.piNativeCompactionRun(userID, runID, owner, operationID)
+	if err != nil {
+		return nil, err
+	}
+	c := state.ContextCompaction
+	err = pi.FinishNative(c.PiNative, input, pi.NativeFinishPorts{Read: s.piNativeTaskReader(userID), Checkpoint: func(prep pi.NativePreparation, result pi.NativeSummaries, request pi.NativeComplete) (agentcontext.Checkpoint, string, string, error) {
+		return piNativeCompactionCheckpoint(&state, prep, result.Texts, result.Failed, request)
+	}, Save: func() error {
+		c.Status = "ready"
+		return s.repo.MutateCloudAgent(userID, runID, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+			return cloudAgentSave(current, &state)
+		})
+	}})
+	if err != nil {
+		return nil, err
+	}
+	return cloudAgentNativeCompactionView(c)
+}
+
+// piNativeCompactionCheckpoint builds the bounded checkpoint and its mode: the
+// verified native summary, or the server fallback when a sub-call failed.
+func piNativeCompactionCheckpoint(state *cloudAgentRuntime, prep piNativePreparation, texts map[string]string, failed bool, input PiNativeCompactionComplete) (agentcontext.Checkpoint, string, string, error) {
+	return pi.BuildNativeCheckpoint(prep, texts, failed, input, state.ContextCompaction.TurnCount, state.CreativeAnchor.UserPrompt, pi.NativeCheckpointPorts{Fallback: func() agentcontext.Checkpoint { return cloudAgentFallbackCheckpoint(state) }, Bound: cloudAgentBoundCheckpoint})
+}

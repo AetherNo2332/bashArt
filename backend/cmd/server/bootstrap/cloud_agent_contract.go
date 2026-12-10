@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"yingce/backend/internal/agent/checkpointpatch"
 	agentcontext "yingce/backend/internal/agent/context"
+	"yingce/backend/internal/agent/pi"
 	"yingce/backend/internal/agent/runlife"
 	agentruntime "yingce/backend/internal/agent/runtime"
 	"yingce/backend/internal/agent/sessionevent"
@@ -437,3 +438,28 @@ func canonicalAgentRequestFromInput(input map[string]any) (canonicalAgentRequest
 	}
 	return canonical, true
 }
+
+var (
+	errPiNativePreparationInvalid  = pi.ErrPreparationInvalid
+	errPiNativePreparationTooLarge = pi.ErrPreparationTooLarge
+)
+
+// The expanded preparation and model call receipts survive worker loss. Node
+// supplies only boundary metadata; Go rebuilds message bodies from the Pi tree.
+type cloudAgentPiNativeCompaction = pi.NativeCompaction
+
+type cloudAgentPiNativeCall = pi.NativeCall
+
+type piNativePreparationFileOps = pi.PreparationFileOps
+
+type piNativePreparationMetadata = pi.PreparationMetadata
+
+type piNativePreparation = pi.NativePreparation
+
+type piNativePreparationSettings = pi.NativePreparationSettings
+
+type PiNativeCompactionModelRequest = pi.NativeModelRequest
+
+type PiNativeCompactionModelView = pi.NativeModelView
+
+type PiNativeCompactionComplete = pi.NativeComplete

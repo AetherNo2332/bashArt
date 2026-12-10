@@ -19,7 +19,6 @@
     "cmd/server/bootstrap/cloud_agent_pi_compaction.go",
     "cmd/server/bootstrap/cloud_agent_pi_historical_images.go",
     "cmd/server/bootstrap/cloud_agent_pi_model_step.go",
-    "cmd/server/bootstrap/cloud_agent_pi_native_compaction.go",
     "cmd/server/bootstrap/cloud_agent_pi_receipt_history.go",
     "cmd/server/bootstrap/cloud_agent_pi_recovery.go",
     "cmd/server/bootstrap/cloud_agent_pi_skill_file.go",
@@ -200,5 +199,5 @@
     "cmd/server/bootstrap/support_runtime.go",
     "cmd/server/bootstrap/task_runtime.go"
   ],
-  "total_lines": 35375
+  "total_lines": 35357
 }
