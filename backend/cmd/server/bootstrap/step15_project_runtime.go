@@ -16,29 +16,48 @@ import (
 )
 
 type step15ProjectHost struct {
-	svc  *Host
-	repo *repository.Repository
+	repo              *repository.Repository
+	tasks             func(string, projectapp.TaskQuery) ([]taskmod.Summary, error)
+	decrypt           func(string) (string, error)
+	ensureDramaBudget func(string) error
+	characterLocker   sync.Locker
+	log               func(string, string, string, string, string) error
+	repair            func(context.Context, *model.Resource) bool
 }
 
 var _ projectapp.Host = step15ProjectHost{}
 
 func (h step15ProjectHost) TasksWithOptions(userID string, query projectapp.TaskQuery) ([]taskmod.Summary, error) {
-	return h.svc.TasksWithOptions(userID, service.TaskListOptions{Limit: query.Limit, ProjectID: query.ProjectID, ActiveOnly: query.ActiveOnly, WorkbenchKind: query.WorkbenchKind})
+	if h.tasks == nil {
+		return nil, projectapp.ErrUnavailable
+	}
+	return h.tasks(userID, query)
 }
 func (h step15ProjectHost) DecryptTaskInputJSON(raw string) (string, error) {
-	return h.svc.ProjectDecryptTaskInputJSON(raw)
+	if h.decrypt == nil {
+		return "", projectapp.ErrUnavailable
+	}
+	return h.decrypt(raw)
 }
 func (h step15ProjectHost) EnsureDramaCanvasBudget(projectID string) error {
-	return h.svc.ProjectEnsureDramaCanvasBudget(projectID)
+	if h.ensureDramaBudget == nil {
+		return projectapp.ErrUnavailable
+	}
+	return h.ensureDramaBudget(projectID)
 }
 func (h step15ProjectHost) CharacterTaskLocker() sync.Locker {
-	return h.svc.ProjectCharacterTaskLocker()
+	return h.characterLocker
 }
 func (h step15ProjectHost) Log(userID, taskID, level, message, detail string) error {
-	return h.svc.ProjectLog(userID, taskID, level, message, detail)
+	if h.log == nil {
+		return projectapp.ErrUnavailable
+	}
+	return h.log(userID, taskID, level, message, detail)
 }
 func (h step15ProjectHost) RepairResourceDimensions(ctx context.Context, resource *model.Resource) {
-	h.svc.RepairResourceDimensions(ctx, resource)
+	if h.repair != nil {
+		h.repair(ctx, resource)
+	}
 }
 func (h step15ProjectHost) ClientAssetPayload(asset model.Asset) json.RawMessage {
 	return canvas.ClientAssetPayload(asset)
@@ -87,7 +106,18 @@ func newStep15ProjectRuntime(repo *repository.Repository, svc *Host) (*projectap
 	if repo == nil || svc == nil {
 		return nil, projectapp.ErrUnavailable
 	}
-	return composeProjectRuntime(projectstore.New(repo), step15ProjectHost{svc: svc, repo: repo})
+	host := step15ProjectHost{
+		repo: repo,
+		tasks: func(userID string, query projectapp.TaskQuery) ([]taskmod.Summary, error) {
+			return svc.TasksWithOptions(userID, service.TaskListOptions{Limit: query.Limit, ProjectID: query.ProjectID, ActiveOnly: query.ActiveOnly, WorkbenchKind: query.WorkbenchKind})
+		},
+		decrypt:           svc.ProjectDecryptTaskInputJSON,
+		ensureDramaBudget: svc.ProjectEnsureDramaCanvasBudget,
+		characterLocker:   svc.ProjectCharacterTaskLocker(),
+		log:               svc.ProjectLog,
+		repair:            svc.RepairResourceDimensions,
+	}
+	return composeProjectRuntime(projectstore.New(repo), host)
 }
 
 // The transaction store changes; the process-wide host authorities remain shared.

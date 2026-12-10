@@ -44,30 +44,40 @@ func step14ChannelStoreError(err error) error {
 		return err
 	}
 }
-func newStep14ChannelRuntime(repo *repository.Repository, svc *Host, routes channeladmin.RouteCatalogInvalidator, legacyDeps channeladmin.Deps) (*channeladmin.Runtime, error) {
-	if repo == nil || svc == nil {
+
+type step14ChannelPorts struct {
+	RunModelTest func(context.Context, channeladmin.ModelTestRequest) error
+	Engine       *generation.Engine
+}
+
+func newStep14ChannelRuntime(repo *repository.Repository, registry protocol.ProtocolRegistryPort, routes channeladmin.RouteCatalogInvalidator, legacyDeps channeladmin.Deps, ports step14ChannelPorts) (*channeladmin.Runtime, error) {
+	if repo == nil || registry == nil || routes == nil || ports.RunModelTest == nil || ports.Engine == nil {
 		return nil, channeladmin.ErrRuntimeUnavailable
 	}
 	legacy := channeladmin.New(repo, legacyDeps)
-	host := step14ChannelHost{svc: svc}
-	return channeladmin.NewRuntime(legacy, channeladmin.RuntimeDependencies{Store: step14ChannelStore{repo}, Registry: svc, Routes: routes, ModelTests: host, Catalog: host, Pricing: step14ChannelPricing{}, ScreenSpec: host})
+	host := step14ChannelHost{ports: ports}
+	return channeladmin.NewRuntime(legacy, channeladmin.RuntimeDependencies{Store: step14ChannelStore{repo}, Registry: registry, Routes: routes, ModelTests: host, Catalog: host, Pricing: step14ChannelPricing{}, ScreenSpec: host})
 }
 
-type step14ChannelHost struct{ svc *Host }
+type step14ChannelHost struct{ ports step14ChannelPorts }
 
 var _ channeladmin.ModelTestPort = step14ChannelHost{}
 var _ channeladmin.CatalogHTTPPort = step14ChannelHost{}
 
 func (h step14ChannelHost) RunAdminModelTest(ctx context.Context, req channeladmin.ModelTestRequest) error {
-	if h.svc == nil {
+	if h.ports.RunModelTest == nil {
 		return channeladmin.ErrRuntimeUnavailable
 	}
-	return step16RunAdminModelTest(h.svc, ctx, req)
+	return h.ports.RunModelTest(ctx, req)
 }
 func (h step14ChannelHost) FetchChannelCatalog(ctx context.Context, req channeladmin.CatalogHTTPRequest) ([]byte, error) {
-	if h.svc == nil {
+	if h.ports.Engine == nil {
 		return nil, channeladmin.ErrRuntimeUnavailable
 	}
+	return step14FetchChannelCatalog(h.ports.Engine, ctx, req)
+}
+
+func step14FetchChannelCatalog(engine *generation.Engine, ctx context.Context, req channeladmin.CatalogHTTPRequest) ([]byte, error) {
 	u, err := url.Parse(req.URL)
 	if err != nil {
 		return nil, err
@@ -75,7 +85,7 @@ func (h step14ChannelHost) FetchChannelCatalog(ctx context.Context, req channela
 	if !strings.HasSuffix(u.Path, "/models") {
 		return nil, errors.New("仅允许获取模型目录")
 	}
-	return h.svc.GenerationEngine().ExecuteProtocolRequest(ctx, generation.Config{BaseURL: u.Scheme + "://" + u.Host, Headers: req.Headers}, protocol.RequestSpec{Method: http.MethodGet, Path: u.RequestURI(), OriginPath: true})
+	return engine.ExecuteProtocolRequest(ctx, generation.Config{BaseURL: u.Scheme + "://" + u.Host, Headers: req.Headers}, protocol.RequestSpec{Method: http.MethodGet, Path: u.RequestURI(), OriginPath: true})
 }
 
 type step14ChannelSnapshot struct {
@@ -302,6 +312,10 @@ func (step14ChannelPricing) ValidateImagePriceSelector(schema json.RawMessage, r
 var _ channeladmin.ScreenSpecPort = step14ChannelHost{}
 
 func (h step14ChannelHost) NormalizeVideoScreenSpec(raw json.RawMessage, modelKey string) (json.RawMessage, error) {
+	return step14NormalizeVideoScreenSpec(raw, modelKey)
+}
+
+func step14NormalizeVideoScreenSpec(raw json.RawMessage, modelKey string) (json.RawMessage, error) {
 	var profile *generation.VideoCapabilityConfig
 	if err := step14DecodeChannelSnapshot(raw, &profile); err != nil {
 		return nil, err

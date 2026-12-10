@@ -182,7 +182,7 @@ func (r *step16GenerationRuntime) normalizeVideoScreenSpec(profile *generation.V
 	if err != nil {
 		return nil, err
 	}
-	raw, err = (step14ChannelHost{svc: r.svc}).NormalizeVideoScreenSpec(raw, modelName)
+	raw, err = step14NormalizeVideoScreenSpec(raw, modelName)
 	if err != nil {
 		return nil, err
 	}

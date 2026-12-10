@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"errors"
 	"sync"
+	"yingce/backend/internal/access/modelaccess"
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/analytics/recording"
 	"yingce/backend/internal/assets/adminstorage"
@@ -28,7 +29,7 @@ func prepareStep14AdminDomains(repo *repository.Repository, svc *Host, dataDir s
 	}
 	runtime, err := newStep14AdminRuntime(repo, step14AdminOptions{
 		DataDir: dataDir, ChannelAdmin: svc.ChannelRuntime.Legacy, Auth: svc.Auth(), Analytics: svc.AnalyticsApplication,
-		Credits: svc.BillingApplication, Groups: svc, StorageLocker: svc.ResourceStorageLocker(), SkillDefaultsLocker: svc.AgentSkillDefaultsLocker(),
+		Credits: svc.BillingApplication, Groups: step14AdminGroups{svc.GroupService}, StorageLocker: svc.ResourceStorageLocker(), SkillDefaultsLocker: svc.AgentSkillDefaultsLocker(),
 		IndexContextBytes: svc.AdminDefaultSkillIndexBytes, SelectedSkills: svc.AdminSelectedDefaultSkills,
 		RuntimePolicy: svc.Platform().RuntimePolicy, Media: svc.ResourceService, AppearanceReferences: func(ids []string) []adminstorage.ResourceReferencesGroup {
 			return step15AdminAppearanceReferences(svc.AppearanceRuntime, ids)
@@ -52,6 +53,20 @@ func prepareStep14AdminDomains(repo *repository.Repository, svc *Host, dataDir s
 	svc.AdminAuditView, svc.AdminLoginLogService, svc.AdminResourceService = runtime.Audit, runtime.LoginLogs, runtime.Storage
 	svc.AdminModelHealth, svc.AdminPerformance, svc.AdminUpdates = runtime.Health, runtime.Performance, runtime.Updates
 	return nil
+}
+
+// step14AdminGroups scopes the account group checks to the existing group service;
+// no second group store or Host aggregate is retained.
+type step14AdminGroups struct{ groups *modelaccess.GroupService }
+
+func (g step14AdminGroups) RequireExistingUserGroup(code string) (string, error) {
+	if g.groups == nil {
+		return "", modelaccess.ErrGroupsUnavailable
+	}
+	return g.groups.RequireExistingUserGroup(code)
+}
+func (g step14AdminGroups) NormalizeUserGroupCode(code string) string {
+	return modelaccess.NormalizeUserGroupCode(code)
 }
 
 // step14AdminOptions contains already-created authorities; no domain owns a second coordinator/lock.

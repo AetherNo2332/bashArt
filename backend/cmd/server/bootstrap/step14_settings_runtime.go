@@ -29,7 +29,7 @@ func newStep14SettingsRuntime(repo *repository.Repository, svc *Host, dataDir st
 		return nil, err
 	}
 	store := &step14SettingsStore{repo: repo}
-	oss, err := settingsapp.New(store, settingsapp.Deps{Secrets: secrets, Locations: step14SettingsLocations{svc: svc}, RequireAdmin: svc.RequireAdmin, NewID: kernel.NewID})
+	oss, err := settingsapp.New(store, settingsapp.Deps{Secrets: secrets, Locations: step14SettingsLocations{storage: svc.StorageApplication}, RequireAdmin: svc.RequireAdmin, NewID: kernel.NewID})
 	if err != nil {
 		return nil, err
 	}
@@ -85,19 +85,19 @@ func (s *step14SettingsStore) SaveAgentWebSearchSetting(v *model.SystemSetting, 
 	return s.repo.SaveAgentWebSearchSetting(v, previous)
 }
 
-type step14SettingsLocations struct{ svc *Host }
+type step14SettingsLocations struct{ storage *storage.Application }
 
 var _ settingsapp.LocationPort = step14SettingsLocations{}
 
 func (p step14SettingsLocations) RequireTestedS3Location(scope, owner string, value storage.Settings) (*model.StorageLocation, error) {
-	if p.svc == nil || p.svc.StorageApplication == nil {
+	if p.storage == nil {
 		return nil, storage.ErrUnavailable
 	}
-	return p.svc.StorageApplication.RequireTestedS3Location(scope, owner, value)
+	return p.storage.RequireTestedS3Location(scope, owner, value)
 }
 func (p step14SettingsLocations) LocationPublicInfo(scope, owner, id string) (storage.LocationPublicInfo, error) {
-	if p.svc == nil || p.svc.StorageApplication == nil {
+	if p.storage == nil {
 		return storage.LocationPublicInfo{}, storage.ErrUnavailable
 	}
-	return p.svc.StorageApplication.LocationPublicInfo(scope, owner, id)
+	return p.storage.LocationPublicInfo(scope, owner, id)
 }
