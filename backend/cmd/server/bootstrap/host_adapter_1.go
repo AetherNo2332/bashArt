@@ -59,14 +59,14 @@ func (s *Host) ProtectTaskSecretsRaw(raw json.RawMessage) (json.RawMessage, erro
 	return s.SettingsSecrets.ProtectTaskSecretsRaw(raw)
 }
 
-func (s *Host) WorkerRuntime() *platform.Worker { return s.backgroundWorkers() }
+func (s *Host) WorkerRuntime() *platform.Worker { return s.processRuntime().Worker() }
 
 func (s *Host) SetDomainWorkerStarters(starters ...func()) {
-	hostProcess(s).SetStarters(starters...)
+	s.processRuntime().SetStarters(starters...)
 }
 
 func (s *Host) AddDomainWorkerStarters(starters ...func()) {
-	hostProcess(s).AddStarters(starters...)
+	s.processRuntime().AddStarters(starters...)
 }
 
 func (s *Host) Auth() *auth.Service {
