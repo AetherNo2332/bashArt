@@ -95,7 +95,6 @@
     "cmd/server/bootstrap/step17_canvas_director.go",
     "cmd/server/bootstrap/step17_canvas_director_canvas.go",
     "cmd/server/bootstrap/step17_canvas_director_operation.go",
-    "cmd/server/bootstrap/step17_canvas_drama.go",
     "cmd/server/bootstrap/step17_canvas_facade.go",
     "cmd/server/bootstrap/step17_canvas_facade_read.go",
     "cmd/server/bootstrap/step17_canvas_host.go",
@@ -104,13 +103,11 @@
     "cmd/server/bootstrap/step17_canvas_host_quota.go",
     "cmd/server/bootstrap/step17_canvas_host_wire.go",
     "cmd/server/bootstrap/step17_canvas_media_library.go",
-    "cmd/server/bootstrap/step17_canvas_node_models.go",
     "cmd/server/bootstrap/step17_canvas_nodes.go",
     "cmd/server/bootstrap/step17_canvas_read.go",
     "cmd/server/bootstrap/step17_canvas_read_projection.go",
     "cmd/server/bootstrap/step17_canvas_split_models.go",
     "cmd/server/bootstrap/step17_canvas_undo.go",
-    "cmd/server/bootstrap/step17_canvas_video_models.go",
     "cmd/server/bootstrap/step17_error.go",
     "cmd/server/bootstrap/step17_media_admission.go",
     "cmd/server/bootstrap/step17_media_documents.go",
@@ -128,7 +125,6 @@
     "cmd/server/bootstrap/step17_session_skill_usage.go",
     "cmd/server/bootstrap/step17_storyboard_adapter.go",
     "cmd/server/bootstrap/step17_storyboard_execution.go",
-    "cmd/server/bootstrap/step17_storyboard_split.go",
     "cmd/server/bootstrap/step17_storyboard_tasks.go",
     "cmd/server/bootstrap/step17_write_approval.go",
     "cmd/server/bootstrap/storage_bootstrap.go",
@@ -156,7 +152,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 26318,
+  "total_lines": 24827,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",
