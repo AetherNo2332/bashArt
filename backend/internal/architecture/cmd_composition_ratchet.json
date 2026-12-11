@@ -3439,21 +3439,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step15_canvas_composition.go:boundary:newCanvasLegacyRuntime",
-      "to": "cmd/server/bootstrap/canvas_composition.go:boundary:newCanvasLegacyRuntime",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_composition.go:boundary:newStep15CanvasSubmitter",
-      "to": "cmd/server/bootstrap/canvas_composition.go:boundary:newCanvasSubmitter",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_canvas_composition.go:boundary:step15CanvasMaterializer",
-      "to": "cmd/server/bootstrap/canvas_composition.go:boundary:canvasMaterializer",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step15_canvas_host.go:boundary:step15CanvasHost",
       "to": "cmd/server/bootstrap/canvas_host.go:boundary:canvasHost",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"

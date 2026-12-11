@@ -213,10 +213,6 @@
       "to": "cmd/server/bootstrap/appearance_runtime.go"
     },
     {
-      "from": "cmd/server/bootstrap/step15_canvas_composition.go",
-      "to": "cmd/server/bootstrap/canvas_composition.go"
-    },
-    {
       "from": "cmd/server/bootstrap/step15_canvas_host.go",
       "to": "cmd/server/bootstrap/canvas_host.go"
     },
