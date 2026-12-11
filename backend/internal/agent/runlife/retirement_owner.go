@@ -11,7 +11,7 @@ import (
 type RetirementStore interface {
 	RetiredCandidates(after string, limit int) ([]RetiredCandidate[*model.CloudAgentExecution], error)
 	MutateRetired(userID, runID string, revision int64, mutate func(*model.CloudAgentExecution) error) error
-	AppendEvent(run *model.CloudAgentExecution, kind string, payload map[string]any) error
+	AppendRetiredEvent(run *model.CloudAgentExecution) error
 	Conflict(error) bool
 }
 
@@ -30,7 +30,7 @@ func StopRetiredRun(store RetirementStore, run *model.CloudAgentExecution) error
 		current.CleanupPending = true
 		current.NextRecoveryAt = nil
 		current.RecoveryStatus = "exhausted"
-		return store.AppendEvent(current, "run_failed", map[string]any{"reason": RetiredReason, "text": RetiredMessage})
+		return store.AppendRetiredEvent(current)
 	})
 }
 

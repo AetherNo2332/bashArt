@@ -12,6 +12,7 @@ import (
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/message"
 	"yingce/backend/internal/agent/pi"
+	"yingce/backend/internal/agent/runlife"
 	"yingce/backend/internal/agent/sessionprincipal"
 	"yingce/backend/internal/agent/sessiontools"
 	agentworker "yingce/backend/internal/agent/worker"
@@ -47,7 +48,7 @@ func (s *Host) claimPiAgent(owner, userScope string) (*PiAgentSnapshot, error) {
 		return nil, err
 	}
 	if retiredSubagentExecutionError(run) != nil {
-		return nil, s.stopRetiredSubagentRun(run)
+		return nil, runlife.StopRetiredRun(s.retiredSubagentStore(), run)
 	}
 	protected, err := s.repo.WorkerRecoveryProtectedWait(*run)
 	if err != nil {
@@ -73,7 +74,7 @@ func (h piLeaseHost) Read(userID, runID string, hydrate bool) (*model.CloudAgent
 func (h piLeaseHost) Missing(err error) bool { return errors.Is(err, gorm.ErrRecordNotFound) }
 func (h piLeaseHost) CheckRetired(run *model.CloudAgentExecution) error {
 	if err := retiredSubagentExecutionError(run); err != nil {
-		if stopErr := h.service.stopRetiredSubagentRun(run); stopErr != nil {
+		if stopErr := runlife.StopRetiredRun(h.service.retiredSubagentStore(), run); stopErr != nil {
 			return stopErr
 		}
 		return err

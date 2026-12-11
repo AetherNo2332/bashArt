@@ -6,6 +6,7 @@ import (
 	"yingce/backend/internal/agent/checkpointpatch"
 	agentcontext "yingce/backend/internal/agent/context"
 	"yingce/backend/internal/agent/runlife"
+	runliestore "yingce/backend/internal/agent/runlife/store"
 	agenttool "yingce/backend/internal/agent/tool"
 	"yingce/backend/internal/canvas/agentadapter"
 	"yingce/backend/internal/canvas/agentadapter/canvasruntime"
@@ -24,28 +25,28 @@ import (
 func retiredSubagentRuntime(raw string) bool { return runlife.RetiredCheckpoint(json.RawMessage(raw)) }
 
 // retiredSubagentStore adapts Host persistence to the runlife retirement port.
-type retiredSubagentStore struct{ host *Host }
-
-func (s retiredSubagentStore) RetiredCandidates(after string, limit int) ([]runlife.RetiredCandidate[*model.CloudAgentExecution], error) {
-	rows, err := s.host.repo.RetiredSubagentCandidates(after, limit)
-	if err != nil {
-		return nil, err
+func (s *Host) retiredSubagentStore() runliestore.Retirement {
+	return runliestore.Retirement{
+		Candidates: func(after string, limit int) ([]runlife.RetiredCandidate[*model.CloudAgentExecution], error) {
+			rows, err := s.repo.RetiredSubagentCandidates(after, limit)
+			if err != nil {
+				return nil, err
+			}
+			result := make([]runlife.RetiredCandidate[*model.CloudAgentExecution], 0, len(rows))
+			for index := range rows {
+				row := &rows[index]
+				result = append(result, runlife.RetiredCandidate[*model.CloudAgentExecution]{ID: row.ID, WaitKind: row.WaitKind, LegacyFamily: row.LegacyFamily, Checkpoint: json.RawMessage(row.StateJSON), Value: &row.CloudAgentExecution})
+			}
+			return result, nil
+		},
+		Mutate: func(userID, runID string, revision int64, mutate func(*model.CloudAgentExecution) error) error {
+			return s.mutatePiControl(userID, runID, revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error { return mutate(current) })
+		},
+		Append: func(run *model.CloudAgentExecution) error {
+			return appendWorkerEvent(run, "run_failed", map[string]any{"reason": runlife.RetiredReason, "text": runlife.RetiredMessage})
+		},
+		ConflictFunc: func(err error) bool { return errors.Is(err, repository.ErrCreationConflict) },
 	}
-	result := make([]runlife.RetiredCandidate[*model.CloudAgentExecution], 0, len(rows))
-	for index := range rows {
-		row := &rows[index]
-		result = append(result, runlife.RetiredCandidate[*model.CloudAgentExecution]{ID: row.ID, WaitKind: row.WaitKind, LegacyFamily: row.LegacyFamily, Checkpoint: json.RawMessage(row.StateJSON), Value: &row.CloudAgentExecution})
-	}
-	return result, nil
-}
-func (s retiredSubagentStore) MutateRetired(userID, runID string, revision int64, mutate func(*model.CloudAgentExecution) error) error {
-	return s.host.mutatePiControl(userID, runID, revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error { return mutate(current) })
-}
-func (s retiredSubagentStore) AppendEvent(run *model.CloudAgentExecution, kind string, payload map[string]any) error {
-	return appendWorkerEvent(run, kind, payload)
-}
-func (s retiredSubagentStore) Conflict(err error) bool {
-	return errors.Is(err, repository.ErrCreationConflict)
 }
 func retiredSubagentExecutionError(run *model.CloudAgentExecution) error {
 	return runlife.RetiredExecutionError(run.WaitKind, json.RawMessage(run.StateJSON))
