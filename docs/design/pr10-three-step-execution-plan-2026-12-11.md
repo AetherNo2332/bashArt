@@ -40,6 +40,19 @@
 
 ## 3. 第一步：职责归位与 Host 销毁
 
+### S1 当前插入片：对齐远端 PR #10（2026-12-12 排程变更）
+
+本节修订接下来的作业顺序，保留三步总目标。以本地 `b2e431274`、远端 PR head `8dd6e52a4`、共同祖先 `1b05ecacc` 做 `git merge-tree --write-tree --messages --name-only` 预演。两侧各有 224 / 41 个独有提交，18 个同改路径中 11 个需要 Git 人工裁决。PR 的 base 是 `codex/eventbus-layered-plan-pr8`（`75264f398`）；`origin/main` 是既有架构快检比较基准。远端新增内容按完整 PR head 盘点，包括经合并带入的提交。
+
+| 顺序 | 主控执行内容 | 退出证据 |
+| --- | --- | --- |
+| R0 固定输入 | 记录实际本地、远端 PR head、PR base、公共祖先、在途 worktree 和写集；以当前施工 HEAD 创建隔离集成候选。在途 S1-12-h 可在原子树继续域内实现；与 Agent/canvas、Host 接线、架构守卫及基线交叉的提交排队。主树有新提交时列增量、重新预演。 | 双侧 SHA、写集、完整冲突表和当前 VM3 最近已验证 HEAD。此处的预演产物不是合流提交。 |
+| R1 保留双方历史 | 推荐在隔离候选中一次合入完整远端 PR head，保留本地拆解历史与远端真实祖先关系。`cloud_agent_pi_turn.go`、`cloud_agent_preflight.go` 保持本地删除，把远端移除 `WriteHistory` 分派和 undo 结果别名的意图落实到现 owner；`step17_canvas_undo.go` 按远端删除。`cloud_agent_run_control.go` 保留本地 cancel/approval 等归位，仅删除 Agent 画布 undo。 | 三个 modify/delete、一个 run-control 内容冲突逐项关闭。追踪本地 `cloud_agent_pi_recovery.go` 中迁入的 history 调用、`runops/undo_operation_host.go`、Host 字段、工具注册、handler、OpenAPI 与测试；检查纯自动合并及新路径中有无悬空生产入口。 |
+| R2 恢复可核验的守卫 | 主控串行裁决其余七个冲突：`AGENTS.md`、架构 README、CLI `main_test.go`、架构 `check_test.go`，以及 `baseline.json`、G5、composition 三份 JSON。保留远端跨版本 target 哨兵/拒绝扩额负例及本地受控 rename/move、函数限制与收紧记录；从合流源码逐条核对额度与消除原因。保留已取消的单文件 600 行硬限制这一裁决。 | 比对两侧额度和历史 moves，禁止取一侧整份覆盖、简单取较大值或重生已解额度。复核自动合并的 `check.go`。每个新增消费者都有契约来源。 |
+| R3 验证并恢复排队片 | 复核 manifest 及 golden、可写字段、冲突策略、receipt ACK、水位、低频兜底与审计写入在同一候选上成立。对 18 个同改路径中的 7 个 Git 自动合并路径逐项审核，再检查跨路径迁移；在 VM3 对候选仅跑 §7。远端红 CI 按失败 job 记录原日志与根因，区分远端已有、本地已有、合流引入。 | 两端 commit 均为候选祖先，冲突已清，候选 clean、VM3 快检通过。主树前进则纳入增量并复核最终候选；集成后仅复用与实际 HEAD 匹配的证据。排队片换到新基点，先解 S1-13/J 项目 owner 初始化与 scoped writer，再推进 S1-15/16。 |
+
+R0–R3 共用同一位 OpenCode 主控。子代理可并行审查“退役契约/新 owner 引用”“守卫规则/额度差异”“前后端同步契约”，共享接线和最终裁决由主控负责。按远端删除的功能，将原方法与对应测试映射为“远端契约删除 + 提交/替代覆盖”；仍保留的 mutation 审计、写入新鲜度及普通用户画布能力须各自有覆盖。S2 只重算受影响清单与命名映射，不回写初始快照。S3 在既有 full 中覆盖远端字段白名单、ACK 等值/重连/水位与 Agent undo 退役，记录真实 CI 失败项的本地验收结果。远端失败不计作豁免，快检通过也不关闭业务验收。当前交付的是排程修订；实际分支合流、push、PR 合并、部署状态须分别记录。
+
 ### 3.1 串行先决片与 Agent 核心
 
 下表所有路径相对 `backend/`，新包优先扩展既有 owner，不机械为每片新建包。原文件可由多个片先后处理，但不得同时写。
@@ -52,7 +65,7 @@
 | S1-03 | cloud_agent_run_create、cloud_agent.go 创建/holding/admission；父 run supersede、重放、技能冻结 | runlife/pi 创建 owner，持久化与策略分离；删除原 Host 创建链 | S1-01/02；同文件与 S1-11 串行 |
 | S1-04 | cloud_agent_pi_model_step、pi_arguments 的模型/工具准入和 compaction、cloud_agent_stream | pi/context/tool owner；模型提交、工具支持、上下文预算/裁剪与错误语义归位 | S1-01/02；pi_arguments 单一 writer，可按符号连续子片 |
 | S1-05 | pi_tool_batch、pi_receipt_history 的 tool/control/operation/finish receipt 与历史回放 | pi/sessiontools 与消费侧 canvas adapter；执行、推进和持久化收据有唯一 owner | S1-01/02/04；与其他片争用 receipt_history 时串行；产品 finish_run 行为保持 |
-| S1-06 | run_control 的 cancel/approval/interject/permission/undo；recovery/runtime 的终态/cleanup/timeout | runlife + 对应 canvas/runops owner；幂等终止、cleanup、timeout journal；retirement/watchdog 工厂无 Host 依赖 | S1-01/02；涉及媒体部分待 S1-08，先划精确符号交界 |
+| S1-06 | run_control 的 cancel/approval/interject/permission；Agent 画布 undo 按 R1 退役；recovery/runtime 的终态/cleanup/timeout | runlife + 对应 canvas/runops owner；保留 mutation 审计与写入新鲜度；幂等终止、cleanup、timeout journal | S1-01/02；涉及媒体部分待 S1-08，先划精确符号交界 |
 
 ### 3.2 session 与业务适配
 
@@ -149,7 +162,7 @@ bun scripts/verify-before-push.mjs --base origin/main --mode full --jobs 4
 | 控制写入与checkpoint | 当前/有效legacy/损坏legacy；过期revision；事务回调失败；用户/run不匹配 | 有效legacy升级、损坏走既有控制路径，CAS不丢失，错误与回滚一致，无跨账号写 |
 | lease/recovery/watchdog | claim/renew、过期owner/epoch、protected wait、stalled/unclaimed cutoff、退役、cleanup重试 | fencing/limit/时间与错误语义一致，终态幂等，cleanup/NextRecoveryAt持久化正确 |
 | media dispatch | 并发dispatch、CAS冲突、重放、attachment/checkpoint失败、migration gate先后 | 唯一事务owner，不能重复发任务/扣费或丢CallID；P2-B1-VERIFY关闭 |
-| canvas/project/资源 | 错误owner/tenant、无principal、不同事务scope、节点与storageKey匹配、撤销与回放 | fail-closed，同一scoped repo与既有写出口，资源不会跨账号覆盖 |
+| canvas/project/资源 | 错误owner/tenant、无principal、不同事务scope、节点与storageKey匹配、Agent undo 入口退役、mutation 审计、过期写入、字段白名单、ACK/重连与事件回放 | fail-closed，同一scoped repo与既有写出口，资源不会跨账号覆盖；退役契约、审计留痕和客户端同步分别验收 |
 | model/tool/session | model step→tool batch→receipt、approval/interject、session消息/技能/事件；AskUserForm/PlanUpdate/shortplay旧失败 | 类型、数值精度、错误链和事件序号不退化，原9失败逐名真实复验 |
 | 初始化/进程生命周期 | 构造时依赖未就绪→调用时就绪、typed nil、同一owner、start/drain/stop/restart、SSE重连 | 无早绑定空实例，无第二owner，worker/锁/goroutine按既有语义释放 |
 | 跨进程 | 构建版本一致的backend/agent及确定性模型；PostgreSQL/Redis真实事件/回放/恢复链路 | 真实链路通过，依赖缺失不skip；静态检查与跨进程结果分开 |
