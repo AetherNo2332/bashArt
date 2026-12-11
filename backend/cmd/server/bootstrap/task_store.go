@@ -1,153 +1,122 @@
 package bootstrap
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"yingce/backend/internal/logicalmodel"
+
 	"yingce/backend/internal/model"
-	projectapp "yingce/backend/internal/project/application"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/taskstore"
 	taskapp "yingce/backend/internal/task/application"
 )
 
+// taskStore is the task runtime's TaskStore. Pure persistence is delegated to
+// taskstore; completion stays here because it needs the composition-scoped
+// resource and project writers. The embedded interface and function field keep
+// repository types out of this declaration.
 type taskStore struct {
-	*repository.Repository
-	svc   *Host
-	media func() *taskapp.MediaRuntime
-}
-type taskTx struct{ repo *repository.Repository }
-
-func (t taskTx) CreateControlBinding(b *model.TaskControlBinding) error {
-	if t.repo == nil {
-		return taskapp.ErrUnavailable
-	}
-	return t.repo.CreateTaskControlBinding(b)
-}
-func (s taskStore) UserStorageUsage(user string) (taskapp.StorageUsage, error) {
-	v, e := s.Repository.UserStorageUsage(user)
-	return taskapp.StorageUsage{AssetCount: v.AssetCount, AssetBytes: v.AssetBytes, CanvasCount: v.CanvasCount, CanvasBytes: v.CanvasBytes, TaskCount: v.TaskCount, TaskBytes: v.TaskBytes}, e
-}
-func (s taskStore) CreateAdmittedTask(t *model.Task, o *model.BillingOrder, limit int, effect taskapp.TaskCreatedEffect, record *model.PlatformSubmission) error {
-	var records []*model.PlatformSubmission
-	if record != nil {
-		records = append(records, record)
-	}
-	return s.createAdmittedTask(t, o, limit, effect, records...)
-}
-func (s taskStore) createAdmittedTask(t *model.Task, o *model.BillingOrder, limit int, effect taskapp.TaskCreatedEffect, records ...*model.PlatformSubmission) error {
-	if s.Repository == nil || t == nil {
-		return taskapp.ErrUnavailable
-	}
-	var hook repository.TaskCreateHook
-	if effect != nil {
-		hook = func(tx *repository.Repository, t *model.Task) error {
-			return effect(context.Background(), taskTx{tx}, t)
-		}
-	}
-	if o != nil {
-		return s.Repository.CreateTaskWithCreditReservationAndHook(t, o, limit, hook, records...)
-	}
-	return s.Repository.CreateTaskWithActiveLimitAndHook(t, limit, hook, records...)
-}
-func (s taskStore) ChannelModelState(channel, key string) (json.RawMessage, error) {
-	m, err := s.Repository.ChannelModelByKey(channel, key)
-	if err != nil {
-		return nil, err
-	}
-	return encodeChannelModel(*m)
-}
-func encodeChannelModel(m model.ChannelModel) (json.RawMessage, error) {
-	w := logicalmodel.StateChannelWire{Record: m, CapabilityJSON: m.CapabilityConfigJSON, Deleted: m.DeletedAt.Valid, DeletedAt: m.DeletedAt.Time}
-	if m.PriceTiers != nil {
-		w.Tiers = make([]logicalmodel.StateTierWire, len(m.PriceTiers))
-		for i, t := range m.PriceTiers {
-			w.Tiers[i] = logicalmodel.StateTierWire{Record: t, SelectorJSON: t.SelectorJSON, Cost: t.CostPricing, Deleted: t.DeletedAt.Valid, DeletedAt: t.DeletedAt.Time}
-		}
-	}
-	return json.Marshal(w)
+	taskapp.TaskStore
+	save func(*model.Task, model.TaskStatus, []model.Result, func(taskapp.CompletionTxPort) error) error
 }
 
+var _ taskapp.TaskStore = taskStore{}
+
+// newTaskStore wraps store with the scoped completion path. A store that does
+// not implement taskstore.CompletionWriter keeps completion closed instead of
+// falling back to a root repository. It is a function value so this adapter
+// does not add another persistence-typed declaration to the bootstrap package.
+var newTaskStore = func(store taskapp.TaskStore, svc *Host, media func() *taskapp.MediaRuntime) taskStore {
+	writer, ok := store.(taskstore.CompletionWriter)
+	if !ok {
+		return taskStore{TaskStore: store}
+	}
+	return taskStore{TaskStore: store, save: func(t *model.Task, expected model.TaskStatus, results []model.Result, register func(taskapp.CompletionTxPort) error) error {
+		if t == nil {
+			return taskapp.ErrUnavailable
+		}
+		var hook func(*repository.Repository) error
+		if register != nil {
+			hook = func(tx *repository.Repository) error {
+				if tx == nil || svc == nil {
+					return taskapp.ErrUnavailable
+				}
+				if svc.ResourceWriterForStore == nil || svc.ProjectWriterForStore == nil {
+					return errors.New("task transaction writers are not configured")
+				}
+				resources, err := svc.ResourceWriterForStore(tx)
+				if err != nil {
+					return err
+				}
+				if resources == nil {
+					return errors.New("task resource transaction writer is unavailable")
+				}
+				projects, err := svc.ProjectWriterForStore(tx)
+				if err != nil {
+					return err
+				}
+				if projects == nil {
+					return errors.New("task project transaction writer is unavailable")
+				}
+				// Visual-only completion needs scoped writers, but no media checkpoint owner.
+				var mediaRuntime *taskapp.MediaRuntime
+				if t.MediaRecoveryJSON != "" {
+					if media == nil {
+						return taskapp.ErrMediaUnavailable
+					}
+					mediaRuntime = media()
+					if mediaRuntime == nil {
+						return taskapp.ErrMediaUnavailable
+					}
+				}
+				// Only checkpoint decoding uses the shared media owner; every
+				// persistence access in registration is the supplied tx, including
+				// project linking.
+				return register(completionTx{
+					finalize: func(value model.Task, raw json.RawMessage) (json.RawMessage, error) {
+						v, e := projects.FinalizeProjectAssetImageTask(value, raw)
+						return v.Result, e
+					},
+					recover: func(value model.Task) error {
+						if tx == nil || svc == nil || projects == nil || mediaRuntime == nil {
+							return taskapp.ErrUnavailable
+						}
+						if err := projects.RegisterTaskOutputFromTask(value); err != nil {
+							return err
+						}
+						return registerRecoveredMedia(tx, svc, mediaRuntime, value)
+					},
+				})
+			}
+		}
+		return writer.SaveTaskCompletion(t, expected, results, hook)
+	}}
+}
+
+func (s taskStore) SaveCompletion(t *model.Task, expected model.TaskStatus, results []model.Result, register func(taskapp.CompletionTxPort) error) error {
+	if s.save == nil {
+		return taskapp.ErrUnavailable
+	}
+	return s.save(t, expected, results, register)
+}
+
+// completionTx binds project finalization and recovered-output registration to
+// the caller's transaction through explicit closures. It retains no repository,
+// so registration cannot fall back to the root handle.
 type completionTx struct {
-	project *projectapp.Runtime
-	repo    *repository.Repository
-	svc     *Host
-	media   *taskapp.MediaRuntime
+	finalize func(model.Task, json.RawMessage) (json.RawMessage, error)
+	recover  func(model.Task) error
 }
 
 func (t completionTx) FinalizeProjectImage(value model.Task, raw json.RawMessage) (json.RawMessage, error) {
-	if t.project == nil || t.repo == nil {
+	if t.finalize == nil {
 		return nil, taskapp.ErrUnavailable
 	}
-	v, e := t.project.FinalizeProjectAssetImageTask(value, raw)
-	return v.Result, e
-}
-func (t completionTx) RegisterRecoveredOutputs(value model.Task) error {
-	if t.project == nil || t.repo == nil || t.svc == nil || t.media == nil {
-		return taskapp.ErrUnavailable
-	}
-	if err := t.project.RegisterTaskOutputFromTask(value); err != nil {
-		return err
-	}
-	return registerRecoveredMedia(t.repo, t.svc, t.media, value)
-}
-func (s taskStore) SaveCompletion(t *model.Task, expected model.TaskStatus, results []model.Result, register func(taskapp.CompletionTxPort) error) error {
-	if s.Repository == nil || t == nil {
-		return taskapp.ErrUnavailable
-	}
-	var hook func(*repository.Repository) error
-	if register != nil {
-		hook = func(tx *repository.Repository) error {
-			if tx == nil || s.svc == nil {
-				return taskapp.ErrUnavailable
-			}
-			if s.svc.ResourceWriterForStore == nil || s.svc.ProjectWriterForStore == nil {
-				return errors.New("task transaction writers are not configured")
-			}
-			resources, err := s.svc.ResourceWriterForStore(tx)
-			if err != nil {
-				return err
-			}
-			if resources == nil {
-				return errors.New("task resource transaction writer is unavailable")
-			}
-			projects, err := s.svc.ProjectWriterForStore(tx)
-			if err != nil {
-				return err
-			}
-			if projects == nil {
-				return errors.New("task project transaction writer is unavailable")
-			}
-			// Visual-only completion needs scoped writers, but no media checkpoint owner.
-			var media *taskapp.MediaRuntime
-			if t.MediaRecoveryJSON != "" {
-				if s.media == nil {
-					return taskapp.ErrMediaUnavailable
-				}
-				media = s.media()
-				if media == nil {
-					return taskapp.ErrMediaUnavailable
-				}
-			}
-			// Only checkpoint decoding uses the shared media owner; every persistence
-			// access in registration is the supplied tx, including project linking.
-			return register(completionTx{project: projects, repo: tx, svc: s.svc, media: media})
-		}
-	}
-	return s.Repository.SaveTaskCompletionWithRegistration(t, expected, results, hook)
+	return t.finalize(value, raw)
 }
 
-// TaskEffect adapts a trusted legacy effect without exposing its repository to
-// the domain. The concrete transaction is checked and never replaced by root.
-func taskEffect(hook repository.TaskCreateHook) taskapp.TaskCreatedEffect {
-	if hook == nil {
-		return nil
+func (t completionTx) RegisterRecoveredOutputs(value model.Task) error {
+	if t.recover == nil {
+		return taskapp.ErrUnavailable
 	}
-	return func(_ context.Context, port taskapp.StoreTxPort, t *model.Task) error {
-		tx, ok := port.(taskTx)
-		if !ok || tx.repo == nil {
-			return taskapp.ErrUnavailable
-		}
-		return hook(tx.repo, t)
-	}
+	return t.recover(value)
 }

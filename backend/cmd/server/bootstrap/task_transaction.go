@@ -5,6 +5,7 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/taskstore"
 	taskapp "yingce/backend/internal/task/application"
 )
 
@@ -16,24 +17,5 @@ func taskRouteFailureFacts(err error) logicalmodel.FailureFacts {
 // Inject this into Service.CommitTransactionTask. repo is the supplied Agent
 // transaction; no closure captures or falls back to the root repository.
 func commitTransactionTask(repo *repository.Repository, t *model.Task, order *model.BillingOrder, p platform.RuntimePolicySetting, hook repository.TaskCreateHook, records ...*model.PlatformSubmission) error {
-	if repo == nil {
-		return taskapp.ErrUnavailable
-	}
-	// The legacy wire is variadic. Preserve every record in the actual mutation,
-	// while the owner sees only semantic quota and the first submission marker.
-	var record *model.PlatformSubmission
-	if len(records) > 0 {
-		record = records[0]
-	}
-	store := transactionTaskStore{taskStore: taskStore{Repository: repo}, records: records}
-	return taskapp.CommitTransactionTask(store, t, order, taskPolicy(p), taskEffect(hook), record)
-}
-
-type transactionTaskStore struct {
-	taskStore
-	records []*model.PlatformSubmission
-}
-
-func (s transactionTaskStore) CreateAdmittedTask(t *model.Task, o *model.BillingOrder, limit int, effect taskapp.TaskCreatedEffect, _ *model.PlatformSubmission) error {
-	return s.createAdmittedTask(t, o, limit, effect, s.records...)
+	return taskstore.CommitTransaction(repo, t, order, taskPolicy(p), hook, records...)
 }

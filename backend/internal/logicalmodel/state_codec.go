@@ -3,6 +3,8 @@ package logicalmodel
 import (
 	"encoding/json"
 	"errors"
+
+	"yingce/backend/internal/model"
 )
 
 // State wire aliases share the model owner's codec; hosts never reconstruct a
@@ -29,6 +31,20 @@ func EncodeRoutedState(r *RoutedModel) (json.RawMessage, error) {
 		return nil, nil
 	}
 	return encodeRoutedState(r)
+}
+
+// EncodeChannelModelState serializes a channel model through the explicit state
+// wire so capability, pricing and soft-delete fields survive without the public
+// JSON projection.
+func EncodeChannelModelState(m model.ChannelModel) (json.RawMessage, error) {
+	w := StateChannelWire{Record: m, CapabilityJSON: m.CapabilityConfigJSON, Deleted: m.DeletedAt.Valid, DeletedAt: m.DeletedAt.Time}
+	if m.PriceTiers != nil {
+		w.Tiers = make([]StateTierWire, len(m.PriceTiers))
+		for i, t := range m.PriceTiers {
+			w.Tiers[i] = StateTierWire{Record: t, SelectorJSON: t.SelectorJSON, Cost: t.CostPricing, Deleted: t.DeletedAt.Valid, DeletedAt: t.DeletedAt.Time}
+		}
+	}
+	return json.Marshal(w)
 }
 
 func DecodeCatalogState(raw json.RawMessage) (*ModelCatalogResponse, error) {
