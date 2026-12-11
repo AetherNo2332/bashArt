@@ -12,6 +12,24 @@ import (
 	taskapp "yingce/backend/internal/task/application"
 )
 
+// accessTaskStore keeps transaction model runtime work on the supplied
+// transaction repository. Attempt creation and channel-selection reads must
+// never reach the root bootstrap task store or Host.
+type accessTaskStore struct{ *repository.Repository }
+
+func (s accessTaskStore) ChannelModelState(channel, key string) (json.RawMessage, error) {
+	m, err := s.Repository.ChannelModelByKey(channel, key)
+	if err != nil {
+		return nil, err
+	}
+	return encodeChannelModel(*m)
+}
+
+var (
+	_ taskapp.AttemptStore         = accessTaskStore{}
+	_ taskapp.SystemSelectionStore = accessTaskStore{}
+)
+
 // Transaction reads get a fresh model cache and the caller's store. They never
 // consult the root catalog/version cache or root credit-policy store.
 func newTransactionModelRuntime(repo *repository.Repository, deps logicalmodel.RuntimeDependencies) (*logicalmodel.Runtime, error) {
@@ -22,7 +40,7 @@ func newTransactionModelRuntime(repo *repository.Repository, deps logicalmodel.R
 	deps.Coordinator = nil
 	deps.FeatureEnabled = platform.New(repo, nil, nil).FeatureEnabled
 	deps.CreateDirectAttempt = func(t *model.Task) (*model.RouteAttempt, error) {
-		return taskapp.CreateDirectAttempt(taskStore{Repository: repo}, t)
+		return taskapp.CreateDirectAttempt(accessTaskStore{Repository: repo}, t)
 	}
 	var runtime *logicalmodel.Runtime
 	project := func(snapshot *modelaccess.GroupAccess) (*logicalmodel.Access, error) {
@@ -31,7 +49,7 @@ func newTransactionModelRuntime(repo *repository.Repository, deps logicalmodel.R
 			if runtime == nil {
 				return nil, logicalmodel.ErrRuntimeUnavailable
 			}
-			selection, err := taskapp.NewSystemSelection(taskStore{Repository: repo}, runtime.NormalizedChannelModelCapabilityRaw)
+			selection, err := taskapp.NewSystemSelection(accessTaskStore{Repository: repo}, runtime.NormalizedChannelModelCapabilityRaw)
 			if err != nil {
 				return nil, err
 			}
