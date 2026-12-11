@@ -1,4 +1,4 @@
-package bootstrap
+package settingsapp
 
 import (
 	"errors"
@@ -9,13 +9,13 @@ import (
 
 // The storage application is installed after the settings runtime is built.
 // Resolve it at each call so construction order does not freeze a nil owner.
-func TestStep14SettingsLocationsResolveStorageAtCall(t *testing.T) {
+func TestLocationsResolveStorageAtCall(t *testing.T) {
 	calls := 0
 	var installed *storage.Application
-	locations := settingsLocations{storage: func() *storage.Application {
+	locations := NewLocations(func() *storage.Application {
 		calls++
 		return installed
-	}}
+	})
 	if calls != 0 {
 		t.Fatalf("storage resolved during construction: %d", calls)
 	}
