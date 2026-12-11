@@ -1022,17 +1022,7 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/ecommerce_agent_runtime.go:boundary:ecommerceAgentBindingStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/ecommerce_agent_runtime.go:boundary:ecommerceAgentRepositoryHook",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/ecommerce_agent_runtime.go:boundary:ecommerceAgentStore",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -1062,11 +1052,6 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
-      "id": "cmd/server/bootstrap/ecommerce_catalog_runtime.go:boundary:ecommerceCatalogStore",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
       "id": "cmd/server/bootstrap/ecommerce_catalog_runtime.go:boundary:newEcommerceCatalogRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1074,16 +1059,6 @@
     {
       "id": "cmd/server/bootstrap/ecommerce_catalog_runtime.go:cmd_mixed_domains",
       "max": 3,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/ecommerce_creative_runtime.go:boundary:ecommerceCreativeModels",
-      "max": 1,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap/ecommerce_creative_runtime.go:boundary:ecommerceCreativeStore",
-      "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -2699,21 +2674,6 @@
     {
       "id": "cmd/server/bootstrap:receiver:dramaWorker:cmd_receiver_methods",
       "max": 6,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:ecommerceAgentStore:cmd_receiver_methods",
-      "max": 21,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:ecommerceCatalogStore:cmd_receiver_methods",
-      "max": 47,
-      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
-    },
-    {
-      "id": "cmd/server/bootstrap:receiver:ecommerceCreativeStore:cmd_receiver_methods",
-      "max": 13,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
