@@ -46,10 +46,10 @@
     "cmd/server/bootstrap/drama_jobs_commit.go",
     "cmd/server/bootstrap/drama_jobs_quota.go",
     "cmd/server/bootstrap/drama_jobs_runtime.go",
-    "cmd/server/bootstrap/drama_jobs_tail_worker.go",
     "cmd/server/bootstrap/drama_jobs_video.go",
     "cmd/server/bootstrap/drama_models.go",
     "cmd/server/bootstrap/drama_runtime.go",
+    "cmd/server/bootstrap/drama_tail_worker.go",
     "cmd/server/bootstrap/eagle_runtime.go",
     "cmd/server/bootstrap/ecommerce_agent_runtime.go",
     "cmd/server/bootstrap/ecommerce_bootstrap.go",
@@ -87,9 +87,9 @@
     "cmd/server/bootstrap/product_support_runtime.go",
     "cmd/server/bootstrap/project_runtime.go",
     "cmd/server/bootstrap/provider_catalog_runtime.go",
+    "cmd/server/bootstrap/provider_http_transport.go",
     "cmd/server/bootstrap/provider_proxy.go",
     "cmd/server/bootstrap/provider_transport_effects.go",
-    "cmd/server/bootstrap/provider_transport_http.go",
     "cmd/server/bootstrap/resource_runtime.go",
     "cmd/server/bootstrap/response_runtime.go",
     "cmd/server/bootstrap/settings_runtime.go",
@@ -165,11 +165,11 @@
     "cmd/server/bootstrap/task_media_registration.go",
     "cmd/server/bootstrap/task_media_runtime.go",
     "cmd/server/bootstrap/task_media_store.go",
+    "cmd/server/bootstrap/task_model_state_codec.go",
     "cmd/server/bootstrap/task_runtime.go",
     "cmd/server/bootstrap/task_store.go",
     "cmd/server/bootstrap/task_terminal.go",
     "cmd/server/bootstrap/task_transaction.go",
-    "cmd/server/bootstrap/task_wire_codec.go",
     "cmd/server/bootstrap/task_worker.go",
     "cmd/server/bootstrap/text_gemini.go",
     "cmd/server/bootstrap/text_replay.go",
@@ -280,7 +280,7 @@
     },
     {
       "from": "cmd/server/bootstrap/step15_drama_jobs_tail.go",
-      "to": "cmd/server/bootstrap/drama_jobs_tail_worker.go"
+      "to": "cmd/server/bootstrap/drama_tail_worker.go"
     },
     {
       "from": "cmd/server/bootstrap/step15_drama_models.go",
@@ -388,7 +388,7 @@
     },
     {
       "from": "cmd/server/bootstrap/step16_provider_transport_wire.go",
-      "to": "cmd/server/bootstrap/provider_transport_http.go"
+      "to": "cmd/server/bootstrap/provider_http_transport.go"
     },
     {
       "from": "cmd/server/bootstrap/step16_proxy_runtime.go",
@@ -432,7 +432,7 @@
     },
     {
       "from": "cmd/server/bootstrap/step16_task_host_wire.go",
-      "to": "cmd/server/bootstrap/task_wire_codec.go"
+      "to": "cmd/server/bootstrap/task_model_state_codec.go"
     },
     {
       "from": "cmd/server/bootstrap/step16_task_media_lifecycle.go",
