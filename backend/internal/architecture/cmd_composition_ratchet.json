@@ -3364,16 +3364,6 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
-      "from": "cmd/server/bootstrap/step15_appearance_runtime.go:boundary:step15AppearanceMedia",
-      "to": "cmd/server/bootstrap/appearance_runtime.go:boundary:appearanceMedia",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
-      "from": "cmd/server/bootstrap/step15_appearance_runtime.go:boundary:step15AppearanceStore",
-      "to": "cmd/server/bootstrap/appearance_runtime.go:boundary:appearanceStore",
-      "reason": "B3a semantic rename; same rule kind and unchanged limit"
-    },
-    {
       "from": "cmd/server/bootstrap/step15_canvas_host.go:boundary:step15CanvasHost",
       "to": "cmd/server/bootstrap/canvas_host.go:boundary:canvasHost",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
