@@ -2,15 +2,11 @@ package bootstrap
 
 import (
 	"encoding/json"
-	"reflect"
-	"strings"
-	"time"
 
 	"yingce/backend/internal/canvas/commands"
 	cp "yingce/backend/internal/creationplatform/application"
 	cpstore "yingce/backend/internal/creationplatform/store"
 	"yingce/backend/internal/identity"
-	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	taskapp "yingce/backend/internal/task/application"
 )
