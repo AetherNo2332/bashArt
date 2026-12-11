@@ -27,11 +27,6 @@ type MediaHydrator struct {
 	Source MediaSource
 }
 
-// HydrateGenerationMedia adapts the hydrator to the generation media port.
-func (s *MediaHydrator) HydrateGenerationMedia(userID string, input *generation.Input, preferURL bool) error {
-	return s.Hydrate(userID, input, generation.MediaHydrationPolicy{PreferURL: preferURL})
-}
-
 func (s *MediaHydrator) Hydrate(userID string, input *generation.Input, policy generation.MediaHydrationPolicy) error {
 	if s.Ready() != nil || input == nil {
 		return generation.ErrExecutionUnavailable

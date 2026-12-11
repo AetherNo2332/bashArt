@@ -302,8 +302,8 @@ func (e *Engine) ExecuteIdempotentProtocolCreate(ctx context.Context, input Inpu
 }
 
 func (e *Engine) executeProtocolCreate(ctx context.Context, input Input, spec protocol.RequestSpec) ([]byte, *protocol.Result, error) {
-	if e != nil && e.deps.Protocol != nil {
-		return e.deps.Protocol.ExecuteProtocolTextCreate(ctx, input, spec)
+	if e != nil && e.deps.Host != nil {
+		return e.deps.Host.ExecuteProtocolTextCreate(ctx, input, spec)
 	}
 	data, err := e.ExecuteProtocolRequest(ctx, input.Config, spec)
 	return data, nil, err

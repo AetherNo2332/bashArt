@@ -20,6 +20,7 @@ type step16ProviderTestExecution struct {
 	svc *Host
 }
 
+var _ generation.ExecutionHost = (*step16ProviderTestExecution)(nil)
 var _ GenerationExecutionPort = (*step16ProviderTestExecution)(nil)
 
 func injectStep16ProviderTestExecution(t *testing.T, svc *Host) {
@@ -29,10 +30,7 @@ func injectStep16ProviderTestExecution(t *testing.T, svc *Host) {
 	}
 	owner := &step16ProviderTestExecution{svc: svc}
 	owner.engine = generation.NewEngine(generation.Deps{
-		Prompt: owner, Streaming: owner, Workflow: owner, Config: owner,
-		Style: owner, Validate: owner, Prepare: owner, Protocol: owner,
-		Legacy: owner, PostProcess: owner,
-		Transport: step16TestTransport(), Lifecycle: step16TestLifecycle{},
+		Host: owner, Transport: step16TestTransport(), Lifecycle: step16TestLifecycle{},
 		RegistryFn: func() *protocol.Registry {
 			if svc.PluginApplication != nil {
 				return svc.PluginApplication.ProtocolRegistry()

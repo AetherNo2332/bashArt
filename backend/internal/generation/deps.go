@@ -57,78 +57,32 @@ type TaskLifecycleHook interface {
 	DefaultVideoPollPolicy() polling.Policy
 }
 
-// PromptPreparer 编译用户提示词并展开工具提及。
-type PromptPreparer interface {
+// ExecutionHost 承载提示词编译、渠道解析、流式发布、工作流与遗留模式回退。
+type ExecutionHost interface {
 	PreparePrompt(userID string, input *Input) (promptTemplateOperation string, err error)
-}
-
-// TextStreamingConfigurer 绑定文本流发布回调。
-type TextStreamingConfigurer interface {
-	ConfigureTextStreaming(ctx context.Context, taskType string, userID string, input *Input) (cleanup func(), err error)
-}
-
-// WorkflowRunner 判定并执行云端工作流接口。
-type WorkflowRunner interface {
-	IsWorkflowInterface(interfaceType string) bool
-	RunWorkflow(ctx context.Context, userID string, input Input) (map[string]interface{}, error)
-}
-
-// ConfigResolver 解析渠道、模型与鉴权配置。
-type ConfigResolver interface {
 	ResolveConfig(config Config) (Config, error)
-}
-
-// StyleProfileApplier 把项目画风合并进生成请求。
-type StyleProfileApplier interface {
+	IsWorkflowInterface(interfaceType string) bool
+	ConfigureTextStreaming(ctx context.Context, taskType string, userID string, input *Input) (cleanup func(), err error)
+	RunWorkflow(ctx context.Context, userID string, input Input) (map[string]interface{}, error)
 	ApplyStyleProfile(userID string, projectID string, input *Input) error
-}
-
-// CapabilityValidator 校验模型能力与参考素材约束。
-type CapabilityValidator interface {
 	ValidateCapabilityAndAssets(ctx context.Context, userID string, input *Input, skipHydration bool) error
-}
-
-// MediaPreparation 水合参考素材并完成协议准备步骤。
-type MediaPreparation interface {
 	HydrateAndPrepareMedia(ctx context.Context, userID string, input *Input, policy MediaHydrationPolicy) error
-}
-
-// ProtocolTextExecutor 执行声明式文本创建请求。
-type ProtocolTextExecutor interface {
 	ExecuteProtocolTextCreate(ctx context.Context, input Input, spec protocol.RequestSpec) ([]byte, *protocol.Result, error)
-}
-
-// LegacyDispatcher 判定并执行遗留手写协议。
-type LegacyDispatcher interface {
 	ShouldUseLegacyMode(ctx context.Context, input Input) bool
 	RunLegacyMode(ctx context.Context, userID string, input Input, promptTemplateOperation string) (map[string]interface{}, error)
-}
-
-// TextResultPostProcessor 生成后处理文本结果。
-type TextResultPostProcessor interface {
 	PostProcessTextResult(userID string, input Input, promptTemplateOperation string, result map[string]interface{}) error
 }
 
 // Deps 汇集 generation 域需要的全部窄端口依赖；本包不持有 Service，也不回环到 internal/service 或 internal/app。
-// 各端口由 provider/transport、provider/text、provider/legacymedia 或组合根的 task 效果适配器实现。
 type Deps struct {
-	Media       MediaResolver
-	Progress    TaskProgress
-	Billing     BillingHooks
-	Channel     ChannelLimiter
-	Persist     MediaPersister
-	Transport   Transport
-	Lifecycle   TaskLifecycleHook
-	Prompt      PromptPreparer
-	Streaming   TextStreamingConfigurer
-	Workflow    WorkflowRunner
-	Config      ConfigResolver
-	Style       StyleProfileApplier
-	Validate    CapabilityValidator
-	Prepare     MediaPreparation
-	Protocol    ProtocolTextExecutor
-	Legacy      LegacyDispatcher
-	PostProcess TextResultPostProcessor
-	Registry    *protocol.Registry
-	RegistryFn  func() *protocol.Registry
+	Media      MediaResolver
+	Progress   TaskProgress
+	Billing    BillingHooks
+	Channel    ChannelLimiter
+	Persist    MediaPersister
+	Transport  Transport
+	Lifecycle  TaskLifecycleHook
+	Host       ExecutionHost
+	Registry   *protocol.Registry
+	RegistryFn func() *protocol.Registry
 }

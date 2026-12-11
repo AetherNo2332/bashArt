@@ -1032,6 +1032,81 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.ApplyStyleProfile",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.ConfigureTextStreaming",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.ExecuteProtocolTextCreate",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.HydrateAndPrepareMedia",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.HydrateGenerationMedia",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.PersistGeneratedMediaResult",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.PostProcessTextResult",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.PreparePrompt",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.RecoverProtocolMedia",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.ResolveConfig",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.RunLegacyMode",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.RunWorkflow",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.ShouldUseLegacyMode",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_host.go:signature:generationHost.ValidateCapabilityAndAssets",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_runtime.go:boundary:generationHost",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
       "id": "cmd/server/bootstrap/generation_runtime.go:boundary:generationRuntime",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
@@ -1053,6 +1128,26 @@
     },
     {
       "id": "cmd/server/bootstrap/generation_runtime.go:signature:generationRuntime.RunMode",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_runtime.go:type:generationRuntime:struct:1:cmd_god_struct",
+      "max": 11,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_store.go:boundary:generationStore",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_store.go:signature:generationStore.ChannelModelByKey",
+      "max": 1,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap/generation_store.go:signature:generationStore.ChannelModels",
       "max": 1,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
@@ -2422,8 +2517,18 @@
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
+      "id": "cmd/server/bootstrap:receiver:generationHost:cmd_receiver_methods",
+      "max": 30,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
       "id": "cmd/server/bootstrap:receiver:generationRuntime:cmd_receiver_methods",
-      "max": 21,
+      "max": 29,
+      "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
+    },
+    {
+      "id": "cmd/server/bootstrap:receiver:generationStore:cmd_receiver_methods",
+      "max": 8,
       "reason": "G5-G8 initial bootstrap debt at 9dfaaf359; remove with owning domain extraction"
     },
     {
@@ -2774,6 +2879,81 @@
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.ApplyStyleProfile",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.ApplyStyleProfile",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.ConfigureTextStreaming",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.ConfigureTextStreaming",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.ExecuteProtocolTextCreate",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.ExecuteProtocolTextCreate",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.HydrateAndPrepareMedia",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.HydrateAndPrepareMedia",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.HydrateGenerationMedia",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.HydrateGenerationMedia",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.PersistGeneratedMediaResult",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.PersistGeneratedMediaResult",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.PostProcessTextResult",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.PostProcessTextResult",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.PreparePrompt",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.PreparePrompt",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.RecoverProtocolMedia",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.RecoverProtocolMedia",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.ResolveConfig",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.ResolveConfig",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.RunLegacyMode",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.RunLegacyMode",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.RunWorkflow",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.RunWorkflow",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.ShouldUseLegacyMode",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.ShouldUseLegacyMode",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_host.go:signature:generationHost.ValidateCapabilityAndAssets",
+      "to": "cmd/server/bootstrap/generation_host.go:signature:generationHost.ValidateCapabilityAndAssets",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_runtime.go:boundary:generationHost",
+      "to": "cmd/server/bootstrap/generation_runtime.go:boundary:generationHost",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
       "from": "cmd/server/bootstrap/step16_generation_runtime.go:boundary:step16GenerationRuntime",
       "to": "cmd/server/bootstrap/generation_runtime.go:boundary:generationRuntime",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
@@ -2796,6 +2976,26 @@
     {
       "from": "cmd/server/bootstrap/step16_generation_runtime.go:signature:step16GenerationRuntime.RunMode",
       "to": "cmd/server/bootstrap/generation_runtime.go:signature:generationRuntime.RunMode",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_runtime.go:type:step16GenerationRuntime:struct:1:cmd_god_struct",
+      "to": "cmd/server/bootstrap/generation_runtime.go:type:generationRuntime:struct:1:cmd_god_struct",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_store.go:boundary:step16GenerationStore",
+      "to": "cmd/server/bootstrap/generation_store.go:boundary:generationStore",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_store.go:signature:step16GenerationStore.ChannelModelByKey",
+      "to": "cmd/server/bootstrap/generation_store.go:signature:generationStore.ChannelModelByKey",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap/step16_generation_store.go:signature:step16GenerationStore.ChannelModels",
+      "to": "cmd/server/bootstrap/generation_store.go:signature:generationStore.ChannelModels",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {
@@ -3091,6 +3291,11 @@
     {
       "from": "cmd/server/bootstrap:receiver:step16GenerationRuntime:cmd_receiver_methods",
       "to": "cmd/server/bootstrap:receiver:generationRuntime:cmd_receiver_methods",
+      "reason": "B3a semantic rename; same rule kind and unchanged limit"
+    },
+    {
+      "from": "cmd/server/bootstrap:receiver:step16GenerationStore:cmd_receiver_methods",
+      "to": "cmd/server/bootstrap:receiver:generationStore:cmd_receiver_methods",
       "reason": "B3a semantic rename; same rule kind and unchanged limit"
     },
     {

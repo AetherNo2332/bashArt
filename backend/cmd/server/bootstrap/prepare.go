@@ -162,7 +162,11 @@ func prepareTaskExecutionServices(svc *Host, repo *repository.Repository, dataDi
 	svc.SetTaskWorkerDelivery(taskRuntime)
 	svc.SetTaskControl(taskRuntime.Control)
 	svc.TaskCenter = taskRuntime.Center
-	if err := composeTaskRuntime(taskBootstrapOptions{Repository: repo, Service: svc, Generation: func() *generationRuntime { return generationExecution }, AgentOperation: svc.AgentTaskModelOperation, AgentTimeoutMessage: svc.AgentTaskTimeoutMessage()}); err != nil {
+	execution, err := execution(svc)
+	if err != nil {
+		return err
+	}
+	if err := composeTaskRuntime(taskBootstrapOptions{Repository: repo, Service: svc, Generation: func() *generationRuntime { return execution }, AgentOperation: svc.AgentTaskModelOperation, AgentTimeoutMessage: svc.AgentTaskTimeoutMessage()}); err != nil {
 		return err
 	}
 	if err := prepareStep17MediaFoundation(repo, svc); err != nil {

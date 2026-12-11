@@ -35,12 +35,6 @@ func (s *ConfigResolver) registry() *protocol.Registry {
 func (s *ConfigResolver) normalized(item *model.ChannelModel) (*generation.ModelCapabilityConfig, error) {
 	return providercatalog.NormalizedChannelModelCapability(&providercatalog.CapabilityRecord{Capability: item.Capability, ConfigJSON: item.CapabilityConfigJSON, Protocol: string(item.Protocol), ProviderModelKey: item.ProviderModelKey, ModelKey: item.ModelKey}, s.Normalize, s.registry())
 }
-
-// ResolveConfig adapts the resolver to the generation config port.
-func (s *ConfigResolver) ResolveConfig(config generation.Config) (generation.Config, error) {
-	return s.Resolve(config)
-}
-
 func (s *ConfigResolver) Resolve(config generation.Config) (generation.Config, error) {
 	if s.Ready() != nil {
 		return generation.Config{}, generation.ErrExecutionUnavailable
