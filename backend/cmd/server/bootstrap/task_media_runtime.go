@@ -3,9 +3,9 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"reflect"
+
 	"yingce/backend/internal/assets"
 	resourceapi "yingce/backend/internal/assets/resource"
 	"yingce/backend/internal/model"
@@ -13,7 +13,7 @@ import (
 	"yingce/backend/internal/repository/taskstore"
 	"yingce/backend/internal/storage"
 	taskapp "yingce/backend/internal/task/application"
-	taskruntime "yingce/backend/internal/task/runtime"
+	mediaadapter "yingce/backend/internal/taskadapters/media"
 )
 
 // Provider callbacks preserve the one configured Engine/context and provider registry.
@@ -27,28 +27,7 @@ type taskMediaOptions struct {
 	HydrateProviderRequestID func(*model.Task)
 	PrepareVideoQuery        func(context.Context, json.RawMessage) (taskapp.MediaVideoQuery, error)
 }
-type mediaBilling struct{ svc *Host }
 
-func (b mediaBilling) CheckRetryEligibility(id string) error {
-	err := b.svc.TaskBillingRuntime().CheckRetryEligibility(id)
-	// Preserve the underlying identity and expose the media semantic sentinel.
-	if errors.Is(err, taskruntime.ErrBillingReview) {
-		return taskstore.WrapError(err, taskapp.ErrMediaBillingReview)
-	}
-	return err
-}
-func (b mediaBilling) BillingOrder(id string) (*model.BillingOrder, error) {
-	return b.svc.TaskBillingRuntime().BillingOrder(id)
-}
-func (b mediaBilling) RestoreRefundedBilling(id, request string) error {
-	return b.svc.TaskBillingRuntime().RestoreRefundedBilling(id, request)
-}
-func (b mediaBilling) SettleBilling(id, request string) error {
-	return b.svc.TaskBillingRuntime().SettleBilling(id, request)
-}
-func (b mediaBilling) MarkBillingUncertain(id, reason string) error {
-	return b.svc.TaskBillingRuntime().MarkBillingUncertain(id, reason)
-}
 func missingMediaDependency(value any) bool {
 	if value == nil {
 		return true
@@ -60,6 +39,7 @@ func missingMediaDependency(value any) bool {
 	}
 	return false
 }
+
 func newTaskMediaRuntime(o taskMediaOptions) (*taskapp.MediaRuntime, *resourceapi.GeneratedFallback, error) {
 	s, repo := o.Service, o.Repository
 	for _, value := range []any{s, repo, o.Lifecycle, o.ResolveConfig, o.HydrateProviderRequestID, o.PrepareVideoQuery} {
@@ -71,6 +51,10 @@ func newTaskMediaRuntime(o taskMediaOptions) (*taskapp.MediaRuntime, *resourceap
 		if missingMediaDependency(value) {
 			return nil, nil, taskapp.ErrMediaUnavailable
 		}
+	}
+	billing, err := mediaadapter.NewBilling(s.TaskBillingRuntime())
+	if err != nil {
+		return nil, nil, err
 	}
 	put := func(ctx context.Context, row *model.Resource, body io.Reader) (string, error) {
 		setting, err := s.ResourceService.OSSSettingForResource(row.UserID, row)
@@ -103,7 +87,7 @@ func newTaskMediaRuntime(o taskMediaOptions) (*taskapp.MediaRuntime, *resourceap
 		ResourceActivity: func(user string) { s.AnalyticsApplication.RecordActivity(user, "resource", 1) }, StartPlayback: s.PlaybackRuntime.MaybeStartPlaybackTranscode,
 		ResolveConfig: o.ResolveConfig, HydrateProviderRequestID: o.HydrateProviderRequestID, PrepareVideoQuery: o.PrepareVideoQuery,
 	}
-	runtime, err = taskapp.NewMediaRuntime(taskapp.MediaDependencies{Store: taskstore.New(repo), Resources: s.ResourceService, Quota: s.StorageApplication, Billing: mediaBilling{s}, Lifecycle: o.Lifecycle, Effects: effects, Fallback: fallback, Ingestor: o.Ingestor, DataDir: o.DataDir})
+	runtime, err = taskapp.NewMediaRuntime(taskapp.MediaDependencies{Store: taskstore.New(repo), Resources: s.ResourceService, Quota: s.StorageApplication, Billing: billing, Lifecycle: o.Lifecycle, Effects: effects, Fallback: fallback, Ingestor: o.Ingestor, DataDir: o.DataDir})
 	if err != nil {
 		return nil, nil, err
 	}

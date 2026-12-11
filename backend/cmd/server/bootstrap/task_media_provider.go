@@ -6,10 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"yingce/backend/internal/generation"
-	"yingce/backend/internal/kernel"
-	"yingce/backend/internal/model"
+
 	taskapp "yingce/backend/internal/task/application"
+	mediaadapter "yingce/backend/internal/taskadapters/media"
 )
 
 func decodeMediaJSON(raw json.RawMessage, target any) error {
@@ -27,57 +26,35 @@ func decodeMediaJSON(raw json.RawMessage, target any) error {
 	return nil
 }
 
-// These closures resolve the exact generation owner after both runtimes are
+// These constructors resolve the exact generation owner after both runtimes are
 // composed. Missing generation is rejected; no standalone engine is substituted.
 func mediaResolveConfig(get func() *generationRuntime) func(json.RawMessage) (json.RawMessage, error) {
 	return func(raw json.RawMessage) (json.RawMessage, error) {
-		if get == nil || get() == nil {
-			return nil, taskapp.ErrMediaUnavailable
-		}
-		var config generation.Config
-		if err := decodeMediaJSON(raw, &config); err != nil {
-			return nil, err
-		}
-		config, err := get().ResolveConfig(config)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(config)
-	}
-}
-func mediaPrepareVideoQuery(get func() *generationRuntime) func(context.Context, json.RawMessage) (taskapp.MediaVideoQuery, error) {
-	return func(ctx context.Context, raw json.RawMessage) (taskapp.MediaVideoQuery, error) {
-		if get == nil || get() == nil {
+		if get == nil {
 			return nil, taskapp.ErrMediaUnavailable
 		}
 		runtime := get()
-		var input generation.Input
-		if err := decodeMediaJSON(raw, &input); err != nil {
-			return nil, err
+		if runtime == nil {
+			return nil, taskapp.ErrMediaUnavailable
 		}
-		config, err := runtime.ResolveConfig(input.Config)
-		if err != nil {
-			return nil, err
+		return mediaadapter.ResolveConfigRaw(runtime.ResolveConfig, raw)
+	}
+}
+
+func mediaPrepareVideoQuery(get func() *generationRuntime) func(context.Context, json.RawMessage) (taskapp.MediaVideoQuery, error) {
+	return func(ctx context.Context, raw json.RawMessage) (taskapp.MediaVideoQuery, error) {
+		if get == nil {
+			return nil, taskapp.ErrMediaUnavailable
 		}
-		input.Config = config
-		ctx = generation.WithProtocolRegistry(ctx, runtime.svc.PluginApplication.ProtocolRegistry())
-		ctx = generation.EnsureOfficialProtocolAdapter(ctx, config.InterfaceType)
-		adapter, ok := generation.DeclarativeProtocolAdapterForContext(ctx, config.InterfaceType)
-		if !ok {
-			return nil, kernel.BadAuthRequest("该任务的请求协议不支持安全查询上游状态")
+		runtime := get()
+		if runtime == nil {
+			return nil, taskapp.ErrMediaUnavailable
 		}
-		return func(queryCtx context.Context, t *model.Task, id string) (json.RawMessage, string, error) {
-			if t == nil {
-				return nil, "", taskapp.ErrMediaUnavailable
-			}
-			queryCtx = runtime.WithTask(queryCtx, *t)
-			queryCtx = generation.WithProtocolRegistry(queryCtx, runtime.svc.PluginApplication.ProtocolRegistry())
-			result, status, err := runtime.Engine().QueryProtocolVideoTask(queryCtx, input, adapter, id)
-			if err != nil || result == nil {
-				return nil, status, err
-			}
-			encoded, err := json.Marshal(result)
-			return encoded, status, err
-		}, nil
+		return mediaadapter.PrepareVideoQuery(mediaadapter.VideoQueryOptions{
+			Resolve:          runtime.ResolveConfig,
+			WithTask:         runtime.WithTask,
+			ProtocolRegistry: runtime.svc.PluginApplication.ProtocolRegistry,
+			Engine:           runtime.Engine(),
+		}, ctx, raw)
 	}
 }

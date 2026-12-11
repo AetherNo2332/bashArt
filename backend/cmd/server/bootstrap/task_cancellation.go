@@ -3,19 +3,14 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
-	"errors"
+
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/taskstore"
 	taskmod "yingce/backend/internal/task"
 	taskapp "yingce/backend/internal/task/application"
 )
-
-type cancellationStore struct{ *repository.Repository }
-
-func (s cancellationStore) CancellationConflict(err error) bool {
-	return errors.Is(err, repository.ErrTaskProviderCancellationConflict)
-}
 
 type taskCancellationOptions struct {
 	Repository *repository.Repository
@@ -29,11 +24,14 @@ func configureTaskCancellation(o taskCancellationOptions) error {
 		return taskapp.ErrUnavailable
 	}
 	s := o.Service
-	return o.Runtime.ConfigureCancellation(cancellationStore{o.Repository}, s.TaskBillingRuntime(), taskapp.CancellationEffects{
+	return o.Runtime.ConfigureCancellation(taskstore.NewProviderCancellationStore(o.Repository), s.TaskBillingRuntime(), taskapp.CancellationEffects{
 		RunLoop: s.WorkerRuntime().GoLoop, WorkerID: s.ResourceWorkerID(),
 		Hydrate: func(t *model.Task) { taskmod.HydrateProviderRequestID(o.Repository, t) },
 		Input: func(t *model.Task) (json.RawMessage, string, error) {
-			return cancellationInput(s, o.Generation, t)
+			if o.Generation() == nil {
+				return nil, "", taskapp.ErrUnavailable
+			}
+			return taskapp.CancellationInput(t, s.DecryptTaskInputJSON, o.Generation().ResolveConfig)
 		},
 		Context: func(ctx context.Context, t model.Task, kind string) context.Context {
 			return generation.WithExecutionRequestKind(o.Generation().WithTask(ctx, t), kind)
@@ -54,23 +52,4 @@ func configureTaskCancellation(o taskCancellationOptions) error {
 			return o.Generation().Engine().QueryProviderCancellation(ctx, input, id)
 		},
 	})
-}
-func cancellationInput(s *Host, get func() *generationRuntime, t *model.Task) (json.RawMessage, string, error) {
-	if s == nil || t == nil || get == nil || get() == nil {
-		return nil, "", taskapp.ErrUnavailable
-	}
-	decrypted, err := s.DecryptTaskInputJSON(t.InputJSON)
-	if err != nil {
-		return nil, "", err
-	}
-	var input generation.Input
-	if err := decodeTaskWire(json.RawMessage(decrypted), &input); err != nil {
-		return nil, "", err
-	}
-	input.Config, err = get().ResolveConfig(input.Config)
-	if err != nil {
-		return nil, "", err
-	}
-	raw, err := json.Marshal(input)
-	return raw, input.Config.InterfaceType, err
 }

@@ -4,64 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
 	"yingce/backend/internal/generation"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/taskstore"
 	taskapp "yingce/backend/internal/task/application"
-	workflowtools "yingce/backend/internal/tools/workflow"
+	taskworker "yingce/backend/internal/taskadapters/worker"
 )
-
-type taskWorkerStore struct{ *repository.Repository }
-
-func (s taskWorkerStore) ClaimNextTask(ctx context.Context, owner string, d time.Duration) (*model.Task, error) {
-	return s.Repository.WithContext(ctx).ClaimNextTask(owner, d)
-}
-func (s taskWorkerStore) RenewTaskLease(ctx context.Context, id, owner string, d time.Duration) error {
-	return s.Repository.WithContext(ctx).RenewTaskLease(id, owner, d)
-}
-
-type workerHost struct {
-	svc          *Host
-	generation   func() *generationRuntime
-	agent        func(*model.Task) bool
-	agentMessage string
-}
-
-func (h workerHost) RunLoop(run func(context.Context)) bool {
-	return h.svc.WorkerRuntime().GoLoop(run)
-}
-func (h workerHost) RunTask(run func()) bool { return h.svc.WorkerRuntime().GoTask(run) }
-func (h workerHost) AcquireSlot(ctx context.Context, limit int) (taskapp.WorkerLease, bool, error) {
-	v, ok, e := h.svc.PlatformCoordinator().AcquireLease(ctx, "workers", limit, time.Minute)
-	if e != nil || !ok {
-		return nil, ok, e
-	}
-	return v, ok, nil
-}
-func (h workerHost) Concurrency() (int, error) {
-	s, e := h.svc.Platform().RuntimeConcurrencySetting()
-	return s.WorkerConcurrency, e
-}
-func (h workerHost) Wake()                        { h.svc.WakeTaskDispatcher() }
-func (h workerHost) WakeChannel() <-chan struct{} { return h.svc.TaskDispatcherWake() }
-func (h workerHost) WorkerID() string             { return h.svc.ResourceWorkerID() }
-func (h workerHost) ExecutionContext(ctx context.Context, t model.Task) context.Context {
-	metadata, _, _ := generation.ExecutionFromContext(ctx)
-	ctx = h.generation().WithTask(ctx, t)
-	if metadata.SubmissionKey != "" {
-		next, _, _ := generation.ExecutionFromContext(ctx)
-		next.SubmissionKey = metadata.SubmissionKey
-		ctx = generation.WithExecutionMetadata(ctx, next)
-	}
-	return ctx
-}
-func (h workerHost) AgentOperation(t *model.Task) bool { return h.agent != nil && h.agent(t) }
-func (h workerHost) AgentTimeoutMessage() string       { return h.agentMessage }
-func (h workerHost) ChannelSlotFailure(e error) bool {
-	code, _ := platform.ChannelSlotFailureDetails(e)
-	return code != ""
-}
 
 type taskWorkerOptions struct {
 	Repository          *repository.Repository
@@ -134,9 +85,40 @@ func configureTaskWorker(o taskWorkerOptions) error {
 			}
 		},
 	}
-	if err := r.ConfigureWorker(taskapp.WorkerDependencies{Store: taskWorkerStore{o.Repository}, Host: workerHost{s, o.Generation, o.AgentOperation, o.AgentTimeoutMessage}, Delivery: s.TaskWorkerDelivery(), Effects: effects, MaxSlots: platform.MaxChannelConcurrencyLimit}); err != nil {
+	host, err := taskworker.NewHost(taskworker.HostOptions{
+		RunLoop: func(run func(context.Context)) bool { return s.WorkerRuntime().GoLoop(run) },
+		RunTask: func(run func()) bool { return s.WorkerRuntime().GoTask(run) },
+		AcquireSlot: func(ctx context.Context, limit int) (taskapp.WorkerLease, bool, error) {
+			v, ok, e := s.PlatformCoordinator().AcquireLease(ctx, "workers", limit, time.Minute)
+			if e != nil || !ok {
+				return nil, ok, e
+			}
+			return v, ok, nil
+		},
+		Concurrency: func() (int, error) {
+			p, e := s.Platform().RuntimeConcurrencySetting()
+			return p.WorkerConcurrency, e
+		},
+		Wake:                s.WakeTaskDispatcher,
+		WakeChannel:         s.TaskDispatcherWake,
+		WorkerID:            s.ResourceWorkerID,
+		WithTask:            func(ctx context.Context, t model.Task) context.Context { return o.Generation().WithTask(ctx, t) },
+		AgentOperation:      o.AgentOperation,
+		AgentTimeoutMessage: o.AgentTimeoutMessage,
+		ChannelSlotFailure: func(e error) bool {
+			code, _ := platform.ChannelSlotFailureDetails(e)
+			return code != ""
+		},
+	})
+	if err != nil {
 		return err
 	}
-	return r.ConfigureLifecycle(taskLifecycle{repo: o.Repository, svc: s, runtime: r, Replay: o.Replay})
+	if err := r.ConfigureWorker(taskapp.WorkerDependencies{Store: taskstore.NewWorkerStore(o.Repository), Host: host, Delivery: s.TaskWorkerDelivery(), Effects: effects, MaxSlots: platform.MaxChannelConcurrencyLimit}); err != nil {
+		return err
+	}
+	lifecycle, err := composeTaskLifecycle(o.Repository, s, r, o.Replay)
+	if err != nil {
+		return err
+	}
+	return r.ConfigureLifecycle(lifecycle)
 }
-func isWorkflow(id string) bool { return workflowtools.IsRunningHubInterface(id) }
