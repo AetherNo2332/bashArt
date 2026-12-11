@@ -136,7 +136,7 @@ func TestStep16SupportInstallsRealOwnersAndRetainsThem(t *testing.T) {
 
 func TestStep16NotificationIdentityUsesInstalledAuthOwner(t *testing.T) {
 	repo, svc, _ := newStep16SupportTestService(t)
-	identity := step16NotificationIdentity{identity: svc.Auth()}
+	identity := notificationIdentity{identity: svc.Auth()}
 	if identity.identity == nil || identity.identity != svc.AuthApplication {
 		t.Fatal("notification identity does not use the installed auth owner")
 	}
@@ -165,7 +165,7 @@ func TestStep16SupportBoundariesRejectMissingOwners(t *testing.T) {
 			t.Fatalf("timeline without owner = %v", err)
 		}
 	}
-	identity := step16NotificationIdentity{}
+	identity := notificationIdentity{}
 	if _, err := identity.CurrentUser("cookie"); !errors.Is(err, secret.ErrUnavailable) {
 		t.Fatalf("notification identity without owner = %v", err)
 	}

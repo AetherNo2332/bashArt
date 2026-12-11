@@ -99,10 +99,10 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 	runtime := svc.Platform()
 	execution := agentExecutionAdapter{Host: svc}
 	boundary := handlerBoundaryAdapter{Host: svc}
-	ecommercePorts, resourcePorts := newStep13HTTPPorts(svc)
+	ecommercePorts, resourcePorts := newCommerceHTTPPorts(svc)
 	return handler.CanvasAPIPorts{
-		Final:     newStep15HTTPPorts(svc),
-		Admin:     newStep14HTTPPorts(svc),
+		Final:     newContentHTTPPorts(svc),
+		Admin:     newAdminHTTPPorts(svc),
 		Ecommerce: ecommercePorts, Resources: resourcePorts,
 		Announcement: handler.AnnouncementPorts{Identity: svc, Announcements: svc.AnnouncementSupport},
 		Feedback:     handler.FeedbackPorts{Identity: svc, Feedback: svc.FeedbackSupport},
@@ -139,7 +139,7 @@ func newCanvasAPIPortsWithCatalog(repo *repository.Repository, dataDir string, s
 		Tools:         tools.New(repo, repo),
 		Skills:        skillCatalog,
 		AdminSkills:   skills.NewAdminService(skillCatalog, admin),
-		Notifications: handler.NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: step16NotificationIdentity{identity: svc.Auth()}, Runtime: runtime},
+		Notifications: handler.NotificationPorts{Verification: svc.Auth(), SMS: svc.SMS(), Identity: notificationIdentity{identity: svc.Auth()}, Runtime: runtime},
 		PoseLibrary: poselibrary.New(repo, dataDir, admin, func(userID string, input poselibrary.ResourceImportRequest) (*model.Resource, error) {
 			return svc.UploadResourceFile(userID, input.FileName, int64(len(input.Data)), "image", input.Width, input.Height, 0, bytes.NewReader(input.Data), input.UploadIdentity)
 		}),
