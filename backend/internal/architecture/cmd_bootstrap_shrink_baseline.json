@@ -10,7 +10,6 @@
     "cmd/server/bootstrap/appearance_runtime.go",
     "cmd/server/bootstrap/ark_runtime.go",
     "cmd/server/bootstrap/ark_store.go",
-    "cmd/server/bootstrap/canvas_composition.go",
     "cmd/server/bootstrap/canvas_host.go",
     "cmd/server/bootstrap/canvas_output.go",
     "cmd/server/bootstrap/canvas_runtime.go",
@@ -171,7 +170,7 @@
     "cmd/server/bootstrap/timeline_runtime.go",
     "cmd/server/bootstrap/workflow_runtime.go"
   ],
-  "total_lines": 32053,
+  "total_lines": 32016,
   "renames": [
     {
       "from": "cmd/server/bootstrap/step13_bootstrap.go",
