@@ -1,14 +1,13 @@
 package bootstrap
 
 import (
-	"errors"
-	"gorm.io/gorm"
 	"sync"
 	"time"
+
 	"yingce/backend/internal/channeladmin"
-	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/storage"
+	storagestore "yingce/backend/internal/storage/store"
 )
 
 // All pending operations use the host's original lock and map. No state is copied.
@@ -32,6 +31,8 @@ func (s *storageSharedState) DecreasePendingStorageBytes(id string, n int64) {
 	s.host.DecreasePendingStorageBytes(id, n)
 }
 
+var _ storage.SharedQuotaState = (*storageSharedState)(nil)
+
 type storageRuntimePolicy struct{ svc *Host }
 
 func (p storageRuntimePolicy) StoragePolicy() (storage.Policy, error) {
@@ -43,6 +44,11 @@ func (p storageRuntimePolicy) StoragePolicy() (storage.Policy, error) {
 		Runtime: storage.RuntimePolicy{TransferTimeout: time.Duration(value.Storage.TransferTimeoutSeconds) * time.Second, AccessURLTTL: time.Duration(value.Storage.AccessURLTTLSeconds) * time.Second, ProviderAccessURLTTL: time.Duration(value.Storage.ProviderAccessURLTTLSeconds) * time.Second, MaxBufferedUploadSize: value.Storage.NonSeekableBufferMB * 1024 * 1024, ErrorBodyLimit: value.Storage.ErrorBodyKB * 1024}}, nil
 }
 
+// resource_runtime still maps upload reservation failures through this table
+// and builds storageMappedError directly; keep both shims until S1-14-F owns
+// the resource store.
+func mapStorageError(err error) error { return storagestore.MapError(err) }
+
 type storageMappedError struct {
 	cause  error
 	target error
@@ -51,68 +57,6 @@ type storageMappedError struct {
 func (e *storageMappedError) Error() string        { return e.cause.Error() }
 func (e *storageMappedError) Unwrap() error        { return e.cause }
 func (e *storageMappedError) Is(target error) bool { return target == e.target }
-func mapStorageError(err error) error {
-	for _, pair := range [][2]error{
-		{gorm.ErrRecordNotFound, storage.ErrNotFound},
-		{repository.ErrStorageGrantNotFound, storage.ErrStorageGrantNotFound},
-		{repository.ErrUploadSessionLimit, storage.ErrUploadSessionLimit},
-		{repository.ErrUploadStorageLimit, storage.ErrUploadStorageLimit},
-		{repository.ErrDailyUploadLimitExceeded, storage.ErrDailyUploadLimitExceeded},
-		{repository.ErrUploadReservationExpired, storage.ErrUploadReservationExpired},
-	} {
-		if errors.Is(err, pair[0]) {
-			return &storageMappedError{cause: err, target: pair[1]}
-		}
-	}
-	return err
-}
-
-type storageStore struct{ *repository.Repository }
-
-var _ storage.QuotaStore = (*storageStore)(nil)
-var _ storage.GrantStore = (*storageStore)(nil)
-var _ storage.UploadStore = (*storageStore)(nil)
-var _ storage.LocationStore = (*storageStore)(nil)
-var _ storage.SharedQuotaState = (*storageSharedState)(nil)
-
-func (s *storageStore) UserStorageState(id string) (*storage.AccountStorageState, error) {
-	v, e := s.Repository.UserStorageState(id)
-	if e != nil || v == nil {
-		return nil, e
-	}
-	return &storage.AccountStorageState{OverLimitSince: v.OverLimitSince}, nil
-}
-func (s *storageStore) MarkStorageOverLimit(id string, now time.Time) (*storage.AccountStorageState, error) {
-	v, e := s.Repository.MarkUserStorageOverLimit(id, now)
-	if e != nil || v == nil {
-		return nil, e
-	}
-	return &storage.AccountStorageState{OverLimitSince: v.OverLimitSince}, nil
-}
-func (s *storageStore) ClearStorageOverLimit(id string, now time.Time) error {
-	return s.Repository.ClearUserStorageOverLimit(id, now)
-}
-func (s *storageStore) RevokeUserStorageGrant(id, actor, reason string, now time.Time) (*model.UserStorageGrant, error) {
-	v, e := s.Repository.RevokeUserStorageGrant(id, actor, reason, now)
-	return v, mapStorageError(e)
-}
-func (s *storageStore) StorageLocation(id string) (*model.StorageLocation, error) {
-	v, e := s.Repository.StorageLocation(id)
-	return v, mapStorageError(e)
-}
-func (s *storageStore) StorageLocationByDigest(scope, owner, provider, digest string) (*model.StorageLocation, error) {
-	v, e := s.Repository.StorageLocationByDigest(scope, owner, provider, digest)
-	return v, mapStorageError(e)
-}
-func (s *storageStore) ReserveDailyUpload(id, day string, n, limit int64) error {
-	return mapStorageError(s.Repository.ReserveDailyUpload(id, day, n, limit))
-}
-func (s *storageStore) ReserveUploadSession(row *model.UploadReservation, daily, stored int64, max int) error {
-	return mapStorageError(s.Repository.ReserveUploadSession(row, daily, stored, max))
-}
-func (s *storageStore) SaveResourceWithinStorageLimit(row *model.Resource, stored, daily int64, reservation string) error {
-	return mapStorageError(s.Repository.SaveResourceWithinStorageLimit(row, stored, daily, reservation))
-}
 
 func newStorageRuntime(repo *repository.Repository, svc *Host) (*storage.Application, error) {
 	if repo == nil || svc == nil || svc.Platform() == nil {
@@ -122,7 +66,7 @@ func newStorageRuntime(repo *repository.Repository, svc *Host) (*storage.Applica
 	if storage.NilPort(lock) {
 		return nil, storage.ErrUnavailable
 	}
-	store := &storageStore{Repository: repo}
+	store := storagestore.New(repo)
 	return storage.NewApplication(storage.ApplicationDeps{Quota: store, Grants: store, Uploads: store, Locations: store,
 		Policy: storageRuntimePolicy{svc: svc}, Shared: &storageSharedState{Locker: lock, host: svc}, Settings: svc, Audit: channeladmin.New(repo, channeladmin.Deps{}), Admin: svc})
 }
