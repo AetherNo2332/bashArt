@@ -199,7 +199,7 @@
 
 | 优先级 | 动作 | 类型 | 涉及包 |
 | --- | --- | --- | --- |
-| P0 | 统一视频操作推导：确定唯一实现形态（建议扩 `generation.SelectVideoOperation` 接受参考角色/首尾帧，覆盖 CP 版全部用例），改 `workbench/tasks.go:244`、`runops/video.go:61`、`media_reference_rules.go:52`、`generation_runtime_rules.go:56` 调同一门面，删除重复规则主体；补"推导唯一来源"负例 | **真能力重合** | generation + creationplatform + 4 消费点 |
+| P0（**暂缓施工**） | 统一视频操作推导：确定唯一实现形态（建议扩 `generation.SelectVideoOperation` 接受参考角色/首尾帧，覆盖 CP 版全部用例），改 `workbench/tasks.go:244`、`runops/video.go:61`、`media_reference_rules.go:52`、`generation_runtime_rules.go:56` 调同一门面，删除重复规则主体；补"推导唯一来源"负例。**用户裁决 2026-12-11：本项暂不施工，仅登记为技术债（见债务台账 CPDT-01），待后续专项排期再启动。** | **真能力重合** | generation + creationplatform + 4 消费点 |
 | P1 | 能力枚举单点化：creationplatform.Capability.Valid / logicalmodel.ValidateQuoteIntent 委托 `generation.NormalizeCapability`；canvas editor_features 若为 UI 用途则显式标注"展示集合、非 model 能力维度" | 真能力重合（枚举）/ 职责边界澄清（UI） | generation + creationplatform + logicalmodel + canvas |
 | P2 | legacy 键表派生：`creationSafeConfig`、`validateResolvedCreationSpec`、`submission_scope` 键清单改为由 `generation.CapabilityOptions()` 派生；`count` 显式标域字段 | **真能力重合** | generation + creationplatform |
 | 澄清 A | 明确并记录"能力配置层"职责：channeladmin 写 + model 持久 + generation 归一化，三方是分工而非重复；消费方只读不写——补文档/守卫，不改代码 | 职责边界澄清 | channeladmin / model / generation / logicalmodel / provider |
