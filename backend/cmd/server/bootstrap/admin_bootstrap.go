@@ -2,8 +2,9 @@ package bootstrap
 
 import (
 	"errors"
+	"reflect"
 	"sync"
-	"yingce/backend/internal/access/modelaccess"
+
 	"yingce/backend/internal/analytics"
 	"yingce/backend/internal/analytics/recording"
 	"yingce/backend/internal/assets/adminstorage"
@@ -18,86 +19,25 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/repository/adminstore"
 	"yingce/backend/internal/skills/defaults"
 	"yingce/backend/internal/systeminfo"
 )
 
-// Called after storage/resources and before builtin mutations or any worker.
-func composeAdminDomains(repo *repository.Repository, svc *Host, dataDir string) error {
-	if repo == nil || svc == nil || svc.ChannelRuntime == nil || svc.ChannelRuntime.Legacy == nil || svc.ModelRuntime == nil || svc.AnalyticsApplication == nil || svc.ResourceService == nil || svc.BillingApplication == nil {
-		return errors.New("step14 admin bootstrap: authorities are not ready")
+func nilAdminRuntime(value any) bool {
+	if value == nil {
+		return true
 	}
-	runtime, err := newAdminRuntime(repo, adminOptions{
-		DataDir: dataDir, ChannelAdmin: svc.ChannelRuntime.Legacy, Auth: svc.Auth(), Analytics: svc.AnalyticsApplication,
-		Credits: svc.BillingApplication, Groups: adminGroups{svc.GroupService}, StorageLocker: svc.ResourceStorageLocker(), SkillDefaultsLocker: svc.AgentSkillDefaultsLocker(),
-		IndexContextBytes: svc.AdminDefaultSkillIndexBytes, SelectedSkills: svc.AdminSelectedDefaultSkills,
-		RuntimePolicy: svc.Platform().RuntimePolicy, Media: svc.ResourceService, AppearanceReferences: func(ids []string) []adminstorage.ResourceReferencesGroup {
-			return adminAppearanceReferences(svc.AppearanceRuntime, ids)
-		},
-		KickDeletionJobs: func(limit int) {
-			svc.WorkerRuntime().GoTask(func() { svc.ResourceService.DrainResourceDeletionJobs(limit) })
-		},
-		PerformanceHost: performanceHost{validate: svc.ValidateRuntime, activeWorkers: svc.ActiveWorkerTasks, clearCaches: svc.ClearAdminMemoryCaches},
-		Coordinator:     svc.PlatformCoordinator(), UpdateManager: svc.ConfiguredUpdateManager(),
-		SyncChannelModelNames: func(id string) error {
-			channel, err := repo.AdminSystemChannel(id)
-			if err != nil {
-				return err
-			}
-			return svc.ChannelRuntime.SyncChannelModelNames(channel.ID)
-		}, InvalidateRouteCatalog: svc.ModelRuntime.InvalidateRouteCatalog,
-	})
-	if err != nil {
-		return err
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Func, reflect.Interface, reflect.Map, reflect.Slice, reflect.Chan:
+		return v.IsNil()
 	}
-	svc.AdminAccounts, svc.AgentDefaultSkills, svc.APICallRecording = runtime.Users, runtime.Skills, runtime.Recording
-	svc.AdminAuditView, svc.AdminLoginLogService, svc.AdminResourceService = runtime.Audit, runtime.LoginLogs, runtime.Storage
-	svc.AdminModelHealth, svc.AdminPerformance, svc.AdminUpdates = runtime.Health, runtime.Performance, runtime.Updates
-	return nil
+	return false
 }
 
-// adminGroups scopes the account group checks to the existing group service;
-// no second group store or Host aggregate is retained.
-type adminGroups struct{ groups *modelaccess.GroupService }
-
-func (g adminGroups) RequireExistingUserGroup(code string) (string, error) {
-	if g.groups == nil {
-		return "", modelaccess.ErrGroupsUnavailable
-	}
-	return g.groups.RequireExistingUserGroup(code)
-}
-func (g adminGroups) NormalizeUserGroupCode(code string) string {
-	return modelaccess.NormalizeUserGroupCode(code)
-}
-
-// performanceHost scopes systeminfo to the three runtime facts it needs;
-// the admin runtime no longer receives the whole Host aggregate.
-type performanceHost struct {
-	validate      func() error
-	activeWorkers func() int64
-	clearCaches   func() int
-}
-
-func (h performanceHost) ValidateRuntime() error {
-	if h.validate == nil {
-		return errors.New("runtime validation unavailable")
-	}
-	return h.validate()
-}
-func (h performanceHost) ActiveWorkerTasks() int64 {
-	if h.activeWorkers == nil {
-		return 0
-	}
-	return h.activeWorkers()
-}
-func (h performanceHost) ClearAdminMemoryCaches() int {
-	if h.clearCaches == nil {
-		return 0
-	}
-	return h.clearCaches()
-}
-
-// adminOptions contains already-created authorities; no domain owns a second coordinator/lock.
+// adminOptions contains already-created authorities; no domain owns a second
+// coordinator, lock or audit writer.
 type adminOptions struct {
 	DataDir                string
 	ChannelAdmin           *channeladmin.Service
@@ -114,11 +54,12 @@ type adminOptions struct {
 	AppearanceReferences   func([]string) []adminstorage.ResourceReferencesGroup
 	KickDeletionJobs       func(int)
 	PerformanceHost        systeminfo.RuntimeHost
-	Coordinator            adminCoordinatorSource
+	Coordinator            systeminfo.CoordinatorSource
 	UpdateManager          updateadmin.UpdateManager
 	SyncChannelModelNames  func(string) error
 	InvalidateRouteCatalog func()
 }
+
 type adminRuntime struct {
 	Users       *accounts.Service
 	Skills      *defaults.Service
@@ -136,40 +77,52 @@ func newAdminRuntime(repo *repository.Repository, o adminOptions) (*adminRuntime
 	if repo == nil || o.ChannelAdmin == nil || o.Auth == nil || o.Analytics == nil || nilAdminRuntime(o.StorageLocker) || nilAdminRuntime(o.SkillDefaultsLocker) || nilAdminRuntime(o.Coordinator) || o.RuntimePolicy == nil || o.SyncChannelModelNames == nil || o.InvalidateRouteCatalog == nil {
 		return nil, errors.New("admin runtime: required authority missing")
 	}
-	audit := adminAuditAdapter{domain: o.ChannelAdmin}
-	users, e := accounts.New(accounts.Options{Store: adminAccountStore{repo}, Credits: o.Credits, Groups: o.Groups, Audit: audit})
-	if e != nil {
-		return nil, e
+	store := adminstore.New(repo)
+	audit, err := auditview.NewAuditAdapter(o.ChannelAdmin)
+	if err != nil {
+		return nil, err
 	}
-	skills, e := defaults.New(defaults.Options{Store: adminDefaultsStore{repo}, Transactions: adminDefaultsStore{repo}, Locker: o.SkillDefaultsLocker, IndexContextBytes: o.IndexContextBytes, SelectedSkills: o.SelectedSkills})
-	if e != nil {
-		return nil, e
+	users, err := accounts.New(accounts.Options{Store: store, Credits: o.Credits, Groups: o.Groups, Audit: audit})
+	if err != nil {
+		return nil, err
 	}
-	recordingService, e := recording.New(recording.Options{Store: adminRecordingStore{repo}, EstimateCallCost: o.Analytics.EstimateCallCost, SaveWithinQuota: func(log model.ApiCallLog) error {
-		return saveAdminLogWithinQuota(repo, adminQuotaAdapter{locker: o.StorageLocker, policy: o.RuntimePolicy}, log)
+	skills, err := defaults.New(defaults.Options{Store: store, Transactions: store, Locker: o.SkillDefaultsLocker, IndexContextBytes: o.IndexContextBytes, SelectedSkills: o.SelectedSkills})
+	if err != nil {
+		return nil, err
+	}
+	recordingService, err := recording.New(recording.Options{Store: store, EstimateCallCost: o.Analytics.EstimateCallCost, SaveWithinQuota: func(log model.ApiCallLog) error {
+		return adminstore.SaveLogWithinQuota(repo, adminstore.QuotaAdapter{Locker: o.StorageLocker, Policy: o.RuntimePolicy}, log)
 	}, VideoPollInterval: polling.DefaultInterval})
-	if e != nil {
-		return nil, e
+	if err != nil {
+		return nil, err
 	}
-	auditView, e := auditview.New(audit)
-	if e != nil {
-		return nil, e
+	auditView, err := auditview.New(audit)
+	if err != nil {
+		return nil, err
 	}
-	loginLogs, e := loginadmin.New(adminLoginStore{repo}, o.Auth)
-	if e != nil {
-		return nil, e
+	loginLogs, err := loginadmin.New(store, o.Auth)
+	if err != nil {
+		return nil, err
 	}
-	storageService, e := adminstorage.New(adminstorage.Options{Store: adminStorageStore{repo}, Locker: o.StorageLocker, Media: o.Media, AppearanceReferences: o.AppearanceReferences, KickDeletionJobs: o.KickDeletionJobs})
-	if e != nil {
-		return nil, e
+	storageService, err := adminstorage.New(adminstorage.Options{Store: store, Locker: o.StorageLocker, Media: o.Media, AppearanceReferences: o.AppearanceReferences, KickDeletionJobs: o.KickDeletionJobs})
+	if err != nil {
+		return nil, err
 	}
-	healthService, e := health.New(health.Options{Store: adminHealthStore{repo}, Channels: adminHealthChannels{repo: repo, domain: o.ChannelAdmin, syncNames: o.SyncChannelModelNames, invalidate: o.InvalidateRouteCatalog}, Audit: audit})
-	if e != nil {
-		return nil, e
+	channels, err := health.NewChannelAdminAdapter(health.ChannelAdminAdapterOptions{Domain: o.ChannelAdmin, Models: store, SyncChannelModelNames: o.SyncChannelModelNames, InvalidateRouteCatalog: o.InvalidateRouteCatalog})
+	if err != nil {
+		return nil, err
 	}
-	performance, e := systeminfo.NewAdminService(systeminfo.AdminOptions{Store: adminSystemStore{repo}, Coordinator: adminCoordinator{source: o.Coordinator}, Host: o.PerformanceHost, Audit: audit, DataDir: o.DataDir})
-	if e != nil {
-		return nil, e
+	healthService, err := health.New(health.Options{Store: store, Channels: channels, Audit: audit})
+	if err != nil {
+		return nil, err
+	}
+	coordinator, err := systeminfo.NewCoordinatorAdapter(o.Coordinator)
+	if err != nil {
+		return nil, err
+	}
+	performance, err := systeminfo.NewAdminService(systeminfo.AdminOptions{Store: store, Coordinator: coordinator, Host: o.PerformanceHost, Audit: audit, DataDir: o.DataDir})
+	if err != nil {
+		return nil, err
 	}
 	return &adminRuntime{Users: users, Skills: skills, Recording: recordingService, Audit: auditView, LoginLogs: loginLogs, Storage: storageService, Health: healthService, Performance: performance, Updates: updateadmin.New(o.UpdateManager), AuditWriter: audit}, nil
 }
