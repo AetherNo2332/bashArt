@@ -3,7 +3,6 @@ package bootstrap
 import (
 	"errors"
 	"gorm.io/gorm"
-	"sync"
 	"testing"
 	"time"
 	"yingce/backend/internal/channeladmin"
@@ -11,27 +10,6 @@ import (
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/storage"
 )
-
-// All pending operations use the host's original lock and map. No state is copied.
-type storageTestStorageSharedState struct {
-	sync.Locker
-	host storageTestStoragePendingHost
-}
-type storageTestStoragePendingHost interface {
-	PendingStorageBytes(string) int64
-	AddPendingStorageBytes(string, int64)
-	DecreasePendingStorageBytes(string, int64)
-}
-
-func (s *storageTestStorageSharedState) PendingStorageBytes(id string) int64 {
-	return s.host.PendingStorageBytes(id)
-}
-func (s *storageTestStorageSharedState) AddPendingStorageBytes(id string, n int64) {
-	s.host.AddPendingStorageBytes(id, n)
-}
-func (s *storageTestStorageSharedState) DecreasePendingStorageBytes(id string, n int64) {
-	s.host.DecreasePendingStorageBytes(id, n)
-}
 
 type storageTestStorageRuntimePolicy struct{ svc *Host }
 
@@ -74,7 +52,7 @@ var _ storage.QuotaStore = (*storageTestStorageStore)(nil)
 var _ storage.GrantStore = (*storageTestStorageStore)(nil)
 var _ storage.UploadStore = (*storageTestStorageStore)(nil)
 var _ storage.LocationStore = (*storageTestStorageStore)(nil)
-var _ storage.SharedQuotaState = (*storageTestStorageSharedState)(nil)
+var _ storage.SharedQuotaState = (*storage.ReservationState)(nil)
 
 func (s *storageTestStorageStore) UserStorageState(id string) (*storage.AccountStorageState, error) {
 	v, e := s.Repository.UserStorageState(id)
@@ -119,13 +97,13 @@ func newStorageTestRuntime(repo *repository.Repository, svc *Host) (*storage.App
 	if repo == nil || svc == nil || svc.Platform() == nil {
 		return nil, storage.ErrUnavailable
 	}
-	lock := svc.ResourceStorageLocker()
-	if storage.NilPort(lock) {
+	reservations := svc.StorageReservations()
+	if storage.NilPort(reservations) {
 		return nil, storage.ErrUnavailable
 	}
 	store := &storageTestStorageStore{Repository: repo}
 	return storage.NewApplication(storage.ApplicationDeps{Quota: store, Grants: store, Uploads: store, Locations: store,
-		Policy: storageTestStorageRuntimePolicy{svc: svc}, Shared: &storageTestStorageSharedState{Locker: lock, host: svc}, Settings: svc, Audit: channeladmin.New(repo, channeladmin.Deps{}), Admin: svc})
+		Policy: storageTestStorageRuntimePolicy{svc: svc}, Shared: reservations, Settings: svc, Audit: channeladmin.New(repo, channeladmin.Deps{}), Admin: svc})
 }
 
 func injectStorageTestRuntime(t *testing.T, svc *Host) {
